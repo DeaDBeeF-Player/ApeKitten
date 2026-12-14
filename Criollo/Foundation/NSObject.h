@@ -4,6 +4,8 @@
 - (BOOL)isEqual:(id)object;
 - (Class)class;
 - (id)self;
+- (BOOL)respondsToSelector:(SEL)aSelector;
+- (id)performSelector:(SEL)aSelector withObject:(id)object;
 @end
 
 NS_ROOT_CLASS

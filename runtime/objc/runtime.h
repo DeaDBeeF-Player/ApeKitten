@@ -15,6 +15,8 @@ id object_dispose(id obj);
 Class object_getClass(id obj);
 const char *sel_getName(SEL sel);
 const char *class_getName(Class cls);
+BOOL class_respondsToSelector(Class cls, SEL sel);
+IMP class_getMethodImplementation(Class cls, SEL sel);
 BOOL objc_registerSmallObjectClass_np(Class cls, uintptr_t mask);
 
 #endif /* APPKITLINUX_OBJC_RUNTIME_H */

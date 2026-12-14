@@ -38,6 +38,35 @@
     return self;
 }
 
+- (BOOL)respondsToSelector:(SEL)aSelector {
+    return class_respondsToSelector(object_getClass(self), aSelector);
+}
+
+- (id)performSelector:(SEL)aSelector withObject:(id)object {
+    if (!aSelector) {
+        return nil;
+    }
+    IMP imp = class_getMethodImplementation(object_getClass(self), aSelector);
+    if (!imp) {
+        return nil;
+    }
+    typedef id (*PerformFn)(id, SEL, id);
+    return ((PerformFn)(void *)imp)(self, aSelector, object);
+}
+
+@end
+
+@implementation NSNotification
+
++ (instancetype)notificationWithName:(NSString *)aName object:(id)anObject {
+    NSNotification *n = [[self alloc] init];
+    if (n) {
+        n->_name = [aName copy];
+        n->_object = anObject;
+    }
+    return n;
+}
+
 @end
 
 /* Internal heap-backed NSString subclass so NSString itself has no ivars

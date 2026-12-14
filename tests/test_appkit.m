@@ -36,11 +36,61 @@ static gboolean probe_and_respond_cb(gpointer user_data) {
     return G_SOURCE_REMOVE;
 }
 
+@interface TestDrawView : NSView
+@property (nonatomic, assign) int drawCount;
+@property (nonatomic, assign) double lastValue;
+@end
+
+@implementation TestDrawView
+
+- (NSSize)intrinsicContentSize {
+    return NSMakeSize(NSViewNoIntrinsicMetric, 100.0);
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    NSGraphicsContext *ctx = [NSGraphicsContext currentContext];
+    [ctx saveGraphicsState];
+
+    [[NSColor colorWithRed:0.1 green:0.2 blue:0.3 alpha:1.0] setFill];
+    [NSBezierPath fillRect:dirtyRect];
+
+    NSBezierPath *path = [NSBezierPath bezierPath];
+    path.lineWidth = 2.0;
+    [path moveToPoint:NSMakePoint(0.0, 50.0)];
+    [path lineToPoint:NSMakePoint(dirtyRect.size.width, 50.0)];
+    [[NSColor colorWithRed:1.0 green:1.0 blue:1.0 alpha:1.0] setStroke];
+    [path stroke];
+
+    [ctx restoreGraphicsState];
+    self.drawCount++;
+}
+
+@end
+
+@interface TestSliderTarget : NSObject
+@property (nonatomic, assign) int actionCount;
+@property (nonatomic, assign) double receivedValue;
+@property (nonatomic, weak) TestDrawView *drawView;
+- (void)sliderChanged:(NSSlider *)sender;
+@end
+
+@implementation TestSliderTarget
+
+- (void)sliderChanged:(NSSlider *)sender {
+    self.actionCount++;
+    self.receivedValue = sender.doubleValue;
+    self.drawView.lastValue = sender.doubleValue;
+    [self.drawView setNeedsDisplay:YES];
+}
+
+@end
+
 static void test_nsapplication_singleton(void) {
     NSApplication *app1 = [NSApplication sharedApplication];
     NSApplication *app2 = [NSApplication sharedApplication];
     ASSERT_TRUE(app1 != nil);
     ASSERT_TRUE(app1 == app2);
+    ASSERT_TRUE(NSApp == app1);
 }
 
 static void test_nsalert_gtk_dialog_and_response(void) {
@@ -72,7 +122,104 @@ static void test_nsalert_gtk_dialog_and_response(void) {
     ASSERT_EQ(resp, NSAlertSecondButtonReturn);
 }
 
+static void test_window_stack_slider_and_cairo_draw(void) {
+    [NSApplication sharedApplication];
+
+    NSRect frame = NSMakeRect(0.0, 0.0, 400.0, 180.0);
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:frame
+                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.title = @"Test Window";
+
+    TestDrawView *drawView = [[TestDrawView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 368.0, 100.0)];
+    [[drawView.heightAnchor constraintEqualToConstant:100.0] setActive:YES];
+
+    TestSliderTarget *target = [[TestSliderTarget alloc] init];
+    target.drawView = drawView;
+
+    NSSlider *slider = [[NSSlider alloc] initWithFrame:NSZeroRect];
+    slider.minValue = 0.0;
+    slider.maxValue = 100.0;
+    slider.doubleValue = 25.0;
+    slider.continuous = YES;
+    slider.target = target;
+    slider.action = @selector(sliderChanged:);
+
+    NSStackView *stack = [[NSStackView alloc] initWithFrame:frame];
+    stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    stack.spacing = 10.0;
+    stack.edgeInsets = NSEdgeInsetsMake(12.0, 12.0, 12.0, 12.0);
+    [stack addArrangedSubview:slider];
+    [stack addArrangedSubview:drawView];
+
+    window.contentView = stack;
+    [window center];
+    [window makeKeyAndOrderFront:nil];
+
+    /* Pump GTK main loop to realize and draw the window */
+    for (int i = 0; i < 30; i++) {
+        while (gtk_events_pending()) {
+            gtk_main_iteration();
+        }
+        if (drawView.drawCount > 0) {
+            break;
+        }
+        g_usleep(10000);
+    }
+
+    ASSERT_TRUE(drawView.drawCount > 0);
+    ASSERT_DOUBLE_EQ(slider.doubleValue, 25.0, 1e-6);
+
+    /* Simulate user dragging the GTK slider via GtkRange */
+    GList *toplevels = gtk_window_list_toplevels();
+    GtkWidget *foundScale = NULL;
+    for (GList *l = toplevels; l != NULL && !foundScale; l = l->next) {
+        GtkWidget *w = GTK_WIDGET(l->data);
+        if (GTK_IS_WINDOW(w)) {
+            GtkWidget *box = gtk_bin_get_child(GTK_BIN(w));
+            if (GTK_IS_CONTAINER(box)) {
+                GList *children = gtk_container_get_children(GTK_CONTAINER(box));
+                for (GList *c = children; c != NULL; c = c->next) {
+                    if (GTK_IS_SCALE(c->data)) {
+                        foundScale = GTK_WIDGET(c->data);
+                        break;
+                    }
+                }
+                g_list_free(children);
+            }
+        }
+    }
+    g_list_free(toplevels);
+
+    ASSERT_TRUE(foundScale != NULL);
+
+    int prevDraws = drawView.drawCount;
+    gtk_range_set_value(GTK_RANGE(foundScale), 77.0);
+
+    for (int i = 0; i < 30; i++) {
+        while (gtk_events_pending()) {
+            gtk_main_iteration();
+        }
+        if (drawView.drawCount > prevDraws) {
+            break;
+        }
+        g_usleep(10000);
+    }
+
+    ASSERT_EQ(target.actionCount, 1);
+    ASSERT_DOUBLE_EQ(target.receivedValue, 77.0, 1e-6);
+    ASSERT_DOUBLE_EQ(drawView.lastValue, 77.0, 1e-6);
+    ASSERT_TRUE(drawView.drawCount > prevDraws);
+
+    [window close];
+    while (gtk_events_pending()) {
+        gtk_main_iteration();
+    }
+}
+
 void run_appkit_tests(void) {
     RUN_TEST(test_nsapplication_singleton);
     RUN_TEST(test_nsalert_gtk_dialog_and_response);
+    RUN_TEST(test_window_stack_slider_and_cairo_draw);
 }

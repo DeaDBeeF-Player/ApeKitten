@@ -4,19 +4,62 @@
 #import <stdlib.h>
 #import <string.h>
 
+NSApplication *NSApp = nil;
+
 static BOOL g_gtkInitialized = NO;
+static int g_openWindowCount = 0;
+
+void _CRAppWindowOpened(void) {
+    g_openWindowCount++;
+}
+
+void _CRAppWindowClosed(void) {
+    if (g_openWindowCount > 0) {
+        g_openWindowCount--;
+    }
+    if (g_openWindowCount == 0 && NSApp) {
+        id<NSApplicationDelegate> del = NSApp.delegate;
+        BOOL shouldTerminate = NO;
+        if (del && [del respondsToSelector:@selector(applicationShouldTerminateAfterLastWindowClosed:)]) {
+            shouldTerminate = [del applicationShouldTerminateAfterLastWindowClosed:NSApp];
+        }
+        if (shouldTerminate && gtk_main_level() > 0) {
+            gtk_main_quit();
+        }
+    }
+}
 
 @implementation NSApplication
 
 + (NSApplication *)sharedApplication {
-    static NSApplication *shared = nil;
-    if (!shared) {
+    if (!NSApp) {
         if (!g_gtkInitialized) {
             g_gtkInitialized = gtk_init_check(NULL, NULL) ? YES : NO;
         }
-        shared = [[NSApplication alloc] init];
+        NSApp = [[NSApplication alloc] init];
     }
-    return shared;
+    return NSApp;
+}
+
+- (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)activationPolicy {
+    (void)activationPolicy;
+    return YES;
+}
+
+- (void)activateIgnoringOtherApps:(BOOL)flag {
+    (void)flag;
+}
+
+- (void)run {
+    id<NSApplicationDelegate> del = self.delegate;
+    if (del && [del respondsToSelector:@selector(applicationDidFinishLaunching:)]) {
+        NSNotification *notif = [NSNotification notificationWithName:@"NSApplicationDidFinishLaunchingNotification"
+                                                              object:self];
+        [del applicationDidFinishLaunching:notif];
+    }
+    if (g_gtkInitialized) {
+        gtk_main();
+    }
 }
 
 - (void)terminate:(id)sender {

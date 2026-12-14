@@ -421,6 +421,14 @@ const char *class_getName(Class cls) {
     return (cls && cls->name) ? cls->name : "";
 }
 
+BOOL class_respondsToSelector(Class cls, SEL sel) {
+    return lookup_method_in_class(cls, sel) != NULL ? YES : NO;
+}
+
+IMP class_getMethodImplementation(Class cls, SEL sel) {
+    return lookup_method_in_class(cls, sel);
+}
+
 /* --- ARC reference counting --- */
 
 id objc_retain(id obj) {

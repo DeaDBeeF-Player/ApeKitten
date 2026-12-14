@@ -1,2 +1,10 @@
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSAlert.h>
+#import <AppKit/NSGraphicsContext.h>
+#import <AppKit/NSColor.h>
+#import <AppKit/NSBezierPath.h>
+#import <AppKit/NSView.h>
+#import <AppKit/NSControl.h>
+#import <AppKit/NSSlider.h>
+#import <AppKit/NSStackView.h>
+#import <AppKit/NSWindow.h>

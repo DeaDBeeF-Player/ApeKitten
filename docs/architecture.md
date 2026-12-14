@@ -24,10 +24,11 @@ Compile and run an existing macOS Objective-C application (heavily using ARC, Fo
    - Permissive, clean-room Foundation layer starting with `NSObject`, `NSString` class cluster (`_NSHeapString`, `NSConstantString`, `_NSTinyString` for `gnustep-2.0` tag-4 small ASCII strings), and `NSLog`.
 
 3. **AppKit (`Criollo/AppKit/`)**
-   - GTK3-backed AppKit layer:
-     - `NSApplication` initializes GTK3 (`gtk_init_check`)
-     - `NSAlert` renders a real `GtkMessageDialog` with alert styles, primary/secondary text, and multiple buttons returning `NSAlertFirstButtonReturn + i`
-   - Next phase: `NSWindow` (`GtkWindow`), `NSView` (`GtkWidget` / Cairo drawing), event loop (`NSApplication -run`).
+   - GTK3 + Cairo-backed AppKit layer:
+     - `NSApplication` (`NSApp`, `NSApplicationDelegate`, `-run` -> `gtk_main()`)
+     - `NSWindow` (`GtkWindow`) & `NSAlert` (`GtkMessageDialog`)
+     - `NSView` (`GtkDrawingArea` + `"draw"` signal), `NSLayoutConstraint`/`NSLayoutDimension` anchors, `NSStackView` (`GtkBox`), `NSControl`/`NSSlider` (`GtkScale` + continuous target/action)
+     - `NSGraphicsContext`, `NSColor`, `NSBezierPath` backed by Cairo with AppKit bottom-left coordinate transform.
 
 ## Source Compatibility Principle
 
