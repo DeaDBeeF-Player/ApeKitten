@@ -1,0 +1,742 @@
+#import <Foundation/Foundation.h>
+#import <math.h>
+#import <stdio.h>
+#import <stdlib.h>
+#import <string.h>
+
+/* --- NSValue & NSNumber --- */
+
+typedef enum {
+    _CRValPointer = 0,
+    _CRValRange,
+    _CRValPoint,
+    _CRValSize,
+    _CRValRect,
+    _CRValBool,
+    _CRValInt64,
+    _CRValUInt64,
+    _CRValDouble
+} _CRValKind;
+
+@implementation NSValue {
+@protected
+    _CRValKind _kind;
+    union {
+        void *ptr;
+        NSRange range;
+        NSPoint point;
+        NSSize size;
+        NSRect rect;
+        BOOL b;
+        int64_t i64;
+        uint64_t u64;
+        double d;
+    } _u;
+}
+
++ (NSValue *)valueWithPointer:(const void *)pointer {
+    NSValue *v = [[NSValue alloc] init];
+    v->_kind = _CRValPointer;
+    v->_u.ptr = (void *)pointer;
+    return v;
+}
+
++ (NSValue *)valueWithRange:(NSRange)range {
+    NSValue *v = [[NSValue alloc] init];
+    v->_kind = _CRValRange;
+    v->_u.range = range;
+    return v;
+}
+
++ (NSValue *)valueWithPoint:(NSPoint)point {
+    NSValue *v = [[NSValue alloc] init];
+    v->_kind = _CRValPoint;
+    v->_u.point = point;
+    return v;
+}
+
++ (NSValue *)valueWithSize:(NSSize)size {
+    NSValue *v = [[NSValue alloc] init];
+    v->_kind = _CRValSize;
+    v->_u.size = size;
+    return v;
+}
+
++ (NSValue *)valueWithRect:(NSRect)rect {
+    NSValue *v = [[NSValue alloc] init];
+    v->_kind = _CRValRect;
+    v->_u.rect = rect;
+    return v;
+}
+
+- (void *)pointerValue { return _u.ptr; }
+- (NSRange)rangeValue { return _u.range; }
+- (NSPoint)pointValue { return _u.point; }
+- (NSSize)sizeValue { return _u.size; }
+- (NSRect)rectValue { return _u.rect; }
+
+@end
+
+@implementation NSNumber
+
++ (NSNumber *)numberWithBool:(BOOL)value {
+    NSNumber *n = [[NSNumber alloc] init];
+    n->_kind = _CRValBool;
+    n->_u.b = value ? YES : NO;
+    return n;
+}
+
++ (NSNumber *)numberWithChar:(char)value { return [self numberWithLongLong:(long long)value]; }
++ (NSNumber *)numberWithUnsignedChar:(unsigned char)value { return [self numberWithUnsignedLongLong:(unsigned long long)value]; }
++ (NSNumber *)numberWithShort:(short)value { return [self numberWithLongLong:(long long)value]; }
++ (NSNumber *)numberWithUnsignedShort:(unsigned short)value { return [self numberWithUnsignedLongLong:(unsigned long long)value]; }
++ (NSNumber *)numberWithInt:(int)value { return [self numberWithLongLong:(long long)value]; }
++ (NSNumber *)numberWithUnsignedInt:(unsigned int)value { return [self numberWithUnsignedLongLong:(unsigned long long)value]; }
++ (NSNumber *)numberWithLong:(long)value { return [self numberWithLongLong:(long long)value]; }
++ (NSNumber *)numberWithUnsignedLong:(unsigned long)value { return [self numberWithUnsignedLongLong:(unsigned long long)value]; }
++ (NSNumber *)numberWithInteger:(NSInteger)value { return [self numberWithLongLong:(long long)value]; }
++ (NSNumber *)numberWithUnsignedInteger:(NSUInteger)value { return [self numberWithUnsignedLongLong:(unsigned long long)value]; }
++ (NSNumber *)numberWithFloat:(float)value { return [self numberWithDouble:(double)value]; }
+
++ (NSNumber *)numberWithLongLong:(long long)value {
+    NSNumber *n = [[NSNumber alloc] init];
+    n->_kind = _CRValInt64;
+    n->_u.i64 = (int64_t)value;
+    return n;
+}
+
++ (NSNumber *)numberWithUnsignedLongLong:(unsigned long long)value {
+    NSNumber *n = [[NSNumber alloc] init];
+    n->_kind = _CRValUInt64;
+    n->_u.u64 = (uint64_t)value;
+    return n;
+}
+
++ (NSNumber *)numberWithDouble:(double)value {
+    NSNumber *n = [[NSNumber alloc] init];
+    n->_kind = _CRValDouble;
+    n->_u.d = value;
+    return n;
+}
+
+- (BOOL)boolValue {
+    switch (_kind) {
+        case _CRValBool:   return _u.b;
+        case _CRValInt64:  return _u.i64 != 0;
+        case _CRValUInt64: return _u.u64 != 0;
+        case _CRValDouble: return _u.d != 0.0;
+        default:           return NO;
+    }
+}
+
+- (long long)longLongValue {
+    switch (_kind) {
+        case _CRValBool:   return _u.b ? 1 : 0;
+        case _CRValInt64:  return (long long)_u.i64;
+        case _CRValUInt64: return (long long)_u.u64;
+        case _CRValDouble: return (long long)_u.d;
+        default:           return 0;
+    }
+}
+
+- (int)intValue { return (int)[self longLongValue]; }
+- (unsigned int)unsignedIntValue { return (unsigned int)[self unsignedIntegerValue]; }
+- (NSInteger)integerValue { return (NSInteger)[self longLongValue]; }
+
+- (NSUInteger)unsignedIntegerValue {
+    switch (_kind) {
+        case _CRValBool:   return _u.b ? 1 : 0;
+        case _CRValInt64:  return (NSUInteger)_u.i64;
+        case _CRValUInt64: return (NSUInteger)_u.u64;
+        case _CRValDouble: return (NSUInteger)_u.d;
+        default:           return 0;
+    }
+}
+
+- (double)doubleValue {
+    switch (_kind) {
+        case _CRValBool:   return _u.b ? 1.0 : 0.0;
+        case _CRValInt64:  return (double)_u.i64;
+        case _CRValUInt64: return (double)_u.u64;
+        case _CRValDouble: return _u.d;
+        default:           return 0.0;
+    }
+}
+
+- (float)floatValue { return (float)[self doubleValue]; }
+
+- (NSString *)stringValue {
+    char buf[64];
+    switch (_kind) {
+        case _CRValBool:   return _u.b ? @"1" : @"0";
+        case _CRValInt64:  snprintf(buf, sizeof(buf), "%lld", (long long)_u.i64); return [NSString stringWithUTF8String:buf];
+        case _CRValUInt64: snprintf(buf, sizeof(buf), "%llu", (unsigned long long)_u.u64); return [NSString stringWithUTF8String:buf];
+        case _CRValDouble: snprintf(buf, sizeof(buf), "%.15g", _u.d); return [NSString stringWithUTF8String:buf];
+        default:           return @"0";
+    }
+}
+
+- (NSString *)description {
+    return [self stringValue];
+}
+
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (!object || ![object isKindOfClass:[NSNumber class]]) return NO;
+    NSNumber *other = (NSNumber *)object;
+    if (_kind == _CRValDouble || other->_kind == _CRValDouble) {
+        return [self doubleValue] == [other doubleValue];
+    }
+    return [self longLongValue] == [other longLongValue];
+}
+
+- (NSUInteger)hash {
+    return (NSUInteger)[self longLongValue] * 2654435761ULL;
+}
+
+@end
+
+/* --- NSArray & NSMutableArray --- */
+
+@implementation NSArray {
+@protected
+    void **_items;
+    NSUInteger _count;
+    NSUInteger _capacity;
+    unsigned long _mutations;
+}
+
++ (instancetype)array {
+    return [[self alloc] init];
+}
+
++ (instancetype)arrayWithObject:(id)anObject {
+    if (!anObject) return [self array];
+    return [self arrayWithObjects:&anObject count:1];
+}
+
++ (instancetype)arrayWithObjects:(const id *)objects count:(NSUInteger)cnt {
+    NSArray *arr = [[self alloc] init];
+    if (arr && cnt > 0 && objects) {
+        arr->_items = (void **)calloc(cnt, sizeof(void *));
+        if (arr->_items) {
+            arr->_count = cnt;
+            arr->_capacity = cnt;
+            for (NSUInteger i = 0; i < cnt; i++) {
+                arr->_items[i] = (__bridge_retained void *)objects[i];
+            }
+        }
+    }
+    return arr;
+}
+
++ (instancetype)arrayWithArray:(NSArray *)array {
+    if (!array || array.count == 0) return [self array];
+    NSUInteger n = array.count;
+    NSMutableArray *tmp = [NSMutableArray arrayWithCapacity:n];
+    for (NSUInteger i = 0; i < n; i++) {
+        [tmp addObject:[array objectAtIndex:i]];
+    }
+    return tmp;
+}
+
+- (void)dealloc {
+    for (NSUInteger i = 0; i < _count; i++) {
+        id obj = (__bridge_transfer id)_items[i];
+        (void)obj;
+    }
+    free(_items);
+}
+
+- (NSUInteger)count {
+    return _count;
+}
+
+- (id)firstObject {
+    return _count > 0 ? [self objectAtIndex:0] : nil;
+}
+
+- (id)lastObject {
+    return _count > 0 ? [self objectAtIndex:_count - 1] : nil;
+}
+
+- (id)objectAtIndex:(NSUInteger)index {
+    if (index >= _count || !_items) return nil;
+    return (__bridge id)_items[index];
+}
+
+- (id)objectAtIndexedSubscript:(NSUInteger)idx {
+    return [self objectAtIndex:idx];
+}
+
+- (NSUInteger)indexOfObject:(id)anObject {
+    for (NSUInteger i = 0; i < _count; i++) {
+        id item = (__bridge id)_items[i];
+        if (item == anObject || [item isEqual:anObject]) {
+            return i;
+        }
+    }
+    return (NSUInteger)NSNotFound;
+}
+
+- (BOOL)containsObject:(id)anObject {
+    return [self indexOfObject:anObject] != (NSUInteger)NSNotFound;
+}
+
+- (NSArray *)sortedArrayUsingComparator:(NSComparator)cmptr {
+    NSMutableArray *res = [self mutableCopy];
+    if (!cmptr || res.count < 2) return res;
+    /* Simple stable insertion/merge sort — clean and ARC-safe */
+    NSUInteger n = res.count;
+    for (NSUInteger i = 1; i < n; i++) {
+        id key = [res objectAtIndex:i];
+        NSInteger j = (NSInteger)i - 1;
+        while (j >= 0 && cmptr([res objectAtIndex:(NSUInteger)j], key) == NSOrderedDescending) {
+            [res replaceObjectAtIndex:(NSUInteger)(j + 1) withObject:[res objectAtIndex:(NSUInteger)j]];
+            j--;
+        }
+        [res replaceObjectAtIndex:(NSUInteger)(j + 1) withObject:key];
+    }
+    return res;
+}
+
+- (NSString *)componentsJoinedByString:(NSString *)separator {
+    NSMutableString *ms = [NSMutableString string];
+    for (NSUInteger i = 0; i < _count; i++) {
+        if (i > 0 && separator) {
+            [ms appendString:separator];
+        }
+        id item = (__bridge id)_items[i];
+        if (item) {
+            [ms appendString:[item description]];
+        }
+    }
+    return [ms copy];
+}
+
+- (NSMutableArray *)mutableCopy {
+    NSMutableArray *m = [NSMutableArray arrayWithCapacity:_count];
+    for (NSUInteger i = 0; i < _count; i++) {
+        [m addObject:(__bridge id)_items[i]];
+    }
+    return m;
+}
+
+- (id)copy {
+    return [NSArray arrayWithArray:self];
+}
+
+- (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state
+                                  objects:(id __unsafe_unretained [])buffer
+                                    count:(NSUInteger)len {
+    NSUInteger idx = (NSUInteger)state->state;
+    if (idx >= _count || !_items) return 0;
+    NSUInteger copied = 0;
+    while (idx < _count && copied < len) {
+        buffer[copied++] = (__bridge id)_items[idx++];
+    }
+    state->state = (unsigned long)idx;
+    state->itemsPtr = buffer;
+    state->mutationsPtr = &_mutations;
+    return copied;
+}
+
+@end
+
+@implementation NSMutableArray
+
++ (instancetype)arrayWithCapacity:(NSUInteger)numItems {
+    return [[self alloc] initWithCapacity:numItems];
+}
+
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+    self = [super init];
+    if (self && numItems > 0) {
+        _items = (void **)calloc(numItems, sizeof(void *));
+        _capacity = _items ? numItems : 0;
+    }
+    return self;
+}
+
+- (void)_ensureCapacity:(NSUInteger)needed {
+    if (needed <= _capacity) return;
+    NSUInteger newCap = _capacity ? _capacity * 2 : 8;
+    while (newCap < needed) newCap *= 2;
+    void **next = (void **)realloc(_items, newCap * sizeof(void *));
+    if (next) {
+        _items = next;
+        _capacity = newCap;
+    }
+}
+
+- (void)addObject:(id)anObject {
+    if (!anObject) return;
+    [self _ensureCapacity:_count + 1];
+    if (_items) {
+        _items[_count++] = (__bridge_retained void *)anObject;
+        _mutations++;
+    }
+}
+
+- (void)insertObject:(id)anObject atIndex:(NSUInteger)index {
+    if (!anObject || index > _count) return;
+    [self _ensureCapacity:_count + 1];
+    if (_items) {
+        if (index < _count) {
+            memmove(&_items[index + 1], &_items[index], (_count - index) * sizeof(void *));
+        }
+        _items[index] = (__bridge_retained void *)anObject;
+        _count++;
+        _mutations++;
+    }
+}
+
+- (void)removeObjectAtIndex:(NSUInteger)index {
+    if (index >= _count || !_items) return;
+    id old = (__bridge_transfer id)_items[index];
+    (void)old;
+    if (index + 1 < _count) {
+        memmove(&_items[index], &_items[index + 1], (_count - index - 1) * sizeof(void *));
+    }
+    _count--;
+    _mutations++;
+}
+
+- (void)removeObject:(id)anObject {
+    NSUInteger idx = [self indexOfObject:anObject];
+    if (idx != (NSUInteger)NSNotFound) {
+        [self removeObjectAtIndex:idx];
+    }
+}
+
+- (void)removeLastObject {
+    if (_count > 0) {
+        [self removeObjectAtIndex:_count - 1];
+    }
+}
+
+- (void)removeAllObjects {
+    for (NSUInteger i = 0; i < _count; i++) {
+        id old = (__bridge_transfer id)_items[i];
+        (void)old;
+    }
+    _count = 0;
+    _mutations++;
+}
+
+- (void)replaceObjectAtIndex:(NSUInteger)index withObject:(id)anObject {
+    if (index >= _count || !anObject || !_items) return;
+    id old = (__bridge_transfer id)_items[index];
+    (void)old;
+    _items[index] = (__bridge_retained void *)anObject;
+    _mutations++;
+}
+
+- (void)setObject:(id)obj atIndexedSubscript:(NSUInteger)idx {
+    if (idx == _count) {
+        [self addObject:obj];
+    } else {
+        [self replaceObjectAtIndex:idx withObject:obj];
+    }
+}
+
+@end
+
+/* --- NSDictionary & NSMutableDictionary --- */
+
+@implementation NSDictionary {
+@protected
+    void **_keys;
+    void **_values;
+    NSUInteger _count;
+    NSUInteger _capacity;
+    unsigned long _mutations;
+}
+
++ (instancetype)dictionary {
+    return [[self alloc] init];
+}
+
++ (instancetype)dictionaryWithObjects:(const id *)objects
+                              forKeys:(const id *)keys
+                                count:(NSUInteger)cnt {
+    NSMutableDictionary *d = [NSMutableDictionary dictionaryWithCapacity:cnt];
+    for (NSUInteger i = 0; i < cnt; i++) {
+        if (keys[i] && objects[i]) {
+            [d setObject:objects[i] forKey:keys[i]];
+        }
+    }
+    return d;
+}
+
++ (instancetype)dictionaryWithDictionary:(NSDictionary *)dict {
+    if (!dict) return [self dictionary];
+    return [dict mutableCopy];
+}
+
+- (void)dealloc {
+    for (NSUInteger i = 0; i < _count; i++) {
+        id k = (__bridge_transfer id)_keys[i];
+        id v = (__bridge_transfer id)_values[i];
+        (void)k;
+        (void)v;
+    }
+    free(_keys);
+    free(_values);
+}
+
+- (NSUInteger)count {
+    return _count;
+}
+
+- (id)objectForKey:(id)aKey {
+    if (!aKey) return nil;
+    for (NSUInteger i = 0; i < _count; i++) {
+        id k = (__bridge id)_keys[i];
+        if (k == aKey || [k isEqual:aKey]) {
+            return (__bridge id)_values[i];
+        }
+    }
+    return nil;
+}
+
+- (id)objectForKeyedSubscript:(id)key {
+    return [self objectForKey:key];
+}
+
+- (NSArray *)allKeys {
+    NSMutableArray *arr = [NSMutableArray arrayWithCapacity:_count];
+    for (NSUInteger i = 0; i < _count; i++) {
+        [arr addObject:(__bridge id)_keys[i]];
+    }
+    return arr;
+}
+
+- (NSArray *)allValues {
+    NSMutableArray *arr = [NSMutableArray arrayWithCapacity:_count];
+    for (NSUInteger i = 0; i < _count; i++) {
+        [arr addObject:(__bridge id)_values[i]];
+    }
+    return arr;
+}
+
+- (NSMutableDictionary *)mutableCopy {
+    NSMutableDictionary *m = [NSMutableDictionary dictionaryWithCapacity:_count];
+    for (NSUInteger i = 0; i < _count; i++) {
+        [m setObject:(__bridge id)_values[i] forKey:(__bridge id)_keys[i]];
+    }
+    return m;
+}
+
+- (id)copy {
+    return [self mutableCopy];
+}
+
+- (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state
+                                  objects:(id __unsafe_unretained [])buffer
+                                    count:(NSUInteger)len {
+    NSUInteger idx = (NSUInteger)state->state;
+    if (idx >= _count || !_keys) return 0;
+    NSUInteger copied = 0;
+    while (idx < _count && copied < len) {
+        buffer[copied++] = (__bridge id)_keys[idx++];
+    }
+    state->state = (unsigned long)idx;
+    state->itemsPtr = buffer;
+    state->mutationsPtr = &_mutations;
+    return copied;
+}
+
+@end
+
+@implementation NSMutableDictionary
+
++ (instancetype)dictionaryWithCapacity:(NSUInteger)numItems {
+    return [[self alloc] initWithCapacity:numItems];
+}
+
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+    self = [super init];
+    if (self && numItems > 0) {
+        _keys = (void **)calloc(numItems, sizeof(void *));
+        _values = (void **)calloc(numItems, sizeof(void *));
+        _capacity = (_keys && _values) ? numItems : 0;
+    }
+    return self;
+}
+
+- (void)_ensureCapacity:(NSUInteger)needed {
+    if (needed <= _capacity) return;
+    NSUInteger newCap = _capacity ? _capacity * 2 : 8;
+    while (newCap < needed) newCap *= 2;
+    void **nk = (void **)realloc(_keys, newCap * sizeof(void *));
+    void **nv = (void **)realloc(_values, newCap * sizeof(void *));
+    if (nk && nv) {
+        _keys = nk;
+        _values = nv;
+        _capacity = newCap;
+    }
+}
+
+- (void)setObject:(id)anObject forKey:(id)aKey {
+    if (!aKey) return;
+    if (!anObject) {
+        [self removeObjectForKey:aKey];
+        return;
+    }
+    for (NSUInteger i = 0; i < _count; i++) {
+        id k = (__bridge id)_keys[i];
+        if (k == aKey || [k isEqual:aKey]) {
+            id oldV = (__bridge_transfer id)_values[i];
+            (void)oldV;
+            _values[i] = (__bridge_retained void *)anObject;
+            _mutations++;
+            return;
+        }
+    }
+    [self _ensureCapacity:_count + 1];
+    if (_keys && _values) {
+        id keyCopy = [aKey copy];
+        _keys[_count] = (__bridge_retained void *)keyCopy;
+        _values[_count] = (__bridge_retained void *)anObject;
+        _count++;
+        _mutations++;
+    }
+}
+
+- (void)setObject:(id)obj forKeyedSubscript:(id)key {
+    [self setObject:obj forKey:key];
+}
+
+- (void)removeObjectForKey:(id)aKey {
+    if (!aKey) return;
+    for (NSUInteger i = 0; i < _count; i++) {
+        id k = (__bridge id)_keys[i];
+        if (k == aKey || [k isEqual:aKey]) {
+            id oldK = (__bridge_transfer id)_keys[i];
+            id oldV = (__bridge_transfer id)_values[i];
+            (void)oldK;
+            (void)oldV;
+            if (i + 1 < _count) {
+                memmove(&_keys[i], &_keys[i + 1], (_count - i - 1) * sizeof(void *));
+                memmove(&_values[i], &_values[i + 1], (_count - i - 1) * sizeof(void *));
+            }
+            _count--;
+            _mutations++;
+            return;
+        }
+    }
+}
+
+- (void)removeAllObjects {
+    for (NSUInteger i = 0; i < _count; i++) {
+        id oldK = (__bridge_transfer id)_keys[i];
+        id oldV = (__bridge_transfer id)_values[i];
+        (void)oldK;
+        (void)oldV;
+    }
+    _count = 0;
+    _mutations++;
+}
+
+@end
+
+/* --- NSIndexSet & NSMutableIndexSet --- */
+
+@implementation NSIndexSet {
+@protected
+    NSUInteger *_indices;
+    NSUInteger _count;
+    NSUInteger _capacity;
+}
+
++ (instancetype)indexSet {
+    return [[self alloc] init];
+}
+
++ (instancetype)indexSetWithIndex:(NSUInteger)value {
+    NSMutableIndexSet *s = [[NSMutableIndexSet alloc] init];
+    [s addIndex:value];
+    return s;
+}
+
++ (instancetype)indexSetWithIndexesInRange:(NSRange)range {
+    NSMutableIndexSet *s = [[NSMutableIndexSet alloc] init];
+    [s addIndexesInRange:range];
+    return s;
+}
+
+- (void)dealloc {
+    free(_indices);
+}
+
+- (NSUInteger)count { return _count; }
+
+- (NSUInteger)firstIndex {
+    return _count > 0 ? _indices[0] : (NSUInteger)NSNotFound;
+}
+
+- (NSUInteger)lastIndex {
+    return _count > 0 ? _indices[_count - 1] : (NSUInteger)NSNotFound;
+}
+
+- (BOOL)containsIndex:(NSUInteger)value {
+    for (NSUInteger i = 0; i < _count; i++) {
+        if (_indices[i] == value) return YES;
+        if (_indices[i] > value) return NO;
+    }
+    return NO;
+}
+
+- (NSUInteger)indexGreaterThanIndex:(NSUInteger)value {
+    for (NSUInteger i = 0; i < _count; i++) {
+        if (_indices[i] > value) return _indices[i];
+    }
+    return (NSUInteger)NSNotFound;
+}
+
+@end
+
+@implementation NSMutableIndexSet
+
+- (void)addIndex:(NSUInteger)value {
+    NSUInteger pos = 0;
+    while (pos < _count && _indices[pos] < value) pos++;
+    if (pos < _count && _indices[pos] == value) return;
+    if (_count == _capacity) {
+        NSUInteger newCap = _capacity ? _capacity * 2 : 16;
+        NSUInteger *next = (NSUInteger *)realloc(_indices, newCap * sizeof(NSUInteger));
+        if (!next) return;
+        _indices = next;
+        _capacity = newCap;
+    }
+    if (pos < _count) {
+        memmove(&_indices[pos + 1], &_indices[pos], (_count - pos) * sizeof(NSUInteger));
+    }
+    _indices[pos] = value;
+    _count++;
+}
+
+- (void)addIndexesInRange:(NSRange)range {
+    for (NSUInteger i = 0; i < range.length; i++) {
+        [self addIndex:range.location + i];
+    }
+}
+
+- (void)removeIndex:(NSUInteger)value {
+    for (NSUInteger i = 0; i < _count; i++) {
+        if (_indices[i] == value) {
+            if (i + 1 < _count) {
+                memmove(&_indices[i], &_indices[i + 1], (_count - i - 1) * sizeof(NSUInteger));
+            }
+            _count--;
+            return;
+        }
+    }
+}
+
+- (void)removeAllIndexes {
+    _count = 0;
+}
+
+@end

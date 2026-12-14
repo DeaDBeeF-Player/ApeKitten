@@ -1,0 +1,30 @@
+#ifndef CRIOLLO_FOUNDATION_NSINDEXSET_H
+#define CRIOLLO_FOUNDATION_NSINDEXSET_H
+
+#import <Foundation/NSObject.h>
+
+@interface NSIndexSet : NSObject
+
+@property (readonly) NSUInteger count;
+@property (readonly) NSUInteger firstIndex;
+@property (readonly) NSUInteger lastIndex;
+
++ (instancetype)indexSet;
++ (instancetype)indexSetWithIndex:(NSUInteger)value;
++ (instancetype)indexSetWithIndexesInRange:(NSRange)range;
+
+- (BOOL)containsIndex:(NSUInteger)value;
+- (NSUInteger)indexGreaterThanIndex:(NSUInteger)value;
+
+@end
+
+@interface NSMutableIndexSet : NSIndexSet
+
+- (void)addIndex:(NSUInteger)value;
+- (void)addIndexesInRange:(NSRange)range;
+- (void)removeIndex:(NSUInteger)value;
+- (void)removeAllIndexes;
+
+@end
+
+#endif /* CRIOLLO_FOUNDATION_NSINDEXSET_H */

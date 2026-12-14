@@ -8,9 +8,15 @@
 
 @property (readonly, copy) NSString *absoluteString;
 @property (readonly, copy) NSString *scheme;
+@property (readonly, copy) NSString *path;
+@property (readonly, copy) NSString *lastPathComponent;
+@property (readonly, getter=isFileURL) BOOL fileURL;
 
 + (instancetype)URLWithString:(NSString *)URLString;
++ (instancetype)fileURLWithPath:(NSString *)path;
 - (instancetype)initWithString:(NSString *)URLString;
+- (instancetype)initFileURLWithPath:(NSString *)path;
+- (NSURL *)URLByAppendingPathComponent:(NSString *)pathComponent;
 
 @end
 

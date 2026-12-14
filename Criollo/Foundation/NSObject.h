@@ -26,6 +26,7 @@ typedef struct {
 - (BOOL)conformsToProtocol:(Protocol *)aProtocol;
 - (BOOL)respondsToSelector:(SEL)aSelector;
 - (id)performSelector:(SEL)aSelector withObject:(id)object;
+- (NSString *)description;
 @end
 
 NS_ROOT_CLASS

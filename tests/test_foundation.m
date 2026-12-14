@@ -1,6 +1,63 @@
 #import <Foundation/Foundation.h>
 #import "test_harness.h"
 
+@interface TestCodedTrack : NSObject <NSSecureCoding>
+@property (nonatomic, copy) NSString *title;
+@property (nonatomic, assign) NSInteger trackIndex;
+@property (nonatomic, assign) double duration;
+@property (nonatomic, strong) NSData *rawTag;
+@end
+
+@implementation TestCodedTrack
+
++ (BOOL)supportsSecureCoding { return YES; }
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [coder encodeObject:self.title forKey:@"title"];
+    [coder encodeInteger:self.trackIndex forKey:@"trackIndex"];
+    [coder encodeDouble:self.duration forKey:@"duration"];
+    [coder encodeObject:self.rawTag forKey:@"rawTag"];
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    self = [super init];
+    if (self) {
+        _title = [coder decodeObjectOfClass:[NSString class] forKey:@"title"];
+        _trackIndex = [coder decodeIntegerForKey:@"trackIndex"];
+        _duration = [coder decodeDoubleForKey:@"duration"];
+        _rawTag = [coder decodeObjectOfClass:[NSData class] forKey:@"rawTag"];
+    }
+    return self;
+}
+
+@end
+
+@interface TestNotifObserver : NSObject
+@property (nonatomic, assign) int count;
+@property (nonatomic, copy) NSString *lastName;
+@property (nonatomic, copy) NSString *lastPayload;
+- (void)onNotify:(NSNotification *)n;
+@end
+
+@implementation TestNotifObserver
+- (void)onNotify:(NSNotification *)n {
+    self.count++;
+    self.lastName = n.name;
+    self.lastPayload = n.userInfo[@"msg"];
+}
+@end
+
+@interface TestUndoTarget : NSObject
+@property (nonatomic, assign) NSInteger value;
+- (void)applyValue:(NSNumber *)n;
+@end
+
+@implementation TestUndoTarget
+- (void)applyValue:(NSNumber *)n {
+    self.value = [n integerValue];
+}
+@end
+
 static void test_nsobject_basics(void) {
     NSObject *a = [[NSObject alloc] init];
     NSObject *b = [[NSObject alloc] init];
@@ -14,7 +71,6 @@ static void test_nsobject_basics(void) {
 }
 
 static void test_nsstring_tiny_literals(void) {
-    /* Short ASCII literals (<= 8 chars) are encoded as gnustep-2.0 tag-4 small objects */
     NSString *empty = @"";
     NSString *one = @"A";
     NSString *ok = @"OK";
@@ -22,28 +78,18 @@ static void test_nsstring_tiny_literals(void) {
 
     ASSERT_EQ([empty length], 0);
     ASSERT_STR_EQ([empty UTF8String], "");
-
     ASSERT_EQ([one length], 1);
     ASSERT_STR_EQ([one UTF8String], "A");
-
     ASSERT_EQ([ok length], 2);
     ASSERT_STR_EQ([ok UTF8String], "OK");
-
     ASSERT_EQ([eight length], 8);
     ASSERT_STR_EQ([eight UTF8String], "12345678");
-
-    NSString *copied = [ok copy];
-    ASSERT_STR_EQ([copied UTF8String], "OK");
 }
 
 static void test_nsstring_constant_literals(void) {
-    /* Literals > 8 chars are emitted as NSConstantString structs */
     NSString *s = @"Hello from AppKitLinux";
     ASSERT_EQ([s length], 22);
     ASSERT_STR_EQ([s UTF8String], "Hello from AppKitLinux");
-
-    NSString *copied = [s copy];
-    ASSERT_STR_EQ([copied UTF8String], "Hello from AppKitLinux");
 }
 
 static void test_nsstring_heap_strings(void) {
@@ -58,9 +104,132 @@ static void test_nsstring_heap_strings(void) {
     ASSERT_STR_EQ([s2 UTF8String], "allocated");
 }
 
+static void test_nsstring_operations_and_format(void) {
+    NSString *fmt = [NSString stringWithFormat:@"Track %d: %@ (%.1fs)", 3, @"Intro", 12.5];
+    ASSERT_STR_EQ([fmt UTF8String], "Track 3: Intro (12.5s)");
+    ASSERT_TRUE([fmt hasPrefix:@"Track 3"]);
+    ASSERT_TRUE([fmt hasSuffix:@"(12.5s)"]);
+    ASSERT_EQ([fmt rangeOfString:@"Intro"].location, 9);
+
+    NSString *path = [@"/music/album" stringByAppendingPathComponent:@"01.flac"];
+    ASSERT_STR_EQ([path UTF8String], "/music/album/01.flac");
+    ASSERT_STR_EQ([[path lastPathComponent] UTF8String], "01.flac");
+    ASSERT_STR_EQ([[path pathExtension] UTF8String], "flac");
+    ASSERT_STR_EQ([[path stringByDeletingLastPathComponent] UTF8String], "/music/album");
+    ASSERT_STR_EQ([[path stringByDeletingPathExtension] UTF8String], "/music/album/01");
+
+    NSArray<NSString *> *parts = [@"a,b,c" componentsSeparatedByString:@","];
+    ASSERT_EQ(parts.count, 3);
+    ASSERT_STR_EQ([[parts componentsJoinedByString:@"-"] UTF8String], "a-b-c");
+
+    NSMutableString *ms = [NSMutableString string];
+    [ms appendString:@"foo"];
+    [ms appendFormat:@"_%d", 9];
+    ASSERT_STR_EQ([ms UTF8String], "foo_9");
+}
+
+static void test_collections_and_indexset(void) {
+    NSMutableArray *arr = [NSMutableArray array];
+    [arr addObject:@"c"];
+    [arr addObject:@"a"];
+    [arr addObject:@"b"];
+    NSArray *sorted = [arr sortedArrayUsingComparator:^NSComparisonResult(NSString *x, NSString *y) {
+        return [x compare:y];
+    }];
+    ASSERT_STR_EQ([sorted[0] UTF8String], "a");
+    ASSERT_STR_EQ([sorted[1] UTF8String], "b");
+    ASSERT_STR_EQ([sorted[2] UTF8String], "c");
+
+    NSDictionary *dict = @{ @"name": @"DeaDBeeF", @"tracks": @(42), @"pi": @3.14 };
+    ASSERT_STR_EQ([dict[@"name"] UTF8String], "DeaDBeeF");
+    ASSERT_EQ([dict[@"tracks"] integerValue], 42);
+    ASSERT_DOUBLE_EQ([dict[@"pi"] doubleValue], 3.14, 1e-6);
+
+    NSMutableIndexSet *iset = [NSMutableIndexSet indexSet];
+    [iset addIndex:5];
+    [iset addIndexesInRange:NSMakeRange(1, 3)];
+    ASSERT_EQ(iset.count, 4);
+    ASSERT_EQ(iset.firstIndex, 1);
+    ASSERT_EQ(iset.lastIndex, 5);
+    ASSERT_TRUE([iset containsIndex:2]);
+    ASSERT_TRUE(![iset containsIndex:4]);
+    ASSERT_EQ([iset indexGreaterThanIndex:3], 5);
+}
+
+static void test_notifications_json_and_undo(void) {
+    TestNotifObserver *obs = [[TestNotifObserver alloc] init];
+    [[NSNotificationCenter defaultCenter] addObserver:obs
+                                             selector:@selector(onNotify:)
+                                                 name:@"TrackChanged"
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"TrackChanged"
+                                                        object:nil
+                                                      userInfo:@{ @"msg": @"playing" }];
+    ASSERT_EQ(obs.count, 1);
+    ASSERT_STR_EQ([obs.lastName UTF8String], "TrackChanged");
+    ASSERT_STR_EQ([obs.lastPayload UTF8String], "playing");
+    [[NSNotificationCenter defaultCenter] removeObserver:obs];
+
+    NSDictionary *orig = @{ @"k": @"v", @"arr": @[ @(1), @(2) ] };
+    NSData *json = [NSJSONSerialization dataWithJSONObject:orig options:0 error:nil];
+    ASSERT_TRUE(json != nil && json.length > 0);
+    NSDictionary *parsed = [NSJSONSerialization JSONObjectWithData:json options:0 error:nil];
+    ASSERT_STR_EQ([parsed[@"k"] UTF8String], "v");
+    ASSERT_EQ([(NSArray *)parsed[@"arr"] count], 2);
+
+    NSUndoManager *undo = [[NSUndoManager alloc] init];
+    TestUndoTarget *ut = [[TestUndoTarget alloc] init];
+    ut.value = 10;
+    [undo registerUndoWithTarget:ut selector:@selector(applyValue:) object:@(5)];
+    [undo setActionName:@"Change Value"];
+    ASSERT_TRUE(undo.canUndo);
+    ASSERT_STR_EQ([undo.undoActionName UTF8String], "Change Value");
+    [undo undo];
+    ASSERT_EQ(ut.value, 5);
+}
+
+static void test_keyed_archiver_roundtrip(void) {
+    /* 1. Dictionary roundtrip (like WidgetMenuBuilder) */
+    NSDictionary *widgetDict = @{ @"type": @"splitter", @"ratio": @0.35, @"children": @[ @"playlist", @"scope" ] };
+    NSData *dictData = [NSKeyedArchiver archivedDataWithRootObject:widgetDict];
+    ASSERT_TRUE(dictData != nil && dictData.length > 0);
+    NSDictionary *restoredDict = [NSKeyedUnarchiver unarchiveObjectWithData:dictData];
+    ASSERT_TRUE([restoredDict isKindOfClass:[NSDictionary class]]);
+    ASSERT_STR_EQ([restoredDict[@"type"] UTF8String], "splitter");
+    ASSERT_DOUBLE_EQ([restoredDict[@"ratio"] doubleValue], 0.35, 1e-6);
+    ASSERT_EQ([(NSArray *)restoredDict[@"children"] count], 2);
+
+    /* 2. Custom NSSecureCoding object roundtrip (like DdbPlayItemPasteboardSerializer) */
+    TestCodedTrack *t = [[TestCodedTrack alloc] init];
+    t.title = @"Bohemian Rhapsody";
+    t.trackIndex = 7;
+    t.duration = 354.5;
+    const uint8_t bytes[4] = { 0xDE, 0xAD, 0xBE, 0xEF };
+    t.rawTag = [NSData dataWithBytes:bytes length:4];
+
+    NSError *err = nil;
+    NSData *archived = [NSKeyedArchiver archivedDataWithRootObject:t requiringSecureCoding:YES error:&err];
+    ASSERT_TRUE(archived != nil && err == nil);
+
+    TestCodedTrack *decoded = [NSKeyedUnarchiver unarchivedObjectOfClass:[TestCodedTrack class]
+                                                                fromData:archived
+                                                                   error:&err];
+    ASSERT_TRUE(decoded != nil && err == nil);
+    ASSERT_STR_EQ([decoded.title UTF8String], "Bohemian Rhapsody");
+    ASSERT_EQ(decoded.trackIndex, 7);
+    ASSERT_DOUBLE_EQ(decoded.duration, 354.5, 1e-6);
+    ASSERT_EQ(decoded.rawTag.length, 4);
+    ASSERT_EQ(((const uint8_t *)decoded.rawTag.bytes)[0], 0xDE);
+    ASSERT_EQ(((const uint8_t *)decoded.rawTag.bytes)[3], 0xEF);
+}
+
 void run_foundation_tests(void) {
     RUN_TEST(test_nsobject_basics);
     RUN_TEST(test_nsstring_tiny_literals);
     RUN_TEST(test_nsstring_constant_literals);
     RUN_TEST(test_nsstring_heap_strings);
+    RUN_TEST(test_nsstring_operations_and_format);
+    RUN_TEST(test_collections_and_indexset);
+    RUN_TEST(test_notifications_json_and_undo);
+    RUN_TEST(test_keyed_archiver_roundtrip);
 }

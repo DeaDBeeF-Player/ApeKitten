@@ -15,6 +15,9 @@ CORE_OBJS := \
 	$(BUILD_DIR)/objc_msgSend_aarch64.o \
 	$(BUILD_DIR)/dispatch_glib_bridge.o \
 	$(BUILD_DIR)/Foundation.o \
+	$(BUILD_DIR)/NSCollections.o \
+	$(BUILD_DIR)/NSServices.o \
+	$(BUILD_DIR)/NSKeyedArchiver.o \
 	$(BUILD_DIR)/NSFoundationNet.o \
 	$(BUILD_DIR)/NSGraphics.o \
 	$(BUILD_DIR)/NSView.o \
@@ -52,6 +55,15 @@ $(BUILD_DIR)/dispatch_glib_bridge.o: runtime/dispatch_glib_bridge.c | $(BUILD_DI
 
 $(BUILD_DIR)/Foundation.o: Criollo/Foundation/Foundation.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSCollections.o: Criollo/Foundation/NSCollections.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSServices.o: Criollo/Foundation/NSServices.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSKeyedArchiver.o: Criollo/Foundation/NSKeyedArchiver.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/NSFoundationNet.o: Criollo/Foundation/NSFoundationNet.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@

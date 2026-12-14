@@ -1,5 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
+#import <ctype.h>
+#import <stdarg.h>
 #import <stdio.h>
 #import <stdlib.h>
 #import <string.h>
@@ -100,20 +102,129 @@
     return ((PerformFn)(void *)imp)(self, aSelector, object);
 }
 
-@end
-
-@implementation NSNotification
-
-+ (instancetype)notificationWithName:(NSString *)aName object:(id)anObject {
-    NSNotification *n = [[self alloc] init];
-    if (n) {
-        n->_name = [aName copy];
-        n->_object = anObject;
-    }
-    return n;
+- (NSString *)description {
+    char buf[128];
+    snprintf(buf, sizeof(buf), "<%s: %p>", class_getName(object_getClass(self)), (__bridge void *)self);
+    return [NSString stringWithUTF8String:buf];
 }
 
 @end
+
+/* --- Format helper supporting %@ and standard printf specifiers --- */
+
+typedef struct {
+    char *buf;
+    size_t len;
+    size_t cap;
+} _CRStrBuf;
+
+static void _cr_sb_append(_CRStrBuf *sb, const char *s, size_t n) {
+    if (!s || n == 0) return;
+    if (sb->len + n + 1 > sb->cap) {
+        size_t newCap = sb->cap ? sb->cap * 2 : 128;
+        while (newCap < sb->len + n + 1) newCap *= 2;
+        char *next = (char *)realloc(sb->buf, newCap);
+        if (!next) return;
+        sb->buf = next;
+        sb->cap = newCap;
+    }
+    memcpy(sb->buf + sb->len, s, n);
+    sb->len += n;
+    sb->buf[sb->len] = '\0';
+}
+
+static NSString *_cr_format_string(NSString *format, va_list ap) {
+    if (!format) return @"";
+    const char *fmt = [format UTF8String];
+    if (!fmt) return @"";
+
+    _CRStrBuf sb = { NULL, 0, 0 };
+    _cr_sb_append(&sb, "", 0);
+
+    const char *p = fmt;
+    while (*p) {
+        if (*p != '%') {
+            const char *start = p;
+            while (*p && *p != '%') p++;
+            _cr_sb_append(&sb, start, (size_t)(p - start));
+            continue;
+        }
+        const char *specStart = p++;
+        if (*p == '%') {
+            _cr_sb_append(&sb, "%", 1);
+            p++;
+            continue;
+        }
+        /* Parse flags, width, precision, length */
+        while (*p && strchr("-+ #0", *p)) p++;
+        while (*p && isdigit((unsigned char)*p)) p++;
+        if (*p == '.') {
+            p++;
+            while (*p && isdigit((unsigned char)*p)) p++;
+        }
+        int lCount = 0;
+        int isZ = 0;
+        if (*p == 'l') {
+            lCount++; p++;
+            if (*p == 'l') { lCount++; p++; }
+        } else if (*p == 'z') {
+            isZ = 1; p++;
+        } else if (*p == 'h') {
+            p++;
+            if (*p == 'h') p++;
+        }
+
+        char conv = *p;
+        if (!conv) break;
+        p++;
+
+        if (conv == '@') {
+            id obj = va_arg(ap, id);
+            const char *desc = obj ? [[obj description] UTF8String] : "(null)";
+            _cr_sb_append(&sb, desc, strlen(desc));
+            continue;
+        }
+
+        char spec[64];
+        size_t slen = (size_t)(p - specStart);
+        if (slen >= sizeof(spec)) slen = sizeof(spec) - 1;
+        memcpy(spec, specStart, slen);
+        spec[slen] = '\0';
+
+        char tmp[256];
+        int written = 0;
+        if (conv == 's') {
+            const char *s = va_arg(ap, const char *);
+            if (!s) s = "(null)";
+            _cr_sb_append(&sb, s, strlen(s));
+            continue;
+        } else if (conv == 'c') {
+            int c = va_arg(ap, int);
+            written = snprintf(tmp, sizeof(tmp), spec, c);
+        } else if (conv == 'd' || conv == 'i') {
+            if (isZ) written = snprintf(tmp, sizeof(tmp), spec, va_arg(ap, ssize_t));
+            else if (lCount == 2) written = snprintf(tmp, sizeof(tmp), spec, va_arg(ap, long long));
+            else if (lCount == 1) written = snprintf(tmp, sizeof(tmp), spec, va_arg(ap, long));
+            else written = snprintf(tmp, sizeof(tmp), spec, va_arg(ap, int));
+        } else if (conv == 'u' || conv == 'x' || conv == 'X' || conv == 'o') {
+            if (isZ) written = snprintf(tmp, sizeof(tmp), spec, va_arg(ap, size_t));
+            else if (lCount == 2) written = snprintf(tmp, sizeof(tmp), spec, va_arg(ap, unsigned long long));
+            else if (lCount == 1) written = snprintf(tmp, sizeof(tmp), spec, va_arg(ap, unsigned long));
+            else written = snprintf(tmp, sizeof(tmp), spec, va_arg(ap, unsigned int));
+        } else if (conv == 'f' || conv == 'F' || conv == 'e' || conv == 'E' || conv == 'g' || conv == 'G') {
+            written = snprintf(tmp, sizeof(tmp), spec, va_arg(ap, double));
+        } else if (conv == 'p') {
+            written = snprintf(tmp, sizeof(tmp), spec, va_arg(ap, void *));
+        }
+        if (written > 0) {
+            _cr_sb_append(&sb, tmp, (size_t)written);
+        }
+    }
+
+    NSString *result = sb.buf ? [NSString stringWithUTF8String:sb.buf] : @"";
+    free(sb.buf);
+    return result;
+}
 
 /* Internal heap-backed NSString subclass so NSString itself has no ivars
  * (allowing NSConstantString to match Clang's gnustep-2.0 static layout). */
@@ -150,12 +261,32 @@
 
 @implementation NSString
 
++ (instancetype)string {
+    return @"";
+}
+
 + (instancetype)stringWithUTF8String:(const char *)nullTerminatedCString {
     return [[_NSHeapString alloc] initWithUTF8String:nullTerminatedCString];
 }
 
++ (instancetype)stringWithString:(NSString *)string {
+    return [self stringWithUTF8String:string ? [string UTF8String] : ""];
+}
+
++ (instancetype)stringWithFormat:(NSString *)format, ... {
+    va_list ap;
+    va_start(ap, format);
+    NSString *res = _cr_format_string(format, ap);
+    va_end(ap);
+    return res;
+}
+
 - (instancetype)initWithUTF8String:(const char *)nullTerminatedCString {
     return [[_NSHeapString alloc] initWithUTF8String:nullTerminatedCString];
+}
+
+- (instancetype)initWithString:(NSString *)aString {
+    return [[_NSHeapString alloc] initWithUTF8String:aString ? [aString UTF8String] : ""];
 }
 
 - (const char *)UTF8String {
@@ -166,12 +297,208 @@
     return 0;
 }
 
+- (NSString *)description {
+    return self;
+}
+
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (!object || ![object isKindOfClass:[NSString class]]) return NO;
+    return [self isEqualToString:(NSString *)object];
+}
+
+- (BOOL)isEqualToString:(NSString *)aString {
+    if (!aString) return NO;
+    if (self == aString) return YES;
+    return strcmp([self UTF8String], [aString UTF8String]) == 0;
+}
+
+- (NSUInteger)hash {
+    const unsigned char *s = (const unsigned char *)[self UTF8String];
+    uint64_t h = 1469598103934665603ULL;
+    while (*s) {
+        h ^= (uint64_t)(*s++);
+        h *= 1099511628211ULL;
+    }
+    return (NSUInteger)h;
+}
+
+- (NSComparisonResult)compare:(NSString *)string {
+    if (!string) return NSOrderedDescending;
+    int cmp = strcmp([self UTF8String], [string UTF8String]);
+    if (cmp < 0) return NSOrderedAscending;
+    if (cmp > 0) return NSOrderedDescending;
+    return NSOrderedSame;
+}
+
+- (BOOL)hasPrefix:(NSString *)str {
+    if (!str) return NO;
+    const char *a = [self UTF8String];
+    const char *b = [str UTF8String];
+    size_t blen = strlen(b);
+    return strncmp(a, b, blen) == 0;
+}
+
+- (BOOL)hasSuffix:(NSString *)str {
+    if (!str) return NO;
+    const char *a = [self UTF8String];
+    const char *b = [str UTF8String];
+    size_t alen = strlen(a);
+    size_t blen = strlen(b);
+    if (blen > alen) return NO;
+    return strcmp(a + alen - blen, b) == 0;
+}
+
+- (NSRange)rangeOfString:(NSString *)searchString {
+    if (!searchString) return NSMakeRange((NSUInteger)NSNotFound, 0);
+    const char *a = [self UTF8String];
+    const char *b = [searchString UTF8String];
+    size_t blen = strlen(b);
+    if (blen == 0) return NSMakeRange((NSUInteger)NSNotFound, 0);
+    const char *found = strstr(a, b);
+    if (!found) return NSMakeRange((NSUInteger)NSNotFound, 0);
+    return NSMakeRange((NSUInteger)(found - a), blen);
+}
+
+- (NSString *)substringFromIndex:(NSUInteger)from {
+    const char *s = [self UTF8String];
+    size_t len = strlen(s);
+    if (from >= len) return @"";
+    return [NSString stringWithUTF8String:s + from];
+}
+
+- (NSString *)substringToIndex:(NSUInteger)to {
+    return [self substringWithRange:NSMakeRange(0, to)];
+}
+
+- (NSString *)substringWithRange:(NSRange)range {
+    const char *s = [self UTF8String];
+    size_t len = strlen(s);
+    if (range.location >= len || range.length == 0) return @"";
+    size_t n = range.length;
+    if (range.location + n > len) n = len - range.location;
+    char *buf = (char *)malloc(n + 1);
+    if (!buf) return @"";
+    memcpy(buf, s + range.location, n);
+    buf[n] = '\0';
+    NSString *res = [NSString stringWithUTF8String:buf];
+    free(buf);
+    return res;
+}
+
+- (NSString *)stringByAppendingString:(NSString *)aString {
+    const char *a = [self UTF8String];
+    const char *b = aString ? [aString UTF8String] : "";
+    size_t al = strlen(a), bl = strlen(b);
+    char *buf = (char *)malloc(al + bl + 1);
+    if (!buf) return @"";
+    memcpy(buf, a, al);
+    memcpy(buf + al, b, bl + 1);
+    NSString *res = [NSString stringWithUTF8String:buf];
+    free(buf);
+    return res;
+}
+
+- (NSString *)stringByAppendingPathComponent:(NSString *)str {
+    if (!str || str.length == 0) return [self copy];
+    const char *a = [self UTF8String];
+    const char *b = [str UTF8String];
+    size_t al = strlen(a);
+    while (al > 1 && a[al - 1] == '/') al--;
+    while (*b == '/') b++;
+    size_t bl = strlen(b);
+    if (al == 0) return [NSString stringWithUTF8String:b];
+    int needSlash = (a[al - 1] != '/');
+    char *buf = (char *)malloc(al + (size_t)needSlash + bl + 1);
+    if (!buf) return @"";
+    memcpy(buf, a, al);
+    if (needSlash) buf[al] = '/';
+    memcpy(buf + al + needSlash, b, bl + 1);
+    NSString *res = [NSString stringWithUTF8String:buf];
+    free(buf);
+    return res;
+}
+
+- (NSString *)lastPathComponent {
+    const char *s = [self UTF8String];
+    size_t len = strlen(s);
+    while (len > 1 && s[len - 1] == '/') len--;
+    if (len == 0) return @"";
+    const char *slash = NULL;
+    for (size_t i = len; i > 0; i--) {
+        if (s[i - 1] == '/') { slash = s + i; break; }
+    }
+    if (!slash) return [self substringToIndex:len];
+    return [self substringWithRange:NSMakeRange((NSUInteger)(slash - s), len - (size_t)(slash - s))];
+}
+
+- (NSString *)pathExtension {
+    NSString *last = [self lastPathComponent];
+    const char *s = [last UTF8String];
+    const char *dot = strrchr(s, '.');
+    if (!dot || dot == s || dot[1] == '\0') return @"";
+    return [NSString stringWithUTF8String:dot + 1];
+}
+
+- (NSString *)stringByDeletingLastPathComponent {
+    const char *s = [self UTF8String];
+    size_t len = strlen(s);
+    while (len > 1 && s[len - 1] == '/') len--;
+    for (size_t i = len; i > 0; i--) {
+        if (s[i - 1] == '/') {
+            if (i == 1) return @"/";
+            return [self substringToIndex:i - 1];
+        }
+    }
+    return @"";
+}
+
+- (NSString *)stringByDeletingPathExtension {
+    const char *s = [self UTF8String];
+    const char *slash = strrchr(s, '/');
+    const char *dot = strrchr(s, '.');
+    if (!dot || (slash && dot < slash) || dot == s) return [self copy];
+    return [self substringToIndex:(NSUInteger)(dot - s)];
+}
+
+- (NSString *)lowercaseString {
+    const char *s = [self UTF8String];
+    size_t len = strlen(s);
+    char *buf = (char *)malloc(len + 1);
+    if (!buf) return @"";
+    for (size_t i = 0; i < len; i++) buf[i] = (char)tolower((unsigned char)s[i]);
+    buf[len] = '\0';
+    NSString *res = [NSString stringWithUTF8String:buf];
+    free(buf);
+    return res;
+}
+
+- (NSString *)uppercaseString {
+    const char *s = [self UTF8String];
+    size_t len = strlen(s);
+    char *buf = (char *)malloc(len + 1);
+    if (!buf) return @"";
+    for (size_t i = 0; i < len; i++) buf[i] = (char)toupper((unsigned char)s[i]);
+    buf[len] = '\0';
+    NSString *res = [NSString stringWithUTF8String:buf];
+    free(buf);
+    return res;
+}
+
+- (int)intValue { return atoi([self UTF8String]); }
+- (NSInteger)integerValue { return (NSInteger)strtoll([self UTF8String], NULL, 10); }
+- (double)doubleValue { return strtod([self UTF8String], NULL); }
+- (float)floatValue { return (float)strtod([self UTF8String], NULL); }
+- (BOOL)boolValue {
+    const char *s = [self UTF8String];
+    while (*s == ' ' || *s == '\t') s++;
+    return (*s == 'Y' || *s == 'y' || *s == 'T' || *s == 't' || (*s >= '1' && *s <= '9'));
+}
+
 - (NSString *)stringByTrimmingCharactersInSet:(NSCharacterSet *)set {
     (void)set;
     const char *s = [self UTF8String];
-    if (!s) {
-        return @"";
-    }
+    if (!s) return @"";
     size_t start = 0;
     size_t end = strlen(s);
     while (start < end && (s[start] == ' ' || s[start] == '\t' || s[start] == '\n' || s[start] == '\r')) {
@@ -180,16 +507,130 @@
     while (end > start && (s[end - 1] == ' ' || s[end - 1] == '\t' || s[end - 1] == '\n' || s[end - 1] == '\r')) {
         end--;
     }
-    size_t len = end - start;
-    char *buf = (char *)malloc(len + 1);
-    if (!buf) {
-        return @"";
+    return [self substringWithRange:NSMakeRange(start, end - start)];
+}
+
+- (NSString *)stringByReplacingOccurrencesOfString:(NSString *)target withString:(NSString *)replacement {
+    if (!target || target.length == 0) return [self copy];
+    const char *s = [self UTF8String];
+    const char *t = [target UTF8String];
+    const char *r = replacement ? [replacement UTF8String] : "";
+    size_t tlen = strlen(t), rlen = strlen(r);
+
+    _CRStrBuf sb = { NULL, 0, 0 };
+    _cr_sb_append(&sb, "", 0);
+    const char *p = s;
+    const char *hit;
+    while ((hit = strstr(p, t)) != NULL) {
+        _cr_sb_append(&sb, p, (size_t)(hit - p));
+        _cr_sb_append(&sb, r, rlen);
+        p = hit + tlen;
     }
-    memcpy(buf, s + start, len);
-    buf[len] = '\0';
-    NSString *result = [NSString stringWithUTF8String:buf];
-    free(buf);
-    return result;
+    _cr_sb_append(&sb, p, strlen(p));
+    NSString *res = sb.buf ? [NSString stringWithUTF8String:sb.buf] : @"";
+    free(sb.buf);
+    return res;
+}
+
+- (NSArray<NSString *> *)componentsSeparatedByString:(NSString *)separator {
+    NSMutableArray<NSString *> *parts = [NSMutableArray array];
+    const char *s = [self UTF8String];
+    const char *sep = separator ? [separator UTF8String] : "";
+    size_t seplen = strlen(sep);
+    if (seplen == 0) {
+        [parts addObject:[self copy]];
+        return parts;
+    }
+    const char *p = s;
+    const char *hit;
+    while ((hit = strstr(p, sep)) != NULL) {
+        size_t n = (size_t)(hit - p);
+        char *buf = (char *)malloc(n + 1);
+        if (buf) {
+            memcpy(buf, p, n);
+            buf[n] = '\0';
+            [parts addObject:[NSString stringWithUTF8String:buf]];
+            free(buf);
+        }
+        p = hit + seplen;
+    }
+    [parts addObject:[NSString stringWithUTF8String:p]];
+    return parts;
+}
+
+@end
+
+@implementation NSMutableString {
+    char *_buf;
+    size_t _len;
+    size_t _cap;
+}
+
++ (instancetype)string {
+    return [self stringWithCapacity:32];
+}
+
++ (instancetype)stringWithCapacity:(NSUInteger)capacity {
+    NSMutableString *ms = [[self alloc] init];
+    if (ms) {
+        size_t cap = capacity > 16 ? (size_t)capacity + 1 : 32;
+        ms->_buf = (char *)calloc(1, cap);
+        ms->_cap = cap;
+        ms->_len = 0;
+    }
+    return ms;
+}
+
+- (void)dealloc {
+    free(_buf);
+}
+
+- (const char *)UTF8String {
+    return _buf ? _buf : "";
+}
+
+- (NSUInteger)length {
+    return (NSUInteger)_len;
+}
+
+- (void)_ensureCapacity:(size_t)needed {
+    if (needed <= _cap) return;
+    size_t newCap = _cap ? _cap * 2 : 32;
+    while (newCap < needed) newCap *= 2;
+    char *next = (char *)realloc(_buf, newCap);
+    if (next) {
+        _buf = next;
+        _cap = newCap;
+    }
+}
+
+- (void)appendString:(NSString *)aString {
+    if (!aString) return;
+    const char *s = [aString UTF8String];
+    size_t slen = strlen(s);
+    [self _ensureCapacity:_len + slen + 1];
+    if (_buf) {
+        memcpy(_buf + _len, s, slen + 1);
+        _len += slen;
+    }
+}
+
+- (void)appendFormat:(NSString *)format, ... {
+    va_list ap;
+    va_start(ap, format);
+    NSString *s = _cr_format_string(format, ap);
+    va_end(ap);
+    [self appendString:s];
+}
+
+- (void)setString:(NSString *)aString {
+    _len = 0;
+    if (_buf) _buf[0] = '\0';
+    [self appendString:aString];
+}
+
+- (id)copy {
+    return [NSString stringWithUTF8String:[self UTF8String]];
 }
 
 @end
@@ -264,9 +705,12 @@ static void _foundation_register_small_strings(void) {
 }
 
 void NSLog(NSString *format, ...) {
-    if (format) {
-        fprintf(stderr, "%s\n", [format UTF8String]);
-    }
+    if (!format) return;
+    va_list ap;
+    va_start(ap, format);
+    NSString *msg = _cr_format_string(format, ap);
+    va_end(ap);
+    fprintf(stderr, "%s\n", [msg UTF8String]);
 }
 
 Class NSClassFromString(NSString *aClassName) {

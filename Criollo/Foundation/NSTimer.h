@@ -1,0 +1,23 @@
+#ifndef CRIOLLO_FOUNDATION_NSTIMER_H
+#define CRIOLLO_FOUNDATION_NSTIMER_H
+
+#import <Foundation/NSObject.h>
+
+typedef double NSTimeInterval;
+
+@interface NSTimer : NSObject
+
+@property (readonly, getter=isValid) BOOL valid;
+@property (readonly, strong) id userInfo;
+
++ (NSTimer *)scheduledTimerWithTimeInterval:(NSTimeInterval)ti
+                                     target:(id)aTarget
+                                   selector:(SEL)aSelector
+                                   userInfo:(id)userInfo
+                                    repeats:(BOOL)yesOrNo;
+
+- (void)invalidate;
+
+@end
+
+#endif /* CRIOLLO_FOUNDATION_NSTIMER_H */

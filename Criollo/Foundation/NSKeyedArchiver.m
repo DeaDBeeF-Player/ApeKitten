@@ -1,0 +1,304 @@
+#import <Foundation/Foundation.h>
+#import <glib.h>
+#import <stdlib.h>
+#import <string.h>
+
+/*
+ * Real keyed archiver/unarchiver backed by a typed JSON envelope + base64 binary data.
+ * Supports NSString, NSNumber, NSData, NSArray, NSDictionary, NSURL, and any custom
+ * NSCoding / NSSecureCoding class via NSClassFromString + initWithCoder: / encodeWithCoder:.
+ */
+
+@interface _CRKeyedCoder : NSCoder {
+@public
+    NSMutableDictionary *_dict;
+    NSMutableArray *_decodedBuffers;
+}
+- (instancetype)initWithDictionary:(NSMutableDictionary *)dict;
+@end
+
+static id _cr_archive_value(id obj);
+static id _cr_unarchive_value(id val);
+
+static id _cr_archive_value(id obj) {
+    if (!obj) {
+        return nil;
+    }
+    if ([obj isKindOfClass:[NSString class]]) {
+        return @{ @"$t": @"str", @"v": (NSString *)obj };
+    }
+    if ([obj isKindOfClass:[NSNumber class]]) {
+        return @{ @"$t": @"num", @"v": (NSNumber *)obj };
+    }
+    if ([obj isKindOfClass:[NSData class]]) {
+        NSData *d = (NSData *)obj;
+        gchar *b64 = g_base64_encode((const guchar *)d.bytes, (gsize)d.length);
+        NSString *s = b64 ? [NSString stringWithUTF8String:b64] : @"";
+        g_free(b64);
+        return @{ @"$t": @"data", @"v": s };
+    }
+    if ([obj isKindOfClass:[NSURL class]]) {
+        NSURL *u = (NSURL *)obj;
+        return @{ @"$t": @"url", @"v": u.absoluteString ? u.absoluteString : @"" };
+    }
+    if ([obj isKindOfClass:[NSArray class]]) {
+        NSArray *arr = (NSArray *)obj;
+        NSMutableArray *items = [NSMutableArray arrayWithCapacity:arr.count];
+        for (NSUInteger i = 0; i < arr.count; i++) {
+            id enc = _cr_archive_value(arr[i]);
+            if (enc) [items addObject:enc];
+        }
+        return @{ @"$t": @"arr", @"v": items };
+    }
+    if ([obj isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *dict = (NSDictionary *)obj;
+        NSMutableDictionary *out = [NSMutableDictionary dictionaryWithCapacity:dict.count];
+        for (id k in dict) {
+            id enc = _cr_archive_value([dict objectForKey:k]);
+            if (enc) [out setObject:enc forKey:[k description]];
+        }
+        return @{ @"$t": @"dict", @"v": out };
+    }
+    if ([obj respondsToSelector:@selector(encodeWithCoder:)]) {
+        NSMutableDictionary *fields = [NSMutableDictionary dictionary];
+        _CRKeyedCoder *coder = [[_CRKeyedCoder alloc] initWithDictionary:fields];
+        [(id<NSCoding>)obj encodeWithCoder:coder];
+        NSString *clsName = NSStringFromClass([obj class]);
+        return @{ @"$t": @"obj", @"c": clsName ? clsName : @"NSObject", @"v": fields };
+    }
+    return nil;
+}
+
+static id _cr_unarchive_value(id val) {
+    if (!val || ![val isKindOfClass:[NSDictionary class]]) {
+        return nil;
+    }
+    NSDictionary *env = (NSDictionary *)val;
+    NSString *t = [env objectForKey:@"$t"];
+    id v = [env objectForKey:@"v"];
+    if (!t) return nil;
+
+    if ([t isEqualToString:@"str"]) {
+        return [v isKindOfClass:[NSString class]] ? v : nil;
+    }
+    if ([t isEqualToString:@"num"]) {
+        return [v isKindOfClass:[NSNumber class]] ? v : nil;
+    }
+    if ([t isEqualToString:@"data"]) {
+        if (![v isKindOfClass:[NSString class]]) return nil;
+        gsize outLen = 0;
+        guchar *raw = g_base64_decode([(NSString *)v UTF8String], &outLen);
+        NSData *data = raw ? [NSData dataWithBytes:raw length:(NSUInteger)outLen] : [NSData dataWithBytes:"" length:0];
+        g_free(raw);
+        return data;
+    }
+    if ([t isEqualToString:@"url"]) {
+        return [v isKindOfClass:[NSString class]] ? [NSURL URLWithString:(NSString *)v] : nil;
+    }
+    if ([t isEqualToString:@"arr"]) {
+        if (![v isKindOfClass:[NSArray class]]) return nil;
+        NSArray *items = (NSArray *)v;
+        NSMutableArray *res = [NSMutableArray arrayWithCapacity:items.count];
+        for (NSUInteger i = 0; i < items.count; i++) {
+            id dec = _cr_unarchive_value(items[i]);
+            if (dec) [res addObject:dec];
+        }
+        return res;
+    }
+    if ([t isEqualToString:@"dict"]) {
+        if (![v isKindOfClass:[NSDictionary class]]) return nil;
+        NSDictionary *raw = (NSDictionary *)v;
+        NSMutableDictionary *res = [NSMutableDictionary dictionaryWithCapacity:raw.count];
+        for (NSString *k in raw) {
+            id dec = _cr_unarchive_value([raw objectForKey:k]);
+            if (dec) [res setObject:dec forKey:k];
+        }
+        return res;
+    }
+    if ([t isEqualToString:@"obj"]) {
+        NSString *clsName = [env objectForKey:@"c"];
+        Class cls = NSClassFromString(clsName);
+        if (!cls || ![v isKindOfClass:[NSDictionary class]]) return nil;
+        _CRKeyedCoder *coder = [[_CRKeyedCoder alloc] initWithDictionary:[(NSDictionary *)v mutableCopy]];
+        id inst = [(id<NSCoding>)[cls alloc] initWithCoder:coder];
+        return inst;
+    }
+    return nil;
+}
+
+@implementation NSCoder
+
+- (BOOL)allowsKeyedCoding { return YES; }
+
+- (void)encodeObject:(id)object forKey:(NSString *)key { (void)object; (void)key; }
+- (void)encodeBool:(BOOL)value forKey:(NSString *)key { (void)value; (void)key; }
+- (void)encodeInt:(int)value forKey:(NSString *)key { (void)value; (void)key; }
+- (void)encodeInteger:(NSInteger)value forKey:(NSString *)key { (void)value; (void)key; }
+- (void)encodeInt64:(int64_t)value forKey:(NSString *)key { (void)value; (void)key; }
+- (void)encodeFloat:(float)value forKey:(NSString *)key { (void)value; (void)key; }
+- (void)encodeDouble:(double)value forKey:(NSString *)key { (void)value; (void)key; }
+- (void)encodeBytes:(const uint8_t *)bytes length:(NSUInteger)length forKey:(NSString *)key { (void)bytes; (void)length; (void)key; }
+
+- (BOOL)containsValueForKey:(NSString *)key { (void)key; return NO; }
+- (id)decodeObjectForKey:(NSString *)key { (void)key; return nil; }
+- (id)decodeObjectOfClass:(Class)aClass forKey:(NSString *)key { (void)aClass; (void)key; return nil; }
+- (BOOL)decodeBoolForKey:(NSString *)key { (void)key; return NO; }
+- (int)decodeIntForKey:(NSString *)key { (void)key; return 0; }
+- (NSInteger)decodeIntegerForKey:(NSString *)key { (void)key; return 0; }
+- (int64_t)decodeInt64ForKey:(NSString *)key { (void)key; return 0; }
+- (float)decodeFloatForKey:(NSString *)key { (void)key; return 0.0f; }
+- (double)decodeDoubleForKey:(NSString *)key { (void)key; return 0.0; }
+- (const uint8_t *)decodeBytesForKey:(NSString *)key returnedLength:(NSUInteger *)lengthp {
+    (void)key;
+    if (lengthp) *lengthp = 0;
+    return NULL;
+}
+
+@end
+
+@implementation _CRKeyedCoder
+
+- (instancetype)initWithDictionary:(NSMutableDictionary *)dict {
+    self = [super init];
+    if (self) {
+        _dict = dict ? dict : [NSMutableDictionary dictionary];
+        _decodedBuffers = [NSMutableArray array];
+    }
+    return self;
+}
+
+- (void)encodeObject:(id)object forKey:(NSString *)key {
+    if (!key || !object) return;
+    id enc = _cr_archive_value(object);
+    if (enc) [_dict setObject:enc forKey:key];
+}
+
+- (void)encodeBool:(BOOL)value forKey:(NSString *)key {
+    if (key) [_dict setObject:@{ @"$t": @"num", @"v": @(value) } forKey:key];
+}
+
+- (void)encodeInt:(int)value forKey:(NSString *)key {
+    if (key) [_dict setObject:@{ @"$t": @"num", @"v": @(value) } forKey:key];
+}
+
+- (void)encodeInteger:(NSInteger)value forKey:(NSString *)key {
+    if (key) [_dict setObject:@{ @"$t": @"num", @"v": @(value) } forKey:key];
+}
+
+- (void)encodeInt64:(int64_t)value forKey:(NSString *)key {
+    if (key) [_dict setObject:@{ @"$t": @"num", @"v": [NSNumber numberWithLongLong:value] } forKey:key];
+}
+
+- (void)encodeFloat:(float)value forKey:(NSString *)key {
+    if (key) [_dict setObject:@{ @"$t": @"num", @"v": [NSNumber numberWithDouble:(double)value] } forKey:key];
+}
+
+- (void)encodeDouble:(double)value forKey:(NSString *)key {
+    if (key) [_dict setObject:@{ @"$t": @"num", @"v": [NSNumber numberWithDouble:value] } forKey:key];
+}
+
+- (void)encodeBytes:(const uint8_t *)bytes length:(NSUInteger)length forKey:(NSString *)key {
+    if (!key) return;
+    NSData *d = [NSData dataWithBytes:bytes length:length];
+    [self encodeObject:d forKey:key];
+}
+
+- (BOOL)containsValueForKey:(NSString *)key {
+    return key && [_dict objectForKey:key] != nil;
+}
+
+- (id)decodeObjectForKey:(NSString *)key {
+    if (!key) return nil;
+    return _cr_unarchive_value([_dict objectForKey:key]);
+}
+
+- (id)decodeObjectOfClass:(Class)aClass forKey:(NSString *)key {
+    id obj = [self decodeObjectForKey:key];
+    if (obj && aClass && ![obj isKindOfClass:aClass]) {
+        return nil;
+    }
+    return obj;
+}
+
+- (BOOL)decodeBoolForKey:(NSString *)key {
+    id v = [self decodeObjectForKey:key];
+    return [v isKindOfClass:[NSNumber class]] ? [(NSNumber *)v boolValue] : NO;
+}
+
+- (int)decodeIntForKey:(NSString *)key {
+    id v = [self decodeObjectForKey:key];
+    return [v isKindOfClass:[NSNumber class]] ? [(NSNumber *)v intValue] : 0;
+}
+
+- (NSInteger)decodeIntegerForKey:(NSString *)key {
+    id v = [self decodeObjectForKey:key];
+    return [v isKindOfClass:[NSNumber class]] ? [(NSNumber *)v integerValue] : 0;
+}
+
+- (int64_t)decodeInt64ForKey:(NSString *)key {
+    id v = [self decodeObjectForKey:key];
+    return [v isKindOfClass:[NSNumber class]] ? (int64_t)[(NSNumber *)v longLongValue] : 0;
+}
+
+- (float)decodeFloatForKey:(NSString *)key {
+    id v = [self decodeObjectForKey:key];
+    return [v isKindOfClass:[NSNumber class]] ? [(NSNumber *)v floatValue] : 0.0f;
+}
+
+- (double)decodeDoubleForKey:(NSString *)key {
+    id v = [self decodeObjectForKey:key];
+    return [v isKindOfClass:[NSNumber class]] ? [(NSNumber *)v doubleValue] : 0.0;
+}
+
+- (const uint8_t *)decodeBytesForKey:(NSString *)key returnedLength:(NSUInteger *)lengthp {
+    id v = [self decodeObjectForKey:key];
+    if (![v isKindOfClass:[NSData class]]) {
+        if (lengthp) *lengthp = 0;
+        return NULL;
+    }
+    NSData *d = (NSData *)v;
+    [_decodedBuffers addObject:d];
+    if (lengthp) *lengthp = d.length;
+    return (const uint8_t *)d.bytes;
+}
+
+@end
+
+@implementation NSKeyedArchiver
+
++ (NSData *)archivedDataWithRootObject:(id)rootObject {
+    return [self archivedDataWithRootObject:rootObject requiringSecureCoding:NO error:nil];
+}
+
++ (NSData *)archivedDataWithRootObject:(id)rootObject
+                 requiringSecureCoding:(BOOL)requiresSecureCoding
+                                 error:(NSError **)error {
+    (void)requiresSecureCoding;
+    id encoded = _cr_archive_value(rootObject);
+    if (!encoded) {
+        if (error) *error = [NSError errorWithDomain:@"NSCocoaErrorDomain" code:4866 userInfo:nil];
+        return nil;
+    }
+    return [NSJSONSerialization dataWithJSONObject:encoded options:0 error:error];
+}
+
+@end
+
+@implementation NSKeyedUnarchiver
+
++ (id)unarchiveObjectWithData:(NSData *)data {
+    return [self unarchivedObjectOfClass:Nil fromData:data error:nil];
+}
+
++ (id)unarchivedObjectOfClass:(Class)cls fromData:(NSData *)data error:(NSError **)error {
+    id raw = [NSJSONSerialization JSONObjectWithData:data options:0 error:error];
+    if (!raw) return nil;
+    id obj = _cr_unarchive_value(raw);
+    if (obj && cls && ![obj isKindOfClass:cls]) {
+        if (error) *error = [NSError errorWithDomain:@"NSCocoaErrorDomain" code:4864 userInfo:nil];
+        return nil;
+    }
+    return obj;
+}
+
+@end

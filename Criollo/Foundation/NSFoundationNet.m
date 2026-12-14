@@ -19,65 +19,6 @@
 
 @end
 
-/* --- NSArray --- */
-
-@implementation NSArray {
-    void **_items;
-    NSUInteger _count;
-}
-
-+ (instancetype)arrayWithObjects:(const id *)objects count:(NSUInteger)cnt {
-    NSArray *arr = [[self alloc] init];
-    if (arr && cnt > 0 && objects) {
-        arr->_items = (void **)calloc(cnt, sizeof(void *));
-        if (arr->_items) {
-            arr->_count = cnt;
-            for (NSUInteger i = 0; i < cnt; i++) {
-                arr->_items[i] = (__bridge_retained void *)objects[i];
-            }
-        }
-    }
-    return arr;
-}
-
-- (void)dealloc {
-    for (NSUInteger i = 0; i < _count; i++) {
-        id obj = (__bridge_transfer id)_items[i];
-        (void)obj;
-    }
-    free(_items);
-}
-
-- (NSUInteger)count {
-    return _count;
-}
-
-- (id)objectAtIndex:(NSUInteger)index {
-    if (index >= _count || !_items) {
-        return nil;
-    }
-    return (__bridge id)_items[index];
-}
-
-- (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state
-                                  objects:(id __unsafe_unretained [])buffer
-                                    count:(NSUInteger)len {
-    NSUInteger idx = (NSUInteger)state->state;
-    if (idx >= _count || !_items) {
-        return 0;
-    }
-    NSUInteger copied = 0;
-    while (idx < _count && copied < len) {
-        buffer[copied++] = (__bridge id)_items[idx++];
-    }
-    state->state = (unsigned long)idx;
-    state->itemsPtr = buffer;
-    state->mutationsPtr = &state->extra[0];
-    return copied;
-}
-
-@end
-
 /* --- NSData --- */
 
 @implementation NSData {
@@ -139,6 +80,10 @@
     return [[self alloc] initWithString:URLString];
 }
 
++ (instancetype)fileURLWithPath:(NSString *)path {
+    return [[self alloc] initFileURLWithPath:path];
+}
+
 - (instancetype)initWithString:(NSString *)URLString {
     if (!URLString || URLString.length == 0) {
         return nil;
@@ -157,9 +102,36 @@
                 _scheme = [NSString stringWithUTF8String:buf];
                 free(buf);
             }
+            if ([_scheme isEqualToString:@"file"]) {
+                _fileURL = YES;
+                _path = [NSString stringWithUTF8String:colon + 3];
+            }
         }
     }
     return self;
+}
+
+- (instancetype)initFileURLWithPath:(NSString *)path {
+    if (!path) return nil;
+    self = [super init];
+    if (self) {
+        _fileURL = YES;
+        _scheme = @"file";
+        _path = [path copy];
+        _absoluteString = [@"file://" stringByAppendingString:_path];
+    }
+    return self;
+}
+
+- (NSString *)lastPathComponent {
+    return _path ? [_path lastPathComponent] : [_absoluteString lastPathComponent];
+}
+
+- (NSURL *)URLByAppendingPathComponent:(NSString *)pathComponent {
+    if (_fileURL && _path) {
+        return [NSURL fileURLWithPath:[_path stringByAppendingPathComponent:pathComponent]];
+    }
+    return [NSURL URLWithString:[_absoluteString stringByAppendingPathComponent:pathComponent]];
 }
 
 @end

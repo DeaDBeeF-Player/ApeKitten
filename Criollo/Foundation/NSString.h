@@ -1,15 +1,58 @@
+#ifndef CRIOLLO_FOUNDATION_NSSTRING_H
+#define CRIOLLO_FOUNDATION_NSSTRING_H
+
 #import <Foundation/NSObject.h>
 
 @class NSCharacterSet;
+@class NSArray;
 
 @interface NSString : NSObject
 
++ (instancetype)string;
 + (instancetype)stringWithUTF8String:(const char *)nullTerminatedCString;
++ (instancetype)stringWithString:(NSString *)string;
++ (instancetype)stringWithFormat:(NSString *)format, ...;
+
 - (instancetype)initWithUTF8String:(const char *)nullTerminatedCString;
+- (instancetype)initWithString:(NSString *)aString;
 
 @property (readonly) const char *UTF8String;
 @property (readonly) NSUInteger length;
+@property (readonly) int intValue;
+@property (readonly) NSInteger integerValue;
+@property (readonly) double doubleValue;
+@property (readonly) float floatValue;
+@property (readonly) BOOL boolValue;
+@property (readonly, copy) NSString *lowercaseString;
+@property (readonly, copy) NSString *uppercaseString;
+@property (readonly, copy) NSString *lastPathComponent;
+@property (readonly, copy) NSString *pathExtension;
+@property (readonly, copy) NSString *stringByDeletingLastPathComponent;
+@property (readonly, copy) NSString *stringByDeletingPathExtension;
 
+- (BOOL)isEqualToString:(NSString *)aString;
+- (NSComparisonResult)compare:(NSString *)string;
+- (BOOL)hasPrefix:(NSString *)str;
+- (BOOL)hasSuffix:(NSString *)str;
+- (NSRange)rangeOfString:(NSString *)searchString;
+- (NSString *)substringFromIndex:(NSUInteger)from;
+- (NSString *)substringToIndex:(NSUInteger)to;
+- (NSString *)substringWithRange:(NSRange)range;
+- (NSString *)stringByAppendingString:(NSString *)aString;
+- (NSString *)stringByAppendingPathComponent:(NSString *)str;
 - (NSString *)stringByTrimmingCharactersInSet:(NSCharacterSet *)set;
+- (NSString *)stringByReplacingOccurrencesOfString:(NSString *)target withString:(NSString *)replacement;
+- (NSArray *)componentsSeparatedByString:(NSString *)separator;
 
 @end
+
+@interface NSMutableString : NSString
+
++ (instancetype)stringWithCapacity:(NSUInteger)capacity;
+- (void)appendString:(NSString *)aString;
+- (void)appendFormat:(NSString *)format, ...;
+- (void)setString:(NSString *)aString;
+
+@end
+
+#endif /* CRIOLLO_FOUNDATION_NSSTRING_H */

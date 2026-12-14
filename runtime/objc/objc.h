@@ -31,7 +31,7 @@ typedef bool BOOL;
 #endif
 
 #ifndef nil
-#define nil ((id)0)
+#define nil ((void *)0)
 #endif
 
 #endif /* APPKITLINUX_OBJC_OBJC_H */
