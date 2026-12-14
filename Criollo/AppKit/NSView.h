@@ -2,6 +2,7 @@
 #define CRIOLLO_APPKIT_NSVIEW_H
 
 #import <Foundation/Foundation.h>
+#import <AppKit/NSEvent.h>
 
 static const CGFloat NSViewNoIntrinsicMetric = -1.0;
 
@@ -37,7 +38,7 @@ typedef NS_ENUM(NSInteger, NSLayoutConstraintOrientation) {
 - (NSLayoutConstraint *)constraintEqualToConstant:(CGFloat)c;
 @end
 
-@interface NSView : NSObject
+@interface NSView : NSResponder
 
 @property (nonatomic, assign) NSRect frame;
 @property (nonatomic, readonly) NSRect bounds;
@@ -60,6 +61,7 @@ typedef NS_ENUM(NSInteger, NSLayoutConstraintOrientation) {
 - (void)setContentCompressionResistancePriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation;
 - (void)setNeedsDisplay:(BOOL)flag;
 - (void)drawRect:(NSRect)dirtyRect;
+- (NSPoint)convertPoint:(NSPoint)point fromView:(NSView *)view;
 
 @end
 

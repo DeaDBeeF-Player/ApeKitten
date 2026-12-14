@@ -11,6 +11,12 @@ typedef intptr_t NSInteger;
 typedef uintptr_t NSUInteger;
 #endif
 
+#ifndef NSIntegerMax
+#define NSIntegerMax INTPTR_MAX
+#define NSIntegerMin INTPTR_MIN
+#define NSUIntegerMax UINTPTR_MAX
+#endif
+
 static const NSInteger NSNotFound = INTPTR_MAX;
 
 typedef struct _NSRange {

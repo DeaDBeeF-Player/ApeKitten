@@ -4,33 +4,6 @@
 #import <gdk-pixbuf/gdk-pixbuf.h>
 #import <stdlib.h>
 
-/* --- NSMenu / NSMenuItem (minimal stubs, expanded in Milestone 4) --- */
-
-@implementation NSMenuItem
-@end
-
-@implementation NSMenu
-
-- (instancetype)initWithTitle:(NSString *)title {
-    self = [super init];
-    if (self) {
-        _title = [title copy];
-    }
-    return self;
-}
-
-- (void)addItem:(NSMenuItem *)newItem { (void)newItem; }
-
-- (NSMenuItem *)addItemWithTitle:(NSString *)string action:(SEL)selector keyEquivalent:(NSString *)charCode {
-    NSMenuItem *item = [[NSMenuItem alloc] init];
-    item.title = string;
-    item.action = selector;
-    item.keyEquivalent = charCode;
-    return item;
-}
-
-@end
-
 /* --- NSCell --- */
 
 @implementation NSCell

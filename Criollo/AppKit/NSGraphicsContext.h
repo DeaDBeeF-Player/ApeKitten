@@ -11,4 +11,16 @@
 
 @end
 
+@interface NSString (NSStringDrawing)
+- (void)drawAtPoint:(NSPoint)point withAttributes:(NSDictionary *)attrs;
+- (void)drawInRect:(NSRect)rect withAttributes:(NSDictionary *)attrs;
+- (NSSize)sizeWithAttributes:(NSDictionary *)attrs;
+@end
+
+@interface NSAttributedString (NSAttributedStringDrawing)
+- (void)drawAtPoint:(NSPoint)point;
+- (void)drawInRect:(NSRect)rect;
+- (NSSize)size;
+@end
+
 #endif /* CRIOLLO_APPKIT_NSGRAPHICSCONTEXT_H */

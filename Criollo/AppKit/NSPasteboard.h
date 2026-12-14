@@ -1,0 +1,61 @@
+#ifndef CRIOLLO_APPKIT_NSPASTEBOARD_H
+#define CRIOLLO_APPKIT_NSPASTEBOARD_H
+
+#import <Foundation/Foundation.h>
+
+typedef NSString *NSPasteboardType;
+typedef NSString *NSPasteboardName;
+
+extern NSPasteboardType const NSPasteboardTypeString;
+extern NSPasteboardType const NSPasteboardTypeFileURL;
+extern NSPasteboardName const NSPasteboardNameGeneral;
+
+@class NSPasteboard;
+
+@protocol NSPasteboardWriting <NSObject>
+- (NSArray<NSPasteboardType> *)writableTypesForPasteboard:(NSPasteboard *)pasteboard;
+- (id)pasteboardPropertyListForType:(NSPasteboardType)type;
+@end
+
+@protocol NSPasteboardReading <NSObject>
++ (NSArray<NSPasteboardType> *)readableTypesForPasteboard:(NSPasteboard *)pasteboard;
+- (instancetype)initWithPasteboardPropertyList:(id)propertyList ofType:(NSPasteboardType)type;
+@end
+
+typedef NS_OPTIONS(NSUInteger, NSDragOperation) {
+    NSDragOperationNone    = 0,
+    NSDragOperationCopy    = 1,
+    NSDragOperationLink    = 2,
+    NSDragOperationGeneric = 4,
+    NSDragOperationPrivate = 8,
+    NSDragOperationMove    = 16,
+    NSDragOperationDelete  = 32,
+    NSDragOperationEvery   = NSUIntegerMax
+};
+
+@protocol NSDraggingInfo <NSObject>
+- (NSPasteboard *)draggingPasteboard;
+- (NSPoint)draggingLocation;
+- (NSDragOperation)draggingSourceOperationMask;
+@end
+
+@interface NSPasteboard : NSObject
+
+@property (readonly, copy) NSPasteboardName name;
+@property (readonly, copy) NSArray<NSPasteboardType> *types;
+
++ (NSPasteboard *)generalPasteboard;
++ (NSPasteboard *)pasteboardWithName:(NSPasteboardName)name;
+
+- (NSInteger)clearContents;
+- (NSInteger)declareTypes:(NSArray<NSPasteboardType> *)newTypes owner:(id)newOwner;
+- (BOOL)setString:(NSString *)string forType:(NSPasteboardType)dataType;
+- (NSString *)stringForType:(NSPasteboardType)dataType;
+- (BOOL)setData:(NSData *)data forType:(NSPasteboardType)dataType;
+- (NSData *)dataForType:(NSPasteboardType)dataType;
+- (BOOL)writeObjects:(NSArray<id<NSPasteboardWriting>> *)objects;
+- (NSArray *)readObjectsForClasses:(NSArray<Class> *)classArray options:(NSDictionary *)options;
+
+@end
+
+#endif /* CRIOLLO_APPKIT_NSPASTEBOARD_H */

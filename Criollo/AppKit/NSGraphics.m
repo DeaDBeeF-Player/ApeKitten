@@ -1,7 +1,9 @@
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSFont.h>
 #import <AppKit/NSBezierPath.h>
 #import <cairo.h>
+#import <pango/pangocairo.h>
 #import <stdlib.h>
 
 typedef struct {
@@ -103,6 +105,27 @@ void _CRGraphicsContextPop(void) {
     }
     return c;
 }
+
++ (NSColor *)colorWithWhite:(CGFloat)white alpha:(CGFloat)alpha {
+    return [self colorWithRed:white green:white blue:white alpha:alpha];
+}
+
++ (NSColor *)blackColor { return [self colorWithRed:0.0 green:0.0 blue:0.0 alpha:1.0]; }
++ (NSColor *)whiteColor { return [self colorWithRed:1.0 green:1.0 blue:1.0 alpha:1.0]; }
++ (NSColor *)clearColor { return [self colorWithRed:0.0 green:0.0 blue:0.0 alpha:0.0]; }
++ (NSColor *)grayColor { return [self colorWithRed:0.5 green:0.5 blue:0.5 alpha:1.0]; }
++ (NSColor *)lightGrayColor { return [self colorWithRed:0.67 green:0.67 blue:0.67 alpha:1.0]; }
++ (NSColor *)darkGrayColor { return [self colorWithRed:0.33 green:0.33 blue:0.33 alpha:1.0]; }
++ (NSColor *)redColor { return [self colorWithRed:1.0 green:0.0 blue:0.0 alpha:1.0]; }
++ (NSColor *)greenColor { return [self colorWithRed:0.0 green:1.0 blue:0.0 alpha:1.0]; }
++ (NSColor *)blueColor { return [self colorWithRed:0.0 green:0.0 blue:1.0 alpha:1.0]; }
+
++ (NSColor *)labelColor { return [self colorWithRed:0.12 green:0.12 blue:0.12 alpha:1.0]; }
++ (NSColor *)secondaryLabelColor { return [self colorWithRed:0.45 green:0.45 blue:0.45 alpha:1.0]; }
++ (NSColor *)controlBackgroundColor { return [self colorWithRed:1.0 green:1.0 blue:1.0 alpha:1.0]; }
++ (NSColor *)windowBackgroundColor { return [self colorWithRed:0.95 green:0.95 blue:0.95 alpha:1.0]; }
++ (NSColor *)selectedContentBackgroundColor { return [self colorWithRed:0.21 green:0.52 blue:0.89 alpha:1.0]; }
++ (NSColor *)separatorColor { return [self colorWithRed:0.82 green:0.82 blue:0.82 alpha:1.0]; }
 
 - (CGFloat)redComponent { return _r; }
 - (CGFloat)greenComponent { return _g; }
@@ -232,6 +255,150 @@ typedef struct {
     cairo_set_source_rgba(ctx->_cr, c.r, c.g, c.b, c.a);
     [self _replayOnCairo:ctx->_cr];
     cairo_fill(ctx->_cr);
+}
+
+@end
+
+/* --- NSFont (Pango-backed) --- */
+
+@implementation NSFont
+
++ (CGFloat)systemFontSize { return 13.0; }
++ (CGFloat)smallSystemFontSize { return 11.0; }
+
++ (NSFont *)systemFontOfSize:(CGFloat)fontSize {
+    NSFont *f = [[NSFont alloc] init];
+    f->_fontName = @"Sans";
+    f->_pointSize = fontSize > 0.0 ? fontSize : [self systemFontSize];
+    f->_bold = NO;
+    return f;
+}
+
++ (NSFont *)boldSystemFontOfSize:(CGFloat)fontSize {
+    NSFont *f = [[NSFont alloc] init];
+    f->_fontName = @"Sans";
+    f->_pointSize = fontSize > 0.0 ? fontSize : [self systemFontSize];
+    f->_bold = YES;
+    return f;
+}
+
++ (NSFont *)fontWithName:(NSString *)fontName size:(CGFloat)fontSize {
+    NSFont *f = [[NSFont alloc] init];
+    f->_fontName = fontName ? [fontName copy] : @"Sans";
+    f->_pointSize = fontSize > 0.0 ? fontSize : [self systemFontSize];
+    f->_bold = NO;
+    return f;
+}
+
+@end
+
+/* --- Pango + Cairo Text Drawing --- */
+
+static PangoLayout *_cr_create_pango_layout(cairo_t *cr, NSString *text, NSDictionary *attrs, double maxWidth) {
+    PangoLayout *layout = pango_cairo_create_layout(cr);
+    pango_layout_set_text(layout, text ? [text UTF8String] : "", -1);
+
+    NSFont *font = attrs ? [attrs objectForKey:NSFontAttributeName] : nil;
+    PangoFontDescription *desc = pango_font_description_new();
+    pango_font_description_set_family(desc, (font && font.fontName) ? [font.fontName UTF8String] : "Sans");
+    pango_font_description_set_size(desc, (gint)((font ? font.pointSize : 13.0) * PANGO_SCALE));
+    if (font && font.isBold) {
+        pango_font_description_set_weight(desc, PANGO_WEIGHT_BOLD);
+    }
+    pango_layout_set_font_description(layout, desc);
+    pango_font_description_free(desc);
+
+    if (maxWidth > 0.0) {
+        pango_layout_set_width(layout, (int)(maxWidth * PANGO_SCALE));
+        pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
+    }
+
+    NSParagraphStyle *ps = attrs ? [attrs objectForKey:NSParagraphStyleAttributeName] : nil;
+    if (ps) {
+        if (ps.alignment == NSTextAlignmentCenter) pango_layout_set_alignment(layout, PANGO_ALIGN_CENTER);
+        else if (ps.alignment == NSTextAlignmentRight) pango_layout_set_alignment(layout, PANGO_ALIGN_RIGHT);
+        else pango_layout_set_alignment(layout, PANGO_ALIGN_LEFT);
+    }
+    return layout;
+}
+
+@implementation NSString (NSStringDrawing)
+
+- (NSSize)sizeWithAttributes:(NSDictionary *)attrs {
+    cairo_surface_t *tmpSurf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
+    cairo_t *cr = cairo_create(tmpSurf);
+    PangoLayout *layout = _cr_create_pango_layout(cr, self, attrs, 0.0);
+    int pw = 0, ph = 0;
+    pango_layout_get_pixel_size(layout, &pw, &ph);
+    g_object_unref(layout);
+    cairo_destroy(cr);
+    cairo_surface_destroy(tmpSurf);
+    return NSMakeSize((CGFloat)pw, (CGFloat)ph);
+}
+
+- (void)drawAtPoint:(NSPoint)point withAttributes:(NSDictionary *)attrs {
+    NSGraphicsContext *ctx = [NSGraphicsContext currentContext];
+    if (!ctx || !ctx->_cr) return;
+
+    cairo_t *cr = ctx->_cr;
+    PangoLayout *layout = _cr_create_pango_layout(cr, self, attrs, 0.0);
+    int pw = 0, ph = 0;
+    pango_layout_get_pixel_size(layout, &pw, &ph);
+
+    NSColor *color = attrs ? [attrs objectForKey:NSForegroundColorAttributeName] : nil;
+    cairo_save(cr);
+    if (color) {
+        cairo_set_source_rgba(cr, color.redComponent, color.greenComponent, color.blueComponent, color.alphaComponent);
+    } else {
+        cairo_set_source_rgba(cr, 0.12, 0.12, 0.12, 1.0);
+    }
+    /* Unflip Y locally so Pango text draws upright in AppKit bottom-left coordinates */
+    cairo_translate(cr, point.x, point.y + (double)ph);
+    cairo_scale(cr, 1.0, -1.0);
+    pango_cairo_show_layout(cr, layout);
+    cairo_restore(cr);
+    g_object_unref(layout);
+}
+
+- (void)drawInRect:(NSRect)rect withAttributes:(NSDictionary *)attrs {
+    NSGraphicsContext *ctx = [NSGraphicsContext currentContext];
+    if (!ctx || !ctx->_cr) return;
+
+    cairo_t *cr = ctx->_cr;
+    PangoLayout *layout = _cr_create_pango_layout(cr, self, attrs, rect.size.width);
+    int pw = 0, ph = 0;
+    pango_layout_get_pixel_size(layout, &pw, &ph);
+
+    NSColor *color = attrs ? [attrs objectForKey:NSForegroundColorAttributeName] : nil;
+    cairo_save(cr);
+    cairo_rectangle(cr, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
+    cairo_clip(cr);
+    if (color) {
+        cairo_set_source_rgba(cr, color.redComponent, color.greenComponent, color.blueComponent, color.alphaComponent);
+    } else {
+        cairo_set_source_rgba(cr, 0.12, 0.12, 0.12, 1.0);
+    }
+    cairo_translate(cr, rect.origin.x, rect.origin.y + rect.size.height);
+    cairo_scale(cr, 1.0, -1.0);
+    pango_cairo_show_layout(cr, layout);
+    cairo_restore(cr);
+    g_object_unref(layout);
+}
+
+@end
+
+@implementation NSAttributedString (NSAttributedStringDrawing)
+
+- (NSSize)size {
+    return [self.string sizeWithAttributes:self.attributes];
+}
+
+- (void)drawAtPoint:(NSPoint)point {
+    [self.string drawAtPoint:point withAttributes:self.attributes];
+}
+
+- (void)drawInRect:(NSRect)rect {
+    [self.string drawInRect:rect withAttributes:self.attributes];
 }
 
 @end

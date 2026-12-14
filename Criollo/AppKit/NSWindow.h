@@ -20,10 +20,13 @@ typedef NS_ENUM(NSUInteger, NSBackingStoreType) {
     NSBackingStoreBuffered = 2
 };
 
+@class NSToolbar;
+
 @interface NSWindow : NSObject
 
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, strong) NSView *contentView;
+@property (nonatomic, strong) NSToolbar *toolbar;
 @property (nonatomic, assign) NSSize minSize;
 
 - (instancetype)initWithContentRect:(NSRect)contentRect

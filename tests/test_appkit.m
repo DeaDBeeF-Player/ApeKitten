@@ -312,9 +312,128 @@ static void test_autolayout_url_session_and_imageview(void) {
     remove(tmpPath);
 }
 
+@interface TestPasteboardItem : NSObject <NSPasteboardWriting, NSPasteboardReading, NSSecureCoding>
+@property (nonatomic, copy) NSString *trackName;
+@property (nonatomic, assign) NSInteger index;
+@end
+
+@implementation TestPasteboardItem
+
++ (BOOL)supportsSecureCoding { return YES; }
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [coder encodeObject:self.trackName forKey:@"trackName"];
+    [coder encodeInteger:self.index forKey:@"index"];
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    self = [super init];
+    if (self) {
+        _trackName = [coder decodeObjectOfClass:[NSString class] forKey:@"trackName"];
+        _index = [coder decodeIntegerForKey:@"index"];
+    }
+    return self;
+}
+
+- (NSArray<NSPasteboardType> *)writableTypesForPasteboard:(NSPasteboard *)pasteboard {
+    (void)pasteboard;
+    return @[ @"org.deadbeef.test-item" ];
+}
+
+- (id)pasteboardPropertyListForType:(NSPasteboardType)type {
+    if ([type isEqualToString:@"org.deadbeef.test-item"]) {
+        return [NSKeyedArchiver archivedDataWithRootObject:self requiringSecureCoding:YES error:nil];
+    }
+    return nil;
+}
+
++ (NSArray<NSPasteboardType> *)readableTypesForPasteboard:(NSPasteboard *)pasteboard {
+    (void)pasteboard;
+    return @[ @"org.deadbeef.test-item" ];
+}
+
+- (instancetype)initWithPasteboardPropertyList:(id)propertyList ofType:(NSPasteboardType)type {
+    (void)type;
+    if ([propertyList isKindOfClass:[NSData class]]) {
+        return [NSKeyedUnarchiver unarchivedObjectOfClass:[TestPasteboardItem class]
+                                                 fromData:(NSData *)propertyList
+                                                    error:nil];
+    }
+    return nil;
+}
+
+@end
+
+@interface TestMenuDelegate : NSObject <NSMenuDelegate>
+@property (nonatomic, assign) int updateCount;
+@end
+
+@implementation TestMenuDelegate
+- (void)menuNeedsUpdate:(NSMenu *)menu {
+    (void)menu;
+    self.updateCount++;
+}
+@end
+
+static void test_pasteboard_menus_fonts_and_containers(void) {
+    [NSApplication sharedApplication];
+
+    /* 1. NSPasteboard + NSKeyedArchiver roundtrip (like DeaDBeeF playlist DnD) */
+    NSPasteboard *pb = [NSPasteboard generalPasteboard];
+    [pb clearContents];
+    [pb setString:@"Hello Clipboard" forType:NSPasteboardTypeString];
+    ASSERT_STR_EQ([[pb stringForType:NSPasteboardTypeString] UTF8String], "Hello Clipboard");
+
+    [pb clearContents];
+    TestPasteboardItem *item = [[TestPasteboardItem alloc] init];
+    item.trackName = @"01 - Stairway.flac";
+    item.index = 3;
+    ASSERT_TRUE([pb writeObjects:@[ item ]]);
+
+    NSArray *read = [pb readObjectsForClasses:@[ [TestPasteboardItem class] ] options:nil];
+    ASSERT_EQ(read.count, 1);
+    TestPasteboardItem *decoded = read[0];
+    ASSERT_STR_EQ([decoded.trackName UTF8String], "01 - Stairway.flac");
+    ASSERT_EQ(decoded.index, 3);
+
+    /* 2. NSMenu + NSMenuItem + separator */
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"File"];
+    TestMenuDelegate *md = [[TestMenuDelegate alloc] init];
+    menu.delegate = md;
+    [menu addItemWithTitle:@"Open" action:NULL keyEquivalent:@"o"];
+    [menu addItem:[NSMenuItem separatorItem]];
+    [menu addItemWithTitle:@"Quit" action:NULL keyEquivalent:@"q"];
+    ASSERT_EQ([menu numberOfItems], 3);
+    ASSERT_TRUE([menu itemAtIndex:1].isSeparatorItem);
+
+    /* 3. NSFont + Pango text measurement */
+    NSFont *font = [NSFont boldSystemFontOfSize:14.0];
+    NSSize sz = [@"DeaDBeeF" sizeWithAttributes:@{ NSFontAttributeName: font }];
+    ASSERT_TRUE(sz.width > 20.0 && sz.height > 8.0);
+
+    /* 4. NSButton (checkbox), NSScrollView, NSSplitView, NSViewController */
+    NSButton *cb = [NSButton checkboxWithTitle:@"Shuffle" target:nil action:NULL];
+    cb.state = NSControlStateValueOn;
+    ASSERT_EQ(cb.state, NSControlStateValueOn);
+    ASSERT_STR_EQ([cb.title UTF8String], "Shuffle");
+
+    NSSplitView *split = [[NSSplitView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+    split.vertical = YES;
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 200, 300)];
+    scroll.documentView = cb;
+    [split addSubview:scroll];
+    [split addSubview:[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 300)]];
+    [split setPosition:180.0 ofDividerAtIndex:0];
+
+    NSViewController *vc = [[NSViewController alloc] init];
+    vc.view = split;
+    ASSERT_TRUE(vc.view == split);
+}
+
 void run_appkit_tests(void) {
     RUN_TEST(test_nsapplication_singleton);
     RUN_TEST(test_nsalert_gtk_dialog_and_response);
     RUN_TEST(test_window_stack_slider_and_cairo_draw);
     RUN_TEST(test_autolayout_url_session_and_imageview);
+    RUN_TEST(test_pasteboard_menus_fonts_and_containers);
 }

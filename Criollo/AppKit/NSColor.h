@@ -11,6 +11,24 @@
 @property (readonly) CGFloat alphaComponent;
 
 + (NSColor *)colorWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
++ (NSColor *)colorWithWhite:(CGFloat)white alpha:(CGFloat)alpha;
+
++ (NSColor *)blackColor;
++ (NSColor *)whiteColor;
++ (NSColor *)clearColor;
++ (NSColor *)grayColor;
++ (NSColor *)lightGrayColor;
++ (NSColor *)darkGrayColor;
++ (NSColor *)redColor;
++ (NSColor *)greenColor;
++ (NSColor *)blueColor;
+
++ (NSColor *)labelColor;
++ (NSColor *)secondaryLabelColor;
++ (NSColor *)controlBackgroundColor;
++ (NSColor *)windowBackgroundColor;
++ (NSColor *)selectedContentBackgroundColor;
++ (NSColor *)separatorColor;
 
 - (void)setFill;
 - (void)setStroke;

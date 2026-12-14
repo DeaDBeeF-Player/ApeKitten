@@ -178,9 +178,59 @@ static void _cr_view_draw_func(GtkDrawingArea *area, cairo_t *cr, int width, int
     }
 }
 
+static void _cr_view_pressed_cb(GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data) {
+    NSView *view = (__bridge NSView *)user_data;
+    NSEvent *ev = [[NSEvent alloc] init];
+    guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
+    ev.clickCount = (NSInteger)n_press;
+    double h = (double)gtk_widget_get_height([view _gtkWidget]);
+    ev.locationInWindow = NSMakePoint(x, h - y);
+    if (btn == 3) {
+        ev.type = NSEventTypeRightMouseDown;
+        [view rightMouseDown:ev];
+    } else {
+        ev.type = NSEventTypeLeftMouseDown;
+        [view mouseDown:ev];
+    }
+}
+
+static gboolean _cr_view_key_pressed_cb(GtkEventControllerKey *ctrl, guint keyval, guint keycode,
+                                        GdkModifierType state, gpointer user_data) {
+    (void)ctrl;
+    NSView *view = (__bridge NSView *)user_data;
+    NSEvent *ev = [[NSEvent alloc] init];
+    ev.type = NSEventTypeKeyDown;
+    ev.keyCode = (unsigned short)keycode;
+    NSEventModifierFlags flags = 0;
+    if (state & GDK_SHIFT_MASK) flags |= NSEventModifierFlagShift;
+    if (state & GDK_CONTROL_MASK) flags |= NSEventModifierFlagControl;
+    if (state & GDK_ALT_MASK) flags |= NSEventModifierFlagOption;
+    if (state & GDK_SUPER_MASK) flags |= NSEventModifierFlagCommand;
+    ev.modifierFlags = flags;
+    guint32 uc = gdk_keyval_to_unicode(keyval);
+    if (uc > 0 && uc < 128) {
+        char buf[2] = { (char)uc, '\0' };
+        ev.characters = [NSString stringWithUTF8String:buf];
+    } else {
+        ev.characters = @"";
+    }
+    [view keyDown:ev];
+    return FALSE;
+}
+
 - (GtkWidget *)_createGtkWidget {
     GtkWidget *area = gtk_drawing_area_new();
     gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area), _cr_view_draw_func, (__bridge void *)self, NULL);
+    gtk_widget_set_focusable(area, TRUE);
+
+    GtkGesture *click = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), 0);
+    g_signal_connect(click, "pressed", G_CALLBACK(_cr_view_pressed_cb), (__bridge void *)self);
+    gtk_widget_add_controller(area, GTK_EVENT_CONTROLLER(click));
+
+    GtkEventController *key = gtk_event_controller_key_new();
+    g_signal_connect(key, "key-pressed", G_CALLBACK(_cr_view_key_pressed_cb), (__bridge void *)self);
+    gtk_widget_add_controller(area, key);
     return area;
 }
 
@@ -274,6 +324,11 @@ static void _cr_view_draw_func(GtkDrawingArea *area, cairo_t *cr, int width, int
 
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
+}
+
+- (NSPoint)convertPoint:(NSPoint)point fromView:(NSView *)view {
+    (void)view;
+    return point;
 }
 
 @end
