@@ -1,0 +1,17 @@
+# Plans, backlogs, and local notes
+docs/plans/
+
+# Build artifacts
+build/
+*.o
+*.d
+*.a
+*.so
+*.dylib
+
+# OS / Editor
+.DS_Store
+*.swp
+*~
+.vscode/
+.idea/

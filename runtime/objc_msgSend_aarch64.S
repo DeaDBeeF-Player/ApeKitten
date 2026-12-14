@@ -1,0 +1,52 @@
+/*
+ * Minimal aarch64 objc_msgSend trampoline.
+ * Preserves all integer/FP argument registers across objc_runtime_lookup(self, _cmd)
+ * and tail-calls the resolved IMP.
+ */
+.text
+.align 4
+.global objc_msgSend
+.type objc_msgSend, %function
+
+objc_msgSend:
+    /* If self (x0) == nil, return 0 */
+    cbz     x0, .Lnil_receiver
+
+    /* Save frame pointer, link register, x0-x8, and q0-q7 */
+    stp     x29, x30, [sp, #-224]!
+    mov     x29, sp
+    stp     x0, x1, [sp, #16]
+    stp     x2, x3, [sp, #32]
+    stp     x4, x5, [sp, #48]
+    stp     x6, x7, [sp, #64]
+    str     x8, [sp, #80]
+    stp     q0, q1, [sp, #96]
+    stp     q2, q3, [sp, #128]
+    stp     q4, q5, [sp, #160]
+    stp     q6, q7, [sp, #192]
+
+    /* x0 = self, x1 = _cmd -> returns IMP in x0 */
+    bl      objc_runtime_lookup
+    mov     x16, x0
+
+    /* Restore all argument registers and stack frame */
+    ldp     q6, q7, [sp, #192]
+    ldp     q4, q5, [sp, #160]
+    ldp     q2, q3, [sp, #128]
+    ldp     q0, q1, [sp, #96]
+    ldr     x8, [sp, #80]
+    ldp     x6, x7, [sp, #64]
+    ldp     x4, x5, [sp, #48]
+    ldp     x2, x3, [sp, #32]
+    ldp     x0, x1, [sp, #16]
+    ldp     x29, x30, [sp], #224
+
+    /* Tail-call IMP */
+    br      x16
+
+.Lnil_receiver:
+    mov     x0, #0
+    movi    v0.2d, #0
+    ret
+
+.size objc_msgSend, .-objc_msgSend

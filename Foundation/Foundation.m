@@ -1,0 +1,169 @@
+#import <Foundation/Foundation.h>
+#import <objc/runtime.h>
+#import <stdio.h>
+#import <stdlib.h>
+#import <string.h>
+
+@implementation NSObject
+
++ (instancetype)alloc {
+    return class_createInstance(self, 0);
+}
+
++ (Class)class {
+    return self;
+}
+
+- (instancetype)init {
+    return self;
+}
+
+- (void)dealloc {
+    object_dispose(self);
+}
+
+- (BOOL)isEqual:(id)object {
+    return self == object;
+}
+
+- (Class)class {
+    return object_getClass(self);
+}
+
+- (id)self {
+    return self;
+}
+
+- (id)copy {
+    return self;
+}
+
+@end
+
+/* Internal heap-backed NSString subclass so NSString itself has no ivars
+ * (allowing NSConstantString to match Clang's gnustep-2.0 static layout). */
+@interface _NSHeapString : NSString {
+    char *_cString;
+    NSUInteger _length;
+}
+@end
+
+@implementation _NSHeapString
+
+- (instancetype)initWithUTF8String:(const char *)nullTerminatedCString {
+    self = [super init];
+    if (self && nullTerminatedCString) {
+        _length = strlen(nullTerminatedCString);
+        _cString = strdup(nullTerminatedCString);
+    }
+    return self;
+}
+
+- (const char *)UTF8String {
+    return _cString ? _cString : "";
+}
+
+- (NSUInteger)length {
+    return _length;
+}
+
+- (void)dealloc {
+    free(_cString);
+}
+
+@end
+
+@implementation NSString
+
++ (instancetype)stringWithUTF8String:(const char *)nullTerminatedCString {
+    return [[_NSHeapString alloc] initWithUTF8String:nullTerminatedCString];
+}
+
+- (instancetype)initWithUTF8String:(const char *)nullTerminatedCString {
+    return [[_NSHeapString alloc] initWithUTF8String:nullTerminatedCString];
+}
+
+- (const char *)UTF8String {
+    return "";
+}
+
+- (NSUInteger)length {
+    return 0;
+}
+
+@end
+
+/* Matches Clang -fobjc-runtime=gnustep-2.0 constant string struct layout:
+ * { Class isa; uint32_t flags; uint32_t length; uint32_t size; uint32_t hash; const char *data; }
+ */
+@interface NSConstantString : NSString {
+    uint32_t _flags;
+    uint32_t _length;
+    uint32_t _size;
+    uint32_t _hash;
+    const char *_data;
+}
+@end
+
+@implementation NSConstantString
+
+- (const char *)UTF8String {
+    return _data ? _data : "";
+}
+
+- (NSUInteger)length {
+    return _length;
+}
+
+- (id)copy {
+    return self;
+}
+
+@end
+
+/* Matches Clang -fobjc-runtime=gnustep-2.0 small ASCII string tagged pointers (tag 4):
+ * bits 2..0 = tag (4), bits 6..3 = length (0..8), bits 63..8 = up to 8 7-bit ASCII chars MSB-first.
+ */
+@interface _NSTinyString : NSString
+@end
+
+@implementation _NSTinyString
+
+- (NSUInteger)length {
+    uintptr_t v = (uintptr_t)(__bridge void *)self;
+    return (NSUInteger)((v >> 3) & 0xF);
+}
+
+- (const char *)UTF8String {
+    static char ring[16][16];
+    static unsigned int slot = 0;
+    char *buf = ring[slot++ & 15];
+
+    uintptr_t v = (uintptr_t)(__bridge void *)self;
+    NSUInteger len = (NSUInteger)((v >> 3) & 0xF);
+    if (len > 8) {
+        len = 8;
+    }
+    for (NSUInteger i = 0; i < len; i++) {
+        buf[i] = (char)((v >> (57 - 7 * i)) & 0x7F);
+    }
+    buf[len] = '\0';
+    return buf;
+}
+
+- (id)copy {
+    return self;
+}
+
+@end
+
+__attribute__((constructor))
+static void _foundation_register_small_strings(void) {
+    objc_registerSmallObjectClass_np([_NSTinyString class], 4);
+}
+
+void NSLog(NSString *format, ...) {
+    if (format) {
+        fprintf(stderr, "%s\n", [format UTF8String]);
+    }
+}
