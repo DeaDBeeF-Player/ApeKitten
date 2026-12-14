@@ -7,8 +7,9 @@
 ## Repository Layout
 
 - `runtime/` — Objective-C runtime headers (`objc/`) and minimal runtime/ARC stubs
-- `Foundation/` — Foundation headers and implementation/stubs (`#import <Foundation/Foundation.h>`)
-- `AppKit/` — AppKit headers and implementation/stubs (`#import <AppKit/AppKit.h>`)
+- `Criollo/` — Cocoa-compatible framework umbrella (`-ICriollo`):
+  - `Criollo/Foundation/` — Foundation headers and implementation/stubs (`#import <Foundation/Foundation.h>`)
+  - `Criollo/AppKit/` — AppKit headers and implementation/stubs (`#import <AppKit/AppKit.h>`)
 - `examples/` — Minimal Objective-C test applications (starting with `examples/hello-alert/main.m`)
 - `docker/` — Dockerfiles and scripts for building and testing on Linux (`ubuntu:latest`, `aarch64`)
 - `docs/` — Project documentation (tracked in git)
@@ -31,5 +32,5 @@ Read the relevant docs before making architectural or toolchain changes:
 
 - Keep macOS `#import <Foundation/Foundation.h>` and `#import <AppKit/AppKit.h>` source compatibility in example apps — do not add `#ifdef __linux__` hacks to app code unless strictly unavoidable.
 - Objective-C code must compile with ARC (`-fobjc-arc`) under Clang on Linux.
-- Keep Foundation and AppKit cleanly separated in their respective top-level directories.
+- Keep Foundation and AppKit cleanly separated in their respective directories under `Criollo/`.
 - Put working plans, backlogs, experiment logs, and bug lists in `docs/plans/*.md` (gitignored).

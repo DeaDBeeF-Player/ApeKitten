@@ -20,10 +20,10 @@ Compile and run an existing macOS Objective-C application (heavily using ARC, Fo
      - Small-object (tagged pointer) class registration (`objc_registerSmallObjectClass_np`)
      - ARC hooks (`objc_retain`, `objc_release`, `objc_storeStrong`, `objc_autoreleasePoolPush/Pop`, property accessors) — currently stubbed (no-op refcounting); real ARC refcounting + autorelease pools + weak refs will be implemented next (or swapped for MIT-licensed `libobjc2`).
 
-2. **Foundation (`Foundation/`)**
+2. **Foundation (`Criollo/Foundation/`)**
    - Permissive, clean-room Foundation layer starting with `NSObject`, `NSString` class cluster (`_NSHeapString`, `NSConstantString`, `_NSTinyString` for `gnustep-2.0` tag-4 small ASCII strings), and `NSLog`.
 
-3. **AppKit (`AppKit/`)**
+3. **AppKit (`Criollo/AppKit/`)**
    - Currently minimal stubs for `NSApplication` and `NSAlert`.
    - Next phase: GTK3-backed implementation (`NSAlert` -> `GtkMessageDialog`, `NSWindow` -> `GtkWindow`, `NSView` -> `GtkWidget` / Cairo).
 
