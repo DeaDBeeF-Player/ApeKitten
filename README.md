@@ -19,12 +19,14 @@ Compile and run macOS Objective-C (ARC + Foundation + AppKit) applications nativ
    This builds:
    - `build/hello-alert` — minimal `NSAlert` (`GtkMessageDialog`) example
    - `build/sine-wave` — `NSWindow` + `NSStackView` + two continuous `NSSlider`s + 100px Cairo-drawn sine wave (`NSGraphicsContext` / `NSBezierPath` / `NSColor`)
+   - `build/image-loader` — pure Auto Layout `NSWindow` with `NSTextField`, `NSBoxSeparator`, `NSProgressIndicator` spinner, `NSImageView` (fit-in-bounds), and `NSURLSession` (`libcurl`) + `dispatch_async`
 
 3. **Run the apps** (from a graphical desktop session in Ubuntu):
 
    ```sh
    ./build/hello-alert
    ./build/sine-wave
+   ./build/image-loader
    ```
 
 4. **Run the regression test suite:**

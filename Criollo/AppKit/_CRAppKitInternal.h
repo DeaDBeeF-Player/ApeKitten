@@ -1,0 +1,27 @@
+#ifndef CRIOLLO_APPKIT_INTERNAL_H
+#define CRIOLLO_APPKIT_INTERNAL_H
+
+#import <AppKit/AppKit.h>
+#import <gtk/gtk.h>
+
+extern void _CRGraphicsContextPushCairo(void *cairoCtx, CGFloat height);
+extern void _CRGraphicsContextPop(void);
+extern void _CRAppWindowOpened(void);
+extern void _CRAppWindowClosed(void);
+
+@interface NSView () {
+@protected
+    GtkWidget *_gtkWidget;
+    NSRect _frame;
+    int _requestedWidth;
+    int _requestedHeight;
+    __weak NSView *_superview;
+}
+- (GtkWidget *)_gtkWidget;
+- (GtkWidget *)_createGtkWidget;
+- (void)_applyRequestedSizeWidth:(int)w height:(int)h;
+- (void)_setSuperview:(NSView *)sv;
+- (void)_preferredAutoLayoutSizeWidth:(int *)outW height:(int *)outH;
+@end
+
+#endif /* CRIOLLO_APPKIT_INTERNAL_H */

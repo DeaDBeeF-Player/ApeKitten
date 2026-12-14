@@ -11,6 +11,8 @@ sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
     clang \
     libblocksruntime-dev \
+    libcurl4-openssl-dev \
+    ca-certificates \
     libgtk-3-dev \
     xvfb \
     make \

@@ -120,6 +120,32 @@
     return 0;
 }
 
+- (NSString *)stringByTrimmingCharactersInSet:(NSCharacterSet *)set {
+    (void)set;
+    const char *s = [self UTF8String];
+    if (!s) {
+        return @"";
+    }
+    size_t start = 0;
+    size_t end = strlen(s);
+    while (start < end && (s[start] == ' ' || s[start] == '\t' || s[start] == '\n' || s[start] == '\r')) {
+        start++;
+    }
+    while (end > start && (s[end - 1] == ' ' || s[end - 1] == '\t' || s[end - 1] == '\n' || s[end - 1] == '\r')) {
+        end--;
+    }
+    size_t len = end - start;
+    char *buf = (char *)malloc(len + 1);
+    if (!buf) {
+        return @"";
+    }
+    memcpy(buf, s + start, len);
+    buf[len] = '\0';
+    NSString *result = [NSString stringWithUTF8String:buf];
+    free(buf);
+    return result;
+}
+
 @end
 
 /* Matches Clang -fobjc-runtime=gnustep-2.0 constant string struct layout:

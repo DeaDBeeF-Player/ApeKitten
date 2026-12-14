@@ -1,0 +1,22 @@
+#ifndef CRIOLLO_APPKIT_NSPROGRESSINDICATOR_H
+#define CRIOLLO_APPKIT_NSPROGRESSINDICATOR_H
+
+#import <AppKit/NSView.h>
+
+typedef NS_ENUM(NSUInteger, NSProgressIndicatorStyle) {
+    NSProgressIndicatorStyleBar = 0,
+    NSProgressIndicatorStyleSpinning = 1
+};
+
+@interface NSProgressIndicator : NSView
+
+@property (nonatomic, assign) NSProgressIndicatorStyle style;
+@property (nonatomic, assign, getter=isIndeterminate) BOOL indeterminate;
+@property (nonatomic, assign, getter=isDisplayedWhenStopped) BOOL displayedWhenStopped;
+
+- (void)startAnimation:(id)sender;
+- (void)stopAnimation:(id)sender;
+
+@end
+
+#endif /* CRIOLLO_APPKIT_NSPROGRESSINDICATOR_H */

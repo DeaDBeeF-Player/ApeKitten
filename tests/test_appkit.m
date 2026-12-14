@@ -218,8 +218,115 @@ static void test_window_stack_slider_and_cairo_draw(void) {
     }
 }
 
+static void test_autolayout_url_session_and_imageview(void) {
+    [NSApplication sharedApplication];
+
+    /* Write a tiny valid 4x4 PNG to /tmp/criollo_test_img.png using Cairo */
+    const char *tmpPath = "/tmp/criollo_test_img.png";
+    cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 64, 48);
+    cairo_t *cr = cairo_create(surf);
+    cairo_set_source_rgb(cr, 0.2, 0.7, 0.9);
+    cairo_paint(cr);
+    cairo_destroy(cr);
+    cairo_surface_write_to_png(surf, tmpPath);
+    cairo_surface_destroy(surf);
+
+    NSRect frame = NSMakeRect(0.0, 0.0, 500.0, 360.0);
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:frame
+                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.minSize = NSMakeSize(300.0, 200.0);
+    NSView *content = window.contentView;
+
+    NSTextField *label = [NSTextField labelWithString:@"URL:"];
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSZeroRect];
+    NSBox *sep = [[NSBox alloc] initWithFrame:NSZeroRect];
+    sep.boxType = NSBoxSeparator;
+    NSImageView *iv = [[NSImageView alloc] initWithFrame:NSZeroRect];
+    iv.imageScaling = NSImageScaleProportionallyUpOrDown;
+    NSProgressIndicator *spinner = [[NSProgressIndicator alloc] initWithFrame:NSZeroRect];
+    spinner.style = NSProgressIndicatorStyleSpinning;
+    spinner.displayedWhenStopped = NO;
+
+    [content addSubview:label];
+    [content addSubview:field];
+    [content addSubview:sep];
+    [content addSubview:iv];
+    [content addSubview:spinner];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [label.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:16.0],
+        [label.centerYAnchor constraintEqualToAnchor:field.centerYAnchor],
+        [field.leadingAnchor constraintEqualToAnchor:label.trailingAnchor constant:8.0],
+        [field.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-16.0],
+        [field.topAnchor constraintEqualToAnchor:content.topAnchor constant:12.0],
+        [sep.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
+        [sep.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
+        [sep.topAnchor constraintEqualToAnchor:field.bottomAnchor constant:12.0],
+        [iv.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:12.0],
+        [iv.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-12.0],
+        [iv.topAnchor constraintEqualToAnchor:sep.bottomAnchor constant:12.0],
+        [iv.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-12.0],
+        [spinner.centerXAnchor constraintEqualToAnchor:iv.centerXAnchor],
+        [spinner.centerYAnchor constraintEqualToAnchor:iv.centerYAnchor],
+    ]];
+
+    [window makeKeyAndOrderFront:nil];
+    for (int i = 0; i < 20; i++) {
+        while (gtk_events_pending()) {
+            gtk_main_iteration();
+        }
+        g_usleep(5000);
+    }
+
+    /* Verify Auto Layout solved real coordinates */
+    ASSERT_TRUE(field.frame.origin.x > label.frame.origin.x);
+    ASSERT_TRUE(sep.frame.origin.y > field.frame.origin.y);
+    ASSERT_TRUE(iv.frame.origin.y > sep.frame.origin.y);
+    ASSERT_TRUE(iv.frame.size.width > 200.0);
+    ASSERT_TRUE(iv.frame.size.height > 100.0);
+
+    /* Verify NSURLSession + libcurl + dispatch_async(main_queue) + NSImage decoding */
+    __block int done = 0;
+    NSURL *url = [NSURL URLWithString:@"file:///tmp/criollo_test_img.png"];
+    ASSERT_STR_EQ([url.scheme UTF8String], "file");
+
+    [spinner startAnimation:nil];
+    NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithURL:url
+                                                             completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+        (void)resp;
+        NSImage *img = (!err && data) ? [[NSImage alloc] initWithData:data] : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [spinner stopAnimation:nil];
+            iv.image = img;
+            done = 1;
+        });
+    }];
+    [task resume];
+
+    for (int i = 0; i < 100 && !done; i++) {
+        while (gtk_events_pending()) {
+            gtk_main_iteration();
+        }
+        g_usleep(10000);
+    }
+
+    ASSERT_EQ(done, 1);
+    ASSERT_TRUE(iv.image != nil);
+    ASSERT_DOUBLE_EQ(iv.image.size.width, 64.0, 1e-6);
+    ASSERT_DOUBLE_EQ(iv.image.size.height, 48.0, 1e-6);
+
+    [window close];
+    while (gtk_events_pending()) {
+        gtk_main_iteration();
+    }
+    remove(tmpPath);
+}
+
 void run_appkit_tests(void) {
     RUN_TEST(test_nsapplication_singleton);
     RUN_TEST(test_nsalert_gtk_dialog_and_response);
     RUN_TEST(test_window_stack_slider_and_cairo_draw);
+    RUN_TEST(test_autolayout_url_session_and_imageview);
 }

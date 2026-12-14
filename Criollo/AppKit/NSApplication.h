@@ -4,6 +4,7 @@
 #import <Foundation/Foundation.h>
 
 @class NSApplication;
+@class NSMenu;
 
 typedef NS_ENUM(NSInteger, NSApplicationActivationPolicy) {
     NSApplicationActivationPolicyRegular = 0,
@@ -20,6 +21,7 @@ typedef NS_ENUM(NSInteger, NSApplicationActivationPolicy) {
 @interface NSApplication : NSObject
 
 @property (nonatomic, weak) id<NSApplicationDelegate> delegate;
+@property (nonatomic, strong) NSMenu *mainMenu;
 
 + (NSApplication *)sharedApplication;
 - (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)activationPolicy;

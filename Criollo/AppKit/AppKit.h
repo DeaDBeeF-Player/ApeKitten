@@ -1,10 +1,17 @@
 #import <AppKit/NSApplication.h>
+#import <AppKit/NSMenu.h>
 #import <AppKit/NSAlert.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSView.h>
+#import <AppKit/NSCell.h>
 #import <AppKit/NSControl.h>
 #import <AppKit/NSSlider.h>
+#import <AppKit/NSTextField.h>
+#import <AppKit/NSBox.h>
+#import <AppKit/NSImage.h>
+#import <AppKit/NSImageView.h>
+#import <AppKit/NSProgressIndicator.h>
 #import <AppKit/NSStackView.h>
 #import <AppKit/NSWindow.h>

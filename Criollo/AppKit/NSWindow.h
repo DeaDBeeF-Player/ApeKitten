@@ -24,6 +24,7 @@ typedef NS_ENUM(NSUInteger, NSBackingStoreType) {
 
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, strong) NSView *contentView;
+@property (nonatomic, assign) NSSize minSize;
 
 - (instancetype)initWithContentRect:(NSRect)contentRect
                           styleMask:(NSWindowStyleMask)style
@@ -31,6 +32,7 @@ typedef NS_ENUM(NSUInteger, NSBackingStoreType) {
                               defer:(BOOL)flag;
 - (void)center;
 - (void)makeKeyAndOrderFront:(id)sender;
+- (BOOL)makeFirstResponder:(NSView *)responder;
 - (void)close;
 
 @end

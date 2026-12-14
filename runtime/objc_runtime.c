@@ -173,6 +173,36 @@ static inline Class get_object_class(id obj) {
     return obj->isa;
 }
 
+/* --- Blocks runtime interop (libBlocksRuntime) --- */
+
+extern void *_NSConcreteMallocBlock[];
+extern void *_NSConcreteStackBlock[];
+extern void *_NSConcreteGlobalBlock[];
+extern void *_Block_copy(const void *aBlock);
+extern void _Block_release(const void *aBlock);
+
+static inline BOOL is_malloc_block(id obj) {
+    return obj && !is_tagged_pointer(obj) && obj->isa == (Class)_NSConcreteMallocBlock;
+}
+
+static inline BOOL is_stack_block(id obj) {
+    return obj && !is_tagged_pointer(obj) && obj->isa == (Class)_NSConcreteStackBlock;
+}
+
+static inline BOOL is_any_block(id obj) {
+    if (!obj || is_tagged_pointer(obj)) {
+        return NO;
+    }
+    return obj->isa == (Class)_NSConcreteMallocBlock ||
+           obj->isa == (Class)_NSConcreteStackBlock ||
+           obj->isa == (Class)_NSConcreteGlobalBlock;
+}
+
+static id _cr_block_copy_imp(id self, SEL _cmd) {
+    (void)_cmd;
+    return (id)_Block_copy((const void *)self);
+}
+
 /* --- Method lookup --- */
 
 static id unimplemented_method(id self, SEL _cmd, ...) {
@@ -215,6 +245,9 @@ static IMP lookup_method_in_class(Class cls, SEL sel) {
 IMP objc_runtime_lookup(id self, SEL sel) {
     if (!self) {
         return NULL;
+    }
+    if (is_any_block(self) && sel && sel->name && strcmp(sel->name, "copy") == 0) {
+        return (IMP)(void *)_cr_block_copy_imp;
     }
     Class cls = get_object_class(self);
     IMP imp = lookup_method_in_class(cls, sel);
@@ -431,9 +464,19 @@ IMP class_getMethodImplementation(Class cls, SEL sel) {
 
 /* --- ARC reference counting --- */
 
+id objc_retainBlock(id obj) {
+    if (!obj) {
+        return nil;
+    }
+    return (id)_Block_copy((const void *)obj);
+}
+
 id objc_retain(id obj) {
     if (!obj || is_tagged_pointer(obj)) {
         return obj;
+    }
+    if (is_malloc_block(obj) || is_stack_block(obj)) {
+        return (id)_Block_copy((const void *)obj);
     }
     pthread_mutex_lock(&g_arc_lock);
     RefEntry *e = ref_table_find(obj);
@@ -446,6 +489,10 @@ id objc_retain(id obj) {
 
 void objc_release(id obj) {
     if (!obj || is_tagged_pointer(obj)) {
+        return;
+    }
+    if (is_malloc_block(obj)) {
+        _Block_release((const void *)obj);
         return;
     }
     BOOL should_dealloc = NO;
