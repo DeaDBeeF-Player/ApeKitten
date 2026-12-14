@@ -17,6 +17,7 @@ APP_OBJS := $(CORE_OBJS) $(BUILD_DIR)/main.o
 TEST_OBJS := \
 	$(CORE_OBJS) \
 	$(BUILD_DIR)/test_runtime.o \
+	$(BUILD_DIR)/test_arc.o \
 	$(BUILD_DIR)/test_foundation.o \
 	$(BUILD_DIR)/test_appkit.o \
 	$(BUILD_DIR)/test_main.o

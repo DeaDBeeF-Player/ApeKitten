@@ -4,7 +4,13 @@
 #include <objc/objc.h>
 #include <stddef.h>
 
-id class_createInstance(Class cls, size_t extraBytes);
+#if defined(__OBJC__) && defined(__has_attribute) && __has_attribute(ns_returns_retained)
+#define OBJC_RETURNS_RETAINED __attribute__((ns_returns_retained))
+#else
+#define OBJC_RETURNS_RETAINED
+#endif
+
+id class_createInstance(Class cls, size_t extraBytes) OBJC_RETURNS_RETAINED;
 id object_dispose(id obj);
 Class object_getClass(id obj);
 const char *sel_getName(SEL sel);
