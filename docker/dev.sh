@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+IMAGE_NAME="appkit-linux"
+CONTAINER_NAME="appkit-linux-dev"
+PLATFORM="linux/arm64"
+
+ensure_image() {
+    if ! docker image inspect "$IMAGE_NAME" >/dev/null 2>&1; then
+        docker build --platform "$PLATFORM" -t "$IMAGE_NAME" -f "$REPO_ROOT/docker/Dockerfile" "$REPO_ROOT"
+    fi
+}
+
+ensure_running() {
+    ensure_image
+    local state
+    state="$(docker inspect -f '{{.State.Running}}' "$CONTAINER_NAME" 2>/dev/null || echo "missing")"
+    if [ "$state" = "true" ]; then
+        return 0
+    elif [ "$state" = "false" ]; then
+        docker start "$CONTAINER_NAME" >/dev/null
+    else
+        docker run -d \
+            --name "$CONTAINER_NAME" \
+            --platform "$PLATFORM" \
+            -v "$REPO_ROOT:/work" \
+            -w /work \
+            "$IMAGE_NAME" \
+            sleep infinity >/dev/null
+    fi
+}
+
+cmd="${1:-up}"
+case "$cmd" in
+    up)
+        ensure_running
+        echo "Container '$CONTAINER_NAME' is running."
+        ;;
+    down)
+        docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
+        echo "Container '$CONTAINER_NAME' stopped and removed."
+        ;;
+    rebuild)
+        docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
+        docker build --platform "$PLATFORM" -t "$IMAGE_NAME" -f "$REPO_ROOT/docker/Dockerfile" "$REPO_ROOT"
+        ensure_running
+        echo "Container '$CONTAINER_NAME' rebuilt and running."
+        ;;
+    exec)
+        shift
+        ensure_running
+        exec docker exec -w /work "$CONTAINER_NAME" "$@"
+        ;;
+    status)
+        docker ps -a --filter "name=^/${CONTAINER_NAME}$"
+        ;;
+    *)
+        echo "Usage: $0 {up|down|rebuild|status|exec <command...>}" >&2
+        exit 1
+        ;;
+esac

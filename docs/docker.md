@@ -6,16 +6,21 @@
 - Architecture: `linux/arm64` (`aarch64`)
 - Compiler: `clang` 21.1.8 (no `gobjc` / GPL runtime)
 
-## Building & Running
+## Persistent Dev Container
+
+Use `docker/dev.sh` to keep a single `appkit-linux-dev` container running in the background (`sleep infinity` with the repo bind-mounted at `/work`) instead of starting a new container on every build/test:
 
 ```sh
-docker build --platform linux/arm64 -t appkit-linux -f docker/Dockerfile .
-docker run --rm --platform linux/arm64 -v "$PWD:/work" -w /work appkit-linux make clean run
+./docker/dev.sh up                  # build image if needed & start persistent container
+./docker/dev.sh exec make run       # run any command inside the running container
+./docker/dev.sh status              # check container status
+./docker/dev.sh rebuild             # rebuild image and recreate container (after Dockerfile changes)
+./docker/dev.sh down                # stop and remove container
 ```
 
 ## Regression Test Suite
 
-Run all unit tests (`tests/`) and the `hello-alert` smoke test inside the `aarch64` container:
+Run all unit tests (`tests/`) and the `hello-alert` smoke test inside the persistent `aarch64` container (auto-starts it if not running):
 
 ```sh
 ./docker/test.sh
