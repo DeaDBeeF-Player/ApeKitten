@@ -33,5 +33,6 @@ Run all unit tests (`tests/`) and the `hello-alert` smoke test inside the persis
 - Under `-fobjc-runtime=gnustep-2.0` on 64-bit, Clang emits:
   - `NSConstantString` static structs for string literals longer than 8 bytes.
   - Tagged small-object pointers (tag `4`, 7-bit packed ASCII) for short string literals (`<= 8` ASCII chars, e.g., `@"OK"`), handled by `_NSTinyString` in `Criollo/Foundation/Foundation.m`.
-- Available in Ubuntu apt when needed: `libgtk-3-dev` (3.24.52), `libblocksruntime-dev`, `cmake`, `ninja-build`, `git`.
+- Installed in the Docker image: `clang`, `libblocksruntime-dev`, `libgtk-3-dev`, `xvfb`, `make`, `pkg-config`.
+- `make test` runs `criollo-tests` under `xvfb-run -a` when `DISPLAY` is unset, verifying real GTK3 dialogs headlessly.
 - Not in Ubuntu apt (build from source if needed): `swift-corelibs-libdispatch` (Apache-2.0).

@@ -18,14 +18,16 @@ Compile and run an existing macOS Objective-C application (heavily using ARC, Fo
      - Class & non-fragile ivar resolution (`__objc_load`)
      - Dynamic dispatch (`objc_msgSend` on `aarch64`, `objc_msg_lookup_super`)
      - Small-object (tagged pointer) class registration (`objc_registerSmallObjectClass_np`)
-     - ARC hooks (`objc_retain`, `objc_release`, `objc_storeStrong`, `objc_autoreleasePoolPush/Pop`, property accessors) — currently stubbed (no-op refcounting); real ARC refcounting + autorelease pools + weak refs will be implemented next (or swapped for MIT-licensed `libobjc2`).
+     - ARC runtime (`objc_retain`, `objc_release`, `objc_storeStrong`, `objc_autoreleasePoolPush/Pop`, `.cxx_destruct`, zeroing `__weak` references, and retained/copied property accessors) backed by a thread-safe side table.
 
 2. **Foundation (`Criollo/Foundation/`)**
    - Permissive, clean-room Foundation layer starting with `NSObject`, `NSString` class cluster (`_NSHeapString`, `NSConstantString`, `_NSTinyString` for `gnustep-2.0` tag-4 small ASCII strings), and `NSLog`.
 
 3. **AppKit (`Criollo/AppKit/`)**
-   - Currently minimal stubs for `NSApplication` and `NSAlert`.
-   - Next phase: GTK3-backed implementation (`NSAlert` -> `GtkMessageDialog`, `NSWindow` -> `GtkWindow`, `NSView` -> `GtkWidget` / Cairo).
+   - GTK3-backed AppKit layer:
+     - `NSApplication` initializes GTK3 (`gtk_init_check`)
+     - `NSAlert` renders a real `GtkMessageDialog` with alert styles, primary/secondary text, and multiple buttons returning `NSAlertFirstButtonReturn + i`
+   - Next phase: `NSWindow` (`GtkWindow`), `NSView` (`GtkWidget` / Cairo drawing), event loop (`NSApplication -run`).
 
 ## Source Compatibility Principle
 
