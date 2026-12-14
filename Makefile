@@ -1,8 +1,8 @@
 CC := clang
 OBJCFLAGS := -fobjc-arc -fblocks -fobjc-runtime=gnustep-2.0 -Iruntime -ICriollo -I/usr/local/include -Wall -Wextra
 CFLAGS := -Iruntime -I/usr/local/include -Wall -Wextra
-GTK_CFLAGS := $(shell pkg-config --cflags gtk+-3.0)
-GTK_LIBS := $(shell pkg-config --libs gtk+-3.0) -L/usr/local/lib -Wl,-rpath,/usr/local/lib -ldispatch -lBlocksRuntime -lcurl -lpthread -lm
+GTK_CFLAGS := $(shell pkg-config --cflags gtk4)
+GTK_LIBS := $(shell pkg-config --libs gtk4) -L/usr/local/lib -Wl,-rpath,/usr/local/lib -ldispatch -lBlocksRuntime -lcurl -lpthread -lm
 
 BUILD_DIR := build
 TARGET := $(BUILD_DIR)/hello-alert

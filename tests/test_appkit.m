@@ -3,6 +3,15 @@
 #import <gtk/gtk.h>
 #import "test_harness.h"
 
+static void pump_events(int iterations) {
+    for (int i = 0; i < iterations; i++) {
+        while (g_main_context_pending(NULL)) {
+            g_main_context_iteration(NULL, FALSE);
+        }
+        g_usleep(5000);
+    }
+}
+
 typedef struct {
     int dialog_found;
     int expected_response;
@@ -10,29 +19,39 @@ typedef struct {
     char secondary_text[256];
 } GtkAlertProbe;
 
-static gboolean probe_and_respond_cb(gpointer user_data) {
-    GtkAlertProbe *probe = (GtkAlertProbe *)user_data;
-    GList *toplevels = gtk_window_list_toplevels();
-    for (GList *l = toplevels; l != NULL; l = l->next) {
-        GtkWidget *w = GTK_WIDGET(l->data);
-        if (GTK_IS_MESSAGE_DIALOG(w)) {
-            gchar *text = NULL;
-            gchar *secondary = NULL;
-            g_object_get(w, "text", &text, "secondary-text", &secondary, NULL);
-            if (text) {
-                snprintf(probe->primary_text, sizeof(probe->primary_text), "%s", text);
-                g_free(text);
-            }
-            if (secondary) {
-                snprintf(probe->secondary_text, sizeof(probe->secondary_text), "%s", secondary);
-                g_free(secondary);
-            }
-            probe->dialog_found = 1;
-            gtk_dialog_response(GTK_DIALOG(w), probe->expected_response);
-            break;
+static void find_and_click_button(GtkWidget *w, int target_resp) {
+    if (GTK_IS_BUTTON(w)) {
+        gpointer respPtr = g_object_get_data(G_OBJECT(w), "criollo-response-id");
+        if ((int)(intptr_t)respPtr == target_resp) {
+            g_signal_emit_by_name(w, "clicked");
+            return;
         }
     }
-    g_list_free(toplevels);
+    for (GtkWidget *child = gtk_widget_get_first_child(w); child != NULL; child = gtk_widget_get_next_sibling(child)) {
+        find_and_click_button(child, target_resp);
+    }
+}
+
+static gboolean probe_and_respond_cb(gpointer user_data) {
+    GtkAlertProbe *probe = (GtkAlertProbe *)user_data;
+    GListModel *toplevels = gtk_window_get_toplevels();
+    guint n = g_list_model_get_n_items(toplevels);
+    for (guint i = 0; i < n; i++) {
+        GtkWidget *w = GTK_WIDGET(g_list_model_get_item(toplevels, i));
+        const char *primary = g_object_get_data(G_OBJECT(w), "criollo-alert-primary");
+        if (primary) {
+            const char *secondary = g_object_get_data(G_OBJECT(w), "criollo-alert-secondary");
+            snprintf(probe->primary_text, sizeof(probe->primary_text), "%s", primary);
+            if (secondary) {
+                snprintf(probe->secondary_text, sizeof(probe->secondary_text), "%s", secondary);
+            }
+            probe->dialog_found = 1;
+            find_and_click_button(w, probe->expected_response);
+            g_object_unref(w);
+            break;
+        }
+        g_object_unref(w);
+    }
     return G_SOURCE_REMOVE;
 }
 
@@ -85,6 +104,16 @@ static gboolean probe_and_respond_cb(gpointer user_data) {
 
 @end
 
+static GtkWidget *find_scale_recursive(GtkWidget *w) {
+    if (!w) return NULL;
+    if (GTK_IS_SCALE(w)) return w;
+    for (GtkWidget *c = gtk_widget_get_first_child(w); c != NULL; c = gtk_widget_get_next_sibling(c)) {
+        GtkWidget *found = find_scale_recursive(c);
+        if (found) return found;
+    }
+    return NULL;
+}
+
 static void test_nsapplication_singleton(void) {
     NSApplication *app1 = [NSApplication sharedApplication];
     NSApplication *app2 = [NSApplication sharedApplication];
@@ -99,14 +128,14 @@ static void test_nsalert_gtk_dialog_and_response(void) {
     NSAlert *alert = [[NSAlert alloc] init];
     ASSERT_TRUE(alert != nil);
 
-    alert.messageText = @"GTK3 Alert Title";
-    alert.informativeText = @"Real GtkMessageDialog under Xvfb";
+    alert.messageText = @"GTK4 Alert Title";
+    alert.informativeText = @"Real GTK4 modal alert under Xvfb";
     alert.alertStyle = NSAlertStyleInformational;
     [alert addButtonWithTitle:@"OK"];
     [alert addButtonWithTitle:@"Cancel"];
 
-    ASSERT_STR_EQ([alert.messageText UTF8String], "GTK3 Alert Title");
-    ASSERT_STR_EQ([alert.informativeText UTF8String], "Real GtkMessageDialog under Xvfb");
+    ASSERT_STR_EQ([alert.messageText UTF8String], "GTK4 Alert Title");
+    ASSERT_STR_EQ([alert.informativeText UTF8String], "Real GTK4 modal alert under Xvfb");
     ASSERT_EQ(alert.alertStyle, NSAlertStyleInformational);
 
     GtkAlertProbe probe;
@@ -117,8 +146,8 @@ static void test_nsalert_gtk_dialog_and_response(void) {
     NSModalResponse resp = [alert runModal];
 
     ASSERT_EQ(probe.dialog_found, 1);
-    ASSERT_STR_EQ(probe.primary_text, "GTK3 Alert Title");
-    ASSERT_STR_EQ(probe.secondary_text, "Real GtkMessageDialog under Xvfb");
+    ASSERT_STR_EQ(probe.primary_text, "GTK4 Alert Title");
+    ASSERT_STR_EQ(probe.secondary_text, "Real GTK4 modal alert under Xvfb");
     ASSERT_EQ(resp, NSAlertSecondButtonReturn);
 }
 
@@ -157,54 +186,28 @@ static void test_window_stack_slider_and_cairo_draw(void) {
     [window center];
     [window makeKeyAndOrderFront:nil];
 
-    /* Pump GTK main loop to realize and draw the window */
-    for (int i = 0; i < 30; i++) {
-        while (gtk_events_pending()) {
-            gtk_main_iteration();
-        }
-        if (drawView.drawCount > 0) {
-            break;
-        }
-        g_usleep(10000);
+    for (int i = 0; i < 40 && drawView.drawCount == 0; i++) {
+        pump_events(1);
     }
 
     ASSERT_TRUE(drawView.drawCount > 0);
     ASSERT_DOUBLE_EQ(slider.doubleValue, 25.0, 1e-6);
 
-    /* Simulate user dragging the GTK slider via GtkRange */
-    GList *toplevels = gtk_window_list_toplevels();
+    GListModel *toplevels = gtk_window_get_toplevels();
+    guint n = g_list_model_get_n_items(toplevels);
     GtkWidget *foundScale = NULL;
-    for (GList *l = toplevels; l != NULL && !foundScale; l = l->next) {
-        GtkWidget *w = GTK_WIDGET(l->data);
-        if (GTK_IS_WINDOW(w)) {
-            GtkWidget *box = gtk_bin_get_child(GTK_BIN(w));
-            if (GTK_IS_CONTAINER(box)) {
-                GList *children = gtk_container_get_children(GTK_CONTAINER(box));
-                for (GList *c = children; c != NULL; c = c->next) {
-                    if (GTK_IS_SCALE(c->data)) {
-                        foundScale = GTK_WIDGET(c->data);
-                        break;
-                    }
-                }
-                g_list_free(children);
-            }
-        }
+    for (guint i = 0; i < n && !foundScale; i++) {
+        GtkWidget *w = GTK_WIDGET(g_list_model_get_item(toplevels, i));
+        foundScale = find_scale_recursive(w);
+        g_object_unref(w);
     }
-    g_list_free(toplevels);
-
     ASSERT_TRUE(foundScale != NULL);
 
     int prevDraws = drawView.drawCount;
     gtk_range_set_value(GTK_RANGE(foundScale), 77.0);
 
-    for (int i = 0; i < 30; i++) {
-        while (gtk_events_pending()) {
-            gtk_main_iteration();
-        }
-        if (drawView.drawCount > prevDraws) {
-            break;
-        }
-        g_usleep(10000);
+    for (int i = 0; i < 40 && drawView.drawCount <= prevDraws; i++) {
+        pump_events(1);
     }
 
     ASSERT_EQ(target.actionCount, 1);
@@ -213,15 +216,12 @@ static void test_window_stack_slider_and_cairo_draw(void) {
     ASSERT_TRUE(drawView.drawCount > prevDraws);
 
     [window close];
-    while (gtk_events_pending()) {
-        gtk_main_iteration();
-    }
+    pump_events(3);
 }
 
 static void test_autolayout_url_session_and_imageview(void) {
     [NSApplication sharedApplication];
 
-    /* Write a tiny valid 4x4 PNG to /tmp/criollo_test_img.png using Cairo */
     const char *tmpPath = "/tmp/criollo_test_img.png";
     cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 64, 48);
     cairo_t *cr = cairo_create(surf);
@@ -273,21 +273,14 @@ static void test_autolayout_url_session_and_imageview(void) {
     ]];
 
     [window makeKeyAndOrderFront:nil];
-    for (int i = 0; i < 20; i++) {
-        while (gtk_events_pending()) {
-            gtk_main_iteration();
-        }
-        g_usleep(5000);
-    }
+    pump_events(20);
 
-    /* Verify Auto Layout solved real coordinates */
     ASSERT_TRUE(field.frame.origin.x > label.frame.origin.x);
     ASSERT_TRUE(sep.frame.origin.y > field.frame.origin.y);
     ASSERT_TRUE(iv.frame.origin.y > sep.frame.origin.y);
     ASSERT_TRUE(iv.frame.size.width > 200.0);
     ASSERT_TRUE(iv.frame.size.height > 100.0);
 
-    /* Verify NSURLSession + libcurl + dispatch_async(main_queue) + NSImage decoding */
     __block int done = 0;
     NSURL *url = [NSURL URLWithString:@"file:///tmp/criollo_test_img.png"];
     ASSERT_STR_EQ([url.scheme UTF8String], "file");
@@ -306,10 +299,7 @@ static void test_autolayout_url_session_and_imageview(void) {
     [task resume];
 
     for (int i = 0; i < 100 && !done; i++) {
-        while (gtk_events_pending()) {
-            gtk_main_iteration();
-        }
-        g_usleep(10000);
+        pump_events(1);
     }
 
     ASSERT_EQ(done, 1);
@@ -318,9 +308,7 @@ static void test_autolayout_url_session_and_imageview(void) {
     ASSERT_DOUBLE_EQ(iv.image.size.height, 48.0, 1e-6);
 
     [window close];
-    while (gtk_events_pending()) {
-        gtk_main_iteration();
-    }
+    pump_events(3);
     remove(tmpPath);
 }
 

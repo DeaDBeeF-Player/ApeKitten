@@ -16,7 +16,7 @@ sudo apt-get install -y --no-install-recommends \
     libblocksruntime-dev \
     libcurl4-openssl-dev \
     ca-certificates \
-    libgtk-3-dev \
+    libgtk-4-dev \
     xvfb \
     make \
     pkg-config

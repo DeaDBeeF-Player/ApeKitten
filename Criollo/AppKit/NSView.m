@@ -34,11 +34,9 @@ typedef enum {
 }
 @end
 
-/* Internal Auto Layout container (GtkLayout) */
 @interface _CRAutoLayoutContainerView : NSView
 - (void)_addConstraint:(NSLayoutConstraint *)constraint;
-- (void)_solveLayoutForWidth:(int)W height:(int)H;
-- (void)_applyPendingPlacements;
+- (void)_solveAndAllocateWidth:(int)W height:(int)H;
 @end
 
 @implementation NSLayoutConstraint
@@ -56,7 +54,6 @@ typedef enum {
     NSView *v1 = _firstView;
     NSView *v2 = _secondView;
 
-    /* Standalone constant width/height constraint (e.g., inside NSStackView) */
     if (!_hasSecond && v1) {
         if (_firstKind == _CRAnchorWidth) {
             [v1 _applyRequestedSizeWidth:(int)_constant height:-2];
@@ -65,7 +62,6 @@ typedef enum {
         }
     }
 
-    /* Register with Auto Layout container if present */
     NSView *container = nil;
     if (v1 && v1.superview) {
         container = v1.superview;
@@ -78,9 +74,7 @@ typedef enum {
 }
 
 + (void)activateConstraints:(NSArray<NSLayoutConstraint *> *)constraints {
-    if (!constraints) {
-        return;
-    }
+    if (!constraints) return;
     NSUInteger count = [constraints count];
     for (NSUInteger i = 0; i < count; i++) {
         NSLayoutConstraint *c = [constraints objectAtIndex:i];
@@ -128,18 +122,16 @@ typedef enum {
 
 @end
 
-/* --- NSView --- */
+/* --- NSView (GTK4 GtkDrawingArea by default) --- */
 
-static gboolean _cr_view_draw_cb(GtkWidget *widget, cairo_t *cr, gpointer user_data) {
+static void _cr_view_draw_func(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer user_data) {
+    (void)area;
     NSView *view = (__bridge NSView *)user_data;
-    int w = gtk_widget_get_allocated_width(widget);
-    int h = gtk_widget_get_allocated_height(widget);
-    NSRect rect = NSMakeRect(0.0, 0.0, (CGFloat)w, (CGFloat)h);
+    NSRect rect = NSMakeRect(0.0, 0.0, (CGFloat)width, (CGFloat)height);
 
-    _CRGraphicsContextPushCairo(cr, (CGFloat)h);
+    _CRGraphicsContextPushCairo(cr, (CGFloat)height);
     [view drawRect:rect];
     _CRGraphicsContextPop();
-    return FALSE;
 }
 
 @implementation NSView
@@ -177,6 +169,9 @@ static gboolean _cr_view_draw_cb(GtkWidget *widget, cairo_t *cr, gpointer user_d
 
 - (void)dealloc {
     if (_gtkWidget) {
+        if (GTK_IS_DRAWING_AREA(_gtkWidget)) {
+            gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(_gtkWidget), NULL, NULL, NULL);
+        }
         g_signal_handlers_disconnect_by_data(_gtkWidget, (__bridge void *)self);
         g_object_unref(_gtkWidget);
         _gtkWidget = NULL;
@@ -185,29 +180,17 @@ static gboolean _cr_view_draw_cb(GtkWidget *widget, cairo_t *cr, gpointer user_d
 
 - (GtkWidget *)_createGtkWidget {
     GtkWidget *area = gtk_drawing_area_new();
-    g_signal_connect(area, "draw", G_CALLBACK(_cr_view_draw_cb), (__bridge void *)self);
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area), _cr_view_draw_func, (__bridge void *)self, NULL);
     return area;
 }
 
-- (GtkWidget *)_gtkWidget {
-    return _gtkWidget;
-}
-
-- (NSView *)superview {
-    return _superview;
-}
-
-- (void)_setSuperview:(NSView *)sv {
-    _superview = sv;
-}
+- (GtkWidget *)_gtkWidget { return _gtkWidget; }
+- (NSView *)superview { return _superview; }
+- (void)_setSuperview:(NSView *)sv { _superview = sv; }
 
 - (void)_applyRequestedSizeWidth:(int)w height:(int)h {
-    if (w != -2) {
-        _requestedWidth = w;
-    }
-    if (h != -2) {
-        _requestedHeight = h;
-    }
+    if (w != -2) _requestedWidth = w;
+    if (h != -2) _requestedHeight = h;
     if (_gtkWidget) {
         gtk_widget_set_size_request(_gtkWidget, _requestedWidth, _requestedHeight);
     }
@@ -227,32 +210,21 @@ static gboolean _cr_view_draw_cb(GtkWidget *widget, cairo_t *cr, gpointer user_d
     if (outH) *outH = h;
 }
 
-- (void)addSubview:(NSView *)view {
-    (void)view;
-}
-
+- (void)addSubview:(NSView *)view { (void)view; }
 - (void)setContentHuggingPriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation {
-    (void)priority;
-    (void)orientation;
+    (void)priority; (void)orientation;
 }
-
 - (void)setContentCompressionResistancePriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation {
-    (void)priority;
-    (void)orientation;
+    (void)priority; (void)orientation;
 }
 
-- (NSRect)frame {
-    return _frame;
-}
-
-- (void)setFrame:(NSRect)frame {
-    _frame = frame;
-}
+- (NSRect)frame { return _frame; }
+- (void)setFrame:(NSRect)frame { _frame = frame; }
 
 - (NSRect)bounds {
     if (_gtkWidget) {
-        int w = gtk_widget_get_allocated_width(_gtkWidget);
-        int h = gtk_widget_get_allocated_height(_gtkWidget);
+        int w = gtk_widget_get_width(_gtkWidget);
+        int h = gtk_widget_get_height(_gtkWidget);
         if (w > 1 || h > 1) {
             return NSMakeRect(0.0, 0.0, (CGFloat)w, (CGFloat)h);
         }
@@ -306,7 +278,57 @@ static gboolean _cr_view_draw_cb(GtkWidget *widget, cairo_t *cr, gpointer user_d
 
 @end
 
-/* --- Auto Layout Container View (GtkLayout + constraint solver) --- */
+/* --- Custom GTK4 Widget for Auto Layout Container (zero resize loops!) --- */
+
+typedef struct {
+    GtkWidget parent_instance;
+    void *objc_container; /* unretained back-pointer to _CRAutoLayoutContainerView */
+} _CRAutoLayoutGtkWidget;
+
+typedef struct {
+    GtkWidgetClass parent_class;
+} _CRAutoLayoutGtkWidgetClass;
+
+G_DEFINE_TYPE(_CRAutoLayoutGtkWidget, _cr_auto_layout_gtk_widget, GTK_TYPE_WIDGET)
+
+static void _cr_al_measure(GtkWidget *widget, GtkOrientation orientation, int for_size,
+                           int *minimum, int *natural, int *min_baseline, int *nat_baseline) {
+    (void)widget; (void)orientation; (void)for_size;
+    *minimum = 0;
+    *natural = 0;
+    *min_baseline = -1;
+    *nat_baseline = -1;
+}
+
+static void _cr_al_size_allocate(GtkWidget *widget, int width, int height, int baseline) {
+    (void)baseline;
+    _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
+    if (self->objc_container && width > 1 && height > 1) {
+        _CRAutoLayoutContainerView *container = (__bridge _CRAutoLayoutContainerView *)self->objc_container;
+        [container _solveAndAllocateWidth:width height:height];
+    }
+}
+
+static void _cr_al_dispose(GObject *object) {
+    GtkWidget *widget = GTK_WIDGET(object);
+    GtkWidget *child;
+    while ((child = gtk_widget_get_first_child(widget)) != NULL) {
+        gtk_widget_unparent(child);
+    }
+    G_OBJECT_CLASS(_cr_auto_layout_gtk_widget_parent_class)->dispose(object);
+}
+
+static void _cr_auto_layout_gtk_widget_class_init(_CRAutoLayoutGtkWidgetClass *klass) {
+    G_OBJECT_CLASS(klass)->dispose = _cr_al_dispose;
+    GTK_WIDGET_CLASS(klass)->measure = _cr_al_measure;
+    GTK_WIDGET_CLASS(klass)->size_allocate = _cr_al_size_allocate;
+}
+
+static void _cr_auto_layout_gtk_widget_init(_CRAutoLayoutGtkWidget *self) {
+    self->objc_container = NULL;
+}
+
+/* --- Auto Layout Solver --- */
 
 typedef struct {
     NSView * __unsafe_unretained view;
@@ -317,56 +339,34 @@ typedef struct {
     double y, bottom, cy, h;
 } _CRLayoutBox;
 
-typedef struct {
-    int lastX, lastY, lastW, lastH;
-} _CRCachedPlacement;
-
-static void _cr_container_size_allocate_cb(GtkWidget *widget, GtkAllocation *alloc, gpointer user_data) {
-    (void)widget;
-    _CRAutoLayoutContainerView *container = (__bridge _CRAutoLayoutContainerView *)user_data;
-    if (alloc->width > 1 && alloc->height > 1) {
-        [container _solveLayoutForWidth:alloc->width height:alloc->height];
-    }
-}
-
-static gboolean _cr_container_apply_idle_cb(gpointer user_data) {
-    _CRAutoLayoutContainerView *container = (__bridge _CRAutoLayoutContainerView *)user_data;
-    [container _applyPendingPlacements];
-    return G_SOURCE_REMOVE;
-}
-
 @implementation _CRAutoLayoutContainerView {
     void **_subviews;
-    _CRCachedPlacement *_placements;
     size_t _subviewCount;
     size_t _subviewCap;
 
     void **_constraints;
     size_t _constraintCount;
     size_t _constraintCap;
-
-    int _lastW;
-    int _lastH;
-    guint _idleApplyId;
 }
 
 - (GtkWidget *)_createGtkWidget {
-    GtkWidget *layout = gtk_layout_new(NULL, NULL);
-    g_signal_connect(layout, "size-allocate", G_CALLBACK(_cr_container_size_allocate_cb), (__bridge void *)self);
-    return layout;
+    _CRAutoLayoutGtkWidget *w = g_object_new(_cr_auto_layout_gtk_widget_get_type(), NULL);
+    w->objc_container = (__bridge void *)self;
+    return GTK_WIDGET(w);
 }
 
 - (void)dealloc {
-    if (_idleApplyId) {
-        g_source_remove(_idleApplyId);
-        _idleApplyId = 0;
+    if (_gtkWidget) {
+        ((_CRAutoLayoutGtkWidget *)_gtkWidget)->objc_container = NULL;
     }
     for (size_t i = 0; i < _subviewCount; i++) {
         NSView *v = (__bridge_transfer NSView *)_subviews[i];
-        (void)v;
+        GtkWidget *cw = [v _gtkWidget];
+        if (cw && gtk_widget_get_parent(cw) == _gtkWidget) {
+            gtk_widget_unparent(cw);
+        }
     }
     free(_subviews);
-    free(_placements);
 
     for (size_t i = 0; i < _constraintCount; i++) {
         NSLayoutConstraint *c = (__bridge_transfer NSLayoutConstraint *)_constraints[i];
@@ -376,47 +376,36 @@ static gboolean _cr_container_apply_idle_cb(gpointer user_data) {
 }
 
 - (void)addSubview:(NSView *)view {
-    if (!view) {
-        return;
-    }
+    if (!view) return;
     if (_subviewCount == _subviewCap) {
         size_t newCap = _subviewCap ? _subviewCap * 2 : 8;
         void **next = (void **)realloc(_subviews, newCap * sizeof(void *));
-        _CRCachedPlacement *nextP = (_CRCachedPlacement *)realloc(_placements, newCap * sizeof(_CRCachedPlacement));
-        if (!next || !nextP) {
-            return;
-        }
+        if (!next) return;
         _subviews = next;
-        _placements = nextP;
         _subviewCap = newCap;
     }
-    _subviews[_subviewCount] = (__bridge_retained void *)view;
-    _placements[_subviewCount] = (_CRCachedPlacement){ -9999, -9999, -1, -1 };
-    _subviewCount++;
-
+    _subviews[_subviewCount++] = (__bridge_retained void *)view;
     [view _setSuperview:self];
+
     GtkWidget *child = [view _gtkWidget];
     if (_gtkWidget && child) {
-        gtk_layout_put(GTK_LAYOUT(_gtkWidget), child, 0, 0);
+        gtk_widget_set_parent(child, _gtkWidget);
+        gtk_widget_queue_allocate(_gtkWidget);
     }
 }
 
 - (void)_addConstraint:(NSLayoutConstraint *)constraint {
-    if (!constraint) {
-        return;
-    }
+    if (!constraint) return;
     if (_constraintCount == _constraintCap) {
         size_t newCap = _constraintCap ? _constraintCap * 2 : 16;
         void **next = (void **)realloc(_constraints, newCap * sizeof(void *));
-        if (!next) {
-            return;
-        }
+        if (!next) return;
         _constraints = next;
         _constraintCap = newCap;
     }
     _constraints[_constraintCount++] = (__bridge_retained void *)constraint;
-    if (_lastW > 1 && _lastH > 1) {
-        [self _solveLayoutForWidth:_lastW height:_lastH];
+    if (_gtkWidget) {
+        gtk_widget_queue_allocate(_gtkWidget);
     }
 }
 
@@ -469,7 +458,6 @@ static void _cr_apply_anchor(_CRLayoutBox *b, _CRAnchorKind kind, double val) {
 }
 
 static void _cr_propagate_box(_CRLayoutBox *b) {
-    /* X axis */
     if (b->hasX && b->hasRight) {
         b->w = b->right - b->x; b->hasW = 1;
         b->cx = b->x + b->w * 0.5; b->hasCX = 1;
@@ -490,7 +478,6 @@ static void _cr_propagate_box(_CRLayoutBox *b) {
         b->right = b->cx + (double)b->prefW * 0.5; b->hasRight = 1;
     }
 
-    /* Y axis */
     if (b->hasY && b->hasBottom) {
         b->h = b->bottom - b->y; b->hasH = 1;
         b->cy = b->y + b->h * 0.5; b->hasCY = 1;
@@ -512,17 +499,11 @@ static void _cr_propagate_box(_CRLayoutBox *b) {
     }
 }
 
-- (void)_solveLayoutForWidth:(int)W height:(int)H {
-    _lastW = W;
-    _lastH = H;
-    if (_subviewCount == 0 || !_gtkWidget) {
-        return;
-    }
+- (void)_solveAndAllocateWidth:(int)W height:(int)H {
+    if (_subviewCount == 0 || !_gtkWidget) return;
 
     _CRLayoutBox *boxes = (_CRLayoutBox *)calloc(_subviewCount, sizeof(_CRLayoutBox));
-    if (!boxes) {
-        return;
-    }
+    if (!boxes) return;
 
     for (size_t i = 0; i < _subviewCount; i++) {
         NSView *v = (__bridge NSView *)_subviews[i];
@@ -530,27 +511,17 @@ static void _cr_propagate_box(_CRLayoutBox *b) {
         [v _preferredAutoLayoutSizeWidth:&boxes[i].prefW height:&boxes[i].prefH];
     }
 
-    /* Iterative constraint relaxation */
     for (int pass = 0; pass < 8; pass++) {
         for (size_t cIdx = 0; cIdx < _constraintCount; cIdx++) {
             NSLayoutConstraint *c = (__bridge NSLayoutConstraint *)_constraints[cIdx];
-            if (!c || !c->_active) {
-                continue;
-            }
+            if (!c || !c->_active) continue;
             NSView *v1 = c->_firstView;
-            if (!v1) {
-                continue;
-            }
+            if (!v1) continue;
             _CRLayoutBox *b1 = NULL;
             for (size_t i = 0; i < _subviewCount; i++) {
-                if (boxes[i].view == v1) {
-                    b1 = &boxes[i];
-                    break;
-                }
+                if (boxes[i].view == v1) { b1 = &boxes[i]; break; }
             }
-            if (!b1) {
-                continue;
-            }
+            if (!b1) continue;
             if (!c->_hasSecond) {
                 _cr_apply_anchor(b1, c->_firstKind, (double)c->_constant);
             } else {
@@ -566,7 +537,6 @@ static void _cr_propagate_box(_CRLayoutBox *b) {
         }
     }
 
-    BOOL anyChanged = NO;
     for (size_t i = 0; i < _subviewCount; i++) {
         _CRLayoutBox *b = &boxes[i];
         int x = b->hasX ? (int)(b->x + 0.5) : 0;
@@ -576,39 +546,15 @@ static void _cr_propagate_box(_CRLayoutBox *b) {
         if (w < 1) w = 1;
         if (h < 1) h = 1;
 
-        _CRCachedPlacement *cp = &_placements[i];
-        if (cp->lastX != x || cp->lastY != y || cp->lastW != w || cp->lastH != h) {
-            cp->lastX = x;
-            cp->lastY = y;
-            cp->lastW = w;
-            cp->lastH = h;
-            b->view.frame = NSMakeRect((CGFloat)x, (CGFloat)y, (CGFloat)w, (CGFloat)h);
-            anyChanged = YES;
+        b->view.frame = NSMakeRect((CGFloat)x, (CGFloat)y, (CGFloat)w, (CGFloat)h);
+        GtkWidget *child = [b->view _gtkWidget];
+        if (child && gtk_widget_should_layout(child)) {
+            GtkAllocation alloc = { x, y, w, h };
+            gtk_widget_size_allocate(child, &alloc, -1);
         }
     }
 
     free(boxes);
-
-    if (anyChanged && !_idleApplyId) {
-        _idleApplyId = g_idle_add(_cr_container_apply_idle_cb, (__bridge void *)self);
-    }
-}
-
-- (void)_applyPendingPlacements {
-    _idleApplyId = 0;
-    if (!_gtkWidget) {
-        return;
-    }
-    for (size_t i = 0; i < _subviewCount; i++) {
-        NSView *v = (__bridge NSView *)_subviews[i];
-        GtkWidget *child = [v _gtkWidget];
-        _CRCachedPlacement *cp = &_placements[i];
-        if (child && cp->lastW > 0 && cp->lastH > 0) {
-            gtk_widget_set_size_request(child, cp->lastW, cp->lastH);
-            gtk_layout_move(GTK_LAYOUT(_gtkWidget), child, cp->lastX, cp->lastY);
-        }
-    }
-    gtk_widget_queue_draw(_gtkWidget);
 }
 
 @end
@@ -657,9 +603,7 @@ static void _cr_slider_value_changed_cb(GtkRange *range, gpointer user_data) {
 }
 
 - (void)_syncRange {
-    if (!_gtkWidget) {
-        return;
-    }
+    if (!_gtkWidget) return;
     double lo = _minValue;
     double hi = _maxValue > _minValue ? _maxValue : (_minValue + 1.0);
     _updatingFromCode = YES;
@@ -670,23 +614,10 @@ static void _cr_slider_value_changed_cb(GtkRange *range, gpointer user_data) {
     _updatingFromCode = NO;
 }
 
-- (double)minValue {
-    return _minValue;
-}
-
-- (void)setMinValue:(double)minValue {
-    _minValue = minValue;
-    [self _syncRange];
-}
-
-- (double)maxValue {
-    return _maxValue;
-}
-
-- (void)setMaxValue:(double)maxValue {
-    _maxValue = maxValue;
-    [self _syncRange];
-}
+- (double)minValue { return _minValue; }
+- (void)setMinValue:(double)minValue { _minValue = minValue; [self _syncRange]; }
+- (double)maxValue { return _maxValue; }
+- (void)setMaxValue:(double)maxValue { _maxValue = maxValue; [self _syncRange]; }
 
 - (double)doubleValue {
     if (_gtkWidget && !_updatingFromCode) {
@@ -708,7 +639,7 @@ static void _cr_slider_value_changed_cb(GtkRange *range, gpointer user_data) {
 
 @end
 
-/* --- NSStackView --- */
+/* --- NSStackView (GTK4 GtkBox) --- */
 
 @implementation NSStackView {
     NSUserInterfaceLayoutOrientation _orientation;
@@ -739,10 +670,7 @@ static void _cr_slider_value_changed_cb(GtkRange *range, gpointer user_data) {
     free(_arrangedSubviews);
 }
 
-- (NSUserInterfaceLayoutOrientation)orientation {
-    return _orientation;
-}
-
+- (NSUserInterfaceLayoutOrientation)orientation { return _orientation; }
 - (void)setOrientation:(NSUserInterfaceLayoutOrientation)orientation {
     _orientation = orientation;
     if (_gtkWidget) {
@@ -753,10 +681,7 @@ static void _cr_slider_value_changed_cb(GtkRange *range, gpointer user_data) {
     }
 }
 
-- (CGFloat)spacing {
-    return _spacing;
-}
-
+- (CGFloat)spacing { return _spacing; }
 - (void)setSpacing:(CGFloat)spacing {
     _spacing = spacing;
     if (_gtkWidget) {
@@ -764,10 +689,7 @@ static void _cr_slider_value_changed_cb(GtkRange *range, gpointer user_data) {
     }
 }
 
-- (NSEdgeInsets)edgeInsets {
-    return _edgeInsets;
-}
-
+- (NSEdgeInsets)edgeInsets { return _edgeInsets; }
 - (void)setEdgeInsets:(NSEdgeInsets)edgeInsets {
     _edgeInsets = edgeInsets;
     if (_gtkWidget) {
@@ -779,15 +701,11 @@ static void _cr_slider_value_changed_cb(GtkRange *range, gpointer user_data) {
 }
 
 - (void)addArrangedSubview:(NSView *)view {
-    if (!view) {
-        return;
-    }
+    if (!view) return;
     if (_subviewCount == _subviewCapacity) {
         size_t newCap = _subviewCapacity ? _subviewCapacity * 2 : 8;
         void **next = (void **)realloc(_arrangedSubviews, newCap * sizeof(void *));
-        if (!next) {
-            return;
-        }
+        if (!next) return;
         _arrangedSubviews = next;
         _subviewCapacity = newCap;
     }
@@ -797,13 +715,13 @@ static void _cr_slider_value_changed_cb(GtkRange *range, gpointer user_data) {
     GtkWidget *child = [view _gtkWidget];
     if (_gtkWidget && child) {
         gtk_widget_set_hexpand(child, TRUE);
-        gtk_box_pack_start(GTK_BOX(_gtkWidget), child, FALSE, TRUE, 0);
+        gtk_box_append(GTK_BOX(_gtkWidget), child);
     }
 }
 
 @end
 
-/* --- NSWindow --- */
+/* --- NSWindow (GTK4 GtkWindow) --- */
 
 @interface NSWindow () {
 @public
@@ -837,7 +755,7 @@ static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
     self = [super init];
     if (self) {
         [NSApplication sharedApplication];
-        _gtkWindow = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+        _gtkWindow = gtk_window_new();
         if (_gtkWindow) {
             gtk_window_set_default_size(GTK_WINDOW(_gtkWindow),
                                         (gint)contentRect.size.width,
@@ -846,7 +764,6 @@ static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
                                      (style & NSWindowStyleMaskResizable) ? TRUE : FALSE);
             g_signal_connect(_gtkWindow, "destroy", G_CALLBACK(_cr_window_destroy_cb), (__bridge void *)self);
 
-            /* Default Auto Layout contentView */
             _CRAutoLayoutContainerView *defaultContent = [[_CRAutoLayoutContainerView alloc] initWithFrame:contentRect];
             self.contentView = defaultContent;
         }
@@ -857,15 +774,12 @@ static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
 - (void)dealloc {
     if (_gtkWindow) {
         g_signal_handlers_disconnect_by_data(_gtkWindow, (__bridge void *)self);
-        gtk_widget_destroy(_gtkWindow);
+        gtk_window_destroy(GTK_WINDOW(_gtkWindow));
         _gtkWindow = NULL;
     }
 }
 
-- (NSString *)title {
-    return _title;
-}
-
+- (NSString *)title { return _title; }
 - (void)setTitle:(NSString *)title {
     _title = [title copy];
     if (_gtkWindow && _title) {
@@ -873,44 +787,24 @@ static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
     }
 }
 
-- (NSSize)minSize {
-    return _minSize;
-}
-
+- (NSSize)minSize { return _minSize; }
 - (void)setMinSize:(NSSize)minSize {
     _minSize = minSize;
     if (_gtkWindow) {
-        GdkGeometry geom;
-        geom.min_width = (gint)minSize.width;
-        geom.min_height = (gint)minSize.height;
-        gtk_window_set_geometry_hints(GTK_WINDOW(_gtkWindow), NULL, &geom, GDK_HINT_MIN_SIZE);
+        gtk_widget_set_size_request(_gtkWindow, (gint)minSize.width, (gint)minSize.height);
     }
 }
 
-- (NSView *)contentView {
-    return _contentView;
-}
-
+- (NSView *)contentView { return _contentView; }
 - (void)setContentView:(NSView *)contentView {
-    if (_gtkWindow && _contentView) {
-        GtkWidget *oldChild = [_contentView _gtkWidget];
-        if (oldChild && gtk_widget_get_parent(oldChild) == _gtkWindow) {
-            gtk_container_remove(GTK_CONTAINER(_gtkWindow), oldChild);
-        }
-    }
     _contentView = contentView;
-    if (_gtkWindow && contentView) {
-        GtkWidget *child = [contentView _gtkWidget];
-        if (child) {
-            gtk_container_add(GTK_CONTAINER(_gtkWindow), child);
-        }
+    if (_gtkWindow) {
+        gtk_window_set_child(GTK_WINDOW(_gtkWindow), contentView ? [contentView _gtkWidget] : NULL);
     }
 }
 
 - (void)center {
-    if (_gtkWindow) {
-        gtk_window_set_position(GTK_WINDOW(_gtkWindow), GTK_WIN_POS_CENTER);
-    }
+    /* GTK4 lets the compositor/WM position windows */
 }
 
 - (void)makeKeyAndOrderFront:(id)sender {
@@ -920,26 +814,22 @@ static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
             _countedOpen = YES;
             _CRAppWindowOpened();
         }
-        gtk_widget_show_all(_gtkWindow);
         gtk_window_present(GTK_WINDOW(_gtkWindow));
     }
 }
 
 - (BOOL)makeFirstResponder:(NSView *)responder {
-    if (!responder) {
-        return NO;
-    }
+    if (!responder) return NO;
     GtkWidget *w = [responder _gtkWidget];
     if (w) {
-        gtk_widget_grab_focus(w);
-        return YES;
+        return gtk_widget_grab_focus(w) ? YES : NO;
     }
     return NO;
 }
 
 - (void)close {
     if (_gtkWindow) {
-        gtk_widget_destroy(_gtkWindow);
+        gtk_window_destroy(GTK_WINDOW(_gtkWindow));
     }
 }
 

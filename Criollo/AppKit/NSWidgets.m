@@ -4,7 +4,7 @@
 #import <gdk-pixbuf/gdk-pixbuf.h>
 #import <stdlib.h>
 
-/* --- NSMenu / NSMenuItem (minimal stubs) --- */
+/* --- NSMenu / NSMenuItem (minimal stubs, expanded in Milestone 4) --- */
 
 @implementation NSMenuItem
 @end
@@ -19,9 +19,7 @@
     return self;
 }
 
-- (void)addItem:(NSMenuItem *)newItem {
-    (void)newItem;
-}
+- (void)addItem:(NSMenuItem *)newItem { (void)newItem; }
 
 - (NSMenuItem *)addItemWithTitle:(NSString *)string action:(SEL)selector keyEquivalent:(NSString *)charCode {
     NSMenuItem *item = [[NSMenuItem alloc] init];
@@ -38,7 +36,7 @@
 @implementation NSCell
 @end
 
-/* --- NSTextField (GtkLabel for labels, GtkEntry for editable text fields) --- */
+/* --- NSTextField (GTK4 GtkLabel / GtkEntry) --- */
 
 static void _cr_entry_activate_cb(GtkEntry *entry, gpointer user_data) {
     (void)entry;
@@ -63,8 +61,7 @@ static void _cr_entry_activate_cb(GtkEntry *entry, gpointer user_data) {
 @implementation NSTextField
 
 + (instancetype)labelWithString:(NSString *)stringValue {
-    NSTextField *label = [[self alloc] _initAsLabelWithString:stringValue];
-    return label;
+    return [[self alloc] _initAsLabelWithString:stringValue];
 }
 
 - (instancetype)_initAsLabelWithString:(NSString *)stringValue {
@@ -104,36 +101,28 @@ static void _cr_entry_activate_cb(GtkEntry *entry, gpointer user_data) {
     return entry;
 }
 
-- (NSCell *)cell {
-    return _cell;
-}
+- (NSCell *)cell { return _cell; }
 
 - (NSString *)stringValue {
-    if (!_gtkWidget) {
-        return @"";
-    }
+    if (!_gtkWidget) return @"";
     const char *text = _isLabel
         ? gtk_label_get_text(GTK_LABEL(_gtkWidget))
-        : gtk_entry_get_text(GTK_ENTRY(_gtkWidget));
+        : gtk_editable_get_text(GTK_EDITABLE(_gtkWidget));
     return text ? [NSString stringWithUTF8String:text] : @"";
 }
 
 - (void)setStringValue:(NSString *)stringValue {
     const char *cstr = stringValue ? [stringValue UTF8String] : "";
-    if (!_gtkWidget) {
-        return;
-    }
+    if (!_gtkWidget) return;
     if (_isLabel) {
         gtk_label_set_text(GTK_LABEL(_gtkWidget), cstr);
     } else {
-        gtk_entry_set_text(GTK_ENTRY(_gtkWidget), cstr);
+        gtk_editable_set_text(GTK_EDITABLE(_gtkWidget), cstr);
     }
 }
 
 - (NSString *)placeholderString {
-    if (!_gtkWidget || _isLabel) {
-        return nil;
-    }
+    if (!_gtkWidget || _isLabel) return nil;
     const char *ph = gtk_entry_get_placeholder_text(GTK_ENTRY(_gtkWidget));
     return ph ? [NSString stringWithUTF8String:ph] : nil;
 }
@@ -154,7 +143,7 @@ static void _cr_entry_activate_cb(GtkEntry *entry, gpointer user_data) {
 
 @end
 
-/* --- NSBox (GtkSeparator for NSBoxSeparator) --- */
+/* --- NSBox (GTK4 GtkSeparator) --- */
 
 @implementation NSBox
 
@@ -169,11 +158,41 @@ static void _cr_entry_activate_cb(GtkEntry *entry, gpointer user_data) {
 
 @end
 
-/* --- NSImage (GdkPixbufLoader) --- */
+/* --- NSImage (GdkPixbufLoader -> Cairo ARGB32 surface for GTK4) --- */
+
+static cairo_surface_t *_cr_pixbuf_to_cairo_surface(GdkPixbuf *pb) {
+    int w = gdk_pixbuf_get_width(pb);
+    int h = gdk_pixbuf_get_height(pb);
+    int nchan = gdk_pixbuf_get_n_channels(pb);
+    int rowstride = gdk_pixbuf_get_rowstride(pb);
+    const guchar *pixels = gdk_pixbuf_get_pixels(pb);
+
+    cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+    unsigned char *dst = cairo_image_surface_get_data(surf);
+    int dstStride = cairo_image_surface_get_stride(surf);
+
+    for (int y = 0; y < h; y++) {
+        const guchar *srcRow = pixels + y * rowstride;
+        uint32_t *dstRow = (uint32_t *)(dst + y * dstStride);
+        for (int x = 0; x < w; x++) {
+            unsigned int r = srcRow[x * nchan + 0];
+            unsigned int g = srcRow[x * nchan + 1];
+            unsigned int b = srcRow[x * nchan + 2];
+            unsigned int a = (nchan >= 4) ? srcRow[x * nchan + 3] : 255U;
+            /* Cairo ARGB32 uses premultiplied alpha */
+            r = (r * a + 127U) / 255U;
+            g = (g * a + 127U) / 255U;
+            b = (b * a + 127U) / 255U;
+            dstRow[x] = (a << 24) | (r << 16) | (g << 8) | b;
+        }
+    }
+    cairo_surface_mark_dirty(surf);
+    return surf;
+}
 
 @interface NSImage () {
 @public
-    GdkPixbuf *_pixbuf;
+    cairo_surface_t *_surface;
     NSSize _size;
 }
 @end
@@ -181,25 +200,15 @@ static void _cr_entry_activate_cb(GtkEntry *entry, gpointer user_data) {
 @implementation NSImage
 
 - (instancetype)initWithData:(NSData *)data {
-    if (!data || data.length == 0 || !data.bytes) {
-        return nil;
-    }
+    if (!data || data.length == 0 || !data.bytes) return nil;
     GdkPixbufLoader *loader = gdk_pixbuf_loader_new();
-    if (!loader) {
-        return nil;
-    }
+    if (!loader) return nil;
 
     GError *err = NULL;
     gboolean ok = gdk_pixbuf_loader_write(loader, (const guchar *)data.bytes, (gsize)data.length, &err);
-    if (err) {
-        g_error_free(err);
-        err = NULL;
-    }
+    if (err) { g_error_free(err); err = NULL; }
     gboolean closed = gdk_pixbuf_loader_close(loader, &err);
-    if (err) {
-        g_error_free(err);
-        err = NULL;
-    }
+    if (err) { g_error_free(err); err = NULL; }
 
     GdkPixbuf *pb = (ok && closed) ? gdk_pixbuf_loader_get_pixbuf(loader) : NULL;
     if (!pb) {
@@ -209,50 +218,40 @@ static void _cr_entry_activate_cb(GtkEntry *entry, gpointer user_data) {
 
     self = [super init];
     if (self) {
-        _pixbuf = (GdkPixbuf *)g_object_ref(pb);
-        _size = NSMakeSize((CGFloat)gdk_pixbuf_get_width(_pixbuf),
-                           (CGFloat)gdk_pixbuf_get_height(_pixbuf));
+        _surface = _cr_pixbuf_to_cairo_surface(pb);
+        _size = NSMakeSize((CGFloat)gdk_pixbuf_get_width(pb), (CGFloat)gdk_pixbuf_get_height(pb));
     }
     g_object_unref(loader);
     return self;
 }
 
 - (void)dealloc {
-    if (_pixbuf) {
-        g_object_unref(_pixbuf);
-        _pixbuf = NULL;
+    if (_surface) {
+        cairo_surface_destroy(_surface);
+        _surface = NULL;
     }
 }
 
-- (NSSize)size {
-    return _size;
-}
+- (NSSize)size { return _size; }
 
 @end
 
-/* --- NSImageView (Cairo-scaled GtkDrawingArea) --- */
+/* --- NSImageView (GTK4 GtkDrawingArea + Cairo scaling) --- */
 
-static gboolean _cr_imageview_draw_cb(GtkWidget *widget, cairo_t *cr, gpointer user_data) {
+static void _cr_imageview_draw_func(GtkDrawingArea *area, cairo_t *cr, int viewW, int viewH, gpointer user_data) {
+    (void)area;
     NSImageView *iv = (__bridge NSImageView *)user_data;
-    int viewW = gtk_widget_get_allocated_width(widget);
-    int viewH = gtk_widget_get_allocated_height(widget);
 
-    /* Subtle dark frame background so image area is cleanly defined */
     cairo_set_source_rgba(cr, 0.12, 0.13, 0.15, 1.0);
     cairo_rectangle(cr, 0, 0, viewW, viewH);
     cairo_fill(cr);
 
     NSImage *img = iv.image;
-    if (!img || !img->_pixbuf || viewW <= 0 || viewH <= 0) {
-        return FALSE;
-    }
+    if (!img || !img->_surface || viewW <= 0 || viewH <= 0) return;
 
-    GdkPixbuf *pb = img->_pixbuf;
-    double imgW = (double)gdk_pixbuf_get_width(pb);
-    double imgH = (double)gdk_pixbuf_get_height(pb);
-    if (imgW <= 0.0 || imgH <= 0.0) {
-        return FALSE;
-    }
+    double imgW = (double)cairo_image_surface_get_width(img->_surface);
+    double imgH = (double)cairo_image_surface_get_height(img->_surface);
+    if (imgW <= 0.0 || imgH <= 0.0) return;
 
     double scaleX = (double)viewW / imgW;
     double scaleY = (double)viewH / imgH;
@@ -269,10 +268,10 @@ static gboolean _cr_imageview_draw_cb(GtkWidget *widget, cairo_t *cr, gpointer u
         case NSImageScaleAxesIndependently:
             cairo_save(cr);
             cairo_scale(cr, scaleX, scaleY);
-            gdk_cairo_set_source_pixbuf(cr, pb, 0.0, 0.0);
+            cairo_set_source_surface(cr, img->_surface, 0.0, 0.0);
             cairo_paint(cr);
             cairo_restore(cr);
-            return FALSE;
+            return;
         case NSImageScaleNone:
         default:
             scale = 1.0;
@@ -287,10 +286,9 @@ static gboolean _cr_imageview_draw_cb(GtkWidget *widget, cairo_t *cr, gpointer u
     cairo_save(cr);
     cairo_translate(cr, offsetX, offsetY);
     cairo_scale(cr, scale, scale);
-    gdk_cairo_set_source_pixbuf(cr, pb, 0.0, 0.0);
+    cairo_set_source_surface(cr, img->_surface, 0.0, 0.0);
     cairo_paint(cr);
     cairo_restore(cr);
-    return FALSE;
 }
 
 @implementation NSImageView {
@@ -299,7 +297,7 @@ static gboolean _cr_imageview_draw_cb(GtkWidget *widget, cairo_t *cr, gpointer u
 
 - (GtkWidget *)_createGtkWidget {
     GtkWidget *area = gtk_drawing_area_new();
-    g_signal_connect(area, "draw", G_CALLBACK(_cr_imageview_draw_cb), (__bridge void *)self);
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area), _cr_imageview_draw_func, (__bridge void *)self, NULL);
     return area;
 }
 
@@ -308,10 +306,7 @@ static gboolean _cr_imageview_draw_cb(GtkWidget *widget, cairo_t *cr, gpointer u
     if (outH) *outH = 0;
 }
 
-- (NSImage *)image {
-    return _image;
-}
-
+- (NSImage *)image { return _image; }
 - (void)setImage:(NSImage *)image {
     _image = image;
     if (_gtkWidget) {
@@ -321,7 +316,7 @@ static gboolean _cr_imageview_draw_cb(GtkWidget *widget, cairo_t *cr, gpointer u
 
 @end
 
-/* --- NSProgressIndicator (GtkSpinner) --- */
+/* --- NSProgressIndicator (GTK4 GtkSpinner) --- */
 
 @implementation NSProgressIndicator {
     BOOL _animating;
@@ -330,7 +325,7 @@ static gboolean _cr_imageview_draw_cb(GtkWidget *widget, cairo_t *cr, gpointer u
 - (GtkWidget *)_createGtkWidget {
     GtkWidget *spinner = gtk_spinner_new();
     gtk_widget_set_size_request(spinner, 32, 32);
-    gtk_widget_set_no_show_all(spinner, TRUE);
+    gtk_widget_set_visible(spinner, FALSE);
     return spinner;
 }
 
@@ -342,11 +337,7 @@ static gboolean _cr_imageview_draw_cb(GtkWidget *widget, cairo_t *cr, gpointer u
 - (void)setDisplayedWhenStopped:(BOOL)displayedWhenStopped {
     _displayedWhenStopped = displayedWhenStopped;
     if (_gtkWidget && !_animating) {
-        if (displayedWhenStopped) {
-            gtk_widget_show(_gtkWidget);
-        } else {
-            gtk_widget_hide(_gtkWidget);
-        }
+        gtk_widget_set_visible(_gtkWidget, displayedWhenStopped ? TRUE : FALSE);
     }
 }
 
@@ -354,7 +345,7 @@ static gboolean _cr_imageview_draw_cb(GtkWidget *widget, cairo_t *cr, gpointer u
     (void)sender;
     _animating = YES;
     if (_gtkWidget) {
-        gtk_widget_show(_gtkWidget);
+        gtk_widget_set_visible(_gtkWidget, TRUE);
         gtk_spinner_start(GTK_SPINNER(_gtkWidget));
     }
 }
@@ -365,7 +356,7 @@ static gboolean _cr_imageview_draw_cb(GtkWidget *widget, cairo_t *cr, gpointer u
     if (_gtkWidget) {
         gtk_spinner_stop(GTK_SPINNER(_gtkWidget));
         if (!_displayedWhenStopped) {
-            gtk_widget_hide(_gtkWidget);
+            gtk_widget_set_visible(_gtkWidget, FALSE);
         }
     }
 }

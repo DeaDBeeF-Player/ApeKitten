@@ -55,8 +55,8 @@ static void test_dispatch_main_queue_and_after_on_glib(void) {
     });
 
     for (int i = 0; i < 100 && !(mainRan && afterRan); i++) {
-        while (gtk_events_pending()) {
-            gtk_main_iteration();
+        while (g_main_context_pending(NULL)) {
+            g_main_context_iteration(NULL, FALSE);
         }
         g_usleep(10000);
     }

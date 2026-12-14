@@ -2,6 +2,7 @@ FROM ubuntu:latest
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV NO_AT_BRIDGE=1
+ENV GSK_RENDERER=cairo
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     clang \
@@ -11,8 +12,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libblocksruntime-dev \
     libcurl4-openssl-dev \
     ca-certificates \
-    libgtk-3-dev \
+    libgtk-4-dev \
     xvfb \
+    scrot \
     make \
     pkg-config \
     && rm -rf /var/lib/apt/lists/*

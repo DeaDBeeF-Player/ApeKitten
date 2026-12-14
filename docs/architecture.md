@@ -2,7 +2,7 @@
 
 ## Goal
 
-Compile and run an existing macOS Objective-C application (heavily using ARC, Foundation, and AppKit `NSView` / `NSAlert` / etc.) on Linux, with GTK3 providing the underlying UI toolkit on Linux.
+Compile and run an existing macOS Objective-C application (heavily using ARC, Foundation, and AppKit `NSView` / `NSAlert` / etc.) on Linux, with GTK4 + Cairo providing the underlying UI toolkit on Linux.
 
 ## Licensing Policy
 
@@ -24,10 +24,10 @@ Compile and run an existing macOS Objective-C application (heavily using ARC, Fo
    - Permissive, clean-room Foundation layer starting with `NSObject`, `NSString` class cluster (`_NSHeapString`, `NSConstantString`, `_NSTinyString` for `gnustep-2.0` tag-4 small ASCII strings), and `NSLog`.
 
 3. **AppKit (`Criollo/AppKit/`)**
-   - GTK3 + Cairo-backed AppKit layer:
-     - `NSApplication` (`NSApp`, `NSApplicationDelegate`, `-run` -> `gtk_main()`)
-     - `NSWindow` (`GtkWindow`) & `NSAlert` (`GtkMessageDialog`)
-     - `NSView` (`GtkDrawingArea` + `"draw"` signal), `NSLayoutConstraint`/`NSLayoutDimension` anchors, `NSStackView` (`GtkBox`), `NSControl`/`NSSlider` (`GtkScale` + continuous target/action)
+   - GTK4 + Cairo-backed AppKit layer:
+     - `NSApplication` (`NSApp`, `NSApplicationDelegate`, `-run` -> `GMainLoop`)
+     - `NSWindow` (`GtkWindow`) & `NSAlert` (modal `GtkWindow` + nested `GMainLoop`)
+     - `NSView` (`GtkDrawingArea` draw func), custom GTK4 `GtkWidget` Auto Layout container (`measure`/`size_allocate`), `NSStackView` (`GtkBox`), `NSControl`/`NSSlider` (`GtkScale`), `NSTextField`, `NSBox`, `NSImage`/`NSImageView`, `NSProgressIndicator`
      - `NSGraphicsContext`, `NSColor`, `NSBezierPath` backed by Cairo with AppKit bottom-left coordinate transform.
 
 ## Source Compatibility Principle

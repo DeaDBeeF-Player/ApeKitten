@@ -8,6 +8,9 @@ NSApplication *NSApp = nil;
 
 static BOOL g_gtkInitialized = NO;
 static int g_openWindowCount = 0;
+static GMainLoop *g_mainLoop = NULL;
+
+extern void _CRDispatchBridgeInstall(void);
 
 void _CRAppWindowOpened(void) {
     g_openWindowCount++;
@@ -23,20 +26,18 @@ void _CRAppWindowClosed(void) {
         if (del && [del respondsToSelector:@selector(applicationShouldTerminateAfterLastWindowClosed:)]) {
             shouldTerminate = [del applicationShouldTerminateAfterLastWindowClosed:NSApp];
         }
-        if (shouldTerminate && gtk_main_level() > 0) {
-            gtk_main_quit();
+        if (shouldTerminate && g_mainLoop && g_main_loop_is_running(g_mainLoop)) {
+            g_main_loop_quit(g_mainLoop);
         }
     }
 }
-
-extern void _CRDispatchBridgeInstall(void);
 
 @implementation NSApplication
 
 + (NSApplication *)sharedApplication {
     if (!NSApp) {
         if (!g_gtkInitialized) {
-            g_gtkInitialized = gtk_init_check(NULL, NULL) ? YES : NO;
+            g_gtkInitialized = gtk_init_check() ? YES : NO;
         }
         _CRDispatchBridgeInstall();
         NSApp = [[NSApplication alloc] init];
@@ -61,19 +62,47 @@ extern void _CRDispatchBridgeInstall(void);
         [del applicationDidFinishLaunching:notif];
     }
     if (g_gtkInitialized) {
-        gtk_main();
+        if (!g_mainLoop) {
+            g_mainLoop = g_main_loop_new(NULL, FALSE);
+        }
+        g_main_loop_run(g_mainLoop);
     }
 }
 
 - (void)terminate:(id)sender {
     (void)sender;
-    if (g_gtkInitialized && gtk_main_level() > 0) {
-        gtk_main_quit();
+    if (g_mainLoop && g_main_loop_is_running(g_mainLoop)) {
+        g_main_loop_quit(g_mainLoop);
     }
     exit(0);
 }
 
 @end
+
+/* --- GTK4 modal NSAlert (custom modal GtkWindow with nested GMainLoop) --- */
+
+typedef struct {
+    GMainLoop *loop;
+    NSModalResponse response;
+} _CRAlertModalState;
+
+static void _cr_alert_button_clicked_cb(GtkButton *btn, gpointer user_data) {
+    _CRAlertModalState *state = (_CRAlertModalState *)user_data;
+    gpointer respPtr = g_object_get_data(G_OBJECT(btn), "criollo-response-id");
+    state->response = (NSModalResponse)(intptr_t)respPtr;
+    if (state->loop && g_main_loop_is_running(state->loop)) {
+        g_main_loop_quit(state->loop);
+    }
+}
+
+static gboolean _cr_alert_close_request_cb(GtkWindow *win, gpointer user_data) {
+    (void)win;
+    _CRAlertModalState *state = (_CRAlertModalState *)user_data;
+    if (state->loop && g_main_loop_is_running(state->loop)) {
+        g_main_loop_quit(state->loop);
+    }
+    return FALSE;
+}
 
 @implementation NSAlert {
     char **_buttonTitles;
@@ -114,53 +143,82 @@ extern void _CRDispatchBridgeInstall(void);
         return NSAlertFirstButtonReturn;
     }
 
-    GtkMessageType gtkType = GTK_MESSAGE_WARNING;
-    switch (self.alertStyle) {
-        case NSAlertStyleInformational:
-            gtkType = GTK_MESSAGE_INFO;
-            break;
-        case NSAlertStyleCritical:
-            gtkType = GTK_MESSAGE_ERROR;
-            break;
-        case NSAlertStyleWarning:
-        default:
-            gtkType = GTK_MESSAGE_WARNING;
-            break;
-    }
+    GtkWidget *dialog = gtk_window_new();
+    gtk_window_set_modal(GTK_WINDOW(dialog), TRUE);
+    gtk_window_set_resizable(GTK_WINDOW(dialog), FALSE);
+    gtk_window_set_title(GTK_WINDOW(dialog), "Alert");
+    g_object_set_data_full(G_OBJECT(dialog), "criollo-alert-primary", g_strdup(msg), g_free);
+    g_object_set_data_full(G_OBJECT(dialog), "criollo-alert-secondary", g_strdup(info ? info : ""), g_free);
 
-    GtkWidget *dialog = gtk_message_dialog_new(
-        NULL,
-        GTK_DIALOG_MODAL,
-        gtkType,
-        GTK_BUTTONS_NONE,
-        "%s",
-        msg
-    );
+    GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    gtk_widget_set_margin_top(vbox, 20);
+    gtk_widget_set_margin_bottom(vbox, 16);
+    gtk_widget_set_margin_start(vbox, 20);
+    gtk_widget_set_margin_end(vbox, 20);
+
+    GtkWidget *hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
+    const char *iconName = "dialog-warning";
+    if (self.alertStyle == NSAlertStyleInformational) iconName = "dialog-information";
+    else if (self.alertStyle == NSAlertStyleCritical) iconName = "dialog-error";
+
+    GtkWidget *icon = gtk_image_new_from_icon_name(iconName);
+    gtk_image_set_pixel_size(GTK_IMAGE(icon), 48);
+    gtk_box_append(GTK_BOX(hbox), icon);
+
+    GtkWidget *textBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    GtkWidget *titleLabel = gtk_label_new(msg);
+    gtk_label_set_xalign(GTK_LABEL(titleLabel), 0.0f);
+    PangoAttrList *attrs = pango_attr_list_new();
+    pango_attr_list_insert(attrs, pango_attr_weight_new(PANGO_WEIGHT_BOLD));
+    gtk_label_set_attributes(GTK_LABEL(titleLabel), attrs);
+    pango_attr_list_unref(attrs);
+    gtk_box_append(GTK_BOX(textBox), titleLabel);
 
     if (info && info[0] != '\0') {
-        gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dialog), "%s", info);
+        GtkWidget *infoLabel = gtk_label_new(info);
+        gtk_label_set_xalign(GTK_LABEL(infoLabel), 0.0f);
+        gtk_label_set_wrap(GTK_LABEL(infoLabel), TRUE);
+        gtk_box_append(GTK_BOX(textBox), infoLabel);
     }
 
+    gtk_box_append(GTK_BOX(hbox), textBox);
+    gtk_box_append(GTK_BOX(vbox), hbox);
+
+    GtkWidget *btnBox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_set_halign(btnBox, GTK_ALIGN_END);
+
+    _CRAlertModalState state = { g_main_loop_new(NULL, FALSE), NSAlertFirstButtonReturn };
+    g_object_set_data(G_OBJECT(dialog), "criollo-alert-state", &state);
+
     if (_buttonCount == 0) {
-        gtk_dialog_add_button(GTK_DIALOG(dialog), "OK", (gint)NSAlertFirstButtonReturn);
+        GtkWidget *btn = gtk_button_new_with_label("OK");
+        g_object_set_data(G_OBJECT(btn), "criollo-response-id", (gpointer)(intptr_t)NSAlertFirstButtonReturn);
+        g_signal_connect(btn, "clicked", G_CALLBACK(_cr_alert_button_clicked_cb), &state);
+        gtk_box_append(GTK_BOX(btnBox), btn);
     } else {
         for (NSUInteger i = 0; i < _buttonCount; i++) {
-            gtk_dialog_add_button(
-                GTK_DIALOG(dialog),
-                _buttonTitles[i],
-                (gint)(NSAlertFirstButtonReturn + (NSInteger)i)
-            );
+            GtkWidget *btn = gtk_button_new_with_label(_buttonTitles[i]);
+            g_object_set_data(G_OBJECT(btn), "criollo-response-id",
+                              (gpointer)(intptr_t)(NSAlertFirstButtonReturn + (NSInteger)i));
+            g_signal_connect(btn, "clicked", G_CALLBACK(_cr_alert_button_clicked_cb), &state);
+            gtk_box_append(GTK_BOX(btnBox), btn);
         }
     }
 
-    gint response = gtk_dialog_run(GTK_DIALOG(dialog));
-    gtk_widget_destroy(dialog);
+    gtk_box_append(GTK_BOX(vbox), btnBox);
+    gtk_window_set_child(GTK_WINDOW(dialog), vbox);
+    g_signal_connect(dialog, "close-request", G_CALLBACK(_cr_alert_close_request_cb), &state);
 
-    while (gtk_events_pending()) {
-        gtk_main_iteration();
+    gtk_window_present(GTK_WINDOW(dialog));
+    g_main_loop_run(state.loop);
+    g_main_loop_unref(state.loop);
+    gtk_window_destroy(GTK_WINDOW(dialog));
+
+    while (g_main_context_pending(NULL)) {
+        g_main_context_iteration(NULL, FALSE);
     }
 
-    return (NSModalResponse)response;
+    return state.response;
 }
 
 @end

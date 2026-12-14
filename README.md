@@ -1,10 +1,10 @@
 # AppKitLinux (Criollo)
 
-Compile and run macOS Objective-C (ARC + Foundation + AppKit) applications natively on Linux (`aarch64`) using a minimal custom Objective-C 2.0 runtime and a GTK3 + Cairo-backed Foundation/AppKit layer (`Criollo/`).
+Compile and run macOS Objective-C (ARC + Foundation + AppKit) applications natively on Linux (`aarch64`) using a minimal custom Objective-C 2.0 runtime, `swift-corelibs-libdispatch`, and a GTK4 + Cairo-backed Foundation/AppKit layer (`Criollo/`).
 
 ## Quick Start (Ubuntu aarch64 VM in UTM)
 
-1. **Install dependencies** (`clang`, `libgtk-3-dev`, `libblocksruntime-dev`, `xvfb`, `make`, `pkg-config`):
+1. **Install dependencies** (`clang`, `libgtk-4-dev`, `libcurl4-openssl-dev`, `libblocksruntime-dev`, `swift-corelibs-libdispatch`, `xvfb`, `make`, `pkg-config`):
 
    ```sh
    ./bootstrap.sh
