@@ -10,6 +10,12 @@ typedef struct objc_object *id;
 typedef const struct objc_selector *SEL;
 typedef id (*IMP)(id, SEL, ...);
 
+#ifdef __OBJC__
+@class Protocol;
+#else
+typedef struct objc_protocol Protocol;
+#endif
+
 typedef bool BOOL;
 
 #ifndef YES

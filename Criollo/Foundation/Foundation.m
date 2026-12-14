@@ -6,12 +6,34 @@
 
 @implementation NSObject
 
++ (void)load {
+}
+
++ (void)initialize {
+}
+
 + (instancetype)alloc {
     return class_createInstance(self, 0);
 }
 
 + (Class)class {
     return self;
+}
+
++ (BOOL)isSubclassOfClass:(Class)aClass {
+    if (!aClass) {
+        return NO;
+    }
+    for (Class c = self; c != Nil; c = class_getSuperclass(c)) {
+        if (c == aClass) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
++ (BOOL)conformsToProtocol:(Protocol *)aProtocol {
+    return class_conformsToProtocol(self, aProtocol);
 }
 
 - (instancetype)init {
@@ -26,12 +48,36 @@
     return self == object;
 }
 
+- (NSUInteger)hash {
+    return (NSUInteger)(uintptr_t)(__bridge void *)self;
+}
+
 - (Class)class {
     return object_getClass(self);
 }
 
 - (id)self {
     return self;
+}
+
+- (BOOL)isKindOfClass:(Class)aClass {
+    if (!aClass) {
+        return NO;
+    }
+    for (Class c = object_getClass(self); c != Nil; c = class_getSuperclass(c)) {
+        if (c == aClass) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+- (BOOL)isMemberOfClass:(Class)aClass {
+    return object_getClass(self) == aClass;
+}
+
+- (BOOL)conformsToProtocol:(Protocol *)aProtocol {
+    return class_conformsToProtocol(object_getClass(self), aProtocol);
 }
 
 - (id)copy {
@@ -221,4 +267,32 @@ void NSLog(NSString *format, ...) {
     if (format) {
         fprintf(stderr, "%s\n", [format UTF8String]);
     }
+}
+
+Class NSClassFromString(NSString *aClassName) {
+    if (!aClassName) {
+        return Nil;
+    }
+    return objc_getClass([aClassName UTF8String]);
+}
+
+NSString *NSStringFromClass(Class aClass) {
+    if (!aClass) {
+        return nil;
+    }
+    return [NSString stringWithUTF8String:class_getName(aClass)];
+}
+
+SEL NSSelectorFromString(NSString *aSelectorName) {
+    if (!aSelectorName) {
+        return NULL;
+    }
+    return sel_registerName([aSelectorName UTF8String]);
+}
+
+NSString *NSStringFromSelector(SEL aSelector) {
+    if (!aSelector) {
+        return nil;
+    }
+    return [NSString stringWithUTF8String:sel_getName(aSelector)];
 }

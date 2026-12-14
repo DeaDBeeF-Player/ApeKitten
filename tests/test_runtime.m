@@ -52,6 +52,52 @@ typedef struct {
 
 @end
 
+@protocol TestBaseProtocol <NSObject>
+- (NSInteger)protocolValue;
+@end
+
+@protocol TestSubProtocol <TestBaseProtocol>
+@end
+
+@interface TestProtoObj : NSObject <TestSubProtocol>
+@end
+
+static int g_load_called = 0;
+static int g_initialize_called = 0;
+
+@implementation TestProtoObj
+
++ (void)load {
+    g_load_called++;
+}
+
++ (void)initialize {
+    g_initialize_called++;
+}
+
+- (NSInteger)protocolValue {
+    return 123;
+}
+
+@end
+
+@interface TestDerived (MathCategory)
+- (NSInteger)doubledExtra;
++ (NSInteger)categoryClassNumber;
+@end
+
+@implementation TestDerived (MathCategory)
+
+- (NSInteger)doubledExtra {
+    return self.extra * 2;
+}
+
++ (NSInteger)categoryClassNumber {
+    return 777;
+}
+
+@end
+
 static void test_runtime_nil_messaging(void) {
     TestBase *obj = nil;
     ASSERT_EQ([obj compute:42], 0);
@@ -90,8 +136,74 @@ static void test_runtime_msgsend_args_and_returns(void) {
     ASSERT_DOUBLE_EQ(r.height, 400.0, 1e-9);
 }
 
+static void test_runtime_categories_and_introspection(void) {
+    TestDerived *d = [[TestDerived alloc] init];
+    d.extra = 21;
+
+    /* Category instance & class methods */
+    ASSERT_EQ([d doubledExtra], 42);
+    ASSERT_EQ([TestDerived categoryClassNumber], 777);
+
+    /* isKindOfClass / isMemberOfClass / isSubclassOfClass */
+    ASSERT_TRUE([d isKindOfClass:[TestDerived class]]);
+    ASSERT_TRUE([d isKindOfClass:[TestBase class]]);
+    ASSERT_TRUE([d isKindOfClass:[NSObject class]]);
+    ASSERT_TRUE(![d isKindOfClass:[NSString class]]);
+    ASSERT_TRUE([d isMemberOfClass:[TestDerived class]]);
+    ASSERT_TRUE(![d isMemberOfClass:[TestBase class]]);
+    ASSERT_TRUE([TestDerived isSubclassOfClass:[TestBase class]]);
+    ASSERT_TRUE(![TestBase isSubclassOfClass:[TestDerived class]]);
+
+    /* NSClassFromString / NSStringFromClass / NSSelectorFromString */
+    Class cls = NSClassFromString(@"TestDerived");
+    ASSERT_TRUE(cls == [TestDerived class]);
+    ASSERT_STR_EQ([NSStringFromClass(cls) UTF8String], "TestDerived");
+
+    SEL sel = NSSelectorFromString(@"doubledExtra");
+    ASSERT_TRUE([d respondsToSelector:sel]);
+    ASSERT_STR_EQ([NSStringFromSelector(sel) UTF8String], "doubledExtra");
+}
+
+static void test_runtime_protocols_and_lifecycle(void) {
+    ASSERT_EQ(g_load_called, 1);
+
+    TestProtoObj *p = [[TestProtoObj alloc] init];
+    ASSERT_EQ(g_initialize_called, 1);
+    ASSERT_EQ([p protocolValue], 123);
+
+    ASSERT_TRUE([p conformsToProtocol:@protocol(TestSubProtocol)]);
+    ASSERT_TRUE([p conformsToProtocol:@protocol(TestBaseProtocol)]);
+    ASSERT_TRUE([TestProtoObj conformsToProtocol:@protocol(TestBaseProtocol)]);
+    ASSERT_TRUE(![[NSObject alloc] conformsToProtocol:@protocol(TestBaseProtocol)]);
+}
+
+static void test_runtime_synchronized_and_fast_enum(void) {
+    NSObject *lock = [[NSObject alloc] init];
+    int entered = 0;
+    @synchronized(lock) {
+        @synchronized(lock) {
+            /* Recursive re-entry must not deadlock */
+            entered = 1;
+        }
+    }
+    ASSERT_EQ(entered, 1);
+
+    NSArray *arr = @[ @"alpha", @"beta", @"gamma" ];
+    int count = 0;
+    NSUInteger totalLen = 0;
+    for (NSString *s in arr) {
+        count++;
+        totalLen += [s length];
+    }
+    ASSERT_EQ(count, 3);
+    ASSERT_EQ(totalLen, 5 + 4 + 5);
+}
+
 void run_runtime_tests(void) {
     RUN_TEST(test_runtime_nil_messaging);
     RUN_TEST(test_runtime_inheritance_and_super);
     RUN_TEST(test_runtime_msgsend_args_and_returns);
+    RUN_TEST(test_runtime_categories_and_introspection);
+    RUN_TEST(test_runtime_protocols_and_lifecycle);
+    RUN_TEST(test_runtime_synchronized_and_fast_enum);
 }

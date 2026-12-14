@@ -1,9 +1,29 @@
+#ifndef CRIOLLO_FOUNDATION_NSOBJECT_H
+#define CRIOLLO_FOUNDATION_NSOBJECT_H
+
 #import <Foundation/NSObjCRuntime.h>
+
+typedef struct {
+    unsigned long state;
+    id __unsafe_unretained *itemsPtr;
+    unsigned long *mutationsPtr;
+    unsigned long extra[5];
+} NSFastEnumerationState;
+
+@protocol NSFastEnumeration
+- (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state
+                                  objects:(id __unsafe_unretained [])buffer
+                                    count:(NSUInteger)len;
+@end
 
 @protocol NSObject
 - (BOOL)isEqual:(id)object;
+- (NSUInteger)hash;
 - (Class)class;
 - (id)self;
+- (BOOL)isKindOfClass:(Class)aClass;
+- (BOOL)isMemberOfClass:(Class)aClass;
+- (BOOL)conformsToProtocol:(Protocol *)aProtocol;
 - (BOOL)respondsToSelector:(SEL)aSelector;
 - (id)performSelector:(SEL)aSelector withObject:(id)object;
 @end
@@ -13,10 +33,16 @@ NS_ROOT_CLASS
     Class isa;
 }
 
++ (void)load;
++ (void)initialize;
 + (instancetype)alloc;
 + (Class)class;
++ (BOOL)isSubclassOfClass:(Class)aClass;
++ (BOOL)conformsToProtocol:(Protocol *)aProtocol;
 - (instancetype)init;
 - (void)dealloc;
 - (id)copy;
 
 @end
+
+#endif /* CRIOLLO_FOUNDATION_NSOBJECT_H */

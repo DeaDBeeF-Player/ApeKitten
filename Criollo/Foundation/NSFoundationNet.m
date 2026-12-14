@@ -59,6 +59,23 @@
     return (__bridge id)_items[index];
 }
 
+- (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state
+                                  objects:(id __unsafe_unretained [])buffer
+                                    count:(NSUInteger)len {
+    NSUInteger idx = (NSUInteger)state->state;
+    if (idx >= _count || !_items) {
+        return 0;
+    }
+    NSUInteger copied = 0;
+    while (idx < _count && copied < len) {
+        buffer[copied++] = (__bridge id)_items[idx++];
+    }
+    state->state = (unsigned long)idx;
+    state->itemsPtr = buffer;
+    state->mutationsPtr = &state->extra[0];
+    return copied;
+}
+
 @end
 
 /* --- NSData --- */

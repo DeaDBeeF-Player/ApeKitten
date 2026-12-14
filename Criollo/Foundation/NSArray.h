@@ -3,7 +3,7 @@
 
 #import <Foundation/NSObject.h>
 
-@interface NSArray<ObjectType> : NSObject
+@interface NSArray<ObjectType> : NSObject <NSFastEnumeration>
 
 @property (readonly) NSUInteger count;
 

@@ -13,10 +13,19 @@
 id class_createInstance(Class cls, size_t extraBytes) OBJC_RETURNS_RETAINED;
 id object_dispose(id obj);
 Class object_getClass(id obj);
+Class objc_getClass(const char *name);
+Class class_getSuperclass(Class cls);
 const char *sel_getName(SEL sel);
+SEL sel_registerName(const char *name);
 const char *class_getName(Class cls);
 BOOL class_respondsToSelector(Class cls, SEL sel);
 IMP class_getMethodImplementation(Class cls, SEL sel);
+BOOL class_conformsToProtocol(Class cls, Protocol *protocol);
+const char *protocol_getName(Protocol *protocol);
 BOOL objc_registerSmallObjectClass_np(Class cls, uintptr_t mask);
+
+int objc_sync_enter(id obj);
+int objc_sync_exit(id obj);
+void objc_enumerationMutation(id obj);
 
 #endif /* APPKITLINUX_OBJC_RUNTIME_H */

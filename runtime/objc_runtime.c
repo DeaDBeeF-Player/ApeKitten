@@ -50,8 +50,34 @@ struct objc_ivar_list {
     struct objc_ivar ivars[];
 };
 
-#define OBJC_CLASS_INFO_META     (1ULL << 0)
-#define OBJC_CLASS_INFO_RESOLVED (1ULL << 4)
+#define OBJC_CLASS_INFO_META        (1ULL << 0)
+#define OBJC_CLASS_INFO_RESOLVED    (1ULL << 4)
+#define OBJC_CLASS_INFO_INITIALIZED (1ULL << 5)
+#define OBJC_CLASS_INFO_LOADED      (1ULL << 6)
+
+struct objc_protocol;
+
+struct objc_protocol_list {
+    struct objc_protocol_list *next;
+    int64_t count;
+    struct objc_protocol *list[];
+};
+
+struct objc_protocol {
+    void *isa;
+    const char *name;
+    struct objc_protocol_list *protocols;
+};
+
+struct objc_category {
+    const char *category_name;
+    const char *class_name;
+    struct objc_method_list *instance_methods;
+    struct objc_method_list *class_methods;
+    struct objc_protocol_list *protocols;
+    void *instance_properties;
+    void *class_properties;
+};
 
 struct objc_class {
     struct objc_class *isa;
@@ -65,9 +91,9 @@ struct objc_class {
     void *dtable;
     struct objc_class *subclass_list;
     struct objc_class *sibling_class;
-    void *protocols;
+    void *protocols_legacy;
     void *gc_object_type;
-    uint64_t abi_version;
+    struct objc_protocol_list *protocols;
     void *ivar_offsets;
     int64_t extra_data;
     void *properties;
@@ -98,7 +124,127 @@ struct objc_init_struct {
     void *constant_strings_stop;
 };
 
-/* --- Class resolution --- */
+/* --- Class registry, categories, and resolution --- */
+
+static struct objc_class **g_registered_classes = NULL;
+static size_t g_registered_class_count = 0;
+static size_t g_registered_class_cap = 0;
+
+static struct objc_category **g_pending_cats = NULL;
+static size_t g_pending_cat_count = 0;
+static size_t g_pending_cat_cap = 0;
+
+static void register_class_ptr(struct objc_class *cls) {
+    if (!cls || !cls->name) {
+        return;
+    }
+    for (size_t i = 0; i < g_registered_class_count; i++) {
+        if (g_registered_classes[i] == cls) {
+            return;
+        }
+    }
+    if (g_registered_class_count == g_registered_class_cap) {
+        size_t new_cap = g_registered_class_cap ? g_registered_class_cap * 2 : 64;
+        struct objc_class **next = (struct objc_class **)realloc(
+            g_registered_classes, new_cap * sizeof(struct objc_class *));
+        if (!next) {
+            abort();
+        }
+        g_registered_classes = next;
+        g_registered_class_cap = new_cap;
+    }
+    g_registered_classes[g_registered_class_count++] = cls;
+}
+
+Class objc_getClass(const char *name) {
+    if (!name) {
+        return Nil;
+    }
+    for (size_t i = 0; i < g_registered_class_count; i++) {
+        if (g_registered_classes[i]->name && strcmp(g_registered_classes[i]->name, name) == 0) {
+            return g_registered_classes[i];
+        }
+    }
+    return Nil;
+}
+
+Class class_getSuperclass(Class cls) {
+    return cls ? cls->super_class : Nil;
+}
+
+static void attach_method_list(struct objc_class *cls, struct objc_method_list *ml) {
+    if (!cls || !ml || ml->count == 0) {
+        return;
+    }
+    /* Avoid double-attaching the same list */
+    for (struct objc_method_list *cur = cls->methods; cur != NULL; cur = cur->next) {
+        if (cur == ml) {
+            return;
+        }
+    }
+    ml->next = cls->methods;
+    cls->methods = ml;
+}
+
+static void attach_protocol_list(struct objc_class *cls, struct objc_protocol_list *pl) {
+    if (!cls || !pl || pl->count == 0) {
+        return;
+    }
+    for (struct objc_protocol_list *cur = cls->protocols; cur != NULL; cur = cur->next) {
+        if (cur == pl) {
+            return;
+        }
+    }
+    pl->next = cls->protocols;
+    cls->protocols = pl;
+}
+
+static BOOL try_attach_category(struct objc_category *cat) {
+    if (!cat || !cat->class_name) {
+        return YES;
+    }
+    Class cls = objc_getClass(cat->class_name);
+    if (!cls) {
+        return NO;
+    }
+    attach_method_list(cls, cat->instance_methods);
+    if (cls->isa) {
+        attach_method_list(cls->isa, cat->class_methods);
+    }
+    attach_protocol_list(cls, cat->protocols);
+    return YES;
+}
+
+static void enqueue_pending_category(struct objc_category *cat) {
+    for (size_t i = 0; i < g_pending_cat_count; i++) {
+        if (g_pending_cats[i] == cat) {
+            return;
+        }
+    }
+    if (g_pending_cat_count == g_pending_cat_cap) {
+        size_t new_cap = g_pending_cat_cap ? g_pending_cat_cap * 2 : 32;
+        struct objc_category **next = (struct objc_category **)realloc(
+            g_pending_cats, new_cap * sizeof(struct objc_category *));
+        if (!next) {
+            abort();
+        }
+        g_pending_cats = next;
+        g_pending_cat_cap = new_cap;
+    }
+    g_pending_cats[g_pending_cat_count++] = cat;
+}
+
+static void drain_pending_categories(void) {
+    size_t out = 0;
+    for (size_t i = 0; i < g_pending_cat_count; i++) {
+        if (!try_attach_category(g_pending_cats[i])) {
+            g_pending_cats[out++] = g_pending_cats[i];
+        }
+    }
+    g_pending_cat_count = out;
+}
+
+static IMP lookup_method_own_class(Class cls, const char *target);
 
 static void resolve_class(struct objc_class *cls) {
     if (!cls || (cls->info & OBJC_CLASS_INFO_RESOLVED)) {
@@ -133,6 +279,7 @@ static void resolve_class(struct objc_class *cls) {
     }
 
     cls->info |= OBJC_CLASS_INFO_RESOLVED;
+    register_class_ptr(cls);
 }
 
 void __objc_load(struct objc_init_struct *init) {
@@ -142,6 +289,33 @@ void __objc_load(struct objc_init_struct *init) {
     for (struct objc_class **p = init->classes_start; p < init->classes_stop; p++) {
         if (*p) {
             resolve_class(*p);
+        }
+    }
+    if (init->cats_start && init->cats_stop) {
+        struct objc_category *start = (struct objc_category *)init->cats_start;
+        struct objc_category *stop = (struct objc_category *)init->cats_stop;
+        for (struct objc_category *cat = start; cat < stop; cat++) {
+            if (cat->class_name) {
+                if (!try_attach_category(cat)) {
+                    enqueue_pending_category(cat);
+                }
+            }
+        }
+    }
+    drain_pending_categories();
+
+    /* Invoke +load on newly loaded classes that define their own +load */
+    struct objc_selector load_sel = { "load", "v16@0:8" };
+    for (struct objc_class **p = init->classes_start; p < init->classes_stop; p++) {
+        struct objc_class *cls = *p;
+        if (cls && !(cls->info & OBJC_CLASS_INFO_LOADED)) {
+            cls->info |= OBJC_CLASS_INFO_LOADED;
+            if (cls->isa) {
+                IMP load_imp = lookup_method_own_class(cls->isa, "load");
+                if (load_imp) {
+                    ((void (*)(id, SEL))(void *)load_imp)((id)cls, &load_sel);
+                }
+            }
         }
     }
 }
@@ -242,6 +416,23 @@ static IMP lookup_method_in_class(Class cls, SEL sel) {
     return NULL;
 }
 
+static void ensure_class_initialized(Class cls) {
+    if (!cls || (cls->info & OBJC_CLASS_INFO_META) || (cls->info & OBJC_CLASS_INFO_INITIALIZED)) {
+        return;
+    }
+    if (cls->super_class) {
+        ensure_class_initialized(cls->super_class);
+    }
+    cls->info |= OBJC_CLASS_INFO_INITIALIZED;
+    if (cls->isa) {
+        IMP init_imp = lookup_method_own_class(cls->isa, "initialize");
+        if (init_imp) {
+            struct objc_selector init_sel = { "initialize", "v16@0:8" };
+            ((void (*)(id, SEL))(void *)init_imp)((id)cls, &init_sel);
+        }
+    }
+}
+
 IMP objc_runtime_lookup(id self, SEL sel) {
     if (!self) {
         return NULL;
@@ -250,6 +441,13 @@ IMP objc_runtime_lookup(id self, SEL sel) {
         return (IMP)(void *)_cr_block_copy_imp;
     }
     Class cls = get_object_class(self);
+    if (cls) {
+        if (cls->info & OBJC_CLASS_INFO_META) {
+            ensure_class_initialized((Class)self);
+        } else {
+            ensure_class_initialized(cls);
+        }
+    }
     IMP imp = lookup_method_in_class(cls, sel);
     return imp ? imp : (IMP)unimplemented_method;
 }
@@ -450,6 +648,45 @@ const char *sel_getName(SEL sel) {
     return (sel && sel->name) ? sel->name : "";
 }
 
+/* --- Dynamic selector interning --- */
+
+static struct objc_selector **g_dyn_sels = NULL;
+static size_t g_dyn_sel_count = 0;
+static size_t g_dyn_sel_cap = 0;
+
+SEL sel_registerName(const char *name) {
+    if (!name) {
+        return NULL;
+    }
+    pthread_mutex_lock(&g_arc_lock);
+    for (size_t i = 0; i < g_dyn_sel_count; i++) {
+        if (strcmp(g_dyn_sels[i]->name, name) == 0) {
+            SEL found = g_dyn_sels[i];
+            pthread_mutex_unlock(&g_arc_lock);
+            return found;
+        }
+    }
+    if (g_dyn_sel_count == g_dyn_sel_cap) {
+        size_t new_cap = g_dyn_sel_cap ? g_dyn_sel_cap * 2 : 64;
+        struct objc_selector **next = (struct objc_selector **)realloc(
+            g_dyn_sels, new_cap * sizeof(struct objc_selector *));
+        if (!next) {
+            abort();
+        }
+        g_dyn_sels = next;
+        g_dyn_sel_cap = new_cap;
+    }
+    struct objc_selector *sel = (struct objc_selector *)malloc(sizeof(struct objc_selector));
+    if (!sel) {
+        abort();
+    }
+    sel->name = strdup(name);
+    sel->types = NULL;
+    g_dyn_sels[g_dyn_sel_count++] = sel;
+    pthread_mutex_unlock(&g_arc_lock);
+    return sel;
+}
+
 const char *class_getName(Class cls) {
     return (cls && cls->name) ? cls->name : "";
 }
@@ -460,6 +697,113 @@ BOOL class_respondsToSelector(Class cls, SEL sel) {
 
 IMP class_getMethodImplementation(Class cls, SEL sel) {
     return lookup_method_in_class(cls, sel);
+}
+
+const char *protocol_getName(Protocol *protocol) {
+    struct objc_protocol *p = (struct objc_protocol *)protocol;
+    return (p && p->name) ? p->name : "";
+}
+
+static BOOL protocol_conforms_to(struct objc_protocol *p, const char *target_name) {
+    if (!p || !target_name) {
+        return NO;
+    }
+    if (p->name && strcmp(p->name, target_name) == 0) {
+        return YES;
+    }
+    for (struct objc_protocol_list *pl = p->protocols; pl != NULL; pl = pl->next) {
+        for (int64_t i = 0; i < pl->count; i++) {
+            if (protocol_conforms_to(pl->list[i], target_name)) {
+                return YES;
+            }
+        }
+    }
+    return NO;
+}
+
+BOOL class_conformsToProtocol(Class cls, Protocol *protocol) {
+    struct objc_protocol *target = (struct objc_protocol *)protocol;
+    if (!cls || !target || !target->name) {
+        return NO;
+    }
+    for (Class c = cls; c != NULL; c = c->super_class) {
+        for (struct objc_protocol_list *pl = c->protocols; pl != NULL; pl = pl->next) {
+            for (int64_t i = 0; i < pl->count; i++) {
+                if (protocol_conforms_to(pl->list[i], target->name)) {
+                    return YES;
+                }
+            }
+        }
+    }
+    return NO;
+}
+
+/* --- @synchronized (recursive per-object mutex table) --- */
+
+typedef struct {
+    id obj;
+    pthread_mutex_t mutex;
+} SyncEntry;
+
+static pthread_mutex_t g_sync_table_lock = PTHREAD_MUTEX_INITIALIZER;
+static SyncEntry **g_sync_entries = NULL;
+static size_t g_sync_count = 0;
+static size_t g_sync_cap = 0;
+
+static pthread_mutex_t *sync_mutex_for_object(id obj) {
+    pthread_mutex_lock(&g_sync_table_lock);
+    for (size_t i = 0; i < g_sync_count; i++) {
+        if (g_sync_entries[i]->obj == obj) {
+            pthread_mutex_t *m = &g_sync_entries[i]->mutex;
+            pthread_mutex_unlock(&g_sync_table_lock);
+            return m;
+        }
+    }
+    if (g_sync_count == g_sync_cap) {
+        size_t new_cap = g_sync_cap ? g_sync_cap * 2 : 32;
+        SyncEntry **next = (SyncEntry **)realloc(g_sync_entries, new_cap * sizeof(SyncEntry *));
+        if (!next) {
+            abort();
+        }
+        g_sync_entries = next;
+        g_sync_cap = new_cap;
+    }
+    SyncEntry *entry = (SyncEntry *)malloc(sizeof(SyncEntry));
+    if (!entry) {
+        abort();
+    }
+    entry->obj = obj;
+    pthread_mutexattr_t attr;
+    pthread_mutexattr_init(&attr);
+    pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&entry->mutex, &attr);
+    pthread_mutexattr_destroy(&attr);
+    g_sync_entries[g_sync_count++] = entry;
+    pthread_mutex_t *m = &entry->mutex;
+    pthread_mutex_unlock(&g_sync_table_lock);
+    return m;
+}
+
+int objc_sync_enter(id obj) {
+    if (!obj) {
+        return 0;
+    }
+    pthread_mutex_t *m = sync_mutex_for_object(obj);
+    return pthread_mutex_lock(m);
+}
+
+int objc_sync_exit(id obj) {
+    if (!obj) {
+        return 0;
+    }
+    pthread_mutex_t *m = sync_mutex_for_object(obj);
+    return pthread_mutex_unlock(m);
+}
+
+void objc_enumerationMutation(id obj) {
+    fprintf(stderr, "[objc_runtime] collection <%s: %p> was mutated while being enumerated\n",
+            obj ? class_getName(get_object_class(obj)) : "(null)", (void *)obj);
+    abort();
 }
 
 /* --- ARC reference counting --- */

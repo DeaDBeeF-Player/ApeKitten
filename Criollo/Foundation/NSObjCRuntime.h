@@ -1,3 +1,6 @@
+#ifndef CRIOLLO_FOUNDATION_NSOBJCRUNTIME_H
+#define CRIOLLO_FOUNDATION_NSOBJCRUNTIME_H
+
 #import <stddef.h>
 #import <stdint.h>
 #import <stdbool.h>
@@ -8,8 +11,32 @@ typedef intptr_t NSInteger;
 typedef uintptr_t NSUInteger;
 #endif
 
+static const NSInteger NSNotFound = INTPTR_MAX;
+
+typedef struct _NSRange {
+    NSUInteger location;
+    NSUInteger length;
+} NSRange;
+
+static inline NSRange NSMakeRange(NSUInteger loc, NSUInteger len) {
+    NSRange r = { loc, len };
+    return r;
+}
+
+typedef enum {
+    NSOrderedAscending = -1,
+    NSOrderedSame = 0,
+    NSOrderedDescending = 1
+} NSComparisonResult;
+
+typedef NSComparisonResult (^NSComparator)(id obj1, id obj2);
+
 #ifndef NS_ENUM
 #define NS_ENUM(_type, _name) enum _name : _type _name; enum _name : _type
+#endif
+
+#ifndef NS_OPTIONS
+#define NS_OPTIONS(_type, _name) enum _name : _type _name; enum _name : _type
 #endif
 
 #ifndef NS_ROOT_CLASS
@@ -20,6 +47,35 @@ typedef uintptr_t NSUInteger;
 #endif
 #endif
 
+#ifndef NS_UNAVAILABLE
+#define NS_UNAVAILABLE __attribute__((unavailable))
+#endif
+
+#ifndef IBOutlet
+#define IBOutlet
+#endif
+
+#ifndef IBAction
+#define IBAction void
+#endif
+
+typedef const void *CFTypeRef;
+typedef double CFTimeInterval;
+
+static inline CFTypeRef CFBridgingRetain(id X) {
+    return (__bridge_retained CFTypeRef)X;
+}
+
+static inline id CFBridgingRelease(CFTypeRef X) {
+    return (__bridge_transfer id)X;
+}
+
 @class NSString;
 
 void NSLog(NSString *format, ...);
+Class NSClassFromString(NSString *aClassName);
+NSString *NSStringFromClass(Class aClass);
+SEL NSSelectorFromString(NSString *aSelectorName);
+NSString *NSStringFromSelector(SEL aSelector);
+
+#endif /* CRIOLLO_FOUNDATION_NSOBJCRUNTIME_H */
