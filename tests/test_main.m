@@ -7,6 +7,7 @@ int g_current_test_failed = 0;
 
 extern void run_runtime_tests(void);
 extern void run_arc_tests(void);
+extern void run_dispatch_tests(void);
 extern void run_foundation_tests(void);
 extern void run_appkit_tests(void);
 
@@ -17,6 +18,7 @@ int main(int argc, const char *argv[]) {
     @autoreleasepool {
         run_runtime_tests();
         run_arc_tests();
+        run_dispatch_tests();
         run_foundation_tests();
         run_appkit_tests();
     }

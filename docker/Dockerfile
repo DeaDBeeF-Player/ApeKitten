@@ -5,6 +5,9 @@ ENV NO_AT_BRIDGE=1
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     clang \
+    cmake \
+    ninja-build \
+    git \
     libblocksruntime-dev \
     libcurl4-openssl-dev \
     ca-certificates \
@@ -13,5 +16,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     make \
     pkg-config \
     && rm -rf /var/lib/apt/lists/*
+
+# Build Apache-2.0 swift-corelibs-libdispatch from source
+RUN git clone --depth 1 https://github.com/swiftlang/swift-corelibs-libdispatch.git /tmp/libdispatch \
+    && cmake -S /tmp/libdispatch -B /tmp/libdispatch/build -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_C_COMPILER=clang \
+        -DCMAKE_CXX_COMPILER=clang++ \
+        -DCMAKE_INSTALL_PREFIX=/usr/local \
+        -DENABLE_TESTING=OFF \
+        -DENABLE_SWIFT=OFF \
+    && cmake --build /tmp/libdispatch/build \
+    && cmake --install /tmp/libdispatch/build \
+    && ldconfig \
+    && rm -rf /tmp/libdispatch
 
 WORKDIR /work

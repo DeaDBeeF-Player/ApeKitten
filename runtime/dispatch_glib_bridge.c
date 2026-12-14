@@ -1,0 +1,40 @@
+#include <fcntl.h>
+#include <glib-unix.h>
+#include <stdint.h>
+#include <unistd.h>
+
+/*
+ * Bridges swift-corelibs-libdispatch's main queue to GLib/GTK3's GMainLoop.
+ * Watches the libdispatch main-queue eventfd via g_unix_fd_add (unbuffered),
+ * clears the eventfd counter, and drains queued main-thread blocks.
+ */
+extern int _dispatch_get_main_queue_handle_4CF(void);
+extern void _dispatch_main_queue_callback_4CF(void *msg);
+
+static int g_bridgeInstalled = 0;
+
+static gboolean _cr_dispatch_main_queue_fd_cb(gint fd, GIOCondition condition, gpointer data) {
+    (void)condition;
+    (void)data;
+    uint64_t val = 0;
+    while (read(fd, &val, sizeof(val)) > 0) {
+        /* drain eventfd counter */
+    }
+    _dispatch_main_queue_callback_4CF(NULL);
+    return G_SOURCE_CONTINUE;
+}
+
+void _CRDispatchBridgeInstall(void) {
+    if (g_bridgeInstalled) {
+        return;
+    }
+    int fd = _dispatch_get_main_queue_handle_4CF();
+    if (fd >= 0) {
+        int flags = fcntl(fd, F_GETFL, 0);
+        if (flags >= 0 && !(flags & O_NONBLOCK)) {
+            fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+        }
+        g_unix_fd_add(fd, G_IO_IN | G_IO_PRI, _cr_dispatch_main_queue_fd_cb, NULL);
+        g_bridgeInstalled = 1;
+    }
+}

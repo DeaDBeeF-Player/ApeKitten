@@ -29,6 +29,8 @@ void _CRAppWindowClosed(void) {
     }
 }
 
+extern void _CRDispatchBridgeInstall(void);
+
 @implementation NSApplication
 
 + (NSApplication *)sharedApplication {
@@ -36,6 +38,7 @@ void _CRAppWindowClosed(void) {
         if (!g_gtkInitialized) {
             g_gtkInitialized = gtk_init_check(NULL, NULL) ? YES : NO;
         }
+        _CRDispatchBridgeInstall();
         NSApp = [[NSApplication alloc] init];
     }
     return NSApp;

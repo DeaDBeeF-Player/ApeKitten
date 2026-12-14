@@ -1,8 +1,8 @@
 CC := clang
-OBJCFLAGS := -fobjc-arc -fblocks -fobjc-runtime=gnustep-2.0 -Iruntime -ICriollo -Wall -Wextra
-CFLAGS := -Iruntime -Wall -Wextra
+OBJCFLAGS := -fobjc-arc -fblocks -fobjc-runtime=gnustep-2.0 -Iruntime -ICriollo -I/usr/local/include -Wall -Wextra
+CFLAGS := -Iruntime -I/usr/local/include -Wall -Wextra
 GTK_CFLAGS := $(shell pkg-config --cflags gtk+-3.0)
-GTK_LIBS := $(shell pkg-config --libs gtk+-3.0) -lBlocksRuntime -lcurl -lpthread -lm
+GTK_LIBS := $(shell pkg-config --libs gtk+-3.0) -L/usr/local/lib -Wl,-rpath,/usr/local/lib -ldispatch -lBlocksRuntime -lcurl -lpthread -lm
 
 BUILD_DIR := build
 TARGET := $(BUILD_DIR)/hello-alert
@@ -13,7 +13,7 @@ TEST_TARGET := $(BUILD_DIR)/criollo-tests
 CORE_OBJS := \
 	$(BUILD_DIR)/objc_runtime.o \
 	$(BUILD_DIR)/objc_msgSend_aarch64.o \
-	$(BUILD_DIR)/dispatch.o \
+	$(BUILD_DIR)/dispatch_glib_bridge.o \
 	$(BUILD_DIR)/Foundation.o \
 	$(BUILD_DIR)/NSFoundationNet.o \
 	$(BUILD_DIR)/NSGraphics.o \
@@ -29,6 +29,7 @@ TEST_OBJS := \
 	$(CORE_OBJS) \
 	$(BUILD_DIR)/test_runtime.o \
 	$(BUILD_DIR)/test_arc.o \
+	$(BUILD_DIR)/test_dispatch.o \
 	$(BUILD_DIR)/test_foundation.o \
 	$(BUILD_DIR)/test_appkit.o \
 	$(BUILD_DIR)/test_main.o
@@ -46,8 +47,8 @@ $(BUILD_DIR)/objc_runtime.o: runtime/objc_runtime.c | $(BUILD_DIR)
 $(BUILD_DIR)/objc_msgSend_aarch64.o: runtime/objc_msgSend_aarch64.S | $(BUILD_DIR)
 	$(CC) -c $< -o $@
 
-$(BUILD_DIR)/dispatch.o: runtime/dispatch.c | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -fblocks $(GTK_CFLAGS) -c $< -o $@
+$(BUILD_DIR)/dispatch_glib_bridge.o: runtime/dispatch_glib_bridge.c | $(BUILD_DIR)
+	$(CC) $(CFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/Foundation.o: Criollo/Foundation/Foundation.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
@@ -75,6 +76,9 @@ $(BUILD_DIR)/sine_main.o: examples/sine-wave/main.m | $(BUILD_DIR)
 
 $(BUILD_DIR)/image_main.o: examples/image-loader/main.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/test_dispatch.o: tests/test_dispatch.m tests/test_harness.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_appkit.o: tests/test_appkit.m tests/test_harness.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@

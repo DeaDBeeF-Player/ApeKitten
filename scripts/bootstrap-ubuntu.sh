@@ -10,6 +10,9 @@ echo "Installing AppKitLinux build & runtime dependencies via apt..."
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
     clang \
+    cmake \
+    ninja-build \
+    git \
     libblocksruntime-dev \
     libcurl4-openssl-dev \
     ca-certificates \
@@ -18,9 +21,27 @@ sudo apt-get install -y --no-install-recommends \
     make \
     pkg-config
 
+if [ ! -f /usr/local/lib/libdispatch.so ] && [ ! -f /usr/local/lib/libdispatch.a ]; then
+    echo "Building swift-corelibs-libdispatch (Apache-2.0) from source..."
+    TMP_DIR="$(mktemp -d)"
+    trap 'rm -rf "$TMP_DIR"' EXIT
+    git clone --depth 1 https://github.com/swiftlang/swift-corelibs-libdispatch.git "$TMP_DIR/libdispatch"
+    cmake -S "$TMP_DIR/libdispatch" -B "$TMP_DIR/libdispatch/build" -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_C_COMPILER=clang \
+        -DCMAKE_CXX_COMPILER=clang++ \
+        -DCMAKE_INSTALL_PREFIX=/usr/local \
+        -DENABLE_TESTING=OFF \
+        -DENABLE_SWIFT=OFF
+    cmake --build "$TMP_DIR/libdispatch/build"
+    sudo cmake --install "$TMP_DIR/libdispatch/build"
+    sudo ldconfig
+fi
+
 echo ""
 echo "Done! Next steps:"
-echo "  make all             # build hello-alert and sine-wave"
+echo "  make all             # build hello-alert, sine-wave, and image-loader"
 echo "  make test            # run regression test suite"
 echo "  ./build/hello-alert  # run NSAlert example"
 echo "  ./build/sine-wave    # run interactive sine-wave window"
+echo "  ./build/image-loader # run Auto Layout + NSURLSession image loader"
