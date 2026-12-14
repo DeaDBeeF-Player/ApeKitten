@@ -23,6 +23,7 @@ CORE_OBJS := \
 	$(BUILD_DIR)/NSView.o \
 	$(BUILD_DIR)/NSWidgets.o \
 	$(BUILD_DIR)/NSAppKitCore.o \
+	$(BUILD_DIR)/NSAppKitExtra.o \
 	$(BUILD_DIR)/AppKit.o
 
 APP_OBJS := $(CORE_OBJS) $(BUILD_DIR)/main.o
@@ -79,6 +80,9 @@ $(BUILD_DIR)/NSWidgets.o: Criollo/AppKit/NSWidgets.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/NSAppKitCore.o: Criollo/AppKit/NSAppKitCore.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSAppKitExtra.o: Criollo/AppKit/NSAppKitExtra.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/AppKit.o: Criollo/AppKit/AppKit.m | $(BUILD_DIR)

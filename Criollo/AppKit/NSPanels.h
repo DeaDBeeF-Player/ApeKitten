@@ -1,0 +1,55 @@
+#ifndef CRIOLLO_APPKIT_NSPANELS_H
+#define CRIOLLO_APPKIT_NSPANELS_H
+
+#import <AppKit/NSWindow.h>
+#import <AppKit/NSViewController.h>
+#import <AppKit/NSAlert.h>
+
+static const NSModalResponse NSModalResponseCancel = 0;
+static const NSModalResponse NSModalResponseOK = 1;
+
+typedef NS_ENUM(NSUInteger, NSRectEdge) {
+    NSRectEdgeMinX = 0,
+    NSRectEdgeMinY = 1,
+    NSRectEdgeMaxX = 2,
+    NSRectEdgeMaxY = 3
+};
+
+typedef NS_ENUM(NSInteger, NSPopoverBehavior) {
+    NSPopoverBehaviorApplicationDefined = 0,
+    NSPopoverBehaviorTransient = 1,
+    NSPopoverBehaviorSemitransient = 2
+};
+
+@interface NSPanel : NSWindow
+@end
+
+@interface NSSavePanel : NSPanel
+@property (nonatomic, copy) NSString *nameFieldStringValue;
+@property (readonly, strong) NSURL *URL;
++ (NSSavePanel *)savePanel;
+- (NSModalResponse)runModal;
+@end
+
+@interface NSOpenPanel : NSSavePanel
+@property (nonatomic, assign) BOOL canChooseFiles;
+@property (nonatomic, assign) BOOL canChooseDirectories;
+@property (nonatomic, assign) BOOL allowsMultipleSelection;
+@property (readonly, copy) NSArray<NSURL *> *URLs;
++ (NSOpenPanel *)openPanel;
+@end
+
+@interface NSPopover : NSResponder
+@property (nonatomic, strong) NSViewController *contentViewController;
+@property (nonatomic, assign) NSPopoverBehavior behavior;
+@property (readonly, getter=isShown) BOOL shown;
+- (void)showRelativeToRect:(NSRect)positioningRect ofView:(NSView *)positioningView preferredEdge:(NSRectEdge)preferredEdge;
+- (void)close;
+@end
+
+@interface NSWorkspace : NSObject
++ (NSWorkspace *)sharedWorkspace;
+- (BOOL)openURL:(NSURL *)url;
+@end
+
+#endif /* CRIOLLO_APPKIT_NSPANELS_H */

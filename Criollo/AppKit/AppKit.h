@@ -21,3 +21,6 @@
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSViewController.h>
 #import <AppKit/NSPasteboard.h>
+#import <AppKit/NSTableView.h>
+#import <AppKit/NSControlsExtra.h>
+#import <AppKit/NSPanels.h>

@@ -430,10 +430,117 @@ static void test_pasteboard_menus_fonts_and_containers(void) {
     ASSERT_TRUE(vc.view == split);
 }
 
+@interface TestTableDS : NSObject <NSTableViewDataSource, NSOutlineViewDataSource>
+@property (nonatomic, strong) NSArray<NSString *> *rows;
+@end
+
+@implementation TestTableDS
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView {
+    (void)tableView;
+    return (NSInteger)self.rows.count;
+}
+- (id)tableView:(NSTableView *)tableView objectValueForTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row {
+    (void)tableView; (void)tableColumn;
+    return self.rows[(NSUInteger)row];
+}
+- (NSInteger)outlineView:(NSOutlineView *)outlineView numberOfChildrenOfItem:(id)item {
+    (void)outlineView;
+    if (!item) return 1;
+    if ([item isEqualToString:@"Album"]) return 2;
+    return 0;
+}
+- (id)outlineView:(NSOutlineView *)outlineView child:(NSInteger)index ofItem:(id)item {
+    (void)outlineView;
+    if (!item) return @"Album";
+    return index == 0 ? @"Track 1" : @"Track 2";
+}
+- (BOOL)outlineView:(NSOutlineView *)outlineView isItemExpandable:(id)item {
+    (void)outlineView;
+    return [item isEqualToString:@"Album"];
+}
+- (id)outlineView:(NSOutlineView *)outlineView objectValueForTableColumn:(NSTableColumn *)tableColumn byItem:(id)item {
+    (void)outlineView; (void)tableColumn;
+    return item;
+}
+@end
+
+static void test_milestone5_tables_controls_and_panels(void) {
+    [NSApplication sharedApplication];
+
+    /* NSTableView */
+    TestTableDS *ds = [[TestTableDS alloc] init];
+    ds.rows = @[ @"Track A", @"Track B", @"Track C" ];
+    NSTableView *tv = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    [tv addTableColumn:[[NSTableColumn alloc] initWithIdentifier:@"title"]];
+    tv.dataSource = ds;
+    [tv reloadData];
+    ASSERT_EQ(tv.numberOfRows, 3);
+    [tv selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+    ASSERT_EQ(tv.selectedRow, 1);
+
+    /* NSOutlineView */
+    NSOutlineView *ov = [[NSOutlineView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    ov.outlineDataSource = ds;
+    [ov reloadData];
+    ASSERT_EQ(ov.numberOfRows, 1);
+    [ov expandItem:@"Album"];
+    ASSERT_EQ(ov.numberOfRows, 3);
+
+    /* NSPopUpButton */
+    NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect];
+    [popup addItemsWithTitles:@[ @"ALSA", @"PulseAudio", @"PipeWire" ]];
+    [popup selectItemAtIndex:2];
+    ASSERT_EQ(popup.indexOfSelectedItem, 2);
+    ASSERT_STR_EQ([popup.titleOfSelectedItem UTF8String], "PipeWire");
+
+    /* NSTabView */
+    NSTabView *tabs = [[NSTabView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    NSTabViewItem *t1 = [[NSTabViewItem alloc] initWithIdentifier:@"general"];
+    t1.label = @"General";
+    t1.view = [[NSView alloc] initWithFrame:NSZeroRect];
+    NSTabViewItem *t2 = [[NSTabViewItem alloc] initWithIdentifier:@"dsp"];
+    t2.label = @"DSP";
+    t2.view = [[NSView alloc] initWithFrame:NSZeroRect];
+    [tabs addTabViewItem:t1];
+    [tabs addTabViewItem:t2];
+    [tabs selectTabViewItemAtIndex:1];
+    ASSERT_TRUE(tabs.selectedTabViewItem == t2);
+
+    /* NSSegmentedControl, NSSearchField, NSColorWell, NSGridView, NSTextView */
+    NSSegmentedControl *seg = [[NSSegmentedControl alloc] initWithFrame:NSZeroRect];
+    seg.segmentCount = 2;
+    [seg setLabel:@"List" forSegment:0];
+    [seg setLabel:@"Grid" forSegment:1];
+    seg.selectedSegment = 1;
+    ASSERT_EQ(seg.selectedSegment, 1);
+    ASSERT_STR_EQ([[seg labelForSegment:1] UTF8String], "Grid");
+
+    NSSearchField *sf = [[NSSearchField alloc] initWithFrame:NSZeroRect];
+    sf.stringValue = @"pink floyd";
+    ASSERT_STR_EQ([sf.stringValue UTF8String], "pink floyd");
+
+    NSColorWell *cw = [[NSColorWell alloc] initWithFrame:NSZeroRect];
+    cw.color = [NSColor blueColor];
+    ASSERT_DOUBLE_EQ(cw.color.blueComponent, 1.0, 1e-6);
+
+    NSGridView *grid = [NSGridView gridViewWithViews:@[ @[ [NSTextField labelWithString:@"A"], [NSTextField labelWithString:@"B"] ] ]];
+    grid.rowSpacing = 6.0;
+    ASSERT_DOUBLE_EQ(grid.rowSpacing, 6.0, 1e-6);
+
+    NSTextView *textView = [[NSTextView alloc] initWithFrame:NSZeroRect];
+    textView.string = @"Lyrics line 1\nLyrics line 2";
+    ASSERT_STR_EQ([textView.string UTF8String], "Lyrics line 1\nLyrics line 2");
+
+    /* NSOpenPanel / NSSavePanel instantiation */
+    NSOpenPanel *op = [NSOpenPanel openPanel];
+    ASSERT_TRUE(op != nil && op.canChooseFiles);
+}
+
 void run_appkit_tests(void) {
     RUN_TEST(test_nsapplication_singleton);
     RUN_TEST(test_nsalert_gtk_dialog_and_response);
     RUN_TEST(test_window_stack_slider_and_cairo_draw);
     RUN_TEST(test_autolayout_url_session_and_imageview);
     RUN_TEST(test_pasteboard_menus_fonts_and_containers);
+    RUN_TEST(test_milestone5_tables_controls_and_panels);
 }
