@@ -11,6 +11,7 @@
   - `Criollo/Foundation/` — Foundation headers and implementation/stubs (`#import <Foundation/Foundation.h>`)
   - `Criollo/AppKit/` — AppKit headers and implementation/stubs (`#import <AppKit/AppKit.h>`)
 - `examples/` — Minimal Objective-C test applications (starting with `examples/hello-alert/main.m`)
+- `tests/` — Regression test suite (`make test` / `./docker/test.sh`)
 - `docker/` — Dockerfiles and scripts for building and testing on Linux (`ubuntu:latest`, `aarch64`)
 - `docs/` — Project documentation (tracked in git)
 - `docs/plans/` — Local plans, backlogs, and bug notes (gitignored)
@@ -34,3 +35,4 @@ Read the relevant docs before making architectural or toolchain changes:
 - Objective-C code must compile with ARC (`-fobjc-arc`) under Clang on Linux.
 - Keep Foundation and AppKit cleanly separated in their respective directories under `Criollo/`.
 - Put working plans, backlogs, experiment logs, and bug lists in `docs/plans/*.md` (gitignored).
+- Run `./docker/test.sh` (which executes `make clean test` in the `ubuntu:latest` `aarch64` container) for regression testing before committing checkpoints.

@@ -4,15 +4,24 @@ CFLAGS := -Iruntime -Wall -Wextra
 
 BUILD_DIR := build
 TARGET := $(BUILD_DIR)/hello-alert
+TEST_TARGET := $(BUILD_DIR)/criollo-tests
 
-OBJS := \
+CORE_OBJS := \
 	$(BUILD_DIR)/objc_runtime.o \
 	$(BUILD_DIR)/objc_msgSend_aarch64.o \
 	$(BUILD_DIR)/Foundation.o \
-	$(BUILD_DIR)/AppKit.o \
-	$(BUILD_DIR)/main.o
+	$(BUILD_DIR)/AppKit.o
 
-.PHONY: all clean run
+APP_OBJS := $(CORE_OBJS) $(BUILD_DIR)/main.o
+
+TEST_OBJS := \
+	$(CORE_OBJS) \
+	$(BUILD_DIR)/test_runtime.o \
+	$(BUILD_DIR)/test_foundation.o \
+	$(BUILD_DIR)/test_appkit.o \
+	$(BUILD_DIR)/test_main.o
+
+.PHONY: all clean run test
 
 all: $(TARGET)
 
@@ -34,11 +43,21 @@ $(BUILD_DIR)/AppKit.o: Criollo/AppKit/AppKit.m | $(BUILD_DIR)
 $(BUILD_DIR)/main.o: examples/hello-alert/main.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
-$(TARGET): $(OBJS)
-	$(CC) $(OBJS) -o $@
+$(BUILD_DIR)/test_%.o: tests/test_%.m tests/test_harness.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -Itests -c $< -o $@
+
+$(TARGET): $(APP_OBJS)
+	$(CC) $(APP_OBJS) -o $@
+
+$(TEST_TARGET): $(TEST_OBJS)
+	$(CC) $(TEST_OBJS) -o $@
 
 run: $(TARGET)
 	./$(TARGET)
+
+test: $(TEST_TARGET) $(TARGET)
+	./$(TEST_TARGET)
+	./$(TARGET) > /dev/null
 
 clean:
 	rm -rf $(BUILD_DIR)

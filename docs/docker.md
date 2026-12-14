@@ -13,6 +13,14 @@ docker build --platform linux/arm64 -t appkit-linux -f docker/Dockerfile .
 docker run --rm --platform linux/arm64 -v "$PWD:/work" -w /work appkit-linux make clean run
 ```
 
+## Regression Test Suite
+
+Run all unit tests (`tests/`) and the `hello-alert` smoke test inside the `aarch64` container:
+
+```sh
+./docker/test.sh
+```
+
 ## Key Toolchain Notes
 
 - Clang on Linux requires `-fobjc-runtime=gnustep-2.0` to accept `-fobjc-arc`.
