@@ -120,6 +120,20 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
 
 @implementation NSButton
 
+/* The circular bezel is a round button (GTK's "circular" style, sized by the program's constraints) */
+- (void)setBezelStyle:(NSUInteger)bezelStyle {
+    _bezelStyle = bezelStyle;
+    GtkWidget *w = [self _gtkWidget];
+    if (!w) return;
+    if (bezelStyle == NSBezelStyleCircular) {
+        gtk_widget_add_css_class(w, "circular");
+        gtk_widget_add_css_class(w, "cr-circular");
+    } else {
+        gtk_widget_remove_css_class(w, "circular");
+        gtk_widget_remove_css_class(w, "cr-circular");
+    }
+}
+
 + (instancetype)buttonWithTitle:(NSString *)title target:(id)target action:(SEL)action {
     NSButton *b = [[self alloc] initWithFrame:NSZeroRect];
     b.title = title;
@@ -1567,6 +1581,7 @@ GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *retainedIt
             if (bw) {
                 gtk_button_set_icon_name(GTK_BUTTON(bw), "sidebar-show-symbolic");
                 gtk_widget_add_css_class(bw, "cr-toolbar-item");
+                gtk_widget_add_css_class(bw, "cr-sidebar-toggle");
                 gtk_widget_set_tooltip_text(bw, "Show or hide the sidebar");
                 [toolbar _registerItemView:button forIdentifier:ident];
                 [bar addItemView:button minSize:NSZeroSize maxSize:NSZeroSize];

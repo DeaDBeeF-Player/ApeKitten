@@ -886,6 +886,7 @@ static void _cr_segment_clicked_cb(GtkWidget *button, gpointer user_data);
 - (GtkWidget *)_createGtkWidget {
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_add_css_class(box, "linked");
+    gtk_widget_add_css_class(box, "cr-segmented");
     return box;
 }
 
