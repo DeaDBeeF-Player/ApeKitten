@@ -1159,7 +1159,8 @@ static void set_property_copy(id self, id newValue, ptrdiff_t offset) {
         if (copy_imp) {
             value = copy_imp(newValue, &copy_sel);
         } else {
-            objc_retain(value);
+            // Blocks have no registered "copy" method; objc_retain copies stack blocks to the heap and returns the copy.
+            value = objc_retain(value);
         }
     }
     id *slot = (id *)((char *)self + offset);
