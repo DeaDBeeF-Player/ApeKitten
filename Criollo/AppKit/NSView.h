@@ -85,6 +85,7 @@ typedef NSString *NSUserInterfaceItemIdentifier;
 @property (nonatomic, assign) NSInteger tag;
 @property (nonatomic, assign) BOOL needsLayout;
 @property (nonatomic, assign) BOOL needsDisplay;
+@property (nonatomic, assign) BOOL refusesFirstResponder;
 @property (nonatomic, readonly, copy) NSArray<NSPasteboardType> *registeredDraggedTypes;
 
 @property (nonatomic, readonly) NSLayoutXAxisAnchor *leadingAnchor;
@@ -109,6 +110,8 @@ typedef NSString *NSUserInterfaceItemIdentifier;
 - (void)setNeedsDisplayInRect:(NSRect)invalidRect;
 - (void)layout;
 - (void)layoutSubtreeIfNeeded;
+- (void)scrollPoint:(NSPoint)point;
+- (instancetype)animator;
 - (BOOL)isFlipped;
 - (void)drawRect:(NSRect)dirtyRect;
 - (CALayer *)makeBackingLayer;

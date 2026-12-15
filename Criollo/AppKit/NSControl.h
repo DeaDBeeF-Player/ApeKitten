@@ -23,6 +23,7 @@
 @property (nonatomic, strong) NSCell *cell;
 
 - (void)sizeToFit;
+- (BOOL)sendAction:(SEL)action to:(id)target;
 
 @end
 

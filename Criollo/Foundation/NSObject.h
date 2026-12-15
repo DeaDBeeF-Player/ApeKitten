@@ -26,6 +26,7 @@ typedef struct {
 - (BOOL)conformsToProtocol:(Protocol *)aProtocol;
 - (BOOL)respondsToSelector:(SEL)aSelector;
 - (id)performSelector:(SEL)aSelector withObject:(id)object;
+- (void)performSelectorOnMainThread:(SEL)aSelector withObject:(id)arg waitUntilDone:(BOOL)wait;
 - (NSString *)description;
 @end
 

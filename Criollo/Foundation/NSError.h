@@ -5,6 +5,7 @@
 #import <Foundation/NSString.h>
 
 typedef NSString *NSErrorDomain;
+extern NSString *const NSLocalizedDescriptionKey;
 
 @interface NSError : NSObject
 

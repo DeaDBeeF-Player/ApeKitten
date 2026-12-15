@@ -55,7 +55,8 @@ typedef NSUInteger NSJSONWritingOptions;
 typedef NSUInteger NSJSONReadingOptions;
 
 enum {
-    NSJSONWritingPrettyPrinted = 1 << 0
+    NSJSONWritingPrettyPrinted = 1 << 0,
+    NSJSONWritingSortedKeys = 1 << 1
 };
 
 @interface NSJSONSerialization : NSObject

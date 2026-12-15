@@ -48,8 +48,12 @@ typedef NS_ENUM(NSUInteger, NSBorderType) {
 typedef NS_ENUM(NSUInteger, NSBezelStyle) {
     NSBezelStyleRounded = 1,
     NSBezelStyleRegularSquare = 2,
+    NSBezelStyleShadowlessSquare = 6,
+    NSBezelStyleCircular = 7,
+    NSBezelStyleHelpButton = 9,
     NSBezelStyleSmallSquare = 10,
-    NSBezelStyleTexturedRounded = 11
+    NSBezelStyleTexturedRounded = 11,
+    NSBezelStyleInline = 15
 };
 
 typedef NS_ENUM(NSUInteger, NSTextFieldBezelStyle) {
@@ -137,10 +141,36 @@ typedef NS_ENUM(NSInteger, NSSplitViewDividerStyle) {
     NSSplitViewDividerStylePaneSplitter = 3
 };
 
+typedef NS_ENUM(NSInteger, NSTableViewSelectionHighlightStyle) {
+    NSTableViewSelectionHighlightStyleNone = -1,
+    NSTableViewSelectionHighlightStyleRegular = 0,
+    NSTableViewSelectionHighlightStyleSourceList = 1
+};
+
+typedef NS_ENUM(NSUInteger, NSTabViewBorderType) {
+    NSTabViewBorderTypeNone = 0,
+    NSTabViewBorderTypeLine = 1,
+    NSTabViewBorderTypeBezel = 2
+};
+
+typedef NS_ENUM(NSUInteger, NSTabPosition) {
+    NSTabPositionNone = 0,
+    NSTabPositionTop = 1,
+    NSTabPositionLeft = 2,
+    NSTabPositionBottom = 3,
+    NSTabPositionRight = 4
+};
+
+typedef NS_ENUM(NSInteger, NSDraggingFormation) {
+    NSDraggingFormationDefault = 0,
+    NSDraggingFormationNone = 1
+};
+
 typedef NS_ENUM(NSInteger, NSStackViewDistribution) {
     NSStackViewDistributionGravityAreas = -1,
     NSStackViewDistributionFill = 0,
-    NSStackViewDistributionFillEqually = 1
+    NSStackViewDistributionFillEqually = 1,
+    NSStackViewDistributionFillProportionally = 2
 };
 
 typedef NS_ENUM(NSInteger, NSGridCellPlacement) {
@@ -230,13 +260,17 @@ typedef NS_ENUM(NSInteger, NSLayoutAttribute) {
     NSLayoutAttributeWidth = 7,
     NSLayoutAttributeHeight = 8,
     NSLayoutAttributeCenterX = 9,
-    NSLayoutAttributeCenterY = 10
+    NSLayoutAttributeCenterY = 10,
+    NSLayoutAttributeLastBaseline = 11,
+    NSLayoutAttributeFirstBaseline = 12
 };
 
 typedef NS_OPTIONS(NSUInteger, NSTrackingAreaOptions) {
     NSTrackingMouseEnteredAndExited = 0x01,
     NSTrackingMouseMoved            = 0x02,
+    NSTrackingCursorUpdate          = 0x04,
     NSTrackingActiveInActiveApp     = 0x40,
+    NSTrackingActiveAlways          = 0x80,
     NSTrackingInVisibleRect         = 0x200
 };
 
@@ -250,7 +284,15 @@ enum {
     NSUpArrowFunctionKey    = 0xF700,
     NSDownArrowFunctionKey  = 0xF701,
     NSLeftArrowFunctionKey  = 0xF702,
-    NSRightArrowFunctionKey = 0xF703
+    NSRightArrowFunctionKey = 0xF703,
+    NSHomeFunctionKey       = 0xF729,
+    NSEndFunctionKey        = 0xF72B,
+    NSPageUpFunctionKey     = 0xF72C,
+    NSPageDownFunctionKey   = 0xF72D
+};
+
+enum {
+    kGenericFolderIcon = 0x666C6472
 };
 
 static const NSEventModifierFlags NSEventModifierFlagDeviceIndependentFlagsMask = 0xffff0000UL;
@@ -390,10 +432,12 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
 
 @interface NSGridRow : NSObject
 @property (nonatomic, assign) NSGridRowAlignment yAlignment;
+@property (nonatomic, assign) NSGridRowAlignment rowAlignment;
 @property (nonatomic, assign) CGFloat topPadding;
 @property (nonatomic, assign) CGFloat bottomPadding;
 @property (nonatomic, assign, getter=isHidden) BOOL hidden;
 - (NSGridCell *)cellAtIndex:(NSInteger)index;
+- (void)mergeCellsInRange:(NSRange)range;
 @end
 
 @interface NSGridColumn : NSObject
@@ -497,6 +541,7 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
 @interface NSAnimationContext : NSObject
 @property (nonatomic, assign) NSTimeInterval duration;
 @property (nonatomic, assign) BOOL allowsImplicitAnimation;
+@property (nonatomic, strong) id timingFunction;
 + (NSAnimationContext *)currentContext;
 + (void)runAnimationGroup:(void (^)(NSAnimationContext *context))changes
         completionHandler:(void (^)(void))completionHandler;

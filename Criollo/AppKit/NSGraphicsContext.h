@@ -18,6 +18,8 @@ typedef NS_ENUM(NSUInteger, NSImageInterpolation) {
 @property (nonatomic, assign) NSImageInterpolation imageInterpolation;
 
 + (NSGraphicsContext *)currentContext;
++ (void)saveGraphicsState;
++ (void)restoreGraphicsState;
 - (void)saveGraphicsState;
 - (void)restoreGraphicsState;
 

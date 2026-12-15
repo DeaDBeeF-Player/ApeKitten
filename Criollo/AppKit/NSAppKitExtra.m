@@ -292,6 +292,11 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
     return -1;
 }
 
+- (NSInteger)rowAtPoint:(NSPoint)point {
+    (void)point;
+    return -1;
+}
+
 - (void)deselectAll:(id)sender {
     (void)sender;
     if (_listBox) gtk_list_box_unselect_all(GTK_LIST_BOX(_listBox));
@@ -530,6 +535,14 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
 }
 
 - (NSArray<NSTabViewItem *> *)tabViewItems { return [_items copy]; }
+- (void)setTabViewItems:(NSArray<NSTabViewItem *> *)tabViewItems {
+    while (_items.count > 0) {
+        [self removeTabViewItem:_items.lastObject];
+    }
+    for (NSTabViewItem *item in tabViewItems) {
+        [self addTabViewItem:item];
+    }
+}
 - (NSInteger)numberOfTabViewItems { return (NSInteger)_items.count; }
 
 - (NSTabViewItem *)selectedTabViewItem {
@@ -832,8 +845,12 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
 
 /* --- NSTextView (GTK4 GtkTextView) --- */
 
+@implementation NSLayoutManager
+@end
+
 @implementation NSTextView {
     NSMutableAttributedString *_textStorage;
+    NSLayoutManager *_layoutManager;
 }
 
 - (NSMutableAttributedString *)textStorage {
@@ -841,6 +858,13 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
         _textStorage = [[NSMutableAttributedString alloc] initWithString:self.string];
     }
     return _textStorage;
+}
+
+- (NSLayoutManager *)layoutManager {
+    if (!_layoutManager) {
+        _layoutManager = [[NSLayoutManager alloc] init];
+    }
+    return _layoutManager;
 }
 
 - (GtkWidget *)_createGtkWidget {

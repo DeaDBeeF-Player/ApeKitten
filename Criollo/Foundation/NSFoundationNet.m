@@ -125,6 +125,8 @@
 
 /* --- NSError --- */
 
+NSString *const NSLocalizedDescriptionKey = @"NSLocalizedDescription";
+
 @implementation NSError
 
 + (instancetype)errorWithDomain:(NSString *)domain code:(NSInteger)code userInfo:(id)dict {
@@ -149,6 +151,11 @@
 
 + (instancetype)fileURLWithPath:(NSString *)path {
     return [[self alloc] initFileURLWithPath:path];
+}
+
++ (instancetype)fileURLWithPath:(NSString *)path isDirectory:(BOOL)isDir {
+    (void)isDir;
+    return [self fileURLWithPath:path];
 }
 
 - (instancetype)initWithString:(NSString *)URLString {

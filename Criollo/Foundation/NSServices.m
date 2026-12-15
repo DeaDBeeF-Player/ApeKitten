@@ -185,6 +185,12 @@ static gboolean _cr_timer_cb(gpointer user_data) {
     return t;
 }
 
++ (NSTimer *)timerWithTimeInterval:(NSTimeInterval)interval
+                           repeats:(BOOL)repeats
+                             block:(void (^)(NSTimer *timer))block {
+    return [self scheduledTimerWithTimeInterval:interval repeats:repeats block:block];
+}
+
 - (BOOL)isValid { return _valid; }
 - (id)userInfo { return _userInfo; }
 

@@ -22,7 +22,22 @@ typedef NS_ENUM(NSUInteger, NSEventType) {
     NSEventTypeMouseExited      = 9,
     NSEventTypeKeyDown          = 10,
     NSEventTypeKeyUp            = 11,
-    NSEventTypeScrollWheel      = 22
+    NSEventTypeScrollWheel      = 22,
+    NSEventTypeOtherMouseDown   = 25,
+    NSEventTypeOtherMouseUp     = 26,
+    NSEventTypeOtherMouseDragged = 27
+};
+
+typedef NSUInteger NSEventMask;
+static const NSEventMask NSEventMaskLeftMouseDown    = 1UL << NSEventTypeLeftMouseDown;
+static const NSEventMask NSEventMaskLeftMouseDragged = 1UL << NSEventTypeLeftMouseDragged;
+static const NSEventMask NSEventMaskAny              = NSUIntegerMax;
+
+typedef NS_OPTIONS(NSUInteger, NSEventPhase) {
+    NSEventPhaseNone    = 0,
+    NSEventPhaseBegan   = 1 << 0,
+    NSEventPhaseChanged = 1 << 2,
+    NSEventPhaseEnded   = 1 << 3
 };
 
 @class NSWindow;
@@ -37,14 +52,18 @@ typedef NS_ENUM(NSUInteger, NSEventType) {
 @property (nonatomic, assign) NSEventModifierFlags modifierFlags;
 @property (class, readonly) NSEventModifierFlags modifierFlags;
 @property (nonatomic, copy) NSString *characters;
+@property (nonatomic, copy) NSString *charactersIgnoringModifiers;
 @property (nonatomic, assign) unsigned short keyCode;
 @property (nonatomic, assign) CGFloat deltaX;
 @property (nonatomic, assign) CGFloat deltaY;
 @property (nonatomic, assign) CGFloat scrollingDeltaX;
 @property (nonatomic, assign) CGFloat scrollingDeltaY;
 @property (nonatomic, assign) BOOL hasPreciseScrollingDeltas;
+@property (nonatomic, assign) NSEventPhase phase;
 
 + (NSPoint)mouseLocation;
++ (id)addLocalMonitorForEventsMatchingMask:(NSEventMask)mask handler:(NSEvent *(^)(NSEvent *event))block;
++ (void)removeMonitor:(id)eventMonitor;
 
 @end
 

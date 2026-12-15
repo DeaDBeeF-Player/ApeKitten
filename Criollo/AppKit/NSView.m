@@ -475,6 +475,8 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
 
 - (void)layout {}
 - (void)layoutSubtreeIfNeeded { [self layout]; }
+- (void)scrollPoint:(NSPoint)point { (void)point; }
+- (instancetype)animator { return self; }
 - (BOOL)isFlipped { return NO; }
 
 - (NSPoint)convertPoint:(NSPoint)point toView:(NSView *)view {
@@ -1066,6 +1068,11 @@ static void _cr_propagate_box(_CRLayoutBox *b) {
 - (void)setIntValue:(int)intValue { self.doubleValue = (double)intValue; }
 - (void)sizeToFit {}
 
+- (BOOL)sendAction:(SEL)action to:(id)target {
+    if (!action) return NO;
+    return [NSApp sendAction:action to:target from:self];
+}
+
 @end
 
 static void _cr_slider_value_changed_cb(GtkRange *range, gpointer user_data) {
@@ -1450,12 +1457,24 @@ static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
     return (_gtkWindow && gtk_widget_get_visible(_gtkWindow)) ? YES : NO;
 }
 
+- (void)setVisible:(BOOL)visible {
+    [self setIsVisible:visible];
+}
+
 - (void)setIsVisible:(BOOL)isVisible {
     if (isVisible) {
         [self orderFront:nil];
     } else {
         [self orderOut:nil];
     }
+}
+
+- (void)makeKeyWindow {
+    [self makeKeyAndOrderFront:nil];
+}
+
+- (instancetype)animator {
+    return self;
 }
 
 - (NSUndoManager *)undoManager {

@@ -84,6 +84,7 @@
 - (void)deselectAll:(id)sender;
 - (void)scrollRowToVisible:(NSInteger)row;
 - (NSInteger)rowForView:(NSView *)view;
+- (NSInteger)rowAtPoint:(NSPoint)point;
 - (id)rowViewAtRow:(NSInteger)row makeIfNecessary:(BOOL)makeIfNecessary;
 - (NSView *)makeViewWithIdentifier:(NSString *)identifier owner:(id)owner;
 

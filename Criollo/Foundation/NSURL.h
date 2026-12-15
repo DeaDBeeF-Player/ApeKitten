@@ -14,6 +14,7 @@
 
 + (instancetype)URLWithString:(NSString *)URLString;
 + (instancetype)fileURLWithPath:(NSString *)path;
++ (instancetype)fileURLWithPath:(NSString *)path isDirectory:(BOOL)isDir;
 - (instancetype)initWithString:(NSString *)URLString;
 - (instancetype)initFileURLWithPath:(NSString *)path;
 - (NSURL *)URLByAppendingPathComponent:(NSString *)pathComponent;

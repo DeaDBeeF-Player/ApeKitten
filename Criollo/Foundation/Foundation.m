@@ -110,6 +110,21 @@
     return ((PerformFn)(void *)imp)(self, aSelector, object);
 }
 
+- (void)performSelectorOnMainThread:(SEL)aSelector withObject:(id)arg waitUntilDone:(BOOL)wait {
+    if (!aSelector) return;
+    void (^invoke)(void) = ^{
+        IMP imp = class_getMethodImplementation(object_getClass(self), aSelector);
+        if (imp) {
+            ((void (*)(id, SEL, id))(void *)imp)(self, aSelector, arg);
+        }
+    };
+    if (wait) {
+        invoke();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), invoke);
+    }
+}
+
 - (NSString *)description {
     char buf[128];
     snprintf(buf, sizeof(buf), "<%s: %p>", class_getName(object_getClass(self)), (__bridge void *)self);

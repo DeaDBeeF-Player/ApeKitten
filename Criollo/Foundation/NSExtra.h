@@ -85,8 +85,14 @@ typedef NS_ENUM(NSUInteger, NSNumberFormatterStyle) {
     NSNumberFormatterDecimalStyle = 1
 };
 
+typedef NS_ENUM(NSUInteger, NSNumberFormatterBehavior) {
+    NSNumberFormatterBehaviorDefault = 0,
+    NSNumberFormatterBehavior10_4 = 1040
+};
+
 @interface NSNumberFormatter : NSFormatter
 @property (nonatomic, assign) NSNumberFormatterStyle numberStyle;
+@property (nonatomic, assign) NSNumberFormatterBehavior formatterBehavior;
 @property (nonatomic, assign) BOOL allowsFloats;
 @property (nonatomic, strong) NSNumber *minimum;
 @property (nonatomic, strong) NSNumber *maximum;

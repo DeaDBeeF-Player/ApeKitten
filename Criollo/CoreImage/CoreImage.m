@@ -1,5 +1,7 @@
 #import <CoreImage/CIFilterBuiltins.h>
 
+NSString *const kCIInputRadiusKey = @"inputRadius";
+
 @implementation CIImage
 @end
 

@@ -18,6 +18,7 @@
 + (NSFont *)controlContentFontOfSize:(CGFloat)fontSize;
 + (NSFont *)toolTipsFontOfSize:(CGFloat)fontSize;
 + (NSFont *)fontWithName:(NSString *)fontName size:(CGFloat)fontSize;
++ (NSFont *)preferredFontForTextStyle:(NSString *)style options:(NSDictionary *)options;
 + (CGFloat)systemFontSize;
 + (CGFloat)smallSystemFontSize;
 + (CGFloat)labelFontSize;

@@ -18,6 +18,9 @@ typedef double NSTimeInterval;
 + (NSTimer *)scheduledTimerWithTimeInterval:(NSTimeInterval)interval
                                     repeats:(BOOL)repeats
                                       block:(void (^)(NSTimer *timer))block;
++ (NSTimer *)timerWithTimeInterval:(NSTimeInterval)interval
+                           repeats:(BOOL)repeats
+                             block:(void (^)(NSTimer *timer))block;
 
 - (void)invalidate;
 

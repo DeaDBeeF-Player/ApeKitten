@@ -6,6 +6,7 @@
 #import <stdbool.h>
 #import <stdlib.h>
 #import <string.h>
+#import <ctype.h>
 #import <math.h>
 #import <objc/objc.h>
 

@@ -71,6 +71,14 @@ void _CRGraphicsContextPop(void) {
     return g_contextStack[g_contextDepth - 1];
 }
 
++ (void)saveGraphicsState {
+    [[self currentContext] saveGraphicsState];
+}
+
++ (void)restoreGraphicsState {
+    [[self currentContext] restoreGraphicsState];
+}
+
 - (CGContextRef)CGContext {
     return (CGContextRef)_cr;
 }
@@ -113,6 +121,27 @@ void _CRGraphicsContextPop(void) {
 
 + (NSColor *)colorWithSRGBRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha {
     return [self colorWithRed:red green:green blue:blue alpha:alpha];
+}
+
++ (NSColor *)colorWithHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha {
+    CGFloat h = fmod(hue, 1.0);
+    if (h < 0.0) h += 1.0;
+    CGFloat s = saturation, v = brightness;
+    int i = (int)floor(h * 6.0);
+    CGFloat f = h * 6.0 - (CGFloat)i;
+    CGFloat p = v * (1.0 - s);
+    CGFloat q = v * (1.0 - f * s);
+    CGFloat t = v * (1.0 - (1.0 - f) * s);
+    CGFloat r = 0, g = 0, b = 0;
+    switch (i % 6) {
+        case 0: r = v; g = t; b = p; break;
+        case 1: r = q; g = v; b = p; break;
+        case 2: r = p; g = v; b = t; break;
+        case 3: r = p; g = q; b = v; break;
+        case 4: r = t; g = p; b = v; break;
+        case 5: r = v; g = p; b = q; break;
+    }
+    return [self colorWithRed:r green:g blue:b alpha:alpha];
 }
 
 + (NSColor *)colorWithWhite:(CGFloat)white alpha:(CGFloat)alpha {
@@ -356,6 +385,21 @@ void NSRectFill(NSRect rect) {
     [self _appendOp:_CRPathOpLineTo point:point];
 }
 
+- (void)appendBezierPathWithRect:(NSRect)rect {
+    [self moveToPoint:NSMakePoint(rect.origin.x, rect.origin.y)];
+    [self lineToPoint:NSMakePoint(rect.origin.x + rect.size.width, rect.origin.y)];
+    [self lineToPoint:NSMakePoint(rect.origin.x + rect.size.width, rect.origin.y + rect.size.height)];
+    [self lineToPoint:NSMakePoint(rect.origin.x, rect.origin.y + rect.size.height)];
+    [self lineToPoint:NSMakePoint(rect.origin.x, rect.origin.y)];
+}
+
+- (void)setClip {
+    NSGraphicsContext *ctx = [NSGraphicsContext currentContext];
+    if (!ctx || !ctx->_cr || _count == 0) return;
+    [self _replayOnCairo:ctx->_cr];
+    cairo_clip(ctx->_cr);
+}
+
 - (void)_replayOnCairo:(cairo_t *)cr {
     cairo_new_path(cr);
     for (size_t i = 0; i < _count; i++) {
@@ -458,6 +502,13 @@ void NSRectFill(NSRect rect) {
     f->_pointSize = fontSize > 0.0 ? fontSize : [self systemFontSize];
     f->_bold = NO;
     return f;
+}
+
++ (NSFont *)preferredFontForTextStyle:(NSString *)style options:(NSDictionary *)options {
+    (void)options;
+    if (style && [style rangeOfString:@"Title1"].location != (NSUInteger)NSNotFound) return [self boldSystemFontOfSize:22.0];
+    if (style && [style rangeOfString:@"Title3"].location != (NSUInteger)NSNotFound) return [self boldSystemFontOfSize:15.0];
+    return [self systemFontOfSize:[self systemFontSize]];
 }
 
 @end

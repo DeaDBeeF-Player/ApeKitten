@@ -11,6 +11,14 @@
 + (NSEventModifierFlags)modifierFlags {
     return 0;
 }
++ (id)addLocalMonitorForEventsMatchingMask:(NSEventMask)mask handler:(NSEvent *(^)(NSEvent *event))block {
+    (void)mask;
+    (void)block;
+    return [[NSObject alloc] init];
+}
++ (void)removeMonitor:(id)eventMonitor {
+    (void)eventMonitor;
+}
 @end
 
 @implementation NSResponder
@@ -668,6 +676,7 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
 
 NSToolbarItemIdentifier const NSToolbarSpaceItemIdentifier = @"NSToolbarSpaceItem";
 NSToolbarItemIdentifier const NSToolbarFlexibleSpaceItemIdentifier = @"NSToolbarFlexibleSpaceItem";
+NSToolbarItemIdentifier const NSToolbarToggleSidebarItemIdentifier = @"NSToolbarToggleSidebarItem";
 
 @implementation NSToolbarItem
 

@@ -173,6 +173,7 @@ NSString *const NSViewBoundsDidChangeNotification = @"NSViewBoundsDidChangeNotif
 
 @implementation NSGridRow
 - (NSGridCell *)cellAtIndex:(NSInteger)index { (void)index; return [[NSGridCell alloc] init]; }
+- (void)mergeCellsInRange:(NSRange)range { (void)range; }
 @end
 
 @implementation NSGridColumn

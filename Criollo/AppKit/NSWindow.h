@@ -38,6 +38,12 @@ typedef NS_ENUM(NSInteger, NSWindowToolbarStyle) {
     NSWindowToolbarStyleUnifiedCompact = 4
 };
 
+typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
+    NSWindowTabbingModeAutomatic = 0,
+    NSWindowTabbingModePreferred = 1,
+    NSWindowTabbingModeDisallowed = 2
+};
+
 @class NSToolbar;
 @class NSButton;
 @class NSViewController;
@@ -57,8 +63,10 @@ typedef NS_ENUM(NSInteger, NSWindowToolbarStyle) {
 @property (nonatomic, readonly) CGFloat backingScaleFactor;
 @property (nonatomic, readonly, strong) NSScreen *screen;
 @property (nonatomic, readonly, weak) NSWindow *sheetParent;
-@property (nonatomic, assign) BOOL isVisible;
+@property (nonatomic, assign, getter=isVisible) BOOL visible;
 @property (nonatomic, readonly, getter=isKeyWindow) BOOL keyWindow;
+@property (nonatomic, weak) NSView *initialFirstResponder;
+@property (nonatomic, assign) NSWindowTabbingMode tabbingMode;
 @property (nonatomic, readonly) NSWindowOcclusionState occlusionState;
 @property (nonatomic, readonly, strong) NSUndoManager *undoManager;
 @property (nonatomic, readonly, strong) id contentLayoutGuide;
@@ -81,6 +89,9 @@ typedef NS_ENUM(NSInteger, NSWindowToolbarStyle) {
                               defer:(BOOL)flag;
 - (void)center;
 - (void)makeKeyAndOrderFront:(id)sender;
+- (void)makeKeyWindow;
+- (void)setIsVisible:(BOOL)flag;
+- (instancetype)animator;
 - (void)orderFront:(id)sender;
 - (void)orderFrontRegardless;
 - (void)orderOut:(id)sender;

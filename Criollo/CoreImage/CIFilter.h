@@ -3,6 +3,8 @@
 
 #import <Foundation/Foundation.h>
 
+extern NSString *const kCIInputRadiusKey;
+
 @interface CIImage : NSObject
 @end
 

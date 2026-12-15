@@ -38,6 +38,7 @@
 typedef NSString *NSToolbarItemIdentifier;
 extern NSToolbarItemIdentifier const NSToolbarSpaceItemIdentifier;
 extern NSToolbarItemIdentifier const NSToolbarFlexibleSpaceItemIdentifier;
+extern NSToolbarItemIdentifier const NSToolbarToggleSidebarItemIdentifier;
 
 @interface NSToolbarItem : NSObject
 @property (readonly, copy) NSToolbarItemIdentifier itemIdentifier;
@@ -50,6 +51,7 @@ extern NSToolbarItemIdentifier const NSToolbarFlexibleSpaceItemIdentifier;
 @property (nonatomic, assign) SEL action;
 @property (nonatomic, assign) NSSize minSize;
 @property (nonatomic, assign) NSSize maxSize;
+@property (nonatomic, assign) NSInteger visibilityPriority;
 @property (nonatomic, assign, getter=isEnabled) BOOL enabled;
 - (instancetype)initWithItemIdentifier:(NSToolbarItemIdentifier)itemIdentifier;
 @end

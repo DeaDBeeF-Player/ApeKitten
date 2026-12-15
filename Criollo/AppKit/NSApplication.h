@@ -34,6 +34,7 @@ typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
 
 @property (nonatomic, weak) id<NSApplicationDelegate> delegate;
 @property (nonatomic, strong) NSMenu *mainMenu;
+@property (nonatomic, strong) NSMenu *windowsMenu;
 @property (nonatomic, readonly, strong) NSWindow *mainWindow;
 @property (nonatomic, readonly, strong) NSWindow *keyWindow;
 @property (nonatomic, readonly, copy) NSArray<NSWindow *> *windows;

@@ -31,9 +31,11 @@
 
 @interface NSTabView : NSView
 @property (nonatomic, weak) id delegate;
-@property (readonly, copy) NSArray<NSTabViewItem *> *tabViewItems;
+@property (nonatomic, copy) NSArray<NSTabViewItem *> *tabViewItems;
 @property (readonly) NSInteger numberOfTabViewItems;
 @property (readonly, strong) NSTabViewItem *selectedTabViewItem;
+@property (nonatomic, assign) NSUInteger tabViewBorderType;
+@property (nonatomic, assign) NSUInteger tabPosition;
 - (void)addTabViewItem:(NSTabViewItem *)tabViewItem;
 - (void)removeTabViewItem:(NSTabViewItem *)tabViewItem;
 - (void)selectTabViewItemAtIndex:(NSInteger)index;
@@ -92,10 +94,14 @@
 - (NSGridCell *)cellForView:(NSView *)view;
 @end
 
+@interface NSLayoutManager : NSObject
+@property (nonatomic, assign) BOOL allowsNonContiguousLayout;
+@end
+
 @interface NSTextView : NSView
 @property (nonatomic, copy) NSString *string;
 @property (nonatomic, readonly, strong) NSMutableAttributedString *textStorage;
-@property (nonatomic, readonly, strong) id layoutManager;
+@property (nonatomic, readonly, strong) NSLayoutManager *layoutManager;
 @property (nonatomic, assign) NSRange selectedRange;
 @property (nonatomic, assign, getter=isEditable) BOOL editable;
 @property (nonatomic, assign, getter=isSelectable) BOOL selectable;

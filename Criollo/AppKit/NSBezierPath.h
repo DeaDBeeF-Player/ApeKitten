@@ -17,6 +17,8 @@
 
 - (void)moveToPoint:(NSPoint)point;
 - (void)lineToPoint:(NSPoint)point;
+- (void)appendBezierPathWithRect:(NSRect)rect;
+- (void)setClip;
 - (void)stroke;
 - (void)fill;
 
