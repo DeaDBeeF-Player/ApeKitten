@@ -50,7 +50,11 @@ static void _cr_install_default_style(void) {
         "button.cr-outline-arrow { padding: 0; min-width: 14px; min-height: 14px; margin: 0 2px; }\n"
         ".cr-outline-group label, label.cr-outline-group { font-weight: bold; font-size: 0.85em; opacity: 0.55; }\n"
         ".cr-toolbar-item.cr-selected { background: alpha(currentColor, 0.18); }\n"
-        ".cr-toolbar-item.cr-selected.cr-with-icon label { color: @theme_selected_bg_color; }\n";
+        ".cr-toolbar-item.cr-selected.cr-with-icon label { color: @theme_selected_bg_color; }\n"
+        ".cr-about-title { font-size: 16px; font-weight: bold; }\n"
+        ".cr-about-version { font-size: 11px; opacity: 0.85; }\n"
+        ".cr-about-copyright { font-size: 11px; opacity: 0.85; }\n"
+        "textview.cr-about-credits, textview.cr-about-credits > text { background-color: @theme_base_color; color: @theme_text_color; font-size: 12px; }\n";
     GtkCssProvider *provider = gtk_css_provider_new();
     gtk_css_provider_load_from_string(provider, css);
     gtk_style_context_add_provider_for_display(display, GTK_STYLE_PROVIDER(provider),
@@ -203,69 +207,242 @@ static void _cr_about_destroyed_cb(GtkWidget *widget, gpointer user_data) {
     *(GtkWidget **)user_data = NULL;
 }
 
-static void _cr_clear_label_selection(GtkWidget *w) {
-    if (GTK_IS_LABEL(w) && gtk_label_get_selectable(GTK_LABEL(w))) {
-        gtk_label_select_region(GTK_LABEL(w), 0, 0);
+static gboolean _cr_about_key_cb(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state, gpointer ud) {
+    (void)c; (void)keycode; (void)state;
+    if (keyval == GDK_KEY_Escape) {
+        gtk_window_close(GTK_WINDOW(ud));
+        return TRUE;
     }
-    for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) {
-        _cr_clear_label_selection(c);
+    return FALSE;
+}
+
+static void _cr_buf_insert(GtkTextBuffer *buf, GtkTextTag *boldTag, BOOL bold, const char *s, gssize len) {
+    if (len == 0) return;
+    GtkTextIter end;
+    gtk_text_buffer_get_end_iter(buf, &end);
+    if (bold && boldTag) {
+        gtk_text_buffer_insert_with_tags(buf, &end, s, len, boldTag, NULL);
+    } else {
+        gtk_text_buffer_insert(buf, &end, s, len);
     }
 }
 
-/* GTK selects the whole name when the dialog shows (the label takes the focus); it is done after that */
-static gboolean _cr_about_clear_selection_cb(gpointer data) {
-    GtkWidget *dialog = GTK_WIDGET(data);
-    _cr_clear_label_selection(dialog);
-    gtk_window_set_focus(GTK_WINDOW(dialog), NULL);
-    g_object_unref(dialog);
-    return G_SOURCE_REMOVE;
+/* Minimal RTF parser for Credits.rtf: preserves bold runs, UTF-16 \u surrogate pairs, \'XX hex escapes, and line breaks */
+static void _cr_about_load_rtf(GtkTextBuffer *buf, GtkTextTag *boldTag, const uint8_t *bytes, NSUInteger len) {
+    BOOL bold = NO;
+    int depth = 0, skipDepth = 0;
+    uint32_t highSurrogate = 0;
+    NSUInteger i = 0;
+    while (i < len) {
+        uint8_t c = bytes[i];
+        if (c == '{') {
+            depth++;
+            i++;
+            if (skipDepth == 0 && i < len && bytes[i] == '\\') {
+                if ((i + 1 < len && bytes[i + 1] == '*') ||
+                    (i + 8 <= len && memcmp(bytes + i, "\\fonttbl", 8) == 0) ||
+                    (i + 9 <= len && memcmp(bytes + i, "\\colortbl", 9) == 0) ||
+                    (i + 11 <= len && memcmp(bytes + i, "\\stylesheet", 11) == 0) ||
+                    (i + 5 <= len && memcmp(bytes + i, "\\info", 5) == 0)) {
+                    skipDepth = depth;
+                }
+            }
+            continue;
+        }
+        if (c == '}') {
+            if (skipDepth == depth) skipDepth = 0;
+            if (depth > 0) depth--;
+            i++;
+            continue;
+        }
+        if (skipDepth > 0) { i++; continue; }
+        if (c == '\r' || c == '\n') { i++; continue; }
+        if (c == '\\') {
+            i++;
+            if (i >= len) break;
+            uint8_t next = bytes[i];
+            if (next == '\n' || next == '\r') {
+                if (next == '\r' && i + 1 < len && bytes[i + 1] == '\n') i++;
+                i++;
+                _cr_buf_insert(buf, boldTag, bold, "\n", 1);
+                continue;
+            }
+            if (next == '\\' || next == '{' || next == '}') {
+                char lit = (char)next;
+                _cr_buf_insert(buf, boldTag, bold, &lit, 1);
+                i++;
+                continue;
+            }
+            if (next == '\'' && i + 2 < len) {
+                char hex[3] = { (char)bytes[i + 1], (char)bytes[i + 2], 0 };
+                gunichar uc = (gunichar)strtoul(hex, NULL, 16);
+                char u8[8];
+                gint u8len = g_unichar_to_utf8(uc, u8);
+                _cr_buf_insert(buf, boldTag, bold, u8, u8len);
+                i += 3;
+                continue;
+            }
+            NSUInteger start = i;
+            while (i < len && ((bytes[i] >= 'a' && bytes[i] <= 'z') || (bytes[i] >= 'A' && bytes[i] <= 'Z'))) i++;
+            NSUInteger wlen = i - start;
+            BOOL hasParam = NO;
+            long param = 0;
+            if (i < len && (bytes[i] == '-' || (bytes[i] >= '0' && bytes[i] <= '9'))) {
+                hasParam = YES;
+                BOOL neg = (bytes[i] == '-');
+                if (neg) i++;
+                while (i < len && bytes[i] >= '0' && bytes[i] <= '9') { param = param * 10 + (bytes[i] - '0'); i++; }
+                if (neg) param = -param;
+            }
+            if (i < len && bytes[i] == ' ') i++;
+            if (wlen == 1 && bytes[start] == 'b') {
+                bold = (!hasParam || param != 0);
+            } else if ((wlen == 3 && memcmp(bytes + start, "par", 3) == 0) ||
+                       (wlen == 4 && memcmp(bytes + start, "line", 4) == 0)) {
+                _cr_buf_insert(buf, boldTag, bold, "\n", 1);
+            } else if (wlen == 1 && bytes[start] == 'u' && hasParam) {
+                uint32_t code = (uint32_t)(param < 0 ? param + 65536 : param);
+                if (code >= 0xD800 && code <= 0xDBFF) {
+                    highSurrogate = code;
+                } else {
+                    gunichar uc = code;
+                    if (highSurrogate && code >= 0xDC00 && code <= 0xDFFF) {
+                        uc = 0x10000 + (((highSurrogate - 0xD800) << 10) | (code - 0xDC00));
+                    }
+                    highSurrogate = 0;
+                    char u8[8];
+                    gint u8len = g_unichar_to_utf8(uc, u8);
+                    _cr_buf_insert(buf, boldTag, bold, u8, u8len);
+                }
+            }
+            continue;
+        }
+        highSurrogate = 0;
+        NSUInteger start = i;
+        while (i < len && bytes[i] != '\\' && bytes[i] != '{' && bytes[i] != '}' && bytes[i] != '\r' && bytes[i] != '\n') i++;
+        _cr_buf_insert(buf, boldTag, bold, (const char *)(bytes + start), (gssize)(i - start));
+    }
 }
 
-/* The standard About panel: a GtkAboutDialog made from the options AppKit knows (ApplicationName,
-   ApplicationVersion, Version, Copyright, Credits, ApplicationIcon's name is the program's), and "Website",
-   which AppKit has no key for (it takes links from the credits) */
+/* Custom About panel matching macOS: app icon, bold name, version, single scrollable credits view (no tabs), copyright */
 - (void)orderFrontStandardAboutPanelWithOptions:(NSDictionary *)options {
     static GtkWidget *dialog;
     if (dialog) {
         gtk_window_present(GTK_WINDOW(dialog));
         return;
     }
-    dialog = gtk_about_dialog_new();
+    dialog = gtk_window_new();
+    gtk_window_set_title(GTK_WINDOW(dialog), "");
+    gtk_window_set_resizable(GTK_WINDOW(dialog), FALSE);
+    gtk_window_set_default_size(GTK_WINDOW(dialog), 320, 380);
     g_signal_connect(dialog, "destroy", G_CALLBACK(_cr_about_destroyed_cb), &dialog);
+    GtkEventController *keys = gtk_event_controller_key_new();
+    g_signal_connect(keys, "key-pressed", G_CALLBACK(_cr_about_key_cb), dialog);
+    gtk_widget_add_controller(dialog, keys);
 
+    GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_window_set_child(GTK_WINDOW(dialog), vbox);
+
+    /* Top header: icon, app name, version */
+    GtkWidget *header = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gtk_widget_set_margin_top(header, 16);
+    gtk_widget_set_margin_bottom(header, 12);
+    gtk_widget_set_margin_start(header, 16);
+    gtk_widget_set_margin_end(header, 16);
+    gtk_widget_set_halign(header, GTK_ALIGN_CENTER);
+    if (g_get_prgname()) {
+        GtkWidget *icon = gtk_image_new_from_icon_name(g_get_prgname());
+        gtk_image_set_pixel_size(GTK_IMAGE(icon), 64);
+        gtk_widget_set_margin_bottom(icon, 6);
+        gtk_box_append(GTK_BOX(header), icon);
+    }
     NSString *name = options[@"ApplicationName"];
     if (!name && g_get_prgname()) name = @(g_get_prgname());
-    if (name) gtk_about_dialog_set_program_name(GTK_ABOUT_DIALOG(dialog), [name UTF8String]);
+    if (name.length > 0) {
+        GtkWidget *nameLbl = gtk_label_new([name UTF8String]);
+        gtk_widget_add_css_class(nameLbl, "cr-about-title");
+        gtk_box_append(GTK_BOX(header), nameLbl);
+    }
     NSString *version = options[@"ApplicationVersion"] ?: options[@"Version"];
-    if (version) gtk_about_dialog_set_version(GTK_ABOUT_DIALOG(dialog), [version UTF8String]);
-    NSString *copyright = options[@"Copyright"];
-    if (copyright) gtk_about_dialog_set_copyright(GTK_ABOUT_DIALOG(dialog), [copyright UTF8String]);
+    if (version.length > 0) {
+        NSString *verText = [NSString stringWithFormat:@"Version %@", version];
+        GtkWidget *verLbl = gtk_label_new([verText UTF8String]);
+        gtk_widget_add_css_class(verLbl, "cr-about-version");
+        gtk_box_append(GTK_BOX(header), verLbl);
+    }
+    gtk_box_append(GTK_BOX(vbox), header);
+
+    /* Middle scrollable credits view (single view, no tabs) */
+    GtkTextBuffer *buf = gtk_text_buffer_new(NULL);
+    GtkTextTag *boldTag = gtk_text_buffer_create_tag(buf, "bold", "weight", PANGO_WEIGHT_BOLD, NULL);
     id credits = options[@"Credits"];
-    NSString *comments = [credits isKindOfClass:[NSString class]] ? credits : ([credits respondsToSelector:@selector(string)] ? [credits string] : nil);
-    if (comments) gtk_about_dialog_set_comments(GTK_ABOUT_DIALOG(dialog), [comments UTF8String]);
-    NSString *website = options[@"Website"];
-    if (website) gtk_about_dialog_set_website(GTK_ABOUT_DIALOG(dialog), [website UTF8String]);
-    /* "CreditSections" (Criollo's): an array of dictionaries with a "title" and an array of "names"; they make the
-       dialog's Credits page. "License" (Criollo's): a text for its Legal page */
-    NSArray *sections = options[@"CreditSections"];
-    if ([sections isKindOfClass:[NSArray class]]) {
-        for (NSDictionary *section in sections) {
-            NSString *title = section[@"title"];
-            NSArray *names = section[@"names"];
-            if (!title || ![names isKindOfClass:[NSArray class]] || names.count == 0) continue;
-            const char **list = calloc(names.count + 1, sizeof(char *));
-            for (NSUInteger i = 0; i < names.count; i++) list[i] = [names[i] UTF8String];
-            gtk_about_dialog_add_credit_section(GTK_ABOUT_DIALOG(dialog), [title UTF8String], list);
-            free(list);
+    NSString *creditsStr = [credits isKindOfClass:[NSString class]] ? credits : ([credits respondsToSelector:@selector(string)] ? [credits string] : nil);
+    NSString *rtfPath = (!creditsStr.length) ? [[NSBundle mainBundle] pathForResource:@"Credits" ofType:@"rtf"] : nil;
+    NSData *rtfData = rtfPath ? [NSData dataWithContentsOfFile:rtfPath] : nil;
+    if (rtfData.length > 0) {
+        _cr_about_load_rtf(buf, boldTag, (const uint8_t *)rtfData.bytes, rtfData.length);
+    } else if (creditsStr.length > 0) {
+        _cr_buf_insert(buf, boldTag, NO, [creditsStr UTF8String], -1);
+    } else {
+        NSArray *sections = options[@"CreditSections"];
+        if ([sections isKindOfClass:[NSArray class]]) {
+            for (NSDictionary *section in sections) {
+                NSString *title = section[@"title"];
+                NSArray *names = section[@"names"];
+                if (!title || ![names isKindOfClass:[NSArray class]]) continue;
+                _cr_buf_insert(buf, boldTag, YES, [title UTF8String], -1);
+                _cr_buf_insert(buf, boldTag, NO, "\n\n", 2);
+                for (NSString *n in names) {
+                    _cr_buf_insert(buf, boldTag, NO, "    ", 4);
+                    _cr_buf_insert(buf, boldTag, NO, [n UTF8String], -1);
+                    _cr_buf_insert(buf, boldTag, NO, "\n", 1);
+                }
+                _cr_buf_insert(buf, boldTag, NO, "\n", 1);
+            }
+        }
+        NSString *license = options[@"License"];
+        if (license.length > 0) {
+            _cr_buf_insert(buf, boldTag, NO, [license UTF8String], -1);
         }
     }
-    NSString *license = options[@"License"];
-    if (license.length > 0) {
-        gtk_about_dialog_set_license_type(GTK_ABOUT_DIALOG(dialog), GTK_LICENSE_CUSTOM);
-        gtk_about_dialog_set_license(GTK_ABOUT_DIALOG(dialog), [license UTF8String]);
-        gtk_about_dialog_set_wrap_license(GTK_ABOUT_DIALOG(dialog), TRUE);
+
+    if (gtk_text_buffer_get_char_count(buf) > 0) {
+        gtk_box_append(GTK_BOX(vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
+        GtkWidget *tv = gtk_text_view_new_with_buffer(buf);
+        gtk_text_view_set_editable(GTK_TEXT_VIEW(tv), FALSE);
+        gtk_text_view_set_cursor_visible(GTK_TEXT_VIEW(tv), FALSE);
+        gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(tv), GTK_WRAP_WORD_CHAR);
+        gtk_text_view_set_left_margin(GTK_TEXT_VIEW(tv), 14);
+        gtk_text_view_set_right_margin(GTK_TEXT_VIEW(tv), 14);
+        gtk_text_view_set_top_margin(GTK_TEXT_VIEW(tv), 10);
+        gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(tv), 10);
+        gtk_widget_add_css_class(tv, "cr-about-credits");
+
+        GtkWidget *sw = gtk_scrolled_window_new();
+        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+        gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(sw), 170);
+        gtk_widget_set_vexpand(sw, TRUE);
+        gtk_widget_set_hexpand(sw, TRUE);
+        gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), tv);
+        gtk_box_append(GTK_BOX(vbox), sw);
     }
-    if (g_get_prgname()) gtk_about_dialog_set_logo_icon_name(GTK_ABOUT_DIALOG(dialog), g_get_prgname());
+    g_object_unref(buf);
+
+    /* Bottom copyright */
+    NSString *copyright = options[@"Copyright"];
+    if (copyright.length > 0) {
+        gtk_box_append(GTK_BOX(vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
+        GtkWidget *cpLbl = gtk_label_new([copyright UTF8String]);
+        gtk_widget_add_css_class(cpLbl, "cr-about-copyright");
+        gtk_label_set_wrap(GTK_LABEL(cpLbl), TRUE);
+        gtk_label_set_justify(GTK_LABEL(cpLbl), GTK_JUSTIFY_CENTER);
+        gtk_label_set_max_width_chars(GTK_LABEL(cpLbl), 44);
+        gtk_widget_set_margin_top(cpLbl, 10);
+        gtk_widget_set_margin_bottom(cpLbl, 12);
+        gtk_widget_set_margin_start(cpLbl, 16);
+        gtk_widget_set_margin_end(cpLbl, 16);
+        gtk_box_append(GTK_BOX(vbox), cpLbl);
+    }
 
     GListModel *tops = gtk_window_get_toplevels();
     for (guint i = 0; i < g_list_model_get_n_items(tops); i++) {
@@ -275,11 +452,8 @@ static gboolean _cr_about_clear_selection_cb(gpointer data) {
         g_object_unref(w);
         if (active) break;
     }
-    /* the name is a selectable label that would take the focus and show up selected */
     gtk_window_set_focus(GTK_WINDOW(dialog), NULL);
     gtk_window_present(GTK_WINDOW(dialog));
-    gtk_window_set_focus(GTK_WINDOW(dialog), NULL);
-    g_idle_add(_cr_about_clear_selection_cb, g_object_ref(dialog));
 }
 
 - (void)endSheet:(NSWindow *)sheetWindow {
