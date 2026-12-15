@@ -1662,6 +1662,8 @@ static void _cr_slider_value_changed_cb(GtkRange *range, gpointer user_data) {
 - (void)_rebuildMenuBar;
 - (CGFloat)_chromeHeight;
 - (void)_applyWantedContentSize;
+- (BOOL)_reconcileContentSize;
+- (void)_scheduleReconcile;
 @end
 
 /* The windows that exist, not retained, so a change to the main menu can reach every menu bar */
@@ -1799,6 +1801,41 @@ static gboolean _cr_window_close_request_cb(GtkWindow *window, gpointer user_dat
     gtk_window_set_default_size(GTK_WINDOW(_gtkWindow),
                                 (gint)_wantedContentSize.width,
                                 (gint)(_wantedContentSize.height + [self _chromeHeight]));
+}
+
+/* The chrome is measured before the window is on screen, and a theme can make it taller once it is. Compare
+   the content area the window really has with the one asked for, and make the window taller by the difference. */
+- (BOOL)_reconcileContentSize {
+    if (!_gtkWindow || !_contentView || _wantedContentSize.height <= 0.0) return NO;
+    GtkWidget *cw = [_contentView _gtkWidget];
+    if (!cw || !gtk_widget_get_mapped(_gtkWindow)) return NO;
+    int actual = gtk_widget_get_height(cw);
+    int missing = (int)(_wantedContentSize.height + 0.5) - actual;
+    if (actual < 1 || missing < 2 || missing > 400) return NO;
+    int dw = 0, dh = 0;
+    gtk_window_get_default_size(GTK_WINDOW(_gtkWindow), &dw, &dh);
+    if (dh < 1) dh = gtk_widget_get_height(_gtkWindow);
+    if (getenv("CRIOLLO_DEBUG_LAYOUT")) {
+        fprintf(stderr, "[layout] window content is %d, wanted %d: making the window %d px taller\n",
+                actual, (int)(_wantedContentSize.height + 0.5), missing);
+    }
+    gtk_window_set_default_size(GTK_WINDOW(_gtkWindow), dw, dh + missing);
+    return YES;
+}
+
+static gboolean _cr_window_reconcile_cb(gpointer user_data) {
+    NSWindow *w = (__bridge_transfer NSWindow *)user_data;
+    [w _reconcileContentSize];
+    return G_SOURCE_REMOVE;
+}
+
+/* Checks a few times after the window appears, since sizes settle over several frames */
+- (void)_scheduleReconcile {
+    if (!_gtkWindow) return;
+    int delays[3] = { 150, 500, 1200 };
+    for (int i = 0; i < 3; i++) {
+        g_timeout_add((guint)delays[i], _cr_window_reconcile_cb, (__bridge_retained void *)self);
+    }
 }
 
 - (void)_rebuildChrome {
@@ -2002,6 +2039,7 @@ static gboolean _cr_window_close_request_cb(GtkWindow *window, gpointer user_dat
         gtk_window_set_default_size(GTK_WINDOW(_gtkWindow),
                                     (gint)frameRect.size.width,
                                     (gint)frameRect.size.height);
+        [self _scheduleReconcile];
     }
 }
 
@@ -2009,6 +2047,7 @@ static gboolean _cr_window_close_request_cb(GtkWindow *window, gpointer user_dat
     if (_gtkWindow && size.width > 0 && size.height > 0) {
         _wantedContentSize = size;
         [self _applyWantedContentSize];
+        [self _scheduleReconcile];
     }
 }
 
@@ -2054,6 +2093,7 @@ static gboolean _cr_window_close_request_cb(GtkWindow *window, gpointer user_dat
             _CRAppWindowOpened();
         }
         gtk_window_present(GTK_WINDOW(_gtkWindow));
+        [self _scheduleReconcile];
     }
 }
 

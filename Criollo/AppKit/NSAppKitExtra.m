@@ -67,6 +67,10 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
     }
 }
 
+@interface NSTableView (CRDeferredReload)
+- (void)_deferredReload;
+@end
+
 @implementation NSTableView {
 @protected
     GtkWidget *_headerBox;
@@ -76,6 +80,7 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
     NSMutableArray<NSTableColumn *> *_columns;
     NSMutableArray<NSView *> *_rowViews;
     NSInteger _rowCount;
+    BOOL _reloadScheduled;
 }
 
 - (GtkWidget *)_createGtkWidget {
@@ -103,6 +108,35 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
     g_signal_connect(_listBox, "row-activated", G_CALLBACK(_cr_listbox_row_activated_cb), (__bridge void *)self);
     gtk_box_append(GTK_BOX(vbox), _listBox);
     return vbox;
+}
+
+/* AppKit loads the rows when the data source is set. Programs assign the data source and the delegate one
+   after the other, so the reload is done once, from the main loop, when both are in place. */
+static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
+    NSTableView *tv = (__bridge_transfer NSTableView *)user_data;
+    [tv _deferredReload];
+    return G_SOURCE_REMOVE;
+}
+
+- (void)_deferredReload {
+    _reloadScheduled = NO;
+    if (_dataSource) [self reloadData];
+}
+
+- (void)_scheduleReload {
+    if (_reloadScheduled) return;
+    _reloadScheduled = YES;
+    g_idle_add(_cr_table_deferred_reload_cb, (__bridge_retained void *)self);
+}
+
+- (void)setDataSource:(id<NSTableViewDataSource>)dataSource {
+    _dataSource = dataSource;
+    if (dataSource) [self _scheduleReload];
+}
+
+- (void)setDelegate:(id<NSTableViewDelegate>)delegate {
+    _delegate = delegate;
+    if (_dataSource) [self _scheduleReload];
 }
 
 - (instancetype)initWithFrame:(NSRect)frameRect {
