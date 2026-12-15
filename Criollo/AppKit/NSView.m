@@ -49,6 +49,27 @@ typedef enum {
     return _active;
 }
 
+/* A constraint's constant is changed after activation to resize things (the playlist sets its content height
+   this way, which a scroll view needs to scroll): hand the new value on to GTK, or ask for a new layout. */
+- (void)setConstant:(CGFloat)constant {
+    if (constant == _constant) return;
+    _constant = constant;
+    if (!_active) return;
+    NSView *v1 = _firstView;
+    if (!_hasSecond && v1 && _relation >= 0) {
+        if (_firstKind == _CRAnchorWidth) [v1 _applyRequestedSizeWidth:(int)_constant height:-2];
+        else if (_firstKind == _CRAnchorHeight) [v1 _applyRequestedSizeWidth:-2 height:(int)_constant];
+        return;
+    }
+    NSView *container = v1.superview ?: _secondView.superview;
+    GtkWidget *gw = [container _gtkWidget];
+    if (gw) gtk_widget_queue_resize(gw);
+}
+
+- (CGFloat)constant {
+    return _constant;
+}
+
 - (void)setActive:(BOOL)active {
     _active = active;
     if (!active) {
