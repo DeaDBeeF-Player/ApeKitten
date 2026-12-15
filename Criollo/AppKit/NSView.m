@@ -1830,15 +1830,19 @@ static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, 
 #define CR_MAX_WINDOWS 256
 static __unsafe_unretained NSWindow *g_windows[CR_MAX_WINDOWS];
 static int g_windowCount;
+/* The window that carries the main menu */
+static __unsafe_unretained NSWindow *g_menuWindow;
 
 static void _cr_window_registry_add(NSWindow *w) {
     if (g_windowCount < CR_MAX_WINDOWS) g_windows[g_windowCount++] = w;
 }
 
 static void _cr_window_registry_remove(NSWindow *w) {
+    if (g_menuWindow == w) g_menuWindow = nil;
     for (int i = 0; i < g_windowCount; i++) {
         if (g_windows[i] == w) {
-            g_windows[i] = g_windows[--g_windowCount];
+            for (int j = i + 1; j < g_windowCount; j++) g_windows[j - 1] = g_windows[j]; /* keep the order */
+            g_windowCount--;
             return;
         }
     }
@@ -1934,7 +1938,9 @@ static gboolean _cr_window_close_request_cb(GtkWindow *window, gpointer user_dat
         gtk_box_remove(GTK_BOX(_rootBox), _menuBarWidget);
         _menuBarWidget = NULL;
     }
-    if (NSApp && NSApp.mainMenu) {
+    /* The main menu belongs to the program's first window. The other windows (Preferences, dialogs) have none:
+       a menu bar on each of them is not what a Mac program looks like. */
+    if (g_menuWindow == self && NSApp && NSApp.mainMenu) {
         _menuBarWidget = _CRMenuCreateMenuBarWidget(NSApp.mainMenu, _gtkWindow);
         if (_menuBarWidget) gtk_box_prepend(GTK_BOX(_rootBox), _menuBarWidget);
     }
@@ -2029,7 +2035,7 @@ static gboolean _cr_window_reconcile_cb(gpointer user_data) {
         _contentWidget = NULL;
     }
 
-    if (NSApp && NSApp.mainMenu) {
+    if (g_menuWindow == self && NSApp && NSApp.mainMenu) {
         _menuBarWidget = _CRMenuCreateMenuBarWidget(NSApp.mainMenu, _gtkWindow);
         if (_menuBarWidget) {
             gtk_box_append(GTK_BOX(_rootBox), _menuBarWidget);
@@ -2262,6 +2268,7 @@ static gboolean _cr_window_reconcile_cb(gpointer user_data) {
 - (void)makeKeyAndOrderFront:(id)sender {
     (void)sender;
     if (_gtkWindow) {
+        if (!g_menuWindow) g_menuWindow = self; /* the first window shown is the program's main window */
         [self _rebuildChrome];
         if (!_countedOpen) {
             _countedOpen = YES;
