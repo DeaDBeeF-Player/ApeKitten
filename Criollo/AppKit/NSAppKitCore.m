@@ -341,9 +341,7 @@ extern void _CRMenuBarsNeedRebuild(void); /* NSView.m: rebuilds the menu bar of 
 
 @end
 
-static void _cr_menu_action_activate_cb(GSimpleAction *action, GVariant *param, gpointer user_data) {
-    (void)action; (void)param;
-    NSMenuItem *item = (__bridge NSMenuItem *)user_data;
+static void _cr_menu_item_perform(NSMenuItem *item) {
     id target = item.target;
     SEL sel = item.action;
     if (!target && sel) {
@@ -359,9 +357,89 @@ static void _cr_menu_action_activate_cb(GSimpleAction *action, GVariant *param, 
     }
 }
 
+static void _cr_menu_action_activate_cb(GSimpleAction *action, GVariant *param, gpointer user_data) {
+    (void)action; (void)param;
+    _cr_menu_item_perform((__bridge NSMenuItem *)user_data);
+}
+
+/* Key equivalents: Command is the Control key here (as on other Linux programs), Option is Alt, and the Control
+   key of the Mac, which has no Linux counterpart, is Super. Returns the key and modifiers of the item in GTK's terms. */
+static BOOL _cr_item_accel(NSMenuItem *item, guint *outKey, GdkModifierType *outMods) {
+    NSString *k = item.keyEquivalent;
+    if (k.length == 0) return NO;
+    NSUInteger m = item.keyEquivalentModifierMask;
+    unichar ch = [k characterAtIndex:0];
+    guint key = 0;
+    switch (ch) {
+        case '\r': case 3: key = GDK_KEY_Return; break;
+        case '\033': key = GDK_KEY_Escape; break;
+        case '\t': key = GDK_KEY_Tab; break;
+        case 0x7f: key = GDK_KEY_BackSpace; break;
+        case 0xF700: key = GDK_KEY_Up; break;
+        case 0xF701: key = GDK_KEY_Down; break;
+        case 0xF702: key = GDK_KEY_Left; break;
+        case 0xF703: key = GDK_KEY_Right; break;
+        case 0xF728: key = GDK_KEY_Delete; break;
+        case 0xF729: key = GDK_KEY_Home; break;
+        case 0xF72B: key = GDK_KEY_End; break;
+        case 0xF72C: key = GDK_KEY_Page_Up; break;
+        case 0xF72D: key = GDK_KEY_Page_Down; break;
+        default:
+            if (ch >= 0xF704 && ch <= 0xF70F) { key = GDK_KEY_F1 + (ch - 0xF704); break; }
+            if (g_unichar_isupper(ch)) { m |= NSEventModifierFlagShift; ch = (unichar)g_unichar_tolower(ch); }
+            key = gdk_unicode_to_keyval(ch);
+            break;
+    }
+    if (!key) return NO;
+    GdkModifierType mods = 0;
+    if (m & NSEventModifierFlagCommand) mods |= GDK_CONTROL_MASK;
+    if (m & NSEventModifierFlagOption) mods |= GDK_ALT_MASK;
+    if (m & NSEventModifierFlagShift) mods |= GDK_SHIFT_MASK;
+    if (m & NSEventModifierFlagControl) mods |= GDK_SUPER_MASK;
+    *outKey = key;
+    *outMods = mods;
+    return YES;
+}
+
+static char *_cr_item_accel_name(NSMenuItem *item) {
+    guint key; GdkModifierType mods;
+    if (!_cr_item_accel(item, &key, &mods)) return NULL;
+    return gtk_accelerator_name(key, mods);
+}
+
 @interface NSObject (CRMenuValidation)
 - (BOOL)validateMenuItem:(NSMenuItem *)menuItem;
 @end
+
+static void _cr_validate_menu_item(NSMenuItem *item);
+
+static NSMenuItem *_cr_find_key_item(NSMenu *menu, guint key, GdkModifierType state) {
+    for (NSMenuItem *item in menu.itemArray) {
+        if (item.submenu) {
+            NSMenuItem *found = _cr_find_key_item(item.submenu, key, state);
+            if (found) return found;
+            continue;
+        }
+        guint k; GdkModifierType mods;
+        if (!item.action || !_cr_item_accel(item, &k, &mods)) continue;
+        if (gdk_keyval_to_lower(k) == gdk_keyval_to_lower(key) && mods == state) return item;
+    }
+    return nil;
+}
+
+/* A key press with Control, Alt or Super: performs the main menu item that has that key equivalent. Gives NO
+   if there is none or it is not available, so the window handles the key itself. */
+BOOL _CRPerformMenuKeyEquivalent(guint keyval, guint state) {
+    NSMenu *main = NSApp.mainMenu;
+    if (!main) return NO;
+    GdkModifierType want = (GdkModifierType)(state & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SHIFT_MASK | GDK_SUPER_MASK));
+    NSMenuItem *item = _cr_find_key_item(main, keyval, want);
+    if (!item) return NO;
+    _cr_validate_menu_item(item);
+    if (!item.isEnabled) return NO;
+    _cr_menu_item_perform(item);
+    return YES;
+}
 
 /* AppKit asks the target of an item (or whoever answers its action) whether the item is available, and lets it
    change the item (the title "Hide Sidebar"/"Show Sidebar", the check mark) before the menu is shown */
@@ -381,7 +459,16 @@ typedef struct {
     GSimpleAction *action;
     char *fullAction;
     char *title;
+    char *accel;
 } _CRMenuEntry;
+
+static void _cr_menu_put_item(GMenu *section, gint position, const char *title, const char *fullAction, const char *accel) {
+    GMenuItem *mi = g_menu_item_new(title, fullAction);
+    if (accel) g_menu_item_set_attribute(mi, "accel", "s", accel);
+    if (position < 0) g_menu_append_item(section, mi);
+    else g_menu_insert_item(section, position, mi);
+    g_object_unref(mi);
+}
 
 static void _cr_menu_entries_free(gpointer data) {
     GArray *entries = data;
@@ -391,6 +478,7 @@ static void _cr_menu_entries_free(gpointer data) {
         g_object_unref(e->section);
         g_free(e->fullAction);
         g_free(e->title);
+        g_free(e->accel);
     }
     g_array_free(entries, TRUE);
 }
@@ -416,7 +504,7 @@ static void _cr_menu_refresh_group(GSimpleActionGroup *group) {
         const char *title = [item.title UTF8String];
         if (title && g_strcmp0(title, e->title) != 0) {
             g_menu_remove(e->section, e->position);
-            g_menu_insert(e->section, e->position, title, e->fullAction);
+            _cr_menu_put_item(e->section, (gint)e->position, title, e->fullAction, e->accel);
             g_free(e->title);
             e->title = g_strdup(title);
         }
@@ -456,10 +544,11 @@ static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *coun
             g_signal_connect(act, "activate", G_CALLBACK(_cr_menu_action_activate_cb), (__bridge void *)item);
             g_action_map_add_action(G_ACTION_MAP(group), G_ACTION(act));
             g_object_unref(act); /* the group keeps it */
-            g_menu_append(section, [item.title UTF8String], fullAct);
+            char *accel = _cr_item_accel_name(item);
+            _cr_menu_put_item(section, -1, [item.title UTF8String], fullAct, accel);
             _CRMenuEntry entry = { (void *)CFBridgingRetain(item), g_object_ref(section),
                                    (guint)g_menu_model_get_n_items(G_MENU_MODEL(section)) - 1, act,
-                                   g_strdup(fullAct), g_strdup([item.title UTF8String]) };
+                                   g_strdup(fullAct), g_strdup([item.title UTF8String]), accel };
             g_array_append_val(_cr_menu_entries(group), entry);
         }
     }

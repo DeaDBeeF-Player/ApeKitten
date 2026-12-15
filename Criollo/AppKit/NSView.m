@@ -2186,10 +2186,26 @@ static NSButton *_cr_find_key_button(NSView *root, NSString *key) {
     return nil;
 }
 
+extern BOOL _CRPerformMenuKeyEquivalent(guint keyval, guint state);
+
 /* Escape presses the button whose key equivalent is Escape (Cancel), Return the default button */
 static gboolean _cr_window_key_cb(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state, gpointer user_data) {
     (void)keycode;
-    if (state & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK)) return FALSE;
+    if (state & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK)) {
+        /* Key equivalents of the main menu (Command is Control here). The editing keys stay with a text field or
+           text view that has the focus: they do their own cut, copy, paste, select all and undo. */
+        GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c))));
+        BOOL editing = NO;
+        for (GtkWidget *p = focus; p; p = gtk_widget_get_parent(p)) {
+            if (GTK_IS_EDITABLE(p) || GTK_IS_TEXT_VIEW(p)) { editing = YES; break; }
+        }
+        guint lower = gdk_keyval_to_lower(keyval);
+        BOOL editingKey = (state & GDK_CONTROL_MASK) && !(state & (GDK_ALT_MASK | GDK_SUPER_MASK)) &&
+                          (lower == GDK_KEY_x || lower == GDK_KEY_c || lower == GDK_KEY_v || lower == GDK_KEY_a ||
+                           lower == GDK_KEY_z || lower == GDK_KEY_y);
+        if (editing && editingKey) return FALSE;
+        return _CRPerformMenuKeyEquivalent(keyval, state) ? TRUE : FALSE;
+    }
     NSWindow *window = (__bridge NSWindow *)user_data;
     NSString *key = nil;
     if (keyval == GDK_KEY_Escape) key = @"\033";
