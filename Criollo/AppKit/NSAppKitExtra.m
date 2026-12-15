@@ -266,6 +266,17 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
     }
 }
 
+- (void)setSelectionHighlightStyle:(NSInteger)selectionHighlightStyle {
+    _selectionHighlightStyle = selectionHighlightStyle;
+    if (_listBox) {
+        if (selectionHighlightStyle == NSTableViewSelectionHighlightStyleSourceList) {
+            gtk_widget_add_css_class(_listBox, "cr-source-list");
+        } else {
+            gtk_widget_remove_css_class(_listBox, "cr-source-list");
+        }
+    }
+}
+
 - (void)setAllowsMultipleSelection:(BOOL)allowsMultipleSelection {
     _allowsMultipleSelection = allowsMultipleSelection;
     if (_listBox) {
