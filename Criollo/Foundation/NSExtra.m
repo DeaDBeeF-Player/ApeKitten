@@ -248,8 +248,25 @@ NSRunLoopMode const NSRunLoopCommonModes = @"NSRunLoopCommonModes";
     return @(val);
 }
 
+/* Decimal style: rounded to the maximum number of fraction digits (3 unless set, as in AppKit), trailing zeros
+   dropped. Numbers that do not allow fractions are rounded to whole numbers. */
 - (NSString *)stringFromNumber:(NSNumber *)number {
-    return number ? [number description] : @"";
+    if (!number) return @"";
+    if (_numberStyle != NSNumberFormatterDecimalStyle && _maximumFractionDigits == 0 && _allowsFloats) {
+        return [number description];
+    }
+    NSUInteger digits = _allowsFloats ? (_maximumFractionDigits > 0 ? _maximumFractionDigits : 3) : 0;
+    if (digits > 15) digits = 15;
+    char buf[96];
+    snprintf(buf, sizeof(buf), "%.*f", (int)digits, [number doubleValue]);
+    char *dot = strchr(buf, '.');
+    if (dot) {
+        char *end = buf + strlen(buf);
+        while (end > dot + 1 && end[-1] == '0') *--end = '\0';
+        if (end[-1] == '.' && !_alwaysShowsDecimalSeparator) *--end = '\0';
+    }
+    if (strcmp(buf, "-0") == 0) return @"0";
+    return [NSString stringWithUTF8String:buf];
 }
 
 - (NSString *)stringForObjectValue:(id)obj {

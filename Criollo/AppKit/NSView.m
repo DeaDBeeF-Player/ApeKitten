@@ -1713,6 +1713,7 @@ static void _cr_slider_value_changed_cb(GtkRange *range, gpointer user_data) {
     double _maxValue;
     double _doubleValue;
     BOOL _updatingFromCode;
+    BOOL _vertical;
 }
 
 + (instancetype)sliderWithValue:(double)value
@@ -1765,6 +1766,20 @@ static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, 
         _doubleValue = 0.0;
     }
     return self;
+}
+
+- (BOOL)isVertical { return _vertical; }
+
+/* A vertical slider has its maximum at the top (a GtkScale's minimum is at the top, so it is inverted) */
+- (void)setVertical:(BOOL)vertical {
+    _vertical = vertical;
+    if (!_gtkWidget) return;
+    gtk_orientable_set_orientation(GTK_ORIENTABLE(_gtkWidget),
+                                   vertical ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL);
+    gtk_range_set_inverted(GTK_RANGE(_gtkWidget), vertical ? TRUE : FALSE);
+    gtk_widget_set_hexpand(_gtkWidget, vertical ? FALSE : TRUE);
+    gtk_widget_set_vexpand(_gtkWidget, vertical ? TRUE : FALSE);
+    gtk_widget_queue_resize(_gtkWidget);
 }
 
 - (void)_syncRange {

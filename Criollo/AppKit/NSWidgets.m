@@ -124,6 +124,11 @@ static void _cr_entry_activate_cb(GtkEntry *entry, gpointer user_data) {
 }
 
 - (void)setDoubleValue:(double)doubleValue {
+    NSFormatter *formatter = self.formatter ?: self.cell.formatter;
+    if (formatter) {
+        [self setStringValue:[formatter stringForObjectValue:@(doubleValue)]];
+        return;
+    }
     char buf[64];
     snprintf(buf, sizeof(buf), "%g", doubleValue);
     [self setStringValue:[NSString stringWithUTF8String:buf]];
