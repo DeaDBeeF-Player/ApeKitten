@@ -1434,13 +1434,23 @@ enum { kToolbarMargin = 6, kToolbarSpacing = 6, kToolbarVPad = 4, kToolbarMinHei
     }
 }
 
+/* The space after a slot: none between two items that have a picture over a label (the preferences style) */
+static int _cr_toolbar_gap(_CRToolbarSlot *a, _CRToolbarSlot *b) {
+    if (a && b && a->view && b->view) {
+        GtkWidget *wa = [a->view _gtkWidget], *wb = [b->view _gtkWidget];
+        if (wa && wb && gtk_widget_has_css_class(wa, "cr-with-icon") && gtk_widget_has_css_class(wb, "cr-with-icon")) return 0;
+    }
+    return kToolbarSpacing;
+}
+
 - (void)_layoutSubviewsWidth:(int)W height:(int)H {
     NSUInteger n = _slots.count;
     if (n == 0) return;
     int *widths = calloc(n, sizeof(int));
     if (!widths) return;
 
-    int used = 2 * kToolbarMargin + (int)(n - 1) * kToolbarSpacing;
+    int used = 2 * kToolbarMargin;
+    for (NSUInteger i = 0; i + 1 < n; i++) used += _cr_toolbar_gap(_slots[i], _slots[i + 1]);
     for (NSUInteger i = 0; i < n; i++) {
         widths[i] = _slots[i]->baseWidth;
         used += widths[i];
@@ -1478,7 +1488,7 @@ enum { kToolbarMargin = 6, kToolbarSpacing = 6, kToolbarVPad = 4, kToolbarMinHei
             if (getenv("CRIOLLO_DEBUG_TOOLBAR")) fprintf(stderr, "[toolbar] slot %lu %s base=%d max=%d flex=%d -> x=%d w=%d h=%d (bar %dx%d)\n", (unsigned long)i, class_getName(object_getClass(s->view)), s->baseWidth, s->maxWidth, s->flexible, x, widths[i], h, W, H);
             [s->view _allocateInParentX:x y:(H - h) / 2 width:widths[i] height:h];
         }
-        x += widths[i] + kToolbarSpacing;
+        x += widths[i] + _cr_toolbar_gap(s, i + 1 < n ? _slots[i + 1] : nil);
     }
     free(widths);
 }
