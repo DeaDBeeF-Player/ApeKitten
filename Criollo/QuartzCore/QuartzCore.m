@@ -154,7 +154,9 @@ CR_LAYER_SETTER(float, Opacity, _opacity)
 
 /* --- CATextLayer --- */
 
-@implementation CATextLayer
+@implementation CATextLayer {
+    id _foregroundColorObject;
+}
 
 - (instancetype)init {
     self = [super init];
@@ -163,6 +165,35 @@ CR_LAYER_SETTER(float, Opacity, _opacity)
         _alignmentMode = kCAAlignmentNatural;
     }
     return self;
+}
+
+- (void)setString:(id)string {
+    _string = [string copy];
+    [self _invalidate];
+}
+
+- (void)setFont:(const void *)font {
+    _font = font;
+    [self _invalidate];
+}
+
+- (void)setFontSize:(CGFloat)fontSize {
+    _fontSize = fontSize;
+    [self _invalidate];
+}
+
+- (CGColorRef)foregroundColor {
+    return (__bridge CGColorRef)_foregroundColorObject;
+}
+
+- (void)setForegroundColor:(CGColorRef)foregroundColor {
+    _foregroundColorObject = (__bridge id)foregroundColor;
+    [self _invalidate];
+}
+
+- (void)setAlignmentMode:(CATextLayerAlignmentMode)alignmentMode {
+    _alignmentMode = [alignmentMode copy];
+    [self _invalidate];
 }
 
 @end
