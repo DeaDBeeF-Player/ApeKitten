@@ -923,6 +923,9 @@ typedef struct {
     /* Far edges that another view's constraint refers to: they are pinned by that constraint
        (possibly in reverse), so they must not be filled from the natural size */
     int rightReferenced, bottomReferenced;
+    /* Near edges that a constraint to another view defines; they must not be derived from the far edge
+       and the natural size, or the constraint chain through them is cut short */
+    int leftConstrained, topConstrained;
 } _CRLayoutBox;
 
 /* The container behaviour (subviews, constraints, solver) lives on NSView itself, so any view can host
@@ -1005,7 +1008,7 @@ static void _cr_propagate_box(_CRLayoutBox *b) {
     } else if (b->hasCX && !b->hasX && !b->hasRight && b->prefW > 0) {
         b->x = b->cx - (double)b->prefW * 0.5; b->hasX = 1;
         b->right = b->cx + (double)b->prefW * 0.5; b->hasRight = 1;
-    } else if (b->hasRight && !b->hasX && b->prefW > 0) {
+    } else if (b->hasRight && !b->hasX && b->prefW > 0 && !b->leftConstrained) {
         b->x = b->right - (double)b->prefW; b->hasX = 1;
         b->cx = b->x + (double)b->prefW * 0.5; b->hasCX = 1;
     }
@@ -1028,7 +1031,7 @@ static void _cr_propagate_box(_CRLayoutBox *b) {
     } else if (b->hasCY && !b->hasY && !b->hasBottom && b->prefH > 0) {
         b->y = b->cy - (double)b->prefH * 0.5; b->hasY = 1;
         b->bottom = b->cy + (double)b->prefH * 0.5; b->hasBottom = 1;
-    } else if (b->hasBottom && !b->hasY && b->prefH > 0) {
+    } else if (b->hasBottom && !b->hasY && b->prefH > 0 && !b->topConstrained) {
         b->y = b->bottom - (double)b->prefH; b->hasY = 1;
         b->cy = b->y + (double)b->prefH * 0.5; b->hasCY = 1;
     }
@@ -1080,9 +1083,25 @@ static void _cr_propagate_box(_CRLayoutBox *b) {
         NSLayoutConstraint *c = _layoutConstraints[cIdx];
         if (!c || !c->_active || !c->_hasSecond || !c->_secondView) continue;
         for (size_t i = 0; i < subviewCount; i++) {
+            if (boxes[i].view == c->_firstView && c->_secondView != self) {
+                /* Same rule as for far edges below: only a stretchy view is defined by its neighbour
+                   chain; a rigid one (a label, a button) is placed from whichever edge is known */
+                GtkWidget *fw = [boxes[i].view _gtkWidget];
+                BOOL flexH = boxes[i].prefW <= 1 || (fw && gtk_widget_get_hexpand(fw));
+                BOOL flexV = boxes[i].prefH <= 1 || (fw && gtk_widget_get_vexpand(fw));
+                if (c->_firstKind == _CRAnchorLeading && flexH) boxes[i].leftConstrained = 1;
+                if (c->_firstKind == _CRAnchorTop && flexV) boxes[i].topConstrained = 1;
+            }
+        }
+        for (size_t i = 0; i < subviewCount; i++) {
             if (boxes[i].view != c->_secondView) continue;
-            if (c->_secondKind == _CRAnchorTrailing) boxes[i].rightReferenced = 1;
-            if (c->_secondKind == _CRAnchorBottom) boxes[i].bottomReferenced = 1;
+            /* Only a view that can stretch (it expands, or has no natural size) gets its far edge from
+               the constraint chain; a control with a natural size keeps it and its neighbour stretches */
+            GtkWidget *gw = [boxes[i].view _gtkWidget];
+            BOOL flexH = boxes[i].prefW <= 1 || (gw && gtk_widget_get_hexpand(gw));
+            BOOL flexV = boxes[i].prefH <= 1 || (gw && gtk_widget_get_vexpand(gw));
+            if (c->_secondKind == _CRAnchorTrailing && flexH) boxes[i].rightReferenced = 1;
+            if (c->_secondKind == _CRAnchorBottom && flexV) boxes[i].bottomReferenced = 1;
         }
     }
 
