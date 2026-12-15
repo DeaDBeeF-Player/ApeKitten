@@ -4,15 +4,38 @@
 
 /* --- NSEvent & NSResponder --- */
 
+/* Current input device state, as reported by the default seat. */
+static GdkModifierType _cr_device_modifier_state(BOOL pointer) {
+    GdkDisplay *display = gdk_display_get_default();
+    GdkSeat *seat = display ? gdk_display_get_default_seat(display) : NULL;
+    if (!seat) {
+        return (GdkModifierType)0;
+    }
+    GdkDevice *device = pointer ? gdk_seat_get_pointer(seat) : gdk_seat_get_keyboard(seat);
+    return device ? gdk_device_get_modifier_state(device) : (GdkModifierType)0;
+}
+
 @implementation NSEvent
 + (NSPoint)mouseLocation {
+    /* Screen coordinates are not available to clients on Wayland. */
     return NSZeroPoint;
 }
 + (NSUInteger)pressedMouseButtons {
-    return 0;
+    GdkModifierType state = _cr_device_modifier_state(YES);
+    NSUInteger buttons = 0;
+    if (state & GDK_BUTTON1_MASK) buttons |= (1 << 0);
+    if (state & GDK_BUTTON3_MASK) buttons |= (1 << 1); /* right */
+    if (state & GDK_BUTTON2_MASK) buttons |= (1 << 2); /* middle */
+    return buttons;
 }
 + (NSEventModifierFlags)modifierFlags {
-    return 0;
+    GdkModifierType state = _cr_device_modifier_state(NO);
+    NSEventModifierFlags flags = 0;
+    if (state & GDK_SHIFT_MASK) flags |= NSEventModifierFlagShift;
+    if (state & GDK_CONTROL_MASK) flags |= NSEventModifierFlagControl;
+    if (state & GDK_ALT_MASK) flags |= NSEventModifierFlagOption;
+    if (state & GDK_SUPER_MASK) flags |= NSEventModifierFlagCommand;
+    return flags;
 }
 + (id)addLocalMonitorForEventsMatchingMask:(NSEventMask)mask handler:(NSEvent *(^)(NSEvent *event))block {
     (void)mask;

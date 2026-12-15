@@ -42,6 +42,14 @@
 static void _cr_listbox_row_selected_cb(GtkListBox *box, GtkListBoxRow *row, gpointer user_data) {
     (void)box; (void)row;
     NSTableView *tv = (__bridge NSTableView *)user_data;
+    if ([tv isKindOfClass:[NSOutlineView class]]) {
+        id<NSOutlineViewDelegate> od = ((NSOutlineView *)tv).delegate;
+        if (od && [od respondsToSelector:@selector(outlineViewSelectionDidChange:)]) {
+            NSNotification *n = [NSNotification notificationWithName:@"NSOutlineViewSelectionDidChangeNotification" object:tv];
+            [od outlineViewSelectionDidChange:n];
+        }
+        return;
+    }
     if (tv.delegate && [tv.delegate respondsToSelector:@selector(tableViewSelectionDidChange:)]) {
         NSNotification *n = [NSNotification notificationWithName:@"NSTableViewSelectionDidChangeNotification" object:tv];
         [tv.delegate tableViewSelectionDidChange:n];
@@ -190,7 +198,7 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
             if (hasViewDelegate) {
                 NSView *cellView = [_delegate tableView:self viewForTableColumn:col row:r];
                 if (cellView) {
-                    [_rowViews addObject:cellView];
+                    if (c == 0) [_rowViews addObject:cellView];
                     GtkWidget *cw = [cellView _gtkWidget];
                     if (cw) {
                         if (col && col.width > 0.0) {
@@ -283,18 +291,27 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
 }
 
 - (id)rowViewAtRow:(NSInteger)row makeIfNecessary:(BOOL)makeIfNecessary {
-    (void)row; (void)makeIfNecessary;
-    return nil;
+    (void)makeIfNecessary;
+    /* There are no NSTableRowView objects; the row's first cell view is the closest thing */
+    if (row < 0 || (NSUInteger)row >= _rowViews.count) return nil;
+    return _rowViews[(NSUInteger)row];
 }
 
 - (NSInteger)rowForView:(NSView *)view {
-    (void)view;
-    return -1;
+    GtkWidget *w = view ? [view _gtkWidget] : NULL;
+    if (!w || !_listBox) return -1;
+    GtkWidget *row = gtk_widget_get_ancestor(w, GTK_TYPE_LIST_BOX_ROW);
+    if (!row || gtk_widget_get_ancestor(row, GTK_TYPE_LIST_BOX) != _listBox) return -1;
+    return (NSInteger)gtk_list_box_row_get_index(GTK_LIST_BOX_ROW(row));
 }
 
 - (NSInteger)rowAtPoint:(NSPoint)point {
-    (void)point;
-    return -1;
+    if (!_listBox || !_gtkWidget) return -1;
+    graphene_point_t src = GRAPHENE_POINT_INIT((float)point.x, (float)point.y);
+    graphene_point_t dst;
+    if (!gtk_widget_compute_point(_gtkWidget, _listBox, &src, &dst)) return -1;
+    GtkListBoxRow *row = gtk_list_box_get_row_at_y(GTK_LIST_BOX(_listBox), (int)dst.y);
+    return row ? (NSInteger)gtk_list_box_row_get_index(row) : -1;
 }
 
 - (void)deselectAll:(id)sender {
@@ -303,7 +320,20 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
 }
 
 - (void)scrollRowToVisible:(NSInteger)row {
-    (void)row;
+    if (!_listBox || row < 0) return;
+    GtkListBoxRow *r = gtk_list_box_get_row_at_index(GTK_LIST_BOX(_listBox), (int)row);
+    GtkWidget *sw = r ? gtk_widget_get_ancestor(GTK_WIDGET(r), GTK_TYPE_SCROLLED_WINDOW) : NULL;
+    if (!sw) return;
+    GtkAdjustment *adj = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sw));
+    graphene_rect_t b;
+    if (!adj || !gtk_widget_compute_bounds(GTK_WIDGET(r), _gtkWidget, &b)) return;
+    double top = b.origin.y, bottom = b.origin.y + b.size.height;
+    double value = gtk_adjustment_get_value(adj), page = gtk_adjustment_get_page_size(adj);
+    if (top < value) {
+        gtk_adjustment_set_value(adj, top);
+    } else if (bottom > value + page) {
+        gtk_adjustment_set_value(adj, bottom - page);
+    }
 }
 
 - (NSView *)makeViewWithIdentifier:(NSString *)identifier owner:(id)owner {
@@ -328,8 +358,12 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
 
 @end
 
+static void _cr_outline_disclosure_cb(GtkWidget *button, gpointer user_data);
+
 @implementation NSOutlineView {
     NSMutableArray *_expandedItems;
+    NSMutableArray *_visibleItems;   /* item for each row, in row order */
+    NSMutableArray *_visibleParents; /* parent of each row's item; NSNull for top level */
 }
 
 @dynamic delegate;
@@ -338,8 +372,15 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
     self = [super initWithFrame:frameRect];
     if (self) {
         _expandedItems = [NSMutableArray array];
+        _visibleItems = [NSMutableArray array];
+        _visibleParents = [NSMutableArray array];
     }
     return self;
+}
+
+- (void)_disclosureClickedForRow:(NSInteger)row {
+    id item = [self itemAtRow:row];
+    if (item) [self _toggleItem:item];
 }
 
 - (BOOL)isItemExpanded:(id)item {
@@ -370,53 +411,143 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
     [self collapseItem:item];
 }
 
+/* Items are compared by identity, as they are for the data source's own bookkeeping */
 - (NSInteger)rowForItem:(id)item {
-    (void)item;
+    if (!item) return -1;
+    for (NSUInteger i = 0; i < _visibleItems.count; i++) {
+        if (_visibleItems[i] == item) return (NSInteger)i;
+    }
     return -1;
 }
 
 - (id)itemAtRow:(NSInteger)row {
-    (void)row;
-    return nil;
+    if (row < 0 || (NSUInteger)row >= _visibleItems.count) return nil;
+    return _visibleItems[(NSUInteger)row];
 }
 
 - (id)parentForItem:(id)item {
-    (void)item;
-    return nil;
+    NSInteger row = [self rowForItem:item];
+    if (row < 0) return nil;
+    id parent = _visibleParents[(NSUInteger)row];
+    return parent == [NSNull null] ? nil : parent;
+}
+
+- (BOOL)_isExpandable:(id)item {
+    id<NSOutlineViewDataSource> ds = _outlineDataSource;
+    if ([ds respondsToSelector:@selector(outlineView:isItemExpandable:)]) {
+        return [ds outlineView:self isItemExpandable:item];
+    }
+    return NO;
+}
+
+- (void)_toggleItem:(id)item {
+    if ([self isItemExpanded:item]) {
+        [self collapseItem:item];
+    } else {
+        [self expandItem:item];
+    }
 }
 
 - (void)_appendOutlineChildrenOf:(id)parent depth:(int)depth {
     id<NSOutlineViewDataSource> ds = _outlineDataSource;
     if (!ds || ![ds respondsToSelector:@selector(outlineView:numberOfChildrenOfItem:)]) return;
     NSInteger n = [ds outlineView:self numberOfChildrenOfItem:parent];
-    NSTableColumn *col = _columns.count > 0 ? _columns[0] : nil;
+    NSTableColumn *col = _outlineTableColumn ?: (_columns.count > 0 ? _columns[0] : nil);
+    id<NSOutlineViewDelegate> dg = self.delegate;
+    BOOL hasViewDelegate = [dg respondsToSelector:@selector(outlineView:viewForTableColumn:item:)];
+    CGFloat indent = _indentationPerLevel > 0.0 ? _indentationPerLevel : 16.0;
 
     for (NSInteger i = 0; i < n; i++) {
         id child = [ds outlineView:self child:i ofItem:parent];
-        id val = [ds respondsToSelector:@selector(outlineView:objectValueForTableColumn:byItem:)]
-            ? [ds outlineView:self objectValueForTableColumn:col byItem:child]
-            : child;
-        const char *txt = val ? [[val description] UTF8String] : "";
-        GtkWidget *lbl = gtk_label_new(txt);
-        gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
-        gtk_widget_set_margin_start(lbl, depth * 16 + 4);
-        gtk_list_box_append(GTK_LIST_BOX(_listBox), lbl);
+        BOOL expandable = [self _isExpandable:child];
+
+        GtkWidget *content = NULL;
+        if (hasViewDelegate) {
+            NSView *cell = [dg outlineView:self viewForTableColumn:col item:child];
+            content = cell ? [cell _gtkWidget] : NULL;
+            if (content) {
+                /* The cell views are cached by the delegate; detach from any previous row */
+                g_object_ref(content);
+                GtkWidget *old = gtk_widget_get_parent(content);
+                if (old && GTK_IS_BOX(old)) gtk_box_remove(GTK_BOX(old), content);
+                gtk_widget_set_hexpand(content, TRUE);
+            }
+        } else {
+            id val = [ds respondsToSelector:@selector(outlineView:objectValueForTableColumn:byItem:)]
+                ? [ds outlineView:self objectValueForTableColumn:col byItem:child]
+                : child;
+            content = gtk_label_new(val ? [[val description] UTF8String] : "");
+            gtk_label_set_xalign(GTK_LABEL(content), 0.0f);
+            gtk_widget_set_hexpand(content, TRUE);
+            g_object_ref_sink(content);
+        }
+
+        GtkWidget *hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+        gtk_widget_set_margin_start(hbox, (int)(depth * indent) + 4);
+        gtk_widget_set_margin_top(hbox, 2);
+        gtk_widget_set_margin_bottom(hbox, 2);
+
+        if (expandable) {
+            GtkWidget *arrow = gtk_button_new_from_icon_name([self isItemExpanded:child] ? "pan-down-symbolic"
+                                                                                       : "pan-end-symbolic");
+            gtk_button_set_has_frame(GTK_BUTTON(arrow), FALSE);
+            gtk_widget_set_focusable(arrow, FALSE);
+            g_object_set_data(G_OBJECT(arrow), "cr-row", GINT_TO_POINTER((int)_visibleItems.count + 1));
+            g_signal_connect(arrow, "clicked", G_CALLBACK(_cr_outline_disclosure_cb), (__bridge void *)self);
+            gtk_box_append(GTK_BOX(hbox), arrow);
+        } else {
+            /* keep leaf labels aligned with their expandable siblings */
+            GtkWidget *spacer = gtk_image_new();
+            gtk_image_set_pixel_size(GTK_IMAGE(spacer), 16);
+            gtk_box_append(GTK_BOX(hbox), spacer);
+        }
+        if (content) {
+            gtk_box_append(GTK_BOX(hbox), content);
+            g_object_unref(content);
+        }
+        gtk_list_box_append(GTK_LIST_BOX(_listBox), hbox);
+
+        [_visibleItems addObject:child];
+        [_visibleParents addObject:parent ?: (id)[NSNull null]];
         _rowCount++;
 
-        if ([self isItemExpanded:child]) {
+        if (expandable && [self isItemExpanded:child]) {
             [self _appendOutlineChildrenOf:child depth:depth + 1];
         }
     }
 }
 
 - (void)reloadData {
+    /* Rebuilding the rows drops the selection; keep it across expand and collapse */
+    NSMutableArray *selectedItems = [NSMutableArray array];
+    for (NSUInteger r = self.selectedRowIndexes.firstIndex; r != NSNotFound; r = [self.selectedRowIndexes indexGreaterThanIndex:r]) {
+        id it = [self itemAtRow:(NSInteger)r];
+        if (it) [selectedItems addObject:it];
+    }
     [self _clearRows];
+    [_visibleItems removeAllObjects];
+    [_visibleParents removeAllObjects];
     [self _rebuildHeader];
     if (!_listBox || !_outlineDataSource) return;
     [self _appendOutlineChildrenOf:nil depth:0];
+
+    NSMutableIndexSet *restore = [NSMutableIndexSet indexSet];
+    for (id it in selectedItems) {
+        NSInteger r = [self rowForItem:it];
+        if (r >= 0) [restore addIndex:(NSUInteger)r];
+    }
+    if (restore.count > 0) {
+        [self selectRowIndexes:restore byExtendingSelection:NO];
+    }
 }
 
 @end
+
+static void _cr_outline_disclosure_cb(GtkWidget *button, gpointer user_data) {
+    NSOutlineView *ov = (__bridge NSOutlineView *)user_data;
+    int tag = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "cr-row"));
+    if (tag > 0) [ov _disclosureClickedForRow:tag - 1];
+}
 
 /* --- NSPopUpButton (GTK4 GtkDropDown) --- */
 
@@ -635,10 +766,34 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
 
 /* --- NSSegmentedControl (GTK4 linked GtkBox of GtkToggleButton) --- */
 
+/* Creates a GdkTexture-backed GtkImage from an NSImage (cairo ARGB32 surface), or NULL. */
+static GtkWidget *_cr_image_widget_for_nsimage(NSImage *image, int pixelSize) {
+    if (!image) return NULL;
+    cairo_surface_t *surf = (cairo_surface_t *)[image CGImageForProposedRect:NULL context:nil hints:nil];
+    if (!surf || cairo_surface_get_type(surf) != CAIRO_SURFACE_TYPE_IMAGE) return NULL;
+    cairo_surface_flush(surf);
+    int w = cairo_image_surface_get_width(surf);
+    int h = cairo_image_surface_get_height(surf);
+    int stride = cairo_image_surface_get_stride(surf);
+    const unsigned char *data = cairo_image_surface_get_data(surf);
+    if (w <= 0 || h <= 0 || !data) return NULL;
+    GBytes *bytes = g_bytes_new(data, (gsize)stride * (gsize)h);
+    GdkTexture *tex = gdk_memory_texture_new(w, h, GDK_MEMORY_B8G8R8A8_PREMULTIPLIED, bytes, (gsize)stride);
+    g_bytes_unref(bytes);
+    GtkWidget *img = gtk_image_new_from_paintable(GDK_PAINTABLE(tex));
+    g_object_unref(tex);
+    if (pixelSize > 0) gtk_image_set_pixel_size(GTK_IMAGE(img), pixelSize);
+    return img;
+}
+
+static void _cr_segment_clicked_cb(GtkWidget *button, gpointer user_data);
+
 @implementation NSSegmentedControl {
     NSInteger _segmentCount;
     NSInteger _selectedSegment;
     NSMutableArray<NSString *> *_labels;
+    NSMutableArray<NSNumber *> *_widths;
+    BOOL _updatingFromCode;
 }
 
 - (GtkWidget *)_createGtkWidget {
@@ -651,29 +806,62 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
     self = [super initWithFrame:frameRect];
     if (self) {
         _labels = [NSMutableArray array];
+        _widths = [NSMutableArray array];
         _selectedSegment = -1;
     }
     return self;
+}
+
+/* The button for a segment, or NULL */
+- (GtkWidget *)_buttonForSegment:(NSInteger)segment {
+    if (!_gtkWidget || segment < 0 || segment >= _segmentCount) return NULL;
+    GtkWidget *c = gtk_widget_get_first_child(_gtkWidget);
+    for (NSInteger i = 0; c && i < segment; i++) c = gtk_widget_get_next_sibling(c);
+    return c;
+}
+
+- (void)_segmentClicked:(NSInteger)index {
+    if (_updatingFromCode) return;
+    if (self.trackingMode == NSSegmentSwitchTrackingMomentary) {
+        /* No persistent state: pop the button back out, but report the segment that was pressed */
+        _selectedSegment = index;
+        GtkWidget *b = [self _buttonForSegment:index];
+        if (b && GTK_IS_TOGGLE_BUTTON(b) && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(b))) {
+            _updatingFromCode = YES;
+            gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(b), FALSE);
+            _updatingFromCode = NO;
+        }
+    } else {
+        _selectedSegment = index;
+    }
+    [self sendAction:self.action to:self.target];
 }
 
 - (NSInteger)segmentCount { return _segmentCount; }
 - (void)setSegmentCount:(NSInteger)segmentCount {
     _segmentCount = segmentCount > 0 ? segmentCount : 0;
     [_labels removeAllObjects];
+    [_widths removeAllObjects];
     if (_gtkWidget) {
         GtkWidget *c;
         while ((c = gtk_widget_get_first_child(_gtkWidget)) != NULL) {
             gtk_box_remove(GTK_BOX(_gtkWidget), c);
         }
         GtkWidget *firstGroup = NULL;
+        BOOL grouped = (self.trackingMode == NSSegmentSwitchTrackingSelectOne);
         for (NSInteger i = 0; i < _segmentCount; i++) {
             [_labels addObject:@""];
+            [_widths addObject:@0];
             GtkWidget *tb = gtk_toggle_button_new_with_label("");
-            if (firstGroup) {
-                gtk_toggle_button_set_group(GTK_TOGGLE_BUTTON(tb), GTK_TOGGLE_BUTTON(firstGroup));
-            } else {
-                firstGroup = tb;
+            if (grouped) {
+                if (firstGroup) {
+                    gtk_toggle_button_set_group(GTK_TOGGLE_BUTTON(tb), GTK_TOGGLE_BUTTON(firstGroup));
+                } else {
+                    firstGroup = tb;
+                }
             }
+            g_object_set_data(G_OBJECT(tb), "cr-segment", GINT_TO_POINTER((int)i + 1));
+            g_signal_connect(tb, "clicked", G_CALLBACK(_cr_segment_clicked_cb), (__bridge void *)self);
             gtk_box_append(GTK_BOX(_gtkWidget), tb);
         }
     }
@@ -700,10 +888,11 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
 - (void)setSelectedSegment:(NSInteger)selectedSegment {
     _selectedSegment = selectedSegment;
     if (_gtkWidget && selectedSegment >= 0 && selectedSegment < _segmentCount) {
-        GtkWidget *c = gtk_widget_get_first_child(_gtkWidget);
-        for (NSInteger i = 0; c && i < selectedSegment; i++) c = gtk_widget_get_next_sibling(c);
+        GtkWidget *c = [self _buttonForSegment:selectedSegment];
         if (c && GTK_IS_TOGGLE_BUTTON(c)) {
+            _updatingFromCode = YES;
             gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(c), TRUE);
+            _updatingFromCode = NO;
         }
     }
 }
@@ -739,13 +928,18 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
 }
 
 - (void)setWidth:(CGFloat)width forSegment:(NSInteger)segment {
-    (void)width;
-    (void)segment;
+    if (segment < 0 || (NSUInteger)segment >= _widths.count) return;
+    _widths[(NSUInteger)segment] = @(width);
+    GtkWidget *b = [self _buttonForSegment:segment];
+    if (b) {
+        /* A width of 0 means automatic */
+        gtk_widget_set_size_request(b, width > 0.0 ? (int)width : -1, -1);
+    }
 }
 
 - (CGFloat)widthForSegment:(NSInteger)segment {
-    (void)segment;
-    return 0.0;
+    if (segment < 0 || (NSUInteger)segment >= _widths.count) return 0.0;
+    return (CGFloat)_widths[(NSUInteger)segment].doubleValue;
 }
 
 - (NSInteger)indexOfSelectedItem {
@@ -758,21 +952,41 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
 }
 
 - (void)setToolTip:(NSString *)toolTip forSegment:(NSInteger)segment {
-    (void)toolTip;
-    (void)segment;
+    GtkWidget *b = [self _buttonForSegment:segment];
+    if (b) {
+        gtk_widget_set_tooltip_text(b, toolTip ? [toolTip UTF8String] : NULL);
+    }
 }
 
 - (void)setImage:(NSImage *)image forSegment:(NSInteger)segment {
-    (void)image;
-    (void)segment;
+    GtkWidget *b = [self _buttonForSegment:segment];
+    if (!b || !GTK_IS_BUTTON(b)) return;
+    GtkWidget *img = _cr_image_widget_for_nsimage(image, 16);
+    if (img) {
+        gtk_button_set_child(GTK_BUTTON(b), img);
+    } else {
+        /* no image: fall back to the label */
+        NSString *label = (segment >= 0 && (NSUInteger)segment < _labels.count) ? _labels[(NSUInteger)segment] : @"";
+        gtk_button_set_label(GTK_BUTTON(b), [label UTF8String]);
+    }
 }
 
 - (void)setEnabled:(BOOL)flag forSegment:(NSInteger)segment {
-    (void)flag;
-    (void)segment;
+    GtkWidget *b = [self _buttonForSegment:segment];
+    if (b) {
+        gtk_widget_set_sensitive(b, flag ? TRUE : FALSE);
+    }
 }
 
 @end
+
+static void _cr_segment_clicked_cb(GtkWidget *button, gpointer user_data) {
+    NSSegmentedControl *sc = (__bridge NSSegmentedControl *)user_data;
+    int tag = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "cr-segment"));
+    if (tag > 0) {
+        [sc _segmentClicked:tag - 1];
+    }
+}
 
 /* --- NSSearchField (GTK4 GtkSearchEntry) --- */
 
