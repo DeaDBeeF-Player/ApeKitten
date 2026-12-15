@@ -190,6 +190,24 @@ static void _cr_about_destroyed_cb(GtkWidget *widget, gpointer user_data) {
     *(GtkWidget **)user_data = NULL;
 }
 
+static void _cr_clear_label_selection(GtkWidget *w) {
+    if (GTK_IS_LABEL(w) && gtk_label_get_selectable(GTK_LABEL(w))) {
+        gtk_label_select_region(GTK_LABEL(w), 0, 0);
+    }
+    for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) {
+        _cr_clear_label_selection(c);
+    }
+}
+
+/* GTK selects the whole name when the dialog shows (the label takes the focus); it is done after that */
+static gboolean _cr_about_clear_selection_cb(gpointer data) {
+    GtkWidget *dialog = GTK_WIDGET(data);
+    _cr_clear_label_selection(dialog);
+    gtk_window_set_focus(GTK_WINDOW(dialog), NULL);
+    g_object_unref(dialog);
+    return G_SOURCE_REMOVE;
+}
+
 /* The standard About panel: a GtkAboutDialog made from the options AppKit knows (ApplicationName,
    ApplicationVersion, Version, Copyright, Credits, ApplicationIcon's name is the program's), and "Website",
    which AppKit has no key for (it takes links from the credits) */
@@ -214,6 +232,26 @@ static void _cr_about_destroyed_cb(GtkWidget *widget, gpointer user_data) {
     if (comments) gtk_about_dialog_set_comments(GTK_ABOUT_DIALOG(dialog), [comments UTF8String]);
     NSString *website = options[@"Website"];
     if (website) gtk_about_dialog_set_website(GTK_ABOUT_DIALOG(dialog), [website UTF8String]);
+    /* "CreditSections" (Criollo's): an array of dictionaries with a "title" and an array of "names"; they make the
+       dialog's Credits page. "License" (Criollo's): a text for its Legal page */
+    NSArray *sections = options[@"CreditSections"];
+    if ([sections isKindOfClass:[NSArray class]]) {
+        for (NSDictionary *section in sections) {
+            NSString *title = section[@"title"];
+            NSArray *names = section[@"names"];
+            if (!title || ![names isKindOfClass:[NSArray class]] || names.count == 0) continue;
+            const char **list = calloc(names.count + 1, sizeof(char *));
+            for (NSUInteger i = 0; i < names.count; i++) list[i] = [names[i] UTF8String];
+            gtk_about_dialog_add_credit_section(GTK_ABOUT_DIALOG(dialog), [title UTF8String], list);
+            free(list);
+        }
+    }
+    NSString *license = options[@"License"];
+    if (license.length > 0) {
+        gtk_about_dialog_set_license_type(GTK_ABOUT_DIALOG(dialog), GTK_LICENSE_CUSTOM);
+        gtk_about_dialog_set_license(GTK_ABOUT_DIALOG(dialog), [license UTF8String]);
+        gtk_about_dialog_set_wrap_license(GTK_ABOUT_DIALOG(dialog), TRUE);
+    }
     if (g_get_prgname()) gtk_about_dialog_set_logo_icon_name(GTK_ABOUT_DIALOG(dialog), g_get_prgname());
 
     GListModel *tops = gtk_window_get_toplevels();
@@ -228,6 +266,7 @@ static void _cr_about_destroyed_cb(GtkWidget *widget, gpointer user_data) {
     gtk_window_set_focus(GTK_WINDOW(dialog), NULL);
     gtk_window_present(GTK_WINDOW(dialog));
     gtk_window_set_focus(GTK_WINDOW(dialog), NULL);
+    g_idle_add(_cr_about_clear_selection_cb, g_object_ref(dialog));
 }
 
 - (void)endSheet:(NSWindow *)sheetWindow {
