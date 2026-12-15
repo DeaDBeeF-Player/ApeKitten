@@ -1208,6 +1208,9 @@ static void _cr_propagate_box(_CRLayoutBox *b) {
                 class_getName(object_getClass(self)), (__bridge void *)self, W, H, subviewCount, constraintCount);
     }
 
+    int originalH = H;
+    BOOL retried = NO;
+retry:;
     _CRLayoutBox *boxes = (_CRLayoutBox *)calloc(subviewCount, sizeof(_CRLayoutBox));
     if (!boxes) return;
 
@@ -1302,6 +1305,39 @@ static void _cr_propagate_box(_CRLayoutBox *b) {
         }
         for (size_t i = 0; i < subviewCount; i++) {
             _cr_propagate_box(&boxes[i]);
+        }
+    }
+
+    /* A chain of controls pinned to both ends of this view needs the sum of their natural heights. When the
+       view is too short (controls taller than the design assumed, for example another theme or font), the
+       solver would squeeze the one with a free height down to nothing and the rows would overlap. Measure
+       the shortfall, solve again in a view that is tall enough and ask the window to grow by it. */
+    if (!retried) {
+        double deficit = 0.0;
+        for (size_t i = 0; i < subviewCount; i++) {
+            _CRLayoutBox *b = &boxes[i];
+            if (b->prefH <= 1 || !b->hasY || !b->hasBottom) continue;
+            GtkWidget *bw = [b->view _gtkWidget];
+            if (bw && gtk_widget_get_vexpand(bw)) continue;
+            BOOL explicitHeight = NO;
+            for (size_t cIdx = 0; cIdx < constraintCount; cIdx++) {
+                NSLayoutConstraint *c = _layoutConstraints[cIdx];
+                if (c && c->_active && c->_firstView == b->view && c->_firstKind == _CRAnchorHeight) { explicitHeight = YES; break; }
+            }
+            if (explicitHeight) continue;
+            double h = b->bottom - b->y;
+            if (h < (double)b->prefH) deficit += (double)b->prefH - h;
+        }
+        if (deficit >= 1.0 && deficit < 600.0) {
+            if (getenv("CRIOLLO_DEBUG_LAYOUT")) {
+                fprintf(stderr, "[layout] %s is %d px too short for its controls, solving again with %d\n",
+                        class_getName(object_getClass(self)), (int)(deficit + 0.5), H + (int)(deficit + 0.5));
+            }
+            free(boxes);
+            H += (int)(deficit + 0.5);
+            retried = YES;
+            [self.window _requestContentGrowBy:H - originalH];
+            goto retry;
         }
     }
 
@@ -1742,6 +1778,19 @@ static gboolean _cr_window_close_request_cb(GtkWindow *window, gpointer user_dat
         total += (CGFloat)minimum;
     }
     return total;
+}
+
+/* A view found its controls need more room than it has: make the content area that much taller. The target is
+   absolute (the content height now plus the shortfall), so repeated layouts before the resize do not add up. */
+- (void)_requestContentGrowBy:(int)extra {
+    if (extra < 1 || !_gtkWindow || !_contentView) return;
+    GtkWidget *cw = [_contentView _gtkWidget];
+    int current = cw ? gtk_widget_get_height(cw) : 0;
+    if (current < 1) return;
+    CGFloat target = (CGFloat)(current + extra);
+    if (target <= _wantedContentSize.height) return;
+    _wantedContentSize.height = target;
+    [self _applyWantedContentSize];
 }
 
 /* AppKit sizes a window by its content area; GTK sizes it with the chrome included */

@@ -61,6 +61,11 @@ extern void _CRDebugInstall(void);
 - (void)_allocateInParentX:(int)x y:(int)y width:(int)w height:(int)h;
 @end
 
+/* A view whose controls do not fit asks its window for more room */
+@interface NSWindow (CRInternal)
+- (void)_requestContentGrowBy:(int)extra;
+@end
+
 @interface NSSplitViewItem (CRInternal)
 - (void)_attachToController:(NSSplitViewController *)controller;
 @end
