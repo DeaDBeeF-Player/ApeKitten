@@ -21,9 +21,13 @@ static GdkModifierType _cr_device_modifier_state(BOOL pointer) {
     /* Screen coordinates are not available to clients on Wayland. */
     return NSZeroPoint;
 }
+/* The buttons held, kept from the presses and releases the views get: the pointer device does not always report
+   its buttons (the state read from it is empty during a drag) */
+NSUInteger _CRPressedButtonsMask;
+
 + (NSUInteger)pressedMouseButtons {
     GdkModifierType state = _cr_device_modifier_state(YES);
-    NSUInteger buttons = 0;
+    NSUInteger buttons = _CRPressedButtonsMask;
     if (state & GDK_BUTTON1_MASK) buttons |= (1 << 0);
     if (state & GDK_BUTTON3_MASK) buttons |= (1 << 1); /* right */
     if (state & GDK_BUTTON2_MASK) buttons |= (1 << 2); /* middle */

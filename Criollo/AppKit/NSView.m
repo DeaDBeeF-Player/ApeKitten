@@ -366,10 +366,17 @@ static NSEventModifierFlags _cr_gesture_modifiers(GtkGesture *gesture) {
     return flags;
 }
 
+extern NSUInteger _CRPressedButtonsMask;
+
+static NSUInteger _cr_button_bit(guint btn) {
+    return btn == 1 ? (1 << 0) : btn == 3 ? (1 << 1) : btn == 2 ? (1 << 2) : 0;
+}
+
 static void _cr_view_pressed_cb(GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data) {
     NSView *view = (__bridge NSView *)user_data;
     NSEvent *ev = [[NSEvent alloc] init];
     guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
+    _CRPressedButtonsMask |= _cr_button_bit(btn);
     ev.clickCount = (NSInteger)n_press;
     ev.buttonNumber = _cr_button_number(btn);
     ev.modifierFlags = _cr_gesture_modifiers(GTK_GESTURE(gesture));
@@ -395,6 +402,7 @@ static void _cr_view_released_cb(GtkGestureClick *gesture, int n_press, double x
     NSView *view = (__bridge NSView *)user_data;
     NSEvent *ev = [[NSEvent alloc] init];
     guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
+    _CRPressedButtonsMask &= ~_cr_button_bit(btn);
     ev.clickCount = (NSInteger)n_press;
     ev.buttonNumber = _cr_button_number(btn);
     ev.modifierFlags = _cr_gesture_modifiers(GTK_GESTURE(gesture));
@@ -440,6 +448,7 @@ static void _cr_view_drag_update_cb(GtkGestureDrag *gesture, double offset_x, do
 static void _cr_view_drag_end_cb(GtkGestureDrag *gesture, double offset_x, double offset_y, gpointer user_data) {
     (void)gesture;
     NSView *view = (__bridge NSView *)user_data;
+    _CRPressedButtonsMask &= ~(NSUInteger)1; /* the drag gesture is the left button's: it is up */
     if (g_trackingDepth <= 0) return;
     NSEvent *ev = [[NSEvent alloc] init];
     ev.type = NSEventTypeLeftMouseUp;
