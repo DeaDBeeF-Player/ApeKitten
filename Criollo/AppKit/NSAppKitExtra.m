@@ -551,9 +551,15 @@ static void _cr_outline_disclosure_cb(GtkWidget *button, gpointer user_data) {
 
 /* --- NSPopUpButton (GTK4 GtkDropDown) --- */
 
+@interface NSPopUpButton ()
+- (BOOL)_changingFromCode;
+@end
+
 static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer user_data) {
     (void)obj; (void)pspec;
     NSPopUpButton *pb = (__bridge NSPopUpButton *)user_data;
+    /* AppKit sends the action only for a choice made by the user, not for changes made from code */
+    if ([pb _changingFromCode]) return;
     id target = pb.target;
     SEL act = pb.action;
     if (target && act) {
@@ -565,7 +571,10 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
 @implementation NSPopUpButton {
     GtkStringList *_stringList;
     NSMutableArray<NSString *> *_titles;
+    int _codeChangeDepth; /* > 0 while items or the selection are changed by the program */
 }
+
+- (BOOL)_changingFromCode { return _codeChangeDepth > 0; }
 
 - (GtkWidget *)_createGtkWidget {
     _stringList = gtk_string_list_new(NULL);
@@ -631,7 +640,9 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
 - (void)addItemWithTitle:(NSString *)title {
     NSString *t = title ? [title copy] : @"";
     [_titles addObject:t];
+    _codeChangeDepth++;
     if (_stringList) gtk_string_list_append(_stringList, [t UTF8String]);
+    _codeChangeDepth--;
 }
 
 - (void)addItemsWithTitles:(NSArray<NSString *> *)itemTitles {
@@ -644,13 +655,17 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
     NSUInteger n = _titles.count;
     [_titles removeAllObjects];
     if (_stringList && n > 0) {
+        _codeChangeDepth++;
         gtk_string_list_splice(_stringList, 0, (guint)n, NULL);
+        _codeChangeDepth--;
     }
 }
 
 - (void)selectItemAtIndex:(NSInteger)index {
     if (_gtkWidget && index >= 0 && (NSUInteger)index < _titles.count) {
+        _codeChangeDepth++;
         gtk_drop_down_set_selected(GTK_DROP_DOWN(_gtkWidget), (guint)index);
+        _codeChangeDepth--;
     }
 }
 

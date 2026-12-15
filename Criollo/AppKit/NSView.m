@@ -1226,6 +1226,12 @@ static void _cr_propagate_box(_CRLayoutBox *b) {
             if (c->_relation < 0 && *dim > bound) *dim = bound;
             if (c->_relation > 0 && *dim < bound) *dim = bound;
         }
+        if (getenv("CRIOLLO_DEBUG_LAYOUT")) {
+            fprintf(stderr, "[layout]   %s #%zu -> x=%d y=%d w=%d h=%d | pref %dx%d | has x%d r%d cx%d w%d y%d b%d cy%d h%d | open x%d y%d w%d h%d\n",
+                    class_getName(object_getClass(b->view)), i, x, y, w, h, b->prefW, b->prefH,
+                    b->hasX, b->hasRight, b->hasCX, b->hasW, b->hasY, b->hasBottom, b->hasCY, b->hasH,
+                    xOpen, yOpen, wOpen, hOpen);
+        }
         if (w < 1) w = 1;
         if (h < 1) h = 1;
 
@@ -1505,9 +1511,12 @@ static void _cr_slider_value_changed_cb(GtkRange *range, gpointer user_data) {
     NSToolbar *_toolbar;
     NSMutableArray *_toolbarItems;
     NSSize _minSize;
+    NSSize _wantedContentSize; /* the content area the program asked for; the menu bar and toolbar come on top */
     BOOL _countedOpen;
 }
 - (void)_rebuildChrome;
+- (CGFloat)_chromeHeight;
+- (void)_applyWantedContentSize;
 @end
 
 static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
@@ -1539,6 +1548,7 @@ static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
         _toolbarItems = [NSMutableArray array];
         _gtkWindow = gtk_window_new();
         if (_gtkWindow) {
+            _wantedContentSize = contentRect.size;
             gtk_window_set_default_size(GTK_WINDOW(_gtkWindow),
                                         (gint)contentRect.size.width,
                                         (gint)contentRect.size.height);
@@ -1562,6 +1572,27 @@ static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
         gtk_window_destroy(GTK_WINDOW(_gtkWindow));
         _gtkWindow = NULL;
     }
+}
+
+/* The height of what Criollo puts above the content inside the GTK window: the menu bar and the toolbar */
+- (CGFloat)_chromeHeight {
+    CGFloat total = 0.0;
+    GtkWidget *parts[2] = { _menuBarWidget, _toolbarWidget };
+    for (int i = 0; i < 2; i++) {
+        if (!parts[i]) continue;
+        int minimum = 0;
+        gtk_widget_measure(parts[i], GTK_ORIENTATION_VERTICAL, -1, &minimum, NULL, NULL, NULL);
+        total += (CGFloat)minimum;
+    }
+    return total;
+}
+
+/* AppKit sizes a window by its content area; GTK sizes it with the chrome included */
+- (void)_applyWantedContentSize {
+    if (!_gtkWindow || _wantedContentSize.width <= 0.0 || _wantedContentSize.height <= 0.0) return;
+    gtk_window_set_default_size(GTK_WINDOW(_gtkWindow),
+                                (gint)_wantedContentSize.width,
+                                (gint)(_wantedContentSize.height + [self _chromeHeight]));
 }
 
 - (void)_rebuildChrome {
@@ -1603,6 +1634,7 @@ static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
             gtk_box_append(GTK_BOX(_rootBox), _contentWidget);
         }
     }
+    [self _applyWantedContentSize];
 }
 
 - (NSString *)title { return _title; }
@@ -1715,7 +1747,10 @@ static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
 }
 
 - (NSRect)frameRectForContentRect:(NSRect)contentRect {
-    return contentRect;
+    /* The menu bar and toolbar are part of the frame, not of the content */
+    NSRect frame = contentRect;
+    frame.size.height += [self _chromeHeight];
+    return frame;
 }
 
 - (NSRect)contentLayoutRect {
@@ -1756,6 +1791,8 @@ static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
 - (void)setFrame:(NSRect)frameRect display:(BOOL)flag {
     (void)flag;
     if (_gtkWindow && frameRect.size.width > 0 && frameRect.size.height > 0) {
+        /* A frame already includes the chrome (see frameRectForContentRect:) */
+        _wantedContentSize = NSMakeSize(frameRect.size.width, frameRect.size.height - [self _chromeHeight]);
         gtk_window_set_default_size(GTK_WINDOW(_gtkWindow),
                                     (gint)frameRect.size.width,
                                     (gint)frameRect.size.height);
@@ -1764,7 +1801,8 @@ static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
 
 - (void)setContentSize:(NSSize)size {
     if (_gtkWindow && size.width > 0 && size.height > 0) {
-        gtk_window_set_default_size(GTK_WINDOW(_gtkWindow), (gint)size.width, (gint)size.height);
+        _wantedContentSize = size;
+        [self _applyWantedContentSize];
     }
 }
 
