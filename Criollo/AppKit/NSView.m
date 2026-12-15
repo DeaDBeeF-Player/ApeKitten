@@ -3,6 +3,9 @@
 #import <objc/runtime.h>
 #import <stdlib.h>
 
+/* The window a widget is in, found through its GTK root (defined with the window registry below) */
+extern NSWindow *_cr_window_for_widget(GtkWidget *widget);
+
 /* --- Auto Layout Anchors & Constraints --- */
 
 typedef enum {
@@ -295,6 +298,10 @@ NSEvent *_CRNextEventMatchingMask(NSEventMask mask) {
     if (ownScope) _cr_tracking_begin();
     NSEvent *found = nil;
     GMainContext *ctx = g_main_context_default();
+    if (getenv("CRIOLLO_DEBUG_EVENTS")) {
+        fprintf(stderr, "[events] nextEventMatchingMask:0x%lx waiting (depth %d, queued %lu)\n",
+                (unsigned long)mask, g_trackingDepth, (unsigned long)g_trackingQueue.count);
+    }
     while (!found) {
         for (NSUInteger i = 0; i < g_trackingQueue.count; i++) {
             NSEvent *e = g_trackingQueue[i];
@@ -305,7 +312,9 @@ NSEvent *_CRNextEventMatchingMask(NSEventMask mask) {
             }
         }
         if (found) break;
-        if (!g_main_context_iteration(ctx, TRUE)) break;
+        /* Like AppKit (which waits until the distant future), keep waiting: an iteration that dispatched nothing
+           (a wake-up of some other source) is not a reason to return without an event */
+        g_main_context_iteration(ctx, TRUE);
     }
     if (ownScope) _cr_tracking_end();
     if (getenv("CRIOLLO_DEBUG_EVENTS")) {
@@ -322,6 +331,11 @@ static void _cr_view_pressed_cb(GtkGestureClick *gesture, int n_press, double x,
     guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
     ev.clickCount = (NSInteger)n_press;
     ev.locationInWindow = [view _windowPointFromGtkX:x y:y];
+    if (getenv("CRIOLLO_DEBUG_EVENTS")) {
+        fprintf(stderr, "[events] press button %u clicks %d on %s at %.0f,%.0f%s\n", btn, n_press,
+                class_getName(object_getClass(view)), ev.locationInWindow.x, ev.locationInWindow.y,
+                ([view isKindOfClass:[NSControl class]] && ![(NSControl *)view isEnabled]) ? " (disabled)" : "");
+    }
     if (btn == 3) {
         ev.type = NSEventTypeRightMouseDown;
         [view rightMouseDown:ev];
@@ -417,11 +431,12 @@ static gboolean _cr_view_scroll_cb(GtkEventControllerScroll *ctrl, double dx, do
     (void)ctrl;
     NSView *view = (__bridge NSView *)user_data;
     NSEvent *ev = [[NSEvent alloc] init];
+    /* GTK reports scrolling up as a negative delta; AppKit's scrollingDeltaY is positive for up (and for left) */
     ev.type = NSEventTypeScrollWheel;
-    ev.scrollingDeltaX = dx;
-    ev.scrollingDeltaY = dy;
-    ev.deltaX = dx;
-    ev.deltaY = dy;
+    ev.scrollingDeltaX = -dx;
+    ev.scrollingDeltaY = -dy;
+    ev.deltaX = -dx;
+    ev.deltaY = -dy;
     [view scrollWheel:ev];
     return FALSE;
 }
@@ -512,7 +527,10 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
         if (cur->_window) return cur->_window;
         cur = cur->_superview;
     }
-    return nil;
+    /* Views the window shows outside its content view (toolbar items, tab pages) are not linked to it through
+       superviews. Their widget is in the window, though. Without this a toolbar control, such as the seekbar
+       with its tracking loop on `self.window`, would be talking to nil. */
+    return _gtkWidget ? _cr_window_for_widget(_gtkWidget) : nil;
 }
 
 - (NSScrollView *)enclosingScrollView {
@@ -952,13 +970,38 @@ typedef struct {
 
 G_DEFINE_TYPE(_CRAutoLayoutGtkWidget, _cr_auto_layout_gtk_widget, GTK_TYPE_WIDGET)
 
+/* Height a view needs for its constraint chains, without allocating anything (see the solver below) */
+@interface NSView (CRFitting)
+- (int)_fittingHeightForWidth:(int)width;
+@end
+
 static void _cr_al_measure(GtkWidget *widget, GtkOrientation orientation, int for_size,
                            int *minimum, int *natural, int *min_baseline, int *nat_baseline) {
-    (void)widget; (void)orientation; (void)for_size;
     *minimum = 0;
     *natural = 0;
     *min_baseline = -1;
     *nat_baseline = -1;
+    /* A view is generally told its size. The document view of a scroll view is the exception: GTK has to
+       learn how tall its content is, or the viewport never has anything to scroll. */
+    _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
+    if (orientation == GTK_ORIENTATION_VERTICAL && self->objc_container) {
+        GtkWidget *parent = gtk_widget_get_parent(widget);
+        if (parent && GTK_IS_VIEWPORT(parent)) {
+            int width = for_size > 0 ? for_size : gtk_widget_get_width(parent);
+            if (width > 0) {
+                NSView *view = (__bridge NSView *)self->objc_container;
+                int need = [view _fittingHeightForWidth:width];
+                if (getenv("CRIOLLO_DEBUG_LAYOUT") && need > 0) {
+                    fprintf(stderr, "[layout] document view needs %d px at width %d (viewport %d)\n",
+                            need, width, gtk_widget_get_height(parent));
+                }
+                if (need > 0) {
+                    *minimum = need;
+                    *natural = need;
+                }
+            }
+        }
+    }
 }
 
 static void _cr_al_size_allocate(GtkWidget *widget, int width, int height, int baseline) {
@@ -1200,6 +1243,20 @@ static void _cr_propagate_box(_CRLayoutBox *b) {
     return f;
 }
 
+/* The solver measures by running with a 1 px tall view: the controls pinned to both ends then show how much
+   more height the chain needs. Nothing is allocated, and the nested measure calls this makes are not dry runs. */
+static BOOL g_fittingDryRun;
+static int g_fittingNeededHeight;
+
+- (int)_fittingHeightForWidth:(int)width {
+    if (g_fittingDryRun || _layoutConstraints.count == 0 || _subviews.count == 0) return 0;
+    g_fittingDryRun = YES;
+    g_fittingNeededHeight = 0;
+    [self _layoutSubviewsWidth:width height:1];
+    g_fittingDryRun = NO;
+    return g_fittingNeededHeight;
+}
+
 /* Positions every subview: Auto Layout constraints where there are some, the (autoresized) frame
    for anything the constraints leave open. */
 - (void)_layoutSubviewsWidth:(int)W height:(int)H {
@@ -1334,7 +1391,7 @@ retry:;
         /* Rows that are not pinned to the bottom just run past it. On a tab page, where the content would be
            drawn outside the tab view's frame, ask the window for the missing height: the tab view is then
            made taller by the next layout. Not inside a scroll view, whose document is meant to be taller. */
-        if (deficit < 1.0 && constraintCount > 0) {
+        if (deficit < 1.0 && constraintCount > 0 && !g_fittingDryRun) {
             BOOL inTab = NO, inScroll = NO;
             /* A tab page is not linked to its tab view as a subview, so look at the GTK parents */
             for (GtkWidget *p = _gtkWidget; p; p = gtk_widget_get_parent(p)) {
@@ -1358,6 +1415,12 @@ retry:;
                     [win _requestContentGrowBy:(int)(overflow + 0.5)];
                 }
             }
+        }
+        if (g_fittingDryRun) {
+            /* Only measuring: report the height this chain needs and leave without allocating */
+            g_fittingNeededHeight = deficit >= 1.0 ? H + (int)(deficit + 0.99) : 0;
+            free(boxes);
+            return;
         }
         if (deficit >= 1.0 && deficit < 600.0) {
             if (getenv("CRIOLLO_DEBUG_LAYOUT")) {
