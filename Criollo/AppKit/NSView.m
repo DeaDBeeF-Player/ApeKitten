@@ -2046,6 +2046,17 @@ static gboolean _cr_window_close_request_cb(GtkWindow *window, gpointer user_dat
     return TRUE;
 }
 
+/* The window became or stopped being the active one: tell observers (views draw active/inactive colours) */
+static void _cr_window_active_cb(GObject *object, GParamSpec *pspec, gpointer user_data) {
+    (void)pspec;
+    NSWindow *win = (__bridge NSWindow *)user_data;
+    BOOL active = gtk_window_is_active(GTK_WINDOW(object)) ? YES : NO;
+    if (active) g_lastKeyWindow = win;
+    [[NSNotificationCenter defaultCenter] postNotificationName:active ? NSWindowDidBecomeKeyNotification
+                                                                      : NSWindowDidResignKeyNotification
+                                                        object:win];
+}
+
 @implementation NSWindow
 
 - (instancetype)initWithContentRect:(NSRect)contentRect
@@ -2068,6 +2079,7 @@ static gboolean _cr_window_close_request_cb(GtkWindow *window, gpointer user_dat
                                         (gint)contentRect.size.height);
             gtk_window_set_resizable(GTK_WINDOW(_gtkWindow),
                                      (style & NSWindowStyleMaskResizable) ? TRUE : FALSE);
+            g_signal_connect(_gtkWindow, "notify::is-active", G_CALLBACK(_cr_window_active_cb), (__bridge void *)self);
             g_signal_connect(_gtkWindow, "destroy", G_CALLBACK(_cr_window_destroy_cb), (__bridge void *)self);
             g_signal_connect(_gtkWindow, "close-request", G_CALLBACK(_cr_window_close_request_cb), (__bridge void *)self);
 
