@@ -329,6 +329,11 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
 
 @implementation NSBox
 
+/* Until the program sets one, a box's border is the text colour: programs draw their dividers with it, faded */
+- (NSColor *)borderColor {
+    return _borderColor ?: [NSColor labelColor];
+}
+
 - (GtkWidget *)_createGtkWidget {
     return gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
 }

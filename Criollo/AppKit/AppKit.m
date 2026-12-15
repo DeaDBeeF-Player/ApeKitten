@@ -27,7 +27,9 @@ static void _cr_install_default_style(void) {
         ".cr-toolbar-item.cr-with-icon { background: none; border-color: transparent; box-shadow: none; padding: 4px 10px; border-radius: 6px; }\n"
         "box.cr-segmented > button { padding-left: 2px; padding-right: 2px; }\n"
         "button.cr-sidebar-toggle { min-height: 30px; }\n"
-        "button.cr-circular { padding: 0; min-width: 0; min-height: 0; border-radius: 9999px; }\n"
+        "button.cr-circular { padding: 0; min-width: 0; min-height: 0; border-radius: 9999px; border: none; box-shadow: none;"
+        " background-image: none; background-color: alpha(currentColor, 0.12); }\n"
+        "button.cr-circular:hover { background-color: alpha(currentColor, 0.2); }\n"
         ".cr-toolbar-item.cr-selected { background: alpha(currentColor, 0.18); }\n"
         ".cr-toolbar-item.cr-selected.cr-with-icon label { color: @theme_selected_bg_color; }\n";
     GtkCssProvider *provider = gtk_css_provider_new();

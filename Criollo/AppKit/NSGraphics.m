@@ -345,7 +345,7 @@ static NSColor *_cr_dyn(SEL sel, NSColor *(^compute)(void)) {
 + (NSColor *)controlTextColor { return [self labelColor]; }
 + (NSColor *)alternateSelectedControlTextColor { CR_DYN(_cr_rgb(g_themeAccentFg)); }
 + (NSColor *)gridColor { CR_DYN(_cr_mix(g_themeViewBg, g_themeViewFg, 0.10)); }
-+ (NSColor *)headerColor { CR_DYN(_cr_mix(g_themeWindowBg, g_themeWindowFg, 0.04)); }
++ (NSColor *)headerColor { CR_DYN(_cr_mix(g_themeViewBg, g_themeViewFg, 0.34)); }
 + (NSColor *)controlColor { CR_DYN(_cr_mix(g_themeWindowBg, g_themeWindowFg, 0.06)); }
 + (NSColor *)controlShadowColor { CR_DYN(_cr_mix(g_themeViewBg, g_themeViewFg, 0.40)); }
 
