@@ -952,6 +952,17 @@ typedef struct {
     }
 }
 
+- (void)_allocateInParentX:(int)x y:(int)y width:(int)w height:(int)h {
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    /* The allocated frame; the design frame (the autoresizing basis) is left alone */
+    _frame = NSMakeRect((CGFloat)x, (CGFloat)y, (CGFloat)w, (CGFloat)h);
+    if (_gtkWidget && gtk_widget_should_layout(_gtkWidget)) {
+        GtkAllocation alloc = { x, y, w, h };
+        gtk_widget_size_allocate(_gtkWidget, &alloc, -1);
+    }
+}
+
 static int _cr_eval_anchor(NSView *container, int W, int H,
                            _CRLayoutBox *boxes, size_t count,
                            NSView *v, _CRAnchorKind kind, double *outVal) {

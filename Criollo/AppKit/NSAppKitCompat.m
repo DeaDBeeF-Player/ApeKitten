@@ -108,7 +108,24 @@ NSString *const NSViewBoundsDidChangeNotification = @"NSViewBoundsDidChangeNotif
 
 /* --- NSSplitViewItem & NSSplitViewController --- */
 
-@implementation NSSplitViewItem
+@interface NSSplitViewController ()
+- (void)_applyItem:(NSSplitViewItem *)item;
+@end
+
+@implementation NSSplitViewItem {
+    __weak NSSplitViewController *_controller; /* set when the item is added to a controller */
+    NSSplitViewItemBehavior _itemBehavior;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _holdingPriority = 250.0f;
+        _minimumThickness = -1.0;
+        _maximumThickness = -1.0;
+    }
+    return self;
+}
 
 + (instancetype)splitViewItemWithViewController:(NSViewController *)viewController {
     NSSplitViewItem *item = [[self alloc] init];
@@ -119,7 +136,34 @@ NSString *const NSViewBoundsDidChangeNotification = @"NSViewBoundsDidChangeNotif
 + (instancetype)sidebarWithViewController:(NSViewController *)viewController {
     NSSplitViewItem *item = [self splitViewItemWithViewController:viewController];
     item.canCollapse = YES;
+    item->_itemBehavior = NSSplitViewItemBehaviorSidebar;
+    item.holdingPriority = 260.0f; /* the sidebar keeps its width when the window resizes */
     return item;
+}
+
+- (NSSplitViewItemBehavior)behavior { return _itemBehavior; }
+
+- (void)_attachToController:(NSSplitViewController *)controller { _controller = controller; }
+
+- (void)setCollapsed:(BOOL)collapsed {
+    if (_collapsed == collapsed) return;
+    _collapsed = collapsed;
+    [_controller _applyItem:self];
+}
+
+- (void)setHoldingPriority:(NSLayoutPriority)holdingPriority {
+    _holdingPriority = holdingPriority;
+    [_controller _applyItem:self];
+}
+
+- (void)setMinimumThickness:(CGFloat)minimumThickness {
+    _minimumThickness = minimumThickness;
+    [_controller _applyItem:self];
+}
+
+- (void)setMaximumThickness:(CGFloat)maximumThickness {
+    _maximumThickness = maximumThickness;
+    [_controller _applyItem:self];
 }
 
 @end
@@ -133,6 +177,8 @@ NSString *const NSViewBoundsDidChangeNotification = @"NSViewBoundsDidChangeNotif
     if (self) {
         _items = [NSMutableArray array];
         _splitView = [[NSSplitView alloc] initWithFrame:NSZeroRect];
+        _splitView.vertical = YES; /* like AppKit's controller: panes side by side */
+        _splitView.dividerStyle = NSSplitViewDividerStyleThin;
     }
     return self;
 }
@@ -155,10 +201,33 @@ NSString *const NSViewBoundsDidChangeNotification = @"NSViewBoundsDidChangeNotif
 - (void)addSplitViewItem:(NSSplitViewItem *)splitViewItem {
     if (!splitViewItem) return;
     [_items addObject:splitViewItem];
+    [splitViewItem _attachToController:self];
     if (splitViewItem.viewController) {
         [self addChildViewController:splitViewItem.viewController];
         if (splitViewItem.viewController.view) {
             [_splitView addSubview:splitViewItem.viewController.view];
+            [self _applyItem:splitViewItem];
+        }
+    }
+}
+
+/* Pushes an item's settings to the pane that shows its view */
+- (void)_applyItem:(NSSplitViewItem *)item {
+    NSView *view = item.viewController.view;
+    if (!view || view.superview != _splitView) return;
+    [_splitView _configureSubview:view
+                  holdingPriority:item.holdingPriority
+                     minThickness:item.minimumThickness
+                     maxThickness:item.maximumThickness
+                        collapsed:item.collapsed];
+}
+
+- (void)toggleSidebar:(id)sender {
+    (void)sender;
+    for (NSSplitViewItem *item in _items) {
+        if (item.canCollapse) {
+            item.collapsed = !item.collapsed;
+            return;
         }
     }
 }

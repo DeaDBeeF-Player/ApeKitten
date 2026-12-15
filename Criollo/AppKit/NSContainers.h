@@ -32,6 +32,8 @@
 @property (nonatomic, assign) BOOL arrangesAllSubviews;
 @property (nonatomic, copy) NSString *autosaveName;
 @property (nonatomic, readonly, copy) NSArray<NSView *> *arrangedSubviews;
+@property (nonatomic, readonly) CGFloat dividerThickness;
+- (BOOL)isSubviewCollapsed:(NSView *)subview;
 - (void)setPosition:(CGFloat)position ofDividerAtIndex:(NSInteger)dividerIndex;
 - (void)addArrangedSubview:(NSView *)view;
 - (void)insertArrangedSubview:(NSView *)view atIndex:(NSInteger)index;

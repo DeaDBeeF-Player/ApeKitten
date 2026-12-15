@@ -51,6 +51,22 @@ extern void _CRDebugInstall(void);
 - (void)_addConstraint:(NSLayoutConstraint *)constraint;
 - (void)_layoutSubviewsWidth:(int)W height:(int)H;
 - (NSRect)_autoresizedFrameForParentWidth:(int)W height:(int)H;
+/* Places this view in its parent (top left origin, in pixels) and allocates its widget */
+- (void)_allocateInParentX:(int)x y:(int)y width:(int)w height:(int)h;
+@end
+
+@interface NSSplitViewItem (CRInternal)
+- (void)_attachToController:(NSSplitViewController *)controller;
+@end
+
+/* Used by NSSplitViewController to configure the panes of its split view */
+@interface NSSplitView (CRInternal)
+- (void)_configureSubview:(NSView *)view
+          holdingPriority:(float)holding
+             minThickness:(CGFloat)minThickness
+             maxThickness:(CGFloat)maxThickness
+                collapsed:(BOOL)collapsed;
+- (void)_setSubview:(NSView *)view collapsed:(BOOL)collapsed;
 @end
 
 #endif /* CRIOLLO_APPKIT_INTERNAL_H */

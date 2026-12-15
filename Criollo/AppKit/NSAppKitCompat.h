@@ -360,6 +360,7 @@ extern NSString *const NSViewBoundsDidChangeNotification;
 @optional
 - (CGFloat)splitView:(NSSplitView *)splitView constrainMinCoordinate:(CGFloat)proposedMinimumPosition ofSubviewAt:(NSInteger)dividerIndex;
 - (CGFloat)splitView:(NSSplitView *)splitView constrainMaxCoordinate:(CGFloat)proposedMaximumPosition ofSubviewAt:(NSInteger)dividerIndex;
+- (CGFloat)splitView:(NSSplitView *)splitView constrainSplitPosition:(CGFloat)proposedPosition ofSubviewAt:(NSInteger)dividerIndex;
 - (void)splitViewDidResizeSubviews:(NSNotification *)notification;
 @end
 
@@ -409,6 +410,11 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
 @property (nonatomic, assign, getter=isCollapsed) BOOL collapsed;
 @property (nonatomic, assign) BOOL canCollapse;
 @property (nonatomic, readonly) NSSplitViewItemBehavior behavior;
+/* Which pane gives up or takes space first when the split view resizes: the lowest priority does. */
+@property (nonatomic, assign) NSLayoutPriority holdingPriority;
+/* -1 means unspecified */
+@property (nonatomic, assign) CGFloat minimumThickness;
+@property (nonatomic, assign) CGFloat maximumThickness;
 + (instancetype)splitViewItemWithViewController:(NSViewController *)viewController;
 + (instancetype)sidebarWithViewController:(NSViewController *)viewController;
 @end
@@ -417,6 +423,8 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
 @property (nonatomic, strong) NSSplitView *splitView;
 @property (nonatomic, copy) NSArray<NSSplitViewItem *> *splitViewItems;
 - (void)addSplitViewItem:(NSSplitViewItem *)splitViewItem;
+/* Collapses or expands the first collapsible (sidebar) item */
+- (void)toggleSidebar:(id)sender;
 @end
 
 @interface NSGridCell : NSObject

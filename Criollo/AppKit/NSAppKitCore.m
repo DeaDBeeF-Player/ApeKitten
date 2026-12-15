@@ -1,5 +1,6 @@
 #import "_CRAppKitInternal.h"
 #import <objc/runtime.h>
+#import <math.h>
 #import <stdlib.h>
 
 /* --- NSEvent & NSResponder --- */
@@ -675,23 +676,51 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
 
 @end
 
+/* --- NSSplitView: N panes along one axis, with draggable dividers, laid out by Criollo itself --- */
+
+@interface _CRSplitPane : NSObject {
+@public
+    __weak NSView *view;
+    CGFloat size;            /* along the split axis; negative until decided */
+    float holdingPriority;   /* the lowest priority gives up or takes space first */
+    CGFloat minSize;         /* 0: none */
+    CGFloat maxSize;         /* 0: none */
+    BOOL collapsed;
+}
+@end
+
+@implementation _CRSplitPane
+@end
+
 @implementation NSSplitView {
     BOOL _vertical;
-    NSView *_startView;
-    NSView *_endView;
-}
-
-- (GtkWidget *)_createGtkWidget {
-    GtkWidget *paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
-    gtk_widget_set_hexpand(paned, TRUE);
-    gtk_widget_set_vexpand(paned, TRUE);
-    return paned;
+    NSMutableArray<_CRSplitPane *> *_panes;
+    NSMutableArray<NSNumber *> *_dividerStarts; /* start of each visible divider along the axis, from the last layout */
+    NSInteger _dragDivider;                     /* -1 when no divider is being dragged */
+    CGFloat _dragGrabOffset;
+    BOOL _restoredAutosave;
+    NSInteger _pendingDividerIndex;             /* reported to the delegate with the next resize notification */
+    NSArray<NSNumber *> *_lastSizes;            /* pane sizes at the last notification */
+    BOOL _captureActive;                        /* a divider drag claimed by the capture gesture */
+    double _captureStartX;
+    double _captureStartY;
 }
 
 - (instancetype)initWithFrame:(NSRect)frameRect {
     self = [super initWithFrame:frameRect];
     if (self) {
-        _vertical = YES; /* vertical divider => side-by-side horizontal GtkPaned */
+        _vertical = NO; /* AppKit's default: the divider is a horizontal line, panes are stacked */
+        _panes = [NSMutableArray array];
+        _dividerStarts = [NSMutableArray array];
+        _dragDivider = -1;
+        _pendingDividerIndex = -1;
+        _arrangesAllSubviews = YES;
+        _dividerStyle = NSSplitViewDividerStyleThick;
+        if (_gtkWidget) {
+            gtk_widget_set_hexpand(_gtkWidget, TRUE);
+            gtk_widget_set_vexpand(_gtkWidget, TRUE);
+            [self _installCaptureControllers];
+        }
     }
     return self;
 }
@@ -699,70 +728,524 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
 - (BOOL)isVertical { return _vertical; }
 - (void)setVertical:(BOOL)vertical {
     _vertical = vertical;
-    if (_gtkWidget) {
-        /* AppKit vertical=YES means vertical divider line (left/right panes) */
-        gtk_orientable_set_orientation(GTK_ORIENTABLE(_gtkWidget),
-                                       vertical ? GTK_ORIENTATION_HORIZONTAL : GTK_ORIENTATION_VERTICAL);
+    [self _relayout];
+}
+
+- (CGFloat)dividerThickness {
+    switch (_dividerStyle) {
+        case NSSplitViewDividerStyleThin: return 1.0;
+        case NSSplitViewDividerStylePaneSplitter: return 10.0;
+        default: return 9.0;
     }
+}
+
+- (void)setDividerStyle:(NSInteger)dividerStyle {
+    _dividerStyle = dividerStyle;
+    [self _relayout];
+}
+
+- (void)setAutosaveName:(NSString *)autosaveName {
+    _autosaveName = [autosaveName copy];
+    _restoredAutosave = NO;
+    [self _relayout];
+}
+
+#pragma mark Panes
+
+- (_CRSplitPane *)_paneForView:(NSView *)view {
+    for (_CRSplitPane *p in _panes) {
+        if (p->view == view) return p;
+    }
+    return nil;
+}
+
+- (void)_addPaneForView:(NSView *)view atIndex:(NSUInteger)index {
+    if (!view || [self _paneForView:view]) return;
+    _CRSplitPane *p = [[_CRSplitPane alloc] init];
+    p->view = view;
+    p->holdingPriority = 250.0f;
+    /* A pane that has a frame size starts with it; the rest share what is left */
+    NSRect f = view.frame;
+    CGFloat along = _vertical ? f.size.width : f.size.height;
+    p->size = along > 1.0 ? along : -1.0;
+    if (index > _panes.count) index = _panes.count;
+    [_panes insertObject:p atIndex:index];
+    [self _relayout];
 }
 
 - (NSArray<NSView *> *)arrangedSubviews {
     NSMutableArray<NSView *> *arr = [NSMutableArray array];
-    if (_startView) [arr addObject:_startView];
-    if (_endView) [arr addObject:_endView];
+    for (_CRSplitPane *p in _panes) {
+        if (p->view) [arr addObject:p->view];
+    }
     return arr;
 }
 
+- (void)addSubview:(NSView *)view {
+    [super addSubview:view];
+    if (_arrangesAllSubviews) {
+        [self _addPaneForView:view atIndex:_panes.count];
+    }
+}
+
 - (void)addArrangedSubview:(NSView *)view {
-    [self addSubview:view];
+    [self insertArrangedSubview:view atIndex:(NSInteger)_panes.count];
 }
 
 - (void)insertArrangedSubview:(NSView *)view atIndex:(NSInteger)index {
-    (void)index;
-    [self addSubview:view];
+    if (!view) return;
+    if (view.superview != self) {
+        [super addSubview:view]; /* a subview, but arranged only below */
+    }
+    [self _addPaneForView:view atIndex:index < 0 ? 0 : (NSUInteger)index];
 }
 
 - (void)removeArrangedSubview:(NSView *)view {
-    if (!view) return;
-    if (_startView == view) {
-        _startView = nil;
-        if (_gtkWidget) gtk_paned_set_start_child(GTK_PANED(_gtkWidget), NULL);
-    } else if (_endView == view) {
-        _endView = nil;
-        if (_gtkWidget) gtk_paned_set_end_child(GTK_PANED(_gtkWidget), NULL);
+    _CRSplitPane *p = [self _paneForView:view];
+    if (p) {
+        [_panes removeObject:p];
+        [self _relayout];
     }
-    [view removeFromSuperview];
 }
 
-- (void)adjustSubviews {}
+- (void)adjustSubviews {
+    [self _relayout];
+}
 
 - (void)setHoldingPriority:(NSLayoutPriority)priority forSubviewAtIndex:(NSInteger)subviewIndex {
-    (void)priority;
-    (void)subviewIndex;
+    if (subviewIndex >= 0 && (NSUInteger)subviewIndex < _panes.count) {
+        _panes[(NSUInteger)subviewIndex]->holdingPriority = priority;
+    }
 }
 
 - (NSLayoutPriority)holdingPriorityForSubviewAtIndex:(NSInteger)subviewIndex {
-    (void)subviewIndex;
-    return NSLayoutPriorityDefaultLow;
+    if (subviewIndex < 0 || (NSUInteger)subviewIndex >= _panes.count) return NSLayoutPriorityDefaultLow;
+    return _panes[(NSUInteger)subviewIndex]->holdingPriority;
 }
 
-- (void)addSubview:(NSView *)view {
-    if (!view || !_gtkWidget) return;
-    [super addSubview:view];
-    if (!_startView) {
-        _startView = view;
-        gtk_paned_set_start_child(GTK_PANED(_gtkWidget), [view _gtkWidget]);
-    } else {
-        _endView = view;
-        gtk_paned_set_end_child(GTK_PANED(_gtkWidget), [view _gtkWidget]);
+- (BOOL)isSubviewCollapsed:(NSView *)subview {
+    _CRSplitPane *p = [self _paneForView:subview];
+    return p ? p->collapsed : NO;
+}
+
+- (void)_configureSubview:(NSView *)view
+          holdingPriority:(float)holding
+             minThickness:(CGFloat)minThickness
+             maxThickness:(CGFloat)maxThickness
+                collapsed:(BOOL)collapsed {
+    _CRSplitPane *p = [self _paneForView:view];
+    if (!p) return;
+    p->holdingPriority = holding;
+    p->minSize = minThickness > 0.0 ? minThickness : 0.0;
+    p->maxSize = maxThickness > 0.0 ? maxThickness : 0.0;
+    p->collapsed = collapsed;
+    [self _relayout];
+}
+
+- (void)_setSubview:(NSView *)view collapsed:(BOOL)collapsed {
+    _CRSplitPane *p = [self _paneForView:view];
+    if (!p || p->collapsed == collapsed) return;
+    p->collapsed = collapsed;
+    [self _relayout];
+    [self _saveAutosave];
+}
+
+#pragma mark Autosave
+
+- (NSString *)_autosaveKey {
+    return _autosaveName.length > 0 ? [@"NSSplitView Subview Frames " stringByAppendingString:_autosaveName] : nil;
+}
+
+- (void)_restoreAutosave {
+    _restoredAutosave = YES;
+    NSString *key = [self _autosaveKey];
+    if (!key) return;
+    NSArray *saved = [[NSUserDefaults standardUserDefaults] arrayForKey:key];
+    if (saved.count != _panes.count) return;
+    for (NSUInteger i = 0; i < _panes.count; i++) {
+        double s = [saved[i] doubleValue];
+        if (s >= 0.0) _panes[i]->size = (CGFloat)s;
     }
+}
+
+- (void)_saveAutosave {
+    NSString *key = [self _autosaveKey];
+    if (!key) return;
+    NSMutableArray *sizes = [NSMutableArray array];
+    for (_CRSplitPane *p in _panes) {
+        [sizes addObject:@(p->size < 0.0 ? 0.0 : (double)p->size)];
+    }
+    [[NSUserDefaults standardUserDefaults] setObject:sizes forKey:key];
+}
+
+#pragma mark Layout
+
+- (void)_relayout {
+    if (!_gtkWidget) return;
+    gtk_widget_queue_allocate(_gtkWidget);
+    gtk_widget_queue_draw(_gtkWidget);
+}
+
+/* Applies the layout right away if the view has been allocated, so frames are current on return */
+- (void)_relayoutNow {
+    if (!_gtkWidget) return;
+    int W = gtk_widget_get_width(_gtkWidget);
+    int H = gtk_widget_get_height(_gtkWidget);
+    if (W > 1 && H > 1) {
+        [self _layoutSubviewsWidth:W height:H];
+    }
+    [self _relayout];
+}
+
+- (CGFloat)_effectiveMinOfPane:(_CRSplitPane *)p {
+    CGFloat m = p->minSize;
+    GtkWidget *w = p->view ? [p->view _gtkWidget] : NULL;
+    if (w) {
+        int mn = 0;
+        gtk_widget_measure(w, _vertical ? GTK_ORIENTATION_HORIZONTAL : GTK_ORIENTATION_VERTICAL, -1, &mn, NULL, NULL, NULL);
+        if ((CGFloat)mn > m) m = (CGFloat)mn;
+    }
+    return m;
+}
+
+/* Hands out delta (positive: grow, negative: shrink) to the panes, lowest holding priority first;
+   panes with the same priority share it in proportion to their size. */
+- (void)_distribute:(CGFloat)delta {
+    NSMutableArray<_CRSplitPane *> *cands = [NSMutableArray array];
+    for (_CRSplitPane *p in _panes) {
+        if (!p->collapsed) {
+            NSUInteger at = cands.count;
+            while (at > 0 && cands[at - 1]->holdingPriority > p->holdingPriority) at--;
+            [cands insertObject:p atIndex:at]; /* insertion sort: stable, ascending priority */
+        }
+    }
+    NSUInteger i = 0;
+    while (i < cands.count && fabs((double)delta) > 0.5) {
+        float prio = cands[i]->holdingPriority;
+        NSUInteger j = i;
+        CGFloat groupSum = 0.0;
+        while (j < cands.count && cands[j]->holdingPriority == prio) {
+            groupSum += cands[j]->size;
+            j++;
+        }
+        CGFloat used = 0.0;
+        for (NSUInteger k = i; k < j; k++) {
+            _CRSplitPane *p = cands[k];
+            CGFloat share = groupSum > 0.0 ? p->size / groupSum : 1.0 / (CGFloat)(j - i);
+            CGFloat want = p->size + delta * share;
+            CGFloat lo = [self _effectiveMinOfPane:p];
+            CGFloat hi = p->maxSize > 0.0 ? p->maxSize : 1e9;
+            if (hi < lo) hi = lo;
+            if (want < lo) want = lo;
+            if (want > hi) want = hi;
+            used += want - p->size;
+            p->size = want;
+        }
+        delta -= used;
+        i = j;
+    }
+}
+
+- (void)_notifyDidResizeWithDividerIndex:(NSInteger)index {
+    id del = _delegate;
+    if (![del respondsToSelector:@selector(splitViewDidResizeSubviews:)]) return;
+    NSDictionary *info = index >= 0 ? @{ @"NSSplitViewDividerIndex": @(index) } : nil;
+    NSNotification *n = [NSNotification notificationWithName:@"NSSplitViewDidResizeSubviewsNotification"
+                                                      object:self
+                                                    userInfo:info];
+    [del splitViewDidResizeSubviews:n];
+}
+
+- (void)_layoutSubviewsWidth:(int)W height:(int)H {
+    for (NSInteger i = (NSInteger)_panes.count - 1; i >= 0; i--) {
+        NSView *v = _panes[(NSUInteger)i]->view;
+        if (!v || v.superview != self) [_panes removeObjectAtIndex:(NSUInteger)i];
+    }
+    [_dividerStarts removeAllObjects];
+    NSUInteger n = _panes.count;
+    if (n == 0 || !_gtkWidget) return;
+    if (!_restoredAutosave) [self _restoreAutosave];
+
+    CGFloat total = _vertical ? (CGFloat)W : (CGFloat)H;
+    CGFloat cross = _vertical ? (CGFloat)H : (CGFloat)W;
+    CGFloat t = self.dividerThickness;
+
+    NSUInteger visible = 0;
+    for (_CRSplitPane *p in _panes) {
+        if (!p->collapsed) visible++;
+    }
+    CGFloat available = total - (visible > 1 ? (CGFloat)(visible - 1) * t : 0.0);
+    if (available < 0.0) available = 0.0;
+
+    /* Panes without a size yet share what the others leave */
+    CGFloat decided = 0.0;
+    NSUInteger undecided = 0;
+    for (_CRSplitPane *p in _panes) {
+        if (p->collapsed) continue;
+        if (p->size < 0.0) undecided++; else decided += p->size;
+    }
+    if (undecided > 0) {
+        CGFloat share = (available - decided) > 0.0 ? (available - decided) / (CGFloat)undecided : 0.0;
+        for (_CRSplitPane *p in _panes) {
+            if (!p->collapsed && p->size < 0.0) p->size = share;
+        }
+    }
+
+    CGFloat sum = 0.0;
+    for (_CRSplitPane *p in _panes) {
+        if (!p->collapsed) sum += p->size;
+    }
+    if (fabs((double)(available - sum)) > 0.5) {
+        [self _distribute:available - sum];
+    }
+
+    CGFloat pos = 0.0;
+    BOOL first = YES;
+    NSUInteger shown = 0;
+    for (_CRSplitPane *p in _panes) {
+        GtkWidget *w = [p->view _gtkWidget];
+        if (p->collapsed) {
+            if (w) gtk_widget_set_visible(w, FALSE);
+            continue;
+        }
+        if (w) gtk_widget_set_visible(w, p->view.isHidden ? FALSE : TRUE);
+        shown++;
+        if (!first) {
+            [_dividerStarts addObject:@((double)pos)];
+            pos += t;
+        }
+        first = NO;
+        CGFloat end = pos + p->size;
+        int a = (int)(pos + 0.5);
+        /* The last pane ends exactly at the edge, so rounding never leaves a gap */
+        int b = (shown == visible) ? (int)(total + 0.5) : (int)(end + 0.5);
+        if (_vertical) {
+            [p->view _allocateInParentX:a y:0 width:b - a height:(int)(cross + 0.5)];
+        } else {
+            [p->view _allocateInParentX:0 y:a width:(int)(cross + 0.5) height:b - a];
+        }
+        pos = end;
+    }
+    gtk_widget_queue_draw(_gtkWidget);
+
+    /* Tell the delegate when the pane sizes changed, as AppKit does after resizing subviews */
+    NSMutableArray<NSNumber *> *sizes = [NSMutableArray array];
+    for (_CRSplitPane *p in _panes) {
+        [sizes addObject:@((int)(p->size + 0.5))];
+    }
+    BOOL changed = _lastSizes.count != sizes.count;
+    for (NSUInteger i = 0; !changed && i < sizes.count; i++) {
+        changed = _lastSizes[i].intValue != sizes[i].intValue;
+    }
+    if (changed) {
+        _lastSizes = [sizes copy];
+        [self _notifyDidResizeWithDividerIndex:_pendingDividerIndex];
+    }
+}
+
+#pragma mark Dividers
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    if (_dividerStarts.count == 0 || !_gtkWidget) return;
+    CGFloat H = (CGFloat)gtk_widget_get_height(_gtkWidget);
+    CGFloat W = (CGFloat)gtk_widget_get_width(_gtkWidget);
+    CGFloat t = self.dividerThickness;
+    [[NSColor separatorColor] setFill];
+    for (NSNumber *s in _dividerStarts) {
+        CGFloat start = (CGFloat)s.doubleValue;
+        /* drawing coordinates have their origin at the bottom left */
+        NSRect r = _vertical ? NSMakeRect(start, 0.0, t, H) : NSMakeRect(0.0, H - start - t, W, t);
+        NSRectFill(r);
+    }
+}
+
+/* point: view coordinates, origin at the bottom left */
+- (CGFloat)_alongAxisForPoint:(NSPoint)p {
+    return _vertical ? p.x : ((CGFloat)gtk_widget_get_height(_gtkWidget) - p.y);
+}
+
+- (NSInteger)_dividerAtPoint:(NSPoint)p {
+    CGFloat along = [self _alongAxisForPoint:p];
+    CGFloat t = self.dividerThickness;
+    for (NSUInteger i = 0; i < _dividerStarts.count; i++) {
+        CGFloat s = (CGFloat)_dividerStarts[i].doubleValue;
+        if (along >= s - 3.0 && along <= s + t + 3.0) return (NSInteger)i;
+    }
+    return -1;
+}
+
+- (NSArray<_CRSplitPane *> *)_visiblePanes {
+    NSMutableArray<_CRSplitPane *> *vis = [NSMutableArray array];
+    for (_CRSplitPane *p in _panes) {
+        if (!p->collapsed) [vis addObject:p];
+    }
+    return vis;
 }
 
 - (void)setPosition:(CGFloat)position ofDividerAtIndex:(NSInteger)dividerIndex {
-    (void)dividerIndex;
-    if (_gtkWidget) {
-        gtk_paned_set_position(GTK_PANED(_gtkWidget), (int)position);
+    [self _moveDivider:dividerIndex toPosition:position userDrag:NO];
+}
+
+- (void)_moveDivider:(NSInteger)d toPosition:(CGFloat)pos userDrag:(BOOL)drag {
+    NSArray<_CRSplitPane *> *vis = [self _visiblePanes];
+    if (d < 0 || (NSUInteger)d + 1 >= vis.count) return;
+    _CRSplitPane *a = vis[(NSUInteger)d];
+    _CRSplitPane *b = vis[(NSUInteger)d + 1];
+    if (a->size < 0.0 || b->size < 0.0) return; /* not laid out yet */
+
+    CGFloat t = self.dividerThickness;
+    CGFloat start = 0.0;
+    for (NSInteger k = 0; k < d; k++) start += vis[(NSUInteger)k]->size + t;
+    CGFloat combined = a->size + b->size;
+
+    CGFloat lo = start + [self _effectiveMinOfPane:a];
+    CGFloat hi = start + combined - [self _effectiveMinOfPane:b];
+    if (a->maxSize > 0.0 && start + a->maxSize < hi) hi = start + a->maxSize;
+    if (b->maxSize > 0.0 && start + combined - b->maxSize > lo) lo = start + combined - b->maxSize;
+
+    id del = _delegate;
+    if ([del respondsToSelector:@selector(splitView:constrainMinCoordinate:ofSubviewAt:)]) {
+        lo = [del splitView:self constrainMinCoordinate:lo ofSubviewAt:d];
     }
+    if ([del respondsToSelector:@selector(splitView:constrainMaxCoordinate:ofSubviewAt:)]) {
+        hi = [del splitView:self constrainMaxCoordinate:hi ofSubviewAt:d];
+    }
+    if (hi < lo) hi = lo;
+    if (pos < lo) pos = lo;
+    if (pos > hi) pos = hi;
+    if ([del respondsToSelector:@selector(splitView:constrainSplitPosition:ofSubviewAt:)]) {
+        pos = [del splitView:self constrainSplitPosition:pos ofSubviewAt:d];
+    }
+
+    CGFloat newA = pos - start;
+    if (newA < 0.0) newA = 0.0;
+    if (newA > combined) newA = combined;
+    a->size = newA;
+    b->size = combined - newA;
+
+    /* The divider index is reported to the delegate only for drags by the user */
+    _pendingDividerIndex = drag ? d : -1;
+    [self _relayoutNow];
+    _pendingDividerIndex = -1;
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    NSInteger d = [self _dividerAtPoint:event.locationInWindow];
+    if (d < 0) {
+        [super mouseDown:event];
+        return;
+    }
+    _dragDivider = d;
+    _dragGrabOffset = [self _alongAxisForPoint:event.locationInWindow] - (CGFloat)_dividerStarts[(NSUInteger)d].doubleValue;
+}
+
+- (void)mouseDragged:(NSEvent *)event {
+    if (_dragDivider < 0) {
+        [super mouseDragged:event];
+        return;
+    }
+    CGFloat along = [self _alongAxisForPoint:event.locationInWindow];
+    [self _moveDivider:_dragDivider toPosition:along - _dragGrabOffset userDrag:YES];
+}
+
+- (void)mouseUp:(NSEvent *)event {
+    if (_dragDivider < 0) {
+        [super mouseUp:event];
+        return;
+    }
+    _dragDivider = -1;
+    [self _saveAutosave];
+}
+
+- (void)mouseMoved:(NSEvent *)event {
+    [super mouseMoved:event];
+    [self _updateCursorForPoint:event.locationInWindow];
+}
+
+- (void)_updateCursorForPoint:(NSPoint)p {
+    if (!_gtkWidget) return;
+    BOOL over = _dragDivider >= 0 || [self _dividerAtPoint:p] >= 0;
+    gtk_widget_set_cursor_from_name(_gtkWidget, over ? (_vertical ? "col-resize" : "row-resize") : NULL);
+}
+
+/* Dividers can be thinner than a finger, and the panes cover the grab margin around them. So the dividers
+   are handled by gestures in the capture phase, which see the pointer before the panes do. */
+static void _cr_split_capture_begin_cb(GtkGestureDrag *g, double x, double y, gpointer data) {
+    NSSplitView *sv = (__bridge NSSplitView *)data;
+    [sv _captureBeginWithGesture:GTK_GESTURE(g) x:x y:y];
+}
+
+static void _cr_split_capture_update_cb(GtkGestureDrag *g, double dx, double dy, gpointer data) {
+    (void)g;
+    NSSplitView *sv = (__bridge NSSplitView *)data;
+    [sv _captureUpdateWithOffsetX:dx y:dy];
+}
+
+static void _cr_split_capture_end_cb(GtkGestureDrag *g, double dx, double dy, gpointer data) {
+    (void)g; (void)dx; (void)dy;
+    NSSplitView *sv = (__bridge NSSplitView *)data;
+    [sv _captureEnd];
+}
+
+static void _cr_split_capture_motion_cb(GtkEventControllerMotion *c, double x, double y, gpointer data) {
+    (void)c;
+    NSSplitView *sv = (__bridge NSSplitView *)data;
+    [sv _captureMotionX:x y:y];
+}
+
+- (void)_installCaptureControllers {
+    GtkGesture *drag = gtk_gesture_drag_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(drag), GDK_BUTTON_PRIMARY);
+    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(drag), GTK_PHASE_CAPTURE);
+    g_signal_connect(drag, "drag-begin", G_CALLBACK(_cr_split_capture_begin_cb), (__bridge void *)self);
+    g_signal_connect(drag, "drag-update", G_CALLBACK(_cr_split_capture_update_cb), (__bridge void *)self);
+    g_signal_connect(drag, "drag-end", G_CALLBACK(_cr_split_capture_end_cb), (__bridge void *)self);
+    gtk_widget_add_controller(_gtkWidget, GTK_EVENT_CONTROLLER(drag));
+
+    GtkEventController *motion = gtk_event_controller_motion_new();
+    gtk_event_controller_set_propagation_phase(motion, GTK_PHASE_CAPTURE);
+    g_signal_connect(motion, "motion", G_CALLBACK(_cr_split_capture_motion_cb), (__bridge void *)self);
+    gtk_widget_add_controller(_gtkWidget, motion);
+}
+
+- (NSPoint)_viewPointX:(double)x y:(double)y {
+    return NSMakePoint(x, (double)gtk_widget_get_height(_gtkWidget) - y);
+}
+
+- (void)_captureBeginWithGesture:(GtkGesture *)gesture x:(double)x y:(double)y {
+    _captureActive = NO;
+    NSPoint p = [self _viewPointX:x y:y];
+    if ([self _dividerAtPoint:p] < 0) return;
+    gtk_gesture_set_state(gesture, GTK_EVENT_SEQUENCE_CLAIMED);
+    _captureActive = YES;
+    _captureStartX = x;
+    _captureStartY = y;
+    NSEvent *ev = [[NSEvent alloc] init];
+    ev.type = NSEventTypeLeftMouseDown;
+    ev.clickCount = 1;
+    ev.locationInWindow = p;
+    [self mouseDown:ev]; /* subclasses may wrap the drag, like the design mode's undo grouping */
+}
+
+- (void)_captureUpdateWithOffsetX:(double)dx y:(double)dy {
+    if (!_captureActive) return;
+    NSEvent *ev = [[NSEvent alloc] init];
+    ev.type = NSEventTypeLeftMouseDragged;
+    ev.locationInWindow = [self _viewPointX:_captureStartX + dx y:_captureStartY + dy];
+    [self mouseDragged:ev];
+}
+
+- (void)_captureEnd {
+    if (!_captureActive) return;
+    _captureActive = NO;
+    NSEvent *ev = [[NSEvent alloc] init];
+    ev.type = NSEventTypeLeftMouseUp;
+    [self mouseUp:ev];
+}
+
+- (void)_captureMotionX:(double)x y:(double)y {
+    [self _updateCursorForPoint:[self _viewPointX:x y:y]];
 }
 
 @end
