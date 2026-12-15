@@ -315,6 +315,17 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
 - (NSInteger)clickedRow { return [self selectedRow]; }
 - (NSInteger)clickedColumn { return 0; }
 
+- (void)setDraggingSourceOperationMask:(NSDragOperation)mask forLocal:(BOOL)isLocal {
+    (void)mask; (void)isLocal;
+}
+- (void)moveRowAtIndex:(NSInteger)oldIndex toIndex:(NSInteger)newIndex {
+    (void)oldIndex; (void)newIndex;
+    [self reloadData];
+}
+- (void)editColumn:(NSInteger)column row:(NSInteger)row withEvent:(NSEvent *)event select:(BOOL)select {
+    (void)column; (void)row; (void)event; (void)select;
+}
+
 @end
 
 @implementation NSOutlineView {
@@ -364,6 +375,11 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
 
 - (id)itemAtRow:(NSInteger)row {
     (void)row;
+    return nil;
+}
+
+- (id)parentForItem:(id)item {
+    (void)item;
     return nil;
 }
 
@@ -475,6 +491,10 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
     return _titles[(NSUInteger)idx];
 }
 
+- (NSMenuItem *)selectedItem {
+    return [self itemAtIndex:[self indexOfSelectedItem]];
+}
+
 - (void)addItemWithTitle:(NSString *)title {
     NSString *t = title ? [title copy] : @"";
     [_titles addObject:t];
@@ -559,6 +579,20 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
         GtkWidget *page = tabViewItem.view ? [tabViewItem.view _gtkWidget] : gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
         GtkWidget *lbl = gtk_label_new(tabViewItem.label ? [tabViewItem.label UTF8String] : "");
         gtk_notebook_append_page(GTK_NOTEBOOK(_gtkWidget), page, lbl);
+    }
+}
+
+- (void)insertTabViewItem:(NSTabViewItem *)tabViewItem atIndex:(NSInteger)index {
+    if (!tabViewItem) return;
+    if (index < 0 || (NSUInteger)index >= _items.count) {
+        [self addTabViewItem:tabViewItem];
+        return;
+    }
+    [_items insertObject:tabViewItem atIndex:(NSUInteger)index];
+    if (_gtkWidget) {
+        GtkWidget *page = tabViewItem.view ? [tabViewItem.view _gtkWidget] : gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        GtkWidget *lbl = gtk_label_new(tabViewItem.label ? [tabViewItem.label UTF8String] : "");
+        gtk_notebook_insert_page(GTK_NOTEBOOK(_gtkWidget), page, lbl, (gint)index);
     }
 }
 
@@ -707,6 +741,20 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
     (void)segment;
 }
 
+- (CGFloat)widthForSegment:(NSInteger)segment {
+    (void)segment;
+    return 0.0;
+}
+
+- (NSInteger)indexOfSelectedItem {
+    return _selectedSegment;
+}
+
+- (void)setImageScaling:(NSUInteger)scaling forSegment:(NSInteger)segment {
+    (void)scaling;
+    (void)segment;
+}
+
 - (void)setToolTip:(NSString *)toolTip forSegment:(NSInteger)segment {
     (void)toolTip;
     (void)segment;
@@ -784,6 +832,18 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
 + (instancetype)gridViewWithViews:(NSArray<NSArray<NSView *> *> *)rows {
     NSGridView *g = [[self alloc] initWithFrame:NSZeroRect];
     for (NSArray<NSView *> *row in rows) {
+        [g addRowWithViews:row];
+    }
+    return g;
+}
+
++ (instancetype)gridViewWithNumberOfColumns:(NSInteger)columnCount rows:(NSInteger)rowCount {
+    NSGridView *g = [[self alloc] initWithFrame:NSZeroRect];
+    for (NSInteger r = 0; r < rowCount; r++) {
+        NSMutableArray<NSView *> *row = [NSMutableArray array];
+        for (NSInteger c = 0; c < columnCount; c++) {
+            [row addObject:[NSGridCell emptyContentView]];
+        }
         [g addRowWithViews:row];
     }
     return g;
@@ -1122,6 +1182,24 @@ static void _cr_file_dialog_done_cb(GObject *source, GAsyncResult *res, gpointer
     gtk_uri_launcher_launch(launcher, NULL, NULL, NULL, NULL);
     g_object_unref(launcher);
     return YES;
+}
+
+- (NSImage *)iconForFileType:(NSString *)fileType {
+    return [NSImage imageNamed:fileType ?: @"folder"];
+}
+
+- (void)activateFileViewerSelectingURLs:(NSArray<NSURL *> *)fileURLs {
+    if (fileURLs.count > 0) {
+        [self openURL:fileURLs[0]];
+    }
+}
+
+- (void)recycleURLs:(NSArray<NSURL *> *)URLs
+  completionHandler:(void (^)(NSDictionary<NSURL *, NSURL *> *newURLs, NSError *error))handler {
+    for (NSURL *u in URLs) {
+        if (u.path) [[NSFileManager defaultManager] removeItemAtPath:u.path error:NULL];
+    }
+    if (handler) handler(@{}, nil);
 }
 
 @end

@@ -5,7 +5,9 @@
 
 @interface NSCharacterSet : NSObject
 
++ (NSCharacterSet *)whitespaceCharacterSet;
 + (NSCharacterSet *)whitespaceAndNewlineCharacterSet;
+- (BOOL)characterIsMember:(unichar)aCharacter;
 
 @end
 

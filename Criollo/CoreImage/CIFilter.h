@@ -13,6 +13,7 @@ extern NSString *const kCIInputRadiusKey;
 @property (nonatomic, strong) CIImage *inputImage;
 @property (readonly, strong) CIImage *outputImage;
 + (CIFilter *)filterWithName:(NSString *)name;
+- (void)setDefaults;
 - (void)setValue:(id)value forKey:(NSString *)key;
 @end
 

@@ -100,6 +100,10 @@ NSString *const NSViewBoundsDidChangeNotification = @"NSViewBoundsDidChangeNotif
 @end
 
 @implementation NSTableRowView
+- (id)viewAtColumn:(NSInteger)column {
+    (void)column;
+    return nil;
+}
 @end
 
 /* --- NSSplitViewItem & NSSplitViewController --- */
@@ -231,6 +235,12 @@ NSString *const NSViewBoundsDidChangeNotification = @"NSViewBoundsDidChangeNotif
     return [v isKindOfClass:[NSData class]] ? v : nil;
 }
 
+- (BOOL)setPropertyList:(id)propertyList forType:(NSPasteboardType)type {
+    if (!propertyList || !type) return NO;
+    [_values setObject:propertyList forKey:type];
+    return YES;
+}
+
 - (NSArray<NSPasteboardType> *)writableTypesForPasteboard:(NSPasteboard *)pasteboard {
     (void)pasteboard;
     return [_values allKeys];
@@ -293,6 +303,7 @@ NSString *const NSViewBoundsDidChangeNotification = @"NSViewBoundsDidChangeNotif
 + (NSCursor *)arrowCursor { return [self _cursorWithName:@"default"]; }
 + (NSCursor *)pointingHandCursor { return [self _cursorWithName:@"pointer"]; }
 + (NSCursor *)resizeLeftRightCursor { return [self _cursorWithName:@"ew-resize"]; }
++ (NSCursor *)resizeRightCursor { return [self _cursorWithName:@"e-resize"]; }
 + (NSCursor *)resizeUpDownCursor { return [self _cursorWithName:@"ns-resize"]; }
 + (NSCursor *)IBeamCursor { return [self _cursorWithName:@"text"]; }
 - (void)set {}
@@ -319,6 +330,12 @@ NSString *const NSViewBoundsDidChangeNotification = @"NSViewBoundsDidChangeNotif
         _end = endingColor ? endingColor : [NSColor whiteColor];
     }
     return self;
+}
+
+- (instancetype)initWithColors:(NSArray<NSColor *> *)colorArray {
+    NSColor *s = colorArray.count > 0 ? colorArray[0] : [NSColor blackColor];
+    NSColor *e = colorArray.count > 1 ? colorArray[colorArray.count - 1] : s;
+    return [self initWithStartingColor:s endingColor:e];
 }
 
 - (void)drawInRect:(NSRect)rect angle:(CGFloat)angle {
@@ -467,6 +484,11 @@ NSString *const NSViewBoundsDidChangeNotification = @"NSViewBoundsDidChangeNotif
 - (NSString *)name { return _name; }
 
 @end
+
+NSString *NSFileTypeForHFSTypeCode(uint32_t hfsFileTypeCode) {
+    (void)hfsFileTypeCode;
+    return @"public.folder";
+}
 
 @implementation NSTrackingSeparatorToolbarItem
 

@@ -295,6 +295,8 @@ enum {
     kGenericFolderIcon = 0x666C6472
 };
 
+extern NSString *NSFileTypeForHFSTypeCode(uint32_t hfsFileTypeCode);
+
 static const NSEventModifierFlags NSEventModifierFlagDeviceIndependentFlagsMask = 0xffff0000UL;
 static const NSUInteger NSEventMaskLeftMouseUp = 1UL << NSEventTypeLeftMouseUp;
 
@@ -400,6 +402,7 @@ extern NSString *const NSViewBoundsDidChangeNotification;
 @interface NSTableRowView : NSView
 @property (nonatomic, assign, getter=isSelected) BOOL selected;
 @property (nonatomic, assign, getter=isEmphasized) BOOL emphasized;
+- (id)viewAtColumn:(NSInteger)column;
 @end
 
 typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
@@ -465,6 +468,7 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
 - (NSString *)stringForType:(NSPasteboardType)type;
 - (BOOL)setData:(NSData *)data forType:(NSPasteboardType)type;
 - (NSData *)dataForType:(NSPasteboardType)type;
+- (BOOL)setPropertyList:(id)propertyList forType:(NSPasteboardType)type;
 @end
 
 @interface NSScreen : NSObject
@@ -479,6 +483,7 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
 + (NSCursor *)arrowCursor;
 + (NSCursor *)pointingHandCursor;
 + (NSCursor *)resizeLeftRightCursor;
++ (NSCursor *)resizeRightCursor;
 + (NSCursor *)resizeUpDownCursor;
 + (NSCursor *)IBeamCursor;
 - (void)set;
@@ -492,6 +497,7 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
 
 @interface NSGradient : NSObject
 - (instancetype)initWithStartingColor:(NSColor *)startingColor endingColor:(NSColor *)endingColor;
+- (instancetype)initWithColors:(NSArray<NSColor *> *)colorArray;
 - (void)drawInRect:(NSRect)rect angle:(CGFloat)angle;
 @end
 

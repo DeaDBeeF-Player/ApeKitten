@@ -35,6 +35,8 @@ typedef NS_ENUM(NSInteger, NSPopoverBehavior) {
 @property (nonatomic, copy) NSArray *allowedContentTypes;
 @property (nonatomic, strong) NSURL *directoryURL;
 @property (nonatomic, assign) BOOL canCreateDirectories;
+@property (nonatomic, assign, getter=isExtensionHidden) BOOL extensionHidden;
+@property (nonatomic, assign) BOOL allowsOtherFileTypes;
 @property (readonly, strong) NSURL *URL;
 + (NSSavePanel *)savePanel;
 - (NSModalResponse)runModal;
@@ -69,6 +71,10 @@ typedef NS_ENUM(NSInteger, NSPopoverBehavior) {
 @interface NSWorkspace : NSObject
 + (NSWorkspace *)sharedWorkspace;
 - (BOOL)openURL:(NSURL *)url;
+- (NSImage *)iconForFileType:(NSString *)fileType;
+- (void)activateFileViewerSelectingURLs:(NSArray<NSURL *> *)fileURLs;
+- (void)recycleURLs:(NSArray<NSURL *> *)URLs
+  completionHandler:(void (^)(NSDictionary<NSURL *, NSURL *> *newURLs, NSError *error))handler;
 @end
 
 #endif /* CRIOLLO_APPKIT_NSPANELS_H */

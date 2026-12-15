@@ -11,6 +11,7 @@ extern NSString *const NSLocalizedDescriptionKey;
 
 @property (readonly, copy) NSString *domain;
 @property (readonly) NSInteger code;
+@property (readonly, copy) NSString *localizedDescription;
 
 + (instancetype)errorWithDomain:(NSString *)domain code:(NSInteger)code userInfo:(id)dict;
 

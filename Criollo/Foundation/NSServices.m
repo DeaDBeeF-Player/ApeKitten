@@ -283,6 +283,30 @@ static gboolean _cr_timer_cb(gpointer user_data) {
     return NO;
 }
 
+- (BOOL)createDirectoryAtURL:(NSURL *)url
+ withIntermediateDirectories:(BOOL)createIntermediates
+                  attributes:(NSDictionary *)attributes
+                       error:(NSError **)error {
+    return [self createDirectoryAtPath:url.path
+           withIntermediateDirectories:createIntermediates
+                            attributes:attributes
+                                 error:error];
+}
+
+- (NSArray<NSURL *> *)contentsOfDirectoryAtURL:(NSURL *)url
+                    includingPropertiesForKeys:(NSArray *)keys
+                                       options:(NSUInteger)mask
+                                         error:(NSError **)error {
+    (void)keys; (void)mask;
+    NSArray<NSString *> *names = [self contentsOfDirectoryAtPath:url.path error:error];
+    if (!names) return nil;
+    NSMutableArray<NSURL *> *res = [NSMutableArray arrayWithCapacity:names.count];
+    for (NSString *n in names) {
+        [res addObject:[url URLByAppendingPathComponent:n]];
+    }
+    return res;
+}
+
 @end
 
 /* --- NSBundle --- */
@@ -309,11 +333,25 @@ static gboolean _cr_timer_cb(gpointer user_data) {
     return [self bundlePath];
 }
 
+- (NSURL *)resourceURL {
+    return [NSURL fileURLWithPath:[self resourcePath]];
+}
+
 - (NSString *)pathForResource:(NSString *)name ofType:(NSString *)ext {
     if (!name) return nil;
     NSString *fname = (ext && ext.length > 0) ? [NSString stringWithFormat:@"%@.%@", name, ext] : name;
     NSString *p = [[self resourcePath] stringByAppendingPathComponent:fname];
     if ([[NSFileManager defaultManager] fileExistsAtPath:p]) return p;
+    return nil;
+}
+
+- (NSURL *)URLForResource:(NSString *)name withExtension:(NSString *)ext {
+    NSString *p = [self pathForResource:name ofType:ext];
+    return p ? [NSURL fileURLWithPath:p] : nil;
+}
+
+- (id)objectForInfoDictionaryKey:(NSString *)key {
+    (void)key;
     return nil;
 }
 
@@ -737,6 +775,8 @@ static id _cr_jp_parse_value(_CRJsonParser *jp) {
 
 - (BOOL)canUndo { return _undoStack.count > 0; }
 - (BOOL)canRedo { return _redoStack.count > 0; }
+- (BOOL)isUndoing { return _isUndoing; }
+- (BOOL)isRedoing { return NO; }
 - (NSString *)undoActionName { return _undoStack.count > 0 ? [_undoStack lastObject].actionName : @""; }
 - (NSString *)redoActionName { return _redoStack.count > 0 ? [_redoStack lastObject].actionName : @""; }
 
@@ -871,6 +911,28 @@ NSString *const NSParagraphStyleAttributeName = @"NSParagraphStyle";
 - (void)setAttributedString:(NSAttributedString *)attrString {
     _string = attrString ? [attrString.string copy] : @"";
     _attributes = attrString ? [attrString.attributes copy] : @{};
+}
+
+- (void)addAttribute:(NSString *)name value:(id)value range:(NSRange)range {
+    (void)range;
+    if (!name || !value) return;
+    NSMutableDictionary *d = [NSMutableDictionary dictionary];
+    if (_attributes) {
+        for (id k in [_attributes allKeys]) [d setObject:[_attributes objectForKey:k] forKey:k];
+    }
+    [d setObject:value forKey:name];
+    _attributes = [d copy];
+}
+
+- (void)addAttributes:(NSDictionary<NSString *, id> *)attrs range:(NSRange)range {
+    (void)range;
+    if (!attrs) return;
+    NSMutableDictionary *d = [NSMutableDictionary dictionary];
+    if (_attributes) {
+        for (id k in [_attributes allKeys]) [d setObject:[_attributes objectForKey:k] forKey:k];
+    }
+    for (id k in [attrs allKeys]) [d setObject:[attrs objectForKey:k] forKey:k];
+    _attributes = [d copy];
 }
 
 @end

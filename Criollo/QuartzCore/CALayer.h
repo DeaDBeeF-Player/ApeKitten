@@ -21,6 +21,11 @@
 @property (nonatomic, assign) CGColorRef backgroundColor;
 @property (nonatomic, assign) CGFloat borderWidth;
 @property (nonatomic, assign) CGColorRef borderColor;
+@property (nonatomic, assign) CGFloat shadowRadius;
+@property (nonatomic, assign) float shadowOpacity;
+@property (nonatomic, assign) CGSize shadowOffset;
+@property (nonatomic, assign) CGColorRef shadowColor;
+@property (nonatomic, copy) NSArray *backgroundFilters;
 @property (nonatomic, assign) CGFloat cornerRadius;
 @property (nonatomic, assign) BOOL masksToBounds;
 @property (nonatomic, assign, getter=isHidden) BOOL hidden;

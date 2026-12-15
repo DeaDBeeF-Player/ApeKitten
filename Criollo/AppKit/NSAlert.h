@@ -15,12 +15,15 @@ typedef NS_ENUM(NSUInteger, NSAlertStyle) {
 };
 
 @class NSWindow;
+@class NSButton;
 
 @interface NSAlert : NSObject
 
 @property (copy) NSString *messageText;
 @property (copy) NSString *informativeText;
 @property NSAlertStyle alertStyle;
+@property (nonatomic, assign) BOOL showsSuppressionButton;
+@property (nonatomic, readonly, strong) NSButton *suppressionButton;
 
 - (id)addButtonWithTitle:(NSString *)title;
 - (NSModalResponse)runModal;

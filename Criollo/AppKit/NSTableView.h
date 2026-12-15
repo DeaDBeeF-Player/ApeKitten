@@ -62,6 +62,12 @@
 @property (nonatomic, assign) CGFloat rowHeight;
 @property (nonatomic, assign) NSInteger rowSizeStyle;
 @property (nonatomic, assign) NSInteger style;
+@property (nonatomic, assign) NSInteger selectionHighlightStyle;
+@property (nonatomic, strong) NSColor *gridColor;
+@property (nonatomic, strong) NSColor *backgroundColor;
+@property (nonatomic, assign) BOOL allowsTypeSelect;
+@property (nonatomic, assign) BOOL allowsExpansionToolTips;
+@property (nonatomic, assign) BOOL floatsGroupRows;
 @property (nonatomic, strong) NSTableHeaderView *headerView;
 @property (readonly, copy) NSArray<NSTableColumn *> *tableColumns;
 @property (readonly) NSInteger numberOfRows;
@@ -87,6 +93,9 @@
 - (NSInteger)rowAtPoint:(NSPoint)point;
 - (id)rowViewAtRow:(NSInteger)row makeIfNecessary:(BOOL)makeIfNecessary;
 - (NSView *)makeViewWithIdentifier:(NSString *)identifier owner:(id)owner;
+- (void)setDraggingSourceOperationMask:(NSDragOperation)mask forLocal:(BOOL)isLocal;
+- (void)moveRowAtIndex:(NSInteger)oldIndex toIndex:(NSInteger)newIndex;
+- (void)editColumn:(NSInteger)column row:(NSInteger)row withEvent:(NSEvent *)event select:(BOOL)select;
 
 @end
 
@@ -101,6 +110,9 @@
 @interface NSOutlineView : NSTableView
 
 @property (nonatomic, weak) id<NSOutlineViewDataSource> outlineDataSource;
+@property (nonatomic, weak) NSTableColumn *outlineTableColumn;
+@property (nonatomic, assign) CGFloat indentationPerLevel;
+@property (nonatomic, assign) BOOL autoresizesOutlineColumn;
 
 - (void)expandItem:(id)item;
 - (void)expandItem:(id)item expandChildren:(BOOL)expandChildren;
@@ -109,6 +121,7 @@
 - (BOOL)isItemExpanded:(id)item;
 - (NSInteger)rowForItem:(id)item;
 - (id)itemAtRow:(NSInteger)row;
+- (id)parentForItem:(id)item;
 
 @end
 

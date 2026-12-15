@@ -13,6 +13,9 @@
 
 + (NSColor *)colorWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
 + (NSColor *)colorWithSRGBRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
++ (NSColor *)colorWithDeviceRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
++ (NSColor *)colorWithColorSpace:(id)space components:(const CGFloat *)components count:(NSInteger)numberOfComponents;
++ (NSColor *)colorWithPatternImage:(id)image;
 + (NSColor *)colorWithHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha;
 + (NSColor *)colorWithWhite:(CGFloat)white alpha:(CGFloat)alpha;
 + (NSArray<NSColor *> *)controlAlternatingRowBackgroundColors;
@@ -47,6 +50,7 @@
 + (NSColor *)headerTextColor;
 + (NSColor *)controlColor;
 + (NSColor *)controlShadowColor;
++ (NSColor *)controlAccentColor;
 
 - (NSColor *)colorWithAlphaComponent:(CGFloat)alpha;
 - (NSColor *)colorUsingColorSpace:(id)space;
@@ -54,6 +58,7 @@
 - (NSColor *)highlightWithLevel:(CGFloat)val;
 - (NSColor *)blendedColorWithFraction:(CGFloat)fraction ofColor:(NSColor *)color;
 - (void)getComponents:(CGFloat *)components;
+- (void)getRed:(CGFloat *)red green:(CGFloat *)green blue:(CGFloat *)blue alpha:(CGFloat *)alpha;
 - (void)getHue:(CGFloat *)hue saturation:(CGFloat *)saturation brightness:(CGFloat *)brightness alpha:(CGFloat *)alpha;
 
 - (void)setFill;

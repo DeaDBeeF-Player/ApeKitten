@@ -123,6 +123,24 @@ void _CRGraphicsContextPop(void) {
     return [self colorWithRed:red green:green blue:blue alpha:alpha];
 }
 
++ (NSColor *)colorWithDeviceRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha {
+    return [self colorWithRed:red green:green blue:blue alpha:alpha];
+}
+
++ (NSColor *)colorWithColorSpace:(id)space components:(const CGFloat *)components count:(NSInteger)numberOfComponents {
+    (void)space;
+    CGFloat r = (components && numberOfComponents > 0) ? components[0] : 0.0;
+    CGFloat g = (components && numberOfComponents > 1) ? components[1] : r;
+    CGFloat b = (components && numberOfComponents > 2) ? components[2] : r;
+    CGFloat a = (components && numberOfComponents > 3) ? components[3] : 1.0;
+    return [self colorWithRed:r green:g blue:b alpha:a];
+}
+
++ (NSColor *)colorWithPatternImage:(id)image {
+    (void)image;
+    return [self clearColor];
+}
+
 + (NSColor *)colorWithHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha {
     CGFloat h = fmod(hue, 1.0);
     if (h < 0.0) h += 1.0;
@@ -182,6 +200,7 @@ void _CRGraphicsContextPop(void) {
 + (NSColor *)headerTextColor { return [self labelColor]; }
 + (NSColor *)controlColor { return [self colorWithRed:0.93 green:0.93 blue:0.93 alpha:1.0]; }
 + (NSColor *)controlShadowColor { return [self colorWithRed:0.60 green:0.60 blue:0.60 alpha:1.0]; }
++ (NSColor *)controlAccentColor { return [self selectedContentBackgroundColor]; }
 
 - (NSColor *)colorWithAlphaComponent:(CGFloat)alpha {
     return [NSColor colorWithRed:_r green:_g blue:_b alpha:alpha];
@@ -230,6 +249,13 @@ void _CRGraphicsContextPop(void) {
     components[1] = _g;
     components[2] = _b;
     components[3] = _a;
+}
+
+- (void)getRed:(CGFloat *)red green:(CGFloat *)green blue:(CGFloat *)blue alpha:(CGFloat *)alpha {
+    if (red) *red = _r;
+    if (green) *green = _g;
+    if (blue) *blue = _b;
+    if (alpha) *alpha = _a;
 }
 
 - (void)getHue:(CGFloat *)hue saturation:(CGFloat *)saturation brightness:(CGFloat *)brightness alpha:(CGFloat *)alpha {
@@ -355,6 +381,11 @@ static CGFloat g_defaultLineWidth = 1.0;
     cairo_set_source_rgba(ctx->_cr, c.r, c.g, c.b, c.a);
     cairo_rectangle(ctx->_cr, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
     cairo_fill(ctx->_cr);
+}
+
++ (void)strokeRect:(NSRect)rect {
+    NSBezierPath *p = [self bezierPathWithRect:rect];
+    [p stroke];
 }
 
 void NSRectFill(NSRect rect) {

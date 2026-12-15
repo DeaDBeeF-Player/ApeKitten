@@ -18,6 +18,7 @@
 @interface NSMenuItem : NSObject
 
 @property (nonatomic, copy) NSString *title;
+@property (nonatomic, copy) NSString *toolTip;
 @property (nonatomic, weak) id target;
 @property (nonatomic, assign) SEL action;
 @property (nonatomic, copy) NSString *keyEquivalent;
@@ -40,6 +41,7 @@
 @interface NSMenu : NSObject
 
 @property (nonatomic, copy) NSString *title;
+@property (nonatomic, copy) NSString *toolTip;
 @property (nonatomic, weak) id<NSMenuDelegate> delegate;
 @property (nonatomic, assign) BOOL autoenablesItems;
 @property (nonatomic, strong) NSFont *font;
@@ -57,6 +59,7 @@
 - (NSMenuItem *)itemAtIndex:(NSInteger)index;
 - (NSMenuItem *)itemWithTag:(NSInteger)tag;
 - (NSMenuItem *)itemWithTitle:(NSString *)title;
+- (NSInteger)indexOfItem:(NSMenuItem *)item;
 
 + (void)popUpContextMenu:(NSMenu *)menu withEvent:(NSEvent *)event forView:(NSView *)view;
 

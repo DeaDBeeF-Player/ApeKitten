@@ -9,6 +9,8 @@
 
 @interface NSPopUpButton : NSControl
 @property (nonatomic, assign) BOOL pullsDown;
+@property (nonatomic, copy) NSString *title;
+@property (readonly, strong) NSMenuItem *selectedItem;
 @property (readonly) NSInteger indexOfSelectedItem;
 @property (readonly, copy) NSString *titleOfSelectedItem;
 @property (readonly) NSInteger numberOfItems;
@@ -36,7 +38,10 @@
 @property (readonly, strong) NSTabViewItem *selectedTabViewItem;
 @property (nonatomic, assign) NSUInteger tabViewBorderType;
 @property (nonatomic, assign) NSUInteger tabPosition;
+@property (nonatomic, assign) BOOL drawsBackground;
+@property (nonatomic, assign) BOOL allowsTruncatedLabels;
 - (void)addTabViewItem:(NSTabViewItem *)tabViewItem;
+- (void)insertTabViewItem:(NSTabViewItem *)tabViewItem atIndex:(NSInteger)index;
 - (void)removeTabViewItem:(NSTabViewItem *)tabViewItem;
 - (void)selectTabViewItemAtIndex:(NSInteger)index;
 - (void)selectTabViewItem:(NSTabViewItem *)tabViewItem;
@@ -47,6 +52,7 @@
 @interface NSSegmentedControl : NSControl
 @property (nonatomic, assign) NSInteger segmentCount;
 @property (nonatomic, assign) NSInteger selectedSegment;
+@property (readonly) NSInteger indexOfSelectedItem;
 @property (nonatomic, assign) NSUInteger trackingMode;
 @property (nonatomic, assign) NSInteger segmentStyle;
 @property (nonatomic, assign) NSInteger segmentDistribution;
@@ -61,8 +67,10 @@
 - (void)setLabel:(NSString *)label forSegment:(NSInteger)segment;
 - (NSString *)labelForSegment:(NSInteger)segment;
 - (void)setWidth:(CGFloat)width forSegment:(NSInteger)segment;
+- (CGFloat)widthForSegment:(NSInteger)segment;
 - (void)setToolTip:(NSString *)toolTip forSegment:(NSInteger)segment;
 - (void)setImage:(NSImage *)image forSegment:(NSInteger)segment;
+- (void)setImageScaling:(NSUInteger)scaling forSegment:(NSInteger)segment;
 - (void)setEnabled:(BOOL)flag forSegment:(NSInteger)segment;
 @end
 
@@ -88,6 +96,7 @@
 @property (nonatomic, readonly) NSInteger numberOfRows;
 @property (nonatomic, readonly) NSInteger numberOfColumns;
 + (instancetype)gridViewWithViews:(NSArray<NSArray<NSView *> *> *)rows;
++ (instancetype)gridViewWithNumberOfColumns:(NSInteger)columnCount rows:(NSInteger)rowCount;
 - (NSGridRow *)addRowWithViews:(NSArray<NSView *> *)views;
 - (NSGridColumn *)columnAtIndex:(NSInteger)index;
 - (NSGridRow *)rowAtIndex:(NSInteger)index;
@@ -113,9 +122,13 @@
 @property (nonatomic, assign, getter=isHorizontallyResizable) BOOL horizontallyResizable;
 @property (nonatomic, assign) BOOL importsGraphics;
 @property (nonatomic, assign) BOOL usesFindPanel;
+@property (nonatomic, assign) BOOL usesFindBar;
 @property (nonatomic, assign) BOOL usesFontPanel;
 @property (nonatomic, assign) BOOL usesRuler;
 @property (nonatomic, assign) BOOL allowsUndo;
+@property (nonatomic, assign) NSSize textContainerInset;
+@property (nonatomic, assign) BOOL automaticTextCompletionEnabled;
+@property (nonatomic, assign) BOOL allowsCharacterPickerTouchBarItem;
 @property (nonatomic, assign) BOOL smartInsertDeleteEnabled;
 @property (nonatomic, assign, getter=isContinuousSpellCheckingEnabled) BOOL continuousSpellCheckingEnabled;
 @property (nonatomic, assign, getter=isAutomaticQuoteSubstitutionEnabled) BOOL automaticQuoteSubstitutionEnabled;

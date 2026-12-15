@@ -88,6 +88,10 @@ void _CRAppWindowClosed(void) {
 - (NSArray<NSWindow *> *)windows { return @[]; }
 - (NSAppearance *)effectiveAppearance { return [NSAppearance currentAppearance]; }
 - (NSEvent *)currentEvent { return nil; }
+- (BOOL)isActive { return YES; }
+- (void)orderFrontStandardAboutPanelWithOptions:(NSDictionary *)optionsDictionary {
+    (void)optionsDictionary;
+}
 
 - (void)endSheet:(NSWindow *)sheetWindow {
     [self endSheet:sheetWindow returnCode:NSModalResponseOK];
@@ -266,6 +270,12 @@ static gboolean _cr_alert_close_request_cb(GtkWindow *win, gpointer user_data) {
     if (handler) {
         handler(resp);
     }
+}
+
+- (NSButton *)suppressionButton {
+    static NSButton *btn = nil;
+    if (!btn) btn = [NSButton checkboxWithTitle:@"" target:nil action:NULL];
+    return btn;
 }
 
 @end

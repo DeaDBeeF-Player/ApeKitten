@@ -8,6 +8,9 @@
 + (NSPoint)mouseLocation {
     return NSZeroPoint;
 }
++ (NSUInteger)pressedMouseButtons {
+    return 0;
+}
 + (NSEventModifierFlags)modifierFlags {
     return 0;
 }
@@ -380,6 +383,12 @@ static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *coun
     return nil;
 }
 
+- (NSInteger)indexOfItem:(NSMenuItem *)item {
+    if (!item) return -1;
+    NSUInteger idx = [_items indexOfObject:item];
+    return idx == (NSUInteger)NSNotFound ? -1 : (NSInteger)idx;
+}
+
 + (void)popUpContextMenu:(NSMenu *)menu withEvent:(NSEvent *)event forView:(NSView *)view {
     if (!menu || !view) return;
     GtkWidget *parent = [view _gtkWidget];
@@ -434,6 +443,21 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
     }
     return self;
 }
+
+- (instancetype)initWithNibName:(NSString *)nibNameOrNil bundle:(NSBundle *)nibBundleOrNil {
+    (void)nibNameOrNil; (void)nibBundleOrNil;
+    return [self init];
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    (void)coder;
+    return [self init];
+}
+
+- (BOOL)isViewLoaded { return _viewLoaded; }
+- (void)viewDidLayout {}
+- (void)viewDidAppear {}
+- (void)viewDidDisappear {}
 
 - (void)loadView {
     _view = [[NSView alloc] initWithFrame:NSZeroRect];
@@ -516,11 +540,16 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
     [_window close];
 }
 
+- (BOOL)isWindowLoaded { return _window != nil; }
+- (void)dismissController:(id)sender { (void)sender; [self close]; }
+
 @end
 
 /* --- NSClipView, NSScrollView (GtkScrolledWindow), NSSplitView (GtkPaned), NSToolbar --- */
 
 @implementation NSClipView
+- (NSRect)documentVisibleRect { return self.bounds; }
+- (void)scrollToPoint:(NSPoint)newOrigin { (void)newOrigin; }
 @end
 
 @implementation NSScrollView {
@@ -568,6 +597,14 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
 
 - (NSRect)documentVisibleRect {
     return self.bounds;
+}
+
+- (NSSize)contentSize {
+    return self.bounds.size;
+}
+
+- (void)reflectScrolledClipView:(NSClipView *)cView {
+    (void)cView;
 }
 
 - (void)_syncPolicies {
@@ -714,6 +751,10 @@ static void _cr_toolbar_button_clicked_cb(GtkButton *btn, gpointer user_data) {
     return self;
 }
 
+- (void)removeItemAtIndex:(NSInteger)index {
+    (void)index;
+}
+
 @end
 
 GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *retainedItems) {
@@ -810,6 +851,11 @@ NSPasteboardName const NSPasteboardNameDrag = @"NSDragPboard";
     return self;
 }
 
+- (void)setDraggingFrame:(NSRect)frame contents:(id)contents {
+    (void)contents;
+    _draggingFrame = frame;
+}
+
 @end
 
 @implementation NSDraggingSession {
@@ -869,6 +915,7 @@ static NSMutableDictionary<NSString *, NSPasteboard *> *g_pasteboards = nil;
 
 - (NSPasteboardName)name { return _name; }
 - (NSArray<NSPasteboardType> *)types { return [_dataByType allKeys]; }
+- (NSArray *)pasteboardItems { return @[]; }
 
 - (NSInteger)clearContents {
     [_dataByType removeAllObjects];

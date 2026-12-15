@@ -10,6 +10,7 @@
 @property (readonly, copy) NSString *scheme;
 @property (readonly, copy) NSString *path;
 @property (readonly, copy) NSString *lastPathComponent;
+@property (readonly, copy) NSString *pathExtension;
 @property (readonly, getter=isFileURL) BOOL fileURL;
 
 + (instancetype)URLWithString:(NSString *)URLString;

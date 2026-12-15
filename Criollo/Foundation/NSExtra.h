@@ -94,6 +94,12 @@ typedef NS_ENUM(NSUInteger, NSNumberFormatterBehavior) {
 @property (nonatomic, assign) NSNumberFormatterStyle numberStyle;
 @property (nonatomic, assign) NSNumberFormatterBehavior formatterBehavior;
 @property (nonatomic, assign) BOOL allowsFloats;
+@property (nonatomic, assign) BOOL usesGroupingSeparator;
+@property (nonatomic, assign) BOOL localizesFormat;
+@property (nonatomic, assign) BOOL alwaysShowsDecimalSeparator;
+@property (nonatomic, assign) NSUInteger minimumIntegerDigits;
+@property (nonatomic, assign) NSUInteger maximumIntegerDigits;
+@property (nonatomic, assign) NSUInteger maximumFractionDigits;
 @property (nonatomic, strong) NSNumber *minimum;
 @property (nonatomic, strong) NSNumber *maximum;
 - (NSNumber *)numberFromString:(NSString *)string;

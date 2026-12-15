@@ -202,6 +202,10 @@ static cairo_surface_t *_cr_pixbuf_to_cairo_surface(GdkPixbuf *pb) {
     return d ? [self initWithData:d] : nil;
 }
 
+- (instancetype)initByReferencingFile:(NSString *)fileName {
+    return [self initWithContentsOfFile:fileName];
+}
+
 - (instancetype)initWithData:(NSData *)data {
     if (!data || data.length == 0 || !data.bytes) return nil;
     GdkPixbufLoader *loader = gdk_pixbuf_loader_new();
@@ -248,6 +252,11 @@ static cairo_surface_t *_cr_pixbuf_to_cairo_surface(GdkPixbuf *pb) {
     }
 }
 
+- (void)lockFocusFlipped:(BOOL)flipped {
+    (void)flipped;
+    [self lockFocus];
+}
+
 - (void)unlockFocus {
     NSGraphicsContext *ctx = [NSGraphicsContext currentContext];
     cairo_t *cr = ctx ? (cairo_t *)ctx.CGContext : NULL;
@@ -256,8 +265,33 @@ static cairo_surface_t *_cr_pixbuf_to_cairo_surface(GdkPixbuf *pb) {
     if (_surface) cairo_surface_flush(_surface);
 }
 
+- (void)addRepresentation:(id)imageRep {
+    (void)imageRep;
+}
+
 - (void)drawInRect:(NSRect)rect {
     [self drawInRect:rect fromRect:NSZeroRect operation:2 fraction:1.0];
+}
+
+- (void)drawAtPoint:(NSPoint)point
+           fromRect:(NSRect)fromRect
+          operation:(NSUInteger)op
+           fraction:(CGFloat)delta {
+    [self drawInRect:NSMakeRect(point.x, point.y, _size.width, _size.height)
+            fromRect:fromRect
+           operation:op
+            fraction:delta];
+}
+
+- (void)drawInRect:(NSRect)dstSpacePortionRect
+          fromRect:(NSRect)srcSpacePortionRect
+         operation:(NSUInteger)op
+          fraction:(CGFloat)delta
+    respectFlipped:(BOOL)respectContextIsFlipped
+             hints:(NSDictionary *)hints {
+    (void)respectContextIsFlipped;
+    (void)hints;
+    [self drawInRect:dstSpacePortionRect fromRect:srcSpacePortionRect operation:op fraction:delta];
 }
 
 - (void)drawInRect:(NSRect)dstSpacePortionRect

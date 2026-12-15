@@ -30,6 +30,8 @@ NSString *const kCIInputRadiusKey = @"inputRadius";
     return nil;
 }
 
+- (void)setDefaults {}
+
 - (void)setValue:(id)value forKey:(NSString *)key {
     (void)value;
     (void)key;

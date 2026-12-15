@@ -5,9 +5,11 @@
 #import <stdint.h>
 #import <stdbool.h>
 #import <stdlib.h>
+#import <stdio.h>
 #import <string.h>
 #import <ctype.h>
 #import <math.h>
+#import <assert.h>
 #import <objc/objc.h>
 
 #ifndef NSInteger

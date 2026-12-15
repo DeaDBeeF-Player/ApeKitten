@@ -35,6 +35,9 @@ typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
 @property (nonatomic, weak) id<NSApplicationDelegate> delegate;
 @property (nonatomic, strong) NSMenu *mainMenu;
 @property (nonatomic, strong) NSMenu *windowsMenu;
+@property (nonatomic, strong) NSMenu *servicesMenu;
+@property (nonatomic, strong) NSMenu *helpMenu;
+@property (nonatomic, readonly, getter=isActive) BOOL active;
 @property (nonatomic, readonly, strong) NSWindow *mainWindow;
 @property (nonatomic, readonly, strong) NSWindow *keyWindow;
 @property (nonatomic, readonly, copy) NSArray<NSWindow *> *windows;
@@ -53,6 +56,7 @@ typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
 - (void)stopModal;
 - (void)stopModalWithCode:(NSInteger)returnCode;
 - (BOOL)sendAction:(SEL)action to:(id)target from:(id)sender;
+- (void)orderFrontStandardAboutPanelWithOptions:(NSDictionary *)optionsDictionary;
 
 @end
 

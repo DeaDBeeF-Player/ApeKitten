@@ -6,8 +6,11 @@
 #import <Foundation/NSError.h>
 #import <Foundation/NSURL.h>
 
+@class NSURLRequest;
+
 @interface NSURLResponse : NSObject
 @property (readonly, strong) NSURL *URL;
+@property (readonly, copy) NSString *MIMEType;
 @end
 
 @interface NSURLSessionDataTask : NSObject
@@ -21,6 +24,8 @@
 
 - (NSURLSessionDataTask *)dataTaskWithURL:(NSURL *)url
                         completionHandler:(void (^)(NSData *data, NSURLResponse *response, NSError *error))completionHandler;
+- (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request
+                            completionHandler:(void (^)(NSData *data, NSURLResponse *response, NSError *error))completionHandler;
 
 @end
 

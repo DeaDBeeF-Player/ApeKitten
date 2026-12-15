@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import <objc/runtime.h>
 #import <math.h>
 #import <stdio.h>
 #import <stdlib.h>
@@ -264,6 +265,39 @@ typedef enum {
     free(_items);
 }
 
+- (NSArray *)subarrayWithRange:(NSRange)range {
+    NSMutableArray *res = [NSMutableArray array];
+    NSUInteger end = range.location + range.length;
+    if (end > _count) end = _count;
+    for (NSUInteger i = range.location; i < end; i++) {
+        [res addObject:(__bridge id)_items[i]];
+    }
+    return res;
+}
+
+- (NSArray *)arrayByAddingObject:(id)anObject {
+    NSMutableArray *res = [NSMutableArray arrayWithArray:self];
+    if (anObject) [res addObject:anObject];
+    return res;
+}
+
+- (NSArray *)sortedArrayUsingSelector:(SEL)comparator {
+    return [self sortedArrayUsingComparator:^NSComparisonResult(id obj1, id obj2) {
+        if (!obj1 || !comparator) return NSOrderedSame;
+        IMP imp = class_getMethodImplementation(object_getClass(obj1), comparator);
+        if (!imp) return NSOrderedSame;
+        return ((NSComparisonResult (*)(id, SEL, id))(void *)imp)(obj1, comparator, obj2);
+    }];
+}
+
+- (void)enumerateObjectsUsingBlock:(void (^)(id obj, NSUInteger idx, BOOL *stop))block {
+    if (!block) return;
+    BOOL stop = NO;
+    for (NSUInteger i = 0; i < _count && !stop; i++) {
+        block((__bridge id)_items[i], i, &stop);
+    }
+}
+
 - (NSUInteger)count {
     return _count;
 }
@@ -360,6 +394,30 @@ typedef enum {
 @end
 
 @implementation NSMutableArray
+
+- (void)addObjectsFromArray:(NSArray *)otherArray {
+    for (id obj in otherArray) {
+        [self addObject:obj];
+    }
+}
+
+- (void)removeObjectsAtIndexes:(NSIndexSet *)indexes {
+    if (!indexes || indexes.count == 0) return;
+    NSMutableArray *kept = [NSMutableArray array];
+    for (NSUInteger i = 0; i < _count; i++) {
+        if (![indexes containsIndex:i]) {
+            [kept addObject:(__bridge id)_items[i]];
+        }
+    }
+    [self removeAllObjects];
+    [self addObjectsFromArray:kept];
+}
+
+- (void)sortUsingComparator:(NSComparator)cmptr {
+    NSArray *sorted = [self sortedArrayUsingComparator:cmptr];
+    [self removeAllObjects];
+    [self addObjectsFromArray:sorted];
+}
 
 + (instancetype)arrayWithCapacity:(NSUInteger)numItems {
     return [[self alloc] initWithCapacity:numItems];
@@ -671,9 +729,20 @@ typedef enum {
 }
 
 + (instancetype)indexSetWithIndex:(NSUInteger)value {
-    NSMutableIndexSet *s = [[NSMutableIndexSet alloc] init];
-    [s addIndex:value];
-    return s;
+    return [[self alloc] initWithIndex:value];
+}
+
+- (instancetype)initWithIndex:(NSUInteger)value {
+    self = [super init];
+    if (self) {
+        _indices = (NSUInteger *)malloc(sizeof(NSUInteger));
+        if (_indices) {
+            _indices[0] = value;
+            _count = 1;
+            _capacity = 1;
+        }
+    }
+    return self;
 }
 
 + (instancetype)indexSetWithIndexesInRange:(NSRange)range {

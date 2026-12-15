@@ -31,6 +31,8 @@ typedef NS_ENUM(NSUInteger, NSEventType) {
 typedef NSUInteger NSEventMask;
 static const NSEventMask NSEventMaskLeftMouseDown    = 1UL << NSEventTypeLeftMouseDown;
 static const NSEventMask NSEventMaskLeftMouseDragged = 1UL << NSEventTypeLeftMouseDragged;
+static const NSEventMask NSEventMaskKeyDown          = 1UL << NSEventTypeKeyDown;
+static const NSEventMask NSEventMaskFlagsChanged     = 1UL << 12;
 static const NSEventMask NSEventMaskAny              = NSUIntegerMax;
 
 typedef NS_OPTIONS(NSUInteger, NSEventPhase) {
@@ -59,9 +61,12 @@ typedef NS_OPTIONS(NSUInteger, NSEventPhase) {
 @property (nonatomic, assign) CGFloat scrollingDeltaX;
 @property (nonatomic, assign) CGFloat scrollingDeltaY;
 @property (nonatomic, assign) BOOL hasPreciseScrollingDeltas;
+@property (nonatomic, assign, getter=isDirectionInvertedFromDevice) BOOL directionInvertedFromDevice;
 @property (nonatomic, assign) NSEventPhase phase;
+@property (nonatomic, assign) NSEventPhase momentumPhase;
 
 + (NSPoint)mouseLocation;
++ (NSUInteger)pressedMouseButtons;
 + (id)addLocalMonitorForEventsMatchingMask:(NSEventMask)mask handler:(NSEvent *(^)(NSEvent *event))block;
 + (void)removeMonitor:(id)eventMonitor;
 

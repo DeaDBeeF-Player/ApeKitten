@@ -54,6 +54,10 @@
     return self == object;
 }
 
+- (BOOL)isNotEqualTo:(id)object {
+    return ![self isEqual:object];
+}
+
 - (NSUInteger)hash {
     return (NSUInteger)(uintptr_t)(__bridge void *)self;
 }
@@ -410,6 +414,46 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
     const char *s = [self UTF8String];
     if (!s) return [NSData data];
     return [NSData dataWithBytes:s length:strlen(s)];
+}
+
++ (instancetype)stringWithContentsOfFile:(NSString *)path encoding:(NSUInteger)enc error:(NSError **)error {
+    NSData *d = [NSData dataWithContentsOfFile:path];
+    if (!d) {
+        if (error) *error = [NSError errorWithDomain:@"NSCocoaErrorDomain" code:260 userInfo:nil];
+        return nil;
+    }
+    return [[self alloc] initWithData:d encoding:enc];
+}
+
+- (NSString *)stringByAppendingFormat:(NSString *)format, ... {
+    va_list ap;
+    va_start(ap, format);
+    NSString *tail = _cr_format_string(format, ap);
+    va_end(ap);
+    return [self stringByAppendingString:tail];
+}
+
+- (NSString *)stringByAppendingPathExtension:(NSString *)str {
+    if (!str || str.length == 0) return [self copy];
+    return [NSString stringWithFormat:@"%@.%@", self, str];
+}
+
+- (NSComparisonResult)caseInsensitiveCompare:(NSString *)string {
+    if (!string) return NSOrderedDescending;
+    int r = strcasecmp([self UTF8String], [string UTF8String]);
+    if (r < 0) return NSOrderedAscending;
+    if (r > 0) return NSOrderedDescending;
+    return NSOrderedSame;
+}
+
+- (NSComparisonResult)localizedStandardCompare:(NSString *)string {
+    return [self caseInsensitiveCompare:string];
+}
+
+- (NSUInteger)lengthOfBytesUsingEncoding:(NSUInteger)enc {
+    (void)enc;
+    const char *s = [self UTF8String];
+    return s ? (NSUInteger)strlen(s) : 0;
 }
 
 - (NSString *)substringFromIndex:(NSUInteger)from {

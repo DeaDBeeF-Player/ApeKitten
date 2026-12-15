@@ -8,12 +8,18 @@
 @interface NSViewController : NSResponder
 
 @property (nonatomic, strong) NSView *view;
+@property (nonatomic, readonly, getter=isViewLoaded) BOOL viewLoaded;
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, readonly, copy) NSArray<NSViewController *> *childViewControllers;
 @property (nonatomic, readonly, weak) NSViewController *parentViewController;
 
+- (instancetype)initWithNibName:(NSString *)nibNameOrNil bundle:(NSBundle *)nibBundleOrNil;
+- (instancetype)initWithCoder:(NSCoder *)coder;
 - (void)loadView;
 - (void)viewDidLoad;
+- (void)viewDidLayout;
+- (void)viewDidAppear;
+- (void)viewDidDisappear;
 - (void)addChildViewController:(NSViewController *)childViewController;
 - (void)removeFromParentViewController;
 
@@ -24,12 +30,15 @@
 @property (nonatomic, strong) NSWindow *window;
 @property (nonatomic, strong) NSViewController *contentViewController;
 @property (nonatomic, copy) NSString *windowFrameAutosaveName;
+@property (nonatomic, assign) BOOL shouldCascadeWindows;
+@property (nonatomic, readonly, getter=isWindowLoaded) BOOL windowLoaded;
 
 - (instancetype)initWithWindow:(NSWindow *)window;
 - (instancetype)initWithWindowNibName:(NSString *)windowNibName;
 - (void)windowDidLoad;
 - (void)showWindow:(id)sender;
 - (void)close;
+- (void)dismissController:(id)sender;
 
 @end
 

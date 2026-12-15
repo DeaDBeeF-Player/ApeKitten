@@ -16,6 +16,8 @@
 @property (nonatomic, assign) NSUInteger lineBreakMode;
 @property (nonatomic, assign) NSUInteger controlSize;
 @property (nonatomic, copy) NSString *stringValue;
+@property (nonatomic, copy) NSAttributedString *attributedStringValue;
+@property (nonatomic, strong) NSFormatter *formatter;
 @property (nonatomic, assign) double doubleValue;
 @property (nonatomic, assign) float floatValue;
 @property (nonatomic, assign) NSInteger integerValue;

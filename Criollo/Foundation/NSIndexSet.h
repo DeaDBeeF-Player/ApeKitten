@@ -12,6 +12,7 @@
 + (instancetype)indexSet;
 + (instancetype)indexSetWithIndex:(NSUInteger)value;
 + (instancetype)indexSetWithIndexesInRange:(NSRange)range;
+- (instancetype)initWithIndex:(NSUInteger)value;
 
 - (BOOL)containsIndex:(NSUInteger)value;
 - (NSUInteger)indexGreaterThanIndex:(NSUInteger)value;

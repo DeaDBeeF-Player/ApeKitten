@@ -6,17 +6,23 @@
 
 @interface NSClipView : NSView
 @property (nonatomic, strong) NSView *documentView;
+@property (nonatomic, assign) BOOL drawsBackground;
+@property (nonatomic, assign) BOOL copiesOnScroll;
+@property (nonatomic, readonly) NSRect documentVisibleRect;
+- (void)scrollToPoint:(NSPoint)newOrigin;
 @end
 
 @interface NSScrollView : NSView
 @property (nonatomic, strong) NSView *documentView;
 @property (nonatomic, strong) NSClipView *contentView;
+@property (nonatomic, readonly) NSSize contentSize;
 @property (nonatomic, assign) BOOL hasVerticalScroller;
 @property (nonatomic, assign) BOOL hasHorizontalScroller;
 @property (nonatomic, assign) BOOL autohidesScrollers;
 @property (nonatomic, assign) NSUInteger borderType;
 @property (nonatomic, assign) BOOL drawsBackground;
 @property (nonatomic, readonly) NSRect documentVisibleRect;
+- (void)reflectScrolledClipView:(NSClipView *)cView;
 @end
 
 @interface NSSplitView : NSView
@@ -52,6 +58,7 @@ extern NSToolbarItemIdentifier const NSToolbarToggleSidebarItemIdentifier;
 @property (nonatomic, assign) NSSize minSize;
 @property (nonatomic, assign) NSSize maxSize;
 @property (nonatomic, assign) NSInteger visibilityPriority;
+@property (nonatomic, assign, getter=isBordered) BOOL bordered;
 @property (nonatomic, assign, getter=isEnabled) BOOL enabled;
 - (instancetype)initWithItemIdentifier:(NSToolbarItemIdentifier)itemIdentifier;
 @end
@@ -71,12 +78,14 @@ extern NSToolbarItemIdentifier const NSToolbarToggleSidebarItemIdentifier;
 @property (readonly, copy) NSString *identifier;
 @property (nonatomic, weak) id<NSToolbarDelegate> delegate;
 @property (nonatomic, assign) BOOL allowsUserCustomization;
+@property (nonatomic, assign) BOOL allowsDisplayModeCustomization;
 @property (nonatomic, assign) BOOL autosavesConfiguration;
 @property (nonatomic, assign) NSUInteger displayMode;
 @property (nonatomic, assign) NSUInteger sizeMode;
 @property (nonatomic, assign) BOOL showsBaselineSeparator;
 @property (nonatomic, copy) NSToolbarItemIdentifier selectedItemIdentifier;
 - (instancetype)initWithIdentifier:(NSString *)identifier;
+- (void)removeItemAtIndex:(NSInteger)index;
 @end
 
 #endif /* CRIOLLO_APPKIT_NSCONTAINERS_H */

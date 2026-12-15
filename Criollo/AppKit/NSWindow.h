@@ -48,6 +48,7 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
 @class NSButton;
 @class NSViewController;
 @class NSScreen;
+@class NSColor;
 
 @interface NSWindow : NSResponder
 
@@ -71,6 +72,15 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
 @property (nonatomic, readonly, strong) NSUndoManager *undoManager;
 @property (nonatomic, readonly, strong) id contentLayoutGuide;
 @property (nonatomic, assign) CGFloat alphaValue;
+@property (nonatomic, assign, getter=isOpaque) BOOL opaque;
+@property (nonatomic, assign) NSInteger level;
+@property (nonatomic, assign) BOOL ignoresMouseEvents;
+@property (nonatomic, assign) BOOL hasShadow;
+@property (nonatomic, copy) NSString *identifier;
+@property (nonatomic, readonly, weak) NSResponder *firstResponder;
+@property (nonatomic, strong) NSColor *backgroundColor;
+@property (nonatomic, readonly) NSRect contentLayoutRect;
+@property (nonatomic, readonly, strong) NSWindow *attachedSheet;
 @property (nonatomic, assign, getter=isExcludedFromWindowsMenu) BOOL excludedFromWindowsMenu;
 @property (nonatomic, assign, getter=isReleasedWhenClosed) BOOL releasedWhenClosed;
 @property (nonatomic, assign) BOOL hidesOnDeactivate;
@@ -97,10 +107,17 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
 - (void)orderOut:(id)sender;
 - (NSPoint)convertPointFromScreen:(NSPoint)point;
 - (NSPoint)convertPointToScreen:(NSPoint)point;
+- (NSRect)convertRectFromScreen:(NSRect)rect;
+- (NSRect)convertRectToScreen:(NSRect)rect;
+- (NSRect)frameRectForContentRect:(NSRect)contentRect;
 - (BOOL)makeFirstResponder:(NSResponder *)responder;
 - (void)close;
 - (void)setFrame:(NSRect)frameRect display:(BOOL)flag;
+- (void)setFrame:(NSRect)frameRect display:(BOOL)displayFlag animate:(BOOL)animateFlag;
 - (void)setContentSize:(NSSize)size;
+- (void)sendEvent:(NSEvent *)event;
+- (void)recalculateKeyViewLoop;
+- (NSEvent *)nextEventMatchingMask:(NSEventMask)mask;
 - (void)beginSheet:(NSWindow *)sheetWindow completionHandler:(void (^)(NSModalResponse returnCode))handler;
 - (void)endSheet:(NSWindow *)sheetWindow;
 - (void)endSheet:(NSWindow *)sheetWindow returnCode:(NSModalResponse)returnCode;

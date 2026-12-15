@@ -7,6 +7,7 @@
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSData.h>
 #import <Foundation/NSError.h>
+#import <Foundation/NSURL.h>
 
 @interface NSFileManager : NSObject
 + (NSFileManager *)defaultManager;
@@ -17,6 +18,14 @@
   withIntermediateDirectories:(BOOL)createIntermediates
                    attributes:(NSDictionary *)attributes
                         error:(NSError **)error;
+- (BOOL)createDirectoryAtURL:(NSURL *)url
+ withIntermediateDirectories:(BOOL)createIntermediates
+                  attributes:(NSDictionary *)attributes
+                       error:(NSError **)error;
+- (NSArray<NSURL *> *)contentsOfDirectoryAtURL:(NSURL *)url
+                    includingPropertiesForKeys:(NSArray *)keys
+                                       options:(NSUInteger)mask
+                                         error:(NSError **)error;
 - (BOOL)removeItemAtPath:(NSString *)path error:(NSError **)error;
 @end
 
@@ -24,7 +33,10 @@
 + (NSBundle *)mainBundle;
 @property (readonly, copy) NSString *bundlePath;
 @property (readonly, copy) NSString *resourcePath;
+@property (readonly, copy) NSURL *resourceURL;
 - (NSString *)pathForResource:(NSString *)name ofType:(NSString *)ext;
+- (NSURL *)URLForResource:(NSString *)name withExtension:(NSString *)ext;
+- (id)objectForInfoDictionaryKey:(NSString *)key;
 - (NSString *)localizedStringForKey:(NSString *)key value:(NSString *)value table:(NSString *)tableName;
 @end
 
@@ -67,6 +79,8 @@ enum {
 @interface NSUndoManager : NSObject
 @property (readonly) BOOL canUndo;
 @property (readonly) BOOL canRedo;
+@property (readonly, getter=isUndoing) BOOL undoing;
+@property (readonly, getter=isRedoing) BOOL redoing;
 @property (readonly, copy) NSString *undoActionName;
 @property (readonly, copy) NSString *redoActionName;
 - (void)registerUndoWithTarget:(id)target selector:(SEL)selector object:(id)anObject;
@@ -109,6 +123,8 @@ extern NSString *const NSParagraphStyleAttributeName;
 @interface NSMutableAttributedString : NSAttributedString
 - (void)appendAttributedString:(NSAttributedString *)attrString;
 - (void)setAttributedString:(NSAttributedString *)attrString;
+- (void)addAttribute:(NSString *)name value:(id)value range:(NSRange)range;
+- (void)addAttributes:(NSDictionary<NSString *, id> *)attrs range:(NSRange)range;
 @end
 
 #endif /* CRIOLLO_FOUNDATION_NSSERVICES_H */

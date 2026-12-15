@@ -424,6 +424,20 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
 }
 
 - (BOOL)isHidden { return _hidden; }
+- (BOOL)isHiddenOrHasHiddenAncestor {
+    NSView *cur = self;
+    while (cur) {
+        if (cur->_hidden) return YES;
+        cur = cur->_superview;
+    }
+    return NO;
+}
+- (id)safeAreaLayoutGuide {
+    NSLayoutGuide *g = [[NSLayoutGuide alloc] init];
+    g.owningView = self;
+    return g;
+}
+- (NSEdgeInsets)safeAreaInsets { return NSEdgeInsetsMake(0, 0, 0, 0); }
 - (void)setHidden:(BOOL)hidden {
     _hidden = hidden;
     if (_gtkWidget) {
@@ -475,6 +489,28 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
 
 - (void)layout {}
 - (void)layoutSubtreeIfNeeded { [self layout]; }
+- (void)invalidateIntrinsicContentSize {}
+- (void)setFrameSize:(NSSize)newSize {
+    _frame.size = newSize;
+}
+- (NSView *)hitTest:(NSPoint)point {
+    return NSPointInRect(point, _frame) ? self : nil;
+}
+- (void)didAddSubview:(NSView *)subview { (void)subview; }
+- (BOOL)autoscroll:(NSEvent *)event { (void)event; return NO; }
+- (void)addTrackingArea:(id)trackingArea { (void)trackingArea; }
+- (void)removeTrackingArea:(id)trackingArea { (void)trackingArea; }
+- (id)bitmapImageRepForCachingDisplayInRect:(NSRect)rect {
+    return [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+                                                   pixelsWide:(NSInteger)(rect.size.width > 1 ? rect.size.width : 1)
+                                                   pixelsHigh:(NSInteger)(rect.size.height > 1 ? rect.size.height : 1)
+                                                bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+                                               colorSpaceName:@"NSCalibratedRGBColorSpace"
+                                                  bytesPerRow:0 bitsPerPixel:32];
+}
+- (void)cacheDisplayInRect:(NSRect)rect toBitmapImageRep:(id)bitmapImageRep {
+    (void)rect; (void)bitmapImageRep;
+}
 - (void)scrollPoint:(NSPoint)point { (void)point; }
 - (instancetype)animator { return self; }
 - (BOOL)isFlipped { return NO; }
@@ -578,6 +614,8 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
 
 - (NSLayoutXAxisAnchor *)leadingAnchor { return [self _xAnchor:_CRAnchorLeading]; }
 - (NSLayoutXAxisAnchor *)trailingAnchor { return [self _xAnchor:_CRAnchorTrailing]; }
+- (NSLayoutXAxisAnchor *)leftAnchor { return [self _xAnchor:_CRAnchorLeading]; }
+- (NSLayoutXAxisAnchor *)rightAnchor { return [self _xAnchor:_CRAnchorTrailing]; }
 - (NSLayoutYAxisAnchor *)topAnchor { return [self _yAnchor:_CRAnchorTop]; }
 - (NSLayoutYAxisAnchor *)bottomAnchor { return [self _yAnchor:_CRAnchorBottom]; }
 - (NSLayoutXAxisAnchor *)centerXAnchor { return [self _xAnchor:_CRAnchorCenterX]; }
@@ -1500,6 +1538,34 @@ static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
 - (NSPoint)convertPointToScreen:(NSPoint)point {
     return point;
 }
+
+- (NSRect)convertRectFromScreen:(NSRect)rect {
+    return rect;
+}
+
+- (NSRect)convertRectToScreen:(NSRect)rect {
+    return rect;
+}
+
+- (NSRect)frameRectForContentRect:(NSRect)contentRect {
+    return contentRect;
+}
+
+- (NSRect)contentLayoutRect {
+    return _contentView ? _contentView.bounds : self.frame;
+}
+
+- (NSWindow *)attachedSheet { return nil; }
+- (NSResponder *)firstResponder { return self; }
+
+- (void)setFrame:(NSRect)frameRect display:(BOOL)displayFlag animate:(BOOL)animateFlag {
+    (void)animateFlag;
+    [self setFrame:frameRect display:displayFlag];
+}
+
+- (void)sendEvent:(NSEvent *)event { (void)event; }
+- (void)recalculateKeyViewLoop {}
+- (NSEvent *)nextEventMatchingMask:(NSEventMask)mask { (void)mask; return nil; }
 
 - (BOOL)isKeyWindow {
     return (_gtkWindow && gtk_window_is_active(GTK_WINDOW(_gtkWindow))) ? YES : NO;

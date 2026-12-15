@@ -9,12 +9,24 @@
 
 @implementation NSCharacterSet
 
++ (NSCharacterSet *)whitespaceCharacterSet {
+    static NSCharacterSet *shared = nil;
+    if (!shared) {
+        shared = [[NSCharacterSet alloc] init];
+    }
+    return shared;
+}
+
 + (NSCharacterSet *)whitespaceAndNewlineCharacterSet {
     static NSCharacterSet *shared = nil;
     if (!shared) {
         shared = [[NSCharacterSet alloc] init];
     }
     return shared;
+}
+
+- (BOOL)characterIsMember:(unichar)aCharacter {
+    return (aCharacter == ' ' || aCharacter == '\t' || aCharacter == '\n' || aCharacter == '\r') ? YES : NO;
 }
 
 @end
@@ -139,6 +151,10 @@ NSString *const NSLocalizedDescriptionKey = @"NSLocalizedDescription";
     return err;
 }
 
+- (NSString *)localizedDescription {
+    return [NSString stringWithFormat:@"%@ (%ld)", _domain ?: @"Error", (long)_code];
+}
+
 @end
 
 /* --- NSURL --- */
@@ -199,6 +215,10 @@ NSString *const NSLocalizedDescriptionKey = @"NSLocalizedDescription";
 
 - (NSString *)lastPathComponent {
     return _path ? [_path lastPathComponent] : [_absoluteString lastPathComponent];
+}
+
+- (NSString *)pathExtension {
+    return _path ? [_path pathExtension] : [_absoluteString pathExtension];
 }
 
 - (NSURL *)URLByAppendingPathComponent:(NSString *)pathComponent {
@@ -368,6 +388,11 @@ static void *_cr_session_worker(void *arg) {
 - (NSURLSessionDataTask *)dataTaskWithURL:(NSURL *)url
                         completionHandler:(void (^)(NSData *data, NSURLResponse *response, NSError *error))completionHandler {
     return [[NSURLSessionDataTask alloc] _initWithURL:url completion:completionHandler];
+}
+
+- (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request
+                            completionHandler:(void (^)(NSData *data, NSURLResponse *response, NSError *error))completionHandler {
+    return [self dataTaskWithURL:request.URL completionHandler:completionHandler];
 }
 
 @end

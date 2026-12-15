@@ -17,6 +17,7 @@ typedef NS_ENUM(NSUInteger, NSTickMarkPosition) {
 @property (nonatomic, assign) NSInteger numberOfTickMarks;
 @property (nonatomic, assign) NSTickMarkPosition tickMarkPosition;
 @property (nonatomic, assign) BOOL allowsTickMarkValuesOnly;
+@property (nonatomic, assign, getter=isVertical) BOOL vertical;
 
 + (instancetype)sliderWithValue:(double)value
                        minValue:(double)minValue

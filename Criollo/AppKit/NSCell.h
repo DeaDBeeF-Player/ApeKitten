@@ -13,6 +13,7 @@
 @property (nonatomic, assign) BOOL truncatesLastVisibleLine;
 @property (nonatomic, assign) NSUInteger controlSize;
 @property (nonatomic, strong) NSFont *font;
+@property (nonatomic, strong) NSFormatter *formatter;
 @property (nonatomic, assign) BOOL usesSingleLineMode;
 @end
 

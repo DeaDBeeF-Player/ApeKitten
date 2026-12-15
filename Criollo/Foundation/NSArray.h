@@ -5,6 +5,7 @@
 
 @class NSString;
 @class NSMutableArray;
+@class NSIndexSet;
 
 @interface NSArray<ObjectType> : NSObject <NSFastEnumeration>
 
@@ -24,6 +25,10 @@
 - (NSUInteger)indexOfObject:(ObjectType)anObject;
 - (BOOL)containsObject:(ObjectType)anObject;
 - (NSArray<ObjectType> *)sortedArrayUsingComparator:(NSComparator)cmptr;
+- (NSArray<ObjectType> *)sortedArrayUsingSelector:(SEL)comparator;
+- (NSArray<ObjectType> *)subarrayWithRange:(NSRange)range;
+- (NSArray<ObjectType> *)arrayByAddingObject:(ObjectType)anObject;
+- (void)enumerateObjectsUsingBlock:(void (^)(ObjectType obj, NSUInteger idx, BOOL *stop))block;
 - (NSString *)componentsJoinedByString:(NSString *)separator;
 - (NSMutableArray *)mutableCopy;
 
@@ -34,13 +39,16 @@
 + (instancetype)arrayWithCapacity:(NSUInteger)numItems;
 - (instancetype)initWithCapacity:(NSUInteger)numItems;
 - (void)addObject:(ObjectType)anObject;
+- (void)addObjectsFromArray:(NSArray<ObjectType> *)otherArray;
 - (void)insertObject:(ObjectType)anObject atIndex:(NSUInteger)index;
 - (void)removeObject:(ObjectType)anObject;
 - (void)removeObjectAtIndex:(NSUInteger)index;
+- (void)removeObjectsAtIndexes:(NSIndexSet *)indexes;
 - (void)removeLastObject;
 - (void)removeAllObjects;
 - (void)replaceObjectAtIndex:(NSUInteger)index withObject:(ObjectType)anObject;
 - (void)setObject:(ObjectType)obj atIndexedSubscript:(NSUInteger)idx;
+- (void)sortUsingComparator:(NSComparator)cmptr;
 
 @end
 

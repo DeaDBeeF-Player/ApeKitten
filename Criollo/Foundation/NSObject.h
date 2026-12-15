@@ -18,6 +18,7 @@ typedef struct {
 
 @protocol NSObject
 - (BOOL)isEqual:(id)object;
+- (BOOL)isNotEqualTo:(id)object;
 - (NSUInteger)hash;
 - (Class)class;
 - (id)self;

@@ -13,6 +13,7 @@
 + (NSBezierPath *)bezierPathWithRoundedRect:(NSRect)rect xRadius:(CGFloat)xRadius yRadius:(CGFloat)yRadius;
 + (NSBezierPath *)bezierPathWithOvalInRect:(NSRect)rect;
 + (void)fillRect:(NSRect)rect;
++ (void)strokeRect:(NSRect)rect;
 + (void)strokeLineFromPoint:(NSPoint)point1 toPoint:(NSPoint)point2;
 
 - (void)moveToPoint:(NSPoint)point;

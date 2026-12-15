@@ -52,18 +52,23 @@ typedef NS_OPTIONS(NSUInteger, NSDragOperation) {
 - (NSPasteboard *)draggingPasteboard;
 - (NSPoint)draggingLocation;
 - (NSDragOperation)draggingSourceOperationMask;
+- (id)draggingSource;
 @end
 
 @interface NSDraggingItem : NSObject
 @property (nonatomic, readonly, strong) id<NSPasteboardWriting> item;
 @property (nonatomic, assign) NSRect draggingFrame;
 - (instancetype)initWithPasteboardWriter:(id<NSPasteboardWriting>)pasteboardWriter;
+- (void)setDraggingFrame:(NSRect)frame contents:(id)contents;
 @end
 
 @interface NSDraggingSession : NSObject <NSDraggingInfo>
 @property (nonatomic, readonly, strong) NSPasteboard *draggingPasteboard;
 @property (nonatomic, assign) NSPoint draggingLocation;
 @property (nonatomic, assign) NSDragOperation draggingSourceOperationMask;
+@property (nonatomic, assign) NSInteger draggingFormation;
+@property (nonatomic, assign) BOOL animatesToStartingPositionsOnCancelOrFail;
+@property (nonatomic, weak) id draggingSource;
 @end
 
 @protocol NSDraggingSource <NSObject>
@@ -83,6 +88,7 @@ sourceOperationMaskForDraggingContext:(NSDraggingContext)context;
 
 @property (readonly, copy) NSPasteboardName name;
 @property (readonly, copy) NSArray<NSPasteboardType> *types;
+@property (readonly, copy) NSArray *pasteboardItems;
 
 + (NSPasteboard *)generalPasteboard;
 + (NSPasteboard *)pasteboardWithName:(NSPasteboardName)name;
