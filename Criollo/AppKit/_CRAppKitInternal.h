@@ -68,6 +68,7 @@ extern NSWindow *_CRActiveWindow(void);
 @interface NSView (CRLayout)
 - (void)_addConstraint:(NSLayoutConstraint *)constraint;
 - (void)_layoutSubviewsWidth:(int)W height:(int)H;
+- (void)_noteAllocatedWidth:(int)W height:(int)H;
 - (NSRect)_autoresizedFrameForParentWidth:(int)W height:(int)H;
 /* Mouse events carry window coordinates (Y up); these map from and to this view's widget (Y down) */
 - (NSPoint)_windowPointFromGtkX:(double)x y:(double)y;

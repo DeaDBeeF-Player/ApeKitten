@@ -1083,6 +1083,9 @@ static void _cr_al_size_allocate(GtkWidget *widget, int width, int height, int b
     _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
     if (self->objc_container && width > 1 && height > 1) {
         NSView *view = (__bridge NSView *)self->objc_container;
+        /* A view GTK sizes by itself (a scroll view's document view) has no allocated frame from the layout
+           code: its frame is what GTK gave it, which is what programs read to draw across the view */
+        [view _noteAllocatedWidth:width height:height];
         [view _layoutSubviewsWidth:width height:height];
     }
 }
@@ -1280,6 +1283,12 @@ extern NSWindow *_cr_window_for_widget(GtkWidget *widget);
 
 - (void)_setMaxRequestedWidth:(int)width { _maxRequestedWidth = width; }
 - (int)_maxRequestedWidth { return _maxRequestedWidth; }
+
+- (void)_noteAllocatedWidth:(int)w height:(int)h {
+    if ((int)_frame.size.width != w || (int)_frame.size.height != h) {
+        _frame.size = NSMakeSize((CGFloat)w, (CGFloat)h);
+    }
+}
 
 - (void)_allocateInParentX:(int)x y:(int)y width:(int)w height:(int)h {
     if (w < 1) w = 1;
