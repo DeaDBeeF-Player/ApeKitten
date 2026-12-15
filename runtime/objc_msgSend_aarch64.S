@@ -7,7 +7,12 @@
 .align 4
 .global objc_msgSend
 .type objc_msgSend, %function
+/* On aarch64 a struct return uses x8 for the result address and the receiver stays in x0,
+ * so objc_msgSend_stret is the same entry point as objc_msgSend. */
+.global objc_msgSend_stret
+.type objc_msgSend_stret, %function
 
+objc_msgSend_stret:
 objc_msgSend:
     /* If self (x0) == nil, return 0 */
     cbz     x0, .Lnil_receiver
