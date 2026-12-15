@@ -1043,6 +1043,9 @@ typedef struct {
     }
 }
 
+/* The window a widget is in, found through its GTK root, for views that are not linked as subviews (tab pages) */
+extern NSWindow *_cr_window_for_widget(GtkWidget *widget);
+
 /* A point in this widget's GTK space (top left origin), as the position of a mouse event, in window space */
 - (NSPoint)_windowPointFromGtkX:(double)x y:(double)y {
     GtkWidget *w = _gtkWidget;
@@ -1327,6 +1330,34 @@ retry:;
             if (explicitHeight) continue;
             double h = b->bottom - b->y;
             if (h < (double)b->prefH) deficit += (double)b->prefH - h;
+        }
+        /* Rows that are not pinned to the bottom just run past it. On a tab page, where the content would be
+           drawn outside the tab view's frame, ask the window for the missing height: the tab view is then
+           made taller by the next layout. Not inside a scroll view, whose document is meant to be taller. */
+        if (deficit < 1.0 && constraintCount > 0) {
+            BOOL inTab = NO, inScroll = NO;
+            /* A tab page is not linked to its tab view as a subview, so look at the GTK parents */
+            for (GtkWidget *p = _gtkWidget; p; p = gtk_widget_get_parent(p)) {
+                if (GTK_IS_SCROLLED_WINDOW(p)) { inScroll = YES; break; }
+                if (GTK_IS_NOTEBOOK(p)) { inTab = YES; break; }
+            }
+            if (inTab && !inScroll) {
+                double lowest = 0.0;
+                for (size_t i = 0; i < subviewCount; i++) {
+                    _CRLayoutBox *b = &boxes[i];
+                    double edge = b->hasBottom ? b->bottom : (b->hasY ? b->y + (double)MAX(b->prefH, 0) : 0.0);
+                    if (edge > lowest) lowest = edge;
+                }
+                double overflow = lowest - (double)H;
+                if (overflow >= 2.0 && overflow < 120.0) {
+                    if (getenv("CRIOLLO_DEBUG_LAYOUT")) {
+                        fprintf(stderr, "[layout] %s page content runs %d px past its bottom, asking the window for room\n",
+                                class_getName(object_getClass(self)), (int)(overflow + 0.5));
+                    }
+                    NSWindow *win = self.window ?: _cr_window_for_widget(_gtkWidget);
+                    [win _requestContentGrowBy:(int)(overflow + 0.5)];
+                }
+            }
         }
         if (deficit >= 1.0 && deficit < 600.0) {
             if (getenv("CRIOLLO_DEBUG_LAYOUT")) {
@@ -1684,6 +1715,7 @@ static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, 
 - (void)_applyWantedContentSize;
 - (BOOL)_reconcileContentSize;
 - (void)_scheduleReconcile;
+- (GtkWidget *)_gtkWindowWidget;
 @end
 
 /* The windows that exist, not retained, so a change to the main menu can reach every menu bar */
@@ -1702,6 +1734,15 @@ static void _cr_window_registry_remove(NSWindow *w) {
             return;
         }
     }
+}
+
+NSWindow *_cr_window_for_widget(GtkWidget *widget) {
+    GtkRoot *root = widget ? gtk_widget_get_root(widget) : NULL;
+    if (!root) return nil;
+    for (int i = 0; i < g_windowCount; i++) {
+        if ([g_windows[i] _gtkWindowWidget] == (GtkWidget *)root) return g_windows[i];
+    }
+    return nil;
 }
 
 void _CRMenuBarsNeedRebuild(void) {
@@ -1776,6 +1817,8 @@ static gboolean _cr_window_close_request_cb(GtkWindow *window, gpointer user_dat
     }
 }
 
+- (GtkWidget *)_gtkWindowWidget { return _gtkWindow; }
+
 /* Replaces only the menu bar, after the main menu changed */
 - (void)_rebuildMenuBar {
     if (!_gtkWindow || !_rootBox) return;
@@ -1810,6 +1853,10 @@ static gboolean _cr_window_close_request_cb(GtkWindow *window, gpointer user_dat
     int current = cw ? gtk_widget_get_height(cw) : 0;
     if (current < 1) return;
     CGFloat target = (CGFloat)(current + extra);
+    if (getenv("CRIOLLO_DEBUG_LAYOUT")) {
+        fprintf(stderr, "[layout] window grow request: content %d + %d, wanted %d\n",
+                current, extra, (int)_wantedContentSize.height);
+    }
     if (target <= _wantedContentSize.height) return;
     _wantedContentSize.height = target;
     [self _applyWantedContentSize];
