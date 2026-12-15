@@ -667,10 +667,16 @@ static PangoLayout *_cr_create_pango_layout(cairo_t *cr, NSString *text, NSDicti
     } else {
         cairo_set_source_rgba(cr, 0.12, 0.12, 0.12, 1.0);
     }
+    /* A single line in a rectangle about one line tall (a table row, a label) is centred vertically: the font
+       here has a different line box from the macOS system font that the callers' row heights were made for */
+    double dy = 0.0;
+    if (pango_layout_get_line_count(layout) == 1 && rect.size.height > ph && rect.size.height < ph * 2.0) {
+        dy = floor((rect.size.height - ph) / 2.0);
+    }
     if (_cr_context_is_flipped(cr)) {
-        cairo_translate(cr, rect.origin.x, rect.origin.y);
+        cairo_translate(cr, rect.origin.x, rect.origin.y + dy);
     } else {
-        cairo_translate(cr, rect.origin.x, rect.origin.y + rect.size.height);
+        cairo_translate(cr, rect.origin.x, rect.origin.y + rect.size.height - dy);
         cairo_scale(cr, 1.0, -1.0);
     }
     pango_cairo_show_layout(cr, layout);
