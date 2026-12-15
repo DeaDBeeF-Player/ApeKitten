@@ -107,6 +107,16 @@ static void _cr_entry_activate_cb(GtkEntry *entry, gpointer user_data) {
     }
 }
 
+/* An entry wants about 20 characters of width by itself, which a width constraint could only make larger.
+   With a width of its own the entry is as wide as asked, no more. */
+- (void)_applyRequestedSizeWidth:(int)w height:(int)h {
+    [super _applyRequestedSizeWidth:w height:h];
+    if (_gtkWidget && !_isLabel && w > 0) {
+        gtk_editable_set_width_chars(GTK_EDITABLE(_gtkWidget), 1);
+        gtk_editable_set_max_width_chars(GTK_EDITABLE(_gtkWidget), 1);
+    }
+}
+
 /* The numeric values of a text field are its text (AppKit has a number formatter do that; without one the
    number is written the way %g does, so 3.0 shows as "3" and 0.25 as "0.25"). */
 - (double)doubleValue {

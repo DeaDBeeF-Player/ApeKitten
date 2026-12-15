@@ -732,6 +732,12 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
     }
 }
 
+/* The width and height a constraint asked for (0 or less: none) */
+- (void)_requestedSizeWidth:(int *)outW height:(int *)outH {
+    if (outW) *outW = _requestedWidth;
+    if (outH) *outH = _requestedHeight;
+}
+
 - (void)_preferredAutoLayoutSizeWidth:(int *)outW height:(int *)outH {
     int w = 0, h = 0;
     if (_gtkWidget) {
@@ -1693,6 +1699,7 @@ static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, 
             ? GTK_ORIENTATION_HORIZONTAL
             : GTK_ORIENTATION_VERTICAL;
         gtk_orientable_set_orientation(GTK_ORIENTABLE(_gtkWidget), gtkOrient);
+        [self _updateChildExpand];
     }
 }
 
@@ -1771,6 +1778,23 @@ static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, 
     if (_gtkWidget && child) {
         gtk_widget_set_hexpand(child, TRUE);
         gtk_box_append(GTK_BOX(_gtkWidget), child);
+        [self _updateChildExpand];
+    }
+}
+
+/* In a horizontal row a view with a width of its own (a width constraint) keeps that width and the other views
+   share what is left; in AppKit its hugging priority says the same. Without this every view of a row, such as
+   a slider and its 100 px value field, would get an equal share. */
+- (void)_updateChildExpand {
+    if (!_gtkWidget) return;
+    BOOL horizontal = _orientation == NSUserInterfaceLayoutOrientationHorizontal;
+    for (size_t i = 0; i < _subviewCount; i++) {
+        NSView *v = (__bridge NSView *)_arrangedSubviews[i];
+        GtkWidget *child = [v _gtkWidget];
+        if (!child) continue;
+        int w = 0, h = 0;
+        [v _requestedSizeWidth:&w height:&h];
+        gtk_widget_set_hexpand(child, !(horizontal && w > 0));
     }
 }
 

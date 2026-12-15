@@ -42,6 +42,7 @@ extern void _CRDebugInstall(void);
 - (GtkWidget *)_gtkWidget;
 - (GtkWidget *)_createGtkWidget;
 - (void)_applyRequestedSizeWidth:(int)w height:(int)h;
+- (void)_requestedSizeWidth:(int *)outW height:(int *)outH;
 - (void)_setSuperview:(NSView *)sv;
 - (void)_setWindow:(NSWindow *)win;
 - (void)_preferredAutoLayoutSizeWidth:(int *)outW height:(int *)outH;
