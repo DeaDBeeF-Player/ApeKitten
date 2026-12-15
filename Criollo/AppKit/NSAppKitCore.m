@@ -935,6 +935,7 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
     CGFloat maxSize;         /* 0: none */
     BOOL collapsed;
     void (^collapseHandler)(void); /* set when dragging the pane's divider far enough collapses it */
+    void (^expandHandler)(void);   /* the reverse, while the same drag goes on */
 }
 @end
 
@@ -947,6 +948,8 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
     NSMutableArray<NSNumber *> *_dividerStarts; /* start of each visible divider along the axis, from the last layout */
     NSInteger _dragDivider;                     /* -1 when no divider is being dragged */
     CGFloat _dragGrabOffset;
+    _CRSplitPane *_dragCollapsedPane;           /* the pane that this drag collapsed: dragging back expands it */
+    CGFloat _dragCollapsedStart;
     BOOL _restoredAutosave;
     NSInteger _pendingDividerIndex;             /* reported to the delegate with the next resize notification */
     NSArray<NSNumber *> *_lastSizes;            /* pane sizes at the last notification */
@@ -1094,6 +1097,11 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
 - (void)_setSubview:(NSView *)view collapseHandler:(void (^)(void))handler {
     _CRSplitPane *p = [self _paneForView:view];
     if (p) p->collapseHandler = [handler copy];
+}
+
+- (void)_setSubview:(NSView *)view expandHandler:(void (^)(void))handler {
+    _CRSplitPane *p = [self _paneForView:view];
+    if (p) p->expandHandler = [handler copy];
 }
 
 - (void)_setSubview:(NSView *)view collapsed:(BOOL)collapsed {
@@ -1359,6 +1367,8 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
     /* Dragged past half of its minimum, a pane that can collapse collapses */
     if (drag && a->collapseHandler && a->minSize > 0.0 && pos < start + a->minSize / 2.0) {
         void (^handler)(void) = a->collapseHandler;
+        _dragCollapsedPane = a;
+        _dragCollapsedStart = start;
         handler();
         return;
     }
@@ -1411,7 +1421,20 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
         return;
     }
     CGFloat along = [self _alongAxisForPoint:[self convertPoint:event.locationInWindow fromView:nil]];
-    [self _moveDivider:_dragDivider toPosition:along - _dragGrabOffset userDrag:YES];
+    CGFloat want = along - _dragGrabOffset;
+    if (_dragCollapsedPane) {
+        /* The drag collapsed a pane and still goes on: past the point where it collapsed, it opens again */
+        _CRSplitPane *pane = _dragCollapsedPane;
+        if (want > _dragCollapsedStart + pane->minSize / 2.0 && pane->expandHandler) {
+            _dragCollapsedPane = nil;
+            void (^expand)(void) = pane->expandHandler;
+            expand();
+            [self _relayoutNow];
+            [self _moveDivider:_dragDivider toPosition:want userDrag:YES];
+        }
+        return;
+    }
+    [self _moveDivider:_dragDivider toPosition:want userDrag:YES];
 }
 
 - (void)mouseUp:(NSEvent *)event {
@@ -1420,6 +1443,7 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
         return;
     }
     _dragDivider = -1;
+    _dragCollapsedPane = nil;
     [self _saveAutosave];
 }
 

@@ -98,6 +98,7 @@ extern NSWindow *_CRActiveWindow(void);
                 collapsed:(BOOL)collapsed;
 - (void)_setSubview:(NSView *)view collapsed:(BOOL)collapsed;
 - (void)_setSubview:(NSView *)view collapseHandler:(void (^)(void))handler;
+- (void)_setSubview:(NSView *)view expandHandler:(void (^)(void))handler;
 @end
 
 #endif /* CRIOLLO_APPKIT_INTERNAL_H */

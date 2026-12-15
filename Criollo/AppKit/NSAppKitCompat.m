@@ -224,6 +224,7 @@ NSString *const NSViewBoundsDidChangeNotification = @"NSViewBoundsDidChangeNotif
                         collapsed:item.collapsed];
     __weak NSSplitViewItem *weakItem = item;
     [_splitView _setSubview:view collapseHandler:item.canCollapse ? ^{ weakItem.collapsed = YES; } : nil];
+    [_splitView _setSubview:view expandHandler:item.canCollapse ? ^{ weakItem.collapsed = NO; } : nil];
 }
 
 - (void)toggleSidebar:(id)sender {
