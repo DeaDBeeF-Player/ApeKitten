@@ -514,6 +514,40 @@ static NSEvent *_cr_make_key_event(NSEventType type, guint keyval, guint keycode
     } else {
         ev.characters = @"";
     }
+    /* the keys AppKit gives as private characters or controls */
+    unichar special = 0;
+    switch (keyval) {
+    case GDK_KEY_Return: case GDK_KEY_KP_Enter: special = 0x0d; break;
+    case GDK_KEY_Escape: special = 0x1b; break;
+    case GDK_KEY_BackSpace: special = 0x7f; break;
+    case GDK_KEY_Tab: special = 0x09; break;
+    case GDK_KEY_Delete: special = 63272; break;
+    case GDK_KEY_Page_Up: special = 63276; break;
+    case GDK_KEY_Page_Down: special = 63277; break;
+    case GDK_KEY_Home: special = 63273; break;
+    case GDK_KEY_End: special = 63275; break;
+    case GDK_KEY_Up: special = 63232; break;
+    case GDK_KEY_Down: special = 63233; break;
+    case GDK_KEY_Left: special = 63234; break;
+    case GDK_KEY_Right: special = 63235; break;
+    default: break;
+    }
+    if (special) {
+        char utf8[4] = {0};
+        gint n = g_unichar_to_utf8((gunichar)special, utf8);
+        utf8[n] = '\0';
+        ev.characters = [NSString stringWithUTF8String:utf8];
+        ev.charactersIgnoringModifiers = ev.characters;
+    } else {
+        /* the character of the key without Shift (letters lower case) */
+        guint32 lower = gdk_keyval_to_unicode(gdk_keyval_to_lower(keyval));
+        if (lower > 0 && lower < 128) {
+            char buf[2] = { (char)lower, '\0' };
+            ev.charactersIgnoringModifiers = [NSString stringWithUTF8String:buf];
+        } else {
+            ev.charactersIgnoringModifiers = ev.characters;
+        }
+    }
     return ev;
 }
 
@@ -2228,11 +2262,16 @@ static NSButton *_cr_find_key_button(NSView *root, NSString *key) {
 }
 
 extern BOOL _CRPerformMenuKeyEquivalent(guint keyval, guint state);
+extern BOOL _CRRunLocalKeyMonitors(NSEvent *event);
 extern void _CRApplyThemeClass(GtkWidget *window);
 
 /* Escape presses the button whose key equivalent is Escape (Cancel), Return the default button */
 static gboolean _cr_window_key_cb(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state, gpointer user_data) {
-    (void)keycode;
+    /* local event monitors see the key first (a shortcut field that records the next key pressed) */
+    BOOL modifierOnly = (keyval >= GDK_KEY_Shift_L && keyval <= GDK_KEY_Hyper_R) || keyval == GDK_KEY_ISO_Level3_Shift;
+    if (!modifierOnly && _CRRunLocalKeyMonitors(_cr_make_key_event(NSEventTypeKeyDown, keyval, keycode, state))) {
+        return TRUE;
+    }
     if (state & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK)) {
         /* Key equivalents of the main menu (Command is Control here). The editing keys stay with a text field or
            text view that has the focus: they do their own cut, copy, paste, select all and undo. */

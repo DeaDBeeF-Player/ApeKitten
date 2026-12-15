@@ -16,6 +16,17 @@ static GdkModifierType _cr_device_modifier_state(BOOL pointer) {
     return device ? gdk_device_get_modifier_state(device) : (GdkModifierType)0;
 }
 
+/* A handler added with +addLocalMonitorForEventsMatchingMask:handler: */
+@interface _CRLocalMonitor : NSObject {
+@public
+    NSEventMask _mask;
+    NSEvent *(^_block)(NSEvent *);
+}
+@end
+@implementation _CRLocalMonitor
+@end
+static NSMutableArray *g_localMonitors;
+
 @implementation NSEvent
 + (NSPoint)mouseLocation {
     /* Screen coordinates are not available to clients on Wayland. */
@@ -43,14 +54,27 @@ NSUInteger _CRPressedButtonsMask;
     return flags;
 }
 + (id)addLocalMonitorForEventsMatchingMask:(NSEventMask)mask handler:(NSEvent *(^)(NSEvent *event))block {
-    (void)mask;
-    (void)block;
-    return [[NSObject alloc] init];
+    _CRLocalMonitor *monitor = [[_CRLocalMonitor alloc] init];
+    monitor->_mask = mask;
+    monitor->_block = [block copy];
+    if (!g_localMonitors) g_localMonitors = [NSMutableArray array];
+    [g_localMonitors addObject:monitor];
+    return monitor;
 }
 + (void)removeMonitor:(id)eventMonitor {
-    (void)eventMonitor;
+    if (eventMonitor) [g_localMonitors removeObject:eventMonitor];
 }
 @end
+
+/* Key presses of a window go through the local monitors first; YES when one of them took the event */
+BOOL _CRRunLocalKeyMonitors(NSEvent *event) {
+    NSEventMask bit = (NSEventMask)1 << event.type;
+    for (_CRLocalMonitor *monitor in [g_localMonitors copy]) {
+        if (!(monitor->_mask & bit) || ![g_localMonitors containsObject:monitor]) continue;
+        if (monitor->_block(event) == nil) return YES;
+    }
+    return NO;
+}
 
 @implementation NSResponder
 

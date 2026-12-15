@@ -58,7 +58,15 @@ static void _cr_cell_pressed_cb(GtkGestureClick *g, int n, double x, double y, g
 
 static void _cr_cell_focus_leave_cb(GtkEventControllerFocus *c, gpointer ud) {
     (void)c;
-    [(__bridge NSTextField *)ud _endCellEditing];
+    NSTextField *field = (__bridge NSTextField *)ud;
+    [field _endCellEditing];
+    [field resignFirstResponder];
+}
+
+/* the field became the first responder (a subclass may record keys from now on) */
+static void _cr_field_focus_enter_cb(GtkEventControllerFocus *c, gpointer ud) {
+    (void)c;
+    [(__bridge NSTextField *)ud becomeFirstResponder];
 }
 
 static void _cr_cell_activate_cb(GtkEntry *e, gpointer ud) {
@@ -172,6 +180,7 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
     gtk_widget_add_controller(entry, GTK_EVENT_CONTROLLER(click));
     GtkEventController *focus = gtk_event_controller_focus_new();
     g_signal_connect(focus, "leave", G_CALLBACK(_cr_cell_focus_leave_cb), (__bridge void *)self);
+    g_signal_connect(focus, "enter", G_CALLBACK(_cr_field_focus_enter_cb), (__bridge void *)self);
     gtk_widget_add_controller(entry, focus);
     GtkEventController *keys = gtk_event_controller_key_new();
     gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
