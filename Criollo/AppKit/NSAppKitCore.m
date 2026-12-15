@@ -120,6 +120,17 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
 
 @implementation NSButton
 
+/* A circular button is as wide as it is tall, whatever the layout asked for: centred in what it was given */
+- (void)_allocateInParentX:(int)x y:(int)y width:(int)w height:(int)h {
+    if (_bezelStyle == NSBezelStyleCircular && w > 0 && h > 0) {
+        int d = w < h ? w : h;
+        x += (w - d) / 2;
+        y += (h - d) / 2;
+        w = h = d;
+    }
+    [super _allocateInParentX:x y:y width:w height:h];
+}
+
 /* The circular bezel is a round button (GTK's "circular" style, sized by the program's constraints) */
 - (void)setBezelStyle:(NSUInteger)bezelStyle {
     _bezelStyle = bezelStyle;
@@ -1511,6 +1522,8 @@ static void _cr_release_object(void *p) { if (p) (void)CFBridgingRelease(p); }
         _identifier = [identifier copy];
         _itemViews = [NSMutableDictionary dictionary];
         _visible = YES;
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(_updateSelection)
+                                                     name:@"NSSystemColorsDidChangeNotification" object:nil];
     }
     return self;
 }

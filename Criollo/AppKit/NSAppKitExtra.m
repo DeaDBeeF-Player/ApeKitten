@@ -839,6 +839,7 @@ GtkWidget *_cr_image_widget_for_nsimage(NSImage *image, int pixelSize) {
    toolbar pictures come with transparent padding, and the program expects the glyph itself to be about 20 pt */
 GtkWidget *_cr_trimmed_image_widget_for_nsimage(NSImage *image, int size, NSColor *tint) {
     if (!image) return NULL;
+    if (!tint && image.isTemplate) tint = [NSColor labelColor]; /* a template takes the text colour of the theme */
     cairo_surface_t *surf = (cairo_surface_t *)[image CGImageForProposedRect:NULL context:nil hints:nil];
     if (!surf || cairo_surface_get_type(surf) != CAIRO_SURFACE_TYPE_IMAGE) return NULL;
     cairo_surface_flush(surf);

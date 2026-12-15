@@ -130,9 +130,24 @@ static void _cr_lookup_first(GtkStyleContext *sc, const char *a, const char *b, 
     *out = fallback;
 }
 
-static void _cr_theme_changed(GObject *settings, GParamSpec *pspec, gpointer data) {
-    (void)settings; (void)pspec; (void)data;
+@interface NSColor (CRDynamic)
++ (void)_crRefreshDynamic;
+@end
+
+extern void _CRRetintTemplateImages(void);
+
+static void _cr_load_theme(void);
+
+/* Applies a theme change: the colours are looked up again (the semantic NSColors are long-lived objects that
+   change in place, so colours a program keeps keep following the theme), template pictures are repainted, the
+   program is told with NSSystemColorsDidChangeNotification, and everything is redrawn */
+static gboolean _cr_theme_apply(gpointer data) {
+    (void)data;
     g_themeLoaded = NO;
+    _cr_load_theme();
+    [NSColor _crRefreshDynamic];
+    _CRRetintTemplateImages();
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"NSSystemColorsDidChangeNotification" object:nil];
     GListModel *tops = gtk_window_get_toplevels();
     guint n = g_list_model_get_n_items(tops);
     for (guint i = 0; i < n; i++) {
@@ -140,6 +155,20 @@ static void _cr_theme_changed(GObject *settings, GParamSpec *pspec, gpointer dat
         gtk_widget_queue_draw(w);
         g_object_unref(w);
     }
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean _cr_theme_apply_once(gpointer pending) {
+    *(guint *)pending = 0;
+    return _cr_theme_apply(NULL);
+}
+
+static void _cr_theme_changed(GObject *settings, GParamSpec *pspec, gpointer data) {
+    (void)settings; (void)pspec; (void)data;
+    /* GTK reloads the theme's style sheets after the setting changes: look after that */
+    static guint pending;
+    if (pending) g_source_remove(pending);
+    pending = g_timeout_add(120, _cr_theme_apply_once, &pending);
 }
 
 static void _cr_load_theme(void) {
@@ -179,6 +208,12 @@ static void _cr_load_theme(void) {
     _cr_lookup_first(sc, "accent_fg_color", "theme_selected_fg_color", g_themeAccentFg, &g_themeAccentFg);
     g_themeDark = (0.299 * g_themeWindowBg.r + 0.587 * g_themeWindowBg.g + 0.114 * g_themeWindowBg.b) < 0.5;
     g_themeLoaded = YES;
+    /* Colours handed out before GTK was up have the defaults: bring them to the real values once */
+    static BOOL realLoaded;
+    if (!realLoaded) {
+        realLoaded = YES;
+        [NSColor _crRefreshDynamic];
+    }
 }
 
 BOOL _CRThemeIsDark(void) {
@@ -195,6 +230,24 @@ static NSColor *_cr_mix(_CRRGB a, _CRRGB b, double f) {
 
 static NSColor *_cr_rgb(_CRRGB c) {
     return [NSColor colorWithRed:c.r green:c.g blue:c.b alpha:1.0];
+}
+
+static NSMutableDictionary<NSString *, NSColor *> *g_dynColors;
+static NSMutableDictionary<NSString *, id> *g_dynBlocks;
+
+static NSColor *_cr_dyn(SEL sel, NSColor *(^compute)(void)) {
+    if (!g_dynColors) {
+        g_dynColors = [NSMutableDictionary dictionary];
+        g_dynBlocks = [NSMutableDictionary dictionary];
+    }
+    NSString *key = NSStringFromSelector(sel);
+    NSColor *c = g_dynColors[key];
+    if (!c) {
+        c = compute();
+        g_dynColors[key] = c;
+        g_dynBlocks[key] = [compute copy];
+    }
+    return c;
 }
 
 @implementation NSColor {
@@ -274,25 +327,38 @@ static NSColor *_cr_rgb(_CRRGB c) {
 + (NSColor *)greenColor { return [self colorWithRed:0.0 green:1.0 blue:0.0 alpha:1.0]; }
 + (NSColor *)blueColor { return [self colorWithRed:0.0 green:0.0 blue:1.0 alpha:1.0]; }
 
-+ (NSColor *)labelColor { _cr_load_theme(); return _cr_rgb(g_themeViewFg); }
-+ (NSColor *)secondaryLabelColor { _cr_load_theme(); return _cr_mix(g_themeViewBg, g_themeViewFg, 0.62); }
-+ (NSColor *)tertiaryLabelColor { _cr_load_theme(); return _cr_mix(g_themeViewBg, g_themeViewFg, 0.45); }
-+ (NSColor *)quaternaryLabelColor { _cr_load_theme(); return _cr_mix(g_themeViewBg, g_themeViewFg, 0.25); }
+/* The semantic colours are one long-lived object each, updated in place when the theme changes */
+#define CR_DYN(expr) return _cr_dyn(_cmd, ^NSColor *{ _cr_load_theme(); return (expr); })
++ (NSColor *)labelColor { CR_DYN(_cr_rgb(g_themeViewFg)); }
++ (NSColor *)secondaryLabelColor { CR_DYN(_cr_mix(g_themeViewBg, g_themeViewFg, 0.62)); }
++ (NSColor *)tertiaryLabelColor { CR_DYN(_cr_mix(g_themeViewBg, g_themeViewFg, 0.45)); }
++ (NSColor *)quaternaryLabelColor { CR_DYN(_cr_mix(g_themeViewBg, g_themeViewFg, 0.25)); }
 + (NSColor *)textColor { return [self labelColor]; }
-+ (NSColor *)textBackgroundColor { _cr_load_theme(); return _cr_rgb(g_themeViewBg); }
-+ (NSColor *)controlBackgroundColor { _cr_load_theme(); return _cr_rgb(g_themeViewBg); }
-+ (NSColor *)windowBackgroundColor { _cr_load_theme(); return _cr_rgb(g_themeWindowBg); }
-+ (NSColor *)selectedContentBackgroundColor { _cr_load_theme(); return _cr_rgb(g_themeAccentBg); }
++ (NSColor *)textBackgroundColor { CR_DYN(_cr_rgb(g_themeViewBg)); }
++ (NSColor *)controlBackgroundColor { CR_DYN(_cr_rgb(g_themeViewBg)); }
++ (NSColor *)windowBackgroundColor { CR_DYN(_cr_rgb(g_themeWindowBg)); }
++ (NSColor *)selectedContentBackgroundColor { CR_DYN(_cr_rgb(g_themeAccentBg)); }
 + (NSColor *)alternateSelectedControlColor { return [self selectedContentBackgroundColor]; }
-+ (NSColor *)selectedControlColor { _cr_load_theme(); return _cr_mix(g_themeViewBg, g_themeAccentBg, 0.35); }
++ (NSColor *)selectedControlColor { CR_DYN(_cr_mix(g_themeViewBg, g_themeAccentBg, 0.35)); }
 + (NSColor *)selectedTextBackgroundColor { return [self selectedControlColor]; }
-+ (NSColor *)separatorColor { _cr_load_theme(); return _cr_mix(g_themeViewBg, g_themeViewFg, 0.16); }
++ (NSColor *)separatorColor { CR_DYN(_cr_mix(g_themeViewBg, g_themeViewFg, 0.16)); }
 + (NSColor *)controlTextColor { return [self labelColor]; }
-+ (NSColor *)alternateSelectedControlTextColor { _cr_load_theme(); return _cr_rgb(g_themeAccentFg); }
-+ (NSColor *)gridColor { _cr_load_theme(); return _cr_mix(g_themeViewBg, g_themeViewFg, 0.10); }
-+ (NSColor *)headerColor { _cr_load_theme(); return _cr_mix(g_themeWindowBg, g_themeWindowFg, 0.04); }
-+ (NSColor *)controlColor { _cr_load_theme(); return _cr_mix(g_themeWindowBg, g_themeWindowFg, 0.06); }
-+ (NSColor *)controlShadowColor { _cr_load_theme(); return _cr_mix(g_themeViewBg, g_themeViewFg, 0.40); }
++ (NSColor *)alternateSelectedControlTextColor { CR_DYN(_cr_rgb(g_themeAccentFg)); }
++ (NSColor *)gridColor { CR_DYN(_cr_mix(g_themeViewBg, g_themeViewFg, 0.10)); }
++ (NSColor *)headerColor { CR_DYN(_cr_mix(g_themeWindowBg, g_themeWindowFg, 0.04)); }
++ (NSColor *)controlColor { CR_DYN(_cr_mix(g_themeWindowBg, g_themeWindowFg, 0.06)); }
++ (NSColor *)controlShadowColor { CR_DYN(_cr_mix(g_themeViewBg, g_themeViewFg, 0.40)); }
+
++ (void)_crRefreshDynamic {
+    for (NSString *key in [g_dynColors allKeys]) {
+        NSColor *(^compute)(void) = g_dynBlocks[key];
+        NSColor *fresh = compute ? compute() : nil;
+        NSColor *c = g_dynColors[key];
+        if (fresh && c) {
+            c->_r = fresh->_r; c->_g = fresh->_g; c->_b = fresh->_b; c->_a = fresh->_a;
+        }
+    }
+}
 + (NSColor *)controlAccentColor { return [self selectedContentBackgroundColor]; }
 
 - (NSColor *)colorWithAlphaComponent:(CGFloat)alpha {

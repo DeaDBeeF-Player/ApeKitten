@@ -394,6 +394,21 @@ static void _cr_tint_surface(cairo_surface_t *surf, NSColor *color) {
     cairo_surface_mark_dirty(surf);
 }
 
+/* Template pictures that were tinted with the label colour, repainted when the theme changes */
+static NSMutableArray<NSImage *> *g_tintedImages;
+
+static void _cr_register_tinted(NSImage *img) {
+    if (!g_tintedImages) g_tintedImages = [NSMutableArray array];
+    [g_tintedImages addObject:img];
+}
+
+void _CRRetintTemplateImages(void) {
+    NSColor *label = [NSColor labelColor];
+    for (NSImage *img in g_tintedImages) {
+        _cr_tint_surface(img->_surface, label);
+    }
+}
+
 /* The picture files of the program, which are PNGs: "name@2x.png" (twice the pixels of the size in points) or
    "name.png", found in the resource directories. A name may carry ".pdf" or ".png", as AppKit allows no extension
    for some and programs have PDFs for others; PDFs are converted to PNGs when the program is built. */
@@ -414,6 +429,7 @@ static NSImage *_cr_load_named_image(NSString *name) {
     if ([base hasSuffix:@"Template"]) {
         img.template = YES;
         _cr_tint_surface(img->_surface, [NSColor labelColor]);
+        _cr_register_tinted(img);
     }
     return img;
 }
@@ -498,6 +514,7 @@ static NSImage *_cr_builtin_image(NSString *name) {
     }
     cairo_destroy(cr);
     _cr_tint_surface(img->_surface, [NSColor labelColor]);
+    _cr_register_tinted(img);
     img.size = NSMakeSize(16, 16);
     img.template = YES;
     return img;

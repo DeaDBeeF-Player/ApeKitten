@@ -1155,6 +1155,27 @@ static void _cr_paint_layer(CALayer *layer, cairo_t *cr, CGRect rect, int depth)
         _cr_layer_path(cr, w, h, layer.cornerRadius);
         cairo_clip(cr);
     }
+    if ([layer isKindOfClass:[CATextLayer class]]) {
+        CATextLayer *tl = (CATextLayer *)layer;
+        id str = tl.string;
+        NSString *text = [str isKindOfClass:[NSString class]] ? str : ([str respondsToSelector:@selector(string)] ? [str string] : nil);
+        if (text.length > 0) {
+            NSMutableDictionary *attrs = [NSMutableDictionary dictionary];
+            id fontObj = tl.font ? (__bridge id)tl.font : nil;
+            NSFont *font = [fontObj isKindOfClass:[NSFont class]] ? fontObj : nil;
+            CGFloat size = tl.fontSize > 0 ? tl.fontSize : (font ? font.pointSize : 13.0);
+            attrs[NSFontAttributeName] = (font && font.isBold) ? [NSFont boldSystemFontOfSize:size] : [NSFont systemFontOfSize:size];
+            id fg = tl.foregroundColor ? (__bridge id)tl.foregroundColor : nil;
+            if ([fg isKindOfClass:[NSColor class]]) attrs[NSForegroundColorAttributeName] = fg;
+            NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
+            if ([tl.alignmentMode isEqualToString:kCAAlignmentCenter]) ps.alignment = NSTextAlignmentCenter;
+            else if ([tl.alignmentMode isEqualToString:kCAAlignmentRight]) ps.alignment = NSTextAlignmentRight;
+            attrs[NSParagraphStyleAttributeName] = ps;
+            _CRGraphicsContextPushCairo(cr, (CGFloat)h, YES);
+            [text drawInRect:NSMakeRect(0, 0, w, h) withAttributes:attrs];
+            _CRGraphicsContextPop();
+        }
+    }
     for (CALayer *sub in layer.sublayers) {
         _cr_paint_layer(sub, cr, sub.frame, depth + 1);
     }
@@ -1179,6 +1200,11 @@ static void _cr_al_snapshot(GtkWidget *widget, GtkSnapshot *snapshot) {
             /* the layer tree first, what drawRect: draws goes on top of it */
             BOOL wasPainting = _cr_layer_painting;
             _cr_layer_painting = YES;
+            /* the root layer is as big as its view, which layout code of the program reads */
+            if ((int)rootLayer.bounds.size.width != w || (int)rootLayer.bounds.size.height != h) {
+                rootLayer.frame = CGRectMake(0, 0, w, h);
+                rootLayer.bounds = CGRectMake(0, 0, w, h);
+            }
             [view layout]; /* views set up their layers (colours, frames) here */
             id<CALayerDelegate> del = rootLayer.delegate;
             if ([del respondsToSelector:@selector(layoutSublayersOfLayer:)]) {
@@ -1661,12 +1687,7 @@ retry:;
         if (h < 1) h = 1;
 
         /* The allocated frame; the design frame (the autoresizing basis) is left alone */
-        b->view->_frame = NSMakeRect((CGFloat)x, (CGFloat)y, (CGFloat)w, (CGFloat)h);
-        GtkWidget *child = [b->view _gtkWidget];
-        if (child && gtk_widget_should_layout(child)) {
-            GtkAllocation alloc = { x, y, w, h };
-            gtk_widget_size_allocate(child, &alloc, -1);
-        }
+        [b->view _allocateInParentX:x y:y width:w height:h];
     }
 
     free(boxes);
