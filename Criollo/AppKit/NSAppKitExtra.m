@@ -616,10 +616,20 @@ static void _cr_outline_disclosure_cb(GtkWidget *button, gpointer user_data);
             g_object_ref_sink(content);
         }
 
+        /* The row: the outline column (disclosure arrow and content, indented by its level) and then the other
+           columns, each as wide as its column */
         GtkWidget *hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
-        gtk_widget_set_margin_start(hbox, (int)(depth * indent) + 4);
         gtk_widget_set_margin_top(hbox, 2);
         gtk_widget_set_margin_bottom(hbox, 2);
+        BOOL otherColumns = hasViewDelegate && _columns.count > 1;
+        GtkWidget *outer = hbox;
+        if (otherColumns) {
+            hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+            gtk_widget_set_hexpand(hbox, FALSE);
+            if (col && col.width > 0.0) gtk_widget_set_size_request(hbox, (int)col.width, -1);
+            gtk_box_append(GTK_BOX(outer), hbox);
+        }
+        int firstMargin = (int)(depth * indent) + 4;
 
         if (expandable) {
             GtkWidget *arrow = gtk_button_new_from_icon_name([self isItemExpanded:child] ? "pan-down-symbolic"
@@ -635,11 +645,30 @@ static void _cr_outline_disclosure_cb(GtkWidget *button, gpointer user_data);
             gtk_image_set_pixel_size(GTK_IMAGE(spacer), 16);
             gtk_box_append(GTK_BOX(hbox), spacer);
         }
+        gtk_widget_set_margin_start(gtk_widget_get_first_child(hbox), firstMargin);
         if (content) {
             gtk_box_append(GTK_BOX(hbox), content);
             g_object_unref(content);
         }
-        gtk_list_box_append(GTK_LIST_BOX(_listBox), hbox);
+        if (otherColumns) {
+            for (NSTableColumn *oc in _columns) {
+                if (oc == col) continue;
+                NSView *cell = [dg outlineView:self viewForTableColumn:oc item:child];
+                GtkWidget *cw = cell ? [cell _gtkWidget] : NULL;
+                if (cw) {
+                    g_object_ref(cw);
+                    GtkWidget *old = gtk_widget_get_parent(cw);
+                    if (old && GTK_IS_BOX(old)) gtk_box_remove(GTK_BOX(old), cw);
+                } else {
+                    cw = g_object_ref_sink(gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0)); /* keeps the next columns in place */
+                }
+                if (oc.width > 0.0) gtk_widget_set_size_request(cw, (int)oc.width, -1);
+                gtk_widget_set_hexpand(cw, FALSE);
+                gtk_box_append(GTK_BOX(outer), cw);
+                g_object_unref(cw);
+            }
+        }
+        gtk_list_box_append(GTK_LIST_BOX(_listBox), outer);
 
         [_visibleItems addObject:child];
         [_visibleParents addObject:parent ?: (id)[NSNull null]];

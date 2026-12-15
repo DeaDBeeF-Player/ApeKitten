@@ -725,12 +725,8 @@ static void _cr_imageview_draw_func(GtkDrawingArea *area, cairo_t *cr, int viewW
     NSImageView *iv = (__bridge NSImageView *)user_data;
 
     NSImage *img = iv.image;
-    if (!img || !img->_surface || viewW <= 0 || viewH <= 0) {
-        cairo_set_source_rgba(cr, 0.12, 0.13, 0.15, 1.0);
-        cairo_rectangle(cr, 0, 0, viewW, viewH);
-        cairo_fill(cr);
-        return;
-    }
+    /* an image view without a picture shows nothing, as in AppKit */
+    if (!img || !img->_surface || viewW <= 0 || viewH <= 0) return;
 
     double imgW = (double)cairo_image_surface_get_width(img->_surface);
     double imgH = (double)cairo_image_surface_get_height(img->_surface);
