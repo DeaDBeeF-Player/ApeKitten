@@ -30,6 +30,9 @@ static void _cr_install_default_style(void) {
         "button.cr-circular { padding: 0; min-width: 0; min-height: 0; border-radius: 9999px; border: none; box-shadow: none;"
         " background-image: none; background-color: alpha(currentColor, 0.12); }\n"
         "button.cr-circular:hover { background-color: alpha(currentColor, 0.2); }\n"
+        /* the tab strip's colour is 5% towards white in a dark theme (10% towards black in a light one) */
+        "window.cr-dark button.cr-circular { background-color: alpha(currentColor, 0.07); }\n"
+        "window.cr-dark button.cr-circular:hover { background-color: alpha(currentColor, 0.2); }\n"
         ".cr-toolbar-item.cr-selected { background: alpha(currentColor, 0.18); }\n"
         ".cr-toolbar-item.cr-selected.cr-with-icon label { color: @theme_selected_bg_color; }\n";
     GtkCssProvider *provider = gtk_css_provider_new();

@@ -287,6 +287,20 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
 - (void)setImage:(NSImage *)image {
     _image = image;
     [self _updateImageContent];
+    /* the picture widget holds a copy of the pixels: a theme change builds it again */
+    if (image && _gtkWidget && !g_object_get_data(G_OBJECT(_gtkWidget), "cr-theme-observer")) {
+        g_object_set_data(G_OBJECT(_gtkWidget), "cr-theme-observer", GINT_TO_POINTER(1));
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(_themeChanged)
+                                                     name:@"NSSystemColorsDidChangeNotification" object:nil];
+    }
+}
+
+- (void)_themeChanged {
+    if (_image) [self _updateImageContent];
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
 @end

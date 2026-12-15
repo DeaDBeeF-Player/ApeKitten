@@ -150,6 +150,13 @@ static void _cr_queue_draw_tree(GtkWidget *w) {
     }
 }
 
+/* Windows carry the style class "cr-dark" in a dark theme, for style rules that differ there */
+void _CRApplyThemeClass(GtkWidget *window) {
+    _cr_load_theme();
+    if (g_themeDark) gtk_widget_add_css_class(window, "cr-dark");
+    else gtk_widget_remove_css_class(window, "cr-dark");
+}
+
 static gboolean _cr_theme_apply(gpointer data) {
     (void)data;
     g_themeLoaded = NO;
@@ -161,6 +168,7 @@ static gboolean _cr_theme_apply(gpointer data) {
     guint n = g_list_model_get_n_items(tops);
     for (guint i = 0; i < n; i++) {
         GtkWidget *w = GTK_WIDGET(g_list_model_get_item(tops, i));
+        _CRApplyThemeClass(w);
         _cr_queue_draw_tree(w);
         g_object_unref(w);
     }

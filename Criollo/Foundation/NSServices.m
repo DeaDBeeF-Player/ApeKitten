@@ -470,11 +470,18 @@ static NSString *_cr_user_defaults_path(NSString *suite) {
     }
 }
 
+/* From the AppKit part, when it is linked: whether the GTK theme is dark */
+extern BOOL _CRThemeIsDark(void) __attribute__((weak));
+
 - (id)objectForKey:(NSString *)defaultName {
     if (!defaultName) return nil;
     id v = [_store objectForKey:defaultName];
     if (v != nil) return v;
-    return [_registered objectForKey:defaultName];
+    v = [_registered objectForKey:defaultName];
+    if (v != nil) return v;
+    /* The system's setting that programs read to find out whether the dark appearance is on */
+    if ([defaultName isEqualToString:@"AppleInterfaceStyle"] && _CRThemeIsDark && _CRThemeIsDark()) return @"Dark";
+    return nil;
 }
 
 - (void)setObject:(id)value forKey:(NSString *)defaultName {

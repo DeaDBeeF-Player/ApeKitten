@@ -2187,6 +2187,7 @@ static NSButton *_cr_find_key_button(NSView *root, NSString *key) {
 }
 
 extern BOOL _CRPerformMenuKeyEquivalent(guint keyval, guint state);
+extern void _CRApplyThemeClass(GtkWidget *window);
 
 /* Escape presses the button whose key equivalent is Escape (Cancel), Return the default button */
 static gboolean _cr_window_key_cb(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state, gpointer user_data) {
@@ -2251,6 +2252,7 @@ static void _cr_window_active_cb(GObject *object, GParamSpec *pspec, gpointer us
         _cr_window_registry_add(self);
         _gtkWindow = gtk_window_new();
         if (_gtkWindow) {
+            _CRApplyThemeClass(_gtkWindow);
             _wantedContentSize = contentRect.size;
             gtk_window_set_default_size(GTK_WINDOW(_gtkWindow),
                                         (gint)contentRect.size.width,
