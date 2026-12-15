@@ -72,10 +72,21 @@ typedef enum {
     }
 
     NSView *container = nil;
-    if (v1 && v1.superview) {
-        container = v1.superview;
-    } else if (v2 && v2.superview) {
-        container = v2.superview;
+    if (v1 && v2) {
+        /* A constraint between two views belongs to their nearest common ancestor, which may be one of
+           them (a view tied to its own child is evaluated by that view itself) */
+        for (NSView *x = v1; x && !container; x = x.superview) {
+            for (NSView *y = v2; y; y = y.superview) {
+                if (x == y) { container = x; break; }
+            }
+        }
+    }
+    if (!container) {
+        if (v1 && v1.superview) {
+            container = v1.superview;
+        } else if (v2 && v2.superview) {
+            container = v2.superview;
+        }
     }
     if (container) {
         [container _addConstraint:self];
