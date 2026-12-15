@@ -1466,7 +1466,8 @@ enum { kToolbarMargin = 6, kToolbarSpacing = 6, kToolbarVPad = 4, kToolbarMinHei
         }
     }
 
-    int x = kToolbarMargin;
+    /* Nothing left to stretch and room to spare: the items are centred, as in the preferences toolbars */
+    int x = kToolbarMargin + (free_ > 0 ? free_ / 2 : 0);
     for (NSUInteger i = 0; i < n; i++) {
         _CRToolbarSlot *s = _slots[i];
         if (s->view) {
@@ -1483,6 +1484,8 @@ enum { kToolbarMargin = 6, kToolbarSpacing = 6, kToolbarVPad = 4, kToolbarMinHei
 }
 
 @end
+
+static void _cr_release_object(void *p) { if (p) (void)CFBridgingRelease(p); }
 
 @interface NSToolbar (CRSelection)
 - (void)_registerItemView:(NSView *)view forIdentifier:(NSToolbarItemIdentifier)identifier;
@@ -1513,10 +1516,22 @@ enum { kToolbarMargin = 6, kToolbarSpacing = 6, kToolbarVPad = 4, kToolbarMinHei
     for (NSString *ident in _itemViews) {
         GtkWidget *w = [_itemViews[ident] _gtkWidget];
         if (!w) continue;
-        if ([ident isEqualToString:_selectedItemIdentifier ?: @""]) {
+        BOOL selected = [ident isEqualToString:_selectedItemIdentifier ?: @""];
+        if (selected) {
             gtk_widget_add_css_class(w, "cr-selected");
         } else {
             gtk_widget_remove_css_class(w, "cr-selected");
+        }
+        /* The picture of an item with one is drawn in the accent colour while it is selected */
+        NSImage *image = (__bridge NSImage *)g_object_get_data(G_OBJECT(w), "cr-icon-image");
+        GtkWidget *box = GTK_IS_BUTTON(w) ? gtk_button_get_child(GTK_BUTTON(w)) : NULL;
+        GtkWidget *oldIcon = box ? gtk_widget_get_first_child(box) : NULL;
+        if (image && oldIcon) {
+            GtkWidget *newIcon = _cr_trimmed_image_widget_for_nsimage(image, 20, selected ? [NSColor controlAccentColor] : nil);
+            if (newIcon) {
+                gtk_box_remove(GTK_BOX(box), oldIcon);
+                gtk_box_prepend(GTK_BOX(box), newIcon);
+            }
         }
     }
 }
@@ -1600,8 +1615,10 @@ GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *retainedIt
             GtkWidget *bw = [button _gtkWidget];
             if (bw) gtk_widget_add_css_class(bw, "cr-toolbar-item");
             /* An item with a picture shows it above its label, like the preferences toolbars of macOS */
-            GtkWidget *icon = (bw && item.image) ? _cr_trimmed_image_widget_for_nsimage(item.image, 20) : NULL;
+            GtkWidget *icon = (bw && item.image) ? _cr_trimmed_image_widget_for_nsimage(item.image, 20, nil) : NULL;
             if (icon) {
+                g_object_set_data_full(G_OBJECT(bw), "cr-icon-image", (void *)CFBridgingRetain(item.image),
+                                       (GDestroyNotify)_cr_release_object);
                 GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
                 gtk_box_append(GTK_BOX(box), icon);
                 gtk_box_append(GTK_BOX(box), gtk_label_new(item.label ? [item.label UTF8String] : ""));

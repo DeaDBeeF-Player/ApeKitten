@@ -837,7 +837,7 @@ GtkWidget *_cr_image_widget_for_nsimage(NSImage *image, int pixelSize) {
 
 /* Like the above, but trimmed to the visible part of the picture and scaled to `size` points on its longer side:
    toolbar pictures come with transparent padding, and the program expects the glyph itself to be about 20 pt */
-GtkWidget *_cr_trimmed_image_widget_for_nsimage(NSImage *image, int size) {
+GtkWidget *_cr_trimmed_image_widget_for_nsimage(NSImage *image, int size, NSColor *tint) {
     if (!image) return NULL;
     cairo_surface_t *surf = (cairo_surface_t *)[image CGImageForProposedRect:NULL context:nil hints:nil];
     if (!surf || cairo_surface_get_type(surf) != CAIRO_SURFACE_TYPE_IMAGE) return NULL;
@@ -862,6 +862,27 @@ GtkWidget *_cr_trimmed_image_widget_for_nsimage(NSImage *image, int size) {
     if (x1 < x0 || y1 < y0) return _cr_image_widget_for_nsimage(image, size);
     int cw = x1 - x0 + 1, ch = y1 - y0 + 1;
     GBytes *bytes = g_bytes_new(data + (size_t)y0 * stride + (size_t)x0 * 4, (gsize)stride * (gsize)ch - (size_t)x0 * 4);
+    if (tint) {
+        /* The pictures are templates (one colour, alpha is the shape): repaint them in the colour, premultiplied */
+        gsize len = 0;
+        const unsigned char *src = g_bytes_get_data(bytes, &len);
+        unsigned char *copy = g_malloc(len);
+        memcpy(copy, src, len);
+        CGFloat tr = 0, tg = 0, tb = 0, ta = 1;
+        [tint getRed:&tr green:&tg blue:&tb alpha:&ta];
+        for (int y = 0; y < ch; y++) {
+            unsigned char *row = copy + (size_t)y * stride;
+            for (int x = 0; x < cw; x++) {
+                unsigned char *p = row + x * 4;
+                double a = p[3] / 255.0;
+                p[0] = (unsigned char)(tb * a * 255.0 + 0.5);
+                p[1] = (unsigned char)(tg * a * 255.0 + 0.5);
+                p[2] = (unsigned char)(tr * a * 255.0 + 0.5);
+            }
+        }
+        g_bytes_unref(bytes);
+        bytes = g_bytes_new_take(copy, len);
+    }
     GdkTexture *tex = gdk_memory_texture_new(cw, ch, GDK_MEMORY_B8G8R8A8_PREMULTIPLIED, bytes, (gsize)stride);
     g_bytes_unref(bytes);
     GtkWidget *img = gtk_image_new_from_paintable(GDK_PAINTABLE(tex));
