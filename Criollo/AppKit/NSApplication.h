@@ -50,6 +50,8 @@ typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
 - (void)activateIgnoringOtherApps:(BOOL)flag;
 - (void)run;
 - (void)terminate:(id)sender;
+/* YES while -run is in its event loop */
+@property (nonatomic, readonly, getter=isRunning) BOOL running;
 - (void)replyToApplicationShouldTerminate:(BOOL)shouldTerminate;
 - (void)endSheet:(NSWindow *)sheetWindow;
 - (void)endSheet:(NSWindow *)sheetWindow returnCode:(NSInteger)returnCode;

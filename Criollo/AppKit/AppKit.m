@@ -103,17 +103,50 @@ void _CRAppWindowClosed(void) {
     }
 }
 
-- (void)terminate:(id)sender {
-    (void)sender;
+static BOOL g_terminateAsked = NO;    /* the delegate was asked and did not say "cancel" */
+static BOOL g_terminateDone = NO;     /* the delegate was told that the application will terminate */
+
+/* Ends the program: the delegate is told, then the run loop returns (-run) so that the program, which called it,
+   can clean up and exit by itself. Without a running loop there is nothing to return to. */
+static void _cr_terminate_now(NSApplication *app) {
+    if (g_terminateDone) return;
+    g_terminateDone = YES;
+    id<NSApplicationDelegate> del = app.delegate;
+    if (del && [del respondsToSelector:@selector(applicationWillTerminate:)]) {
+        NSNotification *n = [NSNotification notificationWithName:@"NSApplicationWillTerminateNotification" object:app];
+        [del applicationWillTerminate:n];
+    }
     if (g_mainLoop && g_main_loop_is_running(g_mainLoop)) {
         g_main_loop_quit(g_mainLoop);
+    } else {
+        exit(0);
     }
-    exit(0);
+}
+
+- (BOOL)isRunning {
+    return (g_mainLoop && g_main_loop_is_running(g_mainLoop)) ? YES : NO;
+}
+
+/* Asks the delegate; "later" waits for replyToApplicationShouldTerminate: */
+- (void)terminate:(id)sender {
+    (void)sender;
+    if (g_terminateAsked || g_terminateDone) return;
+    id<NSApplicationDelegate> del = self.delegate;
+    NSApplicationTerminateReply reply = NSTerminateNow;
+    if (del && [del respondsToSelector:@selector(applicationShouldTerminate:)]) {
+        reply = [del applicationShouldTerminate:self];
+    }
+    if (reply == NSTerminateCancel) return;
+    g_terminateAsked = YES;
+    if (reply == NSTerminateNow) _cr_terminate_now(self);
 }
 
 - (void)replyToApplicationShouldTerminate:(BOOL)shouldTerminate {
     if (shouldTerminate) {
-        [self terminate:nil];
+        g_terminateAsked = YES;
+        _cr_terminate_now(self);
+    } else {
+        g_terminateAsked = NO;
     }
 }
 
