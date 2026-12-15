@@ -404,7 +404,12 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
     if (!buf) return nil;
     memcpy(buf, data.bytes, data.length);
     buf[data.length] = '\0';
-    NSString *res = [self initWithUTF8String:buf];
+    /* A byte order mark at the start is not part of the text */
+    const char *text = buf;
+    if (data.length >= 3 && (unsigned char)buf[0] == 0xEF && (unsigned char)buf[1] == 0xBB && (unsigned char)buf[2] == 0xBF) {
+        text += 3;
+    }
+    NSString *res = [self initWithUTF8String:text];
     free(buf);
     return res;
 }

@@ -1182,16 +1182,96 @@ static void _cr_segment_clicked_cb(GtkWidget *button, gpointer user_data) {
 @implementation NSLayoutManager
 @end
 
+/* The text storage of a text view: changes made to it (what programs do to show text) go to the GtkTextBuffer. */
+@interface _CRTextStorage : NSMutableAttributedString
+@property (nonatomic, weak) NSTextView *owner;
+@end
+
+@interface NSTextView (CRStorage)
+- (void)_storageAppended:(NSAttributedString *)text;
+- (void)_storageReplaced;
+@end
+
+@implementation _CRTextStorage
+- (void)appendAttributedString:(NSAttributedString *)attrString {
+    [super appendAttributedString:attrString];
+    [self.owner _storageAppended:attrString];
+}
+- (void)setAttributedString:(NSAttributedString *)attrString {
+    [super setAttributedString:attrString];
+    [self.owner _storageReplaced];
+}
+- (void)addAttribute:(NSString *)name value:(id)value range:(NSRange)range {
+    [super addAttribute:name value:value range:range];
+    [self.owner _storageReplaced];
+}
+- (void)addAttributes:(NSDictionary<NSString *, id> *)attrs range:(NSRange)range {
+    [super addAttributes:attrs range:range];
+    [self.owner _storageReplaced];
+}
+@end
+
+/* The tag for a set of text attributes (font, colour), made once; NULL for none */
+static GtkTextTag *_cr_text_tag_for(GtkTextBuffer *buf, NSDictionary *attrs) {
+    NSFont *font = attrs[NSFontAttributeName];
+    NSColor *color = attrs[NSForegroundColorAttributeName];
+    if (!font && !color) return NULL;
+    CGFloat r = 0, g = 0, b = 0, a = 1;
+    if (color) [color getRed:&r green:&g blue:&b alpha:&a];
+    char name[256];
+    snprintf(name, sizeof(name), "cr-%s-%g-%d-%.3f-%.3f-%.3f-%.3f", font ? [font.fontName UTF8String] : "",
+             font ? (double)font.pointSize : 0.0, font && font.isBold ? 1 : 0, (double)r, (double)g, (double)b, (double)a);
+    GtkTextTagTable *table = gtk_text_buffer_get_tag_table(buf);
+    GtkTextTag *tag = gtk_text_tag_table_lookup(table, name);
+    if (tag) return tag;
+    tag = gtk_text_buffer_create_tag(buf, name, NULL);
+    if (font) {
+        PangoFontDescription *desc = pango_font_description_new();
+        pango_font_description_set_family(desc, font.fontName ? [font.fontName UTF8String] : "Sans");
+        pango_font_description_set_absolute_size(desc, font.pointSize * PANGO_SCALE);
+        if (font.isBold) pango_font_description_set_weight(desc, PANGO_WEIGHT_BOLD);
+        g_object_set(tag, "font-desc", desc, NULL);
+        pango_font_description_free(desc);
+    }
+    if (color) {
+        GdkRGBA rgba = { (float)r, (float)g, (float)b, (float)a };
+        g_object_set(tag, "foreground-rgba", &rgba, NULL);
+    }
+    return tag;
+}
+
 @implementation NSTextView {
     NSMutableAttributedString *_textStorage;
     NSLayoutManager *_layoutManager;
+    BOOL _syncing;
 }
 
 - (NSMutableAttributedString *)textStorage {
     if (!_textStorage) {
-        _textStorage = [[NSMutableAttributedString alloc] initWithString:self.string];
+        _CRTextStorage *ts = [[_CRTextStorage alloc] initWithString:self.string];
+        ts.owner = self;
+        _textStorage = ts;
     }
     return _textStorage;
+}
+
+- (void)_storageAppended:(NSAttributedString *)text {
+    if (_syncing || !_gtkWidget || !text) return;
+    GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(_gtkWidget));
+    GtkTextIter end;
+    gtk_text_buffer_get_end_iter(buf, &end);
+    GtkTextTag *tag = _cr_text_tag_for(buf, text.attributes);
+    const char *s = [text.string UTF8String];
+    if (tag) gtk_text_buffer_insert_with_tags(buf, &end, s, -1, tag, NULL);
+    else gtk_text_buffer_insert(buf, &end, s, -1);
+}
+
+/* The whole storage changed: show it again */
+- (void)_storageReplaced {
+    if (_syncing || !_gtkWidget) return;
+    GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(_gtkWidget));
+    gtk_text_buffer_set_text(buf, "", 0);
+    [self _storageAppended:_textStorage];
 }
 
 - (NSLayoutManager *)layoutManager {
@@ -1202,7 +1282,13 @@ static void _cr_segment_clicked_cb(GtkWidget *button, gpointer user_data) {
 }
 
 - (GtkWidget *)_createGtkWidget {
-    return gtk_text_view_new();
+    GtkWidget *tv = gtk_text_view_new();
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(tv), GTK_WRAP_WORD_CHAR);
+    gtk_text_view_set_left_margin(GTK_TEXT_VIEW(tv), 6);
+    gtk_text_view_set_right_margin(GTK_TEXT_VIEW(tv), 6);
+    gtk_text_view_set_top_margin(GTK_TEXT_VIEW(tv), 4);
+    gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(tv), 4);
+    return tv;
 }
 
 - (NSString *)string {
@@ -1220,6 +1306,11 @@ static void _cr_segment_clicked_cb(GtkWidget *button, gpointer user_data) {
     if (!_gtkWidget) return;
     GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(_gtkWidget));
     gtk_text_buffer_set_text(buf, string ? [string UTF8String] : "", -1);
+    if (_textStorage) {
+        _syncing = YES;
+        [_textStorage setAttributedString:[[NSAttributedString alloc] initWithString:string ?: @""]];
+        _syncing = NO;
+    }
 }
 
 - (void)setEditable:(BOOL)editable {
@@ -1236,7 +1327,15 @@ static void _cr_segment_clicked_cb(GtkWidget *button, gpointer user_data) {
 }
 
 - (void)scrollRangeToVisible:(NSRange)range {
-    (void)range;
+    if (!_gtkWidget) return;
+    GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(_gtkWidget));
+    GtkTextIter it;
+    if (range.location >= self.string.length) gtk_text_buffer_get_end_iter(buf, &it);
+    else gtk_text_buffer_get_iter_at_offset(buf, &it, (int)range.location);
+    /* Right away the view may not have a size yet: the mark is scrolled to once it has */
+    GtkTextMark *mark = gtk_text_buffer_create_mark(buf, NULL, &it, FALSE);
+    gtk_text_view_scroll_to_mark(GTK_TEXT_VIEW(_gtkWidget), mark, 0.0, FALSE, 0.0, 0.0);
+    gtk_text_buffer_delete_mark(buf, mark);
 }
 
 @end
