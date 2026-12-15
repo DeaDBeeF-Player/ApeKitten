@@ -28,6 +28,7 @@ Read the relevant docs before making architectural or toolchain changes:
 
 - [Architecture & Design](docs/architecture.md)
 - [Linux / Docker Build Environment](docs/docker.md)
+- [Development Workflow & Agent Guide](docs/development.md)
 
 ## Working Conventions
 

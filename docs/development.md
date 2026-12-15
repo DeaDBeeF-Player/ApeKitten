@@ -1,0 +1,210 @@
+# Development Workflow & Agent Guide
+
+This document explains how to build, test, iterate, and continue development in **AppKitLinux / Criollo**.
+
+## 1. End Goal & General Structure
+
+Criollo is a clean-room, permissively licensed Objective-C 2.0 runtime (`runtime/`) and Cocoa-compatible framework layer (`Criollo/`) that compiles and runs macOS Objective-C (`-fobjc-arc -fblocks`) applications natively on Linux (`ubuntu:latest`, `aarch64`) using **GTK4 + Cairo + Pango + GLib** and Apache-2.0 **`swift-corelibs-libdispatch`**.
+
+The primary real-world porting target is **DeaDBeeF Player** (`plugins/cocoaui/` on branch `feature/xib-to-code`), which must compile and run without `#ifdef __linux__` hacks in application code.
+
+### Directory Map
+
+- `runtime/` — Custom Objective-C 2.0 runtime (`objc_runtime.c`, `objc_msgSend_aarch64.S`, `objc/*.h`) and GCD-to-GLib main-queue bridge (`dispatch_glib_bridge.c`). **No `libobjc2`, no `gobjc`/`libobjc4`.**
+- `Criollo/` — Framework umbrella passed via `-ICriollo`:
+  - `Cocoa/` — Umbrella `#import <Cocoa/Cocoa.h>`
+  - `Foundation/` — Core types, collections, strings, `NSData`, `NSURL`/`NSURLSession` (libcurl), `NSUserDefaults` (JSON), `NSKeyedArchiver`, `NSNotificationCenter`, `NSTimer`, `NSUndoManager`, KVC/KVO (`NSKeyValueObserving`)
+  - `CoreGraphics/` — Real Cairo-backed `CGContextRef` & `CGImageRef`
+  - `AppKit/` — GTK4-backed UI controls, windows, menus, toolbars, Auto Layout solver, Cairo/Pango drawing, pasteboard & DnD
+  - `QuartzCore/` — `CALayer`, `CAMetalLayer`, `CATextLayer`, `CATransaction`
+  - `Metal/` & `simd/` — Honest-unavailable Metal stubs (`MTLCreateSystemDefaultDevice() == nil`) and vector/matrix types
+  - `MediaPlayer/`, `CoreImage/`, `UniformTypeIdentifiers/` — Lightweight macOS-only framework stubs
+- `examples/` — Standalone macOS-compatible sample apps (`hello-alert`, `sine-wave`, `image-loader`, `kitchen-sink`)
+- `tests/` — Automated regression suite (`criollo-tests`)
+- `docker/` — `Dockerfile`, persistent dev container manager (`dev.sh`), and test runner (`test.sh`)
+- `scripts/` — Ubuntu VM bootstrap (`bootstrap-ubuntu.sh`) and source export (`export.sh`)
+- `docs/` — Tracked architecture/environment/process docs (`docs/plans/` is gitignored for local backlogs and notes)
+
+---
+
+## 2. Docker Environment, Building & Running
+
+All Linux builds and tests run inside a persistent `linux/arm64` (`aarch64`) Ubuntu container named `appkit-linux-dev` with the repository bind-mounted at `/work`.
+
+### Container Lifecycle
+
+```sh
+./docker/dev.sh up                  # Build image (first time) and start persistent container
+./docker/dev.sh status              # Check whether appkit-linux-dev is running
+./docker/dev.sh exec <cmd...>       # Run any command in /work inside the container
+./docker/dev.sh rebuild             # Rebuild image and recreate container (after Dockerfile changes)
+./docker/dev.sh down                # Stop and remove container
+```
+
+### Building & Running Examples
+
+```sh
+# Build all examples (hello-alert, sine-wave, image-loader, kitchen-sink)
+./docker/dev.sh exec make
+
+# Clean build
+./docker/dev.sh exec make clean all
+
+# Run an example headlessly under Xvfb
+./docker/dev.sh exec xvfb-run -a ./build/hello-alert
+```
+
+### Visual Verification (Headless Screenshots)
+
+When building or debugging GTK4 UI layout/drawing, capture a screenshot inside Xvfb using `scrot`:
+
+```sh
+./docker/dev.sh exec sh -c '
+  xvfb-run -a -s "-screen 0 1024x768x24" sh -c "
+    ./build/kitchen-sink &
+    PID=\$!
+    sleep 2
+    scrot /tmp/screenshot.png
+    kill \$PID 2>/dev/null || true
+  "
+'
+```
+
+### Verifying macOS Source Compatibility
+
+Sample apps in `examples/` must compile and run unchanged on macOS:
+
+```sh
+clang -fobjc-arc -framework Cocoa examples/kitchen-sink/main.m -o /tmp/kitchen-sink && /tmp/kitchen-sink
+```
+
+### Native Linux / Ubuntu VM Export
+
+To run outside Docker on an Ubuntu `aarch64` VM:
+- Either clone the repo directly and run `./scripts/bootstrap-ubuntu.sh && make test`, or
+- Run `./scripts/export.sh` to generate a self-contained zip archive.
+
+---
+
+## 3. Iteration Workflow for Agents
+
+Follow this loop when implementing new APIs, fixing bugs, or porting target applications:
+
+1. **Reproduce or Measure First**
+   - For Criollo features/bugs: write a minimal failing test in `tests/` or example in `examples/`.
+   - For DeaDBeeF porting: run the compile/link check against DeaDBeeF inside `appkit-linux-dev` to get exact compiler/linker diagnostics.
+2. **Check Existing Headers & Implementations**
+   - Always inspect the relevant `Criollo/<Framework>/*.h` and `.m` files before adding declarations to avoid duplicate typedefs or shadowed ivars/properties.
+   - Keep Foundation and AppKit cleanly separated (`Foundation` must not depend on `AppKit`).
+3. **Implement or Stub Intentionally**
+   - Implement real functionality when it is needed at runtime (layout, drawing, events, controls, collections, KVO, archiving, persistence).
+   - Stub macOS-only or non-essential APIs cleanly (returning safe defaults / `nil` / `NO`) and keep stubs clearly identifiable (see Section 5).
+4. **Enforce Zero Warnings**
+   - Every file in `Makefile` compiles with `-Wall -Wextra`. Fix all warnings before committing.
+   - When adding a new `.m` or `.c` source file, add its `.o` target to `CORE_OBJS` in `Makefile`.
+5. **Run the Full Regression Suite**
+   ```sh
+   ./docker/test.sh
+   ```
+   This runs `make clean test` inside `appkit-linux-dev` under `xvfb-run -a`. All tests must pass before committing a checkpoint.
+6. **Commit Clean Checkpoints**
+   - Commit logical batches (e.g., one feature or one compile/link milestone per commit) after `./docker/test.sh` passes.
+   - Respect the user's git approval preference (do not commit without approval unless explicitly instructed).
+
+### Running the DeaDBeeF Syntax / Compile Check
+
+With DeaDBeeF (`feature/xib-to-code`) present at `/tmp/deadbeef` inside `appkit-linux-dev`:
+
+```sh
+./docker/dev.sh exec sh -c '
+  INCS="-Iruntime -ICriollo -I/usr/local/include $(pkg-config --cflags gtk4 cairo pango)"
+  INCS="$INCS -I/tmp/deadbeef -I/tmp/deadbeef/include -I/tmp/deadbeef/src -I/tmp/deadbeef/shared"
+  for d in /tmp/deadbeef/shared/* /tmp/deadbeef/plugins/artwork /tmp/deadbeef/plugins/medialib /tmp/deadbeef/plugins/rg_scanner /tmp/deadbeef/plugins/cocoaui $(find /tmp/deadbeef/plugins/cocoaui -type d); do
+    [ -d "$d" ] && INCS="$INCS -I$d"
+  done
+  PASS=0; FAIL=0
+  for f in $(find /tmp/deadbeef/plugins/cocoaui -name "*.m" | sort); do
+    if clang -x objective-c -fobjc-runtime=gnustep-2.0 -fobjc-arc -fblocks -fsyntax-only \
+         -include /tmp/deadbeef/plugins/cocoaui/deadbeef-Prefix.pch $INCS "$f" 2>/tmp/err.txt; then
+      PASS=$((PASS+1))
+    else
+      FAIL=$((FAIL+1))
+      echo "FAIL: $f"; head -n 5 /tmp/err.txt
+    fi
+  done
+  echo "PASS=$PASS FAIL=$FAIL"
+'
+```
+
+---
+
+## 4. Maintaining the Test Suite (`tests/`)
+
+### Structure
+
+- `tests/test_harness.h` — Lightweight assertion macros (`ASSERT_TRUE`, `ASSERT_EQ`, `ASSERT_STR_EQ`, `RUN_TEST`).
+- `tests/test_main.m` — Entry point calling each module's `run_*_tests()` function and printing `Summary: X/Y tests passed`.
+- Test modules:
+  - `tests/test_runtime.m` — Dynamic dispatch, inheritance, `super`, categories, protocols, `@synchronized`, fast enumeration, introspection
+  - `tests/test_arc.m` — Scope dealloc, `.cxx_destruct`, `@autoreleasepool`, zeroing `__weak`, property reassignment
+  - `tests/test_dispatch.m` — `dispatch_once`, serial/global queues, semaphores, `dispatch_main_queue` on GLib, `dispatch_after`, block cancel
+  - `tests/test_foundation.m` — `NSObject`, tiny/constant/UTF-16/heap `NSString`, collections, `NSIndexSet`, notifications, JSON, undo, `NSKeyedArchiver`, `NSUserDefaults` disk persistence, extras/geometry, KVC/KVO
+  - `tests/test_appkit.m` — `NSApplication`, GTK4 `NSAlert`, `NSWindow`, `NSStackView`, `NSSlider`, Cairo drawing, Auto Layout, `NSURLSession`, `NSImageView`, pasteboard, menus, toolbars, fonts, tables, panels, events/DnD, `CoreGraphics`
+  - `tests/test_metal.m` — `simd` types, `MTLCreateSystemDefaultDevice() == nil`, `CALayer`/`CAMetalLayer`
+
+### Adding Tests
+
+1. Add a `static void test_my_feature(void)` function in the appropriate `tests/test_*.m` file and invoke it via `RUN_TEST(test_my_feature);` in that file's `run_*_tests()`.
+2. If adding a brand-new `tests/test_foo.m` file:
+   - Add `$(BUILD_DIR)/test_foo.o` to `TEST_OBJS` in `Makefile` (add `$(GTK_CFLAGS)` rule if it includes GTK/AppKit internals).
+   - Declare `extern void run_foo_tests(void);` and call it in `tests/test_main.m`.
+3. For tests that exercise GTK4 windows/dialogs or `NSAlert`, run them via `./docker/test.sh` (which wraps execution in `xvfb-run -a`).
+
+---
+
+## 5. Finding Real Implementations vs. Stubs
+
+Because Criollo supports both real runtime behavior and compile-time compatibility for macOS-only APIs, new agents should know which layers are real and which are stubs.
+
+### Current Implementation Matrix
+
+| Layer / Component | Status | Notes & Source Files |
+|---|---|---|
+| **ObjC 2.0 Runtime & ARC** | **Real** | `runtime/objc_runtime.c`, `runtime/objc_msgSend_aarch64.S` — dispatch, ARC, weak zeroing, struct properties, dynamic `isa`-swizzling (`objc_allocateClassPair`, `class_addMethod`). `aarch64` only for now. |
+| **GCD (`libdispatch`)** | **Real** | Apache-2.0 `swift-corelibs-libdispatch` + `runtime/dispatch_glib_bridge.c` pumping the main queue into `GMainContext`. |
+| **Foundation Core** | **Real** | `Foundation.m`, `NSCollections.m`, `NSServices.m`, `NSKeyedArchiver.m`, `NSFoundationNet.m`, `NSExtra.m`, `NSKeyValueObserving.m` — strings (incl. UTF-16 literals & tiny strings), arrays/dicts/sets/index sets, JSON, file I/O, libcurl `NSURLSession`, `NSUserDefaults` JSON persistence, `NSKeyedArchiver`, `NSTimer` (GLib), `NSUndoManager`, KVC & dynamic-subclass KVO. |
+| **CoreGraphics** | **Real** | `Criollo/CoreGraphics/CoreGraphics.m` — Cairo-backed `CGContextRef` & `CGImageRef`, including `CGContextClipToMask` and `CGContextDrawImage`. |
+| **AppKit Core UI** | **Real (GTK4)** | `AppKit.m`, `NSView.m`, `NSWidgets.m`, `NSAppKitCore.m`, `NSAppKitExtra.m`, `NSGraphics.m` — `NSWindow` (`GtkWindow`), `NSAlert`, `NSView` (`GtkDrawingArea` + subview tree + mouse/drag/scroll/key/DnD controllers), Auto Layout solver (`_CRAutoLayoutContainerView`), `NSStackView` (`GtkBox`), `NSSlider`, `NSButton`, `NSTextField`, `NSScrollView`, `NSSplitView`, `NSMenu` (`GtkPopoverMenuBar`), `NSToolbar`, `NSTableView`/`NSOutlineView`, `NSPopUpButton`, `NSTabView`, `NSSegmentedControl`, `NSGridView`, `NSTextView`, `NSOpenPanel`/`NSSavePanel` (`GtkFileDialog`), `NSColorPanel` (`GtkColorDialog`), `NSFontManager` (Pango), Cairo/Pango text & path drawing. |
+| **AppKit Compat & Helpers** | **Mixed** | `NSAppKitCompat.m` — Real: `NSSecureTextField`, `NSComboBox`, `NSSplitViewController`, `NSPasteboardItem`, `NSScreen` (`GdkMonitor`), `NSGradient`, `NSAffineTransform`, `NSBitmapImageRep`, `NSAnimationContext` (runs block immediately). Stubbed/minimal: `NSVisualEffectView`, `NSTrackingArea`, `NSCursor -set`, `NSAppearance`, `NSTrackingSeparatorToolbarItem`, `NSLayoutManager`, `NSGridRow`/`NSGridColumn` metadata. |
+| **QuartzCore** | **Minimal / Stub** | `Criollo/QuartzCore/QuartzCore.m` — `CALayer` tree/properties stored, `CAMetalLayer -nextDrawable` returns `nil`, `CATransaction` tracks state, `CACurrentMediaTime` uses `clock_gettime`. |
+| **Metal & simd** | **Intentional Stub** | `Criollo/Metal/Metal.m` — `MTLCreateSystemDefaultDevice()` returns `nil` so apps fall back cleanly. `Criollo/simd/simd.h` has real C vector/matrix types. |
+| **MediaPlayer, CoreImage, UniformTypeIdentifiers** | **Intentional Stub** | 1-file no-op stubs under `Criollo/MediaPlayer/`, `Criollo/CoreImage/`, `Criollo/UniformTypeIdentifiers/` for macOS-only features. |
+
+### How to Inspect Any Specific Method Quickly
+
+Many classes in `AppKit` have real GTK4-backed core methods alongside lightweight stub methods added for compile compatibility (e.g., macOS-only window/table flags, sheets, or rarely used accessors). To check whether a method is real or a stub:
+
+1. **Locate the `@implementation` block:**
+   ```sh
+   grep -rn "@implementation NSTableView" Criollo/
+   ```
+2. **Inspect the method body** directly in the `.m` file:
+   - Real implementations interact with `_gtkWidget`, Cairo (`cairo_*`), Pango (`pango_*`), GLib (`g_*`), or internal state (`_subviews`, `_columns`, etc.).
+   - Compile-compatibility stubs typically have empty bodies `{}`, `(void)arg;`, or return a fixed default (`nil`, `NO`, `-1`, `NSZeroRect`).
+3. **Find all empty/no-op stubs in a file:**
+   ```sh
+   grep -n "return nil;\|(void)\|{\s*}" Criollo/AppKit/NSAppKitExtra.m
+   ```
+
+---
+
+## 6. Key Runtime & Toolchain Pitfalls
+
+Keep these `gnustep-2.0` + custom-runtime details in mind when debugging:
+
+- **Small string literals (`<= 8` ASCII bytes):** Clang emits tagged pointers (tag `4`) dispatched to `_NSTinyString` in `Criollo/Foundation/Foundation.m`.
+- **Non-ASCII `@"..."` literals:** Clang emits UTF-16 `NSConstantString` structs (`(_flags & 3) == 2`), decoded to UTF-8 on demand in `NSConstantString -UTF8String`.
+- **Atomic struct properties:** Clang emits calls to `objc_getPropertyStruct` / `objc_setPropertyStruct` / `objc_copyStruct` (implemented in `runtime/objc_runtime.c`).
+- **Dynamic KVO & `class_addMethod`:** `struct objc_method_list` uses a flexible array member `methods[]`; always allocate `sizeof(struct objc_method_list) + count * sizeof(struct objc_method)`.
+- **Calling `IMP` directly under `-Wall -Wextra`:** Cast function pointers through `(void *)` (e.g. `((void (*)(id, SEL, id))(void *)imp)(...)`) to avoid `-Wcast-function-type-mismatch`.
+- **Nullability macros:** `NS_ASSUME_NONNULL_BEGIN` / `NS_ASSUME_NONNULL_END` expand to `_Pragma("clang assume_nonnull begin/end")` in `Criollo/Foundation/NSObjCRuntime.h` so macOS headers using `nullable`/`nonnull` compile without `-Wnullability-completeness` noise.
