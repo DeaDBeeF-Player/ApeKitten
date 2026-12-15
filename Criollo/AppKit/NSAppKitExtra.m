@@ -1915,6 +1915,34 @@ static GtkWindow *_cr_file_dialog_parent(NSWindow *win) {
 
 @end
 
+@interface NSPopover ()
+- (void)_didClose;
+@end
+
+static void _cr_popover_closed_cb(GtkPopover *popover, gpointer user_data) {
+    (void)popover;
+    NSPopover *pop = (__bridge NSPopover *)user_data;
+    [pop _didClose];
+}
+
+static gboolean _cr_popover_key_cb(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state, gpointer ud) {
+    (void)c; (void)keycode; (void)state;
+    NSPopover *pop = (__bridge NSPopover *)ud;
+    if (keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter) {
+        NSView *cv = pop.contentViewController.view;
+        for (NSView *sub in cv.subviews) {
+            if ([sub isKindOfClass:[NSButton class]] && [((NSButton *)sub).keyEquivalent isEqualToString:@"\r"]) {
+                [(NSButton *)sub performClick:nil];
+                return TRUE;
+            }
+        }
+    } else if (keyval == GDK_KEY_Escape) {
+        [pop close];
+        return TRUE;
+    }
+    return FALSE;
+}
+
 @implementation NSPopover {
     GtkWidget *_popover;
     BOOL _shown;
@@ -1922,20 +1950,56 @@ static GtkWindow *_cr_file_dialog_parent(NSWindow *win) {
 
 - (BOOL)isShown { return _shown; }
 
+- (void)_didClose {
+    _shown = NO;
+}
+
 - (void)showRelativeToRect:(NSRect)positioningRect ofView:(NSView *)positioningView preferredEdge:(NSRectEdge)preferredEdge {
-    (void)preferredEdge;
     if (!positioningView || !_contentViewController) return;
     GtkWidget *parent = [positioningView _gtkWidget];
     if (!parent) return;
 
+    NSView *cv = _contentViewController.view;
+    GtkWidget *child = cv ? [cv _gtkWidget] : NULL;
+    if (!child) return;
+
+    NSSize sz = cv.frame.size;
+    if (sz.width < 160) sz.width = 240;
+    if (sz.height < 40) sz.height = 65;
+    gtk_widget_set_size_request(child, (int)sz.width, (int)sz.height);
+
+    if (_popover && gtk_widget_get_parent(_popover) != parent) {
+        gtk_popover_set_child(GTK_POPOVER(_popover), NULL);
+        gtk_widget_unparent(_popover);
+        _popover = NULL;
+    }
     if (!_popover) {
         _popover = gtk_popover_new();
+        gtk_popover_set_autohide(GTK_POPOVER(_popover), TRUE);
+        g_signal_connect(_popover, "closed", G_CALLBACK(_cr_popover_closed_cb), (__bridge void *)self);
+        GtkEventController *keys = gtk_event_controller_key_new();
+        g_signal_connect(keys, "key-pressed", G_CALLBACK(_cr_popover_key_cb), (__bridge void *)self);
+        gtk_widget_add_controller(_popover, keys);
         gtk_widget_set_parent(_popover, parent);
     }
-    gtk_popover_set_child(GTK_POPOVER(_popover), [_contentViewController.view _gtkWidget]);
-    GdkRectangle rect = { (int)positioningRect.origin.x, (int)positioningRect.origin.y,
-                          (int)(positioningRect.size.width > 0 ? positioningRect.size.width : 1),
-                          (int)(positioningRect.size.height > 0 ? positioningRect.size.height : 1) };
+    gtk_popover_set_child(GTK_POPOVER(_popover), child);
+
+    GtkPositionType pos = GTK_POS_BOTTOM;
+    if (preferredEdge == NSRectEdgeMinX) pos = GTK_POS_LEFT;
+    else if (preferredEdge == NSRectEdgeMaxX) pos = GTK_POS_RIGHT;
+    else if (preferredEdge == NSRectEdgeMinY) pos = [positioningView isFlipped] ? GTK_POS_TOP : GTK_POS_BOTTOM;
+    else if (preferredEdge == NSRectEdgeMaxY) pos = [positioningView isFlipped] ? GTK_POS_BOTTOM : GTK_POS_TOP;
+    gtk_popover_set_position(GTK_POPOVER(_popover), pos);
+
+    int rx = (int)positioningRect.origin.x;
+    int rw = (int)(positioningRect.size.width > 0 ? positioningRect.size.width : 1);
+    int rh = (int)(positioningRect.size.height > 0 ? positioningRect.size.height : 1);
+    int ry = (int)positioningRect.origin.y;
+    if (![positioningView isFlipped]) {
+        int vh = gtk_widget_get_height(parent);
+        if (vh > 0) ry = vh - ry - rh;
+    }
+    GdkRectangle rect = { rx, ry, rw, rh };
     gtk_popover_set_pointing_to(GTK_POPOVER(_popover), &rect);
     gtk_popover_popup(GTK_POPOVER(_popover));
     _shown = YES;
