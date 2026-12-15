@@ -1453,6 +1453,7 @@ GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *retainedIt
         NSView *view = item.view;
         if (!view || ![view _gtkWidget]) {
             NSButton *button = [NSButton buttonWithTitle:item.label ?: @"" target:item.target action:item.action];
+            if ([button _gtkWidget]) gtk_widget_add_css_class([button _gtkWidget], "cr-toolbar-item");
             view = button;
         }
         [bar addItemView:view minSize:item.minSize maxSize:item.maxSize];

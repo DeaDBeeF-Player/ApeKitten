@@ -8,6 +8,27 @@ extern void _CRDebugInstall(void);
 
 NSApplication *NSApp = nil;
 
+/* AppKit's regular-size controls are smaller than the GTK theme's: a push button, popup, combo box or text
+   field is about 21 px tall and the system font is 13 px, where the GTK theme has 34 px controls. Windows laid
+   out with Auto Layout for AppKit's metrics do not fit otherwise. Set CRIOLLO_NO_STYLE=1 to run without this. */
+static void _cr_install_default_style(void) {
+    if (getenv("CRIOLLO_NO_STYLE")) return;
+    GdkDisplay *display = gdk_display_get_default();
+    if (!display) return;
+    static const char *css =
+        "window { font-size: 13px; }\n"
+        "button, entry, spinbutton { min-height: 21px; padding-top: 0; padding-bottom: 0; }\n"
+        "button { padding-left: 8px; padding-right: 8px; }\n"
+        "checkbutton, radiobutton { min-height: 18px; padding-top: 0; padding-bottom: 0; }\n"
+        "checkbutton > check, radiobutton > radio { min-height: 14px; min-width: 14px; }\n"
+        ".cr-toolbar-item { font-size: 10px; min-height: 0; }\n";
+    GtkCssProvider *provider = gtk_css_provider_new();
+    gtk_css_provider_load_from_string(provider, css);
+    gtk_style_context_add_provider_for_display(display, GTK_STYLE_PROVIDER(provider),
+                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(provider);
+}
+
 static BOOL g_gtkInitialized = NO;
 static int g_openWindowCount = 0;
 static GMainLoop *g_mainLoop = NULL;
@@ -40,6 +61,7 @@ void _CRAppWindowClosed(void) {
     if (!NSApp) {
         if (!g_gtkInitialized) {
             g_gtkInitialized = gtk_init_check() ? YES : NO;
+            if (g_gtkInitialized) _cr_install_default_style();
         }
         _CRDispatchBridgeInstall();
         NSApp = [[NSApplication alloc] init];

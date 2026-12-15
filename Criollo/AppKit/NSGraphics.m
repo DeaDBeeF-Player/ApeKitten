@@ -564,7 +564,9 @@ static PangoLayout *_cr_create_pango_layout(cairo_t *cr, NSString *text, NSDicti
     NSFont *font = attrs ? [attrs objectForKey:NSFontAttributeName] : nil;
     PangoFontDescription *desc = pango_font_description_new();
     pango_font_description_set_family(desc, (font && font.fontName) ? [font.fontName UTF8String] : "Sans");
-    pango_font_description_set_size(desc, (gint)((font ? font.pointSize : 13.0) * PANGO_SCALE));
+    /* AppKit points are device pixels at 1x. Pango's plain size is in points scaled by the 96/72 screen
+       resolution, which made every string a third too large. */
+    pango_font_description_set_absolute_size(desc, (font ? font.pointSize : 13.0) * PANGO_SCALE);
     if (font && font.isBold) {
         pango_font_description_set_weight(desc, PANGO_WEIGHT_BOLD);
     }
