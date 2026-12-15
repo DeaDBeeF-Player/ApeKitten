@@ -23,6 +23,16 @@ Example:
 CRIOLLO_DUMP_TREE=10 ./my-app 2>&1 | grep '^\[criollo\]'
 ```
 
+### Tracing switches
+
+These print to stderr while the app runs. They are off unless the variable is set.
+
+| Variable | What it prints |
+| --- | --- |
+| `CRIOLLO_DEBUG_LAYOUT=1` | One `[layout]` line per Auto Layout pass (container class, size, number of subviews and constraints) and one indented line per subview with its solved box, its preferred size, which anchors the solver knew (`has x r cx w y b cy h`) and which axes were left open (`open`). Use it when a view ends up in the wrong place or with a negative size. |
+| `CRIOLLO_DEBUG_TOOLBAR=1` | One `[toolbar]` line per toolbar item with its base width, maximum, whether it is flexible, and the allocated position and size. |
+| `CRIOLLO_DEBUG_EVENTS=1` | One `[events]` line each time `-[NSWindow nextEventMatchingMask:]` returns (the event type and position, or `nil`). A mouse-down handler that runs its own tracking loop and appears to hang shows up here. |
+
 ### Output format
 
 ```

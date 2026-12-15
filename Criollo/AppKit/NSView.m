@@ -268,6 +268,54 @@ static BOOL _cr_widget_is_view_container(GtkWidget *w);
     }
 }
 
+/* Event tracking. A mouseDown: may run its own loop with -[NSWindow nextEventMatchingMask:] until the button
+   goes up. While such a loop runs, the mouse events that GTK delivers are queued for it instead of being sent
+   to the views, and the loop runs the GLib main context until a matching event shows up. */
+static NSMutableArray<NSEvent *> *g_trackingQueue;
+static int g_trackingDepth;
+
+static BOOL _cr_queue_if_tracking(NSEvent *ev) {
+    if (g_trackingDepth <= 0) return NO;
+    if (!g_trackingQueue) g_trackingQueue = [NSMutableArray array];
+    if (g_trackingQueue.count > 512) [g_trackingQueue removeObjectAtIndex:0];
+    [g_trackingQueue addObject:ev];
+    return YES;
+}
+
+/* Called around the delivery of a mouse down, so everything the user does until mouseDown: returns is queued */
+static void _cr_tracking_begin(void) { g_trackingDepth++; }
+static void _cr_tracking_end(void) {
+    if (--g_trackingDepth == 0) {
+        [g_trackingQueue removeAllObjects]; /* what the loop did not ask for is dropped, like AppKit's */
+    }
+}
+
+NSEvent *_CRNextEventMatchingMask(NSEventMask mask) {
+    BOOL ownScope = g_trackingDepth == 0; /* called outside of a mouse down: queue events for this call only */
+    if (ownScope) _cr_tracking_begin();
+    NSEvent *found = nil;
+    GMainContext *ctx = g_main_context_default();
+    while (!found) {
+        for (NSUInteger i = 0; i < g_trackingQueue.count; i++) {
+            NSEvent *e = g_trackingQueue[i];
+            if (mask & (1UL << (NSUInteger)e.type)) {
+                found = e;
+                [g_trackingQueue removeObjectAtIndex:i];
+                break;
+            }
+        }
+        if (found) break;
+        if (!g_main_context_iteration(ctx, TRUE)) break;
+    }
+    if (ownScope) _cr_tracking_end();
+    if (getenv("CRIOLLO_DEBUG_EVENTS")) {
+        fprintf(stderr, "[events] nextEventMatchingMask:0x%lx -> %s\n", (unsigned long)mask,
+                found ? [[NSString stringWithFormat:@"type %ld at %.0f,%.0f", (long)found.type,
+                          found.locationInWindow.x, found.locationInWindow.y] UTF8String] : "nil");
+    }
+    return found;
+}
+
 static void _cr_view_pressed_cb(GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data) {
     NSView *view = (__bridge NSView *)user_data;
     NSEvent *ev = [[NSEvent alloc] init];
@@ -280,7 +328,9 @@ static void _cr_view_pressed_cb(GtkGestureClick *gesture, int n_press, double x,
         [view rightMouseDown:ev];
     } else {
         ev.type = NSEventTypeLeftMouseDown;
+        _cr_tracking_begin();
         [view mouseDown:ev];
+        _cr_tracking_end();
     }
 }
 
@@ -296,6 +346,7 @@ static void _cr_view_released_cb(GtkGestureClick *gesture, int n_press, double x
         [view rightMouseUp:ev];
     } else {
         ev.type = NSEventTypeLeftMouseUp;
+        if (_cr_queue_if_tracking(ev)) return;
         [view mouseUp:ev];
     }
 }
@@ -322,7 +373,21 @@ static void _cr_view_drag_update_cb(GtkGestureDrag *gesture, double offset_x, do
     ev.deltaY = offset_y - view->_lastDragOffsetY;
     view->_lastDragOffsetX = offset_x;
     view->_lastDragOffsetY = offset_y;
+    if (_cr_queue_if_tracking(ev)) return;
     [view mouseDragged:ev];
+}
+
+/* The click gesture can give up on a press that turns into a drag, and then never reports the release.
+   A tracking loop still needs its mouse up, so the drag gesture's end provides it. */
+static void _cr_view_drag_end_cb(GtkGestureDrag *gesture, double offset_x, double offset_y, gpointer user_data) {
+    (void)gesture;
+    NSView *view = (__bridge NSView *)user_data;
+    if (g_trackingDepth <= 0) return;
+    NSEvent *ev = [[NSEvent alloc] init];
+    ev.type = NSEventTypeLeftMouseUp;
+    double h = (double)gtk_widget_get_height([view _gtkWidget]);
+    ev.locationInWindow = NSMakePoint(view->_dragStartX + offset_x, h - (view->_dragStartY + offset_y));
+    _cr_queue_if_tracking(ev);
 }
 
 static void _cr_view_motion_cb(GtkEventControllerMotion *ctrl, double x, double y, gpointer user_data) {
@@ -332,6 +397,7 @@ static void _cr_view_motion_cb(GtkEventControllerMotion *ctrl, double x, double 
     ev.type = NSEventTypeMouseMoved;
     double h = (double)gtk_widget_get_height([view _gtkWidget]);
     ev.locationInWindow = NSMakePoint(x, h - y);
+    if (_cr_queue_if_tracking(ev)) return;
     [view mouseMoved:ev];
 }
 
@@ -419,6 +485,7 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
     GtkGesture *drag = gtk_gesture_drag_new();
     g_signal_connect(drag, "drag-begin", G_CALLBACK(_cr_view_drag_begin_cb), (__bridge void *)self);
     g_signal_connect(drag, "drag-update", G_CALLBACK(_cr_view_drag_update_cb), (__bridge void *)self);
+    g_signal_connect(drag, "drag-end", G_CALLBACK(_cr_view_drag_end_cb), (__bridge void *)self);
     gtk_widget_add_controller(area, GTK_EVENT_CONTROLLER(drag));
 
     GtkEventController *motion = gtk_event_controller_motion_new();
@@ -1767,7 +1834,7 @@ static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
 
 - (void)sendEvent:(NSEvent *)event { (void)event; }
 - (void)recalculateKeyViewLoop {}
-- (NSEvent *)nextEventMatchingMask:(NSEventMask)mask { (void)mask; return nil; }
+- (NSEvent *)nextEventMatchingMask:(NSEventMask)mask { return _CRNextEventMatchingMask(mask); }
 
 - (BOOL)isKeyWindow {
     return (_gtkWindow && gtk_window_is_active(GTK_WINDOW(_gtkWindow))) ? YES : NO;
