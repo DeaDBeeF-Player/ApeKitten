@@ -179,8 +179,46 @@ static void _cr_terminate_now(NSApplication *app) {
 - (NSAppearance *)effectiveAppearance { return [NSAppearance currentAppearance]; }
 - (NSEvent *)currentEvent { return nil; }
 - (BOOL)isActive { return YES; }
-- (void)orderFrontStandardAboutPanelWithOptions:(NSDictionary *)optionsDictionary {
-    (void)optionsDictionary;
+static void _cr_about_destroyed_cb(GtkWidget *widget, gpointer user_data) {
+    (void)widget;
+    *(GtkWidget **)user_data = NULL;
+}
+
+/* The standard About panel: a GtkAboutDialog made from the options AppKit knows (ApplicationName,
+   ApplicationVersion, Version, Copyright, Credits, ApplicationIcon's name is the program's), and "Website",
+   which AppKit has no key for (it takes links from the credits) */
+- (void)orderFrontStandardAboutPanelWithOptions:(NSDictionary *)options {
+    static GtkWidget *dialog;
+    if (dialog) {
+        gtk_window_present(GTK_WINDOW(dialog));
+        return;
+    }
+    dialog = gtk_about_dialog_new();
+    g_signal_connect(dialog, "destroy", G_CALLBACK(_cr_about_destroyed_cb), &dialog);
+
+    NSString *name = options[@"ApplicationName"];
+    if (!name && g_get_prgname()) name = @(g_get_prgname());
+    if (name) gtk_about_dialog_set_program_name(GTK_ABOUT_DIALOG(dialog), [name UTF8String]);
+    NSString *version = options[@"ApplicationVersion"] ?: options[@"Version"];
+    if (version) gtk_about_dialog_set_version(GTK_ABOUT_DIALOG(dialog), [version UTF8String]);
+    NSString *copyright = options[@"Copyright"];
+    if (copyright) gtk_about_dialog_set_copyright(GTK_ABOUT_DIALOG(dialog), [copyright UTF8String]);
+    id credits = options[@"Credits"];
+    NSString *comments = [credits isKindOfClass:[NSString class]] ? credits : ([credits respondsToSelector:@selector(string)] ? [credits string] : nil);
+    if (comments) gtk_about_dialog_set_comments(GTK_ABOUT_DIALOG(dialog), [comments UTF8String]);
+    NSString *website = options[@"Website"];
+    if (website) gtk_about_dialog_set_website(GTK_ABOUT_DIALOG(dialog), [website UTF8String]);
+    if (g_get_prgname()) gtk_about_dialog_set_logo_icon_name(GTK_ABOUT_DIALOG(dialog), g_get_prgname());
+
+    GListModel *tops = gtk_window_get_toplevels();
+    for (guint i = 0; i < g_list_model_get_n_items(tops); i++) {
+        GtkWindow *w = GTK_WINDOW(g_list_model_get_item(tops, i));
+        BOOL active = gtk_window_is_active(w) && w != GTK_WINDOW(dialog);
+        if (active) gtk_window_set_transient_for(GTK_WINDOW(dialog), w);
+        g_object_unref(w);
+        if (active) break;
+    }
+    gtk_window_present(GTK_WINDOW(dialog));
 }
 
 - (void)endSheet:(NSWindow *)sheetWindow {
