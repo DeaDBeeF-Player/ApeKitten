@@ -590,7 +590,8 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
 }
 
 - (void)showWindow:(id)sender {
-    [_window makeKeyAndOrderFront:sender];
+    /* Through the accessor, so a window built by loadWindow is loaded on first use */
+    [[self window] makeKeyAndOrderFront:sender];
 }
 
 - (void)close {
