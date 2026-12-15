@@ -126,7 +126,7 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
 
 /* A circular button is as wide as it is tall, whatever the layout asked for: centred in what it was given */
 - (void)_allocateInParentX:(int)x y:(int)y width:(int)w height:(int)h {
-    if (_bezelStyle == NSBezelStyleCircular && w > 0 && h > 0) {
+    if ((_bezelStyle == NSBezelStyleCircular || _bezelStyle == NSBezelStyleHelpButton) && w > 0 && h > 0) {
         /* the program asks for a square (width == height) that the solver cannot always give: the larger side wins */
         int d = w > h ? w : h;
         x += (w - d) / 2;
@@ -147,12 +147,17 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
     _bezelStyle = bezelStyle;
     GtkWidget *w = [self _gtkWidget];
     if (!w) return;
-    if (bezelStyle == NSBezelStyleCircular) {
+    if (bezelStyle == NSBezelStyleCircular || bezelStyle == NSBezelStyleHelpButton) {
         gtk_widget_add_css_class(w, "circular");
         gtk_widget_add_css_class(w, "cr-circular");
     } else {
         gtk_widget_remove_css_class(w, "circular");
         gtk_widget_remove_css_class(w, "cr-circular");
+    }
+    if (bezelStyle == NSBezelStyleHelpButton) {
+        /* the help button is a round button with a question mark, whatever its (empty) title is */
+        gtk_widget_set_size_request(w, 24, 24);
+        if (!_image && !_isCheckbox) gtk_button_set_label(GTK_BUTTON(w), "?");
     }
 }
 
@@ -248,7 +253,7 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
     } else if (_image) {
         [self _updateImageContent];
     } else {
-        gtk_button_set_label(GTK_BUTTON(_gtkWidget), cstr);
+        gtk_button_set_label(GTK_BUTTON(_gtkWidget), (_bezelStyle == NSBezelStyleHelpButton && !*cstr) ? "?" : cstr);
     }
 }
 

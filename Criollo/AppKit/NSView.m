@@ -1458,6 +1458,20 @@ static void _cr_apply_anchor(_CRLayoutBox *b, _CRAnchorKind kind, double val) {
     }
 }
 
+static BOOL _cr_box_has_anchor(_CRLayoutBox *b, _CRAnchorKind kind) {
+    switch (kind) {
+        case _CRAnchorLeading:  return b->hasX;
+        case _CRAnchorTrailing: return b->hasRight;
+        case _CRAnchorTop:      return b->hasY;
+        case _CRAnchorBottom:   return b->hasBottom;
+        case _CRAnchorCenterX:  return b->hasCX;
+        case _CRAnchorCenterY:  return b->hasCY;
+        case _CRAnchorWidth:    return b->hasW;
+        case _CRAnchorHeight:   return b->hasH;
+    }
+    return NO;
+}
+
 static void _cr_propagate_box(_CRLayoutBox *b) {
     if (b->hasX && b->hasRight) {
         b->w = b->right - b->x; b->hasW = 1;
@@ -1567,6 +1581,13 @@ retry:;
         NSView *v = _subviews[i];
         boxes[i].view = v;
         [v _preferredAutoLayoutSizeWidth:&boxes[i].prefW height:&boxes[i].prefH];
+        /* "width >= 200" is a minimum the view takes when nothing makes it wider, as the layout engine of AppKit
+           settles on the smallest solution: the positions that hang off its far edge need it from the start */
+        for (size_t cIdx = 0; cIdx < constraintCount; cIdx++) {
+            NSLayoutConstraint *c = _layoutConstraints[cIdx];
+            if (!c || !c->_active || c->_hasSecond || c->_relation <= 0 || c->_firstView != v) continue;
+            if (c->_firstKind == _CRAnchorWidth && boxes[i].prefW < (int)(c->_constant + 0.5)) boxes[i].prefW = (int)(c->_constant + 0.5);
+        }
     }
 
     for (size_t cIdx = 0; cIdx < constraintCount; cIdx++) {
@@ -1623,6 +1644,9 @@ retry:;
             for (size_t i = 0; i < subviewCount; i++) {
                 if (boxes[i].view == v1) { b1 = &boxes[i]; break; }
             }
+            /* A weak constraint (a priority below required) decides only what the others leave open: it never
+               replaces an edge that has a value (a required constraint that is resolved later replaces its value) */
+            if (c.priority < NSLayoutPriorityRequired && (!b1 || _cr_box_has_anchor(b1, c->_firstKind))) continue;
             /* Reverse solve: "A.top = B.bottom + 2" with A known pins B.bottom when B has no value yet,
                which is how a view above a fixed-height bar gets its extent. */
             if (c->_hasSecond && c->_secondView && c->_secondView != self) {
@@ -1631,6 +1655,14 @@ retry:;
                     !_cr_eval_anchor(self, W, H, boxes, subviewCount, c->_secondView, c->_secondKind, &v2val)) {
                     for (size_t i = 0; i < subviewCount; i++) {
                         if (boxes[i].view == c->_secondView) {
+                            /* only a view that can stretch is defined by its neighbour; a rigid one (a button with
+                               a natural size) is placed by its own constraints */
+                            GtkWidget *tw = [boxes[i].view _gtkWidget];
+                            BOOL horizontal = c->_secondKind == _CRAnchorLeading || c->_secondKind == _CRAnchorTrailing || c->_secondKind == _CRAnchorCenterX;
+                            BOOL flexible = horizontal ? (boxes[i].prefW <= 1 || (tw && gtk_widget_get_hexpand(tw)))
+                                                       : (boxes[i].prefH <= 1 || (tw && gtk_widget_get_vexpand(tw)));
+                            /* a rigid view gets this only late, when its own constraints could not place it */
+                            if (!flexible && pass < 9) break;
                             double m = c->_multiplier != 0.0 ? (double)c->_multiplier : 1.0;
                             _cr_apply_anchor(&boxes[i], c->_secondKind, (v1val - (double)c->_constant) / m);
                             break;
