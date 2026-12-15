@@ -32,6 +32,7 @@ typedef NS_ENUM(NSUInteger, NSButtonType) {
 @property (nonatomic, assign) BOOL allowsMixedState;
 
 + (instancetype)buttonWithTitle:(NSString *)title target:(id)target action:(SEL)action;
+- (void)performClick:(id)sender;
 + (instancetype)buttonWithImage:(NSImage *)image target:(id)target action:(SEL)action;
 + (instancetype)buttonWithTitle:(NSString *)title image:(NSImage *)image target:(id)target action:(SEL)action;
 + (instancetype)checkboxWithTitle:(NSString *)title target:(id)target action:(SEL)action;

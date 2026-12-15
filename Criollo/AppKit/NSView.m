@@ -2100,6 +2100,41 @@ static gboolean _cr_window_close_request_cb(GtkWindow *window, gpointer user_dat
 }
 
 /* The window became or stopped being the active one: tell observers (views draw active/inactive colours) */
+/* The button of a view tree with the given key equivalent ("\033" is Escape, "\r" the default button) */
+static NSButton *_cr_find_key_button(NSView *root, NSString *key) {
+    if ([root isKindOfClass:[NSButton class]] && [[(NSButton *)root keyEquivalent] isEqualToString:key]) {
+        return (NSButton *)root;
+    }
+    for (NSView *sub in root.subviews) {
+        NSButton *b = _cr_find_key_button(sub, key);
+        if (b) return b;
+    }
+    return nil;
+}
+
+/* Escape presses the button whose key equivalent is Escape (Cancel), Return the default button */
+static gboolean _cr_window_key_cb(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state, gpointer user_data) {
+    (void)keycode;
+    if (state & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK)) return FALSE;
+    NSWindow *window = (__bridge NSWindow *)user_data;
+    NSString *key = nil;
+    if (keyval == GDK_KEY_Escape) key = @"\033";
+    else if (keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter) key = @"\r";
+    if (!key) return FALSE;
+    GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c))));
+    for (GtkWidget *p = focus; p; p = gtk_widget_get_parent(p)) {
+        /* Return in a text view is a new line, on a focused button it is that button's own press */
+        if (keyval != GDK_KEY_Escape && (GTK_IS_TEXT_VIEW(p) || GTK_IS_BUTTON(p))) return FALSE;
+        /* Escape while a cell is being edited ends the edit, handled by the cell */
+        if (keyval == GDK_KEY_Escape && GTK_IS_ENTRY(p) && gtk_editable_get_editable(GTK_EDITABLE(p)) &&
+            g_object_get_data(G_OBJECT(p), "cr-cell-field")) return FALSE;
+    }
+    NSButton *button = _cr_find_key_button(window.contentView, key);
+    if (!button || !button.enabled) return FALSE;
+    [button performClick:nil];
+    return TRUE;
+}
+
 static void _cr_window_active_cb(GObject *object, GParamSpec *pspec, gpointer user_data) {
     (void)pspec;
     NSWindow *win = (__bridge NSWindow *)user_data;
@@ -2133,6 +2168,10 @@ static void _cr_window_active_cb(GObject *object, GParamSpec *pspec, gpointer us
             gtk_window_set_resizable(GTK_WINDOW(_gtkWindow),
                                      (style & NSWindowStyleMaskResizable) ? TRUE : FALSE);
             g_signal_connect(_gtkWindow, "notify::is-active", G_CALLBACK(_cr_window_active_cb), (__bridge void *)self);
+            GtkEventController *keyEquivalents = gtk_event_controller_key_new();
+            gtk_event_controller_set_propagation_phase(keyEquivalents, GTK_PHASE_CAPTURE);
+            g_signal_connect(keyEquivalents, "key-pressed", G_CALLBACK(_cr_window_key_cb), (__bridge void *)self);
+            gtk_widget_add_controller(_gtkWindow, keyEquivalents);
             g_signal_connect(_gtkWindow, "destroy", G_CALLBACK(_cr_window_destroy_cb), (__bridge void *)self);
             g_signal_connect(_gtkWindow, "close-request", G_CALLBACK(_cr_window_close_request_cb), (__bridge void *)self);
 

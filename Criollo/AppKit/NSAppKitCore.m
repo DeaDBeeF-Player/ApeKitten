@@ -131,6 +131,12 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
     [super _allocateInParentX:x y:y width:w height:h];
 }
 
+- (void)performClick:(id)sender {
+    (void)sender;
+    GtkWidget *w = [self _gtkWidget];
+    if (w && gtk_widget_is_sensitive(w)) gtk_widget_activate(w);
+}
+
 /* The circular bezel is a round button (GTK's "circular" style, sized by the program's constraints) */
 - (void)setBezelStyle:(NSUInteger)bezelStyle {
     _bezelStyle = bezelStyle;
