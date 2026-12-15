@@ -20,6 +20,20 @@
 @end
 
 @implementation NSTableCellView
+
+- (GtkWidget *)_createGtkWidget {
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_widget_set_valign(box, GTK_ALIGN_CENTER);
+    return box;
+}
+
+- (void)addSubview:(NSView *)view {
+    if (!view || !_gtkWidget) return;
+    [view _setSuperview:self];
+    GtkWidget *w = [view _gtkWidget];
+    if (w) gtk_box_append(GTK_BOX(_gtkWidget), w);
+}
+
 @end
 
 @implementation NSTableHeaderView
@@ -163,20 +177,29 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
     }
     _rowCount = rows;
 
-    NSTableColumn *firstCol = _columns.count > 0 ? _columns[0] : nil;
+    BOOL hasViewDelegate = (_delegate && [_delegate respondsToSelector:@selector(tableView:viewForTableColumn:row:)]);
+    NSUInteger colCount = _columns.count > 0 ? _columns.count : 1;
     for (NSInteger r = 0; r < rows; r++) {
-        NSView *cellView = nil;
-        if (_delegate && [_delegate respondsToSelector:@selector(tableView:viewForTableColumn:row:)]) {
-            cellView = [_delegate tableView:self viewForTableColumn:firstCol row:r];
-        }
-        if (cellView) {
-            [_rowViews addObject:cellView];
-            gtk_list_box_append(GTK_LIST_BOX(_listBox), [cellView _gtkWidget]);
-        } else {
-            GtkWidget *hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-            NSUInteger colCount = _columns.count > 0 ? _columns.count : 1;
-            for (NSUInteger c = 0; c < colCount; c++) {
-                NSTableColumn *col = _columns.count > 0 ? _columns[c] : nil;
+        GtkWidget *hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_widget_set_margin_top(hbox, 3);
+        gtk_widget_set_margin_bottom(hbox, 3);
+        gtk_widget_set_margin_start(hbox, 4);
+        gtk_widget_set_margin_end(hbox, 4);
+        for (NSUInteger c = 0; c < colCount; c++) {
+            NSTableColumn *col = _columns.count > 0 ? _columns[c] : nil;
+            if (hasViewDelegate) {
+                NSView *cellView = [_delegate tableView:self viewForTableColumn:col row:r];
+                if (cellView) {
+                    [_rowViews addObject:cellView];
+                    GtkWidget *cw = [cellView _gtkWidget];
+                    if (cw) {
+                        if (col && col.width > 0.0) {
+                            gtk_widget_set_size_request(cw, (int)col.width, -1);
+                        }
+                        gtk_box_append(GTK_BOX(hbox), cw);
+                    }
+                }
+            } else {
                 id val = nil;
                 if ([_dataSource respondsToSelector:@selector(tableView:objectValueForTableColumn:row:)]) {
                     val = [_dataSource tableView:self objectValueForTableColumn:col row:r];
@@ -189,8 +212,8 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
                 }
                 gtk_box_append(GTK_BOX(hbox), lbl);
             }
-            gtk_list_box_append(GTK_LIST_BOX(_listBox), hbox);
         }
+        gtk_list_box_append(GTK_LIST_BOX(_listBox), hbox);
     }
 }
 

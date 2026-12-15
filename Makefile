@@ -8,6 +8,7 @@ BUILD_DIR := build
 TARGET := $(BUILD_DIR)/hello-alert
 SINE_TARGET := $(BUILD_DIR)/sine-wave
 IMAGE_TARGET := $(BUILD_DIR)/image-loader
+KITCHEN_TARGET := $(BUILD_DIR)/kitchen-sink
 TEST_TARGET := $(BUILD_DIR)/criollo-tests
 
 CORE_OBJS := \
@@ -31,6 +32,7 @@ CORE_OBJS := \
 APP_OBJS := $(CORE_OBJS) $(BUILD_DIR)/main.o
 SINE_OBJS := $(CORE_OBJS) $(BUILD_DIR)/sine_main.o
 IMAGE_OBJS := $(CORE_OBJS) $(BUILD_DIR)/image_main.o
+KITCHEN_OBJS := $(CORE_OBJS) $(BUILD_DIR)/kitchen_main.o
 
 TEST_OBJS := \
 	$(CORE_OBJS) \
@@ -44,7 +46,7 @@ TEST_OBJS := \
 
 .PHONY: all clean run test
 
-all: $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET)
+all: $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET) $(KITCHEN_TARGET)
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
@@ -106,6 +108,9 @@ $(BUILD_DIR)/sine_main.o: examples/sine-wave/main.m | $(BUILD_DIR)
 $(BUILD_DIR)/image_main.o: examples/image-loader/main.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/kitchen_main.o: examples/kitchen-sink/main.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
 $(BUILD_DIR)/test_dispatch.o: tests/test_dispatch.m tests/test_harness.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
@@ -127,13 +132,16 @@ $(SINE_TARGET): $(SINE_OBJS)
 $(IMAGE_TARGET): $(IMAGE_OBJS)
 	$(CC) $(IMAGE_OBJS) $(GTK_LIBS) -o $@
 
+$(KITCHEN_TARGET): $(KITCHEN_OBJS)
+	$(CC) $(KITCHEN_OBJS) $(GTK_LIBS) -o $@
+
 $(TEST_TARGET): $(TEST_OBJS)
 	$(CC) $(TEST_OBJS) $(GTK_LIBS) -o $@
 
 run: $(TARGET)
 	./$(TARGET)
 
-test: $(TEST_TARGET) $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET)
+test: $(TEST_TARGET) $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET) $(KITCHEN_TARGET)
 	@if [ -n "$$DISPLAY" ]; then \
 		./$(TEST_TARGET); \
 	else \

@@ -4,6 +4,7 @@
 #import <AppKit/NSBezierPath.h>
 #import <cairo.h>
 #import <pango/pangocairo.h>
+#import <math.h>
 #import <stdlib.h>
 
 typedef struct {
@@ -184,6 +185,32 @@ typedef struct {
 
 + (NSBezierPath *)bezierPath {
     return [[self alloc] init];
+}
+
++ (NSBezierPath *)bezierPathWithRect:(NSRect)rect {
+    NSBezierPath *p = [self bezierPath];
+    [p moveToPoint:NSMakePoint(rect.origin.x, rect.origin.y)];
+    [p lineToPoint:NSMakePoint(rect.origin.x + rect.size.width, rect.origin.y)];
+    [p lineToPoint:NSMakePoint(rect.origin.x + rect.size.width, rect.origin.y + rect.size.height)];
+    [p lineToPoint:NSMakePoint(rect.origin.x, rect.origin.y + rect.size.height)];
+    [p lineToPoint:NSMakePoint(rect.origin.x, rect.origin.y)];
+    return p;
+}
+
++ (NSBezierPath *)bezierPathWithOvalInRect:(NSRect)rect {
+    NSBezierPath *p = [self bezierPath];
+    double cx = rect.origin.x + rect.size.width * 0.5;
+    double cy = rect.origin.y + rect.size.height * 0.5;
+    double rx = rect.size.width * 0.5;
+    double ry = rect.size.height * 0.5;
+    const int segs = 32;
+    for (int i = 0; i <= segs; i++) {
+        double a = (2.0 * 3.14159265358979323846 * (double)i) / (double)segs;
+        NSPoint pt = NSMakePoint(cx + cos(a) * rx, cy + sin(a) * ry);
+        if (i == 0) [p moveToPoint:pt];
+        else [p lineToPoint:pt];
+    }
+    return p;
 }
 
 + (void)fillRect:(NSRect)rect {

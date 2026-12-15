@@ -207,6 +207,30 @@ static cairo_surface_t *_cr_pixbuf_to_cairo_surface(GdkPixbuf *pb) {
 
 - (NSSize)size { return _size; }
 
++ (NSImage *)imageWithSize:(NSSize)size
+                   flipped:(BOOL)drawingHandlerShouldBeCalledWithFlippedContext
+            drawingHandler:(BOOL (^)(NSRect dstRect))drawingHandler {
+    (void)drawingHandlerShouldBeCalledWithFlippedContext;
+    int w = (int)size.width;
+    int h = (int)size.height;
+    if (w <= 0 || h <= 0) return nil;
+    cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+    if (!surf) return nil;
+    cairo_t *cr = cairo_create(surf);
+    if (drawingHandler) {
+        _CRGraphicsContextPushCairo(cr, (CGFloat)h);
+        drawingHandler(NSMakeRect(0.0, 0.0, (CGFloat)w, (CGFloat)h));
+        _CRGraphicsContextPop();
+    }
+    cairo_destroy(cr);
+    cairo_surface_flush(surf);
+
+    NSImage *img = [[NSImage alloc] init];
+    img->_surface = surf;
+    img->_size = NSMakeSize((CGFloat)w, (CGFloat)h);
+    return img;
+}
+
 @end
 
 /* --- NSImageView (GTK4 GtkDrawingArea + Cairo scaling) --- */
@@ -215,12 +239,13 @@ static void _cr_imageview_draw_func(GtkDrawingArea *area, cairo_t *cr, int viewW
     (void)area;
     NSImageView *iv = (__bridge NSImageView *)user_data;
 
-    cairo_set_source_rgba(cr, 0.12, 0.13, 0.15, 1.0);
-    cairo_rectangle(cr, 0, 0, viewW, viewH);
-    cairo_fill(cr);
-
     NSImage *img = iv.image;
-    if (!img || !img->_surface || viewW <= 0 || viewH <= 0) return;
+    if (!img || !img->_surface || viewW <= 0 || viewH <= 0) {
+        cairo_set_source_rgba(cr, 0.12, 0.13, 0.15, 1.0);
+        cairo_rectangle(cr, 0, 0, viewW, viewH);
+        cairo_fill(cr);
+        return;
+    }
 
     double imgW = (double)cairo_image_surface_get_width(img->_surface);
     double imgH = (double)cairo_image_surface_get_height(img->_surface);
@@ -272,6 +297,16 @@ static void _cr_imageview_draw_func(GtkDrawingArea *area, cairo_t *cr, int viewW
     GtkWidget *area = gtk_drawing_area_new();
     gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area), _cr_imageview_draw_func, (__bridge void *)self, NULL);
     return area;
+}
+
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    self = [super initWithFrame:frameRect];
+    if (self && _gtkWidget && (frameRect.size.width > 0.0 || frameRect.size.height > 0.0)) {
+        _requestedWidth = frameRect.size.width > 0.0 ? (int)frameRect.size.width : -1;
+        _requestedHeight = frameRect.size.height > 0.0 ? (int)frameRect.size.height : -1;
+        gtk_widget_set_size_request(_gtkWidget, _requestedWidth, _requestedHeight);
+    }
+    return self;
 }
 
 - (void)_preferredAutoLayoutSizeWidth:(int *)outW height:(int *)outH {

@@ -8,6 +8,9 @@
 @property (readonly) NSSize size;
 
 - (instancetype)initWithData:(NSData *)data;
++ (NSImage *)imageWithSize:(NSSize)size
+                   flipped:(BOOL)drawingHandlerShouldBeCalledWithFlippedContext
+            drawingHandler:(BOOL (^)(NSRect dstRect))drawingHandler;
 
 @end
 

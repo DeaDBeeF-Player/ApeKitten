@@ -650,7 +650,44 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
 @implementation NSConstantString
 
 - (const char *)UTF8String {
-    return _data ? _data : "";
+    if (!_data) return "";
+    /* Clang gnustep-2.0 NSConstantString flags: 0=ASCII, 1=UTF-8, 2=UTF-16, 3=UTF-32 */
+    uint32_t enc = _flags & 0x3;
+    if (enc == 2) {
+        static char ring[16][1024];
+        static unsigned int slot = 0;
+        char *out = ring[slot++ & 15];
+        const uint16_t *u16 = (const uint16_t *)_data;
+        size_t pos = 0;
+        for (uint32_t i = 0; i < _length && pos + 5 < sizeof(ring[0]); i++) {
+            uint32_t cp = u16[i];
+            if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < _length) {
+                uint32_t low = u16[i + 1];
+                if (low >= 0xDC00 && low <= 0xDFFF) {
+                    cp = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));
+                    i++;
+                }
+            }
+            if (cp < 0x80) {
+                out[pos++] = (char)cp;
+            } else if (cp < 0x800) {
+                out[pos++] = (char)(0xC0 | (cp >> 6));
+                out[pos++] = (char)(0x80 | (cp & 0x3F));
+            } else if (cp < 0x10000) {
+                out[pos++] = (char)(0xE0 | (cp >> 12));
+                out[pos++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+                out[pos++] = (char)(0x80 | (cp & 0x3F));
+            } else {
+                out[pos++] = (char)(0xF0 | (cp >> 18));
+                out[pos++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+                out[pos++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+                out[pos++] = (char)(0x80 | (cp & 0x3F));
+            }
+        }
+        out[pos] = '\0';
+        return out;
+    }
+    return _data;
 }
 
 - (NSUInteger)length {

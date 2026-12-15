@@ -8,6 +8,8 @@
 @property (nonatomic, assign) CGFloat lineWidth;
 
 + (NSBezierPath *)bezierPath;
++ (NSBezierPath *)bezierPathWithRect:(NSRect)rect;
++ (NSBezierPath *)bezierPathWithOvalInRect:(NSRect)rect;
 + (void)fillRect:(NSRect)rect;
 
 - (void)moveToPoint:(NSPoint)point;
