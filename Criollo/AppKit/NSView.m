@@ -1530,6 +1530,13 @@ retry:;
                 }
             }
             if (!b1) continue;
+            if (c->_hasSecond && c->_relation != 0 &&
+                (c->_firstKind == _CRAnchorLeading || c->_firstKind == _CRAnchorTrailing)) {
+                /* "leading >= other.trailing + 20" is a bound: a view with a natural width (a button) keeps it
+                   instead of being stretched to make the bound an equality */
+                GtkWidget *rw = [b1->view _gtkWidget];
+                if (b1->prefW > 1 && !(rw && gtk_widget_get_hexpand(rw))) continue;
+            }
             if (!c->_hasSecond) {
                 /* <= and >= constants are bounds; they are applied after solving */
                 if (c->_relation == 0) {
