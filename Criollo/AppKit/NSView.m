@@ -1706,8 +1706,15 @@ retry:;
                 if (boxes[i].view == v1) { b1 = &boxes[i]; break; }
             }
             /* A weak constraint (a priority below required) decides only what the others leave open: it never
-               replaces an edge that has a value (a required constraint that is resolved later replaces its value) */
-            if (c.priority < NSLayoutPriorityRequired && (!b1 || _cr_box_has_anchor(b1, c->_firstKind))) continue;
+               replaces an edge that has a value (a required constraint that is resolved later replaces its value).
+               When firstView is self (e.g. "superview.bottom == child.bottom"), let reverse-solve fill child's open edge. */
+            if (c.priority < NSLayoutPriorityRequired) {
+                if (b1) {
+                    if (_cr_box_has_anchor(b1, c->_firstKind)) continue;
+                } else if (v1 != self || !c->_hasSecond || !c->_secondView) {
+                    continue;
+                }
+            }
             /* Reverse solve: "A.top = B.bottom + 2" with A known pins B.bottom when B has no value yet,
                which is how a view above a fixed-height bar gets its extent. */
             if (c->_hasSecond && c->_secondView && c->_secondView != self) {
