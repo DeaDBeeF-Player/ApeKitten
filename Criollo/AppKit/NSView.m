@@ -977,27 +977,47 @@ static GdkDragAction _cr_drag_op_to_gdk(NSDragOperation op) {
 
 static GdkDragAction g_lastDropAction = GDK_ACTION_COPY;
 
+static BOOL _cr_drop_is_copy(GtkDropTarget *target) {
+    if (!target) return NO;
+    GdkModifierType state = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(target));
+    if (state & (GDK_CONTROL_MASK | GDK_ALT_MASK)) return YES;
+    GtkWidget *w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(target));
+    GdkDisplay *disp = w ? gtk_widget_get_display(w) : NULL;
+    GdkSeat *seat = disp ? gdk_display_get_default_seat(disp) : NULL;
+    GdkDevice *kb = seat ? gdk_seat_get_keyboard(seat) : NULL;
+    if (kb && (gdk_device_get_modifier_state(kb) & (GDK_CONTROL_MASK | GDK_ALT_MASK))) return YES;
+    GdkDrop *drop = gtk_drop_target_get_current_drop(target);
+    if (drop) {
+        GdkDrag *drag = gdk_drop_get_drag(drop);
+        if (drag && gdk_drag_get_selected_action(drag) == GDK_ACTION_COPY) return YES;
+        if (gdk_drop_get_actions(drop) == GDK_ACTION_COPY) return YES;
+    }
+    return NO;
+}
+
 static GdkDragAction _cr_drop_enter_cb(GtkDropTarget *target, double x, double y, gpointer user_data) {
-    (void)target;
     NSView *view = (__bridge NSView *)user_data;
+    BOOL copy = _cr_drop_is_copy(target);
     if ([view respondsToSelector:@selector(draggingEntered:)]) {
         NSDraggingSession *info = [[NSDraggingSession alloc] init];
         info.draggingLocation = [view _windowPointFromGtkX:x y:y];
+        info.draggingSourceOperationMask = copy ? NSDragOperationCopy : (NSDragOperationCopy | NSDragOperationMove);
         NSDragOperation op = [(id<NSDraggingDestination>)view draggingEntered:(id<NSDraggingInfo>)info];
-        g_lastDropAction = _cr_drag_op_to_gdk(op);
+        g_lastDropAction = (op != NSDragOperationNone && copy) ? GDK_ACTION_COPY : _cr_drag_op_to_gdk(op);
         return g_lastDropAction;
     }
     return GDK_ACTION_COPY;
 }
 
 static GdkDragAction _cr_drop_motion_cb(GtkDropTarget *target, double x, double y, gpointer user_data) {
-    (void)target;
     NSView *view = (__bridge NSView *)user_data;
+    BOOL copy = _cr_drop_is_copy(target);
     if ([view respondsToSelector:@selector(draggingUpdated:)]) {
         NSDraggingSession *info = [[NSDraggingSession alloc] init];
         info.draggingLocation = [view _windowPointFromGtkX:x y:y];
+        info.draggingSourceOperationMask = copy ? NSDragOperationCopy : (NSDragOperationCopy | NSDragOperationMove);
         NSDragOperation op = [(id<NSDraggingDestination>)view draggingUpdated:(id<NSDraggingInfo>)info];
-        g_lastDropAction = _cr_drag_op_to_gdk(op);
+        g_lastDropAction = (op != NSDragOperationNone && copy) ? GDK_ACTION_COPY : _cr_drag_op_to_gdk(op);
         return g_lastDropAction;
     }
     return GDK_ACTION_COPY;
@@ -1013,7 +1033,6 @@ static void _cr_drop_leave_cb(GtkDropTarget *target, gpointer user_data) {
 }
 
 static gboolean _cr_drop_drop_cb(GtkDropTarget *target, const GValue *value, double x, double y, gpointer user_data) {
-    (void)target;
     NSView *view = (__bridge NSView *)user_data;
     NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
     if (value && G_VALUE_HOLDS_STRING(value) && g_strcmp0(g_value_get_string(value), "criollo-internal-drag") == 0) {
@@ -1040,8 +1059,9 @@ static gboolean _cr_drop_drop_cb(GtkDropTarget *target, const GValue *value, dou
     if ([view respondsToSelector:@selector(performDragOperation:)]) {
         NSDraggingSession *info = [[NSDraggingSession alloc] init];
         info.draggingLocation = [view _windowPointFromGtkX:x y:y];
-        /* the operation the destination chose last (copy with Option held, else move) */
-        info.draggingSourceOperationMask = g_lastDropAction == GDK_ACTION_COPY ? NSDragOperationCopy : NSDragOperationMove;
+        /* copy when Ctrl/Alt or GDK_ACTION_COPY is active on the drop, else move */
+        BOOL isCopy = _cr_drop_is_copy(target) || (g_lastDropAction == GDK_ACTION_COPY);
+        info.draggingSourceOperationMask = isCopy ? NSDragOperationCopy : NSDragOperationMove;
         return [(id<NSDraggingDestination>)view performDragOperation:(id<NSDraggingInfo>)info] ? TRUE : FALSE;
     }
     return FALSE;
