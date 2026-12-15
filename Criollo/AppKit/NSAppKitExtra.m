@@ -56,6 +56,57 @@ static void _cr_listbox_row_selected_cb(GtkListBox *box, GtkListBoxRow *row, gpo
     }
 }
 
+/* Selection by mouse in a table that allows several rows, as AppKit does it: a plain click selects only that row,
+   shift extends from the anchor row, control (Command on a Mac) toggles the row. GTK's own handling adds rows. It
+   runs first, so the wanted selection is applied from the main loop right after. */
+typedef struct { GtkListBox *box; GArray *rows; } _CRSelectionFix;
+
+static gboolean _cr_selection_fix_cb(gpointer data) {
+    _CRSelectionFix *fix = data;
+    gtk_list_box_unselect_all(fix->box);
+    for (guint i = 0; i < fix->rows->len; i++) {
+        GtkListBoxRow *row = gtk_list_box_get_row_at_index(fix->box, g_array_index(fix->rows, int, i));
+        if (row) gtk_list_box_select_row(fix->box, row);
+    }
+    g_array_free(fix->rows, TRUE);
+    g_object_unref(fix->box);
+    g_free(fix);
+    return G_SOURCE_REMOVE;
+}
+
+static void _cr_table_pressed_cb(GtkGestureClick *g, int n, double x, double y, gpointer ud) {
+    (void)n; (void)x;
+    GtkListBox *box = GTK_LIST_BOX(ud);
+    GtkListBoxRow *row = gtk_list_box_get_row_at_y(box, (int)y);
+    if (!row) return;
+    GdkModifierType state = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(g));
+    int index = gtk_list_box_row_get_index(row);
+    int anchor = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(box), "cr-anchor")) - 1; /* stored +1 */
+    GArray *rows = g_array_new(FALSE, FALSE, sizeof(int));
+    if (state & GDK_SHIFT_MASK && anchor >= 0) {
+        int lo = anchor < index ? anchor : index, hi = anchor < index ? index : anchor;
+        for (int i = lo; i <= hi; i++) g_array_append_val(rows, i);
+    } else if (state & (GDK_CONTROL_MASK | GDK_META_MASK)) {
+        GList *sel = gtk_list_box_get_selected_rows(box);
+        BOOL was = NO;
+        for (GList *l = sel; l; l = l->next) {
+            int i = gtk_list_box_row_get_index(GTK_LIST_BOX_ROW(l->data));
+            if (i == index) { was = YES; continue; }
+            g_array_append_val(rows, i);
+        }
+        g_list_free(sel);
+        if (!was) g_array_append_val(rows, index);
+        g_object_set_data(G_OBJECT(box), "cr-anchor", GINT_TO_POINTER(index + 1));
+    } else {
+        g_array_append_val(rows, index);
+        g_object_set_data(G_OBJECT(box), "cr-anchor", GINT_TO_POINTER(index + 1));
+    }
+    _CRSelectionFix *fix = g_new0(_CRSelectionFix, 1);
+    fix->box = g_object_ref(box);
+    fix->rows = rows;
+    g_idle_add(_cr_selection_fix_cb, fix);
+}
+
 static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gpointer user_data) {
     (void)box; (void)row;
     NSTableView *tv = (__bridge NSTableView *)user_data;
@@ -185,6 +236,13 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
     if (_listBox) {
         gtk_list_box_set_selection_mode(GTK_LIST_BOX(_listBox),
                                         allowsMultipleSelection ? GTK_SELECTION_MULTIPLE : GTK_SELECTION_SINGLE);
+        if (allowsMultipleSelection && !g_object_get_data(G_OBJECT(_listBox), "cr-select-gesture")) {
+            g_object_set_data(G_OBJECT(_listBox), "cr-select-gesture", GINT_TO_POINTER(1));
+            GtkGesture *click = gtk_gesture_click_new();
+            gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(click), GTK_PHASE_CAPTURE);
+            g_signal_connect(click, "pressed", G_CALLBACK(_cr_table_pressed_cb), _listBox);
+            gtk_widget_add_controller(_listBox, GTK_EVENT_CONTROLLER(click));
+        }
     }
 }
 
