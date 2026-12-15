@@ -765,6 +765,26 @@ static void _cr_imageview_draw_func(GtkDrawingArea *area, cairo_t *cr, int viewW
     double drawH = imgH * scale;
     double offsetX = ((double)viewW - drawW) * 0.5;
     double offsetY = ((double)viewH - drawH) * 0.5;
+    switch (iv.imageAlignment) {
+        case NSImageAlignTopLeft: case NSImageAlignLeft: case NSImageAlignBottomLeft:
+            offsetX = 0.0;
+            break;
+        case NSImageAlignTopRight: case NSImageAlignRight: case NSImageAlignBottomRight:
+            offsetX = (double)viewW - drawW;
+            break;
+        default:
+            break;
+    }
+    switch (iv.imageAlignment) {
+        case NSImageAlignTop: case NSImageAlignTopLeft: case NSImageAlignTopRight:
+            offsetY = 0.0;
+            break;
+        case NSImageAlignBottom: case NSImageAlignBottomLeft: case NSImageAlignBottomRight:
+            offsetY = (double)viewH - drawH;
+            break;
+        default:
+            break;
+    }
 
     cairo_save(cr);
     cairo_translate(cr, offsetX, offsetY);

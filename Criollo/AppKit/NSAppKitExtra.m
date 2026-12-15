@@ -32,6 +32,14 @@
     [view _setSuperview:self];
     GtkWidget *w = [view _gtkWidget];
     if (w) gtk_box_append(GTK_BOX(_gtkWidget), w);
+    /* the cell is a box that ignores constraints: a picture would get no size, so it fills the cell */
+    if (w && [view isKindOfClass:[NSImageView class]]) {
+        gtk_widget_set_hexpand(w, TRUE);
+        gtk_widget_set_vexpand(w, TRUE);
+        gtk_widget_set_halign(w, GTK_ALIGN_FILL);
+        gtk_widget_set_valign(w, GTK_ALIGN_FILL);
+        gtk_widget_set_valign(_gtkWidget, GTK_ALIGN_FILL);
+    }
 }
 
 @end
@@ -285,6 +293,10 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
         gtk_widget_set_margin_bottom(hbox, 3);
         gtk_widget_set_margin_start(hbox, 4);
         gtk_widget_set_margin_end(hbox, 4);
+        /* a taller row (picture rows) keeps the height the program asked for; text rows size themselves */
+        if (self.rowHeight > 24.0) {
+            gtk_widget_set_size_request(hbox, -1, (int)self.rowHeight - 6);
+        }
         for (NSUInteger c = 0; c < colCount; c++) {
             NSTableColumn *col = _columns.count > 0 ? _columns[c] : nil;
             if (hasViewDelegate) {
