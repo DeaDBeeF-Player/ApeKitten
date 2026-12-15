@@ -107,6 +107,18 @@ static void _cr_entry_activate_cb(GtkEntry *entry, gpointer user_data) {
     }
 }
 
+/* The numeric values of a text field are its text (AppKit has a number formatter do that; without one the
+   number is written the way %g does, so 3.0 shows as "3" and 0.25 as "0.25"). */
+- (double)doubleValue {
+    return [[self stringValue] doubleValue];
+}
+
+- (void)setDoubleValue:(double)doubleValue {
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%g", doubleValue);
+    [self setStringValue:[NSString stringWithUTF8String:buf]];
+}
+
 - (NSString *)placeholderString {
     if (!_gtkWidget || _isLabel) return nil;
     const char *ph = gtk_entry_get_placeholder_text(GTK_ENTRY(_gtkWidget));
