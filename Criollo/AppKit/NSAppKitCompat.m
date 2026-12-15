@@ -500,3 +500,79 @@ NSString *NSFileTypeForHFSTypeCode(uint32_t hfsFileTypeCode) {
 }
 
 @end
+
+/* --- Debugging aids (see docs/debugging.md) --- */
+
+#import <glib-unix.h>
+#import <signal.h>
+#import <string.h>
+
+static void _cr_dump_widget(GtkWidget *w, int depth) {
+    int hmin = 0, hnat = 0, vmin = 0, vnat = 0;
+    gtk_widget_measure(w, GTK_ORIENTATION_HORIZONTAL, -1, &hmin, &hnat, NULL, NULL);
+    gtk_widget_measure(w, GTK_ORIENTATION_VERTICAL, -1, &vmin, &vnat, NULL, NULL);
+    const char *name = gtk_widget_get_name(w);
+    const char *typeName = G_OBJECT_TYPE_NAME(w);
+    /* NSView widgets are named after their Objective-C class; GTK's own default is the type name */
+    BOOL isView = name && typeName && strcmp(name, typeName) != 0 && name[0] != '\0';
+    graphene_rect_t b = GRAPHENE_RECT_INIT(0, 0, 0, 0);
+    GtkWidget *parent = gtk_widget_get_parent(w);
+    if (parent) gtk_widget_compute_bounds(w, parent, &b);
+    fprintf(stderr, "[criollo] %*s%s%s%s%s  alloc=%dx%d+%d+%d  w(min=%d nat=%d)  h(min=%d nat=%d)%s%s%s%s\n",
+            depth * 2, "", typeName,
+            isView ? " <" : "", isView ? name : "", isView ? ">" : "",
+            gtk_widget_get_width(w), gtk_widget_get_height(w),
+            (int)b.origin.x, (int)b.origin.y,
+            hmin, hnat, vmin, vnat,
+            gtk_widget_get_visible(w) ? "" : "  HIDDEN",
+            gtk_widget_get_hexpand(w) ? "  hexpand" : "",
+            gtk_widget_get_vexpand(w) ? "  vexpand" : "",
+            (hnat > 4000 || vnat > 4000) ? "  <-- HUGE REQUEST" : "");
+    /* Hidden subtrees and popovers (menus) are noise; their root line above says they exist */
+    if (!gtk_widget_get_visible(w) || GTK_IS_POPOVER(w)) return;
+    for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) {
+        _cr_dump_widget(c, depth + 1);
+    }
+}
+
+/* Prints every toplevel window and its widget tree to stderr. Callable from gdb. */
+void CRDebugDumpWidgetTrees(void) {
+    GListModel *tops = gtk_window_get_toplevels();
+    guint n = g_list_model_get_n_items(tops);
+    fprintf(stderr, "[criollo] ---- widget tree dump: %u toplevel(s) ----\n", n);
+    for (guint i = 0; i < n; i++) {
+        GtkWindow *win = GTK_WINDOW(g_list_model_get_item(tops, i));
+        int dw = 0, dh = 0;
+        gtk_window_get_default_size(win, &dw, &dh);
+        fprintf(stderr, "[criollo] window \"%s\" default=%dx%d visible=%d\n",
+                gtk_window_get_title(win) ?: "", dw, dh, gtk_widget_get_visible(GTK_WIDGET(win)));
+        _cr_dump_widget(GTK_WIDGET(win), 1);
+        g_object_unref(win);
+    }
+    fprintf(stderr, "[criollo] ---- end of dump ----\n");
+}
+
+static gboolean _cr_debug_signal_cb(gpointer data) {
+    (void)data;
+    CRDebugDumpWidgetTrees();
+    return G_SOURCE_CONTINUE;
+}
+
+static gboolean _cr_debug_timeout_cb(gpointer data) {
+    (void)data;
+    CRDebugDumpWidgetTrees();
+    return G_SOURCE_REMOVE;
+}
+
+/* Called once from -[NSApplication run]; does nothing unless the environment asks for it. */
+void _CRDebugInstall(void) {
+    const char *delay = getenv("CRIOLLO_DUMP_TREE");
+    if (delay && *delay) {
+        int secs = atoi(delay);
+        g_timeout_add_seconds((guint)(secs > 0 ? secs : 1), _cr_debug_timeout_cb, NULL);
+    }
+    const char *dbg = getenv("CRIOLLO_DEBUG");
+    if ((dbg && *dbg) || (delay && *delay)) {
+        g_unix_signal_add(SIGUSR1, _cr_debug_signal_cb, NULL);
+    }
+}

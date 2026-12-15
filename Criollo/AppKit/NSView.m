@@ -23,6 +23,8 @@ typedef enum {
     __weak NSView *_secondView;
     _CRAnchorKind _secondKind;
     CGFloat _constant;
+    CGFloat _multiplier;  /* applied to the second anchor's value; 1.0 unless given */
+    int _relation;        /* -1: <=, 0: ==, +1: >= */
     BOOL _hasSecond;
     BOOL _active;
 }
@@ -55,7 +57,15 @@ typedef enum {
     NSView *v1 = _firstView;
     NSView *v2 = _secondView;
 
-    if (!_hasSecond && v1) {
+    /* A "<= constant" size is an upper bound, not a request: the solver clamps to it.
+       "== constant" and ">= constant" both act as a GTK size request (which is a minimum). */
+    if (!_hasSecond && v1 && _relation < 0) {
+        /* Upper bound only: nothing to request. A view with a generous maximum is the usual
+           way to tell a native toolbar or stack "fill the available space", so let it expand. */
+        GtkWidget *gw = [v1 _gtkWidget];
+        if (gw && _firstKind == _CRAnchorWidth) gtk_widget_set_hexpand(gw, TRUE);
+        if (gw && _firstKind == _CRAnchorHeight) gtk_widget_set_vexpand(gw, TRUE);
+    } else if (!_hasSecond && v1) {
         if (_firstKind == _CRAnchorWidth) {
             [v1 _applyRequestedSizeWidth:(int)_constant height:-2];
         } else if (_firstKind == _CRAnchorHeight) {
@@ -107,25 +117,32 @@ typedef enum {
     constraint->_secondView = anchor ? anchor->_view : nil;
     constraint->_secondKind = anchor ? anchor->_kind : _CRAnchorLeading;
     constraint->_constant = c;
+    constraint->_multiplier = 1.0;
     constraint->_hasSecond = (anchor != nil);
     constraint.priority = NSLayoutPriorityRequired;
     return constraint;
 }
 
+/* Inequalities between two anchors are still solved as equalities (the solver has no
+   inequality support for those); the relation is recorded for debugging output. */
 - (NSLayoutConstraint *)constraintGreaterThanOrEqualToAnchor:(NSLayoutAnchor *)anchor {
-    return [self constraintEqualToAnchor:anchor constant:0.0];
+    return [self constraintGreaterThanOrEqualToAnchor:anchor constant:0.0];
 }
 
 - (NSLayoutConstraint *)constraintGreaterThanOrEqualToAnchor:(NSLayoutAnchor *)anchor constant:(CGFloat)c {
-    return [self constraintEqualToAnchor:anchor constant:c];
+    NSLayoutConstraint *constraint = [self constraintEqualToAnchor:anchor constant:c];
+    constraint->_relation = 1;
+    return constraint;
 }
 
 - (NSLayoutConstraint *)constraintLessThanOrEqualToAnchor:(NSLayoutAnchor *)anchor {
-    return [self constraintEqualToAnchor:anchor constant:0.0];
+    return [self constraintLessThanOrEqualToAnchor:anchor constant:0.0];
 }
 
 - (NSLayoutConstraint *)constraintLessThanOrEqualToAnchor:(NSLayoutAnchor *)anchor constant:(CGFloat)c {
-    return [self constraintEqualToAnchor:anchor constant:c];
+    NSLayoutConstraint *constraint = [self constraintEqualToAnchor:anchor constant:c];
+    constraint->_relation = -1;
+    return constraint;
 }
 
 @end
@@ -143,27 +160,32 @@ typedef enum {
     constraint->_firstView = _view;
     constraint->_firstKind = _kind;
     constraint->_constant = c;
+    constraint->_multiplier = 1.0;
     constraint->_hasSecond = NO;
     constraint.priority = NSLayoutPriorityRequired;
     return constraint;
 }
 
 - (NSLayoutConstraint *)constraintGreaterThanOrEqualToConstant:(CGFloat)c {
-    return [self constraintEqualToConstant:c];
+    NSLayoutConstraint *constraint = [self constraintEqualToConstant:c];
+    constraint->_relation = 1;
+    return constraint;
 }
 
 - (NSLayoutConstraint *)constraintLessThanOrEqualToConstant:(CGFloat)c {
-    return [self constraintEqualToConstant:c];
+    NSLayoutConstraint *constraint = [self constraintEqualToConstant:c];
+    constraint->_relation = -1;
+    return constraint;
 }
 
 - (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutDimension *)anchor multiplier:(CGFloat)m {
-    (void)m;
-    return [self constraintEqualToAnchor:anchor constant:0.0];
+    return [self constraintEqualToAnchor:anchor multiplier:m constant:0.0];
 }
 
 - (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutDimension *)anchor multiplier:(CGFloat)m constant:(CGFloat)c {
-    (void)m;
-    return [self constraintEqualToAnchor:anchor constant:c];
+    NSLayoutConstraint *constraint = [self constraintEqualToAnchor:anchor constant:c];
+    constraint->_multiplier = m;
+    return constraint;
 }
 
 @end
@@ -204,6 +226,8 @@ static void _cr_view_draw_func(GtkDrawingArea *area, cairo_t *cr, int width, int
         _gtkWidget = [self _createGtkWidget];
         if (_gtkWidget) {
             g_object_ref_sink(_gtkWidget);
+            /* Lets the widget tree dump (see docs/debugging.md) show the owning NSView class */
+            gtk_widget_set_name(_gtkWidget, class_getName(object_getClass(self)));
             NSSize intrinsic = [self intrinsicContentSize];
             if (intrinsic.width > 0.0) {
                 _requestedWidth = (int)intrinsic.width;
@@ -857,6 +881,9 @@ typedef struct {
     double x, right, cx, w;
     int hasY, hasBottom, hasCY, hasH;
     double y, bottom, cy, h;
+    /* Far edges that another view's constraint refers to: they are pinned by that constraint
+       (possibly in reverse), so they must not be filled from the natural size */
+    int rightReferenced, bottomReferenced;
 } _CRLayoutBox;
 
 @implementation _CRAutoLayoutContainerView {
@@ -990,12 +1017,15 @@ static void _cr_propagate_box(_CRLayoutBox *b) {
     } else if (b->hasCX && b->hasW) {
         b->x = b->cx - b->w * 0.5; b->hasX = 1;
         b->right = b->cx + b->w * 0.5; b->hasRight = 1;
-    } else if (b->hasX && !b->hasRight && b->prefW > 0) {
+    } else if (b->hasX && !b->hasRight && b->prefW > 0 && !b->rightReferenced) {
         b->right = b->x + (double)b->prefW; b->hasRight = 1;
         b->cx = b->x + (double)b->prefW * 0.5; b->hasCX = 1;
     } else if (b->hasCX && !b->hasX && !b->hasRight && b->prefW > 0) {
         b->x = b->cx - (double)b->prefW * 0.5; b->hasX = 1;
         b->right = b->cx + (double)b->prefW * 0.5; b->hasRight = 1;
+    } else if (b->hasRight && !b->hasX && b->prefW > 0) {
+        b->x = b->right - (double)b->prefW; b->hasX = 1;
+        b->cx = b->x + (double)b->prefW * 0.5; b->hasCX = 1;
     }
 
     if (b->hasY && b->hasBottom) {
@@ -1010,12 +1040,15 @@ static void _cr_propagate_box(_CRLayoutBox *b) {
     } else if (b->hasCY && b->hasH) {
         b->y = b->cy - b->h * 0.5; b->hasY = 1;
         b->bottom = b->cy + b->h * 0.5; b->hasBottom = 1;
-    } else if (b->hasY && !b->hasBottom && b->prefH > 0) {
+    } else if (b->hasY && !b->hasBottom && b->prefH > 0 && !b->bottomReferenced) {
         b->bottom = b->y + (double)b->prefH; b->hasBottom = 1;
         b->cy = b->y + (double)b->prefH * 0.5; b->hasCY = 1;
     } else if (b->hasCY && !b->hasY && !b->hasBottom && b->prefH > 0) {
         b->y = b->cy - (double)b->prefH * 0.5; b->hasY = 1;
         b->bottom = b->cy + (double)b->prefH * 0.5; b->hasBottom = 1;
+    } else if (b->hasBottom && !b->hasY && b->prefH > 0) {
+        b->y = b->bottom - (double)b->prefH; b->hasY = 1;
+        b->cy = b->y + (double)b->prefH * 0.5; b->hasCY = 1;
     }
 }
 
@@ -1031,6 +1064,16 @@ static void _cr_propagate_box(_CRLayoutBox *b) {
         [v _preferredAutoLayoutSizeWidth:&boxes[i].prefW height:&boxes[i].prefH];
     }
 
+    for (size_t cIdx = 0; cIdx < _constraintCount; cIdx++) {
+        NSLayoutConstraint *c = (__bridge NSLayoutConstraint *)_constraints[cIdx];
+        if (!c || !c->_active || !c->_hasSecond || !c->_secondView) continue;
+        for (size_t i = 0; i < _subviewCount; i++) {
+            if (boxes[i].view != c->_secondView) continue;
+            if (c->_secondKind == _CRAnchorTrailing) boxes[i].rightReferenced = 1;
+            if (c->_secondKind == _CRAnchorBottom) boxes[i].bottomReferenced = 1;
+        }
+    }
+
     for (int pass = 0; pass < 8; pass++) {
         for (size_t cIdx = 0; cIdx < _constraintCount; cIdx++) {
             NSLayoutConstraint *c = (__bridge NSLayoutConstraint *)_constraints[cIdx];
@@ -1041,14 +1084,32 @@ static void _cr_propagate_box(_CRLayoutBox *b) {
             for (size_t i = 0; i < _subviewCount; i++) {
                 if (boxes[i].view == v1) { b1 = &boxes[i]; break; }
             }
+            /* Reverse solve: "A.top = B.bottom + 2" with A known pins B.bottom when B has no value yet,
+               which is how a view above a fixed-height bar gets its extent. */
+            if (c->_hasSecond && c->_secondView && c->_secondView != self) {
+                double v1val = 0.0, v2val = 0.0;
+                if (_cr_eval_anchor(self, W, H, boxes, _subviewCount, v1, c->_firstKind, &v1val) &&
+                    !_cr_eval_anchor(self, W, H, boxes, _subviewCount, c->_secondView, c->_secondKind, &v2val)) {
+                    for (size_t i = 0; i < _subviewCount; i++) {
+                        if (boxes[i].view == c->_secondView) {
+                            double m = c->_multiplier != 0.0 ? (double)c->_multiplier : 1.0;
+                            _cr_apply_anchor(&boxes[i], c->_secondKind, (v1val - (double)c->_constant) / m);
+                            break;
+                        }
+                    }
+                }
+            }
             if (!b1) continue;
             if (!c->_hasSecond) {
-                _cr_apply_anchor(b1, c->_firstKind, (double)c->_constant);
+                /* <= and >= constants are bounds; they are applied after solving */
+                if (c->_relation == 0) {
+                    _cr_apply_anchor(b1, c->_firstKind, (double)c->_constant);
+                }
             } else {
                 NSView *v2 = c->_secondView;
                 double val2 = 0.0;
                 if (v2 && _cr_eval_anchor(self, W, H, boxes, _subviewCount, v2, c->_secondKind, &val2)) {
-                    _cr_apply_anchor(b1, c->_firstKind, val2 + (double)c->_constant);
+                    _cr_apply_anchor(b1, c->_firstKind, val2 * (double)c->_multiplier + (double)c->_constant);
                 }
             }
         }
@@ -1063,6 +1124,16 @@ static void _cr_propagate_box(_CRLayoutBox *b) {
         int y = b->hasY ? (int)(b->y + 0.5) : 0;
         int w = b->hasW ? (int)(b->w + 0.5) : (b->hasX && b->hasRight ? (int)(b->right - b->x + 0.5) : b->prefW);
         int h = b->hasH ? (int)(b->h + 0.5) : (b->hasY && b->hasBottom ? (int)(b->bottom - b->y + 0.5) : b->prefH);
+        /* Apply single-constant bounds ("width <= 10000", "height >= 20") */
+        for (size_t cIdx = 0; cIdx < _constraintCount; cIdx++) {
+            NSLayoutConstraint *c = (__bridge NSLayoutConstraint *)_constraints[cIdx];
+            if (!c || !c->_active || c->_hasSecond || c->_relation == 0 || c->_firstView != b->view) continue;
+            int bound = (int)(c->_constant + 0.5);
+            int *dim = (c->_firstKind == _CRAnchorWidth) ? &w : (c->_firstKind == _CRAnchorHeight) ? &h : NULL;
+            if (!dim) continue;
+            if (c->_relation < 0 && *dim > bound) *dim = bound;
+            if (c->_relation > 0 && *dim < bound) *dim = bound;
+        }
         if (w < 1) w = 1;
         if (h < 1) h = 1;
 

@@ -4,6 +4,8 @@
 #import <stdlib.h>
 #import <string.h>
 
+extern void _CRDebugInstall(void);
+
 NSApplication *NSApp = nil;
 
 static BOOL g_gtkInitialized = NO;
@@ -55,6 +57,7 @@ void _CRAppWindowClosed(void) {
 }
 
 - (void)run {
+    _CRDebugInstall();
     id<NSApplicationDelegate> del = self.delegate;
     if (del && [del respondsToSelector:@selector(applicationWillFinishLaunching:)]) {
         NSNotification *willNotif = [NSNotification notificationWithName:@"NSApplicationWillFinishLaunchingNotification"

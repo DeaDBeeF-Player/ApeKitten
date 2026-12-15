@@ -11,6 +11,10 @@ extern void _CRAppWindowClosed(void);
 extern GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidget);
 extern GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *retainedItems);
 
+/* Debugging aids, see docs/debugging.md */
+extern void CRDebugDumpWidgetTrees(void);
+extern void _CRDebugInstall(void);
+
 @interface NSView () {
 @protected
     GtkWidget *_gtkWidget;

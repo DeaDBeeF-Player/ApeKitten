@@ -492,8 +492,11 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
 - (NSView *)view {
     if (!_view) {
         [self loadView];
-        _viewLoaded = YES;
-        [self viewDidLoad];
+        /* A loadView that assigns self.view has already triggered viewDidLoad via setView: */
+        if (!_viewLoaded) {
+            _viewLoaded = YES;
+            [self viewDidLoad];
+        }
     }
     return _view;
 }
