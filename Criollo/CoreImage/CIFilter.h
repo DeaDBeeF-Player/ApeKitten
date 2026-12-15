@@ -1,0 +1,17 @@
+#ifndef CRIOLLO_COREIMAGE_CIFILTER_H
+#define CRIOLLO_COREIMAGE_CIFILTER_H
+
+#import <Foundation/Foundation.h>
+
+@interface CIImage : NSObject
+@end
+
+@interface CIFilter : NSObject
+@property (nonatomic, copy) NSString *name;
+@property (nonatomic, strong) CIImage *inputImage;
+@property (readonly, strong) CIImage *outputImage;
++ (CIFilter *)filterWithName:(NSString *)name;
+- (void)setValue:(id)value forKey:(NSString *)key;
+@end
+
+#endif /* CRIOLLO_COREIMAGE_CIFILTER_H */

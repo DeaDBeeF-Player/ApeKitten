@@ -1,0 +1,493 @@
+#ifndef CRIOLLO_APPKIT_COMPAT_H
+#define CRIOLLO_APPKIT_COMPAT_H
+
+#import <Foundation/Foundation.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import <AppKit/NSView.h>
+#import <AppKit/NSCell.h>
+#import <AppKit/NSControl.h>
+#import <AppKit/NSColor.h>
+#import <AppKit/NSFont.h>
+#import <AppKit/NSImage.h>
+#import <AppKit/NSTextField.h>
+#import <AppKit/NSContainers.h>
+#import <AppKit/NSWindow.h>
+#import <AppKit/NSViewController.h>
+#import <AppKit/NSTableView.h>
+#import <AppKit/NSControlsExtra.h>
+#import <AppKit/NSPasteboard.h>
+
+/* --- Enums & Constants --- */
+
+typedef NS_OPTIONS(NSUInteger, NSAutoresizingMaskOptions) {
+    NSViewNotSizable    = 0,
+    NSViewMinXMargin    = 1 << 0,
+    NSViewWidthSizable  = 1 << 1,
+    NSViewMaxXMargin    = 1 << 2,
+    NSViewMinYMargin    = 1 << 3,
+    NSViewHeightSizable = 1 << 4,
+    NSViewMaxYMargin    = 1 << 5
+};
+
+typedef NS_ENUM(NSUInteger, NSLineBreakMode) {
+    NSLineBreakByWordWrapping = 0,
+    NSLineBreakByCharWrapping = 1,
+    NSLineBreakByClipping = 2,
+    NSLineBreakByTruncatingHead = 3,
+    NSLineBreakByTruncatingTail = 4,
+    NSLineBreakByTruncatingMiddle = 5
+};
+
+typedef NS_ENUM(NSUInteger, NSBorderType) {
+    NSNoBorder = 0,
+    NSLineBorder = 1,
+    NSBezelBorder = 2,
+    NSGrooveBorder = 3
+};
+
+typedef NS_ENUM(NSUInteger, NSBezelStyle) {
+    NSBezelStyleRounded = 1,
+    NSBezelStyleRegularSquare = 2,
+    NSBezelStyleSmallSquare = 10,
+    NSBezelStyleTexturedRounded = 11
+};
+
+typedef NS_ENUM(NSUInteger, NSTextFieldBezelStyle) {
+    NSTextFieldSquareBezel = 0,
+    NSTextFieldRoundedBezel = 1
+};
+
+typedef NS_ENUM(NSUInteger, NSCellImagePosition) {
+    NSNoImage = 0,
+    NSImageOnly = 1,
+    NSImageLeft = 2,
+    NSImageRight = 3,
+    NSImageBelow = 4,
+    NSImageAbove = 5,
+    NSImageOverlaps = 6
+};
+
+typedef NS_ENUM(NSUInteger, NSCompositingOperation) {
+    NSCompositingOperationClear = 0,
+    NSCompositingOperationCopy = 1,
+    NSCompositingOperationSourceOver = 2
+};
+
+typedef NS_ENUM(NSUInteger, NSSegmentSwitchTracking) {
+    NSSegmentSwitchTrackingSelectOne = 0,
+    NSSegmentSwitchTrackingSelectAny = 1,
+    NSSegmentSwitchTrackingMomentary = 2
+};
+
+typedef NS_ENUM(NSInteger, NSSegmentStyle) {
+    NSSegmentStyleAutomatic = 0,
+    NSSegmentStyleRounded = 1,
+    NSSegmentStyleSmallSquare = 6
+};
+
+typedef NS_ENUM(NSInteger, NSSegmentDistribution) {
+    NSSegmentDistributionFit = 0,
+    NSSegmentDistributionFill = 1,
+    NSSegmentDistributionFillEqually = 2
+};
+
+typedef NS_OPTIONS(NSUInteger, NSTableColumnResizingOptions) {
+    NSTableColumnNoResizing = 0,
+    NSTableColumnAutoresizingMask = 1 << 0,
+    NSTableColumnUserResizingMask = 1 << 1
+};
+
+typedef NS_ENUM(NSInteger, NSTableViewRowSizeStyle) {
+    NSTableViewRowSizeStyleDefault = -1,
+    NSTableViewRowSizeStyleCustom = 0,
+    NSTableViewRowSizeStyleSmall = 1,
+    NSTableViewRowSizeStyleMedium = 2,
+    NSTableViewRowSizeStyleLarge = 3
+};
+
+typedef NS_ENUM(NSUInteger, NSTableViewColumnAutoresizingStyle) {
+    NSTableViewNoColumnAutoresizing = 0,
+    NSTableViewUniformColumnAutoresizingStyle = 1,
+    NSTableViewSequentialColumnAutoresizingStyle = 2,
+    NSTableViewLastColumnOnlyAutoresizingStyle = 4
+};
+
+typedef NS_ENUM(NSInteger, NSTableViewStyle) {
+    NSTableViewStyleAutomatic = 0,
+    NSTableViewStyleFullWidth = 1,
+    NSTableViewStyleInset = 2
+};
+
+typedef NS_ENUM(NSUInteger, NSTableViewDropOperation) {
+    NSTableViewDropOn = 0,
+    NSTableViewDropAbove = 1
+};
+
+typedef NS_OPTIONS(NSUInteger, NSTableViewAnimationOptions) {
+    NSTableViewAnimationEffectNone = 0,
+    NSTableViewAnimationSlideUp = 0x10,
+    NSTableViewAnimationSlideDown = 0x20
+};
+
+typedef NS_ENUM(NSInteger, NSSplitViewDividerStyle) {
+    NSSplitViewDividerStyleThick = 1,
+    NSSplitViewDividerStyleThin = 2,
+    NSSplitViewDividerStylePaneSplitter = 3
+};
+
+typedef NS_ENUM(NSInteger, NSStackViewDistribution) {
+    NSStackViewDistributionGravityAreas = -1,
+    NSStackViewDistributionFill = 0,
+    NSStackViewDistributionFillEqually = 1
+};
+
+typedef NS_ENUM(NSInteger, NSGridCellPlacement) {
+    NSGridCellPlacementInherited = 0,
+    NSGridCellPlacementNone = 1,
+    NSGridCellPlacementLeading = 2,
+    NSGridCellPlacementTop = 2,
+    NSGridCellPlacementTrailing = 3,
+    NSGridCellPlacementBottom = 3,
+    NSGridCellPlacementCenter = 4,
+    NSGridCellPlacementFill = 5
+};
+
+typedef NS_ENUM(NSInteger, NSGridRowAlignment) {
+    NSGridRowAlignmentInherited = 0,
+    NSGridRowAlignmentNone = 1,
+    NSGridRowAlignmentFirstBaseline = 2,
+    NSGridRowAlignmentLastBaseline = 3
+};
+
+typedef NS_ENUM(NSInteger, NSViewLayerContentsRedrawPolicy) {
+    NSViewLayerContentsRedrawNever = 0,
+    NSViewLayerContentsRedrawOnSetNeedsDisplay = 1,
+    NSViewLayerContentsRedrawDuringViewResize = 2
+};
+
+typedef NS_ENUM(NSInteger, NSVisualEffectMaterial) {
+    NSVisualEffectMaterialAppearanceBased = 0,
+    NSVisualEffectMaterialHUDWindow = 13
+};
+
+typedef NS_ENUM(NSInteger, NSVisualEffectBlendingMode) {
+    NSVisualEffectBlendingModeBehindWindow = 0,
+    NSVisualEffectBlendingModeWithinWindow = 1
+};
+
+typedef NS_ENUM(NSInteger, NSVisualEffectState) {
+    NSVisualEffectStateFollowsWindowActiveState = 0,
+    NSVisualEffectStateActive = 1,
+    NSVisualEffectStateInactive = 2
+};
+
+typedef NS_ENUM(NSUInteger, NSControlSize) {
+    NSControlSizeRegular = 0,
+    NSControlSizeSmall = 1,
+    NSControlSizeMini = 2
+};
+
+typedef NS_ENUM(NSUInteger, NSToolbarDisplayMode) {
+    NSToolbarDisplayModeDefault = 0,
+    NSToolbarDisplayModeIconAndLabel = 1,
+    NSToolbarDisplayModeIconOnly = 2,
+    NSToolbarDisplayModeLabelOnly = 3
+};
+
+typedef NS_ENUM(NSUInteger, NSToolbarSizeMode) {
+    NSToolbarSizeModeDefault = 0,
+    NSToolbarSizeModeRegular = 1,
+    NSToolbarSizeModeSmall = 2
+};
+
+typedef NS_ENUM(NSInteger, NSTitlebarSeparatorStyle) {
+    NSTitlebarSeparatorStyleAutomatic = 0,
+    NSTitlebarSeparatorStyleNone = 1,
+    NSTitlebarSeparatorStyleLine = 2
+};
+
+typedef NS_ENUM(NSInteger, NSWindowOrderingMode) {
+    NSWindowAbove = 1,
+    NSWindowBelow = -1,
+    NSWindowOut = 0
+};
+
+typedef NS_ENUM(NSUInteger, NSWindowButton) {
+    NSWindowCloseButton = 0,
+    NSWindowMiniaturizeButton = 1,
+    NSWindowZoomButton = 2
+};
+
+typedef NS_ENUM(NSInteger, NSLayoutAttribute) {
+    NSLayoutAttributeLeft = 1,
+    NSLayoutAttributeRight = 2,
+    NSLayoutAttributeTop = 3,
+    NSLayoutAttributeBottom = 4,
+    NSLayoutAttributeLeading = 5,
+    NSLayoutAttributeTrailing = 6,
+    NSLayoutAttributeWidth = 7,
+    NSLayoutAttributeHeight = 8,
+    NSLayoutAttributeCenterX = 9,
+    NSLayoutAttributeCenterY = 10
+};
+
+typedef NS_OPTIONS(NSUInteger, NSTrackingAreaOptions) {
+    NSTrackingMouseEnteredAndExited = 0x01,
+    NSTrackingMouseMoved            = 0x02,
+    NSTrackingActiveInActiveApp     = 0x40,
+    NSTrackingInVisibleRect         = 0x200
+};
+
+enum {
+    NSWindowStyleMaskUtilityWindow      = 1 << 4,
+    NSWindowStyleMaskNonactivatingPanel = 1 << 7,
+    NSWindowStyleMaskFullSizeContentView = 1 << 15
+};
+
+enum {
+    NSUpArrowFunctionKey    = 0xF700,
+    NSDownArrowFunctionKey  = 0xF701,
+    NSLeftArrowFunctionKey  = 0xF702,
+    NSRightArrowFunctionKey = 0xF703
+};
+
+static const NSEventModifierFlags NSEventModifierFlagDeviceIndependentFlagsMask = 0xffff0000UL;
+static const NSUInteger NSEventMaskLeftMouseUp = 1UL << NSEventTypeLeftMouseUp;
+
+typedef CGFloat NSFontWeight;
+static const NSFontWeight NSFontWeightRegular = 0.0;
+static const NSFontWeight NSFontWeightMedium = 0.23;
+static const NSFontWeight NSFontWeightSemibold = 0.30;
+static const NSFontWeight NSFontWeightBold = 0.40;
+
+typedef NSString *NSFontTextStyle;
+extern NSFontTextStyle const NSFontTextStyleTitle1;
+extern NSFontTextStyle const NSFontTextStyleTitle3;
+extern NSFontTextStyle const NSFontTextStyleBody;
+
+extern NSString *const NSBaselineOffsetAttributeName;
+extern NSString *const NSFilenamesPboardType;
+extern NSString *const NSStringPboardType;
+
+extern NSString *const NSImageNameAddTemplate;
+extern NSString *const NSImageNameRemoveTemplate;
+extern NSString *const NSImageNameActionTemplate;
+extern NSString *const NSImageNameListViewTemplate;
+extern NSString *const NSImageNameStopProgressTemplate;
+extern NSString *const NSImageNameMultipleDocuments;
+
+extern NSString *const NSAppearanceNameAqua;
+extern NSString *const NSAppearanceNameDarkAqua;
+
+extern NSString *const NSWindowDidBecomeKeyNotification;
+extern NSString *const NSWindowDidResignKeyNotification;
+extern NSString *const NSWindowDidChangeOcclusionStateNotification;
+extern NSString *const NSApplicationDidBecomeActiveNotification;
+extern NSString *const NSApplicationDidResignActiveNotification;
+extern NSString *const NSViewFrameDidChangeNotification;
+extern NSString *const NSViewBoundsDidChangeNotification;
+
+/* --- Delegate Protocols --- */
+
+@protocol NSWindowDelegate <NSObject>
+@optional
+- (BOOL)windowShouldClose:(NSWindow *)sender;
+- (void)windowWillClose:(NSNotification *)notification;
+- (void)windowDidResize:(NSNotification *)notification;
+- (void)windowDidBecomeKey:(NSNotification *)notification;
+- (void)windowDidResignKey:(NSNotification *)notification;
+@end
+
+@protocol NSTextFieldDelegate <NSObject>
+@optional
+- (void)controlTextDidChange:(NSNotification *)obj;
+- (void)controlTextDidEndEditing:(NSNotification *)obj;
+@end
+
+@protocol NSSearchFieldDelegate <NSTextFieldDelegate>
+@optional
+- (void)searchFieldDidStartSearching:(NSSearchField *)sender;
+- (void)searchFieldDidEndSearching:(NSSearchField *)sender;
+@end
+
+@protocol NSOutlineViewDelegate <NSObject>
+@optional
+- (NSView *)outlineView:(NSOutlineView *)outlineView viewForTableColumn:(NSTableColumn *)tableColumn item:(id)item;
+- (void)outlineViewSelectionDidChange:(NSNotification *)notification;
+- (BOOL)outlineView:(NSOutlineView *)outlineView shouldSelectItem:(id)item;
+@end
+
+@protocol NSSplitViewDelegate <NSObject>
+@optional
+- (CGFloat)splitView:(NSSplitView *)splitView constrainMinCoordinate:(CGFloat)proposedMinimumPosition ofSubviewAt:(NSInteger)dividerIndex;
+- (CGFloat)splitView:(NSSplitView *)splitView constrainMaxCoordinate:(CGFloat)proposedMaximumPosition ofSubviewAt:(NSInteger)dividerIndex;
+- (void)splitViewDidResizeSubviews:(NSNotification *)notification;
+@end
+
+@protocol NSTabViewDelegate <NSObject>
+@optional
+- (void)tabView:(NSTabView *)tabView didSelectTabViewItem:(NSTabViewItem *)tabViewItem;
+@end
+
+/* --- Controls, Views & Layout Helpers --- */
+
+@interface NSSecureTextField : NSTextField
+@end
+
+@interface NSComboBox : NSTextField
+@property (readonly) NSInteger numberOfItems;
+@property (readonly) NSInteger indexOfSelectedItem;
+- (void)addItemWithObjectValue:(id)object;
+- (void)addItemsWithObjectValues:(NSArray *)objects;
+- (void)removeAllItems;
+- (void)selectItemAtIndex:(NSInteger)index;
+- (id)itemObjectValueAtIndex:(NSInteger)index;
+@end
+
+@interface NSTextFieldCell : NSCell
+@end
+
+@interface NSSearchFieldCell : NSTextFieldCell
+@end
+
+@interface NSTableRowView : NSView
+@property (nonatomic, assign, getter=isSelected) BOOL selected;
+@property (nonatomic, assign, getter=isEmphasized) BOOL emphasized;
+@end
+
+@interface NSSplitViewItem : NSObject
+@property (nonatomic, strong) NSViewController *viewController;
+@property (nonatomic, assign, getter=isCollapsed) BOOL collapsed;
+@property (nonatomic, assign) BOOL canCollapse;
++ (instancetype)splitViewItemWithViewController:(NSViewController *)viewController;
++ (instancetype)sidebarWithViewController:(NSViewController *)viewController;
+@end
+
+@interface NSSplitViewController : NSViewController
+@property (nonatomic, strong) NSSplitView *splitView;
+@property (nonatomic, copy) NSArray<NSSplitViewItem *> *splitViewItems;
+- (void)addSplitViewItem:(NSSplitViewItem *)splitViewItem;
+@end
+
+@interface NSGridCell : NSObject
+@property (nonatomic, strong) NSView *contentView;
+@property (nonatomic, assign) NSGridCellPlacement xPlacement;
+@property (nonatomic, assign) NSGridCellPlacement yPlacement;
+@end
+
+@interface NSGridRow : NSObject
+@property (nonatomic, assign) NSGridRowAlignment yAlignment;
+@property (nonatomic, assign) CGFloat topPadding;
+@property (nonatomic, assign) CGFloat bottomPadding;
+@end
+
+@interface NSLayoutGuide : NSObject
+@property (nonatomic, weak) NSView *owningView;
+@property (readonly) NSRect frame;
+@property (readonly) NSLayoutXAxisAnchor *leadingAnchor;
+@property (readonly) NSLayoutXAxisAnchor *trailingAnchor;
+@property (readonly) NSLayoutYAxisAnchor *topAnchor;
+@property (readonly) NSLayoutYAxisAnchor *bottomAnchor;
+@property (readonly) NSLayoutDimension *widthAnchor;
+@property (readonly) NSLayoutDimension *heightAnchor;
+@end
+
+@interface NSPasteboardItem : NSObject <NSPasteboardWriting>
+- (BOOL)setString:(NSString *)string forType:(NSPasteboardType)type;
+- (NSString *)stringForType:(NSPasteboardType)type;
+- (BOOL)setData:(NSData *)data forType:(NSPasteboardType)type;
+- (NSData *)dataForType:(NSPasteboardType)type;
+@end
+
+@interface NSScreen : NSObject
+@property (readonly) NSRect frame;
+@property (readonly) NSRect visibleFrame;
+@property (readonly) CGFloat backingScaleFactor;
++ (NSScreen *)mainScreen;
++ (NSArray<NSScreen *> *)screens;
+@end
+
+@interface NSCursor : NSObject
++ (NSCursor *)arrowCursor;
++ (NSCursor *)pointingHandCursor;
++ (NSCursor *)resizeLeftRightCursor;
++ (NSCursor *)resizeUpDownCursor;
++ (NSCursor *)IBeamCursor;
+- (void)set;
+@end
+
+@interface NSColorSpace : NSObject
++ (NSColorSpace *)sRGBColorSpace;
++ (NSColorSpace *)genericRGBColorSpace;
++ (NSColorSpace *)deviceRGBColorSpace;
+@end
+
+@interface NSGradient : NSObject
+- (instancetype)initWithStartingColor:(NSColor *)startingColor endingColor:(NSColor *)endingColor;
+- (void)drawInRect:(NSRect)rect angle:(CGFloat)angle;
+@end
+
+@interface NSAffineTransform : NSObject
++ (NSAffineTransform *)transform;
+- (void)translateXBy:(CGFloat)deltaX yBy:(CGFloat)deltaY;
+- (void)scaleBy:(CGFloat)scale;
+- (void)scaleXBy:(CGFloat)scaleX yBy:(CGFloat)scaleY;
+- (void)concat;
+@end
+
+@interface NSBitmapImageRep : NSObject
+@property (readonly) NSInteger pixelsWide;
+@property (readonly) NSInteger pixelsHigh;
+@property (readonly) unsigned char *bitmapData;
+- (instancetype)initWithBitmapDataPlanes:(unsigned char **)planes
+                              pixelsWide:(NSInteger)width
+                              pixelsHigh:(NSInteger)height
+                           bitsPerSample:(NSInteger)bps
+                         samplesPerPixel:(NSInteger)spp
+                                hasAlpha:(BOOL)alpha
+                                isPlanar:(BOOL)isPlanar
+                          colorSpaceName:(NSString *)colorSpaceName
+                             bytesPerRow:(NSInteger)rBytes
+                            bitsPerPixel:(NSInteger)pBits;
+@end
+
+/* --- Stubbed macOS-specific AppKit helpers --- */
+
+@interface NSVisualEffectView : NSView
+@property (nonatomic, assign) NSVisualEffectMaterial material;
+@property (nonatomic, assign) NSVisualEffectBlendingMode blendingMode;
+@property (nonatomic, assign) NSVisualEffectState state;
+@end
+
+@interface NSTrackingArea : NSObject
+@property (readonly) NSRect rect;
+@property (readonly) NSTrackingAreaOptions options;
+@property (readonly, weak) id owner;
+@property (readonly, copy) NSDictionary *userInfo;
+- (instancetype)initWithRect:(NSRect)rect
+                     options:(NSTrackingAreaOptions)options
+                       owner:(id)owner
+                    userInfo:(NSDictionary *)userInfo;
+@end
+
+@interface NSAnimationContext : NSObject
+@property (nonatomic, assign) NSTimeInterval duration;
+@property (nonatomic, assign) BOOL allowsImplicitAnimation;
++ (NSAnimationContext *)currentContext;
++ (void)runAnimationGroup:(void (^)(NSAnimationContext *context))changes
+        completionHandler:(void (^)(void))completionHandler;
+@end
+
+@interface NSAppearance : NSObject
+@property (readonly, copy) NSString *name;
++ (NSAppearance *)appearanceNamed:(NSString *)name;
++ (NSAppearance *)currentAppearance;
+@end
+
+@interface NSTrackingSeparatorToolbarItem : NSToolbarItem
++ (instancetype)trackingSeparatorToolbarItemWithIdentifier:(NSToolbarItemIdentifier)identifier
+                                                 splitView:(NSSplitView *)splitView
+                                              dividerIndex:(NSInteger)dividerIndex;
+@end
+
+#endif /* CRIOLLO_APPKIT_COMPAT_H */

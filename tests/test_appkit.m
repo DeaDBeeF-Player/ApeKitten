@@ -1,5 +1,7 @@
-#import <Foundation/Foundation.h>
-#import <AppKit/AppKit.h>
+#import <Cocoa/Cocoa.h>
+#import <MediaPlayer/MediaPlayer.h>
+#import <CoreImage/CIFilterBuiltins.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <gtk/gtk.h>
 #import "test_harness.h"
 
@@ -727,6 +729,82 @@ static void test_font_manager_color_panel_and_table_headers(void) {
     ASSERT_TRUE(tv.headerView == nil);
 }
 
+static void test_coregraphics_compat_and_framework_stubs(void) {
+    /* Real Cairo-backed CoreGraphics: CGContextClipToMask + CGImageForProposedRect */
+    NSImage *maskImg = [NSImage imageWithSize:NSMakeSize(16, 16)
+                                      flipped:NO
+                               drawingHandler:^BOOL(NSRect dstRect) {
+        [[NSColor whiteColor] setFill];
+        [[NSBezierPath bezierPathWithOvalInRect:dstRect] fill];
+        return YES;
+    }];
+    ASSERT_TRUE(maskImg != nil);
+
+    NSRect r = NSMakeRect(0, 0, 16, 16);
+    CGImageRef cgMask = [maskImg CGImageForProposedRect:&r context:nil hints:nil];
+    ASSERT_TRUE(cgMask != NULL);
+    ASSERT_EQ((int)CGImageGetWidth(cgMask), 16);
+    ASSERT_EQ((int)CGImageGetHeight(cgMask), 16);
+
+    __block BOOL hadCGContext = NO;
+    NSImage *tinted = [NSImage imageWithSize:NSMakeSize(16, 16)
+                                     flipped:NO
+                              drawingHandler:^BOOL(NSRect dstRect) {
+        CGContextRef c = [NSGraphicsContext currentContext].CGContext;
+        if (!c) return NO;
+        hadCGContext = YES;
+        CGContextSaveGState(c);
+        CGContextClipToMask(c, NSRectToCGRect(dstRect), cgMask);
+        [[NSColor redColor] set];
+        NSRectFill(dstRect);
+        CGContextRestoreGState(c);
+        return YES;
+    }];
+    ASSERT_TRUE(tinted != nil && hadCGContext);
+
+    /* AppKit compat controls & helpers */
+    NSComboBox *cb = [[NSComboBox alloc] initWithFrame:NSZeroRect];
+    [cb addItemsWithObjectValues:@[ @"FLAC", @"MP3", @"OPUS" ]];
+    [cb selectItemAtIndex:2];
+    ASSERT_EQ(cb.indexOfSelectedItem, 2);
+    ASSERT_STR_EQ([cb.stringValue UTF8String], "OPUS");
+
+    NSSecureTextField *pw = [[NSSecureTextField alloc] initWithFrame:NSZeroRect];
+    pw.stringValue = @"secret";
+    ASSERT_STR_EQ([pw.stringValue UTF8String], "secret");
+
+    NSPasteboardItem *pbi = [[NSPasteboardItem alloc] init];
+    [pbi setString:@"item-val" forType:NSPasteboardTypeString];
+    ASSERT_STR_EQ([[pbi stringForType:NSPasteboardTypeString] UTF8String], "item-val");
+
+    NSScreen *scr = [NSScreen mainScreen];
+    ASSERT_TRUE(scr != nil && NSWidth(scr.frame) > 0.0);
+
+    __block BOOL animRan = NO;
+    __block BOOL animDone = NO;
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
+        ctx.duration = 0.1;
+        animRan = YES;
+    } completionHandler:^{
+        animDone = YES;
+    }];
+    ASSERT_TRUE(animRan && animDone);
+
+    /* 1-file macOS-only framework stubs */
+    MPRemoteCommandCenter *rcc = [MPRemoteCommandCenter sharedCommandCenter];
+    ASSERT_TRUE(rcc != nil && rcc.playCommand != nil);
+    MPNowPlayingInfoCenter *np = [MPNowPlayingInfoCenter defaultCenter];
+    np.playbackState = MPNowPlayingPlaybackStatePlaying;
+    ASSERT_EQ((int)np.playbackState, (int)MPNowPlayingPlaybackStatePlaying);
+
+    CIFilter<CIGaussianBlur> *blur = [CIFilter gaussianBlurFilter];
+    blur.radius = 8.0f;
+    ASSERT_TRUE(blur.outputImage == nil);
+
+    UTType *flacType = [UTType typeWithFilenameExtension:@"flac"];
+    ASSERT_STR_EQ([flacType.preferredFilenameExtension UTF8String], "flac");
+}
+
 void run_appkit_tests(void) {
     RUN_TEST(test_nsapplication_singleton);
     RUN_TEST(test_nsalert_gtk_dialog_and_response);
@@ -737,4 +815,5 @@ void run_appkit_tests(void) {
     RUN_TEST(test_window_menubar_and_toolbar);
     RUN_TEST(test_view_events_and_dnd);
     RUN_TEST(test_font_manager_color_panel_and_table_headers);
+    RUN_TEST(test_coregraphics_compat_and_framework_stubs);
 }

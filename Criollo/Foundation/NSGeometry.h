@@ -72,4 +72,50 @@ static inline CGRect CGRectMake(CGFloat x, CGFloat y, CGFloat w, CGFloat h) {
     return NSMakeRect(x, y, w, h);
 }
 
+static inline CGFloat NSMinX(NSRect r) { return r.origin.x; }
+static inline CGFloat NSMinY(NSRect r) { return r.origin.y; }
+static inline CGFloat NSMaxX(NSRect r) { return r.origin.x + r.size.width; }
+static inline CGFloat NSMaxY(NSRect r) { return r.origin.y + r.size.height; }
+static inline CGFloat NSMidX(NSRect r) { return r.origin.x + r.size.width * 0.5; }
+static inline CGFloat NSMidY(NSRect r) { return r.origin.y + r.size.height * 0.5; }
+static inline CGFloat NSWidth(NSRect r) { return r.size.width; }
+static inline CGFloat NSHeight(NSRect r) { return r.size.height; }
+
+static inline NSRect NSInsetRect(NSRect r, CGFloat dX, CGFloat dY) {
+    return NSMakeRect(r.origin.x + dX, r.origin.y + dY, r.size.width - 2.0 * dX, r.size.height - 2.0 * dY);
+}
+
+static inline BOOL NSPointInRect(NSPoint p, NSRect r) {
+    return p.x >= r.origin.x && p.x < (r.origin.x + r.size.width) &&
+           p.y >= r.origin.y && p.y < (r.origin.y + r.size.height);
+}
+
+static inline BOOL NSEqualPoints(NSPoint a, NSPoint b) {
+    return a.x == b.x && a.y == b.y;
+}
+
+static inline BOOL NSEqualSizes(NSSize a, NSSize b) {
+    return a.width == b.width && a.height == b.height;
+}
+
+static inline BOOL NSEqualRects(NSRect a, NSRect b) {
+    return NSEqualPoints(a.origin, b.origin) && NSEqualSizes(a.size, b.size);
+}
+
+static inline CGRect NSRectToCGRect(NSRect r) { return r; }
+static inline NSRect NSRectFromCGRect(CGRect r) { return r; }
+static inline CGPoint NSPointToCGPoint(NSPoint p) { return p; }
+static inline NSPoint NSPointFromCGPoint(CGPoint p) { return p; }
+static inline CGSize NSSizeToCGSize(NSSize s) { return s; }
+static inline NSSize NSSizeFromCGSize(CGSize s) { return s; }
+
+static inline BOOL CGSizeEqualToSize(CGSize a, CGSize b) { return NSEqualSizes(a, b); }
+static inline BOOL CGRectContainsPoint(CGRect r, CGPoint p) { return NSPointInRect(p, r); }
+static inline CGRect CGRectInset(CGRect r, CGFloat dx, CGFloat dy) { return NSInsetRect(r, dx, dy); }
+
+static inline BOOL CGRectIntersectsRect(CGRect a, CGRect b) {
+    return !(NSMaxX(a) <= NSMinX(b) || NSMaxX(b) <= NSMinX(a) ||
+             NSMaxY(a) <= NSMinY(b) || NSMaxY(b) <= NSMinY(a));
+}
+
 #endif /* CRIOLLO_FOUNDATION_NSGEOMETRY_H */

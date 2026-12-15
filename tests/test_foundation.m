@@ -248,6 +248,53 @@ static void test_user_defaults_persistence(void) {
     [ud2 synchronize];
 }
 
+static void test_foundation_extras_and_geometry(void) {
+    /* NSSet / NSMutableSet / NSOrderedSet / NSHashTable / NSCache / NSNull */
+    ASSERT_TRUE([NSNull null] == [NSNull null]);
+    NSMutableSet *ms = [NSMutableSet setWithCapacity:4];
+    [ms addObject:@"a"];
+    [ms addObject:@"b"];
+    [ms addObject:@"a"];
+    ASSERT_EQ(ms.count, 2);
+    ASSERT_TRUE([ms containsObject:@"b"]);
+
+    NSOrderedSet *os = [NSOrderedSet orderedSetWithArray:@[ @"x", @"y", @"x" ]];
+    ASSERT_EQ(os.count, 2);
+    ASSERT_STR_EQ([[os objectAtIndex:1] UTF8String], "y");
+
+    NSCache *cache = [[NSCache alloc] init];
+    cache.countLimit = 2;
+    [cache setObject:@"v1" forKey:@"k1"];
+    [cache setObject:@"v2" forKey:@"k2"];
+    [cache setObject:@"v3" forKey:@"k3"];
+    ASSERT_TRUE([cache objectForKey:@"k1"] == nil);
+    ASSERT_STR_EQ([[cache objectForKey:@"k3"] UTF8String], "v3");
+
+    /* NSNumberFormatter & NSScanner */
+    NSNumberFormatter *nf = [[NSNumberFormatter alloc] init];
+    NSNumber *num = [nf numberFromString:@"42.5"];
+    ASSERT_TRUE(num != nil);
+    ASSERT_DOUBLE_EQ(num.doubleValue, 42.5, 1e-6);
+
+    NSScanner *sc = [NSScanner scannerWithString:@"  123 0xFF"];
+    int iv = 0;
+    unsigned int hv = 0;
+    ASSERT_TRUE([sc scanInt:&iv] && iv == 123);
+    ASSERT_TRUE([sc scanHexInt:&hv] && hv == 255);
+
+    /* Geometry helpers */
+    NSRect r = NSMakeRect(10, 20, 100, 50);
+    ASSERT_DOUBLE_EQ(NSWidth(r), 100.0, 1e-6);
+    ASSERT_DOUBLE_EQ(NSHeight(r), 50.0, 1e-6);
+    ASSERT_DOUBLE_EQ(NSMaxX(r), 110.0, 1e-6);
+    ASSERT_DOUBLE_EQ(NSMidY(r), 45.0, 1e-6);
+    ASSERT_TRUE(NSPointInRect(NSMakePoint(50, 40), r));
+    ASSERT_TRUE(CGRectIntersectsRect(NSRectToCGRect(r), CGRectMake(50, 40, 20, 20)));
+    NSRect inset = NSInsetRect(r, 5, 10);
+    ASSERT_DOUBLE_EQ(NSWidth(inset), 90.0, 1e-6);
+    ASSERT_DOUBLE_EQ(NSHeight(inset), 30.0, 1e-6);
+}
+
 void run_foundation_tests(void) {
     RUN_TEST(test_nsobject_basics);
     RUN_TEST(test_nsstring_tiny_literals);
@@ -258,4 +305,5 @@ void run_foundation_tests(void) {
     RUN_TEST(test_notifications_json_and_undo);
     RUN_TEST(test_keyed_archiver_roundtrip);
     RUN_TEST(test_user_defaults_persistence);
+    RUN_TEST(test_foundation_extras_and_geometry);
 }

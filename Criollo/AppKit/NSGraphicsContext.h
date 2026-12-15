@@ -2,14 +2,19 @@
 #define CRIOLLO_APPKIT_NSGRAPHICSCONTEXT_H
 
 #import <Foundation/Foundation.h>
+#import <CoreGraphics/CoreGraphics.h>
 
 @interface NSGraphicsContext : NSObject
+
+@property (readonly) CGContextRef CGContext;
 
 + (NSGraphicsContext *)currentContext;
 - (void)saveGraphicsState;
 - (void)restoreGraphicsState;
 
 @end
+
+extern void NSRectFill(NSRect rect);
 
 @interface NSString (NSStringDrawing)
 - (void)drawAtPoint:(NSPoint)point withAttributes:(NSDictionary *)attrs;

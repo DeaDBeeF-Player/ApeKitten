@@ -207,6 +207,28 @@ static cairo_surface_t *_cr_pixbuf_to_cairo_surface(GdkPixbuf *pb) {
 
 - (NSSize)size { return _size; }
 
++ (NSImage *)imageNamed:(NSString *)name {
+    if (!name || name.length == 0) return nil;
+    return [self imageWithSize:NSMakeSize(16, 16)
+                       flipped:NO
+                drawingHandler:^BOOL(NSRect dstRect) {
+        (void)dstRect;
+        [[NSColor labelColor] setFill];
+        NSBezierPath *p = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(2, 2, 12, 12)];
+        [p fill];
+        return YES;
+    }];
+}
+
+- (CGImageRef)CGImageForProposedRect:(NSRect *)proposedDestRect
+                             context:(NSGraphicsContext *)referenceContext
+                               hints:(NSDictionary *)hints {
+    (void)proposedDestRect;
+    (void)referenceContext;
+    (void)hints;
+    return (CGImageRef)_surface;
+}
+
 + (NSImage *)imageWithSize:(NSSize)size
                    flipped:(BOOL)drawingHandlerShouldBeCalledWithFlippedContext
             drawingHandler:(BOOL (^)(NSRect dstRect))drawingHandler {

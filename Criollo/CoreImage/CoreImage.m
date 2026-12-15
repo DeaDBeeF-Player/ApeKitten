@@ -1,0 +1,36 @@
+#import <CoreImage/CIFilterBuiltins.h>
+
+@implementation CIImage
+@end
+
+@interface _CRCIGaussianBlurFilter : CIFilter <CIGaussianBlur>
+@property (nonatomic, assign) float radius;
+@end
+
+@implementation _CRCIGaussianBlurFilter
+@end
+
+@implementation CIFilter
+
++ (CIFilter *)filterWithName:(NSString *)name {
+    CIFilter *f = [[CIFilter alloc] init];
+    f.name = name;
+    return f;
+}
+
++ (CIFilter<CIGaussianBlur> *)gaussianBlurFilter {
+    _CRCIGaussianBlurFilter *f = [[_CRCIGaussianBlurFilter alloc] init];
+    f.name = @"CIGaussianBlur";
+    return f;
+}
+
+- (CIImage *)outputImage {
+    return nil;
+}
+
+- (void)setValue:(id)value forKey:(NSString *)key {
+    (void)value;
+    (void)key;
+}
+
+@end

@@ -71,6 +71,10 @@ void _CRGraphicsContextPop(void) {
     return g_contextStack[g_contextDepth - 1];
 }
 
+- (CGContextRef)CGContext {
+    return (CGContextRef)_cr;
+}
+
 - (void)saveGraphicsState {
     if (_cr) {
         cairo_save(_cr);
@@ -127,6 +131,12 @@ void _CRGraphicsContextPop(void) {
 + (NSColor *)windowBackgroundColor { return [self colorWithRed:0.95 green:0.95 blue:0.95 alpha:1.0]; }
 + (NSColor *)selectedContentBackgroundColor { return [self colorWithRed:0.21 green:0.52 blue:0.89 alpha:1.0]; }
 + (NSColor *)separatorColor { return [self colorWithRed:0.82 green:0.82 blue:0.82 alpha:1.0]; }
++ (NSColor *)controlTextColor { return [self labelColor]; }
++ (NSColor *)alternateSelectedControlTextColor { return [self whiteColor]; }
+
+- (CGColorRef)CGColor {
+    return (__bridge CGColorRef)self;
+}
 
 - (CGFloat)redComponent { return _r; }
 - (CGFloat)greenComponent { return _g; }
@@ -222,6 +232,10 @@ typedef struct {
     cairo_set_source_rgba(ctx->_cr, c.r, c.g, c.b, c.a);
     cairo_rectangle(ctx->_cr, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
     cairo_fill(ctx->_cr);
+}
+
+void NSRectFill(NSRect rect) {
+    [NSBezierPath fillRect:rect];
 }
 
 - (void)_appendOp:(_CRPathOpType)type point:(NSPoint)point {

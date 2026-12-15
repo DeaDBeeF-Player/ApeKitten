@@ -20,13 +20,19 @@ CORE_OBJS := \
 	$(BUILD_DIR)/NSServices.o \
 	$(BUILD_DIR)/NSKeyedArchiver.o \
 	$(BUILD_DIR)/NSFoundationNet.o \
+	$(BUILD_DIR)/NSExtra.o \
+	$(BUILD_DIR)/CoreGraphics.o \
 	$(BUILD_DIR)/Metal.o \
 	$(BUILD_DIR)/QuartzCore.o \
+	$(BUILD_DIR)/MediaPlayer.o \
+	$(BUILD_DIR)/CoreImage.o \
+	$(BUILD_DIR)/UniformTypeIdentifiers.o \
 	$(BUILD_DIR)/NSGraphics.o \
 	$(BUILD_DIR)/NSView.o \
 	$(BUILD_DIR)/NSWidgets.o \
 	$(BUILD_DIR)/NSAppKitCore.o \
 	$(BUILD_DIR)/NSAppKitExtra.o \
+	$(BUILD_DIR)/NSAppKitCompat.o \
 	$(BUILD_DIR)/AppKit.o
 
 APP_OBJS := $(CORE_OBJS) $(BUILD_DIR)/main.o
@@ -75,10 +81,25 @@ $(BUILD_DIR)/NSKeyedArchiver.o: Criollo/Foundation/NSKeyedArchiver.m | $(BUILD_D
 $(BUILD_DIR)/NSFoundationNet.o: Criollo/Foundation/NSFoundationNet.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/NSExtra.o: Criollo/Foundation/NSExtra.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/CoreGraphics.o: Criollo/CoreGraphics/CoreGraphics.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+
 $(BUILD_DIR)/Metal.o: Criollo/Metal/Metal.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/QuartzCore.o: Criollo/QuartzCore/QuartzCore.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/MediaPlayer.o: Criollo/MediaPlayer/MediaPlayer.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/CoreImage.o: Criollo/CoreImage/CoreImage.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/UniformTypeIdentifiers.o: Criollo/UniformTypeIdentifiers/UniformTypeIdentifiers.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/NSGraphics.o: Criollo/AppKit/NSGraphics.m | $(BUILD_DIR)
@@ -94,6 +115,9 @@ $(BUILD_DIR)/NSAppKitCore.o: Criollo/AppKit/NSAppKitCore.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/NSAppKitExtra.o: Criollo/AppKit/NSAppKitExtra.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSAppKitCompat.o: Criollo/AppKit/NSAppKitCompat.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/AppKit.o: Criollo/AppKit/AppKit.m | $(BUILD_DIR)

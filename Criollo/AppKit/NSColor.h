@@ -9,6 +9,7 @@
 @property (readonly) CGFloat greenComponent;
 @property (readonly) CGFloat blueComponent;
 @property (readonly) CGFloat alphaComponent;
+@property (readonly) CGColorRef CGColor;
 
 + (NSColor *)colorWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
 + (NSColor *)colorWithWhite:(CGFloat)white alpha:(CGFloat)alpha;
@@ -29,6 +30,8 @@
 + (NSColor *)windowBackgroundColor;
 + (NSColor *)selectedContentBackgroundColor;
 + (NSColor *)separatorColor;
++ (NSColor *)controlTextColor;
++ (NSColor *)alternateSelectedControlTextColor;
 
 - (void)setFill;
 - (void)setStroke;

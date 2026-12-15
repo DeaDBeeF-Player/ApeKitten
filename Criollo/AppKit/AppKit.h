@@ -24,3 +24,4 @@
 #import <AppKit/NSTableView.h>
 #import <AppKit/NSControlsExtra.h>
 #import <AppKit/NSPanels.h>
+#import <AppKit/NSAppKitCompat.h>

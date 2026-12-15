@@ -1112,6 +1112,28 @@ void objc_setProperty_nonatomic(id self, SEL _cmd, id newValue, ptrdiff_t offset
     }
 }
 
+static pthread_mutex_t g_prop_struct_lock = PTHREAD_MUTEX_INITIALIZER;
+
+void objc_getPropertyStruct(void *dest, const void *src, ptrdiff_t size, BOOL atomic, BOOL hasStrong) {
+    (void)hasStrong;
+    if (!dest || !src || size <= 0) return;
+    if (atomic) pthread_mutex_lock(&g_prop_struct_lock);
+    memcpy(dest, src, (size_t)size);
+    if (atomic) pthread_mutex_unlock(&g_prop_struct_lock);
+}
+
+void objc_setPropertyStruct(void *dest, const void *src, ptrdiff_t size, BOOL atomic, BOOL hasStrong) {
+    (void)hasStrong;
+    if (!dest || !src || size <= 0) return;
+    if (atomic) pthread_mutex_lock(&g_prop_struct_lock);
+    memcpy(dest, src, (size_t)size);
+    if (atomic) pthread_mutex_unlock(&g_prop_struct_lock);
+}
+
+void objc_copyStruct(void *dest, const void *src, ptrdiff_t size, BOOL atomic, BOOL hasStrong) {
+    objc_getPropertyStruct(dest, src, size, atomic, hasStrong);
+}
+
 /* --- Exception personality stub (for ARC cleanup unwind tables) --- */
 
 int __gnustep_objc_personality_v0(int version, int actions, uint64_t exceptionClass,

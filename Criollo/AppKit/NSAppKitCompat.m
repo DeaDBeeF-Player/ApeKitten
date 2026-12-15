@@ -1,0 +1,469 @@
+#import "_CRAppKitInternal.h"
+#import <cairo.h>
+#import <math.h>
+#import <stdlib.h>
+
+NSFontTextStyle const NSFontTextStyleTitle1 = @"NSFontTextStyleTitle1";
+NSFontTextStyle const NSFontTextStyleTitle3 = @"NSFontTextStyleTitle3";
+NSFontTextStyle const NSFontTextStyleBody = @"NSFontTextStyleBody";
+
+NSString *const NSBaselineOffsetAttributeName = @"NSBaselineOffset";
+NSString *const NSFilenamesPboardType = @"NSFilenamesPboardType";
+NSString *const NSStringPboardType = @"public.utf8-plain-text";
+
+NSString *const NSImageNameAddTemplate = @"NSAddTemplate";
+NSString *const NSImageNameRemoveTemplate = @"NSRemoveTemplate";
+NSString *const NSImageNameActionTemplate = @"NSActionTemplate";
+NSString *const NSImageNameListViewTemplate = @"NSListViewTemplate";
+NSString *const NSImageNameStopProgressTemplate = @"NSStopProgressTemplate";
+NSString *const NSImageNameMultipleDocuments = @"NSMultipleDocuments";
+
+NSString *const NSAppearanceNameAqua = @"NSAppearanceNameAqua";
+NSString *const NSAppearanceNameDarkAqua = @"NSAppearanceNameDarkAqua";
+
+NSString *const NSWindowDidBecomeKeyNotification = @"NSWindowDidBecomeKeyNotification";
+NSString *const NSWindowDidResignKeyNotification = @"NSWindowDidResignKeyNotification";
+NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChangeOcclusionStateNotification";
+NSString *const NSApplicationDidBecomeActiveNotification = @"NSApplicationDidBecomeActiveNotification";
+NSString *const NSApplicationDidResignActiveNotification = @"NSApplicationDidResignActiveNotification";
+NSString *const NSViewFrameDidChangeNotification = @"NSViewFrameDidChangeNotification";
+NSString *const NSViewBoundsDidChangeNotification = @"NSViewBoundsDidChangeNotification";
+
+/* --- NSSecureTextField --- */
+
+@implementation NSSecureTextField
+
+- (GtkWidget *)_createGtkWidget {
+    GtkWidget *entry = [super _createGtkWidget];
+    if (entry && GTK_IS_ENTRY(entry)) {
+        gtk_entry_set_visibility(GTK_ENTRY(entry), FALSE);
+    }
+    return entry;
+}
+
+@end
+
+/* --- NSComboBox --- */
+
+@implementation NSComboBox {
+    NSMutableArray *_items;
+    NSInteger _selectedIndex;
+}
+
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    self = [super initWithFrame:frameRect];
+    if (self) {
+        _items = [NSMutableArray array];
+        _selectedIndex = -1;
+    }
+    return self;
+}
+
+- (NSInteger)numberOfItems { return (NSInteger)_items.count; }
+- (NSInteger)indexOfSelectedItem { return _selectedIndex; }
+
+- (void)addItemWithObjectValue:(id)object {
+    if (object) [_items addObject:object];
+}
+
+- (void)addItemsWithObjectValues:(NSArray *)objects {
+    for (id o in objects) {
+        [self addItemWithObjectValue:o];
+    }
+}
+
+- (void)removeAllItems {
+    [_items removeAllObjects];
+    _selectedIndex = -1;
+}
+
+- (void)selectItemAtIndex:(NSInteger)index {
+    if (index < 0 || (NSUInteger)index >= _items.count) return;
+    _selectedIndex = index;
+    id val = _items[(NSUInteger)index];
+    self.stringValue = val ? [val description] : @"";
+}
+
+- (id)itemObjectValueAtIndex:(NSInteger)index {
+    if (index < 0 || (NSUInteger)index >= _items.count) return nil;
+    return _items[(NSUInteger)index];
+}
+
+@end
+
+/* --- Cells & TableRowView --- */
+
+@implementation NSTextFieldCell
+@end
+
+@implementation NSSearchFieldCell
+@end
+
+@implementation NSTableRowView
+@end
+
+/* --- NSSplitViewItem & NSSplitViewController --- */
+
+@implementation NSSplitViewItem
+
++ (instancetype)splitViewItemWithViewController:(NSViewController *)viewController {
+    NSSplitViewItem *item = [[self alloc] init];
+    item.viewController = viewController;
+    return item;
+}
+
++ (instancetype)sidebarWithViewController:(NSViewController *)viewController {
+    NSSplitViewItem *item = [self splitViewItemWithViewController:viewController];
+    item.canCollapse = YES;
+    return item;
+}
+
+@end
+
+@implementation NSSplitViewController {
+    NSMutableArray<NSSplitViewItem *> *_items;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _items = [NSMutableArray array];
+        _splitView = [[NSSplitView alloc] initWithFrame:NSZeroRect];
+    }
+    return self;
+}
+
+- (void)loadView {
+    self.view = _splitView;
+}
+
+- (NSArray<NSSplitViewItem *> *)splitViewItems {
+    return [_items copy];
+}
+
+- (void)setSplitViewItems:(NSArray<NSSplitViewItem *> *)splitViewItems {
+    [_items removeAllObjects];
+    for (NSSplitViewItem *item in splitViewItems) {
+        [self addSplitViewItem:item];
+    }
+}
+
+- (void)addSplitViewItem:(NSSplitViewItem *)splitViewItem {
+    if (!splitViewItem) return;
+    [_items addObject:splitViewItem];
+    if (splitViewItem.viewController) {
+        [self addChildViewController:splitViewItem.viewController];
+        if (splitViewItem.viewController.view) {
+            [_splitView addSubview:splitViewItem.viewController.view];
+        }
+    }
+}
+
+@end
+
+/* --- NSGridCell, NSGridRow, NSLayoutGuide --- */
+
+@implementation NSGridCell
+@end
+
+@implementation NSGridRow
+@end
+
+@implementation NSLayoutGuide
+
+- (NSRect)frame {
+    return _owningView ? _owningView.bounds : NSZeroRect;
+}
+
+- (NSLayoutXAxisAnchor *)leadingAnchor { return _owningView.leadingAnchor; }
+- (NSLayoutXAxisAnchor *)trailingAnchor { return _owningView.trailingAnchor; }
+- (NSLayoutYAxisAnchor *)topAnchor { return _owningView.topAnchor; }
+- (NSLayoutYAxisAnchor *)bottomAnchor { return _owningView.bottomAnchor; }
+- (NSLayoutDimension *)widthAnchor { return _owningView.widthAnchor; }
+- (NSLayoutDimension *)heightAnchor { return _owningView.heightAnchor; }
+
+@end
+
+/* --- NSPasteboardItem --- */
+
+@implementation NSPasteboardItem {
+    NSMutableDictionary<NSPasteboardType, id> *_values;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _values = [NSMutableDictionary dictionary];
+    }
+    return self;
+}
+
+- (BOOL)setString:(NSString *)string forType:(NSPasteboardType)type {
+    if (!string || !type) return NO;
+    [_values setObject:[string copy] forKey:type];
+    return YES;
+}
+
+- (NSString *)stringForType:(NSPasteboardType)type {
+    id v = type ? [_values objectForKey:type] : nil;
+    return [v isKindOfClass:[NSString class]] ? v : nil;
+}
+
+- (BOOL)setData:(NSData *)data forType:(NSPasteboardType)type {
+    if (!data || !type) return NO;
+    [_values setObject:data forKey:type];
+    return YES;
+}
+
+- (NSData *)dataForType:(NSPasteboardType)type {
+    id v = type ? [_values objectForKey:type] : nil;
+    return [v isKindOfClass:[NSData class]] ? v : nil;
+}
+
+- (NSArray<NSPasteboardType> *)writableTypesForPasteboard:(NSPasteboard *)pasteboard {
+    (void)pasteboard;
+    return [_values allKeys];
+}
+
+- (id)pasteboardPropertyListForType:(NSPasteboardType)type {
+    return type ? [_values objectForKey:type] : nil;
+}
+
+@end
+
+/* --- NSScreen & NSCursor --- */
+
+@implementation NSScreen {
+    NSRect _frame;
+    CGFloat _scale;
+}
+
++ (NSScreen *)mainScreen {
+    NSScreen *s = [[NSScreen alloc] init];
+    s->_frame = NSMakeRect(0, 0, 1920, 1080);
+    s->_scale = 1.0;
+    GdkDisplay *disp = gdk_display_get_default();
+    if (disp) {
+        GListModel *monitors = gdk_display_get_monitors(disp);
+        if (monitors && g_list_model_get_n_items(monitors) > 0) {
+            GdkMonitor *mon = GDK_MONITOR(g_list_model_get_item(monitors, 0));
+            if (mon) {
+                GdkRectangle geo;
+                gdk_monitor_get_geometry(mon, &geo);
+                s->_frame = NSMakeRect(geo.x, geo.y, geo.width, geo.height);
+                s->_scale = (CGFloat)gdk_monitor_get_scale_factor(mon);
+                g_object_unref(mon);
+            }
+        }
+    }
+    return s;
+}
+
++ (NSArray<NSScreen *> *)screens {
+    return @[ [self mainScreen] ];
+}
+
+- (NSRect)frame { return _frame; }
+- (NSRect)visibleFrame { return _frame; }
+- (CGFloat)backingScaleFactor { return _scale > 0.0 ? _scale : 1.0; }
+
+@end
+
+@implementation NSCursor {
+    NSString *_name;
+}
+
++ (instancetype)_cursorWithName:(NSString *)name {
+    NSCursor *c = [[NSCursor alloc] init];
+    c->_name = name;
+    return c;
+}
+
++ (NSCursor *)arrowCursor { return [self _cursorWithName:@"default"]; }
++ (NSCursor *)pointingHandCursor { return [self _cursorWithName:@"pointer"]; }
++ (NSCursor *)resizeLeftRightCursor { return [self _cursorWithName:@"ew-resize"]; }
++ (NSCursor *)resizeUpDownCursor { return [self _cursorWithName:@"ns-resize"]; }
++ (NSCursor *)IBeamCursor { return [self _cursorWithName:@"text"]; }
+- (void)set {}
+
+@end
+
+/* --- NSColorSpace, NSGradient, NSAffineTransform, NSBitmapImageRep --- */
+
+@implementation NSColorSpace
++ (NSColorSpace *)sRGBColorSpace { static NSColorSpace *s; if (!s) s = [[self alloc] init]; return s; }
++ (NSColorSpace *)genericRGBColorSpace { return [self sRGBColorSpace]; }
++ (NSColorSpace *)deviceRGBColorSpace { return [self sRGBColorSpace]; }
+@end
+
+@implementation NSGradient {
+    NSColor *_start;
+    NSColor *_end;
+}
+
+- (instancetype)initWithStartingColor:(NSColor *)startingColor endingColor:(NSColor *)endingColor {
+    self = [super init];
+    if (self) {
+        _start = startingColor ? startingColor : [NSColor blackColor];
+        _end = endingColor ? endingColor : [NSColor whiteColor];
+    }
+    return self;
+}
+
+- (void)drawInRect:(NSRect)rect angle:(CGFloat)angle {
+    CGContextRef cr = [NSGraphicsContext currentContext].CGContext;
+    if (!cr) return;
+    double rad = angle * 3.14159265358979323846 / 180.0;
+    double cx = rect.origin.x + rect.size.width * 0.5;
+    double cy = rect.origin.y + rect.size.height * 0.5;
+    double dx = cos(rad) * rect.size.width * 0.5;
+    double dy = sin(rad) * rect.size.height * 0.5;
+
+    cairo_pattern_t *pat = cairo_pattern_create_linear(cx - dx, cy - dy, cx + dx, cy + dy);
+    cairo_pattern_add_color_stop_rgba(pat, 0.0, _start.redComponent, _start.greenComponent, _start.blueComponent, _start.alphaComponent);
+    cairo_pattern_add_color_stop_rgba(pat, 1.0, _end.redComponent, _end.greenComponent, _end.blueComponent, _end.alphaComponent);
+    cairo_save(cr);
+    cairo_set_source(cr, pat);
+    cairo_rectangle(cr, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
+    cairo_fill(cr);
+    cairo_restore(cr);
+    cairo_pattern_destroy(pat);
+}
+
+@end
+
+@implementation NSAffineTransform {
+    CGFloat _tx, _ty, _sx, _sy;
+}
+
++ (NSAffineTransform *)transform {
+    return [[self alloc] init];
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _sx = 1.0;
+        _sy = 1.0;
+    }
+    return self;
+}
+
+- (void)translateXBy:(CGFloat)deltaX yBy:(CGFloat)deltaY { _tx += deltaX; _ty += deltaY; }
+- (void)scaleBy:(CGFloat)scale { _sx *= scale; _sy *= scale; }
+- (void)scaleXBy:(CGFloat)scaleX yBy:(CGFloat)scaleY { _sx *= scaleX; _sy *= scaleY; }
+
+- (void)concat {
+    CGContextRef cr = [NSGraphicsContext currentContext].CGContext;
+    if (!cr) return;
+    cairo_translate(cr, _tx, _ty);
+    cairo_scale(cr, _sx, _sy);
+}
+
+@end
+
+@implementation NSBitmapImageRep {
+    NSInteger _w;
+    NSInteger _h;
+    unsigned char *_data;
+}
+
+- (instancetype)initWithBitmapDataPlanes:(unsigned char **)planes
+                              pixelsWide:(NSInteger)width
+                              pixelsHigh:(NSInteger)height
+                           bitsPerSample:(NSInteger)bps
+                         samplesPerPixel:(NSInteger)spp
+                                hasAlpha:(BOOL)alpha
+                                isPlanar:(BOOL)isPlanar
+                          colorSpaceName:(NSString *)colorSpaceName
+                             bytesPerRow:(NSInteger)rBytes
+                            bitsPerPixel:(NSInteger)pBits {
+    (void)planes; (void)bps; (void)alpha; (void)isPlanar; (void)colorSpaceName; (void)pBits;
+    self = [super init];
+    if (self) {
+        _w = width > 0 ? width : 1;
+        _h = height > 0 ? height : 1;
+        NSInteger stride = rBytes > 0 ? rBytes : (_w * (spp > 0 ? spp : 4));
+        _data = (unsigned char *)calloc((size_t)(stride * _h), 1);
+    }
+    return self;
+}
+
+- (void)dealloc {
+    free(_data);
+}
+
+- (NSInteger)pixelsWide { return _w; }
+- (NSInteger)pixelsHigh { return _h; }
+- (unsigned char *)bitmapData { return _data; }
+
+@end
+
+/* --- Stubbed macOS-specific AppKit helpers --- */
+
+@implementation NSVisualEffectView
+@end
+
+@implementation NSTrackingArea
+
+- (instancetype)initWithRect:(NSRect)rect
+                     options:(NSTrackingAreaOptions)options
+                       owner:(id)owner
+                    userInfo:(NSDictionary *)userInfo {
+    self = [super init];
+    if (self) {
+        _rect = rect;
+        _options = options;
+        _owner = owner;
+        _userInfo = [userInfo copy];
+    }
+    return self;
+}
+
+@end
+
+@implementation NSAnimationContext
+
++ (NSAnimationContext *)currentContext {
+    static NSAnimationContext *shared = nil;
+    if (!shared) shared = [[self alloc] init];
+    return shared;
+}
+
++ (void)runAnimationGroup:(void (^)(NSAnimationContext *context))changes
+        completionHandler:(void (^)(void))completionHandler {
+    NSAnimationContext *ctx = [self currentContext];
+    if (changes) changes(ctx);
+    if (completionHandler) completionHandler();
+}
+
+@end
+
+@implementation NSAppearance {
+    NSString *_name;
+}
+
++ (NSAppearance *)appearanceNamed:(NSString *)name {
+    NSAppearance *a = [[self alloc] init];
+    a->_name = name ? [name copy] : NSAppearanceNameAqua;
+    return a;
+}
+
++ (NSAppearance *)currentAppearance {
+    return [self appearanceNamed:NSAppearanceNameAqua];
+}
+
+- (NSString *)name { return _name; }
+
+@end
+
+@implementation NSTrackingSeparatorToolbarItem
+
++ (instancetype)trackingSeparatorToolbarItemWithIdentifier:(NSToolbarItemIdentifier)identifier
+                                                 splitView:(NSSplitView *)splitView
+                                              dividerIndex:(NSInteger)dividerIndex {
+    (void)splitView; (void)dividerIndex;
+    return [[self alloc] initWithItemIdentifier:identifier];
+}
+
+@end
