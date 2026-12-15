@@ -302,53 +302,173 @@ static gboolean _cr_timer_cb(gpointer user_data) {
 
 /* --- NSUserDefaults --- */
 
+static NSString *_cr_user_defaults_path(NSString *suite) {
+    NSString *baseDir = nil;
+    const char *xdg = getenv("XDG_CONFIG_HOME");
+    if (xdg && xdg[0] != '\0') {
+        baseDir = [NSString stringWithUTF8String:xdg];
+    } else {
+        const char *home = getenv("HOME");
+        if (home && home[0] != '\0') {
+            baseDir = [[NSString stringWithUTF8String:home] stringByAppendingPathComponent:@".config"];
+        } else {
+            baseDir = @"/tmp";
+        }
+    }
+    NSString *dir = [baseDir stringByAppendingPathComponent:@"criollo"];
+    NSString *name = (suite && suite.length > 0) ? suite : @"defaults";
+    return [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"%@.json", name]];
+}
+
 @implementation NSUserDefaults {
     NSMutableDictionary *_store;
+    NSMutableDictionary *_registered;
+    NSString *_filePath;
 }
 
 + (NSUserDefaults *)standardUserDefaults {
     static NSUserDefaults *shared = nil;
-    if (!shared) shared = [[NSUserDefaults alloc] init];
+    if (!shared) shared = [[NSUserDefaults alloc] initWithSuiteName:nil];
     return shared;
 }
 
 - (instancetype)init {
+    return [self initWithSuiteName:nil];
+}
+
+- (instancetype)initWithSuiteName:(NSString *)suitename {
     self = [super init];
     if (self) {
         _store = [NSMutableDictionary dictionary];
+        _registered = [NSMutableDictionary dictionary];
+        _filePath = _cr_user_defaults_path(suitename);
+        [self _loadFromDisk];
     }
     return self;
 }
 
-- (id)objectForKey:(NSString *)defaultName { return [_store objectForKey:defaultName]; }
-- (void)setObject:(id)value forKey:(NSString *)defaultName { [_store setObject:value forKey:defaultName]; }
-- (void)removeObjectForKey:(NSString *)defaultName { [_store removeObjectForKey:defaultName]; }
-- (NSString *)stringForKey:(NSString *)defaultName {
+- (void)_loadFromDisk {
+    if (!_filePath) return;
+    FILE *fp = fopen([_filePath UTF8String], "rb");
+    if (!fp) return;
+    fseek(fp, 0, SEEK_END);
+    long sz = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    if (sz > 0 && sz < 16 * 1024 * 1024) {
+        void *buf = malloc((size_t)sz);
+        if (buf) {
+            size_t nread = fread(buf, 1, (size_t)sz, fp);
+            if (nread == (size_t)sz) {
+                NSData *data = [NSData dataWithBytes:buf length:nread];
+                id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+                if ([parsed isKindOfClass:[NSDictionary class]]) {
+                    NSDictionary *dict = (NSDictionary *)parsed;
+                    for (id k in [dict allKeys]) {
+                        id v = [dict objectForKey:k];
+                        if (v) [_store setObject:v forKey:k];
+                    }
+                }
+            }
+            free(buf);
+        }
+    }
+    fclose(fp);
+}
+
+- (void)registerDefaults:(NSDictionary *)registrationDictionary {
+    if (!registrationDictionary) return;
+    for (id k in [registrationDictionary allKeys]) {
+        id v = [registrationDictionary objectForKey:k];
+        if (v) [_registered setObject:v forKey:k];
+    }
+}
+
+- (id)objectForKey:(NSString *)defaultName {
+    if (!defaultName) return nil;
     id v = [_store objectForKey:defaultName];
+    if (v != nil) return v;
+    return [_registered objectForKey:defaultName];
+}
+
+- (void)setObject:(id)value forKey:(NSString *)defaultName {
+    if (!defaultName) return;
+    if (value == nil) {
+        [_store removeObjectForKey:defaultName];
+    } else {
+        [_store setObject:value forKey:defaultName];
+    }
+}
+
+- (void)removeObjectForKey:(NSString *)defaultName {
+    if (!defaultName) return;
+    [_store removeObjectForKey:defaultName];
+}
+
+- (NSString *)stringForKey:(NSString *)defaultName {
+    id v = [self objectForKey:defaultName];
     return [v isKindOfClass:[NSString class]] ? v : nil;
 }
+
+- (NSArray *)arrayForKey:(NSString *)defaultName {
+    id v = [self objectForKey:defaultName];
+    return [v isKindOfClass:[NSArray class]] ? v : nil;
+}
+
+- (NSDictionary *)dictionaryForKey:(NSString *)defaultName {
+    id v = [self objectForKey:defaultName];
+    return [v isKindOfClass:[NSDictionary class]] ? v : nil;
+}
+
 - (NSInteger)integerForKey:(NSString *)defaultName {
-    id v = [_store objectForKey:defaultName];
+    id v = [self objectForKey:defaultName];
     return [v respondsToSelector:@selector(integerValue)] ? [v integerValue] : 0;
 }
+
 - (void)setInteger:(NSInteger)value forKey:(NSString *)defaultName {
-    [_store setObject:@(value) forKey:defaultName];
+    [self setObject:@(value) forKey:defaultName];
 }
+
 - (BOOL)boolForKey:(NSString *)defaultName {
-    id v = [_store objectForKey:defaultName];
+    id v = [self objectForKey:defaultName];
     return [v respondsToSelector:@selector(boolValue)] ? [v boolValue] : NO;
 }
+
 - (void)setBool:(BOOL)value forKey:(NSString *)defaultName {
-    [_store setObject:@(value) forKey:defaultName];
+    [self setObject:@(value) forKey:defaultName];
 }
+
+- (float)floatForKey:(NSString *)defaultName {
+    return (float)[self doubleForKey:defaultName];
+}
+
+- (void)setFloat:(float)value forKey:(NSString *)defaultName {
+    [self setDouble:(double)value forKey:defaultName];
+}
+
 - (double)doubleForKey:(NSString *)defaultName {
-    id v = [_store objectForKey:defaultName];
+    id v = [self objectForKey:defaultName];
     return [v respondsToSelector:@selector(doubleValue)] ? [v doubleValue] : 0.0;
 }
+
 - (void)setDouble:(double)value forKey:(NSString *)defaultName {
-    [_store setObject:@(value) forKey:defaultName];
+    [self setObject:@(value) forKey:defaultName];
 }
-- (BOOL)synchronize { return YES; }
+
+- (BOOL)synchronize {
+    if (!_filePath) return NO;
+    NSString *dir = [_filePath stringByDeletingLastPathComponent];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                              withIntermediateDirectories:YES
+                                               attributes:nil
+                                                    error:NULL];
+    NSData *data = [NSJSONSerialization dataWithJSONObject:_store options:0 error:NULL];
+    if (!data) return NO;
+    FILE *fp = fopen([_filePath UTF8String], "wb");
+    if (!fp) return NO;
+    size_t written = fwrite(data.bytes, 1, data.length, fp);
+    fclose(fp);
+    return written == data.length;
+}
 
 @end
 

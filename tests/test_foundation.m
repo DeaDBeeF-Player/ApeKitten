@@ -223,6 +223,31 @@ static void test_keyed_archiver_roundtrip(void) {
     ASSERT_EQ(((const uint8_t *)decoded.rawTag.bytes)[3], 0xEF);
 }
 
+static void test_user_defaults_persistence(void) {
+    NSString *suite = @"criollo_test_suite_persist";
+    NSUserDefaults *ud1 = [[NSUserDefaults alloc] initWithSuiteName:suite];
+    [ud1 registerDefaults:@{ @"fallbackKey": @"defaultVal" }];
+    ASSERT_STR_EQ([[ud1 stringForKey:@"fallbackKey"] UTF8String], "defaultVal");
+
+    [ud1 setObject:@"hello" forKey:@"strKey"];
+    [ud1 setInteger:42 forKey:@"intKey"];
+    [ud1 setBool:YES forKey:@"boolKey"];
+    [ud1 setDouble:3.5 forKey:@"dblKey"];
+    ASSERT_TRUE([ud1 synchronize]);
+
+    /* Reload from disk in a fresh instance */
+    NSUserDefaults *ud2 = [[NSUserDefaults alloc] initWithSuiteName:suite];
+    ASSERT_STR_EQ([[ud2 stringForKey:@"strKey"] UTF8String], "hello");
+    ASSERT_EQ([ud2 integerForKey:@"intKey"], 42);
+    ASSERT_TRUE([ud2 boolForKey:@"boolKey"]);
+    ASSERT_DOUBLE_EQ([ud2 doubleForKey:@"dblKey"], 3.5, 0.001);
+
+    /* Clean up */
+    [ud2 removeObjectForKey:@"strKey"];
+    ASSERT_TRUE([ud2 stringForKey:@"strKey"] == nil);
+    [ud2 synchronize];
+}
+
 void run_foundation_tests(void) {
     RUN_TEST(test_nsobject_basics);
     RUN_TEST(test_nsstring_tiny_literals);
@@ -232,4 +257,5 @@ void run_foundation_tests(void) {
     RUN_TEST(test_collections_and_indexset);
     RUN_TEST(test_notifications_json_and_undo);
     RUN_TEST(test_keyed_archiver_roundtrip);
+    RUN_TEST(test_user_defaults_persistence);
 }

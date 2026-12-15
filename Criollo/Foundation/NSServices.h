@@ -32,14 +32,20 @@
 
 @interface NSUserDefaults : NSObject
 + (NSUserDefaults *)standardUserDefaults;
+- (instancetype)initWithSuiteName:(NSString *)suitename;
+- (void)registerDefaults:(NSDictionary *)registrationDictionary;
 - (id)objectForKey:(NSString *)defaultName;
 - (void)setObject:(id)value forKey:(NSString *)defaultName;
 - (void)removeObjectForKey:(NSString *)defaultName;
 - (NSString *)stringForKey:(NSString *)defaultName;
+- (NSArray *)arrayForKey:(NSString *)defaultName;
+- (NSDictionary *)dictionaryForKey:(NSString *)defaultName;
 - (NSInteger)integerForKey:(NSString *)defaultName;
 - (void)setInteger:(NSInteger)value forKey:(NSString *)defaultName;
 - (BOOL)boolForKey:(NSString *)defaultName;
 - (void)setBool:(BOOL)value forKey:(NSString *)defaultName;
+- (float)floatForKey:(NSString *)defaultName;
+- (void)setFloat:(float)value forKey:(NSString *)defaultName;
 - (double)doubleForKey:(NSString *)defaultName;
 - (void)setDouble:(double)value forKey:(NSString *)defaultName;
 - (BOOL)synchronize;

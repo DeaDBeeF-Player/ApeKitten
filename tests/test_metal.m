@@ -1,6 +1,4 @@
-#import <Foundation/Foundation.h>
-#import <AppKit/AppKit.h>
-#import <QuartzCore/QuartzCore.h>
+#import <Cocoa/Cocoa.h>
 #import <Metal/Metal.h>
 #import <simd/simd.h>
 #import <gtk/gtk.h>
