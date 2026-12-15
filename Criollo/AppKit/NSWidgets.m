@@ -412,13 +412,85 @@ static NSImage *_cr_load_named_image(NSString *name) {
     return img;
 }
 
+/* The simple pictures AppKit has built in, drawn with cairo on a 16 pt image of twice the pixels, in the label
+   colour. Names without a drawing here give nothing (and a dot, see imageNamed:). */
+static NSImage *_cr_builtin_image(NSString *name) {
+    int kind = 0;
+    if ([name isEqualToString:@"NSAddTemplate"]) kind = 1;
+    else if ([name isEqualToString:@"NSRemoveTemplate"]) kind = 2;
+    else if ([name isEqualToString:@"NSStopProgressTemplate"]) kind = 3;
+    else if ([name isEqualToString:@"NSListViewTemplate"]) kind = 4;
+    else if ([name isEqualToString:@"NSActionTemplate"]) kind = 5;
+    else if ([name isEqualToString:@"NSMultipleDocuments"]) kind = 6;
+    else if ([name isEqualToString:@"NSCaution"]) kind = 7;
+    if (!kind) return nil;
+
+    NSImage *img = [[NSImage alloc] initWithSize:NSMakeSize(32, 32)];
+    if (!img->_surface) return nil;
+    cairo_t *cr = cairo_create(img->_surface);
+    cairo_set_line_width(cr, 2.4);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    switch (kind) {
+        case 1: /* + */
+            cairo_move_to(cr, 8, 16); cairo_line_to(cr, 24, 16);
+            cairo_move_to(cr, 16, 8); cairo_line_to(cr, 16, 24);
+            cairo_stroke(cr);
+            break;
+        case 2: /* - */
+            cairo_move_to(cr, 8, 16); cairo_line_to(cr, 24, 16);
+            cairo_stroke(cr);
+            break;
+        case 3: /* x in a circle */
+            cairo_arc(cr, 16, 16, 11, 0, 6.2832);
+            cairo_stroke(cr);
+            cairo_move_to(cr, 11.5, 11.5); cairo_line_to(cr, 20.5, 20.5);
+            cairo_move_to(cr, 20.5, 11.5); cairo_line_to(cr, 11.5, 20.5);
+            cairo_stroke(cr);
+            break;
+        case 4: /* list */
+            for (int i = 0; i < 3; i++) {
+                cairo_arc(cr, 8, 9 + i * 7, 1.4, 0, 6.2832); cairo_fill(cr);
+                cairo_move_to(cr, 13, 9 + i * 7); cairo_line_to(cr, 25, 9 + i * 7);
+                cairo_stroke(cr);
+            }
+            break;
+        case 5: /* a gear, as a ring with teeth */
+            cairo_arc(cr, 16, 16, 6, 0, 6.2832);
+            cairo_stroke(cr);
+            for (int i = 0; i < 8; i++) {
+                double a = i * 0.7854;
+                cairo_move_to(cr, 16 + 8 * __builtin_cos(a), 16 + 8 * __builtin_sin(a));
+                cairo_line_to(cr, 16 + 11 * __builtin_cos(a), 16 + 11 * __builtin_sin(a));
+            }
+            cairo_stroke(cr);
+            break;
+        case 6: /* two sheets */
+            cairo_set_line_width(cr, 2.0);
+            cairo_rectangle(cr, 6, 9, 14, 17); cairo_stroke(cr);
+            cairo_rectangle(cr, 12, 5, 14, 17); cairo_stroke(cr);
+            break;
+        case 7: /* a warning triangle */
+            cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+            cairo_move_to(cr, 16, 5); cairo_line_to(cr, 28, 26); cairo_line_to(cr, 4, 26); cairo_close_path(cr);
+            cairo_stroke(cr);
+            cairo_move_to(cr, 16, 12); cairo_line_to(cr, 16, 19); cairo_stroke(cr);
+            cairo_arc(cr, 16, 22.5, 1.3, 0, 6.2832); cairo_fill(cr);
+            break;
+    }
+    cairo_destroy(cr);
+    _cr_tint_surface(img->_surface, [NSColor labelColor]);
+    img.size = NSMakeSize(16, 16);
+    img.template = YES;
+    return img;
+}
+
 + (NSImage *)imageNamed:(NSString *)name {
     if (!name || name.length == 0) return nil;
     static NSMutableDictionary<NSString *, NSImage *> *cache;
     if (!cache) cache = [NSMutableDictionary dictionary];
     NSImage *cached = cache[name];
     if (cached) return cached;
-    NSImage *loaded = _cr_load_named_image(name);
+    NSImage *loaded = _cr_load_named_image(name) ?: _cr_builtin_image(name);
     if (loaded) {
         cache[name] = loaded;
         return loaded;

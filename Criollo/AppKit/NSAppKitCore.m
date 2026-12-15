@@ -209,9 +209,29 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
     if (!_gtkWidget) return;
     if (_isCheckbox) {
         gtk_check_button_set_label(GTK_CHECK_BUTTON(_gtkWidget), cstr);
+    } else if (_image) {
+        [self _updateImageContent];
     } else {
         gtk_button_set_label(GTK_BUTTON(_gtkWidget), cstr);
     }
+}
+
+/* A push button with a picture shows it, with the title next to it when there is one */
+- (void)_updateImageContent {
+    if (!_gtkWidget || _isCheckbox) return;
+    GtkWidget *icon = _image ? _cr_image_widget_for_nsimage(_image, 0) : NULL;
+    if (!icon) {
+        gtk_button_set_label(GTK_BUTTON(_gtkWidget), _title ? [_title UTF8String] : "");
+        return;
+    }
+    if (_title.length == 0) {
+        gtk_button_set_child(GTK_BUTTON(_gtkWidget), icon);
+        return;
+    }
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    gtk_box_append(GTK_BOX(box), icon);
+    gtk_box_append(GTK_BOX(box), gtk_label_new([_title UTF8String]));
+    gtk_button_set_child(GTK_BUTTON(_gtkWidget), box);
 }
 
 - (NSControlStateValue)state {
@@ -232,7 +252,10 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
 }
 
 - (NSImage *)image { return _image; }
-- (void)setImage:(NSImage *)image { _image = image; }
+- (void)setImage:(NSImage *)image {
+    _image = image;
+    [self _updateImageContent];
+}
 
 @end
 
