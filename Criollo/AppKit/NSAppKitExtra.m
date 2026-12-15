@@ -173,6 +173,7 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
     gtk_box_append(GTK_BOX(vbox), _headerSep);
 
     _listBox = gtk_list_box_new();
+    if ([self isKindOfClass:[NSOutlineView class]]) gtk_widget_add_css_class(_listBox, "cr-outline");
     gtk_widget_set_hexpand(_listBox, TRUE);
     gtk_widget_set_vexpand(_listBox, TRUE);
     gtk_list_box_set_selection_mode(GTK_LIST_BOX(_listBox), GTK_SELECTION_SINGLE);
@@ -649,13 +650,13 @@ static void _cr_outline_disclosure_cb(GtkWidget *button, gpointer user_data);
 
         /* The row: the outline column (disclosure arrow and content, indented by its level) and then the other
            columns, each as wide as its column */
-        GtkWidget *hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
-        gtk_widget_set_margin_top(hbox, 2);
-        gtk_widget_set_margin_bottom(hbox, 2);
+        /* every row is as tall as the outline's row height (a group row too), without extra margins */
+        GtkWidget *hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        if (self.rowHeight > 0.0) gtk_widget_set_size_request(hbox, -1, (int)self.rowHeight);
         BOOL otherColumns = hasViewDelegate && _columns.count > 1;
         GtkWidget *outer = hbox;
         if (otherColumns) {
-            hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+            hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
             gtk_widget_set_hexpand(hbox, FALSE);
             if (col && col.width > 0.0) gtk_widget_set_size_request(hbox, (int)col.width, -1);
             gtk_box_append(GTK_BOX(outer), hbox);
@@ -673,6 +674,8 @@ static void _cr_outline_disclosure_cb(GtkWidget *button, gpointer user_data);
             GtkWidget *arrow = gtk_button_new_from_icon_name([self isItemExpanded:child] ? "pan-down-symbolic"
                                                                                        : "pan-end-symbolic");
             gtk_button_set_has_frame(GTK_BUTTON(arrow), FALSE);
+            gtk_widget_add_css_class(arrow, "cr-outline-arrow");
+            gtk_widget_set_valign(arrow, GTK_ALIGN_CENTER);
             gtk_widget_set_focusable(arrow, FALSE);
             g_object_set_data(G_OBJECT(arrow), "cr-row", GINT_TO_POINTER((int)rowIndex + 1));
             g_signal_connect(arrow, "clicked", G_CALLBACK(_cr_outline_disclosure_cb), (__bridge void *)self);
@@ -680,14 +683,14 @@ static void _cr_outline_disclosure_cb(GtkWidget *button, gpointer user_data);
         } else {
             /* keep leaf labels aligned with their expandable siblings */
             GtkWidget *spacer = gtk_image_new();
-            gtk_image_set_pixel_size(GTK_IMAGE(spacer), 16);
+            gtk_image_set_pixel_size(GTK_IMAGE(spacer), 12);
             gtk_box_append(GTK_BOX(hbox), spacer);
         }
         if (content) {
             gtk_box_append(GTK_BOX(hbox), content);
             g_object_unref(content);
         }
-        gtk_widget_set_margin_start(gtk_widget_get_first_child(hbox), group ? 12 : firstMargin);
+        gtk_widget_set_margin_start(gtk_widget_get_first_child(hbox), group ? 8 : firstMargin);
         if (otherColumns) {
             for (NSTableColumn *oc in _columns) {
                 if (oc == col) continue;

@@ -33,6 +33,8 @@ static void _cr_install_default_style(void) {
         /* the tab strip's colour is 5% towards white in a dark theme (10% towards black in a light one) */
         "window.cr-dark button.cr-circular { background-color: alpha(currentColor, 0.07); }\n"
         "window.cr-dark button.cr-circular:hover { background-color: alpha(currentColor, 0.2); }\n"
+        "list.cr-outline > row { padding: 0; min-height: 0; }\n"
+        "button.cr-outline-arrow { padding: 0; min-width: 14px; min-height: 14px; margin: 0 2px; }\n"
         ".cr-outline-group label, label.cr-outline-group { font-weight: bold; font-size: 0.85em; opacity: 0.55; }\n"
         ".cr-toolbar-item.cr-selected { background: alpha(currentColor, 0.18); }\n"
         ".cr-toolbar-item.cr-selected.cr-with-icon label { color: @theme_selected_bg_color; }\n";
