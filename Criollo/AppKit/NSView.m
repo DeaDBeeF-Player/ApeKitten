@@ -1464,10 +1464,30 @@ static void _cr_slider_value_changed_cb(GtkRange *range, gpointer user_data) {
     return s;
 }
 
+/* A GtkScale changes its value on scroll by itself, an AppKit slider does not. This controller runs first
+   and takes the scroll events away from the scale; they go to scrollWheel:, so a subclass (the volume bar)
+   that implements scrolling still gets them, with AppKit's sign (positive Y is up). */
+static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, double dy, gpointer user_data) {
+    (void)ctrl;
+    NSSlider *slider = (__bridge NSSlider *)user_data;
+    NSEvent *ev = [[NSEvent alloc] init];
+    ev.type = NSEventTypeScrollWheel;
+    ev.scrollingDeltaX = -dx;
+    ev.scrollingDeltaY = -dy;
+    ev.deltaX = -dx;
+    ev.deltaY = -dy;
+    [slider scrollWheel:ev];
+    return TRUE;
+}
+
 - (GtkWidget *)_createGtkWidget {
     GtkWidget *scale = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0.0, 100.0, 1.0);
     gtk_scale_set_draw_value(GTK_SCALE(scale), FALSE);
     gtk_widget_set_hexpand(scale, TRUE);
+    GtkEventController *scroll = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
+    gtk_event_controller_set_propagation_phase(scroll, GTK_PHASE_CAPTURE);
+    g_signal_connect(scroll, "scroll", G_CALLBACK(_cr_slider_scroll_cb), (__bridge void *)self);
+    gtk_widget_add_controller(scale, scroll);
     g_signal_connect(scale, "value-changed", G_CALLBACK(_cr_slider_value_changed_cb), (__bridge void *)self);
     return scale;
 }
