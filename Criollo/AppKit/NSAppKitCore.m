@@ -1585,7 +1585,7 @@ GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *retainedIt
             GtkWidget *bw = [button _gtkWidget];
             if (bw) gtk_widget_add_css_class(bw, "cr-toolbar-item");
             /* An item with a picture shows it above its label, like the preferences toolbars of macOS */
-            GtkWidget *icon = (bw && item.image) ? _cr_image_widget_for_nsimage(item.image, 0) : NULL;
+            GtkWidget *icon = (bw && item.image) ? _cr_trimmed_image_widget_for_nsimage(item.image, 20) : NULL;
             if (icon) {
                 GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
                 gtk_box_append(GTK_BOX(box), icon);

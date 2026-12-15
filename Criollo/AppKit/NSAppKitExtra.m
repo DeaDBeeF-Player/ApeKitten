@@ -835,6 +835,44 @@ GtkWidget *_cr_image_widget_for_nsimage(NSImage *image, int pixelSize) {
     return img;
 }
 
+/* Like the above, but trimmed to the visible part of the picture and scaled to `size` points on its longer side:
+   toolbar pictures come with transparent padding, and the program expects the glyph itself to be about 20 pt */
+GtkWidget *_cr_trimmed_image_widget_for_nsimage(NSImage *image, int size) {
+    if (!image) return NULL;
+    cairo_surface_t *surf = (cairo_surface_t *)[image CGImageForProposedRect:NULL context:nil hints:nil];
+    if (!surf || cairo_surface_get_type(surf) != CAIRO_SURFACE_TYPE_IMAGE) return NULL;
+    cairo_surface_flush(surf);
+    int w = cairo_image_surface_get_width(surf);
+    int h = cairo_image_surface_get_height(surf);
+    int stride = cairo_image_surface_get_stride(surf);
+    const unsigned char *data = cairo_image_surface_get_data(surf);
+    if (w <= 0 || h <= 0 || !data) return NULL;
+    int x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (int y = 0; y < h; y++) {
+        const unsigned char *row = data + (size_t)y * stride;
+        for (int x = 0; x < w; x++) {
+            if (row[x * 4 + 3] > 8) {
+                if (x < x0) x0 = x;
+                if (x > x1) x1 = x;
+                if (y < y0) y0 = y;
+                if (y > y1) y1 = y;
+            }
+        }
+    }
+    if (x1 < x0 || y1 < y0) return _cr_image_widget_for_nsimage(image, size);
+    int cw = x1 - x0 + 1, ch = y1 - y0 + 1;
+    GBytes *bytes = g_bytes_new(data + (size_t)y0 * stride + (size_t)x0 * 4, (gsize)stride * (gsize)ch - (size_t)x0 * 4);
+    GdkTexture *tex = gdk_memory_texture_new(cw, ch, GDK_MEMORY_B8G8R8A8_PREMULTIPLIED, bytes, (gsize)stride);
+    g_bytes_unref(bytes);
+    GtkWidget *img = gtk_image_new_from_paintable(GDK_PAINTABLE(tex));
+    g_object_unref(tex);
+    /* The paintable is as wide as it is tall at most: a size request that keeps the longer side at `size` */
+    int longer = cw > ch ? cw : ch;
+    gtk_widget_set_size_request(img, cw * size / longer, size); /* the same height for all: labels line up */
+    gtk_widget_set_halign(img, GTK_ALIGN_CENTER);
+    return img;
+}
+
 static void _cr_segment_clicked_cb(GtkWidget *button, gpointer user_data);
 
 @implementation NSSegmentedControl {

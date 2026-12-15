@@ -25,7 +25,8 @@ static void _cr_install_default_style(void) {
         "notebook > stack { padding-top: 4px; padding-bottom: 4px; }\n"
         "entry.cr-plain-field { border: none; box-shadow: none; outline: none; background: none; padding: 0; min-height: 0; }\n"
         ".cr-toolbar-item.cr-with-icon { background: none; border-color: transparent; box-shadow: none; padding: 4px 10px; border-radius: 6px; }\n"
-        ".cr-toolbar-item.cr-selected { background: alpha(currentColor, 0.18); }\n";
+        ".cr-toolbar-item.cr-selected { background: alpha(currentColor, 0.18); }\n"
+        ".cr-toolbar-item.cr-selected.cr-with-icon label { color: @theme_selected_bg_color; }\n";
     GtkCssProvider *provider = gtk_css_provider_new();
     gtk_css_provider_load_from_string(provider, css);
     gtk_style_context_add_provider_for_display(display, GTK_STYLE_PROVIDER(provider),
