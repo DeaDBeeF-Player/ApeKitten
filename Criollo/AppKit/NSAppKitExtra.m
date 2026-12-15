@@ -160,6 +160,7 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
     NSMutableArray *_cellFields; /* the text fields of the editable cells of a table without views */
     NSInteger _rowCount;
     BOOL _reloadScheduled;
+    NSIndexSet *_pendingSelection;
 }
 
 - (GtkWidget *)_createGtkWidget {
@@ -198,7 +199,10 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
 
 - (void)_deferredReload {
     _reloadScheduled = NO;
+    NSIndexSet *pendingSel = _pendingSelection;
+    _pendingSelection = nil;
     if (_dataSource) [self reloadData];
+    if (pendingSel) [self selectRowIndexes:pendingSel byExtendingSelection:NO];
 }
 
 - (void)_scheduleReload {
@@ -424,6 +428,23 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
 }
 
 - (void)selectRowIndexes:(NSIndexSet *)indexes byExtendingSelection:(BOOL)extend {
+    if (_reloadScheduled) {
+        if (extend && _pendingSelection) {
+            NSMutableIndexSet *merged = [NSMutableIndexSet indexSet];
+            for (NSUInteger i = _pendingSelection.firstIndex; i != (NSUInteger)NSNotFound; i = [_pendingSelection indexGreaterThanIndex:i]) {
+                [merged addIndex:i];
+            }
+            if (indexes) {
+                for (NSUInteger i = indexes.firstIndex; i != (NSUInteger)NSNotFound; i = [indexes indexGreaterThanIndex:i]) {
+                    [merged addIndex:i];
+                }
+            }
+            _pendingSelection = merged;
+        } else {
+            _pendingSelection = indexes ? [indexes copy] : [NSIndexSet indexSet];
+        }
+        return;
+    }
     if (!_listBox) return;
     if (!extend) {
         gtk_list_box_unselect_all(GTK_LIST_BOX(_listBox));
@@ -451,13 +472,15 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
 - (void)endUpdates {}
 
 - (void)insertRowsAtIndexes:(NSIndexSet *)indexes withAnimation:(NSUInteger)animationOptions {
-    (void)indexes; (void)animationOptions;
-    [self reloadData];
+    (void)animationOptions;
+    _rowCount += (NSInteger)indexes.count;
+    [self _scheduleReload];
 }
 
 - (void)removeRowsAtIndexes:(NSIndexSet *)indexes withAnimation:(NSUInteger)animationOptions {
-    (void)indexes; (void)animationOptions;
-    [self reloadData];
+    (void)animationOptions;
+    _rowCount = _rowCount > (NSInteger)indexes.count ? _rowCount - (NSInteger)indexes.count : 0;
+    [self _scheduleReload];
 }
 
 - (void)selectRow:(NSInteger)row byExtendingSelection:(BOOL)extend {
@@ -532,7 +555,7 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
 }
 - (void)moveRowAtIndex:(NSInteger)oldIndex toIndex:(NSInteger)newIndex {
     (void)oldIndex; (void)newIndex;
-    [self reloadData];
+    [self _scheduleReload];
 }
 - (void)editColumn:(NSInteger)column row:(NSInteger)row withEvent:(NSEvent *)event select:(BOOL)select {
     (void)column; (void)row; (void)event; (void)select;
