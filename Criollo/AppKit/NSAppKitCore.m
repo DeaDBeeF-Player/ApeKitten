@@ -1280,6 +1280,132 @@ static void _cr_toolbar_button_clicked_cb(GtkButton *btn, gpointer user_data) {
     }
 }
 
+/* --- The toolbar: a row of items laid out like AppKit does it. Fixed items keep their size; a flexible space,
+   or a view with an upper width bound ("width <= 10000", the macOS way to say "fill the toolbar"), shares
+   what is left. --- */
+
+@interface _CRToolbarSlot : NSObject {
+@public
+    __weak NSView *view;   /* nil for a space */
+    int baseWidth;         /* the width the item asks for */
+    int maxWidth;          /* 0: unbounded */
+    BOOL flexible;
+}
+@end
+
+@implementation _CRToolbarSlot
+@end
+
+@interface _CRToolbarView : NSView
+- (void)addSpaceWidth:(int)width flexible:(BOOL)flexible;
+- (void)addItemView:(NSView *)view minSize:(NSSize)minSize maxSize:(NSSize)maxSize;
+@end
+
+@implementation _CRToolbarView {
+    NSMutableArray<_CRToolbarSlot *> *_slots;
+    int _barHeight;
+}
+
+enum { kToolbarMargin = 6, kToolbarSpacing = 6, kToolbarVPad = 4, kToolbarMinHeight = 38 };
+
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    self = [super initWithFrame:frameRect];
+    if (self) {
+        _slots = [NSMutableArray array];
+        _barHeight = kToolbarMinHeight;
+        if (_gtkWidget) {
+            gtk_widget_set_hexpand(_gtkWidget, TRUE);
+            gtk_widget_set_vexpand(_gtkWidget, FALSE);
+            gtk_widget_set_size_request(_gtkWidget, -1, _barHeight);
+        }
+    }
+    return self;
+}
+
+- (void)addSpaceWidth:(int)width flexible:(BOOL)flexible {
+    _CRToolbarSlot *s = [[_CRToolbarSlot alloc] init];
+    s->baseWidth = width;
+    s->flexible = flexible;
+    [_slots addObject:s];
+}
+
+- (void)addItemView:(NSView *)view minSize:(NSSize)minSize maxSize:(NSSize)maxSize {
+    [self addSubview:view];
+    GtkWidget *w = [view _gtkWidget];
+    if (w) { /* the toolbar places the item; a view must not stretch itself */
+        gtk_widget_set_hexpand(w, FALSE);
+        gtk_widget_set_vexpand(w, FALSE);
+    }
+    int prefW = 0, prefH = 0;
+    [view _preferredAutoLayoutSizeWidth:&prefW height:&prefH];
+    if (minSize.width > prefW) prefW = (int)minSize.width;
+
+    _CRToolbarSlot *s = [[_CRToolbarSlot alloc] init];
+    s->view = view;
+    s->baseWidth = prefW;
+    s->maxWidth = [view _maxRequestedWidth];
+    if (maxSize.width > 0.0 && maxSize.width < 100000.0 && (s->maxWidth == 0 || (int)maxSize.width < s->maxWidth)) {
+        s->maxWidth = (int)maxSize.width;
+    }
+    s->flexible = s->maxWidth > s->baseWidth;
+    [_slots addObject:s];
+
+    if (prefH + 2 * kToolbarVPad > _barHeight) {
+        _barHeight = prefH + 2 * kToolbarVPad;
+        if (_gtkWidget) gtk_widget_set_size_request(_gtkWidget, -1, _barHeight);
+    }
+}
+
+- (void)_layoutSubviewsWidth:(int)W height:(int)H {
+    NSUInteger n = _slots.count;
+    if (n == 0) return;
+    int *widths = calloc(n, sizeof(int));
+    if (!widths) return;
+
+    int used = 2 * kToolbarMargin + (int)(n - 1) * kToolbarSpacing;
+    for (NSUInteger i = 0; i < n; i++) {
+        widths[i] = _slots[i]->baseWidth;
+        used += widths[i];
+    }
+    /* Share the free width among the flexible items, a bounded one stops at its maximum */
+    int free_ = W - used;
+    BOOL grew = YES;
+    while (free_ > 0 && grew) {
+        grew = NO;
+        int flex = 0;
+        for (NSUInteger i = 0; i < n; i++) {
+            if (_slots[i]->flexible && (_slots[i]->maxWidth == 0 || widths[i] < _slots[i]->maxWidth)) flex++;
+        }
+        if (flex == 0) break;
+        int share = free_ / flex;
+        if (share == 0) share = 1;
+        for (NSUInteger i = 0; i < n && free_ > 0; i++) {
+            _CRToolbarSlot *s = _slots[i];
+            if (!s->flexible || (s->maxWidth > 0 && widths[i] >= s->maxWidth)) continue;
+            int add = share < free_ ? share : free_;
+            if (s->maxWidth > 0 && widths[i] + add > s->maxWidth) add = s->maxWidth - widths[i];
+            if (add > 0) { widths[i] += add; free_ -= add; grew = YES; }
+        }
+    }
+
+    int x = kToolbarMargin;
+    for (NSUInteger i = 0; i < n; i++) {
+        _CRToolbarSlot *s = _slots[i];
+        if (s->view) {
+            int prefW = 0, prefH = 0;
+            [s->view _preferredAutoLayoutSizeWidth:&prefW height:&prefH];
+            int h = prefH > 0 ? prefH : H - 2 * kToolbarVPad;
+            if (h > H) h = H;
+            if (getenv("CRIOLLO_DEBUG_TOOLBAR")) fprintf(stderr, "[toolbar] slot %lu %s base=%d max=%d flex=%d -> x=%d w=%d h=%d (bar %dx%d)\n", (unsigned long)i, class_getName(object_getClass(s->view)), s->baseWidth, s->maxWidth, s->flexible, x, widths[i], h, W, H);
+            [s->view _allocateInParentX:x y:(H - h) / 2 width:widths[i] height:h];
+        }
+        x += widths[i] + kToolbarSpacing;
+    }
+    free(widths);
+}
+
+@end
+
 @implementation NSToolbar
 
 - (instancetype)initWithIdentifier:(NSString *)identifier {
@@ -1306,41 +1432,32 @@ GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *retainedIt
     NSArray<NSToolbarItemIdentifier> *ids = [del toolbarDefaultItemIdentifiers:toolbar];
     if (!ids || ids.count == 0) return NULL;
 
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    gtk_widget_set_margin_top(box, 4);
-    gtk_widget_set_margin_bottom(box, 4);
-    gtk_widget_set_margin_start(box, 6);
-    gtk_widget_set_margin_end(box, 6);
-    gtk_widget_set_hexpand(box, TRUE);
-
+    _CRToolbarView *bar = [[_CRToolbarView alloc] initWithFrame:NSZeroRect];
     for (NSUInteger i = 0; i < ids.count; i++) {
         NSToolbarItemIdentifier ident = ids[i];
         if ([ident isEqualToString:NSToolbarFlexibleSpaceItemIdentifier]) {
-            GtkWidget *spacer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-            gtk_widget_set_hexpand(spacer, TRUE);
-            gtk_box_append(GTK_BOX(box), spacer);
+            [bar addSpaceWidth:0 flexible:YES];
             continue;
         }
         if ([ident isEqualToString:NSToolbarSpaceItemIdentifier]) {
-            GtkWidget *spacer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-            gtk_widget_set_size_request(spacer, 12, -1);
-            gtk_box_append(GTK_BOX(box), spacer);
+            [bar addSpaceWidth:12 flexible:NO];
             continue;
         }
         NSToolbarItem *item = [del toolbar:toolbar itemForItemIdentifier:ident willBeInsertedIntoToolbar:YES];
         if (!item) continue;
         if (retainedItems) [retainedItems addObject:item];
+        /* Tracking separators align the toolbar with a split view divider; here there is nothing to track */
+        if ([item isKindOfClass:[NSTrackingSeparatorToolbarItem class]]) continue;
 
-        if (item.view && [item.view _gtkWidget]) {
-            gtk_box_append(GTK_BOX(box), [item.view _gtkWidget]);
-        } else {
-            const char *lbl = item.label ? [item.label UTF8String] : "";
-            GtkWidget *btn = gtk_button_new_with_label(lbl);
-            g_signal_connect(btn, "clicked", G_CALLBACK(_cr_toolbar_button_clicked_cb), (__bridge void *)item);
-            gtk_box_append(GTK_BOX(box), btn);
+        NSView *view = item.view;
+        if (!view || ![view _gtkWidget]) {
+            NSButton *button = [NSButton buttonWithTitle:item.label ?: @"" target:item.target action:item.action];
+            view = button;
         }
+        [bar addItemView:view minSize:item.minSize maxSize:item.maxSize];
     }
-    return box;
+    if (retainedItems) [retainedItems addObject:bar]; /* keeps the view alive with the window */
+    return [bar _gtkWidget];
 }
 
 /* --- NSPasteboard (GTK4 GdkClipboard + typed NSKeyedArchiver store) --- */

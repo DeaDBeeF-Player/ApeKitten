@@ -19,6 +19,7 @@ extern void _CRDebugInstall(void);
 @protected
     GtkWidget *_gtkWidget;
     NSRect _frame;
+    int _maxRequestedWidth; /* from "width <= constant"; 0 when there is none. Toolbars read it. */
     int _requestedWidth;
     int _requestedHeight;
     __weak NSView *_superview;
@@ -51,6 +52,8 @@ extern void _CRDebugInstall(void);
 - (void)_addConstraint:(NSLayoutConstraint *)constraint;
 - (void)_layoutSubviewsWidth:(int)W height:(int)H;
 - (NSRect)_autoresizedFrameForParentWidth:(int)W height:(int)H;
+- (void)_setMaxRequestedWidth:(int)width;
+- (int)_maxRequestedWidth;
 /* Places this view in its parent (top left origin, in pixels) and allocates its widget */
 - (void)_allocateInParentX:(int)x y:(int)y width:(int)w height:(int)h;
 @end

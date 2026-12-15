@@ -62,6 +62,7 @@ typedef enum {
            way to tell a native toolbar or stack "fill the available space", so let it expand. */
         GtkWidget *gw = [v1 _gtkWidget];
         if (gw && _firstKind == _CRAnchorWidth) gtk_widget_set_hexpand(gw, TRUE);
+        if (_firstKind == _CRAnchorWidth) [v1 _setMaxRequestedWidth:(int)_constant];
         if (gw && _firstKind == _CRAnchorHeight) gtk_widget_set_vexpand(gw, TRUE);
     } else if (!_hasSecond && v1) {
         if (_firstKind == _CRAnchorWidth) {
@@ -951,6 +952,9 @@ typedef struct {
         gtk_widget_queue_allocate(_gtkWidget);
     }
 }
+
+- (void)_setMaxRequestedWidth:(int)width { _maxRequestedWidth = width; }
+- (int)_maxRequestedWidth { return _maxRequestedWidth; }
 
 - (void)_allocateInParentX:(int)x y:(int)y width:(int)w height:(int)h {
     if (w < 1) w = 1;
