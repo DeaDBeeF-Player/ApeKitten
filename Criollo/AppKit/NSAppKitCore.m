@@ -1889,7 +1889,17 @@ static NSMutableDictionary<NSString *, NSPasteboard *> *g_pasteboards = nil;
                 for (NSPasteboardType t in rtypes) {
                     NSData *data = itemDict[t];
                     if (data) {
-                        id obj = [(id<NSPasteboardReading>)[cls alloc] initWithPasteboardPropertyList:data ofType:t];
+                        id obj = nil;
+                        NSPasteboardReadingOptions ro = NSPasteboardReadingAsData;
+                        if ([cls respondsToSelector:@selector(readingOptionsForType:pasteboard:)]) {
+                            ro = [(id)cls readingOptionsForType:t pasteboard:self];
+                        }
+                        if (ro & NSPasteboardReadingAsKeyedArchive) {
+                            /* the class is decoded from an archive (initWithCoder:) */
+                            obj = [NSKeyedUnarchiver unarchivedObjectOfClass:cls fromData:data error:nil];
+                        } else {
+                            obj = [(id<NSPasteboardReading>)[cls alloc] initWithPasteboardPropertyList:data ofType:t];
+                        }
                         if (obj) {
                             [result addObject:obj];
                             matched = YES;

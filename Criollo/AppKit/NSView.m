@@ -925,6 +925,8 @@ static GdkDragAction _cr_drag_op_to_gdk(NSDragOperation op) {
     return (GdkDragAction)0;
 }
 
+static GdkDragAction g_lastDropAction = GDK_ACTION_COPY;
+
 static GdkDragAction _cr_drop_enter_cb(GtkDropTarget *target, double x, double y, gpointer user_data) {
     (void)target;
     NSView *view = (__bridge NSView *)user_data;
@@ -932,7 +934,8 @@ static GdkDragAction _cr_drop_enter_cb(GtkDropTarget *target, double x, double y
         NSDraggingSession *info = [[NSDraggingSession alloc] init];
         info.draggingLocation = [view _windowPointFromGtkX:x y:y];
         NSDragOperation op = [(id<NSDraggingDestination>)view draggingEntered:(id<NSDraggingInfo>)info];
-        return _cr_drag_op_to_gdk(op);
+        g_lastDropAction = _cr_drag_op_to_gdk(op);
+        return g_lastDropAction;
     }
     return GDK_ACTION_COPY;
 }
@@ -944,7 +947,8 @@ static GdkDragAction _cr_drop_motion_cb(GtkDropTarget *target, double x, double 
         NSDraggingSession *info = [[NSDraggingSession alloc] init];
         info.draggingLocation = [view _windowPointFromGtkX:x y:y];
         NSDragOperation op = [(id<NSDraggingDestination>)view draggingUpdated:(id<NSDraggingInfo>)info];
-        return _cr_drag_op_to_gdk(op);
+        g_lastDropAction = _cr_drag_op_to_gdk(op);
+        return g_lastDropAction;
     }
     return GDK_ACTION_COPY;
 }
@@ -962,7 +966,9 @@ static gboolean _cr_drop_drop_cb(GtkDropTarget *target, const GValue *value, dou
     (void)target;
     NSView *view = (__bridge NSView *)user_data;
     NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
-    if (value && G_VALUE_HOLDS_STRING(value)) {
+    if (value && G_VALUE_HOLDS_STRING(value) && g_strcmp0(g_value_get_string(value), "criollo-internal-drag") == 0) {
+        /* a drag from this process: its data is already on the drag pasteboard */
+    } else if (value && G_VALUE_HOLDS_STRING(value)) {
         const char *str = g_value_get_string(value);
         if (str) {
             [pb clearContents];
@@ -984,6 +990,8 @@ static gboolean _cr_drop_drop_cb(GtkDropTarget *target, const GValue *value, dou
     if ([view respondsToSelector:@selector(performDragOperation:)]) {
         NSDraggingSession *info = [[NSDraggingSession alloc] init];
         info.draggingLocation = [view _windowPointFromGtkX:x y:y];
+        /* the operation the destination chose last (copy with Option held, else move) */
+        info.draggingSourceOperationMask = g_lastDropAction == GDK_ACTION_COPY ? NSDragOperationCopy : NSDragOperationMove;
         return [(id<NSDraggingDestination>)view performDragOperation:(id<NSDraggingInfo>)info] ? TRUE : FALSE;
     }
     return FALSE;
@@ -1031,7 +1039,73 @@ static gboolean _cr_drop_drop_cb(GtkDropTarget *target, const GValue *value, dou
     if (writers.count > 0) {
         [pb writeObjects:writers];
     }
+    session.draggingSource = source;
+    [self _startGdkDragForSession:session source:source];
     return session;
+}
+
+/* What a drag started by this process carries on the GDK side: a marker only. The data is on the drag
+   pasteboard, which the drop target of the same process reads. */
+static NSString *const _cr_internal_drag_marker = @"criollo-internal-drag";
+
+static gboolean _cr_drag_unref_idle(gpointer drag) {
+    g_object_unref(drag);
+    return G_SOURCE_REMOVE;
+}
+
+/* `end` is a dictionary: session, source, done. The GdkDrag reference is released once the drag is over. */
+static void _cr_drag_end(GdkDrag *drag, NSMutableDictionary *end, NSDragOperation op) {
+    if ([end[@"done"] boolValue]) return;
+    end[@"done"] = @YES;
+    id source = end[@"source"];
+    if ([source respondsToSelector:@selector(draggingSession:endedAtPoint:operation:)]) {
+        [source draggingSession:end[@"session"] endedAtPoint:NSZeroPoint operation:op];
+    }
+    g_idle_add(_cr_drag_unref_idle, drag);
+}
+
+static void _cr_drag_finished_cb(GdkDrag *drag, gpointer ud) {
+    _cr_drag_end(drag, (__bridge NSMutableDictionary *)ud, NSDragOperationMove);
+}
+
+static void _cr_drag_cancel_cb(GdkDrag *drag, GdkDragCancelReason reason, gpointer ud) {
+    (void)reason;
+    _cr_drag_end(drag, (__bridge NSMutableDictionary *)ud, NSDragOperationNone);
+}
+
+static void _cr_release_object_ptr(void *p) { if (p) (void)CFBridgingRelease(p); }
+
+- (void)_startGdkDragForSession:(NSDraggingSession *)session source:(id<NSDraggingSource>)source {
+    if (!_gtkWidget) return;
+    GtkNative *native = gtk_widget_get_native(_gtkWidget);
+    GdkSurface *surface = native ? gtk_native_get_surface(native) : NULL;
+    if (!surface) return;
+    GdkDisplay *display = gdk_surface_get_display(surface);
+    GdkSeat *seat = display ? gdk_display_get_default_seat(display) : NULL;
+    GdkDevice *device = seat ? gdk_seat_get_pointer(seat) : NULL;
+    if (!device) return;
+
+    NSDragOperation mask = NSDragOperationCopy | NSDragOperationMove;
+    if ([source respondsToSelector:@selector(draggingSession:sourceOperationMaskForDraggingContext:)]) {
+        mask = [source draggingSession:session sourceOperationMaskForDraggingContext:NSDraggingContextWithinApplication];
+    }
+    GdkDragAction actions = (GdkDragAction)0;
+    if (mask & NSDragOperationCopy) actions = (GdkDragAction)(actions | GDK_ACTION_COPY);
+    if (mask & (NSDragOperationMove | NSDragOperationGeneric)) actions = (GdkDragAction)(actions | GDK_ACTION_MOVE);
+    if (!actions) actions = GDK_ACTION_COPY;
+
+    GdkContentProvider *content = gdk_content_provider_new_typed(G_TYPE_STRING, [_cr_internal_drag_marker UTF8String]);
+    GdkDrag *drag = gdk_drag_begin(surface, device, content, actions, 0, 0);
+    g_object_unref(content);
+    if (!drag) return;
+
+    NSMutableDictionary *end = [NSMutableDictionary dictionary];
+    end[@"session"] = session;
+    if (source) end[@"source"] = source;
+    g_object_set_data_full(G_OBJECT(drag), "cr-drag-end", (void *)CFBridgingRetain(end), (GDestroyNotify)_cr_release_object_ptr);
+    g_signal_connect(drag, "dnd-finished", G_CALLBACK(_cr_drag_finished_cb), (__bridge void *)end);
+    g_signal_connect(drag, "cancel", G_CALLBACK(_cr_drag_cancel_cb), (__bridge void *)end);
+    /* the reference from gdk_drag_begin is kept until the drag ends (_cr_drag_end) */
 }
 
 @end

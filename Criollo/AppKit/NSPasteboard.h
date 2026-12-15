@@ -74,6 +74,8 @@ typedef NS_OPTIONS(NSUInteger, NSDragOperation) {
 @protocol NSDraggingSource <NSObject>
 - (NSDragOperation)draggingSession:(NSDraggingSession *)session
 sourceOperationMaskForDraggingContext:(NSDraggingContext)context;
+@optional
+- (void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)screenPoint operation:(NSDragOperation)operation;
 @end
 
 @protocol NSDraggingDestination <NSObject>
