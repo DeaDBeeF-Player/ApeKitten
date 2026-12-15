@@ -348,9 +348,29 @@ static CGFloat g_defaultLineWidth = 1.0;
 }
 
 + (NSBezierPath *)bezierPathWithRoundedRect:(NSRect)rect xRadius:(CGFloat)xRadius yRadius:(CGFloat)yRadius {
-    (void)xRadius;
-    (void)yRadius;
-    return [self bezierPathWithRect:rect];
+    CGFloat rx = xRadius, ry = yRadius;
+    if (rx > rect.size.width / 2) rx = rect.size.width / 2;
+    if (ry > rect.size.height / 2) ry = rect.size.height / 2;
+    if (rx <= 0.0 || ry <= 0.0) return [self bezierPathWithRect:rect];
+
+    /* Paths only have lines: each corner is a quarter ellipse of short segments */
+    NSBezierPath *p = [self bezierPath];
+    const int segs = 10;
+    CGFloat minX = rect.origin.x, minY = rect.origin.y;
+    CGFloat maxX = minX + rect.size.width, maxY = minY + rect.size.height;
+    /* corner centres and the start angle of each quarter, going round counter-clockwise from the bottom right */
+    CGFloat cx[4] = { maxX - rx, maxX - rx, minX + rx, minX + rx };
+    CGFloat cy[4] = { minY + ry, maxY - ry, maxY - ry, minY + ry };
+    for (int c = 0; c < 4; c++) {
+        for (int i = 0; i <= segs; i++) {
+            double a = (M_PI / 2.0) * ((double)c - 1.0 + (double)i / (double)segs);
+            NSPoint pt = NSMakePoint(cx[c] + cos(a) * rx, cy[c] + sin(a) * ry);
+            if (c == 0 && i == 0) [p moveToPoint:pt];
+            else [p lineToPoint:pt];
+        }
+    }
+    [p lineToPoint:NSMakePoint(maxX - rx, minY)]; /* back to the start */
+    return p;
 }
 
 + (void)strokeLineFromPoint:(NSPoint)point1 toPoint:(NSPoint)point2 {
