@@ -2257,8 +2257,8 @@ static gboolean _cr_window_key_cb(GtkEventControllerKey *c, guint keyval, guint 
     for (GtkWidget *p = focus; p; p = gtk_widget_get_parent(p)) {
         /* Return in a text view is a new line, on a focused button it is that button's own press */
         if (keyval != GDK_KEY_Escape && (GTK_IS_TEXT_VIEW(p) || GTK_IS_BUTTON(p))) return FALSE;
-        /* Escape while a cell is being edited ends the edit, handled by the cell */
-        if (keyval == GDK_KEY_Escape && GTK_IS_ENTRY(p) && gtk_editable_get_editable(GTK_EDITABLE(p)) &&
+        /* Escape or Return while a cell is being edited ends the edit, handled by the cell */
+        if (GTK_IS_ENTRY(p) && gtk_editable_get_editable(GTK_EDITABLE(p)) &&
             g_object_get_data(G_OBJECT(p), "cr-cell-field")) return FALSE;
     }
     NSButton *button = _cr_find_key_button(window.contentView, key);

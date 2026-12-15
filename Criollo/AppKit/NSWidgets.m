@@ -29,10 +29,12 @@ static void _cr_entry_activate_cb(GtkEntry *entry, gpointer user_data) {
     BOOL _isLabel;
     BOOL _cellMode;    /* a plain editable field in a table row: edited like AppKit does */
     BOOL _cellEditing;
+    NSString *_cellOriginal; /* the text when editing began, for Escape and for telling whether it changed */
 }
 - (void)_cellMapped;
 - (void)_beginCellEditing;
 - (void)_endCellEditing;
+- (void)_cancelCellEditing;
 @end
 
 /* Table cells (plain fields in a list row) are edited as on macOS: a click on the text of a row that was already
@@ -61,14 +63,17 @@ static void _cr_cell_focus_leave_cb(GtkEventControllerFocus *c, gpointer ud) {
 
 static void _cr_cell_activate_cb(GtkEntry *e, gpointer ud) {
     (void)e;
-    [(__bridge NSTextField *)ud _endCellEditing];
+    NSTextField *field = (__bridge NSTextField *)ud;
+    /* Return already sent the action (the other "activate" handler): the end of editing has nothing left to send */
+    if (field->_cellEditing) field->_cellOriginal = [field stringValue];
+    [field _endCellEditing];
 }
 
 static gboolean _cr_cell_key_cb(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state, gpointer ud) {
     (void)c; (void)keycode; (void)state;
     NSTextField *field = (__bridge NSTextField *)ud;
     if (field->_cellEditing && keyval == GDK_KEY_Escape) {
-        [field _endCellEditing];
+        [field _cancelCellEditing];
         return TRUE;
     }
     return FALSE;
@@ -210,18 +215,36 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
 - (void)_beginCellEditing {
     if (!_cellMode || _cellEditing || !_gtkWidget) return;
     _cellEditing = YES;
+    _cellOriginal = [self stringValue];
     gtk_editable_set_editable(GTK_EDITABLE(_gtkWidget), TRUE);
     gtk_widget_set_can_focus(_gtkWidget, TRUE);
     gtk_widget_grab_focus(_gtkWidget);
     gtk_editable_select_region(GTK_EDITABLE(_gtkWidget), 0, -1);
 }
 
+/* Return and leaving the field end editing and send the action when the text changed; Escape puts the old text back */
 - (void)_endCellEditing {
     if (!_cellMode || !_gtkWidget) return;
+    BOOL wasEditing = _cellEditing;
     _cellEditing = NO;
     gtk_editable_select_region(GTK_EDITABLE(_gtkWidget), 0, 0);
     gtk_editable_set_editable(GTK_EDITABLE(_gtkWidget), FALSE);
     gtk_widget_set_can_focus(_gtkWidget, FALSE);
+    if (wasEditing && ![[self stringValue] isEqualToString:_cellOriginal ?: @""]) {
+        id target = self.target;
+        SEL action = self.action;
+        if (target && action) {
+            [NSApp sendAction:action to:target from:self];
+        }
+    }
+    _cellOriginal = nil;
+}
+
+- (void)_cancelCellEditing {
+    if (_cellEditing && _cellOriginal) {
+        [self setStringValue:_cellOriginal];
+    }
+    [self _endCellEditing];
 }
 
 - (NSString *)stringValue {

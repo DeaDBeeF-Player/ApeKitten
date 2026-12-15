@@ -5,6 +5,12 @@
 
 /* --- NSTableColumn, NSTableCellView, NSTableView, NSOutlineView (GTK4 GtkListBox) --- */
 
+/* the data source and delegate methods of the editing of a table without views */
+@interface NSObject (CRTableEditing)
+- (void)tableView:(NSTableView *)tableView setObjectValue:(id)object forTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row;
+- (BOOL)tableView:(NSTableView *)tableView shouldEditTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row;
+@end
+
 @implementation NSTableColumn
 
 - (instancetype)initWithIdentifier:(NSString *)identifier {
@@ -151,6 +157,7 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
     NSTableHeaderView *_headerView;
     NSMutableArray<NSTableColumn *> *_columns;
     NSMutableArray<NSView *> *_rowViews;
+    NSMutableArray *_cellFields; /* the text fields of the editable cells of a table without views */
     NSInteger _rowCount;
     BOOL _reloadScheduled;
 }
@@ -285,7 +292,21 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
         gtk_list_box_remove(GTK_LIST_BOX(_listBox), child);
     }
     [_rowViews removeAllObjects];
+    [_cellFields removeAllObjects];
     _rowCount = 0;
+}
+
+/* An edited cell of a table without views: the new text goes to the data source */
+- (void)_cellFieldEdited:(NSTextField *)field {
+    GtkWidget *w = [field _gtkWidget];
+    if (!w) return;
+    NSInteger row = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "cr-table-row")) - 1;
+    NSInteger c = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "cr-table-col")) - 1;
+    if (row < 0 || c < 0 || (NSUInteger)c >= _columns.count) return;
+    id source = _dataSource;
+    if ([source respondsToSelector:@selector(tableView:setObjectValue:forTableColumn:row:)]) {
+        [source tableView:self setObjectValue:[field stringValue] forTableColumn:_columns[(NSUInteger)c] row:row];
+    }
 }
 
 - (void)reloadData {
@@ -331,6 +352,30 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
                     val = [_dataSource tableView:self objectValueForTableColumn:col row:r];
                 }
                 const char *txt = val ? [[val description] UTF8String] : "";
+                id source = _dataSource, anyDelegate = _delegate;
+                BOOL editable = col && col.editable &&
+                    [source respondsToSelector:@selector(tableView:setObjectValue:forTableColumn:row:)];
+                if (editable && [anyDelegate respondsToSelector:@selector(tableView:shouldEditTableColumn:row:)]) {
+                    editable = [anyDelegate tableView:self shouldEditTableColumn:col row:r];
+                }
+                if (editable) {
+                    /* a plain field, edited like AppKit does (a click on the selected row, or Return) */
+                    NSTextField *tf = [[NSTextField alloc] initWithFrame:NSZeroRect];
+                    tf.bezeled = NO;
+                    tf.drawsBackground = NO;
+                    tf.editable = YES;
+                    tf.stringValue = @(txt);
+                    tf.target = self;
+                    tf.action = @selector(_cellFieldEdited:);
+                    GtkWidget *ew = [tf _gtkWidget];
+                    g_object_set_data(G_OBJECT(ew), "cr-table-row", GINT_TO_POINTER((int)r + 1));
+                    g_object_set_data(G_OBJECT(ew), "cr-table-col", GINT_TO_POINTER((int)c + 1));
+                    if (col.width > 0.0) gtk_widget_set_size_request(ew, (int)col.width, -1);
+                    if (!_cellFields) _cellFields = [NSMutableArray array];
+                    [_cellFields addObject:tf];
+                    gtk_box_append(GTK_BOX(hbox), ew);
+                    continue;
+                }
                 GtkWidget *lbl = gtk_label_new(txt);
                 gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
                 if (col && col.width > 0.0) {
