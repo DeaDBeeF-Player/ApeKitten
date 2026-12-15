@@ -70,8 +70,25 @@ void _CRAppWindowClosed(void) {
 + (NSApplication *)sharedApplication {
     if (!NSApp) {
         if (!g_gtkInitialized) {
+            /* GTK 3 programs hand argv to gtk_init, which makes the program name from it; GTK 4 has no arguments,
+               and without a program name the window has no application id: the dock shows "GTK Application" and
+               cannot find the .desktop file (and with it the icon). The executable's name is the id that the
+               .desktop files of programs use (StartupWMClass, Icon). */
+            if (!g_get_prgname()) {
+                char *exe = g_file_read_link("/proc/self/exe", NULL);
+                if (exe) {
+                    char *base = g_path_get_basename(exe);
+                    g_set_prgname(base);
+                    g_free(base);
+                    g_free(exe);
+                }
+            }
             g_gtkInitialized = gtk_init_check() ? YES : NO;
-            if (g_gtkInitialized) _cr_install_default_style();
+            if (g_gtkInitialized) {
+                _cr_install_default_style();
+                /* every window takes the icon with the program's name from the icon theme, if there is one */
+                if (g_get_prgname()) gtk_window_set_default_icon_name(g_get_prgname());
+            }
         }
         _CRDispatchBridgeInstall();
         NSApp = [[NSApplication alloc] init];

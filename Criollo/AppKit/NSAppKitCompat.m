@@ -236,6 +236,20 @@ NSString *const NSViewBoundsDidChangeNotification = @"NSViewBoundsDidChangeNotif
     }
 }
 
+/* "Hide Sidebar" while the sidebar is shown, "Show Sidebar" while it is collapsed (as AppKit titles it) */
+- (BOOL)validateMenuItem:(NSMenuItem *)menuItem {
+    if (menuItem.action == @selector(toggleSidebar:)) {
+        for (NSSplitViewItem *item in _items) {
+            if (item.canCollapse) {
+                menuItem.title = item.collapsed ? @"Show Sidebar" : @"Hide Sidebar";
+                return YES;
+            }
+        }
+        return NO;
+    }
+    return YES;
+}
+
 @end
 
 /* --- NSGridCell, NSGridRow, NSLayoutGuide --- */

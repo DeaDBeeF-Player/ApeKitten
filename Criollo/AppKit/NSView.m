@@ -2407,6 +2407,15 @@ static gboolean _cr_window_reconcile_cb(gpointer user_data) {
     if (_toolbar) _toolbar.visible = !_toolbar.visible;
 }
 
+/* The title of the View menu's item says what it does now, as AppKit does for this window action */
+- (BOOL)validateMenuItem:(NSMenuItem *)menuItem {
+    if (menuItem.action == @selector(toggleToolbarShown:)) {
+        if (!_toolbar) return NO;
+        menuItem.title = _toolbar.visible ? @"Hide Toolbar" : @"Show Toolbar";
+    }
+    return YES;
+}
+
 - (void)_applyToolbarVisibility {
     if (_toolbarWidget && _toolbar) {
         gtk_widget_set_visible(_toolbarWidget, _toolbar.visible ? TRUE : FALSE);
