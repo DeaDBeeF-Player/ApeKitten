@@ -36,6 +36,15 @@
 
 + (instancetype)layer;
 
+/* The view that shows this layer tree (set on the root layer by the view): changes to any layer of the tree
+   make it redraw */
+- (void)_setHostView:(id)view;
+/* The colours as the objects they were made from (a CGColorRef here is an unretained NSColor, which a layer
+   keeps alive) */
+- (id)_backgroundColorObject;
+- (id)_borderColorObject;
+- (id)_shadowColorObject;
+
 - (void)addSublayer:(CALayer *)layer;
 - (void)removeFromSuperlayer;
 - (void)setNeedsDisplay;

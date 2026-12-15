@@ -890,6 +890,7 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
         if (_layer) {
             _layer.frame = _frame;
             _layer.bounds = [self bounds];
+            [_layer _setHostView:self];
         }
     }
 }
@@ -900,6 +901,8 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
 
 - (void)setLayer:(CALayer *)layer {
     _layer = layer;
+    [_layer _setHostView:self];
+    [self setNeedsDisplay:YES];
 }
 
 - (CALayer *)makeBackingLayer {
@@ -1084,17 +1087,114 @@ static void _cr_al_size_allocate(GtkWidget *widget, int width, int height, int b
     }
 }
 
+extern BOOL _cr_layer_painting; /* QuartzCore.m: layer changes do not ask for another paint while painting */
+
+static void _cr_layer_color(cairo_t *cr, id color, double alpha) {
+    CGFloat r = 0, g = 0, b = 0, a = 1;
+    [(NSColor *)color getRed:&r green:&g blue:&b alpha:&a];
+    cairo_set_source_rgba(cr, r, g, b, a * alpha);
+}
+
+static void _cr_layer_path(cairo_t *cr, double w, double h, double radius) {
+    if (radius <= 0.0) {
+        cairo_rectangle(cr, 0, 0, w, h);
+        return;
+    }
+    double r = radius;
+    if (r > w / 2) r = w / 2;
+    if (r > h / 2) r = h / 2;
+    cairo_new_sub_path(cr);
+    cairo_arc(cr, w - r, r, r, -M_PI / 2, 0);
+    cairo_arc(cr, w - r, h - r, r, 0, M_PI / 2);
+    cairo_arc(cr, r, h - r, r, M_PI / 2, M_PI);
+    cairo_arc(cr, r, r, r, M_PI, 3 * M_PI / 2);
+    cairo_close_path(cr);
+}
+
+/* Paints a layer and its sublayers: background, a shadow (an offset copy of the shape, not blurred), border.
+   A sublayer's frame is in its parent's coordinates; the cairo space is the layer tree's (y up for a view that is
+   not flipped, set up by the caller). */
+static void _cr_paint_layer(CALayer *layer, cairo_t *cr, CGRect rect, int depth) {
+    if (!layer || layer.hidden || layer.opacity <= 0.0f || depth > 32) return;
+    double w = rect.size.width, h = rect.size.height;
+    if (w <= 0 || h <= 0) return;
+    double alpha = layer.opacity;
+    cairo_save(cr);
+    cairo_translate(cr, rect.origin.x, rect.origin.y);
+    id bg = [layer _backgroundColorObject];
+
+    id shadow = [layer _shadowColorObject];
+    if (shadow && bg && layer.shadowOpacity > 0.0f) {
+        cairo_save(cr);
+        cairo_translate(cr, layer.shadowOffset.width, layer.shadowOffset.height);
+        _cr_layer_path(cr, w, h, layer.cornerRadius);
+        _cr_layer_color(cr, shadow, alpha * layer.shadowOpacity);
+        cairo_fill(cr);
+        cairo_restore(cr);
+    }
+    if (bg) {
+        _cr_layer_path(cr, w, h, layer.cornerRadius);
+        _cr_layer_color(cr, bg, alpha);
+        cairo_fill(cr);
+    }
+    id border = [layer _borderColorObject];
+    if (border && layer.borderWidth > 0.0) {
+        double bw = layer.borderWidth;
+        cairo_save(cr);
+        cairo_translate(cr, bw / 2, bw / 2);
+        _cr_layer_path(cr, w - bw, h - bw, layer.cornerRadius > bw / 2 ? layer.cornerRadius - bw / 2 : 0);
+        cairo_set_line_width(cr, bw);
+        _cr_layer_color(cr, border, alpha);
+        cairo_stroke(cr);
+        cairo_restore(cr);
+    }
+    if (layer.masksToBounds) {
+        _cr_layer_path(cr, w, h, layer.cornerRadius);
+        cairo_clip(cr);
+    }
+    for (CALayer *sub in layer.sublayers) {
+        _cr_paint_layer(sub, cr, sub.frame, depth + 1);
+    }
+    cairo_restore(cr);
+}
+
 static void _cr_al_snapshot(GtkWidget *widget, GtkSnapshot *snapshot) {
     _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
     int w = gtk_widget_get_width(widget);
     int h = gtk_widget_get_height(widget);
-    if (self->objc_container && self->has_draw && w > 0 && h > 0) {
+    NSView *layerView = self->objc_container ? (__bridge NSView *)self->objc_container : nil;
+    CALayer *rootLayer = layerView ? layerView.layer : nil;
+    if (self->objc_container && (self->has_draw || rootLayer) && w > 0 && h > 0) {
         NSView *view = (__bridge NSView *)self->objc_container;
         graphene_rect_t bounds = GRAPHENE_RECT_INIT(0, 0, (float)w, (float)h);
         cairo_t *cr = gtk_snapshot_append_cairo(snapshot, &bounds);
-        _CRGraphicsContextPushCairo(cr, (CGFloat)h, [view isFlipped]);
-        [view drawRect:NSMakeRect(0.0, 0.0, (CGFloat)w, (CGFloat)h)];
-        _CRGraphicsContextPop();
+        if (rootLayer && getenv("CRIOLLO_DEBUG_LAYERS")) {
+            fprintf(stderr, "layer paint %s %dx%d sublayers=%lu\n", class_getName(object_getClass(view)), w, h,
+                    (unsigned long)rootLayer.sublayers.count);
+        }
+        if (rootLayer) {
+            /* the layer tree first, what drawRect: draws goes on top of it */
+            BOOL wasPainting = _cr_layer_painting;
+            _cr_layer_painting = YES;
+            [view layout]; /* views set up their layers (colours, frames) here */
+            id<CALayerDelegate> del = rootLayer.delegate;
+            if ([del respondsToSelector:@selector(layoutSublayersOfLayer:)]) {
+                [del layoutSublayersOfLayer:rootLayer];
+            }
+            cairo_save(cr);
+            if (![view isFlipped]) {
+                cairo_translate(cr, 0, h);
+                cairo_scale(cr, 1, -1);
+            }
+            _cr_paint_layer(rootLayer, cr, CGRectMake(0, 0, w, h), 0);
+            cairo_restore(cr);
+            _cr_layer_painting = wasPainting;
+        }
+        if (self->has_draw) {
+            _CRGraphicsContextPushCairo(cr, (CGFloat)h, [view isFlipped]);
+            [view drawRect:NSMakeRect(0.0, 0.0, (CGFloat)w, (CGFloat)h)];
+            _CRGraphicsContextPop();
+        }
         cairo_destroy(cr);
     }
     for (GtkWidget *c = gtk_widget_get_first_child(widget); c; c = gtk_widget_get_next_sibling(c)) {

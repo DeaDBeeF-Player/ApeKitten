@@ -23,10 +23,56 @@ CFTimeInterval CACurrentMediaTime(void) {
 
 /* --- CALayer --- */
 
+/* Layers do not draw themselves: the view that has them draws the tree when it paints (NSView.m). Every change
+   to a layer asks the view of its tree to paint again, except while it is painting (the delegate's layout does
+   set frames then). */
+BOOL _cr_layer_painting = NO;
+
+@protocol _CRLayerHost <NSObject>
+- (void)setNeedsDisplay:(BOOL)flag;
+@end
+
 @implementation CALayer {
     __weak CALayer *_superlayer;
     NSMutableArray *_sublayers;
+    __weak id _hostView;
+    id _backgroundColorObject, _borderColorObject, _shadowColorObject;
 }
+
+- (void)_setHostView:(id)view { _hostView = view; }
+- (id)_backgroundColorObject { return _backgroundColorObject; }
+- (id)_borderColorObject { return _borderColorObject; }
+- (id)_shadowColorObject { return _shadowColorObject; }
+
+- (void)_invalidate {
+    if (_cr_layer_painting) return;
+    CALayer *root = self;
+    while (root->_superlayer) root = root->_superlayer;
+    id<_CRLayerHost> host = root->_hostView;
+    if (host && [host respondsToSelector:@selector(setNeedsDisplay:)]) {
+        [host setNeedsDisplay:YES];
+    }
+}
+
+#define CR_LAYER_SETTER(Type, Name, ivar) \
+    - (void)set##Name:(Type)value { ivar = value; [self _invalidate]; }
+CR_LAYER_SETTER(CGRect, Frame, _frame)
+CR_LAYER_SETTER(CGRect, Bounds, _bounds)
+CR_LAYER_SETTER(CGFloat, BorderWidth, _borderWidth)
+CR_LAYER_SETTER(CGFloat, ShadowRadius, _shadowRadius)
+CR_LAYER_SETTER(float, ShadowOpacity, _shadowOpacity)
+CR_LAYER_SETTER(CGSize, ShadowOffset, _shadowOffset)
+CR_LAYER_SETTER(CGFloat, CornerRadius, _cornerRadius)
+CR_LAYER_SETTER(BOOL, MasksToBounds, _masksToBounds)
+CR_LAYER_SETTER(BOOL, Hidden, _hidden)
+CR_LAYER_SETTER(float, Opacity, _opacity)
+
+- (CGColorRef)backgroundColor { return (__bridge CGColorRef)_backgroundColorObject; }
+- (void)setBackgroundColor:(CGColorRef)color { _backgroundColorObject = (__bridge id)color; [self _invalidate]; }
+- (CGColorRef)borderColor { return (__bridge CGColorRef)_borderColorObject; }
+- (void)setBorderColor:(CGColorRef)color { _borderColorObject = (__bridge id)color; [self _invalidate]; }
+- (CGColorRef)shadowColor { return (__bridge CGColorRef)_shadowColorObject; }
+- (void)setShadowColor:(CGColorRef)color { _shadowColorObject = (__bridge id)color; [self _invalidate]; }
 
 + (instancetype)layer {
     return [[self alloc] init];
@@ -60,6 +106,7 @@ CFTimeInterval CACurrentMediaTime(void) {
     [layer removeFromSuperlayer];
     layer->_superlayer = self;
     [_sublayers addObject:layer];
+    [self _invalidate];
 }
 
 - (void)removeFromSuperlayer {
@@ -67,11 +114,12 @@ CFTimeInterval CACurrentMediaTime(void) {
     if (parent) {
         [parent->_sublayers removeObject:self];
         _superlayer = nil;
+        [parent _invalidate];
     }
 }
 
 - (void)setNeedsDisplay {
-    /* No-op stub */
+    [self _invalidate];
 }
 
 - (void)display {
