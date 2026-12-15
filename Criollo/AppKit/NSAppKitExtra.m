@@ -460,6 +460,12 @@ static void _cr_outline_disclosure_cb(GtkWidget *button, gpointer user_data);
 
 @dynamic delegate;
 
+/* AppKit's outline views take their items from `dataSource`; the data source is an outline data source */
+- (void)setDataSource:(id)dataSource {
+    [super setDataSource:dataSource];
+    self.outlineDataSource = (id<NSOutlineViewDataSource>)dataSource;
+}
+
 - (instancetype)initWithFrame:(NSRect)frameRect {
     self = [super initWithFrame:frameRect];
     if (self) {
@@ -486,9 +492,33 @@ static void _cr_outline_disclosure_cb(GtkWidget *button, gpointer user_data);
     }
 }
 
+/* Items below `parent` (the root when nil) that can be expanded, all levels when `deep` */
+- (void)_collectExpandable:(id)parent into:(NSMutableArray *)out deep:(BOOL)deep {
+    id<NSOutlineViewDataSource> ds = _outlineDataSource;
+    if (![ds respondsToSelector:@selector(outlineView:numberOfChildrenOfItem:)]) return;
+    NSInteger n = [ds outlineView:self numberOfChildrenOfItem:parent];
+    for (NSInteger i = 0; i < n; i++) {
+        id child = [ds outlineView:self child:i ofItem:parent];
+        if (child && [self _isExpandable:child]) {
+            [out addObject:child];
+            if (deep) [self _collectExpandable:child into:out deep:YES];
+        }
+    }
+}
+
 - (void)expandItem:(id)item expandChildren:(BOOL)expandChildren {
-    (void)expandChildren;
-    [self expandItem:item];
+    NSMutableArray *items = [NSMutableArray array];
+    if (item) [items addObject:item];
+    if (expandChildren) [self _collectExpandable:item into:items deep:YES];
+    if (!item && !expandChildren) return; /* nil without children is the root, which is always open */
+    BOOL changed = NO;
+    for (id it in items) {
+        if (![_expandedItems containsObject:it]) {
+            [_expandedItems addObject:it];
+            changed = YES;
+        }
+    }
+    if (changed) [self reloadData];
 }
 
 - (void)collapseItem:(id)item {
