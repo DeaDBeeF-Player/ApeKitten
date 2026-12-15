@@ -72,6 +72,7 @@ static void _cr_entry_activate_cb(GtkEntry *entry, gpointer user_data) {
         self.cell = [[NSCell alloc] init];
         _editable = YES;
         _selectable = YES;
+        _bezeled = YES; /* AppKit's default for a text field */
         _usesSingleLineMode = YES;
     }
     return self;
@@ -123,6 +124,39 @@ static void _cr_entry_activate_cb(GtkEntry *entry, gpointer user_data) {
     _editable = editable;
     if (_gtkWidget && !_isLabel) {
         gtk_editable_set_editable(GTK_EDITABLE(_gtkWidget), editable ? TRUE : FALSE);
+    }
+    [self _updateEntryLook];
+}
+
+/* A field with neither bezel nor border is how programs make a label out of an NSTextField. It is backed by a
+   GtkEntry, so take away what makes it look like one (frame, background, padding), and the focus when it can
+   neither be edited nor selected. */
+- (void)_updateEntryLook {
+    if (!_gtkWidget || _isLabel) return;
+    BOOL plain = !_bezeled && !_bordered;
+    if (plain) {
+        gtk_widget_add_css_class(_gtkWidget, "cr-plain-field");
+    } else {
+        gtk_widget_remove_css_class(_gtkWidget, "cr-plain-field");
+    }
+    BOOL inert = plain && !_editable && !_selectable;
+    gtk_widget_set_can_focus(_gtkWidget, inert ? FALSE : TRUE);
+    gtk_widget_set_can_target(_gtkWidget, inert ? FALSE : TRUE);
+}
+
+- (void)setBezeled:(BOOL)bezeled { _bezeled = bezeled; [self _updateEntryLook]; }
+- (void)setBordered:(BOOL)bordered { _bordered = bordered; [self _updateEntryLook]; }
+- (void)setSelectable:(BOOL)selectable { _selectable = selectable; [self _updateEntryLook]; }
+- (void)setDrawsBackground:(BOOL)drawsBackground { _drawsBackground = drawsBackground; [self _updateEntryLook]; }
+
+- (void)setAlignment:(NSTextAlignment)alignment {
+    [super setAlignment:alignment];
+    float x = alignment == NSTextAlignmentCenter ? 0.5f : (alignment == NSTextAlignmentRight ? 1.0f : 0.0f);
+    if (!_gtkWidget) return;
+    if (_isLabel) {
+        gtk_label_set_xalign(GTK_LABEL(_gtkWidget), x);
+    } else {
+        gtk_editable_set_alignment(GTK_EDITABLE(_gtkWidget), x);
     }
 }
 

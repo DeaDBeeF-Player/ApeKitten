@@ -1420,14 +1420,45 @@ enum { kToolbarMargin = 6, kToolbarSpacing = 6, kToolbarVPad = 4, kToolbarMinHei
 
 @end
 
-@implementation NSToolbar
+@interface NSToolbar (CRSelection)
+- (void)_registerItemView:(NSView *)view forIdentifier:(NSToolbarItemIdentifier)identifier;
+@end
+
+@implementation NSToolbar {
+    NSMutableDictionary<NSString *, NSView *> *_itemViews; /* the views built for the items, by identifier */
+}
 
 - (instancetype)initWithIdentifier:(NSString *)identifier {
     self = [super init];
     if (self) {
         _identifier = [identifier copy];
+        _itemViews = [NSMutableDictionary dictionary];
     }
     return self;
+}
+
+/* Marks the selected item's button (the "cr-selected" style class), as AppKit highlights it */
+- (void)_updateSelection {
+    for (NSString *ident in _itemViews) {
+        GtkWidget *w = [_itemViews[ident] _gtkWidget];
+        if (!w) continue;
+        if ([ident isEqualToString:_selectedItemIdentifier ?: @""]) {
+            gtk_widget_add_css_class(w, "cr-selected");
+        } else {
+            gtk_widget_remove_css_class(w, "cr-selected");
+        }
+    }
+}
+
+- (void)setSelectedItemIdentifier:(NSToolbarItemIdentifier)selectedItemIdentifier {
+    _selectedItemIdentifier = [selectedItemIdentifier copy];
+    [self _updateSelection];
+}
+
+- (void)_registerItemView:(NSView *)view forIdentifier:(NSToolbarItemIdentifier)identifier {
+    if (!view || !identifier) return;
+    _itemViews[identifier] = view;
+    [self _updateSelection];
 }
 
 - (void)removeItemAtIndex:(NSInteger)index {
@@ -1435,6 +1466,14 @@ enum { kToolbarMargin = 6, kToolbarSpacing = 6, kToolbarVPad = 4, kToolbarMinHei
 }
 
 @end
+
+/* AppKit selects a selectable toolbar item when it is clicked, before the program's action runs; here after,
+   which only matters to an action that reads the selection */
+static void _cr_toolbar_item_clicked_cb(GtkButton *button, gpointer user_data) {
+    NSToolbar *toolbar = (__bridge NSToolbar *)user_data;
+    const char *ident = g_object_get_data(G_OBJECT(button), "cr-toolbar-ident");
+    if (ident) toolbar.selectedItemIdentifier = @(ident);
+}
 
 GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *retainedItems) {
     if (!toolbar) return NULL;
@@ -1445,6 +1484,11 @@ GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *retainedIt
     }
     NSArray<NSToolbarItemIdentifier> *ids = [del toolbarDefaultItemIdentifiers:toolbar];
     if (!ids || ids.count == 0) return NULL;
+
+    NSArray<NSToolbarItemIdentifier> *selectable = nil;
+    if ([del respondsToSelector:@selector(toolbarSelectableItemIdentifiers:)]) {
+        selectable = [del toolbarSelectableItemIdentifiers:toolbar];
+    }
 
     _CRToolbarView *bar = [[_CRToolbarView alloc] initWithFrame:NSZeroRect];
     for (NSUInteger i = 0; i < ids.count; i++) {
@@ -1466,9 +1510,15 @@ GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *retainedIt
         NSView *view = item.view;
         if (!view || ![view _gtkWidget]) {
             NSButton *button = [NSButton buttonWithTitle:item.label ?: @"" target:item.target action:item.action];
-            if ([button _gtkWidget]) gtk_widget_add_css_class([button _gtkWidget], "cr-toolbar-item");
+            GtkWidget *bw = [button _gtkWidget];
+            if (bw) gtk_widget_add_css_class(bw, "cr-toolbar-item");
+            if (bw && selectable && [selectable containsObject:ident]) {
+                g_object_set_data_full(G_OBJECT(bw), "cr-toolbar-ident", g_strdup([ident UTF8String]), g_free);
+                g_signal_connect(bw, "clicked", G_CALLBACK(_cr_toolbar_item_clicked_cb), (__bridge void *)toolbar);
+            }
             view = button;
         }
+        [toolbar _registerItemView:view forIdentifier:ident];
         [bar addItemView:view minSize:item.minSize maxSize:item.maxSize];
     }
     if (retainedItems) [retainedItems addObject:bar]; /* keeps the view alive with the window */

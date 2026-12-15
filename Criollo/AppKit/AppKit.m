@@ -21,7 +21,9 @@ static void _cr_install_default_style(void) {
         "button { padding-left: 8px; padding-right: 8px; }\n"
         "checkbutton, radiobutton { min-height: 18px; padding-top: 0; padding-bottom: 0; }\n"
         "checkbutton > check, radiobutton > radio { min-height: 14px; min-width: 14px; }\n"
-        ".cr-toolbar-item { font-size: 10px; min-height: 0; }\n";
+        ".cr-toolbar-item { font-size: 10px; min-height: 0; }\n"
+        "entry.cr-plain-field { border: none; box-shadow: none; outline: none; background: none; padding: 0; min-height: 0; }\n"
+        ".cr-toolbar-item.cr-selected { background: alpha(currentColor, 0.18); }\n";
     GtkCssProvider *provider = gtk_css_provider_new();
     gtk_css_provider_load_from_string(provider, css);
     gtk_style_context_add_provider_for_display(display, GTK_STYLE_PROVIDER(provider),
