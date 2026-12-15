@@ -240,6 +240,8 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
 }
 @end
 
+extern void _CRMenuBarsNeedRebuild(void); /* NSView.m: rebuilds the menu bar of every window */
+
 @implementation NSMenuItem
 
 + (NSMenuItem *)separatorItem {
@@ -271,6 +273,13 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
 
 - (BOOL)isSeparatorItem { return _separatorItem; }
 
+- (void)setHidden:(BOOL)hidden {
+    if (_hidden == hidden) return;
+    _hidden = hidden;
+    /* The menu bars are built from the menu, so they have to follow */
+    _CRMenuBarsNeedRebuild();
+}
+
 @end
 
 static void _cr_menu_action_activate_cb(GSimpleAction *action, GVariant *param, gpointer user_data) {
@@ -295,6 +304,7 @@ static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *coun
     NSArray<NSMenuItem *> *items = menu.itemArray;
     for (NSUInteger i = 0; i < items.count; i++) {
         NSMenuItem *item = items[i];
+        if (item.isHidden) continue;
         if (item.isSeparatorItem) {
             if (g_menu_model_get_n_items(G_MENU_MODEL(section)) > 0) {
                 g_menu_append_section(gmenu, NULL, G_MENU_MODEL(section));

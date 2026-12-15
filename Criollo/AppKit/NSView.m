@@ -1623,9 +1623,34 @@ static void _cr_slider_value_changed_cb(GtkRange *range, gpointer user_data) {
     BOOL _countedOpen;
 }
 - (void)_rebuildChrome;
+- (void)_rebuildMenuBar;
 - (CGFloat)_chromeHeight;
 - (void)_applyWantedContentSize;
 @end
+
+/* The windows that exist, not retained, so a change to the main menu can reach every menu bar */
+#define CR_MAX_WINDOWS 256
+static __unsafe_unretained NSWindow *g_windows[CR_MAX_WINDOWS];
+static int g_windowCount;
+
+static void _cr_window_registry_add(NSWindow *w) {
+    if (g_windowCount < CR_MAX_WINDOWS) g_windows[g_windowCount++] = w;
+}
+
+static void _cr_window_registry_remove(NSWindow *w) {
+    for (int i = 0; i < g_windowCount; i++) {
+        if (g_windows[i] == w) {
+            g_windows[i] = g_windows[--g_windowCount];
+            return;
+        }
+    }
+}
+
+void _CRMenuBarsNeedRebuild(void) {
+    for (int i = 0; i < g_windowCount; i++) {
+        [g_windows[i] _rebuildMenuBar];
+    }
+}
 
 static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
     (void)widget;
@@ -1654,6 +1679,7 @@ static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
     if (self) {
         [NSApplication sharedApplication];
         _toolbarItems = [NSMutableArray array];
+        _cr_window_registry_add(self);
         _gtkWindow = gtk_window_new();
         if (_gtkWindow) {
             _wantedContentSize = contentRect.size;
@@ -1675,10 +1701,24 @@ static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
 }
 
 - (void)dealloc {
+    _cr_window_registry_remove(self);
     if (_gtkWindow) {
         g_signal_handlers_disconnect_by_data(_gtkWindow, (__bridge void *)self);
         gtk_window_destroy(GTK_WINDOW(_gtkWindow));
         _gtkWindow = NULL;
+    }
+}
+
+/* Replaces only the menu bar, after the main menu changed */
+- (void)_rebuildMenuBar {
+    if (!_gtkWindow || !_rootBox) return;
+    if (_menuBarWidget) {
+        gtk_box_remove(GTK_BOX(_rootBox), _menuBarWidget);
+        _menuBarWidget = NULL;
+    }
+    if (NSApp && NSApp.mainMenu) {
+        _menuBarWidget = _CRMenuCreateMenuBarWidget(NSApp.mainMenu, _gtkWindow);
+        if (_menuBarWidget) gtk_box_prepend(GTK_BOX(_rootBox), _menuBarWidget);
     }
 }
 
