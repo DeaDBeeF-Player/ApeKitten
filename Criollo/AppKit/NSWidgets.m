@@ -460,16 +460,29 @@ static NSImage *_cr_builtin_image(NSString *name) {
                 cairo_stroke(cr);
             }
             break;
-        case 5: /* a gear, as a ring with teeth */
-            cairo_arc(cr, 16, 16, 6, 0, 6.2832);
-            cairo_stroke(cr);
-            for (int i = 0; i < 8; i++) {
-                double a = i * 0.7854;
-                cairo_move_to(cr, 16 + 8 * __builtin_cos(a), 16 + 8 * __builtin_sin(a));
-                cairo_line_to(cr, 16 + 11 * __builtin_cos(a), 16 + 11 * __builtin_sin(a));
+        case 5: { /* a gear: a body with 8 trapezoid teeth and a hole */
+            const int teeth = 8;
+            const double rOuter = 13.0, rRoot = 9.6, rHole = 4.3;
+            const double pitch = 6.2832 / teeth;
+            for (int i = 0; i < teeth; i++) {
+                double a = i * pitch;
+                /* root, tooth flank up, tooth top, tooth flank down; the tooth top is 40% of the pitch */
+                double pts[4][2] = {
+                    { a - pitch * 0.30, rRoot }, { a - pitch * 0.18, rOuter }, { a + pitch * 0.18, rOuter }, { a + pitch * 0.30, rRoot },
+                };
+                for (int k = 0; k < 4; k++) {
+                    double x = 16 + pts[k][1] * __builtin_cos(pts[k][0]);
+                    double y = 16 + pts[k][1] * __builtin_sin(pts[k][0]);
+                    if (i == 0 && k == 0) cairo_move_to(cr, x, y); else cairo_line_to(cr, x, y);
+                }
             }
-            cairo_stroke(cr);
+            cairo_close_path(cr);
+            cairo_new_sub_path(cr);
+            cairo_arc(cr, 16, 16, rHole, 0, 6.2832);
+            cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
+            cairo_fill(cr);
             break;
+        }
         case 6: /* two sheets */
             cairo_set_line_width(cr, 2.0);
             cairo_rectangle(cr, 6, 9, 14, 17); cairo_stroke(cr);
