@@ -33,6 +33,7 @@ static void _cr_install_default_style(void) {
         /* the tab strip's colour is 5% towards white in a dark theme (10% towards black in a light one) */
         "window.cr-dark button.cr-circular { background-color: alpha(currentColor, 0.07); }\n"
         "window.cr-dark button.cr-circular:hover { background-color: alpha(currentColor, 0.2); }\n"
+        ".cr-outline-group label, label.cr-outline-group { font-weight: bold; font-size: 0.85em; opacity: 0.55; }\n"
         ".cr-toolbar-item.cr-selected { background: alpha(currentColor, 0.18); }\n"
         ".cr-toolbar-item.cr-selected.cr-with-icon label { color: @theme_selected_bg_color; }\n";
     GtkCssProvider *provider = gtk_css_provider_new();
@@ -221,7 +222,10 @@ static void _cr_about_destroyed_cb(GtkWidget *widget, gpointer user_data) {
         g_object_unref(w);
         if (active) break;
     }
+    /* the name is a selectable label that would take the focus and show up selected */
+    gtk_window_set_focus(GTK_WINDOW(dialog), NULL);
     gtk_window_present(GTK_WINDOW(dialog));
+    gtk_window_set_focus(GTK_WINDOW(dialog), NULL);
 }
 
 - (void)endSheet:(NSWindow *)sheetWindow {

@@ -102,8 +102,7 @@ NSString *const NSViewBoundsDidChangeNotification = @"NSViewBoundsDidChangeNotif
 
 @implementation NSTableRowView
 - (id)viewAtColumn:(NSInteger)column {
-    (void)column;
-    return nil;
+    return column == 0 ? self._firstCellView : nil;
 }
 @end
 

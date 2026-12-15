@@ -32,8 +32,21 @@
     [view _setSuperview:self];
     GtkWidget *w = [view _gtkWidget];
     if (w) gtk_box_append(GTK_BOX(_gtkWidget), w);
-    /* the cell is a box that ignores constraints: a picture would get no size, so it fills the cell */
-    if (w && [view isKindOfClass:[NSImageView class]]) {
+    /* the cell is a box that ignores constraints: a text takes the rest of the cell and is cut with "…" */
+    if (w && GTK_IS_LABEL(w)) {
+        gtk_widget_set_hexpand(w, TRUE);
+        gtk_widget_set_halign(w, GTK_ALIGN_FILL);
+        gtk_label_set_xalign(GTK_LABEL(w), 0.0f);
+        gtk_label_set_ellipsize(GTK_LABEL(w), PANGO_ELLIPSIZE_END);
+        gtk_label_set_max_width_chars(GTK_LABEL(w), 1);
+    }
+    /* a picture with a size keeps it (the text follows it); one without a size would get none, so it fills the cell */
+    if (w && [view isKindOfClass:[NSImageView class]] && view.frame.size.width > 0 && view.frame.size.height > 0) {
+        gtk_widget_set_size_request(w, (int)view.frame.size.width, (int)view.frame.size.height);
+        gtk_widget_set_hexpand(w, FALSE);
+        gtk_widget_set_halign(w, GTK_ALIGN_START);
+        gtk_widget_set_valign(w, GTK_ALIGN_CENTER);
+    } else if (w && [view isKindOfClass:[NSImageView class]]) {
         gtk_widget_set_hexpand(w, TRUE);
         gtk_widget_set_vexpand(w, TRUE);
         gtk_widget_set_halign(w, GTK_ALIGN_FILL);
@@ -396,9 +409,11 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
 
 - (id)rowViewAtRow:(NSInteger)row makeIfNecessary:(BOOL)makeIfNecessary {
     (void)makeIfNecessary;
-    /* There are no NSTableRowView objects; the row's first cell view is the closest thing */
+    /* There are no row views kept; the answer holds the row's first cell view */
     if (row < 0 || (NSUInteger)row >= _rowViews.count) return nil;
-    return _rowViews[(NSUInteger)row];
+    NSTableRowView *rowView = [[NSTableRowView alloc] init];
+    rowView._firstCellView = _rowViews[(NSUInteger)row];
+    return rowView;
 }
 
 - (NSInteger)rowForView:(NSView *)view {
@@ -463,6 +478,11 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
 @end
 
 static void _cr_outline_disclosure_cb(GtkWidget *button, gpointer user_data);
+
+/* the delegate method that makes an item a group row (a section title) */
+@interface NSObject (CROutlineGroupRows)
+- (BOOL)outlineView:(NSOutlineView *)outlineView isGroupItem:(id)item;
+@end
 
 @implementation NSOutlineView {
     NSMutableArray *_expandedItems;
@@ -594,10 +614,21 @@ static void _cr_outline_disclosure_cb(GtkWidget *button, gpointer user_data);
     for (NSInteger i = 0; i < n; i++) {
         id child = [ds outlineView:self child:i ofItem:parent];
         BOOL expandable = [self _isExpandable:child];
+        /* A group row is a section title: small grey bold text, no disclosure arrow, its rows are not indented */
+        id anyDelegate = dg;
+        BOOL group = [anyDelegate respondsToSelector:@selector(outlineView:isGroupItem:)]
+            && [anyDelegate outlineView:self isGroupItem:child];
 
         GtkWidget *content = NULL;
+        NSView *firstCell = nil;
+        /* The row is known before its cell is made: the delegate asks for the row of its item (rowForItem:) */
+        NSUInteger rowIndex = _visibleItems.count;
+        [_visibleItems addObject:child];
+        [_visibleParents addObject:parent ?: (id)[NSNull null]];
+        [_rowViews addObject:[[NSView alloc] init]];
         if (hasViewDelegate) {
             NSView *cell = [dg outlineView:self viewForTableColumn:col item:child];
+            firstCell = cell;
             content = cell ? [cell _gtkWidget] : NULL;
             if (content) {
                 /* The cell views are cached by the delegate; detach from any previous row */
@@ -630,13 +661,20 @@ static void _cr_outline_disclosure_cb(GtkWidget *button, gpointer user_data);
             gtk_box_append(GTK_BOX(outer), hbox);
         }
         int firstMargin = (int)(depth * indent) + 4;
+        if (content) {
+            /* the delegate's cells are reused between rows */
+            if (group) gtk_widget_add_css_class(content, "cr-outline-group");
+            else gtk_widget_remove_css_class(content, "cr-outline-group");
+        }
 
-        if (expandable) {
+        if (group) {
+            /* no arrow, and no room for one: the title sits at the left edge */
+        } else if (expandable) {
             GtkWidget *arrow = gtk_button_new_from_icon_name([self isItemExpanded:child] ? "pan-down-symbolic"
                                                                                        : "pan-end-symbolic");
             gtk_button_set_has_frame(GTK_BUTTON(arrow), FALSE);
             gtk_widget_set_focusable(arrow, FALSE);
-            g_object_set_data(G_OBJECT(arrow), "cr-row", GINT_TO_POINTER((int)_visibleItems.count + 1));
+            g_object_set_data(G_OBJECT(arrow), "cr-row", GINT_TO_POINTER((int)rowIndex + 1));
             g_signal_connect(arrow, "clicked", G_CALLBACK(_cr_outline_disclosure_cb), (__bridge void *)self);
             gtk_box_append(GTK_BOX(hbox), arrow);
         } else {
@@ -645,11 +683,11 @@ static void _cr_outline_disclosure_cb(GtkWidget *button, gpointer user_data);
             gtk_image_set_pixel_size(GTK_IMAGE(spacer), 16);
             gtk_box_append(GTK_BOX(hbox), spacer);
         }
-        gtk_widget_set_margin_start(gtk_widget_get_first_child(hbox), firstMargin);
         if (content) {
             gtk_box_append(GTK_BOX(hbox), content);
             g_object_unref(content);
         }
+        gtk_widget_set_margin_start(gtk_widget_get_first_child(hbox), group ? 12 : firstMargin);
         if (otherColumns) {
             for (NSTableColumn *oc in _columns) {
                 if (oc == col) continue;
@@ -669,13 +707,21 @@ static void _cr_outline_disclosure_cb(GtkWidget *button, gpointer user_data);
             }
         }
         gtk_list_box_append(GTK_LIST_BOX(_listBox), outer);
+        if (group) {
+            /* a section title is not a row one can select */
+            GtkWidget *lbrow = gtk_widget_get_parent(outer);
+            if (lbrow && GTK_IS_LIST_BOX_ROW(lbrow)) {
+                gtk_list_box_row_set_selectable(GTK_LIST_BOX_ROW(lbrow), FALSE);
+                gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(lbrow), FALSE);
+            }
+        }
 
-        [_visibleItems addObject:child];
-        [_visibleParents addObject:parent ?: (id)[NSNull null]];
+        _rowViews[rowIndex] = firstCell ?: [[NSView alloc] init];
         _rowCount++;
 
-        if (expandable && [self isItemExpanded:child]) {
-            [self _appendOutlineChildrenOf:child depth:depth + 1];
+        /* a group row (a section title) always shows what is below it */
+        if (expandable && (group || [self isItemExpanded:child])) {
+            [self _appendOutlineChildrenOf:child depth:group ? depth : depth + 1];
         }
     }
 }
@@ -1755,6 +1801,10 @@ static void _cr_file_dialog_done_cb(GObject *source, GAsyncResult *res, gpointer
 
 @end
 
+@interface NSImage (CRGenericIcons)
++ (NSImage *)_genericFolderIcon;
+@end
+
 @implementation NSWorkspace
 
 + (NSWorkspace *)sharedWorkspace {
@@ -1772,6 +1822,9 @@ static void _cr_file_dialog_done_cb(GObject *source, GAsyncResult *res, gpointer
 }
 
 - (NSImage *)iconForFileType:(NSString *)fileType {
+    if (!fileType || [fileType isEqualToString:@"public.folder"] || [fileType isEqualToString:@"fldr"]) {
+        return [NSImage _genericFolderIcon];
+    }
     return [NSImage imageNamed:fileType ?: @"folder"];
 }
 

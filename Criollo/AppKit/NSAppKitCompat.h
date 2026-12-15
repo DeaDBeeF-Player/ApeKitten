@@ -398,6 +398,8 @@ extern NSString *const NSViewBoundsDidChangeNotification;
 @property (nonatomic, assign, getter=isSelected) BOOL selected;
 @property (nonatomic, assign, getter=isEmphasized) BOOL emphasized;
 - (id)viewAtColumn:(NSInteger)column;
+/* Criollo: the cell view of the row's first column (the tables keep no other row objects) */
+@property (nonatomic, strong) NSView *_firstCellView;
 @end
 
 typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {

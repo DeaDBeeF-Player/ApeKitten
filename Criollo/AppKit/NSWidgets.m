@@ -399,6 +399,47 @@ static cairo_surface_t *_cr_pixbuf_to_cairo_surface(GdkPixbuf *pb) {
     return self;
 }
 
+/* The generic folder icon (the file type icon of a folder): a red folder, as macOS draws it */
++ (NSImage *)_genericFolderIcon {
+    static NSImage *icon;
+    if (icon) return icon;
+    const int W = 56, H = 56; /* 2x of 28 points */
+    NSImage *img = [[NSImage alloc] initWithSize:NSMakeSize(28, 28)];
+    cairo_surface_destroy(img->_surface);
+    img->_surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, W, H);
+    cairo_t *cr = cairo_create(img->_surface);
+    /* the back with its tab, then the front: both rounded */
+    double r = 5.0;
+    cairo_set_source_rgb(cr, 0.80, 0.22, 0.20);
+    cairo_new_sub_path(cr);
+    cairo_arc(cr, 6 + r, 8 + r, r, M_PI, 1.5 * M_PI);
+    cairo_arc(cr, 24 - r, 8 + r, r, 1.5 * M_PI, 2 * M_PI);
+    cairo_line_to(cr, 24, 12);
+    cairo_line_to(cr, 50 - r, 12);
+    cairo_arc(cr, 50 - r, 12 + r, r, 1.5 * M_PI, 2 * M_PI);
+    cairo_line_to(cr, 50, 46 - r);
+    cairo_arc(cr, 50 - r, 46 - r, r, 0, 0.5 * M_PI);
+    cairo_arc(cr, 6 + r, 46 - r, r, 0.5 * M_PI, M_PI);
+    cairo_close_path(cr);
+    cairo_fill(cr);
+    cairo_pattern_t *grad = cairo_pattern_create_linear(0, 18, 0, 46);
+    cairo_pattern_add_color_stop_rgb(grad, 0, 0.95, 0.38, 0.34);
+    cairo_pattern_add_color_stop_rgb(grad, 1, 0.85, 0.24, 0.22);
+    cairo_set_source(cr, grad);
+    cairo_new_sub_path(cr);
+    cairo_arc(cr, 6 + r, 18 + r, r, M_PI, 1.5 * M_PI);
+    cairo_arc(cr, 50 - r, 18 + r, r, 1.5 * M_PI, 2 * M_PI);
+    cairo_arc(cr, 50 - r, 46 - r, r, 0, 0.5 * M_PI);
+    cairo_arc(cr, 6 + r, 46 - r, r, 0.5 * M_PI, M_PI);
+    cairo_close_path(cr);
+    cairo_fill(cr);
+    cairo_pattern_destroy(grad);
+    cairo_destroy(cr);
+    cairo_surface_flush(img->_surface);
+    icon = img;
+    return icon;
+}
+
 - (instancetype)initWithContentsOfFile:(NSString *)fileName {
     NSData *d = fileName ? [NSData dataWithContentsOfFile:fileName] : nil;
     return d ? [self initWithData:d] : nil;
