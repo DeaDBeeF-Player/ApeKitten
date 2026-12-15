@@ -37,6 +37,9 @@
 - (NSString *)pathForResource:(NSString *)name ofType:(NSString *)ext;
 - (NSURL *)URLForResource:(NSString *)name withExtension:(NSString *)ext;
 - (id)objectForInfoDictionaryKey:(NSString *)key;
+/* Directories searched for resources, after the directory of the program. A program has no bundle on Linux, so it
+   says where its installed resources are; $CRIOLLO_RESOURCE_PATH (colon separated) adds more, for development. */
++ (void)addResourceDirectory:(NSString *)path;
 - (NSString *)localizedStringForKey:(NSString *)key value:(NSString *)value table:(NSString *)tableName;
 @end
 

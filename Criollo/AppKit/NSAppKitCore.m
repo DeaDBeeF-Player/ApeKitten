@@ -1512,6 +1512,15 @@ GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *retainedIt
             NSButton *button = [NSButton buttonWithTitle:item.label ?: @"" target:item.target action:item.action];
             GtkWidget *bw = [button _gtkWidget];
             if (bw) gtk_widget_add_css_class(bw, "cr-toolbar-item");
+            /* An item with a picture shows it above its label, like the preferences toolbars of macOS */
+            GtkWidget *icon = (bw && item.image) ? _cr_image_widget_for_nsimage(item.image, 0) : NULL;
+            if (icon) {
+                GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+                gtk_box_append(GTK_BOX(box), icon);
+                gtk_box_append(GTK_BOX(box), gtk_label_new(item.label ? [item.label UTF8String] : ""));
+                gtk_button_set_child(GTK_BUTTON(bw), box);
+                gtk_widget_add_css_class(bw, "cr-with-icon");
+            }
             if (bw && selectable && [selectable containsObject:ident]) {
                 g_object_set_data_full(G_OBJECT(bw), "cr-toolbar-ident", g_strdup([ident UTF8String]), g_free);
                 g_signal_connect(bw, "clicked", G_CALLBACK(_cr_toolbar_item_clicked_cb), (__bridge void *)toolbar);

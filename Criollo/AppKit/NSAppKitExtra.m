@@ -816,7 +816,7 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
 /* --- NSSegmentedControl (GTK4 linked GtkBox of GtkToggleButton) --- */
 
 /* Creates a GdkTexture-backed GtkImage from an NSImage (cairo ARGB32 surface), or NULL. */
-static GtkWidget *_cr_image_widget_for_nsimage(NSImage *image, int pixelSize) {
+GtkWidget *_cr_image_widget_for_nsimage(NSImage *image, int pixelSize) {
     if (!image) return NULL;
     cairo_surface_t *surf = (cairo_surface_t *)[image CGImageForProposedRect:NULL context:nil hints:nil];
     if (!surf || cairo_surface_get_type(surf) != CAIRO_SURFACE_TYPE_IMAGE) return NULL;

@@ -367,8 +367,63 @@ static cairo_surface_t *_cr_pixbuf_to_cairo_surface(GdkPixbuf *pb) {
     CGContextRestoreGState(cg);
 }
 
+/* Makes every pixel of a template image the given colour, keeping its alpha (what AppKit does when it draws one) */
+static void _cr_tint_surface(cairo_surface_t *surf, NSColor *color) {
+    if (!surf || cairo_surface_get_type(surf) != CAIRO_SURFACE_TYPE_IMAGE) return;
+    CGFloat r = 0, g = 0, b = 0, a = 1;
+    [color getRed:&r green:&g blue:&b alpha:&a];
+    cairo_surface_flush(surf);
+    int w = cairo_image_surface_get_width(surf), h = cairo_image_surface_get_height(surf);
+    int stride = cairo_image_surface_get_stride(surf);
+    unsigned char *data = cairo_image_surface_get_data(surf);
+    for (int y = 0; y < h; y++) {
+        uint32_t *row = (uint32_t *)(data + y * stride);
+        for (int x = 0; x < w; x++) {
+            unsigned int alpha = row[x] >> 24;
+            /* premultiplied */
+            row[x] = (alpha << 24) | ((unsigned int)(r * alpha + 0.5) << 16) | ((unsigned int)(g * alpha + 0.5) << 8)
+                   | (unsigned int)(b * alpha + 0.5);
+        }
+    }
+    cairo_surface_mark_dirty(surf);
+}
+
+/* The picture files of the program, which are PNGs: "name@2x.png" (twice the pixels of the size in points) or
+   "name.png", found in the resource directories. A name may carry ".pdf" or ".png", as AppKit allows no extension
+   for some and programs have PDFs for others; PDFs are converted to PNGs when the program is built. */
+static NSImage *_cr_load_named_image(NSString *name) {
+    NSString *base = name;
+    if ([base hasSuffix:@".pdf"] || [base hasSuffix:@".png"]) base = [base substringToIndex:base.length - 4];
+    NSBundle *bundle = [NSBundle mainBundle];
+    NSString *path = [bundle pathForResource:[base stringByAppendingString:@"@2x"] ofType:@"png"];
+    CGFloat scale = 2.0;
+    if (!path) {
+        path = [bundle pathForResource:base ofType:@"png"];
+        scale = 1.0;
+    }
+    if (!path) return nil;
+    NSImage *img = [[NSImage alloc] initWithContentsOfFile:path];
+    if (!img) return nil;
+    img.size = NSMakeSize(img.size.width / scale, img.size.height / scale);
+    if ([base hasSuffix:@"Template"]) {
+        img.template = YES;
+        _cr_tint_surface(img->_surface, [NSColor labelColor]);
+    }
+    return img;
+}
+
 + (NSImage *)imageNamed:(NSString *)name {
     if (!name || name.length == 0) return nil;
+    static NSMutableDictionary<NSString *, NSImage *> *cache;
+    if (!cache) cache = [NSMutableDictionary dictionary];
+    NSImage *cached = cache[name];
+    if (cached) return cached;
+    NSImage *loaded = _cr_load_named_image(name);
+    if (loaded) {
+        cache[name] = loaded;
+        return loaded;
+    }
+    /* No file for it: a dot, so there is something to see and to click */
     return [self imageWithSize:NSMakeSize(16, 16)
                        flipped:NO
                 drawingHandler:^BOOL(NSRect dstRect) {

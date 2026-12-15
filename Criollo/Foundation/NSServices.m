@@ -337,11 +337,35 @@ static gboolean _cr_timer_cb(gpointer user_data) {
     return [NSURL fileURLWithPath:[self resourcePath]];
 }
 
+static NSMutableArray<NSString *> *g_resourceDirectories;
+
+/* The directories to look in, in order: from the environment, added by the program, the program's own */
+static NSArray<NSString *> *_cr_resource_directories(NSBundle *bundle) {
+    NSMutableArray<NSString *> *dirs = [NSMutableArray array];
+    const char *env = getenv("CRIOLLO_RESOURCE_PATH");
+    if (env && *env) {
+        for (NSString *d in [[NSString stringWithUTF8String:env] componentsSeparatedByString:@":"]) {
+            if (d.length > 0) [dirs addObject:d];
+        }
+    }
+    if (g_resourceDirectories) [dirs addObjectsFromArray:g_resourceDirectories];
+    [dirs addObject:[bundle resourcePath]];
+    return dirs;
+}
+
++ (void)addResourceDirectory:(NSString *)path {
+    if (!path || path.length == 0) return;
+    if (!g_resourceDirectories) g_resourceDirectories = [NSMutableArray array];
+    if (![g_resourceDirectories containsObject:path]) [g_resourceDirectories addObject:path];
+}
+
 - (NSString *)pathForResource:(NSString *)name ofType:(NSString *)ext {
     if (!name) return nil;
     NSString *fname = (ext && ext.length > 0) ? [NSString stringWithFormat:@"%@.%@", name, ext] : name;
-    NSString *p = [[self resourcePath] stringByAppendingPathComponent:fname];
-    if ([[NSFileManager defaultManager] fileExistsAtPath:p]) return p;
+    for (NSString *dir in _cr_resource_directories(self)) {
+        NSString *p = [dir stringByAppendingPathComponent:fname];
+        if ([[NSFileManager defaultManager] fileExistsAtPath:p]) return p;
+    }
     return nil;
 }
 
