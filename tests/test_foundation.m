@@ -295,6 +295,119 @@ static void test_foundation_extras_and_geometry(void) {
     ASSERT_DOUBLE_EQ(NSHeight(inset), 30.0, 1e-6);
 }
 
+@interface TestKVOChild : NSObject
+@property (nonatomic, assign, getter=isVisible) BOOL visible;
+@end
+
+@implementation TestKVOChild
+@end
+
+@interface TestKVOModel : NSObject
+@property (nonatomic, copy) NSString *title;
+@property (nonatomic, assign) NSInteger preset;
+@property (nonatomic, assign) double gain;
+@property (nonatomic, strong) TestKVOChild *child;
+@end
+
+@implementation TestKVOModel
+@end
+
+static void *kTestKVOCtx = &kTestKVOCtx;
+
+@interface TestKVOObserver : NSObject
+@property (nonatomic, assign) int count;
+@property (nonatomic, copy) NSString *lastKeyPath;
+@property (nonatomic, strong) id lastOld;
+@property (nonatomic, strong) id lastNew;
+@property (nonatomic, assign) void *lastContext;
+@end
+
+@implementation TestKVOObserver
+
+- (void)observeValueForKeyPath:(NSString *)keyPath
+                      ofObject:(id)object
+                        change:(NSDictionary<NSKeyValueChangeKey, id> *)change
+                       context:(void *)context {
+    (void)object;
+    _count++;
+    _lastKeyPath = keyPath;
+    _lastOld = [change objectForKey:NSKeyValueChangeOldKey];
+    _lastNew = [change objectForKey:NSKeyValueChangeNewKey];
+    _lastContext = context;
+}
+
+@end
+
+static void test_kvc_and_kvo(void) {
+    TestKVOModel *model = [[TestKVOModel alloc] init];
+    model.title = @"Initial";
+    model.preset = 1;
+    model.gain = 0.5;
+    TestKVOChild *c1 = [[TestKVOChild alloc] init];
+    c1.visible = NO;
+    model.child = c1;
+
+    /* KVC get/set */
+    ASSERT_STR_EQ([[model valueForKey:@"title"] UTF8String], "Initial");
+    [model setValue:@(7) forKey:@"preset"];
+    ASSERT_EQ(model.preset, 7);
+    ASSERT_EQ([[model valueForKeyPath:@"child.visible"] boolValue], NO);
+    [model setValue:@(YES) forKeyPath:@"child.visible"];
+    ASSERT_TRUE(c1.isVisible);
+
+    /* Single-key KVO with New + Old + Initial */
+    TestKVOObserver *obs = [[TestKVOObserver alloc] init];
+    [model addObserver:obs
+            forKeyPath:@"preset"
+               options:(NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld | NSKeyValueObservingOptionInitial)
+               context:kTestKVOCtx];
+    ASSERT_EQ(obs.count, 1);
+    ASSERT_EQ([obs.lastNew integerValue], 7);
+    ASSERT_TRUE(obs.lastContext == kTestKVOCtx);
+
+    /* isa-swizzling must hide the KVO subclass from [model class] */
+    ASSERT_TRUE([model class] == [TestKVOModel class]);
+
+    model.preset = 42;
+    ASSERT_EQ(obs.count, 2);
+    ASSERT_EQ([obs.lastOld integerValue], 7);
+    ASSERT_EQ([obs.lastNew integerValue], 42);
+
+    [model removeObserver:obs forKeyPath:@"preset" context:kTestKVOCtx];
+    model.preset = 99;
+    ASSERT_EQ(obs.count, 2);
+
+    /* Dotted keyPath KVO ("child.visible") + swapping intermediate child */
+    TestKVOObserver *pathObs = [[TestKVOObserver alloc] init];
+    [model addObserver:pathObs
+            forKeyPath:@"child.visible"
+               options:(NSKeyValueObservingOptionNew | NSKeyValueObservingOptionInitial)
+               context:kTestKVOCtx];
+    ASSERT_EQ(pathObs.count, 1);
+    ASSERT_TRUE([pathObs.lastNew boolValue] == YES);
+
+    c1.visible = NO;
+    ASSERT_EQ(pathObs.count, 2);
+    ASSERT_TRUE([pathObs.lastNew boolValue] == NO);
+
+    TestKVOChild *c2 = [[TestKVOChild alloc] init];
+    c2.visible = YES;
+    model.child = c2;
+    ASSERT_EQ(pathObs.count, 3);
+    ASSERT_TRUE([pathObs.lastNew boolValue] == YES);
+
+    /* Old child changes should no longer notify; new child should */
+    c1.visible = YES;
+    ASSERT_EQ(pathObs.count, 3);
+    c2.visible = NO;
+    ASSERT_EQ(pathObs.count, 4);
+    ASSERT_TRUE([pathObs.lastNew boolValue] == NO);
+
+    [model removeObserver:pathObs forKeyPath:@"child.visible" context:kTestKVOCtx];
+    c2.visible = YES;
+    ASSERT_EQ(pathObs.count, 4);
+}
+
 void run_foundation_tests(void) {
     RUN_TEST(test_nsobject_basics);
     RUN_TEST(test_nsstring_tiny_literals);
@@ -306,4 +419,5 @@ void run_foundation_tests(void) {
     RUN_TEST(test_keyed_archiver_roundtrip);
     RUN_TEST(test_user_defaults_persistence);
     RUN_TEST(test_foundation_extras_and_geometry);
+    RUN_TEST(test_kvc_and_kvo);
 }

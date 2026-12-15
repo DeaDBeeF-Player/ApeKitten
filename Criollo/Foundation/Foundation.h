@@ -17,3 +17,4 @@
 #import <Foundation/NSServices.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSExtra.h>
+#import <Foundation/NSKeyValueObserving.h>

@@ -416,6 +416,86 @@ static IMP lookup_method_in_class(Class cls, SEL sel) {
     return NULL;
 }
 
+const char *class_getMethodTypeEncoding(Class cls, SEL sel) {
+    const char *target = (sel && sel->name) ? sel->name : NULL;
+    if (!cls || !target) return NULL;
+    for (Class c = cls; c != NULL; c = c->super_class) {
+        for (struct objc_method_list *ml = c->methods; ml != NULL; ml = ml->next) {
+            for (int32_t i = 0; i < ml->count; i++) {
+                SEL m_sel = ml->methods[i].sel;
+                if (m_sel && m_sel->name && strcmp(m_sel->name, target) == 0) {
+                    return m_sel->types;
+                }
+            }
+        }
+    }
+    return NULL;
+}
+
+Class object_setClass(id obj, Class cls) {
+    if (!obj || is_tagged_pointer(obj) || !cls) return Nil;
+    Class prev = obj->isa;
+    obj->isa = cls;
+    return prev;
+}
+
+Class objc_allocateClassPair(Class superclass, const char *name, size_t extraBytes) {
+    if (!name || objc_getClass(name) != Nil) return Nil;
+    if (superclass) resolve_class(superclass);
+
+    struct objc_class *cls = (struct objc_class *)calloc(1, sizeof(struct objc_class));
+    struct objc_class *meta = (struct objc_class *)calloc(1, sizeof(struct objc_class));
+    if (!cls || !meta) {
+        free(cls);
+        free(meta);
+        return Nil;
+    }
+
+    char *dupName = strdup(name);
+    cls->isa = meta;
+    cls->super_class = superclass;
+    cls->name = dupName;
+    cls->instance_size = (superclass ? superclass->instance_size : (int64_t)sizeof(void *)) + (int64_t)extraBytes;
+    cls->info = OBJC_CLASS_INFO_RESOLVED | OBJC_CLASS_INFO_INITIALIZED;
+
+    meta->isa = superclass && superclass->isa ? superclass->isa->isa : meta;
+    meta->super_class = superclass ? superclass->isa : cls;
+    meta->name = dupName;
+    meta->instance_size = (int64_t)sizeof(struct objc_class);
+    meta->info = OBJC_CLASS_INFO_META | OBJC_CLASS_INFO_RESOLVED | OBJC_CLASS_INFO_INITIALIZED;
+
+    return cls;
+}
+
+void objc_registerClassPair(Class cls) {
+    if (cls) {
+        register_class_ptr(cls);
+    }
+}
+
+BOOL class_addMethod(Class cls, SEL name, IMP imp, const char *types) {
+    if (!cls || !name || !name->name || !imp) return NO;
+    if (lookup_method_own_class(cls, name->name) != NULL) return NO;
+
+    struct objc_method_list *ml = (struct objc_method_list *)calloc(
+        1, sizeof(struct objc_method_list) + sizeof(struct objc_method));
+    struct objc_selector *sel = (struct objc_selector *)calloc(1, sizeof(struct objc_selector));
+    if (!ml || !sel) {
+        free(ml);
+        free(sel);
+        return NO;
+    }
+    sel->name = strdup(name->name);
+    sel->types = types ? strdup(types) : "";
+    ml->count = 1;
+    ml->methods[0].imp = imp;
+    ml->methods[0].sel = sel;
+    ml->methods[0].types = sel->types;
+    ml->next = cls->methods;
+    cls->methods = ml;
+    return YES;
+}
+
 static void ensure_class_initialized(Class cls) {
     if (!cls || (cls->info & OBJC_CLASS_INFO_META) || (cls->info & OBJC_CLASS_INFO_INITIALIZED)) {
         return;
