@@ -21,6 +21,7 @@ NSString *const NSImageNameMultipleDocuments = @"NSMultipleDocuments";
 NSString *const NSAppearanceNameAqua = @"NSAppearanceNameAqua";
 NSString *const NSAppearanceNameDarkAqua = @"NSAppearanceNameDarkAqua";
 
+NSString *const NSWindowWillCloseNotification = @"NSWindowWillCloseNotification";
 NSString *const NSWindowDidBecomeKeyNotification = @"NSWindowDidBecomeKeyNotification";
 NSString *const NSWindowDidResignKeyNotification = @"NSWindowDidResignKeyNotification";
 NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChangeOcclusionStateNotification";

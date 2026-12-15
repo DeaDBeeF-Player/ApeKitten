@@ -1666,6 +1666,14 @@ static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
     }
 }
 
+/* The close button of the title bar: ask the delegate, then hide. Returning TRUE stops GTK from destroying it. */
+static gboolean _cr_window_close_request_cb(GtkWindow *window, gpointer user_data) {
+    (void)window;
+    NSWindow *win = (__bridge NSWindow *)user_data;
+    [win performClose:nil];
+    return TRUE;
+}
+
 @implementation NSWindow
 
 - (instancetype)initWithContentRect:(NSRect)contentRect
@@ -1689,6 +1697,7 @@ static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
             gtk_window_set_resizable(GTK_WINDOW(_gtkWindow),
                                      (style & NSWindowStyleMaskResizable) ? TRUE : FALSE);
             g_signal_connect(_gtkWindow, "destroy", G_CALLBACK(_cr_window_destroy_cb), (__bridge void *)self);
+            g_signal_connect(_gtkWindow, "close-request", G_CALLBACK(_cr_window_close_request_cb), (__bridge void *)self);
 
             _rootBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
             gtk_window_set_child(GTK_WINDOW(_gtkWindow), _rootBox);
@@ -2008,10 +2017,30 @@ static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
     return NO;
 }
 
+/* Closing hides the window instead of destroying its GTK window, so the same NSWindow can be shown again:
+   window controllers keep their window (releasedWhenClosed = NO) and call showWindow: later. */
 - (void)close {
-    if (_gtkWindow) {
-        gtk_window_destroy(GTK_WINDOW(_gtkWindow));
+    if (!_gtkWindow || !gtk_widget_get_visible(_gtkWindow)) return;
+    NSNotification *note = [NSNotification notificationWithName:NSWindowWillCloseNotification object:self];
+    id delegate = self.delegate;
+    if ([delegate respondsToSelector:@selector(windowWillClose:)]) {
+        [delegate windowWillClose:note];
     }
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowWillCloseNotification object:self];
+    gtk_widget_set_visible(_gtkWindow, FALSE);
+    if (_countedOpen) {
+        _countedOpen = NO;
+        _CRAppWindowClosed();
+    }
+}
+
+- (void)performClose:(id)sender {
+    id delegate = self.delegate;
+    if ([delegate respondsToSelector:@selector(windowShouldClose:)] && ![delegate windowShouldClose:self]) {
+        return;
+    }
+    (void)sender;
+    [self close];
 }
 
 @end

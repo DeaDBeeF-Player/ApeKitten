@@ -325,6 +325,7 @@ extern NSString *const NSImageNameMultipleDocuments;
 extern NSString *const NSAppearanceNameAqua;
 extern NSString *const NSAppearanceNameDarkAqua;
 
+extern NSString *const NSWindowWillCloseNotification;
 extern NSString *const NSWindowDidBecomeKeyNotification;
 extern NSString *const NSWindowDidResignKeyNotification;
 extern NSString *const NSWindowDidChangeOcclusionStateNotification;

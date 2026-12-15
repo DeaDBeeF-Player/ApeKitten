@@ -112,6 +112,7 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
 - (NSRect)frameRectForContentRect:(NSRect)contentRect;
 - (BOOL)makeFirstResponder:(NSResponder *)responder;
 - (void)close;
+- (void)performClose:(id)sender;
 - (void)setFrame:(NSRect)frameRect display:(BOOL)flag;
 - (void)setFrame:(NSRect)frameRect display:(BOOL)displayFlag animate:(BOOL)animateFlag;
 - (void)setContentSize:(NSSize)size;
