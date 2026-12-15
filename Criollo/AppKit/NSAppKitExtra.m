@@ -1026,6 +1026,8 @@ GtkWidget *_cr_trimmed_image_widget_for_nsimage(NSImage *image, int size, NSColo
 
 static void _cr_segment_clicked_cb(GtkWidget *button, gpointer user_data);
 
+static void _cr_seg_release_image(gpointer p) { if (p) (void)CFBridgingRelease(p); }
+
 @implementation NSSegmentedControl {
     NSInteger _segmentCount;
     NSInteger _selectedSegment;
@@ -1201,6 +1203,14 @@ static void _cr_segment_clicked_cb(GtkWidget *button, gpointer user_data);
     GtkWidget *b = [self _buttonForSegment:segment];
     if (!b || !GTK_IS_BUTTON(b)) return;
     GtkWidget *img = _cr_image_widget_for_nsimage(image, 16);
+    /* kept to build the picture again after a theme change (a widget holds a copy of the pixels) */
+    g_object_set_data_full(G_OBJECT(b), "cr-seg-image", image ? (void *)CFBridgingRetain(image) : NULL,
+                           image ? _cr_seg_release_image : NULL);
+    if (image && !g_object_get_data(G_OBJECT(_gtkWidget), "cr-theme-observer")) {
+        g_object_set_data(G_OBJECT(_gtkWidget), "cr-theme-observer", GINT_TO_POINTER(1));
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(_themeChanged)
+                                                     name:@"NSSystemColorsDidChangeNotification" object:nil];
+    }
     if (img) {
         gtk_button_set_child(GTK_BUTTON(b), img);
     } else {
@@ -1208,6 +1218,20 @@ static void _cr_segment_clicked_cb(GtkWidget *button, gpointer user_data);
         NSString *label = (segment >= 0 && (NSUInteger)segment < _labels.count) ? _labels[(NSUInteger)segment] : @"";
         gtk_button_set_label(GTK_BUTTON(b), [label UTF8String]);
     }
+}
+
+- (void)_themeChanged {
+    for (NSInteger i = 0; i < _segmentCount; i++) {
+        GtkWidget *b = [self _buttonForSegment:i];
+        NSImage *image = b ? (__bridge NSImage *)g_object_get_data(G_OBJECT(b), "cr-seg-image") : nil;
+        if (!image || !GTK_IS_BUTTON(b)) continue;
+        GtkWidget *img = _cr_image_widget_for_nsimage(image, 16);
+        if (img) gtk_button_set_child(GTK_BUTTON(b), img);
+    }
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
 - (void)setEnabled:(BOOL)flag forSegment:(NSInteger)segment {
