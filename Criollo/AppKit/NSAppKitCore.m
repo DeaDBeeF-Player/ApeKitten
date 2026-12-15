@@ -1703,6 +1703,23 @@ NSPasteboardName const NSPasteboardNameDrag = @"NSDragPboard";
 
 @end
 
+/* A URL is written to a pasteboard as a file URL (what the file drops of other programs carry) */
+@implementation NSURL (NSPasteboardSupport)
+
+- (NSArray<NSPasteboardType> *)writableTypesForPasteboard:(NSPasteboard *)pasteboard {
+    (void)pasteboard;
+    return @[ NSPasteboardTypeFileURL ];
+}
+
+- (id)pasteboardPropertyListForType:(NSPasteboardType)type {
+    if ([type isEqualToString:NSPasteboardTypeFileURL]) {
+        return [self absoluteString];
+    }
+    return nil;
+}
+
+@end
+
 @implementation NSDraggingItem
 
 - (instancetype)initWithPasteboardWriter:(id<NSPasteboardWriting>)pasteboardWriter {
