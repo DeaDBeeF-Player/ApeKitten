@@ -18,6 +18,8 @@ typedef NS_ENUM(NSUInteger, NSEventType) {
     NSEventTypeRightMouseUp     = 4,
     NSEventTypeMouseMoved       = 5,
     NSEventTypeLeftMouseDragged = 6,
+    NSEventTypeMouseEntered     = 8,
+    NSEventTypeMouseExited      = 9,
     NSEventTypeKeyDown          = 10,
     NSEventTypeKeyUp            = 11,
     NSEventTypeScrollWheel      = 22
@@ -46,7 +48,10 @@ typedef NS_ENUM(NSUInteger, NSEventType) {
 - (void)mouseUp:(NSEvent *)event;
 - (void)mouseDragged:(NSEvent *)event;
 - (void)mouseMoved:(NSEvent *)event;
+- (void)mouseEntered:(NSEvent *)event;
+- (void)mouseExited:(NSEvent *)event;
 - (void)rightMouseDown:(NSEvent *)event;
+- (void)rightMouseUp:(NSEvent *)event;
 - (void)scrollWheel:(NSEvent *)event;
 - (void)keyDown:(NSEvent *)event;
 - (void)keyUp:(NSEvent *)event;

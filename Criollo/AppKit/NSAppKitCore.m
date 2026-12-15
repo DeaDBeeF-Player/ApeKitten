@@ -21,8 +21,17 @@
 - (void)mouseMoved:(NSEvent *)event {
     if (_nextResponder) [_nextResponder mouseMoved:event];
 }
+- (void)mouseEntered:(NSEvent *)event {
+    if (_nextResponder) [_nextResponder mouseEntered:event];
+}
+- (void)mouseExited:(NSEvent *)event {
+    if (_nextResponder) [_nextResponder mouseExited:event];
+}
 - (void)rightMouseDown:(NSEvent *)event {
     if (_nextResponder) [_nextResponder rightMouseDown:event];
+}
+- (void)rightMouseUp:(NSEvent *)event {
+    if (_nextResponder) [_nextResponder rightMouseUp:event];
 }
 - (void)scrollWheel:(NSEvent *)event {
     if (_nextResponder) [_nextResponder scrollWheel:event];
@@ -637,6 +646,68 @@ GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *retainedIt
 NSPasteboardType const NSPasteboardTypeString = @"public.utf8-plain-text";
 NSPasteboardType const NSPasteboardTypeFileURL = @"public.file-url";
 NSPasteboardName const NSPasteboardNameGeneral = @"NSGeneralPboard";
+NSPasteboardName const NSPasteboardNameDrag = @"NSDragPboard";
+
+@implementation NSString (NSPasteboardSupport)
+
+- (NSArray<NSPasteboardType> *)writableTypesForPasteboard:(NSPasteboard *)pasteboard {
+    (void)pasteboard;
+    return @[ NSPasteboardTypeString ];
+}
+
+- (id)pasteboardPropertyListForType:(NSPasteboardType)type {
+    if ([type isEqualToString:NSPasteboardTypeString]) {
+        return self;
+    }
+    return nil;
+}
+
++ (NSArray<NSPasteboardType> *)readableTypesForPasteboard:(NSPasteboard *)pasteboard {
+    (void)pasteboard;
+    return @[ NSPasteboardTypeString ];
+}
+
+- (instancetype)initWithPasteboardPropertyList:(id)propertyList ofType:(NSPasteboardType)type {
+    (void)type;
+    if ([propertyList isKindOfClass:[NSString class]]) {
+        return [(NSString *)propertyList copy];
+    }
+    return nil;
+}
+
+@end
+
+@implementation NSDraggingItem
+
+- (instancetype)initWithPasteboardWriter:(id<NSPasteboardWriting>)pasteboardWriter {
+    self = [super init];
+    if (self) {
+        _item = pasteboardWriter;
+        _draggingFrame = NSZeroRect;
+    }
+    return self;
+}
+
+@end
+
+@implementation NSDraggingSession {
+    NSPasteboard *_draggingPasteboard;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _draggingPasteboard = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
+        _draggingSourceOperationMask = NSDragOperationCopy | NSDragOperationMove;
+    }
+    return self;
+}
+
+- (NSPasteboard *)draggingPasteboard {
+    return _draggingPasteboard;
+}
+
+@end
 
 @implementation NSPasteboard {
     NSString *_name;

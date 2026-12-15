@@ -195,12 +195,91 @@ static void _cr_view_pressed_cb(GtkGestureClick *gesture, int n_press, double x,
     }
 }
 
-static gboolean _cr_view_key_pressed_cb(GtkEventControllerKey *ctrl, guint keyval, guint keycode,
-                                        GdkModifierType state, gpointer user_data) {
+static void _cr_view_released_cb(GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data) {
+    NSView *view = (__bridge NSView *)user_data;
+    NSEvent *ev = [[NSEvent alloc] init];
+    guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
+    ev.clickCount = (NSInteger)n_press;
+    double h = (double)gtk_widget_get_height([view _gtkWidget]);
+    ev.locationInWindow = NSMakePoint(x, h - y);
+    if (btn == 3) {
+        ev.type = NSEventTypeRightMouseUp;
+        [view rightMouseUp:ev];
+    } else {
+        ev.type = NSEventTypeLeftMouseUp;
+        [view mouseUp:ev];
+    }
+}
+
+static void _cr_view_drag_begin_cb(GtkGestureDrag *gesture, double start_x, double start_y, gpointer user_data) {
+    (void)gesture;
+    NSView *view = (__bridge NSView *)user_data;
+    view->_dragStartX = start_x;
+    view->_dragStartY = start_y;
+    view->_lastDragOffsetX = 0.0;
+    view->_lastDragOffsetY = 0.0;
+}
+
+static void _cr_view_drag_update_cb(GtkGestureDrag *gesture, double offset_x, double offset_y, gpointer user_data) {
+    (void)gesture;
+    NSView *view = (__bridge NSView *)user_data;
+    NSEvent *ev = [[NSEvent alloc] init];
+    ev.type = NSEventTypeLeftMouseDragged;
+    double h = (double)gtk_widget_get_height([view _gtkWidget]);
+    double curX = view->_dragStartX + offset_x;
+    double curY = view->_dragStartY + offset_y;
+    ev.locationInWindow = NSMakePoint(curX, h - curY);
+    ev.deltaX = offset_x - view->_lastDragOffsetX;
+    ev.deltaY = offset_y - view->_lastDragOffsetY;
+    view->_lastDragOffsetX = offset_x;
+    view->_lastDragOffsetY = offset_y;
+    [view mouseDragged:ev];
+}
+
+static void _cr_view_motion_cb(GtkEventControllerMotion *ctrl, double x, double y, gpointer user_data) {
     (void)ctrl;
     NSView *view = (__bridge NSView *)user_data;
     NSEvent *ev = [[NSEvent alloc] init];
-    ev.type = NSEventTypeKeyDown;
+    ev.type = NSEventTypeMouseMoved;
+    double h = (double)gtk_widget_get_height([view _gtkWidget]);
+    ev.locationInWindow = NSMakePoint(x, h - y);
+    [view mouseMoved:ev];
+}
+
+static void _cr_view_enter_cb(GtkEventControllerMotion *ctrl, double x, double y, gpointer user_data) {
+    (void)ctrl;
+    NSView *view = (__bridge NSView *)user_data;
+    NSEvent *ev = [[NSEvent alloc] init];
+    ev.type = NSEventTypeMouseEntered;
+    double h = (double)gtk_widget_get_height([view _gtkWidget]);
+    ev.locationInWindow = NSMakePoint(x, h - y);
+    [view mouseEntered:ev];
+}
+
+static void _cr_view_leave_cb(GtkEventControllerMotion *ctrl, gpointer user_data) {
+    (void)ctrl;
+    NSView *view = (__bridge NSView *)user_data;
+    NSEvent *ev = [[NSEvent alloc] init];
+    ev.type = NSEventTypeMouseExited;
+    [view mouseExited:ev];
+}
+
+static gboolean _cr_view_scroll_cb(GtkEventControllerScroll *ctrl, double dx, double dy, gpointer user_data) {
+    (void)ctrl;
+    NSView *view = (__bridge NSView *)user_data;
+    NSEvent *ev = [[NSEvent alloc] init];
+    ev.type = NSEventTypeScrollWheel;
+    ev.scrollingDeltaX = dx;
+    ev.scrollingDeltaY = dy;
+    ev.deltaX = dx;
+    ev.deltaY = dy;
+    [view scrollWheel:ev];
+    return FALSE;
+}
+
+static NSEvent *_cr_make_key_event(NSEventType type, guint keyval, guint keycode, GdkModifierType state) {
+    NSEvent *ev = [[NSEvent alloc] init];
+    ev.type = type;
     ev.keyCode = (unsigned short)keycode;
     NSEventModifierFlags flags = 0;
     if (state & GDK_SHIFT_MASK) flags |= NSEventModifierFlagShift;
@@ -215,8 +294,22 @@ static gboolean _cr_view_key_pressed_cb(GtkEventControllerKey *ctrl, guint keyva
     } else {
         ev.characters = @"";
     }
-    [view keyDown:ev];
+    return ev;
+}
+
+static gboolean _cr_view_key_pressed_cb(GtkEventControllerKey *ctrl, guint keyval, guint keycode,
+                                        GdkModifierType state, gpointer user_data) {
+    (void)ctrl;
+    NSView *view = (__bridge NSView *)user_data;
+    [view keyDown:_cr_make_key_event(NSEventTypeKeyDown, keyval, keycode, state)];
     return FALSE;
+}
+
+static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, guint keycode,
+                                     GdkModifierType state, gpointer user_data) {
+    (void)ctrl;
+    NSView *view = (__bridge NSView *)user_data;
+    [view keyUp:_cr_make_key_event(NSEventTypeKeyUp, keyval, keycode, state)];
 }
 
 - (GtkWidget *)_createGtkWidget {
@@ -227,10 +320,27 @@ static gboolean _cr_view_key_pressed_cb(GtkEventControllerKey *ctrl, guint keyva
     GtkGesture *click = gtk_gesture_click_new();
     gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), 0);
     g_signal_connect(click, "pressed", G_CALLBACK(_cr_view_pressed_cb), (__bridge void *)self);
+    g_signal_connect(click, "released", G_CALLBACK(_cr_view_released_cb), (__bridge void *)self);
     gtk_widget_add_controller(area, GTK_EVENT_CONTROLLER(click));
+
+    GtkGesture *drag = gtk_gesture_drag_new();
+    g_signal_connect(drag, "drag-begin", G_CALLBACK(_cr_view_drag_begin_cb), (__bridge void *)self);
+    g_signal_connect(drag, "drag-update", G_CALLBACK(_cr_view_drag_update_cb), (__bridge void *)self);
+    gtk_widget_add_controller(area, GTK_EVENT_CONTROLLER(drag));
+
+    GtkEventController *motion = gtk_event_controller_motion_new();
+    g_signal_connect(motion, "motion", G_CALLBACK(_cr_view_motion_cb), (__bridge void *)self);
+    g_signal_connect(motion, "enter", G_CALLBACK(_cr_view_enter_cb), (__bridge void *)self);
+    g_signal_connect(motion, "leave", G_CALLBACK(_cr_view_leave_cb), (__bridge void *)self);
+    gtk_widget_add_controller(area, motion);
+
+    GtkEventController *scroll = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
+    g_signal_connect(scroll, "scroll", G_CALLBACK(_cr_view_scroll_cb), (__bridge void *)self);
+    gtk_widget_add_controller(area, scroll);
 
     GtkEventController *key = gtk_event_controller_key_new();
     g_signal_connect(key, "key-pressed", G_CALLBACK(_cr_view_key_pressed_cb), (__bridge void *)self);
+    g_signal_connect(key, "key-released", G_CALLBACK(_cr_view_key_released_cb), (__bridge void *)self);
     gtk_widget_add_controller(area, key);
     return area;
 }
@@ -361,6 +471,130 @@ static gboolean _cr_view_key_pressed_cb(GtkEventControllerKey *ctrl, guint keyva
 - (NSPoint)convertPoint:(NSPoint)point fromView:(NSView *)view {
     (void)view;
     return point;
+}
+
+- (NSArray<NSPasteboardType> *)registeredDraggedTypes {
+    return _registeredDraggedTypes ? [_registeredDraggedTypes copy] : @[];
+}
+
+static GdkDragAction _cr_drag_op_to_gdk(NSDragOperation op) {
+    if (op & NSDragOperationMove) return GDK_ACTION_MOVE;
+    if (op & NSDragOperationCopy) return GDK_ACTION_COPY;
+    if (op & NSDragOperationLink) return GDK_ACTION_LINK;
+    if (op != NSDragOperationNone) return GDK_ACTION_COPY;
+    return (GdkDragAction)0;
+}
+
+static GdkDragAction _cr_drop_enter_cb(GtkDropTarget *target, double x, double y, gpointer user_data) {
+    (void)target;
+    NSView *view = (__bridge NSView *)user_data;
+    if ([view respondsToSelector:@selector(draggingEntered:)]) {
+        NSDraggingSession *info = [[NSDraggingSession alloc] init];
+        double h = (double)gtk_widget_get_height([view _gtkWidget]);
+        info.draggingLocation = NSMakePoint(x, h - y);
+        NSDragOperation op = [(id<NSDraggingDestination>)view draggingEntered:(id<NSDraggingInfo>)info];
+        return _cr_drag_op_to_gdk(op);
+    }
+    return GDK_ACTION_COPY;
+}
+
+static GdkDragAction _cr_drop_motion_cb(GtkDropTarget *target, double x, double y, gpointer user_data) {
+    (void)target;
+    NSView *view = (__bridge NSView *)user_data;
+    if ([view respondsToSelector:@selector(draggingUpdated:)]) {
+        NSDraggingSession *info = [[NSDraggingSession alloc] init];
+        double h = (double)gtk_widget_get_height([view _gtkWidget]);
+        info.draggingLocation = NSMakePoint(x, h - y);
+        NSDragOperation op = [(id<NSDraggingDestination>)view draggingUpdated:(id<NSDraggingInfo>)info];
+        return _cr_drag_op_to_gdk(op);
+    }
+    return GDK_ACTION_COPY;
+}
+
+static void _cr_drop_leave_cb(GtkDropTarget *target, gpointer user_data) {
+    (void)target;
+    NSView *view = (__bridge NSView *)user_data;
+    if ([view respondsToSelector:@selector(draggingExited:)]) {
+        NSDraggingSession *info = [[NSDraggingSession alloc] init];
+        [(id<NSDraggingDestination>)view draggingExited:(id<NSDraggingInfo>)info];
+    }
+}
+
+static gboolean _cr_drop_drop_cb(GtkDropTarget *target, const GValue *value, double x, double y, gpointer user_data) {
+    (void)target;
+    NSView *view = (__bridge NSView *)user_data;
+    NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
+    if (value && G_VALUE_HOLDS_STRING(value)) {
+        const char *str = g_value_get_string(value);
+        if (str) {
+            [pb clearContents];
+            [pb setString:[NSString stringWithUTF8String:str] forType:NSPasteboardTypeString];
+        }
+    } else if (value && G_VALUE_HOLDS(value, GDK_TYPE_FILE_LIST)) {
+        GdkFileList *fl = (GdkFileList *)g_value_get_boxed(value);
+        GSList *files = fl ? gdk_file_list_get_files(fl) : NULL;
+        if (files && files->data) {
+            char *uri = g_file_get_uri(G_FILE(files->data));
+            if (uri) {
+                [pb clearContents];
+                [pb setString:[NSString stringWithUTF8String:uri] forType:NSPasteboardTypeFileURL];
+                g_free(uri);
+            }
+        }
+        if (files) g_slist_free(files);
+    }
+    if ([view respondsToSelector:@selector(performDragOperation:)]) {
+        NSDraggingSession *info = [[NSDraggingSession alloc] init];
+        double h = (double)gtk_widget_get_height([view _gtkWidget]);
+        info.draggingLocation = NSMakePoint(x, h - y);
+        return [(id<NSDraggingDestination>)view performDragOperation:(id<NSDraggingInfo>)info] ? TRUE : FALSE;
+    }
+    return FALSE;
+}
+
+- (void)registerForDraggedTypes:(NSArray<NSPasteboardType> *)newTypes {
+    [self unregisterDraggedTypes];
+    _registeredDraggedTypes = newTypes ? [newTypes copy] : @[];
+    if (!_gtkWidget || _registeredDraggedTypes.count == 0) return;
+
+    GType types[2] = { G_TYPE_STRING, GDK_TYPE_FILE_LIST };
+    GtkDropTarget *dt = gtk_drop_target_new(G_TYPE_INVALID,
+                                            (GdkDragAction)(GDK_ACTION_COPY | GDK_ACTION_MOVE));
+    gtk_drop_target_set_gtypes(dt, types, 2);
+    g_signal_connect(dt, "enter", G_CALLBACK(_cr_drop_enter_cb), (__bridge void *)self);
+    g_signal_connect(dt, "motion", G_CALLBACK(_cr_drop_motion_cb), (__bridge void *)self);
+    g_signal_connect(dt, "leave", G_CALLBACK(_cr_drop_leave_cb), (__bridge void *)self);
+    g_signal_connect(dt, "drop", G_CALLBACK(_cr_drop_drop_cb), (__bridge void *)self);
+    gtk_widget_add_controller(_gtkWidget, GTK_EVENT_CONTROLLER(dt));
+    _dropTarget = dt;
+}
+
+- (void)unregisterDraggedTypes {
+    if (_dropTarget && _gtkWidget) {
+        gtk_widget_remove_controller(_gtkWidget, GTK_EVENT_CONTROLLER(_dropTarget));
+        _dropTarget = NULL;
+    }
+    _registeredDraggedTypes = nil;
+}
+
+- (NSDraggingSession *)beginDraggingSessionWithItems:(NSArray<NSDraggingItem *> *)items
+                                               event:(NSEvent *)event
+                                              source:(id<NSDraggingSource>)source {
+    (void)source;
+    NSDraggingSession *session = [[NSDraggingSession alloc] init];
+    if (event) {
+        session.draggingLocation = event.locationInWindow;
+    }
+    NSPasteboard *pb = session.draggingPasteboard;
+    [pb clearContents];
+    NSMutableArray *writers = [NSMutableArray array];
+    for (NSDraggingItem *di in items) {
+        if (di.item) [writers addObject:di.item];
+    }
+    if (writers.count > 0) {
+        [pb writeObjects:writers];
+    }
+    return session;
 }
 
 @end

@@ -3,6 +3,7 @@
 
 #import <Foundation/Foundation.h>
 #import <AppKit/NSEvent.h>
+#import <AppKit/NSPasteboard.h>
 
 static const CGFloat NSViewNoIntrinsicMetric = -1.0;
 
@@ -48,6 +49,7 @@ typedef NS_ENUM(NSInteger, NSLayoutConstraintOrientation) {
 @property (nonatomic, assign) BOOL wantsLayer;
 @property (nonatomic, strong) CALayer *layer;
 @property (nonatomic, readonly, weak) NSView *superview;
+@property (nonatomic, readonly, copy) NSArray<NSPasteboardType> *registeredDraggedTypes;
 
 @property (nonatomic, readonly) NSLayoutXAxisAnchor *leadingAnchor;
 @property (nonatomic, readonly) NSLayoutXAxisAnchor *trailingAnchor;
@@ -67,6 +69,11 @@ typedef NS_ENUM(NSInteger, NSLayoutConstraintOrientation) {
 - (CALayer *)makeBackingLayer;
 - (void)viewDidChangeBackingProperties;
 - (NSPoint)convertPoint:(NSPoint)point fromView:(NSView *)view;
+- (void)registerForDraggedTypes:(NSArray<NSPasteboardType> *)newTypes;
+- (void)unregisterDraggedTypes;
+- (NSDraggingSession *)beginDraggingSessionWithItems:(NSArray<NSDraggingItem *> *)items
+                                               event:(NSEvent *)event
+                                              source:(id<NSDraggingSource>)source;
 
 @end
 

@@ -20,6 +20,12 @@ extern GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *ret
     __weak NSView *_superview;
     BOOL _wantsLayer;
     CALayer *_layer;
+    NSArray<NSPasteboardType> *_registeredDraggedTypes;
+    GtkDropTarget *_dropTarget;
+    double _dragStartX;
+    double _dragStartY;
+    double _lastDragOffsetX;
+    double _lastDragOffsetY;
 }
 - (GtkWidget *)_gtkWidget;
 - (GtkWidget *)_createGtkWidget;

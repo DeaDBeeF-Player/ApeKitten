@@ -9,6 +9,7 @@ typedef NSString *NSPasteboardName;
 extern NSPasteboardType const NSPasteboardTypeString;
 extern NSPasteboardType const NSPasteboardTypeFileURL;
 extern NSPasteboardName const NSPasteboardNameGeneral;
+extern NSPasteboardName const NSPasteboardNameDrag;
 
 @class NSPasteboard;
 
@@ -37,6 +38,31 @@ typedef NS_OPTIONS(NSUInteger, NSDragOperation) {
 - (NSPasteboard *)draggingPasteboard;
 - (NSPoint)draggingLocation;
 - (NSDragOperation)draggingSourceOperationMask;
+@end
+
+@interface NSDraggingItem : NSObject
+@property (nonatomic, readonly, strong) id<NSPasteboardWriting> item;
+@property (nonatomic, assign) NSRect draggingFrame;
+- (instancetype)initWithPasteboardWriter:(id<NSPasteboardWriting>)pasteboardWriter;
+@end
+
+@interface NSDraggingSession : NSObject <NSDraggingInfo>
+@property (nonatomic, readonly, strong) NSPasteboard *draggingPasteboard;
+@property (nonatomic, assign) NSPoint draggingLocation;
+@property (nonatomic, assign) NSDragOperation draggingSourceOperationMask;
+@end
+
+@protocol NSDraggingSource <NSObject>
+- (NSDragOperation)draggingSession:(NSDraggingSession *)session
+sourceOperationMaskForDraggingContext:(NSInteger)context;
+@end
+
+@protocol NSDraggingDestination <NSObject>
+@optional
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender;
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender;
+- (void)draggingExited:(id<NSDraggingInfo>)sender;
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender;
 @end
 
 @interface NSPasteboard : NSObject

@@ -639,6 +639,60 @@ static void test_window_menubar_and_toolbar(void) {
     pump_events(5);
 }
 
+@interface TestInteractiveView : NSView <NSDraggingDestination>
+@property (nonatomic, assign) int scrollCount;
+@property (nonatomic, assign) double lastScrollY;
+@property (nonatomic, assign) int dropCount;
+@property (nonatomic, copy) NSString *droppedString;
+@end
+
+@implementation TestInteractiveView
+
+- (void)scrollWheel:(NSEvent *)event {
+    _scrollCount++;
+    _lastScrollY = event.scrollingDeltaY;
+}
+
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+    (void)sender;
+    return NSDragOperationCopy;
+}
+
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    _dropCount++;
+    _droppedString = [[sender draggingPasteboard] stringForType:NSPasteboardTypeString];
+    return YES;
+}
+
+@end
+
+static void test_view_events_and_dnd(void) {
+    TestInteractiveView *view = [[TestInteractiveView alloc] initWithFrame:NSMakeRect(0, 0, 200, 150)];
+    [view registerForDraggedTypes:@[ NSPasteboardTypeString, NSPasteboardTypeFileURL ]];
+    ASSERT_EQ(view.registeredDraggedTypes.count, 2);
+
+    /* Simulate scroll event dispatch */
+    NSEvent *scrollEv = [[NSEvent alloc] init];
+    scrollEv.type = NSEventTypeScrollWheel;
+    scrollEv.scrollingDeltaY = -3.0;
+    [view scrollWheel:scrollEv];
+    ASSERT_EQ(view.scrollCount, 1);
+    ASSERT_DOUBLE_EQ(view.lastScrollY, -3.0, 1e-6);
+
+    /* Simulate dragging session & destination drop */
+    NSDraggingItem *di = [[NSDraggingItem alloc] initWithPasteboardWriter:(id<NSPasteboardWriting>)@"track.flac"];
+    NSDraggingSession *sess = [view beginDraggingSessionWithItems:@[ di ] event:scrollEv source:nil];
+    ASSERT_TRUE(sess != nil);
+    [sess.draggingPasteboard setString:@"track.flac" forType:NSPasteboardTypeString];
+    ASSERT_EQ([view draggingEntered:sess], (long long)NSDragOperationCopy);
+    ASSERT_TRUE([view performDragOperation:sess]);
+    ASSERT_EQ(view.dropCount, 1);
+    ASSERT_STR_EQ([view.droppedString UTF8String], "track.flac");
+
+    [view unregisterDraggedTypes];
+    ASSERT_EQ(view.registeredDraggedTypes.count, 0);
+}
+
 void run_appkit_tests(void) {
     RUN_TEST(test_nsapplication_singleton);
     RUN_TEST(test_nsalert_gtk_dialog_and_response);
@@ -647,4 +701,5 @@ void run_appkit_tests(void) {
     RUN_TEST(test_pasteboard_menus_fonts_and_containers);
     RUN_TEST(test_milestone5_tables_controls_and_panels);
     RUN_TEST(test_window_menubar_and_toolbar);
+    RUN_TEST(test_view_events_and_dnd);
 }
