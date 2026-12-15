@@ -38,8 +38,6 @@ typedef enum {
 @end
 
 @interface _CRAutoLayoutContainerView : NSView
-- (void)_addConstraint:(NSLayoutConstraint *)constraint;
-- (void)_solveAndAllocateWidth:(int)W height:(int)H;
 @end
 
 @implementation NSLayoutConstraint
@@ -79,8 +77,8 @@ typedef enum {
     } else if (v2 && v2.superview) {
         container = v2.superview;
     }
-    if (container && [container respondsToSelector:@selector(_addConstraint:)]) {
-        [(_CRAutoLayoutContainerView *)container _addConstraint:self];
+    if (container) {
+        [container _addConstraint:self];
     }
 }
 
@@ -190,17 +188,16 @@ typedef enum {
 
 @end
 
-/* --- NSView (GTK4 GtkDrawingArea by default) --- */
+/* --- NSView (a custom GTK4 layout widget by default, defined below) --- */
 
-static void _cr_view_draw_func(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer user_data) {
-    (void)area;
-    NSView *view = (__bridge NSView *)user_data;
-    NSRect rect = NSMakeRect(0.0, 0.0, (CGFloat)width, (CGFloat)height);
+typedef struct {
+    GtkWidget parent_instance;
+    void *objc_container; /* unretained back-pointer to the owning NSView */
+    gboolean has_draw;    /* the view's class overrides drawRect: */
+} _CRAutoLayoutGtkWidget;
 
-    _CRGraphicsContextPushCairo(cr, (CGFloat)height);
-    [view drawRect:rect];
-    _CRGraphicsContextPop();
-}
+static GType _cr_auto_layout_gtk_widget_get_type(void);
+static BOOL _cr_widget_is_view_container(GtkWidget *w);
 
 @implementation NSView
 
@@ -218,6 +215,7 @@ static void _cr_view_draw_func(GtkDrawingArea *area, cairo_t *cr, int width, int
     if (self) {
         [NSApplication sharedApplication];
         _frame = frameRect;
+        _designFrame = frameRect;
         _requestedWidth = -1;
         _requestedHeight = -1;
         _translatesAutoresizingMaskIntoConstraints = YES;
@@ -247,6 +245,10 @@ static void _cr_view_draw_func(GtkDrawingArea *area, cairo_t *cr, int width, int
     if (_gtkWidget) {
         if (GTK_IS_DRAWING_AREA(_gtkWidget)) {
             gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(_gtkWidget), NULL, NULL, NULL);
+        }
+        if (_cr_widget_is_view_container(_gtkWidget)) {
+            /* The widget can outlive this view (GTK may still hold a reference) */
+            ((_CRAutoLayoutGtkWidget *)_gtkWidget)->objc_container = NULL;
         }
         g_signal_handlers_disconnect_by_data(_gtkWidget, (__bridge void *)self);
         g_object_unref(_gtkWidget);
@@ -388,8 +390,12 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
 }
 
 - (GtkWidget *)_createGtkWidget {
-    GtkWidget *area = gtk_drawing_area_new();
-    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area), _cr_view_draw_func, (__bridge void *)self, NULL);
+    /* A layout widget: it hosts subviews, runs the constraint solver, and draws drawRect: */
+    _CRAutoLayoutGtkWidget *custom = g_object_new(_cr_auto_layout_gtk_widget_get_type(), NULL);
+    custom->objc_container = (__bridge void *)self;
+    custom->has_draw = (class_getMethodImplementation(object_getClass(self), @selector(drawRect:)) !=
+                        class_getMethodImplementation([NSView class], @selector(drawRect:)));
+    GtkWidget *area = GTK_WIDGET(custom);
     gtk_widget_set_focusable(area, TRUE);
 
     GtkGesture *click = gtk_gesture_click_new();
@@ -479,6 +485,13 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
         [_subviews addObject:view];
     }
     [view _setSuperview:self];
+
+    /* Only the layout widget hosts children; button, paned or box based views manage their own */
+    GtkWidget *child = [view _gtkWidget];
+    if (child && _cr_widget_is_view_container(_gtkWidget) && gtk_widget_get_parent(child) == NULL) {
+        gtk_widget_set_parent(child, _gtkWidget);
+        gtk_widget_queue_allocate(_gtkWidget);
+    }
 }
 
 - (void)addSubview:(NSView *)view positioned:(NSInteger)place relativeTo:(NSView *)otherView {
@@ -592,7 +605,14 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
 }
 
 - (NSRect)frame { return _frame; }
-- (void)setFrame:(NSRect)frame { _frame = frame; }
+- (void)setFrame:(NSRect)frame {
+    _frame = frame;
+    _designFrame = frame;
+    GtkWidget *parentWidget = _superview ? _superview->_gtkWidget : NULL;
+    if (_cr_widget_is_view_container(parentWidget)) {
+        gtk_widget_queue_allocate(parentWidget);
+    }
+}
 
 - (NSRect)bounds {
     if (_gtkWidget) {
@@ -825,11 +845,6 @@ static gboolean _cr_drop_drop_cb(GtkDropTarget *target, const GValue *value, dou
 /* --- Custom GTK4 Widget for Auto Layout Container (zero resize loops!) --- */
 
 typedef struct {
-    GtkWidget parent_instance;
-    void *objc_container; /* unretained back-pointer to _CRAutoLayoutContainerView */
-} _CRAutoLayoutGtkWidget;
-
-typedef struct {
     GtkWidgetClass parent_class;
 } _CRAutoLayoutGtkWidgetClass;
 
@@ -848,8 +863,26 @@ static void _cr_al_size_allocate(GtkWidget *widget, int width, int height, int b
     (void)baseline;
     _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
     if (self->objc_container && width > 1 && height > 1) {
-        _CRAutoLayoutContainerView *container = (__bridge _CRAutoLayoutContainerView *)self->objc_container;
-        [container _solveAndAllocateWidth:width height:height];
+        NSView *view = (__bridge NSView *)self->objc_container;
+        [view _layoutSubviewsWidth:width height:height];
+    }
+}
+
+static void _cr_al_snapshot(GtkWidget *widget, GtkSnapshot *snapshot) {
+    _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
+    int w = gtk_widget_get_width(widget);
+    int h = gtk_widget_get_height(widget);
+    if (self->objc_container && self->has_draw && w > 0 && h > 0) {
+        NSView *view = (__bridge NSView *)self->objc_container;
+        graphene_rect_t bounds = GRAPHENE_RECT_INIT(0, 0, (float)w, (float)h);
+        cairo_t *cr = gtk_snapshot_append_cairo(snapshot, &bounds);
+        _CRGraphicsContextPushCairo(cr, (CGFloat)h);
+        [view drawRect:NSMakeRect(0.0, 0.0, (CGFloat)w, (CGFloat)h)];
+        _CRGraphicsContextPop();
+        cairo_destroy(cr);
+    }
+    for (GtkWidget *c = gtk_widget_get_first_child(widget); c; c = gtk_widget_get_next_sibling(c)) {
+        gtk_widget_snapshot_child(widget, c, snapshot);
     }
 }
 
@@ -866,10 +899,16 @@ static void _cr_auto_layout_gtk_widget_class_init(_CRAutoLayoutGtkWidgetClass *k
     G_OBJECT_CLASS(klass)->dispose = _cr_al_dispose;
     GTK_WIDGET_CLASS(klass)->measure = _cr_al_measure;
     GTK_WIDGET_CLASS(klass)->size_allocate = _cr_al_size_allocate;
+    GTK_WIDGET_CLASS(klass)->snapshot = _cr_al_snapshot;
 }
 
 static void _cr_auto_layout_gtk_widget_init(_CRAutoLayoutGtkWidget *self) {
     self->objc_container = NULL;
+    self->has_draw = FALSE;
+}
+
+static BOOL _cr_widget_is_view_container(GtkWidget *w) {
+    return w && G_TYPE_CHECK_INSTANCE_TYPE(w, _cr_auto_layout_gtk_widget_get_type());
 }
 
 /* --- Auto Layout Solver --- */
@@ -886,71 +925,14 @@ typedef struct {
     int rightReferenced, bottomReferenced;
 } _CRLayoutBox;
 
-@implementation _CRAutoLayoutContainerView {
-    void **_subviews;
-    size_t _subviewCount;
-    size_t _subviewCap;
-
-    void **_constraints;
-    size_t _constraintCount;
-    size_t _constraintCap;
-}
-
-- (GtkWidget *)_createGtkWidget {
-    _CRAutoLayoutGtkWidget *w = g_object_new(_cr_auto_layout_gtk_widget_get_type(), NULL);
-    w->objc_container = (__bridge void *)self;
-    return GTK_WIDGET(w);
-}
-
-- (void)dealloc {
-    if (_gtkWidget) {
-        ((_CRAutoLayoutGtkWidget *)_gtkWidget)->objc_container = NULL;
-    }
-    for (size_t i = 0; i < _subviewCount; i++) {
-        NSView *v = (__bridge_transfer NSView *)_subviews[i];
-        GtkWidget *cw = [v _gtkWidget];
-        if (cw && gtk_widget_get_parent(cw) == _gtkWidget) {
-            gtk_widget_unparent(cw);
-        }
-    }
-    free(_subviews);
-
-    for (size_t i = 0; i < _constraintCount; i++) {
-        NSLayoutConstraint *c = (__bridge_transfer NSLayoutConstraint *)_constraints[i];
-        (void)c;
-    }
-    free(_constraints);
-}
-
-- (void)addSubview:(NSView *)view {
-    if (!view) return;
-    if (_subviewCount == _subviewCap) {
-        size_t newCap = _subviewCap ? _subviewCap * 2 : 8;
-        void **next = (void **)realloc(_subviews, newCap * sizeof(void *));
-        if (!next) return;
-        _subviews = next;
-        _subviewCap = newCap;
-    }
-    _subviews[_subviewCount++] = (__bridge_retained void *)view;
-    [view _setSuperview:self];
-
-    GtkWidget *child = [view _gtkWidget];
-    if (_gtkWidget && child) {
-        gtk_widget_set_parent(child, _gtkWidget);
-        gtk_widget_queue_allocate(_gtkWidget);
-    }
-}
+/* The container behaviour (subviews, constraints, solver) lives on NSView itself, so any view can host
+   subviews. _CRAutoLayoutContainerView is only a named plain view, used as a window's default content view. */
+@implementation NSView (CRLayout)
 
 - (void)_addConstraint:(NSLayoutConstraint *)constraint {
     if (!constraint) return;
-    if (_constraintCount == _constraintCap) {
-        size_t newCap = _constraintCap ? _constraintCap * 2 : 16;
-        void **next = (void **)realloc(_constraints, newCap * sizeof(void *));
-        if (!next) return;
-        _constraints = next;
-        _constraintCap = newCap;
-    }
-    _constraints[_constraintCount++] = (__bridge_retained void *)constraint;
+    if (!_layoutConstraints) _layoutConstraints = [NSMutableArray array];
+    [_layoutConstraints addObject:constraint];
     if (_gtkWidget) {
         gtk_widget_queue_allocate(_gtkWidget);
     }
@@ -1052,45 +1034,75 @@ static void _cr_propagate_box(_CRLayoutBox *b) {
     }
 }
 
-- (void)_solveAndAllocateWidth:(int)W height:(int)H {
-    if (_subviewCount == 0 || !_gtkWidget) return;
+/* The frame a child would have in this view if only its autoresizing mask applied, in the parent's
+   (non-flipped, origin at the bottom left) coordinates. */
+- (NSRect)_autoresizedFrameForParentWidth:(int)W height:(int)H {
+    NSRect f = _designFrame;
+    NSSize base = _superview ? _superview->_designFrame.size : NSMakeSize((CGFloat)W, (CGFloat)H);
+    CGFloat dW = (CGFloat)W - base.width;
+    CGFloat dH = (CGFloat)H - base.height;
+    NSUInteger m = self.autoresizingMask;
 
-    _CRLayoutBox *boxes = (_CRLayoutBox *)calloc(_subviewCount, sizeof(_CRLayoutBox));
+    int nx = ((m & NSViewMinXMargin) ? 1 : 0) + ((m & NSViewWidthSizable) ? 1 : 0) + ((m & NSViewMaxXMargin) ? 1 : 0);
+    if (nx > 0) {
+        CGFloat share = dW / (CGFloat)nx;
+        if (m & NSViewMinXMargin) f.origin.x += share;
+        if (m & NSViewWidthSizable) f.size.width += share;
+    }
+    int ny = ((m & NSViewMinYMargin) ? 1 : 0) + ((m & NSViewHeightSizable) ? 1 : 0) + ((m & NSViewMaxYMargin) ? 1 : 0);
+    if (ny > 0) {
+        CGFloat share = dH / (CGFloat)ny;
+        if (m & NSViewMinYMargin) f.origin.y += share;
+        if (m & NSViewHeightSizable) f.size.height += share;
+    }
+    if (f.size.width < 0.0) f.size.width = 0.0;
+    if (f.size.height < 0.0) f.size.height = 0.0;
+    return f;
+}
+
+/* Positions every subview: Auto Layout constraints where there are some, the (autoresized) frame
+   for anything the constraints leave open. */
+- (void)_layoutSubviewsWidth:(int)W height:(int)H {
+    size_t subviewCount = _subviews.count;
+    size_t constraintCount = _layoutConstraints.count;
+    if (subviewCount == 0 || !_gtkWidget) return;
+
+    _CRLayoutBox *boxes = (_CRLayoutBox *)calloc(subviewCount, sizeof(_CRLayoutBox));
     if (!boxes) return;
 
-    for (size_t i = 0; i < _subviewCount; i++) {
-        NSView *v = (__bridge NSView *)_subviews[i];
+    for (size_t i = 0; i < subviewCount; i++) {
+        NSView *v = _subviews[i];
         boxes[i].view = v;
         [v _preferredAutoLayoutSizeWidth:&boxes[i].prefW height:&boxes[i].prefH];
     }
 
-    for (size_t cIdx = 0; cIdx < _constraintCount; cIdx++) {
-        NSLayoutConstraint *c = (__bridge NSLayoutConstraint *)_constraints[cIdx];
+    for (size_t cIdx = 0; cIdx < constraintCount; cIdx++) {
+        NSLayoutConstraint *c = _layoutConstraints[cIdx];
         if (!c || !c->_active || !c->_hasSecond || !c->_secondView) continue;
-        for (size_t i = 0; i < _subviewCount; i++) {
+        for (size_t i = 0; i < subviewCount; i++) {
             if (boxes[i].view != c->_secondView) continue;
             if (c->_secondKind == _CRAnchorTrailing) boxes[i].rightReferenced = 1;
             if (c->_secondKind == _CRAnchorBottom) boxes[i].bottomReferenced = 1;
         }
     }
 
-    for (int pass = 0; pass < 8; pass++) {
-        for (size_t cIdx = 0; cIdx < _constraintCount; cIdx++) {
-            NSLayoutConstraint *c = (__bridge NSLayoutConstraint *)_constraints[cIdx];
+    for (int pass = 0; pass < 8 && constraintCount > 0; pass++) {
+        for (size_t cIdx = 0; cIdx < constraintCount; cIdx++) {
+            NSLayoutConstraint *c = _layoutConstraints[cIdx];
             if (!c || !c->_active) continue;
             NSView *v1 = c->_firstView;
             if (!v1) continue;
             _CRLayoutBox *b1 = NULL;
-            for (size_t i = 0; i < _subviewCount; i++) {
+            for (size_t i = 0; i < subviewCount; i++) {
                 if (boxes[i].view == v1) { b1 = &boxes[i]; break; }
             }
             /* Reverse solve: "A.top = B.bottom + 2" with A known pins B.bottom when B has no value yet,
                which is how a view above a fixed-height bar gets its extent. */
             if (c->_hasSecond && c->_secondView && c->_secondView != self) {
                 double v1val = 0.0, v2val = 0.0;
-                if (_cr_eval_anchor(self, W, H, boxes, _subviewCount, v1, c->_firstKind, &v1val) &&
-                    !_cr_eval_anchor(self, W, H, boxes, _subviewCount, c->_secondView, c->_secondKind, &v2val)) {
-                    for (size_t i = 0; i < _subviewCount; i++) {
+                if (_cr_eval_anchor(self, W, H, boxes, subviewCount, v1, c->_firstKind, &v1val) &&
+                    !_cr_eval_anchor(self, W, H, boxes, subviewCount, c->_secondView, c->_secondKind, &v2val)) {
+                    for (size_t i = 0; i < subviewCount; i++) {
                         if (boxes[i].view == c->_secondView) {
                             double m = c->_multiplier != 0.0 ? (double)c->_multiplier : 1.0;
                             _cr_apply_anchor(&boxes[i], c->_secondKind, (v1val - (double)c->_constant) / m);
@@ -1108,25 +1120,38 @@ static void _cr_propagate_box(_CRLayoutBox *b) {
             } else {
                 NSView *v2 = c->_secondView;
                 double val2 = 0.0;
-                if (v2 && _cr_eval_anchor(self, W, H, boxes, _subviewCount, v2, c->_secondKind, &val2)) {
+                if (v2 && _cr_eval_anchor(self, W, H, boxes, subviewCount, v2, c->_secondKind, &val2)) {
                     _cr_apply_anchor(b1, c->_firstKind, val2 * (double)c->_multiplier + (double)c->_constant);
                 }
             }
         }
-        for (size_t i = 0; i < _subviewCount; i++) {
+        for (size_t i = 0; i < subviewCount; i++) {
             _cr_propagate_box(&boxes[i]);
         }
     }
 
-    for (size_t i = 0; i < _subviewCount; i++) {
+    for (size_t i = 0; i < subviewCount; i++) {
         _CRLayoutBox *b = &boxes[i];
-        int x = b->hasX ? (int)(b->x + 0.5) : 0;
-        int y = b->hasY ? (int)(b->y + 0.5) : 0;
-        int w = b->hasW ? (int)(b->w + 0.5) : (b->hasX && b->hasRight ? (int)(b->right - b->x + 0.5) : b->prefW);
-        int h = b->hasH ? (int)(b->h + 0.5) : (b->hasY && b->hasBottom ? (int)(b->bottom - b->y + 0.5) : b->prefH);
+
+        /* Anything the constraints left open comes from the view's frame and autoresizing mask */
+        NSRect fr = [b->view _autoresizedFrameForParentWidth:W height:H];
+        BOOL flipped = [self isFlipped];
+        BOOL haveFrame = fr.size.width > 0.0 || fr.size.height > 0.0;
+        BOOL xOpen = !b->hasX && !b->hasRight && !b->hasCX;
+        BOOL yOpen = !b->hasY && !b->hasBottom && !b->hasCY;
+        BOOL wOpen = !b->hasW && !(b->hasX && b->hasRight) && !(b->hasCX && (b->hasX || b->hasRight));
+        BOOL hOpen = !b->hasH && !(b->hasY && b->hasBottom) && !(b->hasCY && (b->hasY || b->hasBottom));
+
+        int x = b->hasX ? (int)(b->x + 0.5) : (xOpen && haveFrame ? (int)(fr.origin.x + 0.5) : 0);
+        int y = b->hasY ? (int)(b->y + 0.5)
+                        : (yOpen && haveFrame ? (int)((flipped ? fr.origin.y : (CGFloat)H - fr.origin.y - fr.size.height) + 0.5) : 0);
+        int w = b->hasW ? (int)(b->w + 0.5) : (b->hasX && b->hasRight ? (int)(b->right - b->x + 0.5)
+                                              : (wOpen && fr.size.width > 0.0 ? (int)(fr.size.width + 0.5) : b->prefW));
+        int h = b->hasH ? (int)(b->h + 0.5) : (b->hasY && b->hasBottom ? (int)(b->bottom - b->y + 0.5)
+                                              : (hOpen && fr.size.height > 0.0 ? (int)(fr.size.height + 0.5) : b->prefH));
         /* Apply single-constant bounds ("width <= 10000", "height >= 20") */
-        for (size_t cIdx = 0; cIdx < _constraintCount; cIdx++) {
-            NSLayoutConstraint *c = (__bridge NSLayoutConstraint *)_constraints[cIdx];
+        for (size_t cIdx = 0; cIdx < constraintCount; cIdx++) {
+            NSLayoutConstraint *c = _layoutConstraints[cIdx];
             if (!c || !c->_active || c->_hasSecond || c->_relation == 0 || c->_firstView != b->view) continue;
             int bound = (int)(c->_constant + 0.5);
             int *dim = (c->_firstKind == _CRAnchorWidth) ? &w : (c->_firstKind == _CRAnchorHeight) ? &h : NULL;
@@ -1137,7 +1162,8 @@ static void _cr_propagate_box(_CRLayoutBox *b) {
         if (w < 1) w = 1;
         if (h < 1) h = 1;
 
-        b->view.frame = NSMakeRect((CGFloat)x, (CGFloat)y, (CGFloat)w, (CGFloat)h);
+        /* The allocated frame; the design frame (the autoresizing basis) is left alone */
+        b->view->_frame = NSMakeRect((CGFloat)x, (CGFloat)y, (CGFloat)w, (CGFloat)h);
         GtkWidget *child = [b->view _gtkWidget];
         if (child && gtk_widget_should_layout(child)) {
             GtkAllocation alloc = { x, y, w, h };
@@ -1148,6 +1174,9 @@ static void _cr_propagate_box(_CRLayoutBox *b) {
     free(boxes);
 }
 
+@end
+
+@implementation _CRAutoLayoutContainerView
 @end
 
 /* --- NSControl & NSSlider --- */

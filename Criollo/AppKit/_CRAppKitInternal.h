@@ -33,6 +33,10 @@ extern void _CRDebugInstall(void);
     double _dragStartY;
     double _lastDragOffsetX;
     double _lastDragOffsetY;
+    /* Active Auto Layout constraints whose views are this view's subviews */
+    NSMutableArray<NSLayoutConstraint *> *_layoutConstraints;
+    /* The frame the app asked for; the basis for autoresizing masks. _frame is the allocated one. */
+    NSRect _designFrame;
 }
 - (GtkWidget *)_gtkWidget;
 - (GtkWidget *)_createGtkWidget;
@@ -40,6 +44,13 @@ extern void _CRDebugInstall(void);
 - (void)_setSuperview:(NSView *)sv;
 - (void)_setWindow:(NSWindow *)win;
 - (void)_preferredAutoLayoutSizeWidth:(int *)outW height:(int *)outH;
+@end
+
+/* Layout container behaviour, implemented in NSView.m */
+@interface NSView (CRLayout)
+- (void)_addConstraint:(NSLayoutConstraint *)constraint;
+- (void)_layoutSubviewsWidth:(int)W height:(int)H;
+- (NSRect)_autoresizedFrameForParentWidth:(int)W height:(int)H;
 @end
 
 #endif /* CRIOLLO_APPKIT_INTERNAL_H */
