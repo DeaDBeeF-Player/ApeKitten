@@ -87,6 +87,8 @@ typedef NSString *NSUserInterfaceItemIdentifier;
 @property (nonatomic, readonly) NSEdgeInsets safeAreaInsets;
 @property (nonatomic, copy) NSString *identifier;
 @property (nonatomic, strong) NSMenu *menu;
+/* The menu to show for a secondary click at this event; the view's menu unless a subclass chooses otherwise */
+- (NSMenu *)menuForEvent:(NSEvent *)event;
 @property (nonatomic, copy) NSString *toolTip;
 @property (nonatomic, assign) NSInteger tag;
 @property (nonatomic, assign) BOOL needsLayout;

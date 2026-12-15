@@ -346,14 +346,37 @@ NSEvent *_CRNextEventMatchingMask(NSEventMask mask) {
     return found;
 }
 
+/* GDK numbers the buttons 1 (primary), 2 (middle), 3 (secondary); AppKit 0 (left), 2 (other, middle), 1 (right) */
+static NSInteger _cr_button_number(guint gdkButton) {
+    switch (gdkButton) {
+        case 1: return 0;
+        case 3: return 1;
+        default: return 2;
+    }
+}
+
+/* The modifier keys held for the event a gesture is handling */
+static NSEventModifierFlags _cr_gesture_modifiers(GtkGesture *gesture) {
+    GdkModifierType state = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(gesture));
+    NSEventModifierFlags flags = 0;
+    if (state & GDK_SHIFT_MASK) flags |= NSEventModifierFlagShift;
+    if (state & GDK_CONTROL_MASK) flags |= NSEventModifierFlagControl;
+    if (state & GDK_ALT_MASK) flags |= NSEventModifierFlagOption;
+    if (state & GDK_SUPER_MASK) flags |= NSEventModifierFlagCommand;
+    return flags;
+}
+
 static void _cr_view_pressed_cb(GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data) {
     NSView *view = (__bridge NSView *)user_data;
     NSEvent *ev = [[NSEvent alloc] init];
     guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
     ev.clickCount = (NSInteger)n_press;
+    ev.buttonNumber = _cr_button_number(btn);
+    ev.modifierFlags = _cr_gesture_modifiers(GTK_GESTURE(gesture));
     ev.locationInWindow = [view _windowPointFromGtkX:x y:y];
     if (getenv("CRIOLLO_DEBUG_EVENTS")) {
-        fprintf(stderr, "[events] press button %u clicks %d on %s at %.0f,%.0f%s\n", btn, n_press,
+        fprintf(stderr, "[events] press button %u clicks %d modifiers 0x%lx on %s at %.0f,%.0f%s\n", btn, n_press,
+                (unsigned long)ev.modifierFlags,
                 class_getName(object_getClass(view)), ev.locationInWindow.x, ev.locationInWindow.y,
                 ([view isKindOfClass:[NSControl class]] && ![(NSControl *)view isEnabled]) ? " (disabled)" : "");
     }
@@ -373,6 +396,8 @@ static void _cr_view_released_cb(GtkGestureClick *gesture, int n_press, double x
     NSEvent *ev = [[NSEvent alloc] init];
     guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
     ev.clickCount = (NSInteger)n_press;
+    ev.buttonNumber = _cr_button_number(btn);
+    ev.modifierFlags = _cr_gesture_modifiers(GTK_GESTURE(gesture));
     ev.locationInWindow = [view _windowPointFromGtkX:x y:y];
     if (btn == 3) {
         ev.type = NSEventTypeRightMouseUp;
@@ -398,6 +423,7 @@ static void _cr_view_drag_update_cb(GtkGestureDrag *gesture, double offset_x, do
     NSView *view = (__bridge NSView *)user_data;
     NSEvent *ev = [[NSEvent alloc] init];
     ev.type = NSEventTypeLeftMouseDragged;
+    ev.modifierFlags = _cr_gesture_modifiers(GTK_GESTURE(gesture));
     double curX = view->_dragStartX + offset_x;
     double curY = view->_dragStartY + offset_y;
     ev.locationInWindow = [view _windowPointFromGtkX:curX y:curY];
@@ -540,6 +566,21 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
 - (void)_setSuperview:(NSView *)sv { _superview = sv; }
 - (void)_setWindow:(NSWindow *)win { _window = win; }
 - (NSArray<NSView *> *)subviews { return _subviews ? [_subviews copy] : @[]; }
+
+/* The menu a secondary click shows: the view's own menu, unless a subclass has something to say */
+- (NSMenu *)menuForEvent:(NSEvent *)event {
+    (void)event;
+    return self.menu;
+}
+
+- (void)rightMouseDown:(NSEvent *)event {
+    NSMenu *menu = [self menuForEvent:event];
+    if (menu) {
+        [NSMenu popUpContextMenu:menu withEvent:event forView:self];
+        return;
+    }
+    [super rightMouseDown:event];
+}
 
 - (NSWindow *)window {
     if (_window) return _window;
