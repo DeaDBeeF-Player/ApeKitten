@@ -52,6 +52,9 @@ extern void _CRDebugInstall(void);
 - (void)_addConstraint:(NSLayoutConstraint *)constraint;
 - (void)_layoutSubviewsWidth:(int)W height:(int)H;
 - (NSRect)_autoresizedFrameForParentWidth:(int)W height:(int)H;
+/* Mouse events carry window coordinates (Y up); these map from and to this view's widget (Y down) */
+- (NSPoint)_windowPointFromGtkX:(double)x y:(double)y;
+- (NSPoint)_gtkPointFromViewPoint:(NSPoint)p;
 - (void)_setMaxRequestedWidth:(int)width;
 - (int)_maxRequestedWidth;
 /* Places this view in its parent (top left origin, in pixels) and allocates its widget */

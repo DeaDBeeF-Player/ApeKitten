@@ -439,7 +439,9 @@ static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *coun
     gtk_widget_set_parent(popover, parent);
 
     if (event) {
-        GdkRectangle rect = { (int)event.locationInWindow.x, (int)event.locationInWindow.y, 1, 1 };
+        /* the popover is a child of the view's widget: give it the point in that widget's space */
+        NSPoint at = [view _gtkPointFromViewPoint:[view convertPoint:event.locationInWindow fromView:nil]];
+        GdkRectangle rect = { (int)at.x, (int)at.y, 1, 1 };
         gtk_popover_set_pointing_to(GTK_POPOVER(popover), &rect);
     }
 
@@ -1132,13 +1134,14 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
 }
 
 - (void)mouseDown:(NSEvent *)event {
-    NSInteger d = [self _dividerAtPoint:event.locationInWindow];
+    NSPoint local = [self convertPoint:event.locationInWindow fromView:nil];
+    NSInteger d = [self _dividerAtPoint:local];
     if (d < 0) {
         [super mouseDown:event];
         return;
     }
     _dragDivider = d;
-    _dragGrabOffset = [self _alongAxisForPoint:event.locationInWindow] - (CGFloat)_dividerStarts[(NSUInteger)d].doubleValue;
+    _dragGrabOffset = [self _alongAxisForPoint:local] - (CGFloat)_dividerStarts[(NSUInteger)d].doubleValue;
 }
 
 - (void)mouseDragged:(NSEvent *)event {
@@ -1146,7 +1149,7 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
         [super mouseDragged:event];
         return;
     }
-    CGFloat along = [self _alongAxisForPoint:event.locationInWindow];
+    CGFloat along = [self _alongAxisForPoint:[self convertPoint:event.locationInWindow fromView:nil]];
     [self _moveDivider:_dragDivider toPosition:along - _dragGrabOffset userDrag:YES];
 }
 
@@ -1161,7 +1164,7 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
 
 - (void)mouseMoved:(NSEvent *)event {
     [super mouseMoved:event];
-    [self _updateCursorForPoint:event.locationInWindow];
+    [self _updateCursorForPoint:[self convertPoint:event.locationInWindow fromView:nil]];
 }
 
 - (void)_updateCursorForPoint:(NSPoint)p {
@@ -1225,7 +1228,7 @@ static void _cr_split_capture_motion_cb(GtkEventControllerMotion *c, double x, d
     NSEvent *ev = [[NSEvent alloc] init];
     ev.type = NSEventTypeLeftMouseDown;
     ev.clickCount = 1;
-    ev.locationInWindow = p;
+    ev.locationInWindow = [self _windowPointFromGtkX:x y:y];
     [self mouseDown:ev]; /* subclasses may wrap the drag, like the design mode's undo grouping */
 }
 
@@ -1233,7 +1236,7 @@ static void _cr_split_capture_motion_cb(GtkEventControllerMotion *c, double x, d
     if (!_captureActive) return;
     NSEvent *ev = [[NSEvent alloc] init];
     ev.type = NSEventTypeLeftMouseDragged;
-    ev.locationInWindow = [self _viewPointX:_captureStartX + dx y:_captureStartY + dy];
+    ev.locationInWindow = [self _windowPointFromGtkX:_captureStartX + dx y:_captureStartY + dy];
     [self mouseDragged:ev];
 }
 

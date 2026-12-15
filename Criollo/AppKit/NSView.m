@@ -321,8 +321,7 @@ static void _cr_view_pressed_cb(GtkGestureClick *gesture, int n_press, double x,
     NSEvent *ev = [[NSEvent alloc] init];
     guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
     ev.clickCount = (NSInteger)n_press;
-    double h = (double)gtk_widget_get_height([view _gtkWidget]);
-    ev.locationInWindow = NSMakePoint(x, h - y);
+    ev.locationInWindow = [view _windowPointFromGtkX:x y:y];
     if (btn == 3) {
         ev.type = NSEventTypeRightMouseDown;
         [view rightMouseDown:ev];
@@ -339,8 +338,7 @@ static void _cr_view_released_cb(GtkGestureClick *gesture, int n_press, double x
     NSEvent *ev = [[NSEvent alloc] init];
     guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
     ev.clickCount = (NSInteger)n_press;
-    double h = (double)gtk_widget_get_height([view _gtkWidget]);
-    ev.locationInWindow = NSMakePoint(x, h - y);
+    ev.locationInWindow = [view _windowPointFromGtkX:x y:y];
     if (btn == 3) {
         ev.type = NSEventTypeRightMouseUp;
         [view rightMouseUp:ev];
@@ -365,10 +363,9 @@ static void _cr_view_drag_update_cb(GtkGestureDrag *gesture, double offset_x, do
     NSView *view = (__bridge NSView *)user_data;
     NSEvent *ev = [[NSEvent alloc] init];
     ev.type = NSEventTypeLeftMouseDragged;
-    double h = (double)gtk_widget_get_height([view _gtkWidget]);
     double curX = view->_dragStartX + offset_x;
     double curY = view->_dragStartY + offset_y;
-    ev.locationInWindow = NSMakePoint(curX, h - curY);
+    ev.locationInWindow = [view _windowPointFromGtkX:curX y:curY];
     ev.deltaX = offset_x - view->_lastDragOffsetX;
     ev.deltaY = offset_y - view->_lastDragOffsetY;
     view->_lastDragOffsetX = offset_x;
@@ -385,8 +382,7 @@ static void _cr_view_drag_end_cb(GtkGestureDrag *gesture, double offset_x, doubl
     if (g_trackingDepth <= 0) return;
     NSEvent *ev = [[NSEvent alloc] init];
     ev.type = NSEventTypeLeftMouseUp;
-    double h = (double)gtk_widget_get_height([view _gtkWidget]);
-    ev.locationInWindow = NSMakePoint(view->_dragStartX + offset_x, h - (view->_dragStartY + offset_y));
+    ev.locationInWindow = [view _windowPointFromGtkX:view->_dragStartX + offset_x y:view->_dragStartY + offset_y];
     _cr_queue_if_tracking(ev);
 }
 
@@ -395,8 +391,7 @@ static void _cr_view_motion_cb(GtkEventControllerMotion *ctrl, double x, double 
     NSView *view = (__bridge NSView *)user_data;
     NSEvent *ev = [[NSEvent alloc] init];
     ev.type = NSEventTypeMouseMoved;
-    double h = (double)gtk_widget_get_height([view _gtkWidget]);
-    ev.locationInWindow = NSMakePoint(x, h - y);
+    ev.locationInWindow = [view _windowPointFromGtkX:x y:y];
     if (_cr_queue_if_tracking(ev)) return;
     [view mouseMoved:ev];
 }
@@ -406,8 +401,7 @@ static void _cr_view_enter_cb(GtkEventControllerMotion *ctrl, double x, double y
     NSView *view = (__bridge NSView *)user_data;
     NSEvent *ev = [[NSEvent alloc] init];
     ev.type = NSEventTypeMouseEntered;
-    double h = (double)gtk_widget_get_height([view _gtkWidget]);
-    ev.locationInWindow = NSMakePoint(x, h - y);
+    ev.locationInWindow = [view _windowPointFromGtkX:x y:y];
     [view mouseEntered:ev];
 }
 
@@ -631,19 +625,56 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
 - (instancetype)animator { return self; }
 - (BOOL)isFlipped { return NO; }
 
+/* --- Coordinate spaces ---
+   A view's own space has its origin at the bottom left, or at the top left if the view is flipped. The window
+   space (a nil view) is the content area with the origin at the bottom left. GTK's space is always top left.
+   Conversions go through GTK: gtk_widget_compute_point maps between two widgets of the same window. */
+
+/* The widget that defines a space and whether that space has Y pointing down; nil is the window's content */
+static BOOL _cr_space(NSView *view, NSView *context, GtkWidget **widget, BOOL *flipped) {
+    if (view) {
+        *widget = [view _gtkWidget];
+        *flipped = [view isFlipped];
+    } else {
+        NSView *content = context.window.contentView;
+        *widget = content ? [content _gtkWidget] : NULL;
+        *flipped = NO;
+    }
+    return *widget != NULL;
+}
+
+static NSPoint _cr_convert_point(NSView *from, NSView *to, NSPoint p) {
+    GtkWidget *fw = NULL, *tw = NULL;
+    BOOL ff = NO, tf = NO;
+    NSView *context = from ? from : to;
+    if (!_cr_space(from, context, &fw, &ff) || !_cr_space(to, context, &tw, &tf)) return p;
+    graphene_point_t in = GRAPHENE_POINT_INIT((float)p.x,
+                                              ff ? (float)p.y : (float)gtk_widget_get_height(fw) - (float)p.y);
+    graphene_point_t out;
+    if (!gtk_widget_compute_point(fw, tw, &in, &out)) return p;
+    return NSMakePoint(out.x, tf ? out.y : (CGFloat)gtk_widget_get_height(tw) - out.y);
+}
+
+static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
+    NSPoint a = _cr_convert_point(from, to, NSMakePoint(NSMinX(r), NSMinY(r)));
+    NSPoint b = _cr_convert_point(from, to, NSMakePoint(NSMaxX(r), NSMaxY(r)));
+    return NSMakeRect(fmin(a.x, b.x), fmin(a.y, b.y), fabs(b.x - a.x), fabs(b.y - a.y));
+}
+
 - (NSPoint)convertPoint:(NSPoint)point toView:(NSView *)view {
-    (void)view;
-    return point;
+    return _cr_convert_point(self, view, point);
+}
+
+- (NSPoint)convertPoint:(NSPoint)point fromView:(NSView *)view {
+    return _cr_convert_point(view, self, point);
 }
 
 - (NSRect)convertRect:(NSRect)rect fromView:(NSView *)view {
-    (void)view;
-    return rect;
+    return _cr_convert_rect(view, self, rect);
 }
 
 - (NSRect)convertRect:(NSRect)rect toView:(NSView *)view {
-    (void)view;
-    return rect;
+    return _cr_convert_rect(self, view, rect);
 }
 
 - (NSSize)convertSizeToBacking:(NSSize)size {
@@ -790,11 +821,6 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
     /* Default no-op; subclasses override to update backing scale / drawableSize */
 }
 
-- (NSPoint)convertPoint:(NSPoint)point fromView:(NSView *)view {
-    (void)view;
-    return point;
-}
-
 - (NSArray<NSPasteboardType> *)registeredDraggedTypes {
     return _registeredDraggedTypes ? [_registeredDraggedTypes copy] : @[];
 }
@@ -812,8 +838,7 @@ static GdkDragAction _cr_drop_enter_cb(GtkDropTarget *target, double x, double y
     NSView *view = (__bridge NSView *)user_data;
     if ([view respondsToSelector:@selector(draggingEntered:)]) {
         NSDraggingSession *info = [[NSDraggingSession alloc] init];
-        double h = (double)gtk_widget_get_height([view _gtkWidget]);
-        info.draggingLocation = NSMakePoint(x, h - y);
+        info.draggingLocation = [view _windowPointFromGtkX:x y:y];
         NSDragOperation op = [(id<NSDraggingDestination>)view draggingEntered:(id<NSDraggingInfo>)info];
         return _cr_drag_op_to_gdk(op);
     }
@@ -825,8 +850,7 @@ static GdkDragAction _cr_drop_motion_cb(GtkDropTarget *target, double x, double 
     NSView *view = (__bridge NSView *)user_data;
     if ([view respondsToSelector:@selector(draggingUpdated:)]) {
         NSDraggingSession *info = [[NSDraggingSession alloc] init];
-        double h = (double)gtk_widget_get_height([view _gtkWidget]);
-        info.draggingLocation = NSMakePoint(x, h - y);
+        info.draggingLocation = [view _windowPointFromGtkX:x y:y];
         NSDragOperation op = [(id<NSDraggingDestination>)view draggingUpdated:(id<NSDraggingInfo>)info];
         return _cr_drag_op_to_gdk(op);
     }
@@ -867,8 +891,7 @@ static gboolean _cr_drop_drop_cb(GtkDropTarget *target, const GValue *value, dou
     }
     if ([view respondsToSelector:@selector(performDragOperation:)]) {
         NSDraggingSession *info = [[NSDraggingSession alloc] init];
-        double h = (double)gtk_widget_get_height([view _gtkWidget]);
-        info.draggingLocation = NSMakePoint(x, h - y);
+        info.draggingLocation = [view _windowPointFromGtkX:x y:y];
         return [(id<NSDraggingDestination>)view performDragOperation:(id<NSDraggingInfo>)info] ? TRUE : FALSE;
     }
     return FALSE;
@@ -1018,6 +1041,24 @@ typedef struct {
     if (_gtkWidget) {
         gtk_widget_queue_allocate(_gtkWidget);
     }
+}
+
+/* A point in this widget's GTK space (top left origin), as the position of a mouse event, in window space */
+- (NSPoint)_windowPointFromGtkX:(double)x y:(double)y {
+    GtkWidget *w = _gtkWidget;
+    NSView *content = self.window.contentView;
+    GtkWidget *root = content ? [content _gtkWidget] : NULL;
+    graphene_point_t in = GRAPHENE_POINT_INIT((float)x, (float)y), out;
+    if (w && root && gtk_widget_compute_point(w, root, &in, &out)) {
+        return NSMakePoint(out.x, (CGFloat)gtk_widget_get_height(root) - out.y);
+    }
+    return NSMakePoint(x, (w ? (double)gtk_widget_get_height(w) : 0.0) - y);
+}
+
+/* A point in this view's space, in the GTK space of this view's widget */
+- (NSPoint)_gtkPointFromViewPoint:(NSPoint)p {
+    if ([self isFlipped] || !_gtkWidget) return p;
+    return NSMakePoint(p.x, (CGFloat)gtk_widget_get_height(_gtkWidget) - p.y);
 }
 
 - (void)_setMaxRequestedWidth:(int)width { _maxRequestedWidth = width; }
