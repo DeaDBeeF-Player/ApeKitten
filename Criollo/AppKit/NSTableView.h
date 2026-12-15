@@ -21,6 +21,10 @@
 @property (nonatomic, strong) NSImageView *imageView;
 @end
 
+@interface NSTableHeaderView : NSView
+@property (nonatomic, weak) NSTableView *tableView;
+@end
+
 @protocol NSTableViewDataSource <NSObject>
 @optional
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView;
@@ -39,6 +43,7 @@
 @property (nonatomic, weak) id<NSTableViewDelegate> delegate;
 @property (nonatomic, assign) SEL doubleAction;
 @property (nonatomic, assign) BOOL allowsMultipleSelection;
+@property (nonatomic, strong) NSTableHeaderView *headerView;
 @property (readonly, copy) NSArray<NSTableColumn *> *tableColumns;
 @property (readonly) NSInteger numberOfRows;
 @property (readonly) NSInteger selectedRow;

@@ -47,6 +47,15 @@ typedef NS_ENUM(NSInteger, NSPopoverBehavior) {
 - (void)close;
 @end
 
+@interface NSColorPanel : NSPanel
+@property (nonatomic, strong) NSColor *color;
+@property (nonatomic, weak) id target;
+@property (nonatomic, assign) SEL action;
+@property (nonatomic, assign) BOOL showsAlpha;
++ (NSColorPanel *)sharedColorPanel;
+- (void)orderFront:(id)sender;
+@end
+
 @interface NSWorkspace : NSObject
 + (NSWorkspace *)sharedWorkspace;
 - (BOOL)openURL:(NSURL *)url;

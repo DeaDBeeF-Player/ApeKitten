@@ -693,6 +693,40 @@ static void test_view_events_and_dnd(void) {
     ASSERT_EQ(view.registeredDraggedTypes.count, 0);
 }
 
+static void test_font_manager_color_panel_and_table_headers(void) {
+    /* NSFontManager */
+    NSFontManager *fm = [NSFontManager sharedFontManager];
+    ASSERT_TRUE(fm != nil);
+    NSFont *base = [NSFont systemFontOfSize:13.0];
+    NSFont *bold = [fm convertFont:base toHaveTrait:NSBoldFontMask];
+    ASSERT_TRUE(bold.isBold);
+    NSFont *unbold = [fm convertFont:bold toNotHaveTrait:NSBoldFontMask];
+    ASSERT_TRUE(!unbold.isBold);
+    NSArray<NSString *> *families = [fm availableFontFamilies];
+    ASSERT_TRUE(families != nil && families.count > 0);
+
+    /* NSColorPanel */
+    NSColorPanel *cp = [NSColorPanel sharedColorPanel];
+    ASSERT_TRUE(cp != nil);
+    cp.color = [NSColor redColor];
+    ASSERT_DOUBLE_EQ(cp.color.redComponent, 1.0, 1e-6);
+
+    /* NSTableView headerView & columns */
+    NSTableView *tv = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 320, 200)];
+    ASSERT_TRUE(tv.headerView != nil);
+    NSTableColumn *c1 = [[NSTableColumn alloc] initWithIdentifier:@"artist"];
+    c1.title = @"Artist";
+    c1.width = 120.0;
+    NSTableColumn *c2 = [[NSTableColumn alloc] initWithIdentifier:@"title"];
+    c2.title = @"Title";
+    c2.width = 180.0;
+    [tv addTableColumn:c1];
+    [tv addTableColumn:c2];
+    ASSERT_EQ(tv.tableColumns.count, 2);
+    tv.headerView = nil;
+    ASSERT_TRUE(tv.headerView == nil);
+}
+
 void run_appkit_tests(void) {
     RUN_TEST(test_nsapplication_singleton);
     RUN_TEST(test_nsalert_gtk_dialog_and_response);
@@ -702,4 +736,5 @@ void run_appkit_tests(void) {
     RUN_TEST(test_milestone5_tables_controls_and_panels);
     RUN_TEST(test_window_menubar_and_toolbar);
     RUN_TEST(test_view_events_and_dnd);
+    RUN_TEST(test_font_manager_color_panel_and_table_headers);
 }

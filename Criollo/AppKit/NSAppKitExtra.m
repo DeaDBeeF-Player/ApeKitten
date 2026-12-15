@@ -1,4 +1,5 @@
 #import "_CRAppKitInternal.h"
+#import <pango/pangocairo.h>
 #import <objc/runtime.h>
 #import <stdlib.h>
 
@@ -19,6 +20,9 @@
 @end
 
 @implementation NSTableCellView
+@end
+
+@implementation NSTableHeaderView
 @end
 
 static void _cr_listbox_row_selected_cb(GtkListBox *box, GtkListBoxRow *row, gpointer user_data) {
@@ -43,17 +47,40 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
 
 @implementation NSTableView {
 @protected
+    GtkWidget *_headerBox;
+    GtkWidget *_headerSep;
+    GtkWidget *_listBox;
+    NSTableHeaderView *_headerView;
     NSMutableArray<NSTableColumn *> *_columns;
     NSMutableArray<NSView *> *_rowViews;
     NSInteger _rowCount;
 }
 
 - (GtkWidget *)_createGtkWidget {
-    GtkWidget *lb = gtk_list_box_new();
-    gtk_list_box_set_selection_mode(GTK_LIST_BOX(lb), GTK_SELECTION_SINGLE);
-    g_signal_connect(lb, "row-selected", G_CALLBACK(_cr_listbox_row_selected_cb), (__bridge void *)self);
-    g_signal_connect(lb, "row-activated", G_CALLBACK(_cr_listbox_row_activated_cb), (__bridge void *)self);
-    return lb;
+    GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_hexpand(vbox, TRUE);
+    gtk_widget_set_vexpand(vbox, TRUE);
+
+    _headerBox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_set_margin_start(_headerBox, 4);
+    gtk_widget_set_margin_end(_headerBox, 4);
+    gtk_widget_set_margin_top(_headerBox, 2);
+    gtk_widget_set_margin_bottom(_headerBox, 2);
+    gtk_widget_set_visible(_headerBox, FALSE);
+    gtk_box_append(GTK_BOX(vbox), _headerBox);
+
+    _headerSep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
+    gtk_widget_set_visible(_headerSep, FALSE);
+    gtk_box_append(GTK_BOX(vbox), _headerSep);
+
+    _listBox = gtk_list_box_new();
+    gtk_widget_set_hexpand(_listBox, TRUE);
+    gtk_widget_set_vexpand(_listBox, TRUE);
+    gtk_list_box_set_selection_mode(GTK_LIST_BOX(_listBox), GTK_SELECTION_SINGLE);
+    g_signal_connect(_listBox, "row-selected", G_CALLBACK(_cr_listbox_row_selected_cb), (__bridge void *)self);
+    g_signal_connect(_listBox, "row-activated", G_CALLBACK(_cr_listbox_row_activated_cb), (__bridge void *)self);
+    gtk_box_append(GTK_BOX(vbox), _listBox);
+    return vbox;
 }
 
 - (instancetype)initWithFrame:(NSRect)frameRect {
@@ -61,14 +88,46 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
     if (self) {
         _columns = [NSMutableArray array];
         _rowViews = [NSMutableArray array];
+        _headerView = [[NSTableHeaderView alloc] initWithFrame:NSZeroRect];
+        _headerView.tableView = self;
     }
     return self;
 }
 
+- (void)_rebuildHeader {
+    if (!_headerBox || !_headerSep) return;
+    GtkWidget *child;
+    while ((child = gtk_widget_get_first_child(_headerBox)) != NULL) {
+        gtk_box_remove(GTK_BOX(_headerBox), child);
+    }
+    BOOL show = (_headerView != nil && _columns.count > 0);
+    gtk_widget_set_visible(_headerBox, show ? TRUE : FALSE);
+    gtk_widget_set_visible(_headerSep, show ? TRUE : FALSE);
+    if (!show) return;
+
+    for (NSUInteger c = 0; c < _columns.count; c++) {
+        NSTableColumn *col = _columns[c];
+        const char *title = col.title ? [col.title UTF8String] : "";
+        GtkWidget *lbl = gtk_label_new(title);
+        gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+        if (col.width > 0.0) {
+            gtk_widget_set_size_request(lbl, (int)col.width, -1);
+        }
+        gtk_box_append(GTK_BOX(_headerBox), lbl);
+    }
+}
+
+- (NSTableHeaderView *)headerView { return _headerView; }
+- (void)setHeaderView:(NSTableHeaderView *)headerView {
+    _headerView = headerView;
+    if (_headerView) _headerView.tableView = self;
+    [self _rebuildHeader];
+}
+
 - (void)setAllowsMultipleSelection:(BOOL)allowsMultipleSelection {
     _allowsMultipleSelection = allowsMultipleSelection;
-    if (_gtkWidget) {
-        gtk_list_box_set_selection_mode(GTK_LIST_BOX(_gtkWidget),
+    if (_listBox) {
+        gtk_list_box_set_selection_mode(GTK_LIST_BOX(_listBox),
                                         allowsMultipleSelection ? GTK_SELECTION_MULTIPLE : GTK_SELECTION_SINGLE);
     }
 }
@@ -77,14 +136,17 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
 - (NSInteger)numberOfRows { return _rowCount; }
 
 - (void)addTableColumn:(NSTableColumn *)tableColumn {
-    if (tableColumn) [_columns addObject:tableColumn];
+    if (tableColumn) {
+        [_columns addObject:tableColumn];
+        [self _rebuildHeader];
+    }
 }
 
 - (void)_clearRows {
-    if (!_gtkWidget) return;
+    if (!_listBox) return;
     GtkWidget *child;
-    while ((child = gtk_widget_get_first_child(_gtkWidget)) != NULL) {
-        gtk_list_box_remove(GTK_LIST_BOX(_gtkWidget), child);
+    while ((child = gtk_widget_get_first_child(_listBox)) != NULL) {
+        gtk_list_box_remove(GTK_LIST_BOX(_listBox), child);
     }
     [_rowViews removeAllObjects];
     _rowCount = 0;
@@ -92,7 +154,8 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
 
 - (void)reloadData {
     [self _clearRows];
-    if (!_gtkWidget || !_dataSource) return;
+    [self _rebuildHeader];
+    if (!_listBox || !_dataSource) return;
 
     NSInteger rows = 0;
     if ([_dataSource respondsToSelector:@selector(numberOfRowsInTableView:)]) {
@@ -108,7 +171,7 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
         }
         if (cellView) {
             [_rowViews addObject:cellView];
-            gtk_list_box_append(GTK_LIST_BOX(_gtkWidget), [cellView _gtkWidget]);
+            gtk_list_box_append(GTK_LIST_BOX(_listBox), [cellView _gtkWidget]);
         } else {
             GtkWidget *hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
             NSUInteger colCount = _columns.count > 0 ? _columns.count : 1;
@@ -121,23 +184,26 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
                 const char *txt = val ? [[val description] UTF8String] : "";
                 GtkWidget *lbl = gtk_label_new(txt);
                 gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+                if (col && col.width > 0.0) {
+                    gtk_widget_set_size_request(lbl, (int)col.width, -1);
+                }
                 gtk_box_append(GTK_BOX(hbox), lbl);
             }
-            gtk_list_box_append(GTK_LIST_BOX(_gtkWidget), hbox);
+            gtk_list_box_append(GTK_LIST_BOX(_listBox), hbox);
         }
     }
 }
 
 - (NSInteger)selectedRow {
-    if (!_gtkWidget) return -1;
-    GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(_gtkWidget));
+    if (!_listBox) return -1;
+    GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(_listBox));
     return row ? (NSInteger)gtk_list_box_row_get_index(row) : -1;
 }
 
 - (NSIndexSet *)selectedRowIndexes {
     NSMutableIndexSet *set = [NSMutableIndexSet indexSet];
-    if (!_gtkWidget) return set;
-    GList *selected = gtk_list_box_get_selected_rows(GTK_LIST_BOX(_gtkWidget));
+    if (!_listBox) return set;
+    GList *selected = gtk_list_box_get_selected_rows(GTK_LIST_BOX(_listBox));
     for (GList *l = selected; l != NULL; l = l->next) {
         int idx = gtk_list_box_row_get_index(GTK_LIST_BOX_ROW(l->data));
         if (idx >= 0) [set addIndex:(NSUInteger)idx];
@@ -147,15 +213,15 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
 }
 
 - (void)selectRowIndexes:(NSIndexSet *)indexes byExtendingSelection:(BOOL)extend {
-    if (!_gtkWidget) return;
+    if (!_listBox) return;
     if (!extend) {
-        gtk_list_box_unselect_all(GTK_LIST_BOX(_gtkWidget));
+        gtk_list_box_unselect_all(GTK_LIST_BOX(_listBox));
     }
     if (!indexes || indexes.count == 0) return;
     NSUInteger idx = indexes.firstIndex;
     while (idx != (NSUInteger)NSNotFound) {
-        GtkListBoxRow *row = gtk_list_box_get_row_at_index(GTK_LIST_BOX(_gtkWidget), (int)idx);
-        if (row) gtk_list_box_select_row(GTK_LIST_BOX(_gtkWidget), row);
+        GtkListBoxRow *row = gtk_list_box_get_row_at_index(GTK_LIST_BOX(_listBox), (int)idx);
+        if (row) gtk_list_box_select_row(GTK_LIST_BOX(_listBox), row);
         idx = [indexes indexGreaterThanIndex:idx];
     }
 }
@@ -207,7 +273,7 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
         GtkWidget *lbl = gtk_label_new(txt);
         gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
         gtk_widget_set_margin_start(lbl, depth * 16 + 4);
-        gtk_list_box_append(GTK_LIST_BOX(_gtkWidget), lbl);
+        gtk_list_box_append(GTK_LIST_BOX(_listBox), lbl);
         _rowCount++;
 
         if ([self isItemExpanded:child]) {
@@ -218,7 +284,8 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
 
 - (void)reloadData {
     [self _clearRows];
-    if (!_gtkWidget || !_outlineDataSource) return;
+    [self _rebuildHeader];
+    if (!_listBox || !_outlineDataSource) return;
     [self _appendOutlineChildrenOf:nil depth:0];
 }
 
@@ -750,6 +817,99 @@ static void _cr_file_dialog_done_cb(GObject *source, GAsyncResult *res, gpointer
     gtk_uri_launcher_launch(launcher, NULL, NULL, NULL, NULL);
     g_object_unref(launcher);
     return YES;
+}
+
+@end
+
+/* --- NSFontManager (Pango font families + trait conversion) --- */
+
+@implementation NSFontManager
+
++ (NSFontManager *)sharedFontManager {
+    static NSFontManager *shared = nil;
+    if (!shared) shared = [[NSFontManager alloc] init];
+    return shared;
+}
+
+- (NSFont *)convertFont:(NSFont *)fontObj toHaveTrait:(NSFontTraitMask)trait {
+    if (!fontObj) return nil;
+    if (trait & NSBoldFontMask) {
+        return [NSFont boldSystemFontOfSize:fontObj.pointSize];
+    }
+    return fontObj;
+}
+
+- (NSFont *)convertFont:(NSFont *)fontObj toNotHaveTrait:(NSFontTraitMask)trait {
+    if (!fontObj) return nil;
+    if (trait & NSBoldFontMask) {
+        return [NSFont systemFontOfSize:fontObj.pointSize];
+    }
+    return fontObj;
+}
+
+- (NSArray<NSString *> *)availableFontFamilies {
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    PangoFontMap *fm = pango_cairo_font_map_get_default();
+    if (!fm) return out;
+    PangoFontFamily **families = NULL;
+    int count = 0;
+    pango_font_map_list_families(fm, &families, &count);
+    for (int i = 0; i < count; i++) {
+        const char *name = pango_font_family_get_name(families[i]);
+        if (name) {
+            [out addObject:[NSString stringWithUTF8String:name]];
+        }
+    }
+    g_free(families);
+    return out;
+}
+
+@end
+
+/* --- NSColorPanel (GTK4 GtkColorDialog) --- */
+
+static void _cr_color_panel_chosen_cb(GObject *src, GAsyncResult *res, gpointer user_data) {
+    NSColorPanel *panel = (__bridge NSColorPanel *)user_data;
+    GdkRGBA *rgba = gtk_color_dialog_choose_rgba_finish(GTK_COLOR_DIALOG(src), res, NULL);
+    if (rgba) {
+        panel.color = [NSColor colorWithRed:rgba->red green:rgba->green blue:rgba->blue alpha:rgba->alpha];
+        gdk_rgba_free(rgba);
+        id target = panel.target;
+        SEL act = panel.action;
+        if (target && act) {
+            IMP imp = class_getMethodImplementation(object_getClass(target), act);
+            if (imp) ((void (*)(id, SEL, id))(void *)imp)(target, act, panel);
+        }
+    }
+}
+
+@implementation NSColorPanel
+
++ (NSColorPanel *)sharedColorPanel {
+    static NSColorPanel *shared = nil;
+    if (!shared) {
+        shared = [[NSColorPanel alloc] initWithContentRect:NSMakeRect(0, 0, 240, 240)
+                                                 styleMask:NSWindowStyleMaskTitled
+                                                   backing:NSBackingStoreBuffered
+                                                     defer:NO];
+        shared.color = [NSColor whiteColor];
+        shared.showsAlpha = YES;
+    }
+    return shared;
+}
+
+- (void)orderFront:(id)sender {
+    (void)sender;
+    GtkColorDialog *dlg = gtk_color_dialog_new();
+    gtk_color_dialog_set_with_alpha(dlg, _showsAlpha ? TRUE : FALSE);
+    GdkRGBA initial = {
+        (float)(_color ? _color.redComponent : 1.0),
+        (float)(_color ? _color.greenComponent : 1.0),
+        (float)(_color ? _color.blueComponent : 1.0),
+        (float)(_color ? _color.alphaComponent : 1.0)
+    };
+    gtk_color_dialog_choose_rgba(dlg, NULL, &initial, NULL, _cr_color_panel_chosen_cb, (__bridge void *)self);
+    g_object_unref(dlg);
 }
 
 @end
