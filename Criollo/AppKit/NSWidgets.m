@@ -160,7 +160,8 @@ static void _cr_entry_activate_cb(GtkEntry *entry, gpointer user_data) {
    neither be edited nor selected. */
 - (void)_updateEntryLook {
     if (!_gtkWidget || _isLabel) return;
-    BOOL plain = !_bezeled && !_bordered;
+    /* neither bezel nor border, or (the table cell idiom) no border and no background */
+    BOOL plain = (!_bezeled && !_bordered) || (!_bordered && !_drawsBackground);
     if (plain) {
         gtk_widget_add_css_class(_gtkWidget, "cr-plain-field");
     } else {
