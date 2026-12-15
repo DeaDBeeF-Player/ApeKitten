@@ -3,6 +3,7 @@
 #import <AppKit/NSFont.h>
 #import <AppKit/NSBezierPath.h>
 #import <cairo.h>
+#import <gtk/gtk.h>
 #import <pango/pangocairo.h>
 #import <math.h>
 #import <stdlib.h>
@@ -108,6 +109,94 @@ void _CRGraphicsContextPop(void) {
 
 @end
 
+/* --- Theme colours: the semantic NSColors come from the GTK theme --- */
+
+typedef struct { double r, g, b; } _CRRGB;
+
+static BOOL g_themeLoaded = NO;
+static BOOL g_themeDark = NO;
+static _CRRGB g_themeWindowBg, g_themeWindowFg, g_themeViewBg, g_themeViewFg, g_themeAccentBg, g_themeAccentFg;
+
+static BOOL _cr_lookup_color(GtkStyleContext *sc, const char *name, _CRRGB *out) {
+    GdkRGBA c;
+    if (!gtk_style_context_lookup_color(sc, name, &c)) return NO;
+    out->r = c.red; out->g = c.green; out->b = c.blue;
+    return YES;
+}
+
+static void _cr_lookup_first(GtkStyleContext *sc, const char *a, const char *b, _CRRGB fallback, _CRRGB *out) {
+    if (_cr_lookup_color(sc, a, out)) return;
+    if (b && _cr_lookup_color(sc, b, out)) return;
+    *out = fallback;
+}
+
+static void _cr_theme_changed(GObject *settings, GParamSpec *pspec, gpointer data) {
+    (void)settings; (void)pspec; (void)data;
+    g_themeLoaded = NO;
+    GListModel *tops = gtk_window_get_toplevels();
+    guint n = g_list_model_get_n_items(tops);
+    for (guint i = 0; i < n; i++) {
+        GtkWidget *w = GTK_WIDGET(g_list_model_get_item(tops, i));
+        gtk_widget_queue_draw(w);
+        g_object_unref(w);
+    }
+}
+
+static void _cr_load_theme(void) {
+    if (g_themeLoaded) return;
+    g_themeWindowBg = (_CRRGB){ 0.95, 0.95, 0.95 };
+    g_themeWindowFg = (_CRRGB){ 0.12, 0.12, 0.12 };
+    g_themeViewBg = (_CRRGB){ 1.0, 1.0, 1.0 };
+    g_themeViewFg = (_CRRGB){ 0.12, 0.12, 0.12 };
+    g_themeAccentBg = (_CRRGB){ 0.21, 0.52, 0.89 };
+    g_themeAccentFg = (_CRRGB){ 1.0, 1.0, 1.0 };
+    if (!gtk_is_initialized()) return; /* the defaults, asked again once GTK is up */
+
+    static BOOL observing;
+    if (!observing) {
+        observing = YES;
+        GtkSettings *s = gtk_settings_get_default();
+        if (s) {
+            g_signal_connect(s, "notify::gtk-theme-name", G_CALLBACK(_cr_theme_changed), NULL);
+            g_signal_connect(s, "notify::gtk-application-prefer-dark-theme", G_CALLBACK(_cr_theme_changed), NULL);
+            if (g_object_class_find_property(G_OBJECT_GET_CLASS(s), "gtk-interface-color-scheme")) {
+                g_signal_connect(s, "notify::gtk-interface-color-scheme", G_CALLBACK(_cr_theme_changed), NULL);
+            }
+        }
+    }
+
+    static GtkWidget *probe;
+    if (!probe) {
+        probe = gtk_label_new("");
+        g_object_ref_sink(probe);
+    }
+    GtkStyleContext *sc = gtk_widget_get_style_context(probe);
+    _cr_lookup_first(sc, "window_bg_color", "theme_bg_color", g_themeWindowBg, &g_themeWindowBg);
+    _cr_lookup_first(sc, "window_fg_color", "theme_fg_color", g_themeWindowFg, &g_themeWindowFg);
+    _cr_lookup_first(sc, "view_bg_color", "theme_base_color", g_themeViewBg, &g_themeViewBg);
+    _cr_lookup_first(sc, "view_fg_color", "theme_text_color", g_themeViewFg, &g_themeViewFg);
+    _cr_lookup_first(sc, "accent_bg_color", "theme_selected_bg_color", g_themeAccentBg, &g_themeAccentBg);
+    _cr_lookup_first(sc, "accent_fg_color", "theme_selected_fg_color", g_themeAccentFg, &g_themeAccentFg);
+    g_themeDark = (0.299 * g_themeWindowBg.r + 0.587 * g_themeWindowBg.g + 0.114 * g_themeWindowBg.b) < 0.5;
+    g_themeLoaded = YES;
+}
+
+BOOL _CRThemeIsDark(void) {
+    _cr_load_theme();
+    return g_themeDark;
+}
+
+static NSColor *_cr_mix(_CRRGB a, _CRRGB b, double f) {
+    return [NSColor colorWithRed:a.r * (1.0 - f) + b.r * f
+                           green:a.g * (1.0 - f) + b.g * f
+                            blue:a.b * (1.0 - f) + b.b * f
+                           alpha:1.0];
+}
+
+static NSColor *_cr_rgb(_CRRGB c) {
+    return [NSColor colorWithRed:c.r green:c.g blue:c.b alpha:1.0];
+}
+
 @implementation NSColor {
     CGFloat _r, _g, _b, _a;
 }
@@ -171,7 +260,8 @@ void _CRGraphicsContextPop(void) {
 }
 
 + (NSArray<NSColor *> *)controlAlternatingRowBackgroundColors {
-    return @[ [self whiteColor], [self colorWithRed:0.96 green:0.96 blue:0.97 alpha:1.0] ];
+    _cr_load_theme();
+    return @[ _cr_rgb(g_themeViewBg), _cr_mix(g_themeViewBg, g_themeViewFg, 0.04) ];
 }
 
 + (NSColor *)blackColor { return [self colorWithRed:0.0 green:0.0 blue:0.0 alpha:1.0]; }
@@ -184,26 +274,25 @@ void _CRGraphicsContextPop(void) {
 + (NSColor *)greenColor { return [self colorWithRed:0.0 green:1.0 blue:0.0 alpha:1.0]; }
 + (NSColor *)blueColor { return [self colorWithRed:0.0 green:0.0 blue:1.0 alpha:1.0]; }
 
-+ (NSColor *)labelColor { return [self colorWithRed:0.12 green:0.12 blue:0.12 alpha:1.0]; }
-+ (NSColor *)secondaryLabelColor { return [self colorWithRed:0.45 green:0.45 blue:0.45 alpha:1.0]; }
-+ (NSColor *)tertiaryLabelColor { return [self colorWithRed:0.60 green:0.60 blue:0.60 alpha:1.0]; }
-+ (NSColor *)quaternaryLabelColor { return [self colorWithRed:0.75 green:0.75 blue:0.75 alpha:1.0]; }
++ (NSColor *)labelColor { _cr_load_theme(); return _cr_rgb(g_themeViewFg); }
++ (NSColor *)secondaryLabelColor { _cr_load_theme(); return _cr_mix(g_themeViewBg, g_themeViewFg, 0.62); }
++ (NSColor *)tertiaryLabelColor { _cr_load_theme(); return _cr_mix(g_themeViewBg, g_themeViewFg, 0.45); }
++ (NSColor *)quaternaryLabelColor { _cr_load_theme(); return _cr_mix(g_themeViewBg, g_themeViewFg, 0.25); }
 + (NSColor *)textColor { return [self labelColor]; }
-+ (NSColor *)textBackgroundColor { return [self whiteColor]; }
-+ (NSColor *)controlBackgroundColor { return [self colorWithRed:1.0 green:1.0 blue:1.0 alpha:1.0]; }
-+ (NSColor *)windowBackgroundColor { return [self colorWithRed:0.95 green:0.95 blue:0.95 alpha:1.0]; }
-+ (NSColor *)selectedContentBackgroundColor { return [self colorWithRed:0.21 green:0.52 blue:0.89 alpha:1.0]; }
++ (NSColor *)textBackgroundColor { _cr_load_theme(); return _cr_rgb(g_themeViewBg); }
++ (NSColor *)controlBackgroundColor { _cr_load_theme(); return _cr_rgb(g_themeViewBg); }
++ (NSColor *)windowBackgroundColor { _cr_load_theme(); return _cr_rgb(g_themeWindowBg); }
++ (NSColor *)selectedContentBackgroundColor { _cr_load_theme(); return _cr_rgb(g_themeAccentBg); }
 + (NSColor *)alternateSelectedControlColor { return [self selectedContentBackgroundColor]; }
-+ (NSColor *)selectedControlColor { return [self colorWithRed:0.70 green:0.84 blue:1.0 alpha:1.0]; }
++ (NSColor *)selectedControlColor { _cr_load_theme(); return _cr_mix(g_themeViewBg, g_themeAccentBg, 0.35); }
 + (NSColor *)selectedTextBackgroundColor { return [self selectedControlColor]; }
-+ (NSColor *)separatorColor { return [self colorWithRed:0.82 green:0.82 blue:0.82 alpha:1.0]; }
++ (NSColor *)separatorColor { _cr_load_theme(); return _cr_mix(g_themeViewBg, g_themeViewFg, 0.16); }
 + (NSColor *)controlTextColor { return [self labelColor]; }
-+ (NSColor *)alternateSelectedControlTextColor { return [self whiteColor]; }
-+ (NSColor *)gridColor { return [self colorWithRed:0.88 green:0.88 blue:0.88 alpha:1.0]; }
-+ (NSColor *)headerColor { return [self colorWithRed:0.94 green:0.94 blue:0.94 alpha:1.0]; }
-+ (NSColor *)headerTextColor { return [self labelColor]; }
-+ (NSColor *)controlColor { return [self colorWithRed:0.93 green:0.93 blue:0.93 alpha:1.0]; }
-+ (NSColor *)controlShadowColor { return [self colorWithRed:0.60 green:0.60 blue:0.60 alpha:1.0]; }
++ (NSColor *)alternateSelectedControlTextColor { _cr_load_theme(); return _cr_rgb(g_themeAccentFg); }
++ (NSColor *)gridColor { _cr_load_theme(); return _cr_mix(g_themeViewBg, g_themeViewFg, 0.10); }
++ (NSColor *)headerColor { _cr_load_theme(); return _cr_mix(g_themeWindowBg, g_themeWindowFg, 0.04); }
++ (NSColor *)controlColor { _cr_load_theme(); return _cr_mix(g_themeWindowBg, g_themeWindowFg, 0.06); }
++ (NSColor *)controlShadowColor { _cr_load_theme(); return _cr_mix(g_themeViewBg, g_themeViewFg, 0.40); }
 + (NSColor *)controlAccentColor { return [self selectedContentBackgroundColor]; }
 
 - (NSColor *)colorWithAlphaComponent:(CGFloat)alpha {

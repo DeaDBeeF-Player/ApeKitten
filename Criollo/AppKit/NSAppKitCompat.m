@@ -551,7 +551,8 @@ NSString *const NSViewBoundsDidChangeNotification = @"NSViewBoundsDidChangeNotif
 }
 
 + (NSAppearance *)currentAppearance {
-    return [self appearanceNamed:NSAppearanceNameAqua];
+    extern BOOL _CRThemeIsDark(void);
+    return [self appearanceNamed:_CRThemeIsDark() ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
 }
 
 - (NSString *)name { return _name; }
