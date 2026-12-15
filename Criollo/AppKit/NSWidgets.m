@@ -92,6 +92,44 @@ static void _cr_cell_map_cb(GtkWidget *w, gpointer ud) {
     [(__bridge NSTextField *)ud _cellMapped];
 }
 
+static void _cr_cell_unmap_cb(GtkWidget *w, gpointer ud) {
+    (void)w;
+    NSTextField *field = (__bridge NSTextField *)ud;
+    if (field->_cellEditing) [field _endCellEditing];
+}
+
+static gboolean _cr_cell_sel_check_cb(gpointer ud) {
+    GtkListBox *box = GTK_LIST_BOX(ud);
+    NSTextField *editing = (__bridge NSTextField *)g_object_get_data(G_OBJECT(box), "cr-editing-cell");
+    if (editing && editing->_cellEditing) {
+        GtkWidget *row = _cr_cell_row([editing _gtkWidget]);
+        if (!row || !gtk_list_box_row_is_selected(GTK_LIST_BOX_ROW(row))) {
+            [editing _endCellEditing];
+        }
+    }
+    g_object_unref(box);
+    return G_SOURCE_REMOVE;
+}
+
+static void _cr_cell_list_sel_cb(GtkListBox *box, gpointer ud) {
+    (void)ud;
+    NSTextField *editing = (__bridge NSTextField *)g_object_get_data(G_OBJECT(box), "cr-editing-cell");
+    if (!editing || !editing->_cellEditing) return;
+    /* Defer until after _cr_selection_fix_cb restores single-click selection in multi-select lists. */
+    g_idle_add(_cr_cell_sel_check_cb, g_object_ref(box));
+}
+
+static void _cr_cell_root_pressed_cb(GtkGestureClick *g, int n, double x, double y, gpointer ud) {
+    (void)g; (void)n;
+    GtkWidget *root = GTK_WIDGET(ud);
+    NSTextField *editing = (__bridge NSTextField *)g_object_get_data(G_OBJECT(root), "cr-editing-cell");
+    if (!editing || !editing->_cellEditing) return;
+    GtkWidget *fw = [editing _gtkWidget];
+    GtkWidget *picked = gtk_widget_pick(root, x, y, GTK_PICK_DEFAULT);
+    if (fw && picked && (picked == fw || gtk_widget_is_ancestor(picked, fw))) return;
+    [editing _endCellEditing];
+}
+
 static GtkWidget *_cr_cell_find_field(GtkWidget *w) {
     if (g_object_get_data(G_OBJECT(w), "cr-cell-field")) return w;
     for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) {
@@ -174,6 +212,7 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
     g_signal_connect(entry, "activate", G_CALLBACK(_cr_entry_activate_cb), (__bridge void *)self);
     g_signal_connect(entry, "activate", G_CALLBACK(_cr_cell_activate_cb), (__bridge void *)self);
     g_signal_connect(entry, "map", G_CALLBACK(_cr_cell_map_cb), (__bridge void *)self);
+    g_signal_connect(entry, "unmap", G_CALLBACK(_cr_cell_unmap_cb), (__bridge void *)self);
     GtkGesture *click = gtk_gesture_click_new();
     gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(click), GTK_PHASE_CAPTURE);
     g_signal_connect(click, "pressed", G_CALLBACK(_cr_cell_pressed_cb), (__bridge void *)self);
@@ -217,14 +256,34 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
         gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
         g_signal_connect(keys, "key-pressed", G_CALLBACK(_cr_cell_list_key_cb), list);
         gtk_widget_add_controller(list, keys);
+        g_signal_connect(list, "selected-rows-changed", G_CALLBACK(_cr_cell_list_sel_cb), NULL);
     }
     [self _endCellEditing];
 }
 
 - (void)_beginCellEditing {
     if (!_cellMode || _cellEditing || !_gtkWidget) return;
+    GtkWidget *root = GTK_WIDGET(gtk_widget_get_root(_gtkWidget));
+    if (root) {
+        NSTextField *prev = (__bridge NSTextField *)g_object_get_data(G_OBJECT(root), "cr-editing-cell");
+        if (prev && prev != self && prev->_cellEditing) [prev _endCellEditing];
+        if (!g_object_get_data(G_OBJECT(root), "cr-cell-click-away")) {
+            g_object_set_data(G_OBJECT(root), "cr-cell-click-away", GINT_TO_POINTER(1));
+            GtkGesture *click = gtk_gesture_click_new();
+            gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(click), GTK_PHASE_CAPTURE);
+            g_signal_connect(click, "pressed", G_CALLBACK(_cr_cell_root_pressed_cb), root);
+            gtk_widget_add_controller(root, GTK_EVENT_CONTROLLER(click));
+        }
+        g_object_set_data(G_OBJECT(root), "cr-editing-cell", (__bridge void *)self);
+    }
+    GtkWidget *row = _cr_cell_row(_gtkWidget);
+    GtkWidget *list = row ? gtk_widget_get_parent(row) : NULL;
+    if (list && GTK_IS_LIST_BOX(list)) {
+        g_object_set_data(G_OBJECT(list), "cr-editing-cell", (__bridge void *)self);
+    }
     _cellEditing = YES;
     _cellOriginal = [self stringValue];
+    gtk_widget_add_css_class(_gtkWidget, "cr-cell-editing");
     gtk_editable_set_editable(GTK_EDITABLE(_gtkWidget), TRUE);
     gtk_widget_set_can_focus(_gtkWidget, TRUE);
     gtk_widget_grab_focus(_gtkWidget);
@@ -236,9 +295,26 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
     if (!_cellMode || !_gtkWidget) return;
     BOOL wasEditing = _cellEditing;
     _cellEditing = NO;
+    GtkWidget *root = GTK_WIDGET(gtk_widget_get_root(_gtkWidget));
+    if (root && g_object_get_data(G_OBJECT(root), "cr-editing-cell") == (__bridge void *)self) {
+        g_object_set_data(G_OBJECT(root), "cr-editing-cell", NULL);
+    }
+    GtkWidget *row = _cr_cell_row(_gtkWidget);
+    GtkWidget *list = row ? gtk_widget_get_parent(row) : NULL;
+    if (list && GTK_IS_LIST_BOX(list) && g_object_get_data(G_OBJECT(list), "cr-editing-cell") == (__bridge void *)self) {
+        g_object_set_data(G_OBJECT(list), "cr-editing-cell", NULL);
+    }
+    gtk_widget_remove_css_class(_gtkWidget, "cr-cell-editing");
     gtk_editable_select_region(GTK_EDITABLE(_gtkWidget), 0, 0);
     gtk_editable_set_editable(GTK_EDITABLE(_gtkWidget), FALSE);
     gtk_widget_set_can_focus(_gtkWidget, FALSE);
+    if (wasEditing && root && GTK_IS_WINDOW(root)) {
+        GtkWidget *focus = gtk_root_get_focus(GTK_ROOT(root));
+        if (focus && (focus == _gtkWidget || gtk_widget_is_ancestor(focus, _gtkWidget))) {
+            gtk_window_set_focus(GTK_WINDOW(root), NULL);
+        }
+        [self resignFirstResponder];
+    }
     if (wasEditing && ![[self stringValue] isEqualToString:_cellOriginal ?: @""]) {
         id target = self.target;
         SEL action = self.action;
