@@ -27,7 +27,6 @@ static void _cr_entry_activate_cb(GtkEntry *entry, gpointer user_data) {
 @interface NSTextField () {
 @public
     BOOL _isLabel;
-    NSCell *_cell;
 }
 @end
 
@@ -37,11 +36,26 @@ static void _cr_entry_activate_cb(GtkEntry *entry, gpointer user_data) {
     return [[self alloc] _initAsLabelWithString:stringValue];
 }
 
++ (instancetype)wrappingLabelWithString:(NSString *)stringValue {
+    NSTextField *lbl = [self labelWithString:stringValue];
+    lbl.usesSingleLineMode = NO;
+    if (lbl->_gtkWidget && lbl->_isLabel) {
+        gtk_label_set_wrap(GTK_LABEL(lbl->_gtkWidget), TRUE);
+    }
+    return lbl;
+}
+
++ (instancetype)textFieldWithString:(NSString *)stringValue {
+    NSTextField *tf = [[self alloc] initWithFrame:NSZeroRect];
+    if (stringValue) tf.stringValue = stringValue;
+    return tf;
+}
+
 - (instancetype)_initAsLabelWithString:(NSString *)stringValue {
     _isLabel = YES;
     self = [super initWithFrame:NSZeroRect];
     if (self) {
-        _cell = [[NSCell alloc] init];
+        self.cell = [[NSCell alloc] init];
         _editable = NO;
         _selectable = NO;
         if (_gtkWidget && stringValue) {
@@ -55,7 +69,7 @@ static void _cr_entry_activate_cb(GtkEntry *entry, gpointer user_data) {
     _isLabel = NO;
     self = [super initWithFrame:frameRect];
     if (self) {
-        _cell = [[NSCell alloc] init];
+        self.cell = [[NSCell alloc] init];
         _editable = YES;
         _selectable = YES;
         _usesSingleLineMode = YES;
@@ -73,8 +87,6 @@ static void _cr_entry_activate_cb(GtkEntry *entry, gpointer user_data) {
     g_signal_connect(entry, "activate", G_CALLBACK(_cr_entry_activate_cb), (__bridge void *)self);
     return entry;
 }
-
-- (NSCell *)cell { return _cell; }
 
 - (NSString *)stringValue {
     if (!_gtkWidget) return @"";

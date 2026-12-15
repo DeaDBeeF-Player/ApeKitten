@@ -13,11 +13,23 @@
 @property (nonatomic, readonly, strong) NSClipView *contentView;
 @property (nonatomic, assign) BOOL hasVerticalScroller;
 @property (nonatomic, assign) BOOL hasHorizontalScroller;
+@property (nonatomic, assign) BOOL autohidesScrollers;
+@property (nonatomic, assign) NSUInteger borderType;
+@property (nonatomic, assign) BOOL drawsBackground;
+@property (nonatomic, readonly) NSRect documentVisibleRect;
 @end
 
 @interface NSSplitView : NSView
 @property (nonatomic, assign, getter=isVertical) BOOL vertical;
+@property (nonatomic, weak) id delegate;
+@property (nonatomic, assign) NSInteger dividerStyle;
+@property (nonatomic, copy) NSString *autosaveName;
+@property (nonatomic, readonly, copy) NSArray<NSView *> *arrangedSubviews;
 - (void)setPosition:(CGFloat)position ofDividerAtIndex:(NSInteger)dividerIndex;
+- (void)addArrangedSubview:(NSView *)view;
+- (void)insertArrangedSubview:(NSView *)view atIndex:(NSInteger)index;
+- (void)removeArrangedSubview:(NSView *)view;
+- (void)adjustSubviews;
 @end
 
 typedef NSString *NSToolbarItemIdentifier;
@@ -27,10 +39,15 @@ extern NSToolbarItemIdentifier const NSToolbarFlexibleSpaceItemIdentifier;
 @interface NSToolbarItem : NSObject
 @property (readonly, copy) NSToolbarItemIdentifier itemIdentifier;
 @property (nonatomic, copy) NSString *label;
+@property (nonatomic, copy) NSString *paletteLabel;
+@property (nonatomic, copy) NSString *toolTip;
 @property (nonatomic, strong) NSImage *image;
 @property (nonatomic, strong) NSView *view;
 @property (nonatomic, weak) id target;
 @property (nonatomic, assign) SEL action;
+@property (nonatomic, assign) NSSize minSize;
+@property (nonatomic, assign) NSSize maxSize;
+@property (nonatomic, assign, getter=isEnabled) BOOL enabled;
 - (instancetype)initWithItemIdentifier:(NSToolbarItemIdentifier)itemIdentifier;
 @end
 
@@ -42,11 +59,17 @@ extern NSToolbarItemIdentifier const NSToolbarFlexibleSpaceItemIdentifier;
      itemForItemIdentifier:(NSToolbarItemIdentifier)itemIdentifier
  willBeInsertedIntoToolbar:(BOOL)flag;
 - (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar;
+- (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar;
 @end
 
 @interface NSToolbar : NSObject
 @property (readonly, copy) NSString *identifier;
 @property (nonatomic, weak) id<NSToolbarDelegate> delegate;
+@property (nonatomic, assign) BOOL allowsUserCustomization;
+@property (nonatomic, assign) BOOL autosavesConfiguration;
+@property (nonatomic, assign) NSUInteger displayMode;
+@property (nonatomic, assign) NSUInteger sizeMode;
+@property (nonatomic, assign) BOOL showsBaselineSeparator;
 - (instancetype)initWithIdentifier:(NSString *)identifier;
 @end
 

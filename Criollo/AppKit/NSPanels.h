@@ -22,13 +22,23 @@ typedef NS_ENUM(NSInteger, NSPopoverBehavior) {
 };
 
 @interface NSPanel : NSWindow
+@property (nonatomic, assign, getter=isFloatingPanel) BOOL floatingPanel;
+@property (nonatomic, assign) BOOL becomesKeyOnlyIfNeeded;
+@property (nonatomic, assign) BOOL worksWhenModal;
 @end
 
 @interface NSSavePanel : NSPanel
 @property (nonatomic, copy) NSString *nameFieldStringValue;
+@property (nonatomic, copy) NSString *prompt;
+@property (nonatomic, copy) NSString *message;
+@property (nonatomic, copy) NSArray<NSString *> *allowedFileTypes;
+@property (nonatomic, copy) NSArray *allowedContentTypes;
+@property (nonatomic, strong) NSURL *directoryURL;
+@property (nonatomic, assign) BOOL canCreateDirectories;
 @property (readonly, strong) NSURL *URL;
 + (NSSavePanel *)savePanel;
 - (NSModalResponse)runModal;
+- (void)beginSheetModalForWindow:(NSWindow *)sheetWindow completionHandler:(void (^)(NSModalResponse result))handler;
 @end
 
 @interface NSOpenPanel : NSSavePanel

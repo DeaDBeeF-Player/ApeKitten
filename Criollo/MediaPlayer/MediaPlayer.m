@@ -23,8 +23,18 @@ NSString *const MPNowPlayingInfoPropertyMediaType = @"MPNowPlayingInfoPropertyMe
     return [[NSObject alloc] init];
 }
 
+- (void)addTarget:(id)target action:(SEL)action {
+    (void)target;
+    (void)action;
+}
+
 - (void)removeTarget:(id)target {
     (void)target;
+}
+
+- (void)removeTarget:(id)target action:(SEL)action {
+    (void)target;
+    (void)action;
 }
 
 @end

@@ -77,6 +77,43 @@ void _CRAppWindowClosed(void) {
     exit(0);
 }
 
+- (void)replyToApplicationShouldTerminate:(BOOL)shouldTerminate {
+    if (shouldTerminate) {
+        [self terminate:nil];
+    }
+}
+
+- (NSWindow *)mainWindow { return nil; }
+- (NSWindow *)keyWindow { return nil; }
+- (NSArray<NSWindow *> *)windows { return @[]; }
+
+- (void)endSheet:(NSWindow *)sheetWindow {
+    [self endSheet:sheetWindow returnCode:NSModalResponseOK];
+}
+
+- (void)endSheet:(NSWindow *)sheetWindow returnCode:(NSInteger)returnCode {
+    (void)returnCode;
+    [sheetWindow close];
+}
+
+- (NSInteger)runModalForWindow:(NSWindow *)window {
+    [window makeKeyAndOrderFront:nil];
+    return NSModalResponseOK;
+}
+
+- (void)stopModal {}
+- (void)stopModalWithCode:(NSInteger)returnCode { (void)returnCode; }
+
+- (BOOL)sendAction:(SEL)action to:(id)target from:(id)sender {
+    if (!action) return NO;
+    id receiver = target ?: self.delegate;
+    if (receiver && [receiver respondsToSelector:action]) {
+        [receiver performSelector:action withObject:sender];
+        return YES;
+    }
+    return NO;
+}
+
 @end
 
 /* --- GTK4 modal NSAlert (custom modal GtkWindow with nested GMainLoop) --- */
@@ -219,6 +256,14 @@ static gboolean _cr_alert_close_request_cb(GtkWindow *win, gpointer user_data) {
     }
 
     return state.response;
+}
+
+- (void)beginSheetModalForWindow:(NSWindow *)sheetWindow completionHandler:(void (^)(NSModalResponse returnCode))handler {
+    (void)sheetWindow;
+    NSModalResponse resp = [self runModal];
+    if (handler) {
+        handler(resp);
+    }
 }
 
 @end

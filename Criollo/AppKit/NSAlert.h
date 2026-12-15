@@ -14,6 +14,8 @@ typedef NS_ENUM(NSUInteger, NSAlertStyle) {
     NSAlertStyleCritical = 2
 };
 
+@class NSWindow;
+
 @interface NSAlert : NSObject
 
 @property (copy) NSString *messageText;
@@ -22,5 +24,6 @@ typedef NS_ENUM(NSUInteger, NSAlertStyle) {
 
 - (id)addButtonWithTitle:(NSString *)title;
 - (NSModalResponse)runModal;
+- (void)beginSheetModalForWindow:(NSWindow *)sheetWindow completionHandler:(void (^)(NSModalResponse returnCode))handler;
 
 @end

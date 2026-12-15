@@ -10,10 +10,17 @@
 @property (readonly, getter=isBold) BOOL bold;
 
 + (NSFont *)systemFontOfSize:(CGFloat)fontSize;
++ (NSFont *)systemFontOfSize:(CGFloat)fontSize weight:(CGFloat)weight;
 + (NSFont *)boldSystemFontOfSize:(CGFloat)fontSize;
++ (NSFont *)monospacedSystemFontOfSize:(CGFloat)fontSize weight:(CGFloat)weight;
++ (NSFont *)monospacedDigitSystemFontOfSize:(CGFloat)fontSize weight:(CGFloat)weight;
++ (NSFont *)labelFontOfSize:(CGFloat)fontSize;
++ (NSFont *)controlContentFontOfSize:(CGFloat)fontSize;
++ (NSFont *)toolTipsFontOfSize:(CGFloat)fontSize;
 + (NSFont *)fontWithName:(NSString *)fontName size:(CGFloat)fontSize;
 + (CGFloat)systemFontSize;
 + (CGFloat)smallSystemFontSize;
++ (CGFloat)labelFontSize;
 
 @end
 

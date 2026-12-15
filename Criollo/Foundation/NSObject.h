@@ -37,6 +37,7 @@ NS_ROOT_CLASS
 + (void)load;
 + (void)initialize;
 + (instancetype)alloc;
++ (instancetype)new;
 + (Class)class;
 + (BOOL)isSubclassOfClass:(Class)aClass;
 + (BOOL)conformsToProtocol:(Protocol *)aProtocol;

@@ -18,6 +18,9 @@ extern GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *ret
     int _requestedWidth;
     int _requestedHeight;
     __weak NSView *_superview;
+    __weak NSWindow *_window;
+    NSMutableArray<NSView *> *_subviews;
+    BOOL _hidden;
     BOOL _wantsLayer;
     CALayer *_layer;
     NSArray<NSPasteboardType> *_registeredDraggedTypes;
@@ -31,6 +34,7 @@ extern GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *ret
 - (GtkWidget *)_createGtkWidget;
 - (void)_applyRequestedSizeWidth:(int)w height:(int)h;
 - (void)_setSuperview:(NSView *)sv;
+- (void)_setWindow:(NSWindow *)win;
 - (void)_preferredAutoLayoutSizeWidth:(int *)outW height:(int *)outH;
 @end
 

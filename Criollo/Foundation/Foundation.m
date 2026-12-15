@@ -18,6 +18,10 @@
     return class_createInstance(self, 0);
 }
 
++ (instancetype)new {
+    return [[self alloc] init];
+}
+
 + (Class)class {
     return self;
 }

@@ -21,8 +21,12 @@
 @property (nonatomic, weak) id target;
 @property (nonatomic, assign) SEL action;
 @property (nonatomic, copy) NSString *keyEquivalent;
+@property (nonatomic, assign) NSUInteger keyEquivalentModifierMask;
+@property (nonatomic, assign) NSInteger tag;
 @property (nonatomic, assign) NSControlStateValue state;
 @property (nonatomic, assign, getter=isEnabled) BOOL enabled;
+@property (nonatomic, assign, getter=isHidden) BOOL hidden;
+@property (nonatomic, strong) NSImage *image;
 @property (nonatomic, strong) NSMenu *submenu;
 @property (nonatomic, strong) id representedObject;
 @property (readonly, getter=isSeparatorItem) BOOL separatorItem;
@@ -36,15 +40,20 @@
 
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, weak) id<NSMenuDelegate> delegate;
+@property (nonatomic, assign) BOOL autoenablesItems;
 @property (readonly, copy) NSArray<NSMenuItem *> *itemArray;
 
 - (instancetype)initWithTitle:(NSString *)title;
 - (void)addItem:(NSMenuItem *)newItem;
 - (NSMenuItem *)addItemWithTitle:(NSString *)string action:(SEL)selector keyEquivalent:(NSString *)charCode;
 - (void)insertItem:(NSMenuItem *)newItem atIndex:(NSInteger)index;
+- (void)removeItem:(NSMenuItem *)item;
+- (void)removeItemAtIndex:(NSInteger)index;
 - (void)removeAllItems;
 - (NSInteger)numberOfItems;
 - (NSMenuItem *)itemAtIndex:(NSInteger)index;
+- (NSMenuItem *)itemWithTag:(NSInteger)tag;
+- (NSMenuItem *)itemWithTitle:(NSString *)title;
 
 + (void)popUpContextMenu:(NSMenu *)menu withEvent:(NSEvent *)event forView:(NSView *)view;
 

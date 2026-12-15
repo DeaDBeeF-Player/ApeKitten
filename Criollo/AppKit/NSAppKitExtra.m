@@ -249,6 +249,34 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
     }
 }
 
+- (void)removeTableColumn:(NSTableColumn *)tableColumn {
+    if (tableColumn) [_columns removeObject:tableColumn];
+}
+
+- (void)reloadDataForRowIndexes:(NSIndexSet *)rowIndexes columnIndexes:(NSIndexSet *)columnIndexes {
+    (void)rowIndexes;
+    (void)columnIndexes;
+    [self reloadData];
+}
+
+- (void)deselectAll:(id)sender {
+    (void)sender;
+    if (_listBox) gtk_list_box_unselect_all(GTK_LIST_BOX(_listBox));
+}
+
+- (void)scrollRowToVisible:(NSInteger)row {
+    (void)row;
+}
+
+- (NSView *)makeViewWithIdentifier:(NSString *)identifier owner:(id)owner {
+    (void)identifier;
+    (void)owner;
+    return nil;
+}
+
+- (NSInteger)clickedRow { return [self selectedRow]; }
+- (NSInteger)clickedColumn { return 0; }
+
 @end
 
 @implementation NSOutlineView {
@@ -340,11 +368,39 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
 }
 
 - (instancetype)initWithFrame:(NSRect)frameRect {
-    self = [super initWithFrame:frameRect];
+    return [self initWithFrame:frameRect pullsDown:NO];
+}
+
+- (instancetype)initWithFrame:(NSRect)buttonFrame pullsDown:(BOOL)flag {
+    self = [super initWithFrame:buttonFrame];
     if (self) {
+        _pullsDown = flag;
         _titles = [NSMutableArray array];
     }
     return self;
+}
+
+- (NSArray<NSMenuItem *> *)itemArray {
+    NSMutableArray<NSMenuItem *> *arr = [NSMutableArray arrayWithCapacity:_titles.count];
+    for (NSString *t in _titles) {
+        [arr addObject:[[NSMenuItem alloc] initWithTitle:t action:NULL keyEquivalent:@""]];
+    }
+    return arr;
+}
+
+- (NSMenuItem *)itemAtIndex:(NSInteger)index {
+    if (index < 0 || (NSUInteger)index >= _titles.count) return nil;
+    return [[NSMenuItem alloc] initWithTitle:_titles[(NSUInteger)index] action:NULL keyEquivalent:@""];
+}
+
+- (void)selectItemWithTitle:(NSString *)title {
+    if (!title) return;
+    for (NSUInteger i = 0; i < _titles.count; i++) {
+        if ([_titles[i] isEqualToString:title]) {
+            [self selectItemAtIndex:(NSInteger)i];
+            return;
+        }
+    }
 }
 
 - (NSInteger)numberOfItems { return (NSInteger)_titles.count; }
@@ -445,6 +501,33 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
     }
 }
 
+- (void)selectTabViewItem:(NSTabViewItem *)tabViewItem {
+    NSInteger idx = [self indexOfTabViewItem:tabViewItem];
+    if (idx != NSNotFound) {
+        [self selectTabViewItemAtIndex:idx];
+    }
+}
+
+- (NSTabViewItem *)tabViewItemAtIndex:(NSInteger)index {
+    if (index < 0 || (NSUInteger)index >= _items.count) return nil;
+    return _items[(NSUInteger)index];
+}
+
+- (NSInteger)indexOfTabViewItem:(NSTabViewItem *)tabViewItem {
+    if (!tabViewItem) return NSNotFound;
+    NSUInteger idx = [_items indexOfObject:tabViewItem];
+    return idx == (NSUInteger)NSNotFound ? NSNotFound : (NSInteger)idx;
+}
+
+- (void)removeTabViewItem:(NSTabViewItem *)tabViewItem {
+    NSInteger idx = [self indexOfTabViewItem:tabViewItem];
+    if (idx == NSNotFound) return;
+    [_items removeObjectAtIndex:(NSUInteger)idx];
+    if (_gtkWidget) {
+        gtk_notebook_remove_page(GTK_NOTEBOOK(_gtkWidget), (gint)idx);
+    }
+}
+
 @end
 
 /* --- NSSegmentedControl (GTK4 linked GtkBox of GtkToggleButton) --- */
@@ -522,6 +605,56 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
     }
 }
 
++ (instancetype)segmentedControlWithImages:(NSArray<NSImage *> *)images
+                              trackingMode:(NSUInteger)trackingMode
+                                    target:(id)target
+                                    action:(SEL)action {
+    NSSegmentedControl *sc = [[self alloc] initWithFrame:NSZeroRect];
+    sc.trackingMode = trackingMode;
+    sc.segmentCount = (NSInteger)images.count;
+    sc.target = target;
+    sc.action = action;
+    for (NSUInteger i = 0; i < images.count; i++) {
+        [sc setImage:images[i] forSegment:(NSInteger)i];
+    }
+    return sc;
+}
+
++ (instancetype)segmentedControlWithLabels:(NSArray<NSString *> *)labels
+                              trackingMode:(NSUInteger)trackingMode
+                                    target:(id)target
+                                    action:(SEL)action {
+    NSSegmentedControl *sc = [[self alloc] initWithFrame:NSZeroRect];
+    sc.trackingMode = trackingMode;
+    sc.segmentCount = (NSInteger)labels.count;
+    sc.target = target;
+    sc.action = action;
+    for (NSUInteger i = 0; i < labels.count; i++) {
+        [sc setLabel:labels[i] forSegment:(NSInteger)i];
+    }
+    return sc;
+}
+
+- (void)setWidth:(CGFloat)width forSegment:(NSInteger)segment {
+    (void)width;
+    (void)segment;
+}
+
+- (void)setToolTip:(NSString *)toolTip forSegment:(NSInteger)segment {
+    (void)toolTip;
+    (void)segment;
+}
+
+- (void)setImage:(NSImage *)image forSegment:(NSInteger)segment {
+    (void)image;
+    (void)segment;
+}
+
+- (void)setEnabled:(BOOL)flag forSegment:(NSInteger)segment {
+    (void)flag;
+    (void)segment;
+}
+
 @end
 
 /* --- NSSearchField (GTK4 GtkSearchEntry) --- */
@@ -561,7 +694,10 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
 
 @implementation NSGridView {
     int _rowCount;
+    int _colCount;
     NSMutableArray<NSView *> *_ownedViews;
+    NSMutableArray<NSGridRow *> *_rows;
+    NSMutableArray<NSGridColumn *> *_cols;
 }
 
 - (GtkWidget *)_createGtkWidget {
@@ -572,6 +708,8 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
     self = [super initWithFrame:frameRect];
     if (self) {
         _ownedViews = [NSMutableArray array];
+        _rows = [NSMutableArray array];
+        _cols = [NSMutableArray array];
     }
     return self;
 }
@@ -584,8 +722,13 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
     return g;
 }
 
-- (void)addRowWithViews:(NSArray<NSView *> *)views {
-    if (!_gtkWidget || !views) return;
+- (NSInteger)numberOfRows { return _rowCount; }
+- (NSInteger)numberOfColumns { return _colCount; }
+
+- (NSGridRow *)addRowWithViews:(NSArray<NSView *> *)views {
+    NSGridRow *rowObj = [[NSGridRow alloc] init];
+    [_rows addObject:rowObj];
+    if (!_gtkWidget || !views) return rowObj;
     int col = 0;
     for (NSView *v in views) {
         [_ownedViews addObject:v];
@@ -594,7 +737,25 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
         if (w) gtk_grid_attach(GTK_GRID(_gtkWidget), w, col, _rowCount, 1, 1);
         col++;
     }
+    if (col > _colCount) {
+        while ((int)_cols.count < col) {
+            [_cols addObject:[[NSGridColumn alloc] init]];
+        }
+        _colCount = col;
+    }
     _rowCount++;
+    return rowObj;
+}
+
+- (NSGridColumn *)columnAtIndex:(NSInteger)index {
+    while ((NSInteger)_cols.count <= index && index >= 0) {
+        [_cols addObject:[[NSGridColumn alloc] init]];
+    }
+    return (index >= 0 && (NSUInteger)index < _cols.count) ? _cols[(NSUInteger)index] : nil;
+}
+
+- (NSGridRow *)rowAtIndex:(NSInteger)index {
+    return (index >= 0 && (NSUInteger)index < _rows.count) ? _rows[(NSUInteger)index] : nil;
 }
 
 - (void)setRowSpacing:(CGFloat)rowSpacing {
@@ -637,6 +798,18 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
 - (void)setEditable:(BOOL)editable {
     _editable = editable;
     if (_gtkWidget) gtk_text_view_set_editable(GTK_TEXT_VIEW(_gtkWidget), editable ? TRUE : FALSE);
+}
+
++ (NSScrollView *)scrollableTextView {
+    NSScrollView *sv = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    sv.hasVerticalScroller = YES;
+    NSTextView *tv = [[NSTextView alloc] initWithFrame:NSZeroRect];
+    sv.documentView = tv;
+    return sv;
+}
+
+- (void)scrollRangeToVisible:(NSRange)range {
+    (void)range;
 }
 
 @end
@@ -718,6 +891,14 @@ static void _cr_file_dialog_done_cb(GObject *source, GAsyncResult *res, gpointer
     return st.response;
 }
 
+- (void)beginSheetModalForWindow:(NSWindow *)sheetWindow completionHandler:(void (^)(NSModalResponse result))handler {
+    (void)sheetWindow;
+    NSModalResponse resp = [self runModal];
+    if (handler) {
+        handler(resp);
+    }
+}
+
 @end
 
 @implementation NSOpenPanel {
@@ -780,6 +961,14 @@ static void _cr_file_dialog_done_cb(GObject *source, GAsyncResult *res, gpointer
         g_object_unref(st.multiFiles);
     }
     return st.response;
+}
+
+- (void)beginSheetModalForWindow:(NSWindow *)sheetWindow completionHandler:(void (^)(NSModalResponse result))handler {
+    (void)sheetWindow;
+    NSModalResponse resp = [self runModal];
+    if (handler) {
+        handler(resp);
+    }
 }
 
 @end

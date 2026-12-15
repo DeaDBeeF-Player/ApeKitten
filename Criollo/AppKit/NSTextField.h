@@ -3,17 +3,27 @@
 
 #import <AppKit/NSControl.h>
 #import <AppKit/NSCell.h>
+#import <AppKit/NSColor.h>
 
 @interface NSTextField : NSControl
 
-@property (nonatomic, copy) NSString *stringValue;
 @property (nonatomic, copy) NSString *placeholderString;
 @property (nonatomic, assign, getter=isEditable) BOOL editable;
 @property (nonatomic, assign, getter=isSelectable) BOOL selectable;
 @property (nonatomic, assign) BOOL usesSingleLineMode;
-@property (nonatomic, readonly, strong) NSCell *cell;
+@property (nonatomic, weak) id delegate;
+@property (nonatomic, strong) NSColor *textColor;
+@property (nonatomic, strong) NSColor *backgroundColor;
+@property (nonatomic, assign) BOOL drawsBackground;
+@property (nonatomic, assign, getter=isBordered) BOOL bordered;
+@property (nonatomic, assign, getter=isBezeled) BOOL bezeled;
+@property (nonatomic, assign) NSUInteger bezelStyle;
+@property (nonatomic, assign) NSInteger maximumNumberOfLines;
+@property (nonatomic, strong) NSFormatter *formatter;
 
 + (instancetype)labelWithString:(NSString *)stringValue;
++ (instancetype)wrappingLabelWithString:(NSString *)stringValue;
++ (instancetype)textFieldWithString:(NSString *)stringValue;
 
 @end
 

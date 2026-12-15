@@ -66,7 +66,6 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
     NSString *_title;
     NSImage *_image;
     NSControlStateValue _state;
-    BOOL _enabled;
 }
 @end
 
@@ -80,6 +79,23 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
     return b;
 }
 
++ (instancetype)buttonWithImage:(NSImage *)image target:(id)target action:(SEL)action {
+    NSButton *b = [[self alloc] initWithFrame:NSZeroRect];
+    b.image = image;
+    b.target = target;
+    b.action = action;
+    return b;
+}
+
++ (instancetype)buttonWithTitle:(NSString *)title image:(NSImage *)image target:(id)target action:(SEL)action {
+    NSButton *b = [[self alloc] initWithFrame:NSZeroRect];
+    b.title = title;
+    b.image = image;
+    b.target = target;
+    b.action = action;
+    return b;
+}
+
 + (instancetype)checkboxWithTitle:(NSString *)title target:(id)target action:(SEL)action {
     NSButton *b = [[self alloc] _initAsCheckbox];
     b.title = title;
@@ -88,11 +104,15 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
     return b;
 }
 
++ (instancetype)radioButtonWithTitle:(NSString *)title target:(id)target action:(SEL)action {
+    return [self checkboxWithTitle:title target:target action:action];
+}
+
 - (instancetype)_initAsCheckbox {
     _isCheckbox = YES;
     self = [super initWithFrame:NSZeroRect];
     if (self) {
-        _enabled = YES;
+        self.enabled = YES;
         _state = NSControlStateValueOff;
     }
     return self;
@@ -101,7 +121,7 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
 - (instancetype)initWithFrame:(NSRect)frameRect {
     self = [super initWithFrame:frameRect];
     if (self) {
-        _enabled = YES;
+        self.enabled = YES;
         _state = NSControlStateValueOff;
     }
     return self;
@@ -129,7 +149,7 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
         g_object_ref_sink(_gtkWidget);
         if (_title) gtk_check_button_set_label(GTK_CHECK_BUTTON(_gtkWidget), [_title UTF8String]);
         gtk_check_button_set_active(GTK_CHECK_BUTTON(_gtkWidget), _state == NSControlStateValueOn);
-        gtk_widget_set_sensitive(_gtkWidget, _enabled ? TRUE : FALSE);
+        gtk_widget_set_sensitive(_gtkWidget, self.isEnabled ? TRUE : FALSE);
     }
 }
 
@@ -159,14 +179,6 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
         g_signal_handlers_block_by_func(_gtkWidget, (gpointer)_cr_button_clicked_cb, (__bridge void *)self);
         gtk_check_button_set_active(GTK_CHECK_BUTTON(_gtkWidget), state == NSControlStateValueOn);
         g_signal_handlers_unblock_by_func(_gtkWidget, (gpointer)_cr_button_clicked_cb, (__bridge void *)self);
-    }
-}
-
-- (BOOL)isEnabled { return _enabled; }
-- (void)setEnabled:(BOOL)enabled {
-    _enabled = enabled;
-    if (_gtkWidget) {
-        gtk_widget_set_sensitive(_gtkWidget, enabled ? TRUE : FALSE);
     }
 }
 
@@ -316,8 +328,32 @@ static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *coun
     }
 }
 
+- (void)removeItem:(NSMenuItem *)item {
+    if (item) [_items removeObject:item];
+}
+
+- (void)removeItemAtIndex:(NSInteger)index {
+    if (index >= 0 && (NSUInteger)index < _items.count) {
+        [_items removeObjectAtIndex:(NSUInteger)index];
+    }
+}
+
 - (void)removeAllItems {
     [_items removeAllObjects];
+}
+
+- (NSMenuItem *)itemWithTag:(NSInteger)tag {
+    for (NSMenuItem *item in _items) {
+        if (item.tag == tag) return item;
+    }
+    return nil;
+}
+
+- (NSMenuItem *)itemWithTitle:(NSString *)title {
+    for (NSMenuItem *item in _items) {
+        if (title && [item.title isEqualToString:title]) return item;
+    }
+    return nil;
 }
 
 + (void)popUpContextMenu:(NSMenu *)menu withEvent:(NSEvent *)event forView:(NSView *)view {
@@ -433,6 +469,14 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
     return self;
 }
 
+- (instancetype)initWithWindowNibName:(NSString *)windowNibName {
+    (void)windowNibName;
+    return [self initWithWindow:nil];
+}
+
+- (void)windowDidLoad {
+}
+
 - (void)setContentViewController:(NSViewController *)contentViewController {
     _contentViewController = contentViewController;
     if (_window && contentViewController) {
@@ -483,10 +527,17 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
 - (void)setDocumentView:(NSView *)documentView {
     _documentView = documentView;
     _clipView.documentView = documentView;
+    if (documentView) {
+        [documentView _setSuperview:self];
+    }
     if (_gtkWidget) {
         gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(_gtkWidget),
                                       documentView ? [documentView _gtkWidget] : NULL);
     }
+}
+
+- (NSRect)documentVisibleRect {
+    return self.bounds;
 }
 
 - (void)_syncPolicies {
@@ -532,9 +583,39 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
     }
 }
 
+- (NSArray<NSView *> *)arrangedSubviews {
+    NSMutableArray<NSView *> *arr = [NSMutableArray array];
+    if (_startView) [arr addObject:_startView];
+    if (_endView) [arr addObject:_endView];
+    return arr;
+}
+
+- (void)addArrangedSubview:(NSView *)view {
+    [self addSubview:view];
+}
+
+- (void)insertArrangedSubview:(NSView *)view atIndex:(NSInteger)index {
+    (void)index;
+    [self addSubview:view];
+}
+
+- (void)removeArrangedSubview:(NSView *)view {
+    if (!view) return;
+    if (_startView == view) {
+        _startView = nil;
+        if (_gtkWidget) gtk_paned_set_start_child(GTK_PANED(_gtkWidget), NULL);
+    } else if (_endView == view) {
+        _endView = nil;
+        if (_gtkWidget) gtk_paned_set_end_child(GTK_PANED(_gtkWidget), NULL);
+    }
+    [view removeFromSuperview];
+}
+
+- (void)adjustSubviews {}
+
 - (void)addSubview:(NSView *)view {
     if (!view || !_gtkWidget) return;
-    [view _setSuperview:self];
+    [super addSubview:view];
     if (!_startView) {
         _startView = view;
         gtk_paned_set_start_child(GTK_PANED(_gtkWidget), [view _gtkWidget]);

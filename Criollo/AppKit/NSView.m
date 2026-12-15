@@ -83,6 +83,15 @@ typedef enum {
     }
 }
 
++ (void)deactivateConstraints:(NSArray<NSLayoutConstraint *> *)constraints {
+    if (!constraints) return;
+    NSUInteger count = [constraints count];
+    for (NSUInteger i = 0; i < count; i++) {
+        NSLayoutConstraint *c = [constraints objectAtIndex:i];
+        [c setActive:NO];
+    }
+}
+
 @end
 
 @implementation NSLayoutAnchor
@@ -99,7 +108,24 @@ typedef enum {
     constraint->_secondKind = anchor ? anchor->_kind : _CRAnchorLeading;
     constraint->_constant = c;
     constraint->_hasSecond = (anchor != nil);
+    constraint.priority = NSLayoutPriorityRequired;
     return constraint;
+}
+
+- (NSLayoutConstraint *)constraintGreaterThanOrEqualToAnchor:(NSLayoutAnchor *)anchor {
+    return [self constraintEqualToAnchor:anchor constant:0.0];
+}
+
+- (NSLayoutConstraint *)constraintGreaterThanOrEqualToAnchor:(NSLayoutAnchor *)anchor constant:(CGFloat)c {
+    return [self constraintEqualToAnchor:anchor constant:c];
+}
+
+- (NSLayoutConstraint *)constraintLessThanOrEqualToAnchor:(NSLayoutAnchor *)anchor {
+    return [self constraintEqualToAnchor:anchor constant:0.0];
+}
+
+- (NSLayoutConstraint *)constraintLessThanOrEqualToAnchor:(NSLayoutAnchor *)anchor constant:(CGFloat)c {
+    return [self constraintEqualToAnchor:anchor constant:c];
 }
 
 @end
@@ -118,7 +144,26 @@ typedef enum {
     constraint->_firstKind = _kind;
     constraint->_constant = c;
     constraint->_hasSecond = NO;
+    constraint.priority = NSLayoutPriorityRequired;
     return constraint;
+}
+
+- (NSLayoutConstraint *)constraintGreaterThanOrEqualToConstant:(CGFloat)c {
+    return [self constraintEqualToConstant:c];
+}
+
+- (NSLayoutConstraint *)constraintLessThanOrEqualToConstant:(CGFloat)c {
+    return [self constraintEqualToConstant:c];
+}
+
+- (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutDimension *)anchor multiplier:(CGFloat)m {
+    (void)m;
+    return [self constraintEqualToAnchor:anchor constant:0.0];
+}
+
+- (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutDimension *)anchor multiplier:(CGFloat)m constant:(CGFloat)c {
+    (void)m;
+    return [self constraintEqualToAnchor:anchor constant:c];
 }
 
 @end
@@ -141,6 +186,11 @@ static void _cr_view_draw_func(GtkDrawingArea *area, cairo_t *cr, int width, int
     return [self initWithFrame:NSZeroRect];
 }
 
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    (void)coder;
+    return [self initWithFrame:NSZeroRect];
+}
+
 - (instancetype)initWithFrame:(NSRect)frameRect {
     self = [super init];
     if (self) {
@@ -149,6 +199,7 @@ static void _cr_view_draw_func(GtkDrawingArea *area, cairo_t *cr, int width, int
         _requestedWidth = -1;
         _requestedHeight = -1;
         _translatesAutoresizingMaskIntoConstraints = YES;
+        _subviews = [NSMutableArray array];
 
         _gtkWidget = [self _createGtkWidget];
         if (_gtkWidget) {
@@ -348,6 +399,104 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
 - (GtkWidget *)_gtkWidget { return _gtkWidget; }
 - (NSView *)superview { return _superview; }
 - (void)_setSuperview:(NSView *)sv { _superview = sv; }
+- (void)_setWindow:(NSWindow *)win { _window = win; }
+- (NSArray<NSView *> *)subviews { return _subviews ? [_subviews copy] : @[]; }
+
+- (NSWindow *)window {
+    if (_window) return _window;
+    NSView *cur = _superview;
+    while (cur) {
+        if (cur->_window) return cur->_window;
+        cur = cur->_superview;
+    }
+    return nil;
+}
+
+- (NSScrollView *)enclosingScrollView {
+    NSView *cur = _superview;
+    while (cur) {
+        if ([cur isKindOfClass:[NSScrollView class]]) {
+            return (NSScrollView *)cur;
+        }
+        cur = cur->_superview;
+    }
+    return nil;
+}
+
+- (BOOL)isHidden { return _hidden; }
+- (void)setHidden:(BOOL)hidden {
+    _hidden = hidden;
+    if (_gtkWidget) {
+        gtk_widget_set_visible(_gtkWidget, hidden ? FALSE : TRUE);
+    }
+}
+
+- (void)addSubview:(NSView *)view {
+    if (!view || view == self) return;
+    if (view->_superview && view->_superview != self) {
+        [view removeFromSuperview];
+    }
+    if (!_subviews) _subviews = [NSMutableArray array];
+    if (![_subviews containsObject:view]) {
+        [_subviews addObject:view];
+    }
+    [view _setSuperview:self];
+}
+
+- (void)addSubview:(NSView *)view positioned:(NSInteger)place relativeTo:(NSView *)otherView {
+    (void)place;
+    (void)otherView;
+    [self addSubview:view];
+}
+
+- (void)removeFromSuperview {
+    NSView *sv = _superview;
+    if (!sv) return;
+    if (sv->_subviews) {
+        [sv->_subviews removeObject:self];
+    }
+    if (_gtkWidget) {
+        GtkWidget *parent = gtk_widget_get_parent(_gtkWidget);
+        if (parent) {
+            if (GTK_IS_BOX(parent)) {
+                gtk_box_remove(GTK_BOX(parent), _gtkWidget);
+            } else {
+                gtk_widget_unparent(_gtkWidget);
+            }
+        }
+    }
+    _superview = nil;
+}
+
+- (void)setNeedsDisplayInRect:(NSRect)invalidRect {
+    (void)invalidRect;
+    [self setNeedsDisplay:YES];
+}
+
+- (void)layout {}
+
+- (NSPoint)convertPoint:(NSPoint)point toView:(NSView *)view {
+    (void)view;
+    return point;
+}
+
+- (NSRect)convertRect:(NSRect)rect fromView:(NSView *)view {
+    (void)view;
+    return rect;
+}
+
+- (NSRect)convertRect:(NSRect)rect toView:(NSView *)view {
+    (void)view;
+    return rect;
+}
+
+- (NSSize)convertSizeToBacking:(NSSize)size {
+    return size;
+}
+
+- (NSSize)convertSizeFromBacking:(NSSize)size {
+    return size;
+}
 
 - (void)_applyRequestedSizeWidth:(int)w height:(int)h {
     if (w != -2) _requestedWidth = w;
@@ -371,7 +520,6 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
     if (outH) *outH = h;
 }
 
-- (void)addSubview:(NSView *)view { (void)view; }
 - (void)setContentHuggingPriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation {
     (void)priority; (void)orientation;
 }
@@ -424,10 +572,13 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
 - (NSLayoutYAxisAnchor *)bottomAnchor { return [self _yAnchor:_CRAnchorBottom]; }
 - (NSLayoutXAxisAnchor *)centerXAnchor { return [self _xAnchor:_CRAnchorCenterX]; }
 - (NSLayoutYAxisAnchor *)centerYAnchor { return [self _yAnchor:_CRAnchorCenterY]; }
+- (NSLayoutYAxisAnchor *)firstBaselineAnchor { return [self _yAnchor:_CRAnchorCenterY]; }
+- (NSLayoutYAxisAnchor *)lastBaselineAnchor { return [self _yAnchor:_CRAnchorCenterY]; }
 - (NSLayoutDimension *)widthAnchor { return [self _dimAnchor:_CRAnchorWidth]; }
 - (NSLayoutDimension *)heightAnchor { return [self _dimAnchor:_CRAnchorHeight]; }
 
 - (void)setNeedsDisplay:(BOOL)flag {
+    _needsDisplay = flag;
     if (flag && _gtkWidget) {
         gtk_widget_queue_draw(_gtkWidget);
     }
@@ -883,6 +1034,30 @@ static void _cr_propagate_box(_CRLayoutBox *b) {
 /* --- NSControl & NSSlider --- */
 
 @implementation NSControl
+
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    self = [super initWithFrame:frameRect];
+    if (self) {
+        _enabled = YES;
+    }
+    return self;
+}
+
+- (void)setEnabled:(BOOL)enabled {
+    _enabled = enabled;
+    if (_gtkWidget) {
+        gtk_widget_set_sensitive(_gtkWidget, enabled ? TRUE : FALSE);
+    }
+}
+
+- (float)floatValue { return (float)self.doubleValue; }
+- (void)setFloatValue:(float)floatValue { self.doubleValue = (double)floatValue; }
+- (NSInteger)integerValue { return (NSInteger)self.doubleValue; }
+- (void)setIntegerValue:(NSInteger)integerValue { self.doubleValue = (double)integerValue; }
+- (int)intValue { return (int)self.doubleValue; }
+- (void)setIntValue:(int)intValue { self.doubleValue = (double)intValue; }
+- (void)sizeToFit {}
+
 @end
 
 static void _cr_slider_value_changed_cb(GtkRange *range, gpointer user_data) {
@@ -903,6 +1078,20 @@ static void _cr_slider_value_changed_cb(GtkRange *range, gpointer user_data) {
     double _maxValue;
     double _doubleValue;
     BOOL _updatingFromCode;
+}
+
++ (instancetype)sliderWithValue:(double)value
+                       minValue:(double)minValue
+                       maxValue:(double)maxValue
+                         target:(id)target
+                         action:(SEL)action {
+    NSSlider *s = [[self alloc] initWithFrame:NSZeroRect];
+    s.minValue = minValue;
+    s.maxValue = maxValue;
+    s.doubleValue = value;
+    s.target = target;
+    s.action = action;
+    return s;
 }
 
 - (GtkWidget *)_createGtkWidget {
@@ -1018,6 +1207,42 @@ static void _cr_slider_value_changed_cb(GtkRange *range, gpointer user_data) {
         gtk_widget_set_margin_start(_gtkWidget, (gint)edgeInsets.left);
         gtk_widget_set_margin_bottom(_gtkWidget, (gint)edgeInsets.bottom);
         gtk_widget_set_margin_end(_gtkWidget, (gint)edgeInsets.right);
+    }
+}
+
++ (instancetype)stackViewWithViews:(NSArray<NSView *> *)views {
+    NSStackView *sv = [[self alloc] initWithFrame:NSZeroRect];
+    for (NSView *v in views) {
+        [sv addArrangedSubview:v];
+    }
+    return sv;
+}
+
+- (NSArray<NSView *> *)arrangedSubviews {
+    NSMutableArray<NSView *> *arr = [NSMutableArray arrayWithCapacity:_subviewCount];
+    for (size_t i = 0; i < _subviewCount; i++) {
+        NSView *v = (__bridge NSView *)_arrangedSubviews[i];
+        if (v) [arr addObject:v];
+    }
+    return arr;
+}
+
+- (void)removeArrangedSubview:(NSView *)view {
+    if (!view) return;
+    for (size_t i = 0; i < _subviewCount; i++) {
+        if ((__bridge NSView *)_arrangedSubviews[i] == view) {
+            NSView *released = (__bridge_transfer NSView *)_arrangedSubviews[i];
+            (void)released;
+            for (size_t j = i + 1; j < _subviewCount; j++) {
+                _arrangedSubviews[j - 1] = _arrangedSubviews[j];
+            }
+            _subviewCount--;
+            break;
+        }
+    }
+    GtkWidget *child = [view _gtkWidget];
+    if (_gtkWidget && child && gtk_widget_get_parent(child) == _gtkWidget) {
+        gtk_box_remove(GTK_BOX(_gtkWidget), child);
     }
 }
 
@@ -1174,8 +1399,88 @@ static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
 
 - (NSView *)contentView { return _contentView; }
 - (void)setContentView:(NSView *)contentView {
+    if (_contentView) {
+        [_contentView _setWindow:nil];
+    }
     _contentView = contentView;
+    if (_contentView) {
+        [_contentView _setWindow:self];
+    }
     [self _rebuildChrome];
+}
+
+- (void)setContentViewController:(NSViewController *)contentViewController {
+    _contentViewController = contentViewController;
+    if (contentViewController && contentViewController.view) {
+        self.contentView = contentViewController.view;
+    }
+}
+
+- (NSRect)frame {
+    int w = _gtkWindow ? gtk_widget_get_width(_gtkWindow) : 0;
+    int h = _gtkWindow ? gtk_widget_get_height(_gtkWindow) : 0;
+    return NSMakeRect(0, 0, w > 0 ? (CGFloat)w : _minSize.width, h > 0 ? (CGFloat)h : _minSize.height);
+}
+
+- (BOOL)isVisible {
+    return (_gtkWindow && gtk_widget_get_visible(_gtkWindow)) ? YES : NO;
+}
+
+- (BOOL)isKeyWindow {
+    return (_gtkWindow && gtk_window_is_active(GTK_WINDOW(_gtkWindow))) ? YES : NO;
+}
+
+- (NSWindowOcclusionState)occlusionState {
+    return [self isVisible] ? NSWindowOcclusionStateVisible : 0;
+}
+
+- (void)orderFront:(id)sender {
+    [self makeKeyAndOrderFront:sender];
+}
+
+- (void)orderOut:(id)sender {
+    (void)sender;
+    if (_gtkWindow) {
+        gtk_widget_set_visible(_gtkWindow, FALSE);
+    }
+}
+
+- (void)setFrame:(NSRect)frameRect display:(BOOL)flag {
+    (void)flag;
+    if (_gtkWindow && frameRect.size.width > 0 && frameRect.size.height > 0) {
+        gtk_window_set_default_size(GTK_WINDOW(_gtkWindow),
+                                    (gint)frameRect.size.width,
+                                    (gint)frameRect.size.height);
+    }
+}
+
+- (void)setContentSize:(NSSize)size {
+    if (_gtkWindow && size.width > 0 && size.height > 0) {
+        gtk_window_set_default_size(GTK_WINDOW(_gtkWindow), (gint)size.width, (gint)size.height);
+    }
+}
+
+- (void)beginSheet:(NSWindow *)sheetWindow completionHandler:(void (^)(NSModalResponse returnCode))handler {
+    if (sheetWindow) {
+        [sheetWindow makeKeyAndOrderFront:nil];
+    }
+    if (handler) {
+        handler(NSModalResponseOK);
+    }
+}
+
+- (void)endSheet:(NSWindow *)sheetWindow {
+    [self endSheet:sheetWindow returnCode:NSModalResponseOK];
+}
+
+- (void)endSheet:(NSWindow *)sheetWindow returnCode:(NSModalResponse)returnCode {
+    (void)returnCode;
+    [sheetWindow close];
+}
+
+- (NSButton *)standardWindowButton:(NSUInteger)b {
+    (void)b;
+    return nil;
 }
 
 - (NSToolbar *)toolbar { return _toolbar; }

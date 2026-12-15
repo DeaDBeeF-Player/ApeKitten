@@ -18,16 +18,25 @@ typedef NS_ENUM(NSInteger, NSLayoutConstraintOrientation) {
 };
 
 @class NSView;
+@class NSWindow;
+@class NSScrollView;
+@class NSMenu;
 @class CALayer;
 
 @interface NSLayoutConstraint : NSObject
 @property (nonatomic, assign, getter=isActive) BOOL active;
+@property (nonatomic, assign) NSLayoutPriority priority;
 + (void)activateConstraints:(NSArray<NSLayoutConstraint *> *)constraints;
++ (void)deactivateConstraints:(NSArray<NSLayoutConstraint *> *)constraints;
 @end
 
 @interface NSLayoutAnchor : NSObject
 - (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutAnchor *)anchor;
 - (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutAnchor *)anchor constant:(CGFloat)c;
+- (NSLayoutConstraint *)constraintGreaterThanOrEqualToAnchor:(NSLayoutAnchor *)anchor;
+- (NSLayoutConstraint *)constraintGreaterThanOrEqualToAnchor:(NSLayoutAnchor *)anchor constant:(CGFloat)c;
+- (NSLayoutConstraint *)constraintLessThanOrEqualToAnchor:(NSLayoutAnchor *)anchor;
+- (NSLayoutConstraint *)constraintLessThanOrEqualToAnchor:(NSLayoutAnchor *)anchor constant:(CGFloat)c;
 @end
 
 @interface NSLayoutXAxisAnchor : NSLayoutAnchor
@@ -38,6 +47,10 @@ typedef NS_ENUM(NSInteger, NSLayoutConstraintOrientation) {
 
 @interface NSLayoutDimension : NSLayoutAnchor
 - (NSLayoutConstraint *)constraintEqualToConstant:(CGFloat)c;
+- (NSLayoutConstraint *)constraintGreaterThanOrEqualToConstant:(CGFloat)c;
+- (NSLayoutConstraint *)constraintLessThanOrEqualToConstant:(CGFloat)c;
+- (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutDimension *)anchor multiplier:(CGFloat)m;
+- (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutDimension *)anchor multiplier:(CGFloat)m constant:(CGFloat)c;
 @end
 
 @interface NSView : NSResponder
@@ -48,7 +61,19 @@ typedef NS_ENUM(NSInteger, NSLayoutConstraintOrientation) {
 @property (nonatomic, assign) BOOL translatesAutoresizingMaskIntoConstraints;
 @property (nonatomic, assign) BOOL wantsLayer;
 @property (nonatomic, strong) CALayer *layer;
+@property (nonatomic, assign) NSInteger layerContentsRedrawPolicy;
 @property (nonatomic, readonly, weak) NSView *superview;
+@property (nonatomic, readonly, copy) NSArray<NSView *> *subviews;
+@property (nonatomic, readonly, weak) NSWindow *window;
+@property (nonatomic, readonly, weak) NSScrollView *enclosingScrollView;
+@property (nonatomic, assign, getter=isHidden) BOOL hidden;
+@property (nonatomic, assign) NSUInteger autoresizingMask;
+@property (nonatomic, copy) NSString *identifier;
+@property (nonatomic, strong) NSMenu *menu;
+@property (nonatomic, copy) NSString *toolTip;
+@property (nonatomic, assign) NSInteger tag;
+@property (nonatomic, assign) BOOL needsLayout;
+@property (nonatomic, assign) BOOL needsDisplay;
 @property (nonatomic, readonly, copy) NSArray<NSPasteboardType> *registeredDraggedTypes;
 
 @property (nonatomic, readonly) NSLayoutXAxisAnchor *leadingAnchor;
@@ -57,18 +82,30 @@ typedef NS_ENUM(NSInteger, NSLayoutConstraintOrientation) {
 @property (nonatomic, readonly) NSLayoutYAxisAnchor *bottomAnchor;
 @property (nonatomic, readonly) NSLayoutXAxisAnchor *centerXAnchor;
 @property (nonatomic, readonly) NSLayoutYAxisAnchor *centerYAnchor;
+@property (nonatomic, readonly) NSLayoutYAxisAnchor *firstBaselineAnchor;
+@property (nonatomic, readonly) NSLayoutYAxisAnchor *lastBaselineAnchor;
 @property (nonatomic, readonly) NSLayoutDimension *widthAnchor;
 @property (nonatomic, readonly) NSLayoutDimension *heightAnchor;
 
 - (instancetype)initWithFrame:(NSRect)frameRect;
+- (instancetype)initWithCoder:(NSCoder *)coder;
 - (void)addSubview:(NSView *)view;
+- (void)addSubview:(NSView *)view positioned:(NSInteger)place relativeTo:(NSView *)otherView;
+- (void)removeFromSuperview;
 - (void)setContentHuggingPriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation;
 - (void)setContentCompressionResistancePriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation;
 - (void)setNeedsDisplay:(BOOL)flag;
+- (void)setNeedsDisplayInRect:(NSRect)invalidRect;
+- (void)layout;
 - (void)drawRect:(NSRect)dirtyRect;
 - (CALayer *)makeBackingLayer;
 - (void)viewDidChangeBackingProperties;
 - (NSPoint)convertPoint:(NSPoint)point fromView:(NSView *)view;
+- (NSPoint)convertPoint:(NSPoint)point toView:(NSView *)view;
+- (NSRect)convertRect:(NSRect)rect fromView:(NSView *)view;
+- (NSRect)convertRect:(NSRect)rect toView:(NSView *)view;
+- (NSSize)convertSizeToBacking:(NSSize)size;
+- (NSSize)convertSizeFromBacking:(NSSize)size;
 - (void)registerForDraggedTypes:(NSArray<NSPasteboardType> *)newTypes;
 - (void)unregisterDraggedTypes;
 - (NSDraggingSession *)beginDraggingSessionWithItems:(NSArray<NSDraggingItem *> *)items

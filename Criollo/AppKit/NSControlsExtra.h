@@ -4,15 +4,22 @@
 #import <AppKit/NSControl.h>
 #import <AppKit/NSTextField.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSMenu.h>
+#import <AppKit/NSContainers.h>
 
 @interface NSPopUpButton : NSControl
+@property (nonatomic, assign) BOOL pullsDown;
 @property (readonly) NSInteger indexOfSelectedItem;
 @property (readonly, copy) NSString *titleOfSelectedItem;
 @property (readonly) NSInteger numberOfItems;
+@property (readonly, copy) NSArray<NSMenuItem *> *itemArray;
+- (instancetype)initWithFrame:(NSRect)buttonFrame pullsDown:(BOOL)flag;
 - (void)addItemWithTitle:(NSString *)title;
 - (void)addItemsWithTitles:(NSArray<NSString *> *)itemTitles;
 - (void)removeAllItems;
 - (void)selectItemAtIndex:(NSInteger)index;
+- (void)selectItemWithTitle:(NSString *)title;
+- (NSMenuItem *)itemAtIndex:(NSInteger)index;
 @end
 
 @interface NSTabViewItem : NSObject
@@ -23,17 +30,37 @@
 @end
 
 @interface NSTabView : NSView
+@property (nonatomic, weak) id delegate;
 @property (readonly, copy) NSArray<NSTabViewItem *> *tabViewItems;
 @property (readonly, strong) NSTabViewItem *selectedTabViewItem;
 - (void)addTabViewItem:(NSTabViewItem *)tabViewItem;
+- (void)removeTabViewItem:(NSTabViewItem *)tabViewItem;
 - (void)selectTabViewItemAtIndex:(NSInteger)index;
+- (void)selectTabViewItem:(NSTabViewItem *)tabViewItem;
+- (NSTabViewItem *)tabViewItemAtIndex:(NSInteger)index;
+- (NSInteger)indexOfTabViewItem:(NSTabViewItem *)tabViewItem;
 @end
 
 @interface NSSegmentedControl : NSControl
 @property (nonatomic, assign) NSInteger segmentCount;
 @property (nonatomic, assign) NSInteger selectedSegment;
+@property (nonatomic, assign) NSUInteger trackingMode;
+@property (nonatomic, assign) NSInteger segmentStyle;
+@property (nonatomic, assign) NSInteger segmentDistribution;
++ (instancetype)segmentedControlWithImages:(NSArray<NSImage *> *)images
+                              trackingMode:(NSUInteger)trackingMode
+                                    target:(id)target
+                                    action:(SEL)action;
++ (instancetype)segmentedControlWithLabels:(NSArray<NSString *> *)labels
+                              trackingMode:(NSUInteger)trackingMode
+                                    target:(id)target
+                                    action:(SEL)action;
 - (void)setLabel:(NSString *)label forSegment:(NSInteger)segment;
 - (NSString *)labelForSegment:(NSInteger)segment;
+- (void)setWidth:(CGFloat)width forSegment:(NSInteger)segment;
+- (void)setToolTip:(NSString *)toolTip forSegment:(NSInteger)segment;
+- (void)setImage:(NSImage *)image forSegment:(NSInteger)segment;
+- (void)setEnabled:(BOOL)flag forSegment:(NSInteger)segment;
 @end
 
 @interface NSSearchField : NSTextField
@@ -43,17 +70,38 @@
 @property (nonatomic, strong) NSColor *color;
 @end
 
+@class NSGridColumn;
+@class NSGridRow;
+
 @interface NSGridView : NSView
 @property (nonatomic, assign) CGFloat rowSpacing;
 @property (nonatomic, assign) CGFloat columnSpacing;
+@property (nonatomic, assign) NSInteger xPlacement;
+@property (nonatomic, assign) NSInteger yPlacement;
+@property (nonatomic, assign) NSInteger rowAlignment;
+@property (nonatomic, readonly) NSInteger numberOfRows;
+@property (nonatomic, readonly) NSInteger numberOfColumns;
 + (instancetype)gridViewWithViews:(NSArray<NSArray<NSView *> *> *)rows;
-- (void)addRowWithViews:(NSArray<NSView *> *)views;
+- (NSGridRow *)addRowWithViews:(NSArray<NSView *> *)views;
+- (NSGridColumn *)columnAtIndex:(NSInteger)index;
+- (NSGridRow *)rowAtIndex:(NSInteger)index;
 @end
 
 @interface NSTextView : NSView
 @property (nonatomic, copy) NSString *string;
 @property (nonatomic, assign, getter=isEditable) BOOL editable;
 @property (nonatomic, assign, getter=isSelectable) BOOL selectable;
+@property (nonatomic, strong) NSColor *textColor;
+@property (nonatomic, strong) NSColor *backgroundColor;
+@property (nonatomic, assign) BOOL drawsBackground;
+@property (nonatomic, assign, getter=isVerticallyResizable) BOOL verticallyResizable;
+@property (nonatomic, assign, getter=isHorizontallyResizable) BOOL horizontallyResizable;
+@property (nonatomic, assign) BOOL importsGraphics;
+@property (nonatomic, assign) BOOL usesFindPanel;
+@property (nonatomic, assign, getter=isRichText) BOOL richText;
+@property (nonatomic, strong) NSFont *font;
++ (NSScrollView *)scrollableTextView;
+- (void)scrollRangeToVisible:(NSRange)range;
 @end
 
 #endif /* CRIOLLO_APPKIT_NSCONTROLSEXTRA_H */

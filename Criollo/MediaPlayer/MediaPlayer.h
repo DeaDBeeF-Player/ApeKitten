@@ -45,7 +45,9 @@ extern NSString *const MPNowPlayingInfoPropertyMediaType;
 @interface MPRemoteCommand : NSObject
 @property (nonatomic, assign, getter=isEnabled) BOOL enabled;
 - (id)addTargetWithHandler:(MPRemoteCommandHandlerStatus (^)(MPRemoteCommandEvent *event))handler;
+- (void)addTarget:(id)target action:(SEL)action;
 - (void)removeTarget:(id)target;
+- (void)removeTarget:(id)target action:(SEL)action;
 @end
 
 @interface MPRemoteCommandCenter : NSObject

@@ -23,8 +23,11 @@
 
 @property (nonatomic, strong) NSWindow *window;
 @property (nonatomic, strong) NSViewController *contentViewController;
+@property (nonatomic, copy) NSString *windowFrameAutosaveName;
 
 - (instancetype)initWithWindow:(NSWindow *)window;
+- (instancetype)initWithWindowNibName:(NSString *)windowNibName;
+- (void)windowDidLoad;
 - (void)showWindow:(id)sender;
 - (void)close;
 

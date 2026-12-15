@@ -26,12 +26,29 @@
 
 + (NSColor *)labelColor;
 + (NSColor *)secondaryLabelColor;
++ (NSColor *)tertiaryLabelColor;
++ (NSColor *)quaternaryLabelColor;
++ (NSColor *)textColor;
++ (NSColor *)textBackgroundColor;
 + (NSColor *)controlBackgroundColor;
 + (NSColor *)windowBackgroundColor;
 + (NSColor *)selectedContentBackgroundColor;
++ (NSColor *)alternateSelectedControlColor;
++ (NSColor *)selectedControlColor;
++ (NSColor *)selectedTextBackgroundColor;
 + (NSColor *)separatorColor;
 + (NSColor *)controlTextColor;
 + (NSColor *)alternateSelectedControlTextColor;
++ (NSColor *)gridColor;
++ (NSColor *)headerColor;
++ (NSColor *)headerTextColor;
++ (NSColor *)controlColor;
+
+- (NSColor *)colorWithAlphaComponent:(CGFloat)alpha;
+- (NSColor *)colorUsingColorSpace:(id)space;
+- (NSColor *)shadowWithLevel:(CGFloat)val;
+- (NSColor *)highlightWithLevel:(CGFloat)val;
+- (NSColor *)blendedColorWithFraction:(CGFloat)fraction ofColor:(NSColor *)color;
 
 - (void)setFill;
 - (void)setStroke;

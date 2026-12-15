@@ -13,8 +13,13 @@ typedef NS_ENUM(NSInteger, NSUserInterfaceLayoutOrientation) {
 @property (nonatomic, assign) NSUserInterfaceLayoutOrientation orientation;
 @property (nonatomic, assign) CGFloat spacing;
 @property (nonatomic, assign) NSEdgeInsets edgeInsets;
+@property (nonatomic, assign) NSInteger distribution;
+@property (nonatomic, assign) NSInteger alignment;
+@property (nonatomic, readonly, copy) NSArray<NSView *> *arrangedSubviews;
 
++ (instancetype)stackViewWithViews:(NSArray<NSView *> *)views;
 - (void)addArrangedSubview:(NSView *)view;
+- (void)removeArrangedSubview:(NSView *)view;
 
 @end
 

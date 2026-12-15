@@ -23,10 +23,18 @@ typedef NS_ENUM(NSUInteger, NSButtonType) {
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, strong) NSImage *image;
 @property (nonatomic, assign) NSControlStateValue state;
-@property (nonatomic, assign, getter=isEnabled) BOOL enabled;
+@property (nonatomic, copy) NSString *keyEquivalent;
+@property (nonatomic, assign) NSUInteger keyEquivalentModifierMask;
+@property (nonatomic, assign) NSUInteger bezelStyle;
+@property (nonatomic, assign, getter=isBordered) BOOL bordered;
+@property (nonatomic, assign) NSUInteger imagePosition;
+@property (nonatomic, assign) BOOL allowsMixedState;
 
 + (instancetype)buttonWithTitle:(NSString *)title target:(id)target action:(SEL)action;
++ (instancetype)buttonWithImage:(NSImage *)image target:(id)target action:(SEL)action;
++ (instancetype)buttonWithTitle:(NSString *)title image:(NSImage *)image target:(id)target action:(SEL)action;
 + (instancetype)checkboxWithTitle:(NSString *)title target:(id)target action:(SEL)action;
++ (instancetype)radioButtonWithTitle:(NSString *)title target:(id)target action:(SEL)action;
 - (void)setButtonType:(NSButtonType)type;
 
 @end

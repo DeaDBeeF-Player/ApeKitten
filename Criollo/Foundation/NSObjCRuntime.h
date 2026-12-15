@@ -4,6 +4,9 @@
 #import <stddef.h>
 #import <stdint.h>
 #import <stdbool.h>
+#import <stdlib.h>
+#import <string.h>
+#import <math.h>
 #import <objc/objc.h>
 
 #ifndef NSInteger
@@ -57,6 +60,34 @@ typedef NSComparisonResult (^NSComparator)(id obj1, id obj2);
 #define NS_UNAVAILABLE __attribute__((unavailable))
 #endif
 
+#ifndef NS_DESIGNATED_INITIALIZER
+#define NS_DESIGNATED_INITIALIZER
+#endif
+
+#ifndef NS_REQUIRES_SUPER
+#define NS_REQUIRES_SUPER
+#endif
+
+#ifndef NS_ASSUME_NONNULL_BEGIN
+#define NS_ASSUME_NONNULL_BEGIN _Pragma("clang assume_nonnull begin")
+#endif
+
+#ifndef NS_ASSUME_NONNULL_END
+#define NS_ASSUME_NONNULL_END _Pragma("clang assume_nonnull end")
+#endif
+
+#ifndef FOUNDATION_EXTERN
+#define FOUNDATION_EXTERN extern
+#endif
+
+#ifndef FOUNDATION_EXPORT
+#define FOUNDATION_EXPORT extern
+#endif
+
+#ifndef APPKIT_EXTERN
+#define APPKIT_EXTERN extern
+#endif
+
 #ifndef IBOutlet
 #define IBOutlet
 #endif
@@ -65,8 +96,14 @@ typedef NSComparisonResult (^NSComparator)(id obj1, id obj2);
 #define IBAction void
 #endif
 
+typedef unsigned short unichar;
+
 typedef const void *CFTypeRef;
+typedef const void *CFBooleanRef;
 typedef double CFTimeInterval;
+
+static const CFBooleanRef kCFBooleanTrue = (CFBooleanRef)(uintptr_t)1;
+static const CFBooleanRef kCFBooleanFalse = (CFBooleanRef)(uintptr_t)0;
 
 static inline CFTypeRef CFBridgingRetain(id X) {
     return (__bridge_retained CFTypeRef)X;

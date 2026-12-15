@@ -127,12 +127,55 @@ void _CRGraphicsContextPop(void) {
 
 + (NSColor *)labelColor { return [self colorWithRed:0.12 green:0.12 blue:0.12 alpha:1.0]; }
 + (NSColor *)secondaryLabelColor { return [self colorWithRed:0.45 green:0.45 blue:0.45 alpha:1.0]; }
++ (NSColor *)tertiaryLabelColor { return [self colorWithRed:0.60 green:0.60 blue:0.60 alpha:1.0]; }
++ (NSColor *)quaternaryLabelColor { return [self colorWithRed:0.75 green:0.75 blue:0.75 alpha:1.0]; }
++ (NSColor *)textColor { return [self labelColor]; }
++ (NSColor *)textBackgroundColor { return [self whiteColor]; }
 + (NSColor *)controlBackgroundColor { return [self colorWithRed:1.0 green:1.0 blue:1.0 alpha:1.0]; }
 + (NSColor *)windowBackgroundColor { return [self colorWithRed:0.95 green:0.95 blue:0.95 alpha:1.0]; }
 + (NSColor *)selectedContentBackgroundColor { return [self colorWithRed:0.21 green:0.52 blue:0.89 alpha:1.0]; }
++ (NSColor *)alternateSelectedControlColor { return [self selectedContentBackgroundColor]; }
++ (NSColor *)selectedControlColor { return [self colorWithRed:0.70 green:0.84 blue:1.0 alpha:1.0]; }
++ (NSColor *)selectedTextBackgroundColor { return [self selectedControlColor]; }
 + (NSColor *)separatorColor { return [self colorWithRed:0.82 green:0.82 blue:0.82 alpha:1.0]; }
 + (NSColor *)controlTextColor { return [self labelColor]; }
 + (NSColor *)alternateSelectedControlTextColor { return [self whiteColor]; }
++ (NSColor *)gridColor { return [self colorWithRed:0.88 green:0.88 blue:0.88 alpha:1.0]; }
++ (NSColor *)headerColor { return [self colorWithRed:0.94 green:0.94 blue:0.94 alpha:1.0]; }
++ (NSColor *)headerTextColor { return [self labelColor]; }
++ (NSColor *)controlColor { return [self colorWithRed:0.93 green:0.93 blue:0.93 alpha:1.0]; }
+
+- (NSColor *)colorWithAlphaComponent:(CGFloat)alpha {
+    return [NSColor colorWithRed:_r green:_g blue:_b alpha:alpha];
+}
+
+- (NSColor *)colorUsingColorSpace:(id)space {
+    (void)space;
+    return self;
+}
+
+- (NSColor *)shadowWithLevel:(CGFloat)val {
+    CGFloat f = 1.0 - (val < 0.0 ? 0.0 : (val > 1.0 ? 1.0 : val));
+    return [NSColor colorWithRed:_r * f green:_g * f blue:_b * f alpha:_a];
+}
+
+- (NSColor *)highlightWithLevel:(CGFloat)val {
+    CGFloat f = (val < 0.0 ? 0.0 : (val > 1.0 ? 1.0 : val));
+    return [NSColor colorWithRed:_r + (1.0 - _r) * f
+                           green:_g + (1.0 - _g) * f
+                            blue:_b + (1.0 - _b) * f
+                           alpha:_a];
+}
+
+- (NSColor *)blendedColorWithFraction:(CGFloat)fraction ofColor:(NSColor *)color {
+    if (!color) return self;
+    CGFloat f = (fraction < 0.0 ? 0.0 : (fraction > 1.0 ? 1.0 : fraction));
+    CGFloat inv = 1.0 - f;
+    return [NSColor colorWithRed:_r * inv + color.redComponent * f
+                           green:_g * inv + color.greenComponent * f
+                            blue:_b * inv + color.blueComponent * f
+                           alpha:_a * inv + color.alphaComponent * f];
+}
 
 - (CGColorRef)CGColor {
     return (__bridge CGColorRef)self;
@@ -306,6 +349,7 @@ void NSRectFill(NSRect rect) {
 
 + (CGFloat)systemFontSize { return 13.0; }
 + (CGFloat)smallSystemFontSize { return 11.0; }
++ (CGFloat)labelFontSize { return 10.0; }
 
 + (NSFont *)systemFontOfSize:(CGFloat)fontSize {
     NSFont *f = [[NSFont alloc] init];
@@ -315,12 +359,40 @@ void NSRectFill(NSRect rect) {
     return f;
 }
 
++ (NSFont *)systemFontOfSize:(CGFloat)fontSize weight:(CGFloat)weight {
+    NSFont *f = [self systemFontOfSize:fontSize];
+    f->_bold = (weight >= 0.25);
+    return f;
+}
+
 + (NSFont *)boldSystemFontOfSize:(CGFloat)fontSize {
     NSFont *f = [[NSFont alloc] init];
     f->_fontName = @"Sans";
     f->_pointSize = fontSize > 0.0 ? fontSize : [self systemFontSize];
     f->_bold = YES;
     return f;
+}
+
++ (NSFont *)monospacedSystemFontOfSize:(CGFloat)fontSize weight:(CGFloat)weight {
+    NSFont *f = [self fontWithName:@"Monospace" size:fontSize];
+    f->_bold = (weight >= 0.25);
+    return f;
+}
+
++ (NSFont *)monospacedDigitSystemFontOfSize:(CGFloat)fontSize weight:(CGFloat)weight {
+    return [self systemFontOfSize:fontSize weight:weight];
+}
+
++ (NSFont *)labelFontOfSize:(CGFloat)fontSize {
+    return [self systemFontOfSize:(fontSize > 0.0 ? fontSize : [self labelFontSize])];
+}
+
++ (NSFont *)controlContentFontOfSize:(CGFloat)fontSize {
+    return [self systemFontOfSize:fontSize];
+}
+
++ (NSFont *)toolTipsFontOfSize:(CGFloat)fontSize {
+    return [self systemFontOfSize:(fontSize > 0.0 ? fontSize : 11.0)];
 }
 
 + (NSFont *)fontWithName:(NSString *)fontName size:(CGFloat)fontSize {

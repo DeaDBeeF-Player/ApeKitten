@@ -379,6 +379,17 @@ extern NSString *const NSViewBoundsDidChangeNotification;
 @property (nonatomic, assign) NSGridRowAlignment yAlignment;
 @property (nonatomic, assign) CGFloat topPadding;
 @property (nonatomic, assign) CGFloat bottomPadding;
+@property (nonatomic, assign, getter=isHidden) BOOL hidden;
+- (NSGridCell *)cellAtIndex:(NSInteger)index;
+@end
+
+@interface NSGridColumn : NSObject
+@property (nonatomic, assign) NSGridCellPlacement xPlacement;
+@property (nonatomic, assign) CGFloat width;
+@property (nonatomic, assign) CGFloat leadingPadding;
+@property (nonatomic, assign) CGFloat trailingPadding;
+@property (nonatomic, assign, getter=isHidden) BOOL hidden;
+- (NSGridCell *)cellAtIndex:(NSInteger)index;
 @end
 
 @interface NSLayoutGuide : NSObject
