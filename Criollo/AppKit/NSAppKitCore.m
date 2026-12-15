@@ -356,13 +356,17 @@ static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *coun
     return _items[(NSUInteger)index];
 }
 
+/* An item knows the menu that contains it (NSMenuItem.menu); app code relies on that, for example
+   to tell a standalone item from one that is already in a menu. */
 - (void)addItem:(NSMenuItem *)newItem {
-    if (newItem) [_items addObject:newItem];
+    if (!newItem) return;
+    [_items addObject:newItem];
+    newItem.menu = self;
 }
 
 - (NSMenuItem *)addItemWithTitle:(NSString *)string action:(SEL)selector keyEquivalent:(NSString *)charCode {
     NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:string action:selector keyEquivalent:charCode];
-    [_items addObject:item];
+    [self addItem:item];
     return item;
 }
 
@@ -375,20 +379,28 @@ static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *coun
 - (void)insertItem:(NSMenuItem *)newItem atIndex:(NSInteger)index {
     if (newItem && index >= 0 && (NSUInteger)index <= _items.count) {
         [_items insertObject:newItem atIndex:(NSUInteger)index];
+        newItem.menu = self;
     }
 }
 
 - (void)removeItem:(NSMenuItem *)item {
-    if (item) [_items removeObject:item];
+    if (!item) return;
+    [_items removeObject:item];
+    if (item.menu == self) item.menu = nil;
 }
 
 - (void)removeItemAtIndex:(NSInteger)index {
     if (index >= 0 && (NSUInteger)index < _items.count) {
+        NSMenuItem *item = _items[(NSUInteger)index];
         [_items removeObjectAtIndex:(NSUInteger)index];
+        if (item.menu == self) item.menu = nil;
     }
 }
 
 - (void)removeAllItems {
+    for (NSMenuItem *item in _items) {
+        if (item.menu == self) item.menu = nil;
+    }
     [_items removeAllObjects];
 }
 

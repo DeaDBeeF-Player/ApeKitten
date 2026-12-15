@@ -1105,7 +1105,25 @@ static void _cr_propagate_box(_CRLayoutBox *b) {
         }
     }
 
-    for (int pass = 0; pass < 8 && constraintCount > 0; pass++) {
+    for (int pass = 0; pass < 16 && constraintCount > 0; pass++) {
+        if (pass == 8) {
+            /* Second phase: a view whose size the constraints leave open takes its frame size (or its
+               natural size), so constraints that hang off its far edge can resolve too */
+            for (size_t i = 0; i < subviewCount; i++) {
+                _CRLayoutBox *b = &boxes[i];
+                NSRect fr = [b->view _autoresizedFrameForParentWidth:W height:H];
+                BOOL wOpen = !b->hasW && !(b->hasX && b->hasRight) && !(b->hasCX && (b->hasX || b->hasRight));
+                BOOL hOpen = !b->hasH && !(b->hasY && b->hasBottom) && !(b->hasCY && (b->hasY || b->hasBottom));
+                if (wOpen) {
+                    double ow = fr.size.width > 0.0 ? fr.size.width : (double)b->prefW;
+                    if (ow > 0.0) { b->w = ow; b->hasW = 1; }
+                }
+                if (hOpen) {
+                    double oh = fr.size.height > 0.0 ? fr.size.height : (double)b->prefH;
+                    if (oh > 0.0) { b->h = oh; b->hasH = 1; }
+                }
+            }
+        }
         for (size_t cIdx = 0; cIdx < constraintCount; cIdx++) {
             NSLayoutConstraint *c = _layoutConstraints[cIdx];
             if (!c || !c->_active) continue;
