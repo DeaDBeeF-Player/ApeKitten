@@ -35,6 +35,8 @@
 
 - (instancetype)initWithWindow:(NSWindow *)window;
 - (instancetype)initWithWindowNibName:(NSString *)windowNibName;
+/// Subclasses override this to create the window; called lazily the first time `window` is requested and nil.
+- (void)loadWindow;
 - (void)windowDidLoad;
 - (void)showWindow:(id)sender;
 - (void)close;

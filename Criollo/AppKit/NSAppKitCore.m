@@ -507,7 +507,25 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
 
 @end
 
-@implementation NSWindowController
+@implementation NSWindowController {
+    BOOL _loadingWindow;
+}
+
+- (NSWindow *)window {
+    // Like AppKit, load the window lazily on first access
+    if (_window == nil && !_loadingWindow) {
+        _loadingWindow = YES;
+        [self loadWindow];
+        _loadingWindow = NO;
+        if (_window != nil) {
+            [self windowDidLoad];
+        }
+    }
+    return _window;
+}
+
+- (void)loadWindow {
+}
 
 - (instancetype)initWithWindow:(NSWindow *)window {
     self = [super init];
