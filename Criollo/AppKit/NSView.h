@@ -17,6 +17,7 @@ typedef NS_ENUM(NSInteger, NSLayoutConstraintOrientation) {
 };
 
 @class NSView;
+@class CALayer;
 
 @interface NSLayoutConstraint : NSObject
 @property (nonatomic, assign, getter=isActive) BOOL active;
@@ -44,6 +45,8 @@ typedef NS_ENUM(NSInteger, NSLayoutConstraintOrientation) {
 @property (nonatomic, readonly) NSRect bounds;
 @property (nonatomic, readonly) NSSize intrinsicContentSize;
 @property (nonatomic, assign) BOOL translatesAutoresizingMaskIntoConstraints;
+@property (nonatomic, assign) BOOL wantsLayer;
+@property (nonatomic, strong) CALayer *layer;
 @property (nonatomic, readonly, weak) NSView *superview;
 
 @property (nonatomic, readonly) NSLayoutXAxisAnchor *leadingAnchor;
@@ -61,6 +64,8 @@ typedef NS_ENUM(NSInteger, NSLayoutConstraintOrientation) {
 - (void)setContentCompressionResistancePriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation;
 - (void)setNeedsDisplay:(BOOL)flag;
 - (void)drawRect:(NSRect)dirtyRect;
+- (CALayer *)makeBackingLayer;
+- (void)viewDidChangeBackingProperties;
 - (NSPoint)convertPoint:(NSPoint)point fromView:(NSView *)view;
 
 @end

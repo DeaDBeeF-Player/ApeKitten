@@ -19,6 +19,8 @@ CORE_OBJS := \
 	$(BUILD_DIR)/NSServices.o \
 	$(BUILD_DIR)/NSKeyedArchiver.o \
 	$(BUILD_DIR)/NSFoundationNet.o \
+	$(BUILD_DIR)/Metal.o \
+	$(BUILD_DIR)/QuartzCore.o \
 	$(BUILD_DIR)/NSGraphics.o \
 	$(BUILD_DIR)/NSView.o \
 	$(BUILD_DIR)/NSWidgets.o \
@@ -37,6 +39,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_dispatch.o \
 	$(BUILD_DIR)/test_foundation.o \
 	$(BUILD_DIR)/test_appkit.o \
+	$(BUILD_DIR)/test_metal.o \
 	$(BUILD_DIR)/test_main.o
 
 .PHONY: all clean run test
@@ -70,6 +73,12 @@ $(BUILD_DIR)/NSKeyedArchiver.o: Criollo/Foundation/NSKeyedArchiver.m | $(BUILD_D
 $(BUILD_DIR)/NSFoundationNet.o: Criollo/Foundation/NSFoundationNet.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/Metal.o: Criollo/Metal/Metal.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/QuartzCore.o: Criollo/QuartzCore/QuartzCore.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
 $(BUILD_DIR)/NSGraphics.o: Criollo/AppKit/NSGraphics.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
@@ -101,6 +110,9 @@ $(BUILD_DIR)/test_dispatch.o: tests/test_dispatch.m tests/test_harness.h | $(BUI
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_appkit.o: tests/test_appkit.m tests/test_harness.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_metal.o: tests/test_metal.m tests/test_harness.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_%.o: tests/test_%.m tests/test_harness.h | $(BUILD_DIR)

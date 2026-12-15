@@ -10,6 +10,7 @@ extern void run_arc_tests(void);
 extern void run_dispatch_tests(void);
 extern void run_foundation_tests(void);
 extern void run_appkit_tests(void);
+extern void run_metal_tests(void);
 
 int main(int argc, const char *argv[]) {
     (void)argc;
@@ -21,6 +22,7 @@ int main(int argc, const char *argv[]) {
         run_dispatch_tests();
         run_foundation_tests();
         run_appkit_tests();
+        run_metal_tests();
     }
 
     printf("\nSummary: %d/%d tests passed\n", g_tests_run - g_tests_failed, g_tests_run);

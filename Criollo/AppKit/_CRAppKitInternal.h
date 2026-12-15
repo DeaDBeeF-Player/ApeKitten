@@ -16,6 +16,8 @@ extern void _CRAppWindowClosed(void);
     int _requestedWidth;
     int _requestedHeight;
     __weak NSView *_superview;
+    BOOL _wantsLayer;
+    CALayer *_layer;
 }
 - (GtkWidget *)_gtkWidget;
 - (GtkWidget *)_createGtkWidget;

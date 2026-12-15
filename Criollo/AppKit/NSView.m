@@ -1,4 +1,5 @@
 #import "_CRAppKitInternal.h"
+#import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #import <stdlib.h>
 
@@ -324,6 +325,37 @@ static gboolean _cr_view_key_pressed_cb(GtkEventControllerKey *ctrl, guint keyva
 
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
+}
+
+- (BOOL)wantsLayer {
+    return _wantsLayer;
+}
+
+- (void)setWantsLayer:(BOOL)wantsLayer {
+    _wantsLayer = wantsLayer;
+    if (_wantsLayer && !_layer) {
+        _layer = [self makeBackingLayer];
+        if (_layer) {
+            _layer.frame = _frame;
+            _layer.bounds = [self bounds];
+        }
+    }
+}
+
+- (CALayer *)layer {
+    return _layer;
+}
+
+- (void)setLayer:(CALayer *)layer {
+    _layer = layer;
+}
+
+- (CALayer *)makeBackingLayer {
+    return [CALayer layer];
+}
+
+- (void)viewDidChangeBackingProperties {
+    /* Default no-op; subclasses override to update backing scale / drawableSize */
 }
 
 - (NSPoint)convertPoint:(NSPoint)point fromView:(NSView *)view {
