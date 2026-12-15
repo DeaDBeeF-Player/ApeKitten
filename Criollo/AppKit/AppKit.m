@@ -56,6 +56,11 @@ void _CRAppWindowClosed(void) {
 
 - (void)run {
     id<NSApplicationDelegate> del = self.delegate;
+    if (del && [del respondsToSelector:@selector(applicationWillFinishLaunching:)]) {
+        NSNotification *willNotif = [NSNotification notificationWithName:@"NSApplicationWillFinishLaunchingNotification"
+                                                                  object:self];
+        [del applicationWillFinishLaunching:willNotif];
+    }
     if (del && [del respondsToSelector:@selector(applicationDidFinishLaunching:)]) {
         NSNotification *notif = [NSNotification notificationWithName:@"NSApplicationDidFinishLaunchingNotification"
                                                               object:self];

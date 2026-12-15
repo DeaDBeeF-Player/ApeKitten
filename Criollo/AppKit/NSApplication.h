@@ -23,6 +23,7 @@ typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
 
 @protocol NSApplicationDelegate <NSObject>
 @optional
+- (void)applicationWillFinishLaunching:(NSNotification *)notification;
 - (void)applicationDidFinishLaunching:(NSNotification *)notification;
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender;
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender;
