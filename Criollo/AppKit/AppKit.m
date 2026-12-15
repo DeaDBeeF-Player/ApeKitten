@@ -1,4 +1,4 @@
-#import <AppKit/AppKit.h>
+#import "_CRAppKitInternal.h"
 #import <gtk/gtk.h>
 #import <stdio.h>
 #import <stdlib.h>
@@ -117,8 +117,8 @@ void _CRAppWindowClosed(void) {
     }
 }
 
-- (NSWindow *)mainWindow { return nil; }
-- (NSWindow *)keyWindow { return nil; }
+- (NSWindow *)mainWindow { return _CRActiveWindow(); }
+- (NSWindow *)keyWindow { return _CRActiveWindow(); }
 - (NSArray<NSWindow *> *)windows { return @[]; }
 - (NSAppearance *)effectiveAppearance { return [NSAppearance currentAppearance]; }
 - (NSEvent *)currentEvent { return nil; }
@@ -144,9 +144,44 @@ void _CRAppWindowClosed(void) {
 - (void)stopModal {}
 - (void)stopModalWithCode:(NSInteger)returnCode { (void)returnCode; }
 
+/* The first object that answers an action with no target, as in AppKit: along the views and their controllers,
+   then the window, its delegate and the program's delegate. Criollo does not track a first responder, so the
+   views are searched from the content view down (a view with a controller that can answer wins). */
+static id _cr_find_in_views(NSView *view, SEL action, int depth) {
+    if (!view || depth > 64) return nil;
+    for (NSViewController *vc = [view _owningController]; vc; vc = vc.parentViewController) {
+        if ([vc respondsToSelector:action]) return vc;
+    }
+    if ([view respondsToSelector:action]) return view;
+    for (NSView *sub in view.subviews) {
+        id found = _cr_find_in_views(sub, action, depth + 1);
+        if (found) return found;
+    }
+    return nil;
+}
+
+- (id)targetForAction:(SEL)action {
+    if (!action) return nil;
+    NSWindow *window = _CRActiveWindow();
+    if (window) {
+        if (window.contentViewController && [window.contentViewController respondsToSelector:action]) {
+            return window.contentViewController;
+        }
+        id found = _cr_find_in_views(window.contentView, action, 0);
+        if (found) return found;
+        if ([window respondsToSelector:action]) return window;
+        id wd = window.delegate;
+        if (wd && [wd respondsToSelector:action]) return wd;
+    }
+    if ([self respondsToSelector:action]) return self;
+    id ad = self.delegate;
+    if (ad && [ad respondsToSelector:action]) return ad;
+    return nil;
+}
+
 - (BOOL)sendAction:(SEL)action to:(id)target from:(id)sender {
     if (!action) return NO;
-    id receiver = target ?: self.delegate;
+    id receiver = target ?: [self targetForAction:action];
     if (receiver && [receiver respondsToSelector:action]) {
         [receiver performSelector:action withObject:sender];
         return YES;

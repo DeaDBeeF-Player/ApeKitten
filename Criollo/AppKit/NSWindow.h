@@ -56,6 +56,7 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
 @property (nonatomic, strong) NSView *contentView;
 @property (nonatomic, strong) NSViewController *contentViewController;
 @property (nonatomic, strong) NSToolbar *toolbar;
+- (void)toggleToolbarShown:(id)sender;
 @property (nonatomic, weak) id delegate;
 @property (nonatomic, assign) NSSize minSize;
 @property (nonatomic, assign) NSSize maxSize;

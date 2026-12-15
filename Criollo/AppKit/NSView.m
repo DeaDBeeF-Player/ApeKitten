@@ -567,6 +567,9 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
 - (void)_setWindow:(NSWindow *)win { _window = win; }
 - (NSArray<NSView *> *)subviews { return _subviews ? [_subviews copy] : @[]; }
 
+- (NSViewController *)_owningController { return _owningController; }
+- (void)_setOwningController:(NSViewController *)controller { _owningController = controller; }
+
 /* The menu a secondary click shows: the view's own menu, unless a subclass has something to say */
 - (NSMenu *)menuForEvent:(NSEvent *)event {
     (void)event;
@@ -1860,6 +1863,7 @@ static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, 
 }
 - (void)_rebuildChrome;
 - (void)_rebuildMenuBar;
+- (void)_applyToolbarVisibility;
 - (CGFloat)_chromeHeight;
 - (void)_applyWantedContentSize;
 - (BOOL)_reconcileContentSize;
@@ -1873,6 +1877,8 @@ static __unsafe_unretained NSWindow *g_windows[CR_MAX_WINDOWS];
 static int g_windowCount;
 /* The window that carries the main menu */
 static __unsafe_unretained NSWindow *g_menuWindow;
+/* The window most recently shown: where actions go when no window is the key one */
+static __unsafe_unretained NSWindow *g_lastKeyWindow;
 
 static void _cr_window_registry_add(NSWindow *w) {
     if (g_windowCount < CR_MAX_WINDOWS) g_windows[g_windowCount++] = w;
@@ -1880,6 +1886,7 @@ static void _cr_window_registry_add(NSWindow *w) {
 
 static void _cr_window_registry_remove(NSWindow *w) {
     if (g_menuWindow == w) g_menuWindow = nil;
+    if (g_lastKeyWindow == w) g_lastKeyWindow = nil;
     for (int i = 0; i < g_windowCount; i++) {
         if (g_windows[i] == w) {
             for (int j = i + 1; j < g_windowCount; j++) g_windows[j - 1] = g_windows[j]; /* keep the order */
@@ -1887,6 +1894,19 @@ static void _cr_window_registry_remove(NSWindow *w) {
             return;
         }
     }
+}
+
+void _CRWindowToolbarsChanged(void) {
+    for (int i = 0; i < g_windowCount; i++) {
+        [g_windows[i] _applyToolbarVisibility];
+    }
+}
+
+NSWindow *_CRActiveWindow(void) {
+    for (int i = 0; i < g_windowCount; i++) {
+        if ([g_windows[i] isKeyWindow]) return g_windows[i];
+    }
+    return g_lastKeyWindow ?: g_menuWindow;
 }
 
 NSWindow *_cr_window_for_widget(GtkWidget *widget) {
@@ -2087,6 +2107,7 @@ static gboolean _cr_window_reconcile_cb(gpointer user_data) {
     if (_toolbar) {
         _toolbarWidget = _CRToolbarCreateWidget(_toolbar, _toolbarItems);
         if (_toolbarWidget) {
+            gtk_widget_set_visible(_toolbarWidget, _toolbar.visible ? TRUE : FALSE);
             gtk_box_append(GTK_BOX(_rootBox), _toolbarWidget);
         }
     }
@@ -2100,6 +2121,19 @@ static gboolean _cr_window_reconcile_cb(gpointer user_data) {
         }
     }
     [self _applyWantedContentSize];
+}
+
+/* View > Show Toolbar / Hide Toolbar */
+- (void)toggleToolbarShown:(id)sender {
+    (void)sender;
+    if (_toolbar) _toolbar.visible = !_toolbar.visible;
+}
+
+- (void)_applyToolbarVisibility {
+    if (_toolbarWidget && _toolbar) {
+        gtk_widget_set_visible(_toolbarWidget, _toolbar.visible ? TRUE : FALSE);
+        [self _scheduleReconcile];
+    }
 }
 
 - (NSString *)title { return _title; }
@@ -2310,6 +2344,7 @@ static gboolean _cr_window_reconcile_cb(gpointer user_data) {
     (void)sender;
     if (_gtkWindow) {
         if (!g_menuWindow) g_menuWindow = self; /* the first window shown is the program's main window */
+        g_lastKeyWindow = self;
         [self _rebuildChrome];
         if (!_countedOpen) {
             _countedOpen = YES;

@@ -57,6 +57,8 @@ typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
 - (void)stopModal;
 - (void)stopModalWithCode:(NSInteger)returnCode;
 - (BOOL)sendAction:(SEL)action to:(id)target from:(id)sender;
+/* Who would answer an action with no target: views, their controllers, the window, its delegate, the program */
+- (id)targetForAction:(SEL)action;
 - (void)orderFrontStandardAboutPanelWithOptions:(NSDictionary *)optionsDictionary;
 
 @end

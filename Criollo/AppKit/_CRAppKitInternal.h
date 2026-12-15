@@ -40,6 +40,8 @@ extern void _CRDebugInstall(void);
     NSMutableArray<NSLayoutConstraint *> *_layoutConstraints;
     /* The frame the app asked for; the basis for autoresizing masks. _frame is the allocated one. */
     NSRect _designFrame;
+    /* The view controller whose view this is, for the responder chain of actions */
+    __weak NSViewController *_owningController;
 }
 - (GtkWidget *)_gtkWidget;
 - (GtkWidget *)_createGtkWidget;
@@ -49,6 +51,18 @@ extern void _CRDebugInstall(void);
 - (void)_setWindow:(NSWindow *)win;
 - (void)_preferredAutoLayoutSizeWidth:(int *)outW height:(int *)outH;
 @end
+
+/* The view's controller, which takes part in the chain of actions with a nil target */
+@interface NSView (CRController)
+- (NSViewController *)_owningController;
+- (void)_setOwningController:(NSViewController *)controller;
+@end
+
+/* A toolbar was shown or hidden: the windows that have it update */
+extern void _CRWindowToolbarsChanged(void);
+
+/* The window actions go to: the key one, or else the last one shown, or else the main window */
+extern NSWindow *_CRActiveWindow(void);
 
 /* Layout container behaviour, implemented in NSView.m */
 @interface NSView (CRLayout)

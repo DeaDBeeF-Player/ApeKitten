@@ -87,6 +87,7 @@ extern NSToolbarItemIdentifier const NSToolbarToggleSidebarItemIdentifier;
 @property (nonatomic, assign) NSUInteger sizeMode;
 @property (nonatomic, assign) BOOL showsBaselineSeparator;
 @property (nonatomic, copy) NSToolbarItemIdentifier selectedItemIdentifier;
+@property (nonatomic, assign, getter=isVisible) BOOL visible;
 - (instancetype)initWithIdentifier:(NSString *)identifier;
 - (void)removeItemAtIndex:(NSInteger)index;
 @end

@@ -97,6 +97,10 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
     NSButton *btn = (__bridge NSButton *)user_data;
     id target = btn.target;
     SEL action = btn.action;
+    if (!target && action) {
+        [NSApp sendAction:action to:nil from:btn]; /* no target: whoever in the responder chain answers */
+        return;
+    }
     if (target && action) {
         IMP imp = class_getMethodImplementation(object_getClass(target), action);
         if (imp) {
@@ -287,6 +291,11 @@ static void _cr_menu_action_activate_cb(GSimpleAction *action, GVariant *param, 
     NSMenuItem *item = (__bridge NSMenuItem *)user_data;
     id target = item.target;
     SEL sel = item.action;
+    if (!target && sel) {
+        /* No target: whoever in the responder chain can do it */
+        [NSApp sendAction:sel to:nil from:item];
+        return;
+    }
     if (target && sel) {
         IMP imp = class_getMethodImplementation(object_getClass(target), sel);
         if (imp) {
@@ -517,6 +526,7 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
 - (NSView *)view {
     if (!_view) {
         [self loadView];
+        [_view _setOwningController:self];
         /* A loadView that assigns self.view has already triggered viewDidLoad via setView: */
         if (!_viewLoaded) {
             _viewLoaded = YES;
@@ -528,6 +538,7 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
 
 - (void)setView:(NSView *)view {
     _view = view;
+    [view _setOwningController:self];
     if (view && !_viewLoaded) {
         _viewLoaded = YES;
         [self viewDidLoad];
@@ -1433,8 +1444,15 @@ enum { kToolbarMargin = 6, kToolbarSpacing = 6, kToolbarVPad = 4, kToolbarMinHei
     if (self) {
         _identifier = [identifier copy];
         _itemViews = [NSMutableDictionary dictionary];
+        _visible = YES;
     }
     return self;
+}
+
+- (void)setVisible:(BOOL)visible {
+    if (_visible == visible) return;
+    _visible = visible;
+    _CRWindowToolbarsChanged();
 }
 
 /* Marks the selected item's button (the "cr-selected" style class), as AppKit highlights it */
@@ -1502,6 +1520,21 @@ GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *retainedIt
             continue;
         }
         NSToolbarItem *item = [del toolbar:toolbar itemForItemIdentifier:ident willBeInsertedIntoToolbar:YES];
+        if (!item && [ident isEqualToString:NSToolbarToggleSidebarItemIdentifier]) {
+            /* The system's sidebar button: the delegate does not provide it. It sends toggleSidebar: down the
+               responder chain, to the split view controller. */
+            NSButton *button = [NSButton buttonWithTitle:@"" target:nil action:@selector(toggleSidebar:)];
+            GtkWidget *bw = [button _gtkWidget];
+            if (bw) {
+                gtk_button_set_icon_name(GTK_BUTTON(bw), "sidebar-show-symbolic");
+                gtk_widget_add_css_class(bw, "cr-toolbar-item");
+                gtk_widget_set_tooltip_text(bw, "Show or hide the sidebar");
+                [toolbar _registerItemView:button forIdentifier:ident];
+                [bar addItemView:button minSize:NSZeroSize maxSize:NSZeroSize];
+            }
+            if (retainedItems) [retainedItems addObject:button];
+            continue;
+        }
         if (!item) continue;
         if (retainedItems) [retainedItems addObject:item];
         /* Tracking separators align the toolbar with a split view divider; here there is nothing to track */
