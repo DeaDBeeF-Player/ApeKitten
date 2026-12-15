@@ -834,9 +834,44 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
 
 - (BOOL)_changingFromCode { return _codeChangeDepth > 0; }
 
+static void _cr_dropdown_btn_setup(GtkSignalListItemFactory *f, GtkListItem *item, gpointer ud) {
+    (void)f; (void)ud;
+    GtkWidget *lbl = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+    gtk_label_set_ellipsize(GTK_LABEL(lbl), PANGO_ELLIPSIZE_END);
+    gtk_widget_set_hexpand(lbl, TRUE);
+    gtk_list_item_set_child(item, lbl);
+}
+
+static void _cr_dropdown_list_setup(GtkSignalListItemFactory *f, GtkListItem *item, gpointer ud) {
+    (void)f; (void)ud;
+    GtkWidget *lbl = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+    gtk_list_item_set_child(item, lbl);
+}
+
+static void _cr_dropdown_item_bind(GtkSignalListItemFactory *f, GtkListItem *item, gpointer ud) {
+    (void)f; (void)ud;
+    GtkWidget *lbl = gtk_list_item_get_child(item);
+    GtkStringObject *so = GTK_STRING_OBJECT(gtk_list_item_get_item(item));
+    if (GTK_IS_LABEL(lbl) && so) {
+        gtk_label_set_text(GTK_LABEL(lbl), gtk_string_object_get_string(so));
+    }
+}
+
 - (GtkWidget *)_createGtkWidget {
     _stringList = gtk_string_list_new(NULL);
     GtkWidget *dd = gtk_drop_down_new(G_LIST_MODEL(_stringList), NULL);
+    GtkListItemFactory *btnFactory = gtk_signal_list_item_factory_new();
+    g_signal_connect(btnFactory, "setup", G_CALLBACK(_cr_dropdown_btn_setup), NULL);
+    g_signal_connect(btnFactory, "bind", G_CALLBACK(_cr_dropdown_item_bind), NULL);
+    gtk_drop_down_set_factory(GTK_DROP_DOWN(dd), btnFactory);
+    g_object_unref(btnFactory);
+    GtkListItemFactory *listFactory = gtk_signal_list_item_factory_new();
+    g_signal_connect(listFactory, "setup", G_CALLBACK(_cr_dropdown_list_setup), NULL);
+    g_signal_connect(listFactory, "bind", G_CALLBACK(_cr_dropdown_item_bind), NULL);
+    gtk_drop_down_set_list_factory(GTK_DROP_DOWN(dd), listFactory);
+    g_object_unref(listFactory);
     g_signal_connect(dd, "notify::selected", G_CALLBACK(_cr_dropdown_selected_cb), (__bridge void *)self);
     return dd;
 }

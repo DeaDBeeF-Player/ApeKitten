@@ -840,7 +840,14 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
 }
 
 - (void)setContentHuggingPriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation {
-    (void)priority; (void)orientation;
+    if (!_gtkWidget) return;
+    if (priority < NSLayoutPriorityDefaultLow) {
+        if (orientation == NSLayoutConstraintOrientationHorizontal) {
+            gtk_widget_set_hexpand(_gtkWidget, TRUE);
+        } else {
+            gtk_widget_set_vexpand(_gtkWidget, TRUE);
+        }
+    }
 }
 - (void)setContentCompressionResistancePriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation {
     (void)priority; (void)orientation;
