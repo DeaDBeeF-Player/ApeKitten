@@ -733,6 +733,7 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
     CGFloat minSize;         /* 0: none */
     CGFloat maxSize;         /* 0: none */
     BOOL collapsed;
+    void (^collapseHandler)(void); /* set when dragging the pane's divider far enough collapses it */
 }
 @end
 
@@ -887,6 +888,11 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
     p->maxSize = maxThickness > 0.0 ? maxThickness : 0.0;
     p->collapsed = collapsed;
     [self _relayout];
+}
+
+- (void)_setSubview:(NSView *)view collapseHandler:(void (^)(void))handler {
+    _CRSplitPane *p = [self _paneForView:view];
+    if (p) p->collapseHandler = [handler copy];
 }
 
 - (void)_setSubview:(NSView *)view collapsed:(BOOL)collapsed {
@@ -1055,7 +1061,10 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
             if (w) gtk_widget_set_visible(w, FALSE);
             continue;
         }
-        if (w) gtk_widget_set_visible(w, p->view.isHidden ? FALSE : TRUE);
+        if (w) {
+            gtk_widget_set_visible(w, p->view.isHidden ? FALSE : TRUE);
+            gtk_widget_set_overflow(w, GTK_OVERFLOW_HIDDEN); /* a narrow pane clips its content */
+        }
         shown++;
         if (!first) {
             [_dividerStarts addObject:@((double)pos)];
@@ -1145,6 +1154,13 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
     CGFloat start = 0.0;
     for (NSInteger k = 0; k < d; k++) start += vis[(NSUInteger)k]->size + t;
     CGFloat combined = a->size + b->size;
+
+    /* Dragged past half of its minimum, a pane that can collapse collapses */
+    if (drag && a->collapseHandler && a->minSize > 0.0 && pos < start + a->minSize / 2.0) {
+        void (^handler)(void) = a->collapseHandler;
+        handler();
+        return;
+    }
 
     CGFloat lo = start + [self _effectiveMinOfPane:a];
     CGFloat hi = start + combined - [self _effectiveMinOfPane:b];

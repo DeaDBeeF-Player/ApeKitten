@@ -139,6 +139,7 @@ NSString *const NSViewBoundsDidChangeNotification = @"NSViewBoundsDidChangeNotif
     item.canCollapse = YES;
     item->_itemBehavior = NSSplitViewItemBehaviorSidebar;
     item.holdingPriority = 260.0f; /* the sidebar keeps its width when the window resizes */
+    item->_minimumThickness = 150.0; /* AppKit gives a sidebar a minimum width of its own */
     return item;
 }
 
@@ -221,6 +222,8 @@ NSString *const NSViewBoundsDidChangeNotification = @"NSViewBoundsDidChangeNotif
                      minThickness:item.minimumThickness
                      maxThickness:item.maximumThickness
                         collapsed:item.collapsed];
+    __weak NSSplitViewItem *weakItem = item;
+    [_splitView _setSubview:view collapseHandler:item.canCollapse ? ^{ weakItem.collapsed = YES; } : nil];
 }
 
 - (void)toggleSidebar:(id)sender {

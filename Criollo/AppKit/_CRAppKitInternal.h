@@ -95,6 +95,7 @@ extern NSWindow *_CRActiveWindow(void);
              maxThickness:(CGFloat)maxThickness
                 collapsed:(BOOL)collapsed;
 - (void)_setSubview:(NSView *)view collapsed:(BOOL)collapsed;
+- (void)_setSubview:(NSView *)view collapseHandler:(void (^)(void))handler;
 @end
 
 #endif /* CRIOLLO_APPKIT_INTERNAL_H */
