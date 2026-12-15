@@ -237,8 +237,27 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
     if (self) {
         self.enabled = YES;
         _state = NSControlStateValueOff;
+        _bordered = YES;
     }
     return self;
+}
+
+- (void)setBordered:(BOOL)bordered {
+    _bordered = bordered;
+    if (_gtkWidget && !_isCheckbox) {
+        gtk_button_set_has_frame(GTK_BUTTON(_gtkWidget), bordered ? TRUE : FALSE);
+        if (bordered) gtk_widget_remove_css_class(_gtkWidget, "cr-borderless");
+        else gtk_widget_add_css_class(_gtkWidget, "cr-borderless");
+    }
+}
+
+- (void)setKeyEquivalent:(NSString *)keyEquivalent {
+    _keyEquivalent = [keyEquivalent copy];
+    if (_gtkWidget && !_isCheckbox) {
+        BOOL isDefault = [_keyEquivalent isEqualToString:@"\r"];
+        if (isDefault) gtk_widget_add_css_class(_gtkWidget, "suggested-action");
+        else gtk_widget_remove_css_class(_gtkWidget, "suggested-action");
+    }
 }
 
 - (GtkWidget *)_createGtkWidget {
@@ -968,6 +987,12 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
 
 - (void)setHasVerticalScroller:(BOOL)flag { _hasVerticalScroller = flag; [self _syncPolicies]; }
 - (void)setHasHorizontalScroller:(BOOL)flag { _hasHorizontalScroller = flag; [self _syncPolicies]; }
+- (void)setBorderType:(NSUInteger)borderType {
+    _borderType = borderType;
+    if (_gtkWidget) {
+        gtk_scrolled_window_set_has_frame(GTK_SCROLLED_WINDOW(_gtkWidget), borderType != 0 ? TRUE : FALSE);
+    }
+}
 
 @end
 

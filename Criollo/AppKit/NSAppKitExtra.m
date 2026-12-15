@@ -168,10 +168,7 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
     gtk_widget_set_vexpand(vbox, TRUE);
 
     _headerBox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_widget_set_margin_start(_headerBox, 4);
-    gtk_widget_set_margin_end(_headerBox, 4);
-    gtk_widget_set_margin_top(_headerBox, 2);
-    gtk_widget_set_margin_bottom(_headerBox, 2);
+    gtk_widget_add_css_class(_headerBox, "cr-table-header");
     gtk_widget_set_visible(_headerBox, FALSE);
     gtk_box_append(GTK_BOX(vbox), _headerBox);
 
@@ -259,6 +256,14 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
     _headerView = headerView;
     if (_headerView) _headerView.tableView = self;
     [self _rebuildHeader];
+}
+
+- (void)setUsesAlternatingRowBackgroundColors:(BOOL)flag {
+    _usesAlternatingRowBackgroundColors = flag;
+    if (_listBox) {
+        if (flag) gtk_widget_add_css_class(_listBox, "cr-striped");
+        else gtk_widget_remove_css_class(_listBox, "cr-striped");
+    }
 }
 
 - (void)setAllowsMultipleSelection:(BOOL)allowsMultipleSelection {
