@@ -152,6 +152,7 @@ void _CRGraphicsContextPop(void) {
 + (NSColor *)headerColor { return [self colorWithRed:0.94 green:0.94 blue:0.94 alpha:1.0]; }
 + (NSColor *)headerTextColor { return [self labelColor]; }
 + (NSColor *)controlColor { return [self colorWithRed:0.93 green:0.93 blue:0.93 alpha:1.0]; }
++ (NSColor *)controlShadowColor { return [self colorWithRed:0.60 green:0.60 blue:0.60 alpha:1.0]; }
 
 - (NSColor *)colorWithAlphaComponent:(CGFloat)alpha {
     return [NSColor colorWithRed:_r green:_g blue:_b alpha:alpha];
@@ -200,6 +201,22 @@ void _CRGraphicsContextPop(void) {
     components[1] = _g;
     components[2] = _b;
     components[3] = _a;
+}
+
+- (void)getHue:(CGFloat *)hue saturation:(CGFloat *)saturation brightness:(CGFloat *)brightness alpha:(CGFloat *)alpha {
+    CGFloat maxV = _r > _g ? (_r > _b ? _r : _b) : (_g > _b ? _g : _b);
+    CGFloat minV = _r < _g ? (_r < _b ? _r : _b) : (_g < _b ? _g : _b);
+    CGFloat d = maxV - minV;
+    CGFloat h = 0.0;
+    if (d > 1e-6) {
+        if (maxV == _r) h = fmod((_g - _b) / d + 6.0, 6.0) / 6.0;
+        else if (maxV == _g) h = ((_b - _r) / d + 2.0) / 6.0;
+        else h = ((_r - _g) / d + 4.0) / 6.0;
+    }
+    if (hue) *hue = h;
+    if (saturation) *saturation = maxV > 1e-6 ? (d / maxV) : 0.0;
+    if (brightness) *brightness = maxV;
+    if (alpha) *alpha = _a;
 }
 
 - (void)setFill {
@@ -384,6 +401,12 @@ void NSRectFill(NSRect rect) {
 + (CGFloat)systemFontSize { return 13.0; }
 + (CGFloat)smallSystemFontSize { return 11.0; }
 + (CGFloat)labelFontSize { return 10.0; }
+
++ (CGFloat)systemFontSizeForControlSize:(NSUInteger)controlSize {
+    if (controlSize == 1) return 11.0;
+    if (controlSize == 2) return 9.0;
+    return 13.0;
+}
 
 + (NSFont *)systemFontOfSize:(CGFloat)fontSize {
     NSFont *f = [[NSFont alloc] init];

@@ -5,6 +5,7 @@
 
 @class NSCharacterSet;
 @class NSArray;
+@class NSData;
 
 @interface NSString : NSObject
 
@@ -15,6 +16,7 @@
 
 - (instancetype)initWithUTF8String:(const char *)nullTerminatedCString;
 - (instancetype)initWithString:(NSString *)aString;
+- (instancetype)initWithData:(NSData *)data encoding:(NSUInteger)encoding;
 
 @property (readonly) const char *UTF8String;
 @property (readonly) NSUInteger length;
@@ -44,6 +46,7 @@
 - (NSString *)stringByTrimmingCharactersInSet:(NSCharacterSet *)set;
 - (NSString *)stringByReplacingOccurrencesOfString:(NSString *)target withString:(NSString *)replacement;
 - (NSArray *)componentsSeparatedByString:(NSString *)separator;
+- (NSData *)dataUsingEncoding:(NSUInteger)encoding;
 
 @end
 

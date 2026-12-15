@@ -6,6 +6,8 @@
 @class NSApplication;
 @class NSMenu;
 @class NSWindow;
+@class NSAppearance;
+@class NSEvent;
 
 typedef NS_ENUM(NSInteger, NSApplicationActivationPolicy) {
     NSApplicationActivationPolicyRegular = 0,
@@ -35,6 +37,8 @@ typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
 @property (nonatomic, readonly, strong) NSWindow *mainWindow;
 @property (nonatomic, readonly, strong) NSWindow *keyWindow;
 @property (nonatomic, readonly, copy) NSArray<NSWindow *> *windows;
+@property (nonatomic, readonly, strong) NSAppearance *effectiveAppearance;
+@property (nonatomic, readonly, strong) NSEvent *currentEvent;
 
 + (NSApplication *)sharedApplication;
 - (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)activationPolicy;

@@ -44,6 +44,7 @@ NS_ROOT_CLASS
 - (instancetype)init;
 - (void)dealloc;
 - (id)copy;
+- (id)mutableCopy;
 
 @end
 

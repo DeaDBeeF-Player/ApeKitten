@@ -96,6 +96,7 @@ sourceOperationMaskForDraggingContext:(NSDraggingContext)context;
 - (id)propertyListForType:(NSPasteboardType)dataType;
 - (BOOL)writeObjects:(NSArray<id<NSPasteboardWriting>> *)objects;
 - (NSArray *)readObjectsForClasses:(NSArray<Class> *)classArray options:(NSDictionary *)options;
+- (BOOL)canReadItemWithDataConformingToTypes:(NSArray<NSString *> *)types;
 
 @end
 

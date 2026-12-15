@@ -20,6 +20,8 @@
 @property (nonatomic, assign) NSUInteger bezelStyle;
 @property (nonatomic, assign) NSInteger maximumNumberOfLines;
 @property (nonatomic, assign) BOOL allowsEditingTextAttributes;
+@property (nonatomic, assign) BOOL allowsExpansionToolTips;
+@property (nonatomic, assign) CGFloat preferredMaxLayoutWidth;
 @property (nonatomic, strong) NSFormatter *formatter;
 
 + (instancetype)labelWithString:(NSString *)stringValue;

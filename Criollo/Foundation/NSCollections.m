@@ -231,13 +231,29 @@ typedef enum {
 }
 
 + (instancetype)arrayWithArray:(NSArray *)array {
-    if (!array || array.count == 0) return [self array];
-    NSUInteger n = array.count;
-    NSMutableArray *tmp = [NSMutableArray arrayWithCapacity:n];
-    for (NSUInteger i = 0; i < n; i++) {
-        [tmp addObject:[array objectAtIndex:i]];
+    return [[self alloc] initWithArray:array];
+}
+
+- (instancetype)initWithArray:(NSArray *)array {
+    return [self initWithArray:array copyItems:NO];
+}
+
+- (instancetype)initWithArray:(NSArray *)array copyItems:(BOOL)flag {
+    self = [super init];
+    if (self && array && array.count > 0) {
+        NSUInteger n = array.count;
+        _items = (void **)calloc(n, sizeof(void *));
+        if (_items) {
+            _count = n;
+            _capacity = n;
+            for (NSUInteger i = 0; i < n; i++) {
+                id obj = [array objectAtIndex:i];
+                if (flag && obj) obj = [obj copy];
+                _items[i] = (__bridge_retained void *)obj;
+            }
+        }
     }
-    return tmp;
+    return self;
 }
 
 - (void)dealloc {
@@ -693,6 +709,14 @@ typedef enum {
         if (_indices[i] > value) return _indices[i];
     }
     return (NSUInteger)NSNotFound;
+}
+
+- (void)enumerateIndexesUsingBlock:(void (^)(NSUInteger idx, BOOL *stop))block {
+    if (!block) return;
+    BOOL stop = NO;
+    for (NSUInteger i = 0; i < _count && !stop; i++) {
+        block(_indices[i], &stop);
+    }
 }
 
 @end

@@ -32,6 +32,7 @@
 @interface NSTabView : NSView
 @property (nonatomic, weak) id delegate;
 @property (readonly, copy) NSArray<NSTabViewItem *> *tabViewItems;
+@property (readonly) NSInteger numberOfTabViewItems;
 @property (readonly, strong) NSTabViewItem *selectedTabViewItem;
 - (void)addTabViewItem:(NSTabViewItem *)tabViewItem;
 - (void)removeTabViewItem:(NSTabViewItem *)tabViewItem;
@@ -64,6 +65,8 @@
 @end
 
 @interface NSSearchField : NSTextField
+@property (nonatomic, assign) BOOL sendsSearchStringImmediately;
+@property (nonatomic, assign) BOOL automaticTextCompletionEnabled;
 @end
 
 @interface NSColorWell : NSControl
@@ -72,6 +75,7 @@
 
 @class NSGridColumn;
 @class NSGridRow;
+@class NSGridCell;
 
 @interface NSGridView : NSView
 @property (nonatomic, assign) CGFloat rowSpacing;
@@ -85,11 +89,14 @@
 - (NSGridRow *)addRowWithViews:(NSArray<NSView *> *)views;
 - (NSGridColumn *)columnAtIndex:(NSInteger)index;
 - (NSGridRow *)rowAtIndex:(NSInteger)index;
+- (NSGridCell *)cellForView:(NSView *)view;
 @end
 
 @interface NSTextView : NSView
 @property (nonatomic, copy) NSString *string;
 @property (nonatomic, readonly, strong) NSMutableAttributedString *textStorage;
+@property (nonatomic, readonly, strong) id layoutManager;
+@property (nonatomic, assign) NSRange selectedRange;
 @property (nonatomic, assign, getter=isEditable) BOOL editable;
 @property (nonatomic, assign, getter=isSelectable) BOOL selectable;
 @property (nonatomic, strong) NSColor *textColor;
@@ -100,7 +107,9 @@
 @property (nonatomic, assign, getter=isHorizontallyResizable) BOOL horizontallyResizable;
 @property (nonatomic, assign) BOOL importsGraphics;
 @property (nonatomic, assign) BOOL usesFindPanel;
+@property (nonatomic, assign) BOOL usesFontPanel;
 @property (nonatomic, assign) BOOL usesRuler;
+@property (nonatomic, assign) BOOL allowsUndo;
 @property (nonatomic, assign) BOOL smartInsertDeleteEnabled;
 @property (nonatomic, assign, getter=isContinuousSpellCheckingEnabled) BOOL continuousSpellCheckingEnabled;
 @property (nonatomic, assign, getter=isAutomaticQuoteSubstitutionEnabled) BOOL automaticQuoteSubstitutionEnabled;

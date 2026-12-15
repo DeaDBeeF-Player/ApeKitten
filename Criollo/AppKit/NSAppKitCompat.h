@@ -382,6 +382,7 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
 @end
 
 @interface NSGridCell : NSObject
+@property (class, readonly, strong) NSView *emptyContentView;
 @property (nonatomic, strong) NSView *contentView;
 @property (nonatomic, assign) NSGridCellPlacement xPlacement;
 @property (nonatomic, assign) NSGridCellPlacement yPlacement;

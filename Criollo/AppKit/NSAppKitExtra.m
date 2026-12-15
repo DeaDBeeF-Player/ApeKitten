@@ -262,10 +262,29 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
 - (void)beginUpdates {}
 - (void)endUpdates {}
 
+- (void)insertRowsAtIndexes:(NSIndexSet *)indexes withAnimation:(NSUInteger)animationOptions {
+    (void)indexes; (void)animationOptions;
+    [self reloadData];
+}
+
+- (void)removeRowsAtIndexes:(NSIndexSet *)indexes withAnimation:(NSUInteger)animationOptions {
+    (void)indexes; (void)animationOptions;
+    [self reloadData];
+}
+
 - (void)selectRow:(NSInteger)row byExtendingSelection:(BOOL)extend {
     if (row >= 0) {
         [self selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)row] byExtendingSelection:extend];
     }
+}
+
+- (BOOL)isRowSelected:(NSInteger)row {
+    return row >= 0 && [[self selectedRowIndexes] containsIndex:(NSUInteger)row];
+}
+
+- (id)rowViewAtRow:(NSInteger)row makeIfNecessary:(BOOL)makeIfNecessary {
+    (void)row; (void)makeIfNecessary;
+    return nil;
 }
 
 - (NSInteger)rowForView:(NSView *)view {
@@ -511,6 +530,7 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
 }
 
 - (NSArray<NSTabViewItem *> *)tabViewItems { return [_items copy]; }
+- (NSInteger)numberOfTabViewItems { return (NSInteger)_items.count; }
 
 - (NSTabViewItem *)selectedTabViewItem {
     if (!_gtkWidget || _items.count == 0) return nil;
@@ -790,6 +810,12 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
 
 - (NSGridRow *)rowAtIndex:(NSInteger)index {
     return (index >= 0 && (NSUInteger)index < _rows.count) ? _rows[(NSUInteger)index] : nil;
+}
+
+- (NSGridCell *)cellForView:(NSView *)view {
+    NSGridCell *c = [[NSGridCell alloc] init];
+    c.contentView = view;
+    return c;
 }
 
 - (void)setRowSpacing:(CGFloat)rowSpacing {

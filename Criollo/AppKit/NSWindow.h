@@ -57,9 +57,13 @@ typedef NS_ENUM(NSInteger, NSWindowToolbarStyle) {
 @property (nonatomic, readonly) CGFloat backingScaleFactor;
 @property (nonatomic, readonly, strong) NSScreen *screen;
 @property (nonatomic, readonly, weak) NSWindow *sheetParent;
-@property (nonatomic, readonly, getter=isVisible) BOOL visible;
+@property (nonatomic, assign) BOOL isVisible;
 @property (nonatomic, readonly, getter=isKeyWindow) BOOL keyWindow;
 @property (nonatomic, readonly) NSWindowOcclusionState occlusionState;
+@property (nonatomic, readonly, strong) NSUndoManager *undoManager;
+@property (nonatomic, readonly, strong) id contentLayoutGuide;
+@property (nonatomic, assign) CGFloat alphaValue;
+@property (nonatomic, assign, getter=isExcludedFromWindowsMenu) BOOL excludedFromWindowsMenu;
 @property (nonatomic, assign, getter=isReleasedWhenClosed) BOOL releasedWhenClosed;
 @property (nonatomic, assign) BOOL hidesOnDeactivate;
 @property (nonatomic, assign) BOOL allowsToolTipsWhenApplicationIsInactive;
@@ -78,7 +82,10 @@ typedef NS_ENUM(NSInteger, NSWindowToolbarStyle) {
 - (void)center;
 - (void)makeKeyAndOrderFront:(id)sender;
 - (void)orderFront:(id)sender;
+- (void)orderFrontRegardless;
 - (void)orderOut:(id)sender;
+- (NSPoint)convertPointFromScreen:(NSPoint)point;
+- (NSPoint)convertPointToScreen:(NSPoint)point;
 - (BOOL)makeFirstResponder:(NSResponder *)responder;
 - (void)close;
 - (void)setFrame:(NSRect)frameRect display:(BOOL)flag;

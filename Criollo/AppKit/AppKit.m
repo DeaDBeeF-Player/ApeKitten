@@ -86,6 +86,8 @@ void _CRAppWindowClosed(void) {
 - (NSWindow *)mainWindow { return nil; }
 - (NSWindow *)keyWindow { return nil; }
 - (NSArray<NSWindow *> *)windows { return @[]; }
+- (NSAppearance *)effectiveAppearance { return [NSAppearance currentAppearance]; }
+- (NSEvent *)currentEvent { return nil; }
 
 - (void)endSheet:(NSWindow *)sheetWindow {
     [self endSheet:sheetWindow returnCode:NSModalResponseOK];

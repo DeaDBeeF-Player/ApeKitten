@@ -4,9 +4,18 @@
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 
+typedef NS_ENUM(NSUInteger, NSImageInterpolation) {
+    NSImageInterpolationDefault = 0,
+    NSImageInterpolationNone = 1,
+    NSImageInterpolationLow = 2,
+    NSImageInterpolationMedium = 4,
+    NSImageInterpolationHigh = 3
+};
+
 @interface NSGraphicsContext : NSObject
 
 @property (readonly) CGContextRef CGContext;
+@property (nonatomic, assign) NSImageInterpolation imageInterpolation;
 
 + (NSGraphicsContext *)currentContext;
 - (void)saveGraphicsState;

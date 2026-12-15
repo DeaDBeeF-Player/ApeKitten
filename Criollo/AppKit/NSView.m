@@ -547,6 +547,12 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
     return NSMakeSize(NSViewNoIntrinsicMetric, NSViewNoIntrinsicMetric);
 }
 
+- (NSSize)fittingSize {
+    int w = 0, h = 0;
+    [self _preferredAutoLayoutSizeWidth:&w height:&h];
+    return NSMakeSize((CGFloat)w, (CGFloat)h);
+}
+
 - (NSLayoutXAxisAnchor *)_xAnchor:(_CRAnchorKind)kind {
     NSLayoutXAxisAnchor *a = [[NSLayoutXAxisAnchor alloc] init];
     a->_view = self;
@@ -1248,6 +1254,10 @@ static void _cr_slider_value_changed_cb(GtkRange *range, gpointer user_data) {
     }
 }
 
+- (void)setHuggingPriority:(NSLayoutPriority)huggingPriority forOrientation:(NSLayoutConstraintOrientation)orientation {
+    [self setContentHuggingPriority:huggingPriority forOrientation:orientation];
+}
+
 - (void)addArrangedSubview:(NSView *)view {
     if (!view) return;
     if (_subviewCount == _subviewCapacity) {
@@ -1438,6 +1448,38 @@ static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
 
 - (BOOL)isVisible {
     return (_gtkWindow && gtk_widget_get_visible(_gtkWindow)) ? YES : NO;
+}
+
+- (void)setIsVisible:(BOOL)isVisible {
+    if (isVisible) {
+        [self orderFront:nil];
+    } else {
+        [self orderOut:nil];
+    }
+}
+
+- (NSUndoManager *)undoManager {
+    static NSUndoManager *um = nil;
+    if (!um) um = [[NSUndoManager alloc] init];
+    return um;
+}
+
+- (id)contentLayoutGuide {
+    NSLayoutGuide *g = [[NSLayoutGuide alloc] init];
+    g.owningView = _contentView;
+    return g;
+}
+
+- (void)orderFrontRegardless {
+    [self makeKeyAndOrderFront:nil];
+}
+
+- (NSPoint)convertPointFromScreen:(NSPoint)point {
+    return point;
+}
+
+- (NSPoint)convertPointToScreen:(NSPoint)point {
+    return point;
 }
 
 - (BOOL)isKeyWindow {

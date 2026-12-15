@@ -3,6 +3,8 @@
 
 #import <Foundation/Foundation.h>
 
+extern NSString *const kCATransactionDisableActions;
+
 @interface CATransaction : NSObject
 
 + (void)begin;
@@ -12,6 +14,7 @@
 + (void)setDisableActions:(BOOL)flag;
 + (CFTimeInterval)animationDuration;
 + (void)setAnimationDuration:(CFTimeInterval)dur;
++ (void)setValue:(id)anObject forKey:(NSString *)key;
 
 @end
 

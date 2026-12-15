@@ -33,13 +33,16 @@ typedef NS_ENUM(NSUInteger, NSEventType) {
 @property (nonatomic, weak) NSWindow *window;
 @property (nonatomic, assign) NSPoint locationInWindow;
 @property (nonatomic, assign) NSInteger clickCount;
+@property (nonatomic, assign) NSInteger buttonNumber;
 @property (nonatomic, assign) NSEventModifierFlags modifierFlags;
+@property (class, readonly) NSEventModifierFlags modifierFlags;
 @property (nonatomic, copy) NSString *characters;
 @property (nonatomic, assign) unsigned short keyCode;
 @property (nonatomic, assign) CGFloat deltaX;
 @property (nonatomic, assign) CGFloat deltaY;
 @property (nonatomic, assign) CGFloat scrollingDeltaX;
 @property (nonatomic, assign) CGFloat scrollingDeltaY;
+@property (nonatomic, assign) BOOL hasPreciseScrollingDeltas;
 
 + (NSPoint)mouseLocation;
 

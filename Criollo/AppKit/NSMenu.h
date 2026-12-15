@@ -28,6 +28,7 @@
 @property (nonatomic, assign, getter=isHidden) BOOL hidden;
 @property (nonatomic, strong) NSImage *image;
 @property (nonatomic, strong) NSMenu *submenu;
+@property (nonatomic, weak) NSMenu *menu;
 @property (nonatomic, strong) id representedObject;
 @property (readonly, getter=isSeparatorItem) BOOL separatorItem;
 
@@ -41,6 +42,7 @@
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, weak) id<NSMenuDelegate> delegate;
 @property (nonatomic, assign) BOOL autoenablesItems;
+@property (nonatomic, strong) NSFont *font;
 @property (readonly, copy) NSArray<NSMenuItem *> *itemArray;
 
 - (instancetype)initWithTitle:(NSString *)title;

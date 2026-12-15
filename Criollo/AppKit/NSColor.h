@@ -45,6 +45,7 @@
 + (NSColor *)headerColor;
 + (NSColor *)headerTextColor;
 + (NSColor *)controlColor;
++ (NSColor *)controlShadowColor;
 
 - (NSColor *)colorWithAlphaComponent:(CGFloat)alpha;
 - (NSColor *)colorUsingColorSpace:(id)space;
@@ -52,6 +53,7 @@
 - (NSColor *)highlightWithLevel:(CGFloat)val;
 - (NSColor *)blendedColorWithFraction:(CGFloat)fraction ofColor:(NSColor *)color;
 - (void)getComponents:(CGFloat *)components;
+- (void)getHue:(CGFloat *)hue saturation:(CGFloat *)saturation brightness:(CGFloat *)brightness alpha:(CGFloat *)alpha;
 
 - (void)setFill;
 - (void)setStroke;

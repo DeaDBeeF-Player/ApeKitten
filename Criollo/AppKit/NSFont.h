@@ -21,6 +21,7 @@
 + (CGFloat)systemFontSize;
 + (CGFloat)smallSystemFontSize;
 + (CGFloat)labelFontSize;
++ (CGFloat)systemFontSizeForControlSize:(NSUInteger)controlSize;
 
 @end
 

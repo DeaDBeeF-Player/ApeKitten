@@ -8,6 +8,9 @@
 + (NSPoint)mouseLocation {
     return NSZeroPoint;
 }
++ (NSEventModifierFlags)modifierFlags {
+    return 0;
+}
 @end
 
 @implementation NSResponder
@@ -918,6 +921,13 @@ static NSMutableDictionary<NSString *, NSPasteboard *> *g_pasteboards = nil;
     id unarchived = [NSKeyedUnarchiver unarchiveObjectWithData:d];
     if (unarchived) return unarchived;
     return [self stringForType:dataType];
+}
+
+- (BOOL)canReadItemWithDataConformingToTypes:(NSArray<NSString *> *)types {
+    for (NSString *t in types) {
+        if ([_dataByType objectForKey:t] != nil) return YES;
+    }
+    return NO;
 }
 
 - (BOOL)writeObjects:(NSArray<id<NSPasteboardWriting>> *)objects {

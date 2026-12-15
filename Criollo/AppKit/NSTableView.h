@@ -19,6 +19,7 @@
 @property (nonatomic, assign, getter=isEditable) BOOL editable;
 @property (nonatomic, assign, getter=isHidden) BOOL hidden;
 @property (nonatomic, strong) id headerCell;
+@property (nonatomic, strong) id dataCell;
 - (instancetype)initWithIdentifier:(NSString *)identifier;
 @end
 
@@ -54,6 +55,8 @@
 @property (nonatomic, assign) BOOL allowsColumnSelection;
 @property (nonatomic, assign) BOOL allowsEmptySelection;
 @property (nonatomic, assign) BOOL usesAlternatingRowBackgroundColors;
+@property (nonatomic, assign) BOOL autosaveTableColumns;
+@property (nonatomic, copy) NSString *autosaveName;
 @property (nonatomic, assign) NSUInteger columnAutoresizingStyle;
 @property (nonatomic, assign) NSSize intercellSpacing;
 @property (nonatomic, assign) CGFloat rowHeight;
@@ -73,11 +76,15 @@
 - (void)reloadDataForRowIndexes:(NSIndexSet *)rowIndexes columnIndexes:(NSIndexSet *)columnIndexes;
 - (void)beginUpdates;
 - (void)endUpdates;
+- (void)insertRowsAtIndexes:(NSIndexSet *)indexes withAnimation:(NSUInteger)animationOptions;
+- (void)removeRowsAtIndexes:(NSIndexSet *)indexes withAnimation:(NSUInteger)animationOptions;
 - (void)selectRowIndexes:(NSIndexSet *)indexes byExtendingSelection:(BOOL)extend;
 - (void)selectRow:(NSInteger)row byExtendingSelection:(BOOL)extend;
+- (BOOL)isRowSelected:(NSInteger)row;
 - (void)deselectAll:(id)sender;
 - (void)scrollRowToVisible:(NSInteger)row;
 - (NSInteger)rowForView:(NSView *)view;
+- (id)rowViewAtRow:(NSInteger)row makeIfNecessary:(BOOL)makeIfNecessary;
 - (NSView *)makeViewWithIdentifier:(NSString *)identifier owner:(id)owner;
 
 @end

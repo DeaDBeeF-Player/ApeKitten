@@ -90,6 +90,10 @@
     return self;
 }
 
+- (id)mutableCopy {
+    return [self copy];
+}
+
 - (BOOL)respondsToSelector:(SEL)aSelector {
     return class_respondsToSelector(object_getClass(self), aSelector);
 }
@@ -370,6 +374,27 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
     size_t len = strlen(s);
     if (index >= len) return 0;
     return (unichar)(unsigned char)s[index];
+}
+
+- (instancetype)initWithData:(NSData *)data encoding:(NSUInteger)encoding {
+    (void)encoding;
+    if (!data || !data.bytes || data.length == 0) {
+        return [self initWithUTF8String:""];
+    }
+    char *buf = (char *)malloc(data.length + 1);
+    if (!buf) return nil;
+    memcpy(buf, data.bytes, data.length);
+    buf[data.length] = '\0';
+    NSString *res = [self initWithUTF8String:buf];
+    free(buf);
+    return res;
+}
+
+- (NSData *)dataUsingEncoding:(NSUInteger)encoding {
+    (void)encoding;
+    const char *s = [self UTF8String];
+    if (!s) return [NSData data];
+    return [NSData dataWithBytes:s length:strlen(s)];
 }
 
 - (NSString *)substringFromIndex:(NSUInteger)from {
@@ -710,6 +735,10 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
     return self;
 }
 
+- (id)mutableCopy {
+    return [self copy];
+}
+
 @end
 
 /* Matches Clang -fobjc-runtime=gnustep-2.0 small ASCII string tagged pointers (tag 4):
@@ -744,6 +773,10 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
 
 - (id)copy {
     return self;
+}
+
+- (id)mutableCopy {
+    return [self copy];
 }
 
 @end

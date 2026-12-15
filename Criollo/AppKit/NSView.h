@@ -17,6 +17,12 @@ typedef NS_ENUM(NSInteger, NSLayoutConstraintOrientation) {
     NSLayoutConstraintOrientationVertical = 1
 };
 
+typedef NS_ENUM(NSUInteger, NSFocusRingType) {
+    NSFocusRingTypeDefault = 0,
+    NSFocusRingTypeNone = 1,
+    NSFocusRingTypeExterior = 2
+};
+
 typedef NSString *NSUserInterfaceItemIdentifier;
 
 @class NSView;
@@ -60,6 +66,9 @@ typedef NSString *NSUserInterfaceItemIdentifier;
 @property (nonatomic, assign) NSRect frame;
 @property (nonatomic, readonly) NSRect bounds;
 @property (nonatomic, readonly) NSSize intrinsicContentSize;
+@property (nonatomic, readonly) NSSize fittingSize;
+@property (nonatomic, assign) NSFocusRingType focusRingType;
+@property (nonatomic, assign) NSEdgeInsets additionalSafeAreaInsets;
 @property (nonatomic, assign) BOOL translatesAutoresizingMaskIntoConstraints;
 @property (nonatomic, assign) BOOL wantsLayer;
 @property (nonatomic, strong) CALayer *layer;

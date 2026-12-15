@@ -15,6 +15,7 @@
 
 - (BOOL)containsIndex:(NSUInteger)value;
 - (NSUInteger)indexGreaterThanIndex:(NSUInteger)value;
+- (void)enumerateIndexesUsingBlock:(void (^)(NSUInteger idx, BOOL *stop))block;
 
 @end
 

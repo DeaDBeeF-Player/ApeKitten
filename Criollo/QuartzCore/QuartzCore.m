@@ -121,6 +121,8 @@ CFTimeInterval CACurrentMediaTime(void) {
 
 /* --- CATransaction --- */
 
+NSString *const kCATransactionDisableActions = @"disableActions";
+
 static BOOL _cr_ca_disable_actions = NO;
 static CFTimeInterval _cr_ca_animation_duration = 0.25;
 
@@ -144,6 +146,12 @@ static CFTimeInterval _cr_ca_animation_duration = 0.25;
 
 + (void)setAnimationDuration:(CFTimeInterval)dur {
     _cr_ca_animation_duration = dur;
+}
+
++ (void)setValue:(id)anObject forKey:(NSString *)key {
+    if ([key isEqualToString:kCATransactionDisableActions] && [anObject respondsToSelector:@selector(boolValue)]) {
+        _cr_ca_disable_actions = [anObject boolValue];
+    }
 }
 
 @end

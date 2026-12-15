@@ -164,6 +164,11 @@ NSString *const NSViewBoundsDidChangeNotification = @"NSViewBoundsDidChangeNotif
 /* --- NSGridCell, NSGridRow, NSLayoutGuide --- */
 
 @implementation NSGridCell
++ (NSView *)emptyContentView {
+    static NSView *empty = nil;
+    if (!empty) empty = [[NSView alloc] initWithFrame:NSZeroRect];
+    return empty;
+}
 @end
 
 @implementation NSGridRow

@@ -13,6 +13,9 @@ typedef NS_ENUM(NSUInteger, NSProgressIndicatorStyle) {
 @property (nonatomic, assign) NSProgressIndicatorStyle style;
 @property (nonatomic, assign, getter=isIndeterminate) BOOL indeterminate;
 @property (nonatomic, assign, getter=isDisplayedWhenStopped) BOOL displayedWhenStopped;
+@property (nonatomic, assign) double minValue;
+@property (nonatomic, assign) double maxValue;
+@property (nonatomic, assign) double doubleValue;
 
 - (void)startAnimation:(id)sender;
 - (void)stopAnimation:(id)sender;

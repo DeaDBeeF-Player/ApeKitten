@@ -48,6 +48,10 @@ typedef NSComparisonResult (^NSComparator)(id obj1, id obj2);
 #define NS_OPTIONS(_type, _name) enum _name : _type _name; enum _name : _type
 #endif
 
+#ifndef NS_ERROR_ENUM
+#define NS_ERROR_ENUM(_domain, _name) NS_ENUM(NSInteger, _name)
+#endif
+
 #ifndef NS_ROOT_CLASS
 #if __has_attribute(objc_root_class)
 #define NS_ROOT_CLASS __attribute__((objc_root_class))
@@ -106,8 +110,8 @@ typedef const void *CFTypeRef;
 typedef const void *CFBooleanRef;
 typedef double CFTimeInterval;
 
-static const CFBooleanRef kCFBooleanTrue = (CFBooleanRef)(uintptr_t)1;
-static const CFBooleanRef kCFBooleanFalse = (CFBooleanRef)(uintptr_t)0;
+#define kCFBooleanTrue (@YES)
+#define kCFBooleanFalse (@NO)
 
 static inline CFTypeRef CFBridgingRetain(id X) {
     return (__bridge_retained CFTypeRef)X;
