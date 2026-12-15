@@ -536,6 +536,109 @@ static void test_milestone5_tables_controls_and_panels(void) {
     ASSERT_TRUE(op != nil && op.canChooseFiles);
 }
 
+@interface TestToolbarDelegate : NSObject <NSToolbarDelegate>
+@property (nonatomic, assign) int playClicks;
+- (void)onPlay:(id)sender;
+@end
+
+@implementation TestToolbarDelegate
+
+- (void)onPlay:(id)sender {
+    (void)sender;
+    _playClicks++;
+}
+
+- (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
+    (void)toolbar;
+    return @[ @"play", NSToolbarFlexibleSpaceItemIdentifier, @"stop" ];
+}
+
+- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar
+     itemForItemIdentifier:(NSToolbarItemIdentifier)itemIdentifier
+ willBeInsertedIntoToolbar:(BOOL)flag {
+    (void)toolbar; (void)flag;
+    NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:itemIdentifier];
+    if ([itemIdentifier isEqualToString:@"play"]) {
+        item.label = @"Play";
+        item.target = self;
+        item.action = @selector(onPlay:);
+    } else {
+        item.label = @"Stop";
+    }
+    return item;
+}
+
+@end
+
+static int _count_gtk_type(GtkWidget *w, GType t) {
+    if (!w) return 0;
+    int count = g_type_check_instance_is_a((GTypeInstance *)w, t) ? 1 : 0;
+    for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) {
+        count += _count_gtk_type(c, t);
+    }
+    return count;
+}
+
+static void _click_button_with_label(GtkWidget *w, const char *label) {
+    if (!w) return;
+    if (GTK_IS_BUTTON(w)) {
+        const char *l = gtk_button_get_label(GTK_BUTTON(w));
+        if (l && strcmp(l, label) == 0) {
+            g_signal_emit_by_name(w, "clicked");
+            return;
+        }
+    }
+    for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) {
+        _click_button_with_label(c, label);
+    }
+}
+
+static void test_window_menubar_and_toolbar(void) {
+    NSMenu *mainMenu = [[NSMenu alloc] initWithTitle:@"MainMenu"];
+    NSMenuItem *fileRoot = [[NSMenuItem alloc] initWithTitle:@"File" action:NULL keyEquivalent:@""];
+    NSMenu *fileMenu = [[NSMenu alloc] initWithTitle:@"File"];
+    [fileMenu addItemWithTitle:@"Open" action:NULL keyEquivalent:@"o"];
+    fileRoot.submenu = fileMenu;
+    [mainMenu addItem:fileRoot];
+    NSApp.mainMenu = mainMenu;
+
+    TestToolbarDelegate *tbDel = [[TestToolbarDelegate alloc] init];
+    NSToolbar *tb = [[NSToolbar alloc] initWithIdentifier:@"MainToolbar"];
+    tb.delegate = tbDel;
+
+    NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 260)
+                                                styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:NO];
+    win.title = @"Chrome Test";
+    win.toolbar = tb;
+    [win makeKeyAndOrderFront:nil];
+    pump_events(5);
+
+    /* Inspect live GTK4 window to verify GtkPopoverMenuBar and toolbar buttons exist */
+    GListModel *toplevels = gtk_window_get_toplevels();
+    GtkWidget *foundWin = NULL;
+    for (guint i = 0; i < g_list_model_get_n_items(toplevels); i++) {
+        GtkWidget *w = GTK_WIDGET(g_list_model_get_item(toplevels, i));
+        const char *title = gtk_window_get_title(GTK_WINDOW(w));
+        if (title && strcmp(title, "Chrome Test") == 0) {
+            foundWin = w;
+            g_object_unref(w);
+            break;
+        }
+        g_object_unref(w);
+    }
+    ASSERT_TRUE(foundWin != NULL);
+    ASSERT_EQ(_count_gtk_type(foundWin, GTK_TYPE_POPOVER_MENU_BAR), 1);
+
+    _click_button_with_label(foundWin, "Play");
+    ASSERT_EQ(tbDel.playClicks, 1);
+
+    [win close];
+    NSApp.mainMenu = nil;
+    pump_events(5);
+}
+
 void run_appkit_tests(void) {
     RUN_TEST(test_nsapplication_singleton);
     RUN_TEST(test_nsalert_gtk_dialog_and_response);
@@ -543,4 +646,5 @@ void run_appkit_tests(void) {
     RUN_TEST(test_autolayout_url_session_and_imageview);
     RUN_TEST(test_pasteboard_menus_fonts_and_containers);
     RUN_TEST(test_milestone5_tables_controls_and_panels);
+    RUN_TEST(test_window_menubar_and_toolbar);
 }

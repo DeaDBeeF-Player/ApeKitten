@@ -21,6 +21,8 @@
 @end
 
 typedef NSString *NSToolbarItemIdentifier;
+extern NSToolbarItemIdentifier const NSToolbarSpaceItemIdentifier;
+extern NSToolbarItemIdentifier const NSToolbarFlexibleSpaceItemIdentifier;
 
 @interface NSToolbarItem : NSObject
 @property (readonly, copy) NSToolbarItemIdentifier itemIdentifier;

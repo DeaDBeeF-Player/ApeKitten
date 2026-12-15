@@ -336,6 +336,19 @@ static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *coun
 
 @end
 
+GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidget) {
+    if (!menu || !actionTargetWidget) return NULL;
+    GSimpleActionGroup *group = g_simple_action_group_new();
+    int counter = 0;
+    GMenu *gmenu = _cr_build_gmenu(menu, group, &counter);
+    gtk_widget_insert_action_group(actionTargetWidget, "cr", G_ACTION_GROUP(group));
+    g_object_unref(group);
+    GtkWidget *bar = gtk_popover_menu_bar_new_from_model(G_MENU_MODEL(gmenu));
+    g_object_unref(gmenu);
+    gtk_widget_set_hexpand(bar, TRUE);
+    return bar;
+}
+
 /* --- NSViewController & NSWindowController --- */
 
 @implementation NSViewController {
@@ -531,6 +544,9 @@ static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *coun
 
 @end
 
+NSToolbarItemIdentifier const NSToolbarSpaceItemIdentifier = @"NSToolbarSpaceItem";
+NSToolbarItemIdentifier const NSToolbarFlexibleSpaceItemIdentifier = @"NSToolbarFlexibleSpaceItem";
+
 @implementation NSToolbarItem
 
 - (instancetype)initWithItemIdentifier:(NSToolbarItemIdentifier)itemIdentifier {
@@ -544,6 +560,19 @@ static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *coun
 
 @end
 
+static void _cr_toolbar_button_clicked_cb(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    NSToolbarItem *item = (__bridge NSToolbarItem *)user_data;
+    id target = item.target;
+    SEL sel = item.action;
+    if (target && sel) {
+        IMP imp = class_getMethodImplementation(object_getClass(target), sel);
+        if (imp) {
+            ((void (*)(id, SEL, id))(void *)imp)(target, sel, item);
+        }
+    }
+}
+
 @implementation NSToolbar
 
 - (instancetype)initWithIdentifier:(NSString *)identifier {
@@ -555,6 +584,53 @@ static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *coun
 }
 
 @end
+
+GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *retainedItems) {
+    if (!toolbar) return NULL;
+    id<NSToolbarDelegate> del = toolbar.delegate;
+    if (!del || ![del respondsToSelector:@selector(toolbarDefaultItemIdentifiers:)] ||
+        ![del respondsToSelector:@selector(toolbar:itemForItemIdentifier:willBeInsertedIntoToolbar:)]) {
+        return NULL;
+    }
+    NSArray<NSToolbarItemIdentifier> *ids = [del toolbarDefaultItemIdentifiers:toolbar];
+    if (!ids || ids.count == 0) return NULL;
+
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_widget_set_margin_top(box, 4);
+    gtk_widget_set_margin_bottom(box, 4);
+    gtk_widget_set_margin_start(box, 6);
+    gtk_widget_set_margin_end(box, 6);
+    gtk_widget_set_hexpand(box, TRUE);
+
+    for (NSUInteger i = 0; i < ids.count; i++) {
+        NSToolbarItemIdentifier ident = ids[i];
+        if ([ident isEqualToString:NSToolbarFlexibleSpaceItemIdentifier]) {
+            GtkWidget *spacer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+            gtk_widget_set_hexpand(spacer, TRUE);
+            gtk_box_append(GTK_BOX(box), spacer);
+            continue;
+        }
+        if ([ident isEqualToString:NSToolbarSpaceItemIdentifier]) {
+            GtkWidget *spacer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+            gtk_widget_set_size_request(spacer, 12, -1);
+            gtk_box_append(GTK_BOX(box), spacer);
+            continue;
+        }
+        NSToolbarItem *item = [del toolbar:toolbar itemForItemIdentifier:ident willBeInsertedIntoToolbar:YES];
+        if (!item) continue;
+        if (retainedItems) [retainedItems addObject:item];
+
+        if (item.view && [item.view _gtkWidget]) {
+            gtk_box_append(GTK_BOX(box), [item.view _gtkWidget]);
+        } else {
+            const char *lbl = item.label ? [item.label UTF8String] : "";
+            GtkWidget *btn = gtk_button_new_with_label(lbl);
+            g_signal_connect(btn, "clicked", G_CALLBACK(_cr_toolbar_button_clicked_cb), (__bridge void *)item);
+            gtk_box_append(GTK_BOX(box), btn);
+        }
+    }
+    return box;
+}
 
 /* --- NSPasteboard (GTK4 GdkClipboard + typed NSKeyedArchiver store) --- */
 

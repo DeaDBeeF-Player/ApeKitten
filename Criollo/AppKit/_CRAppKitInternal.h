@@ -8,6 +8,8 @@ extern void _CRGraphicsContextPushCairo(void *cairoCtx, CGFloat height);
 extern void _CRGraphicsContextPop(void);
 extern void _CRAppWindowOpened(void);
 extern void _CRAppWindowClosed(void);
+extern GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidget);
+extern GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *retainedItems);
 
 @interface NSView () {
 @protected

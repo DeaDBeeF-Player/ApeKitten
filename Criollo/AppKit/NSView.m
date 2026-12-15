@@ -813,17 +813,28 @@ static void _cr_slider_value_changed_cb(GtkRange *range, gpointer user_data) {
 @interface NSWindow () {
 @public
     GtkWidget *_gtkWindow;
+    GtkWidget *_rootBox;
+    GtkWidget *_menuBarWidget;
+    GtkWidget *_toolbarWidget;
+    GtkWidget *_contentWidget;
     NSString *_title;
     NSView *_contentView;
+    NSToolbar *_toolbar;
+    NSMutableArray *_toolbarItems;
     NSSize _minSize;
     BOOL _countedOpen;
 }
+- (void)_rebuildChrome;
 @end
 
 static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
     (void)widget;
     NSWindow *win = (__bridge NSWindow *)user_data;
     win->_gtkWindow = NULL;
+    win->_rootBox = NULL;
+    win->_menuBarWidget = NULL;
+    win->_toolbarWidget = NULL;
+    win->_contentWidget = NULL;
     if (win->_countedOpen) {
         win->_countedOpen = NO;
         _CRAppWindowClosed();
@@ -842,6 +853,7 @@ static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
     self = [super init];
     if (self) {
         [NSApplication sharedApplication];
+        _toolbarItems = [NSMutableArray array];
         _gtkWindow = gtk_window_new();
         if (_gtkWindow) {
             gtk_window_set_default_size(GTK_WINDOW(_gtkWindow),
@@ -850,6 +862,9 @@ static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
             gtk_window_set_resizable(GTK_WINDOW(_gtkWindow),
                                      (style & NSWindowStyleMaskResizable) ? TRUE : FALSE);
             g_signal_connect(_gtkWindow, "destroy", G_CALLBACK(_cr_window_destroy_cb), (__bridge void *)self);
+
+            _rootBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+            gtk_window_set_child(GTK_WINDOW(_gtkWindow), _rootBox);
 
             _CRAutoLayoutContainerView *defaultContent = [[_CRAutoLayoutContainerView alloc] initWithFrame:contentRect];
             self.contentView = defaultContent;
@@ -863,6 +878,47 @@ static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
         g_signal_handlers_disconnect_by_data(_gtkWindow, (__bridge void *)self);
         gtk_window_destroy(GTK_WINDOW(_gtkWindow));
         _gtkWindow = NULL;
+    }
+}
+
+- (void)_rebuildChrome {
+    if (!_gtkWindow || !_rootBox) return;
+
+    if (_menuBarWidget) {
+        gtk_box_remove(GTK_BOX(_rootBox), _menuBarWidget);
+        _menuBarWidget = NULL;
+    }
+    if (_toolbarWidget) {
+        gtk_box_remove(GTK_BOX(_rootBox), _toolbarWidget);
+        _toolbarWidget = NULL;
+    }
+    if (_contentWidget) {
+        gtk_box_remove(GTK_BOX(_rootBox), _contentWidget);
+        _contentWidget = NULL;
+    }
+
+    if (NSApp && NSApp.mainMenu) {
+        _menuBarWidget = _CRMenuCreateMenuBarWidget(NSApp.mainMenu, _gtkWindow);
+        if (_menuBarWidget) {
+            gtk_box_append(GTK_BOX(_rootBox), _menuBarWidget);
+        }
+    }
+
+    [_toolbarItems removeAllObjects];
+    if (_toolbar) {
+        _toolbarWidget = _CRToolbarCreateWidget(_toolbar, _toolbarItems);
+        if (_toolbarWidget) {
+            gtk_box_append(GTK_BOX(_rootBox), _toolbarWidget);
+        }
+    }
+
+    if (_contentView) {
+        _contentWidget = [_contentView _gtkWidget];
+        if (_contentWidget) {
+            gtk_widget_set_hexpand(_contentWidget, TRUE);
+            gtk_widget_set_vexpand(_contentWidget, TRUE);
+            gtk_box_append(GTK_BOX(_rootBox), _contentWidget);
+        }
     }
 }
 
@@ -885,9 +941,13 @@ static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
 - (NSView *)contentView { return _contentView; }
 - (void)setContentView:(NSView *)contentView {
     _contentView = contentView;
-    if (_gtkWindow) {
-        gtk_window_set_child(GTK_WINDOW(_gtkWindow), contentView ? [contentView _gtkWidget] : NULL);
-    }
+    [self _rebuildChrome];
+}
+
+- (NSToolbar *)toolbar { return _toolbar; }
+- (void)setToolbar:(NSToolbar *)toolbar {
+    _toolbar = toolbar;
+    [self _rebuildChrome];
 }
 
 - (void)center {
@@ -897,6 +957,7 @@ static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
 - (void)makeKeyAndOrderFront:(id)sender {
     (void)sender;
     if (_gtkWindow) {
+        [self _rebuildChrome];
         if (!_countedOpen) {
             _countedOpen = YES;
             _CRAppWindowOpened();
