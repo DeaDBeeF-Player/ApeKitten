@@ -141,6 +141,15 @@ static void _cr_load_theme(void);
 /* Applies a theme change: the colours are looked up again (the semantic NSColors are long-lived objects that
    change in place, so colours a program keeps keep following the theme), template pictures are repainted, the
    program is told with NSSystemColorsDidChangeNotification, and everything is redrawn */
+/* GTK 4 keeps the drawing of every widget until that widget itself is invalidated: asking the window to redraw
+   leaves its children as they were (they then change when the window is activated). Invalidate all of them. */
+static void _cr_queue_draw_tree(GtkWidget *w) {
+    gtk_widget_queue_draw(w);
+    for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) {
+        _cr_queue_draw_tree(c);
+    }
+}
+
 static gboolean _cr_theme_apply(gpointer data) {
     (void)data;
     g_themeLoaded = NO;
@@ -152,15 +161,18 @@ static gboolean _cr_theme_apply(gpointer data) {
     guint n = g_list_model_get_n_items(tops);
     for (guint i = 0; i < n; i++) {
         GtkWidget *w = GTK_WIDGET(g_list_model_get_item(tops, i));
-        gtk_widget_queue_draw(w);
+        _cr_queue_draw_tree(w);
         g_object_unref(w);
     }
     return G_SOURCE_REMOVE;
 }
 
+/* The first pass, and a second one a little later for the case that GTK was still loading the new style sheets */
 static gboolean _cr_theme_apply_once(gpointer pending) {
     *(guint *)pending = 0;
-    return _cr_theme_apply(NULL);
+    _cr_theme_apply(NULL);
+    g_timeout_add(500, _cr_theme_apply, NULL);
+    return G_SOURCE_REMOVE;
 }
 
 static void _cr_theme_changed(GObject *settings, GParamSpec *pspec, gpointer data) {
