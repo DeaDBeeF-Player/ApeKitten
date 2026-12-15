@@ -1981,6 +1981,7 @@ static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, 
     NSView *_contentView;
     NSToolbar *_toolbar;
     NSMutableArray *_toolbarItems;
+    __weak NSResponder *_firstResponderView;
     NSSize _minSize;
     NSSize _wantedContentSize; /* the content area the program asked for; the menu bar and toolbar come on top */
     BOOL _countedOpen;
@@ -2393,7 +2394,7 @@ static gboolean _cr_window_reconcile_cb(gpointer user_data) {
 }
 
 - (NSWindow *)attachedSheet { return nil; }
-- (NSResponder *)firstResponder { return self; }
+- (NSResponder *)firstResponder { return _firstResponderView ?: self; }
 
 - (void)setFrame:(NSRect)frameRect display:(BOOL)displayFlag animate:(BOOL)animateFlag {
     (void)animateFlag;
@@ -2493,11 +2494,18 @@ static gboolean _cr_window_reconcile_cb(gpointer user_data) {
 
 - (BOOL)makeFirstResponder:(NSView *)responder {
     if (!responder) return NO;
+    NSResponder *old = _firstResponderView;
+    _firstResponderView = responder;
+    if (old != (NSResponder *)responder) {
+        /* views draw differently when they are the first responder (a focused list's selection) */
+        if ([old isKindOfClass:[NSView class]]) [(NSView *)old setNeedsDisplay:YES];
+        [responder setNeedsDisplay:YES];
+    }
     GtkWidget *w = [responder _gtkWidget];
     if (w) {
-        return gtk_widget_grab_focus(w) ? YES : NO;
+        gtk_widget_grab_focus(w);
     }
-    return NO;
+    return YES;
 }
 
 /* Closing hides the window instead of destroying its GTK window, so the same NSWindow can be shown again:
