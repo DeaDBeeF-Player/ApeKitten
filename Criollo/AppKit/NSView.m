@@ -1662,7 +1662,7 @@ retry:;
                             BOOL flexible = horizontal ? (boxes[i].prefW <= 1 || (tw && gtk_widget_get_hexpand(tw)))
                                                        : (boxes[i].prefH <= 1 || (tw && gtk_widget_get_vexpand(tw)));
                             /* a rigid view gets this only late, when its own constraints could not place it */
-                            if (!flexible && pass < 9) break;
+                            if (!flexible && horizontal && pass < 9) break;
                             double m = c->_multiplier != 0.0 ? (double)c->_multiplier : 1.0;
                             _cr_apply_anchor(&boxes[i], c->_secondKind, (v1val - (double)c->_constant) / m);
                             break;
