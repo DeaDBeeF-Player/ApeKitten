@@ -17,6 +17,8 @@ typedef NS_ENUM(NSInteger, NSLayoutConstraintOrientation) {
     NSLayoutConstraintOrientationVertical = 1
 };
 
+typedef NSString *NSUserInterfaceItemIdentifier;
+
 @class NSView;
 @class NSWindow;
 @class NSScrollView;
@@ -97,6 +99,8 @@ typedef NS_ENUM(NSInteger, NSLayoutConstraintOrientation) {
 - (void)setNeedsDisplay:(BOOL)flag;
 - (void)setNeedsDisplayInRect:(NSRect)invalidRect;
 - (void)layout;
+- (void)layoutSubtreeIfNeeded;
+- (BOOL)isFlipped;
 - (void)drawRect:(NSRect)dirtyRect;
 - (CALayer *)makeBackingLayer;
 - (void)viewDidChangeBackingProperties;

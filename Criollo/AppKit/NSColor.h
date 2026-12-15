@@ -12,7 +12,9 @@
 @property (readonly) CGColorRef CGColor;
 
 + (NSColor *)colorWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
++ (NSColor *)colorWithSRGBRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
 + (NSColor *)colorWithWhite:(CGFloat)white alpha:(CGFloat)alpha;
++ (NSArray<NSColor *> *)controlAlternatingRowBackgroundColors;
 
 + (NSColor *)blackColor;
 + (NSColor *)whiteColor;
@@ -49,6 +51,7 @@
 - (NSColor *)shadowWithLevel:(CGFloat)val;
 - (NSColor *)highlightWithLevel:(CGFloat)val;
 - (NSColor *)blendedColorWithFraction:(CGFloat)fraction ofColor:(NSColor *)color;
+- (void)getComponents:(CGFloat *)components;
 
 - (void)setFill;
 - (void)setStroke;

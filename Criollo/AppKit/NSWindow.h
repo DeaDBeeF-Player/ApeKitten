@@ -41,6 +41,7 @@ typedef NS_ENUM(NSInteger, NSWindowToolbarStyle) {
 @class NSToolbar;
 @class NSButton;
 @class NSViewController;
+@class NSScreen;
 
 @interface NSWindow : NSResponder
 
@@ -53,6 +54,9 @@ typedef NS_ENUM(NSInteger, NSWindowToolbarStyle) {
 @property (nonatomic, assign) NSSize maxSize;
 @property (nonatomic, assign) NSWindowStyleMask styleMask;
 @property (nonatomic, readonly) NSRect frame;
+@property (nonatomic, readonly) CGFloat backingScaleFactor;
+@property (nonatomic, readonly, strong) NSScreen *screen;
+@property (nonatomic, readonly, weak) NSWindow *sheetParent;
 @property (nonatomic, readonly, getter=isVisible) BOOL visible;
 @property (nonatomic, readonly, getter=isKeyWindow) BOOL keyWindow;
 @property (nonatomic, readonly) NSWindowOcclusionState occlusionState;

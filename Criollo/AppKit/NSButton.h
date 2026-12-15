@@ -28,6 +28,7 @@ typedef NS_ENUM(NSUInteger, NSButtonType) {
 @property (nonatomic, assign) NSUInteger bezelStyle;
 @property (nonatomic, assign, getter=isBordered) BOOL bordered;
 @property (nonatomic, assign) NSUInteger imagePosition;
+@property (nonatomic, assign) NSUInteger imageScaling;
 @property (nonatomic, assign) BOOL allowsMixedState;
 
 + (instancetype)buttonWithTitle:(NSString *)title target:(id)target action:(SEL)action;

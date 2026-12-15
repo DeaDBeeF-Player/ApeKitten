@@ -259,6 +259,20 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
     [self reloadData];
 }
 
+- (void)beginUpdates {}
+- (void)endUpdates {}
+
+- (void)selectRow:(NSInteger)row byExtendingSelection:(BOOL)extend {
+    if (row >= 0) {
+        [self selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)row] byExtendingSelection:extend];
+    }
+}
+
+- (NSInteger)rowForView:(NSView *)view {
+    (void)view;
+    return -1;
+}
+
 - (void)deselectAll:(id)sender {
     (void)sender;
     if (_listBox) gtk_list_box_unselect_all(GTK_LIST_BOX(_listBox));
@@ -302,11 +316,31 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
     }
 }
 
+- (void)expandItem:(id)item expandChildren:(BOOL)expandChildren {
+    (void)expandChildren;
+    [self expandItem:item];
+}
+
 - (void)collapseItem:(id)item {
     if (item && [_expandedItems containsObject:item]) {
         [_expandedItems removeObject:item];
         [self reloadData];
     }
+}
+
+- (void)collapseItem:(id)item collapseChildren:(BOOL)collapseChildren {
+    (void)collapseChildren;
+    [self collapseItem:item];
+}
+
+- (NSInteger)rowForItem:(id)item {
+    (void)item;
+    return -1;
+}
+
+- (id)itemAtRow:(NSInteger)row {
+    (void)row;
+    return nil;
 }
 
 - (void)_appendOutlineChildrenOf:(id)parent depth:(int)depth {
@@ -772,7 +806,16 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
 
 /* --- NSTextView (GTK4 GtkTextView) --- */
 
-@implementation NSTextView
+@implementation NSTextView {
+    NSMutableAttributedString *_textStorage;
+}
+
+- (NSMutableAttributedString *)textStorage {
+    if (!_textStorage) {
+        _textStorage = [[NSMutableAttributedString alloc] initWithString:self.string];
+    }
+    return _textStorage;
+}
 
 - (GtkWidget *)_createGtkWidget {
     return gtk_text_view_new();

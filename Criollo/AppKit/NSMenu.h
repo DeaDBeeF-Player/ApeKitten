@@ -46,6 +46,7 @@
 - (instancetype)initWithTitle:(NSString *)title;
 - (void)addItem:(NSMenuItem *)newItem;
 - (NSMenuItem *)addItemWithTitle:(NSString *)string action:(SEL)selector keyEquivalent:(NSString *)charCode;
+- (NSMenuItem *)insertItemWithTitle:(NSString *)string action:(SEL)selector keyEquivalent:(NSString *)charCode atIndex:(NSInteger)index;
 - (void)insertItem:(NSMenuItem *)newItem atIndex:(NSInteger)index;
 - (void)removeItem:(NSMenuItem *)item;
 - (void)removeItemAtIndex:(NSInteger)index;

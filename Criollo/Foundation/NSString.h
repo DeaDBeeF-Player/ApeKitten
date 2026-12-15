@@ -31,6 +31,7 @@
 @property (readonly, copy) NSString *stringByDeletingPathExtension;
 
 - (BOOL)isEqualToString:(NSString *)aString;
+- (unichar)characterAtIndex:(NSUInteger)index;
 - (NSComparisonResult)compare:(NSString *)string;
 - (BOOL)hasPrefix:(NSString *)str;
 - (BOOL)hasSuffix:(NSString *)str;

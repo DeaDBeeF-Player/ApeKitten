@@ -69,6 +69,7 @@ enum {
 @property (readonly, copy) NSString *undoActionName;
 @property (readonly, copy) NSString *redoActionName;
 - (void)registerUndoWithTarget:(id)target selector:(SEL)selector object:(id)anObject;
+- (void)registerUndoWithTarget:(id)target handler:(void (^)(id target))undoHandler;
 - (void)undo;
 - (void)redo;
 - (void)removeAllActions;
@@ -89,6 +90,8 @@ extern NSString *const NSParagraphStyleAttributeName;
 
 @interface NSParagraphStyle : NSObject
 @property (nonatomic, assign) NSTextAlignment alignment;
+@property (nonatomic, assign) NSUInteger lineBreakMode;
++ (NSParagraphStyle *)defaultParagraphStyle;
 @end
 
 @interface NSMutableParagraphStyle : NSParagraphStyle
@@ -97,11 +100,14 @@ extern NSString *const NSParagraphStyleAttributeName;
 @interface NSAttributedString : NSObject
 @property (readonly, copy) NSString *string;
 @property (readonly, copy) NSDictionary *attributes;
+@property (readonly) NSUInteger length;
 - (instancetype)initWithString:(NSString *)str;
 - (instancetype)initWithString:(NSString *)str attributes:(NSDictionary *)attrs;
 @end
 
 @interface NSMutableAttributedString : NSAttributedString
+- (void)appendAttributedString:(NSAttributedString *)attrString;
+- (void)setAttributedString:(NSAttributedString *)attrString;
 @end
 
 #endif /* CRIOLLO_FOUNDATION_NSSERVICES_H */

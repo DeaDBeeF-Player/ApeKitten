@@ -26,8 +26,75 @@
     NSUInteger _length;
 }
 
++ (instancetype)data {
+    return [[self alloc] init];
+}
+
 + (instancetype)dataWithBytes:(const void *)bytes length:(NSUInteger)length {
     return [[self alloc] initWithBytes:bytes length:length];
+}
+
++ (instancetype)dataWithContentsOfFile:(NSString *)path {
+    if (!path) return nil;
+    FILE *fp = fopen([path UTF8String], "rb");
+    if (!fp) return nil;
+    fseek(fp, 0, SEEK_END);
+    long sz = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    if (sz < 0) { fclose(fp); return nil; }
+    void *buf = sz > 0 ? malloc((size_t)sz) : NULL;
+    if (sz > 0 && (!buf || fread(buf, 1, (size_t)sz, fp) != (size_t)sz)) {
+        free(buf);
+        fclose(fp);
+        return nil;
+    }
+    fclose(fp);
+    NSData *d = [self dataWithBytes:buf length:(NSUInteger)sz];
+    free(buf);
+    return d;
+}
+
++ (instancetype)dataWithContentsOfURL:(NSURL *)url {
+    return [self dataWithContentsOfURL:url options:0 error:NULL];
+}
+
++ (instancetype)dataWithContentsOfURL:(NSURL *)url options:(NSUInteger)readOptionsMask error:(NSError **)errorPtr {
+    (void)readOptionsMask;
+    if (!url || !url.path) {
+        if (errorPtr) *errorPtr = [NSError errorWithDomain:@"NSCocoaErrorDomain" code:260 userInfo:nil];
+        return nil;
+    }
+    NSData *d = [self dataWithContentsOfFile:url.path];
+    if (!d && errorPtr) {
+        *errorPtr = [NSError errorWithDomain:@"NSCocoaErrorDomain" code:260 userInfo:nil];
+    }
+    return d;
+}
+
+- (BOOL)writeToFile:(NSString *)path atomically:(BOOL)useAuxiliaryFile {
+    (void)useAuxiliaryFile;
+    if (!path) return NO;
+    FILE *fp = fopen([path UTF8String], "wb");
+    if (!fp) return NO;
+    BOOL ok = YES;
+    if (_length > 0 && _bytes) {
+        ok = (fwrite(_bytes, 1, _length, fp) == _length);
+    }
+    fclose(fp);
+    return ok;
+}
+
+- (BOOL)writeToURL:(NSURL *)url options:(NSUInteger)writeOptionsMask error:(NSError **)errorPtr {
+    (void)writeOptionsMask;
+    if (!url || !url.path) {
+        if (errorPtr) *errorPtr = [NSError errorWithDomain:@"NSCocoaErrorDomain" code:512 userInfo:nil];
+        return NO;
+    }
+    BOOL ok = [self writeToFile:url.path atomically:YES];
+    if (!ok && errorPtr) {
+        *errorPtr = [NSError errorWithDomain:@"NSCocoaErrorDomain" code:512 userInfo:nil];
+    }
+    return ok;
 }
 
 - (instancetype)initWithBytes:(const void *)bytes length:(NSUInteger)length {

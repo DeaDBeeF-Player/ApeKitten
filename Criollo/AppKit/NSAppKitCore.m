@@ -5,9 +5,16 @@
 /* --- NSEvent & NSResponder --- */
 
 @implementation NSEvent
++ (NSPoint)mouseLocation {
+    return NSZeroPoint;
+}
 @end
 
 @implementation NSResponder
+
+- (BOOL)acceptsFirstResponder { return YES; }
+- (BOOL)becomeFirstResponder { return YES; }
+- (BOOL)resignFirstResponder { return YES; }
 
 - (void)mouseDown:(NSEvent *)event {
     if (_nextResponder) [_nextResponder mouseDown:event];
@@ -322,6 +329,12 @@ static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *coun
     return item;
 }
 
+- (NSMenuItem *)insertItemWithTitle:(NSString *)string action:(SEL)selector keyEquivalent:(NSString *)charCode atIndex:(NSInteger)index {
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:string action:selector keyEquivalent:charCode];
+    [self insertItem:item atIndex:index];
+    return item;
+}
+
 - (void)insertItem:(NSMenuItem *)newItem atIndex:(NSInteger)index {
     if (newItem && index >= 0 && (NSUInteger)index <= _items.count) {
         [_items insertObject:newItem atIndex:(NSUInteger)index];
@@ -522,6 +535,12 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
 }
 
 - (NSClipView *)contentView { return _clipView; }
+- (void)setContentView:(NSClipView *)contentView {
+    _clipView = contentView;
+    if (_clipView && _clipView.documentView) {
+        self.documentView = _clipView.documentView;
+    }
+}
 - (NSView *)documentView { return _documentView; }
 
 - (void)setDocumentView:(NSView *)documentView {
@@ -612,6 +631,16 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
 }
 
 - (void)adjustSubviews {}
+
+- (void)setHoldingPriority:(NSLayoutPriority)priority forSubviewAtIndex:(NSInteger)subviewIndex {
+    (void)priority;
+    (void)subviewIndex;
+}
+
+- (NSLayoutPriority)holdingPriorityForSubviewAtIndex:(NSInteger)subviewIndex {
+    (void)subviewIndex;
+    return NSLayoutPriorityDefaultLow;
+}
 
 - (void)addSubview:(NSView *)view {
     if (!view || !_gtkWidget) return;
@@ -881,6 +910,14 @@ static NSMutableDictionary<NSString *, NSPasteboard *> *g_pasteboards = nil;
 - (NSData *)dataForType:(NSPasteboardType)dataType {
     if (!dataType) return nil;
     return [_dataByType objectForKey:dataType];
+}
+
+- (id)propertyListForType:(NSPasteboardType)dataType {
+    NSData *d = [self dataForType:dataType];
+    if (!d) return nil;
+    id unarchived = [NSKeyedUnarchiver unarchiveObjectWithData:d];
+    if (unarchived) return unarchived;
+    return [self stringForType:dataType];
 }
 
 - (BOOL)writeObjects:(NSArray<id<NSPasteboardWriting>> *)objects {

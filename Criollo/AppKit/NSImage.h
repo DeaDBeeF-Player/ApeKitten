@@ -8,13 +8,23 @@
 
 @interface NSImage : NSObject
 
-@property (readonly) NSSize size;
+@property (nonatomic, assign) NSSize size;
+@property (nonatomic, assign, getter=isTemplate) BOOL template;
 
 + (NSImage *)imageNamed:(NSString *)name;
+- (instancetype)initWithSize:(NSSize)size;
 - (instancetype)initWithData:(NSData *)data;
+- (instancetype)initWithContentsOfFile:(NSString *)fileName;
 + (NSImage *)imageWithSize:(NSSize)size
                    flipped:(BOOL)drawingHandlerShouldBeCalledWithFlippedContext
             drawingHandler:(BOOL (^)(NSRect dstRect))drawingHandler;
+- (void)lockFocus;
+- (void)unlockFocus;
+- (void)drawInRect:(NSRect)rect;
+- (void)drawInRect:(NSRect)dstSpacePortionRect
+          fromRect:(NSRect)srcSpacePortionRect
+         operation:(NSUInteger)op
+          fraction:(CGFloat)delta;
 - (CGImageRef)CGImageForProposedRect:(NSRect *)proposedDestRect
                              context:(NSGraphicsContext *)referenceContext
                                hints:(NSDictionary *)hints;

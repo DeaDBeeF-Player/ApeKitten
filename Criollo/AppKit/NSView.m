@@ -474,6 +474,8 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
 }
 
 - (void)layout {}
+- (void)layoutSubtreeIfNeeded { [self layout]; }
+- (BOOL)isFlipped { return NO; }
 
 - (NSPoint)convertPoint:(NSPoint)point toView:(NSView *)view {
     (void)view;
@@ -1420,6 +1422,18 @@ static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
     int w = _gtkWindow ? gtk_widget_get_width(_gtkWindow) : 0;
     int h = _gtkWindow ? gtk_widget_get_height(_gtkWindow) : 0;
     return NSMakeRect(0, 0, w > 0 ? (CGFloat)w : _minSize.width, h > 0 ? (CGFloat)h : _minSize.height);
+}
+
+- (CGFloat)backingScaleFactor {
+    return [[NSScreen mainScreen] backingScaleFactor];
+}
+
+- (NSScreen *)screen {
+    return [NSScreen mainScreen];
+}
+
+- (NSWindow *)sheetParent {
+    return nil;
 }
 
 - (BOOL)isVisible {

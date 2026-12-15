@@ -25,9 +25,12 @@ typedef NS_ENUM(NSUInteger, NSEventType) {
     NSEventTypeScrollWheel      = 22
 };
 
+@class NSWindow;
+
 @interface NSEvent : NSObject
 
 @property (nonatomic, assign) NSEventType type;
+@property (nonatomic, weak) NSWindow *window;
 @property (nonatomic, assign) NSPoint locationInWindow;
 @property (nonatomic, assign) NSInteger clickCount;
 @property (nonatomic, assign) NSEventModifierFlags modifierFlags;
@@ -38,11 +41,17 @@ typedef NS_ENUM(NSUInteger, NSEventType) {
 @property (nonatomic, assign) CGFloat scrollingDeltaX;
 @property (nonatomic, assign) CGFloat scrollingDeltaY;
 
++ (NSPoint)mouseLocation;
+
 @end
 
 @interface NSResponder : NSObject
 
 @property (nonatomic, weak) NSResponder *nextResponder;
+@property (nonatomic, readonly) BOOL acceptsFirstResponder;
+
+- (BOOL)becomeFirstResponder;
+- (BOOL)resignFirstResponder;
 
 - (void)mouseDown:(NSEvent *)event;
 - (void)mouseUp:(NSEvent *)event;

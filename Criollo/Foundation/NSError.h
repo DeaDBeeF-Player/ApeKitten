@@ -4,6 +4,8 @@
 #import <Foundation/NSObject.h>
 #import <Foundation/NSString.h>
 
+typedef NSString *NSErrorDomain;
+
 @interface NSError : NSObject
 
 @property (readonly, copy) NSString *domain;

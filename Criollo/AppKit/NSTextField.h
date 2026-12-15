@@ -19,6 +19,7 @@
 @property (nonatomic, assign, getter=isBezeled) BOOL bezeled;
 @property (nonatomic, assign) NSUInteger bezelStyle;
 @property (nonatomic, assign) NSInteger maximumNumberOfLines;
+@property (nonatomic, assign) BOOL allowsEditingTextAttributes;
 @property (nonatomic, strong) NSFormatter *formatter;
 
 + (instancetype)labelWithString:(NSString *)stringValue;

@@ -109,7 +109,9 @@ typedef NS_ENUM(NSUInteger, NSTableViewColumnAutoresizingStyle) {
     NSTableViewNoColumnAutoresizing = 0,
     NSTableViewUniformColumnAutoresizingStyle = 1,
     NSTableViewSequentialColumnAutoresizingStyle = 2,
-    NSTableViewLastColumnOnlyAutoresizingStyle = 4
+    NSTableViewReverseSequentialColumnAutoresizingStyle = 3,
+    NSTableViewLastColumnOnlyAutoresizingStyle = 4,
+    NSTableViewFirstColumnOnlyAutoresizingStyle = 5
 };
 
 typedef NS_ENUM(NSInteger, NSTableViewStyle) {
@@ -337,6 +339,8 @@ extern NSString *const NSViewBoundsDidChangeNotification;
 @interface NSComboBox : NSTextField
 @property (readonly) NSInteger numberOfItems;
 @property (readonly) NSInteger indexOfSelectedItem;
+@property (nonatomic, assign) NSInteger numberOfVisibleItems;
+@property (nonatomic, assign) BOOL completes;
 - (void)addItemWithObjectValue:(id)object;
 - (void)addItemsWithObjectValues:(NSArray *)objects;
 - (void)removeAllItems;
@@ -348,6 +352,7 @@ extern NSString *const NSViewBoundsDidChangeNotification;
 @end
 
 @interface NSSearchFieldCell : NSTextFieldCell
+@property (nonatomic, strong) id cancelButtonCell;
 @end
 
 @interface NSTableRowView : NSView
@@ -355,10 +360,17 @@ extern NSString *const NSViewBoundsDidChangeNotification;
 @property (nonatomic, assign, getter=isEmphasized) BOOL emphasized;
 @end
 
+typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
+    NSSplitViewItemBehaviorDefault = 0,
+    NSSplitViewItemBehaviorSidebar = 1,
+    NSSplitViewItemBehaviorContentList = 2
+};
+
 @interface NSSplitViewItem : NSObject
 @property (nonatomic, strong) NSViewController *viewController;
 @property (nonatomic, assign, getter=isCollapsed) BOOL collapsed;
 @property (nonatomic, assign) BOOL canCollapse;
+@property (nonatomic, readonly) NSSplitViewItemBehavior behavior;
 + (instancetype)splitViewItemWithViewController:(NSViewController *)viewController;
 + (instancetype)sidebarWithViewController:(NSViewController *)viewController;
 @end

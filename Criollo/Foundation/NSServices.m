@@ -115,6 +115,7 @@
     __weak id _target;
     SEL _selector;
     id _userInfo;
+    void (^_block)(NSTimer *);
     BOOL _repeats;
     BOOL _valid;
     guint _sourceId;
@@ -126,14 +127,18 @@ static gboolean _cr_timer_cb(gpointer user_data) {
     if (!timer || !timer->_valid) {
         return G_SOURCE_REMOVE;
     }
-    id target = timer->_target;
-    if (!target) {
-        [timer invalidate];
-        return G_SOURCE_REMOVE;
-    }
-    IMP imp = class_getMethodImplementation(object_getClass(target), timer->_selector);
-    if (imp) {
-        ((void (*)(id, SEL, id))(void *)imp)(target, timer->_selector, timer);
+    if (timer->_block) {
+        timer->_block(timer);
+    } else {
+        id target = timer->_target;
+        if (!target) {
+            [timer invalidate];
+            return G_SOURCE_REMOVE;
+        }
+        IMP imp = class_getMethodImplementation(object_getClass(target), timer->_selector);
+        if (imp) {
+            ((void (*)(id, SEL, id))(void *)imp)(target, timer->_selector, timer);
+        }
     }
     if (!timer->_repeats || !timer->_valid) {
         timer->_valid = NO;
@@ -161,6 +166,20 @@ static gboolean _cr_timer_cb(gpointer user_data) {
     t->_valid = YES;
 
     guint ms = ti > 0.001 ? (guint)(ti * 1000.0) : 1;
+    void *retained = (__bridge_retained void *)t;
+    t->_sourceId = g_timeout_add(ms, _cr_timer_cb, retained);
+    return t;
+}
+
++ (NSTimer *)scheduledTimerWithTimeInterval:(NSTimeInterval)interval
+                                    repeats:(BOOL)repeats
+                                      block:(void (^)(NSTimer *timer))block {
+    NSTimer *t = [[NSTimer alloc] init];
+    t->_block = [block copy];
+    t->_repeats = repeats;
+    t->_valid = YES;
+
+    guint ms = interval > 0.001 ? (guint)(interval * 1000.0) : 1;
     void *retained = (__bridge_retained void *)t;
     t->_sourceId = g_timeout_add(ms, _cr_timer_cb, retained);
     return t;
@@ -688,6 +707,7 @@ static id _cr_jp_parse_value(_CRJsonParser *jp) {
 @property (nonatomic, weak) id target;
 @property (nonatomic, assign) SEL selector;
 @property (nonatomic, strong) id object;
+@property (nonatomic, copy) void (^handler)(id target);
 @property (nonatomic, copy) NSString *actionName;
 @end
 
@@ -729,6 +749,20 @@ static id _cr_jp_parse_value(_CRJsonParser *jp) {
     }
 }
 
+- (void)registerUndoWithTarget:(id)target handler:(void (^)(id target))undoHandler {
+    if (!target || !undoHandler) return;
+    _CRUndoItem *item = [[_CRUndoItem alloc] init];
+    item.target = target;
+    item.handler = undoHandler;
+    item.actionName = @"";
+    if (_isUndoing) {
+        [_redoStack addObject:item];
+    } else {
+        [_undoStack addObject:item];
+        [_redoStack removeAllObjects];
+    }
+}
+
 - (void)setActionName:(NSString *)actionName {
     NSMutableArray<_CRUndoItem *> *stack = _isUndoing ? _redoStack : _undoStack;
     if (stack.count > 0) {
@@ -741,10 +775,14 @@ static id _cr_jp_parse_value(_CRJsonParser *jp) {
     _CRUndoItem *item = [_undoStack lastObject];
     [_undoStack removeLastObject];
     id target = item.target;
-    if (target && item.selector) {
+    if (target) {
         _isUndoing = YES;
-        IMP imp = class_getMethodImplementation(object_getClass(target), item.selector);
-        if (imp) ((void (*)(id, SEL, id))(void *)imp)(target, item.selector, item.object);
+        if (item.handler) {
+            item.handler(target);
+        } else if (item.selector) {
+            IMP imp = class_getMethodImplementation(object_getClass(target), item.selector);
+            if (imp) ((void (*)(id, SEL, id))(void *)imp)(target, item.selector, item.object);
+        }
         _isUndoing = NO;
     }
 }
@@ -754,9 +792,13 @@ static id _cr_jp_parse_value(_CRJsonParser *jp) {
     _CRUndoItem *item = [_redoStack lastObject];
     [_redoStack removeLastObject];
     id target = item.target;
-    if (target && item.selector) {
-        IMP imp = class_getMethodImplementation(object_getClass(target), item.selector);
-        if (imp) ((void (*)(id, SEL, id))(void *)imp)(target, item.selector, item.object);
+    if (target) {
+        if (item.handler) {
+            item.handler(target);
+        } else if (item.selector) {
+            IMP imp = class_getMethodImplementation(object_getClass(target), item.selector);
+            if (imp) ((void (*)(id, SEL, id))(void *)imp)(target, item.selector, item.object);
+        }
     }
 }
 
@@ -774,9 +816,19 @@ NSString *const NSForegroundColorAttributeName = @"NSColor";
 NSString *const NSParagraphStyleAttributeName = @"NSParagraphStyle";
 
 @implementation NSParagraphStyle
++ (NSParagraphStyle *)defaultParagraphStyle {
+    return [[NSParagraphStyle alloc] init];
+}
 @end
 
 @implementation NSMutableParagraphStyle
+@end
+
+@interface NSAttributedString () {
+@protected
+    NSString *_string;
+    NSDictionary *_attributes;
+}
 @end
 
 @implementation NSAttributedString
@@ -794,7 +846,25 @@ NSString *const NSParagraphStyleAttributeName = @"NSParagraphStyle";
     return self;
 }
 
+- (NSString *)string { return _string ? _string : @""; }
+- (NSDictionary *)attributes { return _attributes ? _attributes : @{}; }
+- (NSUInteger)length { return self.string.length; }
+
 @end
 
 @implementation NSMutableAttributedString
+
+- (void)appendAttributedString:(NSAttributedString *)attrString {
+    if (!attrString) return;
+    _string = [self.string stringByAppendingString:attrString.string];
+    if (attrString.attributes.count > 0) {
+        _attributes = [attrString.attributes copy];
+    }
+}
+
+- (void)setAttributedString:(NSAttributedString *)attrString {
+    _string = attrString ? [attrString.string copy] : @"";
+    _attributes = attrString ? [attrString.attributes copy] : @{};
+}
+
 @end

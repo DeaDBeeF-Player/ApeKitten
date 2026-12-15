@@ -15,6 +15,9 @@ typedef double NSTimeInterval;
                                    selector:(SEL)aSelector
                                    userInfo:(id)userInfo
                                     repeats:(BOOL)yesOrNo;
++ (NSTimer *)scheduledTimerWithTimeInterval:(NSTimeInterval)interval
+                                    repeats:(BOOL)repeats
+                                      block:(void (^)(NSTimer *timer))block;
 
 - (void)invalidate;
 

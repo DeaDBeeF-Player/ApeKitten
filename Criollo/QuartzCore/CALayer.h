@@ -19,6 +19,8 @@
 @property (nonatomic, assign) CGPoint position;
 @property (nonatomic, assign) CGFloat contentsScale;
 @property (nonatomic, assign) CGColorRef backgroundColor;
+@property (nonatomic, assign) CGFloat borderWidth;
+@property (nonatomic, assign) CGColorRef borderColor;
 @property (nonatomic, assign) CGFloat cornerRadius;
 @property (nonatomic, assign) BOOL masksToBounds;
 @property (nonatomic, assign, getter=isHidden) BOOL hidden;

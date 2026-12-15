@@ -18,8 +18,22 @@ extern NSPasteboardName const NSPasteboardNameDrag;
 - (id)pasteboardPropertyListForType:(NSPasteboardType)type;
 @end
 
+typedef NS_OPTIONS(NSUInteger, NSPasteboardReadingOptions) {
+    NSPasteboardReadingAsData = 0,
+    NSPasteboardReadingAsString = 1 << 0,
+    NSPasteboardReadingAsPropertyList = 1 << 1,
+    NSPasteboardReadingAsKeyedArchive = 1 << 2
+};
+
+typedef NS_ENUM(NSInteger, NSDraggingContext) {
+    NSDraggingContextOutsideApplication = 0,
+    NSDraggingContextWithinApplication = 1
+};
+
 @protocol NSPasteboardReading <NSObject>
 + (NSArray<NSPasteboardType> *)readableTypesForPasteboard:(NSPasteboard *)pasteboard;
+@optional
++ (NSPasteboardReadingOptions)readingOptionsForType:(NSPasteboardType)type pasteboard:(NSPasteboard *)pasteboard;
 - (instancetype)initWithPasteboardPropertyList:(id)propertyList ofType:(NSPasteboardType)type;
 @end
 
@@ -54,7 +68,7 @@ typedef NS_OPTIONS(NSUInteger, NSDragOperation) {
 
 @protocol NSDraggingSource <NSObject>
 - (NSDragOperation)draggingSession:(NSDraggingSession *)session
-sourceOperationMaskForDraggingContext:(NSInteger)context;
+sourceOperationMaskForDraggingContext:(NSDraggingContext)context;
 @end
 
 @protocol NSDraggingDestination <NSObject>
@@ -79,6 +93,7 @@ sourceOperationMaskForDraggingContext:(NSInteger)context;
 - (NSString *)stringForType:(NSPasteboardType)dataType;
 - (BOOL)setData:(NSData *)data forType:(NSPasteboardType)dataType;
 - (NSData *)dataForType:(NSPasteboardType)dataType;
+- (id)propertyListForType:(NSPasteboardType)dataType;
 - (BOOL)writeObjects:(NSArray<id<NSPasteboardWriting>> *)objects;
 - (NSArray *)readObjectsForClasses:(NSArray<Class> *)classArray options:(NSDictionary *)options;
 

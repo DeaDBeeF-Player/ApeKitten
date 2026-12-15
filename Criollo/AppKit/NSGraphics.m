@@ -111,8 +111,16 @@ void _CRGraphicsContextPop(void) {
     return c;
 }
 
++ (NSColor *)colorWithSRGBRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha {
+    return [self colorWithRed:red green:green blue:blue alpha:alpha];
+}
+
 + (NSColor *)colorWithWhite:(CGFloat)white alpha:(CGFloat)alpha {
     return [self colorWithRed:white green:white blue:white alpha:alpha];
+}
+
++ (NSArray<NSColor *> *)controlAlternatingRowBackgroundColors {
+    return @[ [self whiteColor], [self colorWithRed:0.96 green:0.96 blue:0.97 alpha:1.0] ];
 }
 
 + (NSColor *)blackColor { return [self colorWithRed:0.0 green:0.0 blue:0.0 alpha:1.0]; }
@@ -186,6 +194,14 @@ void _CRGraphicsContextPop(void) {
 - (CGFloat)blueComponent { return _b; }
 - (CGFloat)alphaComponent { return _a; }
 
+- (void)getComponents:(CGFloat *)components {
+    if (!components) return;
+    components[0] = _r;
+    components[1] = _g;
+    components[2] = _b;
+    components[3] = _a;
+}
+
 - (void)setFill {
     NSGraphicsContext *ctx = [NSGraphicsContext currentContext];
     if (ctx) {
@@ -218,16 +234,21 @@ typedef struct {
     double y;
 } _CRPathOp;
 
+static CGFloat g_defaultLineWidth = 1.0;
+
 @implementation NSBezierPath {
     _CRPathOp *_ops;
     size_t _count;
     size_t _capacity;
 }
 
++ (CGFloat)defaultLineWidth { return g_defaultLineWidth; }
++ (void)setDefaultLineWidth:(CGFloat)lineWidth { g_defaultLineWidth = lineWidth; }
+
 - (instancetype)init {
     self = [super init];
     if (self) {
-        _lineWidth = 1.0;
+        _lineWidth = g_defaultLineWidth;
     }
     return self;
 }
@@ -248,6 +269,19 @@ typedef struct {
     [p lineToPoint:NSMakePoint(rect.origin.x, rect.origin.y + rect.size.height)];
     [p lineToPoint:NSMakePoint(rect.origin.x, rect.origin.y)];
     return p;
+}
+
++ (NSBezierPath *)bezierPathWithRoundedRect:(NSRect)rect xRadius:(CGFloat)xRadius yRadius:(CGFloat)yRadius {
+    (void)xRadius;
+    (void)yRadius;
+    return [self bezierPathWithRect:rect];
+}
+
++ (void)strokeLineFromPoint:(NSPoint)point1 toPoint:(NSPoint)point2 {
+    NSBezierPath *p = [self bezierPath];
+    [p moveToPoint:point1];
+    [p lineToPoint:point2];
+    [p stroke];
 }
 
 + (NSBezierPath *)bezierPathWithOvalInRect:(NSRect)rect {

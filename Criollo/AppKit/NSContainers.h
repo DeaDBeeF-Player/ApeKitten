@@ -10,7 +10,7 @@
 
 @interface NSScrollView : NSView
 @property (nonatomic, strong) NSView *documentView;
-@property (nonatomic, readonly, strong) NSClipView *contentView;
+@property (nonatomic, strong) NSClipView *contentView;
 @property (nonatomic, assign) BOOL hasVerticalScroller;
 @property (nonatomic, assign) BOOL hasHorizontalScroller;
 @property (nonatomic, assign) BOOL autohidesScrollers;
@@ -23,6 +23,7 @@
 @property (nonatomic, assign, getter=isVertical) BOOL vertical;
 @property (nonatomic, weak) id delegate;
 @property (nonatomic, assign) NSInteger dividerStyle;
+@property (nonatomic, assign) BOOL arrangesAllSubviews;
 @property (nonatomic, copy) NSString *autosaveName;
 @property (nonatomic, readonly, copy) NSArray<NSView *> *arrangedSubviews;
 - (void)setPosition:(CGFloat)position ofDividerAtIndex:(NSInteger)dividerIndex;
@@ -30,6 +31,8 @@
 - (void)insertArrangedSubview:(NSView *)view atIndex:(NSInteger)index;
 - (void)removeArrangedSubview:(NSView *)view;
 - (void)adjustSubviews;
+- (void)setHoldingPriority:(NSLayoutPriority)priority forSubviewAtIndex:(NSInteger)subviewIndex;
+- (NSLayoutPriority)holdingPriorityForSubviewAtIndex:(NSInteger)subviewIndex;
 @end
 
 typedef NSString *NSToolbarItemIdentifier;
@@ -70,6 +73,7 @@ extern NSToolbarItemIdentifier const NSToolbarFlexibleSpaceItemIdentifier;
 @property (nonatomic, assign) NSUInteger displayMode;
 @property (nonatomic, assign) NSUInteger sizeMode;
 @property (nonatomic, assign) BOOL showsBaselineSeparator;
+@property (nonatomic, copy) NSToolbarItemIdentifier selectedItemIdentifier;
 - (instancetype)initWithIdentifier:(NSString *)identifier;
 @end
 

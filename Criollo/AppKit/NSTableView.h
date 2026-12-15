@@ -17,6 +17,7 @@
 @property (nonatomic, assign) CGFloat maxWidth;
 @property (nonatomic, assign) NSUInteger resizingMask;
 @property (nonatomic, assign, getter=isEditable) BOOL editable;
+@property (nonatomic, assign, getter=isHidden) BOOL hidden;
 @property (nonatomic, strong) id headerCell;
 - (instancetype)initWithIdentifier:(NSString *)identifier;
 @end
@@ -50,6 +51,7 @@
 @property (nonatomic, assign) BOOL allowsMultipleSelection;
 @property (nonatomic, assign) BOOL allowsColumnReordering;
 @property (nonatomic, assign) BOOL allowsColumnResizing;
+@property (nonatomic, assign) BOOL allowsColumnSelection;
 @property (nonatomic, assign) BOOL allowsEmptySelection;
 @property (nonatomic, assign) BOOL usesAlternatingRowBackgroundColors;
 @property (nonatomic, assign) NSUInteger columnAutoresizingStyle;
@@ -69,9 +71,13 @@
 - (void)removeTableColumn:(NSTableColumn *)tableColumn;
 - (void)reloadData;
 - (void)reloadDataForRowIndexes:(NSIndexSet *)rowIndexes columnIndexes:(NSIndexSet *)columnIndexes;
+- (void)beginUpdates;
+- (void)endUpdates;
 - (void)selectRowIndexes:(NSIndexSet *)indexes byExtendingSelection:(BOOL)extend;
+- (void)selectRow:(NSInteger)row byExtendingSelection:(BOOL)extend;
 - (void)deselectAll:(id)sender;
 - (void)scrollRowToVisible:(NSInteger)row;
+- (NSInteger)rowForView:(NSView *)view;
 - (NSView *)makeViewWithIdentifier:(NSString *)identifier owner:(id)owner;
 
 @end
@@ -89,8 +95,12 @@
 @property (nonatomic, weak) id<NSOutlineViewDataSource> outlineDataSource;
 
 - (void)expandItem:(id)item;
+- (void)expandItem:(id)item expandChildren:(BOOL)expandChildren;
 - (void)collapseItem:(id)item;
+- (void)collapseItem:(id)item collapseChildren:(BOOL)collapseChildren;
 - (BOOL)isItemExpanded:(id)item;
+- (NSInteger)rowForItem:(id)item;
+- (id)itemAtRow:(NSInteger)row;
 
 @end
 

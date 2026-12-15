@@ -96,6 +96,10 @@ typedef NSComparisonResult (^NSComparator)(id obj1, id obj2);
 #define IBAction void
 #endif
 
+#ifndef __unused
+#define __unused __attribute__((__unused__))
+#endif
+
 typedef unsigned short unichar;
 
 typedef const void *CFTypeRef;

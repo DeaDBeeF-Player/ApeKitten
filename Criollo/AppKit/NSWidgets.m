@@ -184,6 +184,24 @@ static cairo_surface_t *_cr_pixbuf_to_cairo_surface(GdkPixbuf *pb) {
 
 @implementation NSImage
 
+- (instancetype)initWithSize:(NSSize)size {
+    self = [super init];
+    if (self) {
+        _size = size;
+        int w = (int)size.width;
+        int h = (int)size.height;
+        if (w > 0 && h > 0) {
+            _surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+        }
+    }
+    return self;
+}
+
+- (instancetype)initWithContentsOfFile:(NSString *)fileName {
+    NSData *d = fileName ? [NSData dataWithContentsOfFile:fileName] : nil;
+    return d ? [self initWithData:d] : nil;
+}
+
 - (instancetype)initWithData:(NSData *)data {
     if (!data || data.length == 0 || !data.bytes) return nil;
     GdkPixbufLoader *loader = gdk_pixbuf_loader_new();
@@ -218,6 +236,46 @@ static cairo_surface_t *_cr_pixbuf_to_cairo_surface(GdkPixbuf *pb) {
 }
 
 - (NSSize)size { return _size; }
+- (void)setSize:(NSSize)size { _size = size; }
+
+- (void)lockFocus {
+    if (!_surface && _size.width > 0 && _size.height > 0) {
+        _surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, (int)_size.width, (int)_size.height);
+    }
+    if (_surface) {
+        cairo_t *cr = cairo_create(_surface);
+        _CRGraphicsContextPushCairo(cr, _size.height);
+    }
+}
+
+- (void)unlockFocus {
+    NSGraphicsContext *ctx = [NSGraphicsContext currentContext];
+    cairo_t *cr = ctx ? (cairo_t *)ctx.CGContext : NULL;
+    _CRGraphicsContextPop();
+    if (cr) cairo_destroy(cr);
+    if (_surface) cairo_surface_flush(_surface);
+}
+
+- (void)drawInRect:(NSRect)rect {
+    [self drawInRect:rect fromRect:NSZeroRect operation:2 fraction:1.0];
+}
+
+- (void)drawInRect:(NSRect)dstSpacePortionRect
+          fromRect:(NSRect)srcSpacePortionRect
+         operation:(NSUInteger)op
+          fraction:(CGFloat)delta {
+    (void)srcSpacePortionRect;
+    (void)op;
+    if (!_surface) return;
+    NSGraphicsContext *ctx = [NSGraphicsContext currentContext];
+    if (!ctx) return;
+    CGContextRef cg = ctx.CGContext;
+    if (!cg) return;
+    (void)delta;
+    CGContextSaveGState(cg);
+    CGContextDrawImage(cg, dstSpacePortionRect, (CGImageRef)_surface);
+    CGContextRestoreGState(cg);
+}
 
 + (NSImage *)imageNamed:(NSString *)name {
     if (!name || name.length == 0) return nil;

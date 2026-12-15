@@ -3,10 +3,20 @@
 
 #import <AppKit/NSControl.h>
 
+typedef NS_ENUM(NSUInteger, NSTickMarkPosition) {
+    NSTickMarkPositionBelow = 0,
+    NSTickMarkPositionAbove = 1,
+    NSTickMarkPositionLeading = 1,
+    NSTickMarkPositionTrailing = 0
+};
+
 @interface NSSlider : NSControl
 
 @property (nonatomic, assign) double minValue;
 @property (nonatomic, assign) double maxValue;
+@property (nonatomic, assign) NSInteger numberOfTickMarks;
+@property (nonatomic, assign) NSTickMarkPosition tickMarkPosition;
+@property (nonatomic, assign) BOOL allowsTickMarkValuesOnly;
 
 + (instancetype)sliderWithValue:(double)value
                        minValue:(double)minValue

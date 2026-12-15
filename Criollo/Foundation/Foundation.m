@@ -364,6 +364,14 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
     return NSMakeRange((NSUInteger)(found - a), blen);
 }
 
+- (unichar)characterAtIndex:(NSUInteger)index {
+    const char *s = [self UTF8String];
+    if (!s) return 0;
+    size_t len = strlen(s);
+    if (index >= len) return 0;
+    return (unichar)(unsigned char)s[index];
+}
+
 - (NSString *)substringFromIndex:(NSUInteger)from {
     const char *s = [self UTF8String];
     size_t len = strlen(s);

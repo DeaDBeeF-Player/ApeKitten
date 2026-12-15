@@ -89,15 +89,22 @@
 
 @interface NSTextView : NSView
 @property (nonatomic, copy) NSString *string;
+@property (nonatomic, readonly, strong) NSMutableAttributedString *textStorage;
 @property (nonatomic, assign, getter=isEditable) BOOL editable;
 @property (nonatomic, assign, getter=isSelectable) BOOL selectable;
 @property (nonatomic, strong) NSColor *textColor;
 @property (nonatomic, strong) NSColor *backgroundColor;
+@property (nonatomic, strong) NSColor *insertionPointColor;
 @property (nonatomic, assign) BOOL drawsBackground;
 @property (nonatomic, assign, getter=isVerticallyResizable) BOOL verticallyResizable;
 @property (nonatomic, assign, getter=isHorizontallyResizable) BOOL horizontallyResizable;
 @property (nonatomic, assign) BOOL importsGraphics;
 @property (nonatomic, assign) BOOL usesFindPanel;
+@property (nonatomic, assign) BOOL usesRuler;
+@property (nonatomic, assign) BOOL smartInsertDeleteEnabled;
+@property (nonatomic, assign, getter=isContinuousSpellCheckingEnabled) BOOL continuousSpellCheckingEnabled;
+@property (nonatomic, assign, getter=isAutomaticQuoteSubstitutionEnabled) BOOL automaticQuoteSubstitutionEnabled;
+@property (nonatomic, assign, getter=isAutomaticDashSubstitutionEnabled) BOOL automaticDashSubstitutionEnabled;
 @property (nonatomic, assign, getter=isRichText) BOOL richText;
 @property (nonatomic, strong) NSFont *font;
 + (NSScrollView *)scrollableTextView;
