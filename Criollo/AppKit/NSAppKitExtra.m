@@ -1777,17 +1777,39 @@ static void _cr_file_dialog_done_cb(GObject *source, GAsyncResult *res, gpointer
 
 - (NSURL *)URL { return _url; }
 
-- (NSModalResponse)runModal {
+static BOOL g_fileDialogOpen = NO;
+
+static GtkWindow *_cr_file_dialog_parent(NSWindow *win) {
+    if (win) {
+        GtkWidget *cw = [win.contentView _gtkWidget];
+        GtkRoot *r = cw ? gtk_widget_get_root(cw) : NULL;
+        if (r && GTK_IS_WINDOW(r)) return GTK_WINDOW(r);
+    }
+    GListModel *tops = gtk_window_get_toplevels();
+    for (guint i = 0; i < g_list_model_get_n_items(tops); i++) {
+        GtkWindow *w = GTK_WINDOW(g_list_model_get_item(tops, i));
+        BOOL active = gtk_window_is_active(w);
+        g_object_unref(w);
+        if (active) return w;
+    }
+    return NULL;
+}
+
+- (NSModalResponse)_runModalForWindow:(NSWindow *)parentWindow {
+    if (g_fileDialogOpen) return NSModalResponseCancel;
+    g_fileDialogOpen = YES;
     [NSApplication sharedApplication];
     GtkFileDialog *dlg = gtk_file_dialog_new();
+    gtk_file_dialog_set_modal(dlg, TRUE);
     if (self.title) gtk_file_dialog_set_title(dlg, [self.title UTF8String]);
     if (self.nameFieldStringValue) gtk_file_dialog_set_initial_name(dlg, [self.nameFieldStringValue UTF8String]);
 
     _CRFileDialogState st = { g_main_loop_new(NULL, FALSE), NSModalResponseCancel, NULL, NULL, NO, NO, NO };
-    gtk_file_dialog_save(dlg, NULL, NULL, _cr_file_dialog_done_cb, &st);
+    gtk_file_dialog_save(dlg, _cr_file_dialog_parent(parentWindow), NULL, _cr_file_dialog_done_cb, &st);
     g_main_loop_run(st.loop);
     g_main_loop_unref(st.loop);
     g_object_unref(dlg);
+    g_fileDialogOpen = NO;
 
     if (st.singleFile) {
         gchar *p = g_file_get_path(st.singleFile);
@@ -1800,9 +1822,12 @@ static void _cr_file_dialog_done_cb(GObject *source, GAsyncResult *res, gpointer
     return st.response;
 }
 
+- (NSModalResponse)runModal {
+    return [self _runModalForWindow:nil];
+}
+
 - (void)beginSheetModalForWindow:(NSWindow *)sheetWindow completionHandler:(void (^)(NSModalResponse result))handler {
-    (void)sheetWindow;
-    NSModalResponse resp = [self runModal];
+    NSModalResponse resp = [self _runModalForWindow:sheetWindow];
     if (handler) {
         handler(resp);
     }
@@ -1824,26 +1849,31 @@ static void _cr_file_dialog_done_cb(GObject *source, GAsyncResult *res, gpointer
 
 - (NSArray<NSURL *> *)URLs { return _urls ? [_urls copy] : [NSArray array]; }
 
-- (NSModalResponse)runModal {
+- (NSModalResponse)_runModalForWindow:(NSWindow *)parentWindow {
+    if (g_fileDialogOpen) return NSModalResponseCancel;
+    g_fileDialogOpen = YES;
     [NSApplication sharedApplication];
     _urls = [NSMutableArray array];
     GtkFileDialog *dlg = gtk_file_dialog_new();
+    gtk_file_dialog_set_modal(dlg, TRUE);
     if (self.title) gtk_file_dialog_set_title(dlg, [self.title UTF8String]);
 
+    GtkWindow *parent = _cr_file_dialog_parent(parentWindow);
     _CRFileDialogState st = {
         g_main_loop_new(NULL, FALSE), NSModalResponseCancel, NULL, NULL,
         YES, (_canChooseDirectories && !_canChooseFiles), _allowsMultipleSelection
     };
     if (st.isFolder) {
-        gtk_file_dialog_select_folder(dlg, NULL, NULL, _cr_file_dialog_done_cb, &st);
+        gtk_file_dialog_select_folder(dlg, parent, NULL, _cr_file_dialog_done_cb, &st);
     } else if (st.isMulti) {
-        gtk_file_dialog_open_multiple(dlg, NULL, NULL, _cr_file_dialog_done_cb, &st);
+        gtk_file_dialog_open_multiple(dlg, parent, NULL, _cr_file_dialog_done_cb, &st);
     } else {
-        gtk_file_dialog_open(dlg, NULL, NULL, _cr_file_dialog_done_cb, &st);
+        gtk_file_dialog_open(dlg, parent, NULL, _cr_file_dialog_done_cb, &st);
     }
     g_main_loop_run(st.loop);
     g_main_loop_unref(st.loop);
     g_object_unref(dlg);
+    g_fileDialogOpen = NO;
 
     if (st.singleFile) {
         gchar *p = g_file_get_path(st.singleFile);
@@ -1872,9 +1902,12 @@ static void _cr_file_dialog_done_cb(GObject *source, GAsyncResult *res, gpointer
     return st.response;
 }
 
+- (NSModalResponse)runModal {
+    return [self _runModalForWindow:nil];
+}
+
 - (void)beginSheetModalForWindow:(NSWindow *)sheetWindow completionHandler:(void (^)(NSModalResponse result))handler {
-    (void)sheetWindow;
-    NSModalResponse resp = [self runModal];
+    NSModalResponse resp = [self _runModalForWindow:sheetWindow];
     if (handler) {
         handler(resp);
     }
