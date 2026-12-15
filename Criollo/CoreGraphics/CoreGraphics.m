@@ -120,8 +120,16 @@ void CGContextDrawImage(CGContextRef c, CGRect rect, CGImageRef image) {
     if (imgW <= 0.0 || imgH <= 0.0 || rect.size.width <= 0.0 || rect.size.height <= 0.0) return;
 
     cairo_save(c);
-    cairo_translate(c, rect.origin.x, rect.origin.y + rect.size.height);
-    cairo_scale(c, rect.size.width / imgW, -rect.size.height / imgH);
+    cairo_matrix_t m;
+    cairo_get_matrix(c, &m);
+    if (m.yy > 0.0) {
+        /* A flipped context (Y down): the image is already upright when drawn top-down, as NSImage does it */
+        cairo_translate(c, rect.origin.x, rect.origin.y);
+        cairo_scale(c, rect.size.width / imgW, rect.size.height / imgH);
+    } else {
+        cairo_translate(c, rect.origin.x, rect.origin.y + rect.size.height);
+        cairo_scale(c, rect.size.width / imgW, -rect.size.height / imgH);
+    }
     cairo_set_source_surface(c, image, 0.0, 0.0);
     cairo_paint(c);
     cairo_restore(c);

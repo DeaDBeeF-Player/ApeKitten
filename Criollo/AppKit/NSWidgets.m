@@ -248,7 +248,7 @@ static cairo_surface_t *_cr_pixbuf_to_cairo_surface(GdkPixbuf *pb) {
     }
     if (_surface) {
         cairo_t *cr = cairo_create(_surface);
-        _CRGraphicsContextPushCairo(cr, _size.height);
+        _CRGraphicsContextPushCairo(cr, _size.height, NO);
     }
 }
 
@@ -344,7 +344,7 @@ static cairo_surface_t *_cr_pixbuf_to_cairo_surface(GdkPixbuf *pb) {
     if (!surf) return nil;
     cairo_t *cr = cairo_create(surf);
     if (drawingHandler) {
-        _CRGraphicsContextPushCairo(cr, (CGFloat)h);
+        _CRGraphicsContextPushCairo(cr, (CGFloat)h, drawingHandlerShouldBeCalledWithFlippedContext);
         drawingHandler(NSMakeRect(0.0, 0.0, (CGFloat)w, (CGFloat)h));
         _CRGraphicsContextPop();
     }

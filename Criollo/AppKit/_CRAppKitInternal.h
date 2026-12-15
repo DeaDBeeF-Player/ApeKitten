@@ -4,7 +4,7 @@
 #import <AppKit/AppKit.h>
 #import <gtk/gtk.h>
 
-extern void _CRGraphicsContextPushCairo(void *cairoCtx, CGFloat height);
+extern void _CRGraphicsContextPushCairo(void *cairoCtx, CGFloat height, BOOL flipped);
 extern void _CRGraphicsContextPop(void);
 extern void _CRAppWindowOpened(void);
 extern void _CRAppWindowClosed(void);

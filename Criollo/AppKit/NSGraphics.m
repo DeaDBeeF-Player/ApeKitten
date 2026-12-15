@@ -31,15 +31,19 @@ static NSGraphicsContext *g_contextStack[CR_MAX_CONTEXT_DEPTH];
 static int g_contextDepth = 0;
 
 /* Internal C entry points called by NSView draw handler */
-void _CRGraphicsContextPushCairo(void *cairoCtx, CGFloat height) {
+void _CRGraphicsContextPushCairo(void *cairoCtx, CGFloat height, BOOL flipped) {
     if (g_contextDepth >= CR_MAX_CONTEXT_DEPTH || !cairoCtx) {
         return;
     }
     cairo_t *cr = (cairo_t *)cairoCtx;
     cairo_save(cr);
-    /* Flip Y axis so (0, 0) is bottom-left like macOS AppKit */
-    cairo_translate(cr, 0.0, (double)height);
-    cairo_scale(cr, 1.0, -1.0);
+    /* Cairo and GTK have (0, 0) at the top left, which is what a flipped view expects. Any other view
+       gets the Y axis flipped so (0, 0) is bottom-left like macOS AppKit. Text and image drawing look at
+       the matrix to see which way Y points. */
+    if (!flipped) {
+        cairo_translate(cr, 0.0, (double)height);
+        cairo_scale(cr, 1.0, -1.0);
+    }
 
     NSGraphicsContext *ctx = [[NSGraphicsContext alloc] init];
     ctx->_cr = cr;
@@ -546,6 +550,13 @@ void NSRectFill(NSRect rect) {
 
 /* --- Pango + Cairo Text Drawing --- */
 
+/* A flipped context has Y pointing down, like cairo's own default */
+static BOOL _cr_context_is_flipped(cairo_t *cr) {
+    cairo_matrix_t m;
+    cairo_get_matrix(cr, &m);
+    return m.yy > 0.0;
+}
+
 static PangoLayout *_cr_create_pango_layout(cairo_t *cr, NSString *text, NSDictionary *attrs, double maxWidth) {
     PangoLayout *layout = pango_cairo_create_layout(cr);
     pango_layout_set_text(layout, text ? [text UTF8String] : "", -1);
@@ -604,9 +615,13 @@ static PangoLayout *_cr_create_pango_layout(cairo_t *cr, NSString *text, NSDicti
     } else {
         cairo_set_source_rgba(cr, 0.12, 0.12, 0.12, 1.0);
     }
-    /* Unflip Y locally so Pango text draws upright in AppKit bottom-left coordinates */
-    cairo_translate(cr, point.x, point.y + (double)ph);
-    cairo_scale(cr, 1.0, -1.0);
+    if (_cr_context_is_flipped(cr)) {
+        cairo_translate(cr, point.x, point.y);
+    } else {
+        /* Unflip Y locally so Pango text draws upright in AppKit bottom-left coordinates */
+        cairo_translate(cr, point.x, point.y + (double)ph);
+        cairo_scale(cr, 1.0, -1.0);
+    }
     pango_cairo_show_layout(cr, layout);
     cairo_restore(cr);
     g_object_unref(layout);
@@ -630,8 +645,12 @@ static PangoLayout *_cr_create_pango_layout(cairo_t *cr, NSString *text, NSDicti
     } else {
         cairo_set_source_rgba(cr, 0.12, 0.12, 0.12, 1.0);
     }
-    cairo_translate(cr, rect.origin.x, rect.origin.y + rect.size.height);
-    cairo_scale(cr, 1.0, -1.0);
+    if (_cr_context_is_flipped(cr)) {
+        cairo_translate(cr, rect.origin.x, rect.origin.y);
+    } else {
+        cairo_translate(cr, rect.origin.x, rect.origin.y + rect.size.height);
+        cairo_scale(cr, 1.0, -1.0);
+    }
     pango_cairo_show_layout(cr, layout);
     cairo_restore(cr);
     g_object_unref(layout);

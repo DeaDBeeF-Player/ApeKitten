@@ -888,7 +888,7 @@ static void _cr_al_snapshot(GtkWidget *widget, GtkSnapshot *snapshot) {
         NSView *view = (__bridge NSView *)self->objc_container;
         graphene_rect_t bounds = GRAPHENE_RECT_INIT(0, 0, (float)w, (float)h);
         cairo_t *cr = gtk_snapshot_append_cairo(snapshot, &bounds);
-        _CRGraphicsContextPushCairo(cr, (CGFloat)h);
+        _CRGraphicsContextPushCairo(cr, (CGFloat)h, [view isFlipped]);
         [view drawRect:NSMakeRect(0.0, 0.0, (CGFloat)w, (CGFloat)h)];
         _CRGraphicsContextPop();
         cairo_destroy(cr);
@@ -1095,6 +1095,10 @@ static void _cr_propagate_box(_CRLayoutBox *b) {
     size_t subviewCount = _subviews.count;
     size_t constraintCount = _layoutConstraints.count;
     if (subviewCount == 0 || !_gtkWidget) return;
+    if (getenv("CRIOLLO_DEBUG_LAYOUT")) {
+        fprintf(stderr, "[layout] %s %p %dx%d subviews=%zu constraints=%zu\n",
+                class_getName(object_getClass(self)), (__bridge void *)self, W, H, subviewCount, constraintCount);
+    }
 
     _CRLayoutBox *boxes = (_CRLayoutBox *)calloc(subviewCount, sizeof(_CRLayoutBox));
     if (!boxes) return;
