@@ -778,6 +778,15 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
 
 @implementation NSSearchField
 
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    self = [super initWithFrame:frameRect];
+    if (self) {
+        // Like AppKit, a search field uses a search field cell (apps access its cancel/search button cells)
+        self.cell = [[NSSearchFieldCell alloc] init];
+    }
+    return self;
+}
+
 - (GtkWidget *)_createGtkWidget {
     return gtk_search_entry_new();
 }
