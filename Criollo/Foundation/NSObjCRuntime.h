@@ -108,6 +108,7 @@ typedef NSComparisonResult (^NSComparator)(id obj1, id obj2);
 #endif
 
 typedef unsigned short unichar;
+typedef uint32_t uint32;
 
 typedef const void *CFTypeRef;
 typedef const void *CFBooleanRef;

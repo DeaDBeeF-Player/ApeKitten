@@ -228,6 +228,11 @@ NSString *const NSLocalizedDescriptionKey = @"NSLocalizedDescription";
     return [NSURL URLWithString:[_absoluteString stringByAppendingPathComponent:pathComponent]];
 }
 
+- (NSURL *)URLByAppendingPathComponent:(NSString *)pathComponent isDirectory:(BOOL)isDirectory {
+    (void)isDirectory;
+    return [self URLByAppendingPathComponent:pathComponent];
+}
+
 @end
 
 /* --- NSURLResponse / NSURLSessionDataTask / NSURLSession (libcurl) --- */

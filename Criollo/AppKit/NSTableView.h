@@ -18,8 +18,8 @@
 @property (nonatomic, assign) NSUInteger resizingMask;
 @property (nonatomic, assign, getter=isEditable) BOOL editable;
 @property (nonatomic, assign, getter=isHidden) BOOL hidden;
-@property (nonatomic, strong) id headerCell;
-@property (nonatomic, strong) id dataCell;
+@property (nonatomic, strong) NSCell *headerCell;
+@property (nonatomic, strong) NSCell *dataCell;
 - (instancetype)initWithIdentifier:(NSString *)identifier;
 @end
 
@@ -107,9 +107,17 @@
 - (id)outlineView:(NSOutlineView *)outlineView objectValueForTableColumn:(NSTableColumn *)tableColumn byItem:(id)item;
 @end
 
+@protocol NSOutlineViewDelegate <NSTableViewDelegate>
+@optional
+- (NSView *)outlineView:(NSOutlineView *)outlineView viewForTableColumn:(NSTableColumn *)tableColumn item:(id)item;
+- (void)outlineViewSelectionDidChange:(NSNotification *)notification;
+- (BOOL)outlineView:(NSOutlineView *)outlineView shouldSelectItem:(id)item;
+@end
+
 @interface NSOutlineView : NSTableView
 
 @property (nonatomic, weak) id<NSOutlineViewDataSource> outlineDataSource;
+@property (nonatomic, weak) id<NSOutlineViewDelegate> delegate;
 @property (nonatomic, weak) NSTableColumn *outlineTableColumn;
 @property (nonatomic, assign) CGFloat indentationPerLevel;
 @property (nonatomic, assign) BOOL autoresizesOutlineColumn;

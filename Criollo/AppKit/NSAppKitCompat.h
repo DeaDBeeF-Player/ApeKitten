@@ -356,13 +356,6 @@ extern NSString *const NSViewBoundsDidChangeNotification;
 - (void)searchFieldDidEndSearching:(NSSearchField *)sender;
 @end
 
-@protocol NSOutlineViewDelegate <NSObject>
-@optional
-- (NSView *)outlineView:(NSOutlineView *)outlineView viewForTableColumn:(NSTableColumn *)tableColumn item:(id)item;
-- (void)outlineViewSelectionDidChange:(NSNotification *)notification;
-- (BOOL)outlineView:(NSOutlineView *)outlineView shouldSelectItem:(id)item;
-@end
-
 @protocol NSSplitViewDelegate <NSObject>
 @optional
 - (CGFloat)splitView:(NSSplitView *)splitView constrainMinCoordinate:(CGFloat)proposedMinimumPosition ofSubviewAt:(NSInteger)dividerIndex;

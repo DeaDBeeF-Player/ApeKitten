@@ -14,7 +14,7 @@
 @end
 
 @protocol NSSecureCoding <NSCoding>
-+ (BOOL)supportsSecureCoding;
+@property (class, readonly) BOOL supportsSecureCoding;
 @end
 
 @interface NSCoder : NSObject
