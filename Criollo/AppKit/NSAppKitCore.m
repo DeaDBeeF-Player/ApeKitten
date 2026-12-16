@@ -805,6 +805,8 @@ static gboolean _cr_popover_cleanup_idle(gpointer user_data) {
     GMenu *gmenu = _cr_build_gmenu(menu, group, &counter);
 
     GtkWidget *popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(gmenu));
+    gtk_popover_set_has_arrow(GTK_POPOVER(popover), FALSE);
+    gtk_widget_set_halign(popover, GTK_ALIGN_START);
     gtk_widget_insert_action_group(popover, "cr", G_ACTION_GROUP(group));
     gtk_widget_set_parent(popover, parent);
 
