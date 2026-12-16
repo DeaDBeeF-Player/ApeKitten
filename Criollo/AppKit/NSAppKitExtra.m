@@ -1055,6 +1055,9 @@ static void _cr_dropdown_item_bind(GtkSignalListItemFactory *f, GtkListItem *ite
 - (void)addTabViewItem:(NSTabViewItem *)tabViewItem {
     if (!tabViewItem) return;
     [_items addObject:tabViewItem];
+    if (tabViewItem.view) {
+        [tabViewItem.view _setSuperview:self];
+    }
     if (_gtkWidget) {
         GtkWidget *page = tabViewItem.view ? [tabViewItem.view _gtkWidget] : gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
         GtkWidget *lbl = gtk_label_new(tabViewItem.label ? [tabViewItem.label UTF8String] : "");
@@ -1069,6 +1072,9 @@ static void _cr_dropdown_item_bind(GtkSignalListItemFactory *f, GtkListItem *ite
         return;
     }
     [_items insertObject:tabViewItem atIndex:(NSUInteger)index];
+    if (tabViewItem.view) {
+        [tabViewItem.view _setSuperview:self];
+    }
     if (_gtkWidget) {
         GtkWidget *page = tabViewItem.view ? [tabViewItem.view _gtkWidget] : gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
         GtkWidget *lbl = gtk_label_new(tabViewItem.label ? [tabViewItem.label UTF8String] : "");
@@ -1104,9 +1110,25 @@ static void _cr_dropdown_item_bind(GtkSignalListItemFactory *f, GtkListItem *ite
     NSInteger idx = [self indexOfTabViewItem:tabViewItem];
     if (idx == NSNotFound) return;
     [_items removeObjectAtIndex:(NSUInteger)idx];
+    if (tabViewItem.view && tabViewItem.view.superview == self) {
+        [tabViewItem.view _setSuperview:nil];
+    }
     if (_gtkWidget) {
         gtk_notebook_remove_page(GTK_NOTEBOOK(_gtkWidget), (gint)idx);
     }
+}
+
+- (NSView *)hitTest:(NSPoint)point {
+    NSView *hit = [super hitTest:point];
+    if (hit == self) {
+        NSView *pageView = self.selectedTabViewItem.view;
+        if (pageView) {
+            NSPoint local = [self convertPoint:point fromView:self.superview];
+            NSView *pageHit = [pageView hitTest:local];
+            if (pageHit) return pageHit;
+        }
+    }
+    return hit;
 }
 
 @end

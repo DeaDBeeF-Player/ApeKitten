@@ -723,6 +723,29 @@ static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *coun
     return idx == (NSUInteger)NSNotFound ? -1 : (NSInteger)idx;
 }
 
+typedef struct {
+    GMainLoop *loop;
+    BOOL closed;
+} _CRContextMenuState;
+
+static void _cr_context_menu_closed_cb(GtkPopover *popover, gpointer user_data) {
+    (void)popover;
+    _CRContextMenuState *st = (_CRContextMenuState *)user_data;
+    st->closed = YES;
+    if (st->loop && g_main_loop_is_running(st->loop)) {
+        g_main_loop_quit(st->loop);
+    }
+}
+
+static gboolean _cr_popover_cleanup_idle(gpointer user_data) {
+    GtkWidget *popover = GTK_WIDGET(user_data);
+    if (gtk_widget_get_parent(popover) != NULL) {
+        gtk_widget_unparent(popover);
+    }
+    g_object_unref(popover);
+    return G_SOURCE_REMOVE;
+}
+
 + (void)popUpContextMenu:(NSMenu *)menu withEvent:(NSEvent *)event forView:(NSView *)view {
     if (!menu || !view) return;
     GtkWidget *parent = [view _gtkWidget];
@@ -743,7 +766,27 @@ static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *coun
         gtk_popover_set_pointing_to(GTK_POPOVER(popover), &rect);
     }
 
+    /* Run modally until the menu closes, matching AppKit (callers may show a temporary highlight
+       around popUpContextMenu: and tear it down once this call returns). */
+    g_object_ref(popover);
+    _CRContextMenuState st = { g_main_loop_new(NULL, FALSE), NO };
+    gulong closedId = g_signal_connect(popover, "closed", G_CALLBACK(_cr_context_menu_closed_cb), &st);
+    gulong destroyId = g_signal_connect(popover, "destroy", G_CALLBACK(_cr_context_menu_closed_cb), &st);
+
     gtk_popover_popup(GTK_POPOVER(popover));
+    if (!st.closed) {
+        g_main_loop_run(st.loop);
+    }
+
+    if (g_signal_handler_is_connected(popover, closedId)) {
+        g_signal_handler_disconnect(popover, closedId);
+    }
+    if (g_signal_handler_is_connected(popover, destroyId)) {
+        g_signal_handler_disconnect(popover, destroyId);
+    }
+    g_main_loop_unref(st.loop);
+
+    g_idle_add(_cr_popover_cleanup_idle, popover);
     g_object_unref(gmenu);
     g_object_unref(group);
 }
@@ -992,6 +1035,16 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
     if (_gtkWidget) {
         gtk_scrolled_window_set_has_frame(GTK_SCROLLED_WINDOW(_gtkWidget), borderType != 0 ? TRUE : FALSE);
     }
+}
+
+- (NSView *)hitTest:(NSPoint)point {
+    NSView *hit = [super hitTest:point];
+    if (hit == self && _documentView) {
+        NSPoint local = [self convertPoint:point fromView:self.superview];
+        NSView *docHit = [_documentView hitTest:local];
+        if (docHit) return docHit;
+    }
+    return hit;
 }
 
 @end

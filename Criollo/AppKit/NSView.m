@@ -377,6 +377,7 @@ static void _cr_view_pressed_cb(GtkGestureClick *gesture, int n_press, double x,
     NSEvent *ev = [[NSEvent alloc] init];
     guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
     _CRPressedButtonsMask |= _cr_button_bit(btn);
+    ev.window = view.window;
     ev.clickCount = (NSInteger)n_press;
     ev.buttonNumber = _cr_button_number(btn);
     ev.modifierFlags = _cr_gesture_modifiers(GTK_GESTURE(gesture));
@@ -403,6 +404,7 @@ static void _cr_view_released_cb(GtkGestureClick *gesture, int n_press, double x
     NSEvent *ev = [[NSEvent alloc] init];
     guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
     _CRPressedButtonsMask &= ~_cr_button_bit(btn);
+    ev.window = view.window;
     ev.clickCount = (NSInteger)n_press;
     ev.buttonNumber = _cr_button_number(btn);
     ev.modifierFlags = _cr_gesture_modifiers(GTK_GESTURE(gesture));
@@ -430,6 +432,7 @@ static void _cr_view_drag_update_cb(GtkGestureDrag *gesture, double offset_x, do
     (void)gesture;
     NSView *view = (__bridge NSView *)user_data;
     NSEvent *ev = [[NSEvent alloc] init];
+    ev.window = view.window;
     ev.type = NSEventTypeLeftMouseDragged;
     ev.modifierFlags = _cr_gesture_modifiers(GTK_GESTURE(gesture));
     double curX = view->_dragStartX + offset_x;
@@ -451,6 +454,7 @@ static void _cr_view_drag_end_cb(GtkGestureDrag *gesture, double offset_x, doubl
     _CRPressedButtonsMask &= ~(NSUInteger)1; /* the drag gesture is the left button's: it is up */
     if (g_trackingDepth <= 0) return;
     NSEvent *ev = [[NSEvent alloc] init];
+    ev.window = view.window;
     ev.type = NSEventTypeLeftMouseUp;
     ev.locationInWindow = [view _windowPointFromGtkX:view->_dragStartX + offset_x y:view->_dragStartY + offset_y];
     _cr_queue_if_tracking(ev);
@@ -705,6 +709,14 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
     if (sv->_subviews) {
         [sv->_subviews removeObject:self];
     }
+    if (sv->_layoutConstraints) {
+        for (NSInteger i = (NSInteger)sv->_layoutConstraints.count - 1; i >= 0; i--) {
+            NSLayoutConstraint *c = sv->_layoutConstraints[(NSUInteger)i];
+            if (c->_firstView == self || c->_secondView == self) {
+                [sv->_layoutConstraints removeObjectAtIndex:(NSUInteger)i];
+            }
+        }
+    }
     if (_gtkWidget) {
         GtkWidget *parent = gtk_widget_get_parent(_gtkWidget);
         if (parent) {
@@ -730,7 +742,32 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
     _frame.size = newSize;
 }
 - (NSView *)hitTest:(NSPoint)point {
-    return NSPointInRect(point, _frame) ? self : nil;
+    if (_hidden) return nil;
+    NSPoint local;
+    if (_gtkWidget) {
+        if (!gtk_widget_is_visible(_gtkWidget)) return nil;
+        GtkWidget *svWidget = _superview ? [_superview _gtkWidget] : NULL;
+        if (svWidget) {
+            BOOL svFlipped = [_superview isFlipped];
+            BOOL selfFlipped = [self isFlipped];
+            graphene_point_t in = GRAPHENE_POINT_INIT((float)point.x,
+                                                      svFlipped ? (float)point.y : (float)gtk_widget_get_height(svWidget) - (float)point.y);
+            graphene_point_t out;
+            if (!gtk_widget_compute_point(svWidget, _gtkWidget, &in, &out)) return nil;
+            local = NSMakePoint(out.x, selfFlipped ? out.y : (CGFloat)gtk_widget_get_height(_gtkWidget) - out.y);
+        } else {
+            local = point;
+        }
+        if (!NSPointInRect(local, self.bounds)) return nil;
+    } else {
+        if (!NSPointInRect(point, _frame)) return nil;
+        local = NSMakePoint(point.x - _frame.origin.x, point.y - _frame.origin.y);
+    }
+    for (NSInteger i = (NSInteger)_subviews.count - 1; i >= 0; i--) {
+        NSView *hit = [_subviews[(NSUInteger)i] hitTest:local];
+        if (hit) return hit;
+    }
+    return self;
 }
 - (void)didAddSubview:(NSView *)subview { (void)subview; }
 - (BOOL)autoscroll:(NSEvent *)event { (void)event; return NO; }
@@ -1241,6 +1278,11 @@ static void _cr_al_size_allocate(GtkWidget *widget, int width, int height, int b
            code: its frame is what GTK gave it, which is what programs read to draw across the view */
         [view _noteAllocatedWidth:width height:height];
         [view _layoutSubviewsWidth:width height:height];
+    }
+    for (GtkWidget *c = gtk_widget_get_first_child(widget); c; c = gtk_widget_get_next_sibling(c)) {
+        if (GTK_IS_POPOVER(c)) {
+            gtk_popover_present(GTK_POPOVER(c));
+        }
     }
 }
 
@@ -2198,6 +2240,24 @@ static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, 
 
 @end
 
+/* The window's outer frame view (contentView.superview), wrapping _rootBox so coordinate conversions
+   and hitTest: through window.contentView.superview work as in AppKit */
+@interface _CRWindowFrameView : NSView
+- (instancetype)initWithRootBox:(GtkWidget *)rootBox window:(NSWindow *)window;
+@end
+
+@implementation _CRWindowFrameView
+- (GtkWidget *)_createGtkWidget { return NULL; }
+- (instancetype)initWithRootBox:(GtkWidget *)rootBox window:(NSWindow *)window {
+    self = [super initWithFrame:NSZeroRect];
+    if (self) {
+        _gtkWidget = rootBox ? GTK_WIDGET(g_object_ref(rootBox)) : NULL;
+        _window = window;
+    }
+    return self;
+}
+@end
+
 /* --- NSWindow (GTK4 GtkWindow) --- */
 
 @interface NSWindow () {
@@ -2208,6 +2268,7 @@ static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, 
     GtkWidget *_toolbarWidget;
     GtkWidget *_contentWidget;
     NSString *_title;
+    NSView *_frameView;
     NSView *_contentView;
     NSToolbar *_toolbar;
     NSMutableArray *_toolbarItems;
@@ -2215,6 +2276,7 @@ static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, 
     NSSize _minSize;
     NSSize _wantedContentSize; /* the content area the program asked for; the menu bar and toolbar come on top */
     BOOL _countedOpen;
+    BOOL _sendEventForwardedToSuper;
 }
 - (void)_rebuildChrome;
 - (void)_rebuildMenuBar;
@@ -2359,6 +2421,40 @@ static gboolean _cr_window_key_cb(GtkEventControllerKey *c, guint keyval, guint 
     return TRUE;
 }
 
+/* Mouse presses on the window pass through -[NSWindow sendEvent:] first, as in AppKit. If a window
+   subclass intercepts the event without calling [super sendEvent:], the GTK sequence is claimed so child
+   widgets do not also act on it. */
+static void _cr_window_pressed_cb(GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data) {
+    NSWindow *win = (__bridge NSWindow *)user_data;
+    guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
+    NSEvent *ev = [[NSEvent alloc] init];
+    ev.window = win;
+    ev.clickCount = (NSInteger)n_press;
+    ev.buttonNumber = _cr_button_number(btn);
+    ev.modifierFlags = _cr_gesture_modifiers(GTK_GESTURE(gesture));
+    if (btn == 3) ev.type = NSEventTypeRightMouseDown;
+    else if (btn == 1) ev.type = NSEventTypeLeftMouseDown;
+    else ev.type = NSEventTypeOtherMouseDown;
+
+    GtkWidget *contentWidget = win->_contentView ? [win->_contentView _gtkWidget] : NULL;
+    graphene_point_t in = GRAPHENE_POINT_INIT((float)x, (float)y), out;
+    if (win->_gtkWindow && contentWidget && gtk_widget_compute_point(win->_gtkWindow, contentWidget, &in, &out)) {
+        ev.locationInWindow = NSMakePoint(out.x, (CGFloat)gtk_widget_get_height(contentWidget) - out.y);
+    } else {
+        int wh = win->_gtkWindow ? gtk_widget_get_height(win->_gtkWindow) : 0;
+        ev.locationInWindow = NSMakePoint(x, (CGFloat)wh - y);
+    }
+
+    BOOL prev = win->_sendEventForwardedToSuper;
+    win->_sendEventForwardedToSuper = NO;
+    [win sendEvent:ev];
+    BOOL forwarded = win->_sendEventForwardedToSuper;
+    win->_sendEventForwardedToSuper = prev;
+    if (!forwarded) {
+        gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
+    }
+}
+
 static void _cr_window_active_cb(GObject *object, GParamSpec *pspec, gpointer user_data) {
     (void)pspec;
     NSWindow *win = (__bridge NSWindow *)user_data;
@@ -2397,11 +2493,19 @@ static void _cr_window_active_cb(GObject *object, GParamSpec *pspec, gpointer us
             gtk_event_controller_set_propagation_phase(keyEquivalents, GTK_PHASE_CAPTURE);
             g_signal_connect(keyEquivalents, "key-pressed", G_CALLBACK(_cr_window_key_cb), (__bridge void *)self);
             gtk_widget_add_controller(_gtkWindow, keyEquivalents);
+
+            GtkGesture *winClick = gtk_gesture_click_new();
+            gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(winClick), 0);
+            gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(winClick), GTK_PHASE_CAPTURE);
+            g_signal_connect(winClick, "pressed", G_CALLBACK(_cr_window_pressed_cb), (__bridge void *)self);
+            gtk_widget_add_controller(_gtkWindow, GTK_EVENT_CONTROLLER(winClick));
+
             g_signal_connect(_gtkWindow, "destroy", G_CALLBACK(_cr_window_destroy_cb), (__bridge void *)self);
             g_signal_connect(_gtkWindow, "close-request", G_CALLBACK(_cr_window_close_request_cb), (__bridge void *)self);
 
             _rootBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
             gtk_window_set_child(GTK_WINDOW(_gtkWindow), _rootBox);
+            _frameView = [[_CRWindowFrameView alloc] initWithRootBox:_rootBox window:self];
 
             _CRAutoLayoutContainerView *defaultContent = [[_CRAutoLayoutContainerView alloc] initWithFrame:contentRect];
             self.contentView = defaultContent;
@@ -2593,11 +2697,15 @@ static gboolean _cr_window_reconcile_cb(gpointer user_data) {
 - (NSView *)contentView { return _contentView; }
 - (void)setContentView:(NSView *)contentView {
     if (_contentView) {
+        if (_contentView.superview == _frameView) {
+            [_contentView _setSuperview:nil];
+        }
         [_contentView _setWindow:nil];
     }
     _contentView = contentView;
     if (_contentView) {
         [_contentView _setWindow:self];
+        [_contentView _setSuperview:_frameView];
     }
     [self _rebuildChrome];
 }
@@ -2702,7 +2810,10 @@ static gboolean _cr_window_reconcile_cb(gpointer user_data) {
     [self setFrame:frameRect display:displayFlag];
 }
 
-- (void)sendEvent:(NSEvent *)event { (void)event; }
+- (void)sendEvent:(NSEvent *)event {
+    (void)event;
+    _sendEventForwardedToSuper = YES;
+}
 - (void)recalculateKeyViewLoop {}
 - (NSEvent *)nextEventMatchingMask:(NSEventMask)mask { return _CRNextEventMatchingMask(mask); }
 
