@@ -148,18 +148,6 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
 
 @implementation NSButton
 
-/* A circular button is as wide as it is tall, whatever the layout asked for: centred in what it was given */
-- (void)_allocateInParentX:(int)x y:(int)y width:(int)w height:(int)h {
-    if ((_bezelStyle == NSBezelStyleCircular || _bezelStyle == NSBezelStyleHelpButton) && w > 0 && h > 0) {
-        /* the program asks for a square (width == height) that the solver cannot always give: the larger side wins */
-        int d = w > h ? w : h;
-        x += (w - d) / 2;
-        y += (h - d) / 2;
-        w = h = d;
-    }
-    [super _allocateInParentX:x y:y width:w height:h];
-}
-
 - (void)performClick:(id)sender {
     (void)sender;
     GtkWidget *w = [self _gtkWidget];

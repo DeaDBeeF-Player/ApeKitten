@@ -1484,11 +1484,10 @@ static void _cr_segment_clicked_cb(GtkWidget *button, gpointer user_data) {
 
 @end
 
-/* --- NSGridView (GTK4 GtkGrid) --- */
+/* --- NSGridView (pure NSView / Cassowary Auto Layout container) --- */
 
 @interface NSGridView (CRGridInternal)
-- (void)_applyPlacementForCell:(NSGridCell *)cell;
-- (void)_applyPlacementForColumn:(int)colIndex;
+- (void)_gridLayoutChanged;
 - (void)_mergeRow:(NSGridRow *)row cellsInRange:(NSRange)range;
 @end
 
@@ -1497,6 +1496,16 @@ static void _cr_segment_clicked_cb(GtkWidget *button, gpointer user_data) {
     __weak NSGridView *_gridView;
     int _rowIndex;
     int _colIndex;
+    int _colSpan;
+    BOOL _mergedIntoPrevious;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _colSpan = 1;
+    }
+    return self;
 }
 
 + (NSView *)emptyContentView {
@@ -1507,12 +1516,12 @@ static void _cr_segment_clicked_cb(GtkWidget *button, gpointer user_data) {
 
 - (void)setXPlacement:(NSGridCellPlacement)xPlacement {
     _xPlacement = xPlacement;
-    [_gridView _applyPlacementForCell:self];
+    [_gridView _gridLayoutChanged];
 }
 
 - (void)setYPlacement:(NSGridCellPlacement)yPlacement {
     _yPlacement = yPlacement;
-    [_gridView _applyPlacementForCell:self];
+    [_gridView _gridLayoutChanged];
 }
 
 @end
@@ -1532,11 +1541,42 @@ static void _cr_segment_clicked_cb(GtkWidget *button, gpointer user_data) {
     return self;
 }
 
+- (void)setYAlignment:(NSGridRowAlignment)yAlignment {
+    _yAlignment = yAlignment;
+    [_gridView _gridLayoutChanged];
+}
+
+- (void)setRowAlignment:(NSGridRowAlignment)rowAlignment {
+    _rowAlignment = rowAlignment;
+    [_gridView _gridLayoutChanged];
+}
+
+- (void)setTopPadding:(CGFloat)topPadding {
+    _topPadding = topPadding;
+    [_gridView _gridLayoutChanged];
+}
+
+- (void)setBottomPadding:(CGFloat)bottomPadding {
+    _bottomPadding = bottomPadding;
+    [_gridView _gridLayoutChanged];
+}
+
+- (void)setHidden:(BOOL)hidden {
+    if (_hidden == hidden) return;
+    _hidden = hidden;
+    for (NSGridCell *cell in _cells) {
+        if (cell.contentView && cell.contentView != [NSGridCell emptyContentView]) {
+            cell.contentView.hidden = hidden;
+        }
+    }
+    [_gridView _gridLayoutChanged];
+}
+
 - (NSGridCell *)cellAtIndex:(NSInteger)index {
     if (index >= 0 && (NSUInteger)index < _cells.count) {
         return _cells[(NSUInteger)index];
     }
-    return [[NSGridCell alloc] init];
+    return nil;
 }
 
 - (void)mergeCellsInRange:(NSRange)range {
@@ -1553,12 +1593,33 @@ static void _cr_segment_clicked_cb(GtkWidget *button, gpointer user_data) {
 
 - (void)setXPlacement:(NSGridCellPlacement)xPlacement {
     _xPlacement = xPlacement;
-    [_gridView _applyPlacementForColumn:_colIndex];
+    [_gridView _gridLayoutChanged];
+}
+
+- (void)setWidth:(CGFloat)width {
+    _width = width;
+    [_gridView _gridLayoutChanged];
+}
+
+- (void)setLeadingPadding:(CGFloat)leadingPadding {
+    _leadingPadding = leadingPadding;
+    [_gridView _gridLayoutChanged];
+}
+
+- (void)setTrailingPadding:(CGFloat)trailingPadding {
+    _trailingPadding = trailingPadding;
+    [_gridView _gridLayoutChanged];
+}
+
+- (void)setHidden:(BOOL)hidden {
+    if (_hidden == hidden) return;
+    _hidden = hidden;
+    [_gridView _gridLayoutChanged];
 }
 
 - (NSGridCell *)cellAtIndex:(NSInteger)index {
     NSGridRow *row = [_gridView rowAtIndex:index];
-    return row ? [row cellAtIndex:_colIndex] : [[NSGridCell alloc] init];
+    return row ? [row cellAtIndex:_colIndex] : nil;
 }
 
 @end
@@ -1566,21 +1627,17 @@ static void _cr_segment_clicked_cb(GtkWidget *button, gpointer user_data) {
 @implementation NSGridView {
     int _rowCount;
     int _colCount;
-    NSMutableArray<NSView *> *_ownedViews;
     NSMutableArray<NSGridRow *> *_rows;
     NSMutableArray<NSGridColumn *> *_cols;
-}
-
-- (GtkWidget *)_createGtkWidget {
-    return gtk_grid_new();
 }
 
 - (instancetype)initWithFrame:(NSRect)frameRect {
     self = [super initWithFrame:frameRect];
     if (self) {
-        _ownedViews = [NSMutableArray array];
         _rows = [NSMutableArray array];
         _cols = [NSMutableArray array];
+        _xPlacement = NSGridCellPlacementLeading;
+        _yPlacement = NSGridCellPlacementCenter;
     }
     return self;
 }
@@ -1617,94 +1674,26 @@ static void _cr_segment_clicked_cb(GtkWidget *button, gpointer user_data) {
 - (NSInteger)numberOfRows { return _rowCount; }
 - (NSInteger)numberOfColumns { return _colCount; }
 
-- (void)_applyPlacementForCell:(NSGridCell *)cell {
-    if (!cell || !cell.contentView || cell.contentView == [NSGridCell emptyContentView]) return;
-    GtkWidget *w = [cell.contentView _gtkWidget];
-    if (!w) return;
-
-    NSGridCellPlacement xp = cell.xPlacement;
-    if (xp == NSGridCellPlacementInherited && cell->_colIndex >= 0 && (NSUInteger)cell->_colIndex < _cols.count) {
-        xp = _cols[(NSUInteger)cell->_colIndex].xPlacement;
-    }
-    if (xp == NSGridCellPlacementInherited) {
-        xp = (NSGridCellPlacement)_xPlacement;
-    }
-    switch (xp) {
-        case NSGridCellPlacementLeading:
-            gtk_widget_set_halign(w, GTK_ALIGN_START);
-            gtk_widget_set_hexpand(w, FALSE);
-            break;
-        case NSGridCellPlacementTrailing:
-            gtk_widget_set_halign(w, GTK_ALIGN_END);
-            gtk_widget_set_hexpand(w, FALSE);
-            break;
-        case NSGridCellPlacementCenter:
-            gtk_widget_set_halign(w, GTK_ALIGN_CENTER);
-            gtk_widget_set_hexpand(w, FALSE);
-            break;
-        case NSGridCellPlacementFill:
-            gtk_widget_set_halign(w, GTK_ALIGN_FILL);
-            gtk_widget_set_hexpand(w, TRUE);
-            break;
-        default:
-            break;
-    }
-
-    NSGridCellPlacement yp = cell.yPlacement;
-    if (yp == NSGridCellPlacementInherited) {
-        yp = (NSGridCellPlacement)_yPlacement;
-    }
-    switch (yp) {
-        case NSGridCellPlacementTop:
-            gtk_widget_set_valign(w, GTK_ALIGN_START);
-            break;
-        case NSGridCellPlacementBottom:
-            gtk_widget_set_valign(w, GTK_ALIGN_END);
-            break;
-        case NSGridCellPlacementCenter:
-            gtk_widget_set_valign(w, GTK_ALIGN_CENTER);
-            break;
-        case NSGridCellPlacementFill:
-            gtk_widget_set_valign(w, GTK_ALIGN_FILL);
-            break;
-        default:
-            break;
-    }
-}
-
-- (void)_applyPlacementForColumn:(int)colIndex {
-    for (NSGridRow *row in _rows) {
-        if (colIndex >= 0 && (NSUInteger)colIndex < row->_cells.count) {
-            [self _applyPlacementForCell:row->_cells[(NSUInteger)colIndex]];
-        }
-    }
+- (void)_gridLayoutChanged {
+    [self _invalidateAutoLayout];
 }
 
 - (void)_mergeRow:(NSGridRow *)row cellsInRange:(NSRange)range {
-    if (!row || !_gtkWidget || range.length <= 1) return;
+    if (!row || range.length <= 1) return;
     if (range.location >= row->_cells.count) return;
     NSGridCell *lead = row->_cells[range.location];
-    if (!lead.contentView || lead.contentView == [NSGridCell emptyContentView]) return;
-    GtkWidget *w = [lead.contentView _gtkWidget];
-    if (!w || gtk_widget_get_parent(w) != _gtkWidget) return;
-
     NSUInteger end = MIN(range.location + range.length, row->_cells.count);
+    lead->_colSpan = (int)(end - range.location);
+
     for (NSUInteger c = range.location + 1; c < end; c++) {
         NSGridCell *other = row->_cells[c];
+        other->_mergedIntoPrevious = YES;
         if (other.contentView && other.contentView != [NSGridCell emptyContentView]) {
-            GtkWidget *ow = [other.contentView _gtkWidget];
-            if (ow && gtk_widget_get_parent(ow) == _gtkWidget) {
-                gtk_grid_remove(GTK_GRID(_gtkWidget), ow);
-            }
+            [other.contentView removeFromSuperview];
             other.contentView = nil;
         }
     }
-
-    GtkLayoutManager *lm = gtk_widget_get_layout_manager(_gtkWidget);
-    GtkLayoutChild *lc = gtk_layout_manager_get_layout_child(lm, w);
-    if (GTK_IS_GRID_LAYOUT_CHILD(lc)) {
-        gtk_grid_layout_child_set_column_span(GTK_GRID_LAYOUT_CHILD(lc), (int)range.length);
-    }
+    [self _invalidateAutoLayout];
 }
 
 - (NSGridRow *)addRowWithViews:(NSArray<NSView *> *)views {
@@ -1712,10 +1701,12 @@ static void _cr_segment_clicked_cb(GtkWidget *button, gpointer user_data) {
     rowObj->_gridView = self;
     rowObj->_rowIndex = _rowCount;
     [_rows addObject:rowObj];
-    if (!_gtkWidget || !views) return rowObj;
+    if (!views) {
+        _rowCount++;
+        return rowObj;
+    }
 
     NSView *empty = [NSGridCell emptyContentView];
-    int col = 0;
     if ((int)views.count > _colCount) {
         while ((int)_cols.count < (int)views.count) {
             NSGridColumn *colObj = [[NSGridColumn alloc] init];
@@ -1726,6 +1717,7 @@ static void _cr_segment_clicked_cb(GtkWidget *button, gpointer user_data) {
         _colCount = (int)views.count;
     }
 
+    int col = 0;
     for (NSView *v in views) {
         NSGridCell *cell = [[NSGridCell alloc] init];
         cell->_gridView = self;
@@ -1733,75 +1725,242 @@ static void _cr_segment_clicked_cb(GtkWidget *button, gpointer user_data) {
         cell->_colIndex = col;
         if (v && v != empty) {
             cell.contentView = v;
-            [_ownedViews addObject:v];
-            [v _setSuperview:self];
-            GtkWidget *w = [v _gtkWidget];
-            if (w && gtk_widget_get_parent(w) == NULL) {
-                gtk_grid_attach(GTK_GRID(_gtkWidget), w, col, _rowCount, 1, 1);
-            }
-            [self _applyPlacementForCell:cell];
+            [self addSubview:v];
         }
         [rowObj->_cells addObject:cell];
         col++;
     }
     _rowCount++;
+    [self _invalidateAutoLayout];
     return rowObj;
 }
 
 - (NSGridColumn *)columnAtIndex:(NSInteger)index {
-    while ((NSInteger)_cols.count <= index && index >= 0) {
-        NSGridColumn *colObj = [[NSGridColumn alloc] init];
-        colObj->_gridView = self;
-        colObj->_colIndex = (int)_cols.count;
-        [_cols addObject:colObj];
-    }
-    if ((int)_cols.count > _colCount) {
-        _colCount = (int)_cols.count;
-    }
-    return (index >= 0 && (NSUInteger)index < _cols.count) ? _cols[(NSUInteger)index] : nil;
+    if (index < 0 || (NSUInteger)index >= _cols.count) return nil;
+    return _cols[(NSUInteger)index];
 }
 
 - (NSGridRow *)rowAtIndex:(NSInteger)index {
-    return (index >= 0 && (NSUInteger)index < _rows.count) ? _rows[(NSUInteger)index] : nil;
+    if (index < 0 || (NSUInteger)index >= _rows.count) return nil;
+    return _rows[(NSUInteger)index];
 }
 
 - (NSGridCell *)cellForView:(NSView *)view {
+    if (!view) return nil;
     for (NSGridRow *row in _rows) {
         for (NSGridCell *cell in row->_cells) {
             if (cell.contentView == view) return cell;
         }
     }
-    NSGridCell *c = [[NSGridCell alloc] init];
-    c.contentView = view;
-    return c;
+    return nil;
 }
 
 - (void)setXPlacement:(NSInteger)xPlacement {
     _xPlacement = xPlacement;
-    for (NSGridRow *row in _rows) {
-        for (NSGridCell *cell in row->_cells) {
-            [self _applyPlacementForCell:cell];
-        }
-    }
+    [self _invalidateAutoLayout];
 }
 
 - (void)setYPlacement:(NSInteger)yPlacement {
     _yPlacement = yPlacement;
-    for (NSGridRow *row in _rows) {
-        for (NSGridCell *cell in row->_cells) {
-            [self _applyPlacementForCell:cell];
-        }
-    }
+    [self _invalidateAutoLayout];
 }
 
 - (void)setRowSpacing:(CGFloat)rowSpacing {
     _rowSpacing = rowSpacing;
-    if (_gtkWidget) gtk_grid_set_row_spacing(GTK_GRID(_gtkWidget), (guint)rowSpacing);
+    [self _invalidateAutoLayout];
 }
 
 - (void)setColumnSpacing:(CGFloat)columnSpacing {
     _columnSpacing = columnSpacing;
-    if (_gtkWidget) gtk_grid_set_column_spacing(GTK_GRID(_gtkWidget), (guint)columnSpacing);
+    [self _invalidateAutoLayout];
+}
+
+- (void)_emitContainerConstraintsIntoSolver:(void *)rawCtx {
+    _CRLayoutSolveCtx *ctx = (_CRLayoutSolveCtx *)rawCtx;
+    uint32_t gL = 0, gT = 0, gW = 0, gH = 0;
+    _cr_layout_ctx_get_vars(ctx, self, &gL, &gT, &gW, &gH);
+    if (!gL || _colCount <= 0 || _rowCount <= 0) return;
+
+    int *colMap = (int *)malloc((size_t)_colCount * sizeof(int));
+    int *rowMap = (int *)malloc((size_t)_rowCount * sizeof(int));
+    int visCols = 0, visRows = 0;
+    for (int c = 0; c < _colCount; c++) {
+        NSGridColumn *col = (NSUInteger)c < _cols.count ? _cols[(NSUInteger)c] : nil;
+        colMap[c] = (col && col.isHidden) ? -1 : visCols++;
+    }
+    for (int r = 0; r < _rowCount; r++) {
+        NSGridRow *row = (NSUInteger)r < _rows.count ? _rows[(NSUInteger)r] : nil;
+        rowMap[r] = (row && row.isHidden) ? -1 : visRows++;
+    }
+    if (visCols == 0 || visRows == 0) {
+        free(colMap);
+        free(rowMap);
+        return;
+    }
+
+    uint32_t *colL = (uint32_t *)malloc((size_t)visCols * sizeof(uint32_t));
+    uint32_t *colR = (uint32_t *)malloc((size_t)visCols * sizeof(uint32_t));
+    uint32_t *rowT = (uint32_t *)malloc((size_t)visRows * sizeof(uint32_t));
+    uint32_t *rowB = (uint32_t *)malloc((size_t)visRows * sizeof(uint32_t));
+
+    /* Column guide variables and spacing */
+    double prevTrailPad = 0.0;
+    int vc = 0;
+    for (int c = 0; c < _colCount; c++) {
+        if (colMap[c] < 0) continue;
+        NSGridColumn *col = (NSUInteger)c < _cols.count ? _cols[(NSUInteger)c] : nil;
+        double leadPad = col ? (double)col.leadingPadding : 0.0;
+        double trailPad = col ? (double)col.trailingPadding : 0.0;
+
+        colL[vc] = _cr_layout_ctx_new_var(ctx);
+        colR[vc] = _cr_layout_ctx_new_var(ctx);
+
+        /* colR >= colL */
+        uint32_t vge[2] = { colR[vc], colL[vc] }; double cge[2] = { 1.0, -1.0 };
+        _cr_layout_ctx_add_eq(ctx, vge, cge, 2, 0.0, 1, 1000.0);
+        /* Soft collapse for empty columns */
+        _cr_layout_ctx_add_eq(ctx, vge, cge, 2, 0.0, 0, 10.0);
+
+        if (col && col.width > 0.0) {
+            _cr_layout_ctx_add_eq(ctx, vge, cge, 2, -(double)col.width, 0, 995.0);
+        }
+        if (vc == 0) {
+            uint32_t vs[2] = { colL[0], gL }; double cs[2] = { 1.0, -1.0 };
+            _cr_layout_ctx_add_eq(ctx, vs, cs, 2, -leadPad, 0, 1000.0);
+        } else {
+            uint32_t vs[2] = { colL[vc], colR[vc - 1] }; double cs[2] = { 1.0, -1.0 };
+            _cr_layout_ctx_add_eq(ctx, vs, cs, 2, -(prevTrailPad + (double)_columnSpacing + leadPad), 0, 1000.0);
+        }
+        prevTrailPad = trailPad;
+        vc++;
+    }
+    {
+        uint32_t vs[3] = { colR[visCols - 1], gL, gW }; double cs[3] = { 1.0, -1.0, -1.0 };
+        _cr_layout_ctx_add_eq(ctx, vs, cs, 3, prevTrailPad, 0, 1000.0);
+    }
+
+    /* Row guide variables and spacing */
+    double prevBotPad = 0.0;
+    int vr = 0;
+    for (int r = 0; r < _rowCount; r++) {
+        if (rowMap[r] < 0) continue;
+        NSGridRow *row = (NSUInteger)r < _rows.count ? _rows[(NSUInteger)r] : nil;
+        double topPad = row ? (double)row.topPadding : 0.0;
+        double botPad = row ? (double)row.bottomPadding : 0.0;
+
+        rowT[vr] = _cr_layout_ctx_new_var(ctx);
+        rowB[vr] = _cr_layout_ctx_new_var(ctx);
+
+        uint32_t vge[2] = { rowB[vr], rowT[vr] }; double cge[2] = { 1.0, -1.0 };
+        _cr_layout_ctx_add_eq(ctx, vge, cge, 2, 0.0, 1, 1000.0);
+        _cr_layout_ctx_add_eq(ctx, vge, cge, 2, 0.0, 0, 10.0);
+
+        if (vr == 0) {
+            uint32_t vs[2] = { rowT[0], gT }; double cs[2] = { 1.0, -1.0 };
+            _cr_layout_ctx_add_eq(ctx, vs, cs, 2, -topPad, 0, 1000.0);
+        } else {
+            uint32_t vs[2] = { rowT[vr], rowB[vr - 1] }; double cs[2] = { 1.0, -1.0 };
+            _cr_layout_ctx_add_eq(ctx, vs, cs, 2, -(prevBotPad + (double)_rowSpacing + topPad), 0, 1000.0);
+        }
+        prevBotPad = botPad;
+        vr++;
+    }
+    {
+        /* Rows pack from the top and never exceed grid bottom; when the grid is given extra
+           vertical space (e.g. inside a viewport), extra space stays below the last row. */
+        uint32_t vs[3] = { rowB[visRows - 1], gT, gH }; double cs[3] = { 1.0, -1.0, -1.0 };
+        _cr_layout_ctx_add_eq(ctx, vs, cs, 3, prevBotPad, -1, 1000.0);
+    }
+
+    /* Cell placement constraints */
+    NSView *empty = [NSGridCell emptyContentView];
+    for (int r = 0; r < _rowCount; r++) {
+        int ri = rowMap[r];
+        if (ri < 0) continue;
+        NSGridRow *row = _rows[(NSUInteger)r];
+        for (NSUInteger c = 0; c < row->_cells.count; c++) {
+            NSGridCell *cell = row->_cells[c];
+            if (cell->_mergedIntoPrevious) continue;
+            NSView *v = cell.contentView;
+            if (!v || v == empty || v.isHidden) continue;
+
+            uint32_t vL = 0, vT = 0, vW = 0, vH = 0;
+            _cr_layout_ctx_get_vars(ctx, v, &vL, &vT, &vW, &vH);
+            if (!vL) continue;
+
+            int ciStart = -1, ciEnd = -1;
+            int span = cell->_colSpan > 0 ? cell->_colSpan : 1;
+            for (int k = 0; k < span && (int)c + k < _colCount; k++) {
+                int mapped = colMap[(int)c + k];
+                if (mapped >= 0) {
+                    if (ciStart < 0) ciStart = mapped;
+                    ciEnd = mapped;
+                }
+            }
+            if (ciStart < 0) continue;
+
+            uint32_t cL = colL[ciStart];
+            uint32_t cR = colR[ciEnd];
+            uint32_t rT = rowT[ri];
+            uint32_t rB = rowB[ri];
+
+            /* Containment inside cell bounds (Required) */
+            uint32_t vMinX[2] = { vL, cL }; double cMinX[2] = { 1.0, -1.0 };
+            uint32_t vMaxX[3] = { vL, vW, cR }; double cMaxX[3] = { 1.0, 1.0, -1.0 };
+            uint32_t vMinY[2] = { vT, rT }; double cMinY[2] = { 1.0, -1.0 };
+            uint32_t vMaxY[3] = { vT, vH, rB }; double cMaxY[3] = { 1.0, 1.0, -1.0 };
+            _cr_layout_ctx_add_eq(ctx, vMinX, cMinX, 2, 0.0, 1, 1000.0);
+            _cr_layout_ctx_add_eq(ctx, vMaxX, cMaxX, 3, 0.0, -1, 1000.0);
+            _cr_layout_ctx_add_eq(ctx, vMinY, cMinY, 2, 0.0, 1, 1000.0);
+            _cr_layout_ctx_add_eq(ctx, vMaxY, cMaxY, 3, 0.0, -1, 1000.0);
+
+            /* Resolve xPlacement: cell -> column -> grid */
+            NSGridCellPlacement xp = cell.xPlacement;
+            if (xp == NSGridCellPlacementInherited && c < _cols.count) {
+                xp = _cols[c].xPlacement;
+            }
+            if (xp == NSGridCellPlacementInherited) {
+                xp = (NSGridCellPlacement)_xPlacement;
+            }
+            if (xp == NSGridCellPlacementTrailing) {
+                _cr_layout_ctx_add_eq(ctx, vMaxX, cMaxX, 3, 0.0, 0, 990.0);
+            } else if (xp == NSGridCellPlacementCenter) {
+                uint32_t vCX[4] = { vL, vW, cL, cR }; double cCX[4] = { 1.0, 0.5, -0.5, -0.5 };
+                _cr_layout_ctx_add_eq(ctx, vCX, cCX, 4, 0.0, 0, 990.0);
+            } else if (xp == NSGridCellPlacementFill) {
+                _cr_layout_ctx_add_eq(ctx, vMinX, cMinX, 2, 0.0, 0, 990.0);
+                _cr_layout_ctx_add_eq(ctx, vMaxX, cMaxX, 3, 0.0, 0, 990.0);
+            } else {
+                /* Leading / None */
+                _cr_layout_ctx_add_eq(ctx, vMinX, cMinX, 2, 0.0, 0, 990.0);
+            }
+
+            /* Resolve yPlacement: cell -> grid */
+            NSGridCellPlacement yp = cell.yPlacement;
+            if (yp == NSGridCellPlacementInherited) {
+                yp = (NSGridCellPlacement)_yPlacement;
+            }
+            if (yp == NSGridCellPlacementTop) {
+                _cr_layout_ctx_add_eq(ctx, vMinY, cMinY, 2, 0.0, 0, 990.0);
+            } else if (yp == NSGridCellPlacementBottom) {
+                _cr_layout_ctx_add_eq(ctx, vMaxY, cMaxY, 3, 0.0, 0, 990.0);
+            } else if (yp == NSGridCellPlacementFill) {
+                _cr_layout_ctx_add_eq(ctx, vMinY, cMinY, 2, 0.0, 0, 990.0);
+                _cr_layout_ctx_add_eq(ctx, vMaxY, cMaxY, 3, 0.0, 0, 990.0);
+            } else {
+                /* Center (default) */
+                uint32_t vCY[4] = { vT, vH, rT, rB }; double cCY[4] = { 1.0, 0.5, -0.5, -0.5 };
+                _cr_layout_ctx_add_eq(ctx, vCY, cCY, 4, 0.0, 0, 990.0);
+            }
+        }
+    }
+
+    free(colMap);
+    free(rowMap);
+    free(colL);
+    free(colR);
+    free(rowT);
+    free(rowB);
 }
 
 @end
@@ -2210,10 +2369,13 @@ static gboolean _cr_popover_key_cb(GtkEventControllerKey *c, guint keyval, guint
     GtkWidget *child = cv ? [cv _gtkWidget] : NULL;
     if (!child) return;
 
+    /* If the popover's content view uses Auto Layout, _cr_al_measure reports its exact
+       Cassowary fitting size to GtkPopover automatically. Only fall back to frame size
+       when the view has an explicit frame and no constraints. */
     NSSize sz = cv.frame.size;
-    if (sz.width < 160) sz.width = 240;
-    if (sz.height < 40) sz.height = 65;
-    gtk_widget_set_size_request(child, (int)sz.width, (int)sz.height);
+    if (sz.width > 0 && sz.height > 0 && cv.subviews.count == 0) {
+        gtk_widget_set_size_request(child, (int)sz.width, (int)sz.height);
+    }
 
     if (_popover && gtk_widget_get_parent(_popover) != parent) {
         gtk_popover_set_child(GTK_POPOVER(_popover), NULL);

@@ -353,12 +353,17 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
 }
 
 /* An entry wants about 20 characters of width by itself, which a width constraint could only make larger.
-   With a width of its own the entry is as wide as asked, no more. */
+   With a width of its own the entry is as wide as asked, no more. Reset when the width constraint is removed. */
 - (void)_applyRequestedSizeWidth:(int)w height:(int)h {
     [super _applyRequestedSizeWidth:w height:h];
-    if (_gtkWidget && !_isLabel && w > 0) {
-        gtk_editable_set_width_chars(GTK_EDITABLE(_gtkWidget), 1);
-        gtk_editable_set_max_width_chars(GTK_EDITABLE(_gtkWidget), 1);
+    if (_gtkWidget && !_isLabel) {
+        if (w > 0) {
+            gtk_editable_set_width_chars(GTK_EDITABLE(_gtkWidget), 1);
+            gtk_editable_set_max_width_chars(GTK_EDITABLE(_gtkWidget), 1);
+        } else if (w == -1) {
+            gtk_editable_set_width_chars(GTK_EDITABLE(_gtkWidget), -1);
+            gtk_editable_set_max_width_chars(GTK_EDITABLE(_gtkWidget), -1);
+        }
     }
 }
 

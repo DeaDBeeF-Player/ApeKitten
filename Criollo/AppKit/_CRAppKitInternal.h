@@ -20,7 +20,7 @@ extern void CRDebugDumpWidgetTrees(void);
 extern void _CRDebugInstall(void);
 
 @interface NSView () {
-@protected
+@public
     GtkWidget *_gtkWidget;
     NSRect _frame;
     int _maxRequestedWidth; /* from "width <= constant"; 0 when there is none. Toolbars read it. */
@@ -38,8 +38,19 @@ extern void _CRDebugInstall(void);
     double _dragStartY;
     double _lastDragOffsetX;
     double _lastDragOffsetY;
-    /* Active Auto Layout constraints whose views are this view's subviews */
+    /* Active Auto Layout constraints owned by this view */
     NSMutableArray<NSLayoutConstraint *> *_layoutConstraints;
+    /* Content hugging & compression resistance priorities (AppKit defaults: 250 / 750) */
+    NSLayoutPriority _huggingH;
+    NSLayoutPriority _huggingV;
+    NSLayoutPriority _compressionResistanceH;
+    NSLayoutPriority _compressionResistanceV;
+    /* Solved parent-relative frame from the enclosing Auto Layout root's Cassowary solve */
+    BOOL _hasSolvedLayout;
+    int _solvedX;
+    int _solvedY;
+    int _solvedW;
+    int _solvedH;
     /* The frame the app asked for; the basis for autoresizing masks. _frame is the allocated one. */
     NSRect _designFrame;
     /* The view controller whose view this is, for the responder chain of actions */
@@ -49,6 +60,7 @@ extern void _CRDebugInstall(void);
 - (GtkWidget *)_createGtkWidget;
 - (void)_applyRequestedSizeWidth:(int)w height:(int)h;
 - (void)_requestedSizeWidth:(int *)outW height:(int *)outH;
+- (void)_syncSizeConstraints;
 - (void)_setSuperview:(NSView *)sv;
 - (void)_setWindow:(NSWindow *)win;
 - (void)_preferredAutoLayoutSizeWidth:(int *)outW height:(int *)outH;
@@ -69,6 +81,9 @@ extern NSWindow *_CRActiveWindow(void);
 /* Layout container behaviour, implemented in NSView.m */
 @interface NSView (CRLayout)
 - (void)_addConstraint:(NSLayoutConstraint *)constraint;
+- (void)_removeConstraint:(NSLayoutConstraint *)constraint;
+- (void)_invalidateAutoLayout;
+- (void)_emitContainerConstraintsIntoSolver:(void *)ctx;
 - (void)_layoutSubviewsWidth:(int)W height:(int)H;
 - (void)_noteAllocatedWidth:(int)W height:(int)H;
 - (NSRect)_autoresizedFrameForParentWidth:(int)W height:(int)H;
@@ -82,10 +97,14 @@ extern NSWindow *_CRActiveWindow(void);
 - (NSView *)_deepestViewContainingGtkWidget:(GtkWidget *)target;
 @end
 
-/* A view whose controls do not fit asks its window for more room */
-@interface NSWindow (CRInternal)
-- (void)_requestContentGrowBy:(int)extra;
-@end
+/* Helpers for container subclasses (NSStackView, NSGridView) emitting Cassowary constraints */
+typedef struct _CRLayoutSolveCtx _CRLayoutSolveCtx;
+extern void _cr_layout_ctx_get_vars(_CRLayoutSolveCtx *ctx, NSView *view,
+                                    uint32_t *outL, uint32_t *outT, uint32_t *outW, uint32_t *outH);
+extern uint32_t _cr_layout_ctx_new_var(_CRLayoutSolveCtx *ctx);
+extern int _cr_layout_ctx_add_eq(_CRLayoutSolveCtx *ctx,
+                                 const uint32_t *vars, const double *coeffs, int n,
+                                 double constant, int rel, double priority);
 
 @interface NSSplitViewItem (CRInternal)
 - (void)_attachToController:(NSSplitViewController *)controller;
