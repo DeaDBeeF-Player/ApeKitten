@@ -1323,6 +1323,47 @@ static void test_table_context_menu_and_cell_editing(void) {
     [window orderOut:nil];
 }
 
+static void test_popover_positioning_rect(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = sheet_test_window();
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    window.contentView = view;
+    [window makeKeyAndOrderFront:nil];
+    pump_events(20);
+
+    NSViewController *controller = [NSViewController new];
+    controller.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 50)];
+    NSPopover *popover = [NSPopover new];
+    popover.contentViewController = controller;
+
+    /* an empty rect stands for the bounds of the view */
+    [popover showRelativeToRect:NSZeroRect ofView:view preferredEdge:NSRectEdgeMaxY];
+    GtkWidget *widget = find_widget_of_type([view _gtkWidget], GTK_TYPE_POPOVER);
+    ASSERT_TRUE(widget != NULL);
+    int width = gtk_widget_get_width([view _gtkWidget]);
+    int height = gtk_widget_get_height([view _gtkWidget]);
+    ASSERT_TRUE(width > 1 && height > 1);
+    GdkRectangle rect;
+    ASSERT_TRUE(gtk_popover_get_pointing_to(GTK_POPOVER(widget), &rect));
+    ASSERT_EQ(rect.x, 0);
+    ASSERT_EQ(rect.y, 0);
+    ASSERT_EQ(rect.width, width);
+    ASSERT_EQ(rect.height, height);
+    ASSERT_EQ(gtk_popover_get_position(GTK_POPOVER(widget)), GTK_POS_TOP);
+
+    /* any other rect is used as given, converted from the unflipped view */
+    [popover showRelativeToRect:NSMakeRect(10, 20, 5, 6) ofView:view preferredEdge:NSRectEdgeMaxY];
+    ASSERT_TRUE(gtk_popover_get_pointing_to(GTK_POPOVER(widget), &rect));
+    ASSERT_EQ(rect.x, 10);
+    ASSERT_EQ(rect.y, height - 26);
+    ASSERT_EQ(rect.width, 5);
+    ASSERT_EQ(rect.height, 6);
+
+    [popover close];
+    pump_events(5);
+    [window orderOut:nil];
+}
+
 void run_appkit_tests(void) {
     RUN_TEST(test_cassowary_priority_hierarchy);
     RUN_TEST(test_nsapplication_singleton);
@@ -1343,4 +1384,5 @@ void run_appkit_tests(void) {
     RUN_TEST(test_sheet_closed_by_the_window_manager_and_queue);
     RUN_TEST(test_nsalert_sheet);
     RUN_TEST(test_table_context_menu_and_cell_editing);
+    RUN_TEST(test_popover_positioning_rect);
 }

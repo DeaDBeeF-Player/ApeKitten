@@ -2572,6 +2572,11 @@ static gboolean _cr_popover_key_cb(GtkEventControllerKey *c, guint keyval, guint
     else if (preferredEdge == NSRectEdgeMaxY) pos = [positioningView isFlipped] ? GTK_POS_BOTTOM : GTK_POS_TOP;
     gtk_popover_set_position(GTK_POPOVER(_popover), pos);
 
+    /* AppKit takes an empty rect to mean the bounds of the view */
+    if (positioningRect.size.width <= 0 || positioningRect.size.height <= 0) {
+        positioningRect = positioningView.bounds;
+    }
+
     int rx = (int)positioningRect.origin.x;
     int rw = (int)(positioningRect.size.width > 0 ? positioningRect.size.width : 1);
     int rh = (int)(positioningRect.size.height > 0 ? positioningRect.size.height : 1);
