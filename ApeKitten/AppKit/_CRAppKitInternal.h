@@ -79,6 +79,9 @@ extern void _CRDebugInstall(void);
 - (void)_setOwningController:(NSViewController *)controller;
 @end
 
+/* Who answers an action with no target; contextView is the view a context menu was opened on, or nil */
+extern id _CRTargetForAction(SEL action, NSView *contextView);
+
 /* A toolbar was shown or hidden: the windows that have it update */
 extern void _CRWindowToolbarsChanged(void);
 

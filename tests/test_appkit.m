@@ -1481,6 +1481,99 @@ static void test_popover_keeps_grab_after_dropdown(void) {
     ASSERT_TRUE(!pointer_grabbed());
 }
 
+/* A widget's controller: two of these are two widgets of the same kind */
+@interface TestMenuController : NSViewController
+@property (nonatomic, assign) int actions;
+@property (nonatomic, assign) int validations;
+@end
+
+@implementation TestMenuController
+- (void)widgetAction:(id)sender {
+    (void)sender;
+    _actions++;
+}
+- (BOOL)validateMenuItem:(NSMenuItem *)menuItem {
+    (void)menuItem;
+    _validations++;
+    return YES;
+}
+@end
+
+@interface TestMenuWindowDelegate : NSObject
+@property (nonatomic, assign) int actions;
+@end
+
+@implementation TestMenuWindowDelegate
+- (void)windowAction:(id)sender {
+    (void)sender;
+    _actions++;
+}
+@end
+
+/* Stands for the user choosing the first item of the open context menu */
+static gboolean choose_first_context_item(gpointer user_data) {
+    GtkWidget *popover = find_widget_of_type(GTK_WIDGET(user_data), GTK_TYPE_POPOVER_MENU);
+    if (!popover || !gtk_widget_get_mapped(popover)) return G_SOURCE_CONTINUE;
+    gtk_widget_activate_action(popover, "cr.item0", NULL);
+    gtk_popover_popdown(GTK_POPOVER(popover));
+    return G_SOURCE_REMOVE;
+}
+
+static void choose_from_context_menu(SEL action, NSView *view) {
+    NSMenu *menu = [NSMenu new];
+    [menu addItemWithTitle:@"Item" action:action keyEquivalent:@""];
+    g_timeout_add(20, choose_first_context_item, [view _gtkWidget]);
+    [NSMenu popUpContextMenu:menu withEvent:nil forView:view];
+    pump_events(10);
+}
+
+static void test_context_menu_action_follows_responder_chain(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = sheet_test_window();
+    TestMenuWindowDelegate *windowDelegate = [TestMenuWindowDelegate new];
+    window.delegate = (id)windowDelegate;
+
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 400, 200)];
+    TestMenuController *first = [TestMenuController new];
+    first.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
+    TestMenuController *second = [TestMenuController new];
+    second.view = [[NSView alloc] initWithFrame:NSMakeRect(200, 0, 200, 200)];
+    NSView *inner = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    [second.view addSubview:inner];
+    [content addSubview:first.view];
+    [content addSubview:second.view];
+    window.contentView = content;
+    [window makeKeyAndOrderFront:nil];
+    pump_events(20);
+
+    /* the action goes to the widget whose menu was opened, which also validates it */
+    choose_from_context_menu(@selector(widgetAction:), second.view);
+    ASSERT_EQ(second.actions, 1);
+    ASSERT_EQ(first.actions, 0);
+    ASSERT_TRUE(second.validations > 0);
+    ASSERT_EQ(first.validations, 0);
+
+    choose_from_context_menu(@selector(widgetAction:), first.view);
+    ASSERT_EQ(first.actions, 1);
+    ASSERT_EQ(second.actions, 1);
+
+    /* from a view inside the widget, the chain leads up to its controller */
+    choose_from_context_menu(@selector(widgetAction:), inner);
+    ASSERT_EQ(second.actions, 2);
+    ASSERT_EQ(first.actions, 1);
+
+    /* what the views do not answer, the window's delegate does */
+    choose_from_context_menu(@selector(windowAction:), inner);
+    ASSERT_EQ(windowDelegate.actions, 1);
+
+    /* outside a context menu the chain starts at the first responder */
+    ASSERT_TRUE([window makeFirstResponder:inner]);
+    ASSERT_TRUE([NSApp targetForAction:@selector(widgetAction:)] == second);
+    ASSERT_TRUE([window makeFirstResponder:first.view]);
+    ASSERT_TRUE([NSApp targetForAction:@selector(widgetAction:)] == first);
+    [window orderOut:nil];
+}
+
 void run_appkit_tests(void) {
     RUN_TEST(test_cassowary_priority_hierarchy);
     RUN_TEST(test_nsapplication_singleton);
@@ -1504,4 +1597,5 @@ void run_appkit_tests(void) {
     RUN_TEST(test_table_context_menu_and_cell_editing);
     RUN_TEST(test_popover_positioning_rect);
     RUN_TEST(test_popover_keeps_grab_after_dropdown);
+    RUN_TEST(test_context_menu_action_follows_responder_chain);
 }

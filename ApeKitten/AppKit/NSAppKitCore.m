@@ -433,12 +433,18 @@ static int _crMenuRefreshDepth = 0;
 
 @end
 
-static void _cr_menu_item_perform(NSMenuItem *item) {
+/* The view a context menu was opened on, kept with the menu's actions; nil for the menu bar */
+static NSView *_cr_menu_context_view(GSimpleActionGroup *group) {
+    return group ? (__bridge NSView *)g_object_get_data(G_OBJECT(group), "cr-context-view") : nil;
+}
+
+static void _cr_menu_item_perform(NSMenuItem *item, NSView *contextView) {
     id target = item.target;
     SEL sel = item.action;
     if (!target && sel) {
         /* No target: whoever in the responder chain can do it */
-        [NSApp sendAction:sel to:nil from:item];
+        id receiver = _CRTargetForAction(sel, contextView);
+        if (receiver) [NSApp sendAction:sel to:receiver from:item];
         return;
     }
     if (target && sel) {
@@ -450,8 +456,9 @@ static void _cr_menu_item_perform(NSMenuItem *item) {
 }
 
 static void _cr_menu_action_activate_cb(GSimpleAction *action, GVariant *param, gpointer user_data) {
-    (void)action; (void)param;
-    _cr_menu_item_perform((__bridge NSMenuItem *)user_data);
+    (void)param;
+    GSimpleActionGroup *group = g_object_get_data(G_OBJECT(action), "cr-group");
+    _cr_menu_item_perform((__bridge NSMenuItem *)user_data, _cr_menu_context_view(group));
 }
 
 /* Key equivalents: Command is the Control key here (as on other Linux programs), Option is Alt, and the Control
@@ -503,7 +510,7 @@ static char *_cr_item_accel_name(NSMenuItem *item) {
 - (BOOL)validateMenuItem:(NSMenuItem *)menuItem;
 @end
 
-static void _cr_validate_menu_item(NSMenuItem *item);
+static void _cr_validate_menu_item(NSMenuItem *item, NSView *contextView);
 
 /* Whether an item is left out of the menus here: a macOS feature with no counterpart, sent up the responder chain
    and not answered by the program, or a submenu that has only such items (Services is empty). The item stays in
@@ -558,17 +565,17 @@ BOOL _CRPerformMenuKeyEquivalent(guint keyval, guint state) {
     GdkModifierType want = (GdkModifierType)(state & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SHIFT_MASK | GDK_SUPER_MASK));
     NSMenuItem *item = _cr_find_key_item(main, keyval, want);
     if (!item) return NO;
-    _cr_validate_menu_item(item);
+    _cr_validate_menu_item(item, nil);
     if (!item.isEnabled) return NO;
-    _cr_menu_item_perform(item);
+    _cr_menu_item_perform(item, nil);
     return YES;
 }
 
 /* AppKit asks the target of an item (or whoever answers its action) whether the item is available, and lets it
    change the item (the title "Hide Sidebar"/"Show Sidebar", the check mark) before the menu is shown */
-static void _cr_validate_menu_item(NSMenuItem *item) {
+static void _cr_validate_menu_item(NSMenuItem *item, NSView *contextView) {
     if (!item.action || item.isSeparatorItem || item.submenu) return;
-    id target = item.target ?: [NSApp targetForAction:item.action];
+    id target = item.target ?: _CRTargetForAction(item.action, contextView);
     if (target && [target respondsToSelector:@selector(validateMenuItem:)]) {
         item.enabled = [target validateMenuItem:item] ? YES : NO;
     }
@@ -598,6 +605,7 @@ static GSimpleAction *_cr_menu_make_action(GSimpleActionGroup *group, const char
         ? g_simple_action_new_stateful(actName, NULL, g_variant_new_boolean(TRUE))
         : g_simple_action_new(actName, NULL);
     g_simple_action_set_enabled(act, item.isEnabled ? TRUE : FALSE);
+    g_object_set_data(G_OBJECT(act), "cr-group", group); /* the group owns the action */
     g_signal_connect(act, "activate", G_CALLBACK(_cr_menu_action_activate_cb), (__bridge void *)item);
     g_action_map_add_action(G_ACTION_MAP(group), G_ACTION(act));
     g_object_unref(act); /* the group keeps it */
@@ -660,7 +668,7 @@ static void _cr_menu_refresh_group(GSimpleActionGroup *group) {
         for (guint i = 0; i < entries->len; i++) {
             _CRMenuEntry *e = &g_array_index(entries, _CRMenuEntry, i);
             NSMenuItem *item = (__bridge NSMenuItem *)e->item;
-            _cr_validate_menu_item(item);
+            _cr_validate_menu_item(item, _cr_menu_context_view(group));
             BOOL checked = (item.state != NSControlStateValueOff);
             if (checked != e->checked) {
                 e->action = _cr_menu_make_action(group, e->actName, item, checked);
@@ -708,7 +716,7 @@ static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *coun
             int idx = (*counter)++;
             snprintf(actName, sizeof(actName), "item%d", idx);
             snprintf(fullAct, sizeof(fullAct), "cr.%s", actName);
-            _cr_validate_menu_item(item);
+            _cr_validate_menu_item(item, _cr_menu_context_view(group));
             BOOL checked = (item.state != NSControlStateValueOff);
             GSimpleAction *act = _cr_menu_make_action(group, actName, item, checked);
             char *accel = _cr_item_accel_name(item);
@@ -854,6 +862,7 @@ static gboolean _cr_popover_cleanup_idle(gpointer user_data) {
     if (!parent) return;
 
     GSimpleActionGroup *group = g_simple_action_group_new();
+    g_object_set_data_full(G_OBJECT(group), "cr-context-view", (void *)CFBridgingRetain(view), _cr_cf_release_cb);
     int counter = 0;
     GMenu *gmenu = _cr_build_gmenu(menu, group, &counter);
 

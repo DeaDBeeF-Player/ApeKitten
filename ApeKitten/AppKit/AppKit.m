@@ -524,9 +524,37 @@ static void _cr_about_load_rtf(GtkTextBuffer *buf, GtkTextTag *boldTag, const ui
 - (void)stopModal {}
 - (void)stopModalWithCode:(NSInteger)returnCode { (void)returnCode; }
 
-/* The first object that answers an action with no target, as in AppKit: along the views and their controllers,
-   then the window, its delegate and the program's delegate. ApeKitten does not track a first responder, so the
-   views are searched from the content view down (a view with a controller that can answer wins). */
+/* The first object that answers an action with no target, along the responder chain from a responder (a view,
+   its controller, the views above it) up to the window, which is left to the caller */
+static id _cr_find_in_chain(NSResponder *responder, SEL action) {
+    for (int depth = 0; responder && depth < 128; depth++, responder = responder.nextResponder) {
+        if ([responder isKindOfClass:[NSWindow class]]) break;
+        if ([responder respondsToSelector:action]) return responder;
+    }
+    return nil;
+}
+
+static id _cr_find_in_window_and_app(NSWindow *window, SEL action) {
+    if (window) {
+        if ([window respondsToSelector:action]) return window;
+        id wd = window.delegate;
+        if (wd && [wd respondsToSelector:action]) return wd;
+    }
+    if ([NSApp respondsToSelector:action]) return NSApp;
+    id ad = NSApp.delegate;
+    if (ad && [ad respondsToSelector:action]) return ad;
+    return nil;
+}
+
+/* As in AppKit, an item of a context menu starts the chain at the view the menu was opened on */
+id _CRTargetForAction(SEL action, NSView *contextView) {
+    if (!action) return nil;
+    if (!contextView) return [NSApp targetForAction:action];
+    return _cr_find_in_chain(contextView, action) ?: _cr_find_in_window_and_app(contextView.window, action);
+}
+
+/* For the menu bar and the like, whose chain starts at the first responder. ApeKitten does not always know the
+   first responder, so when its chain has no answer the views are searched from the content view down. */
 static id _cr_find_in_views(NSView *view, SEL action, int depth) {
     if (!view || depth > 64) return nil;
     for (NSViewController *vc = [view _owningController]; vc; vc = vc.parentViewController) {
@@ -544,19 +572,15 @@ static id _cr_find_in_views(NSView *view, SEL action, int depth) {
     if (!action) return nil;
     NSWindow *window = _CRActiveWindow();
     if (window) {
+        id found = _cr_find_in_chain(window.firstResponder, action);
+        if (found) return found;
         if (window.contentViewController && [window.contentViewController respondsToSelector:action]) {
             return window.contentViewController;
         }
-        id found = _cr_find_in_views(window.contentView, action, 0);
+        found = _cr_find_in_views(window.contentView, action, 0);
         if (found) return found;
-        if ([window respondsToSelector:action]) return window;
-        id wd = window.delegate;
-        if (wd && [wd respondsToSelector:action]) return wd;
     }
-    if ([self respondsToSelector:action]) return self;
-    id ad = self.delegate;
-    if (ad && [ad respondsToSelector:action]) return ad;
-    return nil;
+    return _cr_find_in_window_and_app(window, action);
 }
 
 - (BOOL)sendAction:(SEL)action to:(id)target from:(id)sender {
