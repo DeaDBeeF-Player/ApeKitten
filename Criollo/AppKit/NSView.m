@@ -1937,6 +1937,18 @@ retry:;
     free(boxes);
 }
 
+- (NSView *)_deepestViewContainingGtkWidget:(GtkWidget *)target {
+    if (!target) return nil;
+    for (NSView *sv in _subviews) {
+        NSView *found = [sv _deepestViewContainingGtkWidget:target];
+        if (found) return found;
+    }
+    if (_gtkWidget && (target == _gtkWidget || gtk_widget_is_ancestor(target, _gtkWidget))) {
+        return self;
+    }
+    return nil;
+}
+
 @end
 
 @implementation _CRAutoLayoutContainerView
@@ -2277,7 +2289,9 @@ static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, 
     NSSize _wantedContentSize; /* the content area the program asked for; the menu bar and toolbar come on top */
     BOOL _countedOpen;
     BOOL _sendEventForwardedToSuper;
+    BOOL _changingFirstResponder;
 }
+- (void)_setFirstResponderInternal:(NSResponder *)responder;
 - (void)_rebuildChrome;
 - (void)_rebuildMenuBar;
 - (void)_applyToolbarVisibility;
@@ -2465,6 +2479,15 @@ static void _cr_window_active_cb(GObject *object, GParamSpec *pspec, gpointer us
                                                         object:win];
 }
 
+static void _cr_window_focus_widget_cb(GObject *object, GParamSpec *pspec, gpointer user_data) {
+    (void)pspec;
+    NSWindow *win = (__bridge NSWindow *)user_data;
+    if (!win || win->_changingFirstResponder) return;
+    GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(object));
+    NSView *target = (focus && win->_contentView) ? [win->_contentView _deepestViewContainingGtkWidget:focus] : nil;
+    [win _setFirstResponderInternal:target];
+}
+
 @implementation NSWindow
 
 - (instancetype)initWithContentRect:(NSRect)contentRect
@@ -2489,6 +2512,7 @@ static void _cr_window_active_cb(GObject *object, GParamSpec *pspec, gpointer us
             gtk_window_set_resizable(GTK_WINDOW(_gtkWindow),
                                      (style & NSWindowStyleMaskResizable) ? TRUE : FALSE);
             g_signal_connect(_gtkWindow, "notify::is-active", G_CALLBACK(_cr_window_active_cb), (__bridge void *)self);
+            g_signal_connect(_gtkWindow, "notify::focus-widget", G_CALLBACK(_cr_window_focus_widget_cb), (__bridge void *)self);
             GtkEventController *keyEquivalents = gtk_event_controller_key_new();
             gtk_event_controller_set_propagation_phase(keyEquivalents, GTK_PHASE_CAPTURE);
             g_signal_connect(keyEquivalents, "key-pressed", G_CALLBACK(_cr_window_key_cb), (__bridge void *)self);
@@ -2904,19 +2928,40 @@ static gboolean _cr_window_reconcile_cb(gpointer user_data) {
     }
 }
 
-- (BOOL)makeFirstResponder:(NSView *)responder {
-    if (!responder) return NO;
+- (void)_setFirstResponderInternal:(NSResponder *)responder {
+    if (responder == self) responder = nil;
     NSResponder *old = _firstResponderView;
+    if (old == responder) return;
+    _changingFirstResponder = YES;
+    if (old && ![old resignFirstResponder]) {
+        _changingFirstResponder = NO;
+        return;
+    }
     _firstResponderView = responder;
-    if (old != (NSResponder *)responder) {
-        /* views draw differently when they are the first responder (a focused list's selection) */
-        if ([old isKindOfClass:[NSView class]]) [(NSView *)old setNeedsDisplay:YES];
-        [responder setNeedsDisplay:YES];
+    if (responder && ![responder becomeFirstResponder]) {
+        _firstResponderView = nil;
     }
-    GtkWidget *w = [responder _gtkWidget];
-    if (w) {
-        gtk_widget_grab_focus(w);
+    /* views draw differently when they are the first responder (a focused list's selection) */
+    if ([old isKindOfClass:[NSView class]]) [(NSView *)old setNeedsDisplay:YES];
+    if ([_firstResponderView isKindOfClass:[NSView class]]) [(NSView *)_firstResponderView setNeedsDisplay:YES];
+    _changingFirstResponder = NO;
+}
+
+- (BOOL)makeFirstResponder:(NSResponder *)responder {
+    if (responder && responder != self && [responder isKindOfClass:[NSView class]] && ![responder acceptsFirstResponder]) {
+        return NO;
     }
+    [self _setFirstResponderInternal:responder];
+    _changingFirstResponder = YES;
+    if (_firstResponderView && [_firstResponderView isKindOfClass:[NSView class]]) {
+        GtkWidget *w = [(NSView *)_firstResponderView _gtkWidget];
+        if (w) {
+            gtk_widget_grab_focus(w);
+        }
+    } else if (_gtkWindow) {
+        gtk_window_set_focus(GTK_WINDOW(_gtkWindow), NULL);
+    }
+    _changingFirstResponder = NO;
     return YES;
 }
 

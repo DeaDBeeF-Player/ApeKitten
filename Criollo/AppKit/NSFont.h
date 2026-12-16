@@ -6,6 +6,7 @@
 @interface NSFont : NSObject
 
 @property (readonly, copy) NSString *fontName;
+@property (readonly, copy) NSString *familyName;
 @property (readonly) CGFloat pointSize;
 @property (readonly, getter=isBold) BOOL bold;
 
@@ -17,6 +18,8 @@
 + (NSFont *)labelFontOfSize:(CGFloat)fontSize;
 + (NSFont *)controlContentFontOfSize:(CGFloat)fontSize;
 + (NSFont *)toolTipsFontOfSize:(CGFloat)fontSize;
++ (NSFont *)menuFontOfSize:(CGFloat)fontSize;
++ (NSFont *)titleBarFontOfSize:(CGFloat)fontSize;
 + (NSFont *)fontWithName:(NSString *)fontName size:(CGFloat)fontSize;
 + (NSFont *)preferredFontForTextStyle:(NSString *)style options:(NSDictionary *)options;
 + (CGFloat)systemFontSize;

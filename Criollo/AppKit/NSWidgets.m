@@ -60,13 +60,14 @@ static void _cr_cell_focus_leave_cb(GtkEventControllerFocus *c, gpointer ud) {
     (void)c;
     NSTextField *field = (__bridge NSTextField *)ud;
     [field _endCellEditing];
-    [field resignFirstResponder];
+    if (!field.window) [field resignFirstResponder];
 }
 
 /* the field became the first responder (a subclass may record keys from now on) */
 static void _cr_field_focus_enter_cb(GtkEventControllerFocus *c, gpointer ud) {
     (void)c;
-    [(__bridge NSTextField *)ud becomeFirstResponder];
+    NSTextField *field = (__bridge NSTextField *)ud;
+    if (!field.window) [field becomeFirstResponder];
 }
 
 static void _cr_cell_activate_cb(GtkEntry *e, gpointer ud) {
@@ -493,6 +494,9 @@ static cairo_surface_t *_cr_pixbuf_to_cairo_surface(GdkPixbuf *pb) {
 }
 @end
 
+static void _cr_tint_surface(cairo_surface_t *surf, NSColor *color);
+static void _cr_register_tinted(NSImage *img);
+
 @implementation NSImage
 
 - (instancetype)initWithSize:(NSSize)size {
@@ -614,7 +618,13 @@ static cairo_surface_t *_cr_pixbuf_to_cairo_surface(GdkPixbuf *pb) {
     cairo_t *cr = ctx ? (cairo_t *)ctx.CGContext : NULL;
     _CRGraphicsContextPop();
     if (cr) cairo_destroy(cr);
-    if (_surface) cairo_surface_flush(_surface);
+    if (_surface) {
+        cairo_surface_flush(_surface);
+        if (_template) {
+            _cr_tint_surface(_surface, [NSColor labelColor]);
+            _cr_register_tinted(self);
+        }
+    }
 }
 
 - (void)addRepresentation:(id)imageRep {
@@ -688,8 +698,21 @@ static void _cr_tint_surface(cairo_surface_t *surf, NSColor *color) {
 static NSMutableArray<NSImage *> *g_tintedImages;
 
 static void _cr_register_tinted(NSImage *img) {
+    if (!img) return;
     if (!g_tintedImages) g_tintedImages = [NSMutableArray array];
-    [g_tintedImages addObject:img];
+    if (![g_tintedImages containsObject:img]) {
+        [g_tintedImages addObject:img];
+    }
+}
+
+- (void)setTemplate:(BOOL)flag {
+    _template = flag;
+    if (flag) {
+        if (_surface) {
+            _cr_tint_surface(_surface, [NSColor labelColor]);
+        }
+        _cr_register_tinted(self);
+    }
 }
 
 void _CRRetintTemplateImages(void) {
@@ -718,8 +741,6 @@ static NSImage *_cr_load_named_image(NSString *name) {
     img.size = NSMakeSize(img.size.width / scale, img.size.height / scale);
     if ([base hasSuffix:@"Template"]) {
         img.template = YES;
-        _cr_tint_surface(img->_surface, [NSColor labelColor]);
-        _cr_register_tinted(img);
     }
     return img;
 }
@@ -803,8 +824,6 @@ static NSImage *_cr_builtin_image(NSString *name) {
             break;
     }
     cairo_destroy(cr);
-    _cr_tint_surface(img->_surface, [NSColor labelColor]);
-    _cr_register_tinted(img);
     img.size = NSMakeSize(16, 16);
     img.template = YES;
     return img;
@@ -822,15 +841,17 @@ static NSImage *_cr_builtin_image(NSString *name) {
         return loaded;
     }
     /* No file for it: a dot, so there is something to see and to click */
-    return [self imageWithSize:NSMakeSize(16, 16)
-                       flipped:NO
-                drawingHandler:^BOOL(NSRect dstRect) {
+    NSImage *dot = [self imageWithSize:NSMakeSize(16, 16)
+                               flipped:NO
+                        drawingHandler:^BOOL(NSRect dstRect) {
         (void)dstRect;
         [[NSColor labelColor] setFill];
         NSBezierPath *p = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(2, 2, 12, 12)];
         [p fill];
         return YES;
     }];
+    dot.template = YES;
+    return dot;
 }
 
 - (CGImageRef)CGImageForProposedRect:(NSRect *)proposedDestRect

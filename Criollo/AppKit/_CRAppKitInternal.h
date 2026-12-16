@@ -6,6 +6,7 @@
 
 extern void _CRGraphicsContextPushCairo(void *cairoCtx, CGFloat height, BOOL flipped);
 extern void _CRGraphicsContextPop(void);
+extern NSString *_CRSystemFontFamily(void);
 extern void _CRAppWindowOpened(void);
 extern void _CRAppWindowClosed(void);
 extern GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidget);
@@ -78,6 +79,7 @@ extern NSWindow *_CRActiveWindow(void);
 - (int)_maxRequestedWidth;
 /* Places this view in its parent (top left origin, in pixels) and allocates its widget */
 - (void)_allocateInParentX:(int)x y:(int)y width:(int)w height:(int)h;
+- (NSView *)_deepestViewContainingGtkWidget:(GtkWidget *)target;
 @end
 
 /* A view whose controls do not fit asks its window for more room */

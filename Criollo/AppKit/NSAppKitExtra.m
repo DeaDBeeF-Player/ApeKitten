@@ -1856,7 +1856,8 @@ static GtkTextTag *_cr_text_tag_for(GtkTextBuffer *buf, NSDictionary *attrs) {
     tag = gtk_text_buffer_create_tag(buf, name, NULL);
     if (font) {
         PangoFontDescription *desc = pango_font_description_new();
-        pango_font_description_set_family(desc, font.fontName ? [font.fontName UTF8String] : "Sans");
+        NSString *fam = font.fontName ?: _CRSystemFontFamily();
+        pango_font_description_set_family(desc, [fam UTF8String]);
         pango_font_description_set_absolute_size(desc, font.pointSize * PANGO_SCALE);
         if (font.isBold) pango_font_description_set_weight(desc, PANGO_WEIGHT_BOLD);
         g_object_set(tag, "font-desc", desc, NULL);

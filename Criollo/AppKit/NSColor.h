@@ -19,6 +19,7 @@
 + (NSColor *)colorWithHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha;
 + (NSColor *)colorWithWhite:(CGFloat)white alpha:(CGFloat)alpha;
 + (NSArray<NSColor *> *)controlAlternatingRowBackgroundColors;
++ (NSArray<NSColor *> *)alternatingContentBackgroundColors;
 
 + (NSColor *)blackColor;
 + (NSColor *)whiteColor;
@@ -51,6 +52,11 @@
 + (NSColor *)controlColor;
 + (NSColor *)controlShadowColor;
 + (NSColor *)controlAccentColor;
++ (NSColor *)unemphasizedSelectedContentBackgroundColor;
++ (NSColor *)secondarySelectedControlColor;
++ (NSColor *)placeholderTextColor;
++ (NSColor *)underPageBackgroundColor;
++ (NSColor *)systemGrayColor;
 
 - (NSColor *)colorWithAlphaComponent:(CGFloat)alpha;
 - (NSColor *)colorUsingColorSpace:(id)space;

@@ -115,6 +115,7 @@ typedef struct { double r, g, b; } _CRRGB;
 
 static BOOL g_themeLoaded = NO;
 static BOOL g_themeDark = NO;
+static NSString *g_themeFontFamily = nil;
 static _CRRGB g_themeWindowBg, g_themeWindowFg, g_themeViewBg, g_themeViewFg, g_themeAccentBg, g_themeAccentFg;
 
 static BOOL _cr_lookup_color(GtkStyleContext *sc, const char *name, _CRRGB *out) {
@@ -208,6 +209,7 @@ static void _cr_load_theme(void) {
         if (s) {
             g_signal_connect(s, "notify::gtk-theme-name", G_CALLBACK(_cr_theme_changed), NULL);
             g_signal_connect(s, "notify::gtk-application-prefer-dark-theme", G_CALLBACK(_cr_theme_changed), NULL);
+            g_signal_connect(s, "notify::gtk-font-name", G_CALLBACK(_cr_theme_changed), NULL);
             if (g_object_class_find_property(G_OBJECT_GET_CLASS(s), "gtk-interface-color-scheme")) {
                 g_signal_connect(s, "notify::gtk-interface-color-scheme", G_CALLBACK(_cr_theme_changed), NULL);
             }
@@ -227,6 +229,23 @@ static void _cr_load_theme(void) {
     _cr_lookup_first(sc, "accent_bg_color", "theme_selected_bg_color", g_themeAccentBg, &g_themeAccentBg);
     _cr_lookup_first(sc, "accent_fg_color", "theme_selected_fg_color", g_themeAccentFg, &g_themeAccentFg);
     g_themeDark = (0.299 * g_themeWindowBg.r + 0.587 * g_themeWindowBg.g + 0.114 * g_themeWindowBg.b) < 0.5;
+    g_themeFontFamily = @"Sans";
+    GtkSettings *fontSettings = gtk_settings_get_default();
+    if (fontSettings) {
+        gchar *fontStr = NULL;
+        g_object_get(fontSettings, "gtk-font-name", &fontStr, NULL);
+        if (fontStr && fontStr[0]) {
+            PangoFontDescription *desc = pango_font_description_from_string(fontStr);
+            if (desc) {
+                const char *fam = pango_font_description_get_family(desc);
+                if (fam && fam[0]) {
+                    g_themeFontFamily = [NSString stringWithUTF8String:fam];
+                }
+                pango_font_description_free(desc);
+            }
+        }
+        g_free(fontStr);
+    }
     g_themeLoaded = YES;
     /* Colours handed out before GTK was up have the defaults: bring them to the real values once */
     static BOOL realLoaded;
@@ -239,6 +258,11 @@ static void _cr_load_theme(void) {
 BOOL _CRThemeIsDark(void) {
     _cr_load_theme();
     return g_themeDark;
+}
+
+NSString *_CRSystemFontFamily(void) {
+    _cr_load_theme();
+    return g_themeFontFamily ?: @"Sans";
 }
 
 static NSColor *_cr_mix(_CRRGB a, _CRRGB b, double f) {
@@ -337,6 +361,10 @@ static NSColor *_cr_dyn(SEL sel, NSColor *(^compute)(void)) {
     return @[ _cr_rgb(g_themeViewBg), _cr_mix(g_themeViewBg, g_themeViewFg, 0.04) ];
 }
 
++ (NSArray<NSColor *> *)alternatingContentBackgroundColors {
+    return [self controlAlternatingRowBackgroundColors];
+}
+
 + (NSColor *)blackColor { return [self colorWithRed:0.0 green:0.0 blue:0.0 alpha:1.0]; }
 + (NSColor *)whiteColor { return [self colorWithRed:1.0 green:1.0 blue:1.0 alpha:1.0]; }
 + (NSColor *)clearColor { return [self colorWithRed:0.0 green:0.0 blue:0.0 alpha:0.0]; }
@@ -366,8 +394,14 @@ static NSColor *_cr_dyn(SEL sel, NSColor *(^compute)(void)) {
 + (NSColor *)alternateSelectedControlTextColor { CR_DYN(_cr_rgb(g_themeAccentFg)); }
 + (NSColor *)gridColor { CR_DYN(_cr_mix(g_themeViewBg, g_themeViewFg, 0.10)); }
 + (NSColor *)headerColor { CR_DYN(_cr_mix(g_themeViewBg, g_themeViewFg, 0.34)); }
++ (NSColor *)headerTextColor { return [self labelColor]; }
 + (NSColor *)controlColor { CR_DYN(_cr_mix(g_themeWindowBg, g_themeWindowFg, 0.06)); }
 + (NSColor *)controlShadowColor { CR_DYN(_cr_mix(g_themeViewBg, g_themeViewFg, 0.40)); }
++ (NSColor *)unemphasizedSelectedContentBackgroundColor { CR_DYN(_cr_mix(g_themeViewBg, g_themeViewFg, 0.22)); }
++ (NSColor *)secondarySelectedControlColor { return [self unemphasizedSelectedContentBackgroundColor]; }
++ (NSColor *)placeholderTextColor { return [self tertiaryLabelColor]; }
++ (NSColor *)underPageBackgroundColor { CR_DYN(_cr_mix(g_themeWindowBg, g_themeWindowFg, 0.08)); }
++ (NSColor *)systemGrayColor { CR_DYN(_cr_mix(g_themeViewBg, g_themeViewFg, 0.50)); }
 
 + (void)_crRefreshDynamic {
     for (NSString *key in [g_dynColors allKeys]) {
@@ -670,7 +704,18 @@ void NSRectFill(NSRect rect) {
 
 /* --- NSFont (Pango-backed) --- */
 
-@implementation NSFont
+@implementation NSFont {
+    NSString *_fontName;
+    BOOL _isSystemFont;
+}
+
+- (NSString *)fontName {
+    return _isSystemFont ? _CRSystemFontFamily() : (_fontName ?: _CRSystemFontFamily());
+}
+
+- (NSString *)familyName {
+    return [self fontName];
+}
 
 + (CGFloat)systemFontSize { return 13.0; }
 + (CGFloat)smallSystemFontSize { return 11.0; }
@@ -684,7 +729,7 @@ void NSRectFill(NSRect rect) {
 
 + (NSFont *)systemFontOfSize:(CGFloat)fontSize {
     NSFont *f = [[NSFont alloc] init];
-    f->_fontName = @"Sans";
+    f->_isSystemFont = YES;
     f->_pointSize = fontSize > 0.0 ? fontSize : [self systemFontSize];
     f->_bold = NO;
     return f;
@@ -698,7 +743,7 @@ void NSRectFill(NSRect rect) {
 
 + (NSFont *)boldSystemFontOfSize:(CGFloat)fontSize {
     NSFont *f = [[NSFont alloc] init];
-    f->_fontName = @"Sans";
+    f->_isSystemFont = YES;
     f->_pointSize = fontSize > 0.0 ? fontSize : [self systemFontSize];
     f->_bold = YES;
     return f;
@@ -726,9 +771,22 @@ void NSRectFill(NSRect rect) {
     return [self systemFontOfSize:(fontSize > 0.0 ? fontSize : 11.0)];
 }
 
++ (NSFont *)menuFontOfSize:(CGFloat)fontSize {
+    return [self systemFontOfSize:(fontSize > 0.0 ? fontSize : [self systemFontSize])];
+}
+
++ (NSFont *)titleBarFontOfSize:(CGFloat)fontSize {
+    return [self boldSystemFontOfSize:(fontSize > 0.0 ? fontSize : [self systemFontSize])];
+}
+
 + (NSFont *)fontWithName:(NSString *)fontName size:(CGFloat)fontSize {
     NSFont *f = [[NSFont alloc] init];
-    f->_fontName = fontName ? [fontName copy] : @"Sans";
+    if (fontName && fontName.length > 0) {
+        f->_fontName = [fontName copy];
+        f->_isSystemFont = NO;
+    } else {
+        f->_isSystemFont = YES;
+    }
     f->_pointSize = fontSize > 0.0 ? fontSize : [self systemFontSize];
     f->_bold = NO;
     return f;
@@ -757,8 +815,9 @@ static PangoLayout *_cr_create_pango_layout(cairo_t *cr, NSString *text, NSDicti
     pango_layout_set_text(layout, text ? [text UTF8String] : "", -1);
 
     NSFont *font = attrs ? [attrs objectForKey:NSFontAttributeName] : nil;
+    NSString *fam = (font && font.fontName) ? font.fontName : _CRSystemFontFamily();
     PangoFontDescription *desc = pango_font_description_new();
-    pango_font_description_set_family(desc, (font && font.fontName) ? [font.fontName UTF8String] : "Sans");
+    pango_font_description_set_family(desc, [fam UTF8String]);
     /* AppKit points are device pixels at 1x. Pango's plain size is in points scaled by the 96/72 screen
        resolution, which made every string a third too large. */
     pango_font_description_set_absolute_size(desc, (font ? font.pointSize : 13.0) * PANGO_SCALE);
@@ -805,13 +864,9 @@ static PangoLayout *_cr_create_pango_layout(cairo_t *cr, NSString *text, NSDicti
     int pw = 0, ph = 0;
     pango_layout_get_pixel_size(layout, &pw, &ph);
 
-    NSColor *color = attrs ? [attrs objectForKey:NSForegroundColorAttributeName] : nil;
+    NSColor *color = (attrs ? [attrs objectForKey:NSForegroundColorAttributeName] : nil) ?: [NSColor labelColor];
     cairo_save(cr);
-    if (color) {
-        cairo_set_source_rgba(cr, color.redComponent, color.greenComponent, color.blueComponent, color.alphaComponent);
-    } else {
-        cairo_set_source_rgba(cr, 0.12, 0.12, 0.12, 1.0);
-    }
+    cairo_set_source_rgba(cr, color.redComponent, color.greenComponent, color.blueComponent, color.alphaComponent);
     if (_cr_context_is_flipped(cr)) {
         cairo_translate(cr, point.x, point.y);
     } else {
@@ -833,15 +888,11 @@ static PangoLayout *_cr_create_pango_layout(cairo_t *cr, NSString *text, NSDicti
     int pw = 0, ph = 0;
     pango_layout_get_pixel_size(layout, &pw, &ph);
 
-    NSColor *color = attrs ? [attrs objectForKey:NSForegroundColorAttributeName] : nil;
+    NSColor *color = (attrs ? [attrs objectForKey:NSForegroundColorAttributeName] : nil) ?: [NSColor labelColor];
     cairo_save(cr);
     cairo_rectangle(cr, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
     cairo_clip(cr);
-    if (color) {
-        cairo_set_source_rgba(cr, color.redComponent, color.greenComponent, color.blueComponent, color.alphaComponent);
-    } else {
-        cairo_set_source_rgba(cr, 0.12, 0.12, 0.12, 1.0);
-    }
+    cairo_set_source_rgba(cr, color.redComponent, color.greenComponent, color.blueComponent, color.alphaComponent);
     /* A single line in a rectangle about one line tall (a table row, a label) is centred vertically: the font
        here has a different line box from the macOS system font that the callers' row heights were made for */
     double dy = 0.0;
