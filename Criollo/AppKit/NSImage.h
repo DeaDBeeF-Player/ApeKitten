@@ -12,6 +12,8 @@
 @property (nonatomic, assign, getter=isTemplate) BOOL template;
 
 + (NSImage *)imageNamed:(NSString *)name;
++ (NSImage *)imageWithSystemSymbolName:(NSString *)name
+              accessibilityDescription:(NSString *)description;
 - (instancetype)initWithSize:(NSSize)size;
 - (instancetype)initWithData:(NSData *)data;
 - (instancetype)initWithContentsOfFile:(NSString *)fileName;

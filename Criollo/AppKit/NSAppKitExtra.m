@@ -2302,7 +2302,8 @@ static gboolean _cr_popover_key_cb(GtkEventControllerKey *c, guint keyval, guint
     if (!fileType || [fileType isEqualToString:@"public.folder"] || [fileType isEqualToString:@"fldr"]) {
         return [NSImage _genericFolderIcon];
     }
-    return [NSImage imageNamed:fileType ?: @"folder"];
+    return [NSImage imageWithSystemSymbolName:fileType accessibilityDescription:nil]
+        ?: [NSImage imageWithSystemSymbolName:@"doc" accessibilityDescription:nil];
 }
 
 - (void)activateFileViewerSelectingURLs:(NSArray<NSURL *> *)fileURLs {

@@ -3,6 +3,7 @@
 #import <cairo.h>
 #import <gdk-pixbuf/gdk-pixbuf.h>
 #import <stdlib.h>
+#import <string.h>
 
 /* --- NSCell --- */
 
@@ -842,57 +843,307 @@ static NSImage *_cr_load_named_image(NSString *name) {
     return img;
 }
 
-/* The simple pictures AppKit has built in, drawn with cairo on a 16 pt image of twice the pixels, in the label
-   colour. Names without a drawing here give nothing (and a dot, see imageNamed:). */
+/* Built-in AppKit system images and SF Symbols, drawn with cairo on a 16 pt @2x (32x32 px) canvas.
+   Template images are drawn in solid black and tinted via `img.template = YES` (which also registers
+   them for dark/light theme re-tinting). Non-template status/folder images keep their own colours. */
+typedef enum {
+    CRImgNone = 0,
+    CRImgAdd,
+    CRImgRemove,
+    CRImgStopProgress,
+    CRImgXMark,
+    CRImgListView,
+    CRImgAction,
+    CRImgMultipleDocuments,
+    CRImgDocument,
+    CRImgCaution,
+    CRImgRefresh,
+    CRImgSearch,
+    CRImgFollowLink,
+    CRImgGoLeft,
+    CRImgGoRight,
+    CRImgChevronUp,
+    CRImgChevronDown,
+    CRImgQuickLook,
+    CRImgShare,
+    CRImgIconView,
+    CRImgColumnView,
+    CRImgFlowView,
+    CRImgPath,
+    CRImgSidebar,
+    CRImgLockLocked,
+    CRImgLockUnlocked,
+    CRImgHome,
+    CRImgBookmarks,
+    CRImgEnterFullScreen,
+    CRImgExitFullScreen,
+    CRImgCheckmark,
+    CRImgFolderTemplate,
+    CRImgFolderSmart,
+    CRImgFolderColor,
+    CRImgTrashEmpty,
+    CRImgTrashFull,
+    CRImgInfo,
+    CRImgAdvanced,
+    CRImgNetwork,
+    CRImgUser,
+    CRImgUserGroup,
+    CRImgComputer,
+    CRImgStatusAvailable,
+    CRImgStatusPartiallyAvailable,
+    CRImgStatusUnavailable,
+    CRImgStatusNone,
+    CRImgPlay,
+    CRImgPause,
+    CRImgStop,
+    CRImgPlayPause,
+    CRImgSkipBack,
+    CRImgSkipAhead,
+    CRImgRewind,
+    CRImgFastForward,
+    CRImgVolumeMute,
+    CRImgVolumeLow,
+    CRImgVolumeMedium,
+    CRImgVolumeHigh,
+} _CRBuiltinImageKind;
+
+static _CRBuiltinImageKind _cr_lookup_builtin_kind(NSString *name) {
+    static const struct { const char *name; _CRBuiltinImageKind kind; } map[] = {
+        /* Standard AppKit NSImageName* */
+        { "NSAddTemplate", CRImgAdd },
+        { "NSRemoveTemplate", CRImgRemove },
+        { "NSStopProgressTemplate", CRImgStopProgress },
+        { "NSStopProgressFreestandingTemplate", CRImgStopProgress },
+        { "NSListViewTemplate", CRImgListView },
+        { "NSActionTemplate", CRImgAction },
+        { "NSPreferencesGeneral", CRImgAction },
+        { "NSMultipleDocuments", CRImgMultipleDocuments },
+        { "NSCaution", CRImgCaution },
+        { "NSInvalidDataFreestandingTemplate", CRImgCaution },
+        { "NSRefreshTemplate", CRImgRefresh },
+        { "NSRefreshFreestandingTemplate", CRImgRefresh },
+        { "NSRevealFreestandingTemplate", CRImgSearch },
+        { "NSFollowLinkFreestandingTemplate", CRImgFollowLink },
+        { "NSGoLeftTemplate", CRImgGoLeft },
+        { "NSGoBackTemplate", CRImgGoLeft },
+        { "NSGoRightTemplate", CRImgGoRight },
+        { "NSGoForwardTemplate", CRImgGoRight },
+        { "NSQuickLookTemplate", CRImgQuickLook },
+        { "NSShareTemplate", CRImgShare },
+        { "NSIconViewTemplate", CRImgIconView },
+        { "NSColumnViewTemplate", CRImgColumnView },
+        { "NSFlowViewTemplate", CRImgFlowView },
+        { "NSPathTemplate", CRImgPath },
+        { "NSLockLockedTemplate", CRImgLockLocked },
+        { "NSLockUnlockedTemplate", CRImgLockUnlocked },
+        { "NSHomeTemplate", CRImgHome },
+        { "NSBookmarksTemplate", CRImgBookmarks },
+        { "NSSmartBadgeTemplate", CRImgFolderSmart },
+        { "NSEnterFullScreenTemplate", CRImgEnterFullScreen },
+        { "NSExitFullScreenTemplate", CRImgExitFullScreen },
+        { "NSMenuOnStateTemplate", CRImgCheckmark },
+        { "NSMenuMixedStateTemplate", CRImgRemove },
+        { "NSFolder", CRImgFolderColor },
+        { "NSFolderBurnable", CRImgFolderColor },
+        { "NSFolderSmart", CRImgFolderSmart },
+        { "NSTrashEmpty", CRImgTrashEmpty },
+        { "NSTrashFull", CRImgTrashFull },
+        { "NSInfo", CRImgInfo },
+        { "NSAdvanced", CRImgAdvanced },
+        { "NSNetwork", CRImgNetwork },
+        { "NSUser", CRImgUser },
+        { "NSUserGroup", CRImgUserGroup },
+        { "NSEveryone", CRImgUserGroup },
+        { "NSComputer", CRImgComputer },
+        { "NSApplicationIcon", CRImgComputer },
+        { "NSStatusAvailable", CRImgStatusAvailable },
+        { "NSStatusPartiallyAvailable", CRImgStatusPartiallyAvailable },
+        { "NSStatusUnavailable", CRImgStatusUnavailable },
+        { "NSStatusNone", CRImgStatusNone },
+        /* TouchBar templates */
+        { "NSTouchBarPlayTemplate", CRImgPlay },
+        { "NSTouchBarPauseTemplate", CRImgPause },
+        { "NSTouchBarPlayPauseTemplate", CRImgPlayPause },
+        { "NSTouchBarSkipBackTemplate", CRImgSkipBack },
+        { "NSTouchBarSkipAheadTemplate", CRImgSkipAhead },
+        { "NSTouchBarRewindTemplate", CRImgRewind },
+        { "NSTouchBarFastForwardTemplate", CRImgFastForward },
+        { "NSTouchBarAddTemplate", CRImgAdd },
+        { "NSTouchBarDeleteTemplate", CRImgTrashEmpty },
+        { "NSTouchBarSearchTemplate", CRImgSearch },
+        { "NSTouchBarFolderTemplate", CRImgFolderTemplate },
+        { "NSTouchBarSidebarTemplate", CRImgSidebar },
+        { "NSTouchBarAudioOutputMuteTemplate", CRImgVolumeMute },
+        { "NSTouchBarAudioOutputVolumeLowTemplate", CRImgVolumeLow },
+        { "NSTouchBarAudioOutputVolumeMediumTemplate", CRImgVolumeMedium },
+        { "NSTouchBarAudioOutputVolumeHighTemplate", CRImgVolumeHigh },
+        { "NSTouchBarGoBackTemplate", CRImgGoLeft },
+        { "NSTouchBarGoForwardTemplate", CRImgGoRight },
+        { "NSTouchBarRefreshTemplate", CRImgRefresh },
+        { "NSTouchBarShareTemplate", CRImgShare },
+        /* SF Symbols */
+        { "plus", CRImgAdd },
+        { "plus.circle", CRImgAdd },
+        { "minus", CRImgRemove },
+        { "minus.circle", CRImgRemove },
+        { "xmark", CRImgXMark },
+        { "xmark.circle", CRImgStopProgress },
+        { "xmark.circle.fill", CRImgStopProgress },
+        { "list.bullet", CRImgListView },
+        { "gearshape", CRImgAction },
+        { "gearshape.fill", CRImgAction },
+        { "gear", CRImgAction },
+        { "doc", CRImgDocument },
+        { "doc.text", CRImgDocument },
+        { "doc.on.doc", CRImgMultipleDocuments },
+        { "exclamationmark.triangle", CRImgCaution },
+        { "exclamationmark.triangle.fill", CRImgCaution },
+        { "info.circle", CRImgInfo },
+        { "info.circle.fill", CRImgInfo },
+        { "magnifyingglass", CRImgSearch },
+        { "arrow.clockwise", CRImgRefresh },
+        { "arrow.counterclockwise", CRImgRefresh },
+        { "arrow.right.circle", CRImgFollowLink },
+        { "chevron.left", CRImgGoLeft },
+        { "arrow.left", CRImgGoLeft },
+        { "chevron.right", CRImgGoRight },
+        { "arrow.right", CRImgGoRight },
+        { "chevron.up", CRImgChevronUp },
+        { "chevron.down", CRImgChevronDown },
+        { "eye", CRImgQuickLook },
+        { "eye.fill", CRImgQuickLook },
+        { "square.and.arrow.up", CRImgShare },
+        { "square.grid.2x2", CRImgIconView },
+        { "rectangle.split.3x1", CRImgColumnView },
+        { "sidebar.left", CRImgSidebar },
+        { "lock", CRImgLockLocked },
+        { "lock.fill", CRImgLockLocked },
+        { "lock.open", CRImgLockUnlocked },
+        { "lock.open.fill", CRImgLockUnlocked },
+        { "house", CRImgHome },
+        { "house.fill", CRImgHome },
+        { "book", CRImgBookmarks },
+        { "bookmark", CRImgBookmarks },
+        { "folder", CRImgFolderTemplate },
+        { "folder.fill", CRImgFolderTemplate },
+        { "folder.badge.gearshape", CRImgFolderSmart },
+        { "trash", CRImgTrashEmpty },
+        { "trash.fill", CRImgTrashFull },
+        { "globe", CRImgNetwork },
+        { "network", CRImgNetwork },
+        { "person", CRImgUser },
+        { "person.fill", CRImgUser },
+        { "person.2", CRImgUserGroup },
+        { "person.2.fill", CRImgUserGroup },
+        { "person.3", CRImgUserGroup },
+        { "desktopcomputer", CRImgComputer },
+        { "checkmark", CRImgCheckmark },
+        { "play", CRImgPlay },
+        { "play.fill", CRImgPlay },
+        { "pause", CRImgPause },
+        { "pause.fill", CRImgPause },
+        { "stop", CRImgStop },
+        { "stop.fill", CRImgStop },
+        { "playpause", CRImgPlayPause },
+        { "playpause.fill", CRImgPlayPause },
+        { "backward.end", CRImgSkipBack },
+        { "backward.end.fill", CRImgSkipBack },
+        { "forward.end", CRImgSkipAhead },
+        { "forward.end.fill", CRImgSkipAhead },
+        { "backward", CRImgRewind },
+        { "backward.fill", CRImgRewind },
+        { "forward", CRImgFastForward },
+        { "forward.fill", CRImgFastForward },
+        { "speaker.slash", CRImgVolumeMute },
+        { "speaker.slash.fill", CRImgVolumeMute },
+        { "speaker.fill", CRImgVolumeLow },
+        { "speaker.wave.1", CRImgVolumeLow },
+        { "speaker.wave.2", CRImgVolumeMedium },
+        { "speaker.wave.3", CRImgVolumeHigh },
+        { "arrow.up.left.and.arrow.down.right", CRImgEnterFullScreen },
+        { "arrow.down.right.and.arrow.up.left", CRImgExitFullScreen },
+        { "sliders.horizontal", CRImgAdvanced },
+    };
+    const char *utf8 = [name UTF8String];
+    if (!utf8) return CRImgNone;
+    size_t count = sizeof(map) / sizeof(map[0]);
+    for (size_t i = 0; i < count; i++) {
+        if (strcmp(utf8, map[i].name) == 0) return map[i].kind;
+    }
+    return CRImgNone;
+}
+
+static void _cr_draw_speaker_cone(cairo_t *cr) {
+    cairo_move_to(cr, 5, 12.5);
+    cairo_line_to(cr, 10, 12.5);
+    cairo_line_to(cr, 16, 7.5);
+    cairo_line_to(cr, 16, 24.5);
+    cairo_line_to(cr, 10, 19.5);
+    cairo_line_to(cr, 5, 19.5);
+    cairo_close_path(cr);
+    cairo_fill(cr);
+}
+
+static void _cr_draw_status_dot(cairo_t *cr, double r, double g, double b) {
+    cairo_arc(cr, 16, 16, 9.5, 0, 2.0 * M_PI);
+    cairo_set_source_rgb(cr, r, g, b);
+    cairo_fill_preserve(cr);
+    cairo_set_source_rgba(cr, 0, 0, 0, 0.22);
+    cairo_set_line_width(cr, 1.5);
+    cairo_stroke(cr);
+}
+
 static NSImage *_cr_builtin_image(NSString *name) {
-    int kind = 0;
-    if ([name isEqualToString:@"NSAddTemplate"]) kind = 1;
-    else if ([name isEqualToString:@"NSRemoveTemplate"]) kind = 2;
-    else if ([name isEqualToString:@"NSStopProgressTemplate"]) kind = 3;
-    else if ([name isEqualToString:@"NSListViewTemplate"]) kind = 4;
-    else if ([name isEqualToString:@"NSActionTemplate"]) kind = 5;
-    else if ([name isEqualToString:@"NSMultipleDocuments"]) kind = 6;
-    else if ([name isEqualToString:@"NSCaution"]) kind = 7;
-    if (!kind) return nil;
+    _CRBuiltinImageKind kind = _cr_lookup_builtin_kind(name);
+    if (kind == CRImgNone) return nil;
+    if (kind == CRImgFolderColor) return [NSImage _genericFolderIcon];
 
     NSImage *img = [[NSImage alloc] initWithSize:NSMakeSize(32, 32)];
     if (!img->_surface) return nil;
     cairo_t *cr = cairo_create(img->_surface);
     cairo_set_line_width(cr, 2.4);
     cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    BOOL isTemplate = YES;
+
     switch (kind) {
-        case 1: /* + */
+        case CRImgAdd: /* + */
             cairo_move_to(cr, 8, 16); cairo_line_to(cr, 24, 16);
             cairo_move_to(cr, 16, 8); cairo_line_to(cr, 16, 24);
             cairo_stroke(cr);
             break;
-        case 2: /* - */
+        case CRImgRemove: /* - */
             cairo_move_to(cr, 8, 16); cairo_line_to(cr, 24, 16);
             cairo_stroke(cr);
             break;
-        case 3: /* x in a circle */
-            cairo_arc(cr, 16, 16, 11, 0, 6.2832);
+        case CRImgStopProgress: /* x in a circle */
+            cairo_arc(cr, 16, 16, 11, 0, 2.0 * M_PI);
             cairo_stroke(cr);
             cairo_move_to(cr, 11.5, 11.5); cairo_line_to(cr, 20.5, 20.5);
             cairo_move_to(cr, 20.5, 11.5); cairo_line_to(cr, 11.5, 20.5);
             cairo_stroke(cr);
             break;
-        case 4: /* list */
+        case CRImgXMark: /* x */
+            cairo_move_to(cr, 9, 9); cairo_line_to(cr, 23, 23);
+            cairo_move_to(cr, 23, 9); cairo_line_to(cr, 9, 23);
+            cairo_stroke(cr);
+            break;
+        case CRImgListView: /* list */
             for (int i = 0; i < 3; i++) {
-                cairo_arc(cr, 8, 9 + i * 7, 1.4, 0, 6.2832); cairo_fill(cr);
+                cairo_arc(cr, 8, 9 + i * 7, 1.4, 0, 2.0 * M_PI); cairo_fill(cr);
                 cairo_move_to(cr, 13, 9 + i * 7); cairo_line_to(cr, 25, 9 + i * 7);
                 cairo_stroke(cr);
             }
             break;
-        case 5: { /* a gear: a body with 8 trapezoid teeth and a hole */
+        case CRImgAction: { /* a gear: a body with 8 trapezoid teeth and a hole */
             const int teeth = 8;
             const double rOuter = 13.0, rRoot = 9.6, rHole = 4.3;
-            const double pitch = 6.2832 / teeth;
+            const double pitch = 2.0 * M_PI / teeth;
             for (int i = 0; i < teeth; i++) {
                 double a = i * pitch;
-                /* root, tooth flank up, tooth top, tooth flank down; the tooth top is 40% of the pitch */
                 double pts[4][2] = {
-                    { a - pitch * 0.30, rRoot }, { a - pitch * 0.18, rOuter }, { a + pitch * 0.18, rOuter }, { a + pitch * 0.30, rRoot },
+                    { a - pitch * 0.30, rRoot }, { a - pitch * 0.18, rOuter },
+                    { a + pitch * 0.18, rOuter }, { a + pitch * 0.30, rRoot },
                 };
                 for (int k = 0; k < 4; k++) {
                     double x = 16 + pts[k][1] * __builtin_cos(pts[k][0]);
@@ -902,34 +1153,392 @@ static NSImage *_cr_builtin_image(NSString *name) {
             }
             cairo_close_path(cr);
             cairo_new_sub_path(cr);
-            cairo_arc(cr, 16, 16, rHole, 0, 6.2832);
+            cairo_arc(cr, 16, 16, rHole, 0, 2.0 * M_PI);
             cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
             cairo_fill(cr);
             break;
         }
-        case 6: /* two sheets */
+        case CRImgMultipleDocuments: /* two sheets */
             cairo_set_line_width(cr, 2.0);
             cairo_rectangle(cr, 6, 9, 14, 17); cairo_stroke(cr);
             cairo_rectangle(cr, 12, 5, 14, 17); cairo_stroke(cr);
             break;
-        case 7: /* a warning triangle */
-            cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+        case CRImgDocument: /* single sheet with folded corner */
+            cairo_set_line_width(cr, 2.0);
+            cairo_move_to(cr, 8, 5); cairo_line_to(cr, 19, 5);
+            cairo_line_to(cr, 24, 10); cairo_line_to(cr, 24, 27);
+            cairo_line_to(cr, 8, 27); cairo_close_path(cr);
+            cairo_stroke(cr);
+            cairo_move_to(cr, 19, 5); cairo_line_to(cr, 19, 10); cairo_line_to(cr, 24, 10);
+            cairo_stroke(cr);
+            cairo_move_to(cr, 11.5, 15.5); cairo_line_to(cr, 20.5, 15.5);
+            cairo_move_to(cr, 11.5, 20.5); cairo_line_to(cr, 18.5, 20.5);
+            cairo_stroke(cr);
+            break;
+        case CRImgCaution: /* warning triangle */
             cairo_move_to(cr, 16, 5); cairo_line_to(cr, 28, 26); cairo_line_to(cr, 4, 26); cairo_close_path(cr);
             cairo_stroke(cr);
             cairo_move_to(cr, 16, 12); cairo_line_to(cr, 16, 19); cairo_stroke(cr);
-            cairo_arc(cr, 16, 22.5, 1.3, 0, 6.2832); cairo_fill(cr);
+            cairo_arc(cr, 16, 22.5, 1.3, 0, 2.0 * M_PI); cairo_fill(cr);
+            break;
+        case CRImgRefresh: /* circular arrow */
+            cairo_arc(cr, 16, 16, 9.5, -0.35 * M_PI, 1.35 * M_PI);
+            cairo_stroke(cr);
+            cairo_move_to(cr, 18.5, 3.5);
+            cairo_line_to(cr, 23.5, 8.5);
+            cairo_line_to(cr, 17.5, 11.0);
+            cairo_stroke(cr);
+            break;
+        case CRImgSearch: /* magnifying glass */
+            cairo_arc(cr, 13.5, 13.5, 7.5, 0, 2.0 * M_PI);
+            cairo_stroke(cr);
+            cairo_move_to(cr, 19.2, 19.2); cairo_line_to(cr, 26.5, 26.5);
+            cairo_stroke(cr);
+            break;
+        case CRImgFollowLink: /* right arrow in circle */
+            cairo_set_line_width(cr, 2.0);
+            cairo_arc(cr, 16, 16, 11.0, 0, 2.0 * M_PI);
+            cairo_stroke(cr);
+            cairo_move_to(cr, 10.5, 16); cairo_line_to(cr, 21.0, 16);
+            cairo_move_to(cr, 16.5, 11.5); cairo_line_to(cr, 21.5, 16); cairo_line_to(cr, 16.5, 20.5);
+            cairo_stroke(cr);
+            break;
+        case CRImgGoLeft:
+            cairo_move_to(cr, 20, 7); cairo_line_to(cr, 11, 16); cairo_line_to(cr, 20, 25);
+            cairo_stroke(cr);
+            break;
+        case CRImgGoRight:
+            cairo_move_to(cr, 12, 7); cairo_line_to(cr, 21, 16); cairo_line_to(cr, 12, 25);
+            cairo_stroke(cr);
+            break;
+        case CRImgChevronUp:
+            cairo_move_to(cr, 7, 20); cairo_line_to(cr, 16, 11); cairo_line_to(cr, 25, 20);
+            cairo_stroke(cr);
+            break;
+        case CRImgChevronDown:
+            cairo_move_to(cr, 7, 12); cairo_line_to(cr, 16, 21); cairo_line_to(cr, 25, 12);
+            cairo_stroke(cr);
+            break;
+        case CRImgQuickLook: /* eye */
+            cairo_set_line_width(cr, 2.2);
+            cairo_move_to(cr, 4, 16);
+            cairo_curve_to(cr, 9.5, 7.5, 22.5, 7.5, 28, 16);
+            cairo_curve_to(cr, 22.5, 24.5, 9.5, 24.5, 4, 16);
+            cairo_stroke(cr);
+            cairo_arc(cr, 16, 16, 4.0, 0, 2.0 * M_PI);
+            cairo_fill(cr);
+            break;
+        case CRImgShare: /* box with upward arrow */
+            cairo_set_line_width(cr, 2.2);
+            cairo_move_to(cr, 11.5, 13); cairo_line_to(cr, 7.5, 13);
+            cairo_line_to(cr, 7.5, 26.5); cairo_line_to(cr, 24.5, 26.5);
+            cairo_line_to(cr, 24.5, 13); cairo_line_to(cr, 20.5, 13);
+            cairo_stroke(cr);
+            cairo_move_to(cr, 16, 19.5); cairo_line_to(cr, 16, 5.5);
+            cairo_move_to(cr, 11.5, 10); cairo_line_to(cr, 16, 5.5); cairo_line_to(cr, 20.5, 10);
+            cairo_stroke(cr);
+            break;
+        case CRImgIconView: /* 2x2 grid */
+            cairo_set_line_width(cr, 2.0);
+            cairo_rectangle(cr, 6, 6, 8, 8);
+            cairo_rectangle(cr, 18, 6, 8, 8);
+            cairo_rectangle(cr, 6, 18, 8, 8);
+            cairo_rectangle(cr, 18, 18, 8, 8);
+            cairo_stroke(cr);
+            break;
+        case CRImgColumnView: /* 3-column rectangle */
+            cairo_set_line_width(cr, 2.0);
+            cairo_rectangle(cr, 4.5, 6.5, 23, 19);
+            cairo_move_to(cr, 12.2, 6.5); cairo_line_to(cr, 12.2, 25.5);
+            cairo_move_to(cr, 19.8, 6.5); cairo_line_to(cr, 19.8, 25.5);
+            cairo_stroke(cr);
+            break;
+        case CRImgFlowView: /* cover flow */
+            cairo_set_line_width(cr, 2.0);
+            cairo_rectangle(cr, 10.5, 7, 11, 18);
+            cairo_move_to(cr, 6, 10); cairo_line_to(cr, 6, 22);
+            cairo_move_to(cr, 26, 10); cairo_line_to(cr, 26, 22);
+            cairo_stroke(cr);
+            break;
+        case CRImgPath: /* path bar */
+            cairo_set_line_width(cr, 2.0);
+            cairo_rectangle(cr, 4.5, 10.5, 23, 11);
+            cairo_move_to(cr, 11, 13.5); cairo_line_to(cr, 13.5, 16); cairo_line_to(cr, 11, 18.5);
+            cairo_move_to(cr, 18.5, 13.5); cairo_line_to(cr, 21, 16); cairo_line_to(cr, 18.5, 18.5);
+            cairo_stroke(cr);
+            break;
+        case CRImgSidebar: /* sidebar toggle */
+            cairo_set_line_width(cr, 2.0);
+            cairo_rectangle(cr, 4.5, 6.5, 23, 19);
+            cairo_move_to(cr, 12.5, 6.5); cairo_line_to(cr, 12.5, 25.5);
+            cairo_move_to(cr, 7.2, 11.5); cairo_line_to(cr, 9.8, 11.5);
+            cairo_move_to(cr, 7.2, 16.0); cairo_line_to(cr, 9.8, 16.0);
+            cairo_move_to(cr, 7.2, 20.5); cairo_line_to(cr, 9.8, 20.5);
+            cairo_stroke(cr);
+            break;
+        case CRImgLockLocked:
+            cairo_set_line_width(cr, 2.2);
+            cairo_arc(cr, 16, 11.5, 5.0, M_PI, 2.0 * M_PI);
+            cairo_move_to(cr, 11, 11.5); cairo_line_to(cr, 11, 15.5);
+            cairo_move_to(cr, 21, 11.5); cairo_line_to(cr, 21, 15.5);
+            cairo_stroke(cr);
+            cairo_rectangle(cr, 7.5, 15.5, 17, 11.5);
+            cairo_stroke(cr);
+            cairo_arc(cr, 16, 21, 1.8, 0, 2.0 * M_PI);
+            cairo_fill(cr);
+            break;
+        case CRImgLockUnlocked:
+            cairo_set_line_width(cr, 2.2);
+            cairo_arc(cr, 20, 10.0, 5.0, M_PI, 2.0 * M_PI);
+            cairo_move_to(cr, 15, 10.0); cairo_line_to(cr, 15, 15.5);
+            cairo_stroke(cr);
+            cairo_rectangle(cr, 6.5, 15.5, 17, 11.5);
+            cairo_stroke(cr);
+            cairo_arc(cr, 15, 21, 1.8, 0, 2.0 * M_PI);
+            cairo_fill(cr);
+            break;
+        case CRImgHome:
+            cairo_set_line_width(cr, 2.2);
+            cairo_move_to(cr, 4.5, 16); cairo_line_to(cr, 16, 5.5); cairo_line_to(cr, 27.5, 16);
+            cairo_stroke(cr);
+            cairo_move_to(cr, 8.5, 14.5); cairo_line_to(cr, 8.5, 26);
+            cairo_line_to(cr, 23.5, 26); cairo_line_to(cr, 23.5, 14.5);
+            cairo_stroke(cr);
+            cairo_rectangle(cr, 13.5, 19, 5, 7);
+            cairo_stroke(cr);
+            break;
+        case CRImgBookmarks: /* open book */
+            cairo_set_line_width(cr, 2.0);
+            cairo_move_to(cr, 16, 10); cairo_line_to(cr, 5, 8); cairo_line_to(cr, 5, 23.5); cairo_line_to(cr, 16, 25.5);
+            cairo_line_to(cr, 27, 23.5); cairo_line_to(cr, 27, 8); cairo_close_path(cr);
+            cairo_move_to(cr, 16, 10); cairo_line_to(cr, 16, 25.5);
+            cairo_stroke(cr);
+            break;
+        case CRImgEnterFullScreen:
+            cairo_move_to(cr, 18.5, 13.5); cairo_line_to(cr, 25.5, 6.5);
+            cairo_move_to(cr, 19.5, 6.5); cairo_line_to(cr, 25.5, 6.5); cairo_line_to(cr, 25.5, 12.5);
+            cairo_move_to(cr, 13.5, 18.5); cairo_line_to(cr, 6.5, 25.5);
+            cairo_move_to(cr, 6.5, 19.5); cairo_line_to(cr, 6.5, 25.5); cairo_line_to(cr, 12.5, 25.5);
+            cairo_stroke(cr);
+            break;
+        case CRImgExitFullScreen:
+            cairo_move_to(cr, 25.5, 6.5); cairo_line_to(cr, 18.5, 13.5);
+            cairo_move_to(cr, 18.5, 7.5); cairo_line_to(cr, 18.5, 13.5); cairo_line_to(cr, 24.5, 13.5);
+            cairo_move_to(cr, 6.5, 25.5); cairo_line_to(cr, 13.5, 18.5);
+            cairo_move_to(cr, 7.5, 18.5); cairo_line_to(cr, 13.5, 18.5); cairo_line_to(cr, 13.5, 24.5);
+            cairo_stroke(cr);
+            break;
+        case CRImgCheckmark:
+            cairo_move_to(cr, 7, 17); cairo_line_to(cr, 13.5, 23.5); cairo_line_to(cr, 25, 9.5);
+            cairo_stroke(cr);
+            break;
+        case CRImgFolderTemplate:
+            cairo_set_line_width(cr, 2.0);
+            cairo_move_to(cr, 4.5, 8.5); cairo_line_to(cr, 13, 8.5);
+            cairo_line_to(cr, 15.5, 11.5); cairo_line_to(cr, 27.5, 11.5);
+            cairo_line_to(cr, 27.5, 25); cairo_line_to(cr, 4.5, 25);
+            cairo_close_path(cr);
+            cairo_stroke(cr);
+            break;
+        case CRImgFolderSmart:
+            cairo_set_line_width(cr, 2.0);
+            cairo_move_to(cr, 4.5, 8.5); cairo_line_to(cr, 13, 8.5);
+            cairo_line_to(cr, 15.5, 11.5); cairo_line_to(cr, 27.5, 11.5);
+            cairo_line_to(cr, 27.5, 25); cairo_line_to(cr, 4.5, 25);
+            cairo_close_path(cr);
+            cairo_stroke(cr);
+            cairo_arc(cr, 16, 18.2, 3.2, 0, 2.0 * M_PI);
+            cairo_stroke(cr);
+            break;
+        case CRImgTrashEmpty:
+        case CRImgTrashFull:
+            cairo_set_line_width(cr, 2.0);
+            cairo_move_to(cr, 6.5, 9.5); cairo_line_to(cr, 25.5, 9.5);
+            cairo_move_to(cr, 12.5, 9.5); cairo_line_to(cr, 12.5, 6.5);
+            cairo_line_to(cr, 19.5, 6.5); cairo_line_to(cr, 19.5, 9.5);
+            cairo_move_to(cr, 9, 9.5); cairo_line_to(cr, 10.5, 26);
+            cairo_line_to(cr, 21.5, 26); cairo_line_to(cr, 23, 9.5);
+            cairo_move_to(cr, 13.8, 13.5); cairo_line_to(cr, 14.2, 22.5);
+            cairo_move_to(cr, 18.2, 13.5); cairo_line_to(cr, 17.8, 22.5);
+            if (kind == CRImgTrashFull) {
+                cairo_move_to(cr, 11, 14); cairo_line_to(cr, 21, 14);
+                cairo_move_to(cr, 11.5, 18.5); cairo_line_to(cr, 20.5, 18.5);
+            }
+            cairo_stroke(cr);
+            break;
+        case CRImgInfo: /* i in circle */
+            cairo_set_line_width(cr, 2.2);
+            cairo_arc(cr, 16, 16, 11.2, 0, 2.0 * M_PI);
+            cairo_stroke(cr);
+            cairo_arc(cr, 16, 10.5, 1.4, 0, 2.0 * M_PI);
+            cairo_fill(cr);
+            cairo_move_to(cr, 16, 14.5); cairo_line_to(cr, 16, 22.5);
+            cairo_stroke(cr);
+            break;
+        case CRImgAdvanced: { /* 3 horizontal sliders */
+            cairo_set_line_width(cr, 2.0);
+            const double ys[3] = { 9.0, 16.0, 23.0 };
+            const double ks[3] = { 12.0, 20.5, 14.0 };
+            for (int i = 0; i < 3; i++) {
+                cairo_move_to(cr, 5.5, ys[i]); cairo_line_to(cr, ks[i] - 2.6, ys[i]);
+                cairo_move_to(cr, ks[i] + 2.6, ys[i]); cairo_line_to(cr, 26.5, ys[i]);
+                cairo_stroke(cr);
+                cairo_arc(cr, ks[i], ys[i], 2.4, 0, 2.0 * M_PI);
+                cairo_fill(cr);
+            }
+            break;
+        }
+        case CRImgNetwork: /* globe */
+            cairo_set_line_width(cr, 2.0);
+            cairo_arc(cr, 16, 16, 11.0, 0, 2.0 * M_PI);
+            cairo_move_to(cr, 5, 16); cairo_line_to(cr, 27, 16);
+            cairo_move_to(cr, 16, 5); cairo_line_to(cr, 16, 27);
+            cairo_stroke(cr);
+            cairo_save(cr);
+            cairo_translate(cr, 16, 16);
+            cairo_scale(cr, 0.52, 1.0);
+            cairo_arc(cr, 0, 0, 11.0, 0, 2.0 * M_PI);
+            cairo_restore(cr);
+            cairo_stroke(cr);
+            break;
+        case CRImgUser:
+            cairo_set_line_width(cr, 2.2);
+            cairo_arc(cr, 16, 11, 4.5, 0, 2.0 * M_PI);
+            cairo_stroke(cr);
+            cairo_arc(cr, 16, 27.5, 9.0, M_PI, 2.0 * M_PI);
+            cairo_stroke(cr);
+            break;
+        case CRImgUserGroup:
+            cairo_set_line_width(cr, 2.0);
+            cairo_arc(cr, 12.5, 11.5, 4.0, 0, 2.0 * M_PI);
+            cairo_stroke(cr);
+            cairo_arc(cr, 12.5, 26.5, 7.5, M_PI, 2.0 * M_PI);
+            cairo_stroke(cr);
+            cairo_arc(cr, 21.5, 12.5, 3.2, 0, 2.0 * M_PI);
+            cairo_stroke(cr);
+            cairo_arc(cr, 21.5, 26.0, 6.0, 1.25 * M_PI, 2.0 * M_PI);
+            cairo_stroke(cr);
+            break;
+        case CRImgComputer:
+            cairo_set_line_width(cr, 2.0);
+            cairo_rectangle(cr, 4.5, 6.5, 23, 15.5);
+            cairo_move_to(cr, 16, 22); cairo_line_to(cr, 16, 26);
+            cairo_move_to(cr, 10, 26); cairo_line_to(cr, 22, 26);
+            cairo_stroke(cr);
+            break;
+        case CRImgStatusAvailable:
+            _cr_draw_status_dot(cr, 0.20, 0.78, 0.35);
+            isTemplate = NO;
+            break;
+        case CRImgStatusPartiallyAvailable:
+            _cr_draw_status_dot(cr, 0.96, 0.72, 0.12);
+            isTemplate = NO;
+            break;
+        case CRImgStatusUnavailable:
+            _cr_draw_status_dot(cr, 0.92, 0.26, 0.24);
+            isTemplate = NO;
+            break;
+        case CRImgStatusNone:
+            _cr_draw_status_dot(cr, 0.62, 0.62, 0.65);
+            isTemplate = NO;
+            break;
+        case CRImgPlay:
+            cairo_move_to(cr, 10, 7); cairo_line_to(cr, 25, 16); cairo_line_to(cr, 10, 25);
+            cairo_close_path(cr);
+            cairo_fill(cr);
+            break;
+        case CRImgPause:
+            cairo_rectangle(cr, 9, 7, 5, 18);
+            cairo_rectangle(cr, 18, 7, 5, 18);
+            cairo_fill(cr);
+            break;
+        case CRImgStop:
+            cairo_rectangle(cr, 8.5, 8.5, 15, 15);
+            cairo_fill(cr);
+            break;
+        case CRImgPlayPause:
+            cairo_move_to(cr, 5, 9); cairo_line_to(cr, 16, 16); cairo_line_to(cr, 5, 23);
+            cairo_close_path(cr);
+            cairo_rectangle(cr, 18.5, 9, 3.2, 14);
+            cairo_rectangle(cr, 23.8, 9, 3.2, 14);
+            cairo_fill(cr);
+            break;
+        case CRImgSkipBack:
+            cairo_rectangle(cr, 7, 8, 3.2, 16);
+            cairo_move_to(cr, 24.5, 8); cairo_line_to(cr, 11.5, 16); cairo_line_to(cr, 24.5, 24);
+            cairo_close_path(cr);
+            cairo_fill(cr);
+            break;
+        case CRImgSkipAhead:
+            cairo_move_to(cr, 7.5, 8); cairo_line_to(cr, 20.5, 16); cairo_line_to(cr, 7.5, 24);
+            cairo_close_path(cr);
+            cairo_rectangle(cr, 21.8, 8, 3.2, 16);
+            cairo_fill(cr);
+            break;
+        case CRImgRewind:
+            cairo_move_to(cr, 16, 9); cairo_line_to(cr, 5, 16); cairo_line_to(cr, 16, 23); cairo_close_path(cr);
+            cairo_move_to(cr, 27, 9); cairo_line_to(cr, 16, 16); cairo_line_to(cr, 27, 23); cairo_close_path(cr);
+            cairo_fill(cr);
+            break;
+        case CRImgFastForward:
+            cairo_move_to(cr, 5, 9); cairo_line_to(cr, 16, 16); cairo_line_to(cr, 5, 23); cairo_close_path(cr);
+            cairo_move_to(cr, 16, 9); cairo_line_to(cr, 27, 16); cairo_line_to(cr, 16, 23); cairo_close_path(cr);
+            cairo_fill(cr);
+            break;
+        case CRImgVolumeMute:
+            _cr_draw_speaker_cone(cr);
+            cairo_move_to(cr, 20, 12.5); cairo_line_to(cr, 26.5, 19.5);
+            cairo_move_to(cr, 26.5, 12.5); cairo_line_to(cr, 20, 19.5);
+            cairo_stroke(cr);
+            break;
+        case CRImgVolumeLow:
+        case CRImgVolumeMedium:
+        case CRImgVolumeHigh: {
+            _cr_draw_speaker_cone(cr);
+            int waves = (kind == CRImgVolumeLow) ? 1 : (kind == CRImgVolumeMedium ? 2 : 3);
+            cairo_set_line_width(cr, 2.0);
+            for (int i = 0; i < waves; i++) {
+                double r = 4.2 + i * 3.4;
+                cairo_new_sub_path(cr);
+                cairo_arc(cr, 16.5, 16, r, -0.32 * M_PI, 0.32 * M_PI);
+                cairo_stroke(cr);
+            }
+            break;
+        }
+        case CRImgFolderColor:
+        case CRImgNone:
             break;
     }
     cairo_destroy(cr);
+    cairo_surface_flush(img->_surface);
     img.size = NSMakeSize(16, 16);
-    img.template = YES;
+    img.template = isTemplate;
+    return img;
+}
+
+static NSMutableDictionary<NSString *, NSImage *> *_cr_image_cache(void) {
+    static NSMutableDictionary<NSString *, NSImage *> *cache;
+    if (!cache) cache = [NSMutableDictionary dictionary];
+    return cache;
+}
+
++ (NSImage *)imageWithSystemSymbolName:(NSString *)name
+              accessibilityDescription:(NSString *)description {
+    (void)description;
+    if (!name || name.length == 0) return nil;
+    NSMutableDictionary<NSString *, NSImage *> *cache = _cr_image_cache();
+    NSImage *cached = cache[name];
+    if (cached) return cached;
+    NSImage *img = _cr_builtin_image(name);
+    if (img) {
+        cache[name] = img;
+    }
     return img;
 }
 
 + (NSImage *)imageNamed:(NSString *)name {
     if (!name || name.length == 0) return nil;
-    static NSMutableDictionary<NSString *, NSImage *> *cache;
-    if (!cache) cache = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString *, NSImage *> *cache = _cr_image_cache();
     NSImage *cached = cache[name];
     if (cached) return cached;
     NSImage *loaded = _cr_load_named_image(name) ?: _cr_builtin_image(name);
