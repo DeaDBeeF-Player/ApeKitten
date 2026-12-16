@@ -1060,6 +1060,176 @@ static void test_search_field_and_image_button(void) {
     ASSERT_TRUE(width > 0 && width <= 20);
 }
 
+@interface NSWindow (CRTestWidget)
+- (GtkWidget *)_gtkWindowWidget;
+@end
+
+static NSWindow *sheet_test_window(void) {
+    return [[NSWindow alloc] initWithContentRect:NSMakeRect(0.0, 0.0, 300.0, 200.0)
+                                       styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                                         backing:NSBackingStoreBuffered
+                                           defer:NO];
+}
+
+#define GTK_WIN(w) GTK_WINDOW([(w) _gtkWindowWidget])
+
+static void test_sheet_ends_with_its_return_code(void) {
+    [NSApplication sharedApplication];
+    NSWindow *parent = sheet_test_window();
+    NSWindow *other = sheet_test_window();
+    NSWindow *sheet = sheet_test_window();
+    sheet.title = @"Window";
+    [other makeKeyAndOrderFront:nil];
+    [parent makeKeyAndOrderFront:nil];
+
+    __block int calls = 0;
+    __block NSModalResponse code = -1;
+    void (^handler)(NSModalResponse) = ^(NSModalResponse returnCode) {
+        calls++;
+        code = returnCode;
+    };
+    [parent beginSheet:sheet completionHandler:handler];
+    pump_events(5);
+    ASSERT_EQ(calls, 0); /* not before the sheet ends */
+    ASSERT_TRUE(sheet.isVisible);
+    ASSERT_TRUE(sheet.sheetParent == parent);
+    ASSERT_TRUE(parent.attachedSheet == sheet);
+    /* attached to its parent and modal to it, without blocking other windows */
+    ASSERT_TRUE(gtk_window_get_modal(GTK_WIN(sheet)));
+    ASSERT_TRUE(gtk_window_get_transient_for(GTK_WIN(sheet)) == GTK_WIN(parent));
+    ASSERT_TRUE(gtk_window_get_group(GTK_WIN(sheet)) == gtk_window_get_group(GTK_WIN(parent)));
+    ASSERT_TRUE(gtk_window_get_group(GTK_WIN(other)) != gtk_window_get_group(GTK_WIN(parent)));
+    ASSERT_STR_EQ(gtk_window_get_title(GTK_WIN(sheet)), "");
+
+    /* a window with a sheet cannot be closed by the user */
+    [parent performClose:nil];
+    ASSERT_TRUE(parent.isVisible);
+
+    [parent endSheet:sheet returnCode:NSModalResponseOK];
+    ASSERT_EQ(calls, 1);
+    ASSERT_EQ(code, NSModalResponseOK);
+    ASSERT_TRUE(!sheet.isVisible);
+    ASSERT_TRUE(sheet.sheetParent == nil);
+    ASSERT_TRUE(parent.attachedSheet == nil);
+    ASSERT_TRUE(!gtk_window_get_modal(GTK_WIN(sheet)));
+    ASSERT_TRUE(!gtk_window_has_group(GTK_WIN(parent)));
+    ASSERT_STR_EQ(gtk_window_get_title(GTK_WIN(sheet)), "Window");
+    [parent endSheet:sheet returnCode:NSModalResponseOK]; /* ended already: nothing */
+    ASSERT_EQ(calls, 1);
+
+    /* the older API, which names no parent */
+    [parent beginSheet:sheet completionHandler:handler];
+    [NSApp endSheet:sheet returnCode:NSModalResponseCancel];
+    ASSERT_EQ(calls, 2);
+    ASSERT_EQ(code, NSModalResponseCancel);
+    [parent beginSheet:sheet completionHandler:handler];
+    [NSApp endSheet:sheet];
+    ASSERT_EQ(calls, 3);
+    ASSERT_EQ(code, NSModalResponseStop);
+
+    /* a sheet which the program closes, or whose parent it closes, ends without an answer */
+    [parent beginSheet:sheet completionHandler:handler];
+    [sheet close];
+    ASSERT_EQ(calls, 4);
+    ASSERT_EQ(code, NSModalResponseStop);
+    [parent beginSheet:sheet completionHandler:handler];
+    [parent close];
+    ASSERT_EQ(calls, 5);
+    ASSERT_EQ(code, NSModalResponseStop);
+    ASSERT_TRUE(!sheet.isVisible);
+    ASSERT_TRUE(!parent.isVisible);
+}
+
+@interface TestSheetCancelTarget : NSObject
+@property (nonatomic, weak) NSWindow *sheet;
+@property (nonatomic, assign) int presses;
+- (void)cancel:(id)sender;
+@end
+
+@implementation TestSheetCancelTarget
+- (void)cancel:(id)sender {
+    (void)sender;
+    _presses++;
+    [NSApp endSheet:self.sheet returnCode:NSModalResponseCancel];
+}
+@end
+
+static void test_sheet_closed_by_the_window_manager_and_queue(void) {
+    [NSApplication sharedApplication];
+    NSWindow *parent = sheet_test_window();
+    NSWindow *first = sheet_test_window();
+    NSWindow *second = sheet_test_window();
+    [parent makeKeyAndOrderFront:nil];
+
+    TestSheetCancelTarget *target = [TestSheetCancelTarget new];
+    target.sheet = first;
+    NSButton *cancel = [NSButton buttonWithTitle:@"Cancel" target:target action:@selector(cancel:)];
+    cancel.keyEquivalent = @"\033";
+    [first.contentView addSubview:cancel];
+
+    __block int firstCode = -1;
+    __block int secondCode = -1;
+    [parent beginSheet:first completionHandler:^(NSModalResponse returnCode) { firstCode = (int)returnCode; }];
+    [parent beginSheet:second completionHandler:^(NSModalResponse returnCode) { secondCode = (int)returnCode; }];
+    pump_events(5);
+    ASSERT_TRUE(parent.attachedSheet == first);
+    ASSERT_TRUE(!second.isVisible); /* waits for its turn */
+
+    /* closing it presses its Cancel button */
+    gtk_window_close(GTK_WIN(first));
+    pump_events(80); /* GTK presses an activated button a moment later */
+    ASSERT_EQ(target.presses, 1);
+    ASSERT_EQ(firstCode, NSModalResponseCancel);
+    ASSERT_TRUE(parent.attachedSheet == second);
+    ASSERT_TRUE(second.isVisible);
+
+    /* without a Cancel button it just ends */
+    ASSERT_EQ(secondCode, -1);
+    gtk_window_close(GTK_WIN(second));
+    ASSERT_EQ(secondCode, NSModalResponseCancel);
+    ASSERT_TRUE(parent.attachedSheet == nil);
+    ASSERT_TRUE(!second.isVisible);
+    [parent orderOut:nil];
+}
+
+static void test_nsalert_sheet(void) {
+    [NSApplication sharedApplication];
+    NSWindow *parent = sheet_test_window();
+    [parent makeKeyAndOrderFront:nil];
+
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.messageText = @"Save changes?";
+    [alert addButtonWithTitle:@"Yes"];
+    [alert addButtonWithTitle:@"No"];
+    [alert addButtonWithTitle:@"Cancel"];
+
+    __block int calls = 0;
+    __block NSModalResponse code = -1;
+    void (^handler)(NSModalResponse) = ^(NSModalResponse returnCode) {
+        calls++;
+        code = returnCode;
+    };
+    [alert beginSheetModalForWindow:parent completionHandler:handler];
+    pump_events(5);
+    ASSERT_EQ(calls, 0); /* returns at once */
+    NSWindow *sheet = parent.attachedSheet;
+    ASSERT_TRUE(sheet != nil);
+    ASSERT_TRUE(gtk_window_get_modal(GTK_WIN(sheet)));
+    ASSERT_STR_EQ(g_object_get_data(G_OBJECT(GTK_WIN(sheet)), "criollo-alert-primary"), "Save changes?");
+    find_and_click_button([sheet _gtkWindowWidget], (int)NSAlertSecondButtonReturn);
+    ASSERT_EQ(calls, 1);
+    ASSERT_EQ(code, NSAlertSecondButtonReturn);
+    ASSERT_TRUE(parent.attachedSheet == nil);
+
+    /* closing it answers Cancel, not the default button */
+    [alert beginSheetModalForWindow:parent completionHandler:handler];
+    gtk_window_close(GTK_WIN(parent.attachedSheet));
+    ASSERT_EQ(calls, 2);
+    ASSERT_EQ(code, NSAlertThirdButtonReturn);
+    ASSERT_TRUE(parent.attachedSheet == nil);
+    [parent orderOut:nil];
+}
+
 void run_appkit_tests(void) {
     RUN_TEST(test_cassowary_priority_hierarchy);
     RUN_TEST(test_nsapplication_singleton);
@@ -1076,4 +1246,7 @@ void run_appkit_tests(void) {
     RUN_TEST(test_grid_first_baseline_alignment);
     RUN_TEST(test_stack_view_stretches_vertical_slider_column);
     RUN_TEST(test_search_field_and_image_button);
+    RUN_TEST(test_sheet_ends_with_its_return_code);
+    RUN_TEST(test_sheet_closed_by_the_window_manager_and_queue);
+    RUN_TEST(test_nsalert_sheet);
 }

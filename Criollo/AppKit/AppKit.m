@@ -505,12 +505,14 @@ static void _cr_about_load_rtf(GtkTextBuffer *buf, GtkTextTag *boldTag, const ui
 }
 
 - (void)endSheet:(NSWindow *)sheetWindow {
-    [self endSheet:sheetWindow returnCode:NSModalResponseOK];
+    [self endSheet:sheetWindow returnCode:NSModalResponseStop];
 }
 
+/* The older sheet API, which names no parent */
 - (void)endSheet:(NSWindow *)sheetWindow returnCode:(NSInteger)returnCode {
-    (void)returnCode;
-    [sheetWindow close];
+    NSWindow *parent = _CRSheetParent(sheetWindow);
+    if (parent) [parent endSheet:sheetWindow returnCode:returnCode];
+    else [sheetWindow close];
 }
 
 - (NSInteger)runModalForWindow:(NSWindow *)window {
@@ -573,7 +575,40 @@ static id _cr_find_in_views(NSView *view, SEL action, int depth) {
 typedef struct {
     GMainLoop *loop;
     NSModalResponse response;
+    NSModalResponse escapeResponse; /* 0: Escape does nothing */
+    NSModalResponse closeResponse;
 } _CRAlertModalState;
+
+/* An alert shown as a sheet: a window of its own, attached like any other sheet. What Escape and the window
+   manager's close answer is kept on its GTK window. */
+@interface _CRAlertPanel : NSWindow
+@end
+
+static NSModalResponse _cr_alert_panel_response(NSWindow *panel, const char *key) {
+    return (NSModalResponse)(intptr_t)g_object_get_data(G_OBJECT([panel _gtkWindowWidget]), key);
+}
+
+@implementation _CRAlertPanel
+- (void)performClose:(id)sender {
+    (void)sender;
+    [self.sheetParent endSheet:self returnCode:_cr_alert_panel_response(self, "criollo-alert-close")];
+}
+@end
+
+static void _cr_alert_sheet_clicked_cb(GtkButton *btn, gpointer user_data) {
+    _CRAlertPanel *panel = (__bridge _CRAlertPanel *)user_data; /* keeps it alive until this returns */
+    NSModalResponse resp = (NSModalResponse)(intptr_t)g_object_get_data(G_OBJECT(btn), "criollo-response-id");
+    [panel.sheetParent endSheet:panel returnCode:resp];
+}
+
+static gboolean _cr_alert_sheet_key_cb(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType mods, gpointer user_data) {
+    (void)c; (void)keycode; (void)mods;
+    if (keyval != GDK_KEY_Escape) return FALSE;
+    _CRAlertPanel *panel = (__bridge _CRAlertPanel *)user_data;
+    NSModalResponse resp = _cr_alert_panel_response(panel, "criollo-alert-escape");
+    if (resp) [panel.sheetParent endSheet:panel returnCode:resp];
+    return TRUE;
+}
 
 static void _cr_alert_button_clicked_cb(GtkButton *btn, gpointer user_data) {
     _CRAlertModalState *state = (_CRAlertModalState *)user_data;
@@ -587,6 +622,7 @@ static void _cr_alert_button_clicked_cb(GtkButton *btn, gpointer user_data) {
 static gboolean _cr_alert_close_request_cb(GtkWindow *win, gpointer user_data) {
     (void)win;
     _CRAlertModalState *state = (_CRAlertModalState *)user_data;
+    state->response = state->closeResponse;
     if (state->loop && g_main_loop_is_running(state->loop)) {
         g_main_loop_quit(state->loop);
     }
@@ -598,7 +634,8 @@ static gboolean _cr_alert_key_cb(GtkEventControllerKey *c, guint keyval, guint k
     (void)c; (void)keycode; (void)mods;
     if (keyval == GDK_KEY_Escape) {
         _CRAlertModalState *state = (_CRAlertModalState *)user_data;
-        state->response = NSAlertFirstButtonReturn;
+        if (!state->escapeResponse) return TRUE;
+        state->response = state->escapeResponse;
         if (state->loop && g_main_loop_is_running(state->loop)) {
             g_main_loop_quit(state->loop);
         }
@@ -654,7 +691,52 @@ static gboolean _cr_alert_key_cb(GtkEventControllerKey *c, guint keyval, guint k
     GtkWidget *parentGtk = parentWin ? [parentWin _gtkWindowWidget] : NULL;
     if (parentGtk && gtk_widget_get_visible(parentGtk)) {
         gtk_window_set_transient_for(GTK_WINDOW(dialog), GTK_WINDOW(parentGtk));
+        /* over a sheet, the alert has to be in the sheet's group to block it */
+        if (gtk_window_has_group(GTK_WINDOW(parentGtk))) {
+            gtk_window_group_add_window(gtk_window_get_group(GTK_WINDOW(parentGtk)), GTK_WINDOW(dialog));
+        }
     }
+
+    _CRAlertModalState state = { g_main_loop_new(NULL, FALSE), NSAlertFirstButtonReturn,
+                                 [self _escapeResponse], [self _closeResponse] };
+    [self _buildContentIn:dialog title:msg info:info clicked:G_CALLBACK(_cr_alert_button_clicked_cb) data:&state
+                 appendTo:NULL];
+    g_object_set_data(G_OBJECT(dialog), "criollo-alert-state", &state);
+
+    g_signal_connect(dialog, "close-request", G_CALLBACK(_cr_alert_close_request_cb), &state);
+    GtkEventController *keyCtrl = gtk_event_controller_key_new();
+    g_signal_connect(keyCtrl, "key-pressed", G_CALLBACK(_cr_alert_key_cb), &state);
+    gtk_widget_add_controller(dialog, keyCtrl);
+
+    gtk_window_present(GTK_WINDOW(dialog));
+    g_main_loop_run(state.loop);
+    g_main_loop_unref(state.loop);
+    gtk_window_destroy(GTK_WINDOW(dialog));
+
+    while (g_main_context_pending(NULL)) {
+        g_main_context_iteration(NULL, FALSE);
+    }
+
+    return state.response;
+}
+
+/* Escape presses "Cancel", or the only button; other choices are not made for the user */
+- (NSModalResponse)_escapeResponse {
+    for (NSUInteger i = 0; i < _buttonCount; i++) {
+        if (strcmp(_buttonTitles[i], "Cancel") == 0) return NSAlertFirstButtonReturn + (NSInteger)i;
+    }
+    return _buttonCount <= 1 ? NSAlertFirstButtonReturn : 0;
+}
+
+/* The window manager's close cannot be ignored: Cancel, or else the last button */
+- (NSModalResponse)_closeResponse {
+    NSModalResponse resp = [self _escapeResponse];
+    return resp ? resp : NSAlertFirstButtonReturn + (NSInteger)_buttonCount - 1;
+}
+
+/* The icon, texts and buttons: the child of "box", or of the window when there is no box */
+- (void)_buildContentIn:(GtkWidget *)dialog title:(const char *)msg info:(const char *)info
+                clicked:(GCallback)clicked data:(gpointer)data appendTo:(GtkWidget *)box {
     g_object_set_data_full(G_OBJECT(dialog), "criollo-alert-primary", g_strdup(msg), g_free);
     g_object_set_data_full(G_OBJECT(dialog), "criollo-alert-secondary", g_strdup(info ? info : ""), g_free);
 
@@ -695,14 +777,11 @@ static gboolean _cr_alert_key_cb(GtkEventControllerKey *c, guint keyval, guint k
     GtkWidget *btnBox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_widget_set_halign(btnBox, GTK_ALIGN_END);
 
-    _CRAlertModalState state = { g_main_loop_new(NULL, FALSE), NSAlertFirstButtonReturn };
-    g_object_set_data(G_OBJECT(dialog), "criollo-alert-state", &state);
-
     GtkWidget *defaultBtn = NULL;
     if (_buttonCount == 0) {
         GtkWidget *btn = gtk_button_new_with_label("OK");
         g_object_set_data(G_OBJECT(btn), "criollo-response-id", (gpointer)(intptr_t)NSAlertFirstButtonReturn);
-        g_signal_connect(btn, "clicked", G_CALLBACK(_cr_alert_button_clicked_cb), &state);
+        g_signal_connect(btn, "clicked", clicked, data);
         gtk_box_append(GTK_BOX(btnBox), btn);
         defaultBtn = btn;
     } else {
@@ -710,7 +789,7 @@ static gboolean _cr_alert_key_cb(GtkEventControllerKey *c, guint keyval, guint k
             GtkWidget *btn = gtk_button_new_with_label(_buttonTitles[i]);
             g_object_set_data(G_OBJECT(btn), "criollo-response-id",
                               (gpointer)(intptr_t)(NSAlertFirstButtonReturn + (NSInteger)i));
-            g_signal_connect(btn, "clicked", G_CALLBACK(_cr_alert_button_clicked_cb), &state);
+            g_signal_connect(btn, "clicked", clicked, data);
             gtk_box_append(GTK_BOX(btnBox), btn);
             if (i == 0) defaultBtn = btn;
         }
@@ -721,30 +800,37 @@ static gboolean _cr_alert_key_cb(GtkEventControllerKey *c, guint keyval, guint k
     }
 
     gtk_box_append(GTK_BOX(vbox), btnBox);
-    gtk_window_set_child(GTK_WINDOW(dialog), vbox);
-    g_signal_connect(dialog, "close-request", G_CALLBACK(_cr_alert_close_request_cb), &state);
-    GtkEventController *keyCtrl = gtk_event_controller_key_new();
-    g_signal_connect(keyCtrl, "key-pressed", G_CALLBACK(_cr_alert_key_cb), &state);
-    gtk_widget_add_controller(dialog, keyCtrl);
-
-    gtk_window_present(GTK_WINDOW(dialog));
-    g_main_loop_run(state.loop);
-    g_main_loop_unref(state.loop);
-    gtk_window_destroy(GTK_WINDOW(dialog));
-
-    while (g_main_context_pending(NULL)) {
-        g_main_context_iteration(NULL, FALSE);
-    }
-
-    return state.response;
+    if (box) gtk_box_append(GTK_BOX(box), vbox);
+    else gtk_window_set_child(GTK_WINDOW(dialog), vbox);
 }
 
+/* As a sheet the alert returns at once, and the handler runs when a button is pressed */
 - (void)beginSheetModalForWindow:(NSWindow *)sheetWindow completionHandler:(void (^)(NSModalResponse returnCode))handler {
-    (void)sheetWindow;
-    NSModalResponse resp = [self runModal];
-    if (handler) {
-        handler(resp);
+    [NSApplication sharedApplication];
+    _CRAlertPanel *panel = nil;
+    if (sheetWindow && g_gtkInitialized) {
+        panel = [[_CRAlertPanel alloc] initWithContentRect:NSZeroRect styleMask:NSWindowStyleMaskTitled
+                                                   backing:NSBackingStoreBuffered defer:NO];
     }
+    GtkWidget *dialog = [panel _gtkWindowWidget];
+    if (!dialog) {
+        NSModalResponse resp = [self runModal];
+        if (handler) handler(resp);
+        return;
+    }
+    panel.contentView = nil;
+    g_object_set_data(G_OBJECT(dialog), "criollo-alert-escape", (gpointer)(intptr_t)[self _escapeResponse]);
+    g_object_set_data(G_OBJECT(dialog), "criollo-alert-close", (gpointer)(intptr_t)[self _closeResponse]);
+    [self _buildContentIn:dialog
+                    title:self.messageText ? [self.messageText UTF8String] : ""
+                     info:self.informativeText ? [self.informativeText UTF8String] : NULL
+                  clicked:G_CALLBACK(_cr_alert_sheet_clicked_cb)
+                     data:(__bridge void *)panel
+                 appendTo:gtk_window_get_child(GTK_WINDOW(dialog))];
+    GtkEventController *keyCtrl = gtk_event_controller_key_new();
+    g_signal_connect(keyCtrl, "key-pressed", G_CALLBACK(_cr_alert_sheet_key_cb), (__bridge void *)panel);
+    gtk_widget_add_controller(dialog, keyCtrl);
+    [sheetWindow beginSheet:panel completionHandler:handler];
 }
 
 - (NSButton *)suppressionButton {

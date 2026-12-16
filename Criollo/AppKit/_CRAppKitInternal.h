@@ -81,6 +81,9 @@ extern void _CRWindowToolbarsChanged(void);
 /* The window actions go to: the key one, or else the last one shown, or else the main window */
 extern NSWindow *_CRActiveWindow(void);
 
+/* The window which has this one as a sheet (attached or waiting), or nil */
+extern NSWindow *_CRSheetParent(NSWindow *sheetWindow);
+
 /* Last pointer position in window coordinates (updated by NSView input callbacks; offscreen when left) */
 extern NSPoint _CRMouseLocation;
 

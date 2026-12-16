@@ -2984,6 +2984,15 @@ static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, 
 
 /* --- NSWindow (GTK4 GtkWindow) --- */
 
+/* One -beginSheet:completionHandler: which has not ended yet */
+@interface _CRSheetEntry : NSObject
+@property (nonatomic, strong) NSWindow *window;
+@property (nonatomic, copy) void (^handler)(NSModalResponse);
+@end
+
+@implementation _CRSheetEntry
+@end
+
 @interface NSWindow () {
 @public
     GtkWidget *_gtkWindow;
@@ -3002,7 +3011,16 @@ static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, 
     BOOL _countedOpen;
     BOOL _sendEventForwardedToSuper;
     BOOL _changingFirstResponder;
+    /* Sheets of this window: the first one is attached, the others wait for their turn */
+    NSMutableArray<_CRSheetEntry *> *_sheets;
+    __weak NSWindow *_sheetParent; /* set while this window is attached to another one as its sheet */
+    BOOL _ownsSheetGroup;          /* this window made the GTK window group which keeps its sheet's modality to itself */
 }
+- (BOOL)_hasSheet:(NSWindow *)sheetWindow;
+- (void)_presentSheet;
+- (void)_detachSheet:(NSWindow *)sheetWindow;
+- (void)_endAllSheets;
+- (void)_dismissAsSheet;
 - (void)_setFirstResponderInternal:(NSResponder *)responder;
 - (void)_rebuildChrome;
 - (void)_rebuildMenuBar;
@@ -3048,6 +3066,14 @@ NSWindow *_CRActiveWindow(void) {
         if ([g_windows[i] isKeyWindow]) return g_windows[i];
     }
     return g_lastKeyWindow ?: g_menuWindow;
+}
+
+/* The window which has this one as a sheet, attached or waiting: for -[NSApp endSheet:], which names no parent */
+NSWindow *_CRSheetParent(NSWindow *sheetWindow) {
+    for (int i = 0; i < g_windowCount; i++) {
+        if ([g_windows[i] _hasSheet:sheetWindow]) return g_windows[i];
+    }
+    return nil;
 }
 
 NSWindow *_cr_window_for_widget(GtkWidget *widget) {
@@ -3133,6 +3159,8 @@ static gboolean _cr_window_key_cb(GtkEventControllerKey *c, guint keyval, guint 
     if (!key) return FALSE;
     GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c))));
     for (GtkWidget *p = focus; p; p = gtk_widget_get_parent(p)) {
+        /* A popover which is open (a drop down list) closes itself on these keys, not the window under it */
+        if (GTK_IS_POPOVER(p)) return FALSE;
         /* Return in a text view is a new line, on a focused button it is that button's own press */
         if (keyval != GDK_KEY_Escape && (GTK_IS_TEXT_VIEW(p) || GTK_IS_BUTTON(p))) return FALSE;
         /* Escape or Return while a cell is being edited ends the edit, handled by the cell */
@@ -3257,6 +3285,9 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
 }
 
 - (void)dealloc {
+    for (_CRSheetEntry *entry in _sheets) {
+        if (entry.window->_gtkWindow && entry == _sheets.firstObject) [self _detachSheet:entry.window];
+    }
     _cr_window_registry_remove(self);
     _changingFirstResponder = YES;
     _firstResponderView = nil;
@@ -3375,7 +3406,7 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
 - (NSString *)title { return _title; }
 - (void)setTitle:(NSString *)title {
     _title = [title copy];
-    if (_gtkWindow && _title) {
+    if (_gtkWindow && _title && !_sheetParent) {
         gtk_window_set_title(GTK_WINDOW(_gtkWindow), [_title UTF8String]);
     }
 }
@@ -3426,7 +3457,7 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
 }
 
 - (NSWindow *)sheetParent {
-    return nil;
+    return _sheetParent;
 }
 
 - (BOOL)isVisible {
@@ -3496,7 +3527,10 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
     return _contentView ? _contentView.bounds : self.frame;
 }
 
-- (NSWindow *)attachedSheet { return nil; }
+- (NSWindow *)attachedSheet {
+    NSWindow *sheetWindow = _sheets.firstObject.window;
+    return sheetWindow && sheetWindow->_sheetParent == self ? sheetWindow : nil;
+}
 - (NSResponder *)firstResponder { return _firstResponderView ?: self; }
 
 - (void)setFrame:(NSRect)frameRect display:(BOOL)displayFlag animate:(BOOL)animateFlag {
@@ -3525,6 +3559,11 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
 
 - (void)orderOut:(id)sender {
     (void)sender;
+    if (_sheetParent) {
+        /* A sheet which is hidden must not leave its parent blocked */
+        [_sheetParent endSheet:self returnCode:NSModalResponseStop];
+        return;
+    }
     if (_gtkWindow) {
         gtk_widget_set_visible(_gtkWindow, FALSE);
     }
@@ -3548,22 +3587,112 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
     }
 }
 
+/* Sheets, as in AppKit: -beginSheet: returns at once, the handler runs when the sheet is ended, with the code
+   it was ended with. A sheet is modal to its parent only: the two get a GTK window group of their own, so the
+   program's other windows stay usable. Where it appears is the window manager's choice (GTK 4 cannot move a
+   window); being modal and transient, it is put over its parent. */
 - (void)beginSheet:(NSWindow *)sheetWindow completionHandler:(void (^)(NSModalResponse returnCode))handler {
-    if (sheetWindow) {
-        [sheetWindow makeKeyAndOrderFront:nil];
+    if (!sheetWindow || sheetWindow == self) return;
+    _CRSheetEntry *entry = [[_CRSheetEntry alloc] init];
+    entry.window = sheetWindow;
+    entry.handler = handler;
+    if (!_sheets) _sheets = [NSMutableArray array];
+    [_sheets addObject:entry];
+    if (_sheets.count == 1) [self _presentSheet];
+}
+
+- (BOOL)_hasSheet:(NSWindow *)sheetWindow {
+    for (_CRSheetEntry *entry in _sheets) {
+        if (entry.window == sheetWindow) return YES;
     }
-    if (handler) {
-        handler(NSModalResponseOK);
+    return NO;
+}
+
+- (void)_presentSheet {
+    NSWindow *sheetWindow = _sheets.firstObject.window;
+    if (!sheetWindow) return;
+    sheetWindow->_sheetParent = self;
+    GtkWidget *sheet = sheetWindow->_gtkWindow;
+    if (sheet && _gtkWindow) {
+        if (!gtk_window_has_group(GTK_WINDOW(_gtkWindow))) {
+            GtkWindowGroup *group = gtk_window_group_new();
+            gtk_window_group_add_window(group, GTK_WINDOW(_gtkWindow));
+            g_object_unref(group); /* its windows hold it */
+            _ownsSheetGroup = YES;
+        }
+        gtk_window_group_add_window(gtk_window_get_group(GTK_WINDOW(_gtkWindow)), GTK_WINDOW(sheet));
+        gtk_window_set_transient_for(GTK_WINDOW(sheet), GTK_WINDOW(_gtkWindow));
+        gtk_window_set_modal(GTK_WINDOW(sheet), TRUE);
+        gtk_window_set_title(GTK_WINDOW(sheet), ""); /* sheets show no title */
     }
+    [sheetWindow makeKeyAndOrderFront:nil];
+}
+
+/* Takes the attached sheet off this window and hides it. Unlike -close, this posts no notification. */
+- (void)_detachSheet:(NSWindow *)sheetWindow {
+    sheetWindow->_sheetParent = nil;
+    GtkWidget *sheet = sheetWindow->_gtkWindow;
+    if (!sheet) return;
+    gtk_window_set_modal(GTK_WINDOW(sheet), FALSE);
+    gtk_widget_set_visible(sheet, FALSE);
+    gtk_window_set_transient_for(GTK_WINDOW(sheet), NULL);
+    if (gtk_window_has_group(GTK_WINDOW(sheet))) {
+        gtk_window_group_remove_window(gtk_window_get_group(GTK_WINDOW(sheet)), GTK_WINDOW(sheet));
+    }
+    gtk_window_set_title(GTK_WINDOW(sheet), sheetWindow->_title ? [sheetWindow->_title UTF8String] : NULL);
+    if (sheetWindow->_countedOpen) {
+        sheetWindow->_countedOpen = NO;
+        if (!_CRAppWindowClosed()) sheetWindow->_countedOpen = YES;
+    }
+    if (g_lastKeyWindow == sheetWindow) g_lastKeyWindow = self;
 }
 
 - (void)endSheet:(NSWindow *)sheetWindow {
-    [self endSheet:sheetWindow returnCode:NSModalResponseOK];
+    [self endSheet:sheetWindow returnCode:NSModalResponseStop];
 }
 
 - (void)endSheet:(NSWindow *)sheetWindow returnCode:(NSModalResponse)returnCode {
-    (void)returnCode;
-    [sheetWindow close];
+    NSUInteger index = 0;
+    while (index < _sheets.count && _sheets[index].window != sheetWindow) index++;
+    if (!sheetWindow || index >= _sheets.count) return;
+
+    _CRSheetEntry *entry = _sheets[index];
+    BOOL attached = index == 0 && sheetWindow->_sheetParent == self;
+    if (attached) [sheetWindow _endAllSheets]; /* its own sheets go first */
+    [_sheets removeObjectAtIndex:index];
+    if (attached) {
+        [self _detachSheet:sheetWindow];
+        if (_sheets.count) {
+            [self _presentSheet];
+        } else {
+            if (_ownsSheetGroup && _gtkWindow && gtk_window_has_group(GTK_WINDOW(_gtkWindow))) {
+                gtk_window_group_remove_window(gtk_window_get_group(GTK_WINDOW(_gtkWindow)), GTK_WINDOW(_gtkWindow));
+            }
+            _ownsSheetGroup = NO;
+            if (_gtkWindow && gtk_widget_get_visible(_gtkWindow)) gtk_window_present(GTK_WINDOW(_gtkWindow));
+        }
+    }
+    if (entry.handler) entry.handler(returnCode);
+}
+
+/* The window goes away: its sheets end without an answer, the waiting ones first so that none gets attached */
+- (void)_endAllSheets {
+    NSArray<_CRSheetEntry *> *entries = [_sheets copy];
+    for (NSUInteger i = entries.count; i > 0; i--) {
+        [self endSheet:entries[i - 1].window returnCode:NSModalResponseStop];
+    }
+}
+
+/* The user closes a sheet (Ctrl+W, the window manager's close): the same as pressing its Cancel button */
+- (void)_dismissAsSheet {
+    NSButton *cancel = _cr_find_key_button(_contentView, @"\033");
+    if (cancel) {
+        if (cancel.enabled) [cancel performClick:nil];
+        return;
+    }
+    id delegate = self.delegate;
+    if ([delegate respondsToSelector:@selector(windowShouldClose:)] && ![delegate windowShouldClose:self]) return;
+    [_sheetParent endSheet:self returnCode:NSModalResponseCancel];
 }
 
 - (NSButton *)standardWindowButton:(NSUInteger)b {
@@ -3635,7 +3764,12 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
 /* Closing hides the window instead of destroying its GTK window, so the same NSWindow can be shown again:
    window controllers keep their window (releasedWhenClosed = NO) and call showWindow: later. */
 - (void)close {
+    if (_sheetParent) {
+        [_sheetParent endSheet:self returnCode:NSModalResponseStop];
+        return;
+    }
     if (!_gtkWindow || !gtk_widget_get_visible(_gtkWindow)) return;
+    [self _endAllSheets];
     if (_countedOpen) {
         _countedOpen = NO;
         if (!_CRAppWindowClosed()) {
@@ -3655,6 +3789,16 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
 }
 
 - (void)performClose:(id)sender {
+    NSWindow *sheetWindow = self.attachedSheet;
+    if (sheetWindow) {
+        /* As on macOS, a window with a sheet cannot be closed: the sheet has to be answered first */
+        if (sheetWindow->_gtkWindow) gtk_window_present(GTK_WINDOW(sheetWindow->_gtkWindow));
+        return;
+    }
+    if (_sheetParent) {
+        [self _dismissAsSheet];
+        return;
+    }
     id delegate = self.delegate;
     if ([delegate respondsToSelector:@selector(windowShouldClose:)] && ![delegate windowShouldClose:self]) {
         return;
