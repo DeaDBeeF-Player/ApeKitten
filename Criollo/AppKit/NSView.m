@@ -3262,16 +3262,21 @@ static gboolean _cr_window_reconcile_cb(gpointer user_data) {
    window controllers keep their window (releasedWhenClosed = NO) and call showWindow: later. */
 - (void)close {
     if (!_gtkWindow || !gtk_widget_get_visible(_gtkWindow)) return;
+    if (_countedOpen) {
+        _countedOpen = NO;
+        if (!_CRAppWindowClosed()) {
+            _countedOpen = YES;
+            return;
+        }
+    }
     NSNotification *note = [NSNotification notificationWithName:NSWindowWillCloseNotification object:self];
     id delegate = self.delegate;
     if ([delegate respondsToSelector:@selector(windowWillClose:)]) {
         [delegate windowWillClose:note];
     }
     [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowWillCloseNotification object:self];
-    gtk_widget_set_visible(_gtkWindow, FALSE);
-    if (_countedOpen) {
-        _countedOpen = NO;
-        _CRAppWindowClosed();
+    if (_gtkWindow) {
+        gtk_widget_set_visible(_gtkWindow, FALSE);
     }
 }
 

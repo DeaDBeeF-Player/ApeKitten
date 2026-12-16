@@ -8,7 +8,7 @@ extern void _CRGraphicsContextPushCairo(void *cairoCtx, CGFloat height, BOOL fli
 extern void _CRGraphicsContextPop(void);
 extern NSString *_CRSystemFontFamily(void);
 extern void _CRAppWindowOpened(void);
-extern void _CRAppWindowClosed(void);
+extern BOOL _CRAppWindowClosed(void);
 extern GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidget);
 /* A GtkImage showing an NSImage, or NULL (pixelSize 0: the size of the picture) */
 extern GtkWidget *_cr_image_widget_for_nsimage(NSImage *image, int pixelSize);
@@ -91,6 +91,7 @@ extern NSPoint _CRMouseLocation;
 /* A view whose controls do not fit asks its window for more room */
 @interface NSWindow (CRInternal)
 - (void)_requestContentGrowBy:(int)extra;
+- (GtkWidget *)_gtkWindowWidget;
 @end
 
 @interface NSSplitViewItem (CRInternal)

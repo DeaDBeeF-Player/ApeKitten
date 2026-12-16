@@ -1,5 +1,7 @@
 #import "_CRAppKitInternal.h"
+#import <glib-unix.h>
 #import <gtk/gtk.h>
+#import <signal.h>
 #import <stdio.h>
 #import <stdlib.h>
 #import <string.h>
@@ -69,6 +71,8 @@ static void _cr_install_default_style(void) {
 static BOOL g_gtkInitialized = NO;
 static int g_openWindowCount = 0;
 static GMainLoop *g_mainLoop = NULL;
+static BOOL g_terminateAsked = NO;    /* the delegate was asked and did not say "cancel" */
+static BOOL g_terminateDone = NO;     /* the delegate was told that the application will terminate */
 
 extern void _CRDispatchBridgeInstall(void);
 
@@ -76,20 +80,46 @@ void _CRAppWindowOpened(void) {
     g_openWindowCount++;
 }
 
-void _CRAppWindowClosed(void) {
+/* Returns NO if closing the last window triggered termination and the delegate cancelled it
+   (e.g. background-jobs alert -> No), so the caller keeps the window open instead of leaving
+   a headless process with no menu bar or dock to bring it back. */
+BOOL _CRAppWindowClosed(void) {
     if (g_openWindowCount > 0) {
         g_openWindowCount--;
     }
-    if (g_openWindowCount == 0 && NSApp) {
+    if (g_openWindowCount == 0 && NSApp && !g_terminateAsked && !g_terminateDone) {
         id<NSApplicationDelegate> del = NSApp.delegate;
-        BOOL shouldTerminate = NO;
+        /* On Linux there is no global menu bar or Dock reopen, so closing the last window
+           terminates the app unless the delegate explicitly opts out. */
+        BOOL shouldTerminate = YES;
         if (del && [del respondsToSelector:@selector(applicationShouldTerminateAfterLastWindowClosed:)]) {
             shouldTerminate = [del applicationShouldTerminateAfterLastWindowClosed:NSApp];
         }
-        if (shouldTerminate && g_mainLoop && g_main_loop_is_running(g_mainLoop)) {
-            g_main_loop_quit(g_mainLoop);
+        if (shouldTerminate) {
+            [NSApp terminate:nil];
+            if (!g_terminateAsked && !g_terminateDone) {
+                g_openWindowCount++;
+                return NO;
+            }
         }
     }
+    return YES;
+}
+
+static gboolean _cr_unix_signal_terminate_cb(gpointer user_data) {
+    int sig = (int)(intptr_t)user_data;
+    if (g_terminateAsked || g_terminateDone) {
+        /* Second signal while already terminating (or waiting in a modal alert): let the default handler exit */
+        signal(sig, SIG_DFL);
+        raise(sig);
+        return G_SOURCE_REMOVE;
+    }
+    if (NSApp) {
+        [NSApp terminate:nil];
+    } else if (g_mainLoop && g_main_loop_is_running(g_mainLoop)) {
+        g_main_loop_quit(g_mainLoop);
+    }
+    return G_SOURCE_CONTINUE;
 }
 
 @implementation NSApplication
@@ -149,12 +179,13 @@ void _CRAppWindowClosed(void) {
         if (!g_mainLoop) {
             g_mainLoop = g_main_loop_new(NULL, FALSE);
         }
+        guint termSig = g_unix_signal_add(SIGTERM, _cr_unix_signal_terminate_cb, (gpointer)(intptr_t)SIGTERM);
+        guint intSig = g_unix_signal_add(SIGINT, _cr_unix_signal_terminate_cb, (gpointer)(intptr_t)SIGINT);
         g_main_loop_run(g_mainLoop);
+        g_source_remove(termSig);
+        g_source_remove(intSig);
     }
 }
-
-static BOOL g_terminateAsked = NO;    /* the delegate was asked and did not say "cancel" */
-static BOOL g_terminateDone = NO;     /* the delegate was told that the application will terminate */
 
 /* Ends the program: the delegate is told, then the run loop returns (-run) so that the program, which called it,
    can clean up and exit by itself. Without a running loop there is nothing to return to. */
@@ -181,13 +212,16 @@ static void _cr_terminate_now(NSApplication *app) {
 - (void)terminate:(id)sender {
     (void)sender;
     if (g_terminateAsked || g_terminateDone) return;
+    g_terminateAsked = YES;
     id<NSApplicationDelegate> del = self.delegate;
     NSApplicationTerminateReply reply = NSTerminateNow;
     if (del && [del respondsToSelector:@selector(applicationShouldTerminate:)]) {
         reply = [del applicationShouldTerminate:self];
     }
-    if (reply == NSTerminateCancel) return;
-    g_terminateAsked = YES;
+    if (reply == NSTerminateCancel) {
+        g_terminateAsked = NO;
+        return;
+    }
     if (reply == NSTerminateNow) _cr_terminate_now(self);
 }
 
@@ -546,6 +580,20 @@ static gboolean _cr_alert_close_request_cb(GtkWindow *win, gpointer user_data) {
     if (state->loop && g_main_loop_is_running(state->loop)) {
         g_main_loop_quit(state->loop);
     }
+    /* Return TRUE so GTK does not destroy the window before runModal calls gtk_window_destroy(). */
+    return TRUE;
+}
+
+static gboolean _cr_alert_key_cb(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType mods, gpointer user_data) {
+    (void)c; (void)keycode; (void)mods;
+    if (keyval == GDK_KEY_Escape) {
+        _CRAlertModalState *state = (_CRAlertModalState *)user_data;
+        state->response = NSAlertFirstButtonReturn;
+        if (state->loop && g_main_loop_is_running(state->loop)) {
+            g_main_loop_quit(state->loop);
+        }
+        return TRUE;
+    }
     return FALSE;
 }
 
@@ -592,6 +640,11 @@ static gboolean _cr_alert_close_request_cb(GtkWindow *win, gpointer user_data) {
     gtk_window_set_modal(GTK_WINDOW(dialog), TRUE);
     gtk_window_set_resizable(GTK_WINDOW(dialog), FALSE);
     gtk_window_set_title(GTK_WINDOW(dialog), "Alert");
+    NSWindow *parentWin = _CRActiveWindow();
+    GtkWidget *parentGtk = parentWin ? [parentWin _gtkWindowWidget] : NULL;
+    if (parentGtk && gtk_widget_get_visible(parentGtk)) {
+        gtk_window_set_transient_for(GTK_WINDOW(dialog), GTK_WINDOW(parentGtk));
+    }
     g_object_set_data_full(G_OBJECT(dialog), "criollo-alert-primary", g_strdup(msg), g_free);
     g_object_set_data_full(G_OBJECT(dialog), "criollo-alert-secondary", g_strdup(info ? info : ""), g_free);
 
@@ -635,11 +688,13 @@ static gboolean _cr_alert_close_request_cb(GtkWindow *win, gpointer user_data) {
     _CRAlertModalState state = { g_main_loop_new(NULL, FALSE), NSAlertFirstButtonReturn };
     g_object_set_data(G_OBJECT(dialog), "criollo-alert-state", &state);
 
+    GtkWidget *defaultBtn = NULL;
     if (_buttonCount == 0) {
         GtkWidget *btn = gtk_button_new_with_label("OK");
         g_object_set_data(G_OBJECT(btn), "criollo-response-id", (gpointer)(intptr_t)NSAlertFirstButtonReturn);
         g_signal_connect(btn, "clicked", G_CALLBACK(_cr_alert_button_clicked_cb), &state);
         gtk_box_append(GTK_BOX(btnBox), btn);
+        defaultBtn = btn;
     } else {
         for (NSUInteger i = 0; i < _buttonCount; i++) {
             GtkWidget *btn = gtk_button_new_with_label(_buttonTitles[i]);
@@ -647,12 +702,20 @@ static gboolean _cr_alert_close_request_cb(GtkWindow *win, gpointer user_data) {
                               (gpointer)(intptr_t)(NSAlertFirstButtonReturn + (NSInteger)i));
             g_signal_connect(btn, "clicked", G_CALLBACK(_cr_alert_button_clicked_cb), &state);
             gtk_box_append(GTK_BOX(btnBox), btn);
+            if (i == 0) defaultBtn = btn;
         }
+    }
+    if (defaultBtn) {
+        gtk_widget_add_css_class(defaultBtn, "suggested-action");
+        gtk_window_set_default_widget(GTK_WINDOW(dialog), defaultBtn);
     }
 
     gtk_box_append(GTK_BOX(vbox), btnBox);
     gtk_window_set_child(GTK_WINDOW(dialog), vbox);
     g_signal_connect(dialog, "close-request", G_CALLBACK(_cr_alert_close_request_cb), &state);
+    GtkEventController *keyCtrl = gtk_event_controller_key_new();
+    g_signal_connect(keyCtrl, "key-pressed", G_CALLBACK(_cr_alert_key_cb), &state);
+    gtk_widget_add_controller(dialog, keyCtrl);
 
     gtk_window_present(GTK_WINDOW(dialog));
     g_main_loop_run(state.loop);
