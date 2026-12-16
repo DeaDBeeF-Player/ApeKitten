@@ -147,7 +147,14 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
 
 @interface NSTableView (CRDeferredReload)
 - (void)_deferredReload;
+- (void)_refreshValues;
 @end
+
+static gboolean _cr_table_refresh_values_cb(gpointer user_data) {
+    NSTableView *tv = (__bridge_transfer NSTableView *)user_data;
+    [tv _refreshValues];
+    return G_SOURCE_REMOVE;
+}
 
 @implementation NSTableView {
 @protected
@@ -160,6 +167,7 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
     NSMutableArray *_cellFields; /* the text fields of the editable cells of a table without views */
     NSInteger _rowCount;
     BOOL _reloadScheduled;
+    BOOL _refreshScheduled;
     NSIndexSet *_pendingSelection;
 }
 
@@ -186,8 +194,15 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
     g_signal_connect(_listBox, "row-selected", G_CALLBACK(_cr_listbox_row_selected_cb), (__bridge void *)self);
     g_signal_connect(_listBox, "row-activated", G_CALLBACK(_cr_listbox_row_activated_cb), (__bridge void *)self);
     gtk_box_append(GTK_BOX(vbox), _listBox);
+    /* The rows are plain widgets: without this the table never hears of a secondary click (no context menu).
+       A field being edited keeps its own text menu. */
+    _CRViewForwardSecondaryClicks(self, _listBox);
     return vbox;
 }
+
+/* As in AppKit, rows count from the top: points converted to the table have their origin there, which is what
+   -rowAtPoint: takes */
+- (BOOL)isFlipped { return YES; }
 
 - (void)dealloc {
     if (_listBox) {
@@ -413,6 +428,37 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
         }
         gtk_list_box_append(GTK_LIST_BOX(_listBox), hbox);
     }
+
+    /* AppKit asks for the values when it draws, so a program may change them after -reloadData, in the same event.
+       Read them again from the main loop. */
+    if (!hasViewDelegate && rows > 0 && !_refreshScheduled) {
+        _refreshScheduled = YES;
+        g_idle_add(_cr_table_refresh_values_cb, (__bridge_retained void *)self);
+    }
+}
+
+/* The texts of the cells of a table without views, from the data source; the rows and the selection stay */
+- (void)_refreshValues {
+    _refreshScheduled = NO;
+    id source = _dataSource;
+    if (!_listBox || ![source respondsToSelector:@selector(tableView:objectValueForTableColumn:row:)] ||
+        [source numberOfRowsInTableView:self] != _rowCount) {
+        return;
+    }
+    for (NSInteger r = 0; r < _rowCount; r++) {
+        GtkListBoxRow *row = gtk_list_box_get_row_at_index(GTK_LIST_BOX(_listBox), (int)r);
+        GtkWidget *w = row ? gtk_list_box_row_get_child(row) : NULL;
+        w = w ? gtk_widget_get_first_child(w) : NULL;
+        for (NSUInteger c = 0; w && c < _columns.count; c++, w = gtk_widget_get_next_sibling(w)) {
+            id val = [source tableView:self objectValueForTableColumn:_columns[c] row:r];
+            const char *txt = val ? [[val description] UTF8String] : "";
+            if (GTK_IS_LABEL(w)) {
+                gtk_label_set_text(GTK_LABEL(w), txt);
+            } else if (GTK_IS_EDITABLE(w) && !(gtk_widget_get_state_flags(w) & GTK_STATE_FLAG_FOCUS_WITHIN)) {
+                gtk_editable_set_text(GTK_EDITABLE(w), txt);
+            }
+        }
+    }
 }
 
 - (NSInteger)selectedRow {
@@ -563,8 +609,17 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
     (void)oldIndex; (void)newIndex;
     [self _scheduleReload];
 }
+/* Edits a cell of a table without views; its whole text gets selected */
 - (void)editColumn:(NSInteger)column row:(NSInteger)row withEvent:(NSEvent *)event select:(BOOL)select {
-    (void)column; (void)row; (void)event; (void)select;
+    (void)event; (void)select;
+    for (NSTextField *field in _cellFields) {
+        GtkWidget *w = [field _gtkWidget];
+        if (GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "cr-table-row")) == row + 1 &&
+            GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "cr-table-col")) == column + 1) {
+            [field _beginCellEditing];
+            return;
+        }
+    }
 }
 
 @end

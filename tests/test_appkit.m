@@ -1230,6 +1230,99 @@ static void test_nsalert_sheet(void) {
     [parent orderOut:nil];
 }
 
+/* A table which notes the row of a secondary click, and shows no menu (that would wait for the user) */
+@interface TestClickedTableView : NSTableView
+@property (nonatomic, assign) int menuRequests;
+@property (nonatomic, assign) NSInteger menuRow;
+@end
+
+@implementation TestClickedTableView
+- (NSMenu *)menuForEvent:(NSEvent *)event {
+    _menuRequests++;
+    _menuRow = [self rowAtPoint:[self convertPoint:event.locationInWindow fromView:nil]];
+    return nil;
+}
+@end
+
+@interface TestEditableTableDS : NSObject <NSTableViewDataSource>
+@property (nonatomic, strong) NSMutableArray<NSString *> *rows;
+@end
+
+@implementation TestEditableTableDS
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView {
+    (void)tableView;
+    return (NSInteger)self.rows.count;
+}
+- (id)tableView:(NSTableView *)tableView objectValueForTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row {
+    (void)tableView; (void)tableColumn;
+    return self.rows[(NSUInteger)row];
+}
+- (void)tableView:(NSTableView *)tableView setObjectValue:(id)object forTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row {
+    (void)tableView; (void)tableColumn;
+    self.rows[(NSUInteger)row] = object;
+}
+@end
+
+static GtkWidget *find_widget_of_type(GtkWidget *w, GType type) {
+    if (G_TYPE_CHECK_INSTANCE_TYPE(w, type)) return w;
+    for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) {
+        GtkWidget *found = find_widget_of_type(c, type);
+        if (found) return found;
+    }
+    return NULL;
+}
+
+static void test_table_context_menu_and_cell_editing(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = sheet_test_window();
+    TestEditableTableDS *ds = [TestEditableTableDS new];
+    ds.rows = [@[ @"one", @"two", @"three" ] mutableCopy];
+    TestClickedTableView *tv = [[TestClickedTableView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    NSTableColumn *col = [[NSTableColumn alloc] initWithIdentifier:@"value"];
+    col.editable = YES;
+    [tv addTableColumn:col];
+    tv.dataSource = ds;
+    window.contentView = tv;
+    [window makeKeyAndOrderFront:nil];
+    pump_events(20);
+
+    /* a secondary click on a row reaches the table, with the point of that row */
+    GtkWidget *list = find_widget_of_type([tv _gtkWidget], GTK_TYPE_LIST_BOX);
+    GtkWidget *row = GTK_WIDGET(gtk_list_box_get_row_at_index(GTK_LIST_BOX(list), 2));
+    graphene_rect_t bounds;
+    ASSERT_TRUE(gtk_widget_compute_bounds(row, list, &bounds));
+    GtkGesture *secondary = NULL;
+    GListModel *controllers = gtk_widget_observe_controllers(list);
+    for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
+        GtkEventController *c = g_list_model_get_item(controllers, i);
+        if (GTK_IS_GESTURE_CLICK(c) && gtk_gesture_single_get_button(GTK_GESTURE_SINGLE(c)) == GDK_BUTTON_SECONDARY) {
+            secondary = GTK_GESTURE(c);
+        }
+        g_object_unref(c);
+    }
+    g_object_unref(controllers);
+    ASSERT_TRUE(secondary != NULL);
+    g_signal_emit_by_name(secondary, "pressed", 1, 20.0, (double)(bounds.origin.y + bounds.size.height / 2.0f));
+    ASSERT_EQ(tv.menuRequests, 1);
+    ASSERT_EQ(tv.menuRow, 2);
+
+    /* -editColumn:row:withEvent:select: puts the cell into editing */
+    GtkWidget *cell = gtk_widget_get_first_child(gtk_list_box_row_get_child(GTK_LIST_BOX_ROW(row)));
+    ASSERT_TRUE(!gtk_editable_get_editable(GTK_EDITABLE(cell)));
+    [tv editColumn:0 row:2 withEvent:nil select:YES];
+    ASSERT_TRUE(gtk_editable_get_editable(GTK_EDITABLE(cell)));
+    ASSERT_TRUE(gtk_widget_get_state_flags(cell) & GTK_STATE_FLAG_FOCUS_WITHIN);
+
+    /* values changed after -reloadData, in the same event, are shown */
+    [tv reloadData];
+    ds.rows[0] = @"changed";
+    pump_events(5);
+    row = GTK_WIDGET(gtk_list_box_get_row_at_index(GTK_LIST_BOX(list), 0));
+    cell = gtk_widget_get_first_child(gtk_list_box_row_get_child(GTK_LIST_BOX_ROW(row)));
+    ASSERT_STR_EQ(gtk_editable_get_text(GTK_EDITABLE(cell)), "changed");
+    [window orderOut:nil];
+}
+
 void run_appkit_tests(void) {
     RUN_TEST(test_cassowary_priority_hierarchy);
     RUN_TEST(test_nsapplication_singleton);
@@ -1249,4 +1342,5 @@ void run_appkit_tests(void) {
     RUN_TEST(test_sheet_ends_with_its_return_code);
     RUN_TEST(test_sheet_closed_by_the_window_manager_and_queue);
     RUN_TEST(test_nsalert_sheet);
+    RUN_TEST(test_table_context_menu_and_cell_editing);
 }

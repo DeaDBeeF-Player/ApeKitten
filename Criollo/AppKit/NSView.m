@@ -420,8 +420,9 @@ static BOOL _cr_event_already_handled(GtkEventController *ctrl, _CREventRing *ri
     return NO;
 }
 
+static _CREventRing g_pressedEvents;
+
 static void _cr_view_pressed_cb(GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data) {
-    static _CREventRing g_pressedEvents;
     if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_pressedEvents)) return;
     NSView *view = (__bridge NSView *)user_data;
     NSEvent *ev = [[NSEvent alloc] init];
@@ -448,6 +449,33 @@ static void _cr_view_pressed_cb(GtkGestureClick *gesture, int n_press, double x,
         [view mouseDown:ev];
         _cr_tracking_end();
     }
+}
+
+static void _cr_forwarded_secondary_pressed_cb(GtkGestureClick *gesture, int n_press, double x, double y,
+                                               gpointer user_data) {
+    /* a view below the pointer with its own controller has handled it already */
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_pressedEvents)) return;
+    NSView *view = (__bridge NSView *)user_data;
+    GtkWidget *source = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
+    graphene_point_t in = GRAPHENE_POINT_INIT((float)x, (float)y), out;
+    if (!view->_gtkWidget || !gtk_widget_compute_point(source, view->_gtkWidget, &in, &out)) return;
+    NSEvent *ev = [[NSEvent alloc] init];
+    ev.type = NSEventTypeRightMouseDown;
+    ev.window = view.window;
+    ev.clickCount = (NSInteger)n_press;
+    ev.buttonNumber = 1;
+    ev.modifierFlags = _cr_gesture_modifiers(GTK_GESTURE(gesture));
+    ev.locationInWindow = [view _windowPointFromGtkX:out.x y:out.y];
+    _CRMouseLocation = ev.locationInWindow;
+    gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
+    [view rightMouseDown:ev];
+}
+
+void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget) {
+    GtkGesture *click = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), GDK_BUTTON_SECONDARY);
+    g_signal_connect(click, "pressed", G_CALLBACK(_cr_forwarded_secondary_pressed_cb), (__bridge void *)view);
+    gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(click));
 }
 
 static void _cr_view_released_cb(GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data) {

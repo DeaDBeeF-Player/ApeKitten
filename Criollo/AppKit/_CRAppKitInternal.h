@@ -17,6 +17,10 @@ extern GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *ret
 extern void _CRDisconnectWidgetSignals(GtkWidget *widget, gpointer data);
 extern void _CRDisconnectWidgetTreeSignals(GtkWidget *widget, gpointer data);
 
+/* Gives secondary clicks on a widget which belongs to the view, but has no view of its own (the rows of a table),
+   to the view's -rightMouseDown: */
+extern void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget);
+
 /* Debugging aids, see docs/DEBUGGING.md */
 extern void CRDebugDumpWidgetTrees(void);
 extern void _CRDebugInstall(void);
@@ -108,6 +112,11 @@ extern NSPoint _CRMouseLocation;
 
 @interface NSWindow (CRInternal)
 - (GtkWidget *)_gtkWindowWidget;
+@end
+
+@interface NSTextField (CRCellEditing)
+/* Starts editing a plain editable field in a table row; does nothing for other fields */
+- (void)_beginCellEditing;
 @end
 
 @interface NSTextField (CRLayout)
