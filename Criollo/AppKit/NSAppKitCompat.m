@@ -252,24 +252,7 @@ NSString *const NSViewBoundsDidChangeNotification = @"NSViewBoundsDidChangeNotif
 
 @end
 
-/* --- NSGridCell, NSGridRow, NSLayoutGuide --- */
-
-@implementation NSGridCell
-+ (NSView *)emptyContentView {
-    static NSView *empty = nil;
-    if (!empty) empty = [[NSView alloc] initWithFrame:NSZeroRect];
-    return empty;
-}
-@end
-
-@implementation NSGridRow
-- (NSGridCell *)cellAtIndex:(NSInteger)index { (void)index; return [[NSGridCell alloc] init]; }
-- (void)mergeCellsInRange:(NSRange)range { (void)range; }
-@end
-
-@implementation NSGridColumn
-- (NSGridCell *)cellAtIndex:(NSInteger)index { (void)index; return [[NSGridCell alloc] init]; }
-@end
+/* --- NSLayoutGuide --- */
 
 @implementation NSLayoutGuide
 

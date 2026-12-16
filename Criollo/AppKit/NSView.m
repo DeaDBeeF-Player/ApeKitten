@@ -1193,6 +1193,14 @@ G_DEFINE_TYPE(_CRAutoLayoutGtkWidget, _cr_auto_layout_gtk_widget, GTK_TYPE_WIDGE
 - (int)_fittingHeightForWidth:(int)width;
 @end
 
+static GtkSizeRequestMode _cr_al_get_request_mode(GtkWidget *widget) {
+    GtkWidget *parent = gtk_widget_get_parent(widget);
+    if (parent && GTK_IS_VIEWPORT(parent)) {
+        return GTK_SIZE_REQUEST_HEIGHT_FOR_WIDTH;
+    }
+    return GTK_SIZE_REQUEST_CONSTANT_SIZE;
+}
+
 static void _cr_al_measure(GtkWidget *widget, GtkOrientation orientation, int for_size,
                            int *minimum, int *natural, int *min_baseline, int *nat_baseline) {
     *minimum = 0;
@@ -1205,18 +1213,20 @@ static void _cr_al_measure(GtkWidget *widget, GtkOrientation orientation, int fo
     if (orientation == GTK_ORIENTATION_VERTICAL && self->objc_container) {
         GtkWidget *parent = gtk_widget_get_parent(widget);
         if (parent && GTK_IS_VIEWPORT(parent)) {
+            NSView *view = (__bridge NSView *)self->objc_container;
             int width = for_size > 0 ? for_size : gtk_widget_get_width(parent);
-            if (width > 0) {
-                NSView *view = (__bridge NSView *)self->objc_container;
-                int need = [view _fittingHeightForWidth:width];
-                if (getenv("CRIOLLO_DEBUG_LAYOUT") && need > 0) {
-                    fprintf(stderr, "[layout] document view needs %d px at width %d (viewport %d)\n",
-                            need, width, gtk_widget_get_height(parent));
-                }
-                if (need > 0) {
-                    *minimum = need;
-                    *natural = need;
-                }
+            if (width <= 0) {
+                width = (int)view.frame.size.width;
+                if (width <= 0) width = 400;
+            }
+            int need = [view _fittingHeightForWidth:width];
+            if (getenv("CRIOLLO_DEBUG_LAYOUT") && need > 0) {
+                fprintf(stderr, "[layout] document view needs %d px at width %d (viewport %d)\n",
+                        need, width, gtk_widget_get_height(parent));
+            }
+            if (need > 0) {
+                *minimum = need;
+                *natural = need;
             }
         }
     }
@@ -1386,6 +1396,7 @@ static void _cr_al_dispose(GObject *object) {
 
 static void _cr_auto_layout_gtk_widget_class_init(_CRAutoLayoutGtkWidgetClass *klass) {
     G_OBJECT_CLASS(klass)->dispose = _cr_al_dispose;
+    GTK_WIDGET_CLASS(klass)->get_request_mode = _cr_al_get_request_mode;
     GTK_WIDGET_CLASS(klass)->measure = _cr_al_measure;
     GTK_WIDGET_CLASS(klass)->size_allocate = _cr_al_size_allocate;
     GTK_WIDGET_CLASS(klass)->snapshot = _cr_al_snapshot;
@@ -1426,7 +1437,12 @@ typedef struct {
     if (!_layoutConstraints) _layoutConstraints = [NSMutableArray array];
     [_layoutConstraints addObject:constraint];
     if (_gtkWidget) {
-        gtk_widget_queue_allocate(_gtkWidget);
+        GtkWidget *parent = gtk_widget_get_parent(_gtkWidget);
+        if (parent && GTK_IS_VIEWPORT(parent)) {
+            gtk_widget_queue_resize(_gtkWidget);
+        } else {
+            gtk_widget_queue_allocate(_gtkWidget);
+        }
     }
 }
 
@@ -1819,15 +1835,18 @@ retry:;
             return;
         }
         if (deficit >= 1.0 && deficit < 600.0) {
-            if (getenv("CRIOLLO_DEBUG_LAYOUT")) {
-                fprintf(stderr, "[layout] %s is %d px too short for its controls, solving again with %d\n",
-                        class_getName(object_getClass(self)), (int)(deficit + 0.5), H + (int)(deficit + 0.5));
+            GtkWidget *parent = gtk_widget_get_parent(_gtkWidget);
+            if (!(parent && GTK_IS_VIEWPORT(parent))) {
+                if (getenv("CRIOLLO_DEBUG_LAYOUT")) {
+                    fprintf(stderr, "[layout] %s is %d px too short for its controls, solving again with %d\n",
+                            class_getName(object_getClass(self)), (int)(deficit + 0.5), H + (int)(deficit + 0.5));
+                }
+                free(boxes);
+                H += (int)(deficit + 0.5);
+                retried = YES;
+                [self.window _requestContentGrowBy:H - originalH];
+                goto retry;
             }
-            free(boxes);
-            H += (int)(deficit + 0.5);
-            retried = YES;
-            [self.window _requestContentGrowBy:H - originalH];
-            goto retry;
         }
     }
 

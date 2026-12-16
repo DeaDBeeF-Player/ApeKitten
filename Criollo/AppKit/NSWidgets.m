@@ -197,6 +197,7 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
         _editable = YES;
         _selectable = YES;
         _bezeled = YES; /* AppKit's default for a text field */
+        _drawsBackground = YES; /* AppKit's default for a text field */
         _usesSingleLineMode = YES;
     }
     return self;
