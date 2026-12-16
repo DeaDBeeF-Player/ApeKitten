@@ -701,7 +701,15 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
 }
 
 - (GtkWidget *)_gtkWidget { return _gtkWidget; }
-- (NSView *)superview { return _superview; }
+/* As in AppKit, the superview of a scroll view's document view is the clip view, and programs rely on it. GTK
+   scrolls the widget itself, so internally the document view hangs directly under the scroll view. */
+- (NSView *)superview {
+    NSView *sv = _superview;
+    if ([sv isKindOfClass:[NSScrollView class]] && [(NSScrollView *)sv documentView] == self) {
+        return [(NSScrollView *)sv contentView];
+    }
+    return sv;
+}
 - (void)_setSuperview:(NSView *)sv { _superview = sv; }
 - (void)_setWindow:(NSWindow *)win { _window = win; }
 - (NSArray<NSView *> *)subviews { return _subviews ? [_subviews copy] : @[]; }
@@ -2011,6 +2019,11 @@ static void _cr_ctx_measure_leaf(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
                 hasW = (gNatW > 0 || gMinW > 0);
                 minW = gMinW;
                 natW = gNatW > gMinW ? gNatW : gMinW;
+                int textW = [v isKindOfClass:[NSTextField class]] ? [(NSTextField *)v _staticTextWidth] : -1;
+                if (textW >= 0) {
+                    natW = textW;
+                    if (minW > natW) minW = natW;
+                }
             }
             if (!hasH) {
                 hasH = (gNatH > 0 || gMinH > 0);
@@ -2884,6 +2897,11 @@ static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, 
             uint32_t vBot[4] = { cT, cH, sT, sH }; double cBot[4] = { 1.0, 1.0, -1.0, -1.0 };
             _cr_layout_ctx_add_eq(ctx, vTop, cTop, 2, -inT, 1, CR_REQUIRED);
             _cr_layout_ctx_add_eq(ctx, vBot, cBot, 4, inB, -1, CR_REQUIRED);
+
+            /* The stack hugs its views, so a view with no height of its own (a plain view, a vertical slider)
+               fills it. Weaker than the default content hugging: views with a height keep it. */
+            _cr_layout_ctx_add_eq(ctx, vTop, cTop, 2, -inT, 0, MIN(200.0, (double)_huggingV));
+            _cr_layout_ctx_add_eq(ctx, vBot, cBot, 4, inB, 0, MIN(200.0, (double)_huggingV));
 
             if (_alignment == NSLayoutAttributeTop) {
                 _cr_layout_ctx_add_eq(ctx, vTop, cTop, 2, -inT, 0, 990.0);

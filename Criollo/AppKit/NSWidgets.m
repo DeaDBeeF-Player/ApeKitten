@@ -426,8 +426,24 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
     if (_isLabel) {
         gtk_label_set_text(GTK_LABEL(_gtkWidget), cstr);
     } else {
+        BOOL changed = strcmp(gtk_editable_get_text(GTK_EDITABLE(_gtkWidget)), cstr) != 0;
         gtk_editable_set_text(GTK_EDITABLE(_gtkWidget), cstr);
+        /* the width of static text follows the text, which GTK does not know about */
+        /* (resizing the widget itself, so that every container above it places its views again) */
+        if (changed && [self _staticTextWidth] >= 0) gtk_widget_queue_resize(_gtkWidget);
     }
+}
+
+- (int)_staticTextWidth {
+    if (_isLabel || !_gtkWidget || _editable || _bezeled || _bordered) return -1;
+    GtkEditable *delegate = gtk_editable_get_delegate(GTK_EDITABLE(_gtkWidget));
+    GtkWidget *text = delegate ? GTK_WIDGET(delegate) : _gtkWidget;
+    PangoLayout *layout = gtk_widget_create_pango_layout(text, gtk_editable_get_text(GTK_EDITABLE(_gtkWidget)));
+    int width = 0;
+    pango_layout_get_pixel_size(layout, &width, NULL);
+    g_object_unref(layout);
+    /* room for the cursor, without which GtkText scrolls the text */
+    return width + 2;
 }
 
 /* An entry wants about 20 characters of width by itself, which a width constraint could only make larger.

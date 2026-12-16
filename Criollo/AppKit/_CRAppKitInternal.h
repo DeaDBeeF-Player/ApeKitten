@@ -107,6 +107,12 @@ extern NSPoint _CRMouseLocation;
 - (GtkWidget *)_gtkWindowWidget;
 @end
 
+@interface NSTextField (CRLayout)
+/* The intrinsic width of a field used as static text (not editable, no bezel or border), or -1 for any other
+   field. Such a field is a GtkEntry, which would otherwise ask for its default width of about 20 characters. */
+- (int)_staticTextWidth;
+@end
+
 /* Helpers for container subclasses (NSStackView, NSGridView) emitting Cassowary constraints */
 typedef struct _CRLayoutSolveCtx _CRLayoutSolveCtx;
 extern void _cr_layout_ctx_get_vars(_CRLayoutSolveCtx *ctx, NSView *view,

@@ -1091,6 +1091,7 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
     self = [super initWithFrame:frameRect];
     if (self) {
         _clipView = [[NSClipView alloc] initWithFrame:frameRect];
+        [_clipView _setSuperview:self];
         _hasVerticalScroller = YES;
         _hasHorizontalScroller = NO;
         [self _syncPolicies];
@@ -1101,6 +1102,7 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
 - (NSClipView *)contentView { return _clipView; }
 - (void)setContentView:(NSClipView *)contentView {
     _clipView = contentView;
+    [_clipView _setSuperview:self];
     if (_clipView && _clipView.documentView) {
         self.documentView = _clipView.documentView;
     }

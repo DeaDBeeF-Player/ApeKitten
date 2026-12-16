@@ -921,6 +921,79 @@ static void test_grid_first_baseline_alignment(void) {
     /* left open: closing the last window would end the test program */
 }
 
+/* A row of vertical sliders, as an equalizer builds it: columns of label, slider and value in a horizontal
+   stack view that is taller than their contents */
+static void test_stack_view_stretches_vertical_slider_column(void) {
+    [NSApplication sharedApplication];
+
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0.0, 0.0, 300.0, 240.0)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    NSView *column = [NSView new];
+    column.translatesAutoresizingMaskIntoConstraints = NO;
+
+    NSTextField *label = [NSTextField new];
+    label.stringValue = @"5K";
+    label.bezeled = NO;
+    label.drawsBackground = NO;
+    label.editable = NO;
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    NSSlider *slider = [NSSlider new];
+    slider.vertical = YES;
+    slider.translatesAutoresizingMaskIntoConstraints = NO;
+    NSButton *button = [NSButton buttonWithTitle:@"0" target:nil action:NULL];
+    button.translatesAutoresizingMaskIntoConstraints = NO;
+    [column addSubview:label];
+    [column addSubview:slider];
+    [column addSubview:button];
+    [NSLayoutConstraint activateConstraints:@[
+        [label.topAnchor constraintEqualToAnchor:column.topAnchor],
+        [label.centerXAnchor constraintEqualToAnchor:column.centerXAnchor],
+        [slider.topAnchor constraintEqualToAnchor:label.bottomAnchor],
+        [slider.centerXAnchor constraintEqualToAnchor:column.centerXAnchor],
+        [button.topAnchor constraintEqualToAnchor:slider.bottomAnchor],
+        [button.centerXAnchor constraintEqualToAnchor:column.centerXAnchor],
+        [button.bottomAnchor constraintEqualToAnchor:column.bottomAnchor],
+    ]];
+
+    NSStackView *stack = [NSStackView stackViewWithViews:@[ column ]];
+    stack.distribution = NSStackViewDistributionFillEqually;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [window.contentView addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.leadingAnchor constraintEqualToAnchor:window.contentView.leadingAnchor],
+        [stack.trailingAnchor constraintEqualToAnchor:window.contentView.trailingAnchor],
+        [stack.topAnchor constraintEqualToAnchor:window.contentView.topAnchor],
+        [stack.heightAnchor constraintGreaterThanOrEqualToConstant:200.0],
+    ]];
+    [window makeKeyAndOrderFront:nil];
+    pump_events(10);
+
+    ASSERT_DOUBLE_EQ(column.frame.size.height, 200.0, 1.0);
+    ASSERT_TRUE(slider.frame.size.height > 100.0);
+    /* views with a height of their own keep it */
+    ASSERT_TRUE(button.frame.size.height < 50.0);
+    /* static text is as wide as its text, not as wide as a text entry */
+    ASSERT_TRUE(label.frame.size.width > 0.0 && label.frame.size.width < 60.0);
+
+    CGFloat narrow = label.frame.size.width;
+    label.stringValue = @"Preamplifier";
+    pump_events(10);
+    ASSERT_TRUE(label.frame.size.width > narrow + 20.0);
+
+    /* programs look for the clip view above a document view (to lay out the content against it) */
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 100.0, 100.0)];
+    NSClipView *clip = [[NSClipView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 100.0, 100.0)];
+    scroll.contentView = clip;
+    NSView *document = [NSView new];
+    scroll.documentView = document;
+    ASSERT_TRUE(document.superview == clip);
+    ASSERT_TRUE(clip.superview == scroll);
+    ASSERT_TRUE(document.enclosingScrollView == scroll);
+    /* left open: closing the last window would end the test program */
+}
+
 void run_appkit_tests(void) {
     RUN_TEST(test_cassowary_priority_hierarchy);
     RUN_TEST(test_nsapplication_singleton);
@@ -935,4 +1008,5 @@ void run_appkit_tests(void) {
     RUN_TEST(test_font_manager_color_panel_and_table_headers);
     RUN_TEST(test_coregraphics_compat_and_framework_stubs);
     RUN_TEST(test_grid_first_baseline_alignment);
+    RUN_TEST(test_stack_view_stretches_vertical_slider_column);
 }
