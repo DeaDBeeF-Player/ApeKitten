@@ -432,6 +432,7 @@ static void _cr_view_pressed_cb(GtkGestureClick *gesture, int n_press, double x,
     ev.buttonNumber = _cr_button_number(btn);
     ev.modifierFlags = _cr_gesture_modifiers(GTK_GESTURE(gesture));
     ev.locationInWindow = [view _windowPointFromGtkX:x y:y];
+    _CRMouseLocation = ev.locationInWindow;
     if (getenv("CRIOLLO_DEBUG_EVENTS")) {
         fprintf(stderr, "[events] press button %u clicks %d modifiers 0x%lx on %s at %.0f,%.0f%s\n", btn, n_press,
                 (unsigned long)ev.modifierFlags,
@@ -461,6 +462,7 @@ static void _cr_view_released_cb(GtkGestureClick *gesture, int n_press, double x
     ev.buttonNumber = _cr_button_number(btn);
     ev.modifierFlags = _cr_gesture_modifiers(GTK_GESTURE(gesture));
     ev.locationInWindow = [view _windowPointFromGtkX:x y:y];
+    _CRMouseLocation = ev.locationInWindow;
     if (btn == 3) {
         ev.type = NSEventTypeRightMouseUp;
         [view rightMouseUp:ev];
@@ -492,6 +494,7 @@ static void _cr_view_drag_update_cb(GtkGestureDrag *gesture, double offset_x, do
     double curX = view->_dragStartX + offset_x;
     double curY = view->_dragStartY + offset_y;
     ev.locationInWindow = [view _windowPointFromGtkX:curX y:curY];
+    _CRMouseLocation = ev.locationInWindow;
     ev.deltaX = offset_x - view->_lastDragOffsetX;
     ev.deltaY = offset_y - view->_lastDragOffsetY;
     view->_lastDragOffsetX = offset_x;
@@ -512,6 +515,7 @@ static void _cr_view_drag_end_cb(GtkGestureDrag *gesture, double offset_x, doubl
     ev.window = view.window;
     ev.type = NSEventTypeLeftMouseUp;
     ev.locationInWindow = [view _windowPointFromGtkX:view->_dragStartX + offset_x y:view->_dragStartY + offset_y];
+    _CRMouseLocation = ev.locationInWindow;
     _cr_queue_if_tracking(ev);
 }
 
@@ -520,27 +524,54 @@ static void _cr_view_motion_cb(GtkEventControllerMotion *ctrl, double x, double 
     if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(ctrl), &g_motionEvents)) return;
     NSView *view = (__bridge NSView *)user_data;
     NSEvent *ev = [[NSEvent alloc] init];
+    ev.window = view.window;
     ev.type = NSEventTypeMouseMoved;
     ev.locationInWindow = [view _windowPointFromGtkX:x y:y];
+    _CRMouseLocation = ev.locationInWindow;
     if (_cr_queue_if_tracking(ev)) return;
     [view mouseMoved:ev];
+    for (NSTrackingArea *area in [view->_trackingAreas copy]) {
+        if ((area.options & NSTrackingMouseMoved) && area.owner && area.owner != view &&
+            [area.owner respondsToSelector:@selector(mouseMoved:)]) {
+            [area.owner mouseMoved:ev];
+        }
+    }
 }
 
 static void _cr_view_enter_cb(GtkEventControllerMotion *ctrl, double x, double y, gpointer user_data) {
     (void)ctrl;
     NSView *view = (__bridge NSView *)user_data;
     NSEvent *ev = [[NSEvent alloc] init];
+    ev.window = view.window;
     ev.type = NSEventTypeMouseEntered;
-    ev.locationInWindow = [view _windowPointFromGtkX:x y:y];
+    /* GTK reports top-edge entry at y = 0, which flips to y = height (just outside NSPointInRect) */
+    double h = view->_gtkWidget ? (double)gtk_widget_get_height(view->_gtkWidget) : 0.0;
+    double cy = (y <= 0.0 && h > 1.0) ? 0.5 : y;
+    ev.locationInWindow = [view _windowPointFromGtkX:x y:cy];
+    _CRMouseLocation = ev.locationInWindow;
     [view mouseEntered:ev];
+    for (NSTrackingArea *area in [view->_trackingAreas copy]) {
+        if ((area.options & NSTrackingMouseEnteredAndExited) && area.owner && area.owner != view &&
+            [area.owner respondsToSelector:@selector(mouseEntered:)]) {
+            [area.owner mouseEntered:ev];
+        }
+    }
 }
 
 static void _cr_view_leave_cb(GtkEventControllerMotion *ctrl, gpointer user_data) {
     (void)ctrl;
     NSView *view = (__bridge NSView *)user_data;
+    _CRMouseLocation = NSMakePoint(-1e6, -1e6);
     NSEvent *ev = [[NSEvent alloc] init];
+    ev.window = view.window;
     ev.type = NSEventTypeMouseExited;
     [view mouseExited:ev];
+    for (NSTrackingArea *area in [view->_trackingAreas copy]) {
+        if ((area.options & NSTrackingMouseEnteredAndExited) && area.owner && area.owner != view &&
+            [area.owner respondsToSelector:@selector(mouseExited:)]) {
+            [area.owner mouseExited:ev];
+        }
+    }
 }
 
 static gboolean _cr_view_scroll_cb(GtkEventControllerScroll *ctrl, double dx, double dy, gpointer user_data) {
@@ -838,8 +869,24 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
 }
 - (void)didAddSubview:(NSView *)subview { (void)subview; }
 - (BOOL)autoscroll:(NSEvent *)event { (void)event; return NO; }
-- (void)addTrackingArea:(id)trackingArea { (void)trackingArea; }
-- (void)removeTrackingArea:(id)trackingArea { (void)trackingArea; }
+- (void)addTrackingArea:(id)trackingArea {
+    if (!trackingArea) return;
+    if (!_trackingAreas) _trackingAreas = [NSMutableArray array];
+    if (![_trackingAreas containsObject:trackingArea]) {
+        [_trackingAreas addObject:trackingArea];
+    }
+}
+- (void)removeTrackingArea:(id)trackingArea {
+    if (trackingArea && _trackingAreas) {
+        [_trackingAreas removeObject:trackingArea];
+    }
+}
+- (NSArray<NSTrackingArea *> *)trackingAreas {
+    return _trackingAreas ? [_trackingAreas copy] : @[];
+}
+- (NSAppearance *)effectiveAppearance {
+    return [NSAppearance currentAppearance];
+}
 - (id)bitmapImageRepForCachingDisplayInRect:(NSRect)rect {
     return [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
                                                    pixelsWide:(NSInteger)(rect.size.width > 1 ? rect.size.width : 1)
@@ -1377,7 +1424,101 @@ static void _cr_layer_path(cairo_t *cr, double w, double h, double radius) {
     cairo_close_path(cr);
 }
 
-/* Paints a layer and its sublayers: background, a shadow (an offset copy of the shape, not blurred), border.
+static void _cr_box_blur_a8_pass(unsigned char *src, unsigned char *dst, int w, int h, int stride, int r) {
+    int win = 2 * r + 1;
+    /* Horizontal pass: src -> dst */
+    for (int y = 0; y < h; y++) {
+        unsigned char *srow = src + y * stride;
+        unsigned char *drow = dst + y * stride;
+        int sum = 0;
+        for (int k = -r; k <= r; k++) {
+            int x = k < 0 ? 0 : (k >= w ? w - 1 : k);
+            sum += srow[x];
+        }
+        for (int x = 0; x < w; x++) {
+            drow[x] = (unsigned char)((sum + win / 2) / win);
+            int xOut = x - r;
+            if (xOut < 0) xOut = 0;
+            int xIn = x + r + 1;
+            if (xIn >= w) xIn = w - 1;
+            sum += srow[xIn] - srow[xOut];
+        }
+    }
+    /* Vertical pass: dst -> src */
+    for (int x = 0; x < w; x++) {
+        int sum = 0;
+        for (int k = -r; k <= r; k++) {
+            int y = k < 0 ? 0 : (k >= h ? h - 1 : k);
+            sum += dst[y * stride + x];
+        }
+        for (int y = 0; y < h; y++) {
+            src[y * stride + x] = (unsigned char)((sum + win / 2) / win);
+            int yOut = y - r;
+            if (yOut < 0) yOut = 0;
+            int yIn = y + r + 1;
+            if (yIn >= h) yIn = h - 1;
+            sum += dst[yIn * stride + x] - dst[yOut * stride + x];
+        }
+    }
+}
+
+static void _cr_blur_alpha_surface(cairo_surface_t *surf, int r) {
+    if (!surf || r <= 0) return;
+    cairo_surface_flush(surf);
+    int w = cairo_image_surface_get_width(surf);
+    int h = cairo_image_surface_get_height(surf);
+    int stride = cairo_image_surface_get_stride(surf);
+    unsigned char *data = cairo_image_surface_get_data(surf);
+    if (!data || w <= 0 || h <= 0 || stride <= 0) return;
+    unsigned char *tmp = (unsigned char *)malloc((size_t)stride * (size_t)h);
+    if (!tmp) return;
+    for (int pass = 0; pass < 3; pass++) {
+        _cr_box_blur_a8_pass(data, tmp, w, h, stride, r);
+    }
+    free(tmp);
+    cairo_surface_mark_dirty(surf);
+}
+
+static CGRect _cr_contents_rect(double w, double h, double imgW, double imgH,
+                                CALayerContentsGravity gravity, BOOL yUp) {
+    if (!gravity || [gravity isEqualToString:kCAGravityResize]) {
+        return CGRectMake(0, 0, w, h);
+    }
+    if ([gravity isEqualToString:kCAGravityResizeAspect]) {
+        double s = fmin(w / imgW, h / imgH);
+        double dw = imgW * s, dh = imgH * s;
+        return CGRectMake((w - dw) * 0.5, (h - dh) * 0.5, dw, dh);
+    }
+    if ([gravity isEqualToString:kCAGravityResizeAspectFill]) {
+        double s = fmax(w / imgW, h / imgH);
+        double dw = imgW * s, dh = imgH * s;
+        return CGRectMake((w - dw) * 0.5, (h - dh) * 0.5, dw, dh);
+    }
+    double x = (w - imgW) * 0.5;
+    double y = (h - imgH) * 0.5;
+    if ([gravity isEqualToString:kCAGravityLeft] ||
+        [gravity isEqualToString:kCAGravityTopLeft] ||
+        [gravity isEqualToString:kCAGravityBottomLeft]) {
+        x = 0.0;
+    } else if ([gravity isEqualToString:kCAGravityRight] ||
+               [gravity isEqualToString:kCAGravityTopRight] ||
+               [gravity isEqualToString:kCAGravityBottomRight]) {
+        x = w - imgW;
+    }
+    if ([gravity isEqualToString:kCAGravityTop] ||
+        [gravity isEqualToString:kCAGravityTopLeft] ||
+        [gravity isEqualToString:kCAGravityTopRight]) {
+        y = yUp ? (h - imgH) : 0.0;
+    } else if ([gravity isEqualToString:kCAGravityBottom] ||
+               [gravity isEqualToString:kCAGravityBottomLeft] ||
+               [gravity isEqualToString:kCAGravityBottomRight]) {
+        y = yUp ? 0.0 : (h - imgH);
+    }
+    return CGRectMake(x, y, imgW, imgH);
+}
+
+/* Paints a layer and its sublayers: shadow (blurred when shadowRadius > 0), background, contents,
+   delegate drawLayer:inContext: / drawInContext:, text, sublayers, and border.
    A sublayer's frame is in its parent's coordinates; the cairo space is the layer tree's (y up for a view that is
    not flipped, set up by the caller). */
 static void _cr_paint_layer(CALayer *layer, cairo_t *cr, CGRect rect, int depth) {
@@ -1388,35 +1529,87 @@ static void _cr_paint_layer(CALayer *layer, cairo_t *cr, CGRect rect, int depth)
     cairo_save(cr);
     cairo_translate(cr, rect.origin.x, rect.origin.y);
     id bg = [layer _backgroundColorObject];
+    id contents = layer.contents;
 
-    id shadow = [layer _shadowColorObject];
-    if (shadow && bg && layer.shadowOpacity > 0.0f) {
-        cairo_save(cr);
-        cairo_translate(cr, layer.shadowOffset.width, layer.shadowOffset.height);
-        _cr_layer_path(cr, w, h, layer.cornerRadius);
-        _cr_layer_color(cr, shadow, alpha * layer.shadowOpacity);
-        cairo_fill(cr);
-        cairo_restore(cr);
+    if (layer.shadowOpacity > 0.0f && (bg || contents || layer.borderWidth > 0.0)) {
+        id shadow = [layer _shadowColorObject] ?: [NSColor blackColor];
+        double blurR = layer.shadowRadius;
+        if (blurR > 64.0) blurR = 64.0;
+        if (blurR > 0.0) {
+            int boxR = (int)floor(sqrt(4.0 * blurR * blurR + 1.0) * 0.5);
+            if (boxR < 1) boxR = 1;
+            int pad = 3 * boxR + 2;
+            int sw = (int)ceil(w) + 2 * pad;
+            int sh = (int)ceil(h) + 2 * pad;
+            cairo_surface_t *mask = cairo_image_surface_create(CAIRO_FORMAT_A8, sw, sh);
+            if (cairo_surface_status(mask) == CAIRO_STATUS_SUCCESS) {
+                cairo_t *mcr = cairo_create(mask);
+                cairo_translate(mcr, pad, pad);
+                _cr_layer_path(mcr, w, h, layer.cornerRadius);
+                cairo_set_source_rgba(mcr, 0.0, 0.0, 0.0, 1.0);
+                cairo_fill(mcr);
+                cairo_destroy(mcr);
+                _cr_blur_alpha_surface(mask, boxR);
+                cairo_save(cr);
+                cairo_translate(cr, layer.shadowOffset.width - pad, layer.shadowOffset.height - pad);
+                _cr_layer_color(cr, shadow, alpha * layer.shadowOpacity);
+                cairo_mask_surface(cr, mask, 0.0, 0.0);
+                cairo_restore(cr);
+            }
+            cairo_surface_destroy(mask);
+        } else {
+            cairo_save(cr);
+            cairo_translate(cr, layer.shadowOffset.width, layer.shadowOffset.height);
+            _cr_layer_path(cr, w, h, layer.cornerRadius);
+            _cr_layer_color(cr, shadow, alpha * layer.shadowOpacity);
+            cairo_fill(cr);
+            cairo_restore(cr);
+        }
     }
     if (bg) {
         _cr_layer_path(cr, w, h, layer.cornerRadius);
         _cr_layer_color(cr, bg, alpha);
         cairo_fill(cr);
     }
-    id border = [layer _borderColorObject];
-    if (border && layer.borderWidth > 0.0) {
-        double bw = layer.borderWidth;
-        cairo_save(cr);
-        cairo_translate(cr, bw / 2, bw / 2);
-        _cr_layer_path(cr, w - bw, h - bw, layer.cornerRadius > bw / 2 ? layer.cornerRadius - bw / 2 : 0);
-        cairo_set_line_width(cr, bw);
-        _cr_layer_color(cr, border, alpha);
-        cairo_stroke(cr);
-        cairo_restore(cr);
-    }
+
+    cairo_save(cr);
     if (layer.masksToBounds) {
         _cr_layer_path(cr, w, h, layer.cornerRadius);
         cairo_clip(cr);
+    }
+    if (contents && [contents isKindOfClass:[NSImage class]]) {
+        cairo_surface_t *surf = (cairo_surface_t *)[(NSImage *)contents CGImageForProposedRect:NULL context:nil hints:nil];
+        if (surf && cairo_surface_get_type(surf) == CAIRO_SURFACE_TYPE_IMAGE) {
+            double imgW = (double)cairo_image_surface_get_width(surf);
+            double imgH = (double)cairo_image_surface_get_height(surf);
+            if (imgW > 0.0 && imgH > 0.0) {
+                cairo_matrix_t m;
+                cairo_get_matrix(cr, &m);
+                BOOL yUp = (m.yy < 0.0);
+                CGRect dst = _cr_contents_rect(w, h, imgW, imgH, layer.contentsGravity, yUp);
+                if (dst.size.width > 0.0 && dst.size.height > 0.0) {
+                    cairo_save(cr);
+                    if (yUp) {
+                        cairo_translate(cr, dst.origin.x, dst.origin.y + dst.size.height);
+                        cairo_scale(cr, dst.size.width / imgW, -dst.size.height / imgH);
+                    } else {
+                        cairo_translate(cr, dst.origin.x, dst.origin.y);
+                        cairo_scale(cr, dst.size.width / imgW, dst.size.height / imgH);
+                    }
+                    cairo_set_source_surface(cr, surf, 0.0, 0.0);
+                    cairo_paint_with_alpha(cr, alpha);
+                    cairo_restore(cr);
+                }
+            }
+        }
+    }
+    BOOL customDraw = ([layer.delegate respondsToSelector:@selector(drawLayer:inContext:)] ||
+                       class_getMethodImplementation(object_getClass(layer), @selector(drawInContext:)) !=
+                       class_getMethodImplementation([CALayer class], @selector(drawInContext:)));
+    if (customDraw) {
+        _CRGraphicsContextPushCairo(cr, (CGFloat)h, YES);
+        [layer drawInContext:cr];
+        _CRGraphicsContextPop();
     }
     if ([layer isKindOfClass:[CATextLayer class]]) {
         CATextLayer *tl = (CATextLayer *)layer;
@@ -1439,8 +1632,24 @@ static void _cr_paint_layer(CALayer *layer, cairo_t *cr, CGRect rect, int depth)
             _CRGraphicsContextPop();
         }
     }
+    if (depth > 0 && [layer.delegate respondsToSelector:@selector(layoutSublayersOfLayer:)]) {
+        [layer.delegate layoutSublayersOfLayer:layer];
+    }
     for (CALayer *sub in layer.sublayers) {
         _cr_paint_layer(sub, cr, sub.frame, depth + 1);
+    }
+    cairo_restore(cr);
+
+    id border = [layer _borderColorObject];
+    if (border && layer.borderWidth > 0.0) {
+        double bw = layer.borderWidth;
+        cairo_save(cr);
+        cairo_translate(cr, bw / 2, bw / 2);
+        _cr_layer_path(cr, w - bw, h - bw, layer.cornerRadius > bw / 2 ? layer.cornerRadius - bw / 2 : 0);
+        cairo_set_line_width(cr, bw);
+        _cr_layer_color(cr, border, alpha);
+        cairo_stroke(cr);
+        cairo_restore(cr);
     }
     cairo_restore(cr);
 }

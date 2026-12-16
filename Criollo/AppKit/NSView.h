@@ -30,6 +30,8 @@ typedef NSString *NSUserInterfaceItemIdentifier;
 @class NSScrollView;
 @class NSMenu;
 @class CALayer;
+@class NSAppearance;
+@class NSTrackingArea;
 
 @interface NSLayoutConstraint : NSObject
 @property (nonatomic, assign, getter=isActive) BOOL active;
@@ -127,6 +129,8 @@ typedef NSString *NSUserInterfaceItemIdentifier;
 - (BOOL)autoscroll:(NSEvent *)event;
 - (void)addTrackingArea:(id)trackingArea;
 - (void)removeTrackingArea:(id)trackingArea;
+- (NSArray<NSTrackingArea *> *)trackingAreas;
+@property (nonatomic, readonly, strong) NSAppearance *effectiveAppearance;
 - (id)bitmapImageRepForCachingDisplayInRect:(NSRect)rect;
 - (void)cacheDisplayInRect:(NSRect)rect toBitmapImageRep:(id)bitmapImageRep;
 - (void)scrollPoint:(NSPoint)point;

@@ -27,10 +27,11 @@ static GdkModifierType _cr_device_modifier_state(BOOL pointer) {
 @end
 static NSMutableArray *g_localMonitors;
 
+NSPoint _CRMouseLocation = { -1e6, -1e6 };
+
 @implementation NSEvent
 + (NSPoint)mouseLocation {
-    /* Screen coordinates are not available to clients on Wayland. */
-    return NSZeroPoint;
+    return _CRMouseLocation;
 }
 /* The buttons held, kept from the presses and releases the views get: the pointer device does not always report
    its buttons (the state read from it is empty during a drag) */

@@ -5,6 +5,20 @@
 
 @class CALayer;
 
+typedef NSString *CALayerContentsGravity;
+extern CALayerContentsGravity const kCAGravityCenter;
+extern CALayerContentsGravity const kCAGravityTop;
+extern CALayerContentsGravity const kCAGravityBottom;
+extern CALayerContentsGravity const kCAGravityLeft;
+extern CALayerContentsGravity const kCAGravityRight;
+extern CALayerContentsGravity const kCAGravityTopLeft;
+extern CALayerContentsGravity const kCAGravityTopRight;
+extern CALayerContentsGravity const kCAGravityBottomLeft;
+extern CALayerContentsGravity const kCAGravityBottomRight;
+extern CALayerContentsGravity const kCAGravityResize;
+extern CALayerContentsGravity const kCAGravityResizeAspect;
+extern CALayerContentsGravity const kCAGravityResizeAspectFill;
+
 @protocol CALayerDelegate <NSObject>
 @optional
 - (void)displayLayer:(CALayer *)layer;
@@ -17,6 +31,8 @@
 @property (nonatomic, assign) CGRect frame;
 @property (nonatomic, assign) CGRect bounds;
 @property (nonatomic, assign) CGPoint position;
+@property (nonatomic, strong) id contents;
+@property (nonatomic, copy) CALayerContentsGravity contentsGravity;
 @property (nonatomic, assign) CGFloat contentsScale;
 @property (nonatomic, assign) CGColorRef backgroundColor;
 @property (nonatomic, assign) CGFloat borderWidth;
@@ -49,6 +65,7 @@
 - (void)removeFromSuperlayer;
 - (void)setNeedsDisplay;
 - (void)display;
+- (void)drawInContext:(void *)ctx;
 
 @end
 

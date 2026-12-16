@@ -7,6 +7,19 @@ CATextLayerAlignmentMode const kCAAlignmentRight = @"right";
 CATextLayerAlignmentMode const kCAAlignmentCenter = @"center";
 CATextLayerAlignmentMode const kCAAlignmentJustified = @"justified";
 
+CALayerContentsGravity const kCAGravityCenter = @"center";
+CALayerContentsGravity const kCAGravityTop = @"top";
+CALayerContentsGravity const kCAGravityBottom = @"bottom";
+CALayerContentsGravity const kCAGravityLeft = @"left";
+CALayerContentsGravity const kCAGravityRight = @"right";
+CALayerContentsGravity const kCAGravityTopLeft = @"topLeft";
+CALayerContentsGravity const kCAGravityTopRight = @"topRight";
+CALayerContentsGravity const kCAGravityBottomLeft = @"bottomLeft";
+CALayerContentsGravity const kCAGravityBottomRight = @"bottomRight";
+CALayerContentsGravity const kCAGravityResize = @"resize";
+CALayerContentsGravity const kCAGravityResizeAspect = @"resizeAspect";
+CALayerContentsGravity const kCAGravityResizeAspectFill = @"resizeAspectFill";
+
 CAMediaTimingFunctionName const kCAMediaTimingFunctionLinear = @"linear";
 CAMediaTimingFunctionName const kCAMediaTimingFunctionEaseIn = @"easeIn";
 CAMediaTimingFunctionName const kCAMediaTimingFunctionEaseOut = @"easeOut";
@@ -56,7 +69,13 @@ BOOL _cr_layer_painting = NO;
 
 #define CR_LAYER_SETTER(Type, Name, ivar) \
     - (void)set##Name:(Type)value { ivar = value; [self _invalidate]; }
-CR_LAYER_SETTER(CGRect, Frame, _frame)
+- (void)setFrame:(CGRect)frame {
+    _frame = frame;
+    _bounds.size = frame.size;
+    _position = CGPointMake(frame.origin.x + frame.size.width * 0.5,
+                            frame.origin.y + frame.size.height * 0.5);
+    [self _invalidate];
+}
 CR_LAYER_SETTER(CGRect, Bounds, _bounds)
 CR_LAYER_SETTER(CGFloat, BorderWidth, _borderWidth)
 CR_LAYER_SETTER(CGFloat, ShadowRadius, _shadowRadius)
@@ -74,6 +93,16 @@ CR_LAYER_SETTER(float, Opacity, _opacity)
 - (CGColorRef)shadowColor { return (__bridge CGColorRef)_shadowColorObject; }
 - (void)setShadowColor:(CGColorRef)color { _shadowColorObject = (__bridge id)color; [self _invalidate]; }
 
+- (void)setContents:(id)contents {
+    _contents = contents;
+    [self _invalidate];
+}
+
+- (void)setContentsGravity:(CALayerContentsGravity)contentsGravity {
+    _contentsGravity = contentsGravity ? [contentsGravity copy] : kCAGravityResize;
+    [self _invalidate];
+}
+
 + (instancetype)layer {
     return [[self alloc] init];
 }
@@ -84,7 +113,10 @@ CR_LAYER_SETTER(float, Opacity, _opacity)
         _frame = CGRectZero;
         _bounds = CGRectZero;
         _position = CGPointZero;
+        _contentsGravity = kCAGravityResize;
         _contentsScale = 1.0;
+        _shadowRadius = 3.0;
+        _shadowOffset = CGSizeMake(0.0, -3.0);
         _opacity = 1.0f;
         _sublayers = [NSMutableArray array];
     }
@@ -126,6 +158,13 @@ CR_LAYER_SETTER(float, Opacity, _opacity)
     id<CALayerDelegate> del = _delegate;
     if (del && [del respondsToSelector:@selector(displayLayer:)]) {
         [del displayLayer:self];
+    }
+}
+
+- (void)drawInContext:(void *)ctx {
+    id<CALayerDelegate> del = _delegate;
+    if (del && [del respondsToSelector:@selector(drawLayer:inContext:)]) {
+        [del drawLayer:self inContext:ctx];
     }
 }
 

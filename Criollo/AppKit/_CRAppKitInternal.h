@@ -46,6 +46,7 @@ extern void _CRDebugInstall(void);
     NSRect _designFrame;
     /* The view controller whose view this is, for the responder chain of actions */
     __weak NSViewController *_owningController;
+    NSMutableArray<NSTrackingArea *> *_trackingAreas;
 }
 - (GtkWidget *)_gtkWidget;
 - (GtkWidget *)_createGtkWidget;
@@ -67,6 +68,9 @@ extern void _CRWindowToolbarsChanged(void);
 
 /* The window actions go to: the key one, or else the last one shown, or else the main window */
 extern NSWindow *_CRActiveWindow(void);
+
+/* Last pointer position in window coordinates (updated by NSView input callbacks; offscreen when left) */
+extern NSPoint _CRMouseLocation;
 
 /* Layout container behaviour, implemented in NSView.m */
 @interface NSView (CRLayout)

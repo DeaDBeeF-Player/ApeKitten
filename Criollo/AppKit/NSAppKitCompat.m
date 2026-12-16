@@ -542,8 +542,15 @@ NSString *const NSViewBoundsDidChangeNotification = @"NSViewBoundsDidChangeNotif
 }
 
 + (NSAppearance *)appearanceNamed:(NSString *)name {
-    NSAppearance *a = [[self alloc] init];
-    a->_name = name ? [name copy] : NSAppearanceNameAqua;
+    static NSMutableDictionary<NSString *, NSAppearance *> *cache = nil;
+    if (!cache) cache = [NSMutableDictionary dictionary];
+    NSString *key = name ?: NSAppearanceNameAqua;
+    NSAppearance *a = cache[key];
+    if (!a) {
+        a = [[self alloc] init];
+        a->_name = [key copy];
+        cache[key] = a;
+    }
     return a;
 }
 
@@ -553,6 +560,16 @@ NSString *const NSViewBoundsDidChangeNotification = @"NSViewBoundsDidChangeNotif
 }
 
 - (NSString *)name { return _name; }
+
+- (BOOL)isEqual:(id)object {
+    if (object == self) return YES;
+    if (![object isKindOfClass:[NSAppearance class]]) return NO;
+    return [_name isEqualToString:((NSAppearance *)object)->_name];
+}
+
+- (NSUInteger)hash {
+    return [_name hash];
+}
 
 @end
 
