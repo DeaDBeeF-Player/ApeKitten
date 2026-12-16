@@ -398,11 +398,15 @@ extern void _CRMenuBarsNeedRebuild(void); /* NSView.m: rebuilds the menu bar of 
 
 - (BOOL)isSeparatorItem { return _separatorItem; }
 
+static int _crMenuRefreshDepth = 0;
+
 - (void)setHidden:(BOOL)hidden {
     if (_hidden == hidden) return;
     _hidden = hidden;
     /* The menu bars are built from the menu, so they have to follow */
-    _CRMenuBarsNeedRebuild();
+    if (_crMenuRefreshDepth == 0) {
+        _CRMenuBarsNeedRebuild();
+    }
 }
 
 @end
@@ -523,10 +527,41 @@ typedef struct {
     GMenu *section;  /* the section that holds the entry (referenced by the group) */
     guint position;
     GSimpleAction *action;
+    char *actName;
     char *fullAction;
     char *title;
     char *accel;
+    BOOL checked;
 } _CRMenuEntry;
+
+static void _cr_cf_release_cb(gpointer data) {
+    (void)CFBridgingRelease(data);
+}
+
+static GSimpleAction *_cr_menu_make_action(GSimpleActionGroup *group, const char *actName, NSMenuItem *item, BOOL checked) {
+    /* A stateful boolean action with TRUE draws a checkmark in GtkPopoverMenu; a stateless action draws no
+       indicator at all (avoiding empty checkboxes on ordinary items and unchecked toggle items, matching AppKit). */
+    GSimpleAction *act = checked
+        ? g_simple_action_new_stateful(actName, NULL, g_variant_new_boolean(TRUE))
+        : g_simple_action_new(actName, NULL);
+    g_simple_action_set_enabled(act, item.isEnabled ? TRUE : FALSE);
+    g_signal_connect(act, "activate", G_CALLBACK(_cr_menu_action_activate_cb), (__bridge void *)item);
+    g_action_map_add_action(G_ACTION_MAP(group), G_ACTION(act));
+    g_object_unref(act); /* the group keeps it */
+    return act;
+}
+
+static void _cr_menu_notify_needs_update(NSMenu *menu) {
+    if (!menu) return;
+    if (menu.delegate && [menu.delegate respondsToSelector:@selector(menuNeedsUpdate:)]) {
+        [menu.delegate menuNeedsUpdate:menu];
+    }
+    for (NSMenuItem *item in menu.itemArray) {
+        if (item.submenu) {
+            _cr_menu_notify_needs_update(item.submenu);
+        }
+    }
+}
 
 static void _cr_menu_put_item(GMenu *section, gint position, const char *title, const char *fullAction, const char *accel) {
     GMenuItem *mi = g_menu_item_new(title, fullAction);
@@ -542,6 +577,7 @@ static void _cr_menu_entries_free(gpointer data) {
         _CRMenuEntry *e = &g_array_index(entries, _CRMenuEntry, i);
         (void)CFBridgingRelease(e->item);
         g_object_unref(e->section);
+        g_free(e->actName);
         g_free(e->fullAction);
         g_free(e->title);
         g_free(e->accel);
@@ -558,23 +594,38 @@ static GArray *_cr_menu_entries(GSimpleActionGroup *group) {
     return entries;
 }
 
-/* Validates every item again: enabled state and titles follow what the targets say now */
+/* Validates every item again: delegate updates, enabled state, checkmarks and titles follow what the targets say now */
 static void _cr_menu_refresh_group(GSimpleActionGroup *group) {
+    g_object_ref(group);
+    _crMenuRefreshDepth++;
+    void *rootPtr = g_object_get_data(G_OBJECT(group), "cr-root-menu");
+    if (rootPtr) {
+        _cr_menu_notify_needs_update((__bridge NSMenu *)rootPtr);
+    }
     GArray *entries = g_object_get_data(G_OBJECT(group), "cr-entries");
-    if (!entries) return;
-    for (guint i = 0; i < entries->len; i++) {
-        _CRMenuEntry *e = &g_array_index(entries, _CRMenuEntry, i);
-        NSMenuItem *item = (__bridge NSMenuItem *)e->item;
-        _cr_validate_menu_item(item);
-        g_simple_action_set_enabled(e->action, item.isEnabled ? TRUE : FALSE);
-        const char *title = [item.title UTF8String];
-        if (title && g_strcmp0(title, e->title) != 0) {
-            g_menu_remove(e->section, e->position);
-            _cr_menu_put_item(e->section, (gint)e->position, title, e->fullAction, e->accel);
-            g_free(e->title);
-            e->title = g_strdup(title);
+    if (entries) {
+        for (guint i = 0; i < entries->len; i++) {
+            _CRMenuEntry *e = &g_array_index(entries, _CRMenuEntry, i);
+            NSMenuItem *item = (__bridge NSMenuItem *)e->item;
+            _cr_validate_menu_item(item);
+            BOOL checked = (item.state != NSControlStateValueOff);
+            if (checked != e->checked) {
+                e->action = _cr_menu_make_action(group, e->actName, item, checked);
+                e->checked = checked;
+            } else {
+                g_simple_action_set_enabled(e->action, item.isEnabled ? TRUE : FALSE);
+            }
+            const char *title = [item.title UTF8String];
+            if (title && g_strcmp0(title, e->title) != 0) {
+                g_menu_remove(e->section, e->position);
+                _cr_menu_put_item(e->section, (gint)e->position, title, e->fullAction, e->accel);
+                g_free(e->title);
+                e->title = g_strdup(title);
+            }
         }
     }
+    _crMenuRefreshDepth--;
+    g_object_unref(group);
 }
 
 static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *counter) {
@@ -605,16 +656,14 @@ static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *coun
             snprintf(actName, sizeof(actName), "item%d", idx);
             snprintf(fullAct, sizeof(fullAct), "cr.%s", actName);
             _cr_validate_menu_item(item);
-            GSimpleAction *act = g_simple_action_new(actName, NULL);
-            g_simple_action_set_enabled(act, item.isEnabled ? TRUE : FALSE);
-            g_signal_connect(act, "activate", G_CALLBACK(_cr_menu_action_activate_cb), (__bridge void *)item);
-            g_action_map_add_action(G_ACTION_MAP(group), G_ACTION(act));
-            g_object_unref(act); /* the group keeps it */
+            BOOL checked = (item.state != NSControlStateValueOff);
+            GSimpleAction *act = _cr_menu_make_action(group, actName, item, checked);
             char *accel = _cr_item_accel_name(item);
             _cr_menu_put_item(section, -1, [item.title UTF8String], fullAct, accel);
             _CRMenuEntry entry = { (void *)CFBridgingRetain(item), g_object_ref(section),
                                    (guint)g_menu_model_get_n_items(G_MENU_MODEL(section)) - 1, act,
-                                   g_strdup(fullAct), g_strdup([item.title UTF8String]), accel };
+                                   g_strdup(actName), g_strdup(fullAct), g_strdup([item.title UTF8String]),
+                                   accel, checked };
             g_array_append_val(_cr_menu_entries(group), entry);
         }
     }
@@ -801,6 +850,7 @@ static void _cr_menubar_pressed_cb(GtkGestureClick *gesture, gint n_press, gdoub
 GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidget) {
     if (!menu || !actionTargetWidget) return NULL;
     GSimpleActionGroup *group = g_simple_action_group_new();
+    g_object_set_data_full(G_OBJECT(group), "cr-root-menu", (void *)CFBridgingRetain(menu), _cr_cf_release_cb);
     int counter = 0;
     GMenu *gmenu = _cr_build_gmenu(menu, group, &counter);
     gtk_widget_insert_action_group(actionTargetWidget, "cr", G_ACTION_GROUP(group));
