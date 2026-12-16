@@ -83,37 +83,48 @@ BOOL _CRRunLocalKeyMonitors(NSEvent *event) {
 - (BOOL)resignFirstResponder { return YES; }
 
 - (void)mouseDown:(NSEvent *)event {
-    if (_nextResponder) [_nextResponder mouseDown:event];
+    NSResponder *next = self.nextResponder;
+    if (next) [next mouseDown:event];
 }
 - (void)mouseUp:(NSEvent *)event {
-    if (_nextResponder) [_nextResponder mouseUp:event];
+    NSResponder *next = self.nextResponder;
+    if (next) [next mouseUp:event];
 }
 - (void)mouseDragged:(NSEvent *)event {
-    if (_nextResponder) [_nextResponder mouseDragged:event];
+    NSResponder *next = self.nextResponder;
+    if (next) [next mouseDragged:event];
 }
 - (void)mouseMoved:(NSEvent *)event {
-    if (_nextResponder) [_nextResponder mouseMoved:event];
+    NSResponder *next = self.nextResponder;
+    if (next) [next mouseMoved:event];
 }
 - (void)mouseEntered:(NSEvent *)event {
-    if (_nextResponder) [_nextResponder mouseEntered:event];
+    NSResponder *next = self.nextResponder;
+    if (next) [next mouseEntered:event];
 }
 - (void)mouseExited:(NSEvent *)event {
-    if (_nextResponder) [_nextResponder mouseExited:event];
+    NSResponder *next = self.nextResponder;
+    if (next) [next mouseExited:event];
 }
 - (void)rightMouseDown:(NSEvent *)event {
-    if (_nextResponder) [_nextResponder rightMouseDown:event];
+    NSResponder *next = self.nextResponder;
+    if (next) [next rightMouseDown:event];
 }
 - (void)rightMouseUp:(NSEvent *)event {
-    if (_nextResponder) [_nextResponder rightMouseUp:event];
+    NSResponder *next = self.nextResponder;
+    if (next) [next rightMouseUp:event];
 }
 - (void)scrollWheel:(NSEvent *)event {
-    if (_nextResponder) [_nextResponder scrollWheel:event];
+    NSResponder *next = self.nextResponder;
+    if (next) [next scrollWheel:event];
 }
 - (void)keyDown:(NSEvent *)event {
-    if (_nextResponder) [_nextResponder keyDown:event];
+    NSResponder *next = self.nextResponder;
+    if (next) [next keyDown:event];
 }
 - (void)keyUp:(NSEvent *)event {
-    if (_nextResponder) [_nextResponder keyUp:event];
+    NSResponder *next = self.nextResponder;
+    if (next) [next keyUp:event];
 }
 
 @end
@@ -914,6 +925,12 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
 - (instancetype)initWithCoder:(NSCoder *)coder {
     (void)coder;
     return [self init];
+}
+
+- (NSResponder *)nextResponder {
+    NSResponder *explicit = [super nextResponder];
+    if (explicit) return explicit;
+    return _view ? (_view.superview ?: _view.window) : nil;
 }
 
 - (BOOL)isViewLoaded { return _viewLoaded; }

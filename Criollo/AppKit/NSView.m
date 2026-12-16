@@ -372,7 +372,30 @@ static NSUInteger _cr_button_bit(guint btn) {
     return btn == 1 ? (1 << 0) : btn == 3 ? (1 << 1) : btn == 2 ? (1 << 2) : 0;
 }
 
+/* A GTK controller in the bubble phase fires on the hit view and then on every ancestor view for the
+   same GdkEvent. AppKit delivers an event only to the hit view, which forwards unhandled events up
+   the responder chain. Holding a ref on the last few handled GdkEvents keeps their pointers unique
+   even across nested tracking loops, so ancestors ignore the bubbled duplicate. */
+typedef struct {
+    GdkEvent *events[4];
+    unsigned next;
+} _CREventRing;
+
+static BOOL _cr_event_already_handled(GtkEventController *ctrl, _CREventRing *ring) {
+    GdkEvent *ev = gtk_event_controller_get_current_event(ctrl);
+    if (!ev) return NO;
+    for (unsigned i = 0; i < 4; i++) {
+        if (ring->events[i] == ev) return YES;
+    }
+    if (ring->events[ring->next]) gdk_event_unref(ring->events[ring->next]);
+    ring->events[ring->next] = gdk_event_ref(ev);
+    ring->next = (ring->next + 1) & 3;
+    return NO;
+}
+
 static void _cr_view_pressed_cb(GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data) {
+    static _CREventRing g_pressedEvents;
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_pressedEvents)) return;
     NSView *view = (__bridge NSView *)user_data;
     NSEvent *ev = [[NSEvent alloc] init];
     guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
@@ -400,6 +423,8 @@ static void _cr_view_pressed_cb(GtkGestureClick *gesture, int n_press, double x,
 }
 
 static void _cr_view_released_cb(GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data) {
+    static _CREventRing g_releasedEvents;
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_releasedEvents)) return;
     NSView *view = (__bridge NSView *)user_data;
     NSEvent *ev = [[NSEvent alloc] init];
     guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
@@ -420,7 +445,8 @@ static void _cr_view_released_cb(GtkGestureClick *gesture, int n_press, double x
 }
 
 static void _cr_view_drag_begin_cb(GtkGestureDrag *gesture, double start_x, double start_y, gpointer user_data) {
-    (void)gesture;
+    static _CREventRing g_dragBeginEvents;
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_dragBeginEvents)) return;
     NSView *view = (__bridge NSView *)user_data;
     view->_dragStartX = start_x;
     view->_dragStartY = start_y;
@@ -429,7 +455,8 @@ static void _cr_view_drag_begin_cb(GtkGestureDrag *gesture, double start_x, doub
 }
 
 static void _cr_view_drag_update_cb(GtkGestureDrag *gesture, double offset_x, double offset_y, gpointer user_data) {
-    (void)gesture;
+    static _CREventRing g_dragUpdateEvents;
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_dragUpdateEvents)) return;
     NSView *view = (__bridge NSView *)user_data;
     NSEvent *ev = [[NSEvent alloc] init];
     ev.window = view.window;
@@ -449,7 +476,8 @@ static void _cr_view_drag_update_cb(GtkGestureDrag *gesture, double offset_x, do
 /* The click gesture can give up on a press that turns into a drag, and then never reports the release.
    A tracking loop still needs its mouse up, so the drag gesture's end provides it. */
 static void _cr_view_drag_end_cb(GtkGestureDrag *gesture, double offset_x, double offset_y, gpointer user_data) {
-    (void)gesture;
+    static _CREventRing g_dragEndEvents;
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_dragEndEvents)) return;
     NSView *view = (__bridge NSView *)user_data;
     _CRPressedButtonsMask &= ~(NSUInteger)1; /* the drag gesture is the left button's: it is up */
     if (g_trackingDepth <= 0) return;
@@ -461,7 +489,8 @@ static void _cr_view_drag_end_cb(GtkGestureDrag *gesture, double offset_x, doubl
 }
 
 static void _cr_view_motion_cb(GtkEventControllerMotion *ctrl, double x, double y, gpointer user_data) {
-    (void)ctrl;
+    static _CREventRing g_motionEvents;
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(ctrl), &g_motionEvents)) return;
     NSView *view = (__bridge NSView *)user_data;
     NSEvent *ev = [[NSEvent alloc] init];
     ev.type = NSEventTypeMouseMoved;
@@ -488,7 +517,8 @@ static void _cr_view_leave_cb(GtkEventControllerMotion *ctrl, gpointer user_data
 }
 
 static gboolean _cr_view_scroll_cb(GtkEventControllerScroll *ctrl, double dx, double dy, gpointer user_data) {
-    (void)ctrl;
+    static _CREventRing g_scrollEvents;
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(ctrl), &g_scrollEvents)) return FALSE;
     NSView *view = (__bridge NSView *)user_data;
     NSEvent *ev = [[NSEvent alloc] init];
     /* GTK reports scrolling up as a negative delta; AppKit's scrollingDeltaY is positive for up (and for left) */
@@ -557,7 +587,8 @@ static NSEvent *_cr_make_key_event(NSEventType type, guint keyval, guint keycode
 
 static gboolean _cr_view_key_pressed_cb(GtkEventControllerKey *ctrl, guint keyval, guint keycode,
                                         GdkModifierType state, gpointer user_data) {
-    (void)ctrl;
+    static _CREventRing g_keyPressedEvents;
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(ctrl), &g_keyPressedEvents)) return FALSE;
     NSView *view = (__bridge NSView *)user_data;
     [view keyDown:_cr_make_key_event(NSEventTypeKeyDown, keyval, keycode, state)];
     return FALSE;
@@ -565,7 +596,8 @@ static gboolean _cr_view_key_pressed_cb(GtkEventControllerKey *ctrl, guint keyva
 
 static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, guint keycode,
                                      GdkModifierType state, gpointer user_data) {
-    (void)ctrl;
+    static _CREventRing g_keyReleasedEvents;
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(ctrl), &g_keyReleasedEvents)) return;
     NSView *view = (__bridge NSView *)user_data;
     [view keyUp:_cr_make_key_event(NSEventTypeKeyUp, keyval, keycode, state)];
 }
@@ -616,6 +648,14 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
 
 - (NSViewController *)_owningController { return _owningController; }
 - (void)_setOwningController:(NSViewController *)controller { _owningController = controller; }
+
+- (NSResponder *)nextResponder {
+    NSResponder *explicit = [super nextResponder];
+    if (explicit) return explicit;
+    if (_owningController) return _owningController;
+    if (_superview) return _superview;
+    return _window;
+}
 
 /* The menu a secondary click shows: the view's own menu, unless a subclass has something to say */
 - (NSMenu *)menuForEvent:(NSEvent *)event {
