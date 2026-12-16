@@ -14,6 +14,8 @@ extern GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTarg
 extern GtkWidget *_cr_image_widget_for_nsimage(NSImage *image, int pixelSize);
 extern GtkWidget *_cr_trimmed_image_widget_for_nsimage(NSImage *image, int size, NSColor *tint);
 extern GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *retainedItems);
+extern void _CRDisconnectWidgetSignals(GtkWidget *widget, gpointer data);
+extern void _CRDisconnectWidgetTreeSignals(GtkWidget *widget, gpointer data);
 
 /* Debugging aids, see docs/debugging.md */
 extern void CRDebugDumpWidgetTrees(void);

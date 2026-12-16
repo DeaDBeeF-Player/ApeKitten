@@ -189,6 +189,12 @@ static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gp
     return vbox;
 }
 
+- (void)dealloc {
+    if (_listBox) {
+        _CRDisconnectWidgetTreeSignals(_listBox, (__bridge void *)self);
+    }
+}
+
 /* AppKit loads the rows when the data source is set. Programs assign the data source and the delegate one
    after the other, so the reload is done once, from the main loop, when both are in place. */
 static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
@@ -1423,6 +1429,9 @@ static void _cr_seg_release_image(gpointer p) { if (p) (void)CFBridgingRelease(p
 
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
+    if (_gtkWidget) {
+        _CRDisconnectWidgetTreeSignals(_gtkWidget, (__bridge void *)self);
+    }
 }
 
 - (void)setEnabled:(BOOL)flag forSegment:(NSInteger)segment {
@@ -2261,6 +2270,7 @@ static gboolean _cr_popover_key_cb(GtkEventControllerKey *c, guint keyval, guint
 
 - (void)dealloc {
     if (_popover) {
+        _CRDisconnectWidgetSignals(_popover, (__bridge void *)self);
         gtk_widget_unparent(_popover);
         _popover = NULL;
     }

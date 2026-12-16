@@ -394,6 +394,23 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
     [self _endCellEditing];
 }
 
+- (void)dealloc {
+    if (_gtkWidget) {
+        if (g_object_get_data(G_OBJECT(_gtkWidget), "cr-cell-field") == (__bridge void *)self) {
+            g_object_set_data(G_OBJECT(_gtkWidget), "cr-cell-field", NULL);
+        }
+        GtkWidget *root = GTK_WIDGET(gtk_widget_get_root(_gtkWidget));
+        if (root && g_object_get_data(G_OBJECT(root), "cr-editing-cell") == (__bridge void *)self) {
+            g_object_set_data(G_OBJECT(root), "cr-editing-cell", NULL);
+        }
+        GtkWidget *row = _cr_cell_row(_gtkWidget);
+        GtkWidget *list = row ? gtk_widget_get_parent(row) : NULL;
+        if (list && GTK_IS_LIST_BOX(list) && g_object_get_data(G_OBJECT(list), "cr-editing-cell") == (__bridge void *)self) {
+            g_object_set_data(G_OBJECT(list), "cr-editing-cell", NULL);
+        }
+    }
+}
+
 - (NSString *)stringValue {
     if (!_gtkWidget) return @"";
     const char *text = _isLabel

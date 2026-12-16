@@ -277,6 +277,33 @@ static BOOL _cr_widget_is_view_container(GtkWidget *w);
     return self;
 }
 
+void _CRDisconnectWidgetSignals(GtkWidget *widget, gpointer data) {
+    if (!widget || !data) return;
+    g_signal_handlers_disconnect_by_data(widget, data);
+    GListModel *ctrls = gtk_widget_observe_controllers(widget);
+    if (ctrls) {
+        guint n = g_list_model_get_n_items(ctrls);
+        for (guint i = 0; i < n; i++) {
+            gpointer c = g_list_model_get_item(ctrls, i);
+            if (c) {
+                g_signal_handlers_disconnect_by_data(c, data);
+                g_object_unref(c);
+            }
+        }
+        g_object_unref(ctrls);
+    }
+}
+
+void _CRDisconnectWidgetTreeSignals(GtkWidget *widget, gpointer data) {
+    if (!widget || !data) return;
+    _CRDisconnectWidgetSignals(widget, data);
+    for (GtkWidget *child = gtk_widget_get_first_child(widget);
+         child;
+         child = gtk_widget_get_next_sibling(child)) {
+        _CRDisconnectWidgetTreeSignals(child, data);
+    }
+}
+
 - (void)dealloc {
     if (_gtkWidget) {
         if (GTK_IS_DRAWING_AREA(_gtkWidget)) {
@@ -286,7 +313,7 @@ static BOOL _cr_widget_is_view_container(GtkWidget *w);
             /* The widget can outlive this view (GTK may still hold a reference) */
             ((_CRAutoLayoutGtkWidget *)_gtkWidget)->objc_container = NULL;
         }
-        g_signal_handlers_disconnect_by_data(_gtkWidget, (__bridge void *)self);
+        _CRDisconnectWidgetSignals(_gtkWidget, (__bridge void *)self);
         g_object_unref(_gtkWidget);
         _gtkWidget = NULL;
     }
@@ -2525,6 +2552,7 @@ static void _cr_window_pressed_cb(GtkGestureClick *gesture, int n_press, double 
 static void _cr_window_active_cb(GObject *object, GParamSpec *pspec, gpointer user_data) {
     (void)pspec;
     NSWindow *win = (__bridge NSWindow *)user_data;
+    if (!win || !win->_gtkWindow) return;
     BOOL active = gtk_window_is_active(GTK_WINDOW(object)) ? YES : NO;
     if (active) g_lastKeyWindow = win;
     [[NSNotificationCenter defaultCenter] postNotificationName:active ? NSWindowDidBecomeKeyNotification
@@ -2535,7 +2563,7 @@ static void _cr_window_active_cb(GObject *object, GParamSpec *pspec, gpointer us
 static void _cr_window_focus_widget_cb(GObject *object, GParamSpec *pspec, gpointer user_data) {
     (void)pspec;
     NSWindow *win = (__bridge NSWindow *)user_data;
-    if (!win || win->_changingFirstResponder) return;
+    if (!win || !win->_gtkWindow || win->_changingFirstResponder) return;
     GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(object));
     NSView *target = (focus && win->_contentView) ? [win->_contentView _deepestViewContainingGtkWidget:focus] : nil;
     [win _setFirstResponderInternal:target];
@@ -2593,10 +2621,13 @@ static void _cr_window_focus_widget_cb(GObject *object, GParamSpec *pspec, gpoin
 
 - (void)dealloc {
     _cr_window_registry_remove(self);
+    _changingFirstResponder = YES;
+    _firstResponderView = nil;
     if (_gtkWindow) {
-        g_signal_handlers_disconnect_by_data(_gtkWindow, (__bridge void *)self);
-        gtk_window_destroy(GTK_WINDOW(_gtkWindow));
+        GtkWidget *win = _gtkWindow;
         _gtkWindow = NULL;
+        _CRDisconnectWidgetSignals(win, (__bridge void *)self);
+        gtk_window_destroy(GTK_WINDOW(win));
     }
 }
 
