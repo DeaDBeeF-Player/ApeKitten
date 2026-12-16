@@ -4,6 +4,8 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <gtk/gtk.h>
 #import "test_harness.h"
+#include <stdlib.h>
+#include <sys/wait.h>
 #include "../Criollo/AppKit/CRCassowary.h"
 
 static void pump_events(int iterations) {
@@ -152,6 +154,54 @@ static void test_nsalert_gtk_dialog_and_response(void) {
     ASSERT_STR_EQ(probe.primary_text, "GTK4 Alert Title");
     ASSERT_STR_EQ(probe.secondary_text, "Real GTK4 modal alert under Xvfb");
     ASSERT_EQ(resp, NSAlertSecondButtonReturn);
+}
+
+#define SCENARIO_RUN_ENDED 42
+
+@interface TestCloseLastWindowDelegate : NSObject <NSApplicationDelegate>
+@property (nonatomic, strong) NSWindow *window;
+@end
+
+@implementation TestCloseLastWindowDelegate
+- (void)applicationDidFinishLaunching:(NSNotification *)notification {
+    (void)notification;
+    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0.0, 0.0, 200.0, 100.0)
+                                              styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                                                backing:NSBackingStoreBuffered
+                                                  defer:NO];
+    [self.window makeKeyAndOrderFront:nil];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self.window close];
+    });
+}
+@end
+
+static gboolean scenario_timeout_cb(gpointer user_data) {
+    (void)user_data;
+    fprintf(stderr, "  closing the last window did not end -[NSApplication run]\n");
+    exit(1);
+}
+
+/* Runs in a process of its own (see test_main.m): termination cannot be undone. */
+int run_last_window_quits_scenario(void) {
+    NSApplication *app = [NSApplication sharedApplication];
+    TestCloseLastWindowDelegate *delegate = [[TestCloseLastWindowDelegate alloc] init];
+    app.delegate = delegate;
+    g_timeout_add_seconds(10, scenario_timeout_cb, NULL);
+    [app run];
+    return SCENARIO_RUN_ENDED;
+}
+
+static void test_closing_last_window_ends_running_app(void) {
+    char *argv[] = { "/proc/self/exe", "--last-window-quits", NULL };
+    int status = 0;
+    GError *error = NULL;
+    /* the path is resolved in the child, where it still names this program */
+    gboolean spawned = g_spawn_sync(NULL, argv, NULL, G_SPAWN_DEFAULT, NULL, NULL, NULL, NULL, &status, &error);
+    g_clear_error(&error);
+    ASSERT_TRUE(spawned);
+    ASSERT_TRUE(WIFEXITED(status));
+    ASSERT_EQ(WEXITSTATUS(status), SCENARIO_RUN_ENDED);
 }
 
 static void test_window_stack_slider_and_cairo_draw(void) {
@@ -875,6 +925,7 @@ void run_appkit_tests(void) {
     RUN_TEST(test_cassowary_priority_hierarchy);
     RUN_TEST(test_nsapplication_singleton);
     RUN_TEST(test_nsalert_gtk_dialog_and_response);
+    RUN_TEST(test_closing_last_window_ends_running_app);
     RUN_TEST(test_window_stack_slider_and_cairo_draw);
     RUN_TEST(test_autolayout_url_session_and_imageview);
     RUN_TEST(test_pasteboard_menus_fonts_and_containers);

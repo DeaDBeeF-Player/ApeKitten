@@ -71,6 +71,7 @@ static void _cr_install_default_style(void) {
 static BOOL g_gtkInitialized = NO;
 static int g_openWindowCount = 0;
 static GMainLoop *g_mainLoop = NULL;
+static BOOL g_inRun = NO;             /* inside -[NSApplication run], including the launch callbacks */
 static BOOL g_terminateAsked = NO;    /* the delegate was asked and did not say "cancel" */
 static BOOL g_terminateDone = NO;     /* the delegate was told that the application will terminate */
 
@@ -87,7 +88,9 @@ BOOL _CRAppWindowClosed(void) {
     if (g_openWindowCount > 0) {
         g_openWindowCount--;
     }
-    if (g_openWindowCount == 0 && NSApp && !g_terminateAsked && !g_terminateDone) {
+    /* As on macOS, only a running application quits by itself: a program which uses windows without -run
+       (a tool, a test) goes on after closing them. */
+    if (g_openWindowCount == 0 && g_inRun && !g_terminateAsked && !g_terminateDone) {
         id<NSApplicationDelegate> del = NSApp.delegate;
         /* On Linux there is no global menu bar or Dock reopen, so closing the last window
            terminates the app unless the delegate explicitly opts out. */
@@ -164,6 +167,7 @@ static gboolean _cr_unix_signal_terminate_cb(gpointer user_data) {
 
 - (void)run {
     _CRDebugInstall();
+    g_inRun = YES;
     id<NSApplicationDelegate> del = self.delegate;
     if (del && [del respondsToSelector:@selector(applicationWillFinishLaunching:)]) {
         NSNotification *willNotif = [NSNotification notificationWithName:@"NSApplicationWillFinishLaunchingNotification"
@@ -185,6 +189,7 @@ static gboolean _cr_unix_signal_terminate_cb(gpointer user_data) {
         g_source_remove(termSig);
         g_source_remove(intSig);
     }
+    g_inRun = NO;
 }
 
 /* Ends the program: the delegate is told, then the run loop returns (-run) so that the program, which called it,

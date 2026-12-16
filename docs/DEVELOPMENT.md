@@ -143,7 +143,7 @@ With DeaDBeeF (`feature/xib-to-code`) present at `/tmp/deadbeef` inside `appkit-
 ### Structure
 
 - `tests/test_harness.h` — Lightweight assertion macros (`ASSERT_TRUE`, `ASSERT_EQ`, `ASSERT_STR_EQ`, `RUN_TEST`).
-- `tests/test_main.m` — Entry point calling each module's `run_*_tests()` function and printing `Summary: X/Y tests passed`.
+- `tests/test_main.m` — Entry point calling each module's `run_*_tests()` function and printing `Summary: X/Y tests passed`. A run which ends before the summary (something called `exit()`) fails with a nonzero status.
 - Test modules:
   - `tests/test_runtime.m` — Dynamic dispatch, inheritance, `super`, categories, protocols, `@synchronized`, fast enumeration, introspection
   - `tests/test_arc.m` — Scope dealloc, `.cxx_destruct`, `@autoreleasepool`, zeroing `__weak`, property reassignment
