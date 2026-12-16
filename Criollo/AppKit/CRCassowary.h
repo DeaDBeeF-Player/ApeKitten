@@ -102,7 +102,7 @@ typedef struct {
 typedef struct {
     uint32_t marker;
     uint32_t other;
-    double weight;
+    double priority; /* 0 for a required constraint */
     uint8_t active;
 } cr_cons_rec_t;
 
@@ -119,7 +119,12 @@ struct cr_solver {
     uint32_t sym_count;
     uint32_t sym_cap;
 
-    cr_row_t *objective;
+    /* The objective has one row for each priority in use, highest first. They are compared in that order, so a
+       priority outweighs any number of lower ones, as in Auto Layout. */
+    cr_row_t **objective;
+    double *priorities;
+    int level_count;
+    int level_cap;
 
     uint32_t *infeasible;
     int infeasible_count;
@@ -138,11 +143,10 @@ static inline int cr_near_zero(double v) {
     return fabs(v) < CR_EPS;
 }
 
-static double cr_strength_to_weight(double strength) {
-    if (strength >= CR_REQUIRED) return 0.0;
-    if (strength < 0.01) strength = 0.01;
-    if (strength > 999.99) strength = 999.99;
-    return pow(10.0, strength / 125.0);
+static double cr_clamp_priority(double strength) {
+    if (strength < 0.01) return 0.01;
+    if (strength > 999.99) return 999.99;
+    return strength;
 }
 
 /* --- Sparse row operations --- */
@@ -267,6 +271,47 @@ static void cr_row_substitute(cr_row_t *r, uint32_t sym, const cr_row_t *other) 
 
 /* --- Solver internals --- */
 
+/* The objective row of a priority, made when first used; NULL when out of memory */
+static cr_row_t *cr_level(cr_solver_t *s, double priority) {
+    int at = 0;
+    while (at < s->level_count && s->priorities[at] > priority) at++;
+    if (at < s->level_count && s->priorities[at] == priority) return s->objective[at];
+    if (s->level_count == s->level_cap) {
+        int ncap = s->level_cap ? s->level_cap * 2 : 16;
+        cr_row_t **no = (cr_row_t **)realloc(s->objective, (size_t)ncap * sizeof(cr_row_t *));
+        if (!no) return NULL;
+        s->objective = no;
+        double *np = (double *)realloc(s->priorities, (size_t)ncap * sizeof(double));
+        if (!np) return NULL;
+        s->priorities = np;
+        s->level_cap = ncap;
+    }
+    cr_row_t *row = cr_row_new(0.0);
+    if (!row) return NULL;
+    memmove(s->objective + at + 1, s->objective + at, (size_t)(s->level_count - at) * sizeof(cr_row_t *));
+    memmove(s->priorities + at + 1, s->priorities + at, (size_t)(s->level_count - at) * sizeof(double));
+    s->objective[at] = row;
+    s->priorities[at] = priority;
+    s->level_count++;
+    return row;
+}
+
+static void cr_objective_substitute(cr_solver_t *s, uint32_t sym, const cr_row_t *row) {
+    for (int k = 0; k < s->level_count; k++) {
+        cr_row_substitute(s->objective[k], sym, row);
+    }
+}
+
+/* The sign of a symbol's coefficient in an objective: that of its highest level that is not zero */
+static int cr_objective_sign(cr_row_t *const *levels, int count, uint32_t sym) {
+    for (int k = 0; k < count; k++) {
+        double c = cr_row_coeff(levels[k], sym);
+        if (c > CR_EPS) return 1;
+        if (c < -CR_EPS) return -1;
+    }
+    return 0;
+}
+
 static uint32_t cr_sym_new(cr_solver_t *s, uint8_t type) {
     if (s->sym_count + 1 >= s->sym_cap) {
         uint32_t ncap = s->sym_cap ? s->sym_cap * 2 : 64;
@@ -305,7 +350,7 @@ static void cr_substitute_all(cr_solver_t *s, uint32_t sym, const cr_row_t *row)
             cr_push_infeasible(s, i);
         }
     }
-    cr_row_substitute(s->objective, sym, row);
+    cr_objective_substitute(s, sym, row);
 }
 
 static void cr_pivot(cr_solver_t *s, uint32_t leaving, uint32_t entering) {
@@ -317,14 +362,19 @@ static void cr_pivot(cr_solver_t *s, uint32_t leaving, uint32_t entering) {
 }
 
 /* Primal simplex: minimize objective subject to restricted vars >= 0. */
-static void cr_optimize(cr_solver_t *s, cr_row_t *objective) {
+/* `extra` is the objective of an artificial variable, or NULL to minimize the priorities' objective. */
+static void cr_optimize(cr_solver_t *s, cr_row_t *extra) {
     for (int iter = 0; iter < CR_MAX_SIMPLEX_ITERS; iter++) {
         uint32_t entering = 0;
+        cr_row_t *const *levels = extra ? &extra : s->objective;
+        int level_count = extra ? 1 : s->level_count;
         /* Bland's rule (smallest symbol ID with negative objective coeff) prevents cycling. */
-        for (int i = 0; i < objective->count; i++) {
-            uint32_t sym = objective->cells[i].sym;
-            if (s->sym_types[sym] != CR_SYM_DUMMY && objective->cells[i].coeff < -CR_EPS) {
-                if (entering == 0 || sym < entering) {
+        for (int k = 0; k < level_count; k++) {
+            const cr_row_t *objective = levels[k];
+            for (int i = 0; i < objective->count; i++) {
+                uint32_t sym = objective->cells[i].sym;
+                if (s->sym_types[sym] != CR_SYM_DUMMY && objective->cells[i].coeff < -CR_EPS &&
+                    (entering == 0 || sym < entering) && cr_objective_sign(levels, level_count, sym) < 0) {
                     entering = sym;
                 }
             }
@@ -355,9 +405,9 @@ static void cr_optimize(cr_solver_t *s, cr_row_t *objective) {
         for (uint32_t i = 1; i <= s->sym_count; i++) {
             if (s->rows[i]) cr_row_substitute(s->rows[i], entering, row);
         }
-        cr_row_substitute(s->objective, entering, row);
-        if (objective != s->objective) {
-            cr_row_substitute(objective, entering, row);
+        cr_objective_substitute(s, entering, row);
+        if (extra) {
+            cr_row_substitute(extra, entering, row);
         }
         s->rows[entering] = row;
     }
@@ -371,18 +421,22 @@ static void cr_dual_optimize(cr_solver_t *s) {
         cr_row_t *row = s->rows[leaving];
         if (!row || row->constant >= -CR_EPS) continue;
 
+        /* The smallest objective coefficient per unit, compared level by level */
         uint32_t entering = 0;
-        double min_ratio = DBL_MAX;
+        double best = 0.0;
         for (int i = 0; i < row->count; i++) {
             uint32_t sym = row->cells[i].sym;
             double c = row->cells[i].coeff;
-            if (s->sym_types[sym] != CR_SYM_DUMMY && c > CR_EPS) {
-                double ratio = cr_row_coeff(s->objective, sym) / c;
-                if (ratio < min_ratio - CR_EPS ||
-                    (fabs(ratio - min_ratio) <= CR_EPS && (entering == 0 || sym < entering))) {
-                    min_ratio = ratio;
-                    entering = sym;
-                }
+            if (s->sym_types[sym] == CR_SYM_DUMMY || c <= CR_EPS) continue;
+            int order = entering ? 0 : -1;
+            for (int k = 0; order == 0 && k < s->level_count; k++) {
+                double diff = cr_row_coeff(s->objective[k], sym) / c - cr_row_coeff(s->objective[k], entering) / best;
+                if (diff < -CR_EPS) order = -1;
+                else if (diff > CR_EPS) order = 1;
+            }
+            if (order < 0 || (order == 0 && sym < entering)) {
+                entering = sym;
+                best = c;
             }
         }
         if (entering == 0) continue;
@@ -466,7 +520,9 @@ static int cr_add_with_artificial_variable(cr_solver_t *s, const cr_row_t *expr)
     for (uint32_t i = 1; i <= s->sym_count; i++) {
         if (s->rows[i]) cr_row_remove_cell(s->rows[i], art);
     }
-    cr_row_remove_cell(s->objective, art);
+    for (int k = 0; k < s->level_count; k++) {
+        cr_row_remove_cell(s->objective[k], art);
+    }
 
     return ok ? 0 : -1;
 }
@@ -504,14 +560,14 @@ static uint32_t cr_get_marker_leaving_row(cr_solver_t *s, uint32_t marker) {
 /* --- Public API --- */
 
 cr_solver_t *cr_solver_new(void) {
-    cr_solver_t *s = (cr_solver_t *)calloc(1, sizeof(cr_solver_t));
-    if (!s) return NULL;
-    s->objective = cr_row_new(0.0);
-    if (!s->objective) {
-        free(s);
-        return NULL;
+    return (cr_solver_t *)calloc(1, sizeof(cr_solver_t));
+}
+
+static void cr_levels_free(cr_solver_t *s) {
+    for (int k = 0; k < s->level_count; k++) {
+        cr_row_free(s->objective[k]);
     }
-    return s;
+    s->level_count = 0;
 }
 
 void cr_solver_reset(cr_solver_t *s) {
@@ -523,8 +579,7 @@ void cr_solver_reset(cr_solver_t *s) {
         }
     }
     s->sym_count = 0;
-    s->objective->constant = 0.0;
-    s->objective->count = 0;
+    cr_levels_free(s);
     s->infeasible_count = 0;
     s->cons_count = 0;
     s->edit_count = 0;
@@ -537,7 +592,9 @@ void cr_solver_free(cr_solver_t *s) {
     }
     free(s->rows);
     free(s->sym_types);
-    cr_row_free(s->objective);
+    cr_levels_free(s);
+    free(s->objective);
+    free(s->priorities);
     free(s->infeasible);
     free(s->cons);
     free(s->edits);
@@ -555,7 +612,7 @@ double cr_var_value(const cr_solver_t *s, cr_var_t v) {
     return r ? r->constant : 0.0;
 }
 
-static cr_cons_t cr_cons_alloc(cr_solver_t *s, uint32_t marker, uint32_t other, double weight) {
+static cr_cons_t cr_cons_alloc(cr_solver_t *s, uint32_t marker, uint32_t other, double priority) {
     if (s->cons_count + 1 >= s->cons_cap) {
         uint32_t ncap = s->cons_cap ? s->cons_cap * 2 : 64;
         cr_cons_rec_t *nc = (cr_cons_rec_t *)realloc(s->cons, (size_t)ncap * sizeof(cr_cons_rec_t));
@@ -567,16 +624,19 @@ static cr_cons_t cr_cons_alloc(cr_solver_t *s, uint32_t marker, uint32_t other, 
     cr_cons_t id = ++s->cons_count;
     s->cons[id].marker = marker;
     s->cons[id].other = other;
-    s->cons[id].weight = weight;
+    s->cons[id].priority = priority;
     s->cons[id].active = 1;
     return id;
 }
 
-static void cr_add_error_to_objective(cr_solver_t *s, uint32_t sym, double weight) {
+/* Adds an error symbol to the objective of its priority (sign -1 takes it out again) */
+static void cr_add_error_to_objective(cr_solver_t *s, uint32_t sym, double priority, double sign) {
+    cr_row_t *level = cr_level(s, priority);
+    if (!level) return;
     if (s->rows[sym]) {
-        cr_row_add_row(s->objective, s->rows[sym], weight);
+        cr_row_add_row(level, s->rows[sym], sign);
     } else {
-        cr_row_add_cell(s->objective, sym, weight);
+        cr_row_add_cell(level, sym, sign);
     }
 }
 
@@ -602,7 +662,7 @@ int cr_add_constraint(cr_solver_t *s,
     }
 
     int required = (strength >= CR_REQUIRED);
-    double weight = required ? 0.0 : cr_strength_to_weight(strength);
+    double priority = required ? 0.0 : cr_clamp_priority(strength);
     uint32_t marker = 0, other = 0;
 
     if (rel == CR_EQ) {
@@ -616,8 +676,8 @@ int cr_add_constraint(cr_solver_t *s,
             other = eminus;
             cr_row_add_cell(expr, eplus, 1.0);
             cr_row_add_cell(expr, eminus, -1.0);
-            cr_add_error_to_objective(s, eplus, weight);
-            cr_add_error_to_objective(s, eminus, weight);
+            cr_add_error_to_objective(s, eplus, priority, 1.0);
+            cr_add_error_to_objective(s, eminus, priority, 1.0);
         }
     } else {
         /* CR_LE: expr + slack == 0; CR_GE: -expr + slack == 0 */
@@ -631,7 +691,7 @@ int cr_add_constraint(cr_solver_t *s,
             uint32_t eminus = cr_sym_new(s, CR_SYM_ERROR);
             other = eminus;
             cr_row_add_cell(expr, eminus, -1.0);
-            cr_add_error_to_objective(s, eminus, weight);
+            cr_add_error_to_objective(s, eminus, priority, 1.0);
         }
     }
 
@@ -640,7 +700,7 @@ int cr_add_constraint(cr_solver_t *s,
         cr_row_negate(expr);
     }
 
-    cr_cons_t cid = cr_cons_alloc(s, marker, other, weight);
+    cr_cons_t cid = cr_cons_alloc(s, marker, other, priority);
     uint32_t subject = cr_choose_subject(s, expr, marker, other);
 
     if (subject == 0 && cr_all_dummies(s, expr)) {
@@ -665,7 +725,7 @@ int cr_add_constraint(cr_solver_t *s,
         s->rows[subject] = expr;
     }
 
-    cr_optimize(s, s->objective);
+    cr_optimize(s, NULL);
     if (out_cons) *out_cons = cid;
     return 0;
 }
@@ -676,12 +736,12 @@ void cr_remove_constraint(cr_solver_t *s, cr_cons_t cons) {
     if (!rec->active) return;
     rec->active = 0;
 
-    if (rec->weight > 0.0) {
+    if (rec->priority > 0.0) {
         if (rec->marker && s->sym_types[rec->marker] == CR_SYM_ERROR) {
-            cr_add_error_to_objective(s, rec->marker, -rec->weight);
+            cr_add_error_to_objective(s, rec->marker, rec->priority, -1.0);
         }
         if (rec->other && s->sym_types[rec->other] == CR_SYM_ERROR) {
-            cr_add_error_to_objective(s, rec->other, -rec->weight);
+            cr_add_error_to_objective(s, rec->other, rec->priority, -1.0);
         }
     }
 
@@ -700,7 +760,7 @@ void cr_remove_constraint(cr_solver_t *s, cr_cons_t cons) {
         }
     }
 
-    cr_optimize(s, s->objective);
+    cr_optimize(s, NULL);
 }
 
 int cr_add_edit_var(cr_solver_t *s, cr_var_t v, double strength) {

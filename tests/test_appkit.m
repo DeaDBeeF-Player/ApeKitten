@@ -4,6 +4,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <gtk/gtk.h>
 #import "test_harness.h"
+#include "../Criollo/AppKit/CRCassowary.h"
 
 static void pump_events(int iterations) {
     for (int i = 0; i < iterations; i++) {
@@ -805,6 +806,23 @@ static void test_coregraphics_compat_and_framework_stubs(void) {
     ASSERT_STR_EQ([flacType.preferredFilenameExtension UTF8String], "flac");
 }
 
+/* A priority outweighs any number of lower ones: five widths that prefer the column at 200 lose to one
+   constraint of the next priority that wants it at 80 */
+static void test_cassowary_priority_hierarchy(void) {
+    cr_solver_t *solver = cr_solver_new();
+    cr_var_t column = cr_var_new(solver);
+    cr_term_t term = { column, 1.0 };
+    for (int i = 0; i < 5; i++) {
+        cr_add_constraint(solver, &term, 1, -200.0, CR_GE, 250.0, NULL);
+    }
+    cr_cons_t hug = 0;
+    cr_add_constraint(solver, &term, 1, -80.0, CR_LE, 251.0, &hug);
+    ASSERT_DOUBLE_EQ(cr_var_value(solver, column), 80.0, 1e-6);
+    cr_remove_constraint(solver, hug);
+    ASSERT_DOUBLE_EQ(cr_var_value(solver, column), 200.0, 1e-6);
+    cr_solver_free(solver);
+}
+
 /* The first label or entry showing the given text */
 static GtkWidget *find_text_widget(GtkWidget *w, const char *text) {
     if (GTK_IS_LABEL(w) && strcmp(gtk_label_get_text(GTK_LABEL(w)), text) == 0) return w;
@@ -854,6 +872,7 @@ static void test_grid_first_baseline_alignment(void) {
 }
 
 void run_appkit_tests(void) {
+    RUN_TEST(test_cassowary_priority_hierarchy);
     RUN_TEST(test_nsapplication_singleton);
     RUN_TEST(test_nsalert_gtk_dialog_and_response);
     RUN_TEST(test_window_stack_slider_and_cairo_draw);
