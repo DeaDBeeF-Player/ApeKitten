@@ -362,6 +362,21 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
     }
 }
 
+/* When allowed to compress horizontally, let an editable entry shrink below GTK's default ~20-char minimum
+   while keeping a normal natural width. */
+- (void)setContentCompressionResistancePriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation {
+    [super setContentCompressionResistancePriority:priority forOrientation:orientation];
+    if (_gtkWidget && !_isLabel && orientation == NSLayoutConstraintOrientationHorizontal
+        && priority < NSLayoutPriorityDefaultHigh) {
+        int reqW = 0, reqH = 0;
+        [self _requestedSizeWidth:&reqW height:&reqH];
+        if (reqW <= 0) {
+            gtk_editable_set_width_chars(GTK_EDITABLE(_gtkWidget), 4);
+            gtk_editable_set_max_width_chars(GTK_EDITABLE(_gtkWidget), 20);
+        }
+    }
+}
+
 /* The numeric values of a text field are its text (AppKit has a number formatter do that; without one the
    number is written the way %g does, so 3.0 shows as "3" and 0.25 as "0.25"). */
 - (double)doubleValue {

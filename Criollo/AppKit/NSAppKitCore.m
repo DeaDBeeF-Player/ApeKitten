@@ -260,9 +260,27 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
     }
 }
 
+/* In GTK4, gtk_check_button_set_label() uses a private non-wrapping label that gtk_check_button_get_child()
+   does not expose. Install our own wrapping GtkLabel as the child so long checkbox titles wrap instead of
+   forcing their container wider. */
+- (void)_setCheckboxTitle:(const char *)cstr onWidget:(GtkWidget *)cb {
+    if (!cb || !GTK_IS_CHECK_BUTTON(cb)) return;
+    GtkWidget *child = gtk_check_button_get_child(GTK_CHECK_BUTTON(cb));
+    if (!child || !GTK_IS_LABEL(child)) {
+        child = gtk_label_new(cstr ? cstr : "");
+        gtk_label_set_wrap(GTK_LABEL(child), TRUE);
+        gtk_label_set_wrap_mode(GTK_LABEL(child), PANGO_WRAP_WORD_CHAR);
+        gtk_label_set_xalign(GTK_LABEL(child), 0.0f);
+        gtk_check_button_set_child(GTK_CHECK_BUTTON(cb), child);
+    } else {
+        gtk_label_set_text(GTK_LABEL(child), cstr ? cstr : "");
+    }
+}
+
 - (GtkWidget *)_createGtkWidget {
     if (_isCheckbox) {
-        GtkWidget *cb = gtk_check_button_new_with_label("");
+        GtkWidget *cb = gtk_check_button_new();
+        [self _setCheckboxTitle:"" onWidget:cb];
         g_signal_connect(cb, "toggled", G_CALLBACK(_cr_button_clicked_cb), (__bridge void *)self);
         return cb;
     }
@@ -280,7 +298,9 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
         }
         _gtkWidget = [self _createGtkWidget];
         g_object_ref_sink(_gtkWidget);
-        if (_title) gtk_check_button_set_label(GTK_CHECK_BUTTON(_gtkWidget), [_title UTF8String]);
+        if (_title) {
+            [self _setCheckboxTitle:[_title UTF8String] onWidget:_gtkWidget];
+        }
         gtk_check_button_set_active(GTK_CHECK_BUTTON(_gtkWidget), _state == NSControlStateValueOn);
         gtk_widget_set_sensitive(_gtkWidget, self.isEnabled ? TRUE : FALSE);
     }
@@ -292,7 +312,7 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
     const char *cstr = _title ? [_title UTF8String] : "";
     if (!_gtkWidget) return;
     if (_isCheckbox) {
-        gtk_check_button_set_label(GTK_CHECK_BUTTON(_gtkWidget), cstr);
+        [self _setCheckboxTitle:cstr onWidget:_gtkWidget];
     } else if (_image) {
         [self _updateImageContent];
     } else {
@@ -1036,6 +1056,7 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
         _clipView = [[NSClipView alloc] initWithFrame:frameRect];
         _hasVerticalScroller = YES;
         _hasHorizontalScroller = NO;
+        [self _syncPolicies];
     }
     return self;
 }

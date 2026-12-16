@@ -1839,8 +1839,21 @@ retry:;
                 if (c && c->_active && c->_firstView == b->view && c->_firstKind == _CRAnchorHeight) { explicitHeight = YES; break; }
             }
             if (explicitHeight) continue;
+            int needH = b->prefH;
+            if (bw && gtk_widget_get_request_mode(bw) == GTK_SIZE_REQUEST_HEIGHT_FOR_WIDTH) {
+                int allocW = b->hasW ? (int)(b->w + 0.5)
+                                     : (b->hasX && b->hasRight ? (int)(b->right - b->x + 0.5) : 0);
+                if (allocW > 0) {
+                    int minW = 0, minH = 0, natH = 0;
+                    gtk_widget_measure(bw, GTK_ORIENTATION_HORIZONTAL, -1, &minW, NULL, NULL, NULL);
+                    int measureW = allocW > minW ? allocW : minW;
+                    gtk_widget_measure(bw, GTK_ORIENTATION_VERTICAL, measureW, &minH, &natH, NULL, NULL);
+                    int hfw = natH > 0 ? natH : minH;
+                    if (hfw > needH) needH = hfw;
+                }
+            }
             double h = b->bottom - b->y;
-            if (h < (double)b->prefH) deficit += (double)b->prefH - h;
+            if (h < (double)needH) deficit += (double)needH - h;
         }
         /* Rows that are not pinned to the bottom just run past it. On a tab page, where the content would be
            drawn outside the tab view's frame, ask the window for the missing height: the tab view is then
