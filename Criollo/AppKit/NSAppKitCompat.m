@@ -653,7 +653,7 @@ NSString *NSFileTypeForHFSTypeCode(uint32_t hfsFileTypeCode) {
 
 @end
 
-/* --- Debugging aids (see docs/debugging.md) --- */
+/* --- Debugging aids (see docs/DEBUGGING.md) --- */
 
 #import <glib-unix.h>
 #import <signal.h>

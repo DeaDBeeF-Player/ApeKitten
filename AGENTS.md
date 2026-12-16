@@ -26,10 +26,10 @@
 
 Read the relevant docs before making architectural or toolchain changes:
 
-- [Architecture & Design](docs/architecture.md)
-- [Linux / Docker Build Environment](docs/docker.md)
-- [Development Workflow & Agent Guide](docs/development.md)
-- [Debugging aids](docs/debugging.md) (widget tree dump, `CRIOLLO_DUMP_TREE`)
+- [Architecture & Design](docs/ARCHITECTURE.md)
+- [Linux / Docker Build Environment](docs/DOCKER.md)
+- [Development Workflow & Agent Guide](docs/DEVELOPMENT.md)
+- [Debugging aids](docs/DEBUGGING.md) (widget tree dump, `CRIOLLO_DUMP_TREE`)
 
 ## Working Conventions
 

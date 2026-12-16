@@ -260,7 +260,7 @@ static BOOL _cr_widget_is_view_container(GtkWidget *w);
         _gtkWidget = [self _createGtkWidget];
         if (_gtkWidget) {
             g_object_ref_sink(_gtkWidget);
-            /* Lets the widget tree dump (see docs/debugging.md) show the owning NSView class */
+            /* Lets the widget tree dump (see docs/DEBUGGING.md) show the owning NSView class */
             gtk_widget_set_name(_gtkWidget, class_getName(object_getClass(self)));
             NSSize intrinsic = [self intrinsicContentSize];
             if (intrinsic.width > 0.0) {

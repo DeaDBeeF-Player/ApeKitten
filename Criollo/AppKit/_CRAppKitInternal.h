@@ -17,7 +17,7 @@ extern GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *ret
 extern void _CRDisconnectWidgetSignals(GtkWidget *widget, gpointer data);
 extern void _CRDisconnectWidgetTreeSignals(GtkWidget *widget, gpointer data);
 
-/* Debugging aids, see docs/debugging.md */
+/* Debugging aids, see docs/DEBUGGING.md */
 extern void CRDebugDumpWidgetTrees(void);
 extern void _CRDebugInstall(void);
 
