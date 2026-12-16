@@ -1453,19 +1453,100 @@ static void _cr_segment_clicked_cb(GtkWidget *button, gpointer user_data) {
 
 /* --- NSSearchField (GTK4 GtkSearchEntry) --- */
 
-@implementation NSSearchField
+@interface NSSearchField (CRSignals)
+- (void)_searchTextChanged;
+- (void)_searchDelayElapsed;
+- (void)_sendSearchAction;
+@end
+
+static void _cr_search_changed_cb(GtkEditable *editable, gpointer user_data) {
+    (void)editable;
+    [(__bridge NSSearchField *)user_data _searchTextChanged];
+}
+
+/* "search-changed" comes a moment after the last key press */
+static void _cr_search_delayed_cb(GtkSearchEntry *entry, gpointer user_data) {
+    (void)entry;
+    [(__bridge NSSearchField *)user_data _searchDelayElapsed];
+}
+
+static void _cr_search_activate_cb(GtkSearchEntry *entry, gpointer user_data) {
+    (void)entry;
+    [(__bridge NSSearchField *)user_data _sendSearchAction];
+}
+
+@implementation NSSearchField {
+    BOOL _settingText;  /* the program is setting the text, which sends nothing */
+    BOOL _searchPending; /* the user changed the text and the action has not been sent */
+}
 
 - (instancetype)initWithFrame:(NSRect)frameRect {
     self = [super initWithFrame:frameRect];
     if (self) {
         // Like AppKit, a search field uses a search field cell (apps access its cancel/search button cells)
         self.cell = [[NSSearchFieldCell alloc] init];
+        self.placeholderString = @"Search";
     }
     return self;
 }
 
 - (GtkWidget *)_createGtkWidget {
-    return gtk_search_entry_new();
+    GtkWidget *entry = gtk_search_entry_new();
+    g_signal_connect(entry, "changed", G_CALLBACK(_cr_search_changed_cb), (__bridge void *)self);
+    g_signal_connect(entry, "search-changed", G_CALLBACK(_cr_search_delayed_cb), (__bridge void *)self);
+    g_signal_connect(entry, "activate", G_CALLBACK(_cr_search_activate_cb), (__bridge void *)self);
+    return entry;
+}
+
+/* a GtkSearchEntry is not a GtkEntry: its placeholder is a property of its own */
+- (NSString *)placeholderString {
+    if (!_gtkWidget) return nil;
+    char *text = NULL;
+    g_object_get(_gtkWidget, "placeholder-text", &text, NULL);
+    NSString *result = text ? [NSString stringWithUTF8String:text] : nil;
+    g_free(text);
+    return result;
+}
+
+- (void)setPlaceholderString:(NSString *)placeholderString {
+    if (_gtkWidget) {
+        g_object_set(_gtkWidget, "placeholder-text", placeholderString ? [placeholderString UTF8String] : NULL, NULL);
+    }
+}
+
+- (void)setStringValue:(NSString *)stringValue {
+    _settingText = YES;
+    [super setStringValue:stringValue];
+    _settingText = NO;
+    _searchPending = NO;
+}
+
+- (void)_searchTextChanged {
+    if (_settingText) return;
+    _searchPending = YES;
+    id delegate = self.delegate;
+    if ([delegate respondsToSelector:@selector(controlTextDidChange:)]) {
+        [delegate controlTextDidChange:[NSNotification notificationWithName:@"NSControlTextDidChangeNotification"
+                                                                     object:self]];
+    }
+    if (self.sendsSearchStringImmediately) [self _sendSearchAction];
+}
+
+- (void)_searchDelayElapsed {
+    if (_searchPending) [self _sendSearchAction];
+}
+
+- (void)_sendSearchAction {
+    _searchPending = NO;
+    id target = self.target;
+    SEL action = self.action;
+    if (action) [NSApp sendAction:action to:target from:self];
+}
+
+- (void)dealloc {
+    if (_gtkWidget) {
+        g_signal_handlers_disconnect_by_data(_gtkWidget, (__bridge void *)self);
+    }
 }
 
 @end

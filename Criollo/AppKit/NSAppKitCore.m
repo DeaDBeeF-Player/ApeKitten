@@ -324,6 +324,8 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
 - (void)_updateImageContent {
     if (!_gtkWidget || _isCheckbox) return;
     GtkWidget *icon = _image ? _cr_image_widget_for_nsimage(_image, 0) : NULL;
+    if (icon && _title.length == 0) gtk_widget_add_css_class(_gtkWidget, "cr-image-only");
+    else gtk_widget_remove_css_class(_gtkWidget, "cr-image-only");
     if (!icon) {
         gtk_button_set_label(GTK_BUTTON(_gtkWidget), _title ? [_title UTF8String] : "");
         return;

@@ -22,6 +22,11 @@ static void _cr_install_default_style(void) {
         "button, entry, spinbutton { min-height: 21px; padding-top: 0; padding-bottom: 0; }\n"
         "button { padding-left: 8px; padding-right: 8px; }\n"
         "button.cr-borderless { padding-left: 3px; padding-right: 3px; min-width: 22px; }\n"
+        /* a borderless button that is only a picture is as large as the picture, so the gaps around it are
+           the ones of the layout */
+        "button.cr-borderless.cr-image-only { padding-left: 0; padding-right: 0; min-width: 0; border-left-width: 0;"
+        " border-right-width: 0; }\n"
+        "entry.search { border-radius: 9999px; }\n"
         ".cr-table-header { background-color: @theme_base_color; padding: 3px 6px; }\n"
         "list.cr-striped { background-color: @theme_base_color; }\n"
         "list.cr-striped > row:nth-child(odd) { background-color: @theme_base_color; }\n"

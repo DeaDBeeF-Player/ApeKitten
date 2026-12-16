@@ -994,6 +994,72 @@ static void test_stack_view_stretches_vertical_slider_column(void) {
     /* left open: closing the last window would end the test program */
 }
 
+@interface NSView (CRTestWidget)
+- (GtkWidget *)_gtkWidget;
+@end
+
+@interface TestSearchTarget : NSObject <NSSearchFieldDelegate>
+@property (nonatomic, assign) int actions;
+@property (nonatomic, assign) int changes;
+- (void)search:(id)sender;
+@end
+
+@implementation TestSearchTarget
+- (void)search:(id)sender {
+    (void)sender;
+    _actions++;
+}
+- (void)controlTextDidChange:(NSNotification *)notification {
+    (void)notification;
+    _changes++;
+}
+@end
+
+static void test_search_field_and_image_button(void) {
+    [NSApplication sharedApplication];
+
+    TestSearchTarget *target = [TestSearchTarget new];
+    NSSearchField *field = [[NSSearchField alloc] initWithFrame:NSZeroRect];
+    field.target = target;
+    field.action = @selector(search:);
+    field.delegate = target;
+
+    ASSERT_STR_EQ([field.placeholderString UTF8String], "Search");
+    field.placeholderString = @"Find tracks";
+    ASSERT_STR_EQ([field.placeholderString UTF8String], "Find tracks");
+
+    /* the program setting the text sends nothing */
+    field.stringValue = @"abc";
+    pump_events(60);
+    ASSERT_EQ(target.actions, 0);
+    ASSERT_EQ(target.changes, 0);
+
+    /* typing: at once with sendsSearchStringImmediately */
+    field.sendsSearchStringImmediately = YES;
+    int position = -1;
+    gtk_editable_insert_text(GTK_EDITABLE([field _gtkWidget]), "d", 1, &position);
+    ASSERT_EQ(target.actions, 1);
+    ASSERT_EQ(target.changes, 1);
+    pump_events(60);
+    ASSERT_EQ(target.actions, 1);
+
+    /* otherwise a moment later */
+    field.sendsSearchStringImmediately = NO;
+    position = -1;
+    gtk_editable_insert_text(GTK_EDITABLE([field _gtkWidget]), "e", 1, &position);
+    ASSERT_EQ(target.actions, 1);
+    pump_events(60);
+    ASSERT_EQ(target.actions, 2);
+
+    /* a borderless button that is only a picture is no wider than the picture */
+    NSButton *button = [NSButton buttonWithImage:[NSImage imageNamed:NSImageNameListViewTemplate]
+                                          target:nil action:NULL];
+    button.bordered = NO;
+    int width = 0;
+    gtk_widget_measure([button _gtkWidget], GTK_ORIENTATION_HORIZONTAL, -1, NULL, &width, NULL, NULL);
+    ASSERT_TRUE(width > 0 && width <= 20);
+}
+
 void run_appkit_tests(void) {
     RUN_TEST(test_cassowary_priority_hierarchy);
     RUN_TEST(test_nsapplication_singleton);
@@ -1009,4 +1075,5 @@ void run_appkit_tests(void) {
     RUN_TEST(test_coregraphics_compat_and_framework_stubs);
     RUN_TEST(test_grid_first_baseline_alignment);
     RUN_TEST(test_stack_view_stretches_vertical_slider_column);
+    RUN_TEST(test_search_field_and_image_button);
 }
