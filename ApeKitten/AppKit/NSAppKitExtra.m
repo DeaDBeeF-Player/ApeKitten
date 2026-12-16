@@ -2503,6 +2503,57 @@ static void _cr_popover_closed_cb(GtkPopover *popover, gpointer user_data) {
     [pop _didClose];
 }
 
+/* GTK ends the input grab of an autohide popover when a popover inside it (the list of a dropdown, the context
+ * menu of a text field) takes its own, and does not give it back when that one closes: clicks outside then no
+ * longer close the outer popover. Showing it again is the only way GTK 4 offers to take the grab again. */
+static gboolean _cr_popover_regrab_idle(gpointer data) {
+    GtkWidget *popover = data;
+    g_object_set_data(G_OBJECT(popover), "cr-regrab-pending", NULL);
+    /* it may have been closed in the meantime, for example by a button next to the dropdown */
+    if (!gtk_widget_get_visible(popover) || !gtk_widget_get_mapped(popover)) return G_SOURCE_REMOVE;
+
+    GtkRoot *root = gtk_widget_get_root(popover);
+    GtkWidget *focus = root ? gtk_root_get_focus(root) : NULL;
+    if (focus) g_object_ref(focus);
+
+    /* this is not a close: the NSPopover stays shown */
+    g_signal_handlers_block_matched(popover, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (void *)_cr_popover_closed_cb, NULL);
+    gtk_popover_popdown(GTK_POPOVER(popover));
+    gtk_popover_popup(GTK_POPOVER(popover));
+    g_signal_handlers_unblock_matched(popover, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (void *)_cr_popover_closed_cb, NULL);
+
+    if (focus) {
+        if (gtk_widget_is_ancestor(focus, popover)) gtk_widget_grab_focus(focus);
+        g_object_unref(focus);
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean _cr_nested_popover_unmap_hook(GSignalInvocationHint *hint, guint n_values,
+                                              const GValue *values, gpointer data) {
+    (void)hint; (void)n_values; (void)data;
+    GObject *object = g_value_get_object(&values[0]);
+    if (!GTK_IS_POPOVER(object) || !gtk_popover_get_autohide(GTK_POPOVER(object))) return TRUE;
+
+    for (GtkWidget *w = gtk_widget_get_parent(GTK_WIDGET(object)); w; w = gtk_widget_get_parent(w)) {
+        if (!g_object_get_data(G_OBJECT(w), "cr-nspopover")) continue;
+        if (gtk_widget_get_visible(w) && !g_object_get_data(G_OBJECT(w), "cr-regrab-pending")) {
+            g_object_set_data(G_OBJECT(w), "cr-regrab-pending", GINT_TO_POINTER(1));
+            g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, _cr_popover_regrab_idle, g_object_ref(w), g_object_unref);
+        }
+        break;
+    }
+    return TRUE; /* keep the hook */
+}
+
+static void _cr_watch_nested_popovers(void) {
+    static gulong hook = 0;
+    if (!hook) {
+        hook = g_signal_add_emission_hook(g_signal_lookup("unmap", GTK_TYPE_WIDGET), 0,
+                                          _cr_nested_popover_unmap_hook, NULL, NULL);
+    }
+}
+
 static gboolean _cr_popover_key_cb(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state, gpointer ud) {
     (void)c; (void)keycode; (void)state;
     NSPopover *pop = (__bridge NSPopover *)ud;
@@ -2562,6 +2613,8 @@ static gboolean _cr_popover_key_cb(GtkEventControllerKey *c, guint keyval, guint
         g_signal_connect(keys, "key-pressed", G_CALLBACK(_cr_popover_key_cb), (__bridge void *)self);
         gtk_widget_add_controller(_popover, keys);
         gtk_widget_set_parent(_popover, parent);
+        g_object_set_data(G_OBJECT(_popover), "cr-nspopover", GINT_TO_POINTER(1));
+        _cr_watch_nested_popovers();
     }
     gtk_popover_set_child(GTK_POPOVER(_popover), child);
 

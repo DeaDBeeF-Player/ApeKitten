@@ -1438,6 +1438,49 @@ static void test_popover_positioning_rect(void) {
     [window orderOut:nil];
 }
 
+static BOOL pointer_grabbed(void) {
+    GdkDisplay *display = gdk_display_get_default();
+    return gdk_display_device_is_grabbed(display, gdk_seat_get_pointer(gdk_display_get_default_seat(display)));
+}
+
+static void test_popover_keeps_grab_after_dropdown(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = sheet_test_window();
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    window.contentView = view;
+    [window makeKeyAndOrderFront:nil];
+    pump_events(20);
+
+    NSViewController *controller = [NSViewController new];
+    NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 150, 30)];
+    [popup addItemsWithTitles:@[ @"one", @"two" ]];
+    controller.view = popup;
+    NSPopover *popover = [NSPopover new];
+    popover.contentViewController = controller;
+    [popover showRelativeToRect:NSZeroRect ofView:view preferredEdge:NSRectEdgeMaxY];
+    pump_events(30);
+    ASSERT_TRUE(pointer_grabbed());
+
+    GtkWidget *dropdown = [popup _gtkWidget];
+    GtkWidget *list = find_widget_of_type(dropdown, GTK_TYPE_POPOVER);
+    ASSERT_TRUE(list != NULL);
+    gtk_popover_popup(GTK_POPOVER(list));
+    pump_events(30);
+    ASSERT_TRUE(gtk_widget_get_mapped(list));
+    gtk_popover_popdown(GTK_POPOVER(list));
+    pump_events(30);
+
+    /* without the grab, clicks outside no longer close the popover */
+    ASSERT_TRUE(pointer_grabbed());
+    ASSERT_TRUE(popover.shown);
+    ASSERT_TRUE(gtk_widget_get_mapped(dropdown));
+
+    [popover close];
+    pump_events(30);
+    ASSERT_TRUE(!popover.shown);
+    ASSERT_TRUE(!pointer_grabbed());
+}
+
 void run_appkit_tests(void) {
     RUN_TEST(test_cassowary_priority_hierarchy);
     RUN_TEST(test_nsapplication_singleton);
@@ -1460,4 +1503,5 @@ void run_appkit_tests(void) {
     RUN_TEST(test_nsalert_suppression_button);
     RUN_TEST(test_table_context_menu_and_cell_editing);
     RUN_TEST(test_popover_positioning_rect);
+    RUN_TEST(test_popover_keeps_grab_after_dropdown);
 }
