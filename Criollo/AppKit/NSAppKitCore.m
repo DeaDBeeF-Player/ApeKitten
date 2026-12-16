@@ -515,8 +515,39 @@ static char *_cr_item_accel_name(NSMenuItem *item) {
 
 static void _cr_validate_menu_item(NSMenuItem *item);
 
+/* Whether an item is left out of the menus here: a macOS feature with no counterpart, sent up the responder chain
+   and not answered by the program, or a submenu that has only such items (Services is empty). The item stays in
+   its NSMenu, so the indexes programs use to insert items do not change. */
+static BOOL _cr_menu_item_unavailable(NSMenuItem *item) {
+    if (item.submenu) {
+        if (item.submenu == NSApp.servicesMenu && item.submenu.numberOfItems == 0) return YES;
+        BOOL anyItem = NO;
+        for (NSMenuItem *sub in item.submenu.itemArray) {
+            if (sub.isSeparatorItem || sub.isHidden) continue;
+            if (!_cr_menu_item_unavailable(sub)) return NO;
+            anyItem = YES;
+        }
+        return anyItem;
+    }
+    if (item.target || !item.action) return NO;
+    static const char *const macOnly[] = {
+        "hide:", "hideOtherApplications:", "unhideAllApplications:", "arrangeInFront:", "pasteAsPlainText:",
+        "showGuessPanel:", "checkSpelling:", "toggleContinuousSpellChecking:", "toggleGrammarChecking:",
+        "toggleAutomaticSpellingCorrection:", "orderFrontSubstitutionsPanel:", "toggleSmartInsertDelete:",
+        "toggleAutomaticQuoteSubstitution:", "toggleAutomaticDashSubstitution:", "toggleAutomaticLinkDetection:",
+        "toggleAutomaticDataDetection:", "toggleAutomaticTextReplacement:", "uppercaseWord:", "lowercaseWord:",
+        "capitalizeWord:", "startSpeaking:", "stopSpeaking:",
+    };
+    const char *name = sel_getName(item.action);
+    for (size_t i = 0; i < G_N_ELEMENTS(macOnly); i++) {
+        if (strcmp(name, macOnly[i]) == 0) return [NSApp targetForAction:item.action] == nil;
+    }
+    return NO;
+}
+
 static NSMenuItem *_cr_find_key_item(NSMenu *menu, guint key, GdkModifierType state) {
     for (NSMenuItem *item in menu.itemArray) {
+        if (_cr_menu_item_unavailable(item)) continue;
         if (item.submenu) {
             NSMenuItem *found = _cr_find_key_item(item.submenu, key, state);
             if (found) return found;
@@ -669,7 +700,7 @@ static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *coun
     NSArray<NSMenuItem *> *items = menu.itemArray;
     for (NSUInteger i = 0; i < items.count; i++) {
         NSMenuItem *item = items[i];
-        if (item.isHidden) continue;
+        if (item.isHidden || _cr_menu_item_unavailable(item)) continue;
         if (item.isSeparatorItem) {
             if (g_menu_model_get_n_items(G_MENU_MODEL(section)) > 0) {
                 g_menu_append_section(gmenu, NULL, G_MENU_MODEL(section));

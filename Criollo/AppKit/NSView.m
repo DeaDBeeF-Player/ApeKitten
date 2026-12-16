@@ -3289,4 +3289,24 @@ static gboolean _cr_window_reconcile_cb(gpointer user_data) {
     [self close];
 }
 
+/* The Window and View menu actions. Whether they happen is up to the window manager. */
+- (void)performMiniaturize:(id)sender {
+    (void)sender;
+    if (_gtkWindow) gtk_window_minimize(GTK_WINDOW(_gtkWindow));
+}
+
+- (void)performZoom:(id)sender {
+    (void)sender;
+    if (!_gtkWindow) return;
+    if (gtk_window_is_maximized(GTK_WINDOW(_gtkWindow))) gtk_window_unmaximize(GTK_WINDOW(_gtkWindow));
+    else gtk_window_maximize(GTK_WINDOW(_gtkWindow));
+}
+
+- (void)toggleFullScreen:(id)sender {
+    (void)sender;
+    if (!_gtkWindow) return;
+    if (gtk_window_is_fullscreen(GTK_WINDOW(_gtkWindow))) gtk_window_unfullscreen(GTK_WINDOW(_gtkWindow));
+    else gtk_window_fullscreen(GTK_WINDOW(_gtkWindow));
+}
+
 @end
