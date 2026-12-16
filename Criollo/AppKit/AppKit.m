@@ -31,6 +31,7 @@ static void _cr_install_default_style(void) {
         ".cr-toolbar-item { font-size: 10px; min-height: 0; }\n"
         "notebook > stack { padding-top: 4px; padding-bottom: 4px; }\n"
         "entry.cr-plain-field { border: none; box-shadow: none; outline: none; background: none; padding: 0; min-height: 0; }\n"
+        "list > row entry.cr-plain-field:not(.cr-cell-editing) { cursor: default; }\n"
         "list > row:selected entry.cr-plain-field:not(.cr-cell-editing),"
         " list > row:selected entry.cr-plain-field:not(.cr-cell-editing) > text { color: @theme_selected_fg_color; }\n"
         "entry.cr-plain-field.cr-cell-editing { background-color: @theme_base_color; color: @theme_text_color;"

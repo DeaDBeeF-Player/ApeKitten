@@ -29,6 +29,9 @@ static void _cr_entry_activate_cb(GtkEntry *entry, gpointer user_data) {
     BOOL _isLabel;
     BOOL _cellMode;    /* a plain editable field in a table row: edited like AppKit does */
     BOOL _cellEditing;
+    BOOL _cellPressReady;
+    double _cellPressX;
+    double _cellPressY;
     NSString *_cellOriginal; /* the text when editing began, for Escape and for telling whether it changed */
 }
 - (void)_cellMapped;
@@ -47,13 +50,63 @@ static GtkWidget *_cr_cell_row(GtkWidget *w) {
     return NULL;
 }
 
-static void _cr_cell_pressed_cb(GtkGestureClick *g, int n, double x, double y, gpointer ud) {
-    (void)g; (void)n; (void)x; (void)y;
+static void _cr_entry_set_delegate_interactive(GtkWidget *entry, gboolean interactive) {
+    if (!entry || !GTK_IS_EDITABLE(entry)) return;
+    GtkEditable *del = gtk_editable_get_delegate(GTK_EDITABLE(entry));
+    if (del && GTK_IS_WIDGET(del)) {
+        gtk_widget_set_can_target(GTK_WIDGET(del), interactive);
+        gtk_widget_set_can_focus(GTK_WIDGET(del), interactive);
+    }
+}
+
+static gboolean _cr_cell_begin_edit_idle_cb(gpointer ud) {
+    NSTextField *field = (__bridge_transfer NSTextField *)ud;
+    if (field->_cellMode && !field->_cellEditing) {
+        GtkWidget *w = [field _gtkWidget];
+        GtkWidget *row = w ? _cr_cell_row(w) : NULL;
+        if (row && gtk_list_box_row_is_selected(GTK_LIST_BOX_ROW(row))) {
+            [field _beginCellEditing];
+        }
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean _cr_cell_event_cb(GtkEventControllerLegacy *c, GdkEvent *ev, gpointer ud) {
+    (void)c;
     NSTextField *field = (__bridge NSTextField *)ud;
-    if (!field->_cellMode || field->_cellEditing) return;
-    GtkWidget *row = _cr_cell_row([field _gtkWidget]);
-    /* capture phase: the list has not yet changed the selection for this click */
-    if (row && gtk_list_box_row_is_selected(GTK_LIST_BOX_ROW(row))) [field _beginCellEditing];
+    GdkEventType type = gdk_event_get_event_type(ev);
+    if (type == GDK_BUTTON_PRESS) {
+        field->_cellPressReady = NO;
+        if (!field->_cellMode || field->_cellEditing) return FALSE;
+        if (gdk_button_event_get_button(ev) != GDK_BUTTON_PRIMARY) return FALSE;
+        GdkModifierType state = gdk_event_get_modifier_state(ev);
+        if (state & (GDK_SHIFT_MASK | GDK_CONTROL_MASK | GDK_META_MASK)) return FALSE;
+        GtkWidget *row = _cr_cell_row([field _gtkWidget]);
+        /* capture phase: the list has not yet changed the selection for this click */
+        if (row && gtk_list_box_row_is_selected(GTK_LIST_BOX_ROW(row))) {
+            double x = 0, y = 0;
+            gdk_event_get_position(ev, &x, &y);
+            field->_cellPressReady = YES;
+            field->_cellPressX = x;
+            field->_cellPressY = y;
+        }
+        return FALSE;
+    }
+    if (type == GDK_BUTTON_RELEASE) {
+        if (!field->_cellPressReady) return FALSE;
+        field->_cellPressReady = NO;
+        if (!field->_cellMode || field->_cellEditing) return FALSE;
+        if (gdk_button_event_get_button(ev) != GDK_BUTTON_PRIMARY) return FALSE;
+        GtkWidget *w = [field _gtkWidget];
+        double x = 0, y = 0;
+        gdk_event_get_position(ev, &x, &y);
+        if (!w || gtk_drag_check_threshold(w, (int)field->_cellPressX, (int)field->_cellPressY, (int)x, (int)y)) {
+            return FALSE;
+        }
+        g_idle_add(_cr_cell_begin_edit_idle_cb, (__bridge_retained void *)field);
+        return FALSE;
+    }
+    return FALSE;
 }
 
 static void _cr_cell_focus_leave_cb(GtkEventControllerFocus *c, gpointer ud) {
@@ -215,10 +268,10 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
     g_signal_connect(entry, "activate", G_CALLBACK(_cr_cell_activate_cb), (__bridge void *)self);
     g_signal_connect(entry, "map", G_CALLBACK(_cr_cell_map_cb), (__bridge void *)self);
     g_signal_connect(entry, "unmap", G_CALLBACK(_cr_cell_unmap_cb), (__bridge void *)self);
-    GtkGesture *click = gtk_gesture_click_new();
-    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(click), GTK_PHASE_CAPTURE);
-    g_signal_connect(click, "pressed", G_CALLBACK(_cr_cell_pressed_cb), (__bridge void *)self);
-    gtk_widget_add_controller(entry, GTK_EVENT_CONTROLLER(click));
+    GtkEventController *click = gtk_event_controller_legacy_new();
+    gtk_event_controller_set_propagation_phase(click, GTK_PHASE_CAPTURE);
+    g_signal_connect(click, "event", G_CALLBACK(_cr_cell_event_cb), (__bridge void *)self);
+    gtk_widget_add_controller(entry, click);
     GtkEventController *focus = gtk_event_controller_focus_new();
     g_signal_connect(focus, "leave", G_CALLBACK(_cr_cell_focus_leave_cb), (__bridge void *)self);
     g_signal_connect(focus, "enter", G_CALLBACK(_cr_field_focus_enter_cb), (__bridge void *)self);
@@ -241,14 +294,17 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
         gtk_widget_set_can_focus(_gtkWidget, FALSE);
         gtk_widget_set_can_target(_gtkWidget, FALSE);
         gtk_editable_set_editable(GTK_EDITABLE(_gtkWidget), FALSE);
+        _cr_entry_set_delegate_interactive(_gtkWidget, FALSE);
         return;
     }
     if (cell == _cellMode) return;
     _cellMode = cell;
     if (!cell) {
         _cellEditing = NO;
+        _cellPressReady = NO;
         gtk_editable_set_editable(GTK_EDITABLE(_gtkWidget), _editable ? TRUE : FALSE);
         gtk_widget_set_can_focus(_gtkWidget, TRUE);
+        _cr_entry_set_delegate_interactive(_gtkWidget, TRUE);
         return;
     }
     g_object_set_data(G_OBJECT(_gtkWidget), "cr-cell-field", (__bridge void *)self);
@@ -284,10 +340,12 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
         g_object_set_data(G_OBJECT(list), "cr-editing-cell", (__bridge void *)self);
     }
     _cellEditing = YES;
+    _cellPressReady = NO;
     _cellOriginal = [self stringValue];
     gtk_widget_add_css_class(_gtkWidget, "cr-cell-editing");
     gtk_editable_set_editable(GTK_EDITABLE(_gtkWidget), TRUE);
     gtk_widget_set_can_focus(_gtkWidget, TRUE);
+    _cr_entry_set_delegate_interactive(_gtkWidget, TRUE);
     gtk_widget_grab_focus(_gtkWidget);
     gtk_editable_select_region(GTK_EDITABLE(_gtkWidget), 0, -1);
 }
@@ -297,6 +355,7 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
     if (!_cellMode || !_gtkWidget) return;
     BOOL wasEditing = _cellEditing;
     _cellEditing = NO;
+    _cellPressReady = NO;
     GtkWidget *root = GTK_WIDGET(gtk_widget_get_root(_gtkWidget));
     if (root && g_object_get_data(G_OBJECT(root), "cr-editing-cell") == (__bridge void *)self) {
         g_object_set_data(G_OBJECT(root), "cr-editing-cell", NULL);
@@ -310,6 +369,7 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
     gtk_editable_select_region(GTK_EDITABLE(_gtkWidget), 0, 0);
     gtk_editable_set_editable(GTK_EDITABLE(_gtkWidget), FALSE);
     gtk_widget_set_can_focus(_gtkWidget, FALSE);
+    _cr_entry_set_delegate_interactive(_gtkWidget, FALSE);
     if (wasEditing && root && GTK_IS_WINDOW(root)) {
         GtkWidget *focus = gtk_root_get_focus(GTK_ROOT(root));
         if (focus && (focus == _gtkWidget || gtk_widget_is_ancestor(focus, _gtkWidget))) {
@@ -427,9 +487,14 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
     } else {
         gtk_widget_remove_css_class(_gtkWidget, "cr-plain-field");
     }
-    BOOL inert = plain && !_editable && !_selectable;
-    gtk_widget_set_can_focus(_gtkWidget, (inert || (_cellMode && !_cellEditing)) ? FALSE : TRUE);
+    GtkWidget *row = _cr_cell_row(_gtkWidget);
+    GtkWidget *list = row ? gtk_widget_get_parent(row) : NULL;
+    BOOL tableReadOnly = plain && !_editable && row && list && GTK_IS_LIST_BOX(list);
+    BOOL inert = (plain && !_editable && !_selectable) || tableReadOnly;
+    BOOL nonEditingCell = _cellMode && !_cellEditing;
+    gtk_widget_set_can_focus(_gtkWidget, (inert || nonEditingCell) ? FALSE : TRUE);
     gtk_widget_set_can_target(_gtkWidget, inert ? FALSE : TRUE);
+    _cr_entry_set_delegate_interactive(_gtkWidget, (inert || nonEditingCell) ? FALSE : TRUE);
 }
 
 - (void)setBezeled:(BOOL)bezeled { _bezeled = bezeled; [self _updateEntryLook]; }
