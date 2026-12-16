@@ -19,7 +19,8 @@ typedef enum {
     _CRAnchorCenterX,
     _CRAnchorCenterY,
     _CRAnchorWidth,
-    _CRAnchorHeight
+    _CRAnchorHeight,
+    _CRAnchorFirstBaseline
 } _CRAnchorKind;
 
 @interface NSLayoutConstraint () {
@@ -1002,7 +1003,7 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
 - (NSLayoutYAxisAnchor *)bottomAnchor { return [self _yAnchor:_CRAnchorBottom]; }
 - (NSLayoutXAxisAnchor *)centerXAnchor { return [self _xAnchor:_CRAnchorCenterX]; }
 - (NSLayoutYAxisAnchor *)centerYAnchor { return [self _yAnchor:_CRAnchorCenterY]; }
-- (NSLayoutYAxisAnchor *)firstBaselineAnchor { return [self _yAnchor:_CRAnchorCenterY]; }
+- (NSLayoutYAxisAnchor *)firstBaselineAnchor { return [self _yAnchor:_CRAnchorFirstBaseline]; }
 - (NSLayoutYAxisAnchor *)lastBaselineAnchor { return [self _yAnchor:_CRAnchorCenterY]; }
 - (NSLayoutDimension *)widthAnchor { return [self _dimAnchor:_CRAnchorWidth]; }
 - (NSLayoutDimension *)heightAnchor { return [self _dimAnchor:_CRAnchorHeight]; }
@@ -1550,6 +1551,7 @@ typedef struct {
     BOOL hasExplicitY;
     BOOL inContainer;
     BOOL visible;
+    cr_var_t vBase; // first text baseline, made on demand; 0 when there is none
 } _CRLayoutNode;
 
 struct _CRLayoutSolveCtx {
@@ -1598,6 +1600,48 @@ int _cr_layout_ctx_add_eq(_CRLayoutSolveCtx *ctx,
     }
     cr_rel_t r = rel < 0 ? CR_LE : (rel > 0 ? CR_GE : CR_EQ);
     return cr_add_constraint(ctx->solver, terms, n, constant, r, priority, NULL);
+}
+
+/* The variable holding the first text baseline of a view, or 0 when neither the view nor a descendant has
+   one. A container takes the baseline of its first subview that has one. */
+uint32_t _cr_layout_ctx_baseline_var(_CRLayoutSolveCtx *ctx, NSView *view) {
+    int idx = _cr_layout_ctx_find(ctx, view);
+    if (idx < 0 || !ctx->nodes[idx].visible) return 0;
+    _CRLayoutNode *nd = &ctx->nodes[idx];
+    if (nd->vBase) return nd->vBase;
+
+    GtkWidget *gw = view->_gtkWidget;
+    int minH = 0, natH = 0, minBase = -1, natBase = -1;
+    if (gw && gtk_widget_get_visible(gw)) {
+        gtk_widget_measure(gw, GTK_ORIENTATION_VERTICAL, -1, &minH, &natH, &minBase, &natBase);
+    }
+    if (natBase < 0 && natH > 0 && GTK_IS_DROP_DOWN(gw)) {
+        /* GtkDropDown reports no baseline; its text is one line, centred */
+        PangoLayout *layout = gtk_widget_create_pango_layout(gw, "x");
+        int textH = 0;
+        pango_layout_get_pixel_size(layout, NULL, &textH);
+        natBase = (natH - textH) / 2 + PANGO_PIXELS(pango_layout_get_baseline(layout));
+        g_object_unref(layout);
+    }
+    if (natBase >= 0) {
+        nd->vBase = cr_var_new(ctx->solver);
+        /* Controls centre their text in extra height. The height of a wrapping label depends on its width,
+           so there the offset is taken from the top. */
+        double heightShare = nd->isWrapping ? 0.0 : 0.5;
+        cr_term_t terms[3] = { { nd->vBase, 1.0 }, { nd->vT, -1.0 }, { nd->vH, -heightShare } };
+        cr_add_constraint(ctx->solver, terms, 3, -((double)natBase - heightShare * (double)natH), CR_EQ,
+                          CR_REQUIRED, NULL);
+        return nd->vBase;
+    }
+
+    for (NSView *sub in view.subviews) {
+        cr_var_t base = _cr_layout_ctx_baseline_var(ctx, sub);
+        if (base) {
+            nd->vBase = base;
+            break;
+        }
+    }
+    return nd->vBase;
 }
 
 static int _cr_ctx_add_node(_CRLayoutSolveCtx *ctx, NSView *view, int parentIdx, BOOL inContainer) {
@@ -1762,6 +1806,13 @@ static void _cr_anchor_terms(const _CRLayoutNode *nd, _CRAnchorKind kind, double
             terms[(*nt)++] = (cr_term_t){ nd->vL, scale };
             terms[(*nt)++] = (cr_term_t){ nd->vW, scale * 0.5 };
             break;
+        case _CRAnchorFirstBaseline:
+            if (nd->vBase) {
+                terms[(*nt)++] = (cr_term_t){ nd->vBase, scale };
+                break;
+            }
+            /* no text in this view: its centre */
+            /* fallthrough */
         case _CRAnchorCenterY:
             terms[(*nt)++] = (cr_term_t){ nd->vT, scale };
             terms[(*nt)++] = (cr_term_t){ nd->vH, scale * 0.5 };
@@ -1920,6 +1971,10 @@ static void _cr_ctx_build(_CRLayoutSolveCtx *ctx, NSView *root, BOOL isMeasure) 
 
             cr_term_t terms[8];
             int nt = 0;
+            if (c->_firstKind == _CRAnchorFirstBaseline) _cr_layout_ctx_baseline_var(ctx, v1);
+            if (idx2 >= 0 && c->_secondKind == _CRAnchorFirstBaseline) {
+                _cr_layout_ctx_baseline_var(ctx, ctx->nodes[idx2].view);
+            }
             _cr_anchor_terms(&ctx->nodes[idx1], c->_firstKind, 1.0, terms, &nt);
             if (idx2 >= 0) {
                 double m = c->_multiplier != 0.0 ? (double)c->_multiplier : 1.0;

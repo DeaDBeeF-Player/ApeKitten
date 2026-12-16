@@ -1878,6 +1878,22 @@ static void _cr_segment_clicked_cb(GtkWidget *button, gpointer user_data) {
         int ri = rowMap[r];
         if (ri < 0) continue;
         NSGridRow *row = _rows[(NSUInteger)r];
+        NSGridRowAlignment alignment = row.rowAlignment;
+        if (alignment == NSGridRowAlignmentInherited) {
+            alignment = (NSGridRowAlignment)_rowAlignment;
+        }
+        /* Aligning needs two baselines: a lone one would only move its view to the top of the row */
+        int baselines = 0;
+        if (alignment == NSGridRowAlignmentFirstBaseline) {
+            for (NSGridCell *cell in row->_cells) {
+                NSView *v = cell.contentView;
+                if (cell->_mergedIntoPrevious || !v || v == empty || v.isHidden) continue;
+                if (cell.yPlacement == NSGridCellPlacementInherited && _cr_layout_ctx_baseline_var(ctx, v)) {
+                    baselines++;
+                }
+            }
+        }
+        uint32_t rowBaseline = 0;
         for (NSUInteger c = 0; c < row->_cells.count; c++) {
             NSGridCell *cell = row->_cells[c];
             if (cell->_mergedIntoPrevious) continue;
@@ -1933,6 +1949,17 @@ static void _cr_segment_clicked_cb(GtkWidget *button, gpointer user_data) {
             } else {
                 /* Leading / None */
                 _cr_layout_ctx_add_eq(ctx, vMinX, cMinX, 2, 0.0, 0, 990.0);
+            }
+
+            /* Baseline row alignment takes precedence over the grid's yPlacement, not over the cell's own */
+            if (baselines > 1 && cell.yPlacement == NSGridCellPlacementInherited) {
+                uint32_t baseline = _cr_layout_ctx_baseline_var(ctx, v);
+                if (baseline) {
+                    if (!rowBaseline) rowBaseline = _cr_layout_ctx_new_var(ctx);
+                    uint32_t vBaseline[2] = { baseline, rowBaseline }; double cBaseline[2] = { 1.0, -1.0 };
+                    _cr_layout_ctx_add_eq(ctx, vBaseline, cBaseline, 2, 0.0, 0, 990.0);
+                    continue;
+                }
             }
 
             /* Resolve yPlacement: cell -> grid */

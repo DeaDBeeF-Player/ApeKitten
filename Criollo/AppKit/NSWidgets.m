@@ -448,6 +448,9 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
     if (!_gtkWidget) return;
     if (_isLabel) {
         gtk_label_set_xalign(GTK_LABEL(_gtkWidget), x);
+        GtkJustification just = alignment == NSTextAlignmentCenter ? GTK_JUSTIFY_CENTER
+                              : (alignment == NSTextAlignmentRight ? GTK_JUSTIFY_RIGHT : GTK_JUSTIFY_LEFT);
+        gtk_label_set_justify(GTK_LABEL(_gtkWidget), just);
     } else {
         gtk_editable_set_alignment(GTK_EDITABLE(_gtkWidget), x);
     }
