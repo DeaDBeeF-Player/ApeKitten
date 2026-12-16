@@ -2,7 +2,7 @@
 
 # ApeKitten
 
-Compile and run macOS Objective-C (ARC + Foundation + AppKit) applications natively on Linux (`aarch64`) using a minimal custom Objective-C 2.0 runtime, `swift-corelibs-libdispatch`, and a GTK4 + Cairo-backed Foundation/AppKit layer (`ApeKitten/`).
+Compile and run macOS Objective-C (ARC + Foundation + AppKit) applications natively on Linux using a minimal custom Objective-C 2.0 runtime, `swift-corelibs-libdispatch`, and a GTK4 + Cairo-backed Foundation/AppKit layer (`ApeKitten/`).
 
 ## Quick Start (Ubuntu)
 
