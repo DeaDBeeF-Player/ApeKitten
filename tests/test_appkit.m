@@ -22,7 +22,10 @@ typedef struct {
     int expected_response;
     char primary_text[256];
     char secondary_text[256];
+    int check_suppression; /* tick the "do not show again" checkbox before answering */
 } GtkAlertProbe;
+
+static GtkWidget *find_check_button(GtkWidget *w);
 
 static void find_and_click_button(GtkWidget *w, int target_resp) {
     if (GTK_IS_BUTTON(w)) {
@@ -44,7 +47,11 @@ static gboolean probe_and_respond_cb(gpointer user_data) {
     for (guint i = 0; i < n; i++) {
         GtkWidget *w = GTK_WIDGET(g_list_model_get_item(toplevels, i));
         const char *primary = g_object_get_data(G_OBJECT(w), "criollo-alert-primary");
-        if (primary) {
+        if (primary && gtk_widget_get_mapped(w)) { /* not the hidden window of an ended sheet */
+            if (probe->check_suppression) {
+                GtkWidget *check = find_check_button(w);
+                if (check) gtk_check_button_set_active(GTK_CHECK_BUTTON(check), TRUE);
+            }
             const char *secondary = g_object_get_data(G_OBJECT(w), "criollo-alert-secondary");
             snprintf(probe->primary_text, sizeof(probe->primary_text), "%s", primary);
             if (secondary) {
@@ -1230,6 +1237,73 @@ static void test_nsalert_sheet(void) {
     [parent orderOut:nil];
 }
 
+static GtkWidget *find_check_button(GtkWidget *w) {
+    if (!w) return NULL;
+    if (GTK_IS_CHECK_BUTTON(w)) return w;
+    for (GtkWidget *c = gtk_widget_get_first_child(w); c != NULL; c = gtk_widget_get_next_sibling(c)) {
+        GtkWidget *found = find_check_button(c);
+        if (found) return found;
+    }
+    return NULL;
+}
+
+static void test_nsalert_suppression_button(void) {
+    [NSApplication sharedApplication];
+    NSWindow *parent = sheet_test_window();
+    [parent makeKeyAndOrderFront:nil];
+
+    NSAlert *plain = [[NSAlert alloc] init];
+    [plain beginSheetModalForWindow:parent completionHandler:nil];
+    ASSERT_TRUE(find_check_button([parent.attachedSheet _gtkWindowWidget]) == NULL);
+    find_and_click_button([parent.attachedSheet _gtkWindowWidget], (int)NSAlertFirstButtonReturn);
+
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.messageText = @"Design Mode";
+    alert.showsSuppressionButton = YES;
+    alert.suppressionButton.title = @"Do not show this message again";
+    ASSERT_TRUE(alert.suppressionButton != plain.suppressionButton);
+
+    __block NSControlStateValue state = -2;
+    void (^handler)(NSModalResponse) = ^(NSModalResponse returnCode) {
+        (void)returnCode;
+        state = alert.suppressionButton.state;
+    };
+    [alert beginSheetModalForWindow:parent completionHandler:handler];
+    pump_events(5);
+    GtkWidget *sheet = [parent.attachedSheet _gtkWindowWidget];
+    GtkWidget *check = find_check_button(sheet);
+    ASSERT_TRUE(check != NULL);
+    ASSERT_TRUE(gtk_widget_get_mapped(check));
+    ASSERT_STR_EQ(gtk_label_get_text(GTK_LABEL(gtk_check_button_get_child(GTK_CHECK_BUTTON(check)))),
+                  "Do not show this message again");
+    /* Return is for the default button, not for the checkbox */
+    ASSERT_TRUE(gtk_window_get_focus(GTK_WINDOW(sheet)) == gtk_window_get_default_widget(GTK_WINDOW(sheet)));
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(check), TRUE); /* as a click does */
+    find_and_click_button(sheet, (int)NSAlertFirstButtonReturn);
+    ASSERT_EQ(state, NSControlStateValueOn);
+
+    /* shown again, it has the same checkbox with the same state */
+    [alert beginSheetModalForWindow:parent completionHandler:handler];
+    pump_events(5);
+    sheet = [parent.attachedSheet _gtkWindowWidget];
+    ASSERT_TRUE(find_check_button(sheet) == check);
+    ASSERT_TRUE(gtk_check_button_get_active(GTK_CHECK_BUTTON(check)));
+    alert.suppressionButton.state = NSControlStateValueOff;
+    find_and_click_button(sheet, (int)NSAlertFirstButtonReturn);
+    ASSERT_EQ(state, NSControlStateValueOff);
+
+    /* the application modal form has it too */
+    GtkAlertProbe probe;
+    memset(&probe, 0, sizeof(probe));
+    probe.expected_response = (int)NSAlertFirstButtonReturn;
+    probe.check_suppression = 1;
+    g_idle_add(probe_and_respond_cb, &probe);
+    [alert runModal];
+    ASSERT_EQ(probe.dialog_found, 1);
+    ASSERT_EQ(alert.suppressionButton.state, NSControlStateValueOn);
+    [parent orderOut:nil];
+}
+
 /* A table which notes the row of a secondary click, and shows no menu (that would wait for the user) */
 @interface TestClickedTableView : NSTableView
 @property (nonatomic, assign) int menuRequests;
@@ -1383,6 +1457,7 @@ void run_appkit_tests(void) {
     RUN_TEST(test_sheet_ends_with_its_return_code);
     RUN_TEST(test_sheet_closed_by_the_window_manager_and_queue);
     RUN_TEST(test_nsalert_sheet);
+    RUN_TEST(test_nsalert_suppression_button);
     RUN_TEST(test_table_context_menu_and_cell_editing);
     RUN_TEST(test_popover_positioning_rect);
 }

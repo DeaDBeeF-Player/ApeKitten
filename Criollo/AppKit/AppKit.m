@@ -27,6 +27,7 @@ static void _cr_install_default_style(void) {
         "button.cr-borderless.cr-image-only { padding-left: 0; padding-right: 0; min-width: 0; border-left-width: 0;"
         " border-right-width: 0; }\n"
         "entry.search { border-radius: 9999px; }\n"
+        "button.cr-alert-button { min-height: 28px; border-radius: 9999px; }\n"
         ".cr-table-header { background-color: @theme_base_color; padding: 3px 6px; }\n"
         "list.cr-striped { background-color: @theme_base_color; }\n"
         "list.cr-striped > row:nth-child(odd) { background-color: @theme_base_color; }\n"
@@ -644,10 +645,21 @@ static gboolean _cr_alert_key_cb(GtkEventControllerKey *c, guint keyval, guint k
     return FALSE;
 }
 
+/* A left aligned text of an alert, wrapped to the alert's width instead of widening it */
+static GtkWidget *_cr_alert_label(const char *text) {
+    GtkWidget *label = gtk_label_new(text);
+    gtk_label_set_xalign(GTK_LABEL(label), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(label), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(label), PANGO_WRAP_WORD_CHAR);
+    gtk_label_set_max_width_chars(GTK_LABEL(label), 1);
+    return label;
+}
+
 @implementation NSAlert {
     char **_buttonTitles;
     NSUInteger _buttonCount;
     NSUInteger _buttonCapacity;
+    NSButton *_suppressionButton;
 }
 
 - (void)dealloc {
@@ -686,7 +698,7 @@ static gboolean _cr_alert_key_cb(GtkEventControllerKey *c, guint keyval, guint k
     GtkWidget *dialog = gtk_window_new();
     gtk_window_set_modal(GTK_WINDOW(dialog), TRUE);
     gtk_window_set_resizable(GTK_WINDOW(dialog), FALSE);
-    gtk_window_set_title(GTK_WINDOW(dialog), "Alert");
+    gtk_window_set_title(GTK_WINDOW(dialog), ""); /* an alert has no title */
     NSWindow *parentWin = _CRActiveWindow();
     GtkWidget *parentGtk = parentWin ? [parentWin _gtkWindowWidget] : NULL;
     if (parentGtk && gtk_widget_get_visible(parentGtk)) {
@@ -740,68 +752,72 @@ static gboolean _cr_alert_key_cb(GtkEventControllerKey *c, guint keyval, guint k
     g_object_set_data_full(G_OBJECT(dialog), "criollo-alert-primary", g_strdup(msg), g_free);
     g_object_set_data_full(G_OBJECT(dialog), "criollo-alert-secondary", g_strdup(info ? info : ""), g_free);
 
-    GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
-    gtk_widget_set_margin_top(vbox, 20);
+    /* As in macOS: a narrow column with the texts, the checkbox and buttons as wide as the alert */
+    GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 16);
+    gtk_widget_set_size_request(vbox, 260, -1);
+    gtk_widget_set_margin_top(vbox, 16);
     gtk_widget_set_margin_bottom(vbox, 16);
-    gtk_widget_set_margin_start(vbox, 20);
-    gtk_widget_set_margin_end(vbox, 20);
+    gtk_widget_set_margin_start(vbox, 16);
+    gtk_widget_set_margin_end(vbox, 16);
 
-    GtkWidget *hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
-    const char *iconName = "dialog-warning";
-    if (self.alertStyle == NSAlertStyleInformational) iconName = "dialog-information";
-    else if (self.alertStyle == NSAlertStyleCritical) iconName = "dialog-error";
+    /* only a critical alert has an icon */
+    if (self.alertStyle == NSAlertStyleCritical) {
+        GtkWidget *icon = gtk_image_new_from_icon_name("dialog-warning");
+        gtk_image_set_pixel_size(GTK_IMAGE(icon), 48);
+        gtk_widget_set_halign(icon, GTK_ALIGN_START);
+        gtk_box_append(GTK_BOX(vbox), icon);
+    }
 
-    GtkWidget *icon = gtk_image_new_from_icon_name(iconName);
-    gtk_image_set_pixel_size(GTK_IMAGE(icon), 48);
-    gtk_box_append(GTK_BOX(hbox), icon);
-
-    GtkWidget *textBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-    GtkWidget *titleLabel = gtk_label_new(msg);
-    gtk_label_set_xalign(GTK_LABEL(titleLabel), 0.0f);
+    GtkWidget *textBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    GtkWidget *titleLabel = _cr_alert_label(msg);
     PangoAttrList *attrs = pango_attr_list_new();
     pango_attr_list_insert(attrs, pango_attr_weight_new(PANGO_WEIGHT_BOLD));
     gtk_label_set_attributes(GTK_LABEL(titleLabel), attrs);
     pango_attr_list_unref(attrs);
     gtk_box_append(GTK_BOX(textBox), titleLabel);
-
     if (info && info[0] != '\0') {
-        GtkWidget *infoLabel = gtk_label_new(info);
-        gtk_label_set_xalign(GTK_LABEL(infoLabel), 0.0f);
-        gtk_label_set_wrap(GTK_LABEL(infoLabel), TRUE);
-        gtk_box_append(GTK_BOX(textBox), infoLabel);
+        gtk_box_append(GTK_BOX(textBox), _cr_alert_label(info));
     }
+    gtk_box_append(GTK_BOX(vbox), textBox);
 
-    gtk_box_append(GTK_BOX(hbox), textBox);
-    gtk_box_append(GTK_BOX(vbox), hbox);
-
-    GtkWidget *btnBox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_widget_set_halign(btnBox, GTK_ALIGN_END);
-
-    GtkWidget *defaultBtn = NULL;
-    if (_buttonCount == 0) {
-        GtkWidget *btn = gtk_button_new_with_label("OK");
-        g_object_set_data(G_OBJECT(btn), "criollo-response-id", (gpointer)(intptr_t)NSAlertFirstButtonReturn);
-        g_signal_connect(btn, "clicked", clicked, data);
-        gtk_box_append(GTK_BOX(btnBox), btn);
-        defaultBtn = btn;
-    } else {
-        for (NSUInteger i = 0; i < _buttonCount; i++) {
-            GtkWidget *btn = gtk_button_new_with_label(_buttonTitles[i]);
-            g_object_set_data(G_OBJECT(btn), "criollo-response-id",
-                              (gpointer)(intptr_t)(NSAlertFirstButtonReturn + (NSInteger)i));
-            g_signal_connect(btn, "clicked", clicked, data);
-            gtk_box_append(GTK_BOX(btnBox), btn);
-            if (i == 0) defaultBtn = btn;
+    if (self.showsSuppressionButton) {
+        GtkWidget *check = [self.suppressionButton _gtkWidget];
+        if (check) {
+            /* the alert keeps its checkbox, which may still be in the window it was shown in before */
+            GtkWidget *previous = gtk_widget_get_parent(check);
+            if (previous) gtk_box_remove(GTK_BOX(previous), check);
+            GtkWidget *label = gtk_check_button_get_child(GTK_CHECK_BUTTON(check));
+            if (GTK_IS_LABEL(label)) gtk_label_set_max_width_chars(GTK_LABEL(label), 30);
+            gtk_box_append(GTK_BOX(vbox), check);
         }
     }
-    if (defaultBtn) {
-        gtk_widget_add_css_class(defaultBtn, "suggested-action");
-        gtk_window_set_default_widget(GTK_WINDOW(dialog), defaultBtn);
+
+    /* One button fills the width. Two share it, with the first (default) one at the right. More are stacked. */
+    NSUInteger count = _buttonCount ? _buttonCount : 1;
+    GtkWidget *btnBox = gtk_box_new(count > 2 ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_set_homogeneous(GTK_BOX(btnBox), TRUE);
+
+    GtkWidget *defaultBtn = NULL;
+    for (NSUInteger i = 0; i < count; i++) {
+        GtkWidget *btn = gtk_button_new_with_label(_buttonCount ? _buttonTitles[i] : "OK");
+        gtk_widget_add_css_class(btn, "cr-alert-button");
+        gtk_widget_set_hexpand(btn, TRUE);
+        g_object_set_data(G_OBJECT(btn), "criollo-response-id",
+                          (gpointer)(intptr_t)(NSAlertFirstButtonReturn + (NSInteger)i));
+        g_signal_connect(btn, "clicked", clicked, data);
+        if (count == 2) gtk_box_prepend(GTK_BOX(btnBox), btn);
+        else gtk_box_append(GTK_BOX(btnBox), btn);
+        if (i == 0) defaultBtn = btn;
     }
+    gtk_widget_add_css_class(defaultBtn, "suggested-action");
 
     gtk_box_append(GTK_BOX(vbox), btnBox);
     if (box) gtk_box_append(GTK_BOX(box), vbox);
     else gtk_window_set_child(GTK_WINDOW(dialog), vbox);
+
+    /* Return presses the default button, so it has the focus, not the checkbox or another button */
+    gtk_window_set_default_widget(GTK_WINDOW(dialog), defaultBtn);
+    gtk_window_set_focus(GTK_WINDOW(dialog), defaultBtn);
 }
 
 /* As a sheet the alert returns at once, and the handler runs when a button is pressed */
@@ -834,9 +850,10 @@ static gboolean _cr_alert_key_cb(GtkEventControllerKey *c, guint keyval, guint k
 }
 
 - (NSButton *)suppressionButton {
-    static NSButton *btn = nil;
-    if (!btn) btn = [NSButton checkboxWithTitle:@"" target:nil action:NULL];
-    return btn;
+    if (!_suppressionButton) {
+        _suppressionButton = [NSButton checkboxWithTitle:@"Do not show this message again" target:nil action:NULL];
+    }
+    return _suppressionButton;
 }
 
 @end
