@@ -1,0 +1,3858 @@
+#import "_CRAppKitInternal.h"
+#define CR_CASSOWARY_IMPLEMENTATION
+#import "CRCassowary.h"
+#import <QuartzCore/QuartzCore.h>
+#import <objc/runtime.h>
+#import <stdlib.h>
+#import <math.h>
+
+/* The window a widget is in, found through its GTK root (defined with the window registry below) */
+extern NSWindow *_cr_window_for_widget(GtkWidget *widget);
+
+/* --- Auto Layout Anchors & Constraints --- */
+
+typedef enum {
+    _CRAnchorLeading = 0,
+    _CRAnchorTrailing,
+    _CRAnchorTop,
+    _CRAnchorBottom,
+    _CRAnchorCenterX,
+    _CRAnchorCenterY,
+    _CRAnchorWidth,
+    _CRAnchorHeight,
+    _CRAnchorFirstBaseline
+} _CRAnchorKind;
+
+@interface NSLayoutConstraint () {
+@public
+    __weak NSView *_firstView;
+    _CRAnchorKind _firstKind;
+    __weak NSView *_secondView;
+    _CRAnchorKind _secondKind;
+    __weak NSView *_ownerView;
+    CGFloat _constant;
+    CGFloat _multiplier;  /* applied to the second anchor's value; 1.0 unless given */
+    int _relation;        /* -1: <=, 0: ==, +1: >= */
+    BOOL _hasSecond;
+    BOOL _active;
+}
+@end
+
+@interface NSLayoutAnchor () {
+@public
+    __weak NSView *_view;
+    _CRAnchorKind _kind;
+}
+@end
+
+@interface _CRAutoLayoutContainerView : NSView
+@end
+
+@implementation NSLayoutConstraint
+
+- (BOOL)isActive {
+    return _active;
+}
+
+- (void)setConstant:(CGFloat)constant {
+    if (constant == _constant) return;
+    _constant = constant;
+    if (!_active) return;
+    NSView *v1 = _firstView;
+    if (!_hasSecond && v1) {
+        [v1 _syncSizeConstraints];
+    }
+    NSView *target = _ownerView ?: (v1 ?: _secondView);
+    [target _invalidateAutoLayout];
+}
+
+- (CGFloat)constant {
+    return _constant;
+}
+
+- (void)setActive:(BOOL)active {
+    if (active == _active) return;
+    _active = active;
+    NSView *v1 = _firstView;
+    NSView *v2 = _secondView;
+
+    if (!active) {
+        NSView *owner = _ownerView;
+        _ownerView = nil;
+        if (owner) {
+            [owner _removeConstraint:self];
+        }
+        if (!_hasSecond && v1) {
+            [v1 _syncSizeConstraints];
+        }
+        [(owner ?: (v1 ?: v2)) _invalidateAutoLayout];
+        return;
+    }
+
+    NSView *container = nil;
+    if (v1 && v2 && v1 != v2) {
+        /* A constraint between two views belongs to their nearest common ancestor, which may be one of
+           them (a view tied to its own child is evaluated by that view itself). */
+        for (NSView *x = v1; x && !container; x = x.superview) {
+            for (NSView *y = v2; y; y = y.superview) {
+                if (x == y) { container = x; break; }
+            }
+        }
+    }
+    if (!container) {
+        /* Single-view constraints (width/height == C, width == height) live directly on v1 so they
+           survive activation before v1 is added to a superview. */
+        container = v1 ?: v2;
+    }
+    if (container) {
+        _ownerView = container;
+        [container _addConstraint:self];
+    }
+    if (!_hasSecond && v1) {
+        [v1 _syncSizeConstraints];
+    }
+}
+
++ (void)activateConstraints:(NSArray<NSLayoutConstraint *> *)constraints {
+    if (!constraints) return;
+    NSUInteger count = [constraints count];
+    for (NSUInteger i = 0; i < count; i++) {
+        NSLayoutConstraint *c = [constraints objectAtIndex:i];
+        [c setActive:YES];
+    }
+}
+
++ (void)deactivateConstraints:(NSArray<NSLayoutConstraint *> *)constraints {
+    if (!constraints) return;
+    NSUInteger count = [constraints count];
+    for (NSUInteger i = 0; i < count; i++) {
+        NSLayoutConstraint *c = [constraints objectAtIndex:i];
+        [c setActive:NO];
+    }
+}
+
+@end
+
+@implementation NSLayoutAnchor
+
+- (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutAnchor *)anchor {
+    return [self constraintEqualToAnchor:anchor constant:0.0];
+}
+
+- (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutAnchor *)anchor constant:(CGFloat)c {
+    NSLayoutConstraint *constraint = [[NSLayoutConstraint alloc] init];
+    constraint->_firstView = _view;
+    constraint->_firstKind = _kind;
+    constraint->_secondView = anchor ? anchor->_view : nil;
+    constraint->_secondKind = anchor ? anchor->_kind : _CRAnchorLeading;
+    constraint->_constant = c;
+    constraint->_multiplier = 1.0;
+    constraint->_hasSecond = (anchor != nil);
+    constraint.priority = NSLayoutPriorityRequired;
+    return constraint;
+}
+
+/* Inequalities between two anchors are still solved as equalities (the solver has no
+   inequality support for those); the relation is recorded for debugging output. */
+- (NSLayoutConstraint *)constraintGreaterThanOrEqualToAnchor:(NSLayoutAnchor *)anchor {
+    return [self constraintGreaterThanOrEqualToAnchor:anchor constant:0.0];
+}
+
+- (NSLayoutConstraint *)constraintGreaterThanOrEqualToAnchor:(NSLayoutAnchor *)anchor constant:(CGFloat)c {
+    NSLayoutConstraint *constraint = [self constraintEqualToAnchor:anchor constant:c];
+    constraint->_relation = 1;
+    return constraint;
+}
+
+- (NSLayoutConstraint *)constraintLessThanOrEqualToAnchor:(NSLayoutAnchor *)anchor {
+    return [self constraintLessThanOrEqualToAnchor:anchor constant:0.0];
+}
+
+- (NSLayoutConstraint *)constraintLessThanOrEqualToAnchor:(NSLayoutAnchor *)anchor constant:(CGFloat)c {
+    NSLayoutConstraint *constraint = [self constraintEqualToAnchor:anchor constant:c];
+    constraint->_relation = -1;
+    return constraint;
+}
+
+@end
+
+@implementation NSLayoutXAxisAnchor
+@end
+
+@implementation NSLayoutYAxisAnchor
+@end
+
+@implementation NSLayoutDimension
+
+- (NSLayoutConstraint *)constraintEqualToConstant:(CGFloat)c {
+    NSLayoutConstraint *constraint = [[NSLayoutConstraint alloc] init];
+    constraint->_firstView = _view;
+    constraint->_firstKind = _kind;
+    constraint->_constant = c;
+    constraint->_multiplier = 1.0;
+    constraint->_hasSecond = NO;
+    constraint.priority = NSLayoutPriorityRequired;
+    return constraint;
+}
+
+- (NSLayoutConstraint *)constraintGreaterThanOrEqualToConstant:(CGFloat)c {
+    NSLayoutConstraint *constraint = [self constraintEqualToConstant:c];
+    constraint->_relation = 1;
+    return constraint;
+}
+
+- (NSLayoutConstraint *)constraintLessThanOrEqualToConstant:(CGFloat)c {
+    NSLayoutConstraint *constraint = [self constraintEqualToConstant:c];
+    constraint->_relation = -1;
+    return constraint;
+}
+
+- (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutDimension *)anchor multiplier:(CGFloat)m {
+    return [self constraintEqualToAnchor:anchor multiplier:m constant:0.0];
+}
+
+- (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutDimension *)anchor multiplier:(CGFloat)m constant:(CGFloat)c {
+    NSLayoutConstraint *constraint = [self constraintEqualToAnchor:anchor constant:c];
+    constraint->_multiplier = m;
+    return constraint;
+}
+
+@end
+
+/* --- NSView (a custom GTK4 layout widget by default, defined below) --- */
+
+typedef struct {
+    GtkWidget parent_instance;
+    void *objc_container;      /* unretained back-pointer to the owning NSView */
+    gboolean has_draw;         /* the view's class overrides drawRect: */
+    gboolean has_custom_layout;/* the view's class overrides _layoutSubviewsWidth:height: */
+} _CRAutoLayoutGtkWidget;
+
+static GType _cr_auto_layout_gtk_widget_get_type(void);
+static BOOL _cr_widget_is_view_container(GtkWidget *w);
+
+@implementation NSView
+
+- (instancetype)init {
+    return [self initWithFrame:NSZeroRect];
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    (void)coder;
+    return [self initWithFrame:NSZeroRect];
+}
+
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    self = [super init];
+    if (self) {
+        [NSApplication sharedApplication];
+        _frame = frameRect;
+        _designFrame = frameRect;
+        _requestedWidth = -1;
+        _requestedHeight = -1;
+        _huggingH = NSLayoutPriorityDefaultLow;
+        _huggingV = NSLayoutPriorityDefaultLow;
+        _compressionResistanceH = NSLayoutPriorityDefaultHigh;
+        _compressionResistanceV = NSLayoutPriorityDefaultHigh;
+        _translatesAutoresizingMaskIntoConstraints = YES;
+        _subviews = [NSMutableArray array];
+
+        _gtkWidget = [self _createGtkWidget];
+        if (_gtkWidget) {
+            g_object_ref_sink(_gtkWidget);
+            /* Lets the widget tree dump (see docs/DEBUGGING.md) show the owning NSView class */
+            gtk_widget_set_name(_gtkWidget, class_getName(object_getClass(self)));
+            NSSize intrinsic = [self intrinsicContentSize];
+            if (intrinsic.width > 0.0) {
+                _requestedWidth = (int)intrinsic.width;
+            }
+            if (intrinsic.height > 0.0) {
+                _requestedHeight = (int)intrinsic.height;
+            }
+            if (_requestedWidth > 0 || _requestedHeight > 0) {
+                gtk_widget_set_size_request(_gtkWidget, _requestedWidth, _requestedHeight);
+            }
+        }
+    }
+    return self;
+}
+
+void _CRDisconnectWidgetSignals(GtkWidget *widget, gpointer data) {
+    if (!widget || !data) return;
+    g_signal_handlers_disconnect_by_data(widget, data);
+    GListModel *ctrls = gtk_widget_observe_controllers(widget);
+    if (ctrls) {
+        guint n = g_list_model_get_n_items(ctrls);
+        for (guint i = 0; i < n; i++) {
+            gpointer c = g_list_model_get_item(ctrls, i);
+            if (c) {
+                g_signal_handlers_disconnect_by_data(c, data);
+                g_object_unref(c);
+            }
+        }
+        g_object_unref(ctrls);
+    }
+}
+
+void _CRDisconnectWidgetTreeSignals(GtkWidget *widget, gpointer data) {
+    if (!widget || !data) return;
+    _CRDisconnectWidgetSignals(widget, data);
+    for (GtkWidget *child = gtk_widget_get_first_child(widget);
+         child;
+         child = gtk_widget_get_next_sibling(child)) {
+        _CRDisconnectWidgetTreeSignals(child, data);
+    }
+}
+
+- (void)dealloc {
+    if (_gtkWidget) {
+        if (GTK_IS_DRAWING_AREA(_gtkWidget)) {
+            gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(_gtkWidget), NULL, NULL, NULL);
+        }
+        if (_cr_widget_is_view_container(_gtkWidget)) {
+            /* The widget can outlive this view (GTK may still hold a reference) */
+            ((_CRAutoLayoutGtkWidget *)_gtkWidget)->objc_container = NULL;
+        }
+        _CRDisconnectWidgetSignals(_gtkWidget, (__bridge void *)self);
+        g_object_unref(_gtkWidget);
+        _gtkWidget = NULL;
+    }
+}
+
+/* Event tracking. A mouseDown: may run its own loop with -[NSWindow nextEventMatchingMask:] until the button
+   goes up. While such a loop runs, the mouse events that GTK delivers are queued for it instead of being sent
+   to the views, and the loop runs the GLib main context until a matching event shows up. */
+static NSMutableArray<NSEvent *> *g_trackingQueue;
+static int g_trackingDepth;
+
+static BOOL _cr_queue_if_tracking(NSEvent *ev) {
+    if (g_trackingDepth <= 0) return NO;
+    if (!g_trackingQueue) g_trackingQueue = [NSMutableArray array];
+    if (g_trackingQueue.count > 512) [g_trackingQueue removeObjectAtIndex:0];
+    [g_trackingQueue addObject:ev];
+    return YES;
+}
+
+/* Called around the delivery of a mouse down, so everything the user does until mouseDown: returns is queued */
+static void _cr_tracking_begin(void) { g_trackingDepth++; }
+static void _cr_tracking_end(void) {
+    if (--g_trackingDepth == 0) {
+        [g_trackingQueue removeAllObjects]; /* what the loop did not ask for is dropped, like AppKit's */
+    }
+}
+
+NSEvent *_CRNextEventMatchingMask(NSEventMask mask) {
+    BOOL ownScope = g_trackingDepth == 0; /* called outside of a mouse down: queue events for this call only */
+    if (ownScope) _cr_tracking_begin();
+    NSEvent *found = nil;
+    GMainContext *ctx = g_main_context_default();
+    if (getenv("APEKITTEN_DEBUG_EVENTS")) {
+        fprintf(stderr, "[events] nextEventMatchingMask:0x%lx waiting (depth %d, queued %lu)\n",
+                (unsigned long)mask, g_trackingDepth, (unsigned long)g_trackingQueue.count);
+    }
+    while (!found) {
+        for (NSUInteger i = 0; i < g_trackingQueue.count; i++) {
+            NSEvent *e = g_trackingQueue[i];
+            if (mask & (1UL << (NSUInteger)e.type)) {
+                found = e;
+                [g_trackingQueue removeObjectAtIndex:i];
+                break;
+            }
+        }
+        if (found) break;
+        /* Like AppKit (which waits until the distant future), keep waiting: an iteration that dispatched nothing
+           (a wake-up of some other source) is not a reason to return without an event */
+        g_main_context_iteration(ctx, TRUE);
+    }
+    if (ownScope) _cr_tracking_end();
+    if (getenv("APEKITTEN_DEBUG_EVENTS")) {
+        fprintf(stderr, "[events] nextEventMatchingMask:0x%lx -> %s\n", (unsigned long)mask,
+                found ? [[NSString stringWithFormat:@"type %ld at %.0f,%.0f", (long)found.type,
+                          found.locationInWindow.x, found.locationInWindow.y] UTF8String] : "nil");
+    }
+    return found;
+}
+
+/* GDK numbers the buttons 1 (primary), 2 (middle), 3 (secondary); AppKit 0 (left), 2 (other, middle), 1 (right) */
+static NSInteger _cr_button_number(guint gdkButton) {
+    switch (gdkButton) {
+        case 1: return 0;
+        case 3: return 1;
+        default: return 2;
+    }
+}
+
+/* The modifier keys held for the event a gesture is handling */
+static NSEventModifierFlags _cr_gesture_modifiers(GtkGesture *gesture) {
+    GdkModifierType state = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(gesture));
+    NSEventModifierFlags flags = 0;
+    if (state & GDK_SHIFT_MASK) flags |= NSEventModifierFlagShift;
+    if (state & GDK_CONTROL_MASK) flags |= NSEventModifierFlagControl;
+    if (state & GDK_ALT_MASK) flags |= NSEventModifierFlagOption;
+    if (state & GDK_SUPER_MASK) flags |= NSEventModifierFlagCommand;
+    return flags;
+}
+
+extern NSUInteger _CRPressedButtonsMask;
+
+static NSUInteger _cr_button_bit(guint btn) {
+    return btn == 1 ? (1 << 0) : btn == 3 ? (1 << 1) : btn == 2 ? (1 << 2) : 0;
+}
+
+/* A GTK controller in the bubble phase fires on the hit view and then on every ancestor view for the
+   same GdkEvent. AppKit delivers an event only to the hit view, which forwards unhandled events up
+   the responder chain. Holding a ref on the last few handled GdkEvents keeps their pointers unique
+   even across nested tracking loops, so ancestors ignore the bubbled duplicate. */
+typedef struct {
+    GdkEvent *events[4];
+    unsigned next;
+} _CREventRing;
+
+static BOOL _cr_event_already_handled(GtkEventController *ctrl, _CREventRing *ring) {
+    GdkEvent *ev = gtk_event_controller_get_current_event(ctrl);
+    if (!ev) return NO;
+    for (unsigned i = 0; i < 4; i++) {
+        if (ring->events[i] == ev) return YES;
+    }
+    if (ring->events[ring->next]) gdk_event_unref(ring->events[ring->next]);
+    ring->events[ring->next] = gdk_event_ref(ev);
+    ring->next = (ring->next + 1) & 3;
+    return NO;
+}
+
+static _CREventRing g_pressedEvents;
+
+static void _cr_view_pressed_cb(GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data) {
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_pressedEvents)) return;
+    NSView *view = (__bridge NSView *)user_data;
+    NSEvent *ev = [[NSEvent alloc] init];
+    guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
+    _CRPressedButtonsMask |= _cr_button_bit(btn);
+    ev.window = view.window;
+    ev.clickCount = (NSInteger)n_press;
+    ev.buttonNumber = _cr_button_number(btn);
+    ev.modifierFlags = _cr_gesture_modifiers(GTK_GESTURE(gesture));
+    ev.locationInWindow = [view _windowPointFromGtkX:x y:y];
+    _CRMouseLocation = ev.locationInWindow;
+    if (getenv("APEKITTEN_DEBUG_EVENTS")) {
+        fprintf(stderr, "[events] press button %u clicks %d modifiers 0x%lx on %s at %.0f,%.0f%s\n", btn, n_press,
+                (unsigned long)ev.modifierFlags,
+                class_getName(object_getClass(view)), ev.locationInWindow.x, ev.locationInWindow.y,
+                ([view isKindOfClass:[NSControl class]] && ![(NSControl *)view isEnabled]) ? " (disabled)" : "");
+    }
+    if (btn == 3) {
+        ev.type = NSEventTypeRightMouseDown;
+        [view rightMouseDown:ev];
+    } else {
+        ev.type = NSEventTypeLeftMouseDown;
+        _cr_tracking_begin();
+        [view mouseDown:ev];
+        _cr_tracking_end();
+    }
+}
+
+static void _cr_forwarded_secondary_pressed_cb(GtkGestureClick *gesture, int n_press, double x, double y,
+                                               gpointer user_data) {
+    /* a view below the pointer with its own controller has handled it already */
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_pressedEvents)) return;
+    NSView *view = (__bridge NSView *)user_data;
+    GtkWidget *source = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
+    graphene_point_t in = GRAPHENE_POINT_INIT((float)x, (float)y), out;
+    if (!view->_gtkWidget || !gtk_widget_compute_point(source, view->_gtkWidget, &in, &out)) return;
+    NSEvent *ev = [[NSEvent alloc] init];
+    ev.type = NSEventTypeRightMouseDown;
+    ev.window = view.window;
+    ev.clickCount = (NSInteger)n_press;
+    ev.buttonNumber = 1;
+    ev.modifierFlags = _cr_gesture_modifiers(GTK_GESTURE(gesture));
+    ev.locationInWindow = [view _windowPointFromGtkX:out.x y:out.y];
+    _CRMouseLocation = ev.locationInWindow;
+    gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
+    [view rightMouseDown:ev];
+}
+
+void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget) {
+    GtkGesture *click = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), GDK_BUTTON_SECONDARY);
+    g_signal_connect(click, "pressed", G_CALLBACK(_cr_forwarded_secondary_pressed_cb), (__bridge void *)view);
+    gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(click));
+}
+
+static void _cr_view_released_cb(GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data) {
+    static _CREventRing g_releasedEvents;
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_releasedEvents)) return;
+    NSView *view = (__bridge NSView *)user_data;
+    NSEvent *ev = [[NSEvent alloc] init];
+    guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
+    _CRPressedButtonsMask &= ~_cr_button_bit(btn);
+    ev.window = view.window;
+    ev.clickCount = (NSInteger)n_press;
+    ev.buttonNumber = _cr_button_number(btn);
+    ev.modifierFlags = _cr_gesture_modifiers(GTK_GESTURE(gesture));
+    ev.locationInWindow = [view _windowPointFromGtkX:x y:y];
+    _CRMouseLocation = ev.locationInWindow;
+    if (btn == 3) {
+        ev.type = NSEventTypeRightMouseUp;
+        [view rightMouseUp:ev];
+    } else {
+        ev.type = NSEventTypeLeftMouseUp;
+        if (_cr_queue_if_tracking(ev)) return;
+        [view mouseUp:ev];
+    }
+}
+
+static void _cr_view_drag_begin_cb(GtkGestureDrag *gesture, double start_x, double start_y, gpointer user_data) {
+    static _CREventRing g_dragBeginEvents;
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_dragBeginEvents)) return;
+    NSView *view = (__bridge NSView *)user_data;
+    view->_dragStartX = start_x;
+    view->_dragStartY = start_y;
+    view->_lastDragOffsetX = 0.0;
+    view->_lastDragOffsetY = 0.0;
+}
+
+static void _cr_view_drag_update_cb(GtkGestureDrag *gesture, double offset_x, double offset_y, gpointer user_data) {
+    static _CREventRing g_dragUpdateEvents;
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_dragUpdateEvents)) return;
+    NSView *view = (__bridge NSView *)user_data;
+    NSEvent *ev = [[NSEvent alloc] init];
+    ev.window = view.window;
+    ev.type = NSEventTypeLeftMouseDragged;
+    ev.modifierFlags = _cr_gesture_modifiers(GTK_GESTURE(gesture));
+    double curX = view->_dragStartX + offset_x;
+    double curY = view->_dragStartY + offset_y;
+    ev.locationInWindow = [view _windowPointFromGtkX:curX y:curY];
+    _CRMouseLocation = ev.locationInWindow;
+    ev.deltaX = offset_x - view->_lastDragOffsetX;
+    ev.deltaY = offset_y - view->_lastDragOffsetY;
+    view->_lastDragOffsetX = offset_x;
+    view->_lastDragOffsetY = offset_y;
+    if (_cr_queue_if_tracking(ev)) return;
+    [view mouseDragged:ev];
+}
+
+/* The click gesture can give up on a press that turns into a drag, and then never reports the release.
+   A tracking loop still needs its mouse up, so the drag gesture's end provides it. */
+static void _cr_view_drag_end_cb(GtkGestureDrag *gesture, double offset_x, double offset_y, gpointer user_data) {
+    static _CREventRing g_dragEndEvents;
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_dragEndEvents)) return;
+    NSView *view = (__bridge NSView *)user_data;
+    _CRPressedButtonsMask &= ~(NSUInteger)1; /* the drag gesture is the left button's: it is up */
+    if (g_trackingDepth <= 0) return;
+    NSEvent *ev = [[NSEvent alloc] init];
+    ev.window = view.window;
+    ev.type = NSEventTypeLeftMouseUp;
+    ev.locationInWindow = [view _windowPointFromGtkX:view->_dragStartX + offset_x y:view->_dragStartY + offset_y];
+    _CRMouseLocation = ev.locationInWindow;
+    _cr_queue_if_tracking(ev);
+}
+
+static void _cr_view_motion_cb(GtkEventControllerMotion *ctrl, double x, double y, gpointer user_data) {
+    static _CREventRing g_motionEvents;
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(ctrl), &g_motionEvents)) return;
+    NSView *view = (__bridge NSView *)user_data;
+    NSEvent *ev = [[NSEvent alloc] init];
+    ev.window = view.window;
+    ev.type = NSEventTypeMouseMoved;
+    ev.locationInWindow = [view _windowPointFromGtkX:x y:y];
+    _CRMouseLocation = ev.locationInWindow;
+    if (_cr_queue_if_tracking(ev)) return;
+    [view mouseMoved:ev];
+    for (NSTrackingArea *area in [view->_trackingAreas copy]) {
+        if ((area.options & NSTrackingMouseMoved) && area.owner && area.owner != view &&
+            [area.owner respondsToSelector:@selector(mouseMoved:)]) {
+            [area.owner mouseMoved:ev];
+        }
+    }
+}
+
+static void _cr_view_enter_cb(GtkEventControllerMotion *ctrl, double x, double y, gpointer user_data) {
+    (void)ctrl;
+    NSView *view = (__bridge NSView *)user_data;
+    NSEvent *ev = [[NSEvent alloc] init];
+    ev.window = view.window;
+    ev.type = NSEventTypeMouseEntered;
+    /* GTK reports top-edge entry at y = 0, which flips to y = height (just outside NSPointInRect) */
+    double h = view->_gtkWidget ? (double)gtk_widget_get_height(view->_gtkWidget) : 0.0;
+    double cy = (y <= 0.0 && h > 1.0) ? 0.5 : y;
+    ev.locationInWindow = [view _windowPointFromGtkX:x y:cy];
+    _CRMouseLocation = ev.locationInWindow;
+    [view mouseEntered:ev];
+    for (NSTrackingArea *area in [view->_trackingAreas copy]) {
+        if ((area.options & NSTrackingMouseEnteredAndExited) && area.owner && area.owner != view &&
+            [area.owner respondsToSelector:@selector(mouseEntered:)]) {
+            [area.owner mouseEntered:ev];
+        }
+    }
+}
+
+static void _cr_view_leave_cb(GtkEventControllerMotion *ctrl, gpointer user_data) {
+    (void)ctrl;
+    NSView *view = (__bridge NSView *)user_data;
+    _CRMouseLocation = NSMakePoint(-1e6, -1e6);
+    NSEvent *ev = [[NSEvent alloc] init];
+    ev.window = view.window;
+    ev.type = NSEventTypeMouseExited;
+    [view mouseExited:ev];
+    for (NSTrackingArea *area in [view->_trackingAreas copy]) {
+        if ((area.options & NSTrackingMouseEnteredAndExited) && area.owner && area.owner != view &&
+            [area.owner respondsToSelector:@selector(mouseExited:)]) {
+            [area.owner mouseExited:ev];
+        }
+    }
+}
+
+static gboolean _cr_view_scroll_cb(GtkEventControllerScroll *ctrl, double dx, double dy, gpointer user_data) {
+    static _CREventRing g_scrollEvents;
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(ctrl), &g_scrollEvents)) return FALSE;
+    NSView *view = (__bridge NSView *)user_data;
+    NSEvent *ev = [[NSEvent alloc] init];
+    /* GTK reports scrolling up as a negative delta; AppKit's scrollingDeltaY is positive for up (and for left) */
+    ev.type = NSEventTypeScrollWheel;
+    ev.scrollingDeltaX = -dx;
+    ev.scrollingDeltaY = -dy;
+    ev.deltaX = -dx;
+    ev.deltaY = -dy;
+    [view scrollWheel:ev];
+    return FALSE;
+}
+
+static NSEvent *_cr_make_key_event(NSEventType type, guint keyval, guint keycode, GdkModifierType state) {
+    NSEvent *ev = [[NSEvent alloc] init];
+    ev.type = type;
+    ev.keyCode = (unsigned short)keycode;
+    NSEventModifierFlags flags = 0;
+    if (state & GDK_SHIFT_MASK) flags |= NSEventModifierFlagShift;
+    if (state & GDK_CONTROL_MASK) flags |= NSEventModifierFlagControl;
+    if (state & GDK_ALT_MASK) flags |= NSEventModifierFlagOption;
+    if (state & GDK_SUPER_MASK) flags |= NSEventModifierFlagCommand;
+    ev.modifierFlags = flags;
+    guint32 uc = gdk_keyval_to_unicode(keyval);
+    if (uc > 0 && uc < 128) {
+        char buf[2] = { (char)uc, '\0' };
+        ev.characters = [NSString stringWithUTF8String:buf];
+    } else {
+        ev.characters = @"";
+    }
+    /* the keys AppKit gives as private characters or controls */
+    unichar special = 0;
+    switch (keyval) {
+    case GDK_KEY_Return: case GDK_KEY_KP_Enter: special = 0x0d; break;
+    case GDK_KEY_Escape: special = 0x1b; break;
+    case GDK_KEY_BackSpace: special = 0x7f; break;
+    case GDK_KEY_Tab: special = 0x09; break;
+    case GDK_KEY_Delete: special = 63272; break;
+    case GDK_KEY_Page_Up: special = 63276; break;
+    case GDK_KEY_Page_Down: special = 63277; break;
+    case GDK_KEY_Home: special = 63273; break;
+    case GDK_KEY_End: special = 63275; break;
+    case GDK_KEY_Up: special = 63232; break;
+    case GDK_KEY_Down: special = 63233; break;
+    case GDK_KEY_Left: special = 63234; break;
+    case GDK_KEY_Right: special = 63235; break;
+    default: break;
+    }
+    if (special) {
+        char utf8[4] = {0};
+        gint n = g_unichar_to_utf8((gunichar)special, utf8);
+        utf8[n] = '\0';
+        ev.characters = [NSString stringWithUTF8String:utf8];
+        ev.charactersIgnoringModifiers = ev.characters;
+    } else {
+        /* the character of the key without Shift (letters lower case) */
+        guint32 lower = gdk_keyval_to_unicode(gdk_keyval_to_lower(keyval));
+        if (lower > 0 && lower < 128) {
+            char buf[2] = { (char)lower, '\0' };
+            ev.charactersIgnoringModifiers = [NSString stringWithUTF8String:buf];
+        } else {
+            ev.charactersIgnoringModifiers = ev.characters;
+        }
+    }
+    return ev;
+}
+
+static gboolean _cr_view_key_pressed_cb(GtkEventControllerKey *ctrl, guint keyval, guint keycode,
+                                        GdkModifierType state, gpointer user_data) {
+    static _CREventRing g_keyPressedEvents;
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(ctrl), &g_keyPressedEvents)) return FALSE;
+    NSView *view = (__bridge NSView *)user_data;
+    [view keyDown:_cr_make_key_event(NSEventTypeKeyDown, keyval, keycode, state)];
+    return FALSE;
+}
+
+static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, guint keycode,
+                                     GdkModifierType state, gpointer user_data) {
+    static _CREventRing g_keyReleasedEvents;
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(ctrl), &g_keyReleasedEvents)) return;
+    NSView *view = (__bridge NSView *)user_data;
+    [view keyUp:_cr_make_key_event(NSEventTypeKeyUp, keyval, keycode, state)];
+}
+
+- (GtkWidget *)_createGtkWidget {
+    /* A layout widget: it hosts subviews, runs the constraint solver, and draws drawRect: */
+    _CRAutoLayoutGtkWidget *custom = g_object_new(_cr_auto_layout_gtk_widget_get_type(), NULL);
+    custom->objc_container = (__bridge void *)self;
+    custom->has_draw = (class_getMethodImplementation(object_getClass(self), @selector(drawRect:)) !=
+                        class_getMethodImplementation([NSView class], @selector(drawRect:)));
+    custom->has_custom_layout = (class_getMethodImplementation(object_getClass(self), @selector(_layoutSubviewsWidth:height:)) !=
+                                 class_getMethodImplementation([NSView class], @selector(_layoutSubviewsWidth:height:)));
+    GtkWidget *area = GTK_WIDGET(custom);
+    gtk_widget_set_focusable(area, TRUE);
+
+    GtkGesture *click = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), 0);
+    g_signal_connect(click, "pressed", G_CALLBACK(_cr_view_pressed_cb), (__bridge void *)self);
+    g_signal_connect(click, "released", G_CALLBACK(_cr_view_released_cb), (__bridge void *)self);
+    gtk_widget_add_controller(area, GTK_EVENT_CONTROLLER(click));
+
+    GtkGesture *drag = gtk_gesture_drag_new();
+    g_signal_connect(drag, "drag-begin", G_CALLBACK(_cr_view_drag_begin_cb), (__bridge void *)self);
+    g_signal_connect(drag, "drag-update", G_CALLBACK(_cr_view_drag_update_cb), (__bridge void *)self);
+    g_signal_connect(drag, "drag-end", G_CALLBACK(_cr_view_drag_end_cb), (__bridge void *)self);
+    gtk_widget_add_controller(area, GTK_EVENT_CONTROLLER(drag));
+
+    GtkEventController *motion = gtk_event_controller_motion_new();
+    g_signal_connect(motion, "motion", G_CALLBACK(_cr_view_motion_cb), (__bridge void *)self);
+    g_signal_connect(motion, "enter", G_CALLBACK(_cr_view_enter_cb), (__bridge void *)self);
+    g_signal_connect(motion, "leave", G_CALLBACK(_cr_view_leave_cb), (__bridge void *)self);
+    gtk_widget_add_controller(area, motion);
+
+    GtkEventController *scroll = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
+    g_signal_connect(scroll, "scroll", G_CALLBACK(_cr_view_scroll_cb), (__bridge void *)self);
+    gtk_widget_add_controller(area, scroll);
+
+    GtkEventController *key = gtk_event_controller_key_new();
+    g_signal_connect(key, "key-pressed", G_CALLBACK(_cr_view_key_pressed_cb), (__bridge void *)self);
+    g_signal_connect(key, "key-released", G_CALLBACK(_cr_view_key_released_cb), (__bridge void *)self);
+    gtk_widget_add_controller(area, key);
+    return area;
+}
+
+- (GtkWidget *)_gtkWidget { return _gtkWidget; }
+/* As in AppKit, the superview of a scroll view's document view is the clip view, and programs rely on it. GTK
+   scrolls the widget itself, so internally the document view hangs directly under the scroll view. */
+- (NSView *)superview {
+    NSView *sv = _superview;
+    if ([sv isKindOfClass:[NSScrollView class]] && [(NSScrollView *)sv documentView] == self) {
+        return [(NSScrollView *)sv contentView];
+    }
+    return sv;
+}
+- (void)_setSuperview:(NSView *)sv { _superview = sv; }
+- (void)_setWindow:(NSWindow *)win { _window = win; }
+- (NSArray<NSView *> *)subviews { return _subviews ? [_subviews copy] : @[]; }
+
+- (NSViewController *)_owningController { return _owningController; }
+- (void)_setOwningController:(NSViewController *)controller { _owningController = controller; }
+
+- (NSResponder *)nextResponder {
+    NSResponder *explicit = [super nextResponder];
+    if (explicit) return explicit;
+    if (_owningController) return _owningController;
+    if (_superview) return _superview;
+    return _window;
+}
+
+/* The menu a secondary click shows: the view's own menu, unless a subclass has something to say */
+- (NSMenu *)menuForEvent:(NSEvent *)event {
+    (void)event;
+    return self.menu;
+}
+
+- (void)rightMouseDown:(NSEvent *)event {
+    NSMenu *menu = [self menuForEvent:event];
+    if (menu) {
+        [NSMenu popUpContextMenu:menu withEvent:event forView:self];
+        return;
+    }
+    [super rightMouseDown:event];
+}
+
+- (NSWindow *)window {
+    if (_window) return _window;
+    NSView *cur = _superview;
+    while (cur) {
+        if (cur->_window) return cur->_window;
+        cur = cur->_superview;
+    }
+    /* Views the window shows outside its content view (toolbar items, tab pages) are not linked to it through
+       superviews. Their widget is in the window, though. Without this a toolbar control, such as the seekbar
+       with its tracking loop on `self.window`, would be talking to nil. */
+    return _gtkWidget ? _cr_window_for_widget(_gtkWidget) : nil;
+}
+
+- (NSScrollView *)enclosingScrollView {
+    NSView *cur = _superview;
+    while (cur) {
+        if ([cur isKindOfClass:[NSScrollView class]]) {
+            return (NSScrollView *)cur;
+        }
+        cur = cur->_superview;
+    }
+    return nil;
+}
+
+- (BOOL)isHidden { return _hidden; }
+- (BOOL)isHiddenOrHasHiddenAncestor {
+    NSView *cur = self;
+    while (cur) {
+        if (cur->_hidden) return YES;
+        cur = cur->_superview;
+    }
+    return NO;
+}
+- (id)safeAreaLayoutGuide {
+    NSLayoutGuide *g = [[NSLayoutGuide alloc] init];
+    g.owningView = self;
+    return g;
+}
+- (NSEdgeInsets)safeAreaInsets { return NSEdgeInsetsMake(0, 0, 0, 0); }
+- (void)setHidden:(BOOL)hidden {
+    if (_hidden == hidden) return;
+    _hidden = hidden;
+    if (_gtkWidget) {
+        gtk_widget_set_visible(_gtkWidget, hidden ? FALSE : TRUE);
+    }
+    [self _invalidateAutoLayout];
+}
+
+- (void)addSubview:(NSView *)view {
+    if (!view || view == self) return;
+    if (view->_superview && view->_superview != self) {
+        [view removeFromSuperview];
+    }
+    if (!_subviews) _subviews = [NSMutableArray array];
+    if (![_subviews containsObject:view]) {
+        [_subviews addObject:view];
+    }
+    [view _setSuperview:self];
+
+    /* Only the layout widget hosts children; button, paned or box based views manage their own */
+    GtkWidget *child = [view _gtkWidget];
+    if (child && _cr_widget_is_view_container(_gtkWidget) && gtk_widget_get_parent(child) == NULL) {
+        gtk_widget_set_parent(child, _gtkWidget);
+    }
+    [self _invalidateAutoLayout];
+}
+
+- (void)addSubview:(NSView *)view positioned:(NSInteger)place relativeTo:(NSView *)otherView {
+    (void)place;
+    (void)otherView;
+    [self addSubview:view];
+}
+
+- (void)removeFromSuperview {
+    NSView *sv = _superview;
+    if (!sv) return;
+    if (sv->_subviews) {
+        [sv->_subviews removeObject:self];
+    }
+    /* Remove any constraints referencing this view from ancestors */
+    for (NSView *anc = sv; anc; anc = anc->_superview) {
+        if (!anc->_layoutConstraints) continue;
+        for (NSInteger i = (NSInteger)anc->_layoutConstraints.count - 1; i >= 0; i--) {
+            NSLayoutConstraint *c = anc->_layoutConstraints[(NSUInteger)i];
+            if (c->_firstView == self || c->_secondView == self) {
+                c->_active = NO;
+                c->_ownerView = nil;
+                [anc->_layoutConstraints removeObjectAtIndex:(NSUInteger)i];
+            }
+        }
+    }
+    if (_gtkWidget) {
+        GtkWidget *parent = gtk_widget_get_parent(_gtkWidget);
+        if (parent) {
+            if (GTK_IS_BOX(parent)) {
+                gtk_box_remove(GTK_BOX(parent), _gtkWidget);
+            } else {
+                gtk_widget_unparent(_gtkWidget);
+            }
+        }
+    }
+    _superview = nil;
+    _hasSolvedLayout = NO;
+    [sv _invalidateAutoLayout];
+}
+
+- (void)setNeedsDisplayInRect:(NSRect)invalidRect {
+    (void)invalidRect;
+    [self setNeedsDisplay:YES];
+}
+
+- (void)layout {}
+- (void)layoutSubtreeIfNeeded { [self layout]; }
+- (void)invalidateIntrinsicContentSize { [self _invalidateAutoLayout]; }
+- (void)setFrameSize:(NSSize)newSize {
+    _frame.size = newSize;
+}
+- (NSView *)hitTest:(NSPoint)point {
+    if (_hidden) return nil;
+    NSPoint local;
+    if (_gtkWidget) {
+        if (!gtk_widget_is_visible(_gtkWidget)) return nil;
+        GtkWidget *svWidget = _superview ? [_superview _gtkWidget] : NULL;
+        if (svWidget) {
+            BOOL svFlipped = [_superview isFlipped];
+            BOOL selfFlipped = [self isFlipped];
+            graphene_point_t in = GRAPHENE_POINT_INIT((float)point.x,
+                                                      svFlipped ? (float)point.y : (float)gtk_widget_get_height(svWidget) - (float)point.y);
+            graphene_point_t out;
+            if (!gtk_widget_compute_point(svWidget, _gtkWidget, &in, &out)) return nil;
+            local = NSMakePoint(out.x, selfFlipped ? out.y : (CGFloat)gtk_widget_get_height(_gtkWidget) - out.y);
+        } else {
+            local = point;
+        }
+        if (!NSPointInRect(local, self.bounds)) return nil;
+    } else {
+        if (!NSPointInRect(point, _frame)) return nil;
+        local = NSMakePoint(point.x - _frame.origin.x, point.y - _frame.origin.y);
+    }
+    for (NSInteger i = (NSInteger)_subviews.count - 1; i >= 0; i--) {
+        NSView *hit = [_subviews[(NSUInteger)i] hitTest:local];
+        if (hit) return hit;
+    }
+    return self;
+}
+- (void)didAddSubview:(NSView *)subview { (void)subview; }
+- (BOOL)autoscroll:(NSEvent *)event { (void)event; return NO; }
+- (void)addTrackingArea:(id)trackingArea {
+    if (!trackingArea) return;
+    if (!_trackingAreas) _trackingAreas = [NSMutableArray array];
+    if (![_trackingAreas containsObject:trackingArea]) {
+        [_trackingAreas addObject:trackingArea];
+    }
+}
+- (void)removeTrackingArea:(id)trackingArea {
+    if (trackingArea && _trackingAreas) {
+        [_trackingAreas removeObject:trackingArea];
+    }
+}
+- (NSArray<NSTrackingArea *> *)trackingAreas {
+    return _trackingAreas ? [_trackingAreas copy] : @[];
+}
+- (NSAppearance *)effectiveAppearance {
+    return [NSAppearance currentAppearance];
+}
+- (id)bitmapImageRepForCachingDisplayInRect:(NSRect)rect {
+    return [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+                                                   pixelsWide:(NSInteger)(rect.size.width > 1 ? rect.size.width : 1)
+                                                   pixelsHigh:(NSInteger)(rect.size.height > 1 ? rect.size.height : 1)
+                                                bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+                                               colorSpaceName:@"NSCalibratedRGBColorSpace"
+                                                  bytesPerRow:0 bitsPerPixel:32];
+}
+- (void)cacheDisplayInRect:(NSRect)rect toBitmapImageRep:(id)bitmapImageRep {
+    (void)rect; (void)bitmapImageRep;
+}
+- (void)scrollPoint:(NSPoint)point { (void)point; }
+- (instancetype)animator { return self; }
+- (BOOL)isFlipped { return NO; }
+
+/* --- Coordinate spaces ---
+   A view's own space has its origin at the bottom left, or at the top left if the view is flipped. The window
+   space (a nil view) is the content area with the origin at the bottom left. GTK's space is always top left.
+   Conversions go through GTK: gtk_widget_compute_point maps between two widgets of the same window. */
+
+/* The widget that defines a space and whether that space has Y pointing down; nil is the window's content */
+static BOOL _cr_space(NSView *view, NSView *context, GtkWidget **widget, BOOL *flipped) {
+    if (view) {
+        *widget = [view _gtkWidget];
+        *flipped = [view isFlipped];
+    } else {
+        NSView *content = context.window.contentView;
+        *widget = content ? [content _gtkWidget] : NULL;
+        *flipped = NO;
+    }
+    return *widget != NULL;
+}
+
+static NSPoint _cr_convert_point(NSView *from, NSView *to, NSPoint p) {
+    GtkWidget *fw = NULL, *tw = NULL;
+    BOOL ff = NO, tf = NO;
+    NSView *context = from ? from : to;
+    if (!_cr_space(from, context, &fw, &ff) || !_cr_space(to, context, &tw, &tf)) return p;
+    graphene_point_t in = GRAPHENE_POINT_INIT((float)p.x,
+                                              ff ? (float)p.y : (float)gtk_widget_get_height(fw) - (float)p.y);
+    graphene_point_t out;
+    if (!gtk_widget_compute_point(fw, tw, &in, &out)) return p;
+    return NSMakePoint(out.x, tf ? out.y : (CGFloat)gtk_widget_get_height(tw) - out.y);
+}
+
+static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
+    NSPoint a = _cr_convert_point(from, to, NSMakePoint(NSMinX(r), NSMinY(r)));
+    NSPoint b = _cr_convert_point(from, to, NSMakePoint(NSMaxX(r), NSMaxY(r)));
+    return NSMakeRect(fmin(a.x, b.x), fmin(a.y, b.y), fabs(b.x - a.x), fabs(b.y - a.y));
+}
+
+- (NSPoint)convertPoint:(NSPoint)point toView:(NSView *)view {
+    return _cr_convert_point(self, view, point);
+}
+
+- (NSPoint)convertPoint:(NSPoint)point fromView:(NSView *)view {
+    return _cr_convert_point(view, self, point);
+}
+
+- (NSRect)convertRect:(NSRect)rect fromView:(NSView *)view {
+    return _cr_convert_rect(view, self, rect);
+}
+
+- (NSRect)convertRect:(NSRect)rect toView:(NSView *)view {
+    return _cr_convert_rect(self, view, rect);
+}
+
+- (NSSize)convertSizeToBacking:(NSSize)size {
+    return size;
+}
+
+- (NSSize)convertSizeFromBacking:(NSSize)size {
+    return size;
+}
+
+- (void)_applyRequestedSizeWidth:(int)w height:(int)h {
+    if (w != -2) _requestedWidth = w;
+    if (h != -2) _requestedHeight = h;
+    if (_gtkWidget) {
+        gtk_widget_set_size_request(_gtkWidget, _requestedWidth, _requestedHeight);
+    }
+}
+
+/* The width and height a constraint asked for (0 or less: none) */
+- (void)_requestedSizeWidth:(int *)outW height:(int *)outH {
+    if (outW) *outW = _requestedWidth;
+    if (outH) *outH = _requestedHeight;
+}
+
+- (void)_preferredAutoLayoutSizeWidth:(int *)outW height:(int *)outH {
+    int w = 0, h = 0;
+    if (_gtkWidget) {
+        GtkRequisition minReq, natReq;
+        gtk_widget_get_preferred_size(_gtkWidget, &minReq, &natReq);
+        w = natReq.width > 0 ? natReq.width : minReq.width;
+        h = natReq.height > 0 ? natReq.height : minReq.height;
+    }
+    if (_requestedWidth > 0) w = _requestedWidth;
+    if (_requestedHeight > 0) h = _requestedHeight;
+    if (outW) *outW = w;
+    if (outH) *outH = h;
+}
+
+- (void)_syncSizeConstraints {
+    int reqW = -1, reqH = -1, maxW = 0;
+    NSSize intrinsic = [self intrinsicContentSize];
+    if (intrinsic.width > 0.0) reqW = (int)intrinsic.width;
+    if (intrinsic.height > 0.0) reqH = (int)intrinsic.height;
+
+    if (_layoutConstraints) {
+        for (NSLayoutConstraint *c in _layoutConstraints) {
+            if (!c->_active || c->_hasSecond || c->_firstView != self) continue;
+            if (c->_firstKind == _CRAnchorWidth) {
+                if (c->_relation < 0) {
+                    int bound = (int)c->_constant;
+                    if (bound > 0 && (maxW == 0 || bound < maxW)) maxW = bound;
+                } else if (c->_relation >= 0) {
+                    int val = (int)c->_constant;
+                    if (val > reqW) reqW = val;
+                }
+            } else if (c->_firstKind == _CRAnchorHeight) {
+                if (c->_relation >= 0) {
+                    int val = (int)c->_constant;
+                    if (val > reqH) reqH = val;
+                }
+            }
+        }
+    }
+    _maxRequestedWidth = maxW;
+    if (reqW != _requestedWidth || reqH != _requestedHeight) {
+        [self _applyRequestedSizeWidth:reqW height:reqH];
+    }
+}
+
+- (void)setContentHuggingPriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation {
+    if (orientation == NSLayoutConstraintOrientationHorizontal) {
+        _huggingH = priority;
+    } else {
+        _huggingV = priority;
+    }
+    [self _invalidateAutoLayout];
+}
+
+- (void)setContentCompressionResistancePriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation {
+    if (orientation == NSLayoutConstraintOrientationHorizontal) {
+        _compressionResistanceH = priority;
+    } else {
+        _compressionResistanceV = priority;
+    }
+    [self _invalidateAutoLayout];
+}
+
+- (NSRect)frame { return _frame; }
+- (void)setFrame:(NSRect)frame {
+    _frame = frame;
+    _designFrame = frame;
+    GtkWidget *parentWidget = _superview ? _superview->_gtkWidget : NULL;
+    if (_cr_widget_is_view_container(parentWidget)) {
+        gtk_widget_queue_allocate(parentWidget);
+    }
+}
+
+- (NSRect)bounds {
+    if (_gtkWidget) {
+        int w = gtk_widget_get_width(_gtkWidget);
+        int h = gtk_widget_get_height(_gtkWidget);
+        if (w > 1 || h > 1) {
+            return NSMakeRect(0.0, 0.0, (CGFloat)w, (CGFloat)h);
+        }
+    }
+    return NSMakeRect(0.0, 0.0, _frame.size.width, _frame.size.height);
+}
+
+- (NSSize)intrinsicContentSize {
+    return NSMakeSize(NSViewNoIntrinsicMetric, NSViewNoIntrinsicMetric);
+}
+
+- (NSSize)fittingSize {
+    if (_gtkWidget && _cr_widget_is_view_container(_gtkWidget) &&
+        !((_CRAutoLayoutGtkWidget *)_gtkWidget)->has_custom_layout &&
+        (_subviews.count > 0 || _layoutConstraints.count > 0)) {
+        int minW = 0, natW = 0, minH = 0, natH = 0;
+        gtk_widget_measure(_gtkWidget, GTK_ORIENTATION_HORIZONTAL, -1, &minW, &natW, NULL, NULL);
+        gtk_widget_measure(_gtkWidget, GTK_ORIENTATION_VERTICAL, natW > 0 ? natW : -1, &minH, &natH, NULL, NULL);
+        return NSMakeSize((CGFloat)natW, (CGFloat)natH);
+    }
+    int w = 0, h = 0;
+    [self _preferredAutoLayoutSizeWidth:&w height:&h];
+    return NSMakeSize((CGFloat)w, (CGFloat)h);
+}
+
+- (NSLayoutXAxisAnchor *)_xAnchor:(_CRAnchorKind)kind {
+    NSLayoutXAxisAnchor *a = [[NSLayoutXAxisAnchor alloc] init];
+    a->_view = self;
+    a->_kind = kind;
+    return a;
+}
+
+- (NSLayoutYAxisAnchor *)_yAnchor:(_CRAnchorKind)kind {
+    NSLayoutYAxisAnchor *a = [[NSLayoutYAxisAnchor alloc] init];
+    a->_view = self;
+    a->_kind = kind;
+    return a;
+}
+
+- (NSLayoutDimension *)_dimAnchor:(_CRAnchorKind)kind {
+    NSLayoutDimension *a = [[NSLayoutDimension alloc] init];
+    a->_view = self;
+    a->_kind = kind;
+    return a;
+}
+
+- (NSLayoutXAxisAnchor *)leadingAnchor { return [self _xAnchor:_CRAnchorLeading]; }
+- (NSLayoutXAxisAnchor *)trailingAnchor { return [self _xAnchor:_CRAnchorTrailing]; }
+- (NSLayoutXAxisAnchor *)leftAnchor { return [self _xAnchor:_CRAnchorLeading]; }
+- (NSLayoutXAxisAnchor *)rightAnchor { return [self _xAnchor:_CRAnchorTrailing]; }
+- (NSLayoutYAxisAnchor *)topAnchor { return [self _yAnchor:_CRAnchorTop]; }
+- (NSLayoutYAxisAnchor *)bottomAnchor { return [self _yAnchor:_CRAnchorBottom]; }
+- (NSLayoutXAxisAnchor *)centerXAnchor { return [self _xAnchor:_CRAnchorCenterX]; }
+- (NSLayoutYAxisAnchor *)centerYAnchor { return [self _yAnchor:_CRAnchorCenterY]; }
+- (NSLayoutYAxisAnchor *)firstBaselineAnchor { return [self _yAnchor:_CRAnchorFirstBaseline]; }
+- (NSLayoutYAxisAnchor *)lastBaselineAnchor { return [self _yAnchor:_CRAnchorCenterY]; }
+- (NSLayoutDimension *)widthAnchor { return [self _dimAnchor:_CRAnchorWidth]; }
+- (NSLayoutDimension *)heightAnchor { return [self _dimAnchor:_CRAnchorHeight]; }
+
+- (void)setNeedsDisplay:(BOOL)flag {
+    _needsDisplay = flag;
+    if (flag && _gtkWidget) {
+        gtk_widget_queue_draw(_gtkWidget);
+    }
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+}
+
+- (BOOL)wantsLayer {
+    return _wantsLayer;
+}
+
+- (void)setWantsLayer:(BOOL)wantsLayer {
+    _wantsLayer = wantsLayer;
+    if (_wantsLayer && !_layer) {
+        _layer = [self makeBackingLayer];
+        if (_layer) {
+            _layer.frame = _frame;
+            _layer.bounds = [self bounds];
+            [_layer _setHostView:self];
+        }
+    }
+}
+
+- (CALayer *)layer {
+    return _layer;
+}
+
+- (void)setLayer:(CALayer *)layer {
+    _layer = layer;
+    [_layer _setHostView:self];
+    [self setNeedsDisplay:YES];
+}
+
+- (CALayer *)makeBackingLayer {
+    return [CALayer layer];
+}
+
+- (void)viewDidChangeBackingProperties {
+    /* Default no-op; subclasses override to update backing scale / drawableSize */
+}
+
+- (NSArray<NSPasteboardType> *)registeredDraggedTypes {
+    return _registeredDraggedTypes ? [_registeredDraggedTypes copy] : @[];
+}
+
+static GdkDragAction _cr_drag_op_to_gdk(NSDragOperation op) {
+    if (op & NSDragOperationMove) return GDK_ACTION_MOVE;
+    if (op & NSDragOperationCopy) return GDK_ACTION_COPY;
+    if (op & NSDragOperationLink) return GDK_ACTION_LINK;
+    if (op != NSDragOperationNone) return GDK_ACTION_COPY;
+    return (GdkDragAction)0;
+}
+
+static GdkDragAction g_lastDropAction = GDK_ACTION_COPY;
+
+static BOOL _cr_drop_is_copy(GtkDropTarget *target) {
+    if (!target) return NO;
+    GdkModifierType state = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(target));
+    if (state & (GDK_CONTROL_MASK | GDK_ALT_MASK)) return YES;
+    GtkWidget *w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(target));
+    GdkDisplay *disp = w ? gtk_widget_get_display(w) : NULL;
+    GdkSeat *seat = disp ? gdk_display_get_default_seat(disp) : NULL;
+    GdkDevice *kb = seat ? gdk_seat_get_keyboard(seat) : NULL;
+    if (kb && (gdk_device_get_modifier_state(kb) & (GDK_CONTROL_MASK | GDK_ALT_MASK))) return YES;
+    GdkDrop *drop = gtk_drop_target_get_current_drop(target);
+    if (drop) {
+        GdkDrag *drag = gdk_drop_get_drag(drop);
+        if (drag && gdk_drag_get_selected_action(drag) == GDK_ACTION_COPY) return YES;
+        if (gdk_drop_get_actions(drop) == GDK_ACTION_COPY) return YES;
+    }
+    return NO;
+}
+
+static GdkDragAction _cr_drop_enter_cb(GtkDropTarget *target, double x, double y, gpointer user_data) {
+    NSView *view = (__bridge NSView *)user_data;
+    BOOL copy = _cr_drop_is_copy(target);
+    if ([view respondsToSelector:@selector(draggingEntered:)]) {
+        NSDraggingSession *info = [[NSDraggingSession alloc] init];
+        info.draggingLocation = [view _windowPointFromGtkX:x y:y];
+        info.draggingSourceOperationMask = copy ? NSDragOperationCopy : (NSDragOperationCopy | NSDragOperationMove);
+        NSDragOperation op = [(id<NSDraggingDestination>)view draggingEntered:(id<NSDraggingInfo>)info];
+        g_lastDropAction = (op != NSDragOperationNone && copy) ? GDK_ACTION_COPY : _cr_drag_op_to_gdk(op);
+        return g_lastDropAction;
+    }
+    return GDK_ACTION_COPY;
+}
+
+static GdkDragAction _cr_drop_motion_cb(GtkDropTarget *target, double x, double y, gpointer user_data) {
+    NSView *view = (__bridge NSView *)user_data;
+    BOOL copy = _cr_drop_is_copy(target);
+    if ([view respondsToSelector:@selector(draggingUpdated:)]) {
+        NSDraggingSession *info = [[NSDraggingSession alloc] init];
+        info.draggingLocation = [view _windowPointFromGtkX:x y:y];
+        info.draggingSourceOperationMask = copy ? NSDragOperationCopy : (NSDragOperationCopy | NSDragOperationMove);
+        NSDragOperation op = [(id<NSDraggingDestination>)view draggingUpdated:(id<NSDraggingInfo>)info];
+        g_lastDropAction = (op != NSDragOperationNone && copy) ? GDK_ACTION_COPY : _cr_drag_op_to_gdk(op);
+        return g_lastDropAction;
+    }
+    return GDK_ACTION_COPY;
+}
+
+static void _cr_drop_leave_cb(GtkDropTarget *target, gpointer user_data) {
+    (void)target;
+    NSView *view = (__bridge NSView *)user_data;
+    if ([view respondsToSelector:@selector(draggingExited:)]) {
+        NSDraggingSession *info = [[NSDraggingSession alloc] init];
+        [(id<NSDraggingDestination>)view draggingExited:(id<NSDraggingInfo>)info];
+    }
+}
+
+static gboolean _cr_drop_drop_cb(GtkDropTarget *target, const GValue *value, double x, double y, gpointer user_data) {
+    NSView *view = (__bridge NSView *)user_data;
+    NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
+    if (value && G_VALUE_HOLDS_STRING(value) && g_strcmp0(g_value_get_string(value), "apekitten-internal-drag") == 0) {
+        /* a drag from this process: its data is already on the drag pasteboard */
+    } else if (value && G_VALUE_HOLDS_STRING(value)) {
+        const char *str = g_value_get_string(value);
+        if (str) {
+            [pb clearContents];
+            [pb setString:[NSString stringWithUTF8String:str] forType:NSPasteboardTypeString];
+        }
+    } else if (value && G_VALUE_HOLDS(value, GDK_TYPE_FILE_LIST)) {
+        GdkFileList *fl = (GdkFileList *)g_value_get_boxed(value);
+        GSList *files = fl ? gdk_file_list_get_files(fl) : NULL;
+        if (files && files->data) {
+            char *uri = g_file_get_uri(G_FILE(files->data));
+            if (uri) {
+                [pb clearContents];
+                [pb setString:[NSString stringWithUTF8String:uri] forType:NSPasteboardTypeFileURL];
+                g_free(uri);
+            }
+        }
+        if (files) g_slist_free(files);
+    }
+    if ([view respondsToSelector:@selector(performDragOperation:)]) {
+        NSDraggingSession *info = [[NSDraggingSession alloc] init];
+        info.draggingLocation = [view _windowPointFromGtkX:x y:y];
+        /* copy when Ctrl/Alt or GDK_ACTION_COPY is active on the drop, else move */
+        BOOL isCopy = _cr_drop_is_copy(target) || (g_lastDropAction == GDK_ACTION_COPY);
+        info.draggingSourceOperationMask = isCopy ? NSDragOperationCopy : NSDragOperationMove;
+        return [(id<NSDraggingDestination>)view performDragOperation:(id<NSDraggingInfo>)info] ? TRUE : FALSE;
+    }
+    return FALSE;
+}
+
+- (void)registerForDraggedTypes:(NSArray<NSPasteboardType> *)newTypes {
+    [self unregisterDraggedTypes];
+    _registeredDraggedTypes = newTypes ? [newTypes copy] : @[];
+    if (!_gtkWidget || _registeredDraggedTypes.count == 0) return;
+
+    GType types[2] = { G_TYPE_STRING, GDK_TYPE_FILE_LIST };
+    GtkDropTarget *dt = gtk_drop_target_new(G_TYPE_INVALID,
+                                            (GdkDragAction)(GDK_ACTION_COPY | GDK_ACTION_MOVE));
+    gtk_drop_target_set_gtypes(dt, types, 2);
+    g_signal_connect(dt, "enter", G_CALLBACK(_cr_drop_enter_cb), (__bridge void *)self);
+    g_signal_connect(dt, "motion", G_CALLBACK(_cr_drop_motion_cb), (__bridge void *)self);
+    g_signal_connect(dt, "leave", G_CALLBACK(_cr_drop_leave_cb), (__bridge void *)self);
+    g_signal_connect(dt, "drop", G_CALLBACK(_cr_drop_drop_cb), (__bridge void *)self);
+    gtk_widget_add_controller(_gtkWidget, GTK_EVENT_CONTROLLER(dt));
+    _dropTarget = dt;
+}
+
+- (void)unregisterDraggedTypes {
+    if (_dropTarget && _gtkWidget) {
+        gtk_widget_remove_controller(_gtkWidget, GTK_EVENT_CONTROLLER(_dropTarget));
+        _dropTarget = NULL;
+    }
+    _registeredDraggedTypes = nil;
+}
+
+- (NSDraggingSession *)beginDraggingSessionWithItems:(NSArray<NSDraggingItem *> *)items
+                                               event:(NSEvent *)event
+                                              source:(id<NSDraggingSource>)source {
+    (void)source;
+    NSDraggingSession *session = [[NSDraggingSession alloc] init];
+    if (event) {
+        session.draggingLocation = event.locationInWindow;
+    }
+    NSPasteboard *pb = session.draggingPasteboard;
+    [pb clearContents];
+    NSMutableArray *writers = [NSMutableArray array];
+    for (NSDraggingItem *di in items) {
+        if (di.item) [writers addObject:di.item];
+    }
+    if (writers.count > 0) {
+        [pb writeObjects:writers];
+    }
+    session.draggingSource = source;
+    [self _startGdkDragForSession:session source:source];
+    return session;
+}
+
+/* What a drag started by this process carries on the GDK side: a marker only. The data is on the drag
+   pasteboard, which the drop target of the same process reads. */
+static NSString *const _cr_internal_drag_marker = @"apekitten-internal-drag";
+
+static gboolean _cr_drag_unref_idle(gpointer drag) {
+    g_object_unref(drag);
+    return G_SOURCE_REMOVE;
+}
+
+/* `end` is a dictionary: session, source, done. The GdkDrag reference is released once the drag is over. */
+static void _cr_drag_end(GdkDrag *drag, NSMutableDictionary *end, NSDragOperation op) {
+    if ([end[@"done"] boolValue]) return;
+    end[@"done"] = @YES;
+    id source = end[@"source"];
+    if ([source respondsToSelector:@selector(draggingSession:endedAtPoint:operation:)]) {
+        [source draggingSession:end[@"session"] endedAtPoint:NSZeroPoint operation:op];
+    }
+    g_idle_add(_cr_drag_unref_idle, drag);
+}
+
+static void _cr_drag_finished_cb(GdkDrag *drag, gpointer ud) {
+    _cr_drag_end(drag, (__bridge NSMutableDictionary *)ud, NSDragOperationMove);
+}
+
+static void _cr_drag_cancel_cb(GdkDrag *drag, GdkDragCancelReason reason, gpointer ud) {
+    (void)reason;
+    _cr_drag_end(drag, (__bridge NSMutableDictionary *)ud, NSDragOperationNone);
+}
+
+static void _cr_release_object_ptr(void *p) { if (p) (void)CFBridgingRelease(p); }
+
+- (void)_startGdkDragForSession:(NSDraggingSession *)session source:(id<NSDraggingSource>)source {
+    if (!_gtkWidget) return;
+    GtkNative *native = gtk_widget_get_native(_gtkWidget);
+    GdkSurface *surface = native ? gtk_native_get_surface(native) : NULL;
+    if (!surface) return;
+    GdkDisplay *display = gdk_surface_get_display(surface);
+    GdkSeat *seat = display ? gdk_display_get_default_seat(display) : NULL;
+    GdkDevice *device = seat ? gdk_seat_get_pointer(seat) : NULL;
+    if (!device) return;
+
+    NSDragOperation mask = NSDragOperationCopy | NSDragOperationMove;
+    if ([source respondsToSelector:@selector(draggingSession:sourceOperationMaskForDraggingContext:)]) {
+        mask = [source draggingSession:session sourceOperationMaskForDraggingContext:NSDraggingContextWithinApplication];
+    }
+    GdkDragAction actions = (GdkDragAction)0;
+    if (mask & NSDragOperationCopy) actions = (GdkDragAction)(actions | GDK_ACTION_COPY);
+    if (mask & (NSDragOperationMove | NSDragOperationGeneric)) actions = (GdkDragAction)(actions | GDK_ACTION_MOVE);
+    if (!actions) actions = GDK_ACTION_COPY;
+
+    GdkContentProvider *content = gdk_content_provider_new_typed(G_TYPE_STRING, [_cr_internal_drag_marker UTF8String]);
+    GdkDrag *drag = gdk_drag_begin(surface, device, content, actions, 0, 0);
+    g_object_unref(content);
+    if (!drag) return;
+
+    NSMutableDictionary *end = [NSMutableDictionary dictionary];
+    end[@"session"] = session;
+    if (source) end[@"source"] = source;
+    g_object_set_data_full(G_OBJECT(drag), "cr-drag-end", (void *)CFBridgingRetain(end), (GDestroyNotify)_cr_release_object_ptr);
+    g_signal_connect(drag, "dnd-finished", G_CALLBACK(_cr_drag_finished_cb), (__bridge void *)end);
+    g_signal_connect(drag, "cancel", G_CALLBACK(_cr_drag_cancel_cb), (__bridge void *)end);
+    /* the reference from gdk_drag_begin is kept until the drag ends (_cr_drag_end) */
+}
+
+@end
+
+/* --- Custom GTK4 Widget for Auto Layout Container (Cassowary-driven) --- */
+
+typedef struct {
+    GtkWidgetClass parent_class;
+} _CRAutoLayoutGtkWidgetClass;
+
+G_DEFINE_TYPE(_CRAutoLayoutGtkWidget, _cr_auto_layout_gtk_widget, GTK_TYPE_WIDGET)
+
+static BOOL _cr_widget_is_al_root(GtkWidget *widget) {
+    if (!widget) return NO;
+    GtkWidget *parent = gtk_widget_get_parent(widget);
+    if (!parent || !_cr_widget_is_view_container(parent)) return YES;
+    return ((_CRAutoLayoutGtkWidget *)parent)->has_custom_layout ? YES : NO;
+}
+
+/* Forward declarations of Cassowary tree solver entry points (defined below) */
+static void _cr_al_measure_tree(NSView *root, GtkOrientation orientation, int for_size,
+                                int *outMin, int *outNat);
+static void _cr_al_allocate_tree(NSView *root, int W, int H);
+static void _cr_al_allocate_solved_children(NSView *parent);
+
+static GtkSizeRequestMode _cr_al_get_request_mode(GtkWidget *widget) {
+    _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
+    if (self->objc_container && !self->has_custom_layout && _cr_widget_is_al_root(widget)) {
+        NSView *view = (__bridge NSView *)self->objc_container;
+        if (view->_subviews.count > 0 || view->_layoutConstraints.count > 0) {
+            return GTK_SIZE_REQUEST_HEIGHT_FOR_WIDTH;
+        }
+    }
+    return GTK_SIZE_REQUEST_CONSTANT_SIZE;
+}
+
+static void _cr_al_measure(GtkWidget *widget, GtkOrientation orientation, int for_size,
+                           int *minimum, int *natural, int *min_baseline, int *nat_baseline) {
+    *minimum = 0;
+    *natural = 0;
+    *min_baseline = -1;
+    *nat_baseline = -1;
+    _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
+    if (!self->objc_container || self->has_custom_layout) return;
+    if (!_cr_widget_is_al_root(widget)) return;
+
+    NSView *view = (__bridge NSView *)self->objc_container;
+    if (view->_subviews.count == 0 && view->_layoutConstraints.count == 0) {
+        NSSize intrinsic = [view intrinsicContentSize];
+        if (orientation == GTK_ORIENTATION_HORIZONTAL && intrinsic.width > 0.0) {
+            *minimum = *natural = (int)ceil(intrinsic.width);
+        } else if (orientation == GTK_ORIENTATION_VERTICAL && intrinsic.height > 0.0) {
+            *minimum = *natural = (int)ceil(intrinsic.height);
+        }
+        return;
+    }
+
+    int minSz = 0, natSz = 0;
+    _cr_al_measure_tree(view, orientation, for_size, &minSz, &natSz);
+    if (minSz < 0) minSz = 0;
+    if (natSz < minSz) natSz = minSz;
+
+    /* Inside a GtkViewport without horizontal scrolling, report minimum as natural width so
+       the viewport sizes the document to the visible width and wraps content instead of clipping. */
+    GtkWidget *parent = gtk_widget_get_parent(widget);
+    if (parent && GTK_IS_VIEWPORT(parent)) {
+        if (orientation == GTK_ORIENTATION_HORIZONTAL) {
+            NSScrollView *sv = view.enclosingScrollView;
+            if (!sv || !sv.hasHorizontalScroller) {
+                natSz = minSz;
+            }
+        } else {
+            /* Vertical inside viewport: minimum == natural so the scrollbar covers all content. */
+            minSz = natSz;
+        }
+    }
+
+    *minimum = minSz;
+    *natural = natSz;
+}
+
+static void _cr_al_size_allocate(GtkWidget *widget, int width, int height, int baseline) {
+    (void)baseline;
+    _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
+    if (self->objc_container && width > 0 && height > 0) {
+        NSView *view = (__bridge NSView *)self->objc_container;
+        [view _noteAllocatedWidth:width height:height];
+        if (self->has_custom_layout) {
+            [view _layoutSubviewsWidth:width height:height];
+        } else if (_cr_widget_is_al_root(widget)) {
+            _cr_al_allocate_tree(view, width, height);
+        } else {
+            _cr_al_allocate_solved_children(view);
+        }
+    }
+    for (GtkWidget *c = gtk_widget_get_first_child(widget); c; c = gtk_widget_get_next_sibling(c)) {
+        if (GTK_IS_POPOVER(c)) {
+            gtk_popover_present(GTK_POPOVER(c));
+        }
+    }
+}
+
+extern BOOL _cr_layer_painting; /* QuartzCore.m: layer changes do not ask for another paint while painting */
+
+static void _cr_layer_color(cairo_t *cr, id color, double alpha) {
+    CGFloat r = 0, g = 0, b = 0, a = 1;
+    [(NSColor *)color getRed:&r green:&g blue:&b alpha:&a];
+    cairo_set_source_rgba(cr, r, g, b, a * alpha);
+}
+
+static void _cr_layer_path(cairo_t *cr, double w, double h, double radius) {
+    if (radius <= 0.0) {
+        cairo_rectangle(cr, 0, 0, w, h);
+        return;
+    }
+    double r = radius;
+    if (r > w / 2) r = w / 2;
+    if (r > h / 2) r = h / 2;
+    cairo_new_sub_path(cr);
+    cairo_arc(cr, w - r, r, r, -M_PI / 2, 0);
+    cairo_arc(cr, w - r, h - r, r, 0, M_PI / 2);
+    cairo_arc(cr, r, h - r, r, M_PI / 2, M_PI);
+    cairo_arc(cr, r, r, r, M_PI, 3 * M_PI / 2);
+    cairo_close_path(cr);
+}
+
+static void _cr_box_blur_a8_pass(unsigned char *src, unsigned char *dst, int w, int h, int stride, int r) {
+    int win = 2 * r + 1;
+    /* Horizontal pass: src -> dst */
+    for (int y = 0; y < h; y++) {
+        unsigned char *srow = src + y * stride;
+        unsigned char *drow = dst + y * stride;
+        int sum = 0;
+        for (int k = -r; k <= r; k++) {
+            int x = k < 0 ? 0 : (k >= w ? w - 1 : k);
+            sum += srow[x];
+        }
+        for (int x = 0; x < w; x++) {
+            drow[x] = (unsigned char)((sum + win / 2) / win);
+            int xOut = x - r;
+            if (xOut < 0) xOut = 0;
+            int xIn = x + r + 1;
+            if (xIn >= w) xIn = w - 1;
+            sum += srow[xIn] - srow[xOut];
+        }
+    }
+    /* Vertical pass: dst -> src */
+    for (int x = 0; x < w; x++) {
+        int sum = 0;
+        for (int k = -r; k <= r; k++) {
+            int y = k < 0 ? 0 : (k >= h ? h - 1 : k);
+            sum += dst[y * stride + x];
+        }
+        for (int y = 0; y < h; y++) {
+            src[y * stride + x] = (unsigned char)((sum + win / 2) / win);
+            int yOut = y - r;
+            if (yOut < 0) yOut = 0;
+            int yIn = y + r + 1;
+            if (yIn >= h) yIn = h - 1;
+            sum += dst[yIn * stride + x] - dst[yOut * stride + x];
+        }
+    }
+}
+
+static void _cr_blur_alpha_surface(cairo_surface_t *surf, int r) {
+    if (!surf || r <= 0) return;
+    cairo_surface_flush(surf);
+    int w = cairo_image_surface_get_width(surf);
+    int h = cairo_image_surface_get_height(surf);
+    int stride = cairo_image_surface_get_stride(surf);
+    unsigned char *data = cairo_image_surface_get_data(surf);
+    if (!data || w <= 0 || h <= 0 || stride <= 0) return;
+    unsigned char *tmp = (unsigned char *)malloc((size_t)stride * (size_t)h);
+    if (!tmp) return;
+    for (int pass = 0; pass < 3; pass++) {
+        _cr_box_blur_a8_pass(data, tmp, w, h, stride, r);
+    }
+    free(tmp);
+    cairo_surface_mark_dirty(surf);
+}
+
+static CGRect _cr_contents_rect(double w, double h, double imgW, double imgH,
+                                CALayerContentsGravity gravity, BOOL yUp) {
+    if (!gravity || [gravity isEqualToString:kCAGravityResize]) {
+        return CGRectMake(0, 0, w, h);
+    }
+    if ([gravity isEqualToString:kCAGravityResizeAspect]) {
+        double s = fmin(w / imgW, h / imgH);
+        double dw = imgW * s, dh = imgH * s;
+        return CGRectMake((w - dw) * 0.5, (h - dh) * 0.5, dw, dh);
+    }
+    if ([gravity isEqualToString:kCAGravityResizeAspectFill]) {
+        double s = fmax(w / imgW, h / imgH);
+        double dw = imgW * s, dh = imgH * s;
+        return CGRectMake((w - dw) * 0.5, (h - dh) * 0.5, dw, dh);
+    }
+    double x = (w - imgW) * 0.5;
+    double y = (h - imgH) * 0.5;
+    if ([gravity isEqualToString:kCAGravityLeft] ||
+        [gravity isEqualToString:kCAGravityTopLeft] ||
+        [gravity isEqualToString:kCAGravityBottomLeft]) {
+        x = 0.0;
+    } else if ([gravity isEqualToString:kCAGravityRight] ||
+               [gravity isEqualToString:kCAGravityTopRight] ||
+               [gravity isEqualToString:kCAGravityBottomRight]) {
+        x = w - imgW;
+    }
+    if ([gravity isEqualToString:kCAGravityTop] ||
+        [gravity isEqualToString:kCAGravityTopLeft] ||
+        [gravity isEqualToString:kCAGravityTopRight]) {
+        y = yUp ? (h - imgH) : 0.0;
+    } else if ([gravity isEqualToString:kCAGravityBottom] ||
+               [gravity isEqualToString:kCAGravityBottomLeft] ||
+               [gravity isEqualToString:kCAGravityBottomRight]) {
+        y = yUp ? 0.0 : (h - imgH);
+    }
+    return CGRectMake(x, y, imgW, imgH);
+}
+
+/* Paints a layer and its sublayers: shadow (blurred when shadowRadius > 0), background, contents,
+   delegate drawLayer:inContext: / drawInContext:, text, sublayers, and border.
+   A sublayer's frame is in its parent's coordinates; the cairo space is the layer tree's (y up for a view that is
+   not flipped, set up by the caller). */
+static void _cr_paint_layer(CALayer *layer, cairo_t *cr, CGRect rect, int depth) {
+    if (!layer || layer.hidden || layer.opacity <= 0.0f || depth > 32) return;
+    double w = rect.size.width, h = rect.size.height;
+    if (w <= 0 || h <= 0) return;
+    double alpha = layer.opacity;
+    cairo_save(cr);
+    cairo_translate(cr, rect.origin.x, rect.origin.y);
+    id bg = [layer _backgroundColorObject];
+    id contents = layer.contents;
+
+    if (layer.shadowOpacity > 0.0f && (bg || contents || layer.borderWidth > 0.0)) {
+        id shadow = [layer _shadowColorObject] ?: [NSColor blackColor];
+        double blurR = layer.shadowRadius;
+        if (blurR > 64.0) blurR = 64.0;
+        if (blurR > 0.0) {
+            int boxR = (int)floor(sqrt(4.0 * blurR * blurR + 1.0) * 0.5);
+            if (boxR < 1) boxR = 1;
+            int pad = 3 * boxR + 2;
+            int sw = (int)ceil(w) + 2 * pad;
+            int sh = (int)ceil(h) + 2 * pad;
+            cairo_surface_t *mask = cairo_image_surface_create(CAIRO_FORMAT_A8, sw, sh);
+            if (cairo_surface_status(mask) == CAIRO_STATUS_SUCCESS) {
+                cairo_t *mcr = cairo_create(mask);
+                cairo_translate(mcr, pad, pad);
+                _cr_layer_path(mcr, w, h, layer.cornerRadius);
+                cairo_set_source_rgba(mcr, 0.0, 0.0, 0.0, 1.0);
+                cairo_fill(mcr);
+                cairo_destroy(mcr);
+                _cr_blur_alpha_surface(mask, boxR);
+                cairo_save(cr);
+                cairo_translate(cr, layer.shadowOffset.width - pad, layer.shadowOffset.height - pad);
+                _cr_layer_color(cr, shadow, alpha * layer.shadowOpacity);
+                cairo_mask_surface(cr, mask, 0.0, 0.0);
+                cairo_restore(cr);
+            }
+            cairo_surface_destroy(mask);
+        } else {
+            cairo_save(cr);
+            cairo_translate(cr, layer.shadowOffset.width, layer.shadowOffset.height);
+            _cr_layer_path(cr, w, h, layer.cornerRadius);
+            _cr_layer_color(cr, shadow, alpha * layer.shadowOpacity);
+            cairo_fill(cr);
+            cairo_restore(cr);
+        }
+    }
+    if (bg) {
+        _cr_layer_path(cr, w, h, layer.cornerRadius);
+        _cr_layer_color(cr, bg, alpha);
+        cairo_fill(cr);
+    }
+
+    cairo_save(cr);
+    if (layer.masksToBounds) {
+        _cr_layer_path(cr, w, h, layer.cornerRadius);
+        cairo_clip(cr);
+    }
+    if (contents && [contents isKindOfClass:[NSImage class]]) {
+        cairo_surface_t *surf = (cairo_surface_t *)[(NSImage *)contents CGImageForProposedRect:NULL context:nil hints:nil];
+        if (surf && cairo_surface_get_type(surf) == CAIRO_SURFACE_TYPE_IMAGE) {
+            double imgW = (double)cairo_image_surface_get_width(surf);
+            double imgH = (double)cairo_image_surface_get_height(surf);
+            if (imgW > 0.0 && imgH > 0.0) {
+                cairo_matrix_t m;
+                cairo_get_matrix(cr, &m);
+                BOOL yUp = (m.yy < 0.0);
+                CGRect dst = _cr_contents_rect(w, h, imgW, imgH, layer.contentsGravity, yUp);
+                if (dst.size.width > 0.0 && dst.size.height > 0.0) {
+                    cairo_save(cr);
+                    if (yUp) {
+                        cairo_translate(cr, dst.origin.x, dst.origin.y + dst.size.height);
+                        cairo_scale(cr, dst.size.width / imgW, -dst.size.height / imgH);
+                    } else {
+                        cairo_translate(cr, dst.origin.x, dst.origin.y);
+                        cairo_scale(cr, dst.size.width / imgW, dst.size.height / imgH);
+                    }
+                    cairo_set_source_surface(cr, surf, 0.0, 0.0);
+                    cairo_paint_with_alpha(cr, alpha);
+                    cairo_restore(cr);
+                }
+            }
+        }
+    }
+    BOOL customDraw = ([layer.delegate respondsToSelector:@selector(drawLayer:inContext:)] ||
+                       class_getMethodImplementation(object_getClass(layer), @selector(drawInContext:)) !=
+                       class_getMethodImplementation([CALayer class], @selector(drawInContext:)));
+    if (customDraw) {
+        _CRGraphicsContextPushCairo(cr, (CGFloat)h, YES);
+        [layer drawInContext:cr];
+        _CRGraphicsContextPop();
+    }
+    if ([layer isKindOfClass:[CATextLayer class]]) {
+        CATextLayer *tl = (CATextLayer *)layer;
+        id str = tl.string;
+        NSString *text = [str isKindOfClass:[NSString class]] ? str : ([str respondsToSelector:@selector(string)] ? [str string] : nil);
+        if (text.length > 0) {
+            NSMutableDictionary *attrs = [NSMutableDictionary dictionary];
+            id fontObj = tl.font ? (__bridge id)tl.font : nil;
+            NSFont *font = [fontObj isKindOfClass:[NSFont class]] ? fontObj : nil;
+            CGFloat size = tl.fontSize > 0 ? tl.fontSize : (font ? font.pointSize : 13.0);
+            attrs[NSFontAttributeName] = (font && font.isBold) ? [NSFont boldSystemFontOfSize:size] : [NSFont systemFontOfSize:size];
+            id fg = tl.foregroundColor ? (__bridge id)tl.foregroundColor : nil;
+            if ([fg isKindOfClass:[NSColor class]]) attrs[NSForegroundColorAttributeName] = fg;
+            NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
+            if ([tl.alignmentMode isEqualToString:kCAAlignmentCenter]) ps.alignment = NSTextAlignmentCenter;
+            else if ([tl.alignmentMode isEqualToString:kCAAlignmentRight]) ps.alignment = NSTextAlignmentRight;
+            attrs[NSParagraphStyleAttributeName] = ps;
+            _CRGraphicsContextPushCairo(cr, (CGFloat)h, YES);
+            [text drawInRect:NSMakeRect(0, 0, w, h) withAttributes:attrs];
+            _CRGraphicsContextPop();
+        }
+    }
+    if (depth > 0 && [layer.delegate respondsToSelector:@selector(layoutSublayersOfLayer:)]) {
+        [layer.delegate layoutSublayersOfLayer:layer];
+    }
+    for (CALayer *sub in layer.sublayers) {
+        _cr_paint_layer(sub, cr, sub.frame, depth + 1);
+    }
+    cairo_restore(cr);
+
+    id border = [layer _borderColorObject];
+    if (border && layer.borderWidth > 0.0) {
+        double bw = layer.borderWidth;
+        cairo_save(cr);
+        cairo_translate(cr, bw / 2, bw / 2);
+        _cr_layer_path(cr, w - bw, h - bw, layer.cornerRadius > bw / 2 ? layer.cornerRadius - bw / 2 : 0);
+        cairo_set_line_width(cr, bw);
+        _cr_layer_color(cr, border, alpha);
+        cairo_stroke(cr);
+        cairo_restore(cr);
+    }
+    cairo_restore(cr);
+}
+
+static void _cr_al_snapshot(GtkWidget *widget, GtkSnapshot *snapshot) {
+    _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
+    int w = gtk_widget_get_width(widget);
+    int h = gtk_widget_get_height(widget);
+    NSView *layerView = self->objc_container ? (__bridge NSView *)self->objc_container : nil;
+    CALayer *rootLayer = layerView ? layerView.layer : nil;
+    if (self->objc_container && (self->has_draw || rootLayer) && w > 0 && h > 0) {
+        NSView *view = (__bridge NSView *)self->objc_container;
+        graphene_rect_t bounds = GRAPHENE_RECT_INIT(0, 0, (float)w, (float)h);
+        cairo_t *cr = gtk_snapshot_append_cairo(snapshot, &bounds);
+        if (rootLayer && getenv("APEKITTEN_DEBUG_LAYERS")) {
+            fprintf(stderr, "layer paint %s %dx%d sublayers=%lu\n", class_getName(object_getClass(view)), w, h,
+                    (unsigned long)rootLayer.sublayers.count);
+        }
+        if (rootLayer) {
+            /* the layer tree first, what drawRect: draws goes on top of it */
+            BOOL wasPainting = _cr_layer_painting;
+            _cr_layer_painting = YES;
+            /* the root layer is as big as its view, which layout code of the program reads */
+            if ((int)rootLayer.bounds.size.width != w || (int)rootLayer.bounds.size.height != h) {
+                rootLayer.frame = CGRectMake(0, 0, w, h);
+                rootLayer.bounds = CGRectMake(0, 0, w, h);
+            }
+            [view layout]; /* views set up their layers (colours, frames) here */
+            id<CALayerDelegate> del = rootLayer.delegate;
+            if ([del respondsToSelector:@selector(layoutSublayersOfLayer:)]) {
+                [del layoutSublayersOfLayer:rootLayer];
+            }
+            cairo_save(cr);
+            if (![view isFlipped]) {
+                cairo_translate(cr, 0, h);
+                cairo_scale(cr, 1, -1);
+            }
+            _cr_paint_layer(rootLayer, cr, CGRectMake(0, 0, w, h), 0);
+            cairo_restore(cr);
+            _cr_layer_painting = wasPainting;
+        }
+        if (self->has_draw) {
+            _CRGraphicsContextPushCairo(cr, (CGFloat)h, [view isFlipped]);
+            [view drawRect:NSMakeRect(0.0, 0.0, (CGFloat)w, (CGFloat)h)];
+            _CRGraphicsContextPop();
+        }
+        cairo_destroy(cr);
+    }
+    for (GtkWidget *c = gtk_widget_get_first_child(widget); c; c = gtk_widget_get_next_sibling(c)) {
+        gtk_widget_snapshot_child(widget, c, snapshot);
+    }
+}
+
+static void _cr_al_dispose(GObject *object) {
+    GtkWidget *widget = GTK_WIDGET(object);
+    GtkWidget *child;
+    while ((child = gtk_widget_get_first_child(widget)) != NULL) {
+        gtk_widget_unparent(child);
+    }
+    G_OBJECT_CLASS(_cr_auto_layout_gtk_widget_parent_class)->dispose(object);
+}
+
+static void _cr_auto_layout_gtk_widget_class_init(_CRAutoLayoutGtkWidgetClass *klass) {
+    G_OBJECT_CLASS(klass)->dispose = _cr_al_dispose;
+    GTK_WIDGET_CLASS(klass)->get_request_mode = _cr_al_get_request_mode;
+    GTK_WIDGET_CLASS(klass)->measure = _cr_al_measure;
+    GTK_WIDGET_CLASS(klass)->size_allocate = _cr_al_size_allocate;
+    GTK_WIDGET_CLASS(klass)->snapshot = _cr_al_snapshot;
+}
+
+static void _cr_auto_layout_gtk_widget_init(_CRAutoLayoutGtkWidget *self) {
+    self->objc_container = NULL;
+    self->has_draw = FALSE;
+}
+
+static BOOL _cr_widget_is_view_container(GtkWidget *w) {
+    return w && G_TYPE_CHECK_INSTANCE_TYPE(w, _cr_auto_layout_gtk_widget_get_type());
+}
+
+/* --- Unified Tree-Wide Cassowary Auto Layout Engine --- */
+
+typedef struct {
+    NSView * __unsafe_unretained view;
+    int parentIdx;
+    cr_var_t vL, vT, vW, vH;
+    BOOL isLeaf;
+    BOOL isWrapping;
+    BOOL hasIntrinsicW;
+    BOOL hasIntrinsicH;
+    int minW, natW, minH, natH;
+    cr_cons_t cMinH, cCrH, cHugH;
+    BOOL hasExplicitX;
+    BOOL hasExplicitY;
+    BOOL inContainer;
+    BOOL visible;
+    cr_var_t vBase; // first text baseline, made on demand; 0 when there is none
+} _CRLayoutNode;
+
+struct _CRLayoutSolveCtx {
+    cr_solver_t *solver;
+    _CRLayoutNode *nodes;
+    int count;
+    int cap;
+    BOOL isMeasure;
+};
+
+static int _cr_layout_ctx_find(_CRLayoutSolveCtx *ctx, NSView *view) {
+    for (int i = 0; i < ctx->count; i++) {
+        if (ctx->nodes[i].view == view) return i;
+    }
+    return -1;
+}
+
+void _cr_layout_ctx_get_vars(_CRLayoutSolveCtx *ctx, NSView *view,
+                             uint32_t *outL, uint32_t *outT, uint32_t *outW, uint32_t *outH) {
+    int idx = _cr_layout_ctx_find(ctx, view);
+    if (idx < 0) {
+        if (outL) *outL = 0;
+        if (outT) *outT = 0;
+        if (outW) *outW = 0;
+        if (outH) *outH = 0;
+        return;
+    }
+    if (outL) *outL = ctx->nodes[idx].vL;
+    if (outT) *outT = ctx->nodes[idx].vT;
+    if (outW) *outW = ctx->nodes[idx].vW;
+    if (outH) *outH = ctx->nodes[idx].vH;
+}
+
+uint32_t _cr_layout_ctx_new_var(_CRLayoutSolveCtx *ctx) {
+    return cr_var_new(ctx->solver);
+}
+
+int _cr_layout_ctx_add_eq(_CRLayoutSolveCtx *ctx,
+                          const uint32_t *vars, const double *coeffs, int n,
+                          double constant, int rel, double priority) {
+    if (n <= 0 || n > 16) return -1;
+    cr_term_t terms[16];
+    for (int i = 0; i < n; i++) {
+        terms[i].var = vars[i];
+        terms[i].coeff = coeffs[i];
+    }
+    cr_rel_t r = rel < 0 ? CR_LE : (rel > 0 ? CR_GE : CR_EQ);
+    return cr_add_constraint(ctx->solver, terms, n, constant, r, priority, NULL);
+}
+
+/* The variable holding the first text baseline of a view, or 0 when neither the view nor a descendant has
+   one. A container takes the baseline of its first subview that has one. */
+uint32_t _cr_layout_ctx_baseline_var(_CRLayoutSolveCtx *ctx, NSView *view) {
+    int idx = _cr_layout_ctx_find(ctx, view);
+    if (idx < 0 || !ctx->nodes[idx].visible) return 0;
+    _CRLayoutNode *nd = &ctx->nodes[idx];
+    if (nd->vBase) return nd->vBase;
+
+    GtkWidget *gw = view->_gtkWidget;
+    int minH = 0, natH = 0, minBase = -1, natBase = -1;
+    if (gw && gtk_widget_get_visible(gw)) {
+        gtk_widget_measure(gw, GTK_ORIENTATION_VERTICAL, -1, &minH, &natH, &minBase, &natBase);
+    }
+    if (natBase < 0 && natH > 0 && GTK_IS_DROP_DOWN(gw)) {
+        /* GtkDropDown reports no baseline; its text is one line, centred */
+        PangoLayout *layout = gtk_widget_create_pango_layout(gw, "x");
+        int textH = 0;
+        pango_layout_get_pixel_size(layout, NULL, &textH);
+        natBase = (natH - textH) / 2 + PANGO_PIXELS(pango_layout_get_baseline(layout));
+        g_object_unref(layout);
+    }
+    if (natBase >= 0) {
+        nd->vBase = cr_var_new(ctx->solver);
+        /* Controls centre their text in extra height. The height of a wrapping label depends on its width,
+           so there the offset is taken from the top. */
+        double heightShare = nd->isWrapping ? 0.0 : 0.5;
+        cr_term_t terms[3] = { { nd->vBase, 1.0 }, { nd->vT, -1.0 }, { nd->vH, -heightShare } };
+        cr_add_constraint(ctx->solver, terms, 3, -((double)natBase - heightShare * (double)natH), CR_EQ,
+                          CR_REQUIRED, NULL);
+        return nd->vBase;
+    }
+
+    for (NSView *sub in view.subviews) {
+        cr_var_t base = _cr_layout_ctx_baseline_var(ctx, sub);
+        if (base) {
+            nd->vBase = base;
+            break;
+        }
+    }
+    return nd->vBase;
+}
+
+static int _cr_ctx_add_node(_CRLayoutSolveCtx *ctx, NSView *view, int parentIdx, BOOL inContainer) {
+    if (ctx->count == ctx->cap) {
+        int ncap = ctx->cap ? ctx->cap * 2 : 32;
+        _CRLayoutNode *nn = (_CRLayoutNode *)realloc(ctx->nodes, (size_t)ncap * sizeof(_CRLayoutNode));
+        if (!nn) return -1;
+        ctx->nodes = nn;
+        ctx->cap = ncap;
+    }
+    int idx = ctx->count++;
+    _CRLayoutNode *nd = &ctx->nodes[idx];
+    memset(nd, 0, sizeof(*nd));
+    nd->view = view;
+    nd->parentIdx = parentIdx;
+    nd->vL = cr_var_new(ctx->solver);
+    nd->vT = cr_var_new(ctx->solver);
+    nd->vW = cr_var_new(ctx->solver);
+    nd->vH = cr_var_new(ctx->solver);
+    nd->inContainer = inContainer;
+    nd->visible = !view->_hidden;
+
+    /* Dimensions are always >= 0 */
+    cr_term_t tw = { nd->vW, 1.0 };
+    cr_term_t th = { nd->vH, 1.0 };
+    cr_add_constraint(ctx->solver, &tw, 1, 0.0, CR_GE, CR_REQUIRED, NULL);
+    cr_add_constraint(ctx->solver, &th, 1, 0.0, CR_GE, CR_REQUIRED, NULL);
+
+    GtkWidget *gw = view->_gtkWidget;
+    BOOL isContainer = _cr_widget_is_view_container(gw) && !((_CRAutoLayoutGtkWidget *)gw)->has_custom_layout;
+    BOOL isStackOrGrid = [view isKindOfClass:[NSStackView class]] || [view isKindOfClass:[NSGridView class]];
+    if (isContainer && (view->_subviews.count > 0 || isStackOrGrid)) {
+        nd->isLeaf = NO;
+        for (NSView *sub in view->_subviews) {
+            _cr_ctx_add_node(ctx, sub, idx, isStackOrGrid);
+        }
+    } else {
+        nd->isLeaf = YES;
+    }
+    return idx;
+}
+
+static void _cr_ctx_measure_leaf(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
+    NSView *v = nd->view;
+    GtkWidget *gw = v->_gtkWidget;
+    if (!gw) return;
+
+    NSSize intrinsic = [v intrinsicContentSize];
+    BOOL hasW = (intrinsic.width != NSViewNoIntrinsicMetric && intrinsic.width >= 0.0);
+    BOOL hasH = (intrinsic.height != NSViewNoIntrinsicMetric && intrinsic.height >= 0.0);
+    int minW = hasW ? (int)ceil(intrinsic.width) : 0;
+    int natW = minW;
+    int minH = hasH ? (int)ceil(intrinsic.height) : 0;
+    int natH = minH;
+
+    if (!hasW || !hasH) {
+        if ([v isKindOfClass:[NSScrollView class]] ||
+            [v isKindOfClass:[NSSplitView class]] ||
+            [v isKindOfClass:[NSImageView class]]) {
+            /* Stretchy containers / image views have no intrinsic size */
+        } else if ([v isKindOfClass:[NSBox class]]) {
+            if (!hasW) { hasW = YES; minW = natW = 1; }
+            if (!hasH) { hasH = YES; minH = natH = 2; }
+        } else if ([v isKindOfClass:[NSProgressIndicator class]]) {
+            if (!hasW) { hasW = YES; minW = natW = 32; }
+            if (!hasH) { hasH = YES; minH = natH = 32; }
+        } else if ([v isKindOfClass:[NSSlider class]]) {
+            int gMinW = 0, gNatW = 0, gMinH = 0, gNatH = 0;
+            gtk_widget_measure(gw, GTK_ORIENTATION_HORIZONTAL, -1, &gMinW, &gNatW, NULL, NULL);
+            gtk_widget_measure(gw, GTK_ORIENTATION_VERTICAL, -1, &gMinH, &gNatH, NULL, NULL);
+            if ([(NSSlider *)v isVertical]) {
+                if (!hasW) { hasW = YES; minW = gMinW; natW = gNatW > gMinW ? gNatW : gMinW; }
+                if (!hasH) { minH = gMinH; natH = 0; }
+            } else {
+                if (!hasW) { minW = gMinW; natW = 0; }
+                if (!hasH) { hasH = YES; minH = gMinH; natH = gNatH > gMinH ? gNatH : gMinH; }
+            }
+        } else if ([v isKindOfClass:[NSTabView class]]) {
+            /* NSTabView enforces its tab pages' minimum size, but stretches freely to fill
+               available space (never hugging against sibling buttons/controls). */
+            int gMinW = 0, gNatW = 0, gMinH = 0, gNatH = 0;
+            gtk_widget_measure(gw, GTK_ORIENTATION_HORIZONTAL, -1, &gMinW, &gNatW, NULL, NULL);
+            gtk_widget_measure(gw, GTK_ORIENTATION_VERTICAL, -1, &gMinH, &gNatH, NULL, NULL);
+            if (!hasW) { minW = gMinW; natW = 0; }
+            if (!hasH) { minH = gMinH; natH = 0; }
+        } else if (!_cr_widget_is_view_container(gw)) {
+            int gMinW = 0, gNatW = 0, gMinH = 0, gNatH = 0;
+            gtk_widget_measure(gw, GTK_ORIENTATION_HORIZONTAL, -1, &gMinW, &gNatW, NULL, NULL);
+            gtk_widget_measure(gw, GTK_ORIENTATION_VERTICAL, -1, &gMinH, &gNatH, NULL, NULL);
+            if (!hasW) {
+                hasW = (gNatW > 0 || gMinW > 0);
+                minW = gMinW;
+                natW = gNatW > gMinW ? gNatW : gMinW;
+                int textW = [v isKindOfClass:[NSTextField class]] ? [(NSTextField *)v _staticTextWidth] : -1;
+                if (textW >= 0) {
+                    natW = textW;
+                    if (minW > natW) minW = natW;
+                }
+            }
+            if (!hasH) {
+                hasH = (gNatH > 0 || gMinH > 0);
+                minH = gMinH;
+                natH = gNatH > gMinH ? gNatH : gMinH;
+            }
+            if (gtk_widget_get_request_mode(gw) == GTK_SIZE_REQUEST_HEIGHT_FOR_WIDTH) {
+                nd->isWrapping = YES;
+            }
+        }
+    }
+
+    nd->hasIntrinsicW = hasW;
+    nd->hasIntrinsicH = hasH;
+    nd->minW = minW;
+    nd->natW = natW;
+    nd->minH = minH;
+    nd->natH = natH;
+
+    double crH = (double)v->_compressionResistanceH;
+    double hugH = (double)v->_huggingH;
+    double crV = (double)v->_compressionResistanceV;
+    double hugV = (double)v->_huggingV;
+    if (crH >= CR_REQUIRED) crH = 999.0;
+    if (hugH >= CR_REQUIRED) hugH = 999.0;
+    if (crV >= CR_REQUIRED) crV = 999.0;
+    if (hugV >= CR_REQUIRED) hugV = 999.0;
+
+    cr_term_t tw = { nd->vW, 1.0 };
+    cr_term_t th = { nd->vH, 1.0 };
+
+    if (minW > 0) {
+        double minPri = (crH >= 250.0) ? 900.0 : crH;
+        cr_add_constraint(ctx->solver, &tw, 1, -(double)minW, CR_GE, minPri, NULL);
+    }
+    if (hasW && natW > 0) {
+        cr_add_constraint(ctx->solver, &tw, 1, -(double)natW, CR_GE, crH, NULL);
+        cr_add_constraint(ctx->solver, &tw, 1, -(double)natW, CR_LE, hugH, NULL);
+    }
+
+    if (minH > 0) {
+        double minPri = (crV >= 250.0) ? 900.0 : crV;
+        cr_add_constraint(ctx->solver, &th, 1, -(double)minH, CR_GE, minPri, &nd->cMinH);
+    }
+    if (hasH && natH > 0) {
+        cr_add_constraint(ctx->solver, &th, 1, -(double)natH, CR_GE, crV, &nd->cCrH);
+        cr_add_constraint(ctx->solver, &th, 1, -(double)natH, CR_LE, hugV, &nd->cHugH);
+    }
+}
+
+static void _cr_anchor_terms(const _CRLayoutNode *nd, _CRAnchorKind kind, double scale,
+                             cr_term_t *terms, int *nt) {
+    switch (kind) {
+        case _CRAnchorLeading:
+            terms[(*nt)++] = (cr_term_t){ nd->vL, scale };
+            break;
+        case _CRAnchorTrailing:
+            terms[(*nt)++] = (cr_term_t){ nd->vL, scale };
+            terms[(*nt)++] = (cr_term_t){ nd->vW, scale };
+            break;
+        case _CRAnchorTop:
+            terms[(*nt)++] = (cr_term_t){ nd->vT, scale };
+            break;
+        case _CRAnchorBottom:
+            terms[(*nt)++] = (cr_term_t){ nd->vT, scale };
+            terms[(*nt)++] = (cr_term_t){ nd->vH, scale };
+            break;
+        case _CRAnchorCenterX:
+            terms[(*nt)++] = (cr_term_t){ nd->vL, scale };
+            terms[(*nt)++] = (cr_term_t){ nd->vW, scale * 0.5 };
+            break;
+        case _CRAnchorFirstBaseline:
+            if (nd->vBase) {
+                terms[(*nt)++] = (cr_term_t){ nd->vBase, scale };
+                break;
+            }
+            /* no text in this view: its centre */
+            /* fallthrough */
+        case _CRAnchorCenterY:
+            terms[(*nt)++] = (cr_term_t){ nd->vT, scale };
+            terms[(*nt)++] = (cr_term_t){ nd->vH, scale * 0.5 };
+            break;
+        case _CRAnchorWidth:
+            terms[(*nt)++] = (cr_term_t){ nd->vW, scale };
+            break;
+        case _CRAnchorHeight:
+            terms[(*nt)++] = (cr_term_t){ nd->vH, scale };
+            break;
+    }
+}
+
+static BOOL _cr_anchor_is_x(_CRAnchorKind kind) {
+    return kind == _CRAnchorLeading || kind == _CRAnchorTrailing ||
+           kind == _CRAnchorCenterX || kind == _CRAnchorWidth;
+}
+
+static void _cr_ctx_emit_autoresizing(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
+    if (nd->parentIdx < 0) return;
+    _CRLayoutNode *pnd = &ctx->nodes[nd->parentIdx];
+    NSView *v = nd->view;
+    NSView *p = pnd->view;
+    NSRect f = v->_designFrame;
+    if (f.size.width <= 0.0 && f.size.height <= 0.0) return;
+
+    NSSize base = p->_designFrame.size;
+    NSUInteger m = v.autoresizingMask;
+
+    if (!nd->hasExplicitX) {
+        int nx = ((m & NSViewMinXMargin) ? 1 : 0) + ((m & NSViewWidthSizable) ? 1 : 0) + ((m & NSViewMaxXMargin) ? 1 : 0);
+        double kMinX = (nx > 0 && (m & NSViewMinXMargin)) ? (1.0 / (double)nx) : 0.0;
+        double kW    = (nx > 0 && (m & NSViewWidthSizable)) ? (1.0 / (double)nx) : 0.0;
+
+        /* v.L - p.L - kMinX * p.W == f.x - kMinX * base.w */
+        cr_term_t tL[3] = { { nd->vL, 1.0 }, { pnd->vL, -1.0 }, { pnd->vW, -kMinX } };
+        cr_add_constraint(ctx->solver, tL, kMinX != 0.0 ? 3 : 2,
+                          -(f.origin.x - kMinX * base.width), CR_EQ, 995.0, NULL);
+
+        /* v.W - kW * p.W == f.w - kW * base.w */
+        cr_term_t tW[2] = { { nd->vW, 1.0 }, { pnd->vW, -kW } };
+        cr_add_constraint(ctx->solver, tW, kW != 0.0 ? 2 : 1,
+                          -(f.size.width - kW * base.width), CR_EQ, 995.0, NULL);
+    }
+
+    if (!nd->hasExplicitY) {
+        int ny = ((m & NSViewMinYMargin) ? 1 : 0) + ((m & NSViewHeightSizable) ? 1 : 0) + ((m & NSViewMaxYMargin) ? 1 : 0);
+        double kMinY = (ny > 0 && (m & NSViewMinYMargin)) ? (1.0 / (double)ny) : 0.0;
+        double kH    = (ny > 0 && (m & NSViewHeightSizable)) ? (1.0 / (double)ny) : 0.0;
+
+        /* v.H - kH * p.H == f.h - kH * base.h */
+        cr_term_t tH[2] = { { nd->vH, 1.0 }, { pnd->vH, -kH } };
+        cr_add_constraint(ctx->solver, tH, kH != 0.0 ? 2 : 1,
+                          -(f.size.height - kH * base.height), CR_EQ, 995.0, NULL);
+
+        if ([p isFlipped]) {
+            /* v.T - p.T - kMinY * p.H == f.y - kMinY * base.h */
+            cr_term_t tT[3] = { { nd->vT, 1.0 }, { pnd->vT, -1.0 }, { pnd->vH, -kMinY } };
+            cr_add_constraint(ctx->solver, tT, kMinY != 0.0 ? 3 : 2,
+                              -(f.origin.y - kMinY * base.height), CR_EQ, 995.0, NULL);
+        } else {
+            /* Non-flipped: top = p.T + p.H - (y + h)
+               => v.T - p.T - (1 - kMinY - kH) * p.H == -(f.y + f.h) + (kMinY + kH) * base.h */
+            double kTop = 1.0 - kMinY - kH;
+            double cTop = -(f.origin.y + f.size.height) + (kMinY + kH) * base.height;
+            cr_term_t tT[3] = { { nd->vT, 1.0 }, { pnd->vT, -1.0 }, { pnd->vH, -kTop } };
+            cr_add_constraint(ctx->solver, tT, fabs(kTop) > 1e-9 ? 3 : 2,
+                              -cTop, CR_EQ, 995.0, NULL);
+        }
+    }
+}
+
+static void _cr_ctx_update_wrapping_leaves(_CRLayoutSolveCtx *ctx) {
+    for (int i = 0; i < ctx->count; i++) {
+        _CRLayoutNode *nd = &ctx->nodes[i];
+        if (!nd->isWrapping || !nd->visible) continue;
+        GtkWidget *gw = nd->view->_gtkWidget;
+        if (!gw) continue;
+
+        int solvedW = (int)floor(cr_var_value(ctx->solver, nd->vW) + 0.5);
+        if (solvedW <= 0) continue;
+        int measureW = solvedW > nd->minW ? solvedW : nd->minW;
+        int minH2 = 0, natH2 = 0;
+        gtk_widget_measure(gw, GTK_ORIENTATION_VERTICAL, measureW, &minH2, &natH2, NULL, NULL);
+        int h2 = natH2 > 0 ? natH2 : minH2;
+        if (h2 == nd->natH && minH2 == nd->minH) continue;
+
+        if (nd->cMinH) { cr_remove_constraint(ctx->solver, nd->cMinH); nd->cMinH = 0; }
+        if (nd->cCrH)  { cr_remove_constraint(ctx->solver, nd->cCrH);  nd->cCrH = 0; }
+        if (nd->cHugH) { cr_remove_constraint(ctx->solver, nd->cHugH); nd->cHugH = 0; }
+
+        nd->minH = minH2;
+        nd->natH = h2;
+        double crV = (double)nd->view->_compressionResistanceV;
+        double hugV = (double)nd->view->_huggingV;
+        if (crV >= CR_REQUIRED) crV = 999.0;
+        if (hugV >= CR_REQUIRED) hugV = 999.0;
+
+        cr_term_t th = { nd->vH, 1.0 };
+        if (minH2 > 0) {
+            double minPri = (crV >= 250.0) ? 900.0 : crV;
+            cr_add_constraint(ctx->solver, &th, 1, -(double)minH2, CR_GE, minPri, &nd->cMinH);
+        }
+        if (h2 > 0) {
+            cr_add_constraint(ctx->solver, &th, 1, -(double)h2, CR_GE, crV, &nd->cCrH);
+            cr_add_constraint(ctx->solver, &th, 1, -(double)h2, CR_LE, hugV, &nd->cHugH);
+        }
+    }
+}
+
+static BOOL _cr_is_descendant(NSView *candidate, NSView *ancestor) {
+    if (!candidate || !ancestor) return NO;
+    for (NSView *p = candidate->_superview; p; p = p->_superview) {
+        if (p == ancestor) return YES;
+    }
+    return NO;
+}
+
+static void _cr_ctx_build(_CRLayoutSolveCtx *ctx, NSView *root, BOOL isMeasure) {
+    memset(ctx, 0, sizeof(*ctx));
+    ctx->solver = cr_solver_new();
+    ctx->isMeasure = isMeasure;
+    _cr_ctx_add_node(ctx, root, -1, NO);
+
+    /* Root origin is always (0, 0) */
+    cr_term_t tL0 = { ctx->nodes[0].vL, 1.0 };
+    cr_term_t tT0 = { ctx->nodes[0].vT, 1.0 };
+    cr_add_constraint(ctx->solver, &tL0, 1, 0.0, CR_EQ, CR_REQUIRED, NULL);
+    cr_add_constraint(ctx->solver, &tT0, 1, 0.0, CR_EQ, CR_REQUIRED, NULL);
+
+    /* 1. Leaf intrinsic sizes (hugging + compression resistance) */
+    for (int i = 0; i < ctx->count; i++) {
+        if (ctx->nodes[i].isLeaf && ctx->nodes[i].visible) {
+            _cr_ctx_measure_leaf(ctx, &ctx->nodes[i]);
+        }
+    }
+
+    /* 2. All active NSLayoutConstraints anywhere in the tree (supports cross-hierarchy constraints!) */
+    for (int i = 0; i < ctx->count; i++) {
+        NSView *owner = ctx->nodes[i].view;
+        if (!owner->_layoutConstraints) continue;
+        for (NSLayoutConstraint *c in owner->_layoutConstraints) {
+            if (!c || !c->_active) continue;
+            NSView *v1 = c->_firstView;
+            if (!v1) continue;
+            int idx1 = _cr_layout_ctx_find(ctx, v1);
+            if (idx1 < 0) continue;
+
+            int idx2 = -1;
+            if (c->_hasSecond) {
+                NSView *v2 = c->_secondView;
+                if (!v2) continue;
+                idx2 = _cr_layout_ctx_find(ctx, v2);
+                if (idx2 < 0) continue;
+            }
+
+            cr_term_t terms[8];
+            int nt = 0;
+            if (c->_firstKind == _CRAnchorFirstBaseline) _cr_layout_ctx_baseline_var(ctx, v1);
+            if (idx2 >= 0 && c->_secondKind == _CRAnchorFirstBaseline) {
+                _cr_layout_ctx_baseline_var(ctx, ctx->nodes[idx2].view);
+            }
+            _cr_anchor_terms(&ctx->nodes[idx1], c->_firstKind, 1.0, terms, &nt);
+            if (idx2 >= 0) {
+                double m = c->_multiplier != 0.0 ? (double)c->_multiplier : 1.0;
+                _cr_anchor_terms(&ctx->nodes[idx2], c->_secondKind, -m, terms, &nt);
+            }
+            cr_rel_t rel = c->_relation < 0 ? CR_LE : (c->_relation > 0 ? CR_GE : CR_EQ);
+            double pri = (double)c.priority;
+            if (pri <= 0.0) pri = CR_REQUIRED;
+
+            if (cr_add_constraint(ctx->solver, terms, nt, -(double)c->_constant, rel, pri, NULL) != 0 &&
+                pri >= CR_REQUIRED) {
+                /* Graceful fallback if two required constraints conflict: relax to 999 */
+                cr_add_constraint(ctx->solver, terms, nt, -(double)c->_constant, rel, 999.0, NULL);
+            }
+
+            /* Only mark a view as explicitly constrained on X/Y when the other anchor is NOT a
+               descendant of it (a child pinning to its parent does not position the parent in its superview). */
+            if (idx2 < 0 || !_cr_is_descendant(ctx->nodes[idx2].view, v1)) {
+                if (_cr_anchor_is_x(c->_firstKind)) ctx->nodes[idx1].hasExplicitX = YES;
+                else ctx->nodes[idx1].hasExplicitY = YES;
+            }
+            if (idx2 >= 0 && !_cr_is_descendant(v1, ctx->nodes[idx2].view)) {
+                if (_cr_anchor_is_x(c->_secondKind)) ctx->nodes[idx2].hasExplicitX = YES;
+                else ctx->nodes[idx2].hasExplicitY = YES;
+            }
+        }
+    }
+
+    /* 3. Container-generated constraints (NSStackView, NSGridView) */
+    for (int i = 0; i < ctx->count; i++) {
+        if (!ctx->nodes[i].isLeaf) {
+            [ctx->nodes[i].view _emitContainerConstraintsIntoSolver:ctx];
+        }
+    }
+
+    /* 4. Autoresizing mask translation (during allocation) + weak origin tie-breakers */
+    for (int i = 1; i < ctx->count; i++) {
+        _CRLayoutNode *nd = &ctx->nodes[i];
+        if (!isMeasure && nd->view.translatesAutoresizingMaskIntoConstraints && !nd->inContainer) {
+            _cr_ctx_emit_autoresizing(ctx, nd);
+        }
+        _CRLayoutNode *pnd = &ctx->nodes[nd->parentIdx];
+        cr_term_t tieL[2] = { { nd->vL, 1.0 }, { pnd->vL, -1.0 } };
+        cr_term_t tieT[2] = { { nd->vT, 1.0 }, { pnd->vT, -1.0 } };
+        cr_add_constraint(ctx->solver, tieL, 2, 0.0, CR_EQ, 1.0, NULL);
+        cr_add_constraint(ctx->solver, tieT, 2, 0.0, CR_EQ, 1.0, NULL);
+    }
+}
+
+static void _cr_ctx_free(_CRLayoutSolveCtx *ctx) {
+    cr_solver_free(ctx->solver);
+    free(ctx->nodes);
+}
+
+static BOOL _cr_node_is_al_managed(const _CRLayoutNode *nd) {
+    return !nd->view.translatesAutoresizingMaskIntoConstraints || nd->inContainer ||
+           nd->hasExplicitX || nd->hasExplicitY;
+}
+
+static void _cr_al_measure_tree(NSView *root, GtkOrientation orientation, int for_size,
+                                int *outMin, int *outNat) {
+    _CRLayoutSolveCtx ctx;
+    _cr_ctx_build(&ctx, root, YES);
+
+    cr_var_t rootW = ctx.nodes[0].vW;
+    cr_var_t rootH = ctx.nodes[0].vH;
+    cr_term_t tw = { rootW, 1.0 };
+    cr_term_t th = { rootH, 1.0 };
+
+    if (orientation == GTK_ORIENTATION_HORIZONTAL) {
+        cr_cons_t cMin = 0;
+        cr_add_constraint(ctx.solver, &tw, 1, 0.0, CR_EQ, 850.0, &cMin);
+        double minW = cr_var_value(ctx.solver, rootW);
+        for (int i = 1; i < ctx.count; i++) {
+            _CRLayoutNode *nd = &ctx.nodes[i];
+            if (!nd->visible || !_cr_node_is_al_managed(nd)) continue;
+            double r = cr_var_value(ctx.solver, nd->vL) + cr_var_value(ctx.solver, nd->vW);
+            if (r > minW) minW = r;
+        }
+        cr_remove_constraint(ctx.solver, cMin);
+
+        cr_add_constraint(ctx.solver, &tw, 1, 0.0, CR_EQ, 50.0, NULL);
+        double natW = cr_var_value(ctx.solver, rootW);
+        for (int i = 1; i < ctx.count; i++) {
+            _CRLayoutNode *nd = &ctx.nodes[i];
+            if (!nd->visible || !_cr_node_is_al_managed(nd)) continue;
+            double r = cr_var_value(ctx.solver, nd->vL) + cr_var_value(ctx.solver, nd->vW);
+            if (r > natW) natW = r;
+        }
+        if (natW < minW) natW = minW;
+        *outMin = (int)ceil(minW - 1e-4);
+        *outNat = (int)ceil(natW - 1e-4);
+    } else {
+        if (for_size > 0) {
+            cr_add_constraint(ctx.solver, &tw, 1, -(double)for_size, CR_EQ, 999.0, NULL);
+        } else {
+            cr_add_constraint(ctx.solver, &tw, 1, 0.0, CR_EQ, 50.0, NULL);
+        }
+
+        cr_cons_t cNatH = 0;
+        cr_add_constraint(ctx.solver, &th, 1, 0.0, CR_EQ, 50.0, &cNatH);
+        _cr_ctx_update_wrapping_leaves(&ctx);
+
+        double natH = cr_var_value(ctx.solver, rootH);
+        for (int i = 1; i < ctx.count; i++) {
+            _CRLayoutNode *nd = &ctx.nodes[i];
+            if (!nd->visible || !_cr_node_is_al_managed(nd)) continue;
+            double b = cr_var_value(ctx.solver, nd->vT) + cr_var_value(ctx.solver, nd->vH);
+            if (b > natH) natH = b;
+        }
+
+        cr_remove_constraint(ctx.solver, cNatH);
+        cr_add_constraint(ctx.solver, &th, 1, 0.0, CR_EQ, 850.0, NULL);
+        double minH = cr_var_value(ctx.solver, rootH);
+        for (int i = 1; i < ctx.count; i++) {
+            _CRLayoutNode *nd = &ctx.nodes[i];
+            if (!nd->visible || !_cr_node_is_al_managed(nd)) continue;
+            double b = cr_var_value(ctx.solver, nd->vT) + cr_var_value(ctx.solver, nd->vH);
+            if (b > minH) minH = b;
+        }
+
+        if (natH < minH) natH = minH;
+        *outMin = (int)ceil(minH - 1e-4);
+        *outNat = (int)ceil(natH - 1e-4);
+    }
+
+    _cr_ctx_free(&ctx);
+}
+
+static void _cr_al_allocate_solved_children(NSView *parent) {
+    if (!parent || !parent->_subviews) return;
+    for (NSView *sub in parent->_subviews) {
+        if (sub->_hidden) continue;
+        if (sub->_hasSolvedLayout) {
+            [sub _allocateInParentX:sub->_solvedX y:sub->_solvedY width:sub->_solvedW height:sub->_solvedH];
+        }
+    }
+}
+
+static void _cr_al_allocate_tree(NSView *root, int W, int H) {
+    if (!root || root->_subviews.count == 0) return;
+
+    _CRLayoutSolveCtx ctx;
+    _cr_ctx_build(&ctx, root, NO);
+
+    cr_term_t tw = { ctx.nodes[0].vW, 1.0 };
+    cr_term_t th = { ctx.nodes[0].vH, 1.0 };
+    if (cr_add_constraint(ctx.solver, &tw, 1, -(double)W, CR_EQ, CR_REQUIRED, NULL) != 0) {
+        cr_add_constraint(ctx.solver, &tw, 1, -(double)W, CR_EQ, 999.0, NULL);
+    }
+    if (cr_add_constraint(ctx.solver, &th, 1, -(double)H, CR_EQ, CR_REQUIRED, NULL) != 0) {
+        cr_add_constraint(ctx.solver, &th, 1, -(double)H, CR_EQ, 999.0, NULL);
+    }
+
+    _cr_ctx_update_wrapping_leaves(&ctx);
+
+    /* Store parent-relative solved frames on every node in the tree */
+    for (int i = 1; i < ctx.count; i++) {
+        _CRLayoutNode *nd = &ctx.nodes[i];
+        _CRLayoutNode *pnd = &ctx.nodes[nd->parentIdx];
+        double px = cr_var_value(ctx.solver, pnd->vL);
+        double py = cr_var_value(ctx.solver, pnd->vT);
+        double x = cr_var_value(ctx.solver, nd->vL) - px;
+        double y = cr_var_value(ctx.solver, nd->vT) - py;
+        double w = cr_var_value(ctx.solver, nd->vW);
+        double h = cr_var_value(ctx.solver, nd->vH);
+
+        NSView *v = nd->view;
+        v->_solvedX = (int)floor(x + 0.5);
+        v->_solvedY = (int)floor(y + 0.5);
+        v->_solvedW = (int)floor(w + 0.5);
+        v->_solvedH = (int)floor(h + 0.5);
+        if (v->_solvedW < 1) v->_solvedW = 1;
+        if (v->_solvedH < 1) v->_solvedH = 1;
+        v->_hasSolvedLayout = YES;
+
+        if (getenv("APEKITTEN_DEBUG_LAYOUT")) {
+            fprintf(stderr, "[cassowary] %s -> (%d,%d %dx%d) parent=%s\n",
+                    class_getName(object_getClass(v)),
+                    v->_solvedX, v->_solvedY, v->_solvedW, v->_solvedH,
+                    class_getName(object_getClass(pnd->view)));
+        }
+    }
+
+    _cr_ctx_free(&ctx);
+
+    /* Allocate direct children of root; nested containers allocate their own from _solved* */
+    _cr_al_allocate_solved_children(root);
+}
+
+/* The container behaviour (subviews, constraints, solver) lives on NSView itself, so any view can host
+   subviews. _CRAutoLayoutContainerView is only a named plain view, used as a window's default content view. */
+@implementation NSView (CRLayout)
+
+- (void)_invalidateAutoLayout {
+    GtkWidget *w = _gtkWidget;
+    if (!w) return;
+    /* Walk up to the enclosing Auto Layout root so its measure & allocation re-run. */
+    GtkWidget *cur = w;
+    while (cur) {
+        GtkWidget *p = gtk_widget_get_parent(cur);
+        if (!p || !_cr_widget_is_view_container(p) || ((_CRAutoLayoutGtkWidget *)p)->has_custom_layout) {
+            break;
+        }
+        cur = p;
+    }
+    gtk_widget_queue_resize(cur);
+}
+
+- (void)_addConstraint:(NSLayoutConstraint *)constraint {
+    if (!constraint) return;
+    if (!_layoutConstraints) _layoutConstraints = [NSMutableArray array];
+    if (![_layoutConstraints containsObject:constraint]) {
+        [_layoutConstraints addObject:constraint];
+    }
+    [self _invalidateAutoLayout];
+}
+
+- (void)_removeConstraint:(NSLayoutConstraint *)constraint {
+    if (!constraint || !_layoutConstraints) return;
+    [_layoutConstraints removeObject:constraint];
+    [self _invalidateAutoLayout];
+}
+
+- (void)_emitContainerConstraintsIntoSolver:(void *)ctx {
+    (void)ctx;
+}
+
+/* The window a widget is in, found through its GTK root, for views that are not linked as subviews (tab pages) */
+extern NSWindow *_cr_window_for_widget(GtkWidget *widget);
+
+/* A point in this widget's GTK space (top left origin), as the position of a mouse event, in window space */
+- (NSPoint)_windowPointFromGtkX:(double)x y:(double)y {
+    GtkWidget *w = _gtkWidget;
+    NSView *content = self.window.contentView;
+    GtkWidget *root = content ? [content _gtkWidget] : NULL;
+    graphene_point_t in = GRAPHENE_POINT_INIT((float)x, (float)y), out;
+    if (w && root && gtk_widget_compute_point(w, root, &in, &out)) {
+        return NSMakePoint(out.x, (CGFloat)gtk_widget_get_height(root) - out.y);
+    }
+    return NSMakePoint(x, (w ? (double)gtk_widget_get_height(w) : 0.0) - y);
+}
+
+/* A point in this view's space, in the GTK space of this view's widget */
+- (NSPoint)_gtkPointFromViewPoint:(NSPoint)p {
+    if ([self isFlipped] || !_gtkWidget) return p;
+    return NSMakePoint(p.x, (CGFloat)gtk_widget_get_height(_gtkWidget) - p.y);
+}
+
+- (void)_setMaxRequestedWidth:(int)width { _maxRequestedWidth = width; }
+- (int)_maxRequestedWidth { return _maxRequestedWidth; }
+
+- (void)_noteAllocatedWidth:(int)w height:(int)h {
+    if ((int)_frame.size.width != w || (int)_frame.size.height != h) {
+        _frame.size = NSMakeSize((CGFloat)w, (CGFloat)h);
+    }
+}
+
+- (void)_allocateInParentX:(int)x y:(int)y width:(int)w height:(int)h {
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    /* The allocated frame; the design frame (the autoresizing basis) is left alone */
+    _frame = NSMakeRect((CGFloat)x, (CGFloat)y, (CGFloat)w, (CGFloat)h);
+    if (_gtkWidget && gtk_widget_should_layout(_gtkWidget)) {
+        GtkAllocation alloc = { x, y, w, h };
+        gtk_widget_size_allocate(_gtkWidget, &alloc, -1);
+    }
+}
+
+/* The frame a child would have in this view if only its autoresizing mask applied, in the parent's
+   (non-flipped, origin at the bottom left) coordinates. */
+- (NSRect)_autoresizedFrameForParentWidth:(int)W height:(int)H {
+    NSRect f = _designFrame;
+    NSSize base = _superview ? _superview->_designFrame.size : NSMakeSize((CGFloat)W, (CGFloat)H);
+    CGFloat dW = (CGFloat)W - base.width;
+    CGFloat dH = (CGFloat)H - base.height;
+    NSUInteger m = self.autoresizingMask;
+
+    int nx = ((m & NSViewMinXMargin) ? 1 : 0) + ((m & NSViewWidthSizable) ? 1 : 0) + ((m & NSViewMaxXMargin) ? 1 : 0);
+    if (nx > 0) {
+        CGFloat share = dW / (CGFloat)nx;
+        if (m & NSViewMinXMargin) f.origin.x += share;
+        if (m & NSViewWidthSizable) f.size.width += share;
+    }
+    int ny = ((m & NSViewMinYMargin) ? 1 : 0) + ((m & NSViewHeightSizable) ? 1 : 0) + ((m & NSViewMaxYMargin) ? 1 : 0);
+    if (ny > 0) {
+        CGFloat share = dH / (CGFloat)ny;
+        if (m & NSViewMinYMargin) f.origin.y += share;
+        if (m & NSViewHeightSizable) f.size.height += share;
+    }
+    if (f.size.width < 0.0) f.size.width = 0.0;
+    if (f.size.height < 0.0) f.size.height = 0.0;
+    return f;
+}
+
+- (void)_layoutSubviewsWidth:(int)W height:(int)H {
+    _cr_al_allocate_tree(self, W, H);
+}
+
+- (NSView *)_deepestViewContainingGtkWidget:(GtkWidget *)target {
+    if (!target) return nil;
+    for (NSView *sv in _subviews) {
+        NSView *found = [sv _deepestViewContainingGtkWidget:target];
+        if (found) return found;
+    }
+    if (_gtkWidget && (target == _gtkWidget || gtk_widget_is_ancestor(target, _gtkWidget))) {
+        return self;
+    }
+    return nil;
+}
+
+@end
+
+@implementation _CRAutoLayoutContainerView
+@end
+
+/* --- NSControl & NSSlider --- */
+
+@implementation NSControl
+
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    self = [super initWithFrame:frameRect];
+    if (self) {
+        _enabled = YES;
+    }
+    return self;
+}
+
+- (void)setEnabled:(BOOL)enabled {
+    _enabled = enabled;
+    if (_gtkWidget) {
+        gtk_widget_set_sensitive(_gtkWidget, enabled ? TRUE : FALSE);
+    }
+}
+
+- (float)floatValue { return (float)self.doubleValue; }
+- (void)setFloatValue:(float)floatValue { self.doubleValue = (double)floatValue; }
+- (NSInteger)integerValue { return (NSInteger)self.doubleValue; }
+- (void)setIntegerValue:(NSInteger)integerValue { self.doubleValue = (double)integerValue; }
+- (int)intValue { return (int)self.doubleValue; }
+- (void)setIntValue:(int)intValue { self.doubleValue = (double)intValue; }
+- (void)sizeToFit {}
+
+- (BOOL)sendAction:(SEL)action to:(id)target {
+    if (!action) return NO;
+    return [NSApp sendAction:action to:target from:self];
+}
+
+@end
+
+static void _cr_slider_value_changed_cb(GtkRange *range, gpointer user_data) {
+    (void)range;
+    NSSlider *slider = (__bridge NSSlider *)user_data;
+    id target = slider.target;
+    SEL action = slider.action;
+    if (target && action) {
+        IMP imp = class_getMethodImplementation(object_getClass(target), action);
+        if (imp) {
+            ((void (*)(id, SEL, id))(void *)imp)(target, action, slider);
+        }
+    }
+}
+
+@implementation NSSlider {
+    double _minValue;
+    double _maxValue;
+    double _doubleValue;
+    BOOL _updatingFromCode;
+    BOOL _vertical;
+}
+
++ (instancetype)sliderWithValue:(double)value
+                       minValue:(double)minValue
+                       maxValue:(double)maxValue
+                         target:(id)target
+                         action:(SEL)action {
+    NSSlider *s = [[self alloc] initWithFrame:NSZeroRect];
+    s.minValue = minValue;
+    s.maxValue = maxValue;
+    s.doubleValue = value;
+    s.target = target;
+    s.action = action;
+    return s;
+}
+
+/* A GtkScale changes its value on scroll by itself, an AppKit slider does not. This controller runs first
+   and takes the scroll events away from the scale; they go to scrollWheel:, so a subclass (the volume bar)
+   that implements scrolling still gets them, with AppKit's sign (positive Y is up). */
+static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, double dy, gpointer user_data) {
+    (void)ctrl;
+    NSSlider *slider = (__bridge NSSlider *)user_data;
+    NSEvent *ev = [[NSEvent alloc] init];
+    ev.type = NSEventTypeScrollWheel;
+    ev.scrollingDeltaX = -dx;
+    ev.scrollingDeltaY = -dy;
+    ev.deltaX = -dx;
+    ev.deltaY = -dy;
+    [slider scrollWheel:ev];
+    return TRUE;
+}
+
+- (GtkWidget *)_createGtkWidget {
+    GtkWidget *scale = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0.0, 100.0, 1.0);
+    gtk_scale_set_draw_value(GTK_SCALE(scale), FALSE);
+    gtk_widget_set_hexpand(scale, TRUE);
+    GtkEventController *scroll = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
+    gtk_event_controller_set_propagation_phase(scroll, GTK_PHASE_CAPTURE);
+    g_signal_connect(scroll, "scroll", G_CALLBACK(_cr_slider_scroll_cb), (__bridge void *)self);
+    gtk_widget_add_controller(scale, scroll);
+    g_signal_connect(scale, "value-changed", G_CALLBACK(_cr_slider_value_changed_cb), (__bridge void *)self);
+    return scale;
+}
+
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    self = [super initWithFrame:frameRect];
+    if (self) {
+        _minValue = 0.0;
+        _maxValue = 100.0;
+        _doubleValue = 0.0;
+    }
+    return self;
+}
+
+- (BOOL)isVertical { return _vertical; }
+
+/* A vertical slider has its maximum at the top (a GtkScale's minimum is at the top, so it is inverted) */
+- (void)setVertical:(BOOL)vertical {
+    _vertical = vertical;
+    if (!_gtkWidget) return;
+    gtk_orientable_set_orientation(GTK_ORIENTABLE(_gtkWidget),
+                                   vertical ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL);
+    gtk_range_set_inverted(GTK_RANGE(_gtkWidget), vertical ? TRUE : FALSE);
+    gtk_widget_set_hexpand(_gtkWidget, vertical ? FALSE : TRUE);
+    gtk_widget_set_vexpand(_gtkWidget, vertical ? TRUE : FALSE);
+    gtk_widget_queue_resize(_gtkWidget);
+}
+
+- (void)_syncRange {
+    if (!_gtkWidget) return;
+    double lo = _minValue;
+    double hi = _maxValue > _minValue ? _maxValue : (_minValue + 1.0);
+    _updatingFromCode = YES;
+    g_signal_handlers_block_by_func(_gtkWidget, (gpointer)_cr_slider_value_changed_cb, (__bridge void *)self);
+    gtk_range_set_range(GTK_RANGE(_gtkWidget), lo, hi);
+    gtk_range_set_value(GTK_RANGE(_gtkWidget), _doubleValue);
+    g_signal_handlers_unblock_by_func(_gtkWidget, (gpointer)_cr_slider_value_changed_cb, (__bridge void *)self);
+    _updatingFromCode = NO;
+}
+
+- (double)minValue { return _minValue; }
+- (void)setMinValue:(double)minValue { _minValue = minValue; [self _syncRange]; }
+- (double)maxValue { return _maxValue; }
+- (void)setMaxValue:(double)maxValue { _maxValue = maxValue; [self _syncRange]; }
+
+- (double)doubleValue {
+    if (_gtkWidget && !_updatingFromCode) {
+        return gtk_range_get_value(GTK_RANGE(_gtkWidget));
+    }
+    return _doubleValue;
+}
+
+- (void)setDoubleValue:(double)doubleValue {
+    _doubleValue = doubleValue;
+    if (_gtkWidget) {
+        _updatingFromCode = YES;
+        g_signal_handlers_block_by_func(_gtkWidget, (gpointer)_cr_slider_value_changed_cb, (__bridge void *)self);
+        gtk_range_set_value(GTK_RANGE(_gtkWidget), doubleValue);
+        g_signal_handlers_unblock_by_func(_gtkWidget, (gpointer)_cr_slider_value_changed_cb, (__bridge void *)self);
+        _updatingFromCode = NO;
+    }
+}
+
+@end
+
+/* --- NSStackView (pure NSView / Cassowary Auto Layout container) --- */
+
+@implementation NSStackView {
+    NSUserInterfaceLayoutOrientation _orientation;
+    CGFloat _spacing;
+    NSEdgeInsets _edgeInsets;
+    NSMutableArray<NSView *> *_arrangedSubviews;
+}
+
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    self = [super initWithFrame:frameRect];
+    if (self) {
+        _orientation = NSUserInterfaceLayoutOrientationHorizontal;
+        _spacing = 0.0;
+        _detachesHiddenViews = YES;
+        _arrangedSubviews = [NSMutableArray array];
+    }
+    return self;
+}
+
+- (NSUserInterfaceLayoutOrientation)orientation { return _orientation; }
+- (void)setOrientation:(NSUserInterfaceLayoutOrientation)orientation {
+    if (_orientation == orientation) return;
+    _orientation = orientation;
+    [self _invalidateAutoLayout];
+}
+
+- (CGFloat)spacing { return _spacing; }
+- (void)setSpacing:(CGFloat)spacing {
+    if (_spacing == spacing) return;
+    _spacing = spacing;
+    [self _invalidateAutoLayout];
+}
+
+- (NSEdgeInsets)edgeInsets { return _edgeInsets; }
+- (void)setEdgeInsets:(NSEdgeInsets)edgeInsets {
+    _edgeInsets = edgeInsets;
+    [self _invalidateAutoLayout];
+}
+
+- (void)setDistribution:(NSInteger)distribution {
+    if (_distribution == distribution) return;
+    _distribution = distribution;
+    [self _invalidateAutoLayout];
+}
+
+- (void)setAlignment:(NSInteger)alignment {
+    if (_alignment == alignment) return;
+    _alignment = alignment;
+    [self _invalidateAutoLayout];
+}
+
+- (void)setDetachesHiddenViews:(BOOL)detachesHiddenViews {
+    if (_detachesHiddenViews == detachesHiddenViews) return;
+    _detachesHiddenViews = detachesHiddenViews;
+    [self _invalidateAutoLayout];
+}
+
++ (instancetype)stackViewWithViews:(NSArray<NSView *> *)views {
+    NSStackView *sv = [[self alloc] initWithFrame:NSZeroRect];
+    for (NSView *v in views) {
+        [sv addArrangedSubview:v];
+    }
+    return sv;
+}
+
+- (NSArray<NSView *> *)arrangedSubviews {
+    return _arrangedSubviews ? [_arrangedSubviews copy] : @[];
+}
+
+- (void)addArrangedSubview:(NSView *)view {
+    if (!view) return;
+    if (!_arrangedSubviews) _arrangedSubviews = [NSMutableArray array];
+    if (![_arrangedSubviews containsObject:view]) {
+        [_arrangedSubviews addObject:view];
+    }
+    [self addSubview:view];
+    [self _invalidateAutoLayout];
+}
+
+- (void)removeArrangedSubview:(NSView *)view {
+    if (!view || !_arrangedSubviews) return;
+    [_arrangedSubviews removeObject:view];
+    [self _invalidateAutoLayout];
+}
+
+- (void)setHuggingPriority:(NSLayoutPriority)huggingPriority forOrientation:(NSLayoutConstraintOrientation)orientation {
+    [self setContentHuggingPriority:huggingPriority forOrientation:orientation];
+}
+
+- (void)_emitContainerConstraintsIntoSolver:(void *)rawCtx {
+    _CRLayoutSolveCtx *ctx = (_CRLayoutSolveCtx *)rawCtx;
+    uint32_t sL = 0, sT = 0, sW = 0, sH = 0;
+    _cr_layout_ctx_get_vars(ctx, self, &sL, &sT, &sW, &sH);
+    if (!sL) return;
+
+    NSMutableArray<NSView *> *vis = [NSMutableArray arrayWithCapacity:_arrangedSubviews.count];
+    for (NSView *v in _arrangedSubviews) {
+        if (_detachesHiddenViews && v.isHidden) continue;
+        uint32_t cL = 0;
+        _cr_layout_ctx_get_vars(ctx, v, &cL, NULL, NULL, NULL);
+        if (cL) [vis addObject:v];
+    }
+
+    double inL = (double)_edgeInsets.left;
+    double inR = (double)_edgeInsets.right;
+    double inT = (double)_edgeInsets.top;
+    double inB = (double)_edgeInsets.bottom;
+    double sp  = (double)_spacing;
+
+    NSUInteger n = vis.count;
+    if (n == 0) {
+        uint32_t vw[1] = { sW }; double cw[1] = { 1.0 };
+        uint32_t vh[1] = { sH }; double ch[1] = { 1.0 };
+        if (inL + inR > 0.0) _cr_layout_ctx_add_eq(ctx, vw, cw, 1, -(inL + inR), 1, 750.0);
+        if (inT + inB > 0.0) _cr_layout_ctx_add_eq(ctx, vh, ch, 1, -(inT + inB), 1, 750.0);
+        return;
+    }
+
+    BOOL horizontal = (_orientation == NSUserInterfaceLayoutOrientationHorizontal);
+    BOOL fillEqually = (_distribution == NSStackViewDistributionFillEqually);
+    BOOL gravityAreas = (_distribution == NSStackViewDistributionGravityAreas);
+
+    uint32_t firstL = 0, firstT = 0, firstW = 0, firstH = 0;
+    _cr_layout_ctx_get_vars(ctx, vis[0], &firstL, &firstT, &firstW, &firstH);
+
+    uint32_t prevL = 0, prevT = 0, prevW = 0, prevH = 0;
+    for (NSUInteger i = 0; i < n; i++) {
+        uint32_t cL = 0, cT = 0, cW = 0, cH = 0;
+        _cr_layout_ctx_get_vars(ctx, vis[i], &cL, &cT, &cW, &cH);
+
+        if (horizontal) {
+            /* Primary axis (X): chain leading -> trailing with spacing */
+            if (i == 0) {
+                uint32_t vs[2] = { cL, sL }; double cs[2] = { 1.0, -1.0 };
+                _cr_layout_ctx_add_eq(ctx, vs, cs, 2, -inL, 0, CR_REQUIRED);
+            } else {
+                uint32_t vs[3] = { cL, prevL, prevW }; double cs[3] = { 1.0, -1.0, -1.0 };
+                _cr_layout_ctx_add_eq(ctx, vs, cs, 3, -sp, 0, CR_REQUIRED);
+            }
+            if (i + 1 == n) {
+                uint32_t vs[4] = { cL, cW, sL, sW }; double cs[4] = { 1.0, 1.0, -1.0, -1.0 };
+                if (gravityAreas) {
+                    _cr_layout_ctx_add_eq(ctx, vs, cs, 4, inR, -1, CR_REQUIRED);
+                    _cr_layout_ctx_add_eq(ctx, vs, cs, 4, inR, 0, 250.0);
+                } else {
+                    _cr_layout_ctx_add_eq(ctx, vs, cs, 4, inR, 0, CR_REQUIRED);
+                }
+            }
+            if (fillEqually && i > 0) {
+                uint32_t vs[2] = { cW, firstW }; double cs[2] = { 1.0, -1.0 };
+                _cr_layout_ctx_add_eq(ctx, vs, cs, 2, 0.0, 0, 995.0);
+            }
+
+            /* Cross axis (Y): containment + alignment */
+            uint32_t vTop[2] = { cT, sT }; double cTop[2] = { 1.0, -1.0 };
+            uint32_t vBot[4] = { cT, cH, sT, sH }; double cBot[4] = { 1.0, 1.0, -1.0, -1.0 };
+            _cr_layout_ctx_add_eq(ctx, vTop, cTop, 2, -inT, 1, CR_REQUIRED);
+            _cr_layout_ctx_add_eq(ctx, vBot, cBot, 4, inB, -1, CR_REQUIRED);
+
+            /* The stack hugs its views, so a view with no height of its own (a plain view, a vertical slider)
+               fills it. Weaker than the default content hugging: views with a height keep it. */
+            _cr_layout_ctx_add_eq(ctx, vTop, cTop, 2, -inT, 0, MIN(200.0, (double)_huggingV));
+            _cr_layout_ctx_add_eq(ctx, vBot, cBot, 4, inB, 0, MIN(200.0, (double)_huggingV));
+
+            if (_alignment == NSLayoutAttributeTop) {
+                _cr_layout_ctx_add_eq(ctx, vTop, cTop, 2, -inT, 0, 990.0);
+            } else if (_alignment == NSLayoutAttributeBottom) {
+                _cr_layout_ctx_add_eq(ctx, vBot, cBot, 4, inB, 0, 990.0);
+            } else if (_alignment == NSLayoutAttributeHeight) {
+                _cr_layout_ctx_add_eq(ctx, vTop, cTop, 2, -inT, 0, 990.0);
+                _cr_layout_ctx_add_eq(ctx, vBot, cBot, 4, inB, 0, 990.0);
+            } else {
+                /* Default / CenterY / FirstBaseline / LastBaseline: center vertically */
+                uint32_t vCY[4] = { cT, cH, sT, sH }; double cCY[4] = { 1.0, 0.5, -1.0, -0.5 };
+                _cr_layout_ctx_add_eq(ctx, vCY, cCY, 4, -0.5 * (inT - inB), 0, 990.0);
+            }
+        } else {
+            /* Vertical stack — primary axis (Y) */
+            if (i == 0) {
+                uint32_t vs[2] = { cT, sT }; double cs[2] = { 1.0, -1.0 };
+                _cr_layout_ctx_add_eq(ctx, vs, cs, 2, -inT, 0, CR_REQUIRED);
+            } else {
+                uint32_t vs[3] = { cT, prevT, prevH }; double cs[3] = { 1.0, -1.0, -1.0 };
+                _cr_layout_ctx_add_eq(ctx, vs, cs, 3, -sp, 0, CR_REQUIRED);
+            }
+            if (i + 1 == n) {
+                uint32_t vs[4] = { cT, cH, sT, sH }; double cs[4] = { 1.0, 1.0, -1.0, -1.0 };
+                if (gravityAreas) {
+                    _cr_layout_ctx_add_eq(ctx, vs, cs, 4, inB, -1, CR_REQUIRED);
+                    _cr_layout_ctx_add_eq(ctx, vs, cs, 4, inB, 0, 250.0);
+                } else {
+                    _cr_layout_ctx_add_eq(ctx, vs, cs, 4, inB, 0, CR_REQUIRED);
+                }
+            }
+            if (fillEqually && i > 0) {
+                uint32_t vs[2] = { cH, firstH }; double cs[2] = { 1.0, -1.0 };
+                _cr_layout_ctx_add_eq(ctx, vs, cs, 2, 0.0, 0, 995.0);
+            }
+
+            /* Cross axis (X): containment + alignment */
+            uint32_t vLead[2] = { cL, sL }; double cLead[2] = { 1.0, -1.0 };
+            uint32_t vTrail[4] = { cL, cW, sL, sW }; double cTrail[4] = { 1.0, 1.0, -1.0, -1.0 };
+            _cr_layout_ctx_add_eq(ctx, vLead, cLead, 2, -inL, 1, CR_REQUIRED);
+            _cr_layout_ctx_add_eq(ctx, vTrail, cTrail, 4, inR, -1, CR_REQUIRED);
+
+            if (_alignment == NSLayoutAttributeLeading || _alignment == NSLayoutAttributeLeft) {
+                _cr_layout_ctx_add_eq(ctx, vLead, cLead, 2, -inL, 0, 990.0);
+            } else if (_alignment == NSLayoutAttributeTrailing || _alignment == NSLayoutAttributeRight) {
+                _cr_layout_ctx_add_eq(ctx, vTrail, cTrail, 4, inR, 0, 990.0);
+            } else if (_alignment == NSLayoutAttributeCenterX) {
+                uint32_t vCX[4] = { cL, cW, sL, sW }; double cCX[4] = { 1.0, 0.5, -1.0, -0.5 };
+                _cr_layout_ctx_add_eq(ctx, vCX, cCX, 4, -0.5 * (inL - inR), 0, 990.0);
+            } else {
+                /* Default / NSLayoutAttributeWidth: fill stack width (beaten by Required child width) */
+                _cr_layout_ctx_add_eq(ctx, vLead, cLead, 2, -inL, 0, 990.0);
+                _cr_layout_ctx_add_eq(ctx, vTrail, cTrail, 4, inR, 0, 990.0);
+            }
+        }
+
+        prevL = cL; prevT = cT; prevW = cW; prevH = cH;
+    }
+}
+
+@end
+
+/* The window's outer frame view (contentView.superview), wrapping _rootBox so coordinate conversions
+   and hitTest: through window.contentView.superview work as in AppKit */
+@interface _CRWindowFrameView : NSView
+- (instancetype)initWithRootBox:(GtkWidget *)rootBox window:(NSWindow *)window;
+@end
+
+@implementation _CRWindowFrameView
+- (GtkWidget *)_createGtkWidget { return NULL; }
+- (instancetype)initWithRootBox:(GtkWidget *)rootBox window:(NSWindow *)window {
+    self = [super initWithFrame:NSZeroRect];
+    if (self) {
+        _gtkWidget = rootBox ? GTK_WIDGET(g_object_ref(rootBox)) : NULL;
+        _window = window;
+    }
+    return self;
+}
+@end
+
+/* --- NSWindow (GTK4 GtkWindow) --- */
+
+/* One -beginSheet:completionHandler: which has not ended yet */
+@interface _CRSheetEntry : NSObject
+@property (nonatomic, strong) NSWindow *window;
+@property (nonatomic, copy) void (^handler)(NSModalResponse);
+@end
+
+@implementation _CRSheetEntry
+@end
+
+@interface NSWindow () {
+@public
+    GtkWidget *_gtkWindow;
+    GtkWidget *_rootBox;
+    GtkWidget *_menuBarWidget;
+    GtkWidget *_toolbarWidget;
+    GtkWidget *_contentWidget;
+    NSString *_title;
+    NSView *_frameView;
+    NSView *_contentView;
+    NSToolbar *_toolbar;
+    NSMutableArray *_toolbarItems;
+    __weak NSResponder *_firstResponderView;
+    NSSize _minSize;
+    NSSize _wantedContentSize; /* the content area the program asked for; the menu bar and toolbar come on top */
+    BOOL _countedOpen;
+    BOOL _sendEventForwardedToSuper;
+    BOOL _changingFirstResponder;
+    /* Sheets of this window: the first one is attached, the others wait for their turn */
+    NSMutableArray<_CRSheetEntry *> *_sheets;
+    __weak NSWindow *_sheetParent; /* set while this window is attached to another one as its sheet */
+    BOOL _ownsSheetGroup;          /* this window made the GTK window group which keeps its sheet's modality to itself */
+}
+- (BOOL)_hasSheet:(NSWindow *)sheetWindow;
+- (void)_presentSheet;
+- (void)_detachSheet:(NSWindow *)sheetWindow;
+- (void)_endAllSheets;
+- (void)_dismissAsSheet;
+- (void)_setFirstResponderInternal:(NSResponder *)responder;
+- (void)_rebuildChrome;
+- (void)_rebuildMenuBar;
+- (void)_applyToolbarVisibility;
+- (CGFloat)_chromeHeight;
+- (void)_applyWantedContentSize;
+- (GtkWidget *)_gtkWindowWidget;
+@end
+
+/* The windows that exist, not retained, so a change to the main menu can reach every menu bar */
+#define CR_MAX_WINDOWS 256
+static __unsafe_unretained NSWindow *g_windows[CR_MAX_WINDOWS];
+static int g_windowCount;
+/* The window that carries the main menu */
+static __unsafe_unretained NSWindow *g_menuWindow;
+/* The window most recently shown: where actions go when no window is the key one */
+static __unsafe_unretained NSWindow *g_lastKeyWindow;
+
+static void _cr_window_registry_add(NSWindow *w) {
+    if (g_windowCount < CR_MAX_WINDOWS) g_windows[g_windowCount++] = w;
+}
+
+static void _cr_window_registry_remove(NSWindow *w) {
+    if (g_menuWindow == w) g_menuWindow = nil;
+    if (g_lastKeyWindow == w) g_lastKeyWindow = nil;
+    for (int i = 0; i < g_windowCount; i++) {
+        if (g_windows[i] == w) {
+            for (int j = i + 1; j < g_windowCount; j++) g_windows[j - 1] = g_windows[j]; /* keep the order */
+            g_windowCount--;
+            return;
+        }
+    }
+}
+
+void _CRWindowToolbarsChanged(void) {
+    for (int i = 0; i < g_windowCount; i++) {
+        [g_windows[i] _applyToolbarVisibility];
+    }
+}
+
+NSWindow *_CRActiveWindow(void) {
+    for (int i = 0; i < g_windowCount; i++) {
+        if ([g_windows[i] isKeyWindow]) return g_windows[i];
+    }
+    return g_lastKeyWindow ?: g_menuWindow;
+}
+
+/* The window which has this one as a sheet, attached or waiting: for -[NSApp endSheet:], which names no parent */
+NSWindow *_CRSheetParent(NSWindow *sheetWindow) {
+    for (int i = 0; i < g_windowCount; i++) {
+        if ([g_windows[i] _hasSheet:sheetWindow]) return g_windows[i];
+    }
+    return nil;
+}
+
+NSWindow *_cr_window_for_widget(GtkWidget *widget) {
+    GtkRoot *root = widget ? gtk_widget_get_root(widget) : NULL;
+    if (!root) return nil;
+    for (int i = 0; i < g_windowCount; i++) {
+        if ([g_windows[i] _gtkWindowWidget] == (GtkWidget *)root) return g_windows[i];
+    }
+    return nil;
+}
+
+void _CRMenuBarsNeedRebuild(void) {
+    for (int i = 0; i < g_windowCount; i++) {
+        [g_windows[i] _rebuildMenuBar];
+    }
+}
+
+static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
+    (void)widget;
+    NSWindow *win = (__bridge NSWindow *)user_data;
+    win->_gtkWindow = NULL;
+    win->_rootBox = NULL;
+    win->_menuBarWidget = NULL;
+    win->_toolbarWidget = NULL;
+    win->_contentWidget = NULL;
+    if (win->_countedOpen) {
+        win->_countedOpen = NO;
+        _CRAppWindowClosed();
+    }
+}
+
+/* The close button of the title bar: ask the delegate, then hide. Returning TRUE stops GTK from destroying it. */
+static gboolean _cr_window_close_request_cb(GtkWindow *window, gpointer user_data) {
+    (void)window;
+    NSWindow *win = (__bridge NSWindow *)user_data;
+    [win performClose:nil];
+    return TRUE;
+}
+
+/* The window became or stopped being the active one: tell observers (views draw active/inactive colours) */
+/* The button of a view tree with the given key equivalent ("\033" is Escape, "\r" the default button) */
+static NSButton *_cr_find_key_button(NSView *root, NSString *key) {
+    if ([root isKindOfClass:[NSButton class]] && [[(NSButton *)root keyEquivalent] isEqualToString:key]) {
+        return (NSButton *)root;
+    }
+    for (NSView *sub in root.subviews) {
+        NSButton *b = _cr_find_key_button(sub, key);
+        if (b) return b;
+    }
+    return nil;
+}
+
+extern BOOL _CRPerformMenuKeyEquivalent(guint keyval, guint state);
+extern BOOL _CRRunLocalKeyMonitors(NSEvent *event);
+extern void _CRApplyThemeClass(GtkWidget *window);
+
+/* Escape presses the button whose key equivalent is Escape (Cancel), Return the default button */
+static gboolean _cr_window_key_cb(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state, gpointer user_data) {
+    /* local event monitors see the key first (a shortcut field that records the next key pressed) */
+    BOOL modifierOnly = (keyval >= GDK_KEY_Shift_L && keyval <= GDK_KEY_Hyper_R) || keyval == GDK_KEY_ISO_Level3_Shift;
+    if (!modifierOnly && _CRRunLocalKeyMonitors(_cr_make_key_event(NSEventTypeKeyDown, keyval, keycode, state))) {
+        return TRUE;
+    }
+    if (state & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK)) {
+        /* Key equivalents of the main menu (Command is Control here). The editing keys stay with a text field or
+           text view that has the focus: they do their own cut, copy, paste, select all and undo. */
+        GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c))));
+        BOOL editing = NO;
+        for (GtkWidget *p = focus; p; p = gtk_widget_get_parent(p)) {
+            if (GTK_IS_EDITABLE(p) || GTK_IS_TEXT_VIEW(p)) { editing = YES; break; }
+        }
+        guint lower = gdk_keyval_to_lower(keyval);
+        BOOL editingKey = (state & GDK_CONTROL_MASK) && !(state & (GDK_ALT_MASK | GDK_SUPER_MASK)) &&
+                          (lower == GDK_KEY_x || lower == GDK_KEY_c || lower == GDK_KEY_v || lower == GDK_KEY_a ||
+                           lower == GDK_KEY_z || lower == GDK_KEY_y);
+        if (editing && editingKey) return FALSE;
+        return _CRPerformMenuKeyEquivalent(keyval, state) ? TRUE : FALSE;
+    }
+    NSWindow *window = (__bridge NSWindow *)user_data;
+    NSString *key = nil;
+    if (keyval == GDK_KEY_Escape) key = @"\033";
+    else if (keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter) key = @"\r";
+    if (!key) return FALSE;
+    GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c))));
+    for (GtkWidget *p = focus; p; p = gtk_widget_get_parent(p)) {
+        /* A popover which is open (a drop down list) closes itself on these keys, not the window under it */
+        if (GTK_IS_POPOVER(p)) return FALSE;
+        /* Return in a text view is a new line, on a focused button it is that button's own press */
+        if (keyval != GDK_KEY_Escape && (GTK_IS_TEXT_VIEW(p) || GTK_IS_BUTTON(p))) return FALSE;
+        /* Escape or Return while a cell is being edited ends the edit, handled by the cell */
+        if (GTK_IS_ENTRY(p) && gtk_editable_get_editable(GTK_EDITABLE(p)) &&
+            g_object_get_data(G_OBJECT(p), "cr-cell-field")) return FALSE;
+    }
+    NSButton *button = _cr_find_key_button(window.contentView, key);
+    if (!button || !button.enabled) return FALSE;
+    [button performClick:nil];
+    return TRUE;
+}
+
+/* Mouse presses on the window pass through -[NSWindow sendEvent:] first, as in AppKit. If a window
+   subclass intercepts the event without calling [super sendEvent:], the GTK sequence is claimed so child
+   widgets do not also act on it. */
+static void _cr_window_pressed_cb(GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data) {
+    NSWindow *win = (__bridge NSWindow *)user_data;
+    guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
+    NSEvent *ev = [[NSEvent alloc] init];
+    ev.window = win;
+    ev.clickCount = (NSInteger)n_press;
+    ev.buttonNumber = _cr_button_number(btn);
+    ev.modifierFlags = _cr_gesture_modifiers(GTK_GESTURE(gesture));
+    if (btn == 3) ev.type = NSEventTypeRightMouseDown;
+    else if (btn == 1) ev.type = NSEventTypeLeftMouseDown;
+    else ev.type = NSEventTypeOtherMouseDown;
+
+    GtkWidget *contentWidget = win->_contentView ? [win->_contentView _gtkWidget] : NULL;
+    graphene_point_t in = GRAPHENE_POINT_INIT((float)x, (float)y), out;
+    if (win->_gtkWindow && contentWidget && gtk_widget_compute_point(win->_gtkWindow, contentWidget, &in, &out)) {
+        ev.locationInWindow = NSMakePoint(out.x, (CGFloat)gtk_widget_get_height(contentWidget) - out.y);
+    } else {
+        int wh = win->_gtkWindow ? gtk_widget_get_height(win->_gtkWindow) : 0;
+        ev.locationInWindow = NSMakePoint(x, (CGFloat)wh - y);
+    }
+
+    BOOL prev = win->_sendEventForwardedToSuper;
+    win->_sendEventForwardedToSuper = NO;
+    [win sendEvent:ev];
+    BOOL forwarded = win->_sendEventForwardedToSuper;
+    win->_sendEventForwardedToSuper = prev;
+    if (!forwarded) {
+        gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
+    }
+}
+
+static void _cr_window_active_cb(GObject *object, GParamSpec *pspec, gpointer user_data) {
+    (void)pspec;
+    NSWindow *win = (__bridge NSWindow *)user_data;
+    if (!win || !win->_gtkWindow) return;
+    BOOL active = gtk_window_is_active(GTK_WINDOW(object)) ? YES : NO;
+    if (active) g_lastKeyWindow = win;
+    [[NSNotificationCenter defaultCenter] postNotificationName:active ? NSWindowDidBecomeKeyNotification
+                                                                      : NSWindowDidResignKeyNotification
+                                                        object:win];
+}
+
+static void _cr_window_focus_widget_cb(GObject *object, GParamSpec *pspec, gpointer user_data) {
+    (void)pspec;
+    NSWindow *win = (__bridge NSWindow *)user_data;
+    if (!win || !win->_gtkWindow || win->_changingFirstResponder) return;
+    GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(object));
+    NSView *target = (focus && win->_contentView) ? [win->_contentView _deepestViewContainingGtkWidget:focus] : nil;
+    [win _setFirstResponderInternal:target];
+}
+
+static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
+    (void)widget;
+    NSWindow *win = (__bridge NSWindow *)user_data;
+    [win _applyWantedContentSize];
+}
+
+@implementation NSWindow
+
+- (instancetype)initWithContentRect:(NSRect)contentRect
+                          styleMask:(NSWindowStyleMask)style
+                            backing:(NSBackingStoreType)backingStoreType
+                              defer:(BOOL)flag {
+    (void)backingStoreType;
+    (void)flag;
+
+    self = [super init];
+    if (self) {
+        [NSApplication sharedApplication];
+        _toolbarItems = [NSMutableArray array];
+        _cr_window_registry_add(self);
+        _gtkWindow = gtk_window_new();
+        if (_gtkWindow) {
+            _CRApplyThemeClass(_gtkWindow);
+            _wantedContentSize = contentRect.size;
+            gtk_window_set_default_size(GTK_WINDOW(_gtkWindow),
+                                        (gint)contentRect.size.width,
+                                        (gint)contentRect.size.height);
+            gtk_window_set_resizable(GTK_WINDOW(_gtkWindow),
+                                     (style & NSWindowStyleMaskResizable) ? TRUE : FALSE);
+            g_signal_connect(_gtkWindow, "notify::is-active", G_CALLBACK(_cr_window_active_cb), (__bridge void *)self);
+            g_signal_connect(_gtkWindow, "notify::focus-widget", G_CALLBACK(_cr_window_focus_widget_cb), (__bridge void *)self);
+            GtkEventController *keyEquivalents = gtk_event_controller_key_new();
+            gtk_event_controller_set_propagation_phase(keyEquivalents, GTK_PHASE_CAPTURE);
+            g_signal_connect(keyEquivalents, "key-pressed", G_CALLBACK(_cr_window_key_cb), (__bridge void *)self);
+            gtk_widget_add_controller(_gtkWindow, keyEquivalents);
+
+            GtkGesture *winClick = gtk_gesture_click_new();
+            gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(winClick), 0);
+            gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(winClick), GTK_PHASE_CAPTURE);
+            g_signal_connect(winClick, "pressed", G_CALLBACK(_cr_window_pressed_cb), (__bridge void *)self);
+            gtk_widget_add_controller(_gtkWindow, GTK_EVENT_CONTROLLER(winClick));
+
+            g_signal_connect(_gtkWindow, "destroy", G_CALLBACK(_cr_window_destroy_cb), (__bridge void *)self);
+            g_signal_connect(_gtkWindow, "close-request", G_CALLBACK(_cr_window_close_request_cb), (__bridge void *)self);
+            g_signal_connect(_gtkWindow, "map", G_CALLBACK(_cr_window_map_cb), (__bridge void *)self);
+
+            _rootBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+            gtk_window_set_child(GTK_WINDOW(_gtkWindow), _rootBox);
+            _frameView = [[_CRWindowFrameView alloc] initWithRootBox:_rootBox window:self];
+
+            _CRAutoLayoutContainerView *defaultContent = [[_CRAutoLayoutContainerView alloc] initWithFrame:contentRect];
+            self.contentView = defaultContent;
+        }
+    }
+    return self;
+}
+
+- (void)dealloc {
+    for (_CRSheetEntry *entry in _sheets) {
+        if (entry.window->_gtkWindow && entry == _sheets.firstObject) [self _detachSheet:entry.window];
+    }
+    _cr_window_registry_remove(self);
+    _changingFirstResponder = YES;
+    _firstResponderView = nil;
+    if (_gtkWindow) {
+        GtkWidget *win = _gtkWindow;
+        _gtkWindow = NULL;
+        _CRDisconnectWidgetSignals(win, (__bridge void *)self);
+        gtk_window_destroy(GTK_WINDOW(win));
+    }
+}
+
+- (GtkWidget *)_gtkWindowWidget { return _gtkWindow; }
+
+/* Replaces only the menu bar, after the main menu changed */
+- (void)_rebuildMenuBar {
+    if (!_gtkWindow || !_rootBox) return;
+    if (_menuBarWidget) {
+        gtk_box_remove(GTK_BOX(_rootBox), _menuBarWidget);
+        _menuBarWidget = NULL;
+    }
+    /* The main menu belongs to the program's first window. The other windows (Preferences, dialogs) have none:
+       a menu bar on each of them is not what a Mac program looks like. */
+    if (g_menuWindow == self && NSApp && NSApp.mainMenu) {
+        _menuBarWidget = _CRMenuCreateMenuBarWidget(NSApp.mainMenu, _gtkWindow);
+        if (_menuBarWidget) gtk_box_prepend(GTK_BOX(_rootBox), _menuBarWidget);
+    }
+}
+
+/* The height of what ApeKitten puts above the content inside the GTK window: the menu bar and the toolbar */
+- (CGFloat)_chromeHeight {
+    CGFloat total = 0.0;
+    GtkWidget *parts[2] = { _menuBarWidget, _toolbarWidget };
+    for (int i = 0; i < 2; i++) {
+        if (!parts[i]) continue;
+        int minimum = 0;
+        gtk_widget_measure(parts[i], GTK_ORIENTATION_VERTICAL, -1, &minimum, NULL, NULL, NULL);
+        total += (CGFloat)minimum;
+    }
+    return total;
+}
+
+/* AppKit sizes a window by its content area; GTK sizes it with the chrome included.
+   GTK4 automatically enforces the content view's Cassowary minimum size as a floor. */
+- (void)_applyWantedContentSize {
+    if (!_gtkWindow || _wantedContentSize.width <= 0.0 || _wantedContentSize.height <= 0.0) return;
+    gtk_window_set_default_size(GTK_WINDOW(_gtkWindow),
+                                (gint)_wantedContentSize.width,
+                                (gint)(_wantedContentSize.height + [self _chromeHeight]));
+}
+
+- (void)_rebuildChrome {
+    if (!_gtkWindow || !_rootBox) return;
+
+    if (_menuBarWidget) {
+        gtk_box_remove(GTK_BOX(_rootBox), _menuBarWidget);
+        _menuBarWidget = NULL;
+    }
+    if (_toolbarWidget) {
+        gtk_box_remove(GTK_BOX(_rootBox), _toolbarWidget);
+        _toolbarWidget = NULL;
+    }
+    if (_contentWidget) {
+        gtk_box_remove(GTK_BOX(_rootBox), _contentWidget);
+        _contentWidget = NULL;
+    }
+
+    if (g_menuWindow == self && NSApp && NSApp.mainMenu) {
+        _menuBarWidget = _CRMenuCreateMenuBarWidget(NSApp.mainMenu, _gtkWindow);
+        if (_menuBarWidget) {
+            gtk_box_append(GTK_BOX(_rootBox), _menuBarWidget);
+        }
+    }
+
+    [_toolbarItems removeAllObjects];
+    if (_toolbar) {
+        _toolbarWidget = _CRToolbarCreateWidget(_toolbar, _toolbarItems);
+        if (_toolbarWidget) {
+            gtk_widget_set_visible(_toolbarWidget, _toolbar.visible ? TRUE : FALSE);
+            gtk_box_append(GTK_BOX(_rootBox), _toolbarWidget);
+        }
+    }
+
+    if (_contentView) {
+        _contentWidget = [_contentView _gtkWidget];
+        if (_contentWidget) {
+            gtk_widget_set_hexpand(_contentWidget, TRUE);
+            gtk_widget_set_vexpand(_contentWidget, TRUE);
+            gtk_box_append(GTK_BOX(_rootBox), _contentWidget);
+        }
+    }
+    [self _applyWantedContentSize];
+}
+
+/* View > Show Toolbar / Hide Toolbar */
+- (void)toggleToolbarShown:(id)sender {
+    (void)sender;
+    if (_toolbar) _toolbar.visible = !_toolbar.visible;
+}
+
+/* The title of the View menu's item says what it does now, as AppKit does for this window action */
+- (BOOL)validateMenuItem:(NSMenuItem *)menuItem {
+    if (menuItem.action == @selector(toggleToolbarShown:)) {
+        if (!_toolbar) return NO;
+        menuItem.title = _toolbar.visible ? @"Hide Toolbar" : @"Show Toolbar";
+    }
+    return YES;
+}
+
+- (void)_applyToolbarVisibility {
+    if (_toolbarWidget && _toolbar) {
+        gtk_widget_set_visible(_toolbarWidget, _toolbar.visible ? TRUE : FALSE);
+        [self _applyWantedContentSize];
+    }
+}
+
+- (NSString *)title { return _title; }
+- (void)setTitle:(NSString *)title {
+    _title = [title copy];
+    if (_gtkWindow && _title && !_sheetParent) {
+        gtk_window_set_title(GTK_WINDOW(_gtkWindow), [_title UTF8String]);
+    }
+}
+
+- (NSSize)minSize { return _minSize; }
+- (void)setMinSize:(NSSize)minSize {
+    _minSize = minSize;
+    if (_gtkWindow) {
+        gtk_widget_set_size_request(_gtkWindow, (gint)minSize.width, (gint)minSize.height);
+    }
+}
+
+- (NSView *)contentView { return _contentView; }
+- (void)setContentView:(NSView *)contentView {
+    if (_contentView) {
+        if (_contentView.superview == _frameView) {
+            [_contentView _setSuperview:nil];
+        }
+        [_contentView _setWindow:nil];
+    }
+    _contentView = contentView;
+    if (_contentView) {
+        [_contentView _setWindow:self];
+        [_contentView _setSuperview:_frameView];
+    }
+    [self _rebuildChrome];
+}
+
+- (void)setContentViewController:(NSViewController *)contentViewController {
+    _contentViewController = contentViewController;
+    if (contentViewController && contentViewController.view) {
+        self.contentView = contentViewController.view;
+    }
+}
+
+- (NSRect)frame {
+    int w = _gtkWindow ? gtk_widget_get_width(_gtkWindow) : 0;
+    int h = _gtkWindow ? gtk_widget_get_height(_gtkWindow) : 0;
+    return NSMakeRect(0, 0, w > 0 ? (CGFloat)w : _minSize.width, h > 0 ? (CGFloat)h : _minSize.height);
+}
+
+- (CGFloat)backingScaleFactor {
+    return [[NSScreen mainScreen] backingScaleFactor];
+}
+
+- (NSScreen *)screen {
+    return [NSScreen mainScreen];
+}
+
+- (NSWindow *)sheetParent {
+    return _sheetParent;
+}
+
+- (BOOL)isVisible {
+    return (_gtkWindow && gtk_widget_get_visible(_gtkWindow)) ? YES : NO;
+}
+
+- (void)setVisible:(BOOL)visible {
+    [self setIsVisible:visible];
+}
+
+- (void)setIsVisible:(BOOL)isVisible {
+    if (isVisible) {
+        [self orderFront:nil];
+    } else {
+        [self orderOut:nil];
+    }
+}
+
+- (void)makeKeyWindow {
+    [self makeKeyAndOrderFront:nil];
+}
+
+- (instancetype)animator {
+    return self;
+}
+
+- (NSUndoManager *)undoManager {
+    static NSUndoManager *um = nil;
+    if (!um) um = [[NSUndoManager alloc] init];
+    return um;
+}
+
+- (id)contentLayoutGuide {
+    NSLayoutGuide *g = [[NSLayoutGuide alloc] init];
+    g.owningView = _contentView;
+    return g;
+}
+
+- (void)orderFrontRegardless {
+    [self makeKeyAndOrderFront:nil];
+}
+
+- (NSPoint)convertPointFromScreen:(NSPoint)point {
+    return point;
+}
+
+- (NSPoint)convertPointToScreen:(NSPoint)point {
+    return point;
+}
+
+- (NSRect)convertRectFromScreen:(NSRect)rect {
+    return rect;
+}
+
+- (NSRect)convertRectToScreen:(NSRect)rect {
+    return rect;
+}
+
+- (NSRect)frameRectForContentRect:(NSRect)contentRect {
+    /* The menu bar and toolbar are part of the frame, not of the content */
+    NSRect frame = contentRect;
+    frame.size.height += [self _chromeHeight];
+    return frame;
+}
+
+- (NSRect)contentLayoutRect {
+    return _contentView ? _contentView.bounds : self.frame;
+}
+
+- (NSWindow *)attachedSheet {
+    NSWindow *sheetWindow = _sheets.firstObject.window;
+    return sheetWindow && sheetWindow->_sheetParent == self ? sheetWindow : nil;
+}
+- (NSResponder *)firstResponder { return _firstResponderView ?: self; }
+
+- (void)setFrame:(NSRect)frameRect display:(BOOL)displayFlag animate:(BOOL)animateFlag {
+    (void)animateFlag;
+    [self setFrame:frameRect display:displayFlag];
+}
+
+- (void)sendEvent:(NSEvent *)event {
+    (void)event;
+    _sendEventForwardedToSuper = YES;
+}
+- (void)recalculateKeyViewLoop {}
+- (NSEvent *)nextEventMatchingMask:(NSEventMask)mask { return _CRNextEventMatchingMask(mask); }
+
+- (BOOL)isKeyWindow {
+    return (_gtkWindow && gtk_window_is_active(GTK_WINDOW(_gtkWindow))) ? YES : NO;
+}
+
+- (NSWindowOcclusionState)occlusionState {
+    return [self isVisible] ? NSWindowOcclusionStateVisible : 0;
+}
+
+- (void)orderFront:(id)sender {
+    [self makeKeyAndOrderFront:sender];
+}
+
+- (void)orderOut:(id)sender {
+    (void)sender;
+    if (_sheetParent) {
+        /* A sheet which is hidden must not leave its parent blocked */
+        [_sheetParent endSheet:self returnCode:NSModalResponseStop];
+        return;
+    }
+    if (_gtkWindow) {
+        gtk_widget_set_visible(_gtkWindow, FALSE);
+    }
+}
+
+- (void)setFrame:(NSRect)frameRect display:(BOOL)flag {
+    (void)flag;
+    if (_gtkWindow && frameRect.size.width > 0 && frameRect.size.height > 0) {
+        /* A frame already includes the chrome (see frameRectForContentRect:) */
+        _wantedContentSize = NSMakeSize(frameRect.size.width, frameRect.size.height - [self _chromeHeight]);
+        gtk_window_set_default_size(GTK_WINDOW(_gtkWindow),
+                                    (gint)frameRect.size.width,
+                                    (gint)frameRect.size.height);
+    }
+}
+
+- (void)setContentSize:(NSSize)size {
+    if (_gtkWindow && size.width > 0 && size.height > 0) {
+        _wantedContentSize = size;
+        [self _applyWantedContentSize];
+    }
+}
+
+/* Sheets, as in AppKit: -beginSheet: returns at once, the handler runs when the sheet is ended, with the code
+   it was ended with. A sheet is modal to its parent only: the two get a GTK window group of their own, so the
+   program's other windows stay usable. Where it appears is the window manager's choice (GTK 4 cannot move a
+   window); being modal and transient, it is put over its parent. */
+- (void)beginSheet:(NSWindow *)sheetWindow completionHandler:(void (^)(NSModalResponse returnCode))handler {
+    if (!sheetWindow || sheetWindow == self) return;
+    _CRSheetEntry *entry = [[_CRSheetEntry alloc] init];
+    entry.window = sheetWindow;
+    entry.handler = handler;
+    if (!_sheets) _sheets = [NSMutableArray array];
+    [_sheets addObject:entry];
+    if (_sheets.count == 1) [self _presentSheet];
+}
+
+- (BOOL)_hasSheet:(NSWindow *)sheetWindow {
+    for (_CRSheetEntry *entry in _sheets) {
+        if (entry.window == sheetWindow) return YES;
+    }
+    return NO;
+}
+
+- (void)_presentSheet {
+    NSWindow *sheetWindow = _sheets.firstObject.window;
+    if (!sheetWindow) return;
+    sheetWindow->_sheetParent = self;
+    GtkWidget *sheet = sheetWindow->_gtkWindow;
+    if (sheet && _gtkWindow) {
+        if (!gtk_window_has_group(GTK_WINDOW(_gtkWindow))) {
+            GtkWindowGroup *group = gtk_window_group_new();
+            gtk_window_group_add_window(group, GTK_WINDOW(_gtkWindow));
+            g_object_unref(group); /* its windows hold it */
+            _ownsSheetGroup = YES;
+        }
+        gtk_window_group_add_window(gtk_window_get_group(GTK_WINDOW(_gtkWindow)), GTK_WINDOW(sheet));
+        gtk_window_set_transient_for(GTK_WINDOW(sheet), GTK_WINDOW(_gtkWindow));
+        gtk_window_set_modal(GTK_WINDOW(sheet), TRUE);
+        gtk_window_set_title(GTK_WINDOW(sheet), ""); /* sheets show no title */
+    }
+    [sheetWindow makeKeyAndOrderFront:nil];
+}
+
+/* Takes the attached sheet off this window and hides it. Unlike -close, this posts no notification. */
+- (void)_detachSheet:(NSWindow *)sheetWindow {
+    sheetWindow->_sheetParent = nil;
+    GtkWidget *sheet = sheetWindow->_gtkWindow;
+    if (!sheet) return;
+    gtk_window_set_modal(GTK_WINDOW(sheet), FALSE);
+    gtk_widget_set_visible(sheet, FALSE);
+    gtk_window_set_transient_for(GTK_WINDOW(sheet), NULL);
+    if (gtk_window_has_group(GTK_WINDOW(sheet))) {
+        gtk_window_group_remove_window(gtk_window_get_group(GTK_WINDOW(sheet)), GTK_WINDOW(sheet));
+    }
+    gtk_window_set_title(GTK_WINDOW(sheet), sheetWindow->_title ? [sheetWindow->_title UTF8String] : NULL);
+    if (sheetWindow->_countedOpen) {
+        sheetWindow->_countedOpen = NO;
+        if (!_CRAppWindowClosed()) sheetWindow->_countedOpen = YES;
+    }
+    if (g_lastKeyWindow == sheetWindow) g_lastKeyWindow = self;
+}
+
+- (void)endSheet:(NSWindow *)sheetWindow {
+    [self endSheet:sheetWindow returnCode:NSModalResponseStop];
+}
+
+- (void)endSheet:(NSWindow *)sheetWindow returnCode:(NSModalResponse)returnCode {
+    NSUInteger index = 0;
+    while (index < _sheets.count && _sheets[index].window != sheetWindow) index++;
+    if (!sheetWindow || index >= _sheets.count) return;
+
+    _CRSheetEntry *entry = _sheets[index];
+    BOOL attached = index == 0 && sheetWindow->_sheetParent == self;
+    if (attached) [sheetWindow _endAllSheets]; /* its own sheets go first */
+    [_sheets removeObjectAtIndex:index];
+    if (attached) {
+        [self _detachSheet:sheetWindow];
+        if (_sheets.count) {
+            [self _presentSheet];
+        } else {
+            if (_ownsSheetGroup && _gtkWindow && gtk_window_has_group(GTK_WINDOW(_gtkWindow))) {
+                gtk_window_group_remove_window(gtk_window_get_group(GTK_WINDOW(_gtkWindow)), GTK_WINDOW(_gtkWindow));
+            }
+            _ownsSheetGroup = NO;
+            if (_gtkWindow && gtk_widget_get_visible(_gtkWindow)) gtk_window_present(GTK_WINDOW(_gtkWindow));
+        }
+    }
+    if (entry.handler) entry.handler(returnCode);
+}
+
+/* The window goes away: its sheets end without an answer, the waiting ones first so that none gets attached */
+- (void)_endAllSheets {
+    NSArray<_CRSheetEntry *> *entries = [_sheets copy];
+    for (NSUInteger i = entries.count; i > 0; i--) {
+        [self endSheet:entries[i - 1].window returnCode:NSModalResponseStop];
+    }
+}
+
+/* The user closes a sheet (Ctrl+W, the window manager's close): the same as pressing its Cancel button */
+- (void)_dismissAsSheet {
+    NSButton *cancel = _cr_find_key_button(_contentView, @"\033");
+    if (cancel) {
+        if (cancel.enabled) [cancel performClick:nil];
+        return;
+    }
+    id delegate = self.delegate;
+    if ([delegate respondsToSelector:@selector(windowShouldClose:)] && ![delegate windowShouldClose:self]) return;
+    [_sheetParent endSheet:self returnCode:NSModalResponseCancel];
+}
+
+- (NSButton *)standardWindowButton:(NSUInteger)b {
+    (void)b;
+    return nil;
+}
+
+- (NSToolbar *)toolbar { return _toolbar; }
+- (void)setToolbar:(NSToolbar *)toolbar {
+    _toolbar = toolbar;
+    [self _rebuildChrome];
+}
+
+- (void)center {
+    /* GTK4 lets the compositor/WM position windows */
+}
+
+- (void)makeKeyAndOrderFront:(id)sender {
+    (void)sender;
+    if (_gtkWindow) {
+        if (!g_menuWindow) g_menuWindow = self; /* the first window shown is the program's main window */
+        g_lastKeyWindow = self;
+        [self _rebuildChrome];
+        if (!_countedOpen) {
+            _countedOpen = YES;
+            _CRAppWindowOpened();
+        }
+        gtk_window_present(GTK_WINDOW(_gtkWindow));
+    }
+}
+
+- (void)_setFirstResponderInternal:(NSResponder *)responder {
+    if (responder == self) responder = nil;
+    NSResponder *old = _firstResponderView;
+    if (old == responder) return;
+    _changingFirstResponder = YES;
+    if (old && ![old resignFirstResponder]) {
+        _changingFirstResponder = NO;
+        return;
+    }
+    _firstResponderView = responder;
+    if (responder && ![responder becomeFirstResponder]) {
+        _firstResponderView = nil;
+    }
+    /* views draw differently when they are the first responder (a focused list's selection) */
+    if ([old isKindOfClass:[NSView class]]) [(NSView *)old setNeedsDisplay:YES];
+    if ([_firstResponderView isKindOfClass:[NSView class]]) [(NSView *)_firstResponderView setNeedsDisplay:YES];
+    _changingFirstResponder = NO;
+}
+
+- (BOOL)makeFirstResponder:(NSResponder *)responder {
+    if (responder && responder != self && [responder isKindOfClass:[NSView class]] && ![responder acceptsFirstResponder]) {
+        return NO;
+    }
+    [self _setFirstResponderInternal:responder];
+    _changingFirstResponder = YES;
+    if (_firstResponderView && [_firstResponderView isKindOfClass:[NSView class]]) {
+        GtkWidget *w = [(NSView *)_firstResponderView _gtkWidget];
+        if (w) {
+            gtk_widget_grab_focus(w);
+        }
+    } else if (_gtkWindow) {
+        gtk_window_set_focus(GTK_WINDOW(_gtkWindow), NULL);
+    }
+    _changingFirstResponder = NO;
+    return YES;
+}
+
+/* Closing hides the window instead of destroying its GTK window, so the same NSWindow can be shown again:
+   window controllers keep their window (releasedWhenClosed = NO) and call showWindow: later. */
+- (void)close {
+    if (_sheetParent) {
+        [_sheetParent endSheet:self returnCode:NSModalResponseStop];
+        return;
+    }
+    if (!_gtkWindow || !gtk_widget_get_visible(_gtkWindow)) return;
+    [self _endAllSheets];
+    if (_countedOpen) {
+        _countedOpen = NO;
+        if (!_CRAppWindowClosed()) {
+            _countedOpen = YES;
+            return;
+        }
+    }
+    NSNotification *note = [NSNotification notificationWithName:NSWindowWillCloseNotification object:self];
+    id delegate = self.delegate;
+    if ([delegate respondsToSelector:@selector(windowWillClose:)]) {
+        [delegate windowWillClose:note];
+    }
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowWillCloseNotification object:self];
+    if (_gtkWindow) {
+        gtk_widget_set_visible(_gtkWindow, FALSE);
+    }
+}
+
+- (void)performClose:(id)sender {
+    NSWindow *sheetWindow = self.attachedSheet;
+    if (sheetWindow) {
+        /* As on macOS, a window with a sheet cannot be closed: the sheet has to be answered first */
+        if (sheetWindow->_gtkWindow) gtk_window_present(GTK_WINDOW(sheetWindow->_gtkWindow));
+        return;
+    }
+    if (_sheetParent) {
+        [self _dismissAsSheet];
+        return;
+    }
+    id delegate = self.delegate;
+    if ([delegate respondsToSelector:@selector(windowShouldClose:)] && ![delegate windowShouldClose:self]) {
+        return;
+    }
+    (void)sender;
+    [self close];
+}
+
+/* The Window and View menu actions. Whether they happen is up to the window manager. */
+- (void)performMiniaturize:(id)sender {
+    (void)sender;
+    if (_gtkWindow) gtk_window_minimize(GTK_WINDOW(_gtkWindow));
+}
+
+- (void)performZoom:(id)sender {
+    (void)sender;
+    if (!_gtkWindow) return;
+    if (gtk_window_is_maximized(GTK_WINDOW(_gtkWindow))) gtk_window_unmaximize(GTK_WINDOW(_gtkWindow));
+    else gtk_window_maximize(GTK_WINDOW(_gtkWindow));
+}
+
+- (void)toggleFullScreen:(id)sender {
+    (void)sender;
+    if (!_gtkWindow) return;
+    if (gtk_window_is_fullscreen(GTK_WINDOW(_gtkWindow))) gtk_window_unfullscreen(GTK_WINDOW(_gtkWindow));
+    else gtk_window_fullscreen(GTK_WINDOW(_gtkWindow));
+}
+
+@end

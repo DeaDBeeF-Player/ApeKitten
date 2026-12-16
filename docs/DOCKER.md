@@ -8,7 +8,7 @@
 
 ## Persistent Dev Container
 
-Use `docker/dev.sh` to keep a single `appkit-linux-dev` container running in the background (`sleep infinity` with the repo bind-mounted at `/work`) instead of starting a new container on every build/test:
+Use `docker/dev.sh` to keep a single `apekitten-dev` container running in the background (`sleep infinity` with the repo bind-mounted at `/work`) instead of starting a new container on every build/test:
 
 ```sh
 ./docker/dev.sh up                  # build image if needed & start persistent container
@@ -32,6 +32,6 @@ Run all unit tests (`tests/`) and the `hello-alert` smoke test inside the persis
 - `runtime/` provides ARC-compatible `<objc/objc.h>` and `<objc/runtime.h>` headers plus a minimal `gnustep-2.0` ABI runtime (`objc_runtime.c` + `objc_msgSend_aarch64.S`).
 - Under `-fobjc-runtime=gnustep-2.0` on 64-bit, Clang emits:
   - `NSConstantString` static structs for string literals longer than 8 bytes.
-  - Tagged small-object pointers (tag `4`, 7-bit packed ASCII) for short string literals (`<= 8` ASCII chars, e.g., `@"OK"`), handled by `_NSTinyString` in `Criollo/Foundation/Foundation.m`.
+  - Tagged small-object pointers (tag `4`, 7-bit packed ASCII) for short string literals (`<= 8` ASCII chars, e.g., `@"OK"`), handled by `_NSTinyString` in `ApeKitten/Foundation/Foundation.m`.
 - Installed in the Docker image: `clang`, `cmake`, `ninja-build`, `git`, `libblocksruntime-dev`, `libcurl4-openssl-dev`, `ca-certificates`, `libgtk-4-dev`, `xvfb`, `scrot`, `make`, `pkg-config`, plus `swift-corelibs-libdispatch` (Apache-2.0, built from source into `/usr/local`).
-- `make test` runs `criollo-tests` under `xvfb-run -a` when `DISPLAY` is unset, verifying real GTK4 windows and dialogs headlessly.
+- `make test` runs `apekitten-tests` under `xvfb-run -a` when `DISPLAY` is unset, verifying real GTK4 windows and dialogs headlessly.

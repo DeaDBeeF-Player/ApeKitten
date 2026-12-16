@@ -1,5 +1,5 @@
 CC := clang
-OBJCFLAGS := -fobjc-arc -fblocks -fobjc-runtime=gnustep-2.0 -Iruntime -ICriollo -I/usr/local/include -Wall -Wextra
+OBJCFLAGS := -fobjc-arc -fblocks -fobjc-runtime=gnustep-2.0 -Iruntime -IApeKitten -I/usr/local/include -Wall -Wextra
 CFLAGS := -Iruntime -I/usr/local/include -Wall -Wextra
 GTK_CFLAGS := $(shell pkg-config --cflags gtk4)
 GTK_LIBS := $(shell pkg-config --libs gtk4) -L/usr/local/lib -Wl,-rpath,/usr/local/lib -ldispatch -lBlocksRuntime -lcurl -lpthread -lm
@@ -9,7 +9,7 @@ TARGET := $(BUILD_DIR)/hello-alert
 SINE_TARGET := $(BUILD_DIR)/sine-wave
 IMAGE_TARGET := $(BUILD_DIR)/image-loader
 KITCHEN_TARGET := $(BUILD_DIR)/kitchen-sink
-TEST_TARGET := $(BUILD_DIR)/criollo-tests
+TEST_TARGET := $(BUILD_DIR)/apekitten-tests
 
 CORE_OBJS := \
 	$(BUILD_DIR)/objc_runtime.o \
@@ -67,64 +67,64 @@ $(BUILD_DIR)/objc_msgSend_aarch64.o: runtime/objc_msgSend_aarch64.S | $(BUILD_DI
 $(BUILD_DIR)/dispatch_glib_bridge.o: runtime/dispatch_glib_bridge.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/Foundation.o: Criollo/Foundation/Foundation.m | $(BUILD_DIR)
+$(BUILD_DIR)/Foundation.o: ApeKitten/Foundation/Foundation.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/NSCollections.o: Criollo/Foundation/NSCollections.m | $(BUILD_DIR)
+$(BUILD_DIR)/NSCollections.o: ApeKitten/Foundation/NSCollections.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/NSServices.o: Criollo/Foundation/NSServices.m | $(BUILD_DIR)
+$(BUILD_DIR)/NSServices.o: ApeKitten/Foundation/NSServices.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/NSKeyedArchiver.o: Criollo/Foundation/NSKeyedArchiver.m | $(BUILD_DIR)
+$(BUILD_DIR)/NSKeyedArchiver.o: ApeKitten/Foundation/NSKeyedArchiver.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/NSFoundationNet.o: Criollo/Foundation/NSFoundationNet.m | $(BUILD_DIR)
+$(BUILD_DIR)/NSFoundationNet.o: ApeKitten/Foundation/NSFoundationNet.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/NSExtra.o: Criollo/Foundation/NSExtra.m | $(BUILD_DIR)
+$(BUILD_DIR)/NSExtra.o: ApeKitten/Foundation/NSExtra.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/NSKeyValueObserving.o: Criollo/Foundation/NSKeyValueObserving.m | $(BUILD_DIR)
+$(BUILD_DIR)/NSKeyValueObserving.o: ApeKitten/Foundation/NSKeyValueObserving.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/CoreGraphics.o: Criollo/CoreGraphics/CoreGraphics.m | $(BUILD_DIR)
+$(BUILD_DIR)/CoreGraphics.o: ApeKitten/CoreGraphics/CoreGraphics.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/Metal.o: Criollo/Metal/Metal.m | $(BUILD_DIR)
+$(BUILD_DIR)/Metal.o: ApeKitten/Metal/Metal.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/QuartzCore.o: Criollo/QuartzCore/QuartzCore.m | $(BUILD_DIR)
+$(BUILD_DIR)/QuartzCore.o: ApeKitten/QuartzCore/QuartzCore.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/MediaPlayer.o: Criollo/MediaPlayer/MediaPlayer.m | $(BUILD_DIR)
+$(BUILD_DIR)/MediaPlayer.o: ApeKitten/MediaPlayer/MediaPlayer.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/CoreImage.o: Criollo/CoreImage/CoreImage.m | $(BUILD_DIR)
+$(BUILD_DIR)/CoreImage.o: ApeKitten/CoreImage/CoreImage.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/UniformTypeIdentifiers.o: Criollo/UniformTypeIdentifiers/UniformTypeIdentifiers.m | $(BUILD_DIR)
+$(BUILD_DIR)/UniformTypeIdentifiers.o: ApeKitten/UniformTypeIdentifiers/UniformTypeIdentifiers.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/NSGraphics.o: Criollo/AppKit/NSGraphics.m | $(BUILD_DIR)
+$(BUILD_DIR)/NSGraphics.o: ApeKitten/AppKit/NSGraphics.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/NSView.o: Criollo/AppKit/NSView.m | $(BUILD_DIR)
+$(BUILD_DIR)/NSView.o: ApeKitten/AppKit/NSView.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/NSWidgets.o: Criollo/AppKit/NSWidgets.m | $(BUILD_DIR)
+$(BUILD_DIR)/NSWidgets.o: ApeKitten/AppKit/NSWidgets.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/NSAppKitCore.o: Criollo/AppKit/NSAppKitCore.m | $(BUILD_DIR)
+$(BUILD_DIR)/NSAppKitCore.o: ApeKitten/AppKit/NSAppKitCore.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/NSAppKitExtra.o: Criollo/AppKit/NSAppKitExtra.m | $(BUILD_DIR)
+$(BUILD_DIR)/NSAppKitExtra.o: ApeKitten/AppKit/NSAppKitExtra.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/NSAppKitCompat.o: Criollo/AppKit/NSAppKitCompat.m | $(BUILD_DIR)
+$(BUILD_DIR)/NSAppKitCompat.o: ApeKitten/AppKit/NSAppKitCompat.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/AppKit.o: Criollo/AppKit/AppKit.m | $(BUILD_DIR)
+$(BUILD_DIR)/AppKit.o: ApeKitten/AppKit/AppKit.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/main.o: examples/hello-alert/main.m | $(BUILD_DIR)

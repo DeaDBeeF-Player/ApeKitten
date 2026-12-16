@@ -1,0 +1,28 @@
+#ifndef APEKITTEN_APPKIT_NSBEZIERPATH_H
+#define APEKITTEN_APPKIT_NSBEZIERPATH_H
+
+#import <Foundation/Foundation.h>
+
+@interface NSBezierPath : NSObject
+
+@property (nonatomic, assign) CGFloat lineWidth;
+@property (class, nonatomic, assign) CGFloat defaultLineWidth;
+
++ (NSBezierPath *)bezierPath;
++ (NSBezierPath *)bezierPathWithRect:(NSRect)rect;
++ (NSBezierPath *)bezierPathWithRoundedRect:(NSRect)rect xRadius:(CGFloat)xRadius yRadius:(CGFloat)yRadius;
++ (NSBezierPath *)bezierPathWithOvalInRect:(NSRect)rect;
++ (void)fillRect:(NSRect)rect;
++ (void)strokeRect:(NSRect)rect;
++ (void)strokeLineFromPoint:(NSPoint)point1 toPoint:(NSPoint)point2;
+
+- (void)moveToPoint:(NSPoint)point;
+- (void)lineToPoint:(NSPoint)point;
+- (void)appendBezierPathWithRect:(NSRect)rect;
+- (void)setClip;
+- (void)stroke;
+- (void)fill;
+
+@end
+
+#endif /* APEKITTEN_APPKIT_NSBEZIERPATH_H */

@@ -2,8 +2,8 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-IMAGE_NAME="appkit-linux"
-CONTAINER_NAME="appkit-linux-dev"
+IMAGE_NAME="apekitten"
+CONTAINER_NAME="apekitten-dev"
 PLATFORM="linux/arm64"
 
 ensure_image() {

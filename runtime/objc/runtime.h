@@ -1,5 +1,5 @@
-#ifndef APPKITLINUX_OBJC_RUNTIME_H
-#define APPKITLINUX_OBJC_RUNTIME_H
+#ifndef APEKITTEN_OBJC_RUNTIME_H
+#define APEKITTEN_OBJC_RUNTIME_H
 
 #include <objc/objc.h>
 #include <stddef.h>
@@ -33,4 +33,4 @@ int objc_sync_enter(id obj);
 int objc_sync_exit(id obj);
 void objc_enumerationMutation(id obj);
 
-#endif /* APPKITLINUX_OBJC_RUNTIME_H */
+#endif /* APEKITTEN_OBJC_RUNTIME_H */

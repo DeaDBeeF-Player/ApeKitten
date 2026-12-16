@@ -81,7 +81,7 @@ static NSImage *makeCircleIcon(NSColor *fillColor, BOOL isNote) {
 
     NSMenuItem *helpRoot = [[NSMenuItem alloc] initWithTitle:@"Help" action:NULL keyEquivalent:@""];
     NSMenu *helpMenu = [[NSMenu alloc] initWithTitle:@"Help"];
-    NSMenuItem *aboutItem = [helpMenu addItemWithTitle:@"About Criollo Showcase" action:@selector(showAlertAction:) keyEquivalent:@""];
+    NSMenuItem *aboutItem = [helpMenu addItemWithTitle:@"About ApeKitten Showcase" action:@selector(showAlertAction:) keyEquivalent:@""];
     aboutItem.target = self;
     helpRoot.submenu = helpMenu;
     [mainMenu addItem:helpRoot];
@@ -113,7 +113,7 @@ static NSImage *makeCircleIcon(NSColor *fillColor, BOOL isNote) {
                                                         NSWindowStyleMaskResizable
                                                 backing:NSBackingStoreBuffered
                                                   defer:NO];
-    self.window.title = @"Criollo Showcase";
+    self.window.title = @"ApeKitten Showcase";
 
     NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"ShowcaseToolbar"];
     toolbar.delegate = self;
@@ -218,7 +218,7 @@ static NSImage *makeCircleIcon(NSColor *fillColor, BOOL isNote) {
 - (void)showAlertAction:(id)sender {
     (void)sender;
     NSAlert *alert = [[NSAlert alloc] init];
-    alert.messageText = @"Criollo Showcase";
+    alert.messageText = @"ApeKitten Showcase";
     alert.informativeText = @"Native Objective-C AppKit running on Linux with GTK4.";
     [alert addButtonWithTitle:@"OK"];
     [alert runModal];

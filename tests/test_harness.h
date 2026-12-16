@@ -1,5 +1,5 @@
-#ifndef APPKITLINUX_TEST_HARNESS_H
-#define APPKITLINUX_TEST_HARNESS_H
+#ifndef APEKITTEN_TEST_HARNESS_H
+#define APEKITTEN_TEST_HARNESS_H
 
 #include <stdio.h>
 #include <string.h>
@@ -63,4 +63,4 @@ extern int g_current_test_failed;
     } \
 } while (0)
 
-#endif /* APPKITLINUX_TEST_HARNESS_H */
+#endif /* APEKITTEN_TEST_HARNESS_H */

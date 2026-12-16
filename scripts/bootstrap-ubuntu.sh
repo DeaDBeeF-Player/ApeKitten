@@ -3,10 +3,10 @@ set -euo pipefail
 
 ARCH="$(uname -m)"
 if [ "$ARCH" != "aarch64" ]; then
-    echo "Warning: current architecture is '$ARCH'. Criollo's objc_msgSend trampoline currently targets aarch64." >&2
+    echo "Warning: current architecture is '$ARCH'. ApeKitten's objc_msgSend trampoline currently targets aarch64." >&2
 fi
 
-echo "Installing AppKitLinux build & runtime dependencies via apt..."
+echo "Installing ApeKitten build & runtime dependencies via apt..."
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
     clang \

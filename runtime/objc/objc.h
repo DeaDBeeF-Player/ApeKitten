@@ -1,5 +1,5 @@
-#ifndef APPKITLINUX_OBJC_OBJC_H
-#define APPKITLINUX_OBJC_OBJC_H
+#ifndef APEKITTEN_OBJC_OBJC_H
+#define APEKITTEN_OBJC_OBJC_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -34,4 +34,4 @@ typedef bool BOOL;
 #define nil ((void *)0)
 #endif
 
-#endif /* APPKITLINUX_OBJC_OBJC_H */
+#endif /* APEKITTEN_OBJC_OBJC_H */

@@ -6,7 +6,7 @@
 #import "test_harness.h"
 #include <stdlib.h>
 #include <sys/wait.h>
-#include "../Criollo/AppKit/CRCassowary.h"
+#include "../ApeKitten/AppKit/CRCassowary.h"
 
 static void pump_events(int iterations) {
     for (int i = 0; i < iterations; i++) {
@@ -29,7 +29,7 @@ static GtkWidget *find_check_button(GtkWidget *w);
 
 static void find_and_click_button(GtkWidget *w, int target_resp) {
     if (GTK_IS_BUTTON(w)) {
-        gpointer respPtr = g_object_get_data(G_OBJECT(w), "criollo-response-id");
+        gpointer respPtr = g_object_get_data(G_OBJECT(w), "apekitten-response-id");
         if ((int)(intptr_t)respPtr == target_resp) {
             g_signal_emit_by_name(w, "clicked");
             return;
@@ -46,13 +46,13 @@ static gboolean probe_and_respond_cb(gpointer user_data) {
     guint n = g_list_model_get_n_items(toplevels);
     for (guint i = 0; i < n; i++) {
         GtkWidget *w = GTK_WIDGET(g_list_model_get_item(toplevels, i));
-        const char *primary = g_object_get_data(G_OBJECT(w), "criollo-alert-primary");
+        const char *primary = g_object_get_data(G_OBJECT(w), "apekitten-alert-primary");
         if (primary && gtk_widget_get_mapped(w)) { /* not the hidden window of an ended sheet */
             if (probe->check_suppression) {
                 GtkWidget *check = find_check_button(w);
                 if (check) gtk_check_button_set_active(GTK_CHECK_BUTTON(check), TRUE);
             }
-            const char *secondary = g_object_get_data(G_OBJECT(w), "criollo-alert-secondary");
+            const char *secondary = g_object_get_data(G_OBJECT(w), "apekitten-alert-secondary");
             snprintf(probe->primary_text, sizeof(probe->primary_text), "%s", primary);
             if (secondary) {
                 snprintf(probe->secondary_text, sizeof(probe->secondary_text), "%s", secondary);
@@ -282,7 +282,7 @@ static void test_window_stack_slider_and_cairo_draw(void) {
 static void test_autolayout_url_session_and_imageview(void) {
     [NSApplication sharedApplication];
 
-    const char *tmpPath = "/tmp/criollo_test_img.png";
+    const char *tmpPath = "/tmp/apekitten_test_img.png";
     cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 64, 48);
     cairo_t *cr = cairo_create(surf);
     cairo_set_source_rgb(cr, 0.2, 0.7, 0.9);
@@ -342,7 +342,7 @@ static void test_autolayout_url_session_and_imageview(void) {
     ASSERT_TRUE(iv.frame.size.height > 100.0);
 
     __block int done = 0;
-    NSURL *url = [NSURL URLWithString:@"file:///tmp/criollo_test_img.png"];
+    NSURL *url = [NSURL URLWithString:@"file:///tmp/apekitten_test_img.png"];
     ASSERT_STR_EQ([url.scheme UTF8String], "file");
 
     [spinner startAnimation:nil];
@@ -1222,7 +1222,7 @@ static void test_nsalert_sheet(void) {
     NSWindow *sheet = parent.attachedSheet;
     ASSERT_TRUE(sheet != nil);
     ASSERT_TRUE(gtk_window_get_modal(GTK_WIN(sheet)));
-    ASSERT_STR_EQ(g_object_get_data(G_OBJECT(GTK_WIN(sheet)), "criollo-alert-primary"), "Save changes?");
+    ASSERT_STR_EQ(g_object_get_data(G_OBJECT(GTK_WIN(sheet)), "apekitten-alert-primary"), "Save changes?");
     find_and_click_button([sheet _gtkWindowWidget], (int)NSAlertSecondButtonReturn);
     ASSERT_EQ(calls, 1);
     ASSERT_EQ(code, NSAlertSecondButtonReturn);

@@ -87,9 +87,9 @@ static void test_nsstring_tiny_literals(void) {
 }
 
 static void test_nsstring_constant_literals(void) {
-    NSString *s = @"Hello from AppKitLinux";
-    ASSERT_EQ([s length], 22);
-    ASSERT_STR_EQ([s UTF8String], "Hello from AppKitLinux");
+    NSString *s = @"Hello from ApeKitten";
+    ASSERT_EQ([s length], 20);
+    ASSERT_STR_EQ([s UTF8String], "Hello from ApeKitten");
 }
 
 static void test_nsstring_heap_strings(void) {
@@ -224,7 +224,7 @@ static void test_keyed_archiver_roundtrip(void) {
 }
 
 static void test_user_defaults_persistence(void) {
-    NSString *suite = @"criollo_test_suite_persist";
+    NSString *suite = @"apekitten_test_suite_persist";
     NSUserDefaults *ud1 = [[NSUserDefaults alloc] initWithSuiteName:suite];
     [ud1 registerDefaults:@{ @"fallbackKey": @"defaultVal" }];
     ASSERT_STR_EQ([[ud1 stringForKey:@"fallbackKey"] UTF8String], "defaultVal");

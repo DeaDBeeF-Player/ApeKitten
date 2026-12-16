@@ -13,7 +13,7 @@ static void test_dispatch_once_and_serial_sync(void) {
     }
     ASSERT_EQ(onceCount, 1);
 
-    dispatch_queue_t serial = dispatch_queue_create("com.criollo.test.serial", DISPATCH_QUEUE_SERIAL);
+    dispatch_queue_t serial = dispatch_queue_create("com.apekitten.test.serial", DISPATCH_QUEUE_SERIAL);
     __block int acc = 0;
     for (int i = 1; i <= 10; i++) {
         dispatch_async(serial, ^{
@@ -66,7 +66,7 @@ static void test_dispatch_main_queue_and_after_on_glib(void) {
 }
 
 static void test_dispatch_block_cancel(void) {
-    dispatch_queue_t q = dispatch_queue_create("com.criollo.test.cancel", DISPATCH_QUEUE_SERIAL);
+    dispatch_queue_t q = dispatch_queue_create("com.apekitten.test.cancel", DISPATCH_QUEUE_SERIAL);
     dispatch_semaphore_t gate = dispatch_semaphore_create(0);
     __block int cancelledRan = 0;
 

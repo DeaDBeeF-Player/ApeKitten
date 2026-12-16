@@ -9,7 +9,7 @@ int main(int argc, const char *argv[]) {
         [NSApplication sharedApplication];
 
         NSAlert *alert = [[NSAlert alloc] init];
-        alert.messageText = @"Hello from AppKitLinux";
+        alert.messageText = @"Hello from ApeKitten";
         alert.informativeText = @"This NSAlert is running on Linux with ARC and Foundation.";
         [alert addButtonWithTitle:@"OK"];
         [alert runModal];
