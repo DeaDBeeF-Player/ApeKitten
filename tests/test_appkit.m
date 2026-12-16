@@ -805,6 +805,54 @@ static void test_coregraphics_compat_and_framework_stubs(void) {
     ASSERT_STR_EQ([flacType.preferredFilenameExtension UTF8String], "flac");
 }
 
+/* The first label or entry showing the given text */
+static GtkWidget *find_text_widget(GtkWidget *w, const char *text) {
+    if (GTK_IS_LABEL(w) && strcmp(gtk_label_get_text(GTK_LABEL(w)), text) == 0) return w;
+    if (GTK_IS_ENTRY(w) && strcmp(gtk_editable_get_text(GTK_EDITABLE(w)), text) == 0) return w;
+    for (GtkWidget *c = gtk_widget_get_first_child(w); c != NULL; c = gtk_widget_get_next_sibling(c)) {
+        GtkWidget *found = find_text_widget(c, text);
+        if (found) return found;
+    }
+    return NULL;
+}
+
+/* Window y of the first text baseline; controls centre their text in extra height */
+static double first_baseline_y(GtkWidget *w) {
+    int natH = 0, natBase = -1;
+    gtk_widget_measure(w, GTK_ORIENTATION_VERTICAL, -1, NULL, &natH, NULL, &natBase);
+    graphene_rect_t bounds;
+    if (!gtk_widget_compute_bounds(w, GTK_WIDGET(gtk_widget_get_root(w)), &bounds)) return -1000.0;
+    return bounds.origin.y + natBase + (bounds.size.height - natH) / 2.0;
+}
+
+static void test_grid_first_baseline_alignment(void) {
+    [NSApplication sharedApplication];
+
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0.0, 0.0, 400.0, 180.0)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    NSTextField *label = [NSTextField labelWithString:@"First line\nSecond"];
+    NSTextField *field = [NSTextField textFieldWithString:@"value"];
+    NSGridView *grid = [NSGridView gridViewWithViews:@[ @[ label, field ] ]];
+    grid.rowAlignment = NSGridRowAlignmentFirstBaseline;
+    window.contentView = grid;
+    [window makeKeyAndOrderFront:nil];
+    pump_events(10);
+
+    GtkWidget *gtkLabel = NULL, *gtkEntry = NULL;
+    GListModel *toplevels = gtk_window_get_toplevels();
+    for (guint i = 0; i < g_list_model_get_n_items(toplevels) && !gtkEntry; i++) {
+        GtkWidget *w = GTK_WIDGET(g_list_model_get_item(toplevels, i));
+        gtkLabel = find_text_widget(w, "First line\nSecond");
+        gtkEntry = find_text_widget(w, "value");
+        g_object_unref(w);
+    }
+    ASSERT_TRUE(gtkLabel != NULL && gtkEntry != NULL);
+    ASSERT_DOUBLE_EQ(first_baseline_y(gtkLabel), first_baseline_y(gtkEntry), 1.0);
+    /* left open: closing the last window would end the test program */
+}
+
 void run_appkit_tests(void) {
     RUN_TEST(test_nsapplication_singleton);
     RUN_TEST(test_nsalert_gtk_dialog_and_response);
@@ -816,4 +864,5 @@ void run_appkit_tests(void) {
     RUN_TEST(test_view_events_and_dnd);
     RUN_TEST(test_font_manager_color_panel_and_table_headers);
     RUN_TEST(test_coregraphics_compat_and_framework_stubs);
+    RUN_TEST(test_grid_first_baseline_alignment);
 }

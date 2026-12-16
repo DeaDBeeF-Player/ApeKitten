@@ -1,7 +1,10 @@
 #import "_CRAppKitInternal.h"
+#define CR_CASSOWARY_IMPLEMENTATION
+#import "CRCassowary.h"
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #import <stdlib.h>
+#import <math.h>
 
 /* The window a widget is in, found through its GTK root (defined with the window registry below) */
 extern NSWindow *_cr_window_for_widget(GtkWidget *widget);
@@ -16,7 +19,8 @@ typedef enum {
     _CRAnchorCenterX,
     _CRAnchorCenterY,
     _CRAnchorWidth,
-    _CRAnchorHeight
+    _CRAnchorHeight,
+    _CRAnchorFirstBaseline
 } _CRAnchorKind;
 
 @interface NSLayoutConstraint () {
@@ -25,6 +29,7 @@ typedef enum {
     _CRAnchorKind _firstKind;
     __weak NSView *_secondView;
     _CRAnchorKind _secondKind;
+    __weak NSView *_ownerView;
     CGFloat _constant;
     CGFloat _multiplier;  /* applied to the second anchor's value; 1.0 unless given */
     int _relation;        /* -1: <=, 0: ==, +1: >= */
@@ -49,21 +54,16 @@ typedef enum {
     return _active;
 }
 
-/* A constraint's constant is changed after activation to resize things (the playlist sets its content height
-   this way, which a scroll view needs to scroll): hand the new value on to GTK, or ask for a new layout. */
 - (void)setConstant:(CGFloat)constant {
     if (constant == _constant) return;
     _constant = constant;
     if (!_active) return;
     NSView *v1 = _firstView;
-    if (!_hasSecond && v1 && _relation >= 0) {
-        if (_firstKind == _CRAnchorWidth) [v1 _applyRequestedSizeWidth:(int)_constant height:-2];
-        else if (_firstKind == _CRAnchorHeight) [v1 _applyRequestedSizeWidth:-2 height:(int)_constant];
-        return;
+    if (!_hasSecond && v1) {
+        [v1 _syncSizeConstraints];
     }
-    NSView *container = v1.superview ?: _secondView.superview;
-    GtkWidget *gw = [container _gtkWidget];
-    if (gw) gtk_widget_queue_resize(gw);
+    NSView *target = _ownerView ?: (v1 ?: _secondView);
+    [target _invalidateAutoLayout];
 }
 
 - (CGFloat)constant {
@@ -71,35 +71,28 @@ typedef enum {
 }
 
 - (void)setActive:(BOOL)active {
+    if (active == _active) return;
     _active = active;
-    if (!active) {
-        return;
-    }
-
     NSView *v1 = _firstView;
     NSView *v2 = _secondView;
 
-    /* A "<= constant" size is an upper bound, not a request: the solver clamps to it.
-       "== constant" and ">= constant" both act as a GTK size request (which is a minimum). */
-    if (!_hasSecond && v1 && _relation < 0) {
-        /* Upper bound only: nothing to request. A view with a generous maximum is the usual
-           way to tell a native toolbar or stack "fill the available space", so let it expand. */
-        GtkWidget *gw = [v1 _gtkWidget];
-        if (gw && _firstKind == _CRAnchorWidth) gtk_widget_set_hexpand(gw, TRUE);
-        if (_firstKind == _CRAnchorWidth) [v1 _setMaxRequestedWidth:(int)_constant];
-        if (gw && _firstKind == _CRAnchorHeight) gtk_widget_set_vexpand(gw, TRUE);
-    } else if (!_hasSecond && v1) {
-        if (_firstKind == _CRAnchorWidth) {
-            [v1 _applyRequestedSizeWidth:(int)_constant height:-2];
-        } else if (_firstKind == _CRAnchorHeight) {
-            [v1 _applyRequestedSizeWidth:-2 height:(int)_constant];
+    if (!active) {
+        NSView *owner = _ownerView;
+        _ownerView = nil;
+        if (owner) {
+            [owner _removeConstraint:self];
         }
+        if (!_hasSecond && v1) {
+            [v1 _syncSizeConstraints];
+        }
+        [(owner ?: (v1 ?: v2)) _invalidateAutoLayout];
+        return;
     }
 
     NSView *container = nil;
-    if (v1 && v2) {
+    if (v1 && v2 && v1 != v2) {
         /* A constraint between two views belongs to their nearest common ancestor, which may be one of
-           them (a view tied to its own child is evaluated by that view itself) */
+           them (a view tied to its own child is evaluated by that view itself). */
         for (NSView *x = v1; x && !container; x = x.superview) {
             for (NSView *y = v2; y; y = y.superview) {
                 if (x == y) { container = x; break; }
@@ -107,14 +100,16 @@ typedef enum {
         }
     }
     if (!container) {
-        if (v1 && v1.superview) {
-            container = v1.superview;
-        } else if (v2 && v2.superview) {
-            container = v2.superview;
-        }
+        /* Single-view constraints (width/height == C, width == height) live directly on v1 so they
+           survive activation before v1 is added to a superview. */
+        container = v1 ?: v2;
     }
     if (container) {
+        _ownerView = container;
         [container _addConstraint:self];
+    }
+    if (!_hasSecond && v1) {
+        [v1 _syncSizeConstraints];
     }
 }
 
@@ -228,8 +223,9 @@ typedef enum {
 
 typedef struct {
     GtkWidget parent_instance;
-    void *objc_container; /* unretained back-pointer to the owning NSView */
-    gboolean has_draw;    /* the view's class overrides drawRect: */
+    void *objc_container;      /* unretained back-pointer to the owning NSView */
+    gboolean has_draw;         /* the view's class overrides drawRect: */
+    gboolean has_custom_layout;/* the view's class overrides _layoutSubviewsWidth:height: */
 } _CRAutoLayoutGtkWidget;
 
 static GType _cr_auto_layout_gtk_widget_get_type(void);
@@ -254,6 +250,10 @@ static BOOL _cr_widget_is_view_container(GtkWidget *w);
         _designFrame = frameRect;
         _requestedWidth = -1;
         _requestedHeight = -1;
+        _huggingH = NSLayoutPriorityDefaultLow;
+        _huggingV = NSLayoutPriorityDefaultLow;
+        _compressionResistanceH = NSLayoutPriorityDefaultHigh;
+        _compressionResistanceV = NSLayoutPriorityDefaultHigh;
         _translatesAutoresizingMaskIntoConstraints = YES;
         _subviews = [NSMutableArray array];
 
@@ -666,6 +666,8 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
     custom->objc_container = (__bridge void *)self;
     custom->has_draw = (class_getMethodImplementation(object_getClass(self), @selector(drawRect:)) !=
                         class_getMethodImplementation([NSView class], @selector(drawRect:)));
+    custom->has_custom_layout = (class_getMethodImplementation(object_getClass(self), @selector(_layoutSubviewsWidth:height:)) !=
+                                 class_getMethodImplementation([NSView class], @selector(_layoutSubviewsWidth:height:)));
     GtkWidget *area = GTK_WIDGET(custom);
     gtk_widget_set_focusable(area, TRUE);
 
@@ -770,10 +772,12 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
 }
 - (NSEdgeInsets)safeAreaInsets { return NSEdgeInsetsMake(0, 0, 0, 0); }
 - (void)setHidden:(BOOL)hidden {
+    if (_hidden == hidden) return;
     _hidden = hidden;
     if (_gtkWidget) {
         gtk_widget_set_visible(_gtkWidget, hidden ? FALSE : TRUE);
     }
+    [self _invalidateAutoLayout];
 }
 
 - (void)addSubview:(NSView *)view {
@@ -791,8 +795,8 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
     GtkWidget *child = [view _gtkWidget];
     if (child && _cr_widget_is_view_container(_gtkWidget) && gtk_widget_get_parent(child) == NULL) {
         gtk_widget_set_parent(child, _gtkWidget);
-        gtk_widget_queue_allocate(_gtkWidget);
     }
+    [self _invalidateAutoLayout];
 }
 
 - (void)addSubview:(NSView *)view positioned:(NSInteger)place relativeTo:(NSView *)otherView {
@@ -807,11 +811,15 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
     if (sv->_subviews) {
         [sv->_subviews removeObject:self];
     }
-    if (sv->_layoutConstraints) {
-        for (NSInteger i = (NSInteger)sv->_layoutConstraints.count - 1; i >= 0; i--) {
-            NSLayoutConstraint *c = sv->_layoutConstraints[(NSUInteger)i];
+    /* Remove any constraints referencing this view from ancestors */
+    for (NSView *anc = sv; anc; anc = anc->_superview) {
+        if (!anc->_layoutConstraints) continue;
+        for (NSInteger i = (NSInteger)anc->_layoutConstraints.count - 1; i >= 0; i--) {
+            NSLayoutConstraint *c = anc->_layoutConstraints[(NSUInteger)i];
             if (c->_firstView == self || c->_secondView == self) {
-                [sv->_layoutConstraints removeObjectAtIndex:(NSUInteger)i];
+                c->_active = NO;
+                c->_ownerView = nil;
+                [anc->_layoutConstraints removeObjectAtIndex:(NSUInteger)i];
             }
         }
     }
@@ -826,6 +834,8 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
         }
     }
     _superview = nil;
+    _hasSolvedLayout = NO;
+    [sv _invalidateAutoLayout];
 }
 
 - (void)setNeedsDisplayInRect:(NSRect)invalidRect {
@@ -835,7 +845,7 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
 
 - (void)layout {}
 - (void)layoutSubtreeIfNeeded { [self layout]; }
-- (void)invalidateIntrinsicContentSize {}
+- (void)invalidateIntrinsicContentSize { [self _invalidateAutoLayout]; }
 - (void)setFrameSize:(NSSize)newSize {
     _frame.size = newSize;
 }
@@ -990,18 +1000,53 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
     if (outH) *outH = h;
 }
 
-- (void)setContentHuggingPriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation {
-    if (!_gtkWidget) return;
-    if (priority < NSLayoutPriorityDefaultLow) {
-        if (orientation == NSLayoutConstraintOrientationHorizontal) {
-            gtk_widget_set_hexpand(_gtkWidget, TRUE);
-        } else {
-            gtk_widget_set_vexpand(_gtkWidget, TRUE);
+- (void)_syncSizeConstraints {
+    int reqW = -1, reqH = -1, maxW = 0;
+    NSSize intrinsic = [self intrinsicContentSize];
+    if (intrinsic.width > 0.0) reqW = (int)intrinsic.width;
+    if (intrinsic.height > 0.0) reqH = (int)intrinsic.height;
+
+    if (_layoutConstraints) {
+        for (NSLayoutConstraint *c in _layoutConstraints) {
+            if (!c->_active || c->_hasSecond || c->_firstView != self) continue;
+            if (c->_firstKind == _CRAnchorWidth) {
+                if (c->_relation < 0) {
+                    int bound = (int)c->_constant;
+                    if (bound > 0 && (maxW == 0 || bound < maxW)) maxW = bound;
+                } else if (c->_relation >= 0) {
+                    int val = (int)c->_constant;
+                    if (val > reqW) reqW = val;
+                }
+            } else if (c->_firstKind == _CRAnchorHeight) {
+                if (c->_relation >= 0) {
+                    int val = (int)c->_constant;
+                    if (val > reqH) reqH = val;
+                }
+            }
         }
     }
+    _maxRequestedWidth = maxW;
+    if (reqW != _requestedWidth || reqH != _requestedHeight) {
+        [self _applyRequestedSizeWidth:reqW height:reqH];
+    }
 }
+
+- (void)setContentHuggingPriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation {
+    if (orientation == NSLayoutConstraintOrientationHorizontal) {
+        _huggingH = priority;
+    } else {
+        _huggingV = priority;
+    }
+    [self _invalidateAutoLayout];
+}
+
 - (void)setContentCompressionResistancePriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation {
-    (void)priority; (void)orientation;
+    if (orientation == NSLayoutConstraintOrientationHorizontal) {
+        _compressionResistanceH = priority;
+    } else {
+        _compressionResistanceV = priority;
+    }
+    [self _invalidateAutoLayout];
 }
 
 - (NSRect)frame { return _frame; }
@@ -1030,6 +1075,14 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
 }
 
 - (NSSize)fittingSize {
+    if (_gtkWidget && _cr_widget_is_view_container(_gtkWidget) &&
+        !((_CRAutoLayoutGtkWidget *)_gtkWidget)->has_custom_layout &&
+        (_subviews.count > 0 || _layoutConstraints.count > 0)) {
+        int minW = 0, natW = 0, minH = 0, natH = 0;
+        gtk_widget_measure(_gtkWidget, GTK_ORIENTATION_HORIZONTAL, -1, &minW, &natW, NULL, NULL);
+        gtk_widget_measure(_gtkWidget, GTK_ORIENTATION_VERTICAL, natW > 0 ? natW : -1, &minH, &natH, NULL, NULL);
+        return NSMakeSize((CGFloat)natW, (CGFloat)natH);
+    }
     int w = 0, h = 0;
     [self _preferredAutoLayoutSizeWidth:&w height:&h];
     return NSMakeSize((CGFloat)w, (CGFloat)h);
@@ -1064,7 +1117,7 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
 - (NSLayoutYAxisAnchor *)bottomAnchor { return [self _yAnchor:_CRAnchorBottom]; }
 - (NSLayoutXAxisAnchor *)centerXAnchor { return [self _xAnchor:_CRAnchorCenterX]; }
 - (NSLayoutYAxisAnchor *)centerYAnchor { return [self _yAnchor:_CRAnchorCenterY]; }
-- (NSLayoutYAxisAnchor *)firstBaselineAnchor { return [self _yAnchor:_CRAnchorCenterY]; }
+- (NSLayoutYAxisAnchor *)firstBaselineAnchor { return [self _yAnchor:_CRAnchorFirstBaseline]; }
 - (NSLayoutYAxisAnchor *)lastBaselineAnchor { return [self _yAnchor:_CRAnchorCenterY]; }
 - (NSLayoutDimension *)widthAnchor { return [self _dimAnchor:_CRAnchorWidth]; }
 - (NSLayoutDimension *)heightAnchor { return [self _dimAnchor:_CRAnchorHeight]; }
@@ -1331,7 +1384,7 @@ static void _cr_release_object_ptr(void *p) { if (p) (void)CFBridgingRelease(p);
 
 @end
 
-/* --- Custom GTK4 Widget for Auto Layout Container (zero resize loops!) --- */
+/* --- Custom GTK4 Widget for Auto Layout Container (Cassowary-driven) --- */
 
 typedef struct {
     GtkWidgetClass parent_class;
@@ -1339,15 +1392,26 @@ typedef struct {
 
 G_DEFINE_TYPE(_CRAutoLayoutGtkWidget, _cr_auto_layout_gtk_widget, GTK_TYPE_WIDGET)
 
-/* Height a view needs for its constraint chains, without allocating anything (see the solver below) */
-@interface NSView (CRFitting)
-- (int)_fittingHeightForWidth:(int)width;
-@end
+static BOOL _cr_widget_is_al_root(GtkWidget *widget) {
+    if (!widget) return NO;
+    GtkWidget *parent = gtk_widget_get_parent(widget);
+    if (!parent || !_cr_widget_is_view_container(parent)) return YES;
+    return ((_CRAutoLayoutGtkWidget *)parent)->has_custom_layout ? YES : NO;
+}
+
+/* Forward declarations of Cassowary tree solver entry points (defined below) */
+static void _cr_al_measure_tree(NSView *root, GtkOrientation orientation, int for_size,
+                                int *outMin, int *outNat);
+static void _cr_al_allocate_tree(NSView *root, int W, int H);
+static void _cr_al_allocate_solved_children(NSView *parent);
 
 static GtkSizeRequestMode _cr_al_get_request_mode(GtkWidget *widget) {
-    GtkWidget *parent = gtk_widget_get_parent(widget);
-    if (parent && GTK_IS_VIEWPORT(parent)) {
-        return GTK_SIZE_REQUEST_HEIGHT_FOR_WIDTH;
+    _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
+    if (self->objc_container && !self->has_custom_layout && _cr_widget_is_al_root(widget)) {
+        NSView *view = (__bridge NSView *)self->objc_container;
+        if (view->_subviews.count > 0 || view->_layoutConstraints.count > 0) {
+            return GTK_SIZE_REQUEST_HEIGHT_FOR_WIDTH;
+        }
     }
     return GTK_SIZE_REQUEST_CONSTANT_SIZE;
 }
@@ -1358,40 +1422,58 @@ static void _cr_al_measure(GtkWidget *widget, GtkOrientation orientation, int fo
     *natural = 0;
     *min_baseline = -1;
     *nat_baseline = -1;
-    /* A view is generally told its size. The document view of a scroll view is the exception: GTK has to
-       learn how tall its content is, or the viewport never has anything to scroll. */
     _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
-    if (orientation == GTK_ORIENTATION_VERTICAL && self->objc_container) {
-        GtkWidget *parent = gtk_widget_get_parent(widget);
-        if (parent && GTK_IS_VIEWPORT(parent)) {
-            NSView *view = (__bridge NSView *)self->objc_container;
-            int width = for_size > 0 ? for_size : gtk_widget_get_width(parent);
-            if (width <= 0) {
-                width = (int)view.frame.size.width;
-                if (width <= 0) width = 400;
+    if (!self->objc_container || self->has_custom_layout) return;
+    if (!_cr_widget_is_al_root(widget)) return;
+
+    NSView *view = (__bridge NSView *)self->objc_container;
+    if (view->_subviews.count == 0 && view->_layoutConstraints.count == 0) {
+        NSSize intrinsic = [view intrinsicContentSize];
+        if (orientation == GTK_ORIENTATION_HORIZONTAL && intrinsic.width > 0.0) {
+            *minimum = *natural = (int)ceil(intrinsic.width);
+        } else if (orientation == GTK_ORIENTATION_VERTICAL && intrinsic.height > 0.0) {
+            *minimum = *natural = (int)ceil(intrinsic.height);
+        }
+        return;
+    }
+
+    int minSz = 0, natSz = 0;
+    _cr_al_measure_tree(view, orientation, for_size, &minSz, &natSz);
+    if (minSz < 0) minSz = 0;
+    if (natSz < minSz) natSz = minSz;
+
+    /* Inside a GtkViewport without horizontal scrolling, report minimum as natural width so
+       the viewport sizes the document to the visible width and wraps content instead of clipping. */
+    GtkWidget *parent = gtk_widget_get_parent(widget);
+    if (parent && GTK_IS_VIEWPORT(parent)) {
+        if (orientation == GTK_ORIENTATION_HORIZONTAL) {
+            NSScrollView *sv = view.enclosingScrollView;
+            if (!sv || !sv.hasHorizontalScroller) {
+                natSz = minSz;
             }
-            int need = [view _fittingHeightForWidth:width];
-            if (getenv("CRIOLLO_DEBUG_LAYOUT") && need > 0) {
-                fprintf(stderr, "[layout] document view needs %d px at width %d (viewport %d)\n",
-                        need, width, gtk_widget_get_height(parent));
-            }
-            if (need > 0) {
-                *minimum = need;
-                *natural = need;
-            }
+        } else {
+            /* Vertical inside viewport: minimum == natural so the scrollbar covers all content. */
+            minSz = natSz;
         }
     }
+
+    *minimum = minSz;
+    *natural = natSz;
 }
 
 static void _cr_al_size_allocate(GtkWidget *widget, int width, int height, int baseline) {
     (void)baseline;
     _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
-    if (self->objc_container && width > 1 && height > 1) {
+    if (self->objc_container && width > 0 && height > 0) {
         NSView *view = (__bridge NSView *)self->objc_container;
-        /* A view GTK sizes by itself (a scroll view's document view) has no allocated frame from the layout
-           code: its frame is what GTK gave it, which is what programs read to draw across the view */
         [view _noteAllocatedWidth:width height:height];
-        [view _layoutSubviewsWidth:width height:height];
+        if (self->has_custom_layout) {
+            [view _layoutSubviewsWidth:width height:height];
+        } else if (_cr_widget_is_al_root(widget)) {
+            _cr_al_allocate_tree(view, width, height);
+        } else {
+            _cr_al_allocate_solved_children(view);
+        }
     }
     for (GtkWidget *c = gtk_widget_get_first_child(widget); c; c = gtk_widget_get_next_sibling(c)) {
         if (GTK_IS_POPOVER(c)) {
@@ -1729,39 +1811,672 @@ static BOOL _cr_widget_is_view_container(GtkWidget *w) {
     return w && G_TYPE_CHECK_INSTANCE_TYPE(w, _cr_auto_layout_gtk_widget_get_type());
 }
 
-/* --- Auto Layout Solver --- */
+/* --- Unified Tree-Wide Cassowary Auto Layout Engine --- */
 
 typedef struct {
     NSView * __unsafe_unretained view;
-    int prefW, prefH;
-    int hasX, hasRight, hasCX, hasW;
-    double x, right, cx, w;
-    int hasY, hasBottom, hasCY, hasH;
-    double y, bottom, cy, h;
-    /* Far edges that another view's constraint refers to: they are pinned by that constraint
-       (possibly in reverse), so they must not be filled from the natural size */
-    int rightReferenced, bottomReferenced;
-    /* Near edges that a constraint to another view defines; they must not be derived from the far edge
-       and the natural size, or the constraint chain through them is cut short */
-    int leftConstrained, topConstrained;
-} _CRLayoutBox;
+    int parentIdx;
+    cr_var_t vL, vT, vW, vH;
+    BOOL isLeaf;
+    BOOL isWrapping;
+    BOOL hasIntrinsicW;
+    BOOL hasIntrinsicH;
+    int minW, natW, minH, natH;
+    cr_cons_t cMinH, cCrH, cHugH;
+    BOOL hasExplicitX;
+    BOOL hasExplicitY;
+    BOOL inContainer;
+    BOOL visible;
+    cr_var_t vBase; // first text baseline, made on demand; 0 when there is none
+} _CRLayoutNode;
+
+struct _CRLayoutSolveCtx {
+    cr_solver_t *solver;
+    _CRLayoutNode *nodes;
+    int count;
+    int cap;
+    BOOL isMeasure;
+};
+
+static int _cr_layout_ctx_find(_CRLayoutSolveCtx *ctx, NSView *view) {
+    for (int i = 0; i < ctx->count; i++) {
+        if (ctx->nodes[i].view == view) return i;
+    }
+    return -1;
+}
+
+void _cr_layout_ctx_get_vars(_CRLayoutSolveCtx *ctx, NSView *view,
+                             uint32_t *outL, uint32_t *outT, uint32_t *outW, uint32_t *outH) {
+    int idx = _cr_layout_ctx_find(ctx, view);
+    if (idx < 0) {
+        if (outL) *outL = 0;
+        if (outT) *outT = 0;
+        if (outW) *outW = 0;
+        if (outH) *outH = 0;
+        return;
+    }
+    if (outL) *outL = ctx->nodes[idx].vL;
+    if (outT) *outT = ctx->nodes[idx].vT;
+    if (outW) *outW = ctx->nodes[idx].vW;
+    if (outH) *outH = ctx->nodes[idx].vH;
+}
+
+uint32_t _cr_layout_ctx_new_var(_CRLayoutSolveCtx *ctx) {
+    return cr_var_new(ctx->solver);
+}
+
+int _cr_layout_ctx_add_eq(_CRLayoutSolveCtx *ctx,
+                          const uint32_t *vars, const double *coeffs, int n,
+                          double constant, int rel, double priority) {
+    if (n <= 0 || n > 16) return -1;
+    cr_term_t terms[16];
+    for (int i = 0; i < n; i++) {
+        terms[i].var = vars[i];
+        terms[i].coeff = coeffs[i];
+    }
+    cr_rel_t r = rel < 0 ? CR_LE : (rel > 0 ? CR_GE : CR_EQ);
+    return cr_add_constraint(ctx->solver, terms, n, constant, r, priority, NULL);
+}
+
+/* The variable holding the first text baseline of a view, or 0 when neither the view nor a descendant has
+   one. A container takes the baseline of its first subview that has one. */
+uint32_t _cr_layout_ctx_baseline_var(_CRLayoutSolveCtx *ctx, NSView *view) {
+    int idx = _cr_layout_ctx_find(ctx, view);
+    if (idx < 0 || !ctx->nodes[idx].visible) return 0;
+    _CRLayoutNode *nd = &ctx->nodes[idx];
+    if (nd->vBase) return nd->vBase;
+
+    GtkWidget *gw = view->_gtkWidget;
+    int minH = 0, natH = 0, minBase = -1, natBase = -1;
+    if (gw && gtk_widget_get_visible(gw)) {
+        gtk_widget_measure(gw, GTK_ORIENTATION_VERTICAL, -1, &minH, &natH, &minBase, &natBase);
+    }
+    if (natBase < 0 && natH > 0 && GTK_IS_DROP_DOWN(gw)) {
+        /* GtkDropDown reports no baseline; its text is one line, centred */
+        PangoLayout *layout = gtk_widget_create_pango_layout(gw, "x");
+        int textH = 0;
+        pango_layout_get_pixel_size(layout, NULL, &textH);
+        natBase = (natH - textH) / 2 + PANGO_PIXELS(pango_layout_get_baseline(layout));
+        g_object_unref(layout);
+    }
+    if (natBase >= 0) {
+        nd->vBase = cr_var_new(ctx->solver);
+        /* Controls centre their text in extra height. The height of a wrapping label depends on its width,
+           so there the offset is taken from the top. */
+        double heightShare = nd->isWrapping ? 0.0 : 0.5;
+        cr_term_t terms[3] = { { nd->vBase, 1.0 }, { nd->vT, -1.0 }, { nd->vH, -heightShare } };
+        cr_add_constraint(ctx->solver, terms, 3, -((double)natBase - heightShare * (double)natH), CR_EQ,
+                          CR_REQUIRED, NULL);
+        return nd->vBase;
+    }
+
+    for (NSView *sub in view.subviews) {
+        cr_var_t base = _cr_layout_ctx_baseline_var(ctx, sub);
+        if (base) {
+            nd->vBase = base;
+            break;
+        }
+    }
+    return nd->vBase;
+}
+
+static int _cr_ctx_add_node(_CRLayoutSolveCtx *ctx, NSView *view, int parentIdx, BOOL inContainer) {
+    if (ctx->count == ctx->cap) {
+        int ncap = ctx->cap ? ctx->cap * 2 : 32;
+        _CRLayoutNode *nn = (_CRLayoutNode *)realloc(ctx->nodes, (size_t)ncap * sizeof(_CRLayoutNode));
+        if (!nn) return -1;
+        ctx->nodes = nn;
+        ctx->cap = ncap;
+    }
+    int idx = ctx->count++;
+    _CRLayoutNode *nd = &ctx->nodes[idx];
+    memset(nd, 0, sizeof(*nd));
+    nd->view = view;
+    nd->parentIdx = parentIdx;
+    nd->vL = cr_var_new(ctx->solver);
+    nd->vT = cr_var_new(ctx->solver);
+    nd->vW = cr_var_new(ctx->solver);
+    nd->vH = cr_var_new(ctx->solver);
+    nd->inContainer = inContainer;
+    nd->visible = !view->_hidden;
+
+    /* Dimensions are always >= 0 */
+    cr_term_t tw = { nd->vW, 1.0 };
+    cr_term_t th = { nd->vH, 1.0 };
+    cr_add_constraint(ctx->solver, &tw, 1, 0.0, CR_GE, CR_REQUIRED, NULL);
+    cr_add_constraint(ctx->solver, &th, 1, 0.0, CR_GE, CR_REQUIRED, NULL);
+
+    GtkWidget *gw = view->_gtkWidget;
+    BOOL isContainer = _cr_widget_is_view_container(gw) && !((_CRAutoLayoutGtkWidget *)gw)->has_custom_layout;
+    BOOL isStackOrGrid = [view isKindOfClass:[NSStackView class]] || [view isKindOfClass:[NSGridView class]];
+    if (isContainer && (view->_subviews.count > 0 || isStackOrGrid)) {
+        nd->isLeaf = NO;
+        for (NSView *sub in view->_subviews) {
+            _cr_ctx_add_node(ctx, sub, idx, isStackOrGrid);
+        }
+    } else {
+        nd->isLeaf = YES;
+    }
+    return idx;
+}
+
+static void _cr_ctx_measure_leaf(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
+    NSView *v = nd->view;
+    GtkWidget *gw = v->_gtkWidget;
+    if (!gw) return;
+
+    NSSize intrinsic = [v intrinsicContentSize];
+    BOOL hasW = (intrinsic.width != NSViewNoIntrinsicMetric && intrinsic.width >= 0.0);
+    BOOL hasH = (intrinsic.height != NSViewNoIntrinsicMetric && intrinsic.height >= 0.0);
+    int minW = hasW ? (int)ceil(intrinsic.width) : 0;
+    int natW = minW;
+    int minH = hasH ? (int)ceil(intrinsic.height) : 0;
+    int natH = minH;
+
+    if (!hasW || !hasH) {
+        if ([v isKindOfClass:[NSScrollView class]] ||
+            [v isKindOfClass:[NSSplitView class]] ||
+            [v isKindOfClass:[NSImageView class]]) {
+            /* Stretchy containers / image views have no intrinsic size */
+        } else if ([v isKindOfClass:[NSBox class]]) {
+            if (!hasW) { hasW = YES; minW = natW = 1; }
+            if (!hasH) { hasH = YES; minH = natH = 2; }
+        } else if ([v isKindOfClass:[NSProgressIndicator class]]) {
+            if (!hasW) { hasW = YES; minW = natW = 32; }
+            if (!hasH) { hasH = YES; minH = natH = 32; }
+        } else if ([v isKindOfClass:[NSSlider class]]) {
+            int gMinW = 0, gNatW = 0, gMinH = 0, gNatH = 0;
+            gtk_widget_measure(gw, GTK_ORIENTATION_HORIZONTAL, -1, &gMinW, &gNatW, NULL, NULL);
+            gtk_widget_measure(gw, GTK_ORIENTATION_VERTICAL, -1, &gMinH, &gNatH, NULL, NULL);
+            if ([(NSSlider *)v isVertical]) {
+                if (!hasW) { hasW = YES; minW = gMinW; natW = gNatW > gMinW ? gNatW : gMinW; }
+                if (!hasH) { minH = gMinH; natH = 0; }
+            } else {
+                if (!hasW) { minW = gMinW; natW = 0; }
+                if (!hasH) { hasH = YES; minH = gMinH; natH = gNatH > gMinH ? gNatH : gMinH; }
+            }
+        } else if ([v isKindOfClass:[NSTabView class]]) {
+            /* NSTabView enforces its tab pages' minimum size, but stretches freely to fill
+               available space (never hugging against sibling buttons/controls). */
+            int gMinW = 0, gNatW = 0, gMinH = 0, gNatH = 0;
+            gtk_widget_measure(gw, GTK_ORIENTATION_HORIZONTAL, -1, &gMinW, &gNatW, NULL, NULL);
+            gtk_widget_measure(gw, GTK_ORIENTATION_VERTICAL, -1, &gMinH, &gNatH, NULL, NULL);
+            if (!hasW) { minW = gMinW; natW = 0; }
+            if (!hasH) { minH = gMinH; natH = 0; }
+        } else if (!_cr_widget_is_view_container(gw)) {
+            int gMinW = 0, gNatW = 0, gMinH = 0, gNatH = 0;
+            gtk_widget_measure(gw, GTK_ORIENTATION_HORIZONTAL, -1, &gMinW, &gNatW, NULL, NULL);
+            gtk_widget_measure(gw, GTK_ORIENTATION_VERTICAL, -1, &gMinH, &gNatH, NULL, NULL);
+            if (!hasW) {
+                hasW = (gNatW > 0 || gMinW > 0);
+                minW = gMinW;
+                natW = gNatW > gMinW ? gNatW : gMinW;
+            }
+            if (!hasH) {
+                hasH = (gNatH > 0 || gMinH > 0);
+                minH = gMinH;
+                natH = gNatH > gMinH ? gNatH : gMinH;
+            }
+            if (gtk_widget_get_request_mode(gw) == GTK_SIZE_REQUEST_HEIGHT_FOR_WIDTH) {
+                nd->isWrapping = YES;
+            }
+        }
+    }
+
+    nd->hasIntrinsicW = hasW;
+    nd->hasIntrinsicH = hasH;
+    nd->minW = minW;
+    nd->natW = natW;
+    nd->minH = minH;
+    nd->natH = natH;
+
+    double crH = (double)v->_compressionResistanceH;
+    double hugH = (double)v->_huggingH;
+    double crV = (double)v->_compressionResistanceV;
+    double hugV = (double)v->_huggingV;
+    if (crH >= CR_REQUIRED) crH = 999.0;
+    if (hugH >= CR_REQUIRED) hugH = 999.0;
+    if (crV >= CR_REQUIRED) crV = 999.0;
+    if (hugV >= CR_REQUIRED) hugV = 999.0;
+
+    cr_term_t tw = { nd->vW, 1.0 };
+    cr_term_t th = { nd->vH, 1.0 };
+
+    if (minW > 0) {
+        double minPri = (crH >= 250.0) ? 900.0 : crH;
+        cr_add_constraint(ctx->solver, &tw, 1, -(double)minW, CR_GE, minPri, NULL);
+    }
+    if (hasW && natW > 0) {
+        cr_add_constraint(ctx->solver, &tw, 1, -(double)natW, CR_GE, crH, NULL);
+        cr_add_constraint(ctx->solver, &tw, 1, -(double)natW, CR_LE, hugH, NULL);
+    }
+
+    if (minH > 0) {
+        double minPri = (crV >= 250.0) ? 900.0 : crV;
+        cr_add_constraint(ctx->solver, &th, 1, -(double)minH, CR_GE, minPri, &nd->cMinH);
+    }
+    if (hasH && natH > 0) {
+        cr_add_constraint(ctx->solver, &th, 1, -(double)natH, CR_GE, crV, &nd->cCrH);
+        cr_add_constraint(ctx->solver, &th, 1, -(double)natH, CR_LE, hugV, &nd->cHugH);
+    }
+}
+
+static void _cr_anchor_terms(const _CRLayoutNode *nd, _CRAnchorKind kind, double scale,
+                             cr_term_t *terms, int *nt) {
+    switch (kind) {
+        case _CRAnchorLeading:
+            terms[(*nt)++] = (cr_term_t){ nd->vL, scale };
+            break;
+        case _CRAnchorTrailing:
+            terms[(*nt)++] = (cr_term_t){ nd->vL, scale };
+            terms[(*nt)++] = (cr_term_t){ nd->vW, scale };
+            break;
+        case _CRAnchorTop:
+            terms[(*nt)++] = (cr_term_t){ nd->vT, scale };
+            break;
+        case _CRAnchorBottom:
+            terms[(*nt)++] = (cr_term_t){ nd->vT, scale };
+            terms[(*nt)++] = (cr_term_t){ nd->vH, scale };
+            break;
+        case _CRAnchorCenterX:
+            terms[(*nt)++] = (cr_term_t){ nd->vL, scale };
+            terms[(*nt)++] = (cr_term_t){ nd->vW, scale * 0.5 };
+            break;
+        case _CRAnchorFirstBaseline:
+            if (nd->vBase) {
+                terms[(*nt)++] = (cr_term_t){ nd->vBase, scale };
+                break;
+            }
+            /* no text in this view: its centre */
+            /* fallthrough */
+        case _CRAnchorCenterY:
+            terms[(*nt)++] = (cr_term_t){ nd->vT, scale };
+            terms[(*nt)++] = (cr_term_t){ nd->vH, scale * 0.5 };
+            break;
+        case _CRAnchorWidth:
+            terms[(*nt)++] = (cr_term_t){ nd->vW, scale };
+            break;
+        case _CRAnchorHeight:
+            terms[(*nt)++] = (cr_term_t){ nd->vH, scale };
+            break;
+    }
+}
+
+static BOOL _cr_anchor_is_x(_CRAnchorKind kind) {
+    return kind == _CRAnchorLeading || kind == _CRAnchorTrailing ||
+           kind == _CRAnchorCenterX || kind == _CRAnchorWidth;
+}
+
+static void _cr_ctx_emit_autoresizing(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
+    if (nd->parentIdx < 0) return;
+    _CRLayoutNode *pnd = &ctx->nodes[nd->parentIdx];
+    NSView *v = nd->view;
+    NSView *p = pnd->view;
+    NSRect f = v->_designFrame;
+    if (f.size.width <= 0.0 && f.size.height <= 0.0) return;
+
+    NSSize base = p->_designFrame.size;
+    NSUInteger m = v.autoresizingMask;
+
+    if (!nd->hasExplicitX) {
+        int nx = ((m & NSViewMinXMargin) ? 1 : 0) + ((m & NSViewWidthSizable) ? 1 : 0) + ((m & NSViewMaxXMargin) ? 1 : 0);
+        double kMinX = (nx > 0 && (m & NSViewMinXMargin)) ? (1.0 / (double)nx) : 0.0;
+        double kW    = (nx > 0 && (m & NSViewWidthSizable)) ? (1.0 / (double)nx) : 0.0;
+
+        /* v.L - p.L - kMinX * p.W == f.x - kMinX * base.w */
+        cr_term_t tL[3] = { { nd->vL, 1.0 }, { pnd->vL, -1.0 }, { pnd->vW, -kMinX } };
+        cr_add_constraint(ctx->solver, tL, kMinX != 0.0 ? 3 : 2,
+                          -(f.origin.x - kMinX * base.width), CR_EQ, 995.0, NULL);
+
+        /* v.W - kW * p.W == f.w - kW * base.w */
+        cr_term_t tW[2] = { { nd->vW, 1.0 }, { pnd->vW, -kW } };
+        cr_add_constraint(ctx->solver, tW, kW != 0.0 ? 2 : 1,
+                          -(f.size.width - kW * base.width), CR_EQ, 995.0, NULL);
+    }
+
+    if (!nd->hasExplicitY) {
+        int ny = ((m & NSViewMinYMargin) ? 1 : 0) + ((m & NSViewHeightSizable) ? 1 : 0) + ((m & NSViewMaxYMargin) ? 1 : 0);
+        double kMinY = (ny > 0 && (m & NSViewMinYMargin)) ? (1.0 / (double)ny) : 0.0;
+        double kH    = (ny > 0 && (m & NSViewHeightSizable)) ? (1.0 / (double)ny) : 0.0;
+
+        /* v.H - kH * p.H == f.h - kH * base.h */
+        cr_term_t tH[2] = { { nd->vH, 1.0 }, { pnd->vH, -kH } };
+        cr_add_constraint(ctx->solver, tH, kH != 0.0 ? 2 : 1,
+                          -(f.size.height - kH * base.height), CR_EQ, 995.0, NULL);
+
+        if ([p isFlipped]) {
+            /* v.T - p.T - kMinY * p.H == f.y - kMinY * base.h */
+            cr_term_t tT[3] = { { nd->vT, 1.0 }, { pnd->vT, -1.0 }, { pnd->vH, -kMinY } };
+            cr_add_constraint(ctx->solver, tT, kMinY != 0.0 ? 3 : 2,
+                              -(f.origin.y - kMinY * base.height), CR_EQ, 995.0, NULL);
+        } else {
+            /* Non-flipped: top = p.T + p.H - (y + h)
+               => v.T - p.T - (1 - kMinY - kH) * p.H == -(f.y + f.h) + (kMinY + kH) * base.h */
+            double kTop = 1.0 - kMinY - kH;
+            double cTop = -(f.origin.y + f.size.height) + (kMinY + kH) * base.height;
+            cr_term_t tT[3] = { { nd->vT, 1.0 }, { pnd->vT, -1.0 }, { pnd->vH, -kTop } };
+            cr_add_constraint(ctx->solver, tT, fabs(kTop) > 1e-9 ? 3 : 2,
+                              -cTop, CR_EQ, 995.0, NULL);
+        }
+    }
+}
+
+static void _cr_ctx_update_wrapping_leaves(_CRLayoutSolveCtx *ctx) {
+    for (int i = 0; i < ctx->count; i++) {
+        _CRLayoutNode *nd = &ctx->nodes[i];
+        if (!nd->isWrapping || !nd->visible) continue;
+        GtkWidget *gw = nd->view->_gtkWidget;
+        if (!gw) continue;
+
+        int solvedW = (int)floor(cr_var_value(ctx->solver, nd->vW) + 0.5);
+        if (solvedW <= 0) continue;
+        int measureW = solvedW > nd->minW ? solvedW : nd->minW;
+        int minH2 = 0, natH2 = 0;
+        gtk_widget_measure(gw, GTK_ORIENTATION_VERTICAL, measureW, &minH2, &natH2, NULL, NULL);
+        int h2 = natH2 > 0 ? natH2 : minH2;
+        if (h2 == nd->natH && minH2 == nd->minH) continue;
+
+        if (nd->cMinH) { cr_remove_constraint(ctx->solver, nd->cMinH); nd->cMinH = 0; }
+        if (nd->cCrH)  { cr_remove_constraint(ctx->solver, nd->cCrH);  nd->cCrH = 0; }
+        if (nd->cHugH) { cr_remove_constraint(ctx->solver, nd->cHugH); nd->cHugH = 0; }
+
+        nd->minH = minH2;
+        nd->natH = h2;
+        double crV = (double)nd->view->_compressionResistanceV;
+        double hugV = (double)nd->view->_huggingV;
+        if (crV >= CR_REQUIRED) crV = 999.0;
+        if (hugV >= CR_REQUIRED) hugV = 999.0;
+
+        cr_term_t th = { nd->vH, 1.0 };
+        if (minH2 > 0) {
+            double minPri = (crV >= 250.0) ? 900.0 : crV;
+            cr_add_constraint(ctx->solver, &th, 1, -(double)minH2, CR_GE, minPri, &nd->cMinH);
+        }
+        if (h2 > 0) {
+            cr_add_constraint(ctx->solver, &th, 1, -(double)h2, CR_GE, crV, &nd->cCrH);
+            cr_add_constraint(ctx->solver, &th, 1, -(double)h2, CR_LE, hugV, &nd->cHugH);
+        }
+    }
+}
+
+static BOOL _cr_is_descendant(NSView *candidate, NSView *ancestor) {
+    if (!candidate || !ancestor) return NO;
+    for (NSView *p = candidate->_superview; p; p = p->_superview) {
+        if (p == ancestor) return YES;
+    }
+    return NO;
+}
+
+static void _cr_ctx_build(_CRLayoutSolveCtx *ctx, NSView *root, BOOL isMeasure) {
+    memset(ctx, 0, sizeof(*ctx));
+    ctx->solver = cr_solver_new();
+    ctx->isMeasure = isMeasure;
+    _cr_ctx_add_node(ctx, root, -1, NO);
+
+    /* Root origin is always (0, 0) */
+    cr_term_t tL0 = { ctx->nodes[0].vL, 1.0 };
+    cr_term_t tT0 = { ctx->nodes[0].vT, 1.0 };
+    cr_add_constraint(ctx->solver, &tL0, 1, 0.0, CR_EQ, CR_REQUIRED, NULL);
+    cr_add_constraint(ctx->solver, &tT0, 1, 0.0, CR_EQ, CR_REQUIRED, NULL);
+
+    /* 1. Leaf intrinsic sizes (hugging + compression resistance) */
+    for (int i = 0; i < ctx->count; i++) {
+        if (ctx->nodes[i].isLeaf && ctx->nodes[i].visible) {
+            _cr_ctx_measure_leaf(ctx, &ctx->nodes[i]);
+        }
+    }
+
+    /* 2. All active NSLayoutConstraints anywhere in the tree (supports cross-hierarchy constraints!) */
+    for (int i = 0; i < ctx->count; i++) {
+        NSView *owner = ctx->nodes[i].view;
+        if (!owner->_layoutConstraints) continue;
+        for (NSLayoutConstraint *c in owner->_layoutConstraints) {
+            if (!c || !c->_active) continue;
+            NSView *v1 = c->_firstView;
+            if (!v1) continue;
+            int idx1 = _cr_layout_ctx_find(ctx, v1);
+            if (idx1 < 0) continue;
+
+            int idx2 = -1;
+            if (c->_hasSecond) {
+                NSView *v2 = c->_secondView;
+                if (!v2) continue;
+                idx2 = _cr_layout_ctx_find(ctx, v2);
+                if (idx2 < 0) continue;
+            }
+
+            cr_term_t terms[8];
+            int nt = 0;
+            if (c->_firstKind == _CRAnchorFirstBaseline) _cr_layout_ctx_baseline_var(ctx, v1);
+            if (idx2 >= 0 && c->_secondKind == _CRAnchorFirstBaseline) {
+                _cr_layout_ctx_baseline_var(ctx, ctx->nodes[idx2].view);
+            }
+            _cr_anchor_terms(&ctx->nodes[idx1], c->_firstKind, 1.0, terms, &nt);
+            if (idx2 >= 0) {
+                double m = c->_multiplier != 0.0 ? (double)c->_multiplier : 1.0;
+                _cr_anchor_terms(&ctx->nodes[idx2], c->_secondKind, -m, terms, &nt);
+            }
+            cr_rel_t rel = c->_relation < 0 ? CR_LE : (c->_relation > 0 ? CR_GE : CR_EQ);
+            double pri = (double)c.priority;
+            if (pri <= 0.0) pri = CR_REQUIRED;
+
+            if (cr_add_constraint(ctx->solver, terms, nt, -(double)c->_constant, rel, pri, NULL) != 0 &&
+                pri >= CR_REQUIRED) {
+                /* Graceful fallback if two required constraints conflict: relax to 999 */
+                cr_add_constraint(ctx->solver, terms, nt, -(double)c->_constant, rel, 999.0, NULL);
+            }
+
+            /* Only mark a view as explicitly constrained on X/Y when the other anchor is NOT a
+               descendant of it (a child pinning to its parent does not position the parent in its superview). */
+            if (idx2 < 0 || !_cr_is_descendant(ctx->nodes[idx2].view, v1)) {
+                if (_cr_anchor_is_x(c->_firstKind)) ctx->nodes[idx1].hasExplicitX = YES;
+                else ctx->nodes[idx1].hasExplicitY = YES;
+            }
+            if (idx2 >= 0 && !_cr_is_descendant(v1, ctx->nodes[idx2].view)) {
+                if (_cr_anchor_is_x(c->_secondKind)) ctx->nodes[idx2].hasExplicitX = YES;
+                else ctx->nodes[idx2].hasExplicitY = YES;
+            }
+        }
+    }
+
+    /* 3. Container-generated constraints (NSStackView, NSGridView) */
+    for (int i = 0; i < ctx->count; i++) {
+        if (!ctx->nodes[i].isLeaf) {
+            [ctx->nodes[i].view _emitContainerConstraintsIntoSolver:ctx];
+        }
+    }
+
+    /* 4. Autoresizing mask translation (during allocation) + weak origin tie-breakers */
+    for (int i = 1; i < ctx->count; i++) {
+        _CRLayoutNode *nd = &ctx->nodes[i];
+        if (!isMeasure && nd->view.translatesAutoresizingMaskIntoConstraints && !nd->inContainer) {
+            _cr_ctx_emit_autoresizing(ctx, nd);
+        }
+        _CRLayoutNode *pnd = &ctx->nodes[nd->parentIdx];
+        cr_term_t tieL[2] = { { nd->vL, 1.0 }, { pnd->vL, -1.0 } };
+        cr_term_t tieT[2] = { { nd->vT, 1.0 }, { pnd->vT, -1.0 } };
+        cr_add_constraint(ctx->solver, tieL, 2, 0.0, CR_EQ, 1.0, NULL);
+        cr_add_constraint(ctx->solver, tieT, 2, 0.0, CR_EQ, 1.0, NULL);
+    }
+}
+
+static void _cr_ctx_free(_CRLayoutSolveCtx *ctx) {
+    cr_solver_free(ctx->solver);
+    free(ctx->nodes);
+}
+
+static BOOL _cr_node_is_al_managed(const _CRLayoutNode *nd) {
+    return !nd->view.translatesAutoresizingMaskIntoConstraints || nd->inContainer ||
+           nd->hasExplicitX || nd->hasExplicitY;
+}
+
+static void _cr_al_measure_tree(NSView *root, GtkOrientation orientation, int for_size,
+                                int *outMin, int *outNat) {
+    _CRLayoutSolveCtx ctx;
+    _cr_ctx_build(&ctx, root, YES);
+
+    cr_var_t rootW = ctx.nodes[0].vW;
+    cr_var_t rootH = ctx.nodes[0].vH;
+    cr_term_t tw = { rootW, 1.0 };
+    cr_term_t th = { rootH, 1.0 };
+
+    if (orientation == GTK_ORIENTATION_HORIZONTAL) {
+        cr_cons_t cMin = 0;
+        cr_add_constraint(ctx.solver, &tw, 1, 0.0, CR_EQ, 850.0, &cMin);
+        double minW = cr_var_value(ctx.solver, rootW);
+        for (int i = 1; i < ctx.count; i++) {
+            _CRLayoutNode *nd = &ctx.nodes[i];
+            if (!nd->visible || !_cr_node_is_al_managed(nd)) continue;
+            double r = cr_var_value(ctx.solver, nd->vL) + cr_var_value(ctx.solver, nd->vW);
+            if (r > minW) minW = r;
+        }
+        cr_remove_constraint(ctx.solver, cMin);
+
+        cr_add_constraint(ctx.solver, &tw, 1, 0.0, CR_EQ, 50.0, NULL);
+        double natW = cr_var_value(ctx.solver, rootW);
+        for (int i = 1; i < ctx.count; i++) {
+            _CRLayoutNode *nd = &ctx.nodes[i];
+            if (!nd->visible || !_cr_node_is_al_managed(nd)) continue;
+            double r = cr_var_value(ctx.solver, nd->vL) + cr_var_value(ctx.solver, nd->vW);
+            if (r > natW) natW = r;
+        }
+        if (natW < minW) natW = minW;
+        *outMin = (int)ceil(minW - 1e-4);
+        *outNat = (int)ceil(natW - 1e-4);
+    } else {
+        if (for_size > 0) {
+            cr_add_constraint(ctx.solver, &tw, 1, -(double)for_size, CR_EQ, 999.0, NULL);
+        } else {
+            cr_add_constraint(ctx.solver, &tw, 1, 0.0, CR_EQ, 50.0, NULL);
+        }
+
+        cr_cons_t cNatH = 0;
+        cr_add_constraint(ctx.solver, &th, 1, 0.0, CR_EQ, 50.0, &cNatH);
+        _cr_ctx_update_wrapping_leaves(&ctx);
+
+        double natH = cr_var_value(ctx.solver, rootH);
+        for (int i = 1; i < ctx.count; i++) {
+            _CRLayoutNode *nd = &ctx.nodes[i];
+            if (!nd->visible || !_cr_node_is_al_managed(nd)) continue;
+            double b = cr_var_value(ctx.solver, nd->vT) + cr_var_value(ctx.solver, nd->vH);
+            if (b > natH) natH = b;
+        }
+
+        cr_remove_constraint(ctx.solver, cNatH);
+        cr_add_constraint(ctx.solver, &th, 1, 0.0, CR_EQ, 850.0, NULL);
+        double minH = cr_var_value(ctx.solver, rootH);
+        for (int i = 1; i < ctx.count; i++) {
+            _CRLayoutNode *nd = &ctx.nodes[i];
+            if (!nd->visible || !_cr_node_is_al_managed(nd)) continue;
+            double b = cr_var_value(ctx.solver, nd->vT) + cr_var_value(ctx.solver, nd->vH);
+            if (b > minH) minH = b;
+        }
+
+        if (natH < minH) natH = minH;
+        *outMin = (int)ceil(minH - 1e-4);
+        *outNat = (int)ceil(natH - 1e-4);
+    }
+
+    _cr_ctx_free(&ctx);
+}
+
+static void _cr_al_allocate_solved_children(NSView *parent) {
+    if (!parent || !parent->_subviews) return;
+    for (NSView *sub in parent->_subviews) {
+        if (sub->_hidden) continue;
+        if (sub->_hasSolvedLayout) {
+            [sub _allocateInParentX:sub->_solvedX y:sub->_solvedY width:sub->_solvedW height:sub->_solvedH];
+        }
+    }
+}
+
+static void _cr_al_allocate_tree(NSView *root, int W, int H) {
+    if (!root || root->_subviews.count == 0) return;
+
+    _CRLayoutSolveCtx ctx;
+    _cr_ctx_build(&ctx, root, NO);
+
+    cr_term_t tw = { ctx.nodes[0].vW, 1.0 };
+    cr_term_t th = { ctx.nodes[0].vH, 1.0 };
+    if (cr_add_constraint(ctx.solver, &tw, 1, -(double)W, CR_EQ, CR_REQUIRED, NULL) != 0) {
+        cr_add_constraint(ctx.solver, &tw, 1, -(double)W, CR_EQ, 999.0, NULL);
+    }
+    if (cr_add_constraint(ctx.solver, &th, 1, -(double)H, CR_EQ, CR_REQUIRED, NULL) != 0) {
+        cr_add_constraint(ctx.solver, &th, 1, -(double)H, CR_EQ, 999.0, NULL);
+    }
+
+    _cr_ctx_update_wrapping_leaves(&ctx);
+
+    /* Store parent-relative solved frames on every node in the tree */
+    for (int i = 1; i < ctx.count; i++) {
+        _CRLayoutNode *nd = &ctx.nodes[i];
+        _CRLayoutNode *pnd = &ctx.nodes[nd->parentIdx];
+        double px = cr_var_value(ctx.solver, pnd->vL);
+        double py = cr_var_value(ctx.solver, pnd->vT);
+        double x = cr_var_value(ctx.solver, nd->vL) - px;
+        double y = cr_var_value(ctx.solver, nd->vT) - py;
+        double w = cr_var_value(ctx.solver, nd->vW);
+        double h = cr_var_value(ctx.solver, nd->vH);
+
+        NSView *v = nd->view;
+        v->_solvedX = (int)floor(x + 0.5);
+        v->_solvedY = (int)floor(y + 0.5);
+        v->_solvedW = (int)floor(w + 0.5);
+        v->_solvedH = (int)floor(h + 0.5);
+        if (v->_solvedW < 1) v->_solvedW = 1;
+        if (v->_solvedH < 1) v->_solvedH = 1;
+        v->_hasSolvedLayout = YES;
+
+        if (getenv("CRIOLLO_DEBUG_LAYOUT")) {
+            fprintf(stderr, "[cassowary] %s -> (%d,%d %dx%d) parent=%s\n",
+                    class_getName(object_getClass(v)),
+                    v->_solvedX, v->_solvedY, v->_solvedW, v->_solvedH,
+                    class_getName(object_getClass(pnd->view)));
+        }
+    }
+
+    _cr_ctx_free(&ctx);
+
+    /* Allocate direct children of root; nested containers allocate their own from _solved* */
+    _cr_al_allocate_solved_children(root);
+}
 
 /* The container behaviour (subviews, constraints, solver) lives on NSView itself, so any view can host
    subviews. _CRAutoLayoutContainerView is only a named plain view, used as a window's default content view. */
 @implementation NSView (CRLayout)
 
+- (void)_invalidateAutoLayout {
+    GtkWidget *w = _gtkWidget;
+    if (!w) return;
+    /* Walk up to the enclosing Auto Layout root so its measure & allocation re-run. */
+    GtkWidget *cur = w;
+    while (cur) {
+        GtkWidget *p = gtk_widget_get_parent(cur);
+        if (!p || !_cr_widget_is_view_container(p) || ((_CRAutoLayoutGtkWidget *)p)->has_custom_layout) {
+            break;
+        }
+        cur = p;
+    }
+    gtk_widget_queue_resize(cur);
+}
+
 - (void)_addConstraint:(NSLayoutConstraint *)constraint {
     if (!constraint) return;
     if (!_layoutConstraints) _layoutConstraints = [NSMutableArray array];
-    [_layoutConstraints addObject:constraint];
-    if (_gtkWidget) {
-        GtkWidget *parent = gtk_widget_get_parent(_gtkWidget);
-        if (parent && GTK_IS_VIEWPORT(parent)) {
-            gtk_widget_queue_resize(_gtkWidget);
-        } else {
-            gtk_widget_queue_allocate(_gtkWidget);
-        }
+    if (![_layoutConstraints containsObject:constraint]) {
+        [_layoutConstraints addObject:constraint];
     }
+    [self _invalidateAutoLayout];
+}
+
+- (void)_removeConstraint:(NSLayoutConstraint *)constraint {
+    if (!constraint || !_layoutConstraints) return;
+    [_layoutConstraints removeObject:constraint];
+    [self _invalidateAutoLayout];
+}
+
+- (void)_emitContainerConstraintsIntoSolver:(void *)ctx {
+    (void)ctx;
 }
 
 /* The window a widget is in, found through its GTK root, for views that are not linked as subviews (tab pages) */
@@ -1805,116 +2520,6 @@ extern NSWindow *_cr_window_for_widget(GtkWidget *widget);
     }
 }
 
-static int _cr_eval_anchor(NSView *container, int W, int H,
-                           _CRLayoutBox *boxes, size_t count,
-                           NSView *v, _CRAnchorKind kind, double *outVal) {
-    if (v == container) {
-        switch (kind) {
-            case _CRAnchorLeading:  *outVal = 0.0; return 1;
-            case _CRAnchorTrailing: *outVal = (double)W; return 1;
-            case _CRAnchorTop:      *outVal = 0.0; return 1;
-            case _CRAnchorBottom:   *outVal = (double)H; return 1;
-            case _CRAnchorCenterX:  *outVal = (double)W * 0.5; return 1;
-            case _CRAnchorCenterY:  *outVal = (double)H * 0.5; return 1;
-            case _CRAnchorWidth:    *outVal = (double)W; return 1;
-            case _CRAnchorHeight:   *outVal = (double)H; return 1;
-        }
-        return 0;
-    }
-    for (size_t i = 0; i < count; i++) {
-        if (boxes[i].view == v) {
-            _CRLayoutBox *b = &boxes[i];
-            switch (kind) {
-                case _CRAnchorLeading:  if (b->hasX)      { *outVal = b->x; return 1; } break;
-                case _CRAnchorTrailing: if (b->hasRight)  { *outVal = b->right; return 1; } break;
-                case _CRAnchorTop:      if (b->hasY)      { *outVal = b->y; return 1; } break;
-                case _CRAnchorBottom:   if (b->hasBottom) { *outVal = b->bottom; return 1; } break;
-                case _CRAnchorCenterX:  if (b->hasCX)     { *outVal = b->cx; return 1; } break;
-                case _CRAnchorCenterY:  if (b->hasCY)     { *outVal = b->cy; return 1; } break;
-                case _CRAnchorWidth:    if (b->hasW)      { *outVal = b->w; return 1; } break;
-                case _CRAnchorHeight:   if (b->hasH)      { *outVal = b->h; return 1; } break;
-            }
-            return 0;
-        }
-    }
-    return 0;
-}
-
-static void _cr_apply_anchor(_CRLayoutBox *b, _CRAnchorKind kind, double val) {
-    switch (kind) {
-        case _CRAnchorLeading:  b->x = val; b->hasX = 1; break;
-        case _CRAnchorTrailing: b->right = val; b->hasRight = 1; break;
-        case _CRAnchorTop:      b->y = val; b->hasY = 1; break;
-        case _CRAnchorBottom:   b->bottom = val; b->hasBottom = 1; break;
-        case _CRAnchorCenterX:  b->cx = val; b->hasCX = 1; break;
-        case _CRAnchorCenterY:  b->cy = val; b->hasCY = 1; break;
-        case _CRAnchorWidth:    b->w = val; b->hasW = 1; break;
-        case _CRAnchorHeight:   b->h = val; b->hasH = 1; break;
-    }
-}
-
-static BOOL _cr_box_has_anchor(_CRLayoutBox *b, _CRAnchorKind kind) {
-    switch (kind) {
-        case _CRAnchorLeading:  return b->hasX;
-        case _CRAnchorTrailing: return b->hasRight;
-        case _CRAnchorTop:      return b->hasY;
-        case _CRAnchorBottom:   return b->hasBottom;
-        case _CRAnchorCenterX:  return b->hasCX;
-        case _CRAnchorCenterY:  return b->hasCY;
-        case _CRAnchorWidth:    return b->hasW;
-        case _CRAnchorHeight:   return b->hasH;
-    }
-    return NO;
-}
-
-static void _cr_propagate_box(_CRLayoutBox *b) {
-    if (b->hasX && b->hasRight) {
-        b->w = b->right - b->x; b->hasW = 1;
-        b->cx = b->x + b->w * 0.5; b->hasCX = 1;
-    } else if (b->hasX && b->hasW) {
-        b->right = b->x + b->w; b->hasRight = 1;
-        b->cx = b->x + b->w * 0.5; b->hasCX = 1;
-    } else if (b->hasRight && b->hasW) {
-        b->x = b->right - b->w; b->hasX = 1;
-        b->cx = b->x + b->w * 0.5; b->hasCX = 1;
-    } else if (b->hasCX && b->hasW) {
-        b->x = b->cx - b->w * 0.5; b->hasX = 1;
-        b->right = b->cx + b->w * 0.5; b->hasRight = 1;
-    } else if (b->hasX && !b->hasRight && b->prefW > 0 && !b->rightReferenced) {
-        b->right = b->x + (double)b->prefW; b->hasRight = 1;
-        b->cx = b->x + (double)b->prefW * 0.5; b->hasCX = 1;
-    } else if (b->hasCX && !b->hasX && !b->hasRight && b->prefW > 0) {
-        b->x = b->cx - (double)b->prefW * 0.5; b->hasX = 1;
-        b->right = b->cx + (double)b->prefW * 0.5; b->hasRight = 1;
-    } else if (b->hasRight && !b->hasX && b->prefW > 0 && !b->leftConstrained) {
-        b->x = b->right - (double)b->prefW; b->hasX = 1;
-        b->cx = b->x + (double)b->prefW * 0.5; b->hasCX = 1;
-    }
-
-    if (b->hasY && b->hasBottom) {
-        b->h = b->bottom - b->y; b->hasH = 1;
-        b->cy = b->y + b->h * 0.5; b->hasCY = 1;
-    } else if (b->hasY && b->hasH) {
-        b->bottom = b->y + b->h; b->hasBottom = 1;
-        b->cy = b->y + b->h * 0.5; b->hasCY = 1;
-    } else if (b->hasBottom && b->hasH) {
-        b->y = b->bottom - b->h; b->hasY = 1;
-        b->cy = b->y + b->h * 0.5; b->hasCY = 1;
-    } else if (b->hasCY && b->hasH) {
-        b->y = b->cy - b->h * 0.5; b->hasY = 1;
-        b->bottom = b->cy + b->h * 0.5; b->hasBottom = 1;
-    } else if (b->hasY && !b->hasBottom && b->prefH > 0 && !b->bottomReferenced) {
-        b->bottom = b->y + (double)b->prefH; b->hasBottom = 1;
-        b->cy = b->y + (double)b->prefH * 0.5; b->hasCY = 1;
-    } else if (b->hasCY && !b->hasY && !b->hasBottom && b->prefH > 0) {
-        b->y = b->cy - (double)b->prefH * 0.5; b->hasY = 1;
-        b->bottom = b->cy + (double)b->prefH * 0.5; b->hasBottom = 1;
-    } else if (b->hasBottom && !b->hasY && b->prefH > 0 && !b->topConstrained) {
-        b->y = b->bottom - (double)b->prefH; b->hasY = 1;
-        b->cy = b->y + (double)b->prefH * 0.5; b->hasCY = 1;
-    }
-}
-
 /* The frame a child would have in this view if only its autoresizing mask applied, in the parent's
    (non-flipped, origin at the bottom left) coordinates. */
 - (NSRect)_autoresizedFrameForParentWidth:(int)W height:(int)H {
@@ -1941,289 +2546,8 @@ static void _cr_propagate_box(_CRLayoutBox *b) {
     return f;
 }
 
-/* The solver measures by running with a 1 px tall view: the controls pinned to both ends then show how much
-   more height the chain needs. Nothing is allocated, and the nested measure calls this makes are not dry runs. */
-static BOOL g_fittingDryRun;
-static int g_fittingNeededHeight;
-
-- (int)_fittingHeightForWidth:(int)width {
-    if (g_fittingDryRun || _layoutConstraints.count == 0 || _subviews.count == 0) return 0;
-    g_fittingDryRun = YES;
-    g_fittingNeededHeight = 0;
-    [self _layoutSubviewsWidth:width height:1];
-    g_fittingDryRun = NO;
-    return g_fittingNeededHeight;
-}
-
-/* Positions every subview: Auto Layout constraints where there are some, the (autoresized) frame
-   for anything the constraints leave open. */
 - (void)_layoutSubviewsWidth:(int)W height:(int)H {
-    size_t subviewCount = _subviews.count;
-    size_t constraintCount = _layoutConstraints.count;
-    if (subviewCount == 0 || !_gtkWidget) return;
-    if (getenv("CRIOLLO_DEBUG_LAYOUT")) {
-        fprintf(stderr, "[layout] %s %p %dx%d subviews=%zu constraints=%zu\n",
-                class_getName(object_getClass(self)), (__bridge void *)self, W, H, subviewCount, constraintCount);
-    }
-
-    int originalH = H;
-    BOOL retried = NO;
-retry:;
-    _CRLayoutBox *boxes = (_CRLayoutBox *)calloc(subviewCount, sizeof(_CRLayoutBox));
-    if (!boxes) return;
-
-    for (size_t i = 0; i < subviewCount; i++) {
-        NSView *v = _subviews[i];
-        boxes[i].view = v;
-        [v _preferredAutoLayoutSizeWidth:&boxes[i].prefW height:&boxes[i].prefH];
-        /* "width >= 200" is a minimum the view takes when nothing makes it wider, as the layout engine of AppKit
-           settles on the smallest solution: the positions that hang off its far edge need it from the start */
-        for (size_t cIdx = 0; cIdx < constraintCount; cIdx++) {
-            NSLayoutConstraint *c = _layoutConstraints[cIdx];
-            if (!c || !c->_active || c->_hasSecond || c->_relation <= 0 || c->_firstView != v) continue;
-            if (c->_firstKind == _CRAnchorWidth && boxes[i].prefW < (int)(c->_constant + 0.5)) boxes[i].prefW = (int)(c->_constant + 0.5);
-        }
-    }
-
-    for (size_t cIdx = 0; cIdx < constraintCount; cIdx++) {
-        NSLayoutConstraint *c = _layoutConstraints[cIdx];
-        if (!c || !c->_active || !c->_hasSecond || !c->_secondView) continue;
-        for (size_t i = 0; i < subviewCount; i++) {
-            if (boxes[i].view == c->_firstView && c->_secondView != self) {
-                /* Same rule as for far edges below: only a stretchy view is defined by its neighbour
-                   chain; a rigid one (a label, a button) is placed from whichever edge is known */
-                GtkWidget *fw = [boxes[i].view _gtkWidget];
-                BOOL flexH = boxes[i].prefW <= 1 || (fw && gtk_widget_get_hexpand(fw));
-                BOOL flexV = boxes[i].prefH <= 1 || (fw && gtk_widget_get_vexpand(fw));
-                if (c->_firstKind == _CRAnchorLeading && flexH) boxes[i].leftConstrained = 1;
-                if (c->_firstKind == _CRAnchorTop && flexV) boxes[i].topConstrained = 1;
-            }
-        }
-        for (size_t i = 0; i < subviewCount; i++) {
-            if (boxes[i].view != c->_secondView) continue;
-            /* Only a view that can stretch (it expands, or has no natural size) gets its far edge from
-               the constraint chain; a control with a natural size keeps it and its neighbour stretches */
-            GtkWidget *gw = [boxes[i].view _gtkWidget];
-            BOOL flexH = boxes[i].prefW <= 1 || (gw && gtk_widget_get_hexpand(gw));
-            BOOL flexV = boxes[i].prefH <= 1 || (gw && gtk_widget_get_vexpand(gw));
-            if (c->_secondKind == _CRAnchorTrailing && flexH) boxes[i].rightReferenced = 1;
-            if (c->_secondKind == _CRAnchorBottom && flexV) boxes[i].bottomReferenced = 1;
-        }
-    }
-
-    for (int pass = 0; pass < 16 && constraintCount > 0; pass++) {
-        if (pass == 8) {
-            /* Second phase: a view whose size the constraints leave open takes its frame size (or its
-               natural size), so constraints that hang off its far edge can resolve too */
-            for (size_t i = 0; i < subviewCount; i++) {
-                _CRLayoutBox *b = &boxes[i];
-                NSRect fr = [b->view _autoresizedFrameForParentWidth:W height:H];
-                BOOL wOpen = !b->hasW && !(b->hasX && b->hasRight) && !(b->hasCX && (b->hasX || b->hasRight));
-                BOOL hOpen = !b->hasH && !(b->hasY && b->hasBottom) && !(b->hasCY && (b->hasY || b->hasBottom));
-                if (wOpen) {
-                    double ow = fr.size.width > 0.0 ? fr.size.width : (double)b->prefW;
-                    if (ow > 0.0) { b->w = ow; b->hasW = 1; }
-                }
-                if (hOpen) {
-                    double oh = fr.size.height > 0.0 ? fr.size.height : (double)b->prefH;
-                    if (oh > 0.0) { b->h = oh; b->hasH = 1; }
-                }
-            }
-        }
-        for (size_t cIdx = 0; cIdx < constraintCount; cIdx++) {
-            NSLayoutConstraint *c = _layoutConstraints[cIdx];
-            if (!c || !c->_active) continue;
-            NSView *v1 = c->_firstView;
-            if (!v1) continue;
-            _CRLayoutBox *b1 = NULL;
-            for (size_t i = 0; i < subviewCount; i++) {
-                if (boxes[i].view == v1) { b1 = &boxes[i]; break; }
-            }
-            /* A weak constraint (a priority below required) decides only what the others leave open: it never
-               replaces an edge that has a value (a required constraint that is resolved later replaces its value).
-               When firstView is self (e.g. "superview.bottom == child.bottom"), let reverse-solve fill child's open edge. */
-            if (c.priority < NSLayoutPriorityRequired) {
-                if (b1) {
-                    if (_cr_box_has_anchor(b1, c->_firstKind)) continue;
-                } else if (v1 != self || !c->_hasSecond || !c->_secondView) {
-                    continue;
-                }
-            }
-            /* Reverse solve: "A.top = B.bottom + 2" with A known pins B.bottom when B has no value yet,
-               which is how a view above a fixed-height bar gets its extent. */
-            if (c->_hasSecond && c->_secondView && c->_secondView != self) {
-                double v1val = 0.0, v2val = 0.0;
-                if (_cr_eval_anchor(self, W, H, boxes, subviewCount, v1, c->_firstKind, &v1val) &&
-                    !_cr_eval_anchor(self, W, H, boxes, subviewCount, c->_secondView, c->_secondKind, &v2val)) {
-                    for (size_t i = 0; i < subviewCount; i++) {
-                        if (boxes[i].view == c->_secondView) {
-                            /* only a view that can stretch is defined by its neighbour; a rigid one (a button with
-                               a natural size) is placed by its own constraints */
-                            GtkWidget *tw = [boxes[i].view _gtkWidget];
-                            BOOL horizontal = c->_secondKind == _CRAnchorLeading || c->_secondKind == _CRAnchorTrailing || c->_secondKind == _CRAnchorCenterX;
-                            BOOL flexible = horizontal ? (boxes[i].prefW <= 1 || (tw && gtk_widget_get_hexpand(tw)))
-                                                       : (boxes[i].prefH <= 1 || (tw && gtk_widget_get_vexpand(tw)));
-                            /* a rigid view gets this only late, when its own constraints could not place it */
-                            if (!flexible && horizontal && pass < 9) break;
-                            double m = c->_multiplier != 0.0 ? (double)c->_multiplier : 1.0;
-                            _cr_apply_anchor(&boxes[i], c->_secondKind, (v1val - (double)c->_constant) / m);
-                            break;
-                        }
-                    }
-                }
-            }
-            if (!b1) continue;
-            if (c->_hasSecond && c->_relation != 0 &&
-                (c->_firstKind == _CRAnchorLeading || c->_firstKind == _CRAnchorTrailing)) {
-                /* "leading >= other.trailing + 20" is a bound: a view with a natural width (a button) keeps it
-                   instead of being stretched to make the bound an equality */
-                GtkWidget *rw = [b1->view _gtkWidget];
-                if (b1->prefW > 1 && !(rw && gtk_widget_get_hexpand(rw))) continue;
-            }
-            if (!c->_hasSecond) {
-                /* <= and >= constants are bounds; they are applied after solving */
-                if (c->_relation == 0) {
-                    _cr_apply_anchor(b1, c->_firstKind, (double)c->_constant);
-                }
-            } else {
-                NSView *v2 = c->_secondView;
-                double val2 = 0.0;
-                if (v2 && _cr_eval_anchor(self, W, H, boxes, subviewCount, v2, c->_secondKind, &val2)) {
-                    _cr_apply_anchor(b1, c->_firstKind, val2 * (double)c->_multiplier + (double)c->_constant);
-                }
-            }
-        }
-        for (size_t i = 0; i < subviewCount; i++) {
-            _cr_propagate_box(&boxes[i]);
-        }
-    }
-
-    /* A chain of controls pinned to both ends of this view needs the sum of their natural heights. When the
-       view is too short (controls taller than the design assumed, for example another theme or font), the
-       solver would squeeze the one with a free height down to nothing and the rows would overlap. Measure
-       the shortfall, solve again in a view that is tall enough and ask the window to grow by it. */
-    if (!retried) {
-        double deficit = 0.0;
-        for (size_t i = 0; i < subviewCount; i++) {
-            _CRLayoutBox *b = &boxes[i];
-            if (b->prefH <= 1 || !b->hasY || !b->hasBottom) continue;
-            GtkWidget *bw = [b->view _gtkWidget];
-            if (bw && gtk_widget_get_vexpand(bw)) continue;
-            BOOL explicitHeight = NO;
-            for (size_t cIdx = 0; cIdx < constraintCount; cIdx++) {
-                NSLayoutConstraint *c = _layoutConstraints[cIdx];
-                if (c && c->_active && c->_firstView == b->view && c->_firstKind == _CRAnchorHeight) { explicitHeight = YES; break; }
-            }
-            if (explicitHeight) continue;
-            int needH = b->prefH;
-            if (bw && gtk_widget_get_request_mode(bw) == GTK_SIZE_REQUEST_HEIGHT_FOR_WIDTH) {
-                int allocW = b->hasW ? (int)(b->w + 0.5)
-                                     : (b->hasX && b->hasRight ? (int)(b->right - b->x + 0.5) : 0);
-                if (allocW > 0) {
-                    int minW = 0, minH = 0, natH = 0;
-                    gtk_widget_measure(bw, GTK_ORIENTATION_HORIZONTAL, -1, &minW, NULL, NULL, NULL);
-                    int measureW = allocW > minW ? allocW : minW;
-                    gtk_widget_measure(bw, GTK_ORIENTATION_VERTICAL, measureW, &minH, &natH, NULL, NULL);
-                    int hfw = natH > 0 ? natH : minH;
-                    if (hfw > needH) needH = hfw;
-                }
-            }
-            double h = b->bottom - b->y;
-            if (h < (double)needH) deficit += (double)needH - h;
-        }
-        /* Rows that are not pinned to the bottom just run past it. On a tab page, where the content would be
-           drawn outside the tab view's frame, ask the window for the missing height: the tab view is then
-           made taller by the next layout. Not inside a scroll view, whose document is meant to be taller. */
-        if (deficit < 1.0 && constraintCount > 0 && !g_fittingDryRun) {
-            BOOL inTab = NO, inScroll = NO;
-            /* A tab page is not linked to its tab view as a subview, so look at the GTK parents */
-            for (GtkWidget *p = _gtkWidget; p; p = gtk_widget_get_parent(p)) {
-                if (GTK_IS_SCROLLED_WINDOW(p)) { inScroll = YES; break; }
-                if (GTK_IS_NOTEBOOK(p)) { inTab = YES; break; }
-            }
-            if (inTab && !inScroll) {
-                double lowest = 0.0;
-                for (size_t i = 0; i < subviewCount; i++) {
-                    _CRLayoutBox *b = &boxes[i];
-                    double edge = b->hasBottom ? b->bottom : (b->hasY ? b->y + (double)MAX(b->prefH, 0) : 0.0);
-                    if (edge > lowest) lowest = edge;
-                }
-                double overflow = lowest - (double)H;
-                if (overflow >= 2.0 && overflow < 120.0) {
-                    if (getenv("CRIOLLO_DEBUG_LAYOUT")) {
-                        fprintf(stderr, "[layout] %s page content runs %d px past its bottom, asking the window for room\n",
-                                class_getName(object_getClass(self)), (int)(overflow + 0.5));
-                    }
-                    NSWindow *win = self.window ?: _cr_window_for_widget(_gtkWidget);
-                    [win _requestContentGrowBy:(int)(overflow + 0.5)];
-                }
-            }
-        }
-        if (g_fittingDryRun) {
-            /* Only measuring: report the height this chain needs and leave without allocating */
-            g_fittingNeededHeight = deficit >= 1.0 ? H + (int)(deficit + 0.99) : 0;
-            free(boxes);
-            return;
-        }
-        if (deficit >= 1.0 && deficit < 600.0) {
-            GtkWidget *parent = gtk_widget_get_parent(_gtkWidget);
-            if (!(parent && GTK_IS_VIEWPORT(parent))) {
-                if (getenv("CRIOLLO_DEBUG_LAYOUT")) {
-                    fprintf(stderr, "[layout] %s is %d px too short for its controls, solving again with %d\n",
-                            class_getName(object_getClass(self)), (int)(deficit + 0.5), H + (int)(deficit + 0.5));
-                }
-                free(boxes);
-                H += (int)(deficit + 0.5);
-                retried = YES;
-                [self.window _requestContentGrowBy:H - originalH];
-                goto retry;
-            }
-        }
-    }
-
-    for (size_t i = 0; i < subviewCount; i++) {
-        _CRLayoutBox *b = &boxes[i];
-
-        /* Anything the constraints left open comes from the view's frame and autoresizing mask */
-        NSRect fr = [b->view _autoresizedFrameForParentWidth:W height:H];
-        BOOL flipped = [self isFlipped];
-        BOOL haveFrame = fr.size.width > 0.0 || fr.size.height > 0.0;
-        BOOL xOpen = !b->hasX && !b->hasRight && !b->hasCX;
-        BOOL yOpen = !b->hasY && !b->hasBottom && !b->hasCY;
-        BOOL wOpen = !b->hasW && !(b->hasX && b->hasRight) && !(b->hasCX && (b->hasX || b->hasRight));
-        BOOL hOpen = !b->hasH && !(b->hasY && b->hasBottom) && !(b->hasCY && (b->hasY || b->hasBottom));
-
-        int x = b->hasX ? (int)(b->x + 0.5) : (xOpen && haveFrame ? (int)(fr.origin.x + 0.5) : 0);
-        int y = b->hasY ? (int)(b->y + 0.5)
-                        : (yOpen && haveFrame ? (int)((flipped ? fr.origin.y : (CGFloat)H - fr.origin.y - fr.size.height) + 0.5) : 0);
-        int w = b->hasW ? (int)(b->w + 0.5) : (b->hasX && b->hasRight ? (int)(b->right - b->x + 0.5)
-                                              : (wOpen && fr.size.width > 0.0 ? (int)(fr.size.width + 0.5) : b->prefW));
-        int h = b->hasH ? (int)(b->h + 0.5) : (b->hasY && b->hasBottom ? (int)(b->bottom - b->y + 0.5)
-                                              : (hOpen && fr.size.height > 0.0 ? (int)(fr.size.height + 0.5) : b->prefH));
-        /* Apply single-constant bounds ("width <= 10000", "height >= 20") */
-        for (size_t cIdx = 0; cIdx < constraintCount; cIdx++) {
-            NSLayoutConstraint *c = _layoutConstraints[cIdx];
-            if (!c || !c->_active || c->_hasSecond || c->_relation == 0 || c->_firstView != b->view) continue;
-            int bound = (int)(c->_constant + 0.5);
-            int *dim = (c->_firstKind == _CRAnchorWidth) ? &w : (c->_firstKind == _CRAnchorHeight) ? &h : NULL;
-            if (!dim) continue;
-            if (c->_relation < 0 && *dim > bound) *dim = bound;
-            if (c->_relation > 0 && *dim < bound) *dim = bound;
-        }
-        if (getenv("CRIOLLO_DEBUG_LAYOUT")) {
-            fprintf(stderr, "[layout]   %s #%zu -> x=%d y=%d w=%d h=%d | pref %dx%d | has x%d r%d cx%d w%d y%d b%d cy%d h%d | open x%d y%d w%d h%d\n",
-                    class_getName(object_getClass(b->view)), i, x, y, w, h, b->prefW, b->prefH,
-                    b->hasX, b->hasRight, b->hasCX, b->hasW, b->hasY, b->hasBottom, b->hasCY, b->hasH,
-                    xOpen, yOpen, wOpen, hOpen);
-        }
-        if (w < 1) w = 1;
-        if (h < 1) h = 1;
-
-        /* The allocated frame; the design frame (the autoresizing basis) is left alone */
-        [b->view _allocateInParentX:x y:y width:w height:h];
-    }
-
-    free(boxes);
+    _cr_al_allocate_tree(self, W, H);
 }
 
 - (NSView *)_deepestViewContainingGtkWidget:(GtkWidget *)target {
@@ -2401,66 +2725,62 @@ static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, 
 
 @end
 
-/* --- NSStackView (GTK4 GtkBox) --- */
+/* --- NSStackView (pure NSView / Cassowary Auto Layout container) --- */
 
 @implementation NSStackView {
     NSUserInterfaceLayoutOrientation _orientation;
     CGFloat _spacing;
     NSEdgeInsets _edgeInsets;
-    void **_arrangedSubviews;
-    size_t _subviewCount;
-    size_t _subviewCapacity;
-}
-
-- (GtkWidget *)_createGtkWidget {
-    return gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    NSMutableArray<NSView *> *_arrangedSubviews;
 }
 
 - (instancetype)initWithFrame:(NSRect)frameRect {
     self = [super initWithFrame:frameRect];
     if (self) {
-        _orientation = NSUserInterfaceLayoutOrientationVertical;
+        _orientation = NSUserInterfaceLayoutOrientationHorizontal;
+        _spacing = 0.0;
+        _detachesHiddenViews = YES;
+        _arrangedSubviews = [NSMutableArray array];
     }
     return self;
 }
 
-- (void)dealloc {
-    for (size_t i = 0; i < _subviewCount; i++) {
-        NSView *v = (__bridge_transfer NSView *)_arrangedSubviews[i];
-        (void)v;
-    }
-    free(_arrangedSubviews);
-}
-
 - (NSUserInterfaceLayoutOrientation)orientation { return _orientation; }
 - (void)setOrientation:(NSUserInterfaceLayoutOrientation)orientation {
+    if (_orientation == orientation) return;
     _orientation = orientation;
-    if (_gtkWidget) {
-        GtkOrientation gtkOrient = (orientation == NSUserInterfaceLayoutOrientationHorizontal)
-            ? GTK_ORIENTATION_HORIZONTAL
-            : GTK_ORIENTATION_VERTICAL;
-        gtk_orientable_set_orientation(GTK_ORIENTABLE(_gtkWidget), gtkOrient);
-        [self _updateChildExpand];
-    }
+    [self _invalidateAutoLayout];
 }
 
 - (CGFloat)spacing { return _spacing; }
 - (void)setSpacing:(CGFloat)spacing {
+    if (_spacing == spacing) return;
     _spacing = spacing;
-    if (_gtkWidget) {
-        gtk_box_set_spacing(GTK_BOX(_gtkWidget), (gint)spacing);
-    }
+    [self _invalidateAutoLayout];
 }
 
 - (NSEdgeInsets)edgeInsets { return _edgeInsets; }
 - (void)setEdgeInsets:(NSEdgeInsets)edgeInsets {
     _edgeInsets = edgeInsets;
-    if (_gtkWidget) {
-        gtk_widget_set_margin_top(_gtkWidget, (gint)edgeInsets.top);
-        gtk_widget_set_margin_start(_gtkWidget, (gint)edgeInsets.left);
-        gtk_widget_set_margin_bottom(_gtkWidget, (gint)edgeInsets.bottom);
-        gtk_widget_set_margin_end(_gtkWidget, (gint)edgeInsets.right);
-    }
+    [self _invalidateAutoLayout];
+}
+
+- (void)setDistribution:(NSInteger)distribution {
+    if (_distribution == distribution) return;
+    _distribution = distribution;
+    [self _invalidateAutoLayout];
+}
+
+- (void)setAlignment:(NSInteger)alignment {
+    if (_alignment == alignment) return;
+    _alignment = alignment;
+    [self _invalidateAutoLayout];
+}
+
+- (void)setDetachesHiddenViews:(BOOL)detachesHiddenViews {
+    if (_detachesHiddenViews == detachesHiddenViews) return;
+    _detachesHiddenViews = detachesHiddenViews;
+    [self _invalidateAutoLayout];
 }
 
 + (instancetype)stackViewWithViews:(NSArray<NSView *> *)views {
@@ -2472,70 +2792,155 @@ static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, 
 }
 
 - (NSArray<NSView *> *)arrangedSubviews {
-    NSMutableArray<NSView *> *arr = [NSMutableArray arrayWithCapacity:_subviewCount];
-    for (size_t i = 0; i < _subviewCount; i++) {
-        NSView *v = (__bridge NSView *)_arrangedSubviews[i];
-        if (v) [arr addObject:v];
+    return _arrangedSubviews ? [_arrangedSubviews copy] : @[];
+}
+
+- (void)addArrangedSubview:(NSView *)view {
+    if (!view) return;
+    if (!_arrangedSubviews) _arrangedSubviews = [NSMutableArray array];
+    if (![_arrangedSubviews containsObject:view]) {
+        [_arrangedSubviews addObject:view];
     }
-    return arr;
+    [self addSubview:view];
+    [self _invalidateAutoLayout];
 }
 
 - (void)removeArrangedSubview:(NSView *)view {
-    if (!view) return;
-    for (size_t i = 0; i < _subviewCount; i++) {
-        if ((__bridge NSView *)_arrangedSubviews[i] == view) {
-            NSView *released = (__bridge_transfer NSView *)_arrangedSubviews[i];
-            (void)released;
-            for (size_t j = i + 1; j < _subviewCount; j++) {
-                _arrangedSubviews[j - 1] = _arrangedSubviews[j];
-            }
-            _subviewCount--;
-            break;
-        }
-    }
-    GtkWidget *child = [view _gtkWidget];
-    if (_gtkWidget && child && gtk_widget_get_parent(child) == _gtkWidget) {
-        gtk_box_remove(GTK_BOX(_gtkWidget), child);
-    }
+    if (!view || !_arrangedSubviews) return;
+    [_arrangedSubviews removeObject:view];
+    [self _invalidateAutoLayout];
 }
 
 - (void)setHuggingPriority:(NSLayoutPriority)huggingPriority forOrientation:(NSLayoutConstraintOrientation)orientation {
     [self setContentHuggingPriority:huggingPriority forOrientation:orientation];
 }
 
-- (void)addArrangedSubview:(NSView *)view {
-    if (!view) return;
-    if (_subviewCount == _subviewCapacity) {
-        size_t newCap = _subviewCapacity ? _subviewCapacity * 2 : 8;
-        void **next = (void **)realloc(_arrangedSubviews, newCap * sizeof(void *));
-        if (!next) return;
-        _arrangedSubviews = next;
-        _subviewCapacity = newCap;
-    }
-    _arrangedSubviews[_subviewCount++] = (__bridge_retained void *)view;
-    [view _setSuperview:self];
+- (void)_emitContainerConstraintsIntoSolver:(void *)rawCtx {
+    _CRLayoutSolveCtx *ctx = (_CRLayoutSolveCtx *)rawCtx;
+    uint32_t sL = 0, sT = 0, sW = 0, sH = 0;
+    _cr_layout_ctx_get_vars(ctx, self, &sL, &sT, &sW, &sH);
+    if (!sL) return;
 
-    GtkWidget *child = [view _gtkWidget];
-    if (_gtkWidget && child) {
-        gtk_widget_set_hexpand(child, TRUE);
-        gtk_box_append(GTK_BOX(_gtkWidget), child);
-        [self _updateChildExpand];
+    NSMutableArray<NSView *> *vis = [NSMutableArray arrayWithCapacity:_arrangedSubviews.count];
+    for (NSView *v in _arrangedSubviews) {
+        if (_detachesHiddenViews && v.isHidden) continue;
+        uint32_t cL = 0;
+        _cr_layout_ctx_get_vars(ctx, v, &cL, NULL, NULL, NULL);
+        if (cL) [vis addObject:v];
     }
-}
 
-/* In a horizontal row a view with a width of its own (a width constraint) keeps that width and the other views
-   share what is left; in AppKit its hugging priority says the same. Without this every view of a row, such as
-   a slider and its 100 px value field, would get an equal share. */
-- (void)_updateChildExpand {
-    if (!_gtkWidget) return;
-    BOOL horizontal = _orientation == NSUserInterfaceLayoutOrientationHorizontal;
-    for (size_t i = 0; i < _subviewCount; i++) {
-        NSView *v = (__bridge NSView *)_arrangedSubviews[i];
-        GtkWidget *child = [v _gtkWidget];
-        if (!child) continue;
-        int w = 0, h = 0;
-        [v _requestedSizeWidth:&w height:&h];
-        gtk_widget_set_hexpand(child, !(horizontal && w > 0));
+    double inL = (double)_edgeInsets.left;
+    double inR = (double)_edgeInsets.right;
+    double inT = (double)_edgeInsets.top;
+    double inB = (double)_edgeInsets.bottom;
+    double sp  = (double)_spacing;
+
+    NSUInteger n = vis.count;
+    if (n == 0) {
+        uint32_t vw[1] = { sW }; double cw[1] = { 1.0 };
+        uint32_t vh[1] = { sH }; double ch[1] = { 1.0 };
+        if (inL + inR > 0.0) _cr_layout_ctx_add_eq(ctx, vw, cw, 1, -(inL + inR), 1, 750.0);
+        if (inT + inB > 0.0) _cr_layout_ctx_add_eq(ctx, vh, ch, 1, -(inT + inB), 1, 750.0);
+        return;
+    }
+
+    BOOL horizontal = (_orientation == NSUserInterfaceLayoutOrientationHorizontal);
+    BOOL fillEqually = (_distribution == NSStackViewDistributionFillEqually);
+    BOOL gravityAreas = (_distribution == NSStackViewDistributionGravityAreas);
+
+    uint32_t firstL = 0, firstT = 0, firstW = 0, firstH = 0;
+    _cr_layout_ctx_get_vars(ctx, vis[0], &firstL, &firstT, &firstW, &firstH);
+
+    uint32_t prevL = 0, prevT = 0, prevW = 0, prevH = 0;
+    for (NSUInteger i = 0; i < n; i++) {
+        uint32_t cL = 0, cT = 0, cW = 0, cH = 0;
+        _cr_layout_ctx_get_vars(ctx, vis[i], &cL, &cT, &cW, &cH);
+
+        if (horizontal) {
+            /* Primary axis (X): chain leading -> trailing with spacing */
+            if (i == 0) {
+                uint32_t vs[2] = { cL, sL }; double cs[2] = { 1.0, -1.0 };
+                _cr_layout_ctx_add_eq(ctx, vs, cs, 2, -inL, 0, CR_REQUIRED);
+            } else {
+                uint32_t vs[3] = { cL, prevL, prevW }; double cs[3] = { 1.0, -1.0, -1.0 };
+                _cr_layout_ctx_add_eq(ctx, vs, cs, 3, -sp, 0, CR_REQUIRED);
+            }
+            if (i + 1 == n) {
+                uint32_t vs[4] = { cL, cW, sL, sW }; double cs[4] = { 1.0, 1.0, -1.0, -1.0 };
+                if (gravityAreas) {
+                    _cr_layout_ctx_add_eq(ctx, vs, cs, 4, inR, -1, CR_REQUIRED);
+                    _cr_layout_ctx_add_eq(ctx, vs, cs, 4, inR, 0, 250.0);
+                } else {
+                    _cr_layout_ctx_add_eq(ctx, vs, cs, 4, inR, 0, CR_REQUIRED);
+                }
+            }
+            if (fillEqually && i > 0) {
+                uint32_t vs[2] = { cW, firstW }; double cs[2] = { 1.0, -1.0 };
+                _cr_layout_ctx_add_eq(ctx, vs, cs, 2, 0.0, 0, 995.0);
+            }
+
+            /* Cross axis (Y): containment + alignment */
+            uint32_t vTop[2] = { cT, sT }; double cTop[2] = { 1.0, -1.0 };
+            uint32_t vBot[4] = { cT, cH, sT, sH }; double cBot[4] = { 1.0, 1.0, -1.0, -1.0 };
+            _cr_layout_ctx_add_eq(ctx, vTop, cTop, 2, -inT, 1, CR_REQUIRED);
+            _cr_layout_ctx_add_eq(ctx, vBot, cBot, 4, inB, -1, CR_REQUIRED);
+
+            if (_alignment == NSLayoutAttributeTop) {
+                _cr_layout_ctx_add_eq(ctx, vTop, cTop, 2, -inT, 0, 990.0);
+            } else if (_alignment == NSLayoutAttributeBottom) {
+                _cr_layout_ctx_add_eq(ctx, vBot, cBot, 4, inB, 0, 990.0);
+            } else if (_alignment == NSLayoutAttributeHeight) {
+                _cr_layout_ctx_add_eq(ctx, vTop, cTop, 2, -inT, 0, 990.0);
+                _cr_layout_ctx_add_eq(ctx, vBot, cBot, 4, inB, 0, 990.0);
+            } else {
+                /* Default / CenterY / FirstBaseline / LastBaseline: center vertically */
+                uint32_t vCY[4] = { cT, cH, sT, sH }; double cCY[4] = { 1.0, 0.5, -1.0, -0.5 };
+                _cr_layout_ctx_add_eq(ctx, vCY, cCY, 4, -0.5 * (inT - inB), 0, 990.0);
+            }
+        } else {
+            /* Vertical stack — primary axis (Y) */
+            if (i == 0) {
+                uint32_t vs[2] = { cT, sT }; double cs[2] = { 1.0, -1.0 };
+                _cr_layout_ctx_add_eq(ctx, vs, cs, 2, -inT, 0, CR_REQUIRED);
+            } else {
+                uint32_t vs[3] = { cT, prevT, prevH }; double cs[3] = { 1.0, -1.0, -1.0 };
+                _cr_layout_ctx_add_eq(ctx, vs, cs, 3, -sp, 0, CR_REQUIRED);
+            }
+            if (i + 1 == n) {
+                uint32_t vs[4] = { cT, cH, sT, sH }; double cs[4] = { 1.0, 1.0, -1.0, -1.0 };
+                if (gravityAreas) {
+                    _cr_layout_ctx_add_eq(ctx, vs, cs, 4, inB, -1, CR_REQUIRED);
+                    _cr_layout_ctx_add_eq(ctx, vs, cs, 4, inB, 0, 250.0);
+                } else {
+                    _cr_layout_ctx_add_eq(ctx, vs, cs, 4, inB, 0, CR_REQUIRED);
+                }
+            }
+            if (fillEqually && i > 0) {
+                uint32_t vs[2] = { cH, firstH }; double cs[2] = { 1.0, -1.0 };
+                _cr_layout_ctx_add_eq(ctx, vs, cs, 2, 0.0, 0, 995.0);
+            }
+
+            /* Cross axis (X): containment + alignment */
+            uint32_t vLead[2] = { cL, sL }; double cLead[2] = { 1.0, -1.0 };
+            uint32_t vTrail[4] = { cL, cW, sL, sW }; double cTrail[4] = { 1.0, 1.0, -1.0, -1.0 };
+            _cr_layout_ctx_add_eq(ctx, vLead, cLead, 2, -inL, 1, CR_REQUIRED);
+            _cr_layout_ctx_add_eq(ctx, vTrail, cTrail, 4, inR, -1, CR_REQUIRED);
+
+            if (_alignment == NSLayoutAttributeLeading || _alignment == NSLayoutAttributeLeft) {
+                _cr_layout_ctx_add_eq(ctx, vLead, cLead, 2, -inL, 0, 990.0);
+            } else if (_alignment == NSLayoutAttributeTrailing || _alignment == NSLayoutAttributeRight) {
+                _cr_layout_ctx_add_eq(ctx, vTrail, cTrail, 4, inR, 0, 990.0);
+            } else if (_alignment == NSLayoutAttributeCenterX) {
+                uint32_t vCX[4] = { cL, cW, sL, sW }; double cCX[4] = { 1.0, 0.5, -1.0, -0.5 };
+                _cr_layout_ctx_add_eq(ctx, vCX, cCX, 4, -0.5 * (inL - inR), 0, 990.0);
+            } else {
+                /* Default / NSLayoutAttributeWidth: fill stack width (beaten by Required child width) */
+                _cr_layout_ctx_add_eq(ctx, vLead, cLead, 2, -inL, 0, 990.0);
+                _cr_layout_ctx_add_eq(ctx, vTrail, cTrail, 4, inR, 0, 990.0);
+            }
+        }
+
+        prevL = cL; prevT = cT; prevW = cW; prevH = cH;
     }
 }
 
@@ -2586,8 +2991,6 @@ static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, 
 - (void)_applyToolbarVisibility;
 - (CGFloat)_chromeHeight;
 - (void)_applyWantedContentSize;
-- (BOOL)_reconcileContentSize;
-- (void)_scheduleReconcile;
 - (GtkWidget *)_gtkWindowWidget;
 @end
 
@@ -2778,6 +3181,12 @@ static void _cr_window_focus_widget_cb(GObject *object, GParamSpec *pspec, gpoin
     [win _setFirstResponderInternal:target];
 }
 
+static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
+    (void)widget;
+    NSWindow *win = (__bridge NSWindow *)user_data;
+    [win _applyWantedContentSize];
+}
+
 @implementation NSWindow
 
 - (instancetype)initWithContentRect:(NSRect)contentRect
@@ -2816,6 +3225,7 @@ static void _cr_window_focus_widget_cb(GObject *object, GParamSpec *pspec, gpoin
 
             g_signal_connect(_gtkWindow, "destroy", G_CALLBACK(_cr_window_destroy_cb), (__bridge void *)self);
             g_signal_connect(_gtkWindow, "close-request", G_CALLBACK(_cr_window_close_request_cb), (__bridge void *)self);
+            g_signal_connect(_gtkWindow, "map", G_CALLBACK(_cr_window_map_cb), (__bridge void *)self);
 
             _rootBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
             gtk_window_set_child(GTK_WINDOW(_gtkWindow), _rootBox);
@@ -2870,64 +3280,13 @@ static void _cr_window_focus_widget_cb(GObject *object, GParamSpec *pspec, gpoin
     return total;
 }
 
-/* A view found its controls need more room than it has: make the content area that much taller. The target is
-   absolute (the content height now plus the shortfall), so repeated layouts before the resize do not add up. */
-- (void)_requestContentGrowBy:(int)extra {
-    if (extra < 1 || !_gtkWindow || !_contentView) return;
-    GtkWidget *cw = [_contentView _gtkWidget];
-    int current = cw ? gtk_widget_get_height(cw) : 0;
-    if (current < 1) return;
-    CGFloat target = (CGFloat)(current + extra);
-    if (getenv("CRIOLLO_DEBUG_LAYOUT")) {
-        fprintf(stderr, "[layout] window grow request: content %d + %d, wanted %d\n",
-                current, extra, (int)_wantedContentSize.height);
-    }
-    if (target <= _wantedContentSize.height) return;
-    _wantedContentSize.height = target;
-    [self _applyWantedContentSize];
-}
-
-/* AppKit sizes a window by its content area; GTK sizes it with the chrome included */
+/* AppKit sizes a window by its content area; GTK sizes it with the chrome included.
+   GTK4 automatically enforces the content view's Cassowary minimum size as a floor. */
 - (void)_applyWantedContentSize {
     if (!_gtkWindow || _wantedContentSize.width <= 0.0 || _wantedContentSize.height <= 0.0) return;
     gtk_window_set_default_size(GTK_WINDOW(_gtkWindow),
                                 (gint)_wantedContentSize.width,
                                 (gint)(_wantedContentSize.height + [self _chromeHeight]));
-}
-
-/* The chrome is measured before the window is on screen, and a theme can make it taller once it is. Compare
-   the content area the window really has with the one asked for, and make the window taller by the difference. */
-- (BOOL)_reconcileContentSize {
-    if (!_gtkWindow || !_contentView || _wantedContentSize.height <= 0.0) return NO;
-    GtkWidget *cw = [_contentView _gtkWidget];
-    if (!cw || !gtk_widget_get_mapped(_gtkWindow)) return NO;
-    int actual = gtk_widget_get_height(cw);
-    int missing = (int)(_wantedContentSize.height + 0.5) - actual;
-    if (actual < 1 || missing < 2 || missing > 400) return NO;
-    int dw = 0, dh = 0;
-    gtk_window_get_default_size(GTK_WINDOW(_gtkWindow), &dw, &dh);
-    if (dh < 1) dh = gtk_widget_get_height(_gtkWindow);
-    if (getenv("CRIOLLO_DEBUG_LAYOUT")) {
-        fprintf(stderr, "[layout] window content is %d, wanted %d: making the window %d px taller\n",
-                actual, (int)(_wantedContentSize.height + 0.5), missing);
-    }
-    gtk_window_set_default_size(GTK_WINDOW(_gtkWindow), dw, dh + missing);
-    return YES;
-}
-
-static gboolean _cr_window_reconcile_cb(gpointer user_data) {
-    NSWindow *w = (__bridge_transfer NSWindow *)user_data;
-    [w _reconcileContentSize];
-    return G_SOURCE_REMOVE;
-}
-
-/* Checks a few times after the window appears, since sizes settle over several frames */
-- (void)_scheduleReconcile {
-    if (!_gtkWindow) return;
-    int delays[3] = { 150, 500, 1200 };
-    for (int i = 0; i < 3; i++) {
-        g_timeout_add((guint)delays[i], _cr_window_reconcile_cb, (__bridge_retained void *)self);
-    }
 }
 
 - (void)_rebuildChrome {
@@ -2991,7 +3350,7 @@ static gboolean _cr_window_reconcile_cb(gpointer user_data) {
 - (void)_applyToolbarVisibility {
     if (_toolbarWidget && _toolbar) {
         gtk_widget_set_visible(_toolbarWidget, _toolbar.visible ? TRUE : FALSE);
-        [self _scheduleReconcile];
+        [self _applyWantedContentSize];
     }
 }
 
@@ -3161,7 +3520,6 @@ static gboolean _cr_window_reconcile_cb(gpointer user_data) {
         gtk_window_set_default_size(GTK_WINDOW(_gtkWindow),
                                     (gint)frameRect.size.width,
                                     (gint)frameRect.size.height);
-        [self _scheduleReconcile];
     }
 }
 
@@ -3169,7 +3527,6 @@ static gboolean _cr_window_reconcile_cb(gpointer user_data) {
     if (_gtkWindow && size.width > 0 && size.height > 0) {
         _wantedContentSize = size;
         [self _applyWantedContentSize];
-        [self _scheduleReconcile];
     }
 }
 
@@ -3217,7 +3574,6 @@ static gboolean _cr_window_reconcile_cb(gpointer user_data) {
             _CRAppWindowOpened();
         }
         gtk_window_present(GTK_WINDOW(_gtkWindow));
-        [self _scheduleReconcile];
     }
 }
 
