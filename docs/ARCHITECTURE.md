@@ -20,15 +20,20 @@ Compile and run an existing macOS Objective-C application (heavily using ARC, Fo
      - Small-object (tagged pointer) class registration (`objc_registerSmallObjectClass_np`)
      - ARC runtime (`objc_retain`, `objc_release`, `objc_storeStrong`, `objc_autoreleasePoolPush/Pop`, `.cxx_destruct`, zeroing `__weak` references, and retained/copied property accessors) backed by a thread-safe side table.
 
-2. **Foundation (`Criollo/Foundation/`)**
+2. **Foundation (`ApeKitten/Foundation/`)**
    - Permissive, clean-room Foundation layer starting with `NSObject`, `NSString` class cluster (`_NSHeapString`, `NSConstantString`, `_NSTinyString` for `gnustep-2.0` tag-4 small ASCII strings), and `NSLog`.
 
-3. **AppKit (`Criollo/AppKit/`)**
+3. **AppKit (`ApeKitten/AppKit/`)**
    - GTK4 + Cairo-backed AppKit layer:
      - `NSApplication` (`NSApp`, `NSApplicationDelegate`, `-run` -> `GMainLoop`)
      - `NSWindow` (`GtkWindow`) & `NSAlert` (modal `GtkWindow` + nested `GMainLoop`)
      - `NSView` (`GtkDrawingArea` draw func), custom GTK4 `GtkWidget` Auto Layout container (`measure`/`size_allocate`), `NSStackView` (`GtkBox`), `NSControl`/`NSSlider` (`GtkScale`), `NSTextField`, `NSBox`, `NSImage`/`NSImageView`, `NSProgressIndicator`
      - `NSGraphicsContext`, `NSColor`, `NSBezierPath` backed by Cairo with AppKit bottom-left coordinate transform.
+
+## Examples and Tests
+
+- `examples/` — Source-compatible macOS Objective-C apps (`hello-alert`, `sine-wave`, `image-loader`)
+- `tests/` — Unit and GTK4/Xvfb regression tests
 
 ## Source Compatibility Principle
 

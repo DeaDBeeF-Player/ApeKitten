@@ -1,6 +1,8 @@
-# AppKitLinux (Criollo)
+![ApeKitten logo](docs/images/ApeKittenLogo.jpg)
 
-Compile and run macOS Objective-C (ARC + Foundation + AppKit) applications natively on Linux (`aarch64`) using a minimal custom Objective-C 2.0 runtime, `swift-corelibs-libdispatch`, and a GTK4 + Cairo-backed Foundation/AppKit layer (`Criollo/`).
+# ApeKitten
+
+Compile and run macOS Objective-C (ARC + Foundation + AppKit) applications natively on Linux (`aarch64`) using a minimal custom Objective-C 2.0 runtime, `swift-corelibs-libdispatch`, and a GTK4 + Cairo-backed Foundation/AppKit layer (`ApeKitten/`).
 
 ## Quick Start (Ubuntu aarch64 VM in UTM)
 
@@ -36,11 +38,3 @@ Compile and run macOS Objective-C (ARC + Foundation + AppKit) applications nativ
    ```
 
    *(Runs under `xvfb-run -a` automatically if `DISPLAY` is unset.)*
-
-## Layout
-
-- `runtime/` — Minimal Objective-C 2.0 runtime (`gnustep-2.0` ABI, `aarch64` `objc_msgSend`, ARC refcounting, `@autoreleasepool`, zeroing `__weak`)
-- `Criollo/Foundation/` — Foundation headers & implementation (`NSObject`, `NSString` class cluster, `NSGeometry`, `NSNotification`)
-- `Criollo/AppKit/` — GTK3 + Cairo AppKit layer (`NSApplication`, `NSAlert`, `NSWindow`, `NSView`, `NSStackView`, `NSSlider`, `NSGraphicsContext`, `NSColor`, `NSBezierPath`)
-- `examples/` — Source-compatible macOS Objective-C apps (`hello-alert`, `sine-wave`)
-- `tests/` — Unit & GTK3/Xvfb regression tests
