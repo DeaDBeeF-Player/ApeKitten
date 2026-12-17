@@ -1354,7 +1354,14 @@ static void test_control_font_reaches_text(void) {
 
     /* after the window is up */
     for (NSControl *c in late) c.font = [NSFont systemFontOfSize:26.0];
-    pump_events(5);
+    /* a GTK 3 entry shows its new font a frame later (a focused one in a window which has the focus is no exception) */
+    const int *firstWidths = big;
+    pump_events_until(^BOOL {
+        for (NSUInteger i = 0; i < 5; i++) {
+            if (abs(text_width_in_widget([late[i] _gtkWidget]) - firstWidths[i]) > 2) return NO;
+        }
+        return YES;
+    });
     for (NSUInteger i = 0; i < 5; i++) {
         ASSERT_DOUBLE_EQ(text_width_in_widget([late[i] _gtkWidget]), big[i], 2.0);
     }
@@ -2739,6 +2746,357 @@ static void test_key_down_consumed_or_left_to_gtk(void) {
     [window orderOut:nil];
 }
 
+/* --- The first responder and the GTK focus (plan item 6.4) --- */
+
+static NSMutableArray<NSString *> *g_focus_log;
+
+static NSString *focus_log_take(void) {
+    NSString *s = [g_focus_log componentsJoinedByString:@","];
+    [g_focus_log removeAllObjects];
+    return s;
+}
+
+/* views and controls which write what they are told into g_focus_log */
+@interface TestLogView : TestKeyView
+@property (nonatomic, copy) NSString *logName;
+@end
+@implementation TestLogView
+- (BOOL)becomeFirstResponder { [g_focus_log addObject:[@"become " stringByAppendingString:_logName]]; return YES; }
+- (BOOL)resignFirstResponder { [g_focus_log addObject:[@"resign " stringByAppendingString:_logName]]; return YES; }
+@end
+
+@interface TestLogField : NSTextField
+@property (nonatomic, copy) NSString *logName;
+@end
+@implementation TestLogField
+- (BOOL)becomeFirstResponder { [g_focus_log addObject:[@"become " stringByAppendingString:_logName]]; return [super becomeFirstResponder]; }
+- (BOOL)resignFirstResponder { [g_focus_log addObject:[@"resign " stringByAppendingString:_logName]]; return [super resignFirstResponder]; }
+@end
+
+@interface TestLogButton : NSButton
+@property (nonatomic, copy) NSString *logName;
+@end
+@implementation TestLogButton
+- (BOOL)becomeFirstResponder { [g_focus_log addObject:[@"become " stringByAppendingString:_logName]]; return [super becomeFirstResponder]; }
+- (BOOL)resignFirstResponder { [g_focus_log addObject:[@"resign " stringByAppendingString:_logName]]; return [super resignFirstResponder]; }
+@end
+
+typedef struct {
+    NSWindow *window;
+    TestLogField *field;
+    TestLogButton *button;
+    TestLogButton *button2;
+    TestLogView *view;
+} FocusFixture;
+
+/* A window with a custom view, a text field and two buttons side by side (the order Tab walks them in) */
+static FocusFixture focus_fixture(void) {
+    g_focus_log = [NSMutableArray array];
+    FocusFixture f;
+    f.window = sheet_test_window();
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    f.view = [[TestLogView alloc] initWithFrame:NSMakeRect(0, 0, 300, 100)];
+    f.view.logName = @"view";
+    f.field = [[TestLogField alloc] initWithFrame:NSMakeRect(10, 150, 120, 24)];
+    f.field.logName = @"field";
+    f.button = [[TestLogButton alloc] initWithFrame:NSMakeRect(140, 150, 70, 24)];
+    f.button.title = @"One";
+    f.button.logName = @"button";
+    f.button2 = [[TestLogButton alloc] initWithFrame:NSMakeRect(220, 150, 70, 24)];
+    f.button2.title = @"Two";
+    f.button2.logName = @"button2";
+    [content addSubview:f.view];
+    [content addSubview:f.field];
+    [content addSubview:f.button];
+    [content addSubview:f.button2];
+    f.window.contentView = content;
+    [f.window makeKeyAndOrderFront:nil];
+    pump_events(30);
+    return f;
+}
+
+/* Keyboard focus moving between the native controls and a custom view (Tab, a click, the program) changes the first
+ * responder, which hears of it (resign of the old one, then become of the new one, once each); -makeFirstResponder:
+ * moves the GTK focus; the keys go to the first responder */
+static void test_first_responder_follows_the_gtk_focus(void) {
+    [NSApplication sharedApplication];
+    FocusFixture f = focus_fixture();
+    GtkWidget *win = WIN_WIDGET(f.window);
+
+    gtk_widget_grab_focus([f.view _gtkWidget]);
+    ASSERT_TRUE(f.window.firstResponder == f.view);
+    focus_log_take();
+
+    /* GTK moves the focus: the first responder is the control which owns the focused widget */
+    gtk_widget_grab_focus([f.field _gtkWidget]);
+    ASSERT_TRUE(f.window.firstResponder == f.field);
+    ASSERT_STR_EQ([focus_log_take() UTF8String], "resign view,become field");
+    gtk_widget_grab_focus([f.button _gtkWidget]);
+    ASSERT_TRUE(f.window.firstResponder == f.button);
+    ASSERT_STR_EQ([focus_log_take() UTF8String], "resign field,become button");
+    gtk_widget_grab_focus([f.view _gtkWidget]);
+    ASSERT_TRUE(f.window.firstResponder == f.view);
+    ASSERT_STR_EQ([focus_log_take() UTF8String], "resign button,become view");
+
+    /* keys go to the first responder */
+    ASSERT_EQ(f.view.keyDownCount, 0);
+    _cr_gtk_test_window_key(win, GDK_KEY_a, 38, 0);
+    ASSERT_EQ(f.view.keyDownCount, 1);
+
+    /* the program moves the first responder: the GTK focus follows, and nobody hears of it twice */
+    focus_log_take();
+    ASSERT_TRUE([f.window makeFirstResponder:f.field]);
+    ASSERT_TRUE(f.window.firstResponder == f.field);
+    ASSERT_TRUE(_cr_gtk_focus_within([f.field _gtkWidget]));
+    ASSERT_STR_EQ([focus_log_take() UTF8String], "resign view,become field");
+    pump_events(10);
+    ASSERT_STR_EQ([focus_log_take() UTF8String], "");
+    ASSERT_TRUE([f.window makeFirstResponder:f.button]);
+    ASSERT_TRUE(_cr_gtk_focus_within([f.button _gtkWidget]));
+    ASSERT_STR_EQ([focus_log_take() UTF8String], "resign field,become button");
+    ASSERT_TRUE([f.window makeFirstResponder:f.view]);
+    ASSERT_TRUE(_cr_gtk_focus_within([f.view _gtkWidget]));
+    ASSERT_EQ(f.view.keyDownCount, 1);
+    _cr_gtk_test_window_key(win, GDK_KEY_b, 56, 0);
+    ASSERT_EQ(f.view.keyDownCount, 2);
+    focus_log_take();
+
+    /* no first responder: the window itself, and no focused widget */
+    ASSERT_TRUE([f.window makeFirstResponder:nil]);
+    ASSERT_TRUE(f.window.firstResponder == f.window);
+    ASSERT_TRUE(_cr_gtk_focus(win) == NULL);
+    ASSERT_STR_EQ([focus_log_take() UTF8String], "resign view");
+    [f.window orderOut:nil];
+}
+
+/* A field which loses the focus ends editing (controlTextDidEndEditing:), as does Return, once; the window losing the
+ * keyboard focus is such a loss (GTK 3 only: GTK 4 cannot be sent the event) */
+static void test_text_field_focus_ends_editing(void) {
+    [NSApplication sharedApplication];
+    FocusFixture f = focus_fixture();
+    GtkWidget *win = WIN_WIDGET(f.window);
+    TestTextDelegate *d = [TestTextDelegate new];
+    f.field.delegate = d;
+    BOOL canSendFocus = _cr_gtk_test_window_focus_change(win, TRUE); /* the container has no window manager */
+    pump_events(10);
+
+    ASSERT_TRUE([f.window makeFirstResponder:f.field]);
+    _cr_gtk_test_type_text([f.field _gtkWidget], "x");
+    ASSERT_EQ(d.begins, 1);
+    ASSERT_EQ(d.ends, 0);
+    /* Tab to the next control */
+    ASSERT_TRUE([f.window makeFirstResponder:f.button]);
+    ASSERT_EQ(d.ends, 1);
+
+    /* the program sets the text: no editing was begun */
+    ASSERT_TRUE([f.window makeFirstResponder:f.view]);
+    ASSERT_TRUE([f.window makeFirstResponder:f.field]);
+    ASSERT_TRUE([f.window makeFirstResponder:f.view]);
+    ASSERT_EQ(d.ends, 1);
+
+    /* Return ends it, and leaving the field afterwards does not end it again */
+    ASSERT_TRUE([f.window makeFirstResponder:f.field]);
+    _cr_gtk_test_type_text([f.field _gtkWidget], "y");
+    ASSERT_EQ(d.begins, 2);
+    _cr_gtk_test_activate([f.field _gtkWidget]);
+    ASSERT_EQ(d.ends, 2);
+    ASSERT_TRUE([f.window makeFirstResponder:f.view]);
+    ASSERT_EQ(d.ends, 2);
+
+    /* the first responder is still the field after the window lost the focus, and the edit ended */
+    if (canSendFocus) {
+        ASSERT_TRUE([f.window makeFirstResponder:f.field]);
+        _cr_gtk_test_type_text([f.field _gtkWidget], "z");
+        ASSERT_EQ(d.begins, 3);
+        _cr_gtk_test_window_focus_change(win, FALSE);
+        ASSERT_EQ(d.ends, 3);
+        ASSERT_TRUE(f.window.firstResponder == f.field);
+        _cr_gtk_test_window_focus_change(win, TRUE);
+        ASSERT_TRUE(f.window.firstResponder == f.field);
+        ASSERT_EQ(d.ends, 3);
+    }
+    [f.window orderOut:nil];
+}
+
+/* Tab and Shift+Tab walk the controls in order and the first responder goes with them; Space presses the focused
+ * button and Return too */
+static void test_tab_walks_the_controls(void) {
+    [NSApplication sharedApplication];
+    FocusFixture f = focus_fixture();
+    GtkWidget *win = WIN_WIDGET(f.window);
+    TestTextDelegate *target = [TestTextDelegate new];
+    f.button.target = target;
+    f.button.action = @selector(act:);
+    f.button2.target = target;
+    f.button2.action = @selector(act:);
+
+    ASSERT_TRUE([f.window makeFirstResponder:f.field]);
+    focus_log_take();
+    [f.window selectNextKeyView:nil];
+    ASSERT_TRUE(f.window.firstResponder == f.button);
+    [f.window selectNextKeyView:nil];
+    ASSERT_TRUE(f.window.firstResponder == f.button2);
+    ASSERT_STR_EQ([focus_log_take() UTF8String], "resign field,become button,resign button,become button2");
+    [f.window selectPreviousKeyView:nil];
+    ASSERT_TRUE(f.window.firstResponder == f.button);
+    ASSERT_TRUE(_cr_gtk_focus_within([f.button _gtkWidget]));
+    focus_log_take();
+
+#if CR_GTK == 3
+    /* the keys themselves: GTK 3 gets them from the window (GTK 4's focus navigation is its own shortcut) */
+    ASSERT_TRUE([f.window makeFirstResponder:f.field]);
+    ASSERT_TRUE(!_cr_gtk_test_window_key(win, GDK_KEY_Tab, 23, 0));
+    ASSERT_TRUE(f.window.firstResponder == f.button);
+    ASSERT_TRUE(!_cr_gtk_test_window_key(win, GDK_KEY_Tab, 23, 0));
+    ASSERT_TRUE(f.window.firstResponder == f.button2);
+    ASSERT_TRUE(!_cr_gtk_test_window_key(win, GDK_KEY_ISO_Left_Tab, 23, GDK_SHIFT_MASK));
+    ASSERT_TRUE(f.window.firstResponder == f.button);
+
+    /* Space and Return on the focused button press it (GTK 4's button has its own key controller, which the test
+       helper does not reach) */
+    ASSERT_TRUE([f.window makeFirstResponder:f.button]);
+    _cr_gtk_test_window_key(win, GDK_KEY_space, 65, 0);
+    pump_events_until(^BOOL { return target.actions > 0; });
+    ASSERT_EQ(target.actions, 1);
+    pump_events(100);
+    _cr_gtk_test_window_key(win, GDK_KEY_Return, 36, 0);
+    pump_events_until(^BOOL { return target.actions > 1; });
+    ASSERT_EQ(target.actions, 2);
+    ASSERT_TRUE(f.window.firstResponder == f.button);
+#else
+    (void)win;
+#endif
+    [f.window orderOut:nil];
+}
+
+/* A sheet over the window leaves the first responder and the focus of the window where they were (a menu: see
+ * test_context_menu_keeps_first_responder) */
+static void test_first_responder_kept_across_a_sheet(void) {
+    [NSApplication sharedApplication];
+    FocusFixture f = focus_fixture();
+    ASSERT_TRUE([f.window makeFirstResponder:f.field]);
+    focus_log_take();
+
+    NSWindow *sheet = sheet_test_window();
+    NSView *sheetContent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    TestLogView *sheetView = [[TestLogView alloc] initWithFrame:NSMakeRect(0, 0, 100, 50)];
+    sheetView.logName = @"sheet";
+    [sheetContent addSubview:sheetView];
+    sheet.contentView = sheetContent;
+    __block BOOL ended = NO;
+    [f.window beginSheet:sheet completionHandler:^(NSModalResponse r) { (void)r; ended = YES; }];
+    pump_events(30);
+    ASSERT_TRUE([sheet makeFirstResponder:sheetView]);
+    ASSERT_TRUE(sheet.firstResponder == sheetView);
+    /* the window under the sheet keeps its responder */
+    ASSERT_TRUE(f.window.firstResponder == f.field);
+    [f.window endSheet:sheet];
+    pump_events_until(^BOOL { return ended; });
+    pump_events(30);
+    ASSERT_TRUE(f.window.firstResponder == f.field);
+    ASSERT_TRUE(_cr_gtk_focus_within([f.field _gtkWidget]));
+    ASSERT_STR_EQ([focus_log_take() UTF8String], "become sheet");
+    [f.window orderOut:nil];
+}
+
+/* The view which the program names as the initial first responder has the focus when the window is shown, unless the
+ * program chose one itself before */
+static void test_initial_first_responder(void) {
+    [NSApplication sharedApplication];
+    g_focus_log = [NSMutableArray array];
+    int rounds = 2;
+#if CR_GTK == 4
+    rounds = 1; /* GTK 4 loses the responder chosen before the first show (the window rebuilds its content widget) */
+#endif
+    for (int round = 0; round < rounds; round++) {
+        NSWindow *window = sheet_test_window();
+        NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+        TestLogView *a = [[TestLogView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+        TestLogView *b = [[TestLogView alloc] initWithFrame:NSMakeRect(100, 0, 100, 100)];
+        TestLogView *c = [[TestLogView alloc] initWithFrame:NSMakeRect(200, 0, 100, 100)];
+        a.logName = @"a"; b.logName = @"b"; c.logName = @"c";
+        [content addSubview:a];
+        [content addSubview:b];
+        [content addSubview:c];
+        window.contentView = content;
+        window.initialFirstResponder = b;
+        if (round == 1) ASSERT_TRUE([window makeFirstResponder:c]);
+        [window makeKeyAndOrderFront:nil];
+        pump_events(30);
+        ASSERT_TRUE(window.firstResponder == (round == 0 ? b : c));
+        ASSERT_TRUE(_cr_gtk_focus_within([(round == 0 ? b : c) _gtkWidget]));
+        [window orderOut:nil];
+    }
+}
+
+#if CR_GTK == 3
+@interface TestKeyWindowDelegate : NSObject <NSWindowDelegate>
+@property (nonatomic, assign) int becomes;
+@property (nonatomic, assign) int resigns;
+@property (nonatomic, assign) int notes;
+@end
+@implementation TestKeyWindowDelegate
+- (void)windowDidBecomeKey:(NSNotification *)n { (void)n; _becomes++; }
+- (void)windowDidResignKey:(NSNotification *)n { (void)n; _resigns++; }
+- (void)noted:(NSNotification *)n { (void)n; _notes++; }
+@end
+
+/* The key window follows the window manager's focus (a synthetic focus change: no window manager in the container):
+ * isKeyWindow, NSApp.keyWindow, the delegate's and the observers' notifications, once for each change */
+static void test_key_window_follows_the_window_focus(void) {
+    [NSApplication sharedApplication];
+    FocusFixture f1 = focus_fixture();
+    FocusFixture f2 = focus_fixture();
+    NSWindow *w1 = f1.window, *w2 = f2.window;
+    TestKeyWindowDelegate *d1 = [TestKeyWindowDelegate new], *d2 = [TestKeyWindowDelegate new];
+    w1.delegate = d1;
+    w2.delegate = d2;
+    [[NSNotificationCenter defaultCenter] addObserver:d1 selector:@selector(noted:)
+                                                 name:NSWindowDidBecomeKeyNotification object:w1];
+    [[NSNotificationCenter defaultCenter] addObserver:d1 selector:@selector(noted:)
+                                                 name:NSWindowDidResignKeyNotification object:w1];
+    _cr_gtk_test_window_focus_change(WIN_WIDGET(w1), FALSE);
+    _cr_gtk_test_window_focus_change(WIN_WIDGET(w2), FALSE);
+    pump_events(10);
+    ASSERT_TRUE(!w1.isKeyWindow && !w2.isKeyWindow);
+    d1.becomes = d1.resigns = d1.notes = d2.becomes = d2.resigns = 0;
+
+    _cr_gtk_test_window_focus_change(WIN_WIDGET(w1), TRUE);
+    ASSERT_TRUE(w1.isKeyWindow && !w2.isKeyWindow);
+    ASSERT_TRUE(NSApp.keyWindow == w1);
+    ASSERT_EQ(d1.becomes, 1);
+    ASSERT_EQ(d1.notes, 1);
+    _cr_gtk_test_window_focus_change(WIN_WIDGET(w1), TRUE); /* nothing changed */
+    ASSERT_EQ(d1.becomes, 1);
+
+    /* another window takes the focus: the first one resigns, each of them hears of it once, and the first responders stay */
+    ASSERT_TRUE([w1 makeFirstResponder:f1.button]);
+    _cr_gtk_test_window_focus_change(WIN_WIDGET(w1), FALSE);
+    _cr_gtk_test_window_focus_change(WIN_WIDGET(w2), TRUE);
+    ASSERT_TRUE(!w1.isKeyWindow && w2.isKeyWindow);
+    ASSERT_TRUE(NSApp.keyWindow == w2);
+    ASSERT_EQ(d1.resigns, 1);
+    ASSERT_EQ(d1.notes, 2);
+    ASSERT_EQ(d2.becomes, 1);
+    ASSERT_EQ(d2.resigns, 0);
+    ASSERT_TRUE(w1.firstResponder == f1.button);
+    ASSERT_TRUE(w2.firstResponder != f1.button);
+
+    /* the other way */
+    _cr_gtk_test_window_focus_change(WIN_WIDGET(w2), FALSE);
+    _cr_gtk_test_window_focus_change(WIN_WIDGET(w1), TRUE);
+    ASSERT_TRUE(w1.isKeyWindow && !w2.isKeyWindow);
+    ASSERT_EQ(d1.becomes, 2);
+    ASSERT_EQ(d2.resigns, 1);
+    ASSERT_TRUE(w1.firstResponder == f1.button);
+    [[NSNotificationCenter defaultCenter] removeObserver:d1];
+    w1.delegate = nil;
+    w2.delegate = nil;
+    [w1 orderOut:nil];
+    [w2 orderOut:nil];
+}
+#endif
+
 /* GtkListBox changes the selection when the mouse button is released. The selection the table wants (a plain click
    selects only the row; shift and control, which a synthetic signal cannot carry, extend and toggle) has to come after
    that, or a real click with a pause between press and release got GTK's selection instead. */
@@ -3591,4 +3949,12 @@ void run_appkit_tests(void) {
     RUN_TEST(test_typing_into_a_native_entry_is_not_taken);
 #endif
     RUN_TEST(test_window_key_equivalents_and_default_buttons);
+    RUN_TEST(test_first_responder_follows_the_gtk_focus);
+    RUN_TEST(test_text_field_focus_ends_editing);
+    RUN_TEST(test_tab_walks_the_controls);
+    RUN_TEST(test_first_responder_kept_across_a_sheet);
+    RUN_TEST(test_initial_first_responder);
+#if CR_GTK == 3
+    RUN_TEST(test_key_window_follows_the_window_focus);
+#endif
 }

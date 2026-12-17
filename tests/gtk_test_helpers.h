@@ -288,6 +288,24 @@ static inline void _cr_gtk_test_color_well_pick(GtkWidget *well, const GdkRGBA *
 
 /* --- Windows (a window is passed as its widget) --- */
 
+/* The window manager gives the window the keyboard focus (in) or takes it away: GTK 3 gets the GDK_FOCUS_CHANGE which
+   the X server sends (the container has no window manager, so none comes by itself), through gtk_main_do_event as
+   the key and button helpers do. GTK 4 has no way to send one; the answer is FALSE there and nothing happened. */
+static inline gboolean _cr_gtk_test_window_focus_change(GtkWidget *window, gboolean in) {
+#if CR_GTK == 3
+    GdkEvent *ev = gdk_event_new(GDK_FOCUS_CHANGE);
+    ev->focus_change.window = g_object_ref(gtk_widget_get_window(window));
+    ev->focus_change.send_event = TRUE;
+    ev->focus_change.in = in ? 1 : 0;
+    gtk_main_do_event(ev);
+    gdk_event_free(ev);
+    return TRUE;
+#else
+    (void)window; (void)in;
+    return FALSE;
+#endif
+}
+
 static inline gboolean _cr_gtk_test_window_modal(GtkWidget *window) {
     return gtk_window_get_modal(GTK_WINDOW(window));
 }
