@@ -689,7 +689,20 @@ static void _cr_menu_refresh_group(GSimpleActionGroup *group) {
     g_object_unref(group);
 }
 
-static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *counter) {
+/* GtkPopoverMenu keeps every submenu of a popover as a page of one GtkStack, named by the submenu's label, and
+   "main" is the top page. Two submenus with the same label ("Replace with…" of an item and of its parent) would open
+   the same page, so a repeated label gets zero width spaces until it is different. */
+static NSString *_cr_unique_submenu_title(NSString *title, NSMutableSet<NSString *> *used) {
+    NSString *unique = title ?: @"";
+    while ([used containsObject:unique] || [unique isEqualToString:@"main"]) {
+        unique = [unique stringByAppendingString:@"​"];
+    }
+    [used addObject:unique];
+    return unique;
+}
+
+static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *counter,
+                              NSMutableSet<NSString *> *submenuTitles) {
     if (menu.delegate && [menu.delegate respondsToSelector:@selector(menuNeedsUpdate:)]) {
         [menu.delegate menuNeedsUpdate:menu];
     }
@@ -708,8 +721,10 @@ static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *coun
             continue;
         }
         if (item.submenu) {
-            GMenu *sub = _cr_build_gmenu(item.submenu, group, counter);
-            g_menu_append_submenu(section, [item.title UTF8String], G_MENU_MODEL(sub));
+            /* reserved before the submenu's own items, so the outer of two equal labels stays as it is */
+            NSString *title = _cr_unique_submenu_title(item.title, submenuTitles);
+            GMenu *sub = _cr_build_gmenu(item.submenu, group, counter, submenuTitles);
+            g_menu_append_submenu(section, [title UTF8String], G_MENU_MODEL(sub));
             g_object_unref(sub);
         } else {
             char actName[32], fullAct[48];
@@ -864,7 +879,7 @@ static gboolean _cr_popover_cleanup_idle(gpointer user_data) {
     GSimpleActionGroup *group = g_simple_action_group_new();
     g_object_set_data_full(G_OBJECT(group), "cr-context-view", (void *)CFBridgingRetain(view), _cr_cf_release_cb);
     int counter = 0;
-    GMenu *gmenu = _cr_build_gmenu(menu, group, &counter);
+    GMenu *gmenu = _cr_build_gmenu(menu, group, &counter, [NSMutableSet setWithCapacity:8]);
 
     GtkWidget *popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(gmenu));
     gtk_popover_set_has_arrow(GTK_POPOVER(popover), FALSE);
@@ -916,7 +931,7 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
     GSimpleActionGroup *group = g_simple_action_group_new();
     g_object_set_data_full(G_OBJECT(group), "cr-root-menu", (void *)CFBridgingRetain(menu), _cr_cf_release_cb);
     int counter = 0;
-    GMenu *gmenu = _cr_build_gmenu(menu, group, &counter);
+    GMenu *gmenu = _cr_build_gmenu(menu, group, &counter, [NSMutableSet setWithCapacity:8]);
     gtk_widget_insert_action_group(actionTargetWidget, "cr", G_ACTION_GROUP(group));
     GtkWidget *bar = gtk_popover_menu_bar_new_from_model(G_MENU_MODEL(gmenu));
     g_object_unref(gmenu);

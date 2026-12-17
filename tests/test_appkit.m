@@ -1574,6 +1574,86 @@ static void test_context_menu_action_follows_responder_chain(void) {
     [window orderOut:nil];
 }
 
+/* The entries of a GtkPopoverMenu: finds the one with this label below the widget */
+static GtkWidget *find_menu_button(GtkWidget *widget, const char *label) {
+    if (g_strcmp0(G_OBJECT_TYPE_NAME(widget), "GtkModelButton") == 0) {
+        char *text = NULL;
+        g_object_get(widget, "text", &text, NULL);
+        /* a repeated submenu label may carry invisible characters after the visible ones */
+        BOOL found = text && g_str_has_prefix(text, label);
+        g_free(text);
+        if (found) return widget;
+    }
+    for (GtkWidget *child = gtk_widget_get_first_child(widget); child; child = gtk_widget_get_next_sibling(child)) {
+        GtkWidget *found = find_menu_button(child, label);
+        if (found) return found;
+    }
+    return NULL;
+}
+
+/* The page of the menu that the submenu entry opens */
+static GtkWidget *submenu_page(GtkWidget *stack, GtkWidget *button) {
+    if (!button) return NULL;
+    char *name = NULL;
+    g_object_get(button, "menu-name", &name, NULL);
+    GtkWidget *page = name ? gtk_stack_get_child_by_name(GTK_STACK(stack), name) : NULL;
+    g_free(name);
+    return page;
+}
+
+static BOOL g_outer_submenu_is_right, g_nested_submenu_is_right;
+
+static gboolean inspect_submenus(gpointer user_data) {
+    GtkWidget *popover = find_widget_of_type(GTK_WIDGET(user_data), GTK_TYPE_POPOVER_MENU);
+    if (!popover || !gtk_widget_get_mapped(popover)) return G_SOURCE_CONTINUE;
+    GtkWidget *stack = find_widget_of_type(popover, GTK_TYPE_STACK);
+    GtkWidget *main_page = stack ? gtk_stack_get_child_by_name(GTK_STACK(stack), "main") : NULL;
+    if (main_page) {
+        GtkWidget *outer = submenu_page(stack, find_menu_button(main_page, "Replace"));
+        g_outer_submenu_is_right = outer && find_menu_button(outer, "Own") && !find_menu_button(outer, "Parents");
+
+        GtkWidget *parent = submenu_page(stack, find_menu_button(main_page, "Parent"));
+        GtkWidget *nested = parent ? submenu_page(stack, find_menu_button(parent, "Replace")) : NULL;
+        g_nested_submenu_is_right = nested && find_menu_button(nested, "Parents") && !find_menu_button(nested, "Own");
+    }
+    gtk_popover_popdown(GTK_POPOVER(popover));
+    return G_SOURCE_REMOVE;
+}
+
+static NSMenu *menu_with_submenu(NSString *title, NSMenu *submenu) {
+    NSMenu *menu = [NSMenu new];
+    NSMenuItem *item = [menu addItemWithTitle:title action:nil keyEquivalent:@""];
+    item.submenu = submenu;
+    return menu;
+}
+
+/* An item and its parent both have "Replace with…": each entry has to open its own submenu */
+static void test_context_menu_submenus_with_equal_titles(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = sheet_test_window();
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    window.contentView = view;
+    [window makeKeyAndOrderFront:nil];
+    pump_events(20);
+
+    NSMenu *own = [NSMenu new];
+    [own addItemWithTitle:@"Own" action:nil keyEquivalent:@""];
+    NSMenu *parents = [NSMenu new];
+    [parents addItemWithTitle:@"Parents" action:nil keyEquivalent:@""];
+
+    NSMenu *menu = menu_with_submenu(@"Replace with…", own);
+    NSMenuItem *parentItem = [menu addItemWithTitle:@"Parent…" action:nil keyEquivalent:@""];
+    parentItem.submenu = menu_with_submenu(@"Replace with…", parents);
+
+    g_timeout_add(20, inspect_submenus, [view _gtkWidget]);
+    [NSMenu popUpContextMenu:menu withEvent:nil forView:view];
+    pump_events(10);
+
+    ASSERT_TRUE(g_outer_submenu_is_right);
+    ASSERT_TRUE(g_nested_submenu_is_right);
+    [window orderOut:nil];
+}
+
 void run_appkit_tests(void) {
     RUN_TEST(test_cassowary_priority_hierarchy);
     RUN_TEST(test_nsapplication_singleton);
@@ -1598,4 +1678,5 @@ void run_appkit_tests(void) {
     RUN_TEST(test_popover_positioning_rect);
     RUN_TEST(test_popover_keeps_grab_after_dropdown);
     RUN_TEST(test_context_menu_action_follows_responder_chain);
+    RUN_TEST(test_context_menu_submenus_with_equal_titles);
 }
