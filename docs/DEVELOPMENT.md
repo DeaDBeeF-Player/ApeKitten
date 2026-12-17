@@ -4,9 +4,9 @@ This document explains how to build, test, iterate, and continue development in 
 
 ## 1. End Goal & General Structure
 
-ApeKitten is a clean-room, permissively licensed Objective-C 2.0 runtime (`runtime/`) and Cocoa-compatible framework layer (`ApeKitten/`) that compiles and runs macOS Objective-C (`-fobjc-arc -fblocks`) applications natively on Linux (`ubuntu:latest`, `aarch64`) using **GTK4 + Cairo + Pango + GLib** and Apache-2.0 **`swift-corelibs-libdispatch`**.
+ApeKitten is a clean-room, permissively licensed Objective-C 2.0 runtime (`runtime/`) and Cocoa-compatible framework layer (`ApeKitten/`) that compiles and runs macOS Objective-C (`-fobjc-arc -fblocks`) applications natively on Linux (`ubuntu:latest`, `aarch64`) using **GTK + Cairo + Pango + GLib** (**GTK4** by default, or **GTK 3.24+**: two separate builds of the same sources, selected with `make GTK=3|4`) and Apache-2.0 **`swift-corelibs-libdispatch`**.
 
-The primary real-world porting target is **DeaDBeeF Player** (`plugins/cocoaui/` on branch `feature/xib-to-code`), which must compile and run without `#ifdef __linux__` hacks in application code.
+The primary real-world porting target is **DeaDBeeF Player** (`plugins/cocoaui/` on branch `feature/xib-to-code`), which must compile and run without `#ifdef __linux__` hacks in application code. DeaDBeeF builds the ApeKitten UI as one or two plugins, see [Building inside DeaDBeeF](#building-inside-deadbeef).
 
 ### Directory Map
 
@@ -15,7 +15,7 @@ The primary real-world porting target is **DeaDBeeF Player** (`plugins/cocoaui/`
   - `Cocoa/` — Umbrella `#import <Cocoa/Cocoa.h>`
   - `Foundation/` — Core types, collections, strings, `NSData`, `NSURL`/`NSURLSession` (libcurl), `NSUserDefaults` (JSON), `NSKeyedArchiver`, `NSNotificationCenter`, `NSTimer`, `NSUndoManager`, KVC/KVO (`NSKeyValueObserving`)
   - `CoreGraphics/` — Real Cairo-backed `CGContextRef` & `CGImageRef`
-  - `AppKit/` — GTK4-backed UI controls, windows, menus, toolbars, Auto Layout solver, Cairo/Pango drawing, pasteboard & DnD
+  - `AppKit/` — GTK-backed UI controls, windows, menus, toolbars, Auto Layout solver, Cairo/Pango drawing, pasteboard & DnD. `AppKit/gtk/` is the GTK3/GTK4 compatibility layer (`_cr_gtk.h`, `_cr_backend.h`), `AppKit/gtk3/` and `AppKit/gtk4/` hold the per-backend files (see `docs/ARCHITECTURE.md`)
   - `QuartzCore/` — `CALayer`, `CAMetalLayer`, `CATextLayer`, `CATransaction`
   - `Metal/` & `simd/` — Honest-unavailable Metal stubs (`MTLCreateSystemDefaultDevice() == nil`) and vector/matrix types
   - `MediaPlayer/`, `CoreImage/`, `UniformTypeIdentifiers/` — Lightweight macOS-only framework stubs
@@ -52,6 +52,10 @@ All Linux builds and tests run inside a persistent `linux/arm64` (`aarch64`) Ubu
 
 # Run an example headlessly under Xvfb
 ./docker/dev.sh exec xvfb-run -a ./build/gtk4/hello-alert
+
+# The same against GTK3 (needs libgtk-3-dev, in the image)
+./docker/dev.sh exec make GTK=3
+./docker/dev.sh exec xvfb-run -a ./build/gtk3/hello-alert
 ```
 
 `make` defaults to `GTK=4`; all output (objects, tests, examples) goes to `build/gtk$(GTK)`, so the backends do not
@@ -81,18 +85,40 @@ DISPLAY=:99 make GTK=3 test-core        # the backend independent suites only
 ./build/gtk3/apekitten-tests --suite=foundation,metal
 ```
 
-GTK3 is work in progress. `make syntax3` (with any `GTK`) runs a `clang -fsyntax-only` check of the
-seven GTK-using files in `ApeKitten/AppKit/` against `gtk+-3.0` (needs `libgtk-3-dev`) and prints the number of compile
-errors per file and in total; it writes no object files and does not fail on errors:
+- `make test-all`: a clean build and the full test run of GTK4, then of GTK3, as separate `make` invocations (`./docker/test.sh` runs it; `GTK=3 ./docker/test.sh` or `GTK=4 ./docker/test.sh` runs one backend).
+
+The GTK3 backend runs the sample apps and the DeaDBeeF CocoaUI plugin, but parts of it are still stubs (marked `CR-GTK3-STUB`, list them with `grep -rn CR-GTK3-STUB ApeKitten`). `make syntax3` (with any `GTK`) runs a `clang -fsyntax-only` check of the GTK-using files in `ApeKitten/AppKit/` against `gtk+-3.0` (needs `libgtk-3-dev`) and prints the number of compile errors per file and in total; `make syntax3-tests` does the same for the files of `tests/`. Both write no object files and do not fail on errors. Use them to see quickly whether a change in a shared file still compiles on the other backend:
 
 ```sh
 ./docker/dev.sh exec make syntax3
 ./docker/dev.sh exec make GTK=3 syntax3   # same
+./docker/dev.sh exec make syntax3-tests
 ```
+
+### Working on both GTK backends
+
+- Shared AppKit files never call GTK API which exists in only one version. Put such a call behind a `_cr_gtk_*` wrapper in `ApeKitten/AppKit/gtk/_cr_gtk.h` (GTK4: forwards 1:1; GTK3: a 3.24 implementation, or a `/* CR-GTK3-STUB */` block with a log message while it is not done), or into a backend file under `gtk3/` / `gtk4/` declared in `gtk/_cr_backend.h`.
+- Every change in a shared file must keep `make GTK=4 test` at all tests passed and `make GTK=3 syntax3` at 0 errors; run `make test-all` before committing.
+- `tests/test_appkit.m` has no direct GTK calls: it uses `tests/gtk_test_helpers.h` (GTK4: 1:1; GTK3: real code or a stub that makes the test report "skipped on GTK3"). A test which cannot pass on GTK3 yet goes into `tests/gtk3_expected_failures.txt` with the reason, it is not weakened.
+- Look at both backends when the change affects the look: screenshots of the same sample app on `build/gtk3` and `build/gtk4` (they do not have to be pixel-equal, GTK3 has to look reasonable).
+
+### Building inside DeaDBeeF
+
+DeaDBeeF (`plugins/cocoaui`) builds the ApeKitten UI against either GTK, or both, as separate plugins:
+
+```sh
+./autogen.sh
+./configure --enable-cocoaui-gtk3             # ddb_gui_cocoaui_GTK3.so
+./configure --enable-cocoaui-gtk4             # ddb_gui_cocoaui_GTK4.so
+./configure --enable-cocoaui-gtk3 --enable-cocoaui-gtk4   # both
+./configure --enable-cocoaui                  # alias of --enable-cocoaui-gtk4
+```
+
+Start DeaDBeeF with `--gui cocoaui_GTK3` or `--gui cocoaui_GTK4` (or set `gui_plugin` in the config). Both plugins are built from the same sources, with `-DCR_GTK=3` or `-DCR_GTK=4`; only one can be loaded in a process. A new ApeKitten source or header file has to be added to `plugins/cocoaui/Makefile.am` too (sources of both backends are always listed, so `make dist` is the same for every configuration).
 
 ### Visual Verification (Headless Screenshots)
 
-When building or debugging GTK4 UI layout/drawing, capture a screenshot inside Xvfb using `scrot`:
+When building or debugging GTK UI layout/drawing (use `./build/gtk3/...` for the GTK3 build), capture a screenshot inside Xvfb using `scrot`:
 
 ```sh
 ./docker/dev.sh exec sh -c '
@@ -185,7 +211,7 @@ With DeaDBeeF (`feature/xib-to-code`) present at `/tmp/deadbeef` inside `apekitt
   - `tests/test_arc.m` — Scope dealloc, `.cxx_destruct`, `@autoreleasepool`, zeroing `__weak`, property reassignment
   - `tests/test_dispatch.m` — `dispatch_once`, serial/global queues, semaphores, `dispatch_main_queue` on GLib, `dispatch_after`, block cancel
   - `tests/test_foundation.m` — `NSObject`, tiny/constant/UTF-16/heap `NSString`, collections, `NSIndexSet`, notifications, JSON, undo, `NSKeyedArchiver`, `NSUserDefaults` disk persistence, extras/geometry, KVC/KVO
-  - `tests/test_appkit.m` — `NSApplication`, GTK4 `NSAlert`, `NSWindow`, `NSStackView`, `NSSlider`, Cairo drawing, Auto Layout, `NSURLSession`, `NSImageView`, pasteboard, menus, toolbars, fonts, tables, panels, events/DnD, `CoreGraphics`
+  - `tests/test_appkit.m` — (widget tests, run on both backends through `tests/gtk_test_helpers.h`) `NSApplication`, `NSAlert`, `NSWindow`, `NSStackView`, `NSSlider`, Cairo drawing, Auto Layout, `NSURLSession`, `NSImageView`, pasteboard, menus, toolbars, fonts, tables, panels, events/DnD, `CoreGraphics`
   - `tests/test_metal.m` — `simd` types, `MTLCreateSystemDefaultDevice() == nil`, `CALayer`/`CAMetalLayer`
 
 ### Adding Tests
@@ -194,7 +220,7 @@ With DeaDBeeF (`feature/xib-to-code`) present at `/tmp/deadbeef` inside `apekitt
 2. If adding a brand-new `tests/test_foo.m` file:
    - Add `$(BUILD_DIR)/test_foo.o` to `TEST_OBJS` in `Makefile` (add `$(GTK_CFLAGS)` rule if it includes GTK/AppKit internals).
    - Declare `extern void run_foo_tests(void);` and call it in `tests/test_main.m`.
-3. For tests that exercise GTK4 windows/dialogs or `NSAlert`, run them via `./docker/test.sh` (which wraps execution in `xvfb-run -a`).
+3. For tests that exercise GTK windows/dialogs or `NSAlert`, run them via `./docker/test.sh` (which wraps execution in `xvfb-run -a`). They run on both backends: do not call GTK directly in `tests/test_appkit.m`, add or use a wrapper in `tests/gtk_test_helpers.h`. If the test cannot pass on GTK3 yet, add its name, the reason and the GTK3 plan item to `tests/gtk3_expected_failures.txt`, or use `SKIP_TEST(reason)` when the test makes no sense on GTK3 at all.
 
 ---
 
@@ -210,7 +236,7 @@ Because ApeKitten supports both real runtime behavior and compile-time compatibi
 | **GCD (`libdispatch`)** | **Real** | Apache-2.0 `swift-corelibs-libdispatch` + `runtime/dispatch_glib_bridge.c` pumping the main queue into `GMainContext`. |
 | **Foundation Core** | **Real** | `Foundation.m`, `NSCollections.m`, `NSServices.m`, `NSKeyedArchiver.m`, `NSFoundationNet.m`, `NSExtra.m`, `NSKeyValueObserving.m` — strings (incl. UTF-16 literals & tiny strings), arrays/dicts/sets/index sets, JSON, file I/O, libcurl `NSURLSession`, `NSUserDefaults` JSON persistence, `NSKeyedArchiver`, `NSTimer` (GLib), `NSUndoManager`, KVC & dynamic-subclass KVO. |
 | **CoreGraphics** | **Real** | `ApeKitten/CoreGraphics/CoreGraphics.m` — Cairo-backed `CGContextRef` & `CGImageRef`, including `CGContextClipToMask` and `CGContextDrawImage`. |
-| **AppKit Core UI** | **Real (GTK4)** | `AppKit.m`, `NSView.m`, `NSWidgets.m`, `NSAppKitCore.m`, `NSAppKitExtra.m`, `NSGraphics.m` — `NSWindow` (`GtkWindow`), `NSAlert`, `NSView` (`GtkDrawingArea` + subview tree + mouse/drag/scroll/key/DnD controllers), Auto Layout solver (`_CRAutoLayoutContainerView`), `NSStackView` (`GtkBox`), `NSSlider`, `NSButton`, `NSTextField`, `NSScrollView`, `NSSplitView`, `NSMenu` (`GtkPopoverMenuBar`), `NSToolbar`, `NSTableView`/`NSOutlineView`, `NSPopUpButton`, `NSTabView`, `NSSegmentedControl`, `NSGridView`, `NSTextView`, `NSOpenPanel`/`NSSavePanel` (`GtkFileDialog`), `NSColorPanel` (`GtkColorDialog`), `NSFontManager` (Pango), Cairo/Pango text & path drawing. |
+| **AppKit Core UI** | **Real (GTK4; GTK3 with some stubs, see `CR-GTK3-STUB`)** | `AppKit.m`, `NSView.m`, `NSWidgets.m`, `NSAppKitCore.m`, `NSAppKitExtra.m`, `NSGraphics.m` — `NSWindow` (`GtkWindow`), `NSAlert`, `NSView` (`GtkDrawingArea` + subview tree + mouse/drag/scroll/key/DnD controllers), Auto Layout solver (`_CRAutoLayoutContainerView`), `NSStackView` (`GtkBox`), `NSSlider`, `NSButton`, `NSTextField`, `NSScrollView`, `NSSplitView`, `NSMenu` (`GtkPopoverMenuBar`; `GtkMenuBar` on GTK3), `NSToolbar`, `NSTableView`/`NSOutlineView`, `NSPopUpButton`, `NSTabView`, `NSSegmentedControl`, `NSGridView`, `NSTextView`, `NSOpenPanel`/`NSSavePanel` (`GtkFileDialog`; `GtkFileChooserNative` on GTK3), `NSColorPanel` (`GtkColorDialog`; `GtkColorChooserDialog` on GTK3), `NSFontManager` (Pango), Cairo/Pango text & path drawing. |
 | **AppKit Compat & Helpers** | **Mixed** | `NSAppKitCompat.m` — Real: `NSSecureTextField`, `NSComboBox`, `NSSplitViewController`, `NSPasteboardItem`, `NSScreen` (`GdkMonitor`), `NSGradient`, `NSAffineTransform`, `NSBitmapImageRep`, `NSAnimationContext` (runs block immediately). Stubbed/minimal: `NSVisualEffectView`, `NSTrackingArea`, `NSCursor -set`, `NSAppearance`, `NSTrackingSeparatorToolbarItem`, `NSLayoutManager`, `NSGridRow`/`NSGridColumn` metadata. |
 | **QuartzCore** | **Minimal / Stub** | `ApeKitten/QuartzCore/QuartzCore.m` — `CALayer` tree/properties stored, `CAMetalLayer -nextDrawable` returns `nil`, `CATransaction` tracks state, `CACurrentMediaTime` uses `clock_gettime`. |
 | **Metal & simd** | **Intentional Stub** | `ApeKitten/Metal/Metal.m` — `MTLCreateSystemDefaultDevice()` returns `nil` so apps fall back cleanly. `ApeKitten/simd/simd.h` has real C vector/matrix types. |
@@ -218,7 +244,7 @@ Because ApeKitten supports both real runtime behavior and compile-time compatibi
 
 ### How to Inspect Any Specific Method Quickly
 
-Many classes in `AppKit` have real GTK4-backed core methods alongside lightweight stub methods added for compile compatibility (e.g., macOS-only window/table flags, sheets, or rarely used accessors). To check whether a method is real or a stub:
+Many classes in `AppKit` have real GTK-backed core methods alongside lightweight stub methods added for compile compatibility (e.g., macOS-only window/table flags, sheets, or rarely used accessors). To check whether a method is real or a stub:
 
 1. **Locate the `@implementation` block:**
    ```sh

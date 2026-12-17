@@ -2,13 +2,13 @@
 
 ## Goal
 
-Compile and run an existing macOS Objective-C application (heavily using ARC, Foundation, and AppKit `NSView` / `NSAlert` / etc.) on Linux, with GTK4 + Cairo providing the underlying UI toolkit on Linux.
+Compile and run an existing macOS Objective-C application (heavily using ARC, Foundation, and AppKit `NSView` / `NSAlert` / etc.) on Linux, with GTK + Cairo providing the underlying UI toolkit on Linux. Two GTK versions are supported as separate builds of the same sources: GTK4 (the default) and GTK 3.24 or newer.
 
 ## Licensing Policy
 
 - **No GPL or LGPL code/dependencies** for the Objective-C runtime, Foundation, AppKit, or GCD layers (no `gobjc`/`libobjc4`, no `gnustep-base`).
 - Permissive open-source components (MIT / BSD / Apache-2.0, e.g., `swift-corelibs-libdispatch`, `libblocksruntime`) are allowed.
-- System UI libraries (GTK3, Cairo, GLib, etc.) are allowed for now.
+- System UI libraries (GTK3, GTK4, Cairo, GLib, etc.) are allowed for now.
 
 ## Core Layers
 
@@ -24,18 +24,36 @@ Compile and run an existing macOS Objective-C application (heavily using ARC, Fo
    - Permissive, clean-room Foundation layer starting with `NSObject`, `NSString` class cluster (`_NSHeapString`, `NSConstantString`, `_NSTinyString` for `gnustep-2.0` tag-4 small ASCII strings), and `NSLog`.
 
 3. **AppKit (`ApeKitten/AppKit/`)**
-   - GTK4 + Cairo-backed AppKit layer:
+   - GTK + Cairo-backed AppKit layer (the descriptions below name the GTK4 widget; GTK3 has an equivalent, see [GTK backends](#gtk-backends)):
      - `NSApplication` (`NSApp`, `NSApplicationDelegate`, `-run` -> `GMainLoop`)
      - `NSWindow` (`GtkWindow`) & `NSAlert` (modal `GtkWindow` + nested `GMainLoop`)
-     - `NSView` (`GtkDrawingArea` draw func), custom GTK4 `GtkWidget` Auto Layout container (`measure`/`size_allocate`), `NSStackView` (`GtkBox`), `NSControl`/`NSSlider` (`GtkScale`), `NSTextField`, `NSBox`, `NSImage`/`NSImageView`, `NSProgressIndicator`
+     - `NSView` (`GtkDrawingArea` draw func), custom `GtkWidget` Auto Layout container (`measure`/`size_allocate` on GTK4), `NSStackView` (`GtkBox`), `NSControl`/`NSSlider` (`GtkScale`), `NSTextField`, `NSBox`, `NSImage`/`NSImageView`, `NSProgressIndicator`
      - `NSGraphicsContext`, `NSColor`, `NSBezierPath` backed by Cairo with AppKit bottom-left coordinate transform.
-   - `ApeKitten/AppKit/gtk/` holds the GTK compatibility layer for the two backends (GTK4 and GTK 3.24, selected with `make GTK=3|4`, which defines `CR_GTK`). `_cr_gtk.h` has the small wrappers for calls which differ between GTK 3 and 4 (containers, geometry, CSS, toplevels, monitors); on GTK4 they forward 1:1. The shared AppKit files include it instead of `<gtk/gtk.h>`.
-   - GTK3 is in progress: `make GTK=3 syntax3` counts the compile errors left per file.
+
+### GTK backends
+
+The same AppKit sources build against GTK4 and GTK 3.24 or newer. `make GTK=3|4` selects one (default 4), defines `CR_GTK` as 3 or 4 and writes to `build/gtk3` or `build/gtk4`. An undefined `CR_GTK` counts as 4.
+
+- `ApeKitten/AppKit/gtk/_cr_gtk.h` — the compatibility layer. Static inline wrappers for every GTK call which differs between the versions (containers, geometry, CSS, toplevels, menus, entries, dialogs). On GTK4 they forward 1:1 to the GTK4 call, on GTK3 they are a GTK 3.24 implementation, or a stub marked `CR-GTK3-STUB` while the feature is not done. The shared AppKit files include it instead of `<gtk/gtk.h>` and contain no direct GTK calls which exist in only one version, except in `#if CR_GTK == 3` / `== 4` blocks.
+- `ApeKitten/AppKit/gtk/_cr_backend.h` — the functions which each backend implements in its own file (the widget behind an `NSView`, and the input hooks).
+- `ApeKitten/AppKit/gtk4/` and `ApeKitten/AppKit/gtk3/` — the per-backend implementation files: `CRViewWidget.m` (the `NSView` container widget, `GtkWidget` with `measure`/`size_allocate` on GTK4, a window-less `GtkContainer` with `get_preferred_*`/`size_allocate`/`draw` on GTK3) and, on GTK3, `CRInput.m`. Only the files of the selected backend are compiled.
+
+Why GTK3 needs its own input path: a GTK3 widget without a native window (which a lightweight `NSView` is) never receives pointer events, and capture-phase key controllers only run on the top-level window. So on GTK3 each top-level window gets one input router: capture-phase controllers on the window find the `NSView` under the pointer with `-[NSView hitTest:]`, build the same `NSEvent` the GTK4 code builds, and dispatch it through the shared code. Native GTK widgets with their own window (buttons, entries, scales, the table list) keep their own events; the router only claims an event when a custom view is hit. GTK4 keeps its per-view event controllers.
+
+Other differences:
+
+- Views clip to their bounds on GTK3 (no overflow drawing).
+- Menu bars and context menus use `GtkMenuBar`/`GtkMenu` on GTK3 (no popover arrow), `GtkPopoverMenuBar`/`GtkPopoverMenu` on GTK4; `NSPopover` is a `GtkPopover` on both.
+- File dialogs are `GtkFileChooserNative` on GTK3, `GtkFileDialog` on GTK4; the colour panel `GtkColorChooserDialog` / `GtkColorDialog`.
+- A GTK3 event controller made with `gtk_*_controller_new (widget)` is owned by the caller: `_cr_gtk.h` keeps them in an array on the widget.
+- The style sheet has GTK3 node names and properties under `#if CR_GTK == 3`.
+
+State of GTK3: runs the sample apps and the DeaDBeeF CocoaUI plugin. What is still a `CR-GTK3-STUB` shows in `grep -rn CR-GTK3-STUB ApeKitten` and in the tests of `tests/gtk3_expected_failures.txt`. `make GTK=3 syntax3` compile-checks the GTK-using files against GTK3 without building.
 
 ## Examples and Tests
 
-- `examples/` — Source-compatible macOS Objective-C apps (`hello-alert`, `sine-wave`, `image-loader`)
-- `tests/` — Unit and GTK4/Xvfb regression tests
+- `examples/` — Source-compatible macOS Objective-C apps (`hello-alert`, `sine-wave`, `image-loader`, `kitchen-sink`)
+- `tests/` — Unit and GTK/Xvfb regression tests, run on both backends (`make test`, `make GTK=3 test`, `make test-all`); the GTK3 widget tests allow for the not yet finished parts through an expected-failure list
 
 ## Source Compatibility Principle
 
