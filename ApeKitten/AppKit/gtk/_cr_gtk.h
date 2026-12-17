@@ -2,7 +2,7 @@
  * _cr_gtk.h: the compatibility layer between GTK 4 and GTK 3 (3.24 or newer) for the shared AppKit files.
  *
  * CR_GTK selects the backend (3 or 4). The build systems define it with -DCR_GTK=3|4; a build which does not
- * define it gets GTK 4, the original backend.
+ * define it gets GTK 3, the default backend.
  *
  * Rules of this header:
  *  - On GTK 4 every function is a 1:1 forward to the call the code used before; nothing changes there.
@@ -15,7 +15,7 @@
 #define APEKITTEN_CR_GTK_H
 
 #ifndef CR_GTK
-#define CR_GTK 4
+#define CR_GTK 3
 #endif
 
 #if CR_GTK != 3 && CR_GTK != 4

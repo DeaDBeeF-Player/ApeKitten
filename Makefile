@@ -3,12 +3,12 @@ CC := clang
 # Where libdispatch and the other non-distro libraries are installed
 PREFIX ?= /usr/local
 
-# GTK backend: 4 (default) or 3. Every output goes to build/gtk$(GTK), so both backends can coexist.
-GTK ?= 4
-ifeq ($(GTK),4)
-GTK_PC := gtk4
-else ifeq ($(GTK),3)
+# GTK backend: 3 (default) or 4. Every output goes to build/gtk$(GTK), so both backends can coexist.
+GTK ?= 3
+ifeq ($(GTK),3)
 GTK_PC := gtk+-3.0
+else ifeq ($(GTK),4)
+GTK_PC := gtk4
 else
 $(error GTK must be 3 or 4, not '$(GTK)')
 endif
@@ -225,10 +225,10 @@ test: $(TEST_TARGET) $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET) $(KITCHEN_TARGET)
 # Clean build and full test run of both backends, one after the other (separate make invocations: clean and the
 # build must not race)
 test-all:
-	$(MAKE) GTK=4 clean
-	$(MAKE) GTK=4 test
 	$(MAKE) GTK=3 clean
 	$(MAKE) GTK=3 test
+	$(MAKE) GTK=4 clean
+	$(MAKE) GTK=4 test
 
 # Only the backend independent suites (runtime, arc, dispatch, foundation, metal): runs on every GTK backend
 test-core: $(TEST_TARGET)
