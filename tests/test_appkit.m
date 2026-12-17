@@ -614,6 +614,47 @@ static void test_milestone5_tables_controls_and_panels(void) {
     ASSERT_TRUE(op != nil && op.canChooseFiles);
 }
 
+/* AppKit keeps the selection (by index, clamped) across -reloadData; an explicit reload also satisfies the one
+   scheduled by setting the data source */
+static void test_table_reload_keeps_selection(void) {
+    [NSApplication sharedApplication];
+    TestTableDS *ds = [[TestTableDS alloc] init];
+    ds.rows = @[ @"A", @"B", @"C", @"D" ];
+    NSTableView *tv = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    tv.allowsMultipleSelection = YES;
+    [tv addTableColumn:[[NSTableColumn alloc] initWithIdentifier:@"title"]];
+    tv.dataSource = ds;
+    [tv reloadData];
+    [tv selectRowIndexes:[NSIndexSet indexSetWithIndex:2] byExtendingSelection:NO];
+    ASSERT_EQ(tv.selectedRow, 2);
+    pump_events(20); /* the reload scheduled by dataSource must not drop or redo anything */
+    ASSERT_EQ(tv.selectedRow, 2);
+
+    [tv reloadData];
+    ASSERT_EQ(tv.selectedRow, 2);
+
+    NSMutableIndexSet *two = [NSMutableIndexSet indexSetWithIndex:1];
+    [two addIndex:3];
+    [tv selectRowIndexes:two byExtendingSelection:NO];
+    [tv reloadData];
+    ASSERT_EQ(tv.selectedRowIndexes.count, 2);
+    ASSERT_TRUE([tv isRowSelected:1] && [tv isRowSelected:3]);
+
+    ds.rows = @[ @"A", @"B" ]; /* fewer rows: the selection is clamped to the last one */
+    [tv reloadData];
+    ASSERT_EQ(tv.numberOfRows, 2);
+    ASSERT_EQ(tv.selectedRowIndexes.count, 1);
+    ASSERT_EQ(tv.selectedRow, 1);
+
+    /* a selection made before the scheduled reload ran survives it */
+    NSTableView *tv2 = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    [tv2 addTableColumn:[[NSTableColumn alloc] initWithIdentifier:@"title"]];
+    tv2.dataSource = ds;
+    [tv2 selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+    pump_events(20);
+    ASSERT_EQ(tv2.selectedRow, 1);
+}
+
 @interface TestToolbarDelegate : NSObject <NSToolbarDelegate>
 @property (nonatomic, assign) int playClicks;
 - (void)onPlay:(id)sender;
@@ -1912,6 +1953,7 @@ void run_appkit_tests(void) {
     RUN_TEST(test_autolayout_url_session_and_imageview);
     RUN_TEST(test_pasteboard_menus_fonts_and_containers);
     RUN_TEST(test_milestone5_tables_controls_and_panels);
+    RUN_TEST(test_table_reload_keeps_selection);
     RUN_TEST(test_window_menubar_and_toolbar);
     RUN_TEST(test_view_events_and_dnd);
     RUN_TEST(test_font_manager_color_panel_and_table_headers);

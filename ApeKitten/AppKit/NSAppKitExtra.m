@@ -219,6 +219,8 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
 }
 
 - (void)_deferredReload {
+    /* an explicit -reloadData since the schedule has done the work */
+    if (!_reloadScheduled) return;
     _reloadScheduled = NO;
     NSIndexSet *pendingSel = _pendingSelection;
     _pendingSelection = nil;
@@ -351,7 +353,28 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
     }
 }
 
+/* An explicit -reloadData satisfies a reload scheduled by setting the data source. Returns the selection that was
+   waiting for that reload, if any. */
+- (NSIndexSet *)_takePendingSelectionAndCancelScheduledReload {
+    NSIndexSet *pending = _pendingSelection;
+    _pendingSelection = nil;
+    _reloadScheduled = NO;
+    return pending;
+}
+
+/* AppKit keeps the selected rows by index across -reloadData, clamped to the new number of rows */
+- (void)_restoreSelection:(NSIndexSet *)indexes {
+    if (!indexes || indexes.count == 0 || _rowCount <= 0) return;
+    NSMutableIndexSet *keep = [NSMutableIndexSet indexSet];
+    for (NSUInteger i = indexes.firstIndex; i != (NSUInteger)NSNotFound; i = [indexes indexGreaterThanIndex:i]) {
+        [keep addIndex:MIN(i, (NSUInteger)_rowCount - 1)];
+    }
+    [self selectRowIndexes:keep byExtendingSelection:NO];
+}
+
 - (void)reloadData {
+    NSIndexSet *pendingSel = [self _takePendingSelectionAndCancelScheduledReload];
+    NSIndexSet *oldSel = pendingSel ?: [self selectedRowIndexes];
     [self _clearRows];
     [self _rebuildHeader];
     if (!_listBox || !_dataSource) return;
@@ -428,6 +451,7 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
         }
         gtk_list_box_append(GTK_LIST_BOX(_listBox), hbox);
     }
+    [self _restoreSelection:oldSel];
 
     /* AppKit asks for the values when it draws, so a program may change them after -reloadData, in the same event.
        Read them again from the main loop. */
@@ -877,6 +901,7 @@ static void _cr_outline_disclosure_cb(GtkWidget *button, gpointer user_data);
 
 - (void)reloadData {
     /* Rebuilding the rows drops the selection; keep it across expand and collapse */
+    NSIndexSet *pendingSel = [self _takePendingSelectionAndCancelScheduledReload];
     NSMutableArray *selectedItems = [NSMutableArray array];
     for (NSUInteger r = self.selectedRowIndexes.firstIndex; r != NSNotFound; r = [self.selectedRowIndexes indexGreaterThanIndex:r]) {
         id it = [self itemAtRow:(NSInteger)r];
@@ -897,6 +922,7 @@ static void _cr_outline_disclosure_cb(GtkWidget *button, gpointer user_data);
     if (restore.count > 0) {
         [self selectRowIndexes:restore byExtendingSelection:NO];
     }
+    if (pendingSel) [self selectRowIndexes:pendingSel byExtendingSelection:NO];
 }
 
 @end
