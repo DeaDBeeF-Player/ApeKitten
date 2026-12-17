@@ -33,7 +33,7 @@ typedef enum {
     _CR_TEST_LIST_BOX,      /* the list of a table */
     _CR_TEST_ENTRY,         /* a text entry */
     _CR_TEST_POPOVER,       /* the popover of an NSPopover (GTK 4: also a menu popover) */
-    _CR_TEST_CONTEXT_MENU,  /* the popover of a context menu (CR-GTK3-STUB 6.2: a GTK 3 context menu is a GtkMenu) */
+    _CR_TEST_CONTEXT_MENU,  /* a context menu: GTK 4 the popover menu in the view, GTK 3 the GtkMenu attached to the view */
     _CR_TEST_MENU_BAR       /* the menu bar of a window */
 } _CRGtkTestKind;
 
@@ -44,7 +44,7 @@ static inline GType _cr_gtk_test_kind_type(_CRGtkTestKind kind) {
     case _CR_TEST_POPOVER: return GTK_TYPE_POPOVER;
     case _CR_TEST_CONTEXT_MENU:
 #if CR_GTK == 3
-        return G_TYPE_INVALID; /* CR-GTK3-STUB (6.2) */
+        return GTK_TYPE_MENU;
 #else
         return GTK_TYPE_POPOVER_MENU;
 #endif
@@ -117,6 +117,11 @@ static inline GtkWidget *_cr_gtk_test_find(GtkWidget *w, _CRGtkTestKind kind) {
         _CRGtkTestPopoverSearch s = { w, NULL };
         if (top) _cr_gtk_foreach_child(top, _cr_gtk_test_popover_search_cb, &s);
         return s.found;
+    }
+    if (kind == _CR_TEST_CONTEXT_MENU) {
+        /* a GtkMenu is a toplevel of its own, attached to the widget it was opened on */
+        GList *menus = w ? gtk_menu_get_for_attach_widget(w) : NULL;
+        return menus ? GTK_WIDGET(menus->data) : NULL;
     }
 #endif
     return _cr_gtk_test_find_type(w, _cr_gtk_test_kind_type(kind));
@@ -715,12 +720,50 @@ static inline gboolean _cr_gtk_test_popover_opens_above(GtkWidget *popover) {
 }
 
 static inline void _cr_gtk_test_popover_popup(GtkWidget *popover) { gtk_popover_popup(GTK_POPOVER(popover)); }
-static inline void _cr_gtk_test_popover_popdown(GtkWidget *popover) { gtk_popover_popdown(GTK_POPOVER(popover)); }
+static inline void _cr_gtk_test_popover_popdown(GtkWidget *popover) {
+#if CR_GTK == 3
+    if (GTK_IS_MENU(popover)) { /* a context menu: the user dismisses it */
+        gtk_menu_shell_deactivate(GTK_MENU_SHELL(popover));
+        return;
+    }
+#endif
+    gtk_popover_popdown(GTK_POPOVER(popover));
+}
+
+#if CR_GTK == 3
+/* The items of a GtkMenu made from a GMenuModel carry no action name a program can read (they are not GtkActionable),
+   so "cr.itemN" is the N-th item without a submenu, separators left out, counted depth first as the menu builder does */
+static inline GtkWidget *_cr_gtk_test_menu_nth_action_item(GtkWidget *menu, int *index) {
+    GtkWidget *found = NULL;
+    GList *items = gtk_container_get_children(GTK_CONTAINER(menu));
+    for (GList *l = items; l && !found; l = l->next) {
+        GtkWidget *item = l->data;
+        if (!GTK_IS_MENU_ITEM(item) || GTK_IS_SEPARATOR_MENU_ITEM(item)) continue;
+        GtkWidget *sub = gtk_menu_item_get_submenu(GTK_MENU_ITEM(item));
+        if (sub) {
+            found = _cr_gtk_test_menu_nth_action_item(sub, index);
+        } else if ((*index)-- == 0) {
+            found = item;
+        }
+    }
+    g_list_free(items);
+    return found;
+}
+
+/* The item of a GtkMenu (or of a submenu below it) which runs this action, or NULL */
+static inline GtkWidget *_cr_gtk_test_menu_item_for_action(GtkWidget *menu, const char *action) {
+    if (!g_str_has_prefix(action, "cr.item")) return NULL;
+    int index = atoi(action + strlen("cr.item"));
+    return _cr_gtk_test_menu_nth_action_item(menu, &index);
+}
+#endif
 
 /* The user's choice of the item of a context menu with this action name */
 static inline void _cr_gtk_test_menu_activate(GtkWidget *menu, const char *action) {
 #if CR_GTK == 3
-    (void)menu; (void)action; /* CR-GTK3-STUB (6.2): a GTK 3 context menu is a GtkMenu */
+    /* what a click on the item does: the menu is taken down, then the item activates (gtk_menu_shell_activate_item) */
+    GtkWidget *item = _cr_gtk_test_menu_item_for_action(menu, action);
+    if (item) gtk_menu_shell_activate_item(GTK_MENU_SHELL(gtk_widget_get_parent(item)), item, TRUE);
 #else
     gtk_widget_activate_action(menu, action, NULL);
 #endif
@@ -752,8 +795,7 @@ static inline GtkWidget *_cr_gtk_test_menu_entry_in(GtkWidget *widget, const cha
 /* The first page of the menu of a context menu popover, or NULL */
 static inline GtkWidget *_cr_gtk_test_menu_main_page(GtkWidget *menu) {
 #if CR_GTK == 3
-    (void)menu; /* CR-GTK3-STUB (6.2) */
-    return NULL;
+    return menu; /* the GtkMenu itself: every submenu is a GtkMenu of its own */
 #else
     GtkWidget *stack = _cr_gtk_test_menu_stack(menu);
     return stack ? gtk_stack_get_child_by_name(GTK_STACK(stack), "main") : NULL;
@@ -763,8 +805,16 @@ static inline GtkWidget *_cr_gtk_test_menu_main_page(GtkWidget *menu) {
 /* The entry with this label below a page of the menu, or NULL */
 static inline GtkWidget *_cr_gtk_test_menu_entry(GtkWidget *page, const char *label) {
 #if CR_GTK == 3
-    (void)page; (void)label; /* CR-GTK3-STUB (6.2) */
-    return NULL;
+    GtkWidget *found = NULL;
+    GList *items = page ? gtk_container_get_children(GTK_CONTAINER(page)) : NULL;
+    for (GList *l = items; l && !found; l = l->next) {
+        if (GTK_IS_MENU_ITEM(l->data) && !GTK_IS_SEPARATOR_MENU_ITEM(l->data)) {
+            const char *text = gtk_menu_item_get_label(GTK_MENU_ITEM(l->data));
+            if (text && g_str_has_prefix(text, label)) found = l->data;
+        }
+    }
+    g_list_free(items);
+    return found;
 #else
     return page ? _cr_gtk_test_menu_entry_in(page, label) : NULL;
 #endif
@@ -773,8 +823,8 @@ static inline GtkWidget *_cr_gtk_test_menu_entry(GtkWidget *page, const char *la
 /* The page of the menu that a submenu entry opens, or NULL */
 static inline GtkWidget *_cr_gtk_test_menu_submenu_page(GtkWidget *menu, GtkWidget *entry) {
 #if CR_GTK == 3
-    (void)menu; (void)entry; /* CR-GTK3-STUB (6.2) */
-    return NULL;
+    (void)menu;
+    return entry ? gtk_menu_item_get_submenu(GTK_MENU_ITEM(entry)) : NULL;
 #else
     if (!entry) return NULL;
     GtkWidget *stack = _cr_gtk_test_menu_stack(menu);

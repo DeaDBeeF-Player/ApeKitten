@@ -2011,7 +2011,6 @@ static void choose_from_context_menu(SEL action, NSView *view) {
 }
 
 static void test_context_menu_action_follows_responder_chain(void) {
-    CR_GTK_TEST_SKIP_ON_GTK3("6.2", "the context menu of GTK 3 is a GtkMenu, not a popover in the view");
     [NSApplication sharedApplication];
     NSWindow *window = sheet_test_window();
     TestMenuWindowDelegate *windowDelegate = [TestMenuWindowDelegate new];
@@ -2068,7 +2067,8 @@ static void test_context_menu_action_follows_responder_chain(void) {
 typedef struct {
     GtkWidget *view;
     GtkWidget *window;
-    BOOL focusWasInMenu;
+    BOOL focusWasInMenu;  /* GTK 4: the GTK focus is inside the menu; GTK 3: it is where it was (the menu holds a grab) */
+    GtkWidget *focusBefore;
 } MenuFocusProbe;
 
 /* Stands for the user pressing Escape in the open context menu */
@@ -2077,7 +2077,12 @@ static gboolean close_context_menu_unchosen(gpointer user_data) {
     GtkWidget *popover = _cr_gtk_test_find(probe->view, _CR_TEST_CONTEXT_MENU);
     if (!popover || !_cr_gtk_test_mapped(popover)) return G_SOURCE_CONTINUE;
     GtkWidget *focus = _cr_gtk_focus(probe->window);
+#if CR_GTK == 3
+    /* a GtkMenu holds the grab and does not take the keyboard focus: the focus is still in the window's own widgets */
+    probe->focusWasInMenu = focus && !_cr_gtk_test_is_ancestor(focus, popover) && focus == probe->focusBefore;
+#else
     probe->focusWasInMenu = focus && _cr_gtk_test_is_ancestor(focus, popover);
+#endif
     _cr_gtk_test_popover_popdown(popover);
     return G_SOURCE_REMOVE;
 }
@@ -2086,7 +2091,6 @@ static gboolean close_context_menu_unchosen(gpointer user_data) {
  * list keeps its focused selection and its keys (the menu takes GTK's focus while it is open, and GTK puts it
  * elsewhere when the menu closes) */
 static void test_context_menu_keeps_first_responder(void) {
-    CR_GTK_TEST_SKIP_ON_GTK3("6.2", "the context menu of GTK 3 is a GtkMenu, not a popover in the view");
     [NSApplication sharedApplication];
     NSWindow *window = sheet_test_window();
     NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 400, 200)];
@@ -2106,7 +2110,7 @@ static void test_context_menu_keeps_first_responder(void) {
 
         NSMenu *menu = [NSMenu new];
         [menu addItemWithTitle:@"Item" action:@selector(copy:) keyEquivalent:@""];
-        MenuFocusProbe probe = { [menuView _gtkWidget], WIN_WIDGET(window), NO };
+        MenuFocusProbe probe = { [menuView _gtkWidget], WIN_WIDGET(window), NO, _cr_gtk_focus(WIN_WIDGET(window)) };
         g_timeout_add(20, close_context_menu_unchosen, &probe);
         [NSMenu popUpContextMenu:menu withEvent:nil forView:menuView];
         pump_events(20);
@@ -2146,7 +2150,6 @@ static NSMenu *menu_with_submenu(NSString *title, NSMenu *submenu) {
 
 /* An item and its parent both have "Replace with…": each entry has to open its own submenu */
 static void test_context_menu_submenus_with_equal_titles(void) {
-    CR_GTK_TEST_SKIP_ON_GTK3("6.2", "the pages of the submenus are those of GTK 4's popover menu");
     [NSApplication sharedApplication];
     NSWindow *window = sheet_test_window();
     NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
@@ -2169,6 +2172,96 @@ static void test_context_menu_submenus_with_equal_titles(void) {
 
     ASSERT_TRUE(g_outer_submenu_is_right);
     ASSERT_TRUE(g_nested_submenu_is_right);
+    [window orderOut:nil];
+}
+
+/* A target that disables the item "Off" and counts what it is asked to do */
+@interface TestMenuStateTarget : NSObject
+@property (nonatomic, assign) int onActions;
+@property (nonatomic, assign) int offActions;
+@property (nonatomic, assign) int updates;
+@end
+
+@implementation TestMenuStateTarget
+- (void)onAction:(id)sender { (void)sender; _onActions++; }
+- (void)offAction:(id)sender { (void)sender; _offActions++; }
+- (void)menuNeedsUpdate:(NSMenu *)menu { (void)menu; _updates++; }
+- (BOOL)validateMenuItem:(NSMenuItem *)menuItem {
+    return menuItem.action != @selector(offAction:);
+}
+@end
+
+typedef struct {
+    GtkWidget *view;
+    BOOL offSensitive, onSensitive, hasSeparator, checkMarked, accelShown, grabbedWhileOpen;
+} MenuStateProbe;
+
+static gboolean choose_in_state_menu(gpointer user_data) {
+    MenuStateProbe *probe = user_data;
+    GtkWidget *menu = _cr_gtk_test_find(probe->view, _CR_TEST_CONTEXT_MENU);
+    if (!menu || !_cr_gtk_test_mapped(menu)) return G_SOURCE_CONTINUE;
+    probe->grabbedWhileOpen = pointer_grabbed();
+#if CR_GTK == 3
+    GtkWidget *off = _cr_gtk_test_menu_entry(menu, "Off");
+    GtkWidget *on = _cr_gtk_test_menu_entry(menu, "On");
+    probe->offSensitive = off && gtk_widget_get_sensitive(off);
+    probe->onSensitive = on && gtk_widget_get_sensitive(on);
+    GList *items = gtk_container_get_children(GTK_CONTAINER(menu));
+    for (GList *l = items; l; l = l->next) {
+        if (GTK_IS_SEPARATOR_MENU_ITEM(l->data)) probe->hasSeparator = YES;
+    }
+    g_list_free(items);
+    probe->checkMarked = on && GTK_IS_CHECK_MENU_ITEM(on) && gtk_check_menu_item_get_active(GTK_CHECK_MENU_ITEM(on));
+    GtkWidget *label = on ? gtk_bin_get_child(GTK_BIN(on)) : NULL;
+    guint key = 0;
+    GdkModifierType mods = 0;
+    if (label && GTK_IS_ACCEL_LABEL(label)) gtk_accel_label_get_accel(GTK_ACCEL_LABEL(label), &key, &mods);
+    probe->accelShown = key == GDK_KEY_k && mods == GDK_CONTROL_MASK;
+#endif
+    _cr_gtk_test_menu_activate(menu, "cr.item1");
+    _cr_gtk_test_popover_popdown(menu);
+    return G_SOURCE_REMOVE;
+}
+
+/* Validation, enabled and checked state, key equivalent label and separator of a context menu; the call returns
+ * only after the chosen item's action was sent, and the grab of the menu is gone then */
+static void test_context_menu_state_validation_and_return_after_action(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = sheet_test_window();
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    window.contentView = view;
+    [window makeKeyAndOrderFront:nil];
+    pump_events(20);
+
+    TestMenuStateTarget *target = [TestMenuStateTarget new];
+    NSMenu *menu = [NSMenu new];
+    menu.delegate = (id)target;
+    NSMenuItem *off = [menu addItemWithTitle:@"Off" action:@selector(offAction:) keyEquivalent:@""];
+    off.target = target;
+    [menu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem *on = [menu addItemWithTitle:@"On" action:@selector(onAction:) keyEquivalent:@"k"];
+    on.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+    on.target = target;
+    on.state = NSControlStateValueOn;
+    /* the separator is not an action: the second item is "cr.item1" */
+
+    MenuStateProbe probe = { [view _gtkWidget], NO, NO, NO, NO, NO, NO };
+    g_timeout_add(20, choose_in_state_menu, &probe);
+    [NSMenu popUpContextMenu:menu withEvent:nil forView:view];
+    /* no pump_events here: the action ran before the call returned */
+    ASSERT_EQ(target.onActions, 1);
+    ASSERT_EQ(target.offActions, 0);
+    ASSERT_TRUE(target.updates > 0);
+#if CR_GTK == 3
+    ASSERT_TRUE(probe.grabbedWhileOpen);
+    ASSERT_TRUE(!pointer_grabbed());
+    ASSERT_TRUE(_cr_gtk_test_find([view _gtkWidget], _CR_TEST_CONTEXT_MENU) == NULL);
+    ASSERT_TRUE(!probe.offSensitive);
+    ASSERT_TRUE(probe.onSensitive);
+    ASSERT_TRUE(probe.hasSeparator);
+    ASSERT_TRUE(probe.checkMarked);
+    ASSERT_TRUE(probe.accelShown);
+#endif
     [window orderOut:nil];
 }
 
@@ -2629,6 +2722,7 @@ void run_appkit_tests(void) {
     RUN_TEST(test_context_menu_action_follows_responder_chain);
     RUN_TEST(test_context_menu_submenus_with_equal_titles);
     RUN_TEST(test_context_menu_keeps_first_responder);
+    RUN_TEST(test_context_menu_state_validation_and_return_after_action);
     RUN_TEST(test_key_down_consumed_or_left_to_gtk);
     RUN_TEST(test_control_font_reaches_text);
     RUN_TEST(test_tab_view_page_change_repaints_everything);
