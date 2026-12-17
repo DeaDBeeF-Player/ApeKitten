@@ -854,10 +854,6 @@ static GtkWidget *_cr_alert_label(const char *text) {
         g_signal_connect(btn, "clicked", clicked, data);
         if (count == 2) _cr_gtk_box_prepend(btnBox, btn);
         else _cr_gtk_box_append(btnBox, btn);
-#if CR_GTK == 3
-        /* a GTK 3 box gives a child more room only by its packing, not by hexpand */
-        gtk_box_set_child_packing(GTK_BOX(btnBox), btn, TRUE, TRUE, 0, GTK_PACK_START);
-#endif
         if (i == 0) defaultBtn = btn;
     }
     _cr_gtk_add_class(defaultBtn, "suggested-action");
