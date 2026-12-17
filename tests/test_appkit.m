@@ -2266,6 +2266,58 @@ static void test_key_down_consumed_or_left_to_gtk(void) {
     [window orderOut:nil];
 }
 
+/* GtkListBox changes the selection when the mouse button is released. The selection the table wants (a plain click
+   selects only the row; shift and control, which a synthetic signal cannot carry, extend and toggle) has to come after
+   that, or a real click with a pause between press and release got GTK's selection instead. */
+static void test_multi_selection_click_applied_after_release(void) {
+    [NSApplication sharedApplication];
+    TestTableDS *ds = [[TestTableDS alloc] init];
+    ds.rows = @[ @"A", @"B", @"C", @"D", @"E" ];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    NSTableView *tv = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    tv.allowsMultipleSelection = YES;
+    [tv addTableColumn:[[NSTableColumn alloc] initWithIdentifier:@"title"]];
+    tv.dataSource = ds;
+    window.contentView = tv;
+    [window makeKeyAndOrderFront:nil];
+    pump_events(20);
+
+    GtkWidget *list = find_widget_of_type([tv _gtkWidget], GTK_TYPE_LIST_BOX);
+    GtkWidget *row = GTK_WIDGET(gtk_list_box_get_row_at_index(GTK_LIST_BOX(list), 3));
+    graphene_rect_t bounds;
+    ASSERT_TRUE(gtk_widget_compute_bounds(row, list, &bounds));
+    double y = bounds.origin.y + bounds.size.height / 2.0;
+    GtkGesture *click = NULL;
+    GListModel *controllers = gtk_widget_observe_controllers(list);
+    for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
+        GtkEventController *c = g_list_model_get_item(controllers, i);
+        if (GTK_IS_GESTURE_CLICK(c) && gtk_event_controller_get_propagation_phase(c) == GTK_PHASE_CAPTURE &&
+            gtk_gesture_single_get_button(GTK_GESTURE_SINGLE(c)) != GDK_BUTTON_SECONDARY) {
+            click = GTK_GESTURE(c);
+        }
+        g_object_unref(c);
+    }
+    g_object_unref(controllers);
+    ASSERT_TRUE(click != NULL);
+
+    [tv selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+    g_signal_emit_by_name(click, "pressed", 1, 20.0, y);
+    pump_events(20); /* the main loop runs between the press and the release of a real click */
+    ASSERT_EQ(tv.selectedRowIndexes.count, 1);
+    ASSERT_EQ(tv.selectedRow, 0); /* nothing yet: the selection is GTK's to change on the release */
+
+    /* GTK's own handler of the release adds rows (the table does not want them) */
+    g_signal_emit_by_name(click, "released", 1, 20.0, y);
+    gtk_list_box_select_row(GTK_LIST_BOX(list), gtk_list_box_get_row_at_index(GTK_LIST_BOX(list), 1));
+    pump_events(20);
+    ASSERT_EQ(tv.selectedRowIndexes.count, 1);
+    ASSERT_EQ(tv.selectedRow, 3);
+    [window orderOut:nil];
+}
+
 void run_appkit_tests(void) {
     RUN_TEST(test_cassowary_priority_hierarchy);
     RUN_TEST(test_nsapplication_singleton);
@@ -2301,4 +2353,5 @@ void run_appkit_tests(void) {
     RUN_TEST(test_key_down_consumed_or_left_to_gtk);
     RUN_TEST(test_control_font_reaches_text);
     RUN_TEST(test_tab_view_page_change_repaints_everything);
+    RUN_TEST(test_multi_selection_click_applied_after_release);
 }

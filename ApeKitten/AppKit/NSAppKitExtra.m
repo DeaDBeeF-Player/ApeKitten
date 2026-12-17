@@ -107,13 +107,11 @@ static gboolean _cr_selection_fix_cb(gpointer data) {
     return G_SOURCE_REMOVE;
 }
 
-static void _cr_table_pressed_cb(GtkGestureClick *g, int n, double x, double y, gpointer ud) {
-    (void)n; (void)x;
-    GtkListBox *box = GTK_LIST_BOX(ud);
-    GtkListBoxRow *row = gtk_list_box_get_row_at_y(box, (int)y);
-    if (!row) return;
-    GdkModifierType state = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(g));
-    int index = gtk_list_box_row_get_index(row);
+/* GtkListBox changes the selection when the button is released, so the wanted selection is applied from the release
+   (before GTK's own handler runs, the idle comes after it). Doing it on the press worked only for a click so quick that
+   press and release were handled in the same main loop iteration: GTK's own selection then won for a real click. The
+   row is the one that was pressed. */
+static void _cr_table_apply_click(GtkListBox *box, int index, GdkModifierType state) {
     int anchor = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(box), "cr-anchor")) - 1; /* stored +1 */
     GArray *rows = g_array_new(FALSE, FALSE, sizeof(int));
     if (state & GDK_SHIFT_MASK && anchor >= 0) {
@@ -138,6 +136,28 @@ static void _cr_table_pressed_cb(GtkGestureClick *g, int n, double x, double y, 
     fix->box = g_object_ref(box);
     fix->rows = rows;
     g_idle_add(_cr_selection_fix_cb, fix);
+}
+
+/* The other buttons (a context menu takes the release) are applied at once, as before */
+static void _cr_table_pressed_cb(GtkGestureClick *g, int n, double x, double y, gpointer ud) {
+    (void)n; (void)x;
+    GtkListBox *box = GTK_LIST_BOX(ud);
+    GtkListBoxRow *row = gtk_list_box_get_row_at_y(box, (int)y);
+    g_object_set_data(G_OBJECT(box), "cr-press-row", GINT_TO_POINTER(row ? gtk_list_box_row_get_index(row) + 1 : 0));
+    if (!row || gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(g)) <= GDK_BUTTON_PRIMARY) return;
+    g_object_set_data(G_OBJECT(box), "cr-press-row", NULL);
+    GdkModifierType state = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(g));
+    _cr_table_apply_click(box, gtk_list_box_row_get_index(row), state);
+}
+
+static void _cr_table_released_cb(GtkGestureClick *g, int n, double x, double y, gpointer ud) {
+    (void)n; (void)x; (void)y;
+    GtkListBox *box = GTK_LIST_BOX(ud);
+    int pressed = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(box), "cr-press-row"));
+    g_object_set_data(G_OBJECT(box), "cr-press-row", NULL);
+    if (pressed <= 0) return;
+    GdkModifierType state = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(g));
+    _cr_table_apply_click(box, pressed - 1, state);
 }
 
 static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gpointer user_data) {
@@ -330,6 +350,7 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
             GtkGesture *click = gtk_gesture_click_new();
             gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(click), GTK_PHASE_CAPTURE);
             g_signal_connect(click, "pressed", G_CALLBACK(_cr_table_pressed_cb), _listBox);
+            g_signal_connect(click, "released", G_CALLBACK(_cr_table_released_cb), _listBox);
             gtk_widget_add_controller(_listBox, GTK_EVENT_CONTROLLER(click));
         }
     }
