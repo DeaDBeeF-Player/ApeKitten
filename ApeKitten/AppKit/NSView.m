@@ -1988,16 +1988,10 @@ uint32_t _cr_layout_ctx_baseline_var(_CRLayoutSolveCtx *ctx, NSView *view) {
     if (gw && gtk_widget_get_visible(gw)) {
         _cr_gtk_measure_baseline(gw, GTK_ORIENTATION_VERTICAL, -1, &minH, &natH, &minBase, &natBase);
     }
-#if CR_GTK == 4
-    if (natBase < 0 && natH > 0 && GTK_IS_DROP_DOWN(gw)) {
-        /* GtkDropDown reports no baseline; its text is one line, centred */
-        PangoLayout *layout = gtk_widget_create_pango_layout(gw, "x");
-        int textH = 0;
-        pango_layout_get_pixel_size(layout, NULL, &textH);
-        natBase = (natH - textH) / 2 + PANGO_PIXELS(pango_layout_get_baseline(layout));
-        g_object_unref(layout);
+    if (natBase < 0 && natH > 0 && _cr_popup_list_is_widget(gw)) {
+        /* the popup button reports no baseline; its text is one line, centred */
+        natBase = _cr_popup_list_baseline(gw, natH);
     }
-#endif /* GTK 3: the popup button is a GtkComboBox (CR-GTK3-STUB, 6.3), which gives its own baseline */
     if (natBase >= 0) {
         nd->vBase = cr_var_new(ctx->solver);
         /* Controls centre their text in extra height. The height of a wrapping label depends on its width,

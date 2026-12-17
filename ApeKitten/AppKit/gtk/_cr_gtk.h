@@ -339,6 +339,28 @@ static inline void _cr_gtk_allocate_child(GtkWidget *child, int x, int y, int wi
 #endif
 }
 
+/* The popup button widget: GtkDropDown (GTK 4) or GtkComboBox (GTK 3). */
+static inline gboolean _cr_popup_list_is_widget(GtkWidget *w) {
+#if CR_GTK == 3
+    return w && GTK_IS_COMBO_BOX(w);
+#else
+    return w && GTK_IS_DROP_DOWN(w);
+#endif
+}
+
+/* The first text baseline of a popup button of natural height nat_height, or -1. Neither a GtkDropDown nor a
+   GtkComboBox (not its GtkToggleButton, GtkBox and GtkCellView either: measured on GTK 3.24) reports a baseline. The
+   text is one line, centred in the button, so the baseline is the one of a layout of the widget's font, centred. */
+static inline int _cr_popup_list_baseline(GtkWidget *w, int nat_height) {
+    if (!_cr_popup_list_is_widget(w) || nat_height <= 0) return -1;
+    PangoLayout *layout = gtk_widget_create_pango_layout(w, "x");
+    int textH = 0;
+    pango_layout_get_pixel_size(layout, NULL, &textH);
+    int base = (nat_height - textH) / 2 + PANGO_PIXELS(pango_layout_get_baseline(layout));
+    g_object_unref(layout);
+    return base;
+}
+
 /* The point (x, y) of widget w in the coordinates of target (an ancestor or another widget of the same window).
    Returns FALSE and leaves the result alone when there is no such transformation. GTK 3 works with whole numbers. */
 static inline gboolean _cr_gtk_translate_point(GtkWidget *w, GtkWidget *target, double x, double y, double *out_x, double *out_y) {

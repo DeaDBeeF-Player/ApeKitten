@@ -1045,8 +1045,10 @@ static void _cr_dropdown_item_bind(GtkSignalListItemFactory *f, GtkListItem *ite
     return dd;
 }
 #else
-/* CR-GTK3-STUB (6.3): the popup button is a GtkComboBoxText, which is also what the final GTK 3 design uses; the
-   popup list moves to its own file in 6.3 (with the baseline hook of the layout solver and the popover test). */
+/* GTK 3: the popup button is a GtkComboBoxText (its list is a GtkMenu, opened by click or keys, closed by Escape
+   or a choice; it sizes itself to the longest item). The solver gets its baseline from _cr_popup_list_baseline
+   (_cr_gtk.h), as the combo box reports none. The user's choice sends "changed", which sends the action; changes
+   made by the program do not (_codeChangeDepth). */
 static void _cr_combo_changed_cb(GtkComboBox *combo, gpointer user_data) {
     (void)combo;
     _cr_dropdown_selected_cb(NULL, NULL, user_data);
