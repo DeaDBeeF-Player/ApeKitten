@@ -3039,6 +3039,7 @@ static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, 
     BOOL _countedOpen;
     BOOL _sendEventForwardedToSuper;
     BOOL _changingFirstResponder;
+    BOOL _menuFocusActive;         /* the GTK focus is in (or was just in) a menu popover: the first responder is kept */
     /* Sheets of this window: the first one is attached, the others wait for their turn */
     NSMutableArray<_CRSheetEntry *> *_sheets;
     __weak NSWindow *_sheetParent; /* set while this window is attached to another one as its sheet */
@@ -3246,13 +3247,82 @@ static void _cr_window_active_cb(GObject *object, GParamSpec *pspec, gpointer us
                                                         object:win];
 }
 
+static BOOL _cr_focus_is_in_menu_popover(GtkWidget *focus);
+
 static void _cr_window_focus_widget_cb(GObject *object, GParamSpec *pspec, gpointer user_data) {
     (void)pspec;
     NSWindow *win = (__bridge NSWindow *)user_data;
     if (!win || !win->_gtkWindow || win->_changingFirstResponder) return;
     GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(object));
+    /* A menu (a context menu, the list of a popup button, the context menu of a text field) takes the GTK keyboard
+     * focus while it is open, and GTK puts it somewhere else when the menu closes. AppKit's menus do not touch the
+     * first responder, so while one is open the window keeps the responder it had, and when the last one has closed
+     * the GTK focus is moved back to it (_cr_menu_popover_unmap_hook). */
+    if (_cr_focus_is_in_menu_popover(focus)) {
+        win->_menuFocusActive = YES;
+        return;
+    }
+    if (win->_menuFocusActive) return;
     NSView *target = (focus && win->_contentView) ? [win->_contentView _deepestViewContainingGtkWidget:focus] : nil;
     [win _setFirstResponderInternal:target];
+}
+
+/* A GtkPopover that is a menu of the window: not an NSPopover (its contents are views, which can be first responder)
+ * and not inside one (the list of a popup button in a popover is left to the popover's own focus handling) */
+static BOOL _cr_popover_is_window_menu(GtkWidget *popover) {
+    if (!GTK_IS_POPOVER(popover) || g_object_get_data(G_OBJECT(popover), "cr-nspopover")) return NO;
+    for (GtkWidget *w = gtk_widget_get_parent(popover); w; w = gtk_widget_get_parent(w)) {
+        if (g_object_get_data(G_OBJECT(w), "cr-nspopover")) return NO;
+    }
+    return YES;
+}
+
+static BOOL _cr_focus_is_in_menu_popover(GtkWidget *focus) {
+    for (GtkWidget *w = focus; w; w = gtk_widget_get_parent(w)) {
+        if (GTK_IS_POPOVER(w)) return _cr_popover_is_window_menu(w);
+    }
+    return NO;
+}
+
+static void _cr_release_cb(gpointer data) {
+    if (data) (void)(__bridge_transfer id)data;
+}
+
+static gboolean _cr_menu_focus_restore_idle(gpointer data) {
+    NSWindow *win = (__bridge NSWindow *)data;
+    if (!win->_menuFocusActive) return G_SOURCE_REMOVE;
+    win->_menuFocusActive = NO;
+    if (!win->_gtkWindow) return G_SOURCE_REMOVE;
+    GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(win->_gtkWindow));
+    if (_cr_focus_is_in_menu_popover(focus)) {
+        /* another menu is open: wait for it */
+        win->_menuFocusActive = YES;
+        return G_SOURCE_REMOVE;
+    }
+    NSResponder *responder = win->_firstResponderView;
+    GtkWidget *w = [responder isKindOfClass:[NSView class]] ? [(NSView *)responder _gtkWidget] : NULL;
+    if (w && w != focus && gtk_widget_get_mapped(w)) {
+        win->_changingFirstResponder = YES;
+        gtk_widget_grab_focus(w);
+        win->_changingFirstResponder = NO;
+    } else if (!w && focus) {
+        /* no responder: nothing to give the focus back to, follow GTK */
+        NSView *target = win->_contentView ? [win->_contentView _deepestViewContainingGtkWidget:focus] : nil;
+        [win _setFirstResponderInternal:target];
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean _cr_menu_popover_unmap_hook(GSignalInvocationHint *hint, guint n_values, const GValue *values, gpointer data) {
+    (void)hint; (void)n_values; (void)data;
+    GObject *object = g_value_get_object(&values[0]);
+    if (!GTK_IS_WIDGET(object) || !_cr_popover_is_window_menu(GTK_WIDGET(object))) return TRUE;
+    NSWindow *win = _cr_window_for_widget(GTK_WIDGET(object));
+    if (win && win->_menuFocusActive) {
+        /* after GTK has moved the focus out of the closing menu */
+        g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, _cr_menu_focus_restore_idle, (__bridge_retained void *)win, (GDestroyNotify)_cr_release_cb);
+    }
+    return TRUE; /* keep the hook */
 }
 
 static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
@@ -3273,6 +3343,11 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
     self = [super init];
     if (self) {
         [NSApplication sharedApplication];
+        static gulong menuUnmapHook = 0;
+        if (!menuUnmapHook) {
+            menuUnmapHook = g_signal_add_emission_hook(g_signal_lookup("unmap", GTK_TYPE_WIDGET), 0,
+                                                       _cr_menu_popover_unmap_hook, NULL, NULL);
+        }
         _toolbarItems = [NSMutableArray array];
         _cr_window_registry_add(self);
         _gtkWindow = gtk_window_new();

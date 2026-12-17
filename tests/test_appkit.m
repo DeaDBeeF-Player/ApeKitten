@@ -1745,6 +1745,65 @@ static void test_context_menu_action_follows_responder_chain(void) {
     [window orderOut:nil];
 }
 
+@interface TestFocusView : NSView
+@end
+
+@implementation TestFocusView
+- (BOOL)acceptsFirstResponder { return YES; }
+@end
+
+typedef struct {
+    GtkWidget *view;
+    GtkWindow *window;
+    BOOL focusWasInMenu;
+} MenuFocusProbe;
+
+/* Stands for the user pressing Escape in the open context menu */
+static gboolean close_context_menu_unchosen(gpointer user_data) {
+    MenuFocusProbe *probe = user_data;
+    GtkWidget *popover = find_widget_of_type(probe->view, GTK_TYPE_POPOVER_MENU);
+    if (!popover || !gtk_widget_get_mapped(popover)) return G_SOURCE_CONTINUE;
+    GtkWidget *focus = gtk_window_get_focus(probe->window);
+    probe->focusWasInMenu = focus && gtk_widget_is_ancestor(focus, popover);
+    gtk_popover_popdown(GTK_POPOVER(popover));
+    return G_SOURCE_REMOVE;
+}
+
+/* A menu that closes without a choice leaves the first responder and the keyboard focus where they were: a focused
+ * list keeps its focused selection and its keys (the menu takes GTK's focus while it is open, and GTK puts it
+ * elsewhere when the menu closes) */
+static void test_context_menu_keeps_first_responder(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = sheet_test_window();
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 400, 200)];
+    TestFocusView *list = [[TestFocusView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
+    TestFocusView *other = [[TestFocusView alloc] initWithFrame:NSMakeRect(200, 0, 200, 200)];
+    [content addSubview:list];
+    [content addSubview:other];
+    window.contentView = content;
+    [window makeKeyAndOrderFront:nil];
+    pump_events(20);
+
+    for (int round = 0; round < 2; round++) {
+        /* the second round opens the menu of the other view: the responder is still the list */
+        TestFocusView *menuView = round == 0 ? list : other;
+        ASSERT_TRUE([window makeFirstResponder:list]);
+        pump_events(10);
+
+        NSMenu *menu = [NSMenu new];
+        [menu addItemWithTitle:@"Item" action:@selector(copy:) keyEquivalent:@""];
+        MenuFocusProbe probe = { [menuView _gtkWidget], GTK_WINDOW([window _gtkWindowWidget]), NO };
+        g_timeout_add(20, close_context_menu_unchosen, &probe);
+        [NSMenu popUpContextMenu:menu withEvent:nil forView:menuView];
+        pump_events(20);
+
+        ASSERT_TRUE(probe.focusWasInMenu);
+        ASSERT_TRUE(window.firstResponder == list);
+        ASSERT_TRUE(gtk_window_get_focus(probe.window) == [list _gtkWidget]);
+    }
+    [window orderOut:nil];
+}
+
 /* The entries of a GtkPopoverMenu: finds the one with this label below the widget */
 static GtkWidget *find_menu_button(GtkWidget *widget, const char *label) {
     if (g_strcmp0(G_OBJECT_TYPE_NAME(widget), "GtkModelButton") == 0) {
@@ -1853,4 +1912,5 @@ void run_appkit_tests(void) {
     RUN_TEST(test_popover_keeps_grab_after_dropdown);
     RUN_TEST(test_context_menu_action_follows_responder_chain);
     RUN_TEST(test_context_menu_submenus_with_equal_titles);
+    RUN_TEST(test_context_menu_keeps_first_responder);
 }
