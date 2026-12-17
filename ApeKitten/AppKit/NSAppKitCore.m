@@ -712,6 +712,23 @@ static NSString *_cr_unique_submenu_title(NSString *title, NSMutableSet<NSString
     return unique;
 }
 
+/* The label of an item that opens a submenu. AppKit shows the submenu's title when the item has none (the usual
+   `[[NSMenuItem alloc] init]` plus `item.submenu = [[NSMenu alloc] initWithTitle:@"Edit"]`), and the first item of
+   the main menu is the application menu, which a Mac program shows under the application's name.
+   GTK4 keeps showing the item's own title only (its bar has always been drawn this way; see item 3.4 of the GTK3
+   plan), the GTK3 menu bar needs a label to be of any use. */
+static NSString *_cr_submenu_item_title(NSMenu *menu, NSMenuItem *item, NSUInteger index) {
+#if CR_GTK == 3
+    NSString *title = item.title;
+    if (title.length == 0 && item.submenu.title.length > 0) title = item.submenu.title;
+    if (title.length == 0 && index == 0 && menu == NSApp.mainMenu && g_get_prgname()) title = @(g_get_prgname());
+    return title ?: @"";
+#else
+    (void)menu; (void)index;
+    return item.title;
+#endif
+}
+
 static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *counter,
                               NSMutableSet<NSString *> *submenuTitles) {
     if (menu.delegate && [menu.delegate respondsToSelector:@selector(menuNeedsUpdate:)]) {
@@ -733,7 +750,7 @@ static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *coun
         }
         if (item.submenu) {
             /* reserved before the submenu's own items, so the outer of two equal labels stays as it is */
-            NSString *title = _cr_unique_submenu_title(item.title, submenuTitles);
+            NSString *title = _cr_unique_submenu_title(_cr_submenu_item_title(menu, item, i), submenuTitles);
             GMenu *sub = _cr_build_gmenu(item.submenu, group, counter, submenuTitles);
             g_menu_append_submenu(section, [title UTF8String], G_MENU_MODEL(sub));
             g_object_unref(sub);
@@ -949,8 +966,28 @@ static gboolean _cr_popover_cleanup_idle(gpointer user_data) {
    handler of the signal); the bar is not a toplevel, so a capture gesture would never see it */
 static gboolean _cr_menubar_pressed_cb(GtkWidget *bar, GdkEvent *event, gpointer user_data) {
     (void)bar; (void)event;
+    g_object_set_data(G_OBJECT(user_data), "cr-last-refresh-time", GUINT_TO_POINTER(gtk_get_current_event_time()));
     _cr_menu_refresh_group(user_data);
     return GDK_EVENT_PROPAGATE;
+}
+
+/* A menu of the bar is also opened without a press: F10 and Alt+mnemonic select the first item or the one of the
+   mnemonic, and moving along the bar with the arrow keys or the pointer selects the next. The item emits "select"
+   before its menu is shown, so the validation is done there. The press that selects an item (the "select" follows
+   the press, with the same event time) has validated already, so it is not done twice. */
+static void _cr_menubar_item_selected_cb(GtkMenuItem *item, gpointer user_data) {
+    (void)item;
+    guint32 now = gtk_get_current_event_time();
+    guint32 last = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(user_data), "cr-last-refresh-time"));
+    if (now != 0 && now == last) return;
+    g_object_set_data(G_OBJECT(user_data), "cr-last-refresh-time", GUINT_TO_POINTER(now));
+    _cr_menu_refresh_group(user_data);
+}
+
+static void _cr_menubar_connect_item_cb(GtkWidget *widget, gpointer user_data) {
+    if (GTK_IS_MENU_ITEM(widget)) {
+        g_signal_connect(widget, "select", G_CALLBACK(_cr_menubar_item_selected_cb), user_data);
+    }
 }
 #else
 static void _cr_menubar_pressed_cb(GtkGestureClick *gesture, gint n_press, gdouble x, gdouble y, gpointer user_data) {
@@ -978,6 +1015,7 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
 #if CR_GTK == 3
     gtk_widget_add_events(bar, GDK_BUTTON_PRESS_MASK);
     g_signal_connect(bar, "button-press-event", G_CALLBACK(_cr_menubar_pressed_cb), group);
+    gtk_container_forall(GTK_CONTAINER(bar), _cr_menubar_connect_item_cb, group);
 #else
     GtkGesture *press = gtk_gesture_click_new();
     gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(press), GTK_PHASE_CAPTURE);
