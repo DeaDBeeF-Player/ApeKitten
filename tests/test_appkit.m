@@ -1835,6 +1835,73 @@ static void test_table_context_menu_and_cell_editing(void) {
     [window orderOut:nil];
 }
 
+/* An image view which notes a secondary click, and shows no menu (that would wait for the user) */
+@interface TestMenuImageView : NSImageView
+@property (nonatomic, assign) int menuRequests;
+@end
+
+@implementation TestMenuImageView
+- (NSMenu *)menuForEvent:(NSEvent *)event {
+    (void)event;
+    _menuRequests++;
+    return nil;
+}
+@end
+
+/* A container which notes the secondary clicks that reach it */
+@interface TestRightClickContainer : NSView
+@property (nonatomic, assign) int rightClicks;
+@end
+
+@implementation TestRightClickContainer
+- (void)rightMouseDown:(NSEvent *)event {
+    (void)event;
+    _rightClicks++;
+}
+@end
+
+static GtkGesture *secondary_click_gesture(GtkWidget *w) {
+    GtkGesture *secondary = NULL;
+    GListModel *controllers = gtk_widget_observe_controllers(w);
+    for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
+        GtkEventController *c = g_list_model_get_item(controllers, i);
+        if (GTK_IS_GESTURE_CLICK(c) && gtk_gesture_single_get_button(GTK_GESTURE_SINGLE(c)) == GDK_BUTTON_SECONDARY) {
+            secondary = GTK_GESTURE(c);
+        }
+        g_object_unref(c);
+    }
+    g_object_unref(controllers);
+    return secondary;
+}
+
+static void test_image_view_context_menu(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = sheet_test_window();
+    TestRightClickContainer *container = [[TestRightClickContainer alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    TestMenuImageView *withMenu = [[TestMenuImageView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    NSImageView *plain = [[NSImageView alloc] initWithFrame:NSMakeRect(150, 0, 100, 100)];
+    [container addSubview:withMenu];
+    [container addSubview:plain];
+    window.contentView = container;
+    [window makeKeyAndOrderFront:nil];
+    pump_events(20);
+
+    /* a secondary click on an image view asks that view for its menu (this one has none, so the click goes on to
+       the superview, as in AppKit) */
+    GtkGesture *secondary = secondary_click_gesture([withMenu _gtkWidget]);
+    ASSERT_TRUE(secondary != NULL);
+    g_signal_emit_by_name(secondary, "pressed", 1, 10.0, 10.0);
+    ASSERT_EQ(withMenu.menuRequests, 1);
+    ASSERT_EQ(container.rightClicks, 1);
+
+    /* one without a menu hands the click on to its superview too */
+    secondary = secondary_click_gesture([plain _gtkWidget]);
+    ASSERT_TRUE(secondary != NULL);
+    g_signal_emit_by_name(secondary, "pressed", 1, 10.0, 10.0);
+    ASSERT_EQ(container.rightClicks, 2);
+    [window orderOut:nil];
+}
+
 static void test_popover_positioning_rect(void) {
     [NSApplication sharedApplication];
     NSWindow *window = sheet_test_window();
@@ -2343,6 +2410,7 @@ void run_appkit_tests(void) {
     RUN_TEST(test_nsalert_sheet);
     RUN_TEST(test_nsalert_suppression_button);
     RUN_TEST(test_table_context_menu_and_cell_editing);
+    RUN_TEST(test_image_view_context_menu);
     RUN_TEST(test_table_last_column_fills_the_table);
     RUN_TEST(test_popover_positioning_rect);
     RUN_TEST(test_popover_shows_when_there_is_no_room);

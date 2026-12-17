@@ -1759,6 +1759,10 @@ static void _cr_imageview_draw_func(GtkDrawingArea *area, cairo_t *cr, int viewW
 - (GtkWidget *)_createGtkWidget {
     GtkWidget *area = gtk_drawing_area_new();
     gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area), _cr_imageview_draw_func, (__bridge void *)self, NULL);
+    /* A plain drawing area hears of no click: without this a secondary click goes to the enclosing view, and the
+       image view's own menu (-menu / -menuForEvent:) never shows. A view without a menu hands the event on to its
+       superview, as in AppKit. */
+    _CRViewForwardSecondaryClicks(self, area);
     return area;
 }
 
