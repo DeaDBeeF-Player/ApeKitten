@@ -8,6 +8,68 @@ int g_tests_failed = 0;
 int g_current_test_failed = 0;
 int g_tests_skipped = 0;
 int g_current_test_skipped = 0;
+int g_tests_expected_failed = 0;
+int g_tests_unexpected_passed = 0;
+
+/* The expectation list (GTK3 only): one test per line, "name  item  reason", '#' starts a comment. The item is the
+   plan item (6.x) that makes the test pass. A listed test which fails is an expected failure; one which passes is
+   reported and counted as a failure, so the list cannot go stale. The Makefile defines CR_TEST_EXPECTED_FAILURES
+   (the path, relative to the directory `make` runs in) on GTK3 and not on GTK4. */
+#define MAX_EXPECTED 128
+static struct {
+    char name[96];
+    int used;
+} g_expected[MAX_EXPECTED];
+static int g_expected_count = 0;
+static int g_expected_loaded = 0;
+
+int cr_test_expects_failure(const char *name) {
+    for (int i = 0; i < g_expected_count; i++) {
+        if (strcmp(g_expected[i].name, name) == 0) {
+            g_expected[i].used = 1;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Returns 0, or the number of the malformed or unreadable part (a message is printed) */
+static int load_expected_failures(const char *path) {
+    FILE *f = fopen(path, "r");
+    if (!f) {
+        fprintf(stderr, "cannot read the expected failure list '%s': run the tests from the ApeKitten directory\n", path);
+        return 1;
+    }
+    char line[512];
+    int lineNo = 0, errors = 0;
+    while (fgets(line, sizeof(line), f)) {
+        lineNo++;
+        char name[96], item[32];
+        const char *p = line;
+        while (*p == ' ' || *p == '\t') {
+            p++;
+        }
+        if (*p == '#' || *p == '\n' || *p == 0) {
+            continue;
+        }
+        if (sscanf(p, "%95s %31s", name, item) != 2 || strncmp(item, "6.", 2) != 0 || strncmp(name, "test_", 5) != 0) {
+            fprintf(stderr, "%s:%d: expected 'test_name 6.x reason'\n", path, lineNo);
+            errors++;
+            continue;
+        }
+        if (cr_test_expects_failure(name) || g_expected_count == MAX_EXPECTED) {
+            fprintf(stderr, "%s:%d: duplicate entry or too many entries: %s\n", path, lineNo, name);
+            errors++;
+            continue;
+        }
+        strcpy(g_expected[g_expected_count].name, name);
+        g_expected[g_expected_count].used = 0;
+        g_expected_count++;
+    }
+    fclose(f);
+    g_expected_loaded = 1;
+    return errors;
+}
 
 extern void run_runtime_tests(void);
 extern void run_arc_tests(void);
@@ -104,18 +166,49 @@ int main(int argc, const char *argv[]) {
     }
     atexit(fail_if_ended_early);
 
+#ifdef CR_TEST_EXPECTED_FAILURES
+    if (load_expected_failures(CR_TEST_EXPECTED_FAILURES) != 0) {
+        return 2;
+    }
+#endif
+
+    int appkitRan = 0;
     @autoreleasepool {
         for (size_t i = 0; i < SUITE_COUNT; i++) {
             if (suite_selected(&g_suites[i], suites)) {
                 g_suites[i].run();
+                appkitRan |= strcmp(g_suites[i].name, "appkit") == 0;
+            }
+        }
+    }
+
+    /* an entry which names no test of the suite which has run is a typo or a left-over */
+    int staleEntries = 0;
+    if (appkitRan) {
+        for (int i = 0; i < g_expected_count; i++) {
+            if (!g_expected[i].used) {
+                fprintf(stderr, "[STALE] %s is in the expected failure list but no such test ran\n", g_expected[i].name);
+                staleEntries++;
             }
         }
     }
 
     g_suite_finished = 1;
-    printf("\nSummary: %d/%d tests passed\n", g_tests_run - g_tests_failed, g_tests_run);
+    int failed = g_tests_failed + staleEntries;
+    printf("\nSummary: %d/%d tests passed\n", g_tests_run - g_tests_failed - g_tests_expected_failed, g_tests_run);
+    if (g_expected_loaded) {
+        printf("Passed: %d, failed: %d, expected failures: %d, skipped: %d\n",
+               g_tests_run - g_tests_failed - g_tests_expected_failed, g_tests_failed + staleEntries,
+               g_tests_expected_failed, g_tests_skipped);
+        if (g_tests_unexpected_passed > 0) {
+            printf("Unexpected passes (counted as failed): %d\n", g_tests_unexpected_passed);
+        }
+        if (staleEntries > 0) {
+            printf("Stale list entries (counted as failed): %d\n", staleEntries);
+        }
+    }
     if (g_tests_skipped > 0) {
         printf("Skipped on this backend: %d\n", g_tests_skipped);
     }
-    return g_tests_failed == 0 ? 0 : 1;
+    return failed == 0 ? 0 : 1;
 }

@@ -9,6 +9,12 @@ extern int g_tests_failed;
 extern int g_current_test_failed;
 extern int g_tests_skipped;
 extern int g_current_test_skipped;
+extern int g_tests_expected_failed;
+extern int g_tests_unexpected_passed;
+
+/* Is the test named in the expectation list (tests/gtk3_expected_failures.txt)? The list is loaded on GTK3 only
+   (test_main.m); on GTK4 this is always 0. Also marks the entry as used. */
+extern int cr_test_expects_failure(const char *name);
 
 /* The test cannot run on this backend (a feature which a later plan item adds): it counts as neither run nor failed
    and the summary names how many were skipped. Use it at the top of the test, for example through
@@ -67,13 +73,21 @@ extern int g_current_test_skipped;
     g_current_test_failed = 0; \
     g_current_test_skipped = 0; \
     fn(); \
+    int _expected = cr_test_expects_failure(#fn); \
     if (g_current_test_skipped) { \
         g_tests_run--; \
         g_tests_skipped++; \
         printf("[SKIP] %s\n", #fn); \
+    } else if (g_current_test_failed && _expected) { \
+        g_tests_expected_failed++; \
+        printf("[XFAIL] %s (expected failure, see the expectation list)\n", #fn); \
     } else if (g_current_test_failed) { \
         g_tests_failed++; \
         fprintf(stderr, "[FAIL] %s\n", #fn); \
+    } else if (_expected) { \
+        g_tests_failed++; \
+        g_tests_unexpected_passed++; \
+        fprintf(stderr, "[XPASS] %s passed but is listed as an expected failure: remove it from the list\n", #fn); \
     } else { \
         printf("[PASS] %s\n", #fn); \
     } \

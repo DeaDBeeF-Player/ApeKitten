@@ -71,13 +71,14 @@ SINE_OBJS := $(CORE_OBJS) $(BUILD_DIR)/sine_main.o
 IMAGE_OBJS := $(CORE_OBJS) $(BUILD_DIR)/image_main.o
 KITCHEN_OBJS := $(CORE_OBJS) $(BUILD_DIR)/kitchen_main.o
 
-# The widget tests (tests/test_appkit.m) still use GTK4-only API and are built on GTK4 only (plan items 4.2, 4.3).
-ifeq ($(GTK),4)
+# The widget tests (tests/test_appkit.m) build and run on both backends. On GTK3 the tests which wait for a later
+# plan item (phase 6) are listed in tests/gtk3_expected_failures.txt, which the test program reads on GTK3 only.
 TEST_APPKIT := 1
 TEST_APPKIT_OBJS := $(BUILD_DIR)/test_appkit.o
+ifeq ($(GTK),3)
+TEST_EXPECTED_FAILURES := -DCR_TEST_EXPECTED_FAILURES=\"tests/gtk3_expected_failures.txt\"
 else
-TEST_APPKIT := 0
-TEST_APPKIT_OBJS :=
+TEST_EXPECTED_FAILURES :=
 endif
 
 TEST_OBJS := \
@@ -191,7 +192,7 @@ $(BUILD_DIR)/test_metal.o: tests/test_metal.m tests/test_harness.h | $(BUILD_DIR
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_main.o: tests/test_main.m tests/test_harness.h | $(BUILD_DIR)
-	$(CC) $(OBJCFLAGS) -DCR_TEST_APPKIT=$(TEST_APPKIT) -Itests -c $< -o $@
+	$(CC) $(OBJCFLAGS) -DCR_TEST_APPKIT=$(TEST_APPKIT) $(TEST_EXPECTED_FAILURES) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_%.o: tests/test_%.m tests/test_harness.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -Itests -c $< -o $@
@@ -214,17 +215,12 @@ $(TEST_TARGET): $(TEST_OBJS)
 run: $(TARGET)
 	./$(TARGET)
 
-ifeq ($(GTK),4)
 test: $(TEST_TARGET) $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET) $(KITCHEN_TARGET)
 	@if [ -n "$$DISPLAY" ]; then \
 		./$(TEST_TARGET); \
 	else \
 		xvfb-run -a ./$(TEST_TARGET); \
 	fi
-else
-test:
-	@echo "make GTK=$(GTK) test: the widget tests do not build on GTK$(GTK) yet; run 'make GTK=$(GTK) test-core'" >&2; exit 1
-endif
 
 # Only the backend independent suites (runtime, arc, dispatch, foundation, metal): runs on every GTK backend
 test-core: $(TEST_TARGET)
