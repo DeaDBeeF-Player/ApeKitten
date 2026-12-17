@@ -46,6 +46,12 @@
         gtk_label_set_ellipsize(GTK_LABEL(w), PANGO_ELLIPSIZE_END);
         gtk_label_set_max_width_chars(GTK_LABEL(w), 1);
     }
+    /* so does a text field that is a GtkEntry (an editable or selectable text): without this it keeps its own
+       width (150 points) and cuts a longer name although the cell is wider */
+    if (w && GTK_IS_ENTRY(w)) {
+        gtk_widget_set_hexpand(w, TRUE);
+        gtk_widget_set_halign(w, GTK_ALIGN_FILL);
+    }
     /* a picture with a size keeps it (the text follows it); one without a size would get none, so it fills the cell */
     if (w && [view isKindOfClass:[NSImageView class]] && view.frame.size.width > 0 && view.frame.size.height > 0) {
         gtk_widget_set_size_request(w, (int)view.frame.size.width, (int)view.frame.size.height);
@@ -255,6 +261,15 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
     return self;
 }
 
+/* A column's width is the least a cell gets (a size request). The last column takes the rest of the table, as
+   AppKit's last-column resizing does, so a single column fills the table and follows it when the window is resized;
+   a text in it is cut by "…" only at the table's edge. */
+- (void)_fillIfLastColumn:(GtkWidget *)widget index:(NSUInteger)index {
+    if (!widget || _columns.count == 0 || index != _columns.count - 1) return;
+    gtk_widget_set_hexpand(widget, TRUE);
+    gtk_widget_set_halign(widget, GTK_ALIGN_FILL);
+}
+
 - (void)_rebuildHeader {
     if (!_headerBox || !_headerSep) return;
     GtkWidget *child;
@@ -274,6 +289,7 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
         if (col.width > 0.0) {
             gtk_widget_set_size_request(lbl, (int)col.width, -1);
         }
+        [self _fillIfLastColumn:lbl index:c];
         gtk_box_append(GTK_BOX(_headerBox), lbl);
     }
 }
@@ -408,6 +424,7 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
                         if (col && col.width > 0.0) {
                             gtk_widget_set_size_request(cw, (int)col.width, -1);
                         }
+                        [self _fillIfLastColumn:cw index:c];
                         gtk_box_append(GTK_BOX(hbox), cw);
                     }
                 }
@@ -436,6 +453,7 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
                     g_object_set_data(G_OBJECT(ew), "cr-table-row", GINT_TO_POINTER((int)r + 1));
                     g_object_set_data(G_OBJECT(ew), "cr-table-col", GINT_TO_POINTER((int)c + 1));
                     if (col.width > 0.0) gtk_widget_set_size_request(ew, (int)col.width, -1);
+                    [self _fillIfLastColumn:ew index:c];
                     if (!_cellFields) _cellFields = [NSMutableArray array];
                     [_cellFields addObject:tf];
                     gtk_box_append(GTK_BOX(hbox), ew);
@@ -446,6 +464,7 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
                 if (col && col.width > 0.0) {
                     gtk_widget_set_size_request(lbl, (int)col.width, -1);
                 }
+                [self _fillIfLastColumn:lbl index:c];
                 gtk_box_append(GTK_BOX(hbox), lbl);
             }
         }
@@ -875,6 +894,7 @@ static void _cr_outline_disclosure_cb(GtkWidget *button, gpointer user_data);
                 }
                 if (oc.width > 0.0) gtk_widget_set_size_request(cw, (int)oc.width, -1);
                 gtk_widget_set_hexpand(cw, FALSE);
+                [self _fillIfLastColumn:cw index:[_columns indexOfObject:oc]];
                 gtk_box_append(GTK_BOX(outer), cw);
                 g_object_unref(cw);
             }

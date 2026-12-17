@@ -1702,6 +1702,82 @@ static int entry_click_gesture_phases(GtkWidget *w, GtkPropagationPhase phase) {
     return n;
 }
 
+/* Cells that are a table cell view with an editable text field, as in the DSP chain list of the app */
+@interface TestCellViewDelegate : NSObject <NSTableViewDelegate>
+@end
+
+@implementation TestCellViewDelegate
+- (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row {
+    (void)tableView; (void)tableColumn; (void)row;
+    NSTableCellView *view = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, 304, 17)];
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 150, 16)];
+    field.editable = YES;
+    field.stringValue = @"Resampler (Secret Rabbit Code)";
+    [view addSubview:field];
+    view.textField = field;
+    return view;
+}
+@end
+
+/* The last column of a table takes the rest of the table's width: its column width is only the least it gets. Seen in
+   Preferences > DSP, where the single column was 304 points wide and cut "Resampler (Secret Rabbit Code)" in a wider
+   table, and the text field in it kept its own 150 points. */
+static void test_table_last_column_fills_the_table(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = sheet_test_window();
+    TestEditableTableDS *ds = [TestEditableTableDS new];
+    ds.rows = [@[ @"Resampler (Secret Rabbit Code)", @"two" ] mutableCopy];
+    NSTableView *tv = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 600, 200)];
+    NSTableColumn *first = [[NSTableColumn alloc] initWithIdentifier:@"a"];
+    first.width = 100;
+    NSTableColumn *last = [[NSTableColumn alloc] initWithIdentifier:@"b"];
+    last.width = 120;
+    [tv addTableColumn:first];
+    [tv addTableColumn:last];
+    tv.dataSource = ds;
+    window.contentView = tv;
+    [window setContentSize:NSMakeSize(600, 240)];
+    [window makeKeyAndOrderFront:nil];
+    pump_events(20);
+
+    GtkWidget *list = find_widget_of_type([tv _gtkWidget], GTK_TYPE_LIST_BOX);
+    GtkWidget *row = GTK_WIDGET(gtk_list_box_get_row_at_index(GTK_LIST_BOX(list), 0));
+    GtkWidget *hbox = gtk_list_box_row_get_child(GTK_LIST_BOX_ROW(row));
+    GtkWidget *cell0 = gtk_widget_get_first_child(hbox);
+    GtkWidget *cell1 = gtk_widget_get_last_child(hbox);
+    int w0 = gtk_widget_get_width(cell0), w1 = gtk_widget_get_width(cell1);
+    ASSERT_TRUE(w0 >= 100 && w0 < 250); /* a label keeps the width of its text, not the rest */
+    ASSERT_TRUE(w1 > 300); /* the rest of the 600 points, not the 120 of the column */
+
+    /* a view-based single column: the cell and the text field in it follow the width of the table */
+    NSTableView *tv2 = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 600, 200)];
+    NSTableColumn *only = [[NSTableColumn alloc] initWithIdentifier:@"node"];
+    only.width = 304;
+    [tv2 addTableColumn:only];
+    TestCellViewDelegate *dg = [TestCellViewDelegate new];
+    tv2.delegate = dg;
+    tv2.dataSource = ds;
+    window.contentView = tv2;
+    pump_events(20);
+    GtkWidget *list2 = find_widget_of_type([tv2 _gtkWidget], GTK_TYPE_LIST_BOX);
+    GtkWidget *row2 = GTK_WIDGET(gtk_list_box_get_row_at_index(GTK_LIST_BOX(list2), 0));
+    GtkWidget *cell = gtk_widget_get_first_child(gtk_list_box_row_get_child(GTK_LIST_BOX_ROW(row2)));
+    GtkWidget *entry = find_widget_of_type(cell, GTK_TYPE_ENTRY);
+    ASSERT_TRUE(entry != NULL);
+    ASSERT_TRUE(gtk_widget_get_width(cell) > 500);
+    ASSERT_TRUE(gtk_widget_get_width(entry) > 500);
+
+    /* and it follows when the window gets narrower or wider */
+    [window setContentSize:NSMakeSize(420, 240)];
+    pump_events(30);
+    int narrow = gtk_widget_get_width(entry);
+    [window setContentSize:NSMakeSize(800, 240)];
+    pump_events(30);
+    int wide = gtk_widget_get_width(entry);
+    ASSERT_TRUE(wide > narrow + 200);
+    [window close];
+}
+
 static void test_table_context_menu_and_cell_editing(void) {
     [NSApplication sharedApplication];
     NSWindow *window = sheet_test_window();
@@ -2215,6 +2291,7 @@ void run_appkit_tests(void) {
     RUN_TEST(test_nsalert_sheet);
     RUN_TEST(test_nsalert_suppression_button);
     RUN_TEST(test_table_context_menu_and_cell_editing);
+    RUN_TEST(test_table_last_column_fills_the_table);
     RUN_TEST(test_popover_positioning_rect);
     RUN_TEST(test_popover_shows_when_there_is_no_room);
     RUN_TEST(test_popover_keeps_grab_after_dropdown);
