@@ -7,6 +7,17 @@
 extern int g_tests_run;
 extern int g_tests_failed;
 extern int g_current_test_failed;
+extern int g_tests_skipped;
+extern int g_current_test_skipped;
+
+/* The test cannot run on this backend (a feature which a later plan item adds): it counts as neither run nor failed
+   and the summary names how many were skipped. Use it at the top of the test, for example through
+   CR_GTK_TEST_SKIP_ON_GTK3 (gtk_test_helpers.h). */
+#define SKIP_TEST(reason) do { \
+    fprintf(stderr, "  SKIP %s:%d: %s\n", __FILE__, __LINE__, (reason)); \
+    g_current_test_skipped = 1; \
+    return; \
+} while (0)
 
 #define ASSERT_TRUE(cond) do { \
     if (!(cond)) { \
@@ -54,8 +65,13 @@ extern int g_current_test_failed;
 #define RUN_TEST(fn) do { \
     g_tests_run++; \
     g_current_test_failed = 0; \
+    g_current_test_skipped = 0; \
     fn(); \
-    if (g_current_test_failed) { \
+    if (g_current_test_skipped) { \
+        g_tests_run--; \
+        g_tests_skipped++; \
+        printf("[SKIP] %s\n", #fn); \
+    } else if (g_current_test_failed) { \
         g_tests_failed++; \
         fprintf(stderr, "[FAIL] %s\n", #fn); \
     } else { \

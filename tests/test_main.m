@@ -6,6 +6,8 @@
 int g_tests_run = 0;
 int g_tests_failed = 0;
 int g_current_test_failed = 0;
+int g_tests_skipped = 0;
+int g_current_test_skipped = 0;
 
 extern void run_runtime_tests(void);
 extern void run_arc_tests(void);
@@ -112,5 +114,8 @@ int main(int argc, const char *argv[]) {
 
     g_suite_finished = 1;
     printf("\nSummary: %d/%d tests passed\n", g_tests_run - g_tests_failed, g_tests_run);
+    if (g_tests_skipped > 0) {
+        printf("Skipped on this backend: %d\n", g_tests_skipped);
+    }
     return g_tests_failed == 0 ? 0 : 1;
 }
