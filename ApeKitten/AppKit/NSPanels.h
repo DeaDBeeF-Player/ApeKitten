@@ -52,11 +52,33 @@ typedef NS_ENUM(NSInteger, NSPopoverBehavior) {
 + (NSOpenPanel *)openPanel;
 @end
 
+@class NSPopover;
+
+/* The notifications of the delegate calls (userInfo is empty; the object is the popover) */
+@protocol NSPopoverDelegate <NSObject>
+@optional
+- (BOOL)popoverShouldClose:(NSPopover *)popover; /* asked by -performClose: only */
+- (void)popoverWillShow:(NSNotification *)notification;
+- (void)popoverDidShow:(NSNotification *)notification;
+- (void)popoverWillClose:(NSNotification *)notification;
+- (void)popoverDidClose:(NSNotification *)notification;
+@end
+
 @interface NSPopover : NSResponder
 @property (nonatomic, strong) NSViewController *contentViewController;
+/* ApplicationDefined (the default): stays until the app closes it. Transient: also closes on a click outside and on
+   Escape. Semitransient: stays like ApplicationDefined, Escape closes it. */
 @property (nonatomic, assign) NSPopoverBehavior behavior;
+@property (nonatomic, weak) id<NSPopoverDelegate> delegate;
+/* The size of the content, when the app gives one; otherwise the content view's own size */
+@property (nonatomic, assign) NSSize contentSize;
+/* The rect of the positioning view the popover points at (an empty rect is the bounds of the view) */
+@property (nonatomic, assign) NSRect positioningRect;
+@property (nonatomic, assign) BOOL animates;
 @property (readonly, getter=isShown) BOOL shown;
 - (void)showRelativeToRect:(NSRect)positioningRect ofView:(NSView *)positioningView preferredEdge:(NSRectEdge)preferredEdge;
+/* Closes the popover unless the delegate's popoverShouldClose: says no; -close closes it at once */
+- (void)performClose:(id)sender;
 - (void)close;
 @end
 

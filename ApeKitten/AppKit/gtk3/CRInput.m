@@ -63,8 +63,20 @@ static void _cr_router_collect(GtkWidget *child, gpointer data) {
     g_ptr_array_add((GPtrArray *)data, child);
 }
 
+static GtkWidget *_cr_router_deepest(GtkWidget *w, int x, int y);
+
+/* The deepest widget at (x, y) of w inside the child c, or NULL if the point is not over the visible child */
+static GtkWidget *_cr_router_deepest_in_child(GtkWidget *w, GtkWidget *c, int x, int y) {
+    if (!gtk_widget_get_visible(c) || !gtk_widget_get_child_visible(c) || !gtk_widget_get_mapped(c)) return NULL;
+    int cx, cy;
+    if (!gtk_widget_translate_coordinates(w, c, x, y, &cx, &cy)) return NULL;
+    if (cx < 0 || cy < 0 || cx >= gtk_widget_get_allocated_width(c) || cy >= gtk_widget_get_allocated_height(c)) return NULL;
+    return _cr_router_deepest(c, cx, cy);
+}
+
 /* The deepest visible widget at a point given in the coordinates of w. Children are tried from the last one (the
-   topmost: a container draws them in order) and include the internal ones (scrollbars, notebook tabs). */
+   topmost: a container draws them in order) and include the internal ones (scrollbars, notebook tabs). The popovers
+   of a window come first: they are over everything, though forall lists them before the window's child. */
 static GtkWidget *_cr_router_deepest(GtkWidget *w, int x, int y) {
     if (!GTK_IS_CONTAINER(w)) return w;
     GPtrArray *children = g_ptr_array_new();
@@ -72,11 +84,11 @@ static GtkWidget *_cr_router_deepest(GtkWidget *w, int x, int y) {
     GtkWidget *found = NULL;
     for (guint i = children->len; i > 0 && !found; i--) {
         GtkWidget *c = g_ptr_array_index(children, i - 1);
-        if (!gtk_widget_get_visible(c) || !gtk_widget_get_child_visible(c) || !gtk_widget_get_mapped(c)) continue;
-        int cx, cy;
-        if (!gtk_widget_translate_coordinates(w, c, x, y, &cx, &cy)) continue;
-        if (cx < 0 || cy < 0 || cx >= gtk_widget_get_allocated_width(c) || cy >= gtk_widget_get_allocated_height(c)) continue;
-        found = _cr_router_deepest(c, cx, cy);
+        if (GTK_IS_POPOVER(c)) found = _cr_router_deepest_in_child(w, c, x, y);
+    }
+    for (guint i = children->len; i > 0 && !found; i--) {
+        GtkWidget *c = g_ptr_array_index(children, i - 1);
+        if (!GTK_IS_POPOVER(c)) found = _cr_router_deepest_in_child(w, c, x, y);
     }
     g_ptr_array_unref(children);
     return found ? found : w;
@@ -226,9 +238,27 @@ static void _cr_router_set_cursor(_CRInputRouter *r, const char *name) {
 
 /* --- Mouse buttons --- */
 
+/* A controller of a popover (it has a window of its own, see _cr_input_install_popover) gives points in the popover:
+   they become points of the toplevel, which the rest of the router works in. A press or a motion without a button
+   which is not in the popover (a modal popover is sent every event of the window) is none of its views: NO. */
+static BOOL _cr_router_point_in_toplevel(_CRInputRouter *r, GtkEventController *c, double *x, double *y, BOOL mustBeInside) {
+    GtkWidget *w = gtk_event_controller_get_widget(c);
+    if (!w || w == r->toplevel) return YES;
+    if (mustBeInside && (*x < 0 || *y < 0 || *x >= gtk_widget_get_allocated_width(w) || *y >= gtk_widget_get_allocated_height(w))) {
+        return NO;
+    }
+    int tx, ty;
+    if (gtk_widget_translate_coordinates(w, r->toplevel, (int)*x, (int)*y, &tx, &ty)) {
+        *x = tx;
+        *y = ty;
+    }
+    return YES;
+}
+
 static void _cr_router_pressed_cb(GtkGestureMultiPress *gesture, gint n_press, gdouble x, gdouble y, gpointer data) {
     _CRInputRouter *r = _cr_router_of(data);
     if (!r) return;
+    if (!_cr_router_point_in_toplevel(r, GTK_EVENT_CONTROLLER(gesture), &x, &y, YES)) return;
     NSWindow *win = r->window;
     guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
     NSEventModifierFlags flags = _cr_router_flags();
@@ -272,6 +302,7 @@ static void _cr_router_finish_press(_CRInputRouter *r, guint btn, int nPress, do
 static void _cr_router_released_cb(GtkGestureMultiPress *gesture, gint n_press, gdouble x, gdouble y, gpointer data) {
     _CRInputRouter *r = _cr_router_of(data);
     if (!r) return;
+    _cr_router_point_in_toplevel(r, GTK_EVENT_CONTROLLER(gesture), &x, &y, NO);
     _cr_router_finish_press(r, gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture)), n_press, x, y);
 }
 
@@ -282,7 +313,9 @@ static void _cr_router_drag_end_cb(GtkGestureDrag *gesture, gdouble ox, gdouble 
     if (!r || !r->pressActive) return;
     double sx = 0, sy = 0;
     gtk_gesture_drag_get_start_point(gesture, &sx, &sy);
-    _cr_router_finish_press(r, gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture)), 1, sx + ox, sy + oy);
+    double ex = sx + ox, ey = sy + oy;
+    _cr_router_point_in_toplevel(r, GTK_EVENT_CONTROLLER(gesture), &ex, &ey, NO);
+    _cr_router_finish_press(r, gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture)), 1, ex, ey);
 }
 
 /* --- Motion --- */
@@ -304,6 +337,7 @@ static void _cr_router_motion_cb(GtkEventControllerMotion *ctrl, gdouble x, gdou
     (void)ctrl;
     _CRInputRouter *r = _cr_router_of(data);
     if (!r) return;
+    if (!_cr_router_point_in_toplevel(r, GTK_EVENT_CONTROLLER(ctrl), &x, &y, !r->pressActive)) return;
     r->lastX = x;
     r->lastY = y;
     GdkModifierType state = 0;
@@ -368,6 +402,15 @@ static void _cr_router_scroll_cb(GtkEventControllerScroll *ctrl, gdouble dx, gdo
     } else {
         GdkSeat *seat = gdk_display_get_default_seat(gdk_window_get_display(gw));
         gdk_window_get_device_position(gw, gdk_seat_get_pointer(seat), &ix, &iy, NULL);
+    }
+    GtkWidget *cw = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(ctrl));
+    if (cw != r->toplevel) { /* a popover's scroll: only what is over the popover */
+        int px, py;
+        if (!gtk_widget_translate_coordinates(r->toplevel, cw, ix, iy, &px, &py) || px < 0 || py < 0 ||
+            px >= gtk_widget_get_allocated_width(cw) || py >= gtk_widget_get_allocated_height(cw)) {
+            if (ev) gdk_event_free(ev);
+            return;
+        }
     }
     GtkWidget *d = NULL;
     NSView *hit = _cr_router_hit(r, ix, iy, &d);
@@ -438,6 +481,40 @@ static void _cr_router_key_released_cb(GtkEventControllerKey *ctrl, guint keyval
 
 /* --- Installation --- */
 
+/* The controllers of the router on a widget which gets the events itself: the toplevel, or a popover */
+static void _cr_router_add_controllers(GtkWidget *w, void *objc_window, GtkPropagationPhase phase) {
+    gtk_widget_add_events(w, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK |
+                             GDK_BUTTON_MOTION_MASK | GDK_ENTER_NOTIFY_MASK | GDK_LEAVE_NOTIFY_MASK |
+                             GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK | GDK_KEY_PRESS_MASK |
+                             GDK_KEY_RELEASE_MASK);
+
+    GtkGesture *click = _cr_gtk_add_click(w, 0, phase);
+    g_signal_connect(click, "pressed", G_CALLBACK(_cr_router_pressed_cb), objc_window);
+    g_signal_connect(click, "released", G_CALLBACK(_cr_router_released_cb), objc_window);
+
+    GtkGesture *drag = gtk_gesture_drag_new(w);
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(drag), 0);
+    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(drag), phase);
+    _cr_gtk_keep_controller(w, drag);
+    g_signal_connect(drag, "drag-end", G_CALLBACK(_cr_router_drag_end_cb), objc_window);
+
+    GtkEventController *motion = gtk_event_controller_motion_new(w);
+    gtk_event_controller_set_propagation_phase(motion, phase);
+    _cr_gtk_keep_controller(w, motion);
+    g_signal_connect(motion, "motion", G_CALLBACK(_cr_router_motion_cb), objc_window);
+    g_signal_connect(motion, "leave", G_CALLBACK(_cr_router_leave_cb), objc_window);
+
+    GtkEventController *scroll = _cr_gtk_add_scroll(w, (GtkEventControllerScrollFlags)(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES), phase);
+    g_signal_connect(scroll, "scroll", G_CALLBACK(_cr_router_scroll_cb), objc_window);
+
+    GtkEventController *keys = _cr_gtk_add_key(w, phase);
+    g_signal_connect(keys, "key-pressed", G_CALLBACK(_cr_router_key_pressed_cb), objc_window);
+    g_signal_connect(keys, "key-released", G_CALLBACK(_cr_router_key_released_cb), objc_window);
+
+    GtkEventController *keysAfter = _cr_gtk_add_key(w, GTK_PHASE_BUBBLE);
+    g_signal_connect(keysAfter, "key-pressed", G_CALLBACK(_cr_router_key_pressed_bubble_cb), objc_window);
+}
+
 void _cr_input_install_window(GtkWidget *toplevel, void *objc_window) {
     if (!toplevel || g_object_get_data(G_OBJECT(toplevel), "cr-input-router")) return;
     _CRInputRouter *r = [[_CRInputRouter alloc] init];
@@ -445,37 +522,15 @@ void _cr_input_install_window(GtkWidget *toplevel, void *objc_window) {
     r->toplevel = toplevel;
     r->hover = [NSMutableArray array];
     g_object_set_data_full(G_OBJECT(toplevel), "cr-input-router", (void *)CFBridgingRetain(r), _cr_router_release_cb);
-
-    gtk_widget_add_events(toplevel, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK |
-                                    GDK_BUTTON_MOTION_MASK | GDK_ENTER_NOTIFY_MASK | GDK_LEAVE_NOTIFY_MASK |
-                                    GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK | GDK_KEY_PRESS_MASK |
-                                    GDK_KEY_RELEASE_MASK);
-
-    GtkGesture *click = _cr_gtk_add_click(toplevel, 0, GTK_PHASE_CAPTURE);
-    g_signal_connect(click, "pressed", G_CALLBACK(_cr_router_pressed_cb), objc_window);
-    g_signal_connect(click, "released", G_CALLBACK(_cr_router_released_cb), objc_window);
-
-    GtkGesture *drag = gtk_gesture_drag_new(toplevel);
-    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(drag), 0);
-    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(drag), GTK_PHASE_CAPTURE);
-    _cr_gtk_keep_controller(toplevel, drag);
-    g_signal_connect(drag, "drag-end", G_CALLBACK(_cr_router_drag_end_cb), objc_window);
-
-    GtkEventController *motion = gtk_event_controller_motion_new(toplevel);
-    gtk_event_controller_set_propagation_phase(motion, GTK_PHASE_CAPTURE);
-    _cr_gtk_keep_controller(toplevel, motion);
-    g_signal_connect(motion, "motion", G_CALLBACK(_cr_router_motion_cb), objc_window);
-    g_signal_connect(motion, "leave", G_CALLBACK(_cr_router_leave_cb), objc_window);
-
-    GtkEventController *scroll = _cr_gtk_add_scroll(toplevel, (GtkEventControllerScrollFlags)(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES), GTK_PHASE_CAPTURE);
-    g_signal_connect(scroll, "scroll", G_CALLBACK(_cr_router_scroll_cb), objc_window);
-
-    GtkEventController *keys = _cr_gtk_add_key(toplevel, GTK_PHASE_CAPTURE);
-    g_signal_connect(keys, "key-pressed", G_CALLBACK(_cr_router_key_pressed_cb), objc_window);
-    g_signal_connect(keys, "key-released", G_CALLBACK(_cr_router_key_released_cb), objc_window);
-
-    GtkEventController *keysAfter = _cr_gtk_add_key(toplevel, GTK_PHASE_BUBBLE);
-    g_signal_connect(keysAfter, "key-pressed", G_CALLBACK(_cr_router_key_pressed_bubble_cb), objc_window);
+    _cr_router_add_controllers(toplevel, objc_window, GTK_PHASE_CAPTURE);
 
     _cr_dnd_install_window(toplevel, objc_window);
+}
+
+/* A GTK 3 popover has a GdkWindow of its own, and a modal one is given every event of the application (it holds a
+   grab), so the router of the toplevel does not see the events for the views in it: it gets its own controllers. They
+   work in the popover's coordinates, which _cr_router_point_in_toplevel turns into the toplevel's. */
+void _cr_input_install_popover(GtkWidget *popover, NSWindow *window) {
+    if (!popover || !window || !_cr_router_for([window _gtkWindowWidget])) return;
+    _cr_router_add_controllers(popover, (__bridge void *)window, GTK_PHASE_CAPTURE);
 }

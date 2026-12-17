@@ -2779,6 +2779,10 @@ static GtkWindow *_cr_file_dialog_parent(NSWindow *win) {
 
 @interface NSPopover ()
 - (void)_didClose;
+- (void)_anchorChanged;
+- (void)_popoverDestroyed;
+- (void)_allocated;
+- (void)_checkFit;
 @end
 
 static void _cr_popover_closed_cb(GtkPopover *popover, gpointer user_data) {
@@ -2787,9 +2791,44 @@ static void _cr_popover_closed_cb(GtkPopover *popover, gpointer user_data) {
     [pop _didClose];
 }
 
-/* CR-GTK3-STUB (6.6): on GTK 3 the NSPopover is a plain modal GtkPopover with relative_to (the regrab code below,
-   which works around a GTK 4 autohide grab, is not needed there: a GTK 3 popover has no nested popover grab). The
-   positioning and the retry at the centre below are shared. */
+/* The NSPopover is a GtkPopover on both backends (it has an arrow, as in AppKit). GTK 3: the popover is a child of the
+   window, shown with relative_to = the positioning view's widget; "modal" gives the transient behaviour (a click
+   outside or Escape closes it, nothing outside gets input); the popover keeps itself inside the window and takes the
+   other side of the rect when there is no room on the preferred one (constrain-to), so there is no retry at the centre
+   as on GTK 4; the regrab code below is GTK 4 only (a GTK 3 menu inside a popover gives the grab back by itself).
+   A GTK 3 popover has a window of its own: the input router of the toplevel (gtk3/CRInput.m) is installed on it as
+   well (_cr_input_install_popover) so the views in the popover get the mouse and the keys. */
+#if CR_GTK == 3
+extern void _cr_input_install_popover(GtkWidget *popover, NSWindow *window);
+
+/* the popover went away without "closed": its window was hidden (the app ordered the window out) */
+static void _cr_popover_unmap_cb(GtkWidget *popover, gpointer user_data) {
+    (void)popover;
+    NSPopover *pop = (__bridge NSPopover *)user_data;
+    [pop _didClose];
+}
+
+static void _cr_popover_destroy_cb(GtkWidget *popover, gpointer user_data) {
+    (void)popover;
+    NSPopover *pop = (__bridge NSPopover *)user_data;
+    [pop _popoverDestroyed];
+}
+
+/* the positioning view moved or changed its size: the rect it points at (an empty one is the bounds) follows */
+static void _cr_popover_anchor_allocate_cb(GtkWidget *anchor, GdkRectangle *alloc, gpointer popover) {
+    (void)anchor; (void)alloc;
+    NSPopover *pop = (__bridge NSPopover *)g_object_get_data(G_OBJECT(popover), "cr-nspopover-object");
+    [pop _anchorChanged];
+}
+
+/* the popover has its first allocation since it was shown: where it ended up is known a moment later */
+static void _cr_popover_allocate_cb(GtkWidget *popover, GdkRectangle *alloc, gpointer user_data) {
+    (void)popover; (void)alloc;
+    NSPopover *pop = (__bridge NSPopover *)user_data;
+    [pop _allocated];
+}
+#endif
+
 #if CR_GTK == 4
 /* GTK ends the input grab of an autohide popover when a popover inside it (the list of a dropdown, the context
  * menu of a text field) takes its own, and does not give it back when that one closes: clicks outside then no
@@ -2854,37 +2893,144 @@ static gboolean _cr_popover_key_cb(GtkEventControllerKey *c, guint keyval, guint
                 return TRUE;
             }
         }
-    } else if (keyval == GDK_KEY_Escape) {
-        [pop close];
+    } else if (keyval == GDK_KEY_Escape && pop.behavior != NSPopoverBehaviorApplicationDefined) {
+        [pop performClose:nil];
         return TRUE;
     }
     return FALSE;
 }
 
+typedef NS_ENUM(int, _CRPopoverEvent) { _CRPopoverWillShow, _CRPopoverDidShow, _CRPopoverWillClose, _CRPopoverDidClose };
+
+/* The delegate's popoverWillShow: etc. */
+static void _cr_popover_send(NSPopover *pop, _CRPopoverEvent event) {
+    id delegate = pop.delegate;
+    SEL sel = NULL;
+    NSString *name = nil;
+    switch (event) {
+    case _CRPopoverWillShow: sel = @selector(popoverWillShow:); name = @"NSPopoverWillShowNotification"; break;
+    case _CRPopoverDidShow: sel = @selector(popoverDidShow:); name = @"NSPopoverDidShowNotification"; break;
+    case _CRPopoverWillClose: sel = @selector(popoverWillClose:); name = @"NSPopoverWillCloseNotification"; break;
+    case _CRPopoverDidClose: sel = @selector(popoverDidClose:); name = @"NSPopoverDidCloseNotification"; break;
+    }
+    if (!delegate || ![delegate respondsToSelector:sel]) return;
+    NSNotification *note = [NSNotification notificationWithName:name object:pop];
+    IMP imp = class_getMethodImplementation(object_getClass(delegate), sel);
+    if (imp) ((void (*)(id, SEL, NSNotification *))(void *)imp)(delegate, sel, note);
+}
+
+#if CR_GTK == 4
 /* When neither side of the rect a popover points at has room for it (a view as high as the screen, a small screen),
  * GTK cannot place it and closes it again within a frame or two, so it never shows. AppKit then places the popover
  * over the view. GTK does not say where a popup will end up on screen, so there is no telling beforehand: when the
  * popover closes by itself right after it was shown (no user can click or press Escape that fast), point it at the
  * centre of the rect instead, once. A small rect (a clicked point) is not affected: it always has room somewhere. */
 #define CR_POPOVER_SELF_CLOSE_US (400 * 1000)
+#endif
 
 @implementation NSPopover {
     GtkWidget *_popover;
     BOOL _shown;
     gint64 _shownAt;           /* monotonic time of the last popup call */
-    BOOL _retriedAtCentre;     /* the fallback has been tried for this show */
+    BOOL _retriedAtCentre;     /* GTK 4: the fallback has been tried for this show */
     BOOL _retryPending;
+    BOOL _fitPending;          /* GTK 3: where the popover ended up has not been looked at since it was shown */
     GdkRectangle _pointingRect;
+    __weak NSView *_positioningView;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) _animates = YES;
+    return self;
 }
 
 - (BOOL)isShown { return _shown; }
 
+- (void)setBehavior:(NSPopoverBehavior)behavior {
+    _behavior = behavior;
+    if (_popover) _cr_gtk_popover_set_modal(_popover, behavior == NSPopoverBehaviorTransient);
+}
+
+- (void)setAnimates:(BOOL)animates {
+    _animates = animates;
+#if CR_GTK == 3
+    if (_popover) g_object_set(_popover, "transitions-enabled", animates ? TRUE : FALSE, NULL); /* the setter is deprecated */
+#endif
+}
+
+- (void)setPositioningRect:(NSRect)rect {
+    _positioningRect = rect;
+    if (_shown) [self _updatePointing];
+}
+
 - (void)_popup {
+#if CR_GTK == 3
+    _fitPending = YES;
+#endif
     gtk_popover_popup(GTK_POPOVER(_popover));
     _shownAt = g_get_monotonic_time();
     _shown = YES;
 }
 
+#if CR_GTK == 3
+static gboolean _cr_popover_fit_idle(gpointer data) {
+    NSPopover *pop = (__bridge_transfer NSPopover *)data;
+    [pop _checkFit];
+    return G_SOURCE_REMOVE;
+}
+
+- (void)_allocated {
+    if (!_fitPending || !_shown) return;
+    _fitPending = NO;
+    g_idle_add(_cr_popover_fit_idle, (__bridge_retained void *)self);
+}
+
+/* GTK 3 keeps a popover inside its window when it can (the other side of the rect, along the edge), but when no side
+   has room (a view as big as the window) it puts it outside, where nobody sees it. AppKit shows it over the view then:
+   point it at the centre of the rect instead, once (a small rect always has room somewhere). */
+- (void)_checkFit {
+    if (!_shown || !_popover || !gtk_widget_get_mapped(_popover)) return;
+    if (_pointingRect.width <= 1 && _pointingRect.height <= 1) return;
+    GtkWidget *child = _cr_gtk_get_child(_popover);
+    GtkWidget *top = _cr_gtk_toplevel(_popover);
+    GdkRectangle r;
+    if (!child || !top || !_cr_gtk_bounds(child, top, &r)) return;
+    if (r.x >= 0 && r.y >= 0 && r.x + r.width <= _cr_gtk_width(top) && r.y + r.height <= _cr_gtk_height(top)) return;
+    GdkRectangle centre = { _pointingRect.x + _pointingRect.width / 2, _pointingRect.y + _pointingRect.height / 2, 1, 1 };
+    gtk_popover_set_pointing_to(GTK_POPOVER(_popover), &centre);
+}
+#else
+- (void)_allocated {}
+- (void)_checkFit {}
+#endif
+
+/* The rect the popover points at, in the coordinates of the positioning view's widget (an empty positioningRect is the
+   bounds of the view; the widget's Y runs down) */
+- (void)_updatePointing {
+    NSView *view = _positioningView;
+    GtkWidget *parent = view ? [view _gtkWidget] : NULL;
+    if (!_popover || !parent) return;
+    NSRect r = _positioningRect;
+    if (r.size.width <= 0 || r.size.height <= 0) r = view.bounds;
+
+    int rx = (int)r.origin.x;
+    int rw = (int)(r.size.width > 0 ? r.size.width : 1);
+    int rh = (int)(r.size.height > 0 ? r.size.height : 1);
+    int ry = (int)r.origin.y;
+    if (![view isFlipped]) {
+        int vh = _cr_gtk_height(parent);
+        if (vh > 0) ry = vh - ry - rh;
+    }
+    GdkRectangle rect = { rx, ry, rw, rh };
+    gtk_popover_set_pointing_to(GTK_POPOVER(_popover), &rect);
+    _pointingRect = rect;
+#if CR_GTK == 3
+    _fitPending = YES;
+#endif
+}
+
+#if CR_GTK == 4
 static gboolean _cr_popover_retry_idle(gpointer data) {
     NSPopover *pop = (__bridge_transfer NSPopover *)data;
     [pop _showAtCentre];
@@ -2900,8 +3046,12 @@ static gboolean _cr_popover_retry_idle(gpointer data) {
     gtk_popover_set_pointing_to(GTK_POPOVER(_popover), &centre);
     [self _popup];
 }
+#endif
 
+/* The popover is gone: the user dismissed it (a click outside, Escape), GTK closed it, or its window was hidden */
 - (void)_didClose {
+    BOOL was = _shown;
+#if CR_GTK == 4
     BOOL selfClosed = _shown && !_retriedAtCentre && (g_get_monotonic_time() - _shownAt) < CR_POPOVER_SELF_CLOSE_US
         && (_pointingRect.width > 1 || _pointingRect.height > 1);
     _shown = NO;
@@ -2910,6 +3060,32 @@ static gboolean _cr_popover_retry_idle(gpointer data) {
         _retryPending = YES;
         /* the popover is still closing: show it again from the main loop */
         g_idle_add(_cr_popover_retry_idle, (__bridge_retained void *)self);
+        return;
+    }
+#else
+    _shown = NO;
+    /* closed because its window is hidden: make sure it does not come back with the window */
+    if (was && _popover && gtk_widget_get_visible(_popover)) gtk_popover_popdown(GTK_POPOVER(_popover));
+#endif
+    if (was) {
+        _cr_popover_send(self, _CRPopoverWillClose);
+        _cr_popover_send(self, _CRPopoverDidClose);
+    }
+}
+
+- (void)_anchorChanged {
+    if (_shown) [self _updatePointing];
+}
+
+/* GTK 3: the popover was destroyed with its window (it is a child of it) */
+- (void)_popoverDestroyed {
+    BOOL was = _shown;
+    _shown = NO;
+    if (_popover) _cr_gtk_set_child(_popover, NULL); /* the content view lives on, its owner is the view controller */
+    _popover = NULL;
+    if (was) {
+        _cr_popover_send(self, _CRPopoverWillClose);
+        _cr_popover_send(self, _CRPopoverDidClose);
     }
 }
 
@@ -2926,25 +3102,47 @@ static gboolean _cr_popover_retry_idle(gpointer data) {
        Cassowary fitting size to GtkPopover automatically. Only fall back to frame size
        when the view has an explicit frame and no constraints. */
     NSSize sz = cv.frame.size;
-    if (sz.width > 0 && sz.height > 0 && cv.subviews.count == 0) {
+    if (_contentSize.width > 0 && _contentSize.height > 0) {
+        gtk_widget_set_size_request(child, (int)_contentSize.width, (int)_contentSize.height);
+    } else if (sz.width > 0 && sz.height > 0 && cv.subviews.count == 0) {
         gtk_widget_set_size_request(child, (int)sz.width, (int)sz.height);
     }
 
+    BOOL wasShown = _shown;
     if (_popover && _cr_gtk_popover_relative_to(_popover) != parent) {
-        _cr_gtk_set_child(_popover, NULL);
-        _cr_gtk_popover_destroy(_popover);
+        if (wasShown) {
+            _shown = NO;
+            _cr_popover_send(self, _CRPopoverWillClose);
+            _cr_popover_send(self, _CRPopoverDidClose);
+            wasShown = NO;
+        }
+        GtkWidget *old = _popover;
+        _CRDisconnectWidgetSignals(old, (__bridge void *)self);
+        g_object_set_data(G_OBJECT(old), "cr-nspopover-object", NULL);
         _popover = NULL;
+        _cr_gtk_set_child(old, NULL);
+        _cr_gtk_popover_destroy(old);
     }
     if (!_popover) {
         _popover = _cr_gtk_popover_new();
-        _cr_gtk_popover_set_modal(_popover, TRUE);
+        _cr_gtk_popover_set_modal(_popover, _behavior == NSPopoverBehaviorTransient);
         g_signal_connect(_popover, "closed", G_CALLBACK(_cr_popover_closed_cb), (__bridge void *)self);
         GtkEventController *keys = _cr_gtk_add_key(_popover, GTK_PHASE_BUBBLE);
         g_signal_connect(keys, "key-pressed", G_CALLBACK(_cr_popover_key_cb), (__bridge void *)self);
         _cr_gtk_popover_attach(_popover, parent);
         g_object_set_data(G_OBJECT(_popover), "cr-nspopover", GINT_TO_POINTER(1));
+        g_object_set_data(G_OBJECT(_popover), "cr-nspopover-object", (__bridge void *)self);
 #if CR_GTK == 4
         _cr_watch_nested_popovers();
+#else
+        gtk_popover_set_constrain_to(GTK_POPOVER(_popover), GTK_POPOVER_CONSTRAINT_WINDOW);
+        g_object_set(_popover, "transitions-enabled", _animates ? TRUE : FALSE, NULL);
+        g_signal_connect(_popover, "unmap", G_CALLBACK(_cr_popover_unmap_cb), (__bridge void *)self);
+        g_signal_connect(_popover, "destroy", G_CALLBACK(_cr_popover_destroy_cb), (__bridge void *)self);
+        g_signal_connect_after(_popover, "size-allocate", G_CALLBACK(_cr_popover_allocate_cb), (__bridge void *)self);
+        g_signal_connect_object(parent, "size-allocate", G_CALLBACK(_cr_popover_anchor_allocate_cb), _popover, (GConnectFlags)0);
+        NSWindow *anchorWindow = positioningView.window;
+        if (anchorWindow) _cr_input_install_popover(_popover, anchorWindow);
 #endif
     }
     _cr_gtk_set_child(_popover, child);
@@ -2956,38 +3154,50 @@ static gboolean _cr_popover_retry_idle(gpointer data) {
     else if (preferredEdge == NSRectEdgeMaxY) pos = [positioningView isFlipped] ? GTK_POS_BOTTOM : GTK_POS_TOP;
     gtk_popover_set_position(GTK_POPOVER(_popover), pos);
 
-    /* AppKit takes an empty rect to mean the bounds of the view */
-    if (positioningRect.size.width <= 0 || positioningRect.size.height <= 0) {
-        positioningRect = positioningView.bounds;
-    }
-
-    int rx = (int)positioningRect.origin.x;
-    int rw = (int)(positioningRect.size.width > 0 ? positioningRect.size.width : 1);
-    int rh = (int)(positioningRect.size.height > 0 ? positioningRect.size.height : 1);
-    int ry = (int)positioningRect.origin.y;
-    if (![positioningView isFlipped]) {
-        int vh = _cr_gtk_height(parent);
-        if (vh > 0) ry = vh - ry - rh;
-    }
-    GdkRectangle rect = { rx, ry, rw, rh };
-    gtk_popover_set_pointing_to(GTK_POPOVER(_popover), &rect);
-    _pointingRect = rect;
+    /* the rect is kept: an empty one is the bounds of the view, which follow the view when it is resized */
+    _positioningView = positioningView;
+    _positioningRect = positioningRect;
+    [self _updatePointing];
     _retriedAtCentre = NO;
     _retryPending = NO;
+    if (!wasShown) _cr_popover_send(self, _CRPopoverWillShow);
     [self _popup];
+    if (!wasShown) _cr_popover_send(self, _CRPopoverDidShow);
+}
+
+- (void)performClose:(id)sender {
+    (void)sender;
+    if (!_shown) return;
+    id delegate = _delegate;
+    if ([delegate respondsToSelector:@selector(popoverShouldClose:)] && ![delegate popoverShouldClose:self]) return;
+    [self close];
 }
 
 - (void)close {
+    BOOL was = _shown;
     _retryPending = NO;
+    if (was) _cr_popover_send(self, _CRPopoverWillClose);
     _shown = NO;
     if (_popover) {
+#if CR_GTK == 3
+        /* closed by the app: at once, no fade out (one which is still fading when the popover is shown again would
+           close it again); the user's dismissal fades as GTK does it */
+        gboolean transitions = FALSE;
+        g_object_get(_popover, "transitions-enabled", &transitions, NULL);
+        g_object_set(_popover, "transitions-enabled", FALSE, NULL);
         gtk_popover_popdown(GTK_POPOVER(_popover));
+        g_object_set(_popover, "transitions-enabled", transitions, NULL);
+#else
+        gtk_popover_popdown(GTK_POPOVER(_popover));
+#endif
     }
+    if (was) _cr_popover_send(self, _CRPopoverDidClose);
 }
 
 - (void)dealloc {
     if (_popover) {
         _CRDisconnectWidgetSignals(_popover, (__bridge void *)self);
+        g_object_set_data(G_OBJECT(_popover), "cr-nspopover-object", NULL);
         _cr_gtk_popover_destroy(_popover);
         _popover = NULL;
     }
