@@ -9,6 +9,10 @@ extern void _CRGraphicsContextPop(void);
 extern NSString *_CRSystemFontFamily(void);
 extern void _CRAppWindowOpened(void);
 extern BOOL _CRAppWindowClosed(void);
+/* A nested loop which waits for the user (a context menu) is registered while it runs, so that terminating
+   the application quits it as well */
+extern void _CRNestedLoopRegister(GMainLoop *loop);
+extern void _CRNestedLoopUnregister(GMainLoop *loop);
 extern GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidget);
 /* A GtkImage showing an NSImage, or NULL (pixelSize 0: the size of the picture) */
 extern GtkWidget *_cr_image_widget_for_nsimage(NSImage *image, int pixelSize);

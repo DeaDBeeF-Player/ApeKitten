@@ -115,6 +115,28 @@ BOOL _CRAppWindowClosed(void) {
     return YES;
 }
 
+/* Nested loops which wait for the user (a context menu): termination quits them too. -terminate: is called from
+   inside such a loop (the signal handler, a message from the core), the loop of -run stops, but the program
+   cannot leave the nested one before the user closes the menu, so it kept running after SIGTERM. */
+static GPtrArray *g_nestedLoops = NULL;
+
+void _CRNestedLoopRegister(GMainLoop *loop) {
+    if (!g_nestedLoops) g_nestedLoops = g_ptr_array_new();
+    g_ptr_array_add(g_nestedLoops, loop);
+}
+
+void _CRNestedLoopUnregister(GMainLoop *loop) {
+    if (g_nestedLoops) g_ptr_array_remove(g_nestedLoops, loop);
+}
+
+static void _cr_quit_nested_loops(void) {
+    if (!g_nestedLoops) return;
+    for (guint i = 0; i < g_nestedLoops->len; i++) {
+        GMainLoop *loop = g_ptr_array_index(g_nestedLoops, i);
+        if (g_main_loop_is_running(loop)) g_main_loop_quit(loop);
+    }
+}
+
 static gboolean _cr_unix_signal_terminate_cb(gpointer user_data) {
     int sig = (int)(intptr_t)user_data;
     if (g_terminateAsked || g_terminateDone) {
@@ -210,6 +232,7 @@ static void _cr_terminate_now(NSApplication *app) {
     }
     if (g_mainLoop && g_main_loop_is_running(g_mainLoop)) {
         g_main_loop_quit(g_mainLoop);
+        _cr_quit_nested_loops();
     } else {
         exit(0);
     }

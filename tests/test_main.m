@@ -15,6 +15,7 @@ extern void run_appkit_tests(void);
 extern void run_metal_tests(void);
 
 extern int run_last_window_quits_scenario(void);
+extern int run_sigterm_in_menu_scenario(void);
 
 static int g_suite_finished = 0;
 
@@ -33,6 +34,11 @@ int main(int argc, const char *argv[]) {
     if (argc > 1 && strcmp(argv[1], "--last-window-quits") == 0) {
         @autoreleasepool {
             return run_last_window_quits_scenario();
+        }
+    }
+    if (argc > 1 && strcmp(argv[1], "--sigterm-in-menu") == 0) {
+        @autoreleasepool {
+            return run_sigterm_in_menu_scenario();
         }
     }
     atexit(fail_if_ended_early);

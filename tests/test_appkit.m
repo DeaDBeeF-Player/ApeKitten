@@ -229,6 +229,59 @@ static void test_closing_last_window_ends_running_app(void) {
     ASSERT_EQ(WEXITSTATUS(status), SCENARIO_RUN_ENDED);
 }
 
+@interface TestSigtermInMenuDelegate : NSObject <NSApplicationDelegate>
+@property (nonatomic, strong) NSWindow *window;
+@end
+
+static gboolean sigterm_in_menu_open_cb(gpointer user_data) {
+    NSView *view = (__bridge NSView *)user_data;
+    NSMenu *menu = [NSMenu new];
+    [menu addItemWithTitle:@"Item" action:NULL keyEquivalent:@""];
+    /* modal: returns when the menu closes, or when the application terminates */
+    [NSMenu popUpContextMenu:menu withEvent:nil forView:view];
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean sigterm_in_menu_send_cb(gpointer user_data) {
+    (void)user_data;
+    kill(getpid(), SIGTERM);
+    return G_SOURCE_REMOVE;
+}
+
+@implementation TestSigtermInMenuDelegate
+- (void)applicationDidFinishLaunching:(NSNotification *)notification {
+    (void)notification;
+    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0.0, 0.0, 200.0, 100.0)
+                                              styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                                                backing:NSBackingStoreBuffered
+                                                  defer:NO];
+    [self.window makeKeyAndOrderFront:nil];
+    g_timeout_add(300, sigterm_in_menu_open_cb, (__bridge void *)self.window.contentView);
+    g_timeout_add(900, sigterm_in_menu_send_cb, NULL);
+}
+@end
+
+/* Runs in a process of its own (see test_main.m) */
+int run_sigterm_in_menu_scenario(void) {
+    NSApplication *app = [NSApplication sharedApplication];
+    TestSigtermInMenuDelegate *delegate = [[TestSigtermInMenuDelegate alloc] init];
+    app.delegate = delegate;
+    g_timeout_add_seconds(10, scenario_timeout_cb, NULL);
+    [app run];
+    return SCENARIO_RUN_ENDED;
+}
+
+static void test_sigterm_ends_app_while_context_menu_is_open(void) {
+    char *argv[] = { "/proc/self/exe", "--sigterm-in-menu", NULL };
+    int status = 0;
+    GError *error = NULL;
+    gboolean spawned = g_spawn_sync(NULL, argv, NULL, G_SPAWN_DEFAULT, NULL, NULL, NULL, NULL, &status, &error);
+    g_clear_error(&error);
+    ASSERT_TRUE(spawned);
+    ASSERT_TRUE(WIFEXITED(status));
+    ASSERT_EQ(WEXITSTATUS(status), SCENARIO_RUN_ENDED);
+}
+
 static void test_window_stack_slider_and_cairo_draw(void) {
     [NSApplication sharedApplication];
 
@@ -1949,6 +2002,7 @@ void run_appkit_tests(void) {
     RUN_TEST(test_nsapplication_singleton);
     RUN_TEST(test_nsalert_gtk_dialog_and_response);
     RUN_TEST(test_closing_last_window_ends_running_app);
+    RUN_TEST(test_sigterm_ends_app_while_context_menu_is_open);
     RUN_TEST(test_window_stack_slider_and_cairo_draw);
     RUN_TEST(test_autolayout_url_session_and_imageview);
     RUN_TEST(test_pasteboard_menus_fonts_and_containers);

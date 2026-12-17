@@ -903,7 +903,9 @@ static gboolean _cr_popover_cleanup_idle(gpointer user_data) {
 
     gtk_popover_popup(GTK_POPOVER(popover));
     if (!st.closed) {
+        _CRNestedLoopRegister(st.loop);
         g_main_loop_run(st.loop);
+        _CRNestedLoopUnregister(st.loop);
     }
 
     if (g_signal_handler_is_connected(popover, closedId)) {
