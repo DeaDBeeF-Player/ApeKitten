@@ -142,7 +142,7 @@ Follow this loop when implementing new APIs, fixing bugs, or porting target appl
    ```sh
    ./docker/test.sh
    ```
-   This runs `make clean test` inside `apekitten-dev` under `xvfb-run -a`. All tests must pass before committing a checkpoint.
+   This runs `make test-all` (a clean build and the full tests of GTK4, then GTK3) inside `apekitten-dev` under `xvfb-run -a`; `GTK=3 ./docker/test.sh` or `GTK=4 ./docker/test.sh` runs one backend. All tests must pass before committing a checkpoint.
 6. **Commit Clean Checkpoints**
    - Commit logical batches (e.g., one feature or one compile/link milestone per commit) after `./docker/test.sh` passes.
    - Respect the user's git approval preference (do not commit without approval unless explicitly instructed).

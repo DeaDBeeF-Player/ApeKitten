@@ -91,7 +91,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_metal.o \
 	$(BUILD_DIR)/test_main.o
 
-.PHONY: all clean clean-all run test test-core syntax3 syntax3-tests
+.PHONY: all clean clean-all run test test-all test-core syntax3 syntax3-tests
 
 all: $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET) $(KITCHEN_TARGET)
 
@@ -221,6 +221,14 @@ test: $(TEST_TARGET) $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET) $(KITCHEN_TARGET)
 	else \
 		xvfb-run -a ./$(TEST_TARGET); \
 	fi
+
+# Clean build and full test run of both backends, one after the other (separate make invocations: clean and the
+# build must not race)
+test-all:
+	$(MAKE) GTK=4 clean
+	$(MAKE) GTK=4 test
+	$(MAKE) GTK=3 clean
+	$(MAKE) GTK=3 test
 
 # Only the backend independent suites (runtime, arc, dispatch, foundation, metal): runs on every GTK backend
 test-core: $(TEST_TARGET)

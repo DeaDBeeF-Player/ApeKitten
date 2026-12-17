@@ -23,8 +23,11 @@ Use `docker/dev.sh` to keep a single `apekitten-dev` container running in the ba
 Run all unit tests (`tests/`) and the `hello-alert` smoke test inside the persistent `aarch64` container (auto-starts it if not running):
 
 ```sh
-./docker/test.sh
+./docker/test.sh            # both GTK backends, one after the other (make test-all)
+GTK=3 ./docker/test.sh      # only GTK3 (GTK=4 for only GTK4)
 ```
+
+The container needs `libgtk-3-dev` for the GTK3 run: rebuild the image (`./docker/dev.sh rebuild`) if it was built before GTK3 support.
 
 ## Key Toolchain Notes
 
