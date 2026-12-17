@@ -111,6 +111,7 @@ static inline void _cr_gtk_set_child(GtkWidget *parent, GtkWidget *child) {
     else if (GTK_IS_SCROLLED_WINDOW(parent)) gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(parent), child);
     else if (GTK_IS_CHECK_BUTTON(parent)) gtk_check_button_set_child(GTK_CHECK_BUTTON(parent), child);
     else if (GTK_IS_BUTTON(parent)) gtk_button_set_child(GTK_BUTTON(parent), child);
+    else if (GTK_IS_POPOVER(parent)) gtk_popover_set_child(GTK_POPOVER(parent), child);
     else g_warning("_cr_gtk_set_child: %s has no single child", G_OBJECT_TYPE_NAME(parent));
 #endif
 }
@@ -140,6 +141,61 @@ static inline GtkWidget *_cr_gtk_first_child(GtkWidget *w) {
     return first;
 #else
     return gtk_widget_get_first_child(w);
+#endif
+}
+
+/* The sibling after w in its parent, or NULL. GTK 3 looks it up in the parent's list of children, so a loop over many
+   children is quadratic: use it for the few children of a row or a segmented control. */
+static inline GtkWidget *_cr_gtk_next_sibling(GtkWidget *w) {
+#if CR_GTK == 3
+    GtkWidget *parent = gtk_widget_get_parent(w);
+    GtkWidget *next = NULL;
+    if (parent && GTK_IS_CONTAINER(parent)) {
+        GList *children = gtk_container_get_children(GTK_CONTAINER(parent));
+        GList *l = g_list_find(children, w);
+        if (l && l->next) next = l->next->data;
+        g_list_free(children);
+    }
+    return next;
+#else
+    return gtk_widget_get_next_sibling(w);
+#endif
+}
+
+/* The rows of a GtkListBox: the child of a row is the widget the program added. GTK 3 puts a widget which is not a
+   row in a row of its own, as GTK 4 does, and shows it. _cr_gtk_list_remove takes the row or its child. */
+static inline void _cr_gtk_list_append(GtkWidget *list, GtkWidget *child) {
+#if CR_GTK == 3
+    gtk_container_add(GTK_CONTAINER(list), child);
+    gtk_widget_show(child);
+#else
+    gtk_list_box_append(GTK_LIST_BOX(list), child);
+#endif
+}
+
+static inline void _cr_gtk_list_remove(GtkWidget *list, GtkWidget *child) {
+#if CR_GTK == 3
+    gtk_container_remove(GTK_CONTAINER(list), child);
+#else
+    gtk_list_box_remove(GTK_LIST_BOX(list), child);
+#endif
+}
+
+static inline GtkWidget *_cr_gtk_list_row_child(GtkListBoxRow *row) {
+#if CR_GTK == 3
+    return gtk_bin_get_child(GTK_BIN(row));
+#else
+    return gtk_list_box_row_get_child(row);
+#endif
+}
+
+/* A widget which GTK 3 would leave hidden (a notebook page and its tab label, for example) is shown; GTK 4 widgets
+   are visible from the start, so nothing happens there and a widget the program hid stays hidden. */
+static inline void _cr_gtk_show_new(GtkWidget *w) {
+#if CR_GTK == 3
+    gtk_widget_show(w);
+#else
+    (void)w;
 #endif
 }
 
@@ -193,6 +249,25 @@ static inline void _cr_gtk_measure(GtkWidget *w, GtkOrientation orientation, int
 #endif
     if (minimum) *minimum = mn;
     if (natural) *natural = nat;
+}
+
+/* The point (x, y) of widget w in the coordinates of target (an ancestor or another widget of the same window).
+   Returns FALSE and leaves the result alone when there is no such transformation. GTK 3 works with whole numbers. */
+static inline gboolean _cr_gtk_translate_point(GtkWidget *w, GtkWidget *target, double x, double y, double *out_x, double *out_y) {
+#if CR_GTK == 3
+    int tx = 0, ty = 0;
+    if (!gtk_widget_translate_coordinates(w, target, (int)x, (int)y, &tx, &ty)) return FALSE;
+    *out_x = tx;
+    *out_y = ty;
+    return TRUE;
+#else
+    graphene_point_t src = GRAPHENE_POINT_INIT((float)x, (float)y);
+    graphene_point_t dst;
+    if (!gtk_widget_compute_point(w, target, &src, &dst)) return FALSE;
+    *out_x = dst.x;
+    *out_y = dst.y;
+    return TRUE;
+#endif
 }
 
 /* The bounds of a widget in the coordinates of target (an ancestor or another widget of the same window), whole
@@ -299,6 +374,27 @@ static inline GtkWidget *_cr_gtk_focus(GtkWidget *window) {
     return window ? gtk_window_get_focus(GTK_WINDOW(window)) : NULL;
 #else
     return gtk_root_get_focus(GTK_ROOT(window));
+#endif
+}
+
+/* Whether the keyboard focus of the window is the widget or one of its descendants (GTK 4: the focus-within state,
+   which GTK 3 does not have) */
+static inline gboolean _cr_gtk_focus_within(GtkWidget *w) {
+#if CR_GTK == 3
+    GtkWidget *top = gtk_widget_get_toplevel(w);
+    GtkWidget *focus = GTK_IS_WINDOW(top) ? gtk_window_get_focus(GTK_WINDOW(top)) : NULL;
+    return focus && (focus == w || gtk_widget_is_ancestor(focus, w));
+#else
+    return (gtk_widget_get_state_flags(w) & GTK_STATE_FLAG_FOCUS_WITHIN) != 0;
+#endif
+}
+
+/* Whether a widget can take the keyboard focus by a click or by Tab */
+static inline void _cr_gtk_set_focusable(GtkWidget *w, gboolean focusable) {
+#if CR_GTK == 3
+    gtk_widget_set_can_focus(w, focusable);
+#else
+    gtk_widget_set_focusable(w, focusable);
 #endif
 }
 
@@ -423,6 +519,68 @@ static inline GtkGesture *_cr_gtk_add_click(GtkWidget *w, guint button, GtkPropa
     return g;
 }
 
+/* The modifier keys and buttons of the event a controller is handling (GTK 3: of the event being dispatched) */
+static inline GdkModifierType _cr_gtk_current_state(GtkEventController *controller) {
+#if CR_GTK == 3
+    (void)controller;
+    GdkModifierType state = (GdkModifierType)0;
+    gtk_get_current_event_state(&state);
+    return state;
+#else
+    return gtk_event_controller_get_current_event_state(controller);
+#endif
+}
+
+/* --- Popovers --- */
+
+/* A popover which is not attached yet; _cr_gtk_popover_attach points it at a widget. */
+static inline GtkWidget *_cr_gtk_popover_new(void) {
+#if CR_GTK == 3
+    return gtk_popover_new(NULL);
+#else
+    return gtk_popover_new();
+#endif
+}
+
+/* The popover belongs to the widget and is placed relative to it (GTK 4: its parent; GTK 3: relative_to, while the
+   parent of a GTK 3 popover is the window) */
+static inline void _cr_gtk_popover_attach(GtkWidget *popover, GtkWidget *widget) {
+#if CR_GTK == 3
+    gtk_popover_set_relative_to(GTK_POPOVER(popover), widget);
+#else
+    gtk_widget_set_parent(popover, widget);
+#endif
+}
+
+static inline GtkWidget *_cr_gtk_popover_relative_to(GtkWidget *popover) {
+#if CR_GTK == 3
+    return gtk_popover_get_relative_to(GTK_POPOVER(popover));
+#else
+    return gtk_widget_get_parent(popover);
+#endif
+}
+
+/* A modal popover closes on a click outside or Escape (GTK 4 calls this autohide) */
+static inline void _cr_gtk_popover_set_modal(GtkWidget *popover, gboolean modal) {
+#if CR_GTK == 3
+    gtk_popover_set_modal(GTK_POPOVER(popover), modal);
+#else
+    gtk_popover_set_autohide(GTK_POPOVER(popover), modal);
+#endif
+}
+
+/* Takes an attached popover off its widget and drops it. A child it still has is let go (GTK 3 would destroy it
+   with the popover; GTK 4 only drops the popover's reference), so its owner can use it again. */
+static inline void _cr_gtk_popover_destroy(GtkWidget *popover) {
+#if CR_GTK == 3
+    GtkWidget *child = gtk_bin_get_child(GTK_BIN(popover));
+    if (child) gtk_container_remove(GTK_CONTAINER(popover), child);
+    gtk_widget_destroy(popover);
+#else
+    gtk_widget_unparent(popover);
+#endif
+}
+
 /* --- Images, labels, scrolled windows --- */
 
 /* An icon of the theme at a size in pixels */
@@ -434,6 +592,41 @@ static inline GtkWidget *_cr_gtk_image_new_icon(const char *name, int pixel_size
 #endif
     gtk_image_set_pixel_size(GTK_IMAGE(image), pixel_size);
     return image;
+}
+
+/* A picture from premultiplied BGRA pixels (a cairo ARGB32 image), `stride` bytes per row. The widget keeps the bytes
+   alive. GTK 4 shows it at its own size unless the caller sets one (gtk_image_set_pixel_size); a GTK 3 image from a
+   surface does not scale by itself, so fit_size (0: none) makes the longer side that many pixels there. */
+static inline GtkWidget *_cr_gtk_image_new_from_bgra(GBytes *bytes, int width, int height, gsize stride, int fit_size) {
+#if CR_GTK == 3
+    cairo_surface_t *surface = cairo_image_surface_create_for_data((unsigned char *)g_bytes_get_data(bytes, NULL),
+                                                                   CAIRO_FORMAT_ARGB32, width, height, (int)stride);
+    static const cairo_user_data_key_t bytes_key;
+    cairo_surface_set_user_data(surface, &bytes_key, g_bytes_ref(bytes), (cairo_destroy_func_t)g_bytes_unref);
+    int longer = width > height ? width : height;
+    if (fit_size > 0 && longer > 0) {
+        double scale = (double)longer / (double)fit_size;
+        cairo_surface_set_device_scale(surface, scale, scale);
+    }
+    GtkWidget *image = gtk_image_new_from_surface(surface);
+    cairo_surface_destroy(surface);
+    return image;
+#else
+    (void)fit_size;
+    GdkTexture *texture = gdk_memory_texture_new(width, height, GDK_MEMORY_B8G8R8A8_PREMULTIPLIED, bytes, stride);
+    GtkWidget *image = gtk_image_new_from_paintable(GDK_PAINTABLE(texture));
+    g_object_unref(texture);
+    return image;
+#endif
+}
+
+/* A button which shows an icon of the theme */
+static inline GtkWidget *_cr_gtk_icon_button_new(const char *name) {
+#if CR_GTK == 3
+    return gtk_button_new_from_icon_name(name, GTK_ICON_SIZE_BUTTON);
+#else
+    return gtk_button_new_from_icon_name(name);
+#endif
 }
 
 /* Wrapping on or off; mode is how a line breaks (GTK 4 set_wrap + set_wrap_mode, GTK 3 set_line_wrap(_mode)) */
@@ -481,6 +674,28 @@ static inline void _cr_gtk_button_set_icon_name(GtkWidget *button, const char *i
     _cr_gtk_set_child(button, gtk_image_new_from_icon_name(icon_name, GTK_ICON_SIZE_BUTTON));
 #else
     gtk_button_set_icon_name(GTK_BUTTON(button), icon_name);
+#endif
+}
+
+/* Makes toggle buttons a group of which one is active (GTK 4). GTK 3 toggle buttons have no group: there the
+   program keeps one active itself (the segmented control does). */
+static inline void _cr_gtk_toggle_set_group(GtkWidget *toggle, GtkWidget *leader) {
+#if CR_GTK == 3
+    (void)toggle; (void)leader;
+#else
+    gtk_toggle_button_set_group(GTK_TOGGLE_BUTTON(toggle), GTK_TOGGLE_BUTTON(leader));
+#endif
+}
+
+/* Opens an address (a web page, a file) in the program the desktop has for it; the window is the one the request
+   comes from, or NULL. Returns at once, the result is not reported. */
+static inline void _cr_gtk_open_uri(GtkWidget *window, const char *uri) {
+#if CR_GTK == 3
+    gtk_show_uri_on_window(window ? GTK_WINDOW(window) : NULL, uri, GDK_CURRENT_TIME, NULL);
+#else
+    GtkUriLauncher *launcher = gtk_uri_launcher_new(uri);
+    gtk_uri_launcher_launch(launcher, window ? GTK_WINDOW(window) : NULL, NULL, NULL, NULL);
+    g_object_unref(launcher);
 #endif
 }
 

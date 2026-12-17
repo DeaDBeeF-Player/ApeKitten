@@ -37,7 +37,7 @@
     if (!view || !_gtkWidget) return;
     [view _setSuperview:self];
     GtkWidget *w = [view _gtkWidget];
-    if (w) gtk_box_append(GTK_BOX(_gtkWidget), w);
+    if (w) _cr_gtk_box_append(_gtkWidget, w);
     /* the cell is a box that ignores constraints: a text takes the rest of the cell and is cut with "…" */
     if (w && GTK_IS_LABEL(w)) {
         gtk_widget_set_hexpand(w, TRUE);
@@ -146,7 +146,7 @@ static void _cr_table_pressed_cb(GtkGestureClick *g, int n, double x, double y, 
     g_object_set_data(G_OBJECT(box), "cr-press-row", GINT_TO_POINTER(row ? gtk_list_box_row_get_index(row) + 1 : 0));
     if (!row || gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(g)) <= GDK_BUTTON_PRIMARY) return;
     g_object_set_data(G_OBJECT(box), "cr-press-row", NULL);
-    GdkModifierType state = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(g));
+    GdkModifierType state = _cr_gtk_current_state(GTK_EVENT_CONTROLLER(g));
     _cr_table_apply_click(box, gtk_list_box_row_get_index(row), state);
 }
 
@@ -156,7 +156,7 @@ static void _cr_table_released_cb(GtkGestureClick *g, int n, double x, double y,
     int pressed = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(box), "cr-press-row"));
     g_object_set_data(G_OBJECT(box), "cr-press-row", NULL);
     if (pressed <= 0) return;
-    GdkModifierType state = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(g));
+    GdkModifierType state = _cr_gtk_current_state(GTK_EVENT_CONTROLLER(g));
     _cr_table_apply_click(box, pressed - 1, state);
 }
 
@@ -203,23 +203,24 @@ static gboolean _cr_table_refresh_values_cb(gpointer user_data) {
     gtk_widget_set_vexpand(vbox, TRUE);
 
     _headerBox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_widget_add_css_class(_headerBox, "cr-table-header");
+    _cr_gtk_add_class(_headerBox, "cr-table-header");
+    /* hidden after it is added: GTK 3 shows a widget when it is added to a box */
+    _cr_gtk_box_append(vbox, _headerBox);
     gtk_widget_set_visible(_headerBox, FALSE);
-    gtk_box_append(GTK_BOX(vbox), _headerBox);
 
     _headerSep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
+    _cr_gtk_box_append(vbox, _headerSep);
     gtk_widget_set_visible(_headerSep, FALSE);
-    gtk_box_append(GTK_BOX(vbox), _headerSep);
 
     _listBox = gtk_list_box_new();
-    if ([self isKindOfClass:[NSOutlineView class]]) gtk_widget_add_css_class(_listBox, "cr-outline");
+    if ([self isKindOfClass:[NSOutlineView class]]) _cr_gtk_add_class(_listBox, "cr-outline");
     gtk_widget_set_hexpand(_listBox, TRUE);
     gtk_widget_set_vexpand(_listBox, TRUE);
     gtk_list_box_set_selection_mode(GTK_LIST_BOX(_listBox), GTK_SELECTION_SINGLE);
     gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(_listBox), FALSE);
     g_signal_connect(_listBox, "row-selected", G_CALLBACK(_cr_listbox_row_selected_cb), (__bridge void *)self);
     g_signal_connect(_listBox, "row-activated", G_CALLBACK(_cr_listbox_row_activated_cb), (__bridge void *)self);
-    gtk_box_append(GTK_BOX(vbox), _listBox);
+    _cr_gtk_box_append(vbox, _listBox);
     /* The rows are plain widgets: without this the table never hears of a secondary click (no context menu).
        A field being edited keeps its own text menu. */
     _CRViewForwardSecondaryClicks(self, _listBox);
@@ -293,8 +294,8 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
 - (void)_rebuildHeader {
     if (!_headerBox || !_headerSep) return;
     GtkWidget *child;
-    while ((child = gtk_widget_get_first_child(_headerBox)) != NULL) {
-        gtk_box_remove(GTK_BOX(_headerBox), child);
+    while ((child = _cr_gtk_first_child(_headerBox)) != NULL) {
+        _cr_gtk_box_remove(_headerBox, child);
     }
     BOOL show = (_headerView != nil && _columns.count > 0);
     gtk_widget_set_visible(_headerBox, show ? TRUE : FALSE);
@@ -310,7 +311,7 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
             gtk_widget_set_size_request(lbl, (int)col.width, -1);
         }
         [self _fillIfLastColumn:lbl index:c];
-        gtk_box_append(GTK_BOX(_headerBox), lbl);
+        _cr_gtk_box_append(_headerBox, lbl);
     }
 }
 
@@ -324,8 +325,8 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
 - (void)setUsesAlternatingRowBackgroundColors:(BOOL)flag {
     _usesAlternatingRowBackgroundColors = flag;
     if (_listBox) {
-        if (flag) gtk_widget_add_css_class(_listBox, "cr-striped");
-        else gtk_widget_remove_css_class(_listBox, "cr-striped");
+        if (flag) _cr_gtk_add_class(_listBox, "cr-striped");
+        else _cr_gtk_remove_class(_listBox, "cr-striped");
     }
 }
 
@@ -333,9 +334,9 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
     _selectionHighlightStyle = selectionHighlightStyle;
     if (_listBox) {
         if (selectionHighlightStyle == NSTableViewSelectionHighlightStyleSourceList) {
-            gtk_widget_add_css_class(_listBox, "cr-source-list");
+            _cr_gtk_add_class(_listBox, "cr-source-list");
         } else {
-            gtk_widget_remove_css_class(_listBox, "cr-source-list");
+            _cr_gtk_remove_class(_listBox, "cr-source-list");
         }
     }
 }
@@ -347,11 +348,10 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
                                         allowsMultipleSelection ? GTK_SELECTION_MULTIPLE : GTK_SELECTION_SINGLE);
         if (allowsMultipleSelection && !g_object_get_data(G_OBJECT(_listBox), "cr-select-gesture")) {
             g_object_set_data(G_OBJECT(_listBox), "cr-select-gesture", GINT_TO_POINTER(1));
-            GtkGesture *click = gtk_gesture_click_new();
-            gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(click), GTK_PHASE_CAPTURE);
+            /* the primary button only, which is what a new click gesture listens to */
+            GtkGesture *click = _cr_gtk_add_click(_listBox, GDK_BUTTON_PRIMARY, GTK_PHASE_CAPTURE);
             g_signal_connect(click, "pressed", G_CALLBACK(_cr_table_pressed_cb), _listBox);
             g_signal_connect(click, "released", G_CALLBACK(_cr_table_released_cb), _listBox);
-            gtk_widget_add_controller(_listBox, GTK_EVENT_CONTROLLER(click));
         }
     }
 }
@@ -369,8 +369,8 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
 - (void)_clearRows {
     if (!_listBox) return;
     GtkWidget *child;
-    while ((child = gtk_widget_get_first_child(_listBox)) != NULL) {
-        gtk_list_box_remove(GTK_LIST_BOX(_listBox), child);
+    while ((child = _cr_gtk_first_child(_listBox)) != NULL) {
+        _cr_gtk_list_remove(_listBox, child);
     }
     [_rowViews removeAllObjects];
     [_cellFields removeAllObjects];
@@ -446,7 +446,7 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
                             gtk_widget_set_size_request(cw, (int)col.width, -1);
                         }
                         [self _fillIfLastColumn:cw index:c];
-                        gtk_box_append(GTK_BOX(hbox), cw);
+                        _cr_gtk_box_append(hbox, cw);
                     }
                 }
             } else {
@@ -477,7 +477,7 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
                     [self _fillIfLastColumn:ew index:c];
                     if (!_cellFields) _cellFields = [NSMutableArray array];
                     [_cellFields addObject:tf];
-                    gtk_box_append(GTK_BOX(hbox), ew);
+                    _cr_gtk_box_append(hbox, ew);
                     continue;
                 }
                 GtkWidget *lbl = gtk_label_new(txt);
@@ -486,10 +486,10 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
                     gtk_widget_set_size_request(lbl, (int)col.width, -1);
                 }
                 [self _fillIfLastColumn:lbl index:c];
-                gtk_box_append(GTK_BOX(hbox), lbl);
+                _cr_gtk_box_append(hbox, lbl);
             }
         }
-        gtk_list_box_append(GTK_LIST_BOX(_listBox), hbox);
+        _cr_gtk_list_append(_listBox, hbox);
     }
     [self _restoreSelection:oldSel];
 
@@ -511,15 +511,15 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
     }
     for (NSInteger r = 0; r < _rowCount; r++) {
         GtkListBoxRow *row = gtk_list_box_get_row_at_index(GTK_LIST_BOX(_listBox), (int)r);
-        GtkWidget *w = row ? gtk_list_box_row_get_child(row) : NULL;
-        w = w ? gtk_widget_get_first_child(w) : NULL;
-        for (NSUInteger c = 0; w && c < _columns.count; c++, w = gtk_widget_get_next_sibling(w)) {
+        GtkWidget *w = row ? _cr_gtk_list_row_child(row) : NULL;
+        w = w ? _cr_gtk_first_child(w) : NULL;
+        for (NSUInteger c = 0; w && c < _columns.count; c++, w = _cr_gtk_next_sibling(w)) {
             id val = [source tableView:self objectValueForTableColumn:_columns[c] row:r];
             const char *txt = val ? [[val description] UTF8String] : "";
             if (GTK_IS_LABEL(w)) {
                 gtk_label_set_text(GTK_LABEL(w), txt);
-            } else if (GTK_IS_EDITABLE(w) && !(gtk_widget_get_state_flags(w) & GTK_STATE_FLAG_FOCUS_WITHIN)) {
-                gtk_editable_set_text(GTK_EDITABLE(w), txt);
+            } else if (GTK_IS_EDITABLE(w) && !_cr_gtk_focus_within(w)) {
+                _cr_gtk_editable_set_text(w, txt);
             }
         }
     }
@@ -628,10 +628,9 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
 
 - (NSInteger)rowAtPoint:(NSPoint)point {
     if (!_listBox || !_gtkWidget) return -1;
-    graphene_point_t src = GRAPHENE_POINT_INIT((float)point.x, (float)point.y);
-    graphene_point_t dst;
-    if (!gtk_widget_compute_point(_gtkWidget, _listBox, &src, &dst)) return -1;
-    GtkListBoxRow *row = gtk_list_box_get_row_at_y(GTK_LIST_BOX(_listBox), (int)dst.y);
+    double dstX, dstY;
+    if (!_cr_gtk_translate_point(_gtkWidget, _listBox, point.x, point.y, &dstX, &dstY)) return -1;
+    GtkListBoxRow *row = gtk_list_box_get_row_at_y(GTK_LIST_BOX(_listBox), (int)dstY);
     return row ? (NSInteger)gtk_list_box_row_get_index(row) : -1;
 }
 
@@ -646,9 +645,9 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
     GtkWidget *sw = r ? gtk_widget_get_ancestor(GTK_WIDGET(r), GTK_TYPE_SCROLLED_WINDOW) : NULL;
     if (!sw) return;
     GtkAdjustment *adj = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sw));
-    graphene_rect_t b;
-    if (!adj || !gtk_widget_compute_bounds(GTK_WIDGET(r), _gtkWidget, &b)) return;
-    double top = b.origin.y, bottom = b.origin.y + b.size.height;
+    GdkRectangle b;
+    if (!adj || !_cr_gtk_bounds(GTK_WIDGET(r), _gtkWidget, &b)) return;
+    double top = b.y, bottom = b.y + b.height;
     double value = gtk_adjustment_get_value(adj), page = gtk_adjustment_get_page_size(adj);
     if (top < value) {
         gtk_adjustment_set_value(adj, top);
@@ -845,7 +844,7 @@ static void _cr_outline_disclosure_cb(GtkWidget *button, gpointer user_data);
                 /* The cell views are cached by the delegate; detach from any previous row */
                 g_object_ref(content);
                 GtkWidget *old = gtk_widget_get_parent(content);
-                if (old && GTK_IS_BOX(old)) gtk_box_remove(GTK_BOX(old), content);
+                if (old && GTK_IS_BOX(old)) _cr_gtk_box_remove(old, content);
                 gtk_widget_set_hexpand(content, TRUE);
             }
         } else {
@@ -869,38 +868,38 @@ static void _cr_outline_disclosure_cb(GtkWidget *button, gpointer user_data);
             hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
             gtk_widget_set_hexpand(hbox, FALSE);
             if (col && col.width > 0.0) gtk_widget_set_size_request(hbox, (int)col.width, -1);
-            gtk_box_append(GTK_BOX(outer), hbox);
+            _cr_gtk_box_append(outer, hbox);
         }
         int firstMargin = (int)(depth * indent) + 4;
         if (content) {
             /* the delegate's cells are reused between rows */
-            if (group) gtk_widget_add_css_class(content, "cr-outline-group");
-            else gtk_widget_remove_css_class(content, "cr-outline-group");
+            if (group) _cr_gtk_add_class(content, "cr-outline-group");
+            else _cr_gtk_remove_class(content, "cr-outline-group");
         }
 
         if (group) {
             /* no arrow, and no room for one: the title sits at the left edge */
         } else if (expandable) {
-            GtkWidget *arrow = gtk_button_new_from_icon_name([self isItemExpanded:child] ? "pan-down-symbolic"
-                                                                                       : "pan-end-symbolic");
-            gtk_button_set_has_frame(GTK_BUTTON(arrow), FALSE);
-            gtk_widget_add_css_class(arrow, "cr-outline-arrow");
+            GtkWidget *arrow = _cr_gtk_icon_button_new([self isItemExpanded:child] ? "pan-down-symbolic"
+                                                                                  : "pan-end-symbolic");
+            _cr_gtk_button_set_framed(arrow, FALSE);
+            _cr_gtk_add_class(arrow, "cr-outline-arrow");
             gtk_widget_set_valign(arrow, GTK_ALIGN_CENTER);
-            gtk_widget_set_focusable(arrow, FALSE);
+            _cr_gtk_set_focusable(arrow, FALSE);
             g_object_set_data(G_OBJECT(arrow), "cr-row", GINT_TO_POINTER((int)rowIndex + 1));
             g_signal_connect(arrow, "clicked", G_CALLBACK(_cr_outline_disclosure_cb), (__bridge void *)self);
-            gtk_box_append(GTK_BOX(hbox), arrow);
+            _cr_gtk_box_append(hbox, arrow);
         } else {
             /* keep leaf labels aligned with their expandable siblings */
             GtkWidget *spacer = gtk_image_new();
             gtk_image_set_pixel_size(GTK_IMAGE(spacer), 12);
-            gtk_box_append(GTK_BOX(hbox), spacer);
+            _cr_gtk_box_append(hbox, spacer);
         }
         if (content) {
-            gtk_box_append(GTK_BOX(hbox), content);
+            _cr_gtk_box_append(hbox, content);
             g_object_unref(content);
         }
-        gtk_widget_set_margin_start(gtk_widget_get_first_child(hbox), group ? 8 : firstMargin);
+        gtk_widget_set_margin_start(_cr_gtk_first_child(hbox), group ? 8 : firstMargin);
         if (otherColumns) {
             for (NSTableColumn *oc in _columns) {
                 if (oc == col) continue;
@@ -909,18 +908,18 @@ static void _cr_outline_disclosure_cb(GtkWidget *button, gpointer user_data);
                 if (cw) {
                     g_object_ref(cw);
                     GtkWidget *old = gtk_widget_get_parent(cw);
-                    if (old && GTK_IS_BOX(old)) gtk_box_remove(GTK_BOX(old), cw);
+                    if (old && GTK_IS_BOX(old)) _cr_gtk_box_remove(old, cw);
                 } else {
                     cw = g_object_ref_sink(gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0)); /* keeps the next columns in place */
                 }
                 if (oc.width > 0.0) gtk_widget_set_size_request(cw, (int)oc.width, -1);
                 gtk_widget_set_hexpand(cw, FALSE);
                 [self _fillIfLastColumn:cw index:[_columns indexOfObject:oc]];
-                gtk_box_append(GTK_BOX(outer), cw);
+                _cr_gtk_box_append(outer, cw);
                 g_object_unref(cw);
             }
         }
-        gtk_list_box_append(GTK_LIST_BOX(_listBox), outer);
+        _cr_gtk_list_append(_listBox, outer);
         if (group) {
             /* a section title is not a row one can select */
             GtkWidget *lbrow = gtk_widget_get_parent(outer);
@@ -994,13 +993,16 @@ static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer u
 }
 
 @implementation NSPopUpButton {
+#if CR_GTK == 4
     GtkStringList *_stringList;
+#endif
     NSMutableArray<NSString *> *_titles;
     int _codeChangeDepth; /* > 0 while items or the selection are changed by the program */
 }
 
 - (BOOL)_changingFromCode { return _codeChangeDepth > 0; }
 
+#if CR_GTK == 4
 static void _cr_dropdown_btn_setup(GtkSignalListItemFactory *f, GtkListItem *item, gpointer ud) {
     (void)f; (void)ud;
     GtkWidget *lbl = gtk_label_new("");
@@ -1042,6 +1044,20 @@ static void _cr_dropdown_item_bind(GtkSignalListItemFactory *f, GtkListItem *ite
     g_signal_connect(dd, "notify::selected", G_CALLBACK(_cr_dropdown_selected_cb), (__bridge void *)self);
     return dd;
 }
+#else
+/* CR-GTK3-STUB (6.3): the popup button is a GtkComboBoxText, which is also what the final GTK 3 design uses; the
+   popup list moves to its own file in 6.3 (with the baseline hook of the layout solver and the popover test). */
+static void _cr_combo_changed_cb(GtkComboBox *combo, gpointer user_data) {
+    (void)combo;
+    _cr_dropdown_selected_cb(NULL, NULL, user_data);
+}
+
+- (GtkWidget *)_createGtkWidget {
+    GtkWidget *combo = gtk_combo_box_text_new();
+    g_signal_connect(combo, "changed", G_CALLBACK(_cr_combo_changed_cb), (__bridge void *)self);
+    return combo;
+}
+#endif
 
 - (instancetype)initWithFrame:(NSRect)frameRect {
     return [self initWithFrame:frameRect pullsDown:NO];
@@ -1083,8 +1099,12 @@ static void _cr_dropdown_item_bind(GtkSignalListItemFactory *f, GtkListItem *ite
 
 - (NSInteger)indexOfSelectedItem {
     if (!_gtkWidget || _titles.count == 0) return -1;
+#if CR_GTK == 4
     guint idx = gtk_drop_down_get_selected(GTK_DROP_DOWN(_gtkWidget));
     return idx == GTK_INVALID_LIST_POSITION ? -1 : (NSInteger)idx;
+#else
+    return (NSInteger)gtk_combo_box_get_active(GTK_COMBO_BOX(_gtkWidget)); /* -1 for none */
+#endif
 }
 
 - (NSString *)titleOfSelectedItem {
@@ -1101,7 +1121,15 @@ static void _cr_dropdown_item_bind(GtkSignalListItemFactory *f, GtkListItem *ite
     NSString *t = title ? [title copy] : @"";
     [_titles addObject:t];
     _codeChangeDepth++;
+#if CR_GTK == 4
     if (_stringList) gtk_string_list_append(_stringList, [t UTF8String]);
+#else
+    if (_gtkWidget) {
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(_gtkWidget), [t UTF8String]);
+        /* a GtkDropDown selects its first item by itself, a combo box does not */
+        if (_titles.count == 1) gtk_combo_box_set_active(GTK_COMBO_BOX(_gtkWidget), 0);
+    }
+#endif
     _codeChangeDepth--;
 }
 
@@ -1114,17 +1142,29 @@ static void _cr_dropdown_item_bind(GtkSignalListItemFactory *f, GtkListItem *ite
 - (void)removeAllItems {
     NSUInteger n = _titles.count;
     [_titles removeAllObjects];
+#if CR_GTK == 4
     if (_stringList && n > 0) {
         _codeChangeDepth++;
         gtk_string_list_splice(_stringList, 0, (guint)n, NULL);
         _codeChangeDepth--;
     }
+#else
+    if (_gtkWidget && n > 0) {
+        _codeChangeDepth++;
+        gtk_combo_box_text_remove_all(GTK_COMBO_BOX_TEXT(_gtkWidget));
+        _codeChangeDepth--;
+    }
+#endif
 }
 
 - (void)selectItemAtIndex:(NSInteger)index {
     if (_gtkWidget && index >= 0 && (NSUInteger)index < _titles.count) {
         _codeChangeDepth++;
+#if CR_GTK == 4
         gtk_drop_down_set_selected(GTK_DROP_DOWN(_gtkWidget), (guint)index);
+#else
+        gtk_combo_box_set_active(GTK_COMBO_BOX(_gtkWidget), (gint)index);
+#endif
         _codeChangeDepth--;
     }
 }
@@ -1220,6 +1260,8 @@ static void _cr_tab_view_page_switched(GtkNotebook *notebook, GtkWidget *page, g
     if (_gtkWidget) {
         GtkWidget *page = tabViewItem.view ? [tabViewItem.view _gtkWidget] : gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
         GtkWidget *lbl = gtk_label_new(tabViewItem.label ? [tabViewItem.label UTF8String] : "");
+        _cr_gtk_show_new(page); /* GTK 3 does not switch to a page which is not shown */
+        _cr_gtk_show_new(lbl);
         gtk_notebook_append_page(GTK_NOTEBOOK(_gtkWidget), page, lbl);
     }
 }
@@ -1237,6 +1279,8 @@ static void _cr_tab_view_page_switched(GtkNotebook *notebook, GtkWidget *page, g
     if (_gtkWidget) {
         GtkWidget *page = tabViewItem.view ? [tabViewItem.view _gtkWidget] : gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
         GtkWidget *lbl = gtk_label_new(tabViewItem.label ? [tabViewItem.label UTF8String] : "");
+        _cr_gtk_show_new(page);
+        _cr_gtk_show_new(lbl);
         gtk_notebook_insert_page(GTK_NOTEBOOK(_gtkWidget), page, lbl, (gint)index);
     }
 }
@@ -1306,10 +1350,8 @@ GtkWidget *_cr_image_widget_for_nsimage(NSImage *image, int pixelSize) {
     const unsigned char *data = cairo_image_surface_get_data(surf);
     if (w <= 0 || h <= 0 || !data) return NULL;
     GBytes *bytes = g_bytes_new(data, (gsize)stride * (gsize)h);
-    GdkTexture *tex = gdk_memory_texture_new(w, h, GDK_MEMORY_B8G8R8A8_PREMULTIPLIED, bytes, (gsize)stride);
+    GtkWidget *img = _cr_gtk_image_new_from_bgra(bytes, w, h, (gsize)stride, pixelSize);
     g_bytes_unref(bytes);
-    GtkWidget *img = gtk_image_new_from_paintable(GDK_PAINTABLE(tex));
-    g_object_unref(tex);
     if (pixelSize > 0) gtk_image_set_pixel_size(GTK_IMAGE(img), pixelSize);
     return img;
 }
@@ -1363,10 +1405,8 @@ GtkWidget *_cr_trimmed_image_widget_for_nsimage(NSImage *image, int size, NSColo
         g_bytes_unref(bytes);
         bytes = g_bytes_new_take(copy, len);
     }
-    GdkTexture *tex = gdk_memory_texture_new(cw, ch, GDK_MEMORY_B8G8R8A8_PREMULTIPLIED, bytes, (gsize)stride);
+    GtkWidget *img = _cr_gtk_image_new_from_bgra(bytes, cw, ch, (gsize)stride, size);
     g_bytes_unref(bytes);
-    GtkWidget *img = gtk_image_new_from_paintable(GDK_PAINTABLE(tex));
-    g_object_unref(tex);
     /* The paintable is as wide as it is tall at most: a size request that keeps the longer side at `size` */
     int longer = cw > ch ? cw : ch;
     gtk_widget_set_size_request(img, cw * size / longer, size); /* the same height for all: labels line up */
@@ -1378,6 +1418,16 @@ static void _cr_segment_clicked_cb(GtkWidget *button, gpointer user_data);
 
 static void _cr_seg_release_image(gpointer p) { if (p) (void)CFBridgingRelease(p); }
 
+#if CR_GTK == 3
+/* GTK 3 toggle buttons have no group (_cr_gtk_toggle_set_group does nothing there): a control which selects one
+   segment turns the others off itself. Used with _cr_gtk_foreach_child; `keep` is the segment which stays on. */
+static void _cr_segment_deactivate_cb(GtkWidget *button, gpointer keep) {
+    if (button != keep && GTK_IS_TOGGLE_BUTTON(button) && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(button))) {
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(button), FALSE); /* sends "toggled", not "clicked" */
+    }
+}
+#endif
+
 @implementation NSSegmentedControl {
     NSInteger _segmentCount;
     NSInteger _selectedSegment;
@@ -1388,8 +1438,8 @@ static void _cr_seg_release_image(gpointer p) { if (p) (void)CFBridgingRelease(p
 
 - (GtkWidget *)_createGtkWidget {
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-    gtk_widget_add_css_class(box, "linked");
-    gtk_widget_add_css_class(box, "cr-segmented");
+    _cr_gtk_add_class(box, "linked");
+    _cr_gtk_add_class(box, "cr-segmented");
     return box;
 }
 
@@ -1406,8 +1456,8 @@ static void _cr_seg_release_image(gpointer p) { if (p) (void)CFBridgingRelease(p
 /* The button for a segment, or NULL */
 - (GtkWidget *)_buttonForSegment:(NSInteger)segment {
     if (!_gtkWidget || segment < 0 || segment >= _segmentCount) return NULL;
-    GtkWidget *c = gtk_widget_get_first_child(_gtkWidget);
-    for (NSInteger i = 0; c && i < segment; i++) c = gtk_widget_get_next_sibling(c);
+    GtkWidget *c = _cr_gtk_first_child(_gtkWidget);
+    for (NSInteger i = 0; c && i < segment; i++) c = _cr_gtk_next_sibling(c);
     return c;
 }
 
@@ -1424,6 +1474,16 @@ static void _cr_seg_release_image(gpointer p) { if (p) (void)CFBridgingRelease(p
         }
     } else {
         _selectedSegment = index;
+#if CR_GTK == 3
+        if (self.trackingMode == NSSegmentSwitchTrackingSelectOne) {
+            GtkWidget *b = [self _buttonForSegment:index];
+            /* the chosen segment stays on, also when it was on before (a group of GTK 4 does that) */
+            if (b && GTK_IS_TOGGLE_BUTTON(b) && !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(b))) {
+                gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(b), TRUE);
+            }
+            _cr_gtk_foreach_child(_gtkWidget, _cr_segment_deactivate_cb, b);
+        }
+#endif
     }
     [self sendAction:self.action to:self.target];
 }
@@ -1435,8 +1495,8 @@ static void _cr_seg_release_image(gpointer p) { if (p) (void)CFBridgingRelease(p
     [_widths removeAllObjects];
     if (_gtkWidget) {
         GtkWidget *c;
-        while ((c = gtk_widget_get_first_child(_gtkWidget)) != NULL) {
-            gtk_box_remove(GTK_BOX(_gtkWidget), c);
+        while ((c = _cr_gtk_first_child(_gtkWidget)) != NULL) {
+            _cr_gtk_box_remove(_gtkWidget, c);
         }
         GtkWidget *firstGroup = NULL;
         BOOL grouped = (self.trackingMode == NSSegmentSwitchTrackingSelectOne);
@@ -1446,14 +1506,14 @@ static void _cr_seg_release_image(gpointer p) { if (p) (void)CFBridgingRelease(p
             GtkWidget *tb = gtk_toggle_button_new_with_label("");
             if (grouped) {
                 if (firstGroup) {
-                    gtk_toggle_button_set_group(GTK_TOGGLE_BUTTON(tb), GTK_TOGGLE_BUTTON(firstGroup));
+                    _cr_gtk_toggle_set_group(tb, firstGroup);
                 } else {
                     firstGroup = tb;
                 }
             }
             g_object_set_data(G_OBJECT(tb), "cr-segment", GINT_TO_POINTER((int)i + 1));
             g_signal_connect(tb, "clicked", G_CALLBACK(_cr_segment_clicked_cb), (__bridge void *)self);
-            gtk_box_append(GTK_BOX(_gtkWidget), tb);
+            _cr_gtk_box_append(_gtkWidget, tb);
         }
     }
 }
@@ -1462,8 +1522,8 @@ static void _cr_seg_release_image(gpointer p) { if (p) (void)CFBridgingRelease(p
     if (segment < 0 || (NSUInteger)segment >= _labels.count) return;
     _labels[(NSUInteger)segment] = label ? [label copy] : @"";
     if (_gtkWidget) {
-        GtkWidget *c = gtk_widget_get_first_child(_gtkWidget);
-        for (NSInteger i = 0; c && i < segment; i++) c = gtk_widget_get_next_sibling(c);
+        GtkWidget *c = _cr_gtk_first_child(_gtkWidget);
+        for (NSInteger i = 0; c && i < segment; i++) c = _cr_gtk_next_sibling(c);
         if (c && GTK_IS_BUTTON(c)) {
             gtk_button_set_label(GTK_BUTTON(c), label ? [label UTF8String] : "");
         }
@@ -1482,6 +1542,11 @@ static void _cr_seg_release_image(gpointer p) { if (p) (void)CFBridgingRelease(p
         GtkWidget *c = [self _buttonForSegment:selectedSegment];
         if (c && GTK_IS_TOGGLE_BUTTON(c)) {
             _updatingFromCode = YES;
+#if CR_GTK == 3
+            if (self.trackingMode == NSSegmentSwitchTrackingSelectOne) {
+                _cr_gtk_foreach_child(_gtkWidget, _cr_segment_deactivate_cb, c);
+            }
+#endif
             gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(c), TRUE);
             _updatingFromCode = NO;
         }
@@ -1562,7 +1627,7 @@ static void _cr_seg_release_image(gpointer p) { if (p) (void)CFBridgingRelease(p
                                                      name:@"NSSystemColorsDidChangeNotification" object:nil];
     }
     if (img) {
-        gtk_button_set_child(GTK_BUTTON(b), img);
+        _cr_gtk_set_child(b, img);
     } else {
         /* no image: fall back to the label */
         NSString *label = (segment >= 0 && (NSUInteger)segment < _labels.count) ? _labels[(NSUInteger)segment] : @"";
@@ -1576,7 +1641,7 @@ static void _cr_seg_release_image(gpointer p) { if (p) (void)CFBridgingRelease(p
         NSImage *image = b ? (__bridge NSImage *)g_object_get_data(G_OBJECT(b), "cr-seg-image") : nil;
         if (!image || !GTK_IS_BUTTON(b)) continue;
         GtkWidget *img = _cr_image_widget_for_nsimage(image, 16);
-        if (img) gtk_button_set_child(GTK_BUTTON(b), img);
+        if (img) _cr_gtk_set_child(b, img);
     }
 }
 
@@ -1707,12 +1772,21 @@ static void _cr_search_activate_cb(GtkSearchEntry *entry, gpointer user_data) {
 - (void)_gtkColorChanged;
 @end
 
+#if CR_GTK == 4
 /* Fires when the user picks a colour in the dialog (and also for set_rgba, which -setColor: filters out). */
 static void _cr_color_well_rgba_cb(GObject *button, GParamSpec *pspec, gpointer user_data) {
     (void)pspec;
     (void)button;
     [(__bridge NSColorWell *)user_data _gtkColorChanged];
 }
+#else
+/* CR-GTK3-STUB (6.7): a GtkColorButton, which opens a GtkColorChooserDialog. "color-set" comes only for a colour
+   picked by the user, not for gtk_color_chooser_set_rgba. */
+static void _cr_color_well_color_set_cb(GtkColorButton *button, gpointer user_data) {
+    (void)button;
+    [(__bridge NSColorWell *)user_data _gtkColorChanged];
+}
+#endif
 
 @implementation NSColorWell {
     NSColor *_color;
@@ -1720,11 +1794,18 @@ static void _cr_color_well_rgba_cb(GObject *button, GParamSpec *pspec, gpointer 
 }
 
 - (GtkWidget *)_createGtkWidget {
+#if CR_GTK == 4
     GtkColorDialog *dlg = gtk_color_dialog_new();
     gtk_color_dialog_set_with_alpha(dlg, TRUE);
     GtkWidget *button = gtk_color_dialog_button_new(dlg);
     g_signal_connect(button, "notify::rgba", G_CALLBACK(_cr_color_well_rgba_cb), (__bridge void *)self);
     return button;
+#else
+    GtkWidget *button = gtk_color_button_new();
+    gtk_color_chooser_set_use_alpha(GTK_COLOR_CHOOSER(button), TRUE);
+    g_signal_connect(button, "color-set", G_CALLBACK(_cr_color_well_color_set_cb), (__bridge void *)self);
+    return button;
+#endif
 }
 
 - (NSColor *)color { return _color ? _color : [NSColor blackColor]; }
@@ -1734,14 +1815,24 @@ static void _cr_color_well_rgba_cb(GObject *button, GParamSpec *pspec, gpointer 
         GdkRGBA rgba = { (float)color.redComponent, (float)color.greenComponent,
                          (float)color.blueComponent, (float)color.alphaComponent };
         _settingColor = YES;
+#if CR_GTK == 4
         gtk_color_dialog_button_set_rgba(GTK_COLOR_DIALOG_BUTTON(_gtkWidget), &rgba);
+#else
+        gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(_gtkWidget), &rgba);
+#endif
         _settingColor = NO;
     }
 }
 
 - (void)_gtkColorChanged {
     if (_settingColor || !_gtkWidget) return;
+#if CR_GTK == 4
     const GdkRGBA *rgba = gtk_color_dialog_button_get_rgba(GTK_COLOR_DIALOG_BUTTON(_gtkWidget));
+#else
+    GdkRGBA picked;
+    gtk_color_chooser_get_rgba(GTK_COLOR_CHOOSER(_gtkWidget), &picked);
+    const GdkRGBA *rgba = &picked;
+#endif
     if (!rgba) return;
     _color = [NSColor colorWithRed:rgba->red green:rgba->green blue:rgba->blue alpha:rgba->alpha];
     id target = self.target;
@@ -2444,6 +2535,30 @@ typedef struct {
     BOOL isMulti;
 } _CRFileDialogState;
 
+#if CR_GTK == 3
+/* CR-GTK3-STUB (6.7): the dialogs are GtkFileChooserNative (the desktop's own dialog through the portal when there
+   is one, GTK's under X without it). The answer is the same as the GTK 4 one: a single file, or for several files a
+   GListModel of GFile, so the code after the nested loop does not differ. */
+static void _cr_file_chooser_response_cb(GtkNativeDialog *dialog, gint response, gpointer user_data) {
+    _CRFileDialogState *st = (_CRFileDialogState *)user_data;
+    if (response == GTK_RESPONSE_ACCEPT) {
+        if (st->isOpen && st->isMulti && !st->isFolder) {
+            GListStore *store = g_list_store_new(G_TYPE_FILE);
+            GSList *files = gtk_file_chooser_get_files(GTK_FILE_CHOOSER(dialog));
+            for (GSList *l = files; l; l = l->next) g_list_store_append(store, l->data);
+            g_slist_free_full(files, g_object_unref);
+            st->multiFiles = G_LIST_MODEL(store);
+        } else {
+            st->singleFile = gtk_file_chooser_get_file(GTK_FILE_CHOOSER(dialog));
+        }
+    }
+    st->response = (st->singleFile || st->multiFiles) ? NSModalResponseOK : NSModalResponseCancel;
+    gtk_native_dialog_hide(dialog);
+    if (st->loop && g_main_loop_is_running(st->loop)) {
+        g_main_loop_quit(st->loop);
+    }
+}
+#else
 static void _cr_file_dialog_done_cb(GObject *source, GAsyncResult *res, gpointer user_data) {
     _CRFileDialogState *st = (_CRFileDialogState *)user_data;
     GtkFileDialog *dlg = GTK_FILE_DIALOG(source);
@@ -2471,6 +2586,7 @@ static void _cr_file_dialog_done_cb(GObject *source, GAsyncResult *res, gpointer
         g_main_loop_quit(st->loop);
     }
 }
+#endif
 
 @implementation NSSavePanel {
 @protected
@@ -2488,23 +2604,24 @@ static BOOL g_fileDialogOpen = NO;
 static GtkWindow *_cr_file_dialog_parent(NSWindow *win) {
     if (win) {
         GtkWidget *cw = [win.contentView _gtkWidget];
-        GtkRoot *r = cw ? gtk_widget_get_root(cw) : NULL;
+        GtkWidget *r = cw ? _cr_gtk_toplevel(cw) : NULL;
         if (r && GTK_IS_WINDOW(r)) return GTK_WINDOW(r);
     }
-    GListModel *tops = gtk_window_get_toplevels();
-    for (guint i = 0; i < g_list_model_get_n_items(tops); i++) {
-        GtkWindow *w = GTK_WINDOW(g_list_model_get_item(tops, i));
-        BOOL active = gtk_window_is_active(w);
-        g_object_unref(w);
-        if (active) return w;
+    GtkWindow *found = NULL;
+    GList *tops = _cr_gtk_toplevels();
+    for (GList *l = tops; l && !found; l = l->next) {
+        GtkWindow *w = GTK_WINDOW(l->data);
+        if (gtk_window_is_active(w)) found = w;
     }
-    return NULL;
+    _cr_gtk_toplevels_free(tops); /* the windows stay alive, the application holds them */
+    return found;
 }
 
 - (NSModalResponse)_runModalForWindow:(NSWindow *)parentWindow {
     if (g_fileDialogOpen) return NSModalResponseCancel;
     g_fileDialogOpen = YES;
     [NSApplication sharedApplication];
+#if CR_GTK == 4
     GtkFileDialog *dlg = gtk_file_dialog_new();
     gtk_file_dialog_set_modal(dlg, TRUE);
     if (self.title) gtk_file_dialog_set_title(dlg, [self.title UTF8String]);
@@ -2512,6 +2629,19 @@ static GtkWindow *_cr_file_dialog_parent(NSWindow *win) {
 
     _CRFileDialogState st = { g_main_loop_new(NULL, FALSE), NSModalResponseCancel, NULL, NULL, NO, NO, NO };
     gtk_file_dialog_save(dlg, _cr_file_dialog_parent(parentWindow), NULL, _cr_file_dialog_done_cb, &st);
+#else
+    GtkFileChooserNative *dlg = gtk_file_chooser_native_new(self.title ? [self.title UTF8String] : NULL,
+                                                            _cr_file_dialog_parent(parentWindow),
+                                                            GTK_FILE_CHOOSER_ACTION_SAVE, "_Save", "_Cancel");
+    gtk_native_dialog_set_modal(GTK_NATIVE_DIALOG(dlg), TRUE);
+    if (self.nameFieldStringValue) {
+        gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dlg), [self.nameFieldStringValue UTF8String]);
+    }
+
+    _CRFileDialogState st = { g_main_loop_new(NULL, FALSE), NSModalResponseCancel, NULL, NULL, NO, NO, NO };
+    g_signal_connect(dlg, "response", G_CALLBACK(_cr_file_chooser_response_cb), &st);
+    gtk_native_dialog_show(GTK_NATIVE_DIALOG(dlg));
+#endif
     g_main_loop_run(st.loop);
     g_main_loop_unref(st.loop);
     g_object_unref(dlg);
@@ -2560,6 +2690,7 @@ static GtkWindow *_cr_file_dialog_parent(NSWindow *win) {
     g_fileDialogOpen = YES;
     [NSApplication sharedApplication];
     _urls = [NSMutableArray array];
+#if CR_GTK == 4
     GtkFileDialog *dlg = gtk_file_dialog_new();
     gtk_file_dialog_set_modal(dlg, TRUE);
     if (self.title) gtk_file_dialog_set_title(dlg, [self.title UTF8String]);
@@ -2576,6 +2707,21 @@ static GtkWindow *_cr_file_dialog_parent(NSWindow *win) {
     } else {
         gtk_file_dialog_open(dlg, parent, NULL, _cr_file_dialog_done_cb, &st);
     }
+#else
+    GtkWindow *parent = _cr_file_dialog_parent(parentWindow);
+    _CRFileDialogState st = {
+        g_main_loop_new(NULL, FALSE), NSModalResponseCancel, NULL, NULL,
+        YES, (_canChooseDirectories && !_canChooseFiles), _allowsMultipleSelection
+    };
+    GtkFileChooserNative *dlg = gtk_file_chooser_native_new(self.title ? [self.title UTF8String] : NULL, parent,
+                                                            st.isFolder ? GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER
+                                                                        : GTK_FILE_CHOOSER_ACTION_OPEN,
+                                                            "_Open", "_Cancel");
+    gtk_native_dialog_set_modal(GTK_NATIVE_DIALOG(dlg), TRUE);
+    if (st.isMulti && !st.isFolder) gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(dlg), TRUE);
+    g_signal_connect(dlg, "response", G_CALLBACK(_cr_file_chooser_response_cb), &st);
+    gtk_native_dialog_show(GTK_NATIVE_DIALOG(dlg));
+#endif
     g_main_loop_run(st.loop);
     g_main_loop_unref(st.loop);
     g_object_unref(dlg);
@@ -2631,6 +2777,10 @@ static void _cr_popover_closed_cb(GtkPopover *popover, gpointer user_data) {
     [pop _didClose];
 }
 
+/* CR-GTK3-STUB (6.6): on GTK 3 the NSPopover is a plain modal GtkPopover with relative_to (the regrab code below,
+   which works around a GTK 4 autohide grab, is not needed there: a GTK 3 popover has no nested popover grab). The
+   positioning and the retry at the centre below are shared. */
+#if CR_GTK == 4
 /* GTK ends the input grab of an autohide popover when a popover inside it (the list of a dropdown, the context
  * menu of a text field) takes its own, and does not give it back when that one closes: clicks outside then no
  * longer close the outer popover. Showing it again is the only way GTK 4 offers to take the grab again. */
@@ -2681,6 +2831,7 @@ static void _cr_watch_nested_popovers(void) {
                                           _cr_nested_popover_unmap_hook, NULL, NULL);
     }
 }
+#endif
 
 static gboolean _cr_popover_key_cb(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state, gpointer ud) {
     (void)c; (void)keycode; (void)state;
@@ -2769,23 +2920,24 @@ static gboolean _cr_popover_retry_idle(gpointer data) {
         gtk_widget_set_size_request(child, (int)sz.width, (int)sz.height);
     }
 
-    if (_popover && gtk_widget_get_parent(_popover) != parent) {
-        gtk_popover_set_child(GTK_POPOVER(_popover), NULL);
-        gtk_widget_unparent(_popover);
+    if (_popover && _cr_gtk_popover_relative_to(_popover) != parent) {
+        _cr_gtk_set_child(_popover, NULL);
+        _cr_gtk_popover_destroy(_popover);
         _popover = NULL;
     }
     if (!_popover) {
-        _popover = gtk_popover_new();
-        gtk_popover_set_autohide(GTK_POPOVER(_popover), TRUE);
+        _popover = _cr_gtk_popover_new();
+        _cr_gtk_popover_set_modal(_popover, TRUE);
         g_signal_connect(_popover, "closed", G_CALLBACK(_cr_popover_closed_cb), (__bridge void *)self);
-        GtkEventController *keys = gtk_event_controller_key_new();
+        GtkEventController *keys = _cr_gtk_add_key(_popover, GTK_PHASE_BUBBLE);
         g_signal_connect(keys, "key-pressed", G_CALLBACK(_cr_popover_key_cb), (__bridge void *)self);
-        gtk_widget_add_controller(_popover, keys);
-        gtk_widget_set_parent(_popover, parent);
+        _cr_gtk_popover_attach(_popover, parent);
         g_object_set_data(G_OBJECT(_popover), "cr-nspopover", GINT_TO_POINTER(1));
+#if CR_GTK == 4
         _cr_watch_nested_popovers();
+#endif
     }
-    gtk_popover_set_child(GTK_POPOVER(_popover), child);
+    _cr_gtk_set_child(_popover, child);
 
     GtkPositionType pos = GTK_POS_BOTTOM;
     if (preferredEdge == NSRectEdgeMinX) pos = GTK_POS_LEFT;
@@ -2804,7 +2956,7 @@ static gboolean _cr_popover_retry_idle(gpointer data) {
     int rh = (int)(positioningRect.size.height > 0 ? positioningRect.size.height : 1);
     int ry = (int)positioningRect.origin.y;
     if (![positioningView isFlipped]) {
-        int vh = gtk_widget_get_height(parent);
+        int vh = _cr_gtk_height(parent);
         if (vh > 0) ry = vh - ry - rh;
     }
     GdkRectangle rect = { rx, ry, rw, rh };
@@ -2826,7 +2978,7 @@ static gboolean _cr_popover_retry_idle(gpointer data) {
 - (void)dealloc {
     if (_popover) {
         _CRDisconnectWidgetSignals(_popover, (__bridge void *)self);
-        gtk_widget_unparent(_popover);
+        _cr_gtk_popover_destroy(_popover);
         _popover = NULL;
     }
 }
@@ -2847,9 +2999,7 @@ static gboolean _cr_popover_retry_idle(gpointer data) {
 
 - (BOOL)openURL:(NSURL *)url {
     if (!url || !url.absoluteString) return NO;
-    GtkUriLauncher *launcher = gtk_uri_launcher_new([url.absoluteString UTF8String]);
-    gtk_uri_launcher_launch(launcher, NULL, NULL, NULL, NULL);
-    g_object_unref(launcher);
+    _cr_gtk_open_uri(NULL, [url.absoluteString UTF8String]);
     return YES;
 }
 
@@ -2924,6 +3074,24 @@ static gboolean _cr_popover_retry_idle(gpointer data) {
 
 /* --- NSColorPanel (GTK4 GtkColorDialog) --- */
 
+#if CR_GTK == 3
+/* CR-GTK3-STUB (6.7): a GtkColorChooserDialog, shown at once; the answer comes with "response" */
+static void _cr_color_panel_response_cb(GtkDialog *dialog, gint response, gpointer user_data) {
+    NSColorPanel *panel = (__bridge NSColorPanel *)user_data;
+    if (response == GTK_RESPONSE_OK) {
+        GdkRGBA rgba;
+        gtk_color_chooser_get_rgba(GTK_COLOR_CHOOSER(dialog), &rgba);
+        panel.color = [NSColor colorWithRed:rgba.red green:rgba.green blue:rgba.blue alpha:rgba.alpha];
+        id target = panel.target;
+        SEL act = panel.action;
+        if (target && act) {
+            IMP imp = class_getMethodImplementation(object_getClass(target), act);
+            if (imp) ((void (*)(id, SEL, id))(void *)imp)(target, act, panel);
+        }
+    }
+    gtk_widget_destroy(GTK_WIDGET(dialog));
+}
+#else
 static void _cr_color_panel_chosen_cb(GObject *src, GAsyncResult *res, gpointer user_data) {
     NSColorPanel *panel = (__bridge NSColorPanel *)user_data;
     GdkRGBA *rgba = gtk_color_dialog_choose_rgba_finish(GTK_COLOR_DIALOG(src), res, NULL);
@@ -2938,6 +3106,7 @@ static void _cr_color_panel_chosen_cb(GObject *src, GAsyncResult *res, gpointer 
         }
     }
 }
+#endif
 
 @implementation NSColorPanel
 
@@ -2956,6 +3125,7 @@ static void _cr_color_panel_chosen_cb(GObject *src, GAsyncResult *res, gpointer 
 
 - (void)orderFront:(id)sender {
     (void)sender;
+#if CR_GTK == 4
     GtkColorDialog *dlg = gtk_color_dialog_new();
     gtk_color_dialog_set_with_alpha(dlg, _showsAlpha ? TRUE : FALSE);
     GdkRGBA initial = {
@@ -2966,6 +3136,19 @@ static void _cr_color_panel_chosen_cb(GObject *src, GAsyncResult *res, gpointer 
     };
     gtk_color_dialog_choose_rgba(dlg, NULL, &initial, NULL, _cr_color_panel_chosen_cb, (__bridge void *)self);
     g_object_unref(dlg);
+#else
+    GtkWidget *dlg = gtk_color_chooser_dialog_new(NULL, NULL);
+    gtk_color_chooser_set_use_alpha(GTK_COLOR_CHOOSER(dlg), _showsAlpha ? TRUE : FALSE);
+    GdkRGBA initial = {
+        (float)(_color ? _color.redComponent : 1.0),
+        (float)(_color ? _color.greenComponent : 1.0),
+        (float)(_color ? _color.blueComponent : 1.0),
+        (float)(_color ? _color.alphaComponent : 1.0)
+    };
+    gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(dlg), &initial);
+    g_signal_connect(dlg, "response", G_CALLBACK(_cr_color_panel_response_cb), (__bridge void *)self);
+    gtk_window_present(GTK_WINDOW(dlg));
+#endif
 }
 
 @end
