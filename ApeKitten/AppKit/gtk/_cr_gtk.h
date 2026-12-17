@@ -924,14 +924,79 @@ static inline GdkModifierType _cr_gtk_device_modifier_state(GdkDevice *device) {
 #endif
 }
 
+/* The pointer in the coordinates of the toplevel window widget (the space of its widgets' allocations); FALSE if it is
+   not known (no window yet, no pointer device). The point may lie outside the window. */
+static inline gboolean _cr_gtk_pointer_in_toplevel(GtkWidget *toplevel, double *x, double *y) {
+    GdkDisplay *display = gtk_widget_get_display(toplevel);
+    GdkSeat *seat = display ? gdk_display_get_default_seat(display) : NULL;
+    GdkDevice *pointer = seat ? gdk_seat_get_pointer(seat) : NULL;
+    if (!pointer) return FALSE;
+#if CR_GTK == 3
+    GdkWindow *gw = gtk_widget_get_window(toplevel);
+    if (!gw) return FALSE;
+    int ix = 0, iy = 0;
+    gdk_window_get_device_position(gw, pointer, &ix, &iy, NULL);
+    *x = ix;
+    *y = iy;
+#else
+    GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(toplevel));
+    if (!surface) return FALSE;
+    double sx = 0, sy = 0, ox = 0, oy = 0;
+    gdk_surface_get_device_position(surface, pointer, &sx, &sy, NULL);
+    gtk_native_get_surface_transform(GTK_NATIVE(toplevel), &ox, &oy);
+    *x = sx - ox;
+    *y = sy - oy;
+#endif
+    return TRUE;
+}
+
+/* The pointer on the screen (root coordinates, Y down, the top left of the screen is the origin). GTK 4 does not tell a
+   client where the pointer is on the screen (Wayland has no such thing), so there it is FALSE. */
+static inline gboolean _cr_gtk_pointer_on_screen(double *x, double *y) {
+#if CR_GTK == 3
+    GdkDisplay *display = gdk_display_get_default();
+    GdkSeat *seat = display ? gdk_display_get_default_seat(display) : NULL;
+    GdkDevice *pointer = seat ? gdk_seat_get_pointer(seat) : NULL;
+    if (!pointer) return FALSE;
+    int ix = 0, iy = 0;
+    gdk_device_get_position(pointer, NULL, &ix, &iy);
+    *x = ix;
+    *y = iy;
+    return TRUE;
+#else
+    (void)x; (void)y;
+    return FALSE;
+#endif
+}
+
+/* The pointer shape which a widget asked for with _cr_gtk_set_cursor, or that of the nearest ancestor which did; NULL if
+   none did (the name is kept on the widget on both backends) */
+static inline const char *_cr_gtk_requested_cursor_name(GtkWidget *w) {
+    for (; w; w = gtk_widget_get_parent(w)) {
+        const char *name = (const char *)g_object_get_data(G_OBJECT(w), "cr-cursor-name");
+        if (name) return name;
+    }
+    return NULL;
+}
+
 /* The pointer shape while it is over the widget; NULL for the one of the parent. A GTK 3 view has no window of its
-   own to set a cursor on, so the name is kept on the widget ("cr-cursor-name"); the input router of the toplevel
+   own to set a cursor on, so the name is only kept on the widget ("cr-cursor-name"); the input router of the toplevel
    (gtk3/CRInput.m) sets it on the toplevel's window while the pointer is over the view. */
 static inline void _cr_gtk_set_cursor(GtkWidget *w, const char *name) {
-#if CR_GTK == 3
     g_object_set_data_full(G_OBJECT(w), "cr-cursor-name", g_strdup(name), g_free);
-#else
+#if CR_GTK == 4
     gtk_widget_set_cursor_from_name(w, name);
+#endif
+}
+
+/* The cursor of the views (cursor rects, -[NSCursor set]) on top of what the widgets asked for: GTK 4 puts it on the
+   widget, name NULL gives the widget its own again. GTK 3 has the router set it on the toplevel's window. */
+static inline void _cr_gtk_set_cursor_override(GtkWidget *w, const char *name) {
+#if CR_GTK == 4
+    const char *own = (const char *)g_object_get_data(G_OBJECT(w), "cr-cursor-name");
+    gtk_widget_set_cursor_from_name(w, name ? name : own);
+#else
+    (void)w; (void)name;
 #endif
 }
 

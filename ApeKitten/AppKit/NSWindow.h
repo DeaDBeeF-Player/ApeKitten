@@ -106,6 +106,8 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
 - (void)orderFront:(id)sender;
 - (void)orderFrontRegardless;
 - (void)orderOut:(id)sender;
+/* The pointer in window coordinates, wherever the pointer is (also when no event told the window) */
+- (NSPoint)mouseLocationOutsideOfEventStream;
 - (NSPoint)convertPointFromScreen:(NSPoint)point;
 - (NSPoint)convertPointToScreen:(NSPoint)point;
 - (NSRect)convertRectFromScreen:(NSRect)rect;

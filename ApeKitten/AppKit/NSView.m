@@ -379,6 +379,9 @@ NSEvent *_CRNextEventMatchingMask(NSEventMask mask) {
         g_main_context_iteration(ctx, TRUE);
     }
     if (ownScope) _cr_tracking_end();
+    /* the event a tracking loop got is the current one until the handler it runs in returns (which puts the
+       event of the press back) */
+    else if (found) _CRSetCurrentEvent(found);
     if (getenv("APEKITTEN_DEBUG_EVENTS")) {
         fprintf(stderr, "[events] nextEventMatchingMask:0x%lx -> %s\n", (unsigned long)mask,
                 found ? [[NSString stringWithFormat:@"type %ld at %.0f,%.0f", (long)found.type,
@@ -436,6 +439,7 @@ BOOL _CRViewMouseDown(NSView *view, guint btn, int nPress, NSEventModifierFlags 
                 ([view isKindOfClass:[NSControl class]] && ![(NSControl *)view isEnabled]) ? " (disabled)" : "");
     }
     g_cr_mouse_unhandled = NO;
+    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
     if (btn == 3) {
         ev.type = NSEventTypeRightMouseDown;
         [view rightMouseDown:ev];
@@ -445,6 +449,7 @@ BOOL _CRViewMouseDown(NSView *view, guint btn, int nPress, NSEventModifierFlags 
         [view mouseDown:ev];
         _cr_tracking_end();
     }
+    _CRSetCurrentEvent(prevEvent);
     BOOL unhandled = g_cr_mouse_unhandled;
     g_cr_mouse_unhandled = NO;
     return !unhandled;
@@ -461,11 +466,15 @@ void _CRViewMouseUp(NSView *view, guint btn, int nPress, NSEventModifierFlags fl
     _CRMouseLocation = ev.locationInWindow;
     if (btn == 3) {
         ev.type = NSEventTypeRightMouseUp;
+        NSEvent *prevEvent = _CRSetCurrentEvent(ev);
         [view rightMouseUp:ev];
+        _CRSetCurrentEvent(prevEvent);
     } else {
         ev.type = NSEventTypeLeftMouseUp;
         if (_cr_queue_if_tracking(ev)) return;
+        NSEvent *prevEvent = _CRSetCurrentEvent(ev);
         [view mouseUp:ev];
+        _CRSetCurrentEvent(prevEvent);
     }
 }
 
@@ -480,7 +489,9 @@ void _CRViewMouseDragged(NSView *view, NSEventModifierFlags flags, NSPoint point
     ev.deltaX = dx;
     ev.deltaY = dy;
     if (_cr_queue_if_tracking(ev)) return;
+    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
     [view mouseDragged:ev];
+    _CRSetCurrentEvent(prevEvent);
 }
 
 /* The pointer moved over the view, no button down; also tells the owners of the view's tracking areas */
@@ -491,6 +502,7 @@ void _CRViewMouseMoved(NSView *view, NSPoint point) {
     ev.locationInWindow = point;
     _CRMouseLocation = ev.locationInWindow;
     if (_cr_queue_if_tracking(ev)) return;
+    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
     [view mouseMoved:ev];
     for (NSTrackingArea *area in [view->_trackingAreas copy]) {
         if ((area.options & NSTrackingMouseMoved) && area.owner && area.owner != view &&
@@ -498,6 +510,7 @@ void _CRViewMouseMoved(NSView *view, NSPoint point) {
             [area.owner mouseMoved:ev];
         }
     }
+    _CRSetCurrentEvent(prevEvent);
 }
 
 void _CRViewMouseEntered(NSView *view, NSPoint point) {
@@ -506,6 +519,7 @@ void _CRViewMouseEntered(NSView *view, NSPoint point) {
     ev.type = NSEventTypeMouseEntered;
     ev.locationInWindow = point;
     _CRMouseLocation = ev.locationInWindow;
+    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
     [view mouseEntered:ev];
     for (NSTrackingArea *area in [view->_trackingAreas copy]) {
         if ((area.options & NSTrackingMouseEnteredAndExited) && area.owner && area.owner != view &&
@@ -513,6 +527,7 @@ void _CRViewMouseEntered(NSView *view, NSPoint point) {
             [area.owner mouseEntered:ev];
         }
     }
+    _CRSetCurrentEvent(prevEvent);
 }
 
 void _CRViewMouseExited(NSView *view) {
@@ -520,6 +535,7 @@ void _CRViewMouseExited(NSView *view) {
     NSEvent *ev = [[NSEvent alloc] init];
     ev.window = view.window;
     ev.type = NSEventTypeMouseExited;
+    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
     [view mouseExited:ev];
     for (NSTrackingArea *area in [view->_trackingAreas copy]) {
         if ((area.options & NSTrackingMouseEnteredAndExited) && area.owner && area.owner != view &&
@@ -527,6 +543,7 @@ void _CRViewMouseExited(NSView *view) {
             [area.owner mouseExited:ev];
         }
     }
+    _CRSetCurrentEvent(prevEvent);
 }
 
 /* The wheel: GTK reports scrolling up as a negative delta; AppKit's scrollingDeltaY is positive for up (and for
@@ -539,7 +556,9 @@ BOOL _CRViewScroll(NSView *view, double dx, double dy) {
     ev.deltaX = -dx;
     ev.deltaY = -dy;
     g_cr_mouse_unhandled = NO;
+    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
     [view scrollWheel:ev];
+    _CRSetCurrentEvent(prevEvent);
     BOOL unhandled = g_cr_mouse_unhandled;
     g_cr_mouse_unhandled = NO;
     return !unhandled;
@@ -598,14 +617,20 @@ NSEvent *_CRMakeKeyEvent(NSEventType type, guint keyval, guint keycode, GdkModif
    button, and so on (NO). */
 BOOL _CRViewKeyDown(NSView *view, guint keyval, guint keycode, GdkModifierType state) {
     g_cr_key_down_unhandled = NO;
-    [view keyDown:_CRMakeKeyEvent(NSEventTypeKeyDown, keyval, keycode, state)];
+    NSEvent *ev = _CRMakeKeyEvent(NSEventTypeKeyDown, keyval, keycode, state);
+    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
+    [view keyDown:ev];
+    _CRSetCurrentEvent(prevEvent);
     BOOL unhandled = g_cr_key_down_unhandled;
     g_cr_key_down_unhandled = NO;
     return !unhandled;
 }
 
 void _CRViewKeyUp(NSView *view, guint keyval, guint keycode, GdkModifierType state) {
-    [view keyUp:_CRMakeKeyEvent(NSEventTypeKeyUp, keyval, keycode, state)];
+    NSEvent *ev = _CRMakeKeyEvent(NSEventTypeKeyUp, keyval, keycode, state);
+    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
+    [view keyUp:ev];
+    _CRSetCurrentEvent(prevEvent);
 }
 
 #if CR_GTK == 4
@@ -664,7 +689,9 @@ static void _cr_forwarded_secondary_pressed_cb(GtkGestureClick *gesture, int n_p
     ev.locationInWindow = [view _windowPointFromGtkX:out.x y:out.y];
     _CRMouseLocation = ev.locationInWindow;
     gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
+    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
     [view rightMouseDown:ev];
+    _CRSetCurrentEvent(prevEvent);
 }
 
 void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget) {
@@ -3275,10 +3302,10 @@ extern BOOL _CRPerformMenuKeyEquivalent(guint keyval, guint state);
 extern BOOL _CRRunLocalKeyMonitors(NSEvent *event);
 
 /* Escape presses the button whose key equivalent is Escape (Cancel), Return the default button */
-BOOL _CRWindowKeyPressed(NSWindow *window, GtkWidget *focus, guint keyval, guint keycode, GdkModifierType state) {
+static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, GtkWidget *focus, guint keyval, guint keycode, GdkModifierType state) {
     /* local event monitors see the key first (a shortcut field that records the next key pressed) */
     BOOL modifierOnly = (keyval >= GDK_KEY_Shift_L && keyval <= GDK_KEY_Hyper_R) || keyval == GDK_KEY_ISO_Level3_Shift;
-    if (!modifierOnly && _CRRunLocalKeyMonitors(_CRMakeKeyEvent(NSEventTypeKeyDown, keyval, keycode, state))) {
+    if (!modifierOnly && _CRRunLocalKeyMonitors(event)) {
         return YES;
     }
     if (state & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK)) {
@@ -3326,6 +3353,15 @@ BOOL _CRWindowKeyPressed(NSWindow *window, GtkWidget *focus, guint keyval, guint
     return TRUE;
 }
 
+/* The key is the current event while the window handles it (monitors, key equivalents, the buttons it presses) */
+BOOL _CRWindowKeyPressed(NSWindow *window, GtkWidget *focus, guint keyval, guint keycode, GdkModifierType state) {
+    NSEvent *ev = _CRMakeKeyEvent(NSEventTypeKeyDown, keyval, keycode, state);
+    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
+    BOOL used = _cr_window_key_pressed(window, ev, focus, keyval, keycode, state);
+    _CRSetCurrentEvent(prevEvent);
+    return used;
+}
+
 /* Mouse presses on the window pass through -[NSWindow sendEvent:] first, as in AppKit. If a window
    subclass intercepts the event without calling [super sendEvent:], the GTK sequence is claimed so child
    widgets do not also act on it. */
@@ -3342,7 +3378,9 @@ BOOL _CRWindowSendMouseDown(NSWindow *win, guint btn, int nPress, NSEventModifie
 
     BOOL prev = win->_sendEventForwardedToSuper;
     win->_sendEventForwardedToSuper = NO;
+    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
     [win sendEvent:ev];
+    _CRSetCurrentEvent(prevEvent);
     BOOL forwarded = win->_sendEventForwardedToSuper;
     win->_sendEventForwardedToSuper = prev;
     return forwarded;
@@ -3811,6 +3849,26 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
 
 - (void)orderFrontRegardless {
     [self makeKeyAndOrderFront:nil];
+}
+
+- (BOOL)_getPointerLocation:(NSPoint *)point {
+    double x = 0, y = 0;
+    GtkWidget *top = _gtkWindow;
+    if (!top || !_cr_gtk_pointer_in_toplevel(top, &x, &y)) return NO;
+    GtkWidget *root = _contentView ? [_contentView _gtkWidget] : NULL;
+    double ox, oy;
+    if (root && _cr_gtk_translate_point(top, root, x, y, &ox, &oy)) {
+        *point = NSMakePoint(ox, (CGFloat)_cr_gtk_height(root) - oy);
+    } else {
+        *point = NSMakePoint(x, (CGFloat)_cr_gtk_height(top) - y);
+    }
+    return x >= 0 && y >= 0 && x < _cr_gtk_width(top) && y < _cr_gtk_height(top);
+}
+
+- (NSPoint)mouseLocationOutsideOfEventStream {
+    NSPoint p = NSZeroPoint;
+    [self _getPointerLocation:&p];
+    return p;
 }
 
 - (NSPoint)convertPointFromScreen:(NSPoint)point {

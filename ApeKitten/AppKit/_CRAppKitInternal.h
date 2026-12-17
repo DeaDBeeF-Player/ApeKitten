@@ -171,6 +171,12 @@ extern NSWindow *_CRSheetParent(NSWindow *sheetWindow);
 /* Last pointer position in window coordinates (updated by NSView input callbacks; offscreen when left) */
 extern NSPoint _CRMouseLocation;
 
+/* The event being handled, -[NSApplication currentEvent]: the dispatch functions above make their event current for
+   the time of the handler and put the previous one back (handlers nest: a mouseDown: which tracks the pointer, a
+   menu which runs its own loop). The event is kept alive by this slot. nil outside any handler. */
+extern NSEvent *_CRCurrentEvent(void);
+extern NSEvent *_CRSetCurrentEvent(NSEvent *event); /* returns the previous one */
+
 /* Layout container behaviour, implemented in NSView.m */
 @interface NSView (CRLayout)
 - (void)_addConstraint:(NSLayoutConstraint *)constraint;
@@ -192,6 +198,9 @@ extern NSPoint _CRMouseLocation;
 
 @interface NSWindow (CRInternal)
 - (GtkWidget *)_gtkWindowWidget;
+/* The pointer in window coordinates (the content view's origin, Y up); YES if it is over the window, NO if it is
+   outside it or not known (the point is then still set when it is known) */
+- (BOOL)_getPointerLocation:(NSPoint *)point;
 @end
 
 @interface NSTextField (CRCellEditing)

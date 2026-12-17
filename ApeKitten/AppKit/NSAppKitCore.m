@@ -29,8 +29,27 @@ static NSMutableArray *g_localMonitors;
 
 NSPoint _CRMouseLocation = { -1e6, -1e6 };
 
+/* -[NSApplication currentEvent]: the event whose handler runs now (see _CRAppKitInternal.h) */
+static NSEvent *g_currentEvent;
+
+NSEvent *_CRCurrentEvent(void) { return g_currentEvent; }
+
+NSEvent *_CRSetCurrentEvent(NSEvent *event) {
+    NSEvent *previous = g_currentEvent;
+    g_currentEvent = event;
+    return previous;
+}
+
 @implementation NSEvent
+/* The pointer on the screen, Y up from the bottom of the primary monitor. GTK 4 cannot tell where the pointer is
+   outside of its windows: there it is the last position a view saw (in window coordinates), or far off after the
+   pointer left. */
 + (NSPoint)mouseLocation {
+    double x, y;
+    GdkRectangle primary;
+    if (_cr_gtk_pointer_on_screen(&x, &y) && _cr_gtk_monitor_geometry(0, &primary, NULL)) {
+        return NSMakePoint(x, (CGFloat)(primary.y + primary.height) - y);
+    }
     return _CRMouseLocation;
 }
 /* The buttons held, kept from the presses and releases the views get: the pointer device does not always report
@@ -921,6 +940,22 @@ static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *coun
     return idx == (NSUInteger)NSNotFound ? -1 : (NSInteger)idx;
 }
 
+/* Where a context menu opens (window coordinates), as AppKit has it: at the event it is given, else at the event
+   which is being handled if that is a mouse event of this window, else at the pointer if it is over the window.
+   NO: no position (the menu opens under the view). */
+static BOOL _cr_context_menu_location(NSEvent *event, NSView *view, NSPoint *at) {
+    if (!event) {
+        NSEvent *current = _CRCurrentEvent();
+        BOOL mouse = current && current.type != NSEventTypeKeyDown && current.type != NSEventTypeKeyUp;
+        if (mouse && (!current.window || current.window == view.window)) event = current;
+    }
+    if (event) {
+        *at = event.locationInWindow;
+        return YES;
+    }
+    return [view.window _getPointerLocation:at];
+}
+
 #if CR_GTK == 3
 /* GTK 3 context menu: a GtkMenu built from the same GMenuModel as the GTK 4 popover (so validation, check marks,
    accelerator labels, separators, submenus and the "cr" actions are the same code), shown at the event or under the
@@ -997,9 +1032,10 @@ static void _cr_gtk3_popup_context_menu(NSMenu *menu, NSEvent *event, NSView *vi
     g_signal_connect(gtkMenu, "deactivate", G_CALLBACK(_cr_context_menu_done_cb), &st);
     g_signal_connect(gtkMenu, "destroy", G_CALLBACK(_cr_context_menu_done_cb), &st);
 
-    if (event) {
+    NSPoint where;
+    if (_cr_context_menu_location(event, view, &where)) {
         /* at the event: the top left corner of the menu is at the point, as for a menu of GTK */
-        NSPoint at = [view _gtkPointFromViewPoint:[view convertPoint:event.locationInWindow fromView:nil]];
+        NSPoint at = [view _gtkPointFromViewPoint:[view convertPoint:where fromView:nil]];
         GdkRectangle rect = _cr_widget_rect_in_window(parent, (int)at.x, (int)at.y, 1, 1);
         gtk_menu_popup_at_rect(GTK_MENU(gtkMenu), window, &rect, GDK_GRAVITY_NORTH_WEST, GDK_GRAVITY_NORTH_WEST, trigger);
     } else {
@@ -1065,9 +1101,10 @@ static gboolean _cr_popover_cleanup_idle(gpointer user_data) {
     gtk_widget_insert_action_group(popover, "cr", G_ACTION_GROUP(group));
     gtk_widget_set_parent(popover, parent);
 
-    if (event) {
+    NSPoint where;
+    if (_cr_context_menu_location(event, view, &where)) {
         /* the popover is a child of the view's widget: give it the point in that widget's space */
-        NSPoint at = [view _gtkPointFromViewPoint:[view convertPoint:event.locationInWindow fromView:nil]];
+        NSPoint at = [view _gtkPointFromViewPoint:[view convertPoint:where fromView:nil]];
         GdkRectangle rect = { (int)at.x, (int)at.y, 1, 1 };
         gtk_popover_set_pointing_to(GTK_POPOVER(popover), &rect);
     }

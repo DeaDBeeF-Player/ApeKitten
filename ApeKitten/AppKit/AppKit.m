@@ -328,7 +328,7 @@ static void _cr_terminate_now(NSApplication *app) {
 - (NSWindow *)keyWindow { return _CRActiveWindow(); }
 - (NSArray<NSWindow *> *)windows { return @[]; }
 - (NSAppearance *)effectiveAppearance { return [NSAppearance currentAppearance]; }
-- (NSEvent *)currentEvent { return nil; }
+- (NSEvent *)currentEvent { return _CRCurrentEvent(); }
 - (BOOL)isActive { return YES; }
 static void _cr_about_destroyed_cb(GtkWidget *widget, gpointer user_data) {
     (void)widget;
