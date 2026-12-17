@@ -1925,8 +1925,8 @@ static BOOL pointer_grabbed(void) {
 }
 
 static void test_popover_keeps_grab_after_dropdown(void) {
-    /* the list of a GtkDropDown is a popover inside it, and the popup button of GTK 3 has none */
-    CR_GTK_TEST_SKIP_ON_GTK3("6.3", "GTK4 only: the drop down's own popover");
+    /* the list of a GtkDropDown is a popover inside it; on GTK 3 the list is a GtkMenu, which holds a grab of its own
+       while it is open and must give the popover's grab back when it closes */
     [NSApplication sharedApplication];
     NSWindow *window = sheet_test_window();
     NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
@@ -1942,19 +1942,26 @@ static void test_popover_keeps_grab_after_dropdown(void) {
     popover.contentViewController = controller;
     [popover showRelativeToRect:NSZeroRect ofView:view preferredEdge:NSRectEdgeMaxY];
     pump_events(30);
+#if CR_GTK == 4
     ASSERT_TRUE(pointer_grabbed());
+#endif
 
     GtkWidget *dropdown = [popup _gtkWidget];
-    GtkWidget *list = _cr_gtk_test_find(dropdown, _CR_TEST_POPOVER);
-    ASSERT_TRUE(list != NULL);
-    _cr_gtk_test_popover_popup(list);
+    _cr_gtk_test_popup_open(dropdown);
     pump_events(30);
-    ASSERT_TRUE(_cr_gtk_test_mapped(list));
-    _cr_gtk_test_popover_popdown(list);
+    ASSERT_TRUE(_cr_gtk_test_popup_showing(dropdown));
+    _cr_gtk_test_popup_close(dropdown);
     pump_events(30);
+    ASSERT_TRUE(!_cr_gtk_test_popup_showing(dropdown));
 
-    /* without the grab, clicks outside no longer close the popover */
+    /* without the grab, clicks outside no longer close the popover. (GTK 3: the NSPopover is a modal widget grab, not
+       a pointer grab of the seat, which is 6.6; here the menu must leave the popover and the button as they were,
+       and release its own pointer grab) */
+#if CR_GTK == 4
     ASSERT_TRUE(pointer_grabbed());
+#else
+    ASSERT_TRUE(!pointer_grabbed());
+#endif
     ASSERT_TRUE(popover.shown);
     ASSERT_TRUE(_cr_gtk_test_mapped(dropdown));
 
@@ -1962,6 +1969,155 @@ static void test_popover_keeps_grab_after_dropdown(void) {
     pump_events(30);
     ASSERT_TRUE(!popover.shown);
     ASSERT_TRUE(!pointer_grabbed());
+}
+
+@interface TestPopupTarget : NSObject
+@property (nonatomic, assign) int actions;
+@property (nonatomic, weak) id lastSender;
+@end
+
+@implementation TestPopupTarget
+- (void)popupAction:(id)sender {
+    self.actions++;
+    self.lastSender = sender;
+}
+@end
+
+static void test_popup_button_selection_and_actions(void) {
+    [NSApplication sharedApplication];
+    NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 150, 30)];
+    TestPopupTarget *target = [TestPopupTarget new];
+    popup.target = target;
+    popup.action = @selector(popupAction:);
+    GtkWidget *widget = [popup _gtkWidget];
+
+    /* no items: nothing selected */
+    ASSERT_EQ(popup.numberOfItems, 0);
+    ASSERT_EQ(popup.indexOfSelectedItem, -1);
+    ASSERT_TRUE(popup.titleOfSelectedItem == nil);
+    ASSERT_TRUE(popup.selectedItem == nil);
+
+    /* the first item is selected by itself; changes made by the program send no action */
+    [popup addItemWithTitle:@"None"];
+    [popup addItemsWithTitles:@[ @"Folders", @"Tracks", @"Folders and tracks" ]];
+    ASSERT_EQ(popup.numberOfItems, 4);
+    ASSERT_EQ(popup.indexOfSelectedItem, 0);
+    ASSERT_STR_EQ([popup.titleOfSelectedItem UTF8String], "None");
+    ASSERT_STR_EQ([popup.selectedItem.title UTF8String], "None");
+    ASSERT_STR_EQ([[popup itemAtIndex:3].title UTF8String], "Folders and tracks");
+    ASSERT_TRUE([popup itemAtIndex:4] == nil);
+    ASSERT_EQ((NSInteger)popup.itemArray.count, 4);
+    [popup selectItemAtIndex:2];
+    ASSERT_EQ(popup.indexOfSelectedItem, 2);
+    [popup selectItemWithTitle:@"Folders"];
+    ASSERT_EQ(popup.indexOfSelectedItem, 1);
+    [popup selectItemAtIndex:9]; /* out of range: unchanged */
+    ASSERT_EQ(popup.indexOfSelectedItem, 1);
+    ASSERT_EQ(target.actions, 0);
+
+    /* a choice made by the user sends the action once, with the popup button as the sender */
+    _cr_gtk_test_popup_choose(widget, 3);
+    pump_events(5);
+    ASSERT_EQ(popup.indexOfSelectedItem, 3);
+    ASSERT_STR_EQ([popup.titleOfSelectedItem UTF8String], "Folders and tracks");
+    ASSERT_EQ(target.actions, 1);
+    ASSERT_TRUE(target.lastSender == popup);
+
+    /* the same choice again changes nothing, no second action */
+    _cr_gtk_test_popup_choose(widget, 3);
+    pump_events(5);
+    ASSERT_EQ(target.actions, 1);
+
+    /* removing all items and adding again: nothing selected, then the first item, no action */
+    [popup removeAllItems];
+    ASSERT_EQ(popup.numberOfItems, 0);
+    ASSERT_EQ(popup.indexOfSelectedItem, -1);
+    [popup addItemWithTitle:@"ALSA"];
+    [popup addItemWithTitle:@"PulseAudio"];
+    ASSERT_EQ(popup.indexOfSelectedItem, 0);
+    ASSERT_EQ(target.actions, 1);
+}
+
+static void test_popup_button_list_opens_and_closes(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = sheet_test_window();
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 100)];
+    window.contentView = content;
+    NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(10, 10, 150, 28)];
+    [popup addItemsWithTitles:@[ @"one", @"two", @"three" ]];
+    [content addSubview:popup];
+    [window makeKeyAndOrderFront:nil];
+    [window makeFirstResponder:content];
+    pump_events(20);
+
+    GtkWidget *widget = [popup _gtkWidget];
+    NSResponder *before = window.firstResponder;
+    ASSERT_TRUE(!_cr_gtk_test_popup_showing(widget));
+    _cr_gtk_test_popup_open(widget);
+    pump_events(20);
+    ASSERT_TRUE(_cr_gtk_test_popup_showing(widget));
+    /* the list does not take the first responder away from the window's view */
+    ASSERT_TRUE(window.firstResponder == before);
+    _cr_gtk_test_popup_close(widget);
+    pump_events(20);
+    ASSERT_TRUE(!_cr_gtk_test_popup_showing(widget));
+    ASSERT_TRUE(window.firstResponder == before);
+    ASSERT_EQ(popup.indexOfSelectedItem, 0);
+    [window orderOut:nil];
+}
+
+static void test_popup_button_baseline_and_width(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0.0, 0.0, 480.0, 140.0)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 480, 140)];
+    window.contentView = content;
+    NSTextField *label = [NSTextField labelWithString:@"Show album art in media library:"];
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    popup.translatesAutoresizingMaskIntoConstraints = NO;
+    [popup addItemsWithTitles:@[ @"None", @"Folders", @"Tracks", @"Folders and tracks" ]];
+    [popup selectItemAtIndex:1];
+    [content addSubview:label];
+    [content addSubview:popup];
+    [NSLayoutConstraint activateConstraints:@[
+        [label.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20],
+        [label.topAnchor constraintEqualToAnchor:content.topAnchor constant:20],
+        [popup.leadingAnchor constraintEqualToAnchor:label.trailingAnchor constant:8],
+        [popup.firstBaselineAnchor constraintEqualToAnchor:label.firstBaselineAnchor],
+    ]];
+    [window makeKeyAndOrderFront:nil];
+    pump_events(20);
+
+    GtkWidget *widget = [popup _gtkWidget];
+    int natH = 0, natBase = -1;
+    _cr_gtk_measure_baseline(widget, GTK_ORIENTATION_VERTICAL, -1, NULL, &natH, NULL, &natBase);
+    ASSERT_TRUE(natH > 0);
+    /* the popup button has a baseline of its own to give to the solver, inside its height */
+    int base = _cr_popup_list_baseline(widget, natH);
+    ASSERT_TRUE(base > 0 && base < natH);
+    /* and the label and the text of the popup button are on one line, within a pixel */
+    ASSERT_DOUBLE_EQ(_cr_gtk_test_first_baseline_y([label _gtkWidget]), _cr_gtk_test_first_baseline_y(widget), 1.0);
+
+    /* the size follows the longest item (GTK 3's combo box) */
+    NSPopUpButton *shortPopup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect];
+    [shortPopup addItemsWithTitles:@[ @"A", @"B" ]];
+    NSPopUpButton *longPopup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect];
+    [longPopup addItemsWithTitles:@[ @"A", @"A very long item title of the popup list" ]];
+    [longPopup selectItemAtIndex:1];
+    int shortW = _cr_gtk_test_natural_width([shortPopup _gtkWidget]);
+    int longW = _cr_gtk_test_natural_width([longPopup _gtkWidget]);
+    ASSERT_TRUE(shortW > 0);
+#if CR_GTK == 3
+    /* (GTK 4: the drop down's width does not depend on its items before it is shown) */
+    ASSERT_TRUE(longW > shortW + 100);
+    ASSERT_TRUE([longPopup fittingSize].width >= longW - 1); /* what the solver uses as the intrinsic width */
+    ASSERT_TRUE([longPopup fittingSize].width > [shortPopup fittingSize].width + 100);
+#endif
+    ASSERT_TRUE(_cr_gtk_test_natural_width(widget) >= _cr_gtk_test_text_width(widget)); /* "Wxyz Wxyz" fits */
+    [window orderOut:nil];
 }
 
 /* A widget's controller: two of these are two widgets of the same kind */
@@ -2719,6 +2875,9 @@ void run_appkit_tests(void) {
     RUN_TEST(test_popover_positioning_rect);
     RUN_TEST(test_popover_shows_when_there_is_no_room);
     RUN_TEST(test_popover_keeps_grab_after_dropdown);
+    RUN_TEST(test_popup_button_selection_and_actions);
+    RUN_TEST(test_popup_button_list_opens_and_closes);
+    RUN_TEST(test_popup_button_baseline_and_width);
     RUN_TEST(test_context_menu_action_follows_responder_chain);
     RUN_TEST(test_context_menu_submenus_with_equal_titles);
     RUN_TEST(test_context_menu_keeps_first_responder);

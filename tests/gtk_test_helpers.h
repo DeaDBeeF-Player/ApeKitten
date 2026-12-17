@@ -232,6 +232,7 @@ static inline gboolean _cr_gtk_test_bounds(GtkWidget *w, GtkWidget *target, doub
 static inline double _cr_gtk_test_first_baseline_y(GtkWidget *w) {
     int natH = 0, natBase = -1;
     _cr_gtk_measure_baseline(w, GTK_ORIENTATION_VERTICAL, -1, NULL, &natH, NULL, &natBase);
+    if (natBase < 0) natBase = _cr_popup_list_baseline(w, natH); /* a popup button reports none itself */
     double x, y, width, height;
     if (!_cr_gtk_test_bounds(w, _cr_gtk_toplevel(w), &x, &y, &width, &height)) return -1000.0;
     return y + natBase + (height - natH) / 2.0;
@@ -842,6 +843,48 @@ static inline GtkWidget *_cr_gtk_test_menu_submenu_page(GtkWidget *menu, GtkWidg
 static inline gboolean _cr_gtk_test_pointer_grabbed(void) {
     GdkDisplay *display = gdk_display_get_default();
     return gdk_display_device_is_grabbed(display, gdk_seat_get_pointer(gdk_display_get_default_seat(display)));
+}
+
+/* --- Popup button --- */
+
+/* The user chooses item index in the popup list: the widget's own selection change, which sends the action
+   (GTK 3: GtkComboBox "changed"; GTK 4: GtkDropDown "notify::selected"). Used when the program is not changing it. */
+static inline void _cr_gtk_test_popup_choose(GtkWidget *popup, int index) {
+#if CR_GTK == 3
+    gtk_combo_box_set_active(GTK_COMBO_BOX(popup), index);
+#else
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(popup), (guint)index);
+#endif
+}
+
+/* Opens the popup list of a popup button as a click or a key would, and closes it. The list is a GtkMenu (GTK 3) or a
+   popover (GTK 4). */
+static inline void _cr_gtk_test_popup_open(GtkWidget *popup) {
+#if CR_GTK == 3
+    gtk_combo_box_popup(GTK_COMBO_BOX(popup));
+#else
+    _cr_gtk_test_popover_popup(_cr_gtk_test_find(popup, _CR_TEST_POPOVER));
+#endif
+}
+
+static inline void _cr_gtk_test_popup_close(GtkWidget *popup) {
+#if CR_GTK == 3
+    gtk_combo_box_popdown(GTK_COMBO_BOX(popup));
+#else
+    _cr_gtk_test_popover_popdown(_cr_gtk_test_find(popup, _CR_TEST_POPOVER));
+#endif
+}
+
+/* Whether the popup list is showing */
+static inline gboolean _cr_gtk_test_popup_showing(GtkWidget *popup) {
+#if CR_GTK == 3
+    gboolean showing = FALSE;
+    g_object_get(popup, "popup-shown", &showing, NULL);
+    return showing;
+#else
+    GtkWidget *list = _cr_gtk_test_find(popup, _CR_TEST_POPOVER);
+    return list != NULL && gtk_widget_get_mapped(list);
+#endif
 }
 
 #endif /* APEKITTEN_GTK_TEST_HELPERS_H */
