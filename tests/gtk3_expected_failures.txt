@@ -5,5 +5,3 @@
 # which passes is an "unexpected pass" and counts as a failure, so a fixed test cannot stay on the list.
 #
 # Tests which are skipped on GTK3 (SKIP_TEST, not listed here) name their plan item in the skip message.
-
-test_table_context_menu_and_cell_editing 6.5 the table cannot edit a cell in place (the secondary click part passes since 6.1)

@@ -429,6 +429,28 @@ static inline int _cr_gtk_test_click_gestures_in_phase(GtkWidget *w, GtkPropagat
     return pc.count;
 }
 
+/* Whether the pointer reaches an entry (a click puts the caret there) or goes through it to what is below: the table
+   cells which are not being edited are inert. GTK 4 puts the entry's own click gesture to sleep (no phase) and it
+   listens (bubble phase) when the entry is live; GTK 3 cannot list the controllers of an entry, so the windows of the
+   entry (its text area is a child window of its parent's) are asked whether they are pass-through. */
+static inline gboolean _cr_gtk_test_entry_takes_pointer(GtkWidget *entry) {
+#if CR_GTK == 3
+    GdkWindow *win = gtk_widget_get_window(entry);
+    gboolean found = FALSE, takes = FALSE;
+    for (GList *l = win ? gdk_window_peek_children(win) : NULL; l; l = l->next) {
+        gpointer owner = NULL;
+        gdk_window_get_user_data(l->data, &owner);
+        if (owner == (gpointer)entry) {
+            found = TRUE;
+            if (!gdk_window_get_pass_through(l->data)) takes = TRUE;
+        }
+    }
+    return found ? takes : TRUE;
+#else
+    return _cr_gtk_test_click_gestures_in_phase(entry, CR_TEST_PHASE_BUBBLE) == 1;
+#endif
+}
+
 /* A click gesture reports a press / release of one click at (x, y) in the coordinates of its widget */
 static inline void _cr_gtk_test_emit_pressed(GObject *gesture, double x, double y) {
     g_signal_emit_by_name(gesture, "pressed", 1, x, y);

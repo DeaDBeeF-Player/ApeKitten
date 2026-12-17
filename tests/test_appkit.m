@@ -2003,14 +2003,12 @@ static void test_table_context_menu_and_cell_editing(void) {
     /* -editColumn:row:withEvent:select: puts the cell into editing */
     GtkWidget *cell = _cr_gtk_first_child(_cr_gtk_test_list_row_child(row));
     ASSERT_TRUE(!_cr_gtk_test_editable(cell));
-    /* GtkEntry's own click gesture claims a press on the entry, and the list would not select the row: it only
-       listens while the cell is being edited */
-    ASSERT_EQ(_cr_gtk_test_click_gestures_in_phase(cell, CR_TEST_PHASE_NONE), 1);
-    ASSERT_EQ(_cr_gtk_test_click_gestures_in_phase(cell, CR_TEST_PHASE_BUBBLE), 0);
+    /* GtkEntry's own click handling claims a press on the entry, and the list would not select the row: the entry
+       only takes the pointer while the cell is being edited */
+    ASSERT_TRUE(!_cr_gtk_test_entry_takes_pointer(cell));
     [tv editColumn:0 row:2 withEvent:nil select:YES];
     ASSERT_TRUE(_cr_gtk_test_editable(cell));
-    ASSERT_EQ(_cr_gtk_test_click_gestures_in_phase(cell, CR_TEST_PHASE_BUBBLE), 1);
-    ASSERT_EQ(_cr_gtk_test_click_gestures_in_phase(cell, CR_TEST_PHASE_NONE), 0);
+    ASSERT_TRUE(_cr_gtk_test_entry_takes_pointer(cell));
     ASSERT_TRUE(_cr_gtk_focus_within(cell));
 
     /* values changed after -reloadData, in the same event, are shown */
@@ -2022,6 +2020,198 @@ static void test_table_context_menu_and_cell_editing(void) {
     ASSERT_STR_EQ(_cr_gtk_editable_get_text(cell), "changed");
     [window orderOut:nil];
 }
+
+/* A data source which counts the values it is given */
+@interface TestCellEditDS : TestEditableTableDS
+@property (nonatomic, assign) int sets;
+@end
+
+@implementation TestCellEditDS
+- (void)tableView:(NSTableView *)tableView setObjectValue:(id)object forTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row {
+    self.sets++;
+    [super tableView:tableView setObjectValue:object forTableColumn:tableColumn row:row];
+}
+@end
+
+/* A table of three editable rows in a shown window */
+typedef struct {
+    NSWindow *window;
+    TestCellEditDS *ds;
+    NSTableView *table;
+    GtkWidget *list;
+} CellEditFixture;
+
+static CellEditFixture cell_edit_fixture(void) {
+    CellEditFixture f;
+    f.window = sheet_test_window();
+    f.ds = [TestCellEditDS new];
+    f.ds.rows = [@[ @"one", @"two", @"three" ] mutableCopy];
+    f.table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    NSTableColumn *col = [[NSTableColumn alloc] initWithIdentifier:@"value"];
+    col.editable = YES;
+    [f.table addTableColumn:col];
+    f.table.dataSource = f.ds;
+    f.window.contentView = f.table;
+    [f.window makeKeyAndOrderFront:nil];
+    pump_events(20);
+    f.list = _cr_gtk_test_find([f.table _gtkWidget], _CR_TEST_LIST_BOX);
+    return f;
+}
+
+static GtkWidget *cell_edit_field(CellEditFixture f, int row) {
+    return _cr_gtk_first_child(_cr_gtk_test_list_row_child(_cr_gtk_test_list_row(f.list, row)));
+}
+
+/* Editing a cell: the text goes to the data source on Return, Escape puts the old text back, leaving the cell (another
+   cell, another row, the focus) keeps what was typed, and only the cell being edited is live */
+static void test_table_cell_editing_ends(void) {
+    [NSApplication sharedApplication];
+    CellEditFixture f = cell_edit_fixture();
+    GtkWidget *c0 = cell_edit_field(f, 0), *c1 = cell_edit_field(f, 1), *c2 = cell_edit_field(f, 2);
+
+    /* Return commits */
+    [f.table editColumn:0 row:1 withEvent:nil select:YES];
+    ASSERT_TRUE(_cr_gtk_test_editable(c1));
+    ASSERT_TRUE(_cr_gtk_test_entry_takes_pointer(c1));
+    _cr_gtk_test_type_text(c1, "!");
+    ASSERT_STR_EQ(_cr_gtk_editable_get_text(c1), "two!");
+    ASSERT_EQ(f.ds.sets, 0); /* nothing is written while typing */
+    _cr_gtk_test_activate(c1);
+    ASSERT_EQ(f.ds.sets, 1);
+    ASSERT_STR_EQ([f.ds.rows[1] UTF8String], "two!");
+    ASSERT_TRUE(!_cr_gtk_test_editable(c1));
+    ASSERT_TRUE(!_cr_gtk_test_entry_takes_pointer(c1));
+    ASSERT_TRUE(!_cr_gtk_focus_within(c1));
+
+    /* Escape puts the old text back and writes nothing */
+    [f.table editColumn:0 row:2 withEvent:nil select:YES];
+    ASSERT_TRUE(_cr_gtk_test_editable(c2));
+    _cr_gtk_test_type_text(c2, "?");
+    ASSERT_TRUE(_cr_gtk_test_key_press_handled(c2, GDK_KEY_Escape, 9));
+    ASSERT_STR_EQ(_cr_gtk_editable_get_text(c2), "three");
+    ASSERT_EQ(f.ds.sets, 1);
+    ASSERT_TRUE(!_cr_gtk_test_editable(c2));
+    ASSERT_TRUE(!_cr_gtk_test_entry_takes_pointer(c2));
+
+    /* editing another cell ends the first one and keeps its text */
+    [f.table editColumn:0 row:0 withEvent:nil select:YES];
+    _cr_gtk_test_type_text(c0, "a");
+    [f.table editColumn:0 row:2 withEvent:nil select:YES];
+    ASSERT_EQ(f.ds.sets, 2);
+    ASSERT_STR_EQ([f.ds.rows[0] UTF8String], "onea");
+    ASSERT_TRUE(!_cr_gtk_test_editable(c0));
+    ASSERT_TRUE(_cr_gtk_test_editable(c2));
+    ASSERT_TRUE(_cr_gtk_test_entry_takes_pointer(c2));
+    ASSERT_TRUE(!_cr_gtk_test_entry_takes_pointer(c0));
+
+    /* losing the keyboard focus ends it too (another control, the window) */
+    _cr_gtk_test_type_text(c2, "b");
+    gtk_window_set_focus(GTK_WINDOW(WIN_WIDGET(f.window)), NULL);
+    ASSERT_EQ(f.ds.sets, 3);
+    ASSERT_STR_EQ([f.ds.rows[2] UTF8String], "threeb");
+    ASSERT_TRUE(!_cr_gtk_test_editable(c2));
+
+    /* selecting another row ends it (after the list has settled its selection) */
+    _cr_gtk_test_list_select(f.list, 1);
+    [f.table editColumn:0 row:1 withEvent:nil select:YES];
+    _cr_gtk_test_type_text(c1, "c");
+    _cr_gtk_test_list_select(f.list, 0);
+    pump_events(5);
+    ASSERT_TRUE(!_cr_gtk_test_editable(c1));
+    ASSERT_EQ(f.ds.sets, 4);
+    ASSERT_STR_EQ([f.ds.rows[1] UTF8String], "two!c");
+    [f.window orderOut:nil];
+}
+
+#if CR_GTK == 3
+/* The click on a cell, with real events: the first click selects the row (the cell is inert, the pointer goes through
+   it to the list), a second click without moving on the text of the selected row edits it; a click anywhere else ends
+   the edit and keeps the text; Return on the selected row edits its cell; Escape cancels */
+static void test_table_cell_click_edits_the_selected_row(void) {
+    [NSApplication sharedApplication];
+    CellEditFixture f = cell_edit_fixture();
+    GtkWidget *win = WIN_WIDGET(f.window);
+    GtkWidget *c1 = cell_edit_field(f, 1), *c2 = cell_edit_field(f, 2);
+    double bx, by1, by2, bw, bh;
+    ASSERT_TRUE(_cr_gtk_test_bounds(_cr_gtk_test_list_row(f.list, 1), f.list, &bx, &by1, &bw, &bh));
+    ASSERT_TRUE(_cr_gtk_test_bounds(_cr_gtk_test_list_row(f.list, 2), f.list, &bx, &by2, &bw, &bh));
+    double y1 = by1 + bh / 2.0, y2 = by2 + bh / 2.0;
+
+    /* the first click selects, and the list got it (the entry did not take it) */
+    _cr_gtk_test_press(f.list, 20.0, y1, GDK_BUTTON_PRIMARY, 1, 0);
+    _cr_gtk_test_release(f.list, 20.0, y1, GDK_BUTTON_PRIMARY, 0);
+    pump_events(10);
+    ASSERT_TRUE(gtk_list_box_row_is_selected(GTK_LIST_BOX_ROW(_cr_gtk_test_list_row(f.list, 1))));
+    ASSERT_TRUE(!_cr_gtk_test_editable(c1));
+
+    /* a click with Shift or Control is a selection click */
+    _cr_gtk_test_advance_time(1000);
+    _cr_gtk_test_press(f.list, 20.0, y1, GDK_BUTTON_PRIMARY, 1, GDK_CONTROL_MASK);
+    _cr_gtk_test_release(f.list, 20.0, y1, GDK_BUTTON_PRIMARY, GDK_CONTROL_MASK);
+    pump_events(10);
+    ASSERT_TRUE(!_cr_gtk_test_editable(c1));
+    _cr_gtk_test_list_select(f.list, 1);
+
+    /* a press which turns into a drag does not edit */
+    _cr_gtk_test_advance_time(1000);
+    _cr_gtk_test_press(f.list, 20.0, y1, GDK_BUTTON_PRIMARY, 1, 0);
+    _cr_gtk_test_release(f.list, 60.0, y1 + 1.0, GDK_BUTTON_PRIMARY, 0);
+    pump_events(10);
+    ASSERT_TRUE(!_cr_gtk_test_editable(c1));
+
+    /* the second click edits, with the whole text selected and the focus in the cell */
+    _cr_gtk_test_advance_time(1000);
+    _cr_gtk_test_press(f.list, 20.0, y1, GDK_BUTTON_PRIMARY, 1, 0);
+    _cr_gtk_test_release(f.list, 20.0, y1, GDK_BUTTON_PRIMARY, 0);
+    pump_events(10);
+    ASSERT_TRUE(_cr_gtk_test_editable(c1));
+    ASSERT_TRUE(_cr_gtk_test_entry_takes_pointer(c1));
+    ASSERT_TRUE(_cr_gtk_focus_within(c1));
+    ASSERT_TRUE(f.window.firstResponder != f.window);
+
+    /* a click into the text being edited stays in the editor (the caret goes there) */
+    _cr_gtk_test_advance_time(1000);
+    _cr_gtk_test_press(c1, 10.0, 5.0, GDK_BUTTON_PRIMARY, 1, 0);
+    _cr_gtk_test_release(c1, 10.0, 5.0, GDK_BUTTON_PRIMARY, 0);
+    pump_events(5);
+    ASSERT_TRUE(_cr_gtk_test_editable(c1));
+
+    /* typing and a click on another row end the edit and keep the text */
+    _cr_gtk_test_type_text(c1, "!");
+    _cr_gtk_test_advance_time(1000);
+    _cr_gtk_test_press(f.list, 20.0, y2, GDK_BUTTON_PRIMARY, 1, 0);
+    _cr_gtk_test_release(f.list, 20.0, y2, GDK_BUTTON_PRIMARY, 0);
+    pump_events(10);
+    ASSERT_TRUE(!_cr_gtk_test_editable(c1));
+    ASSERT_EQ(f.ds.sets, 1);
+    ASSERT_STR_EQ([f.ds.rows[1] UTF8String], "two!");
+    ASSERT_TRUE(gtk_list_box_row_is_selected(GTK_LIST_BOX_ROW(_cr_gtk_test_list_row(f.list, 2))));
+    ASSERT_TRUE(!_cr_gtk_test_editable(c2));
+
+    /* Return on the list with a selected row edits its cell; typing and Escape put the old text back */
+    gtk_widget_grab_focus(f.list);
+    pump_events(5);
+    ASSERT_TRUE(_cr_gtk_test_window_key(win, GDK_KEY_Return, 36, 0));
+    ASSERT_TRUE(_cr_gtk_test_editable(c2));
+    _cr_gtk_test_type_text(c2, "?");
+    _cr_gtk_test_window_key(win, GDK_KEY_Escape, 9, 0);
+    ASSERT_TRUE(!_cr_gtk_test_editable(c2));
+    ASSERT_STR_EQ(_cr_gtk_editable_get_text(c2), "three");
+    ASSERT_EQ(f.ds.sets, 1);
+
+    /* a click on another cell (not the cell being edited) ends an edit */
+    [f.table editColumn:0 row:2 withEvent:nil select:YES];
+    _cr_gtk_test_type_text(c2, "x");
+    _cr_gtk_test_advance_time(1000);
+    _cr_gtk_test_press(f.list, 20.0, y1, GDK_BUTTON_PRIMARY, 1, 0);
+    _cr_gtk_test_release(f.list, 20.0, y1, GDK_BUTTON_PRIMARY, 0);
+    pump_events(10);
+    ASSERT_TRUE(!_cr_gtk_test_editable(c2));
+    ASSERT_EQ(f.ds.sets, 2);
+    ASSERT_STR_EQ([f.ds.rows[2] UTF8String], "threex");
+    [f.window orderOut:nil];
+}
+#endif
 
 /* An image view which notes a secondary click, and shows no menu (that would wait for the user) */
 @interface TestMenuImageView : NSImageView
@@ -3918,6 +4108,10 @@ void run_appkit_tests(void) {
     RUN_TEST(test_nsalert_sheet);
     RUN_TEST(test_nsalert_suppression_button);
     RUN_TEST(test_table_context_menu_and_cell_editing);
+    RUN_TEST(test_table_cell_editing_ends);
+#if CR_GTK == 3
+    RUN_TEST(test_table_cell_click_edits_the_selected_row);
+#endif
     RUN_TEST(test_image_view_context_menu);
     RUN_TEST(test_table_last_column_fills_the_table);
     RUN_TEST(test_popover_positioning_rect);
