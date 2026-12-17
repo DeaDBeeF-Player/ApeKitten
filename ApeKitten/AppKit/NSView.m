@@ -2627,6 +2627,46 @@ extern NSWindow *_cr_window_for_widget(GtkWidget *widget);
     }
 }
 
+/* A control's font is a CSS rule of its own on its widget (family when it is not the system font, absolute size,
+   bold or normal). CSS font properties are inherited, so it reaches whatever text the widget shows: a label, the
+   text of an entry, the label inside a button, however GTK builds them and whenever they are replaced. Without a
+   font the rule is removed and the widget has the application default (13 px). */
+static void _cr_widget_apply_font(GtkWidget *w, NSFont *font) {
+    if (!w) return;
+    GtkStyleContext *sc = gtk_widget_get_style_context(w);
+    GtkCssProvider *old = (GtkCssProvider *)g_object_get_data(G_OBJECT(w), "cr-font-provider");
+    if (old) {
+        gtk_style_context_remove_provider(sc, GTK_STYLE_PROVIDER(old));
+        g_object_set_data(G_OBJECT(w), "cr-font-provider", NULL); /* releases the provider */
+    }
+    if (!font) return;
+    GString *css = g_string_new("* { ");
+    NSString *family = font.fontName;
+    if (family.length > 0 && ![family isEqualToString:_CRSystemFontFamily()]) {
+        /* a family name is data: keep quotes and backslashes out of the rule */
+        NSString *clean = [[family stringByReplacingOccurrencesOfString:@"\"" withString:@""]
+                           stringByReplacingOccurrencesOfString:@"\\" withString:@""];
+        g_string_append_printf(css, "font-family: \"%s\"; ", [clean UTF8String]);
+    }
+    g_string_append_printf(css, "font-size: %gpx; font-weight: %s; }", (double)font.pointSize,
+                           font.isBold ? "bold" : "normal");
+    GtkCssProvider *provider = gtk_css_provider_new();
+    gtk_css_provider_load_from_string(provider, css->str);
+    g_string_free(css, TRUE);
+    gtk_style_context_add_provider(sc, GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+    g_object_set_data_full(G_OBJECT(w), "cr-font-provider", provider, g_object_unref);
+}
+
+- (void)_applyFont {
+    _cr_widget_apply_font(_gtkWidget, _font);
+    if (_gtkWidget) gtk_widget_queue_resize(_gtkWidget);
+}
+
+- (void)setFont:(NSFont *)font {
+    _font = font;
+    [self _applyFont];
+}
+
 - (float)floatValue { return (float)self.doubleValue; }
 - (void)setFloatValue:(float)floatValue { self.doubleValue = (double)floatValue; }
 - (NSInteger)integerValue { return (NSInteger)self.doubleValue; }

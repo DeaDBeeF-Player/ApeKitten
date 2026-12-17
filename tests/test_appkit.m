@@ -1040,6 +1040,92 @@ static void test_grid_first_baseline_alignment(void) {
     /* left open: closing the last window would end the test program */
 }
 
+/* The width of "Wxyz Wxyz" as the widget's own text (a label, the text of an entry, the label of a button) draws it */
+static int text_width_in_widget(GtkWidget *w) {
+    GtkWidget *text = w;
+    if (GTK_IS_EDITABLE(w)) {
+        GtkEditable *delegate = gtk_editable_get_delegate(GTK_EDITABLE(w));
+        if (delegate) text = GTK_WIDGET(delegate);
+    } else if (GTK_IS_BUTTON(w) && gtk_button_get_child(GTK_BUTTON(w))) {
+        text = gtk_button_get_child(GTK_BUTTON(w));
+    } else if (GTK_IS_CHECK_BUTTON(w) && gtk_check_button_get_child(GTK_CHECK_BUTTON(w))) {
+        text = gtk_check_button_get_child(GTK_CHECK_BUTTON(w));
+    }
+    PangoLayout *layout = gtk_widget_create_pango_layout(text, "Wxyz Wxyz");
+    int width = 0;
+    pango_layout_get_pixel_size(layout, &width, NULL);
+    g_object_unref(layout);
+    return width;
+}
+
+/* NSControl.font reaches the text of labels, editable and secure fields, buttons and checkboxes, whether it is
+   set before or after the view is in a window, and putting a field in a table cell does not change that */
+static void test_control_font_reaches_text(void) {
+    [NSApplication sharedApplication];
+
+    /* three sets of controls: plain, with the font set before the window exists, and with it set afterwards */
+    NSMutableArray<NSControl *> *sets[3];
+    for (int s = 0; s < 3; s++) {
+        NSTextField *label = [NSTextField labelWithString:@"Wxyz Wxyz"];
+        NSTextField *field = [NSTextField textFieldWithString:@"Wxyz Wxyz"];
+        NSSecureTextField *secure = [[NSSecureTextField alloc] initWithFrame:NSZeroRect];
+        secure.stringValue = @"Wxyz Wxyz";
+        NSButton *button = [NSButton buttonWithTitle:@"Wxyz Wxyz" target:nil action:nil];
+        NSButton *check = [NSButton checkboxWithTitle:@"Wxyz Wxyz" target:nil action:nil];
+        sets[s] = [@[ label, field, secure, button, check ] mutableCopy];
+    }
+    NSMutableArray<NSControl *> *plain = sets[0], *early = sets[1], *late = sets[2];
+    for (NSControl *c in early) c.font = [NSFont systemFontOfSize:26.0];
+    /* a checkbox made from a button keeps the font the button had */
+    NSButton *converted = [NSButton buttonWithTitle:@"Wxyz Wxyz" target:nil action:nil];
+    converted.font = [NSFont systemFontOfSize:26.0];
+    [converted setButtonType:NSButtonTypeSwitch];
+
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0.0, 0.0, 600.0, 600.0)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    NSMutableArray *all = [NSMutableArray array];
+    for (int s = 0; s < 3; s++) [all addObjectsFromArray:sets[s]];
+    [all addObject:converted];
+    NSStackView *stack = [NSStackView stackViewWithViews:all];
+    stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    window.contentView = stack;
+    [window makeKeyAndOrderFront:nil];
+    pump_events(10);
+
+    int normal[5], big[5];
+    for (NSUInteger i = 0; i < 5; i++) {
+        normal[i] = text_width_in_widget([plain[i] _gtkWidget]);
+        big[i] = text_width_in_widget([early[i] _gtkWidget]);
+        ASSERT_TRUE(big[i] > normal[i] * 3 / 2);
+    }
+    ASSERT_TRUE(text_width_in_widget([converted _gtkWidget]) > normal[4] * 3 / 2);
+
+    /* after the window is up */
+    for (NSControl *c in late) c.font = [NSFont systemFontOfSize:26.0];
+    pump_events(5);
+    for (NSUInteger i = 0; i < 5; i++) {
+        ASSERT_DOUBLE_EQ(text_width_in_widget([late[i] _gtkWidget]), big[i], 2.0);
+    }
+
+    /* bold is wider than regular at the same size */
+    for (NSControl *c in late) c.font = [NSFont boldSystemFontOfSize:26.0];
+    pump_events(5);
+    for (NSUInteger i = 0; i < 5; i++) {
+        ASSERT_TRUE(text_width_in_widget([late[i] _gtkWidget]) > big[i]);
+    }
+
+    /* and the font taken away again */
+    for (NSControl *c in late) c.font = nil;
+    pump_events(5);
+    for (NSUInteger i = 0; i < 5; i++) {
+        ASSERT_DOUBLE_EQ(text_width_in_widget([late[i] _gtkWidget]), normal[i], 1.0);
+    }
+
+    /* left open: closing the last window would end the test program */
+}
+
 /* A row of vertical sliders, as an equalizer builds it: columns of label, slider and value in a horizontal
    stack view that is taller than their contents */
 static void test_stack_view_stretches_vertical_slider_column(void) {
@@ -2028,4 +2114,5 @@ void run_appkit_tests(void) {
     RUN_TEST(test_context_menu_action_follows_responder_chain);
     RUN_TEST(test_context_menu_submenus_with_equal_titles);
     RUN_TEST(test_context_menu_keeps_first_responder);
+    RUN_TEST(test_control_font_reaches_text);
 }

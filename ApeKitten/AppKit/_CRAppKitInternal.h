@@ -77,6 +77,11 @@ extern void _CRDebugInstall(void);
 - (void)_preferredAutoLayoutSizeWidth:(int *)outW height:(int *)outH;
 @end
 
+/* Puts a control's font on its (possibly new) widget */
+@interface NSControl (CRFont)
+- (void)_applyFont;
+@end
+
 /* The view's controller, which takes part in the chain of actions with a nil target */
 @interface NSView (CRController)
 - (NSViewController *)_owningController;

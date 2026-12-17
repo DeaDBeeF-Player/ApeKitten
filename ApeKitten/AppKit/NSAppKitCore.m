@@ -303,6 +303,7 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
         }
         gtk_check_button_set_active(GTK_CHECK_BUTTON(_gtkWidget), _state == NSControlStateValueOn);
         gtk_widget_set_sensitive(_gtkWidget, self.isEnabled ? TRUE : FALSE);
+        [self _applyFont]; /* a new widget */
     }
 }
 
