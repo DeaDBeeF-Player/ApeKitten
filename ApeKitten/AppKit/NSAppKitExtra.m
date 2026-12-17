@@ -220,6 +220,10 @@ static gboolean _cr_table_refresh_values_cb(gpointer user_data) {
     gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(_listBox), FALSE);
     g_signal_connect(_listBox, "row-selected", G_CALLBACK(_cr_listbox_row_selected_cb), (__bridge void *)self);
     g_signal_connect(_listBox, "row-activated", G_CALLBACK(_cr_listbox_row_activated_cb), (__bridge void *)self);
+    /* _listBox is not owned: the window destroys it (and GTK finalises it) before this table is released, when the
+       table is released after the window. The weak pointer clears the ivar then, so -dealloc and the methods never
+       touch a freed widget. */
+    g_object_add_weak_pointer(G_OBJECT(_listBox), (gpointer *)&_listBox);
     _cr_gtk_box_append(vbox, _listBox);
     /* The rows are plain widgets: without this the table never hears of a secondary click (no context menu).
        A field being edited keeps its own text menu. */
@@ -234,6 +238,7 @@ static gboolean _cr_table_refresh_values_cb(gpointer user_data) {
 - (void)dealloc {
     if (_listBox) {
         _CRDisconnectWidgetTreeSignals(_listBox, (__bridge void *)self);
+        g_clear_weak_pointer(&_listBox);
     }
 }
 
@@ -2527,6 +2532,24 @@ static GtkTextTag *_cr_text_tag_for(GtkTextBuffer *buf, NSDictionary *attrs) {
     gtk_text_view_scroll_to_mark(GTK_TEXT_VIEW(_gtkWidget), mark, 0.0, FALSE, 0.0, 0.0);
     gtk_text_buffer_delete_mark(buf, mark);
 }
+
+/* The Edit menu (the same as for a text field) */
+- (void)cut:(id)sender { (void)sender; _CRPerformEditAction(_gtkWidget, @selector(cut:)); }
+- (void)copy:(id)sender { (void)sender; _CRPerformEditAction(_gtkWidget, @selector(copy:)); }
+- (void)paste:(id)sender { (void)sender; _CRPerformEditAction(_gtkWidget, @selector(paste:)); }
+- (void)selectAll:(id)sender { (void)sender; _CRPerformEditAction(_gtkWidget, @selector(selectAll:)); }
+- (void)delete:(id)sender { (void)sender; _CRPerformEditAction(_gtkWidget, @selector(delete:)); }
+#if CR_GTK == 4
+- (void)undo:(id)sender { (void)sender; _CRPerformEditAction(_gtkWidget, @selector(undo:)); }
+- (void)redo:(id)sender { (void)sender; _CRPerformEditAction(_gtkWidget, @selector(redo:)); }
+#endif
+
+- (BOOL)validateMenuItem:(NSMenuItem *)menuItem {
+    if (!_CRIsEditAction(menuItem.action)) return YES;
+    return _CRValidateEditAction(_gtkWidget, menuItem.action);
+}
+
+- (BOOL)_crSkipAsFallbackTargetForAction:(SEL)action { return _CRIsEditAction(action); }
 
 @end
 

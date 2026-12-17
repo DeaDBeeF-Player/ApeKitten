@@ -114,6 +114,18 @@ extern void _CRDebugInstall(void);
 /* Who answers an action with no target; contextView is the view a context menu was opened on, or nil */
 extern id _CRTargetForAction(SEL action, NSView *contextView);
 
+/* The Edit menu's actions (cut:, copy:, paste:, selectAll:, delete:, undo:, redo:) on the text widget of a text field or
+   a text view (NSWidgets.m): whether they are available now, and doing them */
+extern BOOL _CRIsEditAction(SEL action);
+extern BOOL _CRValidateEditAction(GtkWidget *widget, SEL action);
+extern void _CRPerformEditAction(GtkWidget *widget, SEL action);
+
+/* A view which answers YES is left out when the views are searched for the target of an action no first responder
+   answered (text fields and text views for the Edit actions: only the one which has the focus takes them) */
+@interface NSObject (CRFallbackTarget)
+- (BOOL)_crSkipAsFallbackTargetForAction:(SEL)action;
+@end
+
 /* Set by NSResponder's keyDown: when a key press reached the end of the responder chain without being taken. The
    key handler of an NSView's widget clears it before sending keyDown: and lets GTK run its default handling if set. */
 extern BOOL g_cr_key_down_unhandled;

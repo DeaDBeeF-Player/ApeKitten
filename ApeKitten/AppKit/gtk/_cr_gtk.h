@@ -1012,6 +1012,84 @@ static inline GtkWidget *_cr_gtk_editable_text_widget(GtkWidget *w) {
 #endif
 }
 
+/* --- Edit actions (the Edit menu) on text entries and text views --- */
+
+/* The widget which an edit action works on: the text widget of an entry (a GtkEditable), or a GtkTextView; NULL for
+   anything else (a label) */
+static inline GtkWidget *_cr_gtk_edit_target(GtkWidget *w) {
+    if (!w) return NULL;
+    if (GTK_IS_TEXT_VIEW(w)) return w;
+    if (GTK_IS_EDITABLE(w)) return _cr_gtk_editable_text_widget(w);
+    return NULL;
+}
+
+static inline gboolean _cr_gtk_edit_is_editable(GtkWidget *target) {
+    if (GTK_IS_TEXT_VIEW(target)) return gtk_text_view_get_editable(GTK_TEXT_VIEW(target));
+    return gtk_editable_get_editable(GTK_EDITABLE(target));
+}
+
+static inline gboolean _cr_gtk_edit_has_selection(GtkWidget *target) {
+    if (GTK_IS_TEXT_VIEW(target)) {
+        return gtk_text_buffer_get_has_selection(gtk_text_view_get_buffer(GTK_TEXT_VIEW(target)));
+    }
+    return gtk_editable_get_selection_bounds(GTK_EDITABLE(target), NULL, NULL);
+}
+
+static inline gboolean _cr_gtk_edit_has_text(GtkWidget *target) {
+    if (GTK_IS_TEXT_VIEW(target)) {
+        return gtk_text_buffer_get_char_count(gtk_text_view_get_buffer(GTK_TEXT_VIEW(target))) > 0;
+    }
+    char *text = gtk_editable_get_chars(GTK_EDITABLE(target), 0, -1);
+    gboolean has = text && text[0];
+    g_free(text);
+    return has;
+}
+
+/* The clipboard of the Edit menu holds text (GTK 3 asks its owner, which can take a main loop round) */
+static inline gboolean _cr_gtk_clipboard_has_text(void) {
+    GdkDisplay *disp = gdk_display_get_default();
+    if (!disp) return FALSE;
+#if CR_GTK == 3
+    GtkClipboard *clip = gtk_clipboard_get_default(disp);
+    return clip && gtk_clipboard_wait_is_text_available(clip);
+#else
+    GdkClipboard *clip = gdk_display_get_clipboard(disp);
+    return clip && gdk_content_formats_contain_gtype(gdk_clipboard_get_formats(clip), G_TYPE_STRING);
+#endif
+}
+
+/* cut, copy and paste are the key bindings' own signals, the same on GtkEntry (GTK 3), GtkText (GTK 4) and GtkTextView
+   (gtk_editable_cut_clipboard and its relatives are GTK 3 only) */
+static inline void _cr_gtk_edit_cut(GtkWidget *target) { g_signal_emit_by_name(target, "cut-clipboard"); }
+static inline void _cr_gtk_edit_copy(GtkWidget *target) { g_signal_emit_by_name(target, "copy-clipboard"); }
+static inline void _cr_gtk_edit_paste(GtkWidget *target) { g_signal_emit_by_name(target, "paste-clipboard"); }
+
+static inline void _cr_gtk_edit_select_all(GtkWidget *target) {
+    if (GTK_IS_TEXT_VIEW(target)) {
+        GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(target));
+        GtkTextIter start, end;
+        gtk_text_buffer_get_bounds(buf, &start, &end);
+        gtk_text_buffer_select_range(buf, &start, &end);
+    } else {
+        gtk_editable_select_region(GTK_EDITABLE(target), 0, -1);
+    }
+}
+
+static inline void _cr_gtk_edit_delete_selection(GtkWidget *target) {
+    if (GTK_IS_TEXT_VIEW(target)) {
+        gtk_text_buffer_delete_selection(gtk_text_view_get_buffer(GTK_TEXT_VIEW(target)), TRUE,
+                                         gtk_text_view_get_editable(GTK_TEXT_VIEW(target)));
+    } else {
+        gtk_editable_delete_selection(GTK_EDITABLE(target));
+    }
+}
+
+/* Undo and redo: GTK 4's text widgets keep an undo history; GTK 3's do not (the program has no such actions then) */
+#if CR_GTK == 4
+static inline void _cr_gtk_edit_undo(GtkWidget *target) { gtk_widget_activate_action(target, "text.undo", NULL); }
+static inline void _cr_gtk_edit_redo(GtkWidget *target) { gtk_widget_activate_action(target, "text.redo", NULL); }
+#endif
+
 /* --- Drawing areas --- */
 
 /* The paint function of a drawing area: draws into cr, in the coordinates of the area, which is width x height */

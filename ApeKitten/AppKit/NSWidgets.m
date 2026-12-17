@@ -368,6 +368,48 @@ BOOL _CRCellKeyPressed(GtkWidget *focus, guint keyval, GdkModifierType state) {
 }
 #endif
 
+/* --- Edit actions: the Edit menu's cut:, copy:, paste:, selectAll:, delete:, undo:, redo: for the text widget of a
+   field or a text view (NSTextView uses the same two functions) --- */
+
+BOOL _CRIsEditAction(SEL action) {
+    static const char *const names[] = { "cut:", "copy:", "paste:", "selectAll:", "delete:", "undo:", "redo:" };
+    const char *name = action ? sel_getName(action) : "";
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        if (strcmp(name, names[i]) == 0) return YES;
+    }
+    return NO;
+}
+
+/* Whether the action is available now: cut and delete need a selection in a text which can be changed, copy a
+   selection, paste text on the clipboard, select all some text. Undo and redo have no state to ask for. */
+BOOL _CRValidateEditAction(GtkWidget *widget, SEL action) {
+    GtkWidget *target = _cr_gtk_edit_target(widget);
+    if (!target) return NO;
+    const char *name = sel_getName(action);
+    BOOL editable = _cr_gtk_edit_is_editable(target);
+    if (strcmp(name, "cut:") == 0 || strcmp(name, "delete:") == 0) return editable && _cr_gtk_edit_has_selection(target);
+    if (strcmp(name, "copy:") == 0) return _cr_gtk_edit_has_selection(target);
+    if (strcmp(name, "paste:") == 0) return editable && _cr_gtk_clipboard_has_text();
+    if (strcmp(name, "selectAll:") == 0) return _cr_gtk_edit_has_text(target);
+    if (strcmp(name, "undo:") == 0 || strcmp(name, "redo:") == 0) return editable;
+    return YES;
+}
+
+void _CRPerformEditAction(GtkWidget *widget, SEL action) {
+    GtkWidget *target = _cr_gtk_edit_target(widget);
+    if (!target || !_CRValidateEditAction(widget, action)) return;
+    const char *name = sel_getName(action);
+    if (strcmp(name, "cut:") == 0) _cr_gtk_edit_cut(target);
+    else if (strcmp(name, "copy:") == 0) _cr_gtk_edit_copy(target);
+    else if (strcmp(name, "paste:") == 0) _cr_gtk_edit_paste(target);
+    else if (strcmp(name, "selectAll:") == 0) _cr_gtk_edit_select_all(target);
+    else if (strcmp(name, "delete:") == 0) _cr_gtk_edit_delete_selection(target);
+#if CR_GTK == 4
+    else if (strcmp(name, "undo:") == 0) _cr_gtk_edit_undo(target);
+    else if (strcmp(name, "redo:") == 0) _cr_gtk_edit_redo(target);
+#endif
+}
+
 @implementation NSTextField
 
 + (instancetype)labelWithString:(NSString *)stringValue {
@@ -770,6 +812,26 @@ BOOL _CRCellKeyPressed(GtkWidget *focus, guint keyval, GdkModifierType state) {
         _cr_gtk_editable_set_alignment(_gtkWidget, x);
     }
 }
+
+/* The Edit menu: the field which is the first responder takes these through the responder chain */
+- (void)cut:(id)sender { (void)sender; _CRPerformEditAction(_gtkWidget, @selector(cut:)); }
+- (void)copy:(id)sender { (void)sender; _CRPerformEditAction(_gtkWidget, @selector(copy:)); }
+- (void)paste:(id)sender { (void)sender; _CRPerformEditAction(_gtkWidget, @selector(paste:)); }
+- (void)selectAll:(id)sender { (void)sender; _CRPerformEditAction(_gtkWidget, @selector(selectAll:)); }
+- (void)delete:(id)sender { (void)sender; _CRPerformEditAction(_gtkWidget, @selector(delete:)); }
+#if CR_GTK == 4
+- (void)undo:(id)sender { (void)sender; _CRPerformEditAction(_gtkWidget, @selector(undo:)); }
+- (void)redo:(id)sender { (void)sender; _CRPerformEditAction(_gtkWidget, @selector(redo:)); }
+#endif
+
+- (BOOL)validateMenuItem:(NSMenuItem *)menuItem {
+    if (!_CRIsEditAction(menuItem.action)) return YES;
+    return _CRValidateEditAction(_gtkWidget, menuItem.action);
+}
+
+/* A field which is not the first responder is not the target of the Edit menu (the search of the views, which
+   stands in for a first responder ApeKitten does not know, skips it) */
+- (BOOL)_crSkipAsFallbackTargetForAction:(SEL)action { return _CRIsEditAction(action); }
 
 @end
 

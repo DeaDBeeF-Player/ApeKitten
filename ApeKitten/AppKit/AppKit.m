@@ -605,7 +605,11 @@ static id _cr_find_in_views(NSView *view, SEL action, int depth) {
     for (NSViewController *vc = [view _owningController]; vc; vc = vc.parentViewController) {
         if ([vc respondsToSelector:action]) return vc;
     }
-    if ([view respondsToSelector:action]) return view;
+    if ([view respondsToSelector:action] &&
+        !([view respondsToSelector:@selector(_crSkipAsFallbackTargetForAction:)] &&
+          [view _crSkipAsFallbackTargetForAction:action])) {
+        return view;
+    }
     for (NSView *sub in view.subviews) {
         id found = _cr_find_in_views(sub, action, depth + 1);
         if (found) return found;
