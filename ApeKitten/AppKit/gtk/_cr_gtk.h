@@ -636,8 +636,9 @@ static inline GtkGesture *_cr_gtk_add_click(GtkWidget *w, guint button, GtkPropa
     return g;
 }
 
-/* A scroll controller; signal scroll (dx, dy). GTK 3 CR-GTK3-STUB (6.1): a capture phase controller only works on a
-   toplevel there, so on any other widget it never fires and the widget keeps its own scrolling. */
+/* A scroll controller; signal scroll (dx, dy). On GTK 3 a capture phase controller only works on a toplevel (the input
+   router of the window, gtk3/CRInput.m, is the one there), and it uses the event up: what no view took is passed on
+   again to the widgets by the router. */
 static inline GtkEventController *_cr_gtk_add_scroll(GtkWidget *w, GtkEventControllerScrollFlags flags, GtkPropagationPhase phase) {
 #if CR_GTK == 3
     GtkEventController *c = gtk_event_controller_scroll_new(w, flags);
@@ -890,9 +891,9 @@ static inline GdkModifierType _cr_gtk_device_modifier_state(GdkDevice *device) {
 #endif
 }
 
-/* The pointer shape while it is over the widget; NULL for the one of the parent. CR-GTK3-STUB (6.1): a GTK 3 view
-   has no window of its own to set a cursor on, so the name is only kept on the widget ("cr-cursor-name"); the input
-   router of 6.1 applies it. */
+/* The pointer shape while it is over the widget; NULL for the one of the parent. A GTK 3 view has no window of its
+   own to set a cursor on, so the name is kept on the widget ("cr-cursor-name"); the input router of the toplevel
+   (gtk3/CRInput.m) sets it on the toplevel's window while the pointer is over the view. */
 static inline void _cr_gtk_set_cursor(GtkWidget *w, const char *name) {
 #if CR_GTK == 3
     g_object_set_data_full(G_OBJECT(w), "cr-cursor-name", g_strdup(name), g_free);

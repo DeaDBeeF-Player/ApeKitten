@@ -808,8 +808,8 @@ void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget) {
     g_signal_connect(key, "key-pressed", G_CALLBACK(_cr_view_key_pressed_cb), (__bridge void *)self);
     g_signal_connect(key, "key-released", G_CALLBACK(_cr_view_key_released_cb), (__bridge void *)self);
     gtk_widget_add_controller(area, key);
-#else /* CR-GTK3-STUB (6.1) */
-    /* no controllers: the input router of the toplevel finds the view by hit testing */
+#else
+    /* no controllers: the input router of the toplevel (gtk3/CRInput.m) finds the view by hit testing */
 #endif
     return area;
 }

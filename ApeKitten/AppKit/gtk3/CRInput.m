@@ -28,6 +28,7 @@
     NSView *pressView;            /* the view which got the mouse down which has not been released yet */
     guint pressButton;
     BOOL pressActive;
+    BOOL replayingScroll;         /* a scroll event which no view took is being given to the widgets */
     double dragX, dragY;          /* toplevel coordinates of the last drag event */
     double lastX, lastY;          /* of the last motion */
     NSMutableArray<NSView *> *hover; /* the views the pointer is over, innermost first */
@@ -328,7 +329,7 @@ static void _cr_router_leave_cb(GtkEventControllerMotion *ctrl, gpointer data) {
 static void _cr_router_scroll_cb(GtkEventControllerScroll *ctrl, gdouble dx, gdouble dy, gpointer data) {
     (void)ctrl;
     _CRInputRouter *r = _cr_router_of(data);
-    if (!r) return;
+    if (!r || r->replayingScroll) return;
     GdkWindow *gw = gtk_widget_get_window(r->toplevel);
     if (!gw) return;
     /* the scroll controller does not say where: the root coordinates of the event, in the toplevel's window */
@@ -344,11 +345,20 @@ static void _cr_router_scroll_cb(GtkEventControllerScroll *ctrl, gdouble dx, gdo
         GdkSeat *seat = gdk_display_get_default_seat(gdk_window_get_display(gw));
         gdk_window_get_device_position(gw, gdk_seat_get_pointer(seat), &ix, &iy, NULL);
     }
-    if (ev) gdk_event_free(ev);
     GtkWidget *d = NULL;
     NSView *hit = _cr_router_hit(r, ix, iy, &d);
-    if (!hit || !_cr_router_view_in_front(_cr_router_event_widget(), d)) return;
-    _CRViewScroll(hit, dx, dy);
+    BOOL taken = hit && _cr_router_view_in_front(_cr_router_event_widget(), d) && _CRViewScroll(hit, dx, dy);
+    if (!taken && ev) {
+        /* the scroll controller used the event up (it has no way to let it go on): give it to the widgets again, the
+           way GTK would have, so a scrolled window, a scale or a native control under the pointer scrolls */
+        GtkWidget *target = gtk_get_event_widget(ev);
+        if (target) {
+            r->replayingScroll = YES;
+            gtk_propagate_event(target, ev);
+            r->replayingScroll = NO;
+        }
+    }
+    if (ev) gdk_event_free(ev);
 }
 
 /* --- Keys --- */
