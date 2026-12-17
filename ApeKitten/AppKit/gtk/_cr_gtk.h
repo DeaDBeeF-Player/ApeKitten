@@ -294,6 +294,20 @@ static inline void _cr_gtk_measure_baseline(GtkWidget *w, GtkOrientation orienta
 #if CR_GTK == 3
     if (orientation == GTK_ORIENTATION_VERTICAL) {
         gtk_widget_get_preferred_height_and_baseline_for_width(w, for_size, &mn, &nat, &mb, &nb);
+        if (nb < 0) {
+            /* GTK 3 gives a baseline only to a widget whose vertical alignment is GTK_ALIGN_BASELINE, but these
+               views are placed by their own layout, which must not change that alignment (it would shrink the
+               widget to its natural height). The class function reports the baseline whatever the alignment is;
+               the public function adds the top margin to it, and so does this. */
+            int vmn = 0, vnat = 0, vmb = -1, vnb = -1;
+            GtkWidgetClass *klass = GTK_WIDGET_GET_CLASS(w);
+            if (klass->get_preferred_height_and_baseline_for_width) {
+                klass->get_preferred_height_and_baseline_for_width(w, for_size, &vmn, &vnat, &vmb, &vnb);
+                int top = gtk_widget_get_margin_top(w);
+                if (vmb >= 0) mb = vmb + top;
+                if (vnb >= 0) nb = vnb + top;
+            }
+        }
     } else {
         _cr_gtk_measure(w, orientation, for_size, &mn, &nat);
     }
