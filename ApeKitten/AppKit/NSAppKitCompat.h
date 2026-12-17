@@ -397,6 +397,9 @@ extern NSString *const NSApplicationDidBecomeActiveNotification;
 extern NSString *const NSApplicationDidResignActiveNotification;
 extern NSString *const NSViewFrameDidChangeNotification;
 extern NSString *const NSViewBoundsDidChangeNotification;
+extern NSString *const NSControlTextDidBeginEditingNotification;
+extern NSString *const NSControlTextDidChangeNotification;
+extern NSString *const NSControlTextDidEndEditingNotification;
 
 /* --- Delegate Protocols --- */
 
@@ -411,6 +414,7 @@ extern NSString *const NSViewBoundsDidChangeNotification;
 
 @protocol NSTextFieldDelegate <NSObject>
 @optional
+- (void)controlTextDidBeginEditing:(NSNotification *)obj;
 - (void)controlTextDidChange:(NSNotification *)obj;
 - (void)controlTextDidEndEditing:(NSNotification *)obj;
 @end

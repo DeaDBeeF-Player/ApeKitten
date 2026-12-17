@@ -1579,11 +1579,8 @@ static void _cr_search_activate_cb(GtkSearchEntry *entry, gpointer user_data) {
 - (void)_searchTextChanged {
     if (_settingText) return;
     _searchPending = YES;
-    id delegate = self.delegate;
-    if ([delegate respondsToSelector:@selector(controlTextDidChange:)]) {
-        [delegate controlTextDidChange:[NSNotification notificationWithName:@"NSControlTextDidChangeNotification"
-                                                                     object:self]];
-    }
+    [self _postTextNotification:NSControlTextDidChangeNotification
+               delegateSelector:@selector(controlTextDidChange:)];
     if (self.sendsSearchStringImmediately) [self _sendSearchAction];
 }
 

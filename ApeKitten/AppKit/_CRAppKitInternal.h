@@ -128,6 +128,14 @@ extern NSPoint _CRMouseLocation;
 - (int)_staticTextWidth;
 @end
 
+@interface NSTextField (CRTextNotifications)
+/* Posts the notification (object: the control, no field editor here) and calls the delegate's method of the same
+   name, like AppKit's text controls do */
+- (void)_postTextNotification:(NSString *)name delegateSelector:(SEL)selector;
+- (void)_textChangedByUser;
+- (void)_textEndedEditing;
+@end
+
 /* Helpers for container subclasses (NSStackView, NSGridView) emitting Cassowary constraints */
 typedef struct _CRLayoutSolveCtx _CRLayoutSolveCtx;
 extern void _cr_layout_ctx_get_vars(_CRLayoutSolveCtx *ctx, NSView *view,

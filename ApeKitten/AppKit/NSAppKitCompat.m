@@ -93,6 +93,9 @@ NSString *const NSApplicationDidBecomeActiveNotification = @"NSApplicationDidBec
 NSString *const NSApplicationDidResignActiveNotification = @"NSApplicationDidResignActiveNotification";
 NSString *const NSViewFrameDidChangeNotification = @"NSViewFrameDidChangeNotification";
 NSString *const NSViewBoundsDidChangeNotification = @"NSViewBoundsDidChangeNotification";
+NSString *const NSControlTextDidBeginEditingNotification = @"NSControlTextDidBeginEditingNotification";
+NSString *const NSControlTextDidChangeNotification = @"NSControlTextDidChangeNotification";
+NSString *const NSControlTextDidEndEditingNotification = @"NSControlTextDidEndEditingNotification";
 
 /* --- NSSecureTextField --- */
 

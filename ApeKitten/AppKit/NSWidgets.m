@@ -12,6 +12,18 @@
 
 /* --- NSTextField (GTK4 GtkLabel / GtkEntry) --- */
 
+/* every edit of the text by the user (the program's setStringValue: is told apart by the field) */
+static void _cr_entry_changed_cb(GtkEditable *editable, gpointer user_data) {
+    (void)editable;
+    [(__bridge NSTextField *)user_data _textChangedByUser];
+}
+
+/* Return ends editing before the action is sent, as in AppKit */
+static void _cr_entry_end_editing_cb(GtkEntry *entry, gpointer user_data) {
+    (void)entry;
+    [(__bridge NSTextField *)user_data _textEndedEditing];
+}
+
 static void _cr_entry_activate_cb(GtkEntry *entry, gpointer user_data) {
     (void)entry;
     NSTextField *field = (__bridge NSTextField *)user_data;
@@ -34,6 +46,8 @@ static void _cr_entry_activate_cb(GtkEntry *entry, gpointer user_data) {
     double _cellPressX;
     double _cellPressY;
     NSString *_cellOriginal; /* the text when editing began, for Escape and for telling whether it changed */
+    BOOL _settingText;      /* the program is setting the text, which sends no text notifications */
+    BOOL _textEditingBegun; /* the user changed the text since the field got focus or Return */
 }
 - (void)_cellMapped;
 - (void)_beginCellEditing;
@@ -113,6 +127,7 @@ static gboolean _cr_cell_event_cb(GtkEventControllerLegacy *c, GdkEvent *ev, gpo
 static void _cr_cell_focus_leave_cb(GtkEventControllerFocus *c, gpointer ud) {
     (void)c;
     NSTextField *field = (__bridge NSTextField *)ud;
+    [field _textEndedEditing];
     [field _endCellEditing];
     if (!field.window) [field resignFirstResponder];
 }
@@ -265,6 +280,8 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
         return lbl;
     }
     GtkWidget *entry = gtk_entry_new();
+    g_signal_connect(entry, "changed", G_CALLBACK(_cr_entry_changed_cb), (__bridge void *)self);
+    g_signal_connect(entry, "activate", G_CALLBACK(_cr_entry_end_editing_cb), (__bridge void *)self);
     g_signal_connect(entry, "activate", G_CALLBACK(_cr_entry_activate_cb), (__bridge void *)self);
     g_signal_connect(entry, "activate", G_CALLBACK(_cr_cell_activate_cb), (__bridge void *)self);
     g_signal_connect(entry, "map", G_CALLBACK(_cr_cell_map_cb), (__bridge void *)self);
@@ -427,11 +444,44 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
         gtk_label_set_text(GTK_LABEL(_gtkWidget), cstr);
     } else {
         BOOL changed = strcmp(gtk_editable_get_text(GTK_EDITABLE(_gtkWidget)), cstr) != 0;
+        BOOL wasSetting = _settingText;
+        _settingText = YES;
         gtk_editable_set_text(GTK_EDITABLE(_gtkWidget), cstr);
+        _settingText = wasSetting;
         /* the width of static text follows the text, which GTK does not know about */
         /* (resizing the widget itself, so that every container above it places its views again) */
         if (changed && [self _staticTextWidth] >= 0) gtk_widget_queue_resize(_gtkWidget);
     }
+}
+
+- (void)_postTextNotification:(NSString *)name delegateSelector:(SEL)selector {
+    NSNotification *note = [NSNotification notificationWithName:name object:self];
+    id delegate = self.delegate;
+    if (delegate && [delegate respondsToSelector:selector]) {
+        IMP imp = class_getMethodImplementation(object_getClass(delegate), selector);
+        ((void (*)(id, SEL, id))(void *)imp)(delegate, selector, note);
+    }
+    [[NSNotificationCenter defaultCenter] postNotificationName:name object:self];
+}
+
+/* The first edit begins editing (NSControlTextDidBeginEditing), each edit changes the text */
+- (void)_textChangedByUser {
+    if (_settingText || _isLabel) return;
+    if (!_textEditingBegun) {
+        _textEditingBegun = YES;
+        [self _postTextNotification:NSControlTextDidBeginEditingNotification
+                   delegateSelector:@selector(controlTextDidBeginEditing:)];
+    }
+    [self _postTextNotification:NSControlTextDidChangeNotification
+               delegateSelector:@selector(controlTextDidChange:)];
+}
+
+/* Return and losing the focus end editing, when the user changed the text */
+- (void)_textEndedEditing {
+    if (!_textEditingBegun) return;
+    _textEditingBegun = NO;
+    [self _postTextNotification:NSControlTextDidEndEditingNotification
+               delegateSelector:@selector(controlTextDidEndEditing:)];
 }
 
 - (int)_staticTextWidth {

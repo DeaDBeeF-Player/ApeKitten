@@ -1067,6 +1067,89 @@ static void test_search_field_and_image_button(void) {
     ASSERT_TRUE(width > 0 && width <= 20);
 }
 
+@interface TestTextDelegate : NSObject <NSTextFieldDelegate>
+@property (nonatomic, assign) int begins;
+@property (nonatomic, assign) int changes;
+@property (nonatomic, assign) int ends;
+@property (nonatomic, assign) int actions;
+@property (nonatomic, assign) int notifications;
+@property (nonatomic, weak) id lastObject;
+- (void)act:(id)sender;
+- (void)posted:(NSNotification *)note;
+@end
+
+@implementation TestTextDelegate
+- (void)act:(id)sender { (void)sender; _actions++; }
+- (void)posted:(NSNotification *)note { _notifications++; _lastObject = note.object; }
+- (void)controlTextDidBeginEditing:(NSNotification *)n { (void)n; _begins++; }
+- (void)controlTextDidChange:(NSNotification *)n { _lastObject = n.object; _changes++; }
+- (void)controlTextDidEndEditing:(NSNotification *)n { (void)n; _ends++; }
+@end
+
+static void test_text_field_sends_text_notifications(void) {
+    [NSApplication sharedApplication];
+
+    NSTextField *fields[2] = { [[NSTextField alloc] initWithFrame:NSZeroRect],
+                               [[NSSecureTextField alloc] initWithFrame:NSZeroRect] };
+    for (int i = 0; i < 2; i++) {
+        NSTextField *field = fields[i];
+        TestTextDelegate *d = [TestTextDelegate new];
+        field.delegate = d;
+        field.target = d;
+        field.action = @selector(act:);
+        [[NSNotificationCenter defaultCenter] addObserver:d selector:@selector(posted:)
+                                                     name:NSControlTextDidChangeNotification object:field];
+
+        /* the program setting the text sends nothing */
+        field.stringValue = @"abc";
+        pump_events(20);
+        ASSERT_EQ(d.begins, 0);
+        ASSERT_EQ(d.changes, 0);
+        ASSERT_EQ(d.notifications, 0);
+
+        /* typing: begin once, change for each edit, with the field as the object */
+        int position = -1;
+        gtk_editable_insert_text(GTK_EDITABLE([field _gtkWidget]), "d", 1, &position);
+        position = -1;
+        gtk_editable_insert_text(GTK_EDITABLE([field _gtkWidget]), "e", 1, &position);
+        ASSERT_EQ(d.begins, 1);
+        ASSERT_EQ(d.changes, 2);
+        ASSERT_EQ(d.notifications, 2);
+        ASSERT_TRUE(d.lastObject == field);
+        ASSERT_EQ(d.ends, 0);
+        ASSERT_EQ(d.actions, 0);
+
+        /* programmatic changes in the middle of editing still send nothing */
+        field.stringValue = @"x";
+        ASSERT_EQ(d.changes, 2);
+
+        /* Return ends editing and sends the action, once */
+        g_signal_emit_by_name([field _gtkWidget], "activate");
+        ASSERT_EQ(d.ends, 1);
+        ASSERT_EQ(d.actions, 1);
+
+        /* a new edit begins again */
+        position = -1;
+        gtk_editable_insert_text(GTK_EDITABLE([field _gtkWidget]), "f", 1, &position);
+        ASSERT_EQ(d.begins, 2);
+        ASSERT_EQ(d.changes, 3);
+        [[NSNotificationCenter defaultCenter] removeObserver:d];
+    }
+
+    /* a search field still sends one change per edit, and the notification */
+    TestTextDelegate *sd = [TestTextDelegate new];
+    NSSearchField *search = [[NSSearchField alloc] initWithFrame:NSZeroRect];
+    search.delegate = sd;
+    [[NSNotificationCenter defaultCenter] addObserver:sd selector:@selector(posted:)
+                                                 name:NSControlTextDidChangeNotification object:search];
+    int position = -1;
+    gtk_editable_insert_text(GTK_EDITABLE([search _gtkWidget]), "q", 1, &position);
+    ASSERT_EQ(sd.changes, 1);
+    ASSERT_EQ(sd.notifications, 1);
+    ASSERT_EQ(sd.begins, 0);
+    [[NSNotificationCenter defaultCenter] removeObserver:sd];
+}
+
 @interface NSWindow (CRTestWidget)
 - (GtkWidget *)_gtkWindowWidget;
 @end
@@ -1722,6 +1805,7 @@ void run_appkit_tests(void) {
     RUN_TEST(test_grid_first_baseline_alignment);
     RUN_TEST(test_stack_view_stretches_vertical_slider_column);
     RUN_TEST(test_search_field_and_image_button);
+    RUN_TEST(test_text_field_sends_text_notifications);
     RUN_TEST(test_sheet_ends_with_its_return_code);
     RUN_TEST(test_sheet_closed_by_the_window_manager_and_queue);
     RUN_TEST(test_nsalert_sheet);
