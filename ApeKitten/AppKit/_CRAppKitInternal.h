@@ -14,6 +14,10 @@ extern BOOL _CRAppWindowClosed(void);
    the application quits it as well */
 extern void _CRNestedLoopRegister(GMainLoop *loop);
 extern void _CRNestedLoopUnregister(GMainLoop *loop);
+/* Runs a nested loop which waits for the user (alert, panel, menu): registered while it runs, and SIGTERM/SIGINT
+   terminate the application even when the program never calls -[NSApplication run] */
+extern void _CRNestedLoopRun(GMainLoop *loop);
+extern BOOL _CRApplicationIsTerminating(void);
 extern GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidget);
 /* A GtkImage showing an NSImage, or NULL (pixelSize 0: the size of the picture) */
 extern GtkWidget *_cr_image_widget_for_nsimage(NSImage *image, int pixelSize);

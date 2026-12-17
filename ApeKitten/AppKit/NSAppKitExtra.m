@@ -2566,7 +2566,29 @@ typedef struct {
     BOOL isOpen;
     BOOL isFolder;
     BOOL isMulti;
+    BOOL finished;          /* the answer of the dialog has come (GTK 4: also when it was cancelled by us) */
+    GCancellable *cancellable; /* GTK 4: ends the dialog when the application terminates */
 } _CRFileDialogState;
+
+/* Runs the nested loop of a file dialog. When the application terminates the loop is quit but the dialog is still
+   up: it is closed here, so that no answer arrives later for a state which is gone. The answer is "cancel". */
+static void _cr_file_dialog_run(_CRFileDialogState *st, gpointer dialog) {
+    BOOL wasTerminating = _CRApplicationIsTerminating();
+    _CRNestedLoopRun(st->loop);
+    if (!wasTerminating && _CRApplicationIsTerminating() && !st->finished) {
+#if CR_GTK == 3
+        gtk_native_dialog_hide(GTK_NATIVE_DIALOG(dialog));
+#else
+        if (st->cancellable) g_cancellable_cancel(st->cancellable);
+        gint64 end = g_get_monotonic_time() + 2 * G_USEC_PER_SEC;
+        while (!st->finished && g_get_monotonic_time() < end) {
+            g_main_context_iteration(NULL, FALSE);
+            g_usleep(1000);
+        }
+#endif
+        st->response = NSModalResponseCancel;
+    }
+}
 
 #if CR_GTK == 3
 /* CR-GTK3-STUB (6.7): the dialogs are GtkFileChooserNative (the desktop's own dialog through the portal when there
@@ -2586,6 +2608,7 @@ static void _cr_file_chooser_response_cb(GtkNativeDialog *dialog, gint response,
         }
     }
     st->response = (st->singleFile || st->multiFiles) ? NSModalResponseOK : NSModalResponseCancel;
+    st->finished = YES;
     gtk_native_dialog_hide(dialog);
     if (st->loop && g_main_loop_is_running(st->loop)) {
         g_main_loop_quit(st->loop);
@@ -2596,6 +2619,7 @@ static void _cr_file_dialog_done_cb(GObject *source, GAsyncResult *res, gpointer
     _CRFileDialogState *st = (_CRFileDialogState *)user_data;
     GtkFileDialog *dlg = GTK_FILE_DIALOG(source);
     GError *err = NULL;
+    st->finished = YES;
     if (st->isOpen) {
         if (st->isFolder) {
             st->singleFile = gtk_file_dialog_select_folder_finish(dlg, res, &err);
@@ -2660,8 +2684,9 @@ static GtkWindow *_cr_file_dialog_parent(NSWindow *win) {
     if (self.title) gtk_file_dialog_set_title(dlg, [self.title UTF8String]);
     if (self.nameFieldStringValue) gtk_file_dialog_set_initial_name(dlg, [self.nameFieldStringValue UTF8String]);
 
-    _CRFileDialogState st = { g_main_loop_new(NULL, FALSE), NSModalResponseCancel, NULL, NULL, NO, NO, NO };
-    gtk_file_dialog_save(dlg, _cr_file_dialog_parent(parentWindow), NULL, _cr_file_dialog_done_cb, &st);
+    _CRFileDialogState st = { g_main_loop_new(NULL, FALSE), NSModalResponseCancel, NULL, NULL, NO, NO, NO, NO, NULL };
+    st.cancellable = g_cancellable_new();
+    gtk_file_dialog_save(dlg, _cr_file_dialog_parent(parentWindow), st.cancellable, _cr_file_dialog_done_cb, &st);
 #else
     GtkFileChooserNative *dlg = gtk_file_chooser_native_new(self.title ? [self.title UTF8String] : NULL,
                                                             _cr_file_dialog_parent(parentWindow),
@@ -2671,19 +2696,20 @@ static GtkWindow *_cr_file_dialog_parent(NSWindow *win) {
         gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dlg), [self.nameFieldStringValue UTF8String]);
     }
 
-    _CRFileDialogState st = { g_main_loop_new(NULL, FALSE), NSModalResponseCancel, NULL, NULL, NO, NO, NO };
+    _CRFileDialogState st = { g_main_loop_new(NULL, FALSE), NSModalResponseCancel, NULL, NULL, NO, NO, NO, NO, NULL };
     g_signal_connect(dlg, "response", G_CALLBACK(_cr_file_chooser_response_cb), &st);
     gtk_native_dialog_show(GTK_NATIVE_DIALOG(dlg));
 #endif
-    g_main_loop_run(st.loop);
+    _cr_file_dialog_run(&st, dlg);
     g_main_loop_unref(st.loop);
+    g_clear_object(&st.cancellable);
     g_object_unref(dlg);
     g_fileDialogOpen = NO;
 
     if (st.singleFile) {
         gchar *p = g_file_get_path(st.singleFile);
         if (p) {
-            _url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:p]];
+            _url =[NSURL fileURLWithPath:[NSString stringWithUTF8String:p]];
             g_free(p);
         }
         g_object_unref(st.singleFile);
@@ -2731,20 +2757,21 @@ static GtkWindow *_cr_file_dialog_parent(NSWindow *win) {
     GtkWindow *parent = _cr_file_dialog_parent(parentWindow);
     _CRFileDialogState st = {
         g_main_loop_new(NULL, FALSE), NSModalResponseCancel, NULL, NULL,
-        YES, (_canChooseDirectories && !_canChooseFiles), _allowsMultipleSelection
+        YES, (_canChooseDirectories && !_canChooseFiles), _allowsMultipleSelection, NO, NULL
     };
+    st.cancellable = g_cancellable_new();
     if (st.isFolder) {
-        gtk_file_dialog_select_folder(dlg, parent, NULL, _cr_file_dialog_done_cb, &st);
+        gtk_file_dialog_select_folder(dlg, parent, st.cancellable, _cr_file_dialog_done_cb, &st);
     } else if (st.isMulti) {
-        gtk_file_dialog_open_multiple(dlg, parent, NULL, _cr_file_dialog_done_cb, &st);
+        gtk_file_dialog_open_multiple(dlg, parent, st.cancellable, _cr_file_dialog_done_cb, &st);
     } else {
-        gtk_file_dialog_open(dlg, parent, NULL, _cr_file_dialog_done_cb, &st);
+        gtk_file_dialog_open(dlg, parent, st.cancellable, _cr_file_dialog_done_cb, &st);
     }
 #else
     GtkWindow *parent = _cr_file_dialog_parent(parentWindow);
     _CRFileDialogState st = {
         g_main_loop_new(NULL, FALSE), NSModalResponseCancel, NULL, NULL,
-        YES, (_canChooseDirectories && !_canChooseFiles), _allowsMultipleSelection
+        YES, (_canChooseDirectories && !_canChooseFiles), _allowsMultipleSelection, NO, NULL
     };
     GtkFileChooserNative *dlg = gtk_file_chooser_native_new(self.title ? [self.title UTF8String] : NULL, parent,
                                                             st.isFolder ? GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER
@@ -2755,8 +2782,9 @@ static GtkWindow *_cr_file_dialog_parent(NSWindow *win) {
     g_signal_connect(dlg, "response", G_CALLBACK(_cr_file_chooser_response_cb), &st);
     gtk_native_dialog_show(GTK_NATIVE_DIALOG(dlg));
 #endif
-    g_main_loop_run(st.loop);
+    _cr_file_dialog_run(&st, dlg);
     g_main_loop_unref(st.loop);
+    g_clear_object(&st.cancellable);
     g_object_unref(dlg);
     g_fileDialogOpen = NO;
 

@@ -156,6 +156,40 @@ static void _cr_quit_nested_loops(void) {
     }
 }
 
+static gboolean _cr_unix_signal_terminate_cb(gpointer user_data);
+
+/* SIGTERM and SIGINT end the application while a loop runs which handles them: the loop of -run, or a nested one
+   (an alert of a program that never calls -run, which has no other loop, was killed by the signal). The sources
+   stay as long as someone uses them. */
+static guint g_termSigSource = 0;
+static guint g_intSigSource = 0;
+static int g_signalUsers = 0;
+
+static void _cr_signals_retain(void) {
+    if (g_signalUsers++ > 0) return;
+    g_termSigSource = g_unix_signal_add(SIGTERM, _cr_unix_signal_terminate_cb, (gpointer)(intptr_t)SIGTERM);
+    g_intSigSource = g_unix_signal_add(SIGINT, _cr_unix_signal_terminate_cb, (gpointer)(intptr_t)SIGINT);
+}
+
+static void _cr_signals_release(void) {
+    if (g_signalUsers == 0 || --g_signalUsers > 0) return;
+    g_source_remove(g_termSigSource);
+    g_source_remove(g_intSigSource);
+    g_termSigSource = g_intSigSource = 0;
+}
+
+void _CRNestedLoopRun(GMainLoop *loop) {
+    _cr_signals_retain();
+    _CRNestedLoopRegister(loop);
+    g_main_loop_run(loop);
+    _CRNestedLoopUnregister(loop);
+    _cr_signals_release();
+}
+
+BOOL _CRApplicationIsTerminating(void) {
+    return g_terminateDone;
+}
+
 static gboolean _cr_unix_signal_terminate_cb(gpointer user_data) {
     int sig = (int)(intptr_t)user_data;
     if (g_terminateAsked || g_terminateDone) {
@@ -235,11 +269,9 @@ static gboolean _cr_unix_signal_terminate_cb(gpointer user_data) {
         if (!g_mainLoop) {
             g_mainLoop = g_main_loop_new(NULL, FALSE);
         }
-        guint termSig = g_unix_signal_add(SIGTERM, _cr_unix_signal_terminate_cb, (gpointer)(intptr_t)SIGTERM);
-        guint intSig = g_unix_signal_add(SIGINT, _cr_unix_signal_terminate_cb, (gpointer)(intptr_t)SIGINT);
+        _cr_signals_retain();
         g_main_loop_run(g_mainLoop);
-        g_source_remove(termSig);
-        g_source_remove(intSig);
+        _cr_signals_release();
     }
     g_inRun = NO;
 }
@@ -792,7 +824,10 @@ static GtkWidget *_cr_alert_label(const char *text) {
     g_signal_connect(keyCtrl, "key-pressed", G_CALLBACK(_cr_alert_key_cb), &state);
 
     gtk_window_present(GTK_WINDOW(dialog));
-    g_main_loop_run(state.loop);
+    BOOL wasTerminating = _CRApplicationIsTerminating();
+    _CRNestedLoopRun(state.loop);
+    /* the loop was quit by termination, not by a button: no answer was given */
+    if (!wasTerminating && _CRApplicationIsTerminating()) state.response = NSModalResponseAbort;
     g_main_loop_unref(state.loop);
     _cr_gtk_window_destroy(dialog);
 

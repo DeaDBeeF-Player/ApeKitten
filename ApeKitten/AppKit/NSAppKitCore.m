@@ -1008,11 +1008,7 @@ static void _cr_gtk3_popup_context_menu(NSMenu *menu, NSEvent *event, NSView *vi
     }
     gdk_event_free(trigger);
 
-    if (!st.done) {
-        _CRNestedLoopRegister(st.loop);
-        g_main_loop_run(st.loop);
-        _CRNestedLoopUnregister(st.loop);
-    }
+    if (!st.done) _CRNestedLoopRun(st.loop);
 
     g_signal_handlers_disconnect_by_data(gtkMenu, &st);
     if (st.idle) g_source_remove(st.idle);
@@ -1084,11 +1080,7 @@ static gboolean _cr_popover_cleanup_idle(gpointer user_data) {
     gulong destroyId = g_signal_connect(popover, "destroy", G_CALLBACK(_cr_context_menu_closed_cb), &st);
 
     gtk_popover_popup(GTK_POPOVER(popover));
-    if (!st.closed) {
-        _CRNestedLoopRegister(st.loop);
-        g_main_loop_run(st.loop);
-        _CRNestedLoopUnregister(st.loop);
-    }
+    if (!st.closed) _CRNestedLoopRun(st.loop);
 
     if (g_signal_handler_is_connected(popover, closedId)) {
         g_signal_handler_disconnect(popover, closedId);

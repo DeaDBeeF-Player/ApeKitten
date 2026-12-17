@@ -8,6 +8,7 @@
 static const NSModalResponse NSModalResponseCancel = 0;
 static const NSModalResponse NSModalResponseOK = 1;
 static const NSModalResponse NSModalResponseStop = -1000; /* ended without an answer */
+static const NSModalResponse NSModalResponseAbort = -1001; /* a modal loop ended by the application terminating */
 
 typedef NS_ENUM(NSUInteger, NSRectEdge) {
     NSRectEdgeMinX = 0,
