@@ -2,7 +2,7 @@
 #import <MediaPlayer/MediaPlayer.h>
 #import <CoreImage/CIFilterBuiltins.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
-#import <gtk/gtk.h>
+#import "gtk_test_helpers.h"
 #import "test_harness.h"
 #include <stdlib.h>
 #include <sys/wait.h>
@@ -23,34 +23,33 @@ typedef struct {
     char primary_text[256];
     char secondary_text[256];
     int check_suppression; /* tick the "do not show again" checkbox before answering */
-} GtkAlertProbe;
+} AlertProbe;
 
 static GtkWidget *find_check_button(GtkWidget *w);
 
 static void find_and_click_button(GtkWidget *w, int target_resp) {
-    if (GTK_IS_BUTTON(w)) {
+    if (_cr_gtk_test_is_button(w)) {
         gpointer respPtr = g_object_get_data(G_OBJECT(w), "apekitten-response-id");
         if ((int)(intptr_t)respPtr == target_resp) {
-            g_signal_emit_by_name(w, "clicked");
+            _cr_gtk_test_click(w);
             return;
         }
     }
-    for (GtkWidget *child = gtk_widget_get_first_child(w); child != NULL; child = gtk_widget_get_next_sibling(child)) {
+    for (GtkWidget *child = _cr_gtk_first_child(w); child != NULL; child = _cr_gtk_next_sibling(child)) {
         find_and_click_button(child, target_resp);
     }
 }
 
 static gboolean probe_and_respond_cb(gpointer user_data) {
-    GtkAlertProbe *probe = (GtkAlertProbe *)user_data;
-    GListModel *toplevels = gtk_window_get_toplevels();
-    guint n = g_list_model_get_n_items(toplevels);
-    for (guint i = 0; i < n; i++) {
-        GtkWidget *w = GTK_WIDGET(g_list_model_get_item(toplevels, i));
+    AlertProbe *probe = (AlertProbe *)user_data;
+    GList *toplevels = _cr_gtk_toplevels();
+    for (GList *l = toplevels; l != NULL; l = l->next) {
+        GtkWidget *w = l->data;
         const char *primary = g_object_get_data(G_OBJECT(w), "apekitten-alert-primary");
-        if (primary && gtk_widget_get_mapped(w)) { /* not the hidden window of an ended sheet */
+        if (primary && _cr_gtk_test_mapped(w)) { /* not the hidden window of an ended sheet */
             if (probe->check_suppression) {
                 GtkWidget *check = find_check_button(w);
-                if (check) gtk_check_button_set_active(GTK_CHECK_BUTTON(check), TRUE);
+                if (check) _cr_gtk_check_set_active(check, TRUE);
             }
             const char *secondary = g_object_get_data(G_OBJECT(w), "apekitten-alert-secondary");
             snprintf(probe->primary_text, sizeof(probe->primary_text), "%s", primary);
@@ -59,11 +58,10 @@ static gboolean probe_and_respond_cb(gpointer user_data) {
             }
             probe->dialog_found = 1;
             find_and_click_button(w, probe->expected_response);
-            g_object_unref(w);
             break;
         }
-        g_object_unref(w);
     }
+    _cr_gtk_toplevels_free(toplevels);
     return G_SOURCE_REMOVE;
 }
 
@@ -136,8 +134,8 @@ static gboolean probe_and_respond_cb(gpointer user_data) {
 
 static GtkWidget *find_scale_recursive(GtkWidget *w) {
     if (!w) return NULL;
-    if (GTK_IS_SCALE(w)) return w;
-    for (GtkWidget *c = gtk_widget_get_first_child(w); c != NULL; c = gtk_widget_get_next_sibling(c)) {
+    if (_cr_gtk_test_is_scale(w)) return w;
+    for (GtkWidget *c = _cr_gtk_first_child(w); c != NULL; c = _cr_gtk_next_sibling(c)) {
         GtkWidget *found = find_scale_recursive(c);
         if (found) return found;
     }
@@ -168,7 +166,7 @@ static void test_nsalert_gtk_dialog_and_response(void) {
     ASSERT_STR_EQ([alert.informativeText UTF8String], "Real GTK4 modal alert under Xvfb");
     ASSERT_EQ(alert.alertStyle, NSAlertStyleInformational);
 
-    GtkAlertProbe probe;
+    AlertProbe probe;
     memset(&probe, 0, sizeof(probe));
     probe.expected_response = (int)NSAlertSecondButtonReturn;
     g_idle_add(probe_and_respond_cb, &probe);
@@ -324,18 +322,16 @@ static void test_window_stack_slider_and_cairo_draw(void) {
     ASSERT_TRUE(drawView.drawCount > 0);
     ASSERT_DOUBLE_EQ(slider.doubleValue, 25.0, 1e-6);
 
-    GListModel *toplevels = gtk_window_get_toplevels();
-    guint n = g_list_model_get_n_items(toplevels);
+    GList *toplevels = _cr_gtk_toplevels();
     GtkWidget *foundScale = NULL;
-    for (guint i = 0; i < n && !foundScale; i++) {
-        GtkWidget *w = GTK_WIDGET(g_list_model_get_item(toplevels, i));
-        foundScale = find_scale_recursive(w);
-        g_object_unref(w);
+    for (GList *l = toplevels; l != NULL && !foundScale; l = l->next) {
+        foundScale = find_scale_recursive(l->data);
     }
+    _cr_gtk_toplevels_free(toplevels);
     ASSERT_TRUE(foundScale != NULL);
 
     int prevDraws = drawView.drawCount;
-    gtk_range_set_value(GTK_RANGE(foundScale), 77.0);
+    _cr_gtk_test_scale_set_value(foundScale, 77.0);
 
     for (int i = 0; i < 40 && drawView.drawCount <= prevDraws; i++) {
         pump_events(1);
@@ -742,25 +738,16 @@ static void test_table_reload_keeps_selection(void) {
 
 @end
 
-static int _count_gtk_type(GtkWidget *w, GType t) {
-    if (!w) return 0;
-    int count = g_type_check_instance_is_a((GTypeInstance *)w, t) ? 1 : 0;
-    for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) {
-        count += _count_gtk_type(c, t);
-    }
-    return count;
-}
-
 static void _click_button_with_label(GtkWidget *w, const char *label) {
     if (!w) return;
-    if (GTK_IS_BUTTON(w)) {
-        const char *l = gtk_button_get_label(GTK_BUTTON(w));
+    if (_cr_gtk_test_is_button(w)) {
+        const char *l = _cr_gtk_test_button_label(w);
         if (l && strcmp(l, label) == 0) {
-            g_signal_emit_by_name(w, "clicked");
+            _cr_gtk_test_click(w);
             return;
         }
     }
-    for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) {
+    for (GtkWidget *c = _cr_gtk_first_child(w); c; c = _cr_gtk_next_sibling(c)) {
         _click_button_with_label(c, label);
     }
 }
@@ -787,21 +774,10 @@ static void test_window_menubar_and_toolbar(void) {
     [win makeKeyAndOrderFront:nil];
     pump_events(5);
 
-    /* Inspect live GTK4 window to verify GtkPopoverMenuBar and toolbar buttons exist */
-    GListModel *toplevels = gtk_window_get_toplevels();
-    GtkWidget *foundWin = NULL;
-    for (guint i = 0; i < g_list_model_get_n_items(toplevels); i++) {
-        GtkWidget *w = GTK_WIDGET(g_list_model_get_item(toplevels, i));
-        const char *title = gtk_window_get_title(GTK_WINDOW(w));
-        if (title && strcmp(title, "Chrome Test") == 0) {
-            foundWin = w;
-            g_object_unref(w);
-            break;
-        }
-        g_object_unref(w);
-    }
+    /* Inspect the live window to verify the menu bar and toolbar buttons exist */
+    GtkWidget *foundWin = _cr_gtk_test_find_window_titled("Chrome Test");
     ASSERT_TRUE(foundWin != NULL);
-    ASSERT_EQ(_count_gtk_type(foundWin, GTK_TYPE_POPOVER_MENU_BAR), 1);
+    ASSERT_EQ(_cr_gtk_test_count(foundWin, _CR_TEST_MENU_BAR), 1);
 
     _click_button_with_label(foundWin, "Play");
     ASSERT_EQ(tbDel.playClicks, 1);
@@ -994,22 +970,13 @@ static void test_cassowary_priority_hierarchy(void) {
 
 /* The first label or entry showing the given text */
 static GtkWidget *find_text_widget(GtkWidget *w, const char *text) {
-    if (GTK_IS_LABEL(w) && strcmp(gtk_label_get_text(GTK_LABEL(w)), text) == 0) return w;
-    if (GTK_IS_ENTRY(w) && strcmp(gtk_editable_get_text(GTK_EDITABLE(w)), text) == 0) return w;
-    for (GtkWidget *c = gtk_widget_get_first_child(w); c != NULL; c = gtk_widget_get_next_sibling(c)) {
+    const char *own = _cr_gtk_test_widget_text(w);
+    if (own && strcmp(own, text) == 0) return w;
+    for (GtkWidget *c = _cr_gtk_first_child(w); c != NULL; c = _cr_gtk_next_sibling(c)) {
         GtkWidget *found = find_text_widget(c, text);
         if (found) return found;
     }
     return NULL;
-}
-
-/* Window y of the first text baseline; controls centre their text in extra height */
-static double first_baseline_y(GtkWidget *w) {
-    int natH = 0, natBase = -1;
-    gtk_widget_measure(w, GTK_ORIENTATION_VERTICAL, -1, NULL, &natH, NULL, &natBase);
-    graphene_rect_t bounds;
-    if (!gtk_widget_compute_bounds(w, GTK_WIDGET(gtk_widget_get_root(w)), &bounds)) return -1000.0;
-    return bounds.origin.y + natBase + (bounds.size.height - natH) / 2.0;
 }
 
 static void test_grid_first_baseline_alignment(void) {
@@ -1028,34 +995,22 @@ static void test_grid_first_baseline_alignment(void) {
     pump_events(10);
 
     GtkWidget *gtkLabel = NULL, *gtkEntry = NULL;
-    GListModel *toplevels = gtk_window_get_toplevels();
-    for (guint i = 0; i < g_list_model_get_n_items(toplevels) && !gtkEntry; i++) {
-        GtkWidget *w = GTK_WIDGET(g_list_model_get_item(toplevels, i));
+    GList *toplevels = _cr_gtk_toplevels();
+    for (GList *l = toplevels; l != NULL && !gtkEntry; l = l->next) {
+        GtkWidget *w = l->data;
         gtkLabel = find_text_widget(w, "First line\nSecond");
         gtkEntry = find_text_widget(w, "value");
-        g_object_unref(w);
     }
+    _cr_gtk_toplevels_free(toplevels);
     ASSERT_TRUE(gtkLabel != NULL && gtkEntry != NULL);
-    ASSERT_DOUBLE_EQ(first_baseline_y(gtkLabel), first_baseline_y(gtkEntry), 1.0);
+    /* window y of the first text baseline; controls centre their text in extra height */
+    ASSERT_DOUBLE_EQ(_cr_gtk_test_first_baseline_y(gtkLabel), _cr_gtk_test_first_baseline_y(gtkEntry), 1.0);
     /* left open: closing the last window would end the test program */
 }
 
 /* The width of "Wxyz Wxyz" as the widget's own text (a label, the text of an entry, the label of a button) draws it */
 static int text_width_in_widget(GtkWidget *w) {
-    GtkWidget *text = w;
-    if (GTK_IS_EDITABLE(w)) {
-        GtkEditable *delegate = gtk_editable_get_delegate(GTK_EDITABLE(w));
-        if (delegate) text = GTK_WIDGET(delegate);
-    } else if (GTK_IS_BUTTON(w) && gtk_button_get_child(GTK_BUTTON(w))) {
-        text = gtk_button_get_child(GTK_BUTTON(w));
-    } else if (GTK_IS_CHECK_BUTTON(w) && gtk_check_button_get_child(GTK_CHECK_BUTTON(w))) {
-        text = gtk_check_button_get_child(GTK_CHECK_BUTTON(w));
-    }
-    PangoLayout *layout = gtk_widget_create_pango_layout(text, "Wxyz Wxyz");
-    int width = 0;
-    pango_layout_get_pixel_size(layout, &width, NULL);
-    g_object_unref(layout);
-    return width;
+    return _cr_gtk_test_text_width(w);
 }
 
 /* A page change repaints the whole tab view: GTK repainted only part of the area of the page that went away, which
@@ -1079,25 +1034,25 @@ static void test_tab_view_page_change_repaints_everything(void) {
     [window makeKeyAndOrderFront:nil];
     pump_events(20);
     GtkWidget *nb = [tabs _gtkWidget];
-    ASSERT_DOUBLE_EQ(gtk_widget_get_opacity(nb), 1.0, 0.0001);
+    ASSERT_DOUBLE_EQ(_cr_gtk_test_opacity(nb), 1.0, 0.0001);
 
     [tabs selectTabViewItemAtIndex:1];
     double lowest = 1.0;
     for (int i = 0; i < 60; i++) {
         pump_events(1);
-        double o = gtk_widget_get_opacity(nb);
+        double o = _cr_gtk_test_opacity(nb);
         if (o < lowest) lowest = o;
     }
     ASSERT_TRUE(lowest < 1.0);
     ASSERT_TRUE(lowest > 0.9);
-    ASSERT_DOUBLE_EQ(gtk_widget_get_opacity(nb), 1.0, 0.0001);
+    ASSERT_DOUBLE_EQ(_cr_gtk_test_opacity(nb), 1.0, 0.0001);
 
     /* two changes in a row, then the same page again (no change at all) */
     [tabs selectTabViewItemAtIndex:2];
     [tabs selectTabViewItemAtIndex:0];
     [tabs selectTabViewItemAtIndex:0];
     pump_events(60);
-    ASSERT_DOUBLE_EQ(gtk_widget_get_opacity(nb), 1.0, 0.0001);
+    ASSERT_DOUBLE_EQ(_cr_gtk_test_opacity(nb), 1.0, 0.0001);
     ASSERT_TRUE([tabs selectedTabViewItem] == [tabs tabViewItemAtIndex:0]);
     [window close];
 }
@@ -1264,7 +1219,7 @@ static void test_stack_view_stretches_vertical_slider_column(void) {
 }
 @end
 
-/* A colour chosen in the GTK dialog (GtkColorDialogButton rgba change) updates color and sends the action. */
+/* A colour chosen in the GTK dialog (GTK4: GtkColorDialogButton rgba change) updates color and sends the action. */
 static void test_color_well_reports_picked_color(void) {
     NSColorWell *cw = [[NSColorWell alloc] initWithFrame:NSZeroRect];
     CRColorWellProbe *probe = [CRColorWellProbe new];
@@ -1273,7 +1228,7 @@ static void test_color_well_reports_picked_color(void) {
     cw.color = [NSColor blueColor];
     ASSERT_EQ(probe.count, 0); /* a programmatic change sends nothing */
     GdkRGBA picked = { 1.0f, 0.5f, 0.0f, 1.0f };
-    gtk_color_dialog_button_set_rgba(GTK_COLOR_DIALOG_BUTTON([cw _gtkWidget]), &picked);
+    _cr_gtk_test_color_well_pick([cw _gtkWidget], &picked);
     ASSERT_EQ(probe.count, 1);
     ASSERT_TRUE(probe.sender == cw);
     ASSERT_DOUBLE_EQ(cw.color.redComponent, 1.0, 1e-6);
@@ -1303,8 +1258,7 @@ static void test_search_field_and_image_button(void) {
 
     /* typing: at once with sendsSearchStringImmediately */
     field.sendsSearchStringImmediately = YES;
-    int position = -1;
-    gtk_editable_insert_text(GTK_EDITABLE([field _gtkWidget]), "d", 1, &position);
+    _cr_gtk_test_type_text([field _gtkWidget], "d");
     ASSERT_EQ(target.actions, 1);
     ASSERT_EQ(target.changes, 1);
     pump_events(60);
@@ -1312,8 +1266,7 @@ static void test_search_field_and_image_button(void) {
 
     /* otherwise a moment later */
     field.sendsSearchStringImmediately = NO;
-    position = -1;
-    gtk_editable_insert_text(GTK_EDITABLE([field _gtkWidget]), "e", 1, &position);
+    _cr_gtk_test_type_text([field _gtkWidget], "e");
     ASSERT_EQ(target.actions, 1);
     pump_events(60);
     ASSERT_EQ(target.actions, 2);
@@ -1322,8 +1275,7 @@ static void test_search_field_and_image_button(void) {
     NSButton *button = [NSButton buttonWithImage:[NSImage imageNamed:NSImageNameListViewTemplate]
                                           target:nil action:NULL];
     button.bordered = NO;
-    int width = 0;
-    gtk_widget_measure([button _gtkWidget], GTK_ORIENTATION_HORIZONTAL, -1, NULL, &width, NULL, NULL);
+    int width = _cr_gtk_test_natural_width([button _gtkWidget]);
     ASSERT_TRUE(width > 0 && width <= 20);
 }
 
@@ -1368,10 +1320,8 @@ static void test_text_field_sends_text_notifications(void) {
         ASSERT_EQ(d.notifications, 0);
 
         /* typing: begin once, change for each edit, with the field as the object */
-        int position = -1;
-        gtk_editable_insert_text(GTK_EDITABLE([field _gtkWidget]), "d", 1, &position);
-        position = -1;
-        gtk_editable_insert_text(GTK_EDITABLE([field _gtkWidget]), "e", 1, &position);
+        _cr_gtk_test_type_text([field _gtkWidget], "d");
+        _cr_gtk_test_type_text([field _gtkWidget], "e");
         ASSERT_EQ(d.begins, 1);
         ASSERT_EQ(d.changes, 2);
         ASSERT_EQ(d.notifications, 2);
@@ -1384,13 +1334,12 @@ static void test_text_field_sends_text_notifications(void) {
         ASSERT_EQ(d.changes, 2);
 
         /* Return ends editing and sends the action, once */
-        g_signal_emit_by_name([field _gtkWidget], "activate");
+        _cr_gtk_test_activate([field _gtkWidget]);
         ASSERT_EQ(d.ends, 1);
         ASSERT_EQ(d.actions, 1);
 
         /* a new edit begins again */
-        position = -1;
-        gtk_editable_insert_text(GTK_EDITABLE([field _gtkWidget]), "f", 1, &position);
+        _cr_gtk_test_type_text([field _gtkWidget], "f");
         ASSERT_EQ(d.begins, 2);
         ASSERT_EQ(d.changes, 3);
         [[NSNotificationCenter defaultCenter] removeObserver:d];
@@ -1402,8 +1351,7 @@ static void test_text_field_sends_text_notifications(void) {
     search.delegate = sd;
     [[NSNotificationCenter defaultCenter] addObserver:sd selector:@selector(posted:)
                                                  name:NSControlTextDidChangeNotification object:search];
-    int position = -1;
-    gtk_editable_insert_text(GTK_EDITABLE([search _gtkWidget]), "q", 1, &position);
+    _cr_gtk_test_type_text([search _gtkWidget], "q");
     ASSERT_EQ(sd.changes, 1);
     ASSERT_EQ(sd.notifications, 1);
     ASSERT_EQ(sd.begins, 0);
@@ -1421,7 +1369,8 @@ static NSWindow *sheet_test_window(void) {
                                            defer:NO];
 }
 
-#define GTK_WIN(w) GTK_WINDOW([(w) _gtkWindowWidget])
+/* The widget of the window of an NSWindow, which the _cr_gtk_test_window_* functions take */
+#define WIN_WIDGET(w) ([(w) _gtkWindowWidget])
 
 static void test_sheet_ends_with_its_return_code(void) {
     [NSApplication sharedApplication];
@@ -1445,11 +1394,11 @@ static void test_sheet_ends_with_its_return_code(void) {
     ASSERT_TRUE(sheet.sheetParent == parent);
     ASSERT_TRUE(parent.attachedSheet == sheet);
     /* attached to its parent and modal to it, without blocking other windows */
-    ASSERT_TRUE(gtk_window_get_modal(GTK_WIN(sheet)));
-    ASSERT_TRUE(gtk_window_get_transient_for(GTK_WIN(sheet)) == GTK_WIN(parent));
-    ASSERT_TRUE(gtk_window_get_group(GTK_WIN(sheet)) == gtk_window_get_group(GTK_WIN(parent)));
-    ASSERT_TRUE(gtk_window_get_group(GTK_WIN(other)) != gtk_window_get_group(GTK_WIN(parent)));
-    ASSERT_STR_EQ(gtk_window_get_title(GTK_WIN(sheet)), "");
+    ASSERT_TRUE(_cr_gtk_test_window_modal(WIN_WIDGET(sheet)));
+    ASSERT_TRUE(_cr_gtk_test_window_transient_for(WIN_WIDGET(sheet)) == WIN_WIDGET(parent));
+    ASSERT_TRUE(_cr_gtk_test_window_group(WIN_WIDGET(sheet)) == _cr_gtk_test_window_group(WIN_WIDGET(parent)));
+    ASSERT_TRUE(_cr_gtk_test_window_group(WIN_WIDGET(other)) != _cr_gtk_test_window_group(WIN_WIDGET(parent)));
+    ASSERT_STR_EQ(_cr_gtk_test_window_title(WIN_WIDGET(sheet)), "");
 
     /* a window with a sheet cannot be closed by the user */
     [parent performClose:nil];
@@ -1461,9 +1410,9 @@ static void test_sheet_ends_with_its_return_code(void) {
     ASSERT_TRUE(!sheet.isVisible);
     ASSERT_TRUE(sheet.sheetParent == nil);
     ASSERT_TRUE(parent.attachedSheet == nil);
-    ASSERT_TRUE(!gtk_window_get_modal(GTK_WIN(sheet)));
-    ASSERT_TRUE(!gtk_window_has_group(GTK_WIN(parent)));
-    ASSERT_STR_EQ(gtk_window_get_title(GTK_WIN(sheet)), "Window");
+    ASSERT_TRUE(!_cr_gtk_test_window_modal(WIN_WIDGET(sheet)));
+    ASSERT_TRUE(!_cr_gtk_test_window_has_group(WIN_WIDGET(parent)));
+    ASSERT_STR_EQ(_cr_gtk_test_window_title(WIN_WIDGET(sheet)), "Window");
     [parent endSheet:sheet returnCode:NSModalResponseOK]; /* ended already: nothing */
     ASSERT_EQ(calls, 1);
 
@@ -1526,7 +1475,7 @@ static void test_sheet_closed_by_the_window_manager_and_queue(void) {
     ASSERT_TRUE(!second.isVisible); /* waits for its turn */
 
     /* closing it presses its Cancel button */
-    gtk_window_close(GTK_WIN(first));
+    _cr_gtk_test_window_close(WIN_WIDGET(first));
     pump_events(80); /* GTK presses an activated button a moment later */
     ASSERT_EQ(target.presses, 1);
     ASSERT_EQ(firstCode, NSModalResponseCancel);
@@ -1535,7 +1484,7 @@ static void test_sheet_closed_by_the_window_manager_and_queue(void) {
 
     /* without a Cancel button it just ends */
     ASSERT_EQ(secondCode, -1);
-    gtk_window_close(GTK_WIN(second));
+    _cr_gtk_test_window_close(WIN_WIDGET(second));
     ASSERT_EQ(secondCode, NSModalResponseCancel);
     ASSERT_TRUE(parent.attachedSheet == nil);
     ASSERT_TRUE(!second.isVisible);
@@ -1564,8 +1513,8 @@ static void test_nsalert_sheet(void) {
     ASSERT_EQ(calls, 0); /* returns at once */
     NSWindow *sheet = parent.attachedSheet;
     ASSERT_TRUE(sheet != nil);
-    ASSERT_TRUE(gtk_window_get_modal(GTK_WIN(sheet)));
-    ASSERT_STR_EQ(g_object_get_data(G_OBJECT(GTK_WIN(sheet)), "apekitten-alert-primary"), "Save changes?");
+    ASSERT_TRUE(_cr_gtk_test_window_modal(WIN_WIDGET(sheet)));
+    ASSERT_STR_EQ(g_object_get_data(G_OBJECT(WIN_WIDGET(sheet)), "apekitten-alert-primary"), "Save changes?");
     find_and_click_button([sheet _gtkWindowWidget], (int)NSAlertSecondButtonReturn);
     ASSERT_EQ(calls, 1);
     ASSERT_EQ(code, NSAlertSecondButtonReturn);
@@ -1573,7 +1522,7 @@ static void test_nsalert_sheet(void) {
 
     /* closing it answers Cancel, not the default button */
     [alert beginSheetModalForWindow:parent completionHandler:handler];
-    gtk_window_close(GTK_WIN(parent.attachedSheet));
+    _cr_gtk_test_window_close(WIN_WIDGET(parent.attachedSheet));
     ASSERT_EQ(calls, 2);
     ASSERT_EQ(code, NSAlertThirdButtonReturn);
     ASSERT_TRUE(parent.attachedSheet == nil);
@@ -1582,8 +1531,8 @@ static void test_nsalert_sheet(void) {
 
 static GtkWidget *find_check_button(GtkWidget *w) {
     if (!w) return NULL;
-    if (GTK_IS_CHECK_BUTTON(w)) return w;
-    for (GtkWidget *c = gtk_widget_get_first_child(w); c != NULL; c = gtk_widget_get_next_sibling(c)) {
+    if (_cr_gtk_test_is_check(w)) return w;
+    for (GtkWidget *c = _cr_gtk_first_child(w); c != NULL; c = _cr_gtk_next_sibling(c)) {
         GtkWidget *found = find_check_button(c);
         if (found) return found;
     }
@@ -1616,12 +1565,11 @@ static void test_nsalert_suppression_button(void) {
     GtkWidget *sheet = [parent.attachedSheet _gtkWindowWidget];
     GtkWidget *check = find_check_button(sheet);
     ASSERT_TRUE(check != NULL);
-    ASSERT_TRUE(gtk_widget_get_mapped(check));
-    ASSERT_STR_EQ(gtk_label_get_text(GTK_LABEL(gtk_check_button_get_child(GTK_CHECK_BUTTON(check)))),
-                  "Do not show this message again");
+    ASSERT_TRUE(_cr_gtk_test_mapped(check));
+    ASSERT_STR_EQ(_cr_gtk_test_check_label_text(check), "Do not show this message again");
     /* Return is for the default button, not for the checkbox */
-    ASSERT_TRUE(gtk_window_get_focus(GTK_WINDOW(sheet)) == gtk_window_get_default_widget(GTK_WINDOW(sheet)));
-    gtk_check_button_set_active(GTK_CHECK_BUTTON(check), TRUE); /* as a click does */
+    ASSERT_TRUE(_cr_gtk_focus(sheet) == _cr_gtk_test_window_default(sheet));
+    _cr_gtk_check_set_active(check, TRUE); /* as a click does */
     find_and_click_button(sheet, (int)NSAlertFirstButtonReturn);
     ASSERT_EQ(state, NSControlStateValueOn);
 
@@ -1630,13 +1578,13 @@ static void test_nsalert_suppression_button(void) {
     pump_events(5);
     sheet = [parent.attachedSheet _gtkWindowWidget];
     ASSERT_TRUE(find_check_button(sheet) == check);
-    ASSERT_TRUE(gtk_check_button_get_active(GTK_CHECK_BUTTON(check)));
+    ASSERT_TRUE(_cr_gtk_check_get_active(check));
     alert.suppressionButton.state = NSControlStateValueOff;
     find_and_click_button(sheet, (int)NSAlertFirstButtonReturn);
     ASSERT_EQ(state, NSControlStateValueOff);
 
     /* the application modal form has it too */
-    GtkAlertProbe probe;
+    AlertProbe probe;
     memset(&probe, 0, sizeof(probe));
     probe.expected_response = (int)NSAlertFirstButtonReturn;
     probe.check_suppression = 1;
@@ -1680,28 +1628,6 @@ static void test_nsalert_suppression_button(void) {
 }
 @end
 
-static GtkWidget *find_widget_of_type(GtkWidget *w, GType type) {
-    if (G_TYPE_CHECK_INSTANCE_TYPE(w, type)) return w;
-    for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) {
-        GtkWidget *found = find_widget_of_type(c, type);
-        if (found) return found;
-    }
-    return NULL;
-}
-
-/* How many click gestures of the widget are in the given propagation phase */
-static int entry_click_gesture_phases(GtkWidget *w, GtkPropagationPhase phase) {
-    int n = 0;
-    GListModel *controllers = gtk_widget_observe_controllers(w);
-    for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
-        GtkEventController *c = g_list_model_get_item(controllers, i);
-        if (GTK_IS_GESTURE_CLICK(c) && gtk_event_controller_get_propagation_phase(c) == phase) n++;
-        g_object_unref(c);
-    }
-    g_object_unref(controllers);
-    return n;
-}
-
 /* Cells that are a table cell view with an editable text field, as in the DSP chain list of the app */
 @interface TestCellViewDelegate : NSObject <NSTableViewDelegate>
 @end
@@ -1740,12 +1666,12 @@ static void test_table_last_column_fills_the_table(void) {
     [window makeKeyAndOrderFront:nil];
     pump_events(20);
 
-    GtkWidget *list = find_widget_of_type([tv _gtkWidget], GTK_TYPE_LIST_BOX);
-    GtkWidget *row = GTK_WIDGET(gtk_list_box_get_row_at_index(GTK_LIST_BOX(list), 0));
-    GtkWidget *hbox = gtk_list_box_row_get_child(GTK_LIST_BOX_ROW(row));
-    GtkWidget *cell0 = gtk_widget_get_first_child(hbox);
-    GtkWidget *cell1 = gtk_widget_get_last_child(hbox);
-    int w0 = gtk_widget_get_width(cell0), w1 = gtk_widget_get_width(cell1);
+    GtkWidget *list = _cr_gtk_test_find([tv _gtkWidget], _CR_TEST_LIST_BOX);
+    GtkWidget *row = _cr_gtk_test_list_row(list, 0);
+    GtkWidget *hbox = _cr_gtk_test_list_row_child(row);
+    GtkWidget *cell0 = _cr_gtk_first_child(hbox);
+    GtkWidget *cell1 = _cr_gtk_test_last_child(hbox);
+    int w0 = _cr_gtk_width(cell0), w1 = _cr_gtk_width(cell1);
     ASSERT_TRUE(w0 >= 100 && w0 < 250); /* a label keeps the width of its text, not the rest */
     ASSERT_TRUE(w1 > 300); /* the rest of the 600 points, not the 120 of the column */
 
@@ -1759,21 +1685,21 @@ static void test_table_last_column_fills_the_table(void) {
     tv2.dataSource = ds;
     window.contentView = tv2;
     pump_events(20);
-    GtkWidget *list2 = find_widget_of_type([tv2 _gtkWidget], GTK_TYPE_LIST_BOX);
-    GtkWidget *row2 = GTK_WIDGET(gtk_list_box_get_row_at_index(GTK_LIST_BOX(list2), 0));
-    GtkWidget *cell = gtk_widget_get_first_child(gtk_list_box_row_get_child(GTK_LIST_BOX_ROW(row2)));
-    GtkWidget *entry = find_widget_of_type(cell, GTK_TYPE_ENTRY);
+    GtkWidget *list2 = _cr_gtk_test_find([tv2 _gtkWidget], _CR_TEST_LIST_BOX);
+    GtkWidget *row2 = _cr_gtk_test_list_row(list2, 0);
+    GtkWidget *cell = _cr_gtk_first_child(_cr_gtk_test_list_row_child(row2));
+    GtkWidget *entry = _cr_gtk_test_find(cell, _CR_TEST_ENTRY);
     ASSERT_TRUE(entry != NULL);
-    ASSERT_TRUE(gtk_widget_get_width(cell) > 500);
-    ASSERT_TRUE(gtk_widget_get_width(entry) > 500);
+    ASSERT_TRUE(_cr_gtk_width(cell) > 500);
+    ASSERT_TRUE(_cr_gtk_width(entry) > 500);
 
     /* and it follows when the window gets narrower or wider */
     [window setContentSize:NSMakeSize(420, 240)];
     pump_events(30);
-    int narrow = gtk_widget_get_width(entry);
+    int narrow = _cr_gtk_width(entry);
     [window setContentSize:NSMakeSize(800, 240)];
     pump_events(30);
-    int wide = gtk_widget_get_width(entry);
+    int wide = _cr_gtk_width(entry);
     ASSERT_TRUE(wide > narrow + 200);
     [window close];
 }
@@ -1793,45 +1719,36 @@ static void test_table_context_menu_and_cell_editing(void) {
     pump_events(20);
 
     /* a secondary click on a row reaches the table, with the point of that row */
-    GtkWidget *list = find_widget_of_type([tv _gtkWidget], GTK_TYPE_LIST_BOX);
-    GtkWidget *row = GTK_WIDGET(gtk_list_box_get_row_at_index(GTK_LIST_BOX(list), 2));
-    graphene_rect_t bounds;
-    ASSERT_TRUE(gtk_widget_compute_bounds(row, list, &bounds));
-    GtkGesture *secondary = NULL;
-    GListModel *controllers = gtk_widget_observe_controllers(list);
-    for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
-        GtkEventController *c = g_list_model_get_item(controllers, i);
-        if (GTK_IS_GESTURE_CLICK(c) && gtk_gesture_single_get_button(GTK_GESTURE_SINGLE(c)) == GDK_BUTTON_SECONDARY) {
-            secondary = GTK_GESTURE(c);
-        }
-        g_object_unref(c);
-    }
-    g_object_unref(controllers);
+    GtkWidget *list = _cr_gtk_test_find([tv _gtkWidget], _CR_TEST_LIST_BOX);
+    GtkWidget *row = _cr_gtk_test_list_row(list, 2);
+    double bx, by, bw, bh;
+    ASSERT_TRUE(_cr_gtk_test_bounds(row, list, &bx, &by, &bw, &bh));
+    GObject *secondary = _cr_gtk_test_secondary_click(list);
     ASSERT_TRUE(secondary != NULL);
-    g_signal_emit_by_name(secondary, "pressed", 1, 20.0, (double)(bounds.origin.y + bounds.size.height / 2.0f));
+    _cr_gtk_test_emit_pressed(secondary, 20.0, by + bh / 2.0);
     ASSERT_EQ(tv.menuRequests, 1);
     ASSERT_EQ(tv.menuRow, 2);
 
     /* -editColumn:row:withEvent:select: puts the cell into editing */
-    GtkWidget *cell = gtk_widget_get_first_child(gtk_list_box_row_get_child(GTK_LIST_BOX_ROW(row)));
-    ASSERT_TRUE(!gtk_editable_get_editable(GTK_EDITABLE(cell)));
+    GtkWidget *cell = _cr_gtk_first_child(_cr_gtk_test_list_row_child(row));
+    ASSERT_TRUE(!_cr_gtk_test_editable(cell));
     /* GtkEntry's own click gesture claims a press on the entry, and the list would not select the row: it only
        listens while the cell is being edited */
-    ASSERT_EQ(entry_click_gesture_phases(cell, GTK_PHASE_NONE), 1);
-    ASSERT_EQ(entry_click_gesture_phases(cell, GTK_PHASE_BUBBLE), 0);
+    ASSERT_EQ(_cr_gtk_test_click_gestures_in_phase(cell, CR_TEST_PHASE_NONE), 1);
+    ASSERT_EQ(_cr_gtk_test_click_gestures_in_phase(cell, CR_TEST_PHASE_BUBBLE), 0);
     [tv editColumn:0 row:2 withEvent:nil select:YES];
-    ASSERT_TRUE(gtk_editable_get_editable(GTK_EDITABLE(cell)));
-    ASSERT_EQ(entry_click_gesture_phases(cell, GTK_PHASE_BUBBLE), 1);
-    ASSERT_EQ(entry_click_gesture_phases(cell, GTK_PHASE_NONE), 0);
-    ASSERT_TRUE(gtk_widget_get_state_flags(cell) & GTK_STATE_FLAG_FOCUS_WITHIN);
+    ASSERT_TRUE(_cr_gtk_test_editable(cell));
+    ASSERT_EQ(_cr_gtk_test_click_gestures_in_phase(cell, CR_TEST_PHASE_BUBBLE), 1);
+    ASSERT_EQ(_cr_gtk_test_click_gestures_in_phase(cell, CR_TEST_PHASE_NONE), 0);
+    ASSERT_TRUE(_cr_gtk_focus_within(cell));
 
     /* values changed after -reloadData, in the same event, are shown */
     [tv reloadData];
     ds.rows[0] = @"changed";
     pump_events(5);
-    row = GTK_WIDGET(gtk_list_box_get_row_at_index(GTK_LIST_BOX(list), 0));
-    cell = gtk_widget_get_first_child(gtk_list_box_row_get_child(GTK_LIST_BOX_ROW(row)));
-    ASSERT_STR_EQ(gtk_editable_get_text(GTK_EDITABLE(cell)), "changed");
+    row = _cr_gtk_test_list_row(list, 0);
+    cell = _cr_gtk_first_child(_cr_gtk_test_list_row_child(row));
+    ASSERT_STR_EQ(_cr_gtk_editable_get_text(cell), "changed");
     [window orderOut:nil];
 }
 
@@ -1860,20 +1777,6 @@ static void test_table_context_menu_and_cell_editing(void) {
 }
 @end
 
-static GtkGesture *secondary_click_gesture(GtkWidget *w) {
-    GtkGesture *secondary = NULL;
-    GListModel *controllers = gtk_widget_observe_controllers(w);
-    for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
-        GtkEventController *c = g_list_model_get_item(controllers, i);
-        if (GTK_IS_GESTURE_CLICK(c) && gtk_gesture_single_get_button(GTK_GESTURE_SINGLE(c)) == GDK_BUTTON_SECONDARY) {
-            secondary = GTK_GESTURE(c);
-        }
-        g_object_unref(c);
-    }
-    g_object_unref(controllers);
-    return secondary;
-}
-
 static void test_image_view_context_menu(void) {
     [NSApplication sharedApplication];
     NSWindow *window = sheet_test_window();
@@ -1888,16 +1791,16 @@ static void test_image_view_context_menu(void) {
 
     /* a secondary click on an image view asks that view for its menu (this one has none, so the click goes on to
        the superview, as in AppKit) */
-    GtkGesture *secondary = secondary_click_gesture([withMenu _gtkWidget]);
+    GObject *secondary = _cr_gtk_test_secondary_click([withMenu _gtkWidget]);
     ASSERT_TRUE(secondary != NULL);
-    g_signal_emit_by_name(secondary, "pressed", 1, 10.0, 10.0);
+    _cr_gtk_test_emit_pressed(secondary, 10.0, 10.0);
     ASSERT_EQ(withMenu.menuRequests, 1);
     ASSERT_EQ(container.rightClicks, 1);
 
     /* one without a menu hands the click on to its superview too */
-    secondary = secondary_click_gesture([plain _gtkWidget]);
+    secondary = _cr_gtk_test_secondary_click([plain _gtkWidget]);
     ASSERT_TRUE(secondary != NULL);
-    g_signal_emit_by_name(secondary, "pressed", 1, 10.0, 10.0);
+    _cr_gtk_test_emit_pressed(secondary, 10.0, 10.0);
     ASSERT_EQ(container.rightClicks, 2);
     [window orderOut:nil];
 }
@@ -1917,22 +1820,22 @@ static void test_popover_positioning_rect(void) {
 
     /* an empty rect stands for the bounds of the view */
     [popover showRelativeToRect:NSZeroRect ofView:view preferredEdge:NSRectEdgeMaxY];
-    GtkWidget *widget = find_widget_of_type([view _gtkWidget], GTK_TYPE_POPOVER);
+    GtkWidget *widget = _cr_gtk_test_find([view _gtkWidget], _CR_TEST_POPOVER);
     ASSERT_TRUE(widget != NULL);
-    int width = gtk_widget_get_width([view _gtkWidget]);
-    int height = gtk_widget_get_height([view _gtkWidget]);
+    int width = _cr_gtk_width([view _gtkWidget]);
+    int height = _cr_gtk_height([view _gtkWidget]);
     ASSERT_TRUE(width > 1 && height > 1);
     GdkRectangle rect;
-    ASSERT_TRUE(gtk_popover_get_pointing_to(GTK_POPOVER(widget), &rect));
+    ASSERT_TRUE(_cr_gtk_test_popover_pointing_to(widget, &rect));
     ASSERT_EQ(rect.x, 0);
     ASSERT_EQ(rect.y, 0);
     ASSERT_EQ(rect.width, width);
     ASSERT_EQ(rect.height, height);
-    ASSERT_EQ(gtk_popover_get_position(GTK_POPOVER(widget)), GTK_POS_TOP);
+    ASSERT_TRUE(_cr_gtk_test_popover_opens_above(widget));
 
     /* any other rect is used as given, converted from the unflipped view */
     [popover showRelativeToRect:NSMakeRect(10, 20, 5, 6) ofView:view preferredEdge:NSRectEdgeMaxY];
-    ASSERT_TRUE(gtk_popover_get_pointing_to(GTK_POPOVER(widget), &rect));
+    ASSERT_TRUE(_cr_gtk_test_popover_pointing_to(widget, &rect));
     ASSERT_EQ(rect.x, 10);
     ASSERT_EQ(rect.y, height - 26);
     ASSERT_EQ(rect.width, 5);
@@ -1947,12 +1850,8 @@ static void test_popover_positioning_rect(void) {
  * shows it over the view instead. */
 static void test_popover_shows_when_there_is_no_room(void) {
     [NSApplication sharedApplication];
-    GListModel *monitors = gdk_display_get_monitors(gdk_display_get_default());
-    GdkMonitor *monitor = GDK_MONITOR(g_list_model_get_item(monitors, 0));
-    ASSERT_TRUE(monitor != NULL);
     GdkRectangle geometry;
-    gdk_monitor_get_geometry(monitor, &geometry);
-    g_object_unref(monitor);
+    ASSERT_TRUE(_cr_gtk_monitor_geometry(0, &geometry, NULL));
 
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0.0, 0.0, 400.0, geometry.height)
                                                    styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
@@ -1970,25 +1869,25 @@ static void test_popover_shows_when_there_is_no_room(void) {
     [popover showRelativeToRect:NSZeroRect ofView:view preferredEdge:NSRectEdgeMaxY];
     pump_events(100);
 
-    GtkWidget *widget = find_widget_of_type([view _gtkWidget], GTK_TYPE_POPOVER);
+    GtkWidget *widget = _cr_gtk_test_find([view _gtkWidget], _CR_TEST_POPOVER);
     ASSERT_TRUE(widget != NULL);
     ASSERT_TRUE(popover.shown);
-    ASSERT_TRUE(gtk_widget_get_mapped(widget));
+    ASSERT_TRUE(_cr_gtk_test_mapped(widget));
     GdkRectangle rect;
-    ASSERT_TRUE(gtk_popover_get_pointing_to(GTK_POPOVER(widget), &rect));
+    ASSERT_TRUE(_cr_gtk_test_popover_pointing_to(widget, &rect));
     ASSERT_EQ(rect.width, 1);
     ASSERT_EQ(rect.height, 1);
-    ASSERT_EQ(rect.x, gtk_widget_get_width([view _gtkWidget]) / 2);
+    ASSERT_EQ(rect.x, _cr_gtk_width([view _gtkWidget]) / 2);
 
     /* closing it by the app is not mistaken for GTK giving up, and showing it again starts over with the whole rect */
     [popover close];
     pump_events(100);
     ASSERT_TRUE(!popover.shown);
-    ASSERT_TRUE(!gtk_widget_get_mapped(widget));
+    ASSERT_TRUE(!_cr_gtk_test_mapped(widget));
     [popover showRelativeToRect:NSZeroRect ofView:view preferredEdge:NSRectEdgeMaxY];
     pump_events(100);
     ASSERT_TRUE(popover.shown);
-    ASSERT_TRUE(gtk_widget_get_mapped(widget));
+    ASSERT_TRUE(_cr_gtk_test_mapped(widget));
 
     [popover close];
     pump_events(20);
@@ -1996,11 +1895,12 @@ static void test_popover_shows_when_there_is_no_room(void) {
 }
 
 static BOOL pointer_grabbed(void) {
-    GdkDisplay *display = gdk_display_get_default();
-    return gdk_display_device_is_grabbed(display, gdk_seat_get_pointer(gdk_display_get_default_seat(display)));
+    return _cr_gtk_test_pointer_grabbed();
 }
 
 static void test_popover_keeps_grab_after_dropdown(void) {
+    /* the list of a GtkDropDown is a popover inside it, and the popup button of GTK 3 has none */
+    CR_GTK_TEST_SKIP_ON_GTK3("6.3", "GTK4 only: the drop down's own popover");
     [NSApplication sharedApplication];
     NSWindow *window = sheet_test_window();
     NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
@@ -2019,18 +1919,18 @@ static void test_popover_keeps_grab_after_dropdown(void) {
     ASSERT_TRUE(pointer_grabbed());
 
     GtkWidget *dropdown = [popup _gtkWidget];
-    GtkWidget *list = find_widget_of_type(dropdown, GTK_TYPE_POPOVER);
+    GtkWidget *list = _cr_gtk_test_find(dropdown, _CR_TEST_POPOVER);
     ASSERT_TRUE(list != NULL);
-    gtk_popover_popup(GTK_POPOVER(list));
+    _cr_gtk_test_popover_popup(list);
     pump_events(30);
-    ASSERT_TRUE(gtk_widget_get_mapped(list));
-    gtk_popover_popdown(GTK_POPOVER(list));
+    ASSERT_TRUE(_cr_gtk_test_mapped(list));
+    _cr_gtk_test_popover_popdown(list);
     pump_events(30);
 
     /* without the grab, clicks outside no longer close the popover */
     ASSERT_TRUE(pointer_grabbed());
     ASSERT_TRUE(popover.shown);
-    ASSERT_TRUE(gtk_widget_get_mapped(dropdown));
+    ASSERT_TRUE(_cr_gtk_test_mapped(dropdown));
 
     [popover close];
     pump_events(30);
@@ -2069,10 +1969,10 @@ static void test_popover_keeps_grab_after_dropdown(void) {
 
 /* Stands for the user choosing the first item of the open context menu */
 static gboolean choose_first_context_item(gpointer user_data) {
-    GtkWidget *popover = find_widget_of_type(GTK_WIDGET(user_data), GTK_TYPE_POPOVER_MENU);
-    if (!popover || !gtk_widget_get_mapped(popover)) return G_SOURCE_CONTINUE;
-    gtk_widget_activate_action(popover, "cr.item0", NULL);
-    gtk_popover_popdown(GTK_POPOVER(popover));
+    GtkWidget *popover = _cr_gtk_test_find((GtkWidget *)user_data, _CR_TEST_CONTEXT_MENU);
+    if (!popover || !_cr_gtk_test_mapped(popover)) return G_SOURCE_CONTINUE;
+    _cr_gtk_test_menu_activate(popover, "cr.item0");
+    _cr_gtk_test_popover_popdown(popover);
     return G_SOURCE_REMOVE;
 }
 
@@ -2085,6 +1985,7 @@ static void choose_from_context_menu(SEL action, NSView *view) {
 }
 
 static void test_context_menu_action_follows_responder_chain(void) {
+    CR_GTK_TEST_SKIP_ON_GTK3("6.2", "the context menu of GTK 3 is a GtkMenu, not a popover in the view");
     [NSApplication sharedApplication];
     NSWindow *window = sheet_test_window();
     TestMenuWindowDelegate *windowDelegate = [TestMenuWindowDelegate new];
@@ -2140,18 +2041,18 @@ static void test_context_menu_action_follows_responder_chain(void) {
 
 typedef struct {
     GtkWidget *view;
-    GtkWindow *window;
+    GtkWidget *window;
     BOOL focusWasInMenu;
 } MenuFocusProbe;
 
 /* Stands for the user pressing Escape in the open context menu */
 static gboolean close_context_menu_unchosen(gpointer user_data) {
     MenuFocusProbe *probe = user_data;
-    GtkWidget *popover = find_widget_of_type(probe->view, GTK_TYPE_POPOVER_MENU);
-    if (!popover || !gtk_widget_get_mapped(popover)) return G_SOURCE_CONTINUE;
-    GtkWidget *focus = gtk_window_get_focus(probe->window);
-    probe->focusWasInMenu = focus && gtk_widget_is_ancestor(focus, popover);
-    gtk_popover_popdown(GTK_POPOVER(popover));
+    GtkWidget *popover = _cr_gtk_test_find(probe->view, _CR_TEST_CONTEXT_MENU);
+    if (!popover || !_cr_gtk_test_mapped(popover)) return G_SOURCE_CONTINUE;
+    GtkWidget *focus = _cr_gtk_focus(probe->window);
+    probe->focusWasInMenu = focus && _cr_gtk_test_is_ancestor(focus, popover);
+    _cr_gtk_test_popover_popdown(popover);
     return G_SOURCE_REMOVE;
 }
 
@@ -2159,6 +2060,7 @@ static gboolean close_context_menu_unchosen(gpointer user_data) {
  * list keeps its focused selection and its keys (the menu takes GTK's focus while it is open, and GTK puts it
  * elsewhere when the menu closes) */
 static void test_context_menu_keeps_first_responder(void) {
+    CR_GTK_TEST_SKIP_ON_GTK3("6.2", "the context menu of GTK 3 is a GtkMenu, not a popover in the view");
     [NSApplication sharedApplication];
     NSWindow *window = sheet_test_window();
     NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 400, 200)];
@@ -2178,61 +2080,34 @@ static void test_context_menu_keeps_first_responder(void) {
 
         NSMenu *menu = [NSMenu new];
         [menu addItemWithTitle:@"Item" action:@selector(copy:) keyEquivalent:@""];
-        MenuFocusProbe probe = { [menuView _gtkWidget], GTK_WINDOW([window _gtkWindowWidget]), NO };
+        MenuFocusProbe probe = { [menuView _gtkWidget], WIN_WIDGET(window), NO };
         g_timeout_add(20, close_context_menu_unchosen, &probe);
         [NSMenu popUpContextMenu:menu withEvent:nil forView:menuView];
         pump_events(20);
 
         ASSERT_TRUE(probe.focusWasInMenu);
         ASSERT_TRUE(window.firstResponder == list);
-        ASSERT_TRUE(gtk_window_get_focus(probe.window) == [list _gtkWidget]);
+        ASSERT_TRUE(_cr_gtk_focus(probe.window) == [list _gtkWidget]);
     }
     [window orderOut:nil];
-}
-
-/* The entries of a GtkPopoverMenu: finds the one with this label below the widget */
-static GtkWidget *find_menu_button(GtkWidget *widget, const char *label) {
-    if (g_strcmp0(G_OBJECT_TYPE_NAME(widget), "GtkModelButton") == 0) {
-        char *text = NULL;
-        g_object_get(widget, "text", &text, NULL);
-        /* a repeated submenu label may carry invisible characters after the visible ones */
-        BOOL found = text && g_str_has_prefix(text, label);
-        g_free(text);
-        if (found) return widget;
-    }
-    for (GtkWidget *child = gtk_widget_get_first_child(widget); child; child = gtk_widget_get_next_sibling(child)) {
-        GtkWidget *found = find_menu_button(child, label);
-        if (found) return found;
-    }
-    return NULL;
-}
-
-/* The page of the menu that the submenu entry opens */
-static GtkWidget *submenu_page(GtkWidget *stack, GtkWidget *button) {
-    if (!button) return NULL;
-    char *name = NULL;
-    g_object_get(button, "menu-name", &name, NULL);
-    GtkWidget *page = name ? gtk_stack_get_child_by_name(GTK_STACK(stack), name) : NULL;
-    g_free(name);
-    return page;
 }
 
 static BOOL g_outer_submenu_is_right, g_nested_submenu_is_right;
 
 static gboolean inspect_submenus(gpointer user_data) {
-    GtkWidget *popover = find_widget_of_type(GTK_WIDGET(user_data), GTK_TYPE_POPOVER_MENU);
-    if (!popover || !gtk_widget_get_mapped(popover)) return G_SOURCE_CONTINUE;
-    GtkWidget *stack = find_widget_of_type(popover, GTK_TYPE_STACK);
-    GtkWidget *main_page = stack ? gtk_stack_get_child_by_name(GTK_STACK(stack), "main") : NULL;
+    GtkWidget *popover = _cr_gtk_test_find((GtkWidget *)user_data, _CR_TEST_CONTEXT_MENU);
+    if (!popover || !_cr_gtk_test_mapped(popover)) return G_SOURCE_CONTINUE;
+    GtkWidget *main_page = _cr_gtk_test_menu_main_page(popover);
     if (main_page) {
-        GtkWidget *outer = submenu_page(stack, find_menu_button(main_page, "Replace"));
-        g_outer_submenu_is_right = outer && find_menu_button(outer, "Own") && !find_menu_button(outer, "Parents");
+        /* the entries of the menu: finds the one with this label below a page */
+        GtkWidget *outer = _cr_gtk_test_menu_submenu_page(popover, _cr_gtk_test_menu_entry(main_page, "Replace"));
+        g_outer_submenu_is_right = outer && _cr_gtk_test_menu_entry(outer, "Own") && !_cr_gtk_test_menu_entry(outer, "Parents");
 
-        GtkWidget *parent = submenu_page(stack, find_menu_button(main_page, "Parent"));
-        GtkWidget *nested = parent ? submenu_page(stack, find_menu_button(parent, "Replace")) : NULL;
-        g_nested_submenu_is_right = nested && find_menu_button(nested, "Parents") && !find_menu_button(nested, "Own");
+        GtkWidget *parent = _cr_gtk_test_menu_submenu_page(popover, _cr_gtk_test_menu_entry(main_page, "Parent"));
+        GtkWidget *nested = parent ? _cr_gtk_test_menu_submenu_page(popover, _cr_gtk_test_menu_entry(parent, "Replace")) : NULL;
+        g_nested_submenu_is_right = nested && _cr_gtk_test_menu_entry(nested, "Parents") && !_cr_gtk_test_menu_entry(nested, "Own");
     }
-    gtk_popover_popdown(GTK_POPOVER(popover));
+    _cr_gtk_test_popover_popdown(popover);
     return G_SOURCE_REMOVE;
 }
 
@@ -2245,6 +2120,7 @@ static NSMenu *menu_with_submenu(NSString *title, NSMenu *submenu) {
 
 /* An item and its parent both have "Replace with…": each entry has to open its own submenu */
 static void test_context_menu_submenus_with_equal_titles(void) {
+    CR_GTK_TEST_SKIP_ON_GTK3("6.2", "the pages of the submenus are those of GTK 4's popover menu");
     [NSApplication sharedApplication];
     NSWindow *window = sheet_test_window();
     NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
@@ -2290,20 +2166,8 @@ static void test_context_menu_submenus_with_equal_titles(void) {
 @end
 
 /* The result of the key-pressed signal of the view's key controller: TRUE stops GTK's own handling of the key */
-static BOOL view_key_press_stops_gtk(NSView *view, guint keyval, guint keycode) {
-    GListModel *controllers = gtk_widget_observe_controllers([view _gtkWidget]);
-    BOOL result = NO;
-    for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
-        GtkEventController *c = g_list_model_get_item(controllers, i);
-        if (GTK_IS_EVENT_CONTROLLER_KEY(c)) {
-            gboolean handled = FALSE;
-            g_signal_emit_by_name(c, "key-pressed", keyval, keycode, 0, &handled);
-            result = handled;
-        }
-        g_object_unref(c);
-    }
-    g_object_unref(controllers);
-    return result;
+static BOOL view_key_press_stops_gtk(NSView *view, unsigned keyval, unsigned keycode) {
+    return _cr_gtk_test_key_press_handled([view _gtkWidget], keyval, keycode) ? YES : NO;
 }
 
 /* keyDown: as in AppKit: one that takes the key (does not call super) consumes it, and one that hands it on with
@@ -2352,33 +2216,23 @@ static void test_multi_selection_click_applied_after_release(void) {
     [window makeKeyAndOrderFront:nil];
     pump_events(20);
 
-    GtkWidget *list = find_widget_of_type([tv _gtkWidget], GTK_TYPE_LIST_BOX);
-    GtkWidget *row = GTK_WIDGET(gtk_list_box_get_row_at_index(GTK_LIST_BOX(list), 3));
-    graphene_rect_t bounds;
-    ASSERT_TRUE(gtk_widget_compute_bounds(row, list, &bounds));
-    double y = bounds.origin.y + bounds.size.height / 2.0;
-    GtkGesture *click = NULL;
-    GListModel *controllers = gtk_widget_observe_controllers(list);
-    for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
-        GtkEventController *c = g_list_model_get_item(controllers, i);
-        if (GTK_IS_GESTURE_CLICK(c) && gtk_event_controller_get_propagation_phase(c) == GTK_PHASE_CAPTURE &&
-            gtk_gesture_single_get_button(GTK_GESTURE_SINGLE(c)) != GDK_BUTTON_SECONDARY) {
-            click = GTK_GESTURE(c);
-        }
-        g_object_unref(c);
-    }
-    g_object_unref(controllers);
+    GtkWidget *list = _cr_gtk_test_find([tv _gtkWidget], _CR_TEST_LIST_BOX);
+    GtkWidget *row = _cr_gtk_test_list_row(list, 3);
+    double bx, by, bw, bh;
+    ASSERT_TRUE(_cr_gtk_test_bounds(row, list, &bx, &by, &bw, &bh));
+    double y = by + bh / 2.0;
+    GObject *click = _cr_gtk_test_capture_click(list);
     ASSERT_TRUE(click != NULL);
 
     [tv selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
-    g_signal_emit_by_name(click, "pressed", 1, 20.0, y);
+    _cr_gtk_test_emit_pressed(click, 20.0, y);
     pump_events(20); /* the main loop runs between the press and the release of a real click */
     ASSERT_EQ(tv.selectedRowIndexes.count, 1);
     ASSERT_EQ(tv.selectedRow, 0); /* nothing yet: the selection is GTK's to change on the release */
 
     /* GTK's own handler of the release adds rows (the table does not want them) */
-    g_signal_emit_by_name(click, "released", 1, 20.0, y);
-    gtk_list_box_select_row(GTK_LIST_BOX(list), gtk_list_box_get_row_at_index(GTK_LIST_BOX(list), 1));
+    _cr_gtk_test_emit_released(click, 20.0, y);
+    _cr_gtk_test_list_select(list, 1);
     pump_events(20);
     ASSERT_EQ(tv.selectedRowIndexes.count, 1);
     ASSERT_EQ(tv.selectedRow, 3);

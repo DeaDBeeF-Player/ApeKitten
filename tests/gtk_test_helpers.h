@@ -1,0 +1,520 @@
+/*
+ * gtk_test_helpers.h: what the widget tests (test_appkit.m) need from GTK, for GTK 4 and GTK 3 (3.24 or newer).
+ *
+ * test_appkit.m looks at the live widget tree and sends signals to widgets. It does that only through this header
+ * and through _cr_gtk.h, so it has no GTK 4 only call in it. The rules are those of _cr_gtk.h:
+ *  - GTK 4 is a 1:1 forward to the call the tests made before; nothing a test checks changes there.
+ *  - GTK 3 has a working implementation, or carries the tag CR-GTK3-STUB with the plan item that replaces it. A test
+ *    which needs a stub at its start says so with CR_GTK_TEST_SKIP_ON_GTK3 (a GTK 3 run then reports "skipped").
+ *  - Functionality which only the tests need lives here; whatever the library needs too is in _cr_gtk.h.
+ * The GTK 3 branches are compile-checked (make syntax3-tests) only until plan item 4.3 runs the tests on GTK 3.
+ *
+ * The tests still name the type GtkWidget, the key symbols GDK_KEY_* and the plain data types GdkRectangle and
+ * GdkRGBA: they are the same in both versions.
+ */
+#ifndef APEKITTEN_GTK_TEST_HELPERS_H
+#define APEKITTEN_GTK_TEST_HELPERS_H
+
+#include <string.h>
+#include <AppKit/gtk/_cr_gtk.h>
+#include "test_harness.h"
+
+/* A test which cannot run on GTK 3 yet: the item is the plan item which makes it run (CR-GTK3-STUB). Place it first
+   in the test. GTK 4 does nothing. */
+#if CR_GTK == 3
+#define CR_GTK_TEST_SKIP_ON_GTK3(item, why) SKIP_TEST("skipped on GTK3: " why " (plan item " item ")")
+#else
+#define CR_GTK_TEST_SKIP_ON_GTK3(item, why) do { } while (0)
+#endif
+
+/* --- Kinds of widgets the tests look for --- */
+
+typedef enum {
+    _CR_TEST_LIST_BOX,      /* the list of a table */
+    _CR_TEST_ENTRY,         /* a text entry */
+    _CR_TEST_POPOVER,       /* the popover of an NSPopover (GTK 4: also a menu popover) */
+    _CR_TEST_CONTEXT_MENU,  /* the popover of a context menu (CR-GTK3-STUB 6.2: a GTK 3 context menu is a GtkMenu) */
+    _CR_TEST_MENU_BAR       /* the menu bar of a window */
+} _CRGtkTestKind;
+
+static inline GType _cr_gtk_test_kind_type(_CRGtkTestKind kind) {
+    switch (kind) {
+    case _CR_TEST_LIST_BOX: return GTK_TYPE_LIST_BOX;
+    case _CR_TEST_ENTRY: return GTK_TYPE_ENTRY;
+    case _CR_TEST_POPOVER: return GTK_TYPE_POPOVER;
+    case _CR_TEST_CONTEXT_MENU:
+#if CR_GTK == 3
+        return G_TYPE_INVALID; /* CR-GTK3-STUB (6.2) */
+#else
+        return GTK_TYPE_POPOVER_MENU;
+#endif
+    case _CR_TEST_MENU_BAR:
+#if CR_GTK == 3
+        return GTK_TYPE_MENU_BAR;
+#else
+        return GTK_TYPE_POPOVER_MENU_BAR;
+#endif
+    }
+    return G_TYPE_INVALID;
+}
+
+/* --- Walking the widget tree --- */
+
+/* The last child of a widget, or NULL */
+static inline GtkWidget *_cr_gtk_test_last_child(GtkWidget *w) {
+#if CR_GTK == 3
+    GtkWidget *last = NULL;
+    if (GTK_IS_CONTAINER(w)) {
+        GList *children = gtk_container_get_children(GTK_CONTAINER(w));
+        GList *end = g_list_last(children);
+        if (end) last = end->data;
+        g_list_free(children);
+    }
+    return last;
+#else
+    return gtk_widget_get_last_child(w);
+#endif
+}
+
+/* The widget itself or the first one below it (depth first) which is of the type, or NULL */
+static inline GtkWidget *_cr_gtk_test_find_type(GtkWidget *w, GType type) {
+    if (!w || type == G_TYPE_INVALID) return NULL;
+    if (G_TYPE_CHECK_INSTANCE_TYPE(w, type)) return w;
+    for (GtkWidget *c = _cr_gtk_first_child(w); c; c = _cr_gtk_next_sibling(c)) {
+        GtkWidget *found = _cr_gtk_test_find_type(c, type);
+        if (found) return found;
+    }
+    return NULL;
+}
+
+#if CR_GTK == 3
+/* A GTK 3 popover is not a child of the widget it belongs to (its parent is the window), so it is looked for in the
+   whole window: the first one which belongs to the widget or to a widget below it. Compile-checked only (6.6). */
+typedef struct {
+    GtkWidget *owner;
+    GtkWidget *found;
+} _CRGtkTestPopoverSearch;
+
+static inline void _cr_gtk_test_popover_search_cb(GtkWidget *child, gpointer data) {
+    _CRGtkTestPopoverSearch *s = data;
+    if (s->found) return;
+    if (GTK_IS_POPOVER(child)) {
+        GtkWidget *relative_to = gtk_popover_get_relative_to(GTK_POPOVER(child));
+        if (relative_to && (relative_to == s->owner || gtk_widget_is_ancestor(relative_to, s->owner))) {
+            s->found = child;
+            return;
+        }
+    }
+    _cr_gtk_foreach_child(child, _cr_gtk_test_popover_search_cb, data);
+}
+#endif
+
+/* The first widget of this kind in the tree below w (or w itself) */
+static inline GtkWidget *_cr_gtk_test_find(GtkWidget *w, _CRGtkTestKind kind) {
+#if CR_GTK == 3
+    if (kind == _CR_TEST_POPOVER) {
+        GtkWidget *top = w ? _cr_gtk_toplevel(w) : NULL;
+        _CRGtkTestPopoverSearch s = { w, NULL };
+        if (top) _cr_gtk_foreach_child(top, _cr_gtk_test_popover_search_cb, &s);
+        return s.found;
+    }
+#endif
+    return _cr_gtk_test_find_type(w, _cr_gtk_test_kind_type(kind));
+}
+
+/* How many widgets of this kind there are in the tree below w (or w itself) */
+static inline int _cr_gtk_test_count(GtkWidget *w, _CRGtkTestKind kind) {
+    GType type = _cr_gtk_test_kind_type(kind);
+    if (!w || type == G_TYPE_INVALID) return 0;
+    int count = g_type_check_instance_is_a((GTypeInstance *)w, type) ? 1 : 0;
+    for (GtkWidget *c = _cr_gtk_first_child(w); c; c = _cr_gtk_next_sibling(c)) {
+        count += _cr_gtk_test_count(c, kind);
+    }
+    return count;
+}
+
+/* The first toplevel window with this title, or NULL */
+static inline GtkWidget *_cr_gtk_test_find_window_titled(const char *title) {
+    GtkWidget *found = NULL;
+    GList *tops = _cr_gtk_toplevels();
+    for (GList *l = tops; l && !found; l = l->next) {
+        const char *t = gtk_window_get_title(GTK_WINDOW(l->data));
+        if (t && strcmp(t, title) == 0) found = l->data;
+    }
+    _cr_gtk_toplevels_free(tops); /* the window is still there: the program owns it */
+    return found;
+}
+
+/* --- Type tests and plain access --- */
+
+/* A push button (GTK 3 check and radio buttons are buttons too; in GTK 4 they are not, so they do not count) */
+static inline gboolean _cr_gtk_test_is_button(GtkWidget *w) {
+#if CR_GTK == 3
+    return GTK_IS_BUTTON(w) && !GTK_IS_CHECK_BUTTON(w);
+#else
+    return GTK_IS_BUTTON(w);
+#endif
+}
+
+static inline gboolean _cr_gtk_test_is_check(GtkWidget *w) { return GTK_IS_CHECK_BUTTON(w); }
+static inline gboolean _cr_gtk_test_is_scale(GtkWidget *w) { return GTK_IS_SCALE(w); }
+
+static inline const char *_cr_gtk_test_button_label(GtkWidget *button) {
+    return gtk_button_get_label(GTK_BUTTON(button));
+}
+
+/* The text of a label or of an entry, NULL for any other widget */
+static inline const char *_cr_gtk_test_widget_text(GtkWidget *w) {
+    if (GTK_IS_LABEL(w)) return gtk_label_get_text(GTK_LABEL(w));
+    if (GTK_IS_ENTRY(w)) return _cr_gtk_editable_get_text(w);
+    return NULL;
+}
+
+/* The text of the label of a check button (the child of the button), NULL if it has none */
+static inline const char *_cr_gtk_test_check_label_text(GtkWidget *check) {
+    GtkWidget *child = _cr_gtk_get_child(check);
+    return GTK_IS_LABEL(child) ? gtk_label_get_text(GTK_LABEL(child)) : NULL;
+}
+
+static inline gboolean _cr_gtk_test_mapped(GtkWidget *w) { return gtk_widget_get_mapped(w); }
+
+static inline gboolean _cr_gtk_test_is_ancestor(GtkWidget *w, GtkWidget *ancestor) {
+    return gtk_widget_is_ancestor(w, ancestor);
+}
+
+static inline double _cr_gtk_test_opacity(GtkWidget *w) { return gtk_widget_get_opacity(w); }
+
+/* Stands for a click on a button */
+static inline void _cr_gtk_test_click(GtkWidget *button) {
+    g_signal_emit_by_name(button, "clicked");
+}
+
+/* The natural width of a widget in pixels */
+static inline int _cr_gtk_test_natural_width(GtkWidget *w) {
+    int width = 0;
+    _cr_gtk_measure(w, GTK_ORIENTATION_HORIZONTAL, -1, NULL, &width);
+    return width;
+}
+
+/* The bounds of w in the coordinates of target, with the fractions GTK 4 has. FALSE if there is no such transformation. */
+static inline gboolean _cr_gtk_test_bounds(GtkWidget *w, GtkWidget *target, double *x, double *y, double *width, double *height) {
+#if CR_GTK == 3
+    GdkRectangle r;
+    if (!target || !_cr_gtk_bounds(w, target, &r)) return FALSE;
+    *x = r.x;
+    *y = r.y;
+    *width = r.width;
+    *height = r.height;
+    return TRUE;
+#else
+    graphene_rect_t b;
+    if (!gtk_widget_compute_bounds(w, target, &b)) return FALSE;
+    *x = b.origin.x;
+    *y = b.origin.y;
+    *width = b.size.width;
+    *height = b.size.height;
+    return TRUE;
+#endif
+}
+
+/* Window y of the first text baseline of a widget; controls centre their text in extra height. -1000 if the widget
+   has no window to measure in. */
+static inline double _cr_gtk_test_first_baseline_y(GtkWidget *w) {
+    int natH = 0, natBase = -1;
+    _cr_gtk_measure_baseline(w, GTK_ORIENTATION_VERTICAL, -1, NULL, &natH, NULL, &natBase);
+    double x, y, width, height;
+    if (!_cr_gtk_test_bounds(w, _cr_gtk_toplevel(w), &x, &y, &width, &height)) return -1000.0;
+    return y + natBase + (height - natH) / 2.0;
+}
+
+/* The width of "Wxyz Wxyz" as the widget's own text (a label, the text of an entry, the label of a button) draws it */
+static inline int _cr_gtk_test_text_width(GtkWidget *w) {
+    GtkWidget *text = w;
+    if (GTK_IS_EDITABLE(w)) {
+        text = _cr_gtk_editable_text_widget(w);
+    } else if (GTK_IS_BUTTON(w) || GTK_IS_CHECK_BUTTON(w)) {
+        GtkWidget *child = _cr_gtk_get_child(w);
+        if (child) text = child;
+    }
+    PangoLayout *layout = gtk_widget_create_pango_layout(text, "Wxyz Wxyz");
+    int width = 0;
+    pango_layout_get_pixel_size(layout, &width, NULL);
+    g_object_unref(layout);
+    return width;
+}
+
+/* --- Scale, entries, colour well --- */
+
+static inline void _cr_gtk_test_scale_set_value(GtkWidget *scale, double value) {
+    gtk_range_set_value(GTK_RANGE(scale), value);
+}
+
+/* Types text at the end of an entry, as the user does (the entry's own signals run) */
+static inline void _cr_gtk_test_type_text(GtkWidget *entry, const char *text) {
+    int position = -1;
+    gtk_editable_insert_text(GTK_EDITABLE(entry), text, (int)strlen(text), &position);
+}
+
+static inline gboolean _cr_gtk_test_editable(GtkWidget *entry) {
+    return gtk_editable_get_editable(GTK_EDITABLE(entry));
+}
+
+/* Return in an entry */
+static inline void _cr_gtk_test_activate(GtkWidget *entry) {
+    g_signal_emit_by_name(entry, "activate");
+}
+
+/* The user picks a colour in the dialog of a colour well: the widget changes its colour and says so as it does for
+   the user (GTK 4: notify::rgba comes from the change; GTK 3: color-set comes only from the user, so it is sent). */
+static inline void _cr_gtk_test_color_well_pick(GtkWidget *well, const GdkRGBA *rgba) {
+#if CR_GTK == 3
+    gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(well), rgba);
+    g_signal_emit_by_name(well, "color-set");
+#else
+    gtk_color_dialog_button_set_rgba(GTK_COLOR_DIALOG_BUTTON(well), rgba);
+#endif
+}
+
+/* --- Windows (a window is passed as its widget) --- */
+
+static inline gboolean _cr_gtk_test_window_modal(GtkWidget *window) {
+    return gtk_window_get_modal(GTK_WINDOW(window));
+}
+
+static inline GtkWidget *_cr_gtk_test_window_transient_for(GtkWidget *window) {
+    return GTK_WIDGET(gtk_window_get_transient_for(GTK_WINDOW(window)));
+}
+
+/* The window group (compare with ==) */
+static inline gpointer _cr_gtk_test_window_group(GtkWidget *window) {
+    return gtk_window_get_group(GTK_WINDOW(window));
+}
+
+static inline gboolean _cr_gtk_test_window_has_group(GtkWidget *window) {
+    return gtk_window_has_group(GTK_WINDOW(window));
+}
+
+static inline const char *_cr_gtk_test_window_title(GtkWidget *window) {
+    return gtk_window_get_title(GTK_WINDOW(window));
+}
+
+static inline GtkWidget *_cr_gtk_test_window_default(GtkWidget *window) {
+    return gtk_window_get_default_widget(GTK_WINDOW(window));
+}
+
+/* The request to close, as the window manager's close button makes it */
+static inline void _cr_gtk_test_window_close(GtkWidget *window) {
+    gtk_window_close(GTK_WINDOW(window));
+}
+
+/* --- List boxes (the lists of tables) --- */
+
+static inline GtkWidget *_cr_gtk_test_list_row(GtkWidget *list, int index) {
+    return GTK_WIDGET(gtk_list_box_get_row_at_index(GTK_LIST_BOX(list), index));
+}
+
+static inline GtkWidget *_cr_gtk_test_list_row_child(GtkWidget *row) {
+    return _cr_gtk_list_row_child(GTK_LIST_BOX_ROW(row));
+}
+
+static inline void _cr_gtk_test_list_select(GtkWidget *list, int index) {
+    gtk_list_box_select_row(GTK_LIST_BOX(list), gtk_list_box_get_row_at_index(GTK_LIST_BOX(list), index));
+}
+
+/* --- Event controllers --- */
+
+/* Calls fn for every event controller of the widget. GTK 4: all of them, GTK's own too. GTK 3 cannot list the
+   controllers of a widget: only the ones made by _cr_gtk_add_key/click/scroll are known (the list kept by
+   _cr_gtk_keep_controller; the key must be the one used there), so GTK's own, for example the click gesture of an
+   entry, are not counted. */
+static inline void _cr_gtk_test_foreach_controller(GtkWidget *w, void (*fn)(GObject *controller, gpointer data), gpointer data) {
+#if CR_GTK == 3
+    GPtrArray *list = g_object_get_data(G_OBJECT(w), "cr-gtk3-controllers");
+    if (list) {
+        for (guint i = 0; i < list->len; i++) fn(list->pdata[i], data);
+    }
+#else
+    GListModel *controllers = gtk_widget_observe_controllers(w);
+    for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
+        GObject *c = g_list_model_get_item(controllers, i);
+        fn(c, data);
+        g_object_unref(c);
+    }
+    g_object_unref(controllers);
+#endif
+}
+
+static inline void _cr_gtk_test_secondary_click_cb(GObject *c, gpointer data) {
+    if (GTK_IS_GESTURE_CLICK(c) && gtk_gesture_single_get_button(GTK_GESTURE_SINGLE(c)) == GDK_BUTTON_SECONDARY) {
+        *(GObject **)data = c;
+    }
+}
+
+/* The click gesture of the widget for the secondary button (the last one if there are several), or NULL */
+static inline GObject *_cr_gtk_test_secondary_click(GtkWidget *w) {
+    GObject *found = NULL;
+    _cr_gtk_test_foreach_controller(w, _cr_gtk_test_secondary_click_cb, &found);
+    return found;
+}
+
+static inline void _cr_gtk_test_capture_click_cb(GObject *c, gpointer data) {
+    if (GTK_IS_GESTURE_CLICK(c) && gtk_event_controller_get_propagation_phase(GTK_EVENT_CONTROLLER(c)) == GTK_PHASE_CAPTURE &&
+        gtk_gesture_single_get_button(GTK_GESTURE_SINGLE(c)) != GDK_BUTTON_SECONDARY) {
+        *(GObject **)data = c;
+    }
+}
+
+/* The click gesture of the widget which listens in the capture phase for any button but the secondary one (the last
+   one if there are several), or NULL */
+static inline GObject *_cr_gtk_test_capture_click(GtkWidget *w) {
+    GObject *found = NULL;
+    _cr_gtk_test_foreach_controller(w, _cr_gtk_test_capture_click_cb, &found);
+    return found;
+}
+
+/* Propagation phases for _cr_gtk_test_click_gestures_in_phase */
+#define CR_TEST_PHASE_NONE GTK_PHASE_NONE
+#define CR_TEST_PHASE_BUBBLE GTK_PHASE_BUBBLE
+
+typedef struct {
+    GtkPropagationPhase phase;
+    int count;
+} _CRGtkTestPhaseCount;
+
+static inline void _cr_gtk_test_phase_count_cb(GObject *c, gpointer data) {
+    _CRGtkTestPhaseCount *pc = data;
+    if (GTK_IS_GESTURE_CLICK(c) && gtk_event_controller_get_propagation_phase(GTK_EVENT_CONTROLLER(c)) == pc->phase) pc->count++;
+}
+
+/* How many click gestures of the widget are in the given propagation phase */
+static inline int _cr_gtk_test_click_gestures_in_phase(GtkWidget *w, GtkPropagationPhase phase) {
+    _CRGtkTestPhaseCount pc = { phase, 0 };
+    _cr_gtk_test_foreach_controller(w, _cr_gtk_test_phase_count_cb, &pc);
+    return pc.count;
+}
+
+/* A click gesture reports a press / release of one click at (x, y) in the coordinates of its widget */
+static inline void _cr_gtk_test_emit_pressed(GObject *gesture, double x, double y) {
+    g_signal_emit_by_name(gesture, "pressed", 1, x, y);
+}
+
+static inline void _cr_gtk_test_emit_released(GObject *gesture, double x, double y) {
+    g_signal_emit_by_name(gesture, "released", 1, x, y);
+}
+
+typedef struct {
+    guint keyval;
+    guint keycode;
+    gboolean result;
+} _CRGtkTestKeyPress;
+
+static inline void _cr_gtk_test_key_press_cb(GObject *c, gpointer data) {
+    _CRGtkTestKeyPress *k = data;
+    if (GTK_IS_EVENT_CONTROLLER_KEY(c)) {
+        gboolean handled = FALSE;
+        g_signal_emit_by_name(c, "key-pressed", k->keyval, k->keycode, 0, &handled);
+        k->result = handled;
+    }
+}
+
+/* Sends a key press to the key controllers of a widget and says whether the last one took it (TRUE stops GTK's own
+   handling of the key) */
+static inline gboolean _cr_gtk_test_key_press_handled(GtkWidget *w, guint keyval, guint keycode) {
+    _CRGtkTestKeyPress k = { keyval, keycode, FALSE };
+    _cr_gtk_test_foreach_controller(w, _cr_gtk_test_key_press_cb, &k);
+    return k.result;
+}
+
+/* --- Popovers and menus --- */
+
+/* Where a popover points: the rectangle in the coordinates of its widget. FALSE if it points nowhere. */
+static inline gboolean _cr_gtk_test_popover_pointing_to(GtkWidget *popover, GdkRectangle *rect) {
+    return gtk_popover_get_pointing_to(GTK_POPOVER(popover), rect);
+}
+
+/* The popover opens above the rectangle it points to */
+static inline gboolean _cr_gtk_test_popover_opens_above(GtkWidget *popover) {
+    return gtk_popover_get_position(GTK_POPOVER(popover)) == GTK_POS_TOP;
+}
+
+static inline void _cr_gtk_test_popover_popup(GtkWidget *popover) { gtk_popover_popup(GTK_POPOVER(popover)); }
+static inline void _cr_gtk_test_popover_popdown(GtkWidget *popover) { gtk_popover_popdown(GTK_POPOVER(popover)); }
+
+/* The user's choice of the item of a context menu with this action name */
+static inline void _cr_gtk_test_menu_activate(GtkWidget *menu, const char *action) {
+#if CR_GTK == 3
+    (void)menu; (void)action; /* CR-GTK3-STUB (6.2): a GTK 3 context menu is a GtkMenu */
+#else
+    gtk_widget_activate_action(menu, action, NULL);
+#endif
+}
+
+#if CR_GTK == 4
+static inline GtkWidget *_cr_gtk_test_menu_stack(GtkWidget *menu) {
+    return _cr_gtk_test_find_type(menu, GTK_TYPE_STACK);
+}
+
+/* The entry of a menu page (a GtkModelButton) with this label, or NULL; the label of a repeated submenu title may
+   carry invisible characters after the visible ones */
+static inline GtkWidget *_cr_gtk_test_menu_entry_in(GtkWidget *widget, const char *label) {
+    if (g_strcmp0(G_OBJECT_TYPE_NAME(widget), "GtkModelButton") == 0) {
+        char *text = NULL;
+        g_object_get(widget, "text", &text, NULL);
+        gboolean found = text && g_str_has_prefix(text, label);
+        g_free(text);
+        if (found) return widget;
+    }
+    for (GtkWidget *child = _cr_gtk_first_child(widget); child; child = _cr_gtk_next_sibling(child)) {
+        GtkWidget *found = _cr_gtk_test_menu_entry_in(child, label);
+        if (found) return found;
+    }
+    return NULL;
+}
+#endif
+
+/* The first page of the menu of a context menu popover, or NULL */
+static inline GtkWidget *_cr_gtk_test_menu_main_page(GtkWidget *menu) {
+#if CR_GTK == 3
+    (void)menu; /* CR-GTK3-STUB (6.2) */
+    return NULL;
+#else
+    GtkWidget *stack = _cr_gtk_test_menu_stack(menu);
+    return stack ? gtk_stack_get_child_by_name(GTK_STACK(stack), "main") : NULL;
+#endif
+}
+
+/* The entry with this label below a page of the menu, or NULL */
+static inline GtkWidget *_cr_gtk_test_menu_entry(GtkWidget *page, const char *label) {
+#if CR_GTK == 3
+    (void)page; (void)label; /* CR-GTK3-STUB (6.2) */
+    return NULL;
+#else
+    return page ? _cr_gtk_test_menu_entry_in(page, label) : NULL;
+#endif
+}
+
+/* The page of the menu that a submenu entry opens, or NULL */
+static inline GtkWidget *_cr_gtk_test_menu_submenu_page(GtkWidget *menu, GtkWidget *entry) {
+#if CR_GTK == 3
+    (void)menu; (void)entry; /* CR-GTK3-STUB (6.2) */
+    return NULL;
+#else
+    if (!entry) return NULL;
+    GtkWidget *stack = _cr_gtk_test_menu_stack(menu);
+    char *name = NULL;
+    g_object_get(entry, "menu-name", &name, NULL);
+    GtkWidget *page = (stack && name) ? gtk_stack_get_child_by_name(GTK_STACK(stack), name) : NULL;
+    g_free(name);
+    return page;
+#endif
+}
+
+/* --- Display --- */
+
+/* Whether the pointer of the default seat is grabbed (a popover which closes on a click outside holds the grab) */
+static inline gboolean _cr_gtk_test_pointer_grabbed(void) {
+    GdkDisplay *display = gdk_display_get_default();
+    return gdk_display_device_is_grabbed(display, gdk_seat_get_pointer(gdk_display_get_default_seat(display)));
+}
+
+#endif /* APEKITTEN_GTK_TEST_HELPERS_H */
