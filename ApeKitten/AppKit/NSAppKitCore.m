@@ -431,6 +431,9 @@ extern void _CRMenuBarsNeedRebuild(void); /* NSView.m: rebuilds the menu bar of 
         _enabled = YES;
         _title = @"";
         _keyEquivalent = @"";
+        /* AppKit's default: an item with a key equivalent is Command+key (Control here, see _cr_item_accel); a
+           program that wants the bare key sets the mask to 0 */
+        _keyEquivalentModifierMask = NSEventModifierFlagCommand;
     }
     return self;
 }
