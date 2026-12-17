@@ -80,6 +80,7 @@ extern void run_menu_title_tests(void);
 extern void run_edit_action_tests(void);
 extern void run_dealloc_order_tests(void);
 extern void run_sigterm_tests(void);
+extern void run_current_event_tests(void);
 extern int run_sigterm_scenario(const char *name);
 extern void run_image_drawing_tests(void);
 extern void run_pdf_tests(void);
@@ -111,6 +112,7 @@ static const TestSuite g_suites[] = {
     { "edit", 0, run_edit_action_tests },
     { "dealloc", 0, run_dealloc_order_tests },
     { "sigterm", 0, run_sigterm_tests },
+    { "currentevent", 0, run_current_event_tests },
     { "pdf", 1, run_pdf_tests },
     { "metal", 1, run_metal_tests },
 };
