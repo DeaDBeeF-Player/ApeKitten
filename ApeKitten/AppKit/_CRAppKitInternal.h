@@ -91,6 +91,10 @@ extern void _CRDebugInstall(void);
 /* Who answers an action with no target; contextView is the view a context menu was opened on, or nil */
 extern id _CRTargetForAction(SEL action, NSView *contextView);
 
+/* Set by NSResponder's keyDown: when a key press reached the end of the responder chain without being taken. The
+   key handler of an NSView's widget clears it before sending keyDown: and lets GTK run its default handling if set. */
+extern BOOL g_cr_key_down_unhandled;
+
 /* A toolbar was shown or hidden: the windows that have it update */
 extern void _CRWindowToolbarsChanged(void);
 

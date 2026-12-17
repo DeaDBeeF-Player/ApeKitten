@@ -219,6 +219,34 @@ typedef enum {
 
 @end
 
+/* The characters of a function key (arrows, Page Up, Delete...) are one UTF-16 unit in the private use area, 0xF700
+   and up. ApeKitten's NSString counts bytes, so such a string would be 3 long with 0xEF as its first character, and a
+   program checking `characters.length == 1` and `characterAtIndex:0` (as the playlist's keyDown: does) would ignore
+   the key. This string reports the single unit AppKit does. */
+@interface _CRKeyString : NSString {
+    NSString *_utf8Text;
+    unichar _unit;
+}
+- (instancetype)initWithUnit:(unichar)unit;
+@end
+
+@implementation _CRKeyString
+- (instancetype)initWithUnit:(unichar)unit {
+    self = [super init];
+    if (self) {
+        char utf8[8] = {0};
+        gint n = g_unichar_to_utf8((gunichar)unit, utf8);
+        utf8[n] = '\0';
+        _utf8Text = [NSString stringWithUTF8String:utf8];
+        _unit = unit;
+    }
+    return self;
+}
+- (const char *)UTF8String { return [_utf8Text UTF8String]; }
+- (NSUInteger)length { return 1; }
+- (unichar)characterAtIndex:(NSUInteger)index { return index == 0 ? _unit : 0; }
+@end
+
 /* --- NSView (a custom GTK4 layout widget by default, defined below) --- */
 
 typedef struct {
@@ -653,10 +681,8 @@ static NSEvent *_cr_make_key_event(NSEventType type, guint keyval, guint keycode
     default: break;
     }
     if (special) {
-        char utf8[4] = {0};
-        gint n = g_unichar_to_utf8((gunichar)special, utf8);
-        utf8[n] = '\0';
-        ev.characters = [NSString stringWithUTF8String:utf8];
+        ev.characters = special >= 0xF700 ? [[_CRKeyString alloc] initWithUnit:special]
+                                          : [NSString stringWithFormat:@"%c", (char)special];
         ev.charactersIgnoringModifiers = ev.characters;
     } else {
         /* the character of the key without Shift (letters lower case) */
@@ -676,8 +702,14 @@ static gboolean _cr_view_key_pressed_cb(GtkEventControllerKey *ctrl, guint keyva
     static _CREventRing g_keyPressedEvents;
     if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(ctrl), &g_keyPressedEvents)) return FALSE;
     NSView *view = (__bridge NSView *)user_data;
+    /* As in AppKit, a keyDown: that does not hand the event on (to super or the next responder) consumes it; one that
+       does, with nobody taking it, leaves it to GTK's default handling: focus navigation with Tab and the arrows,
+       the default button, and so on. */
+    g_cr_key_down_unhandled = NO;
     [view keyDown:_cr_make_key_event(NSEventTypeKeyDown, keyval, keycode, state)];
-    return FALSE;
+    BOOL unhandled = g_cr_key_down_unhandled;
+    g_cr_key_down_unhandled = NO;
+    return unhandled ? FALSE : TRUE;
 }
 
 static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, guint keycode,

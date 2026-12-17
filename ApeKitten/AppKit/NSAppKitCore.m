@@ -77,6 +77,9 @@ BOOL _CRRunLocalKeyMonitors(NSEvent *event) {
     return NO;
 }
 
+/* Set when a key press reached the end of the responder chain in NSResponder's keyDown: (see _CRView's key handler) */
+BOOL g_cr_key_down_unhandled = NO;
+
 @implementation NSResponder
 
 - (BOOL)acceptsFirstResponder { return YES; }
@@ -121,7 +124,15 @@ BOOL _CRRunLocalKeyMonitors(NSEvent *event) {
 }
 - (void)keyDown:(NSEvent *)event {
     NSResponder *next = self.nextResponder;
-    if (next) [next keyDown:event];
+    if (next) {
+        [next keyDown:event];
+    }
+    else {
+        /* Nobody in the chain took the key: the GTK widget that delivered it should run its default handling (focus
+           navigation, activation) as AppKit would hand the key on to the system. A keyDown: that does not call
+           super, or whose chain ends in a responder that does something with the key, consumes it. */
+        g_cr_key_down_unhandled = YES;
+    }
 }
 - (void)keyUp:(NSEvent *)event {
     NSResponder *next = self.nextResponder;

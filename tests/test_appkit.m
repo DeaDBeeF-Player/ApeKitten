@@ -2127,6 +2127,69 @@ static void test_context_menu_submenus_with_equal_titles(void) {
     [window orderOut:nil];
 }
 
+/* A view that takes the arrow keys and hands the others to super, as the playlist does */
+@interface TestKeyView : NSView
+@property (nonatomic, assign) int keyDownCount;
+@property (nonatomic, assign) unsigned long lastLength;
+@property (nonatomic, assign) unsigned lastChar;
+@end
+
+@implementation TestKeyView
+- (BOOL)acceptsFirstResponder { return YES; }
+- (void)keyDown:(NSEvent *)event {
+    _keyDownCount++;
+    NSString *chars = event.charactersIgnoringModifiers;
+    _lastLength = chars.length;
+    _lastChar = chars.length ? [chars characterAtIndex:0] : 0;
+    if (chars.length == 1 && (_lastChar == NSDownArrowFunctionKey || _lastChar == NSUpArrowFunctionKey)) return;
+    [super keyDown:event];
+}
+@end
+
+/* The result of the key-pressed signal of the view's key controller: TRUE stops GTK's own handling of the key */
+static BOOL view_key_press_stops_gtk(NSView *view, guint keyval, guint keycode) {
+    GListModel *controllers = gtk_widget_observe_controllers([view _gtkWidget]);
+    BOOL result = NO;
+    for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
+        GtkEventController *c = g_list_model_get_item(controllers, i);
+        if (GTK_IS_EVENT_CONTROLLER_KEY(c)) {
+            gboolean handled = FALSE;
+            g_signal_emit_by_name(c, "key-pressed", keyval, keycode, 0, &handled);
+            result = handled;
+        }
+        g_object_unref(c);
+    }
+    g_object_unref(controllers);
+    return result;
+}
+
+/* keyDown: as in AppKit: one that takes the key (does not call super) consumes it, and one that hands it on with
+ * nobody taking it leaves it to GTK (focus navigation); the arrow keys' characters are one unit long */
+static void test_key_down_consumed_or_left_to_gtk(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = sheet_test_window();
+    TestKeyView *view = [[TestKeyView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
+    window.contentView = view;
+    [window makeKeyAndOrderFront:nil];
+    pump_events(20);
+
+    ASSERT_TRUE(view_key_press_stops_gtk(view, GDK_KEY_Down, 116));
+    ASSERT_EQ(view.keyDownCount, 1);
+    ASSERT_EQ(view.lastLength, 1);
+    ASSERT_EQ(view.lastChar, NSDownArrowFunctionKey);
+
+    ASSERT_TRUE(view_key_press_stops_gtk(view, GDK_KEY_Up, 111));
+    ASSERT_EQ(view.lastChar, NSUpArrowFunctionKey);
+
+    /* a key the view hands on, with nobody in the chain taking it */
+    ASSERT_TRUE(!view_key_press_stops_gtk(view, GDK_KEY_Tab, 23));
+    ASSERT_EQ(view.keyDownCount, 3);
+    ASSERT_TRUE(!view_key_press_stops_gtk(view, GDK_KEY_a, 38));
+    ASSERT_EQ(view.lastLength, 1);
+    ASSERT_EQ(view.lastChar, 'a');
+    [window orderOut:nil];
+}
+
 void run_appkit_tests(void) {
     RUN_TEST(test_cassowary_priority_hierarchy);
     RUN_TEST(test_nsapplication_singleton);
@@ -2158,6 +2221,7 @@ void run_appkit_tests(void) {
     RUN_TEST(test_context_menu_action_follows_responder_chain);
     RUN_TEST(test_context_menu_submenus_with_equal_titles);
     RUN_TEST(test_context_menu_keeps_first_responder);
+    RUN_TEST(test_key_down_consumed_or_left_to_gtk);
     RUN_TEST(test_control_font_reaches_text);
     RUN_TEST(test_tab_view_page_change_repaints_everything);
 }
