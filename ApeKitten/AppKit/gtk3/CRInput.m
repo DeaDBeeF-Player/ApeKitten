@@ -173,6 +173,29 @@ static NSPoint _cr_router_window_point(_CRInputRouter *r, double x, double y) {
     return NSMakePoint(x, (CGFloat)gtk_widget_get_allocated_height(r->toplevel) - y);
 }
 
+/* For the drop site of the toplevel (gtk3/CRDnd.m) */
+NSView *_cr_input_view_at(GtkWidget *toplevel, double x, double y) {
+    _CRInputRouter *r = _cr_router_for(toplevel);
+    return r ? _cr_router_hit(r, x, y, NULL) : nil;
+}
+
+NSPoint _cr_input_window_point(GtkWidget *toplevel, double x, double y) {
+    _CRInputRouter *r = _cr_router_for(toplevel);
+    return r ? _cr_router_window_point(r, x, y) : NSMakePoint(x, y);
+}
+
+extern NSUInteger _CRPressedButtonsMask;
+
+/* GTK has the pointer for a drag which a view started from mouseDragged: the press is over. The release is never
+   reported (the drag grabs the pointer), and AppKit gives the view no mouseUp after a dragging session either. */
+void _cr_input_drag_started(GtkWidget *toplevel) {
+    _CRInputRouter *r = _cr_router_for(toplevel);
+    if (!r) return;
+    r->pressActive = NO;
+    r->pressView = nil;
+    _CRPressedButtonsMask &= ~(NSUInteger)1;
+}
+
 static NSEventModifierFlags _cr_router_flags(void) {
     GdkModifierType state = 0;
     gtk_get_current_event_state(&state);
@@ -453,4 +476,6 @@ void _cr_input_install_window(GtkWidget *toplevel, void *objc_window) {
 
     GtkEventController *keysAfter = _cr_gtk_add_key(toplevel, GTK_PHASE_BUBBLE);
     g_signal_connect(keysAfter, "key-pressed", G_CALLBACK(_cr_router_key_pressed_bubble_cb), objc_window);
+
+    _cr_dnd_install_window(toplevel, objc_window);
 }

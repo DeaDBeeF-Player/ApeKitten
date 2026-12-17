@@ -2312,8 +2312,8 @@ NSPasteboardName const NSPasteboardNameDrag = @"NSDragPboard";
 }
 
 - (void)setDraggingFrame:(NSRect)frame contents:(id)contents {
-    (void)contents;
     _draggingFrame = frame;
+    _draggingContents = contents;
 }
 
 @end

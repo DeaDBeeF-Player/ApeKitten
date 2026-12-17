@@ -58,6 +58,8 @@ typedef NS_OPTIONS(NSUInteger, NSDragOperation) {
 @interface NSDraggingItem : NSObject
 @property (nonatomic, readonly, strong) id<NSPasteboardWriting> item;
 @property (nonatomic, assign) NSRect draggingFrame;
+/* The contents given to -setDraggingFrame:contents: (an NSImage: the drag image). ApeKitten extension. */
+@property (nonatomic, readonly, strong) id draggingContents;
 - (instancetype)initWithPasteboardWriter:(id<NSPasteboardWriting>)pasteboardWriter;
 - (void)setDraggingFrame:(NSRect)frame contents:(id)contents;
 @end
@@ -83,7 +85,9 @@ sourceOperationMaskForDraggingContext:(NSDraggingContext)context;
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender;
 - (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender;
 - (void)draggingExited:(id<NSDraggingInfo>)sender;
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)sender;
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender;
+- (void)concludeDragOperation:(id<NSDraggingInfo>)sender;
 @end
 
 @interface NSPasteboard : NSObject

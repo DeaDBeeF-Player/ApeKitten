@@ -22,6 +22,16 @@ extern GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *ret
 extern void _CRDisconnectWidgetSignals(GtkWidget *widget, gpointer data);
 extern void _CRDisconnectWidgetTreeSignals(GtkWidget *widget, gpointer data);
 
+#if CR_GTK == 3
+/* Drag and drop on GTK 3 (gtk3/CRInput.m, gtk3/CRDnd.m): the NSView under a point of the toplevel (hit tested, nil if
+   none) and the point in window coordinates (Y up), asked by the drop site of the toplevel; and the start of the GTK
+   drag of -beginDraggingSessionWithItems:event:source: (the items are already on the drag pasteboard). */
+extern NSView *_cr_input_view_at(GtkWidget *toplevel, double x, double y);
+extern NSPoint _cr_input_window_point(GtkWidget *toplevel, double x, double y);
+extern void _cr_dnd_begin(NSView *view, NSDraggingSession *session, NSArray<NSDraggingItem *> *items, NSEvent *event,
+                          id source);
+#endif
+
 /* Gives secondary clicks on a widget which belongs to the view, but has no view of its own (the rows of a table),
    to the view's -rightMouseDown: */
 extern void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget);
@@ -45,9 +55,7 @@ extern void _CRDebugInstall(void);
     CALayer *_layer;
     NSArray<NSPasteboardType> *_registeredDraggedTypes;
 #if CR_GTK == 4
-    GtkDropTarget *_dropTarget;
-#else
-    gpointer _dropTarget; /* CR-GTK3-STUB: drag and drop, replaced by gtk3/CRDnd.m (plan item 6.8) */
+    GtkDropTarget *_dropTarget; /* GTK 3: the window's toplevel is the drop site (gtk3/CRDnd.m), the view has none */
 #endif
     double _dragStartX;
     double _dragStartY;

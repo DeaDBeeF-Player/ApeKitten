@@ -1410,8 +1410,9 @@ static gboolean _cr_drop_drop_cb(GtkDropTarget *target, const GValue *value, dou
     g_signal_connect(dt, "drop", G_CALLBACK(_cr_drop_drop_cb), (__bridge void *)self);
     gtk_widget_add_controller(_gtkWidget, GTK_EVENT_CONTROLLER(dt));
     _dropTarget = dt;
-#else /* CR-GTK3-STUB (6.8: gtk3/CRDnd.m) */
-    /* no drop target: the types are only remembered, nothing is ever dropped on the view */
+#else
+    /* nothing to install: the toplevel of the window is the drop site and looks for the views which registered
+       (gtk3/CRDnd.m), because a GTK 3 view widget has no window to be a drop site */
 #endif
 }
 
@@ -1443,7 +1444,7 @@ static gboolean _cr_drop_drop_cb(GtkDropTarget *target, const GValue *value, dou
         [pb writeObjects:writers];
     }
     session.draggingSource = source;
-    [self _startGdkDragForSession:session source:source];
+    [self _startGdkDragForSession:session source:source items:items event:event];
     return session;
 }
 
@@ -1480,8 +1481,10 @@ static void _cr_drag_cancel_cb(GdkDrag *drag, GdkDragCancelReason reason, gpoint
 static void _cr_release_object_ptr(void *p) { if (p) (void)CFBridgingRelease(p); }
 #endif
 
-- (void)_startGdkDragForSession:(NSDraggingSession *)session source:(id<NSDraggingSource>)source {
+- (void)_startGdkDragForSession:(NSDraggingSession *)session source:(id<NSDraggingSource>)source
+                          items:(NSArray<NSDraggingItem *> *)items event:(NSEvent *)event {
 #if CR_GTK == 4
+    (void)items; (void)event;
     if (!_gtkWidget) return;
     GtkNative *native = gtk_widget_get_native(_gtkWidget);
     GdkSurface *surface = native ? gtk_native_get_surface(native) : NULL;
@@ -1512,10 +1515,8 @@ static void _cr_release_object_ptr(void *p) { if (p) (void)CFBridgingRelease(p);
     g_signal_connect(drag, "dnd-finished", G_CALLBACK(_cr_drag_finished_cb), (__bridge void *)end);
     g_signal_connect(drag, "cancel", G_CALLBACK(_cr_drag_cancel_cb), (__bridge void *)end);
     /* the reference from gdk_drag_begin is kept until the drag ends (_cr_drag_end) */
-#else /* CR-GTK3-STUB (6.8: gtk3/CRDnd.m) */
-    /* no GTK drag is started: the items are on the drag pasteboard, nothing can be dropped anywhere. The source gets
-       no draggingSession:endedAtPoint:operation:, as on GTK 4 when there is no pointer device. */
-    (void)session; (void)source;
+#else
+    _cr_dnd_begin(self, session, items, event, source); /* gtk3/CRDnd.m */
 #endif
 }
 
