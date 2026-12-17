@@ -95,13 +95,51 @@ static void _cr_cell_set_cursor(GtkWidget *entry, gboolean arrow) {
     GtkEditable *del = gtk_editable_get_delegate(GTK_EDITABLE(entry));
     if (del && GTK_IS_WIDGET(del)) gtk_widget_set_cursor_from_name(GTK_WIDGET(del), name);
 }
-#else /* CR-GTK3-STUB (6.5): a GtkEntry is its own editable (no delegate), and has no click gesture to put to sleep */
+#else
+/* GTK 3: a GtkEntry is its own editable and has no windows of its own besides its text area (and icon windows), which
+   are children of the window of its parent and take every pointer event over the entry. An inert entry (a table cell
+   which is not being edited, static text) gets those windows set to pass-through: GDK then gives the event to the
+   window below, so the row of the list is clicked and selected, and the entry neither takes the focus nor shows a
+   caret. The windows are made again when the entry is realized again, so the state is kept on the widget. */
+static int _cr_entry_pass_through_windows(GdkWindow *parent, GtkWidget *entry, gboolean pass) {
+    int n = 0;
+    gpointer data = NULL;
+    gdk_window_get_user_data(parent, &data);
+    if (data == (gpointer)entry) {
+        gdk_window_set_pass_through(parent, pass);
+        n++;
+    }
+    GList *children = gdk_window_get_children(parent);
+    for (GList *l = children; l; l = l->next) {
+        data = NULL;
+        gdk_window_get_user_data(l->data, &data);
+        if (data == (gpointer)entry) {
+            gdk_window_set_pass_through(l->data, pass);
+            n++;
+        }
+    }
+    g_list_free(children);
+    return n;
+}
+
+static void _cr_entry_apply_inert(GtkWidget *entry) {
+    GdkWindow *w = gtk_widget_get_window(entry);
+    if (!w) return;
+    _cr_entry_pass_through_windows(w, entry, g_object_get_data(G_OBJECT(entry), "cr-inert") != NULL);
+}
+
+static void _cr_entry_realize_cb(GtkWidget *entry, gpointer ud) {
+    (void)ud;
+    _cr_entry_apply_inert(entry);
+}
+
 static void _cr_entry_set_delegate_interactive(GtkWidget *entry, gboolean interactive) {
-    (void)entry; (void)interactive;
+    if (!entry || !GTK_IS_ENTRY(entry)) return;
+    g_object_set_data(G_OBJECT(entry), "cr-inert", interactive ? NULL : GINT_TO_POINTER(1));
+    _cr_entry_apply_inert(entry);
 }
 #endif
 
-#if CR_GTK == 4
 static gboolean _cr_cell_begin_edit_idle_cb(gpointer ud) {
     NSTextField *field = (__bridge_transfer NSTextField *)ud;
     if (field->_cellMode && !field->_cellEditing) {
@@ -114,6 +152,7 @@ static gboolean _cr_cell_begin_edit_idle_cb(gpointer ud) {
     return G_SOURCE_REMOVE;
 }
 
+#if CR_GTK == 4
 static gboolean _cr_cell_event_cb(GtkEventControllerLegacy *c, GdkEvent *ev, gpointer ud) {
     (void)c;
     NSTextField *field = (__bridge NSTextField *)ud;
@@ -170,10 +209,61 @@ static void _cr_field_focus_enter_cb(GtkEventControllerFocus *c, gpointer ud) {
 /* losing the keyboard focus ends editing, as the focus controller's "leave" does on GTK 4 */
 static gboolean _cr_entry_focus_out_cb(GtkWidget *entry, GdkEvent *event, gpointer ud) {
     (void)entry; (void)event;
-    [(__bridge NSTextField *)ud _textEndedEditing];
+    NSTextField *field = (__bridge NSTextField *)ud;
+    [field _textEndedEditing];
+    [field _endCellEditing];
+    if (!field.window) [field resignFirstResponder];
     return FALSE;
 }
-#endif /* CR_GTK == 4: CR-GTK3-STUB (6.5): no click controller on a GTK 3 cell field */
+
+/* the field became the first responder (a subclass may record keys from now on) */
+static gboolean _cr_entry_focus_in_cb(GtkWidget *entry, GdkEvent *event, gpointer ud) {
+    (void)entry; (void)event;
+    NSTextField *field = (__bridge NSTextField *)ud;
+    if (!field.window) [field becomeFirstResponder];
+    return FALSE;
+}
+
+/* The click on a cell: GTK 3 has no controller on the cell field to see it (the field is inert, the pointer goes
+   through it), so the input router of the toplevel (gtk3/CRInput.m) reports presses and releases. State is kept for the
+   one press in flight. */
+static __weak NSTextField *g_cellPressField;
+static GtkWidget *g_cellPressToplevel;
+
+void _CRCellPointerPress(GtkWidget *toplevel, GtkWidget *deepest, guint button, GdkModifierType state, double x, double y) {
+    g_cellPressField = nil;
+    g_cellPressToplevel = NULL;
+    /* a press anywhere but on the field being edited ends that edit (before the press does its own work) */
+    NSTextField *editing = (__bridge NSTextField *)g_object_get_data(G_OBJECT(toplevel), "cr-editing-cell");
+    if (editing && editing->_cellEditing) {
+        GtkWidget *fw = [editing _gtkWidget];
+        if (!fw || !deepest || !(deepest == fw || gtk_widget_is_ancestor(deepest, fw))) [editing _endCellEditing];
+    }
+    if (!deepest || !GTK_IS_ENTRY(deepest) || button != GDK_BUTTON_PRIMARY) return;
+    if (state & (GDK_SHIFT_MASK | GDK_CONTROL_MASK | GDK_META_MASK)) return;
+    NSTextField *field = (__bridge NSTextField *)g_object_get_data(G_OBJECT(deepest), "cr-cell-field");
+    if (!field || !field->_cellMode || field->_cellEditing) return;
+    GtkWidget *row = _cr_cell_row(deepest);
+    /* the router sees the press before the list does: the row is still as it was before this click */
+    if (row && gtk_list_box_row_is_selected(GTK_LIST_BOX_ROW(row))) {
+        field->_cellPressReady = YES;
+        field->_cellPressX = x;
+        field->_cellPressY = y;
+        g_cellPressField = field;
+        g_cellPressToplevel = toplevel;
+    }
+}
+
+void _CRCellPointerRelease(GtkWidget *toplevel, double x, double y) {
+    NSTextField *field = g_cellPressField;
+    g_cellPressField = nil;
+    if (!field || !field->_cellPressReady || g_cellPressToplevel != toplevel) return;
+    field->_cellPressReady = NO;
+    if (!field->_cellMode || field->_cellEditing) return;
+    if (gtk_drag_check_threshold(toplevel, (int)field->_cellPressX, (int)field->_cellPressY, (int)x, (int)y)) return;
+    g_idle_add(_cr_cell_begin_edit_idle_cb, (__bridge_retained void *)field);
+}
+#endif /* CR_GTK == 4 */
 
 static void _cr_cell_activate_cb(GtkEntry *e, gpointer ud) {
     (void)e;
@@ -204,7 +294,6 @@ static void _cr_cell_unmap_cb(GtkWidget *w, gpointer ud) {
     if (field->_cellEditing) [field _endCellEditing];
 }
 
-#if CR_GTK == 4 /* CR-GTK3-STUB (6.5): the list never enters cell editing on GTK 3, see -_cellMapped */
 static gboolean _cr_cell_sel_check_cb(gpointer ud) {
     GtkListBox *box = GTK_LIST_BOX(ud);
     NSTextField *editing = (__bridge NSTextField *)g_object_get_data(G_OBJECT(box), "cr-editing-cell");
@@ -226,6 +315,26 @@ static void _cr_cell_list_sel_cb(GtkListBox *box, gpointer ud) {
     g_idle_add(_cr_cell_sel_check_cb, g_object_ref(box));
 }
 
+static GtkWidget *_cr_cell_find_field(GtkWidget *w) {
+    if (g_object_get_data(G_OBJECT(w), "cr-cell-field")) return w;
+    for (GtkWidget *c = _cr_gtk_first_child(w); c; c = _cr_gtk_next_sibling(c)) {
+        GtkWidget *f = _cr_cell_find_field(c);
+        if (f) return f;
+    }
+    return NULL;
+}
+
+/* Return on a selected row of a list edits its first text cell; NO when there is no such cell */
+static BOOL _cr_cell_list_edit_selected(GtkWidget *box) {
+    GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(box));
+    GtkWidget *f = row ? _cr_cell_find_field(GTK_WIDGET(row)) : NULL;
+    if (!f) return NO;
+    NSTextField *field = (__bridge NSTextField *)g_object_get_data(G_OBJECT(f), "cr-cell-field");
+    [field _beginCellEditing];
+    return YES;
+}
+
+#if CR_GTK == 4
 static void _cr_cell_root_pressed_cb(GtkGestureClick *g, int n, double x, double y, gpointer ud) {
     (void)g; (void)n;
     GtkWidget *root = GTK_WIDGET(ud);
@@ -237,28 +346,25 @@ static void _cr_cell_root_pressed_cb(GtkGestureClick *g, int n, double x, double
     [editing _endCellEditing];
 }
 
-static GtkWidget *_cr_cell_find_field(GtkWidget *w) {
-    if (g_object_get_data(G_OBJECT(w), "cr-cell-field")) return w;
-    for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) {
-        GtkWidget *f = _cr_cell_find_field(c);
-        if (f) return f;
-    }
-    return NULL;
-}
-
-/* Return on a selected row of a list edits its first text cell */
 static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state, gpointer ud) {
     (void)c; (void)keycode; (void)state;
     GtkListBox *box = GTK_LIST_BOX(ud);
     if (keyval != GDK_KEY_Return && keyval != GDK_KEY_KP_Enter) return FALSE;
     GtkWidget *focus = gtk_root_get_focus(gtk_widget_get_root(GTK_WIDGET(box)));
     if (focus && GTK_IS_EDITABLE(focus) && gtk_editable_get_editable(GTK_EDITABLE(focus))) return FALSE; /* editing */
-    GtkListBoxRow *row = gtk_list_box_get_selected_row(box);
-    GtkWidget *f = row ? _cr_cell_find_field(GTK_WIDGET(row)) : NULL;
-    if (!f) return FALSE;
-    NSTextField *field = (__bridge NSTextField *)g_object_get_data(G_OBJECT(f), "cr-cell-field");
-    [field _beginCellEditing];
-    return TRUE;
+    return _cr_cell_list_edit_selected(GTK_WIDGET(box)) ? TRUE : FALSE;
+}
+#else
+/* GTK 3: the router gives the key of the focused widget (gtk3/CRInput.m) */
+BOOL _CRCellKeyPressed(GtkWidget *focus, guint keyval, GdkModifierType state) {
+    if (keyval != GDK_KEY_Return && keyval != GDK_KEY_KP_Enter) return NO;
+    if (state & (GDK_SHIFT_MASK | GDK_CONTROL_MASK | GDK_MOD1_MASK | GDK_SUPER_MASK | GDK_META_MASK)) return NO;
+    /* the focus is on the list or a row of it (GTK 3 puts it on the row), as GTK 4's controller of the list hears it */
+    GtkWidget *list = focus;
+    while (list && !GTK_IS_LIST_BOX(list)) list = gtk_widget_get_parent(list);
+    if (!list || !g_object_get_data(G_OBJECT(list), "cr-cell-keys")) return NO;
+    if (GTK_IS_EDITABLE(focus) && gtk_editable_get_editable(GTK_EDITABLE(focus))) return NO; /* editing */
+    return _cr_cell_list_edit_selected(list);
 }
 #endif
 
@@ -333,11 +439,15 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
     g_signal_connect(focus, "leave", G_CALLBACK(_cr_cell_focus_leave_cb), (__bridge void *)self);
     g_signal_connect(focus, "enter", G_CALLBACK(_cr_field_focus_enter_cb), (__bridge void *)self);
     gtk_widget_add_controller(entry, focus);
-#else /* GTK 3 has no legacy and focus controllers: losing the focus (also with the window) is "focus-out-event".
-         CR-GTK3-STUB (6.5): no click controller for cell editing */
+#else /* GTK 3 has no legacy and focus controllers: the focus is "focus-in/out-event" (out also with the window), the
+         click on a cell is seen by the router (_CRCellPointerPress), and the windows of an inert entry are made
+         pass-through when it is realized */
     g_signal_connect(entry, "focus-out-event", G_CALLBACK(_cr_entry_focus_out_cb), (__bridge void *)self);
+    g_signal_connect(entry, "focus-in-event", G_CALLBACK(_cr_entry_focus_in_cb), (__bridge void *)self);
+    g_signal_connect_after(entry, "realize", G_CALLBACK(_cr_entry_realize_cb), NULL);
 #endif
-    GtkEventController *keys = _cr_gtk_add_key(entry, GTK_PHASE_CAPTURE);
+    /* GTK 3: a capture controller only works on a toplevel, and an entry does not use Escape: the bubble phase does */
+    GtkEventController *keys = _cr_gtk_add_key(entry, CR_GTK == 4 ? GTK_PHASE_CAPTURE : GTK_PHASE_BUBBLE);
     g_signal_connect(keys, "key-pressed", G_CALLBACK(_cr_cell_key_cb), (__bridge void *)self);
     return entry;
 }
@@ -348,17 +458,6 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
     GtkWidget *row = _cr_cell_row(_gtkWidget);
     GtkWidget *list = row ? gtk_widget_get_parent(row) : NULL;
     BOOL cell = plain && _editable && row && list && GTK_IS_LIST_BOX(list);
-#if CR_GTK == 3
-    /* CR-GTK3-STUB (6.5): no in-place cell editing on GTK 3 yet; an editable field in a row stays a plain entry */
-    if (cell) {
-        static BOOL logged = NO;
-        if (!logged) {
-            logged = YES;
-            fprintf(stderr, "ApeKitten: cell editing is not implemented on GTK 3, table cells are plain entries\n");
-        }
-        cell = NO;
-    }
-#endif
     if (plain && !_editable && row && list && GTK_IS_LIST_BOX(list)) {
         /* Selectable text in a table row cannot be clicked into (no caret, no focus): the click selects the row */
         gtk_widget_set_can_focus(_gtkWidget, FALSE);
@@ -380,18 +479,18 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
         _cr_entry_set_delegate_interactive(_gtkWidget, TRUE);
         return;
     }
-#if CR_GTK == 4
     g_object_set_data(G_OBJECT(_gtkWidget), "cr-cell-field", (__bridge void *)self);
     if (!g_object_get_data(G_OBJECT(list), "cr-cell-keys")) {
         g_object_set_data(G_OBJECT(list), "cr-cell-keys", GINT_TO_POINTER(1));
+#if CR_GTK == 4
         GtkEventController *keys = gtk_event_controller_key_new();
         gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
         g_signal_connect(keys, "key-pressed", G_CALLBACK(_cr_cell_list_key_cb), list);
         gtk_widget_add_controller(list, keys);
+#endif /* GTK 3: the router gives Return to _CRCellKeyPressed */
         g_signal_connect(list, "selected-rows-changed", G_CALLBACK(_cr_cell_list_sel_cb), NULL);
     }
     [self _endCellEditing];
-#endif /* CR-GTK3-STUB (6.5): on GTK 3 cell is always NO here, so never reached */
 }
 
 - (void)_beginCellEditing {
@@ -408,7 +507,7 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
             g_signal_connect(click, "pressed", G_CALLBACK(_cr_cell_root_pressed_cb), root);
             gtk_widget_add_controller(root, GTK_EVENT_CONTROLLER(click));
         }
-#endif /* CR-GTK3-STUB (6.5): no click-away handling on GTK 3 (needs gtk_widget_pick, hitTest: of the router) */
+#endif /* GTK 3: the router sees every press of the toplevel (_CRCellPointerPress) */
         g_object_set_data(G_OBJECT(root), "cr-editing-cell", (__bridge void *)self);
     }
     GtkWidget *row = _cr_cell_row(_gtkWidget);
@@ -434,6 +533,10 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
 - (void)_endCellEditing {
     if (!_cellMode || !_gtkWidget) return;
     BOOL wasEditing = _cellEditing;
+    /* taking the focus away below makes the field lose it, which ends the edit again (GTK 3's focus-out is called
+       from inside gtk_window_set_focus): that second call must find nothing left to do, and not forget the text */
+    NSString *original = _cellOriginal;
+    _cellOriginal = nil;
     _cellEditing = NO;
     _cellPressReady = NO;
     GtkWidget *root = _cr_gtk_toplevel(_gtkWidget);
@@ -460,14 +563,13 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
         }
         [self resignFirstResponder];
     }
-    if (wasEditing && ![[self stringValue] isEqualToString:_cellOriginal ?: @""]) {
+    if (wasEditing && ![[self stringValue] isEqualToString:original ?: @""]) {
         id target = self.target;
         SEL action = self.action;
         if (target && action) {
             [NSApp sendAction:action to:target from:self];
         }
     }
-    _cellOriginal = nil;
 }
 
 - (void)_cancelCellEditing {

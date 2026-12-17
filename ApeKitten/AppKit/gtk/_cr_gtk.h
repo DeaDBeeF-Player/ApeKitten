@@ -518,8 +518,9 @@ static inline void _cr_gtk_set_focusable(GtkWidget *w, gboolean focusable) {
 #endif
 }
 
-/* Whether a widget takes part in picking by the pointer. CR-GTK3-STUB (6.5): GTK 3 has no such switch (a widget
-   with a window of its own would need gdk_window_set_pass_through), so a GTK 3 widget always takes the pointer. */
+/* Whether a widget takes part in picking by the pointer. GTK 3 has no such switch for a widget: one which has a window
+   of its own always takes the pointer. The text fields of tables do without it (NSWidgets.m,
+   _cr_entry_set_delegate_interactive sets the windows of an entry to pass-through), so this stays a no-op there. */
 static inline void _cr_gtk_set_can_target(GtkWidget *w, gboolean can_target) {
 #if CR_GTK == 3
     (void)w; (void)can_target;

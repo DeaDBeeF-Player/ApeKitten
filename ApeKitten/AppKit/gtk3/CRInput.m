@@ -208,6 +208,12 @@ void _cr_input_drag_started(GtkWidget *toplevel) {
     _CRPressedButtonsMask &= ~(NSUInteger)1;
 }
 
+static GdkModifierType _cr_router_state(void) {
+    GdkModifierType state = 0;
+    gtk_get_current_event_state(&state);
+    return state;
+}
+
 static NSEventModifierFlags _cr_router_flags(void) {
     GdkModifierType state = 0;
     gtk_get_current_event_state(&state);
@@ -264,6 +270,10 @@ static void _cr_router_pressed_cb(GtkGestureMultiPress *gesture, gint n_press, g
     NSEventModifierFlags flags = _cr_router_flags();
     NSPoint point = _cr_router_window_point(r, x, y);
 
+    /* a table cell which is being edited ends on a press elsewhere, and the text of a cell in a selected row is edited
+       by the click (the field of a cell is inert: the pointer goes through it, only the router sees it) */
+    _CRCellPointerPress(r->toplevel, _cr_router_deepest(r->toplevel, (int)x, (int)y), btn, (GdkModifierType)_cr_router_state(), x, y);
+
     /* the window sees every press first; a window subclass which swallows it takes it from everybody */
     if (win && !_CRWindowSendMouseDown(win, btn, n_press, flags, point)) {
         gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
@@ -303,6 +313,7 @@ static void _cr_router_released_cb(GtkGestureMultiPress *gesture, gint n_press, 
     _CRInputRouter *r = _cr_router_of(data);
     if (!r) return;
     _cr_router_point_in_toplevel(r, GTK_EVENT_CONTROLLER(gesture), &x, &y, NO);
+    _CRCellPointerRelease(r->toplevel, x, y);
     _cr_router_finish_press(r, gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture)), n_press, x, y);
 }
 
@@ -315,6 +326,7 @@ static void _cr_router_drag_end_cb(GtkGestureDrag *gesture, gdouble ox, gdouble 
     gtk_gesture_drag_get_start_point(gesture, &sx, &sy);
     double ex = sx + ox, ey = sy + oy;
     _cr_router_point_in_toplevel(r, GTK_EVENT_CONTROLLER(gesture), &ex, &ey, NO);
+    _CRCellPointerRelease(r->toplevel, ex, ey);
     _cr_router_finish_press(r, gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture)), 1, ex, ey);
 }
 
@@ -454,6 +466,7 @@ static gboolean _cr_router_key_pressed_cb(GtkEventControllerKey *ctrl, guint key
     if (!r || !r->window) return FALSE;
     GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(r->toplevel));
     if (_CRWindowKeyPressed(r->window, focus, keyval, keycode, state)) return TRUE;
+    if (_CRCellKeyPressed(focus, keyval, state)) return TRUE; /* Return on a table row edits its first cell */
     NSView *view = _cr_router_focus_view(r->toplevel);
     if (view) return _CRViewKeyDown(view, keyval, keycode, state) ? TRUE : FALSE;
     return FALSE;

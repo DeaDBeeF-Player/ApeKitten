@@ -30,6 +30,16 @@ extern NSView *_cr_input_view_at(GtkWidget *toplevel, double x, double y);
 extern NSPoint _cr_input_window_point(GtkWidget *toplevel, double x, double y);
 extern void _cr_dnd_begin(NSView *view, NSDraggingSession *session, NSArray<NSDraggingItem *> *items, NSEvent *event,
                           id source);
+
+/* Cell editing of tables on GTK 3 (NSWidgets.m, called by the router of gtk3/CRInput.m). A text field in a table cell
+   is inert (the pointer goes through it to its row) until it is edited, so the router is the one that sees a click on
+   it. Press: a press anywhere but on the cell which is being edited ends that edit (GTK 4: a click gesture of the
+   toplevel); a press with the primary button on the text of a cell in a selected row prepares editing. Release: the
+   prepared edit begins when the pointer has not moved. Key: Return on the list of a table whose row is selected edits
+   the first cell of the row. Points are in toplevel coordinates. */
+extern void _CRCellPointerPress(GtkWidget *toplevel, GtkWidget *deepest, guint button, GdkModifierType state, double x, double y);
+extern void _CRCellPointerRelease(GtkWidget *toplevel, double x, double y);
+extern BOOL _CRCellKeyPressed(GtkWidget *focus, guint keyval, GdkModifierType state);
 #endif
 
 /* Gives secondary clicks on a widget which belongs to the view, but has no view of its own (the rows of a table),
