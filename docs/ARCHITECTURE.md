@@ -2,7 +2,7 @@
 
 ## Goal
 
-Compile and run an existing macOS Objective-C application (heavily using ARC, Foundation, and AppKit `NSView` / `NSAlert` / etc.) on Linux, with GTK + Cairo providing the underlying UI toolkit on Linux. Two GTK versions are supported as separate builds of the same sources: GTK4 (the default) and GTK 3.24 or newer.
+Compile and run an existing macOS Objective-C application (heavily using ARC, Foundation, and AppKit `NSView` / `NSAlert` / etc.) on Linux, with GTK + Cairo providing the underlying UI toolkit on Linux. Two GTK versions are supported as separate builds of the same sources: GTK 3.24 or newer (the default, the one DeaDBeeF ships) and GTK4 (supported and tested).
 
 ## Licensing Policy
 
@@ -24,15 +24,15 @@ Compile and run an existing macOS Objective-C application (heavily using ARC, Fo
    - Permissive, clean-room Foundation layer starting with `NSObject`, `NSString` class cluster (`_NSHeapString`, `NSConstantString`, `_NSTinyString` for `gnustep-2.0` tag-4 small ASCII strings), and `NSLog`.
 
 3. **AppKit (`ApeKitten/AppKit/`)**
-   - GTK + Cairo-backed AppKit layer (the descriptions below name the GTK4 widget; GTK3 has an equivalent, see [GTK backends](#gtk-backends)):
+   - GTK + Cairo-backed AppKit layer (the descriptions below name the widget; the GTK4 names are given where they differ, see [GTK backends](#gtk-backends)):
      - `NSApplication` (`NSApp`, `NSApplicationDelegate`, `-run` -> `GMainLoop`)
      - `NSWindow` (`GtkWindow`) & `NSAlert` (modal `GtkWindow` + nested `GMainLoop`)
-     - `NSView` (`GtkDrawingArea` draw func), custom `GtkWidget` Auto Layout container (`measure`/`size_allocate` on GTK4), `NSStackView` (`GtkBox`), `NSControl`/`NSSlider` (`GtkScale`), `NSTextField`, `NSBox`, `NSImage`/`NSImageView`, `NSProgressIndicator`
+     - `NSView` (`GtkDrawingArea` draw func), custom Auto Layout container (a window-less `GtkContainer` with `get_preferred_*`/`size_allocate` on GTK3, a `GtkWidget` with `measure`/`size_allocate` on GTK4), `NSStackView` (`GtkBox`), `NSControl`/`NSSlider` (`GtkScale`), `NSTextField`, `NSBox`, `NSImage`/`NSImageView`, `NSProgressIndicator`
      - `NSGraphicsContext`, `NSColor`, `NSBezierPath` backed by Cairo with AppKit bottom-left coordinate transform.
 
 ### GTK backends
 
-The same AppKit sources build against GTK4 and GTK 3.24 or newer. `make GTK=3|4` selects one (default 4), defines `CR_GTK` as 3 or 4 and writes to `build/gtk3` or `build/gtk4`. An undefined `CR_GTK` counts as 4.
+The same AppKit sources build against GTK4 and GTK 3.24 or newer. `make GTK=3|4` selects one (default 3), defines `CR_GTK` as 3 or 4 and writes to `build/gtk3` or `build/gtk4`. An undefined `CR_GTK` counts as 3.
 
 - `ApeKitten/AppKit/gtk/_cr_gtk.h` — the compatibility layer. Static inline wrappers for every GTK call which differs between the versions (containers, geometry, CSS, toplevels, menus, entries, dialogs). On GTK4 they forward 1:1 to the GTK4 call, on GTK3 they are a GTK 3.24 implementation, or a stub marked `CR-GTK3-STUB` while the feature is not done. The shared AppKit files include it instead of `<gtk/gtk.h>` and contain no direct GTK calls which exist in only one version, except in `#if CR_GTK == 3` / `== 4` blocks.
 - `ApeKitten/AppKit/gtk/_cr_backend.h` — the functions which each backend implements in its own file (the widget behind an `NSView`, and the input hooks).
@@ -53,7 +53,7 @@ State of GTK3: runs the sample apps and the DeaDBeeF CocoaUI plugin. What is sti
 ## Examples and Tests
 
 - `examples/` — Source-compatible macOS Objective-C apps (`hello-alert`, `sine-wave`, `image-loader`, `kitchen-sink`)
-- `tests/` — Unit and GTK/Xvfb regression tests, run on both backends (`make test`, `make GTK=3 test`, `make test-all`); the GTK3 widget tests allow for the not yet finished parts through an expected-failure list
+- `tests/` — Unit and GTK/Xvfb regression tests, run on both backends (`make test` for GTK3, `make GTK=4 test`, `make test-all`); the GTK3 widget tests allow for the not yet finished parts through an expected-failure list
 
 ## Source Compatibility Principle
 

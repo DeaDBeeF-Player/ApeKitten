@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-**ApeKitten** is an experiment in compiling and running macOS Objective-C (ARC + Foundation + AppKit) applications natively on Linux, using a GTK-backed AppKit implementation (GTK4, or GTK 3.24+ as a separate build, `make GTK=3|4`) and a Linux-compatible Foundation layer.
+**ApeKitten** is an experiment in compiling and running macOS Objective-C (ARC + Foundation + AppKit) applications natively on Linux, using a GTK-backed AppKit implementation (GTK 3.24 or newer by default, or GTK4 as a separate build, `make GTK=3|4`) and a Linux-compatible Foundation layer.
 
 ## Repository Layout
 
@@ -37,4 +37,4 @@ Read the relevant docs before making architectural or toolchain changes:
 - Objective-C code must compile with ARC (`-fobjc-arc`) under Clang on Linux.
 - Keep Foundation and AppKit cleanly separated in their respective directories under `ApeKitten/`.
 - Put working plans, backlogs, experiment logs, and bug lists in `docs/plans/*.md` (gitignored).
-- Run `./docker/test.sh` (which executes `make test-all`, a clean build and test run of both GTK backends, in the `ubuntu:latest` `aarch64` container) for regression testing before committing checkpoints. A change in a shared file must keep both backends building: GTK4 tests all passing, GTK3 with no new failures beyond `tests/gtk3_expected_failures.txt`.
+- Run `./docker/test.sh` (which executes `make test-all`, a clean build and test run of both GTK backends, in the `ubuntu:latest` `aarch64` container) for regression testing before committing checkpoints. A change in a shared file must keep both backends building: GTK4 tests all passing (`make GTK=4 test`), GTK3 (the default, `make test`) with no new failures beyond `tests/gtk3_expected_failures.txt`.
