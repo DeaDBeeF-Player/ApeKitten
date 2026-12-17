@@ -128,6 +128,35 @@ static void test_nsstring_operations_and_format(void) {
     ASSERT_STR_EQ([ms UTF8String], "foo_9");
 }
 
+static void test_sort_comparator_magnitude_and_stability(void) {
+    /* Comparators that return strcmp-style values of any magnitude, not only -1/0/1. */
+    NSArray *words = @[ @"pear", @"Apple", @"zebra", @"banana", @"apple", @"Zebra", @"cherry" ];
+    NSComparator ci = ^NSComparisonResult(NSString *x, NSString *y) {
+        return (NSComparisonResult)strcasecmp([x UTF8String], [y UTF8String]);
+    };
+    NSArray *sorted = [words sortedArrayUsingComparator:ci];
+    const char *expect[] = { "Apple", "apple", "banana", "cherry", "pear", "zebra", "Zebra" };
+    for (NSUInteger i = 0; i < 7; i++) {
+        ASSERT_STR_EQ([sorted[i] UTF8String], expect[i]);   /* equal keys keep input order: stable */
+    }
+
+    NSArray *nums = @[ @30, @10, @20, @10, @-5 ];
+    NSArray *down = [nums sortedArrayUsingComparator:^NSComparisonResult(NSNumber *x, NSNumber *y) {
+        return (NSComparisonResult)([y intValue] - [x intValue]);   /* large negative/positive */
+    }];
+    ASSERT_EQ([down[0] intValue], 30);
+    ASSERT_EQ([down[1] intValue], 20);
+    ASSERT_EQ([down[2] intValue], 10);
+    ASSERT_EQ([down[3] intValue], 10);
+    ASSERT_EQ([down[4] intValue], -5);
+
+    NSMutableArray *m = [NSMutableArray arrayWithArray:words];
+    [m sortUsingComparator:ci];
+    for (NSUInteger i = 0; i < 7; i++) {
+        ASSERT_STR_EQ([m[i] UTF8String], expect[i]);
+    }
+}
+
 static void test_collections_and_indexset(void) {
     NSMutableArray *arr = [NSMutableArray array];
     [arr addObject:@"c"];
@@ -415,6 +444,7 @@ void run_foundation_tests(void) {
     RUN_TEST(test_nsstring_heap_strings);
     RUN_TEST(test_nsstring_operations_and_format);
     RUN_TEST(test_collections_and_indexset);
+    RUN_TEST(test_sort_comparator_magnitude_and_stability);
     RUN_TEST(test_notifications_json_and_undo);
     RUN_TEST(test_keyed_archiver_roundtrip);
     RUN_TEST(test_user_defaults_persistence);

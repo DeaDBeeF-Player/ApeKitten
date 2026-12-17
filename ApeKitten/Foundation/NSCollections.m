@@ -336,12 +336,13 @@ typedef enum {
 - (NSArray *)sortedArrayUsingComparator:(NSComparator)cmptr {
     NSMutableArray *res = [self mutableCopy];
     if (!cmptr || res.count < 2) return res;
-    /* Simple stable insertion/merge sort — clean and ARC-safe */
+    /* Stable insertion sort. Callers often return a strcmp-style value of any magnitude, so
+       treat any positive result as NSOrderedDescending (as AppKit does), not only 1. */
     NSUInteger n = res.count;
     for (NSUInteger i = 1; i < n; i++) {
         id key = [res objectAtIndex:i];
         NSInteger j = (NSInteger)i - 1;
-        while (j >= 0 && cmptr([res objectAtIndex:(NSUInteger)j], key) == NSOrderedDescending) {
+        while (j >= 0 && (NSInteger)cmptr([res objectAtIndex:(NSUInteger)j], key) > 0) {
             [res replaceObjectAtIndex:(NSUInteger)(j + 1) withObject:[res objectAtIndex:(NSUInteger)j]];
             j--;
         }
