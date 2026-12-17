@@ -15,8 +15,10 @@ endif
 
 # Flags without the backend define, so that the syntax3 target can add its own
 OBJCFLAGS_BASE := -fobjc-arc -fblocks -fobjc-runtime=gnustep-2.0 -Iruntime -IApeKitten -I$(PREFIX)/include -Wall -Wextra
-OBJCFLAGS := $(OBJCFLAGS_BASE) -DCR_GTK=$(GTK)
-CFLAGS := -Iruntime -I$(PREFIX)/include -Wall -Wextra -DCR_GTK=$(GTK)
+# Header dependencies: every compile writes build/gtk$(GTK)/<name>.d next to the object, included at the end
+DEPFLAGS := -MMD -MP
+OBJCFLAGS := $(OBJCFLAGS_BASE) -DCR_GTK=$(GTK) $(DEPFLAGS)
+CFLAGS := -Iruntime -I$(PREFIX)/include -Wall -Wextra -DCR_GTK=$(GTK) $(DEPFLAGS)
 GTK_CFLAGS := $(shell pkg-config --cflags $(GTK_PC))
 GTK_LIBS := $(shell pkg-config --libs $(GTK_PC)) -L$(PREFIX)/lib -Wl,-rpath,$(PREFIX)/lib -ldispatch -lBlocksRuntime -lcurl -lpthread -lm
 
@@ -102,7 +104,7 @@ $(BUILD_DIR)/objc_runtime.o: runtime/objc_runtime.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/$(MSGSEND).o: runtime/$(MSGSEND).S | $(BUILD_DIR)
-	$(CC) -c $< -o $@
+	$(CC) $(DEPFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/dispatch_glib_bridge.o: runtime/dispatch_glib_bridge.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(GTK_CFLAGS) -c $< -o $@
@@ -282,6 +284,8 @@ syntax3-tests:
 		total=$$((total + n)); \
 	done; \
 	printf '%6d  total\n' "$$total"
+
+-include $(wildcard $(BUILD_DIR)/*.d)
 
 # Removes the output of the selected backend only (make GTK=3 clean); clean-all removes build/ completely
 clean:
