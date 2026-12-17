@@ -96,11 +96,11 @@ The AppKit list below is the same on both GTK backends, except for the [GTK3 and
 
 GTK3 (3.24 or newer) is the baseline and the default backend, the one DeaDBeeF ships. GTK4 is the other backend: the same AppKit API, built from the same sources, still supported and tested (`make GTK=4`). How the two differ:
 
-- GTK3: the menu bar uses `GtkMenuBar`, context menus are meant to use `GtkMenu` (no popover arrow); `NSPopover` stays a `GtkPopover` (with an arrow). File dialogs use `GtkFileChooserNative`, popup buttons a `GtkComboBoxText`. GTK4: `GtkPopoverMenuBar`/`GtkPopoverMenu`, `GtkFileDialog`, `GtkColorDialog`.
+- GTK3: the menu bar uses `GtkMenuBar`, context menus use `GtkMenu` (no popover arrow); `NSPopover` stays a `GtkPopover` (with an arrow). File dialogs use `GtkFileChooserNative`, popup buttons a `GtkComboBoxText`. GTK4: `GtkPopoverMenuBar`/`GtkPopoverMenu`, `GtkFileDialog`, `GtkColorDialog`.
 - GTK3: views clip to their bounds.
 - GTK3: mouse and keyboard input of custom views goes through one input router on each top-level window, instead of the per-view GTK controllers of GTK4.
 - The look follows the GTK theme; the style sheet has GTK3 specific rules.
-- Not finished yet on GTK3: the parts which are still stubs are tagged `CR-GTK3-STUB` in the sources, and `tests/gtk3_expected_failures.txt` lists the tests which wait for them (for example context menus, cell editing in tables, drag and drop, popovers and some dialogs). GTK4 has no such list.
+- Not finished yet on GTK3: the parts which are still stubs are tagged `CR-GTK3-STUB` in the sources, and `tests/gtk3_expected_failures.txt` lists the tests which wait for them (for example cell editing in tables, drag and drop, popovers and some dialogs). GTK4 has no such list.
 
 ### Graphics
 
