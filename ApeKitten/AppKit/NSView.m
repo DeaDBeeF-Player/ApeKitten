@@ -3460,6 +3460,11 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
         GtkWidget *win = _gtkWindow;
         _gtkWindow = NULL;
         _CRDisconnectWidgetSignals(win, (__bridge void *)self);
+#if CR_GTK == 3
+        /* a menu of the bar that is still open when the window goes (SIGTERM, the program quits) must be closed
+           first, else GTK 3 reaches for the window of a menu that is already gone: "GTK_IS_WINDOW (window)" CRITICAL */
+        if (_menuBarWidget) gtk_menu_shell_cancel(GTK_MENU_SHELL(_menuBarWidget));
+#endif
         _cr_gtk_window_destroy(win);
     }
 }
