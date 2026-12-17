@@ -2883,9 +2883,19 @@ static void _cr_watch_nested_popovers(void) {
 #endif
 
 static gboolean _cr_popover_key_cb(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state, gpointer ud) {
-    (void)c; (void)keycode; (void)state;
+    (void)keycode; (void)state;
     NSPopover *pop = (__bridge NSPopover *)ud;
     if (keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter) {
+#if CR_GTK == 3
+        /* the controller is a capture one on GTK 3 (a GtkEntry uses Return up before it gets to the popover): a button
+           with the focus presses itself and a text view takes a new line */
+        GtkWidget *popover = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c));
+        GtkWidget *top = popover ? gtk_widget_get_toplevel(popover) : NULL;
+        GtkWidget *focus = top && GTK_IS_WINDOW(top) ? gtk_window_get_focus(GTK_WINDOW(top)) : NULL;
+        if (focus && (GTK_IS_TEXT_VIEW(focus) || GTK_IS_BUTTON(focus))) return FALSE;
+#else
+        (void)c;
+#endif
         NSView *cv = pop.contentViewController.view;
         for (NSView *sub in cv.subviews) {
             if ([sub isKindOfClass:[NSButton class]] && [((NSButton *)sub).keyEquivalent isEqualToString:@"\r"]) {
@@ -2897,6 +2907,9 @@ static gboolean _cr_popover_key_cb(GtkEventControllerKey *c, guint keyval, guint
         [pop performClose:nil];
         return TRUE;
     }
+#if CR_GTK == 4
+    (void)c;
+#endif
     return FALSE;
 }
 
@@ -3127,7 +3140,11 @@ static gboolean _cr_popover_retry_idle(gpointer data) {
         _popover = _cr_gtk_popover_new();
         _cr_gtk_popover_set_modal(_popover, _behavior == NSPopoverBehaviorTransient);
         g_signal_connect(_popover, "closed", G_CALLBACK(_cr_popover_closed_cb), (__bridge void *)self);
+#if CR_GTK == 3
+        GtkEventController *keys = _cr_gtk_add_key(_popover, GTK_PHASE_CAPTURE);
+#else
         GtkEventController *keys = _cr_gtk_add_key(_popover, GTK_PHASE_BUBBLE);
+#endif
         g_signal_connect(keys, "key-pressed", G_CALLBACK(_cr_popover_key_cb), (__bridge void *)self);
         _cr_gtk_popover_attach(_popover, parent);
         g_object_set_data(G_OBJECT(_popover), "cr-nspopover", GINT_TO_POINTER(1));

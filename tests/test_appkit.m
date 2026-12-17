@@ -3181,8 +3181,8 @@ static void test_popover_transient_closes_on_outside_click_and_escape(void) {
     pump_events(30);
     ASSERT_TRUE(!f.popover.shown);
     ASSERT_TRUE(!_cr_gtk_test_mapped(pop));
-    /* (a modal GtkPopover closes itself on Escape: the delegate is not asked, as for a click outside) */
-    ASSERT_STR_EQ([[f.delegate joined] UTF8String], "willShow,didShow,willClose,didClose");
+    /* (the delegate is asked, as for performClose:; a click outside is the user's and not asked) */
+    ASSERT_STR_EQ([[f.delegate joined] UTF8String], "willShow,didShow,should,willClose,didClose");
 
     /* the application's own popover stays: a click outside is the view's, Escape does nothing */
     f.popover.behavior = NSPopoverBehaviorApplicationDefined;
@@ -3271,6 +3271,7 @@ static void popover_input_checks(NSPopoverBehavior behavior) {
     TestPopoverClickTarget *target = [TestPopoverClickTarget new];
     NSButton *button = [NSButton buttonWithTitle:@"Press" target:target action:@selector(clicked:)];
     button.frame = NSMakeRect(10, 60, 90, 28);
+    button.keyEquivalent = @"\r"; /* the default button */
     [f.content addSubview:button];
     NSTextField *field = [NSTextField textFieldWithString:@""];
     field.frame = NSMakeRect(10, 10, 150, 24);
@@ -3336,6 +3337,17 @@ static void popover_input_checks(NSPopoverBehavior behavior) {
     _cr_gtk_test_window_key(WIN_WIDGET(f.window), GDK_KEY_F5, 71, 0);
     ASSERT_EQ(f.content.keyDowns, keys + 1);
     ASSERT_STR_EQ(_cr_gtk_editable_get_text(entry), "xy");
+
+    /* Return in the text field presses the default button of the popover (and the field's own use of it is no
+       obstacle); the popover stays, it is up to the button's action to close it */
+    if (behavior == NSPopoverBehaviorTransient) {
+        /* (a modal popover gets the keys as the grab widget; for a non-modal one GTK 3 hands the key to the focus widget
+           alone, without the capture controllers of the popover around it: known gap, in the plan's "New" list) */
+        int clicks = target.clicks;
+        _cr_gtk_test_window_key(WIN_WIDGET(f.window), GDK_KEY_Return, 36, 0);
+        ASSERT_EQ(target.clicks, clicks + 1);
+        ASSERT_TRUE(f.popover.shown);
+    }
 
     [f.popover close];
     pump_events(30);
