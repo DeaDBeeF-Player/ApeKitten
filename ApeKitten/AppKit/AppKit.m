@@ -9,6 +9,8 @@ extern void _CRDebugInstall(void);
 
 NSApplication *NSApp = nil;
 
+int _cr_css_error_count = 0; /* see _cr_gtk_css_load in _cr_gtk.h */
+
 /* AppKit's regular-size controls are smaller than the GTK theme's: a push button, popup, combo box or text
    field is about 21 px tall and the system font is 13 px, where the GTK theme has 34 px controls. Windows laid
    out with Auto Layout for AppKit's metrics do not fit otherwise. Set APEKITTEN_NO_STYLE=1 to run without this. */
@@ -53,10 +55,6 @@ static void _cr_install_default_style(void) {
         ".cr-toolbar-item { font-size: 10px; min-height: 0; }\n"
         "notebook > stack { padding-top: 4px; padding-bottom: 4px; }\n"
         "entry.cr-plain-field { border: none; box-shadow: none; outline: none; background: none; padding: 0; min-height: 0; }\n"
-#if CR_GTK == 4
-        /* GTK 3 has no "cursor" CSS property and prints a parse error for it */
-        "list > row entry.cr-plain-field:not(.cr-cell-editing) { cursor: default; }\n"
-#endif
         "list > row:selected entry.cr-plain-field:not(.cr-cell-editing),"
         " list > row:selected entry.cr-plain-field:not(.cr-cell-editing) > text { color: @theme_selected_fg_color; }\n"
         "entry.cr-plain-field.cr-cell-editing { background-color: @theme_base_color; color: @theme_text_color;"

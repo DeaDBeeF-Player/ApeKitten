@@ -428,7 +428,17 @@ static inline gboolean _cr_gtk_has_class(GtkWidget *w, const char *name) {
 #endif
 }
 
+/* How many CSS parsing errors the style sheets of the library had (AppKit.m): GTK only prints them as warnings, the
+   tests check that it stays 0 */
+extern int _cr_css_error_count;
+
+static inline void _cr_gtk_css_error_cb(GtkCssProvider *provider, gpointer section, GError *error, gpointer user_data) {
+    (void)provider; (void)section; (void)error; (void)user_data;
+    _cr_css_error_count++;
+}
+
 static inline void _cr_gtk_css_load(GtkCssProvider *provider, const char *css) {
+    g_signal_connect(provider, "parsing-error", G_CALLBACK(_cr_gtk_css_error_cb), NULL);
 #if CR_GTK == 3
     gtk_css_provider_load_from_data(provider, css, -1, NULL);
 #else

@@ -85,6 +85,16 @@ static void _cr_entry_set_delegate_interactive(GtkWidget *entry, gboolean intera
     }
     g_object_unref(controllers);
 }
+
+/* The text of a table cell which is not being edited shows the arrow (a click selects the row), not the text cursor.
+   GTK 4 has no CSS property for it; the GtkText inside the entry has a cursor of its own. NULL: GTK's own. */
+static void _cr_cell_set_cursor(GtkWidget *entry, gboolean arrow) {
+    if (!entry || !GTK_IS_EDITABLE(entry)) return;
+    const char *name = arrow ? "default" : NULL;
+    gtk_widget_set_cursor_from_name(entry, name);
+    GtkEditable *del = gtk_editable_get_delegate(GTK_EDITABLE(entry));
+    if (del && GTK_IS_WIDGET(del)) gtk_widget_set_cursor_from_name(GTK_WIDGET(del), name);
+}
 #else /* CR-GTK3-STUB (6.5): a GtkEntry is its own editable (no delegate), and has no click gesture to put to sleep */
 static void _cr_entry_set_delegate_interactive(GtkWidget *entry, gboolean interactive) {
     (void)entry; (void)interactive;
@@ -362,6 +372,9 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
     if (!cell) {
         _cellEditing = NO;
         _cellPressReady = NO;
+#if CR_GTK == 4
+        _cr_cell_set_cursor(_gtkWidget, FALSE);
+#endif
         gtk_editable_set_editable(GTK_EDITABLE(_gtkWidget), _editable ? TRUE : FALSE);
         gtk_widget_set_can_focus(_gtkWidget, TRUE);
         _cr_entry_set_delegate_interactive(_gtkWidget, TRUE);
@@ -407,6 +420,9 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
     _cellPressReady = NO;
     _cellOriginal = [self stringValue];
     _cr_gtk_add_class(_gtkWidget, "cr-cell-editing");
+#if CR_GTK == 4
+    _cr_cell_set_cursor(_gtkWidget, FALSE);
+#endif
     gtk_editable_set_editable(GTK_EDITABLE(_gtkWidget), TRUE);
     gtk_widget_set_can_focus(_gtkWidget, TRUE);
     _cr_entry_set_delegate_interactive(_gtkWidget, TRUE);
@@ -430,6 +446,9 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
         g_object_set_data(G_OBJECT(list), "cr-editing-cell", NULL);
     }
     _cr_gtk_remove_class(_gtkWidget, "cr-cell-editing");
+#if CR_GTK == 4
+    _cr_cell_set_cursor(_gtkWidget, TRUE);
+#endif
     gtk_editable_select_region(GTK_EDITABLE(_gtkWidget), 0, 0);
     gtk_editable_set_editable(GTK_EDITABLE(_gtkWidget), FALSE);
     gtk_widget_set_can_focus(_gtkWidget, FALSE);
