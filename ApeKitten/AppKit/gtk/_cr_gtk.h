@@ -490,6 +490,8 @@ static inline void _cr_gtk_window_destroy(GtkWidget *window) {
 /* The widget which Return activates */
 static inline void _cr_gtk_window_set_default(GtkWidget *window, GtkWidget *def) {
 #if CR_GTK == 3
+    /* a GTK 3 widget has to be allowed to be the default one */
+    if (def) gtk_widget_set_can_default(def, TRUE);
     gtk_window_set_default(GTK_WINDOW(window), def);
 #else
     gtk_window_set_default_widget(GTK_WINDOW(window), def);
