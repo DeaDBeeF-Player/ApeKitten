@@ -61,15 +61,23 @@ overwrite each other. `make clean` removes the directory of the selected backend
 Test targets:
 
 - `make test` (GTK4): builds and runs all tests (the harness prints `Summary: 67/67 tests passed`).
-- `make GTK=3 test-core`: builds `build/gtk3/apekitten-tests` and runs only the backend independent suites (`runtime`,
-  `arc`, `dispatch`, `foundation`, `metal`; `Summary: 31/31 tests passed`). The widget tests of `tests/test_appkit.m`
-  are not built on GTK3 yet (plan items 4.2 and 4.3), so `make GTK=3 test` stops with a hint. `make test-core` works on
-  GTK4, too (same five suites).
+- `make GTK=3 test`: builds `build/gtk3/apekitten-tests` and runs all suites, the widget tests of `tests/test_appkit.m`
+  included. It needs a display (`DISPLAY=:99`, or it runs under `xvfb-run -a`) and exits 0 when no test fails. Tests
+  which cannot pass on GTK3 yet are listed in `tests/gtk3_expected_failures.txt`, one line each: the test name, the item
+  of phase 6 of the GTK3 plan that fixes it, a short reason. The summary then reads, for example,
+  `Summary: 59/63 tests passed` and `Passed: 59, failed: 0, expected failures: 4, skipped: 4`. A listed test which
+  fails prints `[XFAIL]` and is not counted as failed; a listed test which passes prints `[XPASS]` and counts as failed
+  (delete its line), and so does a line which names no test (`[STALE]`). A test which is skipped on GTK3 (`SKIP_TEST`,
+  listed as `[SKIP]`) names its plan item in the message and is not in the list. The list is read on GTK3 only (the
+  Makefile passes its path as `CR_TEST_EXPECTED_FAILURES`), relative to the directory `make` runs in; GTK4 has no list.
+- `make GTK=3 test-core`: runs only the backend independent suites (`runtime`, `arc`, `dispatch`, `foundation`,
+  `metal`; `Summary: 31/31 tests passed`). `make test-core` works on GTK4, too (same five suites).
 - The test program takes `--suite=NAME[,NAME...]` (`runtime`, `arc`, `dispatch`, `foundation`, `appkit`, `metal`, or
   `core` for the five backend independent ones); without it every suite built into the program runs.
 
 ```sh
-DISPLAY=:99 make GTK=3 test-core        # or without DISPLAY: it runs under xvfb-run -a
+DISPLAY=:99 make GTK=3 test             # everything; or without DISPLAY: it runs under xvfb-run -a
+DISPLAY=:99 make GTK=3 test-core        # the backend independent suites only
 ./build/gtk3/apekitten-tests --suite=foundation,metal
 ```
 
