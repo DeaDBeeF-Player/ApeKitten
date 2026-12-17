@@ -1113,10 +1113,41 @@ static void _cr_dropdown_item_bind(GtkSignalListItemFactory *f, GtkListItem *ite
     return gtk_notebook_new();
 }
 
+/* After a page change the whole notebook has to be repainted. Seen in Preferences > GUI/Misc: going from the Player
+   page to the Playlist page left the top of a label of the Player page (a few pixels, in the gap between two controls
+   of the new page) on screen until the window was resized. GTK repaints only the region that changed between the two
+   frames, and that region missed the area where the old page had painted, although the old page was gone. Queueing a
+   draw does not widen it, but a change of the notebook's opacity makes GTK repaint all of it, so the opacity is
+   lowered by one percent for two frames (not visible) and then restored. */
+static gboolean _cr_tab_view_repaint_tick(GtkWidget *widget, GdkFrameClock *clock, gpointer userData) {
+    (void)clock; (void)userData;
+    int frame = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(widget), "cr-tab-repaint-frame"));
+    g_object_set_data(G_OBJECT(widget), "cr-tab-repaint-frame", GINT_TO_POINTER(frame + 1));
+    if (frame < 2) {
+        gtk_widget_set_opacity(widget, 0.99);
+        return G_SOURCE_CONTINUE;
+    }
+    gtk_widget_set_opacity(widget, 1.0);
+    g_object_set_data(G_OBJECT(widget), "cr-tab-repaint-tick", GUINT_TO_POINTER(0));
+    return G_SOURCE_REMOVE;
+}
+
+static void _cr_tab_view_page_switched(GtkNotebook *notebook, GtkWidget *page, guint pageNum, gpointer userData) {
+    (void)page; (void)pageNum; (void)userData;
+    GtkWidget *widget = GTK_WIDGET(notebook);
+    g_object_set_data(G_OBJECT(widget), "cr-tab-repaint-frame", GINT_TO_POINTER(0));
+    if (g_object_get_data(G_OBJECT(widget), "cr-tab-repaint-tick")) return; /* one is running, it starts over */
+    guint tick = gtk_widget_add_tick_callback(widget, _cr_tab_view_repaint_tick, NULL, NULL);
+    g_object_set_data(G_OBJECT(widget), "cr-tab-repaint-tick", GUINT_TO_POINTER(tick));
+}
+
 - (instancetype)initWithFrame:(NSRect)frameRect {
     self = [super initWithFrame:frameRect];
     if (self) {
         _items = [NSMutableArray array];
+        if (_gtkWidget) {
+            g_signal_connect_after(_gtkWidget, "switch-page", G_CALLBACK(_cr_tab_view_page_switched), NULL);
+        }
     }
     return self;
 }

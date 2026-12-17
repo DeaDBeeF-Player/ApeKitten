@@ -1058,6 +1058,50 @@ static int text_width_in_widget(GtkWidget *w) {
     return width;
 }
 
+/* A page change repaints the whole tab view: GTK repainted only part of the area of the page that went away, which
+   left pixels of a label of the old page between the controls of the new one (Preferences > GUI/Misc > Playlist).
+   The repaint is forced by a one percent opacity change that lasts two frames; it ends with full opacity, also
+   when the page is changed again while it runs. The stale pixels themselves are not checked here. */
+static void test_tab_view_page_change_repaints_everything(void) {
+    [NSApplication sharedApplication];
+    NSTabView *tabs = [[NSTabView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    for (int i = 0; i < 3; i++) {
+        NSTabViewItem *item = [[NSTabViewItem alloc] initWithIdentifier:[NSString stringWithFormat:@"%d", i]];
+        item.label = [NSString stringWithFormat:@"Tab %d", i];
+        item.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 280, 150)];
+        [tabs addTabViewItem:item];
+    }
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0.0, 0.0, 320.0, 240.0)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.contentView = tabs;
+    [window makeKeyAndOrderFront:nil];
+    pump_events(20);
+    GtkWidget *nb = [tabs _gtkWidget];
+    ASSERT_DOUBLE_EQ(gtk_widget_get_opacity(nb), 1.0, 0.0001);
+
+    [tabs selectTabViewItemAtIndex:1];
+    double lowest = 1.0;
+    for (int i = 0; i < 60; i++) {
+        pump_events(1);
+        double o = gtk_widget_get_opacity(nb);
+        if (o < lowest) lowest = o;
+    }
+    ASSERT_TRUE(lowest < 1.0);
+    ASSERT_TRUE(lowest > 0.9);
+    ASSERT_DOUBLE_EQ(gtk_widget_get_opacity(nb), 1.0, 0.0001);
+
+    /* two changes in a row, then the same page again (no change at all) */
+    [tabs selectTabViewItemAtIndex:2];
+    [tabs selectTabViewItemAtIndex:0];
+    [tabs selectTabViewItemAtIndex:0];
+    pump_events(60);
+    ASSERT_DOUBLE_EQ(gtk_widget_get_opacity(nb), 1.0, 0.0001);
+    ASSERT_TRUE([tabs selectedTabViewItem] == [tabs tabViewItemAtIndex:0]);
+    [window close];
+}
+
 /* NSControl.font reaches the text of labels, editable and secure fields, buttons and checkboxes, whether it is
    set before or after the view is in a window, and putting a field in a table cell does not change that */
 static void test_control_font_reaches_text(void) {
@@ -2115,4 +2159,5 @@ void run_appkit_tests(void) {
     RUN_TEST(test_context_menu_submenus_with_equal_titles);
     RUN_TEST(test_context_menu_keeps_first_responder);
     RUN_TEST(test_control_font_reaches_text);
+    RUN_TEST(test_tab_view_page_change_repaints_everything);
 }
