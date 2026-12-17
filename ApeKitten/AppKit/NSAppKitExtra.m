@@ -2572,15 +2572,56 @@ static gboolean _cr_popover_key_cb(GtkEventControllerKey *c, guint keyval, guint
     return FALSE;
 }
 
+/* When neither side of the rect a popover points at has room for it (a view as high as the screen, a small screen),
+ * GTK cannot place it and closes it again within a frame or two, so it never shows. AppKit then places the popover
+ * over the view. GTK does not say where a popup will end up on screen, so there is no telling beforehand: when the
+ * popover closes by itself right after it was shown (no user can click or press Escape that fast), point it at the
+ * centre of the rect instead, once. A small rect (a clicked point) is not affected: it always has room somewhere. */
+#define CR_POPOVER_SELF_CLOSE_US (400 * 1000)
+
 @implementation NSPopover {
     GtkWidget *_popover;
     BOOL _shown;
+    gint64 _shownAt;           /* monotonic time of the last popup call */
+    BOOL _retriedAtCentre;     /* the fallback has been tried for this show */
+    BOOL _retryPending;
+    GdkRectangle _pointingRect;
 }
 
 - (BOOL)isShown { return _shown; }
 
+- (void)_popup {
+    gtk_popover_popup(GTK_POPOVER(_popover));
+    _shownAt = g_get_monotonic_time();
+    _shown = YES;
+}
+
+static gboolean _cr_popover_retry_idle(gpointer data) {
+    NSPopover *pop = (__bridge_transfer NSPopover *)data;
+    [pop _showAtCentre];
+    return G_SOURCE_REMOVE;
+}
+
+- (void)_showAtCentre {
+    BOOL pending = _retryPending;
+    _retryPending = NO;
+    /* closed or shown again in the meantime */
+    if (!pending || !_popover || gtk_widget_get_mapped(_popover)) return;
+    GdkRectangle centre = { _pointingRect.x + _pointingRect.width / 2, _pointingRect.y + _pointingRect.height / 2, 1, 1 };
+    gtk_popover_set_pointing_to(GTK_POPOVER(_popover), &centre);
+    [self _popup];
+}
+
 - (void)_didClose {
+    BOOL selfClosed = _shown && !_retriedAtCentre && (g_get_monotonic_time() - _shownAt) < CR_POPOVER_SELF_CLOSE_US
+        && (_pointingRect.width > 1 || _pointingRect.height > 1);
     _shown = NO;
+    if (selfClosed) {
+        _retriedAtCentre = YES;
+        _retryPending = YES;
+        /* the popover is still closing: show it again from the main loop */
+        g_idle_add(_cr_popover_retry_idle, (__bridge_retained void *)self);
+    }
 }
 
 - (void)showRelativeToRect:(NSRect)positioningRect ofView:(NSView *)positioningView preferredEdge:(NSRectEdge)preferredEdge {
@@ -2640,15 +2681,18 @@ static gboolean _cr_popover_key_cb(GtkEventControllerKey *c, guint keyval, guint
     }
     GdkRectangle rect = { rx, ry, rw, rh };
     gtk_popover_set_pointing_to(GTK_POPOVER(_popover), &rect);
-    gtk_popover_popup(GTK_POPOVER(_popover));
-    _shown = YES;
+    _pointingRect = rect;
+    _retriedAtCentre = NO;
+    _retryPending = NO;
+    [self _popup];
 }
 
 - (void)close {
+    _retryPending = NO;
+    _shown = NO;
     if (_popover) {
         gtk_popover_popdown(GTK_POPOVER(_popover));
     }
-    _shown = NO;
 }
 
 - (void)dealloc {

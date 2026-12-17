@@ -1438,6 +1438,58 @@ static void test_popover_positioning_rect(void) {
     [window orderOut:nil];
 }
 
+/* A view as high as the screen leaves no room above or below it. GTK then closes the popover again at once; AppKit
+ * shows it over the view instead. */
+static void test_popover_shows_when_there_is_no_room(void) {
+    [NSApplication sharedApplication];
+    GListModel *monitors = gdk_display_get_monitors(gdk_display_get_default());
+    GdkMonitor *monitor = GDK_MONITOR(g_list_model_get_item(monitors, 0));
+    ASSERT_TRUE(monitor != NULL);
+    GdkRectangle geometry;
+    gdk_monitor_get_geometry(monitor, &geometry);
+    g_object_unref(monitor);
+
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0.0, 0.0, 400.0, geometry.height)
+                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 400, geometry.height)];
+    window.contentView = view;
+    [window makeKeyAndOrderFront:nil];
+    pump_events(40);
+
+    NSViewController *controller = [NSViewController new];
+    controller.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, geometry.height / 3)];
+    NSPopover *popover = [NSPopover new];
+    popover.contentViewController = controller;
+    [popover showRelativeToRect:NSZeroRect ofView:view preferredEdge:NSRectEdgeMaxY];
+    pump_events(100);
+
+    GtkWidget *widget = find_widget_of_type([view _gtkWidget], GTK_TYPE_POPOVER);
+    ASSERT_TRUE(widget != NULL);
+    ASSERT_TRUE(popover.shown);
+    ASSERT_TRUE(gtk_widget_get_mapped(widget));
+    GdkRectangle rect;
+    ASSERT_TRUE(gtk_popover_get_pointing_to(GTK_POPOVER(widget), &rect));
+    ASSERT_EQ(rect.width, 1);
+    ASSERT_EQ(rect.height, 1);
+    ASSERT_EQ(rect.x, gtk_widget_get_width([view _gtkWidget]) / 2);
+
+    /* closing it by the app is not mistaken for GTK giving up, and showing it again starts over with the whole rect */
+    [popover close];
+    pump_events(100);
+    ASSERT_TRUE(!popover.shown);
+    ASSERT_TRUE(!gtk_widget_get_mapped(widget));
+    [popover showRelativeToRect:NSZeroRect ofView:view preferredEdge:NSRectEdgeMaxY];
+    pump_events(100);
+    ASSERT_TRUE(popover.shown);
+    ASSERT_TRUE(gtk_widget_get_mapped(widget));
+
+    [popover close];
+    pump_events(20);
+    [window orderOut:nil];
+}
+
 static BOOL pointer_grabbed(void) {
     GdkDisplay *display = gdk_display_get_default();
     return gdk_display_device_is_grabbed(display, gdk_seat_get_pointer(gdk_display_get_default_seat(display)));
@@ -1676,6 +1728,7 @@ void run_appkit_tests(void) {
     RUN_TEST(test_nsalert_suppression_button);
     RUN_TEST(test_table_context_menu_and_cell_editing);
     RUN_TEST(test_popover_positioning_rect);
+    RUN_TEST(test_popover_shows_when_there_is_no_room);
     RUN_TEST(test_popover_keeps_grab_after_dropdown);
     RUN_TEST(test_context_menu_action_follows_responder_chain);
     RUN_TEST(test_context_menu_submenus_with_equal_titles);
