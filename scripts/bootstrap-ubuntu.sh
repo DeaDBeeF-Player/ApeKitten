@@ -2,8 +2,8 @@
 set -euo pipefail
 
 ARCH="$(uname -m)"
-if [ "$ARCH" != "aarch64" ]; then
-    echo "Warning: current architecture is '$ARCH'. ApeKitten's objc_msgSend trampoline currently targets aarch64." >&2
+if [ "$ARCH" != "aarch64" ] && [ "$ARCH" != "x86_64" ]; then
+    echo "Warning: current architecture is '$ARCH'. ApeKitten's objc_msgSend trampoline supports aarch64 and x86_64 only." >&2
 fi
 
 echo "Installing ApeKitten build & runtime dependencies via apt..."

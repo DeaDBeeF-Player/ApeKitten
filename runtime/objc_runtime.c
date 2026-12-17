@@ -532,6 +532,24 @@ IMP objc_runtime_lookup(id self, SEL sel) {
     return imp ? imp : (IMP)unimplemented_method;
 }
 
+#ifdef __x86_64__
+/* A method returning a struct in memory gets the result address before self and _cmd (aarch64 passes it in x8,
+ * outside of the argument registers). */
+static void unimplemented_method_stret(void *result, id self, SEL _cmd) {
+    (void)result;
+    unimplemented_method(self, _cmd);
+}
+
+/* Used by objc_msgSend_stret. */
+IMP objc_runtime_lookup_stret(id self, SEL sel) {
+    IMP imp = objc_runtime_lookup(self, sel);
+    if (imp == (IMP)unimplemented_method) {
+        return (IMP)(void *)unimplemented_method_stret;
+    }
+    return imp;
+}
+#endif
+
 IMP objc_msg_lookup_super(struct objc_super *super, SEL sel) {
     if (!super || !super->receiver) {
         return NULL;

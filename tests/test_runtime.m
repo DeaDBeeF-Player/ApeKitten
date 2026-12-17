@@ -136,6 +136,105 @@ static void test_runtime_msgsend_args_and_returns(void) {
     ASSERT_DOUBLE_EQ(r.height, 400.0, 1e-9);
 }
 
+/* Too large for registers on every supported ABI, so returned in memory (objc_msgSend_stret on x86_64) */
+typedef struct {
+    long values[5];
+} TestBig;
+
+@interface TestABI : NSObject
+- (double)sumNine:(double)a :(double)b :(double)c :(double)d :(double)e :(double)f :(double)g :(double)h :(double)i;
+- (double)sumCount:(int)count, ...;
+- (double)sumRect:(TestRect)r plus:(NSInteger)n;
+- (TestBig)bigFrom:(long)first scale:(double)scale;
+- (long double)longDoubleFrom:(double)x;
+- (float)floatFrom:(float)x;
+@end
+
+@implementation TestABI
+
+- (double)sumNine:(double)a :(double)b :(double)c :(double)d :(double)e :(double)f :(double)g :(double)h :(double)i {
+    return a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + g * 7 + h * 8 + i * 9;
+}
+
+- (double)sumCount:(int)count, ... {
+    va_list ap;
+    va_start(ap, count);
+    double sum = 0;
+    for (int i = 0; i < count; i++) {
+        sum += va_arg(ap, double);
+    }
+    va_end(ap);
+    return sum;
+}
+
+- (double)sumRect:(TestRect)r plus:(NSInteger)n {
+    return r.x + r.y + r.width + r.height + (double)n;
+}
+
+- (TestBig)bigFrom:(long)first scale:(double)scale {
+    TestBig big;
+    for (int i = 0; i < 5; i++) {
+        big.values[i] = (long)((double)(first + i) * scale);
+    }
+    return big;
+}
+
+- (long double)longDoubleFrom:(double)x {
+    return (long double)x * 2;
+}
+
+- (float)floatFrom:(float)x {
+    return x + 0.5f;
+}
+
+@end
+
+@interface TestABIDerived : TestABI
+@end
+
+@implementation TestABIDerived
+
+- (TestBig)bigFrom:(long)first scale:(double)scale {
+    TestBig big = [super bigFrom:first scale:scale];
+    big.values[0] = -big.values[0];
+    return big;
+}
+
+@end
+
+static void test_runtime_msgsend_abi(void) {
+    TestABI *a = [[TestABI alloc] init];
+
+    ASSERT_DOUBLE_EQ([a sumNine:1 :1 :1 :1 :1 :1 :1 :1 :1], 45.0, 1e-9);
+    ASSERT_DOUBLE_EQ(([a sumCount:3, 1.5, 2.5, 3.5]), 7.5, 1e-9);
+    ASSERT_DOUBLE_EQ(([a sumCount:10, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]), 55.0, 1e-9);
+    TestRect rect = { 1, 2, 3, 4 };
+    ASSERT_DOUBLE_EQ([a sumRect:rect plus:5], 15.0, 1e-9);
+    ASSERT_DOUBLE_EQ([a floatFrom:1.0f], 1.5, 1e-6);
+    ASSERT_DOUBLE_EQ((double)[a longDoubleFrom:1.25], 2.5, 1e-9);
+
+    TestBig big = [a bigFrom:10 scale:2.0];
+    ASSERT_EQ(big.values[0], 20);
+    ASSERT_EQ(big.values[4], 28);
+
+    TestBig derived = [[[TestABIDerived alloc] init] bigFrom:10 scale:2.0];
+    ASSERT_EQ(derived.values[0], -20);
+    ASSERT_EQ(derived.values[4], 28);
+
+    /* A nil receiver returns zero for every kind of return type. volatile keeps the compiler from seeing the nil. */
+    TestABI *volatile none = nil;
+    TestBig zero = [none bigFrom:10 scale:2.0];
+    ASSERT_EQ(zero.values[0], 0);
+    ASSERT_EQ(zero.values[4], 0);
+    ASSERT_DOUBLE_EQ((double)[none longDoubleFrom:1.25], 0.0, 1e-9);
+    ASSERT_DOUBLE_EQ([none floatFrom:1.0f], 0.0, 1e-9);
+
+    /* Short constant strings are tagged pointers (small objects) */
+    NSString *small = @"abc";
+    ASSERT_EQ([small length], 3);
+    ASSERT_STR_EQ([small UTF8String], "abc");
+}
+
 static void test_runtime_categories_and_introspection(void) {
     TestDerived *d = [[TestDerived alloc] init];
     d.extra = 21;
@@ -203,6 +302,7 @@ void run_runtime_tests(void) {
     RUN_TEST(test_runtime_nil_messaging);
     RUN_TEST(test_runtime_inheritance_and_super);
     RUN_TEST(test_runtime_msgsend_args_and_returns);
+    RUN_TEST(test_runtime_msgsend_abi);
     RUN_TEST(test_runtime_categories_and_introspection);
     RUN_TEST(test_runtime_protocols_and_lifecycle);
     RUN_TEST(test_runtime_synchronized_and_fast_enum);

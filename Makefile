@@ -4,6 +4,15 @@ CFLAGS := -Iruntime -I/usr/local/include -Wall -Wextra
 GTK_CFLAGS := $(shell pkg-config --cflags gtk4)
 GTK_LIBS := $(shell pkg-config --libs gtk4) -L/usr/local/lib -Wl,-rpath,/usr/local/lib -ldispatch -lBlocksRuntime -lcurl -lpthread -lm
 
+
+# The objc_msgSend trampoline is written in assembly, one file for each supported target architecture
+ARCH := $(shell $(CC) -dumpmachine | cut -d- -f1)
+override ARCH := $(patsubst arm64,aarch64,$(patsubst amd64,x86_64,$(ARCH)))
+ifeq ($(filter aarch64 x86_64,$(ARCH)),)
+$(error Unsupported target architecture '$(ARCH)': ApeKitten needs aarch64 or x86_64)
+endif
+MSGSEND := objc_msgSend_$(ARCH)
+
 BUILD_DIR := build
 TARGET := $(BUILD_DIR)/hello-alert
 SINE_TARGET := $(BUILD_DIR)/sine-wave
@@ -13,7 +22,7 @@ TEST_TARGET := $(BUILD_DIR)/apekitten-tests
 
 CORE_OBJS := \
 	$(BUILD_DIR)/objc_runtime.o \
-	$(BUILD_DIR)/objc_msgSend_aarch64.o \
+	$(BUILD_DIR)/$(MSGSEND).o \
 	$(BUILD_DIR)/dispatch_glib_bridge.o \
 	$(BUILD_DIR)/Foundation.o \
 	$(BUILD_DIR)/NSCollections.o \
@@ -61,7 +70,7 @@ $(BUILD_DIR):
 $(BUILD_DIR)/objc_runtime.o: runtime/objc_runtime.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/objc_msgSend_aarch64.o: runtime/objc_msgSend_aarch64.S | $(BUILD_DIR)
+$(BUILD_DIR)/$(MSGSEND).o: runtime/$(MSGSEND).S | $(BUILD_DIR)
 	$(CC) -c $< -o $@
 
 $(BUILD_DIR)/dispatch_glib_bridge.o: runtime/dispatch_glib_bridge.c | $(BUILD_DIR)
