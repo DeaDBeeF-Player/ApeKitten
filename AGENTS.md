@@ -37,4 +37,5 @@ Read the relevant docs before making architectural or toolchain changes:
 - Objective-C code must compile with ARC (`-fobjc-arc`) under Clang on Linux.
 - Keep Foundation and AppKit cleanly separated in their respective directories under `ApeKitten/`.
 - Put working plans, backlogs, experiment logs, and bug lists in `docs/plans/*.md` (gitignored).
+- For behaviour that needs a window manager (focus, decorations, transient dialogs, WM close) use `scripts/xvfb-wm.sh start` (openbox on its own display `:98`) or `make test-wm`; never run a WM on the shared no-WM display `:99` (see `docs/DEVELOPMENT.md`).
 - Run `./docker/test.sh` (which executes `make test-all`, a clean build and test run of both GTK backends, in the `ubuntu:latest` `aarch64` container) for regression testing before committing checkpoints. A change in a shared file must keep both backends building: GTK4 tests all passing (`make GTK=4 test`), GTK3 (the default, `make test`) with no new failures beyond `tests/gtk3_expected_failures.txt`.

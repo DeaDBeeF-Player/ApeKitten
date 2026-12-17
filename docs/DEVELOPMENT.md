@@ -88,6 +88,23 @@ DISPLAY=:99 make GTK=4 test             # everything on GTK4
 
 - `make test-all`: a clean build and the full test run of GTK3, then of GTK4, as separate `make` invocations (`./docker/test.sh` runs it; `GTK=3 ./docker/test.sh` or `GTK=4 ./docker/test.sh` runs one backend).
 
+#### Running under a real window manager
+
+Xvfb alone has no window manager: no focus management, no decorations, dialogs are not centred on their parent, and nothing sends `WM_DELETE_WINDOW`. The no-WM runs (`DISPLAY=:99`) stay the default, and their screenshot baselines depend on the absence of a WM. For behaviour that needs one, the container has **openbox** (EWMH, decorations, move/resize/minimize/maximize, `WM_DELETE_WINDOW`, Alt+F4) plus `wmctrl`, `xdotool` and `x11-utils` (`xprop`, `xwininfo`). `scripts/xvfb-wm.sh` runs it on its own Xvfb display, `:98` by default (the display must not be one of the no-WM ones):
+
+```sh
+scripts/xvfb-wm.sh start                # Xvfb :98 (1280x900x24) + openbox, waits until `wmctrl -m` answers, prints ":98"
+scripts/xvfb-wm.sh start -d :97 -s 1024x768x24   # another display / screen size
+DISPLAY=:98 ./build/gtk3/kitchen-sink &  # sample apps and tools: DISPLAY=:98 wmctrl -lG, xprop, xwininfo, scrot
+scripts/xvfb-wm.sh stop                 # stops only the processes it started (pids in /tmp/xvfb-wm-98.pids)
+make test-wm                            # GTK3 suite under the WM (starts and stops the display itself)
+make GTK=4 test-wm                      # GTK4 suite under the WM
+make test-all-wm                        # test-all, then both suites under the WM
+WM=1 ./docker/test.sh                   # ./docker/test.sh, then both suites again under the WM (WM=1 GTK=3 for one backend)
+```
+
+`CR_WM_DISPLAY` overrides the default display number, `CR_WM` the window manager command. Window positions from `wmctrl -lG`/`xdotool getwindowgeometry` include the title bar; use `xwininfo -id` ("Absolute upper-left") for the client origin when aiming synthetic clicks. A lightweight WM is not GNOME or KDE: it does not replace a check on a real desktop (GTK3 client-side decorations, Wayland, portals).
+
 GTK3 is the default and the primary backend (the one DeaDBeeF ships); GTK4 stays supported and tested. The GTK3 backend runs the sample apps and the DeaDBeeF CocoaUI plugin, but parts of it are still stubs (marked `CR-GTK3-STUB`, list them with `grep -rn CR-GTK3-STUB ApeKitten`). `make syntax3` (with any `GTK`) runs a `clang -fsyntax-only` check of the GTK-using files in `ApeKitten/AppKit/` against `gtk+-3.0` (needs `libgtk-3-dev`) and prints the number of compile errors per file and in total; `make syntax3-tests` does the same for the files of `tests/`. Both write no object files and do not fail on errors. Use them to see quickly whether a change in a shared file still compiles on the other backend:
 
 ```sh
