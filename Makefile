@@ -90,7 +90,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_metal.o \
 	$(BUILD_DIR)/test_main.o
 
-.PHONY: all clean clean-all run test test-core syntax3
+.PHONY: all clean clean-all run test test-core syntax3 syntax3-tests
 
 all: $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET) $(KITCHEN_TARGET)
 
@@ -184,7 +184,7 @@ $(BUILD_DIR)/kitchen_main.o: examples/kitchen-sink/main.m | $(BUILD_DIR)
 $(BUILD_DIR)/test_dispatch.o: tests/test_dispatch.m tests/test_harness.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
-$(BUILD_DIR)/test_appkit.o: tests/test_appkit.m tests/test_harness.h | $(BUILD_DIR)
+$(BUILD_DIR)/test_appkit.o: tests/test_appkit.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_metal.o: tests/test_metal.m tests/test_harness.h | $(BUILD_DIR)
@@ -250,6 +250,16 @@ syntax3:
 	@total=0; \
 	for f in $(GTK_SOURCES); do \
 		n=$$($(CC) $(OBJCFLAGS_BASE) -DCR_GTK=3 $$(pkg-config --cflags gtk+-3.0) -fsyntax-only -ferror-limit=0 $$f 2>&1 | grep -c 'error:'); \
+		printf '%6d  %s\n' "$$n" "$$f"; \
+		total=$$((total + n)); \
+	done; \
+	printf '%6d  total\n' "$$total"
+
+# The same for the test files (tests/test_*.m, with the test helper header), against GTK3
+syntax3-tests:
+	@total=0; \
+	for f in tests/test_*.m; do \
+		n=$$($(CC) $(OBJCFLAGS_BASE) -DCR_GTK=3 $$(pkg-config --cflags gtk+-3.0) -Itests -fsyntax-only -ferror-limit=0 $$f 2>&1 | grep -c 'error:'); \
 		printf '%6d  %s\n' "$$n" "$$f"; \
 		total=$$((total + n)); \
 	done; \
