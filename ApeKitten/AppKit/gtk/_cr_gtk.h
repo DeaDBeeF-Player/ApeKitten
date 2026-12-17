@@ -88,10 +88,23 @@ static inline void _cr_gtk_show_new(GtkWidget *w) {
 #endif
 }
 
+#if CR_GTK == 3
+/* A GTK 4 box gives extra room to the children which expand along its orientation (hexpand in a horizontal box,
+   vexpand in a vertical one; a container that holds an expanding child expands too) and lets every child fill the room
+   it gets. A GTK 3 box takes both from the packing, so the packing is derived from the child's expand flags the same
+   way: expand = the child's computed expand along the orientation, fill = always (a child which does not expand gets
+   exactly its natural size, as in GTK 4; its own halign/valign still place it inside its cell). GTK 3 also reads
+   the computed expand again at every layout, so a hexpand set after the child was added still counts. */
+static inline void _cr_gtk_box_pack(GtkWidget *box, GtkWidget *child) {
+    GtkOrientation o = gtk_orientable_get_orientation(GTK_ORIENTABLE(box));
+    gtk_box_pack_start(GTK_BOX(box), child, gtk_widget_compute_expand(child, o), TRUE, 0);
+}
+#endif
+
 /* GTK 3 widgets start hidden: a child added here is shown, like in GTK 4 */
 static inline void _cr_gtk_box_append(GtkWidget *box, GtkWidget *child) {
 #if CR_GTK == 3
-    gtk_box_pack_start(GTK_BOX(box), child, FALSE, FALSE, 0);
+    _cr_gtk_box_pack(box, child);
     _cr_gtk_show_new(child);
 #else
     gtk_box_append(GTK_BOX(box), child);
@@ -100,7 +113,7 @@ static inline void _cr_gtk_box_append(GtkWidget *box, GtkWidget *child) {
 
 static inline void _cr_gtk_box_prepend(GtkWidget *box, GtkWidget *child) {
 #if CR_GTK == 3
-    gtk_box_pack_start(GTK_BOX(box), child, FALSE, FALSE, 0);
+    _cr_gtk_box_pack(box, child);
     gtk_box_reorder_child(GTK_BOX(box), child, 0);
     _cr_gtk_show_new(child);
 #else
