@@ -76,6 +76,7 @@ extern void run_arc_tests(void);
 extern void run_dispatch_tests(void);
 extern void run_foundation_tests(void);
 extern void run_metal_tests(void);
+extern void run_menu_title_tests(void);
 extern void run_image_drawing_tests(void);
 
 /* The widget tests (test_appkit.m) are built only when the Makefile defines CR_TEST_APPKIT (GTK4 for now) */
@@ -101,6 +102,7 @@ static const TestSuite g_suites[] = {
     { "appkit", 0, run_appkit_tests },
 #endif
     { "image", 1, run_image_drawing_tests },
+    { "menus", 0, run_menu_title_tests },
     { "metal", 1, run_metal_tests },
 };
 #define SUITE_COUNT (sizeof(g_suites) / sizeof(g_suites[0]))
@@ -160,7 +162,7 @@ int main(int argc, const char *argv[]) {
         if (strncmp(argv[i], "--suite=", 8) == 0) {
             suites = argv[i] + 8;
         } else {
-            fprintf(stderr, "usage: %s [--suite=core|runtime,arc,dispatch,foundation,appkit,image,metal]\n", argv[0]);
+            fprintf(stderr, "usage: %s [--suite=core|runtime,arc,dispatch,foundation,appkit,image,menus,metal]\n", argv[0]);
             return 2;
         }
     }

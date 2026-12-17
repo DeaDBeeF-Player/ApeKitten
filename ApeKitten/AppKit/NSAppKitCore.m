@@ -651,8 +651,26 @@ static void _cr_menu_notify_needs_update(NSMenu *menu) {
     }
 }
 
+/* The label to give GMenuModel for a title. A GTK 3 menu built from a model reads "_" in a label as a mnemonic (it is
+   dropped and the next letter underlined); AppKit has none, so the title "my_playlist" has to reach the screen as it
+   is: "_" becomes "__". GTK 4 has no mnemonics there, so nothing changes. The one place which does this: every label which goes into a GMenu comes through here. Free the result with g_free. */
+static char *_cr_menu_model_label(const char *title) {
+#if CR_GTK == 3
+    GString *s = g_string_new(NULL);
+    for (const char *p = title ?: ""; *p; p++) {
+        if (*p == '_') g_string_append_c(s, '_');
+        g_string_append_c(s, *p);
+    }
+    return g_string_free(s, FALSE);
+#else
+    return g_strdup(title ?: "");
+#endif
+}
+
 static void _cr_menu_put_item(GMenu *section, gint position, const char *title, const char *fullAction, const char *accel) {
-    GMenuItem *mi = g_menu_item_new(title, fullAction);
+    char *label = _cr_menu_model_label(title);
+    GMenuItem *mi = g_menu_item_new(label, fullAction);
+    g_free(label);
     if (accel) g_menu_item_set_attribute(mi, "accel", "s", accel);
     if (position < 0) g_menu_append_item(section, mi);
     else g_menu_insert_item(section, position, mi);
@@ -774,7 +792,9 @@ static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *coun
             /* reserved before the submenu's own items, so the outer of two equal labels stays as it is */
             NSString *title = _cr_unique_submenu_title(_cr_submenu_item_title(menu, item, i), submenuTitles);
             GMenu *sub = _cr_build_gmenu(item.submenu, group, counter, submenuTitles);
-            g_menu_append_submenu(section, [title UTF8String], G_MENU_MODEL(sub));
+            char *label = _cr_menu_model_label([title UTF8String]);
+            g_menu_append_submenu(section, label, G_MENU_MODEL(sub));
+            g_free(label);
             g_object_unref(sub);
         } else {
             char actName[32], fullAct[48];
