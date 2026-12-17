@@ -720,12 +720,18 @@ static void _cr_menu_refresh_group(GSimpleActionGroup *group) {
    "main" is the top page. Two submenus with the same label ("Replace with…" of an item and of its parent) would open
    the same page, so a repeated label gets zero width spaces until it is different. */
 static NSString *_cr_unique_submenu_title(NSString *title, NSMutableSet<NSString *> *used) {
+#if CR_GTK == 3
+    /* a GtkMenu has a GtkMenu of its own for every submenu, the titles may repeat */
+    (void)used;
+    return title ?: @"";
+#else
     NSString *unique = title ?: @"";
     while ([used containsObject:unique] || [unique isEqualToString:@"main"]) {
         unique = [unique stringByAppendingString:@"​"];
     }
     [used addObject:unique];
     return unique;
+#endif
 }
 
 /* The label of an item that opens a submenu. AppKit shows the submenu's title when the item has none (the usual
@@ -892,6 +898,110 @@ static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *coun
     return idx == (NSUInteger)NSNotFound ? -1 : (NSInteger)idx;
 }
 
+#if CR_GTK == 3
+/* GTK 3 context menu: a GtkMenu built from the same GMenuModel as the GTK 4 popover (so validation, check marks,
+   accelerator labels, separators, submenus and the "cr" actions are the same code), shown at the event or under the
+   view, and run in a nested loop until it is dismissed. A GtkMenu holds a grab, not the keyboard focus, so the first
+   responder and the GTK focus do not move, and it has no arrow (a GtkPopover cannot lose it).
+   Order inside GTK 3.24 (gtk_menu_shell_activate_item): "deactivate" and "selection-done" come first, the item's
+   "activate" (here the GAction, which sends the NSMenuItem's action) follows in the same call. The loop is therefore
+   left from an idle source queued by "deactivate", which runs after the action, so the call returns after the action
+   has been sent, as in AppKit. */
+typedef struct {
+    GMainLoop *loop;
+    guint idle;
+    gboolean done;
+} _CRContextMenuState;
+
+static gboolean _cr_context_menu_quit_idle(gpointer user_data) {
+    _CRContextMenuState *st = user_data;
+    st->idle = 0;
+    if (st->loop && g_main_loop_is_running(st->loop)) g_main_loop_quit(st->loop);
+    return G_SOURCE_REMOVE;
+}
+
+static void _cr_context_menu_done_cb(GtkWidget *widget, gpointer user_data) {
+    (void)widget;
+    _CRContextMenuState *st = user_data;
+    st->done = TRUE;
+    if (!st->idle) st->idle = g_idle_add_full(G_PRIORITY_LOW, _cr_context_menu_quit_idle, st, NULL);
+}
+
+/* The rectangle of a point of the widget in the coordinates of the GdkWindow the widget draws into (a widget without
+   a window of its own has its allocation relative to the window of its parent) */
+static GdkRectangle _cr_widget_rect_in_window(GtkWidget *widget, int x, int y, int w, int h) {
+    GtkAllocation a;
+    gtk_widget_get_allocation(widget, &a);
+    if (gtk_widget_get_has_window(widget)) a.x = a.y = 0;
+    GdkRectangle r = { a.x + x, a.y + y, w, h };
+    return r;
+}
+
+static void _cr_gtk3_popup_context_menu(NSMenu *menu, NSEvent *event, NSView *view) {
+    GtkWidget *parent = [view _gtkWidget];
+    GdkWindow *window = parent ? gtk_widget_get_window(parent) : NULL;
+    if (!window || !gtk_widget_get_mapped(parent)) return;
+
+    GSimpleActionGroup *group = g_simple_action_group_new();
+    g_object_set_data_full(G_OBJECT(group), "cr-context-view", (void *)CFBridgingRetain(view), _cr_cf_release_cb);
+    int counter = 0;
+    GMenu *gmenu = _cr_build_gmenu(menu, group, &counter, [NSMutableSet setWithCapacity:8]);
+    if (g_menu_model_get_n_items(G_MENU_MODEL(gmenu)) == 0) {
+        g_object_unref(gmenu);
+        g_object_unref(group);
+        return;
+    }
+
+    GtkWidget *gtkMenu = gtk_menu_new_from_model(G_MENU_MODEL(gmenu));
+    g_object_ref_sink(gtkMenu);
+    gtk_widget_insert_action_group(gtkMenu, "cr", G_ACTION_GROUP(group));
+    gtk_menu_attach_to_widget(GTK_MENU(gtkMenu), parent, NULL);
+
+    /* the event which opens the menu decides the device and the time; outside an event handler (a timer, a
+       programmatic call) GTK would warn about a missing trigger event, so a press of the pointer is made up */
+    GdkEvent *trigger = gtk_get_current_event();
+    if (!trigger) {
+        GdkDisplay *display = gtk_widget_get_display(parent);
+        trigger = gdk_event_new(GDK_BUTTON_PRESS);
+        trigger->button.window = g_object_ref(window);
+        trigger->button.send_event = TRUE;
+        trigger->button.time = GDK_CURRENT_TIME;
+        trigger->button.button = GDK_BUTTON_SECONDARY;
+        gdk_event_set_device(trigger, gdk_seat_get_pointer(gdk_display_get_default_seat(display)));
+    }
+
+    _CRContextMenuState st = { g_main_loop_new(NULL, FALSE), 0, FALSE };
+    g_signal_connect(gtkMenu, "deactivate", G_CALLBACK(_cr_context_menu_done_cb), &st);
+    g_signal_connect(gtkMenu, "destroy", G_CALLBACK(_cr_context_menu_done_cb), &st);
+
+    if (event) {
+        /* at the event: the top left corner of the menu is at the point, as for a menu of GTK */
+        NSPoint at = [view _gtkPointFromViewPoint:[view convertPoint:event.locationInWindow fromView:nil]];
+        GdkRectangle rect = _cr_widget_rect_in_window(parent, (int)at.x, (int)at.y, 1, 1);
+        gtk_menu_popup_at_rect(GTK_MENU(gtkMenu), window, &rect, GDK_GRAVITY_NORTH_WEST, GDK_GRAVITY_NORTH_WEST, trigger);
+    } else {
+        /* no position: under the view, left edges together (GTK 4: the popover of the whole view) */
+        gtk_menu_popup_at_widget(GTK_MENU(gtkMenu), parent, GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST, trigger);
+    }
+    gdk_event_free(trigger);
+
+    if (!st.done) {
+        _CRNestedLoopRegister(st.loop);
+        g_main_loop_run(st.loop);
+        _CRNestedLoopUnregister(st.loop);
+    }
+
+    g_signal_handlers_disconnect_by_data(gtkMenu, &st);
+    if (st.idle) g_source_remove(st.idle);
+    g_main_loop_unref(st.loop);
+    gtk_menu_popdown(GTK_MENU(gtkMenu)); /* ended by termination: the menu is still up and holds the grab */
+    gtk_widget_destroy(gtkMenu);         /* detaches it too */
+    g_object_unref(gtkMenu);
+    g_object_unref(gmenu);
+    g_object_unref(group);
+}
+#endif /* CR_GTK == 3 */
+
 #if CR_GTK == 4
 typedef struct {
     GMainLoop *loop;
@@ -920,11 +1030,7 @@ static gboolean _cr_popover_cleanup_idle(gpointer user_data) {
 + (void)popUpContextMenu:(NSMenu *)menu withEvent:(NSEvent *)event forView:(NSView *)view {
     if (!menu || !view) return;
 #if CR_GTK == 3
-    /* CR-GTK3-STUB (6.2): the context menu of GTK 3 is a GtkMenu built from the same GMenuModel, run in the same
-       nested loop; until then nothing is shown and the call returns at once. */
-    (void)event;
-    fprintf(stderr, "ApeKitten: context menus are not implemented on GTK 3 yet (6.2)\n");
-    return;
+    _cr_gtk3_popup_context_menu(menu, event, view);
 #else
     GtkWidget *parent = [view _gtkWidget];
     if (!parent) return;
