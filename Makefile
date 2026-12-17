@@ -97,11 +97,12 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_menu_titles.o \
 	$(BUILD_DIR)/test_edit_actions.o \
 	$(BUILD_DIR)/test_dealloc_order.o \
+	$(BUILD_DIR)/test_pdficon.o \
 	$(BUILD_DIR)/test_sigterm.o \
 	$(BUILD_DIR)/test_metal.o \
 	$(BUILD_DIR)/test_main.o
 
-.PHONY: all clean clean-all run test test-wm test-all test-all-wm test-core syntax3 syntax3-tests
+.PHONY: all clean clean-all run test test-wm test-all test-all-wm test-core test-pdf-asan syntax3 syntax3-tests
 
 all: $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET) $(KITCHEN_TARGET)
 
@@ -177,8 +178,6 @@ $(BUILD_DIR)/NSAppKitCompat.o: ApeKitten/AppKit/NSAppKitCompat.m | $(BUILD_DIR)
 $(BUILD_DIR)/AppKit.o: ApeKitten/AppKit/AppKit.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/%.o: ApeKitten/AppKit/gtk$(GTK)/%.m ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_backend.h | $(BUILD_DIR)
-	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 # The PDF icon parser (plain C, no GTK; needs zlib for Flate, see -lz in GTK_LIBS)
 $(BUILD_DIR)/pdficon.o: ApeKitten/PDF/pdficon.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -189,6 +188,8 @@ $(BUILD_DIR)/pdficon_content.o: ApeKitten/PDF/pdficon_content.c | $(BUILD_DIR)
 $(BUILD_DIR)/pdficon_flate.o: ApeKitten/PDF/pdficon_flate.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/%.o: ApeKitten/AppKit/gtk$(GTK)/%.m ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_backend.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/main.o: examples/hello-alert/main.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
@@ -219,6 +220,9 @@ $(BUILD_DIR)/test_dealloc_order.o: tests/test_dealloc_order.m tests/test_harness
 
 $(BUILD_DIR)/test_sigterm.o: tests/test_sigterm.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_pdficon.o: tests/test_pdficon.c tests/test_harness.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/test_edit_actions.o: tests/test_edit_actions.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
@@ -286,6 +290,24 @@ test-core: $(TEST_TARGET)
 	else \
 		xvfb-run -a ./$(TEST_TARGET) --suite=core; \
 	fi
+
+# The PDF icon parser suite (tests/test_pdficon.c, no GTK, no display) built with AddressSanitizer and UBSan, and
+# run: truncated, byte flipped and random inputs must neither crash nor leak. The sanitizer flags can be replaced
+# for a toolchain without the clang runtime; a gcc runtime was used in the container:
+#   make test-pdf-asan ASAN_FLAGS="-fsanitize=address,undefined -fno-sanitize-link-runtime" \
+#     ASAN_LIBS="/usr/lib/aarch64-linux-gnu/libasan.so.8 /usr/lib/aarch64-linux-gnu/libubsan.so.1" \
+#     ASAN_PRELOAD=/usr/lib/aarch64-linux-gnu/libasan.so.8
+ASAN_FLAGS ?= -fsanitize=address,undefined
+ASAN_LIBS ?=
+ASAN_PRELOAD ?=
+PDF_ASAN_TARGET := build/pdf-asan
+PDF_ASAN_SRCS := ApeKitten/PDF/pdficon.c ApeKitten/PDF/pdficon_content.c ApeKitten/PDF/pdficon_flate.c tests/test_pdficon.c
+
+test-pdf-asan: $(PDF_ASAN_SRCS) $(wildcard ApeKitten/PDF/*.h) tests/test_harness.h
+	mkdir -p build
+	$(CC) -g -O1 -fno-omit-frame-pointer -Wall -Wextra -DPDFICON_STANDALONE -IApeKitten/PDF $(ASAN_FLAGS) -fno-sanitize-recover=undefined \
+		$(PDF_ASAN_SRCS) $(ASAN_LIBS) -lz -lm -o $(PDF_ASAN_TARGET)
+	env $(if $(ASAN_PRELOAD),LD_PRELOAD=$(ASAN_PRELOAD)) ./$(PDF_ASAN_TARGET)
 
 # Compile check of the GTK-using files against GTK3, whatever GTK is set to: prints the number of compile errors
 # per file and in total. It writes no object files and does not fail because of compile errors.
