@@ -36,6 +36,10 @@ IMAGE_TARGET := $(BUILD_DIR)/image-loader
 KITCHEN_TARGET := $(BUILD_DIR)/kitchen-sink
 TEST_TARGET := $(BUILD_DIR)/apekitten-tests
 
+# The files of the selected backend: every .m in ApeKitten/AppKit/gtk$(GTK) (see gtk/_cr_backend.h)
+BACKEND_SRCS := $(wildcard ApeKitten/AppKit/gtk$(GTK)/*.m)
+BACKEND_OBJS := $(patsubst ApeKitten/AppKit/gtk$(GTK)/%.m,$(BUILD_DIR)/%.o,$(BACKEND_SRCS))
+
 CORE_OBJS := \
 	$(BUILD_DIR)/objc_runtime.o \
 	$(BUILD_DIR)/$(MSGSEND).o \
@@ -59,7 +63,8 @@ CORE_OBJS := \
 	$(BUILD_DIR)/NSAppKitCore.o \
 	$(BUILD_DIR)/NSAppKitExtra.o \
 	$(BUILD_DIR)/NSAppKitCompat.o \
-	$(BUILD_DIR)/AppKit.o
+	$(BUILD_DIR)/AppKit.o \
+	$(BACKEND_OBJS)
 
 APP_OBJS := $(CORE_OBJS) $(BUILD_DIR)/main.o
 SINE_OBJS := $(CORE_OBJS) $(BUILD_DIR)/sine_main.o
@@ -152,6 +157,9 @@ $(BUILD_DIR)/NSAppKitCompat.o: ApeKitten/AppKit/NSAppKitCompat.m | $(BUILD_DIR)
 $(BUILD_DIR)/AppKit.o: ApeKitten/AppKit/AppKit.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/%.o: ApeKitten/AppKit/gtk$(GTK)/%.m ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_backend.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+
 $(BUILD_DIR)/main.o: examples/hello-alert/main.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
@@ -210,7 +218,8 @@ GTK_SOURCES := \
 	ApeKitten/AppKit/NSAppKitCore.m \
 	ApeKitten/AppKit/NSAppKitExtra.m \
 	ApeKitten/AppKit/NSAppKitCompat.m \
-	ApeKitten/AppKit/AppKit.m
+	ApeKitten/AppKit/AppKit.m \
+	$(wildcard ApeKitten/AppKit/gtk3/*.m)
 
 syntax3:
 	@total=0; \

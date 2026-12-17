@@ -3,6 +3,7 @@
 
 #import <AppKit/AppKit.h>
 #import "gtk/_cr_gtk.h"
+#import "gtk/_cr_backend.h"
 
 extern void _CRGraphicsContextPushCairo(void *cairoCtx, CGFloat height, BOOL flipped);
 extern void _CRGraphicsContextPop(void);

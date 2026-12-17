@@ -247,17 +247,11 @@ typedef enum {
 - (unichar)characterAtIndex:(NSUInteger)index { return index == 0 ? _unit : 0; }
 @end
 
-/* --- NSView (a custom GTK4 layout widget by default, defined below) --- */
+/* --- NSView (a layout widget by default: _CRAutoLayoutGtkWidget, whose type is in gtk3/ or gtk4/CRViewWidget.m) --- */
 
-typedef struct {
-    GtkWidget parent_instance;
-    void *objc_container;      /* unretained back-pointer to the owning NSView */
-    gboolean has_draw;         /* the view's class overrides drawRect: */
-    gboolean has_custom_layout;/* the view's class overrides _layoutSubviewsWidth:height: */
-} _CRAutoLayoutGtkWidget;
-
-static GType _cr_auto_layout_gtk_widget_get_type(void);
-static BOOL _cr_widget_is_view_container(GtkWidget *w);
+static BOOL _cr_widget_is_view_container(GtkWidget *w) {
+    return _cr_view_widget_is_view(w) ? YES : NO;
+}
 
 @implementation NSView
 
@@ -308,34 +302,23 @@ static BOOL _cr_widget_is_view_container(GtkWidget *w);
 void _CRDisconnectWidgetSignals(GtkWidget *widget, gpointer data) {
     if (!widget || !data) return;
     g_signal_handlers_disconnect_by_data(widget, data);
-    GListModel *ctrls = gtk_widget_observe_controllers(widget);
-    if (ctrls) {
-        guint n = g_list_model_get_n_items(ctrls);
-        for (guint i = 0; i < n; i++) {
-            gpointer c = g_list_model_get_item(ctrls, i);
-            if (c) {
-                g_signal_handlers_disconnect_by_data(c, data);
-                g_object_unref(c);
-            }
-        }
-        g_object_unref(ctrls);
-    }
+    _cr_gtk_disconnect_controllers(widget, data);
+}
+
+static void _cr_disconnect_tree_child(GtkWidget *child, gpointer data) {
+    _CRDisconnectWidgetTreeSignals(child, data);
 }
 
 void _CRDisconnectWidgetTreeSignals(GtkWidget *widget, gpointer data) {
     if (!widget || !data) return;
     _CRDisconnectWidgetSignals(widget, data);
-    for (GtkWidget *child = gtk_widget_get_first_child(widget);
-         child;
-         child = gtk_widget_get_next_sibling(child)) {
-        _CRDisconnectWidgetTreeSignals(child, data);
-    }
+    _cr_gtk_foreach_child(widget, _cr_disconnect_tree_child, data);
 }
 
 - (void)dealloc {
     if (_gtkWidget) {
         if (GTK_IS_DRAWING_AREA(_gtkWidget)) {
-            gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(_gtkWidget), NULL, NULL, NULL);
+            _cr_gtk_drawing_area_clear_draw(_gtkWidget);
         }
         if (_cr_widget_is_view_container(_gtkWidget)) {
             /* The widget can outlive this view (GTK may still hold a reference) */
@@ -353,6 +336,7 @@ void _CRDisconnectWidgetTreeSignals(GtkWidget *widget, gpointer data) {
 static NSMutableArray<NSEvent *> *g_trackingQueue;
 static int g_trackingDepth;
 
+__attribute__((unused)) /* GTK 3: used by the input router of 6.1 */
 static BOOL _cr_queue_if_tracking(NSEvent *ev) {
     if (g_trackingDepth <= 0) return NO;
     if (!g_trackingQueue) g_trackingQueue = [NSMutableArray array];
@@ -400,6 +384,11 @@ NSEvent *_CRNextEventMatchingMask(NSEventMask mask) {
     }
     return found;
 }
+
+#if CR_GTK == 4
+/* Input to views: per-view controllers and their callbacks. On GTK 3 windowless views get no events, a router on the
+   toplevel delivers them (plan item 6.1, see the CR-GTK3-STUB below). The NSEvent builders in here (_cr_button_*,
+   _cr_make_key_event) are not GTK 4 specific; 6.1 moves them to a shared CREvents.m. */
 
 /* GDK numbers the buttons 1 (primary), 2 (middle), 3 (secondary); AppKit 0 (left), 2 (other, middle), 1 (right) */
 static NSInteger _cr_button_number(guint gdkButton) {
@@ -719,18 +708,25 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
     NSView *view = (__bridge NSView *)user_data;
     [view keyUp:_cr_make_key_event(NSEventTypeKeyUp, keyval, keycode, state)];
 }
+#else /* CR-GTK3-STUB (6.1: the input router of the toplevel) */
+/* A view gets no mouse, motion, scroll or key events from GTK 3: the callbacks above need per-view controllers, which a
+   windowless widget cannot have. Controls which are native widgets (buttons, entries, lists, scales) work through GTK
+   itself. */
+void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget) {
+    (void)view; (void)widget; /* the secondary click of a native widget does not show the view's context menu yet */
+}
+#endif
 
 - (GtkWidget *)_createGtkWidget {
     /* A layout widget: it hosts subviews, runs the constraint solver, and draws drawRect: */
-    _CRAutoLayoutGtkWidget *custom = g_object_new(_cr_auto_layout_gtk_widget_get_type(), NULL);
-    custom->objc_container = (__bridge void *)self;
-    custom->has_draw = (class_getMethodImplementation(object_getClass(self), @selector(drawRect:)) !=
-                        class_getMethodImplementation([NSView class], @selector(drawRect:)));
-    custom->has_custom_layout = (class_getMethodImplementation(object_getClass(self), @selector(_layoutSubviewsWidth:height:)) !=
-                                 class_getMethodImplementation([NSView class], @selector(_layoutSubviewsWidth:height:)));
-    GtkWidget *area = GTK_WIDGET(custom);
-    gtk_widget_set_focusable(area, TRUE);
+    BOOL hasDraw = (class_getMethodImplementation(object_getClass(self), @selector(drawRect:)) !=
+                    class_getMethodImplementation([NSView class], @selector(drawRect:)));
+    BOOL hasCustomLayout = (class_getMethodImplementation(object_getClass(self), @selector(_layoutSubviewsWidth:height:)) !=
+                            class_getMethodImplementation([NSView class], @selector(_layoutSubviewsWidth:height:)));
+    GtkWidget *area = _cr_view_widget_new((__bridge void *)self, hasDraw, hasCustomLayout);
+    _cr_gtk_set_focusable(area, TRUE);
 
+#if CR_GTK == 4
     GtkGesture *click = gtk_gesture_click_new();
     gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), 0);
     g_signal_connect(click, "pressed", G_CALLBACK(_cr_view_pressed_cb), (__bridge void *)self);
@@ -757,6 +753,9 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
     g_signal_connect(key, "key-pressed", G_CALLBACK(_cr_view_key_pressed_cb), (__bridge void *)self);
     g_signal_connect(key, "key-released", G_CALLBACK(_cr_view_key_released_cb), (__bridge void *)self);
     gtk_widget_add_controller(area, key);
+#else /* CR-GTK3-STUB (6.1) */
+    /* no controllers: the input router of the toplevel finds the view by hit testing */
+#endif
     return area;
 }
 
@@ -843,7 +842,7 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
     if (_hidden == hidden) return;
     _hidden = hidden;
     if (_gtkWidget) {
-        gtk_widget_set_visible(_gtkWidget, hidden ? FALSE : TRUE);
+        _cr_gtk_set_visible(_gtkWidget, hidden ? FALSE : TRUE);
     }
     [self _invalidateAutoLayout];
 }
@@ -862,7 +861,7 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
     /* Only the layout widget hosts children; button, paned or box based views manage their own */
     GtkWidget *child = [view _gtkWidget];
     if (child && _cr_widget_is_view_container(_gtkWidget) && gtk_widget_get_parent(child) == NULL) {
-        gtk_widget_set_parent(child, _gtkWidget);
+        _cr_view_widget_add(_gtkWidget, child);
     }
     [self _invalidateAutoLayout];
 }
@@ -895,9 +894,9 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
         GtkWidget *parent = gtk_widget_get_parent(_gtkWidget);
         if (parent) {
             if (GTK_IS_BOX(parent)) {
-                gtk_box_remove(GTK_BOX(parent), _gtkWidget);
+                _cr_gtk_box_remove(parent, _gtkWidget);
             } else {
-                gtk_widget_unparent(_gtkWidget);
+                _cr_gtk_unparent(_gtkWidget);
             }
         }
     }
@@ -926,11 +925,11 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
         if (svWidget) {
             BOOL svFlipped = [_superview isFlipped];
             BOOL selfFlipped = [self isFlipped];
-            graphene_point_t in = GRAPHENE_POINT_INIT((float)point.x,
-                                                      svFlipped ? (float)point.y : (float)gtk_widget_get_height(svWidget) - (float)point.y);
-            graphene_point_t out;
-            if (!gtk_widget_compute_point(svWidget, _gtkWidget, &in, &out)) return nil;
-            local = NSMakePoint(out.x, selfFlipped ? out.y : (CGFloat)gtk_widget_get_height(_gtkWidget) - out.y);
+            /* the single precision arithmetic of the point GTK 4 takes is kept: the wrapper casts to float itself */
+            double inY = svFlipped ? (double)(float)point.y : (double)((float)_cr_gtk_height(svWidget) - (float)point.y);
+            double outX, outY;
+            if (!_cr_gtk_translate_point(svWidget, _gtkWidget, point.x, inY, &outX, &outY)) return nil;
+            local = NSMakePoint(outX, selfFlipped ? outY : (CGFloat)_cr_gtk_height(_gtkWidget) - outY);
         } else {
             local = point;
         }
@@ -983,7 +982,7 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
 /* --- Coordinate spaces ---
    A view's own space has its origin at the bottom left, or at the top left if the view is flipped. The window
    space (a nil view) is the content area with the origin at the bottom left. GTK's space is always top left.
-   Conversions go through GTK: gtk_widget_compute_point maps between two widgets of the same window. */
+   Conversions go through GTK: _cr_gtk_translate_point maps between two widgets of the same window. */
 
 /* The widget that defines a space and whether that space has Y pointing down; nil is the window's content */
 static BOOL _cr_space(NSView *view, NSView *context, GtkWidget **widget, BOOL *flipped) {
@@ -1003,11 +1002,10 @@ static NSPoint _cr_convert_point(NSView *from, NSView *to, NSPoint p) {
     BOOL ff = NO, tf = NO;
     NSView *context = from ? from : to;
     if (!_cr_space(from, context, &fw, &ff) || !_cr_space(to, context, &tw, &tf)) return p;
-    graphene_point_t in = GRAPHENE_POINT_INIT((float)p.x,
-                                              ff ? (float)p.y : (float)gtk_widget_get_height(fw) - (float)p.y);
-    graphene_point_t out;
-    if (!gtk_widget_compute_point(fw, tw, &in, &out)) return p;
-    return NSMakePoint(out.x, tf ? out.y : (CGFloat)gtk_widget_get_height(tw) - out.y);
+    double inY = ff ? (double)(float)p.y : (double)((float)_cr_gtk_height(fw) - (float)p.y); /* single precision as before */
+    double outX, outY;
+    if (!_cr_gtk_translate_point(fw, tw, p.x, inY, &outX, &outY)) return p;
+    return NSMakePoint(outX, tf ? outY : (CGFloat)_cr_gtk_height(tw) - outY);
 }
 
 static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
@@ -1129,8 +1127,8 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
 
 - (NSRect)bounds {
     if (_gtkWidget) {
-        int w = gtk_widget_get_width(_gtkWidget);
-        int h = gtk_widget_get_height(_gtkWidget);
+        int w = _cr_gtk_width(_gtkWidget);
+        int h = _cr_gtk_height(_gtkWidget);
         if (w > 1 || h > 1) {
             return NSMakeRect(0.0, 0.0, (CGFloat)w, (CGFloat)h);
         }
@@ -1147,8 +1145,8 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
         !((_CRAutoLayoutGtkWidget *)_gtkWidget)->has_custom_layout &&
         (_subviews.count > 0 || _layoutConstraints.count > 0)) {
         int minW = 0, natW = 0, minH = 0, natH = 0;
-        gtk_widget_measure(_gtkWidget, GTK_ORIENTATION_HORIZONTAL, -1, &minW, &natW, NULL, NULL);
-        gtk_widget_measure(_gtkWidget, GTK_ORIENTATION_VERTICAL, natW > 0 ? natW : -1, &minH, &natH, NULL, NULL);
+        _cr_gtk_measure(_gtkWidget, GTK_ORIENTATION_HORIZONTAL, -1, &minW, &natW);
+        _cr_gtk_measure(_gtkWidget, GTK_ORIENTATION_VERTICAL, natW > 0 ? natW : -1, &minH, &natH);
         return NSMakeSize((CGFloat)natW, (CGFloat)natH);
     }
     int w = 0, h = 0;
@@ -1239,6 +1237,7 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
     return _registeredDraggedTypes ? [_registeredDraggedTypes copy] : @[];
 }
 
+#if CR_GTK == 4
 static GdkDragAction _cr_drag_op_to_gdk(NSDragOperation op) {
     if (op & NSDragOperationMove) return GDK_ACTION_MOVE;
     if (op & NSDragOperationCopy) return GDK_ACTION_COPY;
@@ -1338,12 +1337,14 @@ static gboolean _cr_drop_drop_cb(GtkDropTarget *target, const GValue *value, dou
     }
     return FALSE;
 }
+#endif
 
 - (void)registerForDraggedTypes:(NSArray<NSPasteboardType> *)newTypes {
     [self unregisterDraggedTypes];
     _registeredDraggedTypes = newTypes ? [newTypes copy] : @[];
     if (!_gtkWidget || _registeredDraggedTypes.count == 0) return;
 
+#if CR_GTK == 4
     GType types[2] = { G_TYPE_STRING, GDK_TYPE_FILE_LIST };
     GtkDropTarget *dt = gtk_drop_target_new(G_TYPE_INVALID,
                                             (GdkDragAction)(GDK_ACTION_COPY | GDK_ACTION_MOVE));
@@ -1354,13 +1355,18 @@ static gboolean _cr_drop_drop_cb(GtkDropTarget *target, const GValue *value, dou
     g_signal_connect(dt, "drop", G_CALLBACK(_cr_drop_drop_cb), (__bridge void *)self);
     gtk_widget_add_controller(_gtkWidget, GTK_EVENT_CONTROLLER(dt));
     _dropTarget = dt;
+#else /* CR-GTK3-STUB (6.8: gtk3/CRDnd.m) */
+    /* no drop target: the types are only remembered, nothing is ever dropped on the view */
+#endif
 }
 
 - (void)unregisterDraggedTypes {
+#if CR_GTK == 4
     if (_dropTarget && _gtkWidget) {
         gtk_widget_remove_controller(_gtkWidget, GTK_EVENT_CONTROLLER(_dropTarget));
         _dropTarget = NULL;
     }
+#endif
     _registeredDraggedTypes = nil;
 }
 
@@ -1386,6 +1392,7 @@ static gboolean _cr_drop_drop_cb(GtkDropTarget *target, const GValue *value, dou
     return session;
 }
 
+#if CR_GTK == 4
 /* What a drag started by this process carries on the GDK side: a marker only. The data is on the drag
    pasteboard, which the drop target of the same process reads. */
 static NSString *const _cr_internal_drag_marker = @"apekitten-internal-drag";
@@ -1416,8 +1423,10 @@ static void _cr_drag_cancel_cb(GdkDrag *drag, GdkDragCancelReason reason, gpoint
 }
 
 static void _cr_release_object_ptr(void *p) { if (p) (void)CFBridgingRelease(p); }
+#endif
 
 - (void)_startGdkDragForSession:(NSDraggingSession *)session source:(id<NSDraggingSource>)source {
+#if CR_GTK == 4
     if (!_gtkWidget) return;
     GtkNative *native = gtk_widget_get_native(_gtkWidget);
     GdkSurface *surface = native ? gtk_native_get_surface(native) : NULL;
@@ -1448,17 +1457,18 @@ static void _cr_release_object_ptr(void *p) { if (p) (void)CFBridgingRelease(p);
     g_signal_connect(drag, "dnd-finished", G_CALLBACK(_cr_drag_finished_cb), (__bridge void *)end);
     g_signal_connect(drag, "cancel", G_CALLBACK(_cr_drag_cancel_cb), (__bridge void *)end);
     /* the reference from gdk_drag_begin is kept until the drag ends (_cr_drag_end) */
+#else /* CR-GTK3-STUB (6.8: gtk3/CRDnd.m) */
+    /* no GTK drag is started: the items are on the drag pasteboard, nothing can be dropped anywhere. The source gets
+       no draggingSession:endedAtPoint:operation:, as on GTK 4 when there is no pointer device. */
+    (void)session; (void)source;
+#endif
 }
 
 @end
 
-/* --- Custom GTK4 Widget for Auto Layout Container (Cassowary-driven) --- */
-
-typedef struct {
-    GtkWidgetClass parent_class;
-} _CRAutoLayoutGtkWidgetClass;
-
-G_DEFINE_TYPE(_CRAutoLayoutGtkWidget, _cr_auto_layout_gtk_widget, GTK_TYPE_WIDGET)
+/* --- The bodies of the widget of an Auto Layout container (Cassowary-driven) ---
+   The type itself and its entry points in GTK are in gtk3/ and gtk4/CRViewWidget.m (see gtk/_cr_backend.h); they call
+   the _cr_al_*_impl and _cr_view_* functions here. */
 
 static BOOL _cr_widget_is_al_root(GtkWidget *widget) {
     if (!widget) return NO;
@@ -1473,7 +1483,7 @@ static void _cr_al_measure_tree(NSView *root, GtkOrientation orientation, int fo
 static void _cr_al_allocate_tree(NSView *root, int W, int H);
 static void _cr_al_allocate_solved_children(NSView *parent);
 
-static GtkSizeRequestMode _cr_al_get_request_mode(GtkWidget *widget) {
+GtkSizeRequestMode _cr_al_get_request_mode_impl(GtkWidget *widget) {
     _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
     if (self->objc_container && !self->has_custom_layout && _cr_widget_is_al_root(widget)) {
         NSView *view = (__bridge NSView *)self->objc_container;
@@ -1484,12 +1494,9 @@ static GtkSizeRequestMode _cr_al_get_request_mode(GtkWidget *widget) {
     return GTK_SIZE_REQUEST_CONSTANT_SIZE;
 }
 
-static void _cr_al_measure(GtkWidget *widget, GtkOrientation orientation, int for_size,
-                           int *minimum, int *natural, int *min_baseline, int *nat_baseline) {
+void _cr_al_measure_impl(GtkWidget *widget, GtkOrientation orientation, int for_size, int *minimum, int *natural) {
     *minimum = 0;
     *natural = 0;
-    *min_baseline = -1;
-    *nat_baseline = -1;
     _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
     if (!self->objc_container || self->has_custom_layout) return;
     if (!_cr_widget_is_al_root(widget)) return;
@@ -1529,8 +1536,7 @@ static void _cr_al_measure(GtkWidget *widget, GtkOrientation orientation, int fo
     *natural = natSz;
 }
 
-static void _cr_al_size_allocate(GtkWidget *widget, int width, int height, int baseline) {
-    (void)baseline;
+void _cr_al_allocate_impl(GtkWidget *widget, int width, int height) {
     _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
     if (self->objc_container && width > 0 && height > 0) {
         NSView *view = (__bridge NSView *)self->objc_container;
@@ -1541,11 +1547,6 @@ static void _cr_al_size_allocate(GtkWidget *widget, int width, int height, int b
             _cr_al_allocate_tree(view, width, height);
         } else {
             _cr_al_allocate_solved_children(view);
-        }
-    }
-    for (GtkWidget *c = gtk_widget_get_first_child(widget); c; c = gtk_widget_get_next_sibling(c)) {
-        if (GTK_IS_POPOVER(c)) {
-            gtk_popover_present(GTK_POPOVER(c));
         }
     }
 }
@@ -1804,16 +1805,19 @@ static void _cr_paint_layer(CALayer *layer, cairo_t *cr, CGRect rect, int depth)
     cairo_restore(cr);
 }
 
-static void _cr_al_snapshot(GtkWidget *widget, GtkSnapshot *snapshot) {
+gboolean _cr_view_paint_needed(GtkWidget *widget, int w, int h) {
     _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
-    int w = gtk_widget_get_width(widget);
-    int h = gtk_widget_get_height(widget);
     NSView *layerView = self->objc_container ? (__bridge NSView *)self->objc_container : nil;
     CALayer *rootLayer = layerView ? layerView.layer : nil;
-    if (self->objc_container && (self->has_draw || rootLayer) && w > 0 && h > 0) {
+    return (self->objc_container && (self->has_draw || rootLayer) && w > 0 && h > 0) ? TRUE : FALSE;
+}
+
+void _cr_view_paint(GtkWidget *widget, cairo_t *cr, int w, int h) {
+    _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
+    NSView *layerView = self->objc_container ? (__bridge NSView *)self->objc_container : nil;
+    CALayer *rootLayer = layerView ? layerView.layer : nil;
+    if (self->objc_container) {
         NSView *view = (__bridge NSView *)self->objc_container;
-        graphene_rect_t bounds = GRAPHENE_RECT_INIT(0, 0, (float)w, (float)h);
-        cairo_t *cr = gtk_snapshot_append_cairo(snapshot, &bounds);
         if (rootLayer && getenv("APEKITTEN_DEBUG_LAYERS")) {
             fprintf(stderr, "layer paint %s %dx%d sublayers=%lu\n", class_getName(object_getClass(view)), w, h,
                     (unsigned long)rootLayer.sublayers.count);
@@ -1846,37 +1850,7 @@ static void _cr_al_snapshot(GtkWidget *widget, GtkSnapshot *snapshot) {
             [view drawRect:NSMakeRect(0.0, 0.0, (CGFloat)w, (CGFloat)h)];
             _CRGraphicsContextPop();
         }
-        cairo_destroy(cr);
     }
-    for (GtkWidget *c = gtk_widget_get_first_child(widget); c; c = gtk_widget_get_next_sibling(c)) {
-        gtk_widget_snapshot_child(widget, c, snapshot);
-    }
-}
-
-static void _cr_al_dispose(GObject *object) {
-    GtkWidget *widget = GTK_WIDGET(object);
-    GtkWidget *child;
-    while ((child = gtk_widget_get_first_child(widget)) != NULL) {
-        gtk_widget_unparent(child);
-    }
-    G_OBJECT_CLASS(_cr_auto_layout_gtk_widget_parent_class)->dispose(object);
-}
-
-static void _cr_auto_layout_gtk_widget_class_init(_CRAutoLayoutGtkWidgetClass *klass) {
-    G_OBJECT_CLASS(klass)->dispose = _cr_al_dispose;
-    GTK_WIDGET_CLASS(klass)->get_request_mode = _cr_al_get_request_mode;
-    GTK_WIDGET_CLASS(klass)->measure = _cr_al_measure;
-    GTK_WIDGET_CLASS(klass)->size_allocate = _cr_al_size_allocate;
-    GTK_WIDGET_CLASS(klass)->snapshot = _cr_al_snapshot;
-}
-
-static void _cr_auto_layout_gtk_widget_init(_CRAutoLayoutGtkWidget *self) {
-    self->objc_container = NULL;
-    self->has_draw = FALSE;
-}
-
-static BOOL _cr_widget_is_view_container(GtkWidget *w) {
-    return w && G_TYPE_CHECK_INSTANCE_TYPE(w, _cr_auto_layout_gtk_widget_get_type());
 }
 
 /* --- Unified Tree-Wide Cassowary Auto Layout Engine --- */
@@ -1957,8 +1931,9 @@ uint32_t _cr_layout_ctx_baseline_var(_CRLayoutSolveCtx *ctx, NSView *view) {
     GtkWidget *gw = view->_gtkWidget;
     int minH = 0, natH = 0, minBase = -1, natBase = -1;
     if (gw && gtk_widget_get_visible(gw)) {
-        gtk_widget_measure(gw, GTK_ORIENTATION_VERTICAL, -1, &minH, &natH, &minBase, &natBase);
+        _cr_gtk_measure_baseline(gw, GTK_ORIENTATION_VERTICAL, -1, &minH, &natH, &minBase, &natBase);
     }
+#if CR_GTK == 4
     if (natBase < 0 && natH > 0 && GTK_IS_DROP_DOWN(gw)) {
         /* GtkDropDown reports no baseline; its text is one line, centred */
         PangoLayout *layout = gtk_widget_create_pango_layout(gw, "x");
@@ -1967,6 +1942,7 @@ uint32_t _cr_layout_ctx_baseline_var(_CRLayoutSolveCtx *ctx, NSView *view) {
         natBase = (natH - textH) / 2 + PANGO_PIXELS(pango_layout_get_baseline(layout));
         g_object_unref(layout);
     }
+#endif /* GTK 3: the popup button is a GtkComboBox (CR-GTK3-STUB, 6.3), which gives its own baseline */
     if (natBase >= 0) {
         nd->vBase = cr_var_new(ctx->solver);
         /* Controls centre their text in extra height. The height of a wrapping label depends on its width,
@@ -2054,8 +2030,8 @@ static void _cr_ctx_measure_leaf(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
             if (!hasH) { hasH = YES; minH = natH = 32; }
         } else if ([v isKindOfClass:[NSSlider class]]) {
             int gMinW = 0, gNatW = 0, gMinH = 0, gNatH = 0;
-            gtk_widget_measure(gw, GTK_ORIENTATION_HORIZONTAL, -1, &gMinW, &gNatW, NULL, NULL);
-            gtk_widget_measure(gw, GTK_ORIENTATION_VERTICAL, -1, &gMinH, &gNatH, NULL, NULL);
+            _cr_gtk_measure(gw, GTK_ORIENTATION_HORIZONTAL, -1, &gMinW, &gNatW);
+            _cr_gtk_measure(gw, GTK_ORIENTATION_VERTICAL, -1, &gMinH, &gNatH);
             if ([(NSSlider *)v isVertical]) {
                 if (!hasW) { hasW = YES; minW = gMinW; natW = gNatW > gMinW ? gNatW : gMinW; }
                 if (!hasH) { minH = gMinH; natH = 0; }
@@ -2067,14 +2043,14 @@ static void _cr_ctx_measure_leaf(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
             /* NSTabView enforces its tab pages' minimum size, but stretches freely to fill
                available space (never hugging against sibling buttons/controls). */
             int gMinW = 0, gNatW = 0, gMinH = 0, gNatH = 0;
-            gtk_widget_measure(gw, GTK_ORIENTATION_HORIZONTAL, -1, &gMinW, &gNatW, NULL, NULL);
-            gtk_widget_measure(gw, GTK_ORIENTATION_VERTICAL, -1, &gMinH, &gNatH, NULL, NULL);
+            _cr_gtk_measure(gw, GTK_ORIENTATION_HORIZONTAL, -1, &gMinW, &gNatW);
+            _cr_gtk_measure(gw, GTK_ORIENTATION_VERTICAL, -1, &gMinH, &gNatH);
             if (!hasW) { minW = gMinW; natW = 0; }
             if (!hasH) { minH = gMinH; natH = 0; }
         } else if (!_cr_widget_is_view_container(gw)) {
             int gMinW = 0, gNatW = 0, gMinH = 0, gNatH = 0;
-            gtk_widget_measure(gw, GTK_ORIENTATION_HORIZONTAL, -1, &gMinW, &gNatW, NULL, NULL);
-            gtk_widget_measure(gw, GTK_ORIENTATION_VERTICAL, -1, &gMinH, &gNatH, NULL, NULL);
+            _cr_gtk_measure(gw, GTK_ORIENTATION_HORIZONTAL, -1, &gMinW, &gNatW);
+            _cr_gtk_measure(gw, GTK_ORIENTATION_VERTICAL, -1, &gMinH, &gNatH);
             if (!hasW) {
                 hasW = (gNatW > 0 || gMinW > 0);
                 minW = gMinW;
@@ -2245,7 +2221,7 @@ static void _cr_ctx_update_wrapping_leaves(_CRLayoutSolveCtx *ctx) {
         if (solvedW <= 0) continue;
         int measureW = solvedW > nd->minW ? solvedW : nd->minW;
         int minH2 = 0, natH2 = 0;
-        gtk_widget_measure(gw, GTK_ORIENTATION_VERTICAL, measureW, &minH2, &natH2, NULL, NULL);
+        _cr_gtk_measure(gw, GTK_ORIENTATION_VERTICAL, measureW, &minH2, &natH2);
         int h2 = natH2 > 0 ? natH2 : minH2;
         if (h2 == nd->natH && minH2 == nd->minH) continue;
 
@@ -2560,17 +2536,17 @@ extern NSWindow *_cr_window_for_widget(GtkWidget *widget);
     GtkWidget *w = _gtkWidget;
     NSView *content = self.window.contentView;
     GtkWidget *root = content ? [content _gtkWidget] : NULL;
-    graphene_point_t in = GRAPHENE_POINT_INIT((float)x, (float)y), out;
-    if (w && root && gtk_widget_compute_point(w, root, &in, &out)) {
-        return NSMakePoint(out.x, (CGFloat)gtk_widget_get_height(root) - out.y);
+    double outX, outY;
+    if (w && root && _cr_gtk_translate_point(w, root, x, y, &outX, &outY)) {
+        return NSMakePoint(outX, (CGFloat)_cr_gtk_height(root) - outY);
     }
-    return NSMakePoint(x, (w ? (double)gtk_widget_get_height(w) : 0.0) - y);
+    return NSMakePoint(x, (w ? (double)_cr_gtk_height(w) : 0.0) - y);
 }
 
 /* A point in this view's space, in the GTK space of this view's widget */
 - (NSPoint)_gtkPointFromViewPoint:(NSPoint)p {
     if ([self isFlipped] || !_gtkWidget) return p;
-    return NSMakePoint(p.x, (CGFloat)gtk_widget_get_height(_gtkWidget) - p.y);
+    return NSMakePoint(p.x, (CGFloat)_cr_gtk_height(_gtkWidget) - p.y);
 }
 
 - (void)_setMaxRequestedWidth:(int)width { _maxRequestedWidth = width; }
@@ -2587,9 +2563,8 @@ extern NSWindow *_cr_window_for_widget(GtkWidget *widget);
     if (h < 1) h = 1;
     /* The allocated frame; the design frame (the autoresizing basis) is left alone */
     _frame = NSMakeRect((CGFloat)x, (CGFloat)y, (CGFloat)w, (CGFloat)h);
-    if (_gtkWidget && gtk_widget_should_layout(_gtkWidget)) {
-        GtkAllocation alloc = { x, y, w, h };
-        gtk_widget_size_allocate(_gtkWidget, &alloc, -1);
+    if (_gtkWidget) {
+        _cr_gtk_allocate_child(_gtkWidget, x, y, w, h);
     }
 }
 
@@ -2683,7 +2658,7 @@ static void _cr_widget_apply_font(GtkWidget *w, NSFont *font) {
     g_string_append_printf(css, "font-size: %gpx; font-weight: %s; }", (double)font.pointSize,
                            font.isBold ? "bold" : "normal");
     GtkCssProvider *provider = gtk_css_provider_new();
-    gtk_css_provider_load_from_string(provider, css->str);
+    _cr_gtk_css_load(provider, css->str);
     g_string_free(css, TRUE);
     gtk_style_context_add_provider(sc, GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
     g_object_set_data_full(G_OBJECT(w), "cr-font-provider", provider, g_object_unref);
@@ -2769,10 +2744,8 @@ static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, 
     GtkWidget *scale = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0.0, 100.0, 1.0);
     gtk_scale_set_draw_value(GTK_SCALE(scale), FALSE);
     gtk_widget_set_hexpand(scale, TRUE);
-    GtkEventController *scroll = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
-    gtk_event_controller_set_propagation_phase(scroll, GTK_PHASE_CAPTURE);
+    GtkEventController *scroll = _cr_gtk_add_scroll(scale, GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES, GTK_PHASE_CAPTURE);
     g_signal_connect(scroll, "scroll", G_CALLBACK(_cr_slider_scroll_cb), (__bridge void *)self);
-    gtk_widget_add_controller(scale, scroll);
     g_signal_connect(scale, "value-changed", G_CALLBACK(_cr_slider_value_changed_cb), (__bridge void *)self);
     return scale;
 }
@@ -3178,10 +3151,10 @@ NSWindow *_CRSheetParent(NSWindow *sheetWindow) {
 }
 
 NSWindow *_cr_window_for_widget(GtkWidget *widget) {
-    GtkRoot *root = widget ? gtk_widget_get_root(widget) : NULL;
+    GtkWidget *root = widget ? _cr_gtk_toplevel(widget) : NULL;
     if (!root) return nil;
     for (int i = 0; i < g_windowCount; i++) {
-        if ([g_windows[i] _gtkWindowWidget] == (GtkWidget *)root) return g_windows[i];
+        if ([g_windows[i] _gtkWindowWidget] == root) return g_windows[i];
     }
     return nil;
 }
@@ -3214,7 +3187,8 @@ static gboolean _cr_window_close_request_cb(GtkWindow *window, gpointer user_dat
     return TRUE;
 }
 
-/* The window became or stopped being the active one: tell observers (views draw active/inactive colours) */
+extern void _CRApplyThemeClass(GtkWidget *window);
+
 /* The button of a view tree with the given key equivalent ("\033" is Escape, "\r" the default button) */
 static NSButton *_cr_find_key_button(NSView *root, NSString *key) {
     if ([root isKindOfClass:[NSButton class]] && [[(NSButton *)root keyEquivalent] isEqualToString:key]) {
@@ -3227,9 +3201,12 @@ static NSButton *_cr_find_key_button(NSView *root, NSString *key) {
     return nil;
 }
 
+#if CR_GTK == 4
+/* Input to the window: the key equivalents and the Escape and Return buttons, and the press which -sendEvent: sees
+   first. On GTK 3 the toplevel's input router does these (plan item 6.1, see the CR-GTK3-STUB in the window init). */
+
 extern BOOL _CRPerformMenuKeyEquivalent(guint keyval, guint state);
 extern BOOL _CRRunLocalKeyMonitors(NSEvent *event);
-extern void _CRApplyThemeClass(GtkWidget *window);
 
 /* Escape presses the button whose key equivalent is Escape (Cancel), Return the default button */
 static gboolean _cr_window_key_cb(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state, gpointer user_data) {
@@ -3307,7 +3284,9 @@ static void _cr_window_pressed_cb(GtkGestureClick *gesture, int n_press, double 
         gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
     }
 }
+#endif
 
+/* The window became or stopped being the active one: tell observers (views draw active/inactive colours) */
 static void _cr_window_active_cb(GObject *object, GParamSpec *pspec, gpointer user_data) {
     (void)pspec;
     NSWindow *win = (__bridge NSWindow *)user_data;
@@ -3319,6 +3298,9 @@ static void _cr_window_active_cb(GObject *object, GParamSpec *pspec, gpointer us
                                                         object:win];
 }
 
+#if CR_GTK == 4
+/* The first responder follows the GTK focus, and the menus (popovers) which take the focus while they are open. On
+   GTK 3 this is not done (CR-GTK3-STUB 6.4, see the window init); menus there grab the pointer, not the focus. */
 static BOOL _cr_focus_is_in_menu_popover(GtkWidget *focus);
 
 static void _cr_window_focus_widget_cb(GObject *object, GParamSpec *pspec, gpointer user_data) {
@@ -3396,6 +3378,7 @@ static gboolean _cr_menu_popover_unmap_hook(GSignalInvocationHint *hint, guint n
     }
     return TRUE; /* keep the hook */
 }
+#endif
 
 static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
     (void)widget;
@@ -3415,14 +3398,16 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
     self = [super init];
     if (self) {
         [NSApplication sharedApplication];
+#if CR_GTK == 4
         static gulong menuUnmapHook = 0;
         if (!menuUnmapHook) {
             menuUnmapHook = g_signal_add_emission_hook(g_signal_lookup("unmap", GTK_TYPE_WIDGET), 0,
                                                        _cr_menu_popover_unmap_hook, NULL, NULL);
         }
+#endif
         _toolbarItems = [NSMutableArray array];
         _cr_window_registry_add(self);
-        _gtkWindow = gtk_window_new();
+        _gtkWindow = _cr_gtk_window_new();
         if (_gtkWindow) {
             _CRApplyThemeClass(_gtkWindow);
             _wantedContentSize = contentRect.size;
@@ -3432,6 +3417,7 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
             gtk_window_set_resizable(GTK_WINDOW(_gtkWindow),
                                      (style & NSWindowStyleMaskResizable) ? TRUE : FALSE);
             g_signal_connect(_gtkWindow, "notify::is-active", G_CALLBACK(_cr_window_active_cb), (__bridge void *)self);
+#if CR_GTK == 4
             g_signal_connect(_gtkWindow, "notify::focus-widget", G_CALLBACK(_cr_window_focus_widget_cb), (__bridge void *)self);
             GtkEventController *keyEquivalents = gtk_event_controller_key_new();
             gtk_event_controller_set_propagation_phase(keyEquivalents, GTK_PHASE_CAPTURE);
@@ -3443,13 +3429,17 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
             gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(winClick), GTK_PHASE_CAPTURE);
             g_signal_connect(winClick, "pressed", G_CALLBACK(_cr_window_pressed_cb), (__bridge void *)self);
             gtk_widget_add_controller(_gtkWindow, GTK_EVENT_CONTROLLER(winClick));
+#else /* CR-GTK3-STUB (6.1: input router, 6.4: focus tracking) */
+            /* No key equivalents, no Escape and Return buttons, no -sendEvent: for presses and no first responder
+               which follows the GTK focus (makeFirstResponder: still moves the focus). */
+#endif
 
             g_signal_connect(_gtkWindow, "destroy", G_CALLBACK(_cr_window_destroy_cb), (__bridge void *)self);
-            g_signal_connect(_gtkWindow, "close-request", G_CALLBACK(_cr_window_close_request_cb), (__bridge void *)self);
+            _cr_gtk_window_connect_close(_gtkWindow, _cr_window_close_request_cb, (__bridge void *)self);
             g_signal_connect(_gtkWindow, "map", G_CALLBACK(_cr_window_map_cb), (__bridge void *)self);
 
             _rootBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-            gtk_window_set_child(GTK_WINDOW(_gtkWindow), _rootBox);
+            _cr_gtk_set_child(_gtkWindow, _rootBox);
             _frameView = [[_CRWindowFrameView alloc] initWithRootBox:_rootBox window:self];
 
             _CRAutoLayoutContainerView *defaultContent = [[_CRAutoLayoutContainerView alloc] initWithFrame:contentRect];
@@ -3470,7 +3460,7 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
         GtkWidget *win = _gtkWindow;
         _gtkWindow = NULL;
         _CRDisconnectWidgetSignals(win, (__bridge void *)self);
-        gtk_window_destroy(GTK_WINDOW(win));
+        _cr_gtk_window_destroy(win);
     }
 }
 
@@ -3480,14 +3470,14 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
 - (void)_rebuildMenuBar {
     if (!_gtkWindow || !_rootBox) return;
     if (_menuBarWidget) {
-        gtk_box_remove(GTK_BOX(_rootBox), _menuBarWidget);
+        _cr_gtk_box_remove(_rootBox, _menuBarWidget);
         _menuBarWidget = NULL;
     }
     /* The main menu belongs to the program's first window. The other windows (Preferences, dialogs) have none:
        a menu bar on each of them is not what a Mac program looks like. */
     if (g_menuWindow == self && NSApp && NSApp.mainMenu) {
         _menuBarWidget = _CRMenuCreateMenuBarWidget(NSApp.mainMenu, _gtkWindow);
-        if (_menuBarWidget) gtk_box_prepend(GTK_BOX(_rootBox), _menuBarWidget);
+        if (_menuBarWidget) _cr_gtk_box_prepend(_rootBox, _menuBarWidget);
     }
 }
 
@@ -3498,7 +3488,7 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
     for (int i = 0; i < 2; i++) {
         if (!parts[i]) continue;
         int minimum = 0;
-        gtk_widget_measure(parts[i], GTK_ORIENTATION_VERTICAL, -1, &minimum, NULL, NULL, NULL);
+        _cr_gtk_measure(parts[i], GTK_ORIENTATION_VERTICAL, -1, &minimum, NULL);
         total += (CGFloat)minimum;
     }
     return total;
@@ -3517,22 +3507,22 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
     if (!_gtkWindow || !_rootBox) return;
 
     if (_menuBarWidget) {
-        gtk_box_remove(GTK_BOX(_rootBox), _menuBarWidget);
+        _cr_gtk_box_remove(_rootBox, _menuBarWidget);
         _menuBarWidget = NULL;
     }
     if (_toolbarWidget) {
-        gtk_box_remove(GTK_BOX(_rootBox), _toolbarWidget);
+        _cr_gtk_box_remove(_rootBox, _toolbarWidget);
         _toolbarWidget = NULL;
     }
     if (_contentWidget) {
-        gtk_box_remove(GTK_BOX(_rootBox), _contentWidget);
+        _cr_gtk_box_remove(_rootBox, _contentWidget);
         _contentWidget = NULL;
     }
 
     if (g_menuWindow == self && NSApp && NSApp.mainMenu) {
         _menuBarWidget = _CRMenuCreateMenuBarWidget(NSApp.mainMenu, _gtkWindow);
         if (_menuBarWidget) {
-            gtk_box_append(GTK_BOX(_rootBox), _menuBarWidget);
+            _cr_gtk_box_append(_rootBox, _menuBarWidget);
         }
     }
 
@@ -3540,8 +3530,8 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
     if (_toolbar) {
         _toolbarWidget = _CRToolbarCreateWidget(_toolbar, _toolbarItems);
         if (_toolbarWidget) {
-            gtk_widget_set_visible(_toolbarWidget, _toolbar.visible ? TRUE : FALSE);
-            gtk_box_append(GTK_BOX(_rootBox), _toolbarWidget);
+            _cr_gtk_set_visible(_toolbarWidget, _toolbar.visible ? TRUE : FALSE);
+            _cr_gtk_box_append(_rootBox, _toolbarWidget);
         }
     }
 
@@ -3550,7 +3540,7 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
         if (_contentWidget) {
             gtk_widget_set_hexpand(_contentWidget, TRUE);
             gtk_widget_set_vexpand(_contentWidget, TRUE);
-            gtk_box_append(GTK_BOX(_rootBox), _contentWidget);
+            _cr_gtk_box_append(_rootBox, _contentWidget);
         }
     }
     [self _applyWantedContentSize];
@@ -3573,7 +3563,7 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
 
 - (void)_applyToolbarVisibility {
     if (_toolbarWidget && _toolbar) {
-        gtk_widget_set_visible(_toolbarWidget, _toolbar.visible ? TRUE : FALSE);
+        _cr_gtk_set_visible(_toolbarWidget, _toolbar.visible ? TRUE : FALSE);
         [self _applyWantedContentSize];
     }
 }
@@ -3618,8 +3608,8 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
 }
 
 - (NSRect)frame {
-    int w = _gtkWindow ? gtk_widget_get_width(_gtkWindow) : 0;
-    int h = _gtkWindow ? gtk_widget_get_height(_gtkWindow) : 0;
+    int w = _gtkWindow ? _cr_gtk_width(_gtkWindow) : 0;
+    int h = _gtkWindow ? _cr_gtk_height(_gtkWindow) : 0;
     return NSMakeRect(0, 0, w > 0 ? (CGFloat)w : _minSize.width, h > 0 ? (CGFloat)h : _minSize.height);
 }
 
@@ -3991,7 +3981,7 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
 /* The Window and View menu actions. Whether they happen is up to the window manager. */
 - (void)performMiniaturize:(id)sender {
     (void)sender;
-    if (_gtkWindow) gtk_window_minimize(GTK_WINDOW(_gtkWindow));
+    if (_gtkWindow) _cr_gtk_window_minimize(_gtkWindow);
 }
 
 - (void)performZoom:(id)sender {
@@ -4004,7 +3994,7 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
 - (void)toggleFullScreen:(id)sender {
     (void)sender;
     if (!_gtkWindow) return;
-    if (gtk_window_is_fullscreen(GTK_WINDOW(_gtkWindow))) gtk_window_unfullscreen(GTK_WINDOW(_gtkWindow));
+    if (_cr_gtk_window_is_fullscreen(_gtkWindow)) gtk_window_unfullscreen(GTK_WINDOW(_gtkWindow));
     else gtk_window_fullscreen(GTK_WINDOW(_gtkWindow));
 }
 

@@ -67,11 +67,32 @@ static inline gboolean _cr_gtk_is_initialized(void) {
 
 /* --- Containers --- */
 
+/* Shows or hides a widget the program controls (an NSView). GTK 3 widgets start hidden and a container which gets a
+   child shows it, which cannot tell a widget never shown from one the program hid: the hidden ones carry the mark
+   "cr-hidden", and _cr_gtk_show_new leaves them alone. GTK 4 has no use for the mark. */
+static inline void _cr_gtk_set_visible(GtkWidget *w, gboolean visible) {
+#if CR_GTK == 3
+    g_object_set_data(G_OBJECT(w), "cr-hidden", visible ? NULL : GINT_TO_POINTER(1));
+#endif
+    gtk_widget_set_visible(w, visible);
+}
+
+/* A widget which GTK 3 would leave hidden (a child just added, a notebook page and its tab label) is shown, unless the
+   program hid it with _cr_gtk_set_visible. GTK 4 widgets are visible from the start, so nothing happens there and a
+   widget the program hid stays hidden. */
+static inline void _cr_gtk_show_new(GtkWidget *w) {
+#if CR_GTK == 3
+    if (!g_object_get_data(G_OBJECT(w), "cr-hidden")) gtk_widget_show(w);
+#else
+    (void)w;
+#endif
+}
+
 /* GTK 3 widgets start hidden: a child added here is shown, like in GTK 4 */
 static inline void _cr_gtk_box_append(GtkWidget *box, GtkWidget *child) {
 #if CR_GTK == 3
     gtk_box_pack_start(GTK_BOX(box), child, FALSE, FALSE, 0);
-    gtk_widget_show(child);
+    _cr_gtk_show_new(child);
 #else
     gtk_box_append(GTK_BOX(box), child);
 #endif
@@ -81,7 +102,7 @@ static inline void _cr_gtk_box_prepend(GtkWidget *box, GtkWidget *child) {
 #if CR_GTK == 3
     gtk_box_pack_start(GTK_BOX(box), child, FALSE, FALSE, 0);
     gtk_box_reorder_child(GTK_BOX(box), child, 0);
-    gtk_widget_show(child);
+    _cr_gtk_show_new(child);
 #else
     gtk_box_prepend(GTK_BOX(box), child);
 #endif
@@ -104,7 +125,7 @@ static inline void _cr_gtk_set_child(GtkWidget *parent, GtkWidget *child) {
     if (old) gtk_container_remove(GTK_CONTAINER(parent), old);
     if (child) {
         gtk_container_add(GTK_CONTAINER(parent), child);
-        gtk_widget_show(child);
+        _cr_gtk_show_new(child);
     }
 #else
     if (GTK_IS_WINDOW(parent)) gtk_window_set_child(GTK_WINDOW(parent), child);
@@ -167,7 +188,7 @@ static inline GtkWidget *_cr_gtk_next_sibling(GtkWidget *w) {
 static inline void _cr_gtk_list_append(GtkWidget *list, GtkWidget *child) {
 #if CR_GTK == 3
     gtk_container_add(GTK_CONTAINER(list), child);
-    gtk_widget_show(child);
+    _cr_gtk_show_new(child);
 #else
     gtk_list_box_append(GTK_LIST_BOX(list), child);
 #endif
@@ -189,13 +210,14 @@ static inline GtkWidget *_cr_gtk_list_row_child(GtkListBoxRow *row) {
 #endif
 }
 
-/* A widget which GTK 3 would leave hidden (a notebook page and its tab label, for example) is shown; GTK 4 widgets
-   are visible from the start, so nothing happens there and a widget the program hid stays hidden. */
-static inline void _cr_gtk_show_new(GtkWidget *w) {
+/* Takes a widget out of the container it is in (a box, a view widget, a window...), the program keeps its own
+   reference. GTK 4: gtk_widget_unparent; GTK 3: gtk_container_remove on its parent. */
+static inline void _cr_gtk_unparent(GtkWidget *w) {
 #if CR_GTK == 3
-    gtk_widget_show(w);
+    GtkWidget *parent = gtk_widget_get_parent(w);
+    if (parent && GTK_IS_CONTAINER(parent)) gtk_container_remove(GTK_CONTAINER(parent), w);
 #else
-    (void)w;
+    gtk_widget_unparent(w);
 #endif
 }
 
@@ -249,6 +271,45 @@ static inline void _cr_gtk_measure(GtkWidget *w, GtkOrientation orientation, int
 #endif
     if (minimum) *minimum = mn;
     if (natural) *natural = nat;
+}
+
+/* Like _cr_gtk_measure, and the baseline (-1: none) of the text for the minimum and natural size. GTK 3 knows
+   baselines only for the vertical orientation. */
+static inline void _cr_gtk_measure_baseline(GtkWidget *w, GtkOrientation orientation, int for_size, int *minimum, int *natural,
+                                            int *min_baseline, int *nat_baseline) {
+    int mn = 0, nat = 0, mb = -1, nb = -1;
+#if CR_GTK == 3
+    if (orientation == GTK_ORIENTATION_VERTICAL) {
+        gtk_widget_get_preferred_height_and_baseline_for_width(w, for_size, &mn, &nat, &mb, &nb);
+    } else {
+        _cr_gtk_measure(w, orientation, for_size, &mn, &nat);
+    }
+#else
+    gtk_widget_measure(w, orientation, for_size, &mn, &nat, &mb, &nb);
+#endif
+    if (minimum) *minimum = mn;
+    if (natural) *natural = nat;
+    if (min_baseline) *min_baseline = mb;
+    if (nat_baseline) *nat_baseline = nb;
+}
+
+/* Gives a child of a view widget its place: x, y, width, height in the coordinates of the parent view widget (top left
+   origin). Nothing happens for a child which is not visible (GTK 4: gtk_widget_should_layout). GTK 3 allocations are
+   relative to the window of the parent widget, not to the parent, and a view widget has no window of its own: the
+   position is moved by the allocation of the parent. */
+static inline void _cr_gtk_allocate_child(GtkWidget *child, int x, int y, int width, int height) {
+#if CR_GTK == 3
+    if (!gtk_widget_get_visible(child)) return;
+    GtkWidget *parent = gtk_widget_get_parent(child);
+    GtkAllocation pa = { 0, 0, 0, 0 };
+    if (parent) gtk_widget_get_allocation(parent, &pa);
+    GtkAllocation alloc = { pa.x + x, pa.y + y, width, height };
+    gtk_widget_size_allocate(child, &alloc);
+#else
+    if (!gtk_widget_should_layout(child)) return;
+    GtkAllocation alloc = { x, y, width, height };
+    gtk_widget_size_allocate(child, &alloc, -1);
+#endif
 }
 
 /* The point (x, y) of widget w in the coordinates of target (an ancestor or another widget of the same window).
@@ -435,6 +496,24 @@ static inline void _cr_gtk_window_set_default(GtkWidget *window, GtkWidget *def)
 #endif
 }
 
+/* Iconifies the window (whether it happens is up to the window manager) */
+static inline void _cr_gtk_window_minimize(GtkWidget *window) {
+#if CR_GTK == 3
+    gtk_window_iconify(GTK_WINDOW(window));
+#else
+    gtk_window_minimize(GTK_WINDOW(window));
+#endif
+}
+
+static inline gboolean _cr_gtk_window_is_fullscreen(GtkWidget *window) {
+#if CR_GTK == 3
+    GdkWindow *gdk = gtk_widget_get_window(window);
+    return gdk && (gdk_window_get_state(gdk) & GDK_WINDOW_STATE_FULLSCREEN) != 0;
+#else
+    return gtk_window_is_fullscreen(GTK_WINDOW(window));
+#endif
+}
+
 /* The window manager's or the program's request to close a window (GTK 4 close-request, GTK 3 delete-event): fn
    returns TRUE to keep the window open, as in both. */
 typedef gboolean (*_CRGtkCloseFunc)(GtkWindow *window, gpointer data);
@@ -517,6 +596,45 @@ static inline GtkGesture *_cr_gtk_add_click(GtkWidget *w, guint button, GtkPropa
     gtk_widget_add_controller(w, GTK_EVENT_CONTROLLER(g));
 #endif
     return g;
+}
+
+/* A scroll controller; signal scroll (dx, dy). GTK 3 CR-GTK3-STUB (6.1): a capture phase controller only works on a
+   toplevel there, so on any other widget it never fires and the widget keeps its own scrolling. */
+static inline GtkEventController *_cr_gtk_add_scroll(GtkWidget *w, GtkEventControllerScrollFlags flags, GtkPropagationPhase phase) {
+#if CR_GTK == 3
+    GtkEventController *c = gtk_event_controller_scroll_new(w, flags);
+    gtk_event_controller_set_propagation_phase(c, phase);
+    _cr_gtk_keep_controller(w, c);
+#else
+    GtkEventController *c = gtk_event_controller_scroll_new(flags);
+    gtk_event_controller_set_propagation_phase(c, phase);
+    gtk_widget_add_controller(w, c);
+#endif
+    return c;
+}
+
+/* Disconnects every signal handler with this user data from the controllers of a widget (the widget's own handlers
+   are the caller's business) */
+static inline void _cr_gtk_disconnect_controllers(GtkWidget *w, gpointer data) {
+#if CR_GTK == 3
+    GPtrArray *list = g_object_get_data(G_OBJECT(w), "cr-gtk3-controllers");
+    if (list) {
+        for (guint i = 0; i < list->len; i++) g_signal_handlers_disconnect_by_data(list->pdata[i], data);
+    }
+#else
+    GListModel *ctrls = gtk_widget_observe_controllers(w);
+    if (ctrls) {
+        guint n = g_list_model_get_n_items(ctrls);
+        for (guint i = 0; i < n; i++) {
+            gpointer c = g_list_model_get_item(ctrls, i);
+            if (c) {
+                g_signal_handlers_disconnect_by_data(c, data);
+                g_object_unref(c);
+            }
+        }
+        g_object_unref(ctrls);
+    }
+#endif
 }
 
 /* The modifier keys and buttons of the event a controller is handling (GTK 3: of the event being dispatched) */
@@ -854,6 +972,16 @@ static inline void _cr_gtk_drawing_area_set_draw(GtkWidget *area, _CRGtkDrawFunc
     g_signal_connect_data(area, "draw", G_CALLBACK(_cr_gtk_draw_cb), adapter, _cr_gtk_draw_adapter_free, 0);
 #else
     gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area), fn, data, NULL);
+#endif
+}
+
+/* Takes the paint function off again (the owner of its data is going away) */
+static inline void _cr_gtk_drawing_area_clear_draw(GtkWidget *area) {
+#if CR_GTK == 3
+    g_signal_handlers_disconnect_matched(area, G_SIGNAL_MATCH_ID | G_SIGNAL_MATCH_FUNC, g_signal_lookup("draw", GTK_TYPE_WIDGET),
+                                         0, NULL, (gpointer)_cr_gtk_draw_cb, NULL);
+#else
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area), NULL, NULL, NULL);
 #endif
 }
 

@@ -1,0 +1,56 @@
+/*
+ * _cr_backend.h: what the shared AppKit files and the files of one GTK backend (gtk3/ or gtk4/) say to each other.
+ *
+ * _cr_gtk.h is the thin layer of one-line wrappers every shared file may use. The pieces which cannot be a wrapper
+ * (a GObject type, a different input model) are written once for each backend and declared here:
+ *   - the _cr_view_widget_* functions are implemented by gtk4/CRViewWidget.m and gtk3/CRViewWidget.m;
+ *   - the _cr_al_*_impl and _cr_view_* functions are implemented by NSView.m and called by the view widget.
+ * The build selects the backend directory by the GTK variable: ApeKitten/AppKit/gtk3 or gtk4, every .m file in it.
+ */
+#ifndef APEKITTEN_CR_BACKEND_H
+#define APEKITTEN_CR_BACKEND_H
+
+#include "_cr_gtk.h"
+
+/* --- The view widget ---
+   Every NSView with the default widget has one: it holds the widgets of the subviews, runs the Auto Layout solver for
+   its tree and paints the layer tree and drawRect:. The measuring, allocating and painting are the same code on both
+   backends (NSView.m); the type, the container handling and the entry points of GTK are the backend's. */
+
+typedef struct {
+#if CR_GTK == 3
+    GtkContainer parent_instance;
+#else
+    GtkWidget parent_instance;
+#endif
+    void *objc_container;      /* unretained back-pointer to the owning NSView */
+    gboolean has_draw;         /* the view's class overrides drawRect: */
+    gboolean has_custom_layout;/* the view's class overrides _layoutSubviewsWidth:height: */
+#if CR_GTK == 3
+    GPtrArray *views;          /* the child widgets, in the order they were added (the container holds a reference) */
+#endif
+} _CRAutoLayoutGtkWidget;
+
+/* Implemented by the backend */
+
+/* A new view widget (not shown, not referenced by anyone: the caller sinks it) for the NSView objc_view */
+extern GtkWidget *_cr_view_widget_new(void *objc_view, gboolean has_draw, gboolean has_custom_layout);
+/* Whether the widget is a view widget (of any NSView) */
+extern gboolean _cr_view_widget_is_view(GtkWidget *widget);
+/* Makes child a child of the view widget. The child is shown, unless the program hid it (_cr_gtk_set_visible).
+   Take it out again with _cr_gtk_unparent. */
+extern void _cr_view_widget_add(GtkWidget *widget, GtkWidget *child);
+
+/* Implemented by NSView.m, for the backend's entry points */
+
+extern GtkSizeRequestMode _cr_al_get_request_mode_impl(GtkWidget *widget);
+/* The minimum and natural size in one orientation; for_size is the size in the other one, or -1 */
+extern void _cr_al_measure_impl(GtkWidget *widget, GtkOrientation orientation, int for_size, int *minimum, int *natural);
+/* The widget got its size: lays out the subviews (which the backend then does not have to know about) */
+extern void _cr_al_allocate_impl(GtkWidget *widget, int width, int height);
+/* Whether the widget paints anything of its own (a drawRect: or a layer) at this size */
+extern gboolean _cr_view_paint_needed(GtkWidget *widget, int width, int height);
+/* Paints the layer tree, then drawRect:, into cr, which has its origin at the top left of the widget */
+extern void _cr_view_paint(GtkWidget *widget, cairo_t *cr, int width, int height);
+
+#endif /* APEKITTEN_CR_BACKEND_H */

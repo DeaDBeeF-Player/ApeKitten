@@ -1,0 +1,160 @@
+/*
+ * CRViewWidget.m (GTK 3): the widget of an NSView, a GtkContainer without a window of its own. The measuring, the
+ * allocation of the subviews and the painting are in NSView.m (the _cr_al_*_impl and _cr_view_* functions); this file
+ * is the GObject type and the entry points of GTK 3 for them. The GTK 4 counterpart is gtk4/CRViewWidget.m.
+ *
+ * What differs from GTK 4 (measured in the plan apekitten-gtk3, experiments E1 and E2):
+ *  - the widget has no GdkWindow, so GTK sends it no input events: input to views is the job of the toplevel's event
+ *    router (plan item 6.1), not of this widget;
+ *  - a GTK 3 allocation is relative to the window of the parent, not to the parent widget: the children are placed by
+ *    _cr_gtk_allocate_child, which adds the parent's own allocation origin;
+ *  - the draw area is clipped to the allocation by GTK, and the cairo origin of draw is the top left of the widget:
+ *    a view cannot draw outside its bounds (a layer's shadow outside the view is lost);
+ *  - the container owns the children (a reference each, through gtk_widget_set_parent) and draws them itself, in the
+ *    order they were added.
+ */
+#include "../gtk/_cr_backend.h"
+
+typedef struct {
+    GtkContainerClass parent_class;
+} _CRAutoLayoutGtkWidgetClass;
+
+G_DEFINE_TYPE(_CRAutoLayoutGtkWidget, _cr_auto_layout_gtk_widget, GTK_TYPE_CONTAINER)
+
+/* --- Size negotiation --- */
+
+static GtkSizeRequestMode _cr_al_get_request_mode(GtkWidget *widget) {
+    return _cr_al_get_request_mode_impl(widget);
+}
+
+static void _cr_al_get_preferred_width(GtkWidget *widget, gint *minimum, gint *natural) {
+    _cr_al_measure_impl(widget, GTK_ORIENTATION_HORIZONTAL, -1, minimum, natural);
+}
+
+static void _cr_al_get_preferred_height(GtkWidget *widget, gint *minimum, gint *natural) {
+    _cr_al_measure_impl(widget, GTK_ORIENTATION_VERTICAL, -1, minimum, natural);
+}
+
+static void _cr_al_get_preferred_width_for_height(GtkWidget *widget, gint height, gint *minimum, gint *natural) {
+    _cr_al_measure_impl(widget, GTK_ORIENTATION_HORIZONTAL, height, minimum, natural);
+}
+
+static void _cr_al_get_preferred_height_for_width(GtkWidget *widget, gint width, gint *minimum, gint *natural) {
+    _cr_al_measure_impl(widget, GTK_ORIENTATION_VERTICAL, width, minimum, natural);
+}
+
+static void _cr_al_size_allocate(GtkWidget *widget, GtkAllocation *allocation) {
+    /* the allocation first: the children are placed relative to it */
+    gtk_widget_set_allocation(widget, allocation);
+    _cr_al_allocate_impl(widget, allocation->width, allocation->height);
+}
+
+/* --- Drawing --- */
+
+static void _cr_al_draw_child(GtkWidget *child, gpointer data) {
+    void **args = data;
+    gtk_container_propagate_draw(GTK_CONTAINER(args[0]), child, (cairo_t *)args[1]);
+}
+
+static gboolean _cr_al_draw(GtkWidget *widget, cairo_t *cr) {
+    int w = gtk_widget_get_allocated_width(widget);
+    int h = gtk_widget_get_allocated_height(widget);
+    if (_cr_view_paint_needed(widget, w, h)) {
+        cairo_save(cr);
+        _cr_view_paint(widget, cr, w, h);
+        cairo_restore(cr);
+    }
+    void *args[2] = { widget, cr };
+    gtk_container_forall(GTK_CONTAINER(widget), _cr_al_draw_child, args);
+    return FALSE;
+}
+
+/* --- Children --- */
+
+static void _cr_al_add(GtkContainer *container, GtkWidget *child) {
+    _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)container;
+    g_ptr_array_add(self->views, child);
+    gtk_widget_set_parent(child, GTK_WIDGET(container));
+}
+
+static void _cr_al_remove(GtkContainer *container, GtkWidget *child) {
+    _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)container;
+    g_ptr_array_remove(self->views, child);
+    gtk_widget_unparent(child);
+}
+
+static void _cr_al_forall(GtkContainer *container, gboolean include_internals, GtkCallback callback, gpointer data) {
+    (void)include_internals;
+    _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)container;
+    /* the callback may take children out: walk a copy which holds its own references */
+    GPtrArray *copy = g_ptr_array_new_full(self->views->len, g_object_unref);
+    for (guint i = 0; i < self->views->len; i++) g_ptr_array_add(copy, g_object_ref(g_ptr_array_index(self->views, i)));
+    for (guint i = 0; i < copy->len; i++) callback(g_ptr_array_index(copy, i), data);
+    g_ptr_array_unref(copy);
+}
+
+static GType _cr_al_child_type(GtkContainer *container) {
+    (void)container;
+    return GTK_TYPE_WIDGET;
+}
+
+/* Destroying the widget lets the children go, it does not destroy them: the NSViews own them (GTK 4: dispose) */
+static void _cr_al_destroy(GtkWidget *widget) {
+    _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
+    while (self->views && self->views->len > 0) {
+        gtk_container_remove(GTK_CONTAINER(widget), g_ptr_array_index(self->views, self->views->len - 1));
+    }
+    GTK_WIDGET_CLASS(_cr_auto_layout_gtk_widget_parent_class)->destroy(widget);
+}
+
+static void _cr_al_finalize(GObject *object) {
+    _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)object;
+    g_clear_pointer(&self->views, g_ptr_array_unref);
+    G_OBJECT_CLASS(_cr_auto_layout_gtk_widget_parent_class)->finalize(object);
+}
+
+static void _cr_auto_layout_gtk_widget_class_init(_CRAutoLayoutGtkWidgetClass *klass) {
+    G_OBJECT_CLASS(klass)->finalize = _cr_al_finalize;
+    GtkWidgetClass *widget_class = GTK_WIDGET_CLASS(klass);
+    widget_class->destroy = _cr_al_destroy;
+    widget_class->get_request_mode = _cr_al_get_request_mode;
+    widget_class->get_preferred_width = _cr_al_get_preferred_width;
+    widget_class->get_preferred_height = _cr_al_get_preferred_height;
+    widget_class->get_preferred_width_for_height = _cr_al_get_preferred_width_for_height;
+    widget_class->get_preferred_height_for_width = _cr_al_get_preferred_height_for_width;
+    widget_class->size_allocate = _cr_al_size_allocate;
+    widget_class->draw = _cr_al_draw;
+    gtk_widget_class_set_css_name(widget_class, "crview");
+    GtkContainerClass *container_class = GTK_CONTAINER_CLASS(klass);
+    container_class->add = _cr_al_add;
+    container_class->remove = _cr_al_remove;
+    container_class->forall = _cr_al_forall;
+    container_class->child_type = _cr_al_child_type;
+}
+
+static void _cr_auto_layout_gtk_widget_init(_CRAutoLayoutGtkWidget *self) {
+    gtk_widget_set_has_window(GTK_WIDGET(self), FALSE);
+    self->objc_container = NULL;
+    self->has_draw = FALSE;
+    self->has_custom_layout = FALSE;
+    self->views = g_ptr_array_new();
+}
+
+/* --- The interface of _cr_backend.h --- */
+
+GtkWidget *_cr_view_widget_new(void *objc_view, gboolean has_draw, gboolean has_custom_layout) {
+    _CRAutoLayoutGtkWidget *custom = g_object_new(_cr_auto_layout_gtk_widget_get_type(), NULL);
+    custom->objc_container = objc_view;
+    custom->has_draw = has_draw;
+    custom->has_custom_layout = has_custom_layout;
+    return GTK_WIDGET(custom);
+}
+
+gboolean _cr_view_widget_is_view(GtkWidget *widget) {
+    return widget && G_TYPE_CHECK_INSTANCE_TYPE(widget, _cr_auto_layout_gtk_widget_get_type());
+}
+
+void _cr_view_widget_add(GtkWidget *widget, GtkWidget *child) {
+    gtk_container_add(GTK_CONTAINER(widget), child);
+    _cr_gtk_show_new(child);
+}
