@@ -72,6 +72,17 @@ static void _cr_entry_set_delegate_interactive(GtkWidget *entry, gboolean intera
         gtk_widget_set_can_target(GTK_WIDGET(del), interactive);
         gtk_widget_set_can_focus(GTK_WIDGET(del), interactive);
     }
+    /* GtkEntry's own click gesture (for its icons) claims every press that lands on the entry, so the list below never
+       saw the click and the row was not selected. Only an entry being edited needs it. */
+    GListModel *controllers = gtk_widget_observe_controllers(entry);
+    for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
+        GtkEventController *c = g_list_model_get_item(controllers, i);
+        if (GTK_IS_GESTURE_CLICK(c)) {
+            gtk_event_controller_set_propagation_phase(c, interactive ? GTK_PHASE_BUBBLE : GTK_PHASE_NONE);
+        }
+        g_object_unref(c);
+    }
+    g_object_unref(controllers);
 }
 
 static gboolean _cr_cell_begin_edit_idle_cb(gpointer ud) {

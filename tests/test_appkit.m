@@ -1465,6 +1465,19 @@ static GtkWidget *find_widget_of_type(GtkWidget *w, GType type) {
     return NULL;
 }
 
+/* How many click gestures of the widget are in the given propagation phase */
+static int entry_click_gesture_phases(GtkWidget *w, GtkPropagationPhase phase) {
+    int n = 0;
+    GListModel *controllers = gtk_widget_observe_controllers(w);
+    for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
+        GtkEventController *c = g_list_model_get_item(controllers, i);
+        if (GTK_IS_GESTURE_CLICK(c) && gtk_event_controller_get_propagation_phase(c) == phase) n++;
+        g_object_unref(c);
+    }
+    g_object_unref(controllers);
+    return n;
+}
+
 static void test_table_context_menu_and_cell_editing(void) {
     [NSApplication sharedApplication];
     NSWindow *window = sheet_test_window();
@@ -1502,8 +1515,14 @@ static void test_table_context_menu_and_cell_editing(void) {
     /* -editColumn:row:withEvent:select: puts the cell into editing */
     GtkWidget *cell = gtk_widget_get_first_child(gtk_list_box_row_get_child(GTK_LIST_BOX_ROW(row)));
     ASSERT_TRUE(!gtk_editable_get_editable(GTK_EDITABLE(cell)));
+    /* GtkEntry's own click gesture claims a press on the entry, and the list would not select the row: it only
+       listens while the cell is being edited */
+    ASSERT_EQ(entry_click_gesture_phases(cell, GTK_PHASE_NONE), 1);
+    ASSERT_EQ(entry_click_gesture_phases(cell, GTK_PHASE_BUBBLE), 0);
     [tv editColumn:0 row:2 withEvent:nil select:YES];
     ASSERT_TRUE(gtk_editable_get_editable(GTK_EDITABLE(cell)));
+    ASSERT_EQ(entry_click_gesture_phases(cell, GTK_PHASE_BUBBLE), 1);
+    ASSERT_EQ(entry_click_gesture_phases(cell, GTK_PHASE_NONE), 0);
     ASSERT_TRUE(gtk_widget_get_state_flags(cell) & GTK_STATE_FLAG_FOCUS_WITHIN);
 
     /* values changed after -reloadData, in the same event, are shown */
