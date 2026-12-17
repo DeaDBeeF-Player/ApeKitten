@@ -3670,6 +3670,7 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
     if (_gtkWindow) {
         gtk_widget_set_visible(_gtkWindow, FALSE);
     }
+    if (g_menuWindow == self) g_menuWindow = nil; /* a hidden window gives up the menu bar */
 }
 
 - (void)setFrame:(NSRect)frameRect display:(BOOL)flag {
@@ -3816,7 +3817,11 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
 - (void)makeKeyAndOrderFront:(id)sender {
     (void)sender;
     if (_gtkWindow) {
-        if (!g_menuWindow) g_menuWindow = self; /* the first window shown is the program's main window */
+        /* The first main window shown carries the menu bar, until it is closed: then the next one shown takes it.
+           Panels (utility windows) and sheets never do. */
+        if (!g_menuWindow && !_sheetParent && ![self isKindOfClass:NSClassFromString(@"NSPanel")]) {
+            g_menuWindow = self;
+        }
         g_lastKeyWindow = self;
         [self _rebuildChrome];
         if (!_countedOpen) {
@@ -3889,6 +3894,7 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
     if (_gtkWindow) {
         gtk_widget_set_visible(_gtkWindow, FALSE);
     }
+    if (g_menuWindow == self) g_menuWindow = nil; /* a closed window gives up the menu bar */
 }
 
 - (void)performClose:(id)sender {
