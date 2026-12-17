@@ -13,6 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libcurl4-openssl-dev \
     ca-certificates \
     libgtk-4-dev \
+    libgtk-3-dev \
     xvfb \
     scrot \
     make \

@@ -1,8 +1,24 @@
 CC := clang
-OBJCFLAGS := -fobjc-arc -fblocks -fobjc-runtime=gnustep-2.0 -Iruntime -IApeKitten -I/usr/local/include -Wall -Wextra
-CFLAGS := -Iruntime -I/usr/local/include -Wall -Wextra
-GTK_CFLAGS := $(shell pkg-config --cflags gtk4)
-GTK_LIBS := $(shell pkg-config --libs gtk4) -L/usr/local/lib -Wl,-rpath,/usr/local/lib -ldispatch -lBlocksRuntime -lcurl -lpthread -lm
+
+# Where libdispatch and the other non-distro libraries are installed
+PREFIX ?= /usr/local
+
+# GTK backend: 4 (default) or 3. Every output goes to build/gtk$(GTK), so both backends can coexist.
+GTK ?= 4
+ifeq ($(GTK),4)
+GTK_PC := gtk4
+else ifeq ($(GTK),3)
+GTK_PC := gtk+-3.0
+else
+$(error GTK must be 3 or 4, not '$(GTK)')
+endif
+
+# Flags without the backend define, so that the syntax3 target can add its own
+OBJCFLAGS_BASE := -fobjc-arc -fblocks -fobjc-runtime=gnustep-2.0 -Iruntime -IApeKitten -I$(PREFIX)/include -Wall -Wextra
+OBJCFLAGS := $(OBJCFLAGS_BASE) -DCR_GTK=$(GTK)
+CFLAGS := -Iruntime -I$(PREFIX)/include -Wall -Wextra -DCR_GTK=$(GTK)
+GTK_CFLAGS := $(shell pkg-config --cflags $(GTK_PC))
+GTK_LIBS := $(shell pkg-config --libs $(GTK_PC)) -L$(PREFIX)/lib -Wl,-rpath,$(PREFIX)/lib -ldispatch -lBlocksRuntime -lcurl -lpthread -lm
 
 
 # The objc_msgSend trampoline is written in assembly, one file for each supported target architecture
@@ -13,7 +29,7 @@ $(error Unsupported target architecture '$(ARCH)': ApeKitten needs aarch64 or x8
 endif
 MSGSEND := objc_msgSend_$(ARCH)
 
-BUILD_DIR := build
+BUILD_DIR := build/gtk$(GTK)
 TARGET := $(BUILD_DIR)/hello-alert
 SINE_TARGET := $(BUILD_DIR)/sine-wave
 IMAGE_TARGET := $(BUILD_DIR)/image-loader
@@ -60,7 +76,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_metal.o \
 	$(BUILD_DIR)/test_main.o
 
-.PHONY: all clean run test
+.PHONY: all clean clean-all run test syntax3
 
 all: $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET) $(KITCHEN_TARGET)
 
@@ -185,5 +201,29 @@ test: $(TEST_TARGET) $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET) $(KITCHEN_TARGET)
 		xvfb-run -a ./$(TEST_TARGET); \
 	fi
 
+# Compile check of the GTK-using files against GTK3, whatever GTK is set to: prints the number of compile errors
+# per file and in total. It writes no object files and does not fail because of compile errors.
+GTK_SOURCES := \
+	ApeKitten/AppKit/NSGraphics.m \
+	ApeKitten/AppKit/NSView.m \
+	ApeKitten/AppKit/NSWidgets.m \
+	ApeKitten/AppKit/NSAppKitCore.m \
+	ApeKitten/AppKit/NSAppKitExtra.m \
+	ApeKitten/AppKit/NSAppKitCompat.m \
+	ApeKitten/AppKit/AppKit.m
+
+syntax3:
+	@total=0; \
+	for f in $(GTK_SOURCES); do \
+		n=$$($(CC) $(OBJCFLAGS_BASE) -DCR_GTK=3 $$(pkg-config --cflags gtk+-3.0) -fsyntax-only -ferror-limit=0 $$f 2>&1 | grep -c 'error:'); \
+		printf '%6d  %s\n' "$$n" "$$f"; \
+		total=$$((total + n)); \
+	done; \
+	printf '%6d  total\n' "$$total"
+
+# Removes the output of the selected backend only (make GTK=3 clean); clean-all removes build/ completely
 clean:
 	rm -rf $(BUILD_DIR)
+
+clean-all:
+	rm -rf build

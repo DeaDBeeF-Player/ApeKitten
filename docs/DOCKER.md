@@ -33,5 +33,5 @@ Run all unit tests (`tests/`) and the `hello-alert` smoke test inside the persis
 - Under `-fobjc-runtime=gnustep-2.0` on 64-bit, Clang emits:
   - `NSConstantString` static structs for string literals longer than 8 bytes.
   - Tagged small-object pointers (tag `4`, 7-bit packed ASCII) for short string literals (`<= 8` ASCII chars, e.g., `@"OK"`), handled by `_NSTinyString` in `ApeKitten/Foundation/Foundation.m`.
-- Installed in the Docker image: `clang`, `cmake`, `ninja-build`, `git`, `libblocksruntime-dev`, `libcurl4-openssl-dev`, `ca-certificates`, `libgtk-4-dev`, `xvfb`, `scrot`, `make`, `pkg-config`, plus `swift-corelibs-libdispatch` (Apache-2.0, built from source into `/usr/local`).
-- `make test` runs `apekitten-tests` under `xvfb-run -a` when `DISPLAY` is unset, verifying real GTK4 windows and dialogs headlessly.
+- Installed in the Docker image: `clang`, `cmake`, `ninja-build`, `git`, `libblocksruntime-dev`, `libcurl4-openssl-dev`, `ca-certificates`, `libgtk-4-dev`, `libgtk-3-dev`, `xvfb`, `scrot`, `make`, `pkg-config`, plus `swift-corelibs-libdispatch` (Apache-2.0, built from source into `/usr/local`).
+- `make test` runs `apekitten-tests` under `xvfb-run -a` when `DISPLAY` is unset, verifying real GTK4 windows and dialogs headlessly. `make` defaults to `GTK=4` and writes to `build/gtk4/`; `make GTK=3 syntax3` counts the GTK3 compile errors (needs `libgtk-3-dev`, in the image since the GTK3 work started; run `./docker/dev.sh rebuild` to pick it up).

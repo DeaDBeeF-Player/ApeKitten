@@ -8,7 +8,7 @@ Compile and run macOS Objective-C (ARC + Foundation + AppKit) applications nativ
 
 ## Quick Start (Ubuntu)
 
-1. **Install dependencies** (`clang`, `libgtk-4-dev`, `libcurl4-openssl-dev`, `libblocksruntime-dev`, `swift-corelibs-libdispatch`, `xvfb`, `make`, `pkg-config`):
+1. **Install dependencies** (`clang`, `libgtk-4-dev`, `libgtk-3-dev` (only for the GTK3 work-in-progress, see below), `libcurl4-openssl-dev`, `libblocksruntime-dev`, `swift-corelibs-libdispatch`, `xvfb`, `make`, `pkg-config`):
 
    ```sh
    ./bootstrap.sh
@@ -20,17 +20,22 @@ Compile and run macOS Objective-C (ARC + Foundation + AppKit) applications nativ
    make all
    ```
 
+   `make` builds against GTK4 by default (`GTK=4`) and puts all output in `build/gtk4/`. `GTK=3` selects the GTK3 build
+   directory `build/gtk3/` (the GTK3 backend is not finished yet: `make GTK=3 syntax3` only counts its compile errors per
+   file and in total, without writing objects).
+
    This builds:
-   - `build/hello-alert` — minimal `NSAlert` (`GtkMessageDialog`) example
-   - `build/sine-wave` — `NSWindow` + `NSStackView` + two continuous `NSSlider`s + 100px Cairo-drawn sine wave (`NSGraphicsContext` / `NSBezierPath` / `NSColor`)
-   - `build/image-loader` — pure Auto Layout `NSWindow` with `NSTextField`, `NSBoxSeparator`, `NSProgressIndicator` spinner, `NSImageView` (fit-in-bounds), and `NSURLSession` (`libcurl`) + `dispatch_async`
+   - `build/gtk4/hello-alert` — minimal `NSAlert` (`GtkMessageDialog`) example
+   - `build/gtk4/sine-wave` — `NSWindow` + `NSStackView` + two continuous `NSSlider`s + 100px Cairo-drawn sine wave (`NSGraphicsContext` / `NSBezierPath` / `NSColor`)
+   - `build/gtk4/image-loader` — pure Auto Layout `NSWindow` with `NSTextField`, `NSBoxSeparator`, `NSProgressIndicator` spinner, `NSImageView` (fit-in-bounds), and `NSURLSession` (`libcurl`) + `dispatch_async`
+   - `build/gtk4/kitchen-sink` — the widget showcase
 
 3. **Run the apps** (from a graphical desktop session in Ubuntu):
 
    ```sh
-   ./build/hello-alert
-   ./build/sine-wave
-   ./build/image-loader
+   ./build/gtk4/hello-alert
+   ./build/gtk4/sine-wave
+   ./build/gtk4/image-loader
    ```
 
 4. **Run the regression test suite:**

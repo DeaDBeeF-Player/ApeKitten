@@ -17,6 +17,7 @@ sudo apt-get install -y --no-install-recommends \
     libcurl4-openssl-dev \
     ca-certificates \
     libgtk-4-dev \
+    libgtk-3-dev \
     xvfb \
     make \
     pkg-config
@@ -42,6 +43,7 @@ echo ""
 echo "Done! Next steps:"
 echo "  make all             # build hello-alert, sine-wave, and image-loader"
 echo "  make test            # run regression test suite"
-echo "  ./build/hello-alert  # run NSAlert example"
-echo "  ./build/sine-wave    # run interactive sine-wave window"
-echo "  ./build/image-loader # run Auto Layout + NSURLSession image loader"
+echo "  make GTK=3 syntax3   # count the GTK3 compile errors per file (the GTK3 build is in progress)"
+echo "  ./build/gtk4/hello-alert  # run NSAlert example"
+echo "  ./build/gtk4/sine-wave    # run interactive sine-wave window"
+echo "  ./build/gtk4/image-loader # run Auto Layout + NSURLSession image loader"

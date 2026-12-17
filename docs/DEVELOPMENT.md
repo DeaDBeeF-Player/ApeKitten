@@ -51,7 +51,20 @@ All Linux builds and tests run inside a persistent `linux/arm64` (`aarch64`) Ubu
 ./docker/dev.sh exec make clean all
 
 # Run an example headlessly under Xvfb
-./docker/dev.sh exec xvfb-run -a ./build/hello-alert
+./docker/dev.sh exec xvfb-run -a ./build/gtk4/hello-alert
+```
+
+`make` defaults to `GTK=4`; all output (objects, tests, examples) goes to `build/gtk$(GTK)`, so the backends do not
+overwrite each other. `make clean` removes the directory of the selected backend only, `make clean-all` removes `build/`.
+`PREFIX` (default `/usr/local`) is where libdispatch is looked up (`-I$(PREFIX)/include`, `-L$(PREFIX)/lib`).
+
+GTK3 is work in progress (no GTK3 build yet). `make syntax3` (with any `GTK`) runs a `clang -fsyntax-only` check of the
+seven GTK-using files in `ApeKitten/AppKit/` against `gtk+-3.0` (needs `libgtk-3-dev`) and prints the number of compile
+errors per file and in total; it writes no object files and does not fail on errors:
+
+```sh
+./docker/dev.sh exec make syntax3
+./docker/dev.sh exec make GTK=3 syntax3   # same
 ```
 
 ### Visual Verification (Headless Screenshots)
@@ -61,7 +74,7 @@ When building or debugging GTK4 UI layout/drawing, capture a screenshot inside X
 ```sh
 ./docker/dev.sh exec sh -c '
   xvfb-run -a -s "-screen 0 1024x768x24" sh -c "
-    ./build/kitchen-sink &
+    ./build/gtk4/kitchen-sink &
     PID=\$!
     sleep 2
     scrot /tmp/screenshot.png
