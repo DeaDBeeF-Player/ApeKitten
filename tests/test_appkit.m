@@ -1745,9 +1745,8 @@ static void test_table_context_menu_and_cell_editing(void) {
     GtkWidget *row = _cr_gtk_test_list_row(list, 2);
     double bx, by, bw, bh;
     ASSERT_TRUE(_cr_gtk_test_bounds(row, list, &bx, &by, &bw, &bh));
-    GObject *secondary = _cr_gtk_test_secondary_click(list);
-    ASSERT_TRUE(secondary != NULL);
-    _cr_gtk_test_emit_pressed(secondary, 20.0, by + bh / 2.0);
+    _cr_gtk_test_press(list, 20.0, by + bh / 2.0, GDK_BUTTON_SECONDARY, 1, 0);
+    _cr_gtk_test_release(list, 20.0, by + bh / 2.0, GDK_BUTTON_SECONDARY, 0);
     ASSERT_EQ(tv.menuRequests, 1);
     ASSERT_EQ(tv.menuRow, 2);
 
@@ -1813,16 +1812,14 @@ static void test_image_view_context_menu(void) {
 
     /* a secondary click on an image view asks that view for its menu (this one has none, so the click goes on to
        the superview, as in AppKit) */
-    GObject *secondary = _cr_gtk_test_secondary_click([withMenu _gtkWidget]);
-    ASSERT_TRUE(secondary != NULL);
-    _cr_gtk_test_emit_pressed(secondary, 10.0, 10.0);
+    _cr_gtk_test_press([withMenu _gtkWidget], 10.0, 10.0, GDK_BUTTON_SECONDARY, 1, 0);
+    _cr_gtk_test_release([withMenu _gtkWidget], 10.0, 10.0, GDK_BUTTON_SECONDARY, 0);
     ASSERT_EQ(withMenu.menuRequests, 1);
     ASSERT_EQ(container.rightClicks, 1);
 
     /* one without a menu hands the click on to its superview too */
-    secondary = _cr_gtk_test_secondary_click([plain _gtkWidget]);
-    ASSERT_TRUE(secondary != NULL);
-    _cr_gtk_test_emit_pressed(secondary, 10.0, 10.0);
+    _cr_gtk_test_press([plain _gtkWidget], 10.0, 10.0, GDK_BUTTON_SECONDARY, 1, 0);
+    _cr_gtk_test_release([plain _gtkWidget], 10.0, 10.0, GDK_BUTTON_SECONDARY, 0);
     ASSERT_EQ(container.rightClicks, 2);
     [window orderOut:nil];
 }
@@ -2187,9 +2184,11 @@ static void test_context_menu_submenus_with_equal_titles(void) {
 }
 @end
 
-/* The result of the key-pressed signal of the view's key controller: TRUE stops GTK's own handling of the key */
+/* Whether a key press, sent to the window of the view while the view has the keyboard focus, is used up before GTK's
+   own handling of the key (a consumed keyDown:) */
 static BOOL view_key_press_stops_gtk(NSView *view, unsigned keyval, unsigned keycode) {
-    return _cr_gtk_test_key_press_handled([view _gtkWidget], keyval, keycode) ? YES : NO;
+    [view.window makeFirstResponder:view]; /* a key which GTK handled (Tab) may have moved the focus */
+    return _cr_gtk_test_window_key([view.window _gtkWindowWidget], keyval, keycode, 0) ? YES : NO;
 }
 
 /* keyDown: as in AppKit: one that takes the key (does not call super) consumes it, and one that hands it on with
@@ -2261,6 +2260,335 @@ static void test_multi_selection_click_applied_after_release(void) {
     [window orderOut:nil];
 }
 
+@interface NSView (CRTestWindowPoint)
+- (NSPoint)_windowPointFromGtkX:(double)x y:(double)y;
+@end
+
+/* A view which records the mouse events it gets. passDown: mouseDown: hands the press on to super (nobody takes it). */
+@interface TestEventView : NSView
+@property (nonatomic, assign) int downs, ups, drags, moves, enters, exits, scrolls, rightDowns;
+@property (nonatomic, assign) NSInteger lastClickCount, lastButton;
+@property (nonatomic, assign) NSPoint lastDown, lastUp, lastDrag, lastMove;
+@property (nonatomic, assign) double lastDragDX, lastDragDY, lastScrollDX, lastScrollDY;
+@property (nonatomic, assign) NSEventModifierFlags lastFlags;
+@property (nonatomic, assign) BOOL passDown;
+@end
+
+@implementation TestEventView
+- (void)mouseDown:(NSEvent *)event {
+    _downs++;
+    _lastClickCount = event.clickCount;
+    _lastButton = event.buttonNumber;
+    _lastDown = event.locationInWindow;
+    _lastFlags = event.modifierFlags;
+    if (_passDown) [super mouseDown:event];
+}
+- (void)mouseUp:(NSEvent *)event { _ups++; _lastUp = event.locationInWindow; [super mouseUp:event]; }
+- (void)mouseDragged:(NSEvent *)event {
+    _drags++;
+    _lastDrag = event.locationInWindow;
+    _lastDragDX = event.deltaX;
+    _lastDragDY = event.deltaY;
+}
+- (void)mouseMoved:(NSEvent *)event { _moves++; _lastMove = event.locationInWindow; [super mouseMoved:event]; }
+- (void)mouseEntered:(NSEvent *)event { (void)event; _enters++; }
+- (void)mouseExited:(NSEvent *)event { (void)event; _exits++; }
+- (void)rightMouseDown:(NSEvent *)event { (void)event; _rightDowns++; }
+- (void)scrollWheel:(NSEvent *)event {
+    _scrolls++;
+    _lastScrollDX = event.scrollingDeltaX;
+    _lastScrollDY = event.scrollingDeltaY;
+}
+@end
+
+static BOOL points_equal(NSPoint a, NSPoint b) {
+    return fabs(a.x - b.x) < 1.01 && fabs(a.y - b.y) < 1.01;
+}
+
+/* Two views side by side in a container, in a shown window */
+static NSWindow *event_test_window(TestEventView **root, TestEventView **left, TestEventView **right) {
+    NSWindow *window = sheet_test_window();
+    *root = [[TestEventView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    *left = [[TestEventView alloc] initWithFrame:NSMakeRect(0, 0, 150, 200)];
+    *right = [[TestEventView alloc] initWithFrame:NSMakeRect(150, 0, 150, 200)];
+    [*root addSubview:*left];
+    [*root addSubview:*right];
+    window.contentView = *root;
+    [window makeKeyAndOrderFront:nil];
+    pump_events(20);
+    return window;
+}
+
+/* Mouse events go to the view under the pointer: coordinates (window space, Y up), click counts, a drag which leaves
+   the view and the window (the release goes to the view which got the press), the secondary button, modifiers (GTK 3:
+   real GDK events through the input router of the toplevel; GTK 4: the controllers of the view) */
+static void test_view_mouse_events_reach_the_view_under_the_pointer(void) {
+    [NSApplication sharedApplication];
+    TestEventView *root, *left, *right;
+    NSWindow *window = event_test_window(&root, &left, &right);
+    GtkWidget *lw = [left _gtkWidget];
+    ASSERT_TRUE(_cr_gtk_test_mapped(lw));
+
+    /* a click on the left view: the left one gets it, with the point as the GTK 4 path gives it */
+    NSPoint ref = [left _windowPointFromGtkX:50 y:40];
+    _cr_gtk_test_press(lw, 50, 40, GDK_BUTTON_PRIMARY, 1, 0);
+    ASSERT_EQ(left.downs, 1);
+    ASSERT_EQ(right.downs, 0);
+    ASSERT_EQ(left.lastClickCount, 1);
+    ASSERT_TRUE(points_equal(left.lastDown, ref));
+    ASSERT_TRUE(left.lastDown.y > 100); /* the top half of the window: Y is up */
+    _cr_gtk_test_release(lw, 50, 40, GDK_BUTTON_PRIMARY, 0);
+    ASSERT_EQ(left.ups, 1);
+    ASSERT_TRUE(points_equal(left.lastUp, ref));
+#if CR_GTK == 3
+    ASSERT_EQ(left.lastButton, 0);
+#endif
+
+    /* the second press of a double click */
+    _cr_gtk_test_press(lw, 50, 40, GDK_BUTTON_PRIMARY, 2, 0);
+    ASSERT_EQ(left.downs, 2);
+    ASSERT_EQ(left.lastClickCount, 2);
+    _cr_gtk_test_release(lw, 50, 40, GDK_BUTTON_PRIMARY, 0);
+
+    /* a drag past the view and the window: the same view gets the drag and the release */
+    _cr_gtk_test_advance_time(2000);
+    int ups = left.ups;
+    _cr_gtk_test_press(lw, 10, 10, GDK_BUTTON_PRIMARY, 1, 0);
+    ASSERT_EQ(left.lastClickCount, 1);
+    _cr_gtk_test_motion(lw, 60, 80, GDK_BUTTON1_MASK);
+    ASSERT_EQ(left.drags, 1);
+    ASSERT_TRUE(points_equal(left.lastDrag, [left _windowPointFromGtkX:60 y:80]));
+    ASSERT_DOUBLE_EQ(left.lastDragDX, 50.0, 0.01);
+    ASSERT_DOUBLE_EQ(left.lastDragDY, 70.0, 0.01);
+    _cr_gtk_test_motion(lw, 400, 300, GDK_BUTTON1_MASK);
+    ASSERT_EQ(left.drags, 2);
+    ASSERT_DOUBLE_EQ(left.lastDragDX, 340.0, 0.01);
+    ASSERT_EQ(right.drags, 0);
+    _cr_gtk_test_release(lw, 400, 300, GDK_BUTTON_PRIMARY, 0);
+    ASSERT_EQ(left.ups, ups + 1);
+    ASSERT_EQ(right.ups, 0);
+
+    /* the wheel: GTK's up is negative, AppKit's positive */
+    _cr_gtk_test_scroll(lw, 50, 40, 0.0, -1.0);
+    ASSERT_EQ(left.scrolls, 1);
+    ASSERT_DOUBLE_EQ(left.lastScrollDY, 1.0, 0.01);
+    ASSERT_DOUBLE_EQ(left.lastScrollDX, 0.0, 0.01);
+
+    /* a press which the view hands on to its superview (nobody takes it): the superview gets it */
+    left.passDown = YES;
+    int rootDowns = root.downs;
+    _cr_gtk_test_advance_time(2000);
+    _cr_gtk_test_press(lw, 20, 20, GDK_BUTTON_PRIMARY, 1, 0);
+    ASSERT_EQ(root.downs, rootDowns + 1);
+    _cr_gtk_test_release(lw, 20, 20, GDK_BUTTON_PRIMARY, 0);
+
+#if CR_GTK == 3
+    /* the secondary button, and the modifier keys held */
+    _cr_gtk_test_press(lw, 20, 20, GDK_BUTTON_SECONDARY, 1, 0);
+    ASSERT_EQ(left.rightDowns, 1);
+    _cr_gtk_test_release(lw, 20, 20, GDK_BUTTON_SECONDARY, 0);
+    _cr_gtk_test_advance_time(2000);
+    _cr_gtk_test_press(lw, 20, 20, GDK_BUTTON_PRIMARY, 1, GDK_SHIFT_MASK | GDK_CONTROL_MASK);
+    ASSERT_TRUE((left.lastFlags & NSEventModifierFlagShift) && (left.lastFlags & NSEventModifierFlagControl));
+    ASSERT_TRUE(!(left.lastFlags & NSEventModifierFlagOption));
+    _cr_gtk_test_release(lw, 20, 20, GDK_BUTTON_PRIMARY, 0);
+    _cr_gtk_test_advance_time(2000);
+    _cr_gtk_test_press(lw, 20, 20, 2, 1, 0); /* the middle button is an "other" button: number 2 */
+    ASSERT_EQ(left.lastButton, 2);
+    _cr_gtk_test_release(lw, 20, 20, 2, 0);
+
+    /* motion enters and leaves views; the container is entered with the first of them */
+    _cr_gtk_test_motion(lw, 10, 10, 0);
+    ASSERT_EQ(left.enters, 1);
+    ASSERT_EQ(root.enters, 1);
+    ASSERT_EQ(left.moves, 1);
+    _cr_gtk_test_motion(lw, 20, 20, 0);
+    ASSERT_EQ(left.moves, 2);
+    ASSERT_EQ(left.enters, 1);
+    _cr_gtk_test_motion(lw, 200, 20, 0); /* over the right view */
+    ASSERT_EQ(left.exits, 1);
+    ASSERT_EQ(right.enters, 1);
+    ASSERT_EQ(root.exits, 0);
+    ASSERT_EQ(right.moves, 1);
+    ASSERT_TRUE(points_equal(right.lastMove, [left _windowPointFromGtkX:200 y:20]));
+#endif
+    [window orderOut:nil];
+}
+
+#if CR_GTK == 3
+/* An NSButton which counts its presses */
+@interface TestClickCounter : NSObject
+@property (nonatomic, assign) int clicks;
+- (void)clicked:(id)sender;
+@end
+
+@implementation TestClickCounter
+- (void)clicked:(id)sender { (void)sender; _clicks++; }
+@end
+
+/* A native control keeps its click; the view around it does not get it. A click next to the control is the view's.
+   A table under the view, whose views do not take the press, selects the row (GTK's own list handling). */
+static void test_native_controls_keep_their_clicks_inside_a_view(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = sheet_test_window();
+    TestEventView *container = [[TestEventView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    TestClickCounter *counter = [TestClickCounter new];
+    NSButton *button = [NSButton buttonWithTitle:@"Press" target:counter action:@selector(clicked:)];
+    button.frame = NSMakeRect(20, 20, 100, 30);
+    [container addSubview:button];
+    NSTableView *tv = [[NSTableView alloc] initWithFrame:NSMakeRect(150, 0, 140, 150)];
+    [tv addTableColumn:[[NSTableColumn alloc] initWithIdentifier:@"title"]];
+    TestTableDS *ds = [[TestTableDS alloc] init];
+    ds.rows = @[ @"A", @"B", @"C" ];
+    tv.dataSource = ds;
+    [container addSubview:tv];
+    window.contentView = container;
+    [window makeKeyAndOrderFront:nil];
+    pump_events(20);
+
+    GtkWidget *bw = [button _gtkWidget];
+    _cr_gtk_test_press(bw, 10, 10, GDK_BUTTON_PRIMARY, 1, 0);
+    _cr_gtk_test_release(bw, 10, 10, GDK_BUTTON_PRIMARY, 0);
+    pump_events(5);
+    ASSERT_EQ(counter.clicks, 1);
+    ASSERT_EQ(container.downs, 0);
+
+    GtkWidget *cw = [container _gtkWidget];
+    _cr_gtk_test_advance_time(2000);
+    _cr_gtk_test_press(cw, 250, 180, GDK_BUTTON_PRIMARY, 1, 0); /* the empty part of the container */
+    _cr_gtk_test_release(cw, 250, 180, GDK_BUTTON_PRIMARY, 0);
+    ASSERT_EQ(container.downs, 1);
+    ASSERT_EQ(counter.clicks, 1);
+
+    /* a row of the table: the press goes through the views (nobody takes it: the container hands it on) and the list
+       selects the row */
+    container.passDown = YES;
+    GtkWidget *list = _cr_gtk_test_find([tv _gtkWidget], _CR_TEST_LIST_BOX);
+    GtkWidget *row = _cr_gtk_test_list_row(list, 1);
+    double bx, by, bw2, bh;
+    ASSERT_TRUE(_cr_gtk_test_bounds(row, list, &bx, &by, &bw2, &bh));
+    _cr_gtk_test_advance_time(2000);
+    _cr_gtk_test_press(list, 20.0, by + bh / 2.0, GDK_BUTTON_PRIMARY, 1, 0);
+    _cr_gtk_test_release(list, 20.0, by + bh / 2.0, GDK_BUTTON_PRIMARY, 0);
+    pump_events(10);
+    ASSERT_EQ(tv.selectedRow, 1);
+    [window orderOut:nil];
+}
+
+/* Typing into a focused native text field is left alone (no keyDown: for the view around it, no key equivalent for
+   an editing key), and a focused view gets the keys as keyDown: */
+static void test_typing_into_a_native_entry_is_not_taken(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = sheet_test_window();
+    TestKeyView *container = [[TestKeyView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    NSTextField *field = [NSTextField textFieldWithString:@""];
+    field.frame = NSMakeRect(10, 10, 200, 24);
+    [container addSubview:field];
+    window.contentView = container;
+    [window makeKeyAndOrderFront:nil];
+    pump_events(20);
+    GtkWidget *entry = [field _gtkWidget];
+    gtk_widget_grab_focus(entry);
+    ASSERT_TRUE(gtk_window_get_focus(GTK_WINDOW(WIN_WIDGET(window))) == entry);
+    int before = container.keyDownCount;
+    /* the entry has the key: not used up before GTK, the entry's text changes, the view around it hears nothing */
+    ASSERT_TRUE(!_cr_gtk_test_window_key(WIN_WIDGET(window), GDK_KEY_x, 53, 0));
+    ASSERT_STR_EQ(_cr_gtk_editable_get_text(entry), "x");
+    ASSERT_EQ(container.keyDownCount, before);
+    /* a key which the entry does not use goes on to the views around it */
+    ASSERT_TRUE(!_cr_gtk_test_window_key(WIN_WIDGET(window), GDK_KEY_F5, 71, 0));
+    ASSERT_EQ(container.keyDownCount, before + 1);
+    [window orderOut:nil];
+}
+#endif
+
+/* Key equivalents of the main menu (Ctrl+letter) are performed by the window; the editing keys stay with a focused
+   text field; Escape presses the button with the Escape key equivalent and Return the default one, unless a button or a
+   text view has the focus */
+@interface TestKeyTarget : NSObject
+@property (nonatomic, assign) int goCount, cancelCount, okCount;
+- (void)go:(id)sender;
+- (void)cancel:(id)sender;
+- (void)ok:(id)sender;
+@end
+
+@implementation TestKeyTarget
+- (void)go:(id)sender { (void)sender; _goCount++; }
+- (void)cancel:(id)sender { (void)sender; _cancelCount++; }
+- (void)ok:(id)sender { (void)sender; _okCount++; }
+@end
+
+static void test_window_key_equivalents_and_default_buttons(void) {
+    [NSApplication sharedApplication];
+    TestKeyTarget *target = [TestKeyTarget new];
+    NSMenu *mainMenu = [[NSMenu alloc] initWithTitle:@"MainMenu"];
+    NSMenuItem *root = [[NSMenuItem alloc] initWithTitle:@"Test" action:NULL keyEquivalent:@""];
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Test"];
+    NSMenuItem *go = [menu addItemWithTitle:@"Go" action:@selector(go:) keyEquivalent:@"i"];
+    go.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+    go.target = target;
+    NSMenuItem *copy = [menu addItemWithTitle:@"Copy" action:@selector(go:) keyEquivalent:@"c"];
+    copy.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+    copy.target = target;
+    root.submenu = menu;
+    [mainMenu addItem:root];
+    NSApp.mainMenu = mainMenu;
+
+    NSWindow *window = sheet_test_window();
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    NSButton *cancel = [NSButton buttonWithTitle:@"Cancel" target:target action:@selector(cancel:)];
+    cancel.keyEquivalent = @"\033";
+    cancel.frame = NSMakeRect(10, 10, 80, 30);
+    NSButton *ok = [NSButton buttonWithTitle:@"OK" target:target action:@selector(ok:)];
+    ok.keyEquivalent = @"\r";
+    ok.frame = NSMakeRect(100, 10, 80, 30);
+    NSTextField *field = [NSTextField textFieldWithString:@"abc"];
+    field.frame = NSMakeRect(10, 60, 200, 24);
+    [content addSubview:cancel];
+    [content addSubview:ok];
+    [content addSubview:field];
+    window.contentView = content;
+    [window makeKeyAndOrderFront:nil];
+    pump_events(20);
+    GtkWidget *win = WIN_WIDGET(window);
+
+    /* Ctrl+I runs the item; I alone does not */
+    ASSERT_TRUE(_cr_gtk_test_window_key(win, GDK_KEY_i, 31, GDK_CONTROL_MASK));
+    ASSERT_EQ(target.goCount, 1);
+    ASSERT_TRUE(!_cr_gtk_test_window_key(win, GDK_KEY_i, 31, 0));
+    ASSERT_EQ(target.goCount, 1);
+    ASSERT_TRUE(!_cr_gtk_test_window_key(win, GDK_KEY_q, 24, GDK_CONTROL_MASK)); /* no such item */
+
+    /* Escape and Return press their buttons */
+    ASSERT_TRUE(_cr_gtk_test_window_key(win, GDK_KEY_Escape, 9, 0));
+    pump_events_until(^BOOL { return target.cancelCount > 0; }); /* GTK 4 clicks a button after a quarter of a second */
+    ASSERT_EQ(target.cancelCount, 1);
+    ASSERT_TRUE(_cr_gtk_test_window_key(win, GDK_KEY_Return, 36, 0));
+    pump_events_until(^BOOL { return target.okCount > 0; });
+    ASSERT_EQ(target.okCount, 1);
+
+    /* a focused button has its own Return; Escape is still the window's */
+    gtk_widget_grab_focus([cancel _gtkWidget]);
+    ASSERT_TRUE(!_cr_gtk_test_window_key(win, GDK_KEY_Return, 36, 0));
+    ASSERT_EQ(target.okCount, 1);
+    pump_events(100); /* the focused button's own press (GTK 3 shows it pressed for a quarter of a second) */
+    int cancelBase = target.cancelCount;
+    ASSERT_TRUE(_cr_gtk_test_window_key(win, GDK_KEY_Escape, 9, 0));
+    pump_events_until(^BOOL { return target.cancelCount > cancelBase; });
+    ASSERT_EQ(target.cancelCount, cancelBase + 1);
+
+    /* in a focused text field Ctrl+C is the field's own copy, but another Ctrl key is still the menu's */
+    GtkWidget *entry = [field _gtkWidget];
+    gtk_widget_grab_focus(entry);
+    ASSERT_TRUE(!_cr_gtk_test_window_key(win, GDK_KEY_c, 54, GDK_CONTROL_MASK));
+    ASSERT_EQ(target.goCount, 1);
+    ASSERT_TRUE(_cr_gtk_test_window_key(win, GDK_KEY_i, 31, GDK_CONTROL_MASK));
+    ASSERT_EQ(target.goCount, 2);
+
+    [window orderOut:nil];
+    NSApp.mainMenu = nil;
+}
+
 void run_appkit_tests(void) {
     RUN_TEST(test_cassowary_priority_hierarchy);
     RUN_TEST(test_nsapplication_singleton);
@@ -2298,4 +2626,10 @@ void run_appkit_tests(void) {
     RUN_TEST(test_control_font_reaches_text);
     RUN_TEST(test_tab_view_page_change_repaints_everything);
     RUN_TEST(test_multi_selection_click_applied_after_release);
+    RUN_TEST(test_view_mouse_events_reach_the_view_under_the_pointer);
+#if CR_GTK == 3
+    RUN_TEST(test_native_controls_keep_their_clicks_inside_a_view);
+    RUN_TEST(test_typing_into_a_native_entry_is_not_taken);
+#endif
+    RUN_TEST(test_window_key_equivalents_and_default_buttons);
 }

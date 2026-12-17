@@ -418,13 +418,14 @@ typedef struct {
     guint keyval;
     guint keycode;
     gboolean result;
+    guint state;
 } _CRGtkTestKeyPress;
 
 static inline void _cr_gtk_test_key_press_cb(GObject *c, gpointer data) {
     _CRGtkTestKeyPress *k = data;
-    if (GTK_IS_EVENT_CONTROLLER_KEY(c)) {
+    if (GTK_IS_EVENT_CONTROLLER_KEY(c) && !k->result) {
         gboolean handled = FALSE;
-        g_signal_emit_by_name(c, "key-pressed", k->keyval, k->keycode, 0, &handled);
+        g_signal_emit_by_name(c, "key-pressed", k->keyval, k->keycode, k->state, &handled);
         k->result = handled;
     }
 }
@@ -432,9 +433,273 @@ static inline void _cr_gtk_test_key_press_cb(GObject *c, gpointer data) {
 /* Sends a key press to the key controllers of a widget and says whether the last one took it (TRUE stops GTK's own
    handling of the key) */
 static inline gboolean _cr_gtk_test_key_press_handled(GtkWidget *w, guint keyval, guint keycode) {
-    _CRGtkTestKeyPress k = { keyval, keycode, FALSE };
+    _CRGtkTestKeyPress k = { keyval, keycode, FALSE, 0 };
     _cr_gtk_test_foreach_controller(w, _cr_gtk_test_key_press_cb, &k);
     return k.result;
+}
+
+/* --- Pointer and key input to widgets ---
+   GTK 3: real GdkEvents through gtk_main_do_event, for a widget in a shown window (they go the way a user's input
+   goes: the capture controllers of the toplevel, the input router). GTK 4 cannot make events, so the signals of the
+   controllers of the view widget are emitted (no button number, no modifiers: the view's own gestures get none then).
+   The coordinates are those of the widget. The time is made up: 20 ms per event, _cr_gtk_test_advance_time() moves it
+   (two presses within the double click time and distance are a double click). */
+
+#if CR_GTK == 3
+static guint32 g_cr_test_event_time = 100000;
+
+static inline guint32 _cr_gtk_test_next_time(void) {
+    g_cr_test_event_time += 20;
+    return g_cr_test_event_time;
+}
+
+static inline void _cr_gtk_test_advance_time(guint ms) { g_cr_test_event_time += ms; }
+#else
+static inline void _cr_gtk_test_advance_time(unsigned ms) { (void)ms; } /* GTK 4: no events with a time */
+#endif
+
+#if CR_GTK == 3
+
+static inline GdkDevice *_cr_gtk_test_pointer_device(GtkWidget *w) {
+    return gdk_seat_get_pointer(gdk_display_get_default_seat(gtk_widget_get_display(w)));
+}
+
+/* The window an event for the widget is for, and the point in it (windowless widgets are drawn in the window of their
+   parent, at their allocation) */
+static inline GdkWindow *_cr_gtk_test_event_window(GtkWidget *w, double x, double y, double *wx, double *wy) {
+    GdkWindow *win = gtk_widget_get_window(w);
+    GtkAllocation a;
+    gtk_widget_get_allocation(w, &a);
+    if (gtk_widget_get_has_window(w)) {
+        *wx = x;
+        *wy = y;
+        return win;
+    }
+    *wx = a.x + x;
+    *wy = a.y + y;
+    /* a widget without a window which has an input window (a button, a notebook) gets its events there: look for a
+       child of its parent window which belongs to it */
+    for (GList *l = gdk_window_peek_children(win); l; l = l->next) {
+        gpointer owner = NULL;
+        gdk_window_get_user_data(l->data, &owner);
+        if (owner == w) {
+            int cx = 0, cy = 0;
+            gdk_window_get_position(l->data, &cx, &cy);
+            *wx -= cx;
+            *wy -= cy;
+            return l->data;
+        }
+    }
+    return win;
+}
+
+static inline void _cr_gtk_test_send_button(GtkWidget *w, GdkEventType type, double x, double y, guint button, guint state) {
+    double wx, wy;
+    GdkWindow *win = _cr_gtk_test_event_window(w, x, y, &wx, &wy);
+    GdkEvent *ev = gdk_event_new(type);
+    ev->button.window = g_object_ref(win);
+    ev->button.send_event = TRUE;
+    ev->button.time = _cr_gtk_test_next_time();
+    ev->button.x = wx;
+    ev->button.y = wy;
+    int rx = 0, ry = 0;
+    gdk_window_get_root_coords(win, (int)wx, (int)wy, &rx, &ry);
+    ev->button.x_root = rx;
+    ev->button.y_root = ry;
+    ev->button.state = state;
+    ev->button.button = button;
+    gdk_event_set_device(ev, _cr_gtk_test_pointer_device(w));
+    gtk_main_do_event(ev);
+    gdk_event_free(ev);
+}
+
+static inline void _cr_gtk_test_send_motion(GtkWidget *w, double x, double y, guint state) {
+    double wx, wy;
+    GdkWindow *win = _cr_gtk_test_event_window(w, x, y, &wx, &wy);
+    GdkEvent *ev = gdk_event_new(GDK_MOTION_NOTIFY);
+    ev->motion.window = g_object_ref(win);
+    ev->motion.send_event = TRUE;
+    ev->motion.time = _cr_gtk_test_next_time();
+    ev->motion.x = wx;
+    ev->motion.y = wy;
+    int rx = 0, ry = 0;
+    gdk_window_get_root_coords(win, (int)wx, (int)wy, &rx, &ry);
+    ev->motion.x_root = rx;
+    ev->motion.y_root = ry;
+    ev->motion.state = state;
+    gdk_event_set_device(ev, _cr_gtk_test_pointer_device(w));
+    gtk_main_do_event(ev);
+    gdk_event_free(ev);
+}
+
+/* GDK_SCROLL_UP/DOWN style event for dy, smooth for fractions */
+static inline void _cr_gtk_test_send_scroll(GtkWidget *w, double x, double y, double dx, double dy, guint state) {
+    double wx, wy;
+    GdkWindow *win = _cr_gtk_test_event_window(w, x, y, &wx, &wy);
+    GdkEvent *ev = gdk_event_new(GDK_SCROLL);
+    ev->scroll.window = g_object_ref(win);
+    ev->scroll.send_event = TRUE;
+    ev->scroll.time = _cr_gtk_test_next_time();
+    ev->scroll.x = wx;
+    ev->scroll.y = wy;
+    int rx = 0, ry = 0;
+    gdk_window_get_root_coords(win, (int)wx, (int)wy, &rx, &ry);
+    ev->scroll.x_root = rx;
+    ev->scroll.y_root = ry;
+    ev->scroll.state = state;
+    ev->scroll.direction = GDK_SCROLL_SMOOTH;
+    ev->scroll.delta_x = dx;
+    ev->scroll.delta_y = dy;
+    gdk_event_set_device(ev, _cr_gtk_test_pointer_device(w));
+    gtk_main_do_event(ev);
+    gdk_event_free(ev);
+}
+#endif
+
+/* The first controller of the widget which is of the GType, with the click button 0 (any) when it is a click */
+typedef struct {
+    GType type;
+    guint button;     /* for a click gesture: wanted button, 0 any, 1000 not the secondary-only one */
+    GObject *found;
+} _CRGtkTestFindController;
+
+static inline void _cr_gtk_test_find_controller_cb(GObject *c, gpointer data) {
+    _CRGtkTestFindController *f = data;
+    if (f->found || !G_TYPE_CHECK_INSTANCE_TYPE(c, f->type)) return;
+    if (GTK_IS_GESTURE_SINGLE(c) && f->button != 1000 &&
+        gtk_gesture_single_get_button(GTK_GESTURE_SINGLE(c)) != f->button) return;
+    if (GTK_IS_GESTURE_SINGLE(c) && f->button == 1000 &&
+        gtk_gesture_single_get_button(GTK_GESTURE_SINGLE(c)) == GDK_BUTTON_SECONDARY) return;
+    f->found = c;
+}
+
+static inline GObject *_cr_gtk_test_controller_of_type(GtkWidget *w, GType type, guint button) {
+    _CRGtkTestFindController f = { type, button, NULL };
+    _cr_gtk_test_foreach_controller(w, _cr_gtk_test_find_controller_cb, &f);
+    return f.found;
+}
+
+#if CR_GTK == 4
+static double g_cr_test_press_x, g_cr_test_press_y;
+#endif
+
+/* A mouse button goes down at (x, y) of the widget; nPress 2 is the second press of a double click */
+static inline void _cr_gtk_test_press(GtkWidget *w, double x, double y, guint button, int nPress, guint state) {
+#if CR_GTK == 3
+    (void)nPress; /* the multi press gesture counts by time and place */
+    _cr_gtk_test_send_button(w, GDK_BUTTON_PRESS, x, y, button, state);
+#else
+    (void)state;
+    g_cr_test_press_x = x;
+    g_cr_test_press_y = y;
+    GObject *click = button == GDK_BUTTON_SECONDARY ? _cr_gtk_test_secondary_click(w)
+                                                    : _cr_gtk_test_controller_of_type(w, GTK_TYPE_GESTURE_CLICK, 1000);
+    GObject *drag = _cr_gtk_test_controller_of_type(w, GTK_TYPE_GESTURE_DRAG, 1000);
+    if (click) g_signal_emit_by_name(click, "pressed", nPress, x, y);
+    if (drag && button == GDK_BUTTON_PRIMARY) g_signal_emit_by_name(drag, "drag-begin", x, y);
+#endif
+}
+
+static inline void _cr_gtk_test_release(GtkWidget *w, double x, double y, guint button, guint state) {
+#if CR_GTK == 3
+    _cr_gtk_test_send_button(w, GDK_BUTTON_RELEASE, x, y, button, state | (button == 1 ? GDK_BUTTON1_MASK : button == 2 ? GDK_BUTTON2_MASK : GDK_BUTTON3_MASK));
+#else
+    (void)state;
+    GObject *click = button == GDK_BUTTON_SECONDARY ? _cr_gtk_test_secondary_click(w)
+                                                    : _cr_gtk_test_controller_of_type(w, GTK_TYPE_GESTURE_CLICK, 1000);
+    GObject *drag = _cr_gtk_test_controller_of_type(w, GTK_TYPE_GESTURE_DRAG, 1000);
+    if (click) g_signal_emit_by_name(click, "released", 1, x, y);
+    if (drag && button == GDK_BUTTON_PRIMARY) g_signal_emit_by_name(drag, "drag-end", x - g_cr_test_press_x, y - g_cr_test_press_y);
+#endif
+}
+
+/* The pointer moves to (x, y); with the primary button down (state GDK_BUTTON1_MASK) it is a drag */
+static inline void _cr_gtk_test_motion(GtkWidget *w, double x, double y, guint state) {
+#if CR_GTK == 3
+    _cr_gtk_test_send_motion(w, x, y, state);
+#else
+    if (state & GDK_BUTTON1_MASK) {
+        GObject *drag = _cr_gtk_test_controller_of_type(w, GTK_TYPE_GESTURE_DRAG, 1000);
+        if (drag) g_signal_emit_by_name(drag, "drag-update", x - g_cr_test_press_x, y - g_cr_test_press_y);
+    } else {
+        GObject *motion = _cr_gtk_test_controller_of_type(w, GTK_TYPE_EVENT_CONTROLLER_MOTION, 0);
+        if (motion) g_signal_emit_by_name(motion, "motion", x, y);
+    }
+#endif
+}
+
+/* The wheel turns by (dx, dy) over (x, y) of the widget (GTK's signs: up is negative) */
+static inline void _cr_gtk_test_scroll(GtkWidget *w, double x, double y, double dx, double dy) {
+#if CR_GTK == 3
+    _cr_gtk_test_send_scroll(w, x, y, dx, dy, 0);
+#else
+    (void)x; (void)y;
+    GObject *scroll = _cr_gtk_test_controller_of_type(w, GTK_TYPE_EVENT_CONTROLLER_SCROLL, 0);
+    if (scroll) g_signal_emit_by_name(scroll, "scroll", dx, dy);
+#endif
+}
+
+#if CR_GTK == 3
+static inline void _cr_gtk_test_key_probe_cb(GtkWidget *w, GdkEvent *ev, gpointer data) {
+    (void)w; (void)ev;
+    *(gboolean *)data = TRUE;
+}
+
+static inline gboolean _cr_gtk_test_key_probe_signal(GtkWidget *w, GdkEvent *ev, gpointer data) {
+    _cr_gtk_test_key_probe_cb(w, ev, data);
+    return FALSE;
+}
+
+static inline void _cr_gtk_test_send_key(GtkWidget *window, GdkEventType type, guint keyval, guint state) {
+    GdkEvent *ev = gdk_event_new(type);
+    ev->key.window = g_object_ref(gtk_widget_get_window(window));
+    ev->key.send_event = TRUE;
+    ev->key.time = _cr_gtk_test_next_time();
+    ev->key.state = state;
+    ev->key.keyval = keyval;
+    GdkKeymapKey *keys = NULL;
+    int n = 0;
+    GdkKeymap *keymap = gdk_keymap_get_for_display(gtk_widget_get_display(window));
+    if (gdk_keymap_get_entries_for_keyval(keymap, keyval, &keys, &n) && n > 0) {
+        ev->key.hardware_keycode = (guint16)keys[0].keycode;
+        ev->key.group = (guint8)keys[0].group;
+    }
+    g_free(keys);
+    guint32 uc = gdk_keyval_to_unicode(keyval);
+    char buf[8] = { 0 };
+    if (uc) g_unichar_to_utf8(uc, buf);
+    ev->key.string = g_strdup(buf);
+    ev->key.length = (gint)strlen(buf);
+    gdk_event_set_device(ev, gdk_seat_get_keyboard(gdk_display_get_default_seat(gtk_widget_get_display(window))));
+    gtk_main_do_event(ev);
+    gdk_event_free(ev);
+}
+#endif
+
+/* A key press for the toplevel window; the key release follows. YES if the key was used up before GTK's own handling of
+   it (a capture handler of the window took it, a focused view's keyDown: consumed it), NO if GTK got it (focus
+   navigation, the focused widget, the default button). */
+static inline gboolean _cr_gtk_test_window_key(GtkWidget *window, guint keyval, guint keycode, guint state) {
+#if CR_GTK == 3
+    (void)keycode;
+    gboolean reachedGtk = FALSE;
+    gulong id = g_signal_connect(window, "key-press-event", G_CALLBACK(_cr_gtk_test_key_probe_signal), &reachedGtk);
+    _cr_gtk_test_send_key(window, GDK_KEY_PRESS, keyval, state);
+    g_signal_handler_disconnect(window, id);
+    _cr_gtk_test_send_key(window, GDK_KEY_RELEASE, keyval, state);
+    return !reachedGtk;
+#else
+    _CRGtkTestKeyPress k = { keyval, keycode, FALSE, state };
+    _cr_gtk_test_foreach_controller(window, _cr_gtk_test_key_press_cb, &k);
+    if (!k.result) {
+        GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(window));
+        if (focus) {
+            k.result = FALSE;
+            _cr_gtk_test_foreach_controller(focus, _cr_gtk_test_key_press_cb, &k);
+        }
+    }
+    return k.result;
+#endif
 }
 
 /* --- Popovers and menus --- */
