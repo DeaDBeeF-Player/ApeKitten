@@ -71,17 +71,26 @@ SINE_OBJS := $(CORE_OBJS) $(BUILD_DIR)/sine_main.o
 IMAGE_OBJS := $(CORE_OBJS) $(BUILD_DIR)/image_main.o
 KITCHEN_OBJS := $(CORE_OBJS) $(BUILD_DIR)/kitchen_main.o
 
+# The widget tests (tests/test_appkit.m) still use GTK4-only API and are built on GTK4 only (plan items 4.2, 4.3).
+ifeq ($(GTK),4)
+TEST_APPKIT := 1
+TEST_APPKIT_OBJS := $(BUILD_DIR)/test_appkit.o
+else
+TEST_APPKIT := 0
+TEST_APPKIT_OBJS :=
+endif
+
 TEST_OBJS := \
 	$(CORE_OBJS) \
 	$(BUILD_DIR)/test_runtime.o \
 	$(BUILD_DIR)/test_arc.o \
 	$(BUILD_DIR)/test_dispatch.o \
 	$(BUILD_DIR)/test_foundation.o \
-	$(BUILD_DIR)/test_appkit.o \
+	$(TEST_APPKIT_OBJS) \
 	$(BUILD_DIR)/test_metal.o \
 	$(BUILD_DIR)/test_main.o
 
-.PHONY: all clean clean-all run test syntax3
+.PHONY: all clean clean-all run test test-core syntax3
 
 all: $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET) $(KITCHEN_TARGET)
 
@@ -181,6 +190,9 @@ $(BUILD_DIR)/test_appkit.o: tests/test_appkit.m tests/test_harness.h | $(BUILD_D
 $(BUILD_DIR)/test_metal.o: tests/test_metal.m tests/test_harness.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
+$(BUILD_DIR)/test_main.o: tests/test_main.m tests/test_harness.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -DCR_TEST_APPKIT=$(TEST_APPKIT) -Itests -c $< -o $@
+
 $(BUILD_DIR)/test_%.o: tests/test_%.m tests/test_harness.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -Itests -c $< -o $@
 
@@ -202,11 +214,24 @@ $(TEST_TARGET): $(TEST_OBJS)
 run: $(TARGET)
 	./$(TARGET)
 
+ifeq ($(GTK),4)
 test: $(TEST_TARGET) $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET) $(KITCHEN_TARGET)
 	@if [ -n "$$DISPLAY" ]; then \
 		./$(TEST_TARGET); \
 	else \
 		xvfb-run -a ./$(TEST_TARGET); \
+	fi
+else
+test:
+	@echo "make GTK=$(GTK) test: the widget tests do not build on GTK$(GTK) yet; run 'make GTK=$(GTK) test-core'" >&2; exit 1
+endif
+
+# Only the backend independent suites (runtime, arc, dispatch, foundation, metal): runs on every GTK backend
+test-core: $(TEST_TARGET)
+	@if [ -n "$$DISPLAY" ]; then \
+		./$(TEST_TARGET) --suite=core; \
+	else \
+		xvfb-run -a ./$(TEST_TARGET) --suite=core; \
 	fi
 
 # Compile check of the GTK-using files against GTK3, whatever GTK is set to: prints the number of compile errors

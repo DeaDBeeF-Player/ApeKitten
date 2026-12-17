@@ -1,7 +1,7 @@
 #import <Cocoa/Cocoa.h>
 #import <Metal/Metal.h>
 #import <simd/simd.h>
-#import <gtk/gtk.h>
+#import <AppKit/gtk/_cr_gtk.h>
 #import "test_harness.h"
 
 static void pump_metal_events(int iterations) {

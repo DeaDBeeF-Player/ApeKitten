@@ -1,6 +1,6 @@
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKit.h>
-#import <gtk/gtk.h>
+#import <AppKit/gtk/_cr_gtk.h>
 #import "test_harness.h"
 
 static void test_dispatch_once_and_serial_sync(void) {
