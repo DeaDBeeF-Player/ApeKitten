@@ -300,6 +300,10 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
     return [self stringWithUTF8String:string ? [string UTF8String] : ""];
 }
 
+- (id)mutableCopy {
+    return [NSMutableString stringWithUTF8String:[self UTF8String]];
+}
+
 + (instancetype)stringWithFormat:(NSString *)format, ... {
     va_list ap;
     va_start(ap, format);
@@ -682,6 +686,41 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
     return ms;
 }
 
+/* The NSString constructors return immutable strings; these keep the class, so appendFormat: works on the result */
++ (instancetype)stringWithUTF8String:(const char *)nullTerminatedCString {
+    NSMutableString *ms = [self stringWithCapacity:nullTerminatedCString ? strlen(nullTerminatedCString) : 0];
+    [ms appendString:[NSString stringWithUTF8String:nullTerminatedCString ?: ""]];
+    return ms;
+}
+
++ (instancetype)stringWithString:(NSString *)string {
+    NSMutableString *ms = [self stringWithCapacity:0];
+    [ms appendString:string];
+    return ms;
+}
+
++ (instancetype)stringWithFormat:(NSString *)format, ... {
+    va_list ap;
+    va_start(ap, format);
+    NSString *s = _cr_format_string(format, ap);
+    va_end(ap);
+    NSMutableString *ms = [self stringWithCapacity:0];
+    [ms appendString:s];
+    return ms;
+}
+
+- (instancetype)initWithString:(NSString *)aString {
+    self = [self init];
+    [self appendString:aString];
+    return self;
+}
+
+- (instancetype)initWithUTF8String:(const char *)nullTerminatedCString {
+    self = [self init];
+    if (nullTerminatedCString) [self appendString:[NSString stringWithUTF8String:nullTerminatedCString]];
+    return self;
+}
+
 - (void)dealloc {
     free(_buf);
 }
@@ -799,10 +838,6 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
     return self;
 }
 
-- (id)mutableCopy {
-    return [self copy];
-}
-
 @end
 
 /* Matches Clang -fobjc-runtime=gnustep-2.0 small ASCII string tagged pointers (tag 4):
@@ -837,10 +872,6 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
 
 - (id)copy {
     return self;
-}
-
-- (id)mutableCopy {
-    return [self copy];
 }
 
 @end

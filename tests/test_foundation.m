@@ -437,12 +437,57 @@ static void test_kvc_and_kvo(void) {
     ASSERT_EQ(pathObs.count, 4);
 }
 
+/* +[NSMutableString stringWithString:] (and the other constructors, and -mutableCopy) must return a mutable string:
+   appendFormat: on the result crashed with "unrecognized selector sent to class '_NSHeapString'" */
+static void test_nsmutablestring_constructors_are_mutable(void) {
+    NSMutableString *a = [NSMutableString stringWithString:@"abc"];
+    ASSERT_TRUE([a isKindOfClass:[NSMutableString class]]);
+    [a appendFormat:@"-%d", 7];
+    [a appendString:@"!"];
+    ASSERT_STR_EQ([a UTF8String], "abc-7!");
+    ASSERT_EQ([a length], 6);
+
+    NSMutableString *b = [NSMutableString stringWithString:@"a string longer than eight characters"];
+    [b appendString:@"+"];
+    ASSERT_STR_EQ([b UTF8String], "a string longer than eight characters+");
+
+    NSMutableString *c = [NSMutableString stringWithUTF8String:"utf"];
+    [c appendFormat:@"%s", "8"];
+    ASSERT_STR_EQ([c UTF8String], "utf8");
+
+    NSMutableString *d = [NSMutableString stringWithFormat:@"%d:%@", 1, @"x"];
+    [d appendString:@"y"];
+    ASSERT_STR_EQ([d UTF8String], "1:xy");
+
+    NSMutableString *e = [[NSMutableString alloc] initWithString:@"init"];
+    [e appendString:@"ed"];
+    ASSERT_STR_EQ([e UTF8String], "inited");
+
+    /* the source string is untouched, and a mutable copy is independent of it */
+    NSString *src = @"literal";
+    NSMutableString *f = [src mutableCopy];
+    ASSERT_TRUE([f isKindOfClass:[NSMutableString class]]);
+    [f appendString:@"+more"];
+    ASSERT_STR_EQ([src UTF8String], "literal");
+    ASSERT_STR_EQ([f UTF8String], "literal+more");
+
+    NSMutableString *g = [a mutableCopy];
+    [g appendString:@"?"];
+    ASSERT_STR_EQ([a UTF8String], "abc-7!");
+    ASSERT_STR_EQ([g UTF8String], "abc-7!?");
+
+    NSMutableString *h = [NSMutableString stringWithString:@"x"];
+    [h setString:@"reset"];
+    ASSERT_STR_EQ([h UTF8String], "reset");
+}
+
 void run_foundation_tests(void) {
     RUN_TEST(test_nsobject_basics);
     RUN_TEST(test_nsstring_tiny_literals);
     RUN_TEST(test_nsstring_constant_literals);
     RUN_TEST(test_nsstring_heap_strings);
     RUN_TEST(test_nsstring_operations_and_format);
+    RUN_TEST(test_nsmutablestring_constructors_are_mutable);
     RUN_TEST(test_collections_and_indexset);
     RUN_TEST(test_sort_comparator_magnitude_and_stability);
     RUN_TEST(test_notifications_json_and_undo);
