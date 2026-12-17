@@ -887,4 +887,71 @@ static inline gboolean _cr_gtk_test_popup_showing(GtkWidget *popup) {
 #endif
 }
 
+/* A real pointer, for a drag and drop which GTK itself runs (GTK 3, on X11: the X server moves the pointer, presses
+   the button and the Escape key, through the XTEST extension of libXtst, which is loaded when it is there; gdk's own
+   gdk_test_simulate_button sends nothing on Xvfb. GTK 4 has no such API; the tests which need it skip there). x, y are in
+   the toplevel. */
+#if CR_GTK == 3
+#include <dlfcn.h>
+extern void *gdk_x11_display_get_xdisplay(GdkDisplay *display);
+
+typedef int (*_CRXTestFakeButtonFn)(void *dpy, unsigned int button, int is_press, unsigned long delay);
+typedef int (*_CRXTestFakeKeyFn)(void *dpy, unsigned int keycode, int is_press, unsigned long delay);
+
+static inline void *_cr_gtk_test_xtest_symbol(const char *name) {
+    static void *lib;
+    if (!lib) lib = dlopen("libXtst.so.6", RTLD_NOW | RTLD_GLOBAL);
+    return lib ? dlsym(lib, name) : NULL;
+}
+#endif
+
+static inline gboolean _cr_gtk_test_real_pointer_available(GtkWidget *toplevel) {
+#if CR_GTK == 3
+    return toplevel && gtk_widget_get_realized(toplevel) &&
+           g_str_has_prefix(G_OBJECT_TYPE_NAME(gtk_widget_get_display(toplevel)), "GdkX11") &&
+           _cr_gtk_test_xtest_symbol("XTestFakeButtonEvent") && _cr_gtk_test_xtest_symbol("XTestFakeKeyEvent");
+#else
+    (void)toplevel;
+    return FALSE;
+#endif
+}
+
+#if CR_GTK == 3
+static inline void _cr_gtk_test_real_move(GtkWidget *toplevel, double x, double y) {
+    GdkWindow *gw = gtk_widget_get_window(toplevel);
+    int ox = 0, oy = 0;
+    gdk_window_get_origin(gw, &ox, &oy);
+    GdkSeat *seat = gdk_display_get_default_seat(gtk_widget_get_display(toplevel));
+    gdk_device_warp(gdk_seat_get_pointer(seat), gdk_window_get_screen(gw), ox + (int)x, oy + (int)y);
+    gdk_display_sync(gtk_widget_get_display(toplevel));
+}
+
+/* The primary button goes down or up where the pointer is (move it first with _cr_gtk_test_real_move) */
+static inline gboolean _cr_gtk_test_real_button(GtkWidget *toplevel, gboolean press) {
+    _CRXTestFakeButtonFn fake = (_CRXTestFakeButtonFn)_cr_gtk_test_xtest_symbol("XTestFakeButtonEvent");
+    GdkDisplay *display = gtk_widget_get_display(toplevel);
+    if (!fake) return FALSE;
+    fake(gdk_x11_display_get_xdisplay(display), GDK_BUTTON_PRIMARY, press ? 1 : 0, 0);
+    gdk_display_sync(display);
+    return TRUE;
+}
+
+static inline gboolean _cr_gtk_test_real_escape(GtkWidget *toplevel) {
+    _CRXTestFakeKeyFn fake = (_CRXTestFakeKeyFn)_cr_gtk_test_xtest_symbol("XTestFakeKeyEvent");
+    GdkDisplay *display = gtk_widget_get_display(toplevel);
+    GdkKeymapKey *keys = NULL;
+    int n = 0;
+    if (!fake || !gdk_keymap_get_entries_for_keyval(gdk_keymap_get_for_display(display), GDK_KEY_Escape, &keys, &n) || n < 1) {
+        g_free(keys);
+        return FALSE;
+    }
+    guint keycode = keys[0].keycode;
+    g_free(keys);
+    fake(gdk_x11_display_get_xdisplay(display), keycode, 1, 0);
+    fake(gdk_x11_display_get_xdisplay(display), keycode, 0, 0);
+    gdk_display_sync(display);
+    return TRUE;
+}
+#endif
+
 #endif /* APEKITTEN_GTK_TEST_HELPERS_H */

@@ -856,6 +856,190 @@ static void test_view_events_and_dnd(void) {
     ASSERT_EQ(view.registeredDraggedTypes.count, 0);
 }
 
+@interface NSView (CRTestDndPoint)
+- (NSPoint)_windowPointFromGtkX:(double)x y:(double)y;
+@end
+
+static BOOL dnd_points_equal(NSPoint a, NSPoint b) {
+    return fabs(a.x - b.x) < 1.01 && fabs(a.y - b.y) < 1.01;
+}
+
+/* A view which drags what it is told to and records what drops on it. */
+@interface TestDndView : NSView <NSDraggingDestination, NSDraggingSource>
+@property (nonatomic, assign) BOOL canDrag, began;
+@property (nonatomic, assign) int downs, ups, entered, updated, exited, prepared, performed, concluded, ended;
+@property (nonatomic, assign) NSDragOperation answer, lastMask, endedOp;
+@property (nonatomic, assign) NSPoint lastLocation;
+@property (nonatomic, copy) NSString *dropped;
+@property (nonatomic, weak) id lastSource;
+@end
+
+@implementation TestDndView
+- (void)mouseDown:(NSEvent *)event { (void)event; _downs++; _began = NO; }
+- (void)mouseUp:(NSEvent *)event { (void)event; _ups++; }
+- (void)mouseDragged:(NSEvent *)event {
+    if (!_canDrag || _began) return;
+    _began = YES;
+    NSDraggingItem *di = [[NSDraggingItem alloc] initWithPasteboardWriter:(id<NSPasteboardWriting>)@"dnd-test-item"];
+    NSImage *img = [NSImage imageWithSize:NSMakeSize(24, 16) flipped:NO drawingHandler:^BOOL(NSRect r) {
+        [[NSColor redColor] set];
+        NSRectFill(r);
+        return YES;
+    }];
+    NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
+    [di setDraggingFrame:NSMakeRect(pt.x - 12, pt.y - 8, 24, 16) contents:img];
+    [self beginDraggingSessionWithItems:@[ di ] event:event source:self];
+}
+- (NSDragOperation)draggingSession:(NSDraggingSession *)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
+    (void)session; (void)context;
+    return NSDragOperationCopy | NSDragOperationMove | NSDragOperationGeneric;
+}
+- (void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)p operation:(NSDragOperation)op {
+    (void)session; (void)p;
+    _ended++;
+    _endedOp = op;
+}
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)s {
+    _entered++;
+    _lastLocation = s.draggingLocation;
+    _lastMask = s.draggingSourceOperationMask;
+    _lastSource = s.draggingSource;
+    return _answer;
+}
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)s {
+    _updated++;
+    _lastLocation = s.draggingLocation;
+    return _answer;
+}
+- (void)draggingExited:(id<NSDraggingInfo>)s { (void)s; _exited++; }
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)s { (void)s; _prepared++; return YES; }
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)s {
+    _performed++;
+    _lastLocation = s.draggingLocation;
+    _lastMask = s.draggingSourceOperationMask;
+    _dropped = [s.draggingPasteboard stringForType:NSPasteboardTypeString];
+    return YES;
+}
+- (void)concludeDragOperation:(id<NSDraggingInfo>)s { (void)s; _concluded++; }
+@end
+
+/* A drag from one view to the views of a window, with a pointer the X server moves (GTK 3: GTK runs the whole drag,
+   so this is the real chain of the drag source and drop site; GTK 4 has no such pointer, there the part which does not
+   need one is checked): the pasteboard, entered/updated/exited while the pointer moves between two views, the drop, the
+   source's end with the operation, no mouseUp for the view which started the drag, Escape cancelling it. */
+static void test_drag_and_drop_between_views(void) {
+    [NSApplication sharedApplication];
+    TestDndView *root = [[TestDndView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    TestDndView *left = [[TestDndView alloc] initWithFrame:NSMakeRect(0, 0, 150, 200)];
+    TestDndView *rightA = [[TestDndView alloc] initWithFrame:NSMakeRect(150, 0, 75, 200)];
+    TestDndView *rightB = [[TestDndView alloc] initWithFrame:NSMakeRect(225, 0, 75, 200)];
+    [root addSubview:left];
+    [root addSubview:rightA];
+    [root addSubview:rightB];
+    left.canDrag = YES;
+    rightA.answer = NSDragOperationCopy;
+    rightB.answer = NSDragOperationMove;
+    [rightA registerForDraggedTypes:@[ NSPasteboardTypeString ]];
+    [rightB registerForDraggedTypes:@[ NSPasteboardTypeString ]];
+    NSWindow *window = sheet_test_window();
+    window.contentView = root;
+    [window makeKeyAndOrderFront:nil];
+    pump_events(30);
+    GtkWidget *lw = [left _gtkWidget];
+    GtkWidget *top = _cr_gtk_toplevel(lw);
+
+    /* GTK 4 starts a real drag for a session whatever the pointer does, and a drag which nobody ends keeps the pointer
+       grab: the part below is GTK 3 only (test_view_events_and_dnd has the model part for both) */
+    if (!_cr_gtk_test_real_pointer_available(top)) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
+#if CR_GTK == 3
+    /* a session which no button is held for puts its items on the drag pasteboard and starts no drag */
+    NSDraggingItem *di = [[NSDraggingItem alloc] initWithPasteboardWriter:(id<NSPasteboardWriting>)@"pb-item"];
+    NSDraggingSession *probe = [rightA beginDraggingSessionWithItems:@[ di ] event:nil source:left];
+    ASSERT_STR_EQ([[probe.draggingPasteboard stringForType:NSPasteboardTypeString] UTF8String], "pb-item");
+    pump_events(5);
+    ASSERT_EQ(left.ended, 0);
+
+    /* the left view is not a drop site: a drop on it is refused; the others are */
+    ASSERT_EQ(left.registeredDraggedTypes.count, 0);
+    int px = 0, py = 0;
+    {   /* the points in the toplevel */
+        int x, y;
+        ASSERT_TRUE(gtk_widget_translate_coordinates(lw, top, 50, 40, &x, &y));
+        px = x; py = y;
+    }
+    _cr_gtk_test_real_move(top, px, py);
+    ASSERT_TRUE(_cr_gtk_test_real_button(top, TRUE));
+    pump_events_until(^BOOL { return left.downs == 1; });
+    ASSERT_EQ(left.downs, 1);
+    _cr_gtk_test_real_move(top, px + 10, py + 10);
+    pump_events_until(^BOOL { return left.began; });
+    ASSERT_TRUE(left.began); /* the router told the view about the drag */
+    _cr_gtk_test_real_move(top, px + 30, py + 20);
+    _cr_gtk_test_real_move(top, 170, 40);        /* over rightA */
+    pump_events_until(^BOOL { return rightA.entered == 1; });
+    ASSERT_EQ(rightA.entered, 1);
+    ASSERT_EQ(rightB.entered, 0);
+    ASSERT_TRUE(rightA.lastSource == left);
+    ASSERT_TRUE(dnd_points_equal(rightA.lastLocation, [rightA _windowPointFromGtkX:20 y:40]));
+    _cr_gtk_test_real_move(top, 180, 50);
+    pump_events_until(^BOOL { return rightA.updated >= 1; });
+    ASSERT_TRUE(rightA.updated >= 1);
+    ASSERT_TRUE(dnd_points_equal(rightA.lastLocation, [rightA _windowPointFromGtkX:30 y:50]));
+    _cr_gtk_test_real_move(top, 260, 60);        /* over rightB: A is left, B entered */
+    pump_events_until(^BOOL { return rightB.entered == 1 && rightA.exited == 1; });
+    ASSERT_EQ(rightA.exited, 1);
+    ASSERT_EQ(rightB.entered, 1);
+    ASSERT_EQ(rightB.performed, 0);
+    _cr_gtk_test_real_move(top, 262, 62);
+    ASSERT_TRUE(_cr_gtk_test_real_button(top, FALSE));
+    pump_events_until(^BOOL { return rightB.performed == 1 && left.ended == 1; });
+    ASSERT_EQ(rightB.prepared, 1);
+    ASSERT_EQ(rightB.performed, 1);
+    ASSERT_EQ(rightB.concluded, 1);
+    ASSERT_STR_EQ([rightB.dropped UTF8String], "dnd-test-item");
+    ASSERT_TRUE((rightB.lastMask & NSDragOperationMove) != 0);
+    ASSERT_TRUE(dnd_points_equal(rightB.lastLocation, [rightB _windowPointFromGtkX:37 y:62]));
+    ASSERT_EQ(rightA.performed, 0);
+    ASSERT_EQ(left.ended, 1);
+    ASSERT_EQ((long long)left.endedOp, (long long)NSDragOperationMove);
+    ASSERT_EQ(left.ups, 0);                      /* AppKit gives the view no mouseUp after a dragging session */
+    ASSERT_EQ(rightB.exited, 0);                 /* a drop is no exit */
+
+    /* the pointer is free again: a click on the view is a press and a release */
+    _cr_gtk_test_real_move(top, px, py);
+    ASSERT_TRUE(_cr_gtk_test_real_button(top, TRUE));
+    ASSERT_TRUE(_cr_gtk_test_real_button(top, FALSE));
+    pump_events_until(^BOOL { return left.ups == 1; });
+    ASSERT_EQ(left.downs, 2);
+    ASSERT_EQ(left.ups, 1);
+
+    /* Escape cancels a drag: the source ends with no operation, the view under the pointer is told it was left */
+    int endedBefore = left.ended, exitedA = rightA.exited, performedA = rightA.performed;
+    _cr_gtk_test_real_move(top, px, py);
+    ASSERT_TRUE(_cr_gtk_test_real_button(top, TRUE));
+    pump_events_until(^BOOL { return left.downs == 3; });
+    _cr_gtk_test_real_move(top, px + 10, py + 10);
+    pump_events_until(^BOOL { return left.began; });
+    ASSERT_TRUE(left.began);
+    _cr_gtk_test_real_move(top, 170, 40);
+    _cr_gtk_test_real_move(top, 172, 42);
+    int enteredA = rightA.entered;
+    pump_events_until(^BOOL { return rightA.entered == enteredA + 1 && rightA.updated >= 2; });
+    ASSERT_EQ(rightA.entered, enteredA + 1);
+    ASSERT_TRUE(_cr_gtk_test_real_escape(top));
+    pump_events_until(^BOOL { return left.ended == endedBefore + 1; });
+    ASSERT_EQ(left.ended, endedBefore + 1);
+    ASSERT_EQ((long long)left.endedOp, (long long)NSDragOperationNone);
+    pump_events_until(^BOOL { return rightA.exited == exitedA + 1; });
+    ASSERT_EQ(rightA.exited, exitedA + 1);
+    ASSERT_EQ(rightA.performed, performedA);
+    ASSERT_TRUE(_cr_gtk_test_real_button(top, FALSE)); /* let go of the button the test pressed */
+    pump_events(10);
+    ASSERT_EQ(left.ups, 1);
+    [window orderOut:nil];
+#endif
+}
+
 static void test_font_manager_color_panel_and_table_headers(void) {
     /* NSFontManager */
     NSFontManager *fm = [NSFontManager sharedFontManager];
@@ -2858,6 +3042,7 @@ void run_appkit_tests(void) {
     RUN_TEST(test_table_reload_keeps_selection);
     RUN_TEST(test_window_menubar_and_toolbar);
     RUN_TEST(test_view_events_and_dnd);
+    RUN_TEST(test_drag_and_drop_between_views);
     RUN_TEST(test_font_manager_color_panel_and_table_headers);
     RUN_TEST(test_coregraphics_compat_and_framework_stubs);
     RUN_TEST(test_grid_first_baseline_alignment);
