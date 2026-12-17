@@ -99,6 +99,31 @@ extern id _CRTargetForAction(SEL action, NSView *contextView);
 /* Set by NSResponder's keyDown: when a key press reached the end of the responder chain without being taken. The
    key handler of an NSView's widget clears it before sending keyDown: and lets GTK run its default handling if set. */
 extern BOOL g_cr_key_down_unhandled;
+/* The same for a mouse down, a secondary mouse down or a scroll wheel event (NSResponder's mouseDown:, rightMouseDown:
+   and scrollWheel: at the end of the chain): nobody in the chain took it. */
+extern BOOL g_cr_mouse_unhandled;
+
+/* Input to views and windows: the NSEvent builders and the dispatch bodies, implemented in NSView.m. The GTK 4
+   callbacks of every view and the GTK 3 router of the toplevel (gtk3/CRInput.m) translate their events and call these.
+   Points are window coordinates, Y up (the content view's origin), buttons the GDK numbers (1 primary, 2 middle, 3
+   secondary). Those which return YES say that a responder took the event (it did not go to the end of the chain). */
+extern NSEventModifierFlags _CRModifierFlagsFromGdk(GdkModifierType state);
+extern NSEvent *_CRMakeKeyEvent(NSEventType type, guint keyval, guint keycode, GdkModifierType state);
+extern BOOL _CRViewMouseDown(NSView *view, guint button, int nPress, NSEventModifierFlags flags, NSPoint point);
+extern void _CRViewMouseUp(NSView *view, guint button, int nPress, NSEventModifierFlags flags, NSPoint point);
+extern void _CRViewMouseDragged(NSView *view, NSEventModifierFlags flags, NSPoint point, double dx, double dy);
+extern void _CRViewMouseMoved(NSView *view, NSPoint point);
+extern void _CRViewMouseEntered(NSView *view, NSPoint point);
+extern void _CRViewMouseExited(NSView *view);
+extern BOOL _CRViewScroll(NSView *view, double dx, double dy);
+extern BOOL _CRViewKeyDown(NSView *view, guint keyval, guint keycode, GdkModifierType state);
+extern void _CRViewKeyUp(NSView *view, guint keyval, guint keycode, GdkModifierType state);
+/* The key equivalents, the Escape and Return buttons and the local key monitors of a window; focus is the widget which
+   has the keyboard focus in it. YES: the key is used up. */
+extern BOOL _CRWindowKeyPressed(NSWindow *window, GtkWidget *focus, guint keyval, guint keycode, GdkModifierType state);
+/* A press on the window, which -sendEvent: sees first (point: the window's content, Y up). NO if a window subclass
+   swallowed it (the GTK event is then to be claimed). */
+extern BOOL _CRWindowSendMouseDown(NSWindow *window, guint button, int nPress, NSEventModifierFlags flags, NSPoint point);
 
 /* A toolbar was shown or hidden: the windows that have it update */
 extern void _CRWindowToolbarsChanged(void);

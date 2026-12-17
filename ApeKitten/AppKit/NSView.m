@@ -282,6 +282,8 @@ static BOOL _cr_widget_is_view_container(GtkWidget *w) {
         _gtkWidget = [self _createGtkWidget];
         if (_gtkWidget) {
             g_object_ref_sink(_gtkWidget);
+            /* The view of a widget, for the input router (unretained; cleared before the widget goes) */
+            g_object_set_data(G_OBJECT(_gtkWidget), "cr-nsview", (__bridge void *)self);
             /* Lets the widget tree dump (see docs/DEBUGGING.md) show the owning NSView class */
             gtk_widget_set_name(_gtkWidget, class_getName(object_getClass(self)));
             NSSize intrinsic = [self intrinsicContentSize];
@@ -325,6 +327,7 @@ void _CRDisconnectWidgetTreeSignals(GtkWidget *widget, gpointer data) {
             ((_CRAutoLayoutGtkWidget *)_gtkWidget)->objc_container = NULL;
         }
         _CRDisconnectWidgetSignals(_gtkWidget, (__bridge void *)self);
+        g_object_set_data(G_OBJECT(_gtkWidget), "cr-nsview", NULL);
         g_object_unref(_gtkWidget);
         _gtkWidget = NULL;
     }
@@ -336,7 +339,6 @@ void _CRDisconnectWidgetTreeSignals(GtkWidget *widget, gpointer data) {
 static NSMutableArray<NSEvent *> *g_trackingQueue;
 static int g_trackingDepth;
 
-__attribute__((unused)) /* GTK 3: used by the input router of 6.1 */
 static BOOL _cr_queue_if_tracking(NSEvent *ev) {
     if (g_trackingDepth <= 0) return NO;
     if (!g_trackingQueue) g_trackingQueue = [NSMutableArray array];
@@ -385,10 +387,10 @@ NSEvent *_CRNextEventMatchingMask(NSEventMask mask) {
     return found;
 }
 
-#if CR_GTK == 4
-/* Input to views: per-view controllers and their callbacks. On GTK 3 windowless views get no events, a router on the
-   toplevel delivers them (plan item 6.1, see the CR-GTK3-STUB below). The NSEvent builders in here (_cr_button_*,
-   _cr_make_key_event) are not GTK 4 specific; 6.1 moves them to a shared CREvents.m. */
+/* --- Input to views ---
+   The NSEvent builders and the dispatch bodies in this section are the same for both backends. The GTK 4 callbacks
+   (per-view controllers, below) and the GTK 3 input router of the toplevel (gtk3/CRInput.m; a windowless GTK 3 widget
+   gets no events, so there is one router per window instead) only translate their GTK events and call these. */
 
 /* GDK numbers the buttons 1 (primary), 2 (middle), 3 (secondary); AppKit 0 (left), 2 (other, middle), 1 (right) */
 static NSInteger _cr_button_number(guint gdkButton) {
@@ -399,9 +401,8 @@ static NSInteger _cr_button_number(guint gdkButton) {
     }
 }
 
-/* The modifier keys held for the event a gesture is handling */
-static NSEventModifierFlags _cr_gesture_modifiers(GtkGesture *gesture) {
-    GdkModifierType state = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(gesture));
+/* The modifier keys of a GDK state */
+NSEventModifierFlags _CRModifierFlagsFromGdk(GdkModifierType state) {
     NSEventModifierFlags flags = 0;
     if (state & GDK_SHIFT_MASK) flags |= NSEventModifierFlagShift;
     if (state & GDK_CONTROL_MASK) flags |= NSEventModifierFlagControl;
@@ -416,47 +417,25 @@ static NSUInteger _cr_button_bit(guint btn) {
     return btn == 1 ? (1 << 0) : btn == 3 ? (1 << 1) : btn == 2 ? (1 << 2) : 0;
 }
 
-/* A GTK controller in the bubble phase fires on the hit view and then on every ancestor view for the
-   same GdkEvent. AppKit delivers an event only to the hit view, which forwards unhandled events up
-   the responder chain. Holding a ref on the last few handled GdkEvents keeps their pointers unique
-   even across nested tracking loops, so ancestors ignore the bubbled duplicate. */
-typedef struct {
-    GdkEvent *events[4];
-    unsigned next;
-} _CREventRing;
-
-static BOOL _cr_event_already_handled(GtkEventController *ctrl, _CREventRing *ring) {
-    GdkEvent *ev = gtk_event_controller_get_current_event(ctrl);
-    if (!ev) return NO;
-    for (unsigned i = 0; i < 4; i++) {
-        if (ring->events[i] == ev) return YES;
-    }
-    if (ring->events[ring->next]) gdk_event_unref(ring->events[ring->next]);
-    ring->events[ring->next] = gdk_event_ref(ev);
-    ring->next = (ring->next + 1) & 3;
-    return NO;
-}
-
-static _CREventRing g_pressedEvents;
-
-static void _cr_view_pressed_cb(GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data) {
-    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_pressedEvents)) return;
-    NSView *view = (__bridge NSView *)user_data;
+/* A button went down on a view (point: window coordinates, Y up). YES if some responder took the press (a mouseDown:
+   which does not hand it on to super), NO if it went through the whole chain: GTK 3 lets the native widgets have a
+   press nobody took. */
+BOOL _CRViewMouseDown(NSView *view, guint btn, int nPress, NSEventModifierFlags flags, NSPoint point) {
     NSEvent *ev = [[NSEvent alloc] init];
-    guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
     _CRPressedButtonsMask |= _cr_button_bit(btn);
     ev.window = view.window;
-    ev.clickCount = (NSInteger)n_press;
+    ev.clickCount = (NSInteger)nPress;
     ev.buttonNumber = _cr_button_number(btn);
-    ev.modifierFlags = _cr_gesture_modifiers(GTK_GESTURE(gesture));
-    ev.locationInWindow = [view _windowPointFromGtkX:x y:y];
+    ev.modifierFlags = flags;
+    ev.locationInWindow = point;
     _CRMouseLocation = ev.locationInWindow;
     if (getenv("APEKITTEN_DEBUG_EVENTS")) {
-        fprintf(stderr, "[events] press button %u clicks %d modifiers 0x%lx on %s at %.0f,%.0f%s\n", btn, n_press,
+        fprintf(stderr, "[events] press button %u clicks %d modifiers 0x%lx on %s at %.0f,%.0f%s\n", btn, nPress,
                 (unsigned long)ev.modifierFlags,
                 class_getName(object_getClass(view)), ev.locationInWindow.x, ev.locationInWindow.y,
                 ([view isKindOfClass:[NSControl class]] && ![(NSControl *)view isEnabled]) ? " (disabled)" : "");
     }
+    g_cr_mouse_unhandled = NO;
     if (btn == 3) {
         ev.type = NSEventTypeRightMouseDown;
         [view rightMouseDown:ev];
@@ -466,47 +445,19 @@ static void _cr_view_pressed_cb(GtkGestureClick *gesture, int n_press, double x,
         [view mouseDown:ev];
         _cr_tracking_end();
     }
+    BOOL unhandled = g_cr_mouse_unhandled;
+    g_cr_mouse_unhandled = NO;
+    return !unhandled;
 }
 
-static void _cr_forwarded_secondary_pressed_cb(GtkGestureClick *gesture, int n_press, double x, double y,
-                                               gpointer user_data) {
-    /* a view below the pointer with its own controller has handled it already */
-    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_pressedEvents)) return;
-    NSView *view = (__bridge NSView *)user_data;
-    GtkWidget *source = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
-    graphene_point_t in = GRAPHENE_POINT_INIT((float)x, (float)y), out;
-    if (!view->_gtkWidget || !gtk_widget_compute_point(source, view->_gtkWidget, &in, &out)) return;
+void _CRViewMouseUp(NSView *view, guint btn, int nPress, NSEventModifierFlags flags, NSPoint point) {
     NSEvent *ev = [[NSEvent alloc] init];
-    ev.type = NSEventTypeRightMouseDown;
-    ev.window = view.window;
-    ev.clickCount = (NSInteger)n_press;
-    ev.buttonNumber = 1;
-    ev.modifierFlags = _cr_gesture_modifiers(GTK_GESTURE(gesture));
-    ev.locationInWindow = [view _windowPointFromGtkX:out.x y:out.y];
-    _CRMouseLocation = ev.locationInWindow;
-    gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
-    [view rightMouseDown:ev];
-}
-
-void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget) {
-    GtkGesture *click = gtk_gesture_click_new();
-    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), GDK_BUTTON_SECONDARY);
-    g_signal_connect(click, "pressed", G_CALLBACK(_cr_forwarded_secondary_pressed_cb), (__bridge void *)view);
-    gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(click));
-}
-
-static void _cr_view_released_cb(GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data) {
-    static _CREventRing g_releasedEvents;
-    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_releasedEvents)) return;
-    NSView *view = (__bridge NSView *)user_data;
-    NSEvent *ev = [[NSEvent alloc] init];
-    guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
     _CRPressedButtonsMask &= ~_cr_button_bit(btn);
     ev.window = view.window;
-    ev.clickCount = (NSInteger)n_press;
+    ev.clickCount = (NSInteger)nPress;
     ev.buttonNumber = _cr_button_number(btn);
-    ev.modifierFlags = _cr_gesture_modifiers(GTK_GESTURE(gesture));
-    ev.locationInWindow = [view _windowPointFromGtkX:x y:y];
+    ev.modifierFlags = flags;
+    ev.locationInWindow = point;
     _CRMouseLocation = ev.locationInWindow;
     if (btn == 3) {
         ev.type = NSEventTypeRightMouseUp;
@@ -518,60 +469,26 @@ static void _cr_view_released_cb(GtkGestureClick *gesture, int n_press, double x
     }
 }
 
-static void _cr_view_drag_begin_cb(GtkGestureDrag *gesture, double start_x, double start_y, gpointer user_data) {
-    static _CREventRing g_dragBeginEvents;
-    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_dragBeginEvents)) return;
-    NSView *view = (__bridge NSView *)user_data;
-    view->_dragStartX = start_x;
-    view->_dragStartY = start_y;
-    view->_lastDragOffsetX = 0.0;
-    view->_lastDragOffsetY = 0.0;
-}
-
-static void _cr_view_drag_update_cb(GtkGestureDrag *gesture, double offset_x, double offset_y, gpointer user_data) {
-    static _CREventRing g_dragUpdateEvents;
-    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_dragUpdateEvents)) return;
-    NSView *view = (__bridge NSView *)user_data;
+/* The pointer moved with the left button down (delta: since the last drag event) */
+void _CRViewMouseDragged(NSView *view, NSEventModifierFlags flags, NSPoint point, double dx, double dy) {
     NSEvent *ev = [[NSEvent alloc] init];
     ev.window = view.window;
     ev.type = NSEventTypeLeftMouseDragged;
-    ev.modifierFlags = _cr_gesture_modifiers(GTK_GESTURE(gesture));
-    double curX = view->_dragStartX + offset_x;
-    double curY = view->_dragStartY + offset_y;
-    ev.locationInWindow = [view _windowPointFromGtkX:curX y:curY];
+    ev.modifierFlags = flags;
+    ev.locationInWindow = point;
     _CRMouseLocation = ev.locationInWindow;
-    ev.deltaX = offset_x - view->_lastDragOffsetX;
-    ev.deltaY = offset_y - view->_lastDragOffsetY;
-    view->_lastDragOffsetX = offset_x;
-    view->_lastDragOffsetY = offset_y;
+    ev.deltaX = dx;
+    ev.deltaY = dy;
     if (_cr_queue_if_tracking(ev)) return;
     [view mouseDragged:ev];
 }
 
-/* The click gesture can give up on a press that turns into a drag, and then never reports the release.
-   A tracking loop still needs its mouse up, so the drag gesture's end provides it. */
-static void _cr_view_drag_end_cb(GtkGestureDrag *gesture, double offset_x, double offset_y, gpointer user_data) {
-    static _CREventRing g_dragEndEvents;
-    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_dragEndEvents)) return;
-    NSView *view = (__bridge NSView *)user_data;
-    _CRPressedButtonsMask &= ~(NSUInteger)1; /* the drag gesture is the left button's: it is up */
-    if (g_trackingDepth <= 0) return;
-    NSEvent *ev = [[NSEvent alloc] init];
-    ev.window = view.window;
-    ev.type = NSEventTypeLeftMouseUp;
-    ev.locationInWindow = [view _windowPointFromGtkX:view->_dragStartX + offset_x y:view->_dragStartY + offset_y];
-    _CRMouseLocation = ev.locationInWindow;
-    _cr_queue_if_tracking(ev);
-}
-
-static void _cr_view_motion_cb(GtkEventControllerMotion *ctrl, double x, double y, gpointer user_data) {
-    static _CREventRing g_motionEvents;
-    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(ctrl), &g_motionEvents)) return;
-    NSView *view = (__bridge NSView *)user_data;
+/* The pointer moved over the view, no button down; also tells the owners of the view's tracking areas */
+void _CRViewMouseMoved(NSView *view, NSPoint point) {
     NSEvent *ev = [[NSEvent alloc] init];
     ev.window = view.window;
     ev.type = NSEventTypeMouseMoved;
-    ev.locationInWindow = [view _windowPointFromGtkX:x y:y];
+    ev.locationInWindow = point;
     _CRMouseLocation = ev.locationInWindow;
     if (_cr_queue_if_tracking(ev)) return;
     [view mouseMoved:ev];
@@ -583,16 +500,11 @@ static void _cr_view_motion_cb(GtkEventControllerMotion *ctrl, double x, double 
     }
 }
 
-static void _cr_view_enter_cb(GtkEventControllerMotion *ctrl, double x, double y, gpointer user_data) {
-    (void)ctrl;
-    NSView *view = (__bridge NSView *)user_data;
+void _CRViewMouseEntered(NSView *view, NSPoint point) {
     NSEvent *ev = [[NSEvent alloc] init];
     ev.window = view.window;
     ev.type = NSEventTypeMouseEntered;
-    /* GTK reports top-edge entry at y = 0, which flips to y = height (just outside NSPointInRect) */
-    double h = view->_gtkWidget ? (double)gtk_widget_get_height(view->_gtkWidget) : 0.0;
-    double cy = (y <= 0.0 && h > 1.0) ? 0.5 : y;
-    ev.locationInWindow = [view _windowPointFromGtkX:x y:cy];
+    ev.locationInWindow = point;
     _CRMouseLocation = ev.locationInWindow;
     [view mouseEntered:ev];
     for (NSTrackingArea *area in [view->_trackingAreas copy]) {
@@ -603,9 +515,7 @@ static void _cr_view_enter_cb(GtkEventControllerMotion *ctrl, double x, double y
     }
 }
 
-static void _cr_view_leave_cb(GtkEventControllerMotion *ctrl, gpointer user_data) {
-    (void)ctrl;
-    NSView *view = (__bridge NSView *)user_data;
+void _CRViewMouseExited(NSView *view) {
     _CRMouseLocation = NSMakePoint(-1e6, -1e6);
     NSEvent *ev = [[NSEvent alloc] init];
     ev.window = view.window;
@@ -619,31 +529,27 @@ static void _cr_view_leave_cb(GtkEventControllerMotion *ctrl, gpointer user_data
     }
 }
 
-static gboolean _cr_view_scroll_cb(GtkEventControllerScroll *ctrl, double dx, double dy, gpointer user_data) {
-    static _CREventRing g_scrollEvents;
-    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(ctrl), &g_scrollEvents)) return FALSE;
-    NSView *view = (__bridge NSView *)user_data;
+/* The wheel: GTK reports scrolling up as a negative delta; AppKit's scrollingDeltaY is positive for up (and for
+   left). YES if some responder took it (see _CRViewMouseDown). */
+BOOL _CRViewScroll(NSView *view, double dx, double dy) {
     NSEvent *ev = [[NSEvent alloc] init];
-    /* GTK reports scrolling up as a negative delta; AppKit's scrollingDeltaY is positive for up (and for left) */
     ev.type = NSEventTypeScrollWheel;
     ev.scrollingDeltaX = -dx;
     ev.scrollingDeltaY = -dy;
     ev.deltaX = -dx;
     ev.deltaY = -dy;
+    g_cr_mouse_unhandled = NO;
     [view scrollWheel:ev];
-    return FALSE;
+    BOOL unhandled = g_cr_mouse_unhandled;
+    g_cr_mouse_unhandled = NO;
+    return !unhandled;
 }
 
-static NSEvent *_cr_make_key_event(NSEventType type, guint keyval, guint keycode, GdkModifierType state) {
+NSEvent *_CRMakeKeyEvent(NSEventType type, guint keyval, guint keycode, GdkModifierType state) {
     NSEvent *ev = [[NSEvent alloc] init];
     ev.type = type;
     ev.keyCode = (unsigned short)keycode;
-    NSEventModifierFlags flags = 0;
-    if (state & GDK_SHIFT_MASK) flags |= NSEventModifierFlagShift;
-    if (state & GDK_CONTROL_MASK) flags |= NSEventModifierFlagControl;
-    if (state & GDK_ALT_MASK) flags |= NSEventModifierFlagOption;
-    if (state & GDK_SUPER_MASK) flags |= NSEventModifierFlagCommand;
-    ev.modifierFlags = flags;
+    ev.modifierFlags = _CRModifierFlagsFromGdk(state);
     guint32 uc = gdk_keyval_to_unicode(keyval);
     if (uc > 0 && uc < 128) {
         char buf[2] = { (char)uc, '\0' };
@@ -686,34 +592,183 @@ static NSEvent *_cr_make_key_event(NSEventType type, guint keyval, guint keycode
     return ev;
 }
 
+/* A key went down for the view which has the keyboard focus. As in AppKit, a keyDown: that does not hand the event on
+   (to super or the next responder) consumes it (YES: GTK must not handle the key any more); one that does, with
+   nobody taking it, leaves it to GTK's default handling: focus navigation with Tab and the arrows, the default
+   button, and so on (NO). */
+BOOL _CRViewKeyDown(NSView *view, guint keyval, guint keycode, GdkModifierType state) {
+    g_cr_key_down_unhandled = NO;
+    [view keyDown:_CRMakeKeyEvent(NSEventTypeKeyDown, keyval, keycode, state)];
+    BOOL unhandled = g_cr_key_down_unhandled;
+    g_cr_key_down_unhandled = NO;
+    return !unhandled;
+}
+
+void _CRViewKeyUp(NSView *view, guint keyval, guint keycode, GdkModifierType state) {
+    [view keyUp:_CRMakeKeyEvent(NSEventTypeKeyUp, keyval, keycode, state)];
+}
+
+#if CR_GTK == 4
+/* Input to views, GTK 4: per-view controllers and their callbacks. */
+
+/* The modifier keys held for the event a gesture is handling */
+static NSEventModifierFlags _cr_gesture_modifiers(GtkGesture *gesture) {
+    return _CRModifierFlagsFromGdk(gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(gesture)));
+}
+
+/* A GTK controller in the bubble phase fires on the hit view and then on every ancestor view for the
+   same GdkEvent. AppKit delivers an event only to the hit view, which forwards unhandled events up
+   the responder chain. Holding a ref on the last few handled GdkEvents keeps their pointers unique
+   even across nested tracking loops, so ancestors ignore the bubbled duplicate. */
+typedef struct {
+    GdkEvent *events[4];
+    unsigned next;
+} _CREventRing;
+
+static BOOL _cr_event_already_handled(GtkEventController *ctrl, _CREventRing *ring) {
+    GdkEvent *ev = gtk_event_controller_get_current_event(ctrl);
+    if (!ev) return NO;
+    for (unsigned i = 0; i < 4; i++) {
+        if (ring->events[i] == ev) return YES;
+    }
+    if (ring->events[ring->next]) gdk_event_unref(ring->events[ring->next]);
+    ring->events[ring->next] = gdk_event_ref(ev);
+    ring->next = (ring->next + 1) & 3;
+    return NO;
+}
+
+static _CREventRing g_pressedEvents;
+
+static void _cr_view_pressed_cb(GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data) {
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_pressedEvents)) return;
+    NSView *view = (__bridge NSView *)user_data;
+    guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
+    _CRViewMouseDown(view, btn, n_press, _cr_gesture_modifiers(GTK_GESTURE(gesture)),
+                     [view _windowPointFromGtkX:x y:y]);
+}
+
+static void _cr_forwarded_secondary_pressed_cb(GtkGestureClick *gesture, int n_press, double x, double y,
+                                               gpointer user_data) {
+    /* a view below the pointer with its own controller has handled it already */
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_pressedEvents)) return;
+    NSView *view = (__bridge NSView *)user_data;
+    GtkWidget *source = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
+    graphene_point_t in = GRAPHENE_POINT_INIT((float)x, (float)y), out;
+    if (!view->_gtkWidget || !gtk_widget_compute_point(source, view->_gtkWidget, &in, &out)) return;
+    NSEvent *ev = [[NSEvent alloc] init];
+    ev.type = NSEventTypeRightMouseDown;
+    ev.window = view.window;
+    ev.clickCount = (NSInteger)n_press;
+    ev.buttonNumber = 1;
+    ev.modifierFlags = _cr_gesture_modifiers(GTK_GESTURE(gesture));
+    ev.locationInWindow = [view _windowPointFromGtkX:out.x y:out.y];
+    _CRMouseLocation = ev.locationInWindow;
+    gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
+    [view rightMouseDown:ev];
+}
+
+void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget) {
+    GtkGesture *click = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), GDK_BUTTON_SECONDARY);
+    g_signal_connect(click, "pressed", G_CALLBACK(_cr_forwarded_secondary_pressed_cb), (__bridge void *)view);
+    gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(click));
+}
+
+static void _cr_view_released_cb(GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data) {
+    static _CREventRing g_releasedEvents;
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_releasedEvents)) return;
+    NSView *view = (__bridge NSView *)user_data;
+    guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
+    _CRViewMouseUp(view, btn, n_press, _cr_gesture_modifiers(GTK_GESTURE(gesture)),
+                   [view _windowPointFromGtkX:x y:y]);
+}
+
+static void _cr_view_drag_begin_cb(GtkGestureDrag *gesture, double start_x, double start_y, gpointer user_data) {
+    static _CREventRing g_dragBeginEvents;
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_dragBeginEvents)) return;
+    NSView *view = (__bridge NSView *)user_data;
+    view->_dragStartX = start_x;
+    view->_dragStartY = start_y;
+    view->_lastDragOffsetX = 0.0;
+    view->_lastDragOffsetY = 0.0;
+}
+
+static void _cr_view_drag_update_cb(GtkGestureDrag *gesture, double offset_x, double offset_y, gpointer user_data) {
+    static _CREventRing g_dragUpdateEvents;
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_dragUpdateEvents)) return;
+    NSView *view = (__bridge NSView *)user_data;
+    double curX = view->_dragStartX + offset_x;
+    double curY = view->_dragStartY + offset_y;
+    double dx = offset_x - view->_lastDragOffsetX;
+    double dy = offset_y - view->_lastDragOffsetY;
+    view->_lastDragOffsetX = offset_x;
+    view->_lastDragOffsetY = offset_y;
+    _CRViewMouseDragged(view, _cr_gesture_modifiers(GTK_GESTURE(gesture)), [view _windowPointFromGtkX:curX y:curY], dx, dy);
+}
+
+/* The click gesture can give up on a press that turns into a drag, and then never reports the release.
+   A tracking loop still needs its mouse up, so the drag gesture's end provides it. */
+static void _cr_view_drag_end_cb(GtkGestureDrag *gesture, double offset_x, double offset_y, gpointer user_data) {
+    static _CREventRing g_dragEndEvents;
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_dragEndEvents)) return;
+    NSView *view = (__bridge NSView *)user_data;
+    _CRPressedButtonsMask &= ~(NSUInteger)1; /* the drag gesture is the left button's: it is up */
+    if (g_trackingDepth <= 0) return;
+    NSEvent *ev = [[NSEvent alloc] init];
+    ev.window = view.window;
+    ev.type = NSEventTypeLeftMouseUp;
+    ev.locationInWindow = [view _windowPointFromGtkX:view->_dragStartX + offset_x y:view->_dragStartY + offset_y];
+    _CRMouseLocation = ev.locationInWindow;
+    _cr_queue_if_tracking(ev);
+}
+
+static void _cr_view_motion_cb(GtkEventControllerMotion *ctrl, double x, double y, gpointer user_data) {
+    static _CREventRing g_motionEvents;
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(ctrl), &g_motionEvents)) return;
+    NSView *view = (__bridge NSView *)user_data;
+    _CRViewMouseMoved(view, [view _windowPointFromGtkX:x y:y]);
+}
+
+static void _cr_view_enter_cb(GtkEventControllerMotion *ctrl, double x, double y, gpointer user_data) {
+    (void)ctrl;
+    NSView *view = (__bridge NSView *)user_data;
+    /* GTK reports top-edge entry at y = 0, which flips to y = height (just outside NSPointInRect) */
+    double h = view->_gtkWidget ? (double)gtk_widget_get_height(view->_gtkWidget) : 0.0;
+    double cy = (y <= 0.0 && h > 1.0) ? 0.5 : y;
+    _CRViewMouseEntered(view, [view _windowPointFromGtkX:x y:cy]);
+}
+
+static void _cr_view_leave_cb(GtkEventControllerMotion *ctrl, gpointer user_data) {
+    (void)ctrl;
+    _CRViewMouseExited((__bridge NSView *)user_data);
+}
+
+static gboolean _cr_view_scroll_cb(GtkEventControllerScroll *ctrl, double dx, double dy, gpointer user_data) {
+    static _CREventRing g_scrollEvents;
+    if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(ctrl), &g_scrollEvents)) return FALSE;
+    _CRViewScroll((__bridge NSView *)user_data, dx, dy);
+    return FALSE;
+}
+
 static gboolean _cr_view_key_pressed_cb(GtkEventControllerKey *ctrl, guint keyval, guint keycode,
                                         GdkModifierType state, gpointer user_data) {
     static _CREventRing g_keyPressedEvents;
     if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(ctrl), &g_keyPressedEvents)) return FALSE;
-    NSView *view = (__bridge NSView *)user_data;
-    /* As in AppKit, a keyDown: that does not hand the event on (to super or the next responder) consumes it; one that
-       does, with nobody taking it, leaves it to GTK's default handling: focus navigation with Tab and the arrows,
-       the default button, and so on. */
-    g_cr_key_down_unhandled = NO;
-    [view keyDown:_cr_make_key_event(NSEventTypeKeyDown, keyval, keycode, state)];
-    BOOL unhandled = g_cr_key_down_unhandled;
-    g_cr_key_down_unhandled = NO;
-    return unhandled ? FALSE : TRUE;
+    return _CRViewKeyDown((__bridge NSView *)user_data, keyval, keycode, state) ? TRUE : FALSE;
 }
 
 static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, guint keycode,
                                      GdkModifierType state, gpointer user_data) {
     static _CREventRing g_keyReleasedEvents;
     if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(ctrl), &g_keyReleasedEvents)) return;
-    NSView *view = (__bridge NSView *)user_data;
-    [view keyUp:_cr_make_key_event(NSEventTypeKeyUp, keyval, keycode, state)];
+    _CRViewKeyUp((__bridge NSView *)user_data, keyval, keycode, state);
 }
-#else /* CR-GTK3-STUB (6.1: the input router of the toplevel) */
-/* A view gets no mouse, motion, scroll or key events from GTK 3: the callbacks above need per-view controllers, which a
-   windowless widget cannot have. Controls which are native widgets (buttons, entries, lists, scales) work through GTK
-   itself. */
+#else
+/* GTK 3: a windowless view widget gets no events from GTK; the input router of the toplevel (gtk3/CRInput.m) finds the
+   view by hit testing and gives the event to it. A secondary click on a native widget which belongs to a view (the
+   rows of a table, an image view's drawing area) is hit tested like any other, so there is nothing to forward. */
 void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget) {
-    (void)view; (void)widget; /* the secondary click of a native widget does not show the view's context menu yet */
+    (void)view; (void)widget;
 }
 #endif
 
@@ -3201,24 +3256,23 @@ static NSButton *_cr_find_key_button(NSView *root, NSString *key) {
     return nil;
 }
 
-#if CR_GTK == 4
 /* Input to the window: the key equivalents and the Escape and Return buttons, and the press which -sendEvent: sees
-   first. On GTK 3 the toplevel's input router does these (plan item 6.1, see the CR-GTK3-STUB in the window init). */
+   first. The same code for both backends: GTK 4 calls it from controllers of the toplevel (below), GTK 3 from its
+   input router (gtk3/CRInput.m). */
 
 extern BOOL _CRPerformMenuKeyEquivalent(guint keyval, guint state);
 extern BOOL _CRRunLocalKeyMonitors(NSEvent *event);
 
 /* Escape presses the button whose key equivalent is Escape (Cancel), Return the default button */
-static gboolean _cr_window_key_cb(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state, gpointer user_data) {
+BOOL _CRWindowKeyPressed(NSWindow *window, GtkWidget *focus, guint keyval, guint keycode, GdkModifierType state) {
     /* local event monitors see the key first (a shortcut field that records the next key pressed) */
     BOOL modifierOnly = (keyval >= GDK_KEY_Shift_L && keyval <= GDK_KEY_Hyper_R) || keyval == GDK_KEY_ISO_Level3_Shift;
-    if (!modifierOnly && _CRRunLocalKeyMonitors(_cr_make_key_event(NSEventTypeKeyDown, keyval, keycode, state))) {
-        return TRUE;
+    if (!modifierOnly && _CRRunLocalKeyMonitors(_CRMakeKeyEvent(NSEventTypeKeyDown, keyval, keycode, state))) {
+        return YES;
     }
     if (state & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK)) {
         /* Key equivalents of the main menu (Command is Control here). The editing keys stay with a text field or
            text view that has the focus: they do their own cut, copy, paste, select all and undo. */
-        GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c))));
         BOOL editing = NO;
         for (GtkWidget *p = focus; p; p = gtk_widget_get_parent(p)) {
             if (GTK_IS_EDITABLE(p) || GTK_IS_TEXT_VIEW(p)) { editing = YES; break; }
@@ -3230,12 +3284,10 @@ static gboolean _cr_window_key_cb(GtkEventControllerKey *c, guint keyval, guint 
         if (editing && editingKey) return FALSE;
         return _CRPerformMenuKeyEquivalent(keyval, state) ? TRUE : FALSE;
     }
-    NSWindow *window = (__bridge NSWindow *)user_data;
     NSString *key = nil;
     if (keyval == GDK_KEY_Escape) key = @"\033";
     else if (keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter) key = @"\r";
     if (!key) return FALSE;
-    GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c))));
     for (GtkWidget *p = focus; p; p = gtk_widget_get_parent(p)) {
         /* A popover which is open (a drop down list) closes itself on these keys, not the window under it */
         if (GTK_IS_POPOVER(p)) return FALSE;
@@ -3254,33 +3306,45 @@ static gboolean _cr_window_key_cb(GtkEventControllerKey *c, guint keyval, guint 
 /* Mouse presses on the window pass through -[NSWindow sendEvent:] first, as in AppKit. If a window
    subclass intercepts the event without calling [super sendEvent:], the GTK sequence is claimed so child
    widgets do not also act on it. */
-static void _cr_window_pressed_cb(GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data) {
-    NSWindow *win = (__bridge NSWindow *)user_data;
-    guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
+BOOL _CRWindowSendMouseDown(NSWindow *win, guint btn, int nPress, NSEventModifierFlags flags, NSPoint point) {
     NSEvent *ev = [[NSEvent alloc] init];
     ev.window = win;
-    ev.clickCount = (NSInteger)n_press;
+    ev.clickCount = (NSInteger)nPress;
     ev.buttonNumber = _cr_button_number(btn);
-    ev.modifierFlags = _cr_gesture_modifiers(GTK_GESTURE(gesture));
+    ev.modifierFlags = flags;
     if (btn == 3) ev.type = NSEventTypeRightMouseDown;
     else if (btn == 1) ev.type = NSEventTypeLeftMouseDown;
     else ev.type = NSEventTypeOtherMouseDown;
-
-    GtkWidget *contentWidget = win->_contentView ? [win->_contentView _gtkWidget] : NULL;
-    graphene_point_t in = GRAPHENE_POINT_INIT((float)x, (float)y), out;
-    if (win->_gtkWindow && contentWidget && gtk_widget_compute_point(win->_gtkWindow, contentWidget, &in, &out)) {
-        ev.locationInWindow = NSMakePoint(out.x, (CGFloat)gtk_widget_get_height(contentWidget) - out.y);
-    } else {
-        int wh = win->_gtkWindow ? gtk_widget_get_height(win->_gtkWindow) : 0;
-        ev.locationInWindow = NSMakePoint(x, (CGFloat)wh - y);
-    }
+    ev.locationInWindow = point;
 
     BOOL prev = win->_sendEventForwardedToSuper;
     win->_sendEventForwardedToSuper = NO;
     [win sendEvent:ev];
     BOOL forwarded = win->_sendEventForwardedToSuper;
     win->_sendEventForwardedToSuper = prev;
-    if (!forwarded) {
+    return forwarded;
+}
+
+#if CR_GTK == 4
+static gboolean _cr_window_key_cb(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state, gpointer user_data) {
+    NSWindow *window = (__bridge NSWindow *)user_data;
+    GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c))));
+    return _CRWindowKeyPressed(window, focus, keyval, keycode, state) ? TRUE : FALSE;
+}
+
+static void _cr_window_pressed_cb(GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data) {
+    NSWindow *win = (__bridge NSWindow *)user_data;
+    guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
+    NSPoint point;
+    GtkWidget *contentWidget = win->_contentView ? [win->_contentView _gtkWidget] : NULL;
+    graphene_point_t in = GRAPHENE_POINT_INIT((float)x, (float)y), out;
+    if (win->_gtkWindow && contentWidget && gtk_widget_compute_point(win->_gtkWindow, contentWidget, &in, &out)) {
+        point = NSMakePoint(out.x, (CGFloat)gtk_widget_get_height(contentWidget) - out.y);
+    } else {
+        int wh = win->_gtkWindow ? gtk_widget_get_height(win->_gtkWindow) : 0;
+        point = NSMakePoint(x, (CGFloat)wh - y);
+    }
+    if (!_CRWindowSendMouseDown(win, btn, n_press, _cr_gesture_modifiers(GTK_GESTURE(gesture)), point)) {
         gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
     }
 }
@@ -3429,9 +3493,12 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
             gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(winClick), GTK_PHASE_CAPTURE);
             g_signal_connect(winClick, "pressed", G_CALLBACK(_cr_window_pressed_cb), (__bridge void *)self);
             gtk_widget_add_controller(_gtkWindow, GTK_EVENT_CONTROLLER(winClick));
-#else /* CR-GTK3-STUB (6.1: input router, 6.4: focus tracking) */
-            /* No key equivalents, no Escape and Return buttons, no -sendEvent: for presses and no first responder
-               which follows the GTK focus (makeFirstResponder: still moves the focus). */
+#else
+            /* One input router on the toplevel: mouse, scroll and keys for the views, the key equivalents, the Escape
+               and Return buttons and -sendEvent: for presses (gtk3/CRInput.m). CR-GTK3-STUB (6.4): the first responder
+               does not follow the GTK focus yet (makeFirstResponder: moves the focus, a click on a view makes it the
+               first responder). */
+            _cr_input_install_window(_gtkWindow, (__bridge void *)self);
 #endif
 
             g_signal_connect(_gtkWindow, "destroy", G_CALLBACK(_cr_window_destroy_cb), (__bridge void *)self);

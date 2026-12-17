@@ -41,6 +41,16 @@ extern gboolean _cr_view_widget_is_view(GtkWidget *widget);
    Take it out again with _cr_gtk_unparent. */
 extern void _cr_view_widget_add(GtkWidget *widget, GtkWidget *child);
 
+/* --- Input ---
+   GTK 4: every view widget has its own event controllers (NSView.m). GTK 3: a windowless widget gets no events, so one
+   router per toplevel (gtk3/CRInput.m) hit tests the views and calls the same dispatch bodies (_CRView* in
+   _CRAppKitInternal.h). */
+#if CR_GTK == 3
+/* Installs the router on the toplevel of an NSWindow; objc_window is the NSWindow (unretained). It is the data of the
+   router's signal handlers, so _CRDisconnectWidgetSignals(toplevel, window) takes them away. */
+extern void _cr_input_install_window(GtkWidget *toplevel, void *objc_window);
+#endif
+
 /* Implemented by NSView.m, for the backend's entry points */
 
 extern GtkSizeRequestMode _cr_al_get_request_mode_impl(GtkWidget *widget);

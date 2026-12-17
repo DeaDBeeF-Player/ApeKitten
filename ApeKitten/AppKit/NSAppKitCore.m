@@ -79,6 +79,8 @@ BOOL _CRRunLocalKeyMonitors(NSEvent *event) {
 
 /* Set when a key press reached the end of the responder chain in NSResponder's keyDown: (see _CRView's key handler) */
 BOOL g_cr_key_down_unhandled = NO;
+/* The same for mouseDown:, rightMouseDown: and scrollWheel: (GTK 3 lets the native widgets have what nobody took) */
+BOOL g_cr_mouse_unhandled = NO;
 
 @implementation NSResponder
 
@@ -89,6 +91,7 @@ BOOL g_cr_key_down_unhandled = NO;
 - (void)mouseDown:(NSEvent *)event {
     NSResponder *next = self.nextResponder;
     if (next) [next mouseDown:event];
+    else g_cr_mouse_unhandled = YES;
 }
 - (void)mouseUp:(NSEvent *)event {
     NSResponder *next = self.nextResponder;
@@ -113,6 +116,7 @@ BOOL g_cr_key_down_unhandled = NO;
 - (void)rightMouseDown:(NSEvent *)event {
     NSResponder *next = self.nextResponder;
     if (next) [next rightMouseDown:event];
+    else g_cr_mouse_unhandled = YES;
 }
 - (void)rightMouseUp:(NSEvent *)event {
     NSResponder *next = self.nextResponder;
@@ -121,6 +125,7 @@ BOOL g_cr_key_down_unhandled = NO;
 - (void)scrollWheel:(NSEvent *)event {
     NSResponder *next = self.nextResponder;
     if (next) [next scrollWheel:event];
+    else g_cr_mouse_unhandled = YES;
 }
 - (void)keyDown:(NSEvent *)event {
     NSResponder *next = self.nextResponder;
@@ -174,7 +179,16 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
 - (void)performClick:(id)sender {
     (void)sender;
     GtkWidget *w = [self _gtkWidget];
-    if (w && gtk_widget_is_sensitive(w)) gtk_widget_activate(w);
+    if (!w || !gtk_widget_is_sensitive(w)) return;
+#if CR_GTK == 3
+    /* GTK 3 activates a button with a 250 ms timeout (to show it pressed), and returns at once: AppKit's click has
+       been performed when performClick: returns */
+    if (GTK_IS_BUTTON(w)) {
+        gtk_button_clicked(GTK_BUTTON(w));
+        return;
+    }
+#endif
+    gtk_widget_activate(w);
 }
 
 /* The circular bezel is a round button (GTK's "circular" style, sized by the program's constraints) */
@@ -304,10 +318,12 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
         _isCheckbox = YES;
         if (_gtkWidget) {
             g_signal_handlers_disconnect_by_data(_gtkWidget, (__bridge void *)self);
+            g_object_set_data(G_OBJECT(_gtkWidget), "cr-nsview", NULL);
             g_object_unref(_gtkWidget);
         }
         _gtkWidget = [self _createGtkWidget];
         g_object_ref_sink(_gtkWidget);
+        g_object_set_data(G_OBJECT(_gtkWidget), "cr-nsview", (__bridge void *)self);
         if (_title) {
             [self _setCheckboxTitle:[_title UTF8String] onWidget:_gtkWidget];
         }

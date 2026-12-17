@@ -1,0 +1,445 @@
+/*
+ * CRInput.m (GTK 3): the input router of a toplevel. The GTK 4 counterpart is the per-view controllers in NSView.m.
+ *
+ * A GTK 3 view widget has no GdkWindow, so GTK never sends it a pointer event (plan apekitten-gtk3, experiment E1), and
+ * a capture phase controller only runs on the toplevel. So every NSWindow gets one set of capture phase controllers on
+ * its GtkWindow (E1b): press and release (a multi press gesture for any button, and a drag gesture, whose end always
+ * comes), motion, scroll and keys. For a pointer event the router
+ *   1. asks the window (-sendEvent:) about a press, as the GTK 4 window controller does;
+ *   2. looks at the widget under the pointer: a native control with a window of its own (button, entry, scale,
+ *      scrollbar, notebook tab) keeps the event, it is not taken from GTK (E1b: claiming a sequence suppresses the
+ *      widget's own handling, not claiming leaves it alone);
+ *   3. finds the NSView under the pointer (the deepest widget, the view widget around it, -[NSView hitTest:]) and gives
+ *      the event to it through the same _CRView* functions the GTK 4 callbacks use (NSView.m);
+ *   4. claims the GTK sequence only if a responder took the event (a mouseDown: which does not hand it on to super),
+ *      so that a view which does nothing with a click leaves it to the native widgets behind it (the rows of a table).
+ * After a press the same view gets the drag and the release, wherever the pointer goes (AppKit's mouse down view).
+ * Keys: the window's key equivalents and Escape/Return buttons first (as the GTK 4 toplevel controller), then the
+ * view which has the keyboard focus; a focused native widget (entry, text view, button, list) has the key before the
+ * views, so typing into a text field is left alone: its views see what it did not use, in the bubble phase.
+ */
+#import <AppKit/AppKit.h>
+#import "../_CRAppKitInternal.h"
+
+@interface _CRInputRouter : NSObject {
+@public
+    __weak NSWindow *window;
+    GtkWidget *toplevel;          /* unretained: the router is kept by the toplevel */
+    NSView *pressView;            /* the view which got the mouse down which has not been released yet */
+    guint pressButton;
+    BOOL pressActive;
+    double dragX, dragY;          /* toplevel coordinates of the last drag event */
+    double lastX, lastY;          /* of the last motion */
+    NSMutableArray<NSView *> *hover; /* the views the pointer is over, innermost first */
+    char *cursorName;             /* the cursor now set on the toplevel's window, NULL for the default one */
+}
+@end
+
+@implementation _CRInputRouter
+- (void)dealloc {
+    g_free(cursorName);
+}
+@end
+
+static void _cr_router_release_cb(gpointer data) {
+    (void)CFBridgingRelease(data);
+}
+
+static _CRInputRouter *_cr_router_for(GtkWidget *toplevel) {
+    return toplevel ? (__bridge _CRInputRouter *)g_object_get_data(G_OBJECT(toplevel), "cr-input-router") : nil;
+}
+
+/* The NSWindow of the signal data, and its router, or nil when the window is going away */
+static _CRInputRouter *_cr_router_of(gpointer data) {
+    NSWindow *win = (__bridge NSWindow *)data;
+    GtkWidget *tl = win ? [win _gtkWindowWidget] : NULL;
+    return _cr_router_for(tl);
+}
+
+/* --- What is under the pointer --- */
+
+static void _cr_router_collect(GtkWidget *child, gpointer data) {
+    g_ptr_array_add((GPtrArray *)data, child);
+}
+
+/* The deepest visible widget at a point given in the coordinates of w. Children are tried from the last one (the
+   topmost: a container draws them in order) and include the internal ones (scrollbars, notebook tabs). */
+static GtkWidget *_cr_router_deepest(GtkWidget *w, int x, int y) {
+    if (!GTK_IS_CONTAINER(w)) return w;
+    GPtrArray *children = g_ptr_array_new();
+    gtk_container_forall(GTK_CONTAINER(w), _cr_router_collect, children);
+    GtkWidget *found = NULL;
+    for (guint i = children->len; i > 0 && !found; i--) {
+        GtkWidget *c = g_ptr_array_index(children, i - 1);
+        if (!gtk_widget_get_visible(c) || !gtk_widget_get_child_visible(c) || !gtk_widget_get_mapped(c)) continue;
+        int cx, cy;
+        if (!gtk_widget_translate_coordinates(w, c, x, y, &cx, &cy)) continue;
+        if (cx < 0 || cy < 0 || cx >= gtk_widget_get_allocated_width(c) || cy >= gtk_widget_get_allocated_height(c)) continue;
+        found = _cr_router_deepest(c, cx, cy);
+    }
+    g_ptr_array_unref(children);
+    return found ? found : w;
+}
+
+/* The view whose widget is a view widget (the default widget of an NSView, which hosts subviews), or nil */
+static NSView *_cr_router_view_of_widget(GtkWidget *w) {
+    if (!_cr_view_widget_is_view(w)) return nil;
+    return (__bridge NSView *)((_CRAutoLayoutGtkWidget *)w)->objc_container;
+}
+
+/* The NSView which has this widget, of any kind (a button, a table), or nil */
+static NSView *_cr_router_any_view_of_widget(GtkWidget *w) {
+    return (__bridge NSView *)g_object_get_data(G_OBJECT(w), "cr-nsview");
+}
+
+/* The views around the widget d from the innermost outwards: every NSView whose widget is d or above it
+   (customOnly: those with a view widget, which are the ones that get entered and exited) */
+static NSMutableArray<NSView *> *_cr_router_view_chain(GtkWidget *d, BOOL customOnly) {
+    NSMutableArray<NSView *> *chain = [NSMutableArray array];
+    for (GtkWidget *w = d; w; w = gtk_widget_get_parent(w)) {
+        NSView *v = customOnly ? _cr_router_view_of_widget(w) : _cr_router_any_view_of_widget(w);
+        if (v) [chain addObject:v];
+    }
+    return chain;
+}
+
+/* The event's widget is the one which owns the GdkWindow the event came to. A widget without a window of its own (the
+   views, labels, boxes) never is; the types below have a window but only paint (they are of no concern to the router) */
+static BOOL _cr_router_passes_events(GtkWidget *e) {
+    return GTK_IS_WINDOW(e) || GTK_IS_VIEWPORT(e) || GTK_IS_SCROLLED_WINDOW(e) || GTK_IS_LIST_BOX(e) ||
+           GTK_IS_LIST_BOX_ROW(e) || GTK_IS_DRAWING_AREA(e) || GTK_IS_EVENT_BOX(e) || GTK_IS_BOX(e) ||
+           GTK_IS_GRID(e) || GTK_IS_FIXED(e) || GTK_IS_IMAGE(e) || GTK_IS_LABEL(e) || GTK_IS_SEPARATOR(e) ||
+           GTK_IS_OVERLAY(e) || _cr_view_widget_is_view(e);
+}
+
+/* Whether a view is in front of the widget which owns the event's window: the widget is one which passes events on,
+   or a view widget lies between the deepest widget d and it (a page of a notebook, the content of a popover). A native
+   control, a button or an entry or a scale or a scrollbar, is not behind a view: it keeps the event. */
+static BOOL _cr_router_view_in_front(GtkWidget *e, GtkWidget *d) {
+    if (!e || _cr_router_passes_events(e)) return YES;
+    for (GtkWidget *w = d; w && w != e; w = gtk_widget_get_parent(w)) {
+        if (_cr_view_widget_is_view(w)) return YES;
+        if (gtk_widget_get_parent(w) == NULL) return NO; /* e is not above d */
+    }
+    return NO;
+}
+
+/* The widget whose window the current event is for, or NULL */
+static GtkWidget *_cr_router_event_widget(void) {
+    GdkEvent *ev = gtk_get_current_event();
+    GtkWidget *e = ev ? gtk_get_event_widget(ev) : NULL;
+    if (ev) gdk_event_free(ev);
+    return e;
+}
+
+/* The view under a point of the toplevel, with the view widget around the deepest widget there (the view the router
+   starts at), and the deepest widget. NULL when no view is there. */
+static NSView *_cr_router_hit(_CRInputRouter *r, double x, double y, GtkWidget **deepest) {
+    GtkWidget *d = _cr_router_deepest(r->toplevel, (int)x, (int)y);
+    if (deepest) *deepest = d;
+    /* The view to ask: the one whose view widget is the innermost around the deepest widget (as in GTK 4, where its
+       controllers get the event, a native widget below it has none), else the outermost view there is (a table which is
+       the content view of a window). hitTest: finds the view below it, if there is one. */
+    NSMutableArray<NSView *> *chain = _cr_router_view_chain(d, NO);
+    NSView *c = _cr_router_view_chain(d, YES).firstObject;
+    if (!c) c = chain.lastObject;
+    if (!c) return nil;
+    /* hitTest: takes the point in the superview of the view (its own space, if it has none) */
+    NSView *sv = c->_superview;
+    GtkWidget *svw = sv ? [sv _gtkWidget] : NULL;
+    GtkWidget *cw = [c _gtkWidget];
+    int gx, gy;
+    NSPoint p;
+    if (svw && gtk_widget_translate_coordinates(r->toplevel, svw, (int)x, (int)y, &gx, &gy)) {
+        p = NSMakePoint(gx, [sv isFlipped] ? gy : _cr_gtk_height(svw) - gy);
+    } else if (cw && gtk_widget_translate_coordinates(r->toplevel, cw, (int)x, (int)y, &gx, &gy)) {
+        p = NSMakePoint(gx, [c isFlipped] ? gy : _cr_gtk_height(cw) - gy);
+    } else {
+        return c;
+    }
+    NSView *hit = [c hitTest:p];
+    return hit ? hit : c;
+}
+
+/* A point of the toplevel in window coordinates of the NSWindow (the content view's origin, Y up) */
+static NSPoint _cr_router_window_point(_CRInputRouter *r, double x, double y) {
+    NSView *content = r->window.contentView;
+    GtkWidget *root = content ? [content _gtkWidget] : NULL;
+    int cx, cy;
+    if (root && gtk_widget_translate_coordinates(r->toplevel, root, (int)x, (int)y, &cx, &cy)) {
+        return NSMakePoint(cx, (CGFloat)_cr_gtk_height(root) - cy);
+    }
+    return NSMakePoint(x, (CGFloat)gtk_widget_get_allocated_height(r->toplevel) - y);
+}
+
+static NSEventModifierFlags _cr_router_flags(void) {
+    GdkModifierType state = 0;
+    gtk_get_current_event_state(&state);
+    return _CRModifierFlagsFromGdk(state);
+}
+
+/* --- The pointer shape --- */
+
+/* The cursor a widget asks for with _cr_gtk_set_cursor (kept on the widget), or that of the nearest ancestor which has one */
+static const char *_cr_router_cursor_for(GtkWidget *d) {
+    for (GtkWidget *w = d; w; w = gtk_widget_get_parent(w)) {
+        const char *name = g_object_get_data(G_OBJECT(w), "cr-cursor-name");
+        if (name) return name;
+    }
+    return NULL;
+}
+
+static void _cr_router_set_cursor(_CRInputRouter *r, const char *name) {
+    if (g_strcmp0(r->cursorName, name) == 0) return;
+    GdkWindow *gw = gtk_widget_get_window(r->toplevel);
+    if (!gw) return;
+    GdkCursor *cursor = name ? gdk_cursor_new_from_name(gdk_window_get_display(gw), name) : NULL;
+    gdk_window_set_cursor(gw, cursor);
+    if (cursor) g_object_unref(cursor);
+    g_free(r->cursorName);
+    r->cursorName = g_strdup(name);
+}
+
+/* --- Mouse buttons --- */
+
+static void _cr_router_pressed_cb(GtkGestureMultiPress *gesture, gint n_press, gdouble x, gdouble y, gpointer data) {
+    _CRInputRouter *r = _cr_router_of(data);
+    if (!r) return;
+    NSWindow *win = r->window;
+    guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
+    NSEventModifierFlags flags = _cr_router_flags();
+    NSPoint point = _cr_router_window_point(r, x, y);
+
+    /* the window sees every press first; a window subclass which swallows it takes it from everybody */
+    if (win && !_CRWindowSendMouseDown(win, btn, n_press, flags, point)) {
+        gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
+        return;
+    }
+    GtkWidget *d = NULL;
+    NSView *hit = _cr_router_hit(r, x, y, &d);
+    if (!hit || !_cr_router_view_in_front(_cr_router_event_widget(), d)) return;
+
+    /* a click on a view (not on a native widget, which takes the focus by itself) makes it the first responder and puts
+       the keyboard focus there */
+    NSView *focusView = _cr_router_view_chain(d, NO).firstObject;
+    if (win && focusView && _cr_view_widget_is_view([focusView _gtkWidget]) && win.firstResponder != focusView) {
+        [win makeFirstResponder:focusView];
+    }
+
+    r->pressView = hit;
+    r->pressButton = btn;
+    r->pressActive = YES;
+    r->dragX = x;
+    r->dragY = y;
+    BOOL taken = _CRViewMouseDown(hit, btn, n_press, flags, point);
+    if (taken) gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
+}
+
+/* The end of a press: the release goes to the view which got the press, wherever the pointer is now */
+static void _cr_router_finish_press(_CRInputRouter *r, guint btn, int nPress, double x, double y) {
+    if (!r->pressActive || r->pressButton != btn) return;
+    NSView *view = r->pressView;
+    r->pressActive = NO;
+    r->pressView = nil;
+    if (view) _CRViewMouseUp(view, btn, nPress, _cr_router_flags(), _cr_router_window_point(r, x, y));
+}
+
+static void _cr_router_released_cb(GtkGestureMultiPress *gesture, gint n_press, gdouble x, gdouble y, gpointer data) {
+    _CRInputRouter *r = _cr_router_of(data);
+    if (!r) return;
+    _cr_router_finish_press(r, gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture)), n_press, x, y);
+}
+
+/* The multi press gesture gives up on a press that turns into a drag and then reports no release; the drag gesture
+   always ends with the button */
+static void _cr_router_drag_end_cb(GtkGestureDrag *gesture, gdouble ox, gdouble oy, gpointer data) {
+    _CRInputRouter *r = _cr_router_of(data);
+    if (!r || !r->pressActive) return;
+    double sx = 0, sy = 0;
+    gtk_gesture_drag_get_start_point(gesture, &sx, &sy);
+    _cr_router_finish_press(r, gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture)), 1, sx + ox, sy + oy);
+}
+
+/* --- Motion --- */
+
+/* The views the pointer entered and left since the last motion */
+static void _cr_router_update_hover(_CRInputRouter *r, NSMutableArray<NSView *> *now, NSPoint point) {
+    NSArray<NSView *> *before = r->hover;
+    for (NSView *v in before) {
+        if (![now containsObject:v]) _CRViewMouseExited(v);
+    }
+    for (NSUInteger i = now.count; i > 0; i--) { /* the outermost first */
+        NSView *v = now[i - 1];
+        if (![before containsObject:v]) _CRViewMouseEntered(v, point);
+    }
+    r->hover = now;
+}
+
+static void _cr_router_motion_cb(GtkEventControllerMotion *ctrl, gdouble x, gdouble y, gpointer data) {
+    (void)ctrl;
+    _CRInputRouter *r = _cr_router_of(data);
+    if (!r) return;
+    r->lastX = x;
+    r->lastY = y;
+    GdkModifierType state = 0;
+    gtk_get_current_event_state(&state);
+    NSPoint point = _cr_router_window_point(r, x, y);
+
+    if (r->pressActive) {
+        guint mask = r->pressButton == 1 ? GDK_BUTTON1_MASK : r->pressButton == 2 ? GDK_BUTTON2_MASK : GDK_BUTTON3_MASK;
+        if (!(state & mask)) {
+            /* the button went up without a release reaching us (a grab elsewhere): end the press here */
+            _cr_router_finish_press(r, r->pressButton, 1, x, y);
+        } else {
+            if (r->pressButton == 1 && r->pressView) {
+                NSView *view = r->pressView;
+                double dx = x - r->dragX, dy = y - r->dragY;
+                r->dragX = x;
+                r->dragY = y;
+                _CRViewMouseDragged(view, _CRModifierFlagsFromGdk(state), point, dx, dy);
+            }
+            return;
+        }
+    }
+
+    GtkWidget *d = NULL;
+    NSView *hit = _cr_router_hit(r, x, y, &d);
+    _cr_router_update_hover(r, d ? _cr_router_view_chain(d, YES) : [NSMutableArray array], point);
+    if (hit) _CRViewMouseMoved(hit, point);
+    /* the views may have changed the cursor they ask for, in mouseMoved: */
+    _cr_router_set_cursor(r, d ? _cr_router_cursor_for(d) : NULL);
+}
+
+static void _cr_router_leave_cb(GtkEventControllerMotion *ctrl, gpointer data) {
+    (void)ctrl;
+    _CRInputRouter *r = _cr_router_of(data);
+    if (!r) return;
+    /* leaving into a native child with a window of its own is no leaving of the toplevel */
+    GdkEvent *ev = gtk_get_current_event();
+    BOOL inferior = ev && (ev->type == GDK_LEAVE_NOTIFY) && ev->crossing.detail == GDK_NOTIFY_INFERIOR;
+    if (ev) gdk_event_free(ev);
+    if (inferior || r->pressActive) return;
+    _cr_router_update_hover(r, [NSMutableArray array], NSZeroPoint);
+    _cr_router_set_cursor(r, NULL);
+}
+
+/* --- Scroll --- */
+
+static void _cr_router_scroll_cb(GtkEventControllerScroll *ctrl, gdouble dx, gdouble dy, gpointer data) {
+    (void)ctrl;
+    _CRInputRouter *r = _cr_router_of(data);
+    if (!r) return;
+    GdkWindow *gw = gtk_widget_get_window(r->toplevel);
+    if (!gw) return;
+    /* the scroll controller does not say where: the root coordinates of the event, in the toplevel's window */
+    int ix = 0, iy = 0;
+    GdkEvent *ev = gtk_get_current_event();
+    double rx, ry;
+    if (ev && gdk_event_get_root_coords(ev, &rx, &ry)) {
+        int ox = 0, oy = 0;
+        gdk_window_get_origin(gw, &ox, &oy);
+        ix = (int)(rx - ox);
+        iy = (int)(ry - oy);
+    } else {
+        GdkSeat *seat = gdk_display_get_default_seat(gdk_window_get_display(gw));
+        gdk_window_get_device_position(gw, gdk_seat_get_pointer(seat), &ix, &iy, NULL);
+    }
+    if (ev) gdk_event_free(ev);
+    GtkWidget *d = NULL;
+    NSView *hit = _cr_router_hit(r, ix, iy, &d);
+    if (!hit || !_cr_router_view_in_front(_cr_router_event_widget(), d)) return;
+    _CRViewScroll(hit, dx, dy);
+}
+
+/* --- Keys --- */
+
+/* The view which has the keyboard focus, if the focus is on a view widget itself */
+static NSView *_cr_router_focus_view(GtkWidget *toplevel) {
+    GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(toplevel));
+    return focus ? _cr_router_view_of_widget(focus) : nil;
+}
+
+/* The nearest view around a native widget which has the focus */
+static NSView *_cr_router_focus_ancestor_view(GtkWidget *toplevel) {
+    GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(toplevel));
+    for (GtkWidget *w = focus; w; w = gtk_widget_get_parent(w)) {
+        NSView *v = _cr_router_view_of_widget(w);
+        if (v) return v;
+    }
+    return nil;
+}
+
+/* Capture: the window's own keys, then a focused view. A focused native widget has the key first (bubble phase). */
+static gboolean _cr_router_key_pressed_cb(GtkEventControllerKey *ctrl, guint keyval, guint keycode,
+                                          GdkModifierType state, gpointer data) {
+    (void)ctrl;
+    _CRInputRouter *r = _cr_router_of(data);
+    if (!r || !r->window) return FALSE;
+    GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(r->toplevel));
+    if (_CRWindowKeyPressed(r->window, focus, keyval, keycode, state)) return TRUE;
+    NSView *view = _cr_router_focus_view(r->toplevel);
+    if (view) return _CRViewKeyDown(view, keyval, keycode, state) ? TRUE : FALSE;
+    return FALSE;
+}
+
+static gboolean _cr_router_key_pressed_bubble_cb(GtkEventControllerKey *ctrl, guint keyval, guint keycode,
+                                                 GdkModifierType state, gpointer data) {
+    (void)ctrl;
+    _CRInputRouter *r = _cr_router_of(data);
+    if (!r || _cr_router_focus_view(r->toplevel)) return FALSE; /* a focused view had its chance already */
+    NSView *view = _cr_router_focus_ancestor_view(r->toplevel);
+    if (view) return _CRViewKeyDown(view, keyval, keycode, state) ? TRUE : FALSE;
+    return FALSE;
+}
+
+static void _cr_router_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, guint keycode,
+                                       GdkModifierType state, gpointer data) {
+    (void)ctrl;
+    _CRInputRouter *r = _cr_router_of(data);
+    if (!r) return;
+    NSView *view = _cr_router_focus_view(r->toplevel);
+    if (!view) view = _cr_router_focus_ancestor_view(r->toplevel);
+    if (view) _CRViewKeyUp(view, keyval, keycode, state);
+}
+
+/* --- Installation --- */
+
+void _cr_input_install_window(GtkWidget *toplevel, void *objc_window) {
+    if (!toplevel || g_object_get_data(G_OBJECT(toplevel), "cr-input-router")) return;
+    _CRInputRouter *r = [[_CRInputRouter alloc] init];
+    r->window = (__bridge NSWindow *)objc_window;
+    r->toplevel = toplevel;
+    r->hover = [NSMutableArray array];
+    g_object_set_data_full(G_OBJECT(toplevel), "cr-input-router", (void *)CFBridgingRetain(r), _cr_router_release_cb);
+
+    gtk_widget_add_events(toplevel, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK |
+                                    GDK_BUTTON_MOTION_MASK | GDK_ENTER_NOTIFY_MASK | GDK_LEAVE_NOTIFY_MASK |
+                                    GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK | GDK_KEY_PRESS_MASK |
+                                    GDK_KEY_RELEASE_MASK);
+
+    GtkGesture *click = _cr_gtk_add_click(toplevel, 0, GTK_PHASE_CAPTURE);
+    g_signal_connect(click, "pressed", G_CALLBACK(_cr_router_pressed_cb), objc_window);
+    g_signal_connect(click, "released", G_CALLBACK(_cr_router_released_cb), objc_window);
+
+    GtkGesture *drag = gtk_gesture_drag_new(toplevel);
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(drag), 0);
+    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(drag), GTK_PHASE_CAPTURE);
+    _cr_gtk_keep_controller(toplevel, drag);
+    g_signal_connect(drag, "drag-end", G_CALLBACK(_cr_router_drag_end_cb), objc_window);
+
+    GtkEventController *motion = gtk_event_controller_motion_new(toplevel);
+    gtk_event_controller_set_propagation_phase(motion, GTK_PHASE_CAPTURE);
+    _cr_gtk_keep_controller(toplevel, motion);
+    g_signal_connect(motion, "motion", G_CALLBACK(_cr_router_motion_cb), objc_window);
+    g_signal_connect(motion, "leave", G_CALLBACK(_cr_router_leave_cb), objc_window);
+
+    GtkEventController *scroll = _cr_gtk_add_scroll(toplevel, (GtkEventControllerScrollFlags)(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES), GTK_PHASE_CAPTURE);
+    g_signal_connect(scroll, "scroll", G_CALLBACK(_cr_router_scroll_cb), objc_window);
+
+    GtkEventController *keys = _cr_gtk_add_key(toplevel, GTK_PHASE_CAPTURE);
+    g_signal_connect(keys, "key-pressed", G_CALLBACK(_cr_router_key_pressed_cb), objc_window);
+    g_signal_connect(keys, "key-released", G_CALLBACK(_cr_router_key_released_cb), objc_window);
+
+    GtkEventController *keysAfter = _cr_gtk_add_key(toplevel, GTK_PHASE_BUBBLE);
+    g_signal_connect(keysAfter, "key-pressed", G_CALLBACK(_cr_router_key_pressed_bubble_cb), objc_window);
+}
