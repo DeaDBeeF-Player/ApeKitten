@@ -1350,7 +1350,15 @@ GtkWidget *_cr_image_widget_for_nsimage(NSImage *image, int pixelSize) {
     const unsigned char *data = cairo_image_surface_get_data(surf);
     if (w <= 0 || h <= 0 || !data) return NULL;
     GBytes *bytes = g_bytes_new(data, (gsize)stride * (gsize)h);
-    GtkWidget *img = _cr_gtk_image_new_from_bgra(bytes, w, h, (gsize)stride, pixelSize);
+    /* Without a size of its own the picture is shown at the size of the NSImage in points (a 16 pt picture with 32
+       pixels of data is 16 wide); GTK 3 needs that told, GTK 4 ignores the argument */
+    int fitSize = pixelSize;
+    if (fitSize <= 0) {
+        NSSize points = image.size;
+        double longer = points.width > points.height ? points.width : points.height;
+        fitSize = longer >= 1.0 ? (int)(longer + 0.5) : 0;
+    }
+    GtkWidget *img = _cr_gtk_image_new_from_bgra(bytes, w, h, (gsize)stride, fitSize);
     g_bytes_unref(bytes);
     if (pixelSize > 0) gtk_image_set_pixel_size(GTK_IMAGE(img), pixelSize);
     return img;
