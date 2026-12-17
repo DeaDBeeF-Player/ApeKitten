@@ -822,18 +822,25 @@ static void test_window_menubar_and_toolbar(void) {
 
 @end
 
+static NSWindow *sheet_test_window(void);
+
 static void test_view_events_and_dnd(void) {
+    [NSApplication sharedApplication];
     TestInteractiveView *view = [[TestInteractiveView alloc] initWithFrame:NSMakeRect(0, 0, 200, 150)];
     [view registerForDraggedTypes:@[ NSPasteboardTypeString, NSPasteboardTypeFileURL ]];
     ASSERT_EQ(view.registeredDraggedTypes.count, 2);
 
-    /* Simulate scroll event dispatch */
-    NSEvent *scrollEv = [[NSEvent alloc] init];
-    scrollEv.type = NSEventTypeScrollWheel;
-    scrollEv.scrollingDeltaY = -3.0;
-    [view scrollWheel:scrollEv];
+    /* A wheel turn over the view in a window reaches scrollWheel: (real events on GTK 3 through the input router, the
+       view's controller on GTK 4); GTK's deltas are the opposite of AppKit's */
+    NSWindow *window = sheet_test_window();
+    window.contentView = view;
+    [window makeKeyAndOrderFront:nil];
+    pump_events(20);
+    _cr_gtk_test_scroll([view _gtkWidget], 50, 40, 0.0, 3.0);
     ASSERT_EQ(view.scrollCount, 1);
     ASSERT_DOUBLE_EQ(view.lastScrollY, -3.0, 1e-6);
+    NSEvent *scrollEv = [[NSEvent alloc] init];
+    scrollEv.type = NSEventTypeScrollWheel;
 
     /* Simulate dragging session & destination drop */
     NSDraggingItem *di = [[NSDraggingItem alloc] initWithPasteboardWriter:(id<NSPasteboardWriting>)@"track.flac"];
