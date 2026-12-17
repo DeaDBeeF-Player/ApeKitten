@@ -20,7 +20,7 @@ DEPFLAGS := -MMD -MP
 OBJCFLAGS := $(OBJCFLAGS_BASE) -DCR_GTK=$(GTK) $(DEPFLAGS)
 CFLAGS := -Iruntime -I$(PREFIX)/include -Wall -Wextra -DCR_GTK=$(GTK) $(DEPFLAGS)
 GTK_CFLAGS := $(shell pkg-config --cflags $(GTK_PC))
-GTK_LIBS := $(shell pkg-config --libs $(GTK_PC)) -L$(PREFIX)/lib -Wl,-rpath,$(PREFIX)/lib -ldispatch -lBlocksRuntime -lcurl -lpthread -lm
+GTK_LIBS := $(shell pkg-config --libs $(GTK_PC)) -L$(PREFIX)/lib -Wl,-rpath,$(PREFIX)/lib -ldispatch -lBlocksRuntime -lcurl -lpthread -lm -lz
 
 
 # The objc_msgSend trampoline is written in assembly, one file for each supported target architecture
@@ -66,6 +66,9 @@ CORE_OBJS := \
 	$(BUILD_DIR)/NSAppKitExtra.o \
 	$(BUILD_DIR)/NSAppKitCompat.o \
 	$(BUILD_DIR)/AppKit.o \
+	$(BUILD_DIR)/pdficon.o \
+	$(BUILD_DIR)/pdficon_content.o \
+	$(BUILD_DIR)/pdficon_flate.o \
 	$(BACKEND_OBJS)
 
 APP_OBJS := $(CORE_OBJS) $(BUILD_DIR)/main.o
@@ -175,6 +178,16 @@ $(BUILD_DIR)/AppKit.o: ApeKitten/AppKit/AppKit.m | $(BUILD_DIR)
 
 $(BUILD_DIR)/%.o: ApeKitten/AppKit/gtk$(GTK)/%.m ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_backend.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+# The PDF icon parser (plain C, no GTK; needs zlib for Flate, see -lz in GTK_LIBS)
+$(BUILD_DIR)/pdficon.o: ApeKitten/PDF/pdficon.c | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/pdficon_content.o: ApeKitten/PDF/pdficon_content.c | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/pdficon_flate.o: ApeKitten/PDF/pdficon_flate.c | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
 
 $(BUILD_DIR)/main.o: examples/hello-alert/main.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
