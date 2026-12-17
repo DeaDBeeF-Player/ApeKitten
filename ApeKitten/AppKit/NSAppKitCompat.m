@@ -402,16 +402,11 @@ NSString *const NSControlTextDidEndEditingNotification = @"NSControlTextDidEndEd
     s->_scale = 1.0;
     GdkDisplay *disp = gdk_display_get_default();
     if (disp) {
-        GListModel *monitors = gdk_display_get_monitors(disp);
-        if (monitors && g_list_model_get_n_items(monitors) > 0) {
-            GdkMonitor *mon = GDK_MONITOR(g_list_model_get_item(monitors, 0));
-            if (mon) {
-                GdkRectangle geo;
-                gdk_monitor_get_geometry(mon, &geo);
-                s->_frame = NSMakeRect(geo.x, geo.y, geo.width, geo.height);
-                s->_scale = (CGFloat)gdk_monitor_get_scale_factor(mon);
-                g_object_unref(mon);
-            }
+        GdkRectangle geo;
+        int scale = 1;
+        if (_cr_gtk_monitor_geometry(0, &geo, &scale)) {
+            s->_frame = NSMakeRect(geo.x, geo.y, geo.width, geo.height);
+            s->_scale = (CGFloat)scale;
         }
     }
     return s;
@@ -662,22 +657,24 @@ NSString *NSFileTypeForHFSTypeCode(uint32_t hfsFileTypeCode) {
 #import <signal.h>
 #import <string.h>
 
+static void _cr_dump_child(GtkWidget *c, gpointer depth);
+
 static void _cr_dump_widget(GtkWidget *w, int depth) {
     int hmin = 0, hnat = 0, vmin = 0, vnat = 0;
-    gtk_widget_measure(w, GTK_ORIENTATION_HORIZONTAL, -1, &hmin, &hnat, NULL, NULL);
-    gtk_widget_measure(w, GTK_ORIENTATION_VERTICAL, -1, &vmin, &vnat, NULL, NULL);
+    _cr_gtk_measure(w, GTK_ORIENTATION_HORIZONTAL, -1, &hmin, &hnat);
+    _cr_gtk_measure(w, GTK_ORIENTATION_VERTICAL, -1, &vmin, &vnat);
     const char *name = gtk_widget_get_name(w);
     const char *typeName = G_OBJECT_TYPE_NAME(w);
     /* NSView widgets are named after their Objective-C class; GTK's own default is the type name */
     BOOL isView = name && typeName && strcmp(name, typeName) != 0 && name[0] != '\0';
-    graphene_rect_t b = GRAPHENE_RECT_INIT(0, 0, 0, 0);
+    GdkRectangle b = { 0, 0, 0, 0 };
     GtkWidget *parent = gtk_widget_get_parent(w);
-    if (parent) gtk_widget_compute_bounds(w, parent, &b);
+    if (parent) _cr_gtk_bounds(w, parent, &b);
     fprintf(stderr, "[apekitten] %*s%s%s%s%s  alloc=%dx%d+%d+%d  w(min=%d nat=%d)  h(min=%d nat=%d)%s%s%s%s\n",
             depth * 2, "", typeName,
             isView ? " <" : "", isView ? name : "", isView ? ">" : "",
-            gtk_widget_get_width(w), gtk_widget_get_height(w),
-            (int)b.origin.x, (int)b.origin.y,
+            _cr_gtk_width(w), _cr_gtk_height(w),
+            b.x, b.y,
             hmin, hnat, vmin, vnat,
             gtk_widget_get_visible(w) ? "" : "  HIDDEN",
             gtk_widget_get_hexpand(w) ? "  hexpand" : "",
@@ -685,25 +682,26 @@ static void _cr_dump_widget(GtkWidget *w, int depth) {
             (hnat > 4000 || vnat > 4000) ? "  <-- HUGE REQUEST" : "");
     /* Hidden subtrees and popovers (menus) are noise; their root line above says they exist */
     if (!gtk_widget_get_visible(w) || GTK_IS_POPOVER(w)) return;
-    for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) {
-        _cr_dump_widget(c, depth + 1);
-    }
+    _cr_gtk_foreach_child(w, _cr_dump_child, GINT_TO_POINTER(depth + 1));
+}
+
+static void _cr_dump_child(GtkWidget *c, gpointer depth) {
+    _cr_dump_widget(c, GPOINTER_TO_INT(depth));
 }
 
 /* Prints every toplevel window and its widget tree to stderr. Callable from gdb. */
 void CRDebugDumpWidgetTrees(void) {
-    GListModel *tops = gtk_window_get_toplevels();
-    guint n = g_list_model_get_n_items(tops);
-    fprintf(stderr, "[apekitten] ---- widget tree dump: %u toplevel(s) ----\n", n);
-    for (guint i = 0; i < n; i++) {
-        GtkWindow *win = GTK_WINDOW(g_list_model_get_item(tops, i));
+    GList *tops = _cr_gtk_toplevels();
+    fprintf(stderr, "[apekitten] ---- widget tree dump: %u toplevel(s) ----\n", g_list_length(tops));
+    for (GList *l = tops; l; l = l->next) {
+        GtkWindow *win = GTK_WINDOW(l->data);
         int dw = 0, dh = 0;
         gtk_window_get_default_size(win, &dw, &dh);
         fprintf(stderr, "[apekitten] window \"%s\" default=%dx%d visible=%d\n",
                 gtk_window_get_title(win) ?: "", dw, dh, gtk_widget_get_visible(GTK_WIDGET(win)));
         _cr_dump_widget(GTK_WIDGET(win), 1);
-        g_object_unref(win);
     }
+    _cr_gtk_toplevels_free(tops);
     fprintf(stderr, "[apekitten] ---- end of dump ----\n");
 }
 

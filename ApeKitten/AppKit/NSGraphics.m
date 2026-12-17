@@ -3,7 +3,7 @@
 #import <AppKit/NSFont.h>
 #import <AppKit/NSBezierPath.h>
 #import <cairo.h>
-#import <gtk/gtk.h>
+#import "gtk/_cr_gtk.h"
 #import <pango/pangocairo.h>
 #import <math.h>
 #import <stdlib.h>
@@ -144,18 +144,23 @@ static void _cr_load_theme(void);
    program is told with NSSystemColorsDidChangeNotification, and everything is redrawn */
 /* GTK 4 keeps the drawing of every widget until that widget itself is invalidated: asking the window to redraw
    leaves its children as they were (they then change when the window is activated). Invalidate all of them. */
+static void _cr_queue_draw_tree_child(GtkWidget *c, gpointer data);
+
 static void _cr_queue_draw_tree(GtkWidget *w) {
     gtk_widget_queue_draw(w);
-    for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) {
-        _cr_queue_draw_tree(c);
-    }
+    _cr_gtk_foreach_child(w, _cr_queue_draw_tree_child, NULL);
+}
+
+static void _cr_queue_draw_tree_child(GtkWidget *c, gpointer data) {
+    (void)data;
+    _cr_queue_draw_tree(c);
 }
 
 /* Windows carry the style class "cr-dark" in a dark theme, for style rules that differ there */
 void _CRApplyThemeClass(GtkWidget *window) {
     _cr_load_theme();
-    if (g_themeDark) gtk_widget_add_css_class(window, "cr-dark");
-    else gtk_widget_remove_css_class(window, "cr-dark");
+    if (g_themeDark) _cr_gtk_add_class(window, "cr-dark");
+    else _cr_gtk_remove_class(window, "cr-dark");
 }
 
 static gboolean _cr_theme_apply(gpointer data) {
@@ -165,14 +170,13 @@ static gboolean _cr_theme_apply(gpointer data) {
     [NSColor _crRefreshDynamic];
     _CRRetintTemplateImages();
     [[NSNotificationCenter defaultCenter] postNotificationName:@"NSSystemColorsDidChangeNotification" object:nil];
-    GListModel *tops = gtk_window_get_toplevels();
-    guint n = g_list_model_get_n_items(tops);
-    for (guint i = 0; i < n; i++) {
-        GtkWidget *w = GTK_WIDGET(g_list_model_get_item(tops, i));
+    GList *tops = _cr_gtk_toplevels();
+    for (GList *l = tops; l; l = l->next) {
+        GtkWidget *w = GTK_WIDGET(l->data);
         _CRApplyThemeClass(w);
         _cr_queue_draw_tree(w);
-        g_object_unref(w);
     }
+    _cr_gtk_toplevels_free(tops);
     return G_SOURCE_REMOVE;
 }
 
@@ -200,7 +204,7 @@ static void _cr_load_theme(void) {
     g_themeViewFg = (_CRRGB){ 0.12, 0.12, 0.12 };
     g_themeAccentBg = (_CRRGB){ 0.21, 0.52, 0.89 };
     g_themeAccentFg = (_CRRGB){ 1.0, 1.0, 1.0 };
-    if (!gtk_is_initialized()) return; /* the defaults, asked again once GTK is up */
+    if (!_cr_gtk_is_initialized()) return; /* the defaults, asked again once GTK is up */
 
     static BOOL observing;
     if (!observing) {
@@ -226,8 +230,8 @@ static void _cr_load_theme(void) {
     _cr_lookup_first(sc, "window_fg_color", "theme_fg_color", g_themeWindowFg, &g_themeWindowFg);
     _cr_lookup_first(sc, "view_bg_color", "theme_base_color", g_themeViewBg, &g_themeViewBg);
     _cr_lookup_first(sc, "view_fg_color", "theme_text_color", g_themeViewFg, &g_themeViewFg);
-    _cr_lookup_first(sc, "accent_bg_color", "theme_selected_bg_color", g_themeAccentBg, &g_themeAccentBg);
-    _cr_lookup_first(sc, "accent_fg_color", "theme_selected_fg_color", g_themeAccentFg, &g_themeAccentFg);
+    _cr_lookup_first(sc, _CR_THEME_ACCENT_BG_NAME, "theme_selected_bg_color", g_themeAccentBg, &g_themeAccentBg);
+    _cr_lookup_first(sc, _CR_THEME_ACCENT_FG_NAME, "theme_selected_fg_color", g_themeAccentFg, &g_themeAccentFg);
     g_themeDark = (0.299 * g_themeWindowBg.r + 0.587 * g_themeWindowBg.g + 0.114 * g_themeWindowBg.b) < 0.5;
     g_themeFontFamily = @"Sans";
     GtkSettings *fontSettings = gtk_settings_get_default();

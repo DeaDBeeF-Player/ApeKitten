@@ -29,6 +29,8 @@ Compile and run an existing macOS Objective-C application (heavily using ARC, Fo
      - `NSWindow` (`GtkWindow`) & `NSAlert` (modal `GtkWindow` + nested `GMainLoop`)
      - `NSView` (`GtkDrawingArea` draw func), custom GTK4 `GtkWidget` Auto Layout container (`measure`/`size_allocate`), `NSStackView` (`GtkBox`), `NSControl`/`NSSlider` (`GtkScale`), `NSTextField`, `NSBox`, `NSImage`/`NSImageView`, `NSProgressIndicator`
      - `NSGraphicsContext`, `NSColor`, `NSBezierPath` backed by Cairo with AppKit bottom-left coordinate transform.
+   - `ApeKitten/AppKit/gtk/` holds the GTK compatibility layer for the two backends (GTK4 and GTK 3.24, selected with `make GTK=3|4`, which defines `CR_GTK`). `_cr_gtk.h` has the small wrappers for calls which differ between GTK 3 and 4 (containers, geometry, CSS, toplevels, monitors); on GTK4 they forward 1:1. The shared AppKit files include it instead of `<gtk/gtk.h>`.
+   - GTK3 is in progress: `make GTK=3 syntax3` counts the compile errors left per file.
 
 ## Examples and Tests
 

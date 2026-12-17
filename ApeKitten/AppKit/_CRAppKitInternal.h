@@ -2,7 +2,7 @@
 #define APEKITTEN_APPKIT_INTERNAL_H
 
 #import <AppKit/AppKit.h>
-#import <gtk/gtk.h>
+#import "gtk/_cr_gtk.h"
 
 extern void _CRGraphicsContextPushCairo(void *cairoCtx, CGFloat height, BOOL flipped);
 extern void _CRGraphicsContextPop(void);
@@ -43,7 +43,11 @@ extern void _CRDebugInstall(void);
     BOOL _wantsLayer;
     CALayer *_layer;
     NSArray<NSPasteboardType> *_registeredDraggedTypes;
+#if CR_GTK == 4
     GtkDropTarget *_dropTarget;
+#else
+    gpointer _dropTarget; /* CR-GTK3-STUB: drag and drop, replaced by gtk3/CRDnd.m (plan item 6.8) */
+#endif
     double _dragStartX;
     double _dragStartY;
     double _lastDragOffsetX;
