@@ -3295,6 +3295,18 @@ BOOL _CRWindowKeyPressed(NSWindow *window, GtkWidget *focus, guint keyval, guint
         if (editing && editingKey) return FALSE;
         return _CRPerformMenuKeyEquivalent(keyval, state) ? TRUE : FALSE;
     }
+    /* A key with no Control, Alt or Super runs the main menu item whose key equivalent is that bare key (the program
+       set the mask to 0, as the Playback menu of DeaDBeeF does), as in AppKit, before the view sees the key. Not
+       while text is typed (a text field, a text view) or an open popup has the key, and not the keys which
+       buttons and focus navigation use. */
+    if (!modifierOnly && keyval != GDK_KEY_Escape && keyval != GDK_KEY_Return && keyval != GDK_KEY_KP_Enter &&
+        keyval != GDK_KEY_Tab && keyval != GDK_KEY_ISO_Left_Tab && keyval != GDK_KEY_space) {
+        BOOL typing = NO;
+        for (GtkWidget *p = focus; p; p = gtk_widget_get_parent(p)) {
+            if (GTK_IS_EDITABLE(p) || GTK_IS_TEXT_VIEW(p) || GTK_IS_POPOVER(p)) { typing = YES; break; }
+        }
+        if (!typing && _CRPerformMenuKeyEquivalent(keyval, state)) return TRUE;
+    }
     NSString *key = nil;
     if (keyval == GDK_KEY_Escape) key = @"\033";
     else if (keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter) key = @"\r";

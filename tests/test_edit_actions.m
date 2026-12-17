@@ -37,6 +37,14 @@ static BOOL pump_until(BOOL (^condition)(void)) {
 - (void)fire:(id)sender { (void)sender; _count++; }
 @end
 
+/* A view which can have the keyboard focus and uses no key itself */
+@interface EditFocusView : NSView
+@end
+
+@implementation EditFocusView
+- (BOOL)acceptsFirstResponder { return YES; }
+@end
+
 static NSWindow *edit_window(NSView *content) {
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 200)
                                                    styleMask:NSWindowStyleMaskTitled
@@ -106,6 +114,8 @@ static void test_plain_letters_do_not_run_items_while_typing(void) {
     NSTextField *field = [NSTextField textFieldWithString:@"abc"];
     field.frame = NSMakeRect(10, 60, 200, 24);
     [content addSubview:field];
+    EditFocusView *plain = [[EditFocusView alloc] initWithFrame:NSMakeRect(10, 100, 100, 50)];
+    [content addSubview:plain];
     NSWindow *window = edit_window(content);
     [window makeFirstResponder:field];
     pump(5);
@@ -123,6 +133,27 @@ static void test_plain_letters_do_not_run_items_while_typing(void) {
     ASSERT_EQ(target.count, 1);
     ASSERT_TRUE(!_cr_gtk_test_window_key(win, GDK_KEY_z, 52, GDK_CONTROL_MASK)); /* the bare item is not Control+Z */
     ASSERT_EQ(target.count, 1);
+
+    /* with no text being edited the bare key runs the item whose mask is 0, and only that one */
+    ASSERT_TRUE([window makeFirstResponder:plain]);
+    pump(5);
+    ASSERT_TRUE(window.firstResponder == plain);
+    ASSERT_TRUE(!_cr_gtk_test_window_key(win, GDK_KEY_j, 44, 0));
+    ASSERT_EQ(target.count, 1);
+    ASSERT_TRUE(_cr_gtk_test_window_key(win, GDK_KEY_z, 52, 0));
+    ASSERT_EQ(target.count, 2);
+    ASSERT_TRUE(!_cr_gtk_test_window_key(win, GDK_KEY_Z, 52, GDK_SHIFT_MASK));
+    ASSERT_EQ(target.count, 2);
+    /* a disabled item does not take the key */
+    bareItem.enabled = NO;
+    ASSERT_TRUE(!_cr_gtk_test_window_key(win, GDK_KEY_z, 52, 0));
+    ASSERT_EQ(target.count, 2);
+    bareItem.enabled = YES;
+    /* typing in the field again: nothing */
+    ASSERT_TRUE([window makeFirstResponder:field]);
+    pump(5);
+    ASSERT_TRUE(!_cr_gtk_test_window_key(win, GDK_KEY_z, 52, 0));
+    ASSERT_EQ(target.count, 2);
 
     NSApp.mainMenu = nil;
     [window close];
