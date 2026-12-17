@@ -67,6 +67,24 @@ static gboolean probe_and_respond_cb(gpointer user_data) {
     return G_SOURCE_REMOVE;
 }
 
+@interface NSView (CRTestColorWell)
+- (GtkWidget *)_gtkWidget;
+@end
+
+@interface CRColorWellProbe : NSObject
+@property (nonatomic, assign) int count;
+@property (nonatomic, weak) id sender;
+@property (nonatomic, assign) double seenGreen;
+@end
+
+@implementation CRColorWellProbe
+- (void)wellChanged:(NSColorWell *)sender {
+    self.count++;
+    self.sender = sender;
+    self.seenGreen = sender.color.greenComponent;
+}
+@end
+
 @interface TestDrawView : NSView
 @property (nonatomic, assign) int drawCount;
 @property (nonatomic, assign) double lastValue;
@@ -1022,6 +1040,24 @@ static void test_stack_view_stretches_vertical_slider_column(void) {
 }
 @end
 
+/* A colour chosen in the GTK dialog (GtkColorDialogButton rgba change) updates color and sends the action. */
+static void test_color_well_reports_picked_color(void) {
+    NSColorWell *cw = [[NSColorWell alloc] initWithFrame:NSZeroRect];
+    CRColorWellProbe *probe = [CRColorWellProbe new];
+    cw.target = probe;
+    cw.action = @selector(wellChanged:);
+    cw.color = [NSColor blueColor];
+    ASSERT_EQ(probe.count, 0); /* a programmatic change sends nothing */
+    GdkRGBA picked = { 1.0f, 0.5f, 0.0f, 1.0f };
+    gtk_color_dialog_button_set_rgba(GTK_COLOR_DIALOG_BUTTON([cw _gtkWidget]), &picked);
+    ASSERT_EQ(probe.count, 1);
+    ASSERT_TRUE(probe.sender == cw);
+    ASSERT_DOUBLE_EQ(cw.color.redComponent, 1.0, 1e-6);
+    ASSERT_DOUBLE_EQ(cw.color.greenComponent, 0.5, 1e-6);
+    ASSERT_DOUBLE_EQ(cw.color.blueComponent, 0.0, 1e-6);
+    ASSERT_DOUBLE_EQ(probe.seenGreen, 0.5, 1e-6);
+}
+
 static void test_search_field_and_image_button(void) {
     [NSApplication sharedApplication];
 
@@ -1804,6 +1840,7 @@ void run_appkit_tests(void) {
     RUN_TEST(test_coregraphics_compat_and_framework_stubs);
     RUN_TEST(test_grid_first_baseline_alignment);
     RUN_TEST(test_stack_view_stretches_vertical_slider_column);
+    RUN_TEST(test_color_well_reports_picked_color);
     RUN_TEST(test_search_field_and_image_button);
     RUN_TEST(test_text_field_sends_text_notifications);
     RUN_TEST(test_sheet_ends_with_its_return_code);

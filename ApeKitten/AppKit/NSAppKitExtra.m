@@ -1605,13 +1605,28 @@ static void _cr_search_activate_cb(GtkSearchEntry *entry, gpointer user_data) {
 
 /* --- NSColorWell (GTK4 GtkColorDialogButton) --- */
 
+@interface NSColorWell (CRInternal)
+- (void)_gtkColorChanged;
+@end
+
+/* Fires when the user picks a colour in the dialog (and also for set_rgba, which -setColor: filters out). */
+static void _cr_color_well_rgba_cb(GObject *button, GParamSpec *pspec, gpointer user_data) {
+    (void)pspec;
+    (void)button;
+    [(__bridge NSColorWell *)user_data _gtkColorChanged];
+}
+
 @implementation NSColorWell {
     NSColor *_color;
+    BOOL _settingColor;
 }
 
 - (GtkWidget *)_createGtkWidget {
     GtkColorDialog *dlg = gtk_color_dialog_new();
-    return gtk_color_dialog_button_new(dlg);
+    gtk_color_dialog_set_with_alpha(dlg, TRUE);
+    GtkWidget *button = gtk_color_dialog_button_new(dlg);
+    g_signal_connect(button, "notify::rgba", G_CALLBACK(_cr_color_well_rgba_cb), (__bridge void *)self);
+    return button;
 }
 
 - (NSColor *)color { return _color ? _color : [NSColor blackColor]; }
@@ -1620,7 +1635,25 @@ static void _cr_search_activate_cb(GtkSearchEntry *entry, gpointer user_data) {
     if (_gtkWidget && color) {
         GdkRGBA rgba = { (float)color.redComponent, (float)color.greenComponent,
                          (float)color.blueComponent, (float)color.alphaComponent };
+        _settingColor = YES;
         gtk_color_dialog_button_set_rgba(GTK_COLOR_DIALOG_BUTTON(_gtkWidget), &rgba);
+        _settingColor = NO;
+    }
+}
+
+- (void)_gtkColorChanged {
+    if (_settingColor || !_gtkWidget) return;
+    const GdkRGBA *rgba = gtk_color_dialog_button_get_rgba(GTK_COLOR_DIALOG_BUTTON(_gtkWidget));
+    if (!rgba) return;
+    _color = [NSColor colorWithRed:rgba->red green:rgba->green blue:rgba->blue alpha:rgba->alpha];
+    id target = self.target;
+    SEL action = self.action;
+    if (action) [NSApp sendAction:action to:target from:self];
+}
+
+- (void)dealloc {
+    if (_gtkWidget) {
+        g_signal_handlers_disconnect_by_data(_gtkWidget, (__bridge void *)self);
     }
 }
 
