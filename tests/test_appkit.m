@@ -3279,6 +3279,8 @@ static void test_key_window_follows_the_window_focus(void) {
     ASSERT_EQ(d1.becomes, 2);
     ASSERT_EQ(d2.resigns, 1);
     ASSERT_TRUE(w1.firstResponder == f1.button);
+    /* no window stays the key one (the Edit menu of a later test goes to the first key window it finds) */
+    _cr_gtk_test_window_focus_change(WIN_WIDGET(w1), FALSE);
     [[NSNotificationCenter defaultCenter] removeObserver:d1];
     w1.delegate = nil;
     w2.delegate = nil;

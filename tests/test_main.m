@@ -77,6 +77,7 @@ extern void run_dispatch_tests(void);
 extern void run_foundation_tests(void);
 extern void run_metal_tests(void);
 extern void run_menu_title_tests(void);
+extern void run_edit_action_tests(void);
 extern void run_image_drawing_tests(void);
 
 /* The widget tests (test_appkit.m) are built only when the Makefile defines CR_TEST_APPKIT (GTK4 for now) */
@@ -103,6 +104,7 @@ static const TestSuite g_suites[] = {
 #endif
     { "image", 1, run_image_drawing_tests },
     { "menus", 0, run_menu_title_tests },
+    { "edit", 0, run_edit_action_tests },
     { "metal", 1, run_metal_tests },
 };
 #define SUITE_COUNT (sizeof(g_suites) / sizeof(g_suites[0]))
