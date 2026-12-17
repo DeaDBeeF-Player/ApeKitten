@@ -534,6 +534,15 @@ static inline void _cr_gtk_window_minimize(GtkWidget *window) {
 #endif
 }
 
+/* The size the window should have: before it is shown, its default size; when it is shown already, GTK 4 follows the
+   default size, GTK 3 needs gtk_window_resize() (the default size of a shown window does nothing there). */
+static inline void _cr_gtk_window_set_size(GtkWidget *window, int width, int height) {
+    gtk_window_set_default_size(GTK_WINDOW(window), width, height);
+#if CR_GTK == 3
+    if (gtk_widget_get_realized(window)) gtk_window_resize(GTK_WINDOW(window), width, height);
+#endif
+}
+
 static inline gboolean _cr_gtk_window_is_fullscreen(GtkWidget *window) {
 #if CR_GTK == 3
     GdkWindow *gdk = gtk_widget_get_window(window);

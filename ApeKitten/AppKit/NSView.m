@@ -3503,9 +3503,8 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
    GTK4 automatically enforces the content view's Cassowary minimum size as a floor. */
 - (void)_applyWantedContentSize {
     if (!_gtkWindow || _wantedContentSize.width <= 0.0 || _wantedContentSize.height <= 0.0) return;
-    gtk_window_set_default_size(GTK_WINDOW(_gtkWindow),
-                                (gint)_wantedContentSize.width,
-                                (gint)(_wantedContentSize.height + [self _chromeHeight]));
+    _cr_gtk_window_set_size(_gtkWindow, (gint)_wantedContentSize.width,
+                            (gint)(_wantedContentSize.height + [self _chromeHeight]));
 }
 
 - (void)_rebuildChrome {
@@ -3745,9 +3744,7 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
     if (_gtkWindow && frameRect.size.width > 0 && frameRect.size.height > 0) {
         /* A frame already includes the chrome (see frameRectForContentRect:) */
         _wantedContentSize = NSMakeSize(frameRect.size.width, frameRect.size.height - [self _chromeHeight]);
-        gtk_window_set_default_size(GTK_WINDOW(_gtkWindow),
-                                    (gint)frameRect.size.width,
-                                    (gint)frameRect.size.height);
+        _cr_gtk_window_set_size(_gtkWindow, (gint)frameRect.size.width, (gint)frameRect.size.height);
     }
 }
 
