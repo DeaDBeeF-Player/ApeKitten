@@ -266,6 +266,36 @@ static inline void _cr_gtk_toplevels_free(GList *list) {
     g_list_free_full(list, g_object_unref);
 }
 
+/* The window a widget is in, or NULL when it is not in one (GTK 4 gtk_widget_get_root; GTK 3 gtk_widget_get_toplevel
+   gives the widget itself then) */
+static inline GtkWidget *_cr_gtk_toplevel(GtkWidget *w) {
+#if CR_GTK == 3
+    GtkWidget *top = gtk_widget_get_toplevel(w);
+    return GTK_IS_WINDOW(top) ? top : NULL;
+#else
+    return GTK_WIDGET(gtk_widget_get_root(w));
+#endif
+}
+
+/* The widget of a window which has the keyboard focus, or NULL */
+static inline GtkWidget *_cr_gtk_focus(GtkWidget *window) {
+#if CR_GTK == 3
+    return window ? gtk_window_get_focus(GTK_WINDOW(window)) : NULL;
+#else
+    return gtk_root_get_focus(GTK_ROOT(window));
+#endif
+}
+
+/* Whether a widget takes part in picking by the pointer. CR-GTK3-STUB (6.5): GTK 3 has no such switch (a widget
+   with a window of its own would need gdk_window_set_pass_through), so a GTK 3 widget always takes the pointer. */
+static inline void _cr_gtk_set_can_target(GtkWidget *w, gboolean can_target) {
+#if CR_GTK == 3
+    (void)w; (void)can_target;
+#else
+    gtk_widget_set_can_target(w, can_target);
+#endif
+}
+
 /* --- Window life cycle --- */
 
 static inline GtkWidget *_cr_gtk_window_new(void) {
@@ -406,6 +436,95 @@ static inline GtkWidget *_cr_gtk_scrolled_new(void) {
     return gtk_scrolled_window_new(NULL, NULL);
 #else
     return gtk_scrolled_window_new();
+#endif
+}
+
+/* --- Text entries --- */
+
+/* The text of an entry (GtkEntry, and in GTK 3 its subclasses; GTK 4 any GtkEditable). The string belongs to the widget. */
+static inline const char *_cr_gtk_editable_get_text(GtkWidget *w) {
+#if CR_GTK == 3
+    return gtk_entry_get_text(GTK_ENTRY(w));
+#else
+    return gtk_editable_get_text(GTK_EDITABLE(w));
+#endif
+}
+
+static inline void _cr_gtk_editable_set_text(GtkWidget *w, const char *text) {
+#if CR_GTK == 3
+    gtk_entry_set_text(GTK_ENTRY(w), text);
+#else
+    gtk_editable_set_text(GTK_EDITABLE(w), text);
+#endif
+}
+
+static inline void _cr_gtk_editable_set_width_chars(GtkWidget *w, int n) {
+#if CR_GTK == 3
+    gtk_entry_set_width_chars(GTK_ENTRY(w), n);
+#else
+    gtk_editable_set_width_chars(GTK_EDITABLE(w), n);
+#endif
+}
+
+static inline void _cr_gtk_editable_set_max_width_chars(GtkWidget *w, int n) {
+#if CR_GTK == 3
+    gtk_entry_set_max_width_chars(GTK_ENTRY(w), n);
+#else
+    gtk_editable_set_max_width_chars(GTK_EDITABLE(w), n);
+#endif
+}
+
+/* Horizontal alignment of the text: 0 left, 0.5 centre, 1 right */
+static inline void _cr_gtk_editable_set_alignment(GtkWidget *w, float xalign) {
+#if CR_GTK == 3
+    gtk_entry_set_alignment(GTK_ENTRY(w), xalign);
+#else
+    gtk_editable_set_alignment(GTK_EDITABLE(w), xalign);
+#endif
+}
+
+/* The widget which shows the text and gets the focus (GTK 4: the GtkText inside a GtkEntry; GTK 3: the entry itself) */
+static inline GtkWidget *_cr_gtk_editable_text_widget(GtkWidget *w) {
+#if CR_GTK == 3
+    return w;
+#else
+    GtkEditable *delegate = gtk_editable_get_delegate(GTK_EDITABLE(w));
+    return delegate ? GTK_WIDGET(delegate) : w;
+#endif
+}
+
+/* --- Drawing areas --- */
+
+/* The paint function of a drawing area: draws into cr, in the coordinates of the area, which is width x height */
+typedef void (*_CRGtkDrawFunc)(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer data);
+
+#if CR_GTK == 3
+typedef struct {
+    _CRGtkDrawFunc fn;
+    gpointer data;
+} _CRGtkDrawAdapter;
+
+static inline gboolean _cr_gtk_draw_cb(GtkWidget *area, cairo_t *cr, gpointer user_data) {
+    _CRGtkDrawAdapter *adapter = user_data;
+    adapter->fn(GTK_DRAWING_AREA(area), cr, gtk_widget_get_allocated_width(area), gtk_widget_get_allocated_height(area),
+                adapter->data);
+    return FALSE;
+}
+
+static inline void _cr_gtk_draw_adapter_free(gpointer data, GClosure *closure) {
+    (void)closure;
+    g_free(data);
+}
+#endif
+
+static inline void _cr_gtk_drawing_area_set_draw(GtkWidget *area, _CRGtkDrawFunc fn, gpointer data) {
+#if CR_GTK == 3
+    _CRGtkDrawAdapter *adapter = g_new(_CRGtkDrawAdapter, 1);
+    adapter->fn = fn;
+    adapter->data = data;
+    g_signal_connect_data(area, "draw", G_CALLBACK(_cr_gtk_draw_cb), adapter, _cr_gtk_draw_adapter_free, 0);
+#else
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area), fn, data, NULL);
 #endif
 }
 
