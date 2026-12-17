@@ -17,6 +17,14 @@ static void pump_events(int iterations) {
     }
 }
 
+/* Runs the main loop until `done` returns YES, for at most about a second. For results which a backend delivers a
+   frame or two later than a fixed pump_events() count; the caller asserts the result afterwards. */
+static void pump_events_until(BOOL (^done)(void)) {
+    for (int i = 0; i < 200 && !done(); i++) {
+        pump_events(1);
+    }
+}
+
 typedef struct {
     int dialog_found;
     int expected_response;
@@ -1110,14 +1118,28 @@ static void test_control_font_reaches_text(void) {
 
     /* bold is wider than regular at the same size */
     for (NSControl *c in late) c.font = [NSFont boldSystemFontOfSize:26.0];
-    pump_events(5);
+    /* GTK3 gives the text of an entry its new font a frame later than a label's (a fixed number of iterations is
+       not enough there): wait for it, up to a second; the assertions below are the same on both backends */
+    const int *bigWidths = big; /* a block cannot capture an array */
+    pump_events_until(^BOOL {
+        for (NSUInteger i = 0; i < 5; i++) {
+            if (text_width_in_widget([late[i] _gtkWidget]) <= bigWidths[i]) return NO;
+        }
+        return YES;
+    });
     for (NSUInteger i = 0; i < 5; i++) {
         ASSERT_TRUE(text_width_in_widget([late[i] _gtkWidget]) > big[i]);
     }
 
-    /* and the font taken away again */
+    /* and the font taken away again (waits as above) */
     for (NSControl *c in late) c.font = nil;
-    pump_events(5);
+    const int *normalWidths = normal;
+    pump_events_until(^BOOL {
+        for (NSUInteger i = 0; i < 5; i++) {
+            if (abs(text_width_in_widget([late[i] _gtkWidget]) - normalWidths[i]) > 1) return NO;
+        }
+        return YES;
+    });
     for (NSUInteger i = 0; i < 5; i++) {
         ASSERT_DOUBLE_EQ(text_width_in_widget([late[i] _gtkWidget]), normal[i], 1.0);
     }

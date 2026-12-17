@@ -192,6 +192,11 @@ static inline void _cr_gtk_test_click(GtkWidget *button) {
 /* The natural width of a widget in pixels */
 static inline int _cr_gtk_test_natural_width(GtkWidget *w) {
     int width = 0;
+#if CR_GTK == 3
+    /* GTK 3 measures a widget which is not visible as 0 (and a new widget is hidden until it is shown); GTK 4 measures
+       it anyway. The widgets of the tests are not in a window, so show the one to measure. */
+    gtk_widget_show(w);
+#endif
     _cr_gtk_measure(w, GTK_ORIENTATION_HORIZONTAL, -1, NULL, &width);
     return width;
 }
@@ -305,6 +310,13 @@ static inline GtkWidget *_cr_gtk_test_window_default(GtkWidget *window) {
 /* The request to close, as the window manager's close button makes it */
 static inline void _cr_gtk_test_window_close(GtkWidget *window) {
     gtk_window_close(GTK_WINDOW(window));
+#if CR_GTK == 3
+    /* GTK 3 queues the delete event, GTK 4 emits close-request before gtk_window_close() returns: let the queued
+       event be handled, so that the callers see the result at once, as on GTK 4 */
+    while (g_main_context_pending(NULL)) {
+        g_main_context_iteration(NULL, FALSE);
+    }
+#endif
 }
 
 /* --- List boxes (the lists of tables) --- */
