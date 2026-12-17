@@ -77,6 +77,11 @@ static void _cr_install_default_style(void) {
         "list.cr-source-list > row:selected label { font-weight: bold; color: @theme_selected_fg_color; }\n"
         "list.cr-source-list > row:selected button.cr-outline-arrow { color: @theme_selected_fg_color; }\n"
         "button.cr-outline-arrow { padding: 0; min-width: 14px; min-height: 14px; margin: 0 2px; }\n"
+        /* a disclosure triangle has no button look in any state (the theme's hover/active box is not drawn) */
+        "button.cr-outline-arrow, button.cr-outline-arrow:hover, button.cr-outline-arrow:active,"
+        " button.cr-outline-arrow:focus, button.cr-outline-arrow:checked, button.cr-outline-arrow:backdrop {"
+        " background-image: none; background-color: transparent; border-color: transparent; border-image: none;"
+        " box-shadow: none; text-shadow: none; outline-color: transparent; }\n"
         ".cr-outline-group label, label.cr-outline-group { font-weight: bold; font-size: 0.85em; opacity: 0.55; }\n"
         ".cr-toolbar-item.cr-selected { background: alpha(currentColor, 0.18); }\n"
         ".cr-toolbar-item.cr-selected.cr-with-icon label { color: @theme_selected_bg_color; }\n"
