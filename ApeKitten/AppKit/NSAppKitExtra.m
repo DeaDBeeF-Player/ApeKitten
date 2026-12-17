@@ -11,7 +11,30 @@
 - (BOOL)tableView:(NSTableView *)tableView shouldEditTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row;
 @end
 
-@implementation NSTableColumn
+/* what a column tells its table, and what the table does with it */
+@interface NSTableView (CRColumnLayout)
+- (void)_columnLayoutChanged;
+- (void)_applyColumnLayoutToRows;
+- (void)_fillIfLastColumn:(GtkWidget *)widget index:(NSUInteger)index;
+@end
+
+@implementation NSTableColumn {
+    __weak NSTableView *_table; /* the table the column is in, which lays its title and cells out again on a change */
+}
+
+- (void)_setTableView:(NSTableView *)table { _table = table; }
+
+- (void)setWidth:(CGFloat)width {
+    if (_width == width) return;
+    _width = width;
+    [_table _columnLayoutChanged];
+}
+
+- (void)setHidden:(BOOL)hidden {
+    if (_hidden == hidden) return;
+    _hidden = hidden;
+    [_table _columnLayoutChanged];
+}
 
 - (instancetype)initWithIdentifier:(NSString *)identifier {
     self = [super init];
@@ -291,9 +314,48 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
    AppKit's last-column resizing does, so a single column fills the table and follows it when the window is resized;
    a text in it is cut by "…" only at the table's edge. */
 - (void)_fillIfLastColumn:(GtkWidget *)widget index:(NSUInteger)index {
-    if (!widget || _columns.count == 0 || index != _columns.count - 1) return;
-    gtk_widget_set_hexpand(widget, TRUE);
+    if (!widget || index >= _columns.count) return;
+    NSTableColumn *col = _columns[index];
+    /* the last column that is shown, the others keep their widths */
+    NSUInteger last = NSNotFound;
+    for (NSUInteger i = 0; i < _columns.count; i++) {
+        if (!_columns[i].hidden) last = i;
+    }
+    BOOL fills = (index == last);
+    /* The header's title and the cells of every row are styled alike, so the strip and the rows lay out the same
+       whatever the width of the table is. The expansion is set explicitly: otherwise a cell whose text expands makes
+       its whole cell expand, and the cells share the extra width while the titles do not. */
+    gtk_widget_set_size_request(widget, col.width > 0.0 ? (int)col.width : -1, -1);
+    gtk_widget_set_hexpand(widget, fills ? TRUE : FALSE);
     gtk_widget_set_halign(widget, GTK_ALIGN_FILL);
+    if (GTK_IS_LABEL(widget) && col.width > 0.0) {
+        /* a long text is cut at the column's edge, it does not widen the column */
+        gtk_label_set_ellipsize(GTK_LABEL(widget), PANGO_ELLIPSIZE_END);
+        gtk_label_set_max_width_chars(GTK_LABEL(widget), 1);
+    }
+    gtk_widget_set_visible(widget, col.hidden ? FALSE : TRUE);
+    g_object_set_data(G_OBJECT(widget), "cr-col", GUINT_TO_POINTER((guint)index + 1));
+}
+
+/* The width or visibility of a column changed (or columns came or went): the title and the cells follow */
+- (void)_columnLayoutChanged {
+    if (!_headerBox || !_listBox) return;
+    for (GtkWidget *w = _cr_gtk_first_child(_headerBox); w; w = _cr_gtk_next_sibling(w)) {
+        guint tag = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(w), "cr-col"));
+        if (tag > 0) [self _fillIfLastColumn:w index:tag - 1];
+    }
+    [self _applyColumnLayoutToRows];
+}
+
+- (void)_applyColumnLayoutToRows {
+    if (!_listBox) return;
+    for (GtkWidget *row = _cr_gtk_first_child(_listBox); row; row = _cr_gtk_next_sibling(row)) {
+        GtkWidget *box = GTK_IS_LIST_BOX_ROW(row) ? _cr_gtk_list_row_child(GTK_LIST_BOX_ROW(row)) : NULL;
+        for (GtkWidget *w = box ? _cr_gtk_first_child(box) : NULL; w; w = _cr_gtk_next_sibling(w)) {
+            guint tag = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(w), "cr-col"));
+            if (tag > 0) [self _fillIfLastColumn:w index:tag - 1];
+        }
+    }
 }
 
 - (void)_rebuildHeader {
@@ -312,11 +374,8 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
         const char *title = col.title ? [col.title UTF8String] : "";
         GtkWidget *lbl = gtk_label_new(title);
         gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
-        if (col.width > 0.0) {
-            gtk_widget_set_size_request(lbl, (int)col.width, -1);
-        }
-        [self _fillIfLastColumn:lbl index:c];
         _cr_gtk_box_append(_headerBox, lbl);
+        [self _fillIfLastColumn:lbl index:c]; /* after it is added: that shows it, and a hidden column stays hidden */
     }
 }
 
@@ -367,7 +426,9 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
 - (void)addTableColumn:(NSTableColumn *)tableColumn {
     if (tableColumn) {
         [_columns addObject:tableColumn];
+        [tableColumn _setTableView:self];
         [self _rebuildHeader];
+        [self _columnLayoutChanged]; /* the column that was last no longer fills the table */
     }
 }
 
@@ -487,15 +548,13 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
                 }
                 GtkWidget *lbl = gtk_label_new(txt);
                 gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
-                if (col && col.width > 0.0) {
-                    gtk_widget_set_size_request(lbl, (int)col.width, -1);
-                }
                 [self _fillIfLastColumn:lbl index:c];
                 _cr_gtk_box_append(hbox, lbl);
             }
         }
         _cr_gtk_list_append(_listBox, hbox);
     }
+    [self _applyColumnLayoutToRows];
     [self _restoreSelection:oldSel];
 
     /* AppKit asks for the values when it draws, so a program may change them after -reloadData, in the same event.
@@ -580,7 +639,13 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
 }
 
 - (void)removeTableColumn:(NSTableColumn *)tableColumn {
-    if (tableColumn) [_columns removeObject:tableColumn];
+    if (tableColumn && [_columns containsObject:tableColumn]) {
+        [tableColumn _setTableView:nil];
+        [_columns removeObject:tableColumn];
+        /* the cells of the removed column are rebuilt with the rows, as for any other change of the columns */
+        [self _rebuildHeader];
+        [self _scheduleReload];
+    }
 }
 
 - (void)reloadDataForRowIndexes:(NSIndexSet *)rowIndexes columnIndexes:(NSIndexSet *)columnIndexes {
@@ -871,8 +936,7 @@ static void _cr_outline_disclosure_cb(GtkWidget *button, gpointer user_data);
         GtkWidget *outer = hbox;
         if (otherColumns) {
             hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-            gtk_widget_set_hexpand(hbox, FALSE);
-            if (col && col.width > 0.0) gtk_widget_set_size_request(hbox, (int)col.width, -1);
+            [self _fillIfLastColumn:hbox index:col ? [_columns indexOfObject:col] : 0];
             _cr_gtk_box_append(outer, hbox);
         }
         int firstMargin = (int)(depth * indent) + 4;
@@ -917,8 +981,6 @@ static void _cr_outline_disclosure_cb(GtkWidget *button, gpointer user_data);
                 } else {
                     cw = g_object_ref_sink(gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0)); /* keeps the next columns in place */
                 }
-                if (oc.width > 0.0) gtk_widget_set_size_request(cw, (int)oc.width, -1);
-                gtk_widget_set_hexpand(cw, FALSE);
                 [self _fillIfLastColumn:cw index:[_columns indexOfObject:oc]];
                 _cr_gtk_box_append(outer, cw);
                 g_object_unref(cw);
@@ -958,6 +1020,7 @@ static void _cr_outline_disclosure_cb(GtkWidget *button, gpointer user_data);
     [self _rebuildHeader];
     if (!_listBox || !_outlineDataSource) return;
     [self _appendOutlineChildrenOf:nil depth:0];
+    [self _applyColumnLayoutToRows];
 
     NSMutableIndexSet *restore = [NSMutableIndexSet indexSet];
     for (id it in selectedItems) {
