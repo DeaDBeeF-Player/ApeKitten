@@ -46,6 +46,9 @@ Compile and run macOS Objective-C (ARC + Foundation + AppKit) applications nativ
 
    *(Runs under `xvfb-run -a` automatically if `DISPLAY` is unset.)*
 
+   On GTK3 only the backend independent suites run for now: `make GTK=3 test-core` (31 tests; the widget tests need
+   the GTK4 build). `--suite=NAME,...` on `build/gtk*/apekitten-tests` selects suites, see `docs/DEVELOPMENT.md`.
+
 ## Supported Features
 
 A class listed here implements part of Apple's API, not all of it. Methods which do nothing are listed under [Stubs](#stubs).

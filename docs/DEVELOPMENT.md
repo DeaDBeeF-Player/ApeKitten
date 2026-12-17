@@ -58,7 +58,22 @@ All Linux builds and tests run inside a persistent `linux/arm64` (`aarch64`) Ubu
 overwrite each other. `make clean` removes the directory of the selected backend only, `make clean-all` removes `build/`.
 `PREFIX` (default `/usr/local`) is where libdispatch is looked up (`-I$(PREFIX)/include`, `-L$(PREFIX)/lib`).
 
-GTK3 is work in progress (no GTK3 build yet). `make syntax3` (with any `GTK`) runs a `clang -fsyntax-only` check of the
+Test targets:
+
+- `make test` (GTK4): builds and runs all tests (the harness prints `Summary: 67/67 tests passed`).
+- `make GTK=3 test-core`: builds `build/gtk3/apekitten-tests` and runs only the backend independent suites (`runtime`,
+  `arc`, `dispatch`, `foundation`, `metal`; `Summary: 31/31 tests passed`). The widget tests of `tests/test_appkit.m`
+  are not built on GTK3 yet (plan items 4.2 and 4.3), so `make GTK=3 test` stops with a hint. `make test-core` works on
+  GTK4, too (same five suites).
+- The test program takes `--suite=NAME[,NAME...]` (`runtime`, `arc`, `dispatch`, `foundation`, `appkit`, `metal`, or
+  `core` for the five backend independent ones); without it every suite built into the program runs.
+
+```sh
+DISPLAY=:99 make GTK=3 test-core        # or without DISPLAY: it runs under xvfb-run -a
+./build/gtk3/apekitten-tests --suite=foundation,metal
+```
+
+GTK3 is work in progress. `make syntax3` (with any `GTK`) runs a `clang -fsyntax-only` check of the
 seven GTK-using files in `ApeKitten/AppKit/` against `gtk+-3.0` (needs `libgtk-3-dev`) and prints the number of compile
 errors per file and in total; it writes no object files and does not fail on errors:
 
