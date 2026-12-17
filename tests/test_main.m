@@ -82,6 +82,7 @@ extern void run_metal_tests(void);
 extern void run_appkit_tests(void);
 extern int run_last_window_quits_scenario(void);
 extern int run_sigterm_in_menu_scenario(void);
+extern int run_sigterm_in_popover_scenario(void);
 #endif
 
 typedef struct {
@@ -142,6 +143,11 @@ int main(int argc, const char *argv[]) {
     if (argc > 1 && strcmp(argv[1], "--sigterm-in-menu") == 0) {
         @autoreleasepool {
             return run_sigterm_in_menu_scenario();
+        }
+    }
+    if (argc > 1 && strcmp(argv[1], "--sigterm-in-popover") == 0) {
+        @autoreleasepool {
+            return run_sigterm_in_popover_scenario();
         }
     }
 #endif

@@ -7,4 +7,3 @@
 # Tests which are skipped on GTK3 (SKIP_TEST, not listed here) name their plan item in the skip message.
 
 test_table_context_menu_and_cell_editing 6.5 the table cannot edit a cell in place (the secondary click part passes since 6.1)
-test_popover_shows_when_there_is_no_room 6.6 the GTK3 NSPopover is a plain modal GtkPopover without the no-room fallback rect

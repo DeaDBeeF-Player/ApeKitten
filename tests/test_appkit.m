@@ -288,6 +288,58 @@ static void test_sigterm_ends_app_while_context_menu_is_open(void) {
     ASSERT_EQ(WEXITSTATUS(status), SCENARIO_RUN_ENDED);
 }
 
+/* The same with an NSPopover open (a transient one holds a grab) */
+@interface TestSigtermInPopoverDelegate : NSObject <NSApplicationDelegate>
+@property (nonatomic, strong) NSWindow *window;
+@property (nonatomic, strong) NSPopover *popover;
+@end
+
+static gboolean sigterm_in_popover_open_cb(gpointer user_data) {
+    TestSigtermInPopoverDelegate *delegate = (__bridge TestSigtermInPopoverDelegate *)user_data;
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 50)];
+    NSViewController *controller = [NSViewController new];
+    controller.view = content;
+    delegate.popover = [NSPopover new];
+    delegate.popover.contentViewController = controller;
+    delegate.popover.behavior = NSPopoverBehaviorTransient;
+    [delegate.popover showRelativeToRect:NSMakeRect(80, 30, 20, 20) ofView:delegate.window.contentView
+                           preferredEdge:NSRectEdgeMaxY];
+    return G_SOURCE_REMOVE;
+}
+
+@implementation TestSigtermInPopoverDelegate
+- (void)applicationDidFinishLaunching:(NSNotification *)notification {
+    (void)notification;
+    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0.0, 0.0, 200.0, 100.0)
+                                              styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                                                backing:NSBackingStoreBuffered
+                                                  defer:NO];
+    [self.window makeKeyAndOrderFront:nil];
+    g_timeout_add(300, sigterm_in_popover_open_cb, (__bridge void *)self);
+    g_timeout_add(900, sigterm_in_menu_send_cb, NULL);
+}
+@end
+
+int run_sigterm_in_popover_scenario(void) {
+    NSApplication *app = [NSApplication sharedApplication];
+    TestSigtermInPopoverDelegate *delegate = [[TestSigtermInPopoverDelegate alloc] init];
+    app.delegate = delegate;
+    g_timeout_add_seconds(10, scenario_timeout_cb, NULL);
+    [app run];
+    return SCENARIO_RUN_ENDED;
+}
+
+static void test_sigterm_ends_app_while_popover_is_open(void) {
+    char *argv[] = { "/proc/self/exe", "--sigterm-in-popover", NULL };
+    int status = 0;
+    GError *error = NULL;
+    gboolean spawned = g_spawn_sync(NULL, argv, NULL, G_SPAWN_DEFAULT, NULL, NULL, NULL, NULL, &status, &error);
+    g_clear_error(&error);
+    ASSERT_TRUE(spawned);
+    ASSERT_TRUE(WIFEXITED(status));
+    ASSERT_EQ(WEXITSTATUS(status), SCENARIO_RUN_ENDED);
+}
+
 static void test_window_stack_slider_and_cairo_draw(void) {
     [NSApplication sharedApplication];
 
@@ -2088,6 +2140,15 @@ static void test_popover_shows_when_there_is_no_room(void) {
     ASSERT_EQ(rect.width, 1);
     ASSERT_EQ(rect.height, 1);
     ASSERT_EQ(rect.x, _cr_gtk_width([view _gtkWidget]) / 2);
+#if CR_GTK == 3
+    /* GTK 3 does not close the popover, it puts it beside the window when no side of the rect has room (the first
+       attempt); it is tried at the centre as on GTK 4, and then the content is inside the window */
+    double cx, cy, cw, ch;
+    GtkWidget *top = _cr_gtk_toplevel([view _gtkWidget]);
+    ASSERT_TRUE(_cr_gtk_test_bounds([controller.view _gtkWidget], top, &cx, &cy, &cw, &ch));
+    ASSERT_TRUE(cx >= 0 && cy >= 0);
+    ASSERT_TRUE(cx + cw <= _cr_gtk_width(top) && cy + ch <= _cr_gtk_height(top));
+#endif
 
     /* closing it by the app is not mistaken for GTK giving up, and showing it again starts over with the whole rect */
     [popover close];
@@ -2108,6 +2169,17 @@ static BOOL pointer_grabbed(void) {
     return _cr_gtk_test_pointer_grabbed();
 }
 
+#if CR_GTK == 3
+/* A primary click at the bottom left corner of the view (window 300 x 200), away from any popover of the tests */
+static void click_bottom_left_of(NSView *view) {
+    GtkWidget *w = [view _gtkWidget];
+    _cr_gtk_test_advance_time(2000);
+    _cr_gtk_test_press(w, 10, 190, GDK_BUTTON_PRIMARY, 1, 0);
+    _cr_gtk_test_release(w, 10, 190, GDK_BUTTON_PRIMARY, 0);
+    pump_events(30);
+}
+#endif
+
 static void test_popover_keeps_grab_after_dropdown(void) {
     /* the list of a GtkDropDown is a popover inside it; on GTK 3 the list is a GtkMenu, which holds a grab of its own
        while it is open and must give the popover's grab back when it closes */
@@ -2124,6 +2196,7 @@ static void test_popover_keeps_grab_after_dropdown(void) {
     controller.view = popup;
     NSPopover *popover = [NSPopover new];
     popover.contentViewController = controller;
+    popover.behavior = NSPopoverBehaviorTransient;
     [popover showRelativeToRect:NSZeroRect ofView:view preferredEdge:NSRectEdgeMaxY];
     pump_events(30);
 #if CR_GTK == 4
@@ -2138,9 +2211,9 @@ static void test_popover_keeps_grab_after_dropdown(void) {
     pump_events(30);
     ASSERT_TRUE(!_cr_gtk_test_popup_showing(dropdown));
 
-    /* without the grab, clicks outside no longer close the popover. (GTK 3: the NSPopover is a modal widget grab, not
-       a pointer grab of the seat, which is 6.6; here the menu must leave the popover and the button as they were,
-       and release its own pointer grab) */
+    /* without the grab, clicks outside no longer close the popover. GTK 3: the modal popover is a widget grab, not a
+       grab of the seat's pointer, so the same is seen by a click outside: it must still close the popover once the
+       menu is gone (the menu must also have released its own pointer grab) */
 #if CR_GTK == 4
     ASSERT_TRUE(pointer_grabbed());
 #else
@@ -2148,6 +2221,14 @@ static void test_popover_keeps_grab_after_dropdown(void) {
 #endif
     ASSERT_TRUE(popover.shown);
     ASSERT_TRUE(_cr_gtk_test_mapped(dropdown));
+#if CR_GTK == 3
+    click_bottom_left_of(view);
+    ASSERT_TRUE(!popover.shown);
+    ASSERT_TRUE(!_cr_gtk_test_mapped(dropdown));
+    [popover showRelativeToRect:NSZeroRect ofView:view preferredEdge:NSRectEdgeMaxY];
+    pump_events(30);
+    ASSERT_TRUE(popover.shown);
+#endif
 
     [popover close];
     pump_events(30);
@@ -2706,7 +2787,7 @@ static void test_multi_selection_click_applied_after_release(void) {
 
 /* A view which records the mouse events it gets. passDown: mouseDown: hands the press on to super (nobody takes it). */
 @interface TestEventView : NSView
-@property (nonatomic, assign) int downs, ups, drags, moves, enters, exits, scrolls, rightDowns;
+@property (nonatomic, assign) int downs, ups, drags, moves, enters, exits, scrolls, rightDowns, keyDowns;
 @property (nonatomic, assign) NSInteger lastClickCount, lastButton;
 @property (nonatomic, assign) NSPoint lastDown, lastUp, lastDrag, lastMove;
 @property (nonatomic, assign) double lastDragDX, lastDragDY, lastScrollDX, lastScrollDY;
@@ -2734,6 +2815,7 @@ static void test_multi_selection_click_applied_after_release(void) {
 - (void)mouseEntered:(NSEvent *)event { (void)event; _enters++; }
 - (void)mouseExited:(NSEvent *)event { (void)event; _exits++; }
 - (void)rightMouseDown:(NSEvent *)event { (void)event; _rightDowns++; }
+- (void)keyDown:(NSEvent *)event { _keyDowns++; [super keyDown:event]; }
 - (void)scrollWheel:(NSEvent *)event {
     _scrolls++;
     _lastScrollDX = event.scrollingDeltaX;
@@ -2942,6 +3024,416 @@ static void test_typing_into_a_native_entry_is_not_taken(void) {
 }
 #endif
 
+/* --- NSPopover (6.6) --- */
+
+@interface TestPopoverDelegate : NSObject <NSPopoverDelegate>
+@property (nonatomic, strong) NSMutableArray<NSString *> *log;
+@property (nonatomic, assign) BOOL allowClose;
+@end
+
+@implementation TestPopoverDelegate
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _log = [NSMutableArray array];
+        _allowClose = YES;
+    }
+    return self;
+}
+- (BOOL)popoverShouldClose:(NSPopover *)popover { (void)popover; [_log addObject:@"should"]; return _allowClose; }
+- (void)popoverWillShow:(NSNotification *)n { (void)n; [_log addObject:@"willShow"]; }
+- (void)popoverDidShow:(NSNotification *)n { (void)n; [_log addObject:@"didShow"]; }
+- (void)popoverWillClose:(NSNotification *)n { (void)n; [_log addObject:@"willClose"]; }
+- (void)popoverDidClose:(NSNotification *)n { (void)n; [_log addObject:@"didClose"]; }
+- (NSString *)joined { return [_log componentsJoinedByString:@","]; }
+@end
+
+/* A window with a view in it (300 x 200) and an NSPopover which points at a small rect near the middle, above it.
+   The popover content is a TestEventView of 120 x 60. */
+typedef struct {
+    NSWindow *window;
+    TestEventView *view;
+    TestEventView *content;
+    NSPopover *popover;
+    TestPopoverDelegate *delegate;
+} PopoverFixture;
+
+static PopoverFixture popover_fixture(NSPopoverBehavior behavior, NSRectEdge edge) {
+    [NSApplication sharedApplication];
+    PopoverFixture f;
+    f.window = sheet_test_window();
+    f.view = [[TestEventView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    f.window.contentView = f.view;
+    [f.window makeKeyAndOrderFront:nil];
+    pump_events(20);
+    f.content = [[TestEventView alloc] initWithFrame:NSMakeRect(0, 0, 120, 60)];
+    NSViewController *controller = [NSViewController new];
+    controller.view = f.content;
+    f.popover = [NSPopover new];
+    f.popover.contentViewController = controller;
+    f.popover.behavior = behavior;
+    f.delegate = [TestPopoverDelegate new];
+    f.popover.delegate = f.delegate;
+    [f.popover showRelativeToRect:NSMakeRect(140, 60, 20, 20) ofView:f.view preferredEdge:edge];
+    pump_events(30);
+    return f;
+}
+
+/* Delegate calls, isShown, performClose: asking the delegate, close, behaviour and size properties. The same on both
+   backends (nothing here needs a click). */
+static void test_popover_delegate_and_state(void) {
+    PopoverFixture f = popover_fixture(NSPopoverBehaviorTransient, NSRectEdgeMaxY);
+    NSPopover *popover = f.popover;
+    ASSERT_TRUE(popover.shown);
+    ASSERT_STR_EQ([[f.delegate joined] UTF8String], "willShow,didShow");
+    ASSERT_TRUE(popover.behavior == NSPopoverBehaviorTransient);
+    ASSERT_TRUE(popover.animates);
+
+    /* showing it again moves it, it is not a new show */
+    [popover showRelativeToRect:NSMakeRect(100, 60, 20, 20) ofView:f.view preferredEdge:NSRectEdgeMaxY];
+    ASSERT_STR_EQ([[f.delegate joined] UTF8String], "willShow,didShow");
+
+    /* the delegate may refuse performClose:, but not close */
+    f.delegate.allowClose = NO;
+    [popover performClose:nil];
+    pump_events(10);
+    ASSERT_TRUE(popover.shown);
+    ASSERT_STR_EQ([[f.delegate joined] UTF8String], "willShow,didShow,should");
+    f.delegate.allowClose = YES;
+    [popover performClose:nil];
+    pump_events(30);
+    ASSERT_TRUE(!popover.shown);
+    ASSERT_STR_EQ([[f.delegate joined] UTF8String], "willShow,didShow,should,should,willClose,didClose");
+
+    /* closing what is closed is nothing */
+    [popover close];
+    [popover performClose:nil];
+    pump_events(5);
+    ASSERT_EQ(f.delegate.log.count, 6);
+
+    /* show, close: no questions asked */
+    [f.delegate.log removeAllObjects];
+    [popover showRelativeToRect:NSMakeRect(140, 60, 20, 20) ofView:f.view preferredEdge:NSRectEdgeMaxY];
+    pump_events(20);
+    ASSERT_TRUE(popover.shown);
+    [popover close];
+    pump_events(30);
+    ASSERT_TRUE(!popover.shown);
+    ASSERT_STR_EQ([[f.delegate joined] UTF8String], "willShow,didShow,willClose,didClose");
+
+    /* contentSize wins over the frame of the content view */
+    popover.contentSize = NSMakeSize(180, 90);
+    [popover showRelativeToRect:NSMakeRect(140, 60, 20, 20) ofView:f.view preferredEdge:NSRectEdgeMaxY];
+    pump_events(20);
+    ASSERT_EQ(_cr_gtk_width([f.content _gtkWidget]), 180);
+    ASSERT_EQ(_cr_gtk_height([f.content _gtkWidget]), 90);
+    [popover close];
+    pump_events(30);
+    [f.window orderOut:nil];
+}
+
+#if CR_GTK == 3
+/* The popover window of the NSPopover */
+static GtkWidget *popover_widget(PopoverFixture f) {
+    return _cr_gtk_test_find([f.view _gtkWidget], _CR_TEST_POPOVER);
+}
+
+/* A press outside the popover (the bottom left corner of the view) */
+static void press_outside_popover(PopoverFixture f) {
+    click_bottom_left_of(f.view);
+}
+
+/* Where the popover content is, in the coordinates of the view (Y down) */
+static BOOL popover_content_bounds(PopoverFixture f, double *x, double *y, double *w, double *h) {
+    return _cr_gtk_test_bounds([f.content _gtkWidget], [f.view _gtkWidget], x, y, w, h);
+}
+
+/* A transient popover closes on a click outside and on Escape, and tells its delegate; one the application
+   defines stays; a click inside the popover does not close it. */
+static void test_popover_transient_closes_on_outside_click_and_escape(void) {
+    PopoverFixture f = popover_fixture(NSPopoverBehaviorTransient, NSRectEdgeMaxY);
+    ASSERT_TRUE(f.popover.shown);
+    GtkWidget *pop = popover_widget(f);
+    ASSERT_TRUE(pop && _cr_gtk_test_mapped(pop));
+
+    /* inside: the view in the popover gets the click and the popover stays */
+    GtkWidget *cw = [f.content _gtkWidget];
+    _cr_gtk_test_advance_time(2000);
+    _cr_gtk_test_press(cw, 10, 10, GDK_BUTTON_PRIMARY, 1, 0);
+    _cr_gtk_test_release(cw, 10, 10, GDK_BUTTON_PRIMARY, 0);
+    pump_events(30);
+    ASSERT_TRUE(f.popover.shown);
+    ASSERT_EQ(f.content.downs, 1);
+    ASSERT_EQ(f.view.downs, 0);
+
+    press_outside_popover(f);
+    ASSERT_TRUE(!f.popover.shown);
+    ASSERT_TRUE(!_cr_gtk_test_mapped(pop));
+    ASSERT_STR_EQ([[f.delegate joined] UTF8String], "willShow,didShow,willClose,didClose");
+    ASSERT_EQ(f.view.downs, 0); /* the click closed the popover, it was not given to the view behind */
+
+    /* Escape */
+    [f.delegate.log removeAllObjects];
+    [f.popover showRelativeToRect:NSMakeRect(140, 60, 20, 20) ofView:f.view preferredEdge:NSRectEdgeMaxY];
+    pump_events(30);
+    ASSERT_TRUE(f.popover.shown);
+    _cr_gtk_test_window_key(WIN_WIDGET(f.window), GDK_KEY_Escape, 9, 0);
+    pump_events(30);
+    ASSERT_TRUE(!f.popover.shown);
+    ASSERT_TRUE(!_cr_gtk_test_mapped(pop));
+    /* (a modal GtkPopover closes itself on Escape: the delegate is not asked, as for a click outside) */
+    ASSERT_STR_EQ([[f.delegate joined] UTF8String], "willShow,didShow,willClose,didClose");
+
+    /* the application's own popover stays: a click outside is the view's, Escape does nothing */
+    f.popover.behavior = NSPopoverBehaviorApplicationDefined;
+    [f.delegate.log removeAllObjects];
+    [f.popover showRelativeToRect:NSMakeRect(140, 60, 20, 20) ofView:f.view preferredEdge:NSRectEdgeMaxY];
+    pump_events(30);
+    press_outside_popover(f);
+    ASSERT_TRUE(f.popover.shown);
+    ASSERT_TRUE(_cr_gtk_test_mapped(pop));
+    ASSERT_EQ(f.view.downs, 1); /* an open popover which takes no grab leaves the click to the view */
+    _cr_gtk_test_window_key(WIN_WIDGET(f.window), GDK_KEY_Escape, 9, 0);
+    pump_events(30);
+    ASSERT_TRUE(f.popover.shown);
+    [f.popover close];
+    pump_events(30);
+    ASSERT_TRUE(!f.popover.shown);
+    ASSERT_STR_EQ([[f.delegate joined] UTF8String], "willShow,didShow,willClose,didClose");
+
+    /* its views get the clicks once each (the popover has its own window, the toplevel's router must not repeat them) */
+    [f.popover showRelativeToRect:NSMakeRect(140, 60, 20, 20) ofView:f.view preferredEdge:NSRectEdgeMaxY];
+    pump_events(30);
+    cw = [f.content _gtkWidget];
+    int downs = f.content.downs;
+    _cr_gtk_test_advance_time(2000);
+    _cr_gtk_test_press(cw, 10, 10, GDK_BUTTON_PRIMARY, 1, 0);
+    _cr_gtk_test_release(cw, 10, 10, GDK_BUTTON_PRIMARY, 0);
+    ASSERT_EQ(f.content.downs, downs + 1);
+    [f.popover close];
+    pump_events(30);
+    [f.window orderOut:nil];
+}
+
+/* The popover is placed on the preferred side of the rect and flips to the other one when there is no room */
+static void test_popover_edge_and_flip(void) {
+    PopoverFixture f = popover_fixture(NSPopoverBehaviorTransient, NSRectEdgeMaxY);
+    double x, y, w, h;
+    /* the view is 200 high, Y up: this rect is at y 120 to 140 from the top */
+    ASSERT_TRUE(popover_content_bounds(f, &x, &y, &w, &h));
+    ASSERT_TRUE(y + h <= 120); /* above it, the preferred edge MaxY of an unflipped view */
+
+    struct { NSRect rect; NSRectEdge edge; const char *where; } cases[] = {
+        { NSMakeRect(140, 60, 20, 20), NSRectEdgeMinY, "flipped above: there is no room below (60 left)" },
+        { NSMakeRect(140, 130, 20, 20), NSRectEdgeMinY, "below" },
+        { NSMakeRect(140, 130, 20, 20), NSRectEdgeMaxY, "flipped below: there is no room above (50)" },
+        { NSMakeRect(200, 60, 20, 20), NSRectEdgeMinX, "left" },
+        { NSMakeRect(20, 60, 20, 20), NSRectEdgeMaxX, "right" },
+        { NSMakeRect(20, 60, 20, 20), NSRectEdgeMinX, "flipped right: there is no room at the left (20)" },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        [f.popover showRelativeToRect:cases[i].rect ofView:f.view preferredEdge:cases[i].edge];
+        pump_events(20);
+        ASSERT_TRUE(popover_content_bounds(f, &x, &y, &w, &h));
+        double rx = cases[i].rect.origin.x, rw = cases[i].rect.size.width, rh = cases[i].rect.size.height;
+        double ry = 200 - cases[i].rect.origin.y - rh;
+        switch (i) {
+        case 0: ASSERT_TRUE(y + h <= ry); break;
+        case 1: ASSERT_TRUE(y >= ry + rh); break;
+        case 2: ASSERT_TRUE(y >= ry + rh); break;
+        case 3: ASSERT_TRUE(x + w <= rx); break;
+        case 4: ASSERT_TRUE(x >= rx + rw); break;
+        case 5: ASSERT_TRUE(x >= rx + rw); break;
+        }
+        /* always inside the window */
+        ASSERT_TRUE(x >= 0 && y >= 0 && x + w <= 300 && y + h <= 200);
+        ASSERT_TRUE(f.popover.shown);
+    }
+    [f.popover close];
+    pump_events(30);
+    [f.window orderOut:nil];
+}
+
+@interface TestPopoverClickTarget : NSObject
+@property (nonatomic, assign) int clicks;
+- (void)clicked:(id)sender;
+@end
+
+@implementation TestPopoverClickTarget
+- (void)clicked:(id)sender { (void)sender; _clicks++; }
+@end
+
+/* The views in a popover get mouse, scroll and keys, and typing into a text field works, while the popover stays */
+static void popover_input_checks(NSPopoverBehavior behavior) {
+    PopoverFixture f = popover_fixture(behavior, NSRectEdgeMaxY);
+    [f.popover close];
+    pump_events(20);
+    TestPopoverClickTarget *target = [TestPopoverClickTarget new];
+    NSButton *button = [NSButton buttonWithTitle:@"Press" target:target action:@selector(clicked:)];
+    button.frame = NSMakeRect(10, 60, 90, 28);
+    [f.content addSubview:button];
+    NSTextField *field = [NSTextField textFieldWithString:@""];
+    field.frame = NSMakeRect(10, 10, 150, 24);
+    [f.content addSubview:field];
+    f.popover.contentSize = NSMakeSize(200, 100);
+    [f.popover showRelativeToRect:NSMakeRect(140, 60, 20, 20) ofView:f.view preferredEdge:NSRectEdgeMaxY];
+    pump_events(30);
+    ASSERT_TRUE(f.popover.shown);
+    GtkWidget *cw = [f.content _gtkWidget];
+
+    /* a native control keeps its click */
+    GtkWidget *bw = [button _gtkWidget];
+    _cr_gtk_test_advance_time(2000);
+    _cr_gtk_test_press(bw, 10, 10, GDK_BUTTON_PRIMARY, 1, 0);
+    _cr_gtk_test_release(bw, 10, 10, GDK_BUTTON_PRIMARY, 0);
+    pump_events(5);
+    ASSERT_EQ(target.clicks, 1);
+    ASSERT_EQ(f.content.downs, 0);
+    ASSERT_TRUE(f.popover.shown);
+
+    /* the empty part is the view's: press, drag, release, the secondary button, scroll, motion */
+    _cr_gtk_test_advance_time(2000);
+    _cr_gtk_test_press(cw, 170, 20, GDK_BUTTON_PRIMARY, 1, 0);
+    _cr_gtk_test_motion(cw, 175, 25, GDK_BUTTON1_MASK);
+    _cr_gtk_test_release(cw, 175, 25, GDK_BUTTON_PRIMARY, 0);
+    ASSERT_EQ(f.content.downs, 1);
+    ASSERT_TRUE(f.content.drags >= 1);
+    ASSERT_EQ(f.content.ups, 1);
+    ASSERT_EQ(f.view.downs, 0);
+    _cr_gtk_test_advance_time(2000);
+    _cr_gtk_test_press(cw, 170, 20, GDK_BUTTON_SECONDARY, 1, 0);
+    _cr_gtk_test_release(cw, 170, 20, GDK_BUTTON_SECONDARY, 0);
+    ASSERT_EQ(f.content.rightDowns, 1);
+    _cr_gtk_test_scroll(cw, 170, 20, 0, 1);
+    ASSERT_EQ(f.content.scrolls, 1);
+    _cr_gtk_test_motion(cw, 171, 21, 0);
+    _cr_gtk_test_motion(cw, 172, 22, 0);
+    ASSERT_TRUE(f.content.moves >= 1);
+    ASSERT_EQ(f.content.enters, 1);
+    pump_events(10);
+    ASSERT_TRUE(f.popover.shown);
+
+    /* typing into the text field of the popover */
+    GtkWidget *entry = [field _gtkWidget];
+    gtk_widget_grab_focus(entry);
+    ASSERT_TRUE(gtk_window_get_focus(GTK_WINDOW(WIN_WIDGET(f.window))) == entry);
+    _cr_gtk_test_window_key(WIN_WIDGET(f.window), GDK_KEY_x, 53, 0);
+    _cr_gtk_test_window_key(WIN_WIDGET(f.window), GDK_KEY_y, 29, 0);
+    ASSERT_STR_EQ(_cr_gtk_editable_get_text(entry), "xy");
+    pump_events(10);
+    ASSERT_TRUE(f.popover.shown);
+
+    /* a click on the field goes to the field, not to the view around it */
+    int downs = f.content.downs;
+    _cr_gtk_test_advance_time(2000);
+    _cr_gtk_test_press(entry, 5, 5, GDK_BUTTON_PRIMARY, 1, 0);
+    _cr_gtk_test_release(entry, 5, 5, GDK_BUTTON_PRIMARY, 0);
+    ASSERT_EQ(f.content.downs, downs);
+    ASSERT_TRUE(f.popover.shown);
+
+    /* a key the field has no use for goes to the view around it, once */
+    int keys = f.content.keyDowns;
+    _cr_gtk_test_window_key(WIN_WIDGET(f.window), GDK_KEY_F5, 71, 0);
+    ASSERT_EQ(f.content.keyDowns, keys + 1);
+    ASSERT_STR_EQ(_cr_gtk_editable_get_text(entry), "xy");
+
+    [f.popover close];
+    pump_events(30);
+    [f.window orderOut:nil];
+}
+
+static void test_popover_forwards_input_to_its_views(void) {
+    popover_input_checks(NSPopoverBehaviorTransient);
+    popover_input_checks(NSPopoverBehaviorApplicationDefined);
+}
+
+/* A context menu of a view in the popover does not close the popover, and afterwards a click outside does */
+static void test_popover_stays_for_a_context_menu_of_its_view(void) {
+    PopoverFixture f = popover_fixture(NSPopoverBehaviorTransient, NSRectEdgeMaxY);
+    [f.popover close];
+    pump_events(20);
+    TestMenuController *controller = [TestMenuController new];
+    controller.view = f.content;
+    f.popover.contentViewController = controller;
+    [f.popover showRelativeToRect:NSMakeRect(140, 60, 20, 20) ofView:f.view preferredEdge:NSRectEdgeMaxY];
+    pump_events(30);
+    ASSERT_TRUE(f.popover.shown);
+
+    choose_from_context_menu(@selector(widgetAction:), f.content);
+    ASSERT_EQ(controller.actions, 1);
+    pump_events(20);
+    ASSERT_TRUE(f.popover.shown);
+    ASSERT_TRUE(!pointer_grabbed());
+    _cr_gtk_test_advance_time(2000);
+    click_bottom_left_of(f.view);
+    ASSERT_TRUE(!f.popover.shown);
+    ASSERT_EQ(controller.actions, 1);
+    [f.window orderOut:nil];
+}
+
+/* A popover shown for a view whose window is not on screen yet (not realised, not mapped) does no harm, and appears
+   with the window */
+static void test_popover_for_a_window_which_is_not_shown_yet(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = sheet_test_window();
+    TestEventView *view = [[TestEventView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    window.contentView = view;
+    TestEventView *content = [[TestEventView alloc] initWithFrame:NSMakeRect(0, 0, 120, 60)];
+    NSViewController *controller = [NSViewController new];
+    controller.view = content;
+    NSPopover *popover = [NSPopover new];
+    popover.contentViewController = controller;
+    popover.behavior = NSPopoverBehaviorTransient;
+    TestPopoverDelegate *delegate = [TestPopoverDelegate new];
+    popover.delegate = delegate;
+
+    [popover showRelativeToRect:NSMakeRect(140, 60, 20, 20) ofView:view preferredEdge:NSRectEdgeMaxY];
+    pump_events(20);
+    GtkWidget *pop = _cr_gtk_test_find([view _gtkWidget], _CR_TEST_POPOVER);
+    ASSERT_TRUE(pop != NULL);
+    ASSERT_TRUE(!_cr_gtk_test_mapped(pop)); /* nothing to attach to on the screen */
+
+    [window makeKeyAndOrderFront:nil];
+    pump_events(40);
+    ASSERT_TRUE(popover.shown);
+    ASSERT_TRUE(_cr_gtk_test_mapped(pop));
+    double x, y, w, h;
+    ASSERT_TRUE(_cr_gtk_test_bounds([content _gtkWidget], [view _gtkWidget], &x, &y, &w, &h));
+    ASSERT_TRUE(y + h <= 120 && x >= 0 && y >= 0 && x + w <= 300);
+    [popover close];
+    pump_events(20);
+    [window orderOut:nil];
+}
+
+/* The popover goes away with its window and does not come back with it; resizing the window moves it along with the
+   rect it points at */
+static void test_popover_follows_and_leaves_with_its_window(void) {
+    PopoverFixture f = popover_fixture(NSPopoverBehaviorApplicationDefined, NSRectEdgeMaxY);
+    double x, y, w, h;
+    ASSERT_TRUE(popover_content_bounds(f, &x, &y, &w, &h));
+    double bottomBefore = y + h;
+    [f.window setContentSize:NSMakeSize(300, 300)];
+    pump_events(60);
+    ASSERT_TRUE(f.popover.shown);
+    ASSERT_EQ(_cr_gtk_height([f.view _gtkWidget]), 300);
+    ASSERT_TRUE(popover_content_bounds(f, &x, &y, &w, &h));
+    /* the rect is 60 from the bottom of the view: its top was at y 120 of 200, it is at 220 of 300 now */
+    ASSERT_TRUE(y + h <= 220);
+    ASSERT_TRUE(y + h > bottomBefore + 50);
+
+    GtkWidget *pop = popover_widget(f);
+    [f.window orderOut:nil];
+    pump_events(30);
+    ASSERT_TRUE(!f.popover.shown);
+    ASSERT_STR_EQ([[f.delegate joined] UTF8String], "willShow,didShow,willClose,didClose");
+    [f.window makeKeyAndOrderFront:nil];
+    pump_events(30);
+    ASSERT_TRUE(!f.popover.shown);
+    ASSERT_TRUE(!_cr_gtk_test_mapped(pop));
+    [f.window orderOut:nil];
+}
+#endif
+
 /* Key equivalents of the main menu (Ctrl+letter) are performed by the window; the editing keys stay with a focused
    text field; Escape presses the button with the Escape key equivalent and Return the default one, unless a button or a
    text view has the focus */
@@ -3035,6 +3527,7 @@ void run_appkit_tests(void) {
     RUN_TEST(test_nsalert_gtk_dialog_and_response);
     RUN_TEST(test_closing_last_window_ends_running_app);
     RUN_TEST(test_sigterm_ends_app_while_context_menu_is_open);
+    RUN_TEST(test_sigterm_ends_app_while_popover_is_open);
     RUN_TEST(test_window_stack_slider_and_cairo_draw);
     RUN_TEST(test_autolayout_url_session_and_imageview);
     RUN_TEST(test_pasteboard_menus_fonts_and_containers);
@@ -3060,6 +3553,15 @@ void run_appkit_tests(void) {
     RUN_TEST(test_popover_positioning_rect);
     RUN_TEST(test_popover_shows_when_there_is_no_room);
     RUN_TEST(test_popover_keeps_grab_after_dropdown);
+    RUN_TEST(test_popover_delegate_and_state);
+#if CR_GTK == 3
+    RUN_TEST(test_popover_transient_closes_on_outside_click_and_escape);
+    RUN_TEST(test_popover_edge_and_flip);
+    RUN_TEST(test_popover_forwards_input_to_its_views);
+    RUN_TEST(test_popover_stays_for_a_context_menu_of_its_view);
+    RUN_TEST(test_popover_for_a_window_which_is_not_shown_yet);
+    RUN_TEST(test_popover_follows_and_leaves_with_its_window);
+#endif
     RUN_TEST(test_popup_button_selection_and_actions);
     RUN_TEST(test_popup_button_list_opens_and_closes);
     RUN_TEST(test_popup_button_baseline_and_width);
