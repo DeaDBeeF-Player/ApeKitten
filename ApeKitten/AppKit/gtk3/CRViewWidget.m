@@ -98,6 +98,66 @@ static GType _cr_al_child_type(GtkContainer *container) {
     return GTK_TYPE_WIDGET;
 }
 
+/* --- Keyboard focus (Tab) ---
+   Every view widget can take the focus (a program can make any view the first responder), but Tab stops only at the
+   views which accept the first responder, and it walks the subviews: GtkContainer's own "focus" would stop at every
+   container which can take the focus, so the controls inside never got it. The order is the one GTK uses for a
+   container without a focus chain: top to bottom, then left to right (allocations are relative to the same parent). */
+
+static gint _cr_al_compare_position(gconstpointer a, gconstpointer b) {
+    GtkAllocation x, y;
+    gtk_widget_get_allocation(*(GtkWidget *const *)a, &x);
+    gtk_widget_get_allocation(*(GtkWidget *const *)b, &y);
+    if (x.y != y.y) return x.y < y.y ? -1 : 1;
+    if (x.x != y.x) return x.x < y.x ? -1 : 1;
+    return 0;
+}
+
+static gboolean _cr_al_focus(GtkWidget *widget, GtkDirectionType direction) {
+    _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
+    if (!gtk_widget_get_visible(widget) || !gtk_widget_is_sensitive(widget)) return FALSE;
+    gboolean backward = direction == GTK_DIR_TAB_BACKWARD || direction == GTK_DIR_UP || direction == GTK_DIR_LEFT;
+
+    /* the sequence: the view itself if it is a stop, then its subviews in order */
+    GPtrArray *seq = g_ptr_array_new();
+    if (_cr_view_widget_is_tab_stop(widget)) g_ptr_array_add(seq, widget);
+    GPtrArray *kids = g_ptr_array_new();
+    for (guint i = 0; i < self->views->len; i++) g_ptr_array_add(kids, g_ptr_array_index(self->views, i));
+    g_ptr_array_sort(kids, _cr_al_compare_position);
+    for (guint i = 0; i < kids->len; i++) g_ptr_array_add(seq, g_ptr_array_index(kids, i));
+    g_ptr_array_unref(kids);
+
+    /* where the focus is now: the view itself, a child, or (-1) outside */
+    int current = -1;
+    GtkWidget *focusChild = gtk_container_get_focus_child(GTK_CONTAINER(widget));
+    for (guint i = 0; i < seq->len; i++) {
+        GtkWidget *item = g_ptr_array_index(seq, i);
+        if (item == widget ? gtk_widget_is_focus(widget) : item == focusChild) { current = (int)i; break; }
+    }
+
+    gboolean moved = FALSE;
+    int step = backward ? -1 : 1;
+    int i = current;
+    if (current >= 0) {
+        GtkWidget *item = g_ptr_array_index(seq, current);
+        /* a child with the focus inside it may have a next stop of its own */
+        if (item != widget && gtk_widget_child_focus(item, direction)) moved = TRUE;
+        i += step;
+    } else {
+        i = backward ? (int)seq->len - 1 : 0;
+    }
+    for (; !moved && i >= 0 && i < (int)seq->len; i += step) {
+        GtkWidget *item = g_ptr_array_index(seq, i);
+        if (item == widget) {
+            if (gtk_widget_get_mapped(widget)) { gtk_widget_grab_focus(widget); moved = TRUE; }
+        } else if (gtk_widget_child_focus(item, direction)) {
+            moved = TRUE;
+        }
+    }
+    g_ptr_array_unref(seq);
+    return moved;
+}
+
 /* Destroying the widget lets the children go, it does not destroy them: the NSViews own them (GTK 4: dispose) */
 static void _cr_al_destroy(GtkWidget *widget) {
     _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
@@ -124,6 +184,7 @@ static void _cr_auto_layout_gtk_widget_class_init(_CRAutoLayoutGtkWidgetClass *k
     widget_class->get_preferred_height_for_width = _cr_al_get_preferred_height_for_width;
     widget_class->size_allocate = _cr_al_size_allocate;
     widget_class->draw = _cr_al_draw;
+    widget_class->focus = _cr_al_focus;
     gtk_widget_class_set_css_name(widget_class, "crview");
     GtkContainerClass *container_class = GTK_CONTAINER_CLASS(klass);
     container_class->add = _cr_al_add;

@@ -156,7 +156,14 @@ static void _cr_field_focus_enter_cb(GtkEventControllerFocus *c, gpointer ud) {
     NSTextField *field = (__bridge NSTextField *)ud;
     if (!field.window) [field becomeFirstResponder];
 }
-#endif /* CR_GTK == 4: CR-GTK3-STUB (6.4, 6.5): no click/focus controllers on a GTK 3 cell field */
+#else
+/* losing the keyboard focus ends editing, as the focus controller's "leave" does on GTK 4 */
+static gboolean _cr_entry_focus_out_cb(GtkWidget *entry, GdkEvent *event, gpointer ud) {
+    (void)entry; (void)event;
+    [(__bridge NSTextField *)ud _textEndedEditing];
+    return FALSE;
+}
+#endif /* CR_GTK == 4: CR-GTK3-STUB (6.5): no click controller on a GTK 3 cell field */
 
 static void _cr_cell_activate_cb(GtkEntry *e, gpointer ud) {
     (void)e;
@@ -316,8 +323,9 @@ static gboolean _cr_cell_list_key_cb(GtkEventControllerKey *c, guint keyval, gui
     g_signal_connect(focus, "leave", G_CALLBACK(_cr_cell_focus_leave_cb), (__bridge void *)self);
     g_signal_connect(focus, "enter", G_CALLBACK(_cr_field_focus_enter_cb), (__bridge void *)self);
     gtk_widget_add_controller(entry, focus);
-#else /* CR-GTK3-STUB (6.4, 6.5): GTK 3 has no legacy and focus controllers; a field ends editing on Return only,
-         and the first responder does not follow its focus */
+#else /* GTK 3 has no legacy and focus controllers: losing the focus (also with the window) is "focus-out-event".
+         CR-GTK3-STUB (6.5): no click controller for cell editing */
+    g_signal_connect(entry, "focus-out-event", G_CALLBACK(_cr_entry_focus_out_cb), (__bridge void *)self);
 #endif
     GtkEventController *keys = _cr_gtk_add_key(entry, GTK_PHASE_CAPTURE);
     g_signal_connect(keys, "key-pressed", G_CALLBACK(_cr_cell_key_cb), (__bridge void *)self);

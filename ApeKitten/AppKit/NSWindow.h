@@ -119,6 +119,8 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
 - (void)setContentSize:(NSSize)size;
 - (void)sendEvent:(NSEvent *)event;
 - (void)recalculateKeyViewLoop;
+- (void)selectNextKeyView:(id)sender;
+- (void)selectPreviousKeyView:(id)sender;
 - (NSEvent *)nextEventMatchingMask:(NSEventMask)mask;
 - (void)beginSheet:(NSWindow *)sheetWindow completionHandler:(void (^)(NSModalResponse returnCode))handler;
 - (void)endSheet:(NSWindow *)sheetWindow;

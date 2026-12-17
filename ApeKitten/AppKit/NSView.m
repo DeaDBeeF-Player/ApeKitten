@@ -1861,6 +1861,19 @@ static void _cr_paint_layer(CALayer *layer, cairo_t *cr, CGRect rect, int depth)
     cairo_restore(cr);
 }
 
+gboolean _cr_view_widget_is_tab_stop(GtkWidget *widget) {
+    _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
+    NSView *view = self->objc_container ? (__bridge NSView *)self->objc_container : nil;
+    if (!view) return FALSE;
+    /* every NSView widget can take the keyboard focus (-makeFirstResponder:), but only the views of a class which
+       says it accepts the first responder are in the Tab chain (AppKit's NSView says no) */
+    SEL sel = @selector(acceptsFirstResponder);
+    if (class_getMethodImplementation(object_getClass(view), sel) == class_getMethodImplementation([NSResponder class], sel)) {
+        return FALSE;
+    }
+    return [view acceptsFirstResponder] ? TRUE : FALSE;
+}
+
 gboolean _cr_view_paint_needed(GtkWidget *widget, int w, int h) {
     _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
     NSView *layerView = self->objc_container ? (__bridge NSView *)self->objc_container : nil;
@@ -3135,6 +3148,9 @@ static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, 
     BOOL _sendEventForwardedToSuper;
     BOOL _changingFirstResponder;
     BOOL _menuFocusActive;         /* the GTK focus is in (or was just in) a menu popover: the first responder is kept */
+    BOOL _keyNotified;             /* the last key window state the notifications told */
+    BOOL _responderChosen;         /* -makeFirstResponder: was called (initialFirstResponder then does not apply) */
+    BOOL _initialResponderDone;    /* initialFirstResponder was applied at the first show */
     /* Sheets of this window: the first one is attached, the others wait for their turn */
     NSMutableArray<_CRSheetEntry *> *_sheets;
     __weak NSWindow *_sheetParent; /* set while this window is attached to another one as its sheet */
@@ -3351,15 +3367,43 @@ static void _cr_window_active_cb(GObject *object, GParamSpec *pspec, gpointer us
     NSWindow *win = (__bridge NSWindow *)user_data;
     if (!win || !win->_gtkWindow) return;
     BOOL active = gtk_window_is_active(GTK_WINDOW(object)) ? YES : NO;
+    if (active == win->_keyNotified) return; /* GTK notifies on every change of the property: tell only what changed */
+    win->_keyNotified = active;
     if (active) g_lastKeyWindow = win;
-    [[NSNotificationCenter defaultCenter] postNotificationName:active ? NSWindowDidBecomeKeyNotification
-                                                                      : NSWindowDidResignKeyNotification
-                                                        object:win];
+    NSNotification *note = [NSNotification notificationWithName:active ? NSWindowDidBecomeKeyNotification
+                                                                       : NSWindowDidResignKeyNotification
+                                                          object:win];
+    /* the delegate hears of it as in AppKit, before the observers */
+    id delegate = win.delegate;
+    SEL selector = active ? @selector(windowDidBecomeKey:) : @selector(windowDidResignKey:);
+    if ([delegate respondsToSelector:selector]) {
+        IMP imp = class_getMethodImplementation(object_getClass(delegate), selector);
+        ((void (*)(id, SEL, id))(void *)imp)(delegate, selector, note);
+    }
+    [[NSNotificationCenter defaultCenter] postNotificationName:note.name object:win];
 }
 
+/* The first responder follows the GTK focus (the NSView whose widget, or a widget inside it, has the focus), on both
+   backends. The new first responder is not told twice: -makeFirstResponder: sets _changingFirstResponder while it
+   moves the focus itself. */
+static void _cr_window_focus_changed(NSWindow *win, GtkWidget *focus) {
+    NSView *target = (focus && win->_contentView) ? [win->_contentView _deepestViewContainingGtkWidget:focus] : nil;
+    [win _setFirstResponderInternal:target];
+}
+
+#if CR_GTK == 3
+/* "set-focus" (connected with _after: the focus has moved when it runs; GTK 3 has no focus-widget property) */
+static void _cr_window_set_focus_cb(GtkWindow *window, GtkWidget *widget, gpointer user_data) {
+    (void)widget;
+    NSWindow *win = (__bridge NSWindow *)user_data;
+    if (!win || !win->_gtkWindow || win->_changingFirstResponder) return;
+    _cr_window_focus_changed(win, gtk_window_get_focus(window));
+}
+#endif
+
 #if CR_GTK == 4
-/* The first responder follows the GTK focus, and the menus (popovers) which take the focus while they are open. On
-   GTK 3 this is not done (CR-GTK3-STUB 6.4, see the window init); menus there grab the pointer, not the focus. */
+/* The menus (popovers) which take the focus while they are open. On GTK 3 there is nothing of this: a menu is a window
+   of its own which grabs the pointer, and the focus of the window stays where it was. */
 static BOOL _cr_focus_is_in_menu_popover(GtkWidget *focus);
 
 static void _cr_window_focus_widget_cb(GObject *object, GParamSpec *pspec, gpointer user_data) {
@@ -3376,8 +3420,7 @@ static void _cr_window_focus_widget_cb(GObject *object, GParamSpec *pspec, gpoin
         return;
     }
     if (win->_menuFocusActive) return;
-    NSView *target = (focus && win->_contentView) ? [win->_contentView _deepestViewContainingGtkWidget:focus] : nil;
-    [win _setFirstResponderInternal:target];
+    _cr_window_focus_changed(win, focus);
 }
 
 /* A GtkPopover that is a menu of the window: not an NSPopover (its contents are views, which can be first responder)
@@ -3443,6 +3486,12 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
     (void)widget;
     NSWindow *win = (__bridge NSWindow *)user_data;
     [win _applyWantedContentSize];
+    /* the first time the window is shown, the view the program named gets the focus, unless it chose one itself */
+    if (!win->_initialResponderDone) {
+        win->_initialResponderDone = YES;
+        NSView *initial = win.initialFirstResponder;
+        if (initial && !win->_responderChosen && initial.window == win) [win makeFirstResponder:initial];
+    }
 }
 
 @implementation NSWindow
@@ -3490,10 +3539,10 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
             gtk_widget_add_controller(_gtkWindow, GTK_EVENT_CONTROLLER(winClick));
 #else
             /* One input router on the toplevel: mouse, scroll and keys for the views, the key equivalents, the Escape
-               and Return buttons and -sendEvent: for presses (gtk3/CRInput.m). CR-GTK3-STUB (6.4): the first responder
-               does not follow the GTK focus yet (makeFirstResponder: moves the focus, a click on a view makes it the
-               first responder). */
+               and Return buttons and -sendEvent: for presses (gtk3/CRInput.m). The first responder follows the GTK
+               focus through "set-focus" (after GTK has moved it). */
             _cr_input_install_window(_gtkWindow, (__bridge void *)self);
+            g_signal_connect_after(_gtkWindow, "set-focus", G_CALLBACK(_cr_window_set_focus_cb), (__bridge void *)self);
 #endif
 
             g_signal_connect(_gtkWindow, "destroy", G_CALLBACK(_cr_window_destroy_cb), (__bridge void *)self);
@@ -3572,6 +3621,13 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
 - (void)_rebuildChrome {
     if (!_gtkWindow || !_rootBox) return;
 
+#if CR_GTK == 3
+    /* taking the content widget out of the window drops GTK's focus, and a window which is not shown yet picks its own
+       when it is: the first responder is kept, and the focus put back on its widget when the content is in again */
+    NSResponder *keepResponder = _firstResponderView;
+    BOOL wasChanging = _changingFirstResponder;
+    _changingFirstResponder = YES;
+#endif
     if (_menuBarWidget) {
         _cr_gtk_box_remove(_rootBox, _menuBarWidget);
         _menuBarWidget = NULL;
@@ -3610,6 +3666,20 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
         }
     }
     [self _applyWantedContentSize];
+#if CR_GTK == 3
+    _changingFirstResponder = wasChanging;
+    if (keepResponder) {
+        NSView *view = [keepResponder isKindOfClass:[NSView class]] ? (NSView *)keepResponder : nil;
+        GtkWidget *w = (view && view.window == self) ? [view _gtkWidget] : NULL;
+        if (w) {
+            _changingFirstResponder = YES;
+            gtk_widget_grab_focus(w);
+            _changingFirstResponder = wasChanging;
+        } else {
+            [self _setFirstResponderInternal:nil]; /* its view is not in the window any more */
+        }
+    }
+#endif
 }
 
 /* View > Show Toolbar / Hide Toolbar */
@@ -3774,6 +3844,17 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
     _sendEventForwardedToSuper = YES;
 }
 - (void)recalculateKeyViewLoop {}
+
+/* The key view loop is GTK's focus chain (what Tab walks): the focus moves, and the first responder follows it */
+- (void)selectNextKeyView:(id)sender {
+    (void)sender;
+    if (_gtkWindow) gtk_widget_child_focus(_gtkWindow, GTK_DIR_TAB_FORWARD);
+}
+
+- (void)selectPreviousKeyView:(id)sender {
+    (void)sender;
+    if (_gtkWindow) gtk_widget_child_focus(_gtkWindow, GTK_DIR_TAB_BACKWARD);
+}
 - (NSEvent *)nextEventMatchingMask:(NSEventMask)mask { return _CRNextEventMatchingMask(mask); }
 
 - (BOOL)isKeyWindow {
@@ -3981,6 +4062,7 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
     if (responder && responder != self && [responder isKindOfClass:[NSView class]] && ![responder acceptsFirstResponder]) {
         return NO;
     }
+    _responderChosen = YES;
     [self _setFirstResponderInternal:responder];
     _changingFirstResponder = YES;
     if (_firstResponderView && [_firstResponderView isKindOfClass:[NSView class]]) {

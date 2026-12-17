@@ -37,6 +37,9 @@ typedef struct {
 extern GtkWidget *_cr_view_widget_new(void *objc_view, gboolean has_draw, gboolean has_custom_layout);
 /* Whether the widget is a view widget (of any NSView) */
 extern gboolean _cr_view_widget_is_view(GtkWidget *widget);
+/* Whether Tab stops at the view of a view widget: its class says it accepts the first responder (an NSView does not
+   unless a subclass does). Defined in NSView.m; the focus vfunc of the GTK 3 widget asks. */
+extern gboolean _cr_view_widget_is_tab_stop(GtkWidget *widget);
 /* Makes child a child of the view widget. The child is shown, unless the program hid it (_cr_gtk_set_visible).
    Take it out again with _cr_gtk_unparent. */
 extern void _cr_view_widget_add(GtkWidget *widget, GtkWidget *child);
