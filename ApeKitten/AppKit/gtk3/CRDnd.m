@@ -533,8 +533,16 @@ void _cr_dnd_begin(NSView *view, NSDraggingSession *session, NSArray<NSDraggingI
     double hx = 0, hy = 0;
     cairo_surface_t *icon = _cr_dnd_icon(view, items, event, &hx, &hy);
     if (icon) {
-        cairo_surface_set_device_offset(icon, -hx, -hy);
-        gtk_drag_set_icon_surface(ctx, icon);
-        cairo_surface_set_device_offset(icon, 0, 0);
+        /* GTK keeps the surface and takes the hot spot from its device offset, and the offset also shifts what its
+           icon window draws (a quarter of the image was visible); a copy of the image carries the offset instead */
+        int iw = cairo_image_surface_get_width(icon), ih = cairo_image_surface_get_height(icon);
+        cairo_surface_t *copy = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, iw, ih);
+        cairo_t *cr = cairo_create(copy);
+        cairo_set_source_surface(cr, icon, 0, 0);
+        cairo_paint(cr);
+        cairo_destroy(cr);
+        cairo_surface_set_device_offset(copy, -hx, -hy);
+        gtk_drag_set_icon_surface(ctx, copy);
+        cairo_surface_destroy(copy);
     }
 }
