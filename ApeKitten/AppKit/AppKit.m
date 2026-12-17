@@ -1,6 +1,5 @@
 #import "_CRAppKitInternal.h"
 #import <glib-unix.h>
-#import <gtk/gtk.h>
 #import <signal.h>
 #import <stdio.h>
 #import <stdlib.h>
@@ -15,8 +14,7 @@ NSApplication *NSApp = nil;
    out with Auto Layout for AppKit's metrics do not fit otherwise. Set APEKITTEN_NO_STYLE=1 to run without this. */
 static void _cr_install_default_style(void) {
     if (getenv("APEKITTEN_NO_STYLE")) return;
-    GdkDisplay *display = gdk_display_get_default();
-    if (!display) return;
+    if (!gdk_display_get_default()) return;
     static const char *css =
         "window { font-size: 13px; }\n"
         "button, entry, spinbutton { min-height: 21px; padding-top: 0; padding-bottom: 0; }\n"
@@ -68,9 +66,8 @@ static void _cr_install_default_style(void) {
         ".cr-about-copyright { font-size: 11px; opacity: 0.85; }\n"
         "textview.cr-about-credits, textview.cr-about-credits > text { background-color: @theme_base_color; color: @theme_text_color; font-size: 12px; }\n";
     GtkCssProvider *provider = gtk_css_provider_new();
-    gtk_css_provider_load_from_string(provider, css);
-    gtk_style_context_add_provider_for_display(display, GTK_STYLE_PROVIDER(provider),
-                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    _cr_gtk_css_load(provider, css);
+    _cr_gtk_css_install_screen(provider, GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(provider);
 }
 
@@ -171,7 +168,12 @@ static gboolean _cr_unix_signal_terminate_cb(gpointer user_data) {
                     g_free(exe);
                 }
             }
-            g_gtkInitialized = gtk_init_check() ? YES : NO;
+            /* GTK 3 reads the command line (only the program name is known here); GTK 4 ignores it */
+            char *gtkArgv0 = (char *)(g_get_prgname() ?: "apekitten");
+            char *gtkArgv[] = { gtkArgv0, NULL };
+            char **gtkArgvPtr = gtkArgv;
+            int gtkArgc = 1;
+            g_gtkInitialized = _cr_gtk_init(&gtkArgc, &gtkArgvPtr) ? YES : NO;
             if (g_gtkInitialized) {
                 _cr_install_default_style();
                 /* every window takes the icon with the program's name from the icon theme, if there is one */
@@ -403,17 +405,16 @@ static void _cr_about_load_rtf(GtkTextBuffer *buf, GtkTextTag *boldTag, const ui
         gtk_window_present(GTK_WINDOW(dialog));
         return;
     }
-    dialog = gtk_window_new();
+    dialog = _cr_gtk_window_new();
     gtk_window_set_title(GTK_WINDOW(dialog), "");
     gtk_window_set_resizable(GTK_WINDOW(dialog), FALSE);
     gtk_window_set_default_size(GTK_WINDOW(dialog), 320, 380);
     g_signal_connect(dialog, "destroy", G_CALLBACK(_cr_about_destroyed_cb), &dialog);
-    GtkEventController *keys = gtk_event_controller_key_new();
+    GtkEventController *keys = _cr_gtk_add_key(dialog, GTK_PHASE_BUBBLE);
     g_signal_connect(keys, "key-pressed", G_CALLBACK(_cr_about_key_cb), dialog);
-    gtk_widget_add_controller(dialog, keys);
 
     GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    gtk_window_set_child(GTK_WINDOW(dialog), vbox);
+    _cr_gtk_set_child(dialog, vbox);
 
     /* Top header: icon, app name, version */
     GtkWidget *header = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
@@ -423,26 +424,25 @@ static void _cr_about_load_rtf(GtkTextBuffer *buf, GtkTextTag *boldTag, const ui
     gtk_widget_set_margin_end(header, 16);
     gtk_widget_set_halign(header, GTK_ALIGN_CENTER);
     if (g_get_prgname()) {
-        GtkWidget *icon = gtk_image_new_from_icon_name(g_get_prgname());
-        gtk_image_set_pixel_size(GTK_IMAGE(icon), 64);
+        GtkWidget *icon = _cr_gtk_image_new_icon(g_get_prgname(), 64);
         gtk_widget_set_margin_bottom(icon, 6);
-        gtk_box_append(GTK_BOX(header), icon);
+        _cr_gtk_box_append(header, icon);
     }
     NSString *name = options[@"ApplicationName"];
     if (!name && g_get_prgname()) name = @(g_get_prgname());
     if (name.length > 0) {
         GtkWidget *nameLbl = gtk_label_new([name UTF8String]);
-        gtk_widget_add_css_class(nameLbl, "cr-about-title");
-        gtk_box_append(GTK_BOX(header), nameLbl);
+        _cr_gtk_add_class(nameLbl, "cr-about-title");
+        _cr_gtk_box_append(header, nameLbl);
     }
     NSString *version = options[@"ApplicationVersion"] ?: options[@"Version"];
     if (version.length > 0) {
         NSString *verText = [NSString stringWithFormat:@"Version %@", version];
         GtkWidget *verLbl = gtk_label_new([verText UTF8String]);
-        gtk_widget_add_css_class(verLbl, "cr-about-version");
-        gtk_box_append(GTK_BOX(header), verLbl);
+        _cr_gtk_add_class(verLbl, "cr-about-version");
+        _cr_gtk_box_append(header, verLbl);
     }
-    gtk_box_append(GTK_BOX(vbox), header);
+    _cr_gtk_box_append(vbox, header);
 
     /* Middle scrollable credits view (single view, no tabs) */
     GtkTextBuffer *buf = gtk_text_buffer_new(NULL);
@@ -479,8 +479,8 @@ static void _cr_about_load_rtf(GtkTextBuffer *buf, GtkTextTag *boldTag, const ui
     }
 
     if (gtk_text_buffer_get_char_count(buf) > 0) {
-        gtk_box_append(GTK_BOX(vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
-        GtkWidget *tv = gtk_text_view_new_with_buffer(buf);
+        _cr_gtk_box_append(vbox, gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
+        GtkWidget *tv =gtk_text_view_new_with_buffer(buf);
         gtk_text_view_set_editable(GTK_TEXT_VIEW(tv), FALSE);
         gtk_text_view_set_cursor_visible(GTK_TEXT_VIEW(tv), FALSE);
         gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(tv), GTK_WRAP_WORD_CHAR);
@@ -488,42 +488,42 @@ static void _cr_about_load_rtf(GtkTextBuffer *buf, GtkTextTag *boldTag, const ui
         gtk_text_view_set_right_margin(GTK_TEXT_VIEW(tv), 14);
         gtk_text_view_set_top_margin(GTK_TEXT_VIEW(tv), 10);
         gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(tv), 10);
-        gtk_widget_add_css_class(tv, "cr-about-credits");
+        _cr_gtk_add_class(tv, "cr-about-credits");
 
-        GtkWidget *sw = gtk_scrolled_window_new();
+        GtkWidget *sw = _cr_gtk_scrolled_new();
         gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
         gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(sw), 170);
         gtk_widget_set_vexpand(sw, TRUE);
         gtk_widget_set_hexpand(sw, TRUE);
-        gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), tv);
-        gtk_box_append(GTK_BOX(vbox), sw);
+        _cr_gtk_set_child(sw, tv);
+        _cr_gtk_box_append(vbox, sw);
     }
     g_object_unref(buf);
 
     /* Bottom copyright */
     NSString *copyright = options[@"Copyright"];
     if (copyright.length > 0) {
-        gtk_box_append(GTK_BOX(vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
+        _cr_gtk_box_append(vbox, gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
         GtkWidget *cpLbl = gtk_label_new([copyright UTF8String]);
-        gtk_widget_add_css_class(cpLbl, "cr-about-copyright");
-        gtk_label_set_wrap(GTK_LABEL(cpLbl), TRUE);
+        _cr_gtk_add_class(cpLbl, "cr-about-copyright");
+        _cr_gtk_label_set_wrap(cpLbl, TRUE, PANGO_WRAP_WORD); /* the default mode */
         gtk_label_set_justify(GTK_LABEL(cpLbl), GTK_JUSTIFY_CENTER);
         gtk_label_set_max_width_chars(GTK_LABEL(cpLbl), 44);
         gtk_widget_set_margin_top(cpLbl, 10);
         gtk_widget_set_margin_bottom(cpLbl, 12);
         gtk_widget_set_margin_start(cpLbl, 16);
         gtk_widget_set_margin_end(cpLbl, 16);
-        gtk_box_append(GTK_BOX(vbox), cpLbl);
+        _cr_gtk_box_append(vbox, cpLbl);
     }
 
-    GListModel *tops = gtk_window_get_toplevels();
-    for (guint i = 0; i < g_list_model_get_n_items(tops); i++) {
-        GtkWindow *w = GTK_WINDOW(g_list_model_get_item(tops, i));
+    GList *tops = _cr_gtk_toplevels();
+    for (GList *l = tops; l; l = l->next) {
+        GtkWindow *w = GTK_WINDOW(l->data);
         BOOL active = gtk_window_is_active(w) && w != GTK_WINDOW(dialog);
         if (active) gtk_window_set_transient_for(GTK_WINDOW(dialog), w);
-        g_object_unref(w);
         if (active) break;
     }
+    _cr_gtk_toplevels_free(tops);
     gtk_window_set_focus(GTK_WINDOW(dialog), NULL);
     gtk_window_present(GTK_WINDOW(dialog));
 }
@@ -696,8 +696,7 @@ static gboolean _cr_alert_key_cb(GtkEventControllerKey *c, guint keyval, guint k
 static GtkWidget *_cr_alert_label(const char *text) {
     GtkWidget *label = gtk_label_new(text);
     gtk_label_set_xalign(GTK_LABEL(label), 0.0f);
-    gtk_label_set_wrap(GTK_LABEL(label), TRUE);
-    gtk_label_set_wrap_mode(GTK_LABEL(label), PANGO_WRAP_WORD_CHAR);
+    _cr_gtk_label_set_wrap(label, TRUE, PANGO_WRAP_WORD_CHAR);
     gtk_label_set_max_width_chars(GTK_LABEL(label), 1);
     return label;
 }
@@ -742,7 +741,7 @@ static GtkWidget *_cr_alert_label(const char *text) {
         return NSAlertFirstButtonReturn;
     }
 
-    GtkWidget *dialog = gtk_window_new();
+    GtkWidget *dialog = _cr_gtk_window_new();
     gtk_window_set_modal(GTK_WINDOW(dialog), TRUE);
     gtk_window_set_resizable(GTK_WINDOW(dialog), FALSE);
     gtk_window_set_title(GTK_WINDOW(dialog), ""); /* an alert has no title */
@@ -762,15 +761,14 @@ static GtkWidget *_cr_alert_label(const char *text) {
                  appendTo:NULL];
     g_object_set_data(G_OBJECT(dialog), "apekitten-alert-state", &state);
 
-    g_signal_connect(dialog, "close-request", G_CALLBACK(_cr_alert_close_request_cb), &state);
-    GtkEventController *keyCtrl = gtk_event_controller_key_new();
+    _cr_gtk_window_connect_close(dialog, _cr_alert_close_request_cb, &state);
+    GtkEventController *keyCtrl = _cr_gtk_add_key(dialog, GTK_PHASE_BUBBLE);
     g_signal_connect(keyCtrl, "key-pressed", G_CALLBACK(_cr_alert_key_cb), &state);
-    gtk_widget_add_controller(dialog, keyCtrl);
 
     gtk_window_present(GTK_WINDOW(dialog));
     g_main_loop_run(state.loop);
     g_main_loop_unref(state.loop);
-    gtk_window_destroy(GTK_WINDOW(dialog));
+    _cr_gtk_window_destroy(dialog);
 
     while (g_main_context_pending(NULL)) {
         g_main_context_iteration(NULL, FALSE);
@@ -809,10 +807,9 @@ static GtkWidget *_cr_alert_label(const char *text) {
 
     /* only a critical alert has an icon */
     if (self.alertStyle == NSAlertStyleCritical) {
-        GtkWidget *icon = gtk_image_new_from_icon_name("dialog-warning");
-        gtk_image_set_pixel_size(GTK_IMAGE(icon), 48);
+        GtkWidget *icon = _cr_gtk_image_new_icon("dialog-warning", 48);
         gtk_widget_set_halign(icon, GTK_ALIGN_START);
-        gtk_box_append(GTK_BOX(vbox), icon);
+        _cr_gtk_box_append(vbox, icon);
     }
 
     GtkWidget *textBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
@@ -821,21 +818,21 @@ static GtkWidget *_cr_alert_label(const char *text) {
     pango_attr_list_insert(attrs, pango_attr_weight_new(PANGO_WEIGHT_BOLD));
     gtk_label_set_attributes(GTK_LABEL(titleLabel), attrs);
     pango_attr_list_unref(attrs);
-    gtk_box_append(GTK_BOX(textBox), titleLabel);
+    _cr_gtk_box_append(textBox, titleLabel);
     if (info && info[0] != '\0') {
-        gtk_box_append(GTK_BOX(textBox), _cr_alert_label(info));
+        _cr_gtk_box_append(textBox, _cr_alert_label(info));
     }
-    gtk_box_append(GTK_BOX(vbox), textBox);
+    _cr_gtk_box_append(vbox, textBox);
 
     if (self.showsSuppressionButton) {
         GtkWidget *check = [self.suppressionButton _gtkWidget];
         if (check) {
             /* the alert keeps its checkbox, which may still be in the window it was shown in before */
             GtkWidget *previous = gtk_widget_get_parent(check);
-            if (previous) gtk_box_remove(GTK_BOX(previous), check);
-            GtkWidget *label = gtk_check_button_get_child(GTK_CHECK_BUTTON(check));
+            if (previous) _cr_gtk_box_remove(previous, check);
+            GtkWidget *label = _cr_gtk_get_child(check);
             if (GTK_IS_LABEL(label)) gtk_label_set_max_width_chars(GTK_LABEL(label), 30);
-            gtk_box_append(GTK_BOX(vbox), check);
+            _cr_gtk_box_append(vbox, check);
         }
     }
 
@@ -847,23 +844,23 @@ static GtkWidget *_cr_alert_label(const char *text) {
     GtkWidget *defaultBtn = NULL;
     for (NSUInteger i = 0; i < count; i++) {
         GtkWidget *btn = gtk_button_new_with_label(_buttonCount ? _buttonTitles[i] : "OK");
-        gtk_widget_add_css_class(btn, "cr-alert-button");
+        _cr_gtk_add_class(btn, "cr-alert-button");
         gtk_widget_set_hexpand(btn, TRUE);
         g_object_set_data(G_OBJECT(btn), "apekitten-response-id",
                           (gpointer)(intptr_t)(NSAlertFirstButtonReturn + (NSInteger)i));
         g_signal_connect(btn, "clicked", clicked, data);
-        if (count == 2) gtk_box_prepend(GTK_BOX(btnBox), btn);
-        else gtk_box_append(GTK_BOX(btnBox), btn);
+        if (count == 2) _cr_gtk_box_prepend(btnBox, btn);
+        else _cr_gtk_box_append(btnBox, btn);
         if (i == 0) defaultBtn = btn;
     }
-    gtk_widget_add_css_class(defaultBtn, "suggested-action");
+    _cr_gtk_add_class(defaultBtn, "suggested-action");
 
-    gtk_box_append(GTK_BOX(vbox), btnBox);
-    if (box) gtk_box_append(GTK_BOX(box), vbox);
-    else gtk_window_set_child(GTK_WINDOW(dialog), vbox);
+    _cr_gtk_box_append(vbox, btnBox);
+    if (box) _cr_gtk_box_append(box, vbox);
+    else _cr_gtk_set_child(dialog, vbox);
 
     /* Return presses the default button, so it has the focus, not the checkbox or another button */
-    gtk_window_set_default_widget(GTK_WINDOW(dialog), defaultBtn);
+    _cr_gtk_window_set_default(dialog, defaultBtn);
     gtk_window_set_focus(GTK_WINDOW(dialog), defaultBtn);
 }
 
@@ -889,10 +886,9 @@ static GtkWidget *_cr_alert_label(const char *text) {
                      info:self.informativeText ? [self.informativeText UTF8String] : NULL
                   clicked:G_CALLBACK(_cr_alert_sheet_clicked_cb)
                      data:(__bridge void *)panel
-                 appendTo:gtk_window_get_child(GTK_WINDOW(dialog))];
-    GtkEventController *keyCtrl = gtk_event_controller_key_new();
+                 appendTo:_cr_gtk_get_child(dialog)];
+    GtkEventController *keyCtrl = _cr_gtk_add_key(dialog, GTK_PHASE_BUBBLE);
     g_signal_connect(keyCtrl, "key-pressed", G_CALLBACK(_cr_alert_sheet_key_cb), (__bridge void *)panel);
-    gtk_widget_add_controller(dialog, keyCtrl);
     [sheetWindow beginSheet:panel completionHandler:handler];
 }
 

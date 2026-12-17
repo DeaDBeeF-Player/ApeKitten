@@ -95,6 +95,38 @@ static inline void _cr_gtk_box_remove(GtkWidget *box, GtkWidget *child) {
 #endif
 }
 
+/* Sets the single child of a window, scrolled window or button (GTK 3: any GtkBin), dropping the one it had before.
+   GTK 3 shows the child; a scrolled window wraps a child which cannot scroll in a viewport, as GTK 4 does. */
+static inline void _cr_gtk_set_child(GtkWidget *parent, GtkWidget *child) {
+#if CR_GTK == 3
+    GtkWidget *old = gtk_bin_get_child(GTK_BIN(parent));
+    if (old == child) return;
+    if (old) gtk_container_remove(GTK_CONTAINER(parent), old);
+    if (child) {
+        gtk_container_add(GTK_CONTAINER(parent), child);
+        gtk_widget_show(child);
+    }
+#else
+    if (GTK_IS_WINDOW(parent)) gtk_window_set_child(GTK_WINDOW(parent), child);
+    else if (GTK_IS_SCROLLED_WINDOW(parent)) gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(parent), child);
+    else if (GTK_IS_BUTTON(parent)) gtk_button_set_child(GTK_BUTTON(parent), child);
+    else g_warning("_cr_gtk_set_child: %s has no single child", G_OBJECT_TYPE_NAME(parent));
+#endif
+}
+
+/* The single child of a window, button or check button, or NULL. A check button's child is its label (GTK 3: the
+   label made by gtk_check_button_new_with_label). */
+static inline GtkWidget *_cr_gtk_get_child(GtkWidget *parent) {
+#if CR_GTK == 3
+    return GTK_IS_BIN(parent) ? gtk_bin_get_child(GTK_BIN(parent)) : NULL;
+#else
+    if (GTK_IS_WINDOW(parent)) return gtk_window_get_child(GTK_WINDOW(parent));
+    if (GTK_IS_CHECK_BUTTON(parent)) return gtk_check_button_get_child(GTK_CHECK_BUTTON(parent));
+    if (GTK_IS_BUTTON(parent)) return gtk_button_get_child(GTK_BUTTON(parent));
+    return NULL;
+#endif
+}
+
 /* Calls fn for every child of a widget, including the ones a widget keeps for itself (GTK 4: the sibling list;
    GTK 3: gtk_container_forall). Widgets which cannot have children have none. fn may not add or remove children. */
 typedef void (*_CRGtkChildFunc)(GtkWidget *child, gpointer data);
@@ -232,6 +264,149 @@ static inline GList *_cr_gtk_toplevels(void) {
 
 static inline void _cr_gtk_toplevels_free(GList *list) {
     g_list_free_full(list, g_object_unref);
+}
+
+/* --- Window life cycle --- */
+
+static inline GtkWidget *_cr_gtk_window_new(void) {
+#if CR_GTK == 3
+    return gtk_window_new(GTK_WINDOW_TOPLEVEL);
+#else
+    return gtk_window_new();
+#endif
+}
+
+static inline void _cr_gtk_window_destroy(GtkWidget *window) {
+#if CR_GTK == 3
+    gtk_widget_destroy(window);
+#else
+    gtk_window_destroy(GTK_WINDOW(window));
+#endif
+}
+
+/* The widget which Return activates */
+static inline void _cr_gtk_window_set_default(GtkWidget *window, GtkWidget *def) {
+#if CR_GTK == 3
+    gtk_window_set_default(GTK_WINDOW(window), def);
+#else
+    gtk_window_set_default_widget(GTK_WINDOW(window), def);
+#endif
+}
+
+/* The window manager's or the program's request to close a window (GTK 4 close-request, GTK 3 delete-event): fn
+   returns TRUE to keep the window open, as in both. */
+typedef gboolean (*_CRGtkCloseFunc)(GtkWindow *window, gpointer data);
+
+#if CR_GTK == 3
+typedef struct {
+    _CRGtkCloseFunc fn;
+    gpointer data;
+} _CRGtkCloseAdapter;
+
+static inline gboolean _cr_gtk_delete_event_cb(GtkWidget *window, GdkEvent *event, gpointer user_data) {
+    (void)event;
+    _CRGtkCloseAdapter *adapter = user_data;
+    return adapter->fn(GTK_WINDOW(window), adapter->data);
+}
+
+static inline void _cr_gtk_close_adapter_free(gpointer data, GClosure *closure) {
+    (void)closure;
+    g_free(data);
+}
+#endif
+
+static inline void _cr_gtk_window_connect_close(GtkWidget *window, _CRGtkCloseFunc fn, gpointer data) {
+#if CR_GTK == 3
+    _CRGtkCloseAdapter *adapter = g_new(_CRGtkCloseAdapter, 1);
+    adapter->fn = fn;
+    adapter->data = data;
+    g_signal_connect_data(window, "delete-event", G_CALLBACK(_cr_gtk_delete_event_cb), adapter,
+                          _cr_gtk_close_adapter_free, 0);
+#else
+    g_signal_connect(window, "close-request", G_CALLBACK(fn), data);
+#endif
+}
+
+/* --- Event controllers --- */
+
+/* The controllers below are created for a widget and owned by it from then on (GTK 4: gtk_widget_add_controller).
+   A GTK 3 controller made with its widget belongs to the caller and is finalized when the last reference goes, so
+   the widget keeps it. Connect the signals on the returned object. */
+#if CR_GTK == 3
+static inline void _cr_gtk_pointer_array_unref(gpointer array) {
+    g_ptr_array_unref(array);
+}
+
+static inline void _cr_gtk_keep_controller(GtkWidget *w, gpointer controller) {
+    GPtrArray *list = g_object_get_data(G_OBJECT(w), "cr-gtk3-controllers");
+    if (!list) {
+        list = g_ptr_array_new_with_free_func(g_object_unref);
+        g_object_set_data_full(G_OBJECT(w), "cr-gtk3-controllers", list, _cr_gtk_pointer_array_unref);
+    }
+    g_ptr_array_add(list, controller);
+}
+#endif
+
+/* A key controller; signals key-pressed, key-released. On GTK 3 a capture phase controller only works on a toplevel. */
+static inline GtkEventController *_cr_gtk_add_key(GtkWidget *w, GtkPropagationPhase phase) {
+#if CR_GTK == 3
+    GtkEventController *c = gtk_event_controller_key_new(w);
+    gtk_event_controller_set_propagation_phase(c, phase);
+    _cr_gtk_keep_controller(w, c);
+#else
+    GtkEventController *c = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(c, phase);
+    gtk_widget_add_controller(w, c);
+#endif
+    return c;
+}
+
+/* A click gesture for one button (0: any); signals pressed, released */
+static inline GtkGesture *_cr_gtk_add_click(GtkWidget *w, guint button, GtkPropagationPhase phase) {
+#if CR_GTK == 3
+    GtkGesture *g = gtk_gesture_multi_press_new(w);
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(g), button);
+    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(g), phase);
+    _cr_gtk_keep_controller(w, g);
+#else
+    GtkGesture *g = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(g), button);
+    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(g), phase);
+    gtk_widget_add_controller(w, GTK_EVENT_CONTROLLER(g));
+#endif
+    return g;
+}
+
+/* --- Images, labels, scrolled windows --- */
+
+/* An icon of the theme at a size in pixels */
+static inline GtkWidget *_cr_gtk_image_new_icon(const char *name, int pixel_size) {
+#if CR_GTK == 3
+    GtkWidget *image = gtk_image_new_from_icon_name(name, GTK_ICON_SIZE_DIALOG);
+#else
+    GtkWidget *image = gtk_image_new_from_icon_name(name);
+#endif
+    gtk_image_set_pixel_size(GTK_IMAGE(image), pixel_size);
+    return image;
+}
+
+/* Wrapping on or off; mode is how a line breaks (GTK 4 set_wrap + set_wrap_mode, GTK 3 set_line_wrap(_mode)) */
+static inline void _cr_gtk_label_set_wrap(GtkWidget *label, gboolean wrap, PangoWrapMode mode) {
+#if CR_GTK == 3
+    gtk_label_set_line_wrap(GTK_LABEL(label), wrap);
+    gtk_label_set_line_wrap_mode(GTK_LABEL(label), mode);
+#else
+    gtk_label_set_wrap(GTK_LABEL(label), wrap);
+    gtk_label_set_wrap_mode(GTK_LABEL(label), mode);
+#endif
+}
+
+static inline GtkWidget *_cr_gtk_scrolled_new(void) {
+#if CR_GTK == 3
+    return gtk_scrolled_window_new(NULL, NULL);
+#else
+    return gtk_scrolled_window_new();
+#endif
 }
 
 /* --- Monitors --- */
