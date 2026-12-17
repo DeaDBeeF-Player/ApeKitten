@@ -109,6 +109,7 @@ static inline void _cr_gtk_set_child(GtkWidget *parent, GtkWidget *child) {
 #else
     if (GTK_IS_WINDOW(parent)) gtk_window_set_child(GTK_WINDOW(parent), child);
     else if (GTK_IS_SCROLLED_WINDOW(parent)) gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(parent), child);
+    else if (GTK_IS_CHECK_BUTTON(parent)) gtk_check_button_set_child(GTK_CHECK_BUTTON(parent), child);
     else if (GTK_IS_BUTTON(parent)) gtk_button_set_child(GTK_BUTTON(parent), child);
     else g_warning("_cr_gtk_set_child: %s has no single child", G_OBJECT_TYPE_NAME(parent));
 #endif
@@ -124,6 +125,21 @@ static inline GtkWidget *_cr_gtk_get_child(GtkWidget *parent) {
     if (GTK_IS_CHECK_BUTTON(parent)) return gtk_check_button_get_child(GTK_CHECK_BUTTON(parent));
     if (GTK_IS_BUTTON(parent)) return gtk_button_get_child(GTK_BUTTON(parent));
     return NULL;
+#endif
+}
+
+/* The first child of a box (or any widget which has children), or NULL. The widget is not referenced. */
+static inline GtkWidget *_cr_gtk_first_child(GtkWidget *w) {
+#if CR_GTK == 3
+    GtkWidget *first = NULL;
+    if (GTK_IS_CONTAINER(w)) {
+        GList *children = gtk_container_get_children(GTK_CONTAINER(w));
+        if (children) first = children->data;
+        g_list_free(children);
+    }
+    return first;
+#else
+    return gtk_widget_get_first_child(w);
 #endif
 }
 
@@ -436,6 +452,104 @@ static inline GtkWidget *_cr_gtk_scrolled_new(void) {
     return gtk_scrolled_window_new(NULL, NULL);
 #else
     return gtk_scrolled_window_new();
+#endif
+}
+
+/* A frame around the content of a scrolled window, or none */
+static inline void _cr_gtk_scrolled_set_frame(GtkWidget *scrolled, gboolean frame) {
+#if CR_GTK == 3
+    gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(scrolled), frame ? GTK_SHADOW_IN : GTK_SHADOW_NONE);
+#else
+    gtk_scrolled_window_set_has_frame(GTK_SCROLLED_WINDOW(scrolled), frame);
+#endif
+}
+
+/* --- Buttons --- */
+
+/* A button with or without its frame (GTK 3: normal or no relief) */
+static inline void _cr_gtk_button_set_framed(GtkWidget *button, gboolean framed) {
+#if CR_GTK == 3
+    gtk_button_set_relief(GTK_BUTTON(button), framed ? GTK_RELIEF_NORMAL : GTK_RELIEF_NONE);
+#else
+    gtk_button_set_has_frame(GTK_BUTTON(button), framed);
+#endif
+}
+
+/* The button shows only the icon of the theme (GTK 3: as its single child, replacing the label) */
+static inline void _cr_gtk_button_set_icon_name(GtkWidget *button, const char *icon_name) {
+#if CR_GTK == 3
+    _cr_gtk_set_child(button, gtk_image_new_from_icon_name(icon_name, GTK_ICON_SIZE_BUTTON));
+#else
+    gtk_button_set_icon_name(GTK_BUTTON(button), icon_name);
+#endif
+}
+
+/* Check boxes and radio buttons (GTK 3: toggle buttons) */
+static inline gboolean _cr_gtk_check_get_active(GtkWidget *check) {
+#if CR_GTK == 3
+    return gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(check));
+#else
+    return gtk_check_button_get_active(GTK_CHECK_BUTTON(check));
+#endif
+}
+
+static inline void _cr_gtk_check_set_active(GtkWidget *check, gboolean active) {
+#if CR_GTK == 3
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(check), active);
+#else
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(check), active);
+#endif
+}
+
+/* --- Pointer, clipboard, clipping --- */
+
+/* The modifier keys and mouse buttons of a device of the default seat (GTK 3: the keymap for the keyboard, the
+   pointer's state on the root window for a pointer) */
+static inline GdkModifierType _cr_gtk_device_modifier_state(GdkDevice *device) {
+#if CR_GTK == 3
+    GdkDisplay *display = gdk_device_get_display(device);
+    if (gdk_device_get_source(device) == GDK_SOURCE_KEYBOARD) {
+        return (GdkModifierType)gdk_keymap_get_modifier_state(gdk_keymap_get_for_display(display));
+    }
+    GdkModifierType mask = (GdkModifierType)0;
+    gdk_device_get_state(device, gdk_screen_get_root_window(gdk_display_get_default_screen(display)), NULL, &mask);
+    return mask;
+#else
+    return gdk_device_get_modifier_state(device);
+#endif
+}
+
+/* The pointer shape while it is over the widget; NULL for the one of the parent. CR-GTK3-STUB (6.1): a GTK 3 view
+   has no window of its own to set a cursor on, so the name is only kept on the widget ("cr-cursor-name"); the input
+   router of 6.1 applies it. */
+static inline void _cr_gtk_set_cursor(GtkWidget *w, const char *name) {
+#if CR_GTK == 3
+    g_object_set_data_full(G_OBJECT(w), "cr-cursor-name", g_strdup(name), g_free);
+#else
+    gtk_widget_set_cursor_from_name(w, name);
+#endif
+}
+
+/* The widget cuts off what it or its children draw outside its allocation. GTK 3 widgets without a window do
+   this by themselves (the draw area is the allocation), so there is nothing to do there. */
+static inline void _cr_gtk_set_clip_to_allocation(GtkWidget *w) {
+#if CR_GTK == 3
+    (void)w;
+#else
+    gtk_widget_set_overflow(w, GTK_OVERFLOW_HIDDEN);
+#endif
+}
+
+/* Puts text on the clipboard of the default display */
+static inline void _cr_gtk_clipboard_set_text(const char *text) {
+    GdkDisplay *disp = gdk_display_get_default();
+    if (!disp) return;
+#if CR_GTK == 3
+    GtkClipboard *clip = gtk_clipboard_get_default(disp);
+    if (clip) gtk_clipboard_set_text(clip, text, -1);
+#else
+    GdkClipboard *clip = gdk_display_get_clipboard(disp);
+    if (clip) gdk_clipboard_set_text(clip, text);
 #endif
 }
 
