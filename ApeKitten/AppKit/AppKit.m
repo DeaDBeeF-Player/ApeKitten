@@ -15,10 +15,26 @@ NSApplication *NSApp = nil;
 static void _cr_install_default_style(void) {
     if (getenv("APEKITTEN_NO_STYLE")) return;
     if (!gdk_display_get_default()) return;
+    /* The default size of every button, entry and spin button. The rules must not reach the window controls of the
+       title bar (a CSS node "button" too: class "titlebutton" on GTK 3, "minimize", "maximize" and "close" on GTK
+       4): their round shape and size are the theme's. The ":not()" adds to the specificity of the rule, so the rules
+       with a class of their own below (which are meant to override these) would lose; this sheet therefore has a
+       lower priority than the one below, and every rule there wins over it as before. */
+    static const char *baseCss =
+#if CR_GTK == 3
+        "button:not(.titlebutton), entry, spinbutton { min-height: 21px; padding-top: 0; padding-bottom: 0; }\n"
+        "button:not(.titlebutton) { padding-left: 8px; padding-right: 8px; }\n";
+#else
+        "button:not(.minimize):not(.maximize):not(.close), entry, spinbutton"
+        " { min-height: 21px; padding-top: 0; padding-bottom: 0; }\n"
+        "button:not(.minimize):not(.maximize):not(.close) { padding-left: 8px; padding-right: 8px; }\n";
+#endif
+    GtkCssProvider *baseProvider = gtk_css_provider_new();
+    _cr_gtk_css_load(baseProvider, baseCss);
+    _cr_gtk_css_install_screen(baseProvider, GTK_STYLE_PROVIDER_PRIORITY_APPLICATION - 1);
+    g_object_unref(baseProvider);
     static const char *css =
         "window { font-size: 13px; }\n"
-        "button, entry, spinbutton { min-height: 21px; padding-top: 0; padding-bottom: 0; }\n"
-        "button { padding-left: 8px; padding-right: 8px; }\n"
         "button.cr-borderless { padding-left: 3px; padding-right: 3px; min-width: 22px; }\n"
         /* a borderless button that is only a picture is as large as the picture, so the gaps around it are
            the ones of the layout */
