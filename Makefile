@@ -97,6 +97,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_menu_titles.o \
 	$(BUILD_DIR)/test_edit_actions.o \
 	$(BUILD_DIR)/test_dealloc_order.o \
+	$(BUILD_DIR)/test_sigterm.o \
 	$(BUILD_DIR)/test_metal.o \
 	$(BUILD_DIR)/test_main.o
 
@@ -214,6 +215,9 @@ $(BUILD_DIR)/test_menu_titles.o: tests/test_menu_titles.m tests/test_harness.h t
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_dealloc_order.o: tests/test_dealloc_order.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_sigterm.o: tests/test_sigterm.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_edit_actions.o: tests/test_edit_actions.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h | $(BUILD_DIR)

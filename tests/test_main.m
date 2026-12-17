@@ -79,6 +79,8 @@ extern void run_metal_tests(void);
 extern void run_menu_title_tests(void);
 extern void run_edit_action_tests(void);
 extern void run_dealloc_order_tests(void);
+extern void run_sigterm_tests(void);
+extern int run_sigterm_scenario(const char *name);
 extern void run_image_drawing_tests(void);
 
 /* The widget tests (test_appkit.m) are built only when the Makefile defines CR_TEST_APPKIT (GTK4 for now) */
@@ -107,6 +109,7 @@ static const TestSuite g_suites[] = {
     { "menus", 0, run_menu_title_tests },
     { "edit", 0, run_edit_action_tests },
     { "dealloc", 0, run_dealloc_order_tests },
+    { "sigterm", 0, run_sigterm_tests },
     { "metal", 1, run_metal_tests },
 };
 #define SUITE_COUNT (sizeof(g_suites) / sizeof(g_suites[0]))
@@ -141,6 +144,12 @@ static void fail_if_ended_early(void) {
 }
 
 int main(int argc, const char *argv[]) {
+    /* the cases of tests/test_sigterm.m, each in a process of its own */
+    if (argc > 1 && strncmp(argv[1], "--sigterm-scenario=", 19) == 0) {
+        @autoreleasepool {
+            return run_sigterm_scenario(argv[1] + 19);
+        }
+    }
 #if CR_TEST_APPKIT
     /* a test which needs a process of its own runs this program again */
     if (argc > 1 && strcmp(argv[1], "--last-window-quits") == 0) {
@@ -166,7 +175,7 @@ int main(int argc, const char *argv[]) {
         if (strncmp(argv[i], "--suite=", 8) == 0) {
             suites = argv[i] + 8;
         } else {
-            fprintf(stderr, "usage: %s [--suite=core|runtime,arc,dispatch,foundation,appkit,image,menus,edit,dealloc,metal]\n", argv[0]);
+            fprintf(stderr, "usage: %s [--suite=core|runtime,arc,dispatch,foundation,appkit,image,menus,edit,dealloc,sigterm,metal]\n", argv[0]);
             return 2;
         }
     }
