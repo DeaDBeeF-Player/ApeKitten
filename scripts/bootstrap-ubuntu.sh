@@ -19,6 +19,10 @@ sudo apt-get install -y --no-install-recommends \
     libgtk-4-dev \
     libgtk-3-dev \
     xvfb \
+    openbox \
+    wmctrl \
+    xdotool \
+    x11-utils \
     make \
     pkg-config
 

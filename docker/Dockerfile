@@ -16,6 +16,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libgtk-3-dev \
     xvfb \
     scrot \
+    openbox \
+    wmctrl \
+    xdotool \
+    x11-utils \
     make \
     pkg-config \
     && rm -rf /var/lib/apt/lists/*

@@ -91,7 +91,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_metal.o \
 	$(BUILD_DIR)/test_main.o
 
-.PHONY: all clean clean-all run test test-all test-core syntax3 syntax3-tests
+.PHONY: all clean clean-all run test test-wm test-all test-all-wm test-core syntax3 syntax3-tests
 
 all: $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET) $(KITCHEN_TARGET)
 
@@ -222,6 +222,15 @@ test: $(TEST_TARGET) $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET) $(KITCHEN_TARGET)
 		xvfb-run -a ./$(TEST_TARGET); \
 	fi
 
+# The same suite under a real window manager (openbox) on a private Xvfb display (CR_WM_DISPLAY, default :98), so
+# the no-WM runs and their screenshot baselines are not affected. The display is stopped afterwards, also when
+# the tests fail; the exit status is the test status.
+test-wm: $(TEST_TARGET) $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET) $(KITCHEN_TARGET)
+	@d=$$(scripts/xvfb-wm.sh start) || exit 1; \
+	DISPLAY=$$d ./$(TEST_TARGET); rc=$$?; \
+	scripts/xvfb-wm.sh stop -d $$d; \
+	exit $$rc
+
 # Clean build and full test run of both backends, one after the other (separate make invocations: clean and the
 # build must not race)
 test-all:
@@ -229,6 +238,11 @@ test-all:
 	$(MAKE) GTK=3 test
 	$(MAKE) GTK=4 clean
 	$(MAKE) GTK=4 test
+
+# test-all, then the suites of both backends again under the window manager (the builds are up to date by then)
+test-all-wm: test-all
+	$(MAKE) GTK=3 test-wm
+	$(MAKE) GTK=4 test-wm
 
 # Only the backend independent suites (runtime, arc, dispatch, foundation, metal): runs on every GTK backend
 test-core: $(TEST_TARGET)
