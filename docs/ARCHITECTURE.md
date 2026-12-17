@@ -14,9 +14,9 @@ Compile and run an existing macOS Objective-C application (heavily using ARC, Fo
 
 1. **Objective-C Runtime (`runtime/`)**
    - Compiler: `clang` with `-fobjc-arc -fobjc-runtime=gnustep-2.0`.
-   - Custom minimal runtime (`runtime/objc/objc.h`, `runtime/objc/runtime.h`, `runtime/objc_runtime.c`, `runtime/objc_msgSend_aarch64.S`):
+   - Custom minimal runtime (`runtime/objc/objc.h`, `runtime/objc/runtime.h`, `runtime/objc_runtime.c`, `runtime/objc_msgSend_{aarch64,x86_64}.S`):
      - Class & non-fragile ivar resolution (`__objc_load`)
-     - Dynamic dispatch (`objc_msgSend` on `aarch64`, `objc_msg_lookup_super`)
+     - Dynamic dispatch (`objc_msgSend` on `aarch64` and `x86_64`, one assembly file each, picked by the target architecture; on `x86_64` also `objc_msgSend_stret` and `objc_msgSend_fpret`; `objc_msg_lookup_super`)
      - Small-object (tagged pointer) class registration (`objc_registerSmallObjectClass_np`)
      - ARC runtime (`objc_retain`, `objc_release`, `objc_storeStrong`, `objc_autoreleasePoolPush/Pop`, `.cxx_destruct`, zeroing `__weak` references, and retained/copied property accessors) backed by a thread-safe side table.
 

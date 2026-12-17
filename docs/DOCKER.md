@@ -29,7 +29,7 @@ Run all unit tests (`tests/`) and the `hello-alert` smoke test inside the persis
 ## Key Toolchain Notes
 
 - Clang on Linux requires `-fobjc-runtime=gnustep-2.0` to accept `-fobjc-arc`.
-- `runtime/` provides ARC-compatible `<objc/objc.h>` and `<objc/runtime.h>` headers plus a minimal `gnustep-2.0` ABI runtime (`objc_runtime.c` + `objc_msgSend_aarch64.S`).
+- `runtime/` provides ARC-compatible `<objc/objc.h>` and `<objc/runtime.h>` headers plus a minimal `gnustep-2.0` ABI runtime (`objc_runtime.c` + `objc_msgSend_aarch64.S` or `objc_msgSend_x86_64.S`, by target architecture; the Docker scripts here run `aarch64` only).
 - Under `-fobjc-runtime=gnustep-2.0` on 64-bit, Clang emits:
   - `NSConstantString` static structs for string literals longer than 8 bytes.
   - Tagged small-object pointers (tag `4`, 7-bit packed ASCII) for short string literals (`<= 8` ASCII chars, e.g., `@"OK"`), handled by `_NSTinyString` in `ApeKitten/Foundation/Foundation.m`.

@@ -10,7 +10,7 @@ The primary real-world porting target is **DeaDBeeF Player** (`plugins/cocoaui/`
 
 ### Directory Map
 
-- `runtime/` — Custom Objective-C 2.0 runtime (`objc_runtime.c`, `objc_msgSend_aarch64.S`, `objc/*.h`) and GCD-to-GLib main-queue bridge (`dispatch_glib_bridge.c`). **No `libobjc2`, no `gobjc`/`libobjc4`.**
+- `runtime/` — Custom Objective-C 2.0 runtime (`objc_runtime.c`, `objc_msgSend_{aarch64,x86_64}.S`, `objc/*.h`) and GCD-to-GLib main-queue bridge (`dispatch_glib_bridge.c`). **No `libobjc2`, no `gobjc`/`libobjc4`.**
 - `ApeKitten/` — Framework umbrella passed via `-IApeKitten`:
   - `Cocoa/` — Umbrella `#import <Cocoa/Cocoa.h>`
   - `Foundation/` — Core types, collections, strings, `NSData`, `NSURL`/`NSURLSession` (libcurl), `NSUserDefaults` (JSON), `NSKeyedArchiver`, `NSNotificationCenter`, `NSTimer`, `NSUndoManager`, KVC/KVO (`NSKeyValueObserving`)
@@ -170,7 +170,7 @@ Because ApeKitten supports both real runtime behavior and compile-time compatibi
 
 | Layer / Component | Status | Notes & Source Files |
 |---|---|---|
-| **ObjC 2.0 Runtime & ARC** | **Real** | `runtime/objc_runtime.c`, `runtime/objc_msgSend_aarch64.S` — dispatch, ARC, weak zeroing, struct properties, dynamic `isa`-swizzling (`objc_allocateClassPair`, `class_addMethod`). `aarch64` only for now. |
+| **ObjC 2.0 Runtime & ARC** | **Real** | `runtime/objc_runtime.c`, `runtime/objc_msgSend_{aarch64,x86_64}.S` — dispatch, ARC, weak zeroing, struct properties, dynamic `isa`-swizzling (`objc_allocateClassPair`, `class_addMethod`). `aarch64` and `x86_64`. |
 | **GCD (`libdispatch`)** | **Real** | Apache-2.0 `swift-corelibs-libdispatch` + `runtime/dispatch_glib_bridge.c` pumping the main queue into `GMainContext`. |
 | **Foundation Core** | **Real** | `Foundation.m`, `NSCollections.m`, `NSServices.m`, `NSKeyedArchiver.m`, `NSFoundationNet.m`, `NSExtra.m`, `NSKeyValueObserving.m` — strings (incl. UTF-16 literals & tiny strings), arrays/dicts/sets/index sets, JSON, file I/O, libcurl `NSURLSession`, `NSUserDefaults` JSON persistence, `NSKeyedArchiver`, `NSTimer` (GLib), `NSUndoManager`, KVC & dynamic-subclass KVO. |
 | **CoreGraphics** | **Real** | `ApeKitten/CoreGraphics/CoreGraphics.m` — Cairo-backed `CGContextRef` & `CGImageRef`, including `CGContextClipToMask` and `CGContextDrawImage`. |
