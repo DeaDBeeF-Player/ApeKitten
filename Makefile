@@ -110,6 +110,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_other_events.o \
 	$(BUILD_DIR)/test_outbound_drag.o \
 	$(BUILD_DIR)/test_workspace.o \
+	$(BUILD_DIR)/test_about_rtf.o \
 	$(BUILD_DIR)/test_table_header.o \
 	$(BUILD_DIR)/test_api_gaps.o \
 	$(BUILD_DIR)/test_table_dnd.o \
@@ -262,6 +263,9 @@ $(BUILD_DIR)/test_outbound_drag.o: tests/test_outbound_drag.m tests/test_harness
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_workspace.o: tests/test_workspace.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_about_rtf.o: tests/test_about_rtf.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_table_header.o: tests/test_table_header.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
