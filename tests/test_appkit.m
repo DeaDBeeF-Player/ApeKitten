@@ -1157,7 +1157,9 @@ static void test_coregraphics_compat_and_framework_stubs(void) {
         CGContextRestoreGState(c);
         return YES;
     }];
-    ASSERT_TRUE(tinted != nil && hadCGContext);
+    ASSERT_TRUE(tinted != nil);
+    (void)[tinted CGImageForProposedRect:&r context:nil hints:nil]; /* the handler draws when the bitmap is wanted */
+    ASSERT_TRUE(hadCGContext);
 
     /* AppKit compat controls & helpers */
     NSComboBox *cb = [[NSComboBox alloc] initWithFrame:NSZeroRect];

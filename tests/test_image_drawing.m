@@ -61,6 +61,11 @@ static void test_drawing_handler_image_fill_covers_the_rect(void) {
             return YES;
         }];
         ASSERT_TRUE(img != nil);
+        ASSERT_EQ(calls, 0);   /* the handler draws when a bitmap of the image is wanted, not when it is made */
+        ASSERT_DOUBLE_EQ(img.size.width, 48, 0.001);
+        ASSERT_EQ(image_pixel_width(img), 48);
+        ASSERT_EQ(calls, 1);   /* once: the bitmap is kept */
+        ASSERT_EQ(image_pixel_height(img), 32);
         ASSERT_EQ(calls, 1);
         ASSERT_DOUBLE_EQ(seen.origin.x, 0, 0.001);
         ASSERT_DOUBLE_EQ(seen.origin.y, 0, 0.001);

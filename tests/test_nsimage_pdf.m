@@ -155,15 +155,18 @@ static cairo_surface_t *image_surface(NSImage *image) {
 /* Draws `src` into the rectangle (0, 0, w, h) of a context which has `scale` pixels per point, into a new image of
    w*scale x h*scale pixels */
 static NSImage *draw_scaled(NSImage *src, int w, int h, int scale) {
-    return [NSImage imageWithSize:NSMakeSize(w * scale, h * scale)
-                          flipped:NO
-                   drawingHandler:^BOOL(NSRect rect) {
+    NSImage *result = [NSImage imageWithSize:NSMakeSize(w * scale, h * scale)
+                                     flipped:NO
+                              drawingHandler:^BOOL(NSRect rect) {
         (void)rect;
         CGContextRef cg = [NSGraphicsContext currentContext].CGContext;
         if (scale != 1) CGContextScaleCTM(cg, scale, scale);
         [src drawInRect:NSMakeRect(0, 0, w, h)];
         return YES;
     }];
+    /* the handler draws when the bitmap of the image is wanted: draw now, so the counters of the cache show it */
+    (void)[result CGImageForProposedRect:NULL context:nil hints:nil];
+    return result;
 }
 
 /* Mean absolute difference of the channels of two same sized surfaces, 0..255 */

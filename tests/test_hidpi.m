@@ -254,7 +254,297 @@ static void test_layer_contents_scale_follows_the_window_until_set(void) {
     ASSERT_DOUBLE_EQ(loose.contentsScale, 1.0, 0.0); /* no view: 1 */
 }
 
+/* --- images drawn by a handler or with lockFocus are sharp at the scale of their destination (HIDPI.1) --- */
+
+extern void _CRImageViewDrawForTest(NSImageView *view, cairo_t *cr, int viewW, int viewH);
+extern void _CRImageCacheGetHandlerStats(unsigned *renders, unsigned *hits, unsigned *entries);
+extern void _CRImageCacheReset(void);
+
+#define RED 0xFFFF0000u
+
+static uint32_t surf_px(cairo_surface_t *s, int x, int y) {
+    cairo_surface_flush(s);
+    int w = cairo_image_surface_get_width(s), h = cairo_image_surface_get_height(s);
+    if (x < 0 || y < 0 || x >= w || y >= h) return 0xDEADBEEFu;
+    return ((const uint32_t *)(cairo_image_surface_get_data(s) + (size_t)y * cairo_image_surface_get_stride(s)))[x];
+}
+
+static cairo_surface_t *image_bitmap(NSImage *image) {
+    return (cairo_surface_t *)[image CGImageForProposedRect:NULL context:nil hints:nil];
+}
+
+/* A picture 16 points wide with a vertical red bar of 1 point at x = 8 */
+static NSImage *bar_image(int *calls) {
+    return [NSImage imageWithSize:NSMakeSize(16, 16)
+                          flipped:NO
+                   drawingHandler:^BOOL(NSRect rect) {
+        if (calls) (*calls)++;
+        [[NSColor redColor] setFill];
+        NSRectFill(NSMakeRect(8, 0, 1, rect.size.height));
+        return YES;
+    }];
+}
+
+static void test_a_handler_image_has_the_pixels_of_the_screen_scale(void) {
+    _CRImageCacheReset();
+    for (int s = 1; s <= 3; s++) {
+        _CRBackingScaleOverride = s;
+        int calls = 0;
+        NSImage *img = bar_image(&calls);
+        ASSERT_EQ(calls, 0); /* drawn when a bitmap is wanted */
+        cairo_surface_t *bitmap = image_bitmap(img);
+        ASSERT_TRUE(bitmap != NULL);
+        ASSERT_EQ(cairo_image_surface_get_width(bitmap), 16 * s);
+        ASSERT_EQ(cairo_image_surface_get_height(bitmap), 16 * s);
+        ASSERT_DOUBLE_EQ(img.size.width, 16.0, 0.0); /* the size stays in points */
+        ASSERT_DOUBLE_EQ(img.size.height, 16.0, 0.0);
+        /* the bar is one point wide: s pixels, sharp edges */
+        ASSERT_EQ(surf_px(bitmap, 8 * s - 1, 3), 0);
+        ASSERT_EQ(surf_px(bitmap, 8 * s, 3), RED);
+        ASSERT_EQ(surf_px(bitmap, 9 * s - 1, 3), RED);
+        ASSERT_EQ(surf_px(bitmap, 9 * s, 3), 0);
+        ASSERT_EQ(calls, 1);
+        (void)image_bitmap(img);
+        ASSERT_EQ(calls, 1); /* the bitmap is cached */
+    }
+    _CRBackingScaleOverride = 0.0;
+}
+
+static void test_a_handler_image_keeps_its_orientation_at_2x(void) {
+    _CRBackingScaleOverride = 2.0;
+    for (int flipped = 0; flipped < 2; flipped++) {
+        NSImage *img = [NSImage imageWithSize:NSMakeSize(16, 16)
+                                      flipped:flipped
+                               drawingHandler:^BOOL(NSRect rect) {
+            (void)rect;
+            [[NSColor redColor] setFill];
+            NSRectFill(NSMakeRect(0, 0, 8, 8));
+            return YES;
+        }];
+        cairo_surface_t *bitmap = image_bitmap(img);
+        ASSERT_EQ(cairo_image_surface_get_width(bitmap), 32);
+        int redTop = flipped ? 0 : 16;
+        ASSERT_EQ(surf_px(bitmap, 2, redTop + 2), RED);
+        ASSERT_EQ(surf_px(bitmap, 14, redTop + 14), RED);
+        ASSERT_EQ(surf_px(bitmap, 18, redTop + 2), 0);
+        ASSERT_EQ(surf_px(bitmap, 2, 16 - redTop + 2), 0);
+    }
+    _CRBackingScaleOverride = 0.0;
+}
+
+/* Drawn into a context of a 2x target (device scale 2), the image is drawn again at the 32 pixels of its 16 points:
+   crisp edges, not 16 pixels stretched */
+static void test_a_handler_image_is_drawn_again_at_the_scale_of_the_target(void) {
+    _CRImageCacheReset();
+    NSImage *img = bar_image(NULL);
+    for (int scale = 1; scale <= 2; scale++) {
+        cairo_surface_t *target = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 32 * scale, 32 * scale);
+        cairo_surface_set_device_scale(target, scale, scale);
+        cairo_t *cr = cairo_create(target);
+        _CRGraphicsContextPushCairo(cr, 32, YES);
+        [img drawInRect:NSMakeRect(0, 0, 16, 16)];
+        _CRGraphicsContextPop();
+        cairo_destroy(cr);
+        ASSERT_EQ(surf_px(target, 8 * scale - 1, 5), 0);
+        ASSERT_EQ(surf_px(target, 8 * scale, 5), RED);
+        ASSERT_EQ(surf_px(target, 9 * scale - 1, 5), RED);
+        ASSERT_EQ(surf_px(target, 9 * scale, 5), 0);
+        cairo_surface_destroy(target);
+    }
+    unsigned renders = 0, hits = 0, entries = 0;
+    _CRImageCacheGetHandlerStats(&renders, &hits, &entries);
+    ASSERT_EQ(renders, 2); /* 16 pixels for the 1x target, 32 for the 2x one */
+    ASSERT_EQ(entries, 2);
+}
+
+static void test_the_bitmaps_of_a_handler_image_leave_the_cache_with_the_image(void) {
+    _CRImageCacheReset();
+    @autoreleasepool {
+        NSImage *img = bar_image(NULL);
+        (void)image_bitmap(img);
+        _CRBackingScaleOverride = 2.0;
+        (void)image_bitmap(img);
+        _CRBackingScaleOverride = 0.0;
+        unsigned entries = 0;
+        _CRImageCacheGetHandlerStats(NULL, NULL, &entries);
+        ASSERT_EQ(entries, 2); /* 16 and 32 pixels */
+    }
+    unsigned entries = 99;
+    _CRImageCacheGetHandlerStats(NULL, NULL, &entries);
+    ASSERT_EQ(entries, 0);
+}
+
+static void test_a_lock_focus_image_is_drawn_at_the_screen_scale_and_keeps_its_size(void) {
+    for (int s = 1; s <= 2; s++) {
+        _CRBackingScaleOverride = s;
+        NSImage *img = [[NSImage alloc] initWithSize:NSMakeSize(16, 16)];
+        [img lockFocus];
+        [[NSColor redColor] setFill];
+        NSRectFill(NSMakeRect(8, 0, 1, 16));
+        [img unlockFocus];
+        cairo_surface_t *bitmap = image_bitmap(img);
+        ASSERT_TRUE(bitmap != NULL);
+        ASSERT_EQ(cairo_image_surface_get_width(bitmap), 16 * s);
+        ASSERT_EQ(cairo_image_surface_get_height(bitmap), 16 * s);
+        ASSERT_DOUBLE_EQ(img.size.width, 16.0, 0.0);
+        ASSERT_EQ(surf_px(bitmap, 8 * s - 1, 3), 0);
+        ASSERT_EQ(surf_px(bitmap, 8 * s, 3), RED);
+        ASSERT_EQ(surf_px(bitmap, 9 * s - 1, 3), RED);
+        ASSERT_EQ(surf_px(bitmap, 9 * s, 3), 0);
+    }
+    _CRBackingScaleOverride = 0.0;
+}
+
+/* --- NSImageView lays the image out by its size in points (HIDPI.3) --- */
+
+/* A PNG of pixels x pixels, all red and opaque, as an NSImage whose size is `points` */
+static NSImage *png_image(int pixels, double points) {
+    GdkPixbuf *pb = gdk_pixbuf_new(GDK_COLORSPACE_RGB, TRUE, 8, pixels, pixels);
+    gdk_pixbuf_fill(pb, 0xff0000ff);
+    gchar *buffer = NULL;
+    gsize length = 0;
+    gdk_pixbuf_save_to_buffer(pb, &buffer, &length, "png", NULL, NULL);
+    g_object_unref(pb);
+    NSData *data = [NSData dataWithBytes:buffer length:length];
+    g_free(buffer);
+    NSImage *img = [[NSImage alloc] initWithData:data];
+    if (img) img.size = NSMakeSize(points, points);
+    return img;
+}
+
+static cairo_surface_t *render_view(NSImageView *view, int w, int h) {
+    cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+    cairo_t *cr = cairo_create(s);
+    _CRImageViewDrawForTest(view, cr, w, h);
+    cairo_destroy(cr);
+    cairo_surface_flush(s);
+    return s;
+}
+
+/* The box of the pixels which are not fully transparent: x0, y0, x1, y1 (inclusive), or x0 > x1 when there are none */
+static void opaque_box(cairo_surface_t *s, int *x0, int *y0, int *x1, int *y1) {
+    int w = cairo_image_surface_get_width(s), h = cairo_image_surface_get_height(s);
+    *x0 = w; *y0 = h; *x1 = -1; *y1 = -1;
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            if (surf_px(s, x, y) >> 24) {
+                if (x < *x0) *x0 = x;
+                if (x > *x1) *x1 = x;
+                if (y < *y0) *y0 = y;
+                if (y > *y1) *y1 = y;
+            }
+        }
+    }
+}
+
+static BOOL image_view_box(NSImage *img, NSImageScaling mode, int w, int h, int box[4]) {
+    NSImageView *view = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
+    view.image = img;
+    view.imageScaling = mode;
+    cairo_surface_t *s = render_view(view, w, h);
+    opaque_box(s, &box[0], &box[1], &box[2], &box[3]);
+    cairo_surface_destroy(s);
+    return box[0] <= box[2];
+}
+
+static void test_image_view_uses_the_size_in_points_of_an_at_2x_picture(void) {
+    NSImage *img = png_image(32, 16); /* 32 pixels which are 16 points */
+    ASSERT_TRUE(img != nil);
+    int b[4];
+    /* none: 16 points in the middle of 64 (it was 32 pixels: 16..47) */
+    ASSERT_TRUE(image_view_box(img, NSImageScaleNone, 64, 64, b));
+    ASSERT_EQ(b[0], 24); ASSERT_EQ(b[1], 24); ASSERT_EQ(b[2], 39); ASSERT_EQ(b[3], 39);
+    /* proportionally down never makes it bigger */
+    ASSERT_TRUE(image_view_box(img, NSImageScaleProportionallyDown, 64, 64, b));
+    ASSERT_EQ(b[0], 24); ASSERT_EQ(b[2], 39);
+    /* proportionally up or down fills the view */
+    ASSERT_TRUE(image_view_box(img, NSImageScaleProportionallyUpOrDown, 64, 64, b));
+    ASSERT_EQ(b[0], 0); ASSERT_EQ(b[1], 0); ASSERT_EQ(b[2], 63); ASSERT_EQ(b[3], 63);
+    /* ... keeping the proportions: a 40 x 20 view gets 20 x 20 in the middle */
+    ASSERT_TRUE(image_view_box(img, NSImageScaleProportionallyUpOrDown, 40, 20, b));
+    ASSERT_EQ(b[0], 10); ASSERT_EQ(b[1], 0); ASSERT_EQ(b[2], 29); ASSERT_EQ(b[3], 19);
+    /* down in a smaller view: the same */
+    ASSERT_TRUE(image_view_box(img, NSImageScaleProportionallyDown, 8, 8, b));
+    ASSERT_EQ(b[0], 0); ASSERT_EQ(b[2], 7);
+    /* the axes independently: the whole view */
+    ASSERT_TRUE(image_view_box(img, NSImageScaleAxesIndependently, 64, 30, b));
+    ASSERT_EQ(b[0], 0); ASSERT_EQ(b[1], 0); ASSERT_EQ(b[2], 63); ASSERT_EQ(b[3], 29);
+}
+
+static void test_image_view_draws_a_plain_picture_at_its_pixels(void) {
+    NSImage *img = png_image(16, 16);
+    ASSERT_TRUE(img != nil);
+    int b[4];
+    ASSERT_TRUE(image_view_box(img, NSImageScaleNone, 64, 64, b));
+    ASSERT_EQ(b[0], 24); ASSERT_EQ(b[2], 39);
+    ASSERT_TRUE(image_view_box(img, NSImageScaleProportionallyUpOrDown, 64, 64, b));
+    ASSERT_EQ(b[0], 0); ASSERT_EQ(b[2], 63);
+}
+
+/* A picture drawn by a handler: its points too, and sharp when the view is bigger */
+static void test_image_view_draws_a_handler_image_at_the_pixels_of_the_view(void) {
+    NSImage *img = [NSImage imageWithSize:NSMakeSize(16, 16)
+                                  flipped:NO
+                           drawingHandler:^BOOL(NSRect rect) {
+        [[NSColor redColor] setFill];
+        NSRectFill(rect);
+        return YES;
+    }];
+    int b[4];
+    ASSERT_TRUE(image_view_box(img, NSImageScaleNone, 64, 64, b));
+    ASSERT_EQ(b[0], 24); ASSERT_EQ(b[2], 39);
+    ASSERT_TRUE(image_view_box(img, NSImageScaleProportionallyUpOrDown, 64, 40, b));
+    ASSERT_EQ(b[0], 12); ASSERT_EQ(b[2], 51); ASSERT_EQ(b[1], 0); ASSERT_EQ(b[3], 39);
+    /* big and sharp: the handler drew the 40 points, no blur at the edge */
+    NSImageView *view = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, 64, 40)];
+    view.image = img;
+    view.imageScaling = NSImageScaleProportionallyUpOrDown;
+    cairo_surface_t *s = render_view(view, 64, 40);
+    ASSERT_EQ(surf_px(s, 12, 20), RED);
+    ASSERT_EQ(surf_px(s, 11, 20), 0);
+    ASSERT_EQ(surf_px(s, 51, 20), RED);
+    ASSERT_EQ(surf_px(s, 52, 20), 0);
+    cairo_surface_destroy(s);
+}
+
+/* The PDF images of the program (plugins/cocoaui/Images), found as in test_nsimage_pdf.m */
+static NSString *pdf_icon_path(void) {
+    const char *cand[] = { getenv("PDFICON_IMAGES_DIR"), "../../plugins/cocoaui/Images", "plugins/cocoaui/Images", "Images" };
+    for (int i = 0; i < 4; i++) {
+        if (!cand[i]) continue;
+        NSString *path = [NSString stringWithFormat:@"%s/btnplayTemplate.pdf", cand[i]];
+        if ([[NSFileManager defaultManager] fileExistsAtPath:path]) return path;
+    }
+    return nil;
+}
+
+static void test_image_view_lays_out_a_pdf_image_by_its_size_in_points(void) {
+    NSString *path = pdf_icon_path();
+    if (!path) SKIP_TEST("the shipped PDFs are not found (set PDFICON_IMAGES_DIR)");
+    NSImage *img = [[NSImage alloc] initWithContentsOfFile:path];
+    ASSERT_TRUE(img != nil);
+    int w = (int)img.size.width, h = (int)img.size.height;
+    ASSERT_TRUE(w > 0 && h > 0 && w < 100 && h < 100);
+    int b[4];
+    ASSERT_TRUE(image_view_box(img, NSImageScaleNone, 300, 300, b));
+    ASSERT_TRUE(b[0] >= (300 - w) / 2 - 1 && b[2] <= (300 + w) / 2);
+    ASSERT_TRUE(b[1] >= (300 - h) / 2 - 1 && b[3] <= (300 + h) / 2);
+    ASSERT_TRUE(image_view_box(img, NSImageScaleProportionallyUpOrDown, 300, 300, b));
+    ASSERT_TRUE(b[2] - b[0] > w); /* the glyph grew with the view: it is wider than the whole page was */
+    ASSERT_TRUE(image_view_box(img, NSImageScaleAxesIndependently, 300, 120, b));
+    ASSERT_TRUE(b[3] <= 119 && b[2] <= 299 && b[2] - b[0] > w);
+}
+
 void run_hidpi_tests(void) {
+    RUN_TEST(test_a_handler_image_has_the_pixels_of_the_screen_scale);
+    RUN_TEST(test_a_handler_image_keeps_its_orientation_at_2x);
+    RUN_TEST(test_a_handler_image_is_drawn_again_at_the_scale_of_the_target);
+    RUN_TEST(test_the_bitmaps_of_a_handler_image_leave_the_cache_with_the_image);
+    RUN_TEST(test_a_lock_focus_image_is_drawn_at_the_screen_scale_and_keeps_its_size);
+    RUN_TEST(test_image_view_uses_the_size_in_points_of_an_at_2x_picture);
+    RUN_TEST(test_image_view_draws_a_plain_picture_at_its_pixels);
+    RUN_TEST(test_image_view_draws_a_handler_image_at_the_pixels_of_the_view);
+    RUN_TEST(test_image_view_lays_out_a_pdf_image_by_its_size_in_points);
     RUN_TEST(test_conversions_multiply_by_the_scale_of_the_window);
     RUN_TEST(test_a_view_without_a_window_uses_the_main_screen);
     RUN_TEST(test_the_screen_of_a_window_has_the_scale_of_the_window);

@@ -1137,6 +1137,7 @@ typedef struct {
     uint32_t ident;
     int width, height;
     uint8_t is_template;
+    uint8_t handler;        /* the bitmap of an image drawn by a handler: counted apart from the PDF ones */
     uint32_t tint;          /* ARGB8888 of the tint colour; 0 for an image in its own colours */
     cairo_surface_t *surface;
     size_t bytes;
@@ -1156,6 +1157,7 @@ static unsigned g_pdfBitmapCount;
 static size_t g_pdfBitmapBytes;
 static uint64_t g_pdfClock;
 static unsigned g_pdfRenders, g_pdfHits, g_pdfParses;
+static unsigned g_handlerRenders, g_handlerHits;
 
 static BOOL _cr_data_is_pdf(const unsigned char *bytes, size_t length) {
     /* the header may follow a few bytes of junk, within the first 1024 */
@@ -1208,12 +1210,17 @@ static void _cr_pdf_bitmap_drop(unsigned index) {
     g_pdfBitmaps[index] = g_pdfBitmaps[--g_pdfBitmapCount];
 }
 
-static void _cr_pdf_box_release(CRPDFBox *box) {
-    if (!box || --box->refs > 0) return;
+/* Drops the bitmaps of an image which goes away (a PDF box, or an image drawn by a handler) */
+static void _cr_bitmaps_drop_ident(uint32_t ident) {
     for (unsigned i = 0; i < g_pdfBitmapCount;) {
-        if (g_pdfBitmaps[i].ident == box->ident) _cr_pdf_bitmap_drop(i);
+        if (g_pdfBitmaps[i].ident == ident) _cr_pdf_bitmap_drop(i);
         else i++;
     }
+}
+
+static void _cr_pdf_box_release(CRPDFBox *box) {
+    if (!box || --box->refs > 0) return;
+    _cr_bitmaps_drop_ident(box->ident);
     for (CRPDFBox **p = &g_pdfBoxes; *p; p = &(*p)->next) {
         if (*p == box) {
             *p = box->next;
@@ -1234,28 +1241,32 @@ static uint32_t _cr_color_argb(NSColor *color) {
 
 static void _cr_tint_surface(cairo_surface_t *surf, NSColor *color);
 
-/* The bitmap of the icon at the pixel size, with a reference of its own (cairo_surface_destroy it); NULL when it
-   cannot be made. tint: the colour of a template image (an image in its own colours: nil). */
-static cairo_surface_t *_cr_pdf_bitmap(CRPDFBox *box, int width, int height, BOOL is_template, NSColor *tint) {
-    if (!box || width < 1 || height < 1) return NULL;
+/* The bitmap of an image (a PDF box, or an image drawn by a handler: `ident` names it) at the pixel size, made by
+   `render` when the cache has none; with a reference of its own (cairo_surface_destroy it); NULL when it cannot be
+   made. tint: the colour of a template image (an image in its own colours: nil). */
+static cairo_surface_t *_cr_cached_bitmap(uint32_t ident, BOOL handler, int width, int height, BOOL is_template,
+                                          NSColor *tint, cairo_surface_t *(^render)(int width, int height)) {
+    if (width < 1 || height < 1) return NULL;
     if (width > CR_PDF_MAX_PIXELS) width = CR_PDF_MAX_PIXELS;
     if (height > CR_PDF_MAX_PIXELS) height = CR_PDF_MAX_PIXELS;
     uint32_t tint_key = is_template ? _cr_color_argb(tint) : 0;
     for (unsigned i = 0; i < g_pdfBitmapCount; i++) {
         CRPDFBitmap *e = &g_pdfBitmaps[i];
-        if (e->ident == box->ident && e->width == width && e->height == height &&
+        if (e->ident == ident && e->width == width && e->height == height &&
             e->is_template == (uint8_t)is_template && e->tint == tint_key) {
             e->stamp = ++g_pdfClock;
-            g_pdfHits++;
+            if (handler) g_handlerHits++;
+            else g_pdfHits++;
             return cairo_surface_reference(e->surface);
         }
     }
-    cairo_surface_t *surf = (cairo_surface_t *)pdficon_cg_render_bitmap(box->icon, width, height, is_template);
+    cairo_surface_t *surf = render(width, height);
     if (!surf) return NULL;
-    g_pdfRenders++;
+    if (handler) g_handlerRenders++;
+    else g_pdfRenders++;
     if (getenv("APEKITTEN_DEBUG_PDF")) {
-        fprintf(stderr, "apekitten: pdf render %dx%d%s tint %08x (%u renders)\n", width, height,
-                is_template ? " template" : "", tint_key, g_pdfRenders);
+        fprintf(stderr, "apekitten: %s render %dx%d%s tint %08x (%u renders)\n", handler ? "handler" : "pdf", width,
+                height, is_template ? " template" : "", tint_key, handler ? g_handlerRenders : g_pdfRenders);
     }
     if (is_template) _cr_tint_surface(surf, tint ?: [NSColor labelColor]);
     size_t bytes = (size_t)cairo_image_surface_get_stride(surf) * (size_t)height;
@@ -1268,9 +1279,10 @@ static cairo_surface_t *_cr_pdf_bitmap(CRPDFBox *box, int width, int height, BOO
         _cr_pdf_bitmap_drop(oldest);
     }
     CRPDFBitmap *e = &g_pdfBitmaps[g_pdfBitmapCount++];
-    e->ident = box->ident;
+    e->ident = ident;
     e->width = width;
     e->height = height;
+    e->handler = (uint8_t)handler;
     e->is_template = (uint8_t)is_template;
     e->tint = tint_key;
     e->surface = surf;
@@ -1280,27 +1292,74 @@ static cairo_surface_t *_cr_pdf_bitmap(CRPDFBox *box, int width, int height, BOO
     return cairo_surface_reference(surf);
 }
 
+/* The bitmap of the PDF icon at the pixel size (see _cr_cached_bitmap) */
+static cairo_surface_t *_cr_pdf_bitmap(CRPDFBox *box, int width, int height, BOOL is_template, NSColor *tint) {
+    if (!box) return NULL;
+    return _cr_cached_bitmap(box->ident, NO, width, height, is_template, tint, ^cairo_surface_t *(int w, int h) {
+        return (cairo_surface_t *)pdficon_cg_render_bitmap(box->icon, w, h, is_template);
+    });
+}
+
+/* The bitmap of an image drawn by a handler (+imageWithSize:flipped:drawingHandler:) at the pixel size: the handler
+   draws the size in points, the context is scaled to the pixels, so a bigger bitmap is as sharp as the pixels allow */
+static cairo_surface_t *_cr_handler_bitmap(uint32_t ident, BOOL (^handler)(NSRect dstRect), BOOL flipped, NSSize size,
+                                           int width, int height, BOOL is_template, NSColor *tint) {
+    if (!handler || size.width <= 0.0 || size.height <= 0.0) return NULL;
+    return _cr_cached_bitmap(ident, YES, width, height, is_template, tint, ^cairo_surface_t *(int w, int h) {
+        cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+        if (cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
+            cairo_surface_destroy(surf);
+            return NULL;
+        }
+        cairo_t *cr = cairo_create(surf);
+        cairo_scale(cr, (double)w / size.width, (double)h / size.height);
+        _CRGraphicsContextPushCairo(cr, size.height, flipped);
+        handler(NSMakeRect(0.0, 0.0, size.width, size.height));
+        _CRGraphicsContextPop();
+        cairo_destroy(cr);
+        cairo_surface_flush(surf);
+        return surf;
+    });
+}
+
 /* Statistics and a reset, for the tests (declared there) */
 void _CRImageCacheGetStats(CRImageStats *out) {
     if (!out) return;
     out->renders = g_pdfRenders;
     out->hits = g_pdfHits;
-    out->entries = g_pdfBitmapCount;
-    out->bytes = g_pdfBitmapBytes;
+    out->entries = 0;
+    out->bytes = 0;
+    for (unsigned i = 0; i < g_pdfBitmapCount; i++) {
+        if (g_pdfBitmaps[i].handler) continue; /* the bitmaps of the handler images are counted by the call below */
+        out->entries++;
+        out->bytes += g_pdfBitmaps[i].bytes;
+    }
     out->parses = g_pdfParses;
     out->live_icons = 0;
     for (CRPDFBox *b = g_pdfBoxes; b; b = b->next) out->live_icons++;
+}
+
+/* The same for the bitmaps of the images drawn by a handler (they share the cache and its limits with the PDF ones) */
+void _CRImageCacheGetHandlerStats(unsigned *renders, unsigned *hits, unsigned *entries) {
+    if (renders) *renders = g_handlerRenders;
+    if (hits) *hits = g_handlerHits;
+    if (entries) {
+        *entries = 0;
+        for (unsigned i = 0; i < g_pdfBitmapCount; i++) *entries += g_pdfBitmaps[i].handler ? 1 : 0;
+    }
 }
 
 /* Drops every bitmap and zeroes the counters (the parsed icons stay as long as an image holds them) */
 void _CRImageCacheReset(void) {
     while (g_pdfBitmapCount > 0) _cr_pdf_bitmap_drop(g_pdfBitmapCount - 1);
     g_pdfRenders = g_pdfHits = g_pdfParses = 0;
+    g_handlerRenders = g_handlerHits = 0;
 }
 
-/* The scale of a cairo context: the pixels of the target per unit of the user space, but at least 2 */
-static double _cr_cairo_scale(cairo_t *cr) {
-    double scale = CR_PDF_MIN_SCALE;
+/* The scale of a cairo context: the pixels of the target per unit of the user space, but at least `minimum` (a PDF
+   image: 2 as the PNGs were; an image drawn by a handler: 1, it is as sharp as the destination) */
+static double _cr_cairo_scale(cairo_t *cr, double minimum) {
+    double scale = minimum;
     if (!cr) return scale;
     cairo_matrix_t m;
     cairo_get_matrix(cr, &m);
@@ -1327,17 +1386,30 @@ static int _cr_pdf_pixels(double points, double scale) {
     cairo_surface_t *_surface;
     NSSize _size;
     CRPDFBox *_pdf;                    /* a PDF image: the parsed icon, drawn at the size it is wanted at */
-    cairo_surface_t *_pdfHeld;         /* the bitmap CGImageForProposedRect: returned last */
+    cairo_surface_t *_pdfHeld;         /* the bitmap CGImageForProposedRect: returned last (PDF and handler images) */
+    BOOL (^_handler)(NSRect dstRect);  /* an image drawn by a handler: drawn again at the pixel size it is wanted at */
+    BOOL _handlerFlipped;
+    uint32_t _handlerIdent;            /* the name of its bitmaps in the cache */
 }
 - (cairo_surface_t *)_copySurfaceForPixelWidth:(int)width height:(int)height tint:(NSColor *)tint;
 - (cairo_surface_t *)_copySurfaceForDestination:(NSSize)points context:(cairo_t *)cr;
+- (instancetype)_initWithPixelSize:(NSSize)size;
 @end
 
 static void _cr_register_tinted(NSImage *img);
 
+/* The scale of the pictures which are made when no destination is known: that of the main screen (the key window's
+   monitor), 1 or more. A handler image is as big as its size in points times this, a drawn image (lockFocus) too. */
+static double _cr_default_image_scale(void) {
+    double scale = [[NSScreen mainScreen] backingScaleFactor];
+    return scale >= 1.0 ? scale : 1.0;
+}
+
 @implementation NSImage
 
-- (instancetype)initWithSize:(NSSize)size {
+/* An image whose bitmap has `size` pixels, whatever the scale of the screen: for the pictures AppKit draws itself on
+   a canvas of pixels (the built-in images) */
+- (instancetype)_initWithPixelSize:(NSSize)size {
     self = [super init];
     if (self) {
         _size = size;
@@ -1350,12 +1422,28 @@ static void _cr_register_tinted(NSImage *img);
     return self;
 }
 
+/* An empty picture of the size in points. Its bitmap has the pixels of the screen's scale (a 16 point image on a 2x
+   screen: 32 pixels), -lockFocus draws into it with the points of the image, so what the program draws is sharp. */
+- (instancetype)initWithSize:(NSSize)size {
+    self = [super init];
+    if (self) {
+        _size = size;
+        double scale = _cr_default_image_scale();
+        int w = (int)(size.width * scale + 1e-6);
+        int h = (int)(size.height * scale + 1e-6);
+        if (size.width >= 1.0 && size.height >= 1.0 && w > 0 && h > 0) {
+            _surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+        }
+    }
+    return self;
+}
+
 /* The generic folder icon (the file type icon of a folder): a red folder, as macOS draws it */
 + (NSImage *)_genericFolderIcon {
     static NSImage *icon;
     if (icon) return icon;
     const int W = 56, H = 56; /* 2x of 28 points */
-    NSImage *img = [[NSImage alloc] initWithSize:NSMakeSize(28, 28)];
+    NSImage *img = [[NSImage alloc] _initWithPixelSize:NSMakeSize(28, 28)];
     cairo_surface_destroy(img->_surface);
     img->_surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, W, H);
     cairo_t *cr = cairo_create(img->_surface);
@@ -1457,11 +1545,24 @@ static void _cr_register_tinted(NSImage *img);
         _cr_pdf_box_release(_pdf);
         _pdf = NULL;
     }
+    if (_handlerIdent) {
+        _cr_bitmaps_drop_ident(_handlerIdent);
+        _handlerIdent = 0;
+    }
 }
 
 /* The bitmap of a PDF image at a pixel size (<= 0: twice the size in points), tinted for a template image; with a
-   reference of its own. Any other image: its surface, whatever the size. */
+   reference of its own. The bitmap of an image drawn by a handler: the handler draws again at that pixel size (<= 0:
+   the size in points times the scale of the screen). Any other image: its surface, whatever the size. */
 - (cairo_surface_t *)_copySurfaceForPixelWidth:(int)width height:(int)height tint:(NSColor *)tint {
+    if (_handler) {
+        double scale = _cr_default_image_scale();
+        if (width <= 0) width = (int)lround(_size.width * scale);
+        if (height <= 0) height = (int)lround(_size.height * scale);
+        if (width < 1) width = 1;
+        if (height < 1) height = 1;
+        return _cr_handler_bitmap(_handlerIdent, _handler, _handlerFlipped, _size, width, height, _template, tint);
+    }
     if (!_pdf) return _surface ? cairo_surface_reference(_surface) : NULL;
     /* the default is exactly twice the size in points, as the 2x PNGs were (no rounding up: the layout of the
        widgets which show the bitmap at its size must not change) */
@@ -1474,8 +1575,8 @@ static void _cr_register_tinted(NSImage *img);
 
 /* The bitmap an NSImageView or a draw wants: the pixels of a destination of the size in points on the context */
 - (cairo_surface_t *)_copySurfaceForDestination:(NSSize)points context:(cairo_t *)cr {
-    if (!_pdf) return _surface ? cairo_surface_reference(_surface) : NULL;
-    double scale = _cr_cairo_scale(cr);
+    if (!_pdf && !_handler) return _surface ? cairo_surface_reference(_surface) : NULL;
+    double scale = _cr_cairo_scale(cr, _pdf ? CR_PDF_MIN_SCALE : 1.0);
     return [self _copySurfaceForPixelWidth:_cr_pdf_pixels(points.width, scale)
                                     height:_cr_pdf_pixels(points.height, scale)
                                       tint:nil];
@@ -1489,12 +1590,20 @@ cairo_surface_t *_CRImageCopySurface(NSImage *image, int pixelWidth, int pixelHe
 - (NSSize)size { return _size; }
 - (void)setSize:(NSSize)size { _size = size; }
 
+/* Drawing into the image: the program draws in the points of the image, the bitmap has the pixels of the scale it was
+   made at (a 2x bitmap for an image of 16 points on a 2x screen), so the drawing is sharp and the size stays in points */
 - (void)lockFocus {
     if (!_surface && _size.width > 0 && _size.height > 0) {
-        _surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, (int)_size.width, (int)_size.height);
+        double scale = _cr_default_image_scale();
+        int w = (int)(_size.width * scale + 1e-6), h = (int)(_size.height * scale + 1e-6);
+        if (w > 0 && h > 0) _surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
     }
     if (_surface) {
         cairo_t *cr = cairo_create(_surface);
+        if (_size.width > 0 && _size.height > 0) {
+            cairo_scale(cr, (double)cairo_image_surface_get_width(_surface) / _size.width,
+                        (double)cairo_image_surface_get_height(_surface) / _size.height);
+        }
         _CRGraphicsContextPushCairo(cr, _size.height, NO);
     }
 }
@@ -1553,14 +1662,15 @@ cairo_surface_t *_CRImageCopySurface(NSImage *image, int pixelWidth, int pixelHe
           fraction:(CGFloat)delta {
     (void)srcSpacePortionRect;
     (void)op;
-    if (!_surface && !_pdf) return;
+    if (!_surface && !_pdf && !_handler) return;
     NSGraphicsContext *ctx = [NSGraphicsContext currentContext];
     if (!ctx) return;
     CGContextRef cg = ctx.CGContext;
     if (!cg) return;
     (void)delta;
-    if (_pdf) {
-        /* drawn from the vectors at the pixel size of the destination (an icon without geometry draws nothing) */
+    if (_pdf || _handler) {
+        /* drawn from the vectors (or by the handler) at the pixel size of the destination (an icon without geometry
+           draws nothing) */
         if (dstSpacePortionRect.size.width <= 0 || dstSpacePortionRect.size.height <= 0) return;
         cairo_surface_t *bitmap = [self _copySurfaceForDestination:dstSpacePortionRect.size context:cg];
         if (!bitmap) return;
@@ -1609,8 +1719,9 @@ static void _cr_register_tinted(NSImage *img) {
 
 - (void)setTemplate:(BOOL)flag {
     _template = flag;
-    /* a PDF image is tinted when its bitmap is made (the tint is part of the cache key): nothing to repaint */
-    if (flag && !_pdf) {
+    /* a PDF image and an image drawn by a handler are tinted when their bitmap is made (the tint is part of the cache
+       key): nothing to repaint */
+    if (flag && !_pdf && !_handler) {
         if (_surface) {
             _cr_tint_surface(_surface, [NSColor labelColor]);
         }
@@ -1912,7 +2023,7 @@ static NSImage *_cr_builtin_image(NSString *name) {
     if (kind == CRImgNone) return nil;
     if (kind == CRImgFolderColor) return [NSImage _genericFolderIcon];
 
-    NSImage *img = [[NSImage alloc] initWithSize:NSMakeSize(32, 32)];
+    NSImage *img = [[NSImage alloc] _initWithPixelSize:NSMakeSize(32, 32)];
     if (!img->_surface) return nil;
     cairo_t *cr = cairo_create(img->_surface);
     cairo_set_line_width(cr, 2.4);
@@ -2379,13 +2490,15 @@ static NSMutableDictionary<NSString *, NSImage *> *_cr_image_cache(void) {
                                hints:(NSDictionary *)hints {
     (void)referenceContext;
     (void)hints;
-    if (!_pdf) return (CGImageRef)_surface;
+    if (!_pdf && !_handler) return (CGImageRef)_surface;
     /* The bitmap of a PDF image: at the size of the proposed rectangle times 2 when there is one, else at twice the
-       size in points, as the 2x PNGs of the old path were. The image keeps the last one it returned alive. */
+       size in points, as the 2x PNGs of the old path were. An image drawn by a handler: times the scale of the screen
+       (at least 1). The image keeps the last one it returned alive. */
     int w = 0, h = 0;
+    double scale = _pdf ? CR_PDF_MIN_SCALE : _cr_default_image_scale();
     if (proposedDestRect && proposedDestRect->size.width > 0 && proposedDestRect->size.height > 0) {
-        w = (int)lround(proposedDestRect->size.width * CR_PDF_MIN_SCALE);
-        h = (int)lround(proposedDestRect->size.height * CR_PDF_MIN_SCALE);
+        w = (int)lround(proposedDestRect->size.width * scale);
+        h = (int)lround(proposedDestRect->size.height * scale);
     }
     cairo_surface_t *bitmap = [self _copySurfaceForPixelWidth:w height:h tint:nil];
     if (_pdfHeld) cairo_surface_destroy(_pdfHeld);
@@ -2396,24 +2509,21 @@ static NSMutableDictionary<NSString *, NSImage *> *_cr_image_cache(void) {
 + (NSImage *)imageWithSize:(NSSize)size
                    flipped:(BOOL)drawingHandlerShouldBeCalledWithFlippedContext
             drawingHandler:(BOOL (^)(NSRect dstRect))drawingHandler {
-    (void)drawingHandlerShouldBeCalledWithFlippedContext;
     int w = (int)size.width;
     int h = (int)size.height;
     if (w <= 0 || h <= 0) return nil;
-    cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
-    if (!surf) return nil;
-    cairo_t *cr = cairo_create(surf);
-    if (drawingHandler) {
-        _CRGraphicsContextPushCairo(cr, (CGFloat)h, drawingHandlerShouldBeCalledWithFlippedContext);
-        drawingHandler(NSMakeRect(0.0, 0.0, (CGFloat)w, (CGFloat)h));
-        _CRGraphicsContextPop();
-    }
-    cairo_destroy(cr);
-    cairo_surface_flush(surf);
-
     NSImage *img = [[NSImage alloc] init];
-    img->_surface = surf;
     img->_size = NSMakeSize((CGFloat)w, (CGFloat)h);
+    if (drawingHandler) {
+        /* The handler is kept and draws when a bitmap is wanted, at the pixel size of the destination: sharp at any
+           scale (the bitmaps are in the image cache with those of the PDF images) */
+        img->_handler = [drawingHandler copy];
+        img->_handlerFlipped = drawingHandlerShouldBeCalledWithFlippedContext;
+        img->_handlerIdent = g_pdfNextIdent++;
+        if (!g_pdfNextIdent) g_pdfNextIdent = 1;
+    } else {
+        img->_surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+    }
     return img;
 }
 
@@ -2427,17 +2537,19 @@ static void _cr_imageview_draw_func(GtkDrawingArea *area, cairo_t *cr, int viewW
 
     NSImage *img = iv.image;
     /* an image view without a picture shows nothing, as in AppKit */
-    if (!img || (!img->_surface && !img->_pdf) || viewW <= 0 || viewH <= 0) return;
+    if (!img || (!img->_surface && !img->_pdf && !img->_handler) || viewW <= 0 || viewH <= 0) return;
 
-    /* A PDF image is as big as its page in points and is drawn from its vectors at the size it ends up at; the
-       others are as big as their pixels */
-    double imgW = img->_pdf ? (double)img->_size.width : (double)cairo_image_surface_get_width(img->_surface);
-    double imgH = img->_pdf ? (double)img->_size.height : (double)cairo_image_surface_get_height(img->_surface);
+    /* The image is as big as its size in points (NSImage.size): a PDF image its page, a picture file its pixels, an
+       "@2x" picture half of its pixels. The pixels are only the source: the picture is drawn at the size in points
+       the scaling mode makes of it, and the vectors (PDF, handler) are drawn again at the pixels of that size. */
+    double imgW = (double)img->_size.width;
+    double imgH = (double)img->_size.height;
     if (imgW <= 0.0 || imgH <= 0.0) return;
 
     double scaleX = (double)viewW / imgW;
     double scaleY = (double)viewH / imgH;
     double scale = 1.0;
+    double drawW = imgW, drawH = imgH;
 
     switch (iv.imageScaling) {
         case NSImageScaleProportionallyUpOrDown:
@@ -2448,32 +2560,20 @@ static void _cr_imageview_draw_func(GtkDrawingArea *area, cairo_t *cr, int viewW
             if (scale > 1.0) scale = 1.0;
             break;
         case NSImageScaleAxesIndependently:
-            if (img->_pdf) {
-                cairo_surface_t *bitmap = [img _copySurfaceForDestination:NSMakeSize(viewW, viewH) context:cr];
-                if (!bitmap) return;
-                cairo_save(cr);
-                cairo_scale(cr, (double)viewW / cairo_image_surface_get_width(bitmap),
-                            (double)viewH / cairo_image_surface_get_height(bitmap));
-                cairo_set_source_surface(cr, bitmap, 0.0, 0.0);
-                cairo_paint(cr);
-                cairo_restore(cr);
-                cairo_surface_destroy(bitmap);
-                return;
-            }
-            cairo_save(cr);
-            cairo_scale(cr, scaleX, scaleY);
-            cairo_set_source_surface(cr, img->_surface, 0.0, 0.0);
-            cairo_paint(cr);
-            cairo_restore(cr);
-            return;
+            /* the picture fills the view: the alignment has nothing to decide */
+            drawW = (double)viewW;
+            drawH = (double)viewH;
+            break;
         case NSImageScaleNone:
         default:
             scale = 1.0;
             break;
     }
 
-    double drawW = imgW * scale;
-    double drawH = imgH * scale;
+    if (iv.imageScaling != NSImageScaleAxesIndependently) {
+        drawW = imgW * scale;
+        drawH = imgH * scale;
+    }
     double offsetX = ((double)viewW - drawW) * 0.5;
     double offsetY = ((double)viewH - drawH) * 0.5;
     switch (iv.imageAlignment) {
@@ -2499,21 +2599,24 @@ static void _cr_imageview_draw_func(GtkDrawingArea *area, cairo_t *cr, int viewW
 
     cairo_save(cr);
     cairo_translate(cr, offsetX, offsetY);
-    if (img->_pdf) {
-        cairo_surface_t *bitmap = [img _copySurfaceForDestination:NSMakeSize(drawW, drawH) context:cr];
-        if (bitmap) {
-            cairo_scale(cr, drawW / cairo_image_surface_get_width(bitmap), drawH / cairo_image_surface_get_height(bitmap));
+    /* the bitmap of the picture: its own pixels, or the vectors drawn at the pixels of this destination; it is
+       stretched from its pixels to drawW x drawH points */
+    cairo_surface_t *bitmap = [img _copySurfaceForDestination:NSMakeSize(drawW, drawH) context:cr];
+    if (bitmap) {
+        int pixelsW = cairo_image_surface_get_width(bitmap), pixelsH = cairo_image_surface_get_height(bitmap);
+        if (pixelsW > 0 && pixelsH > 0) {
+            cairo_scale(cr, drawW / pixelsW, drawH / pixelsH);
             cairo_set_source_surface(cr, bitmap, 0.0, 0.0);
             cairo_paint(cr);
-            cairo_surface_destroy(bitmap);
         }
-        cairo_restore(cr);
-        return;
+        cairo_surface_destroy(bitmap);
     }
-    cairo_scale(cr, scale, scale);
-    cairo_set_source_surface(cr, img->_surface, 0.0, 0.0);
-    cairo_paint(cr);
     cairo_restore(cr);
+}
+
+/* Tests: what the view draws into a context of viewW x viewH points */
+void _CRImageViewDrawForTest(NSImageView *view, cairo_t *cr, int viewW, int viewH) {
+    _cr_imageview_draw_func(NULL, cr, viewW, viewH, (__bridge void *)view);
 }
 
 @implementation NSImageView {
