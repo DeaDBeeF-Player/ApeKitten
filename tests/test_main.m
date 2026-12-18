@@ -84,6 +84,7 @@ extern void run_current_event_tests(void);
 extern void run_cursor_tests(void);
 extern void run_gtk4_menu_tests(void);
 extern void run_gtk4_drop_tests(void);
+extern void run_other_events_tests(void);
 #if CR_GTK == 4
 extern int run_gtk4_startup_scenario(void);
 #endif
@@ -126,6 +127,7 @@ static const TestSuite g_suites[] = {
     { "cursors", 0, run_cursor_tests },
     { "gtk4menu", 0, run_gtk4_menu_tests },
     { "gtk4drop", 0, run_gtk4_drop_tests },
+    { "otherevents", 0, run_other_events_tests },
     { "tableheader", 0, run_table_header_tests },
     { "apigaps", 0, run_api_gaps_tests },
     { "pdf", 1, run_pdf_tests },

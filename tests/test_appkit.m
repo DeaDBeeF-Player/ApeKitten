@@ -3465,8 +3465,10 @@ static void test_view_mouse_events_reach_the_view_under_the_pointer(void) {
     ASSERT_TRUE(!(left.lastFlags & NSEventModifierFlagOption));
     _cr_gtk_test_release(lw, 20, 20, GDK_BUTTON_PRIMARY, 0);
     _cr_gtk_test_advance_time(2000);
-    _cr_gtk_test_press(lw, 20, 20, 2, 1, 0); /* the middle button is an "other" button: number 2 */
-    ASSERT_EQ(left.lastButton, 2);
+    /* the middle button is an "other" button: otherMouseDown: (suite otherevents), no mouseDown: */
+    int downsBefore = left.downs;
+    _cr_gtk_test_press(lw, 20, 20, 2, 1, 0);
+    ASSERT_EQ(left.downs, downsBefore);
     _cr_gtk_test_release(lw, 20, 20, 2, 0);
 
     /* motion enters and leaves views; the container is entered with the first of them */
