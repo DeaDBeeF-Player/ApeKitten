@@ -7,6 +7,7 @@
 #import <Cocoa/Cocoa.h>
 #import "gtk_test_helpers.h"
 #import "test_harness.h"
+#include "../ApeKitten/AppKit/_CRAppKitInternal.h"
 #include <cairo.h>
 #include <stdint.h>
 
@@ -131,7 +132,268 @@ static void test_bezier_curve_as_clip(void) {
     ASSERT_EQ(image_pixel(img, 20, 39 - 35), 0);
 }
 
+/* --- NSBox --- */
+
+static void pump(int iterations) {
+    for (int i = 0; i < iterations; i++) {
+        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
+        g_usleep(1000);
+    }
+}
+
+static NSWindow *show_window(NSView *content, CGFloat w, CGFloat h) {
+    [NSApplication sharedApplication];
+    NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, w, h)
+                                                styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:NO];
+    if (content) win.contentView = content;
+    [win makeKeyAndOrderFront:nil];
+    pump(30);
+    return win;
+}
+
+/* A 200 x 100 box at the top left of a window, and a label which the caller adds */
+static NSBox *make_box(NSView *content, NSBoxType type) {
+    NSBox *box = [[NSBox alloc] initWithFrame:NSZeroRect];
+    box.boxType = type;
+    box.translatesAutoresizingMaskIntoConstraints = NO;
+    [content addSubview:box];
+    [box.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:10].active = YES;
+    [box.topAnchor constraintEqualToAnchor:content.topAnchor constant:10].active = YES;
+    [box.widthAnchor constraintEqualToConstant:200].active = YES;
+    [box.heightAnchor constraintEqualToConstant:100].active = YES;
+    return box;
+}
+
+static NSTextField *pinned_label(NSView *parent, CGFloat inset) {
+    NSTextField *l = [NSTextField labelWithString:@"content"];
+    l.translatesAutoresizingMaskIntoConstraints = NO;
+    [parent addSubview:l];
+    [l.leadingAnchor constraintEqualToAnchor:parent.leadingAnchor constant:inset].active = YES;
+    [l.topAnchor constraintEqualToAnchor:parent.topAnchor constant:inset].active = YES;
+    return l;
+}
+
+static BOOL bounds_in(NSView *v, NSView *ancestor, double *x, double *y, double *w, double *h) {
+    return _cr_gtk_test_bounds([v _gtkWidget], [ancestor _gtkWidget], x, y, w, h);
+}
+
+static void test_box_holds_subviews_added_to_it(void) {
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    NSBox *box = make_box(content, NSBoxPrimary);
+    NSTextField *label = pinned_label(box, 8);
+    NSWindow *win = show_window(content, 300, 200);
+    (void)win;
+    ASSERT_TRUE(gtk_widget_get_parent([label _gtkWidget]) == [box _gtkWidget]);
+    ASSERT_TRUE(gtk_widget_get_mapped([label _gtkWidget]));
+    double x, y, w, h;
+    ASSERT_TRUE(bounds_in(label, box, &x, &y, &w, &h));
+    ASSERT_DOUBLE_EQ(x, 8, 1.0);
+    ASSERT_DOUBLE_EQ(y, 8, 1.0);
+    ASSERT_TRUE(w > 20 && h > 8);
+    ASSERT_TRUE(bounds_in(box, content, &x, &y, &w, &h));
+    ASSERT_DOUBLE_EQ(w, 200, 1.0);
+    ASSERT_DOUBLE_EQ(h, 100, 1.0);
+}
+
+static void test_box_content_view_fills_the_box_inset_by_the_margins(void) {
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    NSBox *box = make_box(content, NSBoxPrimary);
+    NSView *cv = box.contentView;
+    ASSERT_TRUE(cv != nil);
+    ASSERT_TRUE(cv.superview == box);
+    NSWindow *win = show_window(content, 300, 200);
+    (void)win;
+    double x, y, w, h;
+    ASSERT_TRUE(bounds_in(cv, box, &x, &y, &w, &h));
+    ASSERT_DOUBLE_EQ(x, 5, 1.0);
+    ASSERT_DOUBLE_EQ(y, 5, 1.0);
+    ASSERT_DOUBLE_EQ(w, 190, 1.0);
+    ASSERT_DOUBLE_EQ(h, 90, 1.0);
+    box.contentViewMargins = NSMakeSize(12, 6);
+    pump(200);
+    ASSERT_TRUE(bounds_in(cv, box, &x, &y, &w, &h));
+    ASSERT_DOUBLE_EQ(x, 12, 1.0);
+    ASSERT_DOUBLE_EQ(y, 6, 1.0);
+    ASSERT_DOUBLE_EQ(w, 176, 1.0);
+    ASSERT_DOUBLE_EQ(h, 88, 1.0);
+}
+
+static void test_box_content_view_holds_subviews(void) {
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    NSBox *box = make_box(content, NSBoxPrimary);
+    NSTextField *label = pinned_label(box.contentView, 3);
+    NSWindow *win = show_window(content, 300, 200);
+    (void)win;
+    ASSERT_TRUE(gtk_widget_get_mapped([label _gtkWidget]));
+    double x, y, w, h;
+    ASSERT_TRUE(bounds_in(label, box, &x, &y, &w, &h));
+    ASSERT_DOUBLE_EQ(x, 8, 1.0); /* the margin 5 and the inset 3 */
+    ASSERT_DOUBLE_EQ(y, 8, 1.0);
+    ASSERT_TRUE(w > 20 && h > 8);
+}
+
+static void test_box_replaced_content_view(void) {
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    NSBox *box = make_box(content, NSBoxCustom);
+    NSView *first = box.contentView;
+    NSView *second = [[NSView alloc] initWithFrame:NSZeroRect];
+    box.contentView = second;
+    ASSERT_TRUE(box.contentView == second);
+    ASSERT_TRUE(first.superview == nil);
+    ASSERT_TRUE(second.superview == box);
+    NSWindow *win = show_window(content, 300, 200);
+    (void)win;
+    double x, y, w, h;
+    ASSERT_TRUE(bounds_in(second, box, &x, &y, &w, &h));
+    ASSERT_DOUBLE_EQ(w, 190, 1.0);
+}
+
+static void test_box_separator_is_a_line_and_the_other_types_are_views(void) {
+    NSBox *line = [[NSBox alloc] initWithFrame:NSZeroRect];
+    line.boxType = NSBoxSeparator;
+    ASSERT_TRUE(GTK_IS_SEPARATOR([line _gtkWidget]));
+    ASSERT_TRUE(line.contentView == nil);
+    NSBox *panel = [[NSBox alloc] initWithFrame:NSZeroRect];
+    ASSERT_EQ(panel.boxType, NSBoxPrimary);
+    ASSERT_TRUE(!GTK_IS_SEPARATOR([panel _gtkWidget]));
+    ASSERT_TRUE(_cr_view_widget_is_view([panel _gtkWidget]));
+    panel.boxType = NSBoxCustom;
+    ASSERT_TRUE(_cr_view_widget_is_view([panel _gtkWidget]));
+    panel.boxType = NSBoxSeparator;
+    ASSERT_TRUE(GTK_IS_SEPARATOR([panel _gtkWidget]));
+    panel.boxType = NSBoxSecondary;
+    ASSERT_TRUE(_cr_view_widget_is_view([panel _gtkWidget]));
+    ASSERT_TRUE(panel.contentView != nil);
+}
+
+/* The separators of the programs: in a stack view, a line across the width */
+static void test_box_separator_in_a_stack_view_spans_the_width(void) {
+    NSStackView *stack = [[NSStackView alloc] initWithFrame:NSMakeRect(0, 0, 300, 100)];
+    stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    stack.alignment = NSLayoutAttributeLeading;
+    NSTextField *above = [NSTextField labelWithString:@"above"];
+    NSBox *line = [[NSBox alloc] initWithFrame:NSZeroRect];
+    line.boxType = NSBoxSeparator;
+    NSTextField *below = [NSTextField labelWithString:@"below"];
+    [stack addArrangedSubview:above];
+    [stack addArrangedSubview:line];
+    [stack addArrangedSubview:below];
+    [line.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active = YES;
+    NSWindow *win = show_window(stack, 300, 100);
+    (void)win;
+    ASSERT_TRUE(GTK_IS_SEPARATOR([line _gtkWidget]));
+    ASSERT_TRUE(gtk_widget_get_mapped([line _gtkWidget]));
+    double x, y, w, h;
+    ASSERT_TRUE(bounds_in(line, stack, &x, &y, &w, &h));
+    ASSERT_DOUBLE_EQ(w, 300, 1.0);
+    ASSERT_TRUE(h >= 1 && h <= 3);
+}
+
+/* The type changes after the box is in a view: the new widget takes its place */
+static void test_box_type_change_inside_a_view(void) {
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    NSBox *box = make_box(content, NSBoxPrimary);
+    NSWindow *win = show_window(content, 300, 200);
+    (void)win;
+    box.boxType = NSBoxSeparator;
+    pump(30);
+    ASSERT_TRUE(GTK_IS_SEPARATOR([box _gtkWidget]));
+    ASSERT_TRUE(gtk_widget_get_parent([box _gtkWidget]) == [content _gtkWidget]);
+    ASSERT_TRUE(gtk_widget_get_mapped([box _gtkWidget]));
+    double x, y, w, h;
+    ASSERT_TRUE(bounds_in(box, content, &x, &y, &w, &h));
+    ASSERT_DOUBLE_EQ(w, 200, 1.0);
+    box.boxType = NSBoxCustom;
+    pump(30);
+    ASSERT_TRUE(_cr_view_widget_is_view([box _gtkWidget]));
+    ASSERT_TRUE(gtk_widget_get_parent([box _gtkWidget]) == [content _gtkWidget]);
+    ASSERT_TRUE(gtk_widget_get_mapped([box _gtkWidget]));
+    NSTextField *label = pinned_label(box, 4);
+    pump(30);
+    ASSERT_TRUE(gtk_widget_get_mapped([label _gtkWidget]));
+}
+
+/* Pixels: the box draws itself (called by hand into an image of its size) */
+static NSImage *render_box(NSBox *box, CGFloat w, CGFloat h) {
+    box.frame = NSMakeRect(0, 0, w, h);
+    NSImage *img = [[NSImage alloc] initWithSize:NSMakeSize(w, h)];
+    [img lockFocus];
+    [box drawRect:NSMakeRect(0, 0, w, h)];
+    [img unlockFocus];
+    return img;
+}
+
+static void test_box_custom_draws_fill_and_border(void) {
+    NSBox *box = [[NSBox alloc] initWithFrame:NSZeroRect];
+    box.boxType = NSBoxCustom;
+    box.fillColor = [NSColor redColor];
+    box.borderColor = [NSColor blueColor];
+    box.borderWidth = 2;
+    box.cornerRadius = 0;
+    NSImage *img = render_box(box, 40, 30);
+    /* the border is 2 wide on every edge (the corner pixels are partly covered by the round join: not compared) */
+    ASSERT_EQ(image_pixel(img, 20, 0), BLUE);
+    ASSERT_EQ(image_pixel(img, 20, 1), BLUE);
+    ASSERT_EQ(image_pixel(img, 20, 28), BLUE);
+    ASSERT_EQ(image_pixel(img, 20, 29), BLUE);
+    ASSERT_EQ(image_pixel(img, 0, 15), BLUE);
+    ASSERT_EQ(image_pixel(img, 1, 15), BLUE);
+    ASSERT_EQ(image_pixel(img, 38, 15), BLUE);
+    ASSERT_EQ(image_pixel(img, 39, 15), BLUE);
+    ASSERT_EQ(image_pixel(img, 20, 2), RED);
+    ASSERT_EQ(image_pixel(img, 2, 15), RED);
+    ASSERT_EQ(image_pixel(img, 2, 2), RED);
+    ASSERT_EQ(image_pixel(img, 20, 15), RED);
+    ASSERT_EQ(image_pixel(img, 37, 27), RED);
+}
+
+static void test_box_custom_corner_radius_rounds_the_corners(void) {
+    NSBox *box = [[NSBox alloc] initWithFrame:NSZeroRect];
+    box.boxType = NSBoxCustom;
+    box.fillColor = [NSColor redColor];
+    box.borderWidth = 0;
+    box.cornerRadius = 12;
+    NSImage *img = render_box(box, 40, 40);
+    ASSERT_EQ(image_pixel(img, 0, 0), 0);      /* the corner is cut off */
+    ASSERT_EQ(image_pixel(img, 39, 39), 0);
+    ASSERT_EQ(image_pixel(img, 20, 0), RED);   /* the straight edge is filled up to its end */
+    ASSERT_EQ(image_pixel(img, 0, 20), RED);
+    ASSERT_EQ(image_pixel(img, 20, 20), RED);
+}
+
+static void test_box_custom_without_fill_leaves_the_inside_clear(void) {
+    NSBox *box = [[NSBox alloc] initWithFrame:NSZeroRect];
+    box.boxType = NSBoxCustom;
+    box.borderColor = [NSColor blueColor];
+    box.borderWidth = 1;
+    NSImage *img = render_box(box, 20, 20);
+    ASSERT_EQ(image_pixel(img, 10, 0), BLUE);
+    ASSERT_EQ(image_pixel(img, 0, 10), BLUE);
+    ASSERT_EQ(image_pixel(img, 10, 10), 0);
+}
+
+static void test_box_primary_draws_a_panel_with_a_border(void) {
+    NSBox *box = [[NSBox alloc] initWithFrame:NSZeroRect];
+    NSImage *img = render_box(box, 60, 40);
+    ASSERT_TRUE((image_pixel(img, 30, 20) >> 24) != 0);  /* the panel is not clear */
+    ASSERT_TRUE((image_pixel(img, 30, 0) >> 24) != 0);   /* the border on the top edge */
+    ASSERT_EQ(image_pixel(img, 0, 0), 0);                /* the corner is rounded */
+}
+
 void run_api_gaps_tests(void) {
+    RUN_TEST(test_box_holds_subviews_added_to_it);
+    RUN_TEST(test_box_content_view_fills_the_box_inset_by_the_margins);
+    RUN_TEST(test_box_content_view_holds_subviews);
+    RUN_TEST(test_box_replaced_content_view);
+    RUN_TEST(test_box_separator_is_a_line_and_the_other_types_are_views);
+    RUN_TEST(test_box_separator_in_a_stack_view_spans_the_width);
+    RUN_TEST(test_box_type_change_inside_a_view);
+    RUN_TEST(test_box_custom_draws_fill_and_border);
+    RUN_TEST(test_box_custom_corner_radius_rounds_the_corners);
+    RUN_TEST(test_box_custom_without_fill_leaves_the_inside_clear);
+    RUN_TEST(test_box_primary_draws_a_panel_with_a_border);
     RUN_TEST(test_orange_color_components);
     RUN_TEST(test_orange_color_fills_with_orange_pixels);
     RUN_TEST(test_bezier_curve_fill_follows_the_curve);
