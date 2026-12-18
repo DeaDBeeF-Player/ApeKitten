@@ -8,7 +8,7 @@ Compile and run macOS Objective-C (ARC + Foundation + AppKit) applications nativ
 
 ## Quick Start (Ubuntu)
 
-1. **Install dependencies** (`clang`, `libgtk-4-dev` for the GTK4 build, `libgtk-3-dev` for the GTK3 build (3.24 or newer), `libcurl4-openssl-dev`, `libblocksruntime-dev`, `swift-corelibs-libdispatch`, `xvfb`, `make`, `pkg-config`):
+1. **Install dependencies.** To build: `clang`, `make`, `pkg-config`, `libgtk-3-dev` (GTK 3.24 or newer, for the default GTK3 build), `libgtk-4-dev` (only for the GTK4 build), `zlib1g-dev` (Flate streams of PDF images), `libcurl4-openssl-dev`, `libblocksruntime-dev` and `swift-corelibs-libdispatch` (built from source into `/usr/local` by the script). To run the tests: `xvfb`, plus `openbox`, `wmctrl`, `xdotool` and `x11-utils` for the tests under a window manager (`make test-wm`, `make test-hidpi`). `poppler-utils` (`pdftocairo`) is not needed to build or to run the tests: one PDF test compares with its output when it is installed and is skipped otherwise.
 
    ```sh
    ./scripts/bootstrap-ubuntu.sh
@@ -22,9 +22,8 @@ Compile and run macOS Objective-C (ARC + Foundation + AppKit) applications nativ
 
    `make` builds against GTK3 by default (`GTK=3`) and puts all output in `build/gtk3/`. `make GTK=4 all` builds the
    same programs against GTK4 into `build/gtk4/`; the two backends never share object files, so both can be built in
-   one checkout. The GTK3 backend runs all four sample apps and the DeaDBeeF CocoaUI plugin, but it is not complete:
-   the parts which are still stubs on GTK3 are marked `CR-GTK3-STUB` in the sources (see
-   [GTK backends](docs/ARCHITECTURE.md#gtk-backends)).
+   one checkout. Both backends run all four sample apps and the DeaDBeeF CocoaUI plugin (see
+   [GTK backends](docs/ARCHITECTURE.md#gtk-backends) for how they differ).
 
    This builds (shown for GTK3; GTK4 builds the same names in `build/gtk4/`):
    - `build/gtk3/hello-alert` — minimal `NSAlert` (`GtkMessageDialog`) example
@@ -48,16 +47,21 @@ Compile and run macOS Objective-C (ARC + Foundation + AppKit) applications nativ
 
    *(Runs under `xvfb-run -a` automatically if `DISPLAY` is unset.)*
 
-   `make test` runs on GTK3. The widget tests which wait for a later part of the GTK3 work are
-   listed in `tests/gtk3_expected_failures.txt` (they count as "expected failures", not as failed; a listed test which
-   passes is reported as a failure, so the list stays honest). `make GTK=4 test` runs the same suites on GTK4, all of
-   them pass. `make test-core` runs only the backend independent
-   suites (31 tests). `make test-all` (also `./docker/test.sh`) does a clean build and test run of both backends, GTK3 first and then GTK4. `--suite=NAME,...` on `build/gtk*/apekitten-tests` selects suites, see `docs/DEVELOPMENT.md`.
+   `make test` runs on GTK3 and `make GTK=4 test` runs the same suites on GTK4; all tests pass on both. A test which
+   cannot pass on GTK3 yet would be listed in `tests/gtk3_expected_failures.txt` (counted as "expected failure"; a
+   listed test which passes is reported as a failure, so the list stays honest). The list is empty now.
+   `make test-core` runs only the backend independent suites (31 tests). `make test-all` (also `./docker/test.sh`) does
+   a clean build and test run of both backends, GTK3 first and then GTK4. `--suite=NAME,...` on
+   `build/gtk*/apekitten-tests` selects suites, see `docs/DEVELOPMENT.md`.
 
-   `make test-hidpi` (also `make GTK=4 test-hidpi`) runs the sample apps at `GDK_SCALE=1` and `GDK_SCALE=2` on a private
-   display with a window manager and checks that every window is exactly twice as big in device pixels at scale 2,
-   that SIGTERM ends the apps with status 0, and then runs the suite `hidpi`; about 15 seconds. It is not part of
-   `make test` or `make test-all`.
+   More checks, none of them part of `make test` or `make test-all`:
+   - `make test-wm` (also `make GTK=4 test-wm`) runs the suite under openbox on a private display (focus, transient
+     dialogs, window close); `make test-all-wm` runs `test-all` and then both of these.
+   - `make test-hidpi` (also `make GTK=4 test-hidpi`) runs the sample apps at `GDK_SCALE=1` and `GDK_SCALE=2` on a
+     private display with a window manager and checks that every window is exactly twice as big in device pixels at
+     scale 2, that SIGTERM ends the apps with status 0, and then runs the suite `hidpi`; about 15 seconds.
+   - `make test-pdf-asan` builds the PDF parser suite with AddressSanitizer and UBSan (no GTK, no display) and runs it.
+   - `make syntax3` and `make syntax3-tests` compile-check the GTK-using files against GTK3 without building.
 
 ## Supported Features
 
@@ -90,11 +94,15 @@ The AppKit list below is the same on both GTK backends, except for the [GTK3 and
 - **Layout:** Auto Layout with a Cassowary solver (`NSLayoutConstraint`, anchors, `NSLayoutGuide`, priorities, hugging and compression resistance, first baselines), autoresizing
 - **Containers:** `NSStackView`, `NSGridView`, `NSSplitView`, `NSSplitViewController`, `NSScrollView`, `NSClipView`, `NSTabView`, `NSBox`
 - **Controls:** `NSButton` (push, checkbox, radio), `NSTextField`, `NSSecureTextField`, `NSSearchField`, `NSTextView`, `NSComboBox`, `NSPopUpButton`, `NSSegmentedControl`, `NSSlider`, `NSProgressIndicator`, `NSImageView`, `NSColorWell`
-- **Tables:** `NSTableView` and `NSOutlineView` (cell and view based), columns, header, selection, cell editing, context menus
+- **Tables:** `NSTableView` and `NSOutlineView` (cell and view based), columns, header, selection, cell editing (Return, Tab and Shift-Tab between cells, Escape), context menus, drag and drop of rows (pasteboard writers, validate/accept drop, drop feedback, a picture of the row)
 - **Menus and toolbars:** `NSMenu`, `NSMenuItem` (menu bar, context menus, key equivalents), `NSToolbar`, `NSToolbarItem`
+- **Popovers:** `NSPopover` (transient or application defined, delegate, positioning edge and flip, input to the views inside)
 - **Dialogs:** `NSAlert` (with suppression button), `NSOpenPanel`, `NSSavePanel`, `NSColorPanel`
-- **Pasteboard and drag and drop:** `NSPasteboard`, `NSPasteboardItem`, `NSDraggingSession`, `NSDraggingItem`
-- **Drawing:** `NSGraphicsContext`, `NSBezierPath`, `NSColor`, `NSColorSpace`, `NSGradient`, `NSAffineTransform`, `NSImage` (including system symbol names), `NSBitmapImageRep`, `NSFont`, `NSFontManager`, string drawing with Pango
+- **Focus and the keyboard:** first responder, Tab and Shift-Tab, default button, `NSWindow` key and main state and window manager close
+- **Pasteboard and drag and drop:** `NSPasteboard`, `NSPasteboardItem`, `NSDraggingSession`, `NSDraggingItem` (drags inside the application and to the application from other programs: files as `public.file-url`, text; drags to other programs offer files and text as copy)
+- **Mouse and events:** all mouse buttons, scroll, modifier changes, cursor rects, local event monitors
+- **Drawing:** `NSGraphicsContext`, `NSBezierPath`, `NSColor`, `NSColorSpace`, `NSGradient`, `NSAffineTransform`, `NSImage` (including system symbol names and PDF images, see [Graphics](#graphics)), `NSBitmapImageRep`, `NSFont`, `NSFontManager`, string drawing with Pango
+- **HiDPI:** `backingScaleFactor` is the scale of the window and its monitor (`GDK_SCALE`), layout is in points, images drawn by a handler are sharp at the scale of the screen, hairlines are one device pixel
 - **Other:** `NSWorkspace`, `NSAppearance` (names and comparison)
 
 ### GTK3 differences
@@ -105,11 +113,13 @@ GTK3 (3.24 or newer) is the baseline and the default backend, the one DeaDBeeF s
 - GTK3: views clip to their bounds.
 - GTK3: mouse and keyboard input of custom views goes through one input router on each top-level window, instead of the per-view GTK controllers of GTK4.
 - The look follows the GTK theme; the style sheet has GTK3 specific rules.
-- Not finished yet on GTK3: the parts which are still stubs are tagged `CR-GTK3-STUB` in the sources, and `tests/gtk3_expected_failures.txt` lists the tests which wait for them (for example cell editing in tables, popovers and some dialogs). GTK4 has no such list.
+- Open on GTK3: the file and colour dialogs are the first working version (`GtkFileChooserNative`, `GtkColorChooserDialog`) and are still to be polished; `tests/gtk3_expected_failures.txt` lists the tests which wait for a missing part (empty now). GTK4 has no such list.
+- Both backends: a real window manager, a Wayland session and the desktop portals have only been tried under openbox on Xvfb (`make test-wm`); a check on a real desktop is still needed.
 
 ### Graphics
 
 - **CoreGraphics (Cairo):** graphics state, translate and scale, clipping to a rectangle or mask, fill and stroke colours, rectangles and line paths, image drawing
+- **PDF images:** `NSImage` loads a PDF (recognised by its header) as a vector image and draws it at the pixel size of the destination, also as a template image with a tint. `ApeKitten/PDF/` has a parser for the PDF subset of icons (paths, fills, strokes, clips, transforms, Flate streams with zlib) and a replay through the CoreGraphics layer. It is not a general PDF renderer (no text, shadings and patterns are ignored); a damaged file gives an empty image, not a crash (`make test-pdf-asan`)
 - **QuartzCore:** `CALayer`, `CATextLayer`, layer drawing delegates
 - **simd:** vector and matrix types
 

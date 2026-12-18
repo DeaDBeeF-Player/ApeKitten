@@ -10,6 +10,29 @@ Compile and run an existing macOS Objective-C application (heavily using ARC, Fo
 - Permissive open-source components (MIT / BSD / Apache-2.0, e.g., `swift-corelibs-libdispatch`, `libblocksruntime`) are allowed.
 - System UI libraries (GTK3, GTK4, Cairo, GLib, etc.) are allowed for now.
 
+## File Layout
+
+```
+runtime/                  Objective-C runtime (C and assembly), GCD to GLib main loop bridge; no GTK
+ApeKitten/
+  Foundation/             Foundation (GLib/GIO only; no GTK, no AppKit)
+  CoreGraphics/           CGContext/CGImage on Cairo
+  QuartzCore/ Metal/ simd/ MediaPlayer/ CoreImage/ UniformTypeIdentifiers/   layers and stubs, no GTK
+  PDF/                    PDF icon support: parser (pdficon*.c, plain C with zlib) and its replay
+                          through CoreGraphics (pdficon_cg.m); used by NSImage; no GTK
+  AppKit/                 AppKit headers and implementation
+    NSView.m NSWidgets.m NSAppKitCore.m NSAppKitExtra.m NSGraphics.m NSAppKitCompat.m AppKit.m
+                          the shared AppKit code, the only files besides the backends which touch GTK
+    gtk/                  _cr_gtk.h (GTK3/GTK4 wrappers), _cr_backend.h (the per-backend interface)
+    gtk3/                 CRViewWidget.m, CRInput.m (input router), CRDnd.m (drag and drop); compiled for GTK=3
+    gtk4/                 CRViewWidget.m; compiled for GTK=4
+examples/                 hello-alert, sine-wave, image-loader, kitchen-sink
+tests/                    the suites (test_*.m, test_pdficon.c), gtk_test_helpers.h, gtk3_expected_failures.txt
+scripts/                  bootstrap-ubuntu.sh, xvfb-wm.sh (openbox display), test-hidpi.sh
+docker/                   Dockerfile, dev.sh (container), test.sh (both backends)
+build/gtk3, build/gtk4    output of the two builds, never shared
+```
+
 ## Core Layers
 
 1. **Objective-C Runtime (`runtime/`)**
@@ -34,7 +57,7 @@ Compile and run an existing macOS Objective-C application (heavily using ARC, Fo
 
 The same AppKit sources build against GTK4 and GTK 3.24 or newer. `make GTK=3|4` selects one (default 3), defines `CR_GTK` as 3 or 4 and writes to `build/gtk3` or `build/gtk4`. An undefined `CR_GTK` counts as 3.
 
-- `ApeKitten/AppKit/gtk/_cr_gtk.h` — the compatibility layer. Static inline wrappers for every GTK call which differs between the versions (containers, geometry, CSS, toplevels, menus, entries, dialogs). On GTK4 they forward 1:1 to the GTK4 call, on GTK3 they are a GTK 3.24 implementation, or a stub marked `CR-GTK3-STUB` while the feature is not done. The shared AppKit files include it instead of `<gtk/gtk.h>` and contain no direct GTK calls which exist in only one version, except in `#if CR_GTK == 3` / `== 4` blocks.
+- `ApeKitten/AppKit/gtk/_cr_gtk.h` — the compatibility layer. Static inline wrappers for every GTK call which differs between the versions (containers, geometry, CSS, toplevels, menus, entries, dialogs). On GTK4 they forward 1:1 to the GTK4 call, on GTK3 they are a GTK 3.24 implementation. The shared AppKit files include it instead of `<gtk/gtk.h>` and contain no direct GTK calls which exist in only one version, except in `#if CR_GTK == 3` / `== 4` blocks.
 - `ApeKitten/AppKit/gtk/_cr_backend.h` — the functions which each backend implements in its own file (the widget behind an `NSView`, and the input hooks).
 - `ApeKitten/AppKit/gtk4/` and `ApeKitten/AppKit/gtk3/` — the per-backend implementation files: `CRViewWidget.m` (the `NSView` container widget, `GtkWidget` with `measure`/`size_allocate` on GTK4, a window-less `GtkContainer` with `get_preferred_*`/`size_allocate`/`draw` on GTK3) and, on GTK3, `CRInput.m` (the input router) and `CRDnd.m` (drag and drop). Only the files of the selected backend are compiled.
 
@@ -50,12 +73,12 @@ Other differences:
 - A GTK3 event controller made with `gtk_*_controller_new (widget)` is owned by the caller: `_cr_gtk.h` keeps them in an array on the widget.
 - The style sheet has GTK3 node names and properties under `#if CR_GTK == 3`.
 
-State of GTK3: runs the sample apps and the DeaDBeeF CocoaUI plugin. What is still a `CR-GTK3-STUB` shows in `grep -rn CR-GTK3-STUB ApeKitten` and in the tests of `tests/gtk3_expected_failures.txt`. `make GTK=3 syntax3` compile-checks the GTK-using files against GTK3 without building.
+State of GTK3: runs the sample apps and the DeaDBeeF CocoaUI plugin, and passes the same test suites as GTK4 (`tests/gtk3_expected_failures.txt`, the list of tests which still wait for a missing part, is empty). The file and colour dialogs are a first version. `make GTK=3 syntax3` compile-checks the GTK-using files against GTK3 without building.
 
 ## Examples and Tests
 
 - `examples/` — Source-compatible macOS Objective-C apps (`hello-alert`, `sine-wave`, `image-loader`, `kitchen-sink`)
-- `tests/` — Unit and GTK/Xvfb regression tests, run on both backends (`make test` for GTK3, `make GTK=4 test`, `make test-all`); the GTK3 widget tests allow for the not yet finished parts through an expected-failure list
+- `tests/` — Unit and GTK/Xvfb regression tests, run on both backends (`make test` for GTK3, `make GTK=4 test`, `make test-all`), and under a window manager (`make test-wm`), at scale 2 (`make test-hidpi`) and under sanitizers (`make test-pdf-asan`); the GTK3 widget tests allow for unfinished parts through an expected-failure list (empty now)
 
 ## Source Compatibility Principle
 
