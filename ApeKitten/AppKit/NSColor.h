@@ -30,6 +30,7 @@
 + (NSColor *)redColor;
 + (NSColor *)greenColor;
 + (NSColor *)blueColor;
++ (NSColor *)orangeColor;
 
 + (NSColor *)labelColor;
 + (NSColor *)secondaryLabelColor;

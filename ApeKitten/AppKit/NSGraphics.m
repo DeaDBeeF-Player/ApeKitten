@@ -378,6 +378,7 @@ static NSColor *_cr_dyn(SEL sel, NSColor *(^compute)(void)) {
 + (NSColor *)redColor { return [self colorWithRed:1.0 green:0.0 blue:0.0 alpha:1.0]; }
 + (NSColor *)greenColor { return [self colorWithRed:0.0 green:1.0 blue:0.0 alpha:1.0]; }
 + (NSColor *)blueColor { return [self colorWithRed:0.0 green:0.0 blue:1.0 alpha:1.0]; }
++ (NSColor *)orangeColor { return [self colorWithRed:1.0 green:0.5 blue:0.0 alpha:1.0]; }
 
 /* The semantic colours are one long-lived object each, updated in place when the theme changes */
 #define CR_DYN(expr) return _cr_dyn(_cmd, ^NSColor *{ _cr_load_theme(); return (expr); })
