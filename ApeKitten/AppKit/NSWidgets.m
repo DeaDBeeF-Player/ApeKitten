@@ -275,12 +275,68 @@ static void _cr_cell_activate_cb(GtkEntry *e, gpointer ud) {
     [field _endCellEditing];
 }
 
+/* The cell fields of a row or any widget, in the order of the columns */
+static void _cr_cell_collect_fields(GtkWidget *w, NSMutableArray *out) {
+    NSTextField *f = (__bridge NSTextField *)g_object_get_data(G_OBJECT(w), "cr-cell-field");
+    if (f) {
+        if (f->_cellMode) [out addObject:f];
+        return;
+    }
+    for (GtkWidget *c = _cr_gtk_first_child(w); c; c = _cr_gtk_next_sibling(c)) _cr_cell_collect_fields(c, out);
+}
+
+/* Tab and Shift-Tab in a cell editor: commit it and edit the next (previous) editable cell of the row, then of the
+   next (previous) row, which becomes the selected one, as AppKit's NSTabTextMovement does. NO at the end of the table:
+   the edit is committed and the key goes on. */
+static BOOL _cr_cell_move(NSTextField *field, BOOL backward) {
+    GtkWidget *row = _cr_cell_row([field _gtkWidget]);
+    GtkWidget *list = row ? gtk_widget_get_parent(row) : NULL;
+    if (!list || !GTK_IS_LIST_BOX(list)) return NO;
+    NSMutableArray *cells = [NSMutableArray array];
+    _cr_cell_collect_fields(row, cells);
+    NSUInteger i = [cells indexOfObject:field];
+    NSTextField *target = nil;
+    GtkWidget *targetRow = NULL;
+    if (i != NSNotFound) {
+        if (!backward && i + 1 < cells.count) target = cells[i + 1];
+        else if (backward && i > 0) target = cells[i - 1];
+    }
+    if (!target) {
+        int step = backward ? -1 : 1;
+        for (int n = gtk_list_box_row_get_index(GTK_LIST_BOX_ROW(row)) + step; n >= 0; n += step) {
+            GtkListBoxRow *r = gtk_list_box_get_row_at_index(GTK_LIST_BOX(list), n);
+            if (!r) break;
+            NSMutableArray *next = [NSMutableArray array];
+            _cr_cell_collect_fields(GTK_WIDGET(r), next);
+            if (next.count) {
+                target = backward ? next.lastObject : next.firstObject;
+                targetRow = GTK_WIDGET(r);
+                break;
+            }
+        }
+    }
+    [field _endCellEditing];
+    if (!target) return NO;
+    if (targetRow) {
+        /* the target row becomes the one selected row (the list may allow several) */
+        gtk_list_box_unselect_all(GTK_LIST_BOX(list));
+        gtk_list_box_select_row(GTK_LIST_BOX(list), GTK_LIST_BOX_ROW(targetRow));
+    }
+    [target _beginCellEditing];
+    return YES;
+}
+
 static gboolean _cr_cell_key_cb(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state, gpointer ud) {
-    (void)c; (void)keycode; (void)state;
+    (void)c; (void)keycode;
     NSTextField *field = (__bridge NSTextField *)ud;
     if (field->_cellEditing && keyval == GDK_KEY_Escape) {
         [field _cancelCellEditing];
         return TRUE;
+    }
+    if (field->_cellEditing && (keyval == GDK_KEY_Tab || keyval == GDK_KEY_ISO_Left_Tab || keyval == GDK_KEY_KP_Tab) &&
+        !(state & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK | GDK_META_MASK))) {
+        BOOL backward = keyval == GDK_KEY_ISO_Left_Tab || (state & GDK_SHIFT_MASK);
+        return _cr_cell_move(field, backward) ? TRUE : FALSE;
     }
     return FALSE;
 }
@@ -324,6 +380,17 @@ static GtkWidget *_cr_cell_find_field(GtkWidget *w) {
         if (f) return f;
     }
     return NULL;
+}
+
+/* Whether Return on this list edits the selected row (the list has editable cells and a selected row with one): the
+   window then leaves the key to the table instead of pressing its default button, as the first responder has the key
+   before the key equivalents in AppKit */
+BOOL _CRCellListEditsOnReturn(GtkWidget *list) {
+    if (!list || !GTK_IS_LIST_BOX(list) || !g_object_get_data(G_OBJECT(list), "cr-cell-keys")) return NO;
+    GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(list));
+    NSMutableArray *cells = [NSMutableArray array];
+    if (row) _cr_cell_collect_fields(GTK_WIDGET(row), cells);
+    return cells.count > 0;
 }
 
 /* Return on a selected row of a list edits its first text cell; NO when there is no such cell */
@@ -603,7 +670,10 @@ void _CRPerformEditAction(GtkWidget *widget, SEL action) {
     if (wasEditing && root && GTK_IS_WINDOW(root)) {
         GtkWidget *focus = _cr_gtk_focus(root);
         if (focus && (focus == _gtkWidget || gtk_widget_is_ancestor(focus, _gtkWidget))) {
-            gtk_window_set_focus(GTK_WINDOW(root), NULL);
+            /* the table keeps the keyboard focus (the row, as AppKit's table is the first responder again), so
+               that Return edits again and no default button gets it */
+            if (row && list && gtk_widget_get_mapped(row)) gtk_widget_grab_focus(row);
+            else gtk_window_set_focus(GTK_WINDOW(root), NULL);
         }
         [self resignFirstResponder];
     }

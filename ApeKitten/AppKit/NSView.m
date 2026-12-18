@@ -3799,6 +3799,7 @@ static NSButton *_cr_find_key_button(NSView *root, NSString *key) {
 
 extern BOOL _CRPerformMenuKeyEquivalent(guint keyval, guint state);
 extern BOOL _CRRunLocalKeyMonitors(NSEvent *event);
+extern BOOL _CRCellListEditsOnReturn(GtkWidget *list);
 
 /* Escape presses the button whose key equivalent is Escape (Cancel), Return the default button */
 static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, GtkWidget *focus, guint keyval, GdkModifierType state) {
@@ -3842,6 +3843,9 @@ static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, GtkWidget *
         if (GTK_IS_POPOVER(p)) return FALSE;
         /* Return in a text view is a new line, on a focused button it is that button's own press */
         if (keyval != GDK_KEY_Escape && (GTK_IS_TEXT_VIEW(p) || GTK_IS_BUTTON(p))) return FALSE;
+        /* Return on a table with a selected row which has an editable cell edits that cell: the table has the key
+           before the default button (the table's keyDown: in AppKit) */
+        if (keyval != GDK_KEY_Escape && GTK_IS_LIST_BOX(p) && _CRCellListEditsOnReturn(p)) return FALSE;
         /* Escape or Return while a cell is being edited ends the edit, handled by the cell */
         if (GTK_IS_ENTRY(p) && gtk_editable_get_editable(GTK_EDITABLE(p)) &&
             g_object_get_data(G_OBJECT(p), "cr-cell-field")) return FALSE;
