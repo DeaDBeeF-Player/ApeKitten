@@ -174,8 +174,8 @@ static void test_collections_and_indexset(void) {
     ASSERT_STR_EQ([sorted[1] UTF8String], "b");
     ASSERT_STR_EQ([sorted[2] UTF8String], "c");
 
-    NSDictionary *dict = @{ @"name": @"DeaDBeeF", @"tracks": @(42), @"pi": @3.14 };
-    ASSERT_STR_EQ([dict[@"name"] UTF8String], "DeaDBeeF");
+    NSDictionary *dict = @{ @"name": @"ApeKitten", @"tracks": @(42), @"pi": @3.14 };
+    ASSERT_STR_EQ([dict[@"name"] UTF8String], "ApeKitten");
     ASSERT_EQ([dict[@"tracks"] integerValue], 42);
     ASSERT_DOUBLE_EQ([dict[@"pi"] doubleValue], 3.14, 1e-6);
 
@@ -233,7 +233,7 @@ static void test_keyed_archiver_roundtrip(void) {
     ASSERT_DOUBLE_EQ([restoredDict[@"ratio"] doubleValue], 0.35, 1e-6);
     ASSERT_EQ([(NSArray *)restoredDict[@"children"] count], 2);
 
-    /* 2. Custom NSSecureCoding object roundtrip (like DdbPlayItemPasteboardSerializer) */
+    /* 2. Custom NSSecureCoding object roundtrip (like a pasteboard serializer for list items) */
     TestCodedTrack *t = [[TestCodedTrack alloc] init];
     t.title = @"Bohemian Rhapsody";
     t.trackIndex = 7;

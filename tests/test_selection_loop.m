@@ -7,7 +7,7 @@
  * Selecting rows from a program, as AppKit does it: -selectRowIndexes:byExtendingSelection: posts
  * NSTableViewSelectionDidChangeNotification (and calls -tableViewSelectionDidChange:) once for a change, with the final
  * selection, and nothing when the selection stays the same. A program whose selection handler switches the current item
- * and re-selects it from the item's change message (deadbeef's Playlist Browser: -tableViewSelectionDidChange: calls
+ * and re-selects it from the item's change message (a list browser: -tableViewSelectionDidChange: calls
  * plt_set_curr, which posts "playlist switched", whose handler calls -selectRowIndexes: with the current row) must not
  * loop: it did, at 100% CPU, as every call announced the unselect and the select again.
  * Each test has a counter that stops the loop and fails the test, and an alarm of 10 s that reports a hang and ends

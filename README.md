@@ -2,7 +2,7 @@
 
 # ApeKitten
 
-Compile and run macOS Objective-C (ARC + Foundation + AppKit) applications natively on Linux using a minimal custom Objective-C 2.0 runtime, `swift-corelibs-libdispatch`, and a GTK + Cairo-backed Foundation/AppKit layer (`ApeKitten/`). The UI layer builds against **GTK 3.24 or newer** (default, `make`) or **GTK4** (`make GTK=4`), as two separate builds of the same sources. GTK3 is the primary backend, the one DeaDBeeF ships; GTK4 stays supported and tested.
+Compile and run macOS Objective-C (ARC + Foundation + AppKit) applications natively on Linux using a minimal custom Objective-C 2.0 runtime, `swift-corelibs-libdispatch`, and a GTK + Cairo-backed Foundation/AppKit layer (`ApeKitten/`). The UI layer builds against **GTK 3.24 or newer** (default, `make`) or **GTK4** (`make GTK=4`), as two separate builds of the same sources. GTK3 is the primary backend; GTK4 stays supported and tested.
 
 > **Note:** This project was written by the Sonnet 5.5 and Gemini 4 Neon coding agents. There is no guarantee that it will work with any projects other than the ones it has been tested with.
 
@@ -22,7 +22,7 @@ Compile and run macOS Objective-C (ARC + Foundation + AppKit) applications nativ
 
    `make` builds against GTK3 by default (`GTK=3`) and puts all output in `build/gtk3/`. `make GTK=4 all` builds the
    same programs against GTK4 into `build/gtk4/`; the two backends never share object files, so both can be built in
-   one checkout. Both backends run all four sample apps and the DeaDBeeF CocoaUI plugin (see
+   one checkout. Both backends run all the sample apps and larger real-world applications (see
    [GTK backends](docs/ARCHITECTURE.md#gtk-backends) for how they differ).
 
    This builds (shown for GTK3; GTK4 builds the same names in `build/gtk4/`):
@@ -107,7 +107,7 @@ The AppKit list below is the same on both GTK backends, except for the [GTK3 and
 
 ### GTK3 differences
 
-GTK3 (3.24 or newer) is the baseline and the default backend, the one DeaDBeeF ships. GTK4 is the other backend: the same AppKit API, built from the same sources, still supported and tested (`make GTK=4`). How the two differ:
+GTK3 (3.24 or newer) is the baseline and the default backend. GTK4 is the other backend: the same AppKit API, built from the same sources, still supported and tested (`make GTK=4`). How the two differ:
 
 - GTK3: the menu bar uses `GtkMenuBar`, context menus use `GtkMenu` (no popover arrow); `NSPopover` stays a `GtkPopover` (with an arrow). File dialogs use `GtkFileChooserNative`, popup buttons a `GtkComboBoxText`. GTK4: `GtkPopoverMenuBar`/`GtkPopoverMenu`, `GtkFileDialog`, `GtkColorDialog`.
 - GTK3: views clip to their bounds.

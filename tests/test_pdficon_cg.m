@@ -744,7 +744,7 @@ static pdficon_t *load_icon(const char *name) {
 }
 
 static void test_pdfcg_shipped_icons_render_non_empty_and_the_text_icons_blank(void) {
-    if (!icons_dir()) SKIP_TEST("the plugins/cocoaui/Images directory was not found");
+    if (!icons_dir()) SKIP_TEST("the directory of the PDF images was not found (set PDFICON_IMAGES_DIR)");
     static const int sizes[] = { 16, 32, 64 };
     int nonblank = 0, blank = 0;
     for (size_t i = 0; i < NICONS; i++) {
@@ -829,7 +829,7 @@ static double compare_icon(const char *name, int size, const char *tmpdir, CGIma
 }
 
 static void test_pdfcg_compare_with_pdftocairo_when_available(void) {
-    if (!icons_dir()) SKIP_TEST("the plugins/cocoaui/Images directory was not found");
+    if (!icons_dir()) SKIP_TEST("the directory of the PDF images was not found (set PDFICON_IMAGES_DIR)");
     if (!have_pdftocairo()) SKIP_TEST("pdftocairo is not installed");
     char tmpdir[] = "/tmp/pdfcgXXXXXX";
     ASSERT_TRUE(mkdtemp(tmpdir) != NULL);

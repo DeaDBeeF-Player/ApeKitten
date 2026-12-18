@@ -523,7 +523,7 @@ static void test_image_view_draws_a_handler_image_at_the_pixels_of_the_view(void
     cairo_surface_destroy(s);
 }
 
-/* The PDF images of the program (plugins/cocoaui/Images), found as in test_nsimage_pdf.m */
+/* The PDF images of an application (the directory PDFICON_IMAGES_DIR, or one of the usual places), found as in test_nsimage_pdf.m */
 static NSString *pdf_icon_path(void) {
     const char *cand[] = { getenv("PDFICON_IMAGES_DIR"), "../../plugins/cocoaui/Images", "plugins/cocoaui/Images", "Images" };
     for (int i = 0; i < 4; i++) {

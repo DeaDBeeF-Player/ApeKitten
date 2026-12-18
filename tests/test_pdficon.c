@@ -275,7 +275,7 @@ static uint8_t *load_icon(const char *name, size_t *n) {
 }
 
 static void test_pdf_shipped_icons_parse_with_the_expected_structure(void) {
-    if (!icons_dir()) SKIP_TEST("the plugins/cocoaui/Images directory was not found");
+    if (!icons_dir()) SKIP_TEST("the directory of the PDF images was not found (set PDFICON_IMAGES_DIR)");
     for (size_t i = 0; i < ICON_COUNT; i++) {
         const IconExp *e = &g_icons[i];
         size_t n;
@@ -307,7 +307,7 @@ static void test_pdf_shipped_icons_parse_with_the_expected_structure(void) {
 }
 
 static void test_pdf_zero_geometry_icons_are_exactly_the_four_text_icons(void) {
-    if (!icons_dir()) SKIP_TEST("the plugins/cocoaui/Images directory was not found");
+    if (!icons_dir()) SKIP_TEST("the directory of the PDF images was not found (set PDFICON_IMAGES_DIR)");
     unsigned zero = 0;
     for (size_t i = 0; i < ICON_COUNT; i++) {
         size_t n;
@@ -330,7 +330,7 @@ static void test_pdf_zero_geometry_icons_are_exactly_the_four_text_icons(void) {
 
 /* A new PDF in the directory must be added to the table above */
 static void test_pdf_icon_table_lists_every_pdf_in_the_directory(void) {
-    if (!icons_dir()) SKIP_TEST("the plugins/cocoaui/Images directory was not found");
+    if (!icons_dir()) SKIP_TEST("the directory of the PDF images was not found (set PDFICON_IMAGES_DIR)");
     DIR *d = opendir(icons_dir());
     ASSERT_TRUE(d != NULL);
     unsigned count = 0;
@@ -354,7 +354,7 @@ static void test_pdf_icon_table_lists_every_pdf_in_the_directory(void) {
 }
 
 static void test_pdf_keyboard_icon_clips_and_alpha(void) {
-    if (!icons_dir()) SKIP_TEST("the plugins/cocoaui/Images directory was not found");
+    if (!icons_dir()) SKIP_TEST("the directory of the PDF images was not found (set PDFICON_IMAGES_DIR)");
     size_t n;
     uint8_t *buf = load_icon("btnKeyboardTemplate", &n);
     ASSERT_TRUE(buf != NULL);
@@ -373,7 +373,7 @@ static void test_pdf_keyboard_icon_clips_and_alpha(void) {
 }
 
 static void test_pdf_stroked_icons_have_widths(void) {
-    if (!icons_dir()) SKIP_TEST("the plugins/cocoaui/Images directory was not found");
+    if (!icons_dir()) SKIP_TEST("the directory of the PDF images was not found (set PDFICON_IMAGES_DIR)");
     size_t n;
     uint8_t *buf = load_icon("btnduplicateTemplate", &n);
     ASSERT_TRUE(buf != NULL);
@@ -394,7 +394,7 @@ static void test_pdf_stroked_icons_have_widths(void) {
 static const char *g_golden_icons[] = { "btnstopTemplate", "btnduplicateTemplate", "iconAppearanceTemplate" };
 
 static void test_pdf_golden_dump_of_three_icons(void) {
-    if (!icons_dir()) SKIP_TEST("the plugins/cocoaui/Images directory was not found");
+    if (!icons_dir()) SKIP_TEST("the directory of the PDF images was not found (set PDFICON_IMAGES_DIR)");
     const char *data = getenv("PDFICON_DATA_DIR");
     if (!data) data = "tests/data/pdficon";
     int update = getenv("PDFICON_UPDATE_GOLDEN") != NULL;
@@ -876,7 +876,7 @@ static uint32_t rnd(void) {
 }
 
 static void test_pdf_robust_truncated_icons(void) {
-    if (!icons_dir()) SKIP_TEST("the plugins/cocoaui/Images directory was not found");
+    if (!icons_dir()) SKIP_TEST("the directory of the PDF images was not found (set PDFICON_IMAGES_DIR)");
     long bad = 0;
     for (size_t i = 0; i < ICON_COUNT; i++) {
         size_t n;
@@ -892,7 +892,7 @@ static void test_pdf_robust_truncated_icons(void) {
 }
 
 static void test_pdf_robust_byte_flipped_icons(void) {
-    if (!icons_dir()) SKIP_TEST("the plugins/cocoaui/Images directory was not found");
+    if (!icons_dir()) SKIP_TEST("the directory of the PDF images was not found (set PDFICON_IMAGES_DIR)");
     long bad = 0;
     g_seed = 777;
     for (size_t i = 0; i < ICON_COUNT; i++) {

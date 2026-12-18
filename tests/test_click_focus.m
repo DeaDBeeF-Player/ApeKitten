@@ -5,7 +5,7 @@
 
 /*
  * Which views take the keyboard focus (the first responder) by a mouse click, and which are Tab stops, as in AppKit:
- *  - a plain NSView subclass which does not override -acceptsFirstResponder (the playlist tab strip of deadbeef) leaves
+ *  - a plain NSView subclass which does not override -acceptsFirstResponder (a custom tab strip) leaves
  *    the first responder and the GTK focus where they are when it is clicked, and is not a Tab stop;
  *  - a view which accepts the first responder takes it by a click;
  *  - push controls (buttons, checkboxes, radio buttons, popup buttons, segmented controls, sliders) neither take the

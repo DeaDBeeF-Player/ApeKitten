@@ -5,7 +5,7 @@
 
 /*
  * The sidebar button of a toolbar (the standard item NSToolbarToggleSidebarItemIdentifier, which the delegate does not
- * provide) looks like a button of deadbeef's transport control (an NSSegmentedControl of the toolbar: rounded style,
+ * provide) looks like a button of a transport control (an NSSegmentedControl of the toolbar: rounded style,
  * momentary, 24 pt wide template-image segments): the same size, the same style classes and the same border and
  * background pixels (both idle); only the glyph differs. A click on it still sends -toggleSidebar: down the responder
  * chain.
@@ -51,7 +51,7 @@ static NSImage *glyph(void) {
  willBeInsertedIntoToolbar:(BOOL)flag {
     (void)toolbar; (void)flag;
     if (![ident isEqualToString:@"transport"]) return nil; /* the toggle is the system's */
-    /* the construction of MainWindowController.m of deadbeef */
+    /* the transport control, built as an application builds it */
     NSSegmentedControl *bar = [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(0, 0, 130, 24)];
     bar.segmentStyle = NSSegmentStyleRounded;
     bar.trackingMode = NSSegmentSwitchTrackingMomentary;

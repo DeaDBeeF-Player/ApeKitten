@@ -38,7 +38,7 @@ These print to stderr while the app runs. They are off unless the variable is se
 ```
 [apekitten] window "Main" default=980x440 visible=1
 [apekitten]   GtkBox  alloc=980x400+0+0  w(min=10352 nat=10352)  h(min=24 nat=24)  hexpand  <-- HUGE REQUEST
-[apekitten]     GtkDrawingArea <DdbSeekBar>  alloc=163x26+6+4  w(min=100 nat=100)  h(min=26 nat=26)
+[apekitten]     GtkDrawingArea <SeekBar>  alloc=163x26+6+4  w(min=100 nat=100)  h(min=26 nat=26)
 ```
 
 - Indentation shows nesting.
