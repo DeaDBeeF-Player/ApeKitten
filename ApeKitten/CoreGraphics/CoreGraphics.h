@@ -6,6 +6,17 @@
 typedef struct _cairo *CGContextRef;
 typedef struct _cairo_surface *CGImageRef;
 
+typedef enum {
+    kCGPathFill = 0,
+    kCGPathEOFill = 1,
+    kCGPathStroke = 2,
+    kCGPathFillStroke = 3,
+    kCGPathEOFillStroke = 4
+} CGPathDrawingMode;
+
+typedef enum { kCGLineCapButt = 0, kCGLineCapRound = 1, kCGLineCapSquare = 2 } CGLineCap;
+typedef enum { kCGLineJoinMiter = 0, kCGLineJoinRound = 1, kCGLineJoinBevel = 2 } CGLineJoin;
+
 /* State management */
 extern void CGContextSaveGState(CGContextRef c);
 extern void CGContextRestoreGState(CGContextRef c);
@@ -13,22 +24,52 @@ extern void CGContextRestoreGState(CGContextRef c);
 /* Transforms */
 extern void CGContextTranslateCTM(CGContextRef c, CGFloat tx, CGFloat ty);
 extern void CGContextScaleCTM(CGContextRef c, CGFloat sx, CGFloat sy);
+/* ApeKitten extension: nonzero if the user space has y pointing down (the device orientation), as in a flipped
+   view; zero if y points up. CGContextDrawImage and pdficon_cg_draw use it to draw upright. */
+extern int CGContextIsFlipped(CGContextRef c);
 
 /* Clipping & alpha masking */
 extern void CGContextClipToRect(CGContextRef c, CGRect rect);
 extern void CGContextClipToMask(CGContextRef c, CGRect rect, CGImageRef mask);
+/* Intersect the clip with the current path (nonzero winding / even-odd), which is then consumed. An empty current
+   path clips everything away. */
+extern void CGContextClip(CGContextRef c);
+extern void CGContextEOClip(CGContextRef c);
 
-/* Colors & drawing */
+/* Colors & drawing. Fill and stroke colours are separate, as in CoreGraphics; the colour of a call which has not
+   been set is whatever the underlying source is (so code which only sets one colour keeps working). */
 extern void CGContextSetRGBFillColor(CGContextRef c, CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha);
 extern void CGContextSetRGBStrokeColor(CGContextRef c, CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha);
+/* A global alpha, multiplied into the colours set with CGContextSetRGB*Color (not into other sources) */
+extern void CGContextSetAlpha(CGContextRef c, CGFloat alpha);
 extern void CGContextSetLineWidth(CGContextRef c, CGFloat width);
+extern void CGContextSetLineCap(CGContextRef c, CGLineCap cap);
+extern void CGContextSetLineJoin(CGContextRef c, CGLineJoin join);
+extern void CGContextSetMiterLimit(CGContextRef c, CGFloat limit);
+/* count == 0 or lengths == NULL: solid. Lengths which are negative or add up to 0 also give a solid line. */
+extern void CGContextSetLineDash(CGContextRef c, CGFloat phase, const CGFloat *lengths, size_t count);
 extern void CGContextFillRect(CGContextRef c, CGRect rect);
 extern void CGContextStrokeRect(CGContextRef c, CGRect rect);
+extern void CGContextBeginPath(CGContextRef c);
 extern void CGContextMoveToPoint(CGContextRef c, CGFloat x, CGFloat y);
 extern void CGContextAddLineToPoint(CGContextRef c, CGFloat x, CGFloat y);
+extern void CGContextAddCurveToPoint(CGContextRef c, CGFloat cp1x, CGFloat cp1y, CGFloat cp2x, CGFloat cp2y,
+                                     CGFloat x, CGFloat y);
+extern void CGContextClosePath(CGContextRef c);
 extern void CGContextStrokePath(CGContextRef c);
 extern void CGContextFillPath(CGContextRef c);
+extern void CGContextEOFillPath(CGContextRef c);
+/* Fill and/or stroke the current path, which is then consumed */
+extern void CGContextDrawPath(CGContextRef c, CGPathDrawingMode mode);
 extern void CGContextDrawImage(CGContextRef c, CGRect rect, CGImageRef image);
+
+/* Bitmap contexts (ApeKitten: ARGB32, premultiplied alpha, native endian, cleared to transparent, y pointing down,
+   one device pixel per user unit). CGBitmapContextCreateImage returns a CGImage which shares the pixels with the
+   context (release it with CGImageRelease); the pixels stay valid after the context is released. */
+extern CGContextRef CGBitmapContextCreateARGB32(size_t width, size_t height);
+extern CGImageRef CGBitmapContextCreateImage(CGContextRef c);
+extern CGContextRef CGContextRetain(CGContextRef c);
+extern void CGContextRelease(CGContextRef c);
 
 /* CGImage helpers */
 extern size_t CGImageGetWidth(CGImageRef image);
