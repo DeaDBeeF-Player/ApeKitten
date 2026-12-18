@@ -3689,6 +3689,9 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
 #if CR_GTK == 4
         static gulong menuUnmapHook = 0;
         if (!menuUnmapHook) {
+            /* the signals of GtkWidget exist only once its class is initialised, which happens with the first widget
+               (the lookup found nothing before the first window and GLib logged a CRITICAL) */
+            g_type_class_ref(GTK_TYPE_WIDGET);
             menuUnmapHook = g_signal_add_emission_hook(g_signal_lookup("unmap", GTK_TYPE_WIDGET), 0,
                                                        _cr_menu_popover_unmap_hook, NULL, NULL);
         }

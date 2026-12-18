@@ -2990,6 +2990,7 @@ static gboolean _cr_nested_popover_unmap_hook(GSignalInvocationHint *hint, guint
 static void _cr_watch_nested_popovers(void) {
     static gulong hook = 0;
     if (!hook) {
+        g_type_class_ref(GTK_TYPE_WIDGET); /* the signals exist once the class is initialised */
         hook = g_signal_add_emission_hook(g_signal_lookup("unmap", GTK_TYPE_WIDGET), 0,
                                           _cr_nested_popover_unmap_hook, NULL, NULL);
     }
