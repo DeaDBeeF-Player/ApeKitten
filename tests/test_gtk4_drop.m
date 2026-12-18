@@ -1,0 +1,167 @@
+/*
+ * Files dropped from another program on a GTK 4 view: what the drag pasteboard holds (the archived array of ALL the
+ * paths as NSFilenamesPboardType, the first URL as public.file-url) and the calls the view gets (prepare, perform,
+ * conclude, with a copy operation). The drop is made by emitting the "drop" signal of the view's GtkDropTarget with a
+ * GdkFileList (GTK 4 tests cannot drive a drag with XTEST: a drag of GTK 4 is a grab). Suite "gtk4drop"
+ * (--suite=gtk4drop); GTK 4 only, the GTK 3 drop is tested in test_appkit.m.
+ */
+#import <Cocoa/Cocoa.h>
+#import "gtk_test_helpers.h"
+#import "test_harness.h"
+#include "../ApeKitten/AppKit/_CRAppKitInternal.h"
+
+#if CR_GTK == 4
+@interface DropRecorderView : NSView
+@property (nonatomic, strong) NSMutableArray<NSString *> *calls;
+@property (nonatomic, assign) BOOL prepareAnswer;
+@property (nonatomic, assign) NSDragOperation maskSeen;
+@property (nonatomic, strong) NSArray *typesSeen;
+@property (nonatomic, strong) NSArray *pathsSeen;
+@property (nonatomic, copy) NSString *urlSeen;
+@property (nonatomic, copy) NSString *stringSeen;
+@end
+
+@implementation DropRecorderView
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        _calls = [NSMutableArray array];
+        _prepareAnswer = YES;
+    }
+    return self;
+}
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)sender {
+    (void)sender;
+    [_calls addObject:@"prepare"];
+    return _prepareAnswer;
+}
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    [_calls addObject:@"perform"];
+    NSPasteboard *pb = sender.draggingPasteboard;
+    _maskSeen = sender.draggingSourceOperationMask;
+    _typesSeen = pb.types;
+    _pathsSeen = [pb propertyListForType:NSFilenamesPboardType];
+    _urlSeen = [pb stringForType:NSPasteboardTypeFileURL];
+    _stringSeen = [pb stringForType:NSPasteboardTypeString];
+    return YES;
+}
+- (void)concludeDragOperation:(id<NSDraggingInfo>)sender {
+    (void)sender;
+    [_calls addObject:@"conclude"];
+}
+@end
+
+/* The strings of the two arrays are the same, in the same order */
+static BOOL same_strings(NSArray *a, NSArray *b) {
+    if (a.count != b.count) return NO;
+    for (NSUInteger i = 0; i < a.count; i++) {
+        if (![a[i] isEqualToString:b[i]]) return NO;
+    }
+    return YES;
+}
+
+static GtkDropTarget *drop_target_of(NSView *view) {
+    return (GtkDropTarget *)_cr_gtk_test_controller_of_type([view _gtkWidget], GTK_TYPE_DROP_TARGET, 0);
+}
+
+/* Emits "drop" with a list of the files (paths); the answer of the signal */
+static gboolean drop_files(NSView *view, const char *const *paths, int count) {
+    GFile **files = g_new0(GFile *, count);
+    for (int i = 0; i < count; i++) files[i] = g_file_new_for_path(paths[i]);
+    GdkFileList *list = gdk_file_list_new_from_array(files, count);
+    for (int i = 0; i < count; i++) g_object_unref(files[i]);
+    g_free(files);
+    GValue value = G_VALUE_INIT;
+    g_value_init(&value, GDK_TYPE_FILE_LIST);
+    g_value_take_boxed(&value, list);
+    gboolean handled = FALSE;
+    g_signal_emit_by_name(drop_target_of(view), "drop", &value, 5.0, 5.0, &handled);
+    g_value_unset(&value);
+    return handled;
+}
+#endif
+
+/* A view registered for files gets every file of a drop from another program, as AppKit gives them: the paths as the
+   array NSFilenamesPboardType holds, the first URL as public.file-url, a copy operation, and prepare, perform and
+   conclude in that order */
+static void test_gtk4_external_file_drop_gives_all_the_files(void) {
+#if CR_GTK == 3
+    SKIP_TEST("GTK 4 only (the GTK 3 drop: test_drag_and_drop_between_views)");
+#else
+    [NSApplication sharedApplication];
+    DropRecorderView *view = [[DropRecorderView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    [view registerForDraggedTypes:@[ NSFilenamesPboardType, NSPasteboardTypeFileURL ]];
+    ASSERT_TRUE(drop_target_of(view) != NULL);
+
+    const char *paths[] = { "/tmp/apekitten drop/one.mp3", "/tmp/apekitten-two.flac", "/tmp/three.wav" };
+    ASSERT_TRUE(drop_files(view, paths, 3));
+    NSArray *expected = @[ @"prepare", @"perform", @"conclude" ];
+    ASSERT_TRUE(same_strings(view.calls, expected));
+    NSArray *want = @[ @"/tmp/apekitten drop/one.mp3", @"/tmp/apekitten-two.flac", @"/tmp/three.wav" ];
+    ASSERT_TRUE(same_strings(view.pathsSeen, want));
+    ASSERT_STR_EQ([view.urlSeen UTF8String], "file:///tmp/apekitten%20drop/one.mp3");
+    ASSERT_TRUE([view.typesSeen containsObject:NSFilenamesPboardType]);
+    ASSERT_TRUE([view.typesSeen containsObject:NSPasteboardTypeFileURL]);
+    ASSERT_EQ(view.maskSeen, NSDragOperationCopy);
+#endif
+}
+
+/* One file is an array of one path (not the string), and a second drop replaces the first one's data */
+static void test_gtk4_external_file_drop_replaces_the_previous_data(void) {
+#if CR_GTK == 3
+    SKIP_TEST("GTK 4 only");
+#else
+    [NSApplication sharedApplication];
+    DropRecorderView *view = [[DropRecorderView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    [view registerForDraggedTypes:@[ NSFilenamesPboardType ]];
+    const char *first[] = { "/tmp/a.mp3", "/tmp/b.mp3" };
+    ASSERT_TRUE(drop_files(view, first, 2));
+    ASSERT_EQ(view.pathsSeen.count, 2);
+    const char *second[] = { "/tmp/c.mp3" };
+    ASSERT_TRUE(drop_files(view, second, 1));
+    ASSERT_TRUE(same_strings(view.pathsSeen, @[ @"/tmp/c.mp3" ]));
+    ASSERT_TRUE([view.urlSeen isEqualToString:@"file:///tmp/c.mp3"]);
+#endif
+}
+
+/* A view which refuses in prepareForDragOperation: is not asked to perform, and the drop is not accepted */
+static void test_gtk4_drop_stops_when_prepare_says_no(void) {
+#if CR_GTK == 3
+    SKIP_TEST("GTK 4 only");
+#else
+    [NSApplication sharedApplication];
+    DropRecorderView *view = [[DropRecorderView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    view.prepareAnswer = NO;
+    [view registerForDraggedTypes:@[ NSFilenamesPboardType ]];
+    const char *paths[] = { "/tmp/a.mp3" };
+    ASSERT_TRUE(!drop_files(view, paths, 1));
+    ASSERT_TRUE(same_strings(view.calls, @[ @"prepare" ]));
+#endif
+}
+
+/* A drop of text still puts the string on the pasteboard */
+static void test_gtk4_text_drop_puts_the_string_on_the_pasteboard(void) {
+#if CR_GTK == 3
+    SKIP_TEST("GTK 4 only");
+#else
+    [NSApplication sharedApplication];
+    DropRecorderView *view = [[DropRecorderView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    [view registerForDraggedTypes:@[ NSPasteboardTypeString ]];
+    GValue value = G_VALUE_INIT;
+    g_value_init(&value, G_TYPE_STRING);
+    g_value_set_string(&value, "dropped text");
+    gboolean handled = FALSE;
+    g_signal_emit_by_name(drop_target_of(view), "drop", &value, 5.0, 5.0, &handled);
+    g_value_unset(&value);
+    ASSERT_TRUE(handled);
+    ASSERT_STR_EQ([view.stringSeen UTF8String], "dropped text");
+    ASSERT_TRUE(same_strings(view.calls, (@[ @"prepare", @"perform", @"conclude" ])));
+#endif
+}
+
+void run_gtk4_drop_tests(void) {
+    RUN_TEST(test_gtk4_external_file_drop_gives_all_the_files);
+    RUN_TEST(test_gtk4_external_file_drop_replaces_the_previous_data);
+    RUN_TEST(test_gtk4_drop_stops_when_prepare_says_no);
+    RUN_TEST(test_gtk4_text_drop_puts_the_string_on_the_pasteboard);
+}

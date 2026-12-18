@@ -82,6 +82,11 @@ extern void run_dealloc_order_tests(void);
 extern void run_sigterm_tests(void);
 extern void run_current_event_tests(void);
 extern void run_cursor_tests(void);
+extern void run_gtk4_menu_tests(void);
+extern void run_gtk4_drop_tests(void);
+#if CR_GTK == 4
+extern int run_gtk4_startup_scenario(void);
+#endif
 extern void run_table_header_tests(void);
 extern void run_api_gaps_tests(void);
 extern int run_sigterm_scenario(const char *name);
@@ -118,6 +123,8 @@ static const TestSuite g_suites[] = {
     { "sigterm", 0, run_sigterm_tests },
     { "currentevent", 0, run_current_event_tests },
     { "cursors", 0, run_cursor_tests },
+    { "gtk4menu", 0, run_gtk4_menu_tests },
+    { "gtk4drop", 0, run_gtk4_drop_tests },
     { "tableheader", 0, run_table_header_tests },
     { "apigaps", 0, run_api_gaps_tests },
     { "pdf", 1, run_pdf_tests },
@@ -162,6 +169,14 @@ int main(int argc, const char *argv[]) {
             return run_sigterm_scenario(argv[1] + 19);
         }
     }
+#if CR_GTK == 4
+    /* tests/test_gtk4_menu.m: the start of a GTK 4 process, with the log counted */
+    if (argc > 1 && strcmp(argv[1], "--gtk4-startup") == 0) {
+        @autoreleasepool {
+            return run_gtk4_startup_scenario();
+        }
+    }
+#endif
 #if CR_TEST_APPKIT
     /* a test which needs a process of its own runs this program again */
     if (argc > 1 && strcmp(argv[1], "--last-window-quits") == 0) {

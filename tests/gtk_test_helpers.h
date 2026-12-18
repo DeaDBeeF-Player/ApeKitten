@@ -681,7 +681,10 @@ static inline void _cr_gtk_test_scroll(GtkWidget *w, double x, double y, double 
 #else
     (void)x; (void)y;
     GObject *scroll = _cr_gtk_test_controller_of_type(w, GTK_TYPE_EVENT_CONTROLLER_SCROLL, 0);
-    if (scroll) g_signal_emit_by_name(scroll, "scroll", dx, dy);
+    if (scroll) {
+        gboolean handled = FALSE; /* the signal returns a gboolean, GObject needs a place for it */
+        g_signal_emit_by_name(scroll, "scroll", dx, dy, &handled);
+    }
 #endif
 }
 
