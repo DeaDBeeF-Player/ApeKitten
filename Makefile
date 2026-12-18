@@ -100,6 +100,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_dealloc_order.o \
 	$(BUILD_DIR)/test_pdficon.o \
 	$(BUILD_DIR)/test_pdficon_cg.o \
+	$(BUILD_DIR)/test_nsimage_pdf.o \
 	$(BUILD_DIR)/test_sigterm.o \
 	$(BUILD_DIR)/test_current_event.o \
 	$(BUILD_DIR)/test_cursors.o \
@@ -256,6 +257,9 @@ $(BUILD_DIR)/test_pdficon.o: tests/test_pdficon.c tests/test_harness.h | $(BUILD
 
 # Uses Cairo to read pixels and write PNG files (the CGImageRef is a cairo surface), hence the GTK flags
 $(BUILD_DIR)/test_pdficon_cg.o: tests/test_pdficon_cg.m tests/test_harness.h ApeKitten/PDF/pdficon_cg.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_nsimage_pdf.o: tests/test_nsimage_pdf.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h ApeKitten/PDF/pdficon.h ApeKitten/PDF/pdficon_cg.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_edit_actions.o: tests/test_edit_actions.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h | $(BUILD_DIR)
