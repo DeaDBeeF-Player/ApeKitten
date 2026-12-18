@@ -838,18 +838,13 @@ static NSString *_cr_unique_submenu_title(NSString *title, NSMutableSet<NSString
 /* The label of an item that opens a submenu. AppKit shows the submenu's title when the item has none (the usual
    `[[NSMenuItem alloc] init]` plus `item.submenu = [[NSMenu alloc] initWithTitle:@"Edit"]`), and the first item of
    the main menu is the application menu, which a Mac program shows under the application's name.
-   GTK4 keeps showing the item's own title only (its bar has always been drawn this way; see item 3.4 of the GTK3
-   plan), the GTK3 menu bar needs a label to be of any use. */
+   Both backends need it: the GtkMenuBar of GTK3 and the GtkPopoverMenuBar of GTK4 draw the top-level items from the
+   label of the submenu entries of the model, and an empty label is an empty title in the bar. */
 static NSString *_cr_submenu_item_title(NSMenu *menu, NSMenuItem *item, NSUInteger index) {
-#if CR_GTK == 3
     NSString *title = item.title;
     if (title.length == 0 && item.submenu.title.length > 0) title = item.submenu.title;
     if (title.length == 0 && index == 0 && menu == NSApp.mainMenu && g_get_prgname()) title = @(g_get_prgname());
     return title ?: @"";
-#else
-    (void)menu; (void)index;
-    return item.title;
-#endif
 }
 
 static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *counter,
