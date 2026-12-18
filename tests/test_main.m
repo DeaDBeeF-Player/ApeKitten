@@ -96,6 +96,10 @@ extern void run_api_gaps_tests(void);
 extern void run_table_dnd_tests(void);
 extern void run_table_keys_tests(void);
 extern void run_layout_fixes_tests(void);
+extern void run_styling_tests(void);
+#if CR_GTK == 3
+extern int run_styling_scenario(const char *name);
+#endif
 extern void run_hidpi_tests(void);
 extern int run_hidpi_scenario(void);
 extern int run_sigterm_scenario(const char *name);
@@ -146,6 +150,7 @@ static const TestSuite g_suites[] = {
     { "tablednd", 0, run_table_dnd_tests },
     { "tablekeys", 0, run_table_keys_tests },
     { "layoutfixes", 0, run_layout_fixes_tests },
+    { "styling", 0, run_styling_tests },
     { "hidpi", 0, run_hidpi_tests },
     { "pdf", 1, run_pdf_tests },
     { "pdfcg", 1, run_pdfcg_tests },
@@ -198,6 +203,14 @@ int main(int argc, const char *argv[]) {
             return run_hidpi_scenario();
         }
     }
+#if CR_GTK == 3
+    /* tests/test_styling.m: the desktop's dark preference and accent colour, in a process of its own */
+    if (argc > 1 && strncmp(argv[1], "--styling-scenario=", 19) == 0) {
+        @autoreleasepool {
+            return run_styling_scenario(argv[1] + 19);
+        }
+    }
+#endif
 #if CR_GTK == 4
     /* tests/test_gtk4_menu.m: the start of a GTK 4 process, with the log counted */
     if (argc > 1 && strcmp(argv[1], "--gtk4-startup") == 0) {

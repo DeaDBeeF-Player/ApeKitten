@@ -1,0 +1,470 @@
+/*
+ * Styling: the application style sheet, the dark and light appearance (NSApp.appearance), the accent colours, the
+ * colours of table rows and the height of a text field with a font of its own, on both backends. The assertions read
+ * widget sizes, the classes the widgets have and the pixels of a rendered table, not the look of a whole window.
+ * Suite "styling" (--suite=styling).
+ */
+#import <Cocoa/Cocoa.h>
+#import "gtk_test_helpers.h"
+#import "test_harness.h"
+#include "../ApeKitten/AppKit/_CRAppKitInternal.h"
+#include <glib/gstdio.h>
+
+extern BOOL _CRAccentColorNamed(const char *name, double *r, double *g, double *b);
+extern BOOL _CRThemeIsDark(void);
+
+static void pump(int iterations) {
+    for (int i = 0; i < iterations; i++) {
+        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
+        g_usleep(1000);
+    }
+}
+
+/* Pumps until the condition holds, for at most two seconds (a new theme variant is loaded a moment after the setting) */
+static void pump_until(BOOL (^done)(void)) {
+    for (int i = 0; i < 2000 && !done(); i++) {
+        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
+        g_usleep(1000);
+    }
+}
+
+static int natural_height(GtkWidget *w) {
+    int h = 0;
+    _cr_gtk_measure(w, GTK_ORIENTATION_VERTICAL, -1, NULL, &h);
+    return h;
+}
+
+static double luminance(NSColor *c) {
+    CGFloat r, g, b, a;
+    [c getRed:&r green:&g blue:&b alpha:&a];
+    return 0.299 * r + 0.587 * g + 0.114 * b;
+}
+
+/* The theme the tests run in is GTK's own Adwaita, which has a dark variant: the machine's setting may name a theme
+   that is not installed (the Docker image says Yaru), and GTK 3 then has no dark variant to switch to */
+static void use_builtin_theme(void) {
+    GtkSettings *s = gtk_settings_get_default();
+    gchar *name = NULL;
+    g_object_get(s, "gtk-theme-name", &name, NULL);
+    if (!name || strcmp(name, "Adwaita") != 0) g_object_set(s, "gtk-theme-name", "Adwaita", NULL);
+    g_free(name);
+}
+
+static NSWindow *show_window(NSView *content, CGFloat w, CGFloat h) {
+    NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, w, h)
+                                                styleMask:NSWindowStyleMaskTitled
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:NO];
+    win.contentView = content;
+    [win makeKeyAndOrderFront:nil];
+    use_builtin_theme();
+    pump(60);
+    return win;
+}
+
+/* --- the style sheet --- */
+
+/* GTK only prints a warning for a style rule it cannot read (the node names and the properties differ between GTK 3
+   and GTK 4), so the library counts them */
+static void test_style_sheets_have_no_parse_errors(void) {
+    [NSApplication sharedApplication];
+    NSButton *button = [NSButton buttonWithTitle:@"Button" target:nil action:nil];
+    NSWindow *win = show_window(button, 200, 80);
+    ASSERT_TRUE(win != nil);
+    ASSERT_EQ(_cr_css_error_count, 0);
+    [win close];
+}
+
+/* the sizes of the default style: AppKit's regular controls are about 21 points tall, not the theme's 34 */
+static void test_default_style_makes_controls_the_size_of_appkits(void) {
+    [NSApplication sharedApplication];
+    NSButton *button = [NSButton buttonWithTitle:@"Button" target:nil action:nil];
+    NSTextField *field = [NSTextField textFieldWithString:@"Text"];
+    NSStackView *stack = [NSStackView stackViewWithViews:@[ button, field ]];
+    stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    NSWindow *win = show_window(stack, 200, 120);
+    ASSERT_TRUE(win != nil);
+    ASSERT_TRUE(natural_height([button _gtkWidget]) >= 18 && natural_height([button _gtkWidget]) <= 28);
+    ASSERT_TRUE(natural_height([field _gtkWidget]) >= 18 && natural_height([field _gtkWidget]) <= 28);
+    [win close];
+}
+
+/* --- the height of a text field follows its font (E6: the preferred height of a GTK 3 entry looked as if it did not) --- */
+
+static void test_text_field_height_follows_its_font(void) {
+    [NSApplication sharedApplication];
+    NSTextField *plain = [NSTextField textFieldWithString:@"Wxyz"];
+    NSTextField *big = [NSTextField textFieldWithString:@"Wxyz"];
+    NSTextField *late = [NSTextField textFieldWithString:@"Wxyz"];
+    big.font = [NSFont systemFontOfSize:30.0];
+    NSStackView *stack = [NSStackView stackViewWithViews:@[ plain, big, late ]];
+    stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    NSWindow *window = show_window(stack, 300, 300);
+    int hPlain = natural_height([plain _gtkWidget]);
+    int hBig = natural_height([big _gtkWidget]);
+    /* the text of the big field is taller than the plain field: the field is at least as tall as its text */
+    PangoLayout *layout = gtk_widget_create_pango_layout(_cr_gtk_editable_text_widget([big _gtkWidget]), "Wxyz");
+    int textHeight = 0;
+    pango_layout_get_pixel_size(layout, NULL, &textHeight);
+    g_object_unref(layout);
+    ASSERT_TRUE(textHeight >= 30);
+    ASSERT_TRUE(hPlain >= 18 && hPlain <= 30);
+    ASSERT_TRUE(hBig >= textHeight);
+    ASSERT_TRUE(hBig > hPlain + 5);
+    ASSERT_DOUBLE_EQ(natural_height([late _gtkWidget]), hPlain, 0.5);
+    late.font = [NSFont systemFontOfSize:30.0];
+    /* GTK 3 animates the change of a font size over a fraction of a second (a CSS transition), so wait for the end */
+    pump_until(^BOOL { return natural_height([late _gtkWidget]) >= hBig; });
+    ASSERT_DOUBLE_EQ(natural_height([late _gtkWidget]), hBig, 1.0);
+    late.font = nil;
+    pump_until(^BOOL { return natural_height([late _gtkWidget]) <= hPlain; });
+    ASSERT_DOUBLE_EQ(natural_height([late _gtkWidget]), hPlain, 0.5);
+    [window close];
+}
+
+/* --- the accent colour --- */
+
+static void test_accent_colour_names(void) {
+    double r = 0, g = 0, b = 0;
+    ASSERT_TRUE(_CRAccentColorNamed("blue", &r, &g, &b));
+    ASSERT_DOUBLE_EQ(r, 0x35 / 255.0, 0.001);
+    ASSERT_DOUBLE_EQ(g, 0x84 / 255.0, 0.001);
+    ASSERT_DOUBLE_EQ(b, 0xe4 / 255.0, 0.001);
+    const char *names[] = { "teal", "green", "yellow", "orange", "red", "pink", "purple", "slate" };
+    for (int i = 0; i < 8; i++) {
+        ASSERT_TRUE(_CRAccentColorNamed(names[i], &r, &g, &b));
+        ASSERT_TRUE(r >= 0 && r <= 1 && g >= 0 && g <= 1 && b >= 0 && b <= 1);
+    }
+    ASSERT_TRUE(!_CRAccentColorNamed("chartreuse", &r, &g, &b));
+    ASSERT_TRUE(!_CRAccentColorNamed(NULL, &r, &g, &b));
+}
+
+static void test_accent_colour_is_the_selection_colour_of_the_theme(void) {
+    [NSApplication sharedApplication];
+    show_window([NSView new], 100, 100); /* GTK is up */
+    NSColor *accent = NSColor.controlAccentColor;
+    CGFloat r, g, b, a;
+    [accent getRed:&r green:&g blue:&b alpha:&a];
+    ASSERT_DOUBLE_EQ(a, 1.0, 0.001);
+    /* a colour, not the grey of a missing lookup: the theme's accent is saturated */
+    ASSERT_TRUE(MAX(r, MAX(g, b)) - MIN(r, MIN(g, b)) > 0.2);
+    ASSERT_TRUE([accent isEqual:NSColor.selectedContentBackgroundColor] ||
+                luminance(accent) == luminance(NSColor.selectedContentBackgroundColor));
+    /* the text on it is light */
+    ASSERT_TRUE(luminance(NSColor.alternateSelectedControlTextColor) > 0.8);
+}
+
+/* --- dark and light --- */
+
+static void test_system_colours_have_a_light_and_a_dark_value(void) {
+    [NSApplication sharedApplication];
+    show_window([NSView new], 100, 100);
+    NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    double lightRed = luminance(NSColor.systemRedColor);
+    double lightBlue = luminance(NSColor.systemBlueColor);
+    NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    ASSERT_TRUE(luminance(NSColor.systemRedColor) != lightRed);
+    ASSERT_TRUE(luminance(NSColor.systemBlueColor) != lightBlue);
+    NSApp.appearance = nil;
+    /* named colours are colours */
+    NSArray<NSColor *> *named = @[ NSColor.systemRedColor, NSColor.systemOrangeColor, NSColor.systemYellowColor,
+                                   NSColor.systemGreenColor, NSColor.systemTealColor, NSColor.systemBlueColor,
+                                   NSColor.systemIndigoColor, NSColor.systemPurpleColor, NSColor.systemPinkColor,
+                                   NSColor.systemBrownColor, NSColor.systemMintColor, NSColor.systemCyanColor ];
+    for (NSColor *c in named) ASSERT_TRUE(c != nil);
+}
+
+static void test_appearance_names(void) {
+    NSAppearance *aqua = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    NSAppearance *dark = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    ASSERT_TRUE(![aqua isEqual:dark]);
+    ASSERT_TRUE([[dark name] isEqualToString:NSAppearanceNameDarkAqua]);
+    NSArray *both = @[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ];
+    ASSERT_TRUE([[aqua bestMatchFromAppearancesWithNames:both] isEqualToString:NSAppearanceNameAqua]);
+    ASSERT_TRUE([[dark bestMatchFromAppearancesWithNames:both] isEqualToString:NSAppearanceNameDarkAqua]);
+    NSArray *withVibrant = @[ NSAppearanceNameAqua, NSAppearanceNameVibrantDark ];
+    ASSERT_TRUE([[dark bestMatchFromAppearancesWithNames:withVibrant] isEqualToString:NSAppearanceNameVibrantDark]);
+    ASSERT_TRUE([dark bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua ]] == nil);
+}
+
+/* NSApp.appearance pins the theme variant: effectiveAppearance, the semantic colours, the class "cr-dark" of the
+   windows and the GTK setting all follow, and nil gives control back to the system */
+static void test_app_appearance_switches_dark_and_light(void) {
+    [NSApplication sharedApplication];
+    NSWindow *win = show_window([NSView new], 200, 100);
+    GtkWidget *gw = [win _gtkWindowWidget];
+    ASSERT_TRUE(NSApp.appearance == nil);
+
+    NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    ASSERT_TRUE([NSApp.appearance isEqual:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]]);
+    ASSERT_TRUE([NSApp.effectiveAppearance isEqual:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]]);
+    ASSERT_TRUE(_cr_gtk_has_class(gw, "cr-dark"));
+    gboolean preferDark = FALSE;
+    g_object_get(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", &preferDark, NULL);
+    ASSERT_TRUE(preferDark);
+    /* the theme itself (window and text colours) follows once GTK has loaded the dark variant */
+    pump_until(^BOOL { return luminance(NSColor.windowBackgroundColor) < 0.5; });
+    ASSERT_TRUE(luminance(NSColor.windowBackgroundColor) < 0.5);
+    ASSERT_TRUE(luminance(NSColor.textBackgroundColor) < 0.5);
+    ASSERT_TRUE(luminance(NSColor.labelColor) > 0.5);
+
+    NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    ASSERT_TRUE([NSApp.effectiveAppearance isEqual:[NSAppearance appearanceNamed:NSAppearanceNameAqua]]);
+    ASSERT_TRUE(!_cr_gtk_has_class(gw, "cr-dark"));
+    g_object_get(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", &preferDark, NULL);
+    ASSERT_TRUE(!preferDark);
+    pump_until(^BOOL { return luminance(NSColor.windowBackgroundColor) > 0.5; });
+    ASSERT_TRUE(luminance(NSColor.windowBackgroundColor) > 0.5);
+    ASSERT_TRUE(luminance(NSColor.labelColor) < 0.5);
+
+    /* the system's again: what the program had before (the environment of the tests is a light one) */
+    NSApp.appearance = nil;
+    ASSERT_TRUE(NSApp.appearance == nil);
+    pump_until(^BOOL { return luminance(NSColor.windowBackgroundColor) > 0.5; });
+    ASSERT_TRUE(luminance(NSColor.windowBackgroundColor) > 0.5);
+    ASSERT_TRUE(!_cr_gtk_has_class(gw, "cr-dark"));
+    [win close];
+}
+
+/* a window made while the dark appearance is on has the class from the start */
+static void test_window_made_in_dark_appearance_has_the_dark_class(void) {
+    [NSApplication sharedApplication];
+    NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    NSWindow *win = show_window([NSView new], 200, 100);
+    ASSERT_TRUE(_cr_gtk_has_class([win _gtkWindowWidget], "cr-dark"));
+    NSApp.appearance = nil;
+    pump_until(^BOOL { return !_cr_gtk_has_class([win _gtkWindowWidget], "cr-dark"); });
+    ASSERT_TRUE(!_cr_gtk_has_class([win _gtkWindowWidget], "cr-dark"));
+    [win close];
+}
+
+/* --- table row colours --- */
+
+/* The pixels of a rendered widget, as 0xRRGGBB at (x, y) of its own area */
+static unsigned render_pixel(GtkWidget *w, int x, int y) {
+    int width = gtk_widget_get_allocated_width(w), height = gtk_widget_get_allocated_height(w);
+    cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+    cairo_t *cr = cairo_create(surface);
+#if CR_GTK == 3
+    gtk_widget_draw(w, cr);
+#else
+    GdkPaintable *paintable = gtk_widget_paintable_new(w);
+    GtkSnapshot *snapshot = gtk_snapshot_new();
+    gdk_paintable_snapshot(paintable, snapshot, width, height);
+    GskRenderNode *node = gtk_snapshot_free_to_node(snapshot);
+    if (node) {
+        gsk_render_node_draw(node, cr);
+        gsk_render_node_unref(node);
+    }
+    g_object_unref(paintable);
+#endif
+    cairo_destroy(cr);
+    cairo_surface_flush(surface);
+    unsigned pixel = 0;
+    if (x >= 0 && y >= 0 && x < width && y < height) {
+        const unsigned char *data = cairo_image_surface_get_data(surface);
+        int stride = cairo_image_surface_get_stride(surface);
+        pixel = *(const unsigned *)(data + y * stride + x * 4) & 0xffffff;
+    }
+    cairo_surface_destroy(surface);
+    return pixel;
+}
+
+static double pixel_luminance(unsigned p) {
+    return (0.299 * ((p >> 16) & 255) + 0.587 * ((p >> 8) & 255) + 0.114 * (p & 255)) / 255.0;
+}
+
+@interface StylingRows : NSObject <NSTableViewDataSource>
+@end
+@implementation StylingRows
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView { return 6; }
+- (id)tableView:(NSTableView *)tableView objectValueForTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row {
+    return [NSString stringWithFormat:@"Row %ld", (long)row];
+}
+@end
+
+static NSTableView *striped_table(StylingRows *ds, NSWindow **window) {
+    NSTableView *tv = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    NSTableColumn *col = [[NSTableColumn alloc] initWithIdentifier:@"a"];
+    col.width = 100;
+    [tv addTableColumn:col];
+    tv.usesAlternatingRowBackgroundColors = YES;
+    tv.dataSource = ds;
+    *window = show_window(tv, 300, 220);
+    return tv;
+}
+
+/* the pixel at the right end of a row, where there is no text */
+static unsigned row_pixel(GtkWidget *list, int index) {
+    GtkWidget *row = _cr_gtk_test_list_row(list, index);
+    double x, y, w, h;
+    if (!row || !_cr_gtk_test_bounds(row, list, &x, &y, &w, &h)) return 0;
+    return render_pixel(list, (int)(x + w - 6), (int)(y + h / 2));
+}
+
+static void test_table_rows_alternate_in_light_and_dark(void) {
+    [NSApplication sharedApplication];
+    StylingRows *ds = [StylingRows new];
+    NSWindow *win = nil;
+    NSTableView *tv = striped_table(ds, &win);
+    GtkWidget *list = _cr_gtk_test_find([tv _gtkWidget], _CR_TEST_LIST_BOX);
+    ASSERT_TRUE(list != NULL);
+    ASSERT_TRUE(_cr_gtk_has_class(list, "cr-striped"));
+
+    NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    pump_until(^BOOL { return luminance(NSColor.textBackgroundColor) > 0.5; });
+    pump(700); /* the second pass of the theme change, and the redraw */
+    unsigned odd = row_pixel(list, 0), even = row_pixel(list, 1), odd2 = row_pixel(list, 2);
+    ASSERT_TRUE(pixel_luminance(odd) > 0.8);
+    ASSERT_EQ((int)odd, (int)odd2);
+    ASSERT_TRUE(odd != even);
+    /* a faint stripe: the other row is a little darker, not a different colour scheme */
+    ASSERT_TRUE(pixel_luminance(even) < pixel_luminance(odd));
+    ASSERT_TRUE(pixel_luminance(odd) - pixel_luminance(even) < 0.15);
+
+    NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    pump_until(^BOOL { return luminance(NSColor.textBackgroundColor) < 0.5; });
+    pump(700);
+    odd = row_pixel(list, 0);
+    even = row_pixel(list, 1);
+    ASSERT_TRUE(pixel_luminance(odd) < 0.5);
+    ASSERT_TRUE(odd != even);
+    ASSERT_TRUE(pixel_luminance(even) > pixel_luminance(odd));
+    ASSERT_TRUE(pixel_luminance(even) - pixel_luminance(odd) < 0.15);
+
+    NSApp.appearance = nil;
+    [win close];
+}
+
+/* the selected row has the accent colour, whether or not the window is the active one (GTK3 and GTK4 draw both the same) */
+static void test_selected_table_row_has_the_accent_colour(void) {
+    [NSApplication sharedApplication];
+    NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    StylingRows *ds = [StylingRows new];
+    NSWindow *win = nil;
+    NSTableView *tv = striped_table(ds, &win);
+    GtkWidget *list = _cr_gtk_test_find([tv _gtkWidget], _CR_TEST_LIST_BOX);
+    pump_until(^BOOL { return luminance(NSColor.textBackgroundColor) > 0.5; });
+    [tv selectRowIndexes:[NSIndexSet indexSetWithIndex:3] byExtendingSelection:NO];
+    pump(700); /* GTK 3 fades the selection in (a CSS transition) */
+    unsigned selected = row_pixel(list, 3);
+    CGFloat r, g, b, a;
+    [NSColor.selectedContentBackgroundColor getRed:&r green:&g blue:&b alpha:&a];
+    ASSERT_DOUBLE_EQ((double)((selected >> 16) & 255), r * 255.0, 3.0);
+    ASSERT_DOUBLE_EQ((double)((selected >> 8) & 255), g * 255.0, 3.0);
+    ASSERT_DOUBLE_EQ((double)(selected & 255), b * 255.0, 3.0);
+    /* and not the colours of the rows around it */
+    ASSERT_TRUE(selected != row_pixel(list, 2));
+    ASSERT_TRUE(selected != row_pixel(list, 4));
+
+    /* taking the selection away takes the colour away */
+    [tv selectRowIndexes:[NSIndexSet indexSet] byExtendingSelection:NO];
+    pump(700);
+    ASSERT_TRUE(row_pixel(list, 3) != selected);
+    NSApp.appearance = nil;
+    [win close];
+}
+
+/* --- the desktop's own preferences (GTK 3 reads them from GSettings, GTK 4 from the portal) --- */
+
+#if CR_GTK == 3
+/* Starts a process of its own on a GSettings keyfile which has the given content, and returns what it printed */
+int run_styling_scenario(const char *name) {
+    alarm(30);
+    [NSApplication sharedApplication];
+    NSWindow *win = show_window([NSView new], 100, 100);
+    if (strcmp(name, "dark-then-aqua") == 0) NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    if (strcmp(name, "dark") == 0) {
+        pump_until(^BOOL { return [NSApp.effectiveAppearance.name isEqualToString:NSAppearanceNameDarkAqua]; });
+    } else {
+        pump(800);
+    }
+    CGFloat r, g, b, a;
+    [NSColor.controlAccentColor getRed:&r green:&g blue:&b alpha:&a];
+    printf("appearance=%s accent=%02x%02x%02x\n", [NSApp.effectiveAppearance.name UTF8String], (int)(r * 255.0 + 0.5),
+           (int)(g * 255.0 + 0.5), (int)(b * 255.0 + 0.5));
+    fflush(stdout);
+    [win close];
+    return 0;
+}
+
+static NSString *run_scenario_with_keyfile(const char *scenario, const char *keyfile) {
+    gchar *home = g_dir_make_tmp("apekitten-styling-XXXXXX", NULL);
+    if (!home) return @"";
+    gchar *dir = g_build_filename(home, "glib-2.0", "settings", NULL);
+    g_mkdir_with_parents(dir, 0700);
+    gchar *path = g_build_filename(dir, "keyfile", NULL);
+    g_file_set_contents(path, keyfile, -1, NULL);
+    char scenarioArg[64];
+    snprintf(scenarioArg, sizeof scenarioArg, "--styling-scenario=%s", scenario);
+    char *argv[] = { "/proc/self/exe", scenarioArg, NULL };
+    char **envp = g_environ_setenv(g_get_environ(), "GSETTINGS_BACKEND", "keyfile", TRUE);
+    envp = g_environ_setenv(envp, "HOME", home, TRUE);
+    envp = g_environ_setenv(envp, "XDG_CONFIG_HOME", home, TRUE);
+    gchar *out = NULL;
+    gint status = 0;
+    GError *error = NULL;
+    gboolean ok = g_spawn_sync(NULL, argv, envp, G_SPAWN_CHILD_INHERITS_STDIN, NULL, NULL, &out, NULL, &status, &error);
+    g_strfreev(envp);
+    NSString *result = @"";
+    if (!ok) {
+        fprintf(stderr, "  cannot start the child: %s\n", error ? error->message : "?");
+        g_clear_error(&error);
+    } else if (!g_spawn_check_wait_status(status, NULL)) {
+        fprintf(stderr, "  the child failed (status %d)\n", status);
+    } else if (out) {
+        result = @(out);
+    }
+    g_free(out);
+    g_unlink(path);
+    g_rmdir(dir);
+    gchar *parent = g_build_filename(home, "glib-2.0", NULL);
+    gchar *settings = g_build_filename(home, "glib-2.0", "settings", NULL);
+    g_rmdir(settings);
+    g_rmdir(parent);
+    g_rmdir(home);
+    g_free(settings);
+    g_free(parent);
+    g_free(path);
+    g_free(dir);
+    g_free(home);
+    return result;
+}
+
+static void test_desktop_dark_preference_switches_the_appearance(void) {
+    NSString *none = run_scenario_with_keyfile("light", "[org/gnome/desktop/interface]\ncolor-scheme='default'\n");
+    ASSERT_TRUE([none hasPrefix:@"appearance=NSAppearanceNameAqua "]);
+    NSString *dark = run_scenario_with_keyfile("dark", "[org/gnome/desktop/interface]\ncolor-scheme='prefer-dark'\n");
+    ASSERT_TRUE([dark hasPrefix:@"appearance=NSAppearanceNameDarkAqua "]);
+    /* the program's own choice is stronger than the desktop's */
+    NSString *pinned = run_scenario_with_keyfile("dark-then-aqua", "[org/gnome/desktop/interface]\ncolor-scheme='prefer-dark'\n");
+    ASSERT_TRUE([pinned hasPrefix:@"appearance=NSAppearanceNameAqua "]);
+}
+
+static void test_desktop_accent_colour_is_the_accent_colour(void) {
+    NSString *def = run_scenario_with_keyfile("light", "[org/gnome/desktop/interface]\naccent-color='blue'\n");
+    ASSERT_TRUE([def hasSuffix:@"accent=3584e4\n"]);
+    NSString *orange = run_scenario_with_keyfile("light", "[org/gnome/desktop/interface]\naccent-color='orange'\n");
+    ASSERT_TRUE([orange hasSuffix:@"accent=ed5b00\n"]);
+    NSString *purple = run_scenario_with_keyfile("light", "[org/gnome/desktop/interface]\naccent-color='purple'\n");
+    ASSERT_TRUE([purple hasSuffix:@"accent=9141ac\n"]);
+}
+#endif
+
+void run_styling_tests(void) {
+#if CR_GTK == 3
+    RUN_TEST(test_desktop_dark_preference_switches_the_appearance);
+    RUN_TEST(test_desktop_accent_colour_is_the_accent_colour);
+#endif
+    RUN_TEST(test_style_sheets_have_no_parse_errors);
+    RUN_TEST(test_default_style_makes_controls_the_size_of_appkits);
+    RUN_TEST(test_text_field_height_follows_its_font);
+    RUN_TEST(test_accent_colour_names);
+    RUN_TEST(test_accent_colour_is_the_selection_colour_of_the_theme);
+    RUN_TEST(test_system_colours_have_a_light_and_a_dark_value);
+    RUN_TEST(test_appearance_names);
+    RUN_TEST(test_app_appearance_switches_dark_and_light);
+    RUN_TEST(test_window_made_in_dark_appearance_has_the_dark_class);
+    RUN_TEST(test_table_rows_alternate_in_light_and_dark);
+    RUN_TEST(test_selected_table_row_has_the_accent_colour);
+}
