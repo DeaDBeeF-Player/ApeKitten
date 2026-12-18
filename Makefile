@@ -91,6 +91,7 @@ TEST_OBJS := \
 	$(CORE_OBJS) \
 	$(BUILD_DIR)/test_runtime.o \
 	$(BUILD_DIR)/test_arc.o \
+	$(BUILD_DIR)/test_msgsendsuper.o \
 	$(BUILD_DIR)/test_dispatch.o \
 	$(BUILD_DIR)/test_foundation.o \
 	$(TEST_APPKIT_OBJS) \

@@ -28,7 +28,7 @@
 #define FRAME_SIZE 192
 
 /* Calls lookup(self_reg, cmd_reg) with every argument register saved, then jumps to the returned IMP. */
-.macro LOOKUP_AND_JUMP lookup, self_reg, cmd_reg
+.macro LOOKUP_AND_JUMP lookup, self_reg, cmd_reg, super_reg=
     pushq   %rbp
     .cfi_def_cfa_offset 16
     .cfi_offset %rbp, -16
@@ -80,6 +80,11 @@
     popq    %rbp
     .cfi_def_cfa %rsp, 8
     .cfi_restore %rbp
+
+    /* objc_msgSendSuper: the register held the objc_super pointer, self is its first field */
+    .ifnb \super_reg
+    movq    (\super_reg), \super_reg
+    .endif
 
     /* Tail-call IMP */
     jmpq    *%r11
@@ -138,6 +143,31 @@ ENTRY objc_msgSend_fpret
     fldz
     ret
 END objc_msgSend_fpret
+
+/* objc_msgSendSuper(struct objc_super *super, SEL _cmd, ...): looks _cmd up in super->super_class and calls the
+ * IMP with self = super->receiver. A nil super or receiver returns zero. */
+ENTRY objc_msgSendSuper
+    testq   %rdi, %rdi
+    jz      1f
+    cmpq    $0, (%rdi)
+    je      1f
+    LOOKUP_AND_JUMP objc_runtime_lookup_super, %rdi, %rsi, %rdi
+1:
+    CLEAR_RETURN_REGISTERS
+    ret
+END objc_msgSendSuper
+
+/* rdi = result, rsi = super, rdx = _cmd */
+ENTRY objc_msgSendSuper_stret
+    testq   %rsi, %rsi
+    jz      1f
+    cmpq    $0, (%rsi)
+    je      1f
+    LOOKUP_AND_JUMP objc_runtime_lookup_super_stret, %rsi, %rdx, %rsi
+1:
+    movq    %rdi, %rax
+    ret
+END objc_msgSendSuper_stret
 
 /* Without this the linker gives the whole binary an executable stack, and glibc refuses to dlopen it. */
 .section .note.GNU-stack, "", @progbits

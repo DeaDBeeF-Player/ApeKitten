@@ -78,6 +78,7 @@ static int load_expected_failures(const char *path) {
 
 extern void run_runtime_tests(void);
 extern void run_arc_tests(void);
+extern void run_msgsendsuper_tests(void);
 extern void run_dispatch_tests(void);
 extern void run_foundation_tests(void);
 extern void run_metal_tests(void);
@@ -138,6 +139,7 @@ typedef struct {
 static const TestSuite g_suites[] = {
     { "runtime", 1, run_runtime_tests },
     { "arc", 1, run_arc_tests },
+    { "msgsendsuper", 1, run_msgsendsuper_tests },
     { "dispatch", 1, run_dispatch_tests },
     { "foundation", 1, run_foundation_tests },
 #if CR_TEST_APPKIT

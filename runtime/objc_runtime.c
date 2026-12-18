@@ -104,11 +104,6 @@ struct objc_class {
     void *properties;
 };
 
-struct objc_super {
-    id receiver;
-    Class super_class;
-};
-
 struct objc_init_struct {
     uint64_t version;
     void *selectors_start;
@@ -562,6 +557,21 @@ IMP objc_msg_lookup_super(struct objc_super *super, SEL sel) {
     IMP imp = lookup_method_in_class(super->super_class, sel);
     return imp ? imp : (IMP)unimplemented_method;
 }
+
+/* Used by objc_msgSendSuper: the IMP for sel in super->super_class. The trampoline has checked that super and
+ * its receiver are not nil, and replaces self with super->receiver before it jumps to the IMP. */
+IMP objc_runtime_lookup_super(struct objc_super *super, SEL sel) {
+    IMP imp = lookup_method_in_class(super->super_class, sel);
+    return imp ? imp : (IMP)unimplemented_method;
+}
+
+#ifdef __x86_64__
+/* Used by objc_msgSendSuper_stret. */
+IMP objc_runtime_lookup_super_stret(struct objc_super *super, SEL sel) {
+    IMP imp = objc_runtime_lookup_super(super, sel);
+    return imp == (IMP)unimplemented_method ? (IMP)(void *)unimplemented_method_stret : imp;
+}
+#endif
 
 /* --- ARC side table (refcounts + zeroing weak references) --- */
 

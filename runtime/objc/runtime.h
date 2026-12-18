@@ -34,6 +34,18 @@ BOOL class_conformsToProtocol(Class cls, Protocol *protocol);
 const char *protocol_getName(Protocol *protocol);
 BOOL objc_registerSmallObjectClass_np(Class cls, uintptr_t mask);
 
+/* The receiver and the class where the method lookup starts, for sending a message to super. */
+struct objc_super {
+    id receiver;
+    Class super_class;
+};
+
+/* Not callable with this prototype: cast it to the function type of the method (like objc_msgSend). A nil
+ * receiver (or a nil objc_super) returns zero. objc_msgSendSuper_stret is for a struct returned in memory on
+ * x86_64, on aarch64 it is the same entry point. */
+void objc_msgSendSuper(void);
+void objc_msgSendSuper_stret(void);
+
 int objc_sync_enter(id obj);
 int objc_sync_exit(id obj);
 void objc_enumerationMutation(id obj);
