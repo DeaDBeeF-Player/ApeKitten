@@ -69,6 +69,7 @@ CORE_OBJS := \
 	$(BUILD_DIR)/pdficon.o \
 	$(BUILD_DIR)/pdficon_content.o \
 	$(BUILD_DIR)/pdficon_flate.o \
+	$(BUILD_DIR)/pdficon_cg.o \
 	$(BACKEND_OBJS)
 
 APP_OBJS := $(CORE_OBJS) $(BUILD_DIR)/main.o
@@ -98,6 +99,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_edit_actions.o \
 	$(BUILD_DIR)/test_dealloc_order.o \
 	$(BUILD_DIR)/test_pdficon.o \
+	$(BUILD_DIR)/test_pdficon_cg.o \
 	$(BUILD_DIR)/test_sigterm.o \
 	$(BUILD_DIR)/test_current_event.o \
 	$(BUILD_DIR)/test_table_header.o \
@@ -190,6 +192,10 @@ $(BUILD_DIR)/pdficon_content.o: ApeKitten/PDF/pdficon_content.c | $(BUILD_DIR)
 $(BUILD_DIR)/pdficon_flate.o: ApeKitten/PDF/pdficon_flate.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
+# The replay of the icon through the CoreGraphics layer (calls CG* only: no Cairo or GTK headers)
+$(BUILD_DIR)/pdficon_cg.o: ApeKitten/PDF/pdficon_cg.m ApeKitten/PDF/pdficon_cg.h ApeKitten/PDF/pdficon.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
 $(BUILD_DIR)/%.o: ApeKitten/AppKit/gtk$(GTK)/%.m ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_backend.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
@@ -231,6 +237,10 @@ $(BUILD_DIR)/test_table_header.o: tests/test_table_header.m tests/test_harness.h
 
 $(BUILD_DIR)/test_pdficon.o: tests/test_pdficon.c tests/test_harness.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
+
+# Uses Cairo to read pixels and write PNG files (the CGImageRef is a cairo surface), hence the GTK flags
+$(BUILD_DIR)/test_pdficon_cg.o: tests/test_pdficon_cg.m tests/test_harness.h ApeKitten/PDF/pdficon_cg.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_edit_actions.o: tests/test_edit_actions.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@

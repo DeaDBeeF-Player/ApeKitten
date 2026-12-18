@@ -85,6 +85,7 @@ extern void run_table_header_tests(void);
 extern int run_sigterm_scenario(const char *name);
 extern void run_image_drawing_tests(void);
 extern void run_pdf_tests(void);
+extern void run_pdfcg_tests(void);
 
 /* The widget tests (test_appkit.m) are built only when the Makefile defines CR_TEST_APPKIT (GTK4 for now) */
 #if CR_TEST_APPKIT
@@ -116,6 +117,7 @@ static const TestSuite g_suites[] = {
     { "currentevent", 0, run_current_event_tests },
     { "tableheader", 0, run_table_header_tests },
     { "pdf", 1, run_pdf_tests },
+    { "pdfcg", 1, run_pdfcg_tests },
     { "metal", 1, run_metal_tests },
 };
 #define SUITE_COUNT (sizeof(g_suites) / sizeof(g_suites[0]))
@@ -181,7 +183,7 @@ int main(int argc, const char *argv[]) {
         if (strncmp(argv[i], "--suite=", 8) == 0) {
             suites = argv[i] + 8;
         } else {
-            fprintf(stderr, "usage: %s [--suite=core|runtime,arc,dispatch,foundation,appkit,image,menus,edit,dealloc,sigterm,pdf,metal]\n", argv[0]);
+            fprintf(stderr, "usage: %s [--suite=core|runtime,arc,dispatch,foundation,appkit,image,menus,edit,dealloc,sigterm,tableheader,pdf,pdfcg,metal]\n", argv[0]);
             return 2;
         }
     }
