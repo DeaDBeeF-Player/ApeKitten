@@ -1,0 +1,15 @@
+# Copyright (C) 2026 Oleksiy Yakovenko
+# Licensed under the MIT license, see the LICENSE file in the root of this repository.
+
+# How the Swift importer sees ApeKitten's Foundation (see "Source compatibility with macOS" in swift/README.md).
+# clang finds this file because it is named like the module and lies next to swift/modules/module.modulemap.
+---
+Name: Foundation
+Classes:
+- Name: NSObject
+  Methods:
+  # as on macOS: `NSBezierPath()` is not optional (the headers have no nullability annotations, an initializer would
+  # be imported as `init!`, which makes the type of `let x = NSBezierPath()` an Optional)
+  - Selector: 'init'
+    MethodKind: Instance
+    NullabilityOfRet: N

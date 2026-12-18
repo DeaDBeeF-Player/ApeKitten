@@ -16,7 +16,8 @@ runtime/                  Objective-C runtime (C and assembly), GCD to GLib main
 runtime-apple/            The second, build-time selectable runtime for Apple's non-fragile ABI (make RUNTIME=apple);
                           README.md describes it (swift_interop.c, swift_object.m: what Swift needs from it, so
                           that Swift subclasses of its classes work)
-swift/                    Swift programs using ApeKitten with the stock toolchain: module map, overlays of
+swift/                    Swift programs using ApeKitten with the stock toolchain: module map, API notes
+                          (swift/modules/*.apinotes, how the importer sees the headers), overlays of
                           Foundation, ObjectiveC and AppKit, examples (swift/README.md); docker/swift-test.sh
                           (RUNTIME=gnustep), docker/swift-test-apple.sh (RUNTIME=apple)
 ApeKitten/

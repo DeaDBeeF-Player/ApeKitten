@@ -60,7 +60,7 @@ func nsstring(_ s: String) -> NSString {
 }
 
 // 1. a method, called by Swift, by the Objective-C runtime (the IMP of the class), and checked with respondsToSelector
-let g = Greeter()!
+let g = Greeter()
 print("greeting:", g.greeting(), g.responds(to: #selector(Greeter.greeting)))
 typealias IntMethod = @convention(c) (AnyObject, OpaquePointer) -> Int
 let selector = unsafeBitCast(#selector(Greeter.greeting), to: OpaquePointer.self)
@@ -79,23 +79,23 @@ print("token set:", g.token != nil)
 let array = NSArray(object: g)!
 let joined = string(array.componentsJoined(by: nsstring(", "))!)
 print("description:", joined.hasPrefix("Greeter(counter 7) over <_TtC4main7Greeter: 0x"))
-let other = Greeter()!
+let other = Greeter()
 print("isEqual: from Objective-C:", array.contains(other), "hash:", g.hash())
 let copies = NSArray(array: array, copyItems: true)
 print("copy from Objective-C:", copyCount, copies?.count ?? -1)
 
 // 4. deinit: a Swift scope, an Objective-C container (the last reference is released by the Objective-C code)
 autoreleasepool {
-    let local = Greeter()!
+    let local = Greeter()
     local.token = Token()
     _ = local.greeting()
 }
 print("deinit count after the Swift scope:", deinitCount)
 
 autoreleasepool {
-    let list = NSMutableArray()!
-    list.add(Greeter()!)
-    list.add(Greeter()!)
+    let list = NSMutableArray()
+    list.add(Greeter())
+    list.add(Greeter())
     print("in the array:", list.count)
 }
 print("deinit count after the array:", deinitCount)
@@ -113,8 +113,8 @@ final class Plain {   // a native Swift class, counted by the Swift runtime
 
 autoreleasepool {
     var talkers: [Talker] = []
-    talkers.append(Talker()!)
-    talkers.append(Talker()!)
+    talkers.append(Talker())
+    talkers.append(Talker())
     let copy = talkers
     talkers.removeAll()
     let value: Any = copy[0]

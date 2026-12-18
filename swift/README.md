@@ -51,7 +51,8 @@ knows.
 ## Conventions
 
 - The importer renames the way it does for Swift 3 and later: `NSString(utf8String:)`, `.uppercase`, `.length`. A
-  factory method with `instancetype` becomes an initializer, which is failable here: `Greeter()!`, `NSArray(object: x)!`.
+  factory method with `instancetype` becomes an initializer, which is failable here: `NSArray(object: x)!` (only
+  `init` and the few initializers in `swift/modules/*.apinotes` are not: `Greeter()`, `NSBezierPath()`).
 - The implicit conversion of a `String` to a `const char *` argument does not compile (the standard library of the
   Linux toolchain has no support for it with interop on): use `withCString`.
 - An Objective-C method which returns `id` cannot be called from Swift: it is imported as `Any?`, and the compiler
@@ -138,6 +139,42 @@ that, as the answers to the questions which came up (details in `runtime-apple/R
   the Objective-C calling convention, converting `Bool`, `Any` and so on) and work through `objc_msgSend`, `class_getMethodImplementation`
   and from Objective-C code of ApeKitten (`description`, `hash`, `isEqual:`, `copy`, target and action, delegate
   methods, data source methods). An override calls `super` with `objc_msgSendSuper2`.
+
+## Source compatibility with macOS
+
+`swift/examples/sine-wave/main.swift` is one source file which builds with `swiftc main.swift` on macOS and, unchanged
+(no `#if os(Linux)`), against ApeKitten with `RUNTIME=apple`: a Swift `NSView` subclass which draws (`draw(_:)`,
+`intrinsicContentSize`), two `NSSlider`s with target/action, an `NSStackView`, Auto Layout constraints, an
+`NSApplicationDelegate`. Build and run (in the container; `make GTK=3 RUNTIME=apple swift-run-sine-wave` runs it under
+`xvfb-run` when `DISPLAY` is unset; it is built by `swift-test` but not run, it never exits by itself).
+Checked with Xvfb screenshots (`scrot`), dragging the sliders with `xdotool` (the Swift actions change the wave).
+
+The headers have no `NS_SWIFT_NAME`, `NS_ENUM` attributes or nullability, so the importer sees different Swift than on
+macOS. It is fixed without editing the headers, in this order:
+
+1. **API notes** (`swift/modules/Foundation.apinotes`, `AppKit.apinotes`: clang reads `<Module>.apinotes` next to the
+   module map). `NSObject.init` and `initWithFrame:`/`initWithContentRect:...` are non-optional (`NSBezierPath()`),
+   `NSApp` is non-optional; the enums `NSApplicationActivationPolicy`, `NSBackingStoreType` and
+   `NSUserInterfaceLayoutOrientation` are Swift enums (`.regular`, `.buffered`, `.vertical`; the `NS_ENUM` macro of
+   ApeKitten has no `enum_extensibility` attribute); `NSWindowStyleMask` (a `typedef NSUInteger`) is a struct
+   wrapper; `NSViewNoIntrinsicMetric` is `NSView.noIntrinsicMetric`; `constraint(equalToConstant:)` and the other
+   `NSLayoutAnchor` method names; the delegate method `applicationShouldTerminateAfterLastWindowClosed(_:)`; the
+   macOS-only names are kept apart from the imported ones with `SwiftPrivate` (`__shared()`, `NSWindow.__title`).
+2. **Overlay** (`swift/overlay`) for what notes cannot express: `Notification` (a typealias of `NSNotification`),
+   `NSRect(x:y:width:height:)`, `.zero` of `NSRect`/`NSPoint`/`NSSize`, `import Foundation` re-exports ObjectiveC
+   (`#selector`), `NSApplication.shared` (a class property), `activate(ignoringOtherApps:)`, `NSWindowStyleMask` as an
+   `OptionSet` with `.titled`, `.closable`, `.miniaturizable`, `.resizable`, and `NSWindow.title` as a `String`.
+3. Header edits: none.
+
+The `swiftc` module cache does not notice a changed `.apinotes` file: the Makefile empties
+`build/.../swift/modcache` when one changes (when calling `swiftc` by hand use `-module-cache-path` with a fresh one).
+
+Still different from macOS: there is no bridging of `String`/`NSString` (only `NSWindow.title` was done by hand; every
+other `NSString` property, such as `NSTextField.stringValue`, is an `NSString`), the other enums and option sets of AppKit still import as loose constants or
+structs (`NSEventModifierFlags`, `NSTableViewStyle`... not reviewed), most initializers and returns are still
+optional (only the ones in the notes are not), and `id` returns are still unusable (see
+`docs/plans/swift-id-returns.md`; the sample uses none). The window is 24 points higher than on macOS (480x224 for a
+480x200 content request).
 
 ## Not done, does not work
 

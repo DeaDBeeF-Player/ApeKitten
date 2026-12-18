@@ -21,7 +21,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         log.append("did finish launching")
         print(log.joined(separator: ", "))
         print("clicks:", clicks)
-        NSApplication.shared()!.terminate(nil)   // ends the process
+        NSApplication.shared.terminate(nil)   // ends the process
     }
 }
 
@@ -42,13 +42,13 @@ final class Source: NSObject, NSTableViewDataSource {
     }
 }
 
-let app = NSApplication.shared()!
-let source = Source()!
-let table = NSTableView()!
+let app = NSApplication.shared
+let source = Source()
+let table = NSTableView()
 table.dataSource = source
 table.reloadData()
 log.append("table has \(table.numberOfRows) rows, asked \(source.asked) times for the count and \(source.values) times for a value")
-let controller = Controller()!
+let controller = Controller()
 app.delegate = controller
 
 let title = "Click".withCString { NSString(utf8String: $0)! }

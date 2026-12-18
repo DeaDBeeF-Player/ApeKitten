@@ -1,0 +1,90 @@
+# Copyright (C) 2026 Oleksiy Yakovenko
+# Licensed under the MIT license, see the LICENSE file in the root of this repository.
+
+# How the Swift importer sees ApeKitten's AppKit, so that Swift code written for macOS builds unchanged (see
+# "Source compatibility with macOS" in swift/README.md). clang finds this file because it is named like the module and
+# lies next to swift/modules/module.modulemap.
+---
+Name: AppKit
+Tags:
+- Name: NSApplicationActivationPolicy
+  EnumKind: NSClosedEnum
+- Name: NSBackingStoreType
+  EnumKind: NSClosedEnum
+- Name: NSUserInterfaceLayoutOrientation
+  EnumKind: NSClosedEnum
+Typedefs:
+# a struct with a rawValue; swift/overlay/AppKit makes it an OptionSet with the members .titled, .closable, ...
+- Name: NSWindowStyleMask
+  SwiftWrapper: struct
+Classes:
+- Name: NSApplication
+  Methods:
+  # the class property `shared` of macOS is in swift/overlay/AppKit; this one is `__shared()`
+  - Selector: 'sharedApplication'
+    MethodKind: Class
+    SwiftPrivate: true
+    NullabilityOfRet: N
+- Name: NSLayoutAnchor
+  Methods:
+  - Selector: 'constraintEqualToAnchor:'
+    MethodKind: Instance
+    SwiftName: 'constraint(equalTo:)'
+  - Selector: 'constraintEqualToAnchor:constant:'
+    MethodKind: Instance
+    SwiftName: 'constraint(equalTo:constant:)'
+  - Selector: 'constraintGreaterThanOrEqualToAnchor:'
+    MethodKind: Instance
+    SwiftName: 'constraint(greaterThanOrEqualTo:)'
+  - Selector: 'constraintGreaterThanOrEqualToAnchor:constant:'
+    MethodKind: Instance
+    SwiftName: 'constraint(greaterThanOrEqualTo:constant:)'
+  - Selector: 'constraintLessThanOrEqualToAnchor:'
+    MethodKind: Instance
+    SwiftName: 'constraint(lessThanOrEqualTo:)'
+  - Selector: 'constraintLessThanOrEqualToAnchor:constant:'
+    MethodKind: Instance
+    SwiftName: 'constraint(lessThanOrEqualTo:constant:)'
+- Name: NSLayoutDimension
+  Methods:
+  - Selector: 'constraintEqualToConstant:'
+    MethodKind: Instance
+    SwiftName: 'constraint(equalToConstant:)'
+  - Selector: 'constraintGreaterThanOrEqualToConstant:'
+    MethodKind: Instance
+    SwiftName: 'constraint(greaterThanOrEqualToConstant:)'
+  - Selector: 'constraintLessThanOrEqualToConstant:'
+    MethodKind: Instance
+    SwiftName: 'constraint(lessThanOrEqualToConstant:)'
+  - Selector: 'constraintEqualToAnchor:multiplier:'
+    MethodKind: Instance
+    SwiftName: 'constraint(equalTo:multiplier:)'
+  - Selector: 'constraintEqualToAnchor:multiplier:constant:'
+    MethodKind: Instance
+    SwiftName: 'constraint(equalTo:multiplier:constant:)'
+- Name: NSView
+  Methods:
+  - Selector: 'initWithFrame:'
+    MethodKind: Instance
+    NullabilityOfRet: N
+- Name: NSWindow
+  Properties:
+  # a String property `title` is in swift/overlay/AppKit (no bridging of NSString and String); this one is `__title`
+  - Name: title
+    PropertyKind: Instance
+    SwiftPrivate: true
+  Methods:
+  - Selector: 'initWithContentRect:styleMask:backing:defer:'
+    MethodKind: Instance
+    NullabilityOfRet: N
+Protocols:
+- Name: NSApplicationDelegate
+  Methods:
+  - Selector: 'applicationShouldTerminateAfterLastWindowClosed:'
+    MethodKind: Instance
+    SwiftName: 'applicationShouldTerminateAfterLastWindowClosed(_:)'
+Globals:
+- Name: NSApp
+  Nullability: N
+- Name: NSViewNoIntrinsicMetric
+  SwiftName: 'NSView.noIntrinsicMetric'

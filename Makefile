@@ -193,7 +193,7 @@ ifeq ($(RUNTIME),apple)
 SWIFT_RT_FLAGS := -Xcc -fobjc-runtime=macosx-10.12 -Xcc -fno-constant-cfstrings -Xcc -DCR_RUNTIME_APPLE=1
 # the Apple runtime names its classes OBJC_CLASS_$_Name, like the compiler does: no aliases
 SWIFT_ALIASES =
-SWIFT_EXAMPLES := hello-date hello-selector hello-subclass hello-appkit
+SWIFT_EXAMPLES := hello-date hello-selector hello-subclass hello-appkit sine-wave
 SWIFT_MODULES := Foundation ObjectiveC AppKit
 else
 SWIFT_RT_FLAGS := -Xcc -fobjc-runtime=gnustep-2.0
@@ -204,22 +204,29 @@ SWIFT_MODULES := Foundation ObjectiveC
 endif
 SWIFT_OBJC_FLAGS := -Xfrontend -enable-objc-interop $(SWIFT_RT_FLAGS) -Xcc -fobjc-arc -Xcc -fblocks \
 	-Xcc -I$(RT_DIR) -Xcc -IApeKitten -Xcc -I$(PREFIX)/include \
-	-Xcc -fmodule-map-file=swift/modules/module.modulemap
+	-Xcc -fmodule-map-file=swift/modules/module.modulemap -module-cache-path $(SWIFT_DIR)/modcache
 SWIFT_OVERLAY_OBJS := $(foreach m,$(SWIFT_MODULES),$(SWIFT_DIR)/$(m)Overlay.o)
 SWIFT_MODULE_FILES := $(foreach m,$(SWIFT_MODULES),$(SWIFT_DIR)/$(m).swiftmodule)
 
 $(SWIFT_DIR):
 	mkdir -p $(SWIFT_DIR)
 
+# The module cache of the Swift compiler (clang's precompiled modules) does not notice a change of an .apinotes file
+# (swift/modules/*.apinotes): the cache is emptied when one changes
+$(SWIFT_DIR)/modcache.stamp: $(wildcard swift/modules/*.apinotes) | $(SWIFT_DIR)
+	rm -rf $(SWIFT_DIR)/modcache
+	touch $@
+
 # The modules Foundation and ObjectiveC: the Swift overlay (swift/overlay/<module>) and, as the underlying clang
 # module, ApeKitten/Foundation and the runtime headers (swift/modules/module.modulemap)
 .SECONDEXPANSION:
-$(SWIFT_DIR)/%Overlay.o: $$(wildcard swift/overlay/$$*/*.swift) swift/modules/module.modulemap $(wildcard swift/modules/*.h) $(wildcard ApeKitten/Foundation/*.h) $(wildcard ApeKitten/AppKit/*.h) | $(SWIFT_DIR)
+$(SWIFT_DIR)/%Overlay.o: $$(wildcard swift/overlay/$$*/*.swift) swift/modules/module.modulemap $(wildcard swift/modules/*.h swift/modules/*.apinotes) $(wildcard ApeKitten/Foundation/*.h) $(wildcard ApeKitten/AppKit/*.h) $(SWIFT_DIR)/modcache.stamp | $(SWIFT_DIR)
 	$(SWIFTC) -emit-module -emit-module-path $(SWIFT_DIR)/$*.swiftmodule -c -parse-as-library \
 		-module-name $* -import-underlying-module -I $(SWIFT_DIR) $(SWIFT_OBJC_FLAGS) \
 		$(wildcard swift/overlay/$*/*.swift) -o $@
 $(SWIFT_MODULE_FILES): $(SWIFT_DIR)/%.swiftmodule: $(SWIFT_DIR)/%Overlay.o
-# the overlay of AppKit imports the one of Foundation
+# the overlay of Foundation imports the one of ObjectiveC, the overlay of AppKit the one of Foundation
+$(SWIFT_DIR)/FoundationOverlay.o: $(SWIFT_DIR)/ObjectiveC.swiftmodule
 $(SWIFT_DIR)/AppKitOverlay.o: $(SWIFT_DIR)/Foundation.swiftmodule
 
 $(SWIFT_DIR)/%.o: swift/examples/%/main.swift $(foreach m,$(SWIFT_MODULES),$(SWIFT_DIR)/$(m).swiftmodule)
@@ -254,6 +261,11 @@ swift-test-subclass: $(SWIFT_DIR)/hello-subclass
 swift-test-appkit: $(SWIFT_DIR)/hello-appkit
 	if [ -n "$$DISPLAY" ]; then ./$(SWIFT_DIR)/hello-appkit; else xvfb-run -a ./$(SWIFT_DIR)/hello-appkit; fi | tee $(SWIFT_DIR)/hello-appkit.out
 	diff -u swift/examples/hello-appkit/expected.txt $(SWIFT_DIR)/hello-appkit.out
+
+# swift/examples/sine-wave, the same source file as for macOS (never exits by itself: not part of swift-test)
+.PHONY: swift-run-sine-wave
+swift-run-sine-wave: $(SWIFT_DIR)/sine-wave
+	if [ -n "$$DISPLAY" ]; then ./$(SWIFT_DIR)/sine-wave; else xvfb-run -a ./$(SWIFT_DIR)/sine-wave; fi
 endif
 
 $(BUILD_DIR)/objc_runtime.o: $(RT_DIR)/objc_runtime.c | $(BUILD_DIR)

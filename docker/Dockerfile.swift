@@ -13,6 +13,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libgtk-4-dev \
     zlib1g-dev \
     xvfb \
+    scrot \
+    xdotool \
     make \
     pkg-config \
     && rm -rf /var/lib/apt/lists/*
