@@ -1346,12 +1346,40 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
     return _cr_convert_rect(self, view, rect);
 }
 
+/* The scale of the window the view is in, that of the main screen when it is in none */
+- (CGFloat)_backingScale {
+    NSWindow *win = self.window;
+    return win ? [win backingScaleFactor] : [[NSScreen mainScreen] backingScaleFactor];
+}
+
 - (NSSize)convertSizeToBacking:(NSSize)size {
-    return size;
+    CGFloat s = [self _backingScale];
+    return NSMakeSize(size.width * s, size.height * s);
 }
 
 - (NSSize)convertSizeFromBacking:(NSSize)size {
-    return size;
+    CGFloat s = [self _backingScale];
+    return NSMakeSize(size.width / s, size.height / s);
+}
+
+- (NSPoint)convertPointToBacking:(NSPoint)point {
+    CGFloat s = [self _backingScale];
+    return NSMakePoint(point.x * s, point.y * s);
+}
+
+- (NSPoint)convertPointFromBacking:(NSPoint)point {
+    CGFloat s = [self _backingScale];
+    return NSMakePoint(point.x / s, point.y / s);
+}
+
+- (NSRect)convertRectToBacking:(NSRect)rect {
+    CGFloat s = [self _backingScale];
+    return NSMakeRect(rect.origin.x * s, rect.origin.y * s, rect.size.width * s, rect.size.height * s);
+}
+
+- (NSRect)convertRectFromBacking:(NSRect)rect {
+    CGFloat s = [self _backingScale];
+    return NSMakeRect(rect.origin.x / s, rect.origin.y / s, rect.size.width / s, rect.size.height / s);
 }
 
 - (void)_applyRequestedSizeWidth:(int)w height:(int)h {
@@ -3646,6 +3674,8 @@ static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, 
     BOOL _keyNotified;             /* the last key window state the notifications told */
     BOOL _responderChosen;         /* -makeFirstResponder: was called (initialFirstResponder then does not apply) */
     BOOL _initialResponderDone;    /* initialFirstResponder was applied at the first show */
+    CGFloat _backingScaleOverride; /* tests: the scale this window reports (0: the real one) */
+    CGFloat _lastBackingScale;     /* the scale the observers were last told of (0: not asked yet) */
     /* Sheets of this window: the first one is attached, the others wait for their turn */
     NSMutableArray<_CRSheetEntry *> *_sheets;
     __weak NSWindow *_sheetParent; /* set while this window is attached to another one as its sheet */
@@ -3657,6 +3687,7 @@ static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, 
 - (void)_endAllSheets;
 - (void)_dismissAsSheet;
 - (void)_setFirstResponderInternal:(NSResponder *)responder;
+- (void)_backingScaleMayHaveChanged;
 - (void)_rebuildChrome;
 - (void)_rebuildMenuBar;
 - (void)_applyToolbarVisibility;
@@ -3911,6 +3942,15 @@ static void _cr_window_active_cb(GObject *object, GParamSpec *pspec, gpointer us
     [[NSNotificationCenter defaultCenter] postNotificationName:note.name object:win];
 }
 
+/* "notify::scale-factor" of the toplevel (both GTK versions emit it when the window gets another scale factor, for
+   instance on another monitor) */
+static void _cr_window_scale_factor_cb(GObject *object, GParamSpec *pspec, gpointer user_data) {
+    (void)object;
+    (void)pspec;
+    NSWindow *win = (__bridge NSWindow *)user_data;
+    if (win && win->_gtkWindow) [win _backingScaleMayHaveChanged];
+}
+
 /* The first responder follows the GTK focus (the NSView whose widget, or a widget inside it, has the focus), on both
    backends. The new first responder is not told twice: -makeFirstResponder: sets _changingFirstResponder while it
    moves the focus itself. */
@@ -4056,6 +4096,8 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
             gtk_window_set_resizable(GTK_WINDOW(_gtkWindow),
                                      (style & NSWindowStyleMaskResizable) ? TRUE : FALSE);
             g_signal_connect(_gtkWindow, "notify::is-active", G_CALLBACK(_cr_window_active_cb), (__bridge void *)self);
+            g_signal_connect(_gtkWindow, "notify::scale-factor", G_CALLBACK(_cr_window_scale_factor_cb), (__bridge void *)self);
+            _lastBackingScale = [self backingScaleFactor];
 #if CR_GTK == 4
             g_signal_connect(_gtkWindow, "notify::focus-widget", G_CALLBACK(_cr_window_focus_widget_cb), (__bridge void *)self);
             GtkEventController *keyEquivalents = gtk_event_controller_key_new();
@@ -4281,12 +4323,50 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
     return NSMakeRect(0, 0, w > 0 ? (CGFloat)w : _minSize.width, h > 0 ? (CGFloat)h : _minSize.height);
 }
 
+/* The scale factor of this window: the one the test asked for, else the one GTK gives the window (that of its
+   monitor, it follows the window to another monitor), else that of the main screen */
 - (CGFloat)backingScaleFactor {
+    if (_backingScaleOverride > 0.0) return _backingScaleOverride;
+    if (_CRBackingScaleOverride > 0.0) return _CRBackingScaleOverride;
+    if (_gtkWindow) return (CGFloat)_cr_gtk_widget_scale(_gtkWindow);
     return [[NSScreen mainScreen] backingScaleFactor];
 }
 
+/* The screen (monitor) the window is on, with the scale factor of the window */
 - (NSScreen *)screen {
-    return [NSScreen mainScreen];
+    return [NSScreen _screenForGtkWidget:_gtkWindow];
+}
+
+static void _cr_view_backing_changed(NSView *view) {
+    [view viewDidChangeBackingProperties];
+    [view setNeedsDisplay:YES];
+    for (NSView *sub in [view subviews]) _cr_view_backing_changed(sub);
+}
+
+/* The scale factor may have changed: when it did, tell the delegate, the observers and the views, which draw again.
+   The first call only remembers the scale. */
+- (void)_backingScaleMayHaveChanged {
+    CGFloat now = [self backingScaleFactor];
+    CGFloat old = _lastBackingScale;
+    _lastBackingScale = now;
+    if (old <= 0.0 || old == now) return;
+    NSNotification *note = [NSNotification notificationWithName:NSWindowDidChangeBackingPropertiesNotification
+                                                         object:self
+                                                       userInfo:@{ NSBackingPropertyOldScaleFactorKey : @(old) }];
+    id delegate = self.delegate;
+    SEL selector = @selector(windowDidChangeBackingProperties:);
+    if ([delegate respondsToSelector:selector]) {
+        IMP imp = class_getMethodImplementation(object_getClass(delegate), selector);
+        ((void (*)(id, SEL, id))(void *)imp)(delegate, selector, note);
+    }
+    [[NSNotificationCenter defaultCenter] postNotificationName:note.name object:self userInfo:note.userInfo];
+    if (_contentView) _cr_view_backing_changed(_contentView);
+}
+
+- (void)_setBackingScaleFactorOverride:(CGFloat)scale {
+    [self _backingScaleMayHaveChanged]; /* remember the scale before the change */
+    _backingScaleOverride = scale > 0.0 ? scale : 0.0;
+    [self _backingScaleMayHaveChanged];
 }
 
 - (NSWindow *)sheetParent {

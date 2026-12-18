@@ -88,6 +88,8 @@ NSString *const NSAppearanceNameDarkAqua = @"NSAppearanceNameDarkAqua";
 NSString *const NSWindowWillCloseNotification = @"NSWindowWillCloseNotification";
 NSString *const NSWindowDidBecomeKeyNotification = @"NSWindowDidBecomeKeyNotification";
 NSString *const NSWindowDidResignKeyNotification = @"NSWindowDidResignKeyNotification";
+NSString *const NSWindowDidChangeBackingPropertiesNotification = @"NSWindowDidChangeBackingPropertiesNotification";
+NSString *const NSBackingPropertyOldScaleFactorKey = @"NSBackingPropertyOldScaleFactorKey";
 NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChangeOcclusionStateNotification";
 NSString *const NSApplicationDidBecomeActiveNotification = @"NSApplicationDidBecomeActiveNotification";
 NSString *const NSApplicationDidResignActiveNotification = @"NSApplicationDidResignActiveNotification";
@@ -399,20 +401,31 @@ NSString *const NSControlTextDidEndEditingNotification = @"NSControlTextDidEndEd
     CGFloat _scale;
 }
 
-+ (NSScreen *)mainScreen {
+/* Tests: a scale which every screen and window without a scale of its own reports (0: the real one) */
+CGFloat _CRBackingScaleOverride = 0.0;
+
+/* The screen the widget's window is on (its monitor: geometry and scale factor); the primary monitor for NULL or for a
+   window which is not shown yet */
++ (NSScreen *)_screenForGtkWidget:(GtkWidget *)widget {
     NSScreen *s = [[NSScreen alloc] init];
     s->_frame = NSMakeRect(0, 0, 1920, 1080);
     s->_scale = 1.0;
-    GdkDisplay *disp = gdk_display_get_default();
-    if (disp) {
+    if (gdk_display_get_default()) {
         GdkRectangle geo;
         int scale = 1;
-        if (_cr_gtk_monitor_geometry(0, &geo, &scale)) {
+        BOOL ok = widget ? _cr_gtk_widget_monitor(widget, &geo, &scale) : _cr_gtk_monitor_geometry(0, &geo, &scale);
+        if (ok) {
             s->_frame = NSMakeRect(geo.x, geo.y, geo.width, geo.height);
             s->_scale = (CGFloat)scale;
         }
     }
     return s;
+}
+
+/* As in AppKit: the screen of the key window, the primary one when there is no window */
++ (NSScreen *)mainScreen {
+    NSWindow *key = _CRActiveWindow();
+    return [self _screenForGtkWidget:key ? [key _gtkWindowWidget] : NULL];
 }
 
 + (NSArray<NSScreen *> *)screens {
@@ -421,7 +434,10 @@ NSString *const NSControlTextDidEndEditingNotification = @"NSControlTextDidEndEd
 
 - (NSRect)frame { return _frame; }
 - (NSRect)visibleFrame { return _frame; }
-- (CGFloat)backingScaleFactor { return _scale > 0.0 ? _scale : 1.0; }
+- (CGFloat)backingScaleFactor {
+    if (_CRBackingScaleOverride > 0.0) return _CRBackingScaleOverride;
+    return _scale > 0.0 ? _scale : 1.0;
+}
 
 @end
 

@@ -111,6 +111,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_table_header.o \
 	$(BUILD_DIR)/test_api_gaps.o \
 	$(BUILD_DIR)/test_table_dnd.o \
+	$(BUILD_DIR)/test_hidpi.o \
 	$(BUILD_DIR)/test_metal.o \
 	$(BUILD_DIR)/test_main.o
 
@@ -244,6 +245,9 @@ $(BUILD_DIR)/test_cursors.o: tests/test_cursors.m tests/test_harness.h tests/gtk
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_gtk4_menu.o: tests/test_gtk4_menu.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_hidpi.o: tests/test_hidpi.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_gtk4_drop.o: tests/test_gtk4_drop.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)

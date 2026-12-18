@@ -243,7 +243,24 @@ extern NSEvent *_CRSetCurrentEvent(NSEvent *event); /* returns the previous one 
 - (NSCursor *)_cursorAtPoint:(NSPoint)point;
 @end
 
+/* Tests: a scale which every screen and window without a scale of its own reports (0: the real one). Setting it tells
+   nobody; -[NSWindow _setBackingScaleFactorOverride:] does. */
+extern CGFloat _CRBackingScaleOverride;
+
+@interface NSView (CRBacking)
+/* The scale factor of the window the view is in, that of the main screen for a view without a window */
+- (CGFloat)_backingScale;
+@end
+
+@interface NSScreen (CRInternal)
+/* The screen (monitor) the window of the widget is on; the primary one for NULL or a window which is not shown yet */
++ (NSScreen *)_screenForGtkWidget:(GtkWidget *)widget;
+@end
+
 @interface NSWindow (CRInternal)
+/* Tests: this window reports the scale (0: the real one) as if its monitor had it, and tells its views and observers
+   of the change as when it moves to another monitor */
+- (void)_setBackingScaleFactorOverride:(CGFloat)scale;
 - (GtkWidget *)_gtkWindowWidget;
 /* The pointer in window coordinates (the content view's origin, Y up); YES if it is over the window, NO if it is
    outside it or not known (the point is then still set when it is known) */

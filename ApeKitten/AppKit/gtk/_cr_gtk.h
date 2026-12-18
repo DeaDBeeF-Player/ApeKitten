@@ -1326,4 +1326,32 @@ static inline gboolean _cr_gtk_monitor_geometry(int i, GdkRectangle *rect, int *
     return TRUE;
 }
 
+/* The integer scale factor of the window (or any widget in it): 2 on a HiDPI display or with GDK_SCALE=2, 1 when the
+   widget is NULL. An unrealized toplevel answers with the scale of the primary monitor. */
+static inline int _cr_gtk_widget_scale(GtkWidget *widget) {
+    if (!widget) return 1;
+    int scale = gtk_widget_get_scale_factor(widget);
+    return scale > 0 ? scale : 1;
+}
+
+/* The geometry (logical coordinates of the display) and the scale factor of the monitor the widget's window is on;
+   the primary monitor for a window which is not shown yet. FALSE if there is no monitor. */
+static inline gboolean _cr_gtk_widget_monitor(GtkWidget *widget, GdkRectangle *rect, int *scale) {
+    GdkDisplay *disp = gdk_display_get_default();
+    if (!disp) return FALSE;
+    GdkMonitor *mon = NULL;
+#if CR_GTK == 3
+    GdkWindow *window = widget ? gtk_widget_get_window(widget) : NULL;
+    if (window) mon = gdk_display_get_monitor_at_window(disp, window);
+#else
+    GtkNative *native = widget ? gtk_widget_get_native(widget) : NULL;
+    GdkSurface *surface = native ? gtk_native_get_surface(native) : NULL;
+    if (surface) mon = gdk_display_get_monitor_at_surface(disp, surface);
+#endif
+    if (!mon) return _cr_gtk_monitor_geometry(0, rect, scale);
+    gdk_monitor_get_geometry(mon, rect);
+    if (scale) *scale = gdk_monitor_get_scale_factor(mon);
+    return TRUE;
+}
+
 #endif /* APEKITTEN_CR_GTK_H */

@@ -387,6 +387,10 @@ extern NSString *const NSAppearanceNameDarkAqua;
 extern NSString *const NSWindowWillCloseNotification;
 extern NSString *const NSWindowDidBecomeKeyNotification;
 extern NSString *const NSWindowDidResignKeyNotification;
+/* The window's scale factor changed (it moved to a monitor with another scale); the userInfo has the old factor
+   (NSNumber) under NSBackingPropertyOldScaleFactorKey */
+extern NSString *const NSWindowDidChangeBackingPropertiesNotification;
+extern NSString *const NSBackingPropertyOldScaleFactorKey;
 extern NSString *const NSWindowDidChangeOcclusionStateNotification;
 extern NSString *const NSApplicationDidBecomeActiveNotification;
 extern NSString *const NSApplicationDidResignActiveNotification;
@@ -405,6 +409,7 @@ extern NSString *const NSControlTextDidEndEditingNotification;
 - (void)windowDidResize:(NSNotification *)notification;
 - (void)windowDidBecomeKey:(NSNotification *)notification;
 - (void)windowDidResignKey:(NSNotification *)notification;
+- (void)windowDidChangeBackingProperties:(NSNotification *)notification;
 @end
 
 @protocol NSTextFieldDelegate <NSObject>

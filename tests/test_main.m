@@ -92,6 +92,8 @@ extern int run_gtk4_startup_scenario(void);
 extern void run_table_header_tests(void);
 extern void run_api_gaps_tests(void);
 extern void run_table_dnd_tests(void);
+extern void run_hidpi_tests(void);
+extern int run_hidpi_scenario(void);
 extern int run_sigterm_scenario(const char *name);
 extern void run_image_drawing_tests(void);
 extern void run_pdf_tests(void);
@@ -134,6 +136,7 @@ static const TestSuite g_suites[] = {
     { "tableheader", 0, run_table_header_tests },
     { "apigaps", 0, run_api_gaps_tests },
     { "tablednd", 0, run_table_dnd_tests },
+    { "hidpi", 0, run_hidpi_tests },
     { "pdf", 1, run_pdf_tests },
     { "pdfcg", 1, run_pdfcg_tests },
     { "nsimagepdf", 0, run_nsimagepdf_tests },
@@ -175,6 +178,12 @@ int main(int argc, const char *argv[]) {
     if (argc > 1 && strncmp(argv[1], "--sigterm-scenario=", 19) == 0) {
         @autoreleasepool {
             return run_sigterm_scenario(argv[1] + 19);
+        }
+    }
+    /* tests/test_hidpi.m: a window under GDK_SCALE, in a process of its own */
+    if (argc > 1 && strcmp(argv[1], "--hidpi-scenario") == 0) {
+        @autoreleasepool {
+            return run_hidpi_scenario();
         }
     }
 #if CR_GTK == 4

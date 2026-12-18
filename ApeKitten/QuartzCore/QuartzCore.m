@@ -43,16 +43,37 @@ BOOL _cr_layer_painting = NO;
 
 @protocol _CRLayerHost <NSObject>
 - (void)setNeedsDisplay:(BOOL)flag;
+@optional
+- (CGFloat)_backingScale;
 @end
 
 @implementation CALayer {
     __weak CALayer *_superlayer;
     NSMutableArray *_sublayers;
     __weak id _hostView;
+    BOOL _contentsScaleSet; /* the program set a scale: until then the layer follows the scale of its view's window */
     id _backgroundColorObject, _borderColorObject, _shadowColorObject;
 }
 
 - (void)_setHostView:(id)view { _hostView = view; }
+
+@synthesize contentsScale = _contentsScale;
+
+/* The scale of the window the layer's view is in (2 on a HiDPI display) unless a scale was set; 1 without a view */
+- (CGFloat)contentsScale {
+    if (_contentsScaleSet) return _contentsScale;
+    CALayer *root = self;
+    while (root->_superlayer) root = root->_superlayer;
+    id<_CRLayerHost> host = root->_hostView;
+    if (host && [host respondsToSelector:@selector(_backingScale)]) return [host _backingScale];
+    return _contentsScale;
+}
+
+- (void)setContentsScale:(CGFloat)scale {
+    _contentsScale = scale;
+    _contentsScaleSet = YES;
+    [self _invalidate];
+}
 - (id)_backgroundColorObject { return _backgroundColorObject; }
 - (id)_borderColorObject { return _borderColorObject; }
 - (id)_shadowColorObject { return _shadowColorObject; }

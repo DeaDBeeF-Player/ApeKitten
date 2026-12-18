@@ -154,6 +154,10 @@ typedef NSString *NSUserInterfaceItemIdentifier;
 - (NSRect)convertRect:(NSRect)rect toView:(NSView *)view;
 - (NSSize)convertSizeToBacking:(NSSize)size;
 - (NSSize)convertSizeFromBacking:(NSSize)size;
+- (NSPoint)convertPointToBacking:(NSPoint)point;
+- (NSPoint)convertPointFromBacking:(NSPoint)point;
+- (NSRect)convertRectToBacking:(NSRect)rect;
+- (NSRect)convertRectFromBacking:(NSRect)rect;
 - (void)registerForDraggedTypes:(NSArray<NSPasteboardType> *)newTypes;
 - (void)unregisterDraggedTypes;
 - (NSDraggingSession *)beginDraggingSessionWithItems:(NSArray<NSDraggingItem *> *)items
