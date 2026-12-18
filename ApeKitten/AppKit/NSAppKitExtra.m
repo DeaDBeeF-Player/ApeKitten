@@ -426,6 +426,11 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
         gtk_label_set_max_width_chars(GTK_LABEL(widget), 1);
     }
     gtk_widget_set_visible(widget, col.hidden ? FALSE : TRUE);
+    if (gtk_widget_get_parent(widget) == _headerBox) {
+        /* a thin line after every title but the last shown one, as AppKit's header cells are separated */
+        if (!col.hidden && !fills) _cr_gtk_add_class(widget, "cr-th-sep");
+        else _cr_gtk_remove_class(widget, "cr-th-sep");
+    }
     g_object_set_data(G_OBJECT(widget), "cr-col", GUINT_TO_POINTER((guint)index + 1));
 }
 

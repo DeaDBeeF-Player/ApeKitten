@@ -45,6 +45,9 @@ static void _cr_install_default_style(void) {
         "entry.search { border-radius: 9999px; }\n"
         "button.cr-alert-button { min-height: 28px; border-radius: 9999px; }\n"
         ".cr-table-header { background-color: @theme_base_color; padding: 3px 6px; }\n"
+        /* the line between two header cells: drawn inside the right edge of the title (no layout change), in the
+           colour of NSColor.separatorColor (the text colour 16% over the background) */
+        ".cr-table-header label.cr-th-sep { box-shadow: inset -1px 0 0 0 alpha(currentColor, 0.16); }\n"
         "list.cr-striped { background-color: @theme_base_color; }\n"
         "list.cr-striped > row:nth-child(odd) { background-color: @theme_base_color; }\n"
         "list.cr-striped > row:nth-child(even) { background-color: alpha(currentColor, 0.04); }\n"
