@@ -19,6 +19,8 @@ the platform: the `Foundation` and `ObjectiveC` modules, and an Objective-C runt
   `Data`, `Date`, `URL`, `UUID`, `Calendar`, `Codable` and the rest are the swift-foundation value types. They do not
   depend on Objective-C. The Objective-C classes (`NSString`, `NSObject`, ...) come from ApeKitten.
   swift-corelibs-foundation (the toolchain's own `Foundation` with its own `NSObject` and `NSString`) is not used.
+- `swift/overlay/ObjectiveC/`: the Swift module `ObjectiveC` (clang module: the runtime headers). It defines
+  `Selector`, which the compiler needs for `#selector` and maps `SEL` to.
 - `runtime/swift_interop.c`: what Swift's code generator expects from the runtimes (see the file):
   - `objc_opt_self`, `objc_alloc`, `objc_allocWithZone`;
   - `swift_getObjCClassMetadata` and `swift_getObjCClassFromMetadata` (the Swift metadata of an Objective-C class is
@@ -39,9 +41,10 @@ the platform: the `Foundation` and `ObjectiveC` modules, and an Objective-C runt
 
 ## Not done yet
 
-- `#selector` needs a Swift module `ObjectiveC` with a `Selector` type.
-- Subclasses of Objective-C classes written in Swift (the compiler emits class metadata in the `gnustep-2.0` layout;
-  nothing has been tried at run time).
+- Subclasses of Objective-C classes written in Swift do not link: the compiler emits Apple's class layout
+  (`OBJC_METACLASS_$_NSObject`, `_objc_empty_cache`, `objc_msgSendSuper2`), not this runtime's `gnustep-2.0` layout.
+  Either the runtime learns that layout, or classes are made at run time (`objc_allocateClassPair`, `class_addMethod`)
+  with Swift closures as the implementations.
 - Bridging `String`, `Array`, `Dictionary`, `Data`, `Date` and `URL` to and from the Objective-C classes.
   ApeKitten's Foundation has no `NSDate`.
 - AppKit.

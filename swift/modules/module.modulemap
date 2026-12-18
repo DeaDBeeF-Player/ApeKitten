@@ -1,5 +1,11 @@
-/* ApeKitten's Foundation as the clang module of the Swift module Foundation (see swift/overlay/Foundation). */
+/* ApeKitten's Foundation as the clang module of the Swift module Foundation (see swift/overlay/Foundation), and the
+ * runtime as the clang module of the Swift module ObjectiveC (swift/overlay/ObjectiveC). */
 module Foundation {
     header "../../ApeKitten/Foundation/Foundation.h"
+    export *
+}
+
+module ObjectiveC {
+    header "ObjectiveC.h"
     export *
 }

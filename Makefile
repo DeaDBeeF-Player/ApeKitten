@@ -156,25 +156,30 @@ SWIFT_DIR := $(BUILD_DIR)/swift
 SWIFT_OBJC_FLAGS := -Xfrontend -enable-objc-interop -Xcc -fobjc-runtime=gnustep-2.0 -Xcc -fobjc-arc -Xcc -fblocks \
 	-Xcc -Iruntime -Xcc -IApeKitten -Xcc -I$(PREFIX)/include \
 	-Xcc -fmodule-map-file=swift/modules/module.modulemap
-SWIFT_EXAMPLES := hello-date
+SWIFT_EXAMPLES := hello-date hello-selector
+SWIFT_MODULES := Foundation ObjectiveC
+SWIFT_OVERLAY_OBJS := $(foreach m,$(SWIFT_MODULES),$(SWIFT_DIR)/$(m)Overlay.o)
+SWIFT_MODULE_FILES := $(foreach m,$(SWIFT_MODULES),$(SWIFT_DIR)/$(m).swiftmodule)
 
 $(SWIFT_DIR):
 	mkdir -p $(SWIFT_DIR)
 
-# The module Foundation: the Swift overlay and, as its underlying clang module, ApeKitten/Foundation
-$(SWIFT_DIR)/FoundationOverlay.o: $(wildcard swift/overlay/Foundation/*.swift) swift/modules/module.modulemap $(wildcard ApeKitten/Foundation/*.h) | $(SWIFT_DIR)
-	$(SWIFTC) -emit-module -emit-module-path $(SWIFT_DIR)/Foundation.swiftmodule -c -parse-as-library \
-		-module-name Foundation -import-underlying-module $(SWIFT_OBJC_FLAGS) \
-		$(wildcard swift/overlay/Foundation/*.swift) -o $@
-$(SWIFT_DIR)/Foundation.swiftmodule: $(SWIFT_DIR)/FoundationOverlay.o
+# The modules Foundation and ObjectiveC: the Swift overlay (swift/overlay/<module>) and, as the underlying clang
+# module, ApeKitten/Foundation and the runtime headers (swift/modules/module.modulemap)
+.SECONDEXPANSION:
+$(SWIFT_DIR)/%Overlay.o: $$(wildcard swift/overlay/$$*/*.swift) swift/modules/module.modulemap $(wildcard swift/modules/*.h) $(wildcard ApeKitten/Foundation/*.h) | $(SWIFT_DIR)
+	$(SWIFTC) -emit-module -emit-module-path $(SWIFT_DIR)/$*.swiftmodule -c -parse-as-library \
+		-module-name $* -import-underlying-module $(SWIFT_OBJC_FLAGS) \
+		$(wildcard swift/overlay/$*/*.swift) -o $@
+$(SWIFT_MODULE_FILES): $(SWIFT_DIR)/%.swiftmodule: $(SWIFT_DIR)/%Overlay.o
 
-$(SWIFT_DIR)/%.o: swift/examples/%/main.swift $(SWIFT_DIR)/Foundation.swiftmodule
+$(SWIFT_DIR)/%.o: swift/examples/%/main.swift $(foreach m,$(SWIFT_MODULES),$(SWIFT_DIR)/$(m).swiftmodule)
 	$(SWIFTC) -c -I $(SWIFT_DIR) $(SWIFT_OBJC_FLAGS) $< -o $@
 
 # Swift refers to a class as OBJC_CLASS_$_Name, this runtime names it ._OBJC_CLASS_Name: an alias for every class.
 # lld, because ld.gold gives the alias an address which is not relocated in a position independent executable.
-$(SWIFT_DIR)/%: $(SWIFT_DIR)/%.o $(SWIFT_DIR)/FoundationOverlay.o $(APEKITTEN_LIB) $(BUILD_DIR)/libobjc.a
-	$(SWIFTC) -use-ld=lld -L$(BUILD_DIR) $< $(SWIFT_DIR)/FoundationOverlay.o \
+$(SWIFT_DIR)/%: $(SWIFT_DIR)/%.o $(SWIFT_OVERLAY_OBJS) $(APEKITTEN_LIB) $(BUILD_DIR)/libobjc.a
+	$(SWIFTC) -use-ld=lld -L$(BUILD_DIR) $< $(SWIFT_OVERLAY_OBJS) \
 		$$(nm -g $(APEKITTEN_LIB) 2>/dev/null | sed -n 's/.* D \.\(_OBJC_CLASS_\(.*\)\)$$/-Xlinker --defsym=OBJC_CLASS_$$_\2=.\1/p') \
 		-Xlinker --whole-archive $(APEKITTEN_LIB) -Xlinker --no-whole-archive \
 		$(shell pkg-config --libs $(GTK_PC)) -L$(PREFIX)/lib -Xlinker -rpath -Xlinker $(PREFIX)/lib -ldispatch -lBlocksRuntime -lcurl -lz -o $@
@@ -183,6 +188,8 @@ swift-test: $(addprefix $(SWIFT_DIR)/,$(SWIFT_EXAMPLES))
 	./$(SWIFT_DIR)/hello-date | tee $(SWIFT_DIR)/hello-date.out
 	grep -q '^Date from swift-foundation: 978307200.0$$' $(SWIFT_DIR)/hello-date.out
 	grep -q '^NSString from ApeKitten Foundation: HELLO FROM APEKITTEN 20$$' $(SWIFT_DIR)/hello-date.out
+	./$(SWIFT_DIR)/hello-selector | tee $(SWIFT_DIR)/hello-selector.out
+	grep -q '^responds: true false$$' $(SWIFT_DIR)/hello-selector.out
 
 $(BUILD_DIR)/objc_runtime.o: runtime/objc_runtime.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
