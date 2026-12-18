@@ -26,6 +26,17 @@ extern GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *ret
 extern void _CRDisconnectWidgetSignals(GtkWidget *widget, gpointer data);
 extern void _CRDisconnectWidgetTreeSignals(GtkWidget *widget, gpointer data);
 
+/* -[NSWorkspace activateFileViewerSelectingURLs:] (NSAppKitExtra.m): shows the items in the file manager.
+   `call` asks the file manager for it (the D-Bus call org.freedesktop.FileManager1.ShowItems when nil) with the URIs of
+   all the file URLs, and tells the reply block whether it worked, now or later; when it did not, `open` (the default
+   handler when nil) gets the URI of the folder to open: the parent folder of the first item, or the item itself when it
+   is a folder. Both blocks are injectable for the tests. */
+extern void _CRWorkspaceShowItems(NSArray<NSURL *> *urls,
+                                  void (^call)(NSArray<NSString *> *uris, void (^reply)(BOOL ok)),
+                                  void (^open)(NSString *uri));
+/* The production `call` of the above: the session bus, 2 second timeout, the reply on the main loop */
+extern void _CRWorkspaceDBusShowItems(NSArray<NSString *> *uris, void (^reply)(BOOL ok));
+
 /* What the items of a drag carry out to other programs (URIs, text) and the operations the source allows for a context:
    both backends build what the drag offers from them (NSView.m) */
 extern void _CRDragOutboundData(NSArray<NSDraggingItem *> *items, NSArray<NSString *> **uris, NSString **text);
