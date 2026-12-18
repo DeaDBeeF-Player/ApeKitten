@@ -10,6 +10,8 @@
 #import <AppKit/NSViewController.h>
 #import <AppKit/NSAlert.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 static const NSModalResponse NSModalResponseCancel = 0;
 static const NSModalResponse NSModalResponseOK = 1;
 static const NSModalResponse NSModalResponseStop = -1000; /* ended without an answer */
@@ -26,7 +28,7 @@ typedef NS_ENUM(NSInteger, NSPopoverBehavior) {
     NSPopoverBehaviorApplicationDefined = 0,
     NSPopoverBehaviorTransient = 1,
     NSPopoverBehaviorSemitransient = 2
-};
+} NS_SWIFT_NAME(NSPopover.Behavior);
 
 @interface NSPanel : NSWindow
 @property (nonatomic, assign, getter=isFloatingPanel) BOOL floatingPanel;
@@ -36,15 +38,15 @@ typedef NS_ENUM(NSInteger, NSPopoverBehavior) {
 
 @interface NSSavePanel : NSPanel
 @property (nonatomic, copy) NSString *nameFieldStringValue;
-@property (nonatomic, copy) NSString *prompt;
-@property (nonatomic, copy) NSString *message;
-@property (nonatomic, copy) NSArray<NSString *> *allowedFileTypes;
+@property (null_unspecified, nonatomic, copy) NSString *prompt;
+@property (null_unspecified, nonatomic, copy) NSString *message;
+@property (nullable, nonatomic, copy) NSArray<NSString *> *allowedFileTypes;
 @property (nonatomic, copy) NSArray *allowedContentTypes;
-@property (nonatomic, strong) NSURL *directoryURL;
+@property (nullable, nonatomic, strong) NSURL *directoryURL;
 @property (nonatomic, assign) BOOL canCreateDirectories;
 @property (nonatomic, assign, getter=isExtensionHidden) BOOL extensionHidden;
 @property (nonatomic, assign) BOOL allowsOtherFileTypes;
-@property (readonly, strong) NSURL *URL;
+@property (nullable, readonly, strong) NSURL *URL;
 + (NSSavePanel *)savePanel;
 - (NSModalResponse)runModal;
 - (void)beginSheetModalForWindow:(NSWindow *)sheetWindow completionHandler:(void (^)(NSModalResponse result))handler;
@@ -71,7 +73,7 @@ typedef NS_ENUM(NSInteger, NSPopoverBehavior) {
 @end
 
 @interface NSPopover : NSResponder
-@property (nonatomic, strong) NSViewController *contentViewController;
+@property (nullable, nonatomic, strong) NSViewController *contentViewController;
 /* ApplicationDefined (the default): stays until the app closes it. Transient: also closes on a click outside and on
    Escape. Semitransient: stays like ApplicationDefined, Escape closes it. */
 @property (nonatomic, assign) NSPopoverBehavior behavior;
@@ -82,19 +84,19 @@ typedef NS_ENUM(NSInteger, NSPopoverBehavior) {
 @property (nonatomic, assign) NSRect positioningRect;
 @property (nonatomic, assign) BOOL animates;
 @property (readonly, getter=isShown) BOOL shown;
-- (void)showRelativeToRect:(NSRect)positioningRect ofView:(NSView *)positioningView preferredEdge:(NSRectEdge)preferredEdge;
+- (void)showRelativeToRect:(NSRect)positioningRect ofView:(NSView *)positioningView preferredEdge:(NSRectEdge)preferredEdge NS_SWIFT_NAME(show(relativeTo:of:preferredEdge:));
 /* Closes the popover unless the delegate's popoverShouldClose: says no; -close closes it at once */
-- (void)performClose:(id)sender;
+- (void)performClose:(nullable id)sender;
 - (void)close;
 @end
 
 @interface NSColorPanel : NSPanel
 @property (nonatomic, strong) NSColor *color;
 @property (nonatomic, weak) id target;
-@property (nonatomic, assign) SEL action;
+@property (nullable, nonatomic, assign) SEL action;
 @property (nonatomic, assign) BOOL showsAlpha;
 + (NSColorPanel *)sharedColorPanel;
-- (void)orderFront:(id)sender;
+- (void)orderFront:(nullable id)sender;
 @end
 
 @interface NSWorkspace : NSObject
@@ -103,7 +105,9 @@ typedef NS_ENUM(NSInteger, NSPopoverBehavior) {
 - (NSImage *)iconForFileType:(NSString *)fileType;
 - (void)activateFileViewerSelectingURLs:(NSArray<NSURL *> *)fileURLs;
 - (void)recycleURLs:(NSArray<NSURL *> *)URLs
-  completionHandler:(void (^)(NSDictionary<NSURL *, NSURL *> *newURLs, NSError *error))handler;
+  completionHandler:(nullable void (^)(NSDictionary<NSURL *, NSURL *> *newURLs, NSError *error))handler;
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_APPKIT_NSPANELS_H */

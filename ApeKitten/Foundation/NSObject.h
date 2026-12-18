@@ -8,32 +8,35 @@
 
 #import <Foundation/NSObjCRuntime.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 typedef struct {
     unsigned long state;
-    id __unsafe_unretained *itemsPtr;
-    unsigned long *mutationsPtr;
+    id __unsafe_unretained _Nullable * _Nullable itemsPtr;
+    unsigned long * _Nullable mutationsPtr;
     unsigned long extra[5];
 } NSFastEnumerationState;
 
 @protocol NSFastEnumeration
 - (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state
-                                  objects:(id __unsafe_unretained [])buffer
+                                  objects:(id __unsafe_unretained _Nullable [_Nonnull])buffer
                                     count:(NSUInteger)len;
 @end
 
+NS_SWIFT_NAME(NSObjectProtocol)
 @protocol NSObject
-- (BOOL)isEqual:(id)object;
-- (BOOL)isNotEqualTo:(id)object;
+- (BOOL)isEqual:(nullable id)object;
+- (BOOL)isNotEqualTo:(nullable id)object;
 - (NSUInteger)hash;
-- (Class)class;
+- (null_unspecified Class)class NS_SWIFT_UNAVAILABLE("use 'type(of:)' instead");
 - (id)self;
 - (BOOL)isKindOfClass:(Class)aClass;
 - (BOOL)isMemberOfClass:(Class)aClass;
 - (BOOL)conformsToProtocol:(Protocol *)aProtocol;
-- (BOOL)respondsToSelector:(SEL)aSelector;
-- (id)performSelector:(SEL)aSelector withObject:(id)object;
-- (void)performSelectorOnMainThread:(SEL)aSelector withObject:(id)arg waitUntilDone:(BOOL)wait;
-- (NSString *)description;
+- (BOOL)respondsToSelector:(SEL _Null_unspecified)aSelector;
+- (null_unspecified id)performSelector:(SEL _Null_unspecified)aSelector withObject:(null_unspecified id)object;
+- (void)performSelectorOnMainThread:(SEL)aSelector withObject:(nullable id)arg waitUntilDone:(BOOL)wait;
+- (null_unspecified NSString *)description;
 @end
 
 NS_ROOT_CLASS
@@ -43,16 +46,18 @@ NS_ROOT_CLASS
 
 + (void)load;
 + (void)initialize;
-+ (instancetype)alloc;
-+ (instancetype)new;
-+ (Class)class;
++ (instancetype)alloc NS_SWIFT_UNAVAILABLE("use object initializers instead");
++ (instancetype)new NS_SWIFT_UNAVAILABLE("use object initializers instead");
++ (null_unspecified Class)class NS_SWIFT_UNAVAILABLE("use 'self' instead");
 + (BOOL)isSubclassOfClass:(Class)aClass;
 + (BOOL)conformsToProtocol:(Protocol *)aProtocol;
-- (instancetype)init;
-- (void)dealloc;
+- (instancetype)init NS_DESIGNATED_INITIALIZER;
+- (void)dealloc NS_SWIFT_UNAVAILABLE("use 'deinit' to define a de-initializer");
 - (id)copy;
 - (id)mutableCopy;
 
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_FOUNDATION_NSOBJECT_H */

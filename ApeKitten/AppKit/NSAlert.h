@@ -5,7 +5,9 @@
 
 #import <Foundation/Foundation.h>
 
-typedef NSInteger NSModalResponse;
+NS_ASSUME_NONNULL_BEGIN
+
+typedef NSInteger NSModalResponse NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(NSApplication.ModalResponse);
 
 enum {
     NSAlertFirstButtonReturn = 1000,
@@ -17,7 +19,7 @@ typedef NS_ENUM(NSUInteger, NSAlertStyle) {
     NSAlertStyleWarning = 0,
     NSAlertStyleInformational = 1,
     NSAlertStyleCritical = 2
-};
+} NS_SWIFT_NAME(NSAlert.Style);
 
 @class NSWindow;
 @class NSButton;
@@ -28,10 +30,12 @@ typedef NS_ENUM(NSUInteger, NSAlertStyle) {
 @property (copy) NSString *informativeText;
 @property NSAlertStyle alertStyle;
 @property (nonatomic, assign) BOOL showsSuppressionButton;
-@property (nonatomic, readonly, strong) NSButton *suppressionButton;
+@property (nullable, nonatomic, readonly, strong) NSButton *suppressionButton;
 
 - (id)addButtonWithTitle:(NSString *)title;
 - (NSModalResponse)runModal;
-- (void)beginSheetModalForWindow:(NSWindow *)sheetWindow completionHandler:(void (^)(NSModalResponse returnCode))handler;
+- (void)beginSheetModalForWindow:(NSWindow *)sheetWindow completionHandler:(nullable void (^)(NSModalResponse returnCode))handler;
 
 @end
+
+NS_ASSUME_NONNULL_END

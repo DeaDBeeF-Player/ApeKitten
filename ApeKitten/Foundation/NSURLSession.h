@@ -11,18 +11,23 @@
 #import <Foundation/NSError.h>
 #import <Foundation/NSURL.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 @class NSURLRequest;
 
+NS_SWIFT_NAME(URLResponse)
 @interface NSURLResponse : NSObject
-@property (readonly, strong) NSURL *URL;
-@property (readonly, copy) NSString *MIMEType;
+@property (nullable, readonly, strong) NSURL *URL;
+@property (nullable, readonly, copy) NSString *MIMEType;
 @end
 
+NS_SWIFT_NAME(URLSessionDataTask)
 @interface NSURLSessionDataTask : NSObject
 - (void)resume;
 - (void)cancel;
 @end
 
+NS_SWIFT_NAME(URLSession)
 @interface NSURLSession : NSObject
 
 + (NSURLSession *)sharedSession;
@@ -33,5 +38,7 @@
                             completionHandler:(void (^)(NSData *data, NSURLResponse *response, NSError *error))completionHandler;
 
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_FOUNDATION_NSURLSESSION_H */

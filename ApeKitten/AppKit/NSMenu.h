@@ -9,6 +9,8 @@
 #import <Foundation/Foundation.h>
 #import <AppKit/NSButton.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 @class NSMenu;
 @class NSEvent;
 @class NSView;
@@ -23,23 +25,23 @@
 @interface NSMenuItem : NSObject
 
 @property (nonatomic, copy) NSString *title;
-@property (nonatomic, copy) NSString *toolTip;
+@property (nullable, nonatomic, copy) NSString *toolTip;
 @property (nonatomic, weak) id target;
-@property (nonatomic, assign) SEL action;
+@property (nullable, nonatomic, assign) SEL action;
 @property (nonatomic, copy) NSString *keyEquivalent;
 @property (nonatomic, assign) NSUInteger keyEquivalentModifierMask;
 @property (nonatomic, assign) NSInteger tag;
 @property (nonatomic, assign) NSControlStateValue state;
 @property (nonatomic, assign, getter=isEnabled) BOOL enabled;
 @property (nonatomic, assign, getter=isHidden) BOOL hidden;
-@property (nonatomic, strong) NSImage *image;
-@property (nonatomic, strong) NSMenu *submenu;
+@property (nullable, nonatomic, strong) NSImage *image;
+@property (nullable, nonatomic, strong) NSMenu *submenu;
 @property (nonatomic, weak) NSMenu *menu;
-@property (nonatomic, strong) id representedObject;
+@property (nullable, nonatomic, strong) id representedObject;
 @property (readonly, getter=isSeparatorItem) BOOL separatorItem;
 
 + (NSMenuItem *)separatorItem;
-- (instancetype)initWithTitle:(NSString *)string action:(SEL)selector keyEquivalent:(NSString *)charCode;
+- (instancetype)initWithTitle:(NSString *)string action:(SEL _Nullable)selector keyEquivalent:(NSString *)charCode NS_DESIGNATED_INITIALIZER;
 
 @end
 
@@ -49,25 +51,27 @@
 @property (nonatomic, copy) NSString *toolTip;
 @property (nonatomic, weak) id<NSMenuDelegate> delegate;
 @property (nonatomic, assign) BOOL autoenablesItems;
-@property (nonatomic, strong) NSFont *font;
-@property (readonly, copy) NSArray<NSMenuItem *> *itemArray;
+@property (null_unspecified, nonatomic, strong) NSFont *font;
+@property (readonly, copy) NSArray<NSMenuItem *> *itemArray NS_SWIFT_NAME(items);
 
-- (instancetype)initWithTitle:(NSString *)title;
-- (void)addItem:(NSMenuItem *)newItem;
-- (NSMenuItem *)addItemWithTitle:(NSString *)string action:(SEL)selector keyEquivalent:(NSString *)charCode;
-- (NSMenuItem *)insertItemWithTitle:(NSString *)string action:(SEL)selector keyEquivalent:(NSString *)charCode atIndex:(NSInteger)index;
-- (void)insertItem:(NSMenuItem *)newItem atIndex:(NSInteger)index;
-- (void)removeItem:(NSMenuItem *)item;
+- (instancetype)initWithTitle:(NSString *)title NS_DESIGNATED_INITIALIZER;
+- (void)addItem:(NSMenuItem *)newItem NS_SWIFT_NAME(addItem(_:));
+- (NSMenuItem *)addItemWithTitle:(NSString *)string action:(SEL _Nullable)selector keyEquivalent:(NSString *)charCode;
+- (NSMenuItem *)insertItemWithTitle:(NSString *)string action:(SEL _Nullable)selector keyEquivalent:(NSString *)charCode atIndex:(NSInteger)index;
+- (void)insertItem:(NSMenuItem *)newItem atIndex:(NSInteger)index NS_SWIFT_NAME(insertItem(_:at:));
+- (void)removeItem:(NSMenuItem *)item NS_SWIFT_NAME(removeItem(_:));
 - (void)removeItemAtIndex:(NSInteger)index;
 - (void)removeAllItems;
 - (NSInteger)numberOfItems;
-- (NSMenuItem *)itemAtIndex:(NSInteger)index;
-- (NSMenuItem *)itemWithTag:(NSInteger)tag;
-- (NSMenuItem *)itemWithTitle:(NSString *)title;
+- (nullable NSMenuItem *)itemAtIndex:(NSInteger)index;
+- (nullable NSMenuItem *)itemWithTag:(NSInteger)tag;
+- (nullable NSMenuItem *)itemWithTitle:(NSString *)title;
 - (NSInteger)indexOfItem:(NSMenuItem *)item;
 
 + (void)popUpContextMenu:(NSMenu *)menu withEvent:(NSEvent *)event forView:(NSView *)view;
 
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_APPKIT_NSMENU_H */

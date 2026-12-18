@@ -10,6 +10,10 @@
 #import <stdlib.h>
 #import <string.h>
 
+/* The initializers here do not follow Apple's chain of designated initializers which the headers declare
+   (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
+#pragma clang diagnostic ignored "-Wobjc-designated-initializers"
+
 #ifdef CR_RUNTIME_APPLE
 /* clang compiles the literals @[] and @{} with -fobjc-runtime=macosx to a load of these two globals (Apple's
  * Foundation defines them). They are set after the classes are registered (the constructor of the runtime has

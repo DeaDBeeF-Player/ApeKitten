@@ -24,15 +24,17 @@
 
 /* --- Enums & Constants --- */
 
+NS_ASSUME_NONNULL_BEGIN
+
 typedef NS_OPTIONS(NSUInteger, NSAutoresizingMaskOptions) {
-    NSViewNotSizable    = 0,
-    NSViewMinXMargin    = 1 << 0,
-    NSViewWidthSizable  = 1 << 1,
-    NSViewMaxXMargin    = 1 << 2,
-    NSViewMinYMargin    = 1 << 3,
-    NSViewHeightSizable = 1 << 4,
-    NSViewMaxYMargin    = 1 << 5
-};
+    NSViewNotSizable NS_SWIFT_NAME(none) = 0,
+    NSViewMinXMargin NS_SWIFT_NAME(minXMargin) = 1 << 0,
+    NSViewWidthSizable NS_SWIFT_NAME(width) = 1 << 1,
+    NSViewMaxXMargin NS_SWIFT_NAME(maxXMargin) = 1 << 2,
+    NSViewMinYMargin NS_SWIFT_NAME(minYMargin) = 1 << 3,
+    NSViewHeightSizable NS_SWIFT_NAME(height) = 1 << 4,
+    NSViewMaxYMargin NS_SWIFT_NAME(maxYMargin) = 1 << 5
+} NS_SWIFT_NAME(NSView.AutoresizingMask);
 
 typedef NS_ENUM(NSUInteger, NSLineBreakMode) {
     NSLineBreakByWordWrapping = 0,
@@ -59,12 +61,12 @@ typedef NS_ENUM(NSUInteger, NSBezelStyle) {
     NSBezelStyleSmallSquare = 10,
     NSBezelStyleTexturedRounded = 11,
     NSBezelStyleInline = 15
-};
+} NS_SWIFT_NAME(NSButton.BezelStyle);
 
 typedef NS_ENUM(NSUInteger, NSTextFieldBezelStyle) {
     NSTextFieldSquareBezel = 0,
     NSTextFieldRoundedBezel = 1
-};
+} NS_SWIFT_NAME(NSTextField.BezelStyle);
 
 typedef NS_ENUM(NSUInteger, NSCellImagePosition) {
     NSNoImage = 0,
@@ -74,7 +76,7 @@ typedef NS_ENUM(NSUInteger, NSCellImagePosition) {
     NSImageBelow = 4,
     NSImageAbove = 5,
     NSImageOverlaps = 6
-};
+} NS_SWIFT_NAME(NSControl.ImagePosition);
 
 typedef NS_ENUM(NSUInteger, NSCompositingOperation) {
     NSCompositingOperationClear = 0,
@@ -86,25 +88,25 @@ typedef NS_ENUM(NSUInteger, NSSegmentSwitchTracking) {
     NSSegmentSwitchTrackingSelectOne = 0,
     NSSegmentSwitchTrackingSelectAny = 1,
     NSSegmentSwitchTrackingMomentary = 2
-};
+} NS_SWIFT_NAME(NSSegmentedControl.SwitchTracking);
 
 typedef NS_ENUM(NSInteger, NSSegmentStyle) {
     NSSegmentStyleAutomatic = 0,
     NSSegmentStyleRounded = 1,
     NSSegmentStyleSmallSquare = 6
-};
+} NS_SWIFT_NAME(NSSegmentedControl.Style);
 
 typedef NS_ENUM(NSInteger, NSSegmentDistribution) {
     NSSegmentDistributionFit = 0,
     NSSegmentDistributionFill = 1,
     NSSegmentDistributionFillEqually = 2
-};
+} NS_SWIFT_NAME(NSSegmentedControl.Distribution);
 
 typedef NS_OPTIONS(NSUInteger, NSTableColumnResizingOptions) {
     NSTableColumnNoResizing = 0,
     NSTableColumnAutoresizingMask = 1 << 0,
     NSTableColumnUserResizingMask = 1 << 1
-};
+} NS_SWIFT_NAME(NSTableColumn.ResizingOptions);
 
 typedef NS_ENUM(NSInteger, NSTableViewRowSizeStyle) {
     NSTableViewRowSizeStyleDefault = -1,
@@ -112,7 +114,7 @@ typedef NS_ENUM(NSInteger, NSTableViewRowSizeStyle) {
     NSTableViewRowSizeStyleSmall = 1,
     NSTableViewRowSizeStyleMedium = 2,
     NSTableViewRowSizeStyleLarge = 3
-};
+} NS_SWIFT_NAME(NSTableView.RowSizeStyle);
 
 typedef NS_ENUM(NSUInteger, NSTableViewColumnAutoresizingStyle) {
     NSTableViewNoColumnAutoresizing = 0,
@@ -121,37 +123,37 @@ typedef NS_ENUM(NSUInteger, NSTableViewColumnAutoresizingStyle) {
     NSTableViewReverseSequentialColumnAutoresizingStyle = 3,
     NSTableViewLastColumnOnlyAutoresizingStyle = 4,
     NSTableViewFirstColumnOnlyAutoresizingStyle = 5
-};
+} NS_SWIFT_NAME(NSTableView.ColumnAutoresizingStyle);
 
 typedef NS_ENUM(NSInteger, NSTableViewStyle) {
     NSTableViewStyleAutomatic = 0,
     NSTableViewStyleFullWidth = 1,
     NSTableViewStyleInset = 2
-};
+} NS_SWIFT_NAME(NSTableView.Style);
 
 typedef NS_OPTIONS(NSUInteger, NSTableViewAnimationOptions) {
     NSTableViewAnimationEffectNone = 0,
     NSTableViewAnimationSlideUp = 0x10,
     NSTableViewAnimationSlideDown = 0x20
-};
+} NS_SWIFT_NAME(NSTableView.AnimationOptions);
 
 typedef NS_ENUM(NSInteger, NSSplitViewDividerStyle) {
     NSSplitViewDividerStyleThick = 1,
     NSSplitViewDividerStyleThin = 2,
     NSSplitViewDividerStylePaneSplitter = 3
-};
+} NS_SWIFT_NAME(NSSplitView.DividerStyle);
 
 typedef NS_ENUM(NSInteger, NSTableViewSelectionHighlightStyle) {
     NSTableViewSelectionHighlightStyleNone = -1,
     NSTableViewSelectionHighlightStyleRegular = 0,
     NSTableViewSelectionHighlightStyleSourceList = 1
-};
+} NS_SWIFT_NAME(NSTableView.SelectionHighlightStyle);
 
 typedef NS_ENUM(NSUInteger, NSTabViewBorderType) {
     NSTabViewBorderTypeNone = 0,
     NSTabViewBorderTypeLine = 1,
     NSTabViewBorderTypeBezel = 2
-};
+} NS_SWIFT_NAME(NSTabView.TabViewBorderType);
 
 typedef NS_ENUM(NSUInteger, NSTabPosition) {
     NSTabPositionNone = 0,
@@ -159,7 +161,7 @@ typedef NS_ENUM(NSUInteger, NSTabPosition) {
     NSTabPositionLeft = 2,
     NSTabPositionBottom = 3,
     NSTabPositionRight = 4
-};
+} NS_SWIFT_NAME(NSTabView.TabPosition);
 
 typedef NS_ENUM(NSInteger, NSDraggingFormation) {
     NSDraggingFormationDefault = 0,
@@ -171,7 +173,7 @@ typedef NS_ENUM(NSInteger, NSStackViewDistribution) {
     NSStackViewDistributionFill = 0,
     NSStackViewDistributionFillEqually = 1,
     NSStackViewDistributionFillProportionally = 2
-};
+} NS_SWIFT_NAME(NSStackView.Distribution);
 
 typedef NS_ENUM(NSInteger, NSGridCellPlacement) {
     NSGridCellPlacementInherited = 0,
@@ -182,55 +184,55 @@ typedef NS_ENUM(NSInteger, NSGridCellPlacement) {
     NSGridCellPlacementBottom = 3,
     NSGridCellPlacementCenter = 4,
     NSGridCellPlacementFill = 5
-};
+} NS_SWIFT_NAME(NSGridCell.Placement);
 
 typedef NS_ENUM(NSInteger, NSGridRowAlignment) {
     NSGridRowAlignmentInherited = 0,
     NSGridRowAlignmentNone = 1,
     NSGridRowAlignmentFirstBaseline = 2,
     NSGridRowAlignmentLastBaseline = 3
-};
+} NS_SWIFT_NAME(NSGridRow.Alignment);
 
 typedef NS_ENUM(NSInteger, NSViewLayerContentsRedrawPolicy) {
     NSViewLayerContentsRedrawNever = 0,
     NSViewLayerContentsRedrawOnSetNeedsDisplay = 1,
     NSViewLayerContentsRedrawDuringViewResize = 2
-};
+} NS_SWIFT_NAME(NSView.LayerContentsRedrawPolicy);
 
 typedef NS_ENUM(NSInteger, NSVisualEffectMaterial) {
     NSVisualEffectMaterialAppearanceBased = 0,
     NSVisualEffectMaterialHUDWindow = 13
-};
+} NS_SWIFT_NAME(NSVisualEffectView.Material);
 
 typedef NS_ENUM(NSInteger, NSVisualEffectBlendingMode) {
     NSVisualEffectBlendingModeBehindWindow = 0,
     NSVisualEffectBlendingModeWithinWindow = 1
-};
+} NS_SWIFT_NAME(NSVisualEffectView.BlendingMode);
 
 typedef NS_ENUM(NSInteger, NSVisualEffectState) {
     NSVisualEffectStateFollowsWindowActiveState = 0,
     NSVisualEffectStateActive = 1,
     NSVisualEffectStateInactive = 2
-};
+} NS_SWIFT_NAME(NSVisualEffectView.State);
 
 typedef NS_ENUM(NSUInteger, NSControlSize) {
     NSControlSizeRegular = 0,
     NSControlSizeSmall = 1,
     NSControlSizeMini = 2
-};
+} NS_SWIFT_NAME(NSControl.ControlSize);
 
 typedef NS_ENUM(NSUInteger, NSToolbarDisplayMode) {
     NSToolbarDisplayModeDefault = 0,
     NSToolbarDisplayModeIconAndLabel = 1,
     NSToolbarDisplayModeIconOnly = 2,
     NSToolbarDisplayModeLabelOnly = 3
-};
+} NS_SWIFT_NAME(NSToolbar.DisplayMode);
 
 typedef NS_ENUM(NSUInteger, NSToolbarSizeMode) {
     NSToolbarSizeModeDefault = 0,
     NSToolbarSizeModeRegular = 1,
     NSToolbarSizeModeSmall = 2
-};
+} NS_SWIFT_NAME(NSToolbar.SizeMode);
 
 typedef NS_ENUM(NSInteger, NSTitlebarSeparatorStyle) {
     NSTitlebarSeparatorStyleAutomatic = 0,
@@ -242,13 +244,13 @@ typedef NS_ENUM(NSInteger, NSWindowOrderingMode) {
     NSWindowAbove = 1,
     NSWindowBelow = -1,
     NSWindowOut = 0
-};
+} NS_SWIFT_NAME(NSWindow.OrderingMode);
 
 typedef NS_ENUM(NSUInteger, NSWindowButton) {
     NSWindowCloseButton = 0,
     NSWindowMiniaturizeButton = 1,
     NSWindowZoomButton = 2
-};
+} NS_SWIFT_NAME(NSWindow.ButtonType);
 
 typedef NS_ENUM(NSInteger, NSLayoutAttribute) {
     NSLayoutAttributeLeft = 1,
@@ -263,7 +265,7 @@ typedef NS_ENUM(NSInteger, NSLayoutAttribute) {
     NSLayoutAttributeCenterY = 10,
     NSLayoutAttributeLastBaseline = 11,
     NSLayoutAttributeFirstBaseline = 12
-};
+} NS_SWIFT_NAME(NSLayoutConstraint.Attribute);
 
 typedef NS_OPTIONS(NSUInteger, NSTrackingAreaOptions) {
     NSTrackingMouseEnteredAndExited = 0x01,
@@ -272,13 +274,7 @@ typedef NS_OPTIONS(NSUInteger, NSTrackingAreaOptions) {
     NSTrackingActiveInActiveApp     = 0x40,
     NSTrackingActiveAlways          = 0x80,
     NSTrackingInVisibleRect         = 0x200
-};
-
-enum {
-    NSWindowStyleMaskUtilityWindow      = 1 << 4,
-    NSWindowStyleMaskNonactivatingPanel = 1 << 7,
-    NSWindowStyleMaskFullSizeContentView = 1 << 15
-};
+} NS_SWIFT_NAME(NSTrackingArea.Options);
 
 enum {
     NSUpArrowFunctionKey    = 0xF700,
@@ -300,112 +296,112 @@ extern NSString *NSFileTypeForHFSTypeCode(uint32_t hfsFileTypeCode);
 static const NSEventModifierFlags NSEventModifierFlagDeviceIndependentFlagsMask = 0xffff0000UL;
 static const NSUInteger NSEventMaskLeftMouseUp = 1UL << NSEventTypeLeftMouseUp;
 
-typedef CGFloat NSFontWeight;
-static const NSFontWeight NSFontWeightRegular = 0.0;
-static const NSFontWeight NSFontWeightMedium = 0.23;
-static const NSFontWeight NSFontWeightSemibold = 0.30;
-static const NSFontWeight NSFontWeightBold = 0.40;
+typedef CGFloat NSFontWeight NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(NSFont.Weight);
+static const NSFontWeight NSFontWeightRegular NS_SWIFT_NAME(regular) = 0.0;
+static const NSFontWeight NSFontWeightMedium NS_SWIFT_NAME(medium) = 0.23;
+static const NSFontWeight NSFontWeightSemibold NS_SWIFT_NAME(semibold) = 0.30;
+static const NSFontWeight NSFontWeightBold NS_SWIFT_NAME(bold) = 0.40;
 
-typedef NSString *NSFontTextStyle;
+typedef NSString *NSFontTextStyle NS_TYPED_ENUM NS_SWIFT_NAME(NSFont.TextStyle);
 extern NSFontTextStyle const NSFontTextStyleTitle1;
 extern NSFontTextStyle const NSFontTextStyleTitle3;
 extern NSFontTextStyle const NSFontTextStyleBody;
 
-extern NSString *const NSBaselineOffsetAttributeName;
-extern NSString *const NSFilenamesPboardType;
-extern NSString *const NSStringPboardType;
+extern NSString *const NSBaselineOffsetAttributeName NS_SWIFT_NAME(baselineOffset);
+extern NSString *const NSFilenamesPboardType NS_SWIFT_UNAVAILABLE("use 'PasteboardType.fileURL'");
+extern NSString *const NSStringPboardType NS_SWIFT_UNAVAILABLE("use 'PasteboardType.string'");
 
-extern NSString *const NSImageNameAddTemplate;
-extern NSString *const NSImageNameRemoveTemplate;
-extern NSString *const NSImageNameActionTemplate;
-extern NSString *const NSImageNameListViewTemplate;
-extern NSString *const NSImageNameStopProgressTemplate;
-extern NSString *const NSImageNameStopProgressFreestandingTemplate;
-extern NSString *const NSImageNameMultipleDocuments;
-extern NSString *const NSImageNameCaution;
-extern NSString *const NSImageNameRefreshTemplate;
-extern NSString *const NSImageNameRefreshFreestandingTemplate;
-extern NSString *const NSImageNameRevealFreestandingTemplate;
-extern NSString *const NSImageNameFollowLinkFreestandingTemplate;
-extern NSString *const NSImageNameInvalidDataFreestandingTemplate;
-extern NSString *const NSImageNameGoLeftTemplate;
-extern NSString *const NSImageNameGoRightTemplate;
-extern NSString *const NSImageNameGoBackTemplate;
-extern NSString *const NSImageNameGoForwardTemplate;
-extern NSString *const NSImageNameQuickLookTemplate;
-extern NSString *const NSImageNameShareTemplate;
-extern NSString *const NSImageNameIconViewTemplate;
-extern NSString *const NSImageNameColumnViewTemplate;
-extern NSString *const NSImageNameFlowViewTemplate;
-extern NSString *const NSImageNamePathTemplate;
-extern NSString *const NSImageNameLockLockedTemplate;
-extern NSString *const NSImageNameLockUnlockedTemplate;
-extern NSString *const NSImageNameHomeTemplate;
-extern NSString *const NSImageNameBookmarksTemplate;
-extern NSString *const NSImageNameSmartBadgeTemplate;
-extern NSString *const NSImageNameEnterFullScreenTemplate;
-extern NSString *const NSImageNameExitFullScreenTemplate;
-extern NSString *const NSImageNameMenuOnStateTemplate;
-extern NSString *const NSImageNameMenuMixedStateTemplate;
-extern NSString *const NSImageNameFolder;
-extern NSString *const NSImageNameFolderSmart;
-extern NSString *const NSImageNameFolderBurnable;
-extern NSString *const NSImageNameTrashEmpty;
-extern NSString *const NSImageNameTrashFull;
-extern NSString *const NSImageNameInfo;
-extern NSString *const NSImageNameAdvanced;
-extern NSString *const NSImageNamePreferencesGeneral;
-extern NSString *const NSImageNameNetwork;
-extern NSString *const NSImageNameUser;
-extern NSString *const NSImageNameUserGroup;
-extern NSString *const NSImageNameEveryone;
-extern NSString *const NSImageNameComputer;
-extern NSString *const NSImageNameApplicationIcon;
-extern NSString *const NSImageNameStatusAvailable;
-extern NSString *const NSImageNameStatusPartiallyAvailable;
-extern NSString *const NSImageNameStatusUnavailable;
-extern NSString *const NSImageNameStatusNone;
-extern NSString *const NSImageNameTouchBarPlayTemplate;
-extern NSString *const NSImageNameTouchBarPauseTemplate;
-extern NSString *const NSImageNameTouchBarPlayPauseTemplate;
-extern NSString *const NSImageNameTouchBarSkipBackTemplate;
-extern NSString *const NSImageNameTouchBarSkipAheadTemplate;
-extern NSString *const NSImageNameTouchBarRewindTemplate;
-extern NSString *const NSImageNameTouchBarFastForwardTemplate;
-extern NSString *const NSImageNameTouchBarAddTemplate;
-extern NSString *const NSImageNameTouchBarDeleteTemplate;
-extern NSString *const NSImageNameTouchBarSearchTemplate;
-extern NSString *const NSImageNameTouchBarFolderTemplate;
-extern NSString *const NSImageNameTouchBarSidebarTemplate;
-extern NSString *const NSImageNameTouchBarAudioOutputMuteTemplate;
-extern NSString *const NSImageNameTouchBarAudioOutputVolumeLowTemplate;
-extern NSString *const NSImageNameTouchBarAudioOutputVolumeMediumTemplate;
-extern NSString *const NSImageNameTouchBarAudioOutputVolumeHighTemplate;
-extern NSString *const NSImageNameTouchBarGoBackTemplate;
-extern NSString *const NSImageNameTouchBarGoForwardTemplate;
-extern NSString *const NSImageNameTouchBarRefreshTemplate;
-extern NSString *const NSImageNameTouchBarShareTemplate;
+extern NSString *const NSImageNameAddTemplate NS_SWIFT_NAME(NSImage.addTemplateName);
+extern NSString *const NSImageNameRemoveTemplate NS_SWIFT_NAME(NSImage.removeTemplateName);
+extern NSString *const NSImageNameActionTemplate NS_SWIFT_NAME(NSImage.actionTemplateName);
+extern NSString *const NSImageNameListViewTemplate NS_SWIFT_NAME(NSImage.listViewTemplateName);
+extern NSString *const NSImageNameStopProgressTemplate NS_SWIFT_NAME(NSImage.stopProgressTemplateName);
+extern NSString *const NSImageNameStopProgressFreestandingTemplate NS_SWIFT_NAME(NSImage.stopProgressFreestandingTemplateName);
+extern NSString *const NSImageNameMultipleDocuments NS_SWIFT_NAME(NSImage.multipleDocumentsName);
+extern NSString *const NSImageNameCaution NS_SWIFT_NAME(NSImage.cautionName);
+extern NSString *const NSImageNameRefreshTemplate NS_SWIFT_NAME(NSImage.refreshTemplateName);
+extern NSString *const NSImageNameRefreshFreestandingTemplate NS_SWIFT_NAME(NSImage.refreshFreestandingTemplateName);
+extern NSString *const NSImageNameRevealFreestandingTemplate NS_SWIFT_NAME(NSImage.revealFreestandingTemplateName);
+extern NSString *const NSImageNameFollowLinkFreestandingTemplate NS_SWIFT_NAME(NSImage.followLinkFreestandingTemplateName);
+extern NSString *const NSImageNameInvalidDataFreestandingTemplate NS_SWIFT_NAME(NSImage.invalidDataFreestandingTemplateName);
+extern NSString *const NSImageNameGoLeftTemplate NS_SWIFT_NAME(NSImage.goLeftTemplateName);
+extern NSString *const NSImageNameGoRightTemplate NS_SWIFT_NAME(NSImage.goRightTemplateName);
+extern NSString *const NSImageNameGoBackTemplate NS_SWIFT_NAME(NSImage.goBackTemplateName);
+extern NSString *const NSImageNameGoForwardTemplate NS_SWIFT_NAME(NSImage.goForwardTemplateName);
+extern NSString *const NSImageNameQuickLookTemplate NS_SWIFT_NAME(NSImage.quickLookTemplateName);
+extern NSString *const NSImageNameShareTemplate NS_SWIFT_NAME(NSImage.shareTemplateName);
+extern NSString *const NSImageNameIconViewTemplate NS_SWIFT_NAME(NSImage.iconViewTemplateName);
+extern NSString *const NSImageNameColumnViewTemplate NS_SWIFT_NAME(NSImage.columnViewTemplateName);
+extern NSString *const NSImageNameFlowViewTemplate NS_SWIFT_NAME(NSImage.flowViewTemplateName);
+extern NSString *const NSImageNamePathTemplate NS_SWIFT_NAME(NSImage.pathTemplateName);
+extern NSString *const NSImageNameLockLockedTemplate NS_SWIFT_NAME(NSImage.lockLockedTemplateName);
+extern NSString *const NSImageNameLockUnlockedTemplate NS_SWIFT_NAME(NSImage.lockUnlockedTemplateName);
+extern NSString *const NSImageNameHomeTemplate NS_SWIFT_NAME(NSImage.homeTemplateName);
+extern NSString *const NSImageNameBookmarksTemplate NS_SWIFT_NAME(NSImage.bookmarksTemplateName);
+extern NSString *const NSImageNameSmartBadgeTemplate NS_SWIFT_NAME(NSImage.smartBadgeTemplateName);
+extern NSString *const NSImageNameEnterFullScreenTemplate NS_SWIFT_NAME(NSImage.enterFullScreenTemplateName);
+extern NSString *const NSImageNameExitFullScreenTemplate NS_SWIFT_NAME(NSImage.exitFullScreenTemplateName);
+extern NSString *const NSImageNameMenuOnStateTemplate NS_SWIFT_NAME(NSImage.menuOnStateTemplateName);
+extern NSString *const NSImageNameMenuMixedStateTemplate NS_SWIFT_NAME(NSImage.menuMixedStateTemplateName);
+extern NSString *const NSImageNameFolder NS_SWIFT_NAME(NSImage.folderName);
+extern NSString *const NSImageNameFolderSmart NS_SWIFT_NAME(NSImage.folderSmartName);
+extern NSString *const NSImageNameFolderBurnable NS_SWIFT_NAME(NSImage.folderBurnableName);
+extern NSString *const NSImageNameTrashEmpty NS_SWIFT_NAME(NSImage.trashEmptyName);
+extern NSString *const NSImageNameTrashFull NS_SWIFT_NAME(NSImage.trashFullName);
+extern NSString *const NSImageNameInfo NS_SWIFT_NAME(NSImage.infoName);
+extern NSString *const NSImageNameAdvanced NS_SWIFT_NAME(NSImage.advancedName);
+extern NSString *const NSImageNamePreferencesGeneral NS_SWIFT_NAME(NSImage.preferencesGeneralName);
+extern NSString *const NSImageNameNetwork NS_SWIFT_NAME(NSImage.networkName);
+extern NSString *const NSImageNameUser NS_SWIFT_NAME(NSImage.userName);
+extern NSString *const NSImageNameUserGroup NS_SWIFT_NAME(NSImage.userGroupName);
+extern NSString *const NSImageNameEveryone NS_SWIFT_NAME(NSImage.everyoneName);
+extern NSString *const NSImageNameComputer NS_SWIFT_NAME(NSImage.computerName);
+extern NSString *const NSImageNameApplicationIcon NS_SWIFT_NAME(NSImage.applicationIconName);
+extern NSString *const NSImageNameStatusAvailable NS_SWIFT_NAME(NSImage.statusAvailableName);
+extern NSString *const NSImageNameStatusPartiallyAvailable NS_SWIFT_NAME(NSImage.statusPartiallyAvailableName);
+extern NSString *const NSImageNameStatusUnavailable NS_SWIFT_NAME(NSImage.statusUnavailableName);
+extern NSString *const NSImageNameStatusNone NS_SWIFT_NAME(NSImage.statusNoneName);
+extern NSString *const NSImageNameTouchBarPlayTemplate NS_SWIFT_NAME(NSImage.touchBarPlayTemplateName);
+extern NSString *const NSImageNameTouchBarPauseTemplate NS_SWIFT_NAME(NSImage.touchBarPauseTemplateName);
+extern NSString *const NSImageNameTouchBarPlayPauseTemplate NS_SWIFT_NAME(NSImage.touchBarPlayPauseTemplateName);
+extern NSString *const NSImageNameTouchBarSkipBackTemplate NS_SWIFT_NAME(NSImage.touchBarSkipBackTemplateName);
+extern NSString *const NSImageNameTouchBarSkipAheadTemplate NS_SWIFT_NAME(NSImage.touchBarSkipAheadTemplateName);
+extern NSString *const NSImageNameTouchBarRewindTemplate NS_SWIFT_NAME(NSImage.touchBarRewindTemplateName);
+extern NSString *const NSImageNameTouchBarFastForwardTemplate NS_SWIFT_NAME(NSImage.touchBarFastForwardTemplateName);
+extern NSString *const NSImageNameTouchBarAddTemplate NS_SWIFT_NAME(NSImage.touchBarAddTemplateName);
+extern NSString *const NSImageNameTouchBarDeleteTemplate NS_SWIFT_NAME(NSImage.touchBarDeleteTemplateName);
+extern NSString *const NSImageNameTouchBarSearchTemplate NS_SWIFT_NAME(NSImage.touchBarSearchTemplateName);
+extern NSString *const NSImageNameTouchBarFolderTemplate NS_SWIFT_NAME(NSImage.touchBarFolderTemplateName);
+extern NSString *const NSImageNameTouchBarSidebarTemplate NS_SWIFT_NAME(NSImage.touchBarSidebarTemplateName);
+extern NSString *const NSImageNameTouchBarAudioOutputMuteTemplate NS_SWIFT_NAME(NSImage.touchBarAudioOutputMuteTemplateName);
+extern NSString *const NSImageNameTouchBarAudioOutputVolumeLowTemplate NS_SWIFT_NAME(NSImage.touchBarAudioOutputVolumeLowTemplateName);
+extern NSString *const NSImageNameTouchBarAudioOutputVolumeMediumTemplate NS_SWIFT_NAME(NSImage.touchBarAudioOutputVolumeMediumTemplateName);
+extern NSString *const NSImageNameTouchBarAudioOutputVolumeHighTemplate NS_SWIFT_NAME(NSImage.touchBarAudioOutputVolumeHighTemplateName);
+extern NSString *const NSImageNameTouchBarGoBackTemplate NS_SWIFT_NAME(NSImage.touchBarGoBackTemplateName);
+extern NSString *const NSImageNameTouchBarGoForwardTemplate NS_SWIFT_NAME(NSImage.touchBarGoForwardTemplateName);
+extern NSString *const NSImageNameTouchBarRefreshTemplate NS_SWIFT_NAME(NSImage.touchBarRefreshTemplateName);
+extern NSString *const NSImageNameTouchBarShareTemplate NS_SWIFT_NAME(NSImage.touchBarShareTemplateName);
 
 extern NSString *const NSAppearanceNameAqua;
 extern NSString *const NSAppearanceNameDarkAqua;
 extern NSString *const NSAppearanceNameVibrantLight;
 extern NSString *const NSAppearanceNameVibrantDark;
 
-extern NSString *const NSWindowWillCloseNotification;
-extern NSString *const NSWindowDidBecomeKeyNotification;
-extern NSString *const NSWindowDidResignKeyNotification;
+extern NSString *const NSWindowWillCloseNotification NS_SWIFT_NAME(NSWindow.willCloseNotification);
+extern NSString *const NSWindowDidBecomeKeyNotification NS_SWIFT_NAME(NSWindow.didBecomeKeyNotification);
+extern NSString *const NSWindowDidResignKeyNotification NS_SWIFT_NAME(NSWindow.didResignKeyNotification);
 /* The window's scale factor changed (it moved to a monitor with another scale); the userInfo has the old factor
    (NSNumber) under NSBackingPropertyOldScaleFactorKey */
-extern NSString *const NSWindowDidChangeBackingPropertiesNotification;
-extern NSString *const NSBackingPropertyOldScaleFactorKey;
-extern NSString *const NSWindowDidChangeOcclusionStateNotification;
-extern NSString *const NSApplicationDidBecomeActiveNotification;
-extern NSString *const NSApplicationDidResignActiveNotification;
-extern NSString *const NSViewFrameDidChangeNotification;
-extern NSString *const NSViewBoundsDidChangeNotification;
-extern NSString *const NSControlTextDidBeginEditingNotification;
-extern NSString *const NSControlTextDidChangeNotification;
-extern NSString *const NSControlTextDidEndEditingNotification;
+extern NSString *const NSWindowDidChangeBackingPropertiesNotification NS_SWIFT_NAME(NSWindow.didChangeBackingPropertiesNotification);
+extern NSString *const NSBackingPropertyOldScaleFactorKey NS_SWIFT_NAME(NSWindow.oldScaleFactorUserInfoKey);
+extern NSString *const NSWindowDidChangeOcclusionStateNotification NS_SWIFT_NAME(NSWindow.didChangeOcclusionStateNotification);
+extern NSString *const NSApplicationDidBecomeActiveNotification NS_SWIFT_NAME(NSApplication.didBecomeActiveNotification);
+extern NSString *const NSApplicationDidResignActiveNotification NS_SWIFT_NAME(NSApplication.didResignActiveNotification);
+extern NSString *const NSViewFrameDidChangeNotification NS_SWIFT_NAME(NSView.frameDidChangeNotification);
+extern NSString *const NSViewBoundsDidChangeNotification NS_SWIFT_NAME(NSView.boundsDidChangeNotification);
+extern NSString *const NSControlTextDidBeginEditingNotification NS_SWIFT_NAME(NSControl.textDidBeginEditingNotification);
+extern NSString *const NSControlTextDidChangeNotification NS_SWIFT_NAME(NSControl.textDidChangeNotification);
+extern NSString *const NSControlTextDidEndEditingNotification NS_SWIFT_NAME(NSControl.textDidEndEditingNotification);
 
 /* --- Delegate Protocols --- */
 
@@ -442,7 +438,7 @@ extern NSString *const NSControlTextDidEndEditingNotification;
 
 @protocol NSTabViewDelegate <NSObject>
 @optional
-- (void)tabView:(NSTabView *)tabView didSelectTabViewItem:(NSTabViewItem *)tabViewItem;
+- (void)tabView:(NSTabView *)tabView didSelectTabViewItem:(nullable NSTabViewItem *)tabViewItem;
 @end
 
 /* --- Controls, Views & Layout Helpers --- */
@@ -455,8 +451,8 @@ extern NSString *const NSControlTextDidEndEditingNotification;
 @property (readonly) NSInteger indexOfSelectedItem;
 @property (nonatomic, assign) NSInteger numberOfVisibleItems;
 @property (nonatomic, assign) BOOL completes;
-- (void)addItemWithObjectValue:(id)object;
-- (void)addItemsWithObjectValues:(NSArray *)objects;
+- (void)addItemWithObjectValue:(id)object NS_SWIFT_NAME(addItem(withObjectValue:));
+- (void)addItemsWithObjectValues:(NSArray *)objects NS_SWIFT_NAME(addItems(withObjectValues:));
 - (void)removeAllItems;
 - (void)selectItemAtIndex:(NSInteger)index;
 - (id)itemObjectValueAtIndex:(NSInteger)index;
@@ -466,13 +462,13 @@ extern NSString *const NSControlTextDidEndEditingNotification;
 @end
 
 @interface NSSearchFieldCell : NSTextFieldCell
-@property (nonatomic, strong) id cancelButtonCell;
+@property (nullable, nonatomic, strong) id cancelButtonCell;
 @end
 
 @interface NSTableRowView : NSView
 @property (nonatomic, assign, getter=isSelected) BOOL selected;
 @property (nonatomic, assign, getter=isEmphasized) BOOL emphasized;
-- (id)viewAtColumn:(NSInteger)column;
+- (nullable id)viewAtColumn:(NSInteger)column;
 /* ApeKitten: the cell view of the row's first column (the tables keep no other row objects) */
 @property (nonatomic, strong) NSView *_firstCellView;
 @end
@@ -481,7 +477,7 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
     NSSplitViewItemBehaviorDefault = 0,
     NSSplitViewItemBehaviorSidebar = 1,
     NSSplitViewItemBehaviorContentList = 2
-};
+} NS_SWIFT_NAME(NSSplitViewItem.Behavior);
 
 @interface NSSplitViewItem : NSObject
 @property (nonatomic, strong) NSViewController *viewController;
@@ -494,7 +490,7 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
 @property (nonatomic, assign) CGFloat minimumThickness;
 @property (nonatomic, assign) CGFloat maximumThickness;
 + (instancetype)splitViewItemWithViewController:(NSViewController *)viewController;
-+ (instancetype)sidebarWithViewController:(NSViewController *)viewController;
++ (instancetype)sidebarWithViewController:(NSViewController *)viewController NS_SWIFT_NAME(init(sidebarWithViewController:));
 @end
 
 @interface NSSplitViewController : NSViewController
@@ -502,12 +498,12 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
 @property (nonatomic, copy) NSArray<NSSplitViewItem *> *splitViewItems;
 - (void)addSplitViewItem:(NSSplitViewItem *)splitViewItem;
 /* Collapses or expands the first collapsible (sidebar) item */
-- (void)toggleSidebar:(id)sender;
+- (void)toggleSidebar:(nullable id)sender;
 @end
 
 @interface NSGridCell : NSObject
 @property (class, readonly, strong) NSView *emptyContentView;
-@property (nonatomic, strong) NSView *contentView;
+@property (nullable, nonatomic, strong) NSView *contentView;
 @property (nonatomic, assign) NSGridCellPlacement xPlacement;
 @property (nonatomic, assign) NSGridCellPlacement yPlacement;
 @end
@@ -544,9 +540,9 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
 
 @interface NSPasteboardItem : NSObject <NSPasteboardWriting>
 - (BOOL)setString:(NSString *)string forType:(NSPasteboardType)type;
-- (NSString *)stringForType:(NSPasteboardType)type;
+- (nullable NSString *)stringForType:(NSPasteboardType)type;
 - (BOOL)setData:(NSData *)data forType:(NSPasteboardType)type;
-- (NSData *)dataForType:(NSPasteboardType)type;
+- (nullable NSData *)dataForType:(NSPasteboardType)type;
 - (BOOL)setPropertyList:(id)propertyList forType:(NSPasteboardType)type;
 @end
 
@@ -554,7 +550,7 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
 @property (readonly) NSRect frame;
 @property (readonly) NSRect visibleFrame;
 @property (readonly) CGFloat backingScaleFactor;
-+ (NSScreen *)mainScreen;
++ (nullable NSScreen *)mainScreen;
 + (NSArray<NSScreen *> *)screens;
 @end
 
@@ -600,8 +596,8 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
 @end
 
 @interface NSGradient : NSObject
-- (instancetype)initWithStartingColor:(NSColor *)startingColor endingColor:(NSColor *)endingColor;
-- (instancetype)initWithColors:(NSArray<NSColor *> *)colorArray;
+- (nullable instancetype)initWithStartingColor:(NSColor *)startingColor endingColor:(NSColor *)endingColor;
+- (nullable instancetype)initWithColors:(NSArray<NSColor *> *)colorArray;
 - (void)drawInRect:(NSRect)rect angle:(CGFloat)angle;
 @end
 
@@ -616,8 +612,8 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
 @interface NSBitmapImageRep : NSObject
 @property (readonly) NSInteger pixelsWide;
 @property (readonly) NSInteger pixelsHigh;
-@property (readonly) unsigned char *bitmapData;
-- (instancetype)initWithBitmapDataPlanes:(unsigned char **)planes
+@property (nullable, readonly) unsigned char *bitmapData;
+- (nullable instancetype)initWithBitmapDataPlanes:(unsigned char * _Nullable * _Nullable)planes
                               pixelsWide:(NSInteger)width
                               pixelsHigh:(NSInteger)height
                            bitsPerSample:(NSInteger)bps
@@ -641,28 +637,28 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
 @property (readonly) NSRect rect;
 @property (readonly) NSTrackingAreaOptions options;
 @property (readonly, weak) id owner;
-@property (readonly, copy) NSDictionary *userInfo;
+@property (nullable, readonly, copy) NSDictionary *userInfo;
 - (instancetype)initWithRect:(NSRect)rect
                      options:(NSTrackingAreaOptions)options
-                       owner:(id)owner
-                    userInfo:(NSDictionary *)userInfo;
+                       owner:(nullable id)owner
+                    userInfo:(nullable NSDictionary *)userInfo;
 @end
 
 @interface NSAnimationContext : NSObject
 @property (nonatomic, assign) NSTimeInterval duration;
 @property (nonatomic, assign) BOOL allowsImplicitAnimation;
-@property (nonatomic, strong) id timingFunction;
+@property (nullable, nonatomic, strong) id timingFunction;
 + (NSAnimationContext *)currentContext;
 + (void)runAnimationGroup:(void (^)(NSAnimationContext *context))changes
-        completionHandler:(void (^)(void))completionHandler;
+        completionHandler:(nullable void (^)(void))completionHandler;
 @end
 
 @interface NSAppearance : NSObject
 @property (readonly, copy) NSString *name;
-+ (NSAppearance *)appearanceNamed:(NSString *)name;
++ (nullable NSAppearance *)appearanceNamed:(NSString *)name;
 + (NSAppearance *)currentAppearance;
 /* The first of the names which is the same kind (light or dark) as the receiver, nil if there is none */
-- (NSString *)bestMatchFromAppearancesWithNames:(NSArray<NSString *> *)appearances;
+- (nullable NSString *)bestMatchFromAppearancesWithNames:(NSArray<NSString *> *)appearances NS_SWIFT_NAME(bestMatch(from:));
 @end
 
 @interface NSTrackingSeparatorToolbarItem : NSToolbarItem
@@ -670,5 +666,7 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
                                                  splitView:(NSSplitView *)splitView
                                               dividerIndex:(NSInteger)dividerIndex;
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_APPKIT_COMPAT_H */

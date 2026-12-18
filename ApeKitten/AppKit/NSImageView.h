@@ -9,6 +9,8 @@
 #import <AppKit/NSControl.h>
 #import <AppKit/NSImage.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 typedef NS_ENUM(NSUInteger, NSImageScaling) {
     NSImageScaleProportionallyDown = 0,
     NSImageScaleAxesIndependently = 1,
@@ -30,10 +32,12 @@ typedef NS_ENUM(NSUInteger, NSImageAlignment) {
 
 @interface NSImageView : NSControl
 
-@property (nonatomic, strong) NSImage *image;
+@property (nullable, nonatomic, strong) NSImage *image;
 @property (nonatomic, assign) NSImageScaling imageScaling;
 @property (nonatomic, assign) NSImageAlignment imageAlignment;
 
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_APPKIT_NSIMAGEVIEW_H */

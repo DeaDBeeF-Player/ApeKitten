@@ -9,17 +9,19 @@
 #import <Foundation/NSObject.h>
 #import <Foundation/NSGeometry.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 @class NSString;
 
 @interface NSValue : NSObject
 
-+ (NSValue *)valueWithPointer:(const void *)pointer;
++ (NSValue *)valueWithPointer:(nullable const void *)pointer;
 + (NSValue *)valueWithRange:(NSRange)range;
 + (NSValue *)valueWithPoint:(NSPoint)point;
 + (NSValue *)valueWithSize:(NSSize)size;
 + (NSValue *)valueWithRect:(NSRect)rect;
 
-@property (readonly) void *pointerValue;
+@property (nullable, readonly) void *pointerValue;
 @property (readonly) NSRange rangeValue;
 @property (readonly) NSPoint pointValue;
 @property (readonly) NSSize sizeValue;
@@ -29,32 +31,34 @@
 
 @interface NSNumber : NSValue
 
-+ (NSNumber *)numberWithBool:(BOOL)value;
-+ (NSNumber *)numberWithChar:(char)value;
-+ (NSNumber *)numberWithUnsignedChar:(unsigned char)value;
-+ (NSNumber *)numberWithShort:(short)value;
-+ (NSNumber *)numberWithUnsignedShort:(unsigned short)value;
-+ (NSNumber *)numberWithInt:(int)value;
-+ (NSNumber *)numberWithUnsignedInt:(unsigned int)value;
-+ (NSNumber *)numberWithLong:(long)value;
-+ (NSNumber *)numberWithUnsignedLong:(unsigned long)value;
-+ (NSNumber *)numberWithLongLong:(long long)value;
-+ (NSNumber *)numberWithUnsignedLongLong:(unsigned long long)value;
-+ (NSNumber *)numberWithInteger:(NSInteger)value;
-+ (NSNumber *)numberWithUnsignedInteger:(NSUInteger)value;
-+ (NSNumber *)numberWithFloat:(float)value;
-+ (NSNumber *)numberWithDouble:(double)value;
++ (NSNumber *)numberWithBool:(BOOL)value NS_SWIFT_UNAVAILABLE("");
++ (NSNumber *)numberWithChar:(char)value NS_SWIFT_UNAVAILABLE("");
++ (NSNumber *)numberWithUnsignedChar:(unsigned char)value NS_SWIFT_UNAVAILABLE("");
++ (NSNumber *)numberWithShort:(short)value NS_SWIFT_UNAVAILABLE("");
++ (NSNumber *)numberWithUnsignedShort:(unsigned short)value NS_SWIFT_UNAVAILABLE("");
++ (NSNumber *)numberWithInt:(int)value NS_SWIFT_UNAVAILABLE("");
++ (NSNumber *)numberWithUnsignedInt:(unsigned int)value NS_SWIFT_UNAVAILABLE("");
++ (NSNumber *)numberWithLong:(long)value NS_SWIFT_UNAVAILABLE("");
++ (NSNumber *)numberWithUnsignedLong:(unsigned long)value NS_SWIFT_UNAVAILABLE("");
++ (NSNumber *)numberWithLongLong:(long long)value NS_SWIFT_UNAVAILABLE("");
++ (NSNumber *)numberWithUnsignedLongLong:(unsigned long long)value NS_SWIFT_UNAVAILABLE("");
++ (NSNumber *)numberWithInteger:(NSInteger)value NS_SWIFT_UNAVAILABLE("");
++ (NSNumber *)numberWithUnsignedInteger:(NSUInteger)value NS_SWIFT_UNAVAILABLE("");
++ (NSNumber *)numberWithFloat:(float)value NS_SWIFT_UNAVAILABLE("");
++ (NSNumber *)numberWithDouble:(double)value NS_SWIFT_UNAVAILABLE("");
 
 @property (readonly) BOOL boolValue;
-@property (readonly) int intValue;
-@property (readonly) unsigned int unsignedIntValue;
-@property (readonly) long long longLongValue;
-@property (readonly) NSInteger integerValue;
-@property (readonly) NSUInteger unsignedIntegerValue;
+@property (readonly) int intValue NS_SWIFT_NAME(int32Value);
+@property (readonly) unsigned int unsignedIntValue NS_SWIFT_NAME(uint32Value);
+@property (readonly) long long longLongValue NS_SWIFT_NAME(int64Value);
+@property (readonly) NSInteger integerValue NS_SWIFT_NAME(intValue);
+@property (readonly) NSUInteger unsignedIntegerValue NS_SWIFT_NAME(uintValue);
 @property (readonly) float floatValue;
 @property (readonly) double doubleValue;
 @property (readonly, copy) NSString *stringValue;
 
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_FOUNDATION_NSNUMBER_H */

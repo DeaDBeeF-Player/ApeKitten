@@ -933,7 +933,7 @@ NSString *NSStringFromClass(Class aClass) {
 
 SEL NSSelectorFromString(NSString *aSelectorName) {
     if (!aSelectorName) {
-        return NULL;
+        return (SEL _Nonnull)NULL;     /* Apple's header says the result is nonnull; this returns NULL for nil */
     }
     return sel_registerName([aSelectorName UTF8String]);
 }

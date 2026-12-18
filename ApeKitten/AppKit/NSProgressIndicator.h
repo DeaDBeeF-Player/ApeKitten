@@ -8,10 +8,12 @@
 
 #import <AppKit/NSView.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 typedef NS_ENUM(NSUInteger, NSProgressIndicatorStyle) {
     NSProgressIndicatorStyleBar = 0,
     NSProgressIndicatorStyleSpinning = 1
-};
+} NS_SWIFT_NAME(NSProgressIndicator.Style);
 
 @interface NSProgressIndicator : NSView
 
@@ -22,9 +24,11 @@ typedef NS_ENUM(NSUInteger, NSProgressIndicatorStyle) {
 @property (nonatomic, assign) double maxValue;
 @property (nonatomic, assign) double doubleValue;
 
-- (void)startAnimation:(id)sender;
-- (void)stopAnimation:(id)sender;
+- (void)startAnimation:(nullable id)sender;
+- (void)stopAnimation:(nullable id)sender;
 
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_APPKIT_NSPROGRESSINDICATOR_H */

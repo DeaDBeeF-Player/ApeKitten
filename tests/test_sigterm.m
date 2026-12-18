@@ -118,7 +118,7 @@ static gboolean child_open_in_run_cb(gpointer user_data) {
         NSMenu *menu = [NSMenu new];
         [menu addItemWithTitle:@"Item" action:NULL keyEquivalent:@""];
         child_start_watch(NO);
-        [NSMenu popUpContextMenu:menu withEvent:nil forView:self.window.contentView];
+        [NSMenu popUpContextMenu:menu withEvent:(NSEvent * _Nonnull)nil forView:self.window.contentView];
     }
     return G_SOURCE_REMOVE;
 }
@@ -169,7 +169,7 @@ int run_sigterm_scenario(const char *name) {
         NSMenu *menu = [NSMenu new];
         [menu addItemWithTitle:@"Item" action:NULL keyEquivalent:@""];
         child_start_watch(NO);
-        [NSMenu popUpContextMenu:menu withEvent:nil forView:window.contentView];
+        [NSMenu popUpContextMenu:menu withEvent:(NSEvent * _Nonnull)nil forView:window.contentView];
     } else {
         fprintf(stderr, "  unknown scenario %s\n", name);
         return 2;

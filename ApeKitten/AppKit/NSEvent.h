@@ -8,6 +8,8 @@
 
 #import <Foundation/Foundation.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 typedef NS_OPTIONS(NSUInteger, NSEventModifierFlags) {
     NSEventModifierFlagCapsLock = 1 << 16,
     NSEventModifierFlagShift    = 1 << 17,
@@ -15,7 +17,7 @@ typedef NS_OPTIONS(NSUInteger, NSEventModifierFlags) {
     NSEventModifierFlagOption   = 1 << 19,
     NSEventModifierFlagCommand  = 1 << 20,
     NSEventModifierFlagFunction = 1 << 23
-};
+} NS_SWIFT_NAME(NSEvent.ModifierFlags);
 
 typedef NS_ENUM(NSUInteger, NSEventType) {
     NSEventTypeLeftMouseDown    = 1,
@@ -34,21 +36,22 @@ typedef NS_ENUM(NSUInteger, NSEventType) {
     NSEventTypeOtherMouseDown   = 25,
     NSEventTypeOtherMouseUp     = 26,
     NSEventTypeOtherMouseDragged = 27
-};
+} NS_SWIFT_NAME(NSEvent.EventType);
 
-typedef NSUInteger NSEventMask;
-static const NSEventMask NSEventMaskLeftMouseDown    = 1UL << NSEventTypeLeftMouseDown;
-static const NSEventMask NSEventMaskLeftMouseDragged = 1UL << NSEventTypeLeftMouseDragged;
-static const NSEventMask NSEventMaskKeyDown          = 1UL << NSEventTypeKeyDown;
-static const NSEventMask NSEventMaskFlagsChanged     = 1UL << 12;
-static const NSEventMask NSEventMaskAny              = NSUIntegerMax;
+typedef NS_OPTIONS(unsigned long long, NSEventMask) {
+    NSEventMaskLeftMouseDown    = 1ULL << NSEventTypeLeftMouseDown,
+    NSEventMaskLeftMouseDragged = 1ULL << NSEventTypeLeftMouseDragged,
+    NSEventMaskKeyDown          = 1ULL << NSEventTypeKeyDown,
+    NSEventMaskFlagsChanged     = 1ULL << 12,
+    NSEventMaskAny              = NSUIntegerMax
+} NS_SWIFT_NAME(NSEvent.EventTypeMask);
 
 typedef NS_OPTIONS(NSUInteger, NSEventPhase) {
     NSEventPhaseNone    = 0,
     NSEventPhaseBegan   = 1 << 0,
     NSEventPhaseChanged = 1 << 2,
     NSEventPhaseEnded   = 1 << 3
-};
+} NS_SWIFT_NAME(NSEvent.Phase);
 
 @class NSWindow;
 
@@ -61,8 +64,8 @@ typedef NS_OPTIONS(NSUInteger, NSEventPhase) {
 @property (nonatomic, assign) NSInteger buttonNumber;
 @property (nonatomic, assign) NSEventModifierFlags modifierFlags;
 @property (class, readonly) NSEventModifierFlags modifierFlags;
-@property (nonatomic, copy) NSString *characters;
-@property (nonatomic, copy) NSString *charactersIgnoringModifiers;
+@property (nullable, nonatomic, copy) NSString *characters;
+@property (nullable, nonatomic, copy) NSString *charactersIgnoringModifiers;
 @property (nonatomic, assign) unsigned short keyCode;
 @property (nonatomic, assign) CGFloat deltaX;
 @property (nonatomic, assign) CGFloat deltaY;
@@ -75,38 +78,40 @@ typedef NS_OPTIONS(NSUInteger, NSEventPhase) {
 
 + (NSPoint)mouseLocation;
 + (NSUInteger)pressedMouseButtons;
-+ (id)addLocalMonitorForEventsMatchingMask:(NSEventMask)mask handler:(NSEvent *(^)(NSEvent *event))block;
++ (nullable id)addLocalMonitorForEventsMatchingMask:(NSEventMask)mask handler:(NSEvent *(^)(NSEvent *event))block;
 + (void)removeMonitor:(id)eventMonitor;
 
 @end
 
 @interface NSResponder : NSObject
 
-@property (nonatomic, weak) NSResponder *nextResponder;
+@property (nonatomic, weak) NSResponder *nextResponder NS_SWIFT_NAME(nextResponder);
 @property (nonatomic, readonly) BOOL acceptsFirstResponder;
 
 - (BOOL)becomeFirstResponder;
 - (BOOL)resignFirstResponder;
 
-- (void)mouseDown:(NSEvent *)event;
-- (void)mouseUp:(NSEvent *)event;
-- (void)mouseDragged:(NSEvent *)event;
-- (void)mouseMoved:(NSEvent *)event;
-- (void)mouseEntered:(NSEvent *)event;
-- (void)mouseExited:(NSEvent *)event;
-- (void)rightMouseDown:(NSEvent *)event;
-- (void)rightMouseUp:(NSEvent *)event;
-- (void)rightMouseDragged:(NSEvent *)event;
+- (void)mouseDown:(NSEvent *)event NS_SWIFT_NAME(mouseDown(with:));
+- (void)mouseUp:(NSEvent *)event NS_SWIFT_NAME(mouseUp(with:));
+- (void)mouseDragged:(NSEvent *)event NS_SWIFT_NAME(mouseDragged(with:));
+- (void)mouseMoved:(NSEvent *)event NS_SWIFT_NAME(mouseMoved(with:));
+- (void)mouseEntered:(NSEvent *)event NS_SWIFT_NAME(mouseEntered(with:));
+- (void)mouseExited:(NSEvent *)event NS_SWIFT_NAME(mouseExited(with:));
+- (void)rightMouseDown:(NSEvent *)event NS_SWIFT_NAME(rightMouseDown(with:));
+- (void)rightMouseUp:(NSEvent *)event NS_SWIFT_NAME(rightMouseUp(with:));
+- (void)rightMouseDragged:(NSEvent *)event NS_SWIFT_NAME(rightMouseDragged(with:));
 /* The other buttons: buttonNumber 2 is the middle one, 3 and up the side buttons (GDK 8 and 9 are 3 and 4) */
-- (void)otherMouseDown:(NSEvent *)event;
-- (void)otherMouseUp:(NSEvent *)event;
-- (void)otherMouseDragged:(NSEvent *)event;
+- (void)otherMouseDown:(NSEvent *)event NS_SWIFT_NAME(otherMouseDown(with:));
+- (void)otherMouseUp:(NSEvent *)event NS_SWIFT_NAME(otherMouseUp(with:));
+- (void)otherMouseDragged:(NSEvent *)event NS_SWIFT_NAME(otherMouseDragged(with:));
 /* A modifier key (Shift, Control, Option, Command, Caps Lock) went down or up alone; modifierFlags are the new ones */
-- (void)flagsChanged:(NSEvent *)event;
-- (void)scrollWheel:(NSEvent *)event;
-- (void)keyDown:(NSEvent *)event;
-- (void)keyUp:(NSEvent *)event;
+- (void)flagsChanged:(NSEvent *)event NS_SWIFT_NAME(flagsChanged(with:));
+- (void)scrollWheel:(NSEvent *)event NS_SWIFT_NAME(scrollWheel(with:));
+- (void)keyDown:(NSEvent *)event NS_SWIFT_NAME(keyDown(with:));
+- (void)keyUp:(NSEvent *)event NS_SWIFT_NAME(keyUp(with:));
 
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_APPKIT_NSEVENT_H */

@@ -8,6 +8,8 @@
 
 #import <Foundation/Foundation.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 @interface NSBezierPath : NSObject
 
 @property (nonatomic, assign) CGFloat lineWidth;
@@ -24,11 +26,13 @@
 - (void)moveToPoint:(NSPoint)point;
 - (void)lineToPoint:(NSPoint)point;
 - (void)curveToPoint:(NSPoint)endPoint controlPoint1:(NSPoint)controlPoint1 controlPoint2:(NSPoint)controlPoint2;
-- (void)appendBezierPathWithRect:(NSRect)rect;
+- (void)appendBezierPathWithRect:(NSRect)rect NS_SWIFT_NAME(appendRect(_:));
 - (void)setClip;
 - (void)stroke;
 - (void)fill;
 
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_APPKIT_NSBEZIERPATH_H */

@@ -9,6 +9,8 @@
 #import <Foundation/NSObject.h>
 #import <Foundation/NSArray.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 @class NSMutableDictionary;
 
 @interface NSDictionary<KeyType, ObjectType> : NSObject <NSFastEnumeration>
@@ -18,13 +20,13 @@
 @property (readonly, copy) NSArray<ObjectType> *allValues;
 
 + (instancetype)dictionary;
-+ (instancetype)dictionaryWithObjects:(const ObjectType *)objects
-                              forKeys:(const KeyType *)keys
++ (instancetype)dictionaryWithObjects:(const ObjectType _Nonnull * _Nullable)objects
+                              forKeys:(const KeyType _Nonnull * _Nullable)keys
                                 count:(NSUInteger)cnt;
 + (instancetype)dictionaryWithDictionary:(NSDictionary<KeyType, ObjectType> *)dict;
 
-- (ObjectType)objectForKey:(KeyType)aKey;
-- (ObjectType)objectForKeyedSubscript:(KeyType)key;
+- (nullable ObjectType)objectForKey:(KeyType)aKey;
+- (nullable ObjectType)objectForKeyedSubscript:(KeyType)key;
 - (NSMutableDictionary *)mutableCopy;
 
 @end
@@ -32,12 +34,14 @@
 @interface NSMutableDictionary<KeyType, ObjectType> : NSDictionary<KeyType, ObjectType>
 
 + (instancetype)dictionaryWithCapacity:(NSUInteger)numItems;
-- (instancetype)initWithCapacity:(NSUInteger)numItems;
+- (instancetype)initWithCapacity:(NSUInteger)numItems NS_DESIGNATED_INITIALIZER;
 - (void)setObject:(ObjectType)anObject forKey:(KeyType)aKey;
-- (void)setObject:(ObjectType)obj forKeyedSubscript:(KeyType)key;
+- (void)setObject:(nullable ObjectType)obj forKeyedSubscript:(KeyType)key;
 - (void)removeObjectForKey:(KeyType)aKey;
 - (void)removeAllObjects;
 
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_FOUNDATION_NSDICTIONARY_H */

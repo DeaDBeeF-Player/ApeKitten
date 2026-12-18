@@ -8,6 +8,8 @@
 
 #import <Foundation/NSObject.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 @interface NSCharacterSet : NSObject
 
 + (NSCharacterSet *)whitespaceCharacterSet;
@@ -15,5 +17,7 @@
 - (BOOL)characterIsMember:(unichar)aCharacter;
 
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_FOUNDATION_NSCHARACTERSET_H */

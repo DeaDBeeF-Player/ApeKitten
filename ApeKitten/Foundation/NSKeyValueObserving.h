@@ -10,6 +10,8 @@
 #import <Foundation/NSString.h>
 #import <Foundation/NSDictionary.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 typedef NS_OPTIONS(NSUInteger, NSKeyValueObservingOptions) {
     NSKeyValueObservingOptionNew     = 0x01,
     NSKeyValueObservingOptionOld     = 0x02,
@@ -24,7 +26,7 @@ typedef NS_ENUM(NSUInteger, NSKeyValueChange) {
     NSKeyValueChangeReplacement = 4
 };
 
-typedef NSString *NSKeyValueChangeKey;
+typedef NSString *NSKeyValueChangeKey NS_TYPED_ENUM;
 extern NSKeyValueChangeKey const NSKeyValueChangeKindKey;
 extern NSKeyValueChangeKey const NSKeyValueChangeNewKey;
 extern NSKeyValueChangeKey const NSKeyValueChangeOldKey;
@@ -32,35 +34,37 @@ extern NSKeyValueChangeKey const NSKeyValueChangeNotificationIsPriorKey;
 
 @interface NSObject (NSKeyValueCoding)
 
-- (id)valueForKey:(NSString *)key;
-- (void)setValue:(id)value forKey:(NSString *)key;
-- (id)valueForKeyPath:(NSString *)keyPath;
-- (void)setValue:(id)value forKeyPath:(NSString *)keyPath;
+- (nullable id)valueForKey:(NSString *)key;
+- (void)setValue:(nullable id)value forKey:(NSString *)key;
+- (nullable id)valueForKeyPath:(NSString *)keyPath;
+- (void)setValue:(nullable id)value forKeyPath:(NSString *)keyPath;
 
 @end
 
 @interface NSObject (NSKeyValueObserving)
 
-- (void)observeValueForKeyPath:(NSString *)keyPath
-                      ofObject:(id)object
-                        change:(NSDictionary<NSKeyValueChangeKey, id> *)change
-                       context:(void *)context;
+- (void)observeValueForKeyPath:(nullable NSString *)keyPath
+                      ofObject:(nullable id)object
+                        change:(nullable NSDictionary<NSKeyValueChangeKey, id> *)change
+                       context:(nullable void *)context;
 
 - (void)addObserver:(NSObject *)observer
          forKeyPath:(NSString *)keyPath
             options:(NSKeyValueObservingOptions)options
-            context:(void *)context;
+            context:(nullable void *)context;
 
 - (void)removeObserver:(NSObject *)observer
             forKeyPath:(NSString *)keyPath;
 
 - (void)removeObserver:(NSObject *)observer
             forKeyPath:(NSString *)keyPath
-               context:(void *)context;
+               context:(nullable void *)context;
 
 - (void)willChangeValueForKey:(NSString *)key;
 - (void)didChangeValueForKey:(NSString *)key;
 
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_FOUNDATION_NSKEYVALUEOBSERVING_H */

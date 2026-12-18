@@ -47,7 +47,7 @@ static NSEvent *current_event(void) {
         _CRViewMouseDown(self.nestedTarget, 1, 1, 0, NSMakePoint(5, 5));
         self.afterNested = current_event();
     }
-    if (self.menuToOpen) [NSMenu popUpContextMenu:self.menuToOpen withEvent:nil forView:self];
+    if (self.menuToOpen) [NSMenu popUpContextMenu:self.menuToOpen withEvent:(NSEvent * _Nonnull)nil forView:self];
 }
 - (void)mouseUp:(NSEvent *)event { [self record:event]; }
 - (void)mouseMoved:(NSEvent *)event { [self record:event]; }
@@ -355,7 +355,7 @@ static void test_context_menu_without_event_opens_at_the_pointer(void) {
     MenuProbe probe = { [view _gtkWidget], top, FALSE, 0, 0 };
     g_timeout_add(30, probe_menu, &probe);
     ASSERT_TRUE(current_event() == nil);
-    [NSMenu popUpContextMenu:one_item_menu() withEvent:nil forView:view];
+    [NSMenu popUpContextMenu:one_item_menu() withEvent:(NSEvent * _Nonnull)nil forView:view];
     pump(10);
 
     ASSERT_TRUE(probe.found);

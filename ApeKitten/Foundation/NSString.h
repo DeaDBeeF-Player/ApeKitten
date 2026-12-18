@@ -8,6 +8,8 @@
 
 #import <Foundation/NSObject.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 @class NSCharacterSet;
 @class NSArray;
 @class NSData;
@@ -16,24 +18,24 @@
 @interface NSString : NSObject
 
 + (instancetype)string;
-+ (instancetype)stringWithUTF8String:(const char *)nullTerminatedCString;
++ (nullable instancetype)stringWithUTF8String:(const char *)nullTerminatedCString;
 + (instancetype)stringWithString:(NSString *)string;
 + (instancetype)stringWithFormat:(NSString *)format, ...;
-+ (instancetype)stringWithContentsOfFile:(NSString *)path encoding:(NSUInteger)enc error:(NSError **)error;
++ (nullable instancetype)stringWithContentsOfFile:(NSString *)path encoding:(NSUInteger)enc error:(NSError **)error;
 
-- (instancetype)initWithUTF8String:(const char *)nullTerminatedCString;
+- (nullable instancetype)initWithUTF8String:(const char *)nullTerminatedCString;
 - (instancetype)initWithString:(NSString *)aString;
-- (instancetype)initWithData:(NSData *)data encoding:(NSUInteger)encoding;
+- (nullable instancetype)initWithData:(NSData *)data encoding:(NSUInteger)encoding;
 
-@property (readonly) const char *UTF8String;
+@property (nullable, readonly) const char *UTF8String;
 @property (readonly) NSUInteger length;
 @property (readonly) int intValue;
 @property (readonly) NSInteger integerValue;
 @property (readonly) double doubleValue;
 @property (readonly) float floatValue;
 @property (readonly) BOOL boolValue;
-@property (readonly, copy) NSString *lowercaseString;
-@property (readonly, copy) NSString *uppercaseString;
+@property (readonly, copy) NSString *lowercaseString NS_SWIFT_NAME(lowercased);
+@property (readonly, copy) NSString *uppercaseString NS_SWIFT_NAME(uppercased);
 @property (readonly, copy) NSString *lastPathComponent;
 @property (readonly, copy) NSString *pathExtension;
 @property (readonly, copy) NSString *stringByDeletingLastPathComponent;
@@ -53,12 +55,12 @@
 - (NSString *)stringByAppendingString:(NSString *)aString;
 - (NSString *)stringByAppendingFormat:(NSString *)format, ...;
 - (NSString *)stringByAppendingPathComponent:(NSString *)str;
-- (NSString *)stringByAppendingPathExtension:(NSString *)str;
+- (nullable NSString *)stringByAppendingPathExtension:(NSString *)str;
 - (NSString *)stringByTrimmingCharactersInSet:(NSCharacterSet *)set;
 - (NSString *)stringByReplacingOccurrencesOfString:(NSString *)target withString:(NSString *)replacement;
-- (NSArray *)componentsSeparatedByString:(NSString *)separator;
-- (NSData *)dataUsingEncoding:(NSUInteger)encoding;
-- (NSUInteger)lengthOfBytesUsingEncoding:(NSUInteger)enc;
+- (NSArray *)componentsSeparatedByString:(NSString *)separator NS_SWIFT_NAME(components(separatedBy:));
+- (nullable NSData *)dataUsingEncoding:(NSUInteger)encoding NS_SWIFT_NAME(data(using:));
+- (NSUInteger)lengthOfBytesUsingEncoding:(NSUInteger)enc NS_SWIFT_NAME(lengthOfBytes(using:));
 
 @end
 
@@ -81,5 +83,7 @@
 }
 @end
 #endif
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_FOUNDATION_NSSTRING_H */

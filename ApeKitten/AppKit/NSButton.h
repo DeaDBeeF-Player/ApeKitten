@@ -9,7 +9,9 @@
 #import <AppKit/NSControl.h>
 #import <AppKit/NSImage.h>
 
-typedef NSInteger NSControlStateValue;
+NS_ASSUME_NONNULL_BEGIN
+
+typedef NSInteger NSControlStateValue NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(NSControl.StateValue);
 static const NSControlStateValue NSControlStateValueMixed = -1;
 static const NSControlStateValue NSControlStateValueOff = 0;
 static const NSControlStateValue NSControlStateValueOn = 1;
@@ -21,12 +23,12 @@ typedef NS_ENUM(NSUInteger, NSButtonType) {
     NSButtonTypeSwitch = 3,
     NSButtonTypeRadio = 4,
     NSButtonTypeMomentaryPushIn = 7
-};
+} NS_SWIFT_NAME(NSButton.ButtonType);
 
 @interface NSButton : NSControl
 
 @property (nonatomic, copy) NSString *title;
-@property (nonatomic, strong) NSImage *image;
+@property (nullable, nonatomic, strong) NSImage *image;
 @property (nonatomic, assign) NSControlStateValue state;
 @property (nonatomic, copy) NSString *keyEquivalent;
 @property (nonatomic, assign) NSUInteger keyEquivalentModifierMask;
@@ -36,14 +38,16 @@ typedef NS_ENUM(NSUInteger, NSButtonType) {
 @property (nonatomic, assign) NSUInteger imageScaling;
 @property (nonatomic, assign) BOOL allowsMixedState;
 
-+ (instancetype)buttonWithTitle:(NSString *)title target:(id)target action:(SEL)action;
-- (void)performClick:(id)sender;
-+ (instancetype)buttonWithImage:(NSImage *)image target:(id)target action:(SEL)action;
-+ (instancetype)buttonWithTitle:(NSString *)title image:(NSImage *)image target:(id)target action:(SEL)action;
-+ (instancetype)checkboxWithTitle:(NSString *)title target:(id)target action:(SEL)action;
-+ (instancetype)radioButtonWithTitle:(NSString *)title target:(id)target action:(SEL)action;
++ (instancetype)buttonWithTitle:(NSString *)title target:(nullable id)target action:(SEL _Nullable)action;
+- (void)performClick:(nullable id)sender;
++ (instancetype)buttonWithImage:(NSImage *)image target:(nullable id)target action:(SEL _Nullable)action;
++ (instancetype)buttonWithTitle:(NSString *)title image:(NSImage *)image target:(nullable id)target action:(SEL _Nullable)action;
++ (instancetype)checkboxWithTitle:(NSString *)title target:(nullable id)target action:(SEL _Nullable)action NS_SWIFT_NAME(init(checkboxWithTitle:target:action:));
++ (instancetype)radioButtonWithTitle:(NSString *)title target:(nullable id)target action:(SEL _Nullable)action NS_SWIFT_NAME(init(radioButtonWithTitle:target:action:));
 - (void)setButtonType:(NSButtonType)type;
 
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_APPKIT_NSBUTTON_H */

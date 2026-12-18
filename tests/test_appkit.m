@@ -249,7 +249,7 @@ static gboolean sigterm_in_menu_open_cb(gpointer user_data) {
     NSMenu *menu = [NSMenu new];
     [menu addItemWithTitle:@"Item" action:NULL keyEquivalent:@""];
     /* modal: returns when the menu closes, or when the application terminates */
-    [NSMenu popUpContextMenu:menu withEvent:nil forView:view];
+    [NSMenu popUpContextMenu:menu withEvent:(NSEvent * _Nonnull)nil forView:view];
     return G_SOURCE_REMOVE;
 }
 
@@ -529,11 +529,11 @@ static void test_autolayout_url_session_and_imageview(void) {
 
 - (NSArray<NSPasteboardType> *)writableTypesForPasteboard:(NSPasteboard *)pasteboard {
     (void)pasteboard;
-    return @[ @"org.deadbeef.test-item" ];
+    return @[ @"org.apekitten.test-item" ];
 }
 
 - (id)pasteboardPropertyListForType:(NSPasteboardType)type {
-    if ([type isEqualToString:@"org.deadbeef.test-item"]) {
+    if ([type isEqualToString:@"org.apekitten.test-item"]) {
         return [NSKeyedArchiver archivedDataWithRootObject:self requiringSecureCoding:YES error:nil];
     }
     return nil;
@@ -541,7 +541,7 @@ static void test_autolayout_url_session_and_imageview(void) {
 
 + (NSArray<NSPasteboardType> *)readableTypesForPasteboard:(NSPasteboard *)pasteboard {
     (void)pasteboard;
-    return @[ @"org.deadbeef.test-item" ];
+    return @[ @"org.apekitten.test-item" ];
 }
 
 - (instancetype)initWithPasteboardPropertyList:(id)propertyList ofType:(NSPasteboardType)type {
@@ -570,7 +570,7 @@ static void test_autolayout_url_session_and_imageview(void) {
 static void test_pasteboard_menus_fonts_and_containers(void) {
     [NSApplication sharedApplication];
 
-    /* 1. NSPasteboard + NSKeyedArchiver roundtrip (like DeaDBeeF playlist DnD) */
+    /* 1. NSPasteboard + NSKeyedArchiver roundtrip (like the drag and drop of list items) */
     NSPasteboard *pb = [NSPasteboard generalPasteboard];
     [pb clearContents];
     [pb setString:@"Hello Clipboard" forType:NSPasteboardTypeString];
@@ -600,7 +600,7 @@ static void test_pasteboard_menus_fonts_and_containers(void) {
 
     /* 3. NSFont + Pango text measurement */
     NSFont *font = [NSFont boldSystemFontOfSize:14.0];
-    NSSize sz = [@"DeaDBeeF" sizeWithAttributes:@{ NSFontAttributeName: font }];
+    NSSize sz = [@"ApeKitten" sizeWithAttributes:@{ NSFontAttributeName: font }];
     ASSERT_TRUE(sz.width > 20.0 && sz.height > 8.0);
 
     /* 4. NSButton (checkbox), NSScrollView, NSSplitView, NSViewController */
@@ -901,7 +901,7 @@ static void test_view_events_and_dnd(void) {
 
     /* Simulate dragging session & destination drop */
     NSDraggingItem *di = [[NSDraggingItem alloc] initWithPasteboardWriter:(id<NSPasteboardWriting>)@"track.flac"];
-    NSDraggingSession *sess = [view beginDraggingSessionWithItems:@[ di ] event:scrollEv source:nil];
+    NSDraggingSession *sess = [view beginDraggingSessionWithItems:@[ di ] event:scrollEv source:(id _Nonnull)nil];
     ASSERT_TRUE(sess != nil);
     [sess.draggingPasteboard setString:@"track.flac" forType:NSPasteboardTypeString];
     ASSERT_EQ([view draggingEntered:sess], (long long)NSDragOperationCopy);
@@ -1011,7 +1011,7 @@ static void test_drag_and_drop_between_views(void) {
 #if CR_GTK == 3
     /* a session which no button is held for puts its items on the drag pasteboard and starts no drag */
     NSDraggingItem *di = [[NSDraggingItem alloc] initWithPasteboardWriter:(id<NSPasteboardWriting>)@"pb-item"];
-    NSDraggingSession *probe = [rightA beginDraggingSessionWithItems:@[ di ] event:nil source:left];
+    NSDraggingSession *probe = [rightA beginDraggingSessionWithItems:@[ di ] event:(NSEvent * _Nonnull)nil source:left];
     ASSERT_STR_EQ([[probe.draggingPasteboard stringForType:NSPasteboardTypeString] UTF8String], "pb-item");
     pump_events(5);
     ASSERT_EQ(left.ended, 0);
@@ -2631,7 +2631,7 @@ static void choose_from_context_menu(SEL action, NSView *view) {
     NSMenu *menu = [NSMenu new];
     [menu addItemWithTitle:@"Item" action:action keyEquivalent:@""];
     g_timeout_add(20, choose_first_context_item, [view _gtkWidget]);
-    [NSMenu popUpContextMenu:menu withEvent:nil forView:view];
+    [NSMenu popUpContextMenu:menu withEvent:(NSEvent * _Nonnull)nil forView:view];
     pump_events(10);
 }
 
@@ -2737,7 +2737,7 @@ static void test_context_menu_keeps_first_responder(void) {
         [menu addItemWithTitle:@"Item" action:@selector(copy:) keyEquivalent:@""];
         MenuFocusProbe probe = { [menuView _gtkWidget], WIN_WIDGET(window), NO, _cr_gtk_focus(WIN_WIDGET(window)) };
         g_timeout_add(20, close_context_menu_unchosen, &probe);
-        [NSMenu popUpContextMenu:menu withEvent:nil forView:menuView];
+        [NSMenu popUpContextMenu:menu withEvent:(NSEvent * _Nonnull)nil forView:menuView];
         pump_events(20);
 
         ASSERT_TRUE(probe.focusWasInMenu);
@@ -2792,7 +2792,7 @@ static void test_context_menu_submenus_with_equal_titles(void) {
     parentItem.submenu = menu_with_submenu(@"Replace with…", parents);
 
     g_timeout_add(20, inspect_submenus, [view _gtkWidget]);
-    [NSMenu popUpContextMenu:menu withEvent:nil forView:view];
+    [NSMenu popUpContextMenu:menu withEvent:(NSEvent * _Nonnull)nil forView:view];
     pump_events(10);
 
     ASSERT_TRUE(g_outer_submenu_is_right);
@@ -2872,7 +2872,7 @@ static void test_context_menu_state_validation_and_return_after_action(void) {
 
     MenuStateProbe probe = { [view _gtkWidget], NO, NO, NO, NO, NO, NO };
     g_timeout_add(20, choose_in_state_menu, &probe);
-    [NSMenu popUpContextMenu:menu withEvent:nil forView:view];
+    [NSMenu popUpContextMenu:menu withEvent:(NSEvent * _Nonnull)nil forView:view];
     /* no pump_events here: the action ran before the call returned */
     ASSERT_EQ(target.onActions, 1);
     ASSERT_EQ(target.offActions, 0);

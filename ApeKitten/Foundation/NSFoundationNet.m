@@ -10,6 +10,10 @@
 #import <stdlib.h>
 #import <string.h>
 
+/* The initializers here do not follow Apple's chain of designated initializers which the headers declare
+   (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
+#pragma clang diagnostic ignored "-Wobjc-designated-initializers"
+
 /* --- NSCharacterSet --- */
 
 @implementation NSCharacterSet

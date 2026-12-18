@@ -14,19 +14,23 @@
 #import <Foundation/NSTimer.h>
 #import <Foundation/NSURL.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 typedef NSUInteger NSStringEncoding;
 static const NSStringEncoding NSUTF8StringEncoding = 4;
 
-typedef NSUInteger NSDataWritingOptions;
-static const NSDataWritingOptions NSDataWritingAtomic = 1 << 0;
+typedef NS_OPTIONS(NSUInteger, NSDataWritingOptions) {
+    NSDataWritingAtomic NS_SWIFT_NAME(atomic) = 1 << 0
+} NS_SWIFT_NAME(NSData.WritingOptions);
 
-typedef NSUInteger NSDirectoryEnumerationOptions;
-static const NSDirectoryEnumerationOptions NSDirectoryEnumerationSkipsHiddenFiles = 1 << 2;
+typedef NS_OPTIONS(NSUInteger, NSDirectoryEnumerationOptions) {
+    NSDirectoryEnumerationSkipsHiddenFiles = 1 << 2
+} NS_SWIFT_NAME(FileManager.DirectoryEnumerationOptions);
 
 typedef NSString *NSNibName;
-typedef NSString *NSRunLoopMode;
-extern NSRunLoopMode const NSDefaultRunLoopMode;
-extern NSRunLoopMode const NSRunLoopCommonModes;
+typedef NSString *NSRunLoopMode NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(RunLoop.Mode);
+extern NSRunLoopMode const NSDefaultRunLoopMode NS_SWIFT_NAME(default);
+extern NSRunLoopMode const NSRunLoopCommonModes NS_SWIFT_NAME(common);
 
 @interface NSNull : NSObject
 + (NSNull *)null;
@@ -39,7 +43,7 @@ extern NSRunLoopMode const NSRunLoopCommonModes;
 + (instancetype)setWithArray:(NSArray<ObjectType> *)array;
 - (instancetype)initWithArray:(NSArray<ObjectType> *)array;
 - (BOOL)containsObject:(ObjectType)anObject;
-- (ObjectType)anyObject;
+- (nullable ObjectType)anyObject;
 @end
 
 @interface NSMutableSet<ObjectType> : NSSet<ObjectType>
@@ -63,9 +67,9 @@ extern NSRunLoopMode const NSRunLoopCommonModes;
 @property (readonly) NSUInteger count;
 @property (readonly, copy) NSArray<ObjectType> *allObjects;
 + (NSHashTable<ObjectType> *)weakObjectsHashTable;
-- (void)addObject:(ObjectType)object;
-- (void)removeObject:(ObjectType)object;
-- (BOOL)containsObject:(ObjectType)anObject;
+- (void)addObject:(nullable ObjectType)object;
+- (void)removeObject:(nullable ObjectType)object;
+- (BOOL)containsObject:(nullable ObjectType)anObject;
 - (void)removeAllObjects;
 @end
 
@@ -73,28 +77,30 @@ extern NSRunLoopMode const NSRunLoopCommonModes;
 @property (nonatomic, copy) NSString *name;
 @property (nonatomic, assign) NSUInteger countLimit;
 @property (nonatomic, assign) NSUInteger totalCostLimit;
-- (ObjectType)objectForKey:(KeyType)key;
+- (nullable ObjectType)objectForKey:(KeyType)key;
 - (void)setObject:(ObjectType)obj forKey:(KeyType)key;
 - (void)setObject:(ObjectType)obj forKey:(KeyType)key cost:(NSUInteger)g;
 - (void)removeObjectForKey:(KeyType)key;
 - (void)removeAllObjects;
 @end
 
+NS_SWIFT_NAME(Formatter)
 @interface NSFormatter : NSObject
-- (NSString *)stringForObjectValue:(id)obj;
-- (BOOL)getObjectValue:(id *)obj forString:(NSString *)string errorDescription:(NSString **)error;
+- (nullable NSString *)stringForObjectValue:(nullable id)obj;
+- (BOOL)getObjectValue:(id _Nullable * _Nullable)obj forString:(NSString *)string errorDescription:(NSString * _Nullable * _Nullable)error;
 @end
 
 typedef NS_ENUM(NSUInteger, NSNumberFormatterStyle) {
-    NSNumberFormatterNoStyle = 0,
-    NSNumberFormatterDecimalStyle = 1
-};
+    NSNumberFormatterNoStyle NS_SWIFT_NAME(none) = 0,
+    NSNumberFormatterDecimalStyle NS_SWIFT_NAME(decimal) = 1
+} NS_SWIFT_NAME(NumberFormatter.Style);
 
 typedef NS_ENUM(NSUInteger, NSNumberFormatterBehavior) {
-    NSNumberFormatterBehaviorDefault = 0,
+    NSNumberFormatterBehaviorDefault NS_SWIFT_NAME(default) = 0,
     NSNumberFormatterBehavior10_4 = 1040
-};
+} NS_SWIFT_NAME(NumberFormatter.Behavior);
 
+NS_SWIFT_NAME(NumberFormatter)
 @interface NSNumberFormatter : NSFormatter
 @property (nonatomic, assign) NSNumberFormatterStyle numberStyle;
 @property (nonatomic, assign) NSNumberFormatterBehavior formatterBehavior;
@@ -105,24 +111,25 @@ typedef NS_ENUM(NSUInteger, NSNumberFormatterBehavior) {
 @property (nonatomic, assign) NSUInteger minimumIntegerDigits;
 @property (nonatomic, assign) NSUInteger maximumIntegerDigits;
 @property (nonatomic, assign) NSUInteger maximumFractionDigits;
-@property (nonatomic, strong) NSNumber *minimum;
-@property (nonatomic, strong) NSNumber *maximum;
-- (NSNumber *)numberFromString:(NSString *)string;
-- (NSString *)stringFromNumber:(NSNumber *)number;
+@property (nullable, nonatomic, strong) NSNumber *minimum;
+@property (nullable, nonatomic, strong) NSNumber *maximum;
+- (nullable NSNumber *)numberFromString:(NSString *)string;
+- (nullable NSString *)stringFromNumber:(NSNumber *)number;
 @end
 
+NS_SWIFT_NAME(Scanner)
 @interface NSScanner : NSObject
 @property (readonly, copy) NSString *string;
 @property (nonatomic, assign) NSUInteger scanLocation;
 @property (readonly, getter=isAtEnd) BOOL atEnd;
 + (instancetype)scannerWithString:(NSString *)string;
-- (instancetype)initWithString:(NSString *)string;
-- (BOOL)scanInt:(int *)result;
-- (BOOL)scanInteger:(NSInteger *)result;
-- (BOOL)scanDouble:(double *)result;
-- (BOOL)scanFloat:(float *)result;
-- (BOOL)scanHexInt:(unsigned int *)result;
-- (BOOL)scanString:(NSString *)string intoString:(NSString **)result;
+- (instancetype)initWithString:(NSString *)string NS_DESIGNATED_INITIALIZER;
+- (BOOL)scanInt:(nullable int *)result NS_SWIFT_NAME(scanInt32(_:));
+- (BOOL)scanInteger:(nullable NSInteger *)result NS_SWIFT_NAME(scanInt(_:));
+- (BOOL)scanDouble:(nullable double *)result;
+- (BOOL)scanFloat:(nullable float *)result;
+- (BOOL)scanHexInt:(nullable unsigned int *)result NS_SWIFT_NAME(scanHexInt32(_:));
+- (BOOL)scanString:(NSString *)string intoString:(NSString * _Nullable * _Nullable)result;
 @end
 
 @interface NSCondition : NSObject
@@ -133,15 +140,16 @@ typedef NS_ENUM(NSUInteger, NSNumberFormatterBehavior) {
 - (void)broadcast;
 @end
 
+NS_SWIFT_NAME(RunLoop)
 @interface NSRunLoop : NSObject
 + (NSRunLoop *)mainRunLoop;
-+ (NSRunLoop *)currentRunLoop;
++ (null_unspecified NSRunLoop *)currentRunLoop;
 - (void)addTimer:(NSTimer *)timer forMode:(NSRunLoopMode)mode;
 @end
 
 @interface NSURLRequest : NSObject
-@property (readonly, strong) NSURL *URL;
-@property (readonly, copy) NSString *HTTPMethod;
+@property (nullable, readonly, strong) NSURL *URL;
+@property (nullable, readonly, copy) NSString *HTTPMethod;
 + (instancetype)requestWithURL:(NSURL *)URL;
 - (instancetype)initWithURL:(NSURL *)URL;
 @end
@@ -150,9 +158,12 @@ typedef NS_ENUM(NSUInteger, NSNumberFormatterBehavior) {
 @property (nonatomic, copy) NSString *HTTPMethod;
 @end
 
+NS_SWIFT_NAME(HTTPURLResponse)
 @interface NSHTTPURLResponse : NSURLResponse
 @property (readonly) NSInteger statusCode;
 @property (readonly, copy) NSDictionary *allHeaderFields;
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_FOUNDATION_NSEXTRA_H */

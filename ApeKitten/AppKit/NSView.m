@@ -11,6 +11,10 @@
 #import <stdlib.h>
 #import <math.h>
 
+/* The initializers here do not follow Apple's chain of designated initializers which the headers declare
+   (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
+#pragma clang diagnostic ignored "-Wobjc-designated-initializers"
+
 /* The window a widget is in, found through its GTK root (defined with the window registry below) */
 extern NSWindow *_cr_window_for_widget(GtkWidget *widget);
 
@@ -4005,7 +4009,7 @@ static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, GtkWidget *
         return _CRPerformMenuKeyEquivalent(keyval, state) ? TRUE : FALSE;
     }
     /* A key with no Control, Alt or Super runs the main menu item whose key equivalent is that bare key (the program
-       set the mask to 0, as the Playback menu of DeaDBeeF does), as in AppKit, before the view sees the key. Not
+       set the mask to 0, as the menus of a media player with single key shortcuts do), as in AppKit, before the view sees the key. Not
        while text is typed (a text field, a text view) or an open popup has the key, and not the keys which
        buttons and focus navigation use. */
     if (!modifierOnly && keyval != GDK_KEY_Escape && keyval != GDK_KEY_Return && keyval != GDK_KEY_KP_Enter &&

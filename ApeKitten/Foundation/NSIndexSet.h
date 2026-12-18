@@ -8,6 +8,8 @@
 
 #import <Foundation/NSObject.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 @interface NSIndexSet : NSObject
 
 @property (readonly) NSUInteger count;
@@ -33,5 +35,7 @@
 - (void)removeAllIndexes;
 
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_FOUNDATION_NSINDEXSET_H */

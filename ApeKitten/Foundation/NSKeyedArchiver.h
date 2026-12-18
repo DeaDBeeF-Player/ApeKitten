@@ -11,11 +11,13 @@
 #import <Foundation/NSData.h>
 #import <Foundation/NSError.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 @class NSCoder;
 
 @protocol NSCoding
 - (void)encodeWithCoder:(NSCoder *)coder;
-- (instancetype)initWithCoder:(NSCoder *)coder;
+- (nullable instancetype)initWithCoder:(NSCoder *)coder;
 @end
 
 @protocol NSSecureCoding <NSCoding>
@@ -26,32 +28,32 @@
 
 @property (readonly) BOOL allowsKeyedCoding;
 
-- (void)encodeObject:(id)object forKey:(NSString *)key;
+- (void)encodeObject:(nullable id)object forKey:(NSString *)key;
 - (void)encodeBool:(BOOL)value forKey:(NSString *)key;
-- (void)encodeInt:(int)value forKey:(NSString *)key;
+- (void)encodeInt:(int)value forKey:(NSString *)key NS_SWIFT_NAME(encodeCInt(_:forKey:));
 - (void)encodeInteger:(NSInteger)value forKey:(NSString *)key;
 - (void)encodeInt64:(int64_t)value forKey:(NSString *)key;
 - (void)encodeFloat:(float)value forKey:(NSString *)key;
 - (void)encodeDouble:(double)value forKey:(NSString *)key;
-- (void)encodeBytes:(const uint8_t *)bytes length:(NSUInteger)length forKey:(NSString *)key;
+- (void)encodeBytes:(nullable const uint8_t *)bytes length:(NSUInteger)length forKey:(NSString *)key;
 
 - (BOOL)containsValueForKey:(NSString *)key;
-- (id)decodeObjectForKey:(NSString *)key;
-- (id)decodeObjectOfClass:(Class)aClass forKey:(NSString *)key;
+- (nullable id)decodeObjectForKey:(NSString *)key;
+- (nullable id)decodeObjectOfClass:(Class)aClass forKey:(NSString *)key NS_SWIFT_UNAVAILABLE("use generic 'decodeObjectOfClass(_:forKey:)'");
 - (BOOL)decodeBoolForKey:(NSString *)key;
-- (int)decodeIntForKey:(NSString *)key;
+- (int)decodeIntForKey:(NSString *)key NS_SWIFT_NAME(decodeCInt(forKey:));
 - (NSInteger)decodeIntegerForKey:(NSString *)key;
 - (int64_t)decodeInt64ForKey:(NSString *)key;
 - (float)decodeFloatForKey:(NSString *)key;
 - (double)decodeDoubleForKey:(NSString *)key;
-- (const uint8_t *)decodeBytesForKey:(NSString *)key returnedLength:(NSUInteger *)lengthp;
+- (nullable const uint8_t *)decodeBytesForKey:(NSString *)key returnedLength:(nullable NSUInteger *)lengthp;
 
 @end
 
 @interface NSKeyedArchiver : NSCoder
 
 + (NSData *)archivedDataWithRootObject:(id)rootObject;
-+ (NSData *)archivedDataWithRootObject:(id)rootObject
++ (nullable NSData *)archivedDataWithRootObject:(id)rootObject
                  requiringSecureCoding:(BOOL)requiresSecureCoding
                                  error:(NSError **)error;
 
@@ -59,9 +61,11 @@
 
 @interface NSKeyedUnarchiver : NSCoder
 
-+ (id)unarchiveObjectWithData:(NSData *)data;
-+ (id)unarchivedObjectOfClass:(Class)cls fromData:(NSData *)data error:(NSError **)error;
++ (nullable id)unarchiveObjectWithData:(NSData *)data;
++ (nullable id)unarchivedObjectOfClass:(Class)cls fromData:(NSData *)data error:(NSError **)error NS_REFINED_FOR_SWIFT;
 
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_FOUNDATION_NSKEYEDARCHIVER_H */

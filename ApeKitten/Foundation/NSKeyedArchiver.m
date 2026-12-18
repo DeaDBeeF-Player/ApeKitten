@@ -292,7 +292,7 @@ static id _cr_unarchive_value(id val) {
 @implementation NSKeyedUnarchiver
 
 + (id)unarchiveObjectWithData:(NSData *)data {
-    return [self unarchivedObjectOfClass:Nil fromData:data error:nil];
+    return [self unarchivedObjectOfClass:(Class _Nonnull)Nil fromData:data error:nil];   /* Apple: the class is nonnull */
 }
 
 + (id)unarchivedObjectOfClass:(Class)cls fromData:(NSData *)data error:(NSError **)error {

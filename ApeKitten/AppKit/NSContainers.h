@@ -9,8 +9,10 @@
 #import <AppKit/NSView.h>
 #import <AppKit/NSImage.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 @interface NSClipView : NSView
-@property (nonatomic, strong) NSView *documentView;
+@property (nullable, nonatomic, strong) NSView *documentView;
 @property (nonatomic, assign) BOOL drawsBackground;
 @property (nonatomic, assign) BOOL copiesOnScroll;
 @property (nonatomic, readonly) NSRect documentVisibleRect;
@@ -18,7 +20,7 @@
 @end
 
 @interface NSScrollView : NSView
-@property (nonatomic, strong) NSView *documentView;
+@property (nullable, nonatomic, strong) NSView *documentView;
 @property (nonatomic, strong) NSClipView *contentView;
 @property (nonatomic, readonly) NSSize contentSize;
 @property (nonatomic, assign) BOOL hasVerticalScroller;
@@ -35,7 +37,7 @@
 @property (nonatomic, weak) id delegate;
 @property (nonatomic, assign) NSInteger dividerStyle;
 @property (nonatomic, assign) BOOL arrangesAllSubviews;
-@property (nonatomic, copy) NSString *autosaveName;
+@property (nullable, nonatomic, copy) NSString *autosaveName;
 @property (nonatomic, readonly, copy) NSArray<NSView *> *arrangedSubviews;
 @property (nonatomic, readonly) CGFloat dividerThickness;
 - (BOOL)isSubviewCollapsed:(NSView *)subview;
@@ -48,33 +50,33 @@
 - (NSLayoutPriority)holdingPriorityForSubviewAtIndex:(NSInteger)subviewIndex;
 @end
 
-typedef NSString *NSToolbarItemIdentifier;
-extern NSToolbarItemIdentifier const NSToolbarSpaceItemIdentifier;
-extern NSToolbarItemIdentifier const NSToolbarFlexibleSpaceItemIdentifier;
-extern NSToolbarItemIdentifier const NSToolbarToggleSidebarItemIdentifier;
+typedef NSString *NSToolbarItemIdentifier NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(NSToolbarItem.Identifier);
+extern NSToolbarItemIdentifier const NSToolbarSpaceItemIdentifier NS_SWIFT_NAME(space);
+extern NSToolbarItemIdentifier const NSToolbarFlexibleSpaceItemIdentifier NS_SWIFT_NAME(flexibleSpace);
+extern NSToolbarItemIdentifier const NSToolbarToggleSidebarItemIdentifier NS_SWIFT_NAME(toggleSidebar);
 
 @interface NSToolbarItem : NSObject
 @property (readonly, copy) NSToolbarItemIdentifier itemIdentifier;
 @property (nonatomic, copy) NSString *label;
 @property (nonatomic, copy) NSString *paletteLabel;
-@property (nonatomic, copy) NSString *toolTip;
-@property (nonatomic, strong) NSImage *image;
-@property (nonatomic, strong) NSView *view;
+@property (nullable, nonatomic, copy) NSString *toolTip;
+@property (nullable, nonatomic, strong) NSImage *image;
+@property (nullable, nonatomic, strong) NSView *view;
 @property (nonatomic, weak) id target;
-@property (nonatomic, assign) SEL action;
+@property (nullable, nonatomic, assign) SEL action;
 @property (nonatomic, assign) NSSize minSize;
 @property (nonatomic, assign) NSSize maxSize;
 @property (nonatomic, assign) NSInteger visibilityPriority;
 @property (nonatomic, assign, getter=isBordered) BOOL bordered;
 @property (nonatomic, assign, getter=isEnabled) BOOL enabled;
-- (instancetype)initWithItemIdentifier:(NSToolbarItemIdentifier)itemIdentifier;
+- (instancetype)initWithItemIdentifier:(NSToolbarItemIdentifier)itemIdentifier NS_DESIGNATED_INITIALIZER;
 @end
 
 @class NSToolbar;
 
 @protocol NSToolbarDelegate <NSObject>
 @optional
-- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar
+- (nullable NSToolbarItem *)toolbar:(NSToolbar *)toolbar
      itemForItemIdentifier:(NSToolbarItemIdentifier)itemIdentifier
  willBeInsertedIntoToolbar:(BOOL)flag;
 - (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar;
@@ -91,10 +93,12 @@ extern NSToolbarItemIdentifier const NSToolbarToggleSidebarItemIdentifier;
 @property (nonatomic, assign) NSUInteger displayMode;
 @property (nonatomic, assign) NSUInteger sizeMode;
 @property (nonatomic, assign) BOOL showsBaselineSeparator;
-@property (nonatomic, copy) NSToolbarItemIdentifier selectedItemIdentifier;
+@property (nullable, nonatomic, copy) NSToolbarItemIdentifier selectedItemIdentifier;
 @property (nonatomic, assign, getter=isVisible) BOOL visible;
-- (instancetype)initWithIdentifier:(NSString *)identifier;
+- (instancetype)initWithIdentifier:(NSString *)identifier NS_DESIGNATED_INITIALIZER;
 - (void)removeItemAtIndex:(NSInteger)index;
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_APPKIT_NSCONTAINERS_H */

@@ -8,12 +8,14 @@
 
 #import <AppKit/NSControl.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 typedef NS_ENUM(NSUInteger, NSTickMarkPosition) {
     NSTickMarkPositionBelow = 0,
     NSTickMarkPositionAbove = 1,
     NSTickMarkPositionLeading = 1,
     NSTickMarkPositionTrailing = 0
-};
+} NS_SWIFT_NAME(NSSlider.TickMarkPosition);
 
 @interface NSSlider : NSControl
 
@@ -27,9 +29,11 @@ typedef NS_ENUM(NSUInteger, NSTickMarkPosition) {
 + (instancetype)sliderWithValue:(double)value
                        minValue:(double)minValue
                        maxValue:(double)maxValue
-                         target:(id)target
-                         action:(SEL)action;
+                         target:(nullable id)target
+                         action:(SEL _Nullable)action;
 
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_APPKIT_NSSLIDER_H */

@@ -2,7 +2,7 @@
 
 ## Goal
 
-Compile and run an existing macOS Objective-C application (heavily using ARC, Foundation, and AppKit `NSView` / `NSAlert` / etc.) on Linux, with GTK + Cairo providing the underlying UI toolkit on Linux. Two GTK versions are supported as separate builds of the same sources: GTK 3.24 or newer (the default, the one DeaDBeeF ships) and GTK4 (supported and tested).
+Compile and run an existing macOS Objective-C application (heavily using ARC, Foundation, and AppKit `NSView` / `NSAlert` / etc.) on Linux, with GTK + Cairo providing the underlying UI toolkit on Linux. Two GTK versions are supported as separate builds of the same sources: GTK 3.24 or newer (the default) and GTK4 (supported and tested).
 
 ## Licensing
 
@@ -16,12 +16,13 @@ runtime/                  Objective-C runtime (C and assembly), GCD to GLib main
 runtime-apple/            The second, build-time selectable runtime for Apple's non-fragile ABI (make RUNTIME=apple);
                           README.md describes it (swift_interop.c, swift_object.m: what Swift needs from it, so
                           that Swift subclasses of its classes work)
-swift/                    Swift programs using ApeKitten with the stock toolchain: module map, API notes
-                          (swift/modules/*.apinotes, how the importer sees the headers), overlays of
+swift/                    Swift programs using ApeKitten with the stock toolchain: module map, small
+                          hand-written API notes (swift/modules/*.apinotes), overlays of
                           Foundation, ObjectiveC and AppKit, examples (swift/README.md); docker/swift-test.sh
                           (RUNTIME=gnustep), docker/swift-test-apple.sh (RUNTIME=apple)
-tools/swift-apinotes/     gen_apinotes.py generates swift/modules/*.apinotes from the SDK headers on macOS,
-                          diff_interface.py compares the Swift interface with macOS (README.md)
+tools/swift-headers/      annotate_headers.py puts Apple's annotations (nullability, NS_SWIFT_NAME, NS_ENUM, ...)
+                          into the Foundation and AppKit headers (macOS, needs the SDK); diff_interface.py
+                          compares the Swift interface with macOS (README.md)
 ApeKitten/
   Foundation/             Foundation (GLib/GIO only; no GTK, no AppKit)
   CoreGraphics/           CGContext/CGImage on Cairo
@@ -83,7 +84,7 @@ Other differences:
 - A GTK3 event controller made with `gtk_*_controller_new (widget)` is owned by the caller: `_cr_gtk.h` keeps them in an array on the widget.
 - The style sheet has GTK3 node names and properties under `#if CR_GTK == 3`.
 
-State of GTK3: runs the sample apps and the DeaDBeeF CocoaUI plugin, and passes the same test suites as GTK4 (`tests/gtk3_expected_failures.txt`, the list of tests which still wait for a missing part, is empty). The file and colour dialogs are a first version. `make GTK=3 syntax3` compile-checks the GTK-using files against GTK3 without building.
+State of GTK3: runs the sample apps and larger real-world applications, and passes the same test suites as GTK4 (`tests/gtk3_expected_failures.txt`, the list of tests which still wait for a missing part, is empty). The file and colour dialogs are a first version. `make GTK=3 syntax3` compile-checks the GTK-using files against GTK3 without building.
 
 ## Examples and Tests
 

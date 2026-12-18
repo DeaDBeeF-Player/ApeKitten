@@ -10,27 +10,32 @@
 #import <Foundation/NSString.h>
 #import <Foundation/NSDictionary.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 @interface NSNotification : NSObject
 
 @property (readonly, copy) NSString *name;
-@property (readonly, strong) id object;
-@property (readonly, copy) NSDictionary *userInfo;
+@property (nullable, readonly, strong) id object;
+@property (nullable, readonly, copy) NSDictionary *userInfo;
 
-+ (instancetype)notificationWithName:(NSString *)aName object:(id)anObject;
-+ (instancetype)notificationWithName:(NSString *)aName object:(id)anObject userInfo:(NSDictionary *)aUserInfo;
++ (instancetype)notificationWithName:(NSString *)aName object:(nullable id)anObject;
++ (instancetype)notificationWithName:(NSString *)aName object:(nullable id)anObject userInfo:(nullable NSDictionary *)aUserInfo;
 
 @end
 
+NS_SWIFT_NAME(NotificationCenter)
 @interface NSNotificationCenter : NSObject
 
 + (NSNotificationCenter *)defaultCenter;
 
-- (void)addObserver:(id)observer selector:(SEL)aSelector name:(NSString *)aName object:(id)anObject;
+- (void)addObserver:(id)observer selector:(SEL)aSelector name:(nullable NSString *)aName object:(nullable id)anObject;
 - (void)removeObserver:(id)observer;
-- (void)removeObserver:(id)observer name:(NSString *)aName object:(id)anObject;
-- (void)postNotificationName:(NSString *)aName object:(id)anObject;
-- (void)postNotificationName:(NSString *)aName object:(id)anObject userInfo:(NSDictionary *)aUserInfo;
+- (void)removeObserver:(id)observer name:(nullable NSString *)aName object:(nullable id)anObject;
+- (void)postNotificationName:(NSString *)aName object:(nullable id)anObject NS_SWIFT_NAME(post(name:object:));
+- (void)postNotificationName:(NSString *)aName object:(nullable id)anObject userInfo:(nullable NSDictionary *)aUserInfo NS_SWIFT_NAME(post(name:object:userInfo:));
 
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_FOUNDATION_NSNOTIFICATION_H */

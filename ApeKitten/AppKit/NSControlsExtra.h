@@ -12,12 +12,14 @@
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSContainers.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 @interface NSPopUpButton : NSControl
 @property (nonatomic, assign) BOOL pullsDown;
 @property (nonatomic, copy) NSString *title;
-@property (readonly, strong) NSMenuItem *selectedItem;
+@property (nullable, readonly, strong) NSMenuItem *selectedItem;
 @property (readonly) NSInteger indexOfSelectedItem;
-@property (readonly, copy) NSString *titleOfSelectedItem;
+@property (nullable, readonly, copy) NSString *titleOfSelectedItem;
 @property (readonly) NSInteger numberOfItems;
 @property (readonly, copy) NSArray<NSMenuItem *> *itemArray;
 - (instancetype)initWithFrame:(NSRect)buttonFrame pullsDown:(BOOL)flag;
@@ -26,32 +28,32 @@
 - (void)removeAllItems;
 - (void)selectItemAtIndex:(NSInteger)index;
 - (void)selectItemWithTitle:(NSString *)title;
-- (NSMenuItem *)itemAtIndex:(NSInteger)index;
+- (nullable NSMenuItem *)itemAtIndex:(NSInteger)index;
 @end
 
 @interface NSTabViewItem : NSObject
-@property (nonatomic, copy) NSString *identifier;
+@property (nullable, nonatomic, copy) NSString *identifier;
 @property (nonatomic, copy) NSString *label;
-@property (nonatomic, strong) NSView *view;
-- (instancetype)initWithIdentifier:(NSString *)identifier;
+@property (nullable, nonatomic, strong) NSView *view;
+- (instancetype)initWithIdentifier:(nullable NSString *)identifier;
 @end
 
 @interface NSTabView : NSView
 @property (nonatomic, weak) id delegate;
 @property (nonatomic, copy) NSArray<NSTabViewItem *> *tabViewItems;
 @property (readonly) NSInteger numberOfTabViewItems;
-@property (readonly, strong) NSTabViewItem *selectedTabViewItem;
+@property (nullable, readonly, strong) NSTabViewItem *selectedTabViewItem;
 @property (nonatomic, assign) NSUInteger tabViewBorderType;
 @property (nonatomic, assign) NSUInteger tabPosition;
 @property (nonatomic, assign) BOOL drawsBackground;
 @property (nonatomic, assign) BOOL allowsTruncatedLabels;
-- (void)addTabViewItem:(NSTabViewItem *)tabViewItem;
+- (void)addTabViewItem:(NSTabViewItem *)tabViewItem NS_SWIFT_NAME(addTabViewItem(_:));
 - (void)insertTabViewItem:(NSTabViewItem *)tabViewItem atIndex:(NSInteger)index;
 - (void)removeTabViewItem:(NSTabViewItem *)tabViewItem;
-- (void)selectTabViewItemAtIndex:(NSInteger)index;
-- (void)selectTabViewItem:(NSTabViewItem *)tabViewItem;
+- (void)selectTabViewItemAtIndex:(NSInteger)index NS_SWIFT_NAME(selectTabViewItem(at:));
+- (void)selectTabViewItem:(nullable NSTabViewItem *)tabViewItem;
 - (NSTabViewItem *)tabViewItemAtIndex:(NSInteger)index;
-- (NSInteger)indexOfTabViewItem:(NSTabViewItem *)tabViewItem;
+- (NSInteger)indexOfTabViewItem:(NSTabViewItem *)tabViewItem NS_SWIFT_NAME(indexOfTabViewItem(_:));
 @end
 
 @interface NSSegmentedControl : NSControl
@@ -63,25 +65,25 @@
 @property (nonatomic, assign) NSInteger segmentDistribution;
 + (instancetype)segmentedControlWithImages:(NSArray<NSImage *> *)images
                               trackingMode:(NSUInteger)trackingMode
-                                    target:(id)target
-                                    action:(SEL)action;
+                                    target:(nullable id)target
+                                    action:(SEL _Nullable)action;
 + (instancetype)segmentedControlWithLabels:(NSArray<NSString *> *)labels
                               trackingMode:(NSUInteger)trackingMode
-                                    target:(id)target
-                                    action:(SEL)action;
+                                    target:(nullable id)target
+                                    action:(SEL _Nullable)action;
 - (void)setLabel:(NSString *)label forSegment:(NSInteger)segment;
-- (NSString *)labelForSegment:(NSInteger)segment;
+- (nullable NSString *)labelForSegment:(NSInteger)segment;
 - (void)setWidth:(CGFloat)width forSegment:(NSInteger)segment;
 - (CGFloat)widthForSegment:(NSInteger)segment;
-- (void)setToolTip:(NSString *)toolTip forSegment:(NSInteger)segment;
-- (void)setImage:(NSImage *)image forSegment:(NSInteger)segment;
+- (void)setToolTip:(nullable NSString *)toolTip forSegment:(NSInteger)segment;
+- (void)setImage:(nullable NSImage *)image forSegment:(NSInteger)segment;
 - (void)setImageScaling:(NSUInteger)scaling forSegment:(NSInteger)segment;
 - (void)setEnabled:(BOOL)flag forSegment:(NSInteger)segment;
 @end
 
 @interface NSSearchField : NSTextField
 @property (nonatomic, assign) BOOL sendsSearchStringImmediately;
-@property (nonatomic, assign) BOOL automaticTextCompletionEnabled;
+@property (nonatomic, assign, getter=isAutomaticTextCompletionEnabled) BOOL automaticTextCompletionEnabled;
 @end
 
 @interface NSColorWell : NSControl
@@ -105,7 +107,7 @@
 - (NSGridRow *)addRowWithViews:(NSArray<NSView *> *)views;
 - (NSGridColumn *)columnAtIndex:(NSInteger)index;
 - (NSGridRow *)rowAtIndex:(NSInteger)index;
-- (NSGridCell *)cellForView:(NSView *)view;
+- (nullable NSGridCell *)cellForView:(NSView *)view;
 @end
 
 @interface NSLayoutManager : NSObject
@@ -114,14 +116,14 @@
 
 @interface NSTextView : NSView
 @property (nonatomic, copy) NSString *string;
-@property (nonatomic, readonly, strong) NSMutableAttributedString *textStorage;
-@property (nonatomic, readonly, strong) NSLayoutManager *layoutManager;
+@property (nullable, nonatomic, readonly, strong) NSMutableAttributedString *textStorage;
+@property (nullable, nonatomic, readonly, strong) NSLayoutManager *layoutManager;
 @property (nonatomic, assign) NSRange selectedRange;
 @property (nonatomic, assign, getter=isEditable) BOOL editable;
 @property (nonatomic, assign, getter=isSelectable) BOOL selectable;
-@property (nonatomic, strong) NSColor *textColor;
+@property (nullable, nonatomic, strong) NSColor *textColor;
 @property (nonatomic, strong) NSColor *backgroundColor;
-@property (nonatomic, strong) NSColor *insertionPointColor;
+@property (null_unspecified, nonatomic, strong) NSColor *insertionPointColor;
 @property (nonatomic, assign) BOOL drawsBackground;
 @property (nonatomic, assign, getter=isVerticallyResizable) BOOL verticallyResizable;
 @property (nonatomic, assign, getter=isHorizontallyResizable) BOOL horizontallyResizable;
@@ -132,16 +134,18 @@
 @property (nonatomic, assign) BOOL usesRuler;
 @property (nonatomic, assign) BOOL allowsUndo;
 @property (nonatomic, assign) NSSize textContainerInset;
-@property (nonatomic, assign) BOOL automaticTextCompletionEnabled;
+@property (nonatomic, assign, getter=isAutomaticTextCompletionEnabled) BOOL automaticTextCompletionEnabled;
 @property (nonatomic, assign) BOOL allowsCharacterPickerTouchBarItem;
 @property (nonatomic, assign) BOOL smartInsertDeleteEnabled;
 @property (nonatomic, assign, getter=isContinuousSpellCheckingEnabled) BOOL continuousSpellCheckingEnabled;
 @property (nonatomic, assign, getter=isAutomaticQuoteSubstitutionEnabled) BOOL automaticQuoteSubstitutionEnabled;
 @property (nonatomic, assign, getter=isAutomaticDashSubstitutionEnabled) BOOL automaticDashSubstitutionEnabled;
 @property (nonatomic, assign, getter=isRichText) BOOL richText;
-@property (nonatomic, strong) NSFont *font;
+@property (nullable, nonatomic, strong) NSFont *font;
 + (NSScrollView *)scrollableTextView;
 - (void)scrollRangeToVisible:(NSRange)range;
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_APPKIT_NSCONTROLSEXTRA_H */

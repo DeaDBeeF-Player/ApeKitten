@@ -9,23 +9,27 @@
 #import <Foundation/NSObject.h>
 #import <Foundation/NSString.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 @interface NSURL : NSObject
 
-@property (readonly, copy) NSString *absoluteString;
-@property (readonly, copy) NSString *scheme;
-@property (readonly, copy) NSString *path;
-@property (readonly, copy) NSString *lastPathComponent;
-@property (readonly, copy) NSString *pathExtension;
+@property (nullable, readonly, copy) NSString *absoluteString;
+@property (nullable, readonly, copy) NSString *scheme;
+@property (nullable, readonly, copy) NSString *path;
+@property (nullable, readonly, copy) NSString *lastPathComponent;
+@property (nullable, readonly, copy) NSString *pathExtension;
 @property (readonly, getter=isFileURL) BOOL fileURL;
 
-+ (instancetype)URLWithString:(NSString *)URLString;
++ (nullable instancetype)URLWithString:(NSString *)URLString;
 + (instancetype)fileURLWithPath:(NSString *)path;
 + (instancetype)fileURLWithPath:(NSString *)path isDirectory:(BOOL)isDir;
-- (instancetype)initWithString:(NSString *)URLString;
-- (instancetype)initFileURLWithPath:(NSString *)path;
-- (NSURL *)URLByAppendingPathComponent:(NSString *)pathComponent;
-- (NSURL *)URLByAppendingPathComponent:(NSString *)pathComponent isDirectory:(BOOL)isDirectory;
+- (nullable instancetype)initWithString:(NSString *)URLString;
+- (instancetype)initFileURLWithPath:(NSString *)path NS_DESIGNATED_INITIALIZER;
+- (nullable NSURL *)URLByAppendingPathComponent:(NSString *)pathComponent;
+- (nullable NSURL *)URLByAppendingPathComponent:(NSString *)pathComponent isDirectory:(BOOL)isDirectory;
 
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_FOUNDATION_NSURL_H */

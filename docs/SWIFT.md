@@ -3,7 +3,7 @@
 Swift programs written for macOS (`import AppKit`) can be built and run on Linux against ApeKitten with the **stock**
 Swift toolchain (tested with 6.4.4), without a patched compiler. This page is the overview; the details are in
 [swift/README.md](../swift/README.md) (importing, conventions, limits), [runtime-apple/README.md](../runtime-apple/README.md)
-(the second runtime) and [tools/swift-apinotes/README.md](../tools/swift-apinotes/README.md) (the API notes generator).
+(the second runtime) and [tools/swift-headers/README.md](../tools/swift-headers/README.md) (the header annotation tool).
 
 ## How it works
 
@@ -20,8 +20,8 @@ Swift toolchain (tested with 6.4.4), without a patched compiler. This page is th
   - `apple` (`runtime-apple/`): implements Apple's non-fragile ABI. Swift subclasses of Objective-C classes,
     overrides called from Objective-C, `super` calls, stored properties and AppKit calling back into Swift
     (target/action, delegates, data sources) work.
-- **API notes** (`swift/modules/*.apinotes`) give the importer what Apple's annotated headers give it on macOS: Swift
-  names, non-optional initializers, enums and option sets. They are generated, see below.
+- **Annotated headers**: ApeKitten's headers carry Apple's annotations (nullability, Swift names, enums and option
+  sets, designated initializers), which is what the importer needs. See below.
 
 ## Source compatibility with macOS
 
@@ -33,27 +33,30 @@ The goal is that one source file builds with `swiftc` on macOS and on Linux agai
 - Strings: only `NSWindow.title` is bridged to `String` so far; other `NSString` properties take `NSString`.
 - No `#if os(Linux)` in a sample unless there is no other way.
 
-## API notes
+## Annotated headers
 
-ApeKitten's headers have none of the Swift annotations (`NS_SWIFT_NAME`, `NS_ENUM`, nullability) that Apple's headers
-have. `tools/swift-apinotes/gen_apinotes.py` (macOS, needs Xcode) reads Apple's SDK headers and Apple's own `.apinotes`
-and, for every declaration that ApeKitten also has (matched by class and selector), writes the metadata into:
+ApeKitten's `Foundation/*.h` and `AppKit/*.h` carry the annotations that Apple's headers have: `NS_ASSUME_NONNULL_BEGIN/END`
+regions with explicit `nullable`, `NS_SWIFT_NAME`, `NS_ENUM`/`NS_OPTIONS`/`NS_CLOSED_ENUM`, `NS_TYPED_ENUM`,
+`NS_REFINED_FOR_SWIFT`, `NS_SWIFT_UNAVAILABLE`, `NS_DESIGNATED_INITIALIZER`, `getter=isFoo`. The macros are in
+`ApeKitten/Foundation/NSObjCRuntime.h`, spelled as Apple's. The annotations are **always identical to Apple's**: where the
+implementation does not behave as the annotation says (it accepts `nil` where Apple says nonnull), the `.m` file gets a
+cast or a narrow pragma, never the header a different annotation.
 
-| File | Role |
-|---|---|
-| `swift/modules/generated/<Module>.apinotes` | generator output only |
-| `swift/modules/<Module>.overrides.yaml` | hand-written exceptions, win on conflict |
-| `swift/modules/<Module>.apinotes` | merged file that clang reads |
+`tools/swift-headers/annotate_headers.py` (macOS only, needs the Xcode SDK) put them there and keeps them in step: it reads
+Apple's SDK headers and `.apinotes`, matches declarations by class and selector, and edits ApeKitten's headers in place
+(idempotent; no Apple text or comments are copied). Run it after adding or changing a declaration that exists in Apple's
+SDK; `--check` writes nothing and exits 1 if a header would change. It writes `build/swift-headers-report.txt`:
+declarations that only ApeKitten has, and places where ApeKitten's signature differs from Apple's. Details:
+[tools/swift-headers/README.md](../tools/swift-headers/README.md).
 
-Only facts (names, selectors, nullability, enum kinds) are written, no Apple header text. The generated and merged files
-are committed, because the Linux build cannot run the generator (it needs the SDK). After changing the headers or the
-overrides run `python3 -I tools/swift-apinotes/gen_apinotes.py` on a Mac (or `--merge` anywhere, without the SDK);
-`make swift-apinotes-check` (part of `make swift-test`) fails when the merged files are stale.
+What a header cannot say stays in the hand-written `swift/modules/<Module>.apinotes` (clang reads one file per module,
+named like the module, next to `module.modulemap`): `SwiftPrivate` for `NSApplication.sharedApplication` and
+`NSWindow.title` (their macOS form is in the overlay) and `NSApp` non-optional. `Foundation.apinotes` is empty.
 
 Pitfalls: swiftc does not notice changed `.apinotes` files (the Makefile keeps its own module cache and clears it); an
 unknown key in a notes file is a hard error; a note for a declaration that does not exist is ignored silently.
 
-`tools/swift-apinotes/diff_interface.py` compares the Swift interface of the modules with the one on macOS (symbol
+`tools/swift-headers/diff_interface.py` compares the Swift interface of the modules with the one on macOS (symbol
 graphs); its summary is the list of what is still different (mostly `String`/`NSString` bridging, `id` and
 `NSInteger` parameters where Apple has classes or enums, members ApeKitten lacks).
 

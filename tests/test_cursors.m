@@ -227,7 +227,7 @@ static void test_discard_and_remove_cursor_rects(void) {
     ASSERT_STR_EQ(rect_cursor_at(win, v, 50, 50), "-");
     /* an empty rect and no cursor are no cursor rects */
     [v addCursorRect:NSMakeRect(0, 0, 0, 10) cursor:[NSCursor openHandCursor]];
-    [v addCursorRect:NSMakeRect(0, 0, 10, 10) cursor:nil];
+    [v addCursorRect:NSMakeRect(0, 0, 10, 10) cursor:(NSCursor * _Nonnull)nil];
     ASSERT_STR_EQ(rect_cursor_at(win, v, 5, 5), "-");
     [win close];
     pump(5);

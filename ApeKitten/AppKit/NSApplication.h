@@ -8,6 +8,8 @@
 
 #import <Foundation/Foundation.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 @class NSApplication;
 @class NSMenu;
 @class NSWindow;
@@ -18,19 +20,19 @@ typedef NS_ENUM(NSInteger, NSApplicationActivationPolicy) {
     NSApplicationActivationPolicyRegular = 0,
     NSApplicationActivationPolicyAccessory = 1,
     NSApplicationActivationPolicyProhibited = 2
-};
+} NS_SWIFT_NAME(NSApplication.ActivationPolicy);
 
 typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
     NSTerminateCancel = 0,
     NSTerminateNow = 1,
     NSTerminateLater = 2
-};
+} NS_SWIFT_NAME(NSApplication.TerminateReply);
 
 @protocol NSApplicationDelegate <NSObject>
 @optional
 - (void)applicationWillFinishLaunching:(NSNotification *)notification;
 - (void)applicationDidFinishLaunching:(NSNotification *)notification;
-- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender;
+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender NS_SWIFT_NAME(applicationShouldTerminateAfterLastWindowClosed(_:));
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender;
 - (void)applicationWillTerminate:(NSNotification *)notification;
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag;
@@ -39,25 +41,25 @@ typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
 @interface NSApplication : NSObject
 
 @property (nonatomic, weak) id<NSApplicationDelegate> delegate;
-@property (nonatomic, strong) NSMenu *mainMenu;
-@property (nonatomic, strong) NSMenu *windowsMenu;
-@property (nonatomic, strong) NSMenu *servicesMenu;
-@property (nonatomic, strong) NSMenu *helpMenu;
+@property (nullable, nonatomic, strong) NSMenu *mainMenu;
+@property (nullable, nonatomic, strong) NSMenu *windowsMenu;
+@property (nullable, nonatomic, strong) NSMenu *servicesMenu;
+@property (nullable, nonatomic, strong) NSMenu *helpMenu;
 @property (nonatomic, readonly, getter=isActive) BOOL active;
-@property (nonatomic, readonly, strong) NSWindow *mainWindow;
-@property (nonatomic, readonly, strong) NSWindow *keyWindow;
+@property (nullable, nonatomic, readonly, strong) NSWindow *mainWindow;
+@property (nullable, nonatomic, readonly, strong) NSWindow *keyWindow;
 @property (nonatomic, readonly, copy) NSArray<NSWindow *> *windows;
 @property (nonatomic, readonly, strong) NSAppearance *effectiveAppearance;
 /* The appearance of the whole application: NSAppearanceNameAqua (light), NSAppearanceNameDarkAqua (dark), nil for the
    system's (the desktop's dark preference). It switches the GTK theme variant of every window of the program. */
-@property (nonatomic, strong) NSAppearance *appearance;
-@property (nonatomic, readonly, strong) NSEvent *currentEvent;
+@property (nullable, nonatomic, strong) NSAppearance *appearance;
+@property (nullable, nonatomic, readonly, strong) NSEvent *currentEvent;
 
 + (NSApplication *)sharedApplication;
 - (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)activationPolicy;
-- (void)activateIgnoringOtherApps:(BOOL)flag;
+- (void)activateIgnoringOtherApps:(BOOL)flag NS_SWIFT_NAME(activate(ignoringOtherApps:));
 - (void)run;
-- (void)terminate:(id)sender;
+- (void)terminate:(nullable id)sender;
 /* YES while -run is in its event loop */
 @property (nonatomic, readonly, getter=isRunning) BOOL running;
 - (void)replyToApplicationShouldTerminate:(BOOL)shouldTerminate;
@@ -66,13 +68,15 @@ typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
 - (NSInteger)runModalForWindow:(NSWindow *)window;
 - (void)stopModal;
 - (void)stopModalWithCode:(NSInteger)returnCode;
-- (BOOL)sendAction:(SEL)action to:(id)target from:(id)sender;
+- (BOOL)sendAction:(SEL)action to:(nullable id)target from:(nullable id)sender;
 /* Who would answer an action with no target: views, their controllers, the window, its delegate, the program */
-- (id)targetForAction:(SEL)action;
+- (nullable id)targetForAction:(SEL)action;
 - (void)orderFrontStandardAboutPanelWithOptions:(NSDictionary *)optionsDictionary;
 
 @end
 
-extern NSApplication *NSApp;
+extern NSApplication *_Null_unspecified NSApp;
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_APPKIT_NSAPPLICATION_H */

@@ -13,7 +13,7 @@ final class Controller: NSObject, NSApplicationDelegate {
 
     @objc func clicked(_ sender: NSButton) {
         clicks += 1
-        log.append("clicked \(clicks) by \(String(cString: sender.title.utf8String))")
+        log.append("clicked \(clicks) by \(String(cString: sender.title.utf8String!))")
     }
 
     // called by -[NSApplication run]

@@ -9,6 +9,8 @@
 #import <Foundation/NSObject.h>
 #import <Foundation/NSString.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 typedef NSString *NSErrorDomain;
 extern NSString *const NSLocalizedDescriptionKey;
 
@@ -18,8 +20,10 @@ extern NSString *const NSLocalizedDescriptionKey;
 @property (readonly) NSInteger code;
 @property (readonly, copy) NSString *localizedDescription;
 
-+ (instancetype)errorWithDomain:(NSString *)domain code:(NSInteger)code userInfo:(id)dict;
++ (instancetype)errorWithDomain:(NSString *)domain code:(NSInteger)code userInfo:(nullable id)dict NS_SWIFT_UNAVAILABLE("");
 
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_FOUNDATION_NSERROR_H */

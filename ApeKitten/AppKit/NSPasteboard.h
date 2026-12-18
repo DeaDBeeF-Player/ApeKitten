@@ -8,8 +8,10 @@
 
 #import <Foundation/Foundation.h>
 
-typedef NSString *NSPasteboardType;
-typedef NSString *NSPasteboardName;
+NS_ASSUME_NONNULL_BEGIN
+
+typedef NSString *NSPasteboardType NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(NSPasteboard.PasteboardType);
+typedef NSString *NSPasteboardName NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(NSPasteboard.Name);
 
 extern NSPasteboardType const NSPasteboardTypeString;
 extern NSPasteboardType const NSPasteboardTypeFileURL;
@@ -20,15 +22,15 @@ extern NSPasteboardName const NSPasteboardNameDrag;
 
 @protocol NSPasteboardWriting <NSObject>
 - (NSArray<NSPasteboardType> *)writableTypesForPasteboard:(NSPasteboard *)pasteboard;
-- (id)pasteboardPropertyListForType:(NSPasteboardType)type;
+- (nullable id)pasteboardPropertyListForType:(NSPasteboardType)type;
 @end
 
 typedef NS_OPTIONS(NSUInteger, NSPasteboardReadingOptions) {
-    NSPasteboardReadingAsData = 0,
+    NSPasteboardReadingAsData NS_SWIFT_NAME(asData) = 0,
     NSPasteboardReadingAsString = 1 << 0,
     NSPasteboardReadingAsPropertyList = 1 << 1,
     NSPasteboardReadingAsKeyedArchive = 1 << 2
-};
+} NS_SWIFT_NAME(NSPasteboard.ReadingOptions);
 
 typedef NS_ENUM(NSInteger, NSDraggingContext) {
     NSDraggingContextOutsideApplication = 0,
@@ -39,7 +41,7 @@ typedef NS_ENUM(NSInteger, NSDraggingContext) {
 + (NSArray<NSPasteboardType> *)readableTypesForPasteboard:(NSPasteboard *)pasteboard;
 @optional
 + (NSPasteboardReadingOptions)readingOptionsForType:(NSPasteboardType)type pasteboard:(NSPasteboard *)pasteboard;
-- (instancetype)initWithPasteboardPropertyList:(id)propertyList ofType:(NSPasteboardType)type;
+- (nullable instancetype)initWithPasteboardPropertyList:(id)propertyList ofType:(NSPasteboardType)type;
 @end
 
 /* Strings and URLs can be written to a pasteboard (the methods are in NSAppKitCore.m) */
@@ -63,7 +65,7 @@ typedef NS_OPTIONS(NSUInteger, NSDragOperation) {
 - (NSPasteboard *)draggingPasteboard;
 - (NSPoint)draggingLocation;
 - (NSDragOperation)draggingSourceOperationMask;
-- (id)draggingSource;
+- (nullable id)draggingSource;
 @end
 
 @interface NSDraggingItem : NSObject
@@ -71,8 +73,8 @@ typedef NS_OPTIONS(NSUInteger, NSDragOperation) {
 @property (nonatomic, assign) NSRect draggingFrame;
 /* The contents given to -setDraggingFrame:contents: (an NSImage: the drag image). ApeKitten extension. */
 @property (nonatomic, readonly, strong) id draggingContents;
-- (instancetype)initWithPasteboardWriter:(id<NSPasteboardWriting>)pasteboardWriter;
-- (void)setDraggingFrame:(NSRect)frame contents:(id)contents;
+- (instancetype)initWithPasteboardWriter:(id<NSPasteboardWriting>)pasteboardWriter NS_DESIGNATED_INITIALIZER;
+- (void)setDraggingFrame:(NSRect)frame contents:(nullable id)contents;
 @end
 
 @interface NSDraggingSession : NSObject <NSDraggingInfo>
@@ -95,32 +97,34 @@ sourceOperationMaskForDraggingContext:(NSDraggingContext)context;
 @optional
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender;
 - (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender;
-- (void)draggingExited:(id<NSDraggingInfo>)sender;
-- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)sender;
+- (void)draggingExited:(nullable id<NSDraggingInfo>)sender;
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)sender NS_SWIFT_NAME(prepareForDragOperation(_:));
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender;
-- (void)concludeDragOperation:(id<NSDraggingInfo>)sender;
+- (void)concludeDragOperation:(nullable id<NSDraggingInfo>)sender;
 @end
 
 @interface NSPasteboard : NSObject
 
 @property (readonly, copy) NSPasteboardName name;
-@property (readonly, copy) NSArray<NSPasteboardType> *types;
-@property (readonly, copy) NSArray *pasteboardItems;
+@property (nullable, readonly, copy) NSArray<NSPasteboardType> *types;
+@property (nullable, readonly, copy) NSArray *pasteboardItems;
 
 + (NSPasteboard *)generalPasteboard;
 + (NSPasteboard *)pasteboardWithName:(NSPasteboardName)name;
 
 - (NSInteger)clearContents;
-- (NSInteger)declareTypes:(NSArray<NSPasteboardType> *)newTypes owner:(id)newOwner;
+- (NSInteger)declareTypes:(NSArray<NSPasteboardType> *)newTypes owner:(nullable id)newOwner;
 - (BOOL)setString:(NSString *)string forType:(NSPasteboardType)dataType;
-- (NSString *)stringForType:(NSPasteboardType)dataType;
-- (BOOL)setData:(NSData *)data forType:(NSPasteboardType)dataType;
-- (NSData *)dataForType:(NSPasteboardType)dataType;
-- (id)propertyListForType:(NSPasteboardType)dataType;
+- (nullable NSString *)stringForType:(NSPasteboardType)dataType;
+- (BOOL)setData:(nullable NSData *)data forType:(NSPasteboardType)dataType;
+- (nullable NSData *)dataForType:(NSPasteboardType)dataType;
+- (nullable id)propertyListForType:(NSPasteboardType)dataType;
 - (BOOL)writeObjects:(NSArray<id<NSPasteboardWriting>> *)objects;
-- (NSArray *)readObjectsForClasses:(NSArray<Class> *)classArray options:(NSDictionary *)options;
-- (BOOL)canReadItemWithDataConformingToTypes:(NSArray<NSString *> *)types;
+- (nullable NSArray *)readObjectsForClasses:(NSArray<Class> *)classArray options:(nullable NSDictionary *)options;
+- (BOOL)canReadItemWithDataConformingToTypes:(NSArray<NSString *> *)types NS_SWIFT_NAME(canReadItem(withDataConformingToTypes:));
 
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_APPKIT_NSPASTEBOARD_H */

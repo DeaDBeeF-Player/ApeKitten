@@ -8,6 +8,8 @@
 
 #import <Foundation/Foundation.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 @class NSFont;
 
 @interface NSCell : NSObject
@@ -17,9 +19,11 @@
 @property (nonatomic, assign) NSUInteger lineBreakMode;
 @property (nonatomic, assign) BOOL truncatesLastVisibleLine;
 @property (nonatomic, assign) NSUInteger controlSize;
-@property (nonatomic, strong) NSFont *font;
-@property (nonatomic, strong) NSFormatter *formatter;
+@property (nullable, nonatomic, strong) NSFont *font;
+@property (nullable, nonatomic, strong) NSFormatter *formatter;
 @property (nonatomic, assign) BOOL usesSingleLineMode;
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_APPKIT_NSCELL_H */

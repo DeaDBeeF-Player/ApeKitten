@@ -8,6 +8,8 @@
 
 #import <Foundation/NSObjCRuntime.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 typedef double CGFloat;
 
 typedef struct _NSPoint {
@@ -122,5 +124,7 @@ static inline BOOL CGRectIntersectsRect(CGRect a, CGRect b) {
     return !(NSMaxX(a) <= NSMinX(b) || NSMaxX(b) <= NSMinX(a) ||
              NSMaxY(a) <= NSMinY(b) || NSMaxY(b) <= NSMinY(a));
 }
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_FOUNDATION_NSGEOMETRY_H */

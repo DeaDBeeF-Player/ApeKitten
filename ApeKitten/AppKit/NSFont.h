@@ -8,10 +8,12 @@
 
 #import <Foundation/Foundation.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 @interface NSFont : NSObject
 
 @property (readonly, copy) NSString *fontName;
-@property (readonly, copy) NSString *familyName;
+@property (nullable, readonly, copy) NSString *familyName;
 @property (readonly) CGFloat pointSize;
 @property (readonly, getter=isBold) BOOL bold;
 
@@ -20,16 +22,16 @@
 + (NSFont *)boldSystemFontOfSize:(CGFloat)fontSize;
 + (NSFont *)monospacedSystemFontOfSize:(CGFloat)fontSize weight:(CGFloat)weight;
 + (NSFont *)monospacedDigitSystemFontOfSize:(CGFloat)fontSize weight:(CGFloat)weight;
-+ (NSFont *)labelFontOfSize:(CGFloat)fontSize;
++ (NSFont *)labelFontOfSize:(CGFloat)fontSize NS_SWIFT_NAME(labelFont(ofSize:));
 + (NSFont *)controlContentFontOfSize:(CGFloat)fontSize;
 + (NSFont *)toolTipsFontOfSize:(CGFloat)fontSize;
 + (NSFont *)menuFontOfSize:(CGFloat)fontSize;
 + (NSFont *)titleBarFontOfSize:(CGFloat)fontSize;
-+ (NSFont *)fontWithName:(NSString *)fontName size:(CGFloat)fontSize;
++ (nullable NSFont *)fontWithName:(NSString *)fontName size:(CGFloat)fontSize;
 + (NSFont *)preferredFontForTextStyle:(NSString *)style options:(NSDictionary *)options;
 + (CGFloat)systemFontSize;
 + (CGFloat)smallSystemFontSize;
-+ (CGFloat)labelFontSize;
++ (CGFloat)labelFontSize NS_SWIFT_NAME(labelFontSize());
 + (CGFloat)systemFontSizeForControlSize:(NSUInteger)controlSize;
 
 @end
@@ -49,5 +51,7 @@ typedef NS_OPTIONS(NSUInteger, NSFontTraitMask) {
 - (NSArray<NSString *> *)availableFontFamilies;
 
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_APPKIT_NSFONT_H */

@@ -8,6 +8,10 @@
 #import <objc/runtime.h>
 #import <stdlib.h>
 
+/* The initializers here do not follow Apple's chain of designated initializers which the headers declare
+   (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
+#pragma clang diagnostic ignored "-Wobjc-designated-initializers"
+
 /* --- NSTableColumn, NSTableCellView, NSTableView, NSOutlineView (GTK4 GtkListBox) --- */
 
 /* the data source and delegate methods of the editing of a table without views */
@@ -1131,7 +1135,7 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
     NSArray<NSDraggingItem *> *items = [self _dndItemsForRows:rows];
     NSDraggingSession *session = nil;
     if (items.count > 0) {
-        session = [self beginDraggingSessionWithItems:items event:nil source:self];
+        session = [self beginDraggingSessionWithItems:items event:(NSEvent * _Nonnull)nil source:self];   /* Apple: the event is nonnull */
     } else {
         /* the legacy way: the data source puts the rows on the drag pasteboard itself */
         session = [[NSDraggingSession alloc] init];

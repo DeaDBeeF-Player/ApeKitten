@@ -8,13 +8,15 @@
 
 #import <AppKit/NSView.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 typedef NS_ENUM(NSUInteger, NSBoxType) {
     NSBoxPrimary = 0,
     NSBoxSecondary = 1,
     NSBoxSeparator = 2,
     NSBoxOldStyle = 3,
     NSBoxCustom = 4
-};
+} NS_SWIFT_NAME(NSBox.BoxType);
 
 @class NSColor;
 
@@ -28,8 +30,10 @@ typedef NS_ENUM(NSUInteger, NSBoxType) {
 @property (nonatomic, strong) NSColor *fillColor;
 @property (nonatomic, assign) CGFloat borderWidth;
 @property (nonatomic, assign) CGFloat cornerRadius;
-@property (nonatomic, strong) NSView *contentView;
+@property (nullable, nonatomic, strong) NSView *contentView;
 @property (nonatomic, assign) NSSize contentViewMargins; /* default 5, 5 */
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_APPKIT_NSBOX_H */

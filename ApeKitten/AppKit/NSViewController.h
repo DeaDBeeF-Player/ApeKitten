@@ -10,43 +10,47 @@
 #import <AppKit/NSView.h>
 #import <AppKit/NSWindow.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 @interface NSViewController : NSResponder
 
 @property (nonatomic, strong) NSView *view;
 @property (nonatomic, readonly, getter=isViewLoaded) BOOL viewLoaded;
-@property (nonatomic, copy) NSString *title;
-@property (nonatomic, readonly, copy) NSArray<NSViewController *> *childViewControllers;
+@property (nullable, nonatomic, copy) NSString *title;
+@property (nonatomic, readonly, copy) NSArray<NSViewController *> *childViewControllers NS_SWIFT_NAME(children);
 @property (nonatomic, readonly, weak) NSViewController *parentViewController;
 
-- (instancetype)initWithNibName:(NSString *)nibNameOrNil bundle:(NSBundle *)nibBundleOrNil;
-- (instancetype)initWithCoder:(NSCoder *)coder;
+- (instancetype)initWithNibName:(nullable NSString *)nibNameOrNil bundle:(nullable NSBundle *)nibBundleOrNil NS_DESIGNATED_INITIALIZER;
+- (nullable instancetype)initWithCoder:(NSCoder *)coder NS_DESIGNATED_INITIALIZER;
 - (void)loadView;
 - (void)viewDidLoad;
 - (void)viewDidLayout;
 - (void)viewDidAppear;
 - (void)viewDidDisappear;
-- (void)addChildViewController:(NSViewController *)childViewController;
-- (void)removeFromParentViewController;
+- (void)addChildViewController:(NSViewController *)childViewController NS_SWIFT_NAME(addChild(_:));
+- (void)removeFromParentViewController NS_SWIFT_NAME(removeFromParent());
 
 @end
 
 @interface NSWindowController : NSResponder
 
-@property (nonatomic, strong) NSWindow *window;
-@property (nonatomic, strong) NSViewController *contentViewController;
+@property (nullable, nonatomic, strong) NSWindow *window;
+@property (nullable, nonatomic, strong) NSViewController *contentViewController;
 @property (nonatomic, copy) NSString *windowFrameAutosaveName;
 @property (nonatomic, assign) BOOL shouldCascadeWindows;
 @property (nonatomic, readonly, getter=isWindowLoaded) BOOL windowLoaded;
 
-- (instancetype)initWithWindow:(NSWindow *)window;
+- (instancetype)initWithWindow:(nullable NSWindow *)window NS_DESIGNATED_INITIALIZER;
 - (instancetype)initWithWindowNibName:(NSString *)windowNibName;
 /// Subclasses override this to create the window; called lazily the first time `window` is requested and nil.
 - (void)loadWindow;
 - (void)windowDidLoad;
-- (void)showWindow:(id)sender;
+- (void)showWindow:(nullable id)sender;
 - (void)close;
-- (void)dismissController:(id)sender;
+- (void)dismissController:(nullable id)sender NS_SWIFT_NAME(dismissController(_:));
 
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_APPKIT_NSVIEWCONTROLLER_H */

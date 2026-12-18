@@ -8,6 +8,10 @@
 #import <math.h>
 #import <stdlib.h>
 
+/* The initializers here do not follow Apple's chain of designated initializers which the headers declare
+   (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
+#pragma clang diagnostic ignored "-Wobjc-designated-initializers"
+
 /* --- NSEvent & NSResponder --- */
 
 /* Current input device state, as reported by the default seat. */

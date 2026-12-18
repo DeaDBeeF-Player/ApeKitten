@@ -52,7 +52,7 @@ final class Greeter: NSObject {
 }
 
 func string(_ s: NSString) -> String {
-    String(cString: s.utf8String)
+    String(cString: s.utf8String!)
 }
 
 func nsstring(_ s: String) -> NSString {

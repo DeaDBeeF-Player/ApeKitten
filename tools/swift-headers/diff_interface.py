@@ -5,9 +5,9 @@
 """Compares the Swift interface of AppKit and Foundation which the importer makes on macOS (the real SDK) and on Linux
 (ApeKitten's headers, API notes and overlay), as symbol graphs, and prints the members which differ per type.
 
-    python3 -I tools/swift-apinotes/diff_interface.py [--output FILE] [--no-build] [--refresh-mac] [--list-missing]
+    python3 -I tools/swift-headers/diff_interface.py [--output FILE] [--no-build] [--refresh-mac] [--list-missing]
 
-macOS side: `xcrun swift-symbolgraph-extract -module-name AppKit ...` (cached in build/swift-apinotes-diff/mac).
+macOS side: `xcrun swift-symbolgraph-extract -module-name AppKit ...` (cached in build/swift-headers-diff/mac).
 Linux side: `make swift-symbolgraph` in the Swift container (docker/swift-dev.sh), which compiles the overlays with
 -emit-symbol-graph (swift-symbolgraph-extract has no option for the Objective-C interop).
 
@@ -154,7 +154,7 @@ def run(cmd, **kw):
 
 
 def mac_graphs(repo, sdk, refresh):
-    base = os.path.join(repo, "build", "swift-apinotes-diff", "mac")
+    base = os.path.join(repo, "build", "swift-headers-diff", "mac")
     version = run(["xcrun", "--sdk", "macosx", "--show-sdk-version"]).stdout.strip()
     for m in MODULES:
         out = os.path.join(base, m)

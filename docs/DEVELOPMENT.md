@@ -6,7 +6,7 @@ This document explains how to build, test, iterate, and continue development in 
 
 ApeKitten is a clean-room, permissively licensed Objective-C 2.0 runtime (`runtime/`) and Cocoa-compatible framework layer (`ApeKitten/`) that compiles and runs macOS Objective-C (`-fobjc-arc -fblocks`) applications natively on Linux (`ubuntu:latest`, `aarch64`) using **GTK + Cairo + Pango + GLib** (**GTK 3.24+** by default, or **GTK4**: two separate builds of the same sources, selected with `make GTK=3|4`) and Apache-2.0 **`swift-corelibs-libdispatch`**.
 
-The primary real-world porting target is **DeaDBeeF Player** (`plugins/cocoaui/` on branch `feature/xib-to-code`), which must compile and run without `#ifdef __linux__` hacks in application code. DeaDBeeF builds the ApeKitten UI as one or two plugins, see [Building inside DeaDBeeF](#building-inside-deadbeef).
+The goal is that real-world macOS applications compile and run unchanged, without `#ifdef __linux__` hacks in application code. An application can build the sources of this repository with its own build system, see [Using ApeKitten from another build system](#using-apekitten-from-another-build-system).
 
 ### Directory Map
 
@@ -115,7 +115,7 @@ WM=1 ./docker/test.sh                   # ./docker/test.sh, then both suites aga
 
 `make test-pdf-asan` builds the PDF parser suite (`tests/test_pdficon.c`, no GTK, no display) with AddressSanitizer and UBSan and runs it; truncated, byte flipped and random inputs must neither crash nor leak. It needs zlib (`zlib1g-dev`) and the sanitizer runtime of clang (see the comment above the target in the `Makefile` for a toolchain without it). The suite `pdfcg` also compares with `pdftocairo` when it is installed (`poppler-utils`; optional, the test is skipped without it).
 
-GTK3 is the default and the primary backend (the one DeaDBeeF ships); GTK4 stays supported and tested. Both pass the same suites; the file and colour dialogs of GTK3 are a first version. `make syntax3` (with any `GTK`) runs a `clang -fsyntax-only` check of the GTK-using files in `ApeKitten/AppKit/` against `gtk+-3.0` (needs `libgtk-3-dev`) and prints the number of compile errors per file and in total; `make syntax3-tests` does the same for the files of `tests/`. Both write no object files and do not fail on errors. Use them to see quickly whether a change in a shared file still compiles on the other backend:
+GTK3 is the default and the primary backend; GTK4 stays supported and tested. Both pass the same suites; the file and colour dialogs of GTK3 are a first version. `make syntax3` (with any `GTK`) runs a `clang -fsyntax-only` check of the GTK-using files in `ApeKitten/AppKit/` against `gtk+-3.0` (needs `libgtk-3-dev`) and prints the number of compile errors per file and in total; `make syntax3-tests` does the same for the files of `tests/`. Both write no object files and do not fail on errors. Use them to see quickly whether a change in a shared file still compiles on the other backend:
 
 ```sh
 ./docker/dev.sh exec make syntax3
@@ -130,20 +130,15 @@ GTK3 is the default and the primary backend (the one DeaDBeeF ships); GTK4 stays
 - `tests/test_appkit.m` has no direct GTK calls: it uses `tests/gtk_test_helpers.h` (GTK4: 1:1; GTK3: the 3.24 equivalent, or `CR_GTK_TEST_SKIP_ON_GTK3` where the test makes no sense there). A test which cannot pass on GTK3 yet goes into `tests/gtk3_expected_failures.txt` with the reason, it is not weakened.
 - Look at both backends when the change affects the look: screenshots of the same sample app on `build/gtk3` and `build/gtk4` (they do not have to be pixel-equal, GTK3 has to look reasonable).
 
-### Building inside DeaDBeeF
+### Using ApeKitten from another build system
 
-DeaDBeeF (`plugins/cocoaui`) builds the ApeKitten UI against either GTK, or both, as separate plugins:
+An application does not have to use this `Makefile`: it can compile the runtime, Foundation and AppKit sources of this repository itself (for example as a convenience library per GTK version, or into a plugin). What it has to provide:
 
-```sh
-./autogen.sh
-./configure --enable-cocoaui-gtk3             # ddb_gui_cocoaui_GTK3.so
-./configure --enable-cocoaui-gtk4             # ddb_gui_cocoaui_GTK4.so
-./configure --enable-cocoaui-gtk3 --enable-cocoaui-gtk4   # both
-```
+- the sources of `runtime/` (or `runtime-apple/`, see `RUNTIME`), `ApeKitten/Foundation/` and `ApeKitten/AppKit/` including the files of the chosen backend (`gtk3/` or `gtk4/`), and the `objc_msgSend_<arch>.S` of the target architecture (aarch64 or x86_64);
+- the flags of the `Makefile`: `-fobjc-runtime=gnustep-2.0 -fobjc-arc -fblocks`, `-DCR_GTK=3` or `-DCR_GTK=4`, `-Iruntime -IApeKitten`, position independent code when it goes into a shared object, and the libraries `-ldispatch -lBlocksRuntime -lcurl -lz -lpthread -lm` next to GTK, Cairo and Pango;
+- the two backends cannot be loaded into one process.
 
-There is no plain `--enable-cocoaui` flag: name the GTK version.
-
-Start DeaDBeeF with `--gui cocoaui_GTK3` or `--gui cocoaui_GTK4` (or set `gui_plugin` in the config). Both plugins are built from the same sources, with `-DCR_GTK=3` or `-DCR_GTK=4`; only one can be loaded in a process. A new ApeKitten source or header file has to be added to `plugins/cocoaui/Makefile.am` too (sources of both backends are always listed, so `make dist` is the same for every configuration).
+A build system which lists the sources has to learn about every new source or header file of this repository: keep such a list in step when adding files (list the sources of both backends, so that a source distribution is the same for every configuration).
 
 ### Visual Verification (Headless Screenshots)
 
@@ -183,10 +178,11 @@ Follow this loop when implementing new APIs, fixing bugs, or porting target appl
 
 1. **Reproduce or Measure First**
    - For ApeKitten features/bugs: write a minimal failing test in `tests/` or example in `examples/`.
-   - For DeaDBeeF porting: run the compile/link check against DeaDBeeF inside `apekitten-dev` to get exact compiler/linker diagnostics.
+   - For porting an application: run the compile/link check against the application's sources inside `apekitten-dev` to get exact compiler/linker diagnostics.
 2. **Check Existing Headers & Implementations**
    - Always inspect the relevant `ApeKitten/<Framework>/*.h` and `.m` files before adding declarations to avoid duplicate typedefs or shadowed ivars/properties.
    - Keep Foundation and AppKit cleanly separated (`Foundation` must not depend on `AppKit`).
+   - A new or changed declaration that exists in Apple's SDK must carry exactly Apple's annotations (`nullable` inside `NS_ASSUME_NONNULL_BEGIN/END`, `NS_SWIFT_NAME`, `NS_ENUM`/`NS_OPTIONS`, `getter=`, `NS_DESIGNATED_INITIALIZER`, ...), spelled with the macros of `NSObjCRuntime.h`. Never keep an annotation that differs from Apple's because the implementation behaves differently: cast or silence narrowly in the `.m` file. On a Mac run `python3 -I tools/swift-headers/annotate_headers.py` (`--check` to only verify) and read `build/swift-headers-report.txt` (see `tools/swift-headers/README.md`).
 3. **Implement or Stub Intentionally**
    - Implement real functionality when it is needed at runtime (layout, drawing, events, controls, collections, KVO, archiving, persistence).
    - Stub macOS-only or non-essential APIs cleanly (returning safe defaults / `nil` / `NO`) and keep stubs clearly identifiable (see Section 5).
@@ -202,21 +198,20 @@ Follow this loop when implementing new APIs, fixing bugs, or porting target appl
    - Commit logical batches (e.g., one feature or one compile/link milestone per commit) after `./docker/test.sh` passes.
    - Respect the user's git approval preference (do not commit without approval unless explicitly instructed).
 
-### Running the DeaDBeeF Syntax / Compile Check
+### Running a Syntax / Compile Check Against an Application
 
-With DeaDBeeF (`feature/xib-to-code`) present at `/tmp/deadbeef` inside `apekitten-dev`:
+With the application's sources present at `/tmp/app` inside `apekitten-dev` (set `APP_DIRS` to its include directories and `APP_PCH` to its prefix header, if it has one):
 
 ```sh
 ./docker/dev.sh exec sh -c '
-  INCS="-Iruntime -IApeKitten -I/usr/local/include $(pkg-config --cflags gtk+-3.0 cairo pango)"
-  INCS="$INCS -I/tmp/deadbeef -I/tmp/deadbeef/include -I/tmp/deadbeef/src -I/tmp/deadbeef/shared"
-  for d in /tmp/deadbeef/shared/* /tmp/deadbeef/plugins/artwork /tmp/deadbeef/plugins/medialib /tmp/deadbeef/plugins/rg_scanner /tmp/deadbeef/plugins/cocoaui $(find /tmp/deadbeef/plugins/cocoaui -type d); do
-    [ -d "$d" ] && INCS="$INCS -I$d"
-  done
+  APP=/tmp/app
+  INCS="-Iruntime -IApeKitten -I/usr/local/include $(pkg-config --cflags gtk+-3.0 cairo pango) -I$APP"
+  for d in $APP_DIRS; do INCS="$INCS -I$d"; done
+  PCH=""; [ -n "$APP_PCH" ] && PCH="-include $APP_PCH"
   PASS=0; FAIL=0
-  for f in $(find /tmp/deadbeef/plugins/cocoaui -name "*.m" | sort); do
+  for f in $(find $APP -name "*.m" | sort); do
     if clang -x objective-c -fobjc-runtime=gnustep-2.0 -fobjc-arc -fblocks -fsyntax-only \
-         -include /tmp/deadbeef/plugins/cocoaui/deadbeef-Prefix.pch $INCS "$f" 2>/tmp/err.txt; then
+         $PCH $INCS "$f" 2>/tmp/err.txt; then
       PASS=$((PASS+1))
     else
       FAIL=$((FAIL+1))

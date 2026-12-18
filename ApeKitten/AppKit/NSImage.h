@@ -9,6 +9,8 @@
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 @class NSGraphicsContext;
 
 @interface NSImage : NSObject
@@ -16,13 +18,13 @@
 @property (nonatomic, assign) NSSize size;
 @property (nonatomic, assign, getter=isTemplate) BOOL template;
 
-+ (NSImage *)imageNamed:(NSString *)name;
-+ (NSImage *)imageWithSystemSymbolName:(NSString *)name
-              accessibilityDescription:(NSString *)description;
-- (instancetype)initWithSize:(NSSize)size;
-- (instancetype)initWithData:(NSData *)data;
-- (instancetype)initWithContentsOfFile:(NSString *)fileName;
-- (instancetype)initByReferencingFile:(NSString *)fileName;
++ (nullable NSImage *)imageNamed:(NSString *)name;
++ (nullable NSImage *)imageWithSystemSymbolName:(NSString *)name
+              accessibilityDescription:(nullable NSString *)description;
+- (instancetype)initWithSize:(NSSize)size NS_DESIGNATED_INITIALIZER;
+- (nullable instancetype)initWithData:(NSData *)data;
+- (nullable instancetype)initWithContentsOfFile:(NSString *)fileName;
+- (nullable instancetype)initByReferencingFile:(NSString *)fileName;
 + (NSImage *)imageWithSize:(NSSize)size
                    flipped:(BOOL)drawingHandlerShouldBeCalledWithFlippedContext
             drawingHandler:(BOOL (^)(NSRect dstRect))drawingHandler;
@@ -44,11 +46,13 @@
          operation:(NSUInteger)op
           fraction:(CGFloat)delta
     respectFlipped:(BOOL)respectContextIsFlipped
-             hints:(NSDictionary *)hints;
-- (CGImageRef)CGImageForProposedRect:(NSRect *)proposedDestRect
-                             context:(NSGraphicsContext *)referenceContext
-                               hints:(NSDictionary *)hints;
+             hints:(nullable NSDictionary *)hints;
+- (nullable CGImageRef)CGImageForProposedRect:(nullable NSRect *)proposedDestRect
+                             context:(nullable NSGraphicsContext *)referenceContext
+                               hints:(nullable NSDictionary *)hints;
 
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_APPKIT_NSIMAGE_H */

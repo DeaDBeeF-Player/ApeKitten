@@ -10,9 +10,11 @@
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSPasteboard.h>
 
-static const CGFloat NSViewNoIntrinsicMetric = -1.0;
+NS_ASSUME_NONNULL_BEGIN
 
-typedef float NSLayoutPriority;
+static const CGFloat NSViewNoIntrinsicMetric NS_SWIFT_NAME(NSView.noIntrinsicMetric) = -1.0;
+
+typedef float NSLayoutPriority NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(NSLayoutConstraint.Priority);
 static const NSLayoutPriority NSLayoutPriorityRequired = 1000.0f;
 static const NSLayoutPriority NSLayoutPriorityDefaultHigh = 750.0f;
 static const NSLayoutPriority NSLayoutPriorityDefaultLow = 250.0f;
@@ -20,7 +22,7 @@ static const NSLayoutPriority NSLayoutPriorityDefaultLow = 250.0f;
 typedef NS_ENUM(NSInteger, NSLayoutConstraintOrientation) {
     NSLayoutConstraintOrientationHorizontal = 0,
     NSLayoutConstraintOrientationVertical = 1
-};
+} NS_SWIFT_NAME(NSLayoutConstraint.Orientation);
 
 typedef NS_ENUM(NSUInteger, NSFocusRingType) {
     NSFocusRingTypeDefault = 0,
@@ -28,7 +30,7 @@ typedef NS_ENUM(NSUInteger, NSFocusRingType) {
     NSFocusRingTypeExterior = 2
 };
 
-typedef NSString *NSUserInterfaceItemIdentifier;
+typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 
 @class NSView;
 @class NSWindow;
@@ -48,12 +50,12 @@ typedef NSString *NSUserInterfaceItemIdentifier;
 @end
 
 @interface NSLayoutAnchor : NSObject
-- (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutAnchor *)anchor;
-- (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutAnchor *)anchor constant:(CGFloat)c;
-- (NSLayoutConstraint *)constraintGreaterThanOrEqualToAnchor:(NSLayoutAnchor *)anchor;
-- (NSLayoutConstraint *)constraintGreaterThanOrEqualToAnchor:(NSLayoutAnchor *)anchor constant:(CGFloat)c;
-- (NSLayoutConstraint *)constraintLessThanOrEqualToAnchor:(NSLayoutAnchor *)anchor;
-- (NSLayoutConstraint *)constraintLessThanOrEqualToAnchor:(NSLayoutAnchor *)anchor constant:(CGFloat)c;
+- (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutAnchor *)anchor NS_SWIFT_NAME(constraint(equalTo:));
+- (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutAnchor *)anchor constant:(CGFloat)c NS_SWIFT_NAME(constraint(equalTo:constant:));
+- (NSLayoutConstraint *)constraintGreaterThanOrEqualToAnchor:(NSLayoutAnchor *)anchor NS_SWIFT_NAME(constraint(greaterThanOrEqualTo:));
+- (NSLayoutConstraint *)constraintGreaterThanOrEqualToAnchor:(NSLayoutAnchor *)anchor constant:(CGFloat)c NS_SWIFT_NAME(constraint(greaterThanOrEqualTo:constant:));
+- (NSLayoutConstraint *)constraintLessThanOrEqualToAnchor:(NSLayoutAnchor *)anchor NS_SWIFT_NAME(constraint(lessThanOrEqualTo:));
+- (NSLayoutConstraint *)constraintLessThanOrEqualToAnchor:(NSLayoutAnchor *)anchor constant:(CGFloat)c NS_SWIFT_NAME(constraint(lessThanOrEqualTo:constant:));
 @end
 
 @interface NSLayoutXAxisAnchor : NSLayoutAnchor
@@ -63,11 +65,11 @@ typedef NSString *NSUserInterfaceItemIdentifier;
 @end
 
 @interface NSLayoutDimension : NSLayoutAnchor
-- (NSLayoutConstraint *)constraintEqualToConstant:(CGFloat)c;
-- (NSLayoutConstraint *)constraintGreaterThanOrEqualToConstant:(CGFloat)c;
-- (NSLayoutConstraint *)constraintLessThanOrEqualToConstant:(CGFloat)c;
-- (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutDimension *)anchor multiplier:(CGFloat)m;
-- (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutDimension *)anchor multiplier:(CGFloat)m constant:(CGFloat)c;
+- (NSLayoutConstraint *)constraintEqualToConstant:(CGFloat)c NS_SWIFT_NAME(constraint(equalToConstant:));
+- (NSLayoutConstraint *)constraintGreaterThanOrEqualToConstant:(CGFloat)c NS_SWIFT_NAME(constraint(greaterThanOrEqualToConstant:));
+- (NSLayoutConstraint *)constraintLessThanOrEqualToConstant:(CGFloat)c NS_SWIFT_NAME(constraint(lessThanOrEqualToConstant:));
+- (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutDimension *)anchor multiplier:(CGFloat)m NS_SWIFT_NAME(constraint(equalTo:multiplier:));
+- (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutDimension *)anchor multiplier:(CGFloat)m constant:(CGFloat)c NS_SWIFT_NAME(constraint(equalTo:multiplier:constant:));
 @end
 
 @interface NSView : NSResponder
@@ -80,7 +82,7 @@ typedef NSString *NSUserInterfaceItemIdentifier;
 @property (nonatomic, assign) NSEdgeInsets additionalSafeAreaInsets;
 @property (nonatomic, assign) BOOL translatesAutoresizingMaskIntoConstraints;
 @property (nonatomic, assign) BOOL wantsLayer;
-@property (nonatomic, strong) CALayer *layer;
+@property (nullable, nonatomic, strong) CALayer *layer;
 @property (nonatomic, assign) NSInteger layerContentsRedrawPolicy;
 @property (nonatomic, readonly, weak) NSView *superview;
 @property (nonatomic, readonly, copy) NSArray<NSView *> *subviews;
@@ -93,11 +95,11 @@ typedef NSString *NSUserInterfaceItemIdentifier;
 @property (nonatomic, assign) BOOL postsBoundsChangedNotifications;
 @property (nonatomic, readonly) id safeAreaLayoutGuide;
 @property (nonatomic, readonly) NSEdgeInsets safeAreaInsets;
-@property (nonatomic, copy) NSString *identifier;
-@property (nonatomic, strong) NSMenu *menu;
+@property (nullable, nonatomic, copy) NSString *identifier;
+@property (nullable, nonatomic, strong) NSMenu *menu;
 /* The menu to show for a secondary click at this event; the view's menu unless a subclass chooses otherwise */
-- (NSMenu *)menuForEvent:(NSEvent *)event;
-@property (nonatomic, copy) NSString *toolTip;
+- (nullable NSMenu *)menuForEvent:(NSEvent *)event;
+@property (nullable, nonatomic, copy) NSString *toolTip;
 @property (nonatomic, assign) NSInteger tag;
 @property (nonatomic, assign) BOOL needsLayout;
 @property (nonatomic, assign) BOOL needsDisplay;
@@ -117,22 +119,22 @@ typedef NSString *NSUserInterfaceItemIdentifier;
 @property (nonatomic, readonly) NSLayoutDimension *widthAnchor;
 @property (nonatomic, readonly) NSLayoutDimension *heightAnchor;
 
-- (instancetype)initWithFrame:(NSRect)frameRect;
-- (instancetype)initWithCoder:(NSCoder *)coder;
+- (instancetype)initWithFrame:(NSRect)frameRect NS_DESIGNATED_INITIALIZER;
+- (nullable instancetype)initWithCoder:(NSCoder *)coder NS_DESIGNATED_INITIALIZER;
 - (void)addSubview:(NSView *)view;
-- (void)addSubview:(NSView *)view positioned:(NSInteger)place relativeTo:(NSView *)otherView;
+- (void)addSubview:(NSView *)view positioned:(NSInteger)place relativeTo:(nullable NSView *)otherView;
 - (void)removeFromSuperview;
 - (void)setContentHuggingPriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation;
 - (void)setContentCompressionResistancePriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation;
 - (void)setNeedsDisplay:(BOOL)flag;
-- (void)setNeedsDisplayInRect:(NSRect)invalidRect;
+- (void)setNeedsDisplayInRect:(NSRect)invalidRect NS_SWIFT_NAME(setNeedsDisplay(_:));
 - (void)layout;
 - (void)layoutSubtreeIfNeeded;
 - (void)invalidateIntrinsicContentSize;
 - (void)setFrameSize:(NSSize)newSize;
-- (NSView *)hitTest:(NSPoint)point;
+- (nullable NSView *)hitTest:(NSPoint)point;
 - (void)didAddSubview:(NSView *)subview;
-- (BOOL)autoscroll:(NSEvent *)event;
+- (BOOL)autoscroll:(NSEvent *)event NS_SWIFT_NAME(autoscroll(with:));
 - (void)addTrackingArea:(id)trackingArea;
 - (void)removeTrackingArea:(id)trackingArea;
 - (NSArray<NSTrackingArea *> *)trackingAreas;
@@ -145,7 +147,7 @@ typedef NSString *NSUserInterfaceItemIdentifier;
 - (void)removeCursorRect:(NSRect)rect cursor:(NSCursor *)cursor;
 - (void)discardCursorRects;
 @property (nonatomic, readonly, strong) NSAppearance *effectiveAppearance;
-- (id)bitmapImageRepForCachingDisplayInRect:(NSRect)rect;
+- (nullable id)bitmapImageRepForCachingDisplayInRect:(NSRect)rect;
 - (void)cacheDisplayInRect:(NSRect)rect toBitmapImageRep:(id)bitmapImageRep;
 - (void)scrollPoint:(NSPoint)point;
 - (instancetype)animator;
@@ -153,22 +155,24 @@ typedef NSString *NSUserInterfaceItemIdentifier;
 - (void)drawRect:(NSRect)dirtyRect;
 - (CALayer *)makeBackingLayer;
 - (void)viewDidChangeBackingProperties;
-- (NSPoint)convertPoint:(NSPoint)point fromView:(NSView *)view;
-- (NSPoint)convertPoint:(NSPoint)point toView:(NSView *)view;
-- (NSRect)convertRect:(NSRect)rect fromView:(NSView *)view;
-- (NSRect)convertRect:(NSRect)rect toView:(NSView *)view;
-- (NSSize)convertSizeToBacking:(NSSize)size;
-- (NSSize)convertSizeFromBacking:(NSSize)size;
-- (NSPoint)convertPointToBacking:(NSPoint)point;
-- (NSPoint)convertPointFromBacking:(NSPoint)point;
-- (NSRect)convertRectToBacking:(NSRect)rect;
-- (NSRect)convertRectFromBacking:(NSRect)rect;
-- (void)registerForDraggedTypes:(NSArray<NSPasteboardType> *)newTypes;
+- (NSPoint)convertPoint:(NSPoint)point fromView:(nullable NSView *)view;
+- (NSPoint)convertPoint:(NSPoint)point toView:(nullable NSView *)view;
+- (NSRect)convertRect:(NSRect)rect fromView:(nullable NSView *)view;
+- (NSRect)convertRect:(NSRect)rect toView:(nullable NSView *)view;
+- (NSSize)convertSizeToBacking:(NSSize)size NS_SWIFT_NAME(convertToBacking(_:));
+- (NSSize)convertSizeFromBacking:(NSSize)size NS_SWIFT_NAME(convertFromBacking(_:));
+- (NSPoint)convertPointToBacking:(NSPoint)point NS_SWIFT_NAME(convertToBacking(_:));
+- (NSPoint)convertPointFromBacking:(NSPoint)point NS_SWIFT_NAME(convertFromBacking(_:));
+- (NSRect)convertRectToBacking:(NSRect)rect NS_SWIFT_NAME(convertToBacking(_:));
+- (NSRect)convertRectFromBacking:(NSRect)rect NS_SWIFT_NAME(convertFromBacking(_:));
+- (void)registerForDraggedTypes:(NSArray<NSPasteboardType> *)newTypes NS_SWIFT_NAME(registerForDraggedTypes(_:));
 - (void)unregisterDraggedTypes;
 - (NSDraggingSession *)beginDraggingSessionWithItems:(NSArray<NSDraggingItem *> *)items
                                                event:(NSEvent *)event
                                               source:(id<NSDraggingSource>)source;
 
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_APPKIT_NSVIEW_H */

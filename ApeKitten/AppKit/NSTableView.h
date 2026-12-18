@@ -11,6 +11,8 @@
 #import <AppKit/NSImageView.h>
 #import <AppKit/NSPasteboard.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 @class NSTableView;
 @class NSTableColumn;
 @class NSOutlineView;
@@ -19,14 +21,14 @@
 typedef NS_ENUM(NSUInteger, NSTableViewDropOperation) {
     NSTableViewDropOn = 0,
     NSTableViewDropAbove = 1
-};
+} NS_SWIFT_NAME(NSTableView.DropOperation);
 
 typedef NS_ENUM(NSInteger, NSTableViewDraggingDestinationFeedbackStyle) {
     NSTableViewDraggingDestinationFeedbackStyleNone = -1,
     NSTableViewDraggingDestinationFeedbackStyleRegular = 0,
     NSTableViewDraggingDestinationFeedbackStyleSourceList = 1,
     NSTableViewDraggingDestinationFeedbackStyleGap = 2
-};
+} NS_SWIFT_NAME(NSTableView.DraggingDestinationFeedbackStyle);
 
 /* The child index of an outline drop on an item itself */
 enum { NSOutlineViewDropOnItemIndex = -1 };
@@ -42,12 +44,12 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
 @property (nonatomic, assign, getter=isHidden) BOOL hidden;
 @property (nonatomic, strong) NSCell *headerCell;
 @property (nonatomic, strong) NSCell *dataCell;
-- (instancetype)initWithIdentifier:(NSString *)identifier;
+- (instancetype)initWithIdentifier:(NSString *)identifier NS_DESIGNATED_INITIALIZER;
 @end
 
 @interface NSTableCellView : NSView
-@property (nonatomic, strong) NSTextField *textField;
-@property (nonatomic, strong) NSImageView *imageView;
+@property (nullable, nonatomic, strong) NSTextField *textField;
+@property (nullable, nonatomic, strong) NSImageView *imageView;
 @end
 
 @interface NSTableHeaderView : NSView
@@ -57,9 +59,9 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
 @protocol NSTableViewDataSource <NSObject>
 @optional
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView;
-- (id)tableView:(NSTableView *)tableView objectValueForTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row;
+- (nullable id)tableView:(NSTableView *)tableView objectValueForTableColumn:(nullable NSTableColumn *)tableColumn row:(NSInteger)row;
 /* Dragging out of the table: the writer of a row (modern) or the legacy "write all the rows" */
-- (id<NSPasteboardWriting>)tableView:(NSTableView *)tableView pasteboardWriterForRow:(NSInteger)row;
+- (nullable id<NSPasteboardWriting>)tableView:(NSTableView *)tableView pasteboardWriterForRow:(NSInteger)row;
 - (BOOL)tableView:(NSTableView *)tableView writeRowsWithIndexes:(NSIndexSet *)rowIndexes toPasteboard:(NSPasteboard *)pboard;
 - (void)tableView:(NSTableView *)tableView draggingSession:(NSDraggingSession *)session willBeginAtPoint:(NSPoint)screenPoint forRowIndexes:(NSIndexSet *)rowIndexes;
 - (void)tableView:(NSTableView *)tableView draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)screenPoint operation:(NSDragOperation)operation;
@@ -70,7 +72,7 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
 
 @protocol NSTableViewDelegate <NSObject>
 @optional
-- (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row;
+- (nullable NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(nullable NSTableColumn *)tableColumn row:(NSInteger)row;
 - (void)tableViewSelectionDidChange:(NSNotification *)notification;
 @end
 
@@ -78,7 +80,7 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
 
 @property (nonatomic, weak) id<NSTableViewDataSource> dataSource;
 @property (nonatomic, weak) id<NSTableViewDelegate> delegate;
-@property (nonatomic, assign) SEL doubleAction;
+@property (nullable, nonatomic, assign) SEL doubleAction;
 @property (nonatomic, assign) BOOL allowsMultipleSelection;
 @property (nonatomic, assign) BOOL allowsColumnReordering;
 @property (nonatomic, assign) BOOL allowsColumnResizing;
@@ -86,7 +88,7 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
 @property (nonatomic, assign) BOOL allowsEmptySelection;
 @property (nonatomic, assign) BOOL usesAlternatingRowBackgroundColors;
 @property (nonatomic, assign) BOOL autosaveTableColumns;
-@property (nonatomic, copy) NSString *autosaveName;
+@property (nullable, nonatomic, copy) NSString *autosaveName;
 @property (nonatomic, assign) NSUInteger columnAutoresizingStyle;
 @property (nonatomic, assign) NSSize intercellSpacing;
 @property (nonatomic, assign) CGFloat rowHeight;
@@ -98,7 +100,7 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
 @property (nonatomic, assign) BOOL allowsTypeSelect;
 @property (nonatomic, assign) BOOL allowsExpansionToolTips;
 @property (nonatomic, assign) BOOL floatsGroupRows;
-@property (nonatomic, strong) NSTableHeaderView *headerView;
+@property (nullable, nonatomic, strong) NSTableHeaderView *headerView;
 @property (readonly, copy) NSArray<NSTableColumn *> *tableColumns;
 @property (readonly) NSInteger numberOfRows;
 @property (readonly) NSInteger selectedRow;
@@ -117,40 +119,40 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
 - (void)selectRowIndexes:(NSIndexSet *)indexes byExtendingSelection:(BOOL)extend;
 - (void)selectRow:(NSInteger)row byExtendingSelection:(BOOL)extend;
 - (BOOL)isRowSelected:(NSInteger)row;
-- (void)deselectAll:(id)sender;
+- (void)deselectAll:(nullable id)sender;
 - (void)scrollRowToVisible:(NSInteger)row;
 - (NSInteger)rowForView:(NSView *)view;
 - (NSInteger)rowAtPoint:(NSPoint)point;
-- (id)rowViewAtRow:(NSInteger)row makeIfNecessary:(BOOL)makeIfNecessary;
-- (NSView *)makeViewWithIdentifier:(NSString *)identifier owner:(id)owner;
+- (nullable id)rowViewAtRow:(NSInteger)row makeIfNecessary:(BOOL)makeIfNecessary;
+- (nullable NSView *)makeViewWithIdentifier:(NSString *)identifier owner:(nullable id)owner NS_SWIFT_NAME(makeView(withIdentifier:owner:));
 - (void)setDraggingSourceOperationMask:(NSDragOperation)mask forLocal:(BOOL)isLocal;
 /* What the drop highlight looks like while a drag is over the table (a validateDrop answer other than None shows it) */
 @property (nonatomic, assign) NSTableViewDraggingDestinationFeedbackStyle draggingDestinationFeedbackStyle;
 /* From validateDrop: retargets the drop (row == -1 with DropOn: the whole table) */
 - (void)setDropRow:(NSInteger)row dropOperation:(NSTableViewDropOperation)dropOperation;
 - (void)moveRowAtIndex:(NSInteger)oldIndex toIndex:(NSInteger)newIndex;
-- (void)editColumn:(NSInteger)column row:(NSInteger)row withEvent:(NSEvent *)event select:(BOOL)select;
+- (void)editColumn:(NSInteger)column row:(NSInteger)row withEvent:(nullable NSEvent *)event select:(BOOL)select;
 
 @end
 
 @protocol NSOutlineViewDataSource <NSObject>
 @optional
-- (NSInteger)outlineView:(NSOutlineView *)outlineView numberOfChildrenOfItem:(id)item;
-- (id)outlineView:(NSOutlineView *)outlineView child:(NSInteger)index ofItem:(id)item;
+- (NSInteger)outlineView:(NSOutlineView *)outlineView numberOfChildrenOfItem:(nullable id)item;
+- (id)outlineView:(NSOutlineView *)outlineView child:(NSInteger)index ofItem:(nullable id)item;
 - (BOOL)outlineView:(NSOutlineView *)outlineView isItemExpandable:(id)item;
-- (id)outlineView:(NSOutlineView *)outlineView objectValueForTableColumn:(NSTableColumn *)tableColumn byItem:(id)item;
-- (id<NSPasteboardWriting>)outlineView:(NSOutlineView *)outlineView pasteboardWriterForItem:(id)item;
+- (nullable id)outlineView:(NSOutlineView *)outlineView objectValueForTableColumn:(nullable NSTableColumn *)tableColumn byItem:(nullable id)item;
+- (nullable id<NSPasteboardWriting>)outlineView:(NSOutlineView *)outlineView pasteboardWriterForItem:(id)item;
 - (BOOL)outlineView:(NSOutlineView *)outlineView writeItems:(NSArray *)items toPasteboard:(NSPasteboard *)pasteboard;
 - (void)outlineView:(NSOutlineView *)outlineView draggingSession:(NSDraggingSession *)session willBeginAtPoint:(NSPoint)screenPoint forItems:(NSArray *)draggedItems;
 - (void)outlineView:(NSOutlineView *)outlineView draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)screenPoint operation:(NSDragOperation)operation;
 /* index is the place among the children of item, or NSOutlineViewDropOnItemIndex for a drop on the item itself */
-- (NSDragOperation)outlineView:(NSOutlineView *)outlineView validateDrop:(id<NSDraggingInfo>)info proposedItem:(id)item proposedChildIndex:(NSInteger)index;
-- (BOOL)outlineView:(NSOutlineView *)outlineView acceptDrop:(id<NSDraggingInfo>)info item:(id)item childIndex:(NSInteger)index;
+- (NSDragOperation)outlineView:(NSOutlineView *)outlineView validateDrop:(id<NSDraggingInfo>)info proposedItem:(nullable id)item proposedChildIndex:(NSInteger)index;
+- (BOOL)outlineView:(NSOutlineView *)outlineView acceptDrop:(id<NSDraggingInfo>)info item:(nullable id)item childIndex:(NSInteger)index;
 @end
 
 @protocol NSOutlineViewDelegate <NSTableViewDelegate>
 @optional
-- (NSView *)outlineView:(NSOutlineView *)outlineView viewForTableColumn:(NSTableColumn *)tableColumn item:(id)item;
+- (nullable NSView *)outlineView:(NSOutlineView *)outlineView viewForTableColumn:(nullable NSTableColumn *)tableColumn item:(id)item;
 - (void)outlineViewSelectionDidChange:(NSNotification *)notification;
 - (BOOL)outlineView:(NSOutlineView *)outlineView shouldSelectItem:(id)item;
 @end
@@ -163,17 +165,19 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
 @property (nonatomic, assign) CGFloat indentationPerLevel;
 @property (nonatomic, assign) BOOL autoresizesOutlineColumn;
 
-- (void)expandItem:(id)item;
-- (void)expandItem:(id)item expandChildren:(BOOL)expandChildren;
-- (void)collapseItem:(id)item;
-- (void)collapseItem:(id)item collapseChildren:(BOOL)collapseChildren;
-- (BOOL)isItemExpanded:(id)item;
-- (NSInteger)rowForItem:(id)item;
-- (id)itemAtRow:(NSInteger)row;
-- (id)parentForItem:(id)item;
+- (void)expandItem:(nullable id)item;
+- (void)expandItem:(nullable id)item expandChildren:(BOOL)expandChildren;
+- (void)collapseItem:(nullable id)item;
+- (void)collapseItem:(nullable id)item collapseChildren:(BOOL)collapseChildren;
+- (BOOL)isItemExpanded:(nullable id)item;
+- (NSInteger)rowForItem:(nullable id)item;
+- (nullable id)itemAtRow:(NSInteger)row;
+- (nullable id)parentForItem:(nullable id)item;
 /* From validateDrop: retargets the drop (item nil: the root; index: NSOutlineViewDropOnItemIndex or a place) */
-- (void)setDropItem:(id)item dropChildIndex:(NSInteger)index;
+- (void)setDropItem:(nullable id)item dropChildIndex:(NSInteger)index;
 
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_APPKIT_NSTABLEVIEW_H */

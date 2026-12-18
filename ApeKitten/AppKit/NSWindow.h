@@ -10,30 +10,33 @@
 #import <AppKit/NSView.h>
 #import <AppKit/NSAlert.h>
 
-typedef NSUInteger NSWindowStyleMask;
+NS_ASSUME_NONNULL_BEGIN
 
-enum {
-    NSWindowStyleMaskBorderless = 0,
+typedef NS_OPTIONS(NSUInteger, NSWindowStyleMask) {
+    NSWindowStyleMaskBorderless NS_SWIFT_NAME(borderless) = 0,
     NSWindowStyleMaskTitled = 1 << 0,
     NSWindowStyleMaskClosable = 1 << 1,
     NSWindowStyleMaskMiniaturizable = 1 << 2,
-    NSWindowStyleMaskResizable = 1 << 3
-};
+    NSWindowStyleMaskResizable = 1 << 3,
+    NSWindowStyleMaskUtilityWindow = 1 << 4,
+    NSWindowStyleMaskNonactivatingPanel = 1 << 7,
+    NSWindowStyleMaskFullSizeContentView = 1 << 15
+} NS_SWIFT_NAME(NSWindow.StyleMask);
 
 typedef NS_ENUM(NSUInteger, NSBackingStoreType) {
     NSBackingStoreRetained = 0,
     NSBackingStoreNonretained = 1,
     NSBackingStoreBuffered = 2
-};
+} NS_SWIFT_NAME(NSWindow.BackingStoreType);
 
 typedef NS_OPTIONS(NSUInteger, NSWindowOcclusionState) {
     NSWindowOcclusionStateVisible = 1 << 1
-};
+} NS_SWIFT_NAME(NSWindow.OcclusionState);
 
 typedef NS_ENUM(NSInteger, NSWindowTitleVisibility) {
     NSWindowTitleVisible = 0,
     NSWindowTitleHidden = 1
-};
+} NS_SWIFT_NAME(NSWindow.TitleVisibility);
 
 typedef NS_ENUM(NSInteger, NSWindowToolbarStyle) {
     NSWindowToolbarStyleAutomatic = 0,
@@ -41,13 +44,13 @@ typedef NS_ENUM(NSInteger, NSWindowToolbarStyle) {
     NSWindowToolbarStylePreference = 2,
     NSWindowToolbarStyleUnified = 3,
     NSWindowToolbarStyleUnifiedCompact = 4
-};
+} NS_SWIFT_NAME(NSWindow.ToolbarStyle);
 
 typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
     NSWindowTabbingModeAutomatic = 0,
     NSWindowTabbingModePreferred = 1,
     NSWindowTabbingModeDisallowed = 2
-};
+} NS_SWIFT_NAME(NSWindow.TabbingMode);
 
 @class NSToolbar;
 @class NSButton;
@@ -58,10 +61,10 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
 @interface NSWindow : NSResponder
 
 @property (nonatomic, copy) NSString *title;
-@property (nonatomic, strong) NSView *contentView;
-@property (nonatomic, strong) NSViewController *contentViewController;
-@property (nonatomic, strong) NSToolbar *toolbar;
-- (void)toggleToolbarShown:(id)sender;
+@property (nullable, nonatomic, strong) NSView *contentView;
+@property (nullable, nonatomic, strong) NSViewController *contentViewController;
+@property (nullable, nonatomic, strong) NSToolbar *toolbar;
+- (void)toggleToolbarShown:(nullable id)sender;
 @property (nonatomic, weak) id delegate;
 /* The controller which has the window (set by NSWindowController); it is in the responder chain after the window */
 @property (nonatomic, weak) NSResponder *windowController;
@@ -70,25 +73,25 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
 @property (nonatomic, assign) NSWindowStyleMask styleMask;
 @property (nonatomic, readonly) NSRect frame;
 @property (nonatomic, readonly) CGFloat backingScaleFactor;
-@property (nonatomic, readonly, strong) NSScreen *screen;
+@property (nullable, nonatomic, readonly, strong) NSScreen *screen;
 @property (nonatomic, readonly, weak) NSWindow *sheetParent;
 @property (nonatomic, assign, getter=isVisible) BOOL visible;
 @property (nonatomic, readonly, getter=isKeyWindow) BOOL keyWindow;
 @property (nonatomic, weak) NSView *initialFirstResponder;
 @property (nonatomic, assign) NSWindowTabbingMode tabbingMode;
 @property (nonatomic, readonly) NSWindowOcclusionState occlusionState;
-@property (nonatomic, readonly, strong) NSUndoManager *undoManager;
-@property (nonatomic, readonly, strong) id contentLayoutGuide;
+@property (nullable, nonatomic, readonly, strong) NSUndoManager *undoManager;
+@property (nullable, nonatomic, readonly, strong) id contentLayoutGuide;
 @property (nonatomic, assign) CGFloat alphaValue;
 @property (nonatomic, assign, getter=isOpaque) BOOL opaque;
 @property (nonatomic, assign) NSInteger level;
 @property (nonatomic, assign) BOOL ignoresMouseEvents;
 @property (nonatomic, assign) BOOL hasShadow;
-@property (nonatomic, copy) NSString *identifier;
+@property (nullable, nonatomic, copy) NSString *identifier;
 @property (nonatomic, readonly, weak) NSResponder *firstResponder;
-@property (nonatomic, strong) NSColor *backgroundColor;
+@property (null_unspecified, nonatomic, strong) NSColor *backgroundColor;
 @property (nonatomic, readonly) NSRect contentLayoutRect;
-@property (nonatomic, readonly, strong) NSWindow *attachedSheet;
+@property (nullable, nonatomic, readonly, strong) NSWindow *attachedSheet;
 @property (nonatomic, assign, getter=isExcludedFromWindowsMenu) BOOL excludedFromWindowsMenu;
 @property (nonatomic, assign, getter=isReleasedWhenClosed) BOOL releasedWhenClosed;
 @property (nonatomic, assign) BOOL hidesOnDeactivate;
@@ -99,20 +102,20 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
 @property (nonatomic, assign) NSWindowToolbarStyle toolbarStyle;
 @property (nonatomic, assign) NSWindowTitleVisibility titleVisibility;
 @property (nonatomic, assign) BOOL titlebarAppearsTransparent;
-@property (nonatomic, assign) BOOL movableByWindowBackground;
+@property (nonatomic, assign, getter=isMovableByWindowBackground) BOOL movableByWindowBackground;
 
 - (instancetype)initWithContentRect:(NSRect)contentRect
                           styleMask:(NSWindowStyleMask)style
                             backing:(NSBackingStoreType)backingStoreType
-                              defer:(BOOL)flag;
+                              defer:(BOOL)flag NS_DESIGNATED_INITIALIZER;
 - (void)center;
-- (void)makeKeyAndOrderFront:(id)sender;
-- (void)makeKeyWindow;
+- (void)makeKeyAndOrderFront:(nullable id)sender;
+- (void)makeKeyWindow NS_SWIFT_NAME(makeKey());
 - (void)setIsVisible:(BOOL)flag;
 - (instancetype)animator;
-- (void)orderFront:(id)sender;
+- (void)orderFront:(nullable id)sender;
 - (void)orderFrontRegardless;
-- (void)orderOut:(id)sender;
+- (void)orderOut:(nullable id)sender;
 /* Cursor rects (see NSView): the view makes its rects again the next time the pointer position needs them. A window
    with disabled cursor rects uses none. */
 - (void)invalidateCursorRectsForView:(NSView *)view;
@@ -124,25 +127,27 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
 - (NSPoint)mouseLocationOutsideOfEventStream;
 - (NSPoint)convertPointFromScreen:(NSPoint)point;
 - (NSPoint)convertPointToScreen:(NSPoint)point;
-- (NSRect)convertRectFromScreen:(NSRect)rect;
-- (NSRect)convertRectToScreen:(NSRect)rect;
+- (NSRect)convertRectFromScreen:(NSRect)rect NS_SWIFT_NAME(convertFromScreen(_:));
+- (NSRect)convertRectToScreen:(NSRect)rect NS_SWIFT_NAME(convertToScreen(_:));
 - (NSRect)frameRectForContentRect:(NSRect)contentRect;
-- (BOOL)makeFirstResponder:(NSResponder *)responder;
+- (BOOL)makeFirstResponder:(nullable NSResponder *)responder;
 - (void)close;
-- (void)performClose:(id)sender;
+- (void)performClose:(nullable id)sender;
 - (void)setFrame:(NSRect)frameRect display:(BOOL)flag;
 - (void)setFrame:(NSRect)frameRect display:(BOOL)displayFlag animate:(BOOL)animateFlag;
 - (void)setContentSize:(NSSize)size;
-- (void)sendEvent:(NSEvent *)event;
+- (void)sendEvent:(NSEvent *)event NS_SWIFT_NAME(sendEvent(_:));
 - (void)recalculateKeyViewLoop;
-- (void)selectNextKeyView:(id)sender;
-- (void)selectPreviousKeyView:(id)sender;
-- (NSEvent *)nextEventMatchingMask:(NSEventMask)mask;
-- (void)beginSheet:(NSWindow *)sheetWindow completionHandler:(void (^)(NSModalResponse returnCode))handler;
+- (void)selectNextKeyView:(nullable id)sender;
+- (void)selectPreviousKeyView:(nullable id)sender;
+- (nullable NSEvent *)nextEventMatchingMask:(NSEventMask)mask;
+- (void)beginSheet:(NSWindow *)sheetWindow completionHandler:(nullable void (^)(NSModalResponse returnCode))handler;
 - (void)endSheet:(NSWindow *)sheetWindow;
 - (void)endSheet:(NSWindow *)sheetWindow returnCode:(NSModalResponse)returnCode;
-- (NSButton *)standardWindowButton:(NSUInteger)b;
+- (nullable NSButton *)standardWindowButton:(NSUInteger)b;
 
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_APPKIT_NSWINDOW_H */

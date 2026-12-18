@@ -8,6 +8,8 @@
 
 #import <Foundation/NSObject.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 @class NSString;
 @class NSMutableArray;
 @class NSIndexSet;
@@ -15,12 +17,12 @@
 @interface NSArray<ObjectType> : NSObject <NSFastEnumeration>
 
 @property (readonly) NSUInteger count;
-@property (readonly) ObjectType firstObject;
-@property (readonly) ObjectType lastObject;
+@property (nullable, readonly) ObjectType firstObject;
+@property (nullable, readonly) ObjectType lastObject;
 
 + (instancetype)array;
 + (instancetype)arrayWithObject:(ObjectType)anObject;
-+ (instancetype)arrayWithObjects:(const ObjectType *)objects count:(NSUInteger)cnt;
++ (instancetype)arrayWithObjects:(const ObjectType _Nonnull * _Nonnull)objects count:(NSUInteger)cnt;
 + (instancetype)arrayWithArray:(NSArray<ObjectType> *)array;
 - (instancetype)initWithArray:(NSArray<ObjectType> *)array;
 - (instancetype)initWithArray:(NSArray<ObjectType> *)array copyItems:(BOOL)flag;
@@ -42,7 +44,7 @@
 @interface NSMutableArray<ObjectType> : NSArray<ObjectType>
 
 + (instancetype)arrayWithCapacity:(NSUInteger)numItems;
-- (instancetype)initWithCapacity:(NSUInteger)numItems;
+- (instancetype)initWithCapacity:(NSUInteger)numItems NS_DESIGNATED_INITIALIZER;
 - (void)addObject:(ObjectType)anObject;
 - (void)addObjectsFromArray:(NSArray<ObjectType> *)otherArray;
 - (void)insertObject:(ObjectType)anObject atIndex:(NSUInteger)index;
@@ -56,5 +58,7 @@
 - (void)sortUsingComparator:(NSComparator)cmptr;
 
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_FOUNDATION_NSARRAY_H */

@@ -8,6 +8,8 @@
 
 #import <Foundation/Foundation.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 @interface NSColor : NSObject
 
 @property (readonly) CGFloat redComponent;
@@ -77,18 +79,20 @@
 + (NSColor *)systemCyanColor;
 
 - (NSColor *)colorWithAlphaComponent:(CGFloat)alpha;
-- (NSColor *)colorUsingColorSpace:(id)space;
-- (NSColor *)shadowWithLevel:(CGFloat)val;
-- (NSColor *)highlightWithLevel:(CGFloat)val;
-- (NSColor *)blendedColorWithFraction:(CGFloat)fraction ofColor:(NSColor *)color;
+- (nullable NSColor *)colorUsingColorSpace:(id)space;
+- (nullable NSColor *)shadowWithLevel:(CGFloat)val;
+- (nullable NSColor *)highlightWithLevel:(CGFloat)val;
+- (nullable NSColor *)blendedColorWithFraction:(CGFloat)fraction ofColor:(NSColor *)color NS_SWIFT_NAME(blended(withFraction:of:));
 - (void)getComponents:(CGFloat *)components;
-- (void)getRed:(CGFloat *)red green:(CGFloat *)green blue:(CGFloat *)blue alpha:(CGFloat *)alpha;
-- (void)getHue:(CGFloat *)hue saturation:(CGFloat *)saturation brightness:(CGFloat *)brightness alpha:(CGFloat *)alpha;
+- (void)getRed:(nullable CGFloat *)red green:(nullable CGFloat *)green blue:(nullable CGFloat *)blue alpha:(nullable CGFloat *)alpha;
+- (void)getHue:(nullable CGFloat *)hue saturation:(nullable CGFloat *)saturation brightness:(nullable CGFloat *)brightness alpha:(nullable CGFloat *)alpha;
 
 - (void)setFill;
 - (void)setStroke;
 - (void)set;
 
 @end
+
+NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_APPKIT_NSCOLOR_H */

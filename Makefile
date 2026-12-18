@@ -242,15 +242,9 @@ $(SWIFT_DIR)/%: $(SWIFT_DIR)/%.o $(SWIFT_OVERLAY_OBJS) $(APEKITTEN_LIB) $(BUILD_
 		$(CORE_OBJS) \
 		$(shell pkg-config --libs $(GTK_PC)) -L$(PREFIX)/lib -Xlinker -rpath -Xlinker $(PREFIX)/lib -ldispatch -lBlocksRuntime -lcurl -lz -o $@
 
-# swift/modules/<Module>.apinotes is generated (tools/swift-apinotes/README.md): the merge of swift/modules/generated/ (made
-# on macOS from the SDK headers) and swift/modules/<Module>.overrides.yaml. The merge needs only python3.
-.PHONY: swift-apinotes swift-apinotes-check
-swift-apinotes:
-	python3 -I tools/swift-apinotes/gen_apinotes.py --merge
-swift-apinotes-check:
-	python3 -I tools/swift-apinotes/gen_apinotes.py --check
-
-swift-test: swift-apinotes-check $(addprefix $(SWIFT_DIR)/,$(SWIFT_EXAMPLES))
+# The headers carry Apple's annotations (tools/swift-headers/README.md); swift/modules/<Module>.apinotes is hand-written
+# and has only what a header cannot say.
+swift-test: $(addprefix $(SWIFT_DIR)/,$(SWIFT_EXAMPLES))
 	./$(SWIFT_DIR)/hello-date | tee $(SWIFT_DIR)/hello-date.out
 	grep -q '^Date from swift-foundation: 978307200.0$$' $(SWIFT_DIR)/hello-date.out
 	grep -q '^NSString from ApeKitten Foundation: HELLO FROM APEKITTEN 20$$' $(SWIFT_DIR)/hello-date.out
@@ -258,7 +252,7 @@ swift-test: swift-apinotes-check $(addprefix $(SWIFT_DIR)/,$(SWIFT_EXAMPLES))
 	grep -q '^responds: true false$$' $(SWIFT_DIR)/hello-selector.out
 
 # The Swift interface of the modules Foundation and AppKit as a symbol graph (what the importer made of the headers and
-# the API notes plus the overlay), for tools/swift-apinotes/diff_interface.py. swift-symbolgraph-extract cannot enable
+# the API notes plus the overlay), for tools/swift-headers/diff_interface.py. swift-symbolgraph-extract cannot enable
 # the Objective-C interop, the overlay is compiled once more with -emit-symbol-graph instead (the module is thrown away).
 SWIFT_SG_DIR := $(SWIFT_DIR)/symbolgraph
 .PHONY: swift-symbolgraph
