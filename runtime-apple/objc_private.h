@@ -117,6 +117,9 @@ typedef struct {
     protocol_list_t **protocols;
     uint32_t protocolCount;
     uint32_t protocolCap;
+    /* A class which swiftc emitted and whose superclass is an Objective-C class: the real superclass. The field
+     * superclass of the class holds a stand-in which the Swift runtime can read (see swift_fix_class_metadata) */
+    Class objc_super;
 } class_rw_t;
 
 /* The sections of one image (the program or a loaded shared library) which hold the emitted data */
@@ -130,6 +133,9 @@ struct objc_image_ranges {
 
 /* objc_runtime.c: registers the classes, categories and selectors of an image and calls +load */
 void _objc_map_images(const struct objc_image_ranges *ranges);
+
+/* The superclass in the sense of the Objective-C runtime: use this, not the field superclass, of a Swift class */
+Class _objc_super_of(Class cls);
 
 /* The interface of objc_runtime.c for objc_arc.c */
 IMP _objc_find_method_imp(Class cls, SEL sel);

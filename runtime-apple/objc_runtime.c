@@ -39,6 +39,11 @@ static inline const class_ro_t *ro_of(Class cls) {
     return rw ? rw->ro : (const class_ro_t *)(cls->bits & ~CLASS_BITS_MASK);
 }
 
+static inline Class super_of(Class cls) {
+    class_rw_t *rw = rw_of(cls);
+    return (rw && rw->objc_super) ? rw->objc_super : cls->superclass;
+}
+
 static void *xcalloc(size_t n, size_t size) {
     void *p = calloc(n, size);
     if (!p) {
@@ -323,7 +328,7 @@ static method_t *find_method_in_class_locked(Class cls, SEL sel) {
 }
 
 static method_t *find_method_locked(Class cls, SEL sel) {
-    for (Class c = cls; c; c = c->superclass) {
+    for (Class c = cls; c; c = super_of(c)) {
         method_t *m = find_method_in_class_locked(c, sel);
         if (m) {
             return m;
@@ -410,6 +415,60 @@ static void reconcile_ivars(class_ro_t *ro, const class_ro_t *super_ro) {
     ro->instanceSize += delta;
 }
 
+/* A class which swiftc emitted has the Swift metadata in the layout of a runtime with Objective-C interop: after the
+ * fields of struct objc_class come the flags, the instance sizes, the Description (+64) and so on. libswiftCore.so of the
+ * Linux toolchain is built without interop and reads the same metadata with the fields of the Swift-only layout: the
+ * flags at +16 and the Description at +40, where this layout has the cache pointer and the flags (+40, which no code
+ * reads). The Swift runtime reads them for every class which becomes the argument of a generic type ([Greeter]), a
+ * dynamic cast or a conformance check; without these two values it dereferences a null Description. The cache pointer
+ * is not used by this runtime (see _objc_empty_cache).
+ *
+ * The Swift runtime also walks up the superclass chain (conformance lookups, dynamic casts). The Objective-C class
+ * which the chain ends with (NSObject, or _TtCs12_SwiftObject for a class without an Objective-C ancestor) is a plain
+ * struct objc_class, followed in memory by the next class: no Description. So the superclass field of the Swift
+ * class gets a stand-in for the Objective-C class: a block of the size of the Swift metadata with a null superclass
+ * and a Description which is a class descriptor without any content. The real superclass is kept in the rw part
+ * (super_of), the Objective-C side never looks at the field. */
+typedef struct {
+    Class objc_class;
+    char *stand_in;
+} swift_stand_in_t;
+
+static swift_stand_in_t *g_stand_ins;
+static size_t g_stand_in_count;
+
+static Class swift_stand_in_for_locked(Class objc_class) {
+    for (size_t i = 0; i < g_stand_in_count; i++) {
+        if (g_stand_ins[i].objc_class == objc_class) {
+            return (Class)g_stand_ins[i].stand_in;
+        }
+    }
+    char *metadata = xcalloc(1, 128);
+    char *descriptor = xcalloc(1, 64);
+    *(uint32_t *)descriptor = 16; /* ContextDescriptorKind::Class, not generic */
+    /* the first word of the metadata of a class is a pointer (the kind is a value below 2048 otherwise) */
+    memcpy(metadata, &objc_class, sizeof(objc_class));
+    memcpy(metadata + 40, &descriptor, sizeof(descriptor));
+    g_stand_ins = realloc(g_stand_ins, (g_stand_in_count + 1) * sizeof(*g_stand_ins));
+    if (!g_stand_ins) {
+        abort();
+    }
+    g_stand_ins[g_stand_in_count].objc_class = objc_class;
+    g_stand_ins[g_stand_in_count].stand_in = metadata;
+    g_stand_in_count++;
+    return (Class)metadata;
+}
+
+static void swift_fix_class_metadata(Class cls, class_rw_t *rw) {
+    char *p = (char *)cls;
+    memset(p + 16, 0, 8);
+    memcpy(p + 40, p + 64, sizeof(void *));
+    if (cls->superclass && !(cls->superclass->bits & 3)) {
+        rw->objc_super = cls->superclass;
+        cls->superclass = swift_stand_in_for_locked(rw->objc_super);
+    }
+}
+
 static void realize_locked(Class cls) {
     if (!cls || (cls->bits & RW_REALIZED_BIT)) {
         return;
@@ -420,11 +479,12 @@ static void realize_locked(Class cls) {
     if (ro->flags & RO_META) {
         rw->flags |= RW_META;
     }
-    /* set first: the class, its metaclass and the root metaclass refer to each other */
-    cls->bits = (uintptr_t)rw | RW_REALIZED_BIT;
+    /* set first: the class, its metaclass and the root metaclass refer to each other. Bits 0 and 1 (the Swift
+     * flags of a class which swiftc emitted) are kept. */
+    cls->bits = (uintptr_t)rw | RW_REALIZED_BIT | (cls->bits & 3);
 
-    if (cls->superclass) {
-        realize_locked(cls->superclass);
+    if (super_of(cls)) {
+        realize_locked(super_of(cls));
     }
     if (cls->isa) {
         realize_locked(cls->isa);
@@ -435,8 +495,11 @@ static void realize_locked(Class cls) {
 
     if (!(ro->flags & RO_META)) {
         class_table_add_locked(cls);
-        if (cls->superclass) {
-            reconcile_ivars((class_ro_t *)ro, ro_of(cls->superclass));
+        if (super_of(cls)) {
+            reconcile_ivars((class_ro_t *)ro, ro_of(super_of(cls)));
+        }
+        if (cls->bits & 3) {
+            swift_fix_class_metadata(cls, rw);
         }
     }
 }
@@ -466,8 +529,8 @@ static void call_load(Class cls) {
     if (!rw || (rw->flags & RW_LOADED)) {
         return;
     }
-    if (cls->superclass) {
-        call_load(cls->superclass);
+    if (super_of(cls)) {
+        call_load(super_of(cls));
     }
     rw->flags |= RW_LOADED;
     /* only the +load which the class itself defines: the base methods of its metaclass */
@@ -536,8 +599,8 @@ static void ensure_initialized(Class cls) {
     if (!rw || (__atomic_load_n(&rw->flags, __ATOMIC_ACQUIRE) & (RW_META | RW_INITIALIZED))) {
         return;
     }
-    if (cls->superclass) {
-        ensure_initialized(cls->superclass);
+    if (super_of(cls)) {
+        ensure_initialized(super_of(cls));
     }
     pthread_mutex_lock(&g_rt_lock);
     int mine = !(rw->flags & RW_INITIALIZED);
@@ -620,7 +683,7 @@ IMP objc_runtime_lookup_super(struct objc_super *super, SEL sel) {
 
 /* Used by objc_msgSendSuper2: the lookup starts at the superclass of the class where the calling method is defined */
 IMP objc_runtime_lookup_super2(struct objc_super2 *super, SEL sel) {
-    return lookup_from_class(super->current_class->superclass, sel);
+    return lookup_from_class(super_of(super->current_class), sel);
 }
 
 #ifdef __x86_64__
@@ -657,7 +720,11 @@ Class object_setClass(id obj, Class cls) {
 }
 
 Class class_getSuperclass(Class cls) {
-    return cls ? cls->superclass : Nil;
+    return cls ? super_of(cls) : Nil;
+}
+
+Class _objc_super_of(Class cls) {
+    return super_of(cls);
 }
 
 const char *class_getName(Class cls) {
@@ -740,8 +807,8 @@ Class objc_allocateClassPair(Class superclass, const char *name, size_t extraByt
     mrw->flags = RW_DYNAMIC | RW_META | RW_INITIALIZED;
 
     Class root = superclass;
-    while (root && root->superclass) {
-        root = root->superclass;
+    while (root && super_of(root)) {
+        root = super_of(root);
     }
     cls->isa = meta;
     cls->superclass = superclass;
@@ -788,7 +855,7 @@ void _objc_run_cxx_destruct(id obj) {
     if (!sel) {
         sel = sel_intern(".cxx_destruct", 0);
     }
-    for (Class c = obj->isa; c; c = c->superclass) {
+    for (Class c = obj->isa; c; c = super_of(c)) {
         IMP dtor = own_method_imp(c, sel);
         if (dtor) {
             ((void (*)(id, SEL))(void *)dtor)(obj, sel);
@@ -838,7 +905,7 @@ BOOL class_conformsToProtocol(Class cls, Protocol *protocol) {
     }
     BOOL result = NO;
     pthread_mutex_lock(&g_rt_lock);
-    for (Class c = cls; c && !result; c = c->superclass) {
+    for (Class c = cls; c && !result; c = super_of(c)) {
         class_rw_t *rw = rw_of(c);
         for (uint32_t k = 0; rw && k < rw->protocolCount && !result; k++) {
             protocol_list_t *pl = rw->protocols[k];
@@ -869,7 +936,12 @@ id objc_allocWithZone(Class cls) {
     if (!sel) {
         sel = sel_registerName("allocWithZone:");
     }
-    return ((id (*)(id, SEL, void *))objc_msgSend)((id)cls, sel, NULL);
+    /* ApeKitten has no zones: +allocWithZone: is +alloc unless a class implements it (Swift calls this for every
+     * `NSString(...)`, whatever the class) */
+    if (cls && find_imp_cached(cls->isa, sel)) {
+        return ((id (*)(id, SEL, void *))objc_msgSend)((id)cls, sel, NULL);
+    }
+    return objc_alloc(cls);
 }
 
 id objc_alloc_init(Class cls) {

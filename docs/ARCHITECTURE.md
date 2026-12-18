@@ -14,9 +14,11 @@ ApeKitten itself is released under the MIT license (see `LICENSE`). The librarie
 runtime/                  Objective-C runtime (C and assembly), GCD to GLib main loop bridge; no GTK
                           (swift_interop.c: what Swift's Objective-C interop needs from the runtimes)
 runtime-apple/            The second, build-time selectable runtime for Apple's non-fragile ABI (make RUNTIME=apple);
-                          README.md describes it
-swift/                    Swift programs using ApeKitten with the stock toolchain: module map, Foundation overlay,
-                          examples (swift/README.md); docker/swift-test.sh
+                          README.md describes it (swift_interop.c, swift_object.m: what Swift needs from it, so
+                          that Swift subclasses of its classes work)
+swift/                    Swift programs using ApeKitten with the stock toolchain: module map, overlays of
+                          Foundation, ObjectiveC and AppKit, examples (swift/README.md); docker/swift-test.sh
+                          (RUNTIME=gnustep), docker/swift-test-apple.sh (RUNTIME=apple)
 ApeKitten/
   Foundation/             Foundation (GLib/GIO only; no GTK, no AppKit)
   CoreGraphics/           CGContext/CGImage on Cairo

@@ -1,0 +1,16 @@
+greeting: 42 true
+greeting through the runtime: 42
+counter: 7
+class: _TtC4main7Greeter superclass: NSObject
+token set: true
+description: true
+isEqual: from Objective-C: true hash: 7777
+copy from Objective-C: 1 1
+deinit count after the Swift scope: 101
+in the array: 2
+deinit count after the array: 103
+array: 2 conforms to Speaker: 9 is Talker: true
+type: Talker cast to Greeter: true
+native Swift class: 5
+held by an NSArray: 1
+deinit count at the end: 10103

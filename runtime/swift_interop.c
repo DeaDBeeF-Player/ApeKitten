@@ -16,6 +16,19 @@
 
 extern id objc_msgSend(id, SEL, ...);
 
+/* The Swift runtime of the Linux toolchain does not export these two (the overlay of the module ObjectiveC uses them
+ * for the conversion of an `AnyObject`): every object is counted by this runtime. */
+extern id objc_retain(id);
+extern void objc_release(id);
+
+void *swift_unknownObjectRetain(void *obj) {
+    return (void *)objc_retain((id)obj);
+}
+
+void swift_unknownObjectRelease(void *obj) {
+    objc_release((id)obj);
+}
+
 id objc_opt_self(id obj) {
     return obj;
 }

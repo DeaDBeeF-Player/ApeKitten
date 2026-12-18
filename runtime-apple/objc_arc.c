@@ -272,6 +272,29 @@ id objc_retainBlock(id obj) {
     return (id)_Block_copy((const void *)obj);
 }
 
+/* An instance of a Swift class which has no Objective-C ancestor (its root is _TtCs12_SwiftObject, swift_object.m): it
+ * has the Swift header and is counted by the Swift runtime, not in the side table. Its class is a Swift class (bits 0
+ * and 1 of the class, kept by the realization), which excludes everything else quickly. */
+extern void *swift_retain(void *) __attribute__((weak));
+extern void swift_release(void *) __attribute__((weak));
+extern struct objc_class OBJC_CLASS_SwiftObject __asm__("OBJC_CLASS_$__TtCs12_SwiftObject");
+
+static BOOL is_swift_native_object(id obj) {
+    if (!swift_retain || !swift_release) {
+        return NO; /* no Swift runtime in this program */
+    }
+    Class cls = obj->isa;
+    if (!cls || !(cls->bits & 3)) {
+        return NO;
+    }
+    for (; cls; cls = _objc_super_of(cls)) {
+        if (cls == &OBJC_CLASS_SwiftObject) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
 id objc_retain(id obj) {
     if (!obj) {
         return obj;
@@ -285,6 +308,9 @@ id objc_retain(id obj) {
         e->refcount++;
     }
     pthread_mutex_unlock(&g_arc_lock);
+    if (!e && is_swift_native_object(obj)) {
+        swift_retain(obj);
+    }
     return obj;
 }
 
@@ -299,6 +325,13 @@ void objc_release(id obj) {
     BOOL should_dealloc = NO;
     pthread_mutex_lock(&g_arc_lock);
     RefEntry *e = ref_table_find(obj);
+    if (!e) {
+        pthread_mutex_unlock(&g_arc_lock);
+        if (is_swift_native_object(obj)) {
+            swift_release(obj);
+        }
+        return;
+    }
     if (e && e->refcount > 0) {
         e->refcount--;
         if (e->refcount == 0) {

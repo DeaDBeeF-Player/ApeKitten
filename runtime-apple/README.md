@@ -17,8 +17,8 @@ runtime in `runtime/`). The sources of ApeKitten are the same; only the compiler
 ```
 
 Shared with the gnustep runtime, not copied: `runtime/objc_msgSend_{aarch64,x86_64}.S` (compiled with `-DOBJC_SUPER2`
-for `objc_msgSendSuper2`) and `runtime/dispatch_glib_bridge.c`. The Swift interop (`swift_interop.c`) is not part of
-this runtime.
+for `objc_msgSendSuper2`) and `runtime/dispatch_glib_bridge.c`. The Swift interop of this runtime is
+`swift_interop.c` and `swift_object.m` here (see "Swift classes" below and `swift/README.md`).
 
 ## What clang emits
 
@@ -67,6 +67,36 @@ several images does not matter. The only undefined data symbol is `_objc_empty_c
   and `objc_setProperty_{atomic,nonatomic}[_copy]`, `objc_copyStruct`, and the entry points `objc_alloc`,
   `objc_alloc_init`, `objc_allocWithZone`, `objc_opt_new`, `objc_opt_self`, `objc_opt_class`,
   `objc_opt_isKindOfClass`, `objc_opt_respondsToSelector`. `__objc_personality_v0` is a stub (no `@try`).
+
+## Swift classes
+
+`swiftc` (stock toolchain, `-enable-objc-interop`) emits a class which derives from an Objective-C class in the same
+format as clang: static `class_ro_t`, `objc_classlist`, `objc_selrefs`, `objc_superrefs`. The runtime registers it
+like any other class. What had to be added (the evidence and the reasons are in `swift/README.md`):
+
+- **Bits 0 and 1 of `objc_class.bits`** (the Swift flags) are kept at realization (they were lost before).
+- **Allocation and counting.** Swift allocates with `objc_allocWithZone` (`objc_runtime.c`: `+allocWithZone:` if the
+  class has one, else `+alloc`), which ends in `class_createInstance` with `ro->instanceSize`: the size includes the
+  stored properties. The objects are counted in the side table by `objc_retain`/`objc_release` (the compiler uses them
+  for every class with an Objective-C ancestor); `deinit` runs from the `-dealloc` which swiftc adds to the class.
+- **Ivar sliding** also moves the Swift field offsets: swiftc lists the stored properties in the ivar list with the
+  offset variable `$s...Wvd`, so a Swift subclass of a class with hidden ivars (`NSMutableArray`) works.
+- **Swift metadata layout (`swift_fix_class_metadata`).** `libswiftCore.so` of the Linux toolchain has no Objective-C
+  support and reads class metadata in the layout without `cache`, `vtable` and `bits` (flags at +16, Description at
+  +40), while the compiler emits the layout with interop (flags at +40, Description at +64). For a Swift class the
+  runtime clears the cache field and copies the Description to +40. The Swift runtime also walks up the superclass
+  chain (conformances, casts), and the Objective-C class at its end has no Swift metadata after the five words of
+  `struct objc_class`: the field `superclass` of such a class holds a stand-in (a block with a null superclass and an
+  empty class descriptor); the real one is `rw->objc_super`, `super_of()` in the runtime and `_objc_super_of()` outside.
+  Use these, not the field, for a class that may be a Swift class.
+- **Instances of Swift classes without an Objective-C ancestor** have `_TtCs12_SwiftObject` as their root
+  (`swift_object.m`) and the Swift header; `objc_retain` and `objc_release` find them by the root and call
+  `swift_retain`/`swift_release` (weak references: a program without Swift is not affected).
+- **`swift_interop.c`**: `swift_unknownObject{Retain,Release}[_n]`, `swift_getObjCClassMetadata` (with the value witness
+  table before the wrapper) and `swift_getObjCClassFromMetadata`, `swift_isaMask`, the value witness table of an
+  object of unknown kind (`$sBOWV`, the one of libswiftCore retains with `swift_retain`, which would count in the
+  header of the object, where the ivars are) and `_bridgeAnythingToObjectiveC` (the standard library function, which
+  casts through protocols and crashes on the layout above).
 
 ## Foundation under `CR_RUNTIME_APPLE`
 

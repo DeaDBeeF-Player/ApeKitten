@@ -1,0 +1,2 @@
+table has 3 rows, asked 1 times for the count and 3 times for a value, clicked 1 by Click, clicked 2 by Click, did finish launching
+clicks: 2

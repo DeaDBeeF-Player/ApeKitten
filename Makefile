@@ -64,13 +64,15 @@ BACKEND_SRCS := $(wildcard ApeKitten/AppKit/gtk$(GTK)/*.m)
 BACKEND_OBJS := $(patsubst ApeKitten/AppKit/gtk$(GTK)/%.m,$(BUILD_DIR)/%.o,$(BACKEND_SRCS))
 
 ifeq ($(RUNTIME),apple)
-# The Apple runtime: the registration of the image and the ARC support are files of their own, no Swift interop
+# The Apple runtime: the registration of the image and the ARC support are files of their own
 RUNTIME_OBJS := \
 	$(BUILD_DIR)/objc_runtime.o \
 	$(BUILD_DIR)/objc_arc.o \
 	$(BUILD_DIR)/objc_image_init.o \
 	$(BUILD_DIR)/$(MSGSEND).o \
-	$(BUILD_DIR)/dispatch_glib_bridge.o
+	$(BUILD_DIR)/dispatch_glib_bridge.o \
+	$(BUILD_DIR)/swift_interop.o \
+	$(BUILD_DIR)/swift_object.o
 else
 RUNTIME_OBJS := \
 	$(BUILD_DIR)/objc_runtime.o \
@@ -179,7 +181,7 @@ $(APEKITTEN_LIB): $(CORE_OBJS)
 	ar rcs $@ $^
 
 # Swift code compiled with -enable-objc-interop asks the linker for -lobjc: the runtime alone
-$(BUILD_DIR)/libobjc.a: $(BUILD_DIR)/objc_runtime.o $(BUILD_DIR)/$(MSGSEND).o $(BUILD_DIR)/swift_interop.o
+$(BUILD_DIR)/libobjc.a: $(filter-out %/dispatch_glib_bridge.o,$(RUNTIME_OBJS))
 	rm -f $@
 	ar rcs $@ $^
 
@@ -187,11 +189,22 @@ $(BUILD_DIR)/libobjc.a: $(BUILD_DIR)/objc_runtime.o $(BUILD_DIR)/$(MSGSEND).o $(
 # so it is not part of test-all: docker/swift-test.sh runs it in the image with the toolchain.
 SWIFTC ?= swiftc
 SWIFT_DIR := $(BUILD_DIR)/swift
-SWIFT_OBJC_FLAGS := -Xfrontend -enable-objc-interop -Xcc -fobjc-runtime=gnustep-2.0 -Xcc -fobjc-arc -Xcc -fblocks \
-	-Xcc -Iruntime -Xcc -IApeKitten -Xcc -I$(PREFIX)/include \
-	-Xcc -fmodule-map-file=swift/modules/module.modulemap
+ifeq ($(RUNTIME),apple)
+SWIFT_RT_FLAGS := -Xcc -fobjc-runtime=macosx-10.12 -Xcc -fno-constant-cfstrings -Xcc -DCR_RUNTIME_APPLE=1
+# the Apple runtime names its classes OBJC_CLASS_$_Name, like the compiler does: no aliases
+SWIFT_ALIASES =
+SWIFT_EXAMPLES := hello-date hello-selector hello-subclass hello-appkit
+SWIFT_MODULES := Foundation ObjectiveC AppKit
+else
+SWIFT_RT_FLAGS := -Xcc -fobjc-runtime=gnustep-2.0
+# Swift refers to a class as OBJC_CLASS_$_Name, this runtime names it ._OBJC_CLASS_Name: an alias for every class.
+SWIFT_ALIASES = $$(nm -g $(APEKITTEN_LIB) 2>/dev/null | sed -n 's/.* D \.\(_OBJC_CLASS_\(.*\)\)$$/-Xlinker --defsym=OBJC_CLASS_$$_\2=.\1/p')
 SWIFT_EXAMPLES := hello-date hello-selector
 SWIFT_MODULES := Foundation ObjectiveC
+endif
+SWIFT_OBJC_FLAGS := -Xfrontend -enable-objc-interop $(SWIFT_RT_FLAGS) -Xcc -fobjc-arc -Xcc -fblocks \
+	-Xcc -I$(RT_DIR) -Xcc -IApeKitten -Xcc -I$(PREFIX)/include \
+	-Xcc -fmodule-map-file=swift/modules/module.modulemap
 SWIFT_OVERLAY_OBJS := $(foreach m,$(SWIFT_MODULES),$(SWIFT_DIR)/$(m)Overlay.o)
 SWIFT_MODULE_FILES := $(foreach m,$(SWIFT_MODULES),$(SWIFT_DIR)/$(m).swiftmodule)
 
@@ -201,21 +214,25 @@ $(SWIFT_DIR):
 # The modules Foundation and ObjectiveC: the Swift overlay (swift/overlay/<module>) and, as the underlying clang
 # module, ApeKitten/Foundation and the runtime headers (swift/modules/module.modulemap)
 .SECONDEXPANSION:
-$(SWIFT_DIR)/%Overlay.o: $$(wildcard swift/overlay/$$*/*.swift) swift/modules/module.modulemap $(wildcard swift/modules/*.h) $(wildcard ApeKitten/Foundation/*.h) | $(SWIFT_DIR)
+$(SWIFT_DIR)/%Overlay.o: $$(wildcard swift/overlay/$$*/*.swift) swift/modules/module.modulemap $(wildcard swift/modules/*.h) $(wildcard ApeKitten/Foundation/*.h) $(wildcard ApeKitten/AppKit/*.h) | $(SWIFT_DIR)
 	$(SWIFTC) -emit-module -emit-module-path $(SWIFT_DIR)/$*.swiftmodule -c -parse-as-library \
-		-module-name $* -import-underlying-module $(SWIFT_OBJC_FLAGS) \
+		-module-name $* -import-underlying-module -I $(SWIFT_DIR) $(SWIFT_OBJC_FLAGS) \
 		$(wildcard swift/overlay/$*/*.swift) -o $@
 $(SWIFT_MODULE_FILES): $(SWIFT_DIR)/%.swiftmodule: $(SWIFT_DIR)/%Overlay.o
+# the overlay of AppKit imports the one of Foundation
+$(SWIFT_DIR)/AppKitOverlay.o: $(SWIFT_DIR)/Foundation.swiftmodule
 
 $(SWIFT_DIR)/%.o: swift/examples/%/main.swift $(foreach m,$(SWIFT_MODULES),$(SWIFT_DIR)/$(m).swiftmodule)
 	$(SWIFTC) -c -I $(SWIFT_DIR) $(SWIFT_OBJC_FLAGS) $< -o $@
 
 # Swift refers to a class as OBJC_CLASS_$_Name, this runtime names it ._OBJC_CLASS_Name: an alias for every class.
 # lld, because ld.gold gives the alias an address which is not relocated in a position independent executable.
+# The objects, not libapekitten.a: the driver moves an archive in front of the options (--whole-archive does not
+# apply to it) and behind it is the -lobjc of the Swift code, which would pull the runtime from libobjc.a a second time.
 $(SWIFT_DIR)/%: $(SWIFT_DIR)/%.o $(SWIFT_OVERLAY_OBJS) $(APEKITTEN_LIB) $(BUILD_DIR)/libobjc.a
 	$(SWIFTC) -use-ld=lld -L$(BUILD_DIR) $< $(SWIFT_OVERLAY_OBJS) \
-		$$(nm -g $(APEKITTEN_LIB) 2>/dev/null | sed -n 's/.* D \.\(_OBJC_CLASS_\(.*\)\)$$/-Xlinker --defsym=OBJC_CLASS_$$_\2=.\1/p') \
-		-Xlinker --whole-archive $(APEKITTEN_LIB) -Xlinker --no-whole-archive \
+		$(SWIFT_ALIASES) \
+		$(CORE_OBJS) \
 		$(shell pkg-config --libs $(GTK_PC)) -L$(PREFIX)/lib -Xlinker -rpath -Xlinker $(PREFIX)/lib -ldispatch -lBlocksRuntime -lcurl -lz -o $@
 
 swift-test: $(addprefix $(SWIFT_DIR)/,$(SWIFT_EXAMPLES))
@@ -225,12 +242,29 @@ swift-test: $(addprefix $(SWIFT_DIR)/,$(SWIFT_EXAMPLES))
 	./$(SWIFT_DIR)/hello-selector | tee $(SWIFT_DIR)/hello-selector.out
 	grep -q '^responds: true false$$' $(SWIFT_DIR)/hello-selector.out
 
+# Swift subclasses of Objective-C classes need the Apple runtime
+ifeq ($(RUNTIME),apple)
+swift-test: swift-test-subclass swift-test-appkit
+.PHONY: swift-test-subclass swift-test-appkit
+swift-test-subclass: $(SWIFT_DIR)/hello-subclass
+	./$(SWIFT_DIR)/hello-subclass | tee $(SWIFT_DIR)/hello-subclass.out
+	diff -u swift/examples/hello-subclass/expected.txt $(SWIFT_DIR)/hello-subclass.out
+
+# AppKit calls back Swift classes (a display is needed)
+swift-test-appkit: $(SWIFT_DIR)/hello-appkit
+	if [ -n "$$DISPLAY" ]; then ./$(SWIFT_DIR)/hello-appkit; else xvfb-run -a ./$(SWIFT_DIR)/hello-appkit; fi | tee $(SWIFT_DIR)/hello-appkit.out
+	diff -u swift/examples/hello-appkit/expected.txt $(SWIFT_DIR)/hello-appkit.out
+endif
+
 $(BUILD_DIR)/objc_runtime.o: $(RT_DIR)/objc_runtime.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 # The Apple runtime only (runtime-apple/)
 $(BUILD_DIR)/objc_arc.o: runtime-apple/objc_arc.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/swift_object.o: runtime-apple/swift_object.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/objc_image_init.o: runtime-apple/objc_image_init.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -239,7 +273,7 @@ $(BUILD_DIR)/objc_image_init.o: runtime-apple/objc_image_init.c | $(BUILD_DIR)
 $(BUILD_DIR)/$(MSGSEND).o: runtime/$(MSGSEND).S | $(BUILD_DIR)
 	$(CC) $(DEPFLAGS) $(RT_ASFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/swift_interop.o: runtime/swift_interop.c | $(BUILD_DIR)
+$(BUILD_DIR)/swift_interop.o: $(RT_DIR)/swift_interop.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/dispatch_glib_bridge.o: runtime/dispatch_glib_bridge.c | $(BUILD_DIR)

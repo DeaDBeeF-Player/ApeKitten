@@ -5,6 +5,11 @@ module Foundation {
     export *
 }
 
+module AppKit {
+    header "../../ApeKitten/AppKit/AppKit.h"
+    export *
+}
+
 module ObjectiveC {
     header "ObjectiveC.h"
     export *
