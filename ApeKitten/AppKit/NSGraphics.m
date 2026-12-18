@@ -515,13 +515,18 @@ static NSColor *_cr_dyn(SEL sel, NSColor *(^compute)(void)) {
 
 typedef enum {
     _CRPathOpMoveTo = 0,
-    _CRPathOpLineTo = 1
+    _CRPathOpLineTo = 1,
+    _CRPathOpCurveTo = 2 /* x, y is the end point; x1, y1 and x2, y2 the control points */
 } _CRPathOpType;
 
 typedef struct {
     _CRPathOpType type;
     double x;
     double y;
+    double x1;
+    double y1;
+    double x2;
+    double y2;
 } _CRPathOp;
 
 static CGFloat g_defaultLineWidth = 1.0;
@@ -654,6 +659,14 @@ void NSRectFill(NSRect rect) {
     [self _appendOp:_CRPathOpLineTo point:point];
 }
 
+- (void)curveToPoint:(NSPoint)endPoint controlPoint1:(NSPoint)controlPoint1 controlPoint2:(NSPoint)controlPoint2 {
+    [self _appendOp:_CRPathOpCurveTo point:endPoint];
+    _ops[_count - 1].x1 = controlPoint1.x;
+    _ops[_count - 1].y1 = controlPoint1.y;
+    _ops[_count - 1].x2 = controlPoint2.x;
+    _ops[_count - 1].y2 = controlPoint2.y;
+}
+
 - (void)appendBezierPathWithRect:(NSRect)rect {
     [self moveToPoint:NSMakePoint(rect.origin.x, rect.origin.y)];
     [self lineToPoint:NSMakePoint(rect.origin.x + rect.size.width, rect.origin.y)];
@@ -674,6 +687,10 @@ void NSRectFill(NSRect rect) {
     for (size_t i = 0; i < _count; i++) {
         if (_ops[i].type == _CRPathOpMoveTo) {
             cairo_move_to(cr, _ops[i].x, _ops[i].y);
+        } else if (_ops[i].type == _CRPathOpCurveTo) {
+            /* without a current point (AppKit raises there) the curve starts at its first control point */
+            if (!cairo_has_current_point(cr)) cairo_move_to(cr, _ops[i].x1, _ops[i].y1);
+            cairo_curve_to(cr, _ops[i].x1, _ops[i].y1, _ops[i].x2, _ops[i].y2, _ops[i].x, _ops[i].y);
         } else {
             cairo_line_to(cr, _ops[i].x, _ops[i].y);
         }
