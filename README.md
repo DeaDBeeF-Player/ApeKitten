@@ -54,6 +54,11 @@ Compile and run macOS Objective-C (ARC + Foundation + AppKit) applications nativ
    them pass. `make test-core` runs only the backend independent
    suites (31 tests). `make test-all` (also `./docker/test.sh`) does a clean build and test run of both backends, GTK3 first and then GTK4. `--suite=NAME,...` on `build/gtk*/apekitten-tests` selects suites, see `docs/DEVELOPMENT.md`.
 
+   `make test-hidpi` (also `make GTK=4 test-hidpi`) runs the sample apps at `GDK_SCALE=1` and `GDK_SCALE=2` on a private
+   display with a window manager and checks that every window is exactly twice as big in device pixels at scale 2,
+   that SIGTERM ends the apps with status 0, and then runs the suite `hidpi`; about 15 seconds. It is not part of
+   `make test` or `make test-all`.
+
 ## Supported Features
 
 A class listed here implements part of Apple's API, not all of it. Methods which do nothing are listed under [Stubs](#stubs).

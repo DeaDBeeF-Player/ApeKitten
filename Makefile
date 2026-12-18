@@ -120,7 +120,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_metal.o \
 	$(BUILD_DIR)/test_main.o
 
-.PHONY: all clean clean-all run test test-wm test-all test-all-wm test-core test-pdf-asan syntax3 syntax3-tests
+.PHONY: all clean clean-all run test test-wm test-hidpi test-all test-all-wm test-core test-pdf-asan syntax3 syntax3-tests
 
 all: $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET) $(KITCHEN_TARGET)
 
@@ -343,6 +343,12 @@ test-wm: $(TEST_TARGET) $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET) $(KITCHEN_TARGE
 	DISPLAY=$$d ./$(TEST_TARGET); rc=$$?; \
 	scripts/xvfb-wm.sh stop -d $$d; \
 	exit $$rc
+
+# The sample apps under GDK_SCALE=1 and 2 on a private display with a window manager (CR_HIDPI_DISPLAY, default :97,
+# 2560x1600): the window is exactly twice as big in device pixels at scale 2, SIGTERM ends the app with status 0, no
+# CRITICAL; then the suite "hidpi". Not in test/test-all (it starts a display of its own and takes about half a minute)
+test-hidpi: $(TEST_TARGET) $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET) $(KITCHEN_TARGET)
+	scripts/test-hidpi.sh $(BUILD_DIR)
 
 # Clean build and full test run of both backends, one after the other (separate make invocations: clean and the
 # build must not race)
