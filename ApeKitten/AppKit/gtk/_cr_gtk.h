@@ -6,7 +6,8 @@
  *
  * Rules of this header:
  *  - On GTK 4 every function is a 1:1 forward to the call the code used before; nothing changes there.
- *  - Every function has a working GTK 3 implementation, or carries the tag CR-GTK3-STUB with a safe fallback.
+ *  - Every function has a working GTK 3 implementation (GTK 3.24); a GTK 3 call which cannot do what the GTK 4 one
+ *    does is documented where it is written, together with the fallback.
  *  - A function is added when a shared file first needs it. Code which is the same on both (gtk_box_new,
  *    gtk_label_*, GtkListBox, GdkRGBA, GDK_KEY_*, Pango, Cairo) has no wrapper.
  *  - Pieces which cannot be a thin wrapper are not here: they are per-backend files behind _cr_backend.h.

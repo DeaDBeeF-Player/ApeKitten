@@ -4,10 +4,10 @@
  * test_appkit.m looks at the live widget tree and sends signals to widgets. It does that only through this header
  * and through _cr_gtk.h, so it has no GTK 4 only call in it. The rules are those of _cr_gtk.h:
  *  - GTK 4 is a 1:1 forward to the call the tests made before; nothing a test checks changes there.
- *  - GTK 3 has a working implementation, or carries the tag CR-GTK3-STUB with the plan item that replaces it. A test
- *    which needs a stub at its start says so with CR_GTK_TEST_SKIP_ON_GTK3 (a GTK 3 run then reports "skipped").
+ *  - GTK 3 has a working implementation. A test which cannot run on GTK 3 says so at its start with
+ *    CR_GTK_TEST_SKIP_ON_GTK3 (a GTK 3 run then reports "skipped") or is listed in tests/gtk3_expected_failures.txt.
  *  - Functionality which only the tests need lives here; whatever the library needs too is in _cr_gtk.h.
- * The GTK 3 branches are compile-checked (make syntax3-tests) only until plan item 4.3 runs the tests on GTK 3.
+ * The GTK 3 branches are compiled and run by `make test`, and compile-checked alone by `make syntax3-tests`.
  *
  * The tests still name the type GtkWidget, the key symbols GDK_KEY_* and the plain data types GdkRectangle and
  * GdkRGBA: they are the same in both versions.
@@ -19,7 +19,7 @@
 #include <AppKit/gtk/_cr_gtk.h>
 #include "test_harness.h"
 
-/* A test which cannot run on GTK 3 yet: the item is the plan item which makes it run (CR-GTK3-STUB). Place it first
+/* A test which cannot run on GTK 3 yet: the item is the plan item which makes it run. Place it first
    in the test. GTK 4 does nothing. */
 #if CR_GTK == 3
 #define CR_GTK_TEST_SKIP_ON_GTK3(item, why) SKIP_TEST("skipped on GTK3: " why " (plan item " item ")")
