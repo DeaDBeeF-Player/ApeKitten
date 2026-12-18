@@ -26,6 +26,17 @@ extern GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *ret
 extern void _CRDisconnectWidgetSignals(GtkWidget *widget, gpointer data);
 extern void _CRDisconnectWidgetTreeSignals(GtkWidget *widget, gpointer data);
 
+/* What the items of a drag carry out to other programs (URIs, text) and the operations the source allows for a context:
+   both backends build what the drag offers from them (NSView.m) */
+extern void _CRDragOutboundData(NSArray<NSDraggingItem *> *items, NSArray<NSString *> **uris, NSString **text);
+extern NSDragOperation _CRDragSourceMask(id source, NSDraggingSession *session, NSDraggingContext context);
+
+#if CR_GTK == 4
+/* What a GTK 4 drag offers for the items (NSView.m): the content provider and the actions of the GdkDrag; see there */
+extern GdkContentProvider *_CRDragContentProvider(NSArray<NSDraggingItem *> *items, id source, NSDraggingSession *session,
+                                                  GdkDragAction *actions, NSDragOperation *within, BOOL *restricted);
+#endif
+
 #if CR_GTK == 3
 /* Drag and drop on GTK 3 (gtk3/CRInput.m, gtk3/CRDnd.m): the NSView under a point of the toplevel (hit tested, nil if
    none) and the point in window coordinates (Y up), asked by the drop site of the toplevel; and the start of the GTK

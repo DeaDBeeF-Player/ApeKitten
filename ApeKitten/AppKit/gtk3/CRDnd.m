@@ -19,12 +19,18 @@
  * offers) and the source object of a drag of this process.
  *
  * Source. -beginDraggingSessionWithItems:event:source: starts gtk_drag_begin_with_coordinates on the toplevel from the
- * motion event the router is handling (E5). What a drag carries is a marker only, as on GTK 4: the items stay on the
- * drag pasteboard, which a destination of the same process reads, so the files of the items are not offered to other
- * programs (a file manager would move them). The icon is the image of the first dragging item. drag-failed is a
- * cancel (Escape, a drop on nothing), drag-end gives draggingSession:endedAtPoint:operation:. GTK takes the pointer
- * for the drag and never reports the release of the button: the router forgets the press when the drag starts, and
- * the view gets no mouseUp, as in AppKit.
+ * motion event the router is handling (E5). The items stay on the drag pasteboard, which a destination of the same
+ * process reads (the marker target). Other programs are offered what the pasteboard writers of the items carry: the
+ * file URLs as text/uri-list and the text as text/plain, UTF8_STRING (drag-data-get). GTK cannot restrict the action
+ * for one destination, so a drag which carries file URLs offers COPY and nothing else, to every destination: a file
+ * manager must never MOVE the files of the user (drag-data-delete is not answered either). The playlist of the application which moves its tracks by dropping them on itself still moves
+ * them: a destination of this process gets the operations the source allows within the application (COPY, MOVE,
+ * Generic: draggingSourceOperationMask) and what the view answered is what the source's drag end reports, though GTK
+ * has COPY as the action of the drop. Not offered at all when the source allows no copying outside of the
+ * application. The icon is the image of the first dragging item. drag-failed is a cancel (Escape, a drop on nothing),
+ * drag-end gives draggingSession:endedAtPoint:operation: (copy for a drop in another program, none for a cancel).
+ * GTK takes the pointer for the drag and never reports the release of the button: the router forgets the press when
+ * the drag starts, and the view gets no mouseUp, as in AppKit.
  */
 #import <AppKit/AppKit.h>
 #import "../_CRAppKitInternal.h"
@@ -41,6 +47,12 @@ static NSString *const kInternalMarker = @"apekitten-internal-drag";
     GdkDragContext *context;
     gulong dataGetId, endId, failedId;
     BOOL failed;
+    NSArray<NSString *> *uris;    /* offered as text/uri-list */
+    NSString *text;               /* offered as text */
+    BOOL copyOnly;                /* the drag offers less than the source allows within the application (COPY only, for the
+                                     file URLs it carries): destinations of this process get withinMask, not the action */
+    NSDragOperation withinMask;   /* what the source allows within the application */
+    NSDragOperation internalOp;   /* what a view of this process answered to the drop, None while there was none */
 }
 @end
 @implementation _CRDndSource
@@ -57,6 +69,7 @@ static _CRDndSource *g_dragSource;
     NSView *target;               /* the view which has had draggingEntered: */
     NSDraggingSession *info;
     GdkDragAction lastAction;     /* what the last status said */
+    NSDragOperation lastOp;       /* what the view answered the last time (the status is within what GTK offers) */
     BOOL internal;                /* the drag is one of this process */
     guint leaveIdle;              /* a draggingExited: which waits for the main loop */
     BOOL dropping;                /* the data of a drop was asked for */
@@ -210,6 +223,14 @@ static NSDraggingSession *_cr_dnd_info(_CRDndSite *site, double x, double y, Gdk
     BOOL copy = (NSEvent.modifierFlags & (NSEventModifierFlagControl | NSEventModifierFlagOption)) != 0 ||
                 site->lastAction == GDK_ACTION_COPY;
     NSDragOperation ops = _cr_dnd_ops_from_actions(offered);
+    if (site->internal && g_dragSource && g_dragSource->copyOnly) {
+        /* GTK offers COPY only (the drag carries files for other programs), so the action says nothing: the source's
+           own mask is what the views get, and it is a copy when a view answered that and nothing else */
+        ops = g_dragSource->withinMask ? g_dragSource->withinMask : (NSDragOperationCopy | NSDragOperationMove);
+        copy = (NSEvent.modifierFlags & (NSEventModifierFlagControl | NSEventModifierFlagOption)) != 0 ||
+               (site->lastOp != NSDragOperationNone && !(site->lastOp & (NSDragOperationMove | NSDragOperationGeneric)));
+        offered = (GdkDragAction)(offered | GDK_ACTION_COPY);
+    }
     if (!site->internal && (offered & GDK_ACTION_COPY)) ops = NSDragOperationCopy; /* what a file manager offers */
     info.draggingSourceOperationMask = (copy && (offered & GDK_ACTION_COPY)) ? NSDragOperationCopy
                                        : (ops != NSDragOperationNone ? ops : (NSDragOperationCopy | NSDragOperationMove));
@@ -221,6 +242,7 @@ static void _cr_dnd_send_exited(_CRDndSite *site) {
     NSView *v = site->target;
     site->target = nil;
     site->lastAction = (GdkDragAction)0;
+    site->lastOp = NSDragOperationNone;
     if (v && [v respondsToSelector:@selector(draggingExited:)]) {
         [(id<NSDraggingDestination>)v draggingExited:(id<NSDraggingInfo>)site->info];
     }
@@ -230,6 +252,7 @@ static void _cr_dnd_begin_tracking(_CRDndSite *site, GdkDragContext *ctx) {
     site->context = ctx;
     site->internal = g_dragSource && g_dragSource->context && gtk_drag_get_source_widget(ctx) == g_dragSource->toplevel;
     site->lastAction = (GdkDragAction)0;
+    site->lastOp = NSDragOperationNone;
     site->info = [[NSDraggingSession alloc] init];
     if (!site->internal) _cr_dnd_declare_external_types(ctx);
 }
@@ -271,6 +294,7 @@ static gboolean _cr_dnd_motion_cb(GtkWidget *widget, GdkDragContext *ctx, gint x
     }
     GdkDragAction action = view ? _cr_dnd_pick_action(op, gdk_drag_context_get_actions(ctx), site->internal) : (GdkDragAction)0;
     site->lastAction = action;
+    site->lastOp = view ? op : NSDragOperationNone;
     gdk_drag_status(ctx, action, time);
     return action != 0;
 }
@@ -374,6 +398,10 @@ static void _cr_dnd_data_received_cb(GtkWidget *widget, GdkDragContext *ctx, gin
             [dest concludeDragOperation:sender];
         }
     }
+    if (site->internal && g_dragSource) {
+        g_dragSource->internalOp = !ok ? NSDragOperationNone :
+            (site->lastOp != NSDragOperationNone ? site->lastOp : _cr_dnd_ops_from_actions(site->lastAction));
+    }
     _cr_dnd_finish(site, ctx, ok, time);
 }
 
@@ -414,12 +442,21 @@ static void _cr_dnd_source_done(_CRDndSource *src) {
 
 static void _cr_dnd_data_get_cb(GtkWidget *widget, GdkDragContext *ctx, GtkSelectionData *sel, guint info, guint time,
                                 gpointer data) {
-    (void)widget; (void)ctx; (void)info; (void)time; (void)data;
+    (void)widget; (void)ctx; (void)info; (void)time;
+    _CRDndSource *src = (__bridge _CRDndSource *)data;
     GdkAtom target = gtk_selection_data_get_target(sel);
     char *name = gdk_atom_name(target);
     if (name && strcmp(name, kInternalTarget.UTF8String) == 0) {
         const char *m = kInternalMarker.UTF8String;
         gtk_selection_data_set(sel, target, 8, (const guchar *)m, (gint)strlen(m));
+    } else if (name && strcmp(name, "text/uri-list") == 0 && src->uris.count > 0) {
+        /* what the pasteboard writers carry: the data goes to a program which may be a file manager (copy only) */
+        gchar **uris = g_new0(gchar *, src->uris.count + 1);
+        for (NSUInteger i = 0; i < src->uris.count; i++) uris[i] = (gchar *)[src->uris[i] UTF8String];
+        gtk_selection_data_set_uris(sel, uris);
+        g_free(uris); /* the strings are the NSStrings' */
+    } else if (name && src->text && _cr_dnd_is_text_target([NSString stringWithUTF8String:name])) {
+        gtk_selection_data_set_text(sel, [src->text UTF8String], -1);
     }
     g_free(name);
 }
@@ -438,6 +475,8 @@ static void _cr_dnd_end_cb(GtkWidget *widget, GdkDragContext *ctx, gpointer data
         GdkDragAction a = gdk_drag_context_get_selected_action(ctx);
         op = (a & GDK_ACTION_MOVE) ? NSDragOperationMove : (a & GDK_ACTION_COPY) ? NSDragOperationCopy :
              (a & GDK_ACTION_LINK) ? NSDragOperationLink : NSDragOperationNone;
+        /* a drop in this process: what its view answered (GTK's action is COPY for a drag which carries files) */
+        if (src->internalOp != NSDragOperationNone) op = src->internalOp;
     }
     /* where the pointer is, in the screen coordinates of AppKit (Y up) */
     NSPoint where = NSZeroPoint;
@@ -492,15 +531,33 @@ void _cr_dnd_begin(NSView *view, NSDraggingSession *session, NSArray<NSDraggingI
     if (!toplevel || !GTK_IS_WINDOW(toplevel) || !gtk_widget_get_realized(toplevel)) return;
     if (g_dragSource) return; /* one drag at a time */
 
-    NSDragOperation mask = NSDragOperationCopy | NSDragOperationMove;
-    if ([source respondsToSelector:@selector(draggingSession:sourceOperationMaskForDraggingContext:)]) {
-        mask = [source draggingSession:session sourceOperationMaskForDraggingContext:NSDraggingContextWithinApplication];
-    }
+    NSDragOperation mask = _CRDragSourceMask(source, session, NSDraggingContextWithinApplication);
     GdkDragAction actions = _cr_dnd_actions_from_ops(mask);
     if (!actions) actions = GDK_ACTION_COPY;
 
+    /* what other programs are offered: the file URLs only when the source allows copying outside of the application,
+       and then the drag offers COPY and nothing else; text with the actions of the source */
+    NSArray<NSString *> *uris = nil;
+    NSString *text = nil;
+    _CRDragOutboundData(items, &uris, &text);
+    NSDragOperation outside = _CRDragSourceMask(source, session, NSDraggingContextOutsideApplication);
+    if (!(outside & NSDragOperationCopy)) uris = nil;
+    GdkDragAction outsideActions = _cr_dnd_actions_from_ops(outside);
+    if (!outsideActions) text = nil;
+    GdkDragAction inside = actions;
+    if (uris.count > 0) actions = GDK_ACTION_COPY;
+    else if (text) actions = outsideActions; /* a program which takes text is never offered more than the source allows */
+    BOOL copyOnly = actions != inside; /* the actions say less than the source allows within the application */
+
     GtkTargetEntry entry = { (gchar *)"application/x-apekitten-drag", GTK_TARGET_SAME_APP, 1 };
     GtkTargetList *targets = gtk_target_list_new(&entry, 1);
+    if (uris.count > 0) gtk_target_list_add(targets, gdk_atom_intern("text/uri-list", FALSE), 0, 2);
+    if (text) {
+        gtk_target_list_add(targets, gdk_atom_intern("text/plain;charset=utf-8", FALSE), 0, 3);
+        gtk_target_list_add(targets, gdk_atom_intern("UTF8_STRING", FALSE), 0, 3);
+        gtk_target_list_add(targets, gdk_atom_intern("text/plain", FALSE), 0, 3);
+        gtk_target_list_add(targets, gdk_atom_intern("STRING", FALSE), 0, 3);
+    }
     GdkEvent *gev = gtk_get_current_event();
     if (!gev) {
         /* not from an event (a timer, a test): GTK can only drag while the button is down */
@@ -524,6 +581,10 @@ void _cr_dnd_begin(NSView *view, NSDraggingSession *session, NSArray<NSDraggingI
     src->source = source;
     src->toplevel = toplevel;
     src->context = ctx;
+    src->uris = uris;
+    src->text = text;
+    src->copyOnly = copyOnly;
+    src->withinMask = mask;
     g_dragSource = src;
     /* the signal data are the object itself: it is alive until drag-end releases g_dragSource, which is the last use */
     src->dataGetId = g_signal_connect(toplevel, "drag-data-get", G_CALLBACK(_cr_dnd_data_get_cb), (__bridge void *)src);
