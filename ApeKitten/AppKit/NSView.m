@@ -1477,9 +1477,38 @@ static BOOL _cr_drop_is_copy(GtkDropTarget *target) {
     return NO;
 }
 
+/* A drag of another program: GDK has no GdkDrag of it in this process. Such a drag is only ever copied (a move
+   would make the other program delete what the user dragged out of it), as on GTK 3 (gtk3/CRDnd.m). */
+static BOOL _cr_drop_is_external(GtkDropTarget *target) {
+    GdkDrop *drop = target ? gtk_drop_target_get_current_drop(target) : NULL;
+    return drop && !gdk_drop_get_drag(drop);
+}
+
+/* Before the data is there the drag pasteboard names the types of the drop, with no data: what the views look at
+   when they decide what to answer to draggingEntered: (a drag of another program only; an own drag has put its
+   items on the pasteboard already) */
+static void _cr_drop_declare_external_types(GtkDropTarget *target) {
+    if (!_cr_drop_is_external(target)) return;
+    GdkContentFormats *formats = gdk_drop_get_formats(gtk_drop_target_get_current_drop(target));
+    if (!formats) return;
+    NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
+    [pb clearContents];
+    if (gdk_content_formats_contain_mime_type(formats, "text/uri-list") ||
+        gdk_content_formats_contain_gtype(formats, GDK_TYPE_FILE_LIST)) {
+        [pb setData:[NSData data] forType:NSPasteboardTypeFileURL];
+        [pb setData:[NSData data] forType:NSFilenamesPboardType];
+    }
+    if (gdk_content_formats_contain_gtype(formats, G_TYPE_STRING) ||
+        gdk_content_formats_contain_mime_type(formats, "text/plain") ||
+        gdk_content_formats_contain_mime_type(formats, "text/plain;charset=utf-8")) {
+        [pb setData:[NSData data] forType:NSPasteboardTypeString];
+    }
+}
+
 static GdkDragAction _cr_drop_enter_cb(GtkDropTarget *target, double x, double y, gpointer user_data) {
     NSView *view = (__bridge NSView *)user_data;
-    BOOL copy = _cr_drop_is_copy(target);
+    _cr_drop_declare_external_types(target);
+    BOOL copy = _cr_drop_is_copy(target) || _cr_drop_is_external(target);
     if ([view respondsToSelector:@selector(draggingEntered:)]) {
         NSDraggingSession *info = [[NSDraggingSession alloc] init];
         info.draggingLocation = [view _windowPointFromGtkX:x y:y];
@@ -1493,7 +1522,7 @@ static GdkDragAction _cr_drop_enter_cb(GtkDropTarget *target, double x, double y
 
 static GdkDragAction _cr_drop_motion_cb(GtkDropTarget *target, double x, double y, gpointer user_data) {
     NSView *view = (__bridge NSView *)user_data;
-    BOOL copy = _cr_drop_is_copy(target);
+    BOOL copy = _cr_drop_is_copy(target) || _cr_drop_is_external(target);
     if ([view respondsToSelector:@selector(draggingUpdated:)]) {
         NSDraggingSession *info = [[NSDraggingSession alloc] init];
         info.draggingLocation = [view _windowPointFromGtkX:x y:y];
@@ -1517,6 +1546,7 @@ static void _cr_drop_leave_cb(GtkDropTarget *target, gpointer user_data) {
 static gboolean _cr_drop_drop_cb(GtkDropTarget *target, const GValue *value, double x, double y, gpointer user_data) {
     NSView *view = (__bridge NSView *)user_data;
     NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
+    BOOL external = _cr_drop_is_external(target);
     if (value && G_VALUE_HOLDS_STRING(value) && g_strcmp0(g_value_get_string(value), "apekitten-internal-drag") == 0) {
         /* a drag from this process: its data is already on the drag pasteboard */
     } else if (value && G_VALUE_HOLDS_STRING(value)) {
@@ -1526,25 +1556,50 @@ static gboolean _cr_drop_drop_cb(GtkDropTarget *target, const GValue *value, dou
             [pb setString:[NSString stringWithUTF8String:str] forType:NSPasteboardTypeString];
         }
     } else if (value && G_VALUE_HOLDS(value, GDK_TYPE_FILE_LIST)) {
+        /* the files of another program: all of them (the same as gtk3/CRDnd.m puts there), the paths as the
+           archived array NSFilenamesPboardType is and the first URL as public.file-url */
+        external = YES;
         GdkFileList *fl = (GdkFileList *)g_value_get_boxed(value);
         GSList *files = fl ? gdk_file_list_get_files(fl) : NULL;
-        if (files && files->data) {
-            char *uri = g_file_get_uri(G_FILE(files->data));
+        NSMutableArray<NSString *> *paths = [NSMutableArray array];
+        NSString *first = nil;
+        for (GSList *l = files; l; l = l->next) {
+            char *uri = g_file_get_uri(G_FILE(l->data));
             if (uri) {
-                [pb clearContents];
-                [pb setString:[NSString stringWithUTF8String:uri] forType:NSPasteboardTypeFileURL];
+                if (!first) first = [NSString stringWithUTF8String:uri];
                 g_free(uri);
+            }
+            char *path = g_file_get_path(G_FILE(l->data));
+            if (path) {
+                [paths addObject:[NSString stringWithUTF8String:path]];
+                g_free(path);
             }
         }
         if (files) g_slist_free(files);
+        if (first) {
+            [pb clearContents];
+            [pb setString:first forType:NSPasteboardTypeFileURL];
+            if (paths.count > 0) {
+                [pb setData:[NSKeyedArchiver archivedDataWithRootObject:paths] forType:NSFilenamesPboardType];
+            }
+        }
     }
     if ([view respondsToSelector:@selector(performDragOperation:)]) {
         NSDraggingSession *info = [[NSDraggingSession alloc] init];
         info.draggingLocation = [view _windowPointFromGtkX:x y:y];
-        /* copy when Ctrl/Alt or GDK_ACTION_COPY is active on the drop, else move */
-        BOOL isCopy = _cr_drop_is_copy(target) || (g_lastDropAction == GDK_ACTION_COPY);
+        /* copy when Ctrl/Alt or GDK_ACTION_COPY is active on the drop, and always for a drag of another program;
+           else move */
+        BOOL isCopy = external || _cr_drop_is_copy(target) || (g_lastDropAction == GDK_ACTION_COPY);
         info.draggingSourceOperationMask = isCopy ? NSDragOperationCopy : NSDragOperationMove;
-        return [(id<NSDraggingDestination>)view performDragOperation:(id<NSDraggingInfo>)info] ? TRUE : FALSE;
+        id<NSDraggingDestination> dest = (id<NSDraggingDestination>)view;
+        id<NSDraggingInfo> sender = (id<NSDraggingInfo>)info;
+        /* the sequence of AppKit: prepare, perform, conclude (the first and the last are optional) */
+        if ([view respondsToSelector:@selector(prepareForDragOperation:)] && ![dest prepareForDragOperation:sender]) {
+            return FALSE;
+        }
+        BOOL ok = [dest performDragOperation:sender];
+        if (ok && [view respondsToSelector:@selector(concludeDragOperation:)]) [dest concludeDragOperation:sender];
+        return ok ? TRUE : FALSE;
     }
     return FALSE;
 }
@@ -1556,7 +1611,10 @@ static gboolean _cr_drop_drop_cb(GtkDropTarget *target, const GValue *value, dou
     if (!_gtkWidget || _registeredDraggedTypes.count == 0) return;
 
 #if CR_GTK == 4
-    GType types[2] = { G_TYPE_STRING, GDK_TYPE_FILE_LIST };
+    /* a drag of files usually offers its paths as text too: the view which asked for files gets the files */
+    BOOL wantsFiles = [_registeredDraggedTypes containsObject:NSPasteboardTypeFileURL] ||
+                      [_registeredDraggedTypes containsObject:NSFilenamesPboardType];
+    GType types[2] = { wantsFiles ? GDK_TYPE_FILE_LIST : G_TYPE_STRING, wantsFiles ? G_TYPE_STRING : GDK_TYPE_FILE_LIST };
     GtkDropTarget *dt = gtk_drop_target_new(G_TYPE_INVALID,
                                             (GdkDragAction)(GDK_ACTION_COPY | GDK_ACTION_MOVE));
     gtk_drop_target_set_gtypes(dt, types, 2);
