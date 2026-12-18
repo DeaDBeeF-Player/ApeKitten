@@ -118,6 +118,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_table_keys.o \
 	$(BUILD_DIR)/test_layout_fixes.o \
 	$(BUILD_DIR)/test_click_focus.o \
+	$(BUILD_DIR)/test_escape_key.o \
 	$(BUILD_DIR)/test_selection_loop.o \
 	$(BUILD_DIR)/test_styling.o \
 	$(BUILD_DIR)/test_table_attributed.o \
@@ -294,6 +295,9 @@ $(BUILD_DIR)/test_table_header_sep.o: tests/test_table_header_sep.m tests/test_h
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_click_focus.o: tests/test_click_focus.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_escape_key.o: tests/test_escape_key.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_selection_loop.o: tests/test_selection_loop.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)

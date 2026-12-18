@@ -1,0 +1,296 @@
+/*
+ * What Escape does in a window, as in AppKit: with no button for it, the key goes along the responder chain as the
+ * command cancelOperation:, and when nobody answers that, as the action cancel: (first responder and the views and
+ * controllers above it, the window, its delegate, its window controller, the application). A program closes its
+ * Preferences window with a - (void)cancel:(id)sender in the window controller.
+ *  - the controller with cancel: (or cancelOperation:) is reached with any first responder: none, a custom view, a
+ *    text field which is not being edited, a table, a button which accepts the focus;
+ *  - a button whose key equivalent is Escape is pressed instead;
+ *  - a text field whose text the user changed gives up the edit and puts the old text back, and the window stays;
+ *  - a plain window with no handler does nothing, it is not closed;
+ *  - a custom view which handles keyDown: for Escape itself has it first.
+ * Suite "escapekey" (--suite=escapekey).
+ */
+#import <Cocoa/Cocoa.h>
+#import "gtk_test_helpers.h"
+#import "test_harness.h"
+#include "../ApeKitten/AppKit/_CRAppKitInternal.h"
+
+static void pump(int iterations) {
+    for (int i = 0; i < iterations; i++) {
+        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
+        g_usleep(1000);
+    }
+}
+
+/* the window controller of a Preferences window: cancel: closes */
+@interface EKController : NSWindowController
+@property (nonatomic) int cancels;
+@end
+@implementation EKController
+- (void)cancel:(id)sender { (void)sender; self.cancels++; [self.window close]; }
+@end
+
+/* a controller which has the command (cancelOperation:) and not the action */
+@interface EKOperationController : NSWindowController
+@property (nonatomic) int operations;
+@end
+@implementation EKOperationController
+- (void)cancelOperation:(id)sender { (void)sender; self.operations++; [self.window close]; }
+@end
+
+/* a window delegate which has the action */
+@interface EKDelegate : NSObject
+@property (nonatomic) int cancels;
+@end
+@implementation EKDelegate
+- (void)cancel:(id)sender { (void)sender; self.cancels++; }
+@end
+
+@interface EKView : NSView
+@end
+@implementation EKView
+- (BOOL)acceptsFirstResponder { return YES; }
+@end
+
+/* a view which uses Escape itself */
+@interface EKEscapeView : NSView
+@property (nonatomic) int escapes;
+@end
+@implementation EKEscapeView
+- (BOOL)acceptsFirstResponder { return YES; }
+- (void)keyDown:(NSEvent *)event {
+    if ([event.characters isEqualToString:@"\033"]) { self.escapes++; return; }
+    [super keyDown:event];
+}
+@end
+
+@interface EKButton : NSButton
+@end
+@implementation EKButton
+- (BOOL)acceptsFirstResponder { return YES; }
+@end
+
+@interface EKTarget : NSObject
+@property (nonatomic) int actions;
+- (void)act:(id)sender;
+@end
+@implementation EKTarget
+- (void)act:(id)sender { (void)sender; self.actions++; }
+@end
+
+@interface EKRows : NSObject <NSTableViewDataSource>
+@end
+@implementation EKRows
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView { (void)tableView; return 3; }
+- (id)tableView:(NSTableView *)tableView objectValueForTableColumn:(NSTableColumn *)col row:(NSInteger)row {
+    (void)tableView; (void)col; (void)row;
+    return @"row";
+}
+@end
+
+typedef struct {
+    __unsafe_unretained NSWindow *window;
+    __unsafe_unretained EKView *view;
+    __unsafe_unretained NSTextField *field;
+    __unsafe_unretained NSTableView *table;
+    __unsafe_unretained EKButton *button;
+} EKFixture;
+
+static NSMutableArray *g_keep;
+
+static EKFixture fixture(NSWindowController *controller) {
+    [NSApplication sharedApplication];
+    g_keep = [NSMutableArray array];
+    EKView *view = [[EKView alloc] initWithFrame:NSMakeRect(10, 200, 100, 60)];
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(120, 200, 140, 24)];
+    field.stringValue = @"old";
+    EKRows *rows = [EKRows new];
+    NSTableView *table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 200, 90)];
+    [table addTableColumn:[[NSTableColumn alloc] initWithIdentifier:@"c"]];
+    table.dataSource = rows;
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(10, 90, 200, 90)];
+    scroll.documentView = table;
+    EKButton *button = [EKButton buttonWithTitle:@"Opt in" target:nil action:nil];
+    button.frame = NSMakeRect(10, 40, 100, 30);
+    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 270)];
+    for (NSView *v in @[ view, field, scroll, button ]) [root addSubview:v];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 270)
+                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.contentView = root;
+    if (controller) controller.window = window;
+    [window makeKeyAndOrderFront:nil];
+    pump(60);
+    [g_keep addObjectsFromArray:@[ window, view, field, table, button, rows, scroll, root ]];
+    if (controller) [g_keep addObject:controller];
+    EKFixture f = { window, view, field, table, button };
+    return f;
+}
+
+static void press_escape(NSWindow *window) {
+    GtkWidget *w = [window _gtkWindowWidget];
+    _cr_gtk_test_window_key(w, GDK_KEY_Escape, 9, 0);
+    pump(30);
+}
+
+static void with_first_responder(EKFixture f, int which) {
+    switch (which) {
+    case 0: [f.window makeFirstResponder:nil]; break;
+    case 1: [f.window makeFirstResponder:f.view]; break;
+    case 2: [f.window makeFirstResponder:f.field]; break;
+    case 3: [f.window makeFirstResponder:f.table]; break;
+    case 4: [f.window makeFirstResponder:f.button]; break;
+    }
+    pump(30);
+}
+
+/* --- cancel: of the window controller --- */
+
+static void test_cancel_of_the_controller_closes_with_any_first_responder(void) {
+    for (int which = 0; which < 5; which++) {
+        EKController *c = [EKController new];
+        EKFixture f = fixture(c);
+        with_first_responder(f, which);
+        press_escape(f.window);
+        ASSERT_EQ(c.cancels, 1);
+        ASSERT_TRUE(!f.window.visible);
+    }
+}
+
+static void test_cancel_operation_of_the_controller_closes_with_any_first_responder(void) {
+    for (int which = 0; which < 5; which++) {
+        EKOperationController *c = [EKOperationController new];
+        EKFixture f = fixture(c);
+        with_first_responder(f, which);
+        press_escape(f.window);
+        ASSERT_EQ(c.operations, 1);
+        ASSERT_TRUE(!f.window.visible);
+    }
+}
+
+static void test_cancel_of_the_window_delegate_is_reached(void) {
+    EKDelegate *d = [EKDelegate new];
+    EKFixture f = fixture(nil);
+    f.window.delegate = d;
+    [g_keep addObject:d];
+    with_first_responder(f, 1);
+    press_escape(f.window);
+    ASSERT_EQ(d.cancels, 1);
+    [f.window orderOut:nil];
+}
+
+/* --- the button --- */
+
+static void test_the_button_with_escape_as_key_equivalent_is_pressed_first(void) {
+    EKController *c = [EKController new];
+    EKFixture f = fixture(c);
+    EKTarget *t = [EKTarget new];
+    NSButton *cancel = [NSButton buttonWithTitle:@"Cancel" target:t action:@selector(act:)];
+    cancel.keyEquivalent = @"\033";
+    cancel.frame = NSMakeRect(120, 40, 100, 30);
+    [f.window.contentView addSubview:cancel];
+    [g_keep addObjectsFromArray:@[ t, cancel ]];
+    pump(30);
+    with_first_responder(f, 1);
+    press_escape(f.window);
+    pump(400); /* GTK 4 activates a button after a timeout of 250 ms (GTK 3: performClick: is synchronous) */
+    ASSERT_EQ(t.actions, 1);
+    ASSERT_EQ(c.cancels, 0);
+    ASSERT_TRUE(f.window.visible);
+    [f.window orderOut:nil];
+}
+
+/* --- editing --- */
+
+static void test_escape_in_a_field_being_edited_cancels_the_edit_only(void) {
+    EKController *c = [EKController new];
+    EKFixture f = fixture(c);
+    with_first_responder(f, 2);
+    _cr_gtk_editable_set_text([f.field _gtkWidget], "new text");
+    pump(10);
+    ASSERT_TRUE([f.field.stringValue isEqualToString:@"new text"]);
+    press_escape(f.window);
+    ASSERT_TRUE([f.field.stringValue isEqualToString:@"old"]);
+    ASSERT_EQ(c.cancels, 0);
+    ASSERT_TRUE(f.window.visible);
+    /* the next press has no edit to cancel: it closes */
+    press_escape(f.window);
+    ASSERT_EQ(c.cancels, 1);
+    ASSERT_TRUE(!f.window.visible);
+}
+
+/* --- nothing to do --- */
+
+static void test_a_window_with_no_handler_is_not_closed(void) {
+    for (int which = 0; which < 5; which++) {
+        EKFixture f = fixture(nil);
+        with_first_responder(f, which);
+        press_escape(f.window);
+        ASSERT_TRUE(f.window.visible);
+        [f.window orderOut:nil];
+    }
+}
+
+static void test_a_view_which_handles_escape_itself_has_it_first(void) {
+    EKController *c = [EKController new];
+    EKFixture f = fixture(c);
+    EKEscapeView *v = [[EKEscapeView alloc] initWithFrame:NSMakeRect(220, 90, 60, 60)];
+    [f.window.contentView addSubview:v];
+    [g_keep addObject:v];
+    pump(30);
+    ASSERT_TRUE([f.window makeFirstResponder:v]);
+    pump(30);
+    press_escape(f.window);
+    ASSERT_TRUE(v.escapes >= 1);
+    ASSERT_EQ(c.cancels, 0);
+    ASSERT_TRUE(f.window.visible);
+    [f.window orderOut:nil];
+}
+
+/* A pane with the focus is replaced by another (Preferences): the window becomes the first responder and the GTK
+   focus leaves the old pane, or GTK 4 delivers no key to the window any more */
+static void test_replacing_the_content_view_does_not_leave_the_focus_in_the_old_one(void) {
+    EKController *c = [EKController new];
+    EKFixture f = fixture(c);
+    ASSERT_TRUE([f.window makeFirstResponder:f.table]);
+    pump(30);
+    GtkWidget *top = [f.window _gtkWindowWidget];
+    ASSERT_TRUE(_cr_gtk_focus(top) != NULL);
+    NSView *other = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 270)];
+    [g_keep addObject:other];
+    f.window.contentView = nil;
+    f.window.contentView = other;
+    pump(30);
+    ASSERT_TRUE(f.window.firstResponder == f.window);
+    GtkWidget *focus = _cr_gtk_focus(top);
+    ASSERT_TRUE(focus == NULL || gtk_widget_is_ancestor(focus, top));
+    ASSERT_TRUE(focus == NULL || gtk_widget_get_mapped(focus));
+    press_escape(f.window);
+    ASSERT_EQ(c.cancels, 1);
+}
+
+static void test_removing_the_view_with_the_focus_gives_the_focus_up(void) {
+    EKFixture f = fixture(nil);
+    ASSERT_TRUE([f.window makeFirstResponder:f.view]);
+    pump(30);
+    [f.view removeFromSuperview];
+    pump(30);
+    ASSERT_TRUE(f.window.firstResponder == f.window);
+    GtkWidget *focus = _cr_gtk_focus([f.window _gtkWindowWidget]);
+    ASSERT_TRUE(focus == NULL || gtk_widget_get_mapped(focus));
+    [f.window orderOut:nil];
+}
+
+void run_escape_key_tests(void) {
+    RUN_TEST(test_cancel_of_the_controller_closes_with_any_first_responder);
+    RUN_TEST(test_cancel_operation_of_the_controller_closes_with_any_first_responder);
+    RUN_TEST(test_cancel_of_the_window_delegate_is_reached);
+    RUN_TEST(test_the_button_with_escape_as_key_equivalent_is_pressed_first);
+    RUN_TEST(test_escape_in_a_field_being_edited_cancels_the_edit_only);
+    RUN_TEST(test_a_window_with_no_handler_is_not_closed);
+    RUN_TEST(test_a_view_which_handles_escape_itself_has_it_first);
+    RUN_TEST(test_replacing_the_content_view_does_not_leave_the_focus_in_the_old_one);
+    RUN_TEST(test_removing_the_view_with_the_focus_gives_the_focus_up);
+}
