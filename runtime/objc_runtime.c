@@ -970,7 +970,9 @@ void objc_storeStrong(id *location, id obj) {
     if (prev == obj) {
         return;
     }
-    objc_retain(obj);
+    /* objc_retain of a stack block gives the heap copy: that is what has to be stored (storing the stack block kept
+       the copy's reference for ever, and the objects the block captured with it) */
+    obj = objc_retain(obj);
     *location = obj;
     objc_release(prev);
 }
@@ -1021,7 +1023,14 @@ id objc_autorelease(id obj) {
     if (!obj || is_tagged_pointer(obj)) {
         return obj;
     }
-    /* Only queue heap-tracked objects so static literals/classes don't bloat the pool */
+    /* Only queue heap-tracked objects so static literals/classes don't bloat the pool. A heap block is not in the
+       table (the Blocks runtime counts it), but it owns the +1 the pool has to give back: a block returned from a
+       function is autoreleased by ARC and retained again by the caller, so without this every returned block kept
+       one reference for ever and never ran its dispose helper (the objects it captured leaked). */
+    if (is_malloc_block(obj)) {
+        pool_push_item(obj);
+        return obj;
+    }
     pthread_mutex_lock(&g_arc_lock);
     BOOL tracked = (ref_table_find(obj) != NULL);
     pthread_mutex_unlock(&g_arc_lock);
