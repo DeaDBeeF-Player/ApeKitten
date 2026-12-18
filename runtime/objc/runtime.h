@@ -40,11 +40,12 @@ struct objc_super {
     Class super_class;
 };
 
-/* Not callable with this prototype: cast it to the function type of the method (like objc_msgSend). A nil
- * receiver (or a nil objc_super) returns zero. objc_msgSendSuper_stret is for a struct returned in memory on
- * x86_64, on aarch64 it is the same entry point. */
-void objc_msgSendSuper(void);
-void objc_msgSendSuper_stret(void);
+/* Cast it to the function type of the method before calling it (like objc_msgSend): the arguments after _cmd are
+ * those of the method. A nil receiver (or a nil objc_super) returns zero. objc_msgSendSuper_stret is for a struct
+ * returned in memory on x86_64, on aarch64 it is the same entry point. The prototypes are clang's own for these
+ * builtins (a different one is a -Wincompatible-library-redeclaration warning). */
+id objc_msgSendSuper(struct objc_super *super, SEL op, ...);
+void objc_msgSendSuper_stret(struct objc_super *super, SEL op, ...);
 
 int objc_sync_enter(id obj);
 int objc_sync_exit(id obj);
