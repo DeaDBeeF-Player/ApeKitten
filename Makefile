@@ -103,6 +103,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_sigterm.o \
 	$(BUILD_DIR)/test_current_event.o \
 	$(BUILD_DIR)/test_table_header.o \
+	$(BUILD_DIR)/test_api_gaps.o \
 	$(BUILD_DIR)/test_metal.o \
 	$(BUILD_DIR)/test_main.o
 
@@ -233,6 +234,9 @@ $(BUILD_DIR)/test_current_event.o: tests/test_current_event.m tests/test_harness
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_table_header.o: tests/test_table_header.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_api_gaps.o: tests/test_api_gaps.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_pdficon.o: tests/test_pdficon.c tests/test_harness.h | $(BUILD_DIR)

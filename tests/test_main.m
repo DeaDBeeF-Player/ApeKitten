@@ -82,6 +82,7 @@ extern void run_dealloc_order_tests(void);
 extern void run_sigterm_tests(void);
 extern void run_current_event_tests(void);
 extern void run_table_header_tests(void);
+extern void run_api_gaps_tests(void);
 extern int run_sigterm_scenario(const char *name);
 extern void run_image_drawing_tests(void);
 extern void run_pdf_tests(void);
@@ -116,6 +117,7 @@ static const TestSuite g_suites[] = {
     { "sigterm", 0, run_sigterm_tests },
     { "currentevent", 0, run_current_event_tests },
     { "tableheader", 0, run_table_header_tests },
+    { "apigaps", 0, run_api_gaps_tests },
     { "pdf", 1, run_pdf_tests },
     { "pdfcg", 1, run_pdfcg_tests },
     { "metal", 1, run_metal_tests },
@@ -183,7 +185,7 @@ int main(int argc, const char *argv[]) {
         if (strncmp(argv[i], "--suite=", 8) == 0) {
             suites = argv[i] + 8;
         } else {
-            fprintf(stderr, "usage: %s [--suite=core|runtime,arc,dispatch,foundation,appkit,image,menus,edit,dealloc,sigterm,tableheader,pdf,pdfcg,metal]\n", argv[0]);
+            fprintf(stderr, "usage: %s [--suite=core|runtime,arc,dispatch,foundation,appkit,image,menus,edit,dealloc,sigterm,tableheader,apigaps,pdf,pdfcg,metal]\n", argv[0]);
             return 2;
         }
     }
