@@ -335,6 +335,19 @@ static void _cr_terminate_now(NSApplication *app) {
 - (NSWindow *)keyWindow { return _CRActiveWindow(); }
 - (NSArray<NSWindow *> *)windows { return @[]; }
 - (NSAppearance *)effectiveAppearance { return [NSAppearance currentAppearance]; }
+
+static NSAppearance *g_appAppearance = nil;
+extern void _CRSetAppearanceOverride(int dark);
+
+- (NSAppearance *)appearance { return g_appAppearance; }
+
+/* nil follows the desktop; a light or dark name pins the theme variant of the whole program (GTK has one theme
+   for all windows, so there is no appearance of a single window) */
+- (void)setAppearance:(NSAppearance *)appearance {
+    g_appAppearance = appearance;
+    NSString *name = [appearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
+    _CRSetAppearanceOverride(name == nil ? -1 : ([name isEqualToString:NSAppearanceNameDarkAqua] ? 1 : 0));
+}
 - (NSEvent *)currentEvent { return _CRCurrentEvent(); }
 - (BOOL)isActive { return YES; }
 static void _cr_about_destroyed_cb(GtkWidget *widget, gpointer user_data) {

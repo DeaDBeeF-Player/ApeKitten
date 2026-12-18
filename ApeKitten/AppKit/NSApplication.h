@@ -43,6 +43,9 @@ typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
 @property (nonatomic, readonly, strong) NSWindow *keyWindow;
 @property (nonatomic, readonly, copy) NSArray<NSWindow *> *windows;
 @property (nonatomic, readonly, strong) NSAppearance *effectiveAppearance;
+/* The appearance of the whole application: NSAppearanceNameAqua (light), NSAppearanceNameDarkAqua (dark), nil for the
+   system's (the desktop's dark preference). It switches the GTK theme variant of every window of the program. */
+@property (nonatomic, strong) NSAppearance *appearance;
 @property (nonatomic, readonly, strong) NSEvent *currentEvent;
 
 + (NSApplication *)sharedApplication;

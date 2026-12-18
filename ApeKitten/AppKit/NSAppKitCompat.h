@@ -383,6 +383,8 @@ extern NSString *const NSImageNameTouchBarShareTemplate;
 
 extern NSString *const NSAppearanceNameAqua;
 extern NSString *const NSAppearanceNameDarkAqua;
+extern NSString *const NSAppearanceNameVibrantLight;
+extern NSString *const NSAppearanceNameVibrantDark;
 
 extern NSString *const NSWindowWillCloseNotification;
 extern NSString *const NSWindowDidBecomeKeyNotification;
@@ -654,6 +656,8 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
 @property (readonly, copy) NSString *name;
 + (NSAppearance *)appearanceNamed:(NSString *)name;
 + (NSAppearance *)currentAppearance;
+/* The first of the names which is the same kind (light or dark) as the receiver, nil if there is none */
+- (NSString *)bestMatchFromAppearancesWithNames:(NSArray<NSString *> *)appearances;
 @end
 
 @interface NSTrackingSeparatorToolbarItem : NSToolbarItem

@@ -84,6 +84,8 @@ NSString *const NSImageNameTouchBarShareTemplate = @"NSTouchBarShareTemplate";
 
 NSString *const NSAppearanceNameAqua = @"NSAppearanceNameAqua";
 NSString *const NSAppearanceNameDarkAqua = @"NSAppearanceNameDarkAqua";
+NSString *const NSAppearanceNameVibrantLight = @"NSAppearanceNameVibrantLight";
+NSString *const NSAppearanceNameVibrantDark = @"NSAppearanceNameVibrantDark";
 
 NSString *const NSWindowWillCloseNotification = @"NSWindowWillCloseNotification";
 NSString *const NSWindowDidBecomeKeyNotification = @"NSWindowDidBecomeKeyNotification";
@@ -726,6 +728,25 @@ static void _cr_cursor_show(void) {
 }
 
 - (NSString *)name { return _name; }
+
+static BOOL _cr_appearance_name_is_dark(NSString *name) {
+    return [name isEqualToString:NSAppearanceNameDarkAqua] || [name isEqualToString:NSAppearanceNameVibrantDark];
+}
+
+static BOOL _cr_appearance_name_is_light(NSString *name) {
+    return [name isEqualToString:NSAppearanceNameAqua] || [name isEqualToString:NSAppearanceNameVibrantLight];
+}
+
+- (NSString *)bestMatchFromAppearancesWithNames:(NSArray<NSString *> *)appearances {
+    BOOL dark = _cr_appearance_name_is_dark(_name);
+    for (NSString *candidate in appearances) {
+        if ([candidate isEqualToString:_name]) return candidate;
+    }
+    for (NSString *candidate in appearances) {
+        if (dark ? _cr_appearance_name_is_dark(candidate) : _cr_appearance_name_is_light(candidate)) return candidate;
+    }
+    return nil;
+}
 
 - (BOOL)isEqual:(id)object {
     if (object == self) return YES;

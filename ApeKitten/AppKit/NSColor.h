@@ -58,6 +58,18 @@
 + (NSColor *)placeholderTextColor;
 + (NSColor *)underPageBackgroundColor;
 + (NSColor *)systemGrayColor;
++ (NSColor *)systemRedColor;
++ (NSColor *)systemOrangeColor;
++ (NSColor *)systemYellowColor;
++ (NSColor *)systemGreenColor;
++ (NSColor *)systemTealColor;
++ (NSColor *)systemBlueColor;
++ (NSColor *)systemIndigoColor;
++ (NSColor *)systemPurpleColor;
++ (NSColor *)systemPinkColor;
++ (NSColor *)systemBrownColor;
++ (NSColor *)systemMintColor;
++ (NSColor *)systemCyanColor;
 
 - (NSColor *)colorWithAlphaComponent:(CGFloat)alpha;
 - (NSColor *)colorUsingColorSpace:(id)space;
