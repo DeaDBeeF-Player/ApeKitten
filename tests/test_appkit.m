@@ -3196,11 +3196,7 @@ static void test_first_responder_kept_across_a_sheet(void) {
 static void test_initial_first_responder(void) {
     [NSApplication sharedApplication];
     g_focus_log = [NSMutableArray array];
-    int rounds = 2;
-#if CR_GTK == 4
-    rounds = 1; /* GTK 4 loses the responder chosen before the first show (the window rebuilds its content widget) */
-#endif
-    for (int round = 0; round < rounds; round++) {
+    for (int round = 0; round < 2; round++) {
         NSWindow *window = sheet_test_window();
         NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
         TestLogView *a = [[TestLogView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
@@ -3219,6 +3215,31 @@ static void test_initial_first_responder(void) {
         ASSERT_TRUE(_cr_gtk_focus_within([(round == 0 ? b : c) _gtkWidget]));
         [window orderOut:nil];
     }
+}
+
+/* A first responder chosen on a visible window survives a rebuild of the window's chrome (a toolbar set, a content view
+ * replaced by the same one): the content widget is taken out of the window and put back, which drops GTK's focus */
+static void test_first_responder_survives_chrome_rebuild(void) {
+    [NSApplication sharedApplication];
+    FocusFixture f = focus_fixture();
+    ASSERT_TRUE([f.window makeFirstResponder:f.button2]);
+    pump_events(30);
+    ASSERT_TRUE(f.window.firstResponder == f.button2);
+    ASSERT_TRUE(_cr_gtk_focus_within([f.button2 _gtkWidget]));
+    focus_log_take();
+
+    f.window.toolbar = [[NSToolbar alloc] initWithIdentifier:@"rebuild"];
+    pump_events(30);
+    ASSERT_TRUE(f.window.firstResponder == f.button2);
+    ASSERT_TRUE(_cr_gtk_focus_within([f.button2 _gtkWidget]));
+    ASSERT_STR_EQ([focus_log_take() UTF8String], "");
+
+    f.window.contentView = f.window.contentView;
+    pump_events(30);
+    ASSERT_TRUE(f.window.firstResponder == f.button2);
+    ASSERT_TRUE(_cr_gtk_focus_within([f.button2 _gtkWidget]));
+    ASSERT_STR_EQ([focus_log_take() UTF8String], "");
+    [f.window orderOut:nil];
 }
 
 #if CR_GTK == 3
@@ -4154,6 +4175,7 @@ void run_appkit_tests(void) {
     RUN_TEST(test_tab_walks_the_controls);
     RUN_TEST(test_first_responder_kept_across_a_sheet);
     RUN_TEST(test_initial_first_responder);
+    RUN_TEST(test_first_responder_survives_chrome_rebuild);
 #if CR_GTK == 3
     RUN_TEST(test_key_window_follows_the_window_focus);
 #endif
