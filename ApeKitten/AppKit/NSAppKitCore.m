@@ -422,6 +422,7 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
         }
         _gtkWidget = [self _createGtkWidget];
         g_object_ref_sink(_gtkWidget);
+        _CRViewApplyFocusPolicy(self, _gtkWidget);
         g_object_set_data(G_OBJECT(_gtkWidget), "cr-nsview", (__bridge void *)self);
         if (_title) {
             [self _setCheckboxTitle:[_title UTF8String] onWidget:_gtkWidget];

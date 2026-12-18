@@ -297,7 +297,8 @@ static void _cr_router_pressed_cb(GtkGestureMultiPress *gesture, gint n_press, g
        and puts the keyboard focus there; a secondary click which opens a context menu leaves the focus where it is, as
        GTK 4 and AppKit do */
     NSView *focusView = _cr_router_view_chain(d, NO).firstObject;
-    if (win && btn == GDK_BUTTON_PRIMARY && focusView && _cr_view_widget_is_view([focusView _gtkWidget]) && win.firstResponder != focusView) {
+    if (win && btn == GDK_BUTTON_PRIMARY && focusView && _cr_view_widget_is_view([focusView _gtkWidget]) && win.firstResponder != focusView &&
+        _CRViewAcceptsFocusByItself(focusView)) {
         [win makeFirstResponder:focusView];
     }
 

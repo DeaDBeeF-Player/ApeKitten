@@ -183,6 +183,9 @@ extern BOOL g_cr_mouse_unhandled;
    secondary). Those which return YES say that a responder took the event (it did not go to the end of the chain). */
 extern NSEventModifierFlags _CRModifierFlagsFromGdk(GdkModifierType state);
 extern NSEvent *_CRMakeKeyEvent(NSEventType type, guint keyval, guint keycode, GdkModifierType state);
+extern BOOL _CRViewAcceptsFocusByItself(NSView *view);
+extern void _CRViewApplyFocusPolicy(NSView *view, GtkWidget *widget);
+extern void _CRGrabViewFocus(GtkWidget *widget);
 extern BOOL _CRViewMouseDown(NSView *view, guint button, int nPress, NSEventModifierFlags flags, NSPoint point);
 extern void _CRViewMouseUp(NSView *view, guint button, int nPress, NSEventModifierFlags flags, NSPoint point);
 extern void _CRViewMouseDragged(NSView *view, NSEventModifierFlags flags, NSPoint point, double dx, double dy);

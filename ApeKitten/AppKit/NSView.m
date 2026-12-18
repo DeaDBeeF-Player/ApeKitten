@@ -292,6 +292,7 @@ static BOOL _cr_widget_is_view_container(GtkWidget *w) {
         _gtkWidget = [self _createGtkWidget];
         if (_gtkWidget) {
             g_object_ref_sink(_gtkWidget);
+            _CRViewApplyFocusPolicy(self, _gtkWidget);
             /* The view of a widget, for the input router (unretained; cleared before the widget goes) */
             g_object_set_data(G_OBJECT(_gtkWidget), "cr-nsview", (__bridge void *)self);
             /* Lets the widget tree dump (see docs/DEBUGGING.md) show the owning NSView class */
@@ -767,6 +768,11 @@ static void _cr_view_pressed_cb(GtkGestureClick *gesture, int n_press, double x,
     NSView *view = (__bridge NSView *)user_data;
     guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
     if (btn == 0) btn = GDK_BUTTON_PRIMARY; /* the signal emitted without an event (the tests): the primary button */
+    /* a primary click on a view which accepts the first responder makes it the first responder (the view which is hit
+       only: AppKit does not look at its superviews); a click on any other view leaves the focus where it is */
+    if (btn == GDK_BUTTON_PRIMARY && view.window && view.window.firstResponder != view && _CRViewAcceptsFocusByItself(view)) {
+        [view.window makeFirstResponder:view];
+    }
     _CRViewMouseDown(view, btn, n_press, _cr_gesture_modifiers(GTK_GESTURE(gesture)),
                      [view _windowPointFromGtkX:x y:y]);
 }
@@ -2394,6 +2400,65 @@ gboolean _cr_view_widget_is_tab_stop(GtkWidget *widget) {
         return FALSE;
     }
     return [view acceptsFirstResponder] ? TRUE : FALSE;
+}
+
+/* --- Which views take the keyboard focus by themselves ---
+   AppKit: a click gives the focus only to a view whose class says it accepts the first responder (NSView's default is
+   no), and push-type controls (buttons, checkboxes, radio buttons, popup buttons, segmented controls, sliders, color
+   wells) neither take it by a click nor are Tab stops (that needs "full keyboard access", off by default); text
+   fields, tables and text views take it. A program opts a control in with a subclass which overrides
+   -acceptsFirstResponder. -makeFirstResponder: still works for every view. */
+BOOL _CRViewAcceptsFocusByItself(NSView *view) {
+    SEL sel = @selector(acceptsFirstResponder);
+    if (class_getMethodImplementation(object_getClass(view), sel) == class_getMethodImplementation([NSResponder class], sel)) {
+        return NO;
+    }
+    return !view.refusesFirstResponder && [view acceptsFirstResponder];
+}
+
+static void _cr_set_subtree_focusable(GtkWidget *w, gboolean focusable) {
+#if CR_GTK == 3
+    BOOL skip = GTK_IS_MENU_SHELL(w) || GTK_IS_WINDOW(w);
+#else
+    BOOL skip = GTK_IS_POPOVER(w) || GTK_IS_WINDOW(w);
+#endif
+    if (!skip) {
+        _cr_gtk_set_focusable(w, focusable);
+        for (GtkWidget *c = _cr_gtk_first_child(w); c; c = _cr_gtk_next_sibling(c)) _cr_set_subtree_focusable(c, focusable);
+    }
+}
+
+static BOOL _cr_view_is_push_control(NSView *view) {
+    return [view isKindOfClass:[NSButton class]] || [view isKindOfClass:[NSPopUpButton class]] ||
+           [view isKindOfClass:[NSSegmentedControl class]] || [view isKindOfClass:[NSSlider class]] ||
+           [view isKindOfClass:[NSColorWell class]];
+}
+
+/* Called for the widget of a view when it is made: a push control which does not opt in is not focusable (by a click,
+   nor by Tab) */
+void _CRViewApplyFocusPolicy(NSView *view, GtkWidget *widget) {
+    if (!widget || _CRViewAcceptsFocusByItself(view)) return;
+    if (_cr_view_is_push_control(view)) {
+        g_object_set_data(G_OBJECT(widget), "cr-no-focus", GINT_TO_POINTER(2)); /* the widget and what is inside it */
+        _cr_set_subtree_focusable(widget, FALSE);
+    }
+#if CR_GTK == 4
+    /* GTK 4 puts every focusable widget in the Tab chain (GTK 3's view widgets have their own, see CRViewWidget.m) */
+    else if (_cr_view_widget_is_view(widget)) {
+        g_object_set_data(G_OBJECT(widget), "cr-no-focus", GINT_TO_POINTER(1)); /* the widget only */
+        _cr_gtk_set_focusable(widget, FALSE);
+    }
+#endif
+}
+
+/* The program makes a view the first responder: a widget which is not focusable for the user takes the focus anyway */
+void _CRGrabViewFocus(GtkWidget *widget) {
+    int mode = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(widget), "cr-no-focus"));
+    if (mode == 2) _cr_set_subtree_focusable(widget, TRUE);
+    else if (mode == 1) _cr_gtk_set_focusable(widget, TRUE);
+    gtk_widget_grab_focus(widget);
+    if (mode == 2) _cr_set_subtree_focusable(widget, FALSE);
+    else if (mode == 1) _cr_gtk_set_focusable(widget, FALSE);
 }
 
 gboolean _cr_view_paint_needed(GtkWidget *widget, int w, int h) {
@@ -4072,7 +4137,7 @@ static gboolean _cr_menu_focus_restore_idle(gpointer data) {
     GtkWidget *w = [responder isKindOfClass:[NSView class]] ? [(NSView *)responder _gtkWidget] : NULL;
     if (w && w != focus && gtk_widget_get_mapped(w)) {
         win->_changingFirstResponder = YES;
-        gtk_widget_grab_focus(w);
+        _CRGrabViewFocus(w);
         win->_changingFirstResponder = NO;
     } else if (!w && focus) {
         /* no responder: nothing to give the focus back to, follow GTK */
@@ -4107,7 +4172,7 @@ static gboolean _cr_window_focus_settled_idle(gpointer data) {
     GtkWidget *w = (view && view.window == win) ? [view _gtkWidget] : NULL;
     if (w && !_cr_gtk_focus_within(w)) {
         win->_changingFirstResponder = YES;
-        gtk_widget_grab_focus(w);
+        _CRGrabViewFocus(w);
         win->_changingFirstResponder = NO;
     } else if (!win->_firstResponderView) {
         _cr_window_focus_changed(win, gtk_window_get_focus(GTK_WINDOW(win->_gtkWindow))); /* none chosen: follow GTK */
@@ -4317,7 +4382,7 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
         GtkWidget *w = (view && view.window == self) ? [view _gtkWidget] : NULL;
         if (w) {
             _changingFirstResponder = YES;
-            gtk_widget_grab_focus(w);
+            _CRGrabViewFocus(w);
             _changingFirstResponder = wasChanging;
         } else {
             [self _setFirstResponderInternal:nil]; /* its view is not in the window any more */
@@ -4792,7 +4857,7 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
     if (_firstResponderView && [_firstResponderView isKindOfClass:[NSView class]]) {
         GtkWidget *w = [(NSView *)_firstResponderView _gtkWidget];
         if (w) {
-            gtk_widget_grab_focus(w);
+            _CRGrabViewFocus(w);
         }
     } else if (_gtkWindow) {
         gtk_window_set_focus(GTK_WINDOW(_gtkWindow), NULL);

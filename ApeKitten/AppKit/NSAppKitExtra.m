@@ -2147,6 +2147,7 @@ static void _cr_segment_deactivate_cb(GtkWidget *button, gpointer keep) {
             g_signal_connect(tb, "clicked", G_CALLBACK(_cr_segment_clicked_cb), (__bridge void *)self);
             _cr_gtk_box_append(_gtkWidget, tb);
         }
+        _CRViewApplyFocusPolicy(self, _gtkWidget);
     }
 }
 
