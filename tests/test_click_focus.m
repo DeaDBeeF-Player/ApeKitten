@@ -1,0 +1,326 @@
+/*
+ * Which views take the keyboard focus (the first responder) by a mouse click, and which are Tab stops, as in AppKit:
+ *  - a plain NSView subclass which does not override -acceptsFirstResponder (the playlist tab strip of deadbeef) leaves
+ *    the first responder and the GTK focus where they are when it is clicked, and is not a Tab stop;
+ *  - a view which accepts the first responder takes it by a click;
+ *  - push controls (buttons, checkboxes, radio buttons, popup buttons, segmented controls, sliders) neither take the
+ *    focus by a click nor are Tab stops, unless a subclass overrides -acceptsFirstResponder; -makeFirstResponder:
+ *    still gives them the focus;
+ *  - text fields take it as before.
+ * The clicks are real (the X server presses the button: GTK 3 on X11); GTK 4 has no such API, there the clicks on the
+ * views are the gesture's signals, and for the native controls the GTK property which a click would use is checked.
+ * Suite "clickfocus" (--suite=clickfocus).
+ */
+#import <Cocoa/Cocoa.h>
+#import "gtk_test_helpers.h"
+#import "test_harness.h"
+#include "../ApeKitten/AppKit/_CRAppKitInternal.h"
+
+static void pump(int iterations) {
+    for (int i = 0; i < iterations; i++) {
+        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
+        g_usleep(1000);
+    }
+}
+
+/* a view which accepts the first responder, like the content view of the playlist */
+@interface CFFocusView : NSView
+@property (nonatomic) int downs;
+@end
+@implementation CFFocusView
+- (BOOL)acceptsFirstResponder { return YES; }
+- (void)mouseDown:(NSEvent *)event { (void)event; self.downs++; }
+@end
+
+/* a plain view which handles mouseDown: and does not accept the first responder, like the tab strip */
+@interface CFPlainView : NSView
+@property (nonatomic) int downs;
+@end
+@implementation CFPlainView
+- (void)mouseDown:(NSEvent *)event { (void)event; self.downs++; }
+@end
+
+/* a button which opts in */
+@interface CFFocusButton : NSButton
+@end
+@implementation CFFocusButton
+- (BOOL)acceptsFirstResponder { return YES; }
+@end
+
+@interface CFTarget : NSObject
+@property (nonatomic) int actions;
+- (void)act:(id)sender;
+@end
+@implementation CFTarget
+- (void)act:(id)sender { (void)sender; self.actions++; }
+@end
+
+typedef struct {
+    __unsafe_unretained NSWindow *window;
+    __unsafe_unretained CFFocusView *focused;
+    __unsafe_unretained CFPlainView *plain;
+    __unsafe_unretained CFFocusView *other;
+    __unsafe_unretained NSButton *button;
+    __unsafe_unretained NSTextField *field;
+} CFFixture;
+
+static CFFixture g_fx;
+static NSMutableArray *g_keep;
+
+static NSWindow *make_window(NSArray<NSView *> *views) {
+    [NSApplication sharedApplication];
+    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 480, 300)];
+    for (NSView *v in views) [root addSubview:v];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 480, 300)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.contentView = root;
+    [window makeKeyAndOrderFront:nil];
+    pump(60);
+    return window;
+}
+
+static CFFixture fixture(void) {
+    g_keep = [NSMutableArray array];
+    CFFocusView *focused = [[CFFocusView alloc] initWithFrame:NSMakeRect(10, 150, 120, 100)];
+    CFPlainView *plain = [[CFPlainView alloc] initWithFrame:NSMakeRect(140, 150, 100, 100)];
+    CFFocusView *other = [[CFFocusView alloc] initWithFrame:NSMakeRect(250, 150, 100, 100)];
+    NSButton *button = [NSButton buttonWithTitle:@"Push" target:nil action:nil];
+    button.frame = NSMakeRect(10, 100, 100, 30);
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(130, 100, 120, 24)];
+    NSWindow *window = make_window(@[ focused, plain, other, button, field ]);
+    [g_keep addObjectsFromArray:@[ window, focused, plain, other, button, field ]];
+    CFFixture f = { window, focused, plain, other, button, field };
+    g_fx = f;
+    return f;
+}
+
+static GtkWidget *top_of(NSView *v) { return _cr_gtk_toplevel([v _gtkWidget]); }
+
+/* a real click in the middle of a view (GTK 3 on X11); NO if there is no real pointer */
+static BOOL click_view(NSView *v) {
+    GtkWidget *w = [v _gtkWidget];
+    GtkWidget *top = top_of(v);
+    if (!_cr_gtk_test_real_pointer_available(top)) return NO;
+#if CR_GTK == 3
+    double x, y, ww, hh;
+    if (!_cr_gtk_test_bounds(w, top, &x, &y, &ww, &hh)) return NO;
+    _cr_gtk_test_real_move(top, x + ww / 2, y + hh / 2);
+    pump(10);
+    _cr_gtk_test_real_button(top, TRUE);
+    pump(10);
+    _cr_gtk_test_real_button(top, FALSE);
+    pump(20);
+    return YES;
+#else
+    (void)w;
+    return NO;
+#endif
+}
+
+/* a click on a custom view: the real one on GTK 3, the gesture's signals on GTK 4 */
+static void click_custom(NSView *v) {
+    if (click_view(v)) return;
+#if CR_GTK == 4
+    double x, y, w, h;
+    GtkWidget *wd = [v _gtkWidget];
+    _cr_gtk_test_bounds(wd, wd, &x, &y, &w, &h);
+    _cr_gtk_test_press(wd, w / 2, h / 2, GDK_BUTTON_PRIMARY, 1, 0);
+    _cr_gtk_test_release(wd, w / 2, h / 2, GDK_BUTTON_PRIMARY, 0);
+    pump(20);
+#endif
+}
+
+static BOOL gtk_focus_in(NSView *v) { return _cr_gtk_focus_within([v _gtkWidget]); }
+
+static BOOL widget_focusable(GtkWidget *w) {
+#if CR_GTK == 3
+    return gtk_widget_get_can_focus(w);
+#else
+    return gtk_widget_get_focusable(w);
+#endif
+}
+
+static BOOL gtk_can_take_focus(NSView *v) { return widget_focusable([v _gtkWidget]); }
+
+/* --- views --- */
+
+static void test_click_on_a_plain_view_keeps_the_first_responder(void) {
+    CFFixture f = fixture();
+    ASSERT_TRUE([f.window makeFirstResponder:f.focused]);
+    pump(20);
+    ASSERT_TRUE(gtk_focus_in(f.focused));
+    click_custom(f.plain);
+    ASSERT_EQ(f.plain.downs, 1); /* the view got the click */
+    ASSERT_TRUE(f.window.firstResponder == f.focused);
+    ASSERT_TRUE(gtk_focus_in(f.focused));
+    [f.window orderOut:nil];
+}
+
+static void test_click_on_a_plain_view_does_not_take_the_focus_from_nothing(void) {
+    CFFixture f = fixture();
+    ASSERT_TRUE([f.window makeFirstResponder:nil]);
+    pump(20);
+    click_custom(f.plain);
+    ASSERT_EQ(f.plain.downs, 1);
+    ASSERT_TRUE(f.window.firstResponder != f.plain);
+    ASSERT_TRUE(!gtk_focus_in(f.plain));
+    [f.window orderOut:nil];
+}
+
+static void test_click_on_a_view_which_accepts_the_first_responder_takes_it(void) {
+    CFFixture f = fixture();
+    ASSERT_TRUE([f.window makeFirstResponder:f.focused]);
+    pump(20);
+    click_custom(f.other);
+    ASSERT_EQ(f.other.downs, 1);
+    ASSERT_TRUE(f.window.firstResponder == f.other);
+    ASSERT_TRUE(gtk_focus_in(f.other));
+    ASSERT_TRUE(!gtk_focus_in(f.focused));
+    [f.window orderOut:nil];
+}
+
+static void test_a_plain_view_is_not_a_tab_stop(void) {
+    CFFixture f = fixture();
+    ASSERT_TRUE([f.window makeFirstResponder:f.focused]);
+    [f.window selectNextKeyView:nil];
+    ASSERT_TRUE(f.window.firstResponder != f.plain);
+    [f.window selectNextKeyView:nil];
+    ASSERT_TRUE(f.window.firstResponder != f.plain);
+    [f.window selectPreviousKeyView:nil];
+    ASSERT_TRUE(f.window.firstResponder != f.plain);
+    [f.window orderOut:nil];
+}
+
+/* --- controls --- */
+
+static void test_click_on_a_button_keeps_the_first_responder(void) {
+    CFFixture f = fixture();
+    CFTarget *t = [CFTarget new];
+    f.button.target = t;
+    f.button.action = @selector(act:);
+    ASSERT_TRUE([f.window makeFirstResponder:f.focused]);
+    pump(20);
+    ASSERT_TRUE(!gtk_can_take_focus(f.button)); /* what a click or Tab would need, on both backends */
+    if (click_view(f.button)) {
+        ASSERT_EQ(t.actions, 1); /* the click still presses it */
+        ASSERT_TRUE(f.window.firstResponder == f.focused);
+        ASSERT_TRUE(gtk_focus_in(f.focused));
+        ASSERT_TRUE(!gtk_focus_in(f.button));
+    }
+    [f.window orderOut:nil];
+}
+
+static void test_other_push_controls_do_not_take_the_focus(void) {
+    [NSApplication sharedApplication];
+    NSButton *check = [NSButton checkboxWithTitle:@"Check" target:nil action:nil];
+    NSButton *radio = [NSButton radioButtonWithTitle:@"Radio" target:nil action:nil];
+    NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 100, 24) pullsDown:NO];
+    [popup addItemWithTitle:@"One"];
+    NSSegmentedControl *segs = [NSSegmentedControl segmentedControlWithLabels:@[ @"A", @"B" ]
+                                                                 trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                                       target:nil action:nil];
+    NSSlider *slider = [NSSlider sliderWithValue:5 minValue:0 maxValue:10 target:nil action:nil];
+    for (NSView *v in @[ check, radio, popup, slider ]) {
+        ASSERT_TRUE(!gtk_can_take_focus(v));
+    }
+    GtkWidget *segment = _cr_gtk_test_find_type([segs _gtkWidget], GTK_TYPE_TOGGLE_BUTTON);
+    ASSERT_TRUE(segment != NULL);
+    ASSERT_TRUE(!widget_focusable(segment));
+    NSWindow *win = make_window(@[ check, radio, popup, segs, slider ]);
+    ASSERT_TRUE([win makeFirstResponder:nil]);
+    for (int i = 0; i < 6; i++) {
+        [win selectNextKeyView:nil];
+        ASSERT_TRUE(win.firstResponder == nil || ![win.firstResponder isKindOfClass:[NSControl class]] ||
+                    [win.firstResponder isKindOfClass:[NSTextField class]]);
+        ASSERT_TRUE(win.firstResponder != check && win.firstResponder != radio && win.firstResponder != popup &&
+                    win.firstResponder != slider && win.firstResponder != segs);
+    }
+    [win orderOut:nil];
+}
+
+static void test_buttons_are_not_tab_stops_and_a_text_field_is(void) {
+    CFFixture f = fixture();
+    ASSERT_TRUE([f.window makeFirstResponder:f.focused]);
+    pump(20);
+    for (int i = 0; i < 6; i++) {
+        [f.window selectNextKeyView:nil];
+        ASSERT_TRUE(f.window.firstResponder != f.button);
+    }
+    /* the text field is a stop */
+    ASSERT_TRUE([f.window makeFirstResponder:f.focused]);
+    BOOL reached = NO;
+    for (int i = 0; i < 6 && !reached; i++) {
+        [f.window selectNextKeyView:nil];
+        reached = f.window.firstResponder == f.field;
+    }
+    ASSERT_TRUE(reached);
+    [f.window orderOut:nil];
+}
+
+static void test_make_first_responder_still_focuses_a_button(void) {
+    CFFixture f = fixture();
+    ASSERT_TRUE([f.window makeFirstResponder:f.button]);
+    ASSERT_TRUE(f.window.firstResponder == f.button);
+    ASSERT_TRUE(gtk_focus_in(f.button));
+    ASSERT_TRUE(!gtk_can_take_focus(f.button)); /* still not a Tab stop afterwards */
+    [f.window orderOut:nil];
+}
+
+static void test_a_button_subclass_which_accepts_the_first_responder_is_focusable(void) {
+    [NSApplication sharedApplication];
+    CFFocusButton *b = [CFFocusButton buttonWithTitle:@"Opt in" target:nil action:nil];
+    CFFocusView *v = [[CFFocusView alloc] initWithFrame:NSMakeRect(0, 100, 100, 50)];
+    b.frame = NSMakeRect(0, 0, 100, 30);
+    ASSERT_TRUE(gtk_can_take_focus(b));
+    NSWindow *win = make_window(@[ v, b ]);
+    CFTarget *t = [CFTarget new];
+    b.target = t;
+    b.action = @selector(act:);
+    ASSERT_TRUE([win makeFirstResponder:v]);
+    BOOL reached = NO;
+    for (int i = 0; i < 4 && !reached; i++) {
+        [win selectNextKeyView:nil];
+        reached = win.firstResponder == b;
+    }
+    ASSERT_TRUE(reached);
+#if CR_GTK == 3
+    /* Space and Return on the focused button press it */
+    GtkWidget *w = _cr_gtk_toplevel([b _gtkWidget]);
+    _cr_gtk_test_window_key(w, GDK_KEY_space, 65, 0);
+    pump(100);
+    ASSERT_EQ(t.actions, 1);
+    _cr_gtk_test_window_key(w, GDK_KEY_Return, 36, 0);
+    pump(100);
+    ASSERT_EQ(t.actions, 2);
+#endif
+    [win orderOut:nil];
+}
+
+static void test_click_on_a_text_field_takes_the_focus(void) {
+    CFFixture f = fixture();
+    ASSERT_TRUE([f.window makeFirstResponder:f.focused]);
+    pump(20);
+    if (click_view(f.field)) {
+        ASSERT_TRUE(gtk_focus_in(f.field));
+        ASSERT_TRUE(f.window.firstResponder != f.focused);
+    } else {
+        ASSERT_TRUE([f.window makeFirstResponder:f.field]); /* GTK 4: the native entry is clicked by GTK itself */
+        ASSERT_TRUE(gtk_focus_in(f.field));
+    }
+    [f.window orderOut:nil];
+}
+
+void run_click_focus_tests(void) {
+    RUN_TEST(test_click_on_a_plain_view_keeps_the_first_responder);
+    RUN_TEST(test_click_on_a_plain_view_does_not_take_the_focus_from_nothing);
+    RUN_TEST(test_click_on_a_view_which_accepts_the_first_responder_takes_it);
+    RUN_TEST(test_a_plain_view_is_not_a_tab_stop);
+    RUN_TEST(test_click_on_a_button_keeps_the_first_responder);
+    RUN_TEST(test_other_push_controls_do_not_take_the_focus);
+    RUN_TEST(test_buttons_are_not_tab_stops_and_a_text_field_is);
+    RUN_TEST(test_make_first_responder_still_focuses_a_button);
+    RUN_TEST(test_a_button_subclass_which_accepts_the_first_responder_is_focusable);
+    RUN_TEST(test_click_on_a_text_field_takes_the_focus);
+}

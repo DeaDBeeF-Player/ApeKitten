@@ -2969,6 +2969,9 @@ static NSString *focus_log_take(void) {
 @property (nonatomic, copy) NSString *logName;
 @end
 @implementation TestLogButton
+/* a button which opts in to the keyboard focus (a plain NSButton is neither clicked into focus nor a Tab stop: see the
+   suite clickfocus) */
+- (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)becomeFirstResponder { [g_focus_log addObject:[@"become " stringByAppendingString:_logName]]; return [super becomeFirstResponder]; }
 - (BOOL)resignFirstResponder { [g_focus_log addObject:[@"resign " stringByAppendingString:_logName]]; return [super resignFirstResponder]; }
 @end
@@ -4087,7 +4090,7 @@ static void test_window_key_equivalents_and_default_buttons(void) {
     ASSERT_EQ(target.okCount, 1);
 
     /* a focused button has its own Return; Escape is still the window's */
-    gtk_widget_grab_focus([cancel _gtkWidget]);
+    [window makeFirstResponder:cancel]; /* a plain button is not focusable for GTK itself, the program can still do it */
     ASSERT_TRUE(!_cr_gtk_test_window_key(win, GDK_KEY_Return, 36, 0));
     ASSERT_EQ(target.okCount, 1);
     pump_events(100); /* the focused button's own press (GTK 3 shows it pressed for a quarter of a second) */
