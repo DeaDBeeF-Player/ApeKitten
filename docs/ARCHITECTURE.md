@@ -20,6 +20,8 @@ swift/                    Swift programs using ApeKitten with the stock toolchai
                           (swift/modules/*.apinotes, how the importer sees the headers), overlays of
                           Foundation, ObjectiveC and AppKit, examples (swift/README.md); docker/swift-test.sh
                           (RUNTIME=gnustep), docker/swift-test-apple.sh (RUNTIME=apple)
+tools/swift-apinotes/     gen_apinotes.py generates swift/modules/*.apinotes from the SDK headers on macOS,
+                          diff_interface.py compares the Swift interface with macOS (README.md)
 ApeKitten/
   Foundation/             Foundation (GLib/GIO only; no GTK, no AppKit)
   CoreGraphics/           CGContext/CGImage on Cairo

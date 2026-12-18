@@ -76,13 +76,13 @@ print("token set:", g.token != nil)
 
 // 3. overrides which Objective-C code calls: description (NSArray joins the descriptions of its elements, super is
 // NSObject's), isEqual: (containsObject:), copy (initWithArray:copyItems:)
-let array = NSArray(object: g)!
-let joined = string(array.componentsJoined(by: nsstring(", "))!)
+let array = NSArray(object: g)
+let joined = string(array.componentsJoined(by: nsstring(", ")))
 print("description:", joined.hasPrefix("Greeter(counter 7) over <_TtC4main7Greeter: 0x"))
 let other = Greeter()
 print("isEqual: from Objective-C:", array.contains(other), "hash:", g.hash())
 let copies = NSArray(array: array, copyItems: true)
-print("copy from Objective-C:", copyCount, copies?.count ?? -1)
+print("copy from Objective-C:", copyCount, copies.count)
 
 // 4. deinit: a Swift scope, an Objective-C container (the last reference is released by the Objective-C code)
 autoreleasepool {
@@ -124,7 +124,7 @@ autoreleasepool {
     let closure = { plain.value + copy.count }
     print("native Swift class:", closure())
     // handed to Objective-C code and back: counted by swift_retain, not in the side table
-    let holder = NSArray(object: plain)!
+    let holder = NSArray(object: plain)
     print("held by an NSArray:", holder.count)
 }
 print("deinit count at the end:", deinitCount)

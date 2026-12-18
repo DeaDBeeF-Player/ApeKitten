@@ -29,6 +29,7 @@ Read the relevant docs before making architectural or toolchain changes:
 - [Architecture & Design](docs/ARCHITECTURE.md)
 - [Linux / Docker Build Environment](docs/DOCKER.md)
 - [Development Workflow & Agent Guide](docs/DEVELOPMENT.md)
+- [Swift on ApeKitten](docs/SWIFT.md) (stock Swift toolchain, the two runtimes, API notes)
 - [Debugging aids](docs/DEBUGGING.md) (widget tree dump, `APEKITTEN_DUMP_TREE`)
 
 ## Working Conventions

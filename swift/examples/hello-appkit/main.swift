@@ -52,7 +52,7 @@ let controller = Controller()
 app.delegate = controller
 
 let title = "Click".withCString { NSString(utf8String: $0)! }
-let button = NSButton(title: title, target: controller, action: #selector(Controller.clicked(_:)))!
+let button = NSButton(title: title, target: controller, action: #selector(Controller.clicked(_:)))
 button.performClick(nil)
 button.performClick(nil)
 

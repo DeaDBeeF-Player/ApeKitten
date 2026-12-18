@@ -50,9 +50,11 @@ knows.
 
 ## Conventions
 
-- The importer renames the way it does for Swift 3 and later: `NSString(utf8String:)`, `.uppercase`, `.length`. A
-  factory method with `instancetype` becomes an initializer, which is failable here: `NSArray(object: x)!` (only
-  `init` and the few initializers in `swift/modules/*.apinotes` are not: `Greeter()`, `NSBezierPath()`).
+- The importer renames the way it does for Swift 3 and later: `NSString(utf8String:)`, `.uppercased`, `.length`. A
+  factory method with `instancetype` becomes an initializer. The headers have no nullability, so the API notes
+  (generated from the SDK, see "API notes" below) say which results and parameters are not optional: `NSArray(object: x)`,
+  `NSButton(title:target:action:)`, `Greeter()`; what the notes do not cover is still an optional (`!`): ApeKitten's own
+  methods, and everything whose selector differs from Apple's.
 - The implicit conversion of a `String` to a `const char *` argument does not compile (the standard library of the
   Linux toolchain has no support for it with interop on): use `withCString`.
 - An Objective-C method which returns `id` cannot be called from Swift: it is imported as `Any?`, and the compiler
@@ -153,26 +155,35 @@ The headers have no `NS_SWIFT_NAME`, `NS_ENUM` attributes or nullability, so the
 macOS. It is fixed without editing the headers, in this order:
 
 1. **API notes** (`swift/modules/Foundation.apinotes`, `AppKit.apinotes`: clang reads `<Module>.apinotes` next to the
-   module map). `NSObject.init` and `initWithFrame:`/`initWithContentRect:...` are non-optional (`NSBezierPath()`),
-   `NSApp` is non-optional; the enums `NSApplicationActivationPolicy`, `NSBackingStoreType` and
-   `NSUserInterfaceLayoutOrientation` are Swift enums (`.regular`, `.buffered`, `.vertical`; the `NS_ENUM` macro of
-   ApeKitten has no `enum_extensibility` attribute); `NSWindowStyleMask` (a `typedef NSUInteger`) is a struct
-   wrapper; `NSViewNoIntrinsicMetric` is `NSView.noIntrinsicMetric`; `constraint(equalToConstant:)` and the other
-   `NSLayoutAnchor` method names; the delegate method `applicationShouldTerminateAfterLastWindowClosed(_:)`; the
-   macOS-only names are kept apart from the imported ones with `SwiftPrivate` (`__shared()`, `NSWindow.__title`).
+   module map). They are generated: `python3 -I tools/swift-apinotes/gen_apinotes.py` on a Mac reads the headers and
+   the notes of the Xcode SDK and ApeKitten's headers, matches the declarations by name and selector, and writes
+   `swift/modules/generated/<Module>.apinotes` (nullability of results, parameters and properties, Swift names such as
+   `constraint(equalTo:)`, `activate(ignoringOtherApps:)`, `NSView.noIntrinsicMetric`, renamed classes (`Timer`),
+   `EnumKind` of the enums (`.regular`, `.buffered`, `.vertical`; the `NS_ENUM` macro of ApeKitten has no
+   `enum_extensibility` attribute), `nonswift` availability, designated initializers). The hand-written exceptions are
+   in `swift/modules/<Module>.overrides.yaml` (`NSWindowStyleMask`, a `typedef NSUInteger` which is a struct wrapper
+   named `NSWindow.StyleMask`; `NSApp` non-optional; the macOS-only names which are kept apart from the imported ones
+   with `SwiftPrivate`: `__shared()`, `NSWindow.__title`), merged over the generated file into
+   `swift/modules/<Module>.apinotes` (`python3 -I tools/swift-apinotes/gen_apinotes.py --merge`, needs no SDK; `make
+   swift-apinotes-check` is a prerequisite of `swift-test`). To add an exception, edit the overrides and merge; to see
+   what the generator matched and what not, read `build/swift-apinotes-report.txt`. Details, the behaviour of clang for
+   notes which do not match, and what is not covered: `tools/swift-apinotes/README.md`. Whether the interface is the
+   same as on macOS: `python3 -I tools/swift-apinotes/diff_interface.py` (symbol graphs of both sides).
 2. **Overlay** (`swift/overlay`) for what notes cannot express: `Notification` (a typealias of `NSNotification`),
    `NSRect(x:y:width:height:)`, `.zero` of `NSRect`/`NSPoint`/`NSSize`, `import Foundation` re-exports ObjectiveC
    (`#selector`), `NSApplication.shared` (a class property), `activate(ignoringOtherApps:)`, `NSWindowStyleMask` as an
-   `OptionSet` with `.titled`, `.closable`, `.miniaturizable`, `.resizable`, and `NSWindow.title` as a `String`.
+   `OptionSet` with `.titled`, `.closable`, `.miniaturizable`, `.resizable`, and `NSWindow.title` as a `String`. (`activate(ignoringOtherApps:)` is the name of the generated notes.)
 3. Header edits: none.
 
 The `swiftc` module cache does not notice a changed `.apinotes` file: the Makefile empties
 `build/.../swift/modcache` when one changes (when calling `swiftc` by hand use `-module-cache-path` with a fresh one).
 
 Still different from macOS: there is no bridging of `String`/`NSString` (only `NSWindow.title` was done by hand; every
-other `NSString` property, such as `NSTextField.stringValue`, is an `NSString`), the other enums and option sets of AppKit still import as loose constants or
-structs (`NSEventModifierFlags`, `NSTableViewStyle`... not reviewed), most initializers and returns are still
-optional (only the ones in the notes are not), and `id` returns are still unusable (see
+other `NSString` property, such as `NSTextField.stringValue`, is an `NSString`), the enums which ApeKitten declares as
+a `typedef NSUInteger` with loose constants instead of `NS_ENUM`/`NS_OPTIONS` (7, listed in the report of the
+generator; `NSWindowStyleMask` is handled by hand) are not enums, the parameters which ApeKitten declares as `NSInteger`
+or `id` where Apple has an enum or a class are not (`addSubview(_:positioned:relativeTo:)`), the members ApeKitten does
+not declare or declares with another selector are missing or optional, and `id` returns are still unusable (see
 `docs/plans/swift-id-returns.md`; the sample uses none). The window is 24 points higher than on macOS (480x224 for a
 480x200 content request).
 

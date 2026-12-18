@@ -7,4 +7,4 @@ let reference = Date(timeIntervalSinceReferenceDate: 0)
 print("Date from swift-foundation:", reference.timeIntervalSince1970)
 
 let greeting = "hello from ApeKitten".withCString { NSString(utf8String: $0)! }
-print("NSString from ApeKitten Foundation:", String(cString: greeting.uppercase.utf8String), greeting.length)
+print("NSString from ApeKitten Foundation:", String(cString: greeting.uppercased.utf8String), greeting.length)

@@ -14,21 +14,16 @@ extension NSApplication {
     public static var shared: NSApplication {
         __shared()
     }
-
-    // macOS 14 name of `activateIgnoringOtherApps:`
-    public func activate(ignoringOtherApps flag: Bool) {
-        activateIgnoringOtherApps(flag)
-    }
 }
 
 // NSWindowStyleMask is a typedef of NSUInteger with constants in the headers, which the API notes turn into a struct
-// with a rawValue; on macOS it is an option set.
-extension NSWindowStyleMask: OptionSet {
-    public static var borderless: NSWindowStyleMask { NSWindowStyleMask(rawValue: 0) }
-    public static var titled: NSWindowStyleMask { NSWindowStyleMask(rawValue: 1 << 0) }
-    public static var closable: NSWindowStyleMask { NSWindowStyleMask(rawValue: 1 << 1) }
-    public static var miniaturizable: NSWindowStyleMask { NSWindowStyleMask(rawValue: 1 << 2) }
-    public static var resizable: NSWindowStyleMask { NSWindowStyleMask(rawValue: 1 << 3) }
+// with a rawValue named `NSWindow.StyleMask` (as on macOS, where it is an option set).
+extension NSWindow.StyleMask: OptionSet {
+    public static var borderless: NSWindow.StyleMask { NSWindow.StyleMask(rawValue: 0) }
+    public static var titled: NSWindow.StyleMask { NSWindow.StyleMask(rawValue: 1 << 0) }
+    public static var closable: NSWindow.StyleMask { NSWindow.StyleMask(rawValue: 1 << 1) }
+    public static var miniaturizable: NSWindow.StyleMask { NSWindow.StyleMask(rawValue: 1 << 2) }
+    public static var resizable: NSWindow.StyleMask { NSWindow.StyleMask(rawValue: 1 << 3) }
 }
 
 // Strings: nothing bridges `String` and `NSString` here (the standard library of the Linux toolchain has no
@@ -37,11 +32,10 @@ extension NSWindowStyleMask: OptionSet {
 extension NSWindow {
     public var title: String {
         get {
-            guard let s = __title else { return "" }
-            return String(cString: s.utf8String)
+            return String(cString: __title.utf8String)
         }
         set {
-            newValue.withCString { __title = NSString(utf8String: $0) }
+            newValue.withCString { __title = NSString(utf8String: $0)! }
         }
     }
 }
