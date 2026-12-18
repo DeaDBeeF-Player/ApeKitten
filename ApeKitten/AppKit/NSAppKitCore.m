@@ -168,7 +168,8 @@ BOOL g_cr_mouse_unhandled = NO;
 /* --- NSButton (GTK4 GtkButton / GtkCheckButton) --- */
 
 static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
-    (void)w;
+    /* A radio button which is switched off, because another one of its group was selected, does nothing */
+    if (g_object_get_data(G_OBJECT(w), "cr-is-radio") && !_cr_gtk_check_get_active(w)) return;
     NSButton *btn = (__bridge NSButton *)user_data;
     id target = btn.target;
     SEL action = btn.action;
@@ -187,6 +188,8 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
 @interface NSButton () {
 @public
     BOOL _isCheckbox;
+    BOOL _isRadio;        /* a checkbox of the type NSButtonTypeRadio: exclusive with the radio buttons of its group */
+    BOOL _radioGrouped;   /* it was put into the group of another radio button */
     NSString *_title;
     NSImage *_image;
     NSControlStateValue _state;
@@ -263,7 +266,57 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
 }
 
 + (instancetype)radioButtonWithTitle:(NSString *)title target:(id)target action:(SEL)action {
-    return [self checkboxWithTitle:title target:target action:action];
+    NSButton *b = [self alloc];
+    b->_isRadio = YES; /* before the widget is made */
+    b = [b _initAsCheckbox];
+    b.title = title;
+    b.target = target;
+    b.action = action;
+    return b;
+}
+
+/* The radio buttons of one superview which have the same action and target are exclusive: selecting one switches the
+   others off (AppKit). GTK does that with a group (see _cr_gtk_radio_*); the group follows the superview, the action
+   and the target, which are known only after the button is made. */
+- (void)_updateRadioGroup {
+    if (!_isRadio || !_gtkWidget) return;
+    NSButton *leader = nil;
+    if (_superview && self.action) {
+        for (NSView *o in _superview->_subviews) {
+            if (o == self || ![o isKindOfClass:[NSButton class]]) continue;
+            NSButton *b = (NSButton *)o;
+            if (b->_isRadio && b->_gtkWidget && b.action == self.action && b.target == self.target) {
+                leader = b;
+                break;
+            }
+        }
+    }
+    if (!leader && !_radioGrouped) return;
+    /* joining a group switches the button on again if it was on, which is not a click */
+    g_signal_handlers_block_by_func(_gtkWidget, (gpointer)_cr_button_clicked_cb, (__bridge void *)self);
+    _cr_gtk_radio_join(_gtkWidget, leader ? leader->_gtkWidget : NULL);
+    g_signal_handlers_unblock_by_func(_gtkWidget, (gpointer)_cr_button_clicked_cb, (__bridge void *)self);
+    _radioGrouped = (leader != nil);
+}
+
+- (void)_setSuperview:(NSView *)sv {
+    [super _setSuperview:sv];
+    [self _updateRadioGroup];
+}
+
+- (void)removeFromSuperview {
+    [super removeFromSuperview];
+    [self _updateRadioGroup];
+}
+
+- (void)setTarget:(id)target {
+    [super setTarget:target];
+    [self _updateRadioGroup];
+}
+
+- (void)setAction:(SEL)action {
+    [super setAction:action];
+    [self _updateRadioGroup];
 }
 
 - (instancetype)_initAsCheckbox {
@@ -322,7 +375,8 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
 
 - (GtkWidget *)_createGtkWidget {
     if (_isCheckbox) {
-        GtkWidget *cb = gtk_check_button_new();
+        GtkWidget *cb = _isRadio ? _cr_gtk_radio_new() : gtk_check_button_new();
+        if (_isRadio) g_object_set_data(G_OBJECT(cb), "cr-is-radio", GINT_TO_POINTER(1));
         [self _setCheckboxTitle:"" onWidget:cb];
         g_signal_connect(cb, "toggled", G_CALLBACK(_cr_button_clicked_cb), (__bridge void *)self);
         return cb;
@@ -333,8 +387,12 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
 }
 
 - (void)setButtonType:(NSButtonType)type {
-    if ((type == NSButtonTypeSwitch || type == NSButtonTypeRadio) && !_isCheckbox) {
+    BOOL radio = (type == NSButtonTypeRadio);
+    if ((type == NSButtonTypeSwitch || radio) && (!_isCheckbox || _isRadio != radio)) {
+        _state = [self state]; /* what the old widget shows */
         _isCheckbox = YES;
+        _isRadio = radio;
+        _radioGrouped = NO;
         if (_gtkWidget) {
             g_signal_handlers_disconnect_by_data(_gtkWidget, (__bridge void *)self);
             g_object_set_data(G_OBJECT(_gtkWidget), "cr-nsview", NULL);
@@ -346,9 +404,11 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
         if (_title) {
             [self _setCheckboxTitle:[_title UTF8String] onWidget:_gtkWidget];
         }
-        _cr_gtk_check_set_active(_gtkWidget, _state == NSControlStateValueOn);
+        if (_isRadio) _cr_gtk_radio_set_active(_gtkWidget, _state == NSControlStateValueOn);
+        else _cr_gtk_check_set_active(_gtkWidget, _state == NSControlStateValueOn);
         gtk_widget_set_sensitive(_gtkWidget, self.isEnabled ? TRUE : FALSE);
         [self _applyFont]; /* a new widget */
+        [self _updateRadioGroup];
     }
 }
 
@@ -398,7 +458,8 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
     _state = state;
     if (_gtkWidget && _isCheckbox) {
         g_signal_handlers_block_by_func(_gtkWidget, (gpointer)_cr_button_clicked_cb, (__bridge void *)self);
-        _cr_gtk_check_set_active(_gtkWidget, state == NSControlStateValueOn);
+        if (_isRadio) _cr_gtk_radio_set_active(_gtkWidget, state == NSControlStateValueOn);
+        else _cr_gtk_check_set_active(_gtkWidget, state == NSControlStateValueOn);
         g_signal_handlers_unblock_by_func(_gtkWidget, (gpointer)_cr_button_clicked_cb, (__bridge void *)self);
     }
 }

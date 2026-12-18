@@ -906,6 +906,72 @@ static inline void _cr_gtk_check_set_active(GtkWidget *check, gboolean active) {
 #endif
 }
 
+/* Radio buttons which are exclusive in a group (the buttons of one superview which have the same action and target).
+   GTK 4: check buttons which are in a group (also what gives them the round look); none selected is possible.
+   GTK 3: GtkRadioButton, whose group always has exactly one active button, and a new one is active alone. "None
+   selected" needs one more button in the group which nobody sees (not shown, in no container): each radio button holds
+   a reference to the one of the group it is in, the group keeps it as long as one of them is there, and it is the
+   active one when no real button is. Nothing of that shows to the caller. */
+#if CR_GTK == 3
+/* The button of the group of radio which stands for "none selected" */
+static inline GtkWidget *_cr_gtk_radio_none_of_group(GtkWidget *radio) {
+    for (GSList *l = gtk_radio_button_get_group(GTK_RADIO_BUTTON(radio)); l; l = l->next) {
+        if (g_object_get_data(G_OBJECT(l->data), "cr-radio-none")) return GTK_WIDGET(l->data);
+    }
+    return NULL;
+}
+
+/* radio alone in a group: with a new "none" button, which is active */
+static inline void _cr_gtk_radio_own_group(GtkWidget *radio) {
+    GtkWidget *none = g_object_ref_sink(gtk_radio_button_new(NULL));
+    g_object_set_data(G_OBJECT(none), "cr-radio-none", GINT_TO_POINTER(1));
+    gtk_radio_button_join_group(GTK_RADIO_BUTTON(radio), NULL);
+    gtk_radio_button_join_group(GTK_RADIO_BUTTON(radio), GTK_RADIO_BUTTON(none)); /* the radio button is off now */
+    g_object_set_data_full(G_OBJECT(radio), "cr-radio-none-ref", none, g_object_unref);
+}
+
+static inline GtkWidget *_cr_gtk_radio_new(void) {
+    GtkWidget *radio = gtk_radio_button_new(NULL);
+    _cr_gtk_radio_own_group(radio);
+    return radio;
+}
+
+static inline void _cr_gtk_radio_set_active(GtkWidget *radio, gboolean active) {
+    if (active) {
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(radio), TRUE);
+    } else if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(radio))) {
+        GtkWidget *none = _cr_gtk_radio_none_of_group(radio);
+        if (none) gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(none), TRUE);
+    }
+}
+
+/* Puts the radio button in the group of leader, or (NULL) back in a group of its own. The state it had stays. */
+static inline void _cr_gtk_radio_join(GtkWidget *radio, GtkWidget *leader) {
+    gboolean was = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(radio));
+    if (leader && g_slist_find(gtk_radio_button_get_group(GTK_RADIO_BUTTON(leader)), radio)) return; /* already there */
+    if (leader) {
+        GtkWidget *none = _cr_gtk_radio_none_of_group(leader);
+        gtk_radio_button_join_group(GTK_RADIO_BUTTON(radio), GTK_RADIO_BUTTON(leader));
+        if (none) g_object_set_data_full(G_OBJECT(radio), "cr-radio-none-ref", g_object_ref(none), g_object_unref);
+    } else {
+        _cr_gtk_radio_own_group(radio);
+    }
+    if (was) gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(radio), TRUE);
+}
+#else
+static inline GtkWidget *_cr_gtk_radio_new(void) {
+    return gtk_check_button_new();
+}
+
+static inline void _cr_gtk_radio_set_active(GtkWidget *radio, gboolean active) {
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(radio), active);
+}
+
+static inline void _cr_gtk_radio_join(GtkWidget *radio, GtkWidget *leader) {
+    gtk_check_button_set_group(GTK_CHECK_BUTTON(radio), leader ? GTK_CHECK_BUTTON(leader) : NULL);
+}
+#endif
+
 /* --- Pointer, clipboard, clipping --- */
 
 /* The modifier keys and mouse buttons of a device of the default seat (GTK 3: the keymap for the keyboard, the
