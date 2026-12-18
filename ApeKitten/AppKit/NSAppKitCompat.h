@@ -124,11 +124,6 @@ typedef NS_ENUM(NSInteger, NSTableViewStyle) {
     NSTableViewStyleInset = 2
 };
 
-typedef NS_ENUM(NSUInteger, NSTableViewDropOperation) {
-    NSTableViewDropOn = 0,
-    NSTableViewDropAbove = 1
-};
-
 typedef NS_OPTIONS(NSUInteger, NSTableViewAnimationOptions) {
     NSTableViewAnimationEffectNone = 0,
     NSTableViewAnimationSlideUp = 0x10,

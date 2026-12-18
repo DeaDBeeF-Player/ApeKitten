@@ -18,6 +18,48 @@
 - (void)_fillIfLastColumn:(GtkWidget *)widget index:(NSUInteger)index;
 @end
 
+/* Drag and drop of a table or an outline (see "Drag and drop" in -[NSTableView ...] below). The outline overrides the
+   hooks which know about items instead of rows. */
+@interface NSTableView (CRDnd)
+- (void)_dndPressedAtY:(double)y;
+- (void)_dndMovedByX:(double)dx y:(double)dy;
+- (NSDraggingSession *)_dndBeginDragForRows:(NSIndexSet *)rows;
+- (NSArray<NSDraggingItem *> *)_dndItemsForRows:(NSIndexSet *)rows;
+- (id)_dndDataSource;
+- (BOOL)_dndHasWriters;
+- (id<NSPasteboardWriting>)_dndWriterForRow:(NSInteger)row;
+- (BOOL)_dndLegacyWriteRows:(NSIndexSet *)rows toPasteboard:(NSPasteboard *)pb;
+- (void)_dndSession:(NSDraggingSession *)session willBeginAtPoint:(NSPoint)p rows:(NSIndexSet *)rows;
+- (void)_dndSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)p operation:(NSDragOperation)op;
+- (BOOL)_dndHasDropMethods;
+- (void)_dndProposeForRow:(NSInteger)row fraction:(CGFloat)f;
+- (NSDragOperation)_dndCallValidate:(id<NSDraggingInfo>)info;
+- (BOOL)_dndCallAccept:(id<NSDraggingInfo>)info;
+- (void)_dndHighlightProposal;
+- (NSDragOperation)_dndUpdate:(id<NSDraggingInfo>)info;
+- (void)_dndClear;
+- (void)_dndShowRow:(NSInteger)row kind:(int)kind;
+@end
+
+/* the private start of the GDK drag of a view (NSView.m) */
+@interface NSView (CRDndStart)
+- (void)_startGdkDragForSession:(NSDraggingSession *)session source:(id<NSDraggingSource>)source
+                          items:(NSArray<NSDraggingItem *> *)items event:(NSEvent *)event;
+@end
+
+/* kinds of drop feedback of a row */
+enum { CRDropNone = 0, CRDropOnRow = 1, CRDropAboveRow = 2, CRDropBelowRow = 3, CRDropWholeTable = 4 };
+
+static void _cr_table_drag_begin_cb(GtkGestureDrag *g, double x, double y, gpointer ud) {
+    (void)g; (void)x;
+    [(__bridge NSTableView *)ud _dndPressedAtY:y];
+}
+
+static void _cr_table_drag_update_cb(GtkGestureDrag *g, double dx, double dy, gpointer ud) {
+    (void)g;
+    [(__bridge NSTableView *)ud _dndMovedByX:dx y:dy];
+}
+
 @implementation NSTableColumn {
     __weak NSTableView *_table; /* the table the column is in, which lays its title and cells out again on a change */
 }
@@ -218,6 +260,16 @@ static gboolean _cr_table_refresh_values_cb(gpointer user_data) {
     BOOL _reloadScheduled;
     BOOL _refreshScheduled;
     NSIndexSet *_pendingSelection;
+    /* drag and drop */
+    NSDragOperation _dragMaskLocal, _dragMaskRemote;
+    BOOL _dragMaskLocalSet, _dragMaskRemoteSet;
+    NSInteger _dropRow;                      /* the target a drop proposes (retargeted by setDropRow:dropOperation:) */
+    NSTableViewDropOperation _dropOperation;
+    BOOL _dropValidated;                     /* the last draggingUpdated: validated a target */
+    NSDragOperation _lastDropOp;
+    NSInteger _hlRow;                        /* the row showing the drop feedback, and which one */
+    int _hlKind;
+    NSInteger _pressRow;                     /* the row a press began on, while it can still start a drag */
 }
 
 - (GtkWidget *)_createGtkWidget {
@@ -248,6 +300,12 @@ static gboolean _cr_table_refresh_values_cb(gpointer user_data) {
        touch a freed widget. */
     g_object_add_weak_pointer(G_OBJECT(_listBox), (gpointer *)&_listBox);
     _cr_gtk_box_append(vbox, _listBox);
+    /* A press and move on a row starts a drag of the rows when the data source can write them (it does nothing
+       otherwise); the press itself is left to the list for the selection. */
+    _pressRow = -1;
+    GtkGesture *dragGesture = _cr_gtk_add_drag(_listBox, GDK_BUTTON_PRIMARY, GTK_PHASE_CAPTURE);
+    g_signal_connect(dragGesture, "drag-begin", G_CALLBACK(_cr_table_drag_begin_cb), (__bridge void *)self);
+    g_signal_connect(dragGesture, "drag-update", G_CALLBACK(_cr_table_drag_update_cb), (__bridge void *)self);
     /* The rows are plain widgets: without this the table never hears of a secondary click (no context menu).
        A field being edited keeps its own text menu. */
     _CRViewForwardSecondaryClicks(self, _listBox);
@@ -735,8 +793,270 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
 - (NSInteger)clickedRow { return [self selectedRow]; }
 - (NSInteger)clickedColumn { return 0; }
 
+/* --- Drag and drop ---
+   Source: a press and a move on a row (a drag gesture on the list) starts a dragging session of the table's selected
+   rows when the data source can write them (-pasteboardWriterForRow: or the legacy -writeRowsWithIndexes:...). A press
+   on a row which is not selected drags that row alone. The table is the session's source.
+   Destination: the table is a drop site for the types it registered (registerForDraggedTypes:); the drop target comes
+   from the pointer: the middle of a row is "on" it, the edges are "above" it (the lower edge: above the next row), the
+   space after the last row is above the row after it. The data source validates (it may retarget with
+   -setDropRow:dropOperation:), the answer other than None shows the feedback (a CSS class on the row), and a drop calls
+   -acceptDrop:. */
+
 - (void)setDraggingSourceOperationMask:(NSDragOperation)mask forLocal:(BOOL)isLocal {
-    (void)mask; (void)isLocal;
+    if (isLocal) { _dragMaskLocal = mask; _dragMaskLocalSet = YES; }
+    else { _dragMaskRemote = mask; _dragMaskRemoteSet = YES; }
+}
+
+- (NSDragOperation)draggingSession:(NSDraggingSession *)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
+    (void)session;
+    if (context == NSDraggingContextWithinApplication) {
+        return _dragMaskLocalSet ? _dragMaskLocal : (NSDragOperation)(NSDragOperationCopy | NSDragOperationMove | NSDragOperationGeneric);
+    }
+    return _dragMaskRemoteSet ? _dragMaskRemote : NSDragOperationCopy;
+}
+
+- (void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)screenPoint operation:(NSDragOperation)operation {
+    [self _dndSession:session endedAtPoint:screenPoint operation:operation];
+}
+
+/* the hooks the outline overrides */
+- (id)_dndDataSource { return _dataSource; }
+
+- (BOOL)_dndHasWriters {
+    id ds = [self _dndDataSource];
+    return [ds respondsToSelector:@selector(tableView:pasteboardWriterForRow:)] ||
+           [ds respondsToSelector:@selector(tableView:writeRowsWithIndexes:toPasteboard:)];
+}
+
+- (id<NSPasteboardWriting>)_dndWriterForRow:(NSInteger)row {
+    id ds = [self _dndDataSource];
+    if (![ds respondsToSelector:@selector(tableView:pasteboardWriterForRow:)]) return nil;
+    return [ds tableView:self pasteboardWriterForRow:row];
+}
+
+- (BOOL)_dndLegacyWriteRows:(NSIndexSet *)rows toPasteboard:(NSPasteboard *)pb {
+    id ds = [self _dndDataSource];
+    if (![ds respondsToSelector:@selector(tableView:writeRowsWithIndexes:toPasteboard:)]) return NO;
+    return [ds tableView:self writeRowsWithIndexes:rows toPasteboard:pb];
+}
+
+- (void)_dndSession:(NSDraggingSession *)session willBeginAtPoint:(NSPoint)p rows:(NSIndexSet *)rows {
+    id ds = [self _dndDataSource];
+    if ([ds respondsToSelector:@selector(tableView:draggingSession:willBeginAtPoint:forRowIndexes:)]) {
+        [ds tableView:self draggingSession:session willBeginAtPoint:p forRowIndexes:rows];
+    }
+}
+
+- (void)_dndSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)p operation:(NSDragOperation)op {
+    id ds = [self _dndDataSource];
+    if ([ds respondsToSelector:@selector(tableView:draggingSession:endedAtPoint:operation:)]) {
+        [ds tableView:self draggingSession:session endedAtPoint:p operation:op];
+    }
+}
+
+- (BOOL)_dndHasDropMethods {
+    id ds = [self _dndDataSource];
+    return [ds respondsToSelector:@selector(tableView:validateDrop:proposedRow:proposedDropOperation:)];
+}
+
+/* the row is the one under the pointer and f where in it (0 top, 1 bottom); row -1: the table has no rows */
+- (void)_dndProposeForRow:(NSInteger)row fraction:(CGFloat)f {
+    if (row < 0) {
+        _dropRow = 0;
+        _dropOperation = NSTableViewDropAbove;
+    } else if (f < 0.25) {
+        _dropRow = row;
+        _dropOperation = NSTableViewDropAbove;
+    } else if (f > 0.75) {
+        _dropRow = row + 1;
+        _dropOperation = NSTableViewDropAbove;
+    } else {
+        _dropRow = row;
+        _dropOperation = NSTableViewDropOn;
+    }
+}
+
+- (NSDragOperation)_dndCallValidate:(id<NSDraggingInfo>)info {
+    id ds = [self _dndDataSource];
+    if (![self _dndHasDropMethods]) return NSDragOperationNone;
+    return [ds tableView:self validateDrop:info proposedRow:_dropRow proposedDropOperation:_dropOperation];
+}
+
+- (BOOL)_dndCallAccept:(id<NSDraggingInfo>)info {
+    id ds = [self _dndDataSource];
+    if (![ds respondsToSelector:@selector(tableView:acceptDrop:row:dropOperation:)]) return NO;
+    return [ds tableView:self acceptDrop:info row:_dropRow dropOperation:_dropOperation];
+}
+
+- (void)setDropRow:(NSInteger)row dropOperation:(NSTableViewDropOperation)dropOperation {
+    _dropRow = row;
+    _dropOperation = dropOperation;
+}
+
+/* The proposal of a point of the window: the row (-1: no rows) and where in it. NO when the table cannot say (not on
+   screen). */
+- (BOOL)_dndLocateWindowPoint:(NSPoint)wp row:(NSInteger *)row fraction:(CGFloat *)fraction {
+    if (!_listBox || !_gtkWidget || !gtk_widget_get_mapped(_listBox)) return NO;
+    NSPoint tp = [self convertPoint:wp fromView:nil];
+    double dx, dy;
+    if (!_cr_gtk_translate_point(_gtkWidget, _listBox, tp.x, tp.y, &dx, &dy)) return NO;
+    GtkListBoxRow *r = gtk_list_box_get_row_at_y(GTK_LIST_BOX(_listBox), (int)dy);
+    *row = -1;
+    *fraction = 0.5;
+    if (r) {
+        GdkRectangle b;
+        *row = (NSInteger)gtk_list_box_row_get_index(r);
+        if (_cr_gtk_bounds(GTK_WIDGET(r), _listBox, &b) && b.height > 0) *fraction = (dy - b.y) / b.height;
+    } else if (_rowCount > 0) {
+        *row = dy < 0 ? 0 : _rowCount - 1;
+        *fraction = dy < 0 ? 0.0 : 2.0; /* above the first row, or below the last one */
+    }
+    return YES;
+}
+
+- (void)_dndShowRow:(NSInteger)row kind:(int)kind {
+    if (!_listBox) return;
+    if (_hlKind != CRDropNone) {
+        if (_hlKind == CRDropWholeTable) {
+            _cr_gtk_remove_class(_listBox, "cr-drop-table");
+        } else {
+            GtkListBoxRow *old = gtk_list_box_get_row_at_index(GTK_LIST_BOX(_listBox), (int)_hlRow);
+            if (old) {
+                _cr_gtk_remove_class(GTK_WIDGET(old), "cr-drop-on");
+                _cr_gtk_remove_class(GTK_WIDGET(old), "cr-drop-above");
+                _cr_gtk_remove_class(GTK_WIDGET(old), "cr-drop-below");
+            }
+        }
+    }
+    _hlKind = CRDropNone;
+    if (kind == CRDropNone || _draggingDestinationFeedbackStyle == NSTableViewDraggingDestinationFeedbackStyleNone) return;
+    if (kind == CRDropWholeTable) {
+        _cr_gtk_add_class(_listBox, "cr-drop-table");
+    } else {
+        GtkListBoxRow *r = gtk_list_box_get_row_at_index(GTK_LIST_BOX(_listBox), (int)row);
+        if (!r) return;
+        _cr_gtk_add_class(GTK_WIDGET(r), kind == CRDropOnRow ? "cr-drop-on" : kind == CRDropAboveRow ? "cr-drop-above" : "cr-drop-below");
+    }
+    _hlRow = row;
+    _hlKind = kind;
+}
+
+/* the feedback of the current (retargeted) proposal */
+- (void)_dndHighlightProposal {
+    if (_dropOperation == NSTableViewDropOn) {
+        [self _dndShowRow:_dropRow kind:(_dropRow < 0 || _dropRow >= _rowCount) ? CRDropWholeTable : CRDropOnRow];
+    } else if (_rowCount == 0) {
+        [self _dndShowRow:-1 kind:CRDropWholeTable];
+    } else if (_dropRow >= _rowCount) {
+        [self _dndShowRow:_rowCount - 1 kind:CRDropBelowRow];
+    } else {
+        [self _dndShowRow:MAX(_dropRow, 0) kind:CRDropAboveRow];
+    }
+}
+
+- (void)_dndClear {
+    [self _dndShowRow:-1 kind:CRDropNone];
+    _dropValidated = NO;
+    _lastDropOp = NSDragOperationNone;
+}
+
+/* draggingEntered: and draggingUpdated:, and a drop that came without them: find the target, ask the data source */
+- (NSDragOperation)_dndUpdate:(id<NSDraggingInfo>)info {
+    NSInteger row;
+    CGFloat f;
+    _dropValidated = NO;
+    _lastDropOp = NSDragOperationNone;
+    if (![self _dndHasDropMethods] || ![self _dndLocateWindowPoint:info.draggingLocation row:&row fraction:&f]) {
+        [self _dndShowRow:-1 kind:CRDropNone];
+        return NSDragOperationNone;
+    }
+    [self _dndProposeForRow:row fraction:f];
+    NSDragOperation op = [self _dndCallValidate:info];
+    _lastDropOp = op;
+    if (op == NSDragOperationNone) {
+        [self _dndShowRow:-1 kind:CRDropNone];
+        return op;
+    }
+    _dropValidated = YES;
+    [self _dndHighlightProposal];
+    return op;
+}
+
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender { return [self _dndUpdate:sender]; }
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender { return [self _dndUpdate:sender]; }
+- (void)draggingExited:(id<NSDraggingInfo>)sender { (void)sender; [self _dndClear]; }
+
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)sender {
+    if (!_dropValidated) [self _dndUpdate:sender];
+    if (!_dropValidated) [self _dndClear];
+    return _dropValidated;
+}
+
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    if (!_dropValidated) [self _dndUpdate:sender];
+    BOOL ok = NO;
+    if (_dropValidated) ok = [self _dndCallAccept:sender];
+    [self _dndClear];
+    return ok;
+}
+
+- (void)concludeDragOperation:(id<NSDraggingInfo>)sender { (void)sender; [self _dndClear]; }
+
+/* A press on the list: a row which may start a drag */
+- (void)_dndPressedAtY:(double)y {
+    _pressRow = -1;
+    if (!_listBox || ![self _dndHasWriters]) return;
+    GtkListBoxRow *r = gtk_list_box_get_row_at_y(GTK_LIST_BOX(_listBox), (int)y);
+    if (r) _pressRow = (NSInteger)gtk_list_box_row_get_index(r);
+}
+
+/* The pointer moved with the button down: past the distance of a click, the drag starts */
+- (void)_dndMovedByX:(double)dx y:(double)dy {
+    if (_pressRow < 0 || dx * dx + dy * dy < 36.0) return;
+    NSInteger row = _pressRow;
+    _pressRow = -1;
+    NSIndexSet *selected = [self selectedRowIndexes];
+    NSIndexSet *rows = [selected containsIndex:(NSUInteger)row] ? selected : [NSIndexSet indexSetWithIndex:(NSUInteger)row];
+    if (rows != selected) [self selectRowIndexes:rows byExtendingSelection:NO];
+    [self _dndBeginDragForRows:rows];
+}
+
+/* Starts the drag of the rows: the writers' items (or what the legacy method put on the pasteboard) are on the drag
+   pasteboard, the drag itself starts where the toolkit allows it. Returns the session (nil: nothing to drag). */
+- (NSArray<NSDraggingItem *> *)_dndItemsForRows:(NSIndexSet *)rows {
+    NSMutableArray<NSDraggingItem *> *items = [NSMutableArray array];
+    if (rows.count == 0 || ![self _dndHasWriters]) return items;
+    for (NSUInteger r = rows.firstIndex; r != NSNotFound; r = [rows indexGreaterThanIndex:r]) {
+        id<NSPasteboardWriting> w = [self _dndWriterForRow:(NSInteger)r];
+        if (!w) continue;
+        NSDraggingItem *di = [[NSDraggingItem alloc] initWithPasteboardWriter:w];
+        GtkListBoxRow *row = _listBox ? gtk_list_box_get_row_at_index(GTK_LIST_BOX(_listBox), (int)r) : NULL;
+        GdkRectangle b;
+        if (row && _cr_gtk_bounds(GTK_WIDGET(row), _gtkWidget, &b)) {
+            [di setDraggingFrame:NSMakeRect(b.x, b.y, b.width, b.height) contents:nil];
+        }
+        [items addObject:di];
+    }
+    return items;
+}
+
+- (NSDraggingSession *)_dndBeginDragForRows:(NSIndexSet *)rows {
+    if (rows.count == 0 || ![self _dndHasWriters]) return nil;
+    NSArray<NSDraggingItem *> *items = [self _dndItemsForRows:rows];
+    NSDraggingSession *session = nil;
+    if (items.count > 0) {
+        session = [self beginDraggingSessionWithItems:items event:nil source:self];
+    } else {
+        /* the legacy way: the data source puts the rows on the drag pasteboard itself */
+        session = [[NSDraggingSession alloc] init];
+        [session.draggingPasteboard clearContents];
+        if (![self _dndLegacyWriteRows:rows toPasteboard:session.draggingPasteboard]) return nil;
+        session.draggingSource = self;
+        [self _startGdkDragForSession:session source:self items:@[] event:nil];
+    }
+    [self _dndSession:session willBeginAtPoint:[NSEvent mouseLocation] rows:rows];
+    return session;
 }
 - (void)moveRowAtIndex:(NSInteger)oldIndex toIndex:(NSInteger)newIndex {
     (void)oldIndex; (void)newIndex;
@@ -768,6 +1088,8 @@ static void _cr_outline_disclosure_cb(GtkWidget *button, gpointer user_data);
     NSMutableArray *_expandedItems;
     NSMutableArray *_visibleItems;   /* item for each row, in row order */
     NSMutableArray *_visibleParents; /* parent of each row's item; NSNull for top level */
+    id _dropItem;                    /* the drop target: an item and a place among its children, or on the item */
+    NSInteger _dropChildIndex;
 }
 
 @dynamic delegate;
@@ -864,6 +1186,157 @@ static void _cr_outline_disclosure_cb(GtkWidget *button, gpointer user_data);
     if (row < 0) return nil;
     id parent = _visibleParents[(NSUInteger)row];
     return parent == [NSNull null] ? nil : parent;
+}
+
+/* --- Drag and drop: the same as the table's, with items and places among the children of an item --- */
+
+- (id)_dndDataSource { return _outlineDataSource; }
+
+- (BOOL)_dndHasWriters {
+    id ds = _outlineDataSource;
+    return [ds respondsToSelector:@selector(outlineView:pasteboardWriterForItem:)] ||
+           [ds respondsToSelector:@selector(outlineView:writeItems:toPasteboard:)];
+}
+
+- (NSArray *)_dndItemsOfRows:(NSIndexSet *)rows {
+    NSMutableArray *items = [NSMutableArray array];
+    for (NSUInteger r = rows.firstIndex; r != NSNotFound; r = [rows indexGreaterThanIndex:r]) {
+        id item = [self itemAtRow:(NSInteger)r];
+        if (item) [items addObject:item];
+    }
+    return items;
+}
+
+- (id<NSPasteboardWriting>)_dndWriterForRow:(NSInteger)row {
+    id ds = _outlineDataSource;
+    id item = [self itemAtRow:row];
+    if (!item || ![ds respondsToSelector:@selector(outlineView:pasteboardWriterForItem:)]) return nil;
+    return [ds outlineView:self pasteboardWriterForItem:item];
+}
+
+- (BOOL)_dndLegacyWriteRows:(NSIndexSet *)rows toPasteboard:(NSPasteboard *)pb {
+    id ds = _outlineDataSource;
+    if (![ds respondsToSelector:@selector(outlineView:writeItems:toPasteboard:)]) return NO;
+    return [ds outlineView:self writeItems:[self _dndItemsOfRows:rows] toPasteboard:pb];
+}
+
+- (void)_dndSession:(NSDraggingSession *)session willBeginAtPoint:(NSPoint)p rows:(NSIndexSet *)rows {
+    id ds = _outlineDataSource;
+    if ([ds respondsToSelector:@selector(outlineView:draggingSession:willBeginAtPoint:forItems:)]) {
+        [ds outlineView:self draggingSession:session willBeginAtPoint:p forItems:[self _dndItemsOfRows:rows]];
+    }
+}
+
+- (void)_dndSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)p operation:(NSDragOperation)op {
+    id ds = _outlineDataSource;
+    if ([ds respondsToSelector:@selector(outlineView:draggingSession:endedAtPoint:operation:)]) {
+        [ds outlineView:self draggingSession:session endedAtPoint:p operation:op];
+    }
+}
+
+- (BOOL)_dndHasDropMethods {
+    return [_outlineDataSource respondsToSelector:@selector(outlineView:validateDrop:proposedItem:proposedChildIndex:)];
+}
+
+/* The place of the item of a row among the visible children of its parent */
+- (NSInteger)_dndSiblingIndexOfRow:(NSInteger)row {
+    id p = _visibleParents[(NSUInteger)row];
+    NSInteger k = 0;
+    for (NSInteger i = 0; i < row; i++) {
+        if (_visibleParents[(NSUInteger)i] == p) k++;
+    }
+    return k;
+}
+
+- (NSInteger)_dndChildCountOf:(id)parent {
+    id p = parent ?: (id)[NSNull null];
+    NSInteger n = 0;
+    for (id q in _visibleParents) {
+        if (q == p) n++;
+    }
+    return n;
+}
+
+- (void)_dndProposeForRow:(NSInteger)row fraction:(CGFloat)f {
+    if (row < 0 || (NSUInteger)row >= _visibleItems.count || f > 1.0) {
+        _dropItem = nil;
+        _dropChildIndex = [self _dndChildCountOf:nil];
+        return;
+    }
+    id item = _visibleItems[(NSUInteger)row];
+    id parent = _visibleParents[(NSUInteger)row];
+    if (parent == [NSNull null]) parent = nil;
+    NSInteger k = [self _dndSiblingIndexOfRow:row];
+    if (f < 0.25) {
+        _dropItem = parent;
+        _dropChildIndex = k;
+    } else if (f > 0.75) {
+        if ((NSUInteger)row + 1 < _visibleParents.count && _visibleParents[(NSUInteger)row + 1] == item) {
+            _dropItem = item; /* the item shows its children: below it is the first place among them */
+            _dropChildIndex = 0;
+        } else {
+            _dropItem = parent;
+            _dropChildIndex = k + 1;
+        }
+    } else {
+        _dropItem = item;
+        _dropChildIndex = NSOutlineViewDropOnItemIndex;
+    }
+}
+
+- (NSDragOperation)_dndCallValidate:(id<NSDraggingInfo>)info {
+    if (![self _dndHasDropMethods]) return NSDragOperationNone;
+    return [_outlineDataSource outlineView:self validateDrop:info proposedItem:_dropItem proposedChildIndex:_dropChildIndex];
+}
+
+- (BOOL)_dndCallAccept:(id<NSDraggingInfo>)info {
+    id ds = _outlineDataSource;
+    if (![ds respondsToSelector:@selector(outlineView:acceptDrop:item:childIndex:)]) return NO;
+    return [ds outlineView:self acceptDrop:info item:_dropItem childIndex:_dropChildIndex];
+}
+
+- (void)setDropItem:(id)item dropChildIndex:(NSInteger)index {
+    _dropItem = item;
+    _dropChildIndex = index;
+}
+
+/* Is the item of a row somewhere below `ancestor` (the root when nil) */
+- (BOOL)_dndRow:(NSInteger)row isBelow:(id)ancestor {
+    if (!ancestor) return YES;
+    id q = _visibleParents[(NSUInteger)row];
+    while (q && q != [NSNull null]) {
+        if (q == ancestor) return YES;
+        NSInteger pr = [self rowForItem:q];
+        if (pr < 0) return NO;
+        q = _visibleParents[(NSUInteger)pr];
+    }
+    return NO;
+}
+
+- (void)_dndHighlightProposal {
+    NSInteger count = (NSInteger)_visibleItems.count;
+    if (_dropChildIndex == NSOutlineViewDropOnItemIndex) {
+        NSInteger row = _dropItem ? [self rowForItem:_dropItem] : -1;
+        [self _dndShowRow:row kind:row < 0 ? CRDropWholeTable : CRDropOnRow];
+        return;
+    }
+    NSInteger rowOfParent = _dropItem ? [self rowForItem:_dropItem] : -1;
+    if (_dropItem && rowOfParent < 0) { /* a parent which is not shown */
+        [self _dndShowRow:-1 kind:CRDropWholeTable];
+        return;
+    }
+    NSInteger seen = 0, target = -1;
+    id p = _dropItem ?: (id)[NSNull null];
+    for (NSInteger i = rowOfParent + 1; i < count; i++) {
+        if (_visibleParents[(NSUInteger)i] == p && seen++ == _dropChildIndex) { target = i; break; }
+    }
+    if (target < 0) { /* after the last child, which is after the last row below the parent */
+        target = rowOfParent + 1;
+        while (target < count && [self _dndRow:target isBelow:_dropItem]) target++;
+    }
+    if (target < count) [self _dndShowRow:target kind:CRDropAboveRow];
+    else if (count > 0) [self _dndShowRow:count - 1 kind:CRDropBelowRow];
+    else [self _dndShowRow:-1 kind:CRDropWholeTable];
 }
 
 - (BOOL)_isExpandable:(id)item {

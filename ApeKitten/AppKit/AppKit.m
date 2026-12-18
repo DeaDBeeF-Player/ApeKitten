@@ -50,6 +50,13 @@ static void _cr_install_default_style(void) {
         "list.cr-striped > row:nth-child(even) { background-color: alpha(currentColor, 0.04); }\n"
         "list > row:selected { color: @theme_selected_fg_color; }\n"
         "list.cr-striped > row:selected { background-color: @theme_selected_bg_color; color: @theme_selected_fg_color; }\n"
+        /* the drop feedback of a table (NSTableView drag and drop): on a row, a line above a row or under the last
+           one, the whole table */
+        "list > row.cr-drop-on { box-shadow: inset 0 0 0 2px @theme_selected_bg_color;"
+        " background-color: alpha(@theme_selected_bg_color, 0.25); }\n"
+        "list > row.cr-drop-above { box-shadow: inset 0 2px 0 0 @theme_selected_bg_color; }\n"
+        "list > row.cr-drop-below { box-shadow: inset 0 -2px 0 0 @theme_selected_bg_color; }\n"
+        "list.cr-drop-table { box-shadow: inset 0 0 0 2px @theme_selected_bg_color; }\n"
         "checkbutton, radiobutton { min-height: 18px; padding-top: 0; padding-bottom: 0; }\n"
         "checkbutton > check, radiobutton > radio { min-height: 14px; min-width: 14px; }\n"
         ".cr-toolbar-item { font-size: 10px; min-height: 0; }\n"

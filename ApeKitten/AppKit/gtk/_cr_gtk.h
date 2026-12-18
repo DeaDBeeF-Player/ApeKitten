@@ -669,6 +669,23 @@ static inline GtkGesture *_cr_gtk_add_click(GtkWidget *w, guint button, GtkPropa
     return g;
 }
 
+/* A drag gesture for one button (0: any); signals drag-begin (start x, y) and drag-update (offset x, y) in the
+   coordinates of the widget */
+static inline GtkGesture *_cr_gtk_add_drag(GtkWidget *w, guint button, GtkPropagationPhase phase) {
+#if CR_GTK == 3
+    GtkGesture *g = gtk_gesture_drag_new(w);
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(g), button);
+    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(g), phase);
+    _cr_gtk_keep_controller(w, g);
+#else
+    GtkGesture *g = gtk_gesture_drag_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(g), button);
+    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(g), phase);
+    gtk_widget_add_controller(w, GTK_EVENT_CONTROLLER(g));
+#endif
+    return g;
+}
+
 /* A scroll controller; signal scroll (dx, dy). On GTK 3 a capture phase controller only works on a toplevel (the input
    router of the window, gtk3/CRInput.m, is the one there), and it uses the event up: what no view took is passed on
    again to the widgets by the router. */

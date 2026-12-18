@@ -2505,7 +2505,17 @@ static NSMutableDictionary<NSString *, NSPasteboard *> *g_pasteboards = nil;
 
 - (NSPasteboardName)name { return _name; }
 - (NSArray<NSPasteboardType> *)types { return [_dataByType allKeys]; }
-- (NSArray *)pasteboardItems { return @[]; }
+/* One item for each writer, as written (an item holds the data of its types) */
+- (NSArray *)pasteboardItems {
+    NSMutableArray *result = [NSMutableArray array];
+    for (NSDictionary<NSString *, NSData *> *itemDict in _items) {
+        if (itemDict.count == 0) continue;
+        NSPasteboardItem *item = [[NSPasteboardItem alloc] init];
+        for (NSString *type in itemDict) [item setData:itemDict[type] forType:type];
+        [result addObject:item];
+    }
+    return result;
+}
 
 - (NSInteger)clearContents {
     [_dataByType removeAllObjects];

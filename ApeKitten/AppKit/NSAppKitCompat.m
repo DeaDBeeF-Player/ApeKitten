@@ -358,6 +358,9 @@ NSString *const NSControlTextDidEndEditingNotification = @"NSControlTextDidEndEd
 
 - (NSString *)stringForType:(NSPasteboardType)type {
     id v = type ? [_values objectForKey:type] : nil;
+    if ([v isKindOfClass:[NSData class]]) { /* what a pasteboard holds is bytes: a string is UTF-8 text */
+        return [[NSString alloc] initWithData:v encoding:NSUTF8StringEncoding];
+    }
     return [v isKindOfClass:[NSString class]] ? v : nil;
 }
 
