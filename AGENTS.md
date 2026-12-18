@@ -18,11 +18,9 @@
 - `docs/` — Project documentation (tracked in git)
 - `docs/plans/` — Local plans, backlogs, and bug notes (gitignored)
 
-## Licensing Policy
+## Licensing
 
-- **No GPL or LGPL code/dependencies** for the Objective-C runtime, Foundation, AppKit, or GCD layers (e.g., do NOT use `gobjc`/`libobjc4` or `gnustep-base`).
-- Permissive open-source components (MIT / BSD / Apache-2.0, such as `swift-corelibs-libdispatch` or `libblocksruntime`) are allowed.
-- System UI libraries (GTK3, GTK4, Cairo, Pango, GLib, etc.) are allowed for now.
+ApeKitten itself is released under the MIT license (see `LICENSE`). The libraries it is built against, such as GTK, Cairo, Pango, GLib, `swift-corelibs-libdispatch` and `libblocksruntime`, have their own licenses, which may differ depending on the build configuration.
 
 ## Documentation
 

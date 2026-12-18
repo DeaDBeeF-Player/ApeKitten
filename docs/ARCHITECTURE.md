@@ -4,11 +4,9 @@
 
 Compile and run an existing macOS Objective-C application (heavily using ARC, Foundation, and AppKit `NSView` / `NSAlert` / etc.) on Linux, with GTK + Cairo providing the underlying UI toolkit on Linux. Two GTK versions are supported as separate builds of the same sources: GTK 3.24 or newer (the default, the one DeaDBeeF ships) and GTK4 (supported and tested).
 
-## Licensing Policy
+## Licensing
 
-- **No GPL or LGPL code/dependencies** for the Objective-C runtime, Foundation, AppKit, or GCD layers (no `gobjc`/`libobjc4`, no `gnustep-base`).
-- Permissive open-source components (MIT / BSD / Apache-2.0, e.g., `swift-corelibs-libdispatch`, `libblocksruntime`) are allowed.
-- System UI libraries (GTK3, GTK4, Cairo, GLib, etc.) are allowed for now.
+ApeKitten itself is released under the MIT license (see `LICENSE`). The libraries it is built against, such as GTK, Cairo, Pango, GLib, `swift-corelibs-libdispatch` and `libblocksruntime`, have their own licenses, which may differ depending on the build configuration.
 
 ## File Layout
 
