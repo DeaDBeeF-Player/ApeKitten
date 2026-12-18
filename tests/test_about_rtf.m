@@ -4,7 +4,8 @@
  * It gives the plain text and the bold and italic runs, which the panel puts into a GtkTextBuffer. The tests check
  * \uN and its fallback characters (\ucN, \uc0, a \'hh fallback, the group scope of \uc), negative numbers, surrogate
  * pairs, \'hh in Windows 1252, the special characters, the skipped groups, the bold and italic runs (in characters,
- * as GtkTextBuffer counts them), and the Credits.rtf of DeaDBeeF (tests/data/Credits.rtf, a copy of osx/Credits.rtf).
+ * as GtkTextBuffer counts them), and a sample Credits.rtf (tests/data/Credits.rtf, with placeholder text only, in the
+ * layout of a real macOS credits file).
  * The runs are written "start+length,start+length" in the assertions.
  */
 #import <Cocoa/Cocoa.h>
@@ -137,7 +138,7 @@ static void test_the_group_scope_restores_the_run_after_a_nested_group(void) {
     ASSERT_STR_EQ(rtf_runs(bold).UTF8String, "0+1,2+1");
 }
 
-/* The path of the copy of Credits.rtf: the current directory is the root of ApeKitten */
+/* The path of the sample Credits.rtf: the current directory is the root of ApeKitten */
 static NSData *credits_data(void) {
     const char *candidates[] = { getenv("APEKITTEN_TEST_CREDITS_RTF"), "tests/data/Credits.rtf", "../tests/data/Credits.rtf" };
     for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++) {
@@ -164,9 +165,9 @@ static void test_the_shipped_credits_parse_into_clean_text(void) {
     ASSERT_TRUE(strchr(text, '?') == NULL);  /* no stray fallback character */
     ASSERT_TRUE(strchr(text, '{') == NULL && strchr(text, '}') == NULL);
     ASSERT_TRUE(strstr(text, "fonttbl") == NULL && strstr(text, "Helvetica") == NULL && strstr(text, "colortbl") == NULL);
-    ASSERT_TRUE(strstr(text, "Boxdörfer") != NULL);
-    ASSERT_TRUE(strstr(text, "Wasylków") != NULL);
-    ASSERT_TRUE(strstr(text, "Copyright © 1999") != NULL);
+    ASSERT_TRUE(strstr(text, "Café Köln") != NULL);
+    ASSERT_TRUE(strstr(text, "Kraków Team") != NULL);
+    ASSERT_TRUE(strstr(text, "Copyright © 2000") != NULL);
     ASSERT_TRUE(strstr(text, "please see each plugin's copyright information.") != NULL);
 
     /* the two emoji of the first line are surrogate pairs with \uc0 */
@@ -184,8 +185,8 @@ static void test_the_shipped_credits_parse_into_clean_text(void) {
     fprintf(stderr, "  (non-ASCII characters of Credits.rtf:%s)\n", report.UTF8String);
 
     /* the headings are bold, the names are not */
-    const char *bolds[] = { "DeaDBeeF Music Player", "Founder and lead developer", "Significant/early contributors",
-                            "Special thanks to", "Bundled third-party libraries" };
+    const char *bolds[] = { "Example Application", "Project lead", "Contributors",
+                            "Special thanks to", "Bundled libraries" };
     for (size_t i = 0; i < sizeof(bolds) / sizeof(bolds[0]); i++) {
         const char *p = strstr(text, bolds[i]);
         ASSERT_TRUE(p != NULL);
@@ -197,7 +198,7 @@ static void test_the_shipped_credits_parse_into_clean_text(void) {
         }
         ASSERT_TRUE(covered);
     }
-    const char *plain = strstr(text, "Oleksiy Yakovenko\n");
+    const char *plain = strstr(text, "Placeholder Name\n");
     ASSERT_TRUE(plain != NULL);
     NSUInteger at = (NSUInteger)g_utf8_pointer_to_offset(text, plain);
     for (NSValue *v in bold) {
