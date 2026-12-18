@@ -90,6 +90,7 @@ extern int run_gtk4_startup_scenario(void);
 #endif
 extern void run_table_header_tests(void);
 extern void run_api_gaps_tests(void);
+extern void run_table_dnd_tests(void);
 extern int run_sigterm_scenario(const char *name);
 extern void run_image_drawing_tests(void);
 extern void run_pdf_tests(void);
@@ -130,6 +131,7 @@ static const TestSuite g_suites[] = {
     { "otherevents", 0, run_other_events_tests },
     { "tableheader", 0, run_table_header_tests },
     { "apigaps", 0, run_api_gaps_tests },
+    { "tablednd", 0, run_table_dnd_tests },
     { "pdf", 1, run_pdf_tests },
     { "pdfcg", 1, run_pdfcg_tests },
     { "nsimagepdf", 0, run_nsimagepdf_tests },

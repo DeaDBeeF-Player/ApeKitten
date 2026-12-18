@@ -1,0 +1,1035 @@
+/*
+ * Drag and drop of NSTableView and NSOutlineView (the data source API): the writers of the rows, the drop target a
+ * pointer position gives (on a row, above a row, after the last one; between the children of an outline item), the
+ * calls of the data source in AppKit's order (validate on every move, accept on the drop), the retargeting calls, the
+ * drop feedback (a CSS class on the row), a drop of rows of another table and of files from another program, tables
+ * which are not drop sites, and, on GTK 3 with a real pointer (XTEST), the whole drag: reorder in one table, a drag
+ * from a table to another and onto an outline, and Escape. GTK 4 has no pointer synthesis for drags, so there the
+ * destination is driven through the GtkDropTarget signals of the table and the source side is checked by building the
+ * dragging items (the drag itself needs a pointer grab). Suite "tablednd" (--suite=tablednd).
+ */
+#import <Cocoa/Cocoa.h>
+#import "gtk_test_helpers.h"
+#import "test_harness.h"
+#include "../ApeKitten/AppKit/_CRAppKitInternal.h"
+
+@interface NSTableView (CRTestDnd)
+- (NSArray<NSDraggingItem *> *)_dndItemsForRows:(NSIndexSet *)rows;
+- (NSDraggingSession *)_dndBeginDragForRows:(NSIndexSet *)rows;
+- (void)_dndPressedAtY:(double)y;
+- (void)_dndMovedByX:(double)dx y:(double)dy;
+@end
+
+static void pump(int iterations) {
+    for (int i = 0; i < iterations; i++) {
+        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
+        g_usleep(1000);
+    }
+}
+
+__attribute__((unused)) static void pump_until(BOOL (^done)(void)) {
+    for (int i = 0; i < 300 && !done(); i++) pump(1);
+}
+
+static BOOL has_class(GtkWidget *w, const char *name) {
+#if CR_GTK == 3
+    return gtk_style_context_has_class(gtk_widget_get_style_context(w), name);
+#else
+    return gtk_widget_has_css_class(w, name);
+#endif
+}
+
+/* --- Data sources --- */
+
+/* A table of strings which can drag its rows and take drops, and writes down what it is asked */
+@interface DndTableDS : NSObject <NSTableViewDataSource>
+@property (nonatomic, strong) NSMutableArray<NSString *> *rows;
+@property (nonatomic, strong) NSMutableArray<NSString *> *calls;
+@property (nonatomic, assign) NSDragOperation answer;
+@property (nonatomic, assign) BOOL accepts;
+@property (nonatomic, assign) BOOL retarget;       /* validate answers with setDropRow:dropOperation: (3, above) */
+@property (nonatomic, assign) NSInteger seenRow, acceptedRow, endedCount;
+@property (nonatomic, assign) NSTableViewDropOperation seenOp, acceptedOp;
+@property (nonatomic, assign) NSDragOperation endedOp;
+@property (nonatomic, strong) NSArray<NSString *> *dropped;   /* the strings of the items on the pasteboard at accept */
+@property (nonatomic, strong) NSArray<NSString *> *paths;     /* the files on the pasteboard at accept */
+@property (nonatomic, strong) NSIndexSet *dragRows;           /* the rows of willBegin */
+@property (nonatomic, assign) NSDragOperation maskSeen;
+@property (nonatomic, weak) id sourceSeen;
+@end
+
+@implementation DndTableDS
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _rows = [@[ @"r0", @"r1", @"r2", @"r3", @"r4" ] mutableCopy];
+        _calls = [NSMutableArray array];
+        _answer = NSDragOperationMove;
+        _accepts = YES;
+    }
+    return self;
+}
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tv { (void)tv; return (NSInteger)_rows.count; }
+- (id)tableView:(NSTableView *)tv objectValueForTableColumn:(NSTableColumn *)c row:(NSInteger)row {
+    (void)tv; (void)c;
+    return _rows[(NSUInteger)row];
+}
+- (id<NSPasteboardWriting>)tableView:(NSTableView *)tv pasteboardWriterForRow:(NSInteger)row {
+    (void)tv;
+    [_calls addObject:[NSString stringWithFormat:@"writer %ld", (long)row]];
+    return [NSString stringWithFormat:@"%ld", (long)row];
+}
+- (void)tableView:(NSTableView *)tv draggingSession:(NSDraggingSession *)s willBeginAtPoint:(NSPoint)p forRowIndexes:(NSIndexSet *)rows {
+    (void)tv; (void)s; (void)p;
+    [_calls addObject:@"willBegin"];
+    _dragRows = rows;
+}
+- (void)tableView:(NSTableView *)tv draggingSession:(NSDraggingSession *)s endedAtPoint:(NSPoint)p operation:(NSDragOperation)op {
+    (void)tv; (void)s; (void)p;
+    [_calls addObject:@"ended"];
+    _endedCount++;
+    _endedOp = op;
+}
+- (NSDragOperation)tableView:(NSTableView *)tv validateDrop:(id<NSDraggingInfo>)info proposedRow:(NSInteger)row
+       proposedDropOperation:(NSTableViewDropOperation)op {
+    [_calls addObject:@"validate"];
+    _seenRow = row;
+    _seenOp = op;
+    _maskSeen = info.draggingSourceOperationMask;
+    _sourceSeen = info.draggingSource;
+    if (_retarget) [tv setDropRow:3 dropOperation:NSTableViewDropAbove];
+    return _answer;
+}
+- (BOOL)tableView:(NSTableView *)tv acceptDrop:(id<NSDraggingInfo>)info row:(NSInteger)row dropOperation:(NSTableViewDropOperation)op {
+    (void)tv;
+    [_calls addObject:@"accept"];
+    _acceptedRow = row;
+    _acceptedOp = op;
+    NSMutableArray *strings = [NSMutableArray array];
+    for (NSPasteboardItem *item in info.draggingPasteboard.pasteboardItems) {
+        NSString *s = [item stringForType:NSPasteboardTypeString];
+        if (s) [strings addObject:s];
+    }
+    _dropped = strings;
+    _paths = [info.draggingPasteboard propertyListForType:NSFilenamesPboardType];
+    return _accepts;
+}
+@end
+
+/* The legacy way of writing rows: the data source puts them on the pasteboard itself */
+@interface LegacyDS : NSObject <NSTableViewDataSource>
+@property (nonatomic, strong) NSIndexSet *written;
+@end
+@implementation LegacyDS
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tv { (void)tv; return 4; }
+- (id)tableView:(NSTableView *)tv objectValueForTableColumn:(NSTableColumn *)c row:(NSInteger)row {
+    (void)tv; (void)c; return @(row).description;
+}
+- (BOOL)tableView:(NSTableView *)tv writeRowsWithIndexes:(NSIndexSet *)rows toPasteboard:(NSPasteboard *)pb {
+    (void)tv;
+    _written = rows;
+    NSMutableArray *parts = [NSMutableArray array];
+    for (NSUInteger r = rows.firstIndex; r != NSNotFound; r = [rows indexGreaterThanIndex:r]) {
+        [parts addObject:[NSString stringWithFormat:@"%lu", (unsigned long)r]];
+    }
+    [pb setString:[parts componentsJoinedByString:@","] forType:NSPasteboardTypeString];
+    return YES;
+}
+@end
+
+/* A data source which implements nothing about dragging */
+@interface PlainDS : NSObject <NSTableViewDataSource>
+@end
+@implementation PlainDS
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tv { (void)tv; return 3; }
+- (id)tableView:(NSTableView *)tv objectValueForTableColumn:(NSTableColumn *)c row:(NSInteger)row {
+    (void)tv; (void)c; return @(row).description;
+}
+@end
+
+/* --- A table in a window --- */
+
+static NSTableView *make_table(DndTableDS *ds, NSRect frame) {
+    NSTableView *t = [[NSTableView alloc] initWithFrame:frame];
+    NSTableColumn *col = [[NSTableColumn alloc] initWithIdentifier:@"c"];
+    col.title = @"C";
+    col.width = frame.size.width - 20;
+    [t addTableColumn:col];
+    t.dataSource = ds;
+    return t;
+}
+
+static NSWindow *show_in_window(NSArray<NSView *> *views, CGFloat width) {
+    [NSApplication sharedApplication];
+    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, width, 260)];
+    for (NSView *v in views) [root addSubview:v];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, width, 260)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.contentView = root;
+    [window makeKeyAndOrderFront:nil];
+    pump(40);
+    return window;
+}
+
+static GtkWidget *list_of(NSTableView *t) { return _cr_gtk_test_find_type([t _gtkWidget], GTK_TYPE_LIST_BOX); }
+
+/* a point of row `row` of a table, `frac` of the row's height from its top (the table's coordinates, Y down) */
+static NSPoint table_point(NSTableView *t, NSInteger row, double frac) {
+    GtkWidget *list = list_of(t);
+    GtkWidget *rw = _cr_gtk_test_list_row(list, (int)row);
+    double x, y, w, h;
+    if (!rw || !_cr_gtk_test_bounds(rw, [t _gtkWidget], &x, &y, &w, &h)) return NSMakePoint(20, 5);
+    return NSMakePoint(20, y + frac * h);
+}
+
+static NSPoint below_last_row(NSTableView *t) {
+    NSInteger n = t.numberOfRows;
+    NSPoint p = table_point(t, n - 1, 1.0);
+    p.y += 12;
+    return p;
+}
+
+static NSDraggingSession *info_at(NSTableView *t, NSPoint tablePoint) {
+    NSDraggingSession *info = [[NSDraggingSession alloc] init];
+    info.draggingLocation = [t convertPoint:tablePoint toView:nil];
+    info.draggingSourceOperationMask = NSDragOperationMove | NSDragOperationCopy;
+    return info;
+}
+
+static BOOL row_has(NSTableView *t, NSInteger row, const char *cls) {
+    GtkWidget *rw = _cr_gtk_test_list_row(list_of(t), (int)row);
+    return rw && has_class(rw, cls);
+}
+
+static BOOL any_feedback(NSTableView *t) {
+    GtkWidget *list = list_of(t);
+    if (has_class(list, "cr-drop-table")) return YES;
+    for (NSInteger r = 0; r < t.numberOfRows; r++) {
+        if (row_has(t, r, "cr-drop-on") || row_has(t, r, "cr-drop-above") || row_has(t, r, "cr-drop-below")) return YES;
+    }
+    return NO;
+}
+
+static BOOL strings_are(NSArray *a, NSArray *b) {
+    if (a.count != b.count) return NO;
+    for (NSUInteger i = 0; i < a.count; i++) {
+        if (![a[i] isEqual:b[i]]) return NO;
+    }
+    return YES;
+}
+
+__attribute__((unused)) static BOOL same_rows(NSIndexSet *a, NSIndexSet *b) {
+    if (a.count != b.count) return NO;
+    for (NSUInteger i = a.firstIndex, j = b.firstIndex; i != NSNotFound; i = [a indexGreaterThanIndex:i], j = [b indexGreaterThanIndex:j]) {
+        if (i != j) return NO;
+    }
+    return YES;
+}
+
+/* --- The drop target a position gives, and the calls of the data source --- */
+
+static void test_table_drop_target_from_pointer_position(void) {
+    DndTableDS *ds = [DndTableDS new];
+    NSTableView *t = make_table(ds, NSMakeRect(0, 0, 200, 200));
+    [t registerForDraggedTypes:@[ NSPasteboardTypeString ]];
+    show_in_window(@[ t ], 220);
+    ASSERT_EQ(t.numberOfRows, 5);
+
+    /* the middle of a row: on it; the top edge: above it; the lower edge: above the next one */
+    ASSERT_EQ((long long)[t draggingEntered:info_at(t, table_point(t, 2, 0.5))], (long long)NSDragOperationMove);
+    ASSERT_EQ(ds.seenRow, 2);
+    ASSERT_EQ((long long)ds.seenOp, (long long)NSTableViewDropOn);
+    [t draggingUpdated:info_at(t, table_point(t, 2, 0.08))];
+    ASSERT_EQ(ds.seenRow, 2);
+    ASSERT_EQ((long long)ds.seenOp, (long long)NSTableViewDropAbove);
+    [t draggingUpdated:info_at(t, table_point(t, 2, 0.92))];
+    ASSERT_EQ(ds.seenRow, 3);
+    ASSERT_EQ((long long)ds.seenOp, (long long)NSTableViewDropAbove);
+    /* below the last row: above the row after it */
+    [t draggingUpdated:info_at(t, below_last_row(t))];
+    ASSERT_EQ(ds.seenRow, 5);
+    ASSERT_EQ((long long)ds.seenOp, (long long)NSTableViewDropAbove);
+    /* entered once, then updated: validate for each */
+    ASSERT_TRUE(strings_are(ds.calls, (@[ @"validate", @"validate", @"validate", @"validate" ])));
+    [t draggingExited:info_at(t, NSMakePoint(5, 5))];
+}
+
+static void test_table_drop_feedback_follows_the_target(void) {
+    DndTableDS *ds = [DndTableDS new];
+    NSTableView *t = make_table(ds, NSMakeRect(0, 0, 200, 200));
+    [t registerForDraggedTypes:@[ NSPasteboardTypeString ]];
+    show_in_window(@[ t ], 220);
+
+    [t draggingEntered:info_at(t, table_point(t, 1, 0.5))];
+    ASSERT_TRUE(row_has(t, 1, "cr-drop-on"));
+    [t draggingUpdated:info_at(t, table_point(t, 3, 0.05))];
+    ASSERT_TRUE(!row_has(t, 1, "cr-drop-on"));       /* the old row loses it */
+    ASSERT_TRUE(row_has(t, 3, "cr-drop-above"));
+    [t draggingUpdated:info_at(t, below_last_row(t))];
+    ASSERT_TRUE(!row_has(t, 3, "cr-drop-above"));
+    ASSERT_TRUE(row_has(t, 4, "cr-drop-below"));      /* the line under the last row */
+    /* an answer of None shows nothing */
+    ds.answer = NSDragOperationNone;
+    [t draggingUpdated:info_at(t, table_point(t, 0, 0.5))];
+    ASSERT_TRUE(!any_feedback(t));
+    ds.answer = NSDragOperationMove;
+    [t draggingUpdated:info_at(t, table_point(t, 0, 0.5))];
+    ASSERT_TRUE(row_has(t, 0, "cr-drop-on"));
+    [t draggingExited:info_at(t, NSMakePoint(5, 5))];
+    ASSERT_TRUE(!any_feedback(t));
+
+    /* the feedback style None: validated, but nothing is shown */
+    t.draggingDestinationFeedbackStyle = NSTableViewDraggingDestinationFeedbackStyleNone;
+    [t draggingEntered:info_at(t, table_point(t, 1, 0.5))];
+    ASSERT_TRUE(!any_feedback(t));
+    [t draggingExited:info_at(t, NSMakePoint(5, 5))];
+}
+
+static void test_table_drop_retarget_and_accept_order(void) {
+    DndTableDS *ds = [DndTableDS new];
+    ds.retarget = YES;
+    NSTableView *t = make_table(ds, NSMakeRect(0, 0, 200, 200));
+    [t registerForDraggedTypes:@[ NSPasteboardTypeString ]];
+    show_in_window(@[ t ], 220);
+
+    NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
+    [pb clearContents];
+    [pb writeObjects:@[ @"7" ]];
+    NSDraggingSession *info = info_at(t, table_point(t, 0, 0.5));
+    ASSERT_EQ((long long)[t draggingEntered:info], (long long)NSDragOperationMove);
+    ASSERT_TRUE(row_has(t, 3, "cr-drop-above"));      /* the feedback is on the retargeted row */
+    ASSERT_TRUE(!row_has(t, 0, "cr-drop-on"));
+    ASSERT_TRUE([t prepareForDragOperation:info]);
+    ASSERT_TRUE([t performDragOperation:info]);
+    [t concludeDragOperation:info];
+    /* accept comes after the validate of the enter, with the retargeted place, and the feedback is gone */
+    ASSERT_TRUE(strings_are(ds.calls, (@[ @"validate", @"accept" ])));
+    ASSERT_EQ(ds.acceptedRow, 3);
+    ASSERT_EQ((long long)ds.acceptedOp, (long long)NSTableViewDropAbove);
+    ASSERT_TRUE(strings_are(ds.dropped, @[ @"7" ]));
+    ASSERT_TRUE(!any_feedback(t));
+
+    /* a drop which refuses: perform answers NO, the table is not changed by us */
+    [ds.calls removeAllObjects];
+    ds.accepts = NO;
+    [t draggingEntered:info];
+    ASSERT_TRUE(![t performDragOperation:info]);
+    ASSERT_TRUE(strings_are(ds.calls, (@[ @"validate", @"accept" ])));
+
+    /* a validate which says None: not prepared, and not accepted */
+    [ds.calls removeAllObjects];
+    ds.answer = NSDragOperationNone;
+    ASSERT_EQ((long long)[t draggingEntered:info], (long long)NSDragOperationNone);
+    ASSERT_TRUE(![t prepareForDragOperation:info]);
+    ASSERT_TRUE(![t performDragOperation:info]);
+    ASSERT_TRUE(strings_are(ds.calls, (@[ @"validate", @"validate", @"validate" ]))); /* prepare and perform ask again */
+}
+
+/* A drop that comes with no entered/updated first (a drop target which only sends the drop) validates first */
+static void test_table_drop_without_entered_validates_then_accepts(void) {
+    DndTableDS *ds = [DndTableDS new];
+    NSTableView *t = make_table(ds, NSMakeRect(0, 0, 200, 200));
+    [t registerForDraggedTypes:@[ NSPasteboardTypeString ]];
+    show_in_window(@[ t ], 220);
+    NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
+    [pb clearContents];
+    [pb writeObjects:@[ @"1", @"2" ]];
+    NSDraggingSession *info = info_at(t, table_point(t, 4, 0.5));
+    ASSERT_TRUE([t performDragOperation:info]);
+    ASSERT_TRUE(strings_are(ds.calls, (@[ @"validate", @"accept" ])));
+    ASSERT_EQ(ds.acceptedRow, 4);
+    ASSERT_EQ((long long)ds.acceptedOp, (long long)NSTableViewDropOn);
+    ASSERT_TRUE(strings_are(ds.dropped, (@[ @"1", @"2" ])));
+}
+
+/* --- Hidden, empty, and tables which are not drop sites --- */
+
+static void test_table_drop_hidden_empty_and_not_a_site(void) {
+    /* a table which is not on screen has no rows to point at: nothing is proposed and nothing breaks */
+    DndTableDS *hiddenDS = [DndTableDS new];
+    NSTableView *hidden = make_table(hiddenDS, NSMakeRect(0, 0, 200, 200));
+    [hidden registerForDraggedTypes:@[ NSPasteboardTypeString ]];
+    NSDraggingSession *info = [[NSDraggingSession alloc] init];
+    info.draggingLocation = NSMakePoint(10, 10);
+    ASSERT_EQ((long long)[hidden draggingEntered:info], (long long)NSDragOperationNone);
+    ASSERT_TRUE(![hidden performDragOperation:info]);
+    ASSERT_TRUE(![hidden prepareForDragOperation:info]);
+    [hidden draggingExited:info];
+    ASSERT_EQ((long long)hiddenDS.calls.count, 0);
+
+    /* an empty table is dropped on above its row 0 and the whole table is the feedback */
+    DndTableDS *emptyDS = [DndTableDS new];
+    [emptyDS.rows removeAllObjects];
+    NSTableView *empty = make_table(emptyDS, NSMakeRect(0, 0, 200, 200));
+    [empty registerForDraggedTypes:@[ NSPasteboardTypeString ]];
+    /* a table which registered no types, with a data source that would answer: not a drop site (GTK 3: the toplevel
+       asks the registered types; GTK 4: no drop target is installed) */
+    DndTableDS *plainDropDS = [DndTableDS new];
+    NSTableView *notSite = make_table(plainDropDS, NSMakeRect(220, 0, 200, 200));
+    show_in_window(@[ empty, notSite ], 440);
+    ASSERT_EQ(empty.numberOfRows, 0);
+    ASSERT_EQ(notSite.registeredDraggedTypes.count, 0);
+    NSDraggingSession *e = info_at(empty, NSMakePoint(20, 40));
+    ASSERT_EQ((long long)[empty draggingEntered:e], (long long)NSDragOperationMove);
+    ASSERT_EQ(emptyDS.seenRow, 0);
+    ASSERT_EQ((long long)emptyDS.seenOp, (long long)NSTableViewDropAbove);
+    ASSERT_TRUE(has_class(list_of(empty), "cr-drop-table"));
+    [empty draggingExited:e];
+    ASSERT_TRUE(!has_class(list_of(empty), "cr-drop-table"));
+
+    /* a data source with no drop methods answers None to everything */
+    PlainDS *plain = [PlainDS new];
+    NSTableView *noDrop = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
+    NSTableColumn *col = [[NSTableColumn alloc] initWithIdentifier:@"c"];
+    col.width = 180;
+    [noDrop addTableColumn:col];
+    noDrop.dataSource = plain;
+    [noDrop registerForDraggedTypes:@[ NSPasteboardTypeString ]];
+    show_in_window(@[ noDrop ], 220);
+    ASSERT_EQ((long long)[noDrop draggingEntered:info_at(noDrop, table_point(noDrop, 1, 0.5))], (long long)NSDragOperationNone);
+    ASSERT_TRUE(![noDrop performDragOperation:info_at(noDrop, table_point(noDrop, 1, 0.5))]);
+}
+
+/* --- The source side --- */
+
+static void test_table_drag_writers_and_legacy_writer(void) {
+    DndTableDS *ds = [DndTableDS new];
+    NSTableView *t = make_table(ds, NSMakeRect(0, 0, 200, 200));
+    show_in_window(@[ t ], 220);
+
+    /* one dragging item for each row, in order, with the frame of the row; the writer is asked once per row */
+    NSMutableIndexSet *rows = [NSMutableIndexSet indexSetWithIndex:1];
+    [rows addIndex:3];
+    NSArray<NSDraggingItem *> *items = [t _dndItemsForRows:rows];
+    ASSERT_EQ(items.count, 2);
+    ASSERT_TRUE(strings_are(ds.calls, (@[ @"writer 1", @"writer 3" ])));
+    ASSERT_TRUE([(id)items[0].item isEqual:@"1"]);
+    ASSERT_TRUE([(id)items[1].item isEqual:@"3"]);
+    ASSERT_TRUE(items[0].draggingFrame.size.height > 5);
+    ASSERT_TRUE(items[1].draggingFrame.origin.y > items[0].draggingFrame.origin.y);
+
+    /* the table is the source: the masks come from setDraggingSourceOperationMask:forLocal: */
+    NSDraggingSession *probe = [[NSDraggingSession alloc] init];
+    ASSERT_TRUE(([t draggingSession:probe sourceOperationMaskForDraggingContext:NSDraggingContextWithinApplication] & NSDragOperationMove) != 0);
+    [t setDraggingSourceOperationMask:NSDragOperationMove forLocal:YES];
+    [t setDraggingSourceOperationMask:NSDragOperationCopy forLocal:NO];
+    ASSERT_EQ((long long)[t draggingSession:probe sourceOperationMaskForDraggingContext:NSDraggingContextWithinApplication],
+              (long long)NSDragOperationMove);
+    ASSERT_EQ((long long)[t draggingSession:probe sourceOperationMaskForDraggingContext:NSDraggingContextOutsideApplication],
+              (long long)NSDragOperationCopy);
+
+    /* the end of a session reaches the data source */
+    [ds.calls removeAllObjects];
+    [t draggingSession:probe endedAtPoint:NSMakePoint(5, 5) operation:NSDragOperationMove];
+    ASSERT_TRUE(strings_are(ds.calls, @[ @"ended" ]));
+    ASSERT_EQ((long long)ds.endedOp, (long long)NSDragOperationMove);
+
+    /* the legacy method writes the rows itself: no dragging items, the pasteboard has what it wrote */
+    LegacyDS *legacy = [LegacyDS new];
+    NSTableView *lt = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
+    NSTableColumn *col = [[NSTableColumn alloc] initWithIdentifier:@"c"];
+    col.width = 180;
+    [lt addTableColumn:col];
+    lt.dataSource = legacy;
+    show_in_window(@[ lt ], 220);
+    ASSERT_EQ([lt _dndItemsForRows:[NSIndexSet indexSetWithIndex:1]].count, 0);
+    NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
+    [pb clearContents];
+    ASSERT_TRUE([(id<NSTableViewDataSource>)legacy tableView:lt writeRowsWithIndexes:rows toPasteboard:pb]);
+    ASSERT_STR_EQ([[pb stringForType:NSPasteboardTypeString] UTF8String], "1,3");
+}
+
+/* A table whose data source has no writers starts no drag: the pasteboard is left alone */
+static void test_table_without_writers_starts_no_drag(void) {
+    PlainDS *plain = [PlainDS new];
+    NSTableView *t = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
+    NSTableColumn *col = [[NSTableColumn alloc] initWithIdentifier:@"c"];
+    col.width = 180;
+    [t addTableColumn:col];
+    t.dataSource = plain;
+    show_in_window(@[ t ], 220);
+    NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
+    [pb clearContents];
+    [pb setString:@"untouched" forType:NSPasteboardTypeString];
+    ASSERT_TRUE([t _dndBeginDragForRows:[NSIndexSet indexSetWithIndex:1]] == nil);
+    [t _dndPressedAtY:40];
+    [t _dndMovedByX:30 y:30];
+    ASSERT_STR_EQ([[pb stringForType:NSPasteboardTypeString] UTF8String], "untouched");
+}
+
+/* --- A drop of rows of another table, and of files of another program --- */
+
+static void test_table_drop_of_rows_from_another_table(void) {
+    DndTableDS *dsA = [DndTableDS new];
+    DndTableDS *dsB = [DndTableDS new];
+    dsB.answer = NSDragOperationCopy;
+    NSTableView *a = make_table(dsA, NSMakeRect(0, 0, 200, 200));
+    NSTableView *b = make_table(dsB, NSMakeRect(220, 0, 200, 200));
+    [b registerForDraggedTypes:@[ NSPasteboardTypeString ]];
+    show_in_window(@[ a, b ], 440);
+
+    NSMutableIndexSet *rows = [NSMutableIndexSet indexSetWithIndex:0];
+    [rows addIndex:2];
+    NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
+    [pb clearContents];
+    NSMutableArray *writers = [NSMutableArray array];
+    for (NSDraggingItem *di in [a _dndItemsForRows:rows]) [writers addObject:di.item];
+    [pb writeObjects:writers];
+    NSDraggingSession *info = info_at(b, table_point(b, 3, 0.5));
+    info.draggingSource = a;
+    ASSERT_EQ((long long)[b draggingEntered:info], (long long)NSDragOperationCopy);
+    ASSERT_TRUE(dsB.sourceSeen == a);
+    ASSERT_TRUE([b performDragOperation:info]);
+    ASSERT_TRUE(strings_are(dsB.dropped, (@[ @"0", @"2" ])));
+    ASSERT_EQ(dsB.acceptedRow, 3);
+    ASSERT_EQ(dsA.calls.count, 2); /* only the writers of the source: a drop on b does not touch a's data source */
+}
+
+static void test_table_drop_of_files_from_another_program(void) {
+    DndTableDS *ds = [DndTableDS new];
+    ds.answer = NSDragOperationCopy;
+    NSTableView *t = make_table(ds, NSMakeRect(0, 0, 200, 200));
+    [t registerForDraggedTypes:@[ NSFilenamesPboardType, NSPasteboardTypeFileURL ]];
+    show_in_window(@[ t ], 220);
+    NSArray *paths = @[ @"/tmp/dnd one.mp3", @"/tmp/dnd-two.flac" ];
+    NSPoint where = table_point(t, 1, 0.9);
+#if CR_GTK == 4
+    /* what the GTK 4 drop target of the table gets: the files of another program */
+    GtkDropTarget *dt = (GtkDropTarget *)_cr_gtk_test_controller_of_type([t _gtkWidget], GTK_TYPE_DROP_TARGET, 0);
+    ASSERT_TRUE(dt != NULL);
+    GFile **files = g_new0(GFile *, 2);
+    for (int i = 0; i < 2; i++) files[i] = g_file_new_for_path([paths[(NSUInteger)i] UTF8String]);
+    GdkFileList *list = gdk_file_list_new_from_array(files, 2);
+    for (int i = 0; i < 2; i++) g_object_unref(files[i]);
+    g_free(files);
+    GdkDragAction enter = 0;
+    g_signal_emit_by_name(dt, "enter", where.x, where.y, &enter);
+    ASSERT_TRUE(enter != 0);
+    GValue value = G_VALUE_INIT;
+    g_value_init(&value, GDK_TYPE_FILE_LIST);
+    g_value_take_boxed(&value, list);
+    gboolean handled = FALSE;
+    g_signal_emit_by_name(dt, "drop", &value, where.x, where.y, &handled);
+    g_value_unset(&value);
+    ASSERT_TRUE(handled);
+    ASSERT_TRUE(strings_are(ds.calls, (@[ @"validate", @"validate", @"accept" ]) ) || strings_are(ds.calls, (@[ @"validate", @"accept" ])));
+#else
+    /* what the GTK 3 drop site puts on the pasteboard for a drop of files, then the calls it makes */
+    NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
+    [pb clearContents];
+    [pb setString:@"file:///tmp/dnd%20one.mp3" forType:NSPasteboardTypeFileURL];
+    [pb setData:[NSKeyedArchiver archivedDataWithRootObject:paths] forType:NSFilenamesPboardType];
+    NSDraggingSession *info = info_at(t, where);
+    info.draggingSourceOperationMask = NSDragOperationCopy;
+    ASSERT_EQ((long long)[t draggingEntered:info], (long long)NSDragOperationCopy);
+    ASSERT_TRUE([t prepareForDragOperation:info]);
+    ASSERT_TRUE([t performDragOperation:info]);
+    [t concludeDragOperation:info];
+    ASSERT_TRUE(strings_are(ds.calls, (@[ @"validate", @"accept" ])));
+#endif
+    ASSERT_EQ(ds.acceptedRow, 2);          /* the lower edge of row 1 is above row 2 */
+    ASSERT_EQ((long long)ds.acceptedOp, (long long)NSTableViewDropAbove);
+    ASSERT_TRUE(strings_are(ds.paths, paths));
+    /* a copy is offered (GTK 4: the drop target here has no GdkDrop to tell the drag is another program's) */
+    ASSERT_TRUE((ds.maskSeen & NSDragOperationCopy) != 0);
+}
+
+/* GTK 4: the table is a drop site through its GtkDropTarget, and the drop of rows of this process reaches accept */
+static void test_gtk4_table_drop_target_signals(void) {
+#if CR_GTK == 3
+    SKIP_TEST("GTK 4 only (GTK 3: the toplevel of the window is the site, test_gtk3_table_drag_*)");
+#else
+    DndTableDS *ds = [DndTableDS new];
+    NSTableView *t = make_table(ds, NSMakeRect(0, 0, 200, 200));
+    ASSERT_TRUE(_cr_gtk_test_controller_of_type([t _gtkWidget], GTK_TYPE_DROP_TARGET, 0) == NULL);
+    [t registerForDraggedTypes:@[ NSPasteboardTypeString ]];
+    show_in_window(@[ t ], 220);
+    GtkDropTarget *dt = (GtkDropTarget *)_cr_gtk_test_controller_of_type([t _gtkWidget], GTK_TYPE_DROP_TARGET, 0);
+    ASSERT_TRUE(dt != NULL);
+
+    NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
+    [pb clearContents];
+    [pb writeObjects:@[ @"3" ]];
+    NSPoint p = table_point(t, 2, 0.5);
+    GdkDragAction action = 0;
+    g_signal_emit_by_name(dt, "enter", p.x, p.y, &action);
+    ASSERT_TRUE(action != 0);
+    ASSERT_TRUE(row_has(t, 2, "cr-drop-on"));
+    p = table_point(t, 4, 0.05);
+    g_signal_emit_by_name(dt, "motion", p.x, p.y, &action);
+    ASSERT_TRUE(row_has(t, 4, "cr-drop-above"));
+    GValue value = G_VALUE_INIT;
+    g_value_init(&value, G_TYPE_STRING);
+    g_value_set_string(&value, "apekitten-internal-drag");
+    gboolean handled = FALSE;
+    g_signal_emit_by_name(dt, "drop", &value, p.x, p.y, &handled);
+    g_value_unset(&value);
+    ASSERT_TRUE(handled);
+    ASSERT_EQ(ds.acceptedRow, 4);
+    ASSERT_EQ((long long)ds.acceptedOp, (long long)NSTableViewDropAbove);
+    ASSERT_TRUE(strings_are(ds.dropped, @[ @"3" ]));
+    ASSERT_TRUE(!any_feedback(t));
+    /* the drag leaves: the feedback goes */
+    p = table_point(t, 1, 0.5);
+    g_signal_emit_by_name(dt, "enter", p.x, p.y, &action);
+    ASSERT_TRUE(row_has(t, 1, "cr-drop-on"));
+    g_signal_emit_by_name(dt, "leave");
+    ASSERT_TRUE(!any_feedback(t));
+#endif
+}
+
+/* GTK 4: the start of a drag from the table (what the drag gesture calls): the writers are asked, willBegin comes after
+   them and the items are on the drag pasteboard. The drag itself is a pointer grab of GDK which nobody ends here, so
+   this runs last of the suite's tests which use the pointer. */
+static void test_gtk4_table_drag_start_path(void) {
+#if CR_GTK == 3
+    SKIP_TEST("GTK 4 only (GTK 3: the real drags above)");
+#else
+    DndTableDS *ds = [DndTableDS new];
+    NSTableView *t = make_table(ds, NSMakeRect(0, 0, 200, 200));
+    show_in_window(@[ t ], 220);
+    NSMutableIndexSet *rows = [NSMutableIndexSet indexSetWithIndex:0];
+    [rows addIndex:4];
+    NSDraggingSession *session = [t _dndBeginDragForRows:rows];
+    ASSERT_TRUE(session != nil);
+    ASSERT_TRUE(strings_are(ds.calls, (@[ @"writer 0", @"writer 4", @"willBegin" ])));
+    ASSERT_TRUE(session.draggingSource == t);
+    NSArray *items = session.draggingPasteboard.pasteboardItems;
+    ASSERT_EQ(items.count, 2);
+    ASSERT_STR_EQ([[items[1] stringForType:NSPasteboardTypeString] UTF8String], "4");
+#endif
+}
+
+/* --- An outline --- */
+
+@interface DndNode : NSObject
+@property (nonatomic, copy) NSString *name;
+@property (nonatomic, strong) NSMutableArray<DndNode *> *children;
+@end
+@implementation DndNode
++ (DndNode *)named:(NSString *)n children:(NSArray *)c {
+    DndNode *node = [DndNode new];
+    node.name = n;
+    node.children = [c mutableCopy] ?: [NSMutableArray array];
+    return node;
+}
+- (NSString *)description { return _name; }
+@end
+
+@interface DndOutlineDS : NSObject <NSOutlineViewDataSource>
+@property (nonatomic, strong) NSArray<DndNode *> *top;
+@property (nonatomic, strong) NSMutableArray<NSString *> *calls;
+@property (nonatomic, assign) NSDragOperation answer;
+@property (nonatomic, assign) BOOL retarget;
+@property (nonatomic, copy) NSString *seenItem, *acceptedItem;
+@property (nonatomic, assign) NSInteger seenIndex, acceptedIndex;
+@property (nonatomic, strong) NSArray<NSString *> *dropped, *writtenItems;
+@property (nonatomic, assign) NSDragOperation endedOp;
+@end
+
+@implementation DndOutlineDS
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _top = @[ [DndNode named:@"A" children:@[ [DndNode named:@"a1" children:nil], [DndNode named:@"a2" children:nil],
+                                                  [DndNode named:@"a3" children:nil] ]],
+                  [DndNode named:@"B" children:@[ [DndNode named:@"b1" children:nil] ]],
+                  [DndNode named:@"C" children:nil] ];
+        _calls = [NSMutableArray array];
+        _answer = NSDragOperationMove;
+    }
+    return self;
+}
+- (NSInteger)outlineView:(NSOutlineView *)ov numberOfChildrenOfItem:(id)item {
+    (void)ov;
+    return item ? (NSInteger)[(DndNode *)item children].count : (NSInteger)_top.count;
+}
+- (id)outlineView:(NSOutlineView *)ov child:(NSInteger)i ofItem:(id)item {
+    (void)ov;
+    return item ? [(DndNode *)item children][(NSUInteger)i] : _top[(NSUInteger)i];
+}
+- (BOOL)outlineView:(NSOutlineView *)ov isItemExpandable:(id)item { (void)ov; return [(DndNode *)item children].count > 0; }
+- (id)outlineView:(NSOutlineView *)ov objectValueForTableColumn:(NSTableColumn *)c byItem:(id)item {
+    (void)ov; (void)c; return [(DndNode *)item name];
+}
+- (id<NSPasteboardWriting>)outlineView:(NSOutlineView *)ov pasteboardWriterForItem:(id)item {
+    (void)ov;
+    [_calls addObject:[NSString stringWithFormat:@"writer %@", [(DndNode *)item name]]];
+    return [(DndNode *)item name];
+}
+- (void)outlineView:(NSOutlineView *)ov draggingSession:(NSDraggingSession *)s willBeginAtPoint:(NSPoint)p forItems:(NSArray *)items {
+    (void)ov; (void)s; (void)p;
+    [_calls addObject:@"willBegin"];
+    NSMutableArray *names = [NSMutableArray array];
+    for (DndNode *n in items) [names addObject:n.name];
+    _writtenItems = names;
+}
+- (void)outlineView:(NSOutlineView *)ov draggingSession:(NSDraggingSession *)s endedAtPoint:(NSPoint)p operation:(NSDragOperation)op {
+    (void)ov; (void)s; (void)p;
+    [_calls addObject:@"ended"];
+    _endedOp = op;
+}
+- (NSDragOperation)outlineView:(NSOutlineView *)ov validateDrop:(id<NSDraggingInfo>)info proposedItem:(id)item
+            proposedChildIndex:(NSInteger)index {
+    (void)info;
+    [_calls addObject:@"validate"];
+    _seenItem = item ? [(DndNode *)item name] : @"(root)";
+    _seenIndex = index;
+    if (_retarget) [ov setDropItem:_top[1] dropChildIndex:NSOutlineViewDropOnItemIndex];
+    return _answer;
+}
+- (BOOL)outlineView:(NSOutlineView *)ov acceptDrop:(id<NSDraggingInfo>)info item:(id)item childIndex:(NSInteger)index {
+    (void)ov;
+    [_calls addObject:@"accept"];
+    _acceptedItem = item ? [(DndNode *)item name] : @"(root)";
+    _acceptedIndex = index;
+    NSMutableArray *strings = [NSMutableArray array];
+    for (NSPasteboardItem *pi in info.draggingPasteboard.pasteboardItems) {
+        NSString *s = [pi stringForType:NSPasteboardTypeString];
+        if (s) [strings addObject:s];
+    }
+    _dropped = strings;
+    return YES;
+}
+@end
+
+static NSOutlineView *make_outline(DndOutlineDS *ds, NSRect frame) {
+    NSOutlineView *ov = [[NSOutlineView alloc] initWithFrame:frame];
+    NSTableColumn *col = [[NSTableColumn alloc] initWithIdentifier:@"c"];
+    col.width = frame.size.width - 20;
+    [ov addTableColumn:col];
+    ov.outlineTableColumn = col;
+    ov.dataSource = (id)ds;
+    [ov expandItem:ds.top[0]];
+    [ov expandItem:ds.top[1]];
+    return ov;
+}
+
+/* the rows: A a1 a2 a3 B b1 C */
+static void test_outline_drop_target_from_pointer_position(void) {
+    DndOutlineDS *ds = [DndOutlineDS new];
+    NSOutlineView *ov = make_outline(ds, NSMakeRect(0, 0, 200, 220));
+    [ov registerForDraggedTypes:@[ NSPasteboardTypeString ]];
+    show_in_window(@[ ov ], 220);
+    ASSERT_EQ(ov.numberOfRows, 7);
+
+    ASSERT_EQ((long long)[ov draggingEntered:info_at(ov, table_point(ov, 0, 0.5))], (long long)NSDragOperationMove);
+    ASSERT_STR_EQ([ds.seenItem UTF8String], "A");          /* the middle of an item: on it */
+    ASSERT_EQ(ds.seenIndex, NSOutlineViewDropOnItemIndex);
+    ASSERT_TRUE(row_has(ov, 0, "cr-drop-on"));
+
+    [ov draggingUpdated:info_at(ov, table_point(ov, 2, 0.05))]; /* top edge of a2: before it, among A's children */
+    ASSERT_STR_EQ([ds.seenItem UTF8String], "A");
+    ASSERT_EQ(ds.seenIndex, 1);
+    ASSERT_TRUE(row_has(ov, 2, "cr-drop-above"));
+    ASSERT_TRUE(!row_has(ov, 0, "cr-drop-on"));
+
+    [ov draggingUpdated:info_at(ov, table_point(ov, 2, 0.95))]; /* lower edge of a2: before a3 */
+    ASSERT_STR_EQ([ds.seenItem UTF8String], "A");
+    ASSERT_EQ(ds.seenIndex, 2);
+    ASSERT_TRUE(row_has(ov, 3, "cr-drop-above"));
+
+    [ov draggingUpdated:info_at(ov, table_point(ov, 3, 0.95))]; /* lower edge of the last child: after it, then B's row */
+    ASSERT_STR_EQ([ds.seenItem UTF8String], "A");
+    ASSERT_EQ(ds.seenIndex, 3);
+    ASSERT_TRUE(row_has(ov, 4, "cr-drop-above"));
+
+    [ov draggingUpdated:info_at(ov, table_point(ov, 0, 0.95))]; /* lower edge of an open item: the first of its children */
+    ASSERT_STR_EQ([ds.seenItem UTF8String], "A");
+    ASSERT_EQ(ds.seenIndex, 0);
+    ASSERT_TRUE(row_has(ov, 1, "cr-drop-above"));
+
+    [ov draggingUpdated:info_at(ov, table_point(ov, 6, 0.95))]; /* lower edge of the last row: the end of the root */
+    ASSERT_STR_EQ([ds.seenItem UTF8String], "(root)");
+    ASSERT_EQ(ds.seenIndex, 3);
+    ASSERT_TRUE(row_has(ov, 6, "cr-drop-below"));
+
+    [ov draggingUpdated:info_at(ov, below_last_row(ov))];        /* below all rows: the end of the root */
+    ASSERT_STR_EQ([ds.seenItem UTF8String], "(root)");
+    ASSERT_EQ(ds.seenIndex, 3);
+
+    [ov draggingUpdated:info_at(ov, table_point(ov, 5, 0.5))];   /* on a leaf */
+    ASSERT_STR_EQ([ds.seenItem UTF8String], "b1");
+    ASSERT_EQ(ds.seenIndex, NSOutlineViewDropOnItemIndex);
+    [ov draggingExited:info_at(ov, NSMakePoint(5, 5))];
+    ASSERT_TRUE(!any_feedback(ov));
+}
+
+static void test_outline_retarget_accept_and_writers(void) {
+    DndOutlineDS *ds = [DndOutlineDS new];
+    ds.retarget = YES;
+    NSOutlineView *ov = make_outline(ds, NSMakeRect(0, 0, 200, 220));
+    [ov registerForDraggedTypes:@[ NSPasteboardTypeString ]];
+    show_in_window(@[ ov ], 220);
+
+    NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
+    [pb clearContents];
+    NSMutableIndexSet *rows = [NSMutableIndexSet indexSetWithIndex:1];
+    [rows addIndex:5];
+    NSMutableArray *writers = [NSMutableArray array];
+    for (NSDraggingItem *di in [ov _dndItemsForRows:rows]) [writers addObject:di.item];
+    ASSERT_TRUE(strings_are(ds.calls, (@[ @"writer a1", @"writer b1" ])));
+    [pb writeObjects:writers];
+    [ds.calls removeAllObjects];
+
+    NSDraggingSession *info = info_at(ov, table_point(ov, 6, 0.5));
+    ASSERT_EQ((long long)[ov draggingEntered:info], (long long)NSDragOperationMove);
+    ASSERT_TRUE(row_has(ov, 4, "cr-drop-on"));       /* retargeted onto B */
+    ASSERT_TRUE(!row_has(ov, 6, "cr-drop-on"));
+    ASSERT_TRUE([ov prepareForDragOperation:info]);
+    ASSERT_TRUE([ov performDragOperation:info]);
+    [ov concludeDragOperation:info];
+    ASSERT_TRUE(strings_are(ds.calls, (@[ @"validate", @"accept" ])));
+    ASSERT_STR_EQ([ds.acceptedItem UTF8String], "B");
+    ASSERT_EQ(ds.acceptedIndex, NSOutlineViewDropOnItemIndex);
+    ASSERT_TRUE(strings_are(ds.dropped, (@[ @"a1", @"b1" ])));
+    ASSERT_TRUE(!any_feedback(ov));
+
+    /* retargeted to a place among the children of the root: the line is above that row */
+    ds.retarget = NO;
+    [ds.calls removeAllObjects];
+    ds.answer = NSDragOperationNone;
+    ASSERT_EQ((long long)[ov draggingEntered:info_at(ov, table_point(ov, 6, 0.5))], (long long)NSDragOperationNone);
+    ASSERT_TRUE(!any_feedback(ov));
+    ASSERT_TRUE(![ov performDragOperation:info]);
+    ASSERT_TRUE(strings_are(ds.calls, (@[ @"validate", @"validate" ])));
+}
+
+/* A drop of a row of a table on an outline, and of an outline item on a table */
+static void test_outline_and_table_drop_each_other(void) {
+    DndTableDS *tds = [DndTableDS new];
+    NSTableView *t = make_table(tds, NSMakeRect(0, 0, 200, 220));
+    DndOutlineDS *ods = [DndOutlineDS new];
+    NSOutlineView *ov = make_outline(ods, NSMakeRect(220, 0, 200, 220));
+    [ov registerForDraggedTypes:@[ NSPasteboardTypeString ]];
+    [t registerForDraggedTypes:@[ NSPasteboardTypeString ]];
+    show_in_window(@[ t, ov ], 440);
+
+    NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
+    [pb clearContents];
+    [pb writeObjects:@[ [t _dndItemsForRows:[NSIndexSet indexSetWithIndex:2]].firstObject.item ]];
+    NSDraggingSession *info = info_at(ov, table_point(ov, 2, 0.5));
+    info.draggingSource = t;
+    ASSERT_EQ((long long)[ov draggingEntered:info], (long long)NSDragOperationMove);
+    ASSERT_TRUE([ov performDragOperation:info]);
+    ASSERT_STR_EQ([ods.acceptedItem UTF8String], "a2");
+    ASSERT_TRUE(strings_are(ods.dropped, @[ @"2" ]));
+
+    [pb clearContents];
+    [pb writeObjects:@[ [ov _dndItemsForRows:[NSIndexSet indexSetWithIndex:6]].firstObject.item ]];
+    info = info_at(t, table_point(t, 4, 0.05));
+    ASSERT_EQ((long long)[t draggingEntered:info], (long long)NSDragOperationMove);
+    ASSERT_TRUE([t performDragOperation:info]);
+    ASSERT_EQ(tds.acceptedRow, 4);
+    ASSERT_TRUE(strings_are(tds.dropped, @[ @"C" ]));
+}
+
+/* --- GTK 3: a real pointer --- */
+
+#if CR_GTK == 3
+/* the pointer goes to a place of a row of the table (the toplevel's coordinates) */
+static void point_at(GtkWidget *top, NSTableView *t, NSInteger row, double frac) {
+    NSPoint p = table_point(t, row, frac);
+    int x = 0, y = 0;
+    gtk_widget_translate_coordinates([t _gtkWidget], top, (int)p.x, (int)p.y, &x, &y);
+    _cr_gtk_test_real_move(top, x, y);
+    pump(4);
+}
+
+static BOOL called(DndTableDS *ds, NSString *call) { return [ds.calls containsObject:call]; }
+
+/* A drag which starts from a press and a move on a row, and goes over rows of the table: willBegin comes after the
+   writers, validate on the moves, accept on the release, then the end of the session with the operation */
+static void test_gtk3_table_drag_reorders_rows_in_one_table(void) {
+    DndTableDS *ds = [DndTableDS new];
+    NSTableView *t = make_table(ds, NSMakeRect(0, 0, 200, 200));
+    [t setDraggingSourceOperationMask:NSDragOperationMove forLocal:YES];
+    [t registerForDraggedTypes:@[ NSPasteboardTypeString ]];
+    NSWindow *window = show_in_window(@[ t ], 220);
+    GtkWidget *top = _cr_gtk_toplevel([t _gtkWidget]);
+    if (!_cr_gtk_test_real_pointer_available(top)) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
+
+    point_at(top, t, 1, 0.5);
+    ASSERT_TRUE(_cr_gtk_test_real_button(top, TRUE));
+    pump(4);
+    ASSERT_EQ(ds.calls.count, 0);                    /* a press alone drags nothing */
+    point_at(top, t, 1, 0.65);                       /* a few points: still below the distance of a drag */
+    ASSERT_EQ(ds.calls.count, 0);
+    point_at(top, t, 2, 0.5);
+    pump_until(^BOOL { return called(ds, @"willBegin"); });
+    ASSERT_TRUE(called(ds, @"willBegin"));
+    ASSERT_TRUE(same_rows(ds.dragRows, [NSIndexSet indexSetWithIndex:1])); /* the pressed row is dragged */
+    point_at(top, t, 3, 0.5);
+    pump_until(^BOOL { return ds.seenRow == 3; });
+    ASSERT_EQ(ds.seenRow, 3);
+    ASSERT_EQ((long long)ds.seenOp, (long long)NSTableViewDropOn);
+    ASSERT_TRUE(row_has(t, 3, "cr-drop-on"));
+    point_at(top, t, 3, 0.93);                       /* the lower edge of row 3: above row 4 */
+    point_at(top, t, 3, 0.94);
+    pump_until(^BOOL { return ds.seenRow == 4; });
+    ASSERT_EQ(ds.seenRow, 4);
+    ASSERT_EQ((long long)ds.seenOp, (long long)NSTableViewDropAbove);
+    ASSERT_TRUE(row_has(t, 4, "cr-drop-above"));
+    ASSERT_TRUE(!row_has(t, 3, "cr-drop-on"));
+    ASSERT_TRUE(_cr_gtk_test_real_button(top, FALSE));
+    pump_until(^BOOL { return ds.endedCount == 1; });
+    ASSERT_EQ(ds.endedCount, 1);
+    ASSERT_TRUE(strings_are([ds.calls subarrayWithRange:NSMakeRange(0, 2)], (@[ @"writer 1", @"willBegin" ])));
+    ASSERT_STR_EQ([ds.calls[ds.calls.count - 2] UTF8String], "accept");
+    ASSERT_EQ(ds.acceptedRow, 4);
+    ASSERT_EQ((long long)ds.acceptedOp, (long long)NSTableViewDropAbove);
+    ASSERT_TRUE(strings_are(ds.dropped, @[ @"1" ]));
+    ASSERT_TRUE(ds.sourceSeen == t);                 /* the table is the source of its own drag */
+    ASSERT_EQ((long long)ds.endedOp, (long long)NSDragOperationMove);
+    ASSERT_TRUE(!any_feedback(t));
+    ASSERT_TRUE([t isRowSelected:1]);
+
+    /* the next press and release is a click: the pointer is free */
+    point_at(top, t, 0, 0.5);
+    ASSERT_TRUE(_cr_gtk_test_real_button(top, TRUE));
+    ASSERT_TRUE(_cr_gtk_test_real_button(top, FALSE));
+    pump(10);
+    ASSERT_EQ(ds.endedCount, 1);
+    [window orderOut:nil];
+}
+
+/* The selected rows are what a drag of a selected row takes, and a drop on another table gets all of them */
+static void test_gtk3_table_drag_to_another_table_and_escape(void) {
+    DndTableDS *dsA = [DndTableDS new];
+    DndTableDS *dsB = [DndTableDS new];
+    dsB.answer = NSDragOperationCopy;
+    NSTableView *a = make_table(dsA, NSMakeRect(0, 0, 200, 200));
+    NSTableView *b = make_table(dsB, NSMakeRect(220, 0, 200, 200));
+    a.allowsMultipleSelection = YES;
+    [a setDraggingSourceOperationMask:(NSDragOperationMove | NSDragOperationCopy) forLocal:YES];
+    [b registerForDraggedTypes:@[ NSPasteboardTypeString ]];
+    NSWindow *window = show_in_window(@[ a, b ], 440);
+    GtkWidget *top = _cr_gtk_toplevel([a _gtkWidget]);
+    if (!_cr_gtk_test_real_pointer_available(top)) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
+    NSMutableIndexSet *sel = [NSMutableIndexSet indexSetWithIndex:1];
+    [sel addIndex:2];
+    [a selectRowIndexes:sel byExtendingSelection:NO];
+    pump(10);
+
+    point_at(top, a, 2, 0.5);
+    ASSERT_TRUE(_cr_gtk_test_real_button(top, TRUE));
+    point_at(top, a, 2, 0.9);
+    point_at(top, a, 3, 0.5);
+    pump_until(^BOOL { return called(dsA, @"willBegin"); });
+    ASSERT_TRUE(called(dsA, @"willBegin"));
+    ASSERT_TRUE(same_rows(dsA.dragRows, sel));           /* a press on a selected row drags the whole selection */
+    ASSERT_TRUE(strings_are([dsA.calls subarrayWithRange:NSMakeRange(0, 3)], (@[ @"writer 1", @"writer 2", @"willBegin" ])));
+    point_at(top, b, 0, 0.5);
+    point_at(top, b, 1, 0.5);
+    pump_until(^BOOL { return dsB.seenRow == 1; });
+    ASSERT_EQ(dsB.seenRow, 1);
+    ASSERT_TRUE(row_has(b, 1, "cr-drop-on"));
+    ASSERT_TRUE(dsB.sourceSeen == a);
+    ASSERT_TRUE(_cr_gtk_test_real_button(top, FALSE));
+    pump_until(^BOOL { return dsA.endedCount == 1; });
+    ASSERT_TRUE(strings_are(dsB.dropped, (@[ @"1", @"2" ])));
+    ASSERT_EQ((long long)dsA.endedOp, (long long)NSDragOperationCopy); /* what b answered */
+    ASSERT_TRUE(!any_feedback(b));
+
+    /* Escape: nothing is accepted, the source ends with no operation, the feedback goes */
+    [dsB.calls removeAllObjects];
+    point_at(top, a, 0, 0.5);
+    ASSERT_TRUE(_cr_gtk_test_real_button(top, TRUE));
+    point_at(top, a, 0, 0.9);
+    point_at(top, a, 4, 0.5);
+    pump_until(^BOOL { return dsA.endedCount == 1 && [dsA.calls.lastObject isEqual:@"willBegin"]; });
+    point_at(top, b, 2, 0.5);
+    point_at(top, b, 3, 0.5);
+    pump_until(^BOOL { return called(dsB, @"validate"); });
+    ASSERT_TRUE(row_has(b, 3, "cr-drop-on"));
+    ASSERT_TRUE(_cr_gtk_test_real_escape(top));
+    pump_until(^BOOL { return dsA.endedCount == 2; });
+    ASSERT_EQ(dsA.endedCount, 2);
+    ASSERT_EQ((long long)dsA.endedOp, (long long)NSDragOperationNone);
+    pump_until(^BOOL { return !any_feedback(b); });
+    ASSERT_TRUE(!any_feedback(b));
+    ASSERT_TRUE(!called(dsB, @"accept"));
+    ASSERT_TRUE(_cr_gtk_test_real_button(top, FALSE));
+    pump(10);
+    [window orderOut:nil];
+}
+
+/* An outline drags an item and a drop between two children of an item gets (item, index); a table row dropped on an
+   outline item gets (item, on) */
+static void test_gtk3_outline_drag_and_table_row_onto_outline(void) {
+    DndTableDS *tds = [DndTableDS new];
+    NSTableView *t = make_table(tds, NSMakeRect(0, 0, 200, 220));
+    [t setDraggingSourceOperationMask:NSDragOperationMove forLocal:YES];
+    DndOutlineDS *ods = [DndOutlineDS new];
+    NSOutlineView *ov = make_outline(ods, NSMakeRect(220, 0, 200, 220));
+    [ov setDraggingSourceOperationMask:NSDragOperationMove forLocal:YES];
+    [ov registerForDraggedTypes:@[ NSPasteboardTypeString ]];
+    NSWindow *window = show_in_window(@[ t, ov ], 440);
+    GtkWidget *top = _cr_gtk_toplevel([t _gtkWidget]);
+    if (!_cr_gtk_test_real_pointer_available(top)) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
+
+    /* a table row onto the item "B" (row 4) */
+    point_at(top, t, 3, 0.5);
+    ASSERT_TRUE(_cr_gtk_test_real_button(top, TRUE));
+    point_at(top, t, 3, 0.9);
+    point_at(top, ov, 2, 0.5);
+    point_at(top, ov, 4, 0.5);
+    pump_until(^BOOL { return [ods.seenItem isEqualToString:@"B"]; });
+    ASSERT_STR_EQ([ods.seenItem UTF8String], "B");
+    ASSERT_EQ(ods.seenIndex, NSOutlineViewDropOnItemIndex);
+    ASSERT_TRUE(row_has(ov, 4, "cr-drop-on"));
+    ASSERT_TRUE(_cr_gtk_test_real_button(top, FALSE));
+    pump_until(^BOOL { return [ods.calls containsObject:@"accept"]; });
+    ASSERT_STR_EQ([ods.acceptedItem UTF8String], "B");
+    ASSERT_TRUE(strings_are(ods.dropped, @[ @"3" ]));
+    pump_until(^BOOL { return tds.endedCount == 1; });
+    ASSERT_EQ((long long)tds.endedOp, (long long)NSDragOperationMove);
+
+    /* the item "a1" between "a2" and "a3" of its own parent */
+    [ods.calls removeAllObjects];
+    point_at(top, ov, 1, 0.5);
+    ASSERT_TRUE(_cr_gtk_test_real_button(top, TRUE));
+    point_at(top, ov, 1, 0.8);
+    point_at(top, ov, 2, 0.5);
+    pump_until(^BOOL { return [ods.calls containsObject:@"willBegin"]; });
+    ASSERT_TRUE(strings_are(ods.writtenItems, @[ @"a1" ]));
+    point_at(top, ov, 2, 0.95);
+    point_at(top, ov, 2, 0.96);
+    pump_until(^BOOL { return ods.seenIndex == 2 && [ods.seenItem isEqualToString:@"A"]; });
+    ASSERT_STR_EQ([ods.seenItem UTF8String], "A");
+    ASSERT_EQ(ods.seenIndex, 2);
+    ASSERT_TRUE(row_has(ov, 3, "cr-drop-above"));
+    ASSERT_TRUE(_cr_gtk_test_real_button(top, FALSE));
+    pump_until(^BOOL { return [ods.calls.lastObject isEqual:@"ended"]; });
+    ASSERT_STR_EQ([ods.acceptedItem UTF8String], "A");
+    ASSERT_EQ(ods.acceptedIndex, 2);
+    ASSERT_TRUE(strings_are(ods.dropped, @[ @"a1" ]));
+    ASSERT_EQ((long long)ods.endedOp, (long long)NSDragOperationMove);
+    ASSERT_TRUE(!any_feedback(ov));
+    [window orderOut:nil];
+}
+#endif
+
+void run_table_dnd_tests(void) {
+    RUN_TEST(test_table_drop_target_from_pointer_position);
+    RUN_TEST(test_table_drop_feedback_follows_the_target);
+    RUN_TEST(test_table_drop_retarget_and_accept_order);
+    RUN_TEST(test_table_drop_without_entered_validates_then_accepts);
+    RUN_TEST(test_table_drop_hidden_empty_and_not_a_site);
+    RUN_TEST(test_table_drag_writers_and_legacy_writer);
+    RUN_TEST(test_table_without_writers_starts_no_drag);
+    RUN_TEST(test_table_drop_of_rows_from_another_table);
+    RUN_TEST(test_table_drop_of_files_from_another_program);
+    RUN_TEST(test_gtk4_table_drop_target_signals);
+    RUN_TEST(test_outline_drop_target_from_pointer_position);
+    RUN_TEST(test_outline_retarget_accept_and_writers);
+    RUN_TEST(test_outline_and_table_drop_each_other);
+    RUN_TEST(test_gtk4_table_drag_start_path);
+#if CR_GTK == 3
+    RUN_TEST(test_gtk3_table_drag_reorders_rows_in_one_table);
+    RUN_TEST(test_gtk3_table_drag_to_another_table_and_escape);
+    RUN_TEST(test_gtk3_outline_drag_and_table_row_onto_outline);
+#endif
+}
