@@ -535,7 +535,103 @@ static void test_image_view_lays_out_a_pdf_image_by_its_size_in_points(void) {
     ASSERT_TRUE(b[3] <= 119 && b[2] <= 299 && b[2] - b[0] > w);
 }
 
+#if CR_GTK == 3
+/* --- the drag icon (gtk3/CRDnd.m) --- */
+
+/* a w x h image, red in the left half */
+static cairo_surface_t *half_red_image(int w, int h) {
+    cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+    cairo_t *cr = cairo_create(s);
+    cairo_set_source_rgb(cr, 1, 0, 0);
+    cairo_rectangle(cr, 0, 0, w / 2, h);
+    cairo_fill(cr);
+    cairo_destroy(cr);
+    cairo_surface_flush(s);
+    return s;
+}
+
+static void test_the_drag_icon_of_a_1x_image_at_scale_1_is_the_image(void) {
+    cairo_surface_t *img = half_red_image(16, 8);
+    cairo_surface_t *copy = _cr_dnd_icon_copy(img, 4, 2, 16, 8, 1.0);
+    ASSERT_EQ(cairo_image_surface_get_width(copy), 16);
+    ASSERT_EQ(cairo_image_surface_get_height(copy), 8);
+    double sx = 0, sy = 0, ox = 0, oy = 0;
+    cairo_surface_get_device_scale(copy, &sx, &sy);
+    cairo_surface_get_device_offset(copy, &ox, &oy);
+    ASSERT_DOUBLE_EQ(sx, 1.0, 0.0);
+    ASSERT_DOUBLE_EQ(ox, -4.0, 1e-9);
+    ASSERT_DOUBLE_EQ(oy, -2.0, 1e-9);
+    ASSERT_EQ(surf_px(copy, 7, 3), RED);
+    ASSERT_EQ(surf_px(copy, 8, 3), 0);
+    cairo_surface_destroy(copy);
+    cairo_surface_destroy(img);
+}
+
+static void test_the_drag_icon_of_a_1x_image_at_scale_2_has_the_pixels_and_the_device_scale_of_2(void) {
+    cairo_surface_t *img = half_red_image(16, 8);
+    cairo_surface_t *copy = _cr_dnd_icon_copy(img, 4, 2, 16, 8, 2.0);
+    ASSERT_EQ(cairo_image_surface_get_width(copy), 32);
+    ASSERT_EQ(cairo_image_surface_get_height(copy), 16);
+    double sx = 0, sy = 0, ox = 0, oy = 0;
+    cairo_surface_get_device_scale(copy, &sx, &sy);
+    cairo_surface_get_device_offset(copy, &ox, &oy);
+    ASSERT_DOUBLE_EQ(sx, 2.0, 0.0);
+    ASSERT_DOUBLE_EQ(sy, 2.0, 0.0);
+    ASSERT_DOUBLE_EQ(ox, -8.0, 1e-9); /* the hot spot is in device pixels */
+    ASSERT_DOUBLE_EQ(oy, -4.0, 1e-9);
+    ASSERT_EQ(surf_px(copy, 15, 5), RED); /* the left half is 16 device pixels wide, with a sharp edge */
+    ASSERT_EQ(surf_px(copy, 16, 5), 0);
+    cairo_surface_destroy(copy);
+    cairo_surface_destroy(img);
+}
+
+static void test_the_drag_icon_of_a_2x_image_at_scale_2_is_copied_as_it_is(void) {
+    cairo_surface_t *img = half_red_image(32, 16); /* 16 x 8 points at 2x */
+    cairo_surface_t *copy = _cr_dnd_icon_copy(img, 8, 4, 16, 8, 2.0);
+    ASSERT_EQ(cairo_image_surface_get_width(copy), 32);
+    ASSERT_EQ(cairo_image_surface_get_height(copy), 16);
+    double ox = 0, oy = 0;
+    cairo_surface_get_device_offset(copy, &ox, &oy);
+    ASSERT_DOUBLE_EQ(ox, -8.0, 1e-9);
+    ASSERT_DOUBLE_EQ(oy, -4.0, 1e-9);
+    ASSERT_EQ(surf_px(copy, 15, 5), RED);
+    ASSERT_EQ(surf_px(copy, 16, 5), 0);
+    cairo_surface_destroy(copy);
+    cairo_surface_destroy(img);
+}
+
+static void test_the_drag_icon_of_a_2x_image_at_scale_1_is_shown_in_points(void) {
+    cairo_surface_t *img = half_red_image(32, 16);
+    cairo_surface_t *copy = _cr_dnd_icon_copy(img, 8, 4, 16, 8, 1.0);
+    ASSERT_EQ(cairo_image_surface_get_width(copy), 16);
+    ASSERT_EQ(cairo_image_surface_get_height(copy), 8);
+    double ox = 0, oy = 0;
+    cairo_surface_get_device_offset(copy, &ox, &oy);
+    ASSERT_DOUBLE_EQ(ox, -4.0, 1e-9);
+    ASSERT_DOUBLE_EQ(oy, -2.0, 1e-9);
+    ASSERT_EQ(surf_px(copy, 7, 3), RED);
+    ASSERT_EQ(surf_px(copy, 8, 3), 0);
+    cairo_surface_destroy(copy);
+    cairo_surface_destroy(img);
+}
+
+static void test_the_drag_icon_without_a_size_in_points_uses_the_pixels(void) {
+    cairo_surface_t *img = half_red_image(16, 8);
+    cairo_surface_t *copy = _cr_dnd_icon_copy(img, 4, 2, 0, 0, 1.0);
+    ASSERT_EQ(cairo_image_surface_get_width(copy), 16);
+    cairo_surface_destroy(copy);
+    cairo_surface_destroy(img);
+}
+#endif
+
 void run_hidpi_tests(void) {
+#if CR_GTK == 3
+    RUN_TEST(test_the_drag_icon_of_a_1x_image_at_scale_1_is_the_image);
+    RUN_TEST(test_the_drag_icon_of_a_1x_image_at_scale_2_has_the_pixels_and_the_device_scale_of_2);
+    RUN_TEST(test_the_drag_icon_of_a_2x_image_at_scale_2_is_copied_as_it_is);
+    RUN_TEST(test_the_drag_icon_of_a_2x_image_at_scale_1_is_shown_in_points);
+    RUN_TEST(test_the_drag_icon_without_a_size_in_points_uses_the_pixels);
+#endif
     RUN_TEST(test_a_handler_image_has_the_pixels_of_the_screen_scale);
     RUN_TEST(test_a_handler_image_keeps_its_orientation_at_2x);
     RUN_TEST(test_a_handler_image_is_drawn_again_at_the_scale_of_the_target);

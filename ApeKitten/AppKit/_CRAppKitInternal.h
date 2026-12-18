@@ -61,6 +61,10 @@ extern NSView *_cr_input_view_at(GtkWidget *toplevel, double x, double y);
 extern NSPoint _cr_input_window_point(GtkWidget *toplevel, double x, double y);
 extern void _cr_dnd_begin(NSView *view, NSDraggingSession *session, NSArray<NSDraggingItem *> *items, NSEvent *event,
                           id source);
+/* The drag icon of the drag above: a copy of the image (hot spot hotX, hotY in its pixels) which GTK shows ptW x ptH
+   points big at the device scale `scale` (gtk3/CRDnd.m; a function of its own for the tests). The caller releases it. */
+extern cairo_surface_t *_cr_dnd_icon_copy(cairo_surface_t *icon, double hotX, double hotY, double ptW, double ptH,
+                                          double scale);
 
 /* Cell editing of tables on GTK 3 (NSWidgets.m, called by the router of gtk3/CRInput.m). A text field in a table cell
    is inert (the pointer goes through it to its row) until it is edited, so the router is the one that sees a click on

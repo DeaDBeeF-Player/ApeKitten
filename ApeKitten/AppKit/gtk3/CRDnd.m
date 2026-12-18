@@ -524,6 +524,29 @@ static cairo_surface_t *_cr_dnd_icon(NSView *view, NSArray<NSDraggingItem *> *it
     return NULL;
 }
 
+/* The surface for gtk_drag_set_icon_surface. GTK keeps the surface and takes the hot spot from its device offset, and
+   the offset also shifts what its icon window draws (a quarter of the image was visible); a copy of the image carries
+   the offset instead. The icon has the size of its image in points (ptW x ptH; 0 means the pixels of the image) on
+   screen, at the pixels of the scale of the window: a copy of ptW*scale pixels with that device scale (a 1x image at
+   scale 2 is scaled up, a 2x image at scale 2 is copied as it is). The hot spot is in the pixels of the image and is
+   returned in the pixels of the copy (the device offset is in device pixels). Without the scale GTK showed a 1x image
+   blurry at scale 2 and the pixels of a 2x image twice too big. */
+cairo_surface_t *_cr_dnd_icon_copy(cairo_surface_t *icon, double hotX, double hotY, double ptW, double ptH, double scale) {
+    int iw = cairo_image_surface_get_width(icon), ih = cairo_image_surface_get_height(icon);
+    if (scale < 1.0) scale = 1.0;
+    if (ptW <= 0.0 || ptH <= 0.0) { ptW = iw; ptH = ih; }
+    int cw = MAX(1, (int)lround(ptW * scale)), ch = MAX(1, (int)lround(ptH * scale));
+    cairo_surface_t *copy = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, cw, ch);
+    cairo_surface_set_device_scale(copy, (double)cw / ptW, (double)ch / ptH);
+    cairo_t *cr = cairo_create(copy);
+    cairo_scale(cr, ptW / iw, ptH / ih);
+    cairo_set_source_surface(cr, icon, 0, 0);
+    cairo_paint(cr);
+    cairo_destroy(cr);
+    cairo_surface_set_device_offset(copy, -hotX * cw / iw, -hotY * ch / ih);
+    return copy;
+}
+
 void _cr_dnd_begin(NSView *view, NSDraggingSession *session, NSArray<NSDraggingItem *> *items, NSEvent *event,
                    id source) {
     GtkWidget *widget = [view _gtkWidget];
@@ -594,15 +617,15 @@ void _cr_dnd_begin(NSView *view, NSDraggingSession *session, NSArray<NSDraggingI
     double hx = 0, hy = 0;
     cairo_surface_t *icon = _cr_dnd_icon(view, items, event, &hx, &hy);
     if (icon) {
-        /* GTK keeps the surface and takes the hot spot from its device offset, and the offset also shifts what its
-           icon window draws (a quarter of the image was visible); a copy of the image carries the offset instead */
-        int iw = cairo_image_surface_get_width(icon), ih = cairo_image_surface_get_height(icon);
-        cairo_surface_t *copy = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, iw, ih);
-        cairo_t *cr = cairo_create(copy);
-        cairo_set_source_surface(cr, icon, 0, 0);
-        cairo_paint(cr);
-        cairo_destroy(cr);
-        cairo_surface_set_device_offset(copy, -hx, -hy);
+        double ptW = 0, ptH = 0;
+        for (NSDraggingItem *di in items) {
+            if (![di.draggingContents isKindOfClass:[NSImage class]]) continue;
+            NSSize size = [(NSImage *)di.draggingContents size];
+            ptW = size.width;
+            ptH = size.height;
+            break;
+        }
+        cairo_surface_t *copy = _cr_dnd_icon_copy(icon, hx, hy, ptW, ptH, gtk_widget_get_scale_factor(toplevel));
         gtk_drag_set_icon_surface(ctx, copy);
         cairo_surface_destroy(copy);
     }
