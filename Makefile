@@ -112,6 +112,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_workspace.o \
 	$(BUILD_DIR)/test_about_rtf.o \
 	$(BUILD_DIR)/test_table_header.o \
+	$(BUILD_DIR)/test_table_header_sep.o \
 	$(BUILD_DIR)/test_api_gaps.o \
 	$(BUILD_DIR)/test_table_dnd.o \
 	$(BUILD_DIR)/test_table_keys.o \
@@ -285,6 +286,9 @@ $(BUILD_DIR)/test_table_keys.o: tests/test_table_keys.m tests/test_harness.h tes
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_layout_fixes.o: tests/test_layout_fixes.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_table_header_sep.o: tests/test_table_header_sep.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_styling.o: tests/test_styling.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
