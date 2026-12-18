@@ -138,7 +138,9 @@ static void _cr_table_drag_update_cb(GtkGestureDrag *g, double dx, double dy, gp
 @end
 
 static void _cr_listbox_row_selected_cb(GtkListBox *box, GtkListBoxRow *row, gpointer user_data) {
-    (void)box; (void)row;
+    (void)row;
+    /* a change made in several steps (unselect all, select the rows) is announced once, at its end */
+    if (g_object_get_data(G_OBJECT(box), "cr-selection-quiet")) return;
     NSTableView *tv = (__bridge NSTableView *)user_data;
     if ([tv isKindOfClass:[NSOutlineView class]]) {
         id<NSOutlineViewDelegate> od = ((NSOutlineView *)tv).delegate;
@@ -159,13 +161,38 @@ static void _cr_listbox_row_selected_cb(GtkListBox *box, GtkListBoxRow *row, gpo
    runs first, so the wanted selection is applied from the main loop right after. */
 typedef struct { GtkListBox *box; GArray *rows; } _CRSelectionFix;
 
+/* Sets the selection the way AppKit does: nothing is posted when the selection stays the same (a program that selects
+   the current item from its own selection handler would otherwise loop for ever), and a change is posted once, with
+   the final selection, not once for the unselect and once for each row. */
+static void _cr_listbox_set_selection(GtkListBox *box, const int *rows, guint n, BOOL extend) {
+    GList *cur = gtk_list_box_get_selected_rows(box);
+    GHashTable *want = g_hash_table_new(g_direct_hash, g_direct_equal);
+    if (extend) {
+        for (GList *l = cur; l; l = l->next) g_hash_table_add(want, GINT_TO_POINTER(gtk_list_box_row_get_index(GTK_LIST_BOX_ROW(l->data)) + 1));
+    }
+    for (guint i = 0; i < n; i++) {
+        if (gtk_list_box_get_row_at_index(box, rows[i])) g_hash_table_add(want, GINT_TO_POINTER(rows[i] + 1));
+    }
+    BOOL same = g_hash_table_size(want) == g_list_length(cur);
+    for (GList *l = cur; same && l; l = l->next) {
+        if (!g_hash_table_contains(want, GINT_TO_POINTER(gtk_list_box_row_get_index(GTK_LIST_BOX_ROW(l->data)) + 1))) same = NO;
+    }
+    g_list_free(cur);
+    g_hash_table_destroy(want);
+    if (same) return;
+    g_object_set_data(G_OBJECT(box), "cr-selection-quiet", GINT_TO_POINTER(1));
+    if (!extend) gtk_list_box_unselect_all(box);
+    for (guint i = 0; i < n; i++) {
+        GtkListBoxRow *row = gtk_list_box_get_row_at_index(box, rows[i]);
+        if (row) gtk_list_box_select_row(box, row);
+    }
+    g_object_set_data(G_OBJECT(box), "cr-selection-quiet", NULL);
+    g_signal_emit_by_name(box, "row-selected", gtk_list_box_get_selected_row(box));
+}
+
 static gboolean _cr_selection_fix_cb(gpointer data) {
     _CRSelectionFix *fix = data;
-    gtk_list_box_unselect_all(fix->box);
-    for (guint i = 0; i < fix->rows->len; i++) {
-        GtkListBoxRow *row = gtk_list_box_get_row_at_index(fix->box, g_array_index(fix->rows, int, i));
-        if (row) gtk_list_box_select_row(fix->box, row);
-    }
+    _cr_listbox_set_selection(fix->box, (const int *)(void *)fix->rows->data, fix->rows->len, NO);
     g_array_free(fix->rows, TRUE);
     g_object_unref(fix->box);
     g_free(fix);
@@ -724,16 +751,13 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
         return;
     }
     if (!_listBox) return;
-    if (!extend) {
-        gtk_list_box_unselect_all(GTK_LIST_BOX(_listBox));
+    GArray *rows = g_array_new(FALSE, FALSE, sizeof(int));
+    for (NSUInteger idx = indexes ? indexes.firstIndex : (NSUInteger)NSNotFound; idx != (NSUInteger)NSNotFound; idx = [indexes indexGreaterThanIndex:idx]) {
+        int i = (int)idx;
+        g_array_append_val(rows, i);
     }
-    if (!indexes || indexes.count == 0) return;
-    NSUInteger idx = indexes.firstIndex;
-    while (idx != (NSUInteger)NSNotFound) {
-        GtkListBoxRow *row = gtk_list_box_get_row_at_index(GTK_LIST_BOX(_listBox), (int)idx);
-        if (row) gtk_list_box_select_row(GTK_LIST_BOX(_listBox), row);
-        idx = [indexes indexGreaterThanIndex:idx];
-    }
+    _cr_listbox_set_selection(GTK_LIST_BOX(_listBox), (const int *)(void *)rows->data, rows->len, extend);
+    g_array_free(rows, TRUE);
 }
 
 - (void)removeTableColumn:(NSTableColumn *)tableColumn {

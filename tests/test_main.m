@@ -97,6 +97,7 @@ extern void run_table_dnd_tests(void);
 extern void run_table_keys_tests(void);
 extern void run_layout_fixes_tests(void);
 extern void run_table_header_sep_tests(void);
+extern void run_selection_loop_tests(void);
 extern void run_styling_tests(void);
 extern void run_table_attributed_tests(void);
 #if CR_GTK == 3
@@ -153,6 +154,7 @@ static const TestSuite g_suites[] = {
     { "tablekeys", 0, run_table_keys_tests },
     { "layoutfixes", 0, run_layout_fixes_tests },
     { "tableheadersep", 0, run_table_header_sep_tests },
+    { "selectionloop", 0, run_selection_loop_tests },
     { "styling", 0, run_styling_tests },
     { "tableattributed", 0, run_table_attributed_tests },
     { "hidpi", 0, run_hidpi_tests },
