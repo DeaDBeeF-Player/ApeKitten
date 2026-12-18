@@ -99,6 +99,8 @@ extern void run_image_drawing_tests(void);
 extern void run_pdf_tests(void);
 extern void run_pdfcg_tests(void);
 extern void run_nsimagepdf_tests(void);
+extern void run_blocks_tests(void);
+extern void run_blocksui_tests(void);
 
 /* The widget tests (test_appkit.m) are built only when the Makefile defines CR_TEST_APPKIT (GTK4 for now) */
 #if CR_TEST_APPKIT
@@ -140,6 +142,8 @@ static const TestSuite g_suites[] = {
     { "pdf", 1, run_pdf_tests },
     { "pdfcg", 1, run_pdfcg_tests },
     { "nsimagepdf", 0, run_nsimagepdf_tests },
+    { "blocks", 1, run_blocks_tests },
+    { "blocksui", 0, run_blocksui_tests },
     { "metal", 1, run_metal_tests },
 };
 #define SUITE_COUNT (sizeof(g_suites) / sizeof(g_suites[0]))
