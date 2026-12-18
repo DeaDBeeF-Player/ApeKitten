@@ -1393,8 +1393,12 @@ static void _cr_register_tinted(NSImage *img);
    reference of its own. Any other image: its surface, whatever the size. */
 - (cairo_surface_t *)_copySurfaceForPixelWidth:(int)width height:(int)height tint:(NSColor *)tint {
     if (!_pdf) return _surface ? cairo_surface_reference(_surface) : NULL;
-    if (width <= 0) width = _cr_pdf_pixels(_size.width, CR_PDF_MIN_SCALE);
-    if (height <= 0) height = _cr_pdf_pixels(_size.height, CR_PDF_MIN_SCALE);
+    /* the default is exactly twice the size in points, as the 2x PNGs were (no rounding up: the layout of the
+       widgets which show the bitmap at its size must not change) */
+    if (width <= 0) width = (int)lround(_size.width * CR_PDF_MIN_SCALE);
+    if (height <= 0) height = (int)lround(_size.height * CR_PDF_MIN_SCALE);
+    if (width < 1) width = 1;
+    if (height < 1) height = 1;
     return _cr_pdf_bitmap(_pdf, width, height, _template, tint);
 }
 
@@ -2310,8 +2314,8 @@ static NSMutableDictionary<NSString *, NSImage *> *_cr_image_cache(void) {
        size in points, as the 2x PNGs of the old path were. The image keeps the last one it returned alive. */
     int w = 0, h = 0;
     if (proposedDestRect && proposedDestRect->size.width > 0 && proposedDestRect->size.height > 0) {
-        w = _cr_pdf_pixels(proposedDestRect->size.width, CR_PDF_MIN_SCALE);
-        h = _cr_pdf_pixels(proposedDestRect->size.height, CR_PDF_MIN_SCALE);
+        w = (int)lround(proposedDestRect->size.width * CR_PDF_MIN_SCALE);
+        h = (int)lround(proposedDestRect->size.height * CR_PDF_MIN_SCALE);
     }
     cairo_surface_t *bitmap = [self _copySurfaceForPixelWidth:w height:h tint:nil];
     if (_pdfHeld) cairo_surface_destroy(_pdfHeld);
