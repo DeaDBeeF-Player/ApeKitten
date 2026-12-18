@@ -3670,6 +3670,7 @@ static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, 
     BOOL _sendEventForwardedToSuper;
     BOOL _cursorRectsDisabled;
     BOOL _changingFirstResponder;
+    BOOL _focusSettling;           /* GTK 4: the window has just been mapped, GTK's focus changes do not reach the first responder */
     BOOL _menuFocusActive;         /* the GTK focus is in (or was just in) a menu popover: the first responder is kept */
     BOOL _keyNotified;             /* the last key window state the notifications told */
     BOOL _responderChosen;         /* -makeFirstResponder: was called (initialFirstResponder then does not apply) */
@@ -3982,6 +3983,7 @@ static void _cr_window_focus_widget_cb(GObject *object, GParamSpec *pspec, gpoin
     (void)pspec;
     NSWindow *win = (__bridge NSWindow *)user_data;
     if (!win || !win->_gtkWindow || win->_changingFirstResponder) return;
+    if (win->_focusSettling) return; /* GTK is still moving the focus about while it maps the window */
     GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(object));
     /* A menu (a context menu, the list of a popup button, the context menu of a text field) takes the GTK keyboard
      * focus while it is open, and GTK puts it somewhere else when the menu closes. AppKit's menus do not touch the
@@ -4054,9 +4056,36 @@ static gboolean _cr_menu_popover_unmap_hook(GSignalInvocationHint *hint, guint n
 }
 #endif
 
+#if CR_GTK == 4
+/* GTK 4 clears the focus while it maps a window for the first time and then picks a widget of its own, which would
+   replace the first responder chosen before the window was shown. After the mapping has settled the GTK focus is put
+   back on the first responder's widget; until then GTK's focus changes are not passed on to the first responder. */
+static gboolean _cr_window_focus_settled_idle(gpointer data) {
+    NSWindow *win = (__bridge NSWindow *)data;
+    if (!win->_gtkWindow) return G_SOURCE_REMOVE;
+    win->_focusSettling = NO;
+    NSView *view = [win->_firstResponderView isKindOfClass:[NSView class]] ? (NSView *)win->_firstResponderView : nil;
+    GtkWidget *w = (view && view.window == win) ? [view _gtkWidget] : NULL;
+    if (w && !_cr_gtk_focus_within(w)) {
+        win->_changingFirstResponder = YES;
+        gtk_widget_grab_focus(w);
+        win->_changingFirstResponder = NO;
+    } else if (!win->_firstResponderView) {
+        _cr_window_focus_changed(win, gtk_window_get_focus(GTK_WINDOW(win->_gtkWindow))); /* none chosen: follow GTK */
+    }
+    return G_SOURCE_REMOVE;
+}
+#endif
+
 static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
     (void)widget;
     NSWindow *win = (__bridge NSWindow *)user_data;
+#if CR_GTK == 4
+    if (!win->_focusSettling) {
+        win->_focusSettling = YES;
+        g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, _cr_window_focus_settled_idle, (__bridge_retained void *)win, (GDestroyNotify)_cr_release_cb);
+    }
+#endif
     [win _applyWantedContentSize];
     /* the first time the window is shown, the view the program named gets the focus, unless it chose one itself */
     if (!win->_initialResponderDone) {
@@ -4199,13 +4228,12 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
 - (void)_rebuildChrome {
     if (!_gtkWindow || !_rootBox) return;
 
-#if CR_GTK == 3
-    /* taking the content widget out of the window drops GTK's focus, and a window which is not shown yet picks its own
-       when it is: the first responder is kept, and the focus put back on its widget when the content is in again */
+    /* taking the content widget out of the window drops GTK's focus (GTK 4 sets it to nothing and notifies), and a
+       window which is not shown yet picks its own when it is: the first responder is kept, and the focus put back on
+       its widget when the content is in again */
     NSResponder *keepResponder = _firstResponderView;
     BOOL wasChanging = _changingFirstResponder;
     _changingFirstResponder = YES;
-#endif
     if (_menuBarWidget) {
         _cr_gtk_box_remove(_rootBox, _menuBarWidget);
         _menuBarWidget = NULL;
@@ -4244,7 +4272,6 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
         }
     }
     [self _applyWantedContentSize];
-#if CR_GTK == 3
     _changingFirstResponder = wasChanging;
     if (keepResponder) {
         NSView *view = [keepResponder isKindOfClass:[NSView class]] ? (NSView *)keepResponder : nil;
@@ -4257,7 +4284,6 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
             [self _setFirstResponderInternal:nil]; /* its view is not in the window any more */
         }
     }
-#endif
 }
 
 /* View > Show Toolbar / Hide Toolbar */
