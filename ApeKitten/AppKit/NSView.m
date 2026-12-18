@@ -2458,6 +2458,8 @@ typedef struct {
     cr_cons_t cMinH, cCrH, cHugH;
     BOOL hasExplicitX;
     BOOL hasExplicitY;
+    BOOL hasExplicitW; // a width constraint of its own (not a position)
+    BOOL hasExplicitH;
     BOOL inContainer;
     BOOL visible;
     cr_var_t vBase; // first text baseline, made on demand; 0 when there is none
@@ -2795,6 +2797,28 @@ static void _cr_ctx_emit_autoresizing(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd)
     }
 }
 
+/* The size of the frame of a view which is laid out by constraints and has only a frame (translatesAutoresizingMask
+   still YES): AppKit translates the frame into constraints, so a scroll view made with initWithFrame: in a stack view
+   is as big as its frame, not zero. Only an axis on which the view has no size of its own: an intrinsic size or a
+   width / height constraint rules. The frame size is a minimum which resists compression with the priority of the
+   view, and no maximum: a stack which has room to spare still gives it to a view with no size of its own (a scroll
+   view), as it did before, and the constraints of the stack and of the program win. Used for a view in a stack or grid, and for one with a constraint on its position only (the rest of
+   the views of a plain superview get their position and size from the autoresizing mask above). */
+static void _cr_ctx_emit_frame_size(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
+    NSView *v = nd->view;
+    NSSize s = v->_designFrame.size;
+    double crH = MIN((double)v->_compressionResistanceH, 999.0);
+    double crV = MIN((double)v->_compressionResistanceV, 999.0);
+    if (s.width > 0.0 && !nd->hasIntrinsicW && !nd->hasExplicitW) {
+        cr_term_t t = { nd->vW, 1.0 };
+        cr_add_constraint(ctx->solver, &t, 1, -(double)s.width, CR_GE, crH, NULL);
+    }
+    if (s.height > 0.0 && !nd->hasIntrinsicH && !nd->hasExplicitH) {
+        cr_term_t t = { nd->vH, 1.0 };
+        cr_add_constraint(ctx->solver, &t, 1, -(double)s.height, CR_GE, crV, NULL);
+    }
+}
+
 static void _cr_ctx_update_wrapping_leaves(_CRLayoutSolveCtx *ctx) {
     for (int i = 0; i < ctx->count; i++) {
         _CRLayoutNode *nd = &ctx->nodes[i];
@@ -2910,6 +2934,11 @@ static void _cr_ctx_build(_CRLayoutSolveCtx *ctx, NSView *root, BOOL isMeasure) 
                 if (_cr_anchor_is_x(c->_secondKind)) ctx->nodes[idx2].hasExplicitX = YES;
                 else ctx->nodes[idx2].hasExplicitY = YES;
             }
+            /* the size itself, whatever it is tied to */
+            if (c->_firstKind == _CRAnchorWidth) ctx->nodes[idx1].hasExplicitW = YES;
+            if (c->_firstKind == _CRAnchorHeight) ctx->nodes[idx1].hasExplicitH = YES;
+            if (idx2 >= 0 && c->_secondKind == _CRAnchorWidth) ctx->nodes[idx2].hasExplicitW = YES;
+            if (idx2 >= 0 && c->_secondKind == _CRAnchorHeight) ctx->nodes[idx2].hasExplicitH = YES;
         }
     }
 
@@ -2925,6 +2954,10 @@ static void _cr_ctx_build(_CRLayoutSolveCtx *ctx, NSView *root, BOOL isMeasure) 
         _CRLayoutNode *nd = &ctx->nodes[i];
         if (!isMeasure && nd->view.translatesAutoresizingMaskIntoConstraints && !nd->inContainer) {
             _cr_ctx_emit_autoresizing(ctx, nd);
+        }
+        if (nd->view.translatesAutoresizingMaskIntoConstraints &&
+            (nd->inContainer || nd->hasExplicitX || nd->hasExplicitY)) {
+            _cr_ctx_emit_frame_size(ctx, nd);
         }
         _CRLayoutNode *pnd = &ctx->nodes[nd->parentIdx];
         cr_term_t tieL[2] = { { nd->vL, 1.0 }, { pnd->vL, -1.0 } };
@@ -3090,6 +3123,12 @@ static void _cr_al_allocate_tree(NSView *root, int W, int H) {
             break;
         }
         cur = p;
+    }
+    /* The root re-solves the whole tree, but GTK allocates a nested container again only when that container is
+       queued itself (it skips one whose allocation did not change), so every container on the way is queued too:
+       a constant changed between a view and its superview, which is not the root, places the view again. */
+    for (GtkWidget *q = w; q && q != cur; q = gtk_widget_get_parent(q)) {
+        gtk_widget_queue_resize(q);
     }
     gtk_widget_queue_resize(cur);
 }
