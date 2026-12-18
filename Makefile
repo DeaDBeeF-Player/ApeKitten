@@ -102,6 +102,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_pdficon_cg.o \
 	$(BUILD_DIR)/test_sigterm.o \
 	$(BUILD_DIR)/test_current_event.o \
+	$(BUILD_DIR)/test_cursors.o \
 	$(BUILD_DIR)/test_table_header.o \
 	$(BUILD_DIR)/test_api_gaps.o \
 	$(BUILD_DIR)/test_metal.o \
@@ -231,6 +232,9 @@ $(BUILD_DIR)/test_sigterm.o: tests/test_sigterm.m tests/test_harness.h tests/gtk
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_current_event.o: tests/test_current_event.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_cursors.o: tests/test_cursors.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_table_header.o: tests/test_table_header.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)

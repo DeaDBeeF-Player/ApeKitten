@@ -81,6 +81,7 @@ extern void run_edit_action_tests(void);
 extern void run_dealloc_order_tests(void);
 extern void run_sigterm_tests(void);
 extern void run_current_event_tests(void);
+extern void run_cursor_tests(void);
 extern void run_table_header_tests(void);
 extern void run_api_gaps_tests(void);
 extern int run_sigterm_scenario(const char *name);
@@ -116,6 +117,7 @@ static const TestSuite g_suites[] = {
     { "dealloc", 0, run_dealloc_order_tests },
     { "sigterm", 0, run_sigterm_tests },
     { "currentevent", 0, run_current_event_tests },
+    { "cursors", 0, run_cursor_tests },
     { "tableheader", 0, run_table_header_tests },
     { "apigaps", 0, run_api_gaps_tests },
     { "pdf", 1, run_pdf_tests },
