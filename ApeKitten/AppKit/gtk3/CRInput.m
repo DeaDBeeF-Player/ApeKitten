@@ -337,7 +337,23 @@ static void _cr_router_drag_end_cb(GtkGestureDrag *gesture, gdouble ox, gdouble 
     double ex = sx + ox, ey = sy + oy;
     _cr_router_point_in_toplevel(r, GTK_EVENT_CONTROLLER(gesture), &ex, &ey, NO);
     _CRCellPointerRelease(r->toplevel, ex, ey);
+    /* GTK 3 gestures know the buttons 1 to 5 only: they end at the first motion of a side button (8, 9), which has
+       no state bit: those are released by the button-release-event of the toplevel (below) */
+    if (r->pressButton >= 8) return;
     _cr_router_finish_press(r, gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture)), 1, ex, ey);
+}
+
+/* The release of a side button (8, 9): see _cr_router_drag_end_cb. The event is the toplevel's own signal, which GTK
+   sends to the widgets from the one the event window belongs to upwards. */
+static gboolean _cr_router_button_release_event_cb(GtkWidget *widget, GdkEventButton *event, gpointer data) {
+    (void)widget;
+    _CRInputRouter *r = _cr_router_of(data);
+    if (!r || !r->pressActive || event->button < 8 || r->pressButton != event->button) return FALSE;
+    GdkWindow *gw = gtk_widget_get_window(r->toplevel);
+    int ox = 0, oy = 0;
+    if (gw) gdk_window_get_origin(gw, &ox, &oy);
+    _cr_router_finish_press(r, event->button, 1, event->x_root - ox, event->y_root - oy);
+    return FALSE;
 }
 
 /* --- Motion --- */
@@ -369,17 +385,19 @@ static void _cr_router_motion_cb(GtkEventControllerMotion *ctrl, gdouble x, gdou
     NSPoint point = _cr_router_window_point(r, x, y);
 
     if (r->pressActive) {
-        guint mask = r->pressButton == 1 ? GDK_BUTTON1_MASK : r->pressButton == 2 ? GDK_BUTTON2_MASK : GDK_BUTTON3_MASK;
-        if (!(state & mask)) {
+        /* GDK 3 has a state bit for the buttons 1 to 5 only: the side buttons (8, 9) are taken as held until released */
+        guint mask = r->pressButton == 1 ? GDK_BUTTON1_MASK : r->pressButton == 2 ? GDK_BUTTON2_MASK :
+                     r->pressButton == 3 ? GDK_BUTTON3_MASK : 0;
+        if (mask && !(state & mask)) {
             /* the button went up without a release reaching us (a grab elsewhere): end the press here */
             _cr_router_finish_press(r, r->pressButton, 1, x, y);
         } else {
-            if (r->pressButton == 1 && r->pressView) {
+            if (r->pressView) {
                 NSView *view = r->pressView;
                 double dx = x - r->dragX, dy = y - r->dragY;
                 r->dragX = x;
                 r->dragY = y;
-                _CRViewMouseDragged(view, _CRModifierFlagsFromGdk(state), point, dx, dy);
+                _CRViewMouseDraggedButton(view, r->pressButton, _CRModifierFlagsFromGdk(state), point, dx, dy);
             }
             return;
         }
@@ -485,6 +503,11 @@ static gboolean _cr_router_key_pressed_cb(GtkEventControllerKey *ctrl, guint key
     (void)ctrl;
     _CRInputRouter *r = _cr_router_of(data);
     if (!r || !r->window) return FALSE;
+    if (_CRKeyModifierFlag(keyval)) {
+        /* a modifier key alone: -flagsChanged: for the first responder; GTK has the key as well */
+        _CRWindowFlagsChanged(r->window, keyval, keycode, state, YES);
+        return FALSE;
+    }
     GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(r->toplevel));
     if (_CRWindowKeyPressed(r->window, focus, keyval, keycode, state)) return TRUE;
     if (_CRCellKeyPressed(focus, keyval, state)) return TRUE; /* Return on a table row edits its first cell */
@@ -508,6 +531,10 @@ static void _cr_router_key_released_cb(GtkEventControllerKey *ctrl, guint keyval
     (void)ctrl;
     _CRInputRouter *r = _cr_router_of(data);
     if (!r) return;
+    if (_CRKeyModifierFlag(keyval)) {
+        _CRWindowFlagsChanged(r->window, keyval, keycode, state, NO);
+        return;
+    }
     NSView *view = _cr_router_focus_view(r->toplevel);
     if (!view) view = _cr_router_focus_ancestor_view(r->toplevel);
     if (view) _CRViewKeyUp(view, keyval, keycode, state);
@@ -531,6 +558,7 @@ static void _cr_router_add_controllers(GtkWidget *w, void *objc_window, GtkPropa
     gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(drag), phase);
     _cr_gtk_keep_controller(w, drag);
     g_signal_connect(drag, "drag-end", G_CALLBACK(_cr_router_drag_end_cb), objc_window);
+    g_signal_connect(w, "button-release-event", G_CALLBACK(_cr_router_button_release_event_cb), objc_window);
 
     GtkEventController *motion = gtk_event_controller_motion_new(w);
     gtk_event_controller_set_propagation_phase(motion, phase);

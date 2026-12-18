@@ -155,6 +155,13 @@ extern NSEvent *_CRMakeKeyEvent(NSEventType type, guint keyval, guint keycode, G
 extern BOOL _CRViewMouseDown(NSView *view, guint button, int nPress, NSEventModifierFlags flags, NSPoint point);
 extern void _CRViewMouseUp(NSView *view, guint button, int nPress, NSEventModifierFlags flags, NSPoint point);
 extern void _CRViewMouseDragged(NSView *view, NSEventModifierFlags flags, NSPoint point, double dx, double dy);
+/* The same for any button (mouseDragged:, rightMouseDragged:, otherMouseDragged:) */
+extern void _CRViewMouseDraggedButton(NSView *view, guint button, NSEventModifierFlags flags, NSPoint point, double dx, double dy);
+/* The flag a modifier key changes, 0 for another key; the -flagsChanged: of the window's first responder when such a
+   key goes down or up (press) */
+extern NSEventModifierFlags _CRKeyModifierFlag(guint keyval);
+extern void _CRWindowFlagsChanged(NSWindow *window, guint keyval, guint keycode, GdkModifierType state, BOOL press);
+extern BOOL _CRRunLocalKeyMonitors(NSEvent *event);
 extern void _CRViewMouseMoved(NSView *view, NSPoint point);
 extern void _CRViewMouseEntered(NSView *view, NSPoint point);
 extern void _CRViewMouseExited(NSView *view);

@@ -4,6 +4,7 @@
 #import <Foundation/Foundation.h>
 
 typedef NS_OPTIONS(NSUInteger, NSEventModifierFlags) {
+    NSEventModifierFlagCapsLock = 1 << 16,
     NSEventModifierFlagShift    = 1 << 17,
     NSEventModifierFlagControl  = 1 << 18,
     NSEventModifierFlagOption   = 1 << 19,
@@ -18,10 +19,12 @@ typedef NS_ENUM(NSUInteger, NSEventType) {
     NSEventTypeRightMouseUp     = 4,
     NSEventTypeMouseMoved       = 5,
     NSEventTypeLeftMouseDragged = 6,
+    NSEventTypeRightMouseDragged = 7,
     NSEventTypeMouseEntered     = 8,
     NSEventTypeMouseExited      = 9,
     NSEventTypeKeyDown          = 10,
     NSEventTypeKeyUp            = 11,
+    NSEventTypeFlagsChanged     = 12,
     NSEventTypeScrollWheel      = 22,
     NSEventTypeOtherMouseDown   = 25,
     NSEventTypeOtherMouseUp     = 26,
@@ -88,6 +91,13 @@ typedef NS_OPTIONS(NSUInteger, NSEventPhase) {
 - (void)mouseExited:(NSEvent *)event;
 - (void)rightMouseDown:(NSEvent *)event;
 - (void)rightMouseUp:(NSEvent *)event;
+- (void)rightMouseDragged:(NSEvent *)event;
+/* The other buttons: buttonNumber 2 is the middle one, 3 and up the side buttons (GDK 8 and 9 are 3 and 4) */
+- (void)otherMouseDown:(NSEvent *)event;
+- (void)otherMouseUp:(NSEvent *)event;
+- (void)otherMouseDragged:(NSEvent *)event;
+/* A modifier key (Shift, Control, Option, Command, Caps Lock) went down or up alone; modifierFlags are the new ones */
+- (void)flagsChanged:(NSEvent *)event;
 - (void)scrollWheel:(NSEvent *)event;
 - (void)keyDown:(NSEvent *)event;
 - (void)keyUp:(NSEvent *)event;

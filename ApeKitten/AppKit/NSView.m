@@ -405,12 +405,14 @@ NSEvent *_CRNextEventMatchingMask(NSEventMask mask) {
    (per-view controllers, below) and the GTK 3 input router of the toplevel (gtk3/CRInput.m; a windowless GTK 3 widget
    gets no events, so there is one router per window instead) only translate their GTK events and call these. */
 
-/* GDK numbers the buttons 1 (primary), 2 (middle), 3 (secondary); AppKit 0 (left), 2 (other, middle), 1 (right) */
+/* GDK numbers the buttons 1 (primary), 2 (middle), 3 (secondary), 8 (back), 9 (forward); AppKit 0 (left), 1 (right),
+   2 (other, middle), 3, 4, ... (the buttons which follow). 4 to 7 are the wheel in GDK and never come here. */
 static NSInteger _cr_button_number(guint gdkButton) {
     switch (gdkButton) {
         case 1: return 0;
         case 3: return 1;
-        default: return 2;
+        case 2: return 2;
+        default: return gdkButton >= 8 ? (NSInteger)gdkButton - 5 : 2;
     }
 }
 
@@ -421,14 +423,23 @@ NSEventModifierFlags _CRModifierFlagsFromGdk(GdkModifierType state) {
     if (state & GDK_CONTROL_MASK) flags |= NSEventModifierFlagControl;
     if (state & GDK_ALT_MASK) flags |= NSEventModifierFlagOption;
     if (state & GDK_SUPER_MASK) flags |= NSEventModifierFlagCommand;
+    if (state & GDK_LOCK_MASK) flags |= NSEventModifierFlagCapsLock;
     return flags;
 }
 
 extern NSUInteger _CRPressedButtonsMask;
 
+/* The bit of a button in +[NSEvent pressedMouseButtons]: the AppKit button number */
 static NSUInteger _cr_button_bit(guint btn) {
-    return btn == 1 ? (1 << 0) : btn == 3 ? (1 << 1) : btn == 2 ? (1 << 2) : 0;
+    NSInteger n = _cr_button_number(btn);
+    return n < 32 ? ((NSUInteger)1 << n) : 0;
 }
+
+/* The press of a button other than the left and the right one which has not been released yet, for the GTK 4 motion
+   callback (it has no drag gesture for these buttons) */
+static __weak NSView *g_otherPressView;
+static guint g_otherPressButton;
+static NSPoint g_otherPressPoint;
 
 /* A button went down on a view (point: window coordinates, Y up). YES if some responder took the press (a mouseDown:
    which does not hand it on to super), NO if it went through the whole chain: GTK 3 lets the native widgets have a
@@ -452,12 +463,22 @@ BOOL _CRViewMouseDown(NSView *view, guint btn, int nPress, NSEventModifierFlags 
     NSEvent *prevEvent = _CRSetCurrentEvent(ev);
     if (btn == 3) {
         ev.type = NSEventTypeRightMouseDown;
+        g_otherPressView = view;
+        g_otherPressButton = btn;
+        g_otherPressPoint = point;
         [view rightMouseDown:ev];
-    } else {
+    } else if (btn == 1) {
         ev.type = NSEventTypeLeftMouseDown;
         _cr_tracking_begin();
         [view mouseDown:ev];
         _cr_tracking_end();
+    } else {
+        /* the middle and the side buttons are the "other" buttons of AppKit: otherMouseDown:, not mouseDown: */
+        ev.type = NSEventTypeOtherMouseDown;
+        g_otherPressView = view;
+        g_otherPressButton = btn;
+        g_otherPressPoint = point;
+        [view otherMouseDown:ev];
     }
     _CRSetCurrentEvent(prevEvent);
     BOOL unhandled = g_cr_mouse_unhandled;
@@ -476,8 +497,21 @@ void _CRViewMouseUp(NSView *view, guint btn, int nPress, NSEventModifierFlags fl
     _CRMouseLocation = ev.locationInWindow;
     if (btn == 3) {
         ev.type = NSEventTypeRightMouseUp;
+        if (g_otherPressButton == btn) {
+            g_otherPressView = nil;
+            g_otherPressButton = 0;
+        }
         NSEvent *prevEvent = _CRSetCurrentEvent(ev);
         [view rightMouseUp:ev];
+        _CRSetCurrentEvent(prevEvent);
+    } else if (btn != 1) {
+        ev.type = NSEventTypeOtherMouseUp;
+        if (g_otherPressButton == btn) {
+            g_otherPressView = nil;
+            g_otherPressButton = 0;
+        }
+        NSEvent *prevEvent = _CRSetCurrentEvent(ev);
+        [view otherMouseUp:ev];
         _CRSetCurrentEvent(prevEvent);
     } else {
         ev.type = NSEventTypeLeftMouseUp;
@@ -488,20 +522,30 @@ void _CRViewMouseUp(NSView *view, guint btn, int nPress, NSEventModifierFlags fl
     }
 }
 
-/* The pointer moved with the left button down (delta: since the last drag event) */
-void _CRViewMouseDragged(NSView *view, NSEventModifierFlags flags, NSPoint point, double dx, double dy) {
+/* The pointer moved with a button down (delta: since the last drag event). btn is the GDK button: the left one gives
+   mouseDragged:, the right one rightMouseDragged:, the others otherMouseDragged:. */
+void _CRViewMouseDraggedButton(NSView *view, guint btn, NSEventModifierFlags flags, NSPoint point, double dx, double dy) {
     NSEvent *ev = [[NSEvent alloc] init];
     ev.window = view.window;
-    ev.type = NSEventTypeLeftMouseDragged;
+    ev.type = btn == 3 ? NSEventTypeRightMouseDragged : btn == 1 ? NSEventTypeLeftMouseDragged : NSEventTypeOtherMouseDragged;
+    ev.buttonNumber = _cr_button_number(btn);
     ev.modifierFlags = flags;
     ev.locationInWindow = point;
     _CRMouseLocation = ev.locationInWindow;
     ev.deltaX = dx;
     ev.deltaY = dy;
-    if (_cr_queue_if_tracking(ev)) return;
+    if (btn == 1) {
+        if (_cr_queue_if_tracking(ev)) return;
+    }
     NSEvent *prevEvent = _CRSetCurrentEvent(ev);
-    [view mouseDragged:ev];
+    if (btn == 3) [view rightMouseDragged:ev];
+    else if (btn == 1) [view mouseDragged:ev];
+    else [view otherMouseDragged:ev];
     _CRSetCurrentEvent(prevEvent);
+}
+
+void _CRViewMouseDragged(NSView *view, NSEventModifierFlags flags, NSPoint point, double dx, double dy) {
+    _CRViewMouseDraggedButton(view, 1, flags, point, dx, dy);
 }
 
 /* The pointer moved over the view, no button down; also tells the owners of the view's tracking areas */
@@ -574,6 +618,46 @@ BOOL _CRViewScroll(NSView *view, double dx, double dy) {
     return !unhandled;
 }
 
+/* The modifier flag a key changes when it is pressed or released alone (Shift, Control, Alt and AltGr as Option, Super
+   as Command, Caps Lock), 0 for any other key */
+NSEventModifierFlags _CRKeyModifierFlag(guint keyval) {
+    switch (keyval) {
+        case GDK_KEY_Shift_L: case GDK_KEY_Shift_R: return NSEventModifierFlagShift;
+        case GDK_KEY_Control_L: case GDK_KEY_Control_R: return NSEventModifierFlagControl;
+        case GDK_KEY_Alt_L: case GDK_KEY_Alt_R: case GDK_KEY_Meta_L: case GDK_KEY_Meta_R:
+        case GDK_KEY_ISO_Level3_Shift: return NSEventModifierFlagOption;
+        case GDK_KEY_Super_L: case GDK_KEY_Super_R: case GDK_KEY_Hyper_L: case GDK_KEY_Hyper_R:
+            return NSEventModifierFlagCommand;
+        case GDK_KEY_Caps_Lock: return NSEventModifierFlagCapsLock;
+        default: return 0;
+    }
+}
+
+/* A modifier key went down or up alone: -flagsChanged: of the window's first responder, with the modifier flags as they
+   are after the key (the state of a GDK key event is the one before it). Caps Lock is a toggle: the press changes it,
+   its release is no change. Local event monitors for NSEventMaskFlagsChanged see it first. */
+void _CRWindowFlagsChanged(NSWindow *window, guint keyval, guint keycode, GdkModifierType state, BOOL press) {
+    NSEventModifierFlags bit = _CRKeyModifierFlag(keyval);
+    if (!bit || !window) return;
+    NSEventModifierFlags flags = _CRModifierFlagsFromGdk(state);
+    if (bit == NSEventModifierFlagCapsLock) {
+        if (!press) return;
+        flags ^= bit;
+    } else if (press) {
+        flags |= bit;
+    } else {
+        flags &= ~bit;
+    }
+    NSEvent *ev = [[NSEvent alloc] init];
+    ev.type = NSEventTypeFlagsChanged;
+    ev.window = window;
+    ev.keyCode = (unsigned short)keycode;
+    ev.modifierFlags = flags;
+    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
+    if (!_CRRunLocalKeyMonitors(ev)) [window.firstResponder flagsChanged:ev];
+    _CRSetCurrentEvent(prevEvent);
+}
+
 NSEvent *_CRMakeKeyEvent(NSEventType type, guint keyval, guint keycode, GdkModifierType state) {
     NSEvent *ev = [[NSEvent alloc] init];
     ev.type = type;
@@ -626,6 +710,9 @@ NSEvent *_CRMakeKeyEvent(NSEventType type, guint keyval, guint keycode, GdkModif
    nobody taking it, leaves it to GTK's default handling: focus navigation with Tab and the arrows, the default
    button, and so on (NO). */
 BOOL _CRViewKeyDown(NSView *view, guint keyval, guint keycode, GdkModifierType state) {
+    /* a modifier key alone is no key down in AppKit: it is flagsChanged: (see _CRWindowFlagsChanged), which GTK still
+       gets to see */
+    if (_CRKeyModifierFlag(keyval) != 0) return NO;
     g_cr_key_down_unhandled = NO;
     NSEvent *ev = _CRMakeKeyEvent(NSEventTypeKeyDown, keyval, keycode, state);
     NSEvent *prevEvent = _CRSetCurrentEvent(ev);
@@ -637,6 +724,7 @@ BOOL _CRViewKeyDown(NSView *view, guint keyval, guint keycode, GdkModifierType s
 }
 
 void _CRViewKeyUp(NSView *view, guint keyval, guint keycode, GdkModifierType state) {
+    if (_CRKeyModifierFlag(keyval) != 0) return;
     NSEvent *ev = _CRMakeKeyEvent(NSEventTypeKeyUp, keyval, keycode, state);
     NSEvent *prevEvent = _CRSetCurrentEvent(ev);
     [view keyUp:ev];
@@ -678,6 +766,7 @@ static void _cr_view_pressed_cb(GtkGestureClick *gesture, int n_press, double x,
     if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_pressedEvents)) return;
     NSView *view = (__bridge NSView *)user_data;
     guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
+    if (btn == 0) btn = GDK_BUTTON_PRIMARY; /* the signal emitted without an event (the tests): the primary button */
     _CRViewMouseDown(view, btn, n_press, _cr_gesture_modifiers(GTK_GESTURE(gesture)),
                      [view _windowPointFromGtkX:x y:y]);
 }
@@ -716,6 +805,7 @@ static void _cr_view_released_cb(GtkGestureClick *gesture, int n_press, double x
     if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_releasedEvents)) return;
     NSView *view = (__bridge NSView *)user_data;
     guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
+    if (btn == 0) btn = GDK_BUTTON_PRIMARY;
     _CRViewMouseUp(view, btn, n_press, _cr_gesture_modifiers(GTK_GESTURE(gesture)),
                    [view _windowPointFromGtkX:x y:y]);
 }
@@ -789,6 +879,21 @@ static void _cr_view_motion_cb(GtkEventControllerMotion *ctrl, double x, double 
     if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(ctrl), &g_motionEvents)) return;
     NSView *view = (__bridge NSView *)user_data;
     NSPoint point = [view _windowPointFromGtkX:x y:y];
+    GtkEventController *base = GTK_EVENT_CONTROLLER(ctrl);
+    if (g_otherPressView && g_otherPressButton && g_otherPressButton <= 3 && gtk_event_controller_get_current_event(base) &&
+        !(gtk_event_controller_get_current_event_state(base) & (GDK_BUTTON2_MASK | GDK_BUTTON3_MASK))) {
+        g_otherPressView = nil; /* the release did not reach us */
+        g_otherPressButton = 0;
+    }
+    if (g_otherPressView && g_otherPressButton) {
+        /* the right or another button is held: the pointer drags (the click gesture of the view is the only one for
+           these buttons, there is no drag gesture) and the view which got the press gets the drag */
+        double dx = point.x - g_otherPressPoint.x, dy = g_otherPressPoint.y - point.y;
+        g_otherPressPoint = point;
+        GdkModifierType state = gtk_event_controller_get_current_event_state(base);
+        _CRViewMouseDraggedButton(g_otherPressView, g_otherPressButton, _CRModifierFlagsFromGdk(state), point, dx, dy);
+        return;
+    }
     GtkWidget *widget = view->_gtkWidget;
     if (widget) _cr_cursor_widget_assign(&g_cursorPointerWidget, widget);
     _CRCursorMouseMoved();
@@ -3577,8 +3682,18 @@ BOOL _CRWindowSendMouseDown(NSWindow *win, guint btn, int nPress, NSEventModifie
 #if CR_GTK == 4
 static gboolean _cr_window_key_cb(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state, gpointer user_data) {
     NSWindow *window = (__bridge NSWindow *)user_data;
+    if (_CRKeyModifierFlag(keyval)) {
+        _CRWindowFlagsChanged(window, keyval, keycode, state, YES);
+        return FALSE;
+    }
     GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c))));
     return _CRWindowKeyPressed(window, focus, keyval, keycode, state) ? TRUE : FALSE;
+}
+
+static void _cr_window_key_released_cb(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state,
+                                       gpointer user_data) {
+    (void)c;
+    _CRWindowFlagsChanged((__bridge NSWindow *)user_data, keyval, keycode, state, NO);
 }
 
 static void _cr_window_pressed_cb(GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data) {
@@ -3771,6 +3886,7 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
             GtkEventController *keyEquivalents = gtk_event_controller_key_new();
             gtk_event_controller_set_propagation_phase(keyEquivalents, GTK_PHASE_CAPTURE);
             g_signal_connect(keyEquivalents, "key-pressed", G_CALLBACK(_cr_window_key_cb), (__bridge void *)self);
+            g_signal_connect(keyEquivalents, "key-released", G_CALLBACK(_cr_window_key_released_cb), (__bridge void *)self);
             gtk_widget_add_controller(_gtkWindow, keyEquivalents);
 
             GtkGesture *winClick = gtk_gesture_click_new();

@@ -71,6 +71,7 @@ NSUInteger _CRPressedButtonsMask;
     if (state & GDK_CONTROL_MASK) flags |= NSEventModifierFlagControl;
     if (state & GDK_ALT_MASK) flags |= NSEventModifierFlagOption;
     if (state & GDK_SUPER_MASK) flags |= NSEventModifierFlagCommand;
+    if (state & GDK_LOCK_MASK) flags |= NSEventModifierFlagCapsLock;
     return flags;
 }
 + (id)addLocalMonitorForEventsMatchingMask:(NSEventMask)mask handler:(NSEvent *(^)(NSEvent *event))block {
@@ -140,6 +141,27 @@ BOOL g_cr_mouse_unhandled = NO;
 - (void)rightMouseUp:(NSEvent *)event {
     NSResponder *next = self.nextResponder;
     if (next) [next rightMouseUp:event];
+}
+- (void)rightMouseDragged:(NSEvent *)event {
+    NSResponder *next = self.nextResponder;
+    if (next) [next rightMouseDragged:event];
+}
+- (void)otherMouseDown:(NSEvent *)event {
+    NSResponder *next = self.nextResponder;
+    if (next) [next otherMouseDown:event];
+    else g_cr_mouse_unhandled = YES;
+}
+- (void)otherMouseUp:(NSEvent *)event {
+    NSResponder *next = self.nextResponder;
+    if (next) [next otherMouseUp:event];
+}
+- (void)otherMouseDragged:(NSEvent *)event {
+    NSResponder *next = self.nextResponder;
+    if (next) [next otherMouseDragged:event];
+}
+- (void)flagsChanged:(NSEvent *)event {
+    NSResponder *next = self.nextResponder;
+    if (next) [next flagsChanged:event];
 }
 - (void)scrollWheel:(NSEvent *)event {
     NSResponder *next = self.nextResponder;
