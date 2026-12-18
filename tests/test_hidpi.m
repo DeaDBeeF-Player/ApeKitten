@@ -41,9 +41,10 @@ int run_hidpi_scenario(void) {
     NSSize backing = [content convertSizeToBacking:NSMakeSize(10.0, 20.0)];
     NSView *loose = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
     NSSize looseBacking = [loose convertSizeToBacking:NSMakeSize(10.0, 20.0)];
-    printf("before=%g window=%g screen=%g main=%g backing=%g,%g loose=%g,%g\n", before, window.backingScaleFactor,
+    NSSize text = [@"The quick brown fox, Title / Track Artist" sizeWithAttributes:@{ NSFontAttributeName: [NSFont systemFontOfSize:13.0] }];
+    printf("before=%g window=%g screen=%g main=%g backing=%g,%g loose=%g,%g text=%g,%g\n", before, window.backingScaleFactor,
            window.screen.backingScaleFactor, [NSScreen mainScreen].backingScaleFactor, backing.width, backing.height,
-           looseBacking.width, looseBacking.height);
+           looseBacking.width, looseBacking.height, text.width, text.height);
     fflush(stdout);
     return 0;
 }
@@ -79,6 +80,16 @@ static void test_gdk_scale_2_gives_window_and_screen_scale_2(void) {
 static void test_a_window_created_with_gdk_scale_1_reports_1(void) {
     NSString *line = run_child_with_gdk_scale("1");
     ASSERT_TRUE([line hasPrefix:@"before=1 window=1 screen=1 main=1 backing=10,20 loose=10,20"]);
+}
+
+/* a string measures the same in points on a screen with scale 2 as with scale 1 */
+static void test_text_measures_the_same_under_gdk_scale_2_and_1(void) {
+    NSString *two = run_child_with_gdk_scale("2");
+    NSString *one = run_child_with_gdk_scale("1");
+    NSRange r2 = [two rangeOfString:@"text="], r1 = [one rangeOfString:@"text="];
+    ASSERT_TRUE(r2.location != NSNotFound && r1.location != NSNotFound);
+    NSString *t2 = [two substringFromIndex:r2.location], *t1 = [one substringFromIndex:r1.location];
+    ASSERT_TRUE([t2 isEqualToString:t1]);
 }
 
 /* --- conversions with an injected scale --- */
@@ -579,8 +590,9 @@ static void test_the_drag_icon_of_a_1x_image_at_scale_2_has_the_pixels_and_the_d
     ASSERT_DOUBLE_EQ(sy, 2.0, 0.0);
     ASSERT_DOUBLE_EQ(ox, -8.0, 1e-9); /* the hot spot is in device pixels */
     ASSERT_DOUBLE_EQ(oy, -4.0, 1e-9);
-    ASSERT_EQ(surf_px(copy, 15, 5), RED); /* the left half is 16 device pixels wide, with a sharp edge */
-    ASSERT_EQ(surf_px(copy, 16, 5), 0);
+    /* the left half is 16 device pixels wide; a 1x image is scaled up, so its edge is soft by a pixel or two */
+    ASSERT_EQ(surf_px(copy, 13, 5), RED);
+    ASSERT_EQ(surf_px(copy, 18, 5), 0);
     cairo_surface_destroy(copy);
     cairo_surface_destroy(img);
 }
@@ -624,7 +636,50 @@ static void test_the_drag_icon_without_a_size_in_points_uses_the_pixels(void) {
 }
 #endif
 
+/* --- text measurement (HIDPI.6) --- */
+
+/* The width of the text as Pango lays it out for a surface with the device scale (what the drawing of a window at
+   that scale uses: the cairo context of GTK has the device scale), in points */
+static double layout_width_at_device_scale(const char *text, double size, double scale) {
+    cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
+    cairo_surface_set_device_scale(surf, scale, scale);
+    cairo_t *cr = cairo_create(surf);
+    PangoLayout *layout = pango_cairo_create_layout(cr);
+    pango_layout_set_text(layout, text, -1);
+    PangoFontDescription *desc = pango_font_description_new();
+    pango_font_description_set_family(desc, [_CRSystemFontFamily() UTF8String]);
+    pango_font_description_set_absolute_size(desc, size * PANGO_SCALE);
+    pango_layout_set_font_description(layout, desc);
+    PangoRectangle ink, logical;
+    pango_layout_get_extents(layout, &ink, &logical);
+    pango_font_description_free(desc);
+    g_object_unref(layout);
+    cairo_destroy(cr);
+    cairo_surface_destroy(surf);
+    return (double)logical.width / PANGO_SCALE;
+}
+
+/* sizeWithAttributes: measures on a surface of its own, drawing happens at the device scale of the window: the width
+   in points must be the one the drawing gets, at every scale (no 1 point clipping or wrapping at 2x) */
+static void test_text_is_measured_as_it_is_laid_out_at_the_device_scale(void) {
+    const char *strs[] = { "Artist / Album", "The quick brown fox jumps over the lazy dog", "Title / Track Artist",
+                           "iiiiiillllll", "WWWWWWWW", "0:08", "Hello, world" };
+    double sizes[] = { 11, 12, 13, 15 };
+    for (int f = 0; f < 4; f++) {
+        NSFont *font = [NSFont systemFontOfSize:sizes[f]];
+        for (int i = 0; i < 7; i++) {
+            NSString *s = @(strs[i]);
+            CGFloat measured = [s sizeWithAttributes:@{ NSFontAttributeName: font }].width;
+            for (int scale = 1; scale <= 3; scale++) {
+                double laid = layout_width_at_device_scale(strs[i], sizes[f], scale);
+                ASSERT_TRUE(fabs(measured - ceil(laid)) < 1e-9);
+            }
+        }
+    }
+}
+
 void run_hidpi_tests(void) {
+    RUN_TEST(test_text_is_measured_as_it_is_laid_out_at_the_device_scale);
 #if CR_GTK == 3
     RUN_TEST(test_the_drag_icon_of_a_1x_image_at_scale_1_is_the_image);
     RUN_TEST(test_the_drag_icon_of_a_1x_image_at_scale_2_has_the_pixels_and_the_device_scale_of_2);
@@ -649,4 +704,5 @@ void run_hidpi_tests(void) {
     RUN_TEST(test_layer_contents_scale_follows_the_window_until_set);
     RUN_TEST(test_gdk_scale_2_gives_window_and_screen_scale_2);
     RUN_TEST(test_a_window_created_with_gdk_scale_1_reports_1);
+    RUN_TEST(test_text_measures_the_same_under_gdk_scale_2_and_1);
 }

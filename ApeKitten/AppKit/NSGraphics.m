@@ -866,6 +866,9 @@ static PangoLayout *_cr_create_pango_layout(cairo_t *cr, NSString *text, NSDicti
 @implementation NSString (NSStringDrawing)
 
 - (NSSize)sizeWithAttributes:(NSDictionary *)attrs {
+    /* Measured on a surface without a device scale on purpose: Pango rounds the glyph positions in user space (whole
+       points) whatever the device scale of the surface, so the width is the one the drawing gets in a window at
+       scale 2 or 3 (the 1 point mismatch feared in HIDPI.6 does not occur; tests/test_hidpi.m checks it at 1 to 3) */
     cairo_surface_t *tmpSurf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
     cairo_t *cr = cairo_create(tmpSurf);
     PangoLayout *layout = _cr_create_pango_layout(cr, self, attrs, 0.0);
