@@ -1,0 +1,545 @@
+/*
+ * What a drag out of the application carries to other programs. Suite "outbounddrag" (--suite=outbounddrag).
+ *
+ * GTK 3 (a real pointer through XTEST, as test_drag_and_drop_between_views): a view starts a dragging session with
+ * file URLs (a pasteboard item with public.file-url and the playlist's data, and an NSURL), and the drag goes
+ *  - to a window of another program (a plain GTK window of this process, which behaves like a hostile file manager:
+ *    it asks for MOVE if the drag offers it, and deletes at the source after a move): it must be offered
+ *    text/uri-list with the URIs and COPY, nothing else, receive the URIs, get COPY, and the source ends with copy;
+ *  - onto a view of the application which answers MOVE, as the playlist does: it must still be a move (the view's
+ *    answer and the source mask with Move are what the view and the end of the session see), and with Alt held a copy;
+ *  - cancelled with Escape: the source ends with no operation and the other program gets nothing;
+ *  - text only: offered as text, with what the source allows outside of the application;
+ *  - a source which allows nothing outside of the application: nothing is offered to the other program.
+ * GTK 4 has no real pointer in the tests (a drag of GTK 4 is a grab): the content the drag offers is checked
+ * (_CRDragContentProvider): the formats, the file list and the string it gives, the actions.
+ */
+#import <Cocoa/Cocoa.h>
+#import "gtk_test_helpers.h"
+#import "test_harness.h"
+#include "../ApeKitten/AppKit/_CRAppKitInternal.h"
+
+static void pump(int iterations) {
+    for (int i = 0; i < iterations; i++) {
+        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
+        g_usleep(5000);
+    }
+}
+
+static void pump_until(BOOL (^done)(void)) {
+    for (int i = 0; i < 300 && !done(); i++) pump(1);
+}
+
+static NSString *const kItemsType = @"test.outbound.items";
+static NSString *const kFirstURI = @"file:///tmp/ob%20one.mp3";
+
+/* The source: a mouse drag starts a session of the file items (or of text), asking the source mask per context */
+@interface OBSource : NSView <NSDraggingSource>
+@property (nonatomic, assign) BOOL files;       /* the items carry file URLs (else the text) */
+@property (nonatomic, assign) NSDragOperation insideMask, outsideMask;
+@property (nonatomic, assign) BOOL began;
+@property (nonatomic, assign) int ended;
+@property (nonatomic, assign) NSDragOperation endedOp;
+@property (nonatomic, strong) NSMutableArray<NSNumber *> *contexts; /* the contexts the source was asked for */
+@end
+
+@implementation OBSource
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        _files = YES;
+        _insideMask = NSDragOperationCopy | NSDragOperationMove | NSDragOperationGeneric;
+        _outsideMask = NSDragOperationCopy; /* the playlist's: file URLs of local tracks */
+        _contexts = [NSMutableArray array];
+    }
+    return self;
+}
+- (void)mouseDown:(NSEvent *)event { (void)event; }
+- (void)mouseDragged:(NSEvent *)event {
+    if (_began) return;
+    _began = YES;
+    NSMutableArray<NSDraggingItem *> *items = [NSMutableArray array];
+    if (_files) {
+        /* as the playlist does: the first pasteboard item has the file URL of the first track and the playlist data,
+           the others are NSURLs */
+        NSPasteboardItem *first = [[NSPasteboardItem alloc] init];
+        [first setData:[@"playlist-items" dataUsingEncoding:NSUTF8StringEncoding] forType:kItemsType];
+        [first setString:kFirstURI forType:NSPasteboardTypeFileURL];
+        [items addObject:[[NSDraggingItem alloc] initWithPasteboardWriter:first]];
+        [items addObject:[[NSDraggingItem alloc] initWithPasteboardWriter:[NSURL fileURLWithPath:@"/tmp/ob two.flac"]]];
+    } else {
+        [items addObject:[[NSDraggingItem alloc] initWithPasteboardWriter:(id<NSPasteboardWriting>)@"dragged text"]];
+    }
+    [self beginDraggingSessionWithItems:items event:event source:self];
+}
+- (NSDragOperation)draggingSession:(NSDraggingSession *)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
+    (void)session;
+    [_contexts addObject:@(context)];
+    return context == NSDraggingContextWithinApplication ? _insideMask : _outsideMask;
+}
+- (void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)screenPoint operation:(NSDragOperation)operation {
+    (void)session; (void)screenPoint;
+    _ended++;
+    _endedOp = operation;
+}
+@end
+
+/* A view of the application which takes the drag as the playlist does: the playlist data on the pasteboard, a move
+   (a copy when Option is held), and what it saw in the drop */
+@interface OBDest : NSView
+@property (nonatomic, assign) int entered, updated, performed;
+@property (nonatomic, assign) NSDragOperation lastMask;
+@property (nonatomic, copy) NSString *playlistData;
+@end
+
+@implementation OBDest
+- (NSDragOperation)answer {
+    return (NSEvent.modifierFlags & NSEventModifierFlagOption) ? NSDragOperationCopy : NSDragOperationMove;
+}
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender { (void)sender; _entered++; return [self answer]; }
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender { (void)sender; _updated++; return [self answer]; }
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    _performed++;
+    _lastMask = sender.draggingSourceOperationMask;
+    NSData *d = [sender.draggingPasteboard dataForType:kItemsType];
+    _playlistData = d ? [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] : nil;
+    return YES;
+}
+@end
+
+static NSArray<NSString *> *expected_uris(void) {
+    /* the characters are escaped in a text/uri-list, whatever the string of the URL object */
+    return @[ kFirstURI, @"file:///tmp/ob%20two.flac" ];
+}
+
+static BOOL same_strings(NSArray *a, NSArray *b) {
+    if (a.count != b.count) return NO;
+    for (NSUInteger i = 0; i < a.count; i++) {
+        if (![a[i] isEqualToString:b[i]]) return NO;
+    }
+    return YES;
+}
+
+#if CR_GTK == 3
+/* A window of another program, in this process: it takes text/uri-list and text, asks for MOVE when it is offered (a
+   hostile file manager), deletes at the source after a move, and records what it saw */
+@interface OBTarget : NSObject
+@property (nonatomic, assign) GtkWidget *window;
+@property (nonatomic, assign) int motions, received;
+@property (nonatomic, assign) GdkDragAction offered, chose, action;
+@property (nonatomic, strong) NSArray<NSString *> *targets;  /* the targets the drag offered */
+@property (nonatomic, copy) NSString *receivedTarget;
+@property (nonatomic, strong) NSArray<NSString *> *uris;
+@property (nonatomic, copy) NSString *text;
+@end
+
+static gboolean ob_motion_cb(GtkWidget *w, GdkDragContext *ctx, gint x, gint y, guint time, gpointer data) {
+    (void)x; (void)y;
+    OBTarget *t = (__bridge OBTarget *)data;
+    t.motions++;
+    t.offered = gdk_drag_context_get_actions(ctx);
+    GdkDragAction chose = (t.offered & GDK_ACTION_MOVE) ? GDK_ACTION_MOVE : (t.offered & GDK_ACTION_COPY) ? GDK_ACTION_COPY : (GdkDragAction)0;
+    if (gtk_drag_dest_find_target(w, ctx, NULL) == GDK_NONE) chose = (GdkDragAction)0; /* nothing it can take */
+    t.chose = chose;
+    NSMutableArray *names = [NSMutableArray array];
+    for (GList *l = gdk_drag_context_list_targets(ctx); l; l = l->next) {
+        char *n = gdk_atom_name(GDK_POINTER_TO_ATOM(l->data));
+        if (n) [names addObject:[NSString stringWithUTF8String:n]];
+        g_free(n);
+    }
+    t.targets = names;
+    gdk_drag_status(ctx, chose, time);
+    return TRUE;
+}
+
+static gboolean ob_drop_cb(GtkWidget *w, GdkDragContext *ctx, gint x, gint y, guint time, gpointer data) {
+    (void)x; (void)y; (void)data;
+    GdkAtom target = gtk_drag_dest_find_target(w, ctx, NULL);
+    if (target == GDK_NONE) {
+        gtk_drag_finish(ctx, FALSE, FALSE, time);
+        return TRUE;
+    }
+    gtk_drag_get_data(w, ctx, target, time);
+    return TRUE;
+}
+
+static void ob_received_cb(GtkWidget *w, GdkDragContext *ctx, gint x, gint y, GtkSelectionData *sel, guint info, guint time,
+                           gpointer data) {
+    (void)w; (void)x; (void)y; (void)info;
+    OBTarget *t = (__bridge OBTarget *)data;
+    t.action = gdk_drag_context_get_selected_action(ctx);
+    char *tn = gdk_atom_name(gtk_selection_data_get_target(sel));
+    t.receivedTarget = tn ? [NSString stringWithUTF8String:tn] : nil;
+    g_free(tn);
+    gchar **uris = gtk_selection_data_get_uris(sel);
+    NSMutableArray *list = [NSMutableArray array];
+    for (int i = 0; uris && uris[i]; i++) [list addObject:[NSString stringWithUTF8String:uris[i]]];
+    g_strfreev(uris);
+    t.uris = list.count > 0 ? list : nil;
+    if (!t.uris) {
+        guchar *text = gtk_selection_data_get_text(sel);
+        if (text) t.text = [NSString stringWithUTF8String:(const char *)text];
+        g_free(text);
+    }
+    t.received++;
+    /* a file manager which got a move deletes at the source */
+    gtk_drag_finish(ctx, TRUE, t.action == GDK_ACTION_MOVE, time);
+}
+
+@implementation OBTarget
+- (instancetype)initAtX:(int)x y:(int)y {
+    self = [super init];
+    if (self) {
+        _window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+        gtk_window_move(GTK_WINDOW(_window), x, y);
+        gtk_window_set_default_size(GTK_WINDOW(_window), 200, 200);
+        GtkTargetEntry entries[] = { { (gchar *)"text/uri-list", 0, 1 }, { (gchar *)"text/plain", 0, 2 },
+                                     { (gchar *)"UTF8_STRING", 0, 2 } };
+        gtk_drag_dest_set(_window, (GtkDestDefaults)0, entries, G_N_ELEMENTS(entries),
+                          (GdkDragAction)(GDK_ACTION_COPY | GDK_ACTION_MOVE | GDK_ACTION_LINK));
+        g_signal_connect(_window, "drag-motion", G_CALLBACK(ob_motion_cb), (__bridge void *)self);
+        g_signal_connect(_window, "drag-drop", G_CALLBACK(ob_drop_cb), (__bridge void *)self);
+        g_signal_connect(_window, "drag-data-received", G_CALLBACK(ob_received_cb), (__bridge void *)self);
+        gtk_widget_show_all(_window);
+        pump(30);
+    }
+    return self;
+}
+- (void)close {
+    if (_window) gtk_widget_destroy(_window);
+    _window = NULL;
+    pump(5);
+}
+@end
+
+/* The source on the left of a window, the destination of the application on the right of it, another program's window
+   beside it */
+@interface OBSetup : NSObject
+@property (nonatomic, strong) OBSource *source;
+@property (nonatomic, strong) OBDest *dest;
+@property (nonatomic, strong) OBTarget *target;
+@property (nonatomic, strong) NSWindow *window;
+@property (nonatomic, assign) GtkWidget *top;
+@property (nonatomic, assign) int px, py;      /* a point on the source, in the toplevel */
+@property (nonatomic, assign) int dx, dy;      /* a point on the destination view */
+@property (nonatomic, assign) int tx, ty;      /* the middle of the other program's window */
+@end
+@implementation OBSetup
+@end
+
+/* nil when there is no real pointer */
+static OBSetup *ob_setup(void) {
+    [NSApplication sharedApplication];
+    OBSetup *s = [[OBSetup alloc] init];
+    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    s.source = [[OBSource alloc] initWithFrame:NSMakeRect(0, 0, 150, 200)];
+    s.dest = [[OBDest alloc] initWithFrame:NSMakeRect(150, 0, 150, 200)];
+    [root addSubview:s.source];
+    [root addSubview:s.dest];
+    [s.dest registerForDraggedTypes:@[ kItemsType, NSPasteboardTypeString ]];
+    s.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200)
+                                           styleMask:NSWindowStyleMaskTitled
+                                             backing:NSBackingStoreBuffered
+                                               defer:NO];
+    s.window.contentView = root;
+    [s.window makeKeyAndOrderFront:nil];
+    pump(30);
+    s.top = [s.window _gtkWindowWidget];
+    if (!_cr_gtk_test_real_pointer_available(s.top)) return nil;
+    s.target = [[OBTarget alloc] initAtX:400 y:0];
+    int x = 0, y = 0;
+    gtk_widget_translate_coordinates([s.source _gtkWidget], s.top, 50, 40, &x, &y);
+    s.px = x;
+    s.py = y;
+    gtk_widget_translate_coordinates([s.dest _gtkWidget], s.top, 60, 40, &x, &y);
+    s.dx = x;
+    s.dy = y;
+    int ox = 0, oy = 0, wx = 0, wy = 0;
+    gdk_window_get_origin(gtk_widget_get_window(s.top), &ox, &oy);
+    gdk_window_get_origin(gtk_widget_get_window(s.target.window), &wx, &wy);
+    s.tx = wx - ox + 100;
+    s.ty = wy - oy + 100;
+    return s;
+}
+
+static void ob_teardown(OBSetup *s) {
+    [s.target close];
+    [s.window orderOut:nil];
+    pump(5);
+}
+
+/* The button goes down on the source and the pointer moves on: the session starts */
+static BOOL ob_begin_drag(OBSetup *s) {
+    _cr_gtk_test_real_move(s.top, s.px, s.py);
+    if (!_cr_gtk_test_real_button(s.top, TRUE)) return NO;
+    pump(10);
+    _cr_gtk_test_real_move(s.top, s.px + 10, s.py + 10);
+    pump_until(^BOOL { return s.source.began; });
+    _cr_gtk_test_real_move(s.top, s.px + 30, s.py + 20);
+    pump(5);
+    return s.source.began;
+}
+
+static void ob_move_over(OBSetup *s, int x, int y) {
+    _cr_gtk_test_real_move(s.top, x, y);
+    pump(10);
+    _cr_gtk_test_real_move(s.top, x + 2, y + 2);
+    pump(10);
+}
+
+static void ob_drop(OBSetup *s) {
+    _cr_gtk_test_real_button(s.top, FALSE);
+    pump_until(^BOOL { return s.source.ended > 0; });
+    pump(10);
+}
+
+/* The files go to another program: offered text/uri-list and COPY, nothing else, whatever the program asks for; it gets
+   the URIs and a copy, the source ends with a copy, and the application's own view is not asked */
+static void test_files_are_offered_to_another_program_as_copy_only(void) {
+    OBSetup *s = ob_setup();
+    if (!s) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
+    ASSERT_TRUE(ob_begin_drag(s));
+    ob_move_over(s, s.tx, s.ty);
+    ASSERT_TRUE(s.target.motions > 0);
+    ASSERT_EQ((long long)s.target.offered, (long long)GDK_ACTION_COPY);    /* not a move: the program must not move the files */
+    ASSERT_EQ((long long)s.target.chose, (long long)GDK_ACTION_COPY);
+    ASSERT_TRUE([s.target.targets containsObject:@"text/uri-list"]);
+    ASSERT_TRUE(![s.target.targets containsObject:@"UTF8_STRING"]);        /* no text: the items have none */
+    ob_drop(s);
+    ASSERT_EQ(s.target.received, 1);
+    ASSERT_STR_EQ([s.target.receivedTarget UTF8String], "text/uri-list");
+    ASSERT_TRUE(same_strings(s.target.uris, expected_uris()));
+    ASSERT_EQ((long long)s.target.action, (long long)GDK_ACTION_COPY);
+    ASSERT_EQ(s.source.ended, 1);
+    ASSERT_EQ((long long)s.source.endedOp, (long long)NSDragOperationCopy);
+    ASSERT_EQ(s.dest.performed, 0);
+    /* the source was asked for both contexts */
+    ASSERT_TRUE([s.source.contexts containsObject:@(NSDraggingContextWithinApplication)]);
+    ASSERT_TRUE([s.source.contexts containsObject:@(NSDraggingContextOutsideApplication)]);
+    ob_teardown(s);
+}
+
+/* The drop on a view of the application is a move, as the playlist reorders: the view answers MOVE and sees a source
+   mask which allows it, it gets the playlist data (no file URL replaced it), and the source ends with a move */
+static void test_drop_in_the_application_is_still_a_move(void) {
+    OBSetup *s = ob_setup();
+    if (!s) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
+    ASSERT_TRUE(ob_begin_drag(s));
+    ob_move_over(s, s.dx, s.dy);
+    ASSERT_EQ(s.dest.entered, 1);
+    ASSERT_EQ(s.target.motions, 0);
+    ob_drop(s);
+    ASSERT_EQ(s.dest.performed, 1);
+    ASSERT_TRUE((s.dest.lastMask & NSDragOperationMove) != 0);
+    ASSERT_TRUE(s.dest.lastMask != NSDragOperationCopy);
+    ASSERT_STR_EQ([s.dest.playlistData UTF8String], "playlist-items");
+    ASSERT_EQ(s.source.ended, 1);
+    ASSERT_EQ((long long)s.source.endedOp, (long long)NSDragOperationMove);
+    ASSERT_EQ(s.target.received, 0);
+    ob_teardown(s);
+}
+
+/* Holding Alt, the view answers a copy (as the playlist does): the mask is a copy and the session ends with a copy */
+static void test_drop_in_the_application_with_alt_is_a_copy(void) {
+    OBSetup *s = ob_setup();
+    if (!s) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
+#if CR_GTK == 3
+    GdkDisplay *display = gtk_widget_get_display(s.top);
+    GdkKeymapKey *keys = NULL;
+    int n = 0;
+    ASSERT_TRUE(gdk_keymap_get_entries_for_keyval(gdk_keymap_get_for_display(display), GDK_KEY_Alt_L, &keys, &n) && n > 0);
+    guint keycode = keys[0].keycode;
+    g_free(keys);
+    _CRXTestFakeKeyFn fake = (_CRXTestFakeKeyFn)_cr_gtk_test_xtest_symbol("XTestFakeKeyEvent");
+    ASSERT_TRUE(ob_begin_drag(s));
+    fake(gdk_x11_display_get_xdisplay(display), keycode, 1, 0);
+    gdk_display_sync(display);
+    pump(10);
+    ob_move_over(s, s.dx, s.dy);
+    ob_drop(s);
+    fake(gdk_x11_display_get_xdisplay(display), keycode, 0, 0);
+    gdk_display_sync(display);
+    ASSERT_EQ(s.dest.performed, 1);
+    ASSERT_EQ((long long)s.dest.lastMask, (long long)NSDragOperationCopy);
+    ASSERT_EQ((long long)s.source.endedOp, (long long)NSDragOperationCopy);
+#endif
+    ob_teardown(s);
+}
+
+/* Escape: the source ends with no operation and nobody got anything */
+static void test_cancelled_drag_ends_with_no_operation(void) {
+    OBSetup *s = ob_setup();
+    if (!s) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
+    ASSERT_TRUE(ob_begin_drag(s));
+    ob_move_over(s, s.tx, s.ty);
+    ASSERT_TRUE(s.target.motions > 0);
+    ASSERT_TRUE(_cr_gtk_test_real_escape(s.top));
+    pump_until(^BOOL { return s.source.ended > 0; });
+    _cr_gtk_test_real_button(s.top, FALSE);
+    pump(10);
+    ASSERT_EQ(s.source.ended, 1);
+    ASSERT_EQ((long long)s.source.endedOp, (long long)NSDragOperationNone);
+    ASSERT_EQ(s.target.received, 0);
+    ASSERT_EQ(s.dest.performed, 0);
+    ob_teardown(s);
+}
+
+/* Text only: offered as text with what the source allows outside of the application (copy), no URIs */
+static void test_text_is_offered_as_text(void) {
+    OBSetup *s = ob_setup();
+    if (!s) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
+    s.source.files = NO;
+    ASSERT_TRUE(ob_begin_drag(s));
+    ob_move_over(s, s.tx, s.ty);
+    ASSERT_TRUE([s.target.targets containsObject:@"UTF8_STRING"]);
+    ASSERT_TRUE(![s.target.targets containsObject:@"text/uri-list"]);
+    ASSERT_EQ((long long)s.target.offered, (long long)GDK_ACTION_COPY);
+    ob_drop(s);
+    ASSERT_EQ(s.target.received, 1);
+    ASSERT_TRUE(s.target.uris == nil);
+    ASSERT_STR_EQ([s.target.text UTF8String], "dragged text");
+    ASSERT_EQ((long long)s.target.action, (long long)GDK_ACTION_COPY);
+    ASSERT_EQ((long long)s.source.endedOp, (long long)NSDragOperationCopy);
+    ob_teardown(s);
+}
+
+/* A source which allows nothing outside of the application offers nothing to another program: no URI target, the drop
+   there fails and the source ends with no operation; the application's own view still takes the drag */
+static void test_nothing_is_offered_when_the_source_allows_nothing_outside(void) {
+    OBSetup *s = ob_setup();
+    if (!s) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
+    s.source.outsideMask = NSDragOperationNone;
+    ASSERT_TRUE(ob_begin_drag(s));
+    ob_move_over(s, s.tx, s.ty);
+    ASSERT_TRUE(![s.target.targets containsObject:@"text/uri-list"]);
+    ob_drop(s);
+    ASSERT_EQ(s.target.received, 0);
+    ASSERT_EQ(s.source.ended, 1);
+    ASSERT_EQ((long long)s.source.endedOp, (long long)NSDragOperationNone);
+    ob_teardown(s);
+
+    OBSetup *t = ob_setup();
+    ASSERT_TRUE(t != nil);
+    t.source.outsideMask = NSDragOperationNone;
+    ASSERT_TRUE(ob_begin_drag(t));
+    ob_move_over(t, t.dx, t.dy);
+    ob_drop(t);
+    ASSERT_EQ(t.dest.performed, 1);
+    ASSERT_EQ((long long)t.source.endedOp, (long long)NSDragOperationMove);
+    ob_teardown(t);
+}
+#else /* GTK 4 */
+
+static NSDraggingSession *ob_session(void) {
+    return [[NSDraggingSession alloc] init];
+}
+
+static NSArray<NSDraggingItem *> *ob_file_items(void) {
+    NSPasteboardItem *first = [[NSPasteboardItem alloc] init];
+    [first setData:[@"playlist-items" dataUsingEncoding:NSUTF8StringEncoding] forType:kItemsType];
+    [first setString:kFirstURI forType:NSPasteboardTypeFileURL];
+    return @[ [[NSDraggingItem alloc] initWithPasteboardWriter:first],
+              [[NSDraggingItem alloc] initWithPasteboardWriter:[NSURL fileURLWithPath:@"/tmp/ob two.flac"]] ];
+}
+
+/* The provider of a drag with files gives the file list (as text/uri-list for other programs), the actions are COPY
+   only and the drag is restricted (this process's destinations get the source's mask) */
+static void test_gtk4_files_are_offered_as_a_file_list_with_copy_only(void) {
+    OBSource *source = [[OBSource alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    GdkDragAction actions = (GdkDragAction)0;
+    NSDragOperation within = NSDragOperationNone;
+    BOOL restricted = NO;
+    GdkContentProvider *p = _CRDragContentProvider(ob_file_items(), source, ob_session(), &actions, &within, &restricted);
+    ASSERT_TRUE(p != NULL);
+    ASSERT_EQ((long long)actions, (long long)GDK_ACTION_COPY);
+    ASSERT_TRUE(restricted);
+    ASSERT_TRUE((within & NSDragOperationMove) != 0);
+    GdkContentFormats *formats = gdk_content_provider_ref_formats(p);
+    ASSERT_TRUE(gdk_content_formats_contain_gtype(formats, GDK_TYPE_FILE_LIST));
+    GdkContentFormats *serial = gdk_content_formats_union_serialize_mime_types(gdk_content_formats_ref(formats));
+    ASSERT_TRUE(gdk_content_formats_contain_mime_type(serial, "text/uri-list"));
+    gdk_content_formats_unref(serial);
+    gdk_content_formats_unref(formats);
+
+    GValue value = G_VALUE_INIT;
+    g_value_init(&value, GDK_TYPE_FILE_LIST);
+    GError *error = NULL;
+    ASSERT_TRUE(gdk_content_provider_get_value(p, &value, &error));
+    GdkFileList *list = g_value_get_boxed(&value);
+    GSList *files = list ? gdk_file_list_get_files(list) : NULL;
+    NSMutableArray *uris = [NSMutableArray array];
+    for (GSList *l = files; l; l = l->next) {
+        char *uri = g_file_get_uri(G_FILE(l->data));
+        [uris addObject:[NSString stringWithUTF8String:uri]];
+        g_free(uri);
+    }
+    g_slist_free(files);
+    g_value_unset(&value);
+    ASSERT_TRUE(same_strings(uris, expected_uris()));
+    g_object_unref(p);
+}
+
+/* Text only: a string with what the source allows outside of the application */
+static void test_gtk4_text_is_offered_as_a_string(void) {
+    OBSource *source = [[OBSource alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    NSDraggingItem *item = [[NSDraggingItem alloc] initWithPasteboardWriter:(id<NSPasteboardWriting>)@"dragged text"];
+    GdkDragAction actions = (GdkDragAction)0;
+    NSDragOperation within = NSDragOperationNone;
+    BOOL restricted = NO;
+    GdkContentProvider *p = _CRDragContentProvider(@[ item ], source, ob_session(), &actions, &within, &restricted);
+    ASSERT_EQ((long long)actions, (long long)GDK_ACTION_COPY);
+    GdkContentFormats *formats = gdk_content_provider_ref_formats(p);
+    ASSERT_TRUE(gdk_content_formats_contain_gtype(formats, G_TYPE_STRING));
+    ASSERT_TRUE(!gdk_content_formats_contain_gtype(formats, GDK_TYPE_FILE_LIST));
+    gdk_content_formats_unref(formats);
+    GValue value = G_VALUE_INIT;
+    g_value_init(&value, G_TYPE_STRING);
+    GError *error = NULL;
+    ASSERT_TRUE(gdk_content_provider_get_value(p, &value, &error));
+    ASSERT_STR_EQ(g_value_get_string(&value), "dragged text");
+    g_value_unset(&value);
+    g_object_unref(p);
+}
+
+/* A source which allows no copying outside of the application offers no file list, but the files stay on the pasteboard
+   for this process: the marker, the source's own actions, not restricted */
+static void test_gtk4_nothing_is_offered_outside_when_the_source_forbids_it(void) {
+    OBSource *source = [[OBSource alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    source.outsideMask = NSDragOperationNone;
+    GdkDragAction actions = (GdkDragAction)0;
+    NSDragOperation within = NSDragOperationNone;
+    BOOL restricted = YES;
+    GdkContentProvider *p = _CRDragContentProvider(ob_file_items(), source, ob_session(), &actions, &within, &restricted);
+    ASSERT_EQ((long long)actions, (long long)(GDK_ACTION_COPY | GDK_ACTION_MOVE));
+    ASSERT_TRUE(!restricted);
+    GdkContentFormats *formats = gdk_content_provider_ref_formats(p);
+    ASSERT_TRUE(!gdk_content_formats_contain_gtype(formats, GDK_TYPE_FILE_LIST));
+    ASSERT_TRUE(gdk_content_formats_contain_gtype(formats, G_TYPE_STRING)); /* the marker */
+    gdk_content_formats_unref(formats);
+    g_object_unref(p);
+}
+
+/* A source which does not implement the mask method allows copying outside of the application and copy and move within */
+static void test_gtk4_source_without_a_mask_method_offers_copy_outside(void) {
+    NSView *plain = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    ASSERT_EQ((long long)_CRDragSourceMask(plain, ob_session(), NSDraggingContextOutsideApplication), (long long)NSDragOperationCopy);
+    ASSERT_EQ((long long)_CRDragSourceMask(plain, ob_session(), NSDraggingContextWithinApplication),
+              (long long)(NSDragOperationCopy | NSDragOperationMove));
+}
+#endif
+
+void run_outbound_drag_tests(void) {
+#if CR_GTK == 3
+    RUN_TEST(test_files_are_offered_to_another_program_as_copy_only);
+    RUN_TEST(test_drop_in_the_application_is_still_a_move);
+    RUN_TEST(test_drop_in_the_application_with_alt_is_a_copy);
+    RUN_TEST(test_cancelled_drag_ends_with_no_operation);
+    RUN_TEST(test_text_is_offered_as_text);
+    RUN_TEST(test_nothing_is_offered_when_the_source_allows_nothing_outside);
+#else
+    RUN_TEST(test_gtk4_files_are_offered_as_a_file_list_with_copy_only);
+    RUN_TEST(test_gtk4_text_is_offered_as_a_string);
+    RUN_TEST(test_gtk4_nothing_is_offered_outside_when_the_source_forbids_it);
+    RUN_TEST(test_gtk4_source_without_a_mask_method_offers_copy_outside);
+#endif
+}
