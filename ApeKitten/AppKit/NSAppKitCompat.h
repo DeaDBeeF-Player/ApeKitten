@@ -551,14 +551,39 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
 + (NSArray<NSScreen *> *)screens;
 @end
 
+/* The standard cursors are shared objects (the same one every time). -set shows the cursor for the window the pointer is
+   over; the cursor rects of the views (NSView) decide what the pointer looks like when no view has said so with -set
+   while handling the motion. */
 @interface NSCursor : NSObject
 + (NSCursor *)arrowCursor;
-+ (NSCursor *)pointingHandCursor;
-+ (NSCursor *)resizeLeftRightCursor;
-+ (NSCursor *)resizeRightCursor;
-+ (NSCursor *)resizeUpDownCursor;
 + (NSCursor *)IBeamCursor;
++ (NSCursor *)IBeamCursorForVerticalLayout;
++ (NSCursor *)crosshairCursor;
++ (NSCursor *)closedHandCursor;
++ (NSCursor *)openHandCursor;
++ (NSCursor *)pointingHandCursor;
++ (NSCursor *)resizeLeftCursor;
++ (NSCursor *)resizeRightCursor;
++ (NSCursor *)resizeLeftRightCursor;
++ (NSCursor *)resizeUpCursor;
++ (NSCursor *)resizeDownCursor;
++ (NSCursor *)resizeUpDownCursor;
++ (NSCursor *)disappearingItemCursor;
++ (NSCursor *)operationNotAllowedCursor;
++ (NSCursor *)dragLinkCursor;
++ (NSCursor *)dragCopyCursor;
++ (NSCursor *)contextualMenuCursor;
+/* The cursor which was set last (the arrow before any was) */
++ (NSCursor *)currentCursor;
+/* The pointer is not drawn while hidden (calls nest), or until it moves */
++ (void)hide;
++ (void)unhide;
++ (void)setHiddenUntilMouseMoves:(BOOL)flag;
 - (void)set;
+/* push makes the receiver the current cursor and keeps the previous one; +pop brings that back */
+- (void)push;
++ (void)pop;
+- (void)pop;
 @end
 
 @interface NSColorSpace : NSObject

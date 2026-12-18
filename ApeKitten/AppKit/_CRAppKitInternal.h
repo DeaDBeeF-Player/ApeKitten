@@ -93,6 +93,15 @@ extern void _CRDebugInstall(void);
     /* The view controller whose view this is, for the responder chain of actions */
     __weak NSViewController *_owningController;
     NSMutableArray<NSTrackingArea *> *_trackingAreas;
+    /* Cursor rects: the ones the view has now (_CRCursorRect, in the view's coordinates), and the state they were
+       made for. They are made again, by calling -resetCursorRects, when they are invalidated or when the view's size
+       or position, its window or whether it is hidden changed (checked when a pointer position asks for them). */
+    NSMutableArray *_cursorRects;
+    BOOL _cursorRectsValid;
+    BOOL _cursorRectsBuilding;
+    NSRect _cursorRectsStamp;
+    BOOL _cursorRectsStampHidden;
+    __weak NSWindow *_cursorRectsStampWindow;
 }
 - (GtkWidget *)_gtkWidget;
 - (GtkWidget *)_createGtkWidget;
@@ -171,6 +180,21 @@ extern NSWindow *_CRSheetParent(NSWindow *sheetWindow);
 /* Last pointer position in window coordinates (updated by NSView input callbacks; offscreen when left) */
 extern NSPoint _CRMouseLocation;
 
+/* --- The pointer shape ---
+   -[NSCursor set] says what the pointer looks like (_CRCursorSetSerial counts the calls). The input code of the backend
+   asks for the shape on every motion: what a view set while the motion was handled, else what a widget asked for with
+   _cr_gtk_set_cursor, else the cursor rect of the views under the pointer, else the default one. */
+@interface NSCursor (CRInternal)
+- (const char *)_cursorName; /* the GDK/CSS name, valid as long as the cursor (they are shared objects) */
+@end
+extern NSUInteger _CRCursorSetSerial;
+extern const char *_CRCursorSetName(void);                 /* of the cursor set last, NULL if none was */
+extern const char *_CRCursorVisibleName(const char *name); /* "none" while the pointer is hidden, else name */
+extern void _CRCursorMouseMoved(void);                     /* the pointer moved: it is shown again */
+/* Puts the shape on the window (GTK 3) or widget (GTK 4) the pointer is over, NULL for the default one. Implemented by
+   the backend's input code (gtk3/CRInput.m, NSView.m). */
+extern void _CRCursorApply(const char *name);
+
 /* The event being handled, -[NSApplication currentEvent]: the dispatch functions above make their event current for
    the time of the handler and put the previous one back (handlers nest: a mouseDown: which tracks the pointer, a
    menu which runs its own loop). The event is kept alive by this slot. nil outside any handler. */
@@ -196,11 +220,18 @@ extern NSEvent *_CRSetCurrentEvent(NSEvent *event); /* returns the previous one 
 - (NSView *)_deepestViewContainingGtkWidget:(GtkWidget *)target;
 @end
 
+@interface NSView (CRCursorRects)
+/* The cursor of the topmost cursor rect at a point in the superview's coordinates (as -hitTest:), or nil */
+- (NSCursor *)_cursorAtPoint:(NSPoint)point;
+@end
+
 @interface NSWindow (CRInternal)
 - (GtkWidget *)_gtkWindowWidget;
 /* The pointer in window coordinates (the content view's origin, Y up); YES if it is over the window, NO if it is
    outside it or not known (the point is then still set when it is known) */
 - (BOOL)_getPointerLocation:(NSPoint *)point;
+/* The cursor of the topmost cursor rect of the views at a window point (the content view's origin, Y up), or nil */
+- (NSCursor *)_cursorRectCursorAtPoint:(NSPoint)point;
 @end
 
 @interface NSTextField (CRCellEditing)

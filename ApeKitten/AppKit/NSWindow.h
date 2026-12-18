@@ -106,6 +106,13 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
 - (void)orderFront:(id)sender;
 - (void)orderFrontRegardless;
 - (void)orderOut:(id)sender;
+/* Cursor rects (see NSView): the view makes its rects again the next time the pointer position needs them. A window
+   with disabled cursor rects uses none. */
+- (void)invalidateCursorRectsForView:(NSView *)view;
+- (void)resetCursorRects;
+- (void)disableCursorRects;
+- (void)enableCursorRects;
+- (BOOL)areCursorRectsEnabled;
 /* The pointer in window coordinates, wherever the pointer is (also when no event told the window) */
 - (NSPoint)mouseLocationOutsideOfEventStream;
 - (NSPoint)convertPointFromScreen:(NSPoint)point;

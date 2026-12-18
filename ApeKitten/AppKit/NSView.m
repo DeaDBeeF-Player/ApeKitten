@@ -253,6 +253,16 @@ static BOOL _cr_widget_is_view_container(GtkWidget *w) {
     return _cr_view_widget_is_view(w) ? YES : NO;
 }
 
+/* A cursor rect of a view */
+@interface _CRCursorRect : NSObject {
+@public
+    NSRect rect;
+    NSCursor *cursor;
+}
+@end
+@implementation _CRCursorRect
+@end
+
 @implementation NSView
 
 - (instancetype)init {
@@ -749,11 +759,50 @@ static void _cr_view_drag_end_cb(GtkGestureDrag *gesture, double offset_x, doubl
     _cr_queue_if_tracking(ev);
 }
 
+/* The pointer shape (GTK 4): the widget which the pointer is over, and the widget which has the shape of the views (a
+   cursor rect, or -[NSCursor set]) on top of what it asked for itself. Both are weak references. */
+static GtkWidget *g_cursorPointerWidget;
+static GtkWidget *g_cursorOverrideWidget;
+
+static void _cr_cursor_widget_assign(GtkWidget **slot, GtkWidget *w) {
+    if (*slot == w) return;
+    if (*slot) g_object_remove_weak_pointer(G_OBJECT(*slot), (gpointer *)slot);
+    *slot = w;
+    if (w) g_object_add_weak_pointer(G_OBJECT(w), (gpointer *)slot);
+}
+
+/* The shape of the views for the widget the pointer is over (NULL: what the widget has of itself) */
+static void _cr_cursor_override(GtkWidget *w, const char *name) {
+    if (g_cursorOverrideWidget && g_cursorOverrideWidget != w) {
+        _cr_gtk_set_cursor_override(g_cursorOverrideWidget, NULL);
+    }
+    _cr_gtk_set_cursor_override(w, name);
+    _cr_cursor_widget_assign(&g_cursorOverrideWidget, name ? w : NULL);
+}
+
+void _CRCursorApply(const char *name) {
+    if (g_cursorPointerWidget) _cr_cursor_override(g_cursorPointerWidget, name);
+}
+
 static void _cr_view_motion_cb(GtkEventControllerMotion *ctrl, double x, double y, gpointer user_data) {
     static _CREventRing g_motionEvents;
     if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(ctrl), &g_motionEvents)) return;
     NSView *view = (__bridge NSView *)user_data;
-    _CRViewMouseMoved(view, [view _windowPointFromGtkX:x y:y]);
+    NSPoint point = [view _windowPointFromGtkX:x y:y];
+    GtkWidget *widget = view->_gtkWidget;
+    if (widget) _cr_cursor_widget_assign(&g_cursorPointerWidget, widget);
+    _CRCursorMouseMoved();
+    NSUInteger cursorSerial = _CRCursorSetSerial;
+    _CRViewMouseMoved(view, point);
+    if (!widget) return;
+    /* what a view set while it handled the motion, else what the widget asked for (GTK has it), else a cursor rect */
+    const char *name = NULL;
+    if (cursorSerial != _CRCursorSetSerial) {
+        name = _CRCursorSetName();
+    } else if (!_cr_gtk_requested_cursor_name(widget)) {
+        name = [[view.window _cursorRectCursorAtPoint:point] _cursorName];
+    }
+    _cr_cursor_override(widget, _CRCursorVisibleName(name));
 }
 
 static void _cr_view_enter_cb(GtkEventControllerMotion *ctrl, double x, double y, gpointer user_data) {
@@ -767,7 +816,11 @@ static void _cr_view_enter_cb(GtkEventControllerMotion *ctrl, double x, double y
 
 static void _cr_view_leave_cb(GtkEventControllerMotion *ctrl, gpointer user_data) {
     (void)ctrl;
-    _CRViewMouseExited((__bridge NSView *)user_data);
+    NSView *view = (__bridge NSView *)user_data;
+    GtkWidget *widget = view->_gtkWidget;
+    if (widget && widget == g_cursorOverrideWidget) _cr_cursor_override(widget, NULL);
+    if (widget && widget == g_cursorPointerWidget) _cr_cursor_widget_assign(&g_cursorPointerWidget, NULL);
+    _CRViewMouseExited(view);
 }
 
 static gboolean _cr_view_scroll_cb(GtkEventControllerScroll *ctrl, double dx, double dy, gpointer user_data) {
@@ -851,8 +904,8 @@ void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget) {
     }
     return sv;
 }
-- (void)_setSuperview:(NSView *)sv { _superview = sv; }
-- (void)_setWindow:(NSWindow *)win { _window = win; }
+- (void)_setSuperview:(NSView *)sv { _superview = sv; _cursorRectsValid = NO; }
+- (void)_setWindow:(NSWindow *)win { _window = win; _cursorRectsValid = NO; }
 - (NSArray<NSView *> *)subviews { return _subviews ? [_subviews copy] : @[]; }
 
 - (NSViewController *)_owningController { return _owningController; }
@@ -998,11 +1051,13 @@ void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget) {
 - (void)setFrameSize:(NSSize)newSize {
     _frame.size = newSize;
 }
-- (NSView *)hitTest:(NSPoint)point {
-    if (_hidden) return nil;
+/* A point given in the coordinates of the superview (the window's, for the content view) in the coordinates of this
+   view; NO if the view is hidden or the point is not inside it */
+- (BOOL)_getLocalPoint:(NSPoint *)out fromSuperviewPoint:(NSPoint)point {
+    if (_hidden) return NO;
     NSPoint local;
     if (_gtkWidget) {
-        if (!gtk_widget_is_visible(_gtkWidget)) return nil;
+        if (!gtk_widget_is_visible(_gtkWidget)) return NO;
         GtkWidget *svWidget = _superview ? [_superview _gtkWidget] : NULL;
         if (svWidget) {
             BOOL svFlipped = [_superview isFlipped];
@@ -1010,16 +1065,23 @@ void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget) {
             /* the single precision arithmetic of the point GTK 4 takes is kept: the wrapper casts to float itself */
             double inY = svFlipped ? (double)(float)point.y : (double)((float)_cr_gtk_height(svWidget) - (float)point.y);
             double outX, outY;
-            if (!_cr_gtk_translate_point(svWidget, _gtkWidget, point.x, inY, &outX, &outY)) return nil;
+            if (!_cr_gtk_translate_point(svWidget, _gtkWidget, point.x, inY, &outX, &outY)) return NO;
             local = NSMakePoint(outX, selfFlipped ? outY : (CGFloat)_cr_gtk_height(_gtkWidget) - outY);
         } else {
             local = point;
         }
-        if (!NSPointInRect(local, self.bounds)) return nil;
+        if (!NSPointInRect(local, self.bounds)) return NO;
     } else {
-        if (!NSPointInRect(point, _frame)) return nil;
+        if (!NSPointInRect(point, _frame)) return NO;
         local = NSMakePoint(point.x - _frame.origin.x, point.y - _frame.origin.y);
     }
+    *out = local;
+    return YES;
+}
+
+- (NSView *)hitTest:(NSPoint)point {
+    NSPoint local;
+    if (![self _getLocalPoint:&local fromSuperviewPoint:point]) return nil;
     for (NSInteger i = (NSInteger)_subviews.count - 1; i >= 0; i--) {
         NSView *hit = [_subviews[(NSUInteger)i] hitTest:local];
         if (hit) return hit;
@@ -1042,6 +1104,73 @@ void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget) {
 }
 - (NSArray<NSTrackingArea *> *)trackingAreas {
     return _trackingAreas ? [_trackingAreas copy] : @[];
+}
+
+/* --- Cursor rects --- */
+
+- (void)resetCursorRects {}
+
+- (void)discardCursorRects {
+    [_cursorRects removeAllObjects];
+}
+
+/* The cursor rects as they are now: made again (discard, then -resetCursorRects) if they were never made, were
+   invalidated, or the view's size, position, window or hidden state changed since. Done when a pointer position asks
+   for them, so a view which is never under the pointer costs nothing, and no timer is needed. */
+- (NSArray *)_currentCursorRects {
+    if (_cursorRectsBuilding) return _cursorRects;
+    NSRect b = self.bounds;
+    NSRect stamp = NSMakeRect(_frame.origin.x, _frame.origin.y, b.size.width, b.size.height);
+    NSWindow *window = self.window;
+    if (!_cursorRectsValid || !NSEqualRects(stamp, _cursorRectsStamp) || _hidden != _cursorRectsStampHidden ||
+        window != _cursorRectsStampWindow) {
+        _cursorRectsBuilding = YES;
+        [self discardCursorRects];
+        [self resetCursorRects];
+        _cursorRectsBuilding = NO;
+        _cursorRectsValid = YES;
+        _cursorRectsStamp = stamp;
+        _cursorRectsStampHidden = _hidden;
+        _cursorRectsStampWindow = window;
+    }
+    return _cursorRects;
+}
+
+- (void)addCursorRect:(NSRect)rect cursor:(NSCursor *)cursor {
+    if (!cursor || rect.size.width <= 0 || rect.size.height <= 0) return;
+    [self _currentCursorRects]; /* rects the view has now are not lost by the first lookup */
+    if (!_cursorRects) _cursorRects = [NSMutableArray array];
+    _CRCursorRect *entry = [[_CRCursorRect alloc] init];
+    entry->rect = rect;
+    entry->cursor = cursor;
+    [_cursorRects addObject:entry];
+}
+
+- (void)removeCursorRect:(NSRect)rect cursor:(NSCursor *)cursor {
+    for (NSInteger i = (NSInteger)_cursorRects.count - 1; i >= 0; i--) {
+        _CRCursorRect *entry = _cursorRects[(NSUInteger)i];
+        if (entry->cursor == cursor && NSEqualRects(entry->rect, rect)) {
+            [_cursorRects removeObjectAtIndex:(NSUInteger)i];
+            return;
+        }
+    }
+}
+
+/* The cursor of the topmost rect at a point given in the superview's coordinates (as for -hitTest:): the subviews, last
+   (topmost) first, then the view's own rects, the one added last first */
+- (NSCursor *)_cursorAtPoint:(NSPoint)point {
+    NSPoint local;
+    if (![self _getLocalPoint:&local fromSuperviewPoint:point]) return nil;
+    for (NSInteger i = (NSInteger)_subviews.count - 1; i >= 0; i--) {
+        NSCursor *cursor = [_subviews[(NSUInteger)i] _cursorAtPoint:local];
+        if (cursor) return cursor;
+    }
+    NSArray *rects = [self _currentCursorRects];
+    for (NSInteger i = (NSInteger)rects.count - 1; i >= 0; i--) {
+        _CRCursorRect *entry = rects[(NSUInteger)i];
+        if (NSPointInRect(local, entry->rect)) return entry->cursor;
+    }
+    return nil;
 }
 - (NSAppearance *)effectiveAppearance {
     return [NSAppearance currentAppearance];
@@ -3173,6 +3302,7 @@ static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, 
     NSSize _wantedContentSize; /* the content area the program asked for; the menu bar and toolbar come on top */
     BOOL _countedOpen;
     BOOL _sendEventForwardedToSuper;
+    BOOL _cursorRectsDisabled;
     BOOL _changingFirstResponder;
     BOOL _menuFocusActive;         /* the GTK focus is in (or was just in) a menu popover: the first responder is kept */
     BOOL _keyNotified;             /* the last key window state the notifications told */
@@ -3302,7 +3432,7 @@ extern BOOL _CRPerformMenuKeyEquivalent(guint keyval, guint state);
 extern BOOL _CRRunLocalKeyMonitors(NSEvent *event);
 
 /* Escape presses the button whose key equivalent is Escape (Cancel), Return the default button */
-static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, GtkWidget *focus, guint keyval, guint keycode, GdkModifierType state) {
+static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, GtkWidget *focus, guint keyval, GdkModifierType state) {
     /* local event monitors see the key first (a shortcut field that records the next key pressed) */
     BOOL modifierOnly = (keyval >= GDK_KEY_Shift_L && keyval <= GDK_KEY_Hyper_R) || keyval == GDK_KEY_ISO_Level3_Shift;
     if (!modifierOnly && _CRRunLocalKeyMonitors(event)) {
@@ -3357,7 +3487,7 @@ static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, GtkWidget *
 BOOL _CRWindowKeyPressed(NSWindow *window, GtkWidget *focus, guint keyval, guint keycode, GdkModifierType state) {
     NSEvent *ev = _CRMakeKeyEvent(NSEventTypeKeyDown, keyval, keycode, state);
     NSEvent *prevEvent = _CRSetCurrentEvent(ev);
-    BOOL used = _cr_window_key_pressed(window, ev, focus, keyval, keycode, state);
+    BOOL used = _cr_window_key_pressed(window, ev, focus, keyval, state);
     _CRSetCurrentEvent(prevEvent);
     return used;
 }
@@ -3863,6 +3993,29 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
         *point = NSMakePoint(x, (CGFloat)_cr_gtk_height(top) - y);
     }
     return x >= 0 && y >= 0 && x < _cr_gtk_width(top) && y < _cr_gtk_height(top);
+}
+
+/* The view makes its cursor rects again the next time a pointer position asks for them (see NSView) */
+- (void)invalidateCursorRectsForView:(NSView *)view {
+    if (view) view->_cursorRectsValid = NO;
+}
+
+static void _cr_invalidate_cursor_rects_in(NSView *view) {
+    view->_cursorRectsValid = NO;
+    for (NSView *sub in view->_subviews) _cr_invalidate_cursor_rects_in(sub);
+}
+
+- (void)resetCursorRects {
+    if (_contentView) _cr_invalidate_cursor_rects_in(_contentView);
+}
+
+- (void)disableCursorRects { _cursorRectsDisabled = YES; }
+- (void)enableCursorRects { _cursorRectsDisabled = NO; }
+- (BOOL)areCursorRectsEnabled { return !_cursorRectsDisabled; }
+
+- (NSCursor *)_cursorRectCursorAtPoint:(NSPoint)point {
+    if (_cursorRectsDisabled || !_contentView) return nil;
+    return [_contentView _cursorAtPoint:point];
 }
 
 - (NSPoint)mouseLocationOutsideOfEventStream {

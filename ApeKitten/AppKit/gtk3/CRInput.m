@@ -222,13 +222,23 @@ static NSEventModifierFlags _cr_router_flags(void) {
 
 /* --- The pointer shape --- */
 
-/* The cursor a widget asks for with _cr_gtk_set_cursor (kept on the widget), or that of the nearest ancestor which has one */
-static const char *_cr_router_cursor_for(GtkWidget *d) {
-    for (GtkWidget *w = d; w; w = gtk_widget_get_parent(w)) {
-        const char *name = g_object_get_data(G_OBJECT(w), "cr-cursor-name");
-        if (name) return name;
-    }
-    return NULL;
+/* The shape the pointer has over the toplevel, set on its window (a view has none): what a view said with -[NSCursor set]
+   while it handled the motion, else what a widget asked for with _cr_gtk_set_cursor (the nearest ancestor of the
+   widget under the pointer which did), else the cursor rect of the views there, else the default one. The router which
+   the pointer is over now is where -[NSCursor set] outside of a motion puts its cursor. */
+static __weak _CRInputRouter *g_cursorRouter;
+
+static void _cr_router_set_cursor(_CRInputRouter *r, const char *name);
+
+void _CRCursorApply(const char *name) {
+    _CRInputRouter *r = g_cursorRouter;
+    if (r) _cr_router_set_cursor(r, name);
+}
+
+/* The name of the cursor on the toplevel's window now (NULL: the default one), for the tests */
+const char *_cr_input_cursor_name(GtkWidget *toplevel) {
+    _CRInputRouter *r = _cr_router_for(toplevel);
+    return r ? r->cursorName : NULL;
 }
 
 static void _cr_router_set_cursor(_CRInputRouter *r, const char *name) {
@@ -352,6 +362,8 @@ static void _cr_router_motion_cb(GtkEventControllerMotion *ctrl, gdouble x, gdou
     if (!_cr_router_point_in_toplevel(r, GTK_EVENT_CONTROLLER(ctrl), &x, &y, !r->pressActive)) return;
     r->lastX = x;
     r->lastY = y;
+    g_cursorRouter = r;
+    _CRCursorMouseMoved();
     GdkModifierType state = 0;
     gtk_get_current_event_state(&state);
     NSPoint point = _cr_router_window_point(r, x, y);
@@ -373,12 +385,20 @@ static void _cr_router_motion_cb(GtkEventControllerMotion *ctrl, gdouble x, gdou
         }
     }
 
+    NSUInteger cursorSerial = _CRCursorSetSerial;
     GtkWidget *d = NULL;
     NSView *hit = _cr_router_hit(r, x, y, &d);
     _cr_router_update_hover(r, d ? _cr_router_view_chain(d, YES) : [NSMutableArray array], point);
     if (hit) _CRViewMouseMoved(hit, point);
     /* the views may have changed the cursor they ask for, in mouseMoved: */
-    _cr_router_set_cursor(r, d ? _cr_router_cursor_for(d) : NULL);
+    const char *name = NULL;
+    if (cursorSerial != _CRCursorSetSerial) {
+        name = _CRCursorSetName();
+    } else {
+        name = d ? _cr_gtk_requested_cursor_name(d) : NULL;
+        if (!name && hit) name = [[r->window _cursorRectCursorAtPoint:point] _cursorName];
+    }
+    _cr_router_set_cursor(r, _CRCursorVisibleName(name));
 }
 
 static void _cr_router_leave_cb(GtkEventControllerMotion *ctrl, gpointer data) {
@@ -392,6 +412,7 @@ static void _cr_router_leave_cb(GtkEventControllerMotion *ctrl, gpointer data) {
     if (inferior || r->pressActive) return;
     _cr_router_update_hover(r, [NSMutableArray array], NSZeroPoint);
     _cr_router_set_cursor(r, NULL);
+    if (g_cursorRouter == r) g_cursorRouter = nil;
 }
 
 /* --- Scroll --- */

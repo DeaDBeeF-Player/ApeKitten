@@ -55,6 +55,8 @@ extern void _cr_input_install_window(GtkWidget *toplevel, void *objc_window);
 /* The notice that GTK has taken the pointer for a drag, so the press which started it is over (no more drag events,
    no mouse up: as AppKit). The router also answers the drop site, see _cr_input_view_at in _CRAppKitInternal.h. */
 extern void _cr_input_drag_started(GtkWidget *toplevel);
+/* The name of the cursor the router has put on the toplevel's window (NULL: the default one), for the tests */
+extern const char *_cr_input_cursor_name(GtkWidget *toplevel);
 
 /* Drag and drop (gtk3/CRDnd.m). The toplevel of an NSWindow is the drop site (a view widget has no GdkWindow to be one);
    installed with the router. objc_window as for the router. */

@@ -32,6 +32,7 @@ typedef NSString *NSUserInterfaceItemIdentifier;
 @class CALayer;
 @class NSAppearance;
 @class NSTrackingArea;
+@class NSCursor;
 
 @interface NSLayoutConstraint : NSObject
 @property (nonatomic, assign, getter=isActive) BOOL active;
@@ -130,6 +131,14 @@ typedef NSString *NSUserInterfaceItemIdentifier;
 - (void)addTrackingArea:(id)trackingArea;
 - (void)removeTrackingArea:(id)trackingArea;
 - (NSArray<NSTrackingArea *> *)trackingAreas;
+/* Cursor rects: where in the view (its coordinates) the pointer has which cursor. A view says so in -resetCursorRects,
+   which is called when it has none yet, and again when the view is invalidated (-[NSWindow invalidateCursorRectsForView:])
+   or when its size, position, window or hidden state changed. Of overlapping rects the one added last counts, and
+   the rects of a subview come before those of its superview. */
+- (void)resetCursorRects;
+- (void)addCursorRect:(NSRect)rect cursor:(NSCursor *)cursor;
+- (void)removeCursorRect:(NSRect)rect cursor:(NSCursor *)cursor;
+- (void)discardCursorRects;
 @property (nonatomic, readonly, strong) NSAppearance *effectiveAppearance;
 - (id)bitmapImageRepForCachingDisplayInRect:(NSRect)rect;
 - (void)cacheDisplayInRect:(NSRect)rect toBitmapImageRep:(id)bitmapImageRep;
