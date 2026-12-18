@@ -315,6 +315,294 @@ static void test_box_type_change_inside_a_view(void) {
     ASSERT_TRUE(gtk_widget_get_mapped([label _gtkWidget]));
 }
 
+/* --- radio buttons --- */
+
+@interface RadioTarget : NSObject
+@property (nonatomic, strong) NSMutableArray<NSString *> *picked;
+- (void)pick:(id)sender;
+- (void)other:(id)sender;
+@end
+
+@implementation RadioTarget
+- (instancetype)init {
+    self = [super init];
+    if (self) _picked = [NSMutableArray array];
+    return self;
+}
+- (void)pick:(id)sender { [_picked addObject:[(NSButton *)sender title]]; }
+- (void)other:(id)sender { [_picked addObject:[@"other " stringByAppendingString:[(NSButton *)sender title]]]; }
+@end
+
+static NSArray<NSButton *> *add_radios(NSView *parent, RadioTarget *target, SEL action, int count) {
+    NSMutableArray *buttons = [NSMutableArray array];
+    for (int i = 0; i < count; i++) {
+        NSButton *b = [NSButton radioButtonWithTitle:[NSString stringWithFormat:@"r%d", i] target:target action:action];
+        [parent addSubview:b];
+        [buttons addObject:b];
+    }
+    return buttons;
+}
+
+static NSString *states(NSArray<NSButton *> *buttons) {
+    NSMutableString *s = [NSMutableString string];
+    for (NSButton *b in buttons) [s appendString:b.state == NSControlStateValueOn ? @"1" : @"0"];
+    return s;
+}
+
+static void test_radio_button_is_a_radio_widget(void) {
+    NSButton *r = [NSButton radioButtonWithTitle:@"r" target:nil action:NULL];
+    NSButton *c = [NSButton checkboxWithTitle:@"c" target:nil action:NULL];
+#if CR_GTK == 3
+    ASSERT_TRUE(GTK_IS_RADIO_BUTTON([r _gtkWidget]));
+    ASSERT_TRUE(!GTK_IS_RADIO_BUTTON([c _gtkWidget]));
+#else
+    ASSERT_TRUE(GTK_IS_CHECK_BUTTON([r _gtkWidget]));
+#endif
+    ASSERT_EQ(r.state, NSControlStateValueOff); /* a new radio button is off (GTK 3 makes it active) */
+    ASSERT_EQ(c.state, NSControlStateValueOff);
+}
+
+static void test_radio_buttons_of_a_superview_are_exclusive(void) {
+    NSView *parent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    RadioTarget *t = [RadioTarget new];
+    NSArray<NSButton *> *r = add_radios(parent, t, @selector(pick:), 3);
+    ASSERT_TRUE([states(r) isEqualToString:@"000"]);   /* none selected, though GTK 3 has one active per group */
+    [r[1] performClick:nil];
+    ASSERT_TRUE([states(r) isEqualToString:@"010"]);
+    [r[2] performClick:nil];
+    ASSERT_TRUE([states(r) isEqualToString:@"001"]);
+    [r[0] performClick:nil];
+    ASSERT_TRUE([states(r) isEqualToString:@"100"]);
+    /* the action came once per selection, from the button which was selected, not from the ones which were switched off */
+    ASSERT_EQ(t.picked.count, 3);
+    ASSERT_TRUE([t.picked[0] isEqualToString:@"r1"]);
+    ASSERT_TRUE([t.picked[1] isEqualToString:@"r2"]);
+    ASSERT_TRUE([t.picked[2] isEqualToString:@"r0"]);
+}
+
+static void test_radio_button_click_on_the_selected_one_keeps_it(void) {
+    NSView *parent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    RadioTarget *t = [RadioTarget new];
+    NSArray<NSButton *> *r = add_radios(parent, t, @selector(pick:), 2);
+    [r[0] performClick:nil];
+    [r[0] performClick:nil];
+    ASSERT_TRUE([states(r) isEqualToString:@"10"]);
+}
+
+static void test_radio_buttons_of_other_superviews_are_not_affected(void) {
+    NSView *p1 = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    NSView *p2 = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    RadioTarget *t = [RadioTarget new];
+    NSArray<NSButton *> *a = add_radios(p1, t, @selector(pick:), 3);
+    NSArray<NSButton *> *b = add_radios(p2, t, @selector(pick:), 3);
+    [a[0] performClick:nil];
+    [b[2] performClick:nil];
+    ASSERT_TRUE([states(a) isEqualToString:@"100"]);
+    ASSERT_TRUE([states(b) isEqualToString:@"001"]);
+    [a[1] performClick:nil];
+    ASSERT_TRUE([states(a) isEqualToString:@"010"]);
+    ASSERT_TRUE([states(b) isEqualToString:@"001"]);
+}
+
+static void test_radio_buttons_with_another_action_or_target_are_another_group(void) {
+    NSView *parent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    RadioTarget *t = [RadioTarget new];
+    RadioTarget *t2 = [RadioTarget new];
+    NSArray<NSButton *> *a = add_radios(parent, t, @selector(pick:), 2);
+    NSArray<NSButton *> *b = add_radios(parent, t, @selector(other:), 2);
+    NSArray<NSButton *> *c = add_radios(parent, t2, @selector(pick:), 2);
+    [a[0] performClick:nil];
+    [b[1] performClick:nil];
+    [c[0] performClick:nil];
+    ASSERT_TRUE([states(a) isEqualToString:@"10"]);
+    ASSERT_TRUE([states(b) isEqualToString:@"01"]);
+    ASSERT_TRUE([states(c) isEqualToString:@"10"]);
+    [a[1] performClick:nil];
+    ASSERT_TRUE([states(a) isEqualToString:@"01"]);
+    ASSERT_TRUE([states(b) isEqualToString:@"01"]);
+    ASSERT_TRUE([states(c) isEqualToString:@"10"]);
+}
+
+static void test_radio_set_state_selects_one_without_the_action_and_none_is_possible(void) {
+    NSView *parent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    RadioTarget *t = [RadioTarget new];
+    NSArray<NSButton *> *r = add_radios(parent, t, @selector(pick:), 3);
+    r[1].state = NSControlStateValueOn;
+    ASSERT_TRUE([states(r) isEqualToString:@"010"]);
+    r[2].state = NSControlStateValueOn;
+    ASSERT_TRUE([states(r) isEqualToString:@"001"]);
+    r[2].state = NSControlStateValueOff;
+    ASSERT_TRUE([states(r) isEqualToString:@"000"]);
+    [r[0] performClick:nil];
+    ASSERT_TRUE([states(r) isEqualToString:@"100"]);
+    ASSERT_EQ(t.picked.count, 1); /* only the click sent the action */
+}
+
+/* A state set before the button is in the superview stays, the others of the group give way to it */
+static void test_radio_state_set_before_adding_stays(void) {
+    NSView *parent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    RadioTarget *t = [RadioTarget new];
+    NSButton *a = [NSButton radioButtonWithTitle:@"a" target:t action:@selector(pick:)];
+    NSButton *b = [NSButton radioButtonWithTitle:@"b" target:t action:@selector(pick:)];
+    NSButton *c = [NSButton radioButtonWithTitle:@"c" target:t action:@selector(pick:)];
+    b.state = NSControlStateValueOn;
+    [parent addSubview:a];
+    [parent addSubview:b];
+    [parent addSubview:c];
+    ASSERT_TRUE([states(@[a, b, c]) isEqualToString:@"010"]);
+    ASSERT_EQ(t.picked.count, 0);
+}
+
+static void test_radio_button_leaves_its_group_when_removed(void) {
+    NSView *parent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    RadioTarget *t = [RadioTarget new];
+    NSArray<NSButton *> *r = add_radios(parent, t, @selector(pick:), 3);
+    [r[1] performClick:nil];
+    [r[1] removeFromSuperview];
+    [r[0] performClick:nil];
+    ASSERT_TRUE([states(r) isEqualToString:@"110"]);   /* the removed one keeps its state */
+    [r[2] performClick:nil];
+    ASSERT_TRUE([states(r) isEqualToString:@"011"]);   /* the two left are still exclusive */
+    /* in another superview it takes part in the group there: selecting one of them switches it off */
+    NSView *other = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    NSArray<NSButton *> *o = add_radios(other, t, @selector(pick:), 2);
+    [other addSubview:r[1]];
+    ASSERT_TRUE([states(r) isEqualToString:@"011"]);
+    [o[0] performClick:nil];
+    ASSERT_TRUE([states(r) isEqualToString:@"001"]);
+    ASSERT_TRUE([states(o) isEqualToString:@"10"]);
+}
+
+static void test_radio_group_forms_when_the_action_is_set_later(void) {
+    NSView *parent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    RadioTarget *t = [RadioTarget new];
+    NSArray<NSButton *> *r = add_radios(parent, t, NULL, 2);
+    [r[0] performClick:nil];
+    [r[1] performClick:nil];
+    ASSERT_TRUE([states(r) isEqualToString:@"11"]); /* no action: no group */
+    for (NSButton *b in r) b.action = @selector(pick:);
+    r[0].state = NSControlStateValueOff;
+    r[1].state = NSControlStateValueOff;
+    [r[0] performClick:nil];
+    [r[1] performClick:nil];
+    ASSERT_TRUE([states(r) isEqualToString:@"01"]);
+}
+
+static void test_button_type_radio_makes_a_radio_button(void) {
+    NSView *parent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    RadioTarget *t = [RadioTarget new];
+    NSMutableArray<NSButton *> *r = [NSMutableArray array];
+    for (int i = 0; i < 3; i++) {
+        NSButton *b = [[NSButton alloc] initWithFrame:NSZeroRect];
+        b.title = [NSString stringWithFormat:@"r%d", i];
+        b.buttonType = NSButtonTypeRadio;
+        b.target = t;
+        b.action = @selector(pick:);
+        [parent addSubview:b];
+        [r addObject:b];
+    }
+    [r[2] performClick:nil];
+    [r[0] performClick:nil];
+    ASSERT_TRUE([states(r) isEqualToString:@"100"]);
+    ASSERT_EQ(t.picked.count, 2);
+}
+
+static void test_checkboxes_are_not_exclusive(void) {
+    NSView *parent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    RadioTarget *t = [RadioTarget new];
+    NSMutableArray<NSButton *> *c = [NSMutableArray array];
+    for (int i = 0; i < 3; i++) {
+        NSButton *b = [NSButton checkboxWithTitle:@"c" target:t action:@selector(pick:)];
+        [parent addSubview:b];
+        [c addObject:b];
+    }
+    [c[0] performClick:nil];
+    [c[2] performClick:nil];
+    ASSERT_TRUE([states(c) isEqualToString:@"101"]);
+}
+
+/* --- NSScrollView with the document an NSStackView of 40 labels --- */
+
+static NSStackView *stack_of_labels(int count, BOOL autolayout) {
+    NSStackView *doc = [[NSStackView alloc] initWithFrame:NSZeroRect];
+    doc.orientation = NSUserInterfaceLayoutOrientationVertical;
+    doc.alignment = NSLayoutAttributeLeading;
+    doc.translatesAutoresizingMaskIntoConstraints = !autolayout;
+    for (int i = 0; i < count; i++) {
+        [doc addArrangedSubview:[NSTextField labelWithString:[NSString stringWithFormat:@"label %d", i]]];
+    }
+    return doc;
+}
+
+/* The scroll view is the content view of the window: it has the size of the window, the document is longer and is
+   scrolled (its widget is taller than the scroll view), the window is not made taller by the document */
+static void test_scroll_view_as_window_content_is_clipped_to_the_window(void) {
+    NSScrollView *sv = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    sv.hasVerticalScroller = YES;
+    NSStackView *doc = stack_of_labels(40, NO);
+    sv.documentView = doc;
+    NSWindow *win = show_window(sv, 300, 200);
+    double x, y, w, h;
+    ASSERT_TRUE(_cr_gtk_test_bounds([sv _gtkWidget], _cr_gtk_toplevel([sv _gtkWidget]), &x, &y, &w, &h));
+    ASSERT_TRUE(h <= 201);
+    ASSERT_DOUBLE_EQ(w, 300, 1.0);
+    ASSERT_TRUE(win.frame.size.height < 260);
+    ASSERT_TRUE(_cr_gtk_height([doc _gtkWidget]) > 400);
+}
+
+/* The scroll view pinned to the edges of the content view of a window, the document pinned to the clip view */
+static void test_scroll_view_pinned_to_the_window_is_clipped_to_it(void) {
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    NSScrollView *sv = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    sv.translatesAutoresizingMaskIntoConstraints = NO;
+    sv.hasVerticalScroller = YES;
+    NSStackView *doc = stack_of_labels(40, YES);
+    sv.documentView = doc;
+    [content addSubview:sv];
+    [sv.leadingAnchor constraintEqualToAnchor:content.leadingAnchor].active = YES;
+    [sv.trailingAnchor constraintEqualToAnchor:content.trailingAnchor].active = YES;
+    [sv.topAnchor constraintEqualToAnchor:content.topAnchor].active = YES;
+    [sv.bottomAnchor constraintEqualToAnchor:content.bottomAnchor].active = YES;
+    [doc.topAnchor constraintEqualToAnchor:sv.contentView.topAnchor].active = YES;
+    [doc.leadingAnchor constraintEqualToAnchor:sv.contentView.leadingAnchor].active = YES;
+    [doc.trailingAnchor constraintEqualToAnchor:sv.contentView.trailingAnchor].active = YES;
+    NSWindow *win = show_window(content, 300, 200);
+    double x, y, w, h;
+    ASSERT_TRUE(bounds_in(sv, content, &x, &y, &w, &h));
+    ASSERT_DOUBLE_EQ(h, 200, 1.0);
+    ASSERT_DOUBLE_EQ(w, 300, 1.0);
+    ASSERT_TRUE(win.frame.size.height < 260);
+    ASSERT_TRUE(_cr_gtk_height([doc _gtkWidget]) > 400);
+}
+
+/* The scroll view with a height constraint among other views of a stack */
+static void test_scroll_view_with_a_height_in_a_stack_keeps_it(void) {
+    NSStackView *root = [[NSStackView alloc] initWithFrame:NSMakeRect(0, 0, 300, 300)];
+    root.orientation = NSUserInterfaceLayoutOrientationVertical;
+    root.alignment = NSLayoutAttributeLeading;
+    NSTextField *head = [NSTextField labelWithString:@"head"];
+    NSScrollView *sv = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    sv.translatesAutoresizingMaskIntoConstraints = NO;
+    sv.hasVerticalScroller = YES;
+    NSStackView *doc = stack_of_labels(40, YES);
+    sv.documentView = doc;
+    [sv.widthAnchor constraintEqualToConstant:240].active = YES;
+    [sv.heightAnchor constraintEqualToConstant:100].active = YES;
+    NSTextField *tail = [NSTextField labelWithString:@"tail"];
+    [root addArrangedSubview:head];
+    [root addArrangedSubview:sv];
+    [root addArrangedSubview:tail];
+    NSWindow *win = show_window(root, 300, 300);
+    (void)win;
+    double x, y, w, h, tx, ty, tw, th;
+    ASSERT_TRUE(bounds_in(sv, root, &x, &y, &w, &h));
+    ASSERT_DOUBLE_EQ(h, 100, 1.0);
+    ASSERT_DOUBLE_EQ(w, 240, 1.0);
+    ASSERT_TRUE(bounds_in(tail, root, &tx, &ty, &tw, &th));
+    ASSERT_TRUE(ty >= y + h - 1);   /* the next view starts below the scroll view, not inside the long document */
+    ASSERT_TRUE(_cr_gtk_height([doc _gtkWidget]) > 400);
+}
+
 /* Pixels: the box draws itself (called by hand into an image of its size) */
 static NSImage *render_box(NSBox *box, CGFloat w, CGFloat h) {
     box.frame = NSMakeRect(0, 0, w, h);
@@ -394,6 +682,20 @@ void run_api_gaps_tests(void) {
     RUN_TEST(test_box_custom_corner_radius_rounds_the_corners);
     RUN_TEST(test_box_custom_without_fill_leaves_the_inside_clear);
     RUN_TEST(test_box_primary_draws_a_panel_with_a_border);
+    RUN_TEST(test_radio_button_is_a_radio_widget);
+    RUN_TEST(test_radio_buttons_of_a_superview_are_exclusive);
+    RUN_TEST(test_radio_button_click_on_the_selected_one_keeps_it);
+    RUN_TEST(test_radio_buttons_of_other_superviews_are_not_affected);
+    RUN_TEST(test_radio_buttons_with_another_action_or_target_are_another_group);
+    RUN_TEST(test_radio_set_state_selects_one_without_the_action_and_none_is_possible);
+    RUN_TEST(test_radio_state_set_before_adding_stays);
+    RUN_TEST(test_radio_button_leaves_its_group_when_removed);
+    RUN_TEST(test_radio_group_forms_when_the_action_is_set_later);
+    RUN_TEST(test_button_type_radio_makes_a_radio_button);
+    RUN_TEST(test_checkboxes_are_not_exclusive);
+    RUN_TEST(test_scroll_view_as_window_content_is_clipped_to_the_window);
+    RUN_TEST(test_scroll_view_pinned_to_the_window_is_clipped_to_it);
+    RUN_TEST(test_scroll_view_with_a_height_in_a_stack_keeps_it);
     RUN_TEST(test_orange_color_components);
     RUN_TEST(test_orange_color_fills_with_orange_pixels);
     RUN_TEST(test_bezier_curve_fill_follows_the_curve);
