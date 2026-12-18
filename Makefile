@@ -115,6 +115,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_api_gaps.o \
 	$(BUILD_DIR)/test_table_dnd.o \
 	$(BUILD_DIR)/test_table_keys.o \
+	$(BUILD_DIR)/test_layout_fixes.o \
 	$(BUILD_DIR)/test_hidpi.o \
 	$(BUILD_DIR)/test_metal.o \
 	$(BUILD_DIR)/test_main.o
@@ -279,6 +280,9 @@ $(BUILD_DIR)/test_table_dnd.o: tests/test_table_dnd.m tests/test_harness.h tests
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_table_keys.o: tests/test_table_keys.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_layout_fixes.o: tests/test_layout_fixes.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_pdficon.o: tests/test_pdficon.c tests/test_harness.h | $(BUILD_DIR)

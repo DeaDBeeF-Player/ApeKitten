@@ -95,6 +95,7 @@ extern void run_table_header_tests(void);
 extern void run_api_gaps_tests(void);
 extern void run_table_dnd_tests(void);
 extern void run_table_keys_tests(void);
+extern void run_layout_fixes_tests(void);
 extern void run_hidpi_tests(void);
 extern int run_hidpi_scenario(void);
 extern int run_sigterm_scenario(const char *name);
@@ -144,6 +145,7 @@ static const TestSuite g_suites[] = {
     { "apigaps", 0, run_api_gaps_tests },
     { "tablednd", 0, run_table_dnd_tests },
     { "tablekeys", 0, run_table_keys_tests },
+    { "layoutfixes", 0, run_layout_fixes_tests },
     { "hidpi", 0, run_hidpi_tests },
     { "pdf", 1, run_pdf_tests },
     { "pdfcg", 1, run_pdfcg_tests },
