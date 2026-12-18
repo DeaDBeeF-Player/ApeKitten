@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * gtk_test_helpers.h: what the widget tests (test_appkit.m) need from GTK, for GTK 4 and GTK 3 (3.24 or newer).
  *
  * test_appkit.m looks at the live widget tree and sends signals to widgets. It does that only through this header

@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * API calls which programs use and ApeKitten lacked: the curves of NSBezierPath, +[NSColor orangeColor], the content
  * of an NSBox, the clip of an NSScrollView and the exclusive radio buttons. Each has a test here; the drawing ones
  * compare pixels of a rendered image.

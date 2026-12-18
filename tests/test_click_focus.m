@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * Which views take the keyboard focus (the first responder) by a mouse click, and which are Tab stops, as in AppKit:
  *  - a plain NSView subclass which does not override -acceptsFirstResponder (the playlist tab strip of deadbeef) leaves
  *    the first responder and the GTK focus where they are when it is clicked, and is not a Tab stop;

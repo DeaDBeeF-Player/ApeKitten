@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * CRDnd.m (GTK 3): drag and drop. The GTK 4 counterpart is the drop target controller and gdk_drag_begin in NSView.m.
  *
  * Destination. A GTK 3 view widget has no GdkWindow, so it cannot be a drop site (plan apekitten-gtk3, 3(d)): every

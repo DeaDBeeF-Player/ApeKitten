@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright (C) 2026 Oleksiy Yakovenko
+# Licensed under the MIT license, see the LICENSE file in the root of this repository.
+
 # Runs the tests in the dev container: both GTK backends by default, or one with GTK=3 / GTK=4 in the environment
 # (GTK=both is the default). With WM=1 the suites run a second time under a real window manager (openbox on the
 # private display :98, see scripts/xvfb-wm.sh) after the no-WM run.

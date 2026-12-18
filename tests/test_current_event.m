@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * -[NSApplication currentEvent] is the event whose handler runs (and nil outside of one), handlers nest, a context
  * menu without an event opens where the pointer or the current event is, +[NSEvent mouseLocation] and
  * -[NSWindow mouseLocationOutsideOfEventStream] follow the pointer. Suite "currentevent" (--suite=currentevent).

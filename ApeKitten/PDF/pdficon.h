@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * pdficon: a small, dependency free (libc only) reader for vector PDF images (icons).
  *
  * pdficon_parse() reads the first page of a PDF from memory and returns it as a list of paths in page space: no

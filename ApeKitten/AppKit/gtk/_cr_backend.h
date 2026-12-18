@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * _cr_backend.h: what the shared AppKit files and the files of one GTK backend (gtk3/ or gtk4/) say to each other.
  *
  * _cr_gtk.h is the thin layer of one-line wrappers every shared file may use. The pieces which cannot be a wrapper

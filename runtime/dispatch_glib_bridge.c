@@ -1,3 +1,8 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
 #include <fcntl.h>
 #include <glib-unix.h>
 #include <stdint.h>

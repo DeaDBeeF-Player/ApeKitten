@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * pdficon: the content stream interpreter. Runs the page contents (and form XObjects) and records the painted paths
  * into the pdficon_t, with the CTM applied. Nothing is drawn; text produces no geometry.
  *

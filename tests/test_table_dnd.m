@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * Drag and drop of NSTableView and NSOutlineView (the data source API): the writers of the rows, the drop target a
  * pointer position gives (on a row, above a row, after the last one; between the children of an outline item), the
  * calls of the data source in AppKit's order (validate on every move, accept on the drop), the retargeting calls, the

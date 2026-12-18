@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * pdficon: arena, lexer, objects, cross reference table (classic, with a fallback scan for "N G obj"), page tree and
  * the public entry points. The content stream interpreter is in pdficon_content.c.
  *

@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * What a drag out of the application carries to other programs. Suite "outbounddrag" (--suite=outbounddrag).
  *
  * GTK 3 (a real pointer through XTEST, as test_drag_and_drop_between_views): a view starts a dragging session with

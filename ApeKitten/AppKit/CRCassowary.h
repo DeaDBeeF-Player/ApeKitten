@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * CRCassowary.h — Self-contained incremental Cassowary linear constraint solver.
  *
  * Single-header C99 implementation. Define CR_CASSOWARY_IMPLEMENTATION in one

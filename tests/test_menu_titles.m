@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * Menu titles reach the screen as they are (a "_" is no mnemonic: AppKit has none), and the library's own style
  * sheets have no CSS parsing errors. Suite "menus" (--suite=menus).
  */

@@ -1,3 +1,8 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
 #ifndef APEKITTEN_QUARTZCORE_QUARTZCORE_H
 #define APEKITTEN_QUARTZCORE_QUARTZCORE_H
 

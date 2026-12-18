@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * Styling: the application style sheet, the dark and light appearance (NSApp.appearance), the accent colours, the
  * colours of table rows and the height of a text field with a font of its own, on both backends. The assertions read
  * widget sizes, the classes the widgets have and the pixels of a rendered table, not the look of a whole window.

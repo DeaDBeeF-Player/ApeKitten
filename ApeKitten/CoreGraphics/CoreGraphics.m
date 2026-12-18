@@ -1,3 +1,8 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
 #import <CoreGraphics/CoreGraphics.h>
 #import <cairo.h>
 #include <math.h>

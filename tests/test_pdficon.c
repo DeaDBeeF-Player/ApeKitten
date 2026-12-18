@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * Tests of the PDF icon parser (ApeKitten/PDF): the 17 shipped icons, hand written PDFs with exact expectations, a
  * golden text dump of three icons, and robustness (truncated, byte flipped and random content, hostile structure).
  * Suite "pdf" (--suite=pdf). Plain C, no GTK: with -DPDFICON_STANDALONE this file has a main() of its own and

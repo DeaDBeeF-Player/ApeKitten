@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * pdficon_cg: replays a pdficon_t (see pdficon.h) through the ApeKitten CoreGraphics layer. It calls only CG*
  * functions (no Cairo, no GTK) and depends on CoreGraphics.h and pdficon.h only.
  *

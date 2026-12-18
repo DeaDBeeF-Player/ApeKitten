@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * What Escape does in a window, as in AppKit: with no button for it, the key goes along the responder chain as the
  * command cancelOperation:, and when nobody answers that, as the action cancel: (first responder and the views and
  * controllers above it, the window, its delegate, its window controller, the application). A program closes its

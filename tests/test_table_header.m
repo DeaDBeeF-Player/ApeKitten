@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * The header strip of a table and its rows share one layout: the title of a column sits over the cells of the column,
  * whatever the width of the table is (wider than its columns, after a column is resized or hidden, after the window is
  * resized). Checked with the geometry GTK gives the widgets (allocations), not with the model values.

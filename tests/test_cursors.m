@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * Cursors: the standard cursors, the cursor rects of the views (which cursor a point of a window has: overlapping
  * rects, nested views, hidden views, rects made again when they are invalidated or the view changed) and what reaches
  * GDK when the pointer moves over them or -[NSCursor set] is sent. Suite "cursors" (--suite=cursors).

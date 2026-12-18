@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * Two layout fixes, with their sizes read from the widget allocations:
  *  - a view made with only a frame (translatesAutoresizingMaskIntoConstraints stays YES) gets the size of its frame
  *    in a stack view and in a superview laid out with constraints (AppKit translates the frame into constraints), not

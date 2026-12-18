@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * _cr_gtk.h: the compatibility layer between GTK 4 and GTK 3 (3.24 or newer) for the shared AppKit files.
  *
  * CR_GTK selects the backend (3 or 4). The build systems define it with -DCR_GTK=3|4; a build which does not

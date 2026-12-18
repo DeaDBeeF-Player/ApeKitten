@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * pdficon: Flate decoding. The only file which uses zlib; replace this one function to drop the dependency.
  */
 #include <stdlib.h>

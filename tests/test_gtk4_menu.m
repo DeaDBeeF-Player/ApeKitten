@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * The GTK 4 menu bar (GtkPopoverMenuBar) shows a title for every top-level menu, and a GTK 4 process logs no GLib
  * CRITICAL while it starts up. Suite "gtk4menu" (--suite=gtk4menu); GTK 4 only, the tests skip themselves on GTK 3
  * (the GTK 3 bar is tested in test_menu_titles.m).

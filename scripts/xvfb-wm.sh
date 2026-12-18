@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright (C) 2026 Oleksiy Yakovenko
+# Licensed under the MIT license, see the LICENSE file in the root of this repository.
+
 # Starts a private Xvfb display with a real window manager (openbox), so ApeKitten programs and tests can run with
 # real focus, decorations, transient dialogs and WM close. The no-WM Xvfb (:99 in the dev container) is not touched:
 # its screenshot baselines depend on the absence of a window manager.

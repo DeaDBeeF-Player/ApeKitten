@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * pdficon internals shared by pdficon.c (objects, file structure) and pdficon_content.c (interpreter).
  * Not a public header.
  */

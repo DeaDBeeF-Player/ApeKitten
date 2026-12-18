@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * The sidebar button of a toolbar (the standard item NSToolbarToggleSidebarItemIdentifier, which the delegate does not
  * provide) looks like a button of deadbeef's transport control (an NSSegmentedControl of the toolbar: rounded style,
  * momentary, 24 pt wide template-image segments): the same size, the same style classes and the same border and

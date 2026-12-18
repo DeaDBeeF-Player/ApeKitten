@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * HiDPI: the scale factor of a window (the real one of GTK), the conversions to and from backing pixels, the change
  * of the scale when a window moves to another monitor, and (in the images part of this file) images which are sharp
  * at the scale of their destination. The display of the tests has no scale, so most tests inject one

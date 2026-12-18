@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * Blocks and the objects they capture (the backlog item "Block leak?"): a block copied to the heap retains what it
  * captures and the last release of the block releases it again. Every test counts the deallocations of a counting
  * class: copy and release, a block in a block, __block variables, a block in an ivar, arrays and dictionaries of

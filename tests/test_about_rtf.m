@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * The RTF reader of the About panel's credits (_CRRTFParse in AppKit.m). Suite "aboutrtf" (--suite=aboutrtf).
  *
  * It gives the plain text and the bold and italic runs, which the panel puts into a GtkTextBuffer. The tests check

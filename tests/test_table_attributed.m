@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * A cell value which is an NSAttributedString (a section title row of a table, bold): the label shows its string, not
  * the description of the object, with its font attributes (weight, style, size, family) as Pango attributes; the
  * values read again after -reloadData get the same; an editable cell shows the plain string in its field; an outline

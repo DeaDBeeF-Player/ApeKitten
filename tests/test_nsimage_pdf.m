@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * NSImage with PDF content (ApeKitten/AppKit/NSWidgets.m and the PDF folder): loading (by the %PDF- header, not by the
  * extension; +imageNamed: prefers name.pdf over the PNGs), the size in points (the page size), isTemplate by name,
  * drawing from the vectors at the pixel size of the destination (compared with pdficon_cg_render_bitmap), the bitmap

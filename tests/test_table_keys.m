@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * Keys in a table with editable cells: Return (and keypad Enter) on a selected row edits its first editable cell, as
  * the table's keyDown: does in AppKit, before the window's default button gets the key; Return in the editor commits
  * it and the table keeps the focus (the default button is not pressed); a table with no editable cell leaves Return to

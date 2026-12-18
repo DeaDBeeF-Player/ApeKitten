@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * CRViewWidget.m (GTK 3): the widget of an NSView, a GtkContainer without a window of its own. The measuring, the
  * allocation of the subviews and the painting are in NSView.m (the _cr_al_*_impl and _cr_view_* functions); this file
  * is the GObject type and the entry points of GTK 3 for them. The GTK 4 counterpart is gtk4/CRViewWidget.m.

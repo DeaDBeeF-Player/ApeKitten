@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * CRInput.m (GTK 3): the input router of a toplevel. The GTK 4 counterpart is the per-view controllers in NSView.m.
  *
  * A GTK 3 view widget has no GdkWindow, so GTK never sends it a pointer event (plan apekitten-gtk3, experiment E1), and

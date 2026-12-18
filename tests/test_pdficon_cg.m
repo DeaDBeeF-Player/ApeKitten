@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * Tests of the CoreGraphics additions (paths, curves, clips, alpha, line attributes, bitmap contexts) and of the
  * replay of a pdficon_t through them (ApeKitten/PDF/pdficon_cg.{h,m}): exact pixels of hand written PDFs at 1x and
  * 2x, colours, alpha, even-odd, nested clips, strokes and dashes, template mode, the y flip, a different aspect, the

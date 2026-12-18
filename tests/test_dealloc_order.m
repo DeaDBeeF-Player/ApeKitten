@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * Releasing a window and the views in it, in either order, must not touch a widget GTK has already finalised.
  * `-[NSWindow dealloc]` destroys the GtkWindow and with it the table's list box; the table is released after that
  * (the window holds it), and its -dealloc used to disconnect the signals of the freed list box, which GLib reports

@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * The mouse buttons other than the left one, and the modifier keys. Suite "otherevents" (--suite=otherevents):
  *  - the middle button (GDK 2, buttonNumber 2) and the side buttons (GDK 8 and 9, buttonNumber 3 and 4) give
  *    otherMouseDown:, otherMouseDragged: and otherMouseUp: (not mouseDown:), the right button gives rightMouseDragged:

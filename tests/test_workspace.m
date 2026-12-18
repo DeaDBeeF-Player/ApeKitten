@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * -[NSWorkspace activateFileViewerSelectingURLs:] ("Show in File Manager"). Suite "workspace" (--suite=workspace).
  *
  * The program asks the file manager over D-Bus (org.freedesktop.FileManager1.ShowItems) to show all the items, and

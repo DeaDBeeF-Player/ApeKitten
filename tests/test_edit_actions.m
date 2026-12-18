@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * The Edit menu on text fields and text views (cut:, copy:, paste:, selectAll:, delete:, and their validation), and the
  * key equivalents of menu items: the default modifier is Command (Control here), and a letter typed in a text field
  * does not run a menu item. Suite "edit" (--suite=edit).

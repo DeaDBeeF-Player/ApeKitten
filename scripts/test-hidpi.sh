@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright (C) 2026 Oleksiy Yakovenko
+# Licensed under the MIT license, see the LICENSE file in the root of this repository.
+
 # HiDPI check of the sample apps: runs each one under GDK_SCALE=1 and GDK_SCALE=2 on a private Xvfb display with
 # openbox (scripts/xvfb-wm.sh; the screen is 2560x1600 so that a window of 1280x800 points fits at scale 2) and asserts
 #   - the window of the app has the same size in points at scale 2 as at scale 1: its client size in device pixels is

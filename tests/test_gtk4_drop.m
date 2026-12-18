@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * Files dropped from another program on a GTK 4 view: what the drag pasteboard holds (the archived array of ALL the
  * paths as NSFilenamesPboardType, the first URL as public.file-url) and the calls the view gets (prepare, perform,
  * conclude, with a copy operation). The drop is made by emitting the "drop" signal of the view's GtkDropTarget with a

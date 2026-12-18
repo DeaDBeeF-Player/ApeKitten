@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * Minimal x86_64 (System V) objc_msgSend trampolines.
  * Preserves all argument registers across the method lookup and tail-calls the resolved IMP, so stack
  * arguments stay where the caller put them.

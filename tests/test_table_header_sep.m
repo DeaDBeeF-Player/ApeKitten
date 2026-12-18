@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * The header of a table has a thin vertical line between adjacent column titles (AppKit draws one between the header
  * cells): none after the last shown column, none in a table of one column, none for a hidden column, and it follows
  * a resized, hidden or re-added column; light and dark. Checked with the pixels of the rendered header strip.

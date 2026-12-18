@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * Selecting rows from a program, as AppKit does it: -selectRowIndexes:byExtendingSelection: posts
  * NSTableViewSelectionDidChangeNotification (and calls -tableViewSelectionDidChange:) once for a change, with the final
  * selection, and nothing when the selection stays the same. A program whose selection handler switches the current item

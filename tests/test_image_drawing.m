@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * test_image_drawing.m: images drawn by a handler (+[NSImage imageWithSize:flipped:drawingHandler:]) and by
  * lockFocus. The pixels of the produced image are compared, so no window and no display are needed. Both GTK
  * backends share the NSImage code (Cairo image surfaces); the suite runs on both.

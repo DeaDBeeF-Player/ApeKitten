@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * Minimal aarch64 objc_msgSend trampoline.
  * Preserves all integer/FP argument registers across objc_runtime_lookup(self, _cmd)
  * and tail-calls the resolved IMP.

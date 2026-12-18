@@ -1,4 +1,9 @@
 /*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
  * SIGTERM ends the application while a modal loop waits for the user: an alert, an open or save panel, a context
  * menu, a sheet. The program may never call -[NSApplication run] (a program with one alert, like examples/hello-alert,
  * has no other loop): the modal loop itself handles the signal. Each case runs in a process of its own (the
