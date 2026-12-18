@@ -1034,7 +1034,23 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
         GtkListBoxRow *row = _listBox ? gtk_list_box_get_row_at_index(GTK_LIST_BOX(_listBox), (int)r) : NULL;
         GdkRectangle b;
         if (row && _cr_gtk_bounds(GTK_WIDGET(row), _gtkWidget, &b)) {
-            [di setDraggingFrame:NSMakeRect(b.x, b.y, b.width, b.height) contents:nil];
+            /* the picture of the row is what the drag shows (GTK 3; GTK 4 draws no drag picture) */
+            NSImage *picture = nil;
+            if (b.width > 0 && b.height > 0 && gtk_widget_get_mapped(GTK_WIDGET(row))) {
+                GtkWidget *rw = GTK_WIDGET(row);
+                picture = [NSImage imageWithSize:NSMakeSize(MIN(b.width, 360), b.height) flipped:YES
+                                  drawingHandler:^BOOL(NSRect dst) {
+                    (void)dst;
+                    /* a little see-through, so the feedback of the row under the pointer shows */
+                    cairo_t *cr = [NSGraphicsContext currentContext].CGContext;
+                    cairo_push_group(cr);
+                    BOOL drawn = _cr_gtk_widget_draw(rw, cr);
+                    cairo_pop_group_to_source(cr);
+                    cairo_paint_with_alpha(cr, 0.65);
+                    return drawn;
+                }];
+            }
+            [di setDraggingFrame:NSMakeRect(b.x, b.y, b.width, b.height) contents:picture];
         }
         [items addObject:di];
     }

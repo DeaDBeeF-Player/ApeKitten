@@ -669,6 +669,17 @@ static inline GtkGesture *_cr_gtk_add_click(GtkWidget *w, guint button, GtkPropa
     return g;
 }
 
+/* Draws a widget (as it looks now) into cr with its top left at the origin of cr. GTK 4 has no such call: FALSE. */
+static inline gboolean _cr_gtk_widget_draw(GtkWidget *w, cairo_t *cr) {
+#if CR_GTK == 3
+    gtk_widget_draw(w, cr);
+    return TRUE;
+#else
+    (void)w; (void)cr;
+    return FALSE;
+#endif
+}
+
 /* A drag gesture for one button (0: any); signals drag-begin (start x, y) and drag-update (offset x, y) in the
    coordinates of the widget */
 static inline GtkGesture *_cr_gtk_add_drag(GtkWidget *w, guint button, GtkPropagationPhase phase) {
