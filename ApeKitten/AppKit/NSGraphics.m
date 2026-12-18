@@ -697,6 +697,9 @@ void NSRectFill(NSRect rect) {
     }
 }
 
+/* The width of a hairline (line width 0) in user units of the cairo context: one device pixel (CoreGraphics.m) */
+extern double _CRHairlineWidth(cairo_t *cr);
+
 - (void)stroke {
     NSGraphicsContext *ctx = [NSGraphicsContext currentContext];
     if (!ctx || !ctx->_cr || _count == 0) {
@@ -704,7 +707,8 @@ void NSRectFill(NSRect rect) {
     }
     _CRColorRGBA c = ctx->_stateStack[ctx->_stateTop].stroke;
     cairo_set_source_rgba(ctx->_cr, c.r, c.g, c.b, c.a);
-    cairo_set_line_width(ctx->_cr, _lineWidth);
+    /* width 0 is a hairline: one device pixel (cairo would draw nothing) */
+    cairo_set_line_width(ctx->_cr, _lineWidth > 0.0 ? _lineWidth : _CRHairlineWidth(ctx->_cr));
     cairo_set_line_join(ctx->_cr, CAIRO_LINE_JOIN_ROUND);
     cairo_set_line_cap(ctx->_cr, CAIRO_LINE_CAP_ROUND);
     [self _replayOnCairo:ctx->_cr];

@@ -678,7 +678,69 @@ static void test_text_is_measured_as_it_is_laid_out_at_the_device_scale(void) {
     }
 }
 
+/* --- hairlines (HIDPI.5) --- */
+
+/* A surface of 20 x 20 device pixels with the device scale, a vertical line of the width at x (points) from NSBezierPath or
+   Core Graphics; the number of fully opaque pixels in the middle row, and whether the pixels next to them are clear */
+static int line_pixels(double scale, double x, double width, BOOL coreGraphics, BOOL *clean) {
+    cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 20, 20);
+    cairo_surface_set_device_scale(s, scale, scale);
+    cairo_t *cr = cairo_create(s);
+    double h = 20.0 / scale;
+    if (coreGraphics) {
+        CGContextSetRGBStrokeColor(cr, 1, 0, 0, 1);
+        CGContextSetLineWidth(cr, width);
+        cairo_move_to(cr, x, 2);
+        cairo_line_to(cr, x, h - 2);
+        CGContextStrokePath(cr);
+    } else {
+        _CRGraphicsContextPushCairo(cr, h, YES);
+        [[NSColor redColor] setStroke];
+        NSBezierPath *p = [NSBezierPath bezierPath];
+        p.lineWidth = width;
+        [p moveToPoint:NSMakePoint(x, 2)];
+        [p lineToPoint:NSMakePoint(x, h - 2)];
+        [p stroke];
+        _CRGraphicsContextPop();
+    }
+    cairo_destroy(cr);
+    int opaque = 0, soft = 0;
+    for (int px = 0; px < 20; px++) {
+        uint32_t v = surf_px(s, px, 10);
+        if (v == RED) opaque++;
+        else if (v != 0) soft++;
+    }
+    *clean = soft == 0;
+    cairo_surface_destroy(s);
+    return opaque;
+}
+
+static void test_a_line_of_width_0_is_one_device_pixel(void) {
+    BOOL clean = NO;
+    /* at x = 5.25 of scale 2 (device 10.5) and at x = 5.5 of scale 1, 1 device pixel is exactly one pixel of the grid */
+    ASSERT_EQ(line_pixels(2.0, 5.25, 0.0, NO, &clean), 1);
+    ASSERT_TRUE(clean);
+    ASSERT_EQ(line_pixels(1.0, 5.5, 0.0, NO, &clean), 1);
+    ASSERT_TRUE(clean);
+    ASSERT_EQ(line_pixels(2.0, 5.25, 0.0, YES, &clean), 1);
+    ASSERT_TRUE(clean);
+    ASSERT_EQ(line_pixels(1.0, 5.5, 0.0, YES, &clean), 1);
+    ASSERT_TRUE(clean);
+}
+
+static void test_a_line_of_1_point_is_the_pixels_of_a_point(void) {
+    BOOL clean = NO;
+    /* as on macOS: 2 device pixels at scale 2, 1 at scale 1 */
+    ASSERT_EQ(line_pixels(2.0, 5.0, 1.0, NO, &clean), 2);
+    ASSERT_TRUE(clean);
+    ASSERT_EQ(line_pixels(1.0, 5.5, 1.0, NO, &clean), 1);
+    ASSERT_EQ(line_pixels(2.0, 5.0, 1.0, YES, &clean), 2);
+    ASSERT_EQ(line_pixels(1.0, 5.5, 1.0, YES, &clean), 1);
+}
+
 void run_hidpi_tests(void) {
+    RUN_TEST(test_a_line_of_width_0_is_one_device_pixel);
+    RUN_TEST(test_a_line_of_1_point_is_the_pixels_of_a_point);
     RUN_TEST(test_text_is_measured_as_it_is_laid_out_at_the_device_scale);
 #if CR_GTK == 3
     RUN_TEST(test_the_drag_icon_of_a_1x_image_at_scale_1_is_the_image);
