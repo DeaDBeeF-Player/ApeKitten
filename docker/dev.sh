@@ -9,7 +9,7 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 IMAGE_NAME="${IMAGE_NAME:-apekitten}"
 CONTAINER_NAME="${CONTAINER_NAME:-apekitten-dev}"
 DOCKERFILE="${DOCKERFILE:-$REPO_ROOT/docker/Dockerfile}"
-PLATFORM="linux/arm64"
+PLATFORM="${PLATFORM:-linux/arm64}"
 
 ensure_image() {
     if ! docker image inspect "$IMAGE_NAME" >/dev/null 2>&1; then
