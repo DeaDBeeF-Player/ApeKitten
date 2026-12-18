@@ -50,7 +50,11 @@ static void _cr_entry_activate_cb(GtkEntry *entry, gpointer user_data) {
     NSString *_cellOriginal; /* the text when editing began, for Escape and for telling whether it changed */
     BOOL _settingText;      /* the program is setting the text, which sends no text notifications */
     BOOL _textEditingBegun; /* the user changed the text since the field got focus or Return */
+    NSString *_focusText;   /* the text when the field got the focus, which Escape puts back */
 }
+/* Escape in a field whose text the user changed: the old text is back and editing ends (the action is not sent).
+   NO when there is nothing to cancel, then Escape goes on to the window. */
+- (BOOL)_cancelUserEditing;
 - (void)_cellMapped;
 - (void)_beginCellEditing;
 - (void)_endCellEditing;
@@ -205,6 +209,7 @@ static void _cr_cell_focus_leave_cb(GtkEventControllerFocus *c, gpointer ud) {
 static void _cr_field_focus_enter_cb(GtkEventControllerFocus *c, gpointer ud) {
     (void)c;
     NSTextField *field = (__bridge NSTextField *)ud;
+    if (!field->_textEditingBegun) field->_focusText = [field stringValue];
     if (!field.window) [field becomeFirstResponder];
 }
 #else
@@ -222,6 +227,7 @@ static gboolean _cr_entry_focus_out_cb(GtkWidget *entry, GdkEvent *event, gpoint
 static gboolean _cr_entry_focus_in_cb(GtkWidget *entry, GdkEvent *event, gpointer ud) {
     (void)entry; (void)event;
     NSTextField *field = (__bridge NSTextField *)ud;
+    if (!field->_textEditingBegun) field->_focusText = [field stringValue];
     if (!field.window) [field becomeFirstResponder];
     return FALSE;
 }
@@ -729,6 +735,7 @@ void _CRPerformEditAction(GtkWidget *widget, SEL action) {
         _settingText = YES;
         _cr_gtk_editable_set_text(_gtkWidget, cstr);
         _settingText = wasSetting;
+        _focusText = [NSString stringWithUTF8String:cstr]; /* what Escape puts back (no focus event may have come) */
         /* the width of static text follows the text, which GTK does not know about */
         /* (resizing the widget itself, so that every container above it places its views again) */
         if (changed && [self _staticTextWidth] >= 0) gtk_widget_queue_resize(_gtkWidget);
@@ -757,10 +764,20 @@ void _CRPerformEditAction(GtkWidget *widget, SEL action) {
                delegateSelector:@selector(controlTextDidChange:)];
 }
 
+- (BOOL)_cancelUserEditing {
+    if (!_textEditingBegun || _isLabel) return NO;
+    if (_focusText) [self setStringValue:_focusText];
+    _textEditingBegun = NO;
+    [self _postTextNotification:NSControlTextDidEndEditingNotification
+               delegateSelector:@selector(controlTextDidEndEditing:)];
+    return YES;
+}
+
 /* Return and losing the focus end editing, when the user changed the text */
 - (void)_textEndedEditing {
     if (!_textEditingBegun) return;
     _textEditingBegun = NO;
+    _focusText = [self stringValue];
     [self _postTextNotification:NSControlTextDidEndEditingNotification
                delegateSelector:@selector(controlTextDidEndEditing:)];
 }

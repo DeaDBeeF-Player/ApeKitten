@@ -263,6 +263,24 @@ static BOOL _cr_widget_is_view_container(GtkWidget *w) {
 @implementation _CRCursorRect
 @end
 
+/* A view (a pane of a window, the content view) is going out of its window. As in AppKit, when the first responder is
+   in it (or is it) the window becomes the first responder. The GTK focus must not stay on a widget which is no longer
+   in the window either: GTK 4 then delivers no key to the window at all (Escape in Preferences after a pane was
+   switched away from its focused list). */
+static void _CRDropFocusInView(NSWindow *window, NSView *view) {
+    if (!window || !view) return;
+    NSResponder *fr = window.firstResponder;
+    for (NSResponder *r = fr; [r isKindOfClass:[NSView class]]; r = [(NSView *)r superview]) {
+        if (r == view) { [window makeFirstResponder:nil]; break; }
+    }
+    GtkWidget *widget = [view _gtkWidget];
+    GtkWidget *root = widget ? _cr_gtk_toplevel(widget) : NULL;
+    GtkWidget *focus = root && GTK_IS_WINDOW(root) ? _cr_gtk_focus(root) : NULL;
+    if (focus && (focus == widget || gtk_widget_is_ancestor(focus, widget))) {
+        gtk_window_set_focus(GTK_WINDOW(root), NULL);
+    }
+}
+
 @implementation NSView
 
 - (instancetype)init {
@@ -1136,6 +1154,10 @@ void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget) {
             }
         }
     }
+    /* As in AppKit, taking the first responder (or the view around it) out of the window makes the window the first
+       responder. The GTK focus must not stay on a widget which is no longer in the window: GTK 4 then delivers no
+       key to the window at all (Escape in Preferences after a pane was switched away from its focused list). */
+    _CRDropFocusInView(self.window, self);
     if (_gtkWidget) {
         GtkWidget *parent = gtk_widget_get_parent(_gtkWidget);
         if (parent) {
@@ -3906,6 +3928,56 @@ extern BOOL _CRPerformMenuKeyEquivalent(guint keyval, guint state);
 extern BOOL _CRRunLocalKeyMonitors(NSEvent *event);
 extern BOOL _CRCellListEditsOnReturn(GtkWidget *list);
 
+@interface NSTextField (CREscape)
+- (BOOL)_cancelUserEditing;
+@end
+
+/* The first object which answers the action: the responder chain from the first responder (the views, their
+   controllers, the window), the window's delegate, its window controller, then the application and its delegate */
+static id _cr_escape_target(NSWindow *window, NSResponder *start, SEL action) {
+    NSResponder *r = start;
+    for (int depth = 0; r && depth < 128; depth++, r = r.nextResponder) {
+        if ([r respondsToSelector:action]) return r;
+    }
+    if ([window respondsToSelector:action]) return window;
+    id delegate = window.delegate;
+    if (delegate && [delegate respondsToSelector:action]) return delegate;
+    NSResponder *controller = window.windowController;
+    if (controller && [controller respondsToSelector:action]) return controller;
+    if ([NSApp respondsToSelector:action]) return NSApp;
+    id appDelegate = NSApp.delegate;
+    if (appDelegate && [appDelegate respondsToSelector:action]) return appDelegate;
+    return nil;
+}
+
+/* Escape without a button for it: AppKit sends cancelOperation:, and when nobody has that, cancel:, along the
+   responder chain. A text field whose text the user changed only gives up its edit. A window with no such handler
+   does nothing (it is not closed). */
+static BOOL _cr_escape_cancel(NSWindow *window, GtkWidget *focus, guint keycode, GdkModifierType state) {
+    NSResponder *start = window.firstResponder;
+    if (start == window) {
+        /* the first responder is not known: the nearest view around the widget with the focus */
+        for (GtkWidget *p = focus; p; p = gtk_widget_get_parent(p)) {
+            NSView *v = (__bridge NSView *)g_object_get_data(G_OBJECT(p), "cr-nsview");
+            if (v) { start = v; break; }
+        }
+    }
+    if ([start isKindOfClass:[NSTextField class]] && [(NSTextField *)start _cancelUserEditing]) return YES;
+    /* a focused view which handles keyDown: itself has the key first */
+    if ([start isKindOfClass:[NSView class]] && _CRViewKeyDown((NSView *)start, GDK_KEY_Escape, keycode, state)) {
+        return YES;
+    }
+    SEL actions[2] = { @selector(cancelOperation:), NSSelectorFromString(@"cancel:") };
+    for (int i = 0; i < 2; i++) {
+        id target = _cr_escape_target(window, start, actions[i]);
+        if (target) {
+            [target performSelector:actions[i] withObject:window];
+            return YES;
+        }
+    }
+    return NO;
+}
+
 /* Escape presses the button whose key equivalent is Escape (Cancel), Return the default button */
 static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, GtkWidget *focus, guint keyval, GdkModifierType state) {
     /* local event monitors see the key first (a shortcut field that records the next key pressed) */
@@ -3956,9 +4028,12 @@ static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, GtkWidget *
             g_object_get_data(G_OBJECT(p), "cr-cell-field")) return FALSE;
     }
     NSButton *button = _cr_find_key_button(window.contentView, key);
-    if (!button || !button.enabled) return FALSE;
-    [button performClick:nil];
-    return TRUE;
+    if (button && button.enabled) {
+        [button performClick:nil];
+        return TRUE;
+    }
+    if (keyval == GDK_KEY_Escape) return _cr_escape_cancel(window, focus, (guint)event.keyCode, state);
+    return FALSE;
 }
 
 /* The key is the current event while the window handles it (monitors, key equivalents, the buttons it presses) */
@@ -4431,6 +4506,7 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
 - (NSView *)contentView { return _contentView; }
 - (void)setContentView:(NSView *)contentView {
     if (_contentView) {
+        if (_contentView != contentView) _CRDropFocusInView(self, _contentView); /* the same view keeps its focus */
         if (_contentView.superview == _frameView) {
             [_contentView _setSuperview:nil];
         }

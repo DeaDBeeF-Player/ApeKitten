@@ -58,6 +58,8 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
 @property (nonatomic, strong) NSToolbar *toolbar;
 - (void)toggleToolbarShown:(id)sender;
 @property (nonatomic, weak) id delegate;
+/* The controller which has the window (set by NSWindowController); it is in the responder chain after the window */
+@property (nonatomic, weak) NSResponder *windowController;
 @property (nonatomic, assign) NSSize minSize;
 @property (nonatomic, assign) NSSize maxSize;
 @property (nonatomic, assign) NSWindowStyleMask styleMask;

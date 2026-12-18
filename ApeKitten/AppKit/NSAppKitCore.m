@@ -1373,6 +1373,7 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
 @implementation NSWindowController {
     BOOL _loadingWindow;
 }
+@synthesize window = _window;
 
 - (NSWindow *)window {
     // Like AppKit, load the window lazily on first access
@@ -1390,10 +1391,18 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
 - (void)loadWindow {
 }
 
+/* The window knows its controller, which is in the responder chain after the window (actions such as cancel:) */
+- (void)setWindow:(NSWindow *)window {
+    if (_window.windowController == self) _window.windowController = nil;
+    _window = window;
+    window.windowController = self;
+}
+
 - (instancetype)initWithWindow:(NSWindow *)window {
     self = [super init];
     if (self) {
         _window = window;
+        window.windowController = self;
     }
     return self;
 }
