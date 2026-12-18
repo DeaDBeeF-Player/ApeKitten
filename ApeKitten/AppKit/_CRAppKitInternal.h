@@ -37,6 +37,11 @@ extern void _CRWorkspaceShowItems(NSArray<NSURL *> *urls,
 /* The production `call` of the above: the session bus, 2 second timeout, the reply on the main loop */
 extern void _CRWorkspaceDBusShowItems(NSArray<NSString *> *uris, void (^reply)(BOOL ok));
 
+/* The RTF parser of the About panel (AppKit.m): the plain text of an RTF document, and the ranges (in characters, that
+   is Unicode code points, as GtkTextBuffer counts them) which are bold or italic, as NSValues of NSRange. */
+extern NSString *_CRRTFParse(const uint8_t *bytes, NSUInteger len, NSArray<NSValue *> **boldRanges,
+                             NSArray<NSValue *> **italicRanges);
+
 /* What the items of a drag carry out to other programs (URIs, text) and the operations the source allows for a context:
    both backends build what the drag offers from them (NSView.m) */
 extern void _CRDragOutboundData(NSArray<NSDraggingItem *> *items, NSArray<NSString *> **uris, NSString **text);
