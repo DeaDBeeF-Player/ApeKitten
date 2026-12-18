@@ -247,6 +247,40 @@ static gboolean _cr_table_refresh_values_cb(gpointer user_data) {
     return G_SOURCE_REMOVE;
 }
 
+/* The text of a cell value: the string of an attributed string, the description of any other object, "" for nil */
+static NSString *_cr_cell_value_string(id val) {
+    if (!val) return @"";
+    if ([val isKindOfClass:[NSAttributedString class]]) return [(NSAttributedString *)val string];
+    return [val description] ?: @"";
+}
+
+/* The label of a cell shows the value: its text, and for an attributed string its font (family, size, bold, italic)
+   as Pango attributes; any other value has none. The foreground colour is left to the theme, so that a selected row
+   keeps the selection's text colour. */
+static void _cr_label_set_cell_value(GtkWidget *label, id val) {
+    gtk_label_set_text(GTK_LABEL(label), [_cr_cell_value_string(val) UTF8String]);
+    PangoAttrList *list = NULL;
+    NSFont *font = [val isKindOfClass:[NSAttributedString class]] ? [(NSAttributedString *)val attributes][NSFontAttributeName] : nil;
+    if ([font isKindOfClass:[NSFont class]]) {
+        list = pango_attr_list_new();
+        NSString *fam = font.fontName;
+        if (fam.length > 0 && ![fam isEqualToString:_CRSystemFontFamily()]) {
+            pango_attr_list_insert(list, pango_attr_family_new([fam UTF8String]));
+        }
+        if (font.pointSize > 0.0) {
+            /* AppKit points are pixels, as in the fonts of the controls */
+            pango_attr_list_insert(list, pango_attr_size_new_absolute((int)(font.pointSize * PANGO_SCALE)));
+        }
+        pango_attr_list_insert(list, pango_attr_weight_new(font.isBold ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL));
+        NSString *name = [font.fontName lowercaseString];
+        if ([name rangeOfString:@"italic"].location != NSNotFound || [name rangeOfString:@"oblique"].location != NSNotFound) {
+            pango_attr_list_insert(list, pango_attr_style_new(PANGO_STYLE_ITALIC));
+        }
+    }
+    gtk_label_set_attributes(GTK_LABEL(label), list);
+    if (list) pango_attr_list_unref(list);
+}
+
 @implementation NSTableView {
 @protected
     GtkWidget *_headerBox;
@@ -578,7 +612,7 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
                 if ([_dataSource respondsToSelector:@selector(tableView:objectValueForTableColumn:row:)]) {
                     val = [_dataSource tableView:self objectValueForTableColumn:col row:r];
                 }
-                const char *txt = val ? [[val description] UTF8String] : "";
+                const char *txt = [_cr_cell_value_string(val) UTF8String];
                 id source = _dataSource, anyDelegate = _delegate;
                 BOOL editable = col && col.editable &&
                     [source respondsToSelector:@selector(tableView:setObjectValue:forTableColumn:row:)];
@@ -604,7 +638,8 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
                     _cr_gtk_box_append(hbox, ew);
                     continue;
                 }
-                GtkWidget *lbl = gtk_label_new(txt);
+                GtkWidget *lbl = gtk_label_new("");
+                _cr_label_set_cell_value(lbl, val);
                 gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
                 [self _fillIfLastColumn:lbl index:c];
                 _cr_gtk_box_append(hbox, lbl);
@@ -637,9 +672,9 @@ static gboolean _cr_table_deferred_reload_cb(gpointer user_data) {
         w = w ? _cr_gtk_first_child(w) : NULL;
         for (NSUInteger c = 0; w && c < _columns.count; c++, w = _cr_gtk_next_sibling(w)) {
             id val = [source tableView:self objectValueForTableColumn:_columns[c] row:r];
-            const char *txt = val ? [[val description] UTF8String] : "";
+            const char *txt = [_cr_cell_value_string(val) UTF8String];
             if (GTK_IS_LABEL(w)) {
-                gtk_label_set_text(GTK_LABEL(w), txt);
+                _cr_label_set_cell_value(w, val);
             } else if (GTK_IS_EDITABLE(w) && !_cr_gtk_focus_within(w)) {
                 _cr_gtk_editable_set_text(w, txt);
             }
@@ -1410,7 +1445,8 @@ static void _cr_outline_disclosure_cb(GtkWidget *button, gpointer user_data);
             id val = [ds respondsToSelector:@selector(outlineView:objectValueForTableColumn:byItem:)]
                 ? [ds outlineView:self objectValueForTableColumn:col byItem:child]
                 : child;
-            content = gtk_label_new(val ? [[val description] UTF8String] : "");
+            content = gtk_label_new("");
+            _cr_label_set_cell_value(content, val);
             gtk_label_set_xalign(GTK_LABEL(content), 0.0f);
             gtk_widget_set_hexpand(content, TRUE);
             g_object_ref_sink(content);
