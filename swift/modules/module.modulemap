@@ -1,0 +1,5 @@
+/* ApeKitten's Foundation as the clang module of the Swift module Foundation (see swift/overlay/Foundation). */
+module Foundation {
+    header "../../ApeKitten/Foundation/Foundation.h"
+    export *
+}

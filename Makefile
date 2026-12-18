@@ -46,6 +46,7 @@ CORE_OBJS := \
 	$(BUILD_DIR)/objc_runtime.o \
 	$(BUILD_DIR)/$(MSGSEND).o \
 	$(BUILD_DIR)/dispatch_glib_bridge.o \
+	$(BUILD_DIR)/swift_interop.o \
 	$(BUILD_DIR)/Foundation.o \
 	$(BUILD_DIR)/NSCollections.o \
 	$(BUILD_DIR)/NSServices.o \
@@ -128,18 +129,69 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_metal.o \
 	$(BUILD_DIR)/test_main.o
 
-.PHONY: all clean clean-all run test test-wm test-hidpi test-all test-all-wm test-core test-pdf-asan syntax3 syntax3-tests
+.PHONY: swift-test all clean clean-all run test test-wm test-hidpi test-all test-all-wm test-core test-pdf-asan syntax3 syntax3-tests
 
 all: $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET) $(KITCHEN_TARGET)
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
+# The runtime, Foundation and AppKit as a static library, for programs which are not built by this Makefile (the
+# Swift interop, see swift/). Link it with --whole-archive: the classes register themselves from constructors, which
+# nothing references.
+APEKITTEN_LIB := $(BUILD_DIR)/libapekitten.a
+$(APEKITTEN_LIB): $(CORE_OBJS)
+	rm -f $@
+	ar rcs $@ $^
+
+# Swift code compiled with -enable-objc-interop asks the linker for -lobjc: the runtime alone
+$(BUILD_DIR)/libobjc.a: $(BUILD_DIR)/objc_runtime.o $(BUILD_DIR)/$(MSGSEND).o $(BUILD_DIR)/swift_interop.o
+	rm -f $@
+	ar rcs $@ $^
+
+# --- Swift interop (swift/README.md): Swift programs which import ApeKitten's Foundation. Needs the Swift toolchain,
+# so it is not part of test-all: docker/swift-test.sh runs it in the image with the toolchain.
+SWIFTC ?= swiftc
+SWIFT_DIR := $(BUILD_DIR)/swift
+SWIFT_OBJC_FLAGS := -Xfrontend -enable-objc-interop -Xcc -fobjc-runtime=gnustep-2.0 -Xcc -fobjc-arc -Xcc -fblocks \
+	-Xcc -Iruntime -Xcc -IApeKitten -Xcc -I$(PREFIX)/include \
+	-Xcc -fmodule-map-file=swift/modules/module.modulemap
+SWIFT_EXAMPLES := hello-date
+
+$(SWIFT_DIR):
+	mkdir -p $(SWIFT_DIR)
+
+# The module Foundation: the Swift overlay and, as its underlying clang module, ApeKitten/Foundation
+$(SWIFT_DIR)/FoundationOverlay.o: $(wildcard swift/overlay/Foundation/*.swift) swift/modules/module.modulemap $(wildcard ApeKitten/Foundation/*.h) | $(SWIFT_DIR)
+	$(SWIFTC) -emit-module -emit-module-path $(SWIFT_DIR)/Foundation.swiftmodule -c -parse-as-library \
+		-module-name Foundation -import-underlying-module $(SWIFT_OBJC_FLAGS) \
+		$(wildcard swift/overlay/Foundation/*.swift) -o $@
+$(SWIFT_DIR)/Foundation.swiftmodule: $(SWIFT_DIR)/FoundationOverlay.o
+
+$(SWIFT_DIR)/%.o: swift/examples/%/main.swift $(SWIFT_DIR)/Foundation.swiftmodule
+	$(SWIFTC) -c -I $(SWIFT_DIR) $(SWIFT_OBJC_FLAGS) $< -o $@
+
+# Swift refers to a class as OBJC_CLASS_$_Name, this runtime names it ._OBJC_CLASS_Name: an alias for every class.
+# lld, because ld.gold gives the alias an address which is not relocated in a position independent executable.
+$(SWIFT_DIR)/%: $(SWIFT_DIR)/%.o $(SWIFT_DIR)/FoundationOverlay.o $(APEKITTEN_LIB) $(BUILD_DIR)/libobjc.a
+	$(SWIFTC) -use-ld=lld -L$(BUILD_DIR) $< $(SWIFT_DIR)/FoundationOverlay.o \
+		$$(nm -g $(APEKITTEN_LIB) 2>/dev/null | sed -n 's/.* D \.\(_OBJC_CLASS_\(.*\)\)$$/-Xlinker --defsym=OBJC_CLASS_$$_\2=.\1/p') \
+		-Xlinker --whole-archive $(APEKITTEN_LIB) -Xlinker --no-whole-archive \
+		$(shell pkg-config --libs $(GTK_PC)) -L$(PREFIX)/lib -Xlinker -rpath -Xlinker $(PREFIX)/lib -ldispatch -lBlocksRuntime -lcurl -lz -o $@
+
+swift-test: $(addprefix $(SWIFT_DIR)/,$(SWIFT_EXAMPLES))
+	./$(SWIFT_DIR)/hello-date | tee $(SWIFT_DIR)/hello-date.out
+	grep -q '^Date from swift-foundation: 978307200.0$$' $(SWIFT_DIR)/hello-date.out
+	grep -q '^NSString from ApeKitten Foundation: HELLO FROM APEKITTEN 20$$' $(SWIFT_DIR)/hello-date.out
+
 $(BUILD_DIR)/objc_runtime.o: runtime/objc_runtime.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/$(MSGSEND).o: runtime/$(MSGSEND).S | $(BUILD_DIR)
 	$(CC) $(DEPFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/swift_interop.o: runtime/swift_interop.c | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/dispatch_glib_bridge.o: runtime/dispatch_glib_bridge.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(GTK_CFLAGS) -c $< -o $@

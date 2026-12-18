@@ -12,6 +12,9 @@ ApeKitten itself is released under the MIT license (see `LICENSE`). The librarie
 
 ```
 runtime/                  Objective-C runtime (C and assembly), GCD to GLib main loop bridge; no GTK
+                          (swift_interop.c: what Swift's Objective-C interop needs from the runtimes)
+swift/                    Swift programs using ApeKitten with the stock toolchain: module map, Foundation overlay,
+                          examples (swift/README.md); docker/swift-test.sh
 ApeKitten/
   Foundation/             Foundation (GLib/GIO only; no GTK, no AppKit)
   CoreGraphics/           CGContext/CGImage on Cairo
@@ -37,7 +40,7 @@ build/gtk3, build/gtk4    output of the two builds, never shared
    - Compiler: `clang` with `-fobjc-arc -fobjc-runtime=gnustep-2.0`.
    - Custom minimal runtime (`runtime/objc/objc.h`, `runtime/objc/runtime.h`, `runtime/objc_runtime.c`, `runtime/objc_msgSend_{aarch64,x86_64}.S`):
      - Class & non-fragile ivar resolution (`__objc_load`)
-     - Dynamic dispatch (`objc_msgSend` on `aarch64` and `x86_64`, one assembly file each, picked by the target architecture; on `x86_64` also `objc_msgSend_stret` and `objc_msgSend_fpret`; `objc_msg_lookup_super`)
+     - Dynamic dispatch (`objc_msgSend` on `aarch64` and `x86_64`, one assembly file each, picked by the target architecture; on `x86_64` also `objc_msgSend_stret` and `objc_msgSend_fpret`; `objc_msg_lookup_super`, and `objc_msgSendSuper` with `_stret` for callers without clang's lowering of `[super ...]`)
      - Small-object (tagged pointer) class registration (`objc_registerSmallObjectClass_np`)
      - ARC runtime (`objc_retain`, `objc_release`, `objc_storeStrong`, `objc_autoreleasePoolPush/Pop`, `.cxx_destruct`, zeroing `__weak` references, and retained/copied property accessors) backed by a thread-safe side table.
 

@@ -5,13 +5,15 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-IMAGE_NAME="apekitten"
-CONTAINER_NAME="apekitten-dev"
+# swift-dev.sh overrides these to use the image with the Swift toolchain
+IMAGE_NAME="${IMAGE_NAME:-apekitten}"
+CONTAINER_NAME="${CONTAINER_NAME:-apekitten-dev}"
+DOCKERFILE="${DOCKERFILE:-$REPO_ROOT/docker/Dockerfile}"
 PLATFORM="linux/arm64"
 
 ensure_image() {
     if ! docker image inspect "$IMAGE_NAME" >/dev/null 2>&1; then
-        docker build --platform "$PLATFORM" -t "$IMAGE_NAME" -f "$REPO_ROOT/docker/Dockerfile" "$REPO_ROOT"
+        docker build --platform "$PLATFORM" -t "$IMAGE_NAME" -f "$DOCKERFILE" "$REPO_ROOT"
     fi
 }
 
@@ -46,7 +48,7 @@ case "$cmd" in
         ;;
     rebuild)
         docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
-        docker build --platform "$PLATFORM" -t "$IMAGE_NAME" -f "$REPO_ROOT/docker/Dockerfile" "$REPO_ROOT"
+        docker build --platform "$PLATFORM" -t "$IMAGE_NAME" -f "$DOCKERFILE" "$REPO_ROOT"
         ensure_running
         echo "Container '$CONTAINER_NAME' rebuilt and running."
         ;;
