@@ -14,8 +14,17 @@ typedef NS_ENUM(NSUInteger, NSBoxType) {
 @class NSColor;
 
 @interface NSBox : NSView
+/* A box of any type but NSBoxSeparator is a view which draws its background and border and holds subviews: the ones
+   added to the box itself, and the ones of contentView, a view inside the box, inset by contentViewMargins. NSBoxSeparator
+   is a line. */
 @property (nonatomic, assign) NSBoxType boxType;
 @property (nonatomic, strong) NSColor *borderColor;
+/* NSBoxCustom only: the background, the border width (default 1), the corner radius (default 0) */
+@property (nonatomic, strong) NSColor *fillColor;
+@property (nonatomic, assign) CGFloat borderWidth;
+@property (nonatomic, assign) CGFloat cornerRadius;
+@property (nonatomic, strong) NSView *contentView;
+@property (nonatomic, assign) NSSize contentViewMargins; /* default 5, 5 */
 @end
 
 #endif /* APEKITTEN_APPKIT_NSBOX_H */
