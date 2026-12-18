@@ -2310,6 +2310,29 @@ static void _cr_toolbar_item_clicked_cb(GtkButton *button, gpointer user_data) {
     if (ident) toolbar.selectedItemIdentifier = @(ident);
 }
 
+/* The picture of the sidebar button: a rounded rectangle with a divider and the left pane filled ("sidebar left"),
+   drawn here (a template, 16 pt like the pictures of the transport buttons), as the platform has no symbol fonts */
+static NSImage *_cr_sidebar_glyph(void) {
+    NSImage *image = [NSImage imageWithSize:NSMakeSize(16, 16) flipped:NO drawingHandler:^BOOL(NSRect r) {
+        (void)r;
+        [[NSColor blackColor] setFill];
+        [[NSColor blackColor] setStroke];
+        NSBezierPath *frame = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(1.5, 3.5, 13, 9) xRadius:2 yRadius:2];
+        frame.lineWidth = 1.3;
+        [frame stroke];
+        NSBezierPath *pane = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(2.2, 4.2, 4.3, 7.6) xRadius:1 yRadius:1];
+        [pane fill];
+        NSBezierPath *divider = [NSBezierPath bezierPath];
+        divider.lineWidth = 1.3;
+        [divider moveToPoint:NSMakePoint(6.8, 3.8)];
+        [divider lineToPoint:NSMakePoint(6.8, 12.2)];
+        [divider stroke];
+        return YES;
+    }];
+    image.template = YES;
+    return image;
+}
+
 GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *retainedItems) {
     if (!toolbar) return NULL;
     id<NSToolbarDelegate> del = toolbar.delegate;
@@ -2339,14 +2362,22 @@ GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *retainedIt
         NSToolbarItem *item = [del toolbar:toolbar itemForItemIdentifier:ident willBeInsertedIntoToolbar:YES];
         if (!item && [ident isEqualToString:NSToolbarToggleSidebarItemIdentifier]) {
             /* The system's sidebar button: the delegate does not provide it. It sends toggleSidebar: down the
-               responder chain, to the split view controller. */
-            NSButton *button = [NSButton buttonWithTitle:@"" target:nil action:@selector(toggleSidebar:)];
+               responder chain, to the split view controller. A one-segment control of the same kind as the
+               transport buttons of a program's toolbar (rounded, momentary, 24 pt segment, template picture), so
+               that it has their size, shape and states; only the picture differs. */
+            NSSegmentedControl *button = [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(0, 0, 24, 24)];
+            button.segmentStyle = NSSegmentStyleRounded;
+            button.trackingMode = NSSegmentSwitchTrackingMomentary;
+            button.segmentCount = 1;
+            [button setImage:_cr_sidebar_glyph() forSegment:0];
+            [button setImageScaling:NSImageScaleProportionallyUpOrDown forSegment:0];
+            [button setWidth:24 forSegment:0];
+            [button setToolTip:@"Show or hide the sidebar" forSegment:0];
+            button.target = nil;
+            button.action = @selector(toggleSidebar:);
             GtkWidget *bw = [button _gtkWidget];
             if (bw) {
-                _cr_gtk_button_set_icon_name(bw, "sidebar-show-symbolic");
-                _cr_gtk_add_class(bw, "cr-toolbar-item");
                 _cr_gtk_add_class(bw, "cr-sidebar-toggle");
-                gtk_widget_set_tooltip_text(bw, "Show or hide the sidebar");
                 [toolbar _registerItemView:button forIdentifier:ident];
                 [bar addItemView:button minSize:NSZeroSize maxSize:NSZeroSize];
             }
