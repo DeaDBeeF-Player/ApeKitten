@@ -780,6 +780,27 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
 
 @end
 
+#ifdef CR_RUNTIME_APPLE
+/* Clang -fobjc-runtime=macosx -fno-constant-cfstrings emits a literal as { Class isa; const char *data; int length; }
+ * (the ivars declared in NSString.h): the bytes of the literal as UTF-8 and their count. A string with characters
+ * beyond ASCII has more bytes than characters: its length is the number of bytes, as for the strings made by
+ * stringWithUTF8String: (_NSHeapString). */
+@implementation NSConstantString
+
+- (const char *)UTF8String {
+    return _data ? _data : "";
+}
+
+- (NSUInteger)length {
+    return (NSUInteger)_length;
+}
+
+- (id)copy {
+    return self;
+}
+
+@end
+#else
 /* Matches Clang -fobjc-runtime=gnustep-2.0 constant string struct layout:
  * { Class isa; uint32_t flags; uint32_t length; uint32_t size; uint32_t hash; const char *data; }
  */
@@ -885,6 +906,7 @@ __attribute__((constructor))
 static void _foundation_register_small_strings(void) {
     objc_registerSmallObjectClass_np([_NSTinyString class], 4);
 }
+#endif /* CR_RUNTIME_APPLE */
 
 void NSLog(NSString *format, ...) {
     if (!format) return;

@@ -59,6 +59,11 @@ All Linux builds and tests run inside a persistent `linux/arm64` (`aarch64`) Ubu
 ./docker/dev.sh exec xvfb-run -a ./build/gtk4/hello-alert
 ```
 
+`make RUNTIME=apple` (default `RUNTIME=gnustep`) builds everything against the second runtime, `runtime-apple/` (Apple's
+non-fragile ABI, see `runtime-apple/README.md`), into `build/apple-gtk$(GTK)`; it works with every target, for example
+`./docker/dev.sh exec make GTK=3 RUNTIME=apple -j8 test` and `./docker/dev.sh exec xvfb-run -a ./build/apple-gtk3/kitchen-sink`.
+Both GTK backends give the same test results with it as with the gnustep runtime. The swift targets and `syntax3` are gnustep only.
+
 `make` defaults to `GTK=3`; all output (objects, tests, examples) goes to `build/gtk$(GTK)`, so the backends do not
 overwrite each other. `make clean` removes the directory of the selected backend only, `make clean-all` removes `build/`.
 `PREFIX` (default `/usr/local`) is where libdispatch is looked up (`-I$(PREFIX)/include`, `-L$(PREFIX)/lib`).

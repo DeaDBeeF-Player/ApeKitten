@@ -10,6 +10,19 @@
 #import <stdlib.h>
 #import <string.h>
 
+#ifdef CR_RUNTIME_APPLE
+/* clang compiles the literals @[] and @{} with -fobjc-runtime=macosx to a load of these two globals (Apple's
+ * Foundation defines them). They are set after the classes are registered (the constructor of the runtime has
+ * priority 101). */
+NSArray *__NSArray0__;
+NSDictionary *__NSDictionary0__;
+
+__attribute__((constructor(110))) static void _cr_make_empty_collections(void) {
+    __NSArray0__ = [NSArray array];
+    __NSDictionary0__ = [NSDictionary dictionary];
+}
+#endif
+
 /* --- NSValue & NSNumber --- */
 
 typedef enum {

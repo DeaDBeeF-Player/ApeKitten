@@ -65,16 +65,17 @@ objc_msgSend:
  * objc_msgSendSuper(struct objc_super *super, SEL _cmd, ...): looks _cmd up in super->super_class and calls
  * the IMP with self = super->receiver. A nil super or receiver returns zero.
  */
-.global objc_msgSendSuper
-.type objc_msgSendSuper, %function
-.global objc_msgSendSuper_stret
-.type objc_msgSendSuper_stret, %function
+.macro MSGSEND_SUPER name, stret_name, lookup
+.global \name
+.type \name, %function
+.global \stret_name
+.type \stret_name, %function
 
-objc_msgSendSuper_stret:
-objc_msgSendSuper:
-    cbz     x0, .Lnil_super
+\stret_name:
+\name:
+    cbz     x0, .Lnil_super\@
     ldr     x9, [x0]
-    cbz     x9, .Lnil_super
+    cbz     x9, .Lnil_super\@
 
     stp     x29, x30, [sp, #-224]!
     mov     x29, sp
@@ -89,7 +90,7 @@ objc_msgSendSuper:
     stp     q6, q7, [sp, #192]
 
     /* x0 = super, x1 = _cmd -> returns IMP in x0 */
-    bl      objc_runtime_lookup_super
+    bl      \lookup
     mov     x16, x0
 
     ldp     q6, q7, [sp, #192]
@@ -107,9 +108,18 @@ objc_msgSendSuper:
     ldr     x0, [x0]
     br      x16
 
-.Lnil_super:
+.Lnil_super\@:
     mov     x0, #0
     movi    v0.2d, #0
     ret
 
-.size objc_msgSendSuper, .-objc_msgSendSuper
+.size \name, .-\name
+.endm
+
+MSGSEND_SUPER objc_msgSendSuper, objc_msgSendSuper_stret, objc_runtime_lookup_super
+
+#ifdef OBJC_SUPER2
+/* objc_msgSendSuper2 (the Apple runtime, which clang calls for [super ...]): the objc_super holds the class where
+ * the method is defined, and the lookup starts at its superclass */
+MSGSEND_SUPER objc_msgSendSuper2, objc_msgSendSuper2_stret, objc_runtime_lookup_super2
+#endif

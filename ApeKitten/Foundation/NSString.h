@@ -71,4 +71,15 @@
 
 @end
 
+#ifdef CR_RUNTIME_APPLE
+/* The class of the @"..." literals: with -fobjc-runtime=macosx -fno-constant-cfstrings clang needs it declared
+ * wherever a literal is used, and emits each literal as { isa, const char *, int length } (the layout of the ivars
+ * below; the implementation is in Foundation.m) */
+@interface NSConstantString : NSString {
+    const char *_data;
+    int _length;
+}
+@end
+#endif
+
 #endif /* APEKITTEN_FOUNDATION_NSSTRING_H */

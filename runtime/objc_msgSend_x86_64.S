@@ -169,5 +169,31 @@ ENTRY objc_msgSendSuper_stret
     ret
 END objc_msgSendSuper_stret
 
+#ifdef OBJC_SUPER2
+/* objc_msgSendSuper2 (the Apple runtime, which clang calls for [super ...]): the objc_super holds the class where
+ * the method is defined, and the lookup starts at its superclass */
+ENTRY objc_msgSendSuper2
+    testq   %rdi, %rdi
+    jz      1f
+    cmpq    $0, (%rdi)
+    je      1f
+    LOOKUP_AND_JUMP objc_runtime_lookup_super2, %rdi, %rsi, %rdi
+1:
+    CLEAR_RETURN_REGISTERS
+    ret
+END objc_msgSendSuper2
+
+ENTRY objc_msgSendSuper2_stret
+    testq   %rsi, %rsi
+    jz      1f
+    cmpq    $0, (%rsi)
+    je      1f
+    LOOKUP_AND_JUMP objc_runtime_lookup_super2_stret, %rsi, %rdx, %rsi
+1:
+    movq    %rdi, %rax
+    ret
+END objc_msgSendSuper2_stret
+#endif
+
 /* Without this the linker gives the whole binary an executable stack, and glibc refuses to dlopen it. */
 .section .note.GNU-stack, "", @progbits

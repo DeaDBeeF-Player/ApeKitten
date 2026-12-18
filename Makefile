@@ -13,12 +13,29 @@ else
 $(error GTK must be 3 or 4, not '$(GTK)')
 endif
 
+# Objective-C runtime: gnustep (default: runtime/, clang -fobjc-runtime=gnustep-2.0) or apple (runtime-apple/, Apple's
+# non-fragile ABI, clang -fobjc-runtime=macosx), see runtime-apple/README.md. The apple build writes to
+# build/apple-gtk$(GTK).
+RUNTIME ?= gnustep
+ifeq ($(RUNTIME),gnustep)
+RT_DIR := runtime
+RT_OBJCFLAGS := -fobjc-runtime=gnustep-2.0
+RT_ASFLAGS :=
+else ifeq ($(RUNTIME),apple)
+RT_DIR := runtime-apple
+# (a runtime version of 10.7 or newer: __weak and ARC are not available without one)
+RT_OBJCFLAGS := -fobjc-runtime=macosx-10.12 -fno-constant-cfstrings -DCR_RUNTIME_APPLE=1
+RT_ASFLAGS := -DOBJC_SUPER2
+else
+$(error RUNTIME must be gnustep or apple, not '$(RUNTIME)')
+endif
+
 # Flags without the backend define, so that the syntax3 target can add its own
-OBJCFLAGS_BASE := -fobjc-arc -fblocks -fobjc-runtime=gnustep-2.0 -Iruntime -IApeKitten -I$(PREFIX)/include -Wall -Wextra
+OBJCFLAGS_BASE := -fobjc-arc -fblocks $(RT_OBJCFLAGS) -I$(RT_DIR) -IApeKitten -I$(PREFIX)/include -Wall -Wextra
 # Header dependencies: every compile writes build/gtk$(GTK)/<name>.d next to the object, included at the end
 DEPFLAGS := -MMD -MP
 OBJCFLAGS := $(OBJCFLAGS_BASE) -DCR_GTK=$(GTK) $(DEPFLAGS)
-CFLAGS := -Iruntime -I$(PREFIX)/include -Wall -Wextra -DCR_GTK=$(GTK) $(DEPFLAGS)
+CFLAGS := -I$(RT_DIR) -I$(PREFIX)/include -Wall -Wextra -DCR_GTK=$(GTK) $(DEPFLAGS)
 GTK_CFLAGS := $(shell pkg-config --cflags $(GTK_PC))
 GTK_LIBS := $(shell pkg-config --libs $(GTK_PC)) -L$(PREFIX)/lib -Wl,-rpath,$(PREFIX)/lib -ldispatch -lBlocksRuntime -lcurl -lpthread -lm -lz
 
@@ -31,7 +48,11 @@ $(error Unsupported target architecture '$(ARCH)': ApeKitten needs aarch64 or x8
 endif
 MSGSEND := objc_msgSend_$(ARCH)
 
+ifeq ($(RUNTIME),apple)
+BUILD_DIR := build/apple-gtk$(GTK)
+else
 BUILD_DIR := build/gtk$(GTK)
+endif
 TARGET := $(BUILD_DIR)/hello-alert
 SINE_TARGET := $(BUILD_DIR)/sine-wave
 IMAGE_TARGET := $(BUILD_DIR)/image-loader
@@ -42,11 +63,24 @@ TEST_TARGET := $(BUILD_DIR)/apekitten-tests
 BACKEND_SRCS := $(wildcard ApeKitten/AppKit/gtk$(GTK)/*.m)
 BACKEND_OBJS := $(patsubst ApeKitten/AppKit/gtk$(GTK)/%.m,$(BUILD_DIR)/%.o,$(BACKEND_SRCS))
 
-CORE_OBJS := \
+ifeq ($(RUNTIME),apple)
+# The Apple runtime: the registration of the image and the ARC support are files of their own, no Swift interop
+RUNTIME_OBJS := \
+	$(BUILD_DIR)/objc_runtime.o \
+	$(BUILD_DIR)/objc_arc.o \
+	$(BUILD_DIR)/objc_image_init.o \
+	$(BUILD_DIR)/$(MSGSEND).o \
+	$(BUILD_DIR)/dispatch_glib_bridge.o
+else
+RUNTIME_OBJS := \
 	$(BUILD_DIR)/objc_runtime.o \
 	$(BUILD_DIR)/$(MSGSEND).o \
 	$(BUILD_DIR)/dispatch_glib_bridge.o \
-	$(BUILD_DIR)/swift_interop.o \
+	$(BUILD_DIR)/swift_interop.o
+endif
+
+CORE_OBJS := \
+	$(RUNTIME_OBJS) \
 	$(BUILD_DIR)/Foundation.o \
 	$(BUILD_DIR)/NSCollections.o \
 	$(BUILD_DIR)/NSServices.o \
@@ -191,11 +225,19 @@ swift-test: $(addprefix $(SWIFT_DIR)/,$(SWIFT_EXAMPLES))
 	./$(SWIFT_DIR)/hello-selector | tee $(SWIFT_DIR)/hello-selector.out
 	grep -q '^responds: true false$$' $(SWIFT_DIR)/hello-selector.out
 
-$(BUILD_DIR)/objc_runtime.o: runtime/objc_runtime.c | $(BUILD_DIR)
+$(BUILD_DIR)/objc_runtime.o: $(RT_DIR)/objc_runtime.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
+# The Apple runtime only (runtime-apple/)
+$(BUILD_DIR)/objc_arc.o: runtime-apple/objc_arc.c | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/objc_image_init.o: runtime-apple/objc_image_init.c | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+# Shared by both runtimes; the apple one also needs objc_msgSendSuper2
 $(BUILD_DIR)/$(MSGSEND).o: runtime/$(MSGSEND).S | $(BUILD_DIR)
-	$(CC) $(DEPFLAGS) -c $< -o $@
+	$(CC) $(DEPFLAGS) $(RT_ASFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/swift_interop.o: runtime/swift_interop.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@

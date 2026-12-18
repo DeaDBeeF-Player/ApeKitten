@@ -13,6 +13,8 @@ ApeKitten itself is released under the MIT license (see `LICENSE`). The librarie
 ```
 runtime/                  Objective-C runtime (C and assembly), GCD to GLib main loop bridge; no GTK
                           (swift_interop.c: what Swift's Objective-C interop needs from the runtimes)
+runtime-apple/            The second, build-time selectable runtime for Apple's non-fragile ABI (make RUNTIME=apple);
+                          README.md describes it
 swift/                    Swift programs using ApeKitten with the stock toolchain: module map, Foundation overlay,
                           examples (swift/README.md); docker/swift-test.sh
 ApeKitten/
@@ -43,6 +45,8 @@ build/gtk3, build/gtk4    output of the two builds, never shared
      - Dynamic dispatch (`objc_msgSend` on `aarch64` and `x86_64`, one assembly file each, picked by the target architecture; on `x86_64` also `objc_msgSend_stret` and `objc_msgSend_fpret`; `objc_msg_lookup_super`, and `objc_msgSendSuper` with `_stret` for callers without clang's lowering of `[super ...]`)
      - Small-object (tagged pointer) class registration (`objc_registerSmallObjectClass_np`)
      - ARC runtime (`objc_retain`, `objc_release`, `objc_storeStrong`, `objc_autoreleasePoolPush/Pop`, `.cxx_destruct`, zeroing `__weak` references, and retained/copied property accessors) backed by a thread-safe side table.
+
+   - **Second runtime, `runtime-apple/`** (`make RUNTIME=apple`, default `RUNTIME=gnustep`): the same sources compiled with `clang -fobjc-runtime=macosx-10.12 -fno-constant-cfstrings -DCR_RUNTIME_APPLE=1` against a runtime for Apple's non-fragile ABI: clang emits the classes as static data in ELF sections, the runtime (`objc_runtime.c`, `objc_arc.c`, `objc_image_init.c`) realizes them at load. It reuses `runtime/objc_msgSend_*.S` (built with `-DOBJC_SUPER2` for `objc_msgSendSuper2`) and `runtime/dispatch_glib_bridge.c`. Output goes to `build/apple-gtk$(GTK)`. Under `CR_RUNTIME_APPLE` the header `NSString.h` declares `NSConstantString` with Apple's literal layout, `Foundation.m` has no tagged-pointer strings, and `NSCollections.m` defines `__NSArray0__` and `__NSDictionary0__`. See `runtime-apple/README.md`.
 
 2. **Foundation (`ApeKitten/Foundation/`)**
    - Permissive, clean-room Foundation layer starting with `NSObject`, `NSString` class cluster (`_NSHeapString`, `NSConstantString`, `_NSTinyString` for `gnustep-2.0` tag-4 small ASCII strings), and `NSLog`.
