@@ -12,7 +12,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 @interface NSClipView : NSView
-@property (nullable, nonatomic, strong) NSView *documentView;
+@property (nullable, nonatomic, strong) __kindof NSView *documentView;
 @property (nonatomic, assign) BOOL drawsBackground;
 @property (nonatomic, assign) BOOL copiesOnScroll;
 @property (nonatomic, readonly) NSRect documentVisibleRect;
@@ -20,7 +20,7 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 @interface NSScrollView : NSView
-@property (nullable, nonatomic, strong) NSView *documentView;
+@property (nullable, nonatomic, strong) __kindof NSView *documentView;
 @property (nonatomic, strong) NSClipView *contentView;
 @property (nonatomic, readonly) NSSize contentSize;
 @property (nonatomic, assign) BOOL hasVerticalScroller;

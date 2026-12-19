@@ -13,7 +13,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @class NSMutableDictionary;
 
-@interface NSDictionary<KeyType, ObjectType> : NSObject <NSFastEnumeration>
+@interface NSDictionary<__covariant KeyType, __covariant ObjectType> : NSObject <NSFastEnumeration>
 
 @property (readonly) NSUInteger count;
 @property (readonly, copy) NSArray<KeyType> *allKeys;

@@ -14,7 +14,7 @@ NS_ASSUME_NONNULL_BEGIN
 @class NSMutableArray;
 @class NSIndexSet;
 
-@interface NSArray<ObjectType> : NSObject <NSFastEnumeration>
+@interface NSArray<__covariant ObjectType> : NSObject <NSFastEnumeration>
 
 @property (readonly) NSUInteger count;
 @property (nullable, readonly) ObjectType firstObject;

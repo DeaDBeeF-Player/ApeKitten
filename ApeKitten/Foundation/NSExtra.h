@@ -36,7 +36,7 @@ extern NSRunLoopMode const NSRunLoopCommonModes NS_SWIFT_NAME(common);
 + (NSNull *)null;
 @end
 
-@interface NSSet<ObjectType> : NSObject <NSFastEnumeration>
+@interface NSSet<__covariant ObjectType> : NSObject <NSFastEnumeration>
 @property (readonly) NSUInteger count;
 @property (readonly, copy) NSArray<ObjectType> *allObjects;
 + (instancetype)set;
@@ -53,7 +53,7 @@ extern NSRunLoopMode const NSRunLoopCommonModes NS_SWIFT_NAME(common);
 - (void)removeAllObjects;
 @end
 
-@interface NSOrderedSet<ObjectType> : NSObject <NSFastEnumeration>
+@interface NSOrderedSet<__covariant ObjectType> : NSObject <NSFastEnumeration>
 @property (readonly) NSUInteger count;
 @property (readonly, copy) NSArray<ObjectType> *array;
 + (instancetype)orderedSetWithArray:(NSArray<ObjectType> *)array;

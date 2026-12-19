@@ -29,7 +29,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) float floatValue;
 @property (nonatomic, assign) NSInteger integerValue;
 @property (nonatomic, assign) int intValue;
-@property (nullable, nonatomic, strong) NSCell *cell;
+@property (nullable, nonatomic, strong) __kindof NSCell *cell;
 
 - (void)sizeToFit;
 - (BOOL)sendAction:(SEL _Nullable)action to:(nullable id)target;

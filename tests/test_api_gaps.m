@@ -675,7 +675,41 @@ static void test_box_primary_draws_a_panel_with_a_border(void) {
     ASSERT_EQ(image_pixel(img, 0, 0), 0);                /* the corner is rounded */
 }
 
+/* --- types as loose as Apple's (__kindof, __covariant) --- */
+
+/* A compile-time test: these assignments need no cast with Apple's headers */
+#pragma clang diagnostic push
+#pragma clang diagnostic error "-Wincompatible-pointer-types"
+static void test_kindof_and_covariant_declarations(void) {
+    NSScrollView *sv = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    sv.documentView = [[NSTextView alloc] initWithFrame:NSZeroRect];
+    NSTextView *text = sv.documentView;
+    ASSERT_TRUE(text != nil);
+    NSTextView *clipped = sv.contentView.documentView;
+    ASSERT_TRUE(clipped == text);
+
+    NSSearchField *search = [[NSSearchField alloc] initWithFrame:NSZeroRect];
+    NSSearchFieldCell *cell = search.cell;
+    (void)cell;
+
+    NSTableView *table = [[NSTableView alloc] initWithFrame:NSZeroRect];
+    NSTableCellView *view = [table makeViewWithIdentifier:@"none" owner:nil];
+    ASSERT_TRUE(view == nil);
+
+    NSArray<NSString *> *strings = @[ @"a" ];
+    NSArray<NSObject *> *objects = strings;
+    NSDictionary<NSString *, NSString *> *dict = @{ @"a" : @"b" };
+    NSDictionary<NSObject *, NSObject *> *anyDict = dict;
+    NSSet<NSString *> *set = [NSSet setWithArray:strings];
+    NSSet<NSObject *> *anySet = set;
+    NSOrderedSet<NSString *> *ordered = nil;
+    NSOrderedSet<NSObject *> *anyOrdered = ordered;
+    ASSERT_TRUE(objects.count == 1 && anyDict.count == 1 && anySet.count == 1 && anyOrdered == nil);
+}
+#pragma clang diagnostic pop
+
 void run_api_gaps_tests(void) {
+    RUN_TEST(test_kindof_and_covariant_declarations);
     RUN_TEST(test_box_holds_subviews_added_to_it);
     RUN_TEST(test_box_content_view_fills_the_box_inset_by_the_margins);
     RUN_TEST(test_box_content_view_holds_subviews);

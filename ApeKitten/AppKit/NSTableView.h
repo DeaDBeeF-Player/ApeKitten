@@ -124,7 +124,7 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
 - (NSInteger)rowForView:(NSView *)view;
 - (NSInteger)rowAtPoint:(NSPoint)point;
 - (nullable id)rowViewAtRow:(NSInteger)row makeIfNecessary:(BOOL)makeIfNecessary;
-- (nullable NSView *)makeViewWithIdentifier:(NSString *)identifier owner:(nullable id)owner NS_SWIFT_NAME(makeView(withIdentifier:owner:));
+- (nullable __kindof NSView *)makeViewWithIdentifier:(NSString *)identifier owner:(nullable id)owner NS_SWIFT_NAME(makeView(withIdentifier:owner:));
 - (void)setDraggingSourceOperationMask:(NSDragOperation)mask forLocal:(BOOL)isLocal;
 /* What the drop highlight looks like while a drag is over the table (a validateDrop answer other than None shows it) */
 @property (nonatomic, assign) NSTableViewDraggingDestinationFeedbackStyle draggingDestinationFeedbackStyle;
