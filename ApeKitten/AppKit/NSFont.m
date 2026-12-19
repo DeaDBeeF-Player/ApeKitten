@@ -4,9 +4,14 @@
  */
 
 #import <AppKit/NSFont.h>
+#import <AppKit/NSAppKitCompat.h>
 #import "_CRDrawing.h"
 #import "backend/_crb_text.h"
 #import "backend/_crb_theme.h"
+
+NSFontTextStyle const NSFontTextStyleTitle1 = @"NSFontTextStyleTitle1";
+NSFontTextStyle const NSFontTextStyleTitle3 = @"NSFontTextStyleTitle3";
+NSFontTextStyle const NSFontTextStyleBody = @"NSFontTextStyleBody";
 
 NSString *_CRSystemFontFamily(void) {
     return _crb_system_font_family();

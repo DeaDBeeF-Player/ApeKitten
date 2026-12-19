@@ -44,7 +44,7 @@ typedef NS_ENUM(NSInteger, NSDraggingContext) {
 - (nullable instancetype)initWithPasteboardPropertyList:(id)propertyList ofType:(NSPasteboardType)type;
 @end
 
-/* Strings and URLs can be written to a pasteboard (the methods are in NSAppKitCore.m) */
+/* Strings and URLs can be written to a pasteboard (the methods are in NSPasteboard.m) */
 @interface NSString (NSPasteboardSupport) <NSPasteboardWriting, NSPasteboardReading>
 @end
 @interface NSURL (NSPasteboardSupport) <NSPasteboardWriting>

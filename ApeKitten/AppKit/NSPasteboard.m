@@ -3,21 +3,23 @@
  * Licensed under the MIT license, see the LICENSE file in the root of this repository.
  */
 
-#import "_CRAppKitInternal.h"
-#import <objc/runtime.h>
-#import <math.h>
+#import <AppKit/AppKit.h>
+#import "backend/_crb_pasteboard.h"
 #import <stdlib.h>
+#import <string.h>
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
    (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
 #pragma clang diagnostic ignored "-Wobjc-designated-initializers"
 
-/* --- NSPasteboard (GTK4 GdkClipboard + typed NSKeyedArchiver store) --- */
+/* --- Pasteboards: a typed store in the process, and the text of the general one on the system's clipboard --- */
 
 NSPasteboardType const NSPasteboardTypeString = @"public.utf8-plain-text";
 NSPasteboardType const NSPasteboardTypeFileURL = @"public.file-url";
 NSPasteboardName const NSPasteboardNameGeneral = @"NSGeneralPboard";
 NSPasteboardName const NSPasteboardNameDrag = @"NSDragPboard";
+NSString *const NSFilenamesPboardType = @"NSFilenamesPboardType";
+NSString *const NSStringPboardType = @"public.utf8-plain-text";
 
 @implementation NSString (NSPasteboardSupport)
 
@@ -65,39 +67,56 @@ NSPasteboardName const NSPasteboardNameDrag = @"NSDragPboard";
 
 @end
 
-@implementation NSDraggingItem
-
-- (instancetype)initWithPasteboardWriter:(id<NSPasteboardWriting>)pasteboardWriter {
-    self = [super init];
-    if (self) {
-        _item = pasteboardWriter;
-        _draggingFrame = NSZeroRect;
-    }
-    return self;
-}
-
-- (void)setDraggingFrame:(NSRect)frame contents:(id)contents {
-    _draggingFrame = frame;
-    _draggingContents = contents;
-}
-
-@end
-
-@implementation NSDraggingSession {
-    NSPasteboard *_draggingPasteboard;
+@implementation NSPasteboardItem {
+    NSMutableDictionary<NSPasteboardType, id> *_values;
 }
 
 - (instancetype)init {
     self = [super init];
     if (self) {
-        _draggingPasteboard = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
-        _draggingSourceOperationMask = NSDragOperationCopy | NSDragOperationMove;
+        _values = [NSMutableDictionary dictionary];
     }
     return self;
 }
 
-- (NSPasteboard *)draggingPasteboard {
-    return _draggingPasteboard;
+- (BOOL)setString:(NSString *)string forType:(NSPasteboardType)type {
+    if (!string || !type) return NO;
+    [_values setObject:[string copy] forKey:type];
+    return YES;
+}
+
+- (NSString *)stringForType:(NSPasteboardType)type {
+    id v = type ? [_values objectForKey:type] : nil;
+    if ([v isKindOfClass:[NSData class]]) { /* what a pasteboard holds is bytes: a string is UTF-8 text */
+        return [[NSString alloc] initWithData:v encoding:NSUTF8StringEncoding];
+    }
+    return [v isKindOfClass:[NSString class]] ? v : nil;
+}
+
+- (BOOL)setData:(NSData *)data forType:(NSPasteboardType)type {
+    if (!data || !type) return NO;
+    [_values setObject:data forKey:type];
+    return YES;
+}
+
+- (NSData *)dataForType:(NSPasteboardType)type {
+    id v = type ? [_values objectForKey:type] : nil;
+    return [v isKindOfClass:[NSData class]] ? v : nil;
+}
+
+- (BOOL)setPropertyList:(id)propertyList forType:(NSPasteboardType)type {
+    if (!propertyList || !type) return NO;
+    [_values setObject:propertyList forKey:type];
+    return YES;
+}
+
+- (NSArray<NSPasteboardType> *)writableTypesForPasteboard:(NSPasteboard *)pasteboard {
+    (void)pasteboard;
+    return [_values allKeys];
+}
+
+- (id)pasteboardPropertyListForType:(NSPasteboardType)type {
+    return type ? [_values objectForKey:type] : nil;
 }
 
 @end
@@ -170,7 +189,7 @@ static NSMutableDictionary<NSString *, NSPasteboard *> *g_pasteboards = nil;
     NSData *d = [NSData dataWithBytes:s length:strlen(s)];
     BOOL ok = [self setData:d forType:dataType];
     if (ok && [_name isEqualToString:NSPasteboardNameGeneral] && [dataType isEqualToString:NSPasteboardTypeString]) {
-        _cr_gtk_clipboard_set_text(s);
+        _crb_pasteboard_set_text(s);
     }
     return ok;
 }

@@ -11,7 +11,7 @@
  * here, the first responder follows it.
  */
 
-#import "../_CRAppKitInternal.h"
+#import "_cr_internal_gtk.h"
 #import "../_CRToolbar.h"
 
 extern void _CRApplyThemeClass(GtkWidget *window);

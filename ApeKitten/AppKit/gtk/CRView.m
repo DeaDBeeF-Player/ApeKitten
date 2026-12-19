@@ -9,7 +9,7 @@
  * The input controllers and the drag and drop of one version are in gtk3/ and gtk4/.
  */
 
-#import "../_CRAppKitInternal.h"
+#import "_cr_internal_gtk.h"
 #import <objc/runtime.h>
 
 /* --- Life --- */

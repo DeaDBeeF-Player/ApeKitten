@@ -5,7 +5,7 @@
 
 /* The segmented control (a linked GtkBox of GtkToggleButton) and the color well on GTK (backend/_crb_control.h) */
 
-#import "../_CRAppKitInternal.h"
+#import "_cr_internal_gtk.h"
 #import "../_CRContainers.h"
 
 /* --- Segmented control --- */

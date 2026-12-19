@@ -8,7 +8,7 @@
  * -beginDraggingSessionWithItems:event:source:. The GTK 3 counterpart is gtk3/CRDnd.m.
  */
 
-#import "../_CRAppKitInternal.h"
+#import "../gtk/_cr_internal_gtk.h"
 
 static GdkDragAction _cr_drag_op_to_gdk(NSDragOperation op) {
     if (op & NSDragOperationMove) return GDK_ACTION_MOVE;

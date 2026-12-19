@@ -5,7 +5,7 @@
 
 /* The text view on GTK (GtkTextView, backend/_crb_textview.h) */
 
-#import "../_CRAppKitInternal.h"
+#import "_cr_internal_gtk.h"
 #import "../backend/_crb_textview.h"
 
 /* The tag for a set of text attributes (font, colour), made once; NULL for none */

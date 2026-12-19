@@ -7,7 +7,7 @@
    any control, buttons, popup buttons, sliders, the spinner, the box's separator and the image view. Text fields are in
    CRTextField.m. */
 
-#import "../_CRAppKitInternal.h"
+#import "_cr_internal_gtk.h"
 #import <objc/runtime.h>
 
 /* --- Any control --- */

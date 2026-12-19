@@ -62,7 +62,7 @@ extern void _cr_view_install_input(GtkWidget *widget, void *view);
    router's signal handlers, so _CRDisconnectWidgetSignals(toplevel, window) takes them away. */
 extern void _cr_input_install_window(GtkWidget *toplevel, void *objc_window);
 /* The notice that GTK has taken the pointer for a drag, so the press which started it is over (no more drag events,
-   no mouse up: as AppKit). The router also answers the drop site, see _cr_input_view_at in _CRAppKitInternal.h. */
+   no mouse up: as AppKit). The router also answers the drop site, see _cr_input_view_at in _cr_internal_gtk.h. */
 extern void _cr_input_drag_started(GtkWidget *toplevel);
 /* The name of the cursor the router has put on the toplevel's window (NULL: the default one), for the tests */
 extern const char *_cr_input_cursor_name(GtkWidget *toplevel);

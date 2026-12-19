@@ -8,7 +8,7 @@
  * same content in the window of a sheet.
  */
 
-#import "../_CRAppKitInternal.h"
+#import "_cr_internal_gtk.h"
 #import "../backend/_crb_alert.h"
 
 typedef struct {

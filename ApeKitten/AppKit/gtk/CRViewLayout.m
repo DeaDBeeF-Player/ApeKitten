@@ -6,7 +6,7 @@
 /* The GTK side of the layout, the same for both versions: what the shared code asks of widgets
    (backend/_crb_layout.h), and the measure and allocate entry points of the view widget (_cr_backend.h). */
 
-#import "../_CRAppKitInternal.h"
+#import "_cr_internal_gtk.h"
 
 BOOL _crb_view_hosts_subviews(CRViewPeer peer) {
     return _cr_view_widget_is_view((GtkWidget *)peer) ? YES : NO;

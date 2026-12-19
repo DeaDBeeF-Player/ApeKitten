@@ -25,7 +25,7 @@
  * views, so typing into a text field is left alone: its views see what it did not use, in the bubble phase.
  */
 #import <AppKit/AppKit.h>
-#import "../_CRAppKitInternal.h"
+#import "../gtk/_cr_internal_gtk.h"
 
 @interface _CRInputRouter : NSObject {
 @public

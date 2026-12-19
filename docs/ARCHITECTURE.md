@@ -31,9 +31,11 @@ ApeKitten/
   PDF/                    PDF icon support: parser (pdficon*.c, plain C with zlib) and its replay
                           through CoreGraphics (pdficon_cg.m); used by NSImage; no GTK
   AppKit/                 AppKit headers and implementation
-    NSAppKitCore.m NSAppKitExtra.m NSAppKitCompat.m
-                          the AppKit code which is not split yet (pasteboard and drag items, panels, the workspace),
-                          the only files besides the backends which touch GTK
+    NSPasteboard.m NSDragging.m NSPanels.m NSWorkspace.m
+                          pasteboards and pasteboard items, the items and session of a drag, the open, save and colour
+                          panels, the workspace, over backend/_crb_pasteboard.h, _crb_panel.h and _crb_workspace.h; no
+                          toolkit header or type
+    _CRAppKitInternal.h   all the internal headers of the shared code at once; no toolkit header or type
     NSTableView.m NSOutlineView.m
                           tables and outlines: columns, data source and delegate, rows and cell views, selection, editing,
                           expansion state, drop targets, over a list peer which asks for its rows (_CRTables.h); no
@@ -91,8 +93,13 @@ ApeKitten/
                           _crb_menu.h (show a context menu), _crb_toolbar.h (the looks of the toolbar's widgets),
                           _crb_container.h (scroll view, what the split view asks of peers, tab view), _crb_popover.h
                           (the popup of a popover), _crb_textview.h (the multi line text widget), _crb_table.h (the list of
-                          a table or outline: header, rows, selection, places, drop marks, and the cell view's peer)
-    gtk/                  _cr_gtk.h (GTK3/GTK4 wrappers), _cr_backend.h (the per-backend interface), CREvents.m and
+                          a table or outline: header, rows, selection, places, drop marks, and the cell view's peer),
+                          _crb_pasteboard.h (text to the system's clipboard), _crb_panel.h (the file and colour dialogs),
+                          _crb_workspace.h (open an address, show files in the file manager)
+    gtk/                  _cr_gtk.h (GTK3/GTK4 wrappers), _cr_backend.h (the per-backend interface), _cr_internal_gtk.h
+                          (what the GTK files declare to each other and to the tests), CRPasteboard.m, CRPanels.m (the
+                          file and colour dialogs), CRWorkspace.m (opening addresses, the file manager over D-Bus),
+                          CREvents.m and
                           _cr_events_gtk.h (the GTK side of the events, the same for both versions), CRViewLayout.m
                           (the GTK side of the layout, also for both), CRView.m (the GTK side of the views: the peer,
                           the focus policy of widgets, painting entry points, also for both); CRCoreGraphics.m (CG* on Cairo), CRText.m (text
@@ -142,7 +149,7 @@ build/gtk3, build/gtk4    output of the two builds, never shared
 
 The same AppKit sources build against GTK4 and GTK 3.24 or newer. `make GTK=3|4` selects one (default 3), defines `CR_GTK` as 3 or 4 and writes to `build/gtk3` or `build/gtk4`. An undefined `CR_GTK` counts as 3.
 
-- `ApeKitten/AppKit/gtk/_cr_gtk.h` — the compatibility layer. Static inline wrappers for every GTK call which differs between the versions (containers, geometry, CSS, toplevels, menus, entries, dialogs). On GTK4 they forward 1:1 to the GTK4 call, on GTK3 they are a GTK 3.24 implementation. The shared AppKit files include it instead of `<gtk/gtk.h>` and contain no direct GTK calls which exist in only one version, except in `#if CR_GTK == 3` / `== 4` blocks.
+- `ApeKitten/AppKit/gtk/_cr_gtk.h` — the compatibility layer. Static inline wrappers for every GTK call which differs between the versions (containers, geometry, CSS, toplevels, menus, entries, dialogs). On GTK4 they forward 1:1 to the GTK4 call, on GTK3 they are a GTK 3.24 implementation. The files under `gtk/`, `gtk3/` and `gtk4/` include it instead of `<gtk/gtk.h>`; those in `gtk/`, compiled for both versions, contain no direct GTK calls which exist in only one version, except in `#if CR_GTK == 3` / `== 4` blocks. The shared AppKit files include no GTK header.
 - `ApeKitten/AppKit/gtk/_cr_backend.h` — the functions which each backend implements in its own file (the widget behind an `NSView`, and the input hooks).
 - `ApeKitten/AppKit/gtk4/` and `ApeKitten/AppKit/gtk3/` — the per-backend implementation files: `CRViewWidget.m` (the `NSView` container widget, `GtkWidget` with `measure`/`size_allocate` on GTK4, a window-less `GtkContainer` with `get_preferred_*`/`size_allocate`/`draw` on GTK3), on GTK3 `CRInput.m` (the input router) and `CRDnd.m` (drag and drop), on GTK4 `CRViewInput.m` (the event controllers of views) and `CRViewDnd.m` (drag and drop). Only the files of the selected backend are compiled.
 

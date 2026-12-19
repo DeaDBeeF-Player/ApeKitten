@@ -5,7 +5,7 @@
 
 /* Debugging aids on GTK (see docs/DEBUGGING.md) */
 
-#import "../_CRAppKitInternal.h"
+#import "_cr_internal_gtk.h"
 #import "../backend/_crb_app.h"
 #import <glib-unix.h>
 #import <signal.h>

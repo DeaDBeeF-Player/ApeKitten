@@ -50,7 +50,7 @@ typedef enum {
 @end
 
 /* --- The part of a view the layout code works with; the rest of the instance variables is in
-   _CRAppKitInternal.h --- */
+   _CRView.h --- */
 
 @interface NSView () {
 @public

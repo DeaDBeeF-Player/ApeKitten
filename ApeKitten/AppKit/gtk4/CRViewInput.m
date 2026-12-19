@@ -9,7 +9,7 @@
  * gets no events, so there is one router per window instead) does the same.
  */
 
-#import "../_CRAppKitInternal.h"
+#import "../gtk/_cr_internal_gtk.h"
 
 /* The modifier keys held for the event a gesture is handling */
 NSEventModifierFlags _cr_gesture_modifiers(GtkGesture *gesture) {

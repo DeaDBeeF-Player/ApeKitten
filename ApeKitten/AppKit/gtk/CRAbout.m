@@ -5,7 +5,7 @@
 
 /* The About panel on GTK (backend/_crb_app.h), the same for both versions, and the reader of its RTF credits */
 
-#import "../_CRAppKitInternal.h"
+#import "_cr_internal_gtk.h"
 #import <stdlib.h>
 #import <string.h>
 

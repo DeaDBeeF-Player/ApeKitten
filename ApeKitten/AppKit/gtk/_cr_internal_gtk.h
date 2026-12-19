@@ -1,0 +1,113 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * _cr_internal_gtk.h: the internals of the GTK backend, for the files under gtk/, gtk3/, gtk4/ and for the tests of the
+ * backend. It includes _CRAppKitInternal.h, what the shared code declares.
+ */
+#ifndef APEKITTEN_CR_INTERNAL_GTK_H
+#define APEKITTEN_CR_INTERNAL_GTK_H
+
+#import <AppKit/AppKit.h>
+#import "_cr_gtk.h"
+#import "_cr_backend.h"
+#import "_cr_events_gtk.h"
+#import "../_CRAppKitInternal.h"
+
+/* A nested loop which waits for the user (a context menu) is registered while it runs, so that terminating
+   the application quits it as well */
+extern void _CRNestedLoopRegister(GMainLoop *loop);
+extern void _CRNestedLoopUnregister(GMainLoop *loop);
+/* Runs a nested loop which waits for the user (alert, panel, menu): registered while it runs, and SIGTERM/SIGINT
+   terminate the application even when the program never calls -[NSApplication run] */
+extern void _CRNestedLoopRun(GMainLoop *loop);
+extern GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidget);
+/* A GtkImage showing an NSImage, or NULL (pixelSize 0: the size of the picture) */
+extern GtkWidget *_cr_image_widget_for_nsimage(NSImage *image, int pixelSize);
+extern GtkWidget *_cr_trimmed_image_widget_for_nsimage(NSImage *image, int size, NSColor *tint);
+extern void _CRDisconnectWidgetSignals(GtkWidget *widget, gpointer data);
+extern void _CRDisconnectWidgetTreeSignals(GtkWidget *widget, gpointer data);
+
+/* -[NSWorkspace activateFileViewerSelectingURLs:] (gtk/CRWorkspace.m): shows the items in the file manager.
+   `call` asks the file manager for it (the D-Bus call org.freedesktop.FileManager1.ShowItems when nil) with the URIs of
+   all the file URLs, and tells the reply block whether it worked, now or later; when it did not, `open` (the default
+   handler when nil) gets the URI of the folder to open: the parent folder of the first item, or the item itself when it
+   is a folder. Both blocks are injectable for the tests. */
+extern void _CRWorkspaceShowItems(NSArray<NSURL *> *urls,
+                                  void (^call)(NSArray<NSString *> *uris, void (^reply)(BOOL ok)),
+                                  void (^open)(NSString *uri));
+/* The production `call` of the above: the session bus, 2 second timeout, the reply on the main loop */
+extern void _CRWorkspaceDBusShowItems(NSArray<NSString *> *uris, void (^reply)(BOOL ok));
+
+/* The RTF parser of the About panel (gtk/CRAbout.m): the plain text of an RTF document, and the ranges (in characters, that
+   is Unicode code points, as GtkTextBuffer counts them) which are bold or italic, as NSValues of NSRange. */
+extern NSString *_CRRTFParse(const uint8_t *bytes, NSUInteger len, NSArray<NSValue *> **boldRanges,
+                             NSArray<NSValue *> **italicRanges);
+
+/* What the items of a drag carry out to other programs (URIs, text): both backends build what the drag offers from them
+   (gtk/CRView.m) */
+extern void _CRDragOutboundData(NSArray<NSDraggingItem *> *items, NSArray<NSString *> **uris, NSString **text);
+
+#if CR_GTK == 4
+/* The modifier keys held for the event a gesture is handling (gtk4/CRViewInput.m) */
+extern NSEventModifierFlags _cr_gesture_modifiers(GtkGesture *gesture);
+/* What a GTK 4 drag offers for the items (gtk4/CRViewDnd.m): the content provider and the actions of the GdkDrag; see
+   there */
+extern GdkContentProvider *_CRDragContentProvider(NSArray<NSDraggingItem *> *items, id source, NSDraggingSession *session,
+                                                  GdkDragAction *actions, NSDragOperation *within, BOOL *restricted);
+#endif
+
+#if CR_GTK == 3
+/* Drag and drop on GTK 3 (gtk3/CRInput.m, gtk3/CRDnd.m): the NSView under a point of the toplevel (hit tested, nil if
+   none) and the point in window coordinates (Y up), asked by the drop site of the toplevel. */
+extern NSView *_cr_input_view_at(GtkWidget *toplevel, double x, double y);
+extern NSPoint _cr_input_window_point(GtkWidget *toplevel, double x, double y);
+/* The drag icon of a drag (_crb_view_begin_drag): a copy of the image (hot spot hotX, hotY in its pixels) which GTK shows ptW x ptH
+   points big at the device scale `scale` (gtk3/CRDnd.m; a function of its own for the tests). The caller releases it. */
+extern cairo_surface_t *_cr_dnd_icon_copy(cairo_surface_t *icon, double hotX, double hotY, double ptW, double ptH,
+                                          double scale);
+
+/* Cell editing of tables on GTK 3 (gtk/CRTextField.m, called by the router of gtk3/CRInput.m). A text field in a table cell
+   is inert (the pointer goes through it to its row) until it is edited, so the router is the one that sees a click on
+   it. Press: a press anywhere but on the cell which is being edited ends that edit (GTK 4: a click gesture of the
+   toplevel); a press with the primary button on the text of a cell in a selected row prepares editing. Release: the
+   prepared edit begins when the pointer has not moved. Key: Return on the list of a table whose row is selected edits
+   the first cell of the row. Points are in toplevel coordinates. */
+extern void _CRCellPointerPress(GtkWidget *toplevel, GtkWidget *deepest, guint button, GdkModifierType state, double x, double y);
+extern void _CRCellPointerRelease(GtkWidget *toplevel, double x, double y);
+extern BOOL _CRCellKeyPressed(GtkWidget *focus, guint keyval, GdkModifierType state);
+#endif
+
+/* Whether Return on the list of a table edits a cell of the selected row (gtk/CRTextField.m) */
+extern BOOL _CRCellListEditsOnReturn(GtkWidget *list);
+
+/* Gives secondary clicks on a widget which belongs to the view, but has no view of its own (the rows of a table),
+   to the view's -rightMouseDown: */
+extern void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget);
+
+/* Debugging aid, see docs/DEBUGGING.md (gtk/CRDebug.m) */
+extern void CRDebugDumpWidgetTrees(void);
+
+/* The focus policy of the widget of a view (gtk/CRView.m); input is dispatched by the functions of _CREvents.h */
+extern void _CRViewApplyFocusPolicy(NSView *view, GtkWidget *widget);
+
+/* The window a widget is in, found through its GTK root, and the GtkWindow of a window peer, NULL for NULL or one
+   which is destroyed (gtk/CRWindow.m) */
+extern NSWindow *_cr_window_for_widget(GtkWidget *widget);
+extern GtkWidget *_cr_window_peer_widget(CRWindowPeer peer);
+
+@interface NSView (CRGtkGeometry)
+/* The widget of the view (its peer), NULL if it has none */
+- (GtkWidget *)_gtkWidget;
+/* Mouse events carry window coordinates (Y up); these map from and to this view's widget (Y down) */
+- (NSPoint)_windowPointFromGtkX:(double)x y:(double)y;
+- (NSPoint)_gtkPointFromViewPoint:(NSPoint)p;
+@end
+
+@interface NSWindow (CRGtk)
+- (GtkWidget *)_gtkWindowWidget;
+@end
+
+#endif /* APEKITTEN_CR_INTERNAL_GTK_H */

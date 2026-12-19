@@ -8,7 +8,7 @@
  * the GLib main loop of -run, the loops nested in it which wait for the user, and SIGTERM/SIGINT.
  */
 
-#import "../_CRAppKitInternal.h"
+#import "_cr_internal_gtk.h"
 #import <glib-unix.h>
 #import <signal.h>
 #import <stdlib.h>

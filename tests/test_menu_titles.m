@@ -10,7 +10,7 @@
 #import <Cocoa/Cocoa.h>
 #import "gtk_test_helpers.h"
 #import "test_harness.h"
-#include "../ApeKitten/AppKit/_CRAppKitInternal.h"
+#include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
 
 extern int _cr_css_error_count;
 

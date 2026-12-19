@@ -26,7 +26,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "../ApeKitten/AppKit/_CRAppKitInternal.h"
+#include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
 #include "../ApeKitten/PDF/pdficon.h"
 #include "../ApeKitten/PDF/pdficon_cg.h"
 

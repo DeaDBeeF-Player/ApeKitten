@@ -6,7 +6,7 @@
 /* Text fields on GTK (backend/_crb_control.h): a GtkLabel for a label, a GtkEntry or GtkSearchEntry for a field, the
    fields which are cells of a table (a GtkListBox), and the Edit menu's actions on text widgets. For both versions. */
 
-#import "../_CRAppKitInternal.h"
+#import "_cr_internal_gtk.h"
 #import <objc/runtime.h>
 #import <string.h>
 

@@ -38,7 +38,7 @@
  * the drag starts, and the view gets no mouseUp, as in AppKit.
  */
 #import <AppKit/AppKit.h>
-#import "../_CRAppKitInternal.h"
+#import "../gtk/_cr_internal_gtk.h"
 
 static NSString *const kInternalTarget = @"application/x-apekitten-drag";
 static NSString *const kInternalMarker = @"apekitten-internal-drag";

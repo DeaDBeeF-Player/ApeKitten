@@ -156,9 +156,13 @@ CORE_OBJS := \
 	$(BUILD_DIR)/_CRBuiltinImages.o \
 	$(BUILD_DIR)/NSBitmapImageRep.o \
 	$(BUILD_DIR)/NSAppearance.o \
-	$(BUILD_DIR)/NSAppKitCore.o \
-	$(BUILD_DIR)/NSAppKitExtra.o \
-	$(BUILD_DIR)/NSAppKitCompat.o \
+	$(BUILD_DIR)/NSPasteboard.o \
+	$(BUILD_DIR)/NSDragging.o \
+	$(BUILD_DIR)/NSPanels.o \
+	$(BUILD_DIR)/NSWorkspace.o \
+	$(BUILD_DIR)/CRPasteboard.o \
+	$(BUILD_DIR)/CRPanels.o \
+	$(BUILD_DIR)/CRWorkspace.o \
 	$(BUILD_DIR)/NSTableView.o \
 	$(BUILD_DIR)/NSOutlineView.o \
 	$(BUILD_DIR)/CRTable.o \
@@ -602,13 +606,26 @@ $(BUILD_DIR)/NSBitmapImageRep.o: ApeKitten/AppKit/NSBitmapImageRep.m | $(BUILD_D
 $(BUILD_DIR)/NSAppearance.o: ApeKitten/AppKit/NSAppearance.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/NSAppKitCore.o: ApeKitten/AppKit/NSAppKitCore.m | $(BUILD_DIR)
+# The shared pasteboard, drag, panels and workspace code (no GTK flags), and the GTK side of it
+$(BUILD_DIR)/NSPasteboard.o: ApeKitten/AppKit/NSPasteboard.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSDragging.o: ApeKitten/AppKit/NSDragging.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSPanels.o: ApeKitten/AppKit/NSPanels.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSWorkspace.o: ApeKitten/AppKit/NSWorkspace.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/CRPasteboard.o: ApeKitten/AppKit/gtk/CRPasteboard.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/NSAppKitExtra.o: ApeKitten/AppKit/NSAppKitExtra.m | $(BUILD_DIR)
+$(BUILD_DIR)/CRPanels.o: ApeKitten/AppKit/gtk/CRPanels.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/NSAppKitCompat.o: ApeKitten/AppKit/NSAppKitCompat.m | $(BUILD_DIR)
+$(BUILD_DIR)/CRWorkspace.o: ApeKitten/AppKit/gtk/CRWorkspace.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
 # The shared table and outline code, also without GTK flags, and the GTK side of it
@@ -869,9 +886,6 @@ test-pdf-asan: $(PDF_ASAN_SRCS) $(wildcard ApeKitten/PDF/*.h) tests/test_harness
 # Compile check of the GTK-using files against GTK3, whatever GTK is set to: prints the number of compile errors
 # per file and in total. It writes no object files and does not fail because of compile errors.
 GTK_SOURCES := \
-	ApeKitten/AppKit/NSAppKitCore.m \
-	ApeKitten/AppKit/NSAppKitExtra.m \
-	ApeKitten/AppKit/NSAppKitCompat.m \
 	$(wildcard ApeKitten/AppKit/gtk/*.m) \
 	$(wildcard ApeKitten/AppKit/gtk3/*.m)
 

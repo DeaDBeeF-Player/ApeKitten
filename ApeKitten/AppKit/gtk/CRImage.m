@@ -6,7 +6,7 @@
 /* Pictures on GTK, the same for both versions: decoding with GdkPixbuf and the pixels of a CGImage (a cairo image
    surface), for backend/_crb_image.h; and the GtkImage widgets which show an NSImage in buttons, menus, ... */
 
-#import "../_CRAppKitInternal.h"
+#import "_cr_internal_gtk.h"
 #import "../backend/_crb_image.h"
 #import <gdk-pixbuf/gdk-pixbuf.h>
 #import <math.h>

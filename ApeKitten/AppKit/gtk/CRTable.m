@@ -6,7 +6,7 @@
 /* The list of a table or an outline on GTK (backend/_crb_table.h), for both versions: a box with a header strip and a
    GtkListBox. The editing of its cell fields is in CRTextField.m. */
 
-#import "../_CRAppKitInternal.h"
+#import "_cr_internal_gtk.h"
 #import "../_CRTables.h"
 #import <pango/pangocairo.h>
 #import <stdlib.h>

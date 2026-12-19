@@ -8,7 +8,7 @@
  * context menu (GtkMenuBar and GtkMenu on GTK 3, GtkPopoverMenuBar and GtkPopoverMenu on GTK 4).
  */
 
-#import "../_CRAppKitInternal.h"
+#import "_cr_internal_gtk.h"
 #import "../_CRMenus.h"
 #import "../backend/_crb_menu.h"
 #import <objc/runtime.h>

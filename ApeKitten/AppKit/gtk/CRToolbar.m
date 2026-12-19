@@ -5,7 +5,7 @@
 
 /* The looks of the toolbar's widgets on GTK (the classes are styled in CRApp.m) */
 
-#import "../_CRAppKitInternal.h"
+#import "_cr_internal_gtk.h"
 #import "../backend/_crb_toolbar.h"
 
 static void _cr_release_object(void *p) { if (p) (void)CFBridgingRelease(p); }

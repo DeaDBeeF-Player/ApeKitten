@@ -13,7 +13,7 @@
 #import <Cocoa/Cocoa.h>
 #import "gtk_test_helpers.h"
 #import "test_harness.h"
-#include "../ApeKitten/AppKit/_CRAppKitInternal.h"
+#include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
 #include <math.h>
 #include <stdlib.h>
 

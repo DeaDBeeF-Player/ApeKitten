@@ -12,6 +12,8 @@
 #import "backend/_crb_text.h"
 #import <math.h>
 
+NSString *const NSBaselineOffsetAttributeName = @"NSBaselineOffset";
+
 static CRTextLayoutRef _cr_create_text(CGContextRef cg, NSString *text, NSDictionary *attrs, CGFloat maxWidth) {
     NSFont *font = attrs ? [attrs objectForKey:NSFontAttributeName] : nil;
     NSString *fam = (font && font.fontName) ? font.fontName : _CRSystemFontFamily();

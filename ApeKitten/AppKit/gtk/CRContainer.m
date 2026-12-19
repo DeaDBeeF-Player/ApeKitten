@@ -6,7 +6,7 @@
 /* The containers on GTK (backend/_crb_container.h), the same for both versions: the scroll view (GtkScrolledWindow),
    what the split view asks of widgets, and the tab view (GtkNotebook) */
 
-#import "../_CRAppKitInternal.h"
+#import "_cr_internal_gtk.h"
 
 void _crb_view_set_expands(CRViewPeer peer) {
     gtk_widget_set_hexpand((GtkWidget *)peer, TRUE);

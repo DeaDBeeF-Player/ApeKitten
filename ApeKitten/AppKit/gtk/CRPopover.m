@@ -13,7 +13,7 @@
  * as well (_cr_input_install_popover) so the views in the popover get the mouse and the keys.
  */
 
-#import "../_CRAppKitInternal.h"
+#import "_cr_internal_gtk.h"
 #import "../_CRContainers.h"
 
 /* What a CRPopoverPeer points to */

@@ -5,7 +5,7 @@
 
 /* What the shared event code asks of GTK (backend/_crb_events.h), the same for both GTK versions */
 
-#import "../_CRAppKitInternal.h"
+#import "_cr_internal_gtk.h"
 
 /* --- Key values and modifier states --- */
 

@@ -16,7 +16,7 @@
 #import <Cocoa/Cocoa.h>
 #import "gtk_test_helpers.h"
 #import "test_harness.h"
-#include "../ApeKitten/AppKit/_CRAppKitInternal.h"
+#include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
 
 static NSString *rtf_parse_bytes(const char *rtf, size_t len, NSArray<NSValue *> **bold, NSArray<NSValue *> **italic) {
     return _CRRTFParse((const uint8_t *)rtf, len, bold, italic);
