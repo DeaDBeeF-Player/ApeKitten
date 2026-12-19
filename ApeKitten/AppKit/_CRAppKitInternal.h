@@ -119,20 +119,4 @@ extern NSEvent *_CRSetCurrentEvent(NSEvent *event); /* returns the previous one 
 - (GtkWidget *)_gtkWindowWidget;
 @end
 
-@interface NSSplitViewItem (CRInternal)
-- (void)_attachToController:(NSSplitViewController *)controller;
-@end
-
-/* Used by NSSplitViewController to configure the panes of its split view */
-@interface NSSplitView (CRInternal)
-- (void)_configureSubview:(NSView *)view
-          holdingPriority:(float)holding
-             minThickness:(CGFloat)minThickness
-             maxThickness:(CGFloat)maxThickness
-                collapsed:(BOOL)collapsed;
-- (void)_setSubview:(NSView *)view collapsed:(BOOL)collapsed;
-- (void)_setSubview:(NSView *)view collapseHandler:(void (^)(void))handler;
-- (void)_setSubview:(NSView *)view expandHandler:(void (^)(void))handler;
-@end
-
 #endif /* APEKITTEN_APPKIT_INTERNAL_H */

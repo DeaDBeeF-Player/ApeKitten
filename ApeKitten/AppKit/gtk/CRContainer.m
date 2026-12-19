@@ -1,0 +1,110 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/* The containers on GTK (backend/_crb_container.h), the same for both versions: the scroll view (GtkScrolledWindow),
+   what the split view asks of widgets, and the tab view (GtkNotebook) */
+
+#import "../_CRAppKitInternal.h"
+
+void _crb_view_set_expands(CRViewPeer peer) {
+    gtk_widget_set_hexpand((GtkWidget *)peer, TRUE);
+    gtk_widget_set_vexpand((GtkWidget *)peer, TRUE);
+}
+
+/* --- Scroll view --- */
+
+CRViewPeer _crb_scroll_view_create(void) {
+    GtkWidget *sw = _cr_gtk_scrolled_new();
+    _crb_view_set_expands(sw);
+    return sw;
+}
+
+void _crb_scroll_view_set_content(CRViewPeer peer, CRViewPeer content) {
+    _cr_gtk_set_child((GtkWidget *)peer, (GtkWidget *)content);
+}
+
+void _crb_scroll_view_set_scrollers(CRViewPeer peer, BOOL horizontal, BOOL vertical) {
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(peer),
+                                   horizontal ? GTK_POLICY_AUTOMATIC : GTK_POLICY_NEVER,
+                                   vertical ? GTK_POLICY_AUTOMATIC : GTK_POLICY_NEVER);
+}
+
+void _crb_scroll_view_set_border(CRViewPeer peer, BOOL border) {
+    _cr_gtk_scrolled_set_frame((GtkWidget *)peer, border ? TRUE : FALSE);
+}
+
+/* --- Split view --- */
+
+void _crb_split_view_show_pane(CRViewPeer pane, BOOL visible) {
+    gtk_widget_set_visible((GtkWidget *)pane, visible ? TRUE : FALSE);
+}
+
+void _crb_view_set_clips(CRViewPeer peer) {
+    _cr_gtk_set_clip_to_allocation((GtkWidget *)peer);
+}
+
+void _crb_view_set_cursor(CRViewPeer peer, const char *name) {
+    _cr_gtk_set_cursor((GtkWidget *)peer, name);
+}
+
+/* --- Tab view --- */
+
+/* After a page change the whole notebook has to be repainted. Seen in Preferences > GUI/Misc: going from the Player
+   page to the Playlist page left the top of a label of the Player page (a few pixels, in the gap between two controls
+   of the new page) on screen until the window was resized. GTK repaints only the region that changed between the two
+   frames, and that region missed the area where the old page had painted, although the old page was gone. Queueing a
+   draw does not widen it, but a change of the notebook's opacity makes GTK repaint all of it, so the opacity is
+   lowered by one percent for two frames (not visible) and then restored. */
+static gboolean _cr_tab_view_repaint_tick(GtkWidget *widget, GdkFrameClock *clock, gpointer userData) {
+    (void)clock; (void)userData;
+    int frame = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(widget), "cr-tab-repaint-frame"));
+    g_object_set_data(G_OBJECT(widget), "cr-tab-repaint-frame", GINT_TO_POINTER(frame + 1));
+    if (frame < 2) {
+        gtk_widget_set_opacity(widget, 0.99);
+        return G_SOURCE_CONTINUE;
+    }
+    gtk_widget_set_opacity(widget, 1.0);
+    g_object_set_data(G_OBJECT(widget), "cr-tab-repaint-tick", GUINT_TO_POINTER(0));
+    return G_SOURCE_REMOVE;
+}
+
+static void _cr_tab_view_page_switched(GtkNotebook *notebook, GtkWidget *page, guint pageNum, gpointer userData) {
+    (void)page; (void)pageNum; (void)userData;
+    GtkWidget *widget = GTK_WIDGET(notebook);
+    g_object_set_data(G_OBJECT(widget), "cr-tab-repaint-frame", GINT_TO_POINTER(0));
+    if (g_object_get_data(G_OBJECT(widget), "cr-tab-repaint-tick")) return; /* one is running, it starts over */
+    guint tick = gtk_widget_add_tick_callback(widget, _cr_tab_view_repaint_tick, NULL, NULL);
+    g_object_set_data(G_OBJECT(widget), "cr-tab-repaint-tick", GUINT_TO_POINTER(tick));
+}
+
+CRViewPeer _crb_tab_view_create(void) {
+    GtkWidget *notebook = gtk_notebook_new();
+    g_signal_connect_after(notebook, "switch-page", G_CALLBACK(_cr_tab_view_page_switched), NULL);
+    return notebook;
+}
+
+void _crb_tab_view_insert(CRViewPeer peer, CRViewPeer pagePeer, NSString *label, NSInteger index) {
+    GtkWidget *page = pagePeer ? (GtkWidget *)pagePeer : gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget *lbl = gtk_label_new(label ? [label UTF8String] : "");
+    _cr_gtk_show_new(page); /* GTK 3 does not switch to a page which is not shown */
+    _cr_gtk_show_new(lbl);
+    if (index < 0) {
+        gtk_notebook_append_page(GTK_NOTEBOOK(peer), page, lbl);
+    } else {
+        gtk_notebook_insert_page(GTK_NOTEBOOK(peer), page, lbl, (gint)index);
+    }
+}
+
+void _crb_tab_view_remove(CRViewPeer peer, NSInteger index) {
+    gtk_notebook_remove_page(GTK_NOTEBOOK(peer), (gint)index);
+}
+
+NSInteger _crb_tab_view_selected(CRViewPeer peer) {
+    return gtk_notebook_get_current_page(GTK_NOTEBOOK(peer));
+}
+
+void _crb_tab_view_select(CRViewPeer peer, NSInteger index) {
+    gtk_notebook_set_current_page(GTK_NOTEBOOK(peer), (gint)index);
+}

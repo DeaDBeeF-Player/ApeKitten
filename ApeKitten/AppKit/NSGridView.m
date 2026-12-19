@@ -1,0 +1,522 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/* NSGridView and its cells, rows and columns: a view which lays out its subviews with constraints; no toolkit header or
+   type */
+
+#import "_CRView.h"
+#import "_CRViewLayout.h"
+#import <stdlib.h>
+
+/* The initializers here do not follow Apple's chain of designated initializers which the headers declare
+   (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
+#pragma clang diagnostic ignored "-Wobjc-designated-initializers"
+
+@interface NSGridView (CRGridInternal)
+- (void)_gridLayoutChanged;
+- (void)_mergeRow:(NSGridRow *)row cellsInRange:(NSRange)range;
+@end
+
+@implementation NSGridCell {
+@package
+    __weak NSGridView *_gridView;
+    int _rowIndex;
+    int _colIndex;
+    int _colSpan;
+    BOOL _mergedIntoPrevious;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _colSpan = 1;
+    }
+    return self;
+}
+
++ (NSView *)emptyContentView {
+    static NSView *empty = nil;
+    if (!empty) empty = [[NSView alloc] initWithFrame:NSZeroRect];
+    return empty;
+}
+
+- (void)setXPlacement:(NSGridCellPlacement)xPlacement {
+    _xPlacement = xPlacement;
+    [_gridView _gridLayoutChanged];
+}
+
+- (void)setYPlacement:(NSGridCellPlacement)yPlacement {
+    _yPlacement = yPlacement;
+    [_gridView _gridLayoutChanged];
+}
+
+@end
+
+@implementation NSGridRow {
+@package
+    __weak NSGridView *_gridView;
+    int _rowIndex;
+    NSMutableArray<NSGridCell *> *_cells;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _cells = [NSMutableArray array];
+    }
+    return self;
+}
+
+- (void)setYAlignment:(NSGridRowAlignment)yAlignment {
+    _yAlignment = yAlignment;
+    [_gridView _gridLayoutChanged];
+}
+
+- (void)setRowAlignment:(NSGridRowAlignment)rowAlignment {
+    _rowAlignment = rowAlignment;
+    [_gridView _gridLayoutChanged];
+}
+
+- (void)setTopPadding:(CGFloat)topPadding {
+    _topPadding = topPadding;
+    [_gridView _gridLayoutChanged];
+}
+
+- (void)setBottomPadding:(CGFloat)bottomPadding {
+    _bottomPadding = bottomPadding;
+    [_gridView _gridLayoutChanged];
+}
+
+- (void)setHidden:(BOOL)hidden {
+    if (_hidden == hidden) return;
+    _hidden = hidden;
+    for (NSGridCell *cell in _cells) {
+        if (cell.contentView && cell.contentView != [NSGridCell emptyContentView]) {
+            cell.contentView.hidden = hidden;
+        }
+    }
+    [_gridView _gridLayoutChanged];
+}
+
+- (NSGridCell *)cellAtIndex:(NSInteger)index {
+    if (index >= 0 && (NSUInteger)index < _cells.count) {
+        return _cells[(NSUInteger)index];
+    }
+    return nil;
+}
+
+- (void)mergeCellsInRange:(NSRange)range {
+    [_gridView _mergeRow:self cellsInRange:range];
+}
+
+@end
+
+@implementation NSGridColumn {
+@package
+    __weak NSGridView *_gridView;
+    int _colIndex;
+}
+
+- (void)setXPlacement:(NSGridCellPlacement)xPlacement {
+    _xPlacement = xPlacement;
+    [_gridView _gridLayoutChanged];
+}
+
+- (void)setWidth:(CGFloat)width {
+    _width = width;
+    [_gridView _gridLayoutChanged];
+}
+
+- (void)setLeadingPadding:(CGFloat)leadingPadding {
+    _leadingPadding = leadingPadding;
+    [_gridView _gridLayoutChanged];
+}
+
+- (void)setTrailingPadding:(CGFloat)trailingPadding {
+    _trailingPadding = trailingPadding;
+    [_gridView _gridLayoutChanged];
+}
+
+- (void)setHidden:(BOOL)hidden {
+    if (_hidden == hidden) return;
+    _hidden = hidden;
+    [_gridView _gridLayoutChanged];
+}
+
+- (NSGridCell *)cellAtIndex:(NSInteger)index {
+    NSGridRow *row = [_gridView rowAtIndex:index];
+    return row ? [row cellAtIndex:_colIndex] : nil;
+}
+
+@end
+
+@implementation NSGridView {
+    int _rowCount;
+    int _colCount;
+    NSMutableArray<NSGridRow *> *_rows;
+    NSMutableArray<NSGridColumn *> *_cols;
+}
+
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    self = [super initWithFrame:frameRect];
+    if (self) {
+        _rows = [NSMutableArray array];
+        _cols = [NSMutableArray array];
+        _xPlacement = NSGridCellPlacementLeading;
+        _yPlacement = NSGridCellPlacementCenter;
+    }
+    return self;
+}
+
++ (instancetype)gridViewWithViews:(NSArray<NSArray<NSView *> *> *)rows {
+    NSGridView *g = [[self alloc] initWithFrame:NSZeroRect];
+    for (NSArray<NSView *> *row in rows) {
+        [g addRowWithViews:row];
+    }
+    return g;
+}
+
++ (instancetype)gridViewWithNumberOfColumns:(NSInteger)columnCount rows:(NSInteger)rowCount {
+    NSGridView *g = [[self alloc] initWithFrame:NSZeroRect];
+    if (columnCount > 0) {
+        for (NSInteger c = 0; c < columnCount; c++) {
+            NSGridColumn *colObj = [[NSGridColumn alloc] init];
+            colObj->_gridView = g;
+            colObj->_colIndex = (int)c;
+            [g->_cols addObject:colObj];
+        }
+        g->_colCount = (int)columnCount;
+    }
+    for (NSInteger r = 0; r < rowCount; r++) {
+        NSMutableArray<NSView *> *row = [NSMutableArray array];
+        for (NSInteger c = 0; c < columnCount; c++) {
+            [row addObject:[NSGridCell emptyContentView]];
+        }
+        [g addRowWithViews:row];
+    }
+    return g;
+}
+
+- (NSInteger)numberOfRows { return _rowCount; }
+- (NSInteger)numberOfColumns { return _colCount; }
+
+- (void)_gridLayoutChanged {
+    [self _invalidateAutoLayout];
+}
+
+- (void)_mergeRow:(NSGridRow *)row cellsInRange:(NSRange)range {
+    if (!row || range.length <= 1) return;
+    if (range.location >= row->_cells.count) return;
+    NSGridCell *lead = row->_cells[range.location];
+    NSUInteger end = range.location + range.length;
+    if (end > row->_cells.count) end = row->_cells.count;
+    lead->_colSpan = (int)(end - range.location);
+
+    for (NSUInteger c = range.location + 1; c < end; c++) {
+        NSGridCell *other = row->_cells[c];
+        other->_mergedIntoPrevious = YES;
+        if (other.contentView && other.contentView != [NSGridCell emptyContentView]) {
+            [other.contentView removeFromSuperview];
+            other.contentView = nil;
+        }
+    }
+    [self _invalidateAutoLayout];
+}
+
+- (NSGridRow *)addRowWithViews:(NSArray<NSView *> *)views {
+    NSGridRow *rowObj = [[NSGridRow alloc] init];
+    rowObj->_gridView = self;
+    rowObj->_rowIndex = _rowCount;
+    [_rows addObject:rowObj];
+    if (!views) {
+        _rowCount++;
+        return rowObj;
+    }
+
+    NSView *empty = [NSGridCell emptyContentView];
+    if ((int)views.count > _colCount) {
+        while ((int)_cols.count < (int)views.count) {
+            NSGridColumn *colObj = [[NSGridColumn alloc] init];
+            colObj->_gridView = self;
+            colObj->_colIndex = (int)_cols.count;
+            [_cols addObject:colObj];
+        }
+        _colCount = (int)views.count;
+    }
+
+    int col = 0;
+    for (NSView *v in views) {
+        NSGridCell *cell = [[NSGridCell alloc] init];
+        cell->_gridView = self;
+        cell->_rowIndex = _rowCount;
+        cell->_colIndex = col;
+        if (v && v != empty) {
+            cell.contentView = v;
+            [self addSubview:v];
+        }
+        [rowObj->_cells addObject:cell];
+        col++;
+    }
+    _rowCount++;
+    [self _invalidateAutoLayout];
+    return rowObj;
+}
+
+- (NSGridColumn *)columnAtIndex:(NSInteger)index {
+    if (index < 0 || (NSUInteger)index >= _cols.count) return nil;
+    return _cols[(NSUInteger)index];
+}
+
+- (NSGridRow *)rowAtIndex:(NSInteger)index {
+    if (index < 0 || (NSUInteger)index >= _rows.count) return nil;
+    return _rows[(NSUInteger)index];
+}
+
+- (NSGridCell *)cellForView:(NSView *)view {
+    if (!view) return nil;
+    for (NSGridRow *row in _rows) {
+        for (NSGridCell *cell in row->_cells) {
+            if (cell.contentView == view) return cell;
+        }
+    }
+    return nil;
+}
+
+- (void)setXPlacement:(NSInteger)xPlacement {
+    _xPlacement = xPlacement;
+    [self _invalidateAutoLayout];
+}
+
+- (void)setYPlacement:(NSInteger)yPlacement {
+    _yPlacement = yPlacement;
+    [self _invalidateAutoLayout];
+}
+
+- (void)setRowSpacing:(CGFloat)rowSpacing {
+    _rowSpacing = rowSpacing;
+    [self _invalidateAutoLayout];
+}
+
+- (void)setColumnSpacing:(CGFloat)columnSpacing {
+    _columnSpacing = columnSpacing;
+    [self _invalidateAutoLayout];
+}
+
+- (void)_emitContainerConstraintsIntoSolver:(void *)rawCtx {
+    _CRLayoutSolveCtx *ctx = (_CRLayoutSolveCtx *)rawCtx;
+    uint32_t gL = 0, gT = 0, gW = 0, gH = 0;
+    _cr_layout_ctx_get_vars(ctx, self, &gL, &gT, &gW, &gH);
+    if (!gL || _colCount <= 0 || _rowCount <= 0) return;
+
+    int *colMap = (int *)malloc((size_t)_colCount * sizeof(int));
+    int *rowMap = (int *)malloc((size_t)_rowCount * sizeof(int));
+    int visCols = 0, visRows = 0;
+    for (int c = 0; c < _colCount; c++) {
+        NSGridColumn *col = (NSUInteger)c < _cols.count ? _cols[(NSUInteger)c] : nil;
+        colMap[c] = (col && col.isHidden) ? -1 : visCols++;
+    }
+    for (int r = 0; r < _rowCount; r++) {
+        NSGridRow *row = (NSUInteger)r < _rows.count ? _rows[(NSUInteger)r] : nil;
+        rowMap[r] = (row && row.isHidden) ? -1 : visRows++;
+    }
+    if (visCols == 0 || visRows == 0) {
+        free(colMap);
+        free(rowMap);
+        return;
+    }
+
+    uint32_t *colL = (uint32_t *)malloc((size_t)visCols * sizeof(uint32_t));
+    uint32_t *colR = (uint32_t *)malloc((size_t)visCols * sizeof(uint32_t));
+    uint32_t *rowT = (uint32_t *)malloc((size_t)visRows * sizeof(uint32_t));
+    uint32_t *rowB = (uint32_t *)malloc((size_t)visRows * sizeof(uint32_t));
+
+    /* Column guide variables and spacing */
+    double prevTrailPad = 0.0;
+    int vc = 0;
+    for (int c = 0; c < _colCount; c++) {
+        if (colMap[c] < 0) continue;
+        NSGridColumn *col = (NSUInteger)c < _cols.count ? _cols[(NSUInteger)c] : nil;
+        double leadPad = col ? (double)col.leadingPadding : 0.0;
+        double trailPad = col ? (double)col.trailingPadding : 0.0;
+
+        colL[vc] = _cr_layout_ctx_new_var(ctx);
+        colR[vc] = _cr_layout_ctx_new_var(ctx);
+
+        /* colR >= colL */
+        uint32_t vge[2] = { colR[vc], colL[vc] }; double cge[2] = { 1.0, -1.0 };
+        _cr_layout_ctx_add_eq(ctx, vge, cge, 2, 0.0, 1, 1000.0);
+        /* Soft collapse for empty columns */
+        _cr_layout_ctx_add_eq(ctx, vge, cge, 2, 0.0, 0, 10.0);
+
+        if (col && col.width > 0.0) {
+            _cr_layout_ctx_add_eq(ctx, vge, cge, 2, -(double)col.width, 0, 995.0);
+        }
+        if (vc == 0) {
+            uint32_t vs[2] = { colL[0], gL }; double cs[2] = { 1.0, -1.0 };
+            _cr_layout_ctx_add_eq(ctx, vs, cs, 2, -leadPad, 0, 1000.0);
+        } else {
+            uint32_t vs[2] = { colL[vc], colR[vc - 1] }; double cs[2] = { 1.0, -1.0 };
+            _cr_layout_ctx_add_eq(ctx, vs, cs, 2, -(prevTrailPad + (double)_columnSpacing + leadPad), 0, 1000.0);
+        }
+        prevTrailPad = trailPad;
+        vc++;
+    }
+    {
+        uint32_t vs[3] = { colR[visCols - 1], gL, gW }; double cs[3] = { 1.0, -1.0, -1.0 };
+        _cr_layout_ctx_add_eq(ctx, vs, cs, 3, prevTrailPad, 0, 1000.0);
+    }
+
+    /* Row guide variables and spacing */
+    double prevBotPad = 0.0;
+    int vr = 0;
+    for (int r = 0; r < _rowCount; r++) {
+        if (rowMap[r] < 0) continue;
+        NSGridRow *row = (NSUInteger)r < _rows.count ? _rows[(NSUInteger)r] : nil;
+        double topPad = row ? (double)row.topPadding : 0.0;
+        double botPad = row ? (double)row.bottomPadding : 0.0;
+
+        rowT[vr] = _cr_layout_ctx_new_var(ctx);
+        rowB[vr] = _cr_layout_ctx_new_var(ctx);
+
+        uint32_t vge[2] = { rowB[vr], rowT[vr] }; double cge[2] = { 1.0, -1.0 };
+        _cr_layout_ctx_add_eq(ctx, vge, cge, 2, 0.0, 1, 1000.0);
+        _cr_layout_ctx_add_eq(ctx, vge, cge, 2, 0.0, 0, 10.0);
+
+        if (vr == 0) {
+            uint32_t vs[2] = { rowT[0], gT }; double cs[2] = { 1.0, -1.0 };
+            _cr_layout_ctx_add_eq(ctx, vs, cs, 2, -topPad, 0, 1000.0);
+        } else {
+            uint32_t vs[2] = { rowT[vr], rowB[vr - 1] }; double cs[2] = { 1.0, -1.0 };
+            _cr_layout_ctx_add_eq(ctx, vs, cs, 2, -(prevBotPad + (double)_rowSpacing + topPad), 0, 1000.0);
+        }
+        prevBotPad = botPad;
+        vr++;
+    }
+    {
+        /* Rows pack from the top and never exceed grid bottom; when the grid is given extra
+           vertical space (e.g. inside a viewport), extra space stays below the last row. */
+        uint32_t vs[3] = { rowB[visRows - 1], gT, gH }; double cs[3] = { 1.0, -1.0, -1.0 };
+        _cr_layout_ctx_add_eq(ctx, vs, cs, 3, prevBotPad, -1, 1000.0);
+    }
+
+    /* Cell placement constraints */
+    NSView *empty = [NSGridCell emptyContentView];
+    for (int r = 0; r < _rowCount; r++) {
+        int ri = rowMap[r];
+        if (ri < 0) continue;
+        NSGridRow *row = _rows[(NSUInteger)r];
+        NSGridRowAlignment alignment = row.rowAlignment;
+        if (alignment == NSGridRowAlignmentInherited) {
+            alignment = (NSGridRowAlignment)_rowAlignment;
+        }
+        /* Aligning needs two baselines: a lone one would only move its view to the top of the row */
+        int baselines = 0;
+        if (alignment == NSGridRowAlignmentFirstBaseline) {
+            for (NSGridCell *cell in row->_cells) {
+                NSView *v = cell.contentView;
+                if (cell->_mergedIntoPrevious || !v || v == empty || v.isHidden) continue;
+                if (cell.yPlacement == NSGridCellPlacementInherited && _cr_layout_ctx_baseline_var(ctx, v)) {
+                    baselines++;
+                }
+            }
+        }
+        uint32_t rowBaseline = 0;
+        for (NSUInteger c = 0; c < row->_cells.count; c++) {
+            NSGridCell *cell = row->_cells[c];
+            if (cell->_mergedIntoPrevious) continue;
+            NSView *v = cell.contentView;
+            if (!v || v == empty || v.isHidden) continue;
+
+            uint32_t vL = 0, vT = 0, vW = 0, vH = 0;
+            _cr_layout_ctx_get_vars(ctx, v, &vL, &vT, &vW, &vH);
+            if (!vL) continue;
+
+            int ciStart = -1, ciEnd = -1;
+            int span = cell->_colSpan > 0 ? cell->_colSpan : 1;
+            for (int k = 0; k < span && (int)c + k < _colCount; k++) {
+                int mapped = colMap[(int)c + k];
+                if (mapped >= 0) {
+                    if (ciStart < 0) ciStart = mapped;
+                    ciEnd = mapped;
+                }
+            }
+            if (ciStart < 0) continue;
+
+            uint32_t cL = colL[ciStart];
+            uint32_t cR = colR[ciEnd];
+            uint32_t rT = rowT[ri];
+            uint32_t rB = rowB[ri];
+
+            /* Containment inside cell bounds (Required) */
+            uint32_t vMinX[2] = { vL, cL }; double cMinX[2] = { 1.0, -1.0 };
+            uint32_t vMaxX[3] = { vL, vW, cR }; double cMaxX[3] = { 1.0, 1.0, -1.0 };
+            uint32_t vMinY[2] = { vT, rT }; double cMinY[2] = { 1.0, -1.0 };
+            uint32_t vMaxY[3] = { vT, vH, rB }; double cMaxY[3] = { 1.0, 1.0, -1.0 };
+            _cr_layout_ctx_add_eq(ctx, vMinX, cMinX, 2, 0.0, 1, 1000.0);
+            _cr_layout_ctx_add_eq(ctx, vMaxX, cMaxX, 3, 0.0, -1, 1000.0);
+            _cr_layout_ctx_add_eq(ctx, vMinY, cMinY, 2, 0.0, 1, 1000.0);
+            _cr_layout_ctx_add_eq(ctx, vMaxY, cMaxY, 3, 0.0, -1, 1000.0);
+
+            /* Resolve xPlacement: cell -> column -> grid */
+            NSGridCellPlacement xp = cell.xPlacement;
+            if (xp == NSGridCellPlacementInherited && c < _cols.count) {
+                xp = _cols[c].xPlacement;
+            }
+            if (xp == NSGridCellPlacementInherited) {
+                xp = (NSGridCellPlacement)_xPlacement;
+            }
+            if (xp == NSGridCellPlacementTrailing) {
+                _cr_layout_ctx_add_eq(ctx, vMaxX, cMaxX, 3, 0.0, 0, 990.0);
+            } else if (xp == NSGridCellPlacementCenter) {
+                uint32_t vCX[4] = { vL, vW, cL, cR }; double cCX[4] = { 1.0, 0.5, -0.5, -0.5 };
+                _cr_layout_ctx_add_eq(ctx, vCX, cCX, 4, 0.0, 0, 990.0);
+            } else if (xp == NSGridCellPlacementFill) {
+                _cr_layout_ctx_add_eq(ctx, vMinX, cMinX, 2, 0.0, 0, 990.0);
+                _cr_layout_ctx_add_eq(ctx, vMaxX, cMaxX, 3, 0.0, 0, 990.0);
+            } else {
+                /* Leading / None */
+                _cr_layout_ctx_add_eq(ctx, vMinX, cMinX, 2, 0.0, 0, 990.0);
+            }
+
+            /* Baseline row alignment takes precedence over the grid's yPlacement, not over the cell's own */
+            if (baselines > 1 && cell.yPlacement == NSGridCellPlacementInherited) {
+                uint32_t baseline = _cr_layout_ctx_baseline_var(ctx, v);
+                if (baseline) {
+                    if (!rowBaseline) rowBaseline = _cr_layout_ctx_new_var(ctx);
+                    uint32_t vBaseline[2] = { baseline, rowBaseline }; double cBaseline[2] = { 1.0, -1.0 };
+                    _cr_layout_ctx_add_eq(ctx, vBaseline, cBaseline, 2, 0.0, 0, 990.0);
+                    continue;
+                }
+            }
+
+            /* Resolve yPlacement: cell -> grid */
+            NSGridCellPlacement yp = cell.yPlacement;
+            if (yp == NSGridCellPlacementInherited) {
+                yp = (NSGridCellPlacement)_yPlacement;
+            }
+            if (yp == NSGridCellPlacementTop) {
+                _cr_layout_ctx_add_eq(ctx, vMinY, cMinY, 2, 0.0, 0, 990.0);
+            } else if (yp == NSGridCellPlacementBottom) {
+                _cr_layout_ctx_add_eq(ctx, vMaxY, cMaxY, 3, 0.0, 0, 990.0);
+            } else if (yp == NSGridCellPlacementFill) {
+                _cr_layout_ctx_add_eq(ctx, vMinY, cMinY, 2, 0.0, 0, 990.0);
+                _cr_layout_ctx_add_eq(ctx, vMaxY, cMaxY, 3, 0.0, 0, 990.0);
+            } else {
+                /* Center (default) */
+                uint32_t vCY[4] = { vT, vH, rT, rB }; double cCY[4] = { 1.0, 0.5, -0.5, -0.5 };
+                _cr_layout_ctx_add_eq(ctx, vCY, cCY, 4, 0.0, 0, 990.0);
+            }
+        }
+    }
+
+    free(colMap);
+    free(rowMap);
+    free(colL);
+    free(colR);
+    free(rowT);
+    free(rowB);
+}
+
+@end

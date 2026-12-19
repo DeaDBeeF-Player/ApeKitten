@@ -155,6 +155,39 @@ extern NSString *_crb_view_kind_name(CRViewPeer peer);
 extern void _crb_box_replace_peer(CRViewPeer oldPeer, CRViewPeer newPeer, NSView *view, CRViewPeer _Nullable parent,
                                   BOOL hidden, int width, int height);
 
+/* --- Segmented control: buttons in a row, numbered from 0, on or off. A click calls -[NSSegmentedControl
+   _segmentClicked:], which may also come for a segment switched by the functions here (the control tells them apart).
+   --- */
+
+extern CRViewPeer _crb_segmented_create(void);
+/* Replaces the segments by count new ones, off and without a title. selectOne: they are a group of which one is on. */
+extern void _crb_segmented_set_count(CRViewPeer peer, NSSegmentedControl *control, NSInteger count, BOOL selectOne);
+/* The control goes away: the segments tell it nothing from now on */
+extern void _crb_segmented_release(CRViewPeer peer, void *control);
+/* The segment functions do nothing (return NO) for a segment which there is not */
+extern void _crb_segment_set_label(CRViewPeer peer, NSInteger segment, NSString *_Nullable label);
+extern BOOL _crb_segment_is_on(CRViewPeer peer, NSInteger segment);
+extern void _crb_segment_set_on(CRViewPeer peer, NSInteger segment, BOOL on);
+/* For a selectOne control whose toolkit does not keep the group by itself: the user clicked `segment`, which stays
+   on alone / the others go off before the program switches `segment` on */
+extern void _crb_segmented_keep_one(CRViewPeer peer, NSInteger segment);
+extern void _crb_segmented_turn_off_others(CRViewPeer peer, NSInteger segment);
+/* 0: as wide as it needs */
+extern void _crb_segment_set_width(CRViewPeer peer, NSInteger segment, CGFloat width);
+extern void _crb_segment_set_tooltip(CRViewPeer peer, NSInteger segment, NSString *_Nullable toolTip);
+/* The picture in place of the title; the title when there is none */
+extern BOOL _crb_segment_set_image(CRViewPeer peer, NSInteger segment, NSImage *_Nullable image, NSString *label);
+/* Makes the pictures again (the theme changed) */
+extern void _crb_segmented_refresh_images(CRViewPeer peer);
+extern void _crb_segment_set_enabled(CRViewPeer peer, NSInteger segment, BOOL enabled);
+
+/* --- Color well: a button showing a colour, which the user picks in a dialog. That calls
+   -[NSColorWell _peerColorChanged] (changes made by the program may call it too). --- */
+
+extern CRViewPeer _crb_color_well_create(void *well);
+extern void _crb_color_well_set_color(CRViewPeer peer, CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha);
+extern BOOL _crb_color_well_color(CRViewPeer peer, CGFloat *red, CGFloat *green, CGFloat *blue, CGFloat *alpha);
+
 /* --- Image view: paints with -[NSImageView _drawInContext:width:height:]; a secondary click reaches the view --- */
 
 extern CRViewPeer _crb_image_view_create(NSView *view);

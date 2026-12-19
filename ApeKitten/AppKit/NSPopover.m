@@ -1,0 +1,210 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * NSPopover: the content, the behaviour, the delegate calls and the rect it points at, over a popover of the toolkit
+ * (backend/_crb_popover.h); no toolkit header or type here.
+ */
+
+#import "_CRContainers.h"
+#import <objc/runtime.h>
+
+/* The initializers here do not follow Apple's chain of designated initializers which the headers declare
+   (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
+#pragma clang diagnostic ignored "-Wobjc-designated-initializers"
+
+typedef NS_ENUM(int, _CRPopoverEvent) { _CRPopoverWillShow, _CRPopoverDidShow, _CRPopoverWillClose, _CRPopoverDidClose };
+
+/* The delegate's popoverWillShow: etc. */
+static void _cr_popover_send(NSPopover *pop, _CRPopoverEvent event) {
+    id delegate = pop.delegate;
+    SEL sel = NULL;
+    NSString *name = nil;
+    switch (event) {
+    case _CRPopoverWillShow: sel = @selector(popoverWillShow:); name = @"NSPopoverWillShowNotification"; break;
+    case _CRPopoverDidShow: sel = @selector(popoverDidShow:); name = @"NSPopoverDidShowNotification"; break;
+    case _CRPopoverWillClose: sel = @selector(popoverWillClose:); name = @"NSPopoverWillCloseNotification"; break;
+    case _CRPopoverDidClose: sel = @selector(popoverDidClose:); name = @"NSPopoverDidCloseNotification"; break;
+    }
+    if (!delegate || ![delegate respondsToSelector:sel]) return;
+    NSNotification *note = [NSNotification notificationWithName:name object:pop];
+    IMP imp = class_getMethodImplementation(object_getClass(delegate), sel);
+    if (imp) ((void (*)(id, SEL, NSNotification *))(void *)imp)(delegate, sel, note);
+}
+
+@implementation NSPopover {
+    CRPopoverPeer _popover;
+    BOOL _shown;
+    __weak NSView *_positioningView;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) _animates = YES;
+    return self;
+}
+
+- (BOOL)isShown { return _shown; }
+
+- (void)setBehavior:(NSPopoverBehavior)behavior {
+    _behavior = behavior;
+    if (_popover) _crb_popover_set_modal(_popover, behavior == NSPopoverBehaviorTransient);
+}
+
+- (void)setAnimates:(BOOL)animates {
+    _animates = animates;
+    if (_popover) _crb_popover_set_animates(_popover, animates);
+}
+
+- (void)setPositioningRect:(NSRect)rect {
+    _positioningRect = rect;
+    if (_shown) [self _updatePointing];
+}
+
+/* The rect the popover points at, in the coordinates of the positioning view's widget (an empty positioningRect is the
+   bounds of the view; the widget's Y runs down) */
+- (void)_updatePointing {
+    NSView *view = _positioningView;
+    CRViewPeer parent = view ? [view _peer] : NULL;
+    if (!_popover || !parent) return;
+    NSRect r = _positioningRect;
+    if (r.size.width <= 0 || r.size.height <= 0) r = view.bounds;
+
+    int rx = (int)r.origin.x;
+    int rw = (int)(r.size.width > 0 ? r.size.width : 1);
+    int rh = (int)(r.size.height > 0 ? r.size.height : 1);
+    int ry = (int)r.origin.y;
+    if (![view isFlipped]) {
+        int vw = 0, vh = 0;
+        _crb_view_size(parent, &vw, &vh);
+        if (vh > 0) ry = vh - ry - rh;
+    }
+    _crb_popover_point_at(_popover, rx, ry, rw, rh);
+}
+
+- (void)_peerSetShown:(BOOL)shown {
+    _shown = shown;
+}
+
+- (void)_peerClosed {
+    BOOL was = _shown;
+    _shown = NO;
+    if (was && _popover) _crb_popover_after_close(_popover);
+    if (was) {
+        _cr_popover_send(self, _CRPopoverWillClose);
+        _cr_popover_send(self, _CRPopoverDidClose);
+    }
+}
+
+- (void)_peerAnchorChanged {
+    if (_shown) [self _updatePointing];
+}
+
+- (void)_peerDestroyed {
+    BOOL was = _shown;
+    _shown = NO;
+    if (_popover) _crb_popover_release(_popover);
+    _popover = NULL;
+    if (was) {
+        _cr_popover_send(self, _CRPopoverWillClose);
+        _cr_popover_send(self, _CRPopoverDidClose);
+    }
+}
+
+/* Return presses the button of the content which has it as its key equivalent */
+- (BOOL)_peerReturnPressed {
+    NSView *cv = self.contentViewController.view;
+    for (NSView *sub in cv.subviews) {
+        if ([sub isKindOfClass:[NSButton class]] && [((NSButton *)sub).keyEquivalent isEqualToString:@"\r"]) {
+            [(NSButton *)sub performClick:nil];
+            return YES;
+        }
+    }
+    return NO;
+}
+
+- (BOOL)_peerEscapePressed {
+    if (self.behavior == NSPopoverBehaviorApplicationDefined) return NO;
+    [self performClose:nil];
+    return YES;
+}
+
+- (void)showRelativeToRect:(NSRect)positioningRect ofView:(NSView *)positioningView preferredEdge:(NSRectEdge)preferredEdge {
+    if (!positioningView || !_contentViewController) return;
+    CRViewPeer parent = [positioningView _peer];
+    if (!parent) return;
+
+    NSView *cv = _contentViewController.view;
+    CRViewPeer child = cv ? [cv _peer] : NULL;
+    if (!child) return;
+
+    /* If the popover's content view uses Auto Layout, the toolkit gets its exact Cassowary fitting size by measuring
+       it. Only fall back to frame size when the view has an explicit frame and no constraints. */
+    NSSize sz = cv.frame.size;
+    if (_contentSize.width > 0 && _contentSize.height > 0) {
+        _crb_view_set_size_request(child, (int)_contentSize.width, (int)_contentSize.height);
+    } else if (sz.width > 0 && sz.height > 0 && cv.subviews.count == 0) {
+        _crb_view_set_size_request(child, (int)sz.width, (int)sz.height);
+    }
+
+    BOOL wasShown = _shown;
+    if (_popover && _crb_popover_anchor(_popover) != parent) {
+        if (wasShown) {
+            _shown = NO;
+            _cr_popover_send(self, _CRPopoverWillClose);
+            _cr_popover_send(self, _CRPopoverDidClose);
+            wasShown = NO;
+        }
+        CRPopoverPeer old = _popover;
+        _popover = NULL;
+        _crb_popover_destroy(old);
+    }
+    if (!_popover) {
+        _popover = _crb_popover_create(self, parent, _behavior == NSPopoverBehaviorTransient, _animates,
+                                       positioningView.window);
+    }
+    _crb_popover_set_content(_popover, child);
+
+    CRPopoverSide side = CRPopoverSideBottom;
+    if (preferredEdge == NSRectEdgeMinX) side = CRPopoverSideLeft;
+    else if (preferredEdge == NSRectEdgeMaxX) side = CRPopoverSideRight;
+    else if (preferredEdge == NSRectEdgeMinY) side = [positioningView isFlipped] ? CRPopoverSideTop : CRPopoverSideBottom;
+    else if (preferredEdge == NSRectEdgeMaxY) side = [positioningView isFlipped] ? CRPopoverSideBottom : CRPopoverSideTop;
+    _crb_popover_set_side(_popover, side);
+
+    /* the rect is kept: an empty one is the bounds of the view, which follow the view when it is resized */
+    _positioningView = positioningView;
+    _positioningRect = positioningRect;
+    [self _updatePointing];
+    if (!wasShown) _cr_popover_send(self, _CRPopoverWillShow);
+    if (_popover) _crb_popover_popup(_popover);
+    _shown = YES;
+    if (!wasShown) _cr_popover_send(self, _CRPopoverDidShow);
+}
+
+- (void)performClose:(id)sender {
+    (void)sender;
+    if (!_shown) return;
+    id delegate = _delegate;
+    if ([delegate respondsToSelector:@selector(popoverShouldClose:)] && ![delegate popoverShouldClose:self]) return;
+    [self close];
+}
+
+- (void)close {
+    BOOL was = _shown;
+    if (was) _cr_popover_send(self, _CRPopoverWillClose);
+    _shown = NO;
+    if (_popover) _crb_popover_popdown(_popover);
+    if (was) _cr_popover_send(self, _CRPopoverDidClose);
+}
+
+- (void)dealloc {
+    if (_popover) {
+        _crb_popover_destroy(_popover);
+        _popover = NULL;
+    }
+}
+
+@end

@@ -137,6 +137,20 @@ CORE_OBJS := \
 	$(BUILD_DIR)/CRMenu.o \
 	$(BUILD_DIR)/CRToolbar.o \
 	$(BUILD_DIR)/CRDebug.o \
+	$(BUILD_DIR)/NSScrollView.o \
+	$(BUILD_DIR)/NSSplitView.o \
+	$(BUILD_DIR)/NSSplitViewController.o \
+	$(BUILD_DIR)/NSTabView.o \
+	$(BUILD_DIR)/NSSegmentedControl.o \
+	$(BUILD_DIR)/NSColorWell.o \
+	$(BUILD_DIR)/NSGridView.o \
+	$(BUILD_DIR)/NSTextView.o \
+	$(BUILD_DIR)/NSPopover.o \
+	$(BUILD_DIR)/NSViewExtras.o \
+	$(BUILD_DIR)/CRContainer.o \
+	$(BUILD_DIR)/CRSegmented.o \
+	$(BUILD_DIR)/CRTextView.o \
+	$(BUILD_DIR)/CRPopover.o \
 	$(BUILD_DIR)/NSImage.o \
 	$(BUILD_DIR)/_CRImageCache.o \
 	$(BUILD_DIR)/_CRBuiltinImages.o \
@@ -491,6 +505,49 @@ $(BUILD_DIR)/CRToolbar.o: ApeKitten/AppKit/gtk/CRToolbar.m | $(BUILD_DIR)
 
 $(BUILD_DIR)/CRDebug.o: ApeKitten/AppKit/gtk/CRDebug.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/CRContainer.o: ApeKitten/AppKit/gtk/CRContainer.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/CRSegmented.o: ApeKitten/AppKit/gtk/CRSegmented.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/CRTextView.o: ApeKitten/AppKit/gtk/CRTextView.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/CRPopover.o: ApeKitten/AppKit/gtk/CRPopover.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+
+# The shared containers and views: no GTK flags
+$(BUILD_DIR)/NSScrollView.o: ApeKitten/AppKit/NSScrollView.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSSplitView.o: ApeKitten/AppKit/NSSplitView.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSSplitViewController.o: ApeKitten/AppKit/NSSplitViewController.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSTabView.o: ApeKitten/AppKit/NSTabView.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSSegmentedControl.o: ApeKitten/AppKit/NSSegmentedControl.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSColorWell.o: ApeKitten/AppKit/NSColorWell.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSGridView.o: ApeKitten/AppKit/NSGridView.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSTextView.o: ApeKitten/AppKit/NSTextView.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSPopover.o: ApeKitten/AppKit/NSPopover.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSViewExtras.o: ApeKitten/AppKit/NSViewExtras.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
 
 # The shared menus, toolbar and popup button: no GTK flags
 $(BUILD_DIR)/NSMenu.o: ApeKitten/AppKit/NSMenu.m | $(BUILD_DIR)

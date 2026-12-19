@@ -1,0 +1,59 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * _crb_container.h: what the shared container code (NSScrollView.m, NSSplitView.m, NSTabView.m) asks of the toolkit
+ * beyond _crb_view.h and _crb_layout.h. A backend without scroll and tab widgets of its own needs little here: a scroll
+ * view is a view peer with scrollbars which moves the peer of its content, a split view a plain view peer (its dividers
+ * are drawn and dragged by the shared code), a tab view a view peer with a row of tabs which shows one page.
+ *
+ * A `create` returns a new peer which nobody references yet (_crb_view_adopt does).
+ */
+#ifndef APEKITTEN_CRB_CONTAINER_H
+#define APEKITTEN_CRB_CONTAINER_H
+
+#import <Foundation/Foundation.h>
+#include "CRViewPeer.h"
+
+NS_ASSUME_NONNULL_BEGIN
+
+/* The peer takes extra room which its parent has, both ways */
+extern void _crb_view_set_expands(CRViewPeer peer);
+
+/* --- Scroll view --- */
+
+/* Expands, as with _crb_view_set_expands */
+extern CRViewPeer _crb_scroll_view_create(void);
+/* The one peer which is scrolled, NULL for none */
+extern void _crb_scroll_view_set_content(CRViewPeer peer, CRViewPeer _Nullable content);
+/* A scroller which is allowed shows when the content does not fit */
+extern void _crb_scroll_view_set_scrollers(CRViewPeer peer, BOOL horizontal, BOOL vertical);
+/* A frame around the content, or none */
+extern void _crb_scroll_view_set_border(CRViewPeer peer, BOOL border);
+
+/* --- Split view (the peer is that of a view which places its subviews itself) --- */
+
+/* Shows or hides the peer of a pane. Unlike _crb_view_set_visible this leaves no lasting mark: it is the split view's
+   doing, not the program's. */
+extern void _crb_split_view_show_pane(CRViewPeer pane, BOOL visible);
+/* The peer cuts off what it or its children draw outside of it */
+extern void _crb_view_set_clips(CRViewPeer peer);
+/* The shape of the pointer over the peer, a CSS cursor name; NULL for the default one */
+extern void _crb_view_set_cursor(CRViewPeer peer, const char *_Nullable name);
+
+/* --- Tab view. The backend keeps the pages and which of them is shown; the user picks with the tabs. --- */
+
+extern CRViewPeer _crb_tab_view_create(void);
+/* page: the peer of the item's view, NULL for an empty page. index: -1 at the end. */
+extern void _crb_tab_view_insert(CRViewPeer peer, CRViewPeer _Nullable page, NSString *_Nullable label,
+                                 NSInteger index);
+extern void _crb_tab_view_remove(CRViewPeer peer, NSInteger index);
+/* -1 for none */
+extern NSInteger _crb_tab_view_selected(CRViewPeer peer);
+extern void _crb_tab_view_select(CRViewPeer peer, NSInteger index);
+
+NS_ASSUME_NONNULL_END
+
+#endif /* APEKITTEN_CRB_CONTAINER_H */

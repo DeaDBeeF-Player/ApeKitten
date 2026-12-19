@@ -1,0 +1,355 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * The popover on GTK (backend/_crb_popover.h): a GtkPopover on both backends (it has an arrow, as in AppKit). GTK 3: the
+ * popover is a child of the window, shown with relative_to = the positioning view's widget; "modal" gives the transient
+ * behaviour (a click outside or Escape closes it, nothing outside gets input); the popover keeps itself inside the window
+ * and takes the other side of the rect when there is no room on the preferred one (constrain-to), so there is no retry at
+ * the centre as on GTK 4; the regrab code below is GTK 4 only (a GTK 3 menu inside a popover gives the grab back by
+ * itself). A GTK 3 popover has a window of its own: the input router of the toplevel (gtk3/CRInput.m) is installed on it
+ * as well (_cr_input_install_popover) so the views in the popover get the mouse and the keys.
+ */
+
+#import "../_CRAppKitInternal.h"
+#import "../_CRContainers.h"
+
+/* What a CRPopoverPeer points to */
+@interface _CRGtkPopover : NSObject {
+@public
+    __unsafe_unretained NSPopover *owner;
+    GtkWidget *popover;        /* NULL once it is destroyed */
+    GdkRectangle pointingRect;
+    gint64 shownAt;            /* monotonic time of the last popup call */
+    BOOL retriedAtCentre;      /* GTK 4: the fallback has been tried for this show */
+    BOOL retryPending;
+    BOOL fitPending;           /* GTK 3: where the popover ended up has not been looked at since it was shown */
+}
+@end
+
+@implementation _CRGtkPopover
+@end
+
+static _CRGtkPopover *_cr_popover_of(CRPopoverPeer peer) {
+    return (__bridge _CRGtkPopover *)peer;
+}
+
+static void _cr_popover_gtk_popup(_CRGtkPopover *p) {
+#if CR_GTK == 3
+    p->fitPending = YES;
+#endif
+    gtk_popover_popup(GTK_POPOVER(p->popover));
+    p->shownAt = g_get_monotonic_time();
+}
+
+#if CR_GTK == 4
+/* When neither side of the rect a popover points at has room for it (a view as high as the screen, a small screen),
+ * GTK cannot place it and closes it again within a frame or two, so it never shows. AppKit then places the popover
+ * over the view. GTK does not say where a popup will end up on screen, so there is no telling beforehand: when the
+ * popover closes by itself right after it was shown (no user can click or press Escape that fast), point it at the
+ * centre of the rect instead, once. A small rect (a clicked point) is not affected: it always has room somewhere. */
+#define CR_POPOVER_SELF_CLOSE_US (400 * 1000)
+
+static gboolean _cr_popover_retry_idle(gpointer data) {
+    NSArray *kept = (__bridge_transfer NSArray *)data;
+    _CRGtkPopover *p = kept[0];
+    BOOL pending = p->retryPending;
+    p->retryPending = NO;
+    /* closed or shown again in the meantime */
+    if (!pending || !p->popover || gtk_widget_get_mapped(p->popover)) return G_SOURCE_REMOVE;
+    GdkRectangle centre = { p->pointingRect.x + p->pointingRect.width / 2, p->pointingRect.y + p->pointingRect.height / 2, 1, 1 };
+    gtk_popover_set_pointing_to(GTK_POPOVER(p->popover), &centre);
+    _cr_popover_gtk_popup(p);
+    [p->owner _peerSetShown:YES];
+    return G_SOURCE_REMOVE;
+}
+#endif
+
+/* The popover is gone: the user dismissed it (a click outside, Escape), GTK closed it, or its window was hidden */
+static void _cr_popover_did_close(_CRGtkPopover *p) {
+    NSPopover *pop = p->owner;
+#if CR_GTK == 4
+    BOOL selfClosed = pop.isShown && !p->retriedAtCentre && (g_get_monotonic_time() - p->shownAt) < CR_POPOVER_SELF_CLOSE_US
+        && (p->pointingRect.width > 1 || p->pointingRect.height > 1);
+    if (selfClosed) {
+        [pop _peerSetShown:NO];
+        p->retriedAtCentre = YES;
+        p->retryPending = YES;
+        /* the popover is still closing: show it again from the main loop; both objects are kept until then */
+        g_idle_add(_cr_popover_retry_idle, (__bridge_retained void *)@[ p, pop ]);
+        return;
+    }
+#endif
+    [pop _peerClosed];
+}
+
+static void _cr_popover_closed_cb(GtkPopover *popover, gpointer user_data) {
+    (void)popover;
+    _cr_popover_did_close((__bridge _CRGtkPopover *)user_data);
+}
+
+#if CR_GTK == 3
+extern void _cr_input_install_popover(GtkWidget *popover, NSWindow *window);
+
+/* the popover went away without "closed": its window was hidden (the app ordered the window out) */
+static void _cr_popover_unmap_cb(GtkWidget *popover, gpointer user_data) {
+    (void)popover;
+    _cr_popover_did_close((__bridge _CRGtkPopover *)user_data);
+}
+
+/* the popover was destroyed with its window (it is a child of it) */
+static void _cr_popover_destroy_cb(GtkWidget *popover, gpointer user_data) {
+    (void)popover;
+    _CRGtkPopover *p = (__bridge _CRGtkPopover *)user_data;
+    NSPopover *owner = p->owner;
+    GtkWidget *gone = p->popover;
+    if (gone) {
+        _cr_gtk_set_child(gone, NULL); /* the content view lives on, its owner is the view controller */
+        /* the backend object is freed now */
+        _CRDisconnectWidgetSignals(gone, user_data);
+        g_object_set_data(G_OBJECT(gone), "cr-nspopover-object", NULL);
+    }
+    p->popover = NULL;
+    [owner _peerDestroyed];
+}
+
+/* the positioning view moved or changed its size: the rect it points at (an empty one is the bounds) follows */
+static void _cr_popover_anchor_allocate_cb(GtkWidget *anchor, GdkRectangle *alloc, gpointer popover) {
+    (void)anchor; (void)alloc;
+    _CRGtkPopover *p = (__bridge _CRGtkPopover *)g_object_get_data(G_OBJECT(popover), "cr-nspopover-object");
+    if (p) [p->owner _peerAnchorChanged];
+}
+
+/* GTK 3 keeps a popover inside its window when it can (the other side of the rect, along the edge), but when no side
+   has room (a view as big as the window) it puts it outside, where nobody sees it. AppKit shows it over the view then:
+   point it at the centre of the rect instead, once (a small rect always has room somewhere). data: the backend object
+   and the NSPopover, retained. */
+static gboolean _cr_popover_fit_idle(gpointer data) {
+    NSArray *kept = (__bridge_transfer NSArray *)data;
+    _CRGtkPopover *p = kept[0];
+    GtkWidget *popover = p->popover;
+    if (!popover || !p->owner.isShown || !gtk_widget_get_mapped(popover)) return G_SOURCE_REMOVE;
+    if (p->pointingRect.width <= 1 && p->pointingRect.height <= 1) return G_SOURCE_REMOVE;
+    GtkWidget *child = _cr_gtk_get_child(popover);
+    GtkWidget *top = _cr_gtk_toplevel(popover);
+    GdkRectangle r;
+    if (!child || !top || !_cr_gtk_bounds(child, top, &r)) return G_SOURCE_REMOVE;
+    if (r.x >= 0 && r.y >= 0 && r.x + r.width <= _cr_gtk_width(top) && r.y + r.height <= _cr_gtk_height(top)) return G_SOURCE_REMOVE;
+    GdkRectangle centre = { p->pointingRect.x + p->pointingRect.width / 2, p->pointingRect.y + p->pointingRect.height / 2, 1, 1 };
+    gtk_popover_set_pointing_to(GTK_POPOVER(popover), &centre);
+    return G_SOURCE_REMOVE;
+}
+
+/* the popover has its first allocation since it was shown: where it ended up is known a moment later */
+static void _cr_popover_allocate_cb(GtkWidget *popover, GdkRectangle *alloc, gpointer user_data) {
+    (void)popover; (void)alloc;
+    _CRGtkPopover *p = (__bridge _CRGtkPopover *)user_data;
+    if (!p->fitPending || !p->owner.isShown) return;
+    p->fitPending = NO;
+    NSPopover *owner = p->owner;
+    g_idle_add(_cr_popover_fit_idle, (__bridge_retained void *)@[ p, owner ]);
+}
+#endif
+
+#if CR_GTK == 4
+/* GTK ends the input grab of an autohide popover when a popover inside it (the list of a dropdown, the context
+ * menu of a text field) takes its own, and does not give it back when that one closes: clicks outside then no
+ * longer close the outer popover. Showing it again is the only way GTK 4 offers to take the grab again. */
+static gboolean _cr_popover_regrab_idle(gpointer data) {
+    GtkWidget *popover = data;
+    g_object_set_data(G_OBJECT(popover), "cr-regrab-pending", NULL);
+    /* it may have been closed in the meantime, for example by a button next to the dropdown */
+    if (!gtk_widget_get_visible(popover) || !gtk_widget_get_mapped(popover)) return G_SOURCE_REMOVE;
+
+    GtkRoot *root = gtk_widget_get_root(popover);
+    GtkWidget *focus = root ? gtk_root_get_focus(root) : NULL;
+    if (focus) g_object_ref(focus);
+
+    /* this is not a close: the NSPopover stays shown */
+    g_signal_handlers_block_matched(popover, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (void *)_cr_popover_closed_cb, NULL);
+    gtk_popover_popdown(GTK_POPOVER(popover));
+    gtk_popover_popup(GTK_POPOVER(popover));
+    g_signal_handlers_unblock_matched(popover, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (void *)_cr_popover_closed_cb, NULL);
+
+    if (focus) {
+        if (gtk_widget_is_ancestor(focus, popover)) gtk_widget_grab_focus(focus);
+        g_object_unref(focus);
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean _cr_nested_popover_unmap_hook(GSignalInvocationHint *hint, guint n_values,
+                                              const GValue *values, gpointer data) {
+    (void)hint; (void)n_values; (void)data;
+    GObject *object = g_value_get_object(&values[0]);
+    if (!GTK_IS_POPOVER(object) || !gtk_popover_get_autohide(GTK_POPOVER(object))) return TRUE;
+
+    for (GtkWidget *w = gtk_widget_get_parent(GTK_WIDGET(object)); w; w = gtk_widget_get_parent(w)) {
+        if (!g_object_get_data(G_OBJECT(w), "cr-nspopover")) continue;
+        if (gtk_widget_get_visible(w) && !g_object_get_data(G_OBJECT(w), "cr-regrab-pending")) {
+            g_object_set_data(G_OBJECT(w), "cr-regrab-pending", GINT_TO_POINTER(1));
+            g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, _cr_popover_regrab_idle, g_object_ref(w), g_object_unref);
+        }
+        break;
+    }
+    return TRUE; /* keep the hook */
+}
+
+static void _cr_watch_nested_popovers(void) {
+    static gulong hook = 0;
+    if (!hook) {
+        g_type_class_ref(GTK_TYPE_WIDGET); /* the signals exist once the class is initialised */
+        hook = g_signal_add_emission_hook(g_signal_lookup("unmap", GTK_TYPE_WIDGET), 0,
+                                          _cr_nested_popover_unmap_hook, NULL, NULL);
+    }
+}
+#endif
+
+static gboolean _cr_popover_key_cb(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state, gpointer ud) {
+    (void)keycode; (void)state;
+    _CRGtkPopover *p = (__bridge _CRGtkPopover *)ud;
+    NSPopover *owner = p->owner; /* kept: the key may close and drop it */
+    if (keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter) {
+#if CR_GTK == 3
+        /* the controller is a capture one on GTK 3 (a GtkEntry uses Return up before it gets to the popover): a button
+           with the focus presses itself and a text view takes a new line */
+        GtkWidget *popover = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c));
+        GtkWidget *top = popover ? gtk_widget_get_toplevel(popover) : NULL;
+        GtkWidget *focus = top && GTK_IS_WINDOW(top) ? gtk_window_get_focus(GTK_WINDOW(top)) : NULL;
+        if (focus && (GTK_IS_TEXT_VIEW(focus) || GTK_IS_BUTTON(focus))) return FALSE;
+#else
+        (void)c;
+#endif
+        if ([owner _peerReturnPressed]) return TRUE;
+    } else if (keyval == GDK_KEY_Escape) {
+        if ([owner _peerEscapePressed]) return TRUE;
+    }
+#if CR_GTK == 4
+    (void)c;
+#endif
+    return FALSE;
+}
+
+CRPopoverPeer _crb_popover_create(NSPopover *owner, CRViewPeer anchor, BOOL modal, BOOL animates, NSWindow *window) {
+    _CRGtkPopover *p = [[_CRGtkPopover alloc] init];
+    void *data = (__bridge void *)p;
+    GtkWidget *parent = (GtkWidget *)anchor;
+    GtkWidget *popover = _cr_gtk_popover_new();
+    p->owner = owner;
+    p->popover = popover;
+    _cr_gtk_popover_set_modal(popover, modal);
+    g_signal_connect(popover, "closed", G_CALLBACK(_cr_popover_closed_cb), data);
+#if CR_GTK == 3
+    GtkEventController *keys = _cr_gtk_add_key(popover, GTK_PHASE_CAPTURE);
+#else
+    GtkEventController *keys = _cr_gtk_add_key(popover, GTK_PHASE_BUBBLE);
+#endif
+    g_signal_connect(keys, "key-pressed", G_CALLBACK(_cr_popover_key_cb), data);
+    _cr_gtk_popover_attach(popover, parent);
+    g_object_set_data(G_OBJECT(popover), "cr-nspopover", GINT_TO_POINTER(1));
+    g_object_set_data(G_OBJECT(popover), "cr-nspopover-object", data);
+#if CR_GTK == 4
+    (void)animates; (void)window;
+    _cr_watch_nested_popovers();
+#else
+    gtk_popover_set_constrain_to(GTK_POPOVER(popover), GTK_POPOVER_CONSTRAINT_WINDOW);
+    g_object_set(popover, "transitions-enabled", animates ? TRUE : FALSE, NULL);
+    g_signal_connect(popover, "unmap", G_CALLBACK(_cr_popover_unmap_cb), data);
+    g_signal_connect(popover, "destroy", G_CALLBACK(_cr_popover_destroy_cb), data);
+    g_signal_connect_after(popover, "size-allocate", G_CALLBACK(_cr_popover_allocate_cb), data);
+    g_signal_connect_object(parent, "size-allocate", G_CALLBACK(_cr_popover_anchor_allocate_cb), popover, (GConnectFlags)0);
+    if (window) _cr_input_install_popover(popover, window);
+#endif
+    return (__bridge_retained void *)p;
+}
+
+void _crb_popover_destroy(CRPopoverPeer peer) {
+    _CRGtkPopover *p = (__bridge_transfer _CRGtkPopover *)peer;
+    GtkWidget *popover = p->popover;
+    p->popover = NULL;
+    p->retryPending = NO;
+    if (!popover) return;
+    _CRDisconnectWidgetSignals(popover, (__bridge void *)p);
+    g_object_set_data(G_OBJECT(popover), "cr-nspopover-object", NULL);
+    _cr_gtk_set_child(popover, NULL);
+    _cr_gtk_popover_destroy(popover);
+}
+
+void _crb_popover_release(CRPopoverPeer peer) {
+    (void)CFBridgingRelease(peer);
+}
+
+CRViewPeer _crb_popover_anchor(CRPopoverPeer peer) {
+    GtkWidget *popover = _cr_popover_of(peer)->popover;
+    return popover ? _cr_gtk_popover_relative_to(popover) : NULL;
+}
+
+void _crb_popover_set_content(CRPopoverPeer peer, CRViewPeer content) {
+    _cr_gtk_set_child(_cr_popover_of(peer)->popover, (GtkWidget *)content);
+}
+
+void _crb_popover_set_modal(CRPopoverPeer peer, BOOL modal) {
+    _cr_gtk_popover_set_modal(_cr_popover_of(peer)->popover, modal);
+}
+
+void _crb_popover_set_animates(CRPopoverPeer peer, BOOL animates) {
+#if CR_GTK == 3
+    g_object_set(_cr_popover_of(peer)->popover, "transitions-enabled", animates ? TRUE : FALSE, NULL); /* the setter is deprecated */
+#else
+    (void)peer; (void)animates;
+#endif
+}
+
+void _crb_popover_set_side(CRPopoverPeer peer, CRPopoverSide side) {
+    GtkPositionType pos = GTK_POS_BOTTOM;
+    if (side == CRPopoverSideLeft) pos = GTK_POS_LEFT;
+    else if (side == CRPopoverSideRight) pos = GTK_POS_RIGHT;
+    else if (side == CRPopoverSideTop) pos = GTK_POS_TOP;
+    gtk_popover_set_position(GTK_POPOVER(_cr_popover_of(peer)->popover), pos);
+}
+
+void _crb_popover_point_at(CRPopoverPeer peer, int x, int y, int width, int height) {
+    _CRGtkPopover *p = _cr_popover_of(peer);
+    GdkRectangle rect = { x, y, width, height };
+    gtk_popover_set_pointing_to(GTK_POPOVER(p->popover), &rect);
+    p->pointingRect = rect;
+#if CR_GTK == 3
+    p->fitPending = YES;
+#endif
+}
+
+void _crb_popover_popup(CRPopoverPeer peer) {
+    _CRGtkPopover *p = _cr_popover_of(peer);
+    p->retriedAtCentre = NO;
+    p->retryPending = NO;
+    _cr_popover_gtk_popup(p);
+}
+
+void _crb_popover_popdown(CRPopoverPeer peer) {
+    _CRGtkPopover *p = _cr_popover_of(peer);
+    p->retryPending = NO;
+    if (!p->popover) return;
+#if CR_GTK == 3
+    /* closed by the app: at once, no fade out (one which is still fading when the popover is shown again would
+       close it again); the user's dismissal fades as GTK does it */
+    gboolean transitions = FALSE;
+    g_object_get(p->popover, "transitions-enabled", &transitions, NULL);
+    g_object_set(p->popover, "transitions-enabled", FALSE, NULL);
+    gtk_popover_popdown(GTK_POPOVER(p->popover));
+    g_object_set(p->popover, "transitions-enabled", transitions, NULL);
+#else
+    gtk_popover_popdown(GTK_POPOVER(p->popover));
+#endif
+}
+
+void _crb_popover_after_close(CRPopoverPeer peer) {
+#if CR_GTK == 3
+    /* closed because its window is hidden: make sure it does not come back with the window */
+    GtkWidget *popover = _cr_popover_of(peer)->popover;
+    if (popover && gtk_widget_get_visible(popover)) gtk_popover_popdown(GTK_POPOVER(popover));
+#else
+    (void)peer;
+#endif
+}
