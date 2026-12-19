@@ -55,7 +55,7 @@ flag; follow the flags down the tree to find it.
 
 ## Where it lives
 
-- `ApeKitten/AppKit/NSAppKitCompat.m`: `CRDebugDumpWidgetTrees()` and `_CRDebugInstall()`
+- `ApeKitten/AppKit/gtk/CRDebug.m`: `CRDebugDumpWidgetTrees()` and `_crb_app_debug_install()`
   (called once from `-[NSApplication run]`).
 - `ApeKitten/AppKit/gtk/CRView.m`: the GTK widget of an `NSView` is given the Objective-C class name with
   `gtk_widget_set_name()`, which is what the dump prints in `<...>`.

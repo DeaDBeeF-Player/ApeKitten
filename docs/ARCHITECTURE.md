@@ -37,6 +37,11 @@ ApeKitten/
                           controls: state, target/action and behaviour (NSTextField.m also the secure and search
                           fields and the combo box), over a peer per control kind (_CRControls.h); no toolkit
                           header or type
+    NSPopUpButton.m       the popup button: titles, selection and action, over its peer (_CRControls.h); no toolkit
+                          header or type
+    NSMenu.m NSToolbar.m  menus and toolbars: the menu model, which items are shown, their titles, where a context menu
+                          opens (_CRMenus.h); toolbar items, the view which lays them out, the selection (_CRToolbar.h);
+                          validation and key equivalents of items are in _CRKeyEquivalents.m; no toolkit header or type
     NSImage.m _CRImageCache.m _CRBuiltinImages.m NSBitmapImageRep.m NSAppearance.m
                           images: the model, loading, drawing and template tinting, the bitmap cache of PDF and
                           handler images, the built-in system images drawn with CG (_CRImage.h); the appearance
@@ -69,7 +74,8 @@ ApeKitten/
                           _crb_alert.h (show an alert, natively or in a sheet's window),
                           _crb_drawing.h (painting beyond CG*), _crb_text.h (fonts and text), _crb_theme.h (the
                           colours and font of the desktop's theme), _crb_control.h (the peers of the controls, the
-                          Edit menu's actions on text, table cells), _crb_image.h (decode pictures, reach their pixels)
+                          Edit menu's actions on text, table cells), _crb_image.h (decode pictures, reach their pixels),
+                          _crb_menu.h (show a context menu), _crb_toolbar.h (the looks of the toolbar's widgets)
     gtk/                  _cr_gtk.h (GTK3/GTK4 wrappers), _cr_backend.h (the per-backend interface), CREvents.m and
                           _cr_events_gtk.h (the GTK side of the events, the same for both versions), CRViewLayout.m
                           (the GTK side of the layout, also for both), CRView.m (the GTK side of the views: the peer,
@@ -78,7 +84,9 @@ ApeKitten/
                           (GTK start, default style, the GLib main loop, signals), CRAlert.m, CRAbout.m (the About
                           panel), CRControl.m (the peers of controls: font, buttons, slider, spinner, separator, image
                           view), CRTextField.m (labels, entries, search entries, table cell editing, edit actions),
-                          CRImage.m (decoding with GdkPixbuf, pixels, GtkImage widgets of an NSImage)
+                          CRImage.m (decoding with GdkPixbuf, pixels, GtkImage widgets of an NSImage), CRMenu.m (GMenu
+                          from the menu model, the menu bar, context menus), CRToolbar.m (style classes and pictures of
+                          the toolbar's widgets), CRDebug.m (the widget tree dump)
     gtk3/                 CRViewWidget.m, CRInput.m (input router), CRDnd.m (drag and drop); compiled for GTK=3
     gtk4/                 CRViewWidget.m, CRViewInput.m (per-view event controllers), CRViewDnd.m (drag and drop);
                           compiled for GTK=4

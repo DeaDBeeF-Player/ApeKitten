@@ -91,7 +91,7 @@ BOOL _CRApplicationTerminateSignal(void) {
 }
 
 - (void)run {
-    _CRDebugInstall();
+    _crb_app_debug_install();
     g_inRun = YES;
     id<NSApplicationDelegate> del = self.delegate;
     if (del && [del respondsToSelector:@selector(applicationWillFinishLaunching:)]) {

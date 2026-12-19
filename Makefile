@@ -131,6 +131,12 @@ CORE_OBJS := \
 	$(BUILD_DIR)/NSProgressIndicator.o \
 	$(BUILD_DIR)/NSImageView.o \
 	$(BUILD_DIR)/NSBox.o \
+	$(BUILD_DIR)/NSPopUpButton.o \
+	$(BUILD_DIR)/NSMenu.o \
+	$(BUILD_DIR)/NSToolbar.o \
+	$(BUILD_DIR)/CRMenu.o \
+	$(BUILD_DIR)/CRToolbar.o \
+	$(BUILD_DIR)/CRDebug.o \
 	$(BUILD_DIR)/NSImage.o \
 	$(BUILD_DIR)/_CRImageCache.o \
 	$(BUILD_DIR)/_CRBuiltinImages.o \
@@ -476,6 +482,25 @@ $(BUILD_DIR)/CRTextField.o: ApeKitten/AppKit/gtk/CRTextField.m | $(BUILD_DIR)
 
 $(BUILD_DIR)/CRImage.o: ApeKitten/AppKit/gtk/CRImage.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/CRMenu.o: ApeKitten/AppKit/gtk/CRMenu.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/CRToolbar.o: ApeKitten/AppKit/gtk/CRToolbar.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/CRDebug.o: ApeKitten/AppKit/gtk/CRDebug.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+
+# The shared menus, toolbar and popup button: no GTK flags
+$(BUILD_DIR)/NSMenu.o: ApeKitten/AppKit/NSMenu.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSToolbar.o: ApeKitten/AppKit/NSToolbar.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSPopUpButton.o: ApeKitten/AppKit/NSPopUpButton.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
 
 # The shared controls and images: no GTK flags
 $(BUILD_DIR)/NSControl.o: ApeKitten/AppKit/NSControl.m | $(BUILD_DIR)

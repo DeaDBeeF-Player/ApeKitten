@@ -24,6 +24,6 @@ extern void _crb_app_stop(void);
 /* The standard About panel, with the options of -orderFrontStandardAboutPanelWithOptions: */
 extern void _crb_app_show_about_panel(NSDictionary *_Nullable options);
 /* Debugging aids (docs/DEBUGGING.md), at the start of -run */
-extern void _CRDebugInstall(void);
+extern void _crb_app_debug_install(void);
 
 #endif /* APEKITTEN_CRB_APP_H */

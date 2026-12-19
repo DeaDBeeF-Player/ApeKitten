@@ -54,6 +54,19 @@ extern void _crb_check_set_on(CRViewPeer peer, BOOL radio, BOOL on, BOOL notify)
 /* The radio button joins the exclusive group of `leader`; NULL: it leaves its group */
 extern void _crb_radio_join(CRViewPeer peer, CRViewPeer _Nullable leader);
 
+/* --- Popup button: a list of titles of which one is shown. The user's choice calls
+   -[NSPopUpButton _peerSelectionChanged] (changes made by the program may call it too, the button tells them apart).
+   --- */
+
+extern CRViewPeer _crb_popup_create(void *view);
+/* -1 for none */
+extern NSInteger _crb_popup_selected(CRViewPeer peer);
+/* first: the list was empty before; the item becomes the selected one */
+extern void _crb_popup_add(CRViewPeer peer, NSString *title, BOOL first);
+/* count: how many items there are */
+extern void _crb_popup_remove_all(CRViewPeer peer, NSUInteger count);
+extern void _crb_popup_select(CRViewPeer peer, NSInteger index);
+
 /* --- Slider. The user's changes call -[NSSlider _peerValueChanged]; scrolling over it calls -scrollWheel: and does
    not move the slider by itself. --- */
 

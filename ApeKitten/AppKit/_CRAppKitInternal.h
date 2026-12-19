@@ -28,7 +28,6 @@ extern GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTarg
 /* A GtkImage showing an NSImage, or NULL (pixelSize 0: the size of the picture) */
 extern GtkWidget *_cr_image_widget_for_nsimage(NSImage *image, int pixelSize);
 extern GtkWidget *_cr_trimmed_image_widget_for_nsimage(NSImage *image, int size, NSColor *tint);
-extern GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *retainedItems);
 extern void _CRDisconnectWidgetSignals(GtkWidget *widget, gpointer data);
 extern void _CRDisconnectWidgetTreeSignals(GtkWidget *widget, gpointer data);
 
@@ -89,9 +88,8 @@ extern BOOL _CRCellListEditsOnReturn(GtkWidget *list);
    to the view's -rightMouseDown: */
 extern void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget);
 
-/* Debugging aids, see docs/DEBUGGING.md */
+/* Debugging aid, see docs/DEBUGGING.md (gtk/CRDebug.m) */
 extern void CRDebugDumpWidgetTrees(void);
-extern void _CRDebugInstall(void);
 
 /* The view itself (the tree, coordinates, the parts shared with other backends) is in _CRView.h */
 

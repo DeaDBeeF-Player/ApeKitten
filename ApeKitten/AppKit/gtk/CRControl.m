@@ -4,7 +4,7 @@
  */
 
 /* The peers of the controls on GTK (backend/_crb_control.h), the same for both versions: the font and sensitivity of
-   any control, buttons, sliders, the spinner, the box's separator and the image view. Text fields are in
+   any control, buttons, popup buttons, sliders, the spinner, the box's separator and the image view. Text fields are in
    CRTextField.m. */
 
 #import "../_CRAppKitInternal.h"
@@ -172,6 +172,111 @@ void _crb_radio_join(CRViewPeer peer, CRViewPeer leader) {
     _cr_gtk_radio_join(peer, leader);
     g_signal_handlers_unblock_matched(peer, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (gpointer)_cr_button_clicked_cb, NULL);
 }
+
+/* --- Popup button: a GtkDropDown on GTK 4; on GTK 3 a GtkComboBoxText (its list is a GtkMenu, opened by click or keys,
+   closed by Escape or a choice; it sizes itself to the longest item). The solver gets its baseline from
+   _cr_popup_list_baseline (_cr_gtk.h), as the combo box reports none. --- */
+
+#if CR_GTK == 4
+static void _cr_dropdown_selected_cb(GObject *obj, GParamSpec *pspec, gpointer user_data) {
+    (void)obj; (void)pspec;
+    [(__bridge NSPopUpButton *)user_data _peerSelectionChanged];
+}
+
+static void _cr_dropdown_btn_setup(GtkSignalListItemFactory *f, GtkListItem *item, gpointer ud) {
+    (void)f; (void)ud;
+    GtkWidget *lbl = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+    gtk_label_set_ellipsize(GTK_LABEL(lbl), PANGO_ELLIPSIZE_END);
+    gtk_widget_set_hexpand(lbl, TRUE);
+    gtk_list_item_set_child(item, lbl);
+}
+
+static void _cr_dropdown_list_setup(GtkSignalListItemFactory *f, GtkListItem *item, gpointer ud) {
+    (void)f; (void)ud;
+    GtkWidget *lbl = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+    gtk_list_item_set_child(item, lbl);
+}
+
+static void _cr_dropdown_item_bind(GtkSignalListItemFactory *f, GtkListItem *item, gpointer ud) {
+    (void)f; (void)ud;
+    GtkWidget *lbl = gtk_list_item_get_child(item);
+    GtkStringObject *so = GTK_STRING_OBJECT(gtk_list_item_get_item(item));
+    if (GTK_IS_LABEL(lbl) && so) {
+        gtk_label_set_text(GTK_LABEL(lbl), gtk_string_object_get_string(so));
+    }
+}
+
+static GtkStringList *_cr_dropdown_strings(CRViewPeer peer) {
+    return GTK_STRING_LIST(gtk_drop_down_get_model(GTK_DROP_DOWN(peer)));
+}
+
+CRViewPeer _crb_popup_create(void *view) {
+    GtkStringList *strings = gtk_string_list_new(NULL);
+    GtkWidget *dd = gtk_drop_down_new(G_LIST_MODEL(strings), NULL);
+    GtkListItemFactory *btnFactory = gtk_signal_list_item_factory_new();
+    g_signal_connect(btnFactory, "setup", G_CALLBACK(_cr_dropdown_btn_setup), NULL);
+    g_signal_connect(btnFactory, "bind", G_CALLBACK(_cr_dropdown_item_bind), NULL);
+    gtk_drop_down_set_factory(GTK_DROP_DOWN(dd), btnFactory);
+    g_object_unref(btnFactory);
+    GtkListItemFactory *listFactory = gtk_signal_list_item_factory_new();
+    g_signal_connect(listFactory, "setup", G_CALLBACK(_cr_dropdown_list_setup), NULL);
+    g_signal_connect(listFactory, "bind", G_CALLBACK(_cr_dropdown_item_bind), NULL);
+    gtk_drop_down_set_list_factory(GTK_DROP_DOWN(dd), listFactory);
+    g_object_unref(listFactory);
+    g_signal_connect(dd, "notify::selected", G_CALLBACK(_cr_dropdown_selected_cb), view);
+    return dd;
+}
+
+NSInteger _crb_popup_selected(CRViewPeer peer) {
+    guint idx = gtk_drop_down_get_selected(GTK_DROP_DOWN(peer));
+    return idx == GTK_INVALID_LIST_POSITION ? -1 : (NSInteger)idx;
+}
+
+void _crb_popup_add(CRViewPeer peer, NSString *title, BOOL first) {
+    (void)first; /* a GtkDropDown selects its first item by itself */
+    gtk_string_list_append(_cr_dropdown_strings(peer), [title UTF8String]);
+}
+
+void _crb_popup_remove_all(CRViewPeer peer, NSUInteger count) {
+    gtk_string_list_splice(_cr_dropdown_strings(peer), 0, (guint)count, NULL);
+}
+
+void _crb_popup_select(CRViewPeer peer, NSInteger index) {
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(peer), (guint)index);
+}
+#else
+static void _cr_combo_changed_cb(GtkComboBox *combo, gpointer user_data) {
+    (void)combo;
+    [(__bridge NSPopUpButton *)user_data _peerSelectionChanged];
+}
+
+CRViewPeer _crb_popup_create(void *view) {
+    GtkWidget *combo = gtk_combo_box_text_new();
+    g_signal_connect(combo, "changed", G_CALLBACK(_cr_combo_changed_cb), view);
+    return combo;
+}
+
+NSInteger _crb_popup_selected(CRViewPeer peer) {
+    return (NSInteger)gtk_combo_box_get_active(GTK_COMBO_BOX(peer)); /* -1 for none */
+}
+
+void _crb_popup_add(CRViewPeer peer, NSString *title, BOOL first) {
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(peer), [title UTF8String]);
+    /* a GtkDropDown selects its first item by itself, a combo box does not */
+    if (first) gtk_combo_box_set_active(GTK_COMBO_BOX(peer), 0);
+}
+
+void _crb_popup_remove_all(CRViewPeer peer, NSUInteger count) {
+    (void)count;
+    gtk_combo_box_text_remove_all(GTK_COMBO_BOX_TEXT(peer));
+}
+
+void _crb_popup_select(CRViewPeer peer, NSInteger index) {
+    gtk_combo_box_set_active(GTK_COMBO_BOX(peer), (gint)index);
+}
+#endif
 
 /* --- Slider --- */
 

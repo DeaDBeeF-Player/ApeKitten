@@ -31,6 +31,10 @@
 - (void)_peerClicked;
 @end
 
+@interface NSPopUpButton (CRPeerEvents)
+- (void)_peerSelectionChanged;
+@end
+
 @interface NSSlider (CRPeerEvents)
 - (void)_peerValueChanged;
 @end

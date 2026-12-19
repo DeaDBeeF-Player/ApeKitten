@@ -12,6 +12,7 @@
  */
 
 #import "../_CRAppKitInternal.h"
+#import "../_CRToolbar.h"
 
 extern void _CRApplyThemeClass(GtkWidget *window);
 
@@ -431,7 +432,8 @@ void _crb_window_set_chrome(CRWindowPeer peer, NSMenu *menu, NSToolbar *toolbar,
 
     [toolbarItems removeAllObjects];
     if (toolbar) {
-        s->toolbarWidget = _CRToolbarCreateWidget(toolbar, toolbarItems);
+        NSView *bar = _CRToolbarCreateView(toolbar, toolbarItems);
+        s->toolbarWidget = bar ? (GtkWidget *)[bar _peer] : NULL;
         if (s->toolbarWidget) {
             _cr_gtk_set_visible(s->toolbarWidget, toolbar.visible ? TRUE : FALSE);
             _cr_gtk_box_append(s->rootBox, s->toolbarWidget);

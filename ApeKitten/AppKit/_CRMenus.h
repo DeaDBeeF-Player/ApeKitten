@@ -1,0 +1,32 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * _CRMenus.h: what the shared menu code (NSMenu.m) offers to the backend, which builds the native menus from the model.
+ * No toolkit header and no toolkit type here: what the code needs from the toolkit is in backend/_crb_menu.h. The
+ * validation, action and key equivalent of a single item are in _CREvents.h.
+ */
+#ifndef APEKITTEN_CRMENUS_H
+#define APEKITTEN_CRMENUS_H
+
+#import <AppKit/AppKit.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+/* The items a menu shows, for a backend which builds it: asks the delegate to update the menu, then calls the block for
+   every item which is neither hidden nor unavailable, in order. The separators are not passed on: startsGroup is YES for
+   the first item after one, when items came before it. Submenus are not walked, the backend calls this for them. */
+extern void _CRMenuEnumerate(NSMenu *menu, void (^block)(NSMenuItem *item, BOOL startsGroup));
+/* The label of an item of menu which opens a submenu */
+extern NSString *_CRMenuSubmenuTitle(NSMenu *menu, NSMenuItem *item);
+
+/* Around bringing a menu which is already built up to date: asks the delegates of the menu and of its submenus (menu may
+   be nil) and, until _CRMenuRefreshEnd, a change of an item does not rebuild the menu bars */
+extern void _CRMenuRefreshBegin(NSMenu *_Nullable menu);
+extern void _CRMenuRefreshEnd(void);
+
+NS_ASSUME_NONNULL_END
+
+#endif /* APEKITTEN_CRMENUS_H */
