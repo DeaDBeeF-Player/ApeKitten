@@ -109,6 +109,10 @@ CORE_OBJS := \
 	$(BUILD_DIR)/_CREventDispatch.o \
 	$(BUILD_DIR)/_CRKeyEquivalents.o \
 	$(BUILD_DIR)/CREvents.o \
+	$(BUILD_DIR)/NSLayoutConstraint.o \
+	$(BUILD_DIR)/NSViewLayout.o \
+	$(BUILD_DIR)/NSStackView.o \
+	$(BUILD_DIR)/CRViewLayout.o \
 	$(BUILD_DIR)/pdficon.o \
 	$(BUILD_DIR)/pdficon_content.o \
 	$(BUILD_DIR)/pdficon_flate.o \
@@ -390,6 +394,20 @@ $(BUILD_DIR)/_CRKeyEquivalents.o: ApeKitten/AppKit/_CRKeyEquivalents.m | $(BUILD
 
 # The GTK side of it, the same file for both versions
 $(BUILD_DIR)/CREvents.o: ApeKitten/AppKit/gtk/CREvents.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+
+# The shared layout code, also without GTK flags
+$(BUILD_DIR)/NSLayoutConstraint.o: ApeKitten/AppKit/NSLayoutConstraint.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSViewLayout.o: ApeKitten/AppKit/NSViewLayout.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSStackView.o: ApeKitten/AppKit/NSStackView.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+# The GTK side of it
+$(BUILD_DIR)/CRViewLayout.o: ApeKitten/AppKit/gtk/CRViewLayout.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
 # The PDF icon parser (plain C, no GTK; needs zlib for Flate, see -lz in GTK_LIBS)

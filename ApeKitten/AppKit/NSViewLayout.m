@@ -1,0 +1,945 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * The layout of views: the constraint solver over a view tree, autoresizing masks, intrinsic and fitting sizes. The
+ * widgets are reached through the _crb_ functions of backend/_crb_layout.h; the backend's measure and allocate
+ * callbacks call the _CRViewLayout* functions here.
+ */
+
+#import "_CRViewLayout.h"
+#define CR_CASSOWARY_IMPLEMENTATION
+#import "CRCassowary.h"
+#import <objc/runtime.h>
+#import <stdio.h>
+#import <stdlib.h>
+#import <string.h>
+#import <math.h>
+
+/* A view which is laid out as the root of its tree: not in a view's widget whose solver includes it */
+static BOOL _cr_peer_is_al_root(CRViewPeer peer) {
+    if (!peer) return NO;
+    CRViewPeer parent = _crb_view_parent(peer);
+    if (!parent || !_crb_view_hosts_subviews(parent)) return YES;
+    return _crb_view_has_custom_layout(parent);
+}
+
+/* --- Unified Tree-Wide Cassowary Auto Layout Engine --- */
+
+typedef struct {
+    NSView * __unsafe_unretained view;
+    int parentIdx;
+    cr_var_t vL, vT, vW, vH;
+    BOOL isLeaf;
+    BOOL isWrapping;
+    BOOL hasIntrinsicW;
+    BOOL hasIntrinsicH;
+    int minW, natW, minH, natH;
+    cr_cons_t cMinH, cCrH, cHugH;
+    BOOL hasExplicitX;
+    BOOL hasExplicitY;
+    BOOL hasExplicitW; // a width constraint of its own (not a position)
+    BOOL hasExplicitH;
+    BOOL inContainer;
+    BOOL visible;
+    cr_var_t vBase; // first text baseline, made on demand; 0 when there is none
+} _CRLayoutNode;
+
+struct _CRLayoutSolveCtx {
+    cr_solver_t *solver;
+    _CRLayoutNode *nodes;
+    int count;
+    int cap;
+    BOOL isMeasure;
+};
+
+static int _cr_layout_ctx_find(_CRLayoutSolveCtx *ctx, NSView *view) {
+    for (int i = 0; i < ctx->count; i++) {
+        if (ctx->nodes[i].view == view) return i;
+    }
+    return -1;
+}
+
+void _cr_layout_ctx_get_vars(_CRLayoutSolveCtx *ctx, NSView *view,
+                             uint32_t *outL, uint32_t *outT, uint32_t *outW, uint32_t *outH) {
+    int idx = _cr_layout_ctx_find(ctx, view);
+    if (idx < 0) {
+        if (outL) *outL = 0;
+        if (outT) *outT = 0;
+        if (outW) *outW = 0;
+        if (outH) *outH = 0;
+        return;
+    }
+    if (outL) *outL = ctx->nodes[idx].vL;
+    if (outT) *outT = ctx->nodes[idx].vT;
+    if (outW) *outW = ctx->nodes[idx].vW;
+    if (outH) *outH = ctx->nodes[idx].vH;
+}
+
+uint32_t _cr_layout_ctx_new_var(_CRLayoutSolveCtx *ctx) {
+    return cr_var_new(ctx->solver);
+}
+
+int _cr_layout_ctx_add_eq(_CRLayoutSolveCtx *ctx,
+                          const uint32_t *vars, const double *coeffs, int n,
+                          double constant, int rel, double priority) {
+    if (n <= 0 || n > 16) return -1;
+    cr_term_t terms[16];
+    for (int i = 0; i < n; i++) {
+        terms[i].var = vars[i];
+        terms[i].coeff = coeffs[i];
+    }
+    cr_rel_t r = rel < 0 ? CR_LE : (rel > 0 ? CR_GE : CR_EQ);
+    return cr_add_constraint(ctx->solver, terms, n, constant, r, priority, NULL);
+}
+
+/* The variable holding the first text baseline of a view, or 0 when neither the view nor a descendant has
+   one. A container takes the baseline of its first subview that has one. */
+uint32_t _cr_layout_ctx_baseline_var(_CRLayoutSolveCtx *ctx, NSView *view) {
+    int idx = _cr_layout_ctx_find(ctx, view);
+    if (idx < 0 || !ctx->nodes[idx].visible) return 0;
+    _CRLayoutNode *nd = &ctx->nodes[idx];
+    if (nd->vBase) return nd->vBase;
+
+    int natH = 0, natBase = -1;
+    CRViewPeer peer = [view _peer];
+    if (peer) _crb_view_measure_baseline(peer, &natH, &natBase);
+    if (natBase >= 0) {
+        nd->vBase = cr_var_new(ctx->solver);
+        /* Controls centre their text in extra height. The height of a wrapping label depends on its width,
+           so there the offset is taken from the top. */
+        double heightShare = nd->isWrapping ? 0.0 : 0.5;
+        cr_term_t terms[3] = { { nd->vBase, 1.0 }, { nd->vT, -1.0 }, { nd->vH, -heightShare } };
+        cr_add_constraint(ctx->solver, terms, 3, -((double)natBase - heightShare * (double)natH), CR_EQ,
+                          CR_REQUIRED, NULL);
+        return nd->vBase;
+    }
+
+    for (NSView *sub in view.subviews) {
+        cr_var_t base = _cr_layout_ctx_baseline_var(ctx, sub);
+        if (base) {
+            nd->vBase = base;
+            break;
+        }
+    }
+    return nd->vBase;
+}
+
+static int _cr_ctx_add_node(_CRLayoutSolveCtx *ctx, NSView *view, int parentIdx, BOOL inContainer) {
+    if (ctx->count == ctx->cap) {
+        int ncap = ctx->cap ? ctx->cap * 2 : 32;
+        _CRLayoutNode *nn = (_CRLayoutNode *)realloc(ctx->nodes, (size_t)ncap * sizeof(_CRLayoutNode));
+        if (!nn) return -1;
+        ctx->nodes = nn;
+        ctx->cap = ncap;
+    }
+    int idx = ctx->count++;
+    _CRLayoutNode *nd = &ctx->nodes[idx];
+    memset(nd, 0, sizeof(*nd));
+    nd->view = view;
+    nd->parentIdx = parentIdx;
+    nd->vL = cr_var_new(ctx->solver);
+    nd->vT = cr_var_new(ctx->solver);
+    nd->vW = cr_var_new(ctx->solver);
+    nd->vH = cr_var_new(ctx->solver);
+    nd->inContainer = inContainer;
+    nd->visible = !view->_hidden;
+
+    /* Dimensions are always >= 0 */
+    cr_term_t tw = { nd->vW, 1.0 };
+    cr_term_t th = { nd->vH, 1.0 };
+    cr_add_constraint(ctx->solver, &tw, 1, 0.0, CR_GE, CR_REQUIRED, NULL);
+    cr_add_constraint(ctx->solver, &th, 1, 0.0, CR_GE, CR_REQUIRED, NULL);
+
+    CRViewPeer peer = [view _peer];
+    BOOL isContainer = _crb_view_hosts_subviews(peer) && !_crb_view_has_custom_layout(peer);
+    BOOL isStackOrGrid = [view isKindOfClass:[NSStackView class]] || [view isKindOfClass:[NSGridView class]];
+    if (isContainer && (view->_subviews.count > 0 || isStackOrGrid)) {
+        nd->isLeaf = NO;
+        for (NSView *sub in view->_subviews) {
+            _cr_ctx_add_node(ctx, sub, idx, isStackOrGrid);
+        }
+    } else {
+        nd->isLeaf = YES;
+    }
+    return idx;
+}
+
+static void _cr_ctx_measure_leaf(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
+    NSView *v = nd->view;
+    CRViewPeer peer = [v _peer];
+    if (!peer) return;
+
+    NSSize intrinsic = [v intrinsicContentSize];
+    BOOL hasW = (intrinsic.width != NSViewNoIntrinsicMetric && intrinsic.width >= 0.0);
+    BOOL hasH = (intrinsic.height != NSViewNoIntrinsicMetric && intrinsic.height >= 0.0);
+    int minW = hasW ? (int)ceil(intrinsic.width) : 0;
+    int natW = minW;
+    int minH = hasH ? (int)ceil(intrinsic.height) : 0;
+    int natH = minH;
+
+    if (!hasW || !hasH) {
+        if ([v isKindOfClass:[NSScrollView class]] ||
+            [v isKindOfClass:[NSSplitView class]] ||
+            [v isKindOfClass:[NSImageView class]]) {
+            /* Stretchy containers / image views have no intrinsic size */
+        } else if ([v isKindOfClass:[NSBox class]]) {
+            if (!hasW) { hasW = YES; minW = natW = 1; }
+            if (!hasH) { hasH = YES; minH = natH = 2; }
+        } else if ([v isKindOfClass:[NSProgressIndicator class]]) {
+            if (!hasW) { hasW = YES; minW = natW = 32; }
+            if (!hasH) { hasH = YES; minH = natH = 32; }
+        } else if ([v isKindOfClass:[NSSlider class]]) {
+            int gMinW = 0, gNatW = 0, gMinH = 0, gNatH = 0;
+            _crb_view_measure(peer, NO, -1, &gMinW, &gNatW);
+            _crb_view_measure(peer, YES, -1, &gMinH, &gNatH);
+            if ([(NSSlider *)v isVertical]) {
+                if (!hasW) { hasW = YES; minW = gMinW; natW = gNatW > gMinW ? gNatW : gMinW; }
+                if (!hasH) { minH = gMinH; natH = 0; }
+            } else {
+                if (!hasW) { minW = gMinW; natW = 0; }
+                if (!hasH) { hasH = YES; minH = gMinH; natH = gNatH > gMinH ? gNatH : gMinH; }
+            }
+        } else if ([v isKindOfClass:[NSTabView class]]) {
+            /* NSTabView enforces its tab pages' minimum size, but stretches freely to fill
+               available space (never hugging against sibling buttons/controls). */
+            int gMinW = 0, gNatW = 0, gMinH = 0, gNatH = 0;
+            _crb_view_measure(peer, NO, -1, &gMinW, &gNatW);
+            _crb_view_measure(peer, YES, -1, &gMinH, &gNatH);
+            if (!hasW) { minW = gMinW; natW = 0; }
+            if (!hasH) { minH = gMinH; natH = 0; }
+        } else if (!_crb_view_hosts_subviews(peer)) {
+            int gMinW = 0, gNatW = 0, gMinH = 0, gNatH = 0;
+            _crb_view_measure(peer, NO, -1, &gMinW, &gNatW);
+            _crb_view_measure(peer, YES, -1, &gMinH, &gNatH);
+            if (!hasW) {
+                hasW = (gNatW > 0 || gMinW > 0);
+                minW = gMinW;
+                natW = gNatW > gMinW ? gNatW : gMinW;
+                int textW = [v isKindOfClass:[NSTextField class]] ? [(NSTextField *)v _staticTextWidth] : -1;
+                if (textW >= 0) {
+                    natW = textW;
+                    if (minW > natW) minW = natW;
+                }
+            }
+            if (!hasH) {
+                hasH = (gNatH > 0 || gMinH > 0);
+                minH = gMinH;
+                natH = gNatH > gMinH ? gNatH : gMinH;
+            }
+            if (_crb_view_height_depends_on_width(peer)) {
+                nd->isWrapping = YES;
+            }
+        }
+    }
+
+    nd->hasIntrinsicW = hasW;
+    nd->hasIntrinsicH = hasH;
+    nd->minW = minW;
+    nd->natW = natW;
+    nd->minH = minH;
+    nd->natH = natH;
+
+    double crH = (double)v->_compressionResistanceH;
+    double hugH = (double)v->_huggingH;
+    double crV = (double)v->_compressionResistanceV;
+    double hugV = (double)v->_huggingV;
+    if (crH >= CR_REQUIRED) crH = 999.0;
+    if (hugH >= CR_REQUIRED) hugH = 999.0;
+    if (crV >= CR_REQUIRED) crV = 999.0;
+    if (hugV >= CR_REQUIRED) hugV = 999.0;
+
+    cr_term_t tw = { nd->vW, 1.0 };
+    cr_term_t th = { nd->vH, 1.0 };
+
+    if (minW > 0) {
+        double minPri = (crH >= 250.0) ? 900.0 : crH;
+        cr_add_constraint(ctx->solver, &tw, 1, -(double)minW, CR_GE, minPri, NULL);
+    }
+    if (hasW && natW > 0) {
+        cr_add_constraint(ctx->solver, &tw, 1, -(double)natW, CR_GE, crH, NULL);
+        cr_add_constraint(ctx->solver, &tw, 1, -(double)natW, CR_LE, hugH, NULL);
+    }
+
+    if (minH > 0) {
+        double minPri = (crV >= 250.0) ? 900.0 : crV;
+        cr_add_constraint(ctx->solver, &th, 1, -(double)minH, CR_GE, minPri, &nd->cMinH);
+    }
+    if (hasH && natH > 0) {
+        cr_add_constraint(ctx->solver, &th, 1, -(double)natH, CR_GE, crV, &nd->cCrH);
+        cr_add_constraint(ctx->solver, &th, 1, -(double)natH, CR_LE, hugV, &nd->cHugH);
+    }
+}
+
+static void _cr_anchor_terms(const _CRLayoutNode *nd, _CRAnchorKind kind, double scale,
+                             cr_term_t *terms, int *nt) {
+    switch (kind) {
+        case _CRAnchorLeading:
+            terms[(*nt)++] = (cr_term_t){ nd->vL, scale };
+            break;
+        case _CRAnchorTrailing:
+            terms[(*nt)++] = (cr_term_t){ nd->vL, scale };
+            terms[(*nt)++] = (cr_term_t){ nd->vW, scale };
+            break;
+        case _CRAnchorTop:
+            terms[(*nt)++] = (cr_term_t){ nd->vT, scale };
+            break;
+        case _CRAnchorBottom:
+            terms[(*nt)++] = (cr_term_t){ nd->vT, scale };
+            terms[(*nt)++] = (cr_term_t){ nd->vH, scale };
+            break;
+        case _CRAnchorCenterX:
+            terms[(*nt)++] = (cr_term_t){ nd->vL, scale };
+            terms[(*nt)++] = (cr_term_t){ nd->vW, scale * 0.5 };
+            break;
+        case _CRAnchorFirstBaseline:
+            if (nd->vBase) {
+                terms[(*nt)++] = (cr_term_t){ nd->vBase, scale };
+                break;
+            }
+            /* no text in this view: its centre */
+            /* fallthrough */
+        case _CRAnchorCenterY:
+            terms[(*nt)++] = (cr_term_t){ nd->vT, scale };
+            terms[(*nt)++] = (cr_term_t){ nd->vH, scale * 0.5 };
+            break;
+        case _CRAnchorWidth:
+            terms[(*nt)++] = (cr_term_t){ nd->vW, scale };
+            break;
+        case _CRAnchorHeight:
+            terms[(*nt)++] = (cr_term_t){ nd->vH, scale };
+            break;
+    }
+}
+
+static BOOL _cr_anchor_is_x(_CRAnchorKind kind) {
+    return kind == _CRAnchorLeading || kind == _CRAnchorTrailing ||
+           kind == _CRAnchorCenterX || kind == _CRAnchorWidth;
+}
+
+static void _cr_ctx_emit_autoresizing(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
+    if (nd->parentIdx < 0) return;
+    _CRLayoutNode *pnd = &ctx->nodes[nd->parentIdx];
+    NSView *v = nd->view;
+    NSView *p = pnd->view;
+    NSRect f = v->_designFrame;
+    if (f.size.width <= 0.0 && f.size.height <= 0.0) return;
+
+    NSSize base = p->_designFrame.size;
+    NSUInteger m = v.autoresizingMask;
+
+    if (!nd->hasExplicitX) {
+        int nx = ((m & NSViewMinXMargin) ? 1 : 0) + ((m & NSViewWidthSizable) ? 1 : 0) + ((m & NSViewMaxXMargin) ? 1 : 0);
+        double kMinX = (nx > 0 && (m & NSViewMinXMargin)) ? (1.0 / (double)nx) : 0.0;
+        double kW    = (nx > 0 && (m & NSViewWidthSizable)) ? (1.0 / (double)nx) : 0.0;
+
+        /* v.L - p.L - kMinX * p.W == f.x - kMinX * base.w */
+        cr_term_t tL[3] = { { nd->vL, 1.0 }, { pnd->vL, -1.0 }, { pnd->vW, -kMinX } };
+        cr_add_constraint(ctx->solver, tL, kMinX != 0.0 ? 3 : 2,
+                          -(f.origin.x - kMinX * base.width), CR_EQ, 995.0, NULL);
+
+        /* v.W - kW * p.W == f.w - kW * base.w */
+        cr_term_t tW[2] = { { nd->vW, 1.0 }, { pnd->vW, -kW } };
+        cr_add_constraint(ctx->solver, tW, kW != 0.0 ? 2 : 1,
+                          -(f.size.width - kW * base.width), CR_EQ, 995.0, NULL);
+    }
+
+    if (!nd->hasExplicitY) {
+        int ny = ((m & NSViewMinYMargin) ? 1 : 0) + ((m & NSViewHeightSizable) ? 1 : 0) + ((m & NSViewMaxYMargin) ? 1 : 0);
+        double kMinY = (ny > 0 && (m & NSViewMinYMargin)) ? (1.0 / (double)ny) : 0.0;
+        double kH    = (ny > 0 && (m & NSViewHeightSizable)) ? (1.0 / (double)ny) : 0.0;
+
+        /* v.H - kH * p.H == f.h - kH * base.h */
+        cr_term_t tH[2] = { { nd->vH, 1.0 }, { pnd->vH, -kH } };
+        cr_add_constraint(ctx->solver, tH, kH != 0.0 ? 2 : 1,
+                          -(f.size.height - kH * base.height), CR_EQ, 995.0, NULL);
+
+        if ([p isFlipped]) {
+            /* v.T - p.T - kMinY * p.H == f.y - kMinY * base.h */
+            cr_term_t tT[3] = { { nd->vT, 1.0 }, { pnd->vT, -1.0 }, { pnd->vH, -kMinY } };
+            cr_add_constraint(ctx->solver, tT, kMinY != 0.0 ? 3 : 2,
+                              -(f.origin.y - kMinY * base.height), CR_EQ, 995.0, NULL);
+        } else {
+            /* Non-flipped: top = p.T + p.H - (y + h)
+               => v.T - p.T - (1 - kMinY - kH) * p.H == -(f.y + f.h) + (kMinY + kH) * base.h */
+            double kTop = 1.0 - kMinY - kH;
+            double cTop = -(f.origin.y + f.size.height) + (kMinY + kH) * base.height;
+            cr_term_t tT[3] = { { nd->vT, 1.0 }, { pnd->vT, -1.0 }, { pnd->vH, -kTop } };
+            cr_add_constraint(ctx->solver, tT, fabs(kTop) > 1e-9 ? 3 : 2,
+                              -cTop, CR_EQ, 995.0, NULL);
+        }
+    }
+}
+
+/* The size of the frame of a view which is laid out by constraints and has only a frame (translatesAutoresizingMask
+   still YES): AppKit translates the frame into constraints, so a scroll view made with initWithFrame: in a stack view
+   is as big as its frame, not zero. Only an axis on which the view has no size of its own: an intrinsic size or a
+   width / height constraint rules. The frame size is a minimum which resists compression with the priority of the
+   view, and no maximum: a stack which has room to spare still gives it to a view with no size of its own (a scroll
+   view), as it did before, and the constraints of the stack and of the program win. Used for a view in a stack or grid, and for one with a constraint on its position only (the rest of
+   the views of a plain superview get their position and size from the autoresizing mask above). */
+static void _cr_ctx_emit_frame_size(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
+    NSView *v = nd->view;
+    NSSize s = v->_designFrame.size;
+    double crH = MIN((double)v->_compressionResistanceH, 999.0);
+    double crV = MIN((double)v->_compressionResistanceV, 999.0);
+    if (s.width > 0.0 && !nd->hasIntrinsicW && !nd->hasExplicitW) {
+        cr_term_t t = { nd->vW, 1.0 };
+        cr_add_constraint(ctx->solver, &t, 1, -(double)s.width, CR_GE, crH, NULL);
+    }
+    if (s.height > 0.0 && !nd->hasIntrinsicH && !nd->hasExplicitH) {
+        cr_term_t t = { nd->vH, 1.0 };
+        cr_add_constraint(ctx->solver, &t, 1, -(double)s.height, CR_GE, crV, NULL);
+    }
+}
+
+static void _cr_ctx_update_wrapping_leaves(_CRLayoutSolveCtx *ctx) {
+    for (int i = 0; i < ctx->count; i++) {
+        _CRLayoutNode *nd = &ctx->nodes[i];
+        if (!nd->isWrapping || !nd->visible) continue;
+        CRViewPeer peer = [nd->view _peer];
+        if (!peer) continue;
+
+        int solvedW = (int)floor(cr_var_value(ctx->solver, nd->vW) + 0.5);
+        if (solvedW <= 0) continue;
+        int measureW = solvedW > nd->minW ? solvedW : nd->minW;
+        int minH2 = 0, natH2 = 0;
+        _crb_view_measure(peer, YES, measureW, &minH2, &natH2);
+        int h2 = natH2 > 0 ? natH2 : minH2;
+        if (h2 == nd->natH && minH2 == nd->minH) continue;
+
+        if (nd->cMinH) { cr_remove_constraint(ctx->solver, nd->cMinH); nd->cMinH = 0; }
+        if (nd->cCrH)  { cr_remove_constraint(ctx->solver, nd->cCrH);  nd->cCrH = 0; }
+        if (nd->cHugH) { cr_remove_constraint(ctx->solver, nd->cHugH); nd->cHugH = 0; }
+
+        nd->minH = minH2;
+        nd->natH = h2;
+        double crV = (double)nd->view->_compressionResistanceV;
+        double hugV = (double)nd->view->_huggingV;
+        if (crV >= CR_REQUIRED) crV = 999.0;
+        if (hugV >= CR_REQUIRED) hugV = 999.0;
+
+        cr_term_t th = { nd->vH, 1.0 };
+        if (minH2 > 0) {
+            double minPri = (crV >= 250.0) ? 900.0 : crV;
+            cr_add_constraint(ctx->solver, &th, 1, -(double)minH2, CR_GE, minPri, &nd->cMinH);
+        }
+        if (h2 > 0) {
+            cr_add_constraint(ctx->solver, &th, 1, -(double)h2, CR_GE, crV, &nd->cCrH);
+            cr_add_constraint(ctx->solver, &th, 1, -(double)h2, CR_LE, hugV, &nd->cHugH);
+        }
+    }
+}
+
+static BOOL _cr_is_descendant(NSView *candidate, NSView *ancestor) {
+    if (!candidate || !ancestor) return NO;
+    for (NSView *p = candidate->_superview; p; p = p->_superview) {
+        if (p == ancestor) return YES;
+    }
+    return NO;
+}
+
+static void _cr_ctx_build(_CRLayoutSolveCtx *ctx, NSView *root, BOOL isMeasure) {
+    memset(ctx, 0, sizeof(*ctx));
+    ctx->solver = cr_solver_new();
+    ctx->isMeasure = isMeasure;
+    _cr_ctx_add_node(ctx, root, -1, NO);
+
+    /* Root origin is always (0, 0) */
+    cr_term_t tL0 = { ctx->nodes[0].vL, 1.0 };
+    cr_term_t tT0 = { ctx->nodes[0].vT, 1.0 };
+    cr_add_constraint(ctx->solver, &tL0, 1, 0.0, CR_EQ, CR_REQUIRED, NULL);
+    cr_add_constraint(ctx->solver, &tT0, 1, 0.0, CR_EQ, CR_REQUIRED, NULL);
+
+    /* 1. Leaf intrinsic sizes (hugging + compression resistance) */
+    for (int i = 0; i < ctx->count; i++) {
+        if (ctx->nodes[i].isLeaf && ctx->nodes[i].visible) {
+            _cr_ctx_measure_leaf(ctx, &ctx->nodes[i]);
+        }
+    }
+
+    /* 2. All active NSLayoutConstraints anywhere in the tree (supports cross-hierarchy constraints!) */
+    for (int i = 0; i < ctx->count; i++) {
+        NSView *owner = ctx->nodes[i].view;
+        if (!owner->_layoutConstraints) continue;
+        for (NSLayoutConstraint *c in owner->_layoutConstraints) {
+            if (!c || !c->_active) continue;
+            NSView *v1 = c->_firstView;
+            if (!v1) continue;
+            int idx1 = _cr_layout_ctx_find(ctx, v1);
+            if (idx1 < 0) continue;
+
+            int idx2 = -1;
+            if (c->_hasSecond) {
+                NSView *v2 = c->_secondView;
+                if (!v2) continue;
+                idx2 = _cr_layout_ctx_find(ctx, v2);
+                if (idx2 < 0) continue;
+            }
+
+            cr_term_t terms[8];
+            int nt = 0;
+            if (c->_firstKind == _CRAnchorFirstBaseline) _cr_layout_ctx_baseline_var(ctx, v1);
+            if (idx2 >= 0 && c->_secondKind == _CRAnchorFirstBaseline) {
+                _cr_layout_ctx_baseline_var(ctx, ctx->nodes[idx2].view);
+            }
+            _cr_anchor_terms(&ctx->nodes[idx1], c->_firstKind, 1.0, terms, &nt);
+            if (idx2 >= 0) {
+                double m = c->_multiplier != 0.0 ? (double)c->_multiplier : 1.0;
+                _cr_anchor_terms(&ctx->nodes[idx2], c->_secondKind, -m, terms, &nt);
+            }
+            cr_rel_t rel = c->_relation < 0 ? CR_LE : (c->_relation > 0 ? CR_GE : CR_EQ);
+            double pri = (double)c.priority;
+            if (pri <= 0.0) pri = CR_REQUIRED;
+
+            if (cr_add_constraint(ctx->solver, terms, nt, -(double)c->_constant, rel, pri, NULL) != 0 &&
+                pri >= CR_REQUIRED) {
+                /* Graceful fallback if two required constraints conflict: relax to 999 */
+                cr_add_constraint(ctx->solver, terms, nt, -(double)c->_constant, rel, 999.0, NULL);
+            }
+
+            /* Only mark a view as explicitly constrained on X/Y when the other anchor is NOT a
+               descendant of it (a child pinning to its parent does not position the parent in its superview). */
+            if (idx2 < 0 || !_cr_is_descendant(ctx->nodes[idx2].view, v1)) {
+                if (_cr_anchor_is_x(c->_firstKind)) ctx->nodes[idx1].hasExplicitX = YES;
+                else ctx->nodes[idx1].hasExplicitY = YES;
+            }
+            if (idx2 >= 0 && !_cr_is_descendant(v1, ctx->nodes[idx2].view)) {
+                if (_cr_anchor_is_x(c->_secondKind)) ctx->nodes[idx2].hasExplicitX = YES;
+                else ctx->nodes[idx2].hasExplicitY = YES;
+            }
+            /* the size itself, whatever it is tied to */
+            if (c->_firstKind == _CRAnchorWidth) ctx->nodes[idx1].hasExplicitW = YES;
+            if (c->_firstKind == _CRAnchorHeight) ctx->nodes[idx1].hasExplicitH = YES;
+            if (idx2 >= 0 && c->_secondKind == _CRAnchorWidth) ctx->nodes[idx2].hasExplicitW = YES;
+            if (idx2 >= 0 && c->_secondKind == _CRAnchorHeight) ctx->nodes[idx2].hasExplicitH = YES;
+        }
+    }
+
+    /* 3. Container-generated constraints (NSStackView, NSGridView) */
+    for (int i = 0; i < ctx->count; i++) {
+        if (!ctx->nodes[i].isLeaf) {
+            [ctx->nodes[i].view _emitContainerConstraintsIntoSolver:ctx];
+        }
+    }
+
+    /* 4. Autoresizing mask translation (during allocation) + weak origin tie-breakers */
+    for (int i = 1; i < ctx->count; i++) {
+        _CRLayoutNode *nd = &ctx->nodes[i];
+        if (!isMeasure && nd->view.translatesAutoresizingMaskIntoConstraints && !nd->inContainer) {
+            _cr_ctx_emit_autoresizing(ctx, nd);
+        }
+        if (nd->view.translatesAutoresizingMaskIntoConstraints &&
+            (nd->inContainer || nd->hasExplicitX || nd->hasExplicitY)) {
+            _cr_ctx_emit_frame_size(ctx, nd);
+        }
+        _CRLayoutNode *pnd = &ctx->nodes[nd->parentIdx];
+        cr_term_t tieL[2] = { { nd->vL, 1.0 }, { pnd->vL, -1.0 } };
+        cr_term_t tieT[2] = { { nd->vT, 1.0 }, { pnd->vT, -1.0 } };
+        cr_add_constraint(ctx->solver, tieL, 2, 0.0, CR_EQ, 1.0, NULL);
+        cr_add_constraint(ctx->solver, tieT, 2, 0.0, CR_EQ, 1.0, NULL);
+    }
+}
+
+static void _cr_ctx_free(_CRLayoutSolveCtx *ctx) {
+    cr_solver_free(ctx->solver);
+    free(ctx->nodes);
+}
+
+static BOOL _cr_node_is_al_managed(const _CRLayoutNode *nd) {
+    return !nd->view.translatesAutoresizingMaskIntoConstraints || nd->inContainer ||
+           nd->hasExplicitX || nd->hasExplicitY;
+}
+
+static void _cr_al_measure_tree(NSView *root, BOOL vertical, int for_size, int *outMin, int *outNat) {
+    _CRLayoutSolveCtx ctx;
+    _cr_ctx_build(&ctx, root, YES);
+
+    cr_var_t rootW = ctx.nodes[0].vW;
+    cr_var_t rootH = ctx.nodes[0].vH;
+    cr_term_t tw = { rootW, 1.0 };
+    cr_term_t th = { rootH, 1.0 };
+
+    if (!vertical) {
+        cr_cons_t cMin = 0;
+        cr_add_constraint(ctx.solver, &tw, 1, 0.0, CR_EQ, 850.0, &cMin);
+        double minW = cr_var_value(ctx.solver, rootW);
+        for (int i = 1; i < ctx.count; i++) {
+            _CRLayoutNode *nd = &ctx.nodes[i];
+            if (!nd->visible || !_cr_node_is_al_managed(nd)) continue;
+            double r = cr_var_value(ctx.solver, nd->vL) + cr_var_value(ctx.solver, nd->vW);
+            if (r > minW) minW = r;
+        }
+        cr_remove_constraint(ctx.solver, cMin);
+
+        cr_add_constraint(ctx.solver, &tw, 1, 0.0, CR_EQ, 50.0, NULL);
+        double natW = cr_var_value(ctx.solver, rootW);
+        for (int i = 1; i < ctx.count; i++) {
+            _CRLayoutNode *nd = &ctx.nodes[i];
+            if (!nd->visible || !_cr_node_is_al_managed(nd)) continue;
+            double r = cr_var_value(ctx.solver, nd->vL) + cr_var_value(ctx.solver, nd->vW);
+            if (r > natW) natW = r;
+        }
+        if (natW < minW) natW = minW;
+        *outMin = (int)ceil(minW - 1e-4);
+        *outNat = (int)ceil(natW - 1e-4);
+    } else {
+        if (for_size > 0) {
+            cr_add_constraint(ctx.solver, &tw, 1, -(double)for_size, CR_EQ, 999.0, NULL);
+        } else {
+            cr_add_constraint(ctx.solver, &tw, 1, 0.0, CR_EQ, 50.0, NULL);
+        }
+
+        cr_cons_t cNatH = 0;
+        cr_add_constraint(ctx.solver, &th, 1, 0.0, CR_EQ, 50.0, &cNatH);
+        _cr_ctx_update_wrapping_leaves(&ctx);
+
+        double natH = cr_var_value(ctx.solver, rootH);
+        for (int i = 1; i < ctx.count; i++) {
+            _CRLayoutNode *nd = &ctx.nodes[i];
+            if (!nd->visible || !_cr_node_is_al_managed(nd)) continue;
+            double b = cr_var_value(ctx.solver, nd->vT) + cr_var_value(ctx.solver, nd->vH);
+            if (b > natH) natH = b;
+        }
+
+        cr_remove_constraint(ctx.solver, cNatH);
+        cr_add_constraint(ctx.solver, &th, 1, 0.0, CR_EQ, 850.0, NULL);
+        double minH = cr_var_value(ctx.solver, rootH);
+        for (int i = 1; i < ctx.count; i++) {
+            _CRLayoutNode *nd = &ctx.nodes[i];
+            if (!nd->visible || !_cr_node_is_al_managed(nd)) continue;
+            double b = cr_var_value(ctx.solver, nd->vT) + cr_var_value(ctx.solver, nd->vH);
+            if (b > minH) minH = b;
+        }
+
+        if (natH < minH) natH = minH;
+        *outMin = (int)ceil(minH - 1e-4);
+        *outNat = (int)ceil(natH - 1e-4);
+    }
+
+    _cr_ctx_free(&ctx);
+}
+
+static void _cr_al_allocate_solved_children(NSView *parent) {
+    if (!parent || !parent->_subviews) return;
+    for (NSView *sub in parent->_subviews) {
+        if (sub->_hidden) continue;
+        if (sub->_hasSolvedLayout) {
+            [sub _allocateInParentX:sub->_solvedX y:sub->_solvedY width:sub->_solvedW height:sub->_solvedH];
+        }
+    }
+}
+
+static void _cr_al_allocate_tree(NSView *root, int W, int H) {
+    if (!root || root->_subviews.count == 0) return;
+
+    _CRLayoutSolveCtx ctx;
+    _cr_ctx_build(&ctx, root, NO);
+
+    cr_term_t tw = { ctx.nodes[0].vW, 1.0 };
+    cr_term_t th = { ctx.nodes[0].vH, 1.0 };
+    if (cr_add_constraint(ctx.solver, &tw, 1, -(double)W, CR_EQ, CR_REQUIRED, NULL) != 0) {
+        cr_add_constraint(ctx.solver, &tw, 1, -(double)W, CR_EQ, 999.0, NULL);
+    }
+    if (cr_add_constraint(ctx.solver, &th, 1, -(double)H, CR_EQ, CR_REQUIRED, NULL) != 0) {
+        cr_add_constraint(ctx.solver, &th, 1, -(double)H, CR_EQ, 999.0, NULL);
+    }
+
+    _cr_ctx_update_wrapping_leaves(&ctx);
+
+    /* Store parent-relative solved frames on every node in the tree */
+    for (int i = 1; i < ctx.count; i++) {
+        _CRLayoutNode *nd = &ctx.nodes[i];
+        _CRLayoutNode *pnd = &ctx.nodes[nd->parentIdx];
+        double px = cr_var_value(ctx.solver, pnd->vL);
+        double py = cr_var_value(ctx.solver, pnd->vT);
+        double x = cr_var_value(ctx.solver, nd->vL) - px;
+        double y = cr_var_value(ctx.solver, nd->vT) - py;
+        double w = cr_var_value(ctx.solver, nd->vW);
+        double h = cr_var_value(ctx.solver, nd->vH);
+
+        NSView *v = nd->view;
+        v->_solvedX = (int)floor(x + 0.5);
+        v->_solvedY = (int)floor(y + 0.5);
+        v->_solvedW = (int)floor(w + 0.5);
+        v->_solvedH = (int)floor(h + 0.5);
+        if (v->_solvedW < 1) v->_solvedW = 1;
+        if (v->_solvedH < 1) v->_solvedH = 1;
+        v->_hasSolvedLayout = YES;
+
+        if (getenv("APEKITTEN_DEBUG_LAYOUT")) {
+            fprintf(stderr, "[cassowary] %s -> (%d,%d %dx%d) parent=%s\n",
+                    class_getName(object_getClass(v)),
+                    v->_solvedX, v->_solvedY, v->_solvedW, v->_solvedH,
+                    class_getName(object_getClass(pnd->view)));
+        }
+    }
+
+    _cr_ctx_free(&ctx);
+
+    /* Allocate direct children of root; nested containers allocate their own from _solved* */
+    _cr_al_allocate_solved_children(root);
+}
+
+/* --- What the backend's measure and allocate callbacks call --- */
+
+BOOL _CRViewLayoutDependsOnWidth(NSView *view, CRViewPeer peer) {
+    if (_crb_view_has_custom_layout(peer) || !_cr_peer_is_al_root(peer)) return NO;
+    return view->_subviews.count > 0 || view->_layoutConstraints.count > 0;
+}
+
+void _CRViewLayoutMeasure(NSView *view, CRViewPeer peer, BOOL vertical, int forSize, int *minimum, int *natural) {
+    *minimum = 0;
+    *natural = 0;
+    if (_crb_view_has_custom_layout(peer)) return;
+    if (!_cr_peer_is_al_root(peer)) return;
+
+    if (view->_subviews.count == 0 && view->_layoutConstraints.count == 0) {
+        NSSize intrinsic = [view intrinsicContentSize];
+        if (!vertical && intrinsic.width > 0.0) {
+            *minimum = *natural = (int)ceil(intrinsic.width);
+        } else if (vertical && intrinsic.height > 0.0) {
+            *minimum = *natural = (int)ceil(intrinsic.height);
+        }
+        return;
+    }
+
+    int minSz = 0, natSz = 0;
+    _cr_al_measure_tree(view, vertical, forSize, &minSz, &natSz);
+    if (minSz < 0) minSz = 0;
+    if (natSz < minSz) natSz = minSz;
+
+    /* What a scroll view scrolls: without horizontal scrolling, report minimum as natural width so
+       the scrolled area sizes the document to the visible width and wraps content instead of clipping. */
+    if (_crb_view_is_scrolled_content(peer)) {
+        if (!vertical) {
+            NSScrollView *sv = view.enclosingScrollView;
+            if (!sv || !sv.hasHorizontalScroller) {
+                natSz = minSz;
+            }
+        } else {
+            /* Vertical: minimum == natural so the scrollbar covers all content. */
+            minSz = natSz;
+        }
+    }
+
+    *minimum = minSz;
+    *natural = natSz;
+}
+
+void _CRViewLayoutAllocate(NSView *view, CRViewPeer peer, int width, int height) {
+    [view _noteAllocatedWidth:width height:height];
+    if (_crb_view_has_custom_layout(peer)) {
+        [view _layoutSubviewsWidth:width height:height];
+    } else if (_cr_peer_is_al_root(peer)) {
+        _cr_al_allocate_tree(view, width, height);
+    } else {
+        _cr_al_allocate_solved_children(view);
+    }
+}
+
+/* --- NSView: sizes and priorities --- */
+
+@implementation NSView (NSConstraintBasedLayout)
+
+- (NSSize)intrinsicContentSize {
+    return NSMakeSize(NSViewNoIntrinsicMetric, NSViewNoIntrinsicMetric);
+}
+
+- (NSSize)fittingSize {
+    CRViewPeer peer = [self _peer];
+    if (_crb_view_hosts_subviews(peer) && !_crb_view_has_custom_layout(peer) &&
+        (_subviews.count > 0 || _layoutConstraints.count > 0)) {
+        int minW = 0, natW = 0, minH = 0, natH = 0;
+        _crb_view_measure(peer, NO, -1, &minW, &natW);
+        _crb_view_measure(peer, YES, natW > 0 ? natW : -1, &minH, &natH);
+        return NSMakeSize((CGFloat)natW, (CGFloat)natH);
+    }
+    int w = 0, h = 0;
+    [self _preferredAutoLayoutSizeWidth:&w height:&h];
+    return NSMakeSize((CGFloat)w, (CGFloat)h);
+}
+
+- (void)setContentHuggingPriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation {
+    if (orientation == NSLayoutConstraintOrientationHorizontal) {
+        _huggingH = priority;
+    } else {
+        _huggingV = priority;
+    }
+    [self _invalidateAutoLayout];
+}
+
+- (void)setContentCompressionResistancePriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation {
+    if (orientation == NSLayoutConstraintOrientationHorizontal) {
+        _compressionResistanceH = priority;
+    } else {
+        _compressionResistanceV = priority;
+    }
+    [self _invalidateAutoLayout];
+}
+
+- (void)invalidateIntrinsicContentSize {
+    [self _invalidateAutoLayout];
+}
+
+@end
+
+/* The container behaviour (subviews, constraints, solver) lives on NSView itself, so any view can host
+   subviews. */
+@implementation NSView (CRLayout)
+
+- (void)_applyRequestedSizeWidth:(int)w height:(int)h {
+    if (w != -2) _requestedWidth = w;
+    if (h != -2) _requestedHeight = h;
+    CRViewPeer peer = [self _peer];
+    if (peer) {
+        _crb_view_set_size_request(peer, _requestedWidth, _requestedHeight);
+    }
+}
+
+/* The width and height a constraint asked for (0 or less: none) */
+- (void)_requestedSizeWidth:(int *)outW height:(int *)outH {
+    if (outW) *outW = _requestedWidth;
+    if (outH) *outH = _requestedHeight;
+}
+
+- (void)_preferredAutoLayoutSizeWidth:(int *)outW height:(int *)outH {
+    int w = 0, h = 0;
+    CRViewPeer peer = [self _peer];
+    if (peer) {
+        int minW = 0, minH = 0, natW = 0, natH = 0;
+        _crb_view_preferred_size(peer, &minW, &minH, &natW, &natH);
+        w = natW > 0 ? natW : minW;
+        h = natH > 0 ? natH : minH;
+    }
+    if (_requestedWidth > 0) w = _requestedWidth;
+    if (_requestedHeight > 0) h = _requestedHeight;
+    if (outW) *outW = w;
+    if (outH) *outH = h;
+}
+
+- (void)_syncSizeConstraints {
+    int reqW = -1, reqH = -1, maxW = 0;
+    NSSize intrinsic = [self intrinsicContentSize];
+    if (intrinsic.width > 0.0) reqW = (int)intrinsic.width;
+    if (intrinsic.height > 0.0) reqH = (int)intrinsic.height;
+
+    if (_layoutConstraints) {
+        for (NSLayoutConstraint *c in _layoutConstraints) {
+            if (!c->_active || c->_hasSecond || c->_firstView != self) continue;
+            if (c->_firstKind == _CRAnchorWidth) {
+                if (c->_relation < 0) {
+                    int bound = (int)c->_constant;
+                    if (bound > 0 && (maxW == 0 || bound < maxW)) maxW = bound;
+                } else if (c->_relation >= 0) {
+                    int val = (int)c->_constant;
+                    if (val > reqW) reqW = val;
+                }
+            } else if (c->_firstKind == _CRAnchorHeight) {
+                if (c->_relation >= 0) {
+                    int val = (int)c->_constant;
+                    if (val > reqH) reqH = val;
+                }
+            }
+        }
+    }
+    _maxRequestedWidth = maxW;
+    if (reqW != _requestedWidth || reqH != _requestedHeight) {
+        [self _applyRequestedSizeWidth:reqW height:reqH];
+    }
+}
+
+- (void)_invalidateAutoLayout {
+    CRViewPeer w = [self _peer];
+    if (!w) return;
+    /* Walk up to the enclosing Auto Layout root so its measure & allocation re-run. */
+    CRViewPeer cur = w;
+    while (cur) {
+        CRViewPeer p = _crb_view_parent(cur);
+        if (!p || !_crb_view_hosts_subviews(p) || _crb_view_has_custom_layout(p)) {
+            break;
+        }
+        cur = p;
+    }
+    /* The root re-solves the whole tree, but the toolkit may allocate a nested container again only when that
+       container is queued itself (GTK skips one whose allocation did not change), so every container on the way is
+       queued too: a constant changed between a view and its superview, which is not the root, places the view
+       again. */
+    for (CRViewPeer q = w; q && q != cur; q = _crb_view_parent(q)) {
+        _crb_view_queue_layout(q);
+    }
+    _crb_view_queue_layout(cur);
+}
+
+- (void)_addConstraint:(NSLayoutConstraint *)constraint {
+    if (!constraint) return;
+    if (!_layoutConstraints) _layoutConstraints = [NSMutableArray array];
+    if (![_layoutConstraints containsObject:constraint]) {
+        [_layoutConstraints addObject:constraint];
+    }
+    [self _invalidateAutoLayout];
+}
+
+- (void)_removeConstraint:(NSLayoutConstraint *)constraint {
+    if (!constraint || !_layoutConstraints) return;
+    [_layoutConstraints removeObject:constraint];
+    [self _invalidateAutoLayout];
+}
+
+- (void)_emitContainerConstraintsIntoSolver:(void *)ctx {
+    (void)ctx;
+}
+
+- (void)_setMaxRequestedWidth:(int)width { _maxRequestedWidth = width; }
+- (int)_maxRequestedWidth { return _maxRequestedWidth; }
+
+- (void)_noteAllocatedWidth:(int)w height:(int)h {
+    if ((int)_frame.size.width != w || (int)_frame.size.height != h) {
+        _frame.size = NSMakeSize((CGFloat)w, (CGFloat)h);
+    }
+}
+
+- (void)_allocateInParentX:(int)x y:(int)y width:(int)w height:(int)h {
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    /* The allocated frame; the design frame (the autoresizing basis) is left alone */
+    _frame = NSMakeRect((CGFloat)x, (CGFloat)y, (CGFloat)w, (CGFloat)h);
+    CRViewPeer peer = [self _peer];
+    if (peer) {
+        _crb_view_place(peer, x, y, w, h);
+    }
+}
+
+/* The frame a child would have in this view if only its autoresizing mask applied, in the parent's
+   (non-flipped, origin at the bottom left) coordinates. */
+- (NSRect)_autoresizedFrameForParentWidth:(int)W height:(int)H {
+    NSRect f = _designFrame;
+    NSSize base = _superview ? _superview->_designFrame.size : NSMakeSize((CGFloat)W, (CGFloat)H);
+    CGFloat dW = (CGFloat)W - base.width;
+    CGFloat dH = (CGFloat)H - base.height;
+    NSUInteger m = self.autoresizingMask;
+
+    int nx = ((m & NSViewMinXMargin) ? 1 : 0) + ((m & NSViewWidthSizable) ? 1 : 0) + ((m & NSViewMaxXMargin) ? 1 : 0);
+    if (nx > 0) {
+        CGFloat share = dW / (CGFloat)nx;
+        if (m & NSViewMinXMargin) f.origin.x += share;
+        if (m & NSViewWidthSizable) f.size.width += share;
+    }
+    int ny = ((m & NSViewMinYMargin) ? 1 : 0) + ((m & NSViewHeightSizable) ? 1 : 0) + ((m & NSViewMaxYMargin) ? 1 : 0);
+    if (ny > 0) {
+        CGFloat share = dH / (CGFloat)ny;
+        if (m & NSViewMinYMargin) f.origin.y += share;
+        if (m & NSViewHeightSizable) f.size.height += share;
+    }
+    if (f.size.width < 0.0) f.size.width = 0.0;
+    if (f.size.height < 0.0) f.size.height = 0.0;
+    return f;
+}
+
+- (void)_layoutSubviewsWidth:(int)W height:(int)H {
+    _cr_al_allocate_tree(self, W, H);
+}
+
+@end

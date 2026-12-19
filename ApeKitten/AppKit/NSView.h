@@ -76,8 +76,6 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 
 @property (nonatomic, assign) NSRect frame;
 @property (nonatomic, readonly) NSRect bounds;
-@property (nonatomic, readonly) NSSize intrinsicContentSize;
-@property (nonatomic, readonly) NSSize fittingSize;
 @property (nonatomic, assign) NSFocusRingType focusRingType;
 @property (nonatomic, assign) NSEdgeInsets additionalSafeAreaInsets;
 @property (nonatomic, assign) BOOL translatesAutoresizingMaskIntoConstraints;
@@ -93,7 +91,6 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 @property (nonatomic, assign) NSUInteger autoresizingMask;
 @property (nonatomic, assign) BOOL autoresizesSubviews;
 @property (nonatomic, assign) BOOL postsBoundsChangedNotifications;
-@property (nonatomic, readonly) id safeAreaLayoutGuide;
 @property (nonatomic, readonly) NSEdgeInsets safeAreaInsets;
 @property (nullable, nonatomic, copy) NSString *identifier;
 @property (nullable, nonatomic, strong) NSMenu *menu;
@@ -106,31 +103,15 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 @property (nonatomic, assign) BOOL refusesFirstResponder;
 @property (nonatomic, readonly, copy) NSArray<NSPasteboardType> *registeredDraggedTypes;
 
-@property (nonatomic, readonly) NSLayoutXAxisAnchor *leadingAnchor;
-@property (nonatomic, readonly) NSLayoutXAxisAnchor *trailingAnchor;
-@property (nonatomic, readonly) NSLayoutXAxisAnchor *leftAnchor;
-@property (nonatomic, readonly) NSLayoutXAxisAnchor *rightAnchor;
-@property (nonatomic, readonly) NSLayoutYAxisAnchor *topAnchor;
-@property (nonatomic, readonly) NSLayoutYAxisAnchor *bottomAnchor;
-@property (nonatomic, readonly) NSLayoutXAxisAnchor *centerXAnchor;
-@property (nonatomic, readonly) NSLayoutYAxisAnchor *centerYAnchor;
-@property (nonatomic, readonly) NSLayoutYAxisAnchor *firstBaselineAnchor;
-@property (nonatomic, readonly) NSLayoutYAxisAnchor *lastBaselineAnchor;
-@property (nonatomic, readonly) NSLayoutDimension *widthAnchor;
-@property (nonatomic, readonly) NSLayoutDimension *heightAnchor;
-
 - (instancetype)initWithFrame:(NSRect)frameRect NS_DESIGNATED_INITIALIZER;
 - (nullable instancetype)initWithCoder:(NSCoder *)coder NS_DESIGNATED_INITIALIZER;
 - (void)addSubview:(NSView *)view;
 - (void)addSubview:(NSView *)view positioned:(NSInteger)place relativeTo:(nullable NSView *)otherView;
 - (void)removeFromSuperview;
-- (void)setContentHuggingPriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation;
-- (void)setContentCompressionResistancePriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation;
 - (void)setNeedsDisplay:(BOOL)flag;
 - (void)setNeedsDisplayInRect:(NSRect)invalidRect NS_SWIFT_NAME(setNeedsDisplay(_:));
 - (void)layout;
 - (void)layoutSubtreeIfNeeded;
-- (void)invalidateIntrinsicContentSize;
 - (void)setFrameSize:(NSSize)newSize;
 - (nullable NSView *)hitTest:(NSPoint)point;
 - (void)didAddSubview:(NSView *)subview;
@@ -170,6 +151,36 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 - (NSDraggingSession *)beginDraggingSessionWithItems:(NSArray<NSDraggingItem *> *)items
                                                event:(NSEvent *)event
                                               source:(id<NSDraggingSource>)source;
+
+@end
+
+/* Anchors and layout guides (NSLayoutConstraint.m) */
+@interface NSView (NSLayoutAnchors)
+
+@property (nonatomic, readonly) id safeAreaLayoutGuide;
+@property (nonatomic, readonly) NSLayoutXAxisAnchor *leadingAnchor;
+@property (nonatomic, readonly) NSLayoutXAxisAnchor *trailingAnchor;
+@property (nonatomic, readonly) NSLayoutXAxisAnchor *leftAnchor;
+@property (nonatomic, readonly) NSLayoutXAxisAnchor *rightAnchor;
+@property (nonatomic, readonly) NSLayoutYAxisAnchor *topAnchor;
+@property (nonatomic, readonly) NSLayoutYAxisAnchor *bottomAnchor;
+@property (nonatomic, readonly) NSLayoutXAxisAnchor *centerXAnchor;
+@property (nonatomic, readonly) NSLayoutYAxisAnchor *centerYAnchor;
+@property (nonatomic, readonly) NSLayoutYAxisAnchor *firstBaselineAnchor;
+@property (nonatomic, readonly) NSLayoutYAxisAnchor *lastBaselineAnchor;
+@property (nonatomic, readonly) NSLayoutDimension *widthAnchor;
+@property (nonatomic, readonly) NSLayoutDimension *heightAnchor;
+
+@end
+
+/* Intrinsic and fitting sizes, priorities (NSViewLayout.m) */
+@interface NSView (NSConstraintBasedLayout)
+
+@property (nonatomic, readonly) NSSize intrinsicContentSize;
+@property (nonatomic, readonly) NSSize fittingSize;
+- (void)setContentHuggingPriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation;
+- (void)setContentCompressionResistancePriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation;
+- (void)invalidateIntrinsicContentSize;
 
 @end
 

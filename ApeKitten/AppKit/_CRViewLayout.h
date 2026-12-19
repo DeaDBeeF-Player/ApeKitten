@@ -1,0 +1,132 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * _CRViewLayout.h: the shared layout code (NSLayoutConstraint.m, NSViewLayout.m, NSStackView.m). No toolkit header and
+ * no toolkit type here: what the code needs from the widgets is in backend/_crb_layout.h.
+ */
+#ifndef APEKITTEN_CRVIEWLAYOUT_H
+#define APEKITTEN_CRVIEWLAYOUT_H
+
+#import <AppKit/AppKit.h>
+#import "backend/_crb_layout.h"
+
+/* --- Constraints and anchors --- */
+
+typedef enum {
+    _CRAnchorLeading = 0,
+    _CRAnchorTrailing,
+    _CRAnchorTop,
+    _CRAnchorBottom,
+    _CRAnchorCenterX,
+    _CRAnchorCenterY,
+    _CRAnchorWidth,
+    _CRAnchorHeight,
+    _CRAnchorFirstBaseline
+} _CRAnchorKind;
+
+@interface NSLayoutConstraint () {
+@public
+    __weak NSView *_firstView;
+    _CRAnchorKind _firstKind;
+    __weak NSView *_secondView;
+    _CRAnchorKind _secondKind;
+    __weak NSView *_ownerView;
+    CGFloat _constant;
+    CGFloat _multiplier;  /* applied to the second anchor's value; 1.0 unless given */
+    int _relation;        /* -1: <=, 0: ==, +1: >= */
+    BOOL _hasSecond;
+    BOOL _active;
+}
+@end
+
+@interface NSLayoutAnchor () {
+@public
+    __weak NSView *_view;
+    _CRAnchorKind _kind;
+}
+@end
+
+/* --- The part of a view the layout code works with; the rest of the instance variables is in
+   _CRAppKitInternal.h --- */
+
+@interface NSView () {
+@public
+    NSRect _frame;
+    int _maxRequestedWidth; /* from "width <= constant"; 0 when there is none. Toolbars read it. */
+    int _requestedWidth;
+    int _requestedHeight;
+    __weak NSView *_superview;
+    NSMutableArray<NSView *> *_subviews;
+    BOOL _hidden;
+    /* Active Auto Layout constraints owned by this view */
+    NSMutableArray<NSLayoutConstraint *> *_layoutConstraints;
+    /* Content hugging & compression resistance priorities (AppKit defaults: 250 / 750) */
+    NSLayoutPriority _huggingH;
+    NSLayoutPriority _huggingV;
+    NSLayoutPriority _compressionResistanceH;
+    NSLayoutPriority _compressionResistanceV;
+    /* Solved parent-relative frame from the enclosing Auto Layout root's Cassowary solve */
+    BOOL _hasSolvedLayout;
+    int _solvedX;
+    int _solvedY;
+    int _solvedW;
+    int _solvedH;
+    /* The frame the app asked for; the basis for autoresizing masks. _frame is the allocated one. */
+    NSRect _designFrame;
+}
+/* The view's widget, NULL if it has none (NSView.m) */
+- (CRViewPeer)_peer;
+@end
+
+/* Layout container behaviour, implemented in NSViewLayout.m */
+@interface NSView (CRLayout)
+- (void)_applyRequestedSizeWidth:(int)w height:(int)h;
+- (void)_requestedSizeWidth:(int *)outW height:(int *)outH;
+- (void)_syncSizeConstraints;
+- (void)_preferredAutoLayoutSizeWidth:(int *)outW height:(int *)outH;
+- (void)_addConstraint:(NSLayoutConstraint *)constraint;
+- (void)_removeConstraint:(NSLayoutConstraint *)constraint;
+- (void)_invalidateAutoLayout;
+- (void)_emitContainerConstraintsIntoSolver:(void *)ctx;
+- (void)_layoutSubviewsWidth:(int)W height:(int)H;
+- (void)_noteAllocatedWidth:(int)W height:(int)H;
+- (NSRect)_autoresizedFrameForParentWidth:(int)W height:(int)H;
+- (void)_setMaxRequestedWidth:(int)width;
+- (int)_maxRequestedWidth;
+/* Places this view in its parent (top left origin, in pixels) and allocates its widget */
+- (void)_allocateInParentX:(int)x y:(int)y width:(int)w height:(int)h;
+@end
+
+@interface NSTextField (CRLayout)
+/* The intrinsic width of a field used as static text (not editable, no bezel or border), or -1 for any other
+   field. Such a field is a text entry, which would otherwise ask for its default width of about 20 characters. */
+- (int)_staticTextWidth;
+@end
+
+/* Takes the constraints which refer to a view out of `container` and its ancestors (the view is leaving them) */
+extern void _CRViewRemoveConstraintsToView(NSView *container, NSView *view);
+
+/* --- For the backend's measure and allocate callbacks. `peer` is the view's widget, one which hosts subviews. --- */
+
+/* Whether the height the view asks for depends on the width it gets */
+extern BOOL _CRViewLayoutDependsOnWidth(NSView *view, CRViewPeer peer);
+/* The minimum and natural size along one axis; forSize is the size along the other one, or -1 */
+extern void _CRViewLayoutMeasure(NSView *view, CRViewPeer peer, BOOL vertical, int forSize, int *minimum, int *natural);
+/* The widget got its size: lays out the subviews */
+extern void _CRViewLayoutAllocate(NSView *view, CRViewPeer peer, int width, int height);
+
+/* --- Helpers for container subclasses (NSStackView, NSGridView) emitting Cassowary constraints --- */
+
+typedef struct _CRLayoutSolveCtx _CRLayoutSolveCtx;
+extern void _cr_layout_ctx_get_vars(_CRLayoutSolveCtx *ctx, NSView *view,
+                                    uint32_t *outL, uint32_t *outT, uint32_t *outW, uint32_t *outH);
+extern uint32_t _cr_layout_ctx_new_var(_CRLayoutSolveCtx *ctx);
+extern uint32_t _cr_layout_ctx_baseline_var(_CRLayoutSolveCtx *ctx, NSView *view);
+extern int _cr_layout_ctx_add_eq(_CRLayoutSolveCtx *ctx,
+                                 const uint32_t *vars, const double *coeffs, int n,
+                                 double constant, int rel, double priority);
+
+#endif /* APEKITTEN_CRVIEWLAYOUT_H */

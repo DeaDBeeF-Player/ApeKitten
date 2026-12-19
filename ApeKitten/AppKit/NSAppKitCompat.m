@@ -328,23 +328,6 @@ NSString *const NSControlTextDidEndEditingNotification = @"NSControlTextDidEndEd
 
 @end
 
-/* --- NSLayoutGuide --- */
-
-@implementation NSLayoutGuide
-
-- (NSRect)frame {
-    return _owningView ? _owningView.bounds : NSZeroRect;
-}
-
-- (NSLayoutXAxisAnchor *)leadingAnchor { return _owningView.leadingAnchor; }
-- (NSLayoutXAxisAnchor *)trailingAnchor { return _owningView.trailingAnchor; }
-- (NSLayoutYAxisAnchor *)topAnchor { return _owningView.topAnchor; }
-- (NSLayoutYAxisAnchor *)bottomAnchor { return _owningView.bottomAnchor; }
-- (NSLayoutDimension *)widthAnchor { return _owningView.widthAnchor; }
-- (NSLayoutDimension *)heightAnchor { return _owningView.heightAnchor; }
-
-@end
-
 /* --- NSPasteboardItem --- */
 
 @implementation NSPasteboardItem {

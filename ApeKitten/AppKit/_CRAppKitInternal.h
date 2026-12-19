@@ -11,6 +11,7 @@
 #import "gtk/_cr_backend.h"
 #import "gtk/_cr_events_gtk.h"
 #import "_CREvents.h"
+#import "_CRViewLayout.h"
 
 extern void _CRGraphicsContextPushCairo(void *cairoCtx, CGFloat height, BOOL flipped);
 extern void _CRGraphicsContextPop(void);
@@ -95,17 +96,11 @@ extern void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget);
 extern void CRDebugDumpWidgetTrees(void);
 extern void _CRDebugInstall(void);
 
+/* The part the layout code works with is in _CRViewLayout.h */
 @interface NSView () {
 @public
     GtkWidget *_gtkWidget;
-    NSRect _frame;
-    int _maxRequestedWidth; /* from "width <= constant"; 0 when there is none. Toolbars read it. */
-    int _requestedWidth;
-    int _requestedHeight;
-    __weak NSView *_superview;
     __weak NSWindow *_window;
-    NSMutableArray<NSView *> *_subviews;
-    BOOL _hidden;
     BOOL _wantsLayer;
     CALayer *_layer;
     NSArray<NSPasteboardType> *_registeredDraggedTypes;
@@ -116,21 +111,6 @@ extern void _CRDebugInstall(void);
     double _dragStartY;
     double _lastDragOffsetX;
     double _lastDragOffsetY;
-    /* Active Auto Layout constraints owned by this view */
-    NSMutableArray<NSLayoutConstraint *> *_layoutConstraints;
-    /* Content hugging & compression resistance priorities (AppKit defaults: 250 / 750) */
-    NSLayoutPriority _huggingH;
-    NSLayoutPriority _huggingV;
-    NSLayoutPriority _compressionResistanceH;
-    NSLayoutPriority _compressionResistanceV;
-    /* Solved parent-relative frame from the enclosing Auto Layout root's Cassowary solve */
-    BOOL _hasSolvedLayout;
-    int _solvedX;
-    int _solvedY;
-    int _solvedW;
-    int _solvedH;
-    /* The frame the app asked for; the basis for autoresizing masks. _frame is the allocated one. */
-    NSRect _designFrame;
     /* The view controller whose view this is, for the responder chain of actions */
     __weak NSViewController *_owningController;
     NSMutableArray<NSTrackingArea *> *_trackingAreas;
@@ -146,12 +126,8 @@ extern void _CRDebugInstall(void);
 }
 - (GtkWidget *)_gtkWidget;
 - (GtkWidget *)_createGtkWidget;
-- (void)_applyRequestedSizeWidth:(int)w height:(int)h;
-- (void)_requestedSizeWidth:(int *)outW height:(int *)outH;
-- (void)_syncSizeConstraints;
 - (void)_setSuperview:(NSView *)sv;
 - (void)_setWindow:(NSWindow *)win;
-- (void)_preferredAutoLayoutSizeWidth:(int *)outW height:(int *)outH;
 @end
 
 /* Puts a control's font on its (possibly new) widget */
@@ -212,22 +188,10 @@ extern void _CRCursorApply(const char *name);
 extern NSEvent *_CRCurrentEvent(void);
 extern NSEvent *_CRSetCurrentEvent(NSEvent *event); /* returns the previous one */
 
-/* Layout container behaviour, implemented in NSView.m */
-@interface NSView (CRLayout)
-- (void)_addConstraint:(NSLayoutConstraint *)constraint;
-- (void)_removeConstraint:(NSLayoutConstraint *)constraint;
-- (void)_invalidateAutoLayout;
-- (void)_emitContainerConstraintsIntoSolver:(void *)ctx;
-- (void)_layoutSubviewsWidth:(int)W height:(int)H;
-- (void)_noteAllocatedWidth:(int)W height:(int)H;
-- (NSRect)_autoresizedFrameForParentWidth:(int)W height:(int)H;
+@interface NSView (CRGtkGeometry)
 /* Mouse events carry window coordinates (Y up); these map from and to this view's widget (Y down) */
 - (NSPoint)_windowPointFromGtkX:(double)x y:(double)y;
 - (NSPoint)_gtkPointFromViewPoint:(NSPoint)p;
-- (void)_setMaxRequestedWidth:(int)width;
-- (int)_maxRequestedWidth;
-/* Places this view in its parent (top left origin, in pixels) and allocates its widget */
-- (void)_allocateInParentX:(int)x y:(int)y width:(int)w height:(int)h;
 - (NSView *)_deepestViewContainingGtkWidget:(GtkWidget *)target;
 @end
 
@@ -267,12 +231,6 @@ extern CGFloat _CRBackingScaleOverride;
 - (void)_beginCellEditing;
 @end
 
-@interface NSTextField (CRLayout)
-/* The intrinsic width of a field used as static text (not editable, no bezel or border), or -1 for any other
-   field. Such a field is a GtkEntry, which would otherwise ask for its default width of about 20 characters. */
-- (int)_staticTextWidth;
-@end
-
 @interface NSTextField (CRTextNotifications)
 /* Posts the notification (object: the control, no field editor here) and calls the delegate's method of the same
    name, like AppKit's text controls do */
@@ -280,16 +238,6 @@ extern CGFloat _CRBackingScaleOverride;
 - (void)_textChangedByUser;
 - (void)_textEndedEditing;
 @end
-
-/* Helpers for container subclasses (NSStackView, NSGridView) emitting Cassowary constraints */
-typedef struct _CRLayoutSolveCtx _CRLayoutSolveCtx;
-extern void _cr_layout_ctx_get_vars(_CRLayoutSolveCtx *ctx, NSView *view,
-                                    uint32_t *outL, uint32_t *outT, uint32_t *outW, uint32_t *outH);
-extern uint32_t _cr_layout_ctx_new_var(_CRLayoutSolveCtx *ctx);
-extern uint32_t _cr_layout_ctx_baseline_var(_CRLayoutSolveCtx *ctx, NSView *view);
-extern int _cr_layout_ctx_add_eq(_CRLayoutSolveCtx *ctx,
-                                 const uint32_t *vars, const double *coeffs, int n,
-                                 double constant, int rel, double priority);
 
 @interface NSSplitViewItem (CRInternal)
 - (void)_attachToController:(NSSplitViewController *)controller;

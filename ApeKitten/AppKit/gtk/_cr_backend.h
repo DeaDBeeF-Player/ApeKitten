@@ -9,7 +9,8 @@
  * _cr_gtk.h is the thin layer of one-line wrappers every shared file may use. The pieces which cannot be a wrapper
  * (a GObject type, a different input model) are written once for each backend and declared here:
  *   - the _cr_view_widget_* functions are implemented by gtk4/CRViewWidget.m and gtk3/CRViewWidget.m;
- *   - the _cr_al_*_impl and _cr_view_* functions are implemented by NSView.m and called by the view widget.
+ *   - the _cr_al_*_impl functions (gtk/CRViewLayout.m, into the shared layout code) and the _cr_view_* functions
+ *     (NSView.m) are called by the view widget.
  * The build selects the backend directory by the GTK variable: ApeKitten/AppKit/gtk3 or gtk4, every .m file in it.
  */
 #ifndef APEKITTEN_CR_BACKEND_H
@@ -19,8 +20,9 @@
 
 /* --- The view widget ---
    Every NSView with the default widget has one: it holds the widgets of the subviews, runs the Auto Layout solver for
-   its tree and paints the layer tree and drawRect:. The measuring, allocating and painting are the same code on both
-   backends (NSView.m); the type, the container handling and the entry points of GTK are the backend's. */
+   its tree and paints the layer tree and drawRect:. The measuring, allocating (gtk/CRViewLayout.m) and painting
+   (NSView.m) are the same code on both backends; the type, the container handling and the entry points of GTK are the
+   backend's. */
 
 typedef struct {
 #if CR_GTK == 3
@@ -68,7 +70,7 @@ extern const char *_cr_input_cursor_name(GtkWidget *toplevel);
 extern void _cr_dnd_install_window(GtkWidget *toplevel, void *objc_window);
 #endif
 
-/* Implemented by NSView.m, for the backend's entry points */
+/* Implemented by gtk/CRViewLayout.m (_cr_al_*) and NSView.m (_cr_view_*), for the backend's entry points */
 
 extern GtkSizeRequestMode _cr_al_get_request_mode_impl(GtkWidget *widget);
 /* The minimum and natural size in one orientation; for_size is the size in the other one, or -1 */

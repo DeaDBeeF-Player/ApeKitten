@@ -35,10 +35,16 @@ ApeKitten/
     NSEvent.m NSResponder.m _CREventDispatch.m _CRKeyEquivalents.m
                           events: the object model, event building, dispatch to views and windows, tracking loops,
                           key equivalents (_CREvents.h); no toolkit header or type
+    NSLayoutConstraint.m NSViewLayout.m NSStackView.m
+                          layout: constraints, anchors and guides, the solver over a view tree (CRCassowary.h),
+                          autoresizing, intrinsic and fitting sizes, the stack view (_CRViewLayout.h); no toolkit
+                          header or type
     backend/              what shared code and a toolkit say to each other without toolkit types:
-                          _crb_events.h (what the event code asks of the toolkit), CRKey.h (key codes, buttons)
+                          _crb_events.h (what the event code asks of the toolkit), CRKey.h (key codes, buttons),
+                          _crb_layout.h (what the layout code asks of widgets: measure, place), CRViewPeer.h
     gtk/                  _cr_gtk.h (GTK3/GTK4 wrappers), _cr_backend.h (the per-backend interface), CREvents.m and
-                          _cr_events_gtk.h (the GTK side of the events, the same for both versions)
+                          _cr_events_gtk.h (the GTK side of the events, the same for both versions), CRViewLayout.m
+                          (the GTK side of the layout, also for both)
     gtk3/                 CRViewWidget.m, CRInput.m (input router), CRDnd.m (drag and drop); compiled for GTK=3
     gtk4/                 CRViewWidget.m; compiled for GTK=4
 examples/                 hello-alert, sine-wave, image-loader, kitchen-sink

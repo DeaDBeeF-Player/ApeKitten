@@ -13,11 +13,9 @@
 #import <Foundation/Foundation.h>
 #import <AppKit/NSEvent.h>
 #include "CRKey.h"
+#include "CRViewPeer.h"
 
 @class NSView;
-
-/* A widget of the toolkit, opaque to the shared code */
-typedef void *CRViewPeer;
 
 /* --- The input devices --- */
 
