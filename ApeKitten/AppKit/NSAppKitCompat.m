@@ -15,14 +15,6 @@ NSString *const NSBaselineOffsetAttributeName = @"NSBaselineOffset";
 NSString *const NSFilenamesPboardType = @"NSFilenamesPboardType";
 NSString *const NSStringPboardType = @"public.utf8-plain-text";
 
-/* --- TableRowView --- */
-
-@implementation NSTableRowView
-- (id)viewAtColumn:(NSInteger)column {
-    return column == 0 ? self._firstCellView : nil;
-}
-@end
-
 /* --- NSPasteboardItem --- */
 
 @implementation NSPasteboardItem {

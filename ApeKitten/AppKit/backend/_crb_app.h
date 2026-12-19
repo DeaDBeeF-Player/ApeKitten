@@ -21,6 +21,8 @@ extern void _crb_app_run(void);
 extern BOOL _crb_app_is_running(void);
 /* Ends the loop of -run, and those nested in it which wait for the user */
 extern void _crb_app_stop(void);
+/* Calls the block from the event loop, once, when the events before it have been handled */
+extern void _crb_app_perform_when_idle(void (^_Nonnull block)(void));
 /* The standard About panel, with the options of -orderFrontStandardAboutPanelWithOptions: */
 extern void _crb_app_show_about_panel(NSDictionary *_Nullable options);
 /* Debugging aids (docs/DEBUGGING.md), at the start of -run */

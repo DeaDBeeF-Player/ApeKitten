@@ -32,8 +32,12 @@ ApeKitten/
                           through CoreGraphics (pdficon_cg.m); used by NSImage; no GTK
   AppKit/                 AppKit headers and implementation
     NSAppKitCore.m NSAppKitExtra.m NSAppKitCompat.m
-                          the AppKit code which is not split yet (tables and outlines, pasteboard and drag items,
-                          panels, the workspace), the only files besides the backends which touch GTK
+                          the AppKit code which is not split yet (pasteboard and drag items, panels, the workspace),
+                          the only files besides the backends which touch GTK
+    NSTableView.m NSOutlineView.m
+                          tables and outlines: columns, data source and delegate, rows and cell views, selection, editing,
+                          expansion state, drop targets, over a list peer which asks for its rows (_CRTables.h); no
+                          toolkit header or type
     NSControl.m NSCell.m NSButton.m NSSlider.m NSTextField.m NSProgressIndicator.m NSImageView.m NSBox.m
                           controls: state, target/action and behaviour (NSTextField.m also the secure and search
                           fields and the combo box), over a peer per control kind (_CRControls.h); no toolkit
@@ -86,7 +90,8 @@ ApeKitten/
                           Edit menu's actions on text, table cells), _crb_image.h (decode pictures, reach their pixels),
                           _crb_menu.h (show a context menu), _crb_toolbar.h (the looks of the toolbar's widgets),
                           _crb_container.h (scroll view, what the split view asks of peers, tab view), _crb_popover.h
-                          (the popup of a popover), _crb_textview.h (the multi line text widget)
+                          (the popup of a popover), _crb_textview.h (the multi line text widget), _crb_table.h (the list of
+                          a table or outline: header, rows, selection, places, drop marks, and the cell view's peer)
     gtk/                  _cr_gtk.h (GTK3/GTK4 wrappers), _cr_backend.h (the per-backend interface), CREvents.m and
                           _cr_events_gtk.h (the GTK side of the events, the same for both versions), CRViewLayout.m
                           (the GTK side of the layout, also for both), CRView.m (the GTK side of the views: the peer,
@@ -99,7 +104,8 @@ ApeKitten/
                           from the menu model, the menu bar, context menus), CRToolbar.m (style classes and pictures of
                           the toolbar's widgets), CRContainer.m (GtkScrolledWindow, GtkNotebook, the split view's panes),
                           CRSegmented.m (linked toggle buttons, the color button), CRTextView.m (GtkTextView; undo and
-                          redo on GTK4), CRPopover.m (GtkPopover), CRDebug.m (the widget tree dump)
+                          redo on GTK4), CRPopover.m (GtkPopover), CRTable.m (the header strip and GtkListBox of a table or
+                          outline), CRDebug.m (the widget tree dump)
     gtk3/                 CRViewWidget.m, CRInput.m (input router), CRDnd.m (drag and drop); compiled for GTK=3
     gtk4/                 CRViewWidget.m, CRViewInput.m (per-view event controllers), CRViewDnd.m (drag and drop);
                           compiled for GTK=4

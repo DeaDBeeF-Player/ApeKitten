@@ -159,6 +159,9 @@ CORE_OBJS := \
 	$(BUILD_DIR)/NSAppKitCore.o \
 	$(BUILD_DIR)/NSAppKitExtra.o \
 	$(BUILD_DIR)/NSAppKitCompat.o \
+	$(BUILD_DIR)/NSTableView.o \
+	$(BUILD_DIR)/NSOutlineView.o \
+	$(BUILD_DIR)/CRTable.o \
 	$(BUILD_DIR)/NSEvent.o \
 	$(BUILD_DIR)/NSResponder.o \
 	$(BUILD_DIR)/_CREventDispatch.o \
@@ -606,6 +609,16 @@ $(BUILD_DIR)/NSAppKitExtra.o: ApeKitten/AppKit/NSAppKitExtra.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/NSAppKitCompat.o: ApeKitten/AppKit/NSAppKitCompat.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+
+# The shared table and outline code, also without GTK flags, and the GTK side of it
+$(BUILD_DIR)/NSTableView.o: ApeKitten/AppKit/NSTableView.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSOutlineView.o: ApeKitten/AppKit/NSOutlineView.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/CRTable.o: ApeKitten/AppKit/gtk/CRTable.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
 # The shared event code: no GTK flags, so that it cannot come to depend on the toolkit

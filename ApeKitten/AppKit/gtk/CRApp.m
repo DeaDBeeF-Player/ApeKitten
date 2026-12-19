@@ -205,6 +205,16 @@ static gboolean _cr_unix_signal_terminate_cb(gpointer user_data) {
     return G_SOURCE_CONTINUE;
 }
 
+static gboolean _cr_idle_block_cb(gpointer user_data) {
+    void (^block)(void) = (__bridge_transfer void (^)(void))user_data;
+    block();
+    return G_SOURCE_REMOVE;
+}
+
+void _crb_app_perform_when_idle(void (^block)(void)) {
+    g_idle_add(_cr_idle_block_cb, (__bridge_retained void *)[block copy]);
+}
+
 void _crb_app_run(void) {
     if (!g_mainLoop) {
         g_mainLoop = g_main_loop_new(NULL, FALSE);
