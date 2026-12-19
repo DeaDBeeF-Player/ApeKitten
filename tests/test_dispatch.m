@@ -4,9 +4,34 @@
  */
 
 #import <Foundation/Foundation.h>
+#ifdef _WIN32
+extern void _CRDispatchBridgeInstall(void);
+extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+#else
 #import <AppKit/AppKit.h>
 #import <AppKit/gtk/_cr_gtk.h>
+#endif
 #import "test_harness.h"
+
+/* The application's start connects the main queue to the main loop; pumping runs the loop for about 10 ms */
+static void cr_test_start_main_loop(void) {
+#ifdef _WIN32
+    _CRDispatchBridgeInstall();
+#else
+    [NSApplication sharedApplication];
+#endif
+}
+
+static void cr_test_pump_main_loop(void) {
+#ifdef _WIN32
+    _CRPlatformPumpMainLoop(10);
+#else
+    while (g_main_context_pending(NULL)) {
+        g_main_context_iteration(NULL, FALSE);
+    }
+    g_usleep(10000);
+#endif
+}
 
 static void test_dispatch_once_and_serial_sync(void) {
     static dispatch_once_t onceToken;
@@ -44,7 +69,7 @@ static void test_dispatch_semaphore_and_global_queue(void) {
 }
 
 static void test_dispatch_main_queue_and_after_on_glib(void) {
-    [NSApplication sharedApplication];
+    cr_test_start_main_loop();
 
     __block int mainRan = 0;
     __block int afterRan = 0;
@@ -60,10 +85,7 @@ static void test_dispatch_main_queue_and_after_on_glib(void) {
     });
 
     for (int i = 0; i < 100 && !(mainRan && afterRan); i++) {
-        while (g_main_context_pending(NULL)) {
-            g_main_context_iteration(NULL, FALSE);
-        }
-        g_usleep(10000);
+        cr_test_pump_main_loop();
     }
 
     ASSERT_EQ(mainRan, 1);

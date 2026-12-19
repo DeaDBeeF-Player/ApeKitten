@@ -1,0 +1,42 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/* The test program on Windows (Makefile.windows): the suites which need no AppKit backend */
+
+#import <Foundation/Foundation.h>
+#import "test_harness.h"
+
+int g_tests_run = 0;
+int g_tests_failed = 0;
+int g_current_test_failed = 0;
+int g_tests_skipped = 0;
+int g_current_test_skipped = 0;
+int g_tests_expected_failed = 0;
+int g_tests_unexpected_passed = 0;
+
+int cr_test_expects_failure(const char *name) {
+    (void)name;
+    return 0;
+}
+
+extern void run_runtime_tests(void);
+extern void run_arc_tests(void);
+extern void run_msgsendsuper_tests(void);
+extern void run_dispatch_tests(void);
+extern void run_foundation_tests(void);
+
+int main(void) {
+    /* every line at once, so that the output of a crash is complete */
+    setvbuf(stdout, NULL, _IONBF, 0);
+    @autoreleasepool {
+        run_runtime_tests();
+        run_arc_tests();
+        run_msgsendsuper_tests();
+        run_dispatch_tests();
+        run_foundation_tests();
+    }
+    printf("\nSummary: %d/%d tests passed\n", g_tests_run - g_tests_failed, g_tests_run);
+    return g_tests_failed == 0 ? 0 : 1;
+}

@@ -31,6 +31,7 @@ Read the relevant docs before making architectural or toolchain changes:
 - [Development Workflow & Agent Guide](docs/DEVELOPMENT.md)
 - [Swift on ApeKitten](docs/SWIFT.md) (stock Swift toolchain, the two runtimes, API notes)
 - [Debugging aids](docs/DEBUGGING.md) (widget tree dump, `APEKITTEN_DUMP_TREE`)
+- [Native Windows build](docs/WINDOWS.md) (`Makefile.windows`, cross-compiled, tested under Wine)
 
 ## Working Conventions
 

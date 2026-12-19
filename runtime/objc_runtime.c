@@ -88,9 +88,10 @@ struct objc_class {
     struct objc_class *isa;
     struct objc_class *super_class;
     const char *name;
-    int64_t version;
-    uint64_t info;
-    int64_t instance_size;
+    /* `long` as the compiler emits them: 64 bit, but 32 bit on Windows */
+    long version;
+    unsigned long info;
+    long instance_size;
     struct objc_ivar_list *ivars;
     struct objc_method_list *methods;
     void *dtable;
@@ -100,7 +101,7 @@ struct objc_class {
     void *gc_object_type;
     struct objc_protocol_list *protocols;
     void *ivar_offsets;
-    int64_t extra_data;
+    long extra_data;
     void *properties;
 };
 

@@ -18,6 +18,9 @@
  *   objc_msgSend_fpret  long double
  * A nil receiver returns zero.
  */
+/* Windows has a calling convention of its own: its trampolines are at the end of this file */
+#ifndef _WIN32
+
 #ifdef __CET__
 #include <cet.h>
 #else
@@ -197,3 +200,133 @@ END objc_msgSendSuper2_stret
 
 /* Without this the linker gives the whole binary an executable stack, and glibc refuses to dlopen it. */
 .section .note.GNU-stack, "", @progbits
+
+#else /* _WIN32 */
+
+/*
+ * The Windows x64 convention: the first four arguments go in rcx, rdx, r8, r9 or, by position, xmm0-xmm3; the caller
+ * leaves 32 bytes of shadow space; the rest is on the stack. rsi, rdi and xmm6-xmm15 are preserved by callees, so
+ * they need no saving here.
+ *
+ *   objc_msgSend        rcx = self, rdx = _cmd
+ *   objc_msgSend_stret  rcx = result, rdx = self, r8 = _cmd
+ *   objc_msgSend_fpret  long double, which is returned in memory: as _stret
+ * A nil receiver returns zero.
+ */
+
+/* shadow space (32), xmm0-xmm3 (4 * 16), rcx rdx r8 r9 (4 * 8); with the pushed rbp the stack is 16 byte aligned */
+#define WIN_FRAME_SIZE 128
+
+/* Calls lookup(self_reg, cmd_reg) with every argument register saved, then jumps to the returned IMP */
+.macro LOOKUP_AND_JUMP lookup, self_reg, cmd_reg, super_reg=
+    pushq   %rbp
+    .seh_pushreg %rbp
+    movq    %rsp, %rbp
+    .seh_setframe %rbp, 0
+    subq    $WIN_FRAME_SIZE, %rsp
+    .seh_stackalloc WIN_FRAME_SIZE
+    .seh_endprologue
+
+    movdqa  %xmm0, 32(%rsp)
+    movdqa  %xmm1, 48(%rsp)
+    movdqa  %xmm2, 64(%rsp)
+    movdqa  %xmm3, 80(%rsp)
+    movq    %rcx, 96(%rsp)
+    movq    %rdx, 104(%rsp)
+    movq    %r8, 112(%rsp)
+    movq    %r9, 120(%rsp)
+
+    /* lookup(self, _cmd), returns the IMP in rax; rdx is read before rcx is written, r8 before rdx */
+    .ifc \self_reg, %rdx
+    movq    \self_reg, %rcx
+    movq    \cmd_reg, %rdx
+    .else
+    movq    \cmd_reg, %rdx
+    movq    \self_reg, %rcx
+    .endif
+    call    \lookup
+
+    movdqa  32(%rsp), %xmm0
+    movdqa  48(%rsp), %xmm1
+    movdqa  64(%rsp), %xmm2
+    movdqa  80(%rsp), %xmm3
+    movq    96(%rsp), %rcx
+    movq    104(%rsp), %rdx
+    movq    112(%rsp), %r8
+    movq    120(%rsp), %r9
+
+    addq    $WIN_FRAME_SIZE, %rsp
+    popq    %rbp
+
+    /* objc_msgSendSuper: the register held the objc_super pointer, self is its first field */
+    .ifnb \super_reg
+    movq    (\super_reg), \super_reg
+    .endif
+
+    /* Tail-call IMP */
+    rex64 jmpq *%rax
+.endm
+
+.macro ENTRY name
+    .p2align 4
+    .globl  \name
+    .def    \name; .scl 2; .type 32; .endef
+    .seh_proc \name
+\name:
+.endm
+
+.macro END name
+    .seh_endproc
+.endm
+
+/* The paths of a nil receiver run before the prologue: they are functions of their own for the unwinder */
+.text
+
+ENTRY objc_msgSend
+    testq   %rcx, %rcx
+    jz      objc_msgSend_nil
+    LOOKUP_AND_JUMP objc_runtime_lookup, %rcx, %rdx
+END objc_msgSend
+
+ENTRY objc_msgSend_stret
+    testq   %rdx, %rdx
+    jz      objc_msgSend_nil_stret
+    LOOKUP_AND_JUMP objc_runtime_lookup_stret, %rdx, %r8
+END objc_msgSend_stret
+
+ENTRY objc_msgSend_fpret
+    testq   %rdx, %rdx
+    jz      objc_msgSend_nil_stret
+    LOOKUP_AND_JUMP objc_runtime_lookup_stret, %rdx, %r8
+END objc_msgSend_fpret
+
+/* objc_msgSendSuper(struct objc_super *super, SEL _cmd, ...) */
+ENTRY objc_msgSendSuper
+    testq   %rcx, %rcx
+    jz      objc_msgSend_nil
+    cmpq    $0, (%rcx)
+    je      objc_msgSend_nil
+    LOOKUP_AND_JUMP objc_runtime_lookup_super, %rcx, %rdx, %rcx
+END objc_msgSendSuper
+
+/* rcx = result, rdx = super, r8 = _cmd */
+ENTRY objc_msgSendSuper_stret
+    testq   %rdx, %rdx
+    jz      objc_msgSend_nil_stret
+    cmpq    $0, (%rdx)
+    je      objc_msgSend_nil_stret
+    LOOKUP_AND_JUMP objc_runtime_lookup_super_stret, %rdx, %r8, %rdx
+END objc_msgSendSuper_stret
+
+objc_msgSend_nil:
+    xorl    %eax, %eax
+    xorl    %edx, %edx
+    xorps   %xmm0, %xmm0
+    ret
+
+/* the result address is returned in rax; the size of the result is not known here, the caller zeroes it */
+objc_msgSend_nil_stret:
+    movq    %rcx, %rax
+    ret
+
+#endif /* _WIN32 */

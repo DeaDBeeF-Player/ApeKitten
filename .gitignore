@@ -3,6 +3,8 @@ docs/plans/
 
 # Build artifacts
 build/
+# The cross toolchain of Makefile.windows (scripts/setup-windows-cross.sh)
+windows-cross/
 *.o
 *.d
 *.a

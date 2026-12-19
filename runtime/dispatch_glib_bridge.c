@@ -3,6 +3,8 @@
  * Licensed under the MIT license, see the LICENSE file in the root of this repository.
  */
 
+#ifndef _WIN32 /* Windows: dispatch_win32_bridge.c */
+
 #include <fcntl.h>
 #include <glib-unix.h>
 #include <stdint.h>
@@ -43,3 +45,7 @@ void _CRDispatchBridgeInstall(void) {
         g_bridgeInstalled = 1;
     }
 }
+
+#else
+typedef int _CRDispatchGlibBridgeUnused; /* an empty translation unit is not C */
+#endif
