@@ -8,8 +8,16 @@
 
 #import <Foundation/NSGeometry.h>
 
+#ifdef _WIN32
+typedef struct CGContext *CGContextRef;
+typedef struct CGImage *CGImageRef;
+#else
+/* On Linux a CGContextRef is a cairo_t and a CGImageRef a cairo image surface, which programs may rely on */
 typedef struct _cairo *CGContextRef;
 typedef struct _cairo_surface *CGImageRef;
+#endif
+typedef struct CGColorSpace *CGColorSpaceRef;
+typedef struct CGGradient *CGGradientRef;
 
 typedef enum {
     kCGPathFill = 0,
@@ -61,12 +69,32 @@ extern void CGContextAddLineToPoint(CGContextRef c, CGFloat x, CGFloat y);
 extern void CGContextAddCurveToPoint(CGContextRef c, CGFloat cp1x, CGFloat cp1y, CGFloat cp2x, CGFloat cp2y,
                                      CGFloat x, CGFloat y);
 extern void CGContextClosePath(CGContextRef c);
+extern void CGContextAddRect(CGContextRef c, CGRect rect);
+/* An arc around (x, y), angles in radians from the x axis towards the y axis. clockwise == 0: the angle increases.
+   A line joins the current point, if there is one, with the start of the arc. */
+extern void CGContextAddArc(CGContextRef c, CGFloat x, CGFloat y, CGFloat radius, CGFloat startAngle,
+                            CGFloat endAngle, int clockwise);
 extern void CGContextStrokePath(CGContextRef c);
 extern void CGContextFillPath(CGContextRef c);
 extern void CGContextEOFillPath(CGContextRef c);
 /* Fill and/or stroke the current path, which is then consumed */
 extern void CGContextDrawPath(CGContextRef c, CGPathDrawingMode mode);
 extern void CGContextDrawImage(CGContextRef c, CGRect rect, CGImageRef image);
+
+/* Gradients. There are only RGB colour spaces: four components (red, green, blue, alpha) for every location. */
+typedef enum {
+    kCGGradientDrawsBeforeStartLocation = 1,
+    kCGGradientDrawsAfterEndLocation = 2
+} CGGradientDrawingOptions;
+extern CGColorSpaceRef CGColorSpaceCreateDeviceRGB(void);
+extern void CGColorSpaceRelease(CGColorSpaceRef space);
+/* locations == NULL: evenly spaced from 0 to 1 */
+extern CGGradientRef CGGradientCreateWithColorComponents(CGColorSpaceRef space, const CGFloat *components,
+                                                         const CGFloat *locations, size_t count);
+extern void CGGradientRelease(CGGradientRef gradient);
+/* Paints the clip area along the line from startPoint to endPoint */
+extern void CGContextDrawLinearGradient(CGContextRef c, CGGradientRef gradient, CGPoint startPoint, CGPoint endPoint,
+                                        CGGradientDrawingOptions options);
 
 /* Bitmap contexts (ApeKitten: ARGB32, premultiplied alpha, native endian, cleared to transparent, y pointing down,
    one device pixel per user unit). CGBitmapContextCreateImage returns a CGImage which shares the pixels with the

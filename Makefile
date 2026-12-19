@@ -91,13 +91,22 @@ CORE_OBJS := \
 	$(BUILD_DIR)/NSExtra.o \
 	$(BUILD_DIR)/NSKeyValueObserving.o \
 	$(BUILD_DIR)/_CRPlatformPosix.o \
-	$(BUILD_DIR)/CoreGraphics.o \
+	$(BUILD_DIR)/CRCoreGraphics.o \
 	$(BUILD_DIR)/Metal.o \
 	$(BUILD_DIR)/QuartzCore.o \
 	$(BUILD_DIR)/MediaPlayer.o \
 	$(BUILD_DIR)/CoreImage.o \
 	$(BUILD_DIR)/UniformTypeIdentifiers.o \
-	$(BUILD_DIR)/NSGraphics.o \
+	$(BUILD_DIR)/NSGraphicsContext.o \
+	$(BUILD_DIR)/NSColor.o \
+	$(BUILD_DIR)/NSBezierPath.o \
+	$(BUILD_DIR)/NSGradient.o \
+	$(BUILD_DIR)/NSAffineTransform.o \
+	$(BUILD_DIR)/NSFont.o \
+	$(BUILD_DIR)/NSStringDrawing.o \
+	$(BUILD_DIR)/_CRLayerPaint.o \
+	$(BUILD_DIR)/CRTheme.o \
+	$(BUILD_DIR)/CRText.o \
 	$(BUILD_DIR)/NSView.o \
 	$(BUILD_DIR)/NSWidgets.o \
 	$(BUILD_DIR)/NSAppKitCore.o \
@@ -340,7 +349,7 @@ $(BUILD_DIR)/NSKeyValueObserving.o: ApeKitten/Foundation/NSKeyValueObserving.m |
 $(BUILD_DIR)/_CRPlatformPosix.o: ApeKitten/Foundation/posix/_CRPlatformPosix.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/CoreGraphics.o: ApeKitten/CoreGraphics/CoreGraphics.m | $(BUILD_DIR)
+$(BUILD_DIR)/CRCoreGraphics.o: ApeKitten/AppKit/gtk/CRCoreGraphics.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/Metal.o: ApeKitten/Metal/Metal.m | $(BUILD_DIR)
@@ -358,7 +367,36 @@ $(BUILD_DIR)/CoreImage.o: ApeKitten/CoreImage/CoreImage.m | $(BUILD_DIR)
 $(BUILD_DIR)/UniformTypeIdentifiers.o: ApeKitten/UniformTypeIdentifiers/UniformTypeIdentifiers.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/NSGraphics.o: ApeKitten/AppKit/NSGraphics.m | $(BUILD_DIR)
+# The shared drawing code: no GTK flags
+$(BUILD_DIR)/NSGraphicsContext.o: ApeKitten/AppKit/NSGraphicsContext.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSColor.o: ApeKitten/AppKit/NSColor.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSBezierPath.o: ApeKitten/AppKit/NSBezierPath.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSGradient.o: ApeKitten/AppKit/NSGradient.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSAffineTransform.o: ApeKitten/AppKit/NSAffineTransform.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSFont.o: ApeKitten/AppKit/NSFont.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSStringDrawing.o: ApeKitten/AppKit/NSStringDrawing.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/_CRLayerPaint.o: ApeKitten/AppKit/_CRLayerPaint.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+# The GTK side of it, the same files for both versions
+$(BUILD_DIR)/CRTheme.o: ApeKitten/AppKit/gtk/CRTheme.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/CRText.o: ApeKitten/AppKit/gtk/CRText.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/NSView.o: ApeKitten/AppKit/NSView.m | $(BUILD_DIR)
@@ -627,7 +665,6 @@ test-pdf-asan: $(PDF_ASAN_SRCS) $(wildcard ApeKitten/PDF/*.h) tests/test_harness
 # Compile check of the GTK-using files against GTK3, whatever GTK is set to: prints the number of compile errors
 # per file and in total. It writes no object files and does not fail because of compile errors.
 GTK_SOURCES := \
-	ApeKitten/AppKit/NSGraphics.m \
 	ApeKitten/AppKit/NSView.m \
 	ApeKitten/AppKit/NSWidgets.m \
 	ApeKitten/AppKit/NSAppKitCore.m \

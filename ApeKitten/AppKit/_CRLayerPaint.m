@@ -1,0 +1,218 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/* Painting of the layer tree of a view, through CoreGraphics */
+#import <AppKit/NSColor.h>
+#import <AppKit/NSFont.h>
+#import <AppKit/NSGraphicsContext.h>
+#import <AppKit/NSImage.h>
+#import <AppKit/NSAppKitCompat.h>
+#import <AppKit/NSView.h>
+#import <QuartzCore/QuartzCore.h>
+#import <objc/runtime.h>
+#import "_CRDrawing.h"
+#import "backend/_crb_drawing.h"
+#import <math.h>
+#import <stdio.h>
+#import <stdlib.h>
+
+extern BOOL _cr_layer_painting; /* QuartzCore.m: layer changes do not ask for another paint while painting */
+
+/* The components of a layer's colour (an NSColor), its alpha multiplied by alpha */
+static void _cr_layer_color(id color, double alpha, CGFloat rgba[4]) {
+    CGFloat r = 0, g = 0, b = 0, a = 1;
+    [(NSColor *)color getRed:&r green:&g blue:&b alpha:&a];
+    rgba[0] = r;
+    rgba[1] = g;
+    rgba[2] = b;
+    rgba[3] = a * alpha;
+}
+
+void _CRContextAddRoundedRect(CGContextRef cg, CGFloat w, CGFloat h, CGFloat radius) {
+    CGContextBeginPath(cg);
+    if (radius <= 0.0) {
+        CGContextAddRect(cg, CGRectMake(0, 0, w, h));
+        return;
+    }
+    double r = radius;
+    if (r > w / 2) r = w / 2;
+    if (r > h / 2) r = h / 2;
+    CGContextAddArc(cg, w - r, r, r, -M_PI / 2, 0, 0);
+    CGContextAddArc(cg, w - r, h - r, r, 0, M_PI / 2, 0);
+    CGContextAddArc(cg, r, h - r, r, M_PI / 2, M_PI, 0);
+    CGContextAddArc(cg, r, r, r, M_PI, 3 * M_PI / 2, 0);
+    CGContextClosePath(cg);
+}
+
+static CGRect _cr_contents_rect(double w, double h, double imgW, double imgH,
+                                CALayerContentsGravity gravity, BOOL yUp) {
+    if (!gravity || [gravity isEqualToString:kCAGravityResize]) {
+        return CGRectMake(0, 0, w, h);
+    }
+    if ([gravity isEqualToString:kCAGravityResizeAspect]) {
+        double s = fmin(w / imgW, h / imgH);
+        double dw = imgW * s, dh = imgH * s;
+        return CGRectMake((w - dw) * 0.5, (h - dh) * 0.5, dw, dh);
+    }
+    if ([gravity isEqualToString:kCAGravityResizeAspectFill]) {
+        double s = fmax(w / imgW, h / imgH);
+        double dw = imgW * s, dh = imgH * s;
+        return CGRectMake((w - dw) * 0.5, (h - dh) * 0.5, dw, dh);
+    }
+    double x = (w - imgW) * 0.5;
+    double y = (h - imgH) * 0.5;
+    if ([gravity isEqualToString:kCAGravityLeft] ||
+        [gravity isEqualToString:kCAGravityTopLeft] ||
+        [gravity isEqualToString:kCAGravityBottomLeft]) {
+        x = 0.0;
+    } else if ([gravity isEqualToString:kCAGravityRight] ||
+               [gravity isEqualToString:kCAGravityTopRight] ||
+               [gravity isEqualToString:kCAGravityBottomRight]) {
+        x = w - imgW;
+    }
+    if ([gravity isEqualToString:kCAGravityTop] ||
+        [gravity isEqualToString:kCAGravityTopLeft] ||
+        [gravity isEqualToString:kCAGravityTopRight]) {
+        y = yUp ? (h - imgH) : 0.0;
+    } else if ([gravity isEqualToString:kCAGravityBottom] ||
+               [gravity isEqualToString:kCAGravityBottomLeft] ||
+               [gravity isEqualToString:kCAGravityBottomRight]) {
+        y = yUp ? 0.0 : (h - imgH);
+    }
+    return CGRectMake(x, y, imgW, imgH);
+}
+
+/* Paints a layer and its sublayers: shadow (blurred when shadowRadius > 0), background, contents,
+   delegate drawLayer:inContext: / drawInContext:, text, sublayers, and border.
+   A sublayer's frame is in its parent's coordinates; the space of the context is the layer tree's (y up for a view
+   that is not flipped, set up by the caller). */
+static void _cr_paint_layer(CALayer *layer, CGContextRef cg, CGRect rect, int depth) {
+    if (!layer || layer.hidden || layer.opacity <= 0.0f || depth > 32) return;
+    double w = rect.size.width, h = rect.size.height;
+    if (w <= 0 || h <= 0) return;
+    double alpha = layer.opacity;
+    CGFloat rgba[4];
+    CGContextSaveGState(cg);
+    CGContextTranslateCTM(cg, rect.origin.x, rect.origin.y);
+    id bg = [layer _backgroundColorObject];
+    id contents = layer.contents;
+
+    if (layer.shadowOpacity > 0.0f && (bg || contents || layer.borderWidth > 0.0)) {
+        id shadow = [layer _shadowColorObject] ?: [NSColor blackColor];
+        double blurR = layer.shadowRadius;
+        if (blurR > 64.0) blurR = 64.0;
+        _cr_layer_color(shadow, alpha * layer.shadowOpacity, rgba);
+        CGContextSaveGState(cg);
+        CGContextTranslateCTM(cg, layer.shadowOffset.width, layer.shadowOffset.height);
+        if (blurR > 0.0) {
+            _crb_fill_blurred_rounded_rect(cg, CGSizeMake(w, h), layer.cornerRadius, blurR, rgba);
+        } else {
+            _CRContextAddRoundedRect(cg, w, h, layer.cornerRadius);
+            _crb_fill_path(cg, rgba);
+        }
+        CGContextRestoreGState(cg);
+    }
+    if (bg) {
+        _CRContextAddRoundedRect(cg, w, h, layer.cornerRadius);
+        _cr_layer_color(bg, alpha, rgba);
+        _crb_fill_path(cg, rgba);
+    }
+
+    CGContextSaveGState(cg);
+    if (layer.masksToBounds) {
+        _CRContextAddRoundedRect(cg, w, h, layer.cornerRadius);
+        CGContextClip(cg);
+    }
+    if (contents && [contents isKindOfClass:[NSImage class]]) {
+        CGImageRef image = [(NSImage *)contents CGImageForProposedRect:NULL context:nil hints:nil];
+        if (image) {
+            double imgW = (double)CGImageGetWidth(image);
+            double imgH = (double)CGImageGetHeight(image);
+            if (imgW > 0.0 && imgH > 0.0) {
+                BOOL yUp = !CGContextIsFlipped(cg);
+                CGRect dst = _cr_contents_rect(w, h, imgW, imgH, layer.contentsGravity, yUp);
+                if (dst.size.width > 0.0 && dst.size.height > 0.0) {
+                    _crb_draw_image(cg, dst, image, alpha);
+                }
+            }
+        }
+    }
+    BOOL customDraw = ([layer.delegate respondsToSelector:@selector(drawLayer:inContext:)] ||
+                       class_getMethodImplementation(object_getClass(layer), @selector(drawInContext:)) !=
+                       class_getMethodImplementation([CALayer class], @selector(drawInContext:)));
+    if (customDraw) {
+        _CRGraphicsContextPush(cg, (CGFloat)h, YES);
+        [layer drawInContext:cg];
+        _CRGraphicsContextPop();
+    }
+    if ([layer isKindOfClass:[CATextLayer class]]) {
+        CATextLayer *tl = (CATextLayer *)layer;
+        id str = tl.string;
+        NSString *text = [str isKindOfClass:[NSString class]] ? str : ([str respondsToSelector:@selector(string)] ? [str string] : nil);
+        if (text.length > 0) {
+            NSMutableDictionary *attrs = [NSMutableDictionary dictionary];
+            id fontObj = tl.font ? (__bridge id)tl.font : nil;
+            NSFont *font = [fontObj isKindOfClass:[NSFont class]] ? fontObj : nil;
+            CGFloat size = tl.fontSize > 0 ? tl.fontSize : (font ? font.pointSize : 13.0);
+            attrs[NSFontAttributeName] = (font && font.isBold) ? [NSFont boldSystemFontOfSize:size] : [NSFont systemFontOfSize:size];
+            id fg = tl.foregroundColor ? (__bridge id)tl.foregroundColor : nil;
+            if ([fg isKindOfClass:[NSColor class]]) attrs[NSForegroundColorAttributeName] = fg;
+            NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
+            if ([tl.alignmentMode isEqualToString:kCAAlignmentCenter]) ps.alignment = NSTextAlignmentCenter;
+            else if ([tl.alignmentMode isEqualToString:kCAAlignmentRight]) ps.alignment = NSTextAlignmentRight;
+            attrs[NSParagraphStyleAttributeName] = ps;
+            _CRGraphicsContextPush(cg, (CGFloat)h, YES);
+            [text drawInRect:NSMakeRect(0, 0, w, h) withAttributes:attrs];
+            _CRGraphicsContextPop();
+        }
+    }
+    if (depth > 0 && [layer.delegate respondsToSelector:@selector(layoutSublayersOfLayer:)]) {
+        [layer.delegate layoutSublayersOfLayer:layer];
+    }
+    for (CALayer *sub in layer.sublayers) {
+        _cr_paint_layer(sub, cg, sub.frame, depth + 1);
+    }
+    CGContextRestoreGState(cg);
+
+    id border = [layer _borderColorObject];
+    if (border && layer.borderWidth > 0.0) {
+        double bw = layer.borderWidth;
+        CGContextSaveGState(cg);
+        CGContextTranslateCTM(cg, bw / 2, bw / 2);
+        _CRContextAddRoundedRect(cg, w - bw, h - bw, layer.cornerRadius > bw / 2 ? layer.cornerRadius - bw / 2 : 0);
+        CGContextSetLineWidth(cg, bw);
+        _cr_layer_color(border, alpha, rgba);
+        _crb_stroke_path(cg, rgba);
+        CGContextRestoreGState(cg);
+    }
+    CGContextRestoreGState(cg);
+}
+
+void _CRViewPaintLayerTree(NSView *view, CALayer *root, CGContextRef cg, int w, int h) {
+    if (getenv("APEKITTEN_DEBUG_LAYERS")) {
+        fprintf(stderr, "layer paint %s %dx%d sublayers=%lu\n", class_getName(object_getClass(view)), w, h,
+                (unsigned long)root.sublayers.count);
+    }
+    BOOL wasPainting = _cr_layer_painting;
+    _cr_layer_painting = YES;
+    /* the root layer is as big as its view, which layout code of the program reads */
+    if ((int)root.bounds.size.width != w || (int)root.bounds.size.height != h) {
+        root.frame = CGRectMake(0, 0, w, h);
+        root.bounds = CGRectMake(0, 0, w, h);
+    }
+    [view layout]; /* views set up their layers (colours, frames) here */
+    id<CALayerDelegate> del = root.delegate;
+    if ([del respondsToSelector:@selector(layoutSublayersOfLayer:)]) {
+        [del layoutSublayersOfLayer:root];
+    }
+    CGContextSaveGState(cg);
+    if (![view isFlipped]) {
+        CGContextTranslateCTM(cg, 0, h);
+        CGContextScaleCTM(cg, 1, -1);
+    }
+    _cr_paint_layer(root, cg, CGRectMake(0, 0, w, h), 0);
+    CGContextRestoreGState(cg);
+    _cr_layer_painting = wasPainting;
+}

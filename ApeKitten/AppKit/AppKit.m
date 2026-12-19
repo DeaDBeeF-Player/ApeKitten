@@ -344,7 +344,7 @@ static void _cr_terminate_now(NSApplication *app) {
 - (NSAppearance *)effectiveAppearance { return [NSAppearance currentAppearance]; }
 
 static NSAppearance *g_appAppearance = nil;
-extern void _CRSetAppearanceOverride(int dark);
+extern void _crb_set_appearance(int dark); /* backend/_crb_theme.h */
 
 - (NSAppearance *)appearance { return g_appAppearance; }
 
@@ -353,7 +353,7 @@ extern void _CRSetAppearanceOverride(int dark);
 - (void)setAppearance:(NSAppearance *)appearance {
     g_appAppearance = appearance;
     NSString *name = [appearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
-    _CRSetAppearanceOverride(name == nil ? -1 : ([name isEqualToString:NSAppearanceNameDarkAqua] ? 1 : 0));
+    _crb_set_appearance(name == nil ? -1 : ([name isEqualToString:NSAppearanceNameDarkAqua] ? 1 : 0));
 }
 - (NSEvent *)currentEvent { return _CRCurrentEvent(); }
 - (BOOL)isActive { return YES; }

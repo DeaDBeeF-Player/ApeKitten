@@ -3,7 +3,9 @@
  * Licensed under the MIT license, see the LICENSE file in the root of this repository.
  */
 
+/* CoreGraphics on Cairo, and the painting of _crb_drawing.h; the same for both GTK versions */
 #import <CoreGraphics/CoreGraphics.h>
+#import "../backend/_crb_drawing.h"
 #import <cairo.h>
 #include <math.h>
 #include <stdlib.h>
@@ -189,7 +191,7 @@ void CGContextSetAlpha(CGContextRef c, CGFloat alpha) {
 /* A line of width 0 is a hairline, the thinnest line of the device (AppKit and Core Graphics): one device pixel, which
    is 1/scale points on a window at scale 2 (a line of 1 point stays 2 device pixels there, as on macOS). In user
    units of the context: the device scale of the target and the matrix are taken out. cairo draws nothing for 0. */
-double _CRHairlineWidth(cairo_t *cr) {
+static double _CRHairlineWidth(cairo_t *cr) {
     double sx = 1.0, sy = 1.0;
     cairo_surface_get_device_scale(cairo_get_target(cr), &sx, &sy);
     if (sx <= 0.0) sx = 1.0;
@@ -282,6 +284,30 @@ void CGContextAddLineToPoint(CGContextRef c, CGFloat x, CGFloat y) {
     if (c) cairo_line_to(c, x, y);
 }
 
+void CGContextAddRect(CGContextRef c, CGRect rect) {
+    if (c) cairo_rectangle(c, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
+}
+
+void CGContextAddArc(CGContextRef c, CGFloat x, CGFloat y, CGFloat radius, CGFloat startAngle, CGFloat endAngle,
+                     int clockwise) {
+    if (!c) return;
+    if (clockwise) cairo_arc_negative(c, x, y, radius, startAngle, endAngle);
+    else cairo_arc(c, x, y, radius, startAngle, endAngle);
+}
+
+void _crb_fill_path(CGContextRef c, const CGFloat rgba[4]) {
+    if (!c) return;
+    cairo_set_source_rgba(c, rgba[0], rgba[1], rgba[2], rgba[3]);
+    cairo_fill(c);
+}
+
+void _crb_stroke_path(CGContextRef c, const CGFloat rgba[4]) {
+    if (!c) return;
+    cairo_set_source_rgba(c, rgba[0], rgba[1], rgba[2], rgba[3]);
+    _cr_cg_prepare_stroke(c);
+    cairo_stroke(c);
+}
+
 void CGContextStrokePath(CGContextRef c) {
     if (!c) return;
     _cr_cg_apply_color(c, 1);
@@ -323,6 +349,10 @@ void CGContextDrawPath(CGContextRef c, CGPathDrawingMode mode) {
 }
 
 void CGContextDrawImage(CGContextRef c, CGRect rect, CGImageRef image) {
+    _crb_draw_image(c, rect, image, 1.0);
+}
+
+void _crb_draw_image(CGContextRef c, CGRect rect, CGImageRef image, CGFloat alpha) {
     if (!c || !image) return;
     double imgW = (double)cairo_image_surface_get_width(image);
     double imgH = (double)cairo_image_surface_get_height(image);
@@ -340,8 +370,154 @@ void CGContextDrawImage(CGContextRef c, CGRect rect, CGImageRef image) {
         cairo_scale(c, rect.size.width / imgW, -rect.size.height / imgH);
     }
     cairo_set_source_surface(c, image, 0.0, 0.0);
+    cairo_paint_with_alpha(c, alpha);
+    cairo_restore(c);
+}
+
+/* --- Gradients --- */
+
+struct CGColorSpace {
+    int unused;
+};
+
+struct CGGradient {
+    size_t count;
+    double (*stops)[5]; /* location, red, green, blue, alpha */
+};
+
+CGColorSpaceRef CGColorSpaceCreateDeviceRGB(void) {
+    static struct CGColorSpace rgb;
+    return &rgb;
+}
+
+void CGColorSpaceRelease(CGColorSpaceRef space) {
+    (void)space;
+}
+
+CGGradientRef CGGradientCreateWithColorComponents(CGColorSpaceRef space, const CGFloat *components,
+                                                  const CGFloat *locations, size_t count) {
+    (void)space;
+    if (!components || count == 0 || count > 4096) return NULL;
+    CGGradientRef g = calloc(1, sizeof(*g));
+    if (!g) return NULL;
+    g->stops = calloc(count, sizeof(*g->stops));
+    if (!g->stops) {
+        free(g);
+        return NULL;
+    }
+    g->count = count;
+    for (size_t i = 0; i < count; i++) {
+        g->stops[i][0] = locations ? locations[i] : (count > 1 ? (double)i / (double)(count - 1) : 0.0);
+        for (int k = 0; k < 4; k++) g->stops[i][k + 1] = components[i * 4 + k];
+    }
+    return g;
+}
+
+void CGGradientRelease(CGGradientRef gradient) {
+    if (!gradient) return;
+    free(gradient->stops);
+    free(gradient);
+}
+
+void CGContextDrawLinearGradient(CGContextRef c, CGGradientRef gradient, CGPoint startPoint, CGPoint endPoint,
+                                 CGGradientDrawingOptions options) {
+    if (!c || !gradient) return;
+    cairo_pattern_t *pat = cairo_pattern_create_linear(startPoint.x, startPoint.y, endPoint.x, endPoint.y);
+    /* cairo repeats the end colours outside of the line: a transparent stop there where that is not wanted */
+    if (!(options & kCGGradientDrawsBeforeStartLocation)) cairo_pattern_add_color_stop_rgba(pat, 0.0, 0, 0, 0, 0);
+    for (size_t i = 0; i < gradient->count; i++) {
+        const double *s = gradient->stops[i];
+        cairo_pattern_add_color_stop_rgba(pat, s[0], s[1], s[2], s[3], s[4]);
+    }
+    if (!(options & kCGGradientDrawsAfterEndLocation)) cairo_pattern_add_color_stop_rgba(pat, 1.0, 0, 0, 0, 0);
+    cairo_save(c);
+    cairo_set_source(c, pat);
     cairo_paint(c);
     cairo_restore(c);
+    cairo_pattern_destroy(pat);
+}
+
+/* --- Blurred shadows: a blurred A8 mask of the shape, painted with the colour --- */
+
+static void _cr_box_blur_a8_pass(unsigned char *src, unsigned char *dst, int w, int h, int stride, int r) {
+    int win = 2 * r + 1;
+    /* Horizontal pass: src -> dst */
+    for (int y = 0; y < h; y++) {
+        unsigned char *srow = src + y * stride;
+        unsigned char *drow = dst + y * stride;
+        int sum = 0;
+        for (int k = -r; k <= r; k++) {
+            int x = k < 0 ? 0 : (k >= w ? w - 1 : k);
+            sum += srow[x];
+        }
+        for (int x = 0; x < w; x++) {
+            drow[x] = (unsigned char)((sum + win / 2) / win);
+            int xOut = x - r;
+            if (xOut < 0) xOut = 0;
+            int xIn = x + r + 1;
+            if (xIn >= w) xIn = w - 1;
+            sum += srow[xIn] - srow[xOut];
+        }
+    }
+    /* Vertical pass: dst -> src */
+    for (int x = 0; x < w; x++) {
+        int sum = 0;
+        for (int k = -r; k <= r; k++) {
+            int y = k < 0 ? 0 : (k >= h ? h - 1 : k);
+            sum += dst[y * stride + x];
+        }
+        for (int y = 0; y < h; y++) {
+            src[y * stride + x] = (unsigned char)((sum + win / 2) / win);
+            int yOut = y - r;
+            if (yOut < 0) yOut = 0;
+            int yIn = y + r + 1;
+            if (yIn >= h) yIn = h - 1;
+            sum += dst[yIn * stride + x] - dst[yOut * stride + x];
+        }
+    }
+}
+
+static void _cr_blur_alpha_surface(cairo_surface_t *surf, int r) {
+    if (!surf || r <= 0) return;
+    cairo_surface_flush(surf);
+    int w = cairo_image_surface_get_width(surf);
+    int h = cairo_image_surface_get_height(surf);
+    int stride = cairo_image_surface_get_stride(surf);
+    unsigned char *data = cairo_image_surface_get_data(surf);
+    if (!data || w <= 0 || h <= 0 || stride <= 0) return;
+    unsigned char *tmp = (unsigned char *)malloc((size_t)stride * (size_t)h);
+    if (!tmp) return;
+    for (int pass = 0; pass < 3; pass++) {
+        _cr_box_blur_a8_pass(data, tmp, w, h, stride, r);
+    }
+    free(tmp);
+    cairo_surface_mark_dirty(surf);
+}
+
+void _crb_fill_blurred_rounded_rect(CGContextRef c, CGSize size, CGFloat cornerRadius, CGFloat blurRadius,
+                                    const CGFloat rgba[4]) {
+    if (!c) return;
+    int boxR = (int)floor(sqrt(4.0 * blurRadius * blurRadius + 1.0) * 0.5);
+    if (boxR < 1) boxR = 1;
+    int pad = 3 * boxR + 2;
+    int sw = (int)ceil(size.width) + 2 * pad;
+    int sh = (int)ceil(size.height) + 2 * pad;
+    cairo_surface_t *mask = cairo_image_surface_create(CAIRO_FORMAT_A8, sw, sh);
+    if (cairo_surface_status(mask) == CAIRO_STATUS_SUCCESS) {
+        cairo_t *mcr = cairo_create(mask);
+        cairo_translate(mcr, pad, pad);
+        _CRContextAddRoundedRect(mcr, size.width, size.height, cornerRadius);
+        cairo_set_source_rgba(mcr, 0.0, 0.0, 0.0, 1.0);
+        cairo_fill(mcr);
+        cairo_destroy(mcr);
+        _cr_blur_alpha_surface(mask, boxR);
+        cairo_save(c);
+        cairo_translate(c, -pad, -pad);
+        cairo_set_source_rgba(c, rgba[0], rgba[1], rgba[2], rgba[3]);
+        cairo_mask_surface(c, mask, 0.0, 0.0);
+        cairo_restore(c);
+    }
+    cairo_surface_destroy(mask);
 }
 
 CGContextRef CGBitmapContextCreateARGB32(size_t width, size_t height) {

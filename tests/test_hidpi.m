@@ -357,7 +357,7 @@ static void test_a_handler_image_is_drawn_again_at_the_scale_of_the_target(void)
         cairo_surface_t *target = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 32 * scale, 32 * scale);
         cairo_surface_set_device_scale(target, scale, scale);
         cairo_t *cr = cairo_create(target);
-        _CRGraphicsContextPushCairo(cr, 32, YES);
+        _CRGraphicsContextPush(cr, 32, YES);
         [img drawInRect:NSMakeRect(0, 0, 16, 16)];
         _CRGraphicsContextPop();
         cairo_destroy(cr);
@@ -699,7 +699,7 @@ static int line_pixels(double scale, double x, double width, BOOL coreGraphics, 
         cairo_line_to(cr, x, h - 2);
         CGContextStrokePath(cr);
     } else {
-        _CRGraphicsContextPushCairo(cr, h, YES);
+        _CRGraphicsContextPush(cr, h, YES);
         [[NSColor redColor] setStroke];
         NSBezierPath *p = [NSBezierPath bezierPath];
         p.lineWidth = width;

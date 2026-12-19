@@ -4016,51 +4016,6 @@ void _CRWorkspaceShowItems(NSArray<NSURL *> *urls, void (^call)(NSArray<NSString
 
 @end
 
-/* --- NSFontManager (Pango font families + trait conversion) --- */
-
-@implementation NSFontManager
-
-+ (NSFontManager *)sharedFontManager {
-    static NSFontManager *shared = nil;
-    if (!shared) shared = [[NSFontManager alloc] init];
-    return shared;
-}
-
-- (NSFont *)convertFont:(NSFont *)fontObj toHaveTrait:(NSFontTraitMask)trait {
-    if (!fontObj) return nil;
-    if (trait & NSBoldFontMask) {
-        return [NSFont boldSystemFontOfSize:fontObj.pointSize];
-    }
-    return fontObj;
-}
-
-- (NSFont *)convertFont:(NSFont *)fontObj toNotHaveTrait:(NSFontTraitMask)trait {
-    if (!fontObj) return nil;
-    if (trait & NSBoldFontMask) {
-        return [NSFont systemFontOfSize:fontObj.pointSize];
-    }
-    return fontObj;
-}
-
-- (NSArray<NSString *> *)availableFontFamilies {
-    NSMutableArray<NSString *> *out = [NSMutableArray array];
-    PangoFontMap *fm = pango_cairo_font_map_get_default();
-    if (!fm) return out;
-    PangoFontFamily **families = NULL;
-    int count = 0;
-    pango_font_map_list_families(fm, &families, &count);
-    for (int i = 0; i < count; i++) {
-        const char *name = pango_font_family_get_name(families[i]);
-        if (name) {
-            [out addObject:[NSString stringWithUTF8String:name]];
-        }
-    }
-    g_free(families);
-    return out;
-}
-
-@end
-
 /* --- NSColorPanel (GTK4 GtkColorDialog) --- */
 
 #if CR_GTK == 3

@@ -25,12 +25,13 @@ tools/swift-headers/      annotate_headers.py puts Apple's annotations (nullabil
                           compares the Swift interface with macOS (README.md)
 ApeKitten/
   Foundation/             Foundation (GLib/GIO only; no GTK, no AppKit)
-  CoreGraphics/           CGContext/CGImage on Cairo
+  CoreGraphics/           CoreGraphics.h, the CG* functions; the backend implements them (AppKit/gtk/CRCoreGraphics.m).
+                          CGContextRef and CGImageRef are Cairo types on Linux
   QuartzCore/ Metal/ simd/ MediaPlayer/ CoreImage/ UniformTypeIdentifiers/   layers and stubs, no GTK
   PDF/                    PDF icon support: parser (pdficon*.c, plain C with zlib) and its replay
                           through CoreGraphics (pdficon_cg.m); used by NSImage; no GTK
   AppKit/                 AppKit headers and implementation
-    NSView.m NSWidgets.m NSAppKitCore.m NSAppKitExtra.m NSGraphics.m NSAppKitCompat.m AppKit.m
+    NSView.m NSWidgets.m NSAppKitCore.m NSAppKitExtra.m NSAppKitCompat.m AppKit.m
                           the shared AppKit code, the only files besides the backends which touch GTK
     NSEvent.m NSResponder.m _CREventDispatch.m _CRKeyEquivalents.m
                           events: the object model, event building, dispatch to views and windows, tracking loops,
@@ -39,12 +40,19 @@ ApeKitten/
                           layout: constraints, anchors and guides, the solver over a view tree (CRCassowary.h),
                           autoresizing, intrinsic and fitting sizes, the stack view (_CRViewLayout.h); no toolkit
                           header or type
+    NSGraphicsContext.m NSColor.m NSBezierPath.m NSGradient.m NSAffineTransform.m NSFont.m NSStringDrawing.m
+    _CRLayerPaint.m       drawing: graphics state, colours (the semantic ones made from the theme), paths, gradients,
+                          transforms, fonts, strings and layer painting, through CG* and _crb_ functions (_CRDrawing.h);
+                          no toolkit header or type
     backend/              what shared code and a toolkit say to each other without toolkit types:
                           _crb_events.h (what the event code asks of the toolkit), CRKey.h (key codes, buttons),
-                          _crb_layout.h (what the layout code asks of widgets: measure, place), CRViewPeer.h
+                          _crb_layout.h (what the layout code asks of widgets: measure, place), CRViewPeer.h,
+                          _crb_drawing.h (painting beyond CG*), _crb_text.h (fonts and text), _crb_theme.h (the
+                          colours and font of the desktop's theme)
     gtk/                  _cr_gtk.h (GTK3/GTK4 wrappers), _cr_backend.h (the per-backend interface), CREvents.m and
                           _cr_events_gtk.h (the GTK side of the events, the same for both versions), CRViewLayout.m
-                          (the GTK side of the layout, also for both)
+                          (the GTK side of the layout, also for both); CRCoreGraphics.m (CG* on Cairo), CRText.m (text
+                          with Pango), CRTheme.m (the GTK theme)
     gtk3/                 CRViewWidget.m, CRInput.m (input router), CRDnd.m (drag and drop); compiled for GTK=3
     gtk4/                 CRViewWidget.m; compiled for GTK=4
 examples/                 hello-alert, sine-wave, image-loader, kitchen-sink
@@ -74,7 +82,7 @@ build/gtk3, build/gtk4    output of the two builds, never shared
      - `NSApplication` (`NSApp`, `NSApplicationDelegate`, `-run` -> `GMainLoop`)
      - `NSWindow` (`GtkWindow`) & `NSAlert` (modal `GtkWindow` + nested `GMainLoop`)
      - `NSView` (`GtkDrawingArea` draw func), custom Auto Layout container (a window-less `GtkContainer` with `get_preferred_*`/`size_allocate` on GTK3, a `GtkWidget` with `measure`/`size_allocate` on GTK4), `NSStackView` (`GtkBox`), `NSControl`/`NSSlider` (`GtkScale`), `NSTextField`, `NSBox`, `NSImage`/`NSImageView`, `NSProgressIndicator`
-     - `NSGraphicsContext`, `NSColor`, `NSBezierPath` backed by Cairo with AppKit bottom-left coordinate transform.
+     - `NSGraphicsContext`, `NSColor`, `NSBezierPath` drawing through CoreGraphics (Cairo on Linux) with AppKit bottom-left coordinate transform.
 
 ### GTK backends
 

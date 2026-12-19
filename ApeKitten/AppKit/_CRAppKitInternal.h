@@ -12,10 +12,8 @@
 #import "gtk/_cr_events_gtk.h"
 #import "_CREvents.h"
 #import "_CRViewLayout.h"
+#import "_CRDrawing.h"
 
-extern void _CRGraphicsContextPushCairo(void *cairoCtx, CGFloat height, BOOL flipped);
-extern void _CRGraphicsContextPop(void);
-extern NSString *_CRSystemFontFamily(void);
 extern void _CRAppWindowOpened(void);
 extern BOOL _CRAppWindowClosed(void);
 /* A nested loop which waits for the user (a context menu) is registered while it runs, so that terminating

@@ -1339,7 +1339,7 @@ static cairo_surface_t *_cr_handler_bitmap(uint32_t ident, BOOL (^handler)(NSRec
         }
         cairo_t *cr = cairo_create(surf);
         cairo_scale(cr, (double)w / size.width, (double)h / size.height);
-        _CRGraphicsContextPushCairo(cr, size.height, flipped);
+        _CRGraphicsContextPush(cr, size.height, flipped);
         handler(NSMakeRect(0.0, 0.0, size.width, size.height));
         _CRGraphicsContextPop();
         cairo_destroy(cr);
@@ -1630,7 +1630,7 @@ cairo_surface_t *_CRImageCopySurface(NSImage *image, int pixelWidth, int pixelHe
             cairo_scale(cr, (double)cairo_image_surface_get_width(_surface) / _size.width,
                         (double)cairo_image_surface_get_height(_surface) / _size.height);
         }
-        _CRGraphicsContextPushCairo(cr, _size.height, NO);
+        _CRGraphicsContextPush(cr, _size.height, NO);
     }
 }
 

@@ -4,7 +4,6 @@
  */
 
 #import "_CRAppKitInternal.h"
-#import <cairo.h>
 #import <math.h>
 #import <stdlib.h>
 
@@ -536,85 +535,7 @@ static void _cr_cursor_show(void) {
 
 @end
 
-/* --- NSColorSpace, NSGradient, NSAffineTransform, NSBitmapImageRep --- */
-
-@implementation NSColorSpace
-+ (NSColorSpace *)sRGBColorSpace { static NSColorSpace *s; if (!s) s = [[self alloc] init]; return s; }
-+ (NSColorSpace *)genericRGBColorSpace { return [self sRGBColorSpace]; }
-+ (NSColorSpace *)deviceRGBColorSpace { return [self sRGBColorSpace]; }
-@end
-
-@implementation NSGradient {
-    NSColor *_start;
-    NSColor *_end;
-}
-
-- (instancetype)initWithStartingColor:(NSColor *)startingColor endingColor:(NSColor *)endingColor {
-    self = [super init];
-    if (self) {
-        _start = startingColor ? startingColor : [NSColor blackColor];
-        _end = endingColor ? endingColor : [NSColor whiteColor];
-    }
-    return self;
-}
-
-- (instancetype)initWithColors:(NSArray<NSColor *> *)colorArray {
-    NSColor *s = colorArray.count > 0 ? colorArray[0] : [NSColor blackColor];
-    NSColor *e = colorArray.count > 1 ? colorArray[colorArray.count - 1] : s;
-    return [self initWithStartingColor:s endingColor:e];
-}
-
-- (void)drawInRect:(NSRect)rect angle:(CGFloat)angle {
-    CGContextRef cr = [NSGraphicsContext currentContext].CGContext;
-    if (!cr) return;
-    double rad = angle * 3.14159265358979323846 / 180.0;
-    double cx = rect.origin.x + rect.size.width * 0.5;
-    double cy = rect.origin.y + rect.size.height * 0.5;
-    double dx = cos(rad) * rect.size.width * 0.5;
-    double dy = sin(rad) * rect.size.height * 0.5;
-
-    cairo_pattern_t *pat = cairo_pattern_create_linear(cx - dx, cy - dy, cx + dx, cy + dy);
-    cairo_pattern_add_color_stop_rgba(pat, 0.0, _start.redComponent, _start.greenComponent, _start.blueComponent, _start.alphaComponent);
-    cairo_pattern_add_color_stop_rgba(pat, 1.0, _end.redComponent, _end.greenComponent, _end.blueComponent, _end.alphaComponent);
-    cairo_save(cr);
-    cairo_set_source(cr, pat);
-    cairo_rectangle(cr, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
-    cairo_fill(cr);
-    cairo_restore(cr);
-    cairo_pattern_destroy(pat);
-}
-
-@end
-
-@implementation NSAffineTransform {
-    CGFloat _tx, _ty, _sx, _sy;
-}
-
-+ (NSAffineTransform *)transform {
-    return [[self alloc] init];
-}
-
-- (instancetype)init {
-    self = [super init];
-    if (self) {
-        _sx = 1.0;
-        _sy = 1.0;
-    }
-    return self;
-}
-
-- (void)translateXBy:(CGFloat)deltaX yBy:(CGFloat)deltaY { _tx += deltaX; _ty += deltaY; }
-- (void)scaleBy:(CGFloat)scale { _sx *= scale; _sy *= scale; }
-- (void)scaleXBy:(CGFloat)scaleX yBy:(CGFloat)scaleY { _sx *= scaleX; _sy *= scaleY; }
-
-- (void)concat {
-    CGContextRef cr = [NSGraphicsContext currentContext].CGContext;
-    if (!cr) return;
-    cairo_translate(cr, _tx, _ty);
-    cairo_scale(cr, _sx, _sy);
-}
-
-@end
+/* --- NSBitmapImageRep --- */
 
 @implementation NSBitmapImageRep {
     NSInteger _w;
