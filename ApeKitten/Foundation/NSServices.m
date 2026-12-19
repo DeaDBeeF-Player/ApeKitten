@@ -5,15 +5,12 @@
 
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
-#import <glib.h>
 #import <ctype.h>
-#import <dirent.h>
 #import <errno.h>
 #import <stdio.h>
 #import <stdlib.h>
 #import <string.h>
-#import <sys/stat.h>
-#import <unistd.h>
+#import "_CRPlatform.h"
 
 /* --- NSNotification & NSNotificationCenter --- */
 
@@ -113,7 +110,7 @@
 
 @end
 
-/* --- NSTimer (backed by GLib g_timeout_add) --- */
+/* --- NSTimer (on the timers of the main loop, _CRPlatform.h) --- */
 
 @interface NSTimer () {
 @public
@@ -123,14 +120,16 @@
     void (^_block)(NSTimer *);
     BOOL _repeats;
     BOOL _valid;
-    guint _sourceId;
+    unsigned long _timerId;
 }
 @end
 
-static gboolean _cr_timer_cb(gpointer user_data) {
-    NSTimer *timer = (__bridge NSTimer *)user_data;
+/* The timer holds a reference to itself while it is scheduled: -invalidate, or the end of a timer which does not
+   repeat, gives it up (once) */
+static int _cr_timer_cb(void *context) {
+    NSTimer *timer = (__bridge NSTimer *)context;
     if (!timer || !timer->_valid) {
-        return G_SOURCE_REMOVE;
+        return 0;
     }
     if (timer->_block) {
         timer->_block(timer);
@@ -138,22 +137,24 @@ static gboolean _cr_timer_cb(gpointer user_data) {
         id target = timer->_target;
         if (!target) {
             [timer invalidate];
-            return G_SOURCE_REMOVE;
+            return 0;
         }
         IMP imp = class_getMethodImplementation(object_getClass(target), timer->_selector);
         if (imp) {
             ((void (*)(id, SEL, id))(void *)imp)(target, timer->_selector, timer);
         }
     }
-    if (!timer->_repeats || !timer->_valid) {
-        timer->_valid = NO;
-        timer->_sourceId = 0;
-        /* Release self-retention held by GLib source */
-        NSTimer *rel = (__bridge_transfer NSTimer *)user_data;
-        (void)rel;
-        return G_SOURCE_REMOVE;
+    if (!timer->_valid) {
+        return 0; /* invalidated by what it called */
     }
-    return G_SOURCE_CONTINUE;
+    if (!timer->_repeats) {
+        timer->_valid = NO;
+        timer->_timerId = 0;
+        NSTimer *rel = (__bridge_transfer NSTimer *)context;
+        (void)rel;
+        return 0;
+    }
+    return 1;
 }
 
 @implementation NSTimer
@@ -170,9 +171,9 @@ static gboolean _cr_timer_cb(gpointer user_data) {
     t->_repeats = yesOrNo;
     t->_valid = YES;
 
-    guint ms = ti > 0.001 ? (guint)(ti * 1000.0) : 1;
+    unsigned int ms = ti > 0.001 ? (unsigned int)(ti * 1000.0) : 1;
     void *retained = (__bridge_retained void *)t;
-    t->_sourceId = g_timeout_add(ms, _cr_timer_cb, retained);
+    t->_timerId = _CRPlatformTimerStart(ms, _cr_timer_cb, retained);
     return t;
 }
 
@@ -184,9 +185,9 @@ static gboolean _cr_timer_cb(gpointer user_data) {
     t->_repeats = repeats;
     t->_valid = YES;
 
-    guint ms = interval > 0.001 ? (guint)(interval * 1000.0) : 1;
+    unsigned int ms = interval > 0.001 ? (unsigned int)(interval * 1000.0) : 1;
     void *retained = (__bridge_retained void *)t;
-    t->_sourceId = g_timeout_add(ms, _cr_timer_cb, retained);
+    t->_timerId = _CRPlatformTimerStart(ms, _cr_timer_cb, retained);
     return t;
 }
 
@@ -202,9 +203,9 @@ static gboolean _cr_timer_cb(gpointer user_data) {
 - (void)invalidate {
     if (!_valid) return;
     _valid = NO;
-    if (_sourceId) {
-        g_source_remove(_sourceId);
-        _sourceId = 0;
+    if (_timerId) {
+        _CRPlatformTimerStop(_timerId);
+        _timerId = 0;
         /* Balance __bridge_retained from scheduledTimerWithTimeInterval */
         NSTimer *rel = (__bridge_transfer NSTimer *)(__bridge void *)self;
         (void)rel;
@@ -229,26 +230,26 @@ static gboolean _cr_timer_cb(gpointer user_data) {
 
 - (BOOL)fileExistsAtPath:(NSString *)path isDirectory:(BOOL *)isDirectory {
     if (!path) return NO;
-    struct stat st;
-    if (stat([path UTF8String], &st) != 0) return NO;
-    if (isDirectory) *isDirectory = S_ISDIR(st.st_mode) ? YES : NO;
+    int directory = 0;
+    if (_CRPlatformStat([path UTF8String], &directory) != 0) return NO;
+    if (isDirectory) *isDirectory = directory ? YES : NO;
     return YES;
+}
+
+static void _cr_collect_name(const char *name, void *context) {
+    NSMutableArray<NSString *> *names = (__bridge NSMutableArray *)context;
+    NSString *s = [NSString stringWithUTF8String:name];
+    if (s) [names addObject:s];
 }
 
 - (NSArray<NSString *> *)contentsOfDirectoryAtPath:(NSString *)path error:(NSError **)error {
     if (!path) return nil;
-    DIR *dir = opendir([path UTF8String]);
-    if (!dir) {
-        if (error) *error = [NSError errorWithDomain:@"NSPOSIXErrorDomain" code:errno userInfo:nil];
+    NSMutableArray<NSString *> *res = [NSMutableArray array];
+    int err = _CRPlatformListDirectory([path UTF8String], _cr_collect_name, (__bridge void *)res);
+    if (err != 0) {
+        if (error) *error = [NSError errorWithDomain:@"NSPOSIXErrorDomain" code:err userInfo:nil];
         return nil;
     }
-    NSMutableArray<NSString *> *res = [NSMutableArray array];
-    struct dirent *ent;
-    while ((ent = readdir(dir)) != NULL) {
-        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
-        [res addObject:[NSString stringWithUTF8String:ent->d_name]];
-    }
-    closedir(dir);
     return res;
 }
 
@@ -259,32 +260,32 @@ static gboolean _cr_timer_cb(gpointer user_data) {
     (void)attributes;
     if (!path) return NO;
     const char *p = [path UTF8String];
+    int err;
     if (!createIntermediates) {
-        if (mkdir(p, 0755) == 0 || errno == EEXIST) return YES;
-        if (error) *error = [NSError errorWithDomain:@"NSPOSIXErrorDomain" code:errno userInfo:nil];
-        return NO;
-    }
-    char *copy = strdup(p);
-    if (!copy) return NO;
-    for (char *s = copy + 1; *s; s++) {
-        if (*s == '/') {
-            *s = '\0';
-            mkdir(copy, 0755);
-            *s = '/';
+        err = _CRPlatformMakeDirectory(p);
+    } else {
+        char *copy = strdup(p);
+        if (!copy) return NO;
+        for (char *s = copy + 1; *s; s++) {
+            if (*s == '/') {
+                *s = '\0';
+                _CRPlatformMakeDirectory(copy);
+                *s = '/';
+            }
         }
+        err = _CRPlatformMakeDirectory(copy);
+        free(copy);
     }
-    int rc = mkdir(copy, 0755);
-    int err = errno;
-    free(copy);
-    if (rc == 0 || err == EEXIST) return YES;
+    if (err == 0 || err == EEXIST) return YES;
     if (error) *error = [NSError errorWithDomain:@"NSPOSIXErrorDomain" code:err userInfo:nil];
     return NO;
 }
 
 - (BOOL)removeItemAtPath:(NSString *)path error:(NSError **)error {
     if (!path) return NO;
-    if (remove([path UTF8String]) == 0) return YES;
-    if (error) *error = [NSError errorWithDomain:@"NSPOSIXErrorDomain" code:errno userInfo:nil];
+    int err = _CRPlatformRemove([path UTF8String]);
+    if (err == 0) return YES;
+    if (error) *error = [NSError errorWithDomain:@"NSPOSIXErrorDomain" code:err userInfo:nil];
     return NO;
 }
 
@@ -325,13 +326,10 @@ static gboolean _cr_timer_cb(gpointer user_data) {
 }
 
 - (NSString *)bundlePath {
-    char buf[1024];
-    ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
-    if (n > 0) {
-        buf[n] = '\0';
-        return [[NSString stringWithUTF8String:buf] stringByDeletingLastPathComponent];
-    }
-    return @".";
+    char *path = _CRPlatformExecutablePath();
+    NSString *dir = path ? [[NSString stringWithUTF8String:path] stringByDeletingLastPathComponent] : @".";
+    free(path);
+    return dir;
 }
 
 - (NSString *)resourcePath {
@@ -349,7 +347,8 @@ static NSArray<NSString *> *_cr_resource_directories(NSBundle *bundle) {
     NSMutableArray<NSString *> *dirs = [NSMutableArray array];
     const char *env = getenv("APEKITTEN_RESOURCE_PATH");
     if (env && *env) {
-        for (NSString *d in [[NSString stringWithUTF8String:env] componentsSeparatedByString:@":"]) {
+        NSString *separator = [NSString stringWithFormat:@"%c", _CRPlatformPathListSeparator()];
+        for (NSString *d in [[NSString stringWithUTF8String:env] componentsSeparatedByString:separator]) {
             if (d.length > 0) [dirs addObject:d];
         }
     }
@@ -395,18 +394,9 @@ static NSArray<NSString *> *_cr_resource_directories(NSBundle *bundle) {
 /* --- NSUserDefaults --- */
 
 static NSString *_cr_user_defaults_path(NSString *suite) {
-    NSString *baseDir = nil;
-    const char *xdg = getenv("XDG_CONFIG_HOME");
-    if (xdg && xdg[0] != '\0') {
-        baseDir = [NSString stringWithUTF8String:xdg];
-    } else {
-        const char *home = getenv("HOME");
-        if (home && home[0] != '\0') {
-            baseDir = [[NSString stringWithUTF8String:home] stringByAppendingPathComponent:@".config"];
-        } else {
-            baseDir = @"/tmp";
-        }
-    }
+    char *config = _CRPlatformConfigDirectory();
+    NSString *baseDir = config ? [NSString stringWithUTF8String:config] : @".";
+    free(config);
     NSString *dir = [baseDir stringByAppendingPathComponent:@"apekitten"];
     NSString *name = (suite && suite.length > 0) ? suite : @"defaults";
     return [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"%@.json", name]];
@@ -441,7 +431,7 @@ static NSString *_cr_user_defaults_path(NSString *suite) {
 
 - (void)_loadFromDisk {
     if (!_filePath) return;
-    FILE *fp = fopen([_filePath UTF8String], "rb");
+    FILE *fp = _CRPlatformFopen([_filePath UTF8String], "rb");
     if (!fp) return;
     fseek(fp, 0, SEEK_END);
     long sz = ftell(fp);
@@ -475,8 +465,9 @@ static NSString *_cr_user_defaults_path(NSString *suite) {
     }
 }
 
-/* From the AppKit part, when it is linked: whether the GTK theme is dark */
-extern BOOL _CRThemeIsDark(void) __attribute__((weak));
+/* Set by the AppKit part, when it is linked: whether the desktop's theme is dark. (A hook and not a weak symbol, which
+   Windows does not have.) */
+BOOL (*_CRThemeIsDarkHook)(void);
 
 - (id)objectForKey:(NSString *)defaultName {
     if (!defaultName) return nil;
@@ -485,7 +476,7 @@ extern BOOL _CRThemeIsDark(void) __attribute__((weak));
     v = [_registered objectForKey:defaultName];
     if (v != nil) return v;
     /* The system's setting that programs read to find out whether the dark appearance is on */
-    if ([defaultName isEqualToString:@"AppleInterfaceStyle"] && _CRThemeIsDark && _CRThemeIsDark()) return @"Dark";
+    if ([defaultName isEqualToString:@"AppleInterfaceStyle"] && _CRThemeIsDarkHook && _CRThemeIsDarkHook()) return @"Dark";
     return nil;
 }
 
@@ -562,7 +553,7 @@ extern BOOL _CRThemeIsDark(void) __attribute__((weak));
                                                     error:NULL];
     NSData *data = [NSJSONSerialization dataWithJSONObject:_store options:0 error:NULL];
     if (!data) return NO;
-    FILE *fp = fopen([_filePath UTF8String], "wb");
+    FILE *fp = _CRPlatformFopen([_filePath UTF8String], "wb");
     if (!fp) return NO;
     size_t written = fwrite(data.bytes, 1, data.length, fp);
     fclose(fp);

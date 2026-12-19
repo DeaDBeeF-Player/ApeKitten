@@ -4,11 +4,11 @@
  */
 
 #import <Foundation/Foundation.h>
-#import <curl/curl.h>
 #import <pthread.h>
 #import <stdatomic.h>
 #import <stdlib.h>
 #import <string.h>
+#import "_CRPlatform.h"
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
    (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
@@ -57,7 +57,7 @@
 
 + (instancetype)dataWithContentsOfFile:(NSString *)path {
     if (!path) return nil;
-    FILE *fp = fopen([path UTF8String], "rb");
+    FILE *fp = _CRPlatformFopen([path UTF8String], "rb");
     if (!fp) return nil;
     fseek(fp, 0, SEEK_END);
     long sz = ftell(fp);
@@ -95,7 +95,7 @@
 - (BOOL)writeToFile:(NSString *)path atomically:(BOOL)useAuxiliaryFile {
     (void)useAuxiliaryFile;
     if (!path) return NO;
-    FILE *fp = fopen([path UTF8String], "wb");
+    FILE *fp = _CRPlatformFopen([path UTF8String], "wb");
     if (!fp) return NO;
     BOOL ok = YES;
     if (_length > 0 && _bytes) {
@@ -244,7 +244,7 @@ NSString *const NSLocalizedDescriptionKey = @"NSLocalizedDescription";
 
 @end
 
-/* --- NSURLResponse / NSURLSessionDataTask / NSURLSession (libcurl) --- */
+/* --- NSURLResponse / NSURLSessionDataTask / NSURLSession (the transport is _CRPlatformHTTPGet) --- */
 
 @interface NSURLResponse ()
 - (instancetype)_initWithURL:(NSURL *)url;
@@ -264,39 +264,8 @@ NSString *const NSLocalizedDescriptionKey = @"NSLocalizedDescription";
 
 typedef void (^_CRSessionCompletion)(NSData *data, NSURLResponse *response, NSError *error);
 
-typedef struct {
-    unsigned char *buf;
-    size_t len;
-    size_t cap;
-} _CRCurlBuffer;
-
-static size_t _cr_curl_write_cb(void *contents, size_t size, size_t nmemb, void *userp) {
-    size_t total = size * nmemb;
-    _CRCurlBuffer *b = (_CRCurlBuffer *)userp;
-    if (b->len + total > b->cap) {
-        size_t newCap = b->cap ? b->cap * 2 : 4096;
-        while (newCap < b->len + total) {
-            newCap *= 2;
-        }
-        unsigned char *next = (unsigned char *)realloc(b->buf, newCap);
-        if (!next) {
-            return 0;
-        }
-        b->buf = next;
-        b->cap = newCap;
-    }
-    memcpy(b->buf + b->len, contents, total);
-    b->len += total;
-    return total;
-}
-
-static int _cr_curl_progress_cb(void *clientp, curl_off_t dltotal, curl_off_t dlnow,
-                                curl_off_t ultotal, curl_off_t ulnow) {
-    (void)dltotal;
-    (void)dlnow;
-    (void)ultotal;
-    (void)ulnow;
-    atomic_int *cancelled = (atomic_int *)clientp;
+static int _cr_transfer_cancelled(void *context) {
+    atomic_int *cancelled = (atomic_int *)context;
     return atomic_load(cancelled) ? 1 : 0;
 }
 
@@ -316,39 +285,24 @@ static void *_cr_session_worker(void *arg) {
             return NULL;
         }
 
-        _CRCurlBuffer buf = { NULL, 0, 0 };
         NSError *error = nil;
         NSData *data = nil;
         NSURLResponse *response = [[NSURLResponse alloc] _initWithURL:task->_url];
 
         if (!atomic_load(&task->_cancelled)) {
-            CURL *curl = curl_easy_init();
-            if (curl) {
-                curl_easy_setopt(curl, CURLOPT_URL, [task->_url.absoluteString UTF8String]);
-                curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-                curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
-                curl_easy_setopt(curl, CURLOPT_USERAGENT, "ApeKitten-NSURLSession/1.0");
-                curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, _cr_curl_write_cb);
-                curl_easy_setopt(curl, CURLOPT_WRITEDATA, &buf);
-                curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
-                curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, _cr_curl_progress_cb);
-                curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &task->_cancelled);
-
-                CURLcode res = curl_easy_perform(curl);
-                if (res != CURLE_OK) {
-                    error = [NSError errorWithDomain:@"NSURLErrorDomain" code:(NSInteger)res userInfo:nil];
-                } else if (buf.buf && buf.len > 0) {
-                    data = [NSData dataWithBytes:buf.buf length:buf.len];
-                }
-                curl_easy_cleanup(curl);
-            } else {
-                error = [NSError errorWithDomain:@"NSURLErrorDomain" code:-1 userInfo:nil];
+            unsigned char *body = NULL;
+            size_t length = 0;
+            long result = _CRPlatformHTTPGet([task->_url.absoluteString UTF8String], _cr_transfer_cancelled,
+                                             &task->_cancelled, &body, &length);
+            if (result != 0) {
+                error = [NSError errorWithDomain:@"NSURLErrorDomain" code:(NSInteger)result userInfo:nil];
+            } else if (body && length > 0) {
+                data = [NSData dataWithBytes:body length:length];
             }
+            free(body);
         } else {
             error = [NSError errorWithDomain:@"NSURLErrorDomain" code:-999 userInfo:nil];
         }
-
-        free(buf.buf);
 
         if (task->_completion && !atomic_load(&task->_cancelled)) {
             task->_completion(data, response, error);
@@ -393,7 +347,6 @@ static void *_cr_session_worker(void *arg) {
 + (NSURLSession *)sharedSession {
     static NSURLSession *shared = nil;
     if (!shared) {
-        curl_global_init(CURL_GLOBAL_DEFAULT);
         shared = [[NSURLSession alloc] init];
     }
     return shared;

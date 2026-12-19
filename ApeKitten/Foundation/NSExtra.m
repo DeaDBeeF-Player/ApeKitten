@@ -342,7 +342,7 @@ NSRunLoopMode const NSRunLoopCommonModes = @"NSRunLoopCommonModes";
     const char *s = [_string UTF8String];
     if (_scanLocation >= strlen(s)) return NO;
     char *end = NULL;
-    long v = strtol(s + _scanLocation, &end, 10);
+    long long v = strtoll(s + _scanLocation, &end, 10); /* long is 32 bit on Windows */
     if (end == s + _scanLocation) return NO;
     _scanLocation = (NSUInteger)(end - s);
     if (result) *result = (NSInteger)v;

@@ -460,6 +460,12 @@ BOOL _CRThemeIsDark(void) {
     return g_themeDark;
 }
 
+/* NSUserDefaults answers "AppleInterfaceStyle" from the theme */
+__attribute__((constructor)) static void _cr_install_theme_hook(void) {
+    extern BOOL (*_CRThemeIsDarkHook)(void);
+    _CRThemeIsDarkHook = _CRThemeIsDark;
+}
+
 NSString *_CRSystemFontFamily(void) {
     _cr_load_theme();
     return g_themeFontFamily ?: @"Sans";

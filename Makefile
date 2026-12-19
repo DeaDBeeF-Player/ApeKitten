@@ -90,6 +90,7 @@ CORE_OBJS := \
 	$(BUILD_DIR)/NSFoundationNet.o \
 	$(BUILD_DIR)/NSExtra.o \
 	$(BUILD_DIR)/NSKeyValueObserving.o \
+	$(BUILD_DIR)/_CRPlatformPosix.o \
 	$(BUILD_DIR)/CoreGraphics.o \
 	$(BUILD_DIR)/Metal.o \
 	$(BUILD_DIR)/QuartzCore.o \
@@ -326,6 +327,9 @@ $(BUILD_DIR)/NSExtra.o: ApeKitten/Foundation/NSExtra.m | $(BUILD_DIR)
 
 $(BUILD_DIR)/NSKeyValueObserving.o: ApeKitten/Foundation/NSKeyValueObserving.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/_CRPlatformPosix.o: ApeKitten/Foundation/posix/_CRPlatformPosix.c | $(BUILD_DIR)
+	$(CC) $(CFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/CoreGraphics.o: ApeKitten/CoreGraphics/CoreGraphics.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@

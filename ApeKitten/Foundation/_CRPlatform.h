@@ -1,0 +1,56 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * _CRPlatform.h: what Foundation needs from the operating system. posix/_CRPlatformPosix.c (POSIX, GLib and libcurl)
+ * and win32/_CRPlatformWin32.c (Win32 and WinHTTP) implement it; each file is empty on the other system, so a build
+ * system may compile both. All strings are UTF-8 and all paths use '/' (which Windows accepts).
+ */
+
+#ifndef APEKITTEN_FOUNDATION_CRPLATFORM_H
+#define APEKITTEN_FOUNDATION_CRPLATFORM_H
+
+#include <stddef.h>
+#include <stdio.h>
+
+/* --- Timers of the main loop --- */
+
+/* Called on the main thread every `milliseconds`; a zero return ends the timer */
+typedef int (*_CRPlatformTimerCallback)(void *context);
+/* The identifier of the new timer (not 0), or 0 when it could not be made */
+extern unsigned long _CRPlatformTimerStart(unsigned int milliseconds, _CRPlatformTimerCallback callback, void *context);
+/* May be called from the callback of the timer itself */
+extern void _CRPlatformTimerStop(unsigned long timer);
+
+/* --- Files ---
+   The functions which return int return 0, or the errno value of the failure. */
+
+extern FILE *_CRPlatformFopen(const char *path, const char *mode);
+extern int _CRPlatformStat(const char *path, int *isDirectory);
+/* One directory; EEXIST when there is one already */
+extern int _CRPlatformMakeDirectory(const char *path);
+/* A file or an empty directory */
+extern int _CRPlatformRemove(const char *path);
+/* Calls `entry` for every name in the directory, "." and ".." left out */
+extern int _CRPlatformListDirectory(const char *path, void (*entry)(const char *name, void *context), void *context);
+
+/* --- Places --- */
+
+/* The full path of the running program, to be freed; NULL if not known */
+extern char *_CRPlatformExecutablePath(void);
+/* Where per user configuration goes, to be freed */
+extern char *_CRPlatformConfigDirectory(void);
+/* What separates the directories of a path list in an environment variable */
+extern char _CRPlatformPathListSeparator(void);
+
+/* --- HTTP --- */
+
+/* Fetches a URL, following redirects, with a timeout of 30 seconds; blocks, call it from a thread of its own.
+   `cancelled` is asked while the transfer runs. Returns 0 and the body in *data (to be freed; NULL when empty), or an
+   error code of the transport. */
+extern long _CRPlatformHTTPGet(const char *url, int (*cancelled)(void *context), void *context,
+                               unsigned char **data, size_t *length);
+
+#endif /* APEKITTEN_FOUNDATION_CRPLATFORM_H */

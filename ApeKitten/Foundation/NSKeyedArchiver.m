@@ -4,7 +4,6 @@
  */
 
 #import <Foundation/Foundation.h>
-#import <glib.h>
 #import <stdlib.h>
 #import <string.h>
 
@@ -25,6 +24,52 @@
 static id _cr_archive_value(id obj);
 static id _cr_unarchive_value(id val);
 
+static const char g_base64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+static NSString *_cr_base64_encode(NSData *data) {
+    const unsigned char *in = data.bytes;
+    size_t length = data.length;
+    char *out = malloc((length + 2) / 3 * 4 + 1);
+    if (!out) return @"";
+    size_t o = 0;
+    for (size_t i = 0; i < length; i += 3) {
+        unsigned int v = (unsigned int)in[i] << 16;
+        if (i + 1 < length) v |= (unsigned int)in[i + 1] << 8;
+        if (i + 2 < length) v |= in[i + 2];
+        out[o++] = g_base64[v >> 18 & 63];
+        out[o++] = g_base64[v >> 12 & 63];
+        out[o++] = i + 1 < length ? g_base64[v >> 6 & 63] : '=';
+        out[o++] = i + 2 < length ? g_base64[v & 63] : '=';
+    }
+    out[o] = '\0';
+    NSString *s = [NSString stringWithUTF8String:out];
+    free(out);
+    return s;
+}
+
+/* Characters outside the alphabet (line breaks) are skipped, '=' ends the data */
+static NSData *_cr_base64_decode(NSString *string) {
+    const char *in = [string UTF8String];
+    unsigned char *out = malloc(strlen(in) / 4 * 3 + 3);
+    if (!out) return nil;
+    size_t o = 0;
+    unsigned int v = 0;
+    int bits = 0;
+    for (; *in && *in != '='; in++) {
+        const char *p = strchr(g_base64, *in);
+        if (!p) continue;
+        v = (v << 6) | (unsigned int)(p - g_base64);
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out[o++] = (unsigned char)(v >> bits);
+        }
+    }
+    NSData *data = [NSData dataWithBytes:out length:(NSUInteger)o];
+    free(out);
+    return data;
+}
+
 static id _cr_archive_value(id obj) {
     if (!obj) {
         return nil;
@@ -37,10 +82,7 @@ static id _cr_archive_value(id obj) {
     }
     if ([obj isKindOfClass:[NSData class]]) {
         NSData *d = (NSData *)obj;
-        gchar *b64 = g_base64_encode((const guchar *)d.bytes, (gsize)d.length);
-        NSString *s = b64 ? [NSString stringWithUTF8String:b64] : @"";
-        g_free(b64);
-        return @{ @"$t": @"data", @"v": s };
+        return @{ @"$t": @"data", @"v": _cr_base64_encode(d) };
     }
     if ([obj isKindOfClass:[NSURL class]]) {
         NSURL *u = (NSURL *)obj;
@@ -91,11 +133,7 @@ static id _cr_unarchive_value(id val) {
     }
     if ([t isEqualToString:@"data"]) {
         if (![v isKindOfClass:[NSString class]]) return nil;
-        gsize outLen = 0;
-        guchar *raw = g_base64_decode([(NSString *)v UTF8String], &outLen);
-        NSData *data = raw ? [NSData dataWithBytes:raw length:(NSUInteger)outLen] : [NSData dataWithBytes:"" length:0];
-        g_free(raw);
-        return data;
+        return _cr_base64_decode((NSString *)v);
     }
     if ([t isEqualToString:@"url"]) {
         return [v isKindOfClass:[NSString class]] ? [NSURL URLWithString:(NSString *)v] : nil;
