@@ -108,6 +108,8 @@ CORE_OBJS := \
 	$(BUILD_DIR)/CRTheme.o \
 	$(BUILD_DIR)/CRText.o \
 	$(BUILD_DIR)/NSView.o \
+	$(BUILD_DIR)/CRView.o \
+	$(BUILD_DIR)/NSWindow.o \
 	$(BUILD_DIR)/NSWidgets.o \
 	$(BUILD_DIR)/NSAppKitCore.o \
 	$(BUILD_DIR)/NSAppKitExtra.o \
@@ -399,7 +401,15 @@ $(BUILD_DIR)/CRTheme.o: ApeKitten/AppKit/gtk/CRTheme.m | $(BUILD_DIR)
 $(BUILD_DIR)/CRText.o: ApeKitten/AppKit/gtk/CRText.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
+# The shared view code, no GTK flags
 $(BUILD_DIR)/NSView.o: ApeKitten/AppKit/NSView.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+# The GTK side of it, the same file for both versions
+$(BUILD_DIR)/CRView.o: ApeKitten/AppKit/gtk/CRView.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSWindow.o: ApeKitten/AppKit/NSWindow.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/NSWidgets.o: ApeKitten/AppKit/NSWidgets.m | $(BUILD_DIR)
@@ -665,7 +675,7 @@ test-pdf-asan: $(PDF_ASAN_SRCS) $(wildcard ApeKitten/PDF/*.h) tests/test_harness
 # Compile check of the GTK-using files against GTK3, whatever GTK is set to: prints the number of compile errors
 # per file and in total. It writes no object files and does not fail because of compile errors.
 GTK_SOURCES := \
-	ApeKitten/AppKit/NSView.m \
+	ApeKitten/AppKit/NSWindow.m \
 	ApeKitten/AppKit/NSWidgets.m \
 	ApeKitten/AppKit/NSAppKitCore.m \
 	ApeKitten/AppKit/NSAppKitExtra.m \

@@ -1,0 +1,283 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * The GTK side of a view, the same for both versions: the peer (backend/_crb_view.h), the focus policy of widgets, the
+ * painting entry points of the view widget (_cr_backend.h), the points of the GTK input code and what a drag offers.
+ * The input controllers and the drag and drop of one version are in gtk3/ and gtk4/.
+ */
+
+#import "../_CRAppKitInternal.h"
+#import <objc/runtime.h>
+
+/* --- Life --- */
+
+CRViewPeer _crb_view_create(void *view, BOOL hasDraw, BOOL hasCustomLayout) {
+    GtkWidget *area = _cr_view_widget_new(view, hasDraw, hasCustomLayout);
+    _cr_gtk_set_focusable(area, TRUE);
+    _cr_view_install_input(area, view);
+    return area;
+}
+
+void _crb_view_adopt(CRViewPeer peer, void *view) {
+    GtkWidget *widget = (GtkWidget *)peer;
+    NSView *owner = (__bridge NSView *)view;
+    g_object_ref_sink(widget);
+    _CRViewApplyFocusPolicy(owner, widget);
+    /* The view of a widget, for the input router (unretained; cleared before the widget goes) */
+    g_object_set_data(G_OBJECT(widget), "cr-nsview", view);
+    /* Lets the widget tree dump (see docs/DEBUGGING.md) show the owning NSView class */
+    gtk_widget_set_name(widget, class_getName(object_getClass(owner)));
+}
+
+void _CRDisconnectWidgetSignals(GtkWidget *widget, gpointer data) {
+    if (!widget || !data) return;
+    g_signal_handlers_disconnect_by_data(widget, data);
+    _cr_gtk_disconnect_controllers(widget, data);
+}
+
+static void _cr_disconnect_tree_child(GtkWidget *child, gpointer data) {
+    _CRDisconnectWidgetTreeSignals(child, data);
+}
+
+void _CRDisconnectWidgetTreeSignals(GtkWidget *widget, gpointer data) {
+    if (!widget || !data) return;
+    _CRDisconnectWidgetSignals(widget, data);
+    _cr_gtk_foreach_child(widget, _cr_disconnect_tree_child, data);
+}
+
+void _crb_view_release(CRViewPeer peer, void *view) {
+    GtkWidget *widget = (GtkWidget *)peer;
+    if (GTK_IS_DRAWING_AREA(widget)) {
+        _cr_gtk_drawing_area_clear_draw(widget);
+    }
+    if (_cr_view_widget_is_view(widget)) {
+        /* The widget can outlive its view (GTK may still hold a reference) */
+        ((_CRAutoLayoutGtkWidget *)widget)->objc_container = NULL;
+    }
+    _CRDisconnectWidgetSignals(widget, view);
+    g_object_set_data(G_OBJECT(widget), "cr-nsview", NULL);
+    g_object_unref(widget);
+}
+
+/* --- Parent and order, frame and visibility --- */
+
+void _crb_view_add_child(CRViewPeer parent, CRViewPeer child) {
+    if (_cr_view_widget_is_view((GtkWidget *)parent) && gtk_widget_get_parent((GtkWidget *)child) == NULL) {
+        _cr_view_widget_add((GtkWidget *)parent, (GtkWidget *)child);
+    }
+}
+
+void _crb_view_remove_from_parent(CRViewPeer peer) {
+    GtkWidget *widget = (GtkWidget *)peer;
+    GtkWidget *parent = gtk_widget_get_parent(widget);
+    if (parent) {
+        if (GTK_IS_BOX(parent)) {
+            _cr_gtk_box_remove(parent, widget);
+        } else {
+            _cr_gtk_unparent(widget);
+        }
+    }
+}
+
+void _crb_view_size(CRViewPeer peer, int *width, int *height) {
+    *width = _cr_gtk_width((GtkWidget *)peer);
+    *height = _cr_gtk_height((GtkWidget *)peer);
+}
+
+void _crb_view_queue_place(CRViewPeer peer) {
+    gtk_widget_queue_allocate((GtkWidget *)peer);
+}
+
+void _crb_view_set_visible(CRViewPeer peer, BOOL visible) {
+    _cr_gtk_set_visible((GtkWidget *)peer, visible ? TRUE : FALSE);
+}
+
+BOOL _crb_view_is_visible(CRViewPeer peer) {
+    return gtk_widget_is_visible((GtkWidget *)peer) ? YES : NO;
+}
+
+void _crb_view_invalidate(CRViewPeer peer) {
+    gtk_widget_queue_draw((GtkWidget *)peer);
+}
+
+/* --- Points --- */
+
+BOOL _crb_view_translate_point(CRViewPeer from, CRViewPeer to, double x, double y, double *outX, double *outY) {
+    return _cr_gtk_translate_point((GtkWidget *)from, (GtkWidget *)to, x, y, outX, outY) ? YES : NO;
+}
+
+BOOL _crb_view_contains(CRViewPeer peer, CRViewPeer other) {
+    return other == peer || gtk_widget_is_ancestor((GtkWidget *)other, (GtkWidget *)peer);
+}
+
+NSWindow *_crb_view_window(CRViewPeer peer) {
+    return _cr_window_for_widget((GtkWidget *)peer);
+}
+
+/* --- Keyboard focus --- */
+
+static void _cr_set_subtree_focusable(GtkWidget *w, gboolean focusable) {
+#if CR_GTK == 3
+    BOOL skip = GTK_IS_MENU_SHELL(w) || GTK_IS_WINDOW(w);
+#else
+    BOOL skip = GTK_IS_POPOVER(w) || GTK_IS_WINDOW(w);
+#endif
+    if (!skip) {
+        _cr_gtk_set_focusable(w, focusable);
+        for (GtkWidget *c = _cr_gtk_first_child(w); c; c = _cr_gtk_next_sibling(c)) _cr_set_subtree_focusable(c, focusable);
+    }
+}
+
+static BOOL _cr_view_is_push_control(NSView *view) {
+    return [view isKindOfClass:[NSButton class]] || [view isKindOfClass:[NSPopUpButton class]] ||
+           [view isKindOfClass:[NSSegmentedControl class]] || [view isKindOfClass:[NSSlider class]] ||
+           [view isKindOfClass:[NSColorWell class]];
+}
+
+/* Called for the widget of a view when it is made: a push control which does not opt in is not focusable (by a click,
+   nor by Tab) */
+void _CRViewApplyFocusPolicy(NSView *view, GtkWidget *widget) {
+    if (!widget || _CRViewAcceptsFocusByItself(view)) return;
+    if (_cr_view_is_push_control(view)) {
+        g_object_set_data(G_OBJECT(widget), "cr-no-focus", GINT_TO_POINTER(2)); /* the widget and what is inside it */
+        _cr_set_subtree_focusable(widget, FALSE);
+    }
+#if CR_GTK == 4
+    /* GTK 4 puts every focusable widget in the Tab chain (GTK 3's view widgets have their own, see CRViewWidget.m) */
+    else if (_cr_view_widget_is_view(widget)) {
+        g_object_set_data(G_OBJECT(widget), "cr-no-focus", GINT_TO_POINTER(1)); /* the widget only */
+        _cr_gtk_set_focusable(widget, FALSE);
+    }
+#endif
+}
+
+/* The program makes a view the first responder: a widget which is not focusable for the user takes the focus anyway */
+void _crb_view_grab_focus(CRViewPeer peer) {
+    GtkWidget *widget = (GtkWidget *)peer;
+    int mode = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(widget), "cr-no-focus"));
+    if (mode == 2) _cr_set_subtree_focusable(widget, TRUE);
+    else if (mode == 1) _cr_gtk_set_focusable(widget, TRUE);
+    gtk_widget_grab_focus(widget);
+    if (mode == 2) _cr_set_subtree_focusable(widget, FALSE);
+    else if (mode == 1) _cr_gtk_set_focusable(widget, FALSE);
+}
+
+void _crb_view_drop_focus(CRViewPeer peer) {
+    GtkWidget *widget = (GtkWidget *)peer;
+    GtkWidget *root = _cr_gtk_toplevel(widget);
+    GtkWidget *focus = root && GTK_IS_WINDOW(root) ? _cr_gtk_focus(root) : NULL;
+    if (focus && (focus == widget || gtk_widget_is_ancestor(focus, widget))) {
+        gtk_window_set_focus(GTK_WINDOW(root), NULL);
+    }
+}
+
+/* --- The view widget's entry points (the type is in gtk3/ and gtk4/CRViewWidget.m) --- */
+
+static NSView *_cr_view_of_view_widget(GtkWidget *widget) {
+    _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
+    return self->objc_container ? (__bridge NSView *)self->objc_container : nil;
+}
+
+gboolean _cr_view_widget_is_tab_stop(GtkWidget *widget) {
+    return _CRViewIsTabStop(_cr_view_of_view_widget(widget)) ? TRUE : FALSE;
+}
+
+gboolean _cr_view_paint_needed(GtkWidget *widget, int w, int h) {
+    _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
+    return _CRViewNeedsDraw(_cr_view_of_view_widget(widget), self->has_draw, w, h) ? TRUE : FALSE;
+}
+
+void _cr_view_paint(GtkWidget *widget, cairo_t *cr, int w, int h) {
+    _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
+    _CRViewDraw(_cr_view_of_view_widget(widget), self->has_draw, cr, w, h);
+}
+
+/* --- Points and widgets of a view, in GTK's terms --- */
+
+@implementation NSView (CRGtkGeometry)
+
+- (GtkWidget *)_gtkWidget { return (GtkWidget *)_peer; }
+
+/* A point in this widget's GTK space (top left origin), as the position of a mouse event, in window space */
+- (NSPoint)_windowPointFromGtkX:(double)x y:(double)y {
+    GtkWidget *w = _peer;
+    NSView *content = self.window.contentView;
+    GtkWidget *root = content ? [content _peer] : NULL;
+    double outX, outY;
+    if (w && root && _cr_gtk_translate_point(w, root, x, y, &outX, &outY)) {
+        return NSMakePoint(outX, (CGFloat)_cr_gtk_height(root) - outY);
+    }
+    return NSMakePoint(x, (w ? (double)_cr_gtk_height(w) : 0.0) - y);
+}
+
+/* A point in this view's space, in the GTK space of this view's widget */
+- (NSPoint)_gtkPointFromViewPoint:(NSPoint)p {
+    if ([self isFlipped] || !_peer) return p;
+    return NSMakePoint(p.x, (CGFloat)_cr_gtk_height(_peer) - p.y);
+}
+
+@end
+
+/* --- What a drag carries out to other programs --- */
+
+/* The string a pasteboard value gives (NSString, or UTF-8 data), nil for anything else */
+static NSString *_cr_drag_plist_string(id plist) {
+    if ([plist isKindOfClass:[NSString class]]) return plist;
+    if ([plist isKindOfClass:[NSData class]] && [(NSData *)plist length] > 0) {
+        return [[NSString alloc] initWithData:plist encoding:4 /* NSUTF8StringEncoding */];
+    }
+    return nil;
+}
+
+/* What the dragging items carry out to other programs, taken from their pasteboard writers: the URIs of their
+   public.file-url strings and NSFilenamesPboardType paths (as text/uri-list holds them), and the text of their
+   public.utf8-plain-text strings joined by newlines. The writers are asked, not the drag pasteboard: that one keeps one
+   value for each type, whatever the number of items. */
+void _CRDragOutboundData(NSArray<NSDraggingItem *> *items, NSArray<NSString *> **outUris, NSString **outText) {
+    NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
+    NSMutableArray<NSString *> *uris = [NSMutableArray array];
+    NSMutableArray<NSString *> *texts = [NSMutableArray array];
+    for (NSDraggingItem *di in items) {
+        id<NSPasteboardWriting> writer = di.item;
+        if (!writer) continue;
+        NSArray<NSPasteboardType> *types = [writer writableTypesForPasteboard:pb];
+        BOOL gotFile = NO;
+        if ([types containsObject:NSPasteboardTypeFileURL]) {
+            NSString *s = _cr_drag_plist_string([writer pasteboardPropertyListForType:NSPasteboardTypeFileURL]);
+            if (s.length > 0 && [s rangeOfString:@":"].location != NSNotFound) {
+                if ([s hasPrefix:@"file:"]) {
+                    /* a URI of text/uri-list has its characters escaped, the string of a URL object may not (a space) */
+                    char *path = g_filename_from_uri([s UTF8String], NULL, NULL);
+                    char *uri = path ? g_filename_to_uri(path, NULL, NULL) : NULL;
+                    if (uri) s = [NSString stringWithUTF8String:uri];
+                    g_free(uri);
+                    g_free(path);
+                }
+                [uris addObject:s];
+                gotFile = YES;
+            }
+        }
+        if (!gotFile && [types containsObject:NSFilenamesPboardType]) {
+            id plist = [writer pasteboardPropertyListForType:NSFilenamesPboardType];
+            if ([plist isKindOfClass:[NSData class]]) plist = [NSKeyedUnarchiver unarchiveObjectWithData:plist];
+            NSArray *paths = [plist isKindOfClass:[NSArray class]] ? plist : nil;
+            for (id p in paths) {
+                if (![p isKindOfClass:[NSString class]] || ![(NSString *)p hasPrefix:@"/"]) continue;
+                char *uri = g_filename_to_uri([(NSString *)p UTF8String], NULL, NULL);
+                if (uri) {
+                    [uris addObject:[NSString stringWithUTF8String:uri]];
+                    g_free(uri);
+                }
+            }
+        }
+        if ([types containsObject:NSPasteboardTypeString]) {
+            NSString *s = _cr_drag_plist_string([writer pasteboardPropertyListForType:NSPasteboardTypeString]);
+            if (s.length > 0) [texts addObject:s];
+        }
+    }
+    *outUris = uris;
+    *outText = texts.count > 0 ? [texts componentsJoinedByString:@"\n"] : nil;
+}

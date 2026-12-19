@@ -10,7 +10,7 @@
  * (a GObject type, a different input model) are written once for each backend and declared here:
  *   - the _cr_view_widget_* functions are implemented by gtk4/CRViewWidget.m and gtk3/CRViewWidget.m;
  *   - the _cr_al_*_impl functions (gtk/CRViewLayout.m, into the shared layout code) and the _cr_view_* functions
- *     (NSView.m) are called by the view widget.
+ *     (gtk/CRView.m, into the shared view code) are called by the view widget.
  * The build selects the backend directory by the GTK variable: ApeKitten/AppKit/gtk3 or gtk4, every .m file in it.
  */
 #ifndef APEKITTEN_CR_BACKEND_H
@@ -21,8 +21,8 @@
 /* --- The view widget ---
    Every NSView with the default widget has one: it holds the widgets of the subviews, runs the Auto Layout solver for
    its tree and paints the layer tree and drawRect:. The measuring, allocating (gtk/CRViewLayout.m) and painting
-   (NSView.m) are the same code on both backends; the type, the container handling and the entry points of GTK are the
-   backend's. */
+   (gtk/CRView.m) are the same code on both backends; the type, the container handling and the entry points of GTK are
+   the backend's. */
 
 typedef struct {
 #if CR_GTK == 3
@@ -45,16 +45,18 @@ extern GtkWidget *_cr_view_widget_new(void *objc_view, gboolean has_draw, gboole
 /* Whether the widget is a view widget (of any NSView) */
 extern gboolean _cr_view_widget_is_view(GtkWidget *widget);
 /* Whether Tab stops at the view of a view widget: its class says it accepts the first responder (an NSView does not
-   unless a subclass does). Defined in NSView.m; the focus vfunc of the GTK 3 widget asks. */
+   unless a subclass does). Defined in gtk/CRView.m; the focus vfunc of the GTK 3 widget asks. */
 extern gboolean _cr_view_widget_is_tab_stop(GtkWidget *widget);
 /* Makes child a child of the view widget. The child is shown, unless the program hid it (_cr_gtk_set_visible).
    Take it out again with _cr_gtk_unparent. */
 extern void _cr_view_widget_add(GtkWidget *widget, GtkWidget *child);
 
 /* --- Input ---
-   GTK 4: every view widget has its own event controllers (NSView.m). GTK 3: a windowless widget gets no events, so one
-   router per toplevel (gtk3/CRInput.m) hit tests the views and calls the same dispatch bodies (_CRView* in
-   _CREvents.h). */
+   GTK 4: every view widget has its own event controllers (gtk4/CRViewInput.m). GTK 3: a windowless widget gets no
+   events, so one router per toplevel (gtk3/CRInput.m) hit tests the views and calls the same dispatch bodies (_CRView*
+   in _CREvents.h). */
+/* Gives a new view widget what it needs for input (nothing on GTK 3); view is the unretained NSView */
+extern void _cr_view_install_input(GtkWidget *widget, void *view);
 #if CR_GTK == 3
 /* Installs the router on the toplevel of an NSWindow; objc_window is the NSWindow (unretained). It is the data of the
    router's signal handlers, so _CRDisconnectWidgetSignals(toplevel, window) takes them away. */
@@ -70,7 +72,7 @@ extern const char *_cr_input_cursor_name(GtkWidget *toplevel);
 extern void _cr_dnd_install_window(GtkWidget *toplevel, void *objc_window);
 #endif
 
-/* Implemented by gtk/CRViewLayout.m (_cr_al_*) and NSView.m (_cr_view_*), for the backend's entry points */
+/* Implemented by gtk/CRViewLayout.m (_cr_al_*) and gtk/CRView.m (_cr_view_*), for the backend's entry points */
 
 extern GtkSizeRequestMode _cr_al_get_request_mode_impl(GtkWidget *widget);
 /* The minimum and natural size in one orientation; for_size is the size in the other one, or -1 */

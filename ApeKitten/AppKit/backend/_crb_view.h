@@ -1,0 +1,85 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * _crb_view.h: what the shared view code (NSView.m) asks of the toolkit about the peer of a view. The tree, frames,
+ * hit testing, cursor and tracking rects and the order of drawing are the shared code's; a peer only has to follow
+ * them. A peer needs no window of its own: it may be a record of parent, rectangle and visibility in a window which
+ * draws the whole tree. _crb_layout.h has what the layout code asks (measure, place, parent, queue layout).
+ *
+ * Points and sizes are in points, a peer's points have their origin at its top left, y pointing down. The other
+ * direction: the toolkit allocates a peer through the _CRViewLayout* functions (_CRViewLayout.h), paints it through
+ * _CRViewDraw and gives it input through the functions of _CREvents.h.
+ *
+ * `view` arguments of type void * are the unretained NSView the peer belongs to (they are also passed from -dealloc,
+ * where the view must not be retained).
+ */
+#ifndef APEKITTEN_CRB_VIEW_H
+#define APEKITTEN_CRB_VIEW_H
+
+#import <Foundation/Foundation.h>
+#include "CRViewPeer.h"
+
+@class NSView, NSWindow, NSDraggingSession, NSDraggingItem, NSEvent;
+
+/* --- Life --- */
+
+/* The peer of a plain view: it hosts the peers of subviews, can draw and take input. It is not referenced by anyone
+   yet (_crb_view_adopt does). has_draw: the view's class overrides -drawRect:. hasCustomLayout: it places its
+   subviews itself. */
+extern CRViewPeer _crb_view_create(void *view, BOOL hasDraw, BOOL hasCustomLayout);
+/* The view takes its new peer (of any kind: a subclass makes the peer of a control) */
+extern void _crb_view_adopt(CRViewPeer peer, void *view);
+/* The view goes away: the peer is let go and tells it nothing from now on */
+extern void _crb_view_release(CRViewPeer peer, void *view);
+
+/* --- Parent and order --- */
+
+/* Puts child into parent, above the children already there. Nothing happens if parent does not host subviews (a
+   control, which looks after its own) or child has a parent. */
+extern void _crb_view_add_child(CRViewPeer parent, CRViewPeer child);
+/* Takes the peer out of whatever it is in */
+extern void _crb_view_remove_from_parent(CRViewPeer peer);
+
+/* --- Frame and visibility --- */
+
+/* The size the peer has been given; 0 or 1 before it has been placed */
+extern void _crb_view_size(CRViewPeer peer, int *width, int *height);
+/* The children of this peer are to be placed again, its own size being unchanged */
+extern void _crb_view_queue_place(CRViewPeer peer);
+extern void _crb_view_set_visible(CRViewPeer peer, BOOL visible);
+/* Visible itself and in everything it is in */
+extern BOOL _crb_view_is_visible(CRViewPeer peer);
+
+/* --- Invalidating --- */
+
+extern void _crb_view_invalidate(CRViewPeer peer);
+
+/* --- Focus --- */
+
+/* Gives the peer the keyboard focus, also when the user could not give it that */
+extern void _crb_view_grab_focus(CRViewPeer peer);
+/* If the keyboard focus of the window is on the peer or inside it, the window has none afterwards */
+extern void _crb_view_drop_focus(CRViewPeer peer);
+
+/* --- Points --- */
+
+/* The point of `from` as a point of `to`; NO if the two are not in one window (or cannot be related yet) */
+extern BOOL _crb_view_translate_point(CRViewPeer from, CRViewPeer to, double x, double y, double *outX, double *outY);
+/* `other` is the peer or inside it */
+extern BOOL _crb_view_contains(CRViewPeer peer, CRViewPeer other);
+/* The window the peer is in, or nil; for views which are not linked to it through superviews */
+extern NSWindow *_crb_view_window(CRViewPeer peer);
+
+/* --- Drag and drop --- */
+
+/* The view accepts drops of these pasteboard types */
+extern void _crb_view_register_drag_types(CRViewPeer peer, void *view, NSArray *types);
+extern void _crb_view_unregister_drag_types(CRViewPeer peer);
+/* Starts the toolkit's drag of a session; the items are already on the drag pasteboard */
+extern void _crb_view_begin_drag(NSView *view, NSDraggingSession *session, NSArray<NSDraggingItem *> *items,
+                                 NSEvent *event, id source);
+
+#endif /* APEKITTEN_CRB_VIEW_H */

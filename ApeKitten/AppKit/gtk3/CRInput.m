@@ -4,7 +4,8 @@
  */
 
 /*
- * CRInput.m (GTK 3): the input router of a toplevel. The GTK 4 counterpart is the per-view controllers in NSView.m.
+ * CRInput.m (GTK 3): the input router of a toplevel. The GTK 4 counterpart is the per-view controllers in
+ * gtk4/CRViewInput.m.
  *
  * A GTK 3 view widget has no GdkWindow, so GTK never sends it a pointer event (plan apekitten-gtk3, experiment E1), and
  * a capture phase controller only runs on the toplevel. So every NSWindow gets one set of capture phase controllers on
@@ -232,6 +233,17 @@ static NSEventModifierFlags _cr_router_flags(void) {
 static __weak _CRInputRouter *g_cursorRouter;
 
 static void _cr_router_set_cursor(_CRInputRouter *r, const char *name);
+
+/* A windowless view widget gets no events from GTK: the router finds the view by hit testing. A secondary click on a
+   native widget which belongs to a view (the rows of a table, an image view's drawing area) is hit tested like any
+   other, so there is nothing to forward either. */
+void _cr_view_install_input(GtkWidget *widget, void *view) {
+    (void)widget; (void)view;
+}
+
+void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget) {
+    (void)view; (void)widget;
+}
 
 void _CRCursorApply(const char *name) {
     _CRInputRouter *r = g_cursorRouter;

@@ -158,7 +158,7 @@ static void _cr_entry_set_delegate_interactive(GtkWidget *entry, gboolean intera
 static gboolean _cr_cell_begin_edit_idle_cb(gpointer ud) {
     NSTextField *field = (__bridge_transfer NSTextField *)ud;
     if (field->_cellMode && !field->_cellEditing) {
-        GtkWidget *w = [field _gtkWidget];
+        GtkWidget *w = [field _peer];
         GtkWidget *row = w ? _cr_cell_row(w) : NULL;
         if (row && gtk_list_box_row_is_selected(GTK_LIST_BOX_ROW(row))) {
             [field _beginCellEditing];
@@ -178,7 +178,7 @@ static gboolean _cr_cell_event_cb(GtkEventControllerLegacy *c, GdkEvent *ev, gpo
         if (gdk_button_event_get_button(ev) != GDK_BUTTON_PRIMARY) return FALSE;
         GdkModifierType state = gdk_event_get_modifier_state(ev);
         if (state & (GDK_SHIFT_MASK | GDK_CONTROL_MASK | GDK_META_MASK)) return FALSE;
-        GtkWidget *row = _cr_cell_row([field _gtkWidget]);
+        GtkWidget *row = _cr_cell_row([field _peer]);
         /* capture phase: the list has not yet changed the selection for this click */
         if (row && gtk_list_box_row_is_selected(GTK_LIST_BOX_ROW(row))) {
             double x = 0, y = 0;
@@ -194,7 +194,7 @@ static gboolean _cr_cell_event_cb(GtkEventControllerLegacy *c, GdkEvent *ev, gpo
         field->_cellPressReady = NO;
         if (!field->_cellMode || field->_cellEditing) return FALSE;
         if (gdk_button_event_get_button(ev) != GDK_BUTTON_PRIMARY) return FALSE;
-        GtkWidget *w = [field _gtkWidget];
+        GtkWidget *w = [field _peer];
         double x = 0, y = 0;
         gdk_event_get_position(ev, &x, &y);
         if (!w || gtk_drag_check_threshold(w, (int)field->_cellPressX, (int)field->_cellPressY, (int)x, (int)y)) {
@@ -253,7 +253,7 @@ void _CRCellPointerPress(GtkWidget *toplevel, GtkWidget *deepest, guint button, 
     /* a press anywhere but on the field being edited ends that edit (before the press does its own work) */
     NSTextField *editing = (__bridge NSTextField *)g_object_get_data(G_OBJECT(toplevel), "cr-editing-cell");
     if (editing && editing->_cellEditing) {
-        GtkWidget *fw = [editing _gtkWidget];
+        GtkWidget *fw = [editing _peer];
         if (!fw || !deepest || !(deepest == fw || gtk_widget_is_ancestor(deepest, fw))) [editing _endCellEditing];
     }
     if (!deepest || !GTK_IS_ENTRY(deepest) || button != GDK_BUTTON_PRIMARY) return;
@@ -304,7 +304,7 @@ static void _cr_cell_collect_fields(GtkWidget *w, NSMutableArray *out) {
    next (previous) row, which becomes the selected one, as AppKit's NSTabTextMovement does. NO at the end of the table:
    the edit is committed and the key goes on. */
 static BOOL _cr_cell_move(NSTextField *field, BOOL backward) {
-    GtkWidget *row = _cr_cell_row([field _gtkWidget]);
+    GtkWidget *row = _cr_cell_row([field _peer]);
     GtkWidget *list = row ? gtk_widget_get_parent(row) : NULL;
     if (!list || !GTK_IS_LIST_BOX(list)) return NO;
     NSMutableArray *cells = [NSMutableArray array];
@@ -371,7 +371,7 @@ static gboolean _cr_cell_sel_check_cb(gpointer ud) {
     GtkListBox *box = GTK_LIST_BOX(ud);
     NSTextField *editing = (__bridge NSTextField *)g_object_get_data(G_OBJECT(box), "cr-editing-cell");
     if (editing && editing->_cellEditing) {
-        GtkWidget *row = _cr_cell_row([editing _gtkWidget]);
+        GtkWidget *row = _cr_cell_row([editing _peer]);
         if (!row || !gtk_list_box_row_is_selected(GTK_LIST_BOX_ROW(row))) {
             [editing _endCellEditing];
         }
@@ -424,7 +424,7 @@ static void _cr_cell_root_pressed_cb(GtkGestureClick *g, int n, double x, double
     GtkWidget *root = GTK_WIDGET(ud);
     NSTextField *editing = (__bridge NSTextField *)g_object_get_data(G_OBJECT(root), "cr-editing-cell");
     if (!editing || !editing->_cellEditing) return;
-    GtkWidget *fw = [editing _gtkWidget];
+    GtkWidget *fw = [editing _peer];
     GtkWidget *picked = gtk_widget_pick(root, x, y, GTK_PICK_DEFAULT);
     if (fw && picked && (picked == fw || gtk_widget_is_ancestor(picked, fw))) return;
     [editing _endCellEditing];
@@ -503,8 +503,8 @@ void _CRPerformEditAction(GtkWidget *widget, SEL action) {
 + (instancetype)wrappingLabelWithString:(NSString *)stringValue {
     NSTextField *lbl = [self labelWithString:stringValue];
     lbl.usesSingleLineMode = NO;
-    if (lbl->_gtkWidget && lbl->_isLabel) {
-        _cr_gtk_label_set_wrap(lbl->_gtkWidget, TRUE, PANGO_WRAP_WORD); /* WORD is the default mode */
+    if (lbl->_peer && lbl->_isLabel) {
+        _cr_gtk_label_set_wrap(lbl->_peer, TRUE, PANGO_WRAP_WORD); /* WORD is the default mode */
     }
     return lbl;
 }
@@ -522,8 +522,8 @@ void _CRPerformEditAction(GtkWidget *widget, SEL action) {
         self.cell = [[NSCell alloc] init];
         _editable = NO;
         _selectable = NO;
-        if (_gtkWidget && stringValue) {
-            gtk_label_set_text(GTK_LABEL(_gtkWidget), [stringValue UTF8String]);
+        if (_peer && stringValue) {
+            gtk_label_set_text(GTK_LABEL(_peer), [stringValue UTF8String]);
         }
     }
     return self;
@@ -543,7 +543,7 @@ void _CRPerformEditAction(GtkWidget *widget, SEL action) {
     return self;
 }
 
-- (GtkWidget *)_createGtkWidget {
+- (CRViewPeer)_createPeer {
     if (_isLabel) {
         GtkWidget *lbl = gtk_label_new("");
         gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
@@ -579,17 +579,17 @@ void _CRPerformEditAction(GtkWidget *widget, SEL action) {
 }
 
 - (void)_cellMapped {
-    if (_isLabel || !_gtkWidget) return;
+    if (_isLabel || !_peer) return;
     BOOL plain = !_bordered && (!_bezeled || !_drawsBackground);
-    GtkWidget *row = _cr_cell_row(_gtkWidget);
+    GtkWidget *row = _cr_cell_row(_peer);
     GtkWidget *list = row ? gtk_widget_get_parent(row) : NULL;
     BOOL cell = plain && _editable && row && list && GTK_IS_LIST_BOX(list);
     if (plain && !_editable && row && list && GTK_IS_LIST_BOX(list)) {
         /* Selectable text in a table row cannot be clicked into (no caret, no focus): the click selects the row */
-        gtk_widget_set_can_focus(_gtkWidget, FALSE);
-        _cr_gtk_set_can_target(_gtkWidget, FALSE);
-        gtk_editable_set_editable(GTK_EDITABLE(_gtkWidget), FALSE);
-        _cr_entry_set_delegate_interactive(_gtkWidget, FALSE);
+        gtk_widget_set_can_focus(_peer, FALSE);
+        _cr_gtk_set_can_target(_peer, FALSE);
+        gtk_editable_set_editable(GTK_EDITABLE(_peer), FALSE);
+        _cr_entry_set_delegate_interactive(_peer, FALSE);
         return;
     }
     if (cell == _cellMode) return;
@@ -598,14 +598,14 @@ void _CRPerformEditAction(GtkWidget *widget, SEL action) {
         _cellEditing = NO;
         _cellPressReady = NO;
 #if CR_GTK == 4
-        _cr_cell_set_cursor(_gtkWidget, FALSE);
+        _cr_cell_set_cursor(_peer, FALSE);
 #endif
-        gtk_editable_set_editable(GTK_EDITABLE(_gtkWidget), _editable ? TRUE : FALSE);
-        gtk_widget_set_can_focus(_gtkWidget, TRUE);
-        _cr_entry_set_delegate_interactive(_gtkWidget, TRUE);
+        gtk_editable_set_editable(GTK_EDITABLE(_peer), _editable ? TRUE : FALSE);
+        gtk_widget_set_can_focus(_peer, TRUE);
+        _cr_entry_set_delegate_interactive(_peer, TRUE);
         return;
     }
-    g_object_set_data(G_OBJECT(_gtkWidget), "cr-cell-field", (__bridge void *)self);
+    g_object_set_data(G_OBJECT(_peer), "cr-cell-field", (__bridge void *)self);
     if (!g_object_get_data(G_OBJECT(list), "cr-cell-keys")) {
         g_object_set_data(G_OBJECT(list), "cr-cell-keys", GINT_TO_POINTER(1));
 #if CR_GTK == 4
@@ -620,8 +620,8 @@ void _CRPerformEditAction(GtkWidget *widget, SEL action) {
 }
 
 - (void)_beginCellEditing {
-    if (!_cellMode || _cellEditing || !_gtkWidget) return;
-    GtkWidget *root = _cr_gtk_toplevel(_gtkWidget);
+    if (!_cellMode || _cellEditing || !_peer) return;
+    GtkWidget *root = _cr_gtk_toplevel(_peer);
     if (root) {
         NSTextField *prev = (__bridge NSTextField *)g_object_get_data(G_OBJECT(root), "cr-editing-cell");
         if (prev && prev != self && prev->_cellEditing) [prev _endCellEditing];
@@ -636,7 +636,7 @@ void _CRPerformEditAction(GtkWidget *widget, SEL action) {
 #endif /* GTK 3: the router sees every press of the toplevel (_CRCellPointerPress) */
         g_object_set_data(G_OBJECT(root), "cr-editing-cell", (__bridge void *)self);
     }
-    GtkWidget *row = _cr_cell_row(_gtkWidget);
+    GtkWidget *row = _cr_cell_row(_peer);
     GtkWidget *list = row ? gtk_widget_get_parent(row) : NULL;
     if (list && GTK_IS_LIST_BOX(list)) {
         g_object_set_data(G_OBJECT(list), "cr-editing-cell", (__bridge void *)self);
@@ -644,20 +644,20 @@ void _CRPerformEditAction(GtkWidget *widget, SEL action) {
     _cellEditing = YES;
     _cellPressReady = NO;
     _cellOriginal = [self stringValue];
-    _cr_gtk_add_class(_gtkWidget, "cr-cell-editing");
+    _cr_gtk_add_class(_peer, "cr-cell-editing");
 #if CR_GTK == 4
-    _cr_cell_set_cursor(_gtkWidget, FALSE);
+    _cr_cell_set_cursor(_peer, FALSE);
 #endif
-    gtk_editable_set_editable(GTK_EDITABLE(_gtkWidget), TRUE);
-    gtk_widget_set_can_focus(_gtkWidget, TRUE);
-    _cr_entry_set_delegate_interactive(_gtkWidget, TRUE);
-    gtk_widget_grab_focus(_gtkWidget);
-    gtk_editable_select_region(GTK_EDITABLE(_gtkWidget), 0, -1);
+    gtk_editable_set_editable(GTK_EDITABLE(_peer), TRUE);
+    gtk_widget_set_can_focus(_peer, TRUE);
+    _cr_entry_set_delegate_interactive(_peer, TRUE);
+    gtk_widget_grab_focus(_peer);
+    gtk_editable_select_region(GTK_EDITABLE(_peer), 0, -1);
 }
 
 /* Return and leaving the field end editing and send the action when the text changed; Escape puts the old text back */
 - (void)_endCellEditing {
-    if (!_cellMode || !_gtkWidget) return;
+    if (!_cellMode || !_peer) return;
     BOOL wasEditing = _cellEditing;
     /* taking the focus away below makes the field lose it, which ends the edit again (GTK 3's focus-out is called
        from inside gtk_window_set_focus): that second call must find nothing left to do, and not forget the text */
@@ -665,26 +665,26 @@ void _CRPerformEditAction(GtkWidget *widget, SEL action) {
     _cellOriginal = nil;
     _cellEditing = NO;
     _cellPressReady = NO;
-    GtkWidget *root = _cr_gtk_toplevel(_gtkWidget);
+    GtkWidget *root = _cr_gtk_toplevel(_peer);
     if (root && g_object_get_data(G_OBJECT(root), "cr-editing-cell") == (__bridge void *)self) {
         g_object_set_data(G_OBJECT(root), "cr-editing-cell", NULL);
     }
-    GtkWidget *row = _cr_cell_row(_gtkWidget);
+    GtkWidget *row = _cr_cell_row(_peer);
     GtkWidget *list = row ? gtk_widget_get_parent(row) : NULL;
     if (list && GTK_IS_LIST_BOX(list) && g_object_get_data(G_OBJECT(list), "cr-editing-cell") == (__bridge void *)self) {
         g_object_set_data(G_OBJECT(list), "cr-editing-cell", NULL);
     }
-    _cr_gtk_remove_class(_gtkWidget, "cr-cell-editing");
+    _cr_gtk_remove_class(_peer, "cr-cell-editing");
 #if CR_GTK == 4
-    _cr_cell_set_cursor(_gtkWidget, TRUE);
+    _cr_cell_set_cursor(_peer, TRUE);
 #endif
-    gtk_editable_select_region(GTK_EDITABLE(_gtkWidget), 0, 0);
-    gtk_editable_set_editable(GTK_EDITABLE(_gtkWidget), FALSE);
-    gtk_widget_set_can_focus(_gtkWidget, FALSE);
-    _cr_entry_set_delegate_interactive(_gtkWidget, FALSE);
+    gtk_editable_select_region(GTK_EDITABLE(_peer), 0, 0);
+    gtk_editable_set_editable(GTK_EDITABLE(_peer), FALSE);
+    gtk_widget_set_can_focus(_peer, FALSE);
+    _cr_entry_set_delegate_interactive(_peer, FALSE);
     if (wasEditing && root && GTK_IS_WINDOW(root)) {
         GtkWidget *focus = _cr_gtk_focus(root);
-        if (focus && (focus == _gtkWidget || gtk_widget_is_ancestor(focus, _gtkWidget))) {
+        if (focus && (focus == _peer || gtk_widget_is_ancestor(focus, _peer))) {
             /* the table keeps the keyboard focus (the row, as AppKit's table is the first responder again), so
                that Return edits again and no default button gets it */
             if (row && list && gtk_widget_get_mapped(row)) gtk_widget_grab_focus(row);
@@ -709,15 +709,15 @@ void _CRPerformEditAction(GtkWidget *widget, SEL action) {
 }
 
 - (void)dealloc {
-    if (_gtkWidget) {
-        if (g_object_get_data(G_OBJECT(_gtkWidget), "cr-cell-field") == (__bridge void *)self) {
-            g_object_set_data(G_OBJECT(_gtkWidget), "cr-cell-field", NULL);
+    if (_peer) {
+        if (g_object_get_data(G_OBJECT(_peer), "cr-cell-field") == (__bridge void *)self) {
+            g_object_set_data(G_OBJECT(_peer), "cr-cell-field", NULL);
         }
-        GtkWidget *root = _cr_gtk_toplevel(_gtkWidget);
+        GtkWidget *root = _cr_gtk_toplevel(_peer);
         if (root && g_object_get_data(G_OBJECT(root), "cr-editing-cell") == (__bridge void *)self) {
             g_object_set_data(G_OBJECT(root), "cr-editing-cell", NULL);
         }
-        GtkWidget *row = _cr_cell_row(_gtkWidget);
+        GtkWidget *row = _cr_cell_row(_peer);
         GtkWidget *list = row ? gtk_widget_get_parent(row) : NULL;
         if (list && GTK_IS_LIST_BOX(list) && g_object_get_data(G_OBJECT(list), "cr-editing-cell") == (__bridge void *)self) {
             g_object_set_data(G_OBJECT(list), "cr-editing-cell", NULL);
@@ -726,28 +726,28 @@ void _CRPerformEditAction(GtkWidget *widget, SEL action) {
 }
 
 - (NSString *)stringValue {
-    if (!_gtkWidget) return @"";
+    if (!_peer) return @"";
     const char *text = _isLabel
-        ? gtk_label_get_text(GTK_LABEL(_gtkWidget))
-        : _cr_gtk_editable_get_text(_gtkWidget);
+        ? gtk_label_get_text(GTK_LABEL(_peer))
+        : _cr_gtk_editable_get_text(_peer);
     return text ? [NSString stringWithUTF8String:text] : @"";
 }
 
 - (void)setStringValue:(NSString *)stringValue {
     const char *cstr = stringValue ? [stringValue UTF8String] : "";
-    if (!_gtkWidget) return;
+    if (!_peer) return;
     if (_isLabel) {
-        gtk_label_set_text(GTK_LABEL(_gtkWidget), cstr);
+        gtk_label_set_text(GTK_LABEL(_peer), cstr);
     } else {
-        BOOL changed = strcmp(_cr_gtk_editable_get_text(_gtkWidget), cstr) != 0;
+        BOOL changed = strcmp(_cr_gtk_editable_get_text(_peer), cstr) != 0;
         BOOL wasSetting = _settingText;
         _settingText = YES;
-        _cr_gtk_editable_set_text(_gtkWidget, cstr);
+        _cr_gtk_editable_set_text(_peer, cstr);
         _settingText = wasSetting;
         _focusText = [NSString stringWithUTF8String:cstr]; /* what Escape puts back (no focus event may have come) */
         /* the width of static text follows the text, which GTK does not know about */
         /* (resizing the widget itself, so that every container above it places its views again) */
-        if (changed && [self _staticTextWidth] >= 0) gtk_widget_queue_resize(_gtkWidget);
+        if (changed && [self _staticTextWidth] >= 0) gtk_widget_queue_resize(_peer);
     }
 }
 
@@ -792,9 +792,9 @@ void _CRPerformEditAction(GtkWidget *widget, SEL action) {
 }
 
 - (int)_staticTextWidth {
-    if (_isLabel || !_gtkWidget || _editable || _bezeled || _bordered) return -1;
-    GtkWidget *text = _cr_gtk_editable_text_widget(_gtkWidget);
-    PangoLayout *layout = gtk_widget_create_pango_layout(text, _cr_gtk_editable_get_text(_gtkWidget));
+    if (_isLabel || !_peer || _editable || _bezeled || _bordered) return -1;
+    GtkWidget *text = _cr_gtk_editable_text_widget(_peer);
+    PangoLayout *layout = gtk_widget_create_pango_layout(text, _cr_gtk_editable_get_text(_peer));
     int width = 0;
     pango_layout_get_pixel_size(layout, &width, NULL);
     g_object_unref(layout);
@@ -806,13 +806,13 @@ void _CRPerformEditAction(GtkWidget *widget, SEL action) {
    With a width of its own the entry is as wide as asked, no more. Reset when the width constraint is removed. */
 - (void)_applyRequestedSizeWidth:(int)w height:(int)h {
     [super _applyRequestedSizeWidth:w height:h];
-    if (_gtkWidget && !_isLabel) {
+    if (_peer && !_isLabel) {
         if (w > 0) {
-            _cr_gtk_editable_set_width_chars(_gtkWidget, 1);
-            _cr_gtk_editable_set_max_width_chars(_gtkWidget, 1);
+            _cr_gtk_editable_set_width_chars(_peer, 1);
+            _cr_gtk_editable_set_max_width_chars(_peer, 1);
         } else if (w == -1) {
-            _cr_gtk_editable_set_width_chars(_gtkWidget, -1);
-            _cr_gtk_editable_set_max_width_chars(_gtkWidget, -1);
+            _cr_gtk_editable_set_width_chars(_peer, -1);
+            _cr_gtk_editable_set_max_width_chars(_peer, -1);
         }
     }
 }
@@ -821,13 +821,13 @@ void _CRPerformEditAction(GtkWidget *widget, SEL action) {
    while keeping a normal natural width. */
 - (void)setContentCompressionResistancePriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation {
     [super setContentCompressionResistancePriority:priority forOrientation:orientation];
-    if (_gtkWidget && !_isLabel && orientation == NSLayoutConstraintOrientationHorizontal
+    if (_peer && !_isLabel && orientation == NSLayoutConstraintOrientationHorizontal
         && priority < NSLayoutPriorityDefaultHigh) {
         int reqW = 0, reqH = 0;
         [self _requestedSizeWidth:&reqW height:&reqH];
         if (reqW <= 0) {
-            _cr_gtk_editable_set_width_chars(_gtkWidget, 4);
-            _cr_gtk_editable_set_max_width_chars(_gtkWidget, 20);
+            _cr_gtk_editable_set_width_chars(_peer, 4);
+            _cr_gtk_editable_set_max_width_chars(_peer, 20);
         }
     }
 }
@@ -850,22 +850,22 @@ void _CRPerformEditAction(GtkWidget *widget, SEL action) {
 }
 
 - (NSString *)placeholderString {
-    if (!_gtkWidget || _isLabel) return nil;
-    const char *ph = gtk_entry_get_placeholder_text(GTK_ENTRY(_gtkWidget));
+    if (!_peer || _isLabel) return nil;
+    const char *ph = gtk_entry_get_placeholder_text(GTK_ENTRY(_peer));
     return ph ? [NSString stringWithUTF8String:ph] : nil;
 }
 
 - (void)setPlaceholderString:(NSString *)placeholderString {
-    if (_gtkWidget && !_isLabel) {
-        gtk_entry_set_placeholder_text(GTK_ENTRY(_gtkWidget),
+    if (_peer && !_isLabel) {
+        gtk_entry_set_placeholder_text(GTK_ENTRY(_peer),
                                        placeholderString ? [placeholderString UTF8String] : NULL);
     }
 }
 
 - (void)setEditable:(BOOL)editable {
     _editable = editable;
-    if (_gtkWidget && !_isLabel) {
-        gtk_editable_set_editable(GTK_EDITABLE(_gtkWidget), (editable && !(_cellMode && !_cellEditing)) ? TRUE : FALSE);
+    if (_peer && !_isLabel) {
+        gtk_editable_set_editable(GTK_EDITABLE(_peer), (editable && !(_cellMode && !_cellEditing)) ? TRUE : FALSE);
     }
     [self _updateEntryLook];
 }
@@ -874,22 +874,22 @@ void _CRPerformEditAction(GtkWidget *widget, SEL action) {
    GtkEntry, so take away what makes it look like one (frame, background, padding), and the focus when it can
    neither be edited nor selected. */
 - (void)_updateEntryLook {
-    if (!_gtkWidget || _isLabel) return;
+    if (!_peer || _isLabel) return;
     /* neither bezel nor border, or (the table cell idiom) no border and no background */
     BOOL plain = (!_bezeled && !_bordered) || (!_bordered && !_drawsBackground);
     if (plain) {
-        _cr_gtk_add_class(_gtkWidget, "cr-plain-field");
+        _cr_gtk_add_class(_peer, "cr-plain-field");
     } else {
-        _cr_gtk_remove_class(_gtkWidget, "cr-plain-field");
+        _cr_gtk_remove_class(_peer, "cr-plain-field");
     }
-    GtkWidget *row = _cr_cell_row(_gtkWidget);
+    GtkWidget *row = _cr_cell_row(_peer);
     GtkWidget *list = row ? gtk_widget_get_parent(row) : NULL;
     BOOL tableReadOnly = plain && !_editable && row && list && GTK_IS_LIST_BOX(list);
     BOOL inert = (plain && !_editable && !_selectable) || tableReadOnly;
     BOOL nonEditingCell = _cellMode && !_cellEditing;
-    gtk_widget_set_can_focus(_gtkWidget, (inert || nonEditingCell) ? FALSE : TRUE);
-    _cr_gtk_set_can_target(_gtkWidget, inert ? FALSE : TRUE);
-    _cr_entry_set_delegate_interactive(_gtkWidget, (inert || nonEditingCell) ? FALSE : TRUE);
+    gtk_widget_set_can_focus(_peer, (inert || nonEditingCell) ? FALSE : TRUE);
+    _cr_gtk_set_can_target(_peer, inert ? FALSE : TRUE);
+    _cr_entry_set_delegate_interactive(_peer, (inert || nonEditingCell) ? FALSE : TRUE);
 }
 
 - (void)setBezeled:(BOOL)bezeled { _bezeled = bezeled; [self _updateEntryLook]; }
@@ -900,31 +900,31 @@ void _CRPerformEditAction(GtkWidget *widget, SEL action) {
 - (void)setAlignment:(NSTextAlignment)alignment {
     [super setAlignment:alignment];
     float x = alignment == NSTextAlignmentCenter ? 0.5f : (alignment == NSTextAlignmentRight ? 1.0f : 0.0f);
-    if (!_gtkWidget) return;
+    if (!_peer) return;
     if (_isLabel) {
-        gtk_label_set_xalign(GTK_LABEL(_gtkWidget), x);
+        gtk_label_set_xalign(GTK_LABEL(_peer), x);
         GtkJustification just = alignment == NSTextAlignmentCenter ? GTK_JUSTIFY_CENTER
                               : (alignment == NSTextAlignmentRight ? GTK_JUSTIFY_RIGHT : GTK_JUSTIFY_LEFT);
-        gtk_label_set_justify(GTK_LABEL(_gtkWidget), just);
+        gtk_label_set_justify(GTK_LABEL(_peer), just);
     } else {
-        _cr_gtk_editable_set_alignment(_gtkWidget, x);
+        _cr_gtk_editable_set_alignment(_peer, x);
     }
 }
 
 /* The Edit menu: the field which is the first responder takes these through the responder chain */
-- (void)cut:(id)sender { (void)sender; _CRPerformEditAction(_gtkWidget, @selector(cut:)); }
-- (void)copy:(id)sender { (void)sender; _CRPerformEditAction(_gtkWidget, @selector(copy:)); }
-- (void)paste:(id)sender { (void)sender; _CRPerformEditAction(_gtkWidget, @selector(paste:)); }
-- (void)selectAll:(id)sender { (void)sender; _CRPerformEditAction(_gtkWidget, @selector(selectAll:)); }
-- (void)delete:(id)sender { (void)sender; _CRPerformEditAction(_gtkWidget, @selector(delete:)); }
+- (void)cut:(id)sender { (void)sender; _CRPerformEditAction(_peer, @selector(cut:)); }
+- (void)copy:(id)sender { (void)sender; _CRPerformEditAction(_peer, @selector(copy:)); }
+- (void)paste:(id)sender { (void)sender; _CRPerformEditAction(_peer, @selector(paste:)); }
+- (void)selectAll:(id)sender { (void)sender; _CRPerformEditAction(_peer, @selector(selectAll:)); }
+- (void)delete:(id)sender { (void)sender; _CRPerformEditAction(_peer, @selector(delete:)); }
 #if CR_GTK == 4
-- (void)undo:(id)sender { (void)sender; _CRPerformEditAction(_gtkWidget, @selector(undo:)); }
-- (void)redo:(id)sender { (void)sender; _CRPerformEditAction(_gtkWidget, @selector(redo:)); }
+- (void)undo:(id)sender { (void)sender; _CRPerformEditAction(_peer, @selector(undo:)); }
+- (void)redo:(id)sender { (void)sender; _CRPerformEditAction(_peer, @selector(redo:)); }
 #endif
 
 - (BOOL)validateMenuItem:(NSMenuItem *)menuItem {
     if (!_CRIsEditAction(menuItem.action)) return YES;
-    return _CRValidateEditAction(_gtkWidget, menuItem.action);
+    return _CRValidateEditAction(_peer, menuItem.action);
 }
 
 /* A field which is not the first responder is not the target of the Edit menu (the search of the views, which
@@ -956,15 +956,15 @@ void _CRPerformEditAction(GtkWidget *widget, SEL action) {
 }
 
 /* A new box is of the type NSBoxPrimary (0), a view; programs make it a separator after creating it */
-- (GtkWidget *)_createGtkWidget {
-    return [super _createGtkWidget];
+- (CRViewPeer)_createPeer {
+    return [super _createPeer];
 }
 
 - (void)setBoxType:(NSBoxType)type {
     if (type == _boxType) return;
     BOOL toLine = (type == NSBoxSeparator);
     if (toLine != (_boxType == NSBoxSeparator)) {
-        GtkWidget *parent = _gtkWidget ? gtk_widget_get_parent(_gtkWidget) : NULL;
+        GtkWidget *parent = _peer ? gtk_widget_get_parent(_peer) : NULL;
         if (parent && !_cr_view_widget_is_view(parent)) {
             NSLog(@"NSBox: the type cannot change between separator and another type once the box is in a %s",
                   G_OBJECT_TYPE_NAME(parent));
@@ -980,7 +980,7 @@ void _CRPerformEditAction(GtkWidget *widget, SEL action) {
    is not something one widget can be both). Programs change the type right after creating the box, before it is in a
    view; a box in a view widget is moved over. */
 - (void)_replaceWidgetWithSeparator:(BOOL)separator parent:(GtkWidget *)parent {
-    GtkWidget *old = _gtkWidget;
+    GtkWidget *old = _peer;
     if (!old) return;
     if (separator) {
         /* a line has no content: the subviews go (their widgets are inside the old widget) */
@@ -988,7 +988,7 @@ void _CRPerformEditAction(GtkWidget *widget, SEL action) {
         _contentView = nil;
         _contentConstraints = nil;
     }
-    GtkWidget *neu = separator ? gtk_separator_new(GTK_ORIENTATION_HORIZONTAL) : [super _createGtkWidget];
+    GtkWidget *neu = separator ? gtk_separator_new(GTK_ORIENTATION_HORIZONTAL) : [super _createPeer];
     g_object_ref_sink(neu);
     g_object_set_data(G_OBJECT(neu), "cr-nsview", (__bridge void *)self);
     gtk_widget_set_name(neu, class_getName(object_getClass(self)));
@@ -1001,7 +1001,7 @@ void _CRPerformEditAction(GtkWidget *widget, SEL action) {
     if (_cr_view_widget_is_view(old)) ((_CRAutoLayoutGtkWidget *)old)->objc_container = NULL;
     _CRDisconnectWidgetSignals(old, (__bridge void *)self);
     g_object_set_data(G_OBJECT(old), "cr-nsview", NULL);
-    _gtkWidget = neu;
+    _peer = neu;
     g_object_unref(old);
     [self _invalidateAutoLayout];
 }
@@ -1046,7 +1046,7 @@ void _CRPerformEditAction(GtkWidget *widget, SEL action) {
         _contentConstraints[2].constant = margins.height;
         _contentConstraints[3].constant = -margins.height;
         /* the box places the content view in its own allocation, which GTK repeats only when the box is queued */
-        if (_gtkWidget) gtk_widget_queue_resize(_gtkWidget);
+        if (_peer) gtk_widget_queue_resize(_peer);
         [self _invalidateAutoLayout];
     }
 }
@@ -2649,7 +2649,7 @@ void _CRImageViewDrawForTest(NSImageView *view, cairo_t *cr, int viewW, int view
     NSImage *_image;
 }
 
-- (GtkWidget *)_createGtkWidget {
+- (CRViewPeer)_createPeer {
     GtkWidget *area = gtk_drawing_area_new();
     _cr_gtk_drawing_area_set_draw(area, _cr_imageview_draw_func, (__bridge void *)self);
     /* A plain drawing area hears of no click: without this a secondary click goes to the enclosing view, and the
@@ -2661,10 +2661,10 @@ void _CRImageViewDrawForTest(NSImageView *view, cairo_t *cr, int viewW, int view
 
 - (instancetype)initWithFrame:(NSRect)frameRect {
     self = [super initWithFrame:frameRect];
-    if (self && _gtkWidget && (frameRect.size.width > 0.0 || frameRect.size.height > 0.0)) {
+    if (self && _peer && (frameRect.size.width > 0.0 || frameRect.size.height > 0.0)) {
         _requestedWidth = frameRect.size.width > 0.0 ? (int)frameRect.size.width : -1;
         _requestedHeight = frameRect.size.height > 0.0 ? (int)frameRect.size.height : -1;
-        gtk_widget_set_size_request(_gtkWidget, _requestedWidth, _requestedHeight);
+        gtk_widget_set_size_request(_peer, _requestedWidth, _requestedHeight);
     }
     return self;
 }
@@ -2677,8 +2677,8 @@ void _CRImageViewDrawForTest(NSImageView *view, cairo_t *cr, int viewW, int view
 - (NSImage *)image { return _image; }
 - (void)setImage:(NSImage *)image {
     _image = image;
-    if (_gtkWidget) {
-        gtk_widget_queue_draw(_gtkWidget);
+    if (_peer) {
+        gtk_widget_queue_draw(_peer);
     }
 }
 
@@ -2690,7 +2690,7 @@ void _CRImageViewDrawForTest(NSImageView *view, cairo_t *cr, int viewW, int view
     BOOL _animating;
 }
 
-- (GtkWidget *)_createGtkWidget {
+- (CRViewPeer)_createPeer {
     GtkWidget *spinner = gtk_spinner_new();
     gtk_widget_set_size_request(spinner, 32, 32);
     gtk_widget_set_visible(spinner, FALSE);
@@ -2704,27 +2704,27 @@ void _CRImageViewDrawForTest(NSImageView *view, cairo_t *cr, int viewW, int view
 
 - (void)setDisplayedWhenStopped:(BOOL)displayedWhenStopped {
     _displayedWhenStopped = displayedWhenStopped;
-    if (_gtkWidget && !_animating) {
-        gtk_widget_set_visible(_gtkWidget, displayedWhenStopped ? TRUE : FALSE);
+    if (_peer && !_animating) {
+        gtk_widget_set_visible(_peer, displayedWhenStopped ? TRUE : FALSE);
     }
 }
 
 - (void)startAnimation:(id)sender {
     (void)sender;
     _animating = YES;
-    if (_gtkWidget) {
-        gtk_widget_set_visible(_gtkWidget, TRUE);
-        gtk_spinner_start(GTK_SPINNER(_gtkWidget));
+    if (_peer) {
+        gtk_widget_set_visible(_peer, TRUE);
+        gtk_spinner_start(GTK_SPINNER(_peer));
     }
 }
 
 - (void)stopAnimation:(id)sender {
     (void)sender;
     _animating = NO;
-    if (_gtkWidget) {
-        gtk_spinner_stop(GTK_SPINNER(_gtkWidget));
+    if (_peer) {
+        gtk_spinner_stop(GTK_SPINNER(_peer));
         if (!_displayedWhenStopped) {
-            gtk_widget_set_visible(_gtkWidget, FALSE);
+            gtk_widget_set_visible(_peer, FALSE);
         }
     }
 }

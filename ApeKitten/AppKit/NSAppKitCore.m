@@ -47,7 +47,7 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
 
 - (void)performClick:(id)sender {
     (void)sender;
-    GtkWidget *w = [self _gtkWidget];
+    GtkWidget *w = [self _peer];
     if (!w || !gtk_widget_is_sensitive(w)) return;
 #if CR_GTK == 3
     /* GTK 3 activates a button with a 250 ms timeout (to show it pressed), and returns at once: AppKit's click has
@@ -63,7 +63,7 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
 /* The circular bezel is a round button (GTK's "circular" style, sized by the program's constraints) */
 - (void)setBezelStyle:(NSUInteger)bezelStyle {
     _bezelStyle = bezelStyle;
-    GtkWidget *w = [self _gtkWidget];
+    GtkWidget *w = [self _peer];
     if (!w) return;
     if (bezelStyle == NSBezelStyleCircular || bezelStyle == NSBezelStyleHelpButton) {
         _cr_gtk_add_class(w, "circular");
@@ -126,13 +126,13 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
    others off (AppKit). GTK does that with a group (see _cr_gtk_radio_*); the group follows the superview, the action
    and the target, which are known only after the button is made. */
 - (void)_updateRadioGroup {
-    if (!_isRadio || !_gtkWidget) return;
+    if (!_isRadio || !_peer) return;
     NSButton *leader = nil;
     if (_superview && self.action) {
         for (NSView *o in _superview->_subviews) {
             if (o == self || ![o isKindOfClass:[NSButton class]]) continue;
             NSButton *b = (NSButton *)o;
-            if (b->_isRadio && b->_gtkWidget && b.action == self.action && b.target == self.target) {
+            if (b->_isRadio && b->_peer && b.action == self.action && b.target == self.target) {
                 leader = b;
                 break;
             }
@@ -140,9 +140,9 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
     }
     if (!leader && !_radioGrouped) return;
     /* joining a group switches the button on again if it was on, which is not a click */
-    g_signal_handlers_block_by_func(_gtkWidget, (gpointer)_cr_button_clicked_cb, (__bridge void *)self);
-    _cr_gtk_radio_join(_gtkWidget, leader ? leader->_gtkWidget : NULL);
-    g_signal_handlers_unblock_by_func(_gtkWidget, (gpointer)_cr_button_clicked_cb, (__bridge void *)self);
+    g_signal_handlers_block_by_func(_peer, (gpointer)_cr_button_clicked_cb, (__bridge void *)self);
+    _cr_gtk_radio_join(_peer, leader ? leader->_peer : NULL);
+    g_signal_handlers_unblock_by_func(_peer, (gpointer)_cr_button_clicked_cb, (__bridge void *)self);
     _radioGrouped = (leader != nil);
 }
 
@@ -188,19 +188,19 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
 
 - (void)setBordered:(BOOL)bordered {
     _bordered = bordered;
-    if (_gtkWidget && !_isCheckbox) {
-        _cr_gtk_button_set_framed(_gtkWidget, bordered ? TRUE : FALSE);
-        if (bordered) _cr_gtk_remove_class(_gtkWidget, "cr-borderless");
-        else _cr_gtk_add_class(_gtkWidget, "cr-borderless");
+    if (_peer && !_isCheckbox) {
+        _cr_gtk_button_set_framed(_peer, bordered ? TRUE : FALSE);
+        if (bordered) _cr_gtk_remove_class(_peer, "cr-borderless");
+        else _cr_gtk_add_class(_peer, "cr-borderless");
     }
 }
 
 - (void)setKeyEquivalent:(NSString *)keyEquivalent {
     _keyEquivalent = [keyEquivalent copy];
-    if (_gtkWidget && !_isCheckbox) {
+    if (_peer && !_isCheckbox) {
         BOOL isDefault = [_keyEquivalent isEqualToString:@"\r"];
-        if (isDefault) _cr_gtk_add_class(_gtkWidget, "suggested-action");
-        else _cr_gtk_remove_class(_gtkWidget, "suggested-action");
+        if (isDefault) _cr_gtk_add_class(_peer, "suggested-action");
+        else _cr_gtk_remove_class(_peer, "suggested-action");
     }
 }
 
@@ -220,7 +220,7 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
     }
 }
 
-- (GtkWidget *)_createGtkWidget {
+- (CRViewPeer)_createPeer {
     if (_isCheckbox) {
         GtkWidget *cb = _isRadio ? _cr_gtk_radio_new() : gtk_check_button_new();
         if (_isRadio) g_object_set_data(G_OBJECT(cb), "cr-is-radio", GINT_TO_POINTER(1));
@@ -240,21 +240,21 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
         _isCheckbox = YES;
         _isRadio = radio;
         _radioGrouped = NO;
-        if (_gtkWidget) {
-            g_signal_handlers_disconnect_by_data(_gtkWidget, (__bridge void *)self);
-            g_object_set_data(G_OBJECT(_gtkWidget), "cr-nsview", NULL);
-            g_object_unref(_gtkWidget);
+        if (_peer) {
+            g_signal_handlers_disconnect_by_data(_peer, (__bridge void *)self);
+            g_object_set_data(G_OBJECT(_peer), "cr-nsview", NULL);
+            g_object_unref(_peer);
         }
-        _gtkWidget = [self _createGtkWidget];
-        g_object_ref_sink(_gtkWidget);
-        _CRViewApplyFocusPolicy(self, _gtkWidget);
-        g_object_set_data(G_OBJECT(_gtkWidget), "cr-nsview", (__bridge void *)self);
+        _peer = [self _createPeer];
+        g_object_ref_sink(_peer);
+        _CRViewApplyFocusPolicy(self, _peer);
+        g_object_set_data(G_OBJECT(_peer), "cr-nsview", (__bridge void *)self);
         if (_title) {
-            [self _setCheckboxTitle:[_title UTF8String] onWidget:_gtkWidget];
+            [self _setCheckboxTitle:[_title UTF8String] onWidget:_peer];
         }
-        if (_isRadio) _cr_gtk_radio_set_active(_gtkWidget, _state == NSControlStateValueOn);
-        else _cr_gtk_check_set_active(_gtkWidget, _state == NSControlStateValueOn);
-        gtk_widget_set_sensitive(_gtkWidget, self.isEnabled ? TRUE : FALSE);
+        if (_isRadio) _cr_gtk_radio_set_active(_peer, _state == NSControlStateValueOn);
+        else _cr_gtk_check_set_active(_peer, _state == NSControlStateValueOn);
+        gtk_widget_set_sensitive(_peer, self.isEnabled ? TRUE : FALSE);
         [self _applyFont]; /* a new widget */
         [self _updateRadioGroup];
     }
@@ -264,39 +264,39 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
 - (void)setTitle:(NSString *)title {
     _title = [title copy];
     const char *cstr = _title ? [_title UTF8String] : "";
-    if (!_gtkWidget) return;
+    if (!_peer) return;
     if (_isCheckbox) {
-        [self _setCheckboxTitle:cstr onWidget:_gtkWidget];
+        [self _setCheckboxTitle:cstr onWidget:_peer];
     } else if (_image) {
         [self _updateImageContent];
     } else {
-        gtk_button_set_label(GTK_BUTTON(_gtkWidget), (_bezelStyle == NSBezelStyleHelpButton && !*cstr) ? "?" : cstr);
+        gtk_button_set_label(GTK_BUTTON(_peer), (_bezelStyle == NSBezelStyleHelpButton && !*cstr) ? "?" : cstr);
     }
 }
 
 /* A push button with a picture shows it, with the title next to it when there is one */
 - (void)_updateImageContent {
-    if (!_gtkWidget || _isCheckbox) return;
+    if (!_peer || _isCheckbox) return;
     GtkWidget *icon = _image ? _cr_image_widget_for_nsimage(_image, 0) : NULL;
-    if (icon && _title.length == 0) _cr_gtk_add_class(_gtkWidget, "cr-image-only");
-    else _cr_gtk_remove_class(_gtkWidget, "cr-image-only");
+    if (icon && _title.length == 0) _cr_gtk_add_class(_peer, "cr-image-only");
+    else _cr_gtk_remove_class(_peer, "cr-image-only");
     if (!icon) {
-        gtk_button_set_label(GTK_BUTTON(_gtkWidget), _title ? [_title UTF8String] : "");
+        gtk_button_set_label(GTK_BUTTON(_peer), _title ? [_title UTF8String] : "");
         return;
     }
     if (_title.length == 0) {
-        _cr_gtk_set_child(_gtkWidget, icon);
+        _cr_gtk_set_child(_peer, icon);
         return;
     }
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
     _cr_gtk_box_append(box, icon);
     _cr_gtk_box_append(box, gtk_label_new([_title UTF8String]));
-    _cr_gtk_set_child(_gtkWidget, box);
+    _cr_gtk_set_child(_peer, box);
 }
 
 - (NSControlStateValue)state {
-    if (_gtkWidget && _isCheckbox) {
-        return _cr_gtk_check_get_active(_gtkWidget)
+    if (_peer && _isCheckbox) {
+        return _cr_gtk_check_get_active(_peer)
             ? NSControlStateValueOn : NSControlStateValueOff;
     }
     return _state;
@@ -304,11 +304,11 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
 
 - (void)setState:(NSControlStateValue)state {
     _state = state;
-    if (_gtkWidget && _isCheckbox) {
-        g_signal_handlers_block_by_func(_gtkWidget, (gpointer)_cr_button_clicked_cb, (__bridge void *)self);
-        if (_isRadio) _cr_gtk_radio_set_active(_gtkWidget, state == NSControlStateValueOn);
-        else _cr_gtk_check_set_active(_gtkWidget, state == NSControlStateValueOn);
-        g_signal_handlers_unblock_by_func(_gtkWidget, (gpointer)_cr_button_clicked_cb, (__bridge void *)self);
+    if (_peer && _isCheckbox) {
+        g_signal_handlers_block_by_func(_peer, (gpointer)_cr_button_clicked_cb, (__bridge void *)self);
+        if (_isRadio) _cr_gtk_radio_set_active(_peer, state == NSControlStateValueOn);
+        else _cr_gtk_check_set_active(_peer, state == NSControlStateValueOn);
+        g_signal_handlers_unblock_by_func(_peer, (gpointer)_cr_button_clicked_cb, (__bridge void *)self);
     }
 }
 
@@ -317,8 +317,8 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
     _image = image;
     [self _updateImageContent];
     /* the picture widget holds a copy of the pixels: a theme change builds it again */
-    if (image && _gtkWidget && !g_object_get_data(G_OBJECT(_gtkWidget), "cr-theme-observer")) {
-        g_object_set_data(G_OBJECT(_gtkWidget), "cr-theme-observer", GINT_TO_POINTER(1));
+    if (image && _peer && !g_object_get_data(G_OBJECT(_peer), "cr-theme-observer")) {
+        g_object_set_data(G_OBJECT(_peer), "cr-theme-observer", GINT_TO_POINTER(1));
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(_themeChanged)
                                                      name:@"NSSystemColorsDidChangeNotification" object:nil];
     }
@@ -342,7 +342,7 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
 }
 @end
 
-extern void _CRMenuBarsNeedRebuild(void); /* NSView.m: rebuilds the menu bar of every window */
+extern void _CRMenuBarsNeedRebuild(void); /* NSWindow.m: rebuilds the menu bar of every window */
 
 @implementation NSMenuItem
 
@@ -770,7 +770,7 @@ static GdkRectangle _cr_widget_rect_in_window(GtkWidget *widget, int x, int y, i
 }
 
 static void _cr_gtk3_popup_context_menu(NSMenu *menu, NSEvent *event, NSView *view) {
-    GtkWidget *parent = [view _gtkWidget];
+    GtkWidget *parent = [view _peer];
     GdkWindow *window = parent ? gtk_widget_get_window(parent) : NULL;
     if (!window || !gtk_widget_get_mapped(parent)) return;
 
@@ -861,7 +861,7 @@ static gboolean _cr_popover_cleanup_idle(gpointer user_data) {
 #if CR_GTK == 3
     _cr_gtk3_popup_context_menu(menu, event, view);
 #else
-    GtkWidget *parent = [view _gtkWidget];
+    GtkWidget *parent = [view _peer];
     if (!parent) return;
 
     GSimpleActionGroup *group = g_simple_action_group_new();
@@ -1143,7 +1143,7 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
     NSClipView *_clipView;
 }
 
-- (GtkWidget *)_createGtkWidget {
+- (CRViewPeer)_createPeer {
     GtkWidget *sw = _cr_gtk_scrolled_new();
     gtk_widget_set_hexpand(sw, TRUE);
     gtk_widget_set_vexpand(sw, TRUE);
@@ -1178,8 +1178,8 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
     if (documentView) {
         [documentView _setSuperview:self];
     }
-    if (_gtkWidget) {
-        _cr_gtk_set_child(_gtkWidget, documentView ? [documentView _gtkWidget] : NULL);
+    if (_peer) {
+        _cr_gtk_set_child(_peer, documentView ? [documentView _peer] : NULL);
     }
 }
 
@@ -1196,8 +1196,8 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
 }
 
 - (void)_syncPolicies {
-    if (!_gtkWidget) return;
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(_gtkWidget),
+    if (!_peer) return;
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(_peer),
                                    _hasHorizontalScroller ? GTK_POLICY_AUTOMATIC : GTK_POLICY_NEVER,
                                    _hasVerticalScroller ? GTK_POLICY_AUTOMATIC : GTK_POLICY_NEVER);
 }
@@ -1206,8 +1206,8 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
 - (void)setHasHorizontalScroller:(BOOL)flag { _hasHorizontalScroller = flag; [self _syncPolicies]; }
 - (void)setBorderType:(NSUInteger)borderType {
     _borderType = borderType;
-    if (_gtkWidget) {
-        _cr_gtk_scrolled_set_frame(_gtkWidget, borderType != 0 ? TRUE : FALSE);
+    if (_peer) {
+        _cr_gtk_scrolled_set_frame(_peer, borderType != 0 ? TRUE : FALSE);
     }
 }
 
@@ -1264,9 +1264,9 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
         _pendingDividerIndex = -1;
         _arrangesAllSubviews = YES;
         _dividerStyle = NSSplitViewDividerStyleThick;
-        if (_gtkWidget) {
-            gtk_widget_set_hexpand(_gtkWidget, TRUE);
-            gtk_widget_set_vexpand(_gtkWidget, TRUE);
+        if (_peer) {
+            gtk_widget_set_hexpand(_peer, TRUE);
+            gtk_widget_set_vexpand(_peer, TRUE);
         }
     }
     return self;
@@ -1438,16 +1438,16 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
 #pragma mark Layout
 
 - (void)_relayout {
-    if (!_gtkWidget) return;
-    gtk_widget_queue_allocate(_gtkWidget);
-    gtk_widget_queue_draw(_gtkWidget);
+    if (!_peer) return;
+    gtk_widget_queue_allocate(_peer);
+    gtk_widget_queue_draw(_peer);
 }
 
 /* Applies the layout right away if the view has been allocated, so frames are current on return */
 - (void)_relayoutNow {
-    if (!_gtkWidget) return;
-    int W = _cr_gtk_width(_gtkWidget);
-    int H = _cr_gtk_height(_gtkWidget);
+    if (!_peer) return;
+    int W = _cr_gtk_width(_peer);
+    int H = _cr_gtk_height(_peer);
     if (W > 1 && H > 1) {
         [self _layoutSubviewsWidth:W height:H];
     }
@@ -1456,7 +1456,7 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
 
 - (CGFloat)_effectiveMinOfPane:(_CRSplitPane *)p {
     CGFloat m = p->minSize;
-    GtkWidget *w = p->view ? [p->view _gtkWidget] : NULL;
+    GtkWidget *w = p->view ? [p->view _peer] : NULL;
     if (w) {
         int mn = 0;
         _cr_gtk_measure(w, _vertical ? GTK_ORIENTATION_HORIZONTAL : GTK_ORIENTATION_VERTICAL, -1, &mn, NULL);
@@ -1520,7 +1520,7 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
     }
     [_dividerStarts removeAllObjects];
     NSUInteger n = _panes.count;
-    if (n == 0 || !_gtkWidget) return;
+    if (n == 0 || !_peer) return;
     if (!_restoredAutosave) [self _restoreAutosave];
 
     CGFloat total = _vertical ? (CGFloat)W : (CGFloat)H;
@@ -1560,7 +1560,7 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
     BOOL first = YES;
     NSUInteger shown = 0;
     for (_CRSplitPane *p in _panes) {
-        GtkWidget *w = [p->view _gtkWidget];
+        GtkWidget *w = [p->view _peer];
         if (p->collapsed) {
             if (w) gtk_widget_set_visible(w, FALSE);
             continue;
@@ -1586,7 +1586,7 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
         }
         pos = end;
     }
-    gtk_widget_queue_draw(_gtkWidget);
+    gtk_widget_queue_draw(_peer);
 
     /* Tell the delegate when the pane sizes changed, as AppKit does after resizing subviews */
     NSMutableArray<NSNumber *> *sizes = [NSMutableArray array];
@@ -1607,9 +1607,9 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
 
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
-    if (_dividerStarts.count == 0 || !_gtkWidget) return;
-    CGFloat H = (CGFloat)_cr_gtk_height(_gtkWidget);
-    CGFloat W = (CGFloat)_cr_gtk_width(_gtkWidget);
+    if (_dividerStarts.count == 0 || !_peer) return;
+    CGFloat H = (CGFloat)_cr_gtk_height(_peer);
+    CGFloat W = (CGFloat)_cr_gtk_width(_peer);
     CGFloat t = self.dividerThickness;
     [[NSColor separatorColor] setFill];
     for (NSNumber *s in _dividerStarts) {
@@ -1622,7 +1622,7 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
 
 /* point: view coordinates, origin at the bottom left */
 - (CGFloat)_alongAxisForPoint:(NSPoint)p {
-    return _vertical ? p.x : ((CGFloat)_cr_gtk_height(_gtkWidget) - p.y);
+    return _vertical ? p.x : ((CGFloat)_cr_gtk_height(_peer) - p.y);
 }
 
 - (NSInteger)_dividerAtPoint:(NSPoint)p {
@@ -1748,9 +1748,9 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
 }
 
 - (void)_updateCursorForPoint:(NSPoint)p {
-    if (!_gtkWidget) return;
+    if (!_peer) return;
     BOOL over = _dragDivider >= 0 || [self _dividerAtPoint:p] >= 0;
-    _cr_gtk_set_cursor(_gtkWidget, over ? (_vertical ? "col-resize" : "row-resize") : NULL);
+    _cr_gtk_set_cursor(_peer, over ? (_vertical ? "col-resize" : "row-resize") : NULL);
 }
 
 /* The dividers are dragged with the view's own mouse events (mouseDown:, mouseDragged:, mouseUp:, mouseMoved:),
@@ -1823,10 +1823,10 @@ enum { kToolbarMargin = 6, kToolbarSpacing = 6, kToolbarVPad = 4, kToolbarMinHei
     if (self) {
         _slots = [NSMutableArray array];
         _barHeight = kToolbarMinHeight;
-        if (_gtkWidget) {
-            gtk_widget_set_hexpand(_gtkWidget, TRUE);
-            gtk_widget_set_vexpand(_gtkWidget, FALSE);
-            gtk_widget_set_size_request(_gtkWidget, -1, _barHeight);
+        if (_peer) {
+            gtk_widget_set_hexpand(_peer, TRUE);
+            gtk_widget_set_vexpand(_peer, FALSE);
+            gtk_widget_set_size_request(_peer, -1, _barHeight);
         }
     }
     return self;
@@ -1841,7 +1841,7 @@ enum { kToolbarMargin = 6, kToolbarSpacing = 6, kToolbarVPad = 4, kToolbarMinHei
 
 - (void)addItemView:(NSView *)view minSize:(NSSize)minSize maxSize:(NSSize)maxSize {
     [self addSubview:view];
-    GtkWidget *w = [view _gtkWidget];
+    GtkWidget *w = [view _peer];
     if (w) { /* the toolbar places the item; a view must not stretch itself */
         gtk_widget_set_hexpand(w, FALSE);
         gtk_widget_set_vexpand(w, FALSE);
@@ -1862,14 +1862,14 @@ enum { kToolbarMargin = 6, kToolbarSpacing = 6, kToolbarVPad = 4, kToolbarMinHei
 
     if (prefH + 2 * kToolbarVPad > _barHeight) {
         _barHeight = prefH + 2 * kToolbarVPad;
-        if (_gtkWidget) gtk_widget_set_size_request(_gtkWidget, -1, _barHeight);
+        if (_peer) gtk_widget_set_size_request(_peer, -1, _barHeight);
     }
 }
 
 /* The space after a slot: none between two items that have a picture over a label (the preferences style) */
 static int _cr_toolbar_gap(_CRToolbarSlot *a, _CRToolbarSlot *b) {
     if (a && b && a->view && b->view) {
-        GtkWidget *wa = [a->view _gtkWidget], *wb = [b->view _gtkWidget];
+        GtkWidget *wa = [a->view _peer], *wb = [b->view _peer];
         if (wa && wb && _cr_gtk_has_class(wa, "cr-with-icon") && _cr_gtk_has_class(wb, "cr-with-icon")) return 0;
     }
     return kToolbarSpacing;
@@ -1958,7 +1958,7 @@ static void _cr_release_object(void *p) { if (p) (void)CFBridgingRelease(p); }
 /* Marks the selected item's button (the "cr-selected" style class), as AppKit highlights it */
 - (void)_updateSelection {
     for (NSString *ident in _itemViews) {
-        GtkWidget *w = [_itemViews[ident] _gtkWidget];
+        GtkWidget *w = [_itemViews[ident] _peer];
         if (!w) continue;
         BOOL selected = [ident isEqualToString:_selectedItemIdentifier ?: @""];
         if (selected) {
@@ -2070,7 +2070,7 @@ GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *retainedIt
             [button setToolTip:@"Show or hide the sidebar" forSegment:0];
             button.target = nil;
             button.action = @selector(toggleSidebar:);
-            GtkWidget *bw = [button _gtkWidget];
+            GtkWidget *bw = [button _peer];
             if (bw) {
                 _cr_gtk_add_class(bw, "cr-sidebar-toggle");
                 [toolbar _registerItemView:button forIdentifier:ident];
@@ -2085,9 +2085,9 @@ GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *retainedIt
         if ([item isKindOfClass:[NSTrackingSeparatorToolbarItem class]]) continue;
 
         NSView *view = item.view;
-        if (!view || ![view _gtkWidget]) {
+        if (!view || ![view _peer]) {
             NSButton *button = [NSButton buttonWithTitle:item.label ?: @"" target:item.target action:item.action];
-            GtkWidget *bw = [button _gtkWidget];
+            GtkWidget *bw = [button _peer];
             if (bw) _cr_gtk_add_class(bw, "cr-toolbar-item");
             /* An item with a picture shows it above its label, like the preferences toolbars of macOS */
             GtkWidget *icon = (bw && item.image) ? _cr_trimmed_image_widget_for_nsimage(item.image, 20, nil) : NULL;
@@ -2110,7 +2110,7 @@ GtkWidget *_CRToolbarCreateWidget(NSToolbar *toolbar, NSMutableArray *retainedIt
         [bar addItemView:view minSize:item.minSize maxSize:item.maxSize];
     }
     if (retainedItems) [retainedItems addObject:bar]; /* keeps the view alive with the window */
-    return [bar _gtkWidget];
+    return [bar _peer];
 }
 
 /* --- NSPasteboard (GTK4 GdkClipboard + typed NSKeyedArchiver store) --- */

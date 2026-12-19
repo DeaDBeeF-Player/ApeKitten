@@ -4,9 +4,9 @@
  */
 
 /*
- * CRViewWidget.m (GTK 3): the widget of an NSView, a GtkContainer without a window of its own. The measuring, the
- * allocation of the subviews and the painting are in NSView.m (the _cr_al_*_impl and _cr_view_* functions); this file
- * is the GObject type and the entry points of GTK 3 for them. The GTK 4 counterpart is gtk4/CRViewWidget.m.
+ * CRViewWidget.m (GTK 3): the widget of an NSView, a GtkContainer without a window of its own. The measuring and the
+ * allocation of the subviews are in gtk/CRViewLayout.m (_cr_al_*_impl), the painting in gtk/CRView.m (_cr_view_*);
+ * this file is the GObject type and the entry points of GTK 3 for them. The GTK 4 counterpart is gtk4/CRViewWidget.m.
  *
  * What differs from GTK 4 (measured in the plan apekitten-gtk3, experiments E1 and E2):
  *  - the widget has no GdkWindow, so GTK sends it no input events: input to views is the job of the toplevel's event

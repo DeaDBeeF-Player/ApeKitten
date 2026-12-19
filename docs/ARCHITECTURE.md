@@ -31,8 +31,12 @@ ApeKitten/
   PDF/                    PDF icon support: parser (pdficon*.c, plain C with zlib) and its replay
                           through CoreGraphics (pdficon_cg.m); used by NSImage; no GTK
   AppKit/                 AppKit headers and implementation
-    NSView.m NSWidgets.m NSAppKitCore.m NSAppKitExtra.m NSAppKitCompat.m AppKit.m
-                          the shared AppKit code, the only files besides the backends which touch GTK
+    NSWindow.m NSWidgets.m NSAppKitCore.m NSAppKitExtra.m NSAppKitCompat.m AppKit.m
+                          the AppKit code which is not split yet, the only files besides the backends which touch GTK
+                          (NSWindow.m: windows, NSControl and NSSlider)
+    NSView.m              views: the tree, frames, bounds and coordinate conversion, hit testing, hidden and
+                          needs-display, layers and drawing order, cursor rects and tracking areas, the responder chain,
+                          over the view peer (_CRView.h); no toolkit header or type
     NSEvent.m NSResponder.m _CREventDispatch.m _CRKeyEquivalents.m
                           events: the object model, event building, dispatch to views and windows, tracking loops,
                           key equivalents (_CREvents.h); no toolkit header or type
@@ -47,14 +51,18 @@ ApeKitten/
     backend/              what shared code and a toolkit say to each other without toolkit types:
                           _crb_events.h (what the event code asks of the toolkit), CRKey.h (key codes, buttons),
                           _crb_layout.h (what the layout code asks of widgets: measure, place), CRViewPeer.h,
+                          _crb_view.h (what the view code asks of a peer: create, parent, visibility, invalidate,
+                          focus, point translation, drag and drop),
                           _crb_drawing.h (painting beyond CG*), _crb_text.h (fonts and text), _crb_theme.h (the
                           colours and font of the desktop's theme)
     gtk/                  _cr_gtk.h (GTK3/GTK4 wrappers), _cr_backend.h (the per-backend interface), CREvents.m and
                           _cr_events_gtk.h (the GTK side of the events, the same for both versions), CRViewLayout.m
-                          (the GTK side of the layout, also for both); CRCoreGraphics.m (CG* on Cairo), CRText.m (text
+                          (the GTK side of the layout, also for both), CRView.m (the GTK side of the views: the peer,
+                          the focus policy of widgets, painting entry points, also for both); CRCoreGraphics.m (CG* on Cairo), CRText.m (text
                           with Pango), CRTheme.m (the GTK theme)
     gtk3/                 CRViewWidget.m, CRInput.m (input router), CRDnd.m (drag and drop); compiled for GTK=3
-    gtk4/                 CRViewWidget.m; compiled for GTK=4
+    gtk4/                 CRViewWidget.m, CRViewInput.m (per-view event controllers), CRViewDnd.m (drag and drop);
+                          compiled for GTK=4
 examples/                 hello-alert, sine-wave, image-loader, kitchen-sink
 tests/                    the suites (test_*.m, test_pdficon.c), gtk_test_helpers.h, gtk3_expected_failures.txt
 scripts/                  bootstrap-ubuntu.sh, xvfb-wm.sh (openbox display), test-hidpi.sh
@@ -90,7 +98,7 @@ The same AppKit sources build against GTK4 and GTK 3.24 or newer. `make GTK=3|4`
 
 - `ApeKitten/AppKit/gtk/_cr_gtk.h` — the compatibility layer. Static inline wrappers for every GTK call which differs between the versions (containers, geometry, CSS, toplevels, menus, entries, dialogs). On GTK4 they forward 1:1 to the GTK4 call, on GTK3 they are a GTK 3.24 implementation. The shared AppKit files include it instead of `<gtk/gtk.h>` and contain no direct GTK calls which exist in only one version, except in `#if CR_GTK == 3` / `== 4` blocks.
 - `ApeKitten/AppKit/gtk/_cr_backend.h` — the functions which each backend implements in its own file (the widget behind an `NSView`, and the input hooks).
-- `ApeKitten/AppKit/gtk4/` and `ApeKitten/AppKit/gtk3/` — the per-backend implementation files: `CRViewWidget.m` (the `NSView` container widget, `GtkWidget` with `measure`/`size_allocate` on GTK4, a window-less `GtkContainer` with `get_preferred_*`/`size_allocate`/`draw` on GTK3) and, on GTK3, `CRInput.m` (the input router) and `CRDnd.m` (drag and drop). Only the files of the selected backend are compiled.
+- `ApeKitten/AppKit/gtk4/` and `ApeKitten/AppKit/gtk3/` — the per-backend implementation files: `CRViewWidget.m` (the `NSView` container widget, `GtkWidget` with `measure`/`size_allocate` on GTK4, a window-less `GtkContainer` with `get_preferred_*`/`size_allocate`/`draw` on GTK3), on GTK3 `CRInput.m` (the input router) and `CRDnd.m` (drag and drop), on GTK4 `CRViewInput.m` (the event controllers of views) and `CRViewDnd.m` (drag and drop). Only the files of the selected backend are compiled.
 
 Why GTK3 needs its own input path: a GTK3 widget without a native window (which a lightweight `NSView` is) never receives pointer events, and capture-phase key controllers only run on the top-level window. So on GTK3 each top-level window gets one input router: capture-phase controllers on the window find the `NSView` under the pointer with `-[NSView hitTest:]`, build the same `NSEvent` the GTK4 code builds, and dispatch it through the shared code. Native GTK widgets with their own window (buttons, entries, scales, the table list) keep their own events; the router only claims an event when a custom view is hit. GTK4 keeps its per-view event controllers.
 

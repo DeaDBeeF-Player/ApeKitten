@@ -13,6 +13,7 @@
 #import "_CREvents.h"
 #import "_CRViewLayout.h"
 #import "_CRDrawing.h"
+#import "_CRView.h"
 
 extern void _CRAppWindowOpened(void);
 extern BOOL _CRAppWindowClosed(void);
@@ -48,26 +49,25 @@ extern void _CRWorkspaceDBusShowItems(NSArray<NSString *> *uris, void (^reply)(B
 extern NSString *_CRRTFParse(const uint8_t *bytes, NSUInteger len, NSArray<NSValue *> **boldRanges,
                              NSArray<NSValue *> **italicRanges);
 
-/* What the items of a drag carry out to other programs (URIs, text) and the operations the source allows for a context:
-   both backends build what the drag offers from them (NSView.m) */
+/* What the items of a drag carry out to other programs (URIs, text): both backends build what the drag offers from them
+   (gtk/CRView.m) */
 extern void _CRDragOutboundData(NSArray<NSDraggingItem *> *items, NSArray<NSString *> **uris, NSString **text);
-extern NSDragOperation _CRDragSourceMask(id source, NSDraggingSession *session, NSDraggingContext context);
 
 #if CR_GTK == 4
-/* What a GTK 4 drag offers for the items (NSView.m): the content provider and the actions of the GdkDrag; see there */
+/* The modifier keys held for the event a gesture is handling (gtk4/CRViewInput.m) */
+extern NSEventModifierFlags _cr_gesture_modifiers(GtkGesture *gesture);
+/* What a GTK 4 drag offers for the items (gtk4/CRViewDnd.m): the content provider and the actions of the GdkDrag; see
+   there */
 extern GdkContentProvider *_CRDragContentProvider(NSArray<NSDraggingItem *> *items, id source, NSDraggingSession *session,
                                                   GdkDragAction *actions, NSDragOperation *within, BOOL *restricted);
 #endif
 
 #if CR_GTK == 3
 /* Drag and drop on GTK 3 (gtk3/CRInput.m, gtk3/CRDnd.m): the NSView under a point of the toplevel (hit tested, nil if
-   none) and the point in window coordinates (Y up), asked by the drop site of the toplevel; and the start of the GTK
-   drag of -beginDraggingSessionWithItems:event:source: (the items are already on the drag pasteboard). */
+   none) and the point in window coordinates (Y up), asked by the drop site of the toplevel. */
 extern NSView *_cr_input_view_at(GtkWidget *toplevel, double x, double y);
 extern NSPoint _cr_input_window_point(GtkWidget *toplevel, double x, double y);
-extern void _cr_dnd_begin(NSView *view, NSDraggingSession *session, NSArray<NSDraggingItem *> *items, NSEvent *event,
-                          id source);
-/* The drag icon of the drag above: a copy of the image (hot spot hotX, hotY in its pixels) which GTK shows ptW x ptH
+/* The drag icon of a drag (_crb_view_begin_drag): a copy of the image (hot spot hotX, hotY in its pixels) which GTK shows ptW x ptH
    points big at the device scale `scale` (gtk3/CRDnd.m; a function of its own for the tests). The caller releases it. */
 extern cairo_surface_t *_cr_dnd_icon_copy(cairo_surface_t *icon, double hotX, double hotY, double ptW, double ptH,
                                           double scale);
@@ -94,49 +94,11 @@ extern void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget);
 extern void CRDebugDumpWidgetTrees(void);
 extern void _CRDebugInstall(void);
 
-/* The part the layout code works with is in _CRViewLayout.h */
-@interface NSView () {
-@public
-    GtkWidget *_gtkWidget;
-    __weak NSWindow *_window;
-    BOOL _wantsLayer;
-    CALayer *_layer;
-    NSArray<NSPasteboardType> *_registeredDraggedTypes;
-#if CR_GTK == 4
-    GtkDropTarget *_dropTarget; /* GTK 3: the window's toplevel is the drop site (gtk3/CRDnd.m), the view has none */
-#endif
-    double _dragStartX;
-    double _dragStartY;
-    double _lastDragOffsetX;
-    double _lastDragOffsetY;
-    /* The view controller whose view this is, for the responder chain of actions */
-    __weak NSViewController *_owningController;
-    NSMutableArray<NSTrackingArea *> *_trackingAreas;
-    /* Cursor rects: the ones the view has now (_CRCursorRect, in the view's coordinates), and the state they were
-       made for. They are made again, by calling -resetCursorRects, when they are invalidated or when the view's size
-       or position, its window or whether it is hidden changed (checked when a pointer position asks for them). */
-    NSMutableArray *_cursorRects;
-    BOOL _cursorRectsValid;
-    BOOL _cursorRectsBuilding;
-    NSRect _cursorRectsStamp;
-    BOOL _cursorRectsStampHidden;
-    __weak NSWindow *_cursorRectsStampWindow;
-}
-- (GtkWidget *)_gtkWidget;
-- (GtkWidget *)_createGtkWidget;
-- (void)_setSuperview:(NSView *)sv;
-- (void)_setWindow:(NSWindow *)win;
-@end
+/* The view itself (the tree, coordinates, the parts shared with other backends) is in _CRView.h */
 
 /* Puts a control's font on its (possibly new) widget */
 @interface NSControl (CRFont)
 - (void)_applyFont;
-@end
-
-/* The view's controller, which takes part in the chain of actions with a nil target */
-@interface NSView (CRController)
-- (NSViewController *)_owningController;
-- (void)_setOwningController:(NSViewController *)controller;
 @end
 
 /* The Edit menu's actions (cut:, copy:, paste:, selectAll:, delete:, undo:, redo:) on the text widget of a text field or
@@ -151,10 +113,11 @@ extern void _CRPerformEditAction(GtkWidget *widget, SEL action);
 - (BOOL)_crSkipAsFallbackTargetForAction:(SEL)action;
 @end
 
-/* Keyboard focus of views (NSView.m); input is dispatched by the functions of _CREvents.h */
-extern BOOL _CRViewAcceptsFocusByItself(NSView *view);
+/* The focus policy of the widget of a view (gtk/CRView.m); input is dispatched by the functions of _CREvents.h */
 extern void _CRViewApplyFocusPolicy(NSView *view, GtkWidget *widget);
-extern void _CRGrabViewFocus(GtkWidget *widget);
+
+/* The window a widget is in, found through its GTK root (NSWindow.m) */
+extern NSWindow *_cr_window_for_widget(GtkWidget *widget);
 
 /* A toolbar was shown or hidden: the windows that have it update */
 extern void _CRWindowToolbarsChanged(void);
@@ -177,7 +140,7 @@ extern const char *_CRCursorSetName(void);                 /* of the cursor set 
 extern const char *_CRCursorVisibleName(const char *name); /* "none" while the pointer is hidden, else name */
 extern void _CRCursorMouseMoved(void);                     /* the pointer moved: it is shown again */
 /* Puts the shape on the window (GTK 3) or widget (GTK 4) the pointer is over, NULL for the default one. Implemented by
-   the backend's input code (gtk3/CRInput.m, NSView.m). */
+   the backend's input code (gtk3/CRInput.m, gtk4/CRViewInput.m). */
 extern void _CRCursorApply(const char *name);
 
 /* The event being handled, -[NSApplication currentEvent]: the dispatch functions above make their event current for
@@ -187,25 +150,16 @@ extern NSEvent *_CRCurrentEvent(void);
 extern NSEvent *_CRSetCurrentEvent(NSEvent *event); /* returns the previous one */
 
 @interface NSView (CRGtkGeometry)
+/* The widget of the view (its peer), NULL if it has none */
+- (GtkWidget *)_gtkWidget;
 /* Mouse events carry window coordinates (Y up); these map from and to this view's widget (Y down) */
 - (NSPoint)_windowPointFromGtkX:(double)x y:(double)y;
 - (NSPoint)_gtkPointFromViewPoint:(NSPoint)p;
-- (NSView *)_deepestViewContainingGtkWidget:(GtkWidget *)target;
-@end
-
-@interface NSView (CRCursorRects)
-/* The cursor of the topmost cursor rect at a point in the superview's coordinates (as -hitTest:), or nil */
-- (NSCursor *)_cursorAtPoint:(NSPoint)point;
 @end
 
 /* Tests: a scale which every screen and window without a scale of its own reports (0: the real one). Setting it tells
    nobody; -[NSWindow _setBackingScaleFactorOverride:] does. */
 extern CGFloat _CRBackingScaleOverride;
-
-@interface NSView (CRBacking)
-/* The scale factor of the window the view is in, that of the main screen for a view without a window */
-- (CGFloat)_backingScale;
-@end
 
 @interface NSScreen (CRInternal)
 /* The screen (monitor) the window of the widget is on; the primary one for NULL or a window which is not shown yet */

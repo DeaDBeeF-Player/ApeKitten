@@ -109,8 +109,8 @@ NSString *const NSControlTextDidEndEditingNotification = @"NSControlTextDidEndEd
 
 @implementation NSSecureTextField
 
-- (GtkWidget *)_createGtkWidget {
-    GtkWidget *entry = [super _createGtkWidget];
+- (CRViewPeer)_createPeer {
+    GtkWidget *entry = [super _createPeer];
     if (entry && GTK_IS_ENTRY(entry)) {
         gtk_entry_set_visibility(GTK_ENTRY(entry), FALSE);
     }

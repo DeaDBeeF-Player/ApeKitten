@@ -4,7 +4,7 @@
  */
 
 /*
- * CRDnd.m (GTK 3): drag and drop. The GTK 4 counterpart is the drop target controller and gdk_drag_begin in NSView.m.
+ * CRDnd.m (GTK 3): drag and drop. The GTK 4 counterpart is gtk4/CRViewDnd.m.
  *
  * Destination. A GTK 3 view widget has no GdkWindow, so it cannot be a drop site (plan apekitten-gtk3, 3(d)): every
  * NSWindow's toplevel is one instead (gtk_drag_dest_set with motion tracking, installed with the input router), and
@@ -552,8 +552,18 @@ cairo_surface_t *_cr_dnd_icon_copy(cairo_surface_t *icon, double hotX, double ho
     return copy;
 }
 
-void _cr_dnd_begin(NSView *view, NSDraggingSession *session, NSArray<NSDraggingItem *> *items, NSEvent *event,
-                   id source) {
+/* Nothing to install for a view: the toplevel of the window is the drop site and looks for the views which registered,
+   because a GTK 3 view widget has no window to be a drop site */
+void _crb_view_register_drag_types(CRViewPeer peer, void *view, NSArray *types) {
+    (void)peer; (void)view; (void)types;
+}
+
+void _crb_view_unregister_drag_types(CRViewPeer peer) {
+    (void)peer;
+}
+
+void _crb_view_begin_drag(NSView *view, NSDraggingSession *session, NSArray<NSDraggingItem *> *items, NSEvent *event,
+                          id source) {
     GtkWidget *widget = [view _gtkWidget];
     GtkWidget *toplevel = widget ? gtk_widget_get_toplevel(widget) : NULL;
     if (!toplevel || !GTK_IS_WINDOW(toplevel) || !gtk_widget_get_realized(toplevel)) return;
