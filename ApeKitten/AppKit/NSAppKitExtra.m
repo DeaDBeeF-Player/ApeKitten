@@ -1965,90 +1965,6 @@ static void _cr_tab_view_page_switched(GtkNotebook *notebook, GtkWidget *page, g
 
 /* --- NSSegmentedControl (GTK4 linked GtkBox of GtkToggleButton) --- */
 
-/* Creates a GdkTexture-backed GtkImage from an NSImage (cairo ARGB32 surface), or NULL. */
-GtkWidget *_cr_image_widget_for_nsimage(NSImage *image, int pixelSize) {
-    if (!image) return NULL;
-    cairo_surface_t *surf = (cairo_surface_t *)[image CGImageForProposedRect:NULL context:nil hints:nil];
-    if (!surf || cairo_surface_get_type(surf) != CAIRO_SURFACE_TYPE_IMAGE) return NULL;
-    cairo_surface_flush(surf);
-    int w = cairo_image_surface_get_width(surf);
-    int h = cairo_image_surface_get_height(surf);
-    int stride = cairo_image_surface_get_stride(surf);
-    const unsigned char *data = cairo_image_surface_get_data(surf);
-    if (w <= 0 || h <= 0 || !data) return NULL;
-    GBytes *bytes = g_bytes_new(data, (gsize)stride * (gsize)h);
-    /* Without a size of its own the picture is shown at the size of the NSImage in points (a 16 pt picture with 32
-       pixels of data is 16 wide); GTK 3 needs that told, GTK 4 ignores the argument */
-    int fitSize = pixelSize;
-    if (fitSize <= 0) {
-        NSSize points = image.size;
-        double longer = points.width > points.height ? points.width : points.height;
-        fitSize = longer >= 1.0 ? (int)(longer + 0.5) : 0;
-    }
-    GtkWidget *img = _cr_gtk_image_new_from_bgra(bytes, w, h, (gsize)stride, fitSize);
-    g_bytes_unref(bytes);
-    if (pixelSize > 0) gtk_image_set_pixel_size(GTK_IMAGE(img), pixelSize);
-    return img;
-}
-
-/* Like the above, but trimmed to the visible part of the picture and scaled to `size` points on its longer side:
-   toolbar pictures come with transparent padding, and the program expects the glyph itself to be about 20 pt */
-GtkWidget *_cr_trimmed_image_widget_for_nsimage(NSImage *image, int size, NSColor *tint) {
-    if (!image) return NULL;
-    if (!tint && image.isTemplate) tint = [NSColor labelColor]; /* a template takes the text colour of the theme */
-    cairo_surface_t *surf = (cairo_surface_t *)[image CGImageForProposedRect:NULL context:nil hints:nil];
-    if (!surf || cairo_surface_get_type(surf) != CAIRO_SURFACE_TYPE_IMAGE) return NULL;
-    cairo_surface_flush(surf);
-    int w = cairo_image_surface_get_width(surf);
-    int h = cairo_image_surface_get_height(surf);
-    int stride = cairo_image_surface_get_stride(surf);
-    const unsigned char *data = cairo_image_surface_get_data(surf);
-    if (w <= 0 || h <= 0 || !data) return NULL;
-    int x0 = w, y0 = h, x1 = -1, y1 = -1;
-    for (int y = 0; y < h; y++) {
-        const unsigned char *row = data + (size_t)y * stride;
-        for (int x = 0; x < w; x++) {
-            if (row[x * 4 + 3] > 8) {
-                if (x < x0) x0 = x;
-                if (x > x1) x1 = x;
-                if (y < y0) y0 = y;
-                if (y > y1) y1 = y;
-            }
-        }
-    }
-    if (x1 < x0 || y1 < y0) return _cr_image_widget_for_nsimage(image, size);
-    int cw = x1 - x0 + 1, ch = y1 - y0 + 1;
-    GBytes *bytes = g_bytes_new(data + (size_t)y0 * stride + (size_t)x0 * 4, (gsize)stride * (gsize)ch - (size_t)x0 * 4);
-    if (tint) {
-        /* The pictures are templates (one colour, alpha is the shape): repaint them in the colour, premultiplied */
-        gsize len = 0;
-        const unsigned char *src = g_bytes_get_data(bytes, &len);
-        unsigned char *copy = g_malloc(len);
-        memcpy(copy, src, len);
-        CGFloat tr = 0, tg = 0, tb = 0, ta = 1;
-        [tint getRed:&tr green:&tg blue:&tb alpha:&ta];
-        for (int y = 0; y < ch; y++) {
-            unsigned char *row = copy + (size_t)y * stride;
-            for (int x = 0; x < cw; x++) {
-                unsigned char *p = row + x * 4;
-                double a = p[3] / 255.0;
-                p[0] = (unsigned char)(tb * a * 255.0 + 0.5);
-                p[1] = (unsigned char)(tg * a * 255.0 + 0.5);
-                p[2] = (unsigned char)(tr * a * 255.0 + 0.5);
-            }
-        }
-        g_bytes_unref(bytes);
-        bytes = g_bytes_new_take(copy, len);
-    }
-    GtkWidget *img = _cr_gtk_image_new_from_bgra(bytes, cw, ch, (gsize)stride, size);
-    g_bytes_unref(bytes);
-    /* The paintable is as wide as it is tall at most: a size request that keeps the longer side at `size` */
-    int longer = cw > ch ? cw : ch;
-    gtk_widget_set_size_request(img, cw * size / longer, size); /* the same height for all: labels line up */
-    gtk_widget_set_halign(img, GTK_ALIGN_CENTER);
-    return img;
-}
-
 static void _cr_segment_clicked_cb(GtkWidget *button, gpointer user_data);
 
 static void _cr_seg_release_image(gpointer p) { if (p) (void)CFBridgingRelease(p); }
@@ -2304,103 +2220,6 @@ static void _cr_segment_clicked_cb(GtkWidget *button, gpointer user_data) {
         [sc _segmentClicked:tag - 1];
     }
 }
-
-/* --- NSSearchField (GTK4 GtkSearchEntry) --- */
-
-@interface NSSearchField (CRSignals)
-- (void)_searchTextChanged;
-- (void)_searchDelayElapsed;
-- (void)_sendSearchAction;
-@end
-
-static void _cr_search_changed_cb(GtkEditable *editable, gpointer user_data) {
-    (void)editable;
-    [(__bridge NSSearchField *)user_data _searchTextChanged];
-}
-
-/* "search-changed" comes a moment after the last key press */
-static void _cr_search_delayed_cb(GtkSearchEntry *entry, gpointer user_data) {
-    (void)entry;
-    [(__bridge NSSearchField *)user_data _searchDelayElapsed];
-}
-
-static void _cr_search_activate_cb(GtkSearchEntry *entry, gpointer user_data) {
-    (void)entry;
-    [(__bridge NSSearchField *)user_data _sendSearchAction];
-}
-
-@implementation NSSearchField {
-    BOOL _settingText;  /* the program is setting the text, which sends nothing */
-    BOOL _searchPending; /* the user changed the text and the action has not been sent */
-}
-
-- (instancetype)initWithFrame:(NSRect)frameRect {
-    self = [super initWithFrame:frameRect];
-    if (self) {
-        // Like AppKit, a search field uses a search field cell (apps access its cancel/search button cells)
-        self.cell = [[NSSearchFieldCell alloc] init];
-        self.placeholderString = @"Search";
-    }
-    return self;
-}
-
-- (CRViewPeer)_createPeer {
-    GtkWidget *entry = gtk_search_entry_new();
-    g_signal_connect(entry, "changed", G_CALLBACK(_cr_search_changed_cb), (__bridge void *)self);
-    g_signal_connect(entry, "search-changed", G_CALLBACK(_cr_search_delayed_cb), (__bridge void *)self);
-    g_signal_connect(entry, "activate", G_CALLBACK(_cr_search_activate_cb), (__bridge void *)self);
-    return entry;
-}
-
-/* a GtkSearchEntry is not a GtkEntry: its placeholder is a property of its own */
-- (NSString *)placeholderString {
-    if (!_peer) return nil;
-    char *text = NULL;
-    g_object_get(_peer, "placeholder-text", &text, NULL);
-    NSString *result = text ? [NSString stringWithUTF8String:text] : nil;
-    g_free(text);
-    return result;
-}
-
-- (void)setPlaceholderString:(NSString *)placeholderString {
-    if (_peer) {
-        g_object_set(_peer, "placeholder-text", placeholderString ? [placeholderString UTF8String] : NULL, NULL);
-    }
-}
-
-- (void)setStringValue:(NSString *)stringValue {
-    _settingText = YES;
-    [super setStringValue:stringValue];
-    _settingText = NO;
-    _searchPending = NO;
-}
-
-- (void)_searchTextChanged {
-    if (_settingText) return;
-    _searchPending = YES;
-    [self _postTextNotification:NSControlTextDidChangeNotification
-               delegateSelector:@selector(controlTextDidChange:)];
-    if (self.sendsSearchStringImmediately) [self _sendSearchAction];
-}
-
-- (void)_searchDelayElapsed {
-    if (_searchPending) [self _sendSearchAction];
-}
-
-- (void)_sendSearchAction {
-    _searchPending = NO;
-    id target = self.target;
-    SEL action = self.action;
-    if (action) [NSApp sendAction:action to:target from:self];
-}
-
-- (void)dealloc {
-    if (_peer) {
-        g_signal_handlers_disconnect_by_data(_peer, (__bridge void *)self);
-    }
-}
-
-@end
 
 /* --- NSColorWell (GTK4 GtkColorDialogButton) --- */
 
@@ -3155,19 +2974,19 @@ static GtkTextTag *_cr_text_tag_for(GtkTextBuffer *buf, NSDictionary *attrs) {
 }
 
 /* The Edit menu (the same as for a text field) */
-- (void)cut:(id)sender { (void)sender; _CRPerformEditAction(_peer, @selector(cut:)); }
-- (void)copy:(id)sender { (void)sender; _CRPerformEditAction(_peer, @selector(copy:)); }
-- (void)paste:(id)sender { (void)sender; _CRPerformEditAction(_peer, @selector(paste:)); }
-- (void)selectAll:(id)sender { (void)sender; _CRPerformEditAction(_peer, @selector(selectAll:)); }
-- (void)delete:(id)sender { (void)sender; _CRPerformEditAction(_peer, @selector(delete:)); }
+- (void)cut:(id)sender { (void)sender; _crb_edit_perform(_peer, @selector(cut:)); }
+- (void)copy:(id)sender { (void)sender; _crb_edit_perform(_peer, @selector(copy:)); }
+- (void)paste:(id)sender { (void)sender; _crb_edit_perform(_peer, @selector(paste:)); }
+- (void)selectAll:(id)sender { (void)sender; _crb_edit_perform(_peer, @selector(selectAll:)); }
+- (void)delete:(id)sender { (void)sender; _crb_edit_perform(_peer, @selector(delete:)); }
 #if CR_GTK == 4
-- (void)undo:(id)sender { (void)sender; _CRPerformEditAction(_peer, @selector(undo:)); }
-- (void)redo:(id)sender { (void)sender; _CRPerformEditAction(_peer, @selector(redo:)); }
+- (void)undo:(id)sender { (void)sender; _crb_edit_perform(_peer, @selector(undo:)); }
+- (void)redo:(id)sender { (void)sender; _crb_edit_perform(_peer, @selector(redo:)); }
 #endif
 
 - (BOOL)validateMenuItem:(NSMenuItem *)menuItem {
     if (!_CRIsEditAction(menuItem.action)) return YES;
-    return _CRValidateEditAction(_peer, menuItem.action);
+    return _crb_edit_validate(_peer, menuItem.action);
 }
 
 - (BOOL)_crSkipAsFallbackTargetForAction:(SEL)action { return _CRIsEditAction(action); }

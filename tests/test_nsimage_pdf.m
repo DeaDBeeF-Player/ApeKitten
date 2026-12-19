@@ -4,7 +4,7 @@
  */
 
 /*
- * NSImage with PDF content (ApeKitten/AppKit/NSWidgets.m and the PDF folder): loading (by the %PDF- header, not by the
+ * NSImage with PDF content (ApeKitten/AppKit/NSImage.m, _CRImageCache.m and the PDF folder): loading (by the %PDF- header, not by the
  * extension; +imageNamed: prefers name.pdf over the PNGs), the size in points (the page size), isTemplate by name,
  * drawing from the vectors at the pixel size of the destination (compared with pdficon_cg_render_bitmap), the bitmap
  * cache (hits, bound, no growth), the parsed icon shared by content and released with the last image, tinting, real
@@ -30,7 +30,7 @@
 #include "../ApeKitten/PDF/pdficon.h"
 #include "../ApeKitten/PDF/pdficon_cg.h"
 
-/* The test hooks of NSWidgets.m */
+/* The test hooks of NSImage.m and _CRImageCache.m */
 typedef struct {
     unsigned renders, hits, entries;
     size_t bytes;

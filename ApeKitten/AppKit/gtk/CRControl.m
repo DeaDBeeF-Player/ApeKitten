@@ -3,30 +3,17 @@
  * Licensed under the MIT license, see the LICENSE file in the root of this repository.
  */
 
-/* NSControl and NSSlider on GTK */
+/* The peers of the controls on GTK (backend/_crb_control.h), the same for both versions: the font and sensitivity of
+   any control, buttons, sliders, the spinner, the box's separator and the image view. Text fields are in
+   CRTextField.m. */
 
 #import "../_CRAppKitInternal.h"
 #import <objc/runtime.h>
 
-/* The initializers here do not follow Apple's chain of designated initializers which the headers declare
-   (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
-#pragma clang diagnostic ignored "-Wobjc-designated-initializers"
+/* --- Any control --- */
 
-@implementation NSControl
-
-- (instancetype)initWithFrame:(NSRect)frameRect {
-    self = [super initWithFrame:frameRect];
-    if (self) {
-        _enabled = YES;
-    }
-    return self;
-}
-
-- (void)setEnabled:(BOOL)enabled {
-    _enabled = enabled;
-    if (_peer) {
-        gtk_widget_set_sensitive(_peer, enabled ? TRUE : FALSE);
-    }
+void _crb_control_set_enabled(CRViewPeer peer, BOOL enabled) {
+    gtk_widget_set_sensitive(peer, enabled ? TRUE : FALSE);
 }
 
 /* A control's font is a CSS rule of its own on its widget (family when it is not the system font, absolute size,
@@ -59,64 +46,138 @@ static void _cr_widget_apply_font(GtkWidget *w, NSFont *font) {
     g_object_set_data_full(G_OBJECT(w), "cr-font-provider", provider, g_object_unref);
 }
 
-- (void)_applyFont {
-    _cr_widget_apply_font(_peer, _font);
-    if (_peer) gtk_widget_queue_resize(_peer);
+void _crb_control_set_font(CRViewPeer peer, NSFont *font) {
+    _cr_widget_apply_font(peer, font);
+    if (peer) gtk_widget_queue_resize(peer);
 }
 
-- (void)setFont:(NSFont *)font {
-    _font = font;
-    [self _applyFont];
+/* --- Buttons --- */
+
+static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
+    /* A radio button which is switched off, because another one of its group was selected, does nothing */
+    if (g_object_get_data(G_OBJECT(w), "cr-is-radio") && !_cr_gtk_check_get_active(w)) return;
+    [(__bridge NSButton *)user_data _peerClicked];
 }
 
-- (float)floatValue { return (float)self.doubleValue; }
-- (void)setFloatValue:(float)floatValue { self.doubleValue = (double)floatValue; }
-- (NSInteger)integerValue { return (NSInteger)self.doubleValue; }
-- (void)setIntegerValue:(NSInteger)integerValue { self.doubleValue = (double)integerValue; }
-- (int)intValue { return (int)self.doubleValue; }
-- (void)setIntValue:(int)intValue { self.doubleValue = (double)intValue; }
-- (void)sizeToFit {}
-
-- (BOOL)sendAction:(SEL)action to:(id)target {
-    if (!action) return NO;
-    return [NSApp sendAction:action to:target from:self];
-}
-
-@end
-
-static void _cr_slider_value_changed_cb(GtkRange *range, gpointer user_data) {
-    (void)range;
-    NSSlider *slider = (__bridge NSSlider *)user_data;
-    id target = slider.target;
-    SEL action = slider.action;
-    if (target && action) {
-        IMP imp = class_getMethodImplementation(object_getClass(target), action);
-        if (imp) {
-            ((void (*)(id, SEL, id))(void *)imp)(target, action, slider);
-        }
+/* In GTK4, gtk_check_button_set_label() uses a private non-wrapping label that gtk_check_button_get_child()
+   does not expose. Install our own wrapping GtkLabel as the child so long checkbox titles wrap instead of
+   forcing their container wider. */
+static void _cr_check_set_title(GtkWidget *cb, const char *cstr) {
+    if (!cb || !GTK_IS_CHECK_BUTTON(cb)) return;
+    GtkWidget *child = _cr_gtk_get_child(cb);
+    if (!child || !GTK_IS_LABEL(child)) {
+        child = gtk_label_new(cstr ? cstr : "");
+        _cr_gtk_label_set_wrap(child, TRUE, PANGO_WRAP_WORD_CHAR);
+        gtk_label_set_xalign(GTK_LABEL(child), 0.0f);
+        _cr_gtk_set_child(cb, child);
+    } else {
+        gtk_label_set_text(GTK_LABEL(child), cstr ? cstr : "");
     }
 }
 
-@implementation NSSlider {
-    double _minValue;
-    double _maxValue;
-    double _doubleValue;
-    BOOL _updatingFromCode;
-    BOOL _vertical;
+CRViewPeer _crb_button_create(void *view) {
+    GtkWidget *btn = gtk_button_new_with_label("");
+    g_signal_connect(btn, "clicked", G_CALLBACK(_cr_button_clicked_cb), view);
+    return btn;
 }
 
-+ (instancetype)sliderWithValue:(double)value
-                       minValue:(double)minValue
-                       maxValue:(double)maxValue
-                         target:(id)target
-                         action:(SEL)action {
-    NSSlider *s = [[self alloc] initWithFrame:NSZeroRect];
-    s.minValue = minValue;
-    s.maxValue = maxValue;
-    s.doubleValue = value;
-    s.target = target;
-    s.action = action;
-    return s;
+CRViewPeer _crb_check_create(void *view, BOOL radio) {
+    GtkWidget *cb = radio ? _cr_gtk_radio_new() : gtk_check_button_new();
+    if (radio) g_object_set_data(G_OBJECT(cb), "cr-is-radio", GINT_TO_POINTER(1));
+    _cr_check_set_title(cb, "");
+    g_signal_connect(cb, "toggled", G_CALLBACK(_cr_button_clicked_cb), view);
+    return cb;
+}
+
+void _crb_button_perform_click(CRViewPeer peer) {
+    GtkWidget *w = peer;
+    if (!w || !gtk_widget_is_sensitive(w)) return;
+#if CR_GTK == 3
+    /* GTK 3 activates a button with a 250 ms timeout (to show it pressed), and returns at once: AppKit's click has
+       been performed when performClick: returns */
+    if (GTK_IS_BUTTON(w)) {
+        gtk_button_clicked(GTK_BUTTON(w));
+        return;
+    }
+#endif
+    gtk_widget_activate(w);
+}
+
+void _crb_button_set_label(CRViewPeer peer, NSString *label) {
+    gtk_button_set_label(GTK_BUTTON(peer), [label UTF8String]);
+}
+
+/* GTK's "circular" style */
+void _crb_button_set_circular(CRViewPeer peer, BOOL circular) {
+    if (circular) {
+        _cr_gtk_add_class(peer, "circular");
+        _cr_gtk_add_class(peer, "cr-circular");
+    } else {
+        _cr_gtk_remove_class(peer, "circular");
+        _cr_gtk_remove_class(peer, "cr-circular");
+    }
+}
+
+void _crb_button_set_framed(CRViewPeer peer, BOOL framed) {
+    _cr_gtk_button_set_framed(peer, framed ? TRUE : FALSE);
+    if (framed) _cr_gtk_remove_class(peer, "cr-borderless");
+    else _cr_gtk_add_class(peer, "cr-borderless");
+}
+
+void _crb_button_set_default(CRViewPeer peer, BOOL isDefault) {
+    if (isDefault) _cr_gtk_add_class(peer, "suggested-action");
+    else _cr_gtk_remove_class(peer, "suggested-action");
+}
+
+void _crb_button_set_content(CRViewPeer peer, NSImage *image, NSString *title) {
+    GtkWidget *icon = image ? _cr_image_widget_for_nsimage(image, 0) : NULL;
+    if (icon && title.length == 0) _cr_gtk_add_class(peer, "cr-image-only");
+    else _cr_gtk_remove_class(peer, "cr-image-only");
+    if (!icon) {
+        gtk_button_set_label(GTK_BUTTON(peer), title ? [title UTF8String] : "");
+        return;
+    }
+    if (title.length == 0) {
+        _cr_gtk_set_child(peer, icon);
+        return;
+    }
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    _cr_gtk_box_append(box, icon);
+    _cr_gtk_box_append(box, gtk_label_new([title UTF8String]));
+    _cr_gtk_set_child(peer, box);
+}
+
+void _crb_check_set_title(CRViewPeer peer, NSString *title) {
+    _cr_check_set_title(peer, title ? [title UTF8String] : "");
+}
+
+BOOL _crb_check_is_on(CRViewPeer peer) {
+    return _cr_gtk_check_get_active(peer) ? YES : NO;
+}
+
+void _crb_check_set_on(CRViewPeer peer, BOOL radio, BOOL on, BOOL notify) {
+    if (!notify) {
+        g_signal_handlers_block_matched(peer, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (gpointer)_cr_button_clicked_cb, NULL);
+    }
+    if (radio) _cr_gtk_radio_set_active(peer, on);
+    else _cr_gtk_check_set_active(peer, on);
+    if (!notify) {
+        g_signal_handlers_unblock_matched(peer, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (gpointer)_cr_button_clicked_cb, NULL);
+    }
+}
+
+void _crb_radio_join(CRViewPeer peer, CRViewPeer leader) {
+    /* joining a group switches the button on again if it was on, which is not a click */
+    g_signal_handlers_block_matched(peer, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (gpointer)_cr_button_clicked_cb, NULL);
+    _cr_gtk_radio_join(peer, leader);
+    g_signal_handlers_unblock_matched(peer, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (gpointer)_cr_button_clicked_cb, NULL);
+}
+
+/* --- Slider --- */
+
+static void _cr_slider_value_changed_cb(GtkRange *range, gpointer user_data) {
+    (void)range;
+    [(__bridge NSSlider *)user_data _peerValueChanged];
 }
 
 /* A GtkScale changes its value on scroll by itself, an AppKit slider does not. This controller runs first
@@ -129,73 +190,113 @@ static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, 
     return TRUE;
 }
 
-- (CRViewPeer)_createPeer {
+CRViewPeer _crb_slider_create(void *view) {
     GtkWidget *scale = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0.0, 100.0, 1.0);
     gtk_scale_set_draw_value(GTK_SCALE(scale), FALSE);
     gtk_widget_set_hexpand(scale, TRUE);
     GtkEventController *scroll = _cr_gtk_add_scroll(scale, GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES, GTK_PHASE_CAPTURE);
-    g_signal_connect(scroll, "scroll", G_CALLBACK(_cr_slider_scroll_cb), (__bridge void *)self);
-    g_signal_connect(scale, "value-changed", G_CALLBACK(_cr_slider_value_changed_cb), (__bridge void *)self);
+    g_signal_connect(scroll, "scroll", G_CALLBACK(_cr_slider_scroll_cb), view);
+    g_signal_connect(scale, "value-changed", G_CALLBACK(_cr_slider_value_changed_cb), view);
     return scale;
 }
 
-- (instancetype)initWithFrame:(NSRect)frameRect {
-    self = [super initWithFrame:frameRect];
-    if (self) {
-        _minValue = 0.0;
-        _maxValue = 100.0;
-        _doubleValue = 0.0;
-    }
-    return self;
-}
-
-- (BOOL)isVertical { return _vertical; }
-
 /* A vertical slider has its maximum at the top (a GtkScale's minimum is at the top, so it is inverted) */
-- (void)setVertical:(BOOL)vertical {
-    _vertical = vertical;
-    if (!_peer) return;
-    gtk_orientable_set_orientation(GTK_ORIENTABLE(_peer),
+void _crb_slider_set_vertical(CRViewPeer peer, BOOL vertical) {
+    gtk_orientable_set_orientation(GTK_ORIENTABLE(peer),
                                    vertical ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL);
-    gtk_range_set_inverted(GTK_RANGE(_peer), vertical ? TRUE : FALSE);
-    gtk_widget_set_hexpand(_peer, vertical ? FALSE : TRUE);
-    gtk_widget_set_vexpand(_peer, vertical ? TRUE : FALSE);
-    gtk_widget_queue_resize(_peer);
+    gtk_range_set_inverted(GTK_RANGE(peer), vertical ? TRUE : FALSE);
+    gtk_widget_set_hexpand(peer, vertical ? FALSE : TRUE);
+    gtk_widget_set_vexpand(peer, vertical ? TRUE : FALSE);
+    gtk_widget_queue_resize(peer);
 }
 
-- (void)_syncRange {
-    if (!_peer) return;
-    double lo = _minValue;
-    double hi = _maxValue > _minValue ? _maxValue : (_minValue + 1.0);
-    _updatingFromCode = YES;
-    g_signal_handlers_block_by_func(_peer, (gpointer)_cr_slider_value_changed_cb, (__bridge void *)self);
-    gtk_range_set_range(GTK_RANGE(_peer), lo, hi);
-    gtk_range_set_value(GTK_RANGE(_peer), _doubleValue);
-    g_signal_handlers_unblock_by_func(_peer, (gpointer)_cr_slider_value_changed_cb, (__bridge void *)self);
-    _updatingFromCode = NO;
-}
-
-- (double)minValue { return _minValue; }
-- (void)setMinValue:(double)minValue { _minValue = minValue; [self _syncRange]; }
-- (double)maxValue { return _maxValue; }
-- (void)setMaxValue:(double)maxValue { _maxValue = maxValue; [self _syncRange]; }
-
-- (double)doubleValue {
-    if (_peer && !_updatingFromCode) {
-        return gtk_range_get_value(GTK_RANGE(_peer));
-    }
-    return _doubleValue;
-}
-
-- (void)setDoubleValue:(double)doubleValue {
-    _doubleValue = doubleValue;
-    if (_peer) {
-        _updatingFromCode = YES;
-        g_signal_handlers_block_by_func(_peer, (gpointer)_cr_slider_value_changed_cb, (__bridge void *)self);
-        gtk_range_set_value(GTK_RANGE(_peer), doubleValue);
-        g_signal_handlers_unblock_by_func(_peer, (gpointer)_cr_slider_value_changed_cb, (__bridge void *)self);
-        _updatingFromCode = NO;
+static void _cr_slider_block(CRViewPeer peer, BOOL block) {
+    if (block) {
+        g_signal_handlers_block_matched(peer, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (gpointer)_cr_slider_value_changed_cb,
+                                        NULL);
+    } else {
+        g_signal_handlers_unblock_matched(peer, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (gpointer)_cr_slider_value_changed_cb,
+                                          NULL);
     }
 }
 
-@end
+void _crb_slider_set_range(CRViewPeer peer, double low, double high, double value) {
+    _cr_slider_block(peer, YES);
+    gtk_range_set_range(GTK_RANGE(peer), low, high);
+    gtk_range_set_value(GTK_RANGE(peer), value);
+    _cr_slider_block(peer, NO);
+}
+
+void _crb_slider_set_value(CRViewPeer peer, double value) {
+    _cr_slider_block(peer, YES);
+    gtk_range_set_value(GTK_RANGE(peer), value);
+    _cr_slider_block(peer, NO);
+}
+
+double _crb_slider_value(CRViewPeer peer) {
+    return gtk_range_get_value(GTK_RANGE(peer));
+}
+
+/* --- Spinner --- */
+
+CRViewPeer _crb_spinner_create(void) {
+    GtkWidget *spinner = gtk_spinner_new();
+    gtk_widget_set_size_request(spinner, 32, 32);
+    gtk_widget_set_visible(spinner, FALSE);
+    return spinner;
+}
+
+void _crb_spinner_set_visible(CRViewPeer peer, BOOL visible) {
+    gtk_widget_set_visible(peer, visible ? TRUE : FALSE);
+}
+
+void _crb_spinner_set_running(CRViewPeer peer, BOOL running) {
+    if (running) gtk_spinner_start(GTK_SPINNER(peer));
+    else gtk_spinner_stop(GTK_SPINNER(peer));
+}
+
+/* --- Box --- */
+
+CRViewPeer _crb_separator_create(void) {
+    return gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
+}
+
+NSString *_crb_view_kind_name(CRViewPeer peer) {
+    return [NSString stringWithUTF8String:G_OBJECT_TYPE_NAME(peer)];
+}
+
+void _crb_box_replace_peer(CRViewPeer oldPeer, CRViewPeer newPeer, NSView *view, CRViewPeer parent, BOOL hidden,
+                           int width, int height) {
+    GtkWidget *old = oldPeer;
+    GtkWidget *neu = newPeer;
+    g_object_ref_sink(neu);
+    g_object_set_data(G_OBJECT(neu), "cr-nsview", (__bridge void *)view);
+    gtk_widget_set_name(neu, class_getName(object_getClass(view)));
+    if (hidden) _cr_gtk_set_visible(neu, FALSE);
+    if (width > 0 || height > 0) gtk_widget_set_size_request(neu, width, height);
+    if (parent) {
+        _cr_gtk_unparent(old);
+        _cr_view_widget_add(parent, neu);
+    }
+    if (_cr_view_widget_is_view(old)) ((_CRAutoLayoutGtkWidget *)old)->objc_container = NULL;
+    _CRDisconnectWidgetSignals(old, (__bridge void *)view);
+    g_object_set_data(G_OBJECT(old), "cr-nsview", NULL);
+    g_object_unref(old);
+}
+
+/* --- Image view --- */
+
+static void _cr_imageview_draw_func(GtkDrawingArea *area, cairo_t *cr, int viewW, int viewH, gpointer user_data) {
+    (void)area;
+    [(__bridge NSImageView *)user_data _drawInContext:cr width:viewW height:viewH];
+}
+
+CRViewPeer _crb_image_view_create(NSView *view) {
+    GtkWidget *area = gtk_drawing_area_new();
+    _cr_gtk_drawing_area_set_draw(area, _cr_imageview_draw_func, (__bridge void *)view);
+    /* A plain drawing area hears of no click: without this a secondary click goes to the enclosing view, and the
+       image view's own menu (-menu / -menuForEvent:) never shows. A view without a menu hands the event on to its
+       superview, as in AppKit. */
+    _CRViewForwardSecondaryClicks(view, area);
+    return area;
+}

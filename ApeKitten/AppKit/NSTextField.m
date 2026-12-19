@@ -1,0 +1,473 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/* NSTextField (labels, editable fields, table cells) and its kinds: secure, search, combo box */
+
+#import "_CRControls.h"
+#import <objc/runtime.h>
+#import <stdio.h>
+#import <string.h>
+
+/* The initializers here do not follow Apple's chain of designated initializers which the headers declare
+   (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
+#pragma clang diagnostic ignored "-Wobjc-designated-initializers"
+
+NSString *const NSControlTextDidBeginEditingNotification = @"NSControlTextDidBeginEditingNotification";
+NSString *const NSControlTextDidChangeNotification = @"NSControlTextDidChangeNotification";
+NSString *const NSControlTextDidEndEditingNotification = @"NSControlTextDidEndEditingNotification";
+
+BOOL _CRIsEditAction(SEL action) {
+    static const char *const names[] = { "cut:", "copy:", "paste:", "selectAll:", "delete:", "undo:", "redo:" };
+    const char *name = action ? sel_getName(action) : "";
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        if (strcmp(name, names[i]) == 0) return YES;
+    }
+    return NO;
+}
+
+@implementation NSTextField
+
++ (instancetype)labelWithString:(NSString *)stringValue {
+    return [[self alloc] _initAsLabelWithString:stringValue];
+}
+
++ (instancetype)wrappingLabelWithString:(NSString *)stringValue {
+    NSTextField *lbl = [self labelWithString:stringValue];
+    lbl.usesSingleLineMode = NO;
+    if (lbl->_peer && lbl->_isLabel) {
+        _crb_label_set_wrap(lbl->_peer);
+    }
+    return lbl;
+}
+
++ (instancetype)textFieldWithString:(NSString *)stringValue {
+    NSTextField *tf = [[self alloc] initWithFrame:NSZeroRect];
+    if (stringValue) tf.stringValue = stringValue;
+    return tf;
+}
+
+- (instancetype)_initAsLabelWithString:(NSString *)stringValue {
+    _isLabel = YES;
+    self = [super initWithFrame:NSZeroRect];
+    if (self) {
+        self.cell = [[NSCell alloc] init];
+        _editable = NO;
+        _selectable = NO;
+        if (_peer && stringValue) {
+            _crb_field_set_text(_peer, YES, stringValue);
+        }
+    }
+    return self;
+}
+
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    _isLabel = NO;
+    self = [super initWithFrame:frameRect];
+    if (self) {
+        self.cell = [[NSCell alloc] init];
+        _editable = YES;
+        _selectable = YES;
+        _bezeled = YES; /* AppKit's default for a text field */
+        _drawsBackground = YES; /* AppKit's default for a text field */
+        _usesSingleLineMode = YES;
+    }
+    return self;
+}
+
+- (CRViewPeer)_createPeer {
+    if (_isLabel) {
+        return _crb_label_create();
+    }
+    return _crb_field_create((__bridge void *)self);
+}
+
+- (void)_sendFieldAction {
+    [self _performPeerAction];
+}
+
+/* the field became the first responder (a subclass may record keys from now on) */
+- (void)_peerFocused {
+    if (!_textEditingBegun) _focusText = [self stringValue];
+    if (!self.window) [self becomeFirstResponder];
+}
+
+/* losing the keyboard focus ends editing */
+- (void)_peerUnfocused {
+    [self _textEndedEditing];
+    [self _endCellEditing];
+    if (!self.window) [self resignFirstResponder];
+}
+
+- (void)_cellReturnPressed {
+    /* Return already sent the action (-_sendFieldAction): the end of editing has nothing left to send */
+    if (_cellEditing) _cellOriginal = [self stringValue];
+    [self _endCellEditing];
+}
+
+/* The field is shown: whether it is a cell of a table. Table cells (plain fields in a list row) are edited as on macOS:
+   a click on the text of a row that was already selected, or Return on the selected row, starts editing; Return, Escape
+   or leaving the field ends it. Before that the field is inert text and a click just selects the row. */
+- (void)_cellMapped {
+    if (_isLabel || !_peer) return;
+    BOOL plain = !_bordered && (!_bezeled || !_drawsBackground);
+    BOOL inTable = _crb_field_is_in_table(_peer);
+    BOOL cell = plain && _editable && inTable;
+    if (plain && !_editable && inTable) {
+        /* Selectable text in a table row cannot be clicked into (no caret, no focus): the click selects the row */
+        _crb_cell_set_table_text(_peer);
+        return;
+    }
+    if (cell == _cellMode) return;
+    _cellMode = cell;
+    if (!cell) {
+        _cellEditing = NO;
+        _cellPressReady = NO;
+        _crb_cell_leave(_peer, _editable);
+        return;
+    }
+    _crb_cell_enter(_peer, (__bridge void *)self);
+    [self _endCellEditing];
+}
+
+- (void)_beginCellEditing {
+    if (!_cellMode || _cellEditing || !_peer) return;
+    _crb_cell_will_begin(_peer, self);
+    _cellEditing = YES;
+    _cellPressReady = NO;
+    _cellOriginal = [self stringValue];
+    _crb_cell_begin(_peer);
+}
+
+/* Return and leaving the field end editing and send the action when the text changed; Escape puts the old text back */
+- (void)_endCellEditing {
+    if (!_cellMode || !_peer) return;
+    BOOL wasEditing = _cellEditing;
+    /* taking the focus away below makes the field lose it, which ends the edit again (GTK 3's focus-out is called
+       from inside gtk_window_set_focus): that second call must find nothing left to do, and not forget the text */
+    NSString *original = _cellOriginal;
+    _cellOriginal = nil;
+    _cellEditing = NO;
+    _cellPressReady = NO;
+    if (_crb_cell_end(_peer, (__bridge void *)self, wasEditing)) {
+        [self resignFirstResponder];
+    }
+    if (wasEditing && ![[self stringValue] isEqualToString:original ?: @""]) {
+        id target = self.target;
+        SEL action = self.action;
+        if (target && action) {
+            [NSApp sendAction:action to:target from:self];
+        }
+    }
+}
+
+- (void)_cancelCellEditing {
+    if (_cellEditing && _cellOriginal) {
+        [self setStringValue:_cellOriginal];
+    }
+    [self _endCellEditing];
+}
+
+- (void)dealloc {
+    if (_peer) {
+        _crb_field_release(_peer, (__bridge void *)self);
+    }
+}
+
+- (NSString *)stringValue {
+    if (!_peer) return @"";
+    return _crb_field_text(_peer, _isLabel);
+}
+
+- (void)setStringValue:(NSString *)stringValue {
+    NSString *text = stringValue ?: @"";
+    if (!_peer) return;
+    if (_isLabel) {
+        _crb_field_set_text(_peer, YES, text);
+    } else {
+        BOOL wasSetting = _settingText;
+        _settingText = YES;
+        BOOL changed = _crb_field_set_text(_peer, NO, text);
+        _settingText = wasSetting;
+        _focusText = [NSString stringWithUTF8String:[text UTF8String]]; /* what Escape puts back (no focus event may
+                                                                          have come) */
+        /* the width of static text follows the text, which GTK does not know about */
+        /* (resizing the widget itself, so that every container above it places its views again) */
+        if (changed && [self _staticTextWidth] >= 0) _crb_view_queue_layout(_peer);
+    }
+}
+
+- (void)_postTextNotification:(NSString *)name delegateSelector:(SEL)selector {
+    NSNotification *note = [NSNotification notificationWithName:name object:self];
+    id delegate = self.delegate;
+    if (delegate && [delegate respondsToSelector:selector]) {
+        IMP imp = class_getMethodImplementation(object_getClass(delegate), selector);
+        ((void (*)(id, SEL, id))(void *)imp)(delegate, selector, note);
+    }
+    [[NSNotificationCenter defaultCenter] postNotificationName:name object:self];
+}
+
+/* The first edit begins editing (NSControlTextDidBeginEditing), each edit changes the text */
+- (void)_textChangedByUser {
+    if (_settingText || _isLabel) return;
+    if (!_textEditingBegun) {
+        _textEditingBegun = YES;
+        [self _postTextNotification:NSControlTextDidBeginEditingNotification
+                   delegateSelector:@selector(controlTextDidBeginEditing:)];
+    }
+    [self _postTextNotification:NSControlTextDidChangeNotification
+               delegateSelector:@selector(controlTextDidChange:)];
+}
+
+- (BOOL)_cancelUserEditing {
+    if (!_textEditingBegun || _isLabel) return NO;
+    if (_focusText) [self setStringValue:_focusText];
+    _textEditingBegun = NO;
+    [self _postTextNotification:NSControlTextDidEndEditingNotification
+               delegateSelector:@selector(controlTextDidEndEditing:)];
+    return YES;
+}
+
+/* Return and losing the focus end editing, when the user changed the text */
+- (void)_textEndedEditing {
+    if (!_textEditingBegun) return;
+    _textEditingBegun = NO;
+    _focusText = [self stringValue];
+    [self _postTextNotification:NSControlTextDidEndEditingNotification
+               delegateSelector:@selector(controlTextDidEndEditing:)];
+}
+
+- (int)_staticTextWidth {
+    if (_isLabel || !_peer || _editable || _bezeled || _bordered) return -1;
+    return _crb_field_text_width(_peer);
+}
+
+/* An entry wants about 20 characters of width by itself, which a width constraint could only make larger.
+   With a width of its own the entry is as wide as asked, no more. Reset when the width constraint is removed. */
+- (void)_applyRequestedSizeWidth:(int)w height:(int)h {
+    [super _applyRequestedSizeWidth:w height:h];
+    if (_peer && !_isLabel) {
+        if (w > 0) {
+            _crb_field_set_width(_peer, CRFieldWidthAsAsked);
+        } else if (w == -1) {
+            _crb_field_set_width(_peer, CRFieldWidthDefault);
+        }
+    }
+}
+
+/* When allowed to compress horizontally, let an editable entry shrink below GTK's default ~20-char minimum
+   while keeping a normal natural width. */
+- (void)setContentCompressionResistancePriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation {
+    [super setContentCompressionResistancePriority:priority forOrientation:orientation];
+    if (_peer && !_isLabel && orientation == NSLayoutConstraintOrientationHorizontal
+        && priority < NSLayoutPriorityDefaultHigh) {
+        int reqW = 0, reqH = 0;
+        [self _requestedSizeWidth:&reqW height:&reqH];
+        if (reqW <= 0) {
+            _crb_field_set_width(_peer, CRFieldWidthShrinkable);
+        }
+    }
+}
+
+/* The numeric values of a text field are its text (AppKit has a number formatter do that; without one the
+   number is written the way %g does, so 3.0 shows as "3" and 0.25 as "0.25"). */
+- (double)doubleValue {
+    return [[self stringValue] doubleValue];
+}
+
+- (void)setDoubleValue:(double)doubleValue {
+    NSFormatter *formatter = self.formatter ?: self.cell.formatter;
+    if (formatter) {
+        [self setStringValue:[formatter stringForObjectValue:@(doubleValue)]];
+        return;
+    }
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%g", doubleValue);
+    [self setStringValue:[NSString stringWithUTF8String:buf]];
+}
+
+- (NSString *)placeholderString {
+    if (!_peer || _isLabel) return nil;
+    return _crb_field_placeholder(_peer);
+}
+
+- (void)setPlaceholderString:(NSString *)placeholderString {
+    if (_peer && !_isLabel) {
+        _crb_field_set_placeholder(_peer, placeholderString);
+    }
+}
+
+- (void)setEditable:(BOOL)editable {
+    _editable = editable;
+    if (_peer && !_isLabel) {
+        _crb_field_set_editable(_peer, editable && !(_cellMode && !_cellEditing));
+    }
+    [self _updateEntryLook];
+}
+
+/* A field with neither bezel nor border is how programs make a label out of an NSTextField. It is backed by an
+   entry, so take away what makes it look like one (frame, background, padding), and the focus when it can
+   neither be edited nor selected. */
+- (void)_updateEntryLook {
+    if (!_peer || _isLabel) return;
+    /* neither bezel nor border, or (the table cell idiom) no border and no background */
+    BOOL plain = (!_bezeled && !_bordered) || (!_bordered && !_drawsBackground);
+    BOOL tableReadOnly = plain && !_editable && _crb_field_is_in_table(_peer);
+    BOOL inert = (plain && !_editable && !_selectable) || tableReadOnly;
+    BOOL nonEditingCell = _cellMode && !_cellEditing;
+    _crb_field_set_look(_peer, plain, inert, nonEditingCell);
+}
+
+- (void)setBezeled:(BOOL)bezeled { _bezeled = bezeled; [self _updateEntryLook]; }
+- (void)setBordered:(BOOL)bordered { _bordered = bordered; [self _updateEntryLook]; }
+- (void)setSelectable:(BOOL)selectable { _selectable = selectable; [self _updateEntryLook]; }
+- (void)setDrawsBackground:(BOOL)drawsBackground { _drawsBackground = drawsBackground; [self _updateEntryLook]; }
+
+- (void)setAlignment:(NSTextAlignment)alignment {
+    [super setAlignment:alignment];
+    if (!_peer) return;
+    _crb_field_set_alignment(_peer, _isLabel, alignment);
+}
+
+/* The Edit menu: the field which is the first responder takes these through the responder chain (undo: and redo:
+   are the backend's to add, where its entries have them) */
+- (void)cut:(id)sender { (void)sender; _crb_edit_perform(_peer, @selector(cut:)); }
+- (void)copy:(id)sender { (void)sender; _crb_edit_perform(_peer, @selector(copy:)); }
+- (void)paste:(id)sender { (void)sender; _crb_edit_perform(_peer, @selector(paste:)); }
+- (void)selectAll:(id)sender { (void)sender; _crb_edit_perform(_peer, @selector(selectAll:)); }
+- (void)delete:(id)sender { (void)sender; _crb_edit_perform(_peer, @selector(delete:)); }
+
+- (BOOL)validateMenuItem:(NSMenuItem *)menuItem {
+    if (!_CRIsEditAction(menuItem.action)) return YES;
+    return _crb_edit_validate(_peer, menuItem.action);
+}
+
+/* A field which is not the first responder is not the target of the Edit menu (the search of the views, which
+   stands in for a first responder ApeKitten does not know, skips it) */
+- (BOOL)_crSkipAsFallbackTargetForAction:(SEL)action { return _CRIsEditAction(action); }
+
+@end
+
+/* --- NSSecureTextField --- */
+
+@implementation NSSecureTextField
+
+- (CRViewPeer)_createPeer {
+    CRViewPeer peer = [super _createPeer];
+    if (peer) {
+        _crb_field_set_secure(peer);
+    }
+    return peer;
+}
+
+@end
+
+/* --- NSSearchField --- */
+
+@implementation NSSearchField {
+    BOOL _settingText;  /* the program is setting the text, which sends nothing */
+    BOOL _searchPending; /* the user changed the text and the action has not been sent */
+}
+
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    self = [super initWithFrame:frameRect];
+    if (self) {
+        // Like AppKit, a search field uses a search field cell (apps access its cancel/search button cells)
+        self.cell = [[NSSearchFieldCell alloc] init];
+        self.placeholderString = @"Search";
+    }
+    return self;
+}
+
+- (CRViewPeer)_createPeer {
+    return _crb_search_field_create((__bridge void *)self);
+}
+
+/* a search entry has a placeholder of its own */
+- (NSString *)placeholderString {
+    if (!_peer) return nil;
+    return _crb_search_field_placeholder(_peer);
+}
+
+- (void)setPlaceholderString:(NSString *)placeholderString {
+    if (_peer) {
+        _crb_search_field_set_placeholder(_peer, placeholderString);
+    }
+}
+
+- (void)setStringValue:(NSString *)stringValue {
+    _settingText = YES;
+    [super setStringValue:stringValue];
+    _settingText = NO;
+    _searchPending = NO;
+}
+
+- (void)_searchTextChanged {
+    if (_settingText) return;
+    _searchPending = YES;
+    [self _postTextNotification:NSControlTextDidChangeNotification
+               delegateSelector:@selector(controlTextDidChange:)];
+    if (self.sendsSearchStringImmediately) [self _sendSearchAction];
+}
+
+- (void)_searchDelayElapsed {
+    if (_searchPending) [self _sendSearchAction];
+}
+
+- (void)_sendSearchAction {
+    _searchPending = NO;
+    id target = self.target;
+    SEL action = self.action;
+    if (action) [NSApp sendAction:action to:target from:self];
+}
+
+@end
+
+/* --- NSComboBox --- */
+
+@implementation NSComboBox {
+    NSMutableArray *_items;
+    NSInteger _selectedIndex;
+}
+
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    self = [super initWithFrame:frameRect];
+    if (self) {
+        _items = [NSMutableArray array];
+        _selectedIndex = -1;
+    }
+    return self;
+}
+
+- (NSInteger)numberOfItems { return (NSInteger)_items.count; }
+- (NSInteger)indexOfSelectedItem { return _selectedIndex; }
+
+- (void)addItemWithObjectValue:(id)object {
+    if (object) [_items addObject:object];
+}
+
+- (void)addItemsWithObjectValues:(NSArray *)objects {
+    for (id o in objects) {
+        [self addItemWithObjectValue:o];
+    }
+}
+
+- (void)removeAllItems {
+    [_items removeAllObjects];
+    _selectedIndex = -1;
+}
+
+- (void)selectItemAtIndex:(NSInteger)index {
+    if (index < 0 || (NSUInteger)index >= _items.count) return;
+    _selectedIndex = index;
+    id val = _items[(NSUInteger)index];
+    self.stringValue = val ? [val description] : @"";
+}
+
+- (id)itemObjectValueAtIndex:(NSInteger)index {
+    if (index < 0 || (NSUInteger)index >= _items.count) return nil;
+    return _items[(NSUInteger)index];
+}
+
+@end

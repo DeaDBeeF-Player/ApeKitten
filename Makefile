@@ -121,7 +121,21 @@ CORE_OBJS := \
 	$(BUILD_DIR)/CRAlert.o \
 	$(BUILD_DIR)/CRAbout.o \
 	$(BUILD_DIR)/CRControl.o \
-	$(BUILD_DIR)/NSWidgets.o \
+	$(BUILD_DIR)/CRTextField.o \
+	$(BUILD_DIR)/CRImage.o \
+	$(BUILD_DIR)/NSControl.o \
+	$(BUILD_DIR)/NSCell.o \
+	$(BUILD_DIR)/NSButton.o \
+	$(BUILD_DIR)/NSSlider.o \
+	$(BUILD_DIR)/NSTextField.o \
+	$(BUILD_DIR)/NSProgressIndicator.o \
+	$(BUILD_DIR)/NSImageView.o \
+	$(BUILD_DIR)/NSBox.o \
+	$(BUILD_DIR)/NSImage.o \
+	$(BUILD_DIR)/_CRImageCache.o \
+	$(BUILD_DIR)/_CRBuiltinImages.o \
+	$(BUILD_DIR)/NSBitmapImageRep.o \
+	$(BUILD_DIR)/NSAppearance.o \
 	$(BUILD_DIR)/NSAppKitCore.o \
 	$(BUILD_DIR)/NSAppKitExtra.o \
 	$(BUILD_DIR)/NSAppKitCompat.o \
@@ -457,8 +471,51 @@ $(BUILD_DIR)/CRAbout.o: ApeKitten/AppKit/gtk/CRAbout.m | $(BUILD_DIR)
 $(BUILD_DIR)/CRControl.o: ApeKitten/AppKit/gtk/CRControl.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/NSWidgets.o: ApeKitten/AppKit/NSWidgets.m | $(BUILD_DIR)
+$(BUILD_DIR)/CRTextField.o: ApeKitten/AppKit/gtk/CRTextField.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/CRImage.o: ApeKitten/AppKit/gtk/CRImage.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+
+# The shared controls and images: no GTK flags
+$(BUILD_DIR)/NSControl.o: ApeKitten/AppKit/NSControl.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSCell.o: ApeKitten/AppKit/NSCell.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSButton.o: ApeKitten/AppKit/NSButton.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSSlider.o: ApeKitten/AppKit/NSSlider.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSTextField.o: ApeKitten/AppKit/NSTextField.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSProgressIndicator.o: ApeKitten/AppKit/NSProgressIndicator.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSImageView.o: ApeKitten/AppKit/NSImageView.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSBox.o: ApeKitten/AppKit/NSBox.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSImage.o: ApeKitten/AppKit/NSImage.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/_CRImageCache.o: ApeKitten/AppKit/_CRImageCache.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/_CRBuiltinImages.o: ApeKitten/AppKit/_CRBuiltinImages.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSBitmapImageRep.o: ApeKitten/AppKit/NSBitmapImageRep.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSAppearance.o: ApeKitten/AppKit/NSAppearance.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/NSAppKitCore.o: ApeKitten/AppKit/NSAppKitCore.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
@@ -717,7 +774,6 @@ test-pdf-asan: $(PDF_ASAN_SRCS) $(wildcard ApeKitten/PDF/*.h) tests/test_harness
 # Compile check of the GTK-using files against GTK3, whatever GTK is set to: prints the number of compile errors
 # per file and in total. It writes no object files and does not fail because of compile errors.
 GTK_SOURCES := \
-	ApeKitten/AppKit/NSWidgets.m \
 	ApeKitten/AppKit/NSAppKitCore.m \
 	ApeKitten/AppKit/NSAppKitExtra.m \
 	ApeKitten/AppKit/NSAppKitCompat.m \

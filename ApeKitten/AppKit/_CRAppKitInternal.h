@@ -15,6 +15,7 @@
 #import "_CRDrawing.h"
 #import "_CRView.h"
 #import "_CRWindow.h"
+#import "_CRControls.h"
 
 /* A nested loop which waits for the user (a context menu) is registered while it runs, so that terminating
    the application quits it as well */
@@ -70,7 +71,7 @@ extern NSPoint _cr_input_window_point(GtkWidget *toplevel, double x, double y);
 extern cairo_surface_t *_cr_dnd_icon_copy(cairo_surface_t *icon, double hotX, double hotY, double ptW, double ptH,
                                           double scale);
 
-/* Cell editing of tables on GTK 3 (NSWidgets.m, called by the router of gtk3/CRInput.m). A text field in a table cell
+/* Cell editing of tables on GTK 3 (gtk/CRTextField.m, called by the router of gtk3/CRInput.m). A text field in a table cell
    is inert (the pointer goes through it to its row) until it is edited, so the router is the one that sees a click on
    it. Press: a press anywhere but on the cell which is being edited ends that edit (GTK 4: a click gesture of the
    toplevel); a press with the primary button on the text of a cell in a selected row prepares editing. Release: the
@@ -81,7 +82,7 @@ extern void _CRCellPointerRelease(GtkWidget *toplevel, double x, double y);
 extern BOOL _CRCellKeyPressed(GtkWidget *focus, guint keyval, GdkModifierType state);
 #endif
 
-/* Whether Return on the list of a table edits a cell of the selected row (NSWidgets.m) */
+/* Whether Return on the list of a table edits a cell of the selected row (gtk/CRTextField.m) */
 extern BOOL _CRCellListEditsOnReturn(GtkWidget *list);
 
 /* Gives secondary clicks on a widget which belongs to the view, but has no view of its own (the rows of a table),
@@ -93,17 +94,6 @@ extern void CRDebugDumpWidgetTrees(void);
 extern void _CRDebugInstall(void);
 
 /* The view itself (the tree, coordinates, the parts shared with other backends) is in _CRView.h */
-
-/* Puts a control's font on its (possibly new) widget */
-@interface NSControl (CRFont)
-- (void)_applyFont;
-@end
-
-/* The Edit menu's actions (cut:, copy:, paste:, selectAll:, delete:, undo:, redo:) on the text widget of a text field or
-   a text view (NSWidgets.m): whether they are available now, and doing them */
-extern BOOL _CRIsEditAction(SEL action);
-extern BOOL _CRValidateEditAction(GtkWidget *widget, SEL action);
-extern void _CRPerformEditAction(GtkWidget *widget, SEL action);
 
 /* The focus policy of the widget of a view (gtk/CRView.m); input is dispatched by the functions of _CREvents.h */
 extern void _CRViewApplyFocusPolicy(NSView *view, GtkWidget *widget);
@@ -129,19 +119,6 @@ extern NSEvent *_CRSetCurrentEvent(NSEvent *event); /* returns the previous one 
 
 @interface NSWindow (CRGtk)
 - (GtkWidget *)_gtkWindowWidget;
-@end
-
-@interface NSTextField (CRCellEditing)
-/* Starts editing a plain editable field in a table row; does nothing for other fields */
-- (void)_beginCellEditing;
-@end
-
-@interface NSTextField (CRTextNotifications)
-/* Posts the notification (object: the control, no field editor here) and calls the delegate's method of the same
-   name, like AppKit's text controls do */
-- (void)_postTextNotification:(NSString *)name delegateSelector:(SEL)selector;
-- (void)_textChangedByUser;
-- (void)_textEndedEditing;
 @end
 
 @interface NSSplitViewItem (CRInternal)
