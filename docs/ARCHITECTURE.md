@@ -31,9 +31,12 @@ ApeKitten/
   PDF/                    PDF icon support: parser (pdficon*.c, plain C with zlib) and its replay
                           through CoreGraphics (pdficon_cg.m); used by NSImage; no GTK
   AppKit/                 AppKit headers and implementation
-    NSWindow.m NSWidgets.m NSAppKitCore.m NSAppKitExtra.m NSAppKitCompat.m AppKit.m
+    NSWidgets.m NSAppKitCore.m NSAppKitExtra.m NSAppKitCompat.m
                           the AppKit code which is not split yet, the only files besides the backends which touch GTK
-                          (NSWindow.m: windows, NSControl and NSSlider)
+    NSApplication.m NSWindow.m NSWindowController.m NSViewController.m NSAlert.m NSScreen.m NSCursor.m
+                          application and windows: launching and terminating, window life cycle, key and main window,
+                          first responder, sheets, delegates, the controllers, the alert, screens and cursors, over
+                          the window peer (_CRWindow.h); no toolkit header or type
     NSView.m              views: the tree, frames, bounds and coordinate conversion, hit testing, hidden and
                           needs-display, layers and drawing order, cursor rects and tracking areas, the responder chain,
                           over the view peer (_CRView.h); no toolkit header or type
@@ -52,14 +55,19 @@ ApeKitten/
                           _crb_events.h (what the event code asks of the toolkit), CRKey.h (key codes, buttons),
                           _crb_layout.h (what the layout code asks of widgets: measure, place), CRViewPeer.h,
                           _crb_view.h (what the view code asks of a peer: create, parent, visibility, invalidate,
-                          focus, point translation, drag and drop),
+                          focus, point translation, drag and drop), CRWindowPeer.h, _crb_window.h (what the window
+                          code asks: create, title, size, show and close, chrome, sheets, focus, pointer, cursor,
+                          screens and scale), _crb_app.h (start the toolkit, the run loop, the About panel),
+                          _crb_alert.h (show an alert, natively or in a sheet's window),
                           _crb_drawing.h (painting beyond CG*), _crb_text.h (fonts and text), _crb_theme.h (the
                           colours and font of the desktop's theme)
     gtk/                  _cr_gtk.h (GTK3/GTK4 wrappers), _cr_backend.h (the per-backend interface), CREvents.m and
                           _cr_events_gtk.h (the GTK side of the events, the same for both versions), CRViewLayout.m
                           (the GTK side of the layout, also for both), CRView.m (the GTK side of the views: the peer,
                           the focus policy of widgets, painting entry points, also for both); CRCoreGraphics.m (CG* on Cairo), CRText.m (text
-                          with Pango), CRTheme.m (the GTK theme)
+                          with Pango), CRTheme.m (the GTK theme), CRWindow.m (GtkWindow and its chrome), CRApp.m
+                          (GTK start, default style, the GLib main loop, signals), CRAlert.m, CRAbout.m (the About
+                          panel), CRControl.m (NSControl and NSSlider, not split yet)
     gtk3/                 CRViewWidget.m, CRInput.m (input router), CRDnd.m (drag and drop); compiled for GTK=3
     gtk4/                 CRViewWidget.m, CRViewInput.m (per-view event controllers), CRViewDnd.m (drag and drop);
                           compiled for GTK=4

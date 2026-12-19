@@ -1,0 +1,105 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * _crb_window.h: what the shared window code (NSWindow.m, NSScreen.m, NSCursor.m) asks of the toolkit. The life cycle,
+ * the delegates, key and main window, the first responder, sheets and their order are the shared code's; a window peer
+ * is the toolkit's toplevel with what it shows of its own around the content (menu bar, toolbar). The other direction:
+ * the toolkit tells a window what happened to it through the _CRWindow* functions of _CRWindow.h, and gives it input
+ * through the functions of _CREvents.h.
+ *
+ * Sizes are in points and are those of the window without the title bar and borders the system draws: the menu bar and
+ * toolbar are inside them. A peer is never NULL in a call unless the function says it may be.
+ *
+ * `window` arguments of type void * are the unretained NSWindow the peer belongs to (they are also passed from
+ * -dealloc, where the window must not be retained).
+ */
+#ifndef APEKITTEN_CRB_WINDOW_H
+#define APEKITTEN_CRB_WINDOW_H
+
+#import <Foundation/Foundation.h>
+#include "CRViewPeer.h"
+#include "CRWindowPeer.h"
+
+@class NSMenu, NSToolbar;
+
+/* --- Life --- */
+
+/* A new window, not shown; NULL if the toolkit cannot make one. When the toolkit destroys it on its own, the peer is
+   gone after _CRWindowPeerDestroyed. */
+extern CRWindowPeer _Nullable _crb_window_create(void *_Nonnull window, NSSize contentSize, BOOL resizable);
+/* The NSWindow goes away: the window is destroyed and tells it nothing from now on */
+extern void _crb_window_destroy(CRWindowPeer _Nonnull peer, void *_Nonnull window);
+/* The peer of the view around the chrome and the content (contentView.superview), a reference of its own for the view
+   which gets it (released with _crb_view_release) */
+extern CRViewPeer _Nullable _crb_window_retain_root_peer(CRWindowPeer _Nonnull peer);
+
+/* --- Title and size --- */
+
+extern void _crb_window_set_title(CRWindowPeer _Nonnull peer, NSString *_Nullable title);
+/* The size the window is to have, shown or not */
+extern void _crb_window_set_size(CRWindowPeer _Nonnull peer, int width, int height);
+extern void _crb_window_set_min_size(CRWindowPeer _Nonnull peer, int width, int height);
+/* The size it has; 0 before it has one */
+extern void _crb_window_size(CRWindowPeer _Nonnull peer, int *_Nonnull width, int *_Nonnull height);
+
+/* --- Show, hide, state --- */
+
+/* Shows the window, raised and active */
+extern void _crb_window_present(CRWindowPeer _Nonnull peer);
+extern void _crb_window_hide(CRWindowPeer _Nonnull peer);
+extern BOOL _crb_window_is_visible(CRWindowPeer _Nonnull peer);
+/* The window is the active one of the desktop */
+extern BOOL _crb_window_is_active(CRWindowPeer _Nonnull peer);
+extern void _crb_window_minimize(CRWindowPeer _Nonnull peer);
+extern void _crb_window_toggle_zoom(CRWindowPeer _Nonnull peer);
+extern void _crb_window_toggle_fullscreen(CRWindowPeer _Nonnull peer);
+
+/* --- Chrome: what the window shows around the content --- */
+
+/* Makes the chrome again and puts the content in: menu (nil: no menu bar), toolbar (nil: none) and the peer of the
+   content view (NULL: none). The array keeps what the toolbar's items need to stay alive, it is emptied first. */
+extern void _crb_window_set_chrome(CRWindowPeer _Nonnull peer, NSMenu *_Nullable menu, NSToolbar *_Nullable toolbar,
+                                   NSMutableArray *_Nonnull toolbarItems, CRViewPeer _Nullable content);
+/* Replaces only the menu bar */
+extern void _crb_window_set_menu(CRWindowPeer _Nonnull peer, NSMenu *_Nullable menu);
+extern void _crb_window_set_toolbar_visible(CRWindowPeer _Nonnull peer, BOOL visible);
+/* The height the chrome takes above the content */
+extern CGFloat _crb_window_chrome_height(CRWindowPeer _Nonnull peer);
+
+/* --- Sheets --- */
+
+/* Makes sheet a window which is over parent and blocks it, and only it; a sheet shows no title. The caller shows it. */
+extern void _crb_window_attach_sheet(CRWindowPeer _Nonnull parent, CRWindowPeer _Nonnull sheet);
+/* Undoes it and hides the sheet. The caller puts its title back. */
+extern void _crb_window_detach_sheet(CRWindowPeer _Nonnull sheet);
+/* The last sheet of parent has gone */
+extern void _crb_window_sheets_ended(CRWindowPeer _Nonnull parent);
+
+/* --- Keyboard focus (of a view: _crb_view_grab_focus) --- */
+
+/* No widget of the window has the focus afterwards */
+extern void _crb_window_clear_focus(CRWindowPeer _Nonnull peer);
+/* What Tab and Shift+Tab do */
+extern void _crb_window_move_focus(CRWindowPeer _Nonnull peer, BOOL forward);
+
+/* --- Pointer and cursor --- */
+
+/* The pointer in window coordinates (the origin of the content, or of the window without one; Y up): the point is set
+   when it is known, YES if it is over the window */
+extern BOOL _crb_window_pointer_location(CRWindowPeer _Nonnull peer, CRViewPeer _Nullable content,
+                                         NSPoint *_Nonnull point);
+/* Puts the shape with this CSS cursor name on what the pointer is over, NULL for the default one */
+extern void _crb_cursor_apply(const char *_Nullable name);
+
+/* --- Screens and scale --- */
+
+/* The scale factor the window has (that of its monitor) */
+extern CGFloat _crb_window_scale(CRWindowPeer _Nonnull peer);
+/* The monitor the window is on: its frame and scale factor; the primary one for NULL or a window which is not shown
+   yet. NO if there is no screen to ask about. */
+extern BOOL _crb_screen_info(CRWindowPeer _Nullable peer, NSRect *_Nonnull frame, CGFloat *_Nonnull scale);
+
+#endif /* APEKITTEN_CRB_WINDOW_H */

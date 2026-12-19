@@ -4,7 +4,7 @@
  */
 
 /*
- * The RTF reader of the About panel's credits (_CRRTFParse in AppKit.m). Suite "aboutrtf" (--suite=aboutrtf).
+ * The RTF reader of the About panel's credits (_CRRTFParse in gtk/CRAbout.m). Suite "aboutrtf" (--suite=aboutrtf).
  *
  * It gives the plain text and the bold and italic runs, which the panel puts into a GtkTextBuffer. The tests check
  * \uN and its fallback characters (\ucN, \uc0, a \'hh fallback, the group scope of \uc), negative numbers, surrogate

@@ -14,9 +14,8 @@
 #import "_CRViewLayout.h"
 #import "_CRDrawing.h"
 #import "_CRView.h"
+#import "_CRWindow.h"
 
-extern void _CRAppWindowOpened(void);
-extern BOOL _CRAppWindowClosed(void);
 /* A nested loop which waits for the user (a context menu) is registered while it runs, so that terminating
    the application quits it as well */
 extern void _CRNestedLoopRegister(GMainLoop *loop);
@@ -24,7 +23,6 @@ extern void _CRNestedLoopUnregister(GMainLoop *loop);
 /* Runs a nested loop which waits for the user (alert, panel, menu): registered while it runs, and SIGTERM/SIGINT
    terminate the application even when the program never calls -[NSApplication run] */
 extern void _CRNestedLoopRun(GMainLoop *loop);
-extern BOOL _CRApplicationIsTerminating(void);
 extern GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidget);
 /* A GtkImage showing an NSImage, or NULL (pixelSize 0: the size of the picture) */
 extern GtkWidget *_cr_image_widget_for_nsimage(NSImage *image, int pixelSize);
@@ -44,7 +42,7 @@ extern void _CRWorkspaceShowItems(NSArray<NSURL *> *urls,
 /* The production `call` of the above: the session bus, 2 second timeout, the reply on the main loop */
 extern void _CRWorkspaceDBusShowItems(NSArray<NSString *> *uris, void (^reply)(BOOL ok));
 
-/* The RTF parser of the About panel (AppKit.m): the plain text of an RTF document, and the ranges (in characters, that
+/* The RTF parser of the About panel (gtk/CRAbout.m): the plain text of an RTF document, and the ranges (in characters, that
    is Unicode code points, as GtkTextBuffer counts them) which are bold or italic, as NSValues of NSRange. */
 extern NSString *_CRRTFParse(const uint8_t *bytes, NSUInteger len, NSArray<NSValue *> **boldRanges,
                              NSArray<NSValue *> **italicRanges);
@@ -107,41 +105,13 @@ extern BOOL _CRIsEditAction(SEL action);
 extern BOOL _CRValidateEditAction(GtkWidget *widget, SEL action);
 extern void _CRPerformEditAction(GtkWidget *widget, SEL action);
 
-/* A view which answers YES is left out when the views are searched for the target of an action no first responder
-   answered (text fields and text views for the Edit actions: only the one which has the focus takes them) */
-@interface NSObject (CRFallbackTarget)
-- (BOOL)_crSkipAsFallbackTargetForAction:(SEL)action;
-@end
-
 /* The focus policy of the widget of a view (gtk/CRView.m); input is dispatched by the functions of _CREvents.h */
 extern void _CRViewApplyFocusPolicy(NSView *view, GtkWidget *widget);
 
-/* The window a widget is in, found through its GTK root (NSWindow.m) */
+/* The window a widget is in, found through its GTK root, and the GtkWindow of a window peer, NULL for NULL or one
+   which is destroyed (gtk/CRWindow.m) */
 extern NSWindow *_cr_window_for_widget(GtkWidget *widget);
-
-/* A toolbar was shown or hidden: the windows that have it update */
-extern void _CRWindowToolbarsChanged(void);
-
-/* The window actions go to: the key one, or else the last one shown, or else the main window */
-extern NSWindow *_CRActiveWindow(void);
-
-/* The window which has this one as a sheet (attached or waiting), or nil */
-extern NSWindow *_CRSheetParent(NSWindow *sheetWindow);
-
-/* --- The pointer shape ---
-   -[NSCursor set] says what the pointer looks like (_CRCursorSetSerial counts the calls). The input code of the backend
-   asks for the shape on every motion: what a view set while the motion was handled, else what a widget asked for with
-   _cr_gtk_set_cursor, else the cursor rect of the views under the pointer, else the default one. */
-@interface NSCursor (CRInternal)
-- (const char *)_cursorName; /* the GDK/CSS name, valid as long as the cursor (they are shared objects) */
-@end
-extern NSUInteger _CRCursorSetSerial;
-extern const char *_CRCursorSetName(void);                 /* of the cursor set last, NULL if none was */
-extern const char *_CRCursorVisibleName(const char *name); /* "none" while the pointer is hidden, else name */
-extern void _CRCursorMouseMoved(void);                     /* the pointer moved: it is shown again */
-/* Puts the shape on the window (GTK 3) or widget (GTK 4) the pointer is over, NULL for the default one. Implemented by
-   the backend's input code (gtk3/CRInput.m, gtk4/CRViewInput.m). */
-extern void _CRCursorApply(const char *name);
+extern GtkWidget *_cr_window_peer_widget(CRWindowPeer peer);
 
 /* The event being handled, -[NSApplication currentEvent]: the dispatch functions above make their event current for
    the time of the handler and put the previous one back (handlers nest: a mouseDown: which tracks the pointer, a
@@ -157,25 +127,8 @@ extern NSEvent *_CRSetCurrentEvent(NSEvent *event); /* returns the previous one 
 - (NSPoint)_gtkPointFromViewPoint:(NSPoint)p;
 @end
 
-/* Tests: a scale which every screen and window without a scale of its own reports (0: the real one). Setting it tells
-   nobody; -[NSWindow _setBackingScaleFactorOverride:] does. */
-extern CGFloat _CRBackingScaleOverride;
-
-@interface NSScreen (CRInternal)
-/* The screen (monitor) the window of the widget is on; the primary one for NULL or a window which is not shown yet */
-+ (NSScreen *)_screenForGtkWidget:(GtkWidget *)widget;
-@end
-
-@interface NSWindow (CRInternal)
-/* Tests: this window reports the scale (0: the real one) as if its monitor had it, and tells its views and observers
-   of the change as when it moves to another monitor */
-- (void)_setBackingScaleFactorOverride:(CGFloat)scale;
+@interface NSWindow (CRGtk)
 - (GtkWidget *)_gtkWindowWidget;
-/* The pointer in window coordinates (the content view's origin, Y up); YES if it is over the window, NO if it is
-   outside it or not known (the point is then still set when it is known) */
-- (BOOL)_getPointerLocation:(NSPoint *)point;
-/* The cursor of the topmost cursor rect of the views at a window point (the content view's origin, Y up), or nil */
-- (NSCursor *)_cursorRectCursorAtPoint:(NSPoint)point;
 @end
 
 @interface NSTextField (CRCellEditing)

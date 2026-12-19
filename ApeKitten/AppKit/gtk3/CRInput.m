@@ -245,7 +245,7 @@ void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget) {
     (void)view; (void)widget;
 }
 
-void _CRCursorApply(const char *name) {
+void _crb_cursor_apply(const char *name) {
     _CRInputRouter *r = g_cursorRouter;
     if (r) _cr_router_set_cursor(r, name);
 }

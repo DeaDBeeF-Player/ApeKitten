@@ -434,7 +434,7 @@ static inline gboolean _cr_gtk_has_class(GtkWidget *w, const char *name) {
 #endif
 }
 
-/* How many CSS parsing errors the style sheets of the library had (AppKit.m): GTK only prints them as warnings, the
+/* How many CSS parsing errors the style sheets of the library had (CRApp.m): GTK only prints them as warnings, the
    tests check that it stays 0 */
 extern int _cr_css_error_count;
 

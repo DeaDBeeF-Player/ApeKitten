@@ -1,0 +1,101 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/* NSViewController. No toolkit header or type. */
+
+#import "_CRWindow.h"
+
+/* The initializers here do not follow Apple's chain of designated initializers which the headers declare
+   (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
+#pragma clang diagnostic ignored "-Wobjc-designated-initializers"
+
+@implementation NSViewController {
+    NSView *_view;
+    BOOL _viewLoaded;
+    NSMutableArray<NSViewController *> *_children;
+    __weak NSViewController *_parent;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _children = [NSMutableArray array];
+    }
+    return self;
+}
+
+- (instancetype)initWithNibName:(NSString *)nibNameOrNil bundle:(NSBundle *)nibBundleOrNil {
+    (void)nibNameOrNil; (void)nibBundleOrNil;
+    return [self init];
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    (void)coder;
+    return [self init];
+}
+
+- (NSResponder *)nextResponder {
+    NSResponder *explicit = [super nextResponder];
+    if (explicit) return explicit;
+    return _view ? (_view.superview ?: _view.window) : nil;
+}
+
+- (BOOL)isViewLoaded { return _viewLoaded; }
+- (void)viewDidLayout {}
+- (void)viewDidAppear {}
+- (void)viewDidDisappear {}
+
+- (void)loadView {
+    _view = [[NSView alloc] initWithFrame:NSZeroRect];
+}
+
+- (void)viewDidLoad {
+}
+
+- (NSView *)view {
+    if (!_view) {
+        [self loadView];
+        [_view _setOwningController:self];
+        /* A loadView that assigns self.view has already triggered viewDidLoad via setView: */
+        if (!_viewLoaded) {
+            _viewLoaded = YES;
+            [self viewDidLoad];
+        }
+    }
+    return _view;
+}
+
+- (void)setView:(NSView *)view {
+    _view = view;
+    [view _setOwningController:self];
+    if (view && !_viewLoaded) {
+        _viewLoaded = YES;
+        [self viewDidLoad];
+    }
+}
+
+- (NSArray<NSViewController *> *)childViewControllers {
+    return [_children copy];
+}
+
+- (NSViewController *)parentViewController {
+    return _parent;
+}
+
+- (void)addChildViewController:(NSViewController *)childViewController {
+    if (!childViewController) return;
+    childViewController->_parent = self;
+    [_children addObject:childViewController];
+}
+
+- (void)removeFromParentViewController {
+    NSViewController *p = _parent;
+    if (p) {
+        [p->_children removeObject:self];
+        _parent = nil;
+    }
+}
+
+@end

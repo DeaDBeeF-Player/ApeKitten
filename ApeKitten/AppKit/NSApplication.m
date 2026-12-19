@@ -1,0 +1,275 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/* NSApplication: launching and terminating, the delegate, the windows' actions and their targets, over the event loop
+   of the backend (backend/_crb_app.h). No toolkit header or type. */
+
+#import "_CRWindow.h"
+#import "backend/_crb_theme.h"
+#import <stdlib.h>
+
+NSString *const NSApplicationDidBecomeActiveNotification = @"NSApplicationDidBecomeActiveNotification";
+NSString *const NSApplicationDidResignActiveNotification = @"NSApplicationDidResignActiveNotification";
+
+NSApplication *NSApp = nil;
+
+static BOOL g_hasUI = NO;             /* there is a display */
+static int g_openWindowCount = 0;
+static BOOL g_inRun = NO;             /* inside -[NSApplication run], including the launch callbacks */
+static BOOL g_terminateAsked = NO;    /* the delegate was asked and did not say "cancel" */
+static BOOL g_terminateDone = NO;     /* the delegate was told that the application will terminate */
+
+void _CRAppWindowOpened(void) {
+    g_openWindowCount++;
+}
+
+/* Returns NO if closing the last window triggered termination and the delegate cancelled it
+   (e.g. background-jobs alert -> No), so the caller keeps the window open instead of leaving
+   a headless process with no menu bar or dock to bring it back. */
+BOOL _CRAppWindowClosed(void) {
+    if (g_openWindowCount > 0) {
+        g_openWindowCount--;
+    }
+    /* As on macOS, only a running application quits by itself: a program which uses windows without -run
+       (a tool, a test) goes on after closing them. */
+    if (g_openWindowCount == 0 && g_inRun && !g_terminateAsked && !g_terminateDone) {
+        id<NSApplicationDelegate> del = NSApp.delegate;
+        /* On Linux there is no global menu bar or Dock reopen, so closing the last window
+           terminates the app unless the delegate explicitly opts out. */
+        BOOL shouldTerminate = YES;
+        if (del && [del respondsToSelector:@selector(applicationShouldTerminateAfterLastWindowClosed:)]) {
+            shouldTerminate = [del applicationShouldTerminateAfterLastWindowClosed:NSApp];
+        }
+        if (shouldTerminate) {
+            [NSApp terminate:nil];
+            if (!g_terminateAsked && !g_terminateDone) {
+                g_openWindowCount++;
+                return NO;
+            }
+        }
+    }
+    return YES;
+}
+
+BOOL _CRApplicationIsTerminating(void) {
+    return g_terminateDone;
+}
+
+BOOL _CRApplicationHasUI(void) {
+    return g_hasUI;
+}
+
+BOOL _CRApplicationTerminateSignal(void) {
+    if (g_terminateAsked || g_terminateDone) return NO;
+    if (NSApp) {
+        [NSApp terminate:nil];
+    } else if (_crb_app_is_running()) {
+        _crb_app_stop();
+    }
+    return YES;
+}
+
+@implementation NSApplication
+
++ (NSApplication *)sharedApplication {
+    if (!NSApp) {
+        g_hasUI = _crb_app_init();
+        NSApp = [[NSApplication alloc] init];
+    }
+    return NSApp;
+}
+
+- (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)activationPolicy {
+    (void)activationPolicy;
+    return YES;
+}
+
+- (void)activateIgnoringOtherApps:(BOOL)flag {
+    (void)flag;
+}
+
+- (void)run {
+    _CRDebugInstall();
+    g_inRun = YES;
+    id<NSApplicationDelegate> del = self.delegate;
+    if (del && [del respondsToSelector:@selector(applicationWillFinishLaunching:)]) {
+        NSNotification *willNotif = [NSNotification notificationWithName:@"NSApplicationWillFinishLaunchingNotification"
+                                                                  object:self];
+        [del applicationWillFinishLaunching:willNotif];
+    }
+    if (del && [del respondsToSelector:@selector(applicationDidFinishLaunching:)]) {
+        NSNotification *notif = [NSNotification notificationWithName:@"NSApplicationDidFinishLaunchingNotification"
+                                                              object:self];
+        [del applicationDidFinishLaunching:notif];
+    }
+    if (g_hasUI) {
+        _crb_app_run();
+    }
+    g_inRun = NO;
+}
+
+/* Ends the program: the delegate is told, then the run loop returns (-run) so that the program, which called it,
+   can clean up and exit by itself. Without a running loop there is nothing to return to. */
+static void _cr_terminate_now(NSApplication *app) {
+    if (g_terminateDone) return;
+    g_terminateDone = YES;
+    id<NSApplicationDelegate> del = app.delegate;
+    if (del && [del respondsToSelector:@selector(applicationWillTerminate:)]) {
+        NSNotification *n = [NSNotification notificationWithName:@"NSApplicationWillTerminateNotification" object:app];
+        [del applicationWillTerminate:n];
+    }
+    if (_crb_app_is_running()) {
+        _crb_app_stop();
+    } else {
+        exit(0);
+    }
+}
+
+- (BOOL)isRunning {
+    return _crb_app_is_running();
+}
+
+/* Asks the delegate; "later" waits for replyToApplicationShouldTerminate: */
+- (void)terminate:(id)sender {
+    (void)sender;
+    if (g_terminateAsked || g_terminateDone) return;
+    g_terminateAsked = YES;
+    id<NSApplicationDelegate> del = self.delegate;
+    NSApplicationTerminateReply reply = NSTerminateNow;
+    if (del && [del respondsToSelector:@selector(applicationShouldTerminate:)]) {
+        reply = [del applicationShouldTerminate:self];
+    }
+    if (reply == NSTerminateCancel) {
+        g_terminateAsked = NO;
+        return;
+    }
+    if (reply == NSTerminateNow) _cr_terminate_now(self);
+}
+
+- (void)replyToApplicationShouldTerminate:(BOOL)shouldTerminate {
+    if (shouldTerminate) {
+        g_terminateAsked = YES;
+        _cr_terminate_now(self);
+    } else {
+        g_terminateAsked = NO;
+    }
+}
+
+- (NSWindow *)mainWindow { return _CRActiveWindow(); }
+- (NSWindow *)keyWindow { return _CRActiveWindow(); }
+- (NSArray<NSWindow *> *)windows { return @[]; }
+- (NSAppearance *)effectiveAppearance { return [NSAppearance currentAppearance]; }
+
+static NSAppearance *g_appAppearance = nil;
+
+- (NSAppearance *)appearance { return g_appAppearance; }
+
+/* nil follows the desktop; a light or dark name pins the theme variant of the whole program (GTK has one theme
+   for all windows, so there is no appearance of a single window) */
+- (void)setAppearance:(NSAppearance *)appearance {
+    g_appAppearance = appearance;
+    NSString *name = [appearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
+    _crb_set_appearance(name == nil ? -1 : ([name isEqualToString:NSAppearanceNameDarkAqua] ? 1 : 0));
+}
+- (NSEvent *)currentEvent { return _CRCurrentEvent(); }
+- (BOOL)isActive { return YES; }
+
+- (void)orderFrontStandardAboutPanelWithOptions:(NSDictionary *)options {
+    _crb_app_show_about_panel(options);
+}
+
+- (void)endSheet:(NSWindow *)sheetWindow {
+    [self endSheet:sheetWindow returnCode:NSModalResponseStop];
+}
+
+/* The older sheet API, which names no parent */
+- (void)endSheet:(NSWindow *)sheetWindow returnCode:(NSInteger)returnCode {
+    NSWindow *parent = _CRSheetParent(sheetWindow);
+    if (parent) [parent endSheet:sheetWindow returnCode:returnCode];
+    else [sheetWindow close];
+}
+
+- (NSInteger)runModalForWindow:(NSWindow *)window {
+    [window makeKeyAndOrderFront:nil];
+    return NSModalResponseOK;
+}
+
+- (void)stopModal {}
+- (void)stopModalWithCode:(NSInteger)returnCode { (void)returnCode; }
+
+/* The first object that answers an action with no target, along the responder chain from a responder (a view,
+   its controller, the views above it) up to the window, which is left to the caller */
+static id _cr_find_in_chain(NSResponder *responder, SEL action) {
+    for (int depth = 0; responder && depth < 128; depth++, responder = responder.nextResponder) {
+        if ([responder isKindOfClass:[NSWindow class]]) break;
+        if ([responder respondsToSelector:action]) return responder;
+    }
+    return nil;
+}
+
+static id _cr_find_in_window_and_app(NSWindow *window, SEL action) {
+    if (window) {
+        if ([window respondsToSelector:action]) return window;
+        id wd = window.delegate;
+        if (wd && [wd respondsToSelector:action]) return wd;
+    }
+    if ([NSApp respondsToSelector:action]) return NSApp;
+    id ad = NSApp.delegate;
+    if (ad && [ad respondsToSelector:action]) return ad;
+    return nil;
+}
+
+/* As in AppKit, an item of a context menu starts the chain at the view the menu was opened on */
+id _CRTargetForAction(SEL action, NSView *contextView) {
+    if (!action) return nil;
+    if (!contextView) return [NSApp targetForAction:action];
+    return _cr_find_in_chain(contextView, action) ?: _cr_find_in_window_and_app(contextView.window, action);
+}
+
+/* For the menu bar and the like, whose chain starts at the first responder. ApeKitten does not always know the
+   first responder, so when its chain has no answer the views are searched from the content view down. */
+static id _cr_find_in_views(NSView *view, SEL action, int depth) {
+    if (!view || depth > 64) return nil;
+    for (NSViewController *vc = [view _owningController]; vc; vc = vc.parentViewController) {
+        if ([vc respondsToSelector:action]) return vc;
+    }
+    if ([view respondsToSelector:action] &&
+        !([view respondsToSelector:@selector(_crSkipAsFallbackTargetForAction:)] &&
+          [view _crSkipAsFallbackTargetForAction:action])) {
+        return view;
+    }
+    for (NSView *sub in view.subviews) {
+        id found = _cr_find_in_views(sub, action, depth + 1);
+        if (found) return found;
+    }
+    return nil;
+}
+
+- (id)targetForAction:(SEL)action {
+    if (!action) return nil;
+    NSWindow *window = _CRActiveWindow();
+    if (window) {
+        id found = _cr_find_in_chain(window.firstResponder, action);
+        if (found) return found;
+        if (window.contentViewController && [window.contentViewController respondsToSelector:action]) {
+            return window.contentViewController;
+        }
+        found = _cr_find_in_views(window.contentView, action, 0);
+        if (found) return found;
+    }
+    return _cr_find_in_window_and_app(window, action);
+}
+
+- (BOOL)sendAction:(SEL)action to:(id)target from:(id)sender {
+    if (!action) return NO;
+    id receiver = target ?: [self targetForAction:action];
+    if (receiver && [receiver respondsToSelector:action]) {
+        [receiver performSelector:action withObject:sender];
+        return YES;
+    }
+    return NO;
+}
+
+@end

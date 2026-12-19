@@ -1,0 +1,102 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * _CRWindow.h: the shared code of the application, windows, controllers, alerts, screens and cursors (NSApplication.m,
+ * NSWindow.m, NSWindowController.m, NSViewController.m, NSAlert.m, NSScreen.m, NSCursor.m). No toolkit header and no
+ * toolkit type here: what the code needs from the toolkit is in backend/_crb_window.h, _crb_app.h and _crb_alert.h.
+ */
+#ifndef APEKITTEN_CRWINDOW_H
+#define APEKITTEN_CRWINDOW_H
+
+#import <AppKit/AppKit.h>
+#import "_CRView.h"
+#import "backend/_crb_window.h"
+#import "backend/_crb_app.h"
+
+/* --- Application --- */
+
+/* A window was shown, or went away. Closing the last one may terminate the application: NO if the delegate cancelled
+   that, the caller then keeps the window open. */
+extern void _CRAppWindowOpened(void);
+extern BOOL _CRAppWindowClosed(void);
+/* -applicationWillTerminate: has been sent */
+extern BOOL _CRApplicationIsTerminating(void);
+/* NSApp exists and there is a display */
+extern BOOL _CRApplicationHasUI(void);
+/* The system asks the program to end (for the backend's signal handling): NO if it is ending already, the system's
+   default action is then to be taken */
+extern BOOL _CRApplicationTerminateSignal(void);
+
+/* A view which answers YES is left out when the views are searched for the target of an action no first responder
+   answered (text fields and text views for the Edit actions: only the one which has the focus takes them) */
+@interface NSObject (CRFallbackTarget)
+- (BOOL)_crSkipAsFallbackTargetForAction:(SEL)action;
+@end
+
+/* --- Windows --- */
+
+/* The window actions go to: the key one, or else the last one shown, or else the main window */
+extern NSWindow *_CRActiveWindow(void);
+/* The window which has this one as a sheet (attached or waiting), or nil */
+extern NSWindow *_CRSheetParent(NSWindow *sheetWindow);
+/* A toolbar was shown or hidden: the windows that have it update */
+extern void _CRWindowToolbarsChanged(void);
+/* The main menu changed */
+extern void _CRMenuBarsNeedRebuild(void);
+
+/* --- What the backend tells a window (its peer is given to _crb_window_create) --- */
+
+/* The toolkit destroyed the window on its own: the peer is gone */
+extern void _CRWindowPeerDestroyed(NSWindow *window);
+/* The window became or stopped being the active one */
+extern void _CRWindowKeyStateChanged(NSWindow *window, BOOL active);
+/* The window appeared on the screen */
+extern void _CRWindowDidShow(NSWindow *window);
+/* The keyboard focus moved to a widget (NULL: none): the first responder follows. Not to be called while
+   _CRWindowIsChangingFirstResponder, when the shared code moves the focus itself. */
+extern void _CRWindowFocusChanged(NSWindow *window, CRViewPeer focus);
+extern BOOL _CRWindowIsChangingFirstResponder(NSWindow *window);
+/* Puts the focus on a widget for the first responder the window has, which is not told again */
+extern void _CRWindowGrabFocus(NSWindow *window, CRViewPeer peer);
+
+@interface NSWindow (CRInternal)
+- (CRWindowPeer)_windowPeer; /* NULL once the toolkit's window is gone */
+/* Tests: this window reports the scale (0: the real one) as if its monitor had it, and tells its views and observers
+   of the change as when it moves to another monitor */
+- (void)_setBackingScaleFactorOverride:(CGFloat)scale;
+/* The scale factor may have changed (the backend calls this) */
+- (void)_backingScaleMayHaveChanged;
+/* The pointer in window coordinates (the content view's origin, Y up); YES if it is over the window, NO if it is
+   outside it or not known (the point is then still set when it is known) */
+- (BOOL)_getPointerLocation:(NSPoint *)point;
+/* The cursor of the topmost cursor rect of the views at a window point (the content view's origin, Y up), or nil */
+- (NSCursor *)_cursorRectCursorAtPoint:(NSPoint)point;
+@end
+
+/* --- Screens --- */
+
+/* Tests: a scale which every screen and window without a scale of its own reports (0: the real one). Setting it tells
+   nobody; -[NSWindow _setBackingScaleFactorOverride:] does. */
+extern CGFloat _CRBackingScaleOverride;
+
+@interface NSScreen (CRInternal)
+/* The screen (monitor) the window is on; the primary one for NULL or a window which is not shown yet */
++ (NSScreen *)_screenForWindowPeer:(CRWindowPeer)peer;
+@end
+
+/* --- The pointer shape ---
+   -[NSCursor set] says what the pointer looks like (_CRCursorSetSerial counts the calls). The input code of the backend
+   asks for the shape on every motion: what a view set while the motion was handled, else what a widget asked for of
+   itself, else the cursor rect of the views under the pointer, else the default one. */
+@interface NSCursor (CRInternal)
+- (const char *)_cursorName; /* the CSS name, valid as long as the cursor (they are shared objects) */
+@end
+extern NSUInteger _CRCursorSetSerial;
+extern const char *_CRCursorSetName(void);                 /* of the cursor set last, NULL if none was */
+extern const char *_CRCursorVisibleName(const char *name); /* "none" while the pointer is hidden, else name */
+extern void _CRCursorMouseMoved(void);                     /* the pointer moved: it is shown again */
+
+#endif /* APEKITTEN_CRWINDOW_H */

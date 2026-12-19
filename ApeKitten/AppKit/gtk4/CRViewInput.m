@@ -138,7 +138,7 @@ static void _cr_cursor_override(GtkWidget *w, const char *name) {
     _cr_cursor_widget_assign(&g_cursorOverrideWidget, name ? w : NULL);
 }
 
-void _CRCursorApply(const char *name) {
+void _crb_cursor_apply(const char *name) {
     if (g_cursorPointerWidget) _cr_cursor_override(g_cursorPointerWidget, name);
 }
 

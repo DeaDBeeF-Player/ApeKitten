@@ -110,11 +110,21 @@ CORE_OBJS := \
 	$(BUILD_DIR)/NSView.o \
 	$(BUILD_DIR)/CRView.o \
 	$(BUILD_DIR)/NSWindow.o \
+	$(BUILD_DIR)/NSApplication.o \
+	$(BUILD_DIR)/NSAlert.o \
+	$(BUILD_DIR)/NSScreen.o \
+	$(BUILD_DIR)/NSCursor.o \
+	$(BUILD_DIR)/NSViewController.o \
+	$(BUILD_DIR)/NSWindowController.o \
+	$(BUILD_DIR)/CRWindow.o \
+	$(BUILD_DIR)/CRApp.o \
+	$(BUILD_DIR)/CRAlert.o \
+	$(BUILD_DIR)/CRAbout.o \
+	$(BUILD_DIR)/CRControl.o \
 	$(BUILD_DIR)/NSWidgets.o \
 	$(BUILD_DIR)/NSAppKitCore.o \
 	$(BUILD_DIR)/NSAppKitExtra.o \
 	$(BUILD_DIR)/NSAppKitCompat.o \
-	$(BUILD_DIR)/AppKit.o \
 	$(BUILD_DIR)/NSEvent.o \
 	$(BUILD_DIR)/NSResponder.o \
 	$(BUILD_DIR)/_CREventDispatch.o \
@@ -409,7 +419,42 @@ $(BUILD_DIR)/NSView.o: ApeKitten/AppKit/NSView.m | $(BUILD_DIR)
 $(BUILD_DIR)/CRView.o: ApeKitten/AppKit/gtk/CRView.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
+# The shared application and window code, without GTK flags
 $(BUILD_DIR)/NSWindow.o: ApeKitten/AppKit/NSWindow.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSApplication.o: ApeKitten/AppKit/NSApplication.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSAlert.o: ApeKitten/AppKit/NSAlert.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSScreen.o: ApeKitten/AppKit/NSScreen.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSCursor.o: ApeKitten/AppKit/NSCursor.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSViewController.o: ApeKitten/AppKit/NSViewController.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSWindowController.o: ApeKitten/AppKit/NSWindowController.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+# The GTK side of them, the same files for both versions
+$(BUILD_DIR)/CRWindow.o: ApeKitten/AppKit/gtk/CRWindow.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/CRApp.o: ApeKitten/AppKit/gtk/CRApp.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/CRAlert.o: ApeKitten/AppKit/gtk/CRAlert.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/CRAbout.o: ApeKitten/AppKit/gtk/CRAbout.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/CRControl.o: ApeKitten/AppKit/gtk/CRControl.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/NSWidgets.o: ApeKitten/AppKit/NSWidgets.m | $(BUILD_DIR)
@@ -422,9 +467,6 @@ $(BUILD_DIR)/NSAppKitExtra.o: ApeKitten/AppKit/NSAppKitExtra.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/NSAppKitCompat.o: ApeKitten/AppKit/NSAppKitCompat.m | $(BUILD_DIR)
-	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
-
-$(BUILD_DIR)/AppKit.o: ApeKitten/AppKit/AppKit.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
 # The shared event code: no GTK flags, so that it cannot come to depend on the toolkit
@@ -675,12 +717,10 @@ test-pdf-asan: $(PDF_ASAN_SRCS) $(wildcard ApeKitten/PDF/*.h) tests/test_harness
 # Compile check of the GTK-using files against GTK3, whatever GTK is set to: prints the number of compile errors
 # per file and in total. It writes no object files and does not fail because of compile errors.
 GTK_SOURCES := \
-	ApeKitten/AppKit/NSWindow.m \
 	ApeKitten/AppKit/NSWidgets.m \
 	ApeKitten/AppKit/NSAppKitCore.m \
 	ApeKitten/AppKit/NSAppKitExtra.m \
 	ApeKitten/AppKit/NSAppKitCompat.m \
-	ApeKitten/AppKit/AppKit.m \
 	$(wildcard ApeKitten/AppKit/gtk/*.m) \
 	$(wildcard ApeKitten/AppKit/gtk3/*.m)
 
