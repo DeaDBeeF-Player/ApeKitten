@@ -15,7 +15,7 @@
  *      scrollbar, notebook tab) keeps the event, it is not taken from GTK (E1b: claiming a sequence suppresses the
  *      widget's own handling, not claiming leaves it alone);
  *   3. finds the NSView under the pointer (the deepest widget, the view widget around it, -[NSView hitTest:]) and gives
- *      the event to it through the same _CRView* functions the GTK 4 callbacks use (NSView.m);
+ *      the event to it through the same _CRView* functions the GTK 4 callbacks use (_CREvents.h);
  *   4. claims the GTK sequence only if a responder took the event (a mouseDown: which does not hand it on to super),
  *      so that a view which does nothing with a click leaves it to the native widgets behind it (the rows of a table).
  * After a press the same view gets the drag and the release, wherever the pointer goes (AppKit's mouse down view).
@@ -200,8 +200,6 @@ NSPoint _cr_input_window_point(GtkWidget *toplevel, double x, double y) {
     _CRInputRouter *r = _cr_router_for(toplevel);
     return r ? _cr_router_window_point(r, x, y) : NSMakePoint(x, y);
 }
-
-extern NSUInteger _CRPressedButtonsMask;
 
 /* GTK has the pointer for a drag which a view started from mouseDragged: the press is over. The release is never
    reported (the drag grabs the pointer), and AppKit gives the view no mouseUp after a dragging session either. */
@@ -509,16 +507,18 @@ static gboolean _cr_router_key_pressed_cb(GtkEventControllerKey *ctrl, guint key
     (void)ctrl;
     _CRInputRouter *r = _cr_router_of(data);
     if (!r || !r->window) return FALSE;
-    if (_CRKeyModifierFlag(keyval)) {
+    CRKey key = _CRKeyFromGdk(keyval);
+    NSEventModifierFlags flags = _CRModifierFlagsFromGdk(state);
+    if (_CRKeyModifierFlag(key)) {
         /* a modifier key alone: -flagsChanged: for the first responder; GTK has the key as well */
-        _CRWindowFlagsChanged(r->window, keyval, keycode, state, YES);
+        _CRWindowFlagsChanged(r->window, key, keycode, flags, YES);
         return FALSE;
     }
     GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(r->toplevel));
-    if (_CRWindowKeyPressed(r->window, focus, keyval, keycode, state)) return TRUE;
+    if (_CRWindowKeyPressed(r->window, focus, key, keycode, flags)) return TRUE;
     if (_CRCellKeyPressed(focus, keyval, state)) return TRUE; /* Return on a table row edits its first cell */
     NSView *view = _cr_router_focus_view(r->toplevel);
-    if (view) return _CRViewKeyDown(view, keyval, keycode, state) ? TRUE : FALSE;
+    if (view) return _CRViewKeyDown(view, key, keycode, flags) ? TRUE : FALSE;
     return FALSE;
 }
 
@@ -528,7 +528,9 @@ static gboolean _cr_router_key_pressed_bubble_cb(GtkEventControllerKey *ctrl, gu
     _CRInputRouter *r = _cr_router_of(data);
     if (!r || _cr_router_focus_view(r->toplevel)) return FALSE; /* a focused view had its chance already */
     NSView *view = _cr_router_focus_ancestor_view(r->toplevel);
-    if (view) return _CRViewKeyDown(view, keyval, keycode, state) ? TRUE : FALSE;
+    if (view) {
+        return _CRViewKeyDown(view, _CRKeyFromGdk(keyval), keycode, _CRModifierFlagsFromGdk(state)) ? TRUE : FALSE;
+    }
     return FALSE;
 }
 
@@ -537,13 +539,15 @@ static void _cr_router_key_released_cb(GtkEventControllerKey *ctrl, guint keyval
     (void)ctrl;
     _CRInputRouter *r = _cr_router_of(data);
     if (!r) return;
-    if (_CRKeyModifierFlag(keyval)) {
-        _CRWindowFlagsChanged(r->window, keyval, keycode, state, NO);
+    CRKey key = _CRKeyFromGdk(keyval);
+    NSEventModifierFlags flags = _CRModifierFlagsFromGdk(state);
+    if (_CRKeyModifierFlag(key)) {
+        _CRWindowFlagsChanged(r->window, key, keycode, flags, NO);
         return;
     }
     NSView *view = _cr_router_focus_view(r->toplevel);
     if (!view) view = _cr_router_focus_ancestor_view(r->toplevel);
-    if (view) _CRViewKeyUp(view, keyval, keycode, state);
+    if (view) _CRViewKeyUp(view, key, keycode, flags);
 }
 
 /* --- Installation --- */

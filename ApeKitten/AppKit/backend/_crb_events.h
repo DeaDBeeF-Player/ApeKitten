@@ -1,0 +1,54 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * _crb_events.h: what the shared event code asks of the toolkit. A backend implements these functions; the input
+ * itself goes the other way, the backend calls the dispatch functions of _CREvents.h.
+ */
+#ifndef APEKITTEN_CRB_EVENTS_H
+#define APEKITTEN_CRB_EVENTS_H
+
+#import <Foundation/Foundation.h>
+#import <AppKit/NSEvent.h>
+#include "CRKey.h"
+
+@class NSView;
+
+/* A widget of the toolkit, opaque to the shared code */
+typedef void *CRViewPeer;
+
+/* --- The input devices --- */
+
+/* The pointer on the screen, Y up from the bottom of the primary monitor; NO if the toolkit cannot tell */
+extern BOOL _crb_pointer_on_screen(NSPoint *point);
+/* The buttons the pointer device reports as held, as +[NSEvent pressedMouseButtons] numbers them */
+extern NSUInteger _crb_pressed_mouse_buttons(void);
+/* The modifier keys held now */
+extern NSEventModifierFlags _crb_modifier_flags(void);
+
+/* Runs one iteration of the event loop, waiting until there is something to do */
+extern void _crb_wait_for_event(void);
+
+/* --- Characters and keys --- */
+
+/* The lower case key of a key which types a letter, else the key itself */
+extern CRKey _crb_key_to_lower(CRKey key);
+extern BOOL _crb_char_is_upper(uint32_t c);
+extern uint32_t _crb_char_to_lower(uint32_t c);
+
+/* --- The widget with the keyboard focus ---
+   `focus` is what the backend gave to _CRWindowKeyPressed, NULL if no widget has the focus. */
+
+/* The view of the widget, or the nearest one around it, or nil */
+extern NSView *_crb_focus_view(CRViewPeer focus);
+/* The focus is in a text field or a text view, which do their own cut, copy, paste, select all and undo */
+extern BOOL _crb_focus_is_editing_text(CRViewPeer focus);
+/* Bare keys belong to the focus: text is being typed, or an open popup has the keys */
+extern BOOL _crb_focus_is_typing(CRViewPeer focus);
+/* Escape (escape YES) or Return is the focus widget's own, not a button of the window: an open popup, a text view or
+   a focused button (Return), a table which edits a cell on Return, a cell being edited */
+extern BOOL _crb_focus_keeps_key(CRViewPeer focus, BOOL escape);
+
+#endif /* APEKITTEN_CRB_EVENTS_H */

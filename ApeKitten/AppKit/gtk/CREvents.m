@@ -1,0 +1,174 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/* What the shared event code asks of GTK (backend/_crb_events.h), the same for both GTK versions */
+
+#import "../_CRAppKitInternal.h"
+
+/* --- Key values and modifier states --- */
+
+static const struct {
+    guint keyval;
+    CRKey key;
+} g_namedKeys[] = {
+    /* the first entry of a key is the one _CRGdkKeyvalFromKey gives */
+    { GDK_KEY_Return, CRKeyReturn },
+    { GDK_KEY_KP_Enter, CRKeyKeypadEnter },
+    { GDK_KEY_Escape, CRKeyEscape },
+    { GDK_KEY_BackSpace, CRKeyBackspace },
+    { GDK_KEY_Tab, CRKeyTab },
+    { GDK_KEY_ISO_Left_Tab, CRKeyBackTab },
+    { GDK_KEY_Delete, CRKeyDelete },
+    { GDK_KEY_Insert, CRKeyInsert },
+    { GDK_KEY_Home, CRKeyHome },
+    { GDK_KEY_End, CRKeyEnd },
+    { GDK_KEY_Page_Up, CRKeyPageUp },
+    { GDK_KEY_Page_Down, CRKeyPageDown },
+    { GDK_KEY_Up, CRKeyUp },
+    { GDK_KEY_Down, CRKeyDown },
+    { GDK_KEY_Left, CRKeyLeft },
+    { GDK_KEY_Right, CRKeyRight },
+    { GDK_KEY_Shift_L, CRKeyShift }, { GDK_KEY_Shift_R, CRKeyShift },
+    { GDK_KEY_Control_L, CRKeyControl }, { GDK_KEY_Control_R, CRKeyControl },
+    { GDK_KEY_Alt_L, CRKeyOption }, { GDK_KEY_Alt_R, CRKeyOption },
+    { GDK_KEY_Meta_L, CRKeyOption }, { GDK_KEY_Meta_R, CRKeyOption },
+    { GDK_KEY_ISO_Level3_Shift, CRKeyOption },
+    { GDK_KEY_Super_L, CRKeyCommand }, { GDK_KEY_Super_R, CRKeyCommand },
+    { GDK_KEY_Hyper_L, CRKeyCommand }, { GDK_KEY_Hyper_R, CRKeyCommand },
+    { GDK_KEY_Caps_Lock, CRKeyCapsLock },
+    { GDK_KEY_Shift_Lock, CRKeyShiftLock },
+};
+
+CRKey _CRKeyFromGdk(guint keyval) {
+    for (size_t i = 0; i < G_N_ELEMENTS(g_namedKeys); i++) {
+        if (g_namedKeys[i].keyval == keyval) return g_namedKeys[i].key;
+    }
+    if (keyval >= GDK_KEY_F1 && keyval <= GDK_KEY_F12) return CRKeyF1 + (keyval - GDK_KEY_F1);
+    guint32 c = gdk_keyval_to_unicode(keyval);
+    if (!c) return CRKeyNone;
+    /* a key value which is not the one of its character (the keypad) stays apart */
+    return gdk_unicode_to_keyval(c) == keyval ? c : (CRKeyAlternate | c);
+}
+
+guint _CRGdkKeyvalFromKey(CRKey key) {
+    for (size_t i = 0; i < G_N_ELEMENTS(g_namedKeys); i++) {
+        if (g_namedKeys[i].key == key) return g_namedKeys[i].keyval;
+    }
+    if (key >= CRKeyF1 && key <= CRKeyF12) return GDK_KEY_F1 + (key - CRKeyF1);
+    return CRKeyUnicode(key) ? gdk_unicode_to_keyval(CRKeyUnicode(key)) : GDK_KEY_VoidSymbol;
+}
+
+NSEventModifierFlags _CRModifierFlagsFromGdk(GdkModifierType state) {
+    NSEventModifierFlags flags = 0;
+    if (state & GDK_SHIFT_MASK) flags |= NSEventModifierFlagShift;
+    if (state & GDK_CONTROL_MASK) flags |= NSEventModifierFlagControl;
+    if (state & GDK_ALT_MASK) flags |= NSEventModifierFlagOption;
+    if (state & GDK_SUPER_MASK) flags |= NSEventModifierFlagCommand;
+    if (state & GDK_LOCK_MASK) flags |= NSEventModifierFlagCapsLock;
+    return flags;
+}
+
+GdkModifierType _CRGdkStateFromModifierFlags(NSEventModifierFlags flags) {
+    GdkModifierType state = 0;
+    if (flags & NSEventModifierFlagShift) state |= GDK_SHIFT_MASK;
+    if (flags & NSEventModifierFlagControl) state |= GDK_CONTROL_MASK;
+    if (flags & NSEventModifierFlagOption) state |= GDK_ALT_MASK;
+    if (flags & NSEventModifierFlagCommand) state |= GDK_SUPER_MASK;
+    return state;
+}
+
+CRKey _crb_key_to_lower(CRKey key) {
+    guint32 c = CRKeyUnicode(key);
+    if (!c) return key;
+    guint32 lower = gdk_keyval_to_unicode(gdk_keyval_to_lower(gdk_unicode_to_keyval(c)));
+    return lower ? (key & CRKeyAlternate) | lower : key;
+}
+
+BOOL _crb_char_is_upper(uint32_t c) {
+    return g_unichar_isupper(c) ? YES : NO;
+}
+
+uint32_t _crb_char_to_lower(uint32_t c) {
+    return g_unichar_tolower(c);
+}
+
+/* --- The input devices --- */
+
+/* Current input device state, as reported by the default seat. */
+static GdkModifierType _cr_device_modifier_state(BOOL pointer) {
+    GdkDisplay *display = gdk_display_get_default();
+    GdkSeat *seat = display ? gdk_display_get_default_seat(display) : NULL;
+    if (!seat) {
+        return (GdkModifierType)0;
+    }
+    GdkDevice *device = pointer ? gdk_seat_get_pointer(seat) : gdk_seat_get_keyboard(seat);
+    return device ? _cr_gtk_device_modifier_state(device) : (GdkModifierType)0;
+}
+
+/* GTK 4 cannot tell where the pointer is outside of its windows */
+BOOL _crb_pointer_on_screen(NSPoint *point) {
+    double x, y;
+    GdkRectangle primary;
+    if (!_cr_gtk_pointer_on_screen(&x, &y) || !_cr_gtk_monitor_geometry(0, &primary, NULL)) return NO;
+    *point = NSMakePoint(x, (CGFloat)(primary.y + primary.height) - y);
+    return YES;
+}
+
+NSUInteger _crb_pressed_mouse_buttons(void) {
+    GdkModifierType state = _cr_device_modifier_state(YES);
+    NSUInteger buttons = 0;
+    if (state & GDK_BUTTON1_MASK) buttons |= (1 << 0);
+    if (state & GDK_BUTTON3_MASK) buttons |= (1 << 1); /* right */
+    if (state & GDK_BUTTON2_MASK) buttons |= (1 << 2); /* middle */
+    return buttons;
+}
+
+NSEventModifierFlags _crb_modifier_flags(void) {
+    return _CRModifierFlagsFromGdk(_cr_device_modifier_state(NO));
+}
+
+void _crb_wait_for_event(void) {
+    g_main_context_iteration(g_main_context_default(), TRUE);
+}
+
+/* --- The widget with the keyboard focus --- */
+
+NSView *_crb_focus_view(CRViewPeer focus) {
+    for (GtkWidget *p = focus; p; p = gtk_widget_get_parent(p)) {
+        NSView *v = (__bridge NSView *)g_object_get_data(G_OBJECT(p), "cr-nsview");
+        if (v) return v;
+    }
+    return nil;
+}
+
+BOOL _crb_focus_is_editing_text(CRViewPeer focus) {
+    for (GtkWidget *p = focus; p; p = gtk_widget_get_parent(p)) {
+        if (GTK_IS_EDITABLE(p) || GTK_IS_TEXT_VIEW(p)) return YES;
+    }
+    return NO;
+}
+
+BOOL _crb_focus_is_typing(CRViewPeer focus) {
+    for (GtkWidget *p = focus; p; p = gtk_widget_get_parent(p)) {
+        if (GTK_IS_EDITABLE(p) || GTK_IS_TEXT_VIEW(p) || GTK_IS_POPOVER(p)) return YES;
+    }
+    return NO;
+}
+
+BOOL _crb_focus_keeps_key(CRViewPeer focus, BOOL escape) {
+    for (GtkWidget *p = focus; p; p = gtk_widget_get_parent(p)) {
+        /* A popover which is open (a drop down list) closes itself on these keys, not the window under it */
+        if (GTK_IS_POPOVER(p)) return YES;
+        /* Return in a text view is a new line, on a focused button it is that button's own press */
+        if (!escape && (GTK_IS_TEXT_VIEW(p) || GTK_IS_BUTTON(p))) return YES;
+        /* Return on a table with a selected row which has an editable cell edits that cell: the table has the key
+           before the default button (the table's keyDown: in AppKit) */
+        if (!escape && GTK_IS_LIST_BOX(p) && _CRCellListEditsOnReturn(p)) return YES;
+        /* Escape or Return while a cell is being edited ends the edit, handled by the cell */
+        if (GTK_IS_ENTRY(p) && gtk_editable_get_editable(GTK_EDITABLE(p)) &&
+            g_object_get_data(G_OBJECT(p), "cr-cell-field")) return YES;
+    }
+    return NO;
+}

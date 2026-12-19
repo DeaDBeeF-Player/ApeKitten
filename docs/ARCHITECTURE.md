@@ -32,7 +32,13 @@ ApeKitten/
   AppKit/                 AppKit headers and implementation
     NSView.m NSWidgets.m NSAppKitCore.m NSAppKitExtra.m NSGraphics.m NSAppKitCompat.m AppKit.m
                           the shared AppKit code, the only files besides the backends which touch GTK
-    gtk/                  _cr_gtk.h (GTK3/GTK4 wrappers), _cr_backend.h (the per-backend interface)
+    NSEvent.m NSResponder.m _CREventDispatch.m _CRKeyEquivalents.m
+                          events: the object model, event building, dispatch to views and windows, tracking loops,
+                          key equivalents (_CREvents.h); no toolkit header or type
+    backend/              what shared code and a toolkit say to each other without toolkit types:
+                          _crb_events.h (what the event code asks of the toolkit), CRKey.h (key codes, buttons)
+    gtk/                  _cr_gtk.h (GTK3/GTK4 wrappers), _cr_backend.h (the per-backend interface), CREvents.m and
+                          _cr_events_gtk.h (the GTK side of the events, the same for both versions)
     gtk3/                 CRViewWidget.m, CRInput.m (input router), CRDnd.m (drag and drop); compiled for GTK=3
     gtk4/                 CRViewWidget.m; compiled for GTK=4
 examples/                 hello-alert, sine-wave, image-loader, kitchen-sink

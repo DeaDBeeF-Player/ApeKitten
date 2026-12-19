@@ -104,6 +104,11 @@ CORE_OBJS := \
 	$(BUILD_DIR)/NSAppKitExtra.o \
 	$(BUILD_DIR)/NSAppKitCompat.o \
 	$(BUILD_DIR)/AppKit.o \
+	$(BUILD_DIR)/NSEvent.o \
+	$(BUILD_DIR)/NSResponder.o \
+	$(BUILD_DIR)/_CREventDispatch.o \
+	$(BUILD_DIR)/_CRKeyEquivalents.o \
+	$(BUILD_DIR)/CREvents.o \
 	$(BUILD_DIR)/pdficon.o \
 	$(BUILD_DIR)/pdficon_content.o \
 	$(BUILD_DIR)/pdficon_flate.o \
@@ -370,6 +375,23 @@ $(BUILD_DIR)/NSAppKitCompat.o: ApeKitten/AppKit/NSAppKitCompat.m | $(BUILD_DIR)
 $(BUILD_DIR)/AppKit.o: ApeKitten/AppKit/AppKit.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
+# The shared event code: no GTK flags, so that it cannot come to depend on the toolkit
+$(BUILD_DIR)/NSEvent.o: ApeKitten/AppKit/NSEvent.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSResponder.o: ApeKitten/AppKit/NSResponder.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/_CREventDispatch.o: ApeKitten/AppKit/_CREventDispatch.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/_CRKeyEquivalents.o: ApeKitten/AppKit/_CRKeyEquivalents.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+# The GTK side of it, the same file for both versions
+$(BUILD_DIR)/CREvents.o: ApeKitten/AppKit/gtk/CREvents.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+
 # The PDF icon parser (plain C, no GTK; needs zlib for Flate, see -lz in GTK_LIBS)
 $(BUILD_DIR)/pdficon.o: ApeKitten/PDF/pdficon.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -594,6 +616,7 @@ GTK_SOURCES := \
 	ApeKitten/AppKit/NSAppKitExtra.m \
 	ApeKitten/AppKit/NSAppKitCompat.m \
 	ApeKitten/AppKit/AppKit.m \
+	$(wildcard ApeKitten/AppKit/gtk/*.m) \
 	$(wildcard ApeKitten/AppKit/gtk3/*.m)
 
 syntax3:

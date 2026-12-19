@@ -1,0 +1,256 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * What a key press of a window does before the focused view gets it: the key equivalents of the main menu, the Escape
+ * and Return buttons, and the local key monitors.
+ */
+
+#import "_CREvents.h"
+#import <objc/runtime.h>
+#import <string.h>
+
+/* --- Menu items --- */
+
+@interface NSObject (CRMenuValidation)
+- (BOOL)validateMenuItem:(NSMenuItem *)menuItem;
+@end
+
+void _CRMenuItemPerform(NSMenuItem *item, NSView *contextView) {
+    id target = item.target;
+    SEL sel = item.action;
+    if (!target && sel) {
+        /* No target: whoever in the responder chain can do it */
+        id receiver = _CRTargetForAction(sel, contextView);
+        if (receiver) [NSApp sendAction:sel to:receiver from:item];
+        return;
+    }
+    if (target && sel) {
+        IMP imp = class_getMethodImplementation(object_getClass(target), sel);
+        if (imp) {
+            ((void (*)(id, SEL, id))(void *)imp)(target, sel, item);
+        }
+    }
+}
+
+/* Key equivalents: Command is the Control key here (as on other Linux programs), Option is Alt, and the Control
+   key of the Mac, which has no Linux counterpart, is Super. */
+BOOL _CRMenuItemKey(NSMenuItem *item, CRKey *outKey, NSEventModifierFlags *outFlags) {
+    NSString *k = item.keyEquivalent;
+    if (k.length == 0) return NO;
+    NSUInteger m = item.keyEquivalentModifierMask;
+    unichar ch = [k characterAtIndex:0];
+    CRKey key = CRKeyNone;
+    switch (ch) {
+        case '\r': case 3: key = CRKeyReturn; break;
+        case '\033': key = CRKeyEscape; break;
+        case '\t': key = CRKeyTab; break;
+        case 0x7f: key = CRKeyBackspace; break;
+        case 0xF700: key = CRKeyUp; break;
+        case 0xF701: key = CRKeyDown; break;
+        case 0xF702: key = CRKeyLeft; break;
+        case 0xF703: key = CRKeyRight; break;
+        case 0xF728: key = CRKeyDelete; break;
+        case 0xF729: key = CRKeyHome; break;
+        case 0xF72B: key = CRKeyEnd; break;
+        case 0xF72C: key = CRKeyPageUp; break;
+        case 0xF72D: key = CRKeyPageDown; break;
+        default:
+            if (ch >= 0xF704 && ch <= 0xF70F) { key = CRKeyF1 + (ch - 0xF704); break; }
+            if (_crb_char_is_upper(ch)) { m |= NSEventModifierFlagShift; ch = (unichar)_crb_char_to_lower(ch); }
+            key = ch;
+            break;
+    }
+    if (!key) return NO;
+    NSEventModifierFlags flags = 0;
+    if (m & NSEventModifierFlagCommand) flags |= NSEventModifierFlagControl;
+    if (m & NSEventModifierFlagOption) flags |= NSEventModifierFlagOption;
+    if (m & NSEventModifierFlagShift) flags |= NSEventModifierFlagShift;
+    if (m & NSEventModifierFlagControl) flags |= NSEventModifierFlagCommand;
+    *outKey = key;
+    *outFlags = flags;
+    return YES;
+}
+
+/* A macOS feature with no counterpart here, sent up the responder chain and not answered by the program, or a submenu
+   that has only such items (Services is empty), is left out of the menus. The item stays in its NSMenu, so the indexes
+   programs use to insert items do not change. */
+BOOL _CRMenuItemUnavailable(NSMenuItem *item) {
+    if (item.submenu) {
+        if (item.submenu == NSApp.servicesMenu && item.submenu.numberOfItems == 0) return YES;
+        BOOL anyItem = NO;
+        for (NSMenuItem *sub in item.submenu.itemArray) {
+            if (sub.isSeparatorItem || sub.isHidden) continue;
+            if (!_CRMenuItemUnavailable(sub)) return NO;
+            anyItem = YES;
+        }
+        return anyItem;
+    }
+    if (item.target || !item.action) return NO;
+    static const char *const macOnly[] = {
+        "hide:", "hideOtherApplications:", "unhideAllApplications:", "arrangeInFront:", "pasteAsPlainText:",
+        "showGuessPanel:", "checkSpelling:", "toggleContinuousSpellChecking:", "toggleGrammarChecking:",
+        "toggleAutomaticSpellingCorrection:", "orderFrontSubstitutionsPanel:", "toggleSmartInsertDelete:",
+        "toggleAutomaticQuoteSubstitution:", "toggleAutomaticDashSubstitution:", "toggleAutomaticLinkDetection:",
+        "toggleAutomaticDataDetection:", "toggleAutomaticTextReplacement:", "uppercaseWord:", "lowercaseWord:",
+        "capitalizeWord:", "startSpeaking:", "stopSpeaking:",
+    };
+    const char *name = sel_getName(item.action);
+    for (size_t i = 0; i < sizeof(macOnly) / sizeof(macOnly[0]); i++) {
+        if (strcmp(name, macOnly[i]) == 0) return [NSApp targetForAction:item.action] == nil;
+    }
+    return NO;
+}
+
+/* AppKit asks the target of an item (or whoever answers its action) whether the item is available, and lets it
+   change the item (the title "Hide Sidebar"/"Show Sidebar", the check mark) before the menu is shown */
+void _CRMenuItemValidate(NSMenuItem *item, NSView *contextView) {
+    if (!item.action || item.isSeparatorItem || item.submenu) return;
+    id target = item.target ?: _CRTargetForAction(item.action, contextView);
+    if (target && [target respondsToSelector:@selector(validateMenuItem:)]) {
+        item.enabled = [target validateMenuItem:item] ? YES : NO;
+    }
+}
+
+static NSMenuItem *_cr_find_key_item(NSMenu *menu, CRKey key, NSEventModifierFlags flags) {
+    for (NSMenuItem *item in menu.itemArray) {
+        if (_CRMenuItemUnavailable(item)) continue;
+        if (item.submenu) {
+            NSMenuItem *found = _cr_find_key_item(item.submenu, key, flags);
+            if (found) return found;
+            continue;
+        }
+        CRKey k; NSEventModifierFlags mods;
+        if (!item.action || !_CRMenuItemKey(item, &k, &mods)) continue;
+        if (_crb_key_to_lower(k) == _crb_key_to_lower(key) && mods == flags) return item;
+    }
+    return nil;
+}
+
+/* The window handles the key itself when this gives NO */
+BOOL _CRPerformMenuKeyEquivalent(CRKey key, NSEventModifierFlags flags) {
+    NSMenu *main = NSApp.mainMenu;
+    if (!main) return NO;
+    NSEventModifierFlags want = flags & (NSEventModifierFlagControl | NSEventModifierFlagOption |
+                                         NSEventModifierFlagShift | NSEventModifierFlagCommand);
+    NSMenuItem *item = _cr_find_key_item(main, key, want);
+    if (!item) return NO;
+    _CRMenuItemValidate(item, nil);
+    if (!item.isEnabled) return NO;
+    _CRMenuItemPerform(item, nil);
+    return YES;
+}
+
+/* --- Keys of a window --- */
+
+NSButton *_CRFindKeyButton(NSView *root, NSString *key) {
+    if ([root isKindOfClass:[NSButton class]] && [[(NSButton *)root keyEquivalent] isEqualToString:key]) {
+        return (NSButton *)root;
+    }
+    for (NSView *sub in root.subviews) {
+        NSButton *b = _CRFindKeyButton(sub, key);
+        if (b) return b;
+    }
+    return nil;
+}
+
+@interface NSTextField (CREscape)
+- (BOOL)_cancelUserEditing;
+@end
+
+/* The first object which answers the action: the responder chain from the first responder (the views, their
+   controllers, the window), the window's delegate, its window controller, then the application and its delegate */
+static id _cr_escape_target(NSWindow *window, NSResponder *start, SEL action) {
+    NSResponder *r = start;
+    for (int depth = 0; r && depth < 128; depth++, r = r.nextResponder) {
+        if ([r respondsToSelector:action]) return r;
+    }
+    if ([window respondsToSelector:action]) return window;
+    id delegate = window.delegate;
+    if (delegate && [delegate respondsToSelector:action]) return delegate;
+    NSResponder *controller = window.windowController;
+    if (controller && [controller respondsToSelector:action]) return controller;
+    if ([NSApp respondsToSelector:action]) return NSApp;
+    id appDelegate = NSApp.delegate;
+    if (appDelegate && [appDelegate respondsToSelector:action]) return appDelegate;
+    return nil;
+}
+
+/* Escape without a button for it: AppKit sends cancelOperation:, and when nobody has that, cancel:, along the
+   responder chain. A text field whose text the user changed only gives up its edit. A window with no such handler
+   does nothing (it is not closed). */
+static BOOL _cr_escape_cancel(NSWindow *window, CRViewPeer focus, unsigned keycode, NSEventModifierFlags flags) {
+    NSResponder *start = window.firstResponder;
+    if (start == window) {
+        /* the first responder is not known: the nearest view around the widget with the focus */
+        NSView *v = _crb_focus_view(focus);
+        if (v) start = v;
+    }
+    if ([start isKindOfClass:[NSTextField class]] && [(NSTextField *)start _cancelUserEditing]) return YES;
+    /* a focused view which handles keyDown: itself has the key first */
+    if ([start isKindOfClass:[NSView class]] && _CRViewKeyDown((NSView *)start, CRKeyEscape, keycode, flags)) {
+        return YES;
+    }
+    SEL actions[2] = { @selector(cancelOperation:), NSSelectorFromString(@"cancel:") };
+    for (int i = 0; i < 2; i++) {
+        id target = _cr_escape_target(window, start, actions[i]);
+        if (target) {
+            [target performSelector:actions[i] withObject:window];
+            return YES;
+        }
+    }
+    return NO;
+}
+
+/* Escape presses the button whose key equivalent is Escape (Cancel), Return the default button */
+static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, CRViewPeer focus, CRKey key,
+                                   NSEventModifierFlags flags) {
+    /* local event monitors see the key first (a shortcut field that records the next key pressed) */
+    BOOL modifierOnly = key >= CRKeyShift && key <= CRKeyShiftLock;
+    if (!modifierOnly && _CRRunLocalKeyMonitors(event)) {
+        return YES;
+    }
+    if (flags & (NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagCommand)) {
+        /* Key equivalents of the main menu (Command is Control here). The editing keys stay with a text field or
+           text view that has the focus: they do their own cut, copy, paste, select all and undo. */
+        BOOL editing = _crb_focus_is_editing_text(focus);
+        CRKey lower = _crb_key_to_lower(key);
+        BOOL editingKey = (flags & NSEventModifierFlagControl) &&
+                          !(flags & (NSEventModifierFlagOption | NSEventModifierFlagCommand)) &&
+                          (lower == 'x' || lower == 'c' || lower == 'v' || lower == 'a' || lower == 'z' ||
+                           lower == 'y');
+        if (editing && editingKey) return NO;
+        return _CRPerformMenuKeyEquivalent(key, flags);
+    }
+    /* A key with no Control, Alt or Super runs the main menu item whose key equivalent is that bare key (the program
+       set the mask to 0, as the menus of a media player with single key shortcuts do), as in AppKit, before the view sees the key. Not
+       while text is typed (a text field, a text view) or an open popup has the key, and not the keys which
+       buttons and focus navigation use. */
+    if (!modifierOnly && key != CRKeyEscape && key != CRKeyReturn && key != CRKeyKeypadEnter &&
+        key != CRKeyTab && key != CRKeyBackTab && key != ' ') {
+        if (!_crb_focus_is_typing(focus) && _CRPerformMenuKeyEquivalent(key, flags)) return YES;
+    }
+    NSString *equivalent = nil;
+    if (key == CRKeyEscape) equivalent = @"\033";
+    else if (key == CRKeyReturn || key == CRKeyKeypadEnter) equivalent = @"\r";
+    if (!equivalent) return NO;
+    if (_crb_focus_keeps_key(focus, key == CRKeyEscape)) return NO;
+    NSButton *button = _CRFindKeyButton(window.contentView, equivalent);
+    if (button && button.enabled) {
+        [button performClick:nil];
+        return YES;
+    }
+    if (key == CRKeyEscape) return _cr_escape_cancel(window, focus, (unsigned)event.keyCode, flags);
+    return NO;
+}
+
+/* The key is the current event while the window handles it (monitors, key equivalents, the buttons it presses) */
+BOOL _CRWindowKeyPressed(NSWindow *window, CRViewPeer focus, CRKey key, unsigned keycode, NSEventModifierFlags flags) {
+    NSEvent *ev = _CRMakeKeyEvent(NSEventTypeKeyDown, key, keycode, flags);
+    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
+    BOOL used = _cr_window_key_pressed(window, ev, focus, key, flags);
+    _CRSetCurrentEvent(prevEvent);
+    return used;
+}

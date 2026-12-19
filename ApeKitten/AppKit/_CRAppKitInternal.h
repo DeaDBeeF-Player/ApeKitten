@@ -9,6 +9,8 @@
 #import <AppKit/AppKit.h>
 #import "gtk/_cr_gtk.h"
 #import "gtk/_cr_backend.h"
+#import "gtk/_cr_events_gtk.h"
+#import "_CREvents.h"
 
 extern void _CRGraphicsContextPushCairo(void *cairoCtx, CGFloat height, BOOL flipped);
 extern void _CRGraphicsContextPop(void);
@@ -81,6 +83,9 @@ extern void _CRCellPointerPress(GtkWidget *toplevel, GtkWidget *deepest, guint b
 extern void _CRCellPointerRelease(GtkWidget *toplevel, double x, double y);
 extern BOOL _CRCellKeyPressed(GtkWidget *focus, guint keyval, GdkModifierType state);
 #endif
+
+/* Whether Return on the list of a table edits a cell of the selected row (NSWidgets.m) */
+extern BOOL _CRCellListEditsOnReturn(GtkWidget *list);
 
 /* Gives secondary clicks on a widget which belongs to the view, but has no view of its own (the rows of a table),
    to the view's -rightMouseDown: */
@@ -160,9 +165,6 @@ extern void _CRDebugInstall(void);
 - (void)_setOwningController:(NSViewController *)controller;
 @end
 
-/* Who answers an action with no target; contextView is the view a context menu was opened on, or nil */
-extern id _CRTargetForAction(SEL action, NSView *contextView);
-
 /* The Edit menu's actions (cut:, copy:, paste:, selectAll:, delete:, undo:, redo:) on the text widget of a text field or
    a text view (NSWidgets.m): whether they are available now, and doing them */
 extern BOOL _CRIsEditAction(SEL action);
@@ -175,44 +177,10 @@ extern void _CRPerformEditAction(GtkWidget *widget, SEL action);
 - (BOOL)_crSkipAsFallbackTargetForAction:(SEL)action;
 @end
 
-/* Set by NSResponder's keyDown: when a key press reached the end of the responder chain without being taken. The
-   key handler of an NSView's widget clears it before sending keyDown: and lets GTK run its default handling if set. */
-extern BOOL g_cr_key_down_unhandled;
-/* The same for a mouse down, a secondary mouse down or a scroll wheel event (NSResponder's mouseDown:, rightMouseDown:
-   and scrollWheel: at the end of the chain): nobody in the chain took it. */
-extern BOOL g_cr_mouse_unhandled;
-
-/* Input to views and windows: the NSEvent builders and the dispatch bodies, implemented in NSView.m. The GTK 4
-   callbacks of every view and the GTK 3 router of the toplevel (gtk3/CRInput.m) translate their events and call these.
-   Points are window coordinates, Y up (the content view's origin), buttons the GDK numbers (1 primary, 2 middle, 3
-   secondary). Those which return YES say that a responder took the event (it did not go to the end of the chain). */
-extern NSEventModifierFlags _CRModifierFlagsFromGdk(GdkModifierType state);
-extern NSEvent *_CRMakeKeyEvent(NSEventType type, guint keyval, guint keycode, GdkModifierType state);
+/* Keyboard focus of views (NSView.m); input is dispatched by the functions of _CREvents.h */
 extern BOOL _CRViewAcceptsFocusByItself(NSView *view);
 extern void _CRViewApplyFocusPolicy(NSView *view, GtkWidget *widget);
 extern void _CRGrabViewFocus(GtkWidget *widget);
-extern BOOL _CRViewMouseDown(NSView *view, guint button, int nPress, NSEventModifierFlags flags, NSPoint point);
-extern void _CRViewMouseUp(NSView *view, guint button, int nPress, NSEventModifierFlags flags, NSPoint point);
-extern void _CRViewMouseDragged(NSView *view, NSEventModifierFlags flags, NSPoint point, double dx, double dy);
-/* The same for any button (mouseDragged:, rightMouseDragged:, otherMouseDragged:) */
-extern void _CRViewMouseDraggedButton(NSView *view, guint button, NSEventModifierFlags flags, NSPoint point, double dx, double dy);
-/* The flag a modifier key changes, 0 for another key; the -flagsChanged: of the window's first responder when such a
-   key goes down or up (press) */
-extern NSEventModifierFlags _CRKeyModifierFlag(guint keyval);
-extern void _CRWindowFlagsChanged(NSWindow *window, guint keyval, guint keycode, GdkModifierType state, BOOL press);
-extern BOOL _CRRunLocalKeyMonitors(NSEvent *event);
-extern void _CRViewMouseMoved(NSView *view, NSPoint point);
-extern void _CRViewMouseEntered(NSView *view, NSPoint point);
-extern void _CRViewMouseExited(NSView *view);
-extern BOOL _CRViewScroll(NSView *view, double dx, double dy);
-extern BOOL _CRViewKeyDown(NSView *view, guint keyval, guint keycode, GdkModifierType state);
-extern void _CRViewKeyUp(NSView *view, guint keyval, guint keycode, GdkModifierType state);
-/* The key equivalents, the Escape and Return buttons and the local key monitors of a window; focus is the widget which
-   has the keyboard focus in it. YES: the key is used up. */
-extern BOOL _CRWindowKeyPressed(NSWindow *window, GtkWidget *focus, guint keyval, guint keycode, GdkModifierType state);
-/* A press on the window, which -sendEvent: sees first (point: the window's content, Y up). NO if a window subclass
-   swallowed it (the GTK event is then to be claimed). */
-extern BOOL _CRWindowSendMouseDown(NSWindow *window, guint button, int nPress, NSEventModifierFlags flags, NSPoint point);
 
 /* A toolbar was shown or hidden: the windows that have it update */
 extern void _CRWindowToolbarsChanged(void);
@@ -222,9 +190,6 @@ extern NSWindow *_CRActiveWindow(void);
 
 /* The window which has this one as a sheet (attached or waiting), or nil */
 extern NSWindow *_CRSheetParent(NSWindow *sheetWindow);
-
-/* Last pointer position in window coordinates (updated by NSView input callbacks; offscreen when left) */
-extern NSPoint _CRMouseLocation;
 
 /* --- The pointer shape ---
    -[NSCursor set] says what the pointer looks like (_CRCursorSetSerial counts the calls). The input code of the backend

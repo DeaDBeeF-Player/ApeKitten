@@ -12,190 +12,6 @@
    (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
 #pragma clang diagnostic ignored "-Wobjc-designated-initializers"
 
-/* --- NSEvent & NSResponder --- */
-
-/* Current input device state, as reported by the default seat. */
-static GdkModifierType _cr_device_modifier_state(BOOL pointer) {
-    GdkDisplay *display = gdk_display_get_default();
-    GdkSeat *seat = display ? gdk_display_get_default_seat(display) : NULL;
-    if (!seat) {
-        return (GdkModifierType)0;
-    }
-    GdkDevice *device = pointer ? gdk_seat_get_pointer(seat) : gdk_seat_get_keyboard(seat);
-    return device ? _cr_gtk_device_modifier_state(device) : (GdkModifierType)0;
-}
-
-/* A handler added with +addLocalMonitorForEventsMatchingMask:handler: */
-@interface _CRLocalMonitor : NSObject {
-@public
-    NSEventMask _mask;
-    NSEvent *(^_block)(NSEvent *);
-}
-@end
-@implementation _CRLocalMonitor
-@end
-static NSMutableArray *g_localMonitors;
-
-NSPoint _CRMouseLocation = { -1e6, -1e6 };
-
-/* -[NSApplication currentEvent]: the event whose handler runs now (see _CRAppKitInternal.h) */
-static NSEvent *g_currentEvent;
-
-NSEvent *_CRCurrentEvent(void) { return g_currentEvent; }
-
-NSEvent *_CRSetCurrentEvent(NSEvent *event) {
-    NSEvent *previous = g_currentEvent;
-    g_currentEvent = event;
-    return previous;
-}
-
-@implementation NSEvent
-/* The pointer on the screen, Y up from the bottom of the primary monitor. GTK 4 cannot tell where the pointer is
-   outside of its windows: there it is the last position a view saw (in window coordinates), or far off after the
-   pointer left. */
-+ (NSPoint)mouseLocation {
-    double x, y;
-    GdkRectangle primary;
-    if (_cr_gtk_pointer_on_screen(&x, &y) && _cr_gtk_monitor_geometry(0, &primary, NULL)) {
-        return NSMakePoint(x, (CGFloat)(primary.y + primary.height) - y);
-    }
-    return _CRMouseLocation;
-}
-/* The buttons held, kept from the presses and releases the views get: the pointer device does not always report
-   its buttons (the state read from it is empty during a drag) */
-NSUInteger _CRPressedButtonsMask;
-
-+ (NSUInteger)pressedMouseButtons {
-    GdkModifierType state = _cr_device_modifier_state(YES);
-    NSUInteger buttons = _CRPressedButtonsMask;
-    if (state & GDK_BUTTON1_MASK) buttons |= (1 << 0);
-    if (state & GDK_BUTTON3_MASK) buttons |= (1 << 1); /* right */
-    if (state & GDK_BUTTON2_MASK) buttons |= (1 << 2); /* middle */
-    return buttons;
-}
-+ (NSEventModifierFlags)modifierFlags {
-    GdkModifierType state = _cr_device_modifier_state(NO);
-    NSEventModifierFlags flags = 0;
-    if (state & GDK_SHIFT_MASK) flags |= NSEventModifierFlagShift;
-    if (state & GDK_CONTROL_MASK) flags |= NSEventModifierFlagControl;
-    if (state & GDK_ALT_MASK) flags |= NSEventModifierFlagOption;
-    if (state & GDK_SUPER_MASK) flags |= NSEventModifierFlagCommand;
-    if (state & GDK_LOCK_MASK) flags |= NSEventModifierFlagCapsLock;
-    return flags;
-}
-+ (id)addLocalMonitorForEventsMatchingMask:(NSEventMask)mask handler:(NSEvent *(^)(NSEvent *event))block {
-    _CRLocalMonitor *monitor = [[_CRLocalMonitor alloc] init];
-    monitor->_mask = mask;
-    monitor->_block = [block copy];
-    if (!g_localMonitors) g_localMonitors = [NSMutableArray array];
-    [g_localMonitors addObject:monitor];
-    return monitor;
-}
-+ (void)removeMonitor:(id)eventMonitor {
-    if (eventMonitor) [g_localMonitors removeObject:eventMonitor];
-}
-@end
-
-/* Key presses of a window go through the local monitors first; YES when one of them took the event */
-BOOL _CRRunLocalKeyMonitors(NSEvent *event) {
-    NSEventMask bit = (NSEventMask)1 << event.type;
-    for (_CRLocalMonitor *monitor in [g_localMonitors copy]) {
-        if (!(monitor->_mask & bit) || ![g_localMonitors containsObject:monitor]) continue;
-        if (monitor->_block(event) == nil) return YES;
-    }
-    return NO;
-}
-
-/* Set when a key press reached the end of the responder chain in NSResponder's keyDown: (see _CRView's key handler) */
-BOOL g_cr_key_down_unhandled = NO;
-/* The same for mouseDown:, rightMouseDown: and scrollWheel: (GTK 3 lets the native widgets have what nobody took) */
-BOOL g_cr_mouse_unhandled = NO;
-
-@implementation NSResponder
-
-- (BOOL)acceptsFirstResponder { return YES; }
-- (BOOL)becomeFirstResponder { return YES; }
-- (BOOL)resignFirstResponder { return YES; }
-
-- (void)mouseDown:(NSEvent *)event {
-    NSResponder *next = self.nextResponder;
-    if (next) [next mouseDown:event];
-    else g_cr_mouse_unhandled = YES;
-}
-- (void)mouseUp:(NSEvent *)event {
-    NSResponder *next = self.nextResponder;
-    if (next) [next mouseUp:event];
-}
-- (void)mouseDragged:(NSEvent *)event {
-    NSResponder *next = self.nextResponder;
-    if (next) [next mouseDragged:event];
-}
-- (void)mouseMoved:(NSEvent *)event {
-    NSResponder *next = self.nextResponder;
-    if (next) [next mouseMoved:event];
-}
-- (void)mouseEntered:(NSEvent *)event {
-    NSResponder *next = self.nextResponder;
-    if (next) [next mouseEntered:event];
-}
-- (void)mouseExited:(NSEvent *)event {
-    NSResponder *next = self.nextResponder;
-    if (next) [next mouseExited:event];
-}
-- (void)rightMouseDown:(NSEvent *)event {
-    NSResponder *next = self.nextResponder;
-    if (next) [next rightMouseDown:event];
-    else g_cr_mouse_unhandled = YES;
-}
-- (void)rightMouseUp:(NSEvent *)event {
-    NSResponder *next = self.nextResponder;
-    if (next) [next rightMouseUp:event];
-}
-- (void)rightMouseDragged:(NSEvent *)event {
-    NSResponder *next = self.nextResponder;
-    if (next) [next rightMouseDragged:event];
-}
-- (void)otherMouseDown:(NSEvent *)event {
-    NSResponder *next = self.nextResponder;
-    if (next) [next otherMouseDown:event];
-    else g_cr_mouse_unhandled = YES;
-}
-- (void)otherMouseUp:(NSEvent *)event {
-    NSResponder *next = self.nextResponder;
-    if (next) [next otherMouseUp:event];
-}
-- (void)otherMouseDragged:(NSEvent *)event {
-    NSResponder *next = self.nextResponder;
-    if (next) [next otherMouseDragged:event];
-}
-- (void)flagsChanged:(NSEvent *)event {
-    NSResponder *next = self.nextResponder;
-    if (next) [next flagsChanged:event];
-}
-- (void)scrollWheel:(NSEvent *)event {
-    NSResponder *next = self.nextResponder;
-    if (next) [next scrollWheel:event];
-    else g_cr_mouse_unhandled = YES;
-}
-- (void)keyDown:(NSEvent *)event {
-    NSResponder *next = self.nextResponder;
-    if (next) {
-        [next keyDown:event];
-    }
-    else {
-        /* Nobody in the chain took the key: the GTK widget that delivered it should run its default handling (focus
-           navigation, activation) as AppKit would hand the key on to the system. A keyDown: that does not call
-           super, or whose chain ends in a responder that does something with the key, consumes it. */
-        g_cr_key_down_unhandled = YES;
-    }
-}
-- (void)keyUp:(NSEvent *)event {
-    NSResponder *next = self.nextResponder;
-    if (next) [next keyUp:event];
-}
-
-@end
-
 /* --- NSButton (GTK4 GtkButton / GtkCheckButton) --- */
 
 static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
@@ -543,7 +359,7 @@ extern void _CRMenuBarsNeedRebuild(void); /* NSView.m: rebuilds the menu bar of 
         _enabled = YES;
         _title = @"";
         _keyEquivalent = @"";
-        /* AppKit's default: an item with a key equivalent is Command+key (Control here, see _cr_item_accel); a
+        /* AppKit's default: an item with a key equivalent is Command+key (Control here, see _CRMenuItemKey); a
            program that wants the bare key sets the mask to 0 */
         _keyEquivalentModifierMask = NSEventModifierFlagCommand;
     }
@@ -580,147 +396,17 @@ static NSView *_cr_menu_context_view(GSimpleActionGroup *group) {
     return group ? (__bridge NSView *)g_object_get_data(G_OBJECT(group), "cr-context-view") : nil;
 }
 
-static void _cr_menu_item_perform(NSMenuItem *item, NSView *contextView) {
-    id target = item.target;
-    SEL sel = item.action;
-    if (!target && sel) {
-        /* No target: whoever in the responder chain can do it */
-        id receiver = _CRTargetForAction(sel, contextView);
-        if (receiver) [NSApp sendAction:sel to:receiver from:item];
-        return;
-    }
-    if (target && sel) {
-        IMP imp = class_getMethodImplementation(object_getClass(target), sel);
-        if (imp) {
-            ((void (*)(id, SEL, id))(void *)imp)(target, sel, item);
-        }
-    }
-}
-
 static void _cr_menu_action_activate_cb(GSimpleAction *action, GVariant *param, gpointer user_data) {
     (void)param;
     GSimpleActionGroup *group = g_object_get_data(G_OBJECT(action), "cr-group");
-    _cr_menu_item_perform((__bridge NSMenuItem *)user_data, _cr_menu_context_view(group));
+    _CRMenuItemPerform((__bridge NSMenuItem *)user_data, _cr_menu_context_view(group));
 }
 
-/* Key equivalents: Command is the Control key here (as on other Linux programs), Option is Alt, and the Control
-   key of the Mac, which has no Linux counterpart, is Super. Returns the key and modifiers of the item in GTK's terms. */
-static BOOL _cr_item_accel(NSMenuItem *item, guint *outKey, GdkModifierType *outMods) {
-    NSString *k = item.keyEquivalent;
-    if (k.length == 0) return NO;
-    NSUInteger m = item.keyEquivalentModifierMask;
-    unichar ch = [k characterAtIndex:0];
-    guint key = 0;
-    switch (ch) {
-        case '\r': case 3: key = GDK_KEY_Return; break;
-        case '\033': key = GDK_KEY_Escape; break;
-        case '\t': key = GDK_KEY_Tab; break;
-        case 0x7f: key = GDK_KEY_BackSpace; break;
-        case 0xF700: key = GDK_KEY_Up; break;
-        case 0xF701: key = GDK_KEY_Down; break;
-        case 0xF702: key = GDK_KEY_Left; break;
-        case 0xF703: key = GDK_KEY_Right; break;
-        case 0xF728: key = GDK_KEY_Delete; break;
-        case 0xF729: key = GDK_KEY_Home; break;
-        case 0xF72B: key = GDK_KEY_End; break;
-        case 0xF72C: key = GDK_KEY_Page_Up; break;
-        case 0xF72D: key = GDK_KEY_Page_Down; break;
-        default:
-            if (ch >= 0xF704 && ch <= 0xF70F) { key = GDK_KEY_F1 + (ch - 0xF704); break; }
-            if (g_unichar_isupper(ch)) { m |= NSEventModifierFlagShift; ch = (unichar)g_unichar_tolower(ch); }
-            key = gdk_unicode_to_keyval(ch);
-            break;
-    }
-    if (!key) return NO;
-    GdkModifierType mods = 0;
-    if (m & NSEventModifierFlagCommand) mods |= GDK_CONTROL_MASK;
-    if (m & NSEventModifierFlagOption) mods |= GDK_ALT_MASK;
-    if (m & NSEventModifierFlagShift) mods |= GDK_SHIFT_MASK;
-    if (m & NSEventModifierFlagControl) mods |= GDK_SUPER_MASK;
-    *outKey = key;
-    *outMods = mods;
-    return YES;
-}
-
+/* The accelerator GTK shows for an item's key equivalent (_CRMenuItemKey), NULL if it has none */
 static char *_cr_item_accel_name(NSMenuItem *item) {
-    guint key; GdkModifierType mods;
-    if (!_cr_item_accel(item, &key, &mods)) return NULL;
-    return gtk_accelerator_name(key, mods);
-}
-
-@interface NSObject (CRMenuValidation)
-- (BOOL)validateMenuItem:(NSMenuItem *)menuItem;
-@end
-
-static void _cr_validate_menu_item(NSMenuItem *item, NSView *contextView);
-
-/* Whether an item is left out of the menus here: a macOS feature with no counterpart, sent up the responder chain
-   and not answered by the program, or a submenu that has only such items (Services is empty). The item stays in
-   its NSMenu, so the indexes programs use to insert items do not change. */
-static BOOL _cr_menu_item_unavailable(NSMenuItem *item) {
-    if (item.submenu) {
-        if (item.submenu == NSApp.servicesMenu && item.submenu.numberOfItems == 0) return YES;
-        BOOL anyItem = NO;
-        for (NSMenuItem *sub in item.submenu.itemArray) {
-            if (sub.isSeparatorItem || sub.isHidden) continue;
-            if (!_cr_menu_item_unavailable(sub)) return NO;
-            anyItem = YES;
-        }
-        return anyItem;
-    }
-    if (item.target || !item.action) return NO;
-    static const char *const macOnly[] = {
-        "hide:", "hideOtherApplications:", "unhideAllApplications:", "arrangeInFront:", "pasteAsPlainText:",
-        "showGuessPanel:", "checkSpelling:", "toggleContinuousSpellChecking:", "toggleGrammarChecking:",
-        "toggleAutomaticSpellingCorrection:", "orderFrontSubstitutionsPanel:", "toggleSmartInsertDelete:",
-        "toggleAutomaticQuoteSubstitution:", "toggleAutomaticDashSubstitution:", "toggleAutomaticLinkDetection:",
-        "toggleAutomaticDataDetection:", "toggleAutomaticTextReplacement:", "uppercaseWord:", "lowercaseWord:",
-        "capitalizeWord:", "startSpeaking:", "stopSpeaking:",
-    };
-    const char *name = sel_getName(item.action);
-    for (size_t i = 0; i < G_N_ELEMENTS(macOnly); i++) {
-        if (strcmp(name, macOnly[i]) == 0) return [NSApp targetForAction:item.action] == nil;
-    }
-    return NO;
-}
-
-static NSMenuItem *_cr_find_key_item(NSMenu *menu, guint key, GdkModifierType state) {
-    for (NSMenuItem *item in menu.itemArray) {
-        if (_cr_menu_item_unavailable(item)) continue;
-        if (item.submenu) {
-            NSMenuItem *found = _cr_find_key_item(item.submenu, key, state);
-            if (found) return found;
-            continue;
-        }
-        guint k; GdkModifierType mods;
-        if (!item.action || !_cr_item_accel(item, &k, &mods)) continue;
-        if (gdk_keyval_to_lower(k) == gdk_keyval_to_lower(key) && mods == state) return item;
-    }
-    return nil;
-}
-
-/* A key press with Control, Alt or Super: performs the main menu item that has that key equivalent. Gives NO
-   if there is none or it is not available, so the window handles the key itself. */
-BOOL _CRPerformMenuKeyEquivalent(guint keyval, guint state) {
-    NSMenu *main = NSApp.mainMenu;
-    if (!main) return NO;
-    GdkModifierType want = (GdkModifierType)(state & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SHIFT_MASK | GDK_SUPER_MASK));
-    NSMenuItem *item = _cr_find_key_item(main, keyval, want);
-    if (!item) return NO;
-    _cr_validate_menu_item(item, nil);
-    if (!item.isEnabled) return NO;
-    _cr_menu_item_perform(item, nil);
-    return YES;
-}
-
-/* AppKit asks the target of an item (or whoever answers its action) whether the item is available, and lets it
-   change the item (the title "Hide Sidebar"/"Show Sidebar", the check mark) before the menu is shown */
-static void _cr_validate_menu_item(NSMenuItem *item, NSView *contextView) {
-    if (!item.action || item.isSeparatorItem || item.submenu) return;
-    id target = item.target ?: _CRTargetForAction(item.action, contextView);
-    if (target && [target respondsToSelector:@selector(validateMenuItem:)]) {
-        item.enabled = [target validateMenuItem:item] ? YES : NO;
-    }
+    CRKey key; NSEventModifierFlags flags;
+    if (!_CRMenuItemKey(item, &key, &flags)) return NULL;
+    return gtk_accelerator_name(_CRGdkKeyvalFromKey(key), _CRGdkStateFromModifierFlags(flags));
 }
 
 /* What was put into the GMenu for an item, to bring it up to date before a menu is shown */
@@ -828,7 +514,7 @@ static void _cr_menu_refresh_group(GSimpleActionGroup *group) {
         for (guint i = 0; i < entries->len; i++) {
             _CRMenuEntry *e = &g_array_index(entries, _CRMenuEntry, i);
             NSMenuItem *item = (__bridge NSMenuItem *)e->item;
-            _cr_validate_menu_item(item, _cr_menu_context_view(group));
+            _CRMenuItemValidate(item, _cr_menu_context_view(group));
             BOOL checked = (item.state != NSControlStateValueOff);
             if (checked != e->checked) {
                 e->action = _cr_menu_make_action(group, e->actName, item, checked);
@@ -889,7 +575,7 @@ static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *coun
     NSArray<NSMenuItem *> *items = menu.itemArray;
     for (NSUInteger i = 0; i < items.count; i++) {
         NSMenuItem *item = items[i];
-        if (item.isHidden || _cr_menu_item_unavailable(item)) continue;
+        if (item.isHidden || _CRMenuItemUnavailable(item)) continue;
         if (item.isSeparatorItem) {
             if (g_menu_model_get_n_items(G_MENU_MODEL(section)) > 0) {
                 g_menu_append_section(gmenu, NULL, G_MENU_MODEL(section));
@@ -911,7 +597,7 @@ static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *coun
             int idx = (*counter)++;
             snprintf(actName, sizeof(actName), "item%d", idx);
             snprintf(fullAct, sizeof(fullAct), "cr.%s", actName);
-            _cr_validate_menu_item(item, _cr_menu_context_view(group));
+            _CRMenuItemValidate(item, _cr_menu_context_view(group));
             BOOL checked = (item.state != NSControlStateValueOff);
             GSimpleAction *act = _cr_menu_make_action(group, actName, item, checked);
             char *accel = _cr_item_accel_name(item);

@@ -228,34 +228,6 @@ typedef enum {
 
 @end
 
-/* The characters of a function key (arrows, Page Up, Delete...) are one UTF-16 unit in the private use area, 0xF700
-   and up. ApeKitten's NSString counts bytes, so such a string would be 3 long with 0xEF as its first character, and a
-   program checking `characters.length == 1` and `characterAtIndex:0` (as the playlist's keyDown: does) would ignore
-   the key. This string reports the single unit AppKit does. */
-@interface _CRKeyString : NSString {
-    NSString *_utf8Text;
-    unichar _unit;
-}
-- (instancetype)initWithUnit:(unichar)unit;
-@end
-
-@implementation _CRKeyString
-- (instancetype)initWithUnit:(unichar)unit {
-    self = [super init];
-    if (self) {
-        char utf8[8] = {0};
-        gint n = g_unichar_to_utf8((gunichar)unit, utf8);
-        utf8[n] = '\0';
-        _utf8Text = [NSString stringWithUTF8String:utf8];
-        _unit = unit;
-    }
-    return self;
-}
-- (const char *)UTF8String { return [_utf8Text UTF8String]; }
-- (NSUInteger)length { return 1; }
-- (unichar)characterAtIndex:(NSUInteger)index { return index == 0 ? _unit : 0; }
-@end
-
 /* --- NSView (a layout widget by default: _CRAutoLayoutGtkWidget, whose type is in gtk3/ or gtk4/CRViewWidget.m) --- */
 
 static BOOL _cr_widget_is_view_container(GtkWidget *w) {
@@ -371,396 +343,10 @@ void _CRDisconnectWidgetTreeSignals(GtkWidget *widget, gpointer data) {
     }
 }
 
-/* Event tracking. A mouseDown: may run its own loop with -[NSWindow nextEventMatchingMask:] until the button
-   goes up. While such a loop runs, the mouse events that GTK delivers are queued for it instead of being sent
-   to the views, and the loop runs the GLib main context until a matching event shows up. */
-static NSMutableArray<NSEvent *> *g_trackingQueue;
-static int g_trackingDepth;
-
-static BOOL _cr_queue_if_tracking(NSEvent *ev) {
-    if (g_trackingDepth <= 0) return NO;
-    if (!g_trackingQueue) g_trackingQueue = [NSMutableArray array];
-    if (g_trackingQueue.count > 512) [g_trackingQueue removeObjectAtIndex:0];
-    [g_trackingQueue addObject:ev];
-    return YES;
-}
-
-/* Called around the delivery of a mouse down, so everything the user does until mouseDown: returns is queued */
-static void _cr_tracking_begin(void) { g_trackingDepth++; }
-static void _cr_tracking_end(void) {
-    if (--g_trackingDepth == 0) {
-        [g_trackingQueue removeAllObjects]; /* what the loop did not ask for is dropped, like AppKit's */
-    }
-}
-
-NSEvent *_CRNextEventMatchingMask(NSEventMask mask) {
-    BOOL ownScope = g_trackingDepth == 0; /* called outside of a mouse down: queue events for this call only */
-    if (ownScope) _cr_tracking_begin();
-    NSEvent *found = nil;
-    GMainContext *ctx = g_main_context_default();
-    if (getenv("APEKITTEN_DEBUG_EVENTS")) {
-        fprintf(stderr, "[events] nextEventMatchingMask:0x%lx waiting (depth %d, queued %lu)\n",
-                (unsigned long)mask, g_trackingDepth, (unsigned long)g_trackingQueue.count);
-    }
-    while (!found) {
-        for (NSUInteger i = 0; i < g_trackingQueue.count; i++) {
-            NSEvent *e = g_trackingQueue[i];
-            if (mask & (1UL << (NSUInteger)e.type)) {
-                found = e;
-                [g_trackingQueue removeObjectAtIndex:i];
-                break;
-            }
-        }
-        if (found) break;
-        /* Like AppKit (which waits until the distant future), keep waiting: an iteration that dispatched nothing
-           (a wake-up of some other source) is not a reason to return without an event */
-        g_main_context_iteration(ctx, TRUE);
-    }
-    if (ownScope) _cr_tracking_end();
-    /* the event a tracking loop got is the current one until the handler it runs in returns (which puts the
-       event of the press back) */
-    else if (found) _CRSetCurrentEvent(found);
-    if (getenv("APEKITTEN_DEBUG_EVENTS")) {
-        fprintf(stderr, "[events] nextEventMatchingMask:0x%lx -> %s\n", (unsigned long)mask,
-                found ? [[NSString stringWithFormat:@"type %ld at %.0f,%.0f", (long)found.type,
-                          found.locationInWindow.x, found.locationInWindow.y] UTF8String] : "nil");
-    }
-    return found;
-}
-
-/* --- Input to views ---
-   The NSEvent builders and the dispatch bodies in this section are the same for both backends. The GTK 4 callbacks
-   (per-view controllers, below) and the GTK 3 input router of the toplevel (gtk3/CRInput.m; a windowless GTK 3 widget
-   gets no events, so there is one router per window instead) only translate their GTK events and call these. */
-
-/* GDK numbers the buttons 1 (primary), 2 (middle), 3 (secondary), 8 (back), 9 (forward); AppKit 0 (left), 1 (right),
-   2 (other, middle), 3, 4, ... (the buttons which follow). 4 to 7 are the wheel in GDK and never come here. */
-static NSInteger _cr_button_number(guint gdkButton) {
-    switch (gdkButton) {
-        case 1: return 0;
-        case 3: return 1;
-        case 2: return 2;
-        default: return gdkButton >= 8 ? (NSInteger)gdkButton - 5 : 2;
-    }
-}
-
-/* The modifier keys of a GDK state */
-NSEventModifierFlags _CRModifierFlagsFromGdk(GdkModifierType state) {
-    NSEventModifierFlags flags = 0;
-    if (state & GDK_SHIFT_MASK) flags |= NSEventModifierFlagShift;
-    if (state & GDK_CONTROL_MASK) flags |= NSEventModifierFlagControl;
-    if (state & GDK_ALT_MASK) flags |= NSEventModifierFlagOption;
-    if (state & GDK_SUPER_MASK) flags |= NSEventModifierFlagCommand;
-    if (state & GDK_LOCK_MASK) flags |= NSEventModifierFlagCapsLock;
-    return flags;
-}
-
-extern NSUInteger _CRPressedButtonsMask;
-
-/* The bit of a button in +[NSEvent pressedMouseButtons]: the AppKit button number */
-static NSUInteger _cr_button_bit(guint btn) {
-    NSInteger n = _cr_button_number(btn);
-    return n < 32 ? ((NSUInteger)1 << n) : 0;
-}
-
-/* The press of a button other than the left and the right one which has not been released yet, for the GTK 4 motion
-   callback (it has no drag gesture for these buttons) */
-static __weak NSView *g_otherPressView;
-static guint g_otherPressButton;
-static NSPoint g_otherPressPoint;
-
-/* A button went down on a view (point: window coordinates, Y up). YES if some responder took the press (a mouseDown:
-   which does not hand it on to super), NO if it went through the whole chain: GTK 3 lets the native widgets have a
-   press nobody took. */
-BOOL _CRViewMouseDown(NSView *view, guint btn, int nPress, NSEventModifierFlags flags, NSPoint point) {
-    NSEvent *ev = [[NSEvent alloc] init];
-    _CRPressedButtonsMask |= _cr_button_bit(btn);
-    ev.window = view.window;
-    ev.clickCount = (NSInteger)nPress;
-    ev.buttonNumber = _cr_button_number(btn);
-    ev.modifierFlags = flags;
-    ev.locationInWindow = point;
-    _CRMouseLocation = ev.locationInWindow;
-    if (getenv("APEKITTEN_DEBUG_EVENTS")) {
-        fprintf(stderr, "[events] press button %u clicks %d modifiers 0x%lx on %s at %.0f,%.0f%s\n", btn, nPress,
-                (unsigned long)ev.modifierFlags,
-                class_getName(object_getClass(view)), ev.locationInWindow.x, ev.locationInWindow.y,
-                ([view isKindOfClass:[NSControl class]] && ![(NSControl *)view isEnabled]) ? " (disabled)" : "");
-    }
-    g_cr_mouse_unhandled = NO;
-    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
-    if (btn == 3) {
-        ev.type = NSEventTypeRightMouseDown;
-        g_otherPressView = view;
-        g_otherPressButton = btn;
-        g_otherPressPoint = point;
-        [view rightMouseDown:ev];
-    } else if (btn == 1) {
-        ev.type = NSEventTypeLeftMouseDown;
-        _cr_tracking_begin();
-        [view mouseDown:ev];
-        _cr_tracking_end();
-    } else {
-        /* the middle and the side buttons are the "other" buttons of AppKit: otherMouseDown:, not mouseDown: */
-        ev.type = NSEventTypeOtherMouseDown;
-        g_otherPressView = view;
-        g_otherPressButton = btn;
-        g_otherPressPoint = point;
-        [view otherMouseDown:ev];
-    }
-    _CRSetCurrentEvent(prevEvent);
-    BOOL unhandled = g_cr_mouse_unhandled;
-    g_cr_mouse_unhandled = NO;
-    return !unhandled;
-}
-
-void _CRViewMouseUp(NSView *view, guint btn, int nPress, NSEventModifierFlags flags, NSPoint point) {
-    NSEvent *ev = [[NSEvent alloc] init];
-    _CRPressedButtonsMask &= ~_cr_button_bit(btn);
-    ev.window = view.window;
-    ev.clickCount = (NSInteger)nPress;
-    ev.buttonNumber = _cr_button_number(btn);
-    ev.modifierFlags = flags;
-    ev.locationInWindow = point;
-    _CRMouseLocation = ev.locationInWindow;
-    if (btn == 3) {
-        ev.type = NSEventTypeRightMouseUp;
-        if (g_otherPressButton == btn) {
-            g_otherPressView = nil;
-            g_otherPressButton = 0;
-        }
-        NSEvent *prevEvent = _CRSetCurrentEvent(ev);
-        [view rightMouseUp:ev];
-        _CRSetCurrentEvent(prevEvent);
-    } else if (btn != 1) {
-        ev.type = NSEventTypeOtherMouseUp;
-        if (g_otherPressButton == btn) {
-            g_otherPressView = nil;
-            g_otherPressButton = 0;
-        }
-        NSEvent *prevEvent = _CRSetCurrentEvent(ev);
-        [view otherMouseUp:ev];
-        _CRSetCurrentEvent(prevEvent);
-    } else {
-        ev.type = NSEventTypeLeftMouseUp;
-        if (_cr_queue_if_tracking(ev)) return;
-        NSEvent *prevEvent = _CRSetCurrentEvent(ev);
-        [view mouseUp:ev];
-        _CRSetCurrentEvent(prevEvent);
-    }
-}
-
-/* The pointer moved with a button down (delta: since the last drag event). btn is the GDK button: the left one gives
-   mouseDragged:, the right one rightMouseDragged:, the others otherMouseDragged:. */
-void _CRViewMouseDraggedButton(NSView *view, guint btn, NSEventModifierFlags flags, NSPoint point, double dx, double dy) {
-    NSEvent *ev = [[NSEvent alloc] init];
-    ev.window = view.window;
-    ev.type = btn == 3 ? NSEventTypeRightMouseDragged : btn == 1 ? NSEventTypeLeftMouseDragged : NSEventTypeOtherMouseDragged;
-    ev.buttonNumber = _cr_button_number(btn);
-    ev.modifierFlags = flags;
-    ev.locationInWindow = point;
-    _CRMouseLocation = ev.locationInWindow;
-    ev.deltaX = dx;
-    ev.deltaY = dy;
-    if (btn == 1) {
-        if (_cr_queue_if_tracking(ev)) return;
-    }
-    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
-    if (btn == 3) [view rightMouseDragged:ev];
-    else if (btn == 1) [view mouseDragged:ev];
-    else [view otherMouseDragged:ev];
-    _CRSetCurrentEvent(prevEvent);
-}
-
-void _CRViewMouseDragged(NSView *view, NSEventModifierFlags flags, NSPoint point, double dx, double dy) {
-    _CRViewMouseDraggedButton(view, 1, flags, point, dx, dy);
-}
-
-/* The pointer moved over the view, no button down; also tells the owners of the view's tracking areas */
-void _CRViewMouseMoved(NSView *view, NSPoint point) {
-    NSEvent *ev = [[NSEvent alloc] init];
-    ev.window = view.window;
-    ev.type = NSEventTypeMouseMoved;
-    ev.locationInWindow = point;
-    _CRMouseLocation = ev.locationInWindow;
-    if (_cr_queue_if_tracking(ev)) return;
-    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
-    [view mouseMoved:ev];
-    for (NSTrackingArea *area in [view->_trackingAreas copy]) {
-        if ((area.options & NSTrackingMouseMoved) && area.owner && area.owner != view &&
-            [area.owner respondsToSelector:@selector(mouseMoved:)]) {
-            [area.owner mouseMoved:ev];
-        }
-    }
-    _CRSetCurrentEvent(prevEvent);
-}
-
-void _CRViewMouseEntered(NSView *view, NSPoint point) {
-    NSEvent *ev = [[NSEvent alloc] init];
-    ev.window = view.window;
-    ev.type = NSEventTypeMouseEntered;
-    ev.locationInWindow = point;
-    _CRMouseLocation = ev.locationInWindow;
-    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
-    [view mouseEntered:ev];
-    for (NSTrackingArea *area in [view->_trackingAreas copy]) {
-        if ((area.options & NSTrackingMouseEnteredAndExited) && area.owner && area.owner != view &&
-            [area.owner respondsToSelector:@selector(mouseEntered:)]) {
-            [area.owner mouseEntered:ev];
-        }
-    }
-    _CRSetCurrentEvent(prevEvent);
-}
-
-void _CRViewMouseExited(NSView *view) {
-    _CRMouseLocation = NSMakePoint(-1e6, -1e6);
-    NSEvent *ev = [[NSEvent alloc] init];
-    ev.window = view.window;
-    ev.type = NSEventTypeMouseExited;
-    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
-    [view mouseExited:ev];
-    for (NSTrackingArea *area in [view->_trackingAreas copy]) {
-        if ((area.options & NSTrackingMouseEnteredAndExited) && area.owner && area.owner != view &&
-            [area.owner respondsToSelector:@selector(mouseExited:)]) {
-            [area.owner mouseExited:ev];
-        }
-    }
-    _CRSetCurrentEvent(prevEvent);
-}
-
-/* The wheel: GTK reports scrolling up as a negative delta; AppKit's scrollingDeltaY is positive for up (and for
-   left). YES if some responder took it (see _CRViewMouseDown). */
-BOOL _CRViewScroll(NSView *view, double dx, double dy) {
-    NSEvent *ev = [[NSEvent alloc] init];
-    ev.type = NSEventTypeScrollWheel;
-    ev.scrollingDeltaX = -dx;
-    ev.scrollingDeltaY = -dy;
-    ev.deltaX = -dx;
-    ev.deltaY = -dy;
-    g_cr_mouse_unhandled = NO;
-    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
-    [view scrollWheel:ev];
-    _CRSetCurrentEvent(prevEvent);
-    BOOL unhandled = g_cr_mouse_unhandled;
-    g_cr_mouse_unhandled = NO;
-    return !unhandled;
-}
-
-/* The modifier flag a key changes when it is pressed or released alone (Shift, Control, Alt and AltGr as Option, Super
-   as Command, Caps Lock), 0 for any other key */
-NSEventModifierFlags _CRKeyModifierFlag(guint keyval) {
-    switch (keyval) {
-        case GDK_KEY_Shift_L: case GDK_KEY_Shift_R: return NSEventModifierFlagShift;
-        case GDK_KEY_Control_L: case GDK_KEY_Control_R: return NSEventModifierFlagControl;
-        case GDK_KEY_Alt_L: case GDK_KEY_Alt_R: case GDK_KEY_Meta_L: case GDK_KEY_Meta_R:
-        case GDK_KEY_ISO_Level3_Shift: return NSEventModifierFlagOption;
-        case GDK_KEY_Super_L: case GDK_KEY_Super_R: case GDK_KEY_Hyper_L: case GDK_KEY_Hyper_R:
-            return NSEventModifierFlagCommand;
-        case GDK_KEY_Caps_Lock: return NSEventModifierFlagCapsLock;
-        default: return 0;
-    }
-}
-
-/* A modifier key went down or up alone: -flagsChanged: of the window's first responder, with the modifier flags as they
-   are after the key (the state of a GDK key event is the one before it). Caps Lock is a toggle: the press changes it,
-   its release is no change. Local event monitors for NSEventMaskFlagsChanged see it first. */
-void _CRWindowFlagsChanged(NSWindow *window, guint keyval, guint keycode, GdkModifierType state, BOOL press) {
-    NSEventModifierFlags bit = _CRKeyModifierFlag(keyval);
-    if (!bit || !window) return;
-    NSEventModifierFlags flags = _CRModifierFlagsFromGdk(state);
-    if (bit == NSEventModifierFlagCapsLock) {
-        if (!press) return;
-        flags ^= bit;
-    } else if (press) {
-        flags |= bit;
-    } else {
-        flags &= ~bit;
-    }
-    NSEvent *ev = [[NSEvent alloc] init];
-    ev.type = NSEventTypeFlagsChanged;
-    ev.window = window;
-    ev.keyCode = (unsigned short)keycode;
-    ev.modifierFlags = flags;
-    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
-    if (!_CRRunLocalKeyMonitors(ev)) [window.firstResponder flagsChanged:ev];
-    _CRSetCurrentEvent(prevEvent);
-}
-
-NSEvent *_CRMakeKeyEvent(NSEventType type, guint keyval, guint keycode, GdkModifierType state) {
-    NSEvent *ev = [[NSEvent alloc] init];
-    ev.type = type;
-    ev.keyCode = (unsigned short)keycode;
-    ev.modifierFlags = _CRModifierFlagsFromGdk(state);
-    guint32 uc = gdk_keyval_to_unicode(keyval);
-    if (uc > 0 && uc < 128) {
-        char buf[2] = { (char)uc, '\0' };
-        ev.characters = [NSString stringWithUTF8String:buf];
-    } else {
-        ev.characters = @"";
-    }
-    /* the keys AppKit gives as private characters or controls */
-    unichar special = 0;
-    switch (keyval) {
-    case GDK_KEY_Return: case GDK_KEY_KP_Enter: special = 0x0d; break;
-    case GDK_KEY_Escape: special = 0x1b; break;
-    case GDK_KEY_BackSpace: special = 0x7f; break;
-    case GDK_KEY_Tab: special = 0x09; break;
-    case GDK_KEY_Delete: special = 63272; break;
-    case GDK_KEY_Page_Up: special = 63276; break;
-    case GDK_KEY_Page_Down: special = 63277; break;
-    case GDK_KEY_Home: special = 63273; break;
-    case GDK_KEY_End: special = 63275; break;
-    case GDK_KEY_Up: special = 63232; break;
-    case GDK_KEY_Down: special = 63233; break;
-    case GDK_KEY_Left: special = 63234; break;
-    case GDK_KEY_Right: special = 63235; break;
-    default: break;
-    }
-    if (special) {
-        ev.characters = special >= 0xF700 ? [[_CRKeyString alloc] initWithUnit:special]
-                                          : [NSString stringWithFormat:@"%c", (char)special];
-        ev.charactersIgnoringModifiers = ev.characters;
-    } else {
-        /* the character of the key without Shift (letters lower case) */
-        guint32 lower = gdk_keyval_to_unicode(gdk_keyval_to_lower(keyval));
-        if (lower > 0 && lower < 128) {
-            char buf[2] = { (char)lower, '\0' };
-            ev.charactersIgnoringModifiers = [NSString stringWithUTF8String:buf];
-        } else {
-            ev.charactersIgnoringModifiers = ev.characters;
-        }
-    }
-    return ev;
-}
-
-/* A key went down for the view which has the keyboard focus. As in AppKit, a keyDown: that does not hand the event on
-   (to super or the next responder) consumes it (YES: GTK must not handle the key any more); one that does, with
-   nobody taking it, leaves it to GTK's default handling: focus navigation with Tab and the arrows, the default
-   button, and so on (NO). */
-BOOL _CRViewKeyDown(NSView *view, guint keyval, guint keycode, GdkModifierType state) {
-    /* a modifier key alone is no key down in AppKit: it is flagsChanged: (see _CRWindowFlagsChanged), which GTK still
-       gets to see */
-    if (_CRKeyModifierFlag(keyval) != 0) return NO;
-    g_cr_key_down_unhandled = NO;
-    NSEvent *ev = _CRMakeKeyEvent(NSEventTypeKeyDown, keyval, keycode, state);
-    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
-    [view keyDown:ev];
-    _CRSetCurrentEvent(prevEvent);
-    BOOL unhandled = g_cr_key_down_unhandled;
-    g_cr_key_down_unhandled = NO;
-    return !unhandled;
-}
-
-void _CRViewKeyUp(NSView *view, guint keyval, guint keycode, GdkModifierType state) {
-    if (_CRKeyModifierFlag(keyval) != 0) return;
-    NSEvent *ev = _CRMakeKeyEvent(NSEventTypeKeyUp, keyval, keycode, state);
-    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
-    [view keyUp:ev];
-    _CRSetCurrentEvent(prevEvent);
-}
-
 #if CR_GTK == 4
-/* Input to views, GTK 4: per-view controllers and their callbacks. */
+/* Input to views, GTK 4: per-view controllers and their callbacks, which translate the GTK events and call the shared
+   dispatch functions (_CREvents.h). The GTK 3 input router of the toplevel (gtk3/CRInput.m; a windowless GTK 3 widget
+   gets no events, so there is one router per window instead) does the same. */
 
 /* The modifier keys held for the event a gesture is handling */
 static NSEventModifierFlags _cr_gesture_modifiers(GtkGesture *gesture) {
@@ -812,18 +398,10 @@ static void _cr_forwarded_secondary_pressed_cb(GtkGestureClick *gesture, int n_p
     GtkWidget *source = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
     graphene_point_t in = GRAPHENE_POINT_INIT((float)x, (float)y), out;
     if (!view->_gtkWidget || !gtk_widget_compute_point(source, view->_gtkWidget, &in, &out)) return;
-    NSEvent *ev = [[NSEvent alloc] init];
-    ev.type = NSEventTypeRightMouseDown;
-    ev.window = view.window;
-    ev.clickCount = (NSInteger)n_press;
-    ev.buttonNumber = 1;
-    ev.modifierFlags = _cr_gesture_modifiers(GTK_GESTURE(gesture));
-    ev.locationInWindow = [view _windowPointFromGtkX:out.x y:out.y];
-    _CRMouseLocation = ev.locationInWindow;
+    NSEventModifierFlags flags = _cr_gesture_modifiers(GTK_GESTURE(gesture));
+    NSPoint point = [view _windowPointFromGtkX:out.x y:out.y];
     gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
-    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
-    [view rightMouseDown:ev];
-    _CRSetCurrentEvent(prevEvent);
+    _CRViewForwardedSecondaryDown(view, n_press, flags, point);
 }
 
 void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget) {
@@ -872,14 +450,8 @@ static void _cr_view_drag_end_cb(GtkGestureDrag *gesture, double offset_x, doubl
     static _CREventRing g_dragEndEvents;
     if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_dragEndEvents)) return;
     NSView *view = (__bridge NSView *)user_data;
-    _CRPressedButtonsMask &= ~(NSUInteger)1; /* the drag gesture is the left button's: it is up */
-    if (g_trackingDepth <= 0) return;
-    NSEvent *ev = [[NSEvent alloc] init];
-    ev.window = view.window;
-    ev.type = NSEventTypeLeftMouseUp;
-    ev.locationInWindow = [view _windowPointFromGtkX:view->_dragStartX + offset_x y:view->_dragStartY + offset_y];
-    _CRMouseLocation = ev.locationInWindow;
-    _cr_queue_if_tracking(ev);
+    /* the drag gesture is the left button's: it is up */
+    _CRViewPrimaryDragEnded(view, [view _windowPointFromGtkX:view->_dragStartX + offset_x y:view->_dragStartY + offset_y]);
 }
 
 /* The pointer shape (GTK 4): the widget which the pointer is over, and the widget which has the shape of the views (a
@@ -913,18 +485,18 @@ static void _cr_view_motion_cb(GtkEventControllerMotion *ctrl, double x, double 
     NSView *view = (__bridge NSView *)user_data;
     NSPoint point = [view _windowPointFromGtkX:x y:y];
     GtkEventController *base = GTK_EVENT_CONTROLLER(ctrl);
-    if (g_otherPressView && g_otherPressButton && g_otherPressButton <= 3 && gtk_event_controller_get_current_event(base) &&
+    unsigned otherButton = 0;
+    NSView *otherView = _CRViewOtherPress(&otherButton);
+    if (otherView && otherButton && otherButton <= 3 && gtk_event_controller_get_current_event(base) &&
         !(gtk_event_controller_get_current_event_state(base) & (GDK_BUTTON2_MASK | GDK_BUTTON3_MASK))) {
-        g_otherPressView = nil; /* the release did not reach us */
-        g_otherPressButton = 0;
+        _CRViewClearOtherPress(); /* the release did not reach us */
+        otherView = nil;
     }
-    if (g_otherPressView && g_otherPressButton) {
+    if (otherView && otherButton) {
         /* the right or another button is held: the pointer drags (the click gesture of the view is the only one for
            these buttons, there is no drag gesture) and the view which got the press gets the drag */
-        double dx = point.x - g_otherPressPoint.x, dy = g_otherPressPoint.y - point.y;
-        g_otherPressPoint = point;
         GdkModifierType state = gtk_event_controller_get_current_event_state(base);
-        _CRViewMouseDraggedButton(g_otherPressView, g_otherPressButton, _CRModifierFlagsFromGdk(state), point, dx, dy);
+        _CRViewOtherPressDragged(_CRModifierFlagsFromGdk(state), point);
         return;
     }
     GtkWidget *widget = view->_gtkWidget;
@@ -972,14 +544,15 @@ static gboolean _cr_view_key_pressed_cb(GtkEventControllerKey *ctrl, guint keyva
                                         GdkModifierType state, gpointer user_data) {
     static _CREventRing g_keyPressedEvents;
     if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(ctrl), &g_keyPressedEvents)) return FALSE;
-    return _CRViewKeyDown((__bridge NSView *)user_data, keyval, keycode, state) ? TRUE : FALSE;
+    return _CRViewKeyDown((__bridge NSView *)user_data, _CRKeyFromGdk(keyval), keycode,
+                          _CRModifierFlagsFromGdk(state)) ? TRUE : FALSE;
 }
 
 static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, guint keycode,
                                      GdkModifierType state, gpointer user_data) {
     static _CREventRing g_keyReleasedEvents;
     if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(ctrl), &g_keyReleasedEvents)) return;
-    _CRViewKeyUp((__bridge NSView *)user_data, keyval, keycode, state);
+    _CRViewKeyUp((__bridge NSView *)user_data, _CRKeyFromGdk(keyval), keycode, _CRModifierFlagsFromGdk(state));
 }
 #else
 /* GTK 3: a windowless view widget gets no events from GTK; the input router of the toplevel (gtk3/CRInput.m) finds the
@@ -1244,6 +817,8 @@ void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget) {
         [_trackingAreas removeObject:trackingArea];
     }
 }
+- (NSArray<NSTrackingArea *> *)_crTrackingAreas { return [_trackingAreas copy]; }
+
 - (NSArray<NSTrackingArea *> *)trackingAreas {
     return _trackingAreas ? [_trackingAreas copy] : @[];
 }
@@ -3450,13 +3025,7 @@ static void _cr_slider_value_changed_cb(GtkRange *range, gpointer user_data) {
 static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, double dy, gpointer user_data) {
     (void)ctrl;
     NSSlider *slider = (__bridge NSSlider *)user_data;
-    NSEvent *ev = [[NSEvent alloc] init];
-    ev.type = NSEventTypeScrollWheel;
-    ev.scrollingDeltaX = -dx;
-    ev.scrollingDeltaY = -dy;
-    ev.deltaX = -dx;
-    ev.deltaY = -dy;
-    [slider scrollWheel:ev];
+    [slider scrollWheel:_CRMakeScrollEvent(dx, dy)];
     return TRUE;
 }
 
@@ -3917,182 +3486,27 @@ static gboolean _cr_window_close_request_cb(GtkWindow *window, gpointer user_dat
 
 extern void _CRApplyThemeClass(GtkWidget *window);
 
-/* The button of a view tree with the given key equivalent ("\033" is Escape, "\r" the default button) */
-static NSButton *_cr_find_key_button(NSView *root, NSString *key) {
-    if ([root isKindOfClass:[NSButton class]] && [[(NSButton *)root keyEquivalent] isEqualToString:key]) {
-        return (NSButton *)root;
-    }
-    for (NSView *sub in root.subviews) {
-        NSButton *b = _cr_find_key_button(sub, key);
-        if (b) return b;
-    }
-    return nil;
-}
-
-/* Input to the window: the key equivalents and the Escape and Return buttons, and the press which -sendEvent: sees
-   first. The same code for both backends: GTK 4 calls it from controllers of the toplevel (below), GTK 3 from its
-   input router (gtk3/CRInput.m). */
-
-extern BOOL _CRPerformMenuKeyEquivalent(guint keyval, guint state);
-extern BOOL _CRRunLocalKeyMonitors(NSEvent *event);
-extern BOOL _CRCellListEditsOnReturn(GtkWidget *list);
-
-@interface NSTextField (CREscape)
-- (BOOL)_cancelUserEditing;
-@end
-
-/* The first object which answers the action: the responder chain from the first responder (the views, their
-   controllers, the window), the window's delegate, its window controller, then the application and its delegate */
-static id _cr_escape_target(NSWindow *window, NSResponder *start, SEL action) {
-    NSResponder *r = start;
-    for (int depth = 0; r && depth < 128; depth++, r = r.nextResponder) {
-        if ([r respondsToSelector:action]) return r;
-    }
-    if ([window respondsToSelector:action]) return window;
-    id delegate = window.delegate;
-    if (delegate && [delegate respondsToSelector:action]) return delegate;
-    NSResponder *controller = window.windowController;
-    if (controller && [controller respondsToSelector:action]) return controller;
-    if ([NSApp respondsToSelector:action]) return NSApp;
-    id appDelegate = NSApp.delegate;
-    if (appDelegate && [appDelegate respondsToSelector:action]) return appDelegate;
-    return nil;
-}
-
-/* Escape without a button for it: AppKit sends cancelOperation:, and when nobody has that, cancel:, along the
-   responder chain. A text field whose text the user changed only gives up its edit. A window with no such handler
-   does nothing (it is not closed). */
-static BOOL _cr_escape_cancel(NSWindow *window, GtkWidget *focus, guint keycode, GdkModifierType state) {
-    NSResponder *start = window.firstResponder;
-    if (start == window) {
-        /* the first responder is not known: the nearest view around the widget with the focus */
-        for (GtkWidget *p = focus; p; p = gtk_widget_get_parent(p)) {
-            NSView *v = (__bridge NSView *)g_object_get_data(G_OBJECT(p), "cr-nsview");
-            if (v) { start = v; break; }
-        }
-    }
-    if ([start isKindOfClass:[NSTextField class]] && [(NSTextField *)start _cancelUserEditing]) return YES;
-    /* a focused view which handles keyDown: itself has the key first */
-    if ([start isKindOfClass:[NSView class]] && _CRViewKeyDown((NSView *)start, GDK_KEY_Escape, keycode, state)) {
-        return YES;
-    }
-    SEL actions[2] = { @selector(cancelOperation:), NSSelectorFromString(@"cancel:") };
-    for (int i = 0; i < 2; i++) {
-        id target = _cr_escape_target(window, start, actions[i]);
-        if (target) {
-            [target performSelector:actions[i] withObject:window];
-            return YES;
-        }
-    }
-    return NO;
-}
-
-/* Escape presses the button whose key equivalent is Escape (Cancel), Return the default button */
-static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, GtkWidget *focus, guint keyval, GdkModifierType state) {
-    /* local event monitors see the key first (a shortcut field that records the next key pressed) */
-    BOOL modifierOnly = (keyval >= GDK_KEY_Shift_L && keyval <= GDK_KEY_Hyper_R) || keyval == GDK_KEY_ISO_Level3_Shift;
-    if (!modifierOnly && _CRRunLocalKeyMonitors(event)) {
-        return YES;
-    }
-    if (state & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK)) {
-        /* Key equivalents of the main menu (Command is Control here). The editing keys stay with a text field or
-           text view that has the focus: they do their own cut, copy, paste, select all and undo. */
-        BOOL editing = NO;
-        for (GtkWidget *p = focus; p; p = gtk_widget_get_parent(p)) {
-            if (GTK_IS_EDITABLE(p) || GTK_IS_TEXT_VIEW(p)) { editing = YES; break; }
-        }
-        guint lower = gdk_keyval_to_lower(keyval);
-        BOOL editingKey = (state & GDK_CONTROL_MASK) && !(state & (GDK_ALT_MASK | GDK_SUPER_MASK)) &&
-                          (lower == GDK_KEY_x || lower == GDK_KEY_c || lower == GDK_KEY_v || lower == GDK_KEY_a ||
-                           lower == GDK_KEY_z || lower == GDK_KEY_y);
-        if (editing && editingKey) return FALSE;
-        return _CRPerformMenuKeyEquivalent(keyval, state) ? TRUE : FALSE;
-    }
-    /* A key with no Control, Alt or Super runs the main menu item whose key equivalent is that bare key (the program
-       set the mask to 0, as the menus of a media player with single key shortcuts do), as in AppKit, before the view sees the key. Not
-       while text is typed (a text field, a text view) or an open popup has the key, and not the keys which
-       buttons and focus navigation use. */
-    if (!modifierOnly && keyval != GDK_KEY_Escape && keyval != GDK_KEY_Return && keyval != GDK_KEY_KP_Enter &&
-        keyval != GDK_KEY_Tab && keyval != GDK_KEY_ISO_Left_Tab && keyval != GDK_KEY_space) {
-        BOOL typing = NO;
-        for (GtkWidget *p = focus; p; p = gtk_widget_get_parent(p)) {
-            if (GTK_IS_EDITABLE(p) || GTK_IS_TEXT_VIEW(p) || GTK_IS_POPOVER(p)) { typing = YES; break; }
-        }
-        if (!typing && _CRPerformMenuKeyEquivalent(keyval, state)) return TRUE;
-    }
-    NSString *key = nil;
-    if (keyval == GDK_KEY_Escape) key = @"\033";
-    else if (keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter) key = @"\r";
-    if (!key) return FALSE;
-    for (GtkWidget *p = focus; p; p = gtk_widget_get_parent(p)) {
-        /* A popover which is open (a drop down list) closes itself on these keys, not the window under it */
-        if (GTK_IS_POPOVER(p)) return FALSE;
-        /* Return in a text view is a new line, on a focused button it is that button's own press */
-        if (keyval != GDK_KEY_Escape && (GTK_IS_TEXT_VIEW(p) || GTK_IS_BUTTON(p))) return FALSE;
-        /* Return on a table with a selected row which has an editable cell edits that cell: the table has the key
-           before the default button (the table's keyDown: in AppKit) */
-        if (keyval != GDK_KEY_Escape && GTK_IS_LIST_BOX(p) && _CRCellListEditsOnReturn(p)) return FALSE;
-        /* Escape or Return while a cell is being edited ends the edit, handled by the cell */
-        if (GTK_IS_ENTRY(p) && gtk_editable_get_editable(GTK_EDITABLE(p)) &&
-            g_object_get_data(G_OBJECT(p), "cr-cell-field")) return FALSE;
-    }
-    NSButton *button = _cr_find_key_button(window.contentView, key);
-    if (button && button.enabled) {
-        [button performClick:nil];
-        return TRUE;
-    }
-    if (keyval == GDK_KEY_Escape) return _cr_escape_cancel(window, focus, (guint)event.keyCode, state);
-    return FALSE;
-}
-
-/* The key is the current event while the window handles it (monitors, key equivalents, the buttons it presses) */
-BOOL _CRWindowKeyPressed(NSWindow *window, GtkWidget *focus, guint keyval, guint keycode, GdkModifierType state) {
-    NSEvent *ev = _CRMakeKeyEvent(NSEventTypeKeyDown, keyval, keycode, state);
-    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
-    BOOL used = _cr_window_key_pressed(window, ev, focus, keyval, state);
-    _CRSetCurrentEvent(prevEvent);
-    return used;
-}
-
-/* Mouse presses on the window pass through -[NSWindow sendEvent:] first, as in AppKit. If a window
-   subclass intercepts the event without calling [super sendEvent:], the GTK sequence is claimed so child
-   widgets do not also act on it. */
-BOOL _CRWindowSendMouseDown(NSWindow *win, guint btn, int nPress, NSEventModifierFlags flags, NSPoint point) {
-    NSEvent *ev = [[NSEvent alloc] init];
-    ev.window = win;
-    ev.clickCount = (NSInteger)nPress;
-    ev.buttonNumber = _cr_button_number(btn);
-    ev.modifierFlags = flags;
-    if (btn == 3) ev.type = NSEventTypeRightMouseDown;
-    else if (btn == 1) ev.type = NSEventTypeLeftMouseDown;
-    else ev.type = NSEventTypeOtherMouseDown;
-    ev.locationInWindow = point;
-
-    BOOL prev = win->_sendEventForwardedToSuper;
-    win->_sendEventForwardedToSuper = NO;
-    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
-    [win sendEvent:ev];
-    _CRSetCurrentEvent(prevEvent);
-    BOOL forwarded = win->_sendEventForwardedToSuper;
-    win->_sendEventForwardedToSuper = prev;
-    return forwarded;
-}
+/* Input to the window: GTK 4 calls the shared dispatch functions (_CREvents.h) from controllers of the toplevel
+   (below), GTK 3 from its input router (gtk3/CRInput.m). */
 
 #if CR_GTK == 4
 static gboolean _cr_window_key_cb(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state, gpointer user_data) {
     NSWindow *window = (__bridge NSWindow *)user_data;
-    if (_CRKeyModifierFlag(keyval)) {
-        _CRWindowFlagsChanged(window, keyval, keycode, state, YES);
+    CRKey key = _CRKeyFromGdk(keyval);
+    NSEventModifierFlags flags = _CRModifierFlagsFromGdk(state);
+    if (_CRKeyModifierFlag(key)) {
+        _CRWindowFlagsChanged(window, key, keycode, flags, YES);
         return FALSE;
     }
     GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c))));
-    return _CRWindowKeyPressed(window, focus, keyval, keycode, state) ? TRUE : FALSE;
+    return _CRWindowKeyPressed(window, focus, key, keycode, flags) ? TRUE : FALSE;
 }
 
 static void _cr_window_key_released_cb(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state,
                                        gpointer user_data) {
     (void)c;
-    _CRWindowFlagsChanged((__bridge NSWindow *)user_data, keyval, keycode, state, NO);
+    _CRWindowFlagsChanged((__bridge NSWindow *)user_data, _CRKeyFromGdk(keyval), keycode,
+                          _CRModifierFlagsFromGdk(state), NO);
 }
 
 static void _cr_window_pressed_cb(GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data) {
@@ -4717,6 +4131,16 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
     (void)event;
     _sendEventForwardedToSuper = YES;
 }
+
+/* Whether a subclass's -sendEvent: handed the event on to the one above (_CRWindowSendMouseDown) */
+- (BOOL)_crSendEvent:(NSEvent *)event {
+    BOOL previous = _sendEventForwardedToSuper;
+    _sendEventForwardedToSuper = NO;
+    [self sendEvent:event];
+    BOOL forwarded = _sendEventForwardedToSuper;
+    _sendEventForwardedToSuper = previous;
+    return forwarded;
+}
 - (void)recalculateKeyViewLoop {}
 
 /* The key view loop is GTK's focus chain (what Tab walks): the focus moves, and the first responder follows it */
@@ -4870,7 +4294,7 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
 
 /* The user closes a sheet (Ctrl+W, the window manager's close): the same as pressing its Cancel button */
 - (void)_dismissAsSheet {
-    NSButton *cancel = _cr_find_key_button(_contentView, @"\033");
+    NSButton *cancel = _CRFindKeyButton(_contentView, @"\033");
     if (cancel) {
         if (cancel.enabled) [cancel performClick:nil];
         return;
