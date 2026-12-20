@@ -58,6 +58,8 @@ static void _cr_stack_pop(_CRContextStack *stack) {
 
 static void _cr_stack_destroy(void *value) {
     _CRContextStack *stack = value;
+    /* POSIX calls this only for a value which is not NULL; winpthreads also for a key which was set to NULL */
+    if (!stack) return;
     while (stack->depth > 0) _cr_stack_pop(stack);
     free(stack);
 }

@@ -10,6 +10,7 @@
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
 #import "test_harness.h"
+#include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -253,7 +254,28 @@ static void test_current_media_time_advances(void) {
     ASSERT_TRUE(elapsed < 5.0);
 }
 
+/* A thread which drew, and left nothing current or something, ends */
+static void *draw_on_a_thread(void *leave_current) {
+    @autoreleasepool {
+        NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(2, 2)];
+        [image lockFocus];
+        if (!leave_current) {
+            [image unlockFocus];
+        }
+    }
+    return NULL;
+}
+
+static void test_graphics_context_thread_exit(void) {
+    for (int leave = 0; leave < 2; leave++) {
+        pthread_t thread;
+        ASSERT_EQ(pthread_create(&thread, NULL, draw_on_a_thread, leave ? &thread : NULL), 0);
+        ASSERT_EQ(pthread_join(thread, NULL), 0);
+    }
+}
+
 void run_bitmap_context_tests(void) {
+    RUN_TEST(test_graphics_context_thread_exit);
     RUN_TEST(test_bitmap_context_draws_into_the_callers_pixels);
     RUN_TEST(test_bitmap_context_rows_and_initial_contents);
     RUN_TEST(test_bitmap_context_premultiplied_alpha);
