@@ -915,13 +915,18 @@ void _CRViewLayoutAllocate(NSView *view, CRViewPeer peer, int width, int height)
 /* The frame a child would have in this view if only its autoresizing mask applied, in the parent's
    (non-flipped, origin at the bottom left) coordinates. */
 - (NSRect)_autoresizedFrameForParentWidth:(int)W height:(int)H {
-    NSRect f = _designFrame;
     NSSize base = _superview ? _superview->_designFrame.size : NSMakeSize((CGFloat)W, (CGFloat)H);
-    CGFloat dW = (CGFloat)W - base.width;
-    CGFloat dH = (CGFloat)H - base.height;
+    return [self _designFrameAutoresizedBy:NSMakeSize((CGFloat)W - base.width, (CGFloat)H - base.height)];
+}
+
+/* The design frame after the superview's size has changed by this much, as the autoresizing mask says */
+- (NSRect)_designFrameAutoresizedBy:(NSSize)delta {
+    NSRect f = _designFrame;
+    CGFloat dW = delta.width;
+    CGFloat dH = delta.height;
     NSUInteger m = self.autoresizingMask;
 
-    int nx = ((m & NSViewMinXMargin) ? 1 : 0) + ((m & NSViewWidthSizable) ? 1 : 0) + ((m & NSViewMaxXMargin) ? 1 : 0);
+    int nx =((m & NSViewMinXMargin) ? 1 : 0) + ((m & NSViewWidthSizable) ? 1 : 0) + ((m & NSViewMaxXMargin) ? 1 : 0);
     if (nx > 0) {
         CGFloat share = dW / (CGFloat)nx;
         if (m & NSViewMinXMargin) f.origin.x += share;
@@ -936,6 +941,22 @@ void _CRViewLayoutAllocate(NSView *view, CRViewPeer peer, int width, int height)
     if (f.size.width < 0.0) f.size.width = 0.0;
     if (f.size.height < 0.0) f.size.height = 0.0;
     return f;
+}
+
+- (void)_autoresizeSubviewsFromSize:(NSSize)oldSize {
+    NSSize size = _designFrame.size;
+    if (!self.autoresizesSubviews || NSEqualSizes(oldSize, size)) return;
+    /* a stack or grid places its views itself */
+    if ([self isKindOfClass:[NSStackView class]] || [self isKindOfClass:[NSGridView class]]) return;
+    NSSize delta = NSMakeSize(size.width - oldSize.width, size.height - oldSize.height);
+    for (NSView *sub in _subviews) {
+        if (!sub.translatesAutoresizingMaskIntoConstraints || sub.autoresizingMask == 0) continue;
+        NSSize subOld = sub->_designFrame.size;
+        NSRect frame = [sub _designFrameAutoresizedBy:delta];
+        sub->_designFrame = frame;
+        sub->_frame = frame;
+        [sub _autoresizeSubviewsFromSize:subOld];
+    }
 }
 
 - (void)_layoutSubviewsWidth:(int)W height:(int)H {

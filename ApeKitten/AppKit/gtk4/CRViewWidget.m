@@ -97,3 +97,10 @@ void _cr_view_widget_replace(GtkWidget *widget, GtkWidget *old, GtkWidget *child
     gtk_widget_insert_before(child, widget, old);
     gtk_widget_unparent(old);
 }
+
+void _cr_view_widget_restack(GtkWidget *widget, GtkWidget *child, GtkWidget *sibling, gboolean above) {
+    /* both move a child which has this parent already */
+    if (above) gtk_widget_insert_after(child, widget, sibling);
+    else gtk_widget_insert_before(child, widget, sibling);
+    gtk_widget_queue_draw(widget);
+}

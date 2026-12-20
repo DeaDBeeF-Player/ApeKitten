@@ -52,6 +52,8 @@ extern gboolean _cr_view_widget_is_tab_stop(GtkWidget *widget);
 extern void _cr_view_widget_add(GtkWidget *widget, GtkWidget *child);
 /* Takes old out of the view widget and puts child in its place among the other children */
 extern void _cr_view_widget_replace(GtkWidget *widget, GtkWidget *old, GtkWidget *child);
+/* Moves a child just above (or below) a sibling of it, in drawing and in picking */
+extern void _cr_view_widget_restack(GtkWidget *widget, GtkWidget *child, GtkWidget *sibling, gboolean above);
 
 /* --- Input ---
    GTK 4: every view widget has its own event controllers (gtk4/CRViewInput.m). GTK 3: a windowless widget gets no

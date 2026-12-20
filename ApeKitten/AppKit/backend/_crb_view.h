@@ -40,6 +40,9 @@ extern void _crb_view_release(CRViewPeer peer, void *view);
 /* Puts child into parent, above the children already there. Nothing happens if parent does not host subviews (a
    control, which looks after its own) or child has a parent. */
 extern void _crb_view_add_child(CRViewPeer parent, CRViewPeer child);
+/* Moves peer just above (or below) sibling, which is in the same parent; it stays in the parent (and keeps the
+   focus) */
+extern void _crb_view_restack(CRViewPeer peer, CRViewPeer sibling, BOOL above);
 /* Takes the peer out of whatever it is in */
 extern void _crb_view_remove_from_parent(CRViewPeer peer);
 /* The view's peer is replaced: the new one (adopted) takes the old one's place in whatever that is in, among its

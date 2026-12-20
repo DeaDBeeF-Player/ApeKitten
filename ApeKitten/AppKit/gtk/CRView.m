@@ -70,6 +70,14 @@ void _crb_view_add_child(CRViewPeer parent, CRViewPeer child) {
     }
 }
 
+void _crb_view_restack(CRViewPeer peer, CRViewPeer sibling, BOOL above) {
+    GtkWidget *parent = gtk_widget_get_parent((GtkWidget *)peer);
+    if (peer == sibling || !_cr_view_widget_is_view(parent) || gtk_widget_get_parent((GtkWidget *)sibling) != parent) {
+        return;
+    }
+    _cr_view_widget_restack(parent, (GtkWidget *)peer, (GtkWidget *)sibling, above ? TRUE : FALSE);
+}
+
 void _crb_view_remove_from_parent(CRViewPeer peer) {
     GtkWidget *widget = (GtkWidget *)peer;
     GtkWidget *parent = gtk_widget_get_parent(widget);

@@ -117,6 +117,8 @@ static void _cr_window_layout(_CRWin32Window *w) {
     } while (w->layoutAgain && ++pass < 4);
     w->inLayout = NO;
     _cr_win32_view_sync_native(w->root, _cr_win32_window_scale(w), 0, 0, YES);
+    HWND below = NULL;
+    _cr_win32_view_stack_native(w->root, w->hwnd, &below);
     InvalidateRect(w->hwnd, NULL, FALSE);
 }
 

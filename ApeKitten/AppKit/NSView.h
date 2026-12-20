@@ -113,6 +113,7 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 - (void)layout;
 - (void)layoutSubtreeIfNeeded;
 - (void)setFrameSize:(NSSize)newSize;
+- (void)setFrameOrigin:(NSPoint)newOrigin;
 - (nullable NSView *)hitTest:(NSPoint)point;
 - (void)didAddSubview:(NSView *)subview;
 - (BOOL)autoscroll:(NSEvent *)event NS_SWIFT_NAME(autoscroll(with:));

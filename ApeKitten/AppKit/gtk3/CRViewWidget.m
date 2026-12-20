@@ -225,6 +225,30 @@ void _cr_view_widget_add(GtkWidget *widget, GtkWidget *child) {
     _cr_gtk_show_new(child);
 }
 
+/* The input windows of widgets (a button's) are stacked in the order they were mapped: those of the children from
+   this index on are mapped again, so that they are stacked as the children are */
+static void _cr_al_remap_from(_CRAutoLayoutGtkWidget *self, guint index) {
+    for (guint i = index; i < self->views->len; i++) {
+        GtkWidget *child = g_ptr_array_index(self->views, i);
+        if (gtk_widget_get_mapped(child)) {
+            gtk_widget_unmap(child);
+            gtk_widget_map(child);
+        }
+    }
+}
+
+void _cr_view_widget_restack(GtkWidget *widget, GtkWidget *child, GtkWidget *sibling, gboolean above) {
+    _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
+    guint index = 0;
+    if (!g_ptr_array_find(self->views, child, NULL) || !g_ptr_array_find(self->views, sibling, NULL)) return;
+    g_ptr_array_remove(self->views, child);
+    g_ptr_array_find(self->views, sibling, &index);
+    if (above) index++;
+    g_ptr_array_insert(self->views, (gint)index, child);
+    _cr_al_remap_from(self, index);
+    gtk_widget_queue_draw(widget);
+}
+
 void _cr_view_widget_replace(GtkWidget *widget, GtkWidget *old, GtkWidget *child) {
     _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
     guint index = 0;
@@ -233,13 +257,6 @@ void _cr_view_widget_replace(GtkWidget *widget, GtkWidget *old, GtkWidget *child
     _cr_view_widget_add(widget, child);
     g_ptr_array_remove(self->views, child);
     g_ptr_array_insert(self->views, (gint)index, child);
-    /* The input windows of widgets (a button's) are stacked in the order they were mapped, so the new one is on top:
-       those of the siblings above it are mapped again */
-    for (guint i = index + 1; i < self->views->len; i++) {
-        GtkWidget *above = g_ptr_array_index(self->views, i);
-        if (gtk_widget_get_mapped(above)) {
-            gtk_widget_unmap(above);
-            gtk_widget_map(above);
-        }
-    }
+    /* the new one was mapped last, so it is on top */
+    _cr_al_remap_from(self, index + 1);
 }

@@ -65,6 +65,7 @@ void _CRViewDropFocus(NSWindow *window, NSView *view) {
         _compressionResistanceH = NSLayoutPriorityDefaultHigh;
         _compressionResistanceV = NSLayoutPriorityDefaultHigh;
         _translatesAutoresizingMaskIntoConstraints = YES;
+        _autoresizesSubviews = YES;
         _subviews = [NSMutableArray array];
 
         _peer = [self _createPeer];
@@ -206,10 +207,49 @@ void _CRViewDropFocus(NSWindow *window, NSView *view) {
     [self _invalidateAutoLayout];
 }
 
+/* As in AppKit: above or below otherView, or above or below all subviews when it is nil (or not a subview). A view which
+   is a subview already moves, without leaving the view (it keeps the focus and its constraints). */
 - (void)addSubview:(NSView *)view positioned:(NSInteger)place relativeTo:(NSView *)otherView {
-    (void)place;
-    (void)otherView;
-    [self addSubview:view];
+    if (!view || view == self) return;
+    if (view->_superview != self) [self addSubview:view];
+    /* (a subclass may have put it into a view of its own, or keep it outside of the subviews) */
+    NSView *parent = view->_superview;
+    if (!parent || view == otherView) return;
+    NSMutableArray<NSView *> *siblings = parent->_subviews;
+    NSUInteger from = [siblings indexOfObject:view];
+    if (from == NSNotFound) return;
+    [siblings removeObjectAtIndex:from];
+    NSUInteger other = otherView ? [siblings indexOfObject:otherView] : NSNotFound;
+    NSUInteger to;
+    if (place == NSWindowBelow) {
+        to = other == NSNotFound ? 0 : other;
+    } else {
+        to = other == NSNotFound ? siblings.count : other + 1;
+    }
+    [siblings insertObject:view atIndex:to];
+    [parent _restackSubview:view atIndex:to];
+}
+
+/* The peer of the subview at this index goes to the same place among the peers of its siblings */
+- (void)_restackSubview:(NSView *)view atIndex:(NSUInteger)index {
+    CRViewPeer peer = view->_peer;
+    if (!peer || !_peer || _crb_view_parent(peer) != _peer) return;
+    for (NSUInteger i = index + 1; i < _subviews.count; i++) {
+        CRViewPeer above = _subviews[i]->_peer;
+        if (above && _crb_view_parent(above) == _peer) {
+            _crb_view_restack(peer, above, NO);
+            [self _invalidateAutoLayout];
+            return;
+        }
+    }
+    for (NSUInteger i = index; i > 0; i--) {
+        CRViewPeer below = _subviews[i - 1]->_peer;
+        if (below && _crb_view_parent(below) == _peer) {
+            _crb_view_restack(peer, below, YES);
+            [self _invalidateAutoLayout];
+            return;
+        }
+    }
 }
 
 - (void)removeFromSuperview {
@@ -489,15 +529,37 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
 
 - (NSRect)frame { return _frame; }
 - (void)setFrame:(NSRect)frame {
+    NSSize oldSize = _designFrame.size;
     _frame = frame;
     _designFrame = frame;
-    CRViewPeer parent = _superview ? _superview->_peer : NULL;
-    if (_crb_view_hosts_subviews(parent)) {
-        _crb_view_queue_place(parent);
-    }
+    [self _autoresizeSubviewsFromSize:oldSize];
+    [self _placeAgain];
 }
+/* The one of the two which is not set stays as the program asked for it: _frame is what the layout made of it, with
+   its origin at the top left */
 - (void)setFrameSize:(NSSize)newSize {
+    NSSize oldSize = _designFrame.size;
     _frame.size = newSize;
+    _designFrame.size = newSize;
+    [self _autoresizeSubviewsFromSize:oldSize];
+    [self _placeAgain];
+}
+- (void)setFrameOrigin:(NSPoint)newOrigin {
+    _frame.origin = newOrigin;
+    _designFrame.origin = newOrigin;
+    [self _placeAgain];
+}
+
+/* The program changed the frame: the superview's widget places it again */
+- (void)_placeAgain {
+    CRViewPeer parent = _superview ? _superview->_peer : NULL;
+    if (!_crb_view_hosts_subviews(parent)) return;
+    _crb_view_queue_place(parent);
+    /* below the root of a layout the places come from the root's solution, so that is made again too */
+    CRViewPeer outer = _crb_view_parent(parent);
+    if (outer && _crb_view_hosts_subviews(outer) && !_crb_view_has_custom_layout(outer)) {
+        [_superview _invalidateAutoLayout];
+    }
 }
 
 - (NSRect)bounds {

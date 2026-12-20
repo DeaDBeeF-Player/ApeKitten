@@ -94,6 +94,10 @@ typedef enum {
 - (void)_layoutSubviewsWidth:(int)W height:(int)H;
 - (void)_noteAllocatedWidth:(int)W height:(int)H;
 - (NSRect)_autoresizedFrameForParentWidth:(int)W height:(int)H;
+- (NSRect)_designFrameAutoresizedBy:(NSSize)delta;
+/* The design size changed from oldSize: the design frames of the subviews follow their autoresizing masks, so that
+   they stay the right basis for the layout (NSView.autoresizesSubviews) */
+- (void)_autoresizeSubviewsFromSize:(NSSize)oldSize;
 - (void)_setMaxRequestedWidth:(int)width;
 - (int)_maxRequestedWidth;
 /* Places this view in its parent (top left origin, in pixels) and allocates its widget */

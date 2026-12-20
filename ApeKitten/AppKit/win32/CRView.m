@@ -232,6 +232,37 @@ void _crb_view_add_child(CRViewPeer parent, CRViewPeer child) {
     _cr_win32_schedule_layout(p);
 }
 
+void _crb_view_restack(CRViewPeer peer, CRViewPeer sibling, BOOL above) {
+    _CRWin32View *v = _cr_win32_view(peer), *s = _cr_win32_view(sibling);
+    _CRWin32View *p = v->parent;
+    if (!p || v == s || s->parent != p) return;
+    [p->children removeObject:v];
+    NSUInteger at = [p->children indexOfObject:s];
+    [p->children insertObject:v atIndex:above ? at + 1 : at];
+    /* the native windows are restacked after the layout */
+    _cr_win32_schedule_layout(p);
+    _crb_view_invalidate(peer);
+}
+
+/* The native windows are children of the window, each new one on top: they are put into the order of the tree, from
+   the bottom. *below is the one which the next has to be above. */
+void _cr_win32_view_stack_native(_CRWin32View *v, HWND window, HWND *below) {
+    HWND hwnd = v->hwnd;
+    if (hwnd && GetParent(hwnd) == window) {
+        if (*below) {
+            HWND h = GetWindow(*below, GW_HWNDPREV);
+            while (h && h != hwnd) h = GetWindow(h, GW_HWNDPREV);
+            /* just above the one below (no window there: on top) */
+            if (!h) {
+                SetWindowPos(hwnd, GetWindow(*below, GW_HWNDPREV), 0, 0, 0, 0,
+                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
+        *below = hwnd;
+    }
+    for (_CRWin32View *child in v->children) _cr_win32_view_stack_native(child, window, below);
+}
+
 void _crb_view_remove_from_parent(CRViewPeer peer) {
     _CRWin32View *v = _cr_win32_view(peer);
     _CRWin32View *p = v->parent;

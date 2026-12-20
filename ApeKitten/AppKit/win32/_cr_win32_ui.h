@@ -145,6 +145,9 @@ void _cr_win32_view_collect_tab_stops(_CRWin32View *v, NSMutableArray<_CRWin32Vi
 void _cr_win32_schedule_layout(_CRWin32View *v);
 /* Takes the native controls of v and of what is in it out of their window */
 void _cr_win32_view_park_native(_CRWin32View *v);
+/* Puts the native windows of the subtree, which are children of window, in the order of the tree; start with
+   *below = NULL */
+void _cr_win32_view_stack_native(_CRWin32View *v, HWND window, HWND *below);
 
 /* --- CRNative.m --- */
 
