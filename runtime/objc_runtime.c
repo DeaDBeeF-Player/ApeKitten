@@ -722,6 +722,7 @@ static pthread_mutex_t g_arc_lock = PTHREAD_MUTEX_INITIALIZER;
 static RefEntry *g_ref_table = NULL;
 static size_t g_ref_cap = 0;
 static size_t g_ref_count = 0;
+static size_t g_ref_tombstones = 0;
 
 static WeakEntry *g_weak_entries = NULL;
 static size_t g_weak_count = 0;
@@ -755,6 +756,7 @@ static void ref_table_grow(size_t new_cap) {
     free(g_ref_table);
     g_ref_table = new_table;
     g_ref_cap = new_cap;
+    g_ref_tombstones = 0;
 }
 
 static RefEntry *ref_table_find(id obj) {
@@ -777,16 +779,25 @@ static RefEntry *ref_table_find(id obj) {
 }
 
 static void ref_table_insert(id obj) {
-    if (g_ref_cap == 0 || (g_ref_count + 1) * 10 >= g_ref_cap * 7) {
-        ref_table_grow(g_ref_cap ? g_ref_cap * 2 : 256);
+    /* A tombstone ends no probe, so it fills the table like a live entry: at most 7/10 of the two together, which
+       leaves empty slots. The table is rebuilt without the tombstones, at the same size if the live entries are
+       less than half of that limit, else at twice the size. */
+    if (g_ref_cap == 0) {
+        ref_table_grow(256);
+    } else if ((g_ref_count + g_ref_tombstones + 1) * 10 >= g_ref_cap * 7) {
+        ref_table_grow((g_ref_count + 1) * 20 >= g_ref_cap * 7 ? g_ref_cap * 2 : g_ref_cap);
     }
     size_t mask = g_ref_cap - 1;
     size_t idx = hash_ptr(obj) & mask;
     size_t first_tombstone = (size_t)-1;
-    for (size_t i = 0; i < g_ref_cap; i++) {
+    for (;;) { /* ends at an empty slot: there is always one */
         RefEntry *e = &g_ref_table[idx];
         if (e->state == 0) {
-            RefEntry *dst = (first_tombstone != (size_t)-1) ? &g_ref_table[first_tombstone] : e;
+            RefEntry *dst = e;
+            if (first_tombstone != (size_t)-1) {
+                dst = &g_ref_table[first_tombstone];
+                g_ref_tombstones--;
+            }
             dst->obj = obj;
             dst->refcount = 1;
             dst->state = 1;
@@ -1092,6 +1103,7 @@ void objc_release(id obj) {
         if (e->refcount == 0) {
             e->state = 2; /* tombstone */
             g_ref_count--;
+            g_ref_tombstones++;
             weak_clear_for_target_locked(obj);
             should_dealloc = YES;
         }
