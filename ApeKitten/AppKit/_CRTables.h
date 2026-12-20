@@ -128,4 +128,12 @@
 - (void)_peerVisibleWidthChanged:(CGFloat)width;
 @end
 
+/* What the delegate has a say in; the outline overrides these with its own delegate methods */
+@interface NSTableView (CRDelegateChoices)
+/* The delegate's row view of a row, nil for the table's own */
+- (NSTableRowView *)_delegateRowViewForRow:(NSInteger)row;
+/* What the delegate makes of the selection which the user proposes */
+- (NSIndexSet *)_delegateSelectionForProposed:(NSIndexSet *)rows;
+@end
+
 #endif /* APEKITTEN_CRTABLES_H */

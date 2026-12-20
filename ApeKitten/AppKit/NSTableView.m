@@ -381,11 +381,24 @@ static NSFont *_cr_cell_value_font(id val) {
 }
 
 - (NSTableRowView *)_newRowViewForRow:(NSInteger)r {
-    NSTableRowView *view = [[NSTableRowView alloc] initWithFrame:NSZeroRect];
+    NSTableRowView *view = [self _delegateRowViewForRow:r] ?: [[NSTableRowView alloc] initWithFrame:NSZeroRect];
     view->_table = self;
     view->_row = r;
     [view _setSuperview:self];
     return view;
+}
+
+- (NSTableRowView *)_delegateRowViewForRow:(NSInteger)r {
+    id<NSTableViewDelegate> delegate = _delegate;
+    return [delegate respondsToSelector:@selector(tableView:rowViewForRow:)] ? [delegate tableView:self rowViewForRow:r]
+                                                                             : nil;
+}
+
+- (NSIndexSet *)_delegateSelectionForProposed:(NSIndexSet *)rows {
+    id<NSTableViewDelegate> delegate = _delegate;
+    return [delegate respondsToSelector:@selector(tableView:selectionIndexesForProposedSelection:)]
+        ? [delegate tableView:self selectionIndexesForProposedSelection:rows]
+        : rows;
 }
 
 /* --- Column widths ---
@@ -861,7 +874,7 @@ static NSFont *_cr_cell_value_font(id val) {
         [rows addIndex:(NSUInteger)row];
         _anchorRow = row;
     }
-    return rows;
+    return [self _delegateSelectionForProposed:rows];
 }
 
 - (void)_peerApplyClickSelection:(NSIndexSet *)rows {

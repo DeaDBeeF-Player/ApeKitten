@@ -269,7 +269,8 @@
         if (!toggle) return;
         _crb_table_deselect_all((__bridge CRViewPeer)self);
     } else {
-        _crb_table_select_rows((__bridge CRViewPeer)self, [NSIndexSet indexSetWithIndex:(NSUInteger)index], NO);
+        /* (the delegate has its say on this selection too) */
+        [tv _peerApplyClickSelection:[tv _peerSelectionForClickOnRow:index modifiers:0]];
     }
 }
 

@@ -12,6 +12,9 @@
    (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
 #pragma clang diagnostic ignored "-Wobjc-designated-initializers"
 
+NSString *const NSOutlineViewItemDidExpandNotification = @"NSOutlineViewItemDidExpandNotification";
+NSString *const NSOutlineViewItemDidCollapseNotification = @"NSOutlineViewItemDidCollapseNotification";
+
 @implementation NSOutlineView {
     NSMutableArray *_expandedItems;
     NSMutableArray *_visibleItems;   /* item for each row, in row order */
@@ -24,6 +27,7 @@
 }
 
 @dynamic delegate;
+@dynamic dataSource;
 
 /* AppKit's outline views take their items from `dataSource`; the data source is an outline data source */
 - (void)setDataSource:(id)dataSource {
@@ -57,6 +61,33 @@
     }
 }
 
+- (NSTableRowView *)_delegateRowViewForRow:(NSInteger)r {
+    id<NSOutlineViewDelegate> od = self.delegate;
+    return [od respondsToSelector:@selector(outlineView:rowViewForItem:)]
+        ? [od outlineView:self rowViewForItem:[self itemAtRow:r]]
+        : nil;
+}
+
+- (NSIndexSet *)_delegateSelectionForProposed:(NSIndexSet *)rows {
+    id<NSOutlineViewDelegate> od = self.delegate;
+    return [od respondsToSelector:@selector(outlineView:selectionIndexesForProposedSelection:)]
+        ? [od outlineView:self selectionIndexesForProposedSelection:rows]
+        : rows;
+}
+
+/* As AppKit: the notification, which the delegate gets as a method call too, names the item under "NSObject" */
+- (void)_didExpand:(BOOL)expanded item:(id)item {
+    NSString *name = expanded ? NSOutlineViewItemDidExpandNotification : NSOutlineViewItemDidCollapseNotification;
+    NSNotification *n = [NSNotification notificationWithName:name object:self userInfo:@{@"NSObject": item}];
+    id<NSOutlineViewDelegate> od = self.delegate;
+    if (expanded && [od respondsToSelector:@selector(outlineViewItemDidExpand:)]) {
+        [od outlineViewItemDidExpand:n];
+    } else if (!expanded && [od respondsToSelector:@selector(outlineViewItemDidCollapse:)]) {
+        [od outlineViewItemDidCollapse:n];
+    }
+    [[NSNotificationCenter defaultCenter] postNotificationName:name object:self userInfo:n.userInfo];
+}
+
 - (BOOL)isItemExpanded:(id)item {
     return item && [_expandedItems containsObject:item];
 }
@@ -65,6 +96,7 @@
     if (item && ![_expandedItems containsObject:item]) {
         [_expandedItems addObject:item];
         [self reloadData];
+        [self _didExpand:YES item:item];
     }
 }
 
@@ -87,20 +119,23 @@
     if (item) [items addObject:item];
     if (expandChildren) [self _collectExpandable:item into:items deep:YES];
     if (!item && !expandChildren) return; /* nil without children is the root, which is always open */
-    BOOL changed = NO;
+    NSMutableArray *changed = [NSMutableArray array];
     for (id it in items) {
         if (![_expandedItems containsObject:it]) {
             [_expandedItems addObject:it];
-            changed = YES;
+            [changed addObject:it];
         }
     }
-    if (changed) [self reloadData];
+    if (changed.count == 0) return;
+    [self reloadData];
+    for (id it in changed) [self _didExpand:YES item:it];
 }
 
 - (void)collapseItem:(id)item {
     if (item && [_expandedItems containsObject:item]) {
         [_expandedItems removeObject:item];
         [self reloadData];
+        [self _didExpand:NO item:item];
     }
 }
 

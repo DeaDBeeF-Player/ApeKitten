@@ -16,6 +16,12 @@ NS_ASSUME_NONNULL_BEGIN
 @class NSTableView;
 @class NSTableColumn;
 @class NSOutlineView;
+@class NSTableRowView;
+
+extern NSString *const NSOutlineViewItemDidExpandNotification
+    NS_SWIFT_NAME(NSOutlineView.itemDidExpandNotification);
+extern NSString *const NSOutlineViewItemDidCollapseNotification
+    NS_SWIFT_NAME(NSOutlineView.itemDidCollapseNotification);
 
 /* Where a drop lands relative to a row: on it, or between it and the one above (row = number of rows: after the last) */
 typedef NS_ENUM(NSUInteger, NSTableViewDropOperation) {
@@ -76,6 +82,8 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
 @optional
 - (nullable NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(nullable NSTableColumn *)tableColumn row:(NSInteger)row;
 - (CGFloat)tableView:(NSTableView *)tableView heightOfRow:(NSInteger)row;
+- (nullable NSTableRowView *)tableView:(NSTableView *)tableView rowViewForRow:(NSInteger)row;
+- (NSIndexSet *)tableView:(NSTableView *)tableView selectionIndexesForProposedSelection:(NSIndexSet *)proposedSelectionIndexes;
 - (void)tableViewSelectionDidChange:(NSNotification *)notification;
 @end
 
@@ -165,12 +173,22 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
 - (nullable NSView *)outlineView:(NSOutlineView *)outlineView viewForTableColumn:(nullable NSTableColumn *)tableColumn item:(id)item;
 - (void)outlineViewSelectionDidChange:(NSNotification *)notification;
 - (BOOL)outlineView:(NSOutlineView *)outlineView shouldSelectItem:(id)item;
+- (NSIndexSet *)outlineView:(NSOutlineView *)outlineView selectionIndexesForProposedSelection:(NSIndexSet *)proposedSelectionIndexes;
+- (nullable NSTableRowView *)outlineView:(NSOutlineView *)outlineView rowViewForItem:(id)item;
+- (void)outlineViewItemDidExpand:(NSNotification *)notification;
+- (void)outlineViewItemDidCollapse:(NSNotification *)notification;
 @end
 
 @interface NSOutlineView : NSTableView
 
 @property (nonatomic, weak) id<NSOutlineViewDataSource> outlineDataSource;
 @property (nonatomic, weak) id<NSOutlineViewDelegate> delegate;
+/* As Apple's header: the table's data source, of the outline's type (which does not inherit the table's) */
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wobjc-property-synthesis"
+#pragma clang diagnostic ignored "-Wincompatible-property-type"
+@property (nullable, nonatomic, weak) id<NSOutlineViewDataSource> dataSource;
+#pragma clang diagnostic pop
 @property (nonatomic, weak) NSTableColumn *outlineTableColumn;
 @property (nonatomic, assign) CGFloat indentationPerLevel;
 @property (nonatomic, assign) BOOL autoresizesOutlineColumn;

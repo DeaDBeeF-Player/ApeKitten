@@ -12,13 +12,15 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+@protocol NSTextFieldDelegate;
+
 @interface NSTextField : NSControl
 
 @property (nullable, nonatomic, copy) NSString *placeholderString;
 @property (nonatomic, assign, getter=isEditable) BOOL editable;
 @property (nonatomic, assign, getter=isSelectable) BOOL selectable;
 @property (nonatomic, assign) BOOL usesSingleLineMode;
-@property (nonatomic, weak) id delegate;
+@property (nullable, weak) id<NSTextFieldDelegate> delegate;
 @property (nullable, nonatomic, strong) NSColor *textColor;
 @property (nullable, nonatomic, strong) NSColor *backgroundColor;
 @property (nonatomic, assign) BOOL drawsBackground;

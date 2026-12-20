@@ -453,6 +453,100 @@ static void test_table_selection(void) {
     [window close];
 }
 
+/* An outline of one section with two items; its delegate keeps the section from being selected, gives it a row view
+   of its own and notes what expands and collapses */
+@interface CRRowView : NSTableRowView
+@end
+@implementation CRRowView
+@end
+
+@interface CRChoosingOutlineOwner : NSObject <NSOutlineViewDataSource, NSOutlineViewDelegate> {
+@public
+    int expanded, collapsed, posted;
+}
+@end
+
+@implementation CRChoosingOutlineOwner
+- (NSInteger)outlineView:(NSOutlineView *)outlineView numberOfChildrenOfItem:(id)item {
+    return item == nil ? 1 : [item isEqual:@"section"] ? 2 : 0;
+}
+- (id)outlineView:(NSOutlineView *)outlineView child:(NSInteger)index ofItem:(id)item {
+    return item == nil ? @"section" : index == 0 ? @"one" : @"two";
+}
+- (BOOL)outlineView:(NSOutlineView *)outlineView isItemExpandable:(id)item { return [item isEqual:@"section"]; }
+- (id)outlineView:(NSOutlineView *)outlineView objectValueForTableColumn:(NSTableColumn *)column byItem:(id)item {
+    return item;
+}
+- (NSTableRowView *)outlineView:(NSOutlineView *)outlineView rowViewForItem:(id)item {
+    return [item isEqual:@"section"] ? [[CRRowView alloc] initWithFrame:NSZeroRect] : nil;
+}
+- (NSIndexSet *)outlineView:(NSOutlineView *)outlineView selectionIndexesForProposedSelection:(NSIndexSet *)rows {
+    NSMutableIndexSet *allowed = [[NSMutableIndexSet alloc] init];
+    for (NSUInteger i = rows.firstIndex; i != (NSUInteger)NSNotFound; i = [rows indexGreaterThanIndex:i]) {
+        if (i != 0) [allowed addIndex:i];
+    }
+    return allowed;
+}
+- (void)outlineViewItemDidExpand:(NSNotification *)notification {
+    if ([notification.userInfo[@"NSObject"] isEqual:@"section"]) expanded++;
+}
+- (void)outlineViewItemDidCollapse:(NSNotification *)notification {
+    if ([notification.userInfo[@"NSObject"] isEqual:@"section"]) collapsed++;
+}
+- (void)posted:(NSNotification *)notification { posted++; }
+@end
+
+static void test_outline_delegate_choices(void) {
+    CRChoosingOutlineOwner *owner = [[CRChoosingOutlineOwner alloc] init];
+    NSWindow *window = new_window(300, 160);
+    NSOutlineView *outline = [[NSOutlineView alloc] initWithFrame:NSMakeRect(0, 0, 300, 160)];
+    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"a"];
+    column.width = 200;
+    [outline addTableColumn:column];
+    outline.outlineTableColumn = column;
+    outline.dataSource = owner;
+    outline.delegate = owner;
+    [[NSNotificationCenter defaultCenter] addObserver:owner
+                                             selector:@selector(posted:)
+                                                 name:NSOutlineViewItemDidExpandNotification
+                                               object:outline];
+    [outline reloadData];
+    [window.contentView addSubview:outline];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+
+    [outline expandItem:@"section"];
+    [outline expandItem:@"section"]; /* open already: nothing happens */
+    pump();
+    ASSERT_EQ(outline.numberOfRows, 3);
+    ASSERT_EQ(owner->expanded, 1);
+    ASSERT_EQ(owner->posted, 1);
+    ASSERT_TRUE([[outline rowViewAtRow:0 makeIfNecessary:NO] isKindOfClass:[CRRowView class]]);
+    ASSERT_TRUE(![[outline rowViewAtRow:1 makeIfNecessary:NO] isKindOfClass:[CRRowView class]]);
+
+    HWND hwnd = _cr_win32_window_hwnd(window);
+    NSPoint at = row_middle(outline, 1);
+    click_at(hwnd, at.x, at.y);
+    ASSERT_EQ(outline.selectedRow, 1);
+    at = row_middle(outline, 0);
+    click_at(hwnd, at.x + 60, at.y); /* (past the disclosure arrow) */
+    ASSERT_TRUE(![outline isRowSelected:0]);
+    outline.allowsMultipleSelection = YES;
+    at = row_middle(outline, 2);
+    click_at(hwnd, at.x, at.y);
+    at = row_middle(outline, 0);
+    hold(VK_SHIFT);
+    click_at(hwnd, at.x + 60, at.y);
+    hold(0);
+    ASSERT_TRUE(![outline isRowSelected:0]);
+    ASSERT_EQ(outline.selectedRowIndexes.count, 2);
+
+    [outline collapseItem:@"section"];
+    ASSERT_EQ(owner->collapsed, 1);
+    [[NSNotificationCenter defaultCenter] removeObserver:owner];
+    [window close];
+}
+
 static void test_table_cell_views(void) {
     CRViewTableOwner *owner = [[CRViewTableOwner alloc] init];
     owner->rows = 3;
@@ -941,6 +1035,7 @@ void run_win32_container_tests(void) {
     RUN_TEST(test_context_menu);
     RUN_TEST(test_toolbar);
     RUN_TEST(test_table_selection);
+    RUN_TEST(test_outline_delegate_choices);
     RUN_TEST(test_table_cell_views);
     RUN_TEST(test_table_selection_colours);
     RUN_TEST(test_table_background_styles);
