@@ -3995,8 +3995,9 @@ static void test_popover_for_a_window_which_is_not_shown_yet(void) {
     double x, y, w, h;
     ASSERT_TRUE(_cr_gtk_test_bounds([content _gtkWidget], [view _gtkWidget], &x, &y, &w, &h));
     ASSERT_TRUE(y + h <= 120 && x >= 0 && y >= 0 && x + w <= 300);
-    [popover close];
-    pump_events(20);
+    /* it is transient once it is on screen */
+    click_bottom_left_of(view);
+    ASSERT_TRUE(!popover.shown);
     [window orderOut:nil];
 }
 

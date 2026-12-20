@@ -26,6 +26,7 @@
     BOOL retriedAtCentre;      /* GTK 4: the fallback has been tried for this show */
     BOOL retryPending;
     BOOL fitPending;           /* GTK 3: where the popover ended up has not been looked at since it was shown */
+    BOOL modal;                /* GTK 3: asked for; in effect only while the positioning view is mapped */
 }
 @end
 
@@ -36,9 +37,51 @@ static _CRGtkPopover *_cr_popover_of(CRPopoverPeer peer) {
     return (__bridge _CRGtkPopover *)peer;
 }
 
+#if CR_GTK == 3
+/* A modal popover takes a GTK grab when it is shown, which needs it to be realized: for a view which is not on screen
+   yet (its window has not been shown) the popover becomes modal when it gets mapped */
+static void _cr_popover_apply_modal(_CRGtkPopover *p) {
+    GtkWidget *anchor = gtk_popover_get_relative_to(GTK_POPOVER(p->popover));
+    _cr_gtk_popover_set_modal(p->popover, p->modal && anchor && gtk_widget_get_mapped(anchor));
+}
+
+static void _cr_popover_map_cb(GtkWidget *popover, gpointer user_data) {
+    (void)popover;
+    _cr_popover_apply_modal((__bridge _CRGtkPopover *)user_data);
+}
+#else
+/* A GtkPopover whose focus handling works in a window where nothing has the focus: GtkPopover passes that NULL to
+ * gtk_widget_is_ancestor when the focus does not move into a popover with autohide (every time it is shown with nothing
+ * in it to focus, for example), which logs a critical warning. */
+typedef struct { GtkPopover parent_instance; } _CRPopoverWidget;
+typedef struct { GtkPopoverClass parent_class; } _CRPopoverWidgetClass;
+G_DEFINE_TYPE(_CRPopoverWidget, _cr_popover_widget, GTK_TYPE_POPOVER)
+
+static gboolean _cr_popover_widget_focus(GtkWidget *widget, GtkDirectionType direction) {
+    GtkRoot *root = gtk_widget_get_root(widget);
+    if (!root || gtk_root_get_focus(root)) {
+        return GTK_WIDGET_CLASS(_cr_popover_widget_parent_class)->focus(widget, direction);
+    }
+    /* what GtkPopover does then: the focus moves in if something takes it, and does not leave a popover with autohide */
+    if (!gtk_widget_get_visible(widget)) return FALSE;
+    GtkWidget *contents = gtk_widget_get_first_child(widget);
+    if (!contents) return FALSE;
+    return gtk_widget_child_focus(contents, direction) || gtk_popover_get_autohide(GTK_POPOVER(widget));
+}
+
+static void _cr_popover_widget_class_init(_CRPopoverWidgetClass *klass) {
+    GTK_WIDGET_CLASS(klass)->focus = _cr_popover_widget_focus;
+}
+
+static void _cr_popover_widget_init(_CRPopoverWidget *self) {
+    (void)self;
+}
+#endif
+
 static void _cr_popover_gtk_popup(_CRGtkPopover *p) {
 #if CR_GTK == 3
     p->fitPending = YES;
+    _cr_popover_apply_modal(p);
 #endif
     gtk_popover_popup(GTK_POPOVER(p->popover));
     p->shownAt = g_get_monotonic_time();
@@ -236,9 +279,14 @@ CRPopoverPeer _crb_popover_create(NSPopover *owner, CRViewPeer anchor, BOOL moda
     _CRGtkPopover *p = [[_CRGtkPopover alloc] init];
     void *data = (__bridge void *)p;
     GtkWidget *parent = (GtkWidget *)anchor;
+#if CR_GTK == 3
     GtkWidget *popover = _cr_gtk_popover_new();
+#else
+    GtkWidget *popover = g_object_new(_cr_popover_widget_get_type(), NULL);
+#endif
     p->owner = owner;
     p->popover = popover;
+    p->modal = modal;
     _cr_gtk_popover_set_modal(popover, modal);
     g_signal_connect(popover, "closed", G_CALLBACK(_cr_popover_closed_cb), data);
 #if CR_GTK == 3
@@ -258,6 +306,7 @@ CRPopoverPeer _crb_popover_create(NSPopover *owner, CRViewPeer anchor, BOOL moda
     g_object_set(popover, "transitions-enabled", animates ? TRUE : FALSE, NULL);
     g_signal_connect(popover, "unmap", G_CALLBACK(_cr_popover_unmap_cb), data);
     g_signal_connect(popover, "destroy", G_CALLBACK(_cr_popover_destroy_cb), data);
+    g_signal_connect_after(popover, "map", G_CALLBACK(_cr_popover_map_cb), data);
     g_signal_connect_after(popover, "size-allocate", G_CALLBACK(_cr_popover_allocate_cb), data);
     g_signal_connect_object(parent, "size-allocate", G_CALLBACK(_cr_popover_anchor_allocate_cb), popover, (GConnectFlags)0);
     if (window) _cr_input_install_popover(popover, window);
@@ -291,7 +340,13 @@ void _crb_popover_set_content(CRPopoverPeer peer, CRViewPeer content) {
 }
 
 void _crb_popover_set_modal(CRPopoverPeer peer, BOOL modal) {
-    _cr_gtk_popover_set_modal(_cr_popover_of(peer)->popover, modal);
+    _CRGtkPopover *p = _cr_popover_of(peer);
+    p->modal = modal;
+#if CR_GTK == 3
+    _cr_popover_apply_modal(p);
+#else
+    _cr_gtk_popover_set_modal(p->popover, modal);
+#endif
 }
 
 void _crb_popover_set_animates(CRPopoverPeer peer, BOOL animates) {
