@@ -22,6 +22,7 @@ int cr_test_expects_failure(const char *name) {
 }
 
 extern void run_runtime_tests(void);
+extern void run_runtime_thread_tests(void);
 extern void run_arc_tests(void);
 extern void run_msgsendsuper_tests(void);
 extern void run_dispatch_tests(void);
@@ -49,6 +50,7 @@ int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     @autoreleasepool {
         run_runtime_tests();
+        run_runtime_thread_tests();
         run_arc_tests();
         run_msgsendsuper_tests();
         run_dispatch_tests();

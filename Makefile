@@ -209,6 +209,7 @@ TEST_OBJS := \
 	$(filter-out $(BUILD_DIR)/CRTrashSystem.o,$(CORE_OBJS)) \
 	$(BUILD_DIR)/test_recycle.o \
 	$(BUILD_DIR)/test_runtime.o \
+	$(BUILD_DIR)/test_runtime_threads.o \
 	$(BUILD_DIR)/test_arc.o \
 	$(BUILD_DIR)/test_msgsendsuper.o \
 	$(BUILD_DIR)/test_dispatch.o \

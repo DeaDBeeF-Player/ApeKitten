@@ -125,8 +125,43 @@ struct objc_init_struct {
     void *constant_strings_stop;
 };
 
+/* --- Concurrency --- */
+
+/*
+ * Classes, categories and methods can be added while other threads send messages. Sending a message takes no lock:
+ *
+ * - Whoever changes the class registry, the method or protocol lists, the pending categories or resolves a class
+ *   holds g_runtime_lock. No code of a program or of another library (+load, +initialize) runs under it.
+ * - Readers take no lock. What they can see is only ever added to: it is completed first and then published with a
+ *   release store, which they read with an acquire load. A published list node or registry entry is never changed or
+ *   freed.
+ * - +initialize has a lock and a condition of its own, used only until the class is initialized.
+ *
+ * The selectors made at run time and the reference counts have g_arc_lock.
+ */
+static pthread_mutex_t g_runtime_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static inline unsigned long class_info(Class cls) {
+    return __atomic_load_n(&cls->info, __ATOMIC_ACQUIRE);
+}
+
+/* Returns what the flags were before */
+static inline unsigned long class_set_info(Class cls, unsigned long flag) {
+    return __atomic_fetch_or(&cls->info, flag, __ATOMIC_ACQ_REL);
+}
+
+static inline struct objc_method_list *class_method_lists(Class cls) {
+    return __atomic_load_n(&cls->methods, __ATOMIC_ACQUIRE);
+}
+
+static inline struct objc_protocol_list *class_protocol_lists(Class cls) {
+    return __atomic_load_n(&cls->protocols, __ATOMIC_ACQUIRE);
+}
+
 /* --- Class registry, categories, and resolution --- */
 
+/* Readers have no lock: an array which has become too small is replaced and never freed (all of the old ones together
+ * are smaller than the current one). The count is published after the entry and the array it is in. */
 static struct objc_class **g_registered_classes = NULL;
 static size_t g_registered_class_count = 0;
 static size_t g_registered_class_cap = 0;
@@ -135,7 +170,7 @@ static struct objc_category **g_pending_cats = NULL;
 static size_t g_pending_cat_count = 0;
 static size_t g_pending_cat_cap = 0;
 
-static void register_class_ptr(struct objc_class *cls) {
+static void register_class_locked(struct objc_class *cls) {
     if (!cls || !cls->name) {
         return;
     }
@@ -146,24 +181,30 @@ static void register_class_ptr(struct objc_class *cls) {
     }
     if (g_registered_class_count == g_registered_class_cap) {
         size_t new_cap = g_registered_class_cap ? g_registered_class_cap * 2 : 64;
-        struct objc_class **next = (struct objc_class **)realloc(
-            g_registered_classes, new_cap * sizeof(struct objc_class *));
+        struct objc_class **next = (struct objc_class **)malloc(new_cap * sizeof(struct objc_class *));
         if (!next) {
             abort();
         }
-        g_registered_classes = next;
+        if (g_registered_class_count) {
+            memcpy(next, g_registered_classes, g_registered_class_count * sizeof(struct objc_class *));
+        }
+        __atomic_store_n(&g_registered_classes, next, __ATOMIC_RELEASE);
         g_registered_class_cap = new_cap;
     }
-    g_registered_classes[g_registered_class_count++] = cls;
+    g_registered_classes[g_registered_class_count] = cls;
+    __atomic_store_n(&g_registered_class_count, g_registered_class_count + 1, __ATOMIC_RELEASE);
 }
 
 Class objc_getClass(const char *name) {
     if (!name) {
         return Nil;
     }
-    for (size_t i = 0; i < g_registered_class_count; i++) {
-        if (g_registered_classes[i]->name && strcmp(g_registered_classes[i]->name, name) == 0) {
-            return g_registered_classes[i];
+    /* the count first: the array read afterwards holds at least that many */
+    size_t count = __atomic_load_n(&g_registered_class_count, __ATOMIC_ACQUIRE);
+    struct objc_class **classes = __atomic_load_n(&g_registered_classes, __ATOMIC_ACQUIRE);
+    for (size_t i = 0; i < count; i++) {
+        if (classes[i]->name && strcmp(classes[i]->name, name) == 0) {
+            return classes[i];
         }
     }
     return Nil;
@@ -184,7 +225,7 @@ static void attach_method_list(struct objc_class *cls, struct objc_method_list *
         }
     }
     ml->next = cls->methods;
-    cls->methods = ml;
+    __atomic_store_n(&cls->methods, ml, __ATOMIC_RELEASE);
 }
 
 static void attach_protocol_list(struct objc_class *cls, struct objc_protocol_list *pl) {
@@ -197,7 +238,7 @@ static void attach_protocol_list(struct objc_class *cls, struct objc_protocol_li
         }
     }
     pl->next = cls->protocols;
-    cls->protocols = pl;
+    __atomic_store_n(&cls->protocols, pl, __ATOMIC_RELEASE);
 }
 
 static BOOL try_attach_category(struct objc_category *cat) {
@@ -247,14 +288,14 @@ static void drain_pending_categories(void) {
 
 static IMP lookup_method_own_class(Class cls, const char *target);
 
-static void resolve_class(struct objc_class *cls) {
-    if (!cls || (cls->info & OBJC_CLASS_INFO_RESOLVED)) {
+static void resolve_class_locked(struct objc_class *cls) {
+    if (!cls || (class_info(cls) & OBJC_CLASS_INFO_RESOLVED)) {
         return;
     }
 
     int64_t super_size = 0;
     if (cls->super_class) {
-        resolve_class(cls->super_class);
+        resolve_class_locked(cls->super_class);
         super_size = cls->super_class->instance_size;
     }
 
@@ -279,17 +320,27 @@ static void resolve_class(struct objc_class *cls) {
         }
     }
 
-    cls->info |= OBJC_CLASS_INFO_RESOLVED;
-    register_class_ptr(cls);
+    class_set_info(cls, OBJC_CLASS_INFO_RESOLVED);
+    register_class_locked(cls);
+}
+
+static void resolve_class(struct objc_class *cls) {
+    if (!cls || (class_info(cls) & OBJC_CLASS_INFO_RESOLVED)) {
+        return;
+    }
+    pthread_mutex_lock(&g_runtime_lock);
+    resolve_class_locked(cls);
+    pthread_mutex_unlock(&g_runtime_lock);
 }
 
 void __objc_load(struct objc_init_struct *init) {
     if (!init) {
         return;
     }
+    pthread_mutex_lock(&g_runtime_lock);
     for (struct objc_class **p = init->classes_start; p < init->classes_stop; p++) {
         if (*p) {
-            resolve_class(*p);
+            resolve_class_locked(*p);
         }
     }
     if (init->cats_start && init->cats_stop) {
@@ -304,13 +355,13 @@ void __objc_load(struct objc_init_struct *init) {
         }
     }
     drain_pending_categories();
+    pthread_mutex_unlock(&g_runtime_lock);
 
     /* Invoke +load on newly loaded classes that define their own +load */
     struct objc_selector load_sel = { "load", "v16@0:8" };
     for (struct objc_class **p = init->classes_start; p < init->classes_stop; p++) {
         struct objc_class *cls = *p;
-        if (cls && !(cls->info & OBJC_CLASS_INFO_LOADED)) {
-            cls->info |= OBJC_CLASS_INFO_LOADED;
+        if (cls && !(class_set_info(cls, OBJC_CLASS_INFO_LOADED) & OBJC_CLASS_INFO_LOADED)) {
             if (cls->isa) {
                 IMP load_imp = lookup_method_own_class(cls->isa, "load");
                 if (load_imp) {
@@ -329,7 +380,7 @@ BOOL objc_registerSmallObjectClass_np(Class cls, uintptr_t mask) {
     if (mask == 0 || mask >= 8) {
         return NO;
     }
-    small_object_classes[mask] = cls;
+    __atomic_store_n(&small_object_classes[mask], cls, __ATOMIC_RELEASE);
     return YES;
 }
 
@@ -343,9 +394,10 @@ static inline Class get_object_class(id obj) {
     }
     uintptr_t tag = (uintptr_t)obj & 7;
     if (tag != 0) {
-        return small_object_classes[tag];
+        return __atomic_load_n(&small_object_classes[tag], __ATOMIC_ACQUIRE);
     }
-    return obj->isa;
+    /* object_setClass can change it, to a class which was made just before */
+    return __atomic_load_n(&obj->isa, __ATOMIC_ACQUIRE);
 }
 
 /* --- Blocks runtime interop (libBlocksRuntime) --- */
@@ -407,7 +459,7 @@ static IMP lookup_method_own_class(Class cls, const char *target) {
     if (!cls || !target) {
         return NULL;
     }
-    for (struct objc_method_list *ml = cls->methods; ml != NULL; ml = ml->next) {
+    for (struct objc_method_list *ml = class_method_lists(cls); ml != NULL; ml = ml->next) {
         for (int32_t i = 0; i < ml->count; i++) {
             SEL m_sel = ml->methods[i].sel;
             if (m_sel && m_sel->name && strcmp(m_sel->name, target) == 0) {
@@ -436,7 +488,7 @@ const char *class_getMethodTypeEncoding(Class cls, SEL sel) {
     const char *target = (sel && sel->name) ? sel->name : NULL;
     if (!cls || !target) return NULL;
     for (Class c = cls; c != NULL; c = c->super_class) {
-        for (struct objc_method_list *ml = c->methods; ml != NULL; ml = ml->next) {
+        for (struct objc_method_list *ml = class_method_lists(c); ml != NULL; ml = ml->next) {
             for (int32_t i = 0; i < ml->count; i++) {
                 SEL m_sel = ml->methods[i].sel;
                 if (m_sel && m_sel->name && strcmp(m_sel->name, target) == 0) {
@@ -450,9 +502,7 @@ const char *class_getMethodTypeEncoding(Class cls, SEL sel) {
 
 Class object_setClass(id obj, Class cls) {
     if (!obj || is_tagged_pointer(obj) || !cls) return Nil;
-    Class prev = obj->isa;
-    obj->isa = cls;
-    return prev;
+    return __atomic_exchange_n(&obj->isa, cls, __ATOMIC_ACQ_REL);
 }
 
 Class objc_allocateClassPair(Class superclass, const char *name, size_t extraBytes) {
@@ -485,14 +535,14 @@ Class objc_allocateClassPair(Class superclass, const char *name, size_t extraByt
 
 void objc_registerClassPair(Class cls) {
     if (cls) {
-        register_class_ptr(cls);
+        pthread_mutex_lock(&g_runtime_lock);
+        register_class_locked(cls);
+        pthread_mutex_unlock(&g_runtime_lock);
     }
 }
 
 BOOL class_addMethod(Class cls, SEL name, IMP imp, const char *types) {
     if (!cls || !name || !name->name || !imp) return NO;
-    if (lookup_method_own_class(cls, name->name) != NULL) return NO;
-
     struct objc_method_list *ml = (struct objc_method_list *)calloc(
         1, sizeof(struct objc_method_list) + sizeof(struct objc_method));
     struct objc_selector *sel = (struct objc_selector *)calloc(1, sizeof(struct objc_selector));
@@ -507,25 +557,91 @@ BOOL class_addMethod(Class cls, SEL name, IMP imp, const char *types) {
     ml->methods[0].imp = imp;
     ml->methods[0].sel = sel;
     ml->methods[0].types = sel->types;
-    ml->next = cls->methods;
-    cls->methods = ml;
-    return YES;
+    /* looking for the method and adding it is one step: of two threads adding it, one gets NO */
+    pthread_mutex_lock(&g_runtime_lock);
+    BOOL add = lookup_method_own_class(cls, name->name) == NULL;
+    if (add) {
+        ml->next = cls->methods;
+        __atomic_store_n(&cls->methods, ml, __ATOMIC_RELEASE);
+    }
+    pthread_mutex_unlock(&g_runtime_lock);
+    if (!add) {
+        free((void *)sel->name);
+        if (types) {
+            free((void *)sel->types);
+        }
+        free(sel);
+        free(ml);
+    }
+    return add;
 }
 
-static void ensure_class_initialized(Class cls) {
-    if (!cls || (cls->info & OBJC_CLASS_INFO_META) || (cls->info & OBJC_CLASS_INFO_INITIALIZED)) {
-        return;
-    }
+/* --- +initialize --- */
+
+/* The classes whose +initialize is running, and on which thread. The entries are on the stacks of those threads. */
+struct initializing_class {
+    Class cls;
+    pthread_t thread;
+    struct initializing_class *next;
+};
+
+static pthread_mutex_t g_initialize_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_initialize_done = PTHREAD_COND_INITIALIZER;
+static struct initializing_class *g_initializing = NULL;
+
+/* Runs +initialize, of the superclasses first, or waits for the thread which is running it. A message which the
+ * +initialize of a class sends to that class goes on, on its own thread. */
+static void initialize_class(Class cls) {
     if (cls->super_class) {
-        ensure_class_initialized(cls->super_class);
+        initialize_class(cls->super_class);
     }
-    cls->info |= OBJC_CLASS_INFO_INITIALIZED;
+
+    pthread_mutex_lock(&g_initialize_lock);
+    for (;;) {
+        if (class_info(cls) & OBJC_CLASS_INFO_INITIALIZED) {
+            pthread_mutex_unlock(&g_initialize_lock);
+            return;
+        }
+        struct initializing_class *running = g_initializing;
+        while (running && running->cls != cls) {
+            running = running->next;
+        }
+        if (!running) {
+            break;
+        }
+        if (pthread_equal(running->thread, pthread_self())) {
+            pthread_mutex_unlock(&g_initialize_lock);
+            return;
+        }
+        pthread_cond_wait(&g_initialize_done, &g_initialize_lock);
+    }
+    struct initializing_class entry = { cls, pthread_self(), g_initializing };
+    g_initializing = &entry;
+    pthread_mutex_unlock(&g_initialize_lock);
+
     if (cls->isa) {
         IMP init_imp = lookup_method_own_class(cls->isa, "initialize");
         if (init_imp) {
             struct objc_selector init_sel = { "initialize", "v16@0:8" };
             ((void (*)(id, SEL))(void *)init_imp)((id)cls, &init_sel);
         }
+    }
+
+    pthread_mutex_lock(&g_initialize_lock);
+    struct initializing_class **link = &g_initializing;
+    while (*link != &entry) {
+        link = &(*link)->next;
+    }
+    *link = entry.next;
+    class_set_info(cls, OBJC_CLASS_INFO_INITIALIZED);
+    pthread_cond_broadcast(&g_initialize_done);
+    pthread_mutex_unlock(&g_initialize_lock);
+}
+
+/* On the path of every message: for an initialized class it only reads the flags */
+static inline void ensure_class_initialized(Class cls) {
+    if (cls && !(class_info(cls) & (OBJC_CLASS_INFO_META | OBJC_CLASS_INFO_INITIALIZED))) {
+        initialize_class(cls);
     }
 }
 
@@ -538,7 +654,7 @@ IMP objc_runtime_lookup(id self, SEL sel) {
     }
     Class cls = get_object_class(self);
     if (cls) {
-        if (cls->info & OBJC_CLASS_INFO_META) {
+        if (class_info(cls) & OBJC_CLASS_INFO_META) {
             ensure_class_initialized((Class)self);
         } else {
             ensure_class_initialized(cls);
@@ -856,7 +972,7 @@ BOOL class_conformsToProtocol(Class cls, Protocol *protocol) {
         return NO;
     }
     for (Class c = cls; c != NULL; c = c->super_class) {
-        for (struct objc_protocol_list *pl = c->protocols; pl != NULL; pl = pl->next) {
+        for (struct objc_protocol_list *pl = class_protocol_lists(c); pl != NULL; pl = pl->next) {
             for (int64_t i = 0; i < pl->count; i++) {
                 if (protocol_conforms_to(pl->list[i], target->name)) {
                     return YES;
