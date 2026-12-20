@@ -22,7 +22,25 @@ CRViewPeer _crb_scroll_view_create(void) {
     return sw;
 }
 
+/* The user (or the program) scrolled: the clip view says so, as on AppKit (NSViewBoundsDidChangeNotification) */
+static void _cr_scroll_adjustment_changed(GtkAdjustment *adjustment, gpointer scrolledWindow) {
+    (void)adjustment;
+    void *view = g_object_get_data(G_OBJECT(scrolledWindow), "cr-nsview");
+    if (view) {
+        _CRScrollViewScrolled((__bridge NSView *)view);
+    }
+}
+
 void _crb_scroll_view_set_content(CRViewPeer peer, CRViewPeer content) {
+    GtkScrolledWindow *sw = GTK_SCROLLED_WINDOW(peer);
+    if (!g_object_get_data(G_OBJECT(sw), "cr-scroll-hooked")) {
+        g_object_set_data(G_OBJECT(sw), "cr-scroll-hooked", GINT_TO_POINTER(1));
+        /* (the adjustments belong to the scrolled window and go with it) */
+        g_signal_connect(gtk_scrolled_window_get_hadjustment(sw), "value-changed",
+                         G_CALLBACK(_cr_scroll_adjustment_changed), sw);
+        g_signal_connect(gtk_scrolled_window_get_vadjustment(sw), "value-changed",
+                         G_CALLBACK(_cr_scroll_adjustment_changed), sw);
+    }
     _cr_gtk_set_child((GtkWidget *)peer, (GtkWidget *)content);
 }
 
@@ -50,7 +68,6 @@ BOOL _crb_scroll_view_offset(CRViewPeer peer, NSPoint *offset) {
     return YES;
 }
 
-/* (scrolling by the user does not call _CRScrollViewScrolled here yet) */
 void _crb_scroll_view_scroll_to(CRViewPeer peer, NSPoint offset) {
     GtkScrolledWindow *sw = GTK_SCROLLED_WINDOW(peer);
     gtk_adjustment_set_value(gtk_scrolled_window_get_hadjustment(sw), offset.x);

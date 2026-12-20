@@ -815,7 +815,39 @@ static void test_nsurl_windows_paths(void) {
 #undef ROOT
 #undef URL_ROOT
 
+/* An index set of many indexes is built, searched and shrunk by bisection, not by scanning */
+static void test_index_set_with_many_indexes(void) {
+    NSMutableIndexSet *set = [NSMutableIndexSet indexSet];
+    const NSUInteger n = 200000;
+    for (NSUInteger i = 0; i < n; i++) {
+        [set addIndex:i * 2]; /* in order: appended */
+    }
+    for (NSUInteger i = 1000; i > 0; i--) {
+        [set addIndex:i * 2 - 1]; /* in between, from the end */
+    }
+    ASSERT_EQ(set.count, n + 1000);
+    ASSERT_EQ(set.firstIndex, 0);
+    ASSERT_EQ(set.lastIndex, (n - 1) * 2);
+    for (NSUInteger i = 0; i < n * 2; i += 997) {
+        ASSERT_TRUE([set containsIndex:i] == (i % 2 == 0 || i < 2000));
+    }
+    ASSERT_TRUE(![set containsIndex:n * 2]);
+    ASSERT_EQ([set indexGreaterThanIndex:41], 42);
+    ASSERT_EQ([set indexGreaterThanIndex:(n - 1) * 2], NSNotFound);
+    ASSERT_EQ([set indexGreaterThanIndex:NSUIntegerMax], NSNotFound);
+    for (NSUInteger i = 1000; i > 0; i--) {
+        [set removeIndex:i * 2 - 1]; /* the odd ones, from the end */
+    }
+    ASSERT_EQ(set.count, n);
+    ASSERT_TRUE(![set containsIndex:7]);
+    ASSERT_TRUE([set containsIndex:8]);
+    ASSERT_EQ([set indexGreaterThanIndex:7], 8);
+    [set removeIndex:5]; /* not there */
+    ASSERT_EQ(set.count, n);
+}
+
 void run_foundation_tests(void) {
+    RUN_TEST(test_index_set_with_many_indexes);
 #ifdef _WIN32
     RUN_TEST(test_nsurl_windows_paths);
 #endif

@@ -580,6 +580,52 @@ static void test_scroll_view_pinned_to_the_window_is_clipped_to_it(void) {
     ASSERT_TRUE(_cr_gtk_height([doc _gtkWidget]) > 400);
 }
 
+/* --- Scrolling tells the clip view's observers (NSViewBoundsDidChangeNotification) --- */
+
+@interface CRScrollCounter : NSObject
+@property (nonatomic) int changes;
+@end
+
+@implementation CRScrollCounter
+- (void)changed:(NSNotification *)n {
+    (void)n;
+    self.changes++;
+}
+@end
+
+@interface CRTallDocument : NSView
+@end
+
+@implementation CRTallDocument
+- (BOOL)isFlipped {
+    return YES;
+}
+@end
+
+static void test_scrolling_posts_bounds_changed_notifications(void) {
+    NSScrollView *sv = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    sv.hasVerticalScroller = YES;
+    NSView *doc = [[CRTallDocument alloc] initWithFrame:NSMakeRect(0, 0, 280, 2000)];
+    doc.translatesAutoresizingMaskIntoConstraints = NO;
+    sv.documentView = doc;
+    [doc.widthAnchor constraintEqualToConstant:280].active = YES;
+    [doc.heightAnchor constraintEqualToConstant:2000].active = YES;
+    NSWindow *win = show_window(sv, 300, 200);
+    (void)win;
+    CRScrollCounter *counter = [[CRScrollCounter alloc] init];
+    sv.contentView.postsBoundsChangedNotifications = YES;
+    [NSNotificationCenter.defaultCenter addObserver:counter selector:@selector(changed:)
+                                               name:NSViewBoundsDidChangeNotification object:sv.contentView];
+    [doc scrollPoint:NSMakePoint(0, 500)];
+    ASSERT_DOUBLE_EQ(sv.documentVisibleRect.origin.y, 500.0, 1.0);
+    ASSERT_TRUE(counter.changes >= 1);
+    int before = counter.changes;
+    [doc scrollPoint:NSMakePoint(0, 900)];
+    ASSERT_TRUE(counter.changes > before);
+    ASSERT_DOUBLE_EQ(sv.documentVisibleRect.origin.y, 900.0, 1.0);
+    [NSNotificationCenter.defaultCenter removeObserver:counter];
+}
+
 /* The scroll view with a height constraint among other views of a stack */
 static void test_scroll_view_with_a_height_in_a_stack_keeps_it(void) {
     NSStackView *root = [[NSStackView alloc] initWithFrame:NSMakeRect(0, 0, 300, 300)];
@@ -735,6 +781,7 @@ void run_api_gaps_tests(void) {
     RUN_TEST(test_scroll_view_as_window_content_is_clipped_to_the_window);
     RUN_TEST(test_scroll_view_pinned_to_the_window_is_clipped_to_it);
     RUN_TEST(test_scroll_view_with_a_height_in_a_stack_keeps_it);
+    RUN_TEST(test_scrolling_posts_bounds_changed_notifications);
     RUN_TEST(test_orange_color_components);
     RUN_TEST(test_orange_color_fills_with_orange_pixels);
     RUN_TEST(test_bezier_curve_fill_follows_the_curve);

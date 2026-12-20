@@ -740,6 +740,21 @@ typedef enum {
 
 /* --- NSIndexSet & NSMutableIndexSet --- */
 
+/* The position of the first index which is not less than value (count: there is none), by bisection */
+static NSUInteger index_lower_bound(const NSUInteger *indices, NSUInteger count, NSUInteger value) {
+    NSUInteger low = 0, high = count;
+    while (low < high) {
+        NSUInteger mid = low + (high - low) / 2;
+        if (indices[mid] < value) {
+            low = mid + 1;
+        }
+        else {
+            high = mid;
+        }
+    }
+    return low;
+}
+
 @implementation NSIndexSet {
 @protected
     NSUInteger *_indices;
@@ -789,18 +804,14 @@ typedef enum {
 }
 
 - (BOOL)containsIndex:(NSUInteger)value {
-    for (NSUInteger i = 0; i < _count; i++) {
-        if (_indices[i] == value) return YES;
-        if (_indices[i] > value) return NO;
-    }
-    return NO;
+    NSUInteger pos = index_lower_bound(_indices, _count, value);
+    return pos < _count && _indices[pos] == value;
 }
 
 - (NSUInteger)indexGreaterThanIndex:(NSUInteger)value {
-    for (NSUInteger i = 0; i < _count; i++) {
-        if (_indices[i] > value) return _indices[i];
-    }
-    return (NSUInteger)NSNotFound;
+    if (value == NSUIntegerMax) return (NSUInteger)NSNotFound;
+    NSUInteger pos = index_lower_bound(_indices, _count, value + 1);
+    return pos < _count ? _indices[pos] : (NSUInteger)NSNotFound;
 }
 
 - (void)enumerateIndexesUsingBlock:(void (^)(NSUInteger idx, BOOL *stop))block {
@@ -816,8 +827,8 @@ typedef enum {
 @implementation NSMutableIndexSet
 
 - (void)addIndex:(NSUInteger)value {
-    NSUInteger pos = 0;
-    while (pos < _count && _indices[pos] < value) pos++;
+    /* (appending in order, the usual way sets are built, is the first test) */
+    NSUInteger pos = (_count == 0 || _indices[_count - 1] < value) ? _count : index_lower_bound(_indices, _count, value);
     if (pos < _count && _indices[pos] == value) return;
     if (_count == _capacity) {
         NSUInteger newCap = _capacity ? _capacity * 2 : 16;
@@ -840,14 +851,12 @@ typedef enum {
 }
 
 - (void)removeIndex:(NSUInteger)value {
-    for (NSUInteger i = 0; i < _count; i++) {
-        if (_indices[i] == value) {
-            if (i + 1 < _count) {
-                memmove(&_indices[i], &_indices[i + 1], (_count - i - 1) * sizeof(NSUInteger));
-            }
-            _count--;
-            return;
+    NSUInteger i = index_lower_bound(_indices, _count, value);
+    if (i < _count && _indices[i] == value) {
+        if (i + 1 < _count) {
+            memmove(&_indices[i], &_indices[i + 1], (_count - i - 1) * sizeof(NSUInteger));
         }
+        _count--;
     }
 }
 
