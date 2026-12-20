@@ -4,12 +4,12 @@
  */
 
 /*
- * Tests of the PDF icon parser (ApeKitten/PDF): the 17 shipped icons, hand written PDFs with exact expectations, a
+ * Tests of the PDF icon parser (ApeKitten/PDF): 17 icons, hand written PDFs with exact expectations, a
  * golden text dump of three icons, and robustness (truncated, byte flipped and random content, hostile structure).
  * Suite "pdf" (--suite=pdf). Plain C, no GTK: with -DPDFICON_STANDALONE this file has a main() of its own and
  * `make test-pdf-asan` builds it with AddressSanitizer and UBSan.
  *
- * Environment: PDFICON_IMAGES_DIR (the 17 PDFs, default: relative paths from the source tree), PDFICON_DATA_DIR
+ * Environment: PDFICON_IMAGES_DIR (the 17 PDFs, default: tests/data/pdficon/icons), PDFICON_DATA_DIR
  * (tests/data/pdficon, the golden files), PDFICON_UPDATE_GOLDEN=1 (rewrite the golden files from the current output).
  */
 #include <dirent.h>
@@ -211,33 +211,32 @@ static pdficon_t *parse_content(const char *box, const char *resources, const ch
     ASSERT_DOUBLE_EQ(SEG(ic, path, i).x[1], y0, 1e-6); \
 } while (0)
 
-/* ---- (a) the 17 shipped icons ---- */
+/* ---- (a) the 17 icons ---- */
 
 typedef struct {
     const char *name;
     double w, h;
-    unsigned paths, segs, clips, text;
+    unsigned paths, segs, clips;
 } IconExp;
 
-/* paths with zero geometry: the four SF Pro glyph icons (text only) */
 static const IconExp g_icons[] = {
-    { "btnBrowseTemplate", 12, 10, 2, 14, 0, 0 },
-    { "btnKeyboardTemplate", 24.94, 15.44, 1, 179, 2, 0 },
-    { "btnduplicateTemplate", 26, 26, 2, 10, 0, 0 },
-    { "btnnextTemplate", 74.47, 74.65, 1, 19, 0, 0 },
-    { "btnpauseTemplate", 74.47, 74.65, 1, 10, 0, 0 },
-    { "btnplayTemplate", 74.47, 74.65, 1, 7, 0, 0 },
-    { "btnprevTemplate", 74.47, 74.65, 1, 19, 0, 0 },
-    { "btnstopTemplate", 74.47, 74.65, 1, 5, 0, 0 },
-    { "bufferingTemplate", 74.47, 74.65, 6, 36, 0, 0 },
-    { "iconAppearanceTemplate", 72, 72.6, 5, 38, 0, 0 },
-    { "iconDSPTemplate", 72, 72, 0, 0, 0, 1 },
-    { "iconGUISettingsTemplate", 72, 72, 0, 0, 0, 1 },
-    { "iconLibraryTemplate", 72, 72, 1, 109, 0, 0 },
-    { "iconNetworkTemplate", 72, 72, 0, 0, 0, 1 },
-    { "iconPlaybackTemplate", 72, 72, 0, 0, 0, 1 },
-    { "iconPluginsTemplate", 72, 72, 1, 30, 0, 0 },
-    { "iconSoundTemplate", 50.06, 50.22, 5, 36, 0, 0 },
+    { "btnBrowseTemplate", 12, 10, 1, 8, 0 },
+    { "btnKeyboardTemplate", 24.94, 15.44, 16, 176, 0 },
+    { "btnduplicateTemplate", 26, 26, 1, 10, 0 },
+    { "btnnextTemplate", 74.47, 74.65, 1, 14, 0 },
+    { "btnpauseTemplate", 74.47, 74.65, 1, 11, 0 },
+    { "btnplayTemplate", 74.47, 74.65, 1, 5, 0 },
+    { "btnprevTemplate", 74.47, 74.65, 1, 14, 0 },
+    { "btnstopTemplate", 74.47, 74.65, 1, 5, 0 },
+    { "bufferingTemplate", 74.47, 74.65, 1, 16, 0 },
+    { "iconAppearanceTemplate", 72, 72.6, 5, 26, 0 },
+    { "iconDSPTemplate", 72, 72, 2, 21, 0 },
+    { "iconGUISettingsTemplate", 72, 72, 9, 55, 0 },
+    { "iconLibraryTemplate", 72, 72, 1, 14, 0 },
+    { "iconNetworkTemplate", 72, 72, 6, 41, 0 },
+    { "iconPlaybackTemplate", 72, 72, 2, 12, 0 },
+    { "iconPluginsTemplate", 72, 72, 1, 27, 0 },
+    { "iconSoundTemplate", 50.06, 50.22, 2, 14, 0 },
 };
 #define ICON_COUNT (sizeof(g_icons) / sizeof(g_icons[0]))
 
@@ -247,9 +246,8 @@ static const char *icons_dir(void) {
     if (found >= 0) {
         return found ? dir : NULL;
     }
-    const char *cand[] = { getenv("PDFICON_IMAGES_DIR"), "../../plugins/cocoaui/Images", "plugins/cocoaui/Images",
-                           "Images", NULL };
-    for (int i = 0; cand[i] || i == 0; i++) {
+    const char *cand[] = { getenv("PDFICON_IMAGES_DIR"), "tests/data/pdficon/icons" };
+    for (int i = 0; i < 2; i++) {
         if (!cand[i]) {
             continue;
         }
@@ -274,7 +272,7 @@ static uint8_t *load_icon(const char *name, size_t *n) {
     return read_file(path, n);
 }
 
-static void test_pdf_shipped_icons_parse_with_the_expected_structure(void) {
+static void test_pdf_icons_parse_with_the_expected_structure(void) {
     if (!icons_dir()) SKIP_TEST("the directory of the PDF images was not found (set PDFICON_IMAGES_DIR)");
     for (size_t i = 0; i < ICON_COUNT; i++) {
         const IconExp *e = &g_icons[i];
@@ -293,7 +291,7 @@ static void test_pdf_shipped_icons_parse_with_the_expected_structure(void) {
         ASSERT_EQ(st, PDFICON_OK);
         int bad = 0;
         if (fabs(ic->width - e->w) > 0.01 || fabs(ic->height - e->h) > 0.01 || ic->npaths != e->paths ||
-            ic->nsegs != e->segs || ic->nclips != e->clips || (ic->ignored_text > 0) != (e->text > 0) ||
+            ic->nsegs != e->segs || ic->nclips != e->clips || ic->ignored_text != 0 ||
             ic->ignored_operators != 0 || ic->ignored_resources != 0 || !ic->is_monochrome_black ||
             !icon_invariants_ok(ic)) {
             fprintf(stderr, "  %s: %.3fx%.3f paths %u segs %u clips %u text %u ops %u res %u mono %d\n", e->name,
@@ -306,9 +304,9 @@ static void test_pdf_shipped_icons_parse_with_the_expected_structure(void) {
     }
 }
 
-static void test_pdf_zero_geometry_icons_are_exactly_the_four_text_icons(void) {
+/* No icon relies on text, which is not drawn (a text only page: test_pdf_text_only_page_is_blank_not_an_error) */
+static void test_pdf_every_icon_has_geometry_and_no_text(void) {
     if (!icons_dir()) SKIP_TEST("the directory of the PDF images was not found (set PDFICON_IMAGES_DIR)");
-    unsigned zero = 0;
     for (size_t i = 0; i < ICON_COUNT; i++) {
         size_t n;
         uint8_t *buf = load_icon(g_icons[i].name, &n);
@@ -316,16 +314,10 @@ static void test_pdf_zero_geometry_icons_are_exactly_the_four_text_icons(void) {
         pdficon_t *ic = NULL;
         ASSERT_EQ(pdficon_parse(buf, n, &ic), PDFICON_OK);
         free(buf);
-        int is_text = strcmp(g_icons[i].name, "iconDSPTemplate") == 0 ||
-                      strcmp(g_icons[i].name, "iconGUISettingsTemplate") == 0 ||
-                      strcmp(g_icons[i].name, "iconNetworkTemplate") == 0 ||
-                      strcmp(g_icons[i].name, "iconPlaybackTemplate") == 0;
-        ASSERT_EQ(ic->npaths == 0, is_text);
-        ASSERT_EQ(ic->ignored_text > 0, is_text);
-        zero += ic->npaths == 0;
+        ASSERT_TRUE(ic->npaths > 0);
+        ASSERT_EQ(ic->ignored_text, 0);
         pdficon_free(ic);
     }
-    ASSERT_EQ(zero, 4);
 }
 
 /* A new PDF in the directory must be added to the table above */
@@ -353,7 +345,7 @@ static void test_pdf_icon_table_lists_every_pdf_in_the_directory(void) {
     ASSERT_EQ(count, ICON_COUNT);
 }
 
-static void test_pdf_keyboard_icon_clips_and_alpha(void) {
+static void test_pdf_keyboard_icon_outline_and_keys(void) {
     if (!icons_dir()) SKIP_TEST("the directory of the PDF images was not found (set PDFICON_IMAGES_DIR)");
     size_t n;
     uint8_t *buf = load_icon("btnKeyboardTemplate", &n);
@@ -361,7 +353,30 @@ static void test_pdf_keyboard_icon_clips_and_alpha(void) {
     pdficon_t *ic = NULL;
     ASSERT_EQ(pdficon_parse(buf, n, &ic), PDFICON_OK);
     free(buf);
-    /* the keycap is filled with ca 0.85; the form XObject (BBox clip + W n) is painted with ca 0: no paths from it */
+    /* a stroked outline and 15 filled keys, all opaque and unclipped */
+    ASSERT_EQ(ic->npaths, 16);
+    ASSERT_TRUE(ic->paths[0].stroke && !ic->paths[0].fill);
+    ASSERT_DOUBLE_EQ(ic->paths[0].line_width, 1.8, 1e-6);
+    for (int i = 1; i < 16; i++) {
+        ASSERT_TRUE(ic->paths[i].fill && !ic->paths[i].stroke);
+        ASSERT_DOUBLE_EQ(ic->paths[i].fill_rgba[3], 1, 1e-6);
+        ASSERT_EQ(ic->paths[i].clip, -1);
+    }
+    ASSERT_EQ(ic->nclips, 0);
+    pdficon_free(ic);
+}
+
+/* A keycap filled with ca 0.85, and a form XObject (BBox clip + W n) painted with ca 0: no paths from it, two clips */
+static void test_pdf_alpha_and_clips_of_an_invisible_form(void) {
+    PB p;
+    const char *form = "0 0 10 10 re W n 0 0 5 5 re f";
+    std_doc(&p, "0 0 10 10", "", "/ExtGState << /G0 << /ca 0.85 >> /G1 << /ca 0 >> >> /XObject << /Fm0 5 0 R >>",
+            "/G0 gs 1 1 8 8 re f /G1 gs /Fm0 Do");
+    pb_stream(&p, 5, "/Type /XObject /Subtype /Form /BBox [0 0 10 10]", form, strlen(form), 0);
+    pb_finish(&p, 0);
+    pdficon_t *ic = NULL;
+    ASSERT_EQ(pdficon_parse((const uint8_t *)p.b, p.n, &ic), PDFICON_OK);
+    pb_free(&p);
     ASSERT_EQ(ic->npaths, 1);
     ASSERT_TRUE(ic->paths[0].fill && !ic->paths[0].stroke);
     ASSERT_DOUBLE_EQ(ic->paths[0].fill_rgba[3], 0.85, 1e-6);
@@ -380,12 +395,10 @@ static void test_pdf_stroked_icons_have_widths(void) {
     pdficon_t *ic = NULL;
     ASSERT_EQ(pdficon_parse(buf, n, &ic), PDFICON_OK);
     free(buf);
-    ASSERT_EQ(ic->npaths, 2);
-    for (int i = 0; i < 2; i++) {
-        ASSERT_TRUE(ic->paths[i].stroke && !ic->paths[i].fill);
-        ASSERT_DOUBLE_EQ(ic->paths[i].line_width, 2, 1e-6);
-        ASSERT_DOUBLE_EQ(ic->paths[i].miter_limit, 4, 1e-6);
-    }
+    ASSERT_EQ(ic->npaths, 1);
+    ASSERT_TRUE(ic->paths[0].stroke && !ic->paths[0].fill);
+    ASSERT_DOUBLE_EQ(ic->paths[0].line_width, 1.8, 1e-6);
+    ASSERT_DOUBLE_EQ(ic->paths[0].miter_limit, 4, 1e-6);
     pdficon_free(ic);
 }
 
@@ -1072,10 +1085,11 @@ static void test_pdf_hostile_inputs(void) {
 }
 
 void run_pdf_tests(void) {
-    RUN_TEST(test_pdf_shipped_icons_parse_with_the_expected_structure);
-    RUN_TEST(test_pdf_zero_geometry_icons_are_exactly_the_four_text_icons);
+    RUN_TEST(test_pdf_icons_parse_with_the_expected_structure);
+    RUN_TEST(test_pdf_every_icon_has_geometry_and_no_text);
     RUN_TEST(test_pdf_icon_table_lists_every_pdf_in_the_directory);
-    RUN_TEST(test_pdf_keyboard_icon_clips_and_alpha);
+    RUN_TEST(test_pdf_keyboard_icon_outline_and_keys);
+    RUN_TEST(test_pdf_alpha_and_clips_of_an_invisible_form);
     RUN_TEST(test_pdf_stroked_icons_have_widths);
     RUN_TEST(test_pdf_golden_dump_of_three_icons);
     RUN_TEST(test_pdf_rectangle_fill);

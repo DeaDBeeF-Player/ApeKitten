@@ -523,10 +523,10 @@ static void test_image_view_draws_a_handler_image_at_the_pixels_of_the_view(void
     cairo_surface_destroy(s);
 }
 
-/* The PDF images of an application (the directory PDFICON_IMAGES_DIR, or one of the usual places), found as in test_nsimage_pdf.m */
+/* A test PDF image (from the directory PDFICON_IMAGES_DIR, or tests/data/pdficon/icons), found as in test_nsimage_pdf.m */
 static NSString *pdf_icon_path(void) {
-    const char *cand[] = { getenv("PDFICON_IMAGES_DIR"), "../../plugins/cocoaui/Images", "plugins/cocoaui/Images", "Images" };
-    for (int i = 0; i < 4; i++) {
+    const char *cand[] = { getenv("PDFICON_IMAGES_DIR"), "tests/data/pdficon/icons" };
+    for (int i = 0; i < 2; i++) {
         if (!cand[i]) continue;
         NSString *path = [NSString stringWithFormat:@"%s/btnplayTemplate.pdf", cand[i]];
         if ([[NSFileManager defaultManager] fileExistsAtPath:path]) return path;
@@ -536,7 +536,7 @@ static NSString *pdf_icon_path(void) {
 
 static void test_image_view_lays_out_a_pdf_image_by_its_size_in_points(void) {
     NSString *path = pdf_icon_path();
-    if (!path) SKIP_TEST("the shipped PDFs are not found (set PDFICON_IMAGES_DIR)");
+    if (!path) SKIP_TEST("the test PDFs are not found (set PDFICON_IMAGES_DIR)");
     NSImage *img = [[NSImage alloc] initWithContentsOfFile:path];
     ASSERT_TRUE(img != nil);
     int w = (int)img.size.width, h = (int)img.size.height;

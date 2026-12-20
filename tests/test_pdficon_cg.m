@@ -7,12 +7,12 @@
  * Tests of the CoreGraphics additions (paths, curves, clips, alpha, line attributes, bitmap contexts) and of the
  * replay of a pdficon_t through them (ApeKitten/PDF/pdficon_cg.{h,m}): exact pixels of hand written PDFs at 1x and
  * 2x, colours, alpha, even-odd, nested clips, strokes and dashes, template mode, the y flip, a different aspect, the
- * 17 shipped icons, and (when pdftocairo exists) a comparison with its rendering. Suite "pdfcg" (--suite=pdfcg).
+ * 17 icons, and (when pdftocairo exists) a comparison with its rendering. Suite "pdfcg" (--suite=pdfcg).
  * The CG layer is Cairo based and needs no display, so this suite is part of the display free "core" selection.
  *
  * This file may use Cairo to read the pixels of a CGImageRef (a cairo_surface_t) and to write PNG files.
  *
- * Environment: PDFICON_IMAGES_DIR (the 17 PDFs, default: relative paths from the source tree);
+ * Environment: PDFICON_IMAGES_DIR (the 17 PDFs, default: tests/data/pdficon/icons);
  * PDFCG_SHEET_DIR (a directory: the test writes pdf3-contact-sheet.png and pdf3-vs-pdftocairo.png there).
  */
 #import <CoreGraphics/CoreGraphics.h>
@@ -692,7 +692,7 @@ static void test_pdfcg_replay_keeps_the_state_of_the_context(void) {
     pdficon_free(ic);
 }
 
-/* ---- the shipped icons ---- */
+/* ---- the icons ---- */
 
 static const char *g_icon_names[] = {
     "btnBrowseTemplate", "btnKeyboardTemplate", "btnduplicateTemplate", "btnnextTemplate", "btnpauseTemplate",
@@ -702,18 +702,12 @@ static const char *g_icon_names[] = {
 };
 #define NICONS (sizeof(g_icon_names) / sizeof(g_icon_names[0]))
 
-static int is_text_icon(const char *name) {
-    return strcmp(name, "iconDSPTemplate") == 0 || strcmp(name, "iconGUISettingsTemplate") == 0 ||
-           strcmp(name, "iconNetworkTemplate") == 0 || strcmp(name, "iconPlaybackTemplate") == 0;
-}
-
 static const char *icons_dir(void) {
     static char dir[1024];
     static int found = -1;
     if (found >= 0) return found ? dir : NULL;
-    const char *cand[] = { getenv("PDFICON_IMAGES_DIR"), "../../plugins/cocoaui/Images", "plugins/cocoaui/Images",
-                           "Images", NULL };
-    for (int i = 0; i < 4; i++) {
+    const char *cand[] = { getenv("PDFICON_IMAGES_DIR"), "tests/data/pdficon/icons" };
+    for (int i = 0; i < 2; i++) {
         if (!cand[i]) continue;
         char path[1200];
         snprintf(path, sizeof(path), "%s/btnplayTemplate.pdf", cand[i]);
@@ -747,10 +741,20 @@ static pdficon_t *load_icon(const char *name) {
     return ic;
 }
 
-static void test_pdfcg_shipped_icons_render_non_empty_and_the_text_icons_blank(void) {
+/* Text is not drawn: a page with nothing but a glyph renders blank */
+static void test_pdfcg_text_only_page_renders_blank(void) {
+    for (int tmpl = 0; tmpl < 2; tmpl++) {
+        CGImageRef im = render(72, 72, "", "q BT /TT2 1 Tf 94 0 0 -94 0 0 Tm (!) Tj ET Q", 32, 32, tmpl);
+        ASSERT_TRUE(im != NULL);
+        ASSERT_RECT(im, 0, 0, 32, 32, 0);
+        CGImageRelease(im);
+    }
+}
+
+static void test_pdfcg_icons_render_non_empty(void) {
     if (!icons_dir()) SKIP_TEST("the directory of the PDF images was not found (set PDFICON_IMAGES_DIR)");
     static const int sizes[] = { 16, 32, 64 };
-    int nonblank = 0, blank = 0;
+    int nonblank = 0;
     for (size_t i = 0; i < NICONS; i++) {
         pdficon_t *ic = load_icon(g_icon_names[i]);
         ASSERT_TRUE(ic != NULL);
@@ -762,29 +766,18 @@ static void test_pdfcg_shipped_icons_render_non_empty_and_the_text_icons_blank(v
                 ASSERT_EQ(CGImageGetHeight(im), sizes[s]);
                 int n, m;
                 coverage(im, &n, &m);
-                if (is_text_icon(g_icon_names[i])) {
-                    if (n != 0) fprintf(stderr, "  %s at %d: %d pixels, expected blank\n", g_icon_names[i], sizes[s], n);
-                    ASSERT_EQ(n, 0);
-                    blank += s == 0 && tmpl == 0;
-                } else {
-                    if (n == 0) fprintf(stderr, "  %s at %d is empty\n", g_icon_names[i], sizes[s]);
-                    ASSERT_TRUE(n > 0);
-                    nonblank += s == 0 && tmpl == 0;
-                    if (strcmp(g_icon_names[i], "btnKeyboardTemplate") == 0) {
-                        /* the keycap has alpha 0.85: the largest alpha is 217 (0.85 * 255), never opaque */
-                        if (m < 210 || m > 220) fprintf(stderr, "  btnKeyboard max alpha %d\n", m);
-                        ASSERT_TRUE(m >= 210 && m <= 220);
-                    } else if (sizes[s] >= 32) {
-                        ASSERT_EQ(m, 255);
-                    }
+                if (n == 0) fprintf(stderr, "  %s at %d is empty\n", g_icon_names[i], sizes[s]);
+                ASSERT_TRUE(n > 0);
+                nonblank += s == 0 && tmpl == 0;
+                if (sizes[s] >= 32) {
+                    ASSERT_EQ(m, 255);
                 }
                 CGImageRelease(im);
             }
         }
         pdficon_free(ic);
     }
-    ASSERT_EQ(nonblank, 13);
-    ASSERT_EQ(blank, 4);
+    ASSERT_EQ(nonblank, 17);
 }
 
 /* ---- a comparison with pdftocairo, when it exists ---- */
@@ -793,19 +786,21 @@ static int have_pdftocairo(void) {
     return system("pdftocairo -v >/dev/null 2>&1") == 0;
 }
 
-/* Our template bitmap (black, alpha) against `pdftocairo -png -transp -scale-to-x N -scale-to-y N`: the mean
-   absolute difference of the alpha channels in 0..255. Returns -1 if it could not be made. */
+/* Our template bitmap (black, alpha) against `pdftocairo -png -transp -scale-to-x N -scale-to-y M`: the mean
+   absolute difference of the alpha channels in 0..255. M keeps the aspect of the page: with unequal scales we stroke
+   with their average, pdftocairo stretches the pen. Returns -1 if it could not be made. */
 static double compare_icon(const char *name, int size, const char *tmpdir, CGImageRef *ours_out,
                            cairo_surface_t **theirs_out) {
     pdficon_t *ic = load_icon(name);
     if (!ic) return -1;
-    CGImageRef ours = pdficon_cg_render_bitmap(ic, size, size, 1);
+    int height = (int)lround(size * ic->height / ic->width);
+    CGImageRef ours = pdficon_cg_render_bitmap(ic, size, height, 1);
     pdficon_free(ic);
     if (!ours) return -1;
     char cmd[2600];
     snprintf(cmd, sizeof(cmd),
              "pdftocairo -png -singlefile -transp -scale-to-x %d -scale-to-y %d '%s/%s.pdf' '%s/%s' >/dev/null 2>&1",
-             size, size, icons_dir(), name, tmpdir, name);
+             size, height, icons_dir(), name, tmpdir, name);
     if (system(cmd) != 0) {
         CGImageRelease(ours);
         return -1;
@@ -814,7 +809,7 @@ static double compare_icon(const char *name, int size, const char *tmpdir, CGIma
     snprintf(png, sizeof(png), "%s/%s.png", tmpdir, name);
     cairo_surface_t *theirs = cairo_image_surface_create_from_png(png);
     if (cairo_surface_status(theirs) != CAIRO_STATUS_SUCCESS ||
-        cairo_image_surface_get_width(theirs) != size || cairo_image_surface_get_height(theirs) != size) {
+        cairo_image_surface_get_width(theirs) != size || cairo_image_surface_get_height(theirs) != height) {
         fprintf(stderr, "  %s: pdftocairo gave %dx%d\n", name, cairo_image_surface_get_width(theirs),
                 cairo_image_surface_get_height(theirs));
         cairo_surface_destroy(theirs);
@@ -822,14 +817,14 @@ static double compare_icon(const char *name, int size, const char *tmpdir, CGIma
         return -1;
     }
     double sum = 0;
-    for (int y = 0; y < size; y++) {
+    for (int y = 0; y < height; y++) {
         for (int x = 0; x < size; x++) {
             sum += abs(PA(px(ours, x, y)) - PA(px(theirs, x, y)));
         }
     }
     if (ours_out) *ours_out = ours; else CGImageRelease(ours);
     if (theirs_out) *theirs_out = theirs; else cairo_surface_destroy(theirs);
-    return sum / (size * size);
+    return sum / (size * height);
 }
 
 static void test_pdfcg_compare_with_pdftocairo_when_available(void) {
@@ -858,13 +853,11 @@ static void test_pdfcg_compare_with_pdftocairo_when_available(void) {
             g_current_test_failed = 1;
             return;
         }
-        fprintf(stderr, "  pdftocairo %-24s mean |d alpha| at %dx%d = %.3f of 255%s\n", g_icon_names[i], size, size, d,
-                is_text_icon(g_icon_names[i]) ? " (text icon, glyphs not drawn)" : "");
-        if (!is_text_icon(g_icon_names[i])) {
-            if (d > worst) worst = d;
-            total += d;
-            count++;
-        }
+        int height = (int)CGImageGetHeight(ours);
+        fprintf(stderr, "  pdftocairo %-24s mean |d alpha| at %dx%d = %.3f of 255\n", g_icon_names[i], size, height, d);
+        if (d > worst) worst = d;
+        total += d;
+        count++;
         if (sc) {
             int ox = (int)i * cell + 4;
             /* row 0: ours (black, template mode) on grey; 1: pdftocairo; 2: |difference| as grey levels on black */
@@ -873,11 +866,11 @@ static void test_pdfcg_compare_with_pdftocairo_when_available(void) {
             cairo_set_source_surface(sc, theirs, ox, cell + 4);
             cairo_paint(sc);
             cairo_set_source_rgb(sc, 0, 0, 0);
-            cairo_rectangle(sc, ox, 2 * cell + 4, size, size);
+            cairo_rectangle(sc, ox, 2 * cell + 4, size, height);
             cairo_fill(sc);
-            cairo_surface_t *diff = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size, size);
+            cairo_surface_t *diff = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size, height);
             uint32_t *dd = (uint32_t *)cairo_image_surface_get_data(diff);
-            for (int y = 0; y < size; y++) {
+            for (int y = 0; y < height; y++) {
                 for (int x = 0; x < size; x++) {
                     int a = abs(PA(px(ours, x, y)) - PA(px(theirs, x, y)));
                     dd[y * (cairo_image_surface_get_stride(diff) / 4) + x] = (uint32_t)(0xFF000000 | (a << 16) | (a << 8) | a);
@@ -966,7 +959,8 @@ void run_pdfcg_tests(void) {
     RUN_TEST(test_pdfcg_replay_y_flip_and_unflipped_context);
     RUN_TEST(test_pdfcg_replay_scales_x_and_y_separately);
     RUN_TEST(test_pdfcg_replay_keeps_the_state_of_the_context);
-    RUN_TEST(test_pdfcg_shipped_icons_render_non_empty_and_the_text_icons_blank);
+    RUN_TEST(test_pdfcg_text_only_page_renders_blank);
+    RUN_TEST(test_pdfcg_icons_render_non_empty);
     RUN_TEST(test_pdfcg_compare_with_pdftocairo_when_available);
     RUN_TEST(test_pdfcg_contact_sheet_is_written_on_request);
 }

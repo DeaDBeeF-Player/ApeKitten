@@ -1,7 +1,7 @@
 pdficon 74.470 x 74.652 rotate 0 mono 1 paths 1 segs 5 clips 0 ignored text 0 operators 0 resources 0
 path 0 fill nz clip -1 frgba 0.000 0.000 0.000 1.000 segs 5
-  M 19.000 55.652
-  L 55.000 55.652
-  L 55.000 19.652
-  L 19.000 19.652
+  M 19.238 55.324
+  L 55.238 55.324
+  L 55.238 19.324
+  L 19.238 19.324
   Z

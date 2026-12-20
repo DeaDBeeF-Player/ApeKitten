@@ -8,10 +8,10 @@
  * extension; +imageNamed: prefers name.pdf over the PNGs), the size in points (the page size), isTemplate by name,
  * drawing from the vectors at the pixel size of the destination (compared with pdficon_cg_render_bitmap), the bitmap
  * cache (hits, bound, no growth), the parsed icon shared by content and released with the last image, tinting, real
- * colours, an icon without geometry, a corrupt file, and an image shown by a button, an image view and a toolbar item
+ * colours, a page without geometry, a corrupt file, and an image shown by a button, an image view and a toolbar item
  * (the widget is rendered and its pixels counted). Suite "nsimagepdf" (--suite=nsimagepdf).
  *
- * Environment: PDFICON_IMAGES_DIR (the 17 PDFs, default: relative paths from the source tree; the tests which need
+ * Environment: PDFICON_IMAGES_DIR (the 17 PDFs, default: tests/data/pdficon/icons; the tests which need
  * them skip with a message when they are missing), PDFICON_PNG_DIR (optional: the name@2x.png files of the old
  * build time conversion, to compare the sizes in points).
  */
@@ -61,9 +61,8 @@ static const char *images_dir(void) {
     static char dir[1024];
     static int found = -1;
     if (found >= 0) return found ? dir : NULL;
-    const char *cand[] = { getenv("PDFICON_IMAGES_DIR"), "../../plugins/cocoaui/Images", "plugins/cocoaui/Images",
-                           "Images", NULL };
-    for (int i = 0; i < 4; i++) {
+    const char *cand[] = { getenv("PDFICON_IMAGES_DIR"), "tests/data/pdficon/icons" };
+    for (int i = 0; i < 2; i++) {
         if (!cand[i]) continue;
         char path[1200];
         snprintf(path, sizeof(path), "%s/btnplayTemplate.pdf", cand[i]);
@@ -80,7 +79,7 @@ static const char *images_dir(void) {
 }
 
 #define NEED_IMAGES() do { \
-    if (!images_dir()) SKIP_TEST("the shipped PDFs are not found (set PDFICON_IMAGES_DIR)"); \
+    if (!images_dir()) SKIP_TEST("the test PDFs are not found (set PDFICON_IMAGES_DIR)"); \
 } while (0)
 
 static NSString *icon_path(int index) {
@@ -190,7 +189,7 @@ static double mean_diff(cairo_surface_t *a, cairo_surface_t *b) {
 
 /* ---- loading and size ---- */
 
-static void test_all_shipped_icons_load_with_the_page_size_and_template_by_name(void) {
+static void test_all_icons_load_with_the_page_size_and_template_by_name(void) {
     NEED_IMAGES();
     for (int i = 0; i < ICON_COUNT; i++) {
         NSData *data = read_file(icon_path(i));
@@ -590,25 +589,20 @@ static void test_blank_icon_is_valid_and_draws_nothing(void) {
     drawn = draw_scaled(blank, 26, 26, 2);
     ASSERT_EQ(surf_opaque_count(image_surface(drawn)), 0);
 
-    /* the shipped icons which rely on glyphs (no geometry) are blank too, with their page size */
+    /* a page which relies on a glyph (text is not drawn) is blank too, with its page size */
+    NSImage *text = [[NSImage alloc] initWithData:make_pdf(72, 72, "q BT /TT2 1 Tf 94 0 0 -94 0 0 Tm (!) Tj ET Q")];
+    ASSERT_TRUE(text != nil);
+    ASSERT_DOUBLE_EQ(text.size.width, 72, 0);
+    ASSERT_EQ(surf_opaque_count(image_surface(draw_scaled(text, 16, 16, 2))), 0);
+
+    /* the icons are not blank */
     if (images_dir()) {
-        int blanks = 0;
         for (int i = 0; i < ICON_COUNT; i++) {
-            NSData *data = read_file(icon_path(i));
-            pdficon_t *icon = parse_data(data);
-            int empty = icon->npaths == 0;
-            pdficon_free(icon);
             NSImage *img = [[NSImage alloc] initWithContentsOfFile:icon_path(i)];
             ASSERT_TRUE(img != nil);
             NSImage *d = draw_scaled(img, 16, 16, 2);
-            if (empty) {
-                blanks++;
-                ASSERT_EQ(surf_opaque_count(image_surface(d)), 0);
-            } else {
-                ASSERT_TRUE(surf_opaque_count(image_surface(d)) > 0);
-            }
+            ASSERT_TRUE(surf_opaque_count(image_surface(d)) > 0);
         }
-        ASSERT_EQ(blanks, 4);
     }
 }
 
@@ -837,7 +831,7 @@ static void test_widgets_with_a_blank_icon_show_nothing(void) {
 }
 
 void run_nsimagepdf_tests(void) {
-    RUN_TEST(test_all_shipped_icons_load_with_the_page_size_and_template_by_name);
+    RUN_TEST(test_all_icons_load_with_the_page_size_and_template_by_name);
     RUN_TEST(test_a_pdf_is_recognised_by_its_header_not_its_extension);
     RUN_TEST(test_corrupt_pdf_gives_nil);
     RUN_TEST(test_image_named_finds_the_pdf_and_prefers_it_over_the_png);

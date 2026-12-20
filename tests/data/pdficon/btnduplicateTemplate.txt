@@ -1,13 +1,12 @@
-pdficon 26.000 x 26.000 rotate 0 mono 1 paths 2 segs 10 clips 0 ignored text 0 operators 0 resources 0
-path 0 stroke nz clip -1 srgba 0.000 0.000 0.000 1.000 lw 2.000 cap 0 join 0 miter 4.000 segs 5
-  M 5.500 16.543
-  L 17.543 16.543
-  L 17.543 4.500
-  L 5.500 4.500
+pdficon 26.000 x 26.000 rotate 0 mono 1 paths 1 segs 10 clips 0 ignored text 0 operators 0 resources 0
+path 0 stroke nz clip -1 srgba 0.000 0.000 0.000 1.000 lw 1.800 cap 0 join 0 miter 4.000 segs 10
+  M 4.898 15.102
+  L 15.102 15.102
+  L 15.102 4.898
+  L 4.898 4.898
   Z
-path 1 stroke nz clip -1 srgba 0.000 0.000 0.000 1.000 lw 2.000 cap 0 join 0 miter 4.000 segs 5
-  M 9.457 20.500
-  L 21.500 20.500
-  L 21.500 8.457
-  L 9.457 8.457
-  Z
+  M 10.898 16.000
+  L 10.898 21.102
+  L 21.102 21.102
+  L 21.102 10.898
+  L 16.000 10.898
