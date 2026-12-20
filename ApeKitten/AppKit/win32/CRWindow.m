@@ -12,6 +12,7 @@
 
 #import "_cr_win32_ui.h"
 #import "_cr_win32_control.h"
+#import "_cr_win32_drag.h"
 #import "../backend/_crb_image.h"
 #import "../backend/_crb_theme.h"
 #import "../_CRToolbar.h"
@@ -297,6 +298,7 @@ static LRESULT CALLBACK _cr_window_proc(HWND hwnd, UINT message, WPARAM wparam, 
         case WM_DESTROY:
             if (!w->destroying) {
                 /* destroyed by the system (with its owner): the peer is gone */
+                _cr_win32_drag_revoke(hwnd);
                 _cr_win32_view_park_native(w->root);
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
                 w->hwnd = NULL;
@@ -451,6 +453,7 @@ CRWindowPeer _crb_window_create(void *window, NSSize contentSize, BOOL resizable
     w->root = (_CRWin32View *)CFBridgingRelease(_cr_win32_view_new());
     w->root->window = w;
     _cr_window_dark_title(w->hwnd);
+    _cr_win32_drag_register(w->hwnd);
     _crb_window_set_size(peer, (int)contentSize.width, (int)contentSize.height);
     return peer;
 }
@@ -468,6 +471,7 @@ void _crb_window_destroy(CRWindowPeer peer, void *window) {
     if (w->hwnd) {
         HWND hwnd = w->hwnd;
         w->hwnd = NULL;
+        _cr_win32_drag_revoke(hwnd);
         DestroyWindow(hwnd);
     }
 }

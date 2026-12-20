@@ -79,6 +79,12 @@
 /* A button went down on the peer or on what is in it, at (x, y) of the peer; before the view hears of it */
 - (void)pointerPressed:(unsigned)button clicks:(int)clicks modifiers:(NSEventModifierFlags)flags x:(double)x
                      y:(double)y;
+/* The pointer has moved with the left button held since a press on the peer or in it, by (dx, dy) from where that was */
+- (void)pointerDraggedByX:(double)dx y:(double)dy;
+/* The left button was let go after a press on the peer or in it (not told when a drag took the press) */
+- (void)pointerReleased;
+/* What is painted over the peer's children */
+- (void)paintOverChildrenInContext:(CGContextRef)context;
 /* A key which the window and the view of the focused peer had no use for. YES: used up. */
 - (BOOL)keyUnused:(CRKey)key modifiers:(NSEventModifierFlags)flags;
 /* A wheel which no view took, in notches (positive: right, down). YES: the peer scrolled. */
@@ -112,6 +118,7 @@
     BOOL pressActive;
     BOOL trackingLeave;
     NSPoint dragPoint;
+    NSPoint pressPoint; /* where the button went down */
     unsigned clickButton;
     int clickCount;
     DWORD clickTime;
@@ -191,6 +198,13 @@ void _cr_win32_tables_update_styles(_CRWin32View *root);
 /* A key press while a native control of the window has the focus; editing: it is one which text is typed into, which
    keeps what it types. YES: the key is used up. */
 BOOL _cr_win32_control_key(_CRWin32Window *w, WPARAM wparam, LPARAM lparam, BOOL editing);
+
+/* A point of the client area (pixels) in the coordinates of the window (the content view's origin, y up), and the view
+   which a press there would reach */
+NSPoint _cr_win32_input_window_point(_CRWin32Window *w, int px, int py);
+NSView *_cr_win32_input_view_at(_CRWin32Window *w, int px, int py, _CRWin32View *__strong *peer);
+/* A drag session takes the press which is going on: its view gets no release, as in AppKit */
+void _cr_win32_input_take_press(_CRWin32Window *w);
 
 /* Mouse and key messages of a window; NO: the message is left to DefWindowProc */
 BOOL _cr_win32_input(_CRWin32Window *w, UINT message, WPARAM wparam, LPARAM lparam, LRESULT *result);

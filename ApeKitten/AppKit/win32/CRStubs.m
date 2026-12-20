@@ -4,7 +4,7 @@
  */
 
 /*
- * STUBS: the parts of the backend which are not implemented on Windows yet (dragging, workspace). A program links and
+ * STUBS: the parts of the backend which are not implemented on Windows yet (workspace). A program links and
  * runs; these parts show nothing and do nothing.
  * Replace a section with the real implementation and remove it from here.
  *
@@ -24,12 +24,7 @@
 void _crb_toolbar_set_expands(CRViewPeer peer, BOOL horizontally) {}
 void _crb_toolbar_style_sidebar_toggle(CRViewPeer peer) {}
 
-/* ===== STUB: dragging, workspace ===== */
-
-void _crb_view_register_drag_types(CRViewPeer peer, void *view, NSArray *types) {}
-void _crb_view_unregister_drag_types(CRViewPeer peer) {}
-void _crb_view_begin_drag(NSView *view, NSDraggingSession *session, NSArray<NSDraggingItem *> *items, NSEvent *event,
-                          id source) {}
+/* ===== STUB: workspace ===== */
 
 void _crb_workspace_open_url(NSString *url) {}
 void _crb_workspace_show_items(NSArray<NSURL *> *urls) {}

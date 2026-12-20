@@ -62,7 +62,7 @@ CORE_OBJS := $(addprefix $(BUILD_DIR)/,$(RUNTIME_OBJS) $(FOUNDATION_OBJS))
 BACKEND_OBJS := CRCoreGraphics.o CRImage.o CRText.o CRTheme.o CRGraphics.o CRTextGDIPlus.o CRThemeSystem.o \
 	CRApp.o CRWindow.o CRInput.o CREvents.o CRView.o CRNative.o CRControl.o CRTextField.o CRAlert.o CRMenu.o \
 	CRContainer.o CRPopover.o CRTabView.o CRTextView.o CRTable.o CRPanels.o CRAbout.o CRShellDialogs.o CRShellTrash.o CRShellTrashSystem.o CRWorkspace.o CRStubs.o \
-	CRActCtx.o
+	CRPasteboard.o CRClipboardSystem.o CRDrag.o CRDragOLE.o CRActCtx.o
 # The shared AppKit code and what it takes along
 SHARED_OBJS := $(patsubst %.m,%.o,$(notdir $(wildcard ApeKitten/AppKit/*.m))) QuartzCore.o Metal.o MediaPlayer.o \
 	CoreImage.o UniformTypeIdentifiers.o pdficon.o pdficon_content.o pdficon_flate.o pdficon_cg.o
@@ -94,7 +94,7 @@ TEST_OBJS := $(addprefix $(BUILD_DIR)/,test_main_win32.o test_runtime.o test_run
 	test_app_modal.o test_url_session.o test_win32_files.o test_about_rtf.o test_win32_about.o \
 	test_key_events.o test_recycle.o test_stack_layout.o test_table_layout.o test_view_layout.o test_win32_dll.o \
 	test_bitmap_context.o test_win32_tabs_text.o test_win32_popover.o test_win32_cell_editing.o test_win32_actions.o \
-	trash_mock.o)
+	test_win32_dnd.o trash_mock.o clipboard_mock.o)
 TEST_TARGET := $(BIN_DIR)/apekitten-tests.exe
 # Where the tests write their pictures
 SHOTS_DIR ?= $(BUILD_DIR)
@@ -152,9 +152,11 @@ $(DLL): $(CORE_OBJS) $(APPKIT_OBJS) $(DLL_MANIFEST_OBJ) $(BIN_DLLS) | $(BIN_DIR)
 $(IMPLIB): $(DLL) ;
 
 # The test program has tests/win32/trash_mock.cpp in the place of CRShellTrashSystem.o, so that no test can recycle
-# anything
-TEST_APPKIT_OBJS := $(filter-out $(BUILD_DIR)/CRShellTrashSystem.o,$(APPKIT_OBJS))
+# anything, and tests/win32/clipboard_mock.c in the place of CRClipboardSystem.o, so that no test touches the clipboard
+# (wine's is the one of the computer it runs on)
+TEST_APPKIT_OBJS := $(filter-out $(BUILD_DIR)/CRShellTrashSystem.o $(BUILD_DIR)/CRClipboardSystem.o,$(APPKIT_OBJS))
 $(BUILD_DIR)/trash_mock.o: CXXFLAGS += -IApeKitten/AppKit/win32 -Itests
+$(BUILD_DIR)/clipboard_mock.o: CFLAGS += -IApeKitten/AppKit/win32
 
 $(TEST_TARGET): $(CORE_OBJS) $(TEST_APPKIT_OBJS) $(TEST_OBJS) $(MANIFEST_OBJ) $(BIN_DLLS) | $(BIN_DIR)
 	$(CC) $(LDFLAGS) $(CORE_OBJS) $(TEST_APPKIT_OBJS) $(TEST_OBJS) $(MANIFEST_OBJ) $(LIBS) -lws2_32 -o $@

@@ -86,6 +86,17 @@
     (void)py;
 }
 
+- (void)pointerDraggedByX:(double)dx y:(double)dy {
+    (void)dx;
+    (void)dy;
+}
+
+- (void)pointerReleased {}
+
+- (void)paintOverChildrenInContext:(CGContextRef)context {
+    (void)context;
+}
+
 - (BOOL)keyUnused:(CRKey)key modifiers:(NSEventModifierFlags)flags {
     (void)key;
     (void)flags;
@@ -165,6 +176,7 @@ void _cr_win32_view_paint(_CRWin32View *v, CGContextRef context, NSRect visible)
     CGContextClipToRect(context, CGRectMake(0, 0, v->width, v->height));
     [v paintInContext:context];
     for (_CRWin32View *child in [v->children copy]) _cr_win32_view_paint(child, context, part);
+    [v paintOverChildrenInContext:context];
     CGContextRestoreGState(context);
 }
 

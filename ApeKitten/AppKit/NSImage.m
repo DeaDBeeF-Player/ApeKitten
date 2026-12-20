@@ -150,6 +150,18 @@ static double _cr_default_image_scale(void) {
     return self;
 }
 
+- (instancetype)initWithCGImage:(CGImageRef)cgImage size:(NSSize)size {
+    self = [super init];
+    if (self && cgImage) {
+        _surface = CGImageRetain(cgImage);
+        /* NSZeroSize: the pixels of the picture */
+        _size = size.width == 0 && size.height == 0
+                    ? NSMakeSize((CGFloat)CGImageGetWidth(cgImage), (CGFloat)CGImageGetHeight(cgImage))
+                    : size;
+    }
+    return self;
+}
+
 - (instancetype)initWithContentsOfFile:(NSString *)fileName {
     NSData *d = fileName ? [NSData dataWithContentsOfFile:fileName] : nil;
     self = d ? [self initWithData:d] : nil;

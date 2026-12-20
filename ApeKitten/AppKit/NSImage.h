@@ -23,6 +23,7 @@ NS_ASSUME_NONNULL_BEGIN
               accessibilityDescription:(nullable NSString *)description;
 - (instancetype)initWithSize:(NSSize)size NS_DESIGNATED_INITIALIZER;
 - (nullable instancetype)initWithData:(NSData *)data;
+- (instancetype)initWithCGImage:(CGImageRef)cgImage size:(NSSize)size;
 - (nullable instancetype)initWithContentsOfFile:(NSString *)fileName;
 - (nullable instancetype)initByReferencingFile:(NSString *)fileName;
 + (NSImage *)imageWithSize:(NSSize)size

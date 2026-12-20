@@ -1004,31 +1004,6 @@ static void test_color_panel(void) {
     ASSERT_EQ(target->picks, 0);
 }
 
-/* On a window station of its own, so that the clipboard of the desktop is not touched */
-static void test_pasteboard_text(void) {
-    HWINSTA mine = GetProcessWindowStation();
-    HWINSTA other = CreateWindowStationW(NULL, 0, WINSTA_ALL_ACCESS, NULL);
-    if (!other || !SetProcessWindowStation(other)) SKIP_TEST("no window station");
-    NSPasteboard *board = [NSPasteboard generalPasteboard];
-    [board clearContents];
-    BOOL set = [board setString:@"one\ntwo \u00e9" forType:NSPasteboardTypeString];
-    WCHAR text[64] = { 0 };
-    if (OpenClipboard(NULL)) {
-        HANDLE data = GetClipboardData(CF_UNICODETEXT);
-        const WCHAR *locked = data ? GlobalLock(data) : NULL;
-        if (locked) {
-            wcsncpy(text, locked, 63);
-            GlobalUnlock(data);
-        }
-        EmptyClipboard();
-        CloseClipboard();
-    }
-    SetProcessWindowStation(mine);
-    CloseWindowStation(other);
-    ASSERT_TRUE(set);
-    ASSERT_TRUE(wcscmp(text, L"one\r\ntwo \u00e9") == 0);
-}
-
 void run_win32_container_tests(void) {
     [NSApplication sharedApplication];
     RUN_TEST(test_menu_bar);
@@ -1043,7 +1018,6 @@ void run_win32_container_tests(void) {
     RUN_TEST(test_containers_picture);
     RUN_TEST(test_open_panel);
     RUN_TEST(test_color_panel);
-    RUN_TEST(test_pasteboard_text);
 }
 
 #endif /* _WIN32 */

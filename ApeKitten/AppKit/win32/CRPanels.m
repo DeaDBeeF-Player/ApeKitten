@@ -5,14 +5,13 @@
 
 /*
  * The system's dialogs for the shared panels (backend/_crb_panel.h): the file dialog (CRShellDialogs.cpp) and the color
- * dialog; and the text of the clipboard (backend/_crb_pasteboard.h).
+ * dialog.
  */
 #ifdef _WIN32
 
 #import "_cr_win32_ui.h"
 #import "../backend/_crb_app.h"
 #import "../backend/_crb_panel.h"
-#import "../backend/_crb_pasteboard.h"
 #include <commdlg.h>
 #include <stdlib.h>
 #include <string.h>
@@ -104,39 +103,6 @@ void _crb_panel_show_color_dialog(double red, double green, double blue, double 
                    GetBValue(choose.rgbResult) / 255.0, alpha);
         }
     });
-}
-
-/* --- Clipboard --- */
-
-void _crb_pasteboard_set_text(const char *utf8) {
-    static HWND owner; /* without one the data cannot be set */
-    if (!owner) owner = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
-    int n = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, NULL, 0);
-    WCHAR *wide = n > 0 ? calloc((size_t)n, sizeof(WCHAR)) : NULL;
-    if (!wide) return;
-    MultiByteToWideChar(CP_UTF8, 0, utf8, -1, wide, n);
-    /* lines end with CR LF here */
-    size_t length = 1;
-    for (const WCHAR *p = wide; *p; p++) length += *p == L'\n' && (p == wide || p[-1] != L'\r') ? 2 : 1;
-    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, length * sizeof(WCHAR));
-    WCHAR *out = memory ? GlobalLock(memory) : NULL;
-    if (out) {
-        for (const WCHAR *p = wide; *p; p++) {
-            if (*p == L'\n' && (p == wide || p[-1] != L'\r')) *out++ = L'\r';
-            *out++ = *p;
-        }
-        *out = 0;
-        GlobalUnlock(memory);
-        BOOL open = NO;
-        for (int i = 0; i < 10 && !(open = OpenClipboard(owner) != 0); i++) Sleep(10); /* another program has it */
-        if (open) {
-            EmptyClipboard();
-            if (SetClipboardData(CF_UNICODETEXT, memory)) memory = NULL; /* the system's from now on */
-            CloseClipboard();
-        }
-    }
-    if (memory) GlobalFree(memory);
-    free(wide);
 }
 
 #endif /* _WIN32 */

@@ -7,6 +7,7 @@
 #ifdef _WIN32
 
 #import "_cr_win32_ui.h"
+#import "_cr_win32_drag.h"
 
 /* --- Keys --- */
 
@@ -165,6 +166,8 @@ NSUInteger _crb_pressed_mouse_buttons(void) {
 }
 
 NSEventModifierFlags _crb_modifier_flags(void) {
+    NSUInteger dragged;
+    if (_cr_win32_drag_modifiers(&dragged)) return (NSEventModifierFlags)dragged;
     return _cr_win32_modifiers();
 }
 

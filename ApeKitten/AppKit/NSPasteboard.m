@@ -40,6 +40,11 @@ NSString *const NSStringPboardType = @"public.utf8-plain-text";
     return @[ NSPasteboardTypeString ];
 }
 
++ (NSPasteboardReadingOptions)readingOptionsForType:(NSPasteboardType)type pasteboard:(NSPasteboard *)pasteboard {
+    (void)type; (void)pasteboard;
+    return NSPasteboardReadingAsString;
+}
+
 - (instancetype)initWithPasteboardPropertyList:(id)propertyList ofType:(NSPasteboardType)type {
     (void)type;
     if ([propertyList isKindOfClass:[NSString class]]) {
@@ -63,6 +68,21 @@ NSString *const NSStringPboardType = @"public.utf8-plain-text";
         return [self absoluteString];
     }
     return nil;
+}
+
++ (NSArray<NSPasteboardType> *)readableTypesForPasteboard:(NSPasteboard *)pasteboard {
+    (void)pasteboard;
+    return @[ NSPasteboardTypeFileURL ];
+}
+
++ (NSPasteboardReadingOptions)readingOptionsForType:(NSPasteboardType)type pasteboard:(NSPasteboard *)pasteboard {
+    (void)type; (void)pasteboard;
+    return NSPasteboardReadingAsString;
+}
+
+- (instancetype)initWithPasteboardPropertyList:(id)propertyList ofType:(NSPasteboardType)type {
+    (void)type;
+    return [propertyList isKindOfClass:[NSString class]] ? [self initWithString:(NSString *)propertyList] : nil;
 }
 
 @end
@@ -126,6 +146,75 @@ NSString *const NSStringPboardType = @"public.utf8-plain-text";
     NSMutableDictionary<NSString *, NSData *> *_dataByType;
     NSMutableArray<NSMutableDictionary<NSString *, NSData *> *> *_items;
     NSInteger _changeCount;
+#ifdef _WIN32
+    BOOL _synced;
+    unsigned long _sequence; /* of the clipboard, when the content was last read or written */
+#endif
+}
+
+/* The general pasteboard on Windows is the system's clipboard: read again when it has changed, and written out after
+   every change */
+- (void)_crSync {
+#ifdef _WIN32
+    if (![_name isEqualToString:NSPasteboardNameGeneral]) return;
+    unsigned long sequence = _crb_pasteboard_sequence();
+    if (_synced && sequence == _sequence) return;
+    NSArray<_CRPasteboardItemData *> *items = _crb_pasteboard_read();
+    if (!items) return;
+    [self _crSetItems:items];
+    if (_synced) _changeCount++;
+    _synced = YES;
+    _sequence = sequence;
+#endif
+}
+
+- (void)_crPublish {
+#ifdef _WIN32
+    if (![_name isEqualToString:NSPasteboardNameGeneral]) return;
+    _crb_pasteboard_write(_items);
+    _synced = YES;
+    _sequence = _crb_pasteboard_sequence();
+#endif
+}
+
+- (NSArray<_CRPasteboardItemData *> *)_crItems {
+    [self _crSync];
+    return [_items copy];
+}
+
+- (void)_crSetItems:(NSArray<_CRPasteboardItemData *> *)items {
+    [_items removeAllObjects];
+    [_dataByType removeAllObjects];
+    for (_CRPasteboardItemData *item in items) {
+        NSMutableDictionary<NSString *, NSData *> *copy = [NSMutableDictionary dictionaryWithDictionary:item];
+        [_items addObject:copy];
+        [self _crMergeItem:copy];
+    }
+}
+
+/* What the pasteboard answers for a type is what its first item with it has */
+- (void)_crMergeItem:(NSDictionary<NSString *, NSData *> *)item {
+    for (NSString *type in item) {
+        if (![_dataByType objectForKey:type]) [_dataByType setObject:item[type] forKey:type];
+    }
+}
+
+/* File URLs are also offered as the list of their paths */
+- (NSData *)_crFilenames {
+    NSMutableArray<NSString *> *paths = [NSMutableArray array];
+    for (NSDictionary<NSString *, NSData *> *item in _items) {
+        NSData *data = item[NSPasteboardTypeFileURL];
+        if (!data.length) continue;
+        NSString *string = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+        NSURL *url = string ? [NSURL URLWithString:string] : nil;
+        if (url.isFileURL && url.path) [paths addObject:url.path];
+    }
+    return paths.count ? [NSKeyedArchiver archivedDataWithRootObject:paths] : nil;
+}
+
+- (NSInteger)changeCount {
+    [self _crSync];
+    return _changeCount;
 }
 
 static NSMutableDictionary<NSString *, NSPasteboard *> *g_pasteboards = nil;
@@ -158,9 +247,17 @@ static NSMutableDictionary<NSString *, NSPasteboard *> *g_pasteboards = nil;
 }
 
 - (NSPasteboardName)name { return _name; }
-- (NSArray<NSPasteboardType> *)types { return [_dataByType allKeys]; }
+- (NSArray<NSPasteboardType> *)types {
+    [self _crSync];
+    NSArray<NSPasteboardType> *types = [_dataByType allKeys];
+    if (![_dataByType objectForKey:NSFilenamesPboardType] && [self _crFilenames]) {
+        types = [types arrayByAddingObject:NSFilenamesPboardType];
+    }
+    return types;
+}
 /* One item for each writer, as written (an item holds the data of its types) */
 - (NSArray *)pasteboardItems {
+    [self _crSync];
     NSMutableArray *result = [NSMutableArray array];
     for (NSDictionary<NSString *, NSData *> *itemDict in _items) {
         if (itemDict.count == 0) continue;
@@ -172,9 +269,11 @@ static NSMutableDictionary<NSString *, NSPasteboard *> *g_pasteboards = nil;
 }
 
 - (NSInteger)clearContents {
+    [self _crSync];
     [_dataByType removeAllObjects];
     [_items removeAllObjects];
     _changeCount++;
+    [self _crPublish];
     return _changeCount;
 }
 
@@ -188,9 +287,11 @@ static NSMutableDictionary<NSString *, NSPasteboard *> *g_pasteboards = nil;
     const char *s = [string UTF8String];
     NSData *d = [NSData dataWithBytes:s length:strlen(s)];
     BOOL ok = [self setData:d forType:dataType];
+#ifndef _WIN32
     if (ok && [_name isEqualToString:NSPasteboardNameGeneral] && [dataType isEqualToString:NSPasteboardTypeString]) {
         _crb_pasteboard_set_text(s);
     }
+#endif
     return ok;
 }
 
@@ -208,17 +309,22 @@ static NSMutableDictionary<NSString *, NSPasteboard *> *g_pasteboards = nil;
 
 - (BOOL)setData:(NSData *)data forType:(NSPasteboardType)dataType {
     if (!data || !dataType) return NO;
+    [self _crSync];
     [_dataByType setObject:data forKey:dataType];
     if (_items.count == 0) {
         [_items addObject:[NSMutableDictionary dictionary]];
     }
     [_items[0] setObject:data forKey:dataType];
+    [self _crPublish];
     return YES;
 }
 
 - (NSData *)dataForType:(NSPasteboardType)dataType {
     if (!dataType) return nil;
-    return [_dataByType objectForKey:dataType];
+    [self _crSync];
+    NSData *data = [_dataByType objectForKey:dataType];
+    if (!data && [dataType isEqualToString:NSFilenamesPboardType]) data = [self _crFilenames];
+    return data;
 }
 
 - (id)propertyListForType:(NSPasteboardType)dataType {
@@ -231,13 +337,14 @@ static NSMutableDictionary<NSString *, NSPasteboard *> *g_pasteboards = nil;
 
 - (BOOL)canReadItemWithDataConformingToTypes:(NSArray<NSString *> *)types {
     for (NSString *t in types) {
-        if ([_dataByType objectForKey:t] != nil) return YES;
+        if ([self dataForType:t] != nil) return YES;
     }
     return NO;
 }
 
 - (BOOL)writeObjects:(NSArray<id<NSPasteboardWriting>> *)objects {
     if (!objects) return NO;
+    [self _crSync];
     for (id<NSPasteboardWriting> obj in objects) {
         NSMutableDictionary<NSString *, NSData *> *itemDict = [NSMutableDictionary dictionary];
         NSArray<NSPasteboardType> *types = [obj writableTypesForPasteboard:self];
@@ -254,11 +361,12 @@ static NSMutableDictionary<NSString *, NSPasteboard *> *g_pasteboards = nil;
             }
             if (data) {
                 [itemDict setObject:data forKey:t];
-                [_dataByType setObject:data forKey:t];
             }
         }
         [_items addObject:itemDict];
+        [self _crMergeItem:itemDict];
     }
+    [self _crPublish];
     return YES;
 }
 
@@ -266,6 +374,7 @@ static NSMutableDictionary<NSString *, NSPasteboard *> *g_pasteboards = nil;
     (void)options;
     NSMutableArray *result = [NSMutableArray array];
     if (!classArray) return result;
+    [self _crSync];
 
     for (NSDictionary<NSString *, NSData *> *itemDict in _items) {
         for (NSUInteger c = 0; c < classArray.count; c++) {
@@ -285,7 +394,14 @@ static NSMutableDictionary<NSString *, NSPasteboard *> *g_pasteboards = nil;
                             /* the class is decoded from an archive (initWithCoder:) */
                             obj = [NSKeyedUnarchiver unarchivedObjectOfClass:cls fromData:data error:nil];
                         } else {
-                            obj = [(id<NSPasteboardReading>)[cls alloc] initWithPasteboardPropertyList:data ofType:t];
+                            id propertyList = data;
+                            if (ro & NSPasteboardReadingAsString) {
+                                propertyList = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+                            }
+                            if (propertyList) {
+                                obj = [(id<NSPasteboardReading>)[cls alloc] initWithPasteboardPropertyList:propertyList
+                                                                                                    ofType:t];
+                            }
                         }
                         if (obj) {
                             [result addObject:obj];

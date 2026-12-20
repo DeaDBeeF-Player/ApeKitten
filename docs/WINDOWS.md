@@ -2,9 +2,9 @@
 
 Status: the runtime, Foundation and these parts of the AppKit backend work, tested under Wine: drawing, text, images,
 the theme, the application and its event loop, windows, views, input, alerts, controls, menus, toolbars, tables,
-scroll views, the open, save, color and About panels, and text on the pasteboard. All examples (`hello-alert`,
-`sine-wave`, `image-loader`, `kitchen-sink`) build and run. Tab and text views, popovers, editing in table cells, drag
-and drop, opening URLs and showing files in the file manager are stubs.
+scroll views, the open, save, color and About panels, the pasteboard, and drag and drop. All examples (`hello-alert`,
+`sine-wave`, `image-loader`, `kitchen-sink`) build and run. Tab and text views, popovers, editing in table cells,
+opening URLs and showing files in the file manager are stubs.
 
 `-[NSWorkspace recycleURLs:completionHandler:]` moves to the Recycle Bin with `IFileOperation`, and leaves a file where
 it cannot do that (network drives, paths of 260 characters or more). Wine cannot delete through `IFileOperation`, so it
@@ -146,7 +146,7 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
 
 - The rows of a table are views painted into the window's back buffer, so a cell can be any view. The header is the
   system's (`SysHeader32`) and stays at the top of the scroll view; its columns cannot be resized or reordered.
-- Cells cannot be edited, rows cannot be dragged, and there is no source list look.
+- Cells cannot be edited, and there is no source list look.
 - A scroll view moves its content under a viewport and has the system's scroll bars, which take room of their own.
   The wheel scrolls three lines a notch.
 
@@ -155,7 +155,21 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
 - The open and save panels are `IFileDialog`; the paths they return have forward slashes.
 - The color panel is `ChooseColorW`, without alpha. It is modal and opens from the message loop, after the code which
   orders it front has returned.
-- The pasteboard holds text (`CF_UNICODETEXT`).
+- The general pasteboard is the system's clipboard. A format of the library's own holds all items and types, between
+  programs which use it; other programs get the text (`CF_UNICODETEXT`) and the files of file URLs (`CF_HDROP`), and
+  theirs are read the same way. Pictures and rich text are not exchanged. Named pasteboards stay in the program.
+- Wine's clipboard is that of the computer it runs on: the tests replace the clipboard calls
+  (`tests/win32/clipboard_mock.c`).
+
+## Drag and drop
+
+- OLE drag and drop (`CRDrag.m`, `CRDragOLE.cpp`). Every window is a drop target; drags of views, table and outline
+  rows within the program, and files and text from other programs, reach the views which registered their types.
+- Alt or Control copy, Shift or the Windows key is Command (generic).
+- Files and text which are dragged out of the program are offered for copying or linking only, and a drop of another
+  program's drag is never answered with a move, so that no program deletes the user's files.
+- The tests call the drop target themselves and replace `DoDragDrop` (`_cr_win32_drag_loop`): a drag with the pointer,
+  to and from other programs, has not been tried.
 - The About panel is a window of static controls and a read only rich edit control (`msftedit.dll`, loaded when the
   panel is first shown) for the credits. Its icon is that of the program's file; without one there is none.
 

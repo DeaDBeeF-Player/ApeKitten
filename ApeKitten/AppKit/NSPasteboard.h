@@ -47,7 +47,7 @@ typedef NS_ENUM(NSInteger, NSDraggingContext) {
 /* Strings and URLs can be written to a pasteboard (the methods are in NSPasteboard.m) */
 @interface NSString (NSPasteboardSupport) <NSPasteboardWriting, NSPasteboardReading>
 @end
-@interface NSURL (NSPasteboardSupport) <NSPasteboardWriting>
+@interface NSURL (NSPasteboardSupport) <NSPasteboardWriting, NSPasteboardReading>
 @end
 
 typedef NS_OPTIONS(NSUInteger, NSDragOperation) {
@@ -90,6 +90,7 @@ typedef NS_OPTIONS(NSUInteger, NSDragOperation) {
 - (NSDragOperation)draggingSession:(NSDraggingSession *)session
 sourceOperationMaskForDraggingContext:(NSDraggingContext)context;
 @optional
+- (void)draggingSession:(NSDraggingSession *)session willBeginAtPoint:(NSPoint)screenPoint;
 - (void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)screenPoint operation:(NSDragOperation)operation;
 @end
 
@@ -101,6 +102,8 @@ sourceOperationMaskForDraggingContext:(NSDraggingContext)context;
 - (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)sender NS_SWIFT_NAME(prepareForDragOperation(_:));
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender;
 - (void)concludeDragOperation:(nullable id<NSDraggingInfo>)sender;
+- (void)draggingEnded:(id<NSDraggingInfo>)sender;
+- (BOOL)wantsPeriodicDraggingUpdates;
 @end
 
 @interface NSPasteboard : NSObject
@@ -108,8 +111,9 @@ sourceOperationMaskForDraggingContext:(NSDraggingContext)context;
 @property (readonly, copy) NSPasteboardName name;
 @property (nullable, readonly, copy) NSArray<NSPasteboardType> *types;
 @property (nullable, readonly, copy) NSArray *pasteboardItems;
+@property (readonly) NSInteger changeCount;
 
-+ (NSPasteboard *)generalPasteboard;
++(NSPasteboard *)generalPasteboard;
 + (NSPasteboard *)pasteboardWithName:(NSPasteboardName)name;
 
 - (NSInteger)clearContents;

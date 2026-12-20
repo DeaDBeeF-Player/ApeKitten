@@ -39,6 +39,23 @@ static NSView *_cr_view_at(_CRWin32Window *w, int px, int py, _CRWin32View **pee
     return view;
 }
 
+NSPoint _cr_win32_input_window_point(_CRWin32Window *w, int px, int py) {
+    return _cr_window_point(w, px, py);
+}
+
+NSView *_cr_win32_input_view_at(_CRWin32Window *w, int px, int py, _CRWin32View *__strong *peer) {
+    _CRWin32View *found = nil;
+    NSView *view = _cr_view_at(w, px, py, &found);
+    if (peer) *peer = found;
+    return view;
+}
+
+/* What the peers of the view which got the press, and those around it, are told of it afterwards */
+static _CRWin32View *_cr_pressed_peer(NSView *view) {
+    CRViewPeer peer = [view _peer];
+    return peer ? _cr_win32_view(peer) : nil;
+}
+
 /* --- Mouse buttons --- */
 
 static unsigned _cr_button(UINT message, WPARAM wparam) {
@@ -112,6 +129,7 @@ static void _cr_press(_CRWin32Window *w, unsigned button, int px, int py) {
     w->pressButton = button;
     w->pressActive = YES;
     w->dragPoint = point;
+    w->pressPoint = point;
     SetCapture(w->hwnd);
     _CRViewMouseDown(hit, button, count, flags, point);
 }
@@ -123,7 +141,21 @@ static void _cr_release(_CRWin32Window *w, unsigned button, int px, int py) {
     w->pressActive = NO;
     w->pressView = nil;
     if (GetCapture() == w->hwnd) ReleaseCapture();
+    if (view && button == CRButtonPrimary) {
+        for (_CRWin32View *v = _cr_pressed_peer(view); v; v = v->parent) [v pointerReleased];
+    }
     if (view) _CRViewMouseUp(view, button, w->clickCount, _cr_win32_modifiers(), _cr_window_point(w, px, py));
+}
+
+void _cr_win32_input_take_press(_CRWin32Window *w) {
+    if (!w->pressActive) return;
+    NSView *view = w->pressView;
+    unsigned button = w->pressButton;
+    w->pressActive = NO;
+    w->pressView = nil;
+    w->clickButton = 0;
+    if (GetCapture() == w->hwnd) ReleaseCapture();
+    if (view && button == CRButtonPrimary) _CRViewPrimaryDragEnded(view, w->dragPoint);
 }
 
 /* Another window took the pointer: there will be no release */
@@ -183,6 +215,12 @@ static void _cr_motion(_CRWin32Window *w, WPARAM wparam, int px, int py) {
             }
             double dx = point.x - w->dragPoint.x, dy = w->dragPoint.y - point.y;
             w->dragPoint = point;
+            if (view && w->pressButton == CRButtonPrimary) {
+                for (_CRWin32View *v = _cr_pressed_peer(view); v && w->pressActive; v = v->parent) {
+                    [v pointerDraggedByX:point.x - w->pressPoint.x y:w->pressPoint.y - point.y];
+                }
+                if (!w->pressActive) return; /* a drag session has started */
+            }
             if (view) _CRViewMouseDraggedButton(view, w->pressButton, _cr_win32_modifiers(), point, dx, dy);
             return;
         }

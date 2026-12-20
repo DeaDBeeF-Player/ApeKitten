@@ -35,6 +35,7 @@
     double offsetX, offsetY;
 }
 - (void)scrollToX:(double)ox y:(double)oy;
+- (BOOL)scrollByY:(double)dy; /* NO: nothing moved */
 - (void)barMoved:(_CRWin32Scrollbar *)bar code:(unsigned)code;
 @end
 
@@ -162,6 +163,13 @@ static void _cr_set_bar(_CRWin32Scrollbar *bar, int size, int page, int position
     _cr_win32_view_sync_native(self, _cr_win32_window_scale(w), left, top,
                                !parent || _crb_view_is_visible((__bridge CRViewPeer)parent));
     InvalidateRect(w->hwnd, NULL, FALSE);
+}
+
+- (BOOL)scrollByY:(double)dy {
+    if (!content) return NO;
+    int before = (int)(offsetY + 0.5);
+    [self scrollToX:offsetX y:offsetY + dy];
+    return before != (int)(offsetY + 0.5);
 }
 
 - (BOOL)wheelByX:(double)dx y:(double)dy {

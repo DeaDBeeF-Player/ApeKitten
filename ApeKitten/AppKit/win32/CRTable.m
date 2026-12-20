@@ -6,7 +6,9 @@
 /*
  * The list of a table or an outline on Windows (backend/_crb_table.h). The rows are windowless peers of the view tree,
  * so that cell views are what they are anywhere else; the header is the system's header control, which stays at the top
- * of a scroll view. Cells are edited in place (CRTextField.m). Drag and drop and the source list look are stubs.
+ * of a scroll view. Cells are edited in place (CRTextField.m). Rows are dragged and dropped on by the shared code
+ * (NSTableView.m), which the peer tells of the pointer and which has it show where a drop would go. The source list
+ * look is a stub.
  */
 #ifdef _WIN32
 
@@ -15,6 +17,7 @@
 #import "../_CRViewLayout.h"
 #import "../backend/_crb_container.h"
 #import "../backend/_crb_control.h"
+#import "../backend/_crb_image.h"
 #import "../backend/_crb_table.h"
 #import "../backend/_crb_theme.h"
 #include <math.h>
@@ -68,6 +71,11 @@ static BOOL _cr_table_has_focus(_CRWin32View *table) {
     NSMutableIndexSet *selection;
     BOOL multiple, striped, outline;
     NSInteger cursor; /* the row the keys move from */
+    /* a press on a row of a selection of several, which selects that row alone when it is let go without a drag */
+    NSInteger deferredRow;
+    BOOL pressedRow;    /* a press which may become a drag of rows */
+    CRTableDrop dropKind; /* the mark of a drop, and its row */
+    NSInteger dropRow;
 }
 - (int)headerHeight;
 - (void)placeRows;
@@ -168,6 +176,7 @@ static BOOL _cr_table_has_focus(_CRWin32View *table) {
         rows = [NSMutableArray array];
         selection = [NSMutableIndexSet indexSet];
         cursor = -1;
+        deferredRow = -1;
         expands = YES;
     }
     return self;
@@ -286,6 +295,8 @@ static BOOL _cr_table_has_focus(_CRWin32View *table) {
 - (void)pointerPressed:(unsigned)button clicks:(int)clicks modifiers:(NSEventModifierFlags)flags x:(double)px
                      y:(double)py {
     NSTableView *tv = [self tableView];
+    deferredRow = -1;
+    pressedRow = NO;
     if (!tv || (button != CRButtonPrimary && button != CRButtonSecondary)) return;
     if (tv.window.firstResponder != tv && !tv.refusesFirstResponder) [tv.window makeFirstResponder:tv];
     NSInteger index = [self rowAt:py];
@@ -297,15 +308,61 @@ static BOOL _cr_table_has_focus(_CRWin32View *table) {
         [tv _peerDisclosureClickedForRow:index];
         return;
     }
-    [self selectByUserRow:index modifiers:flags secondary:button == CRButtonSecondary];
+    BOOL unmodified = !(flags & (NSEventModifierFlagShift | NSEventModifierFlagControl));
+    pressedRow = button == CRButtonPrimary;
+    /* as AppKit: pressing on one of several selected rows leaves them selected, so that they can all be dragged */
+    if (pressedRow && unmodified && clicks == 1 && selection.count > 1 && [selection containsIndex:(NSUInteger)index] &&
+        [tv _dndHasWriters]) {
+        deferredRow = index;
+        cursor = index;
+    } else {
+        [self selectByUserRow:index modifiers:flags secondary:button == CRButtonSecondary];
+    }
+    if (pressedRow) [tv _dndPressedAtY:py - [self headerHeight]];
     if (button != CRButtonPrimary || (NSUInteger)index >= rows.count) return;
     /* (the program may have reloaded while it was told of the selection) */
     row = rows[(NSUInteger)index];
     _CRWin32Window *w = _cr_win32_view_window(self);
     _CRWin32View *hit = _cr_win32_view_at(row, px, py);
-    BOOL modified = (flags & (NSEventModifierFlagShift | NSEventModifierFlagControl)) != 0;
-    if (w && !modified && _cr_win32_cell_click(w, hit, clicks, wasSelected)) return;
+    if (w && unmodified && _cr_win32_cell_click(w, hit, clicks, wasSelected)) return;
     if (clicks == 2) [tv _peerRowActivated];
+}
+
+- (void)pointerDraggedByX:(double)dx y:(double)dy {
+    if (pressedRow) [[self tableView] _dndMovedByX:dx y:dy];
+}
+
+- (void)pointerReleased {
+    NSInteger index = deferredRow;
+    deferredRow = -1;
+    pressedRow = NO;
+    if (index < 0 || (NSUInteger)index >= rows.count) return;
+    NSTableView *tv = [self tableView];
+    [tv _peerApplyClickSelection:[tv _peerSelectionForClickOnRow:index modifiers:0]];
+}
+
+/* The mark of a drop: a frame around the row (or the table), or a line between two rows */
+- (void)paintOverChildrenInContext:(CGContextRef)c {
+    if (dropKind == CRTableDropNone) return;
+    CRThemeRGB accent = _crb_theme()->accentBackground;
+    CGContextSetRGBFillColor(c, accent.r, accent.g, accent.b, 1.0);
+    CGRect frame = CGRectMake(0, [self headerHeight], width, height - [self headerHeight]);
+    if (dropKind != CRTableDropWholeTable) {
+        if (dropRow < 0 || (NSUInteger)dropRow >= rows.count) return;
+        _CRWin32Row *row = rows[(NSUInteger)dropRow];
+        frame = CGRectMake(0, row->y, width, row->height);
+    }
+    if (dropKind == CRTableDropAboveRow || dropKind == CRTableDropBelowRow) {
+        CGFloat at = dropKind == CRTableDropAboveRow ? frame.origin.y : frame.origin.y + frame.size.height;
+        /* (all of the line inside the table, also above the first row) */
+        at = MAX(1, MIN(at, height - 1));
+        CGContextFillRect(c, CGRectMake(0, at - 1, width, 2));
+        return;
+    }
+    CGContextFillRect(c, CGRectMake(frame.origin.x, frame.origin.y, frame.size.width, 2));
+    CGContextFillRect(c, CGRectMake(frame.origin.x, frame.origin.y + frame.size.height - 2, frame.size.width, 2));
+    CGContextFillRect(c, CGRectMake(frame.origin.x, frame.origin.y, 2, frame.size.height));
+    CGContextFillRect(c, CGRectMake(frame.origin.x + frame.size.width - 2, frame.origin.y, 2, frame.size.height));
 }
 
 - (BOOL)keyUnused:(CRKey)key modifiers:(NSEventModifierFlags)flags {
@@ -678,20 +735,40 @@ BOOL _crb_table_row_frame(CRViewPeer peer, NSInteger row, NSRect *frame) {
     return YES;
 }
 
-/* (stubs: there is no drag and drop) */
 NSImage *_crb_table_row_picture(CRViewPeer peer, NSInteger row, NSSize size) {
-    (void)peer;
-    (void)row;
-    (void)size;
-    return nil;
+    _CRWin32Table *t = _cr_table(peer);
+    _CRWin32Row *r = _cr_row(peer, row);
+    _CRWin32Window *w = t ? _cr_win32_view_window(t) : nil;
+    if (!r || !w || size.width < 1 || size.height < 1) return nil;
+    double scale = _cr_win32_window_scale(w);
+    CGContextRef canvas = CGBitmapContextCreateARGB32((size_t)(size.width * scale + 0.5),
+                                                      (size_t)(size.height * scale + 0.5));
+    CGImageRef image = canvas ? CGBitmapContextCreateImage(canvas) : NULL;
+    if (canvas) CGContextRelease(canvas);
+    CGContextRef c = image ? _crb_image_context(image) : NULL;
+    if (!c) {
+        if (image) CGImageRelease(image);
+        return nil;
+    }
+    CRThemeRGB bg = _crb_theme()->viewBackground;
+    CGContextScaleCTM(c, scale, scale);
+    CGContextSetRGBFillColor(c, bg.r, bg.g, bg.b, 1.0);
+    CGContextFillRect(c, CGRectMake(0, 0, size.width, size.height));
+    CGContextTranslateCTM(c, -r->x, -r->y);
+    _cr_win32_view_paint(r, c, NSMakeRect(r->x, r->y, size.width, size.height));
+    CGContextRelease(c);
+    NSImage *picture = [[NSImage alloc] initWithCGImage:image size:size];
+    CGImageRelease(image);
+    return picture;
 }
 
 BOOL _crb_table_mark_drop(CRViewPeer peer, NSInteger row, CRTableDrop kind, BOOL show) {
-    (void)peer;
-    (void)row;
-    (void)kind;
-    (void)show;
-    return NO;
+    _CRWin32Table *t = _cr_table(peer);
+    if (!t || (show && kind != CRTableDropWholeTable && !_cr_row(peer, row))) return NO;
+    t->dropKind = show ? kind : CRTableDropNone;
+    t->dropRow = row;
+    [t redraw];
+    return YES;
 }
 
 #endif /* _WIN32 */

@@ -99,7 +99,7 @@ ApeKitten/
                           _crb_container.h (scroll view, what the split view asks of peers, tab view), _crb_popover.h
                           (the popup of a popover), _crb_textview.h (the multi line text widget), _crb_table.h (the list of
                           a table or outline: header, rows, selection, places, drop marks, and the cell view's peer),
-                          _crb_pasteboard.h (text to the system's clipboard), _crb_panel.h (the file and colour dialogs),
+                          _crb_pasteboard.h (the system's clipboard), _crb_panel.h (the file and colour dialogs),
                           _crb_workspace.h (open an address, show files in the file manager, move files to the trash)
     gtk/                  _cr_gtk.h (GTK3/GTK4 wrappers), _cr_backend.h (the per-backend interface), _cr_internal_gtk.h
                           (what the GTK files declare to each other and to the tests), CRPasteboard.m, CRPanels.m (the
@@ -130,17 +130,20 @@ ApeKitten/
                           clipping, their background, fonts, messages), CRControl.m (buttons, popup, slider,
                           segmented, color well, spinner, separator, image view), CRTextField.m (labels and entries),
                           with _cr_win32_control.h; CRMenu.m (menu bar, context menus), CRContainer.m (scroll view),
-                          CRTable.m (rows of views, header), CRPanels.m (file and color panels, pasteboard),
+                          CRTable.m (rows of views, header), CRPanels.m (file and color panels),
                           CRShellDialogs.cpp (IFileDialog); CRWorkspace.m and CRShellTrash.cpp (the Recycle Bin,
                           IFileOperation), CRShellTrashSystem.cpp (its system calls, mocked by the tests);
-                          CRStubs.m (what is not implemented: tab and text views,
-                          popovers, dragging); app.manifest and app.rc, linked into every program; CRActCtx.m and
-                          app_dll.rc (the same manifest in libapekitten.dll, docs/WINDOWS.md)
+                          CRPasteboard.m (the formats of the clipboard and of drags), CRClipboardSystem.c (the
+                          clipboard's system calls, mocked by the tests), CRDrag.m (drag and drop), CRDragOLE.cpp
+                          (its OLE objects); CRStubs.m (what is not implemented); app.manifest and app.rc, linked
+                          into every program; CRActCtx.m and app_dll.rc (the same manifest in libapekitten.dll,
+                          docs/WINDOWS.md)
 examples/                 hello-alert, sine-wave, image-loader, kitchen-sink
 tests/                    the suites (test_*.m, test_pdficon.c), gtk_test_helpers.h, gtk3_expected_failures.txt; for
                           Windows test_main_win32.m, test_win32_drawing.m, test_win32_window.m (windows, views, input,
                           alerts), test_win32_controls.m, test_win32_containers.m (menus, toolbar, tables,
-                          scrolling, panels, pasteboard), test_win32_samples.m (runs the built samples),
+                          scrolling, panels), test_win32_dnd.m (pasteboard, drag and drop, with
+                          win32/clipboard_mock.c), test_win32_samples.m (runs the built samples),
                           win32/cairo.h (pixel access for shared
                           tests), win32/test_png.h and win32/capture_window.c (screenshots); test_win32_dll.m with
                           win32/dll_host.c and win32/dll_plugin.m (libapekitten.dll in a host with a plugin)

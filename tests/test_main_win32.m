@@ -118,6 +118,7 @@ extern void run_key_events_tests(void);
 extern void run_recycle_tests(void);
 extern void run_win32_dll_tests(void);
 extern void run_win32_action_tests(void);
+extern void run_win32_dnd_tests(void);
 
 int main(void) {
     /* every line at once, so that the output of a crash is complete */
@@ -154,6 +155,7 @@ int main(void) {
         run_about_rtf_tests();
         run_win32_about_tests();
         run_win32_action_tests();
+        run_win32_dnd_tests();
         run_win32_sample_tests();
         run_win32_dll_tests();
     }
