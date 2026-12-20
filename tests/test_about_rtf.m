@@ -4,19 +4,40 @@
  */
 
 /*
- * The RTF reader of the About panel's credits (_CRRTFParse in gtk/CRAbout.m). Suite "aboutrtf" (--suite=aboutrtf).
+ * The credits of the About panel (_CRAboutCredits.m): the RTF reader and the choice of the credits. Suite "aboutrtf"
+ * (--suite=aboutrtf), also part of the Windows test program.
  *
- * It gives the plain text and the bold and italic runs, which the panel puts into a GtkTextBuffer. The tests check
+ * The reader gives the plain text and the bold and italic runs, which the panels show. The tests check
  * \uN and its fallback characters (\ucN, \uc0, a \'hh fallback, the group scope of \uc), negative numbers, surrogate
  * pairs, \'hh in Windows 1252, the special characters, the skipped groups, the bold and italic runs (in characters,
- * as GtkTextBuffer counts them), and a sample Credits.rtf (tests/data/Credits.rtf, with placeholder text only, in the
+ * that is code points), and a sample Credits.rtf (tests/data/Credits.rtf, with placeholder text only, in the
  * layout of a real macOS credits file).
  * The runs are written "start+length,start+length" in the assertions.
  */
 #import <Cocoa/Cocoa.h>
-#import "gtk_test_helpers.h"
 #import "test_harness.h"
-#include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
+#import "../ApeKitten/AppKit/_CRAboutCredits.h"
+#include <stdlib.h>
+
+/* The character at the start of the UTF-8 and, in *length, its bytes (0: it is not UTF-8) */
+static uint32_t utf8_char(const char *p, int *length) {
+    const unsigned char *s = (const unsigned char *)p;
+    int n = s[0] < 0x80 ? 1 : (s[0] & 0xE0) == 0xC0 ? 2 : (s[0] & 0xF0) == 0xE0 ? 3 : (s[0] & 0xF8) == 0xF0 ? 4 : 0;
+    uint32_t c = n > 1 ? s[0] & (0x7F >> n) : s[0];
+    for (int i = 1; i < n; i++) {
+        if ((s[i] & 0xC0) != 0x80) n = 0;
+        else c = (c << 6) | (s[i] & 0x3F);
+    }
+    if (length) *length = n;
+    return c;
+}
+
+/* The number of characters before `end` */
+static NSUInteger utf8_count(const char *s, const char *end) {
+    NSUInteger n = 0;
+    for (; s < end; s++) n += (*s & 0xC0) != 0x80;
+    return n;
+}
 
 static NSString *rtf_parse_bytes(const char *rtf, size_t len, NSArray<NSValue *> **bold, NSArray<NSValue *> **italic) {
     return _CRRTFParse((const uint8_t *)rtf, len, bold, italic);
@@ -69,8 +90,8 @@ static void test_uc_is_scoped_to_its_group_and_the_fallback_stops_at_a_group_edg
 
 static void test_negative_unicode_numbers_add_65536(void) {
     NSString *s = rtf_parse("{\\rtf1\\uc0\\u-30000 }", NULL, NULL);
-    ASSERT_EQ(g_utf8_strlen(s.UTF8String, -1), 1);
-    ASSERT_EQ(g_utf8_get_char(s.UTF8String), 0x8AD0);
+    ASSERT_EQ(utf8_count(s.UTF8String, s.UTF8String + strlen(s.UTF8String)), 1);
+    ASSERT_EQ(utf8_char(s.UTF8String, NULL), 0x8AD0);
     ASSERT_STR_EQ(rtf_text("{\\rtf1\\u-3? ok}"), "� ok" /* 65533 */);
     ASSERT_STR_EQ(rtf_text("{\\rtf1\\u-3?}"), "�");
 }
@@ -93,6 +114,18 @@ static void test_hex_escapes_are_windows_1252(void) {
     ASSERT_STR_EQ(rtf_text("{\\rtf1\\'80 \\'93q\\'94 \\'85 \\'96 \\'97 \\'99 \\'8a \\'9f}"),
                   "€ “q” … – — ™ Š Ÿ");
     ASSERT_STR_EQ(rtf_text("{\\rtf1 a\\'4Fb\\'zz}"), "aObzz"); /* not hex: the escape is dropped */
+}
+
+static void test_plain_bytes_are_utf8_or_else_windows_1252(void) {
+    ASSERT_STR_EQ(rtf_text("{\\rtf1 \xc3\xa9 \xe2\x82\xac \xf0\x9f\x92\xa9}"), "é € \U0001F4A9");
+    ASSERT_STR_EQ(rtf_text("{\\rtf1 caf\xe9}"), "café");
+    /* overlong, a surrogate, cut off: not UTF-8, each byte is a character */
+    ASSERT_STR_EQ(rtf_text("{\\rtf1 \xc0\xaf}"), "À¯");
+    ASSERT_STR_EQ(rtf_text("{\\rtf1 \xed\xa0\x80}"), "í\u00a0€");
+    ASSERT_STR_EQ(rtf_text("{\\rtf1 \xc3}"), "Ã");
+    NSArray<NSValue *> *bold = nil;
+    rtf_parse("{\\rtf1 \xc3\xa9\\b \xf0\x9f\x92\xa9x}", &bold, NULL); /* runs count characters */
+    ASSERT_STR_EQ(rtf_runs(bold).UTF8String, "1+2");
 }
 
 static void test_special_characters_and_breaks(void) {
@@ -148,13 +181,8 @@ static NSData *credits_data(void) {
     const char *candidates[] = { getenv("APEKITTEN_TEST_CREDITS_RTF"), "tests/data/Credits.rtf", "../tests/data/Credits.rtf" };
     for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++) {
         if (!candidates[i]) continue;
-        gchar *contents = NULL;
-        gsize len = 0;
-        if (g_file_get_contents(candidates[i], &contents, &len, NULL)) {
-            NSData *d = [NSData dataWithBytes:contents length:len];
-            g_free(contents);
-            return d;
-        }
+        NSData *d = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:candidates[i]]];
+        if (d) return d;
     }
     return nil;
 }
@@ -165,7 +193,12 @@ static void test_the_shipped_credits_parse_into_clean_text(void) {
     NSArray<NSValue *> *bold = nil, *italic = nil;
     NSString *s = rtf_parse_bytes((const char *)data.bytes, data.length, &bold, &italic);
     const char *text = s.UTF8String;
-    ASSERT_TRUE(g_utf8_validate(text, -1, NULL));
+    for (const char *p = text; *p;) {
+        int length;
+        utf8_char(p, &length);
+        ASSERT_TRUE(length > 0);
+        p += length;
+    }
     ASSERT_TRUE(strchr(text, '\\') == NULL); /* no raw control word */
     ASSERT_TRUE(strchr(text, '?') == NULL);  /* no stray fallback character */
     ASSERT_TRUE(strchr(text, '{') == NULL && strchr(text, '}') == NULL);
@@ -176,18 +209,9 @@ static void test_the_shipped_credits_parse_into_clean_text(void) {
     ASSERT_TRUE(strstr(text, "please see each plugin's copyright information.") != NULL);
 
     /* the two emoji of the first line are surrogate pairs with \uc0 */
-    fprintf(stderr, "  (first characters: U+%04X U+%04X U+%04X)\n", g_utf8_get_char(text),
-            g_utf8_get_char(g_utf8_next_char(text)), g_utf8_get_char(g_utf8_next_char(g_utf8_next_char(text))));
-    ASSERT_TRUE(g_utf8_get_char(text) >= 0x10000);
-    ASSERT_TRUE(g_utf8_get_char(g_utf8_next_char(text)) >= 0x10000);
-
-    /* report the non-ASCII characters */
-    NSMutableString *report = [NSMutableString string];
-    for (const char *p = text; *p; p = g_utf8_next_char(p)) {
-        gunichar c = g_utf8_get_char(p);
-        if (c >= 0x80) [report appendFormat:@" U+%04X", (unsigned)c];
-    }
-    fprintf(stderr, "  (non-ASCII characters of Credits.rtf:%s)\n", report.UTF8String);
+    int first;
+    ASSERT_TRUE(utf8_char(text, &first) >= 0x10000);
+    ASSERT_TRUE(utf8_char(text + first, NULL) >= 0x10000);
 
     /* the headings are bold, the names are not */
     const char *bolds[] = { "Example Application", "Project lead", "Contributors",
@@ -195,8 +219,8 @@ static void test_the_shipped_credits_parse_into_clean_text(void) {
     for (size_t i = 0; i < sizeof(bolds) / sizeof(bolds[0]); i++) {
         const char *p = strstr(text, bolds[i]);
         ASSERT_TRUE(p != NULL);
-        NSUInteger from = (NSUInteger)g_utf8_pointer_to_offset(text, p);
-        NSUInteger to = from + (NSUInteger)g_utf8_strlen(bolds[i], -1);
+        NSUInteger from = utf8_count(text, p);
+        NSUInteger to = from + utf8_count(bolds[i], bolds[i] + strlen(bolds[i]));
         BOOL covered = NO;
         for (NSValue *v in bold) {
             if (v.rangeValue.location <= from && v.rangeValue.location + v.rangeValue.length >= to) covered = YES;
@@ -205,7 +229,7 @@ static void test_the_shipped_credits_parse_into_clean_text(void) {
     }
     const char *plain = strstr(text, "Placeholder Name\n");
     ASSERT_TRUE(plain != NULL);
-    NSUInteger at = (NSUInteger)g_utf8_pointer_to_offset(text, plain);
+    NSUInteger at = utf8_count(text, plain);
     for (NSValue *v in bold) {
         ASSERT_TRUE(!(at >= v.rangeValue.location && at < v.rangeValue.location + v.rangeValue.length));
     }
@@ -213,7 +237,59 @@ static void test_the_shipped_credits_parse_into_clean_text(void) {
     ASSERT_EQ(italic.count, 0);
 }
 
+/* APEKITTEN_RESOURCE_PATH: where the main bundle looks first; NULL takes it away */
+static void set_resource_path(const char *path) {
+#ifdef _WIN32
+    _putenv_s("APEKITTEN_RESOURCE_PATH", path ? path : "");
+#else
+    if (path) setenv("APEKITTEN_RESOURCE_PATH", path, 1);
+    else unsetenv("APEKITTEN_RESOURCE_PATH");
+#endif
+}
+
+static void test_the_credits_of_the_options(void) {
+    NSArray<NSValue *> *bold = nil, *italic = nil;
+    NSDictionary *sections = @{
+        @"CreditSections" : @[
+            @{@"title" : @"Áuthors", @"names" : @[ @"A", @"B" ]}, @{@"title" : @"no names"},
+            @{@"title" : @"Art", @"names" : @[ @"C" ]}
+        ],
+        @"License" : @"Free."
+    };
+    ASSERT_STR_EQ(_CRAboutCredits(sections, &bold, &italic).UTF8String,
+                  "Áuthors\n\n    A\n    B\n\nArt\n\n    C\n\nFree.");
+    ASSERT_STR_EQ(rtf_runs(bold).UTF8String, "0+7,22+3");
+    ASSERT_STR_EQ(rtf_runs(italic).UTF8String, "");
+
+    /* "Credits" comes first: a string or an attributed string */
+    NSMutableDictionary *options = [sections mutableCopy];
+    options[@"Credits"] = @"As given";
+    ASSERT_STR_EQ(_CRAboutCredits(options, &bold, &italic).UTF8String, "As given");
+    ASSERT_EQ(bold.count, 0);
+    options[@"Credits"] = [[NSAttributedString alloc] initWithString:@"Attributed"];
+    ASSERT_STR_EQ(_CRAboutCredits(options, NULL, NULL).UTF8String, "Attributed");
+
+    ASSERT_STR_EQ(_CRAboutCredits(@{}, NULL, NULL).UTF8String, "");
+    ASSERT_STR_EQ(_CRAboutCredits(nil, NULL, NULL).UTF8String, "");
+}
+
+static void test_credits_rtf_of_the_bundle_comes_before_the_sections(void) {
+    ASSERT_TRUE(credits_data().length > 0);
+    NSArray<NSValue *> *bold = nil;
+    set_resource_path("tests/data");
+    NSString *file = _CRAboutCredits(@{@"License" : @"Free."}, &bold, NULL);
+    NSString *given = _CRAboutCredits(@{@"Credits" : @"As given"}, NULL, NULL);
+    set_resource_path(NULL);
+    ASSERT_TRUE(strstr(file.UTF8String, "Kraków Team") != NULL);
+    ASSERT_TRUE(strstr(file.UTF8String, "Free.") == NULL);
+    ASSERT_EQ(bold.count, 5);
+    ASSERT_STR_EQ(given.UTF8String, "As given");
+}
+
 void run_about_rtf_tests(void) {
+    RUN_TEST(test_the_credits_of_the_options);
+    RUN_TEST(test_credits_rtf_of_the_bundle_comes_before_the_sections);
+    RUN_TEST(test_plain_bytes_are_utf8_or_else_windows_1252);
     RUN_TEST(test_the_fallback_after_a_unicode_escape_is_skipped);
     RUN_TEST(test_uc_sets_the_number_of_fallback_characters);
     RUN_TEST(test_a_hex_escape_is_one_fallback_character);

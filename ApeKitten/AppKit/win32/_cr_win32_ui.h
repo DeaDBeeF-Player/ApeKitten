@@ -214,6 +214,12 @@ void _cr_win32_signals_release(void);
 /* The system's settings have changed: reload the theme once the messages have been handled */
 void _cr_win32_theme_changed_soon(void);
 
+/* --- CRAbout.m --- */
+
+/* The window class of the About panel and the identifiers of its controls, by which the tests find them */
+#define CR_ABOUT_WINDOW_CLASS L"ApeKittenAbout"
+enum { CRAboutIconID = 1, CRAboutNameID, CRAboutVersionID, CRAboutCreditsID, CRAboutCopyrightID };
+
 /* --- CRAlert.m --- */
 
 /* The dialog of the alert which is shown now, NULL without one */

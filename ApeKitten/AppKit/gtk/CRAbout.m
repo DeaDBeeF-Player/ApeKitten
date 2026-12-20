@@ -3,11 +3,10 @@
  * Licensed under the MIT license, see the LICENSE file in the root of this repository.
  */
 
-/* The About panel on GTK (backend/_crb_app.h), the same for both versions, and the reader of its RTF credits */
+/* The About panel on GTK (backend/_crb_app.h), the same for both versions; its credits are in _CRAboutCredits.m */
 
 #import "_cr_internal_gtk.h"
-#import <stdlib.h>
-#import <string.h>
+#import "../_CRAboutCredits.h"
 
 static void _cr_about_destroyed_cb(GtkWidget *widget, gpointer user_data) {
     (void)widget;
@@ -23,251 +22,11 @@ static gboolean _cr_about_key_cb(GtkEventControllerKey *c, guint keyval, guint k
     return FALSE;
 }
 
-static void _cr_buf_insert(GtkTextBuffer *buf, GtkTextTag *boldTag, BOOL bold, const char *s, gssize len) {
-    if (len == 0) return;
-    GtkTextIter end;
-    gtk_text_buffer_get_end_iter(buf, &end);
-    if (bold && boldTag) {
-        gtk_text_buffer_insert_with_tags(buf, &end, s, len, boldTag, NULL);
-    } else {
-        gtk_text_buffer_insert(buf, &end, s, len);
-    }
-}
-
-/* A minimal RTF reader for Credits.rtf. It gives the plain text and the bold and italic runs (both scoped to their
-   group, \b0 \i0 \plain end them); it understands \uN with its fallback characters (\ucN, default 1, \uc0 none; a
-   fallback is plain text or one \'hh), UTF-16 surrogate pairs in two \u escapes, \'hh (Windows 1252), the special
-   characters (\~ \- \_ \emdash \endash \bullet \lquote \rquote \ldblquote \rdblquote \tab \par \line ...), and skips the
-   groups \*, \fonttbl, \colortbl, \stylesheet, \info and \pict. Fonts, colours, sizes and alignment are ignored. */
-typedef struct {
-    BOOL bold, italic;
-    int uc; /* the number of fallback characters after \uN */
-} _CRRTFState;
-
-typedef struct {
-    GString *text;
-    NSUInteger count; /* characters in `text` */
-    NSMutableArray<NSValue *> *bold, *italic;
-    uint32_t high; /* a high surrogate which waits for its low one */
-} _CRRTFOut;
-
-static void _cr_rtf_add_run(NSMutableArray<NSValue *> *runs, NSUInteger pos, NSUInteger n) {
-    NSValue *last = runs.lastObject;
-    if (last && last.rangeValue.location + last.rangeValue.length == pos) {
-        runs[runs.count - 1] = [NSValue valueWithRange:NSMakeRange(last.rangeValue.location, last.rangeValue.length + n)];
-    } else {
-        [runs addObject:[NSValue valueWithRange:NSMakeRange(pos, n)]];
-    }
-}
-
-static void _cr_rtf_emit_char(_CRRTFOut *o, const _CRRTFState *st, gunichar c);
-
-/* Appends valid UTF-8 */
-static void _cr_rtf_emit(_CRRTFOut *o, const _CRRTFState *st, const char *s, gssize len) {
-    if (len < 0) len = (gssize)strlen(s);
-    if (len == 0) return;
-    if (o->high) { /* a high surrogate without its low one */
-        o->high = 0;
-        _cr_rtf_emit_char(o, st, 0xFFFD);
-    }
-    NSUInteger n = (NSUInteger)g_utf8_strlen(s, len);
-    if (st->bold) _cr_rtf_add_run(o->bold, o->count, n);
-    if (st->italic) _cr_rtf_add_run(o->italic, o->count, n);
-    g_string_append_len(o->text, s, len);
-    o->count += n;
-}
-
-static void _cr_rtf_emit_char(_CRRTFOut *o, const _CRRTFState *st, gunichar c) {
-    if (!g_unichar_validate(c) || c == 0) c = 0xFFFD;
-    char u8[8];
-    gint n = g_unichar_to_utf8(c, u8);
-    _cr_rtf_emit(o, st, u8, n);
-}
-
-/* \'hh: Windows 1252 (what the RTF files of macOS declare with \ansicpg1252); 0x80..0x9f differ from Latin 1 */
-static gunichar _cr_rtf_cp1252(uint8_t b) {
-    static const gunichar high[32] = {
-        0x20AC, 0x81, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x8D, 0x017D, 0x8F,
-        0x90, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x9D, 0x017E, 0x0178,
-    };
-    return (b >= 0x80 && b < 0xA0) ? high[b - 0x80] : b;
-}
-
-static BOOL _cr_rtf_is_alpha(uint8_t c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
-
-/* The first index after `count` fallback characters of a \uN, from `i`: a fallback is one byte of text or one \'hh;
-   line ends are not text; a group edge or any other control word ends the fallback, nothing more is skipped */
-static NSUInteger _cr_rtf_skip_fallback(const uint8_t *b, NSUInteger i, NSUInteger len, int count) {
-    while (count > 0 && i < len) {
-        uint8_t c = b[i];
-        if (c == '\r' || c == '\n') { i++; continue; }
-        if (c == '{' || c == '}') break;
-        if (c == '\\') {
-            if (i + 1 < len && b[i + 1] == '\'') {
-                i = MIN(i + 4, len);
-            } else {
-                break;
-            }
-        } else {
-            i++;
-        }
-        count--;
-    }
-    return i;
-}
-
-NSString *_CRRTFParse(const uint8_t *bytes, NSUInteger len, NSArray<NSValue *> **boldRanges, NSArray<NSValue *> **italicRanges) {
-    static const struct { const char *word; gunichar c; } specials[] = {
-        { "emdash", 0x2014 }, { "endash", 0x2013 }, { "emspace", 0x2003 }, { "enspace", 0x2002 }, { "bullet", 0x2022 },
-        { "lquote", 0x2018 }, { "rquote", 0x2019 }, { "ldblquote", 0x201C }, { "rdblquote", 0x201D }, { "tab", '\t' },
-        { "par", '\n' }, { "line", '\n' },
-    };
-    _CRRTFOut o = { g_string_new(NULL), 0, [NSMutableArray array], [NSMutableArray array], 0 };
-    _CRRTFState cur = { NO, NO, 1 }, stack[64];
-    int depth = 0, skipDepth = 0;
-    NSUInteger i = 0;
-    while (i < len) {
-        uint8_t c = bytes[i];
-        if (c == '{') {
-            if (depth < 64) stack[depth] = cur;
-            depth++;
-            i++;
-            if (skipDepth == 0 && i < len && bytes[i] == '\\') {
-                if ((i + 1 < len && bytes[i + 1] == '*') ||
-                    (i + 8 <= len && memcmp(bytes + i, "\\fonttbl", 8) == 0) ||
-                    (i + 9 <= len && memcmp(bytes + i, "\\colortbl", 9) == 0) ||
-                    (i + 11 <= len && memcmp(bytes + i, "\\stylesheet", 11) == 0) ||
-                    (i + 5 <= len && memcmp(bytes + i, "\\info", 5) == 0) ||
-                    (i + 5 <= len && memcmp(bytes + i, "\\pict", 5) == 0)) {
-                    skipDepth = depth;
-                }
-            }
-            continue;
-        }
-        if (c == '}') {
-            if (skipDepth == depth) skipDepth = 0;
-            if (depth > 0) {
-                depth--;
-                if (depth < 64) cur = stack[depth];
-            }
-            i++;
-            continue;
-        }
-        if (skipDepth > 0) {
-            /* an escaped brace does not end the skipped group */
-            i += (c == '\\' && i + 1 < len && (bytes[i + 1] == '{' || bytes[i + 1] == '}' || bytes[i + 1] == '\\')) ? 2 : 1;
-            continue;
-        }
-        if (c == '\r' || c == '\n') { i++; continue; }
-        if (c != '\\') {
-            NSUInteger start = i;
-            while (i < len && bytes[i] != '\\' && bytes[i] != '{' && bytes[i] != '}' && bytes[i] != '\r' && bytes[i] != '\n') i++;
-            if (g_utf8_validate((const char *)(bytes + start), (gssize)(i - start), NULL)) {
-                _cr_rtf_emit(&o, &cur, (const char *)(bytes + start), (gssize)(i - start));
-            } else {
-                for (NSUInteger k = start; k < i; k++) _cr_rtf_emit_char(&o, &cur, _cr_rtf_cp1252(bytes[k]));
-            }
-            continue;
-        }
-        i++; /* the backslash */
-        if (i >= len) break;
-        uint8_t next = bytes[i];
-        if (!_cr_rtf_is_alpha(next)) {
-            i++;
-            switch (next) {
-            case '\n': case '\r':
-                if (next == '\r' && i < len && bytes[i] == '\n') i++;
-                _cr_rtf_emit(&o, &cur, "\n", 1);
-                break;
-            case '\\': case '{': case '}': {
-                char lit = (char)next;
-                _cr_rtf_emit(&o, &cur, &lit, 1);
-                break;
-            }
-            case '\'':
-                if (i + 1 < len && g_ascii_isxdigit(bytes[i]) && g_ascii_isxdigit(bytes[i + 1])) {
-                    char hex[3] = { (char)bytes[i], (char)bytes[i + 1], 0 };
-                    _cr_rtf_emit_char(&o, &cur, _cr_rtf_cp1252((uint8_t)strtoul(hex, NULL, 16)));
-                    i += 2;
-                }
-                break;
-            case '~': _cr_rtf_emit_char(&o, &cur, 0x00A0); break; /* no-break space */
-            case '-': _cr_rtf_emit_char(&o, &cur, 0x00AD); break; /* optional hyphen */
-            case '_': _cr_rtf_emit_char(&o, &cur, 0x2011); break; /* no-break hyphen */
-            default: break; /* \* outside a group start, \| \: ...: nothing */
-            }
-            continue;
-        }
-        char word[32];
-        NSUInteger wlen = 0;
-        while (i < len && _cr_rtf_is_alpha(bytes[i])) {
-            if (wlen < sizeof(word) - 1) word[wlen++] = (char)bytes[i];
-            i++;
-        }
-        word[wlen] = 0;
-        BOOL hasParam = NO;
-        long param = 0;
-        if (i < len && (bytes[i] == '-' || (bytes[i] >= '0' && bytes[i] <= '9'))) {
-            hasParam = YES;
-            BOOL neg = (bytes[i] == '-');
-            if (neg) i++;
-            while (i < len && bytes[i] >= '0' && bytes[i] <= '9') {
-                if (param < 100000000) param = param * 10 + (bytes[i] - '0');
-                i++;
-            }
-            if (neg) param = -param;
-        }
-        if (i < len && bytes[i] == ' ') i++; /* the delimiter */
-        if (strcmp(word, "b") == 0) {
-            cur.bold = (!hasParam || param != 0);
-        } else if (strcmp(word, "i") == 0) {
-            cur.italic = (!hasParam || param != 0);
-        } else if (strcmp(word, "plain") == 0) {
-            cur.bold = cur.italic = NO;
-        } else if (strcmp(word, "uc") == 0 && hasParam) {
-            cur.uc = param < 0 ? 0 : (int)MIN(param, 16L);
-        } else if (strcmp(word, "u") == 0 && hasParam) {
-            uint32_t code = (uint32_t)(param < 0 ? param + 65536 : param);
-            if (code >= 0xD800 && code <= 0xDBFF) {
-                if (o.high) { /* two high surrogates in a row */
-                    o.high = 0;
-                    _cr_rtf_emit_char(&o, &cur, 0xFFFD);
-                }
-                o.high = code;
-            } else if (code >= 0xDC00 && code <= 0xDFFF) {
-                gunichar uc = 0xFFFD;
-                if (o.high) uc = 0x10000 + (((o.high - 0xD800) << 10) | (code - 0xDC00));
-                o.high = 0;
-                _cr_rtf_emit_char(&o, &cur, uc);
-            } else {
-                _cr_rtf_emit_char(&o, &cur, code);
-            }
-            i = _cr_rtf_skip_fallback(bytes, i, len, cur.uc);
-        } else {
-            for (NSUInteger k = 0; k < sizeof(specials) / sizeof(specials[0]); k++) {
-                if (strcmp(word, specials[k].word) == 0) {
-                    _cr_rtf_emit_char(&o, &cur, specials[k].c);
-                    break;
-                }
-            }
-        }
-    }
-    if (o.high) {
-        o.high = 0;
-        _cr_rtf_emit_char(&o, &cur, 0xFFFD);
-    }
-    if (boldRanges) *boldRanges = o.bold;
-    if (italicRanges) *italicRanges = o.italic;
-    NSString *result = @(o.text->str);
-    g_string_free(o.text, TRUE);
-    return result;
-}
-
-/* Puts the credits of an RTF document into the text buffer, the bold and italic runs with their tags */
-static void _cr_about_load_rtf(GtkTextBuffer *buf, GtkTextTag *boldTag, GtkTextTag *italicTag, const uint8_t *bytes,
-                               NSUInteger len) {
+/* Puts the credits into the text buffer, the bold and italic runs with their tags */
+static void _cr_about_load_credits(GtkTextBuffer *buf, GtkTextTag *boldTag, GtkTextTag *italicTag,
+                                   NSDictionary *options) {
     NSArray<NSValue *> *bold = nil, *italic = nil;
-    NSString *text = _CRRTFParse(bytes, len, &bold, &italic);
+    NSString *text = _CRAboutCredits(options, &bold, &italic);
     gtk_text_buffer_set_text(buf, [text UTF8String], -1);
     NSArray<NSValue *> *runs[2] = { bold, italic };
     GtkTextTag *tags[2] = { boldTag, italicTag };
@@ -332,36 +91,7 @@ void _crb_app_show_about_panel(NSDictionary *options) {
     GtkTextBuffer *buf = gtk_text_buffer_new(NULL);
     GtkTextTag *boldTag = gtk_text_buffer_create_tag(buf, "bold", "weight", PANGO_WEIGHT_BOLD, NULL);
     GtkTextTag *italicTag = gtk_text_buffer_create_tag(buf, "italic", "style", PANGO_STYLE_ITALIC, NULL);
-    id credits = options[@"Credits"];
-    NSString *creditsStr = [credits isKindOfClass:[NSString class]] ? credits : ([credits respondsToSelector:@selector(string)] ? [credits string] : nil);
-    NSString *rtfPath = (!creditsStr.length) ? [[NSBundle mainBundle] pathForResource:@"Credits" ofType:@"rtf"] : nil;
-    NSData *rtfData = rtfPath ? [NSData dataWithContentsOfFile:rtfPath] : nil;
-    if (rtfData.length > 0) {
-        _cr_about_load_rtf(buf, boldTag, italicTag, (const uint8_t *)rtfData.bytes, rtfData.length);
-    } else if (creditsStr.length > 0) {
-        _cr_buf_insert(buf, boldTag, NO, [creditsStr UTF8String], -1);
-    } else {
-        NSArray *sections = options[@"CreditSections"];
-        if ([sections isKindOfClass:[NSArray class]]) {
-            for (NSDictionary *section in sections) {
-                NSString *title = section[@"title"];
-                NSArray *names = section[@"names"];
-                if (!title || ![names isKindOfClass:[NSArray class]]) continue;
-                _cr_buf_insert(buf, boldTag, YES, [title UTF8String], -1);
-                _cr_buf_insert(buf, boldTag, NO, "\n\n", 2);
-                for (NSString *n in names) {
-                    _cr_buf_insert(buf, boldTag, NO, "    ", 4);
-                    _cr_buf_insert(buf, boldTag, NO, [n UTF8String], -1);
-                    _cr_buf_insert(buf, boldTag, NO, "\n", 1);
-                }
-                _cr_buf_insert(buf, boldTag, NO, "\n", 1);
-            }
-        }
-        NSString *license = options[@"License"];
-        if (license.length > 0) {
-            _cr_buf_insert(buf, boldTag, NO, [license UTF8String], -1);
-        }
-    }
+    _cr_about_load_credits(buf, boldTag, italicTag, options);
 
     if (gtk_text_buffer_get_char_count(buf) > 0) {
         _cr_gtk_box_append(vbox, gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));

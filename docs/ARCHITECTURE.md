@@ -79,6 +79,8 @@ ApeKitten/
     _CRLayerPaint.m       drawing: graphics state, colours (the semantic ones made from the theme), paths, gradients,
                           transforms, fonts, strings and layer painting, through CG* and _crb_ functions (_CRDrawing.h);
                           no toolkit header or type
+    _CRAboutCredits.m     the credits of the About panel, which the panels of the backends share, and the reader of
+                          Credits.rtf; no toolkit header or type
     backend/              what shared code and a toolkit say to each other without toolkit types:
                           _crb_events.h (what the event code asks of the toolkit), CRKey.h (key codes, buttons),
                           _crb_layout.h (what the layout code asks of widgets: measure, place), CRViewPeer.h,

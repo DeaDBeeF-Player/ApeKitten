@@ -76,6 +76,7 @@ typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
 - (BOOL)sendAction:(SEL)action to:(nullable id)target from:(nullable id)sender;
 /* Who would answer an action with no target: views, their controllers, the window, its delegate, the program */
 - (nullable id)targetForAction:(SEL)action;
+- (void)orderFrontStandardAboutPanel:(nullable id)sender;
 - (void)orderFrontStandardAboutPanelWithOptions:(NSDictionary *)optionsDictionary;
 
 @end

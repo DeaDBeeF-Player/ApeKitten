@@ -37,6 +37,8 @@ extern void run_view_order_tests(void);
 extern void run_app_modal_tests(void);
 extern void run_url_session_tests(void);
 extern void run_win32_file_tests(void);
+extern void run_about_rtf_tests(void);
+extern void run_win32_about_tests(void);
 
 int main(void) {
     /* every line at once, so that the output of a crash is complete */
@@ -57,6 +59,8 @@ int main(void) {
         run_win32_container_tests();
         run_view_order_tests();
         run_app_modal_tests();
+        run_about_rtf_tests();
+        run_win32_about_tests();
         run_win32_sample_tests();
     }
     printf("\nSummary: %d/%d tests passed\n", g_tests_run - g_tests_failed, g_tests_run);

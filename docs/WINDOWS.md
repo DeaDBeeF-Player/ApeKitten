@@ -2,9 +2,9 @@
 
 Status: the runtime, Foundation and these parts of the AppKit backend work, tested under Wine: drawing, text, images,
 the theme, the application and its event loop, windows, views, input, alerts, controls, menus, toolbars, tables,
-scroll views, the open, save and color panels, and text on the pasteboard. All examples (`hello-alert`, `sine-wave`,
-`image-loader`, `kitchen-sink`) build and run. Tab and text views, popovers, editing in table cells, drag and drop,
-the about panel and opening URLs are stubs.
+scroll views, the open, save, color and About panels, and text on the pasteboard. All examples (`hello-alert`,
+`sine-wave`, `image-loader`, `kitchen-sink`) build and run. Tab and text views, popovers, editing in table cells, drag
+and drop and opening URLs are stubs.
 
 x86_64, clang from [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) (MinGW ABI), cross-compiled on macOS or
 Linux without Docker. Libraries come from [MSYS2](https://www.msys2.org) ucrt64 packages.
@@ -107,6 +107,8 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
 - The color panel is `ChooseColorW`, without alpha. It is modal and opens from the message loop, after the code which
   orders it front has returned.
 - The pasteboard holds text (`CF_UNICODETEXT`).
+- The About panel is a window of static controls and a read only rich edit control (`msftedit.dll`, loaded when the
+  panel is first shown) for the credits. Its icon is that of the program's file; without one there is none.
 
 ## C++
 

@@ -5,7 +5,7 @@
 
 /*
  * STUBS: the parts of the backend which are not implemented on Windows yet (tab and text views, editing in table cells,
- * popovers, the about panel, dragging, workspace). A program links and runs; these parts show nothing and do nothing.
+ * popovers, dragging, workspace). A program links and runs; these parts show nothing and do nothing.
  * Replace a section with the real implementation and remove it from here.
  *
  * A `create` gives an empty peer which takes part in the layout (a size only if the program asks for one).
@@ -13,7 +13,6 @@
 #ifdef _WIN32
 
 #import "_cr_win32_ui.h"
-#import "../backend/_crb_app.h"
 #import "../backend/_crb_container.h"
 #import "../backend/_crb_control.h"
 #import "../backend/_crb_popover.h"
@@ -71,9 +70,7 @@ void _crb_popover_popup(CRPopoverPeer popover) {}
 void _crb_popover_popdown(CRPopoverPeer popover) {}
 void _crb_popover_after_close(CRPopoverPeer popover) {}
 
-/* ===== STUB: about panel, dragging, workspace ===== */
-
-void _crb_app_show_about_panel(NSDictionary *options) {}
+/* ===== STUB: dragging, workspace ===== */
 
 void _crb_view_register_drag_types(CRViewPeer peer, void *view, NSArray *types) {}
 void _crb_view_unregister_drag_types(CRViewPeer peer) {}

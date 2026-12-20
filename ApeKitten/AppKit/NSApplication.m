@@ -196,6 +196,11 @@ static NSAppearance *g_appAppearance = nil;
 - (NSEvent *)currentEvent { return _CRCurrentEvent(); }
 - (BOOL)isActive { return YES; }
 
+- (void)orderFrontStandardAboutPanel:(id)sender {
+    (void)sender;
+    [self orderFrontStandardAboutPanelWithOptions:@{}];
+}
+
 - (void)orderFrontStandardAboutPanelWithOptions:(NSDictionary *)options {
     _crb_app_show_about_panel(options);
 }
