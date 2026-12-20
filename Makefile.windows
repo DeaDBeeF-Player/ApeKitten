@@ -57,7 +57,8 @@ CORE_OBJS := $(addprefix $(BUILD_DIR)/,$(RUNTIME_OBJS) $(FOUNDATION_OBJS))
 
 # The Win32 backend of AppKit; CRStubs.o is what is not implemented yet
 BACKEND_OBJS := CRCoreGraphics.o CRImage.o CRText.o CRTheme.o CRGraphics.o CRTextGDIPlus.o CRThemeSystem.o \
-	CRApp.o CRWindow.o CRInput.o CREvents.o CRView.o CRNative.o CRControl.o CRTextField.o CRAlert.o CRStubs.o
+	CRApp.o CRWindow.o CRInput.o CREvents.o CRView.o CRNative.o CRControl.o CRTextField.o CRAlert.o CRMenu.o \
+	CRContainer.o CRTable.o CRPanels.o CRShellDialogs.o CRStubs.o
 # The shared AppKit code and what it takes along
 SHARED_OBJS := $(patsubst %.m,%.o,$(notdir $(wildcard ApeKitten/AppKit/*.m))) QuartzCore.o Metal.o MediaPlayer.o \
 	CoreImage.o UniformTypeIdentifiers.o pdficon.o pdficon_content.o pdficon_flate.o pdficon_cg.o
@@ -68,12 +69,13 @@ MANIFEST_OBJ := $(BUILD_DIR)/app.res.o
 HELLO_ALERT := $(BIN_DIR)/hello-alert.exe
 SINE_WAVE := $(BIN_DIR)/sine-wave.exe
 IMAGE_LOADER := $(BIN_DIR)/image-loader.exe
+KITCHEN_SINK := $(BIN_DIR)/kitchen-sink.exe
 CAPTURE_DLL := $(BIN_DIR)/capture-window.dll
-SAMPLES := $(HELLO_ALERT) $(SINE_WAVE) $(IMAGE_LOADER)
+SAMPLES := $(HELLO_ALERT) $(SINE_WAVE) $(IMAGE_LOADER) $(KITCHEN_SINK)
 
 TEST_OBJS := $(addprefix $(BUILD_DIR)/,test_main_win32.o test_runtime.o test_arc.o test_msgsendsuper.o \
 	test_dispatch.o test_foundation.o test_win32_drawing.o test_image_drawing.o test_win32_window.o \
-	test_win32_controls.o test_win32_samples.o)
+	test_win32_controls.o test_win32_containers.o test_win32_samples.o)
 TEST_TARGET := $(BIN_DIR)/apekitten-tests.exe
 # Where the tests write their pictures
 SHOTS_DIR ?= $(BUILD_DIR)
@@ -83,7 +85,7 @@ $(BUILD_DIR)/test_image_drawing.o: OBJCFLAGS += -Itests/win32
 DLLS := libdispatch.dll libBlocksRuntime.dll libz-1.dll libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll
 BIN_DLLS := $(addprefix $(BIN_DIR)/,$(DLLS))
 
-.PHONY: all test samples hello-alert sine-wave image-loader clean
+.PHONY: all test samples hello-alert sine-wave image-loader kitchen-sink clean
 
 all: $(TEST_TARGET) $(SAMPLES)
 
@@ -93,6 +95,7 @@ samples: $(SAMPLES)
 hello-alert: $(HELLO_ALERT)
 sine-wave: $(SINE_WAVE)
 image-loader: $(IMAGE_LOADER)
+kitchen-sink: $(KITCHEN_SINK)
 
 $(BUILD_DIR) $(BIN_DIR):
 	mkdir -p $@
@@ -137,6 +140,7 @@ test: $(TEST_TARGET) $(SAMPLES) $(CAPTURE_DLL)
 	mkdir -p $(SHOTS_DIR)
 	WINEDEBUG=-all WINEDLLOVERRIDES='winedbg.exe,mscoree,mshtml=d' $(if $(WINEPREFIX),WINEPREFIX="$(WINEPREFIX)") \
 		MVK_CONFIG_LOG_LEVEL=0 CR_TEST_PNG=$(BUILD_DIR)/drawing.png CR_TEST_SHOTS=$(SHOTS_DIR) \
+		CR_TEST_FILES=$(BUILD_DIR) \
 		$(TEST_TIMEOUT) $(WINE) $(TEST_TARGET)
 
 clean:

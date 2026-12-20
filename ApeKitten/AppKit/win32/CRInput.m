@@ -92,12 +92,21 @@ static void _cr_press(_CRWin32Window *w, unsigned button, int px, int py) {
     NSPoint point = _cr_window_point(w, px, py);
     /* the window sees every press first; a window subclass which swallows it takes it from everybody */
     if (!_CRWindowSendMouseDown(window, button, count, flags, point)) return;
-    NSView *hit = _cr_view_at(w, px, py, NULL);
+    _CRWin32View *peer = nil;
+    NSView *hit = _cr_view_at(w, px, py, &peer);
     if (!hit) return;
     /* a primary click gives the focus to a view which takes it */
     if (button == CRButtonPrimary && window.firstResponder != hit && _CRViewAcceptsFocusByItself(hit)) {
         [window makeFirstResponder:hit];
     }
+    /* what a peer does with a press itself (a list selects the row) */
+    double scale = _cr_win32_window_scale(w);
+    for (_CRWin32View *v = peer; v; v = v->parent) {
+        int x, y;
+        _cr_win32_view_origin(v, &x, &y);
+        [v pointerPressed:button clicks:count modifiers:flags x:px / scale - x y:py / scale - y];
+    }
+    if (!w->nsWindow) return;
     w->pressView = hit;
     w->pressButton = button;
     w->pressActive = YES;
@@ -198,11 +207,17 @@ static void _cr_wheel(_CRWin32Window *w, BOOL horizontal, WPARAM wparam, LPARAM 
     POINT p = { GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam) };
     ScreenToClient(w->hwnd, &p);
     _cr_win32_window_layout_if_needed(w);
-    NSView *hit = _cr_view_at(w, p.x, p.y, NULL);
+    _CRWin32View *peer = nil;
+    NSView *hit = _cr_view_at(w, p.x, p.y, &peer);
     if (!hit) return;
     /* positive is right and down */
     double delta = GET_WHEEL_DELTA_WPARAM(wparam) / (double)WHEEL_DELTA;
-    _CRViewScroll(hit, horizontal ? delta : 0.0, horizontal ? 0.0 : -delta);
+    double dx = horizontal ? delta : 0.0, dy = horizontal ? 0.0 : -delta;
+    if (_CRViewScroll(hit, dx, dy)) return;
+    /* no view took it: the scroll view around does */
+    for (_CRWin32View *v = peer; v; v = v->parent) {
+        if ([v wheelByX:dx y:dy]) return;
+    }
 }
 
 /* --- Keys --- */
@@ -242,6 +257,7 @@ static BOOL _cr_key_down(_CRWin32Window *w, WPARAM wparam, LPARAM lparam) {
         NSView *view = _cr_focus_view_of(w);
         if (view) used = _CRViewKeyDown(view, key, keycode, flags);
     }
+    if (!used && w->focus) used = [w->focus keyUnused:key modifiers:flags];
     if (!used && (key == CRKeyTab || key == CRKeyBackTab) &&
         !(flags & (NSEventModifierFlagControl | NSEventModifierFlagOption)) && w->nsWindow) {
         _crb_window_move_focus((__bridge CRWindowPeer)w, key == CRKeyTab);

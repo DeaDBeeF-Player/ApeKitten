@@ -1,9 +1,10 @@
 # Native Windows build
 
 Status: the runtime, Foundation and these parts of the AppKit backend work, tested under Wine: drawing, text, images,
-the theme, the application and its event loop, windows, views, input, alerts and controls. `examples/hello-alert`,
-`examples/sine-wave` and `examples/image-loader` build and run. Containers (scroll, tab and text views), menus,
-toolbars, tables and panels are stubs, so `examples/kitchen-sink` does not work yet.
+the theme, the application and its event loop, windows, views, input, alerts, controls, menus, toolbars, tables,
+scroll views, the open, save and color panels, and text on the pasteboard. All examples (`hello-alert`, `sine-wave`,
+`image-loader`, `kitchen-sink`) build and run. Tab and text views, popovers, editing in table cells, drag and drop,
+the about panel and opening URLs are stubs.
 
 x86_64, clang from [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) (MinGW ABI), cross-compiled on macOS or
 Linux without Docker. Libraries come from [MSYS2](https://www.msys2.org) ucrt64 packages.
@@ -11,18 +12,19 @@ Linux without Docker. Libraries come from [MSYS2](https://www.msys2.org) ucrt64 
 ```sh
 scripts/setup-windows-cross.sh          # once: the toolchain and libraries, into windows-cross/
 make -f Makefile.windows test           # build and run the tests under wine (WINE=... to choose it)
-make -f Makefile.windows samples        # hello-alert, sine-wave and image-loader, into build/windows/bin
+make -f Makefile.windows samples        # the examples, into build/windows/bin
 ```
 
-To run a sample under Wine: `wine build/windows/bin/sine-wave.exe` (also the targets `sine-wave` and `image-loader`
-build one each).
+To run a sample under Wine: `wine build/windows/bin/kitchen-sink.exe` (also the targets `hello-alert`, `sine-wave`,
+`image-loader` and `kitchen-sink` build one each).
 
 The `.exe` and the DLLs it needs are in `build/windows/bin/`; that folder can be copied to a Windows machine as it is.
 Only Wine has been tried.
 
 `make ... test` also writes `build/windows/drawing.png`, a sheet of what the drawing backend renders, and
-screenshots into `SHOTS_DIR` (`build/windows`): `window.png`, a window of custom views, and one of each sample's
-window or dialog. Under Wine a process cannot read another one's window, so the picture of a sample is taken by a
+screenshots into `SHOTS_DIR` (`build/windows`): `window.png`, a window of custom views, `containers.png`, a toolbar
+and a table, and pictures of each sample's windows and dialogs (with the menu bar, which is outside the client area).
+No file dialog is pictured, since it shows the folders of the machine. Under Wine a process cannot read another one's window, so the picture of a sample is taken by a
 DLL which the test loads into it (`tests/win32/capture_window.c`). The tests show some windows briefly.
 `image-loader` is tested with an HTTP server which the test runs on the local machine;
 `CR_TEST_IMAGE_URL=https://...` also loads a picture from the network.
@@ -82,12 +84,36 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
 - The color well opens the system's color dialog, without alpha. An entry has undo but no redo. Owner drawn buttons
   have no hover highlight.
 
+## Menus and toolbars
+
+- Menus are the system's (`HMENU`). A menu is filled and validated when it opens. The menu bar is outside the client
+  area: setting it keeps the size of the client area.
+- Command is Control. Key equivalents go through the dispatch which Linux uses too (no accelerator table); the menus
+  show them.
+- A toolbar is a row of views under the menu bar. Its buttons are owner drawn `BUTTON`s, with the picture above the
+  label. Items do not stretch.
+
+## Tables and scroll views
+
+- The rows of a table are views painted into the window's back buffer, so a cell can be any view. The header is the
+  system's (`SysHeader32`) and stays at the top of the scroll view; its columns cannot be resized or reordered.
+- Cells cannot be edited, rows cannot be dragged, and there is no source list look.
+- A scroll view moves its content under a viewport and has the system's scroll bars, which take room of their own.
+  The wheel scrolls three lines a notch.
+
+## Panels and pasteboard
+
+- The open and save panels are `IFileDialog`; the paths they return have forward slashes.
+- The color panel is `ChooseColorW`, without alpha. It is modal and opens from the message loop, after the code which
+  orders it front has returned.
+- The pasteboard holds text (`CF_UNICODETEXT`).
+
 ## C++
 
-Classes of GDI+ are used from C++ files which offer a C interface (`ApeKitten/AppKit/win32/_cr_win32.h`). C++14
+Classes of GDI+ and the COM file dialog are used from C++ files which offer a C interface (`ApeKitten/AppKit/win32/_cr_win32.h`). C++14
 without exceptions, RTTI and thread safe statics; no C++ library is linked. A build which collects `*.{c,m}` has to add
-these `*.cpp` files and link `gdiplus`, `gdi32`, `dwmapi`, `advapi32`, `ole32`, `user32`, `comctl32`, `comdlg32` and
-`shcore`.
+these `*.cpp` files (`CRGraphics`, `CRTextGDIPlus`, `CRThemeSystem`, `CRShellDialogs`) and link `gdiplus`, `gdi32`,
+`dwmapi`, `advapi32`, `ole32`, `uuid`, `user32`, `comctl32`, `comdlg32` and `shcore`.
 
 ## What differs from Linux
 

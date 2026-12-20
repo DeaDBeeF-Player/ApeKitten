@@ -383,7 +383,119 @@ static void test_image_loader_network(void) {
     ASSERT_EQ(code, 0);
 }
 
+/* --- kitchen-sink --- */
+
+/* The visible window of the class in the sample, waited for; NULL: there is none */
+static HWND sample_window(Sample *s, const WCHAR *className) {
+    FindWindowOf find = { s->process.dwProcessId, className, NULL };
+    for (int i = 0; i < 100 && !find.window; i++) {
+        EnumWindows(find_window, (LPARAM)&find);
+        if (!find.window) Sleep(100);
+    }
+    return find.window;
+}
+
+/* Another picture, of the window which is on top now: the DLL takes one each time it is loaded, so a copy is */
+static CGImageRef sample_picture_again(Sample *s, const WCHAR *copy, const char *name) {
+    Sample other = *s;
+    WCHAR *slash = wcsrchr(other.dll, L'\\');
+    if (!slash) return NULL;
+    wcscpy(slash + 1, copy);
+    if (!CopyFileW(s->dll, other.dll, FALSE)) return NULL;
+    wcscpy(other.raw, other.dll);
+    wcscat(other.raw, L".raw");
+    DeleteFileW(other.raw);
+    return sample_picture(&other, name);
+}
+
+static HWND child_with_text(HWND parent, const WCHAR *className, const WCHAR *text) {
+    return FindWindowExW(parent, NULL, className, text);
+}
+
+/* Pixels in which two pictures of one window differ */
+static int picture_difference(CGImageRef a, CGImageRef b) {
+    if (!a || !b || CGImageGetWidth(a) != CGImageGetWidth(b) || CGImageGetHeight(a) != CGImageGetHeight(b)) return -1;
+    int different = 0;
+    for (int y = 0; y < (int)CGImageGetHeight(a); y++) {
+        for (int x = 0; x < (int)CGImageGetWidth(a); x++) different += image_px(a, x, y) != image_px(b, x, y);
+    }
+    return different;
+}
+
+static void test_kitchen_sink(void) {
+    Sample s;
+    ASSERT_TRUE(sample_start(&s, L"kitchen-sink.exe", L"ApeKittenWindow"));
+    BOOL buttons = NO, menu = NO;
+    int columns = 0, clickedChange = 0, colorChange = 0;
+    HWND alert = NULL, colors = NULL;
+    if (s.window) {
+        const WCHAR *titles[] = { L"Open File...", L"Choose Color...", L"Show Alert", L"Open...", L"Colors",
+                                  L"About" };
+        buttons = YES;
+        for (int i = 0; i < 6; i++) buttons = buttons && child_with_text(s.window, L"BUTTON", titles[i]) != NULL;
+        menu = GetMenu(s.window) != NULL;
+        HWND header = FindWindowExW(s.window, NULL, WC_HEADERW, NULL);
+        columns = header ? (int)SendMessageW(header, HDM_GETITEMCOUNT, 0, 0) : 0;
+
+        CGImageRef first = sample_picture(&s, "kitchen-sink");
+        /* the fourth row of the table, a row being as high as the header and a few points */
+        RECT h = { 0 };
+        GetWindowRect(header, &h);
+        POINT at = { h.left + 100, h.bottom + (h.bottom - h.top) * 7 / 2 };
+        ScreenToClient(s.window, &at);
+        PostMessageW(s.window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(at.x, at.y));
+        PostMessageW(s.window, WM_LBUTTONUP, 0, MAKELPARAM(at.x, at.y));
+        Sleep(700);
+        CGImageRef second = sample_picture_again(&s, L"capture-2.dll", "kitchen-sink-selected");
+        clickedChange = picture_difference(first, second);
+
+        /* the toolbar's About shows the alert */
+        PostMessageW(child_with_text(s.window, L"BUTTON", L"About"), BM_CLICK, 0, 0);
+        alert = sample_window(&s, L"#32770");
+        if (alert) {
+            Sleep(700);
+            CGImageRelease(sample_picture_again(&s, L"capture-3.dll", "kitchen-sink-alert"));
+            PostMessageW(alert, TDM_CLICK_BUTTON, 100, 0);
+            Sleep(700);
+        }
+
+        /* the color panel: accepting it changes the status line */
+        PostMessageW(child_with_text(s.window, L"BUTTON", L"Choose Color..."), BM_CLICK, 0, 0);
+        colors = sample_window(&s, L"#32770");
+        if (colors) {
+            Sleep(700);
+            CGImageRelease(sample_picture_again(&s, L"capture-4.dll", "kitchen-sink-colors"));
+            PostMessageW(colors, WM_COMMAND, IDOK, 0);
+            Sleep(700);
+            CGImageRef third = sample_picture_again(&s, L"capture-5.dll", "kitchen-sink-picked");
+            colorChange = picture_difference(second, third);
+            CGImageRelease(third);
+        }
+        CGImageRelease(first);
+        CGImageRelease(second);
+
+        /* File > Quit, through the menu bar: into it, open File, up from its first item to the last */
+        PostMessageW(s.window, WM_SYSCOMMAND, SC_KEYMENU, 0);
+        Sleep(300);
+        post_key(s.window, VK_DOWN);
+        Sleep(300);
+        post_key(s.window, VK_UP);
+        post_key(s.window, VK_RETURN);
+    }
+    int code = sample_finish(&s);
+    ASSERT_TRUE(s.window != NULL);
+    ASSERT_TRUE(buttons);
+    ASSERT_TRUE(menu);
+    ASSERT_EQ(columns, 3);
+    ASSERT_TRUE(clickedChange > 200);
+    ASSERT_TRUE(alert != NULL);
+    ASSERT_TRUE(colors != NULL);
+    ASSERT_TRUE(colorChange > 50);
+    ASSERT_EQ(code, 0);
+}
+
 void run_win32_sample_tests(void) {
+    RUN_TEST(test_kitchen_sink);
     RUN_TEST(test_hello_alert);
     RUN_TEST(test_sine_wave);
     RUN_TEST(test_image_loader);

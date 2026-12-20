@@ -100,6 +100,13 @@ void _cr_gp_text_draw(struct _CRTextLayout *layout, struct CGContext *c, const d
 void _cr_gp_text_release(struct _CRTextLayout *layout);
 void _cr_gp_font_families(void (*add)(const char *name, void *data), void *data);
 
+/* --- The file dialog (CRShellDialogs.cpp) --- */
+
+/* owner: an HWND or NULL; title and name (the suggested one, save only) may be NULL. add is called with the path of
+   each chosen item which has one. 0: cancelled, or there is no dialog. */
+int _cr_shell_file_dialog(void *owner, int save, int folders, int multiple, const wchar_t *title, const wchar_t *name,
+                          void (*add)(const wchar_t *path, void *data), void *data);
+
 /* --- The theme of the system (CRThemeSystem.cpp) --- */
 
 typedef struct {

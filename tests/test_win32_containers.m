@@ -1,0 +1,730 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * The menus, toolbar, tables, scroll views, panels and clipboard of the Win32 backend, operated with messages posted
+ * to their windows.
+ *
+ * CR_TEST_FILES (a folder): where the file which the open panel is told to choose is made.
+ * CR_TEST_SHOTS (a folder): containers.png, a picture of a toolbar and a scrolled table, is written there.
+ */
+#ifdef _WIN32
+
+#import "../ApeKitten/AppKit/win32/_cr_win32_control.h"
+#import "../ApeKitten/AppKit/backend/_crb_table.h"
+#import "win32/test_png.h"
+#import "test_harness.h"
+#include <commctrl.h>
+#include <stdlib.h>
+#include <wchar.h>
+
+extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+
+static void pump(void) {
+    _CRPlatformPumpMainLoop(50);
+}
+
+/* --- Helpers --- */
+
+static NSWindow *new_window(int width, int height) {
+    return [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, width, height)
+                                       styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                                         backing:NSBackingStoreBuffered
+                                           defer:NO];
+}
+
+static _CRWin32View *peer_of(NSView *view) {
+    return _cr_win32_view([view _peer]);
+}
+
+static NSRect peer_frame(_CRWin32View *v) {
+    int x, y;
+    _cr_win32_view_origin(v, &x, &y);
+    return NSMakeRect(x, y, v->width, v->height);
+}
+
+/* A message at a point of the window in points from its top left */
+static void post_at(HWND hwnd, UINT message, WPARAM wparam, double x, double y) {
+    double scale = GetDpiForWindow(hwnd) / 96.0;
+    PostMessageW(hwnd, message, wparam, MAKELPARAM((int)(x * scale), (int)(y * scale)));
+}
+
+static void click_at(HWND hwnd, double x, double y) {
+    post_at(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, x, y);
+    post_at(hwnd, WM_LBUTTONUP, 0, x, y);
+    pump();
+}
+
+static void post_key(HWND hwnd, int virtualKey) {
+    LPARAM lparam = 1 | ((LPARAM)MapVirtualKeyW((UINT)virtualKey, MAPVK_VK_TO_VSC) << 16);
+    PostMessageW(hwnd, WM_KEYDOWN, (WPARAM)virtualKey, lparam);
+    PostMessageW(hwnd, WM_KEYUP, (WPARAM)virtualKey, lparam | (LPARAM)0xC0000000);
+}
+
+static void key(HWND hwnd, int virtualKey) {
+    post_key(hwnd, virtualKey);
+    pump();
+}
+
+static void hold(int virtualKey) {
+    BYTE state[256] = { 0 };
+    if (virtualKey) state[virtualKey] = 0x80;
+    SetKeyboardState(state);
+}
+
+/* --- Menus --- */
+
+@interface CRMenuTarget : NSObject {
+@public
+    int plain, checked, disabled, context;
+    BOOL allow;
+}
+@end
+
+@implementation CRMenuTarget
+- (void)plain:(id)sender { plain++; }
+- (void)check:(NSMenuItem *)sender { checked++; }
+- (void)never:(id)sender { disabled++; }
+- (void)context:(id)sender { context++; }
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if (item.action == @selector(never:)) return allow;
+    if (item.action == @selector(check:)) item.state = checked ? NSControlStateValueOn : NSControlStateValueOff;
+    return YES;
+}
+@end
+
+static NSString *menu_text(HMENU menu, int position) {
+    WCHAR wide[128] = { 0 };
+    GetMenuStringW(menu, (UINT)position, wide, 128, MF_BYPOSITION);
+    char utf8[512] = { 0 };
+    WideCharToMultiByte(CP_UTF8, 0, wide, -1, utf8, sizeof(utf8), NULL, NULL);
+    return [NSString stringWithUTF8String:utf8];
+}
+
+static NSMenu *test_menu(CRMenuTarget *target) {
+    NSMenu *bar = [[NSMenu alloc] initWithTitle:@"Main"];
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Tools"];
+    NSMenuItem *root = [[NSMenuItem alloc] init];
+    root.submenu = menu;
+    [bar addItem:root];
+    NSMenuItem *plain = [menu addItemWithTitle:@"Run & stop" action:@selector(plain:) keyEquivalent:@"g"];
+    plain.target = target;
+    [menu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem *check = [menu addItemWithTitle:@"Checked" action:@selector(check:) keyEquivalent:@"K"];
+    check.target = target;
+    NSMenuItem *never = [menu addItemWithTitle:@"Never" action:@selector(never:) keyEquivalent:@"j"];
+    never.target = target;
+    return bar;
+}
+
+static void test_menu_bar(void) {
+    CRMenuTarget *target = [[CRMenuTarget alloc] init];
+    NSMenu *previous = NSApp.mainMenu;
+    NSWindow *window = new_window(300, 200);
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    HWND hwnd = _cr_win32_window_hwnd(window);
+    RECT before, after;
+    GetClientRect(hwnd, &before);
+    NSApp.mainMenu = test_menu(target);
+    /* (the menu bar is that of the program's first window: this one is given it directly) */
+    _crb_window_set_menu([window _windowPeer], NSApp.mainMenu);
+    pump();
+    GetClientRect(hwnd, &after);
+    ASSERT_EQ(after.bottom, before.bottom); /* the bar took its room from the frame */
+
+    HMENU bar = GetMenu(hwnd);
+    ASSERT_TRUE(bar != NULL);
+    ASSERT_EQ(GetMenuItemCount(bar), 1);
+    ASSERT_TRUE([menu_text(bar, 0) isEqualToString:@"Tools"]);
+    HMENU tools = GetSubMenu(bar, 0);
+    ASSERT_EQ(GetMenuItemCount(tools), 4);
+    ASSERT_TRUE([menu_text(tools, 0) isEqualToString:@"Run && stop\tCtrl+G"]);
+    ASSERT_TRUE([menu_text(tools, 2) isEqualToString:@"Checked\tCtrl+Shift+K"]);
+    ASSERT_TRUE((GetMenuState(tools, 3, MF_BYPOSITION) & MF_GRAYED) != 0);
+    ASSERT_TRUE((GetMenuState(tools, 2, MF_BYPOSITION) & MF_CHECKED) == 0);
+
+    PostMessageW(hwnd, WM_COMMAND, GetMenuItemID(tools, 2), 0);
+    PostMessageW(hwnd, WM_COMMAND, GetMenuItemID(tools, 3), 0);
+    pump();
+    ASSERT_EQ(target->checked, 1);
+    ASSERT_EQ(target->disabled, 0);
+    /* opening validates again */
+    target->allow = YES;
+    SendMessageW(hwnd, WM_INITMENUPOPUP, (WPARAM)tools, 0);
+    ASSERT_EQ(GetMenuItemCount(tools), 4);
+    ASSERT_TRUE((GetMenuState(tools, 3, MF_BYPOSITION) & MF_GRAYED) == 0);
+    ASSERT_TRUE((GetMenuState(tools, 2, MF_BYPOSITION) & MF_CHECKED) != 0);
+    PostMessageW(hwnd, WM_COMMAND, GetMenuItemID(tools, 3), 0);
+    pump();
+    ASSERT_EQ(target->disabled, 1);
+
+    /* Command is Control */
+    hold(VK_CONTROL);
+    key(hwnd, 'G');
+    hold(0);
+    ASSERT_EQ(target->plain, 1);
+
+    NSApp.mainMenu = previous;
+    _crb_window_set_menu([window _windowPeer], nil);
+    ASSERT_TRUE(GetMenu(hwnd) == NULL);
+    [window close];
+}
+
+/* What is posted once a context menu is open goes to its loop */
+static HWND g_menuWindow;
+static int g_menuKeys;
+
+static void CALLBACK choose_in_menu(HWND hwnd, UINT message, UINT_PTR timer, DWORD time) {
+    KillTimer(NULL, timer);
+    for (int i = 0; i < g_menuKeys; i++) post_key(g_menuWindow, VK_DOWN);
+    post_key(g_menuWindow, g_menuKeys ? VK_RETURN : VK_ESCAPE);
+}
+
+@interface CRMenuView : NSView
+@end
+@implementation CRMenuView
+@end
+
+static void test_context_menu(void) {
+    CRMenuTarget *target = [[CRMenuTarget alloc] init];
+    NSWindow *window = new_window(300, 200);
+    CRMenuView *view = [[CRMenuView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
+    NSMenuItem *first = [menu addItemWithTitle:@"One" action:@selector(plain:) keyEquivalent:@""];
+    first.target = target;
+    NSMenuItem *second = [menu addItemWithTitle:@"Two" action:@selector(context:) keyEquivalent:@""];
+    second.target = target;
+    view.menu = menu;
+    [window.contentView addSubview:view];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    g_menuWindow = _cr_win32_window_hwnd(window);
+
+    g_menuKeys = 2;
+    SetTimer(NULL, 0, 200, choose_in_menu);
+    post_at(g_menuWindow, WM_RBUTTONDOWN, MK_RBUTTON, 50, 50);
+    _CRPlatformPumpMainLoop(800);
+    ASSERT_EQ(target->context, 1);
+    ASSERT_EQ(target->plain, 0);
+
+    g_menuKeys = 0;
+    SetTimer(NULL, 0, 200, choose_in_menu);
+    post_at(g_menuWindow, WM_RBUTTONDOWN, MK_RBUTTON, 50, 50);
+    _CRPlatformPumpMainLoop(800);
+    ASSERT_EQ(target->context, 1);
+    [window close];
+}
+
+/* --- Toolbar --- */
+
+@interface CRToolbarOwner : NSObject <NSToolbarDelegate> {
+@public
+    int actions;
+}
+@end
+
+@implementation CRToolbarOwner
+- (void)act:(id)sender { actions++; }
+- (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
+    return @[ @"left", NSToolbarFlexibleSpaceItemIdentifier, @"picture" ];
+}
+- (NSArray<NSToolbarItemIdentifier> *)toolbarSelectableItemIdentifiers:(NSToolbar *)toolbar {
+    return @[ @"picture" ];
+}
+- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar
+     itemForItemIdentifier:(NSToolbarItemIdentifier)identifier
+ willBeInsertedIntoToolbar:(BOOL)flag {
+    NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:identifier];
+    item.label = [identifier isEqualToString:@"left"] ? @"Left" : @"Picture";
+    item.target = self;
+    item.action = @selector(act:);
+    if ([identifier isEqualToString:@"picture"]) {
+        item.image = [NSImage imageWithSize:NSMakeSize(16, 16) flipped:NO drawingHandler:^BOOL(NSRect r) {
+            [[NSColor redColor] setFill];
+            [[NSBezierPath bezierPathWithOvalInRect:r] fill];
+            return YES;
+        }];
+    }
+    return item;
+}
+@end
+
+static void test_toolbar(void) {
+    CRToolbarOwner *owner = [[CRToolbarOwner alloc] init];
+    NSWindow *window = new_window(400, 200);
+    NSView *content = window.contentView;
+    NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"test"];
+    toolbar.delegate = owner;
+    window.toolbar = toolbar;
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    HWND hwnd = _cr_win32_window_hwnd(window);
+    _CRWin32Window *w = _cr_win32_window_peer(window);
+    ASSERT_TRUE(w->toolbar != nil);
+    int chrome = (int)_crb_window_chrome_height([window _windowPeer]);
+    ASSERT_TRUE(chrome >= 38);
+    ASSERT_EQ(w->content->y, chrome);
+    ASSERT_EQ(w->content->height, 200); /* the window grew by the toolbar */
+    ASSERT_EQ(content.frame.size.height, 200);
+
+    HWND left = FindWindowExW(hwnd, NULL, L"BUTTON", L"Left");
+    HWND picture = FindWindowExW(hwnd, NULL, L"BUTTON", L"Picture");
+    ASSERT_TRUE(left != NULL && picture != NULL);
+    RECT a, b, client;
+    GetWindowRect(left, &a);
+    GetWindowRect(picture, &b);
+    GetWindowRect(hwnd, &client);
+    ASSERT_TRUE(b.left - a.right > 100); /* the flexible space */
+    ASSERT_TRUE(b.bottom - b.top > a.bottom - a.top); /* a picture above the label */
+
+    PostMessageW(left, BM_CLICK, 0, 0);
+    pump();
+    ASSERT_EQ(owner->actions, 1);
+    ASSERT_TRUE(toolbar.selectedItemIdentifier == nil);
+    PostMessageW(picture, BM_CLICK, 0, 0);
+    pump();
+    ASSERT_EQ(owner->actions, 2);
+    ASSERT_TRUE([toolbar.selectedItemIdentifier isEqualToString:@"picture"]);
+
+    toolbar.visible = NO;
+    pump();
+    ASSERT_EQ((int)_crb_window_chrome_height([window _windowPeer]), 0);
+    ASSERT_EQ(w->content->y, 0);
+    ASSERT_TRUE(!IsWindowVisible(left));
+    toolbar.visible = YES;
+    pump();
+    ASSERT_TRUE(IsWindowVisible(left));
+    [window close];
+}
+
+/* --- Tables and scroll views --- */
+
+@interface CRTableOwner : NSObject <NSTableViewDataSource, NSTableViewDelegate> {
+@public
+    NSInteger rows;
+    BOOL views;
+    int changes, activations;
+}
+@end
+
+@implementation CRTableOwner
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView { return rows; }
+- (id)tableView:(NSTableView *)tableView objectValueForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    return [NSString stringWithFormat:@"%@ %d", column.identifier, (int)row];
+}
+- (void)tableViewSelectionDidChange:(NSNotification *)note { changes++; }
+- (void)activate:(id)sender { activations++; }
+@end
+
+@interface CRViewTableOwner : CRTableOwner
+@end
+@implementation CRViewTableOwner
+- (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    NSTableCellView *cell = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
+    NSImageView *image = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, 18, 18)];
+    NSTextField *label = [NSTextField labelWithString:@"text"];
+    cell.imageView = image;
+    cell.textField = label;
+    [cell addSubview:image];
+    [cell addSubview:label];
+    return cell;
+}
+@end
+
+static NSTableView *new_table(CRTableOwner *owner, NSWindow *window, NSScrollView **scrollOut) {
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 300, 160)];
+    scroll.hasVerticalScroller = YES;
+    NSTableView *table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 300, 160)];
+    for (NSString *name in @[ @"first", @"second" ]) {
+        NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:name];
+        column.title = name;
+        column.width = 100;
+        [table addTableColumn:column];
+    }
+    table.dataSource = owner;
+    table.delegate = owner;
+    table.target = owner;
+    table.doubleAction = @selector(activate:);
+    [table reloadData];
+    scroll.documentView = table;
+    [window.contentView addSubview:scroll];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    *scrollOut = scroll;
+    return table;
+}
+
+/* The middle of a row, in window points */
+static NSPoint row_middle(NSTableView *table, int row) {
+    NSRect frame = peer_frame(peer_of(table)), r = NSZeroRect;
+    _crb_table_row_frame([table _peer], row, &r);
+    return NSMakePoint(frame.origin.x + 30, frame.origin.y + r.origin.y + r.size.height / 2);
+}
+
+static HWND child_of_class(HWND parent, const WCHAR *className) {
+    return FindWindowExW(parent, NULL, className, NULL);
+}
+
+static void test_table_selection(void) {
+    CRTableOwner *owner = [[CRTableOwner alloc] init];
+    owner->rows = 4;
+    NSWindow *window = new_window(300, 160);
+    NSScrollView *scroll = nil;
+    NSTableView *table = new_table(owner, window, &scroll);
+    HWND hwnd = _cr_win32_window_hwnd(window);
+    ASSERT_EQ(table.numberOfRows, 4);
+    ASSERT_EQ(table.selectedRow, -1);
+
+    HWND header = child_of_class(hwnd, WC_HEADERW);
+    ASSERT_TRUE(header != NULL && IsWindowVisible(header));
+    ASSERT_EQ((int)SendMessageW(header, HDM_GETITEMCOUNT, 0, 0), 2);
+    RECT first, second;
+    SendMessageW(header, HDM_GETITEMRECT, 0, (LPARAM)&first);
+    SendMessageW(header, HDM_GETITEMRECT, 1, (LPARAM)&second);
+    double scale = window.backingScaleFactor;
+    ASSERT_EQ(first.right, (int)(100 * scale));
+    ASSERT_EQ(second.right, (int)(300 * scale)); /* the last column fills the table */
+
+    NSPoint at = row_middle(table, 2);
+    click_at(hwnd, at.x, at.y);
+    ASSERT_EQ(table.selectedRow, 2);
+    ASSERT_EQ(owner->changes, 1);
+    ASSERT_TRUE(window.firstResponder == table);
+    ASSERT_EQ([table rowAtPoint:[table convertPoint:NSMakePoint(at.x, 160 - at.y) fromView:nil]], 2);
+    ASSERT_EQ(owner->activations, 0);
+    click_at(hwnd, at.x, at.y); /* at once again: a double click */
+    ASSERT_EQ(owner->changes, 1);
+    ASSERT_EQ(owner->activations, 1);
+
+    key(hwnd, VK_DOWN);
+    ASSERT_EQ(table.selectedRow, 3);
+    key(hwnd, VK_DOWN);
+    ASSERT_EQ(table.selectedRow, 3);
+    key(hwnd, VK_HOME);
+    ASSERT_EQ(table.selectedRow, 0);
+    key(hwnd, VK_RETURN);
+    ASSERT_EQ(owner->activations, 2);
+
+    at = row_middle(table, 1);
+    click_at(hwnd, at.x, at.y);
+    post_at(hwnd, WM_LBUTTONDBLCLK, MK_LBUTTON, at.x, at.y); /* the second press, as the system sends it */
+    post_at(hwnd, WM_LBUTTONUP, 0, at.x, at.y);
+    pump();
+    ASSERT_EQ(table.selectedRow, 1);
+    ASSERT_EQ(owner->activations, 3);
+
+    /* several rows, with Shift and Control */
+    table.allowsMultipleSelection = YES;
+    at = row_middle(table, 0);
+    click_at(hwnd, at.x, at.y); /* what a range starts at */
+    at = row_middle(table, 1);
+    click_at(hwnd, at.x, at.y);
+    at = row_middle(table, 3);
+    hold(VK_SHIFT);
+    click_at(hwnd, at.x, at.y);
+    hold(0);
+    ASSERT_EQ(table.selectedRowIndexes.count, 3);
+    at = row_middle(table, 2);
+    hold(VK_CONTROL);
+    click_at(hwnd, at.x, at.y);
+    hold(0);
+    ASSERT_EQ(table.selectedRowIndexes.count, 2);
+    ASSERT_TRUE([table isRowSelected:1] && [table isRowSelected:3]);
+
+    /* a reload keeps what is selected */
+    owner->rows = 3;
+    [table reloadData];
+    pump();
+    ASSERT_TRUE([table isRowSelected:1] && [table isRowSelected:2]);
+    [table deselectAll:nil];
+    ASSERT_EQ(table.selectedRow, -1);
+    [table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+    ASSERT_EQ(table.selectedRow, 1);
+    [window close];
+}
+
+static void test_table_cell_views(void) {
+    CRViewTableOwner *owner = [[CRViewTableOwner alloc] init];
+    owner->rows = 3;
+    NSWindow *window = new_window(300, 160);
+    NSScrollView *scroll = nil;
+    NSTableView *table = new_table(owner, window, &scroll);
+    _CRWin32View *list = peer_of(table);
+    ASSERT_EQ(_crb_table_row_count([table _peer]), 3);
+    ASSERT_EQ(_crb_table_cell_count([table _peer], 0), 2);
+    /* the rows come before the header: the second one, its second cell, the picture and the text of it */
+    _CRWin32View *row = list->children[1], *cell = row->children[1];
+    ASSERT_EQ(cell->children.count, 2);
+    ASSERT_TRUE(cell->x >= 100);
+    _CRWin32View *image = cell->children[0], *label = cell->children[1];
+    ASSERT_EQ(image->width, 18);
+    ASSERT_EQ(image->height, 18);
+    ASSERT_TRUE(label->x >= 18 && label->width > 100 && label->height > 0);
+    ASSERT_EQ(_crb_table_row_for_view([table _peer], (__bridge CRViewPeer)label), 1);
+    NSTableRowView *rowView = [table rowViewAtRow:1 makeIfNecessary:YES];
+    ASSERT_EQ([table rowForView:[rowView viewAtColumn:0]], 1);
+    [window close];
+}
+
+static void test_scrolling(void) {
+    CRTableOwner *owner = [[CRTableOwner alloc] init];
+    owner->rows = 40;
+    NSWindow *window = new_window(300, 160);
+    NSScrollView *scroll = nil;
+    NSTableView *table = new_table(owner, window, &scroll);
+    HWND hwnd = _cr_win32_window_hwnd(window);
+    _CRWin32View *list = peer_of(table);
+    HWND bar = NULL;
+    for (HWND child = child_of_class(hwnd, L"SCROLLBAR"); child;
+         child = FindWindowExW(hwnd, child, L"SCROLLBAR", NULL)) {
+        if (IsWindowVisible(child)) {
+            ASSERT_TRUE(bar == NULL); /* the vertical one only */
+            bar = child;
+        }
+    }
+    ASSERT_TRUE(bar != NULL);
+    ASSERT_EQ(list->y, 0);
+    ASSERT_TRUE(list->height > 160);
+    ASSERT_TRUE(list->width < 300);
+    HWND header = child_of_class(hwnd, WC_HEADERW);
+    RECT top, now;
+    GetWindowRect(header, &top);
+
+    /* the wheel: three lines a notch */
+    POINT p = { 50, 80 };
+    ClientToScreen(hwnd, &p);
+    PostMessageW(hwnd, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), MAKELPARAM(p.x, p.y));
+    pump();
+    ASSERT_EQ(list->y, -54);
+    GetWindowRect(header, &now);
+    ASSERT_EQ(now.top, top.top); /* the header stays */
+    PostMessageW(hwnd, WM_VSCROLL, SB_LINEDOWN, (LPARAM)bar);
+    pump();
+    ASSERT_EQ(list->y, -72);
+    PostMessageW(hwnd, WM_VSCROLL, SB_PAGEUP, (LPARAM)bar);
+    pump();
+    ASSERT_EQ(list->y, 0);
+    PostMessageW(hwnd, WM_VSCROLL, SB_BOTTOM, (LPARAM)bar);
+    pump();
+    ASSERT_EQ(list->y, 160 - list->height);
+    SCROLLINFO info = { sizeof(info), SIF_POS, 0, 0, 0, 0, 0 };
+    GetScrollInfo(bar, SB_CTL, &info);
+    ASSERT_EQ(info.nPos, -list->y);
+
+    [table scrollRowToVisible:0];
+    ASSERT_EQ(list->y, 0);
+    [table scrollRowToVisible:30];
+    NSRect r;
+    ASSERT_TRUE(_crb_table_row_frame([table _peer], 30, &r));
+    ASSERT_EQ((int)(r.origin.y + r.size.height) + list->y, 160);
+    /* a click after scrolling finds the row which is there */
+    NSPoint at = row_middle(table, 29);
+    click_at(hwnd, at.x, at.y);
+    ASSERT_EQ(table.selectedRow, 29);
+
+    /* fewer rows: the bar goes and the list is at its top */
+    owner->rows = 2;
+    [table reloadData];
+    pump();
+    ASSERT_EQ(list->y, 0);
+    ASSERT_TRUE(!IsWindowVisible(bar));
+    ASSERT_EQ(list->width, 300);
+    [window close];
+}
+
+/* --- A picture of them --- */
+
+/* The client area of a window of the test, from its own device context */
+static void write_picture(NSWindow *window, const char *path) {
+    HWND hwnd = _cr_win32_window_hwnd(window);
+    RECT client, outer;
+    POINT origin = { 0, 0 };
+    GetClientRect(hwnd, &client);
+    GetWindowRect(hwnd, &outer);
+    ClientToScreen(hwnd, &origin);
+    CGContextRef shot = CGBitmapContextCreateARGB32((size_t)client.right, (size_t)client.bottom);
+    CGImageRef image = CGBitmapContextCreateImage(shot);
+    HDC memory = CreateCompatibleDC(NULL);
+    HGDIOBJ old = SelectObject(memory, (HBITMAP)_cr_image_hbitmap(image));
+    HDC dc = GetWindowDC(hwnd);
+    BitBlt(memory, 0, 0, client.right, client.bottom, dc, origin.x - outer.left, origin.y - outer.top, SRCCOPY);
+    ReleaseDC(hwnd, dc);
+    GdiFlush();
+    SelectObject(memory, old);
+    DeleteDC(memory);
+    /* GDI leaves the alpha at 0 */
+    size_t stride;
+    unsigned char *pixels = _cr_image_pixels(image, &stride);
+    for (int y = 0; y < client.bottom; y++) {
+        for (int x = 0; x < client.right; x++) pixels[(size_t)y * stride + (size_t)x * 4 + 3] = 255;
+    }
+    NSData *data = png_data(image);
+    FILE *file = fopen(path, "wb");
+    if (file) {
+        fwrite(data.bytes, 1, data.length, file);
+        fclose(file);
+    }
+    CGImageRelease(image);
+    CGContextRelease(shot);
+}
+
+/* A toolbar with a selected item, above a table which is scrolled both ways as far as it goes */
+static void test_containers_picture(void) {
+    const char *folder = getenv("CR_TEST_SHOTS");
+    if (!folder) SKIP_TEST("CR_TEST_SHOTS is not set");
+    CRToolbarOwner *owner = [[CRToolbarOwner alloc] init];
+    CRTableOwner *rows = [[CRTableOwner alloc] init];
+    rows->rows = 30;
+    NSWindow *window = new_window(300, 160);
+    NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"picture"];
+    toolbar.delegate = owner;
+    window.toolbar = toolbar;
+    NSScrollView *scroll = nil;
+    NSTableView *table = new_table(rows, window, &scroll);
+    scroll.hasHorizontalScroller = YES;
+    table.tableColumns[0].width = 240;
+    table.usesAlternatingRowBackgroundColors = YES;
+    toolbar.selectedItemIdentifier = @"picture";
+    [table selectRowIndexes:[NSIndexSet indexSetWithIndex:20] byExtendingSelection:NO];
+    [table scrollRowToVisible:22];
+    _CRPlatformPumpMainLoop(500);
+    write_picture(window, [NSString stringWithFormat:@"%s/containers.png", folder].UTF8String);
+    [window close];
+}
+
+/* --- Panels --- */
+
+static const WCHAR *g_dialogText; /* typed into the file name of the dialog, NULL: it is cancelled */
+static int g_dialogsSeen;
+static UINT_PTR g_dialogTimer;
+
+static WINBOOL CALLBACK find_edit(HWND hwnd, LPARAM lparam) {
+    WCHAR name[32] = { 0 };
+    GetClassNameW(hwnd, name, 32);
+    if (wcsicmp(name, L"Edit") == 0 && IsWindowVisible(hwnd)) {
+        *(HWND *)lparam = hwnd; /* the last one: that of the file name is below the others */
+    }
+    return TRUE;
+}
+
+static WINBOOL CALLBACK answer_dialog(HWND hwnd, LPARAM lparam) {
+    WCHAR name[32] = { 0 };
+    GetClassNameW(hwnd, name, 32);
+    if (wcscmp(name, L"#32770") != 0 || !IsWindowVisible(hwnd)) return TRUE;
+    g_dialogsSeen++;
+    KillTimer(NULL, g_dialogTimer);
+    if (g_dialogText) {
+        HWND edit = NULL;
+        EnumChildWindows(hwnd, find_edit, (LPARAM)&edit);
+        if (edit) SendMessageW(edit, WM_SETTEXT, 0, (LPARAM)g_dialogText);
+        PostMessageW(hwnd, WM_COMMAND, IDOK, 0);
+    } else {
+        PostMessageW(hwnd, WM_COMMAND, IDCANCEL, 0);
+    }
+    return FALSE;
+}
+
+/* A timer of the thread runs in the dialog's loop too */
+static void CALLBACK on_dialog(HWND hwnd, UINT message, UINT_PTR timer, DWORD time) {
+    EnumThreadWindows(GetCurrentThreadId(), answer_dialog, 0);
+}
+
+static void expect_dialog(const WCHAR *text) {
+    g_dialogText = text;
+    g_dialogsSeen = 0;
+    g_dialogTimer = SetTimer(NULL, 0, 500, on_dialog);
+}
+
+static void test_open_panel(void) {
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    expect_dialog(NULL);
+    ASSERT_EQ([panel runModal], NSModalResponseCancel);
+    ASSERT_EQ(g_dialogsSeen, 1);
+    ASSERT_EQ(panel.URLs.count, 0);
+
+    const char *folder = getenv("CR_TEST_FILES");
+    if (!folder) SKIP_TEST("CR_TEST_FILES is not set");
+    NSString *relative = [NSString stringWithFormat:@"%s/chosen-by-test.txt", folder];
+    WCHAR wide[MAX_PATH], full[MAX_PATH];
+    MultiByteToWideChar(CP_UTF8, 0, relative.UTF8String, -1, wide, MAX_PATH);
+    ASSERT_TRUE(GetFullPathNameW(wide, MAX_PATH, full, NULL) > 0);
+    HANDLE file = CreateFileW(full, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    ASSERT_TRUE(file != INVALID_HANDLE_VALUE);
+    CloseHandle(file);
+    panel = [NSOpenPanel openPanel];
+    expect_dialog(full);
+    NSModalResponse response = [panel runModal];
+    DeleteFileW(full);
+    ASSERT_EQ(g_dialogsSeen, 1);
+    ASSERT_EQ(response, NSModalResponseOK);
+    ASSERT_EQ(panel.URLs.count, 1);
+    ASSERT_TRUE([panel.URL.path.lastPathComponent isEqualToString:@"chosen-by-test.txt"]);
+}
+
+@interface CRColorTarget : NSObject {
+@public
+    int picks;
+}
+@end
+@implementation CRColorTarget
+- (void)picked:(id)sender { picks++; }
+@end
+
+static void test_color_panel(void) {
+    CRColorTarget *target = [[CRColorTarget alloc] init];
+    NSColorPanel *panel = [NSColorPanel sharedColorPanel];
+    panel.target = target;
+    panel.action = @selector(picked:);
+    panel.color = [NSColor colorWithRed:1 green:0 blue:0 alpha:0.5];
+    expect_dialog(L""); /* accepted as it is (the text goes into a number field, which keeps its own) */
+    g_dialogText = NULL;
+    [panel orderFront:nil];
+    ASSERT_EQ(g_dialogsSeen, 0); /* shown from the message loop */
+    _CRPlatformPumpMainLoop(900);
+    ASSERT_EQ(g_dialogsSeen, 1);
+    ASSERT_EQ(target->picks, 0);
+}
+
+/* On a window station of its own, so that the clipboard of the desktop is not touched */
+static void test_pasteboard_text(void) {
+    HWINSTA mine = GetProcessWindowStation();
+    HWINSTA other = CreateWindowStationW(NULL, 0, WINSTA_ALL_ACCESS, NULL);
+    if (!other || !SetProcessWindowStation(other)) SKIP_TEST("no window station");
+    NSPasteboard *board = [NSPasteboard generalPasteboard];
+    [board clearContents];
+    BOOL set = [board setString:@"one\ntwo \u00e9" forType:NSPasteboardTypeString];
+    WCHAR text[64] = { 0 };
+    if (OpenClipboard(NULL)) {
+        HANDLE data = GetClipboardData(CF_UNICODETEXT);
+        const WCHAR *locked = data ? GlobalLock(data) : NULL;
+        if (locked) {
+            wcsncpy(text, locked, 63);
+            GlobalUnlock(data);
+        }
+        EmptyClipboard();
+        CloseClipboard();
+    }
+    SetProcessWindowStation(mine);
+    CloseWindowStation(other);
+    ASSERT_TRUE(set);
+    ASSERT_TRUE(wcscmp(text, L"one\r\ntwo \u00e9") == 0);
+}
+
+void run_win32_container_tests(void) {
+    [NSApplication sharedApplication];
+    RUN_TEST(test_menu_bar);
+    RUN_TEST(test_context_menu);
+    RUN_TEST(test_toolbar);
+    RUN_TEST(test_table_selection);
+    RUN_TEST(test_table_cell_views);
+    RUN_TEST(test_scrolling);
+    RUN_TEST(test_containers_picture);
+    RUN_TEST(test_open_panel);
+    RUN_TEST(test_color_panel);
+    RUN_TEST(test_pasteboard_text);
+}
+
+#endif /* _WIN32 */

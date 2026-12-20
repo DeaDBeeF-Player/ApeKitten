@@ -77,6 +77,29 @@
 
 - (void)parkNative {}
 
+- (void)pointerPressed:(unsigned)button clicks:(int)clicks modifiers:(NSEventModifierFlags)flags x:(double)px
+                     y:(double)py {
+    (void)button;
+    (void)clicks;
+    (void)flags;
+    (void)px;
+    (void)py;
+}
+
+- (BOOL)keyUnused:(CRKey)key modifiers:(NSEventModifierFlags)flags {
+    (void)key;
+    (void)flags;
+    return NO;
+}
+
+- (BOOL)wheelByX:(double)dx y:(double)dy {
+    (void)dx;
+    (void)dy;
+    return NO;
+}
+
+- (void)contentScrolled {}
+
 @end
 
 /* --- The tree --- */
@@ -120,13 +143,19 @@ _CRWin32View *_cr_win32_view_at(_CRWin32View *v, double px, double py) {
     return v;
 }
 
-void _cr_win32_view_paint(_CRWin32View *v, CGContextRef context) {
+void _cr_win32_view_paint(_CRWin32View *v, CGContextRef context, NSRect visible) {
     if (!v->visible || v->paneHidden || v->width <= 0 || v->height <= 0) return;
+    /* what of the peer can show: rows which are scrolled away are not painted */
+    double left = MAX(visible.origin.x, v->x), top = MAX(visible.origin.y, v->y);
+    double right = MIN(visible.origin.x + visible.size.width, v->x + v->width);
+    double bottom = MIN(visible.origin.y + visible.size.height, v->y + v->height);
+    if (right <= left || bottom <= top) return;
+    NSRect part = NSMakeRect(left - v->x, top - v->y, right - left, bottom - top);
     CGContextSaveGState(context);
     CGContextTranslateCTM(context, v->x, v->y);
     CGContextClipToRect(context, CGRectMake(0, 0, v->width, v->height));
     [v paintInContext:context];
-    for (_CRWin32View *child in [v->children copy]) _cr_win32_view_paint(child, context);
+    for (_CRWin32View *child in [v->children copy]) _cr_win32_view_paint(child, context, part);
     CGContextRestoreGState(context);
 }
 

@@ -13,6 +13,7 @@
 #import "_cr_win32_ui.h"
 #import "../backend/_crb_image.h"
 #import "../backend/_crb_theme.h"
+#import "../_CRToolbar.h"
 #include <dwmapi.h>
 #include <shellscalingapi.h>
 
@@ -106,8 +107,9 @@ static void _cr_window_layout(_CRWin32Window *w) {
         }
         w->root->width = width;
         w->root->height = height;
+        int chrome = (int)_crb_window_chrome_height((__bridge CRWindowPeer)w);
+        if (w->toolbar) _crb_view_place((__bridge CRViewPeer)w->toolbar, 0, 0, width, chrome);
         if (w->content) {
-            int chrome = (int)_crb_window_chrome_height((__bridge CRWindowPeer)w);
             _crb_view_place((__bridge CRViewPeer)w->content, 0, chrome, width,
                             height > chrome ? height - chrome : 0);
         }
@@ -153,7 +155,12 @@ static CGImageRef _cr_window_paint(_CRWin32Window *w) {
     CRThemeRGB background = _crb_theme()->windowBackground;
     CGContextSetRGBFillColor(context, background.r, background.g, background.b, 1.0);
     CGContextFillRect(context, CGRectMake(0, 0, client.right / scale, client.bottom / scale));
-    _cr_win32_view_paint(w->root, context);
+    _cr_win32_view_paint(w->root, context, NSMakeRect(0, 0, w->root->width, w->root->height));
+    if (w->toolbar && w->toolbar->visible) {
+        CRThemeRGB fg = _crb_theme()->windowForeground;
+        CGContextSetRGBFillColor(context, fg.r, fg.g, fg.b, 0.15);
+        CGContextFillRect(context, CGRectMake(0, w->toolbar->height - 1, client.right / scale, 1));
+    }
     CGContextRelease(context);
     _cr_win32_native_refresh(w, w->root);
     return w->back;
@@ -320,7 +327,13 @@ static LRESULT CALLBACK _cr_window_proc(HWND hwnd, UINT message, WPARAM wparam, 
             /* the keyboard goes back to the native control which had it */
             if (w->focus && w->focus->hwnd && IsChild(hwnd, w->focus->hwnd)) SetFocus(w->focus->hwnd);
             break;
+        case WM_INITMENUPOPUP:
+            if (!HIWORD(lparam)) _cr_win32_menu_will_open(w, (HMENU)wparam); /* (not the system's menu) */
+            break;
         case WM_COMMAND:
+            /* from a menu: no control, and not an accelerator */
+            if (!lparam && !HIWORD(wparam) && _cr_win32_menu_command(w, LOWORD(wparam))) return 0;
+            /* fall through */
         case WM_HSCROLL:
         case WM_VSCROLL:
         case WM_DRAWITEM:
@@ -409,6 +422,7 @@ void _crb_window_destroy(CRWindowPeer peer, void *window) {
     w->root->window = nil;
     w->focus = nil;
     w->pressView = nil;
+    w->toolbar = nil;
     if (w->hwnd) {
         HWND hwnd = w->hwnd;
         w->hwnd = NULL;
@@ -513,14 +527,60 @@ void _crb_window_toggle_fullscreen(CRWindowPeer peer) {
     }
 }
 
-/* --- Chrome: the menu bar and toolbar are still stubs (CRStubs.m) --- */
+/* --- Chrome: the menu bar (the system's, outside the client area) and the toolbar above the content --- */
+
+/* The menu bar takes its room from the frame: the client area keeps its size */
+void _crb_window_set_menu(CRWindowPeer peer, NSMenu *menu) {
+    _CRWin32Window *w = _cr_peer(peer);
+    if (!w->hwnd) return;
+    id bar = _cr_win32_menu_bar_create(menu);
+    RECT before = { 0, 0, 0, 0 };
+    GetClientRect(w->hwnd, &before);
+    id old = w->menuBar; /* destroyed once the window has let go of it */
+    w->menuBar = bar;
+    SetMenu(w->hwnd, _cr_win32_menu_handle(bar));
+    (void)old;
+    RECT after = { 0, 0, 0, 0 };
+    GetClientRect(w->hwnd, &after);
+    if (before.bottom > 0 && after.bottom != before.bottom && !IsZoomed(w->hwnd) && !IsIconic(w->hwnd) &&
+        !w->fullScreen) {
+        SIZE outer = _cr_outer_size(w, before.right, before.bottom);
+        SetWindowPos(w->hwnd, NULL, 0, 0, outer.cx, outer.cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
+void _crb_window_set_toolbar_visible(CRWindowPeer peer, BOOL visible) {
+    _CRWin32Window *w = _cr_peer(peer);
+    if (!w->toolbar) return;
+    _crb_view_set_visible((__bridge CRViewPeer)w->toolbar, visible);
+    _cr_win32_window_schedule_layout(w);
+}
+
+CGFloat _crb_window_chrome_height(CRWindowPeer peer) {
+    _CRWin32Window *w = _cr_peer(peer);
+    int height = 0;
+    if (w->toolbar && w->toolbar->visible) {
+        _crb_view_measure((__bridge CRViewPeer)w->toolbar, YES, -1, NULL, &height);
+    }
+    return height;
+}
 
 void _crb_window_set_chrome(CRWindowPeer peer, NSMenu *menu, NSToolbar *toolbar, NSMutableArray *toolbarItems,
                             CRViewPeer content) {
-    (void)toolbar;
     _CRWin32Window *w = _cr_peer(peer);
     _crb_window_set_menu(peer, menu);
+    if (w->toolbar && w->toolbar->parent == w->root) {
+        _crb_view_remove_from_parent((__bridge CRViewPeer)w->toolbar);
+    }
+    w->toolbar = nil;
     [toolbarItems removeAllObjects];
+    NSView *bar = toolbar ? _CRToolbarCreateView(toolbar, toolbarItems) : nil;
+    if (bar && [bar _peer]) {
+        w->toolbar = _cr_win32_view([bar _peer]);
+        w->toolbar->parent = w->root;
+        [w->root->children addObject:w->toolbar];
+        _crb_view_set_visible([bar _peer], toolbar.visible);
+    }
     _CRWin32View *view = _cr_win32_view(content);
     if (w->content && w->content != view && w->content->parent == w->root) {
         _crb_view_remove_from_parent((__bridge CRViewPeer)w->content);

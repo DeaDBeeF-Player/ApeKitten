@@ -224,7 +224,11 @@ static NSImage *makeCircleIcon(NSColor *fillColor, BOOL isNote) {
     (void)sender;
     NSAlert *alert = [[NSAlert alloc] init];
     alert.messageText = @"ApeKitten Showcase";
+#ifdef _WIN32
+    alert.informativeText = @"Native Objective-C AppKit running on Windows.";
+#else
     alert.informativeText = [NSString stringWithFormat:@"Native Objective-C AppKit running on Linux with GTK%d.", CR_GTK];
+#endif
     [alert addButtonWithTitle:@"OK"];
     [alert runModal];
 }

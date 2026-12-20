@@ -76,6 +76,15 @@
 - (void)syncNativeAtScale:(double)scale x:(int)x y:(int)y shown:(BOOL)shown;
 /* The native control leaves its window, which may be destroyed */
 - (void)parkNative;
+/* A button went down on the peer or on what is in it, at (x, y) of the peer; before the view hears of it */
+- (void)pointerPressed:(unsigned)button clicks:(int)clicks modifiers:(NSEventModifierFlags)flags x:(double)x
+                     y:(double)y;
+/* A key which the window and the view of the focused peer had no use for. YES: used up. */
+- (BOOL)keyUnused:(CRKey)key modifiers:(NSEventModifierFlags)flags;
+/* A wheel which no view took, in notches (positive: right, down). YES: the peer scrolled. */
+- (BOOL)wheelByX:(double)dx y:(double)dy;
+/* The scroll view which holds the peer as its content has moved it */
+- (void)contentScrolled;
 @end
 
 @interface _CRWin32Window : NSObject {
@@ -84,6 +93,8 @@
     void *nsWindow; /* the NSWindow, unretained; NULL once it is going away */
     _CRWin32View *root;
     _CRWin32View *content;
+    _CRWin32View *toolbar; /* above the content, nil: none */
+    id menuBar;            /* what the native menu bar was built from (CRMenu.m), nil: none */
     _CRWin32View *focus; /* the peer with the keyboard focus, nil: none */
     CGImageRef back;     /* what was painted last, in pixels */
     BOOL active, destroying;
@@ -124,7 +135,8 @@ _CRWin32View *_cr_win32_view_origin(_CRWin32View *v, int *x, int *y);
 NSView *_cr_win32_view_nsview(_CRWin32View *v);
 /* The deepest visible peer at a point in the coordinates of the parent of v, or nil */
 _CRWin32View *_cr_win32_view_at(_CRWin32View *v, double px, double py);
-void _cr_win32_view_paint(_CRWin32View *v, CGContextRef context);
+/* visible: the part of the parent of v which can show, in its coordinates; what is outside is not painted */
+void _cr_win32_view_paint(_CRWin32View *v, CGContextRef context, NSRect visible);
 /* Has the views place their subviews, from v down */
 void _cr_win32_view_layout(_CRWin32View *v);
 /* Puts the child windows where their peers are */
@@ -164,6 +176,21 @@ BOOL _cr_win32_control_key(_CRWin32Window *w, WPARAM wparam, LPARAM lparam, BOOL
 
 /* Mouse and key messages of a window; NO: the message is left to DefWindowProc */
 BOOL _cr_win32_input(_CRWin32Window *w, UINT message, WPARAM wparam, LPARAM lparam, LRESULT *result);
+
+/* --- CRMenu.m --- */
+
+/* The native menu bar of a menu: an object for _CRWin32Window.menuBar, and its HMENU (NULL if it shows nothing) */
+id _cr_win32_menu_bar_create(NSMenu *menu);
+HMENU _cr_win32_menu_handle(id bar);
+/* WM_INITMENUPOPUP: the popup is filled again from its menu, so that it shows what the items are now */
+void _cr_win32_menu_will_open(_CRWin32Window *w, HMENU popup);
+/* WM_COMMAND of a menu item of the menu bar; NO: not one */
+BOOL _cr_win32_menu_command(_CRWin32Window *w, unsigned command);
+
+/* --- CRPanels.m --- */
+
+/* Closes the file or color dialog which is open: the program is ending */
+void _cr_win32_panel_abort(void);
 
 /* --- CREvents.m --- */
 

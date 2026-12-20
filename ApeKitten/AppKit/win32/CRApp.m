@@ -134,6 +134,8 @@ BOOL _crb_app_is_running(void) {
 void _crb_app_stop(void) {
     g_stop = YES;
     _cr_win32_alert_abort();
+    _cr_win32_panel_abort();
+    EndMenu();
     if (g_appWindow) PostMessageW(g_appWindow, WM_NULL, 0, 0); /* wakes the loop */
 }
 

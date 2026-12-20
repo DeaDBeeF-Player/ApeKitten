@@ -6,6 +6,9 @@ Compile and run macOS Objective-C (ARC + Foundation + AppKit) applications nativ
 
 > **Note:** This project was written by the Sonnet 5.5 and Gemini 4 Neon coding agents. There is no guarantee that it will work with any projects other than the ones it has been tested with.
 
+A native Windows backend (Win32, no GTK) is in progress; [docs/WINDOWS.md](docs/WINDOWS.md) says how to build it and
+what works.
+
 ## Quick Start (Ubuntu)
 
 1. **Install dependencies.** To build: `clang`, `make`, `pkg-config`, `libgtk-3-dev` (GTK 3.24 or newer, for the default GTK3 build), `libgtk-4-dev` (only for the GTK4 build), `zlib1g-dev` (Flate streams of PDF images), `libcurl4-openssl-dev`, `libblocksruntime-dev` and `swift-corelibs-libdispatch` (built from source into `/usr/local` by the script). To run the tests: `xvfb`, plus `openbox`, `wmctrl`, `xdotool` and `x11-utils` for the tests under a window manager (`make test-wm`, `make test-hidpi`). `poppler-utils` (`pdftocairo`) is not needed to build or to run the tests: one PDF test compares with its output when it is installed and is skipped otherwise.

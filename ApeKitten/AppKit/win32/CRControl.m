@@ -18,6 +18,7 @@
 #import "../_CRImage.h"
 #import "../backend/_crb_theme.h"
 #import "../backend/_crb_text.h"
+#import "../backend/_crb_toolbar.h"
 #include <commdlg.h>
 #include <math.h>
 
@@ -118,13 +119,65 @@ static void _cr_set_button_text(HWND hwnd, NSString *title) {
     NSString *title;
     NSImage *image;
     BOOL circular, frameless, isDefault;
+    /* a button of a toolbar: flat, lit under the pointer, a picture above the label */
+    BOOL toolbarItem, pictureAbove, selected, hovered;
+    __unsafe_unretained NSToolbar *selects; /* a click selects the item `identifier` in it */
+    NSString *identifier;
 }
 @end
 
 @implementation _CRWin32Button
 
 - (void)click {
+    NSToolbar *toolbar = selects; /* the action may take the button away */
+    NSString *item = identifier;
     if (view) [(__bridge NSButton *)view _peerClicked];
+    if (toolbar && item) toolbar.selectedItemIdentifier = item;
+}
+
+/* A toolbar's button is lit while the pointer is over it */
+- (BOOL)nativeMessage:(UINT)message wparam:(WPARAM)wparam lparam:(LPARAM)lparam result:(LRESULT *)result {
+    if (toolbarItem && message == WM_MOUSEMOVE && !hovered) {
+        TRACKMOUSEEVENT track = { sizeof(track), TME_LEAVE, hwnd, 0 };
+        hovered = TrackMouseEvent(&track) != 0;
+        _cr_win32_native_redraw(self);
+    } else if (message == WM_MOUSELEAVE && hovered) {
+        hovered = NO;
+        _cr_win32_native_redraw(self);
+    }
+    return [super nativeMessage:message wparam:wparam lparam:lparam result:result];
+}
+
+- (void)paintToolbarItem:(CGContextRef)c width:(CGFloat)w height:(CGFloat)h state:(UINT)state {
+    const CRTheme *theme = _crb_theme();
+    CGRect face = CGRectMake(0.5, 0.5, w - 1, h - 1);
+    CRThemeRGB text = theme->windowForeground, accent = theme->accentBackground;
+    BOOL pressed = (state & ODS_SELECTED) != 0;
+    if (selected || pressed || hovered) {
+        _cr_rounded_path(c, face, 4);
+        if (selected) _cr_set_colour(c, accent, 0.22);
+        else _cr_set_colour(c, text, pressed ? 0.14 : 0.07);
+        CGContextFillPath(c);
+    }
+    if (image && pictureAbove) {
+        NSSize picture = _cr_image_points(image, 20);
+        double line, ascent;
+        _cr_win32_font_metrics(self, &line, &ascent);
+        CGFloat total = picture.height + (title.length ? 2 + ceil(line) : 0);
+        CGFloat top = floor((h - total) / 2);
+        _cr_draw_image(c, image, CGRectMake(floor((w - picture.width) / 2), top, picture.width, picture.height));
+        if (title.length) {
+            _cr_draw_title(self, c, title, CGRectMake(0, top + picture.height + 2, w, ceil(line)), text);
+        }
+    } else if (title.length) {
+        _cr_draw_title(self, c, title, CGRectMake(0, 0, w, h), text);
+    }
+    if ((state & ODS_FOCUS) && !(state & ODS_NOFOCUSRECT)) {
+        _cr_rounded_path(c, CGRectInset(face, 2, 2), 3);
+        _cr_set_colour(c, accent, 1.0);
+        CGContextSetLineWidth(c, 1);
+        CGContextStrokePath(c);
+    }
 }
 
 /* The style follows what the button shows */
@@ -144,7 +197,13 @@ static void _cr_set_button_text(HWND hwnd, NSString *title) {
     _cr_win32_font_metrics(self, &line, &ascent);
     int h = (int)ceil(line) + 9, w;
     if (h < 24) h = 24;
-    if (circular) {
+    if (toolbarItem) {
+        NSSize picture = image && pictureAbove ? _cr_image_points(image, 20) : NSZeroSize;
+        w = (int)ceil(picture.width > text.width ? picture.width : text.width) + 18;
+        if (w < h) w = h;
+        if (picture.height > 0) h = (int)ceil(picture.height + (title.length ? 2 + ceil(line) : 0)) + 8;
+        else h = (int)ceil(line) + 12;
+    } else if (circular) {
         w = (int)text.width + 10;
         if (w < h) w = h;
         h = w;
@@ -170,6 +229,10 @@ static void _cr_set_button_text(HWND hwnd, NSString *title) {
     BOOL pressed = (state & ODS_SELECTED) != 0;
     CGRect face = CGRectMake(0.5, 0.5, w - 1, h - 1);
     CRThemeRGB text = theme->windowForeground;
+    if (toolbarItem) {
+        [self paintToolbarItem:c width:w height:h state:state];
+        return;
+    }
     if (!frameless) {
         _cr_rounded_path(c, face, circular ? (h - 1) / 2 : 4);
         if (isDefault) {
@@ -376,6 +439,40 @@ void _crb_radio_join(CRViewPeer peer, CRViewPeer leader) {
     other->next = b;
     /* one is on: the group's, if it has one */
     if ([b isOn]) [b setOn:YES];
+}
+
+/* --- The looks of a toolbar's buttons (backend/_crb_toolbar.h) --- */
+
+void _crb_toolbar_style_button(CRViewPeer peer) {
+    _CRWin32Button *b = _cr_button_peer(peer);
+    if (!b) return;
+    b->toolbarItem = YES;
+    b->frameless = YES;
+    [b restyle];
+}
+
+BOOL _crb_toolbar_button_set_picture(CRViewPeer peer, NSImage *image, NSString *label) {
+    _CRWin32Button *b = _cr_button_peer(peer);
+    if (!b || !image) return NO;
+    b->image = image;
+    b->title = [label copy];
+    b->pictureAbove = YES;
+    [b restyle];
+    return YES;
+}
+
+void _crb_toolbar_button_selects(CRViewPeer peer, NSToolbar *toolbar, NSString *identifier) {
+    _CRWin32Button *b = _cr_button_peer(peer);
+    if (!b) return;
+    b->selects = toolbar;
+    b->identifier = [identifier copy];
+}
+
+void _crb_toolbar_item_set_selected(CRViewPeer peer, BOOL selected) {
+    _CRWin32Button *b = _cr_button_peer(peer);
+    if (!b) return;
+    b->selected = selected;
+    _cr_win32_native_redraw(b);
 }
 
 /* --- Popup button: a drop down list --- */

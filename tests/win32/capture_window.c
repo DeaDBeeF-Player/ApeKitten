@@ -42,6 +42,13 @@ static DWORD WINAPI capture(LPVOID unused) {
     GetWindowRect(hwnd, &outer);
     ClientToScreen(hwnd, &origin);
     int32_t size[2] = { client.right, client.bottom };
+    /* a menu bar is above the client area: it belongs to the picture */
+    MENUBARINFO bar = { .cbSize = sizeof(bar) };
+    if (GetMenu(hwnd) && GetMenuBarInfo(hwnd, OBJID_MENU, 0, &bar) && bar.rcBar.top > outer.top &&
+        bar.rcBar.top < origin.y) {
+        size[1] += origin.y - bar.rcBar.top;
+        origin.y = bar.rcBar.top;
+    }
 
     BITMAPINFO info = { { sizeof(BITMAPINFOHEADER), size[0], -size[1], 1, 32, BI_RGB, 0, 0, 0, 0, 0 }, { { 0 } } };
     void *pixels = NULL;

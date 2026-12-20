@@ -1,0 +1,275 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * The scroll view on Windows (backend/_crb_container.h): a peer with a viewport which clips the content and moves it,
+ * and the system's SCROLLBARs. Tab views are stubs (CRStubs.m).
+ */
+#ifdef _WIN32
+
+#import "_cr_win32_control.h"
+#import "../_CRViewLayout.h"
+#import "../backend/_crb_container.h"
+#import "../backend/_crb_theme.h"
+#include <math.h>
+
+#define CR_SCROLL_MINIMUM 40
+#define CR_LINE 18 /* points: a step of the arrows, and of a line of the wheel */
+
+@class _CRWin32Scroll;
+
+@interface _CRWin32Scrollbar : _CRWin32Control {
+@public
+    __unsafe_unretained _CRWin32Scroll *owner;
+    BOOL vertical;
+}
+@end
+
+@interface _CRWin32Scroll : _CRWin32View {
+@public
+    _CRWin32View *viewport, *content;
+    _CRWin32Scrollbar *vbar, *hbar;
+    BOOL allowH, allowV, border;
+    double offsetX, offsetY;
+}
+- (void)scrollToX:(double)ox y:(double)oy;
+- (void)barMoved:(_CRWin32Scrollbar *)bar code:(unsigned)code;
+@end
+
+@implementation _CRWin32Scrollbar
+
+- (BOOL)isTabStop {
+    return NO;
+}
+
+- (void)scrolled:(unsigned)code {
+    [owner barMoved:self code:code];
+}
+
+@end
+
+/* The width of a scrollbar, in points */
+static int _cr_bar_size(_CRWin32View *v) {
+    double scale = _cr_win32_peer_scale(v);
+    int pixels = GetSystemMetricsForDpi(SM_CXVSCROLL, (UINT)(scale * 96 + 0.5));
+    return pixels > 0 ? (int)(pixels / scale + 0.5) : 16;
+}
+
+static void _cr_set_bar(_CRWin32Scrollbar *bar, int size, int page, int position) {
+    if (!bar->hwnd) return;
+    SCROLLINFO info = { sizeof(info), SIF_RANGE | SIF_PAGE | SIF_POS, 0, size > 0 ? size - 1 : 0, (UINT)page,
+                        position, 0 };
+    SetScrollInfo(bar->hwnd, SB_CTL, &info, TRUE);
+}
+
+@implementation _CRWin32Scroll
+
+- (void)dealloc {
+    vbar->owner = nil;
+    hbar->owner = nil;
+}
+
+- (void)measureVertical:(BOOL)vertical forSize:(int)forSize minimum:(int *)minimum natural:(int *)natural {
+    (void)forSize;
+    int min = CR_SCROLL_MINIMUM, nat = CR_SCROLL_MINIMUM;
+    /* a direction which does not scroll asks for what the content needs, as GTK does */
+    if (content && !(vertical ? allowV : allowH)) {
+        _crb_view_measure((__bridge CRViewPeer)content, vertical, -1, &min, &nat);
+        if (border) {
+            min += 2;
+            nat += 2;
+        }
+    }
+    *minimum = min;
+    *natural = nat;
+}
+
+- (void)layoutNativeChildren {
+    if (view) _CRViewLayoutAllocate((__bridge NSView *)view, (__bridge CRViewPeer)self, width, height);
+    int b = border ? 1 : 0, bar = _cr_bar_size(self);
+    int innerW = width - 2 * b, innerH = height - 2 * b;
+    if (innerW < 0) innerW = 0;
+    if (innerH < 0) innerH = 0;
+    int cw = 0, ch = 0;
+    CRViewPeer c = (__bridge CRViewPeer)content;
+    if (content && allowH) _crb_view_measure(c, NO, -1, NULL, &cw);
+    if (content && allowV) _crb_view_measure(c, YES, allowH && cw > innerW ? cw : innerW, NULL, &ch);
+    BOOL needV = allowV && ch > innerH;
+    int vw = innerW - (needV ? bar : 0);
+    BOOL needH = allowH && cw > vw;
+    int vh = innerH - (needH ? bar : 0);
+    if (needH && !needV && allowV && ch > vh) {
+        needV = YES;
+        vw = innerW - bar;
+    }
+    /* the height for the width the content gets */
+    if (content && allowV && needV) _crb_view_measure(c, YES, allowH && cw > vw ? cw : vw, NULL, &ch);
+    if (vw < 0) vw = 0;
+    if (vh < 0) vh = 0;
+    viewport->x = b;
+    viewport->y = b;
+    viewport->width = vw;
+    viewport->height = vh;
+    if (content) {
+        content->width = allowH && cw > vw ? cw : vw;
+        content->height = allowV && ch > vh ? ch : vh;
+    }
+    vbar->visible = needV;
+    vbar->x = b + vw;
+    vbar->y = b;
+    vbar->width = bar;
+    vbar->height = vh;
+    hbar->visible = needH;
+    hbar->x = b;
+    hbar->y = b + vh;
+    hbar->width = vw;
+    hbar->height = bar;
+    [self placeContent];
+}
+
+/* Keeps the offsets in range and tells the content and the bars */
+- (void)placeContent {
+    int cw = content ? content->width : 0, ch = content ? content->height : 0;
+    double maxX = cw - viewport->width, maxY = ch - viewport->height;
+    offsetX = offsetX > maxX ? maxX : offsetX;
+    offsetY = offsetY > maxY ? maxY : offsetY;
+    if (offsetX < 0) offsetX = 0;
+    if (offsetY < 0) offsetY = 0;
+    if (content) {
+        content->x = -(int)(offsetX + 0.5);
+        content->y = -(int)(offsetY + 0.5);
+        [content contentScrolled];
+    }
+    _cr_set_bar(vbar, ch, viewport->height, (int)(offsetY + 0.5));
+    _cr_set_bar(hbar, cw, viewport->width, (int)(offsetX + 0.5));
+}
+
+- (void)scrollToX:(double)ox y:(double)oy {
+    int oldX = (int)(offsetX + 0.5), oldY = (int)(offsetY + 0.5);
+    offsetX = ox;
+    offsetY = oy;
+    [self placeContent];
+    if (oldX == (int)(offsetX + 0.5) && oldY == (int)(offsetY + 0.5)) return;
+    _CRWin32Window *w = _cr_win32_view_window(self);
+    if (!w || !w->hwnd) return;
+    int left = 0, top = 0;
+    if (parent) _cr_win32_view_origin(parent, &left, &top);
+    _cr_win32_view_sync_native(self, _cr_win32_window_scale(w), left, top,
+                               !parent || _crb_view_is_visible((__bridge CRViewPeer)parent));
+    InvalidateRect(w->hwnd, NULL, FALSE);
+}
+
+- (BOOL)wheelByX:(double)dx y:(double)dy {
+    if (!content) return NO;
+    BOOL across = dx != 0 && content->width > viewport->width;
+    BOOL along = dy != 0 && content->height > viewport->height;
+    if (!across && !along) return NO; /* a scroll view around this one may */
+    UINT lines = 3;
+    SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+    double step = lines == WHEEL_PAGESCROLL ? viewport->height : (double)lines * CR_LINE;
+    [self scrollToX:offsetX + (across ? dx * step : 0) y:offsetY + (along ? dy * step : 0)];
+    return YES;
+}
+
+- (void)barMoved:(_CRWin32Scrollbar *)bar code:(unsigned)code {
+    double at = bar->vertical ? offsetY : offsetX;
+    int page = bar->vertical ? viewport->height : viewport->width;
+    int size = !content ? 0 : bar->vertical ? content->height : content->width;
+    switch (code) {
+        case SB_LINEUP: at -= CR_LINE; break;
+        case SB_LINEDOWN: at += CR_LINE; break;
+        case SB_PAGEUP: at -= page; break;
+        case SB_PAGEDOWN: at += page; break;
+        case SB_TOP: at = 0; break;
+        case SB_BOTTOM: at = size; break;
+        case SB_THUMBTRACK:
+        case SB_THUMBPOSITION: {
+            SCROLLINFO info = { sizeof(info), SIF_TRACKPOS, 0, 0, 0, 0, 0 };
+            if (!GetScrollInfo(bar->hwnd, SB_CTL, &info)) return;
+            at = info.nTrackPos;
+            break;
+        }
+        default:
+            return;
+    }
+    [self scrollToX:bar->vertical ? offsetX : at y:bar->vertical ? at : offsetY];
+}
+
+- (void)paintInContext:(CGContextRef)c {
+    if (!border) return;
+    CRThemeRGB fg = _crb_theme()->windowForeground;
+    CGContextSetRGBStrokeColor(c, fg.r, fg.g, fg.b, 0.25);
+    CGContextSetLineWidth(c, 1);
+    CGContextStrokeRect(c, CGRectMake(0.5, 0.5, width - 1, height - 1));
+}
+
+@end
+
+static _CRWin32Scroll *_cr_scroll(CRViewPeer peer) {
+    _CRWin32View *v = _cr_win32_view(peer);
+    return [v isKindOfClass:[_CRWin32Scroll class]] ? (_CRWin32Scroll *)v : nil;
+}
+
+static void _cr_adopt_part(_CRWin32View *parent, _CRWin32View *part) {
+    part->parent = parent;
+    [parent->children addObject:part];
+}
+
+static _CRWin32Scrollbar *_cr_new_bar(_CRWin32Scroll *owner, BOOL vertical) {
+    _CRWin32Scrollbar *bar = [[_CRWin32Scrollbar alloc] init];
+    bar->owner = owner;
+    bar->vertical = vertical;
+    bar->visible = NO;
+    _cr_win32_native_create(bar, L"SCROLLBAR", vertical ? SBS_VERT : SBS_HORZ, 0);
+    _cr_adopt_part(owner, bar);
+    return bar;
+}
+
+CRViewPeer _crb_scroll_view_create(void) {
+    _CRWin32Scroll *s = [[_CRWin32Scroll alloc] init];
+    s->expands = YES;
+    s->allowV = YES;
+    s->viewport = [[_CRWin32View alloc] init];
+    _cr_adopt_part(s, s->viewport);
+    s->vbar = _cr_new_bar(s, YES);
+    s->hbar = _cr_new_bar(s, NO);
+    return (CRViewPeer)CFBridgingRetain(s);
+}
+
+void _crb_scroll_view_set_content(CRViewPeer peer, CRViewPeer content) {
+    _CRWin32Scroll *s = _cr_scroll(peer);
+    if (!s) return;
+    if (s->content && s->content->parent == s->viewport) {
+        s->content->scrolledContent = NO;
+        _crb_view_remove_from_parent((__bridge CRViewPeer)s->content);
+    }
+    _CRWin32View *v = content ? _cr_win32_view(content) : nil;
+    s->content = v;
+    s->offsetX = 0;
+    s->offsetY = 0;
+    if (v) {
+        if (v->parent) _crb_view_remove_from_parent(content);
+        v->scrolledContent = YES;
+        _cr_adopt_part(s->viewport, v);
+    }
+    _cr_win32_schedule_layout(s);
+}
+
+void _crb_scroll_view_set_scrollers(CRViewPeer peer, BOOL horizontal, BOOL vertical) {
+    _CRWin32Scroll *s = _cr_scroll(peer);
+    if (!s) return;
+    s->allowH = horizontal;
+    s->allowV = vertical;
+    _cr_win32_schedule_layout(s);
+}
+
+void _crb_scroll_view_set_border(CRViewPeer peer, BOOL border) {
+    _CRWin32Scroll *s = _cr_scroll(peer);
+    if (!s) return;
+    s->border = border;
+    _cr_win32_schedule_layout(s);
+}
+
+#endif /* _WIN32 */
