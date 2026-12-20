@@ -73,6 +73,9 @@ extern void _CRWindowGrabFocus(NSWindow *window, CRViewPeer peer);
 @interface NSWindow (CRInternal)
 - (CRWindowPeer)_windowPeer; /* NULL once the toolkit's window is gone */
 - (BOOL)_isBlockedByModal;   /* another window has a modal session */
+/* The window this one is a part of (that of a popover's positioning view), or nil: it takes input when that one does,
+   and that one stays the main window */
+- (NSWindow *)_crAttachedParent;
 /* Tests: this window reports the scale (0: the real one) as if its monitor had it, and tells its views and observers
    of the change as when it moves to another monitor */
 - (void)_setBackingScaleFactorOverride:(CGFloat)scale;

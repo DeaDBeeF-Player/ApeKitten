@@ -75,8 +75,9 @@ typedef NS_ENUM(NSInteger, NSPopoverBehavior) {
 
 @interface NSPopover : NSResponder
 @property (nullable, nonatomic, strong) NSViewController *contentViewController;
-/* ApplicationDefined (the default): stays until the app closes it. Transient: also closes on a click outside and on
-   Escape. Semitransient: stays like ApplicationDefined, Escape closes it. */
+/* ApplicationDefined (the default): stays until the app closes it. Transient: also closes on a click outside, when
+   the application is left (Windows) and on Escape. Semitransient: closes on Escape, and on a click in the window of the
+   positioning view (Windows; on GTK it stays). */
 @property (nonatomic, assign) NSPopoverBehavior behavior;
 @property (nonatomic, weak) id<NSPopoverDelegate> delegate;
 /* The size of the content, when the app gives one; otherwise the content view's own size */

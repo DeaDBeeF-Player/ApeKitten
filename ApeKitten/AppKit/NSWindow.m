@@ -137,7 +137,7 @@ NSArray<NSWindow *> *_CRAllWindows(void) {
 /* A modal session takes input away from every window but its own, that one's sheets, and the panels which say that
    they work when a modal session runs */
 static BOOL _cr_window_is_blocked(NSWindow *window, NSWindow *modal) {
-    for (NSWindow *w = window; w; w = w->_sheetParent) {
+    for (NSWindow *w = window; w; w = w->_sheetParent ?: [w _crAttachedParent]) {
         if (w == modal) return NO;
     }
     return !([window respondsToSelector:@selector(worksWhenModal)] && [(NSPanel *)window worksWhenModal]);
@@ -322,6 +322,7 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
 
 - (CRWindowPeer)_windowPeer { return _peer; }
 - (BOOL)_isBlockedByModal { return _blockedByModal; }
+- (NSWindow *)_crAttachedParent { return nil; }
 
 /* The main menu belongs to the program's first window. The other windows (Preferences, dialogs) have none:
    a menu bar on each of them is not what a Mac program looks like. */

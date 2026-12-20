@@ -177,7 +177,11 @@ static void _cr_terminate_now(NSApplication *app) {
     }
 }
 
-- (NSWindow *)mainWindow { return _CRActiveWindow(); }
+- (NSWindow *)mainWindow {
+    NSWindow *window = _CRActiveWindow();
+    while ([window _crAttachedParent]) window = [window _crAttachedParent];
+    return window;
+}
 - (NSWindow *)keyWindow { return _CRActiveWindow(); }
 - (NSArray<NSWindow *> *)windows { return _CRAllWindows(); }
 - (NSWindow *)modalWindow { return _CRModalWindow(); }

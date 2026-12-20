@@ -202,6 +202,11 @@ void _cr_win32_menu_will_open(_CRWin32Window *w, HMENU popup);
 /* WM_COMMAND of a menu item of the menu bar; NO: not one */
 BOOL _cr_win32_menu_command(_CRWin32Window *w, unsigned command);
 
+/* --- CRPopover.m --- */
+
+/* The window of a popover */
+BOOL _cr_win32_is_popover_window(NSWindow *window);
+
 /* --- CRPanels.m --- */
 
 /* Closes the file or color dialog which is open: the program is ending */

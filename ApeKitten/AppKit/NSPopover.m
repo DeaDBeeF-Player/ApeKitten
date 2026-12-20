@@ -17,8 +17,16 @@
 
 typedef NS_ENUM(int, _CRPopoverEvent) { _CRPopoverWillShow, _CRPopoverDidShow, _CRPopoverWillClose, _CRPopoverDidClose };
 
-/* The delegate's popoverWillShow: etc. */
+/* The appearance callback of the content's controller which goes with the event, then the delegate's popoverWillShow:
+   etc. In the order AppKit has: willShow, viewWillAppear, viewDidAppear, didShow, and the same for closing. */
 static void _cr_popover_send(NSPopover *pop, _CRPopoverEvent event) {
+    NSViewController *controller = pop.contentViewController;
+    switch (event) {
+    case _CRPopoverWillShow: break;
+    case _CRPopoverDidShow: [controller viewDidAppear]; break;
+    case _CRPopoverWillClose: break;
+    case _CRPopoverDidClose: [controller viewDidDisappear]; break;
+    }
     id delegate = pop.delegate;
     SEL sel = NULL;
     NSString *name = nil;
@@ -28,10 +36,13 @@ static void _cr_popover_send(NSPopover *pop, _CRPopoverEvent event) {
     case _CRPopoverWillClose: sel = @selector(popoverWillClose:); name = @"NSPopoverWillCloseNotification"; break;
     case _CRPopoverDidClose: sel = @selector(popoverDidClose:); name = @"NSPopoverDidCloseNotification"; break;
     }
-    if (!delegate || ![delegate respondsToSelector:sel]) return;
-    NSNotification *note = [NSNotification notificationWithName:name object:pop];
-    IMP imp = class_getMethodImplementation(object_getClass(delegate), sel);
-    if (imp) ((void (*)(id, SEL, NSNotification *))(void *)imp)(delegate, sel, note);
+    if (delegate && [delegate respondsToSelector:sel]) {
+        NSNotification *note = [NSNotification notificationWithName:name object:pop];
+        IMP imp = class_getMethodImplementation(object_getClass(delegate), sel);
+        if (imp) ((void (*)(id, SEL, NSNotification *))(void *)imp)(delegate, sel, note);
+    }
+    if (event == _CRPopoverWillShow) [controller viewWillAppear];
+    if (event == _CRPopoverWillClose) [controller viewWillDisappear];
 }
 
 @implementation NSPopover {
@@ -40,6 +51,10 @@ static void _cr_popover_send(NSPopover *pop, _CRPopoverEvent event) {
     __weak NSView *_positioningView;
 }
 
+/* (with accessors of their own below) */
+@synthesize contentSize = _contentSize;
+@synthesize positioningRect = _positioningRect;
+
 - (instancetype)init {
     self = [super init];
     if (self) _animates = YES;
@@ -47,6 +62,40 @@ static void _cr_popover_send(NSPopover *pop, _CRPopoverEvent event) {
 }
 
 - (BOOL)isShown { return _shown; }
+
+/* The one the program gave, else that of the content while the popover is shown */
+- (NSSize)contentSize {
+    if (_contentSize.width > 0 && _contentSize.height > 0) return _contentSize;
+    return _shown ? _contentViewController.view.frame.size : _contentSize;
+}
+
+- (NSSize)_crExplicitContentSize { return _contentSize; }
+
+- (void)setContentSize:(NSSize)size {
+    _contentSize = size;
+    if (!_shown || size.width <= 0 || size.height <= 0) return;
+    CRViewPeer child = [_contentViewController.view _peer];
+    if (child) _crb_view_set_size_request(child, (int)size.width, (int)size.height);
+    [self _updatePointing];
+}
+
+/* As in AppKit, an empty rect reads as the bounds of the view while the popover is shown */
+- (NSRect)positioningRect {
+    NSView *view = _positioningView;
+    if (_shown && view && (_positioningRect.size.width <= 0 || _positioningRect.size.height <= 0)) return view.bounds;
+    return _positioningRect;
+}
+
+/* The popover was hidden or shown again with its window, and stays shown */
+- (void)_peerSetAppeared:(BOOL)appeared {
+    if (appeared) {
+        [_contentViewController viewWillAppear];
+        [_contentViewController viewDidAppear];
+    } else {
+        [_contentViewController viewWillDisappear];
+        [_contentViewController viewDidDisappear];
+    }
+}
 
 - (void)setBehavior:(NSPopoverBehavior)behavior {
     _behavior = behavior;
@@ -104,13 +153,11 @@ static void _cr_popover_send(NSPopover *pop, _CRPopoverEvent event) {
 
 - (void)_peerDestroyed {
     BOOL was = _shown;
-    _shown = NO;
     if (_popover) _crb_popover_release(_popover);
     _popover = NULL;
-    if (was) {
-        _cr_popover_send(self, _CRPopoverWillClose);
-        _cr_popover_send(self, _CRPopoverDidClose);
-    }
+    if (was) _cr_popover_send(self, _CRPopoverWillClose);
+    _shown = NO;
+    if (was) _cr_popover_send(self, _CRPopoverDidClose);
 }
 
 /* Return presses the button of the content which has it as its key equivalent */
@@ -132,7 +179,7 @@ static void _cr_popover_send(NSPopover *pop, _CRPopoverEvent event) {
 }
 
 - (void)showRelativeToRect:(NSRect)positioningRect ofView:(NSView *)positioningView preferredEdge:(NSRectEdge)preferredEdge {
-    if (!positioningView || !_contentViewController) return;
+    if (!positioningView || !positioningView.window || !_contentViewController) return;
     CRViewPeer parent = [positioningView _peer];
     if (!parent) return;
 

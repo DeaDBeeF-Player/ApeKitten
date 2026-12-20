@@ -19,6 +19,7 @@
 
 #define CR_WM_LAYOUT (WM_APP + 16)
 #define CR_WINDOW_CLASS L"ApeKittenWindow"
+#define CR_POPOVER_CLASS L"ApeKittenPopover"
 
 /* (DWMWA_USE_IMMERSIVE_DARK_MODE, which older headers lack) */
 #define CR_DWM_DARK_MODE 20
@@ -419,6 +420,10 @@ CRWindowPeer _crb_window_create(void *window, NSSize contentSize, BOOL resizable
         cls.hIcon = LoadIconW(NULL, MAKEINTRESOURCEW(32512)); /* IDI_APPLICATION */
         atom = RegisterClassExW(&cls);
         if (!atom) return NULL;
+        /* that of popovers: with a shadow */
+        cls.lpszClassName = CR_POPOVER_CLASS;
+        cls.style = CS_DROPSHADOW;
+        if (!RegisterClassExW(&cls)) return NULL;
     }
     _CRWin32Window *w = [[_CRWin32Window alloc] init];
     w->nsWindow = window;
@@ -426,11 +431,14 @@ CRWindowPeer _crb_window_create(void *window, NSSize contentSize, BOOL resizable
     w->cursor = _cr_cursor_of_name(nil);
     DWORD style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
     if (!resizable) style &= ~(DWORD)(WS_THICKFRAME | WS_MAXIMIZEBOX);
+    BOOL popover = _cr_win32_is_popover_window((__bridge NSWindow *)window); /* no frame, not in the task bar */
+    if (popover) style = WS_POPUP | WS_CLIPCHILDREN;
     CRWindowPeer peer = (CRWindowPeer)CFBridgingRetain(w);
     /* (its messages are handled under the same activation context, and so is what is made then) */
     CR_ACTCTX_SCOPE;
-    w->hwnd = CreateWindowExW(0, CR_WINDOW_CLASS, L"", style, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
-                              CW_USEDEFAULT, NULL, NULL, GetModuleHandleW(NULL), (__bridge void *)w);
+    w->hwnd = CreateWindowExW(popover ? WS_EX_TOOLWINDOW : 0, popover ? CR_POPOVER_CLASS : CR_WINDOW_CLASS, L"", style,
+                              CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, NULL, NULL,
+                              GetModuleHandleW(NULL), (__bridge void *)w);
     if (!w->hwnd) {
         (void)CFBridgingRelease(peer);
         return NULL;

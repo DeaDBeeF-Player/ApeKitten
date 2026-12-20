@@ -44,7 +44,9 @@
 
 - (BOOL)isViewLoaded { return _viewLoaded; }
 - (void)viewDidLayout {}
+- (void)viewWillAppear {}
 - (void)viewDidAppear {}
+- (void)viewWillDisappear {}
 - (void)viewDidDisappear {}
 
 - (void)loadView {

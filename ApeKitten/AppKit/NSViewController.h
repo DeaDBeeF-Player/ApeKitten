@@ -25,7 +25,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)loadView;
 - (void)viewDidLoad;
 - (void)viewDidLayout;
+/* (the four appearance callbacks are sent for the content of a popover) */
+- (void)viewWillAppear;
 - (void)viewDidAppear;
+- (void)viewWillDisappear;
 - (void)viewDidDisappear;
 - (void)addChildViewController:(NSViewController *)childViewController NS_SWIFT_NAME(addChild(_:));
 - (void)removeFromParentViewController NS_SWIFT_NAME(removeFromParent());

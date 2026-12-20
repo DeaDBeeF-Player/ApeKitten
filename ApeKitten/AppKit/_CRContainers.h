@@ -52,6 +52,10 @@
 - (void)_peerDestroyed;
 /* The anchor moved or changed its size */
 - (void)_peerAnchorChanged;
+/* Hidden or shown again along with its window, staying shown: the content's controller is told */
+- (void)_peerSetAppeared:(BOOL)appeared;
+/* The contentSize the program set, zero if it set none */
+- (NSSize)_crExplicitContentSize;
 /* Return and Escape in the popover: YES when used up */
 - (BOOL)_peerReturnPressed;
 - (BOOL)_peerEscapePressed;

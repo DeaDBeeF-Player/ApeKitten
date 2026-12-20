@@ -102,6 +102,7 @@ extern void run_win32_sample_tests(void);
 extern void run_win32_control_tests(void);
 extern void run_win32_container_tests(void);
 extern void run_win32_tabs_text_tests(void);
+extern void run_win32_popover_tests(void);
 extern void run_view_order_tests(void);
 extern void run_stack_layout_tests(void);
 extern void run_table_layout_tests(void);
@@ -139,6 +140,7 @@ int main(void) {
         run_win32_control_tests();
         run_win32_container_tests();
         run_win32_tabs_text_tests();
+        run_win32_popover_tests();
         run_view_order_tests();
         run_stack_layout_tests();
         run_table_layout_tests();

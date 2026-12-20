@@ -4,8 +4,8 @@
  */
 
 /*
- * STUBS: the parts of the backend which are not implemented on Windows yet (editing in table cells, popovers,
- * dragging, workspace). A program links and runs; these parts show nothing and do nothing.
+ * STUBS: the parts of the backend which are not implemented on Windows yet (editing in table cells, dragging,
+ * workspace). A program links and runs; these parts show nothing and do nothing.
  * Replace a section with the real implementation and remove it from here.
  *
  * A `create` gives an empty peer which takes part in the layout (a size only if the program asks for one).
@@ -14,12 +14,10 @@
 
 #import "_cr_win32_ui.h"
 #import "../backend/_crb_control.h"
-#import "../backend/_crb_popover.h"
 #import "../backend/_crb_toolbar.h"
 #import "../backend/_crb_workspace.h"
 
 #pragma clang diagnostic ignored "-Wunused-parameter"
-#pragma clang diagnostic ignored "-Wnonnull" /* NULL for the popover which there is none of */
 
 /* ===== STUB: parts of the toolbar. Its items do not stretch; the sidebar button looks like any segment. ===== */
 
@@ -35,23 +33,6 @@ void _crb_cell_leave(CRViewPeer peer, BOOL editable) {}
 void _crb_cell_will_begin(CRViewPeer peer, NSTextField *field) {}
 void _crb_cell_begin(CRViewPeer peer) {}
 BOOL _crb_cell_end(CRViewPeer peer, void *field, BOOL wasEditing) { return NO; }
-
-/* ===== STUB: popovers (there is none: the peer is NULL) ===== */
-
-CRPopoverPeer _crb_popover_create(NSPopover *owner, CRViewPeer anchor, BOOL modal, BOOL animates, NSWindow *window) {
-    return NULL;
-}
-void _crb_popover_destroy(CRPopoverPeer popover) {}
-void _crb_popover_release(CRPopoverPeer popover) {}
-CRViewPeer _crb_popover_anchor(CRPopoverPeer popover) { return NULL; }
-void _crb_popover_set_content(CRPopoverPeer popover, CRViewPeer content) {}
-void _crb_popover_set_modal(CRPopoverPeer popover, BOOL modal) {}
-void _crb_popover_set_animates(CRPopoverPeer popover, BOOL animates) {}
-void _crb_popover_set_side(CRPopoverPeer popover, CRPopoverSide side) {}
-void _crb_popover_point_at(CRPopoverPeer popover, int x, int y, int width, int height) {}
-void _crb_popover_popup(CRPopoverPeer popover) {}
-void _crb_popover_popdown(CRPopoverPeer popover) {}
-void _crb_popover_after_close(CRPopoverPeer popover) {}
 
 /* ===== STUB: dragging, workspace ===== */
 
