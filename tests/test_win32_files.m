@@ -5,6 +5,8 @@
 
 /* The errno values of the file functions of _CRPlatform.h on Windows: those which the POSIX functions give */
 
+#ifdef _WIN32
+
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #import <Foundation/Foundation.h>
@@ -139,3 +141,5 @@ void run_win32_file_tests(void) {
     RUN_TEST(test_list_directory_errors);
     RUN_TEST(test_access_errors);
 }
+
+#endif /* _WIN32 */
