@@ -4,9 +4,10 @@
  */
 
 /*
- * _CRTables.h: what the shared table and outline code (NSTableView.m, NSOutlineView.m) shares between the two and
- * offers to the backend. No toolkit header and no toolkit type here: what the code needs from the toolkit is in
- * backend/_crb_table.h.
+ * _CRTables.h: what the shared table and outline code (NSTableView.m, _CRTableRows.m, NSOutlineView.m) shares. The table
+ * is made of ordinary views and nothing else: rows are NSTableRowViews (only those which show exist), cells are the
+ * delegate's views or text fields, the header is a view. No toolkit type here. The rows are the table's own machinery
+ * (_CRTableRows.m) on a *row model*: the plain list is the table's (NSTableView.m), the tree is the outline's.
  */
 #ifndef APEKITTEN_CRTABLES_H
 #define APEKITTEN_CRTABLES_H
@@ -14,33 +15,84 @@
 #import <AppKit/AppKit.h>
 #import "_CRView.h"
 #import "_CRControls.h"
-#import "backend/_crb_table.h"
+
+/* A row which has a view */
+@interface _CRLiveRow : NSObject {
+@public
+    NSInteger row;
+    NSTableRowView *view;
+    BOOL ownView; /* made here, so that it can be reused (not the delegate's) */
+}
+@end
+
+/* How far the pointer goes before a press becomes a drag */
+#define CR_TABLE_DRAG_DISTANCE 6.0
+/* The height of the header */
+#define CR_TABLE_HEADER_HEIGHT 28.0
+
+/* What a drop looks like while it is proposed */
+typedef NS_ENUM(int, CRTableDrop) {
+    CRTableDropNone = 0,
+    CRTableDropOnRow = 1,
+    CRTableDropAboveRow = 2,
+    CRTableDropBelowRow = 3,
+    CRTableDropWholeTable = 4
+};
 
 @interface NSTableView () {
 @public
     NSTableHeaderView *_headerView;
     NSMutableArray<NSTableColumn *> *_columns;
-    NSMutableArray<NSTableRowView *> *_rowViews;
-    /* the width the columns were last fitted to (0: not yet), the one the backend reported since, and the width of the
-       scroll view when the table was put in it */
+    /* the width the columns were last fitted to (0: not yet), the one reported since, and the width of the scroll view
+       when the table was put in it */
     CGFloat _visibleWidth, _pendingVisibleWidth, _designedClipWidth;
     BOOL _fitScheduled;
-    NSMutableArray *_cellFields; /* the text fields of the editable cells of a table without views */
+
+    /* the plain list model */
     NSInteger _rowCount;
+    CGFloat *_offsets;     /* prefix sums of the row heights (count + 1), NULL: every row is _fixedHeight */
+    CGFloat _fixedHeight;
+    NSMutableIndexSet *_selected;
+    NSInteger _leadRow;    /* the row most recently selected, -1 for none */
+
     BOOL _reloadScheduled;
-    BOOL _refreshScheduled;
     NSIndexSet *_pendingSelection;
-    NSInteger _anchorRow;                    /* where a selection with shift starts, -1 for none */
+    NSInteger _anchorRow;  /* where a selection with shift starts, -1 for none */
+
+    /* rows which have views */
+    NSMutableArray<_CRLiveRow *> *_live; /* in row order */
+    NSInteger _liveFirst;                /* the row of _live[0] */
+    NSMutableDictionary<NSString *, NSMutableArray<NSView *> *> *_cellQueue;
+    NSMutableArray<NSTableRowView *> *_rowQueue;
+    BOOL _loaded;        /* the model has been loaded */
+    BOOL _rowsStale;     /* the rows which have views have to be made again */
+    BOOL _updateScheduled;
+    BOOL _syncing;
+    BOOL _emphasizedNow;
+    BOOL _resigning;
+    NSInteger _clickedRow, _clickedColumn;
+    __weak NSView *_observedClip;
+    __weak NSScrollView *_observedScroll;
+    __weak NSWindow *_observedWindow;
+
+    /* the mouse */
+    NSPoint _pressPoint;          /* a press which may become a drag */
+    NSInteger _pressRowForDrag;   /* its row, -1 for none */
+    NSEvent *_pressEvent;
+    NSInteger _deferredClickRow;  /* a press on a selected row of several: selects it alone when the mouse goes up */
+    NSEventModifierFlags _deferredClickModifiers;
+
     /* drag and drop */
     NSDragOperation _dragMaskLocal, _dragMaskRemote;
     BOOL _dragMaskLocalSet, _dragMaskRemoteSet;
     NSInteger _dropRow;                      /* the target a drop proposes (retargeted by setDropRow:dropOperation:) */
     NSTableViewDropOperation _dropOperation;
-    BOOL _dropValidated;                     /* the last draggingUpdated: validated a target */
+    BOOL _dropValidated;
     NSDragOperation _lastDropOp;
     NSInteger _hlRow;                        /* the row showing the drop feedback, and which one */
     CRTableDrop _hlKind;
-    NSInteger _pressRow;                     /* the row a press began on, while it can still start a drag */
+
+    /* editing */
 }
 @end
 
@@ -57,55 +109,124 @@
 - (void)_setOnEmphasizedBackground:(BOOL)on;
 @end
 
-@interface NSTableView (CRTableRows)
-- (NSIndexSet *)_takePendingSelectionAndCancelScheduledReload;
-/* The reload which the data source or the delegate being set has scheduled, done now */
-- (void)_deferredReload;
-- (void)_clearRows;
-- (void)_rebuildHeader;
-- (void)_columnLayoutChanged;
-- (BOOL)_columnsFill;
-- (void)_refitColumns;
-@end
-
-/* Geometry, as AppKit's (see "Geometry" in NSTableView.m) */
-@interface NSTableView (CRTableGeometry)
-/* The row view of row r, with the given cell views in the given columns */
-- (NSTableRowView *)_newRowViewForRow:(NSInteger)r;
-- (CGFloat)_heightOfRow:(NSInteger)r;
-/* The style the automatic one stands for */
-- (NSInteger)_effectiveStyle;
-/* A cell's frame in its row view */
-- (NSRect)_cellFrameForColumn:(NSUInteger)column row:(NSInteger)r;
-- (void)_layoutRows;
-/* The margins of the columns and above and below the rows, the x of a column's cells, and the width of all columns */
-- (void)_getMarginsLeft:(CGFloat *)left right:(CGFloat *)right vertical:(CGFloat *)vertical;
-- (CGFloat)_xOfColumn:(NSUInteger)column;
-- (CGFloat)_columnsWidth;
-/* The cell of a table without views which shows a text */
-- (NSView *)_newTextCell:(NSString *)text font:(NSFont *)font;
-@end
-
 @interface NSTableRowView () {
 @public
-    __unsafe_unretained NSTableView *_table; /* nil once the row is gone */
     NSInteger _row;
     NSMutableArray<NSView *> *_cells;
     NSMutableArray<NSNumber *> *_cellColumns; /* of each cell */
     BOOL _styleTold;                           /* the cells have heard of a background style */
     NSBackgroundStyle _toldStyle;
 }
+/* Puts a cell view in the row, which tells it the background style */
 - (void)_addCell:(NSView *)cell column:(NSUInteger)column;
-/* The backend's: the row is selected, and the selection is the emphasized one (the table has the focus, in the key
-   window). Tells the cells their background style when it is another than before. */
-- (void)_crSetSelected:(BOOL)selected emphasized:(BOOL)emphasized;
+/* Takes every cell out of the row and returns them */
+- (NSArray<NSView *> *)_takeCells;
 @end
 
-/* Drag and drop of a table or an outline (see "Drag and drop" in NSTableView.m). The outline overrides the hooks which
+/* --- The row model: the plain list is NSTableView's, NSOutlineView overrides these. Offsets are from the top of the
+   first row; heights include the space between rows. --- */
+@interface NSTableView (CRRowModel)
+- (NSInteger)_modelRowCount;
+- (CGFloat)_modelHeightOfRow:(NSInteger)row;
+- (CGFloat)_modelOffsetOfRow:(NSInteger)row;
+/* -1 outside of the rows */
+- (NSInteger)_modelRowAtOffset:(CGFloat)offset;
+- (CGFloat)_modelTotalHeight;
+- (BOOL)_modelRowIsGroup:(NSInteger)row;
+- (BOOL)_modelRowSelected:(NSInteger)row;
+- (NSInteger)_modelNumberOfSelected;
+/* The view of a cell: the delegate's, or a text cell for a value; nil for none */
+- (NSView *)_makeCellViewForColumn:(NSTableColumn *)column row:(NSInteger)row;
+/* A cell's frame in its row view */
+- (NSRect)_cellFrameForColumn:(NSUInteger)column row:(NSInteger)row;
+/* Makes these rows (a subset of the valid ones) the selection, or adds them; posts the change once and nothing when
+   there is none */
+- (void)_applySelectionRows:(NSIndexSet *)rows extend:(BOOL)extend;
+- (NSInteger)_anchorRowValue;
+- (void)_setAnchorRowValue:(NSInteger)row;
+- (void)_setLeadRowValue:(NSInteger)row;
+- (NSInteger)_leadRowValue;
+/* What the delegate makes of the selection which the user proposes (groups left out) */
+- (NSIndexSet *)_delegateSelectionForProposed:(NSIndexSet *)rows;
+- (NSTableRowView *)_delegateRowViewForRow:(NSInteger)row;
+/* The row model's own part of a reload and the posts of the selection */
+- (void)_postSelectionChanged;
+/* What the outline adds to a row: arrows */
+- (void)_drawDecorationsOfRow:(NSInteger)row rect:(NSRect)rect selected:(BOOL)selected emphasized:(BOOL)emphasized;
+/* The style of a cell of a row (a section title of a source list) */
+- (void)_styleCell:(NSView *)cell ofRow:(NSInteger)row;
+/* A press on a row before it selects: YES when the outline took it (the disclosure arrow) */
+- (BOOL)_mouseDownHandledOnRow:(NSInteger)row point:(NSPoint)point event:(NSEvent *)event;
+/* The keys of the outline which the table does not have: Left, Right and the others; YES if used */
+- (BOOL)_keyDownHandled:(NSEvent *)event;
+/* Whether a row can be dragged (the outline does not drag group rows) */
+- (BOOL)_modelRowCanDrag:(NSInteger)row;
+/* The outline's own drop mark and proposal, the table's is the base */
+- (void)_drawDropMark;
+@end
+
+/* The part of the base which the table, the outline and the header use */
+@interface NSTableView (CRRows)
+/* Where the keyboard focus is in a cell of a live row */
+- (BOOL)_locateEditedRow:(NSInteger *)row column:(NSInteger *)column;
+- (BOOL)_locateView:(NSView *)view row:(NSInteger *)row column:(NSInteger *)column;
+- (BOOL)_beginEditingColumn:(NSInteger)column row:(NSInteger)row select:(BOOL)select;
+/* A key in the field of a cell which is edited: 0 Escape (the edit is undone), 1 Tab and 2 Shift-Tab (the edit ends and
+   the next editable cell of the row is edited; at the end of the row the table has the focus) */
+- (BOOL)_cellField:(NSTextField *)field key:(NSInteger)kind;
+- (void)_flushReload;
+- (void)_contentChanged;
+- (void)_scheduleUpdate;
+- (void)_updateRows;
+- (void)_recycleAllRows;
+- (void)_syncSize;
+- (void)_updateEmphasis;
+- (BOOL)_isEmphasized;
+- (void)_refreshSelectionOfRows;
+- (void)_positionHeader;
+- (NSSize)_idealSize;
+- (BOOL)_hasViewDelegate;
+- (BOOL)_modelRowCanDragOnPress:(NSInteger)row;
+- (CGFloat)_rowsTop;     /* the header and the margin above the first row */
+- (CGFloat)_rowsBottom;  /* the margin below the last */
+- (NSRect)_frameOfRow:(NSInteger)row;
+- (NSRect)_visibleRect;
+- (NSInteger)_columnAtX:(CGFloat)x;
+- (void)_reframeCells;
+- (void)_userSelectRowsForClick:(NSInteger)row modifiers:(NSEventModifierFlags)modifiers;
+- (void)_activateRow;
+- (void)_autoscrollForPoint:(NSPoint)point;
+- (NSInteger)_firstEditableColumnOfRow:(NSInteger)row;
+- (NSTextField *)_textFieldOfCell:(NSView *)cell;
+- (BOOL)_beginEditingColumn:(NSInteger)column row:(NSInteger)row select:(BOOL)select;
+@end
+
+/* Geometry, as AppKit's (see "Geometry" in NSTableView.m) */
+@interface NSTableView (CRTableGeometry)
+- (CGFloat)_heightOfRow:(NSInteger)r;
+- (BOOL)_isSourceList;
+- (void)_heightsChanged;
+/* The style the automatic one stands for */
+- (NSInteger)_effectiveStyle;
+/* The margins of the columns and above and below the rows, the x of a column's cells, and the width of all columns */
+- (void)_getMarginsLeft:(CGFloat *)left right:(CGFloat *)right vertical:(CGFloat *)vertical;
+- (CGFloat)_xOfColumn:(NSUInteger)column;
+- (CGFloat)_columnsWidth;
+/* The least width the table can be given: its columns at their least (those which follow the table), or all of it where
+   the table scrolls sideways */
+- (CGFloat)_requestWidth;
+- (void)_columnLayoutChanged;
+- (BOOL)_columnsFill;
+- (void)_refitColumns;
+- (void)_peerVisibleWidthChanged:(CGFloat)width;
+- (NSIndexSet *)_takePendingSelectionAndCancelScheduledReload;
+- (void)_deferredReload;
+- (void)_rebuildHeader;
+@end
+
+/* Drag and drop of a table or an outline (see "Drag and drop" in _CRTableRows.m). The outline overrides the hooks which
    know about items instead of rows. */
 @interface NSTableView (CRDnd)
-- (void)_dndPressedAtY:(double)y;
-- (void)_dndMovedByX:(double)dx y:(double)dy;
 - (NSDraggingSession *)_dndBeginDragForRows:(NSIndexSet *)rows;
 - (NSArray<NSDraggingItem *> *)_dndItemsForRows:(NSIndexSet *)rows;
 - (id)_dndDataSource;
@@ -122,29 +243,7 @@
 - (NSDragOperation)_dndUpdate:(id<NSDraggingInfo>)info;
 - (void)_dndClear;
 - (void)_dndShowRow:(NSInteger)row kind:(CRTableDrop)kind;
-@end
-
-/* --- What the peers report and ask (with -_dndPressedAtY: and -_dndMovedByX:y: above) --- */
-
-@interface NSTableView (CRPeerEvents)
-/* What row r holds, for 0 <= r < the count given to _crb_table_add_rows */
-- (CRTableRow *)_peerRow:(NSInteger)r;
-- (void)_peerSelectionChanged;
-/* What a click on a row selects, with shift (from the anchor row) and Command (toggle) as AppKit does it */
-- (NSIndexSet *)_peerSelectionForClickOnRow:(NSInteger)row modifiers:(NSEventModifierFlags)modifiers;
-- (void)_peerApplyClickSelection:(NSIndexSet *)rows;
-/* A double click or Return on a row */
-- (void)_peerRowActivated;
-/* The width the table can be seen in: the scroll view's, else its own */
-- (void)_peerVisibleWidthChanged:(CGFloat)width;
-@end
-
-/* What the delegate has a say in; the outline overrides these with its own delegate methods */
-@interface NSTableView (CRDelegateChoices)
-/* The delegate's row view of a row, nil for the table's own */
-- (NSTableRowView *)_delegateRowViewForRow:(NSInteger)row;
-/* What the delegate makes of the selection which the user proposes */
-- (NSIndexSet *)_delegateSelectionForProposed:(NSIndexSet *)rows;
+- (void)_pressDragMoved:(NSEvent *)event;
 @end
 
 #endif /* APEKITTEN_CRTABLES_H */

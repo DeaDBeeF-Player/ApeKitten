@@ -1,0 +1,1142 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * The row machinery of the table and the outline: one implementation for every backend, made of ordinary views and
+ * nothing else. The table (or the outline, which sits on a tree model) is the document view of a scroll view, as tall as
+ * all its rows; only the rows which show (and a few more) have views, and the views of the rows which scroll away are
+ * reused. The table draws the background, the selection and the stripes, takes the mouse and the keys, and keeps the
+ * header at the top; the cells are the delegate's views (or text fields for values).
+ *
+ * The rows come from a row model through the hooks of "CRRowModel" in _CRTables.h: the plain list (NSTableView.m) and the
+ * tree (NSOutlineView.m). Only AppKit's public API is used here, apart from the table's own geometry helpers.
+ */
+
+#import "_CRTables.h"
+#import "backend/_crb_app.h"
+
+/* The initializers here do not follow Apple's chain of designated initializers which the headers declare
+   (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
+#pragma clang diagnostic ignored "-Wobjc-designated-initializers"
+/* NSTableView's implementation is split in two files: the public methods which are in this category are declared in
+   NSTableView.h, and the primary @implementation (NSTableView.m) does not have them */
+#pragma clang diagnostic ignored "-Wobjc-protocol-method-implementation"
+
+/* The rows which have views above and below the rows which show */
+#define CR_TABLE_SPARE_ROWS 4
+#define CR_TABLE_SIDEBAR_INSET 10.0
+#define CR_TABLE_SIDEBAR_RADIUS 8.0
+/* The views kept for reuse, of each identifier, and rows */
+#define CR_TABLE_QUEUE_LIMIT 120
+
+/* The characters of the function keys (AppKit's NSUpArrowFunctionKey and the others) */
+enum {
+    kTableKeyUp = 0xF700,
+    kTableKeyDown = 0xF701,
+    kTableKeyHome = 0xF729,
+    kTableKeyEnd = 0xF72B,
+    kTablePageUp = 0xF72C,
+    kTablePageDown = 0xF72D,
+};
+
+static NSString *const CRTableTextCellIdentifier = @"_CRTableTextCell";
+
+/* The data source and delegate methods of the editing of a table without views */
+@interface NSObject (CRTableRowEditing)
+- (void)tableView:(NSTableView *)tableView setObjectValue:(id)object forTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row;
+- (BOOL)tableView:(NSTableView *)tableView shouldEditTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row;
+@end
+
+/* The text of a cell value: the string of an attributed string, the description of any other object, "" for nil */
+static NSString *_cr_cell_value_string(id val) {
+    if (!val) return @"";
+    if ([val isKindOfClass:[NSAttributedString class]]) return [(NSAttributedString *)val string];
+    return [val description] ?: @"";
+}
+
+@implementation NSTableView (CRRows)
+
+/* --- Loading and size --- */
+
+/* AppKit loads the rows when the data source is set; here the load is done once, from the main loop (see NSTableView.m),
+   or before anything asks for what is loaded */
+- (void)_flushReload {
+    if (_reloadScheduled) [self _deferredReload];
+}
+
+- (CGFloat)_rowsTop {
+    CGFloat left, right, vertical;
+    [self _getMarginsLeft:&left right:&right vertical:&vertical];
+    return vertical + (_headerView ? CR_TABLE_HEADER_HEIGHT : 0.0);
+}
+
+- (CGFloat)_rowsBottom {
+    CGFloat left, right, vertical;
+    [self _getMarginsLeft:&left right:&right vertical:&vertical];
+    return vertical;
+}
+
+- (NSRect)_frameOfRow:(NSInteger)row {
+    return NSMakeRect(0, [self _rowsTop] + [self _modelOffsetOfRow:row], self.frame.size.width, [self _modelHeightOfRow:row]);
+}
+
+/* The part of the table which shows */
+- (NSRect)_visibleRect {
+    NSScrollView *scroll = self.enclosingScrollView;
+    if (scroll && scroll.documentView == self) return scroll.contentView.documentVisibleRect;
+    return self.bounds;
+}
+
+- (NSSize)_idealSize {
+    NSScrollView *scroll = self.enclosingScrollView;
+    NSSize clip = scroll ? scroll.contentSize : self.frame.size;
+    CGFloat width = MAX(clip.width, [self _columnsWidth]);
+    CGFloat height = MAX([self _rowsTop] + [self _modelTotalHeight] + [self _rowsBottom], scroll ? clip.height : 0.0);
+    return NSMakeSize(width, height);
+}
+
+- (NSSize)intrinsicContentSize {
+    return NSMakeSize(MAX([self _requestWidth], 1.0), MAX([self _rowsTop] + [self _modelTotalHeight] + [self _rowsBottom], 1.0));
+}
+
+/* The table is as tall as its rows and as wide as the scroll view (or its columns) */
+- (void)_syncSize {
+    if (_syncing) return;
+    _syncing = YES;
+    NSScrollView *scroll = self.enclosingScrollView;
+    if (scroll && scroll.documentView == self) {
+        /* the columns follow the width the scroll view shows (as AppKit's column autoresizing) */
+        CGFloat visible = scroll.contentSize.width;
+        if (visible > 0.0) [self _peerVisibleWidthChanged:visible];
+    } else if (self.superview && self.frame.size.width > 0.0) {
+        /* a table which is not in a scroll view is as wide as its place gives: the columns follow */
+        [self _peerVisibleWidthChanged:self.frame.size.width];
+    }
+    NSSize size = [self _idealSize];
+    if (!NSEqualSizes(size, self.frame.size)) [self setFrameSize:size];
+    [self invalidateIntrinsicContentSize];
+    [self _positionHeader];
+    _syncing = NO;
+}
+
+- (void)_positionHeader {
+    if (!_headerView) return;
+    NSRect visible = [self _visibleRect];
+    NSRect frame = NSMakeRect(0, MAX(visible.origin.y, 0.0), self.frame.size.width, CR_TABLE_HEADER_HEIGHT);
+    if (!NSEqualRects(_headerView.frame, frame)) _headerView.frame = frame;
+}
+
+/* The rows are other: the size, the rows with views, the picture */
+- (void)_contentChanged {
+    [self _recycleAllRows];
+    _rowsStale = YES;
+    [self _syncSize];
+    [self setNeedsDisplay:YES];
+    [self _scheduleUpdate];
+}
+
+- (void)_scheduleUpdate {
+    if (_updateScheduled) return;
+    _updateScheduled = YES;
+    __weak NSTableView *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSTableView *strongSelf = weakSelf;
+        if (strongSelf) [strongSelf _updateRows];
+    });
+}
+
+/* The cells of the rows which have views are placed again (the widths of the columns changed) */
+- (void)_reframeCells {
+    for (_CRLiveRow *live in _live) {
+        NSTableRowView *view = live->view;
+        for (NSUInteger i = 0; i < view->_cells.count; i++) {
+            view->_cells[i].frame = [self _cellFrameForColumn:view->_cellColumns[i].unsignedIntegerValue row:live->row];
+        }
+    }
+}
+
+/* The widths of the columns changed: the cells of the rows which have views follow */
+- (void)_columnLayoutChanged {
+    [self _syncSize];
+    [self _reframeCells];
+    [_headerView setNeedsDisplay:YES];
+    [self setNeedsDisplay:YES];
+}
+
+/* --- Rows which have views --- */
+
+- (void)_recycleCell:(NSView *)cell {
+    [cell removeFromSuperview];
+    NSString *identifier = cell.identifier;
+    if (!identifier.length) return;
+    NSMutableArray *queue = _cellQueue[identifier];
+    if (!queue) {
+        queue = [NSMutableArray array];
+        _cellQueue[identifier] = queue;
+    }
+    if (queue.count < CR_TABLE_QUEUE_LIMIT) [queue addObject:cell];
+}
+
+- (void)_recycleLive:(_CRLiveRow *)live {
+    for (NSView *cell in [live->view _takeCells]) [self _recycleCell:cell];
+    [live->view removeFromSuperview];
+    if (live->ownView && _rowQueue.count < CR_TABLE_QUEUE_LIMIT) {
+        live->view.selected = NO;
+        live->view.emphasized = NO;
+        [_rowQueue addObject:live->view];
+    }
+    live->view = nil;
+}
+
+- (void)_recycleAllRows {
+    for (_CRLiveRow *live in _live) [self _recycleLive:live];
+    [_live removeAllObjects];
+    _liveFirst = 0;
+    _rowsStale = YES;
+}
+
+- (NSView *)makeViewWithIdentifier:(NSString *)identifier owner:(id)owner {
+    (void)owner;
+    NSMutableArray<NSView *> *queue = _cellQueue[identifier];
+    NSView *view = queue.lastObject;
+    if (view) [queue removeLastObject];
+    return view;
+}
+
+- (BOOL)_isEmphasized {
+    NSWindow *window = self.window;
+    if (!window || !window.keyWindow || _resigning) return NO;
+    for (NSResponder *responder = window.firstResponder; responder;
+         responder = [responder isKindOfClass:[NSView class]] ? ((NSView *)responder).superview : nil) {
+        if (responder == self) return YES;
+    }
+    return NO;
+}
+
+- (BOOL)_hasViewDelegate {
+    id delegate = self.delegate;
+    return delegate && [delegate respondsToSelector:@selector(tableView:viewForTableColumn:row:)];
+}
+
+/* The field of a cell: the cell itself or the text field of a cell view */
+- (NSTextField *)_textFieldOfCell:(NSView *)cell {
+    if ([cell isKindOfClass:[NSTextField class]]) return (NSTextField *)cell;
+    if ([cell isKindOfClass:[NSTableCellView class]]) return ((NSTableCellView *)cell).textField;
+    return nil;
+}
+
+/* The cell of a table without views (or of a column the delegate has no view for): a text */
+- (NSView *)_makeCellViewForColumn:(NSTableColumn *)column row:(NSInteger)row {
+    id delegate = self.delegate;
+    if ([self _hasViewDelegate]) return [delegate tableView:self viewForTableColumn:column row:row];
+    id source = self.dataSource;
+    id value = nil;
+    if ([source respondsToSelector:@selector(tableView:objectValueForTableColumn:row:)]) {
+        value = [source tableView:self objectValueForTableColumn:column row:row];
+    }
+    BOOL editable = column && column.editable && [source respondsToSelector:@selector(tableView:setObjectValue:forTableColumn:row:)];
+    if (editable && [delegate respondsToSelector:@selector(tableView:shouldEditTableColumn:row:)]) {
+        editable = [delegate tableView:self shouldEditTableColumn:column row:row];
+    }
+    NSTextField *field;
+    if (editable) {
+        /* a plain field, edited as AppKit does: a click on the field of the selected row, or Return */
+        field = [[NSTextField alloc] initWithFrame:NSZeroRect];
+        field.bezeled = NO;
+        field.drawsBackground = NO;
+        field.editable = YES;
+        field.target = self;
+        field.action = @selector(_cellFieldEdited:);
+        field.delegate = (id)self;
+    } else {
+        field = (NSTextField *)[self makeViewWithIdentifier:CRTableTextCellIdentifier owner:self];
+        if (!field) {
+            field = [NSTextField labelWithString:@""];
+            field.identifier = CRTableTextCellIdentifier;
+        }
+    }
+    field.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSFont *dataFont = nil;
+    if (column.dataCell && [column.dataCell respondsToSelector:@selector(font)]) dataFont = [column.dataCell font];
+    if (dataFont) field.font = dataFont;
+    if ([value isKindOfClass:[NSAttributedString class]]) {
+        field.attributedStringValue = value;
+    } else {
+        field.stringValue = _cr_cell_value_string(value);
+    }
+    return field;
+}
+
+/* An edited cell of a table without views: the new text goes to the data source */
+- (void)_cellFieldEdited:(NSTextField *)field {
+    NSInteger row = [self rowForView:field];
+    NSInteger c = -1;
+    for (_CRLiveRow *live in _live) {
+        if (live->row != row) continue;
+        for (NSUInteger i = 0; i < live->view->_cells.count; i++) {
+            if (live->view->_cells[i] == field) c = live->view->_cellColumns[i].integerValue;
+        }
+    }
+    if (row < 0 || c < 0 || (NSUInteger)c >= _columns.count) return;
+    id source = self.dataSource;
+    NSTableColumn *column = _columns[(NSUInteger)c];
+    if (![source respondsToSelector:@selector(tableView:setObjectValue:forTableColumn:row:)] ||
+        row >= [source numberOfRowsInTableView:self]) {
+        return;
+    }
+    /* as AppKit: a value which was not changed is not set (Return sends the action for one too) */
+    if ([source respondsToSelector:@selector(tableView:objectValueForTableColumn:row:)] &&
+        [[field stringValue] isEqualToString:_cr_cell_value_string(
+            [source tableView:self objectValueForTableColumn:column row:row])]) {
+        return;
+    }
+    [source tableView:self setObjectValue:[field stringValue] forTableColumn:column row:row];
+}
+
+- (void)controlTextDidEndEditing:(NSNotification *)notification {
+    id object = notification.object;
+    if ([object isKindOfClass:[NSTextField class]] && ((NSTextField *)object).action == @selector(_cellFieldEdited:)) {
+        [self _cellFieldEdited:object];
+    }
+}
+
+/* The row of a node: its row view, with its cell views (not yet in the table when `attach` is NO) */
+- (_CRLiveRow *)_makeLiveForRow:(NSInteger)row attach:(BOOL)attach {
+    _CRLiveRow *live = [[_CRLiveRow alloc] init];
+    live->row = row;
+    NSTableRowView *rowView = [self _delegateRowViewForRow:row];
+    if (rowView) {
+        live->ownView = NO;
+    } else {
+        rowView = _rowQueue.lastObject;
+        if (rowView) {
+            [_rowQueue removeLastObject];
+        } else {
+            rowView = [[NSTableRowView alloc] initWithFrame:NSZeroRect];
+        }
+        live->ownView = YES;
+    }
+    live->view = rowView;
+    rowView->_row = row;
+    CGFloat y = [self _rowsTop] + [self _modelOffsetOfRow:row];
+    rowView.frame = NSMakeRect(0, y, self.frame.size.width, [self _modelHeightOfRow:row]);
+    rowView.selected = [self _modelRowSelected:row];
+    rowView.emphasized = _emphasizedNow;
+    if (attach) {
+        if (_headerView) [self addSubview:rowView positioned:NSWindowBelow relativeTo:_headerView];
+        else [self addSubview:rowView];
+    }
+    NSUInteger columns = MAX(_columns.count, (NSUInteger)1);
+    for (NSUInteger i = 0; i < columns; i++) {
+        NSTableColumn *column = _columns.count ? _columns[i] : nil;
+        if (column.hidden) continue;
+        NSView *cell = [self _makeCellViewForColumn:column row:row];
+        if (!cell) continue;
+        [self _styleCell:cell ofRow:row];
+        cell.frame = [self _cellFrameForColumn:i row:row];
+        [rowView _addCell:cell column:i];
+    }
+    return live;
+}
+
+/* Makes the views of the rows which show, and a few more, and takes away the others */
+- (void)_updateRows {
+    _updateScheduled = NO;
+    [self _flushReload];
+    if (!_loaded) return;
+    [self _syncSize];
+    [self _updateEmphasis];
+
+    NSInteger count = [self _modelRowCount];
+    NSRect visible = [self _visibleRect];
+    CGFloat top = [self _rowsTop];
+    CGFloat spare = CR_TABLE_SPARE_ROWS * MAX(self.rowHeight, 16.0);
+    CGFloat from = MAX(visible.origin.y - spare - top, 0.0);
+    CGFloat to = NSMaxY(visible) + spare - top;
+
+    NSInteger firstRow = count > 0 ? [self _modelRowAtOffset:from] : -1;
+    if (firstRow < 0) {
+        [self _recycleAllRows];
+        _rowsStale = NO;
+        return;
+    }
+    NSInteger last = [self _modelRowAtOffset:to];
+    NSInteger end = last < 0 ? count : MIN(last + 1, count);
+    if (end <= firstRow) end = firstRow + 1;
+
+    if (_rowsStale || _live.count == 0 || _liveFirst > end || _liveFirst + (NSInteger)_live.count < firstRow) {
+        [self _recycleAllRows];
+        for (NSInteger row = firstRow; row < end; row++) [_live addObject:[self _makeLiveForRow:row attach:YES]];
+        _liveFirst = firstRow;
+        _rowsStale = NO;
+        return;
+    }
+
+    /* rows which scrolled out of the range */
+    while (_live.count > 0 && _liveFirst < firstRow) {
+        [self _recycleLive:_live[0]];
+        [_live removeObjectAtIndex:0];
+        _liveFirst++;
+    }
+    while (_live.count > 0 && _liveFirst + (NSInteger)_live.count > end) {
+        [self _recycleLive:_live.lastObject];
+        [_live removeLastObject];
+    }
+    if (_live.count == 0) _liveFirst = firstRow;
+    /* rows which scrolled in above */
+    if (_liveFirst > firstRow) {
+        NSMutableArray<_CRLiveRow *> *above = [NSMutableArray array];
+        for (NSInteger row = firstRow; row < _liveFirst; row++) [above addObject:[self _makeLiveForRow:row attach:YES]];
+        [above addObjectsFromArray:_live];
+        _live = above;
+        _liveFirst = firstRow;
+    }
+    /* and below */
+    for (NSInteger row = _liveFirst + (NSInteger)_live.count; row < end; row++) {
+        [_live addObject:[self _makeLiveForRow:row attach:YES]];
+    }
+    [self _positionHeader];
+}
+
+- (id)rowViewAtRow:(NSInteger)row makeIfNecessary:(BOOL)makeIfNecessary {
+    [self _flushReload];
+    if (_rowsStale || _updateScheduled) [self _updateRows];
+    NSInteger index = row - _liveFirst;
+    if (index >= 0 && index < (NSInteger)_live.count) return _live[(NSUInteger)index]->view;
+    if (makeIfNecessary && row >= 0 && row < [self _modelRowCount]) {
+        /* a row outside of what shows: made for the caller, not kept */
+        return [self _makeLiveForRow:row attach:NO]->view;
+    }
+    return nil;
+}
+
+- (NSView *)viewAtColumn:(NSInteger)column row:(NSInteger)row makeIfNecessary:(BOOL)makeIfNecessary {
+    NSTableRowView *view = [self rowViewAtRow:row makeIfNecessary:makeIfNecessary];
+    return [view viewAtColumn:column];
+}
+
+- (NSInteger)rowForView:(NSView *)view {
+    [self _flushReload];
+    if (_rowsStale || _updateScheduled) [self _updateRows];
+    for (NSView *up = view; up; up = up.superview) {
+        for (_CRLiveRow *live in _live) {
+            if (live->view == up) return live->row;
+        }
+    }
+    return -1;
+}
+
+- (NSInteger)columnForView:(NSView *)view {
+    [self rowForView:view];
+    for (NSView *up = view; up; up = up.superview) {
+        NSView *parent = up.superview;
+        if (![parent isKindOfClass:[NSTableRowView class]]) continue;
+        NSTableRowView *row = (NSTableRowView *)parent;
+        for (NSUInteger i = 0; i < row->_cells.count; i++) {
+            if (row->_cells[i] == up) return row->_cellColumns[i].integerValue;
+        }
+    }
+    return -1;
+}
+
+- (NSInteger)rowAtPoint:(NSPoint)point {
+    [self _flushReload];
+    return [self _modelRowAtOffset:point.y - [self _rowsTop]];
+}
+
+- (NSInteger)_columnAtX:(CGFloat)x {
+    for (NSUInteger i = 0; i < _columns.count; i++) {
+        if (_columns[i].hidden) continue;
+        CGFloat left = [self _xOfColumn:i];
+        CGFloat half = self.intercellSpacing.width / 2.0;
+        if (x >= left - half && x < left + _columns[i].width + half) {
+            return (NSInteger)i;
+        }
+    }
+    return -1;
+}
+
+- (void)scrollRowToVisible:(NSInteger)row {
+    [self _flushReload];
+    if (row < 0 || row >= [self _modelRowCount]) return;
+    NSRect rowFrame = [self _frameOfRow:row];
+    NSRect visible = [self _visibleRect];
+    CGFloat y = visible.origin.y;
+    CGFloat headerHeight = _headerView ? CR_TABLE_HEADER_HEIGHT : 0.0;
+    if (rowFrame.origin.y < y + headerHeight) {
+        y = rowFrame.origin.y - [self _rowsTop]; /* (a row is not left under the header) */
+    } else if (NSMaxY(rowFrame) > NSMaxY(visible)) {
+        y = NSMaxY(rowFrame) - visible.size.height;
+    } else {
+        return;
+    }
+    [self scrollPoint:NSMakePoint(visible.origin.x, MAX(y, 0.0))];
+}
+
+/* --- Selection --- */
+
+- (void)_refreshSelectionOfRows {
+    for (_CRLiveRow *live in _live) live->view.selected = [self _modelRowSelected:live->row];
+    [self setNeedsDisplay:YES];
+}
+
+/* What a click on a row selects, with shift (from the anchor) and command or control (toggle) as AppKit does it */
+- (void)_userSelectRowsForClick:(NSInteger)row modifiers:(NSEventModifierFlags)modifiers {
+    NSMutableIndexSet *proposed = [NSMutableIndexSet indexSet];
+    BOOL multiple = self.allowsMultipleSelection;
+    NSInteger anchor = [self _anchorRowValue];
+    BOOL toggle = (modifiers & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) != 0;
+    BOOL selected = [self _modelRowSelected:row];
+    if (multiple && (modifiers & NSEventModifierFlagShift) && anchor >= 0) {
+        NSInteger lo = MIN(anchor, row), hi = MAX(anchor, row);
+        [proposed addIndexesInRange:NSMakeRange((NSUInteger)lo, (NSUInteger)(hi - lo + 1))];
+    } else if (multiple && toggle) {
+        NSIndexSet *current = [self selectedRowIndexes];
+        for (NSUInteger i = current.firstIndex; i != (NSUInteger)NSNotFound; i = [current indexGreaterThanIndex:i]) {
+            if ((NSInteger)i != row) [proposed addIndex:i];
+        }
+        if (!selected) [proposed addIndex:(NSUInteger)row];
+        [self _setAnchorRowValue:row];
+    } else if (!multiple && toggle && selected) {
+        if (!self.allowsEmptySelection) return;
+        [self _setAnchorRowValue:row];
+    } else {
+        [proposed addIndex:(NSUInteger)row];
+        [self _setAnchorRowValue:row];
+    }
+    NSIndexSet *rows = [self _delegateSelectionForProposed:proposed];
+    [self _applySelectionRows:rows extend:NO];
+}
+
+/* --- Emphasis (the selection of the table which has the focus is in the accent colour) --- */
+
+- (void)_updateEmphasis {
+    BOOL now = [self _isEmphasized];
+    if (now == _emphasizedNow) return;
+    _emphasizedNow = now;
+    for (_CRLiveRow *live in _live) live->view.emphasized = now;
+    [self setNeedsDisplay:YES];
+}
+
+- (BOOL)becomeFirstResponder {
+    BOOL ok = [super becomeFirstResponder];
+    [self _updateEmphasis];
+    return ok;
+}
+
+- (BOOL)resignFirstResponder {
+    BOOL ok = [super resignFirstResponder];
+    if (ok) { /* (the window still lists this view as the first responder at this moment) */
+        _resigning = YES;
+        [self _updateEmphasis];
+        _resigning = NO;
+    }
+    return ok;
+}
+
+- (void)_windowKeyChanged:(NSNotification *)notification {
+    (void)notification;
+    [self _updateEmphasis];
+}
+
+/* The focus moved into or out of a cell of the table: the selection looks the same as with the table's own focus */
+- (void)_windowFocusMayHaveChanged {
+    [self _updateEmphasis];
+}
+
+/* --- Scrolling and size --- */
+
+- (void)_scrolled:(NSNotification *)notification {
+    (void)notification;
+    [self _updateRows];
+    [self _positionHeader];
+}
+
+- (void)_scrollViewResized:(NSNotification *)notification {
+    (void)notification;
+    [self _syncSize]; /* the columns follow the width which shows */
+    [self _scheduleUpdate];
+}
+
+- (void)_observeScrollView {
+    NSScrollView *scroll = self.enclosingScrollView;
+    if (scroll == _observedScroll) return;
+    if (_observedClip) [NSNotificationCenter.defaultCenter removeObserver:self name:NSViewBoundsDidChangeNotification object:_observedClip];
+    if (_observedScroll) [NSNotificationCenter.defaultCenter removeObserver:self name:NSViewFrameDidChangeNotification object:_observedScroll];
+    _observedScroll = scroll;
+    _observedClip = scroll.contentView;
+    if (scroll) {
+        scroll.contentView.postsBoundsChangedNotifications = YES;
+        scroll.postsFrameChangedNotifications = YES;
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(_scrolled:)
+                                                   name:NSViewBoundsDidChangeNotification object:scroll.contentView];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(_scrollViewResized:)
+                                                   name:NSViewFrameDidChangeNotification object:scroll];
+    }
+}
+
+- (void)viewDidMoveToSuperview {
+    [super viewDidMoveToSuperview];
+    [self _observeScrollView];
+    [self _scheduleUpdate];
+}
+
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    [self _observeScrollView];
+    NSWindow *window = self.window;
+    if (_observedWindow) {
+        [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidBecomeKeyNotification object:_observedWindow];
+        [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidResignKeyNotification object:_observedWindow];
+    }
+    _observedWindow = window;
+    if (window) {
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(_windowKeyChanged:)
+                                                   name:NSWindowDidBecomeKeyNotification object:window];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(_windowKeyChanged:)
+                                                   name:NSWindowDidResignKeyNotification object:window];
+    }
+    [self _scheduleUpdate];
+}
+
+- (void)setFrameSize:(NSSize)newSize {
+    [super setFrameSize:newSize];
+    for (_CRLiveRow *live in _live) {
+        NSRect frame = live->view.frame;
+        frame.size.width = newSize.width;
+        live->view.frame = frame;
+    }
+    [self _positionHeader];
+    [self setNeedsDisplay:YES];
+}
+
+/* --- Drawing --- */
+
+- (void)drawRect:(NSRect)dirtyRect {
+    NSColor *background = self.backgroundColor;
+    if (!background) background = [self _isSourceList] ? [NSColor windowBackgroundColor] : [NSColor controlBackgroundColor];
+    [background setFill];
+    NSRectFill(dirtyRect);
+    if (!_loaded) return;
+
+    BOOL emphasized = [self _isEmphasized];
+    if (emphasized != _emphasizedNow) [self _updateEmphasis]; /* (the rows show what the table shows) */
+    BOOL sourceList = [self _isSourceList];
+    CGFloat top = [self _rowsTop];
+    NSInteger count = [self _modelRowCount];
+    NSInteger row = count > 0 ? [self _modelRowAtOffset:MAX(dirtyRect.origin.y - top, 0.0)] : -1;
+    if (row < 0) {
+        [self _drawDropMark];
+        return;
+    }
+    CGFloat y = top + [self _modelOffsetOfRow:row];
+    CGFloat width = self.bounds.size.width;
+    for (; row < count && y < NSMaxY(dirtyRect); row++) {
+        CGFloat height = [self _modelHeightOfRow:row];
+        NSRect rowRect = NSMakeRect(0, y, width, height);
+        BOOL selected = [self _modelRowSelected:row];
+        if (selected) {
+            [(emphasized ? [NSColor selectedContentBackgroundColor] : [NSColor unemphasizedSelectedContentBackgroundColor]) setFill];
+            if (sourceList) {
+                NSRect pill = NSInsetRect(rowRect, CR_TABLE_SIDEBAR_INSET, 0);
+                [[NSBezierPath bezierPathWithRoundedRect:pill xRadius:CR_TABLE_SIDEBAR_RADIUS
+                                                 yRadius:CR_TABLE_SIDEBAR_RADIUS] fill];
+            } else {
+                NSRectFill(rowRect);
+            }
+        } else if (!sourceList && self.usesAlternatingRowBackgroundColors && (row & 1)) {
+            [[[NSColor labelColor] colorWithAlphaComponent:0.04] setFill];
+            NSRectFill(rowRect);
+        }
+        [self _drawDecorationsOfRow:row rect:rowRect selected:selected emphasized:emphasized];
+        y += height;
+    }
+    [self _drawDropMark];
+}
+
+/* --- Events --- */
+
+/* The rows belong to the table; a control which acts on a click keeps it. Text which can be edited (or selected) takes
+   the click when its row is selected, or it is being edited: the first click on a row only selects it, as on macOS. */
+- (NSView *)hitTest:(NSPoint)point {
+    NSView *hit = [super hitTest:point];
+    if (!hit || hit == self) return hit;
+    for (NSView *up = hit; _headerView && up; up = up.superview) {
+        if (up == _headerView) return hit;
+    }
+    for (NSView *view = hit; view && view != self; view = view.superview) {
+        if (![view isKindOfClass:[NSControl class]] || [view isKindOfClass:[NSImageView class]]) continue;
+        if ([view isKindOfClass:[NSTextField class]]) {
+            NSTextField *field = (NSTextField *)view;
+            if (!field.editable && !field.selectable) continue;
+            if (self.window.firstResponder == field) return hit; /* being edited */
+            NSInteger row = [self rowForView:field];
+            /* (a click in a selection of several rows makes the row the only one, it does not edit) */
+            if (row < 0 || ![self _modelRowSelected:row] || [self selectedRowIndexes].count != 1) continue;
+        }
+        return hit;
+    }
+    return self;
+}
+
+- (void)_activateRow {
+    SEL action = self.doubleAction ? self.doubleAction : self.action;
+    if (action) [self sendAction:action to:self.target];
+}
+
+- (BOOL)_modelRowCanDragOnPress:(NSInteger)row {
+    return [self _dndHasWriters] && [self _modelRowCanDrag:row];
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    [self _flushReload];
+    [self _updateRows];
+    NSWindow *window = self.window;
+    if (window.firstResponder != self) [window makeFirstResponder:self];
+    NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+    NSInteger row = [self rowAtPoint:point];
+    _pressRowForDrag = -1;
+    _deferredClickRow = -1;
+    if (row < 0) {
+        _clickedRow = -1;
+        _clickedColumn = -1;
+        if (self.allowsEmptySelection) [self deselectAll:nil];
+        return;
+    }
+    _clickedRow = row;
+    _clickedColumn = [self _columnAtX:point.x];
+    NSEventModifierFlags modifiers = event.modifierFlags;
+    if ([self _mouseDownHandledOnRow:row point:point event:event]) return;
+    BOOL group = [self _modelRowIsGroup:row];
+    BOOL plain = (modifiers & (NSEventModifierFlagShift | NSEventModifierFlagCommand | NSEventModifierFlagControl)) == 0;
+    BOOL canDrag = [self _modelRowCanDragOnPress:row] && !group;
+    if (!group) {
+        if (plain && [self _modelRowSelected:row] && [self _modelNumberOfSelected] > 1 && canDrag) {
+            /* it may be the start of a drag of all of them: the click is done when the mouse goes up */
+            _deferredClickRow = row;
+            _deferredClickModifiers = modifiers;
+            [self _setLeadRowValue:row];
+        } else {
+            [self _userSelectRowsForClick:row modifiers:modifiers];
+        }
+    }
+    if (canDrag) {
+        _pressRowForDrag = row;
+        _pressPoint = point;
+        _pressEvent = event;
+    }
+    if (event.clickCount == 2) {
+        _deferredClickRow = -1;
+        [self _activateRow];
+    }
+}
+
+- (void)mouseDragged:(NSEvent *)event {
+    [self _pressDragMoved:event];
+}
+
+- (void)_pressDragMoved:(NSEvent *)event {
+    if (_pressRowForDrag < 0) return;
+    NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+    CGFloat dx = point.x - _pressPoint.x, dy = point.y - _pressPoint.y;
+    if (dx * dx + dy * dy < CR_TABLE_DRAG_DISTANCE * CR_TABLE_DRAG_DISTANCE) return;
+    NSInteger row = _pressRowForDrag;
+    _pressRowForDrag = -1;
+    _deferredClickRow = -1;
+    if (row >= [self _modelRowCount]) return;
+    if (![self _modelRowSelected:row]) [self _applySelectionRows:[NSIndexSet indexSetWithIndex:(NSUInteger)row] extend:NO];
+    [self _dndBeginDragForRows:[self selectedRowIndexes]];
+}
+
+- (void)mouseUp:(NSEvent *)event {
+    (void)event;
+    _pressRowForDrag = -1;
+    if (_deferredClickRow >= 0) {
+        if (_deferredClickRow < [self _modelRowCount]) [self _userSelectRowsForClick:_deferredClickRow modifiers:_deferredClickModifiers];
+        _deferredClickRow = -1;
+    }
+    _pressEvent = nil;
+    if (_clickedRow >= 0 && event.clickCount < 2) {
+        if (self.action && !self.doubleAction) [self sendAction:self.action to:self.target];
+    }
+    _clickedRow = -1;
+}
+
+- (void)rightMouseDown:(NSEvent *)event {
+    [self _flushReload];
+    NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+    NSWindow *window = self.window;
+    if (window.firstResponder != self) [window makeFirstResponder:self];
+    _clickedRow = [self rowAtPoint:point];
+    _clickedColumn = [self _columnAtX:point.x];
+    [super rightMouseDown:event];
+    _clickedRow = -1;
+    _clickedColumn = -1;
+}
+
+- (BOOL)_moveLeadByRows:(NSInteger)delta extend:(BOOL)extend {
+    NSInteger count = [self _modelRowCount];
+    if (count == 0) return NO;
+    NSInteger row = [self selectedRow];
+    NSInteger target = row < 0 ? (delta > 0 ? 0 : count - 1) : row + delta;
+    target = MAX(0, MIN(count - 1, target));
+    /* a group row is skipped */
+    NSInteger step = delta > 0 ? 1 : -1;
+    while ([self _modelRowIsGroup:target] && target + step >= 0 && target + step < count) target += step;
+    if ([self _modelRowIsGroup:target]) return YES;
+    NSInteger anchor = [self _anchorRowValue];
+    if (anchor < 0) anchor = row; /* (the anchor was hidden) */
+    NSIndexSet *proposed;
+    if (extend && self.allowsMultipleSelection && anchor >= 0) {
+        NSInteger lo = MIN(anchor, target), hi = MAX(anchor, target);
+        proposed = [NSIndexSet indexSetWithIndexesInRange:NSMakeRange((NSUInteger)lo, (NSUInteger)(hi - lo + 1))];
+    } else {
+        proposed = [NSIndexSet indexSetWithIndex:(NSUInteger)target];
+        [self _setAnchorRowValue:target];
+    }
+    [self _applySelectionRows:[self _delegateSelectionForProposed:proposed] extend:NO];
+    [self _setLeadRowValue:target];
+    [self scrollRowToVisible:target];
+    return YES;
+}
+
+- (void)_scrollByPages:(CGFloat)pages {
+    NSRect visible = [self _visibleRect];
+    CGFloat y = visible.origin.y + pages * visible.size.height;
+    y = MAX(0.0, MIN(y, self.frame.size.height - visible.size.height));
+    [self scrollPoint:NSMakePoint(visible.origin.x, y)];
+}
+
+- (void)_autoscrollForPoint:(NSPoint)point {
+    NSRect visible = [self _visibleRect];
+    CGFloat edge = 24.0;
+    if (point.y < visible.origin.y + edge) {
+        [self scrollPoint:NSMakePoint(visible.origin.x, MAX(visible.origin.y - 12.0, 0.0))];
+    } else if (point.y > NSMaxY(visible) - edge) {
+        [self scrollPoint:NSMakePoint(visible.origin.x, MIN(visible.origin.y + 12.0, MAX(self.frame.size.height - visible.size.height, 0.0)))];
+    }
+}
+
+/* The row and column of the cell which holds `view` (the view is the cell or inside it) */
+- (BOOL)_locateView:(NSView *)view row:(NSInteger *)row column:(NSInteger *)column {
+    for (NSView *v = view; v && v != self; v = v.superview) {
+        if (![v.superview isKindOfClass:[NSTableRowView class]]) continue;
+        NSTableRowView *rowView = (NSTableRowView *)v.superview;
+        for (NSUInteger i = 0; i < rowView->_cells.count; i++) {
+            if (rowView->_cells[i] != v) continue;
+            *row = rowView->_row;
+            *column = rowView->_cellColumns[i].integerValue;
+            return YES;
+        }
+    }
+    return NO;
+}
+
+- (BOOL)_locateEditedRow:(NSInteger *)row column:(NSInteger *)column {
+    NSResponder *responder = self.window.firstResponder;
+    if (![responder isKindOfClass:[NSTextField class]]) return NO;
+    return [self _locateView:(NSView *)responder row:row column:column];
+}
+
+- (BOOL)_cellField:(NSTextField *)field key:(NSInteger)kind {
+    NSInteger row = -1, column = -1;
+    if (![self _locateView:field row:&row column:&column]) return NO;
+    if (kind == 0) {
+        [field _revertEditing];
+        [self.window makeFirstResponder:self];
+        return YES;
+    }
+    /* Tab ends the edit (the field sends what it should as it loses the focus) and goes on to the next editable cell of
+       the row: it does not go on to the next row, past the last cell the table has the focus */
+    [self.window makeFirstResponder:self];
+    NSInteger step = kind == 2 ? -1 : 1;
+    for (NSInteger c = column + step; c >= 0 && c < (NSInteger)_columns.count; c += step) {
+        if (!_columns[(NSUInteger)c].hidden && [self _beginEditingColumn:c row:row select:YES]) break;
+    }
+    return YES;
+}
+
+/* The first column of a row which has a field that can be edited */
+- (NSInteger)_firstEditableColumnOfRow:(NSInteger)row {
+    NSTableRowView *view = [self rowViewAtRow:row makeIfNecessary:YES];
+    for (NSUInteger i = 0; i < view->_cells.count; i++) {
+        NSTextField *field = [self _textFieldOfCell:view->_cells[i]];
+        if (field && field.editable && field.enabled) return view->_cellColumns[i].integerValue;
+    }
+    return -1;
+}
+
+/* Starts editing the field of a cell: it gets the keyboard focus, with its text selected as asked */
+- (BOOL)_beginEditingColumn:(NSInteger)column row:(NSInteger)row select:(BOOL)select {
+    NSView *cell = [self viewAtColumn:column row:row makeIfNecessary:NO];
+    NSTextField *field = [self _textFieldOfCell:cell];
+    if (!field || !field.editable || !field.enabled || !self.window) return NO;
+    [self scrollRowToVisible:row];
+    if (![self.window makeFirstResponder:field]) return NO;
+    if (select && [field respondsToSelector:@selector(selectAll:)]) [(id)field selectAll:nil];
+    [self _updateEmphasis];
+    return YES;
+}
+
+- (void)editColumn:(NSInteger)column row:(NSInteger)row withEvent:(NSEvent *)event select:(BOOL)select {
+    (void)event;
+    [self _flushReload];
+    [self _beginEditingColumn:column row:row select:select];
+}
+
+- (void)keyDown:(NSEvent *)event {
+    NSString *characters = event.characters;
+    unichar key = characters.length ? [characters characterAtIndex:0] : 0;
+    NSEventModifierFlags modifiers = event.modifierFlags;
+    BOOL shift = (modifiers & NSEventModifierFlagShift) != 0;
+    [self _flushReload];
+    if ([self _keyDownHandled:event]) return;
+    switch (key) {
+        case kTableKeyUp:
+            if ([self _moveLeadByRows:-1 extend:shift]) return;
+            break;
+        case kTableKeyDown:
+            if ([self _moveLeadByRows:1 extend:shift]) return;
+            break;
+        case kTableKeyHome:
+            [self scrollPoint:NSMakePoint(0, 0)];
+            return;
+        case kTableKeyEnd:
+            [self scrollPoint:NSMakePoint(0, MAX(self.frame.size.height - [self _visibleRect].size.height, 0.0))];
+            return;
+        case kTablePageUp:
+            [self _scrollByPages:-0.9];
+            return;
+        case kTablePageDown:
+            [self _scrollByPages:0.9];
+            return;
+        case '\r':
+        case 3: {
+            NSInteger row = [self selectedRow];
+            if (row < 0) break; /* (the window's default button) */
+            NSInteger column = (modifiers & (NSEventModifierFlagShift | NSEventModifierFlagControl)) ? -1 : [self _firstEditableColumnOfRow:row];
+            if (column >= 0) [self _beginEditingColumn:column row:row select:YES];
+            else [self _activateRow];
+            return;
+        }
+        default:
+            break;
+    }
+    if ((modifiers & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) && (key == 'a' || key == 'A')) {
+        [self selectAll:nil];
+        return;
+    }
+    [super keyDown:event];
+}
+
+/* --- Drag and drop ---
+   Source: a press and a move on a row starts a dragging session of the table's selected rows when the data source can
+   write them (-pasteboardWriterForRow: or the legacy -writeRowsWithIndexes:...). A press on a row which is not selected
+   drags that row alone. The table is the session's source.
+   Destination: the table is a drop site for the types it registered (registerForDraggedTypes:); the drop target comes
+   from the pointer: the middle of a row is "on" it, the edges are "above" it (the lower edge: above the next row), the
+   space after the last row is above the row after it. The data source validates (it may retarget with
+   -setDropRow:dropOperation:), the answer other than None shows the feedback (a mark on the row), and a drop calls
+   -acceptDrop:. */
+
+- (void)setDraggingSourceOperationMask:(NSDragOperation)mask forLocal:(BOOL)isLocal {
+    if (isLocal) { _dragMaskLocal = mask; _dragMaskLocalSet = YES; }
+    else { _dragMaskRemote = mask; _dragMaskRemoteSet = YES; }
+}
+
+/* the hooks the outline overrides */
+- (id)_dndDataSource { return self.dataSource; }
+
+- (BOOL)_dndHasWriters {
+    id ds = [self _dndDataSource];
+    return [ds respondsToSelector:@selector(tableView:pasteboardWriterForRow:)] ||
+           [ds respondsToSelector:@selector(tableView:writeRowsWithIndexes:toPasteboard:)];
+}
+
+- (id<NSPasteboardWriting>)_dndWriterForRow:(NSInteger)row {
+    id ds = [self _dndDataSource];
+    if (![ds respondsToSelector:@selector(tableView:pasteboardWriterForRow:)]) return nil;
+    return [ds tableView:self pasteboardWriterForRow:row];
+}
+
+- (BOOL)_dndLegacyWriteRows:(NSIndexSet *)rows toPasteboard:(NSPasteboard *)pb {
+    id ds = [self _dndDataSource];
+    if (![ds respondsToSelector:@selector(tableView:writeRowsWithIndexes:toPasteboard:)]) return NO;
+    return [ds tableView:self writeRowsWithIndexes:rows toPasteboard:pb];
+}
+
+- (void)_dndSession:(NSDraggingSession *)session willBeginAtPoint:(NSPoint)p rows:(NSIndexSet *)rows {
+    id ds = [self _dndDataSource];
+    if ([ds respondsToSelector:@selector(tableView:draggingSession:willBeginAtPoint:forRowIndexes:)]) {
+        [ds tableView:self draggingSession:session willBeginAtPoint:p forRowIndexes:rows];
+    }
+}
+
+- (void)_dndSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)p operation:(NSDragOperation)op {
+    id ds = [self _dndDataSource];
+    if ([ds respondsToSelector:@selector(tableView:draggingSession:endedAtPoint:operation:)]) {
+        [ds tableView:self draggingSession:session endedAtPoint:p operation:op];
+    }
+}
+
+- (BOOL)_dndHasDropMethods {
+    id ds = [self _dndDataSource];
+    return [ds respondsToSelector:@selector(tableView:validateDrop:proposedRow:proposedDropOperation:)];
+}
+
+/* the row is the one under the pointer and f where in it (0 top, 1 bottom); row -1: the table has no rows */
+- (void)_dndProposeForRow:(NSInteger)row fraction:(CGFloat)f {
+    if (row < 0) {
+        _dropRow = 0;
+        _dropOperation = NSTableViewDropAbove;
+    } else if (f < 0.25) {
+        _dropRow = row;
+        _dropOperation = NSTableViewDropAbove;
+    } else if (f > 0.75) {
+        _dropRow = row + 1;
+        _dropOperation = NSTableViewDropAbove;
+    } else {
+        _dropRow = row;
+        _dropOperation = NSTableViewDropOn;
+    }
+}
+
+- (NSDragOperation)_dndCallValidate:(id<NSDraggingInfo>)info {
+    id ds = [self _dndDataSource];
+    if (![self _dndHasDropMethods]) return NSDragOperationNone;
+    return [ds tableView:self validateDrop:info proposedRow:_dropRow proposedDropOperation:_dropOperation];
+}
+
+- (BOOL)_dndCallAccept:(id<NSDraggingInfo>)info {
+    id ds = [self _dndDataSource];
+    if (![ds respondsToSelector:@selector(tableView:acceptDrop:row:dropOperation:)]) return NO;
+    return [ds tableView:self acceptDrop:info row:_dropRow dropOperation:_dropOperation];
+}
+
+- (void)setDropRow:(NSInteger)row dropOperation:(NSTableViewDropOperation)dropOperation {
+    _dropRow = row;
+    _dropOperation = dropOperation;
+}
+
+/* The proposal of a point of the window: the row (-1: no rows) and where in it */
+- (BOOL)_dndLocateWindowPoint:(NSPoint)wp row:(NSInteger *)row fraction:(CGFloat *)fraction {
+    if (!self.window) return NO;
+    NSPoint tp = [self convertPoint:wp fromView:nil];
+    NSInteger count = [self _modelRowCount];
+    CGFloat offset = tp.y - [self _rowsTop];
+    *row = [self _modelRowAtOffset:offset];
+    *fraction = 0.5;
+    if (*row >= 0) {
+        *fraction = (offset - [self _modelOffsetOfRow:*row]) / MAX([self _modelHeightOfRow:*row], 1.0);
+    } else if (count > 0) {
+        BOOL above = offset < 0;
+        *row = above ? 0 : count - 1;
+        *fraction = above ? 0.0 : 2.0; /* above the first row, or below the last one */
+    }
+    return YES;
+}
+
+- (void)_dndShowRow:(NSInteger)row kind:(CRTableDrop)kind {
+    BOOL had = _hlKind != CRTableDropNone;
+    _hlKind = CRTableDropNone;
+    if (kind != CRTableDropNone && self.draggingDestinationFeedbackStyle !=NSTableViewDraggingDestinationFeedbackStyleNone &&
+        (kind == CRTableDropWholeTable || (row >= 0 && row < [self _modelRowCount]))) {
+        _hlRow = row;
+        _hlKind = kind;
+    }
+    if (had || _hlKind != CRTableDropNone) [self setNeedsDisplay:YES];
+}
+
+/* the feedback of the current (retargeted) proposal */
+- (void)_dndHighlightProposal {
+    NSInteger count = [self _modelRowCount];
+    if (_dropOperation == NSTableViewDropOn) {
+        [self _dndShowRow:_dropRow kind:(_dropRow < 0 || _dropRow >= count) ? CRTableDropWholeTable : CRTableDropOnRow];
+    } else if (count == 0) {
+        [self _dndShowRow:-1 kind:CRTableDropWholeTable];
+    } else if (_dropRow >= count) {
+        [self _dndShowRow:count - 1 kind:CRTableDropBelowRow];
+    } else {
+        [self _dndShowRow:MAX(_dropRow, 0) kind:CRTableDropAboveRow];
+    }
+}
+
+- (void)_dndClear {
+    [self _dndShowRow:-1 kind:CRTableDropNone];
+    _dropValidated = NO;
+    _lastDropOp = NSDragOperationNone;
+}
+
+/* draggingEntered: and draggingUpdated:, and a drop that came without them: find the target, ask the data source */
+- (NSDragOperation)_dndUpdate:(id<NSDraggingInfo>)info {
+    NSInteger row;
+    CGFloat f;
+    _dropValidated = NO;
+    _lastDropOp = NSDragOperationNone;
+    if (![self _dndHasDropMethods] || ![self _dndLocateWindowPoint:info.draggingLocation row:&row fraction:&f]) {
+        [self _dndShowRow:-1 kind:CRTableDropNone];
+        return NSDragOperationNone;
+    }
+    [self _autoscrollForPoint:[self convertPoint:info.draggingLocation fromView:nil]];
+    [self _dndProposeForRow:row fraction:f];
+    NSDragOperation op = [self _dndCallValidate:info];
+    _lastDropOp = op;
+    if (op == NSDragOperationNone) {
+        [self _dndShowRow:-1 kind:CRTableDropNone];
+        return op;
+    }
+    _dropValidated = YES;
+    [self _dndHighlightProposal];
+    return op;
+}
+
+/* The items of the writers of the rows, each with the frame and the picture of its row */
+- (NSArray<NSDraggingItem *> *)_dndItemsForRows:(NSIndexSet *)rows {
+    NSMutableArray<NSDraggingItem *> *items = [NSMutableArray array];
+    if (rows.count == 0 || ![self _dndHasWriters]) return items;
+    for (NSUInteger r = rows.firstIndex; r != (NSUInteger)NSNotFound; r = [rows indexGreaterThanIndex:r]) {
+        id<NSPasteboardWriting> w = [self _dndWriterForRow:(NSInteger)r];
+        if (!w) continue;
+        NSDraggingItem *di = [[NSDraggingItem alloc] initWithPasteboardWriter:w];
+        NSRect frame = [self _frameOfRow:(NSInteger)r];
+        NSImage *picture = nil;
+        NSInteger index = (NSInteger)r - _liveFirst;
+        if (index >= 0 && index < (NSInteger)_live.count) {
+            NSView *rowView = _live[(NSUInteger)index]->view;
+            NSBitmapImageRep *rep = [rowView bitmapImageRepForCachingDisplayInRect:rowView.bounds];
+            if (rep) {
+                [rowView cacheDisplayInRect:rowView.bounds toBitmapImageRep:rep];
+                picture = [[NSImage alloc] initWithSize:rowView.bounds.size];
+                [picture addRepresentation:rep];
+            }
+        }
+        [di setDraggingFrame:NSMakeRect(frame.origin.x, frame.origin.y, MIN(frame.size.width, 360.0), frame.size.height)
+                    contents:picture];
+        [items addObject:di];
+    }
+    return items;
+}
+
+/* Starts the drag of the rows: the writers' items (or what the legacy method put on the pasteboard) are on the drag
+   pasteboard. Returns the session (nil: nothing to drag). */
+- (NSDraggingSession *)_dndBeginDragForRows:(NSIndexSet *)rows {
+    if (rows.count == 0 || ![self _dndHasWriters]) return nil;
+    NSArray<NSDraggingItem *> *items = [self _dndItemsForRows:rows];
+    NSDraggingSession *session = nil;
+    if (items.count > 0) {
+        session = [self beginDraggingSessionWithItems:items event:(NSEvent * _Nonnull)_pressEvent source:self];
+    } else {
+        /* the legacy way: the data source puts the rows on the drag pasteboard itself */
+        session = [[NSDraggingSession alloc] init];
+        [session.draggingPasteboard clearContents];
+        if (![self _dndLegacyWriteRows:rows toPasteboard:session.draggingPasteboard]) return nil;
+        session.draggingSource = self;
+        [self _startDragForSession:session source:self items:@[] event:_pressEvent];
+    }
+    [self _dndSession:session willBeginAtPoint:[NSEvent mouseLocation] rows:rows];
+    return session;
+}
+
+@end

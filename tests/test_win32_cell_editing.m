@@ -266,12 +266,14 @@ static void wait_double_click(void) {
 
 static void test_cell_edit_start_and_return(void) {
     Fixture f = make(YES);
-    /* until it is edited a cell is painted text */
-    ASSERT_TRUE(!IsWindowVisible(native_of(field_at(f, 0, 0))));
+    ASSERT_EQ(f.table.editedRow, -1);
+    ASSERT_EQ(f.table.editedColumn, -1);
     [f.table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
     [f.table editColumn:0 row:0 withEvent:nil select:YES];
     pump();
     ASSERT_TRUE(editing(f, 0, 0));
+    ASSERT_EQ(f.table.editedRow, 0);
+    ASSERT_EQ(f.table.editedColumn, 0);
     int from, to;
     selection_of(editor(f)->hwnd, &from, &to);
     ASSERT_EQ(from, 0);
@@ -347,21 +349,37 @@ static void test_cell_edit_tab(void) {
     [f.window close];
 }
 
-static void test_cell_edit_double_click(void) {
+/* As on macOS: the first click selects the row, a click on an editable cell of the selected row edits it, a click
+   elsewhere ends the edit, and the cell of a row which is not selected cannot be edited with the mouse */
+static void test_cell_edit_click_sequence(void) {
     Fixture f = make(YES);
     click_cell(f, 0, 1, NO);
-    wait_double_click(); /* a single click on a row which was not selected only selects it */
-    ASSERT_TRUE(!editor(f));
+    wait_double_click();
     ASSERT_EQ(f.table.selectedRow, 1);
+    ASSERT_TRUE(!editor(f)); /* the click on a row which was not selected only selects it */
+    ASSERT_EQ(f.table.editedRow, -1);
+    /* another row, the same: even a cell which can be edited is not edited by the click which selects its row */
     click_cell(f, 1, 2, NO);
-    click_cell(f, 1, 2, YES);
+    wait_double_click();
+    ASSERT_EQ(f.table.selectedRow, 2);
+    ASSERT_TRUE(!editor(f));
+    /* the second click, in a cell of the selected row which can be edited */
+    click_cell(f, 1, 2, NO);
+    wait_double_click();
     ASSERT_TRUE(editing(f, 1, 2));
-    ASSERT_LOG(f, ""); /* no double action for a cell which is edited */
-    int from, to;
-    selection_of(editor(f)->hwnd, &from, &to);
-    ASSERT_EQ(to - from, 2);
-    edit_key(f, VK_ESCAPE);
-    /* a cell which is not editable activates the row */
+    ASSERT_EQ(f.table.editedRow, 2);
+    ASSERT_EQ(f.table.editedColumn, 1);
+    ASSERT_LOG(f, ""); /* no action for a cell which was only entered */
+    /* a click on another row ends the edit and selects that row, without editing it */
+    click_cell(f, 0, 0, NO);
+    wait_double_click();
+    ASSERT_TRUE(!editor(f));
+    ASSERT_EQ(f.table.editedRow, -1);
+    ASSERT_EQ(f.table.selectedRow, 0);
+    /* a cell which cannot be edited is not edited by a click on the selected row, a double click activates the row */
+    click_cell(f, 2, 0, NO);
+    wait_double_click();
+    ASSERT_TRUE(!editor(f));
     click_cell(f, 2, 0, NO);
     click_cell(f, 2, 0, YES);
     ASSERT_TRUE(!editor(f));
@@ -369,14 +387,25 @@ static void test_cell_edit_double_click(void) {
     [f.window close];
 }
 
-static void test_cell_edit_click_on_selected_row(void) {
+/* Typing in a cell and clicking outside of it ends the edit and sends what was typed */
+static void test_cell_edit_click_outside_ends_edit(void) {
     Fixture f = make(YES);
     click_cell(f, 0, 1, NO);
     wait_double_click();
     click_cell(f, 0, 1, NO);
-    ASSERT_TRUE(!editor(f)); /* it may be the first half of a double click */
     wait_double_click();
     ASSERT_TRUE(editing(f, 0, 1));
+    type(f, L"q");
+    /* in the cell which is edited: the caret moves (the click is the EDIT's own), the edit goes on */
+    PostMessageW(editor(f)->hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(10, 5));
+    PostMessageW(editor(f)->hwnd, WM_LBUTTONUP, 0, MAKELPARAM(10, 5));
+    pump();
+    wait_double_click();
+    ASSERT_TRUE(editing(f, 0, 1));
+    click_cell(f, 1, 2, NO);
+    wait_double_click();
+    ASSERT_TRUE(!editor(f));
+    ASSERT_LOG(f, "begin, end q, action q");
     [f.window close];
 }
 
@@ -424,7 +453,7 @@ static void test_cell_edit_kept_in_another_window(void) {
     [other makeKeyAndOrderFront:nil];
     pump();
     ASSERT_LOG(f, "begin");
-    ASSERT_TRUE(field_at(f, 0, 0)->_cellEditing);
+    ASSERT_EQ(f.table.editedRow, 0);
     [other close];
     [f.window makeKeyAndOrderFront:nil];
     pump();
@@ -574,8 +603,8 @@ void run_win32_cell_editing_tests(void) {
     RUN_TEST(test_cell_edit_escape);
     RUN_TEST(test_cell_edit_return_and_default_button);
     RUN_TEST(test_cell_edit_tab);
-    RUN_TEST(test_cell_edit_double_click);
-    RUN_TEST(test_cell_edit_click_on_selected_row);
+    RUN_TEST(test_cell_edit_click_sequence);
+    RUN_TEST(test_cell_edit_click_outside_ends_edit);
     RUN_TEST(test_cell_edit_return_on_row);
     RUN_TEST(test_cell_edit_focus_loss);
     RUN_TEST(test_cell_edit_kept_in_another_window);

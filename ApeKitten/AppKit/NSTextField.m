@@ -6,6 +6,7 @@
 /* NSTextField (labels, editable fields, table cells) and its kinds: secure, search, combo box */
 
 #import "_CRControls.h"
+#import "_CRTables.h"
 #import <objc/runtime.h>
 #import <stdio.h>
 #import <string.h>
@@ -123,81 +124,86 @@ BOOL _CRIsEditAction(SEL action) {
     if (!self.window) [self becomeFirstResponder];
 }
 
-/* losing the keyboard focus ends editing */
+/* The table the field is a cell of (the field is in a row view of it), nil: none */
+- (NSTableView *)_cellTable {
+    for (NSView *v = self.superview; v; v = v.superview) {
+        if ([v isKindOfClass:[NSTableRowView class]]) {
+            return [v.superview isKindOfClass:[NSTableView class]] ? (NSTableView *)v.superview : nil;
+        }
+    }
+    return nil;
+}
+
+- (void)_cellTableChanged {
+    NSTableView *table = [self _cellTable];
+    if (_peer && !_isLabel) _crb_view_set_keeps_return(_peer, table != nil && _editable);
+    /* the table keeps Return too (it edits the row's first editable cell) */
+    if (table && _editable && [table _peer]) _crb_view_set_keeps_return([table _peer], YES);
+    [self _updateEntryLook];
+}
+
+/* A field which is a cell is text until it is edited */
+- (BOOL)becomeFirstResponder {
+    if (!_isLabel && !_cellFocused && [self _cellTable]) {
+        _cellFocused = YES;
+        [self _updateEntryLook];
+    }
+    BOOL ok = [super becomeFirstResponder];
+    if (!ok && _cellFocused) {
+        _cellFocused = NO;
+        [self _updateEntryLook];
+    }
+    return ok;
+}
+
+- (BOOL)resignFirstResponder {
+    BOOL ok = [super resignFirstResponder];
+    if (ok && _cellFocused) {
+        _cellFocused = NO;
+        [self _updateEntryLook];
+    }
+    return ok;
+}
+
+/* The first click on a cell which is not edited yet reaches the field only when its row is selected (the table sees to
+   that): it starts the edit, with the text selected */
+- (void)mouseDown:(NSEvent *)event {
+    NSTableView *table = [self _cellTable];
+    if (table && (event.modifierFlags & (NSEventModifierFlagShift | NSEventModifierFlagCommand | NSEventModifierFlagControl))) {
+        [table mouseDown:event]; /* a click which changes the selection is the table's, not an edit */
+        return;
+    }
+    if (!_isLabel && _editable && self.enabled && table && self.window.firstResponder != self) {
+        if ([self.window makeFirstResponder:self]) {
+            [self selectAll:nil];
+            return;
+        }
+    }
+    [super mouseDown:event];
+}
+
+/* losing the keyboard focus ends editing; in a cell of a table the action goes out when the text changed */
 - (void)_peerUnfocused {
+    BOOL changed = _textEditingBegun && _focusText && ![[self stringValue] isEqualToString:_focusText];
     [self _textEndedEditing];
-    [self _endCellEditing];
+    if (changed && !_isLabel && [self _cellTable]) [self _sendFieldAction];
     if (!self.window) [self resignFirstResponder];
 }
 
-- (void)_cellReturnPressed {
-    /* Return already sent the action (-_sendFieldAction): the end of editing has nothing left to send */
-    if (_cellEditing) _cellOriginal = [self stringValue];
-    [self _endCellEditing];
+- (void)_returnPressed {
+    NSTableView *table = [self _cellTable];
+    /* the table has the focus again (as AppKit's does after Return ends the edit of a cell) */
+    if (table && self.window.firstResponder == self) [self.window makeFirstResponder:table];
 }
 
-/* The field is shown: whether it is a cell of a table. Table cells (plain fields in a list row) are edited as on macOS:
-   a click on the text of a row that was already selected, or Return on the selected row, starts editing; Return, Escape
-   or leaving the field ends it. Before that the field is inert text and a click just selects the row. */
-- (void)_cellMapped {
-    if (_isLabel || !_peer) return;
-    BOOL plain = !_bordered && (!_bezeled || !_drawsBackground);
-    BOOL inTable = _crb_field_is_in_table(_peer);
-    BOOL cell = plain && _editable && inTable;
-    if (plain && !_editable && inTable) {
-        /* Selectable text in a table row cannot be clicked into (no caret, no focus): the click selects the row */
-        _crb_cell_set_table_text(_peer);
-        return;
-    }
-    if (cell == _cellMode) return;
-    _cellMode = cell;
-    if (!cell) {
-        _cellEditing = NO;
-        _cellPressReady = NO;
-        _crb_cell_leave(_peer, _editable);
-        return;
-    }
-    _crb_cell_enter(_peer, (__bridge void *)self);
-    [self _endCellEditing];
+- (BOOL)_tableCellKey:(NSInteger)kind {
+    NSTableView *table = [self _cellTable];
+    return table ? [table _cellField:self key:kind] : NO;
 }
 
-- (void)_beginCellEditing {
-    if (!_cellMode || _cellEditing || !_peer) return;
-    _crb_cell_will_begin(_peer, self);
-    _cellEditing = YES;
-    _cellPressReady = NO;
-    _cellOriginal = [self stringValue];
-    _crb_cell_begin(_peer);
-}
-
-/* Return and leaving the field end editing and send the action when the text changed; Escape puts the old text back */
-- (void)_endCellEditing {
-    if (!_cellMode || !_peer) return;
-    BOOL wasEditing = _cellEditing;
-    /* taking the focus away below makes the field lose it, which ends the edit again (GTK 3's focus-out is called
-       from inside gtk_window_set_focus): that second call must find nothing left to do, and not forget the text */
-    NSString *original = _cellOriginal;
-    _cellOriginal = nil;
-    _cellEditing = NO;
-    _cellPressReady = NO;
-    if (_crb_cell_end(_peer, (__bridge void *)self, wasEditing)) {
-        [self resignFirstResponder];
-    }
-    if (wasEditing && ![[self stringValue] isEqualToString:original ?: @""]) {
-        id target = self.target;
-        SEL action = self.action;
-        if (target && action) {
-            [NSApp sendAction:action to:target from:self];
-        }
-    }
-}
-
-- (void)_cancelCellEditing {
-    if (_cellEditing && _cellOriginal) {
-        [self setStringValue:_cellOriginal];
-        _textEditingBegun = NO; /* AppKit tells of no end of an edit which was cancelled */
-    }
-    [self _endCellEditing];
+- (void)_revertEditing {
+    if (_textEditingBegun && _focusText) [self setStringValue:_focusText];
+    _textEditingBegun = NO; /* AppKit tells of no end of an edit which was cancelled */
 }
 
 - (void)dealloc {
@@ -348,7 +354,7 @@ BOOL _CRIsEditAction(SEL action) {
 - (void)setEditable:(BOOL)editable {
     _editable = editable;
     if (_peer && !_isLabel) {
-        _crb_field_set_editable(_peer, editable && !(_cellMode && !_cellEditing));
+        _crb_field_set_editable(_peer, editable);
     }
     [self _updateEntryLook];
 }
@@ -360,10 +366,9 @@ BOOL _CRIsEditAction(SEL action) {
     if (!_peer || _isLabel) return;
     /* neither bezel nor border, or (the table cell idiom) no border and no background */
     BOOL plain = (!_bezeled && !_bordered) || (!_bordered && !_drawsBackground);
-    BOOL tableReadOnly = plain && !_editable && _crb_field_is_in_table(_peer);
-    BOOL inert = (plain && !_editable && !_selectable) || tableReadOnly;
-    BOOL nonEditingCell = _cellMode && !_cellEditing;
-    _crb_field_set_look(_peer, plain, inert, nonEditingCell);
+    BOOL inert = plain && !_editable && !_selectable;
+    BOOL idle = plain && !_cellFocused && [self _cellTable] != nil;
+    _crb_field_set_look(_peer, plain, inert, idle);
 }
 
 - (void)setBezeled:(BOOL)bezeled { _bezeled = bezeled; [self _updateEntryLook]; }

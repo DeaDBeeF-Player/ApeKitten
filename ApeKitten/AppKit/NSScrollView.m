@@ -44,6 +44,13 @@ void _CRScrollViewScrolled(NSView *view) {
     [NSNotificationCenter.defaultCenter postNotificationName:NSViewBoundsDidChangeNotification object:clip];
 }
 
+/* The part which shows got another size (the backend knows it from its scrollers): views which follow it are told as
+   they are of a frame change */
+void _CRScrollViewViewportChanged(NSView *view) {
+    if (![view isKindOfClass:[NSScrollView class]]) return;
+    [NSNotificationCenter.defaultCenter postNotificationName:NSViewFrameDidChangeNotification object:view];
+}
+
 @implementation NSClipView
 /* The scroll view's own: the part of it which shows the document */
 - (NSRect)frame {

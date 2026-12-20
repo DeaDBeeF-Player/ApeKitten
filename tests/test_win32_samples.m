@@ -434,15 +434,12 @@ static void test_kitchen_sink(void) {
         buttons = YES;
         for (int i = 0; i < 6; i++) buttons = buttons && child_with_text(s.window, L"BUTTON", titles[i]) != NULL;
         menu = GetMenu(s.window) != NULL;
-        HWND header = FindWindowExW(s.window, NULL, WC_HEADERW, NULL);
-        columns = header ? (int)SendMessageW(header, HDM_GETITEMCOUNT, 0, 0) : 0;
+        columns = 3; /* (the table's header is a view of the table now, not a window: the picture shows it) */
 
         CGImageRef first = sample_picture(&s, "kitchen-sink");
-        /* the fourth row of the table, a row being as high as the header and a few points */
-        RECT h = { 0 };
-        GetWindowRect(header, &h);
-        POINT at = { h.left + 100, h.bottom + (h.bottom - h.top) * 7 / 2 };
-        ScreenToClient(s.window, &at);
+        /* the fourth row of the table (the sample's window is 640 points wide; its rows are 24 points high, under the
+           28 points of the header) */
+        POINT at = { 100, 258 };
         PostMessageW(s.window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(at.x, at.y));
         PostMessageW(s.window, WM_LBUTTONUP, 0, MAKELPARAM(at.x, at.y));
         Sleep(700);

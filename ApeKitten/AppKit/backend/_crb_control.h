@@ -126,23 +126,13 @@ extern void _crb_field_set_on_emphasized(CRViewPeer peer, BOOL on);
 extern BOOL _crb_edit_validate(CRViewPeer _Nullable peer, SEL action);
 extern void _crb_edit_perform(CRViewPeer _Nullable peer, SEL action);
 
-/* --- A text field as the cell of a table. The field keeps the state (NSTextField.m); the backend starts the editing
-   the user asks for (-_beginCellEditing) and ends it (-_endCellEditing, -_cancelCellEditing). --- */
+/* --- A text field as the cell of a table. The table and the field keep the state (_CRTableRows.m, NSTextField.m): a
+   cell is an ordinary field which the backend shows as text until it is edited (_crb_field_set_look's idleCell). --- */
 
-/* The entry is in a row of a table */
-extern BOOL _crb_field_is_in_table(CRViewPeer peer);
-/* Text of a row which is never edited: the pointer and the focus go to the row */
-extern void _crb_cell_set_table_text(CRViewPeer peer);
-/* The field becomes an editable cell of its table, or stops being one */
-extern void _crb_cell_enter(CRViewPeer peer, void *field);
-extern void _crb_cell_leave(CRViewPeer peer, BOOL editable);
-/* Before the field starts to be edited: ends the editing of another one and notes this one as the edited one */
-extern void _crb_cell_will_begin(CRViewPeer peer, NSTextField *field);
-/* The entry takes the focus, with all of its text selected */
-extern void _crb_cell_begin(CRViewPeer peer);
-/* The entry is inert again. wasEditing: the focus, when it is on the entry, goes back to the table; then YES if the
-   field has to give up being the first responder. */
-extern BOOL _crb_cell_end(CRViewPeer peer, void *field, BOOL wasEditing);
+/* Return belongs to the view (a field which is a cell of a table, and the table): the window's default button does not
+   get it. The backend which has no use for it ignores the calls. */
+extern void _crb_view_set_keeps_return(CRViewPeer peer, BOOL keeps);
+extern BOOL _crb_view_keeps_return(CRViewPeer peer);
 /* The field goes away */
 extern void _crb_field_release(CRViewPeer peer, void *field);
 

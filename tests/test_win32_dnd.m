@@ -13,7 +13,6 @@
 #define COBJMACROS
 #import "../ApeKitten/AppKit/win32/_cr_win32_ui.h"
 #import "../ApeKitten/AppKit/win32/_cr_win32_drag.h"
-#import "../ApeKitten/AppKit/backend/_crb_table.h"
 #import "../ApeKitten/AppKit/backend/_crb_theme.h"
 #import "win32/clipboard_mock.h"
 #import "test_harness.h"
@@ -563,8 +562,7 @@ static NSPoint row_point(NSTableView *table, int row, double fraction) {
     int x, y;
     _CRWin32View *v = _cr_win32_view([table _peer]);
     _cr_win32_view_origin(v, &x, &y);
-    NSRect r = NSZeroRect;
-    _crb_table_row_frame([table _peer], row, &r);
+    NSRect r = [table rectOfRow:row];
     return NSMakePoint(x + 30, y + r.origin.y + r.size.height * fraction);
 }
 

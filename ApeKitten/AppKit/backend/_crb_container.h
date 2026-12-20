@@ -40,6 +40,8 @@ extern BOOL _crb_scroll_view_offset(CRViewPeer peer, NSPoint *offset);
 extern void _crb_scroll_view_scroll_to(CRViewPeer peer, NSPoint offset);
 /* For the backend: the content has been scrolled (NSScrollView.m) */
 extern void _CRScrollViewScrolled(NSView *view);
+/* The size of what shows changed (backends which report the viewport from their scrollers) */
+extern void _CRScrollViewViewportChanged(NSView *view);
 
 /* --- Split view (the peer is that of a view which places its subviews itself) --- */
 

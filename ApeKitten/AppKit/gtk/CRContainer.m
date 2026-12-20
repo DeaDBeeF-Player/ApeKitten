@@ -31,6 +31,16 @@ static void _cr_scroll_adjustment_changed(GtkAdjustment *adjustment, gpointer sc
     }
 }
 
+/* The page size of an adjustment is the size of what shows: it changes with the size of the scrolled window */
+static void _cr_scroll_page_changed(GtkAdjustment *adjustment, gpointer scrolledWindow) {
+    double page = gtk_adjustment_get_page_size(adjustment);
+    double known = (double)GPOINTER_TO_INT(g_object_get_data(G_OBJECT(adjustment), "cr-page"));
+    if ((int)page == (int)known) return;
+    g_object_set_data(G_OBJECT(adjustment), "cr-page", GINT_TO_POINTER((int)page));
+    void *view = g_object_get_data(G_OBJECT(scrolledWindow), "cr-nsview");
+    if (view) _CRScrollViewViewportChanged((__bridge NSView *)view);
+}
+
 void _crb_scroll_view_set_content(CRViewPeer peer, CRViewPeer content) {
     GtkScrolledWindow *sw = GTK_SCROLLED_WINDOW(peer);
     if (!g_object_get_data(G_OBJECT(sw), "cr-scroll-hooked")) {
@@ -40,6 +50,8 @@ void _crb_scroll_view_set_content(CRViewPeer peer, CRViewPeer content) {
                          G_CALLBACK(_cr_scroll_adjustment_changed), sw);
         g_signal_connect(gtk_scrolled_window_get_vadjustment(sw), "value-changed",
                          G_CALLBACK(_cr_scroll_adjustment_changed), sw);
+        g_signal_connect(gtk_scrolled_window_get_hadjustment(sw), "changed", G_CALLBACK(_cr_scroll_page_changed), sw);
+        g_signal_connect(gtk_scrolled_window_get_vadjustment(sw), "changed", G_CALLBACK(_cr_scroll_page_changed), sw);
     }
     _cr_gtk_set_child((GtkWidget *)peer, (GtkWidget *)content);
 }
@@ -56,9 +68,12 @@ void _crb_scroll_view_set_border(CRViewPeer peer, BOOL border) {
 
 /* (GTK's scrollers lie over the content: what shows is the view without its border) */
 BOOL _crb_scroll_view_viewport(CRViewPeer peer, NSRect *viewport) {
-    (void)peer;
-    (void)viewport;
-    return NO;
+    GtkScrolledWindow *sw = GTK_SCROLLED_WINDOW(peer);
+    double w = gtk_adjustment_get_page_size(gtk_scrolled_window_get_hadjustment(sw));
+    double h = gtk_adjustment_get_page_size(gtk_scrolled_window_get_vadjustment(sw));
+    if (w < 1.0 || h < 1.0) return NO; /* not allocated yet: the frame says */
+    *viewport = NSMakeRect(0, 0, floor(w), floor(h));
+    return YES;
 }
 
 BOOL _crb_scroll_view_offset(CRViewPeer peer, NSPoint *offset) {

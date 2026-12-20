@@ -13,7 +13,6 @@
 #ifdef _WIN32
 
 #import "../ApeKitten/AppKit/win32/_cr_win32_control.h"
-#import "../ApeKitten/AppKit/backend/_crb_table.h"
 #import "../ApeKitten/AppKit/backend/_crb_theme.h"
 #import "win32/test_png.h"
 #import "test_harness.h"
@@ -366,12 +365,7 @@ static NSTableView *new_table(CRTableOwner *owner, NSWindow *window, NSScrollVie
 
 /* The middle of a row, in window points */
 static NSPoint row_middle(NSTableView *table, int row) {
-    NSRect frame = peer_frame(peer_of(table)), r = NSZeroRect;
-    if ([table isKindOfClass:[NSOutlineView class]]) {
-        r = [table frameOfCellAtColumn:0 row:row]; /* (the outline is made of views) */
-    } else {
-        _crb_table_row_frame([table _peer], row, &r);
-    }
+    NSRect frame = peer_frame(peer_of(table)), r = [table frameOfCellAtColumn:0 row:row];
     return NSMakePoint(frame.origin.x + 30, frame.origin.y + r.origin.y + r.size.height / 2);
 }
 
@@ -389,15 +383,10 @@ static void test_table_selection(void) {
     ASSERT_EQ(table.numberOfRows, 4);
     ASSERT_EQ(table.selectedRow, -1);
 
-    HWND header = child_of_class(hwnd, WC_HEADERW);
-    ASSERT_TRUE(header != NULL && IsWindowVisible(header));
-    ASSERT_EQ((int)SendMessageW(header, HDM_GETITEMCOUNT, 0, 0), 2);
-    RECT first, second;
-    SendMessageW(header, HDM_GETITEMRECT, 0, (LPARAM)&first);
-    SendMessageW(header, HDM_GETITEMRECT, 1, (LPARAM)&second);
-    double scale = window.backingScaleFactor;
-    ASSERT_EQ(first.right, (int)(125 * scale)); /* the margin and the column, half way into the space after it */
-    ASSERT_EQ(second.right, (int)(300 * scale)); /* the last item reaches the edge */
+    /* the header is a view of the table, over its first rows: titles over the cells, 28 points tall */
+    ASSERT_TRUE(table.headerView != nil && table.headerView.superview == table);
+    ASSERT_EQ((int)table.headerView.frame.size.height, 28);
+    ASSERT_EQ((int)table.headerView.frame.size.width, 300);
 
     NSPoint at = row_middle(table, 2);
     click_at(hwnd, at.x, at.y);
@@ -414,7 +403,11 @@ static void test_table_selection(void) {
     ASSERT_EQ(table.selectedRow, 3);
     key(hwnd, VK_DOWN);
     ASSERT_EQ(table.selectedRow, 3);
-    key(hwnd, VK_HOME);
+    key(hwnd, VK_HOME); /* as AppKit, Home scrolls and does not select */
+    ASSERT_EQ(table.selectedRow, 3);
+    key(hwnd, VK_UP);
+    key(hwnd, VK_UP);
+    key(hwnd, VK_UP);
     ASSERT_EQ(table.selectedRow, 0);
     key(hwnd, VK_RETURN);
     ASSERT_EQ(owner->activations, 2);
@@ -557,14 +550,12 @@ static void test_table_cell_views(void) {
     NSWindow *window = new_window(300, 160);
     NSScrollView *scroll = nil;
     NSTableView *table = new_table(owner, window, &scroll);
-    _CRWin32View *list = peer_of(table);
-    ASSERT_EQ(_crb_table_row_count([table _peer]), 3);
-    /* the rows come before the header; each shows its row view, which holds the cells where AppKit puts them */
-    _CRWin32View *row = list->children[1];
+    ASSERT_EQ(table.numberOfRows, 3);
+    /* each row shows its row view, which holds the cells where AppKit puts them */
     NSTableRowView *rowView = [table rowViewAtRow:1 makeIfNecessary:YES];
-    ASSERT_EQ(row->children.count, 1);
-    ASSERT_TRUE(row->children[0] == peer_of(rowView));
+    ASSERT_TRUE(rowView.superview == table);
     NSTableCellView *cell = [table viewAtColumn:1 row:1 makeIfNecessary:NO];
+    ASSERT_TRUE(cell.superview == rowView);
     ASSERT_EQ(peer_of(cell)->x, 133); /* the margin, the first column and the space between */
     ASSERT_EQ(peer_of(cell)->width, 100);
     ASSERT_EQ(peer_of(cell)->height, 24);
@@ -574,7 +565,7 @@ static void test_table_cell_views(void) {
     ASSERT_EQ(image->width, 18);
     ASSERT_EQ(image->height, 18);
     ASSERT_EQ(label->x, 0);
-    ASSERT_EQ(_crb_table_row_for_view([table _peer], (__bridge CRViewPeer)label), 1);
+    ASSERT_EQ([table rowForView:cell.textField], 1);
     ASSERT_EQ([table rowForView:[rowView viewAtColumn:0]], 1);
     [window close];
 }
@@ -584,8 +575,7 @@ static int row_pixels(NSWindow *window, NSTableView *table, int row, uint32_t co
     _CRWin32View *list = peer_of(table);
     _CRWin32Window *w = _cr_win32_view_window(list);
     UpdateWindow(w->hwnd);
-    NSRect frame = peer_frame(list), r = NSZeroRect;
-    _crb_table_row_frame([table _peer], row, &r);
+    NSRect frame = peer_frame(list), r = [table rectOfRow:row];
     double scale = window.backingScaleFactor;
     int found = 0;
     for (int y = (int)((frame.origin.y + r.origin.y) * scale) + 1;
@@ -804,18 +794,13 @@ static void test_scrolling(void) {
     ASSERT_EQ(list->y, 0);
     ASSERT_TRUE(list->height > 160);
     ASSERT_TRUE(list->width < 300);
-    HWND header = child_of_class(hwnd, WC_HEADERW);
-    RECT top, now;
-    GetWindowRect(header, &top);
-
     /* the wheel: three lines a notch */
     POINT p = { 50, 80 };
     ClientToScreen(hwnd, &p);
     PostMessageW(hwnd, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), MAKELPARAM(p.x, p.y));
     pump();
     ASSERT_EQ(list->y, -54);
-    GetWindowRect(header, &now);
-    ASSERT_EQ(now.top, top.top); /* the header stays */
+    ASSERT_EQ((int)table.headerView.frame.origin.y, 54); /* the header stays at the top of what shows */
     PostMessageW(hwnd, WM_VSCROLL, SB_LINEDOWN, (LPARAM)bar);
     pump();
     ASSERT_EQ(list->y, -72);
@@ -832,8 +817,7 @@ static void test_scrolling(void) {
     [table scrollRowToVisible:0];
     ASSERT_EQ(list->y, 0);
     [table scrollRowToVisible:30];
-    NSRect r;
-    ASSERT_TRUE(_crb_table_row_frame([table _peer], 30, &r));
+    NSRect r = [table rectOfRow:30];
     ASSERT_EQ((int)(r.origin.y + r.size.height) + list->y, 160);
     /* a click after scrolling finds the row which is there */
     NSPoint at = row_middle(table, 29);

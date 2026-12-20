@@ -175,7 +175,8 @@ CORE_OBJS := \
 	$(BUILD_DIR)/NSTableView.o \
 	$(BUILD_DIR)/NSOutlineView.o \
 	$(BUILD_DIR)/_CROutlineModel.o \
-	$(BUILD_DIR)/CRTable.o \
+	$(BUILD_DIR)/_CRTableRows.o \
+	$(BUILD_DIR)/NSTableHeaderView.o \
 	$(BUILD_DIR)/NSEvent.o \
 	$(BUILD_DIR)/NSResponder.o \
 	$(BUILD_DIR)/_CREventDispatch.o \
@@ -239,7 +240,6 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_workspace.o \
 	$(BUILD_DIR)/test_about_rtf.o \
 	$(BUILD_DIR)/test_table_header.o \
-	$(BUILD_DIR)/test_table_header_sep.o \
 	$(BUILD_DIR)/test_api_gaps.o \
 	$(BUILD_DIR)/test_table_dnd.o \
 	$(BUILD_DIR)/test_table_keys.o \
@@ -672,8 +672,11 @@ $(BUILD_DIR)/NSOutlineView.o: ApeKitten/AppKit/NSOutlineView.m | $(BUILD_DIR)
 $(BUILD_DIR)/_CROutlineModel.o: ApeKitten/AppKit/_CROutlineModel.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/CRTable.o: ApeKitten/AppKit/gtk/CRTable.m | $(BUILD_DIR)
-	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+$(BUILD_DIR)/_CRTableRows.o: ApeKitten/AppKit/_CRTableRows.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSTableHeaderView.o: ApeKitten/AppKit/NSTableHeaderView.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
 
 # The shared event code: no GTK flags, so that it cannot come to depend on the toolkit
 $(BUILD_DIR)/NSEvent.o: ApeKitten/AppKit/NSEvent.m | $(BUILD_DIR)
@@ -826,9 +829,6 @@ $(BUILD_DIR)/test_view_layout.o: tests/test_view_layout.m tests/test_harness.h A
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_app_modal.o: tests/test_app_modal.m tests/test_harness.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
-	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
-
-$(BUILD_DIR)/test_table_header_sep.o: tests/test_table_header_sep.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_click_focus.o: tests/test_click_focus.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)

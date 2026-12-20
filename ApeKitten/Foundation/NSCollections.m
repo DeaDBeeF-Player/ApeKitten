@@ -822,9 +822,81 @@ static NSUInteger index_lower_bound(const NSUInteger *indices, NSUInteger count,
     }
 }
 
+- (BOOL)isEqualToIndexSet:(NSIndexSet *)indexSet {
+    if (indexSet == self) return YES;
+    if (!indexSet || indexSet->_count != _count) return NO;
+    return _count == 0 || memcmp(_indices, indexSet->_indices, _count * sizeof(NSUInteger)) == 0;
+}
+
+/* A copy which does not change when this set does: this set itself if it cannot change */
+- (id)copy {
+    if ([self class] == [NSIndexSet class]) return self;
+    NSIndexSet *copy = [[NSIndexSet alloc] init];
+    if (_count > 0) {
+        copy->_indices = (NSUInteger *)malloc(_count * sizeof(NSUInteger));
+        if (!copy->_indices) return copy;
+        memcpy(copy->_indices, _indices, _count * sizeof(NSUInteger));
+        copy->_count = copy->_capacity = _count;
+    }
+    return copy;
+}
+
+- (id)mutableCopy {
+    NSMutableIndexSet *copy = [[NSMutableIndexSet alloc] init];
+    [copy addIndexes:self];
+    return copy;
+}
+
+- (NSUInteger)countOfIndexesInRange:(NSRange)range {
+    if (range.length == 0) return 0;
+    NSUInteger from = index_lower_bound(_indices, _count, range.location);
+    NSUInteger end = range.location + range.length;
+    NSUInteger to = end < range.location ? _count : index_lower_bound(_indices, _count, end);
+    return to > from ? to - from : 0;
+}
+
 @end
 
 @implementation NSMutableIndexSet
+
+- (void)addIndexes:(NSIndexSet *)indexSet {
+    if (!indexSet || indexSet == self) return;
+    for (NSUInteger i = indexSet.firstIndex; i != (NSUInteger)NSNotFound; i = [indexSet indexGreaterThanIndex:i]) {
+        [self addIndex:i];
+    }
+}
+
+- (void)removeIndexes:(NSIndexSet *)indexSet {
+    if (!indexSet) return;
+    if (indexSet == self) {
+        [self removeAllIndexes];
+        return;
+    }
+    for (NSUInteger i = indexSet.firstIndex; i != (NSUInteger)NSNotFound; i = [indexSet indexGreaterThanIndex:i]) {
+        [self removeIndex:i];
+    }
+}
+
+- (void)removeIndexesInRange:(NSRange)range {
+    if (range.length == 0) return;
+    NSUInteger from = index_lower_bound(_indices, _count, range.location);
+    NSUInteger end = range.location + range.length;
+    NSUInteger to = end < range.location ? _count : index_lower_bound(_indices, _count, end);
+    if (to <= from) return;
+    if (to < _count) memmove(&_indices[from], &_indices[to], (_count - to) * sizeof(NSUInteger));
+    _count -= to - from;
+}
+
+- (void)shiftIndexesStartingAtIndex:(NSUInteger)index by:(NSInteger)delta {
+    if (delta == 0) return;
+    if (delta < 0) {
+        NSUInteger down = (NSUInteger)(-delta);
+        NSUInteger low = index > down ? index - down : 0;
+        [self removeIndexesInRange:NSMakeRange(low, index - low)];
+    }
+    NSUInteger from = index_lower_bound(_indices, _count, index);
+    for (NSUInteger i = from; i < _count; i++) _indices[i] = (NSUInteger)((NSInteger)_indices[i] + delta);
+}
 
 - (void)addIndex:(NSUInteger)value {
     /* (appending in order, the usual way sets are built, is the first test) */

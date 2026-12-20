@@ -7,41 +7,39 @@
  * Drag and drop of NSTableView and NSOutlineView (the data source API): the writers of the rows, the drop target a
  * pointer position gives (on a row, above a row, after the last one; between the children of an outline item), the
  * calls of the data source in AppKit's order (validate on every move, accept on the drop), the retargeting calls, the
- * drop feedback (a CSS class on the row), a drop of rows of another table and of files from another program, tables
- * which are not drop sites, and, on GTK 3 with a real pointer (XTEST), the whole drag: reorder in one table, a drag
- * from a table to another and onto an outline, and Escape. GTK 4 has no pointer synthesis for drags, so there the
- * destination is driven through the GtkDropTarget signals of the table and the source side is checked by building the
- * dragging items (the drag itself needs a pointer grab). Suite "tablednd" (--suite=tablednd).
+ * drop feedback (what the mark shows), a drop of rows of another table and of files from another program, tables
+ * which are not drop sites. The same code runs on every backend: the pointer is not synthesized, the destination is
+ * driven through the NSDraggingDestination methods. Suite "tablednd" (--suite=tablednd), also part of the Windows
+ * test program.
  */
 #import <Cocoa/Cocoa.h>
-#import "gtk_test_helpers.h"
 #import "test_harness.h"
+#ifdef _WIN32
+extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+#else
+#import "gtk_test_helpers.h"
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
+#endif
 
 @interface NSTableView (CRTestDnd)
 - (NSArray<NSDraggingItem *> *)_dndItemsForRows:(NSIndexSet *)rows;
+- (NSString *)_dropMarkDescription;
 - (NSDraggingSession *)_dndBeginDragForRows:(NSIndexSet *)rows;
-- (void)_dndPressedAtY:(double)y;
-- (void)_dndMovedByX:(double)dx y:(double)dy;
 @end
 
 static void pump(int iterations) {
+#ifdef _WIN32
+    _CRPlatformPumpMainLoop((unsigned)iterations * 2);
+#else
     for (int i = 0; i < iterations; i++) {
         while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
         g_usleep(1000);
     }
+#endif
 }
 
 __attribute__((unused)) static void pump_until(BOOL (^done)(void)) {
     for (int i = 0; i < 300 && !done(); i++) pump(1);
-}
-
-static BOOL has_class(GtkWidget *w, const char *name) {
-#if CR_GTK == 3
-    return gtk_style_context_has_class(gtk_widget_get_style_context(w), name);
-#else
-    return gtk_widget_has_css_class(w, name);
-#endif
 }
 
 /* --- Data sources --- */
@@ -178,23 +176,10 @@ static NSWindow *show_in_window(NSArray<NSView *> *views, CGFloat width) {
     return window;
 }
 
-static GtkWidget *list_of(NSTableView *t) { return _cr_gtk_test_find_type([t _gtkWidget], GTK_TYPE_LIST_BOX); }
-
 /* a point of row `row` of a table, `frac` of the row's height from its top (the table's coordinates, Y down) */
-@interface NSOutlineView (CRDropMarkForTests)
-- (NSString *)_dropMarkDescription;
-@end
-
 static NSPoint table_point(NSTableView *t, NSInteger row, double frac) {
-    if ([t isKindOfClass:[NSOutlineView class]]) { /* (the outline is made of views) */
-        NSRect r = [t frameOfCellAtColumn:0 row:row];
-        return NSMakePoint(20, r.origin.y + frac * r.size.height);
-    }
-    GtkWidget *list = list_of(t);
-    GtkWidget *rw = _cr_gtk_test_list_row(list, (int)row);
-    double x, y, w, h;
-    if (!rw || !_cr_gtk_test_bounds(rw, [t _gtkWidget], &x, &y, &w, &h)) return NSMakePoint(20, 5);
-    return NSMakePoint(20, y + frac * h);
+    NSRect r = [t frameOfCellAtColumn:0 row:row];
+    return NSMakePoint(20, r.origin.y + frac * r.size.height);
 }
 
 static NSPoint below_last_row(NSTableView *t) {
@@ -212,23 +197,13 @@ static NSDraggingSession *info_at(NSTableView *t, NSPoint tablePoint) {
 }
 
 static BOOL row_has(NSTableView *t, NSInteger row, const char *cls) {
-    if ([t isKindOfClass:[NSOutlineView class]]) {
-        NSString *mark = [(NSOutlineView *)t _dropMarkDescription];
-        const char *word = !strcmp(cls, "cr-drop-on") ? "on" : !strcmp(cls, "cr-drop-above") ? "above" : "below";
-        return [mark isEqualToString:[NSString stringWithFormat:@"%s %ld", word, (long)row]];
-    }
-    GtkWidget *rw = _cr_gtk_test_list_row(list_of(t), (int)row);
-    return rw && has_class(rw, cls);
+    NSString *mark = [t _dropMarkDescription];
+    const char *word = !strcmp(cls, "cr-drop-on") ? "on" : !strcmp(cls, "cr-drop-above") ? "above" : "below";
+    return [mark isEqualToString:[NSString stringWithFormat:@"%s %ld", word, (long)row]];
 }
 
 static BOOL any_feedback(NSTableView *t) {
-    if ([t isKindOfClass:[NSOutlineView class]]) return [(NSOutlineView *)t _dropMarkDescription] != nil;
-    GtkWidget *list = list_of(t);
-    if (has_class(list, "cr-drop-table")) return YES;
-    for (NSInteger r = 0; r < t.numberOfRows; r++) {
-        if (row_has(t, r, "cr-drop-on") || row_has(t, r, "cr-drop-above") || row_has(t, r, "cr-drop-below")) return YES;
-    }
-    return NO;
+    return [t _dropMarkDescription] != nil;
 }
 
 static BOOL strings_are(NSArray *a, NSArray *b) {
@@ -394,9 +369,9 @@ static void test_table_drop_hidden_empty_and_not_a_site(void) {
     ASSERT_EQ((long long)[empty draggingEntered:e], (long long)NSDragOperationMove);
     ASSERT_EQ(emptyDS.seenRow, 0);
     ASSERT_EQ((long long)emptyDS.seenOp, (long long)NSTableViewDropAbove);
-    ASSERT_TRUE(has_class(list_of(empty), "cr-drop-table"));
+    ASSERT_TRUE([[empty _dropMarkDescription] isEqualToString:@"all"]);
     [empty draggingExited:e];
-    ASSERT_TRUE(!has_class(list_of(empty), "cr-drop-table"));
+    ASSERT_TRUE(![empty _dropMarkDescription]);
 
     /* a data source with no drop methods answers None to everything */
     PlainDS *plain = [PlainDS new];
@@ -473,8 +448,6 @@ static void test_table_without_writers_starts_no_drag(void) {
     [pb clearContents];
     [pb setString:@"untouched" forType:NSPasteboardTypeString];
     ASSERT_TRUE([t _dndBeginDragForRows:[NSIndexSet indexSetWithIndex:1]] == nil);
-    [t _dndPressedAtY:40];
-    [t _dndMovedByX:30 y:30];
     ASSERT_STR_EQ([[pb stringForType:NSPasteboardTypeString] UTF8String], "untouched");
 }
 
@@ -514,28 +487,7 @@ static void test_table_drop_of_files_from_another_program(void) {
     show_in_window(@[ t ], 220);
     NSArray *paths = @[ @"/tmp/dnd one.mp3", @"/tmp/dnd-two.flac" ];
     NSPoint where = table_point(t, 1, 0.9);
-#if CR_GTK == 4
-    /* what the GTK 4 drop target of the table gets: the files of another program */
-    GtkDropTarget *dt = (GtkDropTarget *)_cr_gtk_test_controller_of_type([t _gtkWidget], GTK_TYPE_DROP_TARGET, 0);
-    ASSERT_TRUE(dt != NULL);
-    GFile **files = g_new0(GFile *, 2);
-    for (int i = 0; i < 2; i++) files[i] = g_file_new_for_path([paths[(NSUInteger)i] UTF8String]);
-    GdkFileList *list = gdk_file_list_new_from_array(files, 2);
-    for (int i = 0; i < 2; i++) g_object_unref(files[i]);
-    g_free(files);
-    GdkDragAction enter = 0;
-    g_signal_emit_by_name(dt, "enter", where.x, where.y, &enter);
-    ASSERT_TRUE(enter != 0);
-    GValue value = G_VALUE_INIT;
-    g_value_init(&value, GDK_TYPE_FILE_LIST);
-    g_value_take_boxed(&value, list);
-    gboolean handled = FALSE;
-    g_signal_emit_by_name(dt, "drop", &value, where.x, where.y, &handled);
-    g_value_unset(&value);
-    ASSERT_TRUE(handled);
-    ASSERT_TRUE(strings_are(ds.calls, (@[ @"validate", @"validate", @"accept" ]) ) || strings_are(ds.calls, (@[ @"validate", @"accept" ])));
-#else
-    /* what the GTK 3 drop site puts on the pasteboard for a drop of files, then the calls it makes */
+    /* what the drop site puts on the pasteboard for a drop of files, then the calls it makes */
     NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
     [pb clearContents];
     [pb setString:@"file:///tmp/dnd%20one.mp3" forType:NSPasteboardTypeFileURL];
@@ -547,7 +499,6 @@ static void test_table_drop_of_files_from_another_program(void) {
     ASSERT_TRUE([t performDragOperation:info]);
     [t concludeDragOperation:info];
     ASSERT_TRUE(strings_are(ds.calls, (@[ @"validate", @"accept" ])));
-#endif
     ASSERT_EQ(ds.acceptedRow, 2);          /* the lower edge of row 1 is above row 2 */
     ASSERT_EQ((long long)ds.acceptedOp, (long long)NSTableViewDropAbove);
     ASSERT_TRUE(strings_are(ds.paths, paths));
@@ -555,57 +506,9 @@ static void test_table_drop_of_files_from_another_program(void) {
     ASSERT_TRUE((ds.maskSeen & NSDragOperationCopy) != 0);
 }
 
-/* GTK 4: the table is a drop site through its GtkDropTarget, and the drop of rows of this process reaches accept */
-static void test_gtk4_table_drop_target_signals(void) {
-#if CR_GTK == 3
-    SKIP_TEST("GTK 4 only (GTK 3: the toplevel of the window is the site, test_gtk3_table_drag_*)");
-#else
-    DndTableDS *ds = [DndTableDS new];
-    NSTableView *t = make_table(ds, NSMakeRect(0, 0, 200, 200));
-    ASSERT_TRUE(_cr_gtk_test_controller_of_type([t _gtkWidget], GTK_TYPE_DROP_TARGET, 0) == NULL);
-    [t registerForDraggedTypes:@[ NSPasteboardTypeString ]];
-    show_in_window(@[ t ], 220);
-    GtkDropTarget *dt = (GtkDropTarget *)_cr_gtk_test_controller_of_type([t _gtkWidget], GTK_TYPE_DROP_TARGET, 0);
-    ASSERT_TRUE(dt != NULL);
-
-    NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
-    [pb clearContents];
-    [pb writeObjects:@[ @"3" ]];
-    NSPoint p = table_point(t, 2, 0.5);
-    GdkDragAction action = 0;
-    g_signal_emit_by_name(dt, "enter", p.x, p.y, &action);
-    ASSERT_TRUE(action != 0);
-    ASSERT_TRUE(row_has(t, 2, "cr-drop-on"));
-    p = table_point(t, 4, 0.05);
-    g_signal_emit_by_name(dt, "motion", p.x, p.y, &action);
-    ASSERT_TRUE(row_has(t, 4, "cr-drop-above"));
-    GValue value = G_VALUE_INIT;
-    g_value_init(&value, G_TYPE_STRING);
-    g_value_set_string(&value, "apekitten-internal-drag");
-    gboolean handled = FALSE;
-    g_signal_emit_by_name(dt, "drop", &value, p.x, p.y, &handled);
-    g_value_unset(&value);
-    ASSERT_TRUE(handled);
-    ASSERT_EQ(ds.acceptedRow, 4);
-    ASSERT_EQ((long long)ds.acceptedOp, (long long)NSTableViewDropAbove);
-    ASSERT_TRUE(strings_are(ds.dropped, @[ @"3" ]));
-    ASSERT_TRUE(!any_feedback(t));
-    /* the drag leaves: the feedback goes */
-    p = table_point(t, 1, 0.5);
-    g_signal_emit_by_name(dt, "enter", p.x, p.y, &action);
-    ASSERT_TRUE(row_has(t, 1, "cr-drop-on"));
-    g_signal_emit_by_name(dt, "leave");
-    ASSERT_TRUE(!any_feedback(t));
-#endif
-}
-
-/* GTK 4: the start of a drag from the table (what the drag gesture calls): the writers are asked, willBegin comes after
-   them and the items are on the drag pasteboard. The drag itself is a pointer grab of GDK which nobody ends here, so
-   this runs last of the suite's tests which use the pointer. */
-static void test_gtk4_table_drag_start_path(void) {
-#if CR_GTK == 3
-    SKIP_TEST("GTK 4 only (GTK 3: the real drags above)");
-#else
+/* The start of a drag from the table: the writers are asked, willBegin comes after them and the items are on the drag
+   pasteboard */
+static void test_table_drag_start_path(void) {
     DndTableDS *ds = [DndTableDS new];
     NSTableView *t = make_table(ds, NSMakeRect(0, 0, 200, 200));
     show_in_window(@[ t ], 220);
@@ -618,7 +521,6 @@ static void test_gtk4_table_drag_start_path(void) {
     NSArray *items = session.draggingPasteboard.pasteboardItems;
     ASSERT_EQ(items.count, 2);
     ASSERT_STR_EQ([[items[1] stringForType:NSPasteboardTypeString] UTF8String], "4");
-#endif
 }
 
 /* --- An outline --- */
@@ -847,7 +749,7 @@ static void test_outline_and_table_drop_each_other(void) {
 
 /* --- GTK 3: a real pointer --- */
 
-#if CR_GTK == 3
+#if !defined(_WIN32) && CR_GTK == 3
 /* the pointer goes to a place of a row of the table (the toplevel's coordinates) */
 static void point_at(GtkWidget *top, NSTableView *t, NSInteger row, double frac) {
     NSPoint p = table_point(t, row, frac);
@@ -1060,12 +962,11 @@ void run_table_dnd_tests(void) {
     RUN_TEST(test_table_without_writers_starts_no_drag);
     RUN_TEST(test_table_drop_of_rows_from_another_table);
     RUN_TEST(test_table_drop_of_files_from_another_program);
-    RUN_TEST(test_gtk4_table_drop_target_signals);
     RUN_TEST(test_outline_drop_target_from_pointer_position);
     RUN_TEST(test_outline_retarget_accept_and_writers);
     RUN_TEST(test_outline_and_table_drop_each_other);
-    RUN_TEST(test_gtk4_table_drag_start_path);
-#if CR_GTK == 3
+    RUN_TEST(test_table_drag_start_path);
+#if !defined(_WIN32) && CR_GTK == 3
     RUN_TEST(test_gtk3_table_drag_reorders_rows_in_one_table);
     RUN_TEST(test_gtk3_table_drag_to_another_table_and_escape);
     RUN_TEST(test_gtk3_outline_drag_and_table_row_onto_outline);

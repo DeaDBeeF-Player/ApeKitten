@@ -49,32 +49,28 @@
 @interface NSTextField () {
 @public
     BOOL _isLabel;
-    BOOL _cellMode;    /* a plain editable field in a table row: edited like AppKit does */
-    BOOL _cellEditing;
-    /* A press which may begin the editing of a cell, and where: the backend's */
-    BOOL _cellPressReady;
-    double _cellPressX;
-    double _cellPressY;
-    NSString *_cellOriginal; /* the text when editing began, for Escape and for telling whether it changed */
-    BOOL _settingText;      /* the program is setting the text, which sends no text notifications */
+    BOOL _cellFocused;      /* a field in a table row is being edited (until then it is text which the peer paints) */
+    BOOL _settingText;    /* the program is setting the text, which sends no text notifications */
     BOOL _textEditingBegun; /* the user changed the text since the field got focus or Return */
     NSString *_focusText;   /* the text when the field got the focus, which Escape puts back */
 }
 /* Escape in a field whose text the user changed: the old text is back and editing ends (the action is not sent).
    NO when there is nothing to cancel, then Escape goes on to the window. */
 - (BOOL)_cancelUserEditing;
-- (void)_cellMapped;
-- (void)_endCellEditing;
-- (void)_cancelCellEditing;
-- (void)_cellReturnPressed;
 - (void)_sendFieldAction;
 - (void)_peerFocused;
 - (void)_peerUnfocused;
-@end
-
-@interface NSTextField (CRCellEditing)
-/* Starts editing a plain editable field in a table row; does nothing for other fields */
-- (void)_beginCellEditing;
+/* Return ended an edit (the action has been sent): in the cell of a table the table has the focus again */
+- (void)_returnPressed;
+/* The table the field is a cell of, nil: none */
+- (NSTableView *)_cellTable;
+/* The field has become a cell of a table (or stopped being one): until it is edited it is text, whose clicks the table
+   decides on */
+- (void)_cellTableChanged;
+/* A key of a field which is the cell of a table (0: Escape, 1: Tab, 2: Shift-Tab): YES when the table took it */
+- (BOOL)_tableCellKey:(NSInteger)kind;
+/* The text is put back as it was when the field got the focus, and editing ends without telling anyone */
+- (void)_revertEditing;
 @end
 
 @interface NSTextField (CRTextNotifications)

@@ -159,6 +159,7 @@ static NSOutlineView *make_outline(CRTree *tree, NSWindow *__strong *windowOut, 
     [outline addTableColumn:column];
     outline.outlineTableColumn = column;
     outline.allowsMultipleSelection = YES;
+    outline.headerView = nil; /* as the media library's outline */
     outline.dataSource = tree;
     outline.delegate = tree;
     scroll.documentView = outline;

@@ -166,10 +166,19 @@ static void _cr_drop_exit(_CRDropState *state) {
     }
 }
 
+@interface NSObject (CRDragAutoscroll)
+- (BOOL)_autoscrollsDuringDrag;
+@end
+
 /* The scroll view around the view scrolls when the pointer is near its top or bottom */
 static void _cr_autoscroll(_CRDropState *state, _CRWin32Window *w, POINT client) {
     DWORD now = GetTickCount();
     if (now - state->scrolled < CR_AUTOSCROLL_INTERVAL) return;
+    /* a table scrolls itself while a drag is over it (the same code on every backend) */
+    if ([state->target respondsToSelector:@selector(_autoscrollsDuringDrag)] &&
+        [(id)state->target _autoscrollsDuringDrag]) {
+        return;
+    }
     CRViewPeer peer = [state->target _peer];
     _CRWin32View *v = peer ? _cr_win32_view(peer) : nil;
     while (v && ![v respondsToSelector:@selector(scrollByY:)]) v = v->parent;

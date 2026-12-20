@@ -29,8 +29,6 @@ extern GtkWidget *_cr_image_widget_for_nsimage(NSImage *image, int pixelSize);
 extern GtkWidget *_cr_trimmed_image_widget_for_nsimage(NSImage *image, int size, NSColor *tint);
 extern void _CRDisconnectWidgetSignals(GtkWidget *widget, gpointer data);
 extern void _CRDisconnectWidgetTreeSignals(GtkWidget *widget, gpointer data);
-/* Gives a table's peer the keyboard focus (on a row of it); NO if the widget is not one (gtk/CRTable.m) */
-extern BOOL _CRTableGrabFocus(GtkWidget *widget);
 
 /* -[NSWorkspace activateFileViewerSelectingURLs:] (gtk/CRWorkspace.m): shows the items in the file manager.
    `call` asks the file manager for it (the D-Bus call org.freedesktop.FileManager1.ShowItems when nil) with the URIs of
@@ -73,19 +71,7 @@ extern NSPoint _cr_input_window_point(GtkWidget *toplevel, double x, double y);
 extern cairo_surface_t *_cr_dnd_icon_copy(cairo_surface_t *icon, double hotX, double hotY, double ptW, double ptH,
                                           double scale);
 
-/* Cell editing of tables on GTK 3 (gtk/CRTextField.m, called by the router of gtk3/CRInput.m). A text field in a table cell
-   is inert (the pointer goes through it to its row) until it is edited, so the router is the one that sees a click on
-   it. Press: a press anywhere but on the cell which is being edited ends that edit (GTK 4: a click gesture of the
-   toplevel); a press with the primary button on the text of a cell in a selected row prepares editing. Release: the
-   prepared edit begins when the pointer has not moved. Key: Return on the list of a table whose row is selected edits
-   the first cell of the row. Points are in toplevel coordinates. */
-extern void _CRCellPointerPress(GtkWidget *toplevel, GtkWidget *deepest, guint button, GdkModifierType state, double x, double y);
-extern void _CRCellPointerRelease(GtkWidget *toplevel, double x, double y);
-extern BOOL _CRCellKeyPressed(GtkWidget *focus, guint keyval, GdkModifierType state);
 #endif
-
-/* Whether Return on the list of a table edits a cell of the selected row (gtk/CRTextField.m) */
-extern BOOL _CRCellListEditsOnReturn(GtkWidget *list);
 
 /* Gives secondary clicks on a widget which belongs to the view, but has no view of its own (the rows of a table),
    to the view's -rightMouseDown: */

@@ -815,6 +815,51 @@ static void test_nsurl_windows_paths(void) {
 #undef ROOT
 #undef URL_ROOT
 
+/* copy and mutableCopy give a set of its own, equality, ranges, bulk add and remove, and shifting for inserted rows */
+static void test_index_set_copies_and_bulk_operations(void) {
+    NSMutableIndexSet *set = [NSMutableIndexSet indexSet];
+    [set addIndex:1];
+    [set addIndex:3];
+    NSMutableIndexSet *mutable = [set mutableCopy];
+    [mutable addIndex:0];
+    ASSERT_EQ(set.count, 2);     /* the copy is not the set */
+    ASSERT_EQ(mutable.count, 3);
+    NSIndexSet *frozen = [set copy];
+    [set addIndex:7];
+    ASSERT_EQ(frozen.count, 2);  /* nor is an immutable copy of a mutable set */
+    ASSERT_TRUE([frozen isEqualToIndexSet:[NSIndexSet indexSetWithIndex:1]] == NO);
+    NSMutableIndexSet *same = [NSMutableIndexSet indexSet];
+    [same addIndex:1];
+    [same addIndex:3];
+    ASSERT_TRUE([frozen isEqualToIndexSet:same]);
+    ASSERT_TRUE(![frozen isEqualToIndexSet:set]);
+    ASSERT_TRUE([[NSIndexSet indexSet] isEqualToIndexSet:[NSIndexSet indexSet]]);
+
+    NSMutableIndexSet *bulk = [NSMutableIndexSet indexSetWithIndexesInRange:NSMakeRange(0, 10)];
+    ASSERT_EQ([bulk countOfIndexesInRange:NSMakeRange(2, 5)], 5);
+    ASSERT_EQ([bulk countOfIndexesInRange:NSMakeRange(8, 10)], 2);
+    ASSERT_EQ([bulk countOfIndexesInRange:NSMakeRange(20, 4)], 0);
+    [bulk removeIndexesInRange:NSMakeRange(2, 3)];
+    ASSERT_EQ(bulk.count, 7);
+    ASSERT_TRUE(![bulk containsIndex:3]);
+    [bulk removeIndexes:same]; /* (1 is in the set, 3 is not) */
+    ASSERT_EQ(bulk.count, 6);
+    [bulk addIndexes:same];
+    ASSERT_EQ(bulk.count, 8);
+    ASSERT_TRUE([bulk containsIndex:3]);
+
+    /* two rows are inserted at 4: what is at 4 or after moves by 2; one is removed at 1: those after move back */
+    NSMutableIndexSet *rows = [NSMutableIndexSet indexSet];
+    [rows addIndex:2];
+    [rows addIndex:4];
+    [rows addIndex:9];
+    [rows shiftIndexesStartingAtIndex:4 by:2];
+    ASSERT_TRUE([rows containsIndex:2] && [rows containsIndex:6] && [rows containsIndex:11]);
+    ASSERT_EQ(rows.count, 3);
+    [rows shiftIndexesStartingAtIndex:2 by:-1];
+    ASSERT_TRUE([rows containsIndex:1] && [rows containsIndex:5] && [rows containsIndex:10]);
+}
+
 /* An index set of many indexes is built, searched and shrunk by bisection, not by scanning */
 static void test_index_set_with_many_indexes(void) {
     NSMutableIndexSet *set = [NSMutableIndexSet indexSet];
@@ -847,6 +892,7 @@ static void test_index_set_with_many_indexes(void) {
 }
 
 void run_foundation_tests(void) {
+    RUN_TEST(test_index_set_copies_and_bulk_operations);
     RUN_TEST(test_index_set_with_many_indexes);
 #ifdef _WIN32
     RUN_TEST(test_nsurl_windows_paths);

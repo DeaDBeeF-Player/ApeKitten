@@ -188,12 +188,10 @@ BOOL _crb_focus_keeps_key(CRViewPeer focus, BOOL escape) {
         if (GTK_IS_POPOVER(p)) return YES;
         /* Return in a text view is a new line, on a focused button it is that button's own press */
         if (!escape && (GTK_IS_TEXT_VIEW(p) || GTK_IS_BUTTON(p))) return YES;
-        /* Return on a table with a selected row which has an editable cell edits that cell: the table has the key
-           before the default button (the table's keyDown: in AppKit) */
-        if (!escape && GTK_IS_LIST_BOX(p) && _CRCellListEditsOnReturn(p)) return YES;
-        /* Escape or Return while a cell is being edited ends the edit, handled by the cell */
-        if (GTK_IS_ENTRY(p) && gtk_editable_get_editable(GTK_EDITABLE(p)) &&
-            g_object_get_data(G_OBJECT(p), "cr-cell-field")) return YES;
+        /* Return on a table with editable cells edits the cell of the selected row: the table has the key before the
+           default button (the table's keyDown: in AppKit). Escape or Return while a cell is being edited ends the edit,
+           handled by the cell. */
+        if (_crb_view_keeps_return(p) && (!escape || GTK_IS_ENTRY(p))) return YES;
     }
     return NO;
 }

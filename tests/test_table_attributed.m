@@ -4,22 +4,29 @@
  */
 
 /*
- * A cell value which is an NSAttributedString (a section title row of a table, bold): the label shows its string, not
- * the description of the object, with its font attributes (weight, style, size, family) as Pango attributes; the
- * values read again after -reloadData get the same; an editable cell shows the plain string in its field; an outline
- * view does the same; NSString, NSNumber and nil values are as before (plain text, no attributes). Suite
- * "tableattributed" (--suite=tableattributed).
+ * A cell value which is an NSAttributedString (a section title row of a table, bold): the cell shows its string, not
+ * the description of the object, with the font of its attributes; the values read again after -reloadData get the
+ * same (and lose it when the value is a plain string again); an editable cell shows the plain string in its field; an
+ * outline view does the same; NSString, NSNumber and nil values are plain text. The same code runs on every backend.
+ * Suite "tableattributed" (--suite=tableattributed), also part of the Windows test program.
  */
 #import <Cocoa/Cocoa.h>
-#import "gtk_test_helpers.h"
 #import "test_harness.h"
+#ifdef _WIN32
+extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+#else
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
+#endif
 
-static void pump(int iterations) {
-    for (int i = 0; i < iterations; i++) {
+static void pump(void) {
+#ifdef _WIN32
+    _CRPlatformPumpMainLoop(60);
+#else
+    for (int i = 0; i < 30; i++) {
         while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
         g_usleep(1000);
     }
+#endif
 }
 
 static NSAttributedString *bold_title(NSString *s) {
@@ -47,41 +54,14 @@ static NSAttributedString *bold_title(NSString *s) {
 }
 @end
 
-static GtkWidget *first_of(GtkWidget *w, BOOL (*match)(GtkWidget *)) {
-    if (match(w)) return w;
-    for (GtkWidget *c = _cr_gtk_first_child(w); c; c = _cr_gtk_next_sibling(c)) {
-        GtkWidget *f = first_of(c, match);
-        if (f) return f;
-    }
-    return NULL;
-}
-static BOOL is_label(GtkWidget *w) { return GTK_IS_LABEL(w); }
-static BOOL is_entry(GtkWidget *w) { return GTK_IS_ENTRY(w); }
-
-static GtkWidget *row_label(GtkWidget *list, int row) {
-    return first_of(_cr_gtk_test_list_row(list, row), is_label);
-}
-
-/* the weight of the label's attributes, or 0 when it has none */
-static int label_weight(GtkWidget *label) {
-    PangoAttrList *attrs = gtk_label_get_attributes(GTK_LABEL(label));
-    if (!attrs) return 0;
-    int weight = 0;
-    PangoAttrIterator *it = pango_attr_list_get_iterator(attrs);
-    PangoAttribute *a = pango_attr_iterator_get(it, PANGO_ATTR_WEIGHT);
-    if (a) weight = ((PangoAttrInt *)a)->value;
-    pango_attr_iterator_destroy(it);
-    return weight;
-}
-
 typedef struct {
     NSWindow *window;
     AttrTable *ds;
     NSTableView *table;
-    GtkWidget *list;
 } Fixture;
 
 static Fixture fixture(BOOL attributed, BOOL editable) {
+    [NSApplication sharedApplication];
     Fixture f;
     f.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0.0, 0.0, 300.0, 240.0)
                                            styleMask:NSWindowStyleMaskTitled
@@ -96,76 +76,77 @@ static Fixture fixture(BOOL attributed, BOOL editable) {
     f.table.dataSource = f.ds;
     f.window.contentView = f.table;
     [f.window makeKeyAndOrderFront:nil];
-    pump(30);
-    f.list = _cr_gtk_test_find([f.table _gtkWidget], _CR_TEST_LIST_BOX);
+    pump();
     return f;
+}
+
+static NSTextField *cell(Fixture f, NSInteger row) {
+    NSView *view = [f.table viewAtColumn:0 row:row makeIfNecessary:NO];
+    return [view isKindOfClass:[NSTextField class]] ? (NSTextField *)view : nil;
+}
+
+static BOOL is_bold(NSTextField *field) {
+    return [field.font.fontName isEqualToString:[NSFont boldSystemFontOfSize:13.0].fontName];
 }
 
 static void test_attributed_value_shows_its_string_in_bold(void) {
     Fixture f = fixture(YES, NO);
-    GtkWidget *l = row_label(f.list, 0);
-    ASSERT_TRUE(l != NULL);
-    ASSERT_STR_EQ(gtk_label_get_text(GTK_LABEL(l)), "Metadata");
-    ASSERT_TRUE(label_weight(l) >= PANGO_WEIGHT_BOLD);
-    /* the other rows are plain */
-    ASSERT_STR_EQ(gtk_label_get_text(GTK_LABEL(row_label(f.list, 1))), "Plain");
-    ASSERT_EQ(label_weight(row_label(f.list, 1)), 0);
+    NSTextField *title = cell(f, 0);
+    ASSERT_TRUE(title != nil);
+    ASSERT_STR_EQ([title.stringValue UTF8String], "Metadata");
+    ASSERT_TRUE(is_bold(title));
+    ASSERT_STR_EQ([cell(f, 1).stringValue UTF8String], "Plain");
+    ASSERT_TRUE(!is_bold(cell(f, 1)));
+    [f.window close];
 }
 
 static void test_attributed_value_after_reload_data(void) {
     Fixture f = fixture(NO, NO);
-    ASSERT_STR_EQ(gtk_label_get_text(GTK_LABEL(row_label(f.list, 0))), "Metadata");
-    ASSERT_EQ(label_weight(row_label(f.list, 0)), 0);
+    ASSERT_STR_EQ([cell(f, 0).stringValue UTF8String], "Metadata");
+    ASSERT_TRUE(!is_bold(cell(f, 0)));
     f.ds.attributed = YES;
     [f.table reloadData];
-    pump(30);
-    f.list = _cr_gtk_test_find([f.table _gtkWidget], _CR_TEST_LIST_BOX);
-    GtkWidget *l = row_label(f.list, 0);
-    ASSERT_STR_EQ(gtk_label_get_text(GTK_LABEL(l)), "Metadata");
-    ASSERT_TRUE(label_weight(l) >= PANGO_WEIGHT_BOLD);
+    pump();
+    ASSERT_STR_EQ([cell(f, 0).stringValue UTF8String], "Metadata");
+    ASSERT_TRUE(is_bold(cell(f, 0)));
     /* and back to a plain string: the attributes go */
     f.ds.attributed = NO;
     [f.table reloadData];
-    pump(30);
-    f.list = _cr_gtk_test_find([f.table _gtkWidget], _CR_TEST_LIST_BOX);
-    ASSERT_STR_EQ(gtk_label_get_text(GTK_LABEL(row_label(f.list, 0))), "Metadata");
-    ASSERT_EQ(label_weight(row_label(f.list, 0)), 0);
+    pump();
+    ASSERT_STR_EQ([cell(f, 0).stringValue UTF8String], "Metadata");
+    ASSERT_TRUE(!is_bold(cell(f, 0)));
+    [f.window close];
 }
 
-/* the values are read again in the main loop after the rows are built: the label made from a plain value gets the
-   attributes of the value read then */
+/* the values changed after the rows were built are shown by -reloadDataForRowIndexes: */
 static void test_refresh_of_values_applies_the_attributes(void) {
     Fixture f = fixture(NO, NO);
     f.ds.attributed = YES;
-    [f.table reloadData];
-    /* the rows exist now, the refresh in the idle handler has not run */
-    for (int i = 0; i < 40; i++) { g_main_context_iteration(NULL, FALSE); }
-    pump(10);
-    f.list = _cr_gtk_test_find([f.table _gtkWidget], _CR_TEST_LIST_BOX);
-    GtkWidget *l = row_label(f.list, 0);
-    ASSERT_STR_EQ(gtk_label_get_text(GTK_LABEL(l)), "Metadata");
-    ASSERT_TRUE(label_weight(l) >= PANGO_WEIGHT_BOLD);
+    [f.table reloadDataForRowIndexes:[NSIndexSet indexSetWithIndex:0] columnIndexes:[NSIndexSet indexSetWithIndex:0]];
+    pump();
+    ASSERT_STR_EQ([cell(f, 0).stringValue UTF8String], "Metadata");
+    ASSERT_TRUE(is_bold(cell(f, 0)));
+    [f.window close];
 }
 
 static void test_number_and_nil_values_are_unchanged(void) {
     Fixture f = fixture(YES, NO);
-    GtkWidget *n = row_label(f.list, 2);
-    ASSERT_STR_EQ(gtk_label_get_text(GTK_LABEL(n)), "42");
-    ASSERT_EQ(label_weight(n), 0);
-    GtkWidget *z = row_label(f.list, 3);
-    ASSERT_STR_EQ(gtk_label_get_text(GTK_LABEL(z)), "");
-    ASSERT_EQ(label_weight(z), 0);
+    ASSERT_STR_EQ([cell(f, 2).stringValue UTF8String], "42");
+    ASSERT_TRUE(!is_bold(cell(f, 2)));
+    ASSERT_STR_EQ([cell(f, 3).stringValue UTF8String], "");
+    ASSERT_TRUE(!is_bold(cell(f, 3)));
+    [f.window close];
 }
 
 static void test_editable_cell_field_has_the_plain_string(void) {
     Fixture f = fixture(YES, YES);
-    GtkWidget *e = first_of(_cr_gtk_test_list_row(f.list, 0), is_entry);
-    ASSERT_TRUE(e != NULL);
-    ASSERT_STR_EQ(_cr_gtk_editable_get_text(e), "Metadata");
-    /* after the refresh too */
-    pump(20);
-    e = first_of(_cr_gtk_test_list_row(f.list, 0), is_entry);
-    ASSERT_STR_EQ(_cr_gtk_editable_get_text(e), "Metadata");
+    NSTextField *field = cell(f, 0);
+    ASSERT_TRUE(field != nil);
+    ASSERT_TRUE(field.isEditable);
+    ASSERT_STR_EQ([field.stringValue UTF8String], "Metadata");
+    pump();
+    ASSERT_STR_EQ([cell(f, 0).stringValue UTF8String], "Metadata");
+    [f.window close];
 }
 
 /* --- outline --- */
@@ -188,6 +169,7 @@ static void test_editable_cell_field_has_the_plain_string(void) {
 @end
 
 static void test_outline_attributed_value(void) {
+    [NSApplication sharedApplication];
     NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0.0, 0.0, 300.0, 240.0)
                                                 styleMask:NSWindowStyleMaskTitled
                                                   backing:NSBackingStoreBuffered
@@ -201,21 +183,19 @@ static void test_outline_attributed_value(void) {
     ov.dataSource = (id)ds;
     win.contentView = ov;
     [win makeKeyAndOrderFront:nil];
-    pump(30);
-    /* (the outline is made of views: the labels are those of its cells) */
-    NSView *c0 = [ov viewAtColumn:0 row:0 makeIfNecessary:NO];
-    NSView *c1 = [ov viewAtColumn:0 row:1 makeIfNecessary:NO];
-    NSView *c2 = [ov viewAtColumn:0 row:2 makeIfNecessary:NO];
+    pump();
+    NSTextField *c0 = (NSTextField *)[ov viewAtColumn:0 row:0 makeIfNecessary:NO];
+    NSTextField *c1 = (NSTextField *)[ov viewAtColumn:0 row:1 makeIfNecessary:NO];
+    NSTextField *c2 = (NSTextField *)[ov viewAtColumn:0 row:2 makeIfNecessary:NO];
     ASSERT_TRUE(c0 && c1 && c2);
-    GtkWidget *l0 = [c0 _gtkWidget];
-    ASSERT_TRUE(l0 != NULL);
-    ASSERT_STR_EQ(gtk_label_get_text(GTK_LABEL(l0)), "Section");
+    ASSERT_STR_EQ([c0.stringValue UTF8String], "Section");
     /* (a field takes the font of the beginning of an attributed string) */
-    ASSERT_TRUE([[(NSTextField *)c0 font].fontName isEqualToString:[NSFont boldSystemFontOfSize:13.0].fontName]);
-    ASSERT_DOUBLE_EQ([(NSTextField *)c0 font].pointSize, 13.0, 0.01);
-    ASSERT_STR_EQ(gtk_label_get_text(GTK_LABEL([c1 _gtkWidget])), "Leaf");
-    ASSERT_TRUE(![[(NSTextField *)c1 font].fontName isEqualToString:[NSFont boldSystemFontOfSize:13.0].fontName]);
-    ASSERT_STR_EQ(gtk_label_get_text(GTK_LABEL([c2 _gtkWidget])), "7");
+    ASSERT_TRUE(is_bold(c0));
+    ASSERT_DOUBLE_EQ(c0.font.pointSize, 13.0, 0.01);
+    ASSERT_STR_EQ([c1.stringValue UTF8String], "Leaf");
+    ASSERT_TRUE(!is_bold(c1));
+    ASSERT_STR_EQ([c2.stringValue UTF8String], "7");
+    [win close];
 }
 
 void run_table_attributed_tests(void) {

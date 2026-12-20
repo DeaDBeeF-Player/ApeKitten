@@ -4,26 +4,56 @@
  */
 
 /*
- * The header strip of a table and its rows share one layout: the title of a column sits over the cells of the column,
- * whatever the width of the table is (wider than its columns, after a column is resized or hidden, after the window is
- * resized). Checked with the geometry GTK gives the widgets (allocations), not with the model values.
- * Suite "tableheader" (--suite=tableheader).
+ * The header strip of a table: the title of a column sits over the cells of the column, whatever the width of the
+ * table is (wider than its columns, after a column is resized or hidden, after the window is resized); there is a thin
+ * vertical line between adjacent titles (none after the last shown column, none in a table of one column, none for a
+ * hidden column) which follows a resized, hidden or re-added column, in light and dark; a click on a title reaches the
+ * delegate, a drag at the edge of a title resizes the column; the selection is grey while the table has no focus.
+ * Checked with the frames of the views and the pixels of the rendered table. The same code runs on every backend.
+ * Suite "tableheader" (--suite=tableheader), also part of the Windows test program.
  */
 #import <Cocoa/Cocoa.h>
-#import "gtk_test_helpers.h"
+#import "render_view.h"
 #import "test_harness.h"
-#include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
-#import "../ApeKitten/AppKit/_CRViewLayout.h"
+#ifdef _WIN32
+extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+#endif
 
-static void pump(int iterations) {
-    for (int i = 0; i < iterations; i++) {
+static void pump_ms(int ms) {
+#ifdef _WIN32
+    _CRPlatformPumpMainLoop((unsigned)ms);
+#else
+    for (int i = 0; i < ms; i++) {
         while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
         g_usleep(1000);
     }
+#endif
+}
+
+static void pump(void) { pump_ms(60); }
+
+static void pump_until(BOOL (^done)(void)) {
+    for (int i = 0; i < 200 && !done(); i++) pump_ms(10);
+}
+
+static double lum(unsigned p) {
+    return (0.299 * ((p >> 16) & 255) + 0.587 * ((p >> 8) & 255) + 0.114 * (p & 255)) / 255.0;
+}
+
+static double color_luminance(NSColor *c) {
+    CGFloat r, g, b, a;
+    [c getRed:&r green:&g blue:&b alpha:&a];
+    return 0.299 * r + 0.587 * g + 0.114 * b;
+}
+
+static int chroma(unsigned p) {
+    int r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255;
+    return MAX(r, MAX(g, b)) - MIN(r, MIN(g, b));
 }
 
 @interface TableHeaderDS : NSObject <NSTableViewDataSource, NSTableViewDelegate>
 @property (nonatomic, assign) BOOL cellViews;
+@property (nonatomic, strong) NSTableColumn *clicked;
 @end
 
 @implementation TableHeaderDS
@@ -43,9 +73,12 @@ static void pump(int iterations) {
     [cell addSubview:label];
     return cell;
 }
+- (void)tableView:(NSTableView *)tableView didClickTableColumn:(NSTableColumn *)tableColumn {
+    self.clicked = tableColumn;
+}
 @end
 
-/* a table of three columns, 240 + 180 + 140 points, in a window of the given width */
+/* a table of the given number of columns, 240 + 180 + 140 points, in a window of the given width */
 typedef struct {
     NSWindow *window;
     NSTableView *table;
@@ -53,19 +86,19 @@ typedef struct {
     NSArray<NSTableColumn *> *columns;
 } HeaderFixture;
 
-static HeaderFixture make_fixture(BOOL cellViews, CGFloat windowWidth) {
+static HeaderFixture make_fixture(BOOL cellViews, CGFloat windowWidth, int count, CGFloat *widths) {
     [NSApplication sharedApplication];
     HeaderFixture f;
     f.ds = [TableHeaderDS new];
     f.ds.cellViews = cellViews;
     f.table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, windowWidth, 200)];
     NSMutableArray *cols = [NSMutableArray array];
-    const char *names[] = { "track", "artist", "format" };
-    CGFloat widths[] = { 240, 180, 140 };
-    for (int i = 0; i < 3; i++) {
+    const char *names[] = { "track", "artist", "format", "extra" };
+    CGFloat defaults[] = { 240, 180, 140 };
+    for (int i = 0; i < count; i++) {
         NSTableColumn *c = [[NSTableColumn alloc] initWithIdentifier:@(names[i])];
-        c.title = [NSString stringWithFormat:@"Title %d", i];
-        c.width = widths[i];
+        c.title = [NSString stringWithFormat:@"T%d", i];
+        c.width = widths ? widths[i] : defaults[i];
         [f.table addTableColumn:c];
         [cols addObject:c];
     }
@@ -78,103 +111,95 @@ static HeaderFixture make_fixture(BOOL cellViews, CGFloat windowWidth) {
                                                defer:NO];
     f.window.contentView = f.table;
     [f.window makeKeyAndOrderFront:nil];
-    pump(30);
+    pump();
     return f;
 }
 
-/* the titles lie over a spacer of the header's height */
-static GtkWidget *header_box(NSTableView *tv) {
-    return _cr_gtk_next_sibling(_cr_gtk_first_child(_cr_gtk_first_child([tv _gtkWidget])));
-}
-
-/* Every visible title lies over the cells of its column in every row: same left edge and same width, in the
-   coordinates of the table. A hidden column has neither title nor cells on screen. Returns the number of the
-   columns that were compared, or -1 for a mismatch (printed). */
+/* Every visible column has its cells at the x and the width the table says; the header is above the first row; a
+   hidden column has no cells. Returns the number of the columns that were compared, or -1 for a mismatch (printed) */
 static int compare_header_to_cells(NSTableView *tv, NSArray<NSTableColumn *> *columns) {
-    GtkWidget *top = [tv _gtkWidget];
-    GtkWidget *hbox = header_box(tv);
-    GtkWidget *list = _cr_gtk_test_find(top, _CR_TEST_LIST_BOX);
+    NSTableHeaderView *header = tv.headerView;
+    if (!header) return -1;
+    NSRect first = [tv frameOfCellAtColumn:0 row:0];
+    if (header.frame.origin.y + header.frame.size.height > first.origin.y + 0.5 && !columns[0].hidden) {
+        fprintf(stderr, "    header %.1f..%.1f over the first row at %.1f\n", header.frame.origin.y,
+                header.frame.origin.y + header.frame.size.height, first.origin.y);
+        return -1;
+    }
     int compared = 0;
-    int rows = 0;
-    for (GtkWidget *row = _cr_gtk_test_list_row(list, 0); row; row = _cr_gtk_test_list_row(list, ++rows)) {
-        NSTableRowView *rowView = [tv rowViewAtRow:rows makeIfNecessary:NO];
-        GtkWidget *title = _cr_gtk_first_child(hbox);
-        for (NSUInteger c = 0; c < columns.count; c++, title = _cr_gtk_next_sibling(title)) {
-            GtkWidget *cell = (GtkWidget *)[(NSView *)[rowView viewAtColumn:(NSInteger)c] _peer];
-            if (!title || !cell) { fprintf(stderr, "    column %lu: widget missing\n", (unsigned long)c); return -1; }
+    NSInteger rows = [tv numberOfRows];
+    for (NSInteger row = 0; row < rows; row++) {
+        CGFloat edge = -1.0;
+        for (NSUInteger c = 0; c < columns.count; c++) {
+            NSRect cell = [tv frameOfCellAtColumn:(NSInteger)c row:row];
+            NSView *view = [tv viewAtColumn:(NSInteger)c row:row makeIfNecessary:NO];
             if (columns[c].hidden) {
-                if (gtk_widget_get_visible(title) || gtk_widget_get_visible(cell)) {
-                    fprintf(stderr, "    column %lu hidden but shown (title %d cell %d)\n", (unsigned long)c,
-                            gtk_widget_get_visible(title), gtk_widget_get_visible(cell));
+                if (view && !view.isHidden && view.superview) {
+                    fprintf(stderr, "    column %lu is hidden but its cell is shown\n", (unsigned long)c);
                     return -1;
                 }
                 continue;
             }
-            double tx, ty, tw, th, cx, cy, cw, ch;
-            if (!_cr_gtk_test_bounds(title, top, &tx, &ty, &tw, &th) ||
-                !_cr_gtk_test_bounds(cell, top, &cx, &cy, &cw, &ch)) return -1;
-            if (fabs(tx - cx) > 1.0 || fabs(tw - cw) > 1.0) {
-                fprintf(stderr, "    row %d column %lu: title x %.1f w %.1f, cell x %.1f w %.1f\n", rows, (unsigned long)c,
-                        tx, tw, cx, cw);
+            if (!view) { fprintf(stderr, "    column %lu row %ld: no cell\n", (unsigned long)c, (long)row); return -1; }
+            NSRect placed = [view convertRect:view.bounds toView:tv];
+            if (fabs(placed.origin.x - cell.origin.x) > 1.0 || fabs(placed.size.width - cell.size.width) > 1.0) {
+                fprintf(stderr, "    row %ld column %lu: cell x %.1f w %.1f, expected x %.1f w %.1f\n", (long)row,
+                        (unsigned long)c, placed.origin.x, placed.size.width, cell.origin.x, cell.size.width);
                 return -1;
             }
-            if (rows == 0) compared++;
+            if (edge >= 0.0 && cell.origin.x < edge - 1.0) { fprintf(stderr, "    columns overlap\n"); return -1; }
+            edge = cell.origin.x + cell.size.width;
+            if (row == 0) compared++;
         }
     }
     return rows > 0 ? compared : -1;
 }
 
 static void check_all_layouts(BOOL cellViews) {
-    /* the table is wider than the sum of its columns (560): the rest goes to the last column in the header too */
-    HeaderFixture f = make_fixture(cellViews, 900);
+    /* the table is wider than the sum of its columns (560): the rest goes to the last column */
+    HeaderFixture f = make_fixture(cellViews, 900, 3, NULL);
     ASSERT_EQ(compare_header_to_cells(f.table, f.columns), 3);
-    /* the last title now starts where the cells' last column starts, and reaches the table's right edge */
-    double x, y, w, h, tw, th, tx, ty;
-    GtkWidget *last = _cr_gtk_test_last_child(header_box(f.table));
-    ASSERT_TRUE(_cr_gtk_test_bounds(last, [f.table _gtkWidget], &x, &y, &w, &h));
-    ASSERT_TRUE(_cr_gtk_test_bounds([f.table _gtkWidget], [f.table _gtkWidget], &tx, &ty, &tw, &th));
-    ASSERT_TRUE(x + w > 800); /* the 900 points of the window, less the table's margins */
+    NSRect last = [f.table frameOfCellAtColumn:2 row:0];
+    ASSERT_TRUE(last.origin.x + last.size.width > 850); /* reaches the table's right edge */
     /* the first columns keep their own widths (the rest is not shared between the columns) */
-    GtkWidget *second = _cr_gtk_next_sibling(_cr_gtk_first_child(header_box(f.table)));
-    ASSERT_TRUE(_cr_gtk_test_bounds(second, [f.table _gtkWidget], &x, &y, &w, &h));
-    ASSERT_TRUE(w >= 179 && w < 200);
+    NSRect second = [f.table frameOfCellAtColumn:1 row:0];
+    ASSERT_TRUE(second.size.width >= 179 && second.size.width < 200);
+    ASSERT_TRUE(f.table.headerView.frame.size.width >= 890);
 
     /* a column is resized */
     f.columns[0].width = 300;
-    pump(30);
+    pump();
     ASSERT_EQ(compare_header_to_cells(f.table, f.columns), 3);
-    GtkWidget *first = _cr_gtk_first_child(header_box(f.table));
-    ASSERT_TRUE(_cr_gtk_test_bounds(first, [f.table _gtkWidget], &x, &y, &w, &h));
-    ASSERT_TRUE(w >= 299 && w < 320);
+    NSRect first = [f.table frameOfCellAtColumn:0 row:0];
+    ASSERT_TRUE(first.size.width >= 299 && first.size.width < 320);
 
     /* the window is resized, wider and narrower than the columns */
     [f.window setContentSize:NSMakeSize(1200, 240)];
-    pump(30);
+    pump();
     ASSERT_EQ(compare_header_to_cells(f.table, f.columns), 3);
     [f.window setContentSize:NSMakeSize(560, 240)];
-    pump(30);
+    pump();
     ASSERT_EQ(compare_header_to_cells(f.table, f.columns), 3);
     [f.window setContentSize:NSMakeSize(900, 240)];
-    pump(30);
+    pump();
     ASSERT_EQ(compare_header_to_cells(f.table, f.columns), 3);
 
     /* a middle column and then the last one are hidden: the others close the gap, header and cells together */
     f.columns[1].hidden = YES;
-    pump(30);
+    pump();
     ASSERT_EQ(compare_header_to_cells(f.table, f.columns), 2);
     f.columns[2].hidden = YES;
-    pump(30);
+    pump();
     ASSERT_EQ(compare_header_to_cells(f.table, f.columns), 1);
-    /* the last visible column takes the rest of the table */
-    last = _cr_gtk_first_child(header_box(f.table));
-    ASSERT_TRUE(_cr_gtk_test_bounds(last, [f.table _gtkWidget], &x, &y, &w, &h));
-    ASSERT_TRUE(x + w > 800);
+    last = [f.table frameOfCellAtColumn:0 row:0];
+    ASSERT_TRUE(last.origin.x + last.size.width > 850); /* the last visible column takes the rest of the table */
     f.columns[1].hidden = NO;
     f.columns[2].hidden = NO;
     f.columns[0].width = 240;
     f.columns[2].width = 140;
-    pump(30);
+    pump();
     ASSERT_EQ(compare_header_to_cells(f.table, f.columns), 3);
+    [f.window close];
 }
 
 static void test_table_header_follows_the_cells_of_a_table_of_labels(void) {
@@ -185,7 +210,312 @@ static void test_table_header_follows_the_cells_of_a_table_of_cell_views(void) {
     check_all_layouts(YES);
 }
 
+/* --- the lines between the titles --- */
+
+/* Whether the strip has a line just right of the n-th column: a column of pixels, a title's height tall, that differs
+   from the strip's background (taken from the same row in the empty right part of the title) */
+static BOOL has_line_after(NSTableView *tv, int n) {
+    NSRect cell = [tv frameOfCellAtColumn:n row:0];
+    CRRender r = render_view(tv);
+    if (r.width <= 0) return NO;
+    NSRect header = tv.headerView.frame;
+    int right = (int)(cell.origin.x + cell.size.width);
+    int top = (int)header.origin.y + 2, bottom = (int)(header.origin.y + header.size.height) - 2;
+    BOOL found = NO;
+    int reach = (int)tv.intercellSpacing.width + 1; /* the line is in the space between the cells of two columns */
+    for (int cx = right - 3; cx <= right + reach && !found; cx++) {
+        if (cx < 0 || cx >= r.width) continue;
+        int run = 0, best = 0;
+        for (int py = top; py < bottom && py < r.height; py++) {
+            unsigned bg = render_pixel(r, right - 14, py);
+            if (fabs(lum(render_pixel(r, cx, py)) - lum(bg)) > 0.04) { if (++run > best) best = run; }
+            else run = 0;
+        }
+        if (best >= 8) found = YES;
+    }
+    if (!found && getenv("CR_TEST_DEBUG")) {
+        fprintf(stderr, "    no line after column %d: right %d, header y %.0f h %.0f, render %dx%d\n    row:", n, right,
+                header.origin.y, header.size.height, r.width, r.height);
+        for (int cx = right - 6; cx <= right + 6; cx++) fprintf(stderr, " %06x", render_pixel(r, cx, (int)header.origin.y + 10));
+        fprintf(stderr, "\n");
+    }
+    render_free(r);
+    return found;
+}
+
+static void check_three_columns(void) {
+    HeaderFixture f = make_fixture(NO, 700, 3, (CGFloat[]){ 200, 200, 200 });
+    NSTableView *tv = f.table;
+    ASSERT_TRUE(has_line_after(tv, 0));
+    ASSERT_TRUE(has_line_after(tv, 1));
+    /* the last title is the end of the strip: no line, the trailing area stays plain */
+    ASSERT_TRUE(!has_line_after(tv, 2));
+
+    /* a column is resized: the line follows its right edge */
+    tv.tableColumns[0].width = 260;
+    pump();
+    ASSERT_TRUE(has_line_after(tv, 0));
+    ASSERT_TRUE(has_line_after(tv, 1));
+    ASSERT_TRUE(!has_line_after(tv, 2));
+
+    /* the last column is hidden: the one before it is now the last, it has no line any more */
+    tv.tableColumns[2].hidden = YES;
+    pump();
+    ASSERT_TRUE(has_line_after(tv, 0));
+    ASSERT_TRUE(!has_line_after(tv, 1));
+    /* a middle column is hidden: the first one is followed by the last shown one, which has no line */
+    tv.tableColumns[2].hidden = NO;
+    tv.tableColumns[1].hidden = YES;
+    pump();
+    ASSERT_TRUE(has_line_after(tv, 0));
+    ASSERT_TRUE(!has_line_after(tv, 2));
+    tv.tableColumns[1].hidden = NO;
+    pump();
+    ASSERT_TRUE(has_line_after(tv, 1));
+
+    /* a column is added after the header was made: the old last column gets its line, the new one has none */
+    NSTableColumn *extra = [[NSTableColumn alloc] initWithIdentifier:@"extra"];
+    extra.title = @"Extra";
+    extra.width = 100;
+    [tv addTableColumn:extra];
+    pump();
+    ASSERT_TRUE(has_line_after(tv, 2));
+    ASSERT_TRUE(!has_line_after(tv, 3));
+    [tv removeTableColumn:extra];
+    pump();
+    ASSERT_TRUE(has_line_after(tv, 1));
+    ASSERT_TRUE(!has_line_after(tv, 2));
+    [f.window close];
+}
+
+static void test_table_header_has_lines_between_columns_in_light(void) {
+    [NSApplication sharedApplication];
+    NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    pump_until(^BOOL { return color_luminance(NSColor.textBackgroundColor) > 0.5; });
+    pump_ms(300);
+    check_three_columns();
+    NSApp.appearance = nil;
+}
+
+static void test_table_header_has_lines_between_columns_in_dark(void) {
+    [NSApplication sharedApplication];
+    NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    pump_until(^BOOL { return color_luminance(NSColor.textBackgroundColor) < 0.5; });
+    pump_ms(300);
+    check_three_columns();
+    NSApp.appearance = nil;
+    pump_ms(300);
+}
+
+static void test_table_header_of_one_column_has_no_line(void) {
+    HeaderFixture f = make_fixture(NO, 700, 1, (CGFloat[]){ 200 });
+    ASSERT_TRUE(!has_line_after(f.table, 0));
+    [f.window close];
+}
+
+@interface HeaderOutlineDS : NSObject <NSOutlineViewDataSource>
+@end
+@implementation HeaderOutlineDS
+- (NSInteger)outlineView:(NSOutlineView *)ov numberOfChildrenOfItem:(id)item { return item ? 0 : 2; }
+- (id)outlineView:(NSOutlineView *)ov child:(NSInteger)i ofItem:(id)item { return @(i); }
+- (BOOL)outlineView:(NSOutlineView *)ov isItemExpandable:(id)item { return NO; }
+- (id)outlineView:(NSOutlineView *)ov objectValueForTableColumn:(NSTableColumn *)c byItem:(id)item { return @"x"; }
+@end
+
+static void test_table_header_of_an_outline_view_has_lines(void) {
+    [NSApplication sharedApplication];
+    static HeaderOutlineDS *ds;
+    ds = [HeaderOutlineDS new];
+    NSOutlineView *ov = [[NSOutlineView alloc] initWithFrame:NSMakeRect(0, 0, 700, 200)];
+    ov.dataSource = ds;
+    for (int i = 0; i < 2; i++) {
+        NSTableColumn *c = [[NSTableColumn alloc] initWithIdentifier:[NSString stringWithFormat:@"o%d", i]];
+        c.title = [NSString stringWithFormat:@"O%d", i];
+        c.width = 200;
+        [ov addTableColumn:c];
+    }
+    NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 700, 240)
+                                                styleMask:NSWindowStyleMaskTitled
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:NO];
+    win.contentView = ov;
+    [win makeKeyAndOrderFront:nil];
+    pump();
+    ASSERT_TRUE(ov.headerView != nil);
+    if (getenv("CR_TEST_DEBUG")) {
+        NSRect c0 = [ov frameOfCellAtColumn:0 row:0], c1 = [ov frameOfCellAtColumn:1 row:0];
+        fprintf(stderr, "    outline: header %.0f,%.0f %.0fx%.0f; col0 %.0f..%.0f col1 %.0f..%.0f spacing %.0f\n",
+                ov.headerView.frame.origin.x, ov.headerView.frame.origin.y, ov.headerView.frame.size.width,
+                ov.headerView.frame.size.height, c0.origin.x, NSMaxX(c0), c1.origin.x, NSMaxX(c1), ov.intercellSpacing.width);
+    }
+    ASSERT_TRUE(has_line_after(ov, 0));
+    ASSERT_TRUE(!has_line_after(ov, 1));
+    [win close];
+}
+
+/* --- the header and the mouse --- */
+
+static NSPoint header_point(NSTableView *tv, CGFloat x) {
+    NSRect header = tv.headerView.frame;
+    return [tv convertPoint:NSMakePoint(x, header.origin.y + header.size.height / 2.0) toView:nil];
+}
+
+static void test_header_click_reaches_the_delegate_and_a_drag_resizes(void) {
+    HeaderFixture f = make_fixture(YES, 700, 3, (CGFloat[]){ 200, 200, 200 });
+    NSTableView *tv = f.table;
+    NSTableHeaderView *header = tv.headerView;
+    ASSERT_TRUE(header != nil);
+    NSRect second = [tv frameOfCellAtColumn:1 row:0];
+    NSEvent *down = [[NSEvent alloc] init];
+    down.type = NSEventTypeLeftMouseDown;
+    down.window = f.window;
+    down.clickCount = 1;
+    down.locationInWindow = header_point(tv, second.origin.x + 40.0);
+    [header mouseDown:down];
+    NSEvent *up = [[NSEvent alloc] init];
+    up.type = NSEventTypeLeftMouseUp;
+    up.window = f.window;
+    up.clickCount = 1;
+    up.locationInWindow = down.locationInWindow;
+    [header mouseUp:up];
+    ASSERT_TRUE(f.ds.clicked == f.columns[1]);
+
+    /* a drag which starts at the right edge of a title makes the column wider */
+    CGFloat spacing = tv.intercellSpacing.width;
+    CGFloat edge = second.origin.x + second.size.width + spacing - floor(spacing / 2.0); /* the line of the title */
+    CGFloat before = f.columns[1].width;
+    down.locationInWindow = header_point(tv, edge - 1.0);
+    [header mouseDown:down];
+    NSEvent *drag = [[NSEvent alloc] init];
+    drag.type = NSEventTypeLeftMouseDragged;
+    drag.window = f.window;
+    drag.locationInWindow = header_point(tv, edge + 49.0);
+    [header mouseDragged:drag];
+    up.locationInWindow = drag.locationInWindow;
+    [header mouseUp:up];
+    pump();
+    ASSERT_DOUBLE_EQ(f.columns[1].width, before + 50.0, 3.0);
+    ASSERT_EQ(compare_header_to_cells(tv, f.columns), 3);
+    [f.window close];
+}
+
+/* --- the selection --- */
+
+/* A pixel of the selected row, right of its text */
+static unsigned selected_row_pixel(NSTableView *tv) {
+    CRRender r = render_view(tv);
+    NSRect row = [tv frameOfCellAtColumn:0 row:0];
+    unsigned pixel = render_pixel(r, r.width - 40, (int)NSMidY(row));
+    render_free(r);
+    return pixel;
+}
+
+/* The selection has the accent colour only while the table is the first responder, else it is grey (as AppKit's) */
+static void test_table_selection_is_grey_without_focus(void) {
+    HeaderFixture f = make_fixture(NO, 700, 1, (CGFloat[]){ 200 });
+    NSTableView *tv = f.table;
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 700, 240)];
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 200, 200, 24)];
+    tv.frame = NSMakeRect(0, 0, 700, 200);
+    f.window.contentView = content;
+    [content addSubview:tv];
+    [content addSubview:field];
+    pump();
+    [tv selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+    [f.window makeFirstResponder:tv];
+    pump();
+    unsigned focused = selected_row_pixel(tv);
+    [f.window makeFirstResponder:field];
+    pump_ms(600); /* a theme may fade from one colour to the other */
+    unsigned unfocused = selected_row_pixel(tv);
+    ASSERT_TRUE(chroma(focused) > 60);
+    ASSERT_TRUE(chroma(unfocused) < 20);
+    ASSERT_TRUE(lum(unfocused) < 0.95); /* still marked */
+    [f.window close];
+}
+
+/* --- the colours of the rows --- */
+
+/* the pixel at the right end of a row, where there is no text */
+static unsigned row_pixel(NSTableView *tv, NSInteger row) {
+    CRRender r = render_view(tv);
+    NSRect cell = [tv frameOfCellAtColumn:0 row:row];
+    unsigned pixel = render_pixel(r, r.width - 6, (int)NSMidY(cell));
+    render_free(r);
+    return pixel;
+}
+
+static void test_table_rows_alternate_in_light_and_dark(void) {
+#ifndef _WIN32
+    /* the theme the tests run in is GTK's own Adwaita (it has a dark variant) */
+    gchar *theme = NULL;
+    g_object_get(gtk_settings_get_default(), "gtk-theme-name", &theme, NULL);
+    if (!theme || strcmp(theme, "Adwaita") != 0) g_object_set(gtk_settings_get_default(), "gtk-theme-name", "Adwaita", NULL);
+    g_free(theme);
+#endif
+    HeaderFixture f = make_fixture(NO, 300, 1, (CGFloat[]){ 100 });
+    NSTableView *tv = f.table;
+    tv.usesAlternatingRowBackgroundColors = YES;
+    NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    pump_until(^BOOL { return color_luminance(NSColor.textBackgroundColor) > 0.5; });
+    pump_ms(700);
+    unsigned odd = row_pixel(tv, 0), even = row_pixel(tv, 1), odd2 = row_pixel(tv, 2);
+    ASSERT_TRUE(lum(odd) > 0.8);
+    ASSERT_EQ((int)odd, (int)odd2);
+    ASSERT_TRUE(odd != even);
+    /* a faint stripe: the other row is a little darker, not a different colour scheme */
+    ASSERT_TRUE(lum(even) < lum(odd));
+    ASSERT_TRUE(lum(odd) - lum(even) < 0.15);
+
+    NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    pump_until(^BOOL { return color_luminance(NSColor.textBackgroundColor) < 0.5; });
+    pump_ms(700); /* the second pass of the theme change, and the redraw */
+    odd = row_pixel(tv, 0);
+    even = row_pixel(tv, 1);
+    ASSERT_TRUE(lum(odd) < 0.5);
+    ASSERT_TRUE(odd != even);
+    ASSERT_TRUE(lum(even) > lum(odd));
+    ASSERT_TRUE(lum(even) - lum(odd) < 0.15);
+    NSApp.appearance = nil;
+    [f.window close];
+}
+
+/* the selected row has the accent colour while the table has the focus */
+static void test_selected_table_row_has_the_accent_colour(void) {
+    NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    HeaderFixture f = make_fixture(NO, 300, 1, (CGFloat[]){ 100 });
+    NSTableView *tv = f.table;
+    tv.usesAlternatingRowBackgroundColors = YES;
+    pump_until(^BOOL { return color_luminance(NSColor.textBackgroundColor) > 0.5; });
+    [f.window makeFirstResponder:tv];
+    [tv selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+    pump_ms(300);
+    unsigned selected = row_pixel(tv, 1);
+    CGFloat r, g, b, a;
+    [NSColor.selectedContentBackgroundColor getRed:&r green:&g blue:&b alpha:&a];
+    ASSERT_DOUBLE_EQ((double)((selected >> 16) & 255), r * 255.0, 3.0);
+    ASSERT_DOUBLE_EQ((double)((selected >> 8) & 255), g * 255.0, 3.0);
+    ASSERT_DOUBLE_EQ((double)(selected & 255), b * 255.0, 3.0);
+    /* and not the colours of the rows around it */
+    ASSERT_TRUE(selected != row_pixel(tv, 0));
+    ASSERT_TRUE(selected != row_pixel(tv, 2));
+    /* taking the selection away takes the colour away */
+    [tv selectRowIndexes:[NSIndexSet indexSet] byExtendingSelection:NO];
+    pump_ms(300);
+    ASSERT_TRUE(row_pixel(tv, 1) != selected);
+    NSApp.appearance = nil;
+    [f.window close];
+}
+
 void run_table_header_tests(void) {
+    RUN_TEST(test_table_rows_alternate_in_light_and_dark);
+    RUN_TEST(test_selected_table_row_has_the_accent_colour);
     RUN_TEST(test_table_header_follows_the_cells_of_a_table_of_labels);
     RUN_TEST(test_table_header_follows_the_cells_of_a_table_of_cell_views);
+    RUN_TEST(test_table_header_has_lines_between_columns_in_light);
+    RUN_TEST(test_table_header_has_lines_between_columns_in_dark);
+    RUN_TEST(test_table_header_of_one_column_has_no_line);
+    RUN_TEST(test_table_header_of_an_outline_view_has_lines);
+    RUN_TEST(test_header_click_reaches_the_delegate_and_a_drag_resizes);
+    RUN_TEST(test_table_selection_is_grey_without_focus);
 }

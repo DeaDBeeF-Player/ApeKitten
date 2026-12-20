@@ -60,24 +60,6 @@
    field has none of its own and is on no emphasized row, so the theme's colour of the place is the one. */
 BOOL _cr_win32_text_color(_CRWin32Control *peer, BOOL emphasized, CGFloat rgba[4]);
 
-/* --- CRTextField.m: fields as cells of a table --- */
-
-/* A primary click without modifiers on the peer hit in a row (nil: none). YES: it starts the editing of a cell, so it
-   does not activate the row. wasSelected: the row was the only selected one before the click. */
-BOOL _cr_win32_cell_click(_CRWin32Window *w, _CRWin32View *hit, int clicks, BOOL wasSelected);
-/* Return on a row: edits its first editable cell; NO: it has none */
-BOOL _cr_win32_cell_edit_row(_CRWin32View *row);
-
-/* --- CRTable.m --- */
-
-/* The row of a table which the peer is in (or is), and that table; nil if it is in none */
-_CRWin32View *_cr_win32_table_row_of(_CRWin32View *v, _CRWin32View **table);
-_CRWin32View *_cr_win32_table_row(_CRWin32View *table, NSInteger index);
-NSInteger _cr_win32_table_row_index(_CRWin32View *row);
-/* The row is selected, and it alone */
-BOOL _cr_win32_table_only_selected(_CRWin32View *row);
-void _cr_win32_table_scroll_to(_CRWin32View *row);
-
 /* --- CRTextView.m --- */
 
 /* The Edit menu's actions on the peer of a text view; NO from the first: not one */

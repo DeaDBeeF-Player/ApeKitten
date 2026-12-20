@@ -25,6 +25,13 @@ extern NSString *const NSOutlineViewItemDidCollapseNotification
 extern NSString *const NSOutlineViewSelectionDidChangeNotification
     NS_SWIFT_NAME(NSOutlineView.selectionDidChangeNotification);
 
+extern NSString *const NSTableViewSelectionDidChangeNotification
+    NS_SWIFT_NAME(NSTableView.selectionDidChangeNotification);
+extern NSString *const NSTableViewColumnDidResizeNotification
+    NS_SWIFT_NAME(NSTableView.columnDidResizeNotification);
+extern NSString *const NSTableViewColumnDidMoveNotification
+    NS_SWIFT_NAME(NSTableView.columnDidMoveNotification);
+
 /* Where a drop lands relative to a row: on it, or between it and the one above (row = number of rows: after the last) */
 typedef NS_ENUM(NSUInteger, NSTableViewDropOperation) {
     NSTableViewDropOn = 0,
@@ -87,6 +94,8 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
 - (nullable NSTableRowView *)tableView:(NSTableView *)tableView rowViewForRow:(NSInteger)row;
 - (NSIndexSet *)tableView:(NSTableView *)tableView selectionIndexesForProposedSelection:(NSIndexSet *)proposedSelectionIndexes;
 - (void)tableViewSelectionDidChange:(NSNotification *)notification;
+- (BOOL)tableView:(NSTableView *)tableView isGroupRow:(NSInteger)row;
+- (void)tableView:(NSTableView *)tableView didClickTableColumn:(NSTableColumn *)tableColumn;
 @end
 
 @interface NSTableView : NSControl <NSDraggingSource, NSDraggingDestination>
@@ -151,6 +160,17 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
 /* From validateDrop: retargets the drop (row == -1 with DropOn: the whole table) */
 - (void)setDropRow:(NSInteger)row dropOperation:(NSTableViewDropOperation)dropOperation;
 - (void)moveRowAtIndex:(NSInteger)oldIndex toIndex:(NSInteger)newIndex;
+- (nullable NSTableColumn *)tableColumnWithIdentifier:(NSString *)identifier;
+- (NSInteger)columnWithIdentifier:(NSString *)identifier;
+- (void)moveColumn:(NSInteger)oldIndex toColumn:(NSInteger)newIndex;
+@property (readonly) NSInteger numberOfColumns;
+@property (readonly) NSInteger numberOfSelectedRows;
+@property (readonly) NSInteger editedRow;
+@property (readonly) NSInteger editedColumn;
+- (NSRect)rectOfRow:(NSInteger)row;
+- (NSInteger)columnAtPoint:(NSPoint)point;
+- (NSInteger)columnForView:(NSView *)view;
+- (void)selectAll:(nullable id)sender;
 - (void)editColumn:(NSInteger)column row:(NSInteger)row withEvent:(nullable NSEvent *)event select:(BOOL)select;
 
 @end
@@ -215,7 +235,6 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
 - (void)reloadItem:(nullable id)item;
 /* Asks again for the item (and with reloadChildren: for what is below it); nil is the whole outline */
 - (void)reloadItem:(nullable id)item reloadChildren:(BOOL)reloadChildren;
-- (void)selectAll:(nullable id)sender;
 /* From validateDrop: retargets the drop (item nil: the root; index: NSOutlineViewDropOnItemIndex or a place) */
 - (void)setDropItem:(nullable id)item dropChildIndex:(NSInteger)index;
 
