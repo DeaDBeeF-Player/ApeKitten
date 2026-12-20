@@ -83,7 +83,8 @@ static void test_column_centres_views_and_stretches_those_without_a_width(void) 
         ASSERT_DOUBLE_EQ(view.frame.origin.x, 0, 1.0);
         ASSERT_DOUBLE_EQ(view.frame.size.width, 400, 1.0);
     }
-    ASSERT_DOUBLE_EQ(fabs(NSMinY(label.frame) - NSMinY(ok.frame)), ok.frame.size.height + 8, 1.0);
+    /* (frames go up from the bottom: the label is the one below) */
+    ASSERT_DOUBLE_EQ(NSMinY(ok.frame) - NSMinY(label.frame), label.frame.size.height + 8, 1.0);
     [window close];
 }
 

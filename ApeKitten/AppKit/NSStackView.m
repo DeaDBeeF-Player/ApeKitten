@@ -104,6 +104,8 @@
     if (![_arrangedSubviews containsObject:view]) {
         [_arrangedSubviews addObject:view];
     }
+    /* as AppKit does: the stack places the view, its frame says nothing about its size */
+    view.translatesAutoresizingMaskIntoConstraints = NO;
     [self addSubview:view];
     [self _invalidateAutoLayout];
 }
@@ -152,6 +154,31 @@
     BOOL gravityAreas = (_distribution == NSStackViewDistributionGravityAreas);
     NSInteger alignment = self.alignment;
 
+    /* Which view takes the room which is left when priorities do not say, as AppKit's engine picks it: a view with no
+       size of its own along the stack before one with; of the former the last in a row and the first in a column, of
+       the latter the first. Each asks for no size at all, a little harder than the one which gets the room. */
+    BOOL allIntrinsic = YES;
+    for (NSUInteger i = 0; i < n; i++) {
+        uint32_t cW = 0, cH = 0;
+        _cr_layout_ctx_get_vars(ctx, vis[i], NULL, NULL, &cW, &cH);
+        BOOL intrinsic = _cr_layout_ctx_intrinsic(ctx, vis[i], !horizontal, NULL);
+        allIntrinsic = allIntrinsic && intrinsic;
+        NSUInteger rank = !intrinsic && horizontal ? n - 1 - i : i;
+        double priority = (intrinsic ? 3.0 : 2.0) + 0.001 * (double)rank;
+        uint32_t size[1] = { horizontal ? cW : cH };
+        double one[1] = { 1.0 };
+        _cr_layout_ctx_add_eq(ctx, size, one, 1, 0.0, 0, priority);
+    }
+    /* Equal spacing and centering give the room to the gaps; with a view which has no size of its own that one takes
+       it instead */
+    BOOL equalSpacing = _distribution == NSStackViewDistributionEqualSpacing && allIntrinsic && n > 1;
+    BOOL equalCentering = _distribution == NSStackViewDistributionEqualCentering && allIntrinsic && n > 1;
+    int firstSize = 0;
+    BOOL proportional = _distribution == NSStackViewDistributionFillProportionally && allIntrinsic;
+    if (proportional) _cr_layout_ctx_intrinsic(ctx, vis[0], !horizontal, &firstSize);
+    uint32_t gap = equalSpacing ? _cr_layout_ctx_new_var(ctx) : 0;
+    uint32_t distance = equalCentering ? _cr_layout_ctx_new_var(ctx) : 0;
+
     int depth = 0;
     for (NSView *up = self.superview; up; up = up.superview) depth += [up isKindOfClass:[NSStackView class]];
     double stackPri = MIN(CR_STACK_PRIORITY + depth, CR_STACK_PRIORITY_NESTED_MAX);
@@ -166,14 +193,36 @@
         uint32_t cL = 0, cT = 0, cW = 0, cH = 0;
         _cr_layout_ctx_get_vars(ctx, vis[i], &cL, &cT, &cW, &cH);
 
+        uint32_t pos = horizontal ? cL : cT, len = horizontal ? cW : cH;
+        uint32_t prevPos = horizontal ? prevL : prevT, prevLen = horizontal ? prevW : prevH;
+        if (i > 0) {
+            uint32_t vs[4] = { pos, prevPos, prevLen, gap };
+            double cs[4] = { 1.0, -1.0, -1.0, -1.0 };
+            if (equalSpacing) {
+                _cr_layout_ctx_add_eq(ctx, vs, cs, 3, -sp, 1, CR_REQUIRED);
+                _cr_layout_ctx_add_eq(ctx, vs, cs, 4, 0.0, 0, 995.0);
+            } else if (equalCentering) {
+                uint32_t centers[5] = { pos, len, prevPos, prevLen, distance };
+                double weights[5] = { 1.0, 0.5, -1.0, -0.5, -1.0 };
+                _cr_layout_ctx_add_eq(ctx, vs, cs, 3, -sp, 1, CR_REQUIRED);
+                _cr_layout_ctx_add_eq(ctx, centers, weights, 5, 0.0, 0, 995.0);
+            } else {
+                _cr_layout_ctx_add_eq(ctx, vs, cs, 3, -sp, 0, CR_REQUIRED);
+            }
+        }
+        /* lengths in the ratio of the views' own */
+        int ownSize = 0;
+        if (proportional && i > 0 && firstSize > 0 && _cr_layout_ctx_intrinsic(ctx, vis[i], !horizontal, &ownSize)) {
+            uint32_t vs[2] = { len, horizontal ? firstW : firstH };
+            double cs[2] = { (double)firstSize, -(double)ownSize };
+            _cr_layout_ctx_add_eq(ctx, vs, cs, 2, 0.0, 0, 995.0);
+        }
+
         if (horizontal) {
             /* Primary axis (X): chain leading -> trailing with spacing */
             if (i == 0) {
                 uint32_t vs[2] = { cL, sL }; double cs[2] = { 1.0, -1.0 };
                 _cr_layout_ctx_add_eq(ctx, vs, cs, 2, -inL, 0, CR_REQUIRED);
-            } else {
-                uint32_t vs[3] = { cL, prevL, prevW }; double cs[3] = { 1.0, -1.0, -1.0 };
-                _cr_layout_ctx_add_eq(ctx, vs, cs, 3, -sp, 0, CR_REQUIRED);
             }
             if (i + 1 == n) {
                 uint32_t vs[4] = { cL, cW, sL, sW }; double cs[4] = { 1.0, 1.0, -1.0, -1.0 };
@@ -217,9 +266,6 @@
             if (i == 0) {
                 uint32_t vs[2] = { cT, sT }; double cs[2] = { 1.0, -1.0 };
                 _cr_layout_ctx_add_eq(ctx, vs, cs, 2, -inT, 0, CR_REQUIRED);
-            } else {
-                uint32_t vs[3] = { cT, prevT, prevH }; double cs[3] = { 1.0, -1.0, -1.0 };
-                _cr_layout_ctx_add_eq(ctx, vs, cs, 3, -sp, 0, CR_REQUIRED);
             }
             if (i + 1 == n) {
                 uint32_t vs[4] = { cT, cH, sT, sH }; double cs[4] = { 1.0, 1.0, -1.0, -1.0 };
@@ -241,30 +287,23 @@
             _cr_layout_ctx_add_eq(ctx, vLead, cLead, 2, -inL, 1, CR_REQUIRED);
             _cr_layout_ctx_add_eq(ctx, vTrail, cTrail, 4, inR, -1, CR_REQUIRED);
 
-            BOOL oneSided = NO;
             if (alignment == NSLayoutAttributeWidth) {
                 /* fill the stack's width (beaten by a Required width of the view) */
                 _cr_layout_ctx_add_eq(ctx, vLead, cLead, 2, -inL, 0, 990.0);
                 _cr_layout_ctx_add_eq(ctx, vTrail, cTrail, 4, inR, 0, 990.0);
             } else if (alignment == NSLayoutAttributeTrailing || alignment == NSLayoutAttributeRight) {
-                oneSided = YES;
                 _cr_layout_ctx_add_eq(ctx, vTrail, cTrail, 4, inR, 0, 990.0);
             } else if (alignment == NSLayoutAttributeCenterX) {
                 uint32_t vCX[4] = { cL, cW, sL, sW }; double cCX[4] = { 1.0, 0.5, -1.0, -0.5 };
                 _cr_layout_ctx_add_eq(ctx, vCX, cCX, 4, -0.5 * (inL - inR), 0, 990.0);
             } else {
                 /* leading, also what no attribute gives */
-                oneSided = YES;
                 _cr_layout_ctx_add_eq(ctx, vLead, cLead, 2, -inL, 0, 990.0);
             }
 
-            /* A view with no width of its own takes the stack's, whatever the alignment. One which only has a frame
-               keeps the frame's width beside a leading or trailing edge. */
-            NSView *view = vis[i];
-            if (!(oneSided && view.translatesAutoresizingMaskIntoConstraints && view->_designFrame.size.width > 0.0)) {
-                _cr_layout_ctx_add_eq(ctx, vLead, cLead, 2, -inL, 0, crossPri);
-                _cr_layout_ctx_add_eq(ctx, vTrail, cTrail, 4, inR, 0, crossPri);
-            }
+            /* A view with no width of its own takes the stack's, whatever the alignment */
+            _cr_layout_ctx_add_eq(ctx, vLead, cLead, 2, -inL, 0, crossPri);
+            _cr_layout_ctx_add_eq(ctx, vTrail, cTrail, 4, inR, 0, crossPri);
         }
 
         prevL = cL; prevT = cT; prevW = cW; prevH = cH;

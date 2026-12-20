@@ -11,6 +11,15 @@
     BOOL _animating;
 }
 
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    self = [super initWithFrame:frameRect];
+    if (self) {
+        [self setContentHuggingPriority:NSLayoutPriorityDefaultHigh
+                         forOrientation:NSLayoutConstraintOrientationVertical];
+    }
+    return self;
+}
+
 - (CRViewPeer)_createPeer {
     return _crb_spinner_create();
 }

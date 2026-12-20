@@ -12,7 +12,19 @@
    (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
 #pragma clang diagnostic ignored "-Wobjc-designated-initializers"
 
+@interface NSScrollView (CRClipView)
+- (NSRect)_clipFrame;
+@end
+
 @implementation NSClipView
+/* The scroll view's own: the part of it which shows the document */
+- (NSRect)frame {
+    return [_superview isKindOfClass:[NSScrollView class]] ? [(NSScrollView *)_superview _clipFrame] : [super frame];
+}
+- (NSRect)bounds {
+    NSSize size = self.frame.size;
+    return NSMakeRect(0, 0, size.width, size.height);
+}
 - (NSRect)documentVisibleRect { return self.bounds; }
 - (void)scrollToPoint:(NSPoint)newOrigin { (void)newOrigin; }
 @end
@@ -64,7 +76,19 @@
 }
 
 - (NSSize)contentSize {
-    return self.bounds.size;
+    return [self _clipFrame].size;
+}
+
+/* In the scroll view's coordinates, from the bottom left */
+- (NSRect)_clipFrame {
+    NSSize size = self.bounds.size;
+    NSRect r;
+    if (_peer && _crb_scroll_view_viewport(_peer, &r)) {
+        r.origin.y = size.height - r.origin.y - r.size.height;
+        return r;
+    }
+    CGFloat border = _borderType != 0 ? 1.0 : 0.0;
+    return NSMakeRect(border, border, fmax(size.width - 2 * border, 0), fmax(size.height - 2 * border, 0));
 }
 
 - (void)reflectScrolledClipView:(NSClipView *)cView {

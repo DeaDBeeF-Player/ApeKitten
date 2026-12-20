@@ -174,7 +174,9 @@ typedef NS_ENUM(NSInteger, NSStackViewDistribution) {
     NSStackViewDistributionGravityAreas = -1,
     NSStackViewDistributionFill = 0,
     NSStackViewDistributionFillEqually = 1,
-    NSStackViewDistributionFillProportionally = 2
+    NSStackViewDistributionFillProportionally = 2,
+    NSStackViewDistributionEqualSpacing = 3,
+    NSStackViewDistributionEqualCentering = 4
 } NS_SWIFT_NAME(NSStackView.Distribution);
 
 typedef NS_ENUM(NSInteger, NSGridCellPlacement) {

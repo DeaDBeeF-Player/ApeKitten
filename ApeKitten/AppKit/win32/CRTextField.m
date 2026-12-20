@@ -20,6 +20,12 @@
 #define CR_SEARCH_TIMER 0x4352
 #define CR_SEARCH_DELAY 150 /* ms, as a GtkSearchEntry waits */
 #define CR_ENTRY_WIDTH 150
+/* As on macOS, a label's text is this far inside its frame */
+#define CR_LABEL_PADDING 2
+
+int _crb_label_padding(void) {
+    return CR_LABEL_PADDING;
+}
 
 /* --- Painted text --- */
 
@@ -73,21 +79,22 @@
 }
 
 - (void)measureVertical:(BOOL)vertical forSize:(int)forSize minimum:(int *)minimum natural:(int *)natural {
+    int padding = 2 * CR_LABEL_PADDING;
     if (vertical) {
-        NSSize size = [self sizeOfText:[self textWrappedTo:forSize] context:NULL];
+        NSSize size = [self sizeOfText:[self textWrappedTo:forSize - padding] context:NULL];
         if (size.height <= 0) size.height = [self sizeOfText:@" " context:NULL].height;
         *minimum = *natural = (int)ceil(size.height);
         return;
     }
     NSSize size = [self sizeOfText:text ?: @"" context:NULL];
-    *minimum = *natural = (int)ceil(size.width);
+    *minimum = *natural = (int)ceil(size.width) + padding;
     if (!wraps) return;
     CGFloat widest = 0;
     for (NSString *word in [text componentsSeparatedByString:@" "]) {
         CGFloat w = [self sizeOfText:word context:NULL].width;
         if (w > widest) widest = w;
     }
-    if ((int)ceil(widest) < *minimum) *minimum = (int)ceil(widest);
+    if ((int)ceil(widest) + padding < *minimum) *minimum = (int)ceil(widest) + padding;
 }
 
 - (int)baselineForNaturalHeight:(int)natural {
@@ -145,7 +152,11 @@ static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *stri
 }
 
 - (void)paintInContext:(CGContextRef)c {
-    _cr_paint_text(self, c, [self textWrappedTo:width], alignment, width, height);
+    int room = width - 2 * CR_LABEL_PADDING;
+    CGContextSaveGState(c);
+    CGContextTranslateCTM(c, CR_LABEL_PADDING, 0);
+    _cr_paint_text(self, c, [self textWrappedTo:room], alignment, room, height);
+    CGContextRestoreGState(c);
 }
 
 @end
@@ -279,7 +290,12 @@ static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *stri
 }
 
 - (void)paintInContext:(CGContextRef)c {
-    if (inert) _cr_paint_text(self, c, text, alignment, width, height);
+    if (!inert) return;
+    int padding = [self isStaticText] ? CR_LABEL_PADDING : 0;
+    CGContextSaveGState(c);
+    CGContextTranslateCTM(c, padding, 0);
+    _cr_paint_text(self, c, text, alignment, width - 2 * padding, height);
+    CGContextRestoreGState(c);
 }
 
 @end
@@ -412,7 +428,7 @@ int _crb_field_text_width(CRViewPeer peer) {
                                               e->fontSize, e->fontBold, CRTextAlignmentLeft, 0);
     int width = (int)ceil(_crb_text_size(layout).width);
     _crb_text_release(layout);
-    return width + 2;
+    return width + ([e isStaticText] ? 2 * CR_LABEL_PADDING : 2);
 }
 
 void _crb_field_set_width(CRViewPeer peer, CRFieldWidth width) {

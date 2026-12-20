@@ -127,6 +127,8 @@ extern void _CRViewLayoutAllocate(NSView *view, CRViewPeer peer, int width, int 
 typedef struct _CRLayoutSolveCtx _CRLayoutSolveCtx;
 extern void _cr_layout_ctx_get_vars(_CRLayoutSolveCtx *ctx, NSView *view,
                                     uint32_t *outL, uint32_t *outT, uint32_t *outW, uint32_t *outH);
+/* Whether the view has a size of its own along the axis; `size` gets it (0 for a stack or grid) */
+extern BOOL _cr_layout_ctx_intrinsic(_CRLayoutSolveCtx *ctx, NSView *view, BOOL vertical, int *size);
 extern uint32_t _cr_layout_ctx_new_var(_CRLayoutSolveCtx *ctx);
 extern uint32_t _cr_layout_ctx_baseline_var(_CRLayoutSolveCtx *ctx, NSView *view);
 extern int _cr_layout_ctx_add_eq(_CRLayoutSolveCtx *ctx,

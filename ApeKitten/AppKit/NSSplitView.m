@@ -61,6 +61,9 @@
     return self;
 }
 
+/* As in AppKit: the panes go from the top */
+- (BOOL)isFlipped { return YES; }
+
 - (BOOL)isVertical { return _vertical; }
 - (void)setVertical:(BOOL)vertical {
     _vertical = vertical;
@@ -394,32 +397,24 @@
 
 #pragma mark Dividers
 
-- (int)_peerHeight {
-    int W = 0, H = 0;
-    _crb_view_size(_peer, &W, &H);
-    return H;
-}
-
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
     if (_dividerStarts.count == 0 || !_peer) return;
     int width = 0, height = 0;
     _crb_view_size(_peer, &width, &height);
-    CGFloat H = (CGFloat)height;
-    CGFloat W = (CGFloat)width;
+    CGFloat H = (CGFloat)height, W = (CGFloat)width;
     CGFloat t = self.dividerThickness;
     [[NSColor separatorColor] setFill];
     for (NSNumber *s in _dividerStarts) {
         CGFloat start = (CGFloat)s.doubleValue;
-        /* drawing coordinates have their origin at the bottom left */
-        NSRect r = _vertical ? NSMakeRect(start, 0.0, t, H) : NSMakeRect(0.0, H - start - t, W, t);
+        NSRect r = _vertical ? NSMakeRect(start, 0.0, t, H) : NSMakeRect(0.0, start, W, t);
         NSRectFill(r);
     }
 }
 
-/* point: view coordinates, origin at the bottom left */
+/* point: view coordinates (flipped) */
 - (CGFloat)_alongAxisForPoint:(NSPoint)p {
-    return _vertical ? p.x : ((CGFloat)[self _peerHeight] - p.y);
+    return _vertical ? p.x : p.y;
 }
 
 - (NSInteger)_dividerAtPoint:(NSPoint)p {

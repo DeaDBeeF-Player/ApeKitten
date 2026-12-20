@@ -32,6 +32,8 @@ extern void _crb_scroll_view_set_content(CRViewPeer peer, CRViewPeer _Nullable c
 extern void _crb_scroll_view_set_scrollers(CRViewPeer peer, BOOL horizontal, BOOL vertical);
 /* A frame around the content, or none */
 extern void _crb_scroll_view_set_border(CRViewPeer peer, BOOL border);
+/* The part of the scroll view where its content shows, from the top left; NO when it is not known */
+extern BOOL _crb_scroll_view_viewport(CRViewPeer peer, NSRect *viewport);
 
 /* --- Split view (the peer is that of a view which places its subviews itself) --- */
 

@@ -100,6 +100,9 @@ extern void _crb_search_field_set_placeholder(CRViewPeer peer, NSString *_Nullab
 extern void _crb_field_set_editable(CRViewPeer peer, BOOL editable);
 /* The width an entry needs to show its text */
 extern int _crb_field_text_width(CRViewPeer peer);
+/* The room a label (and a field which looks like one) leaves at its left and right: its frame is that much wider than
+   the rect layout aligns. 2 on macOS; 0 where the toolkit's labels have none. */
+extern int _crb_label_padding(void);
 
 typedef NS_ENUM(NSInteger, CRFieldWidth) {
     CRFieldWidthDefault,   /* the toolkit's own wish for an entry */

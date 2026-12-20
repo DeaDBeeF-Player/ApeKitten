@@ -153,6 +153,9 @@
         self.enabled = YES;
         _state = NSControlStateValueOff;
         _bordered = YES;
+        /* AppKit's: a push button keeps its height */
+        [self setContentHuggingPriority:NSLayoutPriorityDefaultHigh
+                         forOrientation:NSLayoutConstraintOrientationVertical];
     }
     return self;
 }
@@ -182,6 +185,8 @@
     BOOL radio = (type == NSButtonTypeRadio);
     if ((type == NSButtonTypeSwitch || radio) && (!_isCheckbox || _isRadio != radio)) {
         _state = [self state]; /* what the old widget shows */
+        [self setContentHuggingPriority:NSLayoutPriorityDefaultLow
+                         forOrientation:NSLayoutConstraintOrientationVertical];
         _isCheckbox = YES;
         _isRadio = radio;
         _radioGrouped = NO;

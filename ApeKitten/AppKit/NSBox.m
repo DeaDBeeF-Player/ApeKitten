@@ -45,6 +45,7 @@
         [self _replaceWidgetWithSeparator:toLine parent:parent];
     }
     _boxType = type;
+    [self setContentViewMargins:_contentViewMargins];
     [self setNeedsDisplay:YES];
 }
 
@@ -88,7 +89,7 @@
     if (!view) return;
     view.translatesAutoresizingMaskIntoConstraints = NO;
     [self addSubview:view];
-    NSSize m = _contentViewMargins;
+    NSSize m = [self _contentInsets];
     _contentConstraints = @[
         [view.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:m.width],
         [view.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-m.width],
@@ -98,9 +99,16 @@
     [NSLayoutConstraint activateConstraints:_contentConstraints];
 }
 
+/* How far the content view is from the edges; a custom box keeps one point more than its margins, as in AppKit */
+- (NSSize)_contentInsets {
+    CGFloat extra = _boxType == NSBoxCustom ? 1.0 : 0.0;
+    return NSMakeSize(_contentViewMargins.width + extra, _contentViewMargins.height + extra);
+}
+
 - (void)setContentViewMargins:(NSSize)margins {
     _contentViewMargins = margins;
     if (_contentConstraints.count == 4) {
+        margins = [self _contentInsets];
         _contentConstraints[0].constant = margins.width;
         _contentConstraints[1].constant = -margins.width;
         _contentConstraints[2].constant = margins.height;

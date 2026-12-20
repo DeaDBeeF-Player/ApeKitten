@@ -35,6 +35,13 @@ void _crb_scroll_view_set_border(CRViewPeer peer, BOOL border) {
     _cr_gtk_scrolled_set_frame((GtkWidget *)peer, border ? TRUE : FALSE);
 }
 
+/* (GTK's scrollers lie over the content: what shows is the view without its border) */
+BOOL _crb_scroll_view_viewport(CRViewPeer peer, NSRect *viewport) {
+    (void)peer;
+    (void)viewport;
+    return NO;
+}
+
 /* --- Split view --- */
 
 void _crb_split_view_show_pane(CRViewPeer pane, BOOL visible) {

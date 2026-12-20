@@ -36,6 +36,9 @@ BOOL _CRIsEditAction(SEL action) {
 + (instancetype)wrappingLabelWithString:(NSString *)stringValue {
     NSTextField *lbl = [self labelWithString:stringValue];
     lbl.usesSingleLineMode = NO;
+    [lbl setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [lbl setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                  forOrientation:NSLayoutConstraintOrientationHorizontal];
     if (lbl->_peer && lbl->_isLabel) {
         _crb_label_set_wrap(lbl->_peer);
     }
@@ -48,10 +51,25 @@ BOOL _CRIsEditAction(SEL action) {
     return tf;
 }
 
+- (NSEdgeInsets)alignmentRectInsets {
+    if (_editable || _bezeled || _bordered) return NSEdgeInsetsMake(0, 0, 0, 0);
+    CGFloat padding = _crb_label_padding();
+    return NSEdgeInsetsMake(0, padding, 0, padding);
+}
+
+/* AppKit's priorities for a text field; a label hugs its text a little harder across than other views */
+- (void)_setDefaultHugging {
+    [self setContentHuggingPriority:NSLayoutPriorityDefaultHigh forOrientation:NSLayoutConstraintOrientationVertical];
+    if (_isLabel) {
+        [self setContentHuggingPriority:251 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    }
+}
+
 - (instancetype)_initAsLabelWithString:(NSString *)stringValue {
     _isLabel = YES;
     self = [super initWithFrame:NSZeroRect];
     if (self) {
+        [self _setDefaultHugging];
         self.cell = [[NSCell alloc] init];
         _editable = NO;
         _selectable = NO;
@@ -72,6 +90,7 @@ BOOL _CRIsEditAction(SEL action) {
         _bezeled = YES; /* AppKit's default for a text field */
         _drawsBackground = YES; /* AppKit's default for a text field */
         _usesSingleLineMode = YES;
+        [self _setDefaultHugging];
     }
     return self;
 }

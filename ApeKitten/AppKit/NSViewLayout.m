@@ -78,6 +78,16 @@ void _cr_layout_ctx_get_vars(_CRLayoutSolveCtx *ctx, NSView *view,
     if (outH) *outH = ctx->nodes[idx].vH;
 }
 
+BOOL _cr_layout_ctx_intrinsic(_CRLayoutSolveCtx *ctx, NSView *view, BOOL vertical, int *size) {
+    int idx = _cr_layout_ctx_find(ctx, view);
+    if (idx < 0) return NO;
+    _CRLayoutNode *nd = &ctx->nodes[idx];
+    if (size) *size = vertical ? nd->natH : nd->natW;
+    /* a stack or grid is as large as what is in it */
+    if (!nd->isLeaf) return [view isKindOfClass:[NSStackView class]] || [view isKindOfClass:[NSGridView class]];
+    return vertical ? nd->hasIntrinsicH : nd->hasIntrinsicW;
+}
+
 uint32_t _cr_layout_ctx_new_var(_CRLayoutSolveCtx *ctx) {
     return cr_var_new(ctx->solver);
 }
@@ -167,14 +177,20 @@ static int _cr_ctx_add_node(_CRLayoutSolveCtx *ctx, NSView *view, int parentIdx,
     return idx;
 }
 
-/* Widgets have a natural width which AppKit's views of these kinds do not: a stack view gives them what is left */
+/* Widgets have a natural size which AppKit's views of these kinds do not: a stack view gives them what is left, and
+   nothing when there is nothing left */
 static BOOL _cr_has_no_intrinsic_width(NSView *v) {
     if ([v isKindOfClass:[NSBox class]]) return [(NSBox *)v boxType] == NSBoxSeparator;
     if ([v isKindOfClass:[NSTextField class]]) return [(NSTextField *)v isEditable];
     if ([v isKindOfClass:[NSProgressIndicator class]]) {
         return [(NSProgressIndicator *)v style] == NSProgressIndicatorStyleBar;
     }
+    if ([v isKindOfClass:[NSSlider class]]) return ![(NSSlider *)v isVertical];
     return NO;
+}
+
+static BOOL _cr_has_no_intrinsic_height(NSView *v) {
+    return [v isKindOfClass:[NSSlider class]] && [(NSSlider *)v isVertical];
 }
 
 static void _cr_ctx_measure_leaf(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
@@ -245,6 +261,29 @@ static void _cr_ctx_measure_leaf(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
         }
     }
 
+    /* The solver works with alignment rects, the widget measures its frame */
+    NSEdgeInsets insets = v.alignmentRectInsets;
+    int insetW = (int)(insets.left + insets.right), insetH = (int)(insets.top + insets.bottom);
+    if (hasW) {
+        minW = minW > insetW ? minW - insetW : 0;
+        natW = natW > insetW ? natW - insetW : 0;
+    }
+    if (hasH) {
+        minH = minH > insetH ? minH - insetH : 0;
+        natH = natH > insetH ? natH - insetH : 0;
+    }
+
+    if ([v->_superview isKindOfClass:[NSStackView class]]) {
+        if (_cr_has_no_intrinsic_width(v)) {
+            hasW = NO;
+            minW = natW = 0;
+        }
+        if (_cr_has_no_intrinsic_height(v)) {
+            hasH = NO;
+            minH = natH = 0;
+        }
+    }
+
     nd->hasIntrinsicW = hasW;
     nd->hasIntrinsicH = hasH;
     nd->minW = minW;
@@ -270,10 +309,7 @@ static void _cr_ctx_measure_leaf(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
     }
     if (hasW && natW > 0) {
         cr_add_constraint(ctx->solver, &tw, 1, -(double)natW, CR_GE, crH, NULL);
-        /* (in a stack view only: elsewhere nothing else would say how wide they are) */
-        if (!([v->_superview isKindOfClass:[NSStackView class]] && _cr_has_no_intrinsic_width(v))) {
-            cr_add_constraint(ctx->solver, &tw, 1, -(double)natW, CR_LE, hugH, NULL);
-        }
+        cr_add_constraint(ctx->solver, &tw, 1, -(double)natW, CR_LE, hugH, NULL);
     }
 
     if (minH > 0) {
@@ -342,6 +378,7 @@ static void _cr_ctx_emit_autoresizing(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd)
 
     NSSize base = p->_designFrame.size;
     NSUInteger m = v.autoresizingMask;
+    f = [v alignmentRectForFrame:f];
 
     if (!nd->hasExplicitX) {
         int nx = ((m & NSViewMinXMargin) ? 1 : 0) + ((m & NSViewWidthSizable) ? 1 : 0) + ((m & NSViewMaxXMargin) ? 1 : 0);
@@ -395,7 +432,7 @@ static void _cr_ctx_emit_autoresizing(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd)
    the views of a plain superview get their position and size from the autoresizing mask above). */
 static void _cr_ctx_emit_frame_size(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
     NSView *v = nd->view;
-    NSSize s = v->_designFrame.size;
+    NSSize s = [v alignmentRectForFrame:v->_designFrame].size;
     double crH = MIN((double)v->_compressionResistanceH, 999.0);
     double crV = MIN((double)v->_compressionResistanceV, 999.0);
     if (s.width > 0.0 && !nd->hasIntrinsicW && !nd->hasExplicitW) {
@@ -417,7 +454,8 @@ static void _cr_ctx_update_wrapping_leaves(_CRLayoutSolveCtx *ctx) {
 
         int solvedW = (int)floor(cr_var_value(ctx->solver, nd->vW) + 0.5);
         if (solvedW <= 0) continue;
-        int measureW = solvedW > nd->minW ? solvedW : nd->minW;
+        NSEdgeInsets insets = nd->view.alignmentRectInsets;
+        int measureW = (solvedW > nd->minW ? solvedW : nd->minW) + (int)(insets.left + insets.right);
         int minH2 = 0, natH2 = 0;
         _crb_view_measure(peer, YES, measureW, &minH2, &natH2);
         int h2 = natH2 > 0 ? natH2 : minH2;
@@ -637,10 +675,13 @@ static void _cr_al_measure_tree(NSView *root, BOOL vertical, int for_size, int *
 
 static void _cr_al_allocate_solved_children(NSView *parent) {
     if (!parent || !parent->_subviews) return;
+    BOOL flipped = parent.isFlipped;
     for (NSView *sub in parent->_subviews) {
         if (sub->_hidden) continue;
         if (sub->_hasSolvedLayout) {
             [sub _allocateInParentX:sub->_solvedX y:sub->_solvedY width:sub->_solvedW height:sub->_solvedH];
+            /* the widget is placed from the top left; the frame is in the superview's coordinates */
+            if (!flipped) sub->_frame.origin.y = parent->_frame.size.height - sub->_solvedY - sub->_solvedH;
         }
     }
 }
@@ -666,14 +707,21 @@ static void _cr_al_allocate_tree(NSView *root, int W, int H) {
     for (int i = 1; i < ctx.count; i++) {
         _CRLayoutNode *nd = &ctx.nodes[i];
         _CRLayoutNode *pnd = &ctx.nodes[nd->parentIdx];
-        double px = cr_var_value(ctx.solver, pnd->vL);
-        double py = cr_var_value(ctx.solver, pnd->vT);
-        double x = cr_var_value(ctx.solver, nd->vL) - px;
-        double y = cr_var_value(ctx.solver, nd->vT) - py;
-        double w = cr_var_value(ctx.solver, nd->vW);
-        double h = cr_var_value(ctx.solver, nd->vH);
-
         NSView *v = nd->view;
+        /* from the alignment rects to the frames */
+        NSEdgeInsets insets = v.alignmentRectInsets;
+        NSEdgeInsets parentInsets = nd->parentIdx > 0 ? pnd->view.alignmentRectInsets : NSEdgeInsetsMake(0, 0, 0, 0);
+        double px = cr_var_value(ctx.solver, pnd->vL) - parentInsets.left;
+        double py = cr_var_value(ctx.solver, pnd->vT) - parentInsets.top;
+        double x = cr_var_value(ctx.solver, nd->vL) - insets.left - px;
+        /* a view which nothing places, not even a frame, stays at the origin */
+        if (!_cr_node_is_al_managed(nd) && v->_designFrame.size.width <= 0.0 && v->_designFrame.size.height <= 0.0) {
+            x += insets.left;
+        }
+        double y = cr_var_value(ctx.solver, nd->vT) - insets.top - py;
+        double w = cr_var_value(ctx.solver, nd->vW) + insets.left + insets.right;
+        double h = cr_var_value(ctx.solver, nd->vH) + insets.top + insets.bottom;
+
         v->_solvedX = (int)floor(x + 0.5);
         v->_solvedY = (int)floor(y + 0.5);
         v->_solvedW = (int)floor(w + 0.5);
@@ -757,6 +805,22 @@ void _CRViewLayoutAllocate(NSView *view, CRViewPeer peer, int width, int height)
 
 @implementation NSView (NSConstraintBasedLayout)
 
+- (NSEdgeInsets)alignmentRectInsets {
+    return NSEdgeInsetsMake(0, 0, 0, 0);
+}
+
+- (NSRect)alignmentRectForFrame:(NSRect)frame {
+    NSEdgeInsets i = self.alignmentRectInsets;
+    return NSMakeRect(frame.origin.x + i.left, frame.origin.y + i.bottom, frame.size.width - i.left - i.right,
+                      frame.size.height - i.top - i.bottom);
+}
+
+- (NSRect)frameForAlignmentRect:(NSRect)rect {
+    NSEdgeInsets i = self.alignmentRectInsets;
+    return NSMakeRect(rect.origin.x - i.left, rect.origin.y - i.bottom, rect.size.width + i.left + i.right,
+                      rect.size.height + i.top + i.bottom);
+}
+
 - (NSSize)intrinsicContentSize {
     return NSMakeSize(NSViewNoIntrinsicMetric, NSViewNoIntrinsicMetric);
 }
@@ -791,6 +855,14 @@ void _CRViewLayoutAllocate(NSView *view, CRViewPeer peer, int width, int height)
         _compressionResistanceV = priority;
     }
     [self _invalidateAutoLayout];
+}
+
+- (NSLayoutPriority)contentHuggingPriorityForOrientation:(NSLayoutConstraintOrientation)orientation {
+    return orientation == NSLayoutConstraintOrientationHorizontal ? _huggingH : _huggingV;
+}
+
+- (NSLayoutPriority)contentCompressionResistancePriorityForOrientation:(NSLayoutConstraintOrientation)orientation {
+    return orientation == NSLayoutConstraintOrientationHorizontal ? _compressionResistanceH : _compressionResistanceV;
 }
 
 - (void)invalidateIntrinsicContentSize {

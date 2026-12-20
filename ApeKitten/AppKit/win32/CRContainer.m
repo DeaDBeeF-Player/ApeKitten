@@ -272,4 +272,11 @@ void _crb_scroll_view_set_border(CRViewPeer peer, BOOL border) {
     _cr_win32_schedule_layout(s);
 }
 
+BOOL _crb_scroll_view_viewport(CRViewPeer peer, NSRect *viewport) {
+    _CRWin32Scroll *s = _cr_scroll(peer);
+    if (!s || s->viewport->width <= 0 || s->viewport->height <= 0) return NO;
+    *viewport = NSMakeRect(s->viewport->x, s->viewport->y, s->viewport->width, s->viewport->height);
+    return YES;
+}
+
 #endif /* _WIN32 */

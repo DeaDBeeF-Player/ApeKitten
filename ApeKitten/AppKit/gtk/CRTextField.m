@@ -528,6 +528,11 @@ void _crb_field_set_editable(CRViewPeer peer, BOOL editable) {
     gtk_editable_set_editable(GTK_EDITABLE(peer), editable ? TRUE : FALSE);
 }
 
+/* (GTK's labels draw from their edge) */
+int _crb_label_padding(void) {
+    return 0;
+}
+
 int _crb_field_text_width(CRViewPeer peer) {
     GtkWidget *text = _cr_gtk_editable_text_widget(peer);
     PangoLayout *layout = gtk_widget_create_pango_layout(text, _cr_gtk_editable_get_text(peer));

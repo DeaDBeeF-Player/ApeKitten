@@ -41,6 +41,8 @@
         _minValue = 0.0;
         _maxValue = 100.0;
         _doubleValue = 0.0;
+        [self setContentHuggingPriority:NSLayoutPriorityDefaultHigh
+                         forOrientation:NSLayoutConstraintOrientationVertical];
     }
     return self;
 }

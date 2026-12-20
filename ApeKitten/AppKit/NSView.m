@@ -535,8 +535,7 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
     [self _autoresizeSubviewsFromSize:oldSize];
     [self _placeAgain];
 }
-/* The one of the two which is not set stays as the program asked for it: _frame is what the layout made of it, with
-   its origin at the top left */
+/* The one of the two which is not set stays as the program asked for it: _frame is what the layout made of it */
 - (void)setFrameSize:(NSSize)newSize {
     NSSize oldSize = _designFrame.size;
     _frame.size = newSize;

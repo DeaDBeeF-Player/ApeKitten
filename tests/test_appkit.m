@@ -469,8 +469,9 @@ static void test_autolayout_url_session_and_imageview(void) {
     pump_events(20);
 
     ASSERT_TRUE(field.frame.origin.x > label.frame.origin.x);
-    ASSERT_TRUE(sep.frame.origin.y > field.frame.origin.y);
-    ASSERT_TRUE(iv.frame.origin.y > sep.frame.origin.y);
+    /* (frames go up from the bottom) */
+    ASSERT_TRUE(sep.frame.origin.y < field.frame.origin.y);
+    ASSERT_TRUE(iv.frame.origin.y < sep.frame.origin.y);
     ASSERT_TRUE(iv.frame.size.width > 200.0);
     ASSERT_TRUE(iv.frame.size.height > 100.0);
 

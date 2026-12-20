@@ -44,6 +44,8 @@
     if (self) {
         _pullsDown = flag;
         _titles = [NSMutableArray array];
+        [self setContentHuggingPriority:NSLayoutPriorityDefaultHigh
+                         forOrientation:NSLayoutConstraintOrientationVertical];
     }
     return self;
 }
