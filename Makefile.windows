@@ -143,8 +143,8 @@ $(SAMPLES): $(BIN_DIR)/%.exe: $(BUILD_DIR)/%-main.o $(CORE_OBJS) $(APPKIT_OBJS) 
 $(CAPTURE_DLL): tests/win32/capture_window.c | $(BIN_DIR)
 	$(CC) -O1 -Wall -shared $< -o $@ -luser32 -lgdi32
 
-# winedbg off: a crash ends the program instead of waiting for a debugger. The pictures: what the backend draws, and
-# the windows of the window tests.
+# winedbg off: a crash ends the program instead of waiting for a debugger (the test program also catches crashes and
+# hangs itself, tests/test_main_win32.m). The pictures: what the backend draws, and the windows of the window tests.
 test: $(TEST_TARGET) $(SAMPLES) $(CAPTURE_DLL)
 	mkdir -p $(SHOTS_DIR) $(if $(WINE_HOME),"$(WINE_HOME)")
 	WINEDEBUG=-all WINEDLLOVERRIDES='winedbg.exe,mscoree,mshtml,winemenubuilder.exe=d' \

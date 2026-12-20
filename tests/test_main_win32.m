@@ -7,6 +7,71 @@
 
 #import <Foundation/Foundation.h>
 #import "test_harness.h"
+#include <signal.h>
+#include <windows.h>
+
+/* A crash or a hang ends the program at once, with the name of the test: wine cannot be left to it, as its debugger
+   is off and after a stack overflow it ends the thread only, leaving the process to run on. */
+
+#define TEST_LIMIT_SECONDS 60
+
+static const char *volatile g_test_name = "(none)";
+static volatile int g_test_running;
+static volatile ULONGLONG g_test_since;
+
+void cr_test_mark(const char *name, int running) {
+    g_test_since = GetTickCount64();
+    g_test_name = name;
+    g_test_running = running;
+}
+
+/* Neither stdio, whose locks the failing thread may hold, nor much stack, of which an overflow leaves little */
+static void die(UINT status, const char *what, unsigned long code, void *address) {
+    static char message[512];
+    static DWORD written;
+    int length = wsprintfA(message, "\n[FAIL] %s%s: %s", g_test_running ? "" : "after ", g_test_name, what);
+    if (code) length += wsprintfA(message + length, " (code 0x%08lx at %p)", code, address);
+    message[length++] = '\n';
+    WriteFile(GetStdHandle(STD_ERROR_HANDLE), message, (DWORD)length, &written, NULL);
+    TerminateProcess(GetCurrentProcess(), status);
+}
+
+static LONG WINAPI on_stack_overflow(EXCEPTION_POINTERS *info) {
+    if (info->ExceptionRecord->ExceptionCode == EXCEPTION_STACK_OVERFLOW) {
+        die(3, "stack overflow", EXCEPTION_STACK_OVERFLOW, info->ExceptionRecord->ExceptionAddress);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static LONG WINAPI on_unhandled_exception(EXCEPTION_POINTERS *info) {
+    die(3, "unhandled exception", info->ExceptionRecord->ExceptionCode, info->ExceptionRecord->ExceptionAddress);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+/* abort(), which failed asserts and uncaught C++ exceptions end in */
+static void on_abort(int signal_number) {
+    (void)signal_number;
+    die(3, "abort", 0, NULL);
+}
+
+static DWORD WINAPI watchdog(void *unused) {
+    (void)unused;
+    for (;;) {
+        Sleep(1000);
+        if (GetTickCount64() - g_test_since > TEST_LIMIT_SECONDS * 1000) {
+            die(4, "no end within the time limit", 0, NULL);
+        }
+    }
+    return 0;
+}
+
+static void guard_against_crashes(void) {
+    AddVectoredExceptionHandler(1, on_stack_overflow);
+    SetUnhandledExceptionFilter(on_unhandled_exception);
+    signal(SIGABRT, on_abort);
+    g_test_since = GetTickCount64();
+    CloseHandle(CreateThread(NULL, 0, watchdog, NULL, 0, NULL));
+}
 
 int g_tests_run = 0;
 int g_tests_failed = 0;
@@ -48,6 +113,7 @@ extern void run_recycle_tests(void);
 int main(void) {
     /* every line at once, so that the output of a crash is complete */
     setvbuf(stdout, NULL, _IONBF, 0);
+    guard_against_crashes();
     @autoreleasepool {
         run_runtime_tests();
         run_runtime_thread_tests();

@@ -73,11 +73,20 @@ extern int cr_test_expects_failure(const char *name);
     } \
 } while (0)
 
+/* On Windows a crash or a hang is reported with the name of the test (test_main_win32.m) */
+#ifdef _WIN32
+extern void cr_test_mark(const char *name, int running);
+#else
+#define cr_test_mark(name, running) ((void)0)
+#endif
+
 #define RUN_TEST(fn) do { \
     g_tests_run++; \
     g_current_test_failed = 0; \
     g_current_test_skipped = 0; \
+    cr_test_mark(#fn, 1); \
     fn(); \
+    cr_test_mark(#fn, 0); \
     int _expected = cr_test_expects_failure(#fn); \
     if (g_current_test_skipped) { \
         g_tests_run--; \
