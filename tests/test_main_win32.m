@@ -7,6 +7,7 @@
 
 #import <Foundation/Foundation.h>
 #import "test_harness.h"
+#import "win32/test_layout.h"
 #include <signal.h>
 #include <windows.h>
 
@@ -116,11 +117,13 @@ extern void run_win32_about_tests(void);
 extern void run_key_events_tests(void);
 extern void run_recycle_tests(void);
 extern void run_win32_dll_tests(void);
+extern void run_win32_action_tests(void);
 
 int main(void) {
     /* every line at once, so that the output of a crash is complete */
     setvbuf(stdout, NULL, _IONBF, 0);
     guard_against_crashes();
+    cr_test_use_us_layout(); /* whatever the computer's keyboard layout is */
     @autoreleasepool {
         run_runtime_tests();
         run_runtime_thread_tests();
@@ -150,6 +153,7 @@ int main(void) {
         run_app_modal_tests();
         run_about_rtf_tests();
         run_win32_about_tests();
+        run_win32_action_tests();
         run_win32_sample_tests();
         run_win32_dll_tests();
     }

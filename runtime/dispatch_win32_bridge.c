@@ -23,6 +23,9 @@ extern void _dispatch_main_queue_callback_4CF(void *msg);
 
 static HWND g_window;
 
+/* Set by who translates the keys itself (AppKit's backend); NULL: TranslateMessage */
+void (*_CRPlatformTranslateMessage)(const MSG *message);
+
 static LRESULT CALLBACK _cr_bridge_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
     if (message == CR_WM_MAIN_QUEUE) {
         _dispatch_main_queue_callback_4CF(NULL);
@@ -66,7 +69,8 @@ void _CRPlatformPumpMainLoop(unsigned int milliseconds) {
     for (;;) {
         MSG msg;
         while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
-            TranslateMessage(&msg);
+            if (_CRPlatformTranslateMessage) _CRPlatformTranslateMessage(&msg);
+            else TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
         DWORD elapsed = GetTickCount() - start;

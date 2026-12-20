@@ -16,6 +16,11 @@ BOOL g_cr_mouse_unhandled = NO;
 - (BOOL)becomeFirstResponder { return YES; }
 - (BOOL)resignFirstResponder { return YES; }
 
+- (BOOL)validateProposedFirstResponder:(NSResponder *)responder forEvent:(NSEvent *)event {
+    NSResponder *next = self.nextResponder;
+    return next ? [next validateProposedFirstResponder:responder forEvent:event] : YES;
+}
+
 - (void)mouseDown:(NSEvent *)event {
     NSResponder *next = self.nextResponder;
     if (next) [next mouseDown:event];

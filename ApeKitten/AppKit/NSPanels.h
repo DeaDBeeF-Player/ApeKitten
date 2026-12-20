@@ -64,6 +64,11 @@ typedef NS_ENUM(NSInteger, NSPopoverBehavior) {
 @class NSPopover;
 
 /* The notifications of the delegate calls (userInfo is empty; the object is the popover) */
+extern NSString *const NSPopoverWillShowNotification;
+extern NSString *const NSPopoverDidShowNotification;
+extern NSString *const NSPopoverWillCloseNotification;
+extern NSString *const NSPopoverDidCloseNotification;
+
 @protocol NSPopoverDelegate <NSObject>
 @optional
 - (BOOL)popoverShouldClose:(NSPopover *)popover; /* asked by -performClose: only */

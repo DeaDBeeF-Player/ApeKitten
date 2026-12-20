@@ -17,6 +17,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, strong) NSView *view;
 @property (nonatomic, readonly, getter=isViewLoaded) BOOL viewLoaded;
 @property (nullable, nonatomic, copy) NSString *title;
+/* The size a popover takes for this content, when its contentSize is not given; a change resizes it */
+@property NSSize preferredContentSize;
 @property (nonatomic, readonly, copy) NSArray<NSViewController *> *childViewControllers NS_SWIFT_NAME(children);
 @property (nonatomic, readonly, weak) NSViewController *parentViewController;
 

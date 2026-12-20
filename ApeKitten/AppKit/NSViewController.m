@@ -16,6 +16,20 @@
     BOOL _viewLoaded;
     NSMutableArray<NSViewController *> *_children;
     __weak NSViewController *_parent;
+    NSSize _preferredContentSize;
+    __weak NSPopover *_popover; /* the one which showed this content last */
+}
+
+- (NSSize)preferredContentSize { return _preferredContentSize; }
+
+- (void)setPreferredContentSize:(NSSize)size {
+    _preferredContentSize = size;
+    NSPopover *popover = _popover;
+    if (popover.contentViewController == self && size.width > 0 && size.height > 0) popover.contentSize = size;
+}
+
+- (void)_crSetPopover:(NSPopover *)popover {
+    _popover = popover;
 }
 
 - (instancetype)init {

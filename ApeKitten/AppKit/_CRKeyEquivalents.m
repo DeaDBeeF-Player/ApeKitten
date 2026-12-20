@@ -180,6 +180,12 @@ static id _cr_escape_target(NSWindow *window, NSResponder *start, SEL action) {
     return nil;
 }
 
+static BOOL g_keyReachedView; /* see _CRWindowKeyReachedView */
+
+BOOL _CRWindowKeyReachedView(void) {
+    return g_keyReachedView;
+}
+
 /* Escape without a button for it: AppKit sends cancelOperation:, and when nobody has that, cancel:, along the
    responder chain. A text field whose text the user changed only gives up its edit. A window with no such handler
    does nothing (it is not closed). */
@@ -192,8 +198,9 @@ static BOOL _cr_escape_cancel(NSWindow *window, CRViewPeer focus, unsigned keyco
     }
     if ([start isKindOfClass:[NSTextField class]] && [(NSTextField *)start _cancelUserEditing]) return YES;
     /* a focused view which handles keyDown: itself has the key first */
-    if ([start isKindOfClass:[NSView class]] && _CRViewKeyDown((NSView *)start, CRKeyEscape, keycode, flags)) {
-        return YES;
+    if ([start isKindOfClass:[NSView class]]) {
+        if (_CRViewKeyDown((NSView *)start, CRKeyEscape, keycode, flags)) return YES;
+        g_keyReachedView = YES;
     }
     SEL actions[2] = { @selector(cancelOperation:), NSSelectorFromString(@"cancel:") };
     for (int i = 0; i < 2; i++) {
@@ -254,7 +261,8 @@ static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, CRViewPeer 
 BOOL _CRWindowKeyPressed(NSWindow *window, CRViewPeer focus, CRKey key, unsigned keycode, NSEventModifierFlags flags) {
     NSEvent *ev = _CRMakeKeyEvent(NSEventTypeKeyDown, key, keycode, flags);
     NSEvent *prevEvent = _CRSetCurrentEvent(ev);
-    BOOL used = _cr_window_key_pressed(window, ev, focus, key, keycode, flags);
+    g_keyReachedView = NO;
+    BOOL used =_cr_window_key_pressed(window, ev, focus, key, keycode, flags);
     _CRSetCurrentEvent(prevEvent);
     return used;
 }

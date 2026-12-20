@@ -15,6 +15,15 @@
    (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
 #pragma clang diagnostic ignored "-Wobjc-designated-initializers"
 
+NSString *const NSPopoverWillShowNotification = @"NSPopoverWillShowNotification";
+NSString *const NSPopoverDidShowNotification = @"NSPopoverDidShowNotification";
+NSString *const NSPopoverWillCloseNotification = @"NSPopoverWillCloseNotification";
+NSString *const NSPopoverDidCloseNotification = @"NSPopoverDidCloseNotification";
+
+@interface NSViewController (CRPopoverContent)
+- (void)_crSetPopover:(NSPopover *)popover;
+@end
+
 typedef NS_ENUM(int, _CRPopoverEvent) { _CRPopoverWillShow, _CRPopoverDidShow, _CRPopoverWillClose, _CRPopoverDidClose };
 
 /* The appearance callback of the content's controller which goes with the event, then the delegate's popoverWillShow:
@@ -31,13 +40,14 @@ static void _cr_popover_send(NSPopover *pop, _CRPopoverEvent event) {
     SEL sel = NULL;
     NSString *name = nil;
     switch (event) {
-    case _CRPopoverWillShow: sel = @selector(popoverWillShow:); name = @"NSPopoverWillShowNotification"; break;
-    case _CRPopoverDidShow: sel = @selector(popoverDidShow:); name = @"NSPopoverDidShowNotification"; break;
-    case _CRPopoverWillClose: sel = @selector(popoverWillClose:); name = @"NSPopoverWillCloseNotification"; break;
-    case _CRPopoverDidClose: sel = @selector(popoverDidClose:); name = @"NSPopoverDidCloseNotification"; break;
+    case _CRPopoverWillShow: sel = @selector(popoverWillShow:); name = NSPopoverWillShowNotification; break;
+    case _CRPopoverDidShow: sel = @selector(popoverDidShow:); name = NSPopoverDidShowNotification; break;
+    case _CRPopoverWillClose: sel = @selector(popoverWillClose:); name = NSPopoverWillCloseNotification; break;
+    case _CRPopoverDidClose: sel = @selector(popoverDidClose:); name = NSPopoverDidCloseNotification; break;
     }
+    NSNotification *note = [NSNotification notificationWithName:name object:pop];
+    [[NSNotificationCenter defaultCenter] postNotificationName:name object:pop];
     if (delegate && [delegate respondsToSelector:sel]) {
-        NSNotification *note = [NSNotification notificationWithName:name object:pop];
         IMP imp = class_getMethodImplementation(object_getClass(delegate), sel);
         if (imp) ((void (*)(id, SEL, NSNotification *))(void *)imp)(delegate, sel, note);
     }
@@ -63,13 +73,19 @@ static void _cr_popover_send(NSPopover *pop, _CRPopoverEvent event) {
 
 - (BOOL)isShown { return _shown; }
 
-/* The one the program gave, else that of the content while the popover is shown */
+/* The one the program gave (for the popover, else for the content's controller), else that of the content while the
+   popover is shown */
 - (NSSize)contentSize {
-    if (_contentSize.width > 0 && _contentSize.height > 0) return _contentSize;
+    NSSize size = [self _crExplicitContentSize];
+    if (size.width > 0 && size.height > 0) return size;
     return _shown ? _contentViewController.view.frame.size : _contentSize;
 }
 
-- (NSSize)_crExplicitContentSize { return _contentSize; }
+- (NSSize)_crExplicitContentSize {
+    if (_contentSize.width > 0 && _contentSize.height > 0) return _contentSize;
+    NSSize preferred = _contentViewController.preferredContentSize;
+    return preferred.width > 0 && preferred.height > 0 ? preferred : _contentSize;
+}
 
 - (void)setContentSize:(NSSize)size {
     _contentSize = size;
@@ -189,9 +205,11 @@ static void _cr_popover_send(NSPopover *pop, _CRPopoverEvent event) {
 
     /* If the popover's content view uses Auto Layout, the toolkit gets its exact Cassowary fitting size by measuring
        it. Only fall back to frame size when the view has an explicit frame and no constraints. */
+    [_contentViewController _crSetPopover:self];
     NSSize sz = cv.frame.size;
-    if (_contentSize.width > 0 && _contentSize.height > 0) {
-        _crb_view_set_size_request(child, (int)_contentSize.width, (int)_contentSize.height);
+    NSSize given = [self _crExplicitContentSize];
+    if (given.width > 0 && given.height > 0) {
+        _crb_view_set_size_request(child, (int)given.width, (int)given.height);
     } else if (sz.width > 0 && sz.height > 0 && cv.subviews.count == 0) {
         _crb_view_set_size_request(child, (int)sz.width, (int)sz.height);
     }

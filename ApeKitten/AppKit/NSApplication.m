@@ -90,9 +90,13 @@ NSWindow *_CRModalWindow(void) {
     return session ? session->window : nil;
 }
 
+@interface NSApplication (CRLaunchFilesOfBackend)
+- (void)_crOpenLaunchFiles;
+@end
+
 @implementation NSApplication
 
-+ (NSApplication *)sharedApplication {
++(NSApplication *)sharedApplication {
     if (!NSApp) {
         g_hasUI = _crb_app_init();
         NSApp = [[NSApplication alloc] init];
@@ -119,7 +123,9 @@ NSWindow *_CRModalWindow(void) {
                                                                   object:self];
         [del applicationWillFinishLaunching:willNotif];
     }
-    if (del && [del respondsToSelector:@selector(applicationDidFinishLaunching:)]) {
+    /* the files the program was started with, where the backend looks for them */
+    if ([self respondsToSelector:@selector(_crOpenLaunchFiles)]) [self _crOpenLaunchFiles];
+    if(del && [del respondsToSelector:@selector(applicationDidFinishLaunching:)]) {
         NSNotification *notif = [NSNotification notificationWithName:@"NSApplicationDidFinishLaunchingNotification"
                                                               object:self];
         [del applicationDidFinishLaunching:notif];

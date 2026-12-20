@@ -93,7 +93,8 @@ TEST_OBJS := $(addprefix $(BUILD_DIR)/,test_main_win32.o test_runtime.o test_run
 	test_win32_controls.o test_win32_containers.o test_win32_samples.o test_affine_transform.o test_view_order.o \
 	test_app_modal.o test_url_session.o test_win32_files.o test_about_rtf.o test_win32_about.o \
 	test_key_events.o test_recycle.o test_stack_layout.o test_table_layout.o test_view_layout.o test_win32_dll.o \
-	test_bitmap_context.o test_win32_tabs_text.o test_win32_popover.o test_win32_cell_editing.o trash_mock.o)
+	test_bitmap_context.o test_win32_tabs_text.o test_win32_popover.o test_win32_cell_editing.o test_win32_actions.o \
+	trash_mock.o)
 TEST_TARGET := $(BIN_DIR)/apekitten-tests.exe
 # Where the tests write their pictures
 SHOTS_DIR ?= $(BUILD_DIR)

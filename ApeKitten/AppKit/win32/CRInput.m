@@ -96,7 +96,8 @@ static void _cr_press(_CRWin32Window *w, unsigned button, int px, int py) {
     NSView *hit = _cr_view_at(w, px, py, &peer);
     if (!hit) return;
     /* a primary click gives the focus to a view which takes it */
-    if (button == CRButtonPrimary && window.firstResponder != hit && _CRViewAcceptsFocusByItself(hit)) {
+    if (button == CRButtonPrimary && window.firstResponder != hit && _CRViewAcceptsFocusByItself(hit) &&
+        [hit validateProposedFirstResponder:hit forEvent:NSApp.currentEvent]) {
         [window makeFirstResponder:hit];
     }
     /* what a peer does with a press itself (a list selects the row) */
@@ -248,12 +249,13 @@ static BOOL _cr_key_down(_CRWin32Window *w, WPARAM wparam, LPARAM lparam) {
             if (altGr) flags &= ~(NSEventModifierFlags)(NSEventModifierFlagControl | NSEventModifierFlagOption);
         }
         if (!c) c = _cr_win32_key_char(wparam, lparam);
-        key = c;
+        key = _cr_win32_shortcut_key(c, wparam, flags);
     }
     if (!key) return NO;
     CRViewPeer focus = (__bridge CRViewPeer)w->focus;
     BOOL used = _CRWindowKeyPressed(window, focus, key, keycode, flags);
-    if (!used) {
+    /* (the window may have given it to keyDown: already, looking for someone who cancels on Escape) */
+    if (!used && !_CRWindowKeyReachedView()) {
         NSView *view = _cr_focus_view_of(w);
         if (view) used = _CRViewKeyDown(view, key, keycode, flags);
     }
@@ -282,7 +284,7 @@ BOOL _cr_win32_control_key(_CRWin32Window *w, WPARAM wparam, LPARAM lparam, BOOL
     if (!key) {
         BOOL altGr = GetKeyState(VK_RMENU) < 0 && GetKeyState(VK_LCONTROL) < 0 && GetKeyState(VK_RCONTROL) >= 0;
         if (altGr || !(flags & (NSEventModifierFlagControl | NSEventModifierFlagOption))) return NO;
-        key = _cr_win32_key_char(wparam, lparam);
+        key = _cr_win32_shortcut_key(_cr_win32_key_char(wparam, lparam), wparam, flags);
     }
     if (!key || _CRKeyModifierFlag(key)) return NO;
     unsigned keycode = (unsigned)(HIWORD(lparam) & 0x1ff);
@@ -310,7 +312,7 @@ static void _cr_key_up(_CRWin32Window *w, WPARAM wparam, LPARAM lparam) {
         _CRWindowFlagsChanged(window, key, keycode, flags, NO);
         return;
     }
-    if (!key) key = _cr_win32_key_char(wparam, lparam);
+    if (!key) key = _cr_win32_shortcut_key(_cr_win32_key_char(wparam, lparam), wparam, flags);
     NSView *view = _cr_focus_view_of(w);
     if (view && key) _CRViewKeyUp(view, key, keycode, flags);
 }

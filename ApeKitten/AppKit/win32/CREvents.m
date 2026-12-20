@@ -61,16 +61,67 @@ CRKey _cr_win32_named_key(WPARAM virtualKey, LPARAM lparam) {
     return CRKeyNone;
 }
 
+_CRWin32LayoutTranslate _cr_win32_layout_translate;
+
+/* The keys whose characters the keyboard layout decides */
+static BOOL _cr_layout_key(WPARAM virtualKey) {
+    return (virtualKey >= 'A' && virtualKey <= 'Z') || (virtualKey >= '0' && virtualKey <= '9') ||
+           virtualKey == VK_SPACE || (virtualKey >= VK_OEM_1 && virtualKey <= VK_OEM_3) ||
+           (virtualKey >= VK_OEM_4 && virtualKey <= VK_OEM_8) || virtualKey == VK_OEM_102;
+}
+
+void _cr_win32_translate_message(const MSG *message) {
+    BOOL down = message->message == WM_KEYDOWN || message->message == WM_SYSKEYDOWN;
+    if (!_cr_win32_layout_translate || !down || !_cr_layout_key(message->wParam)) {
+        TranslateMessage(message);
+        return;
+    }
+    BYTE state[256];
+    WCHAR text[4] = { 0 };
+    if (!GetKeyboardState(state)) return;
+    int n = _cr_win32_layout_translate((UINT)message->wParam, HIWORD(message->lParam) & 0xff, state, text, 4);
+    for (int i = 0; i < n; i++) {
+        PostMessageW(message->hwnd, message->message == WM_SYSKEYDOWN ? WM_SYSCHAR : WM_CHAR, text[i],
+                     message->lParam);
+    }
+}
+
 uint32_t _cr_win32_key_char(WPARAM virtualKey, LPARAM lparam) {
     BYTE state[256];
     if (!GetKeyboardState(state)) return 0;
     state[VK_CONTROL] = state[VK_LCONTROL] = state[VK_RCONTROL] = 0;
     state[VK_MENU] = state[VK_LMENU] = state[VK_RMENU] = 0;
     WCHAR text[4] = { 0 };
-    /* 4: the state of the keyboard (a dead key) is left as it is */
-    int n = ToUnicodeEx((UINT)virtualKey, HIWORD(lparam) & 0xff, state, text, 4, 4, GetKeyboardLayout(0));
+    UINT scan = HIWORD(lparam) & 0xff;
+    int n;
+    if (_cr_win32_layout_translate && _cr_layout_key(virtualKey)) {
+        n = _cr_win32_layout_translate((UINT)virtualKey, scan, state, text, 4);
+    } else {
+        /* 4: the state of the keyboard (a dead key) is left as it is */
+        n = ToUnicodeEx((UINT)virtualKey, scan, state, text, 4, 4, GetKeyboardLayout(0));
+    }
     if (!n || text[0] < 0x20 || (text[0] >= 0xd800 && text[0] < 0xe000)) return 0;
     return text[0];
+}
+
+/* As on macOS, a shortcut is found by a Latin character also when the layout types another script (Cyrillic, Greek,
+   Hebrew, ...): that of the virtual key, which such layouts keep where the US keyboard has it */
+CRKey _cr_win32_shortcut_key(CRKey key, WPARAM virtualKey, NSEventModifierFlags flags) {
+    if (!(flags & (NSEventModifierFlagControl | NSEventModifierFlagCommand))) return key;
+    /* (Latin letters with their accents end here) */
+    if (key && (key <= 0x24f || CRKeyUnicode(key) == 0 || (key & CRKeyAlternate))) return key;
+    BOOL shift = (flags & NSEventModifierFlagShift) != 0;
+    if (virtualKey >= 'A' && virtualKey <= 'Z') return (CRKey)(shift ? virtualKey : virtualKey - 'A' + 'a');
+    if (virtualKey >= '0' && virtualKey <= '9') return (CRKey)virtualKey;
+    static const struct { WPARAM virtualKey; char plain; } punctuation[] = {
+        { VK_OEM_1, ';' }, { VK_OEM_PLUS, '=' }, { VK_OEM_COMMA, ',' }, { VK_OEM_MINUS, '-' },
+        { VK_OEM_PERIOD, '.' }, { VK_OEM_2, '/' }, { VK_OEM_3, '`' }, { VK_OEM_4, '[' }, { VK_OEM_5, '\\' },
+        { VK_OEM_6, ']' }, { VK_OEM_7, '\'' },
+    };
+    for (size_t i = 0; i < sizeof(punctuation) / sizeof(punctuation[0]); i++) {
+        if (punctuation[i].virtualKey == virtualKey) return (CRKey)punctuation[i].plain;
+    }
+    return key;
 }
 
 /* The hardware key code here is the scan code with the extended bit already (CRInput.m) */

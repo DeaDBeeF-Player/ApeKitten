@@ -35,7 +35,12 @@ typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender NS_SWIFT_NAME(applicationShouldTerminateAfterLastWindowClosed(_:));
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender;
 - (void)applicationWillTerminate:(NSNotification *)notification;
+/* (never sent on Linux and Windows: there is no Dock, and the taskbar restores windows by itself) */
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag;
+- (nullable NSMenu *)applicationDockMenu:(NSApplication *)sender;
+/* The files the program is started with (Windows), before applicationDidFinishLaunching:; openFiles: when both */
+- (BOOL)application:(NSApplication *)sender openFile:(NSString *)filename;
+- (void)application:(NSApplication *)sender openFiles:(NSArray<NSString *> *)filenames;
 @end
 
 @interface NSApplication : NSObject
@@ -79,6 +84,18 @@ typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
 - (void)orderFrontStandardAboutPanel:(nullable id)sender;
 - (void)orderFrontStandardAboutPanelWithOptions:(NSDictionary *)optionsDictionary;
 
+@end
+
+/* Windows only (on Linux nobody answers these actions, and menus leave their items out). Hiding minimizes windows,
+   which the taskbar brings back. */
+@interface NSApplication (CRHiding)
+@property (readonly, getter=isHidden) BOOL hidden;
+- (void)hide:(nullable id)sender;
+- (void)unhide:(nullable id)sender;
+- (void)unhideWithoutActivation;
+- (void)hideOtherApplications:(nullable id)sender;
+- (void)unhideAllApplications:(nullable id)sender;
+- (void)arrangeInFront:(nullable id)sender;
 @end
 
 extern NSApplication *_Null_unspecified NSApp;

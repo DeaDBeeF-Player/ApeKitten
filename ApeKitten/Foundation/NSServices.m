@@ -797,6 +797,7 @@ static id _cr_jp_parse_value(_CRJsonParser *jp) {
     NSMutableArray<_CRUndoItem *> *_undoStack;
     NSMutableArray<_CRUndoItem *> *_redoStack;
     BOOL _isUndoing;
+    BOOL _isRedoing;
 }
 
 - (instancetype)init {
@@ -811,7 +812,7 @@ static id _cr_jp_parse_value(_CRJsonParser *jp) {
 - (BOOL)canUndo { return _undoStack.count > 0; }
 - (BOOL)canRedo { return _redoStack.count > 0; }
 - (BOOL)isUndoing { return _isUndoing; }
-- (BOOL)isRedoing { return NO; }
+- (BOOL)isRedoing { return _isRedoing; }
 - (NSString *)undoActionName { return _undoStack.count > 0 ? [_undoStack lastObject].actionName : @""; }
 - (NSString *)redoActionName { return _redoStack.count > 0 ? [_redoStack lastObject].actionName : @""; }
 
@@ -826,7 +827,7 @@ static id _cr_jp_parse_value(_CRJsonParser *jp) {
         [_redoStack addObject:item];
     } else {
         [_undoStack addObject:item];
-        [_redoStack removeAllObjects];
+        if (!_isRedoing) [_redoStack removeAllObjects];
     }
 }
 
@@ -840,7 +841,7 @@ static id _cr_jp_parse_value(_CRJsonParser *jp) {
         [_redoStack addObject:item];
     } else {
         [_undoStack addObject:item];
-        [_redoStack removeAllObjects];
+        if (!_isRedoing) [_redoStack removeAllObjects];
     }
 }
 
@@ -874,12 +875,15 @@ static id _cr_jp_parse_value(_CRJsonParser *jp) {
     [_redoStack removeLastObject];
     id target = item.target;
     if (target) {
+        /* what it registers is for Undo, and leaves the rest of what can be redone */
+        _isRedoing = YES;
         if (item.handler) {
             item.handler(target);
         } else if (item.selector) {
             IMP imp = class_getMethodImplementation(object_getClass(target), item.selector);
             if (imp) ((void (*)(id, SEL, id))(void *)imp)(target, item.selector, item.object);
         }
+        _isRedoing = NO;
     }
 }
 

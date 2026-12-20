@@ -222,6 +222,15 @@ NSEventModifierFlags _cr_win32_modifiers(void);
 CRKey _cr_win32_named_key(WPARAM virtualKey, LPARAM lparam);
 /* The character the key types with Shift and the layout, without Control and Alt; 0: none */
 uint32_t _cr_win32_key_char(WPARAM virtualKey, LPARAM lparam);
+/* The key by which a shortcut is found: the Latin one of the virtual key when Control or Super is held and the layout
+   types another script; else the key given */
+CRKey _cr_win32_shortcut_key(CRKey key, WPARAM virtualKey, NSEventModifierFlags flags);
+/* NULL: the system's translation. The tests set one, so that they do not depend on the keyboard layout of the computer:
+   it has the arguments of ToUnicode and is asked for the keys whose characters depend on the layout. */
+typedef int (*_CRWin32LayoutTranslate)(UINT virtualKey, UINT scanCode, const BYTE *state, WCHAR *text, int size);
+extern _CRWin32LayoutTranslate _cr_win32_layout_translate;
+/* TranslateMessage, by way of the above */
+void _cr_win32_translate_message(const MSG *message);
 
 /* --- CRApp.m --- */
 

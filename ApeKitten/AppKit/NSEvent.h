@@ -92,6 +92,9 @@ typedef NS_OPTIONS(NSUInteger, NSEventPhase) {
 
 - (BOOL)becomeFirstResponder;
 - (BOOL)resignFirstResponder;
+/* Asked of a view, and by way of the responder chain of those around it, before a click makes `responder` (the view
+   itself) the first responder (Windows) */
+- (BOOL)validateProposedFirstResponder:(NSResponder *)responder forEvent:(nullable NSEvent *)event;
 
 - (void)mouseDown:(NSEvent *)event NS_SWIFT_NAME(mouseDown(with:));
 - (void)mouseUp:(NSEvent *)event NS_SWIFT_NAME(mouseUp(with:));

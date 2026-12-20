@@ -387,6 +387,8 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
         if (!_toolbar) return NO;
         menuItem.title = _toolbar.visible ? @"Hide Toolbar" : @"Show Toolbar";
     }
+    if (sel_isEqual(menuItem.action, @selector(undo:))) return self.undoManager.canUndo;
+    if (sel_isEqual(menuItem.action, @selector(redo:))) return self.undoManager.canRedo;
     return YES;
 }
 
@@ -896,6 +898,17 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
     }
     (void)sender;
     [self close];
+}
+
+/* Edit > Undo and Redo, when the first responder has no undo of its own: the window's undo manager */
+- (void)undo:(id)sender {
+    (void)sender;
+    [self.undoManager undo];
+}
+
+- (void)redo:(id)sender {
+    (void)sender;
+    [self.undoManager redo];
 }
 
 /* The Window and View menu actions. Whether they happen is up to the window manager. */
