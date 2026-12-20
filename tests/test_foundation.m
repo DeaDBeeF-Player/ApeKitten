@@ -329,6 +329,164 @@ static void test_foundation_extras_and_geometry(void) {
     ASSERT_DOUBLE_EQ(NSHeight(inset), 30.0, 1e-6);
 }
 
+static int g_hash_items_deallocated = 0;
+
+@interface TestHashItem : NSObject
+@property (nonatomic, assign) int index;
+@end
+
+@implementation TestHashItem
+- (void)dealloc {
+    g_hash_items_deallocated++;
+}
+@end
+
+/* More than one batch of fast enumeration, which asks for 16 objects at a time */
+#define HASH_ITEM_COUNT 40
+
+static NSMutableArray *fill_hash_table(NSHashTable *table) {
+    NSMutableArray *items = [NSMutableArray array];
+    for (int i = 0; i < HASH_ITEM_COUNT; i++) {
+        TestHashItem *item = [[TestHashItem alloc] init];
+        item.index = i;
+        [items addObject:item];
+        [table addObject:item];
+    }
+    return items;
+}
+
+static void test_nshashtable_fast_enumeration(void) {
+    NSHashTable *table = [NSHashTable weakObjectsHashTable];
+    int empty = 0;
+    for (id obj in table) {
+        (void)obj;
+        empty++;
+    }
+    ASSERT_EQ(empty, 0);
+
+    NSMutableArray *items = fill_hash_table(table);
+    int seen[HASH_ITEM_COUNT] = { 0 };
+    for (TestHashItem *item in table) {
+        seen[item.index]++;
+    }
+    for (int i = 0; i < HASH_ITEM_COUNT; i++) {
+        ASSERT_EQ(seen[i], 1);
+    }
+    ASSERT_EQ(items.count, HASH_ITEM_COUNT);
+}
+
+static void test_nshashtable_holds_its_objects_weakly(void) {
+    NSHashTable *table = [NSHashTable weakObjectsHashTable];
+    g_hash_items_deallocated = 0;
+    NSMutableArray *items = nil;
+    @autoreleasepool {
+        items = fill_hash_table(table);
+        /* every even one goes away */
+        for (int i = HASH_ITEM_COUNT - 2; i >= 0; i -= 2) {
+            [items removeObjectAtIndex:(NSUInteger)i];
+        }
+    }
+    ASSERT_EQ(g_hash_items_deallocated, HASH_ITEM_COUNT / 2);
+    @autoreleasepool {
+        ASSERT_EQ(table.count, HASH_ITEM_COUNT / 2);
+        ASSERT_EQ(table.allObjects.count, HASH_ITEM_COUNT / 2);
+        int visited = 0;
+        for (TestHashItem *item in table) {
+            ASSERT_EQ(item.index % 2, 1);
+            visited++;
+        }
+        ASSERT_EQ(visited, HASH_ITEM_COUNT / 2);
+        items = nil;
+    }
+    ASSERT_EQ(g_hash_items_deallocated, HASH_ITEM_COUNT);
+    ASSERT_EQ(table.count, 0);
+    for (id obj in table) {
+        ASSERT_TRUE(obj == nil);
+    }
+}
+
+static void test_nshashtable_enumeration_keeps_objects_alive(void) {
+    NSHashTable *table = [NSHashTable weakObjectsHashTable];
+    g_hash_items_deallocated = 0;
+    NSMutableArray *items = nil;
+    @autoreleasepool {
+        items = fill_hash_table(table);
+    }
+    @autoreleasepool {
+        int visited = 0;
+        int sum = 0;
+        for (TestHashItem *item in table) {
+            /* the last strong references of the program go away, between the batches too */
+            [items removeAllObjects];
+            @autoreleasepool {
+                sum += item.index;
+            }
+            visited++;
+        }
+        ASSERT_EQ(visited, HASH_ITEM_COUNT);
+        ASSERT_EQ(sum, HASH_ITEM_COUNT * (HASH_ITEM_COUNT - 1) / 2);
+        ASSERT_EQ(g_hash_items_deallocated, 0);
+    }
+    ASSERT_EQ(g_hash_items_deallocated, HASH_ITEM_COUNT);
+    ASSERT_EQ(table.count, 0);
+}
+
+static void test_nshashtable_methods(void) {
+    NSHashTable *table = [NSHashTable weakObjectsHashTable];
+    NSMutableArray *items = fill_hash_table(table);
+    TestHashItem *first = items[0];
+    [table addObject:first];
+    [table addObject:nil];
+    ASSERT_EQ(table.count, HASH_ITEM_COUNT);
+    ASSERT_TRUE([table containsObject:first]);
+    ASSERT_TRUE(![table containsObject:nil]);
+
+    [table removeObject:first];
+    [table removeObject:nil];
+    ASSERT_TRUE(![table containsObject:first]);
+    ASSERT_EQ(table.count, HASH_ITEM_COUNT - 1);
+
+    NSEnumerator *enumerator = [table objectEnumerator];
+    ASSERT_TRUE([enumerator nextObject] == items[1]);
+    int rest = 0;
+    for (id obj in enumerator) {
+        (void)obj;
+        rest++;
+    }
+    ASSERT_EQ(rest, HASH_ITEM_COUNT - 2);
+    ASSERT_TRUE([enumerator nextObject] == nil);
+    enumerator = [table objectEnumerator];
+    ASSERT_TRUE([enumerator nextObject] != nil);
+    ASSERT_EQ(enumerator.allObjects.count, HASH_ITEM_COUNT - 2);
+    ASSERT_TRUE([enumerator nextObject] == nil);
+
+    [table removeAllObjects];
+    ASSERT_EQ(table.count, 0);
+    ASSERT_TRUE([[table objectEnumerator] nextObject] == nil);
+}
+
+/* A table which is not asked to be weak retains its objects, as Apple's */
+static void test_nshashtable_from_init_retains(void) {
+    NSHashTable *table = [[NSHashTable alloc] init];
+    g_hash_items_deallocated = 0;
+    @autoreleasepool {
+        NSMutableArray *items = fill_hash_table(table);
+        [items removeAllObjects];
+    }
+    ASSERT_EQ(g_hash_items_deallocated, 0);
+    @autoreleasepool {
+        ASSERT_EQ(table.count, HASH_ITEM_COUNT);
+        int visited = 0;
+        for (id obj in table) {
+            (void)obj;
+            visited++;
+        }
+        ASSERT_EQ(visited, HASH_ITEM_COUNT);
+        [table removeAllObjects];
+    }
+    ASSERT_EQ(g_hash_items_deallocated, HASH_ITEM_COUNT);
+}
+
 @interface TestKVOChild : NSObject
 @property (nonatomic, assign, getter=isVisible) BOOL visible;
 @end
@@ -677,5 +835,10 @@ void run_foundation_tests(void) {
     RUN_TEST(test_keyed_archiver_roundtrip);
     RUN_TEST(test_user_defaults_persistence);
     RUN_TEST(test_foundation_extras_and_geometry);
+    RUN_TEST(test_nshashtable_fast_enumeration);
+    RUN_TEST(test_nshashtable_holds_its_objects_weakly);
+    RUN_TEST(test_nshashtable_enumeration_keeps_objects_alive);
+    RUN_TEST(test_nshashtable_methods);
+    RUN_TEST(test_nshashtable_from_init_retains);
     RUN_TEST(test_kvc_and_kvo);
 }

@@ -63,10 +63,18 @@ extern NSRunLoopMode const NSRunLoopCommonModes NS_SWIFT_NAME(common);
 - (NSUInteger)indexOfObject:(ObjectType)object;
 @end
 
-@interface NSHashTable<ObjectType> : NSObject
+@interface NSEnumerator<__covariant ObjectType> : NSObject <NSFastEnumeration>
+@property (readonly, copy) NSArray<ObjectType> *allObjects;
+- (nullable ObjectType)nextObject;
+@end
+
+/* A table from weakObjectsHashTable does not retain its objects: one which goes away leaves the table. A table
+   from init retains them. */
+@interface NSHashTable<ObjectType> : NSObject <NSFastEnumeration>
 @property (readonly) NSUInteger count;
 @property (readonly, copy) NSArray<ObjectType> *allObjects;
 + (NSHashTable<ObjectType> *)weakObjectsHashTable;
+- (NSEnumerator<ObjectType> *)objectEnumerator;
 - (void)addObject:(nullable ObjectType)object;
 - (void)removeObject:(nullable ObjectType)object;
 - (BOOL)containsObject:(nullable ObjectType)anObject;

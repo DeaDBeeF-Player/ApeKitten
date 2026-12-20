@@ -83,7 +83,7 @@ The AppKit list below is the same on both GTK backends, except for the [GTK3 and
 
 - **Objects and values:** `NSObject`, `NSNumber`, `NSValue`, `NSNull`, `NSError`, geometry types
 - **Strings:** `NSString`, `NSMutableString`, `NSAttributedString`, `NSMutableAttributedString`, `NSMutableParagraphStyle`, `NSCharacterSet`, `NSScanner`
-- **Collections:** `NSArray`, `NSMutableArray`, `NSDictionary`, `NSMutableDictionary`, `NSSet`, `NSMutableSet`, `NSOrderedSet`, `NSIndexSet`, `NSMutableIndexSet`, `NSHashTable`, `NSCache`
+- **Collections:** `NSArray`, `NSMutableArray`, `NSDictionary`, `NSMutableDictionary`, `NSSet`, `NSMutableSet`, `NSOrderedSet`, `NSIndexSet`, `NSMutableIndexSet`, `NSHashTable`, `NSEnumerator`, `NSCache`
 - **Data, files and persistence:** `NSData`, `NSFileManager`, `NSBundle` (resources, localized strings), `NSUserDefaults` (saved as JSON), `NSKeyedArchiver`, `NSKeyedUnarchiver`, `NSJSONSerialization`
 - **Formatting:** `NSFormatter`, `NSNumberFormatter`
 - **Networking:** `NSURL`, `NSURLRequest`, `NSMutableURLRequest`, `NSURLSession`, data tasks, responses (`libcurl`)

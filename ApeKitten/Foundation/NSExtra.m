@@ -133,30 +133,183 @@ NSRunLoopMode const NSRunLoopCommonModes = @"NSRunLoopCommonModes";
 
 @end
 
+/* --- NSEnumerator --- */
+
+@interface NSEnumerator ()
+- (instancetype)initWithSnapshot:(NSArray *)array;
+@end
+
+@implementation NSEnumerator {
+    NSArray *_objects;
+    NSUInteger _index;
+    unsigned long _mutations;
+}
+
+- (instancetype)initWithSnapshot:(NSArray *)array {
+    self = [super init];
+    if (self) {
+        _objects = array;
+    }
+    return self;
+}
+
+- (id)nextObject {
+    return _index < _objects.count ? _objects[_index++] : nil;
+}
+
+- (NSArray *)allObjects {
+    NSArray *rest = [_objects subarrayWithRange:NSMakeRange(_index, _objects.count - _index)];
+    _index = _objects.count;
+    return rest;
+}
+
+- (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state
+                                  objects:(id __unsafe_unretained [])buffer
+                                    count:(NSUInteger)len {
+    NSUInteger copied = 0;
+    while (_index < _objects.count && copied < len) {
+        buffer[copied++] = _objects[_index++];
+    }
+    state->itemsPtr = buffer;
+    state->mutationsPtr = &_mutations;
+    return copied;
+}
+
+@end
+
 /* --- NSHashTable --- */
 
+/* A slot of a table. The runtime sets _object to nil when the object goes away, which in a strong table cannot
+   happen while the slot holds it. */
+@interface CRHashSlot : NSObject {
+@public
+    __weak id _object;
+    id _retained;
+}
+@end
+
+@implementation CRHashSlot
+@end
+
+/* Reading methods do not change the slots (they may be called from several threads at once, as long as nothing is
+   added or removed): the slots of objects which are gone are only dropped when an object is added. */
 @implementation NSHashTable {
-    NSMutableArray *_items;
+    NSMutableArray *_slots;
+    BOOL _weak;
+    unsigned long _mutations; /* additions and removals by the program, not objects going away */
 }
 
 + (NSHashTable *)weakObjectsHashTable {
-    return [[self alloc] init];
+    NSHashTable *table = [[self alloc] init];
+    table->_weak = YES;
+    return table;
 }
 
 - (instancetype)init {
     self = [super init];
     if (self) {
-        _items = [NSMutableArray array];
+        _slots = [NSMutableArray array];
     }
     return self;
 }
 
-- (NSUInteger)count { return _items.count; }
-- (NSArray *)allObjects { return [_items copy]; }
-- (BOOL)containsObject:(id)anObject { return anObject && [_items containsObject:anObject]; }
-- (void)addObject:(id)object { if (object && ![_items containsObject:object]) [_items addObject:object]; }
-- (void)removeObject:(id)object { if (object) [_items removeObject:object]; }
-- (void)removeAllObjects { [_items removeAllObjects]; }
+/* Drop the slots of objects which are gone */
+- (void)cr_compact {
+    for (NSUInteger i = _slots.count; i > 0; i--) {
+        CRHashSlot *slot = _slots[i - 1];
+        if (!slot->_object) {
+            [_slots removeObjectAtIndex:i - 1];
+        }
+    }
+}
+
+- (NSUInteger)cr_indexOfObject:(id)anObject {
+    for (NSUInteger i = 0; anObject && i < _slots.count; i++) {
+        CRHashSlot *slot = _slots[i];
+        id object = slot->_object;
+        if (object && [object isEqual:anObject]) {
+            return i;
+        }
+    }
+    return NSNotFound;
+}
+
+- (NSUInteger)count {
+    NSUInteger count = 0;
+    for (CRHashSlot *slot in _slots) {
+        if (slot->_object) {
+            count++;
+        }
+    }
+    return count;
+}
+
+- (NSArray *)allObjects {
+    NSMutableArray *objects = [NSMutableArray arrayWithCapacity:_slots.count];
+    for (CRHashSlot *slot in _slots) {
+        id object = slot->_object;
+        if (object) {
+            [objects addObject:object];
+        }
+    }
+    return [NSArray arrayWithArray:objects];
+}
+
+- (NSEnumerator *)objectEnumerator {
+    return [[NSEnumerator alloc] initWithSnapshot:self.allObjects];
+}
+
+- (BOOL)containsObject:(id)anObject {
+    return [self cr_indexOfObject:anObject] != NSNotFound;
+}
+
+- (void)addObject:(id)object {
+    if (!object) return;
+    [self cr_compact];
+    if ([self cr_indexOfObject:object] != NSNotFound) return;
+    CRHashSlot *slot = [[CRHashSlot alloc] init];
+    slot->_object = object;
+    if (!_weak) {
+        slot->_retained = object;
+    }
+    [_slots addObject:slot];
+    _mutations++;
+}
+
+- (void)removeObject:(id)object {
+    NSUInteger index = [self cr_indexOfObject:object];
+    if (index == NSNotFound) return;
+    [_slots removeObjectAtIndex:index];
+    _mutations++;
+}
+
+- (void)removeAllObjects {
+    [_slots removeAllObjects];
+    _mutations++;
+}
+
+/* The loop goes over the objects which are alive when it starts, held by an autoreleased array: none of them can go
+   away under it. state->extra[0] and on keep the address of that array, state->state the next index in it. */
+- (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state
+                                  objects:(id __unsafe_unretained [])buffer
+                                    count:(NSUInteger)len {
+    void *address = NULL;
+    if (state->state == 0) {
+        __autoreleasing NSArray *started = self.allObjects;
+        address = (__bridge void *)started;
+        /* (copied: an unsigned long is too small for a pointer on Windows) */
+        memcpy(state->extra, &address, sizeof(address));
+    }
+    memcpy(&address, state->extra, sizeof(address));
+    NSArray *snapshot = (__bridge NSArray *)address;
+    NSUInteger copied = 0;
+    while (state->state < snapshot.count && copied < len) {
+        buffer[copied++] = snapshot[state->state++];
+    }
+    state->itemsPtr = buffer;
+    state->mutationsPtr = &_mutations;
+    return copied;
+}
 
 @end
 
