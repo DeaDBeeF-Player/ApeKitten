@@ -1,0 +1,122 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * _cr_win32.h: the C interface between the Objective-C files of the Win32 backend and its C++ files (GDI+, GDI). No
+ * Windows header and no Objective-C type here: both sides include it. CGContextRef is a struct CGContext *, CGImageRef
+ * a struct CGImage * (CoreGraphics.h).
+ */
+#ifndef APEKITTEN_APPKIT_CRWIN32_H
+#define APEKITTEN_APPKIT_CRWIN32_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+struct CGContext;
+struct CGImage;
+struct _CRTextLayout;
+
+/* --- Images (CRGraphics.cpp): 32 bit premultiplied ARGB, top down, rows width * 4 bytes apart --- */
+
+struct CGImage *_cr_image_create(size_t width, size_t height);
+struct CGImage *_cr_image_retain(struct CGImage *image);
+void _cr_image_release(struct CGImage *image);
+size_t _cr_image_width(struct CGImage *image);
+size_t _cr_image_height(struct CGImage *image);
+/* The pixels, after what was drawn has arrived in them */
+unsigned char *_cr_image_pixels(struct CGImage *image, size_t *stride);
+struct CGImage *_cr_image_decode(const void *bytes, size_t length);
+/* The GDI bitmap (an HBITMAP, a DIB section) which holds the pixels, for BitBlt */
+void *_cr_image_hbitmap(struct CGImage *image);
+
+/* --- Contexts (CRGraphics.cpp) --- */
+
+struct CGContext *_cr_gfx_create(struct CGImage *target);
+struct CGContext *_cr_gfx_retain(struct CGContext *c);
+void _cr_gfx_release(struct CGContext *c);
+struct CGImage *_cr_gfx_target(struct CGContext *c);
+
+void _cr_gfx_save(struct CGContext *c);
+void _cr_gfx_restore(struct CGContext *c);
+void _cr_gfx_translate(struct CGContext *c, double tx, double ty);
+void _cr_gfx_scale(struct CGContext *c, double sx, double sy);
+int _cr_gfx_is_flipped(struct CGContext *c);
+double _cr_gfx_pixel_scale(struct CGContext *c);
+
+void _cr_gfx_clip_rect(struct CGContext *c, double x, double y, double w, double h);
+void _cr_gfx_clip_mask(struct CGContext *c, double x, double y, double w, double h, struct CGImage *mask);
+void _cr_gfx_clip_path(struct CGContext *c, int even_odd);
+
+void _cr_gfx_set_color(struct CGContext *c, int stroke, const double rgba[4]);
+void _cr_gfx_set_alpha(struct CGContext *c, double alpha);
+void _cr_gfx_set_line_width(struct CGContext *c, double width);
+void _cr_gfx_set_line_cap(struct CGContext *c, int cap);   /* CGLineCap */
+void _cr_gfx_set_line_join(struct CGContext *c, int join); /* CGLineJoin */
+void _cr_gfx_set_miter_limit(struct CGContext *c, double limit);
+void _cr_gfx_set_dash(struct CGContext *c, double phase, const double *lengths, size_t count);
+
+void _cr_gfx_begin_path(struct CGContext *c);
+void _cr_gfx_move_to(struct CGContext *c, double x, double y);
+void _cr_gfx_line_to(struct CGContext *c, double x, double y);
+void _cr_gfx_curve_to(struct CGContext *c, double x1, double y1, double x2, double y2, double x, double y);
+void _cr_gfx_close_path(struct CGContext *c);
+void _cr_gfx_add_rect(struct CGContext *c, double x, double y, double w, double h);
+void _cr_gfx_add_arc(struct CGContext *c, double x, double y, double radius, double start, double end, int clockwise);
+
+/* Fill and/or stroke the path with the colours of the state, then drop it */
+void _cr_gfx_draw_path(struct CGContext *c, int fill, int even_odd, int stroke);
+/* The same with a colour of its own (nonzero winding fill, or stroke) */
+void _cr_gfx_paint_path(struct CGContext *c, int stroke, const double rgba[4]);
+
+void _cr_gfx_draw_image(struct CGContext *c, double x, double y, double w, double h, struct CGImage *image,
+                        double alpha);
+/* count stops of location, red, green, blue, alpha; extend_before / after: paint beyond the ends */
+void _cr_gfx_draw_gradient(struct CGContext *c, const double (*stops)[5], size_t count, double x0, double y0,
+                           double x1, double y1, int extend_before, int extend_after);
+/* The alpha of `shape` (drawn pad units in from its top left) blurred, painted in the colour with its top left at
+   (-pad, -pad). The image is changed. */
+void _cr_gfx_draw_blurred(struct CGContext *c, struct CGImage *shape, int pad, int box_radius, const double rgba[4]);
+/* For CRTextGDIPlus.cpp: the Gdiplus::Graphics of the context with the transform of its user space, until the end call.
+   NULL without a context. */
+void *_cr_gfx_begin_text(struct CGContext *c);
+void _cr_gfx_end_text(struct CGContext *c);
+
+/* --- Text (CRTextGDIPlus.cpp) --- */
+
+/* context may be NULL (measuring). alignment: CRTextAlignment. Strings are UTF-8. */
+struct _CRTextLayout *_cr_gp_text_create(struct CGContext *context, const char *text, const char *family,
+                                         double size, int bold, int alignment, double max_width);
+void _cr_gp_text_size(struct _CRTextLayout *layout, double *width, double *height);
+long _cr_gp_text_line_count(struct _CRTextLayout *layout);
+void _cr_gp_text_draw(struct _CRTextLayout *layout, struct CGContext *c, const double rgba[4]);
+void _cr_gp_text_release(struct _CRTextLayout *layout);
+void _cr_gp_font_families(void (*add)(const char *name, void *data), void *data);
+
+/* --- The theme of the system (CRThemeSystem.cpp) --- */
+
+typedef struct {
+    double window_bg[3], window_fg[3], view_bg[3], view_fg[3], accent_bg[3], accent_fg[3];
+    int dark;
+    char font_family[128]; /* UTF-8: the face of the message boxes */
+} _CRSystemTheme;
+
+/* appearance: -1 the system's choice, 0 light, 1 dark */
+void _cr_system_theme(_CRSystemTheme *theme, int appearance);
+
+/* --- CRTheme.m --- */
+
+/* To be called when the system settings have changed (WM_SETTINGCHANGE, WM_SYSCOLORCHANGE,
+   WM_DWMCOLORIZATIONCOLORCHANGED): reloads the theme and tells the shared code and the program */
+void _CRWin32ThemeChanged(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* APEKITTEN_APPKIT_CRWIN32_H */

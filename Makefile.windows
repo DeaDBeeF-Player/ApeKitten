@@ -4,15 +4,28 @@
 # The native Windows build (x86_64), cross-compiled with llvm-mingw on macOS or Linux; wine runs the result.
 #
 #   scripts/setup-windows-cross.sh                  once
-#   make -f Makefile.windows test                   the backend independent tests, under wine
+#   make -f Makefile.windows test                   the tests, under wine
 #
 # WINDOWS_CROSS_DIR: where setup-windows-cross.sh has put the tools (default: windows-cross in this folder).
+# WINE, WINEPREFIX: the wine which runs the tests. By default a Wine unpacked into $(WINDOWS_CROSS_DIR)/wine-11.23
+# (with a prefix of its own next to it), else the installed wine with its usual prefix.
 
 WINDOWS_CROSS_DIR ?= $(CURDIR)/windows-cross
 TOOLS := $(WINDOWS_CROSS_DIR)/llvm-mingw
 SYSROOT := $(WINDOWS_CROSS_DIR)/sysroot/ucrt64
 CC := $(TOOLS)/bin/x86_64-w64-mingw32-clang
-WINE ?= wine
+CXX := $(TOOLS)/bin/x86_64-w64-mingw32-clang++
+
+# (the path of the application has a space, which $(wildcard) cannot take: its folder is looked for)
+ifeq ($(origin WINE),undefined)
+ifneq ($(wildcard $(WINDOWS_CROSS_DIR)/wine-11.23/root),)
+WINE := "$(WINDOWS_CROSS_DIR)/wine-11.23/root/Wine Devel.app/Contents/Resources/wine/bin/wine"
+WINEPREFIX ?= $(WINDOWS_CROSS_DIR)/wine-11.23/prefix
+else
+WINE := wine
+endif
+endif
+TEST_TIMEOUT := $(if $(shell command -v timeout),timeout 600)
 
 BUILD_DIR := build/windows
 # The .exe files and, next to them, the DLLs they need
@@ -24,23 +37,38 @@ CFLAGS := $(COMMON)
 # No exception support: the runtime has none (on Windows clang would otherwise ask for the C++ personality)
 OBJCFLAGS := $(COMMON) -x objective-c -fobjc-arc -fblocks -fobjc-runtime=gnustep-2.0 -fno-exceptions \
 	-fno-objc-exceptions
+# C++ only for what needs GDI+ classes, with a C interface: nothing of a C++ library is linked (the link is done by
+# the C driver)
+CXXFLAGS := -std=c++14 -fno-exceptions -fno-rtti -fno-threadsafe-statics -DUNICODE -D_UNICODE -MMD -MP -Wall \
+	-Wextra -Wno-unknown-pragmas -g -O2
 # 4217: clang refers to the class of constant strings as if it came from a DLL; lld resolves it in the program
 LDFLAGS := -g -L$(SYSROOT)/lib -Wl,-Xlink=-ignore:4217
-LIBS := -ldispatch -lBlocksRuntime -lz -lwinhttp -lshell32 -lole32 -luuid -luser32 -lpthread
+LIBS := -ldispatch -lBlocksRuntime -lz -lwinhttp -lshell32 -lole32 -luuid -lgdiplus -lgdi32 -ldwmapi -ladvapi32 \
+	-luser32 -lpthread
 
 VPATH := runtime ApeKitten/Foundation ApeKitten/Foundation/win32 ApeKitten/PDF ApeKitten/CoreGraphics \
-	ApeKitten/QuartzCore ApeKitten/Metal tests
+	ApeKitten/QuartzCore ApeKitten/Metal ApeKitten/AppKit ApeKitten/AppKit/win32 tests
 
 RUNTIME_OBJS := objc_runtime.o objc_msgSend_x86_64.o dispatch_win32_bridge.o
 FOUNDATION_OBJS := Foundation.o NSCollections.o NSServices.o NSKeyedArchiver.o NSFoundationNet.o NSExtra.o \
 	NSKeyValueObserving.o _CRPlatformWin32.o
 CORE_OBJS := $(addprefix $(BUILD_DIR)/,$(RUNTIME_OBJS) $(FOUNDATION_OBJS))
 
-TEST_OBJS := $(addprefix $(BUILD_DIR)/,test_main_win32.o test_runtime.o test_arc.o test_msgsendsuper.o \
-	test_dispatch.o test_foundation.o)
-TEST_TARGET := $(BIN_DIR)/apekitten-tests.exe
+# The drawing, text, image and theme backend
+BACKEND_OBJS := CRCoreGraphics.o CRImage.o CRText.o CRTheme.o CRGraphics.o CRTextGDIPlus.o CRThemeSystem.o
+# The shared AppKit code which draws, and what it takes along
+DRAWING_OBJS := NSColor.o NSGraphicsContext.o NSBezierPath.o NSGradient.o NSAffineTransform.o NSFont.o \
+	NSStringDrawing.o _CRLayerPaint.o NSImage.o _CRImageCache.o _CRBuiltinImages.o NSAppearance.o NSScreen.o \
+	QuartzCore.o pdficon.o pdficon_content.o pdficon_flate.o pdficon_cg.o
+APPKIT_OBJS := $(addprefix $(BUILD_DIR)/,$(BACKEND_OBJS) $(DRAWING_OBJS))
 
-DLLS := libdispatch.dll libBlocksRuntime.dll zlib1.dll libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll
+TEST_OBJS := $(addprefix $(BUILD_DIR)/,test_main_win32.o test_runtime.o test_arc.o test_msgsendsuper.o \
+	test_dispatch.o test_foundation.o test_win32_drawing.o test_win32_stubs.o test_image_drawing.o)
+TEST_TARGET := $(BIN_DIR)/apekitten-tests.exe
+# Shared tests which read pixels through Cairo's calls get the stand-in of tests/win32
+$(BUILD_DIR)/test_image_drawing.o: OBJCFLAGS += -Itests/win32
+
+DLLS := libdispatch.dll libBlocksRuntime.dll libz-1.dll libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll
 BIN_DLLS := $(addprefix $(BIN_DIR)/,$(DLLS))
 
 .PHONY: all test clean
@@ -59,14 +87,19 @@ $(BUILD_DIR)/%.o: %.c | $(BUILD_DIR)
 $(BUILD_DIR)/%.o: %.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/%.o: %.cpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
 $(BUILD_DIR)/%.o: %.S | $(BUILD_DIR)
 	$(CC) -c $< -o $@
 
-$(TEST_TARGET): $(CORE_OBJS) $(TEST_OBJS) $(BIN_DLLS) | $(BIN_DIR)
-	$(CC) $(LDFLAGS) $(CORE_OBJS) $(TEST_OBJS) $(LIBS) -o $@
+$(TEST_TARGET): $(CORE_OBJS) $(APPKIT_OBJS) $(TEST_OBJS) $(BIN_DLLS) | $(BIN_DIR)
+	$(CC) $(LDFLAGS) $(CORE_OBJS) $(APPKIT_OBJS) $(TEST_OBJS) $(LIBS) -o $@
 
+# winedbg off: a crash ends the program instead of waiting for a debugger. The sheet: what the backend draws.
 test: $(TEST_TARGET)
-	WINEDEBUG=-all $(WINE) $(TEST_TARGET)
+	WINEDEBUG=-all WINEDLLOVERRIDES='winedbg.exe,mscoree,mshtml=d' $(if $(WINEPREFIX),WINEPREFIX="$(WINEPREFIX)") \
+		MVK_CONFIG_LOG_LEVEL=0 CR_TEST_PNG=$(BUILD_DIR)/drawing.png $(TEST_TIMEOUT) $(WINE) $(TEST_TARGET)
 
 clean:
 	rm -rf $(BUILD_DIR)

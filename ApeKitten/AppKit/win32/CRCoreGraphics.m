@@ -1,0 +1,208 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/* CoreGraphics and the painting of _crb_drawing.h on Windows; the work is done in CRGraphics.cpp (GDI+) */
+#ifdef _WIN32
+
+#import <CoreGraphics/CoreGraphics.h>
+#import "../backend/_crb_drawing.h"
+#import "_cr_win32.h"
+#include <math.h>
+#include <stdlib.h>
+
+/* --- State, transforms, clipping --- */
+
+void CGContextSaveGState(CGContextRef c) { _cr_gfx_save(c); }
+void CGContextRestoreGState(CGContextRef c) { _cr_gfx_restore(c); }
+void CGContextTranslateCTM(CGContextRef c, CGFloat tx, CGFloat ty) { _cr_gfx_translate(c, tx, ty); }
+void CGContextScaleCTM(CGContextRef c, CGFloat sx, CGFloat sy) { _cr_gfx_scale(c, sx, sy); }
+int CGContextIsFlipped(CGContextRef c) { return _cr_gfx_is_flipped(c); }
+
+void CGContextClip(CGContextRef c) { _cr_gfx_clip_path(c, 0); }
+void CGContextEOClip(CGContextRef c) { _cr_gfx_clip_path(c, 1); }
+
+void CGContextClipToRect(CGContextRef c, CGRect rect) {
+    _cr_gfx_clip_rect(c, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
+}
+
+void CGContextClipToMask(CGContextRef c, CGRect rect, CGImageRef mask) {
+    _cr_gfx_clip_mask(c, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height, mask);
+}
+
+/* --- Colours and line attributes --- */
+
+void CGContextSetRGBFillColor(CGContextRef c, CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha) {
+    double rgba[4] = { red, green, blue, alpha };
+    _cr_gfx_set_color(c, 0, rgba);
+}
+
+void CGContextSetRGBStrokeColor(CGContextRef c, CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha) {
+    double rgba[4] = { red, green, blue, alpha };
+    _cr_gfx_set_color(c, 1, rgba);
+}
+
+void CGContextSetAlpha(CGContextRef c, CGFloat alpha) { _cr_gfx_set_alpha(c, alpha); }
+void CGContextSetLineWidth(CGContextRef c, CGFloat width) { _cr_gfx_set_line_width(c, width); }
+void CGContextSetLineCap(CGContextRef c, CGLineCap cap) { _cr_gfx_set_line_cap(c, (int)cap); }
+void CGContextSetLineJoin(CGContextRef c, CGLineJoin join) { _cr_gfx_set_line_join(c, (int)join); }
+void CGContextSetMiterLimit(CGContextRef c, CGFloat limit) { _cr_gfx_set_miter_limit(c, limit); }
+
+void CGContextSetLineDash(CGContextRef c, CGFloat phase, const CGFloat *lengths, size_t count) {
+    _cr_gfx_set_dash(c, phase, lengths, count);
+}
+
+/* --- Paths --- */
+
+void CGContextBeginPath(CGContextRef c) { _cr_gfx_begin_path(c); }
+void CGContextClosePath(CGContextRef c) { _cr_gfx_close_path(c); }
+void CGContextMoveToPoint(CGContextRef c, CGFloat x, CGFloat y) { _cr_gfx_move_to(c, x, y); }
+void CGContextAddLineToPoint(CGContextRef c, CGFloat x, CGFloat y) { _cr_gfx_line_to(c, x, y); }
+
+void CGContextAddCurveToPoint(CGContextRef c, CGFloat cp1x, CGFloat cp1y, CGFloat cp2x, CGFloat cp2y, CGFloat x,
+                              CGFloat y) {
+    _cr_gfx_curve_to(c, cp1x, cp1y, cp2x, cp2y, x, y);
+}
+
+void CGContextAddRect(CGContextRef c, CGRect rect) {
+    _cr_gfx_add_rect(c, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
+}
+
+void CGContextAddArc(CGContextRef c, CGFloat x, CGFloat y, CGFloat radius, CGFloat startAngle, CGFloat endAngle,
+                     int clockwise) {
+    _cr_gfx_add_arc(c, x, y, radius, startAngle, endAngle, clockwise);
+}
+
+/* --- Painting --- */
+
+void CGContextFillRect(CGContextRef c, CGRect rect) {
+    CGContextAddRect(c, rect);
+    _cr_gfx_draw_path(c, 1, 0, 0);
+}
+
+void CGContextStrokeRect(CGContextRef c, CGRect rect) {
+    CGContextAddRect(c, rect);
+    _cr_gfx_draw_path(c, 0, 0, 1);
+}
+
+void CGContextStrokePath(CGContextRef c) { _cr_gfx_draw_path(c, 0, 0, 1); }
+void CGContextFillPath(CGContextRef c) { _cr_gfx_draw_path(c, 1, 0, 0); }
+void CGContextEOFillPath(CGContextRef c) { _cr_gfx_draw_path(c, 1, 1, 0); }
+
+void CGContextDrawPath(CGContextRef c, CGPathDrawingMode mode) {
+    int fill = mode != kCGPathStroke;
+    int stroke = mode == kCGPathStroke || mode == kCGPathFillStroke || mode == kCGPathEOFillStroke;
+    _cr_gfx_draw_path(c, fill, mode == kCGPathEOFill || mode == kCGPathEOFillStroke, stroke);
+}
+
+void _crb_fill_path(CGContextRef c, const CGFloat rgba[4]) { _cr_gfx_paint_path(c, 0, rgba); }
+void _crb_stroke_path(CGContextRef c, const CGFloat rgba[4]) { _cr_gfx_paint_path(c, 1, rgba); }
+
+void CGContextDrawImage(CGContextRef c, CGRect rect, CGImageRef image) {
+    _crb_draw_image(c, rect, image, 1.0);
+}
+
+void _crb_draw_image(CGContextRef c, CGRect rect, CGImageRef image, CGFloat alpha) {
+    _cr_gfx_draw_image(c, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height, image, alpha);
+}
+
+/* --- Gradients --- */
+
+struct CGColorSpace {
+    int unused;
+};
+
+struct CGGradient {
+    size_t count;
+    double (*stops)[5]; /* location, red, green, blue, alpha */
+};
+
+CGColorSpaceRef CGColorSpaceCreateDeviceRGB(void) {
+    static struct CGColorSpace rgb;
+    return &rgb;
+}
+
+void CGColorSpaceRelease(CGColorSpaceRef space) {
+    (void)space;
+}
+
+CGGradientRef CGGradientCreateWithColorComponents(CGColorSpaceRef space, const CGFloat *components,
+                                                  const CGFloat *locations, size_t count) {
+    (void)space;
+    if (!components || count == 0 || count > 4096) return NULL;
+    CGGradientRef g = calloc(1, sizeof(*g));
+    if (!g) return NULL;
+    g->stops = calloc(count, sizeof(*g->stops));
+    if (!g->stops) {
+        free(g);
+        return NULL;
+    }
+    g->count = count;
+    for (size_t i = 0; i < count; i++) {
+        g->stops[i][0] = locations ? locations[i] : (count > 1 ? (double)i / (double)(count - 1) : 0.0);
+        for (int k = 0; k < 4; k++) g->stops[i][k + 1] = components[i * 4 + k];
+    }
+    return g;
+}
+
+void CGGradientRelease(CGGradientRef gradient) {
+    if (!gradient) return;
+    free(gradient->stops);
+    free(gradient);
+}
+
+void CGContextDrawLinearGradient(CGContextRef c, CGGradientRef gradient, CGPoint startPoint, CGPoint endPoint,
+                                 CGGradientDrawingOptions options) {
+    if (!c || !gradient) return;
+    _cr_gfx_draw_gradient(c, (const double (*)[5])gradient->stops, gradient->count, startPoint.x, startPoint.y,
+                          endPoint.x, endPoint.y, (options & kCGGradientDrawsBeforeStartLocation) != 0,
+                          (options & kCGGradientDrawsAfterEndLocation) != 0);
+}
+
+/* --- Blurred shadows: the blurred alpha of the shape, painted with the colour --- */
+
+void _crb_fill_blurred_rounded_rect(CGContextRef c, CGSize size, CGFloat cornerRadius, CGFloat blurRadius,
+                                    const CGFloat rgba[4]) {
+    if (!c) return;
+    int boxR = (int)floor(sqrt(4.0 * blurRadius * blurRadius + 1.0) * 0.5);
+    if (boxR < 1) boxR = 1;
+    int pad = 3 * boxR + 2;
+    int sw = (int)ceil(size.width) + 2 * pad;
+    int sh = (int)ceil(size.height) + 2 * pad;
+    if (sw <= 0 || sh <= 0) return;
+    CGContextRef mask = CGBitmapContextCreateARGB32((size_t)sw, (size_t)sh);
+    if (!mask) return;
+    CGContextTranslateCTM(mask, pad, pad);
+    _CRContextAddRoundedRect(mask, size.width, size.height, cornerRadius);
+    const CGFloat black[4] = { 0.0, 0.0, 0.0, 1.0 };
+    _crb_fill_path(mask, black);
+    CGImageRef shape = CGBitmapContextCreateImage(mask);
+    CGContextRelease(mask);
+    _cr_gfx_draw_blurred(c, shape, pad, boxR, rgba);
+    CGImageRelease(shape);
+}
+
+/* --- Bitmap contexts and images --- */
+
+CGContextRef CGBitmapContextCreateARGB32(size_t width, size_t height) {
+    CGImageRef image = _cr_image_create(width, height);
+    if (!image) return NULL;
+    CGContextRef c = _cr_gfx_create(image);
+    _cr_image_release(image);
+    return c;
+}
+
+CGImageRef CGBitmapContextCreateImage(CGContextRef c) {
+    return _cr_image_retain(_cr_gfx_target(c));
+}
+
+CGContextRef CGContextRetain(CGContextRef c) { return _cr_gfx_retain(c); }
+void CGContextRelease(CGContextRef c) { _cr_gfx_release(c); }
+
+size_t CGImageGetWidth(CGImageRef image) { return _cr_image_width(image); }
+size_t CGImageGetHeight(CGImageRef image) { return _cr_image_height(image); }
+CGImageRef CGImageRetain(CGImageRef image) { return _cr_image_retain(image); }
+void CGImageRelease(CGImageRef image) { _cr_image_release(image); }
+
+#endif /* _WIN32 */

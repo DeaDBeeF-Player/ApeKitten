@@ -1,0 +1,935 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * Images and graphics contexts on GDI+ (_cr_win32.h). C++14 without exceptions, RTTI or a C++ library: the own types
+ * are plain structs from calloc.
+ *
+ * An image is a top down 32 bit DIB section, which GDI+ sees as a premultiplied ARGB bitmap over the same memory. A
+ * context keeps the graphics state itself. As in Cairo, the points of the path are transformed when they are added
+ * (the path is in device space); a stroke takes the shape of its pen from the transform at the time of the stroke.
+ */
+#ifdef _WIN32
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <objbase.h>
+#include <objidl.h>
+#include <gdiplus.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "_cr_win32.h"
+
+#define CR_PI 3.14159265358979323846
+#define CR_MAX_DASH 32
+#define CR_MAX_SIDE 32767
+
+struct CGImage {
+    LONG refs;
+    int w, h;
+    uint32_t *px;
+    HBITMAP dib;
+    Gdiplus::Bitmap *bmp;
+};
+
+namespace {
+
+/* x' = a x + c y + tx, y' = b x + d y + ty */
+struct Mat {
+    double a, b, c, d, tx, ty;
+};
+
+struct State {
+    double fill[4], stroke[4];
+    double source[4]; /* what a colour which was not set stands for: the last colour used, black at first */
+    int has_fill, has_stroke;
+    double alpha;
+    double width;
+    int hairline;
+    int cap, join;
+    double miter;
+    double dash[CR_MAX_DASH], dash_phase;
+    int ndash;
+    Mat ctm;
+};
+
+struct Saved {
+    State state;
+    Gdiplus::GraphicsState token;
+};
+
+/* A CGContextClipToMask: what follows is drawn into a layer of its own, which the restore of the state combines with
+   the mask and composites onto what was there */
+struct Mask {
+    Mask *next;
+    int depth;
+    CGImage *mask;
+    Mat to_user; /* device to the user space at the time of the clip */
+    double x, y, w, h;
+    CGImage *parent;
+    Gdiplus::Graphics *parent_g;
+    Gdiplus::GraphicsState token; /* of the layer's Graphics, right after it was set up */
+};
+
+} // namespace
+
+struct CGContext {
+    LONG refs;
+    CGImage *target;
+    Gdiplus::Graphics *g;
+    State cur;
+    Saved *stack;
+    int sp, cap;
+    Mask *masks;
+    /* the path, in device space */
+    Gdiplus::PointF *pts;
+    BYTE *types;
+    int npts, apts;
+    double cur_x, cur_y, start_x, start_y; /* device space */
+    int has_current, need_start;
+};
+
+namespace {
+
+BOOL CALLBACK start_gdiplus(PINIT_ONCE once, PVOID param, PVOID *context) {
+    (void)once;
+    (void)param;
+    (void)context;
+    Gdiplus::GdiplusStartupInput input;
+    ULONG_PTR token = 0;
+    return Gdiplus::GdiplusStartup(&token, &input, NULL) == Gdiplus::Ok;
+}
+
+int ensure_gdiplus(void) {
+    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+    return InitOnceExecuteOnce(&once, start_gdiplus, NULL, NULL) != 0;
+}
+
+/* Waits until what GDI+ and GDI have drawn is in the pixels */
+void flush(CGContext *c) {
+    if (c->g) c->g->Flush(Gdiplus::FlushIntentionSync);
+    GdiFlush();
+}
+
+void apply(const Mat &m, double x, double y, double *ox, double *oy) {
+    *ox = m.a * x + m.c * y + m.tx;
+    *oy = m.b * x + m.d * y + m.ty;
+}
+
+int invert(const Mat &m, Mat *out) {
+    double det = m.a * m.d - m.b * m.c;
+    if (det == 0.0 || !isfinite(det)) return 0;
+    out->a = m.d / det;
+    out->b = -m.b / det;
+    out->c = -m.c / det;
+    out->d = m.a / det;
+    out->tx = (m.c * m.ty - m.d * m.tx) / det;
+    out->ty = (m.b * m.tx - m.a * m.ty) / det;
+    return 1;
+}
+
+void set_identity(Gdiplus::Graphics *g) {
+    g->ResetTransform();
+}
+
+void set_transform(Gdiplus::Graphics *g, const Mat &m) {
+    Gdiplus::Matrix matrix((Gdiplus::REAL)m.a, (Gdiplus::REAL)m.b, (Gdiplus::REAL)m.c, (Gdiplus::REAL)m.d,
+                           (Gdiplus::REAL)m.tx, (Gdiplus::REAL)m.ty);
+    g->SetTransform(&matrix);
+}
+
+void setup_graphics(Gdiplus::Graphics *g) {
+    g->SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    g->SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+    g->SetCompositingMode(Gdiplus::CompositingModeSourceOver);
+}
+
+BYTE to_byte(double v) {
+    if (!(v > 0.0)) return 0;
+    if (v >= 1.0) return 255;
+    return (BYTE)(v * 255.0 + 0.5);
+}
+
+Gdiplus::Color to_color(const double rgba[4]) {
+    return Gdiplus::Color(to_byte(rgba[3]), to_byte(rgba[0]), to_byte(rgba[1]), to_byte(rgba[2]));
+}
+
+uint32_t premultiplied(double r, double g, double b, double a) {
+    unsigned alpha = to_byte(a);
+    unsigned red = (unsigned)(to_byte(r) * alpha + 127) / 255;
+    unsigned green = (unsigned)(to_byte(g) * alpha + 127) / 255;
+    unsigned blue = (unsigned)(to_byte(b) * alpha + 127) / 255;
+    return (alpha << 24) | (red << 16) | (green << 8) | blue;
+}
+
+/* Every channel times k / 255 */
+uint32_t scale_pixel(uint32_t p, unsigned k) {
+    unsigned a = ((p >> 24) * k + 127) / 255;
+    unsigned r = (((p >> 16) & 255) * k + 127) / 255;
+    unsigned g = (((p >> 8) & 255) * k + 127) / 255;
+    unsigned b = ((p & 255) * k + 127) / 255;
+    return (a << 24) | (r << 16) | (g << 8) | b;
+}
+
+/* --- the path --- */
+
+int reserve_points(CGContext *c, int more) {
+    if (c->npts + more <= c->apts) return 1;
+    int n = c->apts ? c->apts * 2 : 64;
+    while (n < c->npts + more) n *= 2;
+    Gdiplus::PointF *pts = (Gdiplus::PointF *)realloc((void *)c->pts, (size_t)n * sizeof(*pts));
+    if (!pts) return 0;
+    c->pts = pts;
+    BYTE *types = (BYTE *)realloc(c->types, (size_t)n);
+    if (!types) return 0;
+    c->types = types;
+    c->apts = n;
+    return 1;
+}
+
+void push_point(CGContext *c, double x, double y, BYTE type) {
+    c->pts[c->npts] = Gdiplus::PointF((Gdiplus::REAL)x, (Gdiplus::REAL)y);
+    c->types[c->npts] = type;
+    c->npts++;
+}
+
+void clear_path(CGContext *c) {
+    c->npts = 0;
+    c->has_current = 0;
+    c->need_start = 0;
+}
+
+void device_move(CGContext *c, double x, double y) {
+    if (!isfinite(x) || !isfinite(y) || !reserve_points(c, 1)) return;
+    /* a move right after a move replaces it */
+    if (c->npts > 0 && c->types[c->npts - 1] == Gdiplus::PathPointTypeStart) c->npts--;
+    push_point(c, x, y, Gdiplus::PathPointTypeStart);
+    c->cur_x = c->start_x = x;
+    c->cur_y = c->start_y = y;
+    c->has_current = 1;
+    c->need_start = 0;
+}
+
+/* After a close the next segment starts a new figure where the closed one started */
+void restart_figure(CGContext *c) {
+    if (c->need_start) device_move(c, c->start_x, c->start_y);
+}
+
+void device_line(CGContext *c, double x, double y) {
+    if (!c->has_current) {
+        device_move(c, x, y);
+        return;
+    }
+    restart_figure(c);
+    if (!isfinite(x) || !isfinite(y) || !reserve_points(c, 1)) return;
+    push_point(c, x, y, Gdiplus::PathPointTypeLine);
+    c->cur_x = x;
+    c->cur_y = y;
+}
+
+void device_curve(CGContext *c, double x1, double y1, double x2, double y2, double x, double y) {
+    if (!isfinite(x1) || !isfinite(y1) || !isfinite(x2) || !isfinite(y2) || !isfinite(x) || !isfinite(y)) return;
+    if (!c->has_current) device_move(c, x1, y1);
+    restart_figure(c);
+    if (!reserve_points(c, 3)) return;
+    push_point(c, x1, y1, Gdiplus::PathPointTypeBezier);
+    push_point(c, x2, y2, Gdiplus::PathPointTypeBezier);
+    push_point(c, x, y, Gdiplus::PathPointTypeBezier);
+    c->cur_x = x;
+    c->cur_y = y;
+}
+
+/* The path without a trailing move, for GraphicsPath; 0 when there is nothing to draw */
+int usable_points(const CGContext *c) {
+    int n = c->npts;
+    if (n > 0 && (c->types[n - 1] & Gdiplus::PathPointTypePathTypeMask) == Gdiplus::PathPointTypeStart) n--;
+    return n >= 2 ? n : 0;
+}
+
+/* --- painting --- */
+
+/* The colour of a fill or stroke: the one set, else the last one used */
+void resolve_color(CGContext *c, int stroke, double rgba[4]) {
+    State &s = c->cur;
+    if (stroke ? s.has_stroke : s.has_fill) {
+        const double *k = stroke ? s.stroke : s.fill;
+        s.source[0] = k[0];
+        s.source[1] = k[1];
+        s.source[2] = k[2];
+        s.source[3] = k[3] * s.alpha;
+    }
+    memcpy(rgba, s.source, sizeof(s.source));
+}
+
+void fill_current(CGContext *c, const double rgba[4], int even_odd) {
+    int n = usable_points(c);
+    if (!n) return;
+    Gdiplus::GraphicsPath path(c->pts, c->types, n, even_odd ? Gdiplus::FillModeAlternate : Gdiplus::FillModeWinding);
+    Gdiplus::SolidBrush brush(to_color(rgba));
+    set_identity(c->g);
+    c->g->FillPath(&brush, &path);
+}
+
+/* One device pixel in user units */
+double hairline_width(const Mat &m) {
+    Mat inv;
+    if (!invert(m, &inv)) return 1.0;
+    double w = (hypot(inv.a, inv.b) + hypot(inv.c, inv.d)) / 2.0;
+    return w > 0.0 ? w : 1.0;
+}
+
+void set_dashes(Gdiplus::Pen *pen, const State &s, double width) {
+    /* GDI+ counts dashes in pen widths, and takes a pen thinner than a pixel as one pixel */
+    double pixel = hairline_width(s.ctm);
+    double unit = width > pixel ? width : pixel;
+    Gdiplus::REAL d[CR_MAX_DASH * 2];
+    int n = 0;
+    double total = 0.0;
+    int count = (s.ndash & 1) ? s.ndash * 2 : s.ndash; /* an odd pattern is repeated, so that dashes and gaps alternate */
+    for (int i = 0; i < count; i++) {
+        double len = s.dash[i % s.ndash] / unit;
+        if (len < 0.001) len = 0.001;
+        d[n++] = (Gdiplus::REAL)len;
+        total += len;
+    }
+    pen->SetDashPattern(d, n);
+    double offset = fmod(s.dash_phase / unit, total);
+    if (offset < 0) offset += total;
+    pen->SetDashOffset((Gdiplus::REAL)offset);
+    pen->SetDashCap(s.cap == 1 ? Gdiplus::DashCapRound : Gdiplus::DashCapFlat);
+}
+
+void stroke_current(CGContext *c, const double rgba[4]) {
+    int n = usable_points(c);
+    if (!n) return;
+    const State &s = c->cur;
+    Mat inv;
+    if (!invert(s.ctm, &inv)) return;
+    Gdiplus::PointF *pts = (Gdiplus::PointF *)malloc((size_t)n * sizeof(*pts));
+    if (!pts) return;
+    for (int i = 0; i < n; i++) {
+        double x, y;
+        apply(inv, c->pts[i].X, c->pts[i].Y, &x, &y);
+        pts[i] = Gdiplus::PointF((Gdiplus::REAL)x, (Gdiplus::REAL)y);
+    }
+    {
+        Gdiplus::GraphicsPath path(pts, c->types, n);
+        double width = s.hairline ? hairline_width(s.ctm) : s.width;
+        Gdiplus::Pen pen(to_color(rgba), (Gdiplus::REAL)width);
+        Gdiplus::LineCap cap = s.cap == 1 ? Gdiplus::LineCapRound
+                               : s.cap == 2 ? Gdiplus::LineCapSquare : Gdiplus::LineCapFlat;
+        pen.SetLineCap(cap, cap, s.cap == 1 ? Gdiplus::DashCapRound : Gdiplus::DashCapFlat);
+        /* MiterClipped bevels a join beyond the limit, as CoreGraphics does */
+        pen.SetLineJoin(s.join == 1 ? Gdiplus::LineJoinRound
+                        : s.join == 2 ? Gdiplus::LineJoinBevel : Gdiplus::LineJoinMiterClipped);
+        pen.SetMiterLimit((Gdiplus::REAL)s.miter);
+        if (s.ndash > 0) set_dashes(&pen, s, width);
+        set_transform(c->g, s.ctm);
+        c->g->DrawPath(&pen, &path);
+        set_identity(c->g);
+    }
+    free((void *)pts);
+}
+
+/* Draws the image with its pixels mapped to the device by m */
+void draw_bitmap(CGContext *c, CGImage *image, const Mat &m, double alpha) {
+    if (!image || !(alpha > 0.0)) return;
+    set_transform(c->g, m);
+    Gdiplus::ImageAttributes attributes;
+    /* without it the edges of a scaled picture blend with transparency */
+    attributes.SetWrapMode(Gdiplus::WrapModeTileFlipXY);
+    if (alpha < 1.0) {
+        Gdiplus::ColorMatrix matrix = {{{1, 0, 0, 0, 0},
+                                        {0, 1, 0, 0, 0},
+                                        {0, 0, 1, 0, 0},
+                                        {0, 0, 0, (Gdiplus::REAL)alpha, 0},
+                                        {0, 0, 0, 0, 1}}};
+        attributes.SetColorMatrix(&matrix);
+    }
+    int exact = m.a == 1.0 && m.d == 1.0 && m.b == 0.0 && m.c == 0.0 && m.tx == floor(m.tx) && m.ty == floor(m.ty);
+    c->g->SetInterpolationMode(exact ? Gdiplus::InterpolationModeNearestNeighbor
+                                     : Gdiplus::InterpolationModeHighQualityBilinear);
+    Gdiplus::RectF dst(0, 0, (Gdiplus::REAL)image->w, (Gdiplus::REAL)image->h);
+    c->g->DrawImage(image->bmp, dst, 0, 0, (Gdiplus::REAL)image->w, (Gdiplus::REAL)image->h, Gdiplus::UnitPixel,
+                    &attributes);
+    set_identity(c->g);
+}
+
+/* The pixel bounds of the clip */
+int clip_bounds(CGContext *c, int *x0, int *y0, int *x1, int *y1) {
+    Gdiplus::RectF bounds;
+    set_identity(c->g);
+    if (c->g->IsClipEmpty() || c->g->GetVisibleClipBounds(&bounds) != Gdiplus::Ok) return 0;
+    double left = floor(bounds.X), top = floor(bounds.Y);
+    double right = ceil(bounds.X + bounds.Width), bottom = ceil(bounds.Y + bounds.Height);
+    *x0 = left > 0 ? (int)left : 0;
+    *y0 = top > 0 ? (int)top : 0;
+    *x1 = right < c->target->w ? (int)right : c->target->w;
+    *y1 = bottom < c->target->h ? (int)bottom : c->target->h;
+    return *x1 > *x0 && *y1 > *y0;
+}
+
+/* --- masks --- */
+
+void end_mask(CGContext *c) {
+    Mask *m = c->masks;
+    c->masks = m->next;
+    flush(c);
+    CGImage *layer = c->target;
+    delete c->g;
+    CGImage *parent = m->parent;
+    int mw = m->mask->w, mh = m->mask->h;
+    for (int y = 0; y < layer->h; y++) {
+        uint32_t *src = layer->px + (size_t)y * layer->w;
+        uint32_t *dst = parent->px + (size_t)y * parent->w;
+        for (int x = 0; x < layer->w; x++) {
+            if (!(src[x] >> 24)) continue;
+            double ux, uy;
+            apply(m->to_user, x + 0.5, y + 0.5, &ux, &uy);
+            /* the first row of the mask is at the far end of the rectangle */
+            double u = (ux - m->x) / m->w * mw, v = (m->y + m->h - uy) / m->h * mh;
+            if (u < 0 || v < 0 || u >= mw || v >= mh) continue;
+            unsigned coverage = m->mask->px[(size_t)(int)v * mw + (int)u] >> 24;
+            if (!coverage) continue;
+            uint32_t s = scale_pixel(src[x], coverage);
+            dst[x] = s + scale_pixel(dst[x], 255 - (s >> 24));
+        }
+    }
+    c->target = parent;
+    c->g = m->parent_g;
+    _cr_image_release(layer);
+    _cr_image_release(m->mask);
+    free(m);
+}
+
+} // namespace
+
+extern "C" {
+
+struct CGImage *_cr_image_create(size_t width, size_t height) {
+    if (!width || !height || width > CR_MAX_SIDE || height > CR_MAX_SIDE || !ensure_gdiplus()) return NULL;
+    CGImage *image = (CGImage *)calloc(1, sizeof(*image));
+    if (!image) return NULL;
+    image->refs = 1;
+    image->w = (int)width;
+    image->h = (int)height;
+    BITMAPINFO info;
+    memset(&info, 0, sizeof(info));
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = image->w;
+    info.bmiHeader.biHeight = -image->h; /* top down */
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    void *bits = NULL;
+    image->dib = CreateDIBSection(NULL, &info, DIB_RGB_COLORS, &bits, NULL, 0); /* zeroed: transparent */
+    if (image->dib) {
+        image->px = (uint32_t *)bits;
+        image->bmp = new Gdiplus::Bitmap(image->w, image->h, image->w * 4, PixelFormat32bppPARGB, (BYTE *)bits);
+    }
+    if (!image->bmp || image->bmp->GetLastStatus() != Gdiplus::Ok) {
+        _cr_image_release(image);
+        return NULL;
+    }
+    return image;
+}
+
+struct CGImage *_cr_image_retain(struct CGImage *image) {
+    if (image) InterlockedIncrement(&image->refs);
+    return image;
+}
+
+void _cr_image_release(struct CGImage *image) {
+    if (!image || InterlockedDecrement(&image->refs) > 0) return;
+    delete image->bmp;
+    if (image->dib) DeleteObject(image->dib);
+    free(image);
+}
+
+size_t _cr_image_width(struct CGImage *image) {
+    return image ? (size_t)image->w : 0;
+}
+
+size_t _cr_image_height(struct CGImage *image) {
+    return image ? (size_t)image->h : 0;
+}
+
+unsigned char *_cr_image_pixels(struct CGImage *image, size_t *stride) {
+    if (!image) return NULL;
+    GdiFlush();
+    if (stride) *stride = (size_t)image->w * 4;
+    return (unsigned char *)image->px;
+}
+
+void *_cr_image_hbitmap(struct CGImage *image) {
+    return image ? image->dib : NULL;
+}
+
+struct CGImage *_cr_image_decode(const void *bytes, size_t length) {
+    if (!bytes || !length || length > 0x7fffffff || !ensure_gdiplus()) return NULL;
+    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, length);
+    if (!memory) return NULL;
+    void *p = GlobalLock(memory);
+    if (!p) {
+        GlobalFree(memory);
+        return NULL;
+    }
+    memcpy(p, bytes, length);
+    GlobalUnlock(memory);
+    IStream *stream = NULL;
+    if (FAILED(CreateStreamOnHGlobal(memory, TRUE, &stream))) {
+        GlobalFree(memory);
+        return NULL;
+    }
+    CGImage *image = NULL;
+    {
+        Gdiplus::Bitmap source(stream);
+        if (source.GetLastStatus() == Gdiplus::Ok) {
+            UINT w = source.GetWidth(), h = source.GetHeight();
+            image = _cr_image_create(w, h);
+            if (image) {
+                Gdiplus::Rect rect(0, 0, (INT)w, (INT)h);
+                Gdiplus::BitmapData data;
+                memset((void *)&data, 0, sizeof(data));
+                data.Width = w;
+                data.Height = h;
+                data.Stride = (INT)w * 4;
+                data.PixelFormat = PixelFormat32bppPARGB;
+                data.Scan0 = image->px;
+                if (source.LockBits(&rect, Gdiplus::ImageLockModeRead | Gdiplus::ImageLockModeUserInputBuf,
+                                    PixelFormat32bppPARGB, &data) == Gdiplus::Ok) {
+                    source.UnlockBits(&data);
+                } else {
+                    _cr_image_release(image);
+                    image = NULL;
+                }
+            }
+        }
+    }
+    stream->Release();
+    return image;
+}
+
+struct CGContext *_cr_gfx_create(struct CGImage *target) {
+    if (!target) return NULL;
+    CGContext *c = (CGContext *)calloc(1, sizeof(*c));
+    if (!c) return NULL;
+    c->refs = 1;
+    c->g = new Gdiplus::Graphics(target->bmp);
+    if (!c->g || c->g->GetLastStatus() != Gdiplus::Ok) {
+        delete c->g;
+        free(c);
+        return NULL;
+    }
+    setup_graphics(c->g);
+    c->target = _cr_image_retain(target);
+    State &s = c->cur;
+    s.source[3] = 1.0;
+    s.alpha = 1.0;
+    s.width = 2.0; /* that of Cairo, as on Linux */
+    s.miter = 10.0;
+    s.ctm.a = s.ctm.d = 1.0;
+    return c;
+}
+
+struct CGContext *_cr_gfx_retain(struct CGContext *c) {
+    if (c) InterlockedIncrement(&c->refs);
+    return c;
+}
+
+void _cr_gfx_release(struct CGContext *c) {
+    if (!c || InterlockedDecrement(&c->refs) > 0) return;
+    while (c->masks) end_mask(c);
+    flush(c);
+    delete c->g;
+    _cr_image_release(c->target);
+    free(c->stack);
+    free((void *)c->pts);
+    free(c->types);
+    free(c);
+}
+
+struct CGImage *_cr_gfx_target(struct CGContext *c) {
+    if (!c) return NULL;
+    flush(c);
+    return c->target;
+}
+
+void _cr_gfx_save(struct CGContext *c) {
+    if (!c) return;
+    if (c->sp == c->cap) {
+        int n = c->cap ? c->cap * 2 : 8;
+        Saved *stack = (Saved *)realloc((void *)c->stack, (size_t)n * sizeof(*stack));
+        if (!stack) return;
+        c->stack = stack;
+        c->cap = n;
+    }
+    c->stack[c->sp].state = c->cur;
+    c->stack[c->sp].token = c->g->Save();
+    c->sp++;
+}
+
+void _cr_gfx_restore(struct CGContext *c) {
+    if (!c || c->sp <= 0) return;
+    while (c->masks && c->masks->depth >= c->sp) end_mask(c);
+    c->sp--;
+    c->cur = c->stack[c->sp].state;
+    c->g->Restore(c->stack[c->sp].token);
+}
+
+void _cr_gfx_translate(struct CGContext *c, double tx, double ty) {
+    if (!c) return;
+    Mat &m = c->cur.ctm;
+    m.tx += m.a * tx + m.c * ty;
+    m.ty += m.b * tx + m.d * ty;
+}
+
+void _cr_gfx_scale(struct CGContext *c, double sx, double sy) {
+    if (!c) return;
+    Mat &m = c->cur.ctm;
+    m.a *= sx;
+    m.b *= sx;
+    m.c *= sy;
+    m.d *= sy;
+}
+
+int _cr_gfx_is_flipped(struct CGContext *c) {
+    return c && c->cur.ctm.d > 0.0;
+}
+
+double _cr_gfx_pixel_scale(struct CGContext *c) {
+    if (!c) return 1.0;
+    const Mat &m = c->cur.ctm;
+    return sqrt(fabs(m.a * m.d - m.b * m.c));
+}
+
+void _cr_gfx_clip_path(struct CGContext *c, int even_odd) {
+    if (!c) return;
+    set_identity(c->g);
+    int n = usable_points(c);
+    if (n) {
+        Gdiplus::GraphicsPath path(c->pts, c->types, n,
+                                   even_odd ? Gdiplus::FillModeAlternate : Gdiplus::FillModeWinding);
+        c->g->SetClip(&path, Gdiplus::CombineModeIntersect);
+    } else {
+        Gdiplus::Region nothing;
+        nothing.MakeEmpty();
+        c->g->SetClip(&nothing, Gdiplus::CombineModeIntersect);
+    }
+    clear_path(c);
+}
+
+void _cr_gfx_clip_rect(struct CGContext *c, double x, double y, double w, double h) {
+    if (!c) return;
+    const Mat &m = c->cur.ctm;
+    if (c->npts == 0 && m.b == 0.0 && m.c == 0.0) {
+        double x0, y0, x1, y1;
+        apply(m, x, y, &x0, &y0);
+        apply(m, x + w, y + h, &x1, &y1);
+        Gdiplus::RectF rect((Gdiplus::REAL)fmin(x0, x1), (Gdiplus::REAL)fmin(y0, y1), (Gdiplus::REAL)fabs(x1 - x0),
+                            (Gdiplus::REAL)fabs(y1 - y0));
+        set_identity(c->g);
+        if (rect.Width > 0 && rect.Height > 0) {
+            c->g->SetClip(rect, Gdiplus::CombineModeIntersect);
+            clear_path(c);
+            return;
+        }
+    }
+    _cr_gfx_add_rect(c, x, y, w, h);
+    _cr_gfx_clip_path(c, 0);
+}
+
+void _cr_gfx_clip_mask(struct CGContext *c, double x, double y, double w, double h, struct CGImage *mask) {
+    /* outside of a saved state nothing would end the mask */
+    if (!c || !mask || c->sp <= 0 || !(w > 0) || !(h > 0)) return;
+    Mask *m = (Mask *)calloc(1, sizeof(*m));
+    if (!m) return;
+    if (!invert(c->cur.ctm, &m->to_user)) {
+        free(m);
+        return;
+    }
+    CGImage *layer = _cr_image_create((size_t)c->target->w, (size_t)c->target->h);
+    Gdiplus::Graphics *g = layer ? new Gdiplus::Graphics(layer->bmp) : NULL;
+    if (!g) {
+        _cr_image_release(layer);
+        free(m);
+        return;
+    }
+    flush(c);
+    setup_graphics(g);
+    /* the layer has the clip of its parent */
+    set_identity(c->g);
+    Gdiplus::Region clip;
+    c->g->GetClip(&clip);
+    g->SetClip(&clip);
+    m->next = c->masks;
+    m->depth = c->sp;
+    m->mask = _cr_image_retain(mask);
+    m->x = x;
+    m->y = y;
+    m->w = w;
+    m->h = h;
+    m->parent = c->target;
+    m->parent_g = c->g;
+    c->masks = m;
+    c->target = layer;
+    c->g = g;
+    /* the tokens of the states saved before belong to the parent; states saved from here on to the layer */
+}
+
+void _cr_gfx_set_color(struct CGContext *c, int stroke, const double rgba[4]) {
+    if (!c) return;
+    State &s = c->cur;
+    memcpy(stroke ? s.stroke : s.fill, rgba, 4 * sizeof(double));
+    if (stroke) s.has_stroke = 1;
+    else s.has_fill = 1;
+    double k[4];
+    resolve_color(c, stroke, k);
+}
+
+void _cr_gfx_set_alpha(struct CGContext *c, double alpha) {
+    if (c) c->cur.alpha = alpha < 0.0 ? 0.0 : (alpha > 1.0 ? 1.0 : alpha);
+}
+
+void _cr_gfx_set_line_width(struct CGContext *c, double width) {
+    if (!c) return;
+    c->cur.hairline = !(width > 0.0);
+    if (width > 0.0) c->cur.width = width;
+}
+
+void _cr_gfx_set_line_cap(struct CGContext *c, int cap) {
+    if (c) c->cur.cap = cap;
+}
+
+void _cr_gfx_set_line_join(struct CGContext *c, int join) {
+    if (c) c->cur.join = join;
+}
+
+void _cr_gfx_set_miter_limit(struct CGContext *c, double limit) {
+    if (c && limit >= 1.0) c->cur.miter = limit;
+}
+
+void _cr_gfx_set_dash(struct CGContext *c, double phase, const double *lengths, size_t count) {
+    if (!c) return;
+    double sum = 0.0;
+    int ok = lengths && count > 0 && count < 1024;
+    for (size_t i = 0; ok && i < count; i++) {
+        if (!(lengths[i] >= 0.0)) ok = 0;
+        sum += lengths[i];
+    }
+    if (!ok || !(sum > 0.0)) {
+        c->cur.ndash = 0;
+        return;
+    }
+    if (count > CR_MAX_DASH) count = CR_MAX_DASH;
+    memcpy(c->cur.dash, lengths, count * sizeof(double));
+    c->cur.ndash = (int)count;
+    c->cur.dash_phase = isfinite(phase) ? phase : 0.0;
+}
+
+void _cr_gfx_begin_path(struct CGContext *c) {
+    if (c) clear_path(c);
+}
+
+void _cr_gfx_move_to(struct CGContext *c, double x, double y) {
+    if (!c) return;
+    double dx, dy;
+    apply(c->cur.ctm, x, y, &dx, &dy);
+    device_move(c, dx, dy);
+}
+
+void _cr_gfx_line_to(struct CGContext *c, double x, double y) {
+    if (!c) return;
+    double dx, dy;
+    apply(c->cur.ctm, x, y, &dx, &dy);
+    device_line(c, dx, dy);
+}
+
+void _cr_gfx_curve_to(struct CGContext *c, double x1, double y1, double x2, double y2, double x, double y) {
+    if (!c) return;
+    const Mat &m = c->cur.ctm;
+    double ax, ay, bx, by, ex, ey;
+    apply(m, x1, y1, &ax, &ay);
+    apply(m, x2, y2, &bx, &by);
+    apply(m, x, y, &ex, &ey);
+    device_curve(c, ax, ay, bx, by, ex, ey);
+}
+
+void _cr_gfx_close_path(struct CGContext *c) {
+    if (!c || !c->has_current || c->need_start) return;
+    c->types[c->npts - 1] |= Gdiplus::PathPointTypeCloseSubpath;
+    c->cur_x = c->start_x;
+    c->cur_y = c->start_y;
+    c->need_start = 1;
+}
+
+void _cr_gfx_add_rect(struct CGContext *c, double x, double y, double w, double h) {
+    _cr_gfx_move_to(c, x, y);
+    _cr_gfx_line_to(c, x + w, y);
+    _cr_gfx_line_to(c, x + w, y + h);
+    _cr_gfx_line_to(c, x, y + h);
+    _cr_gfx_close_path(c);
+}
+
+void _cr_gfx_add_arc(struct CGContext *c, double x, double y, double radius, double start, double end, int clockwise) {
+    if (!c || !isfinite(start) || !isfinite(end) || !isfinite(radius) || radius < 0) return;
+    /* as cairo_arc and cairo_arc_negative: the end is brought to the right side of the start */
+    if (!clockwise && end < start) {
+        end = start + fmod(end - start, 2 * CR_PI);
+        if (end < start) end += 2 * CR_PI;
+    } else if (clockwise && end > start) {
+        end = start + fmod(end - start, 2 * CR_PI);
+        if (end > start) end -= 2 * CR_PI;
+    }
+    double sweep = end - start;
+    if (sweep > 4 * CR_PI) sweep = 4 * CR_PI;
+    if (sweep < -4 * CR_PI) sweep = -4 * CR_PI;
+    _cr_gfx_line_to(c, x + radius * cos(start), y + radius * sin(start)); /* a move without a current point */
+    int n = (int)ceil(fabs(sweep) / (CR_PI / 2) - 1e-9);
+    if (n < 1) return;
+    double step = sweep / n;
+    double k = 4.0 / 3.0 * tan(step / 4) * radius;
+    for (int i = 0; i < n; i++) {
+        double a = start + step * i, b = a + step;
+        _cr_gfx_curve_to(c, x + radius * cos(a) - k * sin(a), y + radius * sin(a) + k * cos(a),
+                         x + radius * cos(b) + k * sin(b), y + radius * sin(b) - k * cos(b),
+                         x + radius * cos(b), y + radius * sin(b));
+    }
+}
+
+void _cr_gfx_draw_path(struct CGContext *c, int fill, int even_odd, int stroke) {
+    if (!c) return;
+    double rgba[4];
+    if (fill) {
+        resolve_color(c, 0, rgba);
+        fill_current(c, rgba, even_odd);
+    }
+    if (stroke) {
+        resolve_color(c, 1, rgba);
+        stroke_current(c, rgba);
+    }
+    clear_path(c);
+}
+
+void _cr_gfx_paint_path(struct CGContext *c, int stroke, const double rgba[4]) {
+    if (!c) return;
+    memcpy(c->cur.source, rgba, sizeof(c->cur.source));
+    if (stroke) stroke_current(c, rgba);
+    else fill_current(c, rgba, 0);
+    clear_path(c);
+}
+
+void _cr_gfx_draw_image(struct CGContext *c, double x, double y, double w, double h, struct CGImage *image,
+                        double alpha) {
+    if (!c || !image || !(w > 0) || !(h > 0)) return;
+    Mat m = c->cur.ctm;
+    /* upright either way: the first row of the image is at the top of the rectangle on the device */
+    int down = m.d > 0.0;
+    double ox = x, oy = down ? y : y + h;
+    double sx = w / image->w, sy = down ? h / image->h : -h / image->h;
+    m.tx += m.a * ox + m.c * oy;
+    m.ty += m.b * ox + m.d * oy;
+    m.a *= sx;
+    m.b *= sx;
+    m.c *= sy;
+    m.d *= sy;
+    /* a picture at its own size goes pixel for pixel */
+    if (fabs(m.a - 1) < 1e-6 && fabs(m.d - 1) < 1e-6 && fabs(m.b) < 1e-6 && fabs(m.c) < 1e-6) {
+        m.a = m.d = 1;
+        m.b = m.c = 0;
+        m.tx = floor(m.tx + 0.5);
+        m.ty = floor(m.ty + 0.5);
+    }
+    if (image == c->target) return;
+    draw_bitmap(c, image, m, alpha);
+}
+
+void *_cr_gfx_begin_text(struct CGContext *c) {
+    if (!c) return NULL;
+    set_transform(c->g, c->cur.ctm);
+    return c->g;
+}
+
+void _cr_gfx_end_text(struct CGContext *c) {
+    if (c) set_identity(c->g);
+}
+
+void _cr_gfx_draw_gradient(struct CGContext *c, const double (*stops)[5], size_t count, double x0, double y0,
+                           double x1, double y1, int extend_before, int extend_after) {
+    if (!c || !stops || !count) return;
+    int left, top, right, bottom;
+    Mat inv;
+    double dx = x1 - x0, dy = y1 - y0, length2 = dx * dx + dy * dy;
+    if (!(length2 > 0) || !invert(c->cur.ctm, &inv) || !clip_bounds(c, &left, &top, &right, &bottom)) return;
+    CGImage *image = _cr_image_create((size_t)(right - left), (size_t)(bottom - top));
+    if (!image) return;
+    for (int y = 0; y < image->h; y++) {
+        uint32_t *row = image->px + (size_t)y * image->w;
+        for (int x = 0; x < image->w; x++) {
+            double ux, uy;
+            apply(inv, left + x + 0.5, top + y + 0.5, &ux, &uy);
+            double t = ((ux - x0) * dx + (uy - y0) * dy) / length2;
+            if ((t < 0 && !extend_before) || (t > 1 && !extend_after)) continue;
+            /* between the last stop at or before t and the next one; the end colours go on beyond them */
+            size_t i = 0;
+            while (i < count && stops[i][0] <= t) i++;
+            const double *a = stops[i ? i - 1 : 0];
+            const double *b = stops[i < count ? i : count - 1];
+            double f = b[0] > a[0] ? (t - a[0]) / (b[0] - a[0]) : 0.0;
+            if (f < 0) f = 0;
+            if (f > 1) f = 1;
+            row[x] = premultiplied(a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f, a[3] + (b[3] - a[3]) * f,
+                                   a[4] + (b[4] - a[4]) * f);
+        }
+    }
+    Mat place = {1, 0, 0, 1, (double)left, (double)top};
+    draw_bitmap(c, image, place, 1.0);
+    flush(c);
+    _cr_image_release(image);
+}
+
+/* One pass of a box blur over n values `step` apart, the end values repeated outwards */
+static void blur_line(BYTE *data, BYTE *tmp, int n, int step, int r) {
+    int window = 2 * r + 1;
+    for (int i = 0; i < n; i++) tmp[i] = data[i * step];
+    int sum = 0;
+    for (int k = -r; k <= r; k++) sum += tmp[k < 0 ? 0 : (k >= n ? n - 1 : k)];
+    for (int i = 0; i < n; i++) {
+        data[i * step] = (BYTE)((sum + window / 2) / window);
+        int out = i - r < 0 ? 0 : i - r;
+        int in = i + r + 1 >= n ? n - 1 : i + r + 1;
+        sum += tmp[in] - tmp[out];
+    }
+}
+
+void _cr_gfx_draw_blurred(struct CGContext *c, struct CGImage *shape, int pad, int box_radius, const double rgba[4]) {
+    if (!c || !shape) return;
+    GdiFlush();
+    int w = shape->w, h = shape->h;
+    BYTE *alpha = (BYTE *)malloc((size_t)w * h);
+    BYTE *tmp = (BYTE *)malloc((size_t)(w > h ? w : h));
+    if (alpha && tmp) {
+        for (int i = 0; i < w * h; i++) alpha[i] = (BYTE)(shape->px[i] >> 24);
+        for (int pass = 0; pass < 3; pass++) {
+            for (int y = 0; y < h; y++) blur_line(alpha + (size_t)y * w, tmp, w, 1, box_radius);
+            for (int x = 0; x < w; x++) blur_line(alpha + x, tmp, h, w, box_radius);
+        }
+        uint32_t color = premultiplied(rgba[0], rgba[1], rgba[2], rgba[3]);
+        for (int i = 0; i < w * h; i++) shape->px[i] = scale_pixel(color, alpha[i]);
+        Mat m = c->cur.ctm;
+        m.tx -= m.a * pad + m.c * pad;
+        m.ty -= m.b * pad + m.d * pad;
+        draw_bitmap(c, shape, m, 1.0);
+    }
+    free(alpha);
+    free(tmp);
+}
+
+} // extern "C"
+
+#endif /* _WIN32 */

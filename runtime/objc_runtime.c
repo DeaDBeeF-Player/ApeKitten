@@ -350,9 +350,24 @@ static inline Class get_object_class(id obj) {
 
 /* --- Blocks runtime interop (libBlocksRuntime) --- */
 
+#ifdef _WIN32
+/* The classes are in the DLL. A file compiled with the declarations of Block.h (dllimport) gives its blocks the
+   address of the array there; one without them that of the entry of the import table, which the import library gives
+   the plain name for the global and stack classes. Both are blocks. */
+__declspec(dllimport) extern void *_NSConcreteMallocBlock[];
+__declspec(dllimport) extern void *_NSConcreteStackBlock[];
+__declspec(dllimport) extern void *_NSConcreteGlobalBlock[];
+extern void *__imp__NSConcreteStackBlock[];
+extern void *__imp__NSConcreteGlobalBlock[];
+#define IS_STACK_ISA(isa) ((isa) == (Class)_NSConcreteStackBlock || (isa) == (Class)__imp__NSConcreteStackBlock)
+#define IS_GLOBAL_ISA(isa) ((isa) == (Class)_NSConcreteGlobalBlock || (isa) == (Class)__imp__NSConcreteGlobalBlock)
+#else
 extern void *_NSConcreteMallocBlock[];
 extern void *_NSConcreteStackBlock[];
 extern void *_NSConcreteGlobalBlock[];
+#define IS_STACK_ISA(isa) ((isa) == (Class)_NSConcreteStackBlock)
+#define IS_GLOBAL_ISA(isa) ((isa) == (Class)_NSConcreteGlobalBlock)
+#endif
 extern void *_Block_copy(const void *aBlock);
 extern void _Block_release(const void *aBlock);
 
@@ -361,7 +376,7 @@ static inline BOOL is_malloc_block(id obj) {
 }
 
 static inline BOOL is_stack_block(id obj) {
-    return obj && !is_tagged_pointer(obj) && obj->isa == (Class)_NSConcreteStackBlock;
+    return obj && !is_tagged_pointer(obj) && IS_STACK_ISA(obj->isa);
 }
 
 static inline BOOL is_any_block(id obj) {
@@ -369,8 +384,8 @@ static inline BOOL is_any_block(id obj) {
         return NO;
     }
     return obj->isa == (Class)_NSConcreteMallocBlock ||
-           obj->isa == (Class)_NSConcreteStackBlock ||
-           obj->isa == (Class)_NSConcreteGlobalBlock;
+           IS_STACK_ISA(obj->isa) ||
+           IS_GLOBAL_ISA(obj->isa);
 }
 
 static id _cr_block_copy_imp(id self, SEL _cmd) {

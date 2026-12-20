@@ -1,0 +1,62 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/* The theme of the system on Windows (backend/_crb_theme.h), read by CRThemeSystem.cpp */
+#ifdef _WIN32
+
+#import "../backend/_crb_theme.h"
+#import "../backend/_crb_image.h"
+#import "_cr_win32.h"
+
+static BOOL g_themeLoaded = NO;
+static CRTheme g_theme;
+static NSString *g_themeFontFamily = nil;
+static int g_appearanceOverride = -1; /* NSApp.appearance: -1 the system's, 0 light, 1 dark */
+
+static CRThemeRGB _cr_rgb(const double v[3]) {
+    CRThemeRGB c = { v[0], v[1], v[2] };
+    return c;
+}
+
+static void _cr_load_theme(void) {
+    if (g_themeLoaded) return;
+    _CRSystemTheme t;
+    _cr_system_theme(&t, g_appearanceOverride);
+    g_theme.windowBackground = _cr_rgb(t.window_bg);
+    g_theme.windowForeground = _cr_rgb(t.window_fg);
+    g_theme.viewBackground = _cr_rgb(t.view_bg);
+    g_theme.viewForeground = _cr_rgb(t.view_fg);
+    g_theme.accentBackground = _cr_rgb(t.accent_bg);
+    g_theme.accentForeground = _cr_rgb(t.accent_fg);
+    g_theme.dark = t.dark != 0;
+    g_themeFontFamily = [NSString stringWithUTF8String:t.font_family];
+    g_themeLoaded = YES;
+}
+
+const CRTheme *_crb_theme(void) {
+    _cr_load_theme();
+    return &g_theme;
+}
+
+NSString *_crb_system_font_family(void) {
+    _cr_load_theme();
+    return g_themeFontFamily ?: @"Segoe UI";
+}
+
+void _CRWin32ThemeChanged(void) {
+    g_themeLoaded = NO;
+    _cr_load_theme();
+    _CRColorsRefresh();
+    _CRRetintTemplateImages();
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"NSSystemColorsDidChangeNotification" object:nil];
+}
+
+void _crb_set_appearance(int dark) {
+    if (g_appearanceOverride == dark) return;
+    g_appearanceOverride = dark;
+    _CRWin32ThemeChanged();
+}
+
+#endif /* _WIN32 */
