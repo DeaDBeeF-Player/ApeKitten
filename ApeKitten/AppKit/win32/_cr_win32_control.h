@@ -42,6 +42,10 @@
 - (BOOL)nativeMessage:(UINT)message wparam:(WPARAM)wparam lparam:(LPARAM)lparam result:(LRESULT *)result;
 /* The window of the peer's native control, in pixels, for the frame of the peer in pixels */
 - (RECT)nativeRectForFrame:(RECT)frame scale:(double)scale;
+/* A key press while the native control has the focus, before the window has its turn. YES: used up. */
+- (BOOL)keyBeforeWindow:(WPARAM)key;
+/* The program (or Tab) gave the peer the focus, not a click in it */
+- (void)focusedByProgram;
 /* The font of the peer changed: the native control has it already */
 - (void)fontChanged;
 /* An owner drawn button: its face, in points */
@@ -53,6 +57,24 @@
 /* The colour of the text of a text field's peer, on an emphasized selected row or elsewhere. NO, rgba untouched: the
    field has none of its own and is on no emphasized row, so the theme's colour of the place is the one. */
 BOOL _cr_win32_text_color(_CRWin32Control *peer, BOOL emphasized, CGFloat rgba[4]);
+
+/* --- CRTextField.m: fields as cells of a table --- */
+
+/* A primary click without modifiers on the peer hit in a row (nil: none). YES: it starts the editing of a cell, so it
+   does not activate the row. wasSelected: the row was the only selected one before the click. */
+BOOL _cr_win32_cell_click(_CRWin32Window *w, _CRWin32View *hit, int clicks, BOOL wasSelected);
+/* Return on a row: edits its first editable cell; NO: it has none */
+BOOL _cr_win32_cell_edit_row(_CRWin32View *row);
+
+/* --- CRTable.m --- */
+
+/* The row of a table which the peer is in (or is), and that table; nil if it is in none */
+_CRWin32View *_cr_win32_table_row_of(_CRWin32View *v, _CRWin32View **table);
+_CRWin32View *_cr_win32_table_row(_CRWin32View *table, NSInteger index);
+NSInteger _cr_win32_table_row_index(_CRWin32View *row);
+/* The row is selected, and it alone */
+BOOL _cr_win32_table_only_selected(_CRWin32View *row);
+void _cr_win32_table_scroll_to(_CRWin32View *row);
 
 /* --- CRTextView.m --- */
 

@@ -15,6 +15,7 @@
 
 #import "_cr_win32_ui.h"
 #import "../_CRContainers.h"
+#import "../_CRViewLayout.h"
 #include <commctrl.h>
 
 /* The bubble reaches ARROW points from the rect to the body and BORDER from there to the content: 13 in all, as
@@ -40,6 +41,16 @@
 @implementation _CRPopoverFrameView
 
 - (BOOL)isFlipped { return YES; }
+
+/* The content goes where -place puts its frame. It is the root of a layout of its own, so that it can be measured. */
+- (void)_layoutSubviewsWidth:(int)width height:(int)height {
+    (void)width;
+    (void)height;
+    for (NSView *view in self.subviews) {
+        NSRect f = view.frame;
+        [view _allocateInParentX:(int)f.origin.x y:(int)f.origin.y width:(int)f.size.width height:(int)f.size.height];
+    }
+}
 
 /* The two ends of the arrow's base, on the edge of the body */
 - (void)arrowBase:(NSPoint *)a other:(NSPoint *)b {
@@ -281,7 +292,7 @@ static LRESULT CALLBACK _cr_popover_window_proc(HWND hwnd, UINT message, WPARAM 
 }
 
 /* The content's size: what the program set as contentSize, else the frame of its view, never less than its
-   constraints ask for */
+   constraints ask for, and as high as they fit in without squeezing the controls (as AppKit) */
 - (NSSize)contentSize {
     NSSize size = [owner _crExplicitContentSize];
     if (size.width > 0 && size.height > 0) return size;
@@ -293,6 +304,9 @@ static LRESULT CALLBACK _cr_popover_window_proc(HWND hwnd, UINT message, WPARAM 
     if (size.height <= 0) size.height = natH;
     if (size.width < minW) size.width = minW;
     if (size.height < minH) size.height = minH;
+    int fitting = 0;
+    if (peer) _crb_view_measure(peer, YES, (int)size.width, NULL, &fitting);
+    if (size.height < fitting) size.height = fitting;
     return NSMakeSize(ceil(size.width), ceil(size.height));
 }
 

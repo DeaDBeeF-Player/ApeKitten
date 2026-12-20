@@ -6,7 +6,8 @@
 /*
  * Text fields on Windows (backend/_crb_control.h). A label paints its text itself (GDI+), wrapped at the words when
  * asked to. An entry or a search field is an EDIT; one which looks and behaves like text (inert) paints itself as a
- * label does. The Edit menu's actions work on the EDIT. Fields as table cells are stubs (CRStubs.m).
+ * label does. The Edit menu's actions work on the EDIT. A field which is the cell of a table is inert until it is
+ * edited.
  */
 #ifdef _WIN32
 
@@ -19,6 +20,7 @@
 
 #define CR_SEARCH_TIMER 0x4352
 #define CR_SEARCH_DELAY 150 /* ms, as a GtkSearchEntry waits */
+#define CR_EDIT_TIMER 0x4353 /* a click on a selected row: editing starts unless it was a double click */
 #define CR_ENTRY_WIDTH 150
 /* As on macOS, a label's text is this far inside its frame */
 #define CR_LABEL_PADDING 2
@@ -166,12 +168,17 @@ static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *stri
 @interface _CRWin32Entry : _CRWin32Control {
 @public
     BOOL search, plain, editable, released;
+    BOOL windowLeft; /* the keyboard went to another window: editing goes on, as in AppKit */
     CRFieldWidth widthMode;
     NSTextAlignment alignment;
     NSString *placeholder;
     NSString *text; /* what the control holds, to tell what changes it */
+    DWORD armedClick; /* the time of the click which CR_EDIT_TIMER follows */
 }
 @end
+
+static BOOL _cr_cell_key(_CRWin32Entry *e, NSTextField *field, WPARAM key);
+static void _cr_cell_timer(_CRWin32Entry *e);
 
 @implementation _CRWin32Entry
 
@@ -207,7 +214,52 @@ static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *stri
 - (void)focusChanged:(BOOL)focused {
     NSTextField *field = [self field];
     if (focused) [field _peerFocused];
-    else [field _peerUnfocused];
+    else if (!windowLeft) [field _peerUnfocused];
+}
+
+- (void)focusedByProgram {
+    if (!inert) SendMessageW(hwnd, EM_SETSEL, 0, -1);
+}
+
+- (BOOL)keyBeforeWindow:(WPARAM)key {
+    NSTextField *field = [self field];
+    return !search && field && field->_cellEditing && _cr_cell_key(self, field, key);
+}
+
+/* The height of a line of the EDIT's font, in pixels */
+- (int)linePixels {
+    HDC dc = GetDC(hwnd);
+    HGDIOBJ old = SelectObject(dc, font ? (HGDIOBJ)font : GetStockObject(DEFAULT_GUI_FONT));
+    TEXTMETRICW metrics = { 0 };
+    GetTextMetricsW(dc, &metrics);
+    SelectObject(dc, old);
+    ReleaseDC(hwnd, dc);
+    return metrics.tmHeight;
+}
+
+/* An EDIT draws its line at the top of its client area: inside a bezel that area is a line in the middle, and what is
+   above and below it is painted here */
+- (void)paintAroundLine {
+    RECT outer, client;
+    GetWindowRect(hwnd, &outer);
+    GetClientRect(hwnd, &client);
+    MapWindowPoints(hwnd, NULL, (POINT *)&client, 2);
+    OffsetRect(&client, -outer.left, -outer.top);
+    OffsetRect(&outer, -outer.left, -outer.top);
+    int edge = client.left < 2 ? client.left : 2;
+    CRThemeRGB bg = _crb_theme()->viewBackground;
+    HDC dc = GetWindowDC(hwnd);
+    SetDCBrushColor(dc, RGB((int)(bg.r * 255), (int)(bg.g * 255), (int)(bg.b * 255)));
+    HBRUSH brush = (HBRUSH)GetStockObject(DC_BRUSH);
+    RECT above = { edge, edge, outer.right - edge, client.top };
+    RECT below = { edge, client.bottom, outer.right - edge, outer.bottom - edge };
+    if (above.bottom > above.top) FillRect(dc, &above, brush);
+    if (below.bottom > below.top) FillRect(dc, &below, brush);
+    ReleaseDC(hwnd, dc);
+}
+
+- (void)fontChanged {
+    SetWindowPos(hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 }
 
 - (BOOL)nativeKey:(WPARAM)key {
@@ -229,7 +281,6 @@ static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *stri
 }
 
 - (BOOL)nativeMessage:(UINT)message wparam:(WPARAM)wparam lparam:(LPARAM)lparam result:(LRESULT *)result {
-    (void)lparam;
     *result = 0;
     /* what an EDIT of one line has no use for: it would beep */
     if (message == WM_CHAR && (wparam == '\r' || wparam == '\n' || wparam == 0x1b || wparam == '\t' || wparam == 1)) {
@@ -238,6 +289,44 @@ static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *stri
     if (message == WM_TIMER && wparam == CR_SEARCH_TIMER) {
         KillTimer(hwnd, CR_SEARCH_TIMER);
         [(NSSearchField *)[self field] _searchDelayElapsed];
+        return YES;
+    }
+    if (message == WM_TIMER && wparam == CR_EDIT_TIMER) {
+        _cr_cell_timer(self);
+        return YES;
+    }
+    if (message == WM_KILLFOCUS) {
+        /* not for a popover, which closes then */
+        HWND to = (HWND)wparam, root = GetAncestor(hwnd, GA_ROOT);
+        _CRWin32Window *w = _cr_win32_view_window(self);
+        windowLeft = w && w->focus == self && w->nsWindow &&
+                     !_cr_win32_is_popover_window((__bridge NSWindow *)w->nsWindow) &&
+                     (!to || GetAncestor(to, GA_ROOT) != root);
+        return NO;
+    }
+    if (plain) return NO;
+    if (message == WM_NCCALCSIZE) {
+        *result = DefSubclassProc(hwnd, message, wparam, lparam);
+        RECT *r = (RECT *)lparam; /* (the first of NCCALCSIZE_PARAMS' rects too) */
+        int line = [self linePixels], slack = r->bottom - r->top - line;
+        if (slack > 0) {
+            r->top += slack / 2;
+            r->bottom = r->top + line;
+        }
+        return YES;
+    }
+    if (message == WM_NCPAINT) {
+        *result = DefSubclassProc(hwnd, message, wparam, lparam);
+        [self paintAroundLine];
+        return YES;
+    }
+    if (message == WM_NCHITTEST) {
+        /* all of the field takes the pointer */
+        POINT p = { (short)LOWORD(lparam), (short)HIWORD(lparam) };
+        RECT outer;
+        GetWindowRect(hwnd, &outer);
+        *result = DefSubclassProc(hwnd, message, wparam, lparam);
+        if (PtInRect(&outer, p)) *result = HTCLIENT;
         return YES;
     }
     return NO;
@@ -253,7 +342,12 @@ static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *stri
         double line, ascent;
         _cr_win32_font_metrics(self, &line, &ascent);
         int h = (int)ceil(line);
-        if (!plain) h = h + 8 < 23 ? 23 : h + 8;
+        if (!plain) {
+            /* as AppKit's: a line of its system font (16 at 13 points) and 4 above and below; never less than this
+               font's line and the edges need */
+            int asMac = (int)(fontSize * 16 / 13 + 0.5) + 8;
+            h = h + 4 > asMac ? h + 4 : asMac;
+        }
         *minimum = *natural = h;
         return;
     }
@@ -274,6 +368,12 @@ static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *stri
     double line, ascent;
     _cr_win32_font_metrics(self, &line, &ascent);
     return (int)((natural - line) / 2 + ascent + 0.5);
+}
+
+/* Where it is shown decides whether it is a cell of a table */
+- (void)syncNativeAtScale:(double)scale x:(int)px y:(int)py shown:(BOOL)shown {
+    if (!search) [(NSTextField *)[self field] _cellMapped];
+    [super syncNativeAtScale:scale x:px y:py shown:shown];
 }
 
 /* Without a bezel there is no frame which would center the line */
@@ -448,6 +548,186 @@ void _crb_field_set_look(CRViewPeer peer, BOOL plain, BOOL inert, BOOL idleCell)
     e->inert = inert || idleCell;
     e->editsText = !e->inert;
     _cr_win32_control_changed(e);
+}
+
+/* --- A field as the cell of a table --- */
+
+/* The one which is edited: there is only one at a time */
+static __weak NSTextField *g_editing;
+
+BOOL _crb_field_is_in_table(CRViewPeer peer) {
+    _CRWin32Entry *e = _cr_entry(peer);
+    return e && _cr_win32_table_row_of(e, NULL) != nil;
+}
+
+/* Text which is painted and takes neither the focus nor the pointer */
+static void _cr_cell_make_inert(_CRWin32Entry *e, BOOL inert) {
+    e->editable = !inert;
+    SendMessageW(e->hwnd, EM_SETREADONLY, inert, 0);
+    if (e->inert == inert) return;
+    e->inert = inert;
+    e->editsText = !inert;
+    if (inert && e->hwnd) ShowWindow(e->hwnd, SW_HIDE);
+    _cr_win32_control_changed(e);
+}
+
+void _crb_cell_set_table_text(CRViewPeer peer) {
+    _CRWin32Entry *e = _cr_entry(peer);
+    if (e) _cr_cell_make_inert(e, YES);
+}
+
+void _crb_cell_enter(CRViewPeer peer, void *field) {
+    (void)peer;
+    (void)field; /* -_endCellEditing, which follows, makes it inert */
+}
+
+void _crb_cell_leave(CRViewPeer peer, BOOL editable) {
+    _CRWin32Entry *e = _cr_entry(peer);
+    if (!e) return;
+    _cr_cell_make_inert(e, NO);
+    _crb_field_set_editable(peer, editable);
+}
+
+void _crb_cell_will_begin(CRViewPeer peer, NSTextField *field) {
+    (void)peer;
+    NSTextField *other = g_editing;
+    if (other && other != field && other->_cellEditing) [other _endCellEditing];
+    g_editing = field;
+}
+
+void _crb_cell_begin(CRViewPeer peer) {
+    _CRWin32Entry *e = _cr_entry(peer);
+    if (!e) return;
+    _cr_cell_make_inert(e, NO);
+    SendMessageW(e->hwnd, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN,
+                 MAKELPARAM((int)(CR_LABEL_PADDING * _cr_win32_peer_scale(e) + 0.5),
+                            (int)(CR_LABEL_PADDING * _cr_win32_peer_scale(e) + 0.5)));
+    SendMessageW(e->hwnd, EM_EMPTYUNDOBUFFER, 0, 0);
+    _CRWin32Window *w = _cr_win32_view_window(e);
+    if (!w) return;
+    /* the control has to be shown to take the keyboard */
+    _cr_win32_window_layout_if_needed(w);
+    _cr_win32_table_scroll_to(_cr_win32_table_row_of(e, NULL));
+    _cr_win32_window_layout_if_needed(w);
+    _cr_win32_window_set_focus(w, e);
+    [e focusedByProgram];
+}
+
+BOOL _crb_cell_end(CRViewPeer peer, void *field, BOOL wasEditing) {
+    _CRWin32Entry *e = _cr_entry(peer);
+    if (!e) return NO;
+    NSTextField *control = (__bridge NSTextField *)field;
+    if (g_editing == control) g_editing = nil;
+    KillTimer(e->hwnd, CR_EDIT_TIMER);
+    if (wasEditing) {
+        [control _textEndedEditing]; /* (no focus event comes to a window which is not active) */
+        _CRWin32View *table = nil;
+        _cr_win32_table_row_of(e, &table);
+        _CRWin32Window *w = _cr_win32_view_window(e);
+        /* the keyboard goes back to the table, unless it has gone elsewhere */
+        if (w && table && w->focus == e) _cr_win32_window_set_focus(w, table);
+    }
+    if (control->_cellMode) _cr_cell_make_inert(e, YES);
+    return NO;
+}
+
+/* The editable cells of a row, from left to right */
+static void _cr_cell_collect(_CRWin32View *v, NSMutableArray<_CRWin32Entry *> *out) {
+    if (!v->visible) return;
+    if ([v isKindOfClass:[_CRWin32Entry class]]) {
+        NSTextField *field = [(_CRWin32Entry *)v field];
+        if (!field || ((_CRWin32Entry *)v)->search) return;
+        [field _cellMapped]; /* (a row which was not laid out yet) */
+        if (field->_cellMode && field.enabled) {
+            int x, y, ox, oy;
+            _cr_win32_view_origin(v, &x, &y);
+            NSUInteger at = out.count;
+            while (at > 0 && (_cr_win32_view_origin(out[at - 1], &ox, &oy), ox > x)) at--;
+            [out insertObject:(_CRWin32Entry *)v atIndex:at];
+        }
+        return;
+    }
+    for (_CRWin32View *child in [v->children copy]) _cr_cell_collect(child, out);
+}
+
+static BOOL _cr_cell_start(_CRWin32Entry *e) {
+    NSTextField *field = e ? [e field] : nil;
+    if (!field) return NO;
+    [field _beginCellEditing];
+    return field->_cellEditing;
+}
+
+BOOL _cr_win32_cell_edit_row(_CRWin32View *row) {
+    NSMutableArray<_CRWin32Entry *> *cells = [NSMutableArray array];
+    _CRWin32Window *w = _cr_win32_view_window(row);
+    if (w) _cr_win32_window_layout_if_needed(w);
+    _cr_cell_collect(row, cells);
+    return cells.count && _cr_cell_start(cells.firstObject);
+}
+
+BOOL _cr_win32_cell_click(_CRWin32Window *w, _CRWin32View *hit, int clicks, BOOL wasSelected) {
+    if (![hit isKindOfClass:[_CRWin32Entry class]]) return NO;
+    _CRWin32Entry *e = (_CRWin32Entry *)hit;
+    NSTextField *field = [e field];
+    if (!field || !field->_cellMode || field->_cellEditing || !field.enabled) return NO;
+    KillTimer(e->hwnd, CR_EDIT_TIMER);
+    if (clicks == 2) {
+        /* once the press has been handled, which gives the focus to the table */
+        _crb_app_perform_when_idle(^{
+            [field _beginCellEditing];
+        });
+        return YES;
+    }
+    if (clicks == 1 && wasSelected) {
+        e->armedClick = w->clickTime;
+        SetTimer(e->hwnd, CR_EDIT_TIMER, GetDoubleClickTime(), NULL);
+    }
+    return NO;
+}
+
+/* A double click did not follow: the click on the selected row edits, unless something else has happened since */
+static void _cr_cell_timer(_CRWin32Entry *e) {
+    KillTimer(e->hwnd, CR_EDIT_TIMER);
+    _CRWin32View *table = nil, *row = _cr_win32_table_row_of(e, &table);
+    _CRWin32Window *w = _cr_win32_view_window(e);
+    if (!w || !row || w->pressActive || w->focus != table || w->clickTime != e->armedClick ||
+        w->clickButton != CRButtonPrimary || !_cr_win32_table_only_selected(row)) {
+        return;
+    }
+    _cr_cell_start(e);
+}
+
+/* The keys which end the editing, or move it: before the window's buttons and its Tab */
+static BOOL _cr_cell_key(_CRWin32Entry *e, NSTextField *field, WPARAM key) {
+    if (GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_MENU) < 0) return NO;
+    if (key == VK_ESCAPE) {
+        [field _cancelCellEditing];
+    } else if (key == VK_RETURN) {
+        /* the end of editing sends the action of a changed text; Return sends it for an unchanged one too */
+        BOOL same = [field.stringValue isEqualToString:field->_cellOriginal ?: @""];
+        [field _endCellEditing];
+        if (same) [field _sendFieldAction];
+    } else if (key == VK_TAB) {
+        /* to the next editable cell of the row; past the last one the table has the focus */
+        BOOL backward = GetKeyState(VK_SHIFT) < 0;
+        _CRWin32View *table = nil, *row = _cr_win32_table_row_of(e, &table);
+        NSMutableArray<_CRWin32Entry *> *cells = [NSMutableArray array];
+        if (row) _cr_cell_collect(row, cells);
+        NSUInteger at = [cells indexOfObject:e];
+        NSInteger index = row ? _cr_win32_table_row_index(row) : -1;
+        NSInteger to = at == NSNotFound ? -1 : (NSInteger)at + (backward ? -1 : 1);
+        [field _endCellEditing];
+        /* (the program may have reloaded the table) */
+        _CRWin32View *now = table ? _cr_win32_table_row(table, index) : nil;
+        if (now && to >= 0) {
+            [cells removeAllObjects];
+            _cr_cell_collect(now, cells);
+            if ((NSUInteger)to < cells.count) _cr_cell_start(cells[(NSUInteger)to]);
+        }
+    } else {
+        return NO;
+    }
+    return YES;
 }
 
 /* --- The Edit menu's actions --- */

@@ -349,7 +349,9 @@ void _crb_view_invalidate(CRViewPeer peer) {
 void _crb_view_grab_focus(CRViewPeer peer) {
     _CRWin32View *v = _cr_win32_view(peer);
     _CRWin32Window *w = _cr_win32_view_window(v);
-    if (w) _cr_win32_window_set_focus(w, v);
+    if (!w) return;
+    _cr_win32_window_set_focus(w, v);
+    _cr_win32_focused_by_program(v);
 }
 
 void _crb_view_drop_focus(CRViewPeer peer) {

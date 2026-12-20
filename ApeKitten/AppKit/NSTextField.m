@@ -184,6 +184,7 @@ BOOL _CRIsEditAction(SEL action) {
 - (void)_cancelCellEditing {
     if (_cellEditing && _cellOriginal) {
         [self setStringValue:_cellOriginal];
+        _textEditingBegun = NO; /* AppKit tells of no end of an edit which was cancelled */
     }
     [self _endCellEditing];
 }

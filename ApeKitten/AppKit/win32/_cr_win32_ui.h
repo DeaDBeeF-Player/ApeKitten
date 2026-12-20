@@ -162,6 +162,9 @@ BOOL _cr_win32_control_message(_CRWin32Window *w, UINT message, WPARAM wparam, L
 /* The window was painted: the native controls over what has changed are painted again */
 void _cr_win32_native_refresh(_CRWin32Window *w, _CRWin32View *v);
 
+/* The program (or Tab) gave the peer the focus: a text field selects its text then */
+void _cr_win32_focused_by_program(_CRWin32View *v);
+
 /* --- CRWindow.m --- */
 
 /* The HWND of a window, NULL without one */

@@ -1,0 +1,535 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * Editing in the cells of a table on Windows, operated with messages posted to the windows: how it starts, what ends it
+ * and what the program hears, as measured on macOS. Also what goes with it: the selection of a field which gets the
+ * focus, and the height of a field.
+ */
+#ifdef _WIN32
+
+#import "../ApeKitten/AppKit/win32/_cr_win32_control.h"
+#import "../ApeKitten/AppKit/backend/_crb_layout.h"
+#import "test_harness.h"
+
+extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+
+static void pump(void) {
+    _CRPlatformPumpMainLoop(50);
+}
+
+/* --- The program: a table of three columns, the last one not editable --- */
+
+@interface CRCellOwner : NSObject <NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate> {
+@public
+    BOOL viewBased;
+    NSMutableArray<NSString *> *log;
+    NSMutableArray<NSMutableArray<NSString *> *> *values;
+    NSTableView *table;
+}
+@end
+
+@implementation CRCellOwner
+
+- (instancetype)init {
+    self = [super init];
+    log = [NSMutableArray array];
+    values = [NSMutableArray array];
+    for (int r = 0; r < 3; r++) {
+        NSMutableArray<NSString *> *row = [NSMutableArray array];
+        for (NSString *column in @[ @"a", @"b", @"c" ]) [row addObject:[NSString stringWithFormat:@"%@%d", column, r]];
+        [values addObject:row];
+    }
+    return self;
+}
+
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView {
+    return (NSInteger)values.count;
+}
+
+- (id)tableView:(NSTableView *)tableView objectValueForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    return values[(NSUInteger)row][(NSUInteger)column.identifier.intValue];
+}
+
+- (void)tableView:(NSTableView *)tableView setObjectValue:(id)value forTableColumn:(NSTableColumn *)column
+              row:(NSInteger)row {
+    [log addObject:[NSString stringWithFormat:@"set %@ %d %d", value, (int)row, column.identifier.intValue]];
+    values[(NSUInteger)row][(NSUInteger)column.identifier.intValue] = value;
+}
+
+- (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    NSTextField *field = [NSTextField textFieldWithString:values[(NSUInteger)row][(NSUInteger)column.identifier.intValue]];
+    field.bordered = NO;
+    field.drawsBackground = NO;
+    field.editable = column.identifier.intValue != 2;
+    field.target = self;
+    field.action = @selector(edited:);
+    field.delegate = self;
+    return field;
+}
+
+- (BOOL)respondsToSelector:(SEL)selector {
+    if (viewBased && selector == @selector(tableView:setObjectValue:forTableColumn:row:)) return NO;
+    if (!viewBased && selector == @selector(tableView:viewForTableColumn:row:)) return NO;
+    return [super respondsToSelector:selector];
+}
+
+- (void)edited:(NSTextField *)field {
+    [log addObject:[NSString stringWithFormat:@"action %@", field.stringValue]];
+}
+
+- (void)controlTextDidBeginEditing:(NSNotification *)note {
+    [log addObject:@"begin"];
+}
+
+- (void)controlTextDidEndEditing:(NSNotification *)note {
+    [log addObject:[NSString stringWithFormat:@"end %@", [note.object stringValue]]];
+}
+
+- (void)doubleClicked:(id)sender {
+    [log addObject:@"double"];
+}
+
+- (void)pressed:(id)sender {
+    [log addObject:@"button"];
+}
+
+@end
+
+/* --- Helpers --- */
+
+static _CRWin32View *peer_of(NSView *view) {
+    return _cr_win32_view([view _peer]);
+}
+
+static HWND native_of(NSView *view) {
+    return peer_of(view)->hwnd;
+}
+
+typedef struct {
+    NSWindow *window;
+    NSTableView *table;
+    CRCellOwner *owner;
+    HWND hwnd;
+} Fixture;
+
+static Fixture make(BOOL viewBased) {
+    Fixture f;
+    f.owner = [[CRCellOwner alloc] init];
+    f.owner->viewBased = viewBased;
+    f.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 360, 200) styleMask:NSWindowStyleMaskTitled
+                                             backing:NSBackingStoreBuffered defer:NO];
+    f.table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 360, 160)];
+    for (int i = 0; i < 3; i++) {
+        NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:[NSString stringWithFormat:@"%d", i]];
+        column.width = 100;
+        column.editable = i != 2;
+        [f.table addTableColumn:column];
+    }
+    f.table.dataSource = f.owner;
+    f.table.delegate = f.owner;
+    f.table.target = f.owner;
+    f.table.doubleAction = @selector(doubleClicked:);
+    f.owner->table = f.table;
+    [f.window.contentView addSubview:f.table];
+    [f.table reloadData];
+    [f.window makeKeyAndOrderFront:nil];
+    pump();
+    f.hwnd = _cr_win32_window_hwnd(f.window);
+    return f;
+}
+
+static NSTextField *field_at(Fixture f, NSInteger column, NSInteger row) {
+    return (NSTextField *)[f.table viewAtColumn:column row:row makeIfNecessary:NO];
+}
+
+/* The cell field which is being edited, nil: none */
+static _CRWin32Control *editor(Fixture f) {
+    _CRWin32View *focus = _cr_win32_window_peer(f.window)->focus;
+    if (!focus || !focus->hwnd) return nil;
+    _CRWin32Control *control = (_CRWin32Control *)focus;
+    return control->inert ? nil : control;
+}
+
+static BOOL editing(Fixture f, NSInteger column, NSInteger row) {
+    NSTextField *field = field_at(f, column, row);
+    return field && f.window.firstResponder == field && editor(f) &&
+           editor(f) == (_CRWin32Control *)_cr_win32_view([field _peer]) && IsWindowVisible(editor(f)->hwnd);
+}
+
+static void selection_of(HWND hwnd, int *from, int *to) {
+    DWORD a = 0, b = 0;
+    SendMessageW(hwnd, EM_GETSEL, (WPARAM)&a, (LPARAM)&b);
+    *from = (int)a;
+    *to = (int)b;
+}
+
+/* As the user types: it replaces the selection */
+static void type(Fixture f, const WCHAR *text) {
+    SendMessageW(editor(f)->hwnd, EM_REPLACESEL, TRUE, (LPARAM)text);
+    pump();
+}
+
+static void key(HWND hwnd, int virtualKey) {
+    LPARAM lparam = 1 | ((LPARAM)MapVirtualKeyW((UINT)virtualKey, MAPVK_VK_TO_VSC) << 16);
+    PostMessageW(hwnd, WM_KEYDOWN, (WPARAM)virtualKey, lparam);
+    PostMessageW(hwnd, WM_KEYUP, (WPARAM)virtualKey, lparam | (LPARAM)0xC0000000);
+    pump();
+}
+
+static void edit_key(Fixture f, int virtualKey) {
+    key(editor(f)->hwnd, virtualKey);
+}
+
+static void hold_shift(BOOL held) {
+    BYTE state[256] = { 0 };
+    if (held) state[VK_SHIFT] = 0x80;
+    SetKeyboardState(state);
+}
+
+/* A click (or the second of a double click) in the middle of a cell, on its row's own window */
+static void click_cell(Fixture f, NSInteger column, NSInteger row, BOOL second) {
+    _CRWin32View *peer = _cr_win32_view([field_at(f, column, row) _peer]);
+    int x, y;
+    _cr_win32_view_origin(peer, &x, &y);
+    double scale = GetDpiForWindow(f.hwnd) / 96.0;
+    LPARAM at = MAKELPARAM((int)((x + 20) * scale), (int)((y + peer->height / 2.0) * scale));
+    PostMessageW(f.hwnd, second ? WM_LBUTTONDBLCLK : WM_LBUTTONDOWN, MK_LBUTTON, at);
+    PostMessageW(f.hwnd, WM_LBUTTONUP, 0, at);
+    pump();
+}
+
+/* Past the time within which a second click makes a double click */
+static void wait_double_click(void) {
+    _CRPlatformPumpMainLoop(GetDoubleClickTime() + 200);
+}
+
+#define ASSERT_LOG(f, expected)                                                                                        \
+    ASSERT_STR_EQ([[f.owner->log componentsJoinedByString:@", "] UTF8String], expected)
+
+/* --- How it starts and ends --- */
+
+static void test_cell_edit_start_and_return(void) {
+    Fixture f = make(YES);
+    /* until it is edited a cell is painted text */
+    ASSERT_TRUE(!IsWindowVisible(native_of(field_at(f, 0, 0))));
+    [f.table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+    [f.table editColumn:0 row:0 withEvent:nil select:YES];
+    pump();
+    ASSERT_TRUE(editing(f, 0, 0));
+    int from, to;
+    selection_of(editor(f)->hwnd, &from, &to);
+    ASSERT_EQ(from, 0);
+    ASSERT_EQ(to, 2);
+    type(f, L"new");
+    edit_key(f, VK_RETURN);
+    ASSERT_LOG(f, "begin, end new, action new");
+    ASSERT_TRUE(!editor(f) && f.window.firstResponder == f.table);
+    ASSERT_STR_EQ([field_at(f, 0, 0).stringValue UTF8String], "new");
+    /* Return sends the action of an unchanged cell too */
+    [f.owner->log removeAllObjects];
+    [f.table editColumn:0 row:0 withEvent:nil select:YES];
+    pump();
+    edit_key(f, VK_RETURN);
+    ASSERT_LOG(f, "action new");
+    [f.window close];
+}
+
+static void test_cell_edit_escape(void) {
+    Fixture f = make(YES);
+    NSButton *cancel = [NSButton buttonWithTitle:@"Cancel" target:f.owner action:@selector(pressed:)];
+    cancel.keyEquivalent = @"\033";
+    cancel.frame = NSMakeRect(10, 170, 80, 24);
+    [f.window.contentView addSubview:cancel];
+    pump();
+    [f.table editColumn:1 row:1 withEvent:nil select:YES];
+    pump();
+    type(f, L"thrown away");
+    edit_key(f, VK_ESCAPE);
+    ASSERT_LOG(f, "begin"); /* no end, no action, and the window's button had no part in it */
+    ASSERT_TRUE(!editor(f) && f.window.firstResponder == f.table);
+    ASSERT_STR_EQ([field_at(f, 1, 1).stringValue UTF8String], "b1");
+    [f.window close];
+}
+
+static void test_cell_edit_return_and_default_button(void) {
+    Fixture f = make(YES);
+    NSButton *ok = [NSButton buttonWithTitle:@"OK" target:f.owner action:@selector(pressed:)];
+    ok.keyEquivalent = @"\r";
+    ok.frame = NSMakeRect(10, 170, 80, 24);
+    [f.window.contentView addSubview:ok];
+    pump();
+    [f.table editColumn:0 row:0 withEvent:nil select:YES];
+    pump();
+    type(f, L"x");
+    edit_key(f, VK_RETURN);
+    ASSERT_LOG(f, "begin, end x, action x");
+    [f.window close];
+}
+
+static void test_cell_edit_tab(void) {
+    Fixture f = make(YES);
+    [f.table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+    [f.table editColumn:0 row:0 withEvent:nil select:YES];
+    pump();
+    type(f, L"x");
+    edit_key(f, VK_TAB);
+    ASSERT_TRUE(editing(f, 1, 0));
+    ASSERT_LOG(f, "begin, end x, action x");
+    int from, to;
+    selection_of(editor(f)->hwnd, &from, &to);
+    ASSERT_EQ(from, 0);
+    ASSERT_EQ(to, 2);
+    hold_shift(YES);
+    edit_key(f, VK_TAB);
+    hold_shift(NO);
+    ASSERT_TRUE(editing(f, 0, 0));
+    edit_key(f, VK_TAB);
+    /* past the last editable cell of the row the table has the focus, not the next row */
+    edit_key(f, VK_TAB);
+    ASSERT_TRUE(!editor(f) && f.window.firstResponder == f.table);
+    ASSERT_EQ(f.table.selectedRow, 0);
+    [f.window close];
+}
+
+static void test_cell_edit_double_click(void) {
+    Fixture f = make(YES);
+    click_cell(f, 0, 1, NO);
+    wait_double_click(); /* a single click on a row which was not selected only selects it */
+    ASSERT_TRUE(!editor(f));
+    ASSERT_EQ(f.table.selectedRow, 1);
+    click_cell(f, 1, 2, NO);
+    click_cell(f, 1, 2, YES);
+    ASSERT_TRUE(editing(f, 1, 2));
+    ASSERT_LOG(f, ""); /* no double action for a cell which is edited */
+    int from, to;
+    selection_of(editor(f)->hwnd, &from, &to);
+    ASSERT_EQ(to - from, 2);
+    edit_key(f, VK_ESCAPE);
+    /* a cell which is not editable activates the row */
+    click_cell(f, 2, 0, NO);
+    click_cell(f, 2, 0, YES);
+    ASSERT_TRUE(!editor(f));
+    ASSERT_LOG(f, "double");
+    [f.window close];
+}
+
+static void test_cell_edit_click_on_selected_row(void) {
+    Fixture f = make(YES);
+    click_cell(f, 0, 1, NO);
+    wait_double_click();
+    click_cell(f, 0, 1, NO);
+    ASSERT_TRUE(!editor(f)); /* it may be the first half of a double click */
+    wait_double_click();
+    ASSERT_TRUE(editing(f, 0, 1));
+    [f.window close];
+}
+
+static void test_cell_edit_return_on_row(void) {
+    Fixture f = make(YES);
+    [f.table selectRowIndexes:[NSIndexSet indexSetWithIndex:2] byExtendingSelection:NO];
+    [f.window makeFirstResponder:f.table];
+    pump();
+    key(f.hwnd, VK_RETURN);
+    ASSERT_TRUE(editing(f, 0, 2));
+    ASSERT_LOG(f, "");
+    [f.window close];
+}
+
+static void test_cell_edit_focus_loss(void) {
+    Fixture f = make(YES);
+    [f.table editColumn:0 row:0 withEvent:nil select:YES];
+    pump();
+    type(f, L"y");
+    click_cell(f, 2, 2, NO);
+    ASSERT_LOG(f, "begin, end y, action y");
+    ASSERT_TRUE(!editor(f) && f.window.firstResponder == f.table);
+    ASSERT_EQ(f.table.selectedRow, 2);
+    /* one cell is edited at a time */
+    [f.owner->log removeAllObjects];
+    [f.table editColumn:0 row:1 withEvent:nil select:YES];
+    pump();
+    type(f, L"z");
+    [f.table editColumn:1 row:1 withEvent:nil select:YES];
+    pump();
+    ASSERT_TRUE(editing(f, 1, 1));
+    ASSERT_LOG(f, "begin, end z, action z");
+    [f.window close];
+}
+
+/* As in AppKit, going to another window does not end the edit */
+static void test_cell_edit_kept_in_another_window(void) {
+    Fixture f = make(YES);
+    [f.table editColumn:0 row:0 withEvent:nil select:YES];
+    pump();
+    type(f, L"w");
+    NSWindow *other = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100)
+                                                  styleMask:NSWindowStyleMaskTitled
+                                                    backing:NSBackingStoreBuffered defer:NO];
+    [other makeKeyAndOrderFront:nil];
+    pump();
+    ASSERT_LOG(f, "begin");
+    ASSERT_TRUE(field_at(f, 0, 0)->_cellEditing);
+    [other close];
+    [f.window makeKeyAndOrderFront:nil];
+    pump();
+    ASSERT_TRUE(editing(f, 0, 0));
+    edit_key(f, VK_RETURN);
+    ASSERT_LOG(f, "begin, end w, action w");
+    [f.window close];
+}
+
+/* --- A table without views --- */
+
+static void test_cell_edit_set_object_value(void) {
+    Fixture f = make(NO);
+    [f.table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+    [f.table editColumn:0 row:1 withEvent:nil select:YES];
+    pump();
+    ASSERT_TRUE(editor(f) != nil);
+    edit_key(f, VK_RETURN);
+    ASSERT_LOG(f, ""); /* an unchanged value is not set */
+    [f.table editColumn:1 row:1 withEvent:nil select:YES];
+    pump();
+    type(f, L"v");
+    edit_key(f, VK_RETURN);
+    ASSERT_LOG(f, "set v 1 1");
+    ASSERT_TRUE(f.window.firstResponder == f.table);
+    [f.window close];
+}
+
+static void test_cell_edit_reload(void) {
+    Fixture f = make(NO);
+    [f.table editColumn:0 row:2 withEvent:nil select:YES];
+    pump();
+    type(f, L"kept");
+    [f.table reloadData];
+    pump();
+    ASSERT_LOG(f, "set kept 2 0"); /* committed before the rows go */
+    ASSERT_TRUE(!editor(f));
+    [f.window close];
+}
+
+/* --- The focus of a field which is not a cell, and its place --- */
+
+static void test_field_focus_selects(void) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 120)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered defer:NO];
+    NSTextField *first = [NSTextField textFieldWithString:@"first"];
+    first.frame = NSMakeRect(10, 70, 200, 24);
+    NSTextField *second = [NSTextField textFieldWithString:@"second"];
+    second.frame = NSMakeRect(10, 30, 200, 24);
+    [window.contentView addSubview:first];
+    [window.contentView addSubview:second];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    pump();
+    HWND one = native_of(first), two = native_of(second);
+    int from, to;
+    /* the field which has the focus when the window appears */
+    ASSERT_TRUE(window.firstResponder == first);
+    selection_of(one, &from, &to);
+    ASSERT_EQ(from, 0);
+    ASSERT_EQ(to, 5);
+    /* a click places the caret */
+    PostMessageW(two, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(3, 8));
+    PostMessageW(two, WM_LBUTTONUP, 0, MAKELPARAM(3, 8));
+    pump();
+    selection_of(two, &from, &to);
+    ASSERT_EQ(to - from, 0);
+    /* Tab selects */
+    key(two, VK_TAB);
+    ASSERT_TRUE(window.firstResponder == first);
+    SendMessageW(one, EM_SETSEL, 1, 1);
+    [window makeFirstResponder:second];
+    selection_of(two, &from, &to);
+    ASSERT_EQ(to, 6);
+    [window close];
+}
+
+static void test_field_line_is_centred(void) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 120)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered defer:NO];
+    NSTextField *field = [NSTextField textFieldWithString:@"text"];
+    int minimum = 0, natural = 0;
+    _crb_view_measure([field _peer], YES, -1, &minimum, &natural);
+    ASSERT_EQ(natural, 24); /* as AppKit's */
+    field.frame = NSMakeRect(10, 40, 200, 24);
+    [window.contentView addSubview:field];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    HWND hwnd = native_of(field);
+    RECT outer, client;
+    GetWindowRect(hwnd, &outer);
+    GetClientRect(hwnd, &client);
+    MapWindowPoints(hwnd, NULL, (POINT *)&client, 2);
+    int above = client.top - outer.top, below = outer.bottom - client.bottom;
+    ASSERT_TRUE(above > 2 && abs(above - below) <= 1);
+    [window close];
+}
+
+/* A popover is as high as its content fits in: the field of one whose frame is too low is not squeezed */
+static void test_popover_fits_its_field(void) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 200)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered defer:NO];
+    NSButton *anchor = [NSButton buttonWithTitle:@"Show" target:nil action:nil];
+    anchor.frame = NSMakeRect(100, 150, 80, 24);
+    [window.contentView addSubview:anchor];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+
+    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 276, 40)];
+    NSTextField *field = [NSTextField textFieldWithString:@"name"];
+    NSButton *button = [NSButton buttonWithTitle:@"OK" target:nil action:nil];
+    field.translatesAutoresizingMaskIntoConstraints = NO;
+    button.translatesAutoresizingMaskIntoConstraints = NO;
+    [root addSubview:field];
+    [root addSubview:button];
+    [NSLayoutConstraint activateConstraints:@[
+        [field.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:8],
+        [field.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-8],
+        [field.topAnchor constraintEqualToAnchor:root.topAnchor constant:8],
+        [button.topAnchor constraintEqualToAnchor:field.bottomAnchor constant:8],
+        [button.trailingAnchor constraintEqualToAnchor:field.trailingAnchor],
+        [button.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-8],
+    ]];
+    NSViewController *controller = [[NSViewController alloc] init];
+    controller.view = root;
+    NSPopover *popover = [[NSPopover alloc] init];
+    popover.contentViewController = controller;
+    [popover showRelativeToRect:anchor.bounds ofView:anchor preferredEdge:NSRectEdgeMinY];
+    pump();
+    pump();
+    ASSERT_EQ(peer_of(field)->height, 24);
+    ASSERT_TRUE(field.window.firstResponder == field);
+    int from, to;
+    selection_of(native_of(field), &from, &to);
+    ASSERT_EQ(to - from, 4);
+    [popover close];
+    [window close];
+}
+
+void run_win32_cell_editing_tests(void) {
+    [NSApplication sharedApplication];
+    RUN_TEST(test_cell_edit_start_and_return);
+    RUN_TEST(test_cell_edit_escape);
+    RUN_TEST(test_cell_edit_return_and_default_button);
+    RUN_TEST(test_cell_edit_tab);
+    RUN_TEST(test_cell_edit_double_click);
+    RUN_TEST(test_cell_edit_click_on_selected_row);
+    RUN_TEST(test_cell_edit_return_on_row);
+    RUN_TEST(test_cell_edit_focus_loss);
+    RUN_TEST(test_cell_edit_kept_in_another_window);
+    RUN_TEST(test_cell_edit_set_object_value);
+    RUN_TEST(test_cell_edit_reload);
+    RUN_TEST(test_field_focus_selects);
+    RUN_TEST(test_field_line_is_centred);
+    RUN_TEST(test_popover_fits_its_field);
+}
+
+#endif /* _WIN32 */

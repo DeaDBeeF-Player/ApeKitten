@@ -6,7 +6,7 @@
 /*
  * The list of a table or an outline on Windows (backend/_crb_table.h). The rows are windowless peers of the view tree,
  * so that cell views are what they are anywhere else; the header is the system's header control, which stays at the top
- * of a scroll view. Editing in cells, drag and drop and the source list look are stubs.
+ * of a scroll view. Cells are edited in place (CRTextField.m). Drag and drop and the source list look are stubs.
  */
 #ifdef _WIN32
 
@@ -30,6 +30,16 @@
 /* --- Rows: each shows its row view, which places the cells --- */
 
 @class _CRWin32Table;
+
+/* The table, or something in it, has the focus of the active window */
+static BOOL _cr_table_has_focus(_CRWin32View *table) {
+    _CRWin32Window *w = _cr_win32_view_window(table);
+    if (!w || !w->active) return NO;
+    for (_CRWin32View *v = w->focus; v; v = v->parent) {
+        if (v == table) return YES;
+    }
+    return NO;
+}
 
 @interface _CRWin32Row : _CRWin32View {
 @public
@@ -78,12 +88,11 @@
     }
 }
 
-/* As in AppKit: the selection of the table which has the focus, in the key window, is in the accent colour with the
-   selection's text colour; any other is grey with the usual text */
+/* As in AppKit: the selection of the table which has the focus (or whose cell has it), in the key window, is in the
+   accent colour with the selection's text colour; any other is grey with the usual text */
 - (BOOL)onEmphasizedSelection {
     if (!table || ![table->selection containsIndex:(NSUInteger)index]) return NO;
-    _CRWin32Window *w = _cr_win32_view_window(self);
-    return w && w->active && w->focus == table;
+    return _cr_table_has_focus(table);
 }
 
 - (void)paintInContext:(CGContextRef)c {
@@ -282,13 +291,21 @@
     NSInteger index = [self rowAt:py];
     if (index < 0) return;
     _CRWin32Row *row = rows[(NSUInteger)index];
+    BOOL wasSelected = _cr_win32_table_only_selected(row);
     if (outline && row->expandable && !row->group && button == CRButtonPrimary && px >= [row arrowLeft] - 4 &&
         px < [row arrowLeft] + CR_TABLE_ARROW_WIDTH + 2) {
         [tv _peerDisclosureClickedForRow:index];
         return;
     }
     [self selectByUserRow:index modifiers:flags secondary:button == CRButtonSecondary];
-    if (button == CRButtonPrimary && clicks == 2) [tv _peerRowActivated];
+    if (button != CRButtonPrimary || (NSUInteger)index >= rows.count) return;
+    /* (the program may have reloaded while it was told of the selection) */
+    row = rows[(NSUInteger)index];
+    _CRWin32Window *w = _cr_win32_view_window(self);
+    _CRWin32View *hit = _cr_win32_view_at(row, px, py);
+    BOOL modified = (flags & (NSEventModifierFlagShift | NSEventModifierFlagControl)) != 0;
+    if (w && !modified && _cr_win32_cell_click(w, hit, clicks, wasSelected)) return;
+    if (clicks == 2) [tv _peerRowActivated];
 }
 
 - (BOOL)keyUnused:(CRKey)key modifiers:(NSEventModifierFlags)flags {
@@ -296,7 +313,12 @@
     NSInteger count = (NSInteger)rows.count;
     if (!tv || !count) return NO;
     if (key == CRKeyReturn || key == CRKeyKeypadEnter) {
-        [tv _peerRowActivated];
+        /* as AppKit: the selected row is edited if it has a cell for that */
+        NSInteger selected = selection.count ? (NSInteger)selection.firstIndex : -1;
+        if (selected < 0 || selected >= count || flags & (NSEventModifierFlagShift | NSEventModifierFlagControl) ||
+            !_cr_win32_cell_edit_row(rows[(NSUInteger)selected])) {
+            [tv _peerRowActivated];
+        }
         return YES;
     }
     NSInteger from = cursor >= 0 && cursor < count && [selection containsIndex:(NSUInteger)cursor]
@@ -345,12 +367,42 @@ static _CRWin32Row *_cr_row(CRViewPeer peer, NSInteger row) {
     return t && row >= 0 && (NSUInteger)row < t->rows.count ? t->rows[(NSUInteger)row] : nil;
 }
 
+/* --- For the cells which are edited (CRTextField.m) --- */
+
+_CRWin32View *_cr_win32_table_row_of(_CRWin32View *v, _CRWin32View **table) {
+    for (; v; v = v->parent) {
+        if ([v isKindOfClass:[_CRWin32Row class]] && ((_CRWin32Row *)v)->table) {
+            if (table) *table = ((_CRWin32Row *)v)->table;
+            return v;
+        }
+    }
+    return nil;
+}
+
+_CRWin32View *_cr_win32_table_row(_CRWin32View *table, NSInteger index) {
+    _CRWin32Table *t = (_CRWin32Table *)table;
+    return index >= 0 && (NSUInteger)index < t->rows.count ? t->rows[(NSUInteger)index] : nil;
+}
+
+NSInteger _cr_win32_table_row_index(_CRWin32View *row) {
+    return ((_CRWin32Row *)row)->index;
+}
+
+BOOL _cr_win32_table_only_selected(_CRWin32View *row) {
+    _CRWin32Row *r = (_CRWin32Row *)row;
+    return r && r->table && r->table->selection.count == 1 && [r->table->selection containsIndex:(NSUInteger)r->index];
+}
+
+void _cr_win32_table_scroll_to(_CRWin32View *row) {
+    _CRWin32Row *r = (_CRWin32Row *)row;
+    if (r) [r->table scrollRowToVisible:r->index];
+}
+
 /* --- The background styles of the cells --- */
 
 /* (as -onEmphasizedSelection says, for every row) */
 static void _cr_table_update_styles(_CRWin32Table *t) {
-    _CRWin32Window *w = _cr_win32_view_window(t);
-    BOOL emphasized = w && w->active && w->focus == t;
+    BOOL emphasized = _cr_table_has_focus(t);
     for (_CRWin32Row *row in [t->rows copy]) {
         [(NSTableRowView *)row->kept _crSetSelected:[t->selection containsIndex:(NSUInteger)row->index]
                                          emphasized:emphasized];

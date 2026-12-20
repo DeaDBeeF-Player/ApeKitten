@@ -629,8 +629,35 @@ static NSFont *_cr_cell_value_font(id val) {
 
 /* --- Rows --- */
 
+/* The rows are not among the subviews: a cell which has the focus is found in them */
+- (NSView *)_deepestViewContainingPeer:(CRViewPeer)target {
+    for (NSTableRowView *row in _rowViews) {
+        NSView *found = [row _deepestViewContainingPeer:target];
+        if (found) return found;
+    }
+    return [super _deepestViewContainingPeer:target];
+}
+
+/* The field of the cells of a row which is being edited */
+static NSTextField *_cr_editing_field(NSView *view) {
+    if ([view isKindOfClass:[NSTextField class]] && ((NSTextField *)view)->_cellEditing) return (NSTextField *)view;
+    for (NSView *sub in view.subviews) {
+        NSTextField *found = _cr_editing_field(sub);
+        if (found) return found;
+    }
+    return nil;
+}
+
 - (void)_clearRows {
     if (!_crb_table_has_list(_peer)) return;
+    /* as AppKit, an edit is committed before its row goes; the program may reload again then */
+    NSTextField *editing = nil;
+    for (NSTableRowView *row in _rowViews) {
+        for (NSView *cell in row->_cells) {
+            if (!editing) editing = _cr_editing_field(cell);
+        }
+    }
+    [editing _endCellEditing];
     /* the cell views may be shown again, and live longer than the row */
     for (NSTableRowView *row in _rowViews) {
         for (NSView *cell in row->_cells) {
@@ -652,9 +679,18 @@ static NSFont *_cr_cell_value_font(id val) {
         NSInteger row = cell->_row, c = cell->_column;
         if (row < 0 || c < 0 || (NSUInteger)c >= _columns.count) return;
         id source = _dataSource;
-        if ([source respondsToSelector:@selector(tableView:setObjectValue:forTableColumn:row:)]) {
-            [source tableView:self setObjectValue:[field stringValue] forTableColumn:_columns[(NSUInteger)c] row:row];
+        NSTableColumn *column = _columns[(NSUInteger)c];
+        if (![source respondsToSelector:@selector(tableView:setObjectValue:forTableColumn:row:)] ||
+            row >= [source numberOfRowsInTableView:self]) {
+            return;
         }
+        /* as AppKit: a value which was not changed is not set (Return sends the action for one too) */
+        if ([source respondsToSelector:@selector(tableView:objectValueForTableColumn:row:)] &&
+            [[field stringValue] isEqualToString:_cr_cell_value_string(
+                [source tableView:self objectValueForTableColumn:column row:row]) ?: @""]) {
+            return;
+        }
+        [source tableView:self setObjectValue:[field stringValue] forTableColumn:column row:row];
         return;
     }
 }
@@ -1205,15 +1241,20 @@ static NSFont *_cr_cell_value_font(id val) {
     [self _scheduleReload];
 }
 
-/* Edits a cell of a table without views; its whole text gets selected */
+/* Edits a cell; its whole text gets selected */
 - (void)editColumn:(NSInteger)column row:(NSInteger)row withEvent:(NSEvent *)event select:(BOOL)select {
     (void)event; (void)select;
+    NSTextField *field = nil;
     for (_CRTableField *cell in _cellFields) {
-        if (cell->_row == row && cell->_column == column) {
-            [cell->_field _beginCellEditing];
-            return;
-        }
+        if (cell->_row == row && cell->_column == column) field = cell->_field;
     }
+    if (!field && row >= 0 && (NSUInteger)row < _rowViews.count && column >= 0) {
+        NSView *view = [_rowViews[(NSUInteger)row] viewAtColumn:column];
+        if ([view isKindOfClass:[NSTextField class]]) field = (NSTextField *)view;
+        else if ([view isKindOfClass:[NSTableCellView class]]) field = ((NSTableCellView *)view).textField;
+    }
+    [field _cellMapped];
+    [field _beginCellEditing];
 }
 
 @end

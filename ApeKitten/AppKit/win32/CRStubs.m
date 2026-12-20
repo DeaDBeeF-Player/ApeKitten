@@ -4,8 +4,8 @@
  */
 
 /*
- * STUBS: the parts of the backend which are not implemented on Windows yet (editing in table cells, dragging,
- * workspace). A program links and runs; these parts show nothing and do nothing.
+ * STUBS: the parts of the backend which are not implemented on Windows yet (dragging, workspace). A program links and
+ * runs; these parts show nothing and do nothing.
  * Replace a section with the real implementation and remove it from here.
  *
  * A `create` gives an empty peer which takes part in the layout (a size only if the program asks for one).
@@ -23,16 +23,6 @@
 
 void _crb_toolbar_set_expands(CRViewPeer peer, BOOL horizontally) {}
 void _crb_toolbar_style_sidebar_toggle(CRViewPeer peer) {}
-
-/* ===== STUB: a text field as the cell of a table ===== */
-
-BOOL _crb_field_is_in_table(CRViewPeer peer) { return NO; }
-void _crb_cell_set_table_text(CRViewPeer peer) {}
-void _crb_cell_enter(CRViewPeer peer, void *field) {}
-void _crb_cell_leave(CRViewPeer peer, BOOL editable) {}
-void _crb_cell_will_begin(CRViewPeer peer, NSTextField *field) {}
-void _crb_cell_begin(CRViewPeer peer) {}
-BOOL _crb_cell_end(CRViewPeer peer, void *field, BOOL wasEditing) { return NO; }
 
 /* ===== STUB: dragging, workspace ===== */
 

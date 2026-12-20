@@ -53,6 +53,7 @@ double _cr_win32_peer_scale(_CRWin32View *peer) {
 
 /* The keys of a native control go to the window first (key equivalents, the Escape and Return buttons, Tab) */
 static BOOL _cr_native_key(_CRWin32Control *peer, WPARAM wparam, LPARAM lparam) {
+    if ([peer keyBeforeWindow:wparam]) return YES;
     _CRWin32Window *w = _cr_win32_view_window(peer);
     if (w && _cr_win32_control_key(w, wparam, lparam, peer->editsText)) return YES;
     return [peer nativeKey:wparam];
@@ -166,6 +167,10 @@ NSString *_cr_win32_window_text(HWND hwnd) {
     free(utf8);
     free(wide);
     return text ?: @"";
+}
+
+void _cr_win32_focused_by_program(_CRWin32View *v) {
+    if ([v isKindOfClass:[_CRWin32Control class]]) [(_CRWin32Control *)v focusedByProgram];
 }
 
 /* --- Painting --- */
@@ -396,6 +401,11 @@ BOOL _cr_win32_control_message(_CRWin32Window *w, UINT message, WPARAM wparam, L
     return frame;
 }
 - (void)fontChanged {}
+- (BOOL)keyBeforeWindow:(WPARAM)key {
+    (void)key;
+    return NO;
+}
+- (void)focusedByProgram {}
 
 - (BOOL)isTabStop {
     return hwnd && enabled && !inert;
