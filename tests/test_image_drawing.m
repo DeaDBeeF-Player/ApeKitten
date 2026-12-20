@@ -117,8 +117,140 @@ static void test_lock_focus_image_fill_covers_the_rect(void) {
     ASSERT_EQ(count_other_pixels(img, RED), 0);
 }
 
+/* Gradients. The expected pixels are those of macOS. */
+
+/* Every channel within `tolerance` of the expected pixel */
+static int pixel_near(uint32_t pixel, uint32_t expected, int tolerance) {
+    for (int shift = 0; shift < 32; shift += 8) {
+        int d = (int)((pixel >> shift) & 0xFF) - (int)((expected >> shift) & 0xFF);
+        if (d > tolerance || d < -tolerance) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+#define ASSERT_NEAR_PIXEL(img, x, y, expected) ASSERT_TRUE(pixel_near(image_pixel(img, x, y), expected, 6))
+
+static NSColor *rgb(CGFloat r, CGFloat g, CGFloat b) {
+    return [NSColor colorWithRed:r green:g blue:b alpha:1.0];
+}
+
+static NSArray<NSColor *> *three_colours(void) {
+    return @[ rgb(1, 0, 0), rgb(0, 1, 0), rgb(0, 0, 1) ];
+}
+
+static NSImage *gradient_image(NSGradient *gradient, NSRect rect, CGFloat angle, BOOL flipped) {
+    return [NSImage imageWithSize:NSMakeSize(100, 50)
+                          flipped:flipped
+                   drawingHandler:^BOOL(NSRect bounds) {
+        (void)bounds;
+        [gradient drawInRect:rect angle:angle];
+        return YES;
+    }];
+}
+
+static void test_gradient_middle_stops(void) {
+    NSGradient *g = [[NSGradient alloc] initWithColors:three_colours()];
+    NSImage *img = gradient_image(g, NSMakeRect(0, 0, 100, 50), 0, NO);
+    ASSERT_NEAR_PIXEL(img, 0, 25, 0xFFFC0200u);
+    ASSERT_NEAR_PIXEL(img, 25, 25, 0xFF7B8400u);
+    ASSERT_NEAR_PIXEL(img, 50, 25, 0xFF00FC02u);
+    ASSERT_NEAR_PIXEL(img, 75, 25, 0xFF007A84u);
+    ASSERT_NEAR_PIXEL(img, 99, 25, 0xFF0002FCu);
+
+    /* stops which do not reach the ends: the end colours are solid up to the edges */
+    const CGFloat inner[3] = { 0.25, 0.5, 0.75 };
+    g = [[NSGradient alloc] initWithColors:three_colours() atLocations:inner
+                                colorSpace:[NSColorSpace sRGBColorSpace]];
+    img = gradient_image(g, NSMakeRect(0, 0, 100, 50), 0, NO);
+    ASSERT_NEAR_PIXEL(img, 0, 25, 0xFFFF0000u);
+    ASSERT_NEAR_PIXEL(img, 25, 25, 0xFFF60900u);
+    ASSERT_NEAR_PIXEL(img, 50, 25, 0xFF00FA04u);
+    ASSERT_NEAR_PIXEL(img, 75, 25, 0xFF0000FFu);
+    ASSERT_NEAR_PIXEL(img, 99, 25, 0xFF0000FFu);
+}
+
+/* The end colours are reached in opposite corners of the rectangle, at any angle */
+static void test_gradient_angle_geometry(void) {
+    NSGradient *g = [[NSGradient alloc] initWithColors:three_colours()];
+    NSImage *img = gradient_image(g, NSMakeRect(0, 0, 100, 50), 45, NO);
+    ASSERT_NEAR_PIXEL(img, 0, 49, 0xFFFD0200u);
+    ASSERT_NEAR_PIXEL(img, 99, 0, 0xFF0002FDu);
+    ASSERT_NEAR_PIXEL(img, 0, 0, 0xFF56AA00u);
+    ASSERT_NEAR_PIXEL(img, 25, 25, 0xFF56A900u);
+    ASSERT_NEAR_PIXEL(img, 50, 25, 0xFF02FC00u);
+
+    /* the angle is in the coordinates of the context */
+    img = gradient_image(g, NSMakeRect(0, 0, 100, 50), 90, YES);
+    ASSERT_NEAR_PIXEL(img, 50, 0, 0xFFFA0400u);
+    ASSERT_NEAR_PIXEL(img, 50, 49, 0xFF0004FBu);
+
+    img = gradient_image(g, NSMakeRect(20, 10, 40, 20), 45, NO);
+    ASSERT_NEAR_PIXEL(img, 20, 39, 0xFFF90500u);
+    ASSERT_NEAR_PIXEL(img, 40, 30, 0xFF05F900u);
+    ASSERT_NEAR_PIXEL(img, 59, 20, 0xFF0006FAu);
+    ASSERT_EQ(image_pixel(img, 19, 30), 0);
+}
+
+static void test_gradient_stops(void) {
+    CGFloat location = -1;
+    NSColor *colour = nil;
+    NSGradient *g = [[NSGradient alloc] initWithColors:three_colours()];
+    ASSERT_EQ(g.numberOfColorStops, 3);
+    ASSERT_TRUE(g.colorSpace != nil);
+    [g getColor:&colour location:&location atIndex:1];
+    ASSERT_DOUBLE_EQ(location, 0.5, 0.001);
+    ASSERT_DOUBLE_EQ(colour.greenComponent, 1, 0.001);
+
+    g = [[NSGradient alloc] initWithColorsAndLocations:rgb(1, 0, 0), 0.8, rgb(0, 1, 0), 0.2, rgb(0, 0, 1), 0.5, nil];
+    ASSERT_EQ(g.numberOfColorStops, 3);
+    [g getColor:&colour location:&location atIndex:0]; /* ordered by location */
+    ASSERT_DOUBLE_EQ(location, 0.2, 0.001);
+    ASSERT_DOUBLE_EQ(colour.greenComponent, 1, 0.001);
+    colour = [g interpolatedColorAtLocation:0.25];
+    ASSERT_DOUBLE_EQ(colour.greenComponent, 0.833, 0.001);
+    ASSERT_DOUBLE_EQ(colour.blueComponent, 0.167, 0.001);
+    ASSERT_DOUBLE_EQ([g interpolatedColorAtLocation:0].greenComponent, 1, 0.001);
+    ASSERT_DOUBLE_EQ([g interpolatedColorAtLocation:1].redComponent, 1, 0.001);
+
+    g = [[NSGradient alloc] initWithColors:@[ rgb(1, 0, 0) ]];
+    ASSERT_EQ(g.numberOfColorStops, 2);
+    ASSERT_DOUBLE_EQ([g interpolatedColorAtLocation:0.5].redComponent, 1, 0.001);
+    g = [[NSGradient alloc] initWithColors:@[]];
+    ASSERT_EQ(g.numberOfColorStops, 2);
+    ASSERT_DOUBLE_EQ([g interpolatedColorAtLocation:0.5].redComponent, 0, 0.001);
+}
+
+/* CGContextDrawLinearGradient without the options: the outer stops are inside of the line */
+static void test_cg_gradient_inner_stops_without_options(void) {
+    NSImage *img = [NSImage imageWithSize:NSMakeSize(100, 50)
+                                  flipped:NO
+                           drawingHandler:^BOOL(NSRect bounds) {
+        (void)bounds;
+        const CGFloat colours[8] = { 1, 0, 0, 1, 0, 0, 1, 1 };
+        const CGFloat locations[2] = { 0.25, 0.75 };
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        CGGradientRef gradient = CGGradientCreateWithColorComponents(space, colours, locations, 2);
+        CGColorSpaceRelease(space);
+        CGContextDrawLinearGradient([NSGraphicsContext currentContext].CGContext, gradient, CGPointMake(20, 0),
+                                    CGPointMake(80, 0), (CGGradientDrawingOptions)0);
+        CGGradientRelease(gradient);
+        return YES;
+    }];
+    ASSERT_EQ(image_pixel(img, 10, 25), 0);
+    ASSERT_NEAR_PIXEL(img, 25, 25, 0xFFFF0000u);
+    ASSERT_NEAR_PIXEL(img, 50, 25, 0xFF7B0084u);
+    ASSERT_NEAR_PIXEL(img, 75, 25, 0xFF0000FFu);
+    ASSERT_EQ(image_pixel(img, 90, 25), 0);
+}
+
 void run_image_drawing_tests(void) {
     RUN_TEST(test_drawing_handler_image_fill_covers_the_rect);
     RUN_TEST(test_drawing_handler_image_orientation);
     RUN_TEST(test_lock_focus_image_fill_covers_the_rect);
+    RUN_TEST(test_gradient_middle_stops);
+    RUN_TEST(test_gradient_angle_geometry);
+    RUN_TEST(test_gradient_stops);
+    RUN_TEST(test_cg_gradient_inner_stops_without_options);
 }

@@ -597,7 +597,20 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
 
 @interface NSGradient : NSObject
 - (nullable instancetype)initWithStartingColor:(NSColor *)startingColor endingColor:(NSColor *)endingColor;
+/* evenly spaced from 0 to 1 */
 - (nullable instancetype)initWithColors:(NSArray<NSColor *> *)colorArray;
+/* pairs of a colour and its location (a CGFloat), then nil */
+- (nullable instancetype)initWithColorsAndLocations:(NSColor *)firstColor, ... __attribute__((sentinel));
+/* locations: one for each colour, or NULL for evenly spaced ones. There are only RGB colour spaces. */
+- (nullable instancetype)initWithColors:(NSArray<NSColor *> *)colorArray
+                            atLocations:(nullable const CGFloat *)locations
+                             colorSpace:(NSColorSpace *)colorSpace;
+@property (readonly, strong) NSColorSpace *colorSpace;
+@property (readonly) NSInteger numberOfColorStops;
+/* The stops are ordered by location */
+- (void)getColor:(NSColor *_Nullable *_Nullable)color location:(nullable CGFloat *)location atIndex:(NSInteger)index;
+- (NSColor *)interpolatedColorAtLocation:(CGFloat)location;
+/* angle: in degrees, counterclockwise from the x axis in the coordinates of the current context */
 - (void)drawInRect:(NSRect)rect angle:(CGFloat)angle;
 @end
 

@@ -6,25 +6,90 @@
 #import <AppKit/NSAppKitCompat.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <math.h>
+#include <stdarg.h>
+#include <stdlib.h>
 
 @implementation NSGradient {
-    NSColor *_start;
-    NSColor *_end;
+    NSArray<NSColor *> *_colors;    /* at least two, ordered by location */
+    NSArray<NSNumber *> *_locations;
 }
 
-- (instancetype)initWithStartingColor:(NSColor *)startingColor endingColor:(NSColor *)endingColor {
+- (instancetype)initWithColors:(NSArray<NSColor *> *)colorArray
+                   atLocations:(const CGFloat *)locations
+                    colorSpace:(NSColorSpace *)colorSpace {
     self = [super init];
     if (self) {
-        _start = startingColor ? startingColor : [NSColor blackColor];
-        _end = endingColor ? endingColor : [NSColor whiteColor];
+        NSMutableArray<NSColor *> *colors = [NSMutableArray array];
+        NSMutableArray<NSNumber *> *positions = [NSMutableArray array];
+        NSUInteger count = colorArray.count;
+        for (NSUInteger i = 0; i < count; i++) {
+            double location = locations ? locations[i] : (count > 1 ? (double)i / (double)(count - 1) : 0.0);
+            NSUInteger at = positions.count;
+            while (at > 0 && positions[at - 1].doubleValue > location) at--;
+            [colors insertObject:colorArray[i] atIndex:at];
+            [positions insertObject:@(location) atIndex:at];
+        }
+        /* as on macOS: two stops of the only colour, or of black when there is none */
+        if (count < 2) {
+            NSColor *only = count ? colorArray[0] : [NSColor blackColor];
+            [colors removeAllObjects];
+            [positions removeAllObjects];
+            [colors addObject:only];
+            [colors addObject:only];
+            [positions addObject:@0.0];
+            [positions addObject:@1.0];
+        }
+        _colors = colors;
+        _locations = positions;
+        _colorSpace = colorSpace ? colorSpace : [NSColorSpace sRGBColorSpace];
     }
     return self;
 }
 
 - (instancetype)initWithColors:(NSArray<NSColor *> *)colorArray {
-    NSColor *s = colorArray.count > 0 ? colorArray[0] : [NSColor blackColor];
-    NSColor *e = colorArray.count > 1 ? colorArray[colorArray.count - 1] : s;
-    return [self initWithStartingColor:s endingColor:e];
+    return [self initWithColors:colorArray atLocations:NULL colorSpace:[NSColorSpace sRGBColorSpace]];
+}
+
+- (instancetype)initWithStartingColor:(NSColor *)startingColor endingColor:(NSColor *)endingColor {
+    return [self initWithColors:@[ startingColor ? startingColor : [NSColor blackColor],
+                                   endingColor ? endingColor : [NSColor whiteColor] ]];
+}
+
+- (instancetype)initWithColorsAndLocations:(NSColor *)firstColor, ... {
+    NSMutableArray<NSColor *> *colors = [NSMutableArray array];
+    NSMutableArray<NSNumber *> *positions = [NSMutableArray array];
+    va_list args;
+    va_start(args, firstColor);
+    for (NSColor *color = firstColor; color; color = va_arg(args, id)) {
+        [colors addObject:color];
+        [positions addObject:@(va_arg(args, double))];
+    }
+    va_end(args);
+    CGFloat *locations = calloc(colors.count + 1, sizeof(*locations));
+    if (!locations) return nil;
+    for (NSUInteger i = 0; i < positions.count; i++) locations[i] = positions[i].doubleValue;
+    self = [self initWithColors:colors atLocations:locations colorSpace:[NSColorSpace sRGBColorSpace]];
+    free(locations);
+    return self;
+}
+
+- (NSInteger)numberOfColorStops {
+    return (NSInteger)_colors.count;
+}
+
+- (void)getColor:(NSColor **)color location:(CGFloat *)location atIndex:(NSInteger)index {
+    if (index < 0 || index >= (NSInteger)_colors.count) return;
+    if (color) *color = _colors[(NSUInteger)index];
+    if (location) *location = _locations[(NSUInteger)index].doubleValue;
+}
+
+- (NSColor *)interpolatedColorAtLocation:(CGFloat)location {
+    NSUInteger next = 0, count = _colors.count;
+    while (next < count && _locations[next].doubleValue <= location) next++;
+    if (next == 0) return _colors[0];
+    if (next == count) return _colors[count - 1];
+    double from = _locations[next - 1].doubleValue, to = _locations[next].doubleValue;
+    return [_colors[next - 1] blendedColorWithFraction:(location - from) / (to - from) ofColor:_colors[next]];
 }
 
 - (void)drawInRect:(NSRect)rect angle:(CGFloat)angle {
@@ -33,16 +98,24 @@
     double rad = angle * 3.14159265358979323846 / 180.0;
     double cx = rect.origin.x + rect.size.width * 0.5;
     double cy = rect.origin.y + rect.size.height * 0.5;
-    double dx = cos(rad) * rect.size.width * 0.5;
-    double dy = sin(rad) * rect.size.height * 0.5;
+    /* as on macOS: the line goes through the centre, and is long enough for the two end colours to be reached at
+       opposite corners of the rectangle only */
+    double half = (fabs(cos(rad)) * rect.size.width + fabs(sin(rad)) * rect.size.height) * 0.5;
+    double dx = cos(rad) * half;
+    double dy = sin(rad) * half;
 
-    CGFloat components[8] = {
-        _start.redComponent, _start.greenComponent, _start.blueComponent, _start.alphaComponent,
-        _end.redComponent, _end.greenComponent, _end.blueComponent, _end.alphaComponent
-    };
+    NSUInteger count = _colors.count;
+    CGFloat *stops = calloc(count, 5 * sizeof(*stops)); /* four components each, then the locations */
+    if (!stops) return;
+    CGFloat *locations = stops + count * 4;
+    for (NSUInteger i = 0; i < count; i++) {
+        [_colors[i] getComponents:stops + i * 4];
+        locations[i] = _locations[i].doubleValue;
+    }
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGGradientRef gradient = CGGradientCreateWithColorComponents(space, components, NULL, 2);
+    CGGradientRef gradient = CGGradientCreateWithColorComponents(space, stops, locations, count);
     CGColorSpaceRelease(space);
+    free(stops);
     CGContextSaveGState(cg);
     CGContextClipToRect(cg, NSRectToCGRect(rect));
     CGContextDrawLinearGradient(cg, gradient, CGPointMake(cx - dx, cy - dy), CGPointMake(cx + dx, cy + dy),

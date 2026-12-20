@@ -453,12 +453,20 @@ void CGContextDrawLinearGradient(CGContextRef c, CGGradientRef gradient, CGPoint
     if (!c || !gradient) return;
     cairo_pattern_t *pat = cairo_pattern_create_linear(startPoint.x, startPoint.y, endPoint.x, endPoint.y);
     /* cairo repeats the end colours outside of the line: a transparent stop there where that is not wanted */
-    if (!(options & kCGGradientDrawsBeforeStartLocation)) cairo_pattern_add_color_stop_rgba(pat, 0.0, 0, 0, 0, 0);
+    /* The end colours stay solid up to the ends of the line, also when the outer stops are inside of it */
+    const double *first = gradient->stops[0], *last = gradient->stops[gradient->count - 1];
+    if (!(options & kCGGradientDrawsBeforeStartLocation)) {
+        cairo_pattern_add_color_stop_rgba(pat, 0.0, 0, 0, 0, 0);
+        cairo_pattern_add_color_stop_rgba(pat, 0.0, first[1], first[2], first[3], first[4]);
+    }
     for (size_t i = 0; i < gradient->count; i++) {
         const double *s = gradient->stops[i];
         cairo_pattern_add_color_stop_rgba(pat, s[0], s[1], s[2], s[3], s[4]);
     }
-    if (!(options & kCGGradientDrawsAfterEndLocation)) cairo_pattern_add_color_stop_rgba(pat, 1.0, 0, 0, 0, 0);
+    if (!(options & kCGGradientDrawsAfterEndLocation)) {
+        cairo_pattern_add_color_stop_rgba(pat, 1.0, last[1], last[2], last[3], last[4]);
+        cairo_pattern_add_color_stop_rgba(pat, 1.0, 0, 0, 0, 0);
+    }
     cairo_save(c);
     cairo_set_source(c, pat);
     cairo_paint(c);
