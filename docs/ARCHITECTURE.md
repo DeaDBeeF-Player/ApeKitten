@@ -26,6 +26,8 @@ tools/swift-headers/      annotate_headers.py puts Apple's annotations (nullabil
 ApeKitten/
   Foundation/             Foundation (GLib/GIO only; no GTK, no AppKit)
   CoreGraphics/           CoreGraphics.h, the CG* functions; the backend implements them (AppKit/gtk/CRCoreGraphics.m).
+                          CGBase.h, CGImage.h, CGColorSpace.h, CGContext.h and CGBitmapContext.h, which it
+                          includes, hold the declarations with Apple's annotations (each nullability audited as a whole).
                           CGContextRef and CGImageRef are Cairo types on Linux
   QuartzCore/ Metal/ simd/ MediaPlayer/ CoreImage/ UniformTypeIdentifiers/   layers and stubs, no GTK
   PDF/                    PDF icon support: parser (pdficon*.c, plain C with zlib) and its replay
@@ -89,6 +91,7 @@ ApeKitten/
                           code asks: create, title, size, show and close, chrome, sheets, focus, pointer, cursor,
                           screens and scale), _crb_app.h (start the toolkit, the run loop, the About panel),
                           _crb_alert.h (show an alert, natively or in a sheet's window),
+                          _crb_bitmap.h (the formats CGBitmapContextCreate takes),
                           _crb_drawing.h (painting beyond CG*), _crb_text.h (fonts and text), _crb_theme.h (the
                           colours and font of the desktop's theme), _crb_control.h (the peers of the controls, the
                           Edit menu's actions on text, table cells), _crb_image.h (decode pictures, reach their pixels),
