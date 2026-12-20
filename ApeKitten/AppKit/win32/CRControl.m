@@ -18,6 +18,7 @@
 #import "../_CRImage.h"
 #import "../backend/_crb_theme.h"
 #import "../backend/_crb_text.h"
+#import "../backend/_crb_image.h"
 #import "../backend/_crb_toolbar.h"
 #include <commdlg.h>
 #include <math.h>
@@ -74,6 +75,22 @@ static void _cr_draw_image(CGContextRef c, NSImage *image, CGRect r) {
     CGImageRef bitmap = [image _copySurfaceForDestination:r.size context:c];
     if (!bitmap) return;
     CGContextDrawImage(c, r, bitmap);
+    CGImageRelease(bitmap);
+}
+
+/* A template picture in a colour instead of its own: a copy of its bitmap is tinted */
+static void _cr_draw_tinted_image(CGContextRef c, NSImage *image, CGRect r, CRThemeRGB colour) {
+    CGImageRef bitmap = [image _copySurfaceForDestination:r.size context:c];
+    if (!bitmap) return;
+    size_t width = CGImageGetWidth(bitmap), height = CGImageGetHeight(bitmap);
+    CGImageRef tinted = _CRImageCreateBlank((int)width, (int)height);
+    CGContextRef into = tinted ? _crb_image_context(tinted) : NULL;
+    if (into) {
+        CGContextDrawImage(into, CGRectMake(0, 0, width, height), bitmap);
+        _CRImageTint(tinted, [NSColor colorWithSRGBRed:colour.r green:colour.g blue:colour.b alpha:1.0]);
+        CGContextDrawImage(c, r, tinted);
+    }
+    CGImageRelease(tinted);
     CGImageRelease(bitmap);
 }
 
@@ -148,32 +165,47 @@ static void _cr_set_button_text(HWND hwnd, NSString *title) {
     return [super nativeMessage:message wparam:wparam lparam:lparam result:result];
 }
 
+/* As macOS draws the items of a preferences toolbar: the selected one is on a grey rounded background, its label and
+   its template picture in the accent colour; a window which is not key shows no accent and greys the labels and
+   template pictures of all of them. Other pictures keep their colours. */
 - (void)paintToolbarItem:(CGContextRef)c width:(CGFloat)w height:(CGFloat)h state:(UINT)state {
     const CRTheme *theme = _crb_theme();
     CGRect face = CGRectMake(0.5, 0.5, w - 1, h - 1);
     CRThemeRGB text = theme->windowForeground, accent = theme->accentBackground;
     BOOL pressed = (state & ODS_SELECTED) != 0;
+    _CRWin32Window *host = _cr_win32_view_window(self);
+    BOOL active = host && host->active;
+    BOOL accented = selected && active;
     if (selected || pressed || hovered) {
-        _cr_rounded_path(c, face, 4);
-        if (selected) _cr_set_colour(c, accent, 0.22);
+        _cr_rounded_path(c, face, 8);
+        if (selected) _cr_set_colour(c, text, theme->dark ? 0.11 : 0.09);
         else _cr_set_colour(c, text, pressed ? 0.14 : 0.07);
         CGContextFillPath(c);
     }
+    if (accented) text = accent;
+    CGContextSaveGState(c);
+    if (!active) CGContextSetAlpha(c, 0.5); /* (the label's; the picture sets its own below) */
     if (image && pictureAbove) {
         NSSize picture = _cr_image_points(image, 20);
         double line, ascent;
         _cr_win32_font_metrics(self, &line, &ascent);
         CGFloat total = picture.height + (title.length ? 2 + ceil(line) : 0);
         CGFloat top = floor((h - total) / 2);
-        _cr_draw_image(c, image, CGRectMake(floor((w - picture.width) / 2), top, picture.width, picture.height));
+        CGRect at = CGRectMake(floor((w - picture.width) / 2), top, picture.width, picture.height);
+        CGContextSaveGState(c);
+        if (!image.isTemplate) CGContextSetAlpha(c, 1.0);
+        if (accented && image.isTemplate) _cr_draw_tinted_image(c, image, at, accent);
+        else _cr_draw_image(c, image, at);
+        CGContextRestoreGState(c);
         if (title.length) {
             _cr_draw_title(self, c, title, CGRectMake(0, top + picture.height + 2, w, ceil(line)), text);
         }
     } else if (title.length) {
         _cr_draw_title(self, c, title, CGRectMake(0, 0, w, h), text);
     }
+    CGContextRestoreGState(c);
     if ((state & ODS_FOCUS) && !(state & ODS_NOFOCUSRECT)) {
-        _cr_rounded_path(c, CGRectInset(face, 2, 2), 3);
+        _cr_rounded_path(c, CGRectInset(face, 2, 2), 6);
         _cr_set_colour(c, accent, 1.0);
         CGContextSetLineWidth(c, 1);
         CGContextStrokePath(c);

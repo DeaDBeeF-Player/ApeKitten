@@ -11,6 +11,7 @@
 
 #import "../ApeKitten/AppKit/win32/_cr_win32_control.h"
 #import "../ApeKitten/AppKit/_CRViewLayout.h"
+#import "../ApeKitten/AppKit/backend/_crb_theme.h"
 #import "win32/test_png.h"
 #import "test_harness.h"
 #include <stdlib.h>
@@ -672,6 +673,129 @@ static void test_separator_spinner_and_image_view(void) {
     [window close];
 }
 
+/* --- The selected item of a toolbar --- */
+
+@interface CRSelectableToolbar : NSObject <NSToolbarDelegate>
+@end
+
+@implementation CRSelectableToolbar
+- (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
+    return @[ @"first", @"second", @"colored" ];
+}
+- (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar {
+    return [self toolbarDefaultItemIdentifiers:toolbar];
+}
+- (NSArray<NSToolbarItemIdentifier> *)toolbarSelectableItemIdentifiers:(NSToolbar *)toolbar {
+    return [self toolbarDefaultItemIdentifiers:toolbar];
+}
+- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar
+     itemForItemIdentifier:(NSToolbarItemIdentifier)identifier
+ willBeInsertedIntoToolbar:(BOOL)flag {
+    NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:identifier];
+    item.label = @"MMMM";
+    BOOL colored = [identifier isEqualToString:@"colored"];
+    NSImage *image = [NSImage imageWithSize:NSMakeSize(20, 20)
+                                    flipped:NO
+                             drawingHandler:^BOOL(NSRect rect) {
+                                 [(colored ? [NSColor redColor] : [NSColor blackColor]) setFill];
+                                 [NSBezierPath fillRect:rect];
+                                 return YES;
+                             }];
+    image.template = !colored;
+    item.image = image;
+    return item;
+}
+@end
+
+/* What the button of a toolbar item draws, over the colour of the window, at one pixel per point */
+static CGImageRef toolbar_face(_CRWin32Control *button) {
+    CGContextRef c = CGBitmapContextCreateARGB32((size_t)button->width, (size_t)button->height);
+    CRThemeRGB background = _crb_theme()->windowBackground;
+    CGContextSetRGBFillColor(c, background.r, background.g, background.b, 1.0);
+    CGContextFillRect(c, CGRectMake(0, 0, button->width, button->height));
+    [button paintFace:c width:button->width height:button->height state:ODS_NOFOCUSRECT];
+    CGImageRef image = CGBitmapContextCreateImage(c);
+    CGContextRelease(c);
+    return image;
+}
+
+static uint32_t argb(CRThemeRGB c) {
+    return 0xFF000000u | (uint32_t)(c.r * 255 + 0.5) << 16 | (uint32_t)(c.g * 255 + 0.5) << 8 |
+           (uint32_t)(c.b * 255 + 0.5);
+}
+
+/* The pixels of a colour, each channel within 40 of it: text is smoothed */
+static int pixels_near(CGImageRef image, CRThemeRGB colour) {
+    uint32_t want = argb(colour);
+    int found = 0;
+    for (int y = 0; y < (int)CGImageGetHeight(image); y++) {
+        for (int x = 0; x < (int)CGImageGetWidth(image); x++) {
+            uint32_t p = image_px(image, x, y);
+            int matches = 1;
+            for (int shift = 0; shift < 24; shift += 8) {
+                matches &= abs((int)(p >> shift & 255) - (int)(want >> shift & 255)) <= 40;
+            }
+            found += matches;
+        }
+    }
+    return found;
+}
+
+static void test_toolbar_selection(void) {
+    NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    NSWindow *window = new_window(300, 100);
+    CRSelectableToolbar *delegate = [[CRSelectableToolbar alloc] init];
+    NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"selection"];
+    toolbar.delegate = delegate;
+    window.toolbar = toolbar;
+    toolbar.selectedItemIdentifier = @"first";
+    pump();
+    _CRWin32Window *w = _cr_win32_window_peer(window);
+    _CRWin32View *bar = w->toolbar;
+    ASSERT_EQ(bar->children.count, 3u);
+    _CRWin32Control *first = (_CRWin32Control *)bar->children[0], *second = (_CRWin32Control *)bar->children[1],
+                    *colored = (_CRWin32Control *)bar->children[2];
+    CRThemeRGB accent = _crb_theme()->accentBackground, ink = _crb_theme()->windowForeground;
+    uint32_t back = argb(_crb_theme()->windowBackground);
+    /* the middle of the picture: 4 points from the top, 20 high */
+    int x = first->width / 2, y = 14;
+
+    SendMessageW(w->hwnd, WM_ACTIVATE, WA_ACTIVE, 0);
+    CGImageRef image = toolbar_face(first);
+    ASSERT_EQ(image_px(image, x, y), argb(accent)); /* the template picture */
+    ASSERT_TRUE(image_px(image, 4, first->height / 2) != back); /* the grey background */
+    ASSERT_TRUE(pixels_near(image, accent) > 400 + 10); /* and the label, besides the picture */
+    CGImageRelease(image);
+
+    image = toolbar_face(second);
+    ASSERT_EQ(image_px(image, second->width / 2, y), 0xFF000000u);
+    ASSERT_EQ(image_px(image, 4, second->height / 2), back);
+    ASSERT_EQ(pixels_near(image, accent), 0);
+    CGImageRelease(image);
+
+    toolbar.selectedItemIdentifier = @"colored";
+    image = toolbar_face(colored);
+    ASSERT_EQ(image_px(image, colored->width / 2, y), 0xFFFF0000u);
+    ASSERT_TRUE(pixels_near(image, accent) > 10); /* the label */
+    CGImageRelease(image);
+
+    /* a window which is not active: no accent, template pictures greyed, others as they are */
+    toolbar.selectedItemIdentifier = @"first";
+    SendMessageW(w->hwnd, WM_ACTIVATE, WA_INACTIVE, 0);
+    image = toolbar_face(first);
+    ASSERT_EQ(pixels_near(image, accent), 0);
+    ASSERT_TRUE(image_px(image, 4, first->height / 2) != back);
+    ASSERT_TRUE(image_px(image, x, y) != image_px(image, 4, first->height / 2));
+    ASSERT_TRUE(pixels_near(image, ink) == 0);
+    CGImageRelease(image);
+    image = toolbar_face(colored);
+    ASSERT_EQ(image_px(image, colored->width / 2, y), 0xFFFF0000u);
+    CGImageRelease(image);
+
+    [window close];
+    NSApp.appearance = nil;
+}
+
 /* --- Native controls in the view tree --- */
 
 static void test_clipping_hiding_and_moving(void) {
@@ -742,6 +866,7 @@ void run_win32_control_tests(void) {
     RUN_AND_DRAIN(test_color_well);
     RUN_AND_DRAIN(test_separator_spinner_and_image_view);
     RUN_AND_DRAIN(test_clipping_hiding_and_moving);
+    RUN_AND_DRAIN(test_toolbar_selection);
 }
 
 #endif /* _WIN32 */

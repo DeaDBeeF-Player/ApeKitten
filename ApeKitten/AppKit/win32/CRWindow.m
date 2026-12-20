@@ -11,6 +11,7 @@
 #ifdef _WIN32
 
 #import "_cr_win32_ui.h"
+#import "_cr_win32_control.h"
 #import "../backend/_crb_image.h"
 #import "../backend/_crb_theme.h"
 #import "../_CRToolbar.h"
@@ -309,6 +310,10 @@ static LRESULT CALLBACK _cr_window_proc(HWND hwnd, UINT message, WPARAM wparam, 
             w->active = LOWORD(wparam) != WA_INACTIVE;
             if (window && w->root) _cr_win32_tables_update_styles(w->root); /* (not while the window goes away) */
             if (window) _CRWindowKeyStateChanged(window, w->active);
+            /* a toolbar's buttons look different in a window which is not active */
+            for (_CRWin32View *item in w->toolbar ? w->toolbar->children : nil) {
+                if ([item isKindOfClass:[_CRWin32Control class]]) _cr_win32_native_redraw((_CRWin32Control *)item);
+            }
             InvalidateRect(hwnd, NULL, FALSE);
             break;
         case WM_SIZE:
