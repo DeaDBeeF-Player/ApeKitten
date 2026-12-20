@@ -11,7 +11,7 @@ what works.
 
 ## Quick Start (Ubuntu)
 
-1. **Install dependencies.** To build: `clang`, `make`, `pkg-config`, `libgtk-3-dev` (GTK 3.24 or newer, for the default GTK3 build), `libgtk-4-dev` (only for the GTK4 build), `zlib1g-dev` (Flate streams of PDF images), `libcurl4-openssl-dev`, `libblocksruntime-dev` and `swift-corelibs-libdispatch` (built from source into `/usr/local` by the script). To run the tests: `xvfb`, plus `openbox`, `wmctrl`, `xdotool` and `x11-utils` for the tests under a window manager (`make test-wm`, `make test-hidpi`). `poppler-utils` (`pdftocairo`) is not needed to build or to run the tests: one PDF test compares with its output when it is installed and is skipped otherwise.
+1. **Install dependencies.** To build: `clang`, `make`, `pkg-config`, `libgtk-3-dev` (GTK 3.24 or newer, for the default GTK3 build), `libgtk-4-dev` (only for the GTK4 build), `zlib1g-dev` (Flate streams of PDF images), `libcurl4-openssl-dev`, `libblocksruntime-dev` and `swift-corelibs-libdispatch` (built from source into `/usr/local` by the script). To run the tests: `xvfb` and `gsettings-desktop-schemas` (the desktop's dark preference and accent colour, which GTK 3 programs follow only where these schemas are installed), plus `openbox`, `wmctrl`, `xdotool` and `x11-utils` for the tests under a window manager (`make test-wm`, `make test-hidpi`). `poppler-utils` (`pdftocairo`) is not needed to build or to run the tests: one PDF test compares with its output when it is installed and is skipped otherwise.
 
    ```sh
    ./scripts/bootstrap-ubuntu.sh

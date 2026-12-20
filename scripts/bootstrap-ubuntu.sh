@@ -21,6 +21,7 @@ sudo apt-get install -y --no-install-recommends \
     ca-certificates \
     libgtk-4-dev \
     libgtk-3-dev \
+    gsettings-desktop-schemas \
     zlib1g-dev \
     xvfb \
     openbox \
