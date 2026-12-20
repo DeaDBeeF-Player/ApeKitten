@@ -845,6 +845,25 @@ static void point_at(GtkWidget *top, NSTableView *t, NSInteger row, double frac)
 
 static BOOL called(DndTableDS *ds, NSString *call) { return [ds.calls containsObject:call]; }
 
+static BOOL drag_icon_shown(void) {
+    GList *windows = gtk_window_list_toplevels();
+    BOOL shown = NO;
+    for (GList *l = windows; l && !shown; l = l->next) {
+        shown = gtk_window_get_type_hint(l->data) == GDK_WINDOW_TYPE_HINT_DND && gtk_widget_get_mapped(l->data);
+    }
+    g_list_free(windows);
+    return shown;
+}
+
+/* After a cancelled drag GTK slides the icon back to where it came from, for about half a second after the end of the
+   session. The icon is a window: until it is gone it takes the pointer's place from the windows under it, so the next
+   drag would be dropped on it. */
+static BOOL wait_for_the_drag_icon_to_go(void) {
+    gint64 end = g_get_monotonic_time() + 5 * G_USEC_PER_SEC;
+    while (drag_icon_shown() && g_get_monotonic_time() < end) pump(1);
+    return !drag_icon_shown();
+}
+
 /* A drag which starts from a press and a move on a row, and goes over rows of the table: willBegin comes after the
    writers, validate on the moves, accept on the release, then the end of the session with the operation */
 static void test_gtk3_table_drag_reorders_rows_in_one_table(void) {
@@ -957,7 +976,7 @@ static void test_gtk3_table_drag_to_another_table_and_escape(void) {
     ASSERT_TRUE(!any_feedback(b));
     ASSERT_TRUE(!called(dsB, @"accept"));
     ASSERT_TRUE(_cr_gtk_test_real_button(top, FALSE));
-    pump(10);
+    ASSERT_TRUE(wait_for_the_drag_icon_to_go());
     [window orderOut:nil];
 }
 
