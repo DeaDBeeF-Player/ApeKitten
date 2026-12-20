@@ -256,10 +256,10 @@ static void _cr_set_button_text(HWND hwnd, NSString *title) {
         NSSize picture = _cr_image_points(image, h - 6);
         CGFloat textWidth = title.length ? _cr_win32_native_text_size(self, title).width + 2 : 0;
         CGFloat total = picture.width + (textWidth > 0 ? 6 + textWidth : 0);
-        CGFloat x = floor((w - total) / 2);
-        _cr_draw_image(c, image, CGRectMake(x, floor((h - picture.height) / 2), picture.width, picture.height));
+        CGFloat left = floor((w - total) / 2);
+        _cr_draw_image(c, image, CGRectMake(left, floor((h - picture.height) / 2), picture.width, picture.height));
         if (textWidth > 0) {
-            _cr_draw_title(self, c, title, CGRectMake(x + picture.width + 6, 0, textWidth, h), text);
+            _cr_draw_title(self, c, title, CGRectMake(left + picture.width + 6, 0, textWidth, h), text);
         }
     } else if (title.length) {
         _cr_draw_title(self, c, title, CGRectMake(0, 0, w, h), text);

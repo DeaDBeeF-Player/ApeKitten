@@ -60,28 +60,31 @@ static void test_msgsendsuper_calls_superclass_method(void) {
     ASSERT_EQ([obj valueWith:3 and:4], -1);
 
     struct objc_super sup = { (__bridge id)(__bridge void *)obj, [SuperBase class] };
-    long (*send)(struct objc_super *, SEL, long, double) = (long (*)(struct objc_super *, SEL, long, double))objc_msgSendSuper;
+    long (*send)(struct objc_super *, SEL, long, double) =
+        (long (*)(struct objc_super *, SEL, long, double))(void *)objc_msgSendSuper;
     ASSERT_EQ(send(&sup, @selector(valueWith:and:), 3, 4.0), 34);
 }
 
 static void test_msgsendsuper_passes_receiver_as_self(void) {
     SuperChild *obj = [[SuperChild alloc] init];
     struct objc_super sup = { (__bridge id)(__bridge void *)obj, [SuperBase class] };
-    void *(*send)(struct objc_super *, SEL) = (void *(*)(struct objc_super *, SEL))objc_msgSendSuper;
+    void *(*send)(struct objc_super *, SEL) = (void *(*)(struct objc_super *, SEL))(void *)objc_msgSendSuper;
     ASSERT_TRUE(send(&sup, @selector(selfPointer)) == (__bridge void *)obj);
 }
 
 static void test_msgsendsuper_fp_argument_and_return(void) {
     SuperChild *obj = [[SuperChild alloc] init];
     struct objc_super sup = { (__bridge id)(__bridge void *)obj, [SuperBase class] };
-    double (*send)(struct objc_super *, SEL, double) = (double (*)(struct objc_super *, SEL, double))objc_msgSendSuper;
+    double (*send)(struct objc_super *, SEL, double) =
+        (double (*)(struct objc_super *, SEL, double))(void *)objc_msgSendSuper;
     ASSERT_TRUE(send(&sup, @selector(half:), 5.0) == 2.5);
 }
 
 static void test_msgsendsuper_stret(void) {
     SuperChild *obj = [[SuperChild alloc] init];
     struct objc_super sup = { (__bridge id)(__bridge void *)obj, [SuperBase class] };
-    BigStruct (*send)(struct objc_super *, SEL, long) = (BigStruct (*)(struct objc_super *, SEL, long))objc_msgSendSuper_stret;
+    BigStruct (*send)(struct objc_super *, SEL, long) =
+        (BigStruct (*)(struct objc_super *, SEL, long))(void *)objc_msgSendSuper_stret;
     BigStruct r = send(&sup, @selector(bigWith:), 7);
     ASSERT_EQ(r.a, 7);
     ASSERT_EQ(r.d, 10);
@@ -89,7 +92,8 @@ static void test_msgsendsuper_stret(void) {
 
 static void test_msgsendsuper_nil_receiver_returns_zero(void) {
     struct objc_super sup = { nil, [SuperBase class] };
-    long (*send)(struct objc_super *, SEL, long, double) = (long (*)(struct objc_super *, SEL, long, double))objc_msgSendSuper;
+    long (*send)(struct objc_super *, SEL, long, double) =
+        (long (*)(struct objc_super *, SEL, long, double))(void *)objc_msgSendSuper;
     ASSERT_EQ(send(&sup, @selector(valueWith:and:), 3, 4.0), 0);
     ASSERT_EQ(send(NULL, @selector(valueWith:and:), 3, 4.0), 0);
 }

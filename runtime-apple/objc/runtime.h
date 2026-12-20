@@ -47,9 +47,9 @@ struct objc_super2 {
     Class current_class;
 };
 
-/* Not callable with this prototype: cast it to the function type of the method (like objc_msgSend). A nil
- * receiver (or a nil objc_super) returns zero. The _stret entry points are for a struct returned in memory on
- * x86_64, on aarch64 they are the same entry points. */
+/* Not callable with this prototype: cast it to the function type of the method (like objc_msgSend; through (void *),
+ * or clang warns with -Wcast-function-type-mismatch). A nil receiver (or a nil objc_super) returns zero. The _stret
+ * entry points are for a struct returned in memory on x86_64, on aarch64 they are the same entry points. */
 /* The first two have clang's own prototypes (it knows them as builtins; another one is a
  * -Wincompatible-library-redeclaration warning). */
 id objc_msgSendSuper(struct objc_super *super, SEL op, ...);

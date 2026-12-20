@@ -178,6 +178,9 @@ static HWND g_menuWindow;
 static int g_menuKeys;
 
 static void CALLBACK choose_in_menu(HWND hwnd, UINT message, UINT_PTR timer, DWORD time) {
+    (void)hwnd;
+    (void)message;
+    (void)time;
     KillTimer(NULL, timer);
     for (int i = 0; i < g_menuKeys; i++) post_key(g_menuWindow, VK_DOWN);
     post_key(g_menuWindow, g_menuKeys ? VK_RETURN : VK_ESCAPE);
@@ -611,6 +614,7 @@ static WINBOOL CALLBACK find_edit(HWND hwnd, LPARAM lparam) {
 }
 
 static WINBOOL CALLBACK answer_dialog(HWND hwnd, LPARAM lparam) {
+    (void)lparam;
     WCHAR name[32] = { 0 };
     GetClassNameW(hwnd, name, 32);
     if (wcscmp(name, L"#32770") != 0 || !IsWindowVisible(hwnd)) return TRUE;
@@ -629,6 +633,10 @@ static WINBOOL CALLBACK answer_dialog(HWND hwnd, LPARAM lparam) {
 
 /* A timer of the thread runs in the dialog's loop too */
 static void CALLBACK on_dialog(HWND hwnd, UINT message, UINT_PTR timer, DWORD time) {
+    (void)hwnd;
+    (void)message;
+    (void)timer;
+    (void)time;
     EnumThreadWindows(GetCurrentThreadId(), answer_dialog, 0);
 }
 
