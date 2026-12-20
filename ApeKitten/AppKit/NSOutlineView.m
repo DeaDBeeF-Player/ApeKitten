@@ -85,6 +85,7 @@ static NSString *const CROutlineTextCellIdentifier = @"_CROutlineTextCell";
     BOOL _updateScheduled;
     BOOL _syncing;
     BOOL _emphasizedNow;
+    BOOL _resigning;
     id _leadItem;        /* the item most recently selected (selectedRow) */
     id _anchorItem;      /* where a selection with shift starts */
     NSInteger _clickedRow;
@@ -509,7 +510,7 @@ static NSString *const CROutlineTextCellIdentifier = @"_CROutlineTextCell";
 
 - (BOOL)_isEmphasized {
     NSWindow *window = self.window;
-    if (!window || !window.keyWindow) return NO;
+    if (!window || !window.keyWindow || _resigning) return NO;
     for (NSResponder *responder = window.firstResponder; responder; responder = [responder isKindOfClass:[NSView class]] ? ((NSView *)responder).superview : nil) {
         if (responder == self) return YES;
     }
@@ -601,7 +602,7 @@ static NSString *const CROutlineTextCellIdentifier = @"_CROutlineTextCell";
     [self _flushReload];
     if (!_loaded) return;
     [self _syncSize];
-    if (_emphasizedNow != [self _isEmphasized]) _emphasizedNow = !_emphasizedNow;
+    [self _updateEmphasis];
 
     NSRect visible = [self _visibleRect];
     CGFloat vertical = [self _verticalMargin];
@@ -1091,7 +1092,11 @@ static int _cr_compare_rows(const void *a, const void *b) {
 
 - (BOOL)resignFirstResponder {
     BOOL ok = [super resignFirstResponder];
-    [self _updateEmphasis];
+    if (ok) { /* (the window still lists this view as the first responder at this moment) */
+        _resigning = YES;
+        [self _updateEmphasis];
+        _resigning = NO;
+    }
     return ok;
 }
 
@@ -1211,6 +1216,7 @@ static int _cr_compare_rows(const void *a, const void *b) {
     if (!_loaded) return;
 
     BOOL emphasized = [self _isEmphasized];
+    if (emphasized != _emphasizedNow) [self _updateEmphasis]; /* (the rows show what the outline shows) */
     BOOL sourceList = [self _isSourceList];
     CGFloat vertical = [self _verticalMargin];
     CROutlineNode *node = [_model nodeAtOffset:MAX(dirtyRect.origin.y - vertical, 0.0)];
@@ -1225,7 +1231,7 @@ static int _cr_compare_rows(const void *a, const void *b) {
         NSRect rowRect = NSMakeRect(0, y, width, node->height);
         BOOL selected = node->selectedSlot >= 0;
         if (selected) {
-            [(emphasized ? [NSColor selectedContentBackgroundColor] : [[NSColor labelColor] colorWithAlphaComponent:0.12]) setFill];
+            [(emphasized ? [NSColor selectedContentBackgroundColor] : [NSColor unemphasizedSelectedContentBackgroundColor]) setFill];
             if (sourceList) {
                 NSRect pill = NSInsetRect(rowRect, CR_OUTLINE_SIDEBAR_INSET, 0);
                 [[NSBezierPath bezierPathWithRoundedRect:pill xRadius:CR_OUTLINE_SIDEBAR_RADIUS

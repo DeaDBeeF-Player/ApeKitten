@@ -547,6 +547,7 @@ static void test_outline_selected_rows_are_drawn(void) {
     NSScrollView *scroll;
     NSOutlineView *outline = make_outline(tree, &window, &scroll);
     CRRender plain = render_view(outline);
+    [window makeFirstResponder:outline];
     [outline selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
     pump();
     CRRender selected = render_view(outline);
@@ -555,7 +556,6 @@ static void test_outline_selected_rows_are_drawn(void) {
     unsigned after = render_pixel(selected, (int)row1.origin.x + 200, (int)NSMidY(row1));
     ASSERT_TRUE(before != after); /* the row is highlighted */
     ASSERT_TRUE(row_text_ink(selected, outline, outline, 1) >= 15); /* its text still shows against the highlight */
-#ifdef _WIN32 /* (a GTK label has no text colour of its own yet: the plan item for text colours on GTK) */
     /* the text of a selected row is light on the highlight, the other rows' is dark on the light background */
     NSRect text1 = render_rect_of(outline, outline, [outline frameOfCellAtColumn:0 row:1]);
     NSRect text0 = render_rect_of(outline, outline, [outline frameOfCellAtColumn:0 row:0]);
@@ -564,9 +564,21 @@ static void test_outline_selected_rows_are_drawn(void) {
     ASSERT_TRUE(selectedText > selectedBackground + 0.4);
     ASSERT_TRUE(render_luminance(render_strongest_ink(selected, text0)) < 0.4);
     ASSERT_TRUE(render_luminance(render_strongest_ink(plain, text1)) < 0.4);
-#endif
     ASSERT_TRUE(row_text_ink(selected, outline, outline, 0) >= 15);
     ASSERT_TRUE(row_arrow_ink(selected, outline, outline, 1) > 5);
+
+    /* the outline gives up the focus: the selection turns grey, as it does for a window which is not active, and its
+       text goes dark again */
+    [window makeFirstResponder:nil];
+    pump();
+    CRRender inactive = render_view(outline);
+    unsigned grey = render_pixel(inactive, (int)row1.origin.x + 200, (int)NSMidY(row1));
+    ASSERT_TRUE(grey != after && grey != before);
+    ASSERT_TRUE(render_luminance(grey) > render_luminance(after)); /* lighter than the accent colour */
+    ASSERT_TRUE(render_luminance(grey) < render_luminance(before)); /* darker than the background */
+    ASSERT_TRUE(row_text_ink(inactive, outline, outline, 1) >= 15);
+    ASSERT_TRUE(render_luminance(render_strongest_ink(inactive, text1)) < 0.4);
+    render_free(inactive);
     render_free(plain);
     render_free(selected);
     [window close];

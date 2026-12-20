@@ -36,6 +36,7 @@ BOOL _CRIsEditAction(SEL action) {
 - (void)_setOnEmphasizedBackground:(BOOL)on {
     if (on == _onEmphasizedBackground) return;
     _onEmphasizedBackground = on;
+    if (_peer && _isLabel) _crb_field_set_on_emphasized(_peer, on);
     [self setNeedsDisplay:YES];
 }
 

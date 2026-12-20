@@ -98,6 +98,7 @@ static void _cr_install_default_style(void) {
         " list.cr-table:not(.cr-emphasized) > row:selected entry.cr-plain-field:not(.cr-cell-editing),"
         " list.cr-table:not(.cr-emphasized) > row:selected entry.cr-plain-field:not(.cr-cell-editing) > text"
         " { color: @theme_text_color; }\n"
+        "label.cr-on-emphasized { color: @theme_selected_fg_color; }\n"
         ".cr-outline-group label, label.cr-outline-group { font-weight: bold; font-size: 0.85em; opacity: 0.55; }\n"
         ".cr-toolbar-item.cr-selected { background: alpha(currentColor, 0.18); }\n"
         ".cr-toolbar-item.cr-selected.cr-with-icon label { color: @theme_selected_bg_color; }\n"

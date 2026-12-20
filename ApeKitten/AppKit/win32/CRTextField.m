@@ -764,6 +764,12 @@ void _crb_field_set_width(CRViewPeer peer, CRFieldWidth width) {
     _cr_win32_control_changed(e);
 }
 
+void _crb_field_set_on_emphasized(CRViewPeer peer, BOOL on) {
+    /* (the paint reads the field's state: -[NSTextField _onEmphasizedBackground]) */
+    (void)peer;
+    (void)on;
+}
+
 void _crb_field_set_look(CRViewPeer peer, BOOL plain, BOOL inert, BOOL idleCell) {
     _CRWin32Entry *e = _cr_entry(peer);
     if (!e) return;

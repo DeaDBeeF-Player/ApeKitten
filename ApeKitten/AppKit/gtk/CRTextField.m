@@ -588,6 +588,14 @@ void _crb_field_set_look(CRViewPeer peer, BOOL plain, BOOL inert, BOOL idleCell)
     _cr_entry_set_delegate_interactive(peer, (inert || idleCell) ? FALSE : TRUE);
 }
 
+void _crb_field_set_on_emphasized(CRViewPeer peer, BOOL on) {
+    if (on) {
+        _cr_gtk_add_class(peer, "cr-on-emphasized");
+    } else {
+        _cr_gtk_remove_class(peer, "cr-on-emphasized");
+    }
+}
+
 /* --- A field as the cell of a table --- */
 
 BOOL _crb_field_is_in_table(CRViewPeer peer) {
