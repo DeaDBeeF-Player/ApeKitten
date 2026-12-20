@@ -56,7 +56,8 @@ typedef struct {
 static pthread_mutex_t g_arc_lock = PTHREAD_MUTEX_INITIALIZER;
 static RefEntry *g_ref_table = NULL;
 static size_t g_ref_cap = 0;
-static size_t g_ref_count = 0;
+static size_t g_ref_count = 0; /* live entries */
+static size_t g_ref_used = 0;  /* live entries and tombstones: the slots which are not empty */
 
 static size_t hash_ptr(id obj) {
     uintptr_t x = (uintptr_t)obj >> 3;
@@ -86,6 +87,7 @@ static void ref_table_grow(size_t new_cap) {
     free(g_ref_table);
     g_ref_table = new_table;
     g_ref_cap = new_cap;
+    g_ref_used = g_ref_count; /* the tombstones are gone */
 }
 
 static RefEntry *ref_table_find(id obj) {
@@ -108,8 +110,14 @@ static RefEntry *ref_table_find(id obj) {
 }
 
 static void ref_table_insert(id obj) {
-    if (g_ref_cap == 0 || (g_ref_count + 1) * 10 >= g_ref_cap * 7) {
-        ref_table_grow(g_ref_cap ? g_ref_cap * 2 : 256);
+    /* The tombstones count as full: a table which has none empty is never ended by a search. When most of the full
+       slots are tombstones, the table is made again at the same size. */
+    if (g_ref_cap == 0 || (g_ref_used + 1) * 10 >= g_ref_cap * 7) {
+        size_t new_cap = g_ref_cap ? g_ref_cap : 256;
+        while ((g_ref_count + 1) * 20 >= new_cap * 7) {
+            new_cap *= 2;
+        }
+        ref_table_grow(new_cap);
     }
     size_t mask = g_ref_cap - 1;
     size_t idx = hash_ptr(obj) & mask;
@@ -122,6 +130,9 @@ static void ref_table_insert(id obj) {
             dst->refcount = 1;
             dst->state = 1;
             dst->weak = NULL;
+            if (dst == e) {
+                g_ref_used++; /* an empty slot is used; a tombstone was full already */
+            }
             g_ref_count++;
             return;
         }
