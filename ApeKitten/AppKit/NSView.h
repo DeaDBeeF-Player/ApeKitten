@@ -117,6 +117,11 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 - (void)setFrameOrigin:(NSPoint)newOrigin;
 - (nullable NSView *)hitTest:(NSPoint)point;
 - (void)didAddSubview:(NSView *)subview;
+/* Called when the view (or one above it) was put into or taken out of a superview or a window; a view is in a window
+   when the window's content view is that view or above it */
+- (void)viewWillMoveToWindow:(nullable NSWindow *)newWindow;
+- (void)viewDidMoveToWindow;
+- (void)viewDidMoveToSuperview;
 - (BOOL)autoscroll:(NSEvent *)event NS_SWIFT_NAME(autoscroll(with:));
 - (void)addTrackingArea:(id)trackingArea;
 - (void)removeTrackingArea:(id)trackingArea;

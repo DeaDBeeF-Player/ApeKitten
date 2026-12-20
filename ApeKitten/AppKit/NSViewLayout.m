@@ -868,6 +868,8 @@ void _CRViewLayoutAllocate(NSView *view, CRViewPeer peer, int width, int height)
 }
 
 - (void)invalidateIntrinsicContentSize {
+    /* the size the view asks for is read again */
+    if ([self _peer]) [self _syncSizeConstraints];
     [self _invalidateAutoLayout];
 }
 

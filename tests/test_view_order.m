@@ -388,8 +388,74 @@ static void test_set_frame_size_of_a_content_view_without_a_window(void) {
     [window close];
 }
 
+/* --- What a view is told when it moves --- */
+
+static BOOL strings_equal(NSArray<NSString *> *a, NSArray<NSString *> *b) {
+    if (a.count != b.count) return NO;
+    for (NSUInteger i = 0; i < a.count; i++) {
+        if (![a[i] isEqual:b[i]]) return NO;
+    }
+    return YES;
+}
+
+@interface CRMoveView : NSView {
+@public
+    NSMutableArray<NSString *> *log;
+    NSWindow *windowAtWill;
+}
+@end
+
+@implementation CRMoveView
+- (void)viewWillMoveToWindow:(NSWindow *)newWindow {
+    [log addObject:newWindow ? @"will-window" : @"will-nil"];
+    windowAtWill = self.window;
+}
+- (void)viewDidMoveToWindow {
+    [log addObject:self.window ? @"did-window" : @"did-nil"];
+}
+- (void)viewDidMoveToSuperview {
+    [log addObject:self.superview ? @"did-superview" : @"did-no-superview"];
+}
+- (void)didAddSubview:(NSView *)subview {
+    [log addObject:@"added"];
+}
+@end
+
+static void test_views_are_told_of_their_window_and_superview(void) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
+    CRMoveView *outer = [[CRMoveView alloc] initWithFrame:NSMakeRect(0, 0, 100, 50)];
+    CRMoveView *inner = [[CRMoveView alloc] initWithFrame:NSMakeRect(0, 0, 50, 20)];
+    outer->log = [NSMutableArray array];
+    inner->log = [NSMutableArray array];
+
+    [outer addSubview:inner]; /* no window yet: only the superview changes */
+    ASSERT_TRUE(strings_equal(inner->log, @[ @"did-superview" ]));
+    ASSERT_TRUE(strings_equal(outer->log, @[ @"added" ]));
+    [outer->log removeAllObjects];
+    [inner->log removeAllObjects];
+
+    [window.contentView addSubview:outer]; /* the subtree comes into the window: the outer one first */
+    ASSERT_TRUE(strings_equal(outer->log, @[ @"will-window", @"did-superview", @"did-window" ]));
+    ASSERT_TRUE(strings_equal(inner->log, @[ @"will-window", @"did-window" ]));
+    ASSERT_TRUE(outer->windowAtWill == nil); /* (it is told before the window is set) */
+    ASSERT_TRUE(inner.window == window);
+    [outer->log removeAllObjects];
+    [inner->log removeAllObjects];
+
+    [outer removeFromSuperview];
+    ASSERT_TRUE(strings_equal(outer->log, @[ @"will-nil", @"did-no-superview", @"did-nil" ]));
+    ASSERT_TRUE(strings_equal(inner->log, @[ @"will-nil", @"did-nil" ]));
+    ASSERT_TRUE(inner.window == nil);
+    [window close];
+}
+
 void run_view_order_tests(void) {
     [NSApplication sharedApplication];
+    RUN_TEST(test_views_are_told_of_their_window_and_superview);
     RUN_TEST(test_positioned_order_of_new_and_of_added_subviews);
     RUN_TEST(test_positioned_order_from_another_superview);
     RUN_TEST(test_positioned_order_in_hit_testing);

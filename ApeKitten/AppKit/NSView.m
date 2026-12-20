@@ -121,13 +121,53 @@ void _CRViewDropFocus(NSWindow *window, NSView *view) {
     }
     return sv;
 }
+/* The window of a view by the windows which the views above it were given (a view is in a window when the window's
+   content view is that view or above it) */
+static NSWindow *_cr_window_by_superviews(NSView *view) {
+    for (NSView *cur = view; cur; cur = cur->_superview) {
+        if (cur->_window) return cur->_window;
+    }
+    return nil;
+}
+
+/* -viewDidMoveToWindow of the view and of every view below it */
+static void _cr_tell_moved_to_window(NSView *view) {
+    [view viewDidMoveToWindow];
+    for (NSView *sub in [view->_subviews copy]) {
+        _cr_tell_moved_to_window(sub);
+    }
+}
+
+- (void)viewWillMoveToWindow:(NSWindow *)newWindow { (void)newWindow; }
+- (void)viewDidMoveToWindow {}
+- (void)viewDidMoveToSuperview {}
+
+/* -viewWillMoveToWindow: of the view and of every view below it */
+static void _cr_tell_will_move_to_window(NSView *view, NSWindow *newWindow) {
+    [view viewWillMoveToWindow:newWindow];
+    for (NSView *sub in [view->_subviews copy]) {
+        _cr_tell_will_move_to_window(sub, newWindow);
+    }
+}
+
 - (void)_setSuperview:(NSView *)sv {
     _CRAppearanceChange *change = _CRViewShownWillChange(self, !_hidden && sv && _CRViewIsShown(sv));
+    NSWindow *oldWindow = _cr_window_by_superviews(self);
+    NSWindow *newWindow = _window ?: (sv ? _cr_window_by_superviews(sv) : nil);
+    if (oldWindow != newWindow) _cr_tell_will_move_to_window(self, newWindow);
     _superview = sv;
     _cursorRectsValid = NO;
     _CRViewShownDidChangeLater(change);
+    [self viewDidMoveToSuperview];
+    if (oldWindow != newWindow) _cr_tell_moved_to_window(self);
 }
-- (void)_setWindow:(NSWindow *)win { _window = win; _cursorRectsValid = NO; }
+- (void)_setWindow:(NSWindow *)win {
+    NSWindow *oldWindow = _cr_window_by_superviews(self);
+    if (oldWindow != win) _cr_tell_will_move_to_window(self, win);
+    _window = win;
+    _cursorRectsValid = NO;
+    if (oldWindow != _cr_window_by_superviews(self)) _cr_tell_moved_to_window(self);
+}
 - (NSArray<NSView *> *)subviews { return _subviews ? [_subviews copy] : @[]; }
 
 - (NSViewController *)_owningController { return _owningController; }
@@ -220,6 +260,7 @@ void _CRViewDropFocus(NSWindow *window, NSView *view) {
         _crb_view_add_child(_peer, child);
     }
     [self _invalidateAutoLayout];
+    [self didAddSubview:view];
 }
 
 /* As in AppKit: above or below otherView, or above or below all subviews when it is nil (or not a subview). A view which
@@ -282,10 +323,15 @@ void _CRViewDropFocus(NSWindow *window, NSView *view) {
     if (_peer) {
         _crb_view_remove_from_parent(_peer);
     }
+    NSWindow *oldWindow = _cr_window_by_superviews(self);
+    NSWindow *newWindow = _window;
+    if (oldWindow != newWindow) _cr_tell_will_move_to_window(self, newWindow);
     _superview = nil;
     _hasSolvedLayout = NO;
     [sv _invalidateAutoLayout];
     _CRViewShownDidChange(change, YES);
+    [self viewDidMoveToSuperview];
+    if (oldWindow != newWindow) _cr_tell_moved_to_window(self);
 }
 
 - (void)didAddSubview:(NSView *)subview { (void)subview; }
