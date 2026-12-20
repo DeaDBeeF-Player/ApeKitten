@@ -293,6 +293,7 @@ void _crb_app_show_about_panel(NSDictionary *options) {
         SetForegroundWindow(g_about.window);
         return;
     }
+    CR_ACTCTX_SCOPE;
     static ATOM atom;
     if (!atom) {
         LoadLibraryW(L"msftedit.dll"); /* registers the rich edit class */

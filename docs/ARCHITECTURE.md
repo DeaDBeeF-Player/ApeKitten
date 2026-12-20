@@ -131,14 +131,16 @@ ApeKitten/
                           CRShellDialogs.cpp (IFileDialog); CRWorkspace.m and CRShellTrash.cpp (the Recycle Bin,
                           IFileOperation), CRShellTrashSystem.cpp (its system calls, mocked by the tests);
                           CRStubs.m (what is not implemented: tab and text views,
-                          popovers, dragging); app.manifest and app.rc, linked into every program
+                          popovers, dragging); app.manifest and app.rc, linked into every program; CRActCtx.m and
+                          app_dll.rc (the same manifest in libapekitten.dll, docs/WINDOWS.md)
 examples/                 hello-alert, sine-wave, image-loader, kitchen-sink
 tests/                    the suites (test_*.m, test_pdficon.c), gtk_test_helpers.h, gtk3_expected_failures.txt; for
                           Windows test_main_win32.m, test_win32_drawing.m, test_win32_window.m (windows, views, input,
                           alerts), test_win32_controls.m, test_win32_containers.m (menus, toolbar, tables,
                           scrolling, panels, pasteboard), test_win32_samples.m (runs the built samples),
                           win32/cairo.h (pixel access for shared
-                          tests), win32/test_png.h and win32/capture_window.c (screenshots)
+                          tests), win32/test_png.h and win32/capture_window.c (screenshots); test_win32_dll.m with
+                          win32/dll_host.c and win32/dll_plugin.m (libapekitten.dll in a host with a plugin)
 scripts/                  bootstrap-ubuntu.sh, xvfb-wm.sh (openbox display), test-hidpi.sh
 docker/                   Dockerfile, dev.sh (container), test.sh (both backends)
 build/gtk3, build/gtk4    output of the two builds, never shared
@@ -149,7 +151,7 @@ build/gtk3, build/gtk4    output of the two builds, never shared
 1. **Objective-C Runtime (`runtime/`)**
    - Compiler: `clang` with `-fobjc-arc -fobjc-runtime=gnustep-2.0`.
    - Custom minimal runtime (`runtime/objc/objc.h`, `runtime/objc/runtime.h`, `runtime/objc_runtime.c`, `runtime/objc_msgSend_{aarch64,x86_64}.S`):
-     - Class & non-fragile ivar resolution (`__objc_load`)
+     - Class & non-fragile ivar resolution (`__objc_load`; on Windows it also pins the registering module, `runtime/objc_pin_win32.c`)
      - Dynamic dispatch (`objc_msgSend` on `aarch64` and `x86_64`, one assembly file each, picked by the target architecture; on `x86_64` also `objc_msgSend_stret` and `objc_msgSend_fpret`; `objc_msg_lookup_super`, and `objc_msgSendSuper` with `_stret` for callers without clang's lowering of `[super ...]`)
      - Small-object (tagged pointer) class registration (`objc_registerSmallObjectClass_np`)
      - ARC runtime (`objc_retain`, `objc_release`, `objc_storeStrong`, `objc_autoreleasePoolPush/Pop`, `.cxx_destruct`, zeroing `__weak` references, and retained/copied property accessors) backed by a thread-safe side table.

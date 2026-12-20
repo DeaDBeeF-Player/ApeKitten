@@ -47,6 +47,7 @@ static WCHAR *_cr_button_text(NSString *title) {
 }
 
 NSModalResponse _crb_alert_run(_CRAlertSpec *spec, CRWindowPeer parent) {
+    CR_ACTCTX_SCOPE; /* which comctl32.dll is loaded, and the look of the dialog */
     HMODULE comctl = LoadLibraryW(L"comctl32.dll");
     CRTaskDialogIndirect taskDialog =
         comctl ? (CRTaskDialogIndirect)(void *)GetProcAddress(comctl, "TaskDialogIndirect") : NULL;

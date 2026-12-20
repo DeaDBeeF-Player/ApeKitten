@@ -70,6 +70,7 @@ void _cr_win32_signals_release(void) {
 
 BOOL _crb_app_init(void) {
     if (!g_appWindow) {
+        CR_ACTCTX_SCOPE;
         CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         INITCOMMONCONTROLSEX controls = { sizeof(controls), ICC_STANDARD_CLASSES | ICC_WIN95_CLASSES };
         InitCommonControlsEx(&controls);

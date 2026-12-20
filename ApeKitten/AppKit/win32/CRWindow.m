@@ -426,6 +426,8 @@ CRWindowPeer _crb_window_create(void *window, NSSize contentSize, BOOL resizable
     DWORD style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
     if (!resizable) style &= ~(DWORD)(WS_THICKFRAME | WS_MAXIMIZEBOX);
     CRWindowPeer peer = (CRWindowPeer)CFBridgingRetain(w);
+    /* (its messages are handled under the same activation context, and so is what is made then) */
+    CR_ACTCTX_SCOPE;
     w->hwnd = CreateWindowExW(0, CR_WINDOW_CLASS, L"", style, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
                               CW_USEDEFAULT, NULL, NULL, GetModuleHandleW(NULL), (__bridge void *)w);
     if (!w->hwnd) {

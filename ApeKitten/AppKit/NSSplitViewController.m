@@ -6,6 +6,7 @@
 /* NSSplitViewItem and NSSplitViewController, which configure the panes of an NSSplitView; no toolkit header or type */
 
 #import "_CRContainers.h"
+#import <objc/runtime.h>
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
    (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
@@ -141,7 +142,7 @@
 
 /* "Hide Sidebar" while the sidebar is shown, "Show Sidebar" while it is collapsed (as AppKit titles it) */
 - (BOOL)validateMenuItem:(NSMenuItem *)menuItem {
-    if (menuItem.action == @selector(toggleSidebar:)) {
+    if (sel_isEqual(menuItem.action, @selector(toggleSidebar:))) {
         for (NSSplitViewItem *item in _items) {
             if (item.canCollapse) {
                 menuItem.title = item.collapsed ? @"Show Sidebar" : @"Hide Sidebar";

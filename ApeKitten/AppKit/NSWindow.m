@@ -382,7 +382,7 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
 
 /* The title of the View menu's item says what it does now, as AppKit does for this window action */
 - (BOOL)validateMenuItem:(NSMenuItem *)menuItem {
-    if (menuItem.action == @selector(toggleToolbarShown:)) {
+    if (sel_isEqual(menuItem.action, @selector(toggleToolbarShown:))) {
         if (!_toolbar) return NO;
         menuItem.title = _toolbar.visible ? @"Hide Toolbar" : @"Show Toolbar";
     }

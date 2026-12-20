@@ -4,6 +4,7 @@
 # The native Windows build (x86_64), cross-compiled with llvm-mingw on macOS or Linux; wine runs the result.
 #
 #   scripts/setup-windows-cross.sh                  once
+#   make -f Makefile.windows dll                    libapekitten.dll and its import library
 #   make -f Makefile.windows test                   the tests, under wine
 #
 # WINDOWS_CROSS_DIR: where setup-windows-cross.sh has put the tools (default: windows-cross in this folder).
@@ -52,7 +53,7 @@ VPATH := runtime ApeKitten/Foundation ApeKitten/Foundation/win32 ApeKitten/PDF A
 	ApeKitten/QuartzCore ApeKitten/Metal ApeKitten/MediaPlayer ApeKitten/CoreImage ApeKitten/UniformTypeIdentifiers \
 	ApeKitten/AppKit ApeKitten/AppKit/win32 tests tests/win32
 
-RUNTIME_OBJS := objc_runtime.o objc_msgSend_x86_64.o dispatch_win32_bridge.o
+RUNTIME_OBJS := objc_runtime.o objc_pin_win32.o objc_msgSend_x86_64.o dispatch_win32_bridge.o
 FOUNDATION_OBJS := Foundation.o NSCollections.o NSServices.o NSKeyedArchiver.o NSFoundationNet.o NSExtra.o \
 	NSKeyValueObserving.o _CRPlatformWin32.o
 CORE_OBJS := $(addprefix $(BUILD_DIR)/,$(RUNTIME_OBJS) $(FOUNDATION_OBJS))
@@ -60,13 +61,25 @@ CORE_OBJS := $(addprefix $(BUILD_DIR)/,$(RUNTIME_OBJS) $(FOUNDATION_OBJS))
 # The Win32 backend of AppKit; CRStubs.o is what is not implemented yet
 BACKEND_OBJS := CRCoreGraphics.o CRImage.o CRText.o CRTheme.o CRGraphics.o CRTextGDIPlus.o CRThemeSystem.o \
 	CRApp.o CRWindow.o CRInput.o CREvents.o CRView.o CRNative.o CRControl.o CRTextField.o CRAlert.o CRMenu.o \
-	CRContainer.o CRTable.o CRPanels.o CRAbout.o CRShellDialogs.o CRShellTrash.o CRShellTrashSystem.o CRWorkspace.o CRStubs.o
+	CRContainer.o CRTable.o CRPanels.o CRAbout.o CRShellDialogs.o CRShellTrash.o CRShellTrashSystem.o CRWorkspace.o CRStubs.o \
+	CRActCtx.o
 # The shared AppKit code and what it takes along
 SHARED_OBJS := $(patsubst %.m,%.o,$(notdir $(wildcard ApeKitten/AppKit/*.m))) QuartzCore.o Metal.o MediaPlayer.o \
 	CoreImage.o UniformTypeIdentifiers.o pdficon.o pdficon_content.o pdficon_flate.o pdficon_cg.o
 APPKIT_OBJS := $(addprefix $(BUILD_DIR)/,$(BACKEND_OBJS) $(SHARED_OBJS))
 # The manifest every program carries (common controls 6, per monitor DPI)
 MANIFEST_OBJ := $(BUILD_DIR)/app.res.o
+
+# Everything above (runtime, Foundation, AppKit) as one DLL, and what a program or plugin DLL links with it
+DLL := $(BIN_DIR)/libapekitten.dll
+IMPLIB := $(BUILD_DIR)/libapekitten.dll.a
+# (the same manifest as resource 2: CRActCtx.m)
+DLL_MANIFEST_OBJ := $(BUILD_DIR)/app_dll.res.o
+CLIENT_LIBS := $(IMPLIB) -ldispatch -lBlocksRuntime -lgdi32 -luser32
+
+# The test of the DLL: a plain C host which loads a plugin DLL (tests/test_win32_dll.m runs it)
+DLL_HOST := $(BIN_DIR)/dll-host.exe
+DLL_PLUGIN := $(BIN_DIR)/dll-plugin.dll
 
 HELLO_ALERT := $(BIN_DIR)/hello-alert.exe
 SINE_WAVE := $(BIN_DIR)/sine-wave.exe
@@ -79,7 +92,7 @@ TEST_OBJS := $(addprefix $(BUILD_DIR)/,test_main_win32.o test_runtime.o test_run
 	test_dispatch.o test_foundation.o test_win32_drawing.o test_image_drawing.o test_win32_window.o \
 	test_win32_controls.o test_win32_containers.o test_win32_samples.o test_affine_transform.o test_view_order.o \
 	test_app_modal.o test_url_session.o test_win32_files.o test_about_rtf.o test_win32_about.o \
-	test_key_events.o test_recycle.o test_stack_layout.o test_table_layout.o trash_mock.o)
+	test_key_events.o test_recycle.o test_stack_layout.o test_table_layout.o test_win32_dll.o trash_mock.o)
 TEST_TARGET := $(BIN_DIR)/apekitten-tests.exe
 # Where the tests write their pictures
 SHOTS_DIR ?= $(BUILD_DIR)
@@ -89,11 +102,13 @@ $(BUILD_DIR)/test_image_drawing.o $(BUILD_DIR)/test_affine_transform.o: OBJCFLAG
 DLLS := libdispatch.dll libBlocksRuntime.dll libz-1.dll libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll
 BIN_DLLS := $(addprefix $(BIN_DIR)/,$(DLLS))
 
-.PHONY: all test samples hello-alert sine-wave image-loader kitchen-sink clean
+.PHONY: all test dll samples hello-alert sine-wave image-loader kitchen-sink clean
 
-all: $(TEST_TARGET) $(SAMPLES)
+all: $(TEST_TARGET) $(SAMPLES) $(DLL_HOST) $(DLL_PLUGIN)
 
-# The sample programs: .exe files with the DLLs they need in $(BIN_DIR)
+dll: $(DLL)
+
+# The sample programs: .exe files with libapekitten.dll and the DLLs it needs in $(BIN_DIR)
 samples: $(SAMPLES)
 
 hello-alert: $(HELLO_ALERT)
@@ -122,6 +137,18 @@ $(BUILD_DIR)/%.o: %.S | $(BUILD_DIR)
 $(MANIFEST_OBJ): ApeKitten/AppKit/win32/app.rc ApeKitten/AppKit/win32/app.manifest | $(BUILD_DIR)
 	cd ApeKitten/AppKit/win32 && $(TOOLS)/bin/x86_64-w64-mingw32-windres app.rc $(abspath $@)
 
+$(DLL_MANIFEST_OBJ): ApeKitten/AppKit/win32/app_dll.rc ApeKitten/AppKit/win32/app.manifest | $(BUILD_DIR)
+	cd ApeKitten/AppKit/win32 && $(TOOLS)/bin/x86_64-w64-mingw32-windres app_dll.rc $(abspath $@)
+
+# Every symbol is exported. The class of constant strings also has to be exported by name as data: clang refers to it as
+# an imported one (__imp_).
+$(DLL): $(CORE_OBJS) $(APPKIT_OBJS) $(DLL_MANIFEST_OBJ) $(BIN_DLLS) | $(BIN_DIR)
+	$(CC) $(LDFLAGS) -shared $(CORE_OBJS) $(APPKIT_OBJS) $(DLL_MANIFEST_OBJ) $(LIBS) -Wl,--export-all-symbols \
+		-Xlinker '-Xlink=-export:$$_OBJC_CLASS_NSConstantString,data' -Wl,--out-implib,$(IMPLIB) -o $@
+
+# (written by the link of the DLL)
+$(IMPLIB): $(DLL) ;
+
 # The test program has tests/win32/trash_mock.cpp in the place of CRShellTrashSystem.o, so that no test can recycle
 # anything
 TEST_APPKIT_OBJS := $(filter-out $(BUILD_DIR)/CRShellTrashSystem.o,$(APPKIT_OBJS))
@@ -135,9 +162,15 @@ $(BUILD_DIR)/%-main.o: examples/%/main.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
 # -mwindows: no console window
-$(SAMPLES): $(BIN_DIR)/%.exe: $(BUILD_DIR)/%-main.o $(CORE_OBJS) $(APPKIT_OBJS) $(MANIFEST_OBJ) $(BIN_DLLS) \
-		| $(BIN_DIR)
-	$(CC) $(LDFLAGS) -mwindows $(CORE_OBJS) $(APPKIT_OBJS) $< $(MANIFEST_OBJ) $(LIBS) -o $@
+$(SAMPLES): $(BIN_DIR)/%.exe: $(BUILD_DIR)/%-main.o $(MANIFEST_OBJ) $(IMPLIB) $(DLL) | $(BIN_DIR)
+	$(CC) $(LDFLAGS) -mwindows $< $(MANIFEST_OBJ) $(CLIENT_LIBS) -o $@
+
+# The host links nothing of ApeKitten and has no manifest
+$(DLL_HOST): tests/win32/dll_host.c | $(BIN_DIR)
+	$(CC) -g -O1 -Wall -Wextra -DUNICODE -D_UNICODE $< -o $@ -luser32
+
+$(DLL_PLUGIN): $(BUILD_DIR)/dll_plugin.o $(IMPLIB) $(DLL) | $(BIN_DIR)
+	$(CC) $(LDFLAGS) -shared $< $(CLIENT_LIBS) -o $@
 
 # The sample tests load it into a sample program to take a picture of its window
 $(CAPTURE_DLL): tests/win32/capture_window.c | $(BIN_DIR)
@@ -145,7 +178,7 @@ $(CAPTURE_DLL): tests/win32/capture_window.c | $(BIN_DIR)
 
 # winedbg off: a crash ends the program instead of waiting for a debugger (the test program also catches crashes and
 # hangs itself, tests/test_main_win32.m). The pictures: what the backend draws, and the windows of the window tests.
-test: $(TEST_TARGET) $(SAMPLES) $(CAPTURE_DLL)
+test: $(TEST_TARGET) $(SAMPLES) $(CAPTURE_DLL) $(DLL_HOST) $(DLL_PLUGIN)
 	mkdir -p $(SHOTS_DIR) $(if $(WINE_HOME),"$(WINE_HOME)")
 	WINEDEBUG=-all WINEDLLOVERRIDES='winedbg.exe,mscoree,mshtml,winemenubuilder.exe=d' \
 		$(if $(WINE_HOME),HOME="$(WINE_HOME)") $(if $(WINEPREFIX),WINEPREFIX="$(WINEPREFIX)") \

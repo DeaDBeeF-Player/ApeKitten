@@ -122,6 +122,11 @@ const char *sel_getName(SEL sel) {
     return sel ? (const char *)sel : "";
 }
 
+/* (selectors are uniqued here: one name is one pointer) */
+BOOL sel_isEqual(SEL lhs, SEL rhs) {
+    return lhs == rhs;
+}
+
 /* --- The method cache: one global table, direct mapped, filled with g_rt_lock held, read without any lock --- */
 
 #define CACHE_SIZE 8192

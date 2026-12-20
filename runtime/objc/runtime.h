@@ -27,6 +27,9 @@ BOOL class_addMethod(Class cls, SEL name, IMP imp, const char *types);
 const char *class_getMethodTypeEncoding(Class cls, SEL sel);
 const char *sel_getName(SEL sel);
 SEL sel_registerName(const char *name);
+/* Whether two selectors have the same name. Compare selectors with this, not with ==: @selector and
+ * sel_registerName do not give the same pointer, nor does @selector in two modules (DLLs) of a program. */
+BOOL sel_isEqual(SEL lhs, SEL rhs);
 const char *class_getName(Class cls);
 BOOL class_respondsToSelector(Class cls, SEL sel);
 IMP class_getMethodImplementation(Class cls, SEL sel);

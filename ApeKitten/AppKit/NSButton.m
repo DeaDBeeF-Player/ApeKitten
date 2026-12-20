@@ -6,6 +6,7 @@
 /* NSButton: push buttons, check boxes, radio buttons */
 
 #import "_CRControls.h"
+#import <objc/runtime.h>
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
    (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
@@ -105,7 +106,7 @@
         for (NSView *o in _superview->_subviews) {
             if (o == self || ![o isKindOfClass:[NSButton class]]) continue;
             NSButton *b = (NSButton *)o;
-            if (b->_isRadio && b->_peer && b.action == self.action && b.target == self.target) {
+            if (b->_isRadio && b->_peer && sel_isEqual(b.action, self.action) && b.target == self.target) {
                 leader = b;
                 break;
             }

@@ -28,6 +28,7 @@ BOOL class_addMethod(Class cls, SEL name, IMP imp, const char *types);
 const char *class_getMethodTypeEncoding(Class cls, SEL sel);
 const char *sel_getName(SEL sel);
 SEL sel_registerName(const char *name);
+BOOL sel_isEqual(SEL lhs, SEL rhs);
 const char *class_getName(Class cls);
 BOOL class_respondsToSelector(Class cls, SEL sel);
 IMP class_getMethodImplementation(Class cls, SEL sel);

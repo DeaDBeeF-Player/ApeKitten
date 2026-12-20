@@ -21,6 +21,7 @@ static void add_item(IShellItem *item, void (*add)(const wchar_t *path, void *da
 
 int _cr_shell_file_dialog(void *owner, int save, int folders, int multiple, const wchar_t *title, const wchar_t *name,
                           void (*add)(const wchar_t *path, void *data), void *data) {
+    CR_ACTCTX_SCOPE;
     IFileDialog *dialog = NULL;
     HRESULT hr = CoCreateInstance(save ? CLSID_FileSaveDialog : CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER,
                                   IID_IFileDialog, (void **)&dialog);

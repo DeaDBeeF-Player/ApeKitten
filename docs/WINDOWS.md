@@ -16,6 +16,7 @@ Linux without Docker. Libraries come from [MSYS2](https://www.msys2.org) ucrt64 
 ```sh
 scripts/setup-windows-cross.sh          # once: the toolchain and libraries, into windows-cross/
 make -f Makefile.windows test           # build and run the tests under wine (WINE=... to choose it)
+make -f Makefile.windows dll            # libapekitten.dll and its import library
 make -f Makefile.windows samples        # the examples, into build/windows/bin
 ```
 
@@ -32,6 +33,44 @@ No file dialog is pictured, since it shows the folders of the machine. Under Win
 DLL which the test loads into it (`tests/win32/capture_window.c`). The tests show some windows briefly.
 `image-loader` is tested with an HTTP server which the test runs on the local machine;
 `CR_TEST_IMAGE_URL=https://...` also loads a picture from the network.
+
+## libapekitten.dll
+
+The runtime, Foundation and AppKit are one DLL, `build/windows/bin/libapekitten.dll`, with the import library
+`build/windows/libapekitten.dll.a`. The samples link against it. A program, or a plugin DLL of a program which knows
+nothing of ApeKitten, compiles its Objective-C with the flags of `OBJCFLAGS` in `Makefile.windows` and links the import
+library (`CLIENT_LIBS`); the DLL and those next to it in `build/windows/bin` go where Windows finds them, for example
+next to the `.exe`. There is one runtime in a process only this way: do not also link the object files statically into
+a module of the same program. Every symbol is exported (about 5500; a DLL can have 65535).
+
+Rules:
+
+- Load the first module which uses the DLL **on the UI thread**. The thread which loads libdispatch is that of its
+  main queue.
+- Load such a module while **no other thread runs Objective-C code**.
+- A module (EXE or DLL) with Objective-C in it is **never unmapped**: the runtime pins it when it registers, as dylibs
+  stay loaded on macOS. `FreeLibrary` succeeds and does nothing; loading it again gives the same module, with its
+  static variables as they were, and `+load` does not run again. A plugin has to stop its own timers, observers and
+  threads itself.
+- `@selector(x)` of one module is **not equal** (`==`) to `@selector(x)` of another, nor to `sel_registerName("x")` or
+  `NSSelectorFromString`. Compare selectors with `sel_isEqual` (`<objc/runtime.h>`), in the DLL's code too.
+
+### Manifest and DPI
+
+- The controls and dialogs have the look of common controls 6 even when the `.exe` has no manifest: the DLL carries
+  one (`app_dll.rc`) and makes it the activation context around the calls which need it (`CR_ACTCTX_SCOPE`,
+  `CRActCtx.m`). New code which creates a system control or opens a system dialog has to do the same.
+- **DPI awareness cannot come from a DLL.** The `.exe` has to declare per monitor awareness, version 2, in its manifest
+  (`ApeKitten/AppKit/win32/app.manifest`; a program which links the DLL can take `app.rc` as the samples do), or call
+  `SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)` before it makes a window. The DLL does
+  not call it, since it changes the whole process. Without it Windows scales the windows as pictures.
+
+### Test
+
+`make -f Makefile.windows test` builds `dll-host.exe`, a plain C program without a manifest which links nothing of
+ApeKitten, and `dll-plugin.dll` (`tests/win32/`), and runs the host from `test_dll_plugin_in_a_plain_host`: the plugin
+subclasses a class of the DLL, adds a category, passes selectors to the DLL, shows a button and an alert, and is
+unloaded and loaded again.
 
 ## Wine
 
@@ -65,7 +104,7 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
   buffer (a DIB), which `WM_PAINT` copies to the screen. Native controls are child windows.
 - Frames are in points; a point is `GetDpiForWindow / 96` pixels. The program is per monitor DPI aware (version 2),
   declared in `app.manifest`, which also asks for version 6 of the common controls. Every program has to link
-  `app.rc` (`MANIFEST_OBJ` in the makefile).
+  `app.rc` (`MANIFEST_OBJ` in the makefile); see "Manifest and DPI" above for a host which cannot.
 - Layout runs from a posted message, and before anything which needs it (painting, hit testing).
 - Input goes through the same dispatch as on Linux. A primary click gives the focus to a view which accepts it, and
   Tab moves it.

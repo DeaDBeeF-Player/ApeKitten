@@ -207,7 +207,8 @@ static void test_check_box_and_radio_buttons(void) {
     NSButton *check = [NSButton checkboxWithTitle:@"Repeat" target:target action:@selector(act:)];
     place(window, check, 10, 70, 100, 20);
     NSButton *first = [NSButton radioButtonWithTitle:@"One" target:target action:@selector(act:)];
-    NSButton *second = [NSButton radioButtonWithTitle:@"Two" target:target action:@selector(act:)];
+    /* (the same action made at run time: another pointer, the same group) */
+    NSButton *second = [NSButton radioButtonWithTitle:@"Two" target:target action:NSSelectorFromString(@"act:")];
     place(window, first, 10, 40, 100, 20);
     place(window, second, 10, 10, 100, 20);
     pump();

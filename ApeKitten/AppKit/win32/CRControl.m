@@ -888,6 +888,7 @@ void _crb_segment_set_tooltip(CRViewPeer peer, NSInteger segment, NSString *tool
     if (s->tooltip) DestroyWindow(s->tooltip);
     s->tooltip = NULL;
     if (!toolTip.length) return;
+    CR_ACTCTX_SCOPE;
     s->tooltip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL, WS_POPUP | TTS_ALWAYSTIP, 0, 0, 0, 0, NULL,
                                  NULL, GetModuleHandleW(NULL), NULL);
     if (!s->tooltip) return;
@@ -945,6 +946,7 @@ void _crb_segment_set_enabled(CRViewPeer peer, NSInteger segment, BOOL enabled) 
     choose.rgbResult = RGB((int)(r * 255 + 0.5), (int)(g * 255 + 0.5), (int)(b * 255 + 0.5));
     choose.lpCustColors = custom;
     choose.Flags = CC_RGBINIT | CC_FULLOPEN;
+    CR_ACTCTX_SCOPE;
     if (!ChooseColorW(&choose)) return;
     r = GetRValue(choose.rgbResult) / 255.0;
     g = GetGValue(choose.rgbResult) / 255.0;

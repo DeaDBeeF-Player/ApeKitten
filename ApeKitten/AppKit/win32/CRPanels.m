@@ -95,6 +95,7 @@ void _crb_panel_show_color_dialog(double red, double green, double blue, double 
         choose.lpCustColors = custom;
         choose.Flags = CC_RGBINIT | CC_FULLOPEN;
         g_dialogOpen = YES;
+        CR_ACTCTX_SCOPE;
         WINBOOL ok = ChooseColorW(&choose);
         g_dialogOpen = NO;
         asked = NO;

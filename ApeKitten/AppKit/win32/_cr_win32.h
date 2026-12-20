@@ -105,6 +105,21 @@ void _cr_gp_text_draw(struct _CRTextLayout *layout, struct CGContext *c, const d
 void _cr_gp_text_release(struct _CRTextLayout *layout);
 void _cr_gp_font_families(void (*add)(const char *name, void *data), void *data);
 
+/* --- The activation context of the DLL (CRActCtx.m) --- */
+
+typedef struct {
+    uintptr_t cookie;
+    int active;
+} _CRActCtxScope;
+
+_CRActCtxScope _cr_actctx_enter(void);
+void _cr_actctx_leave(_CRActCtxScope *scope);
+
+/* From here to the end of the block the system's controls and dialogs are those of common controls 6, whatever the
+   manifest of the EXE says. Put it where a control or a dialog of the system is made. */
+#define CR_ACTCTX_SCOPE \
+    __attribute__((cleanup(_cr_actctx_leave))) _CRActCtxScope _cr_actctx = _cr_actctx_enter()
+
 /* --- The file dialog (CRShellDialogs.cpp) --- */
 
 /* owner: an HWND or NULL; title and name (the suggested one, save only) may be NULL. add is called with the path of

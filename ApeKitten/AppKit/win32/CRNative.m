@@ -97,6 +97,7 @@ static LRESULT CALLBACK _cr_native_proc(HWND hwnd, UINT message, WPARAM wparam, 
 /* --- Life --- */
 
 void _cr_win32_native_create(_CRWin32Control *peer, const WCHAR *windowClass, DWORD style, DWORD exStyle) {
+    CR_ACTCTX_SCOPE;
     peer->hwnd = CreateWindowExW(exStyle, windowClass, L"", style | WS_CHILD | WS_CLIPSIBLINGS, 0, 0, 10, 10,
                                  _cr_parking(), NULL, GetModuleHandleW(NULL), NULL);
     if (!peer->hwnd) return;

@@ -333,10 +333,19 @@ static void resolve_class(struct objc_class *cls) {
     pthread_mutex_unlock(&g_runtime_lock);
 }
 
+#ifdef _WIN32
+/* objc_pin_win32.c */
+extern void _cr_objc_pin_module(const void *address);
+#endif
+
 void __objc_load(struct objc_init_struct *init) {
     if (!init) {
         return;
     }
+#ifdef _WIN32
+    /* init is in the data of the module which registers: FreeLibrary must not unmap what is about to be kept */
+    _cr_objc_pin_module(init);
+#endif
     pthread_mutex_lock(&g_runtime_lock);
     for (struct objc_class **p = init->classes_start; p < init->classes_stop; p++) {
         if (*p) {
@@ -902,6 +911,13 @@ Class object_getClass(id obj) {
 
 const char *sel_getName(SEL sel) {
     return (sel && sel->name) ? sel->name : "";
+}
+
+BOOL sel_isEqual(SEL lhs, SEL rhs) {
+    if (lhs == rhs) {
+        return YES;
+    }
+    return lhs && rhs && lhs->name && rhs->name && strcmp(lhs->name, rhs->name) == 0;
 }
 
 /* --- Dynamic selector interning --- */

@@ -1,0 +1,8 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/* The manifest of libapekitten.dll. 2: the manifest of a DLL (CRActCtx.m); 24: RT_MANIFEST. Its DPI awareness counts
+   in an EXE only. */
+2 24 "app.manifest"

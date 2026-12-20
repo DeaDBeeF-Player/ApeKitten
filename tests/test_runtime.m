@@ -4,6 +4,7 @@
  */
 
 #import <Foundation/Foundation.h>
+#import <objc/runtime.h>
 #import "test_harness.h"
 
 typedef struct {
@@ -303,7 +304,17 @@ static void test_runtime_synchronized_and_fast_enum(void) {
     ASSERT_EQ(totalLen, 5 + 4 + 5);
 }
 
+static void test_runtime_sel_is_equal(void) {
+    ASSERT_TRUE(sel_isEqual(@selector(compute:), sel_registerName("compute:")));
+    ASSERT_TRUE(sel_isEqual(@selector(compute:), @selector(compute:)));
+    ASSERT_TRUE(!sel_isEqual(@selector(compute:), @selector(baseValue)));
+    ASSERT_TRUE(!sel_isEqual(@selector(compute:), NULL));
+    ASSERT_TRUE(!sel_isEqual(NULL, @selector(compute:)));
+    ASSERT_TRUE(sel_isEqual(NULL, NULL));
+}
+
 void run_runtime_tests(void) {
+    RUN_TEST(test_runtime_sel_is_equal);
     RUN_TEST(test_runtime_nil_messaging);
     RUN_TEST(test_runtime_inheritance_and_super);
     RUN_TEST(test_runtime_msgsend_args_and_returns);
