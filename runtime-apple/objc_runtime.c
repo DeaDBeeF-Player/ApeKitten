@@ -599,6 +599,20 @@ void _objc_map_images(const struct objc_image_ranges *r) {
 
 /* --- +initialize --- */
 
+/* The classes whose +initialize is running, and on which thread. The entries are on the stacks of those threads. */
+struct initializing_class {
+    Class cls;
+    pthread_t thread;
+    struct initializing_class *next;
+};
+
+static pthread_mutex_t g_initialize_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_initialize_done = PTHREAD_COND_INITIALIZER;
+static struct initializing_class *g_initializing = NULL;
+
+/* Runs +initialize, of the superclasses first, or waits for the thread which is running it (a message to a class
+ * which is not initialized yet must not go on before +initialize is done). A message which the +initialize of a class
+ * sends to that class goes on, on its own thread. */
 static void ensure_initialized(Class cls) {
     class_rw_t *rw = rw_of(cls);
     if (!rw || (__atomic_load_n(&rw->flags, __ATOMIC_ACQUIRE) & (RW_META | RW_INITIALIZED))) {
@@ -607,27 +621,51 @@ static void ensure_initialized(Class cls) {
     if (super_of(cls)) {
         ensure_initialized(super_of(cls));
     }
-    pthread_mutex_lock(&g_rt_lock);
-    int mine = !(rw->flags & RW_INITIALIZED);
-    if (mine) {
-        /* before the call, so that a message sent from +initialize does not start it again */
-        __atomic_fetch_or(&rw->flags, RW_INITIALIZED, __ATOMIC_RELEASE);
-        class_rw_t *mrw = cls->isa ? rw_of(cls->isa) : NULL;
-        if (mrw) {
-            __atomic_fetch_or(&mrw->flags, RW_INITIALIZED, __ATOMIC_RELEASE);
+    pthread_mutex_lock(&g_initialize_lock);
+    for (;;) {
+        if (__atomic_load_n(&rw->flags, __ATOMIC_ACQUIRE) & RW_INITIALIZED) {
+            pthread_mutex_unlock(&g_initialize_lock);
+            return;
         }
+        struct initializing_class *running = g_initializing;
+        while (running && running->cls != cls) {
+            running = running->next;
+        }
+        if (!running) {
+            break;
+        }
+        if (pthread_equal(running->thread, pthread_self())) {
+            pthread_mutex_unlock(&g_initialize_lock);
+            return;
+        }
+        pthread_cond_wait(&g_initialize_done, &g_initialize_lock);
     }
-    pthread_mutex_unlock(&g_rt_lock);
-    if (mine) {
-        if (!g_sel_initialize) {
-            g_sel_initialize = sel_intern("initialize", 0);
-        }
-        /* the +initialize which the class itself defines, not an inherited one */
-        IMP imp = own_method_imp(cls->isa, g_sel_initialize);
-        if (imp) {
-            ((void (*)(id, SEL))(void *)imp)((id)cls, g_sel_initialize);
-        }
+    struct initializing_class entry = { cls, pthread_self(), g_initializing };
+    g_initializing = &entry;
+    pthread_mutex_unlock(&g_initialize_lock);
+
+    if (!g_sel_initialize) {
+        g_sel_initialize = sel_intern("initialize", 0);
     }
+    /* the +initialize which the class itself defines, not an inherited one */
+    IMP imp = own_method_imp(cls->isa, g_sel_initialize);
+    if (imp) {
+        ((void (*)(id, SEL))(void *)imp)((id)cls, g_sel_initialize);
+    }
+
+    pthread_mutex_lock(&g_initialize_lock);
+    struct initializing_class **link = &g_initializing;
+    while (*link != &entry) {
+        link = &(*link)->next;
+    }
+    *link = entry.next;
+    __atomic_fetch_or(&rw->flags, RW_INITIALIZED, __ATOMIC_RELEASE);
+    class_rw_t *mrw = cls->isa ? rw_of(cls->isa) : NULL;
+    if (mrw) {
+        __atomic_fetch_or(&mrw->flags, RW_INITIALIZED, __ATOMIC_RELEASE);
+    }
+    pthread_cond_broadcast(&g_initialize_done);
+    pthread_mutex_unlock(&g_initialize_lock);
 }
 
 /* --- Dispatch --- */
