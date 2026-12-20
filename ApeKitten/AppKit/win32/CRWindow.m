@@ -204,7 +204,11 @@ static void _cr_window_blit(_CRWin32Window *w) {
 /* --- Focus and cursor --- */
 
 void _cr_win32_window_set_focus(_CRWin32Window *w, _CRWin32View *v) {
-    if (w->focus == v) return;
+    if (w->focus == v) {
+        /* a control chosen before it was in the window could not take the keyboard then */
+        if (v && v->hwnd && w->active && GetFocus() != v->hwnd && IsChild(w->hwnd, v->hwnd)) SetFocus(v->hwnd);
+        return;
+    }
     w->focus = v;
     if (v && v->hwnd) {
         if (w->active) SetFocus(v->hwnd);

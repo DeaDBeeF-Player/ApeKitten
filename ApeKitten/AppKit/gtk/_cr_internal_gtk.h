@@ -29,6 +29,8 @@ extern GtkWidget *_cr_image_widget_for_nsimage(NSImage *image, int pixelSize);
 extern GtkWidget *_cr_trimmed_image_widget_for_nsimage(NSImage *image, int size, NSColor *tint);
 extern void _CRDisconnectWidgetSignals(GtkWidget *widget, gpointer data);
 extern void _CRDisconnectWidgetTreeSignals(GtkWidget *widget, gpointer data);
+/* Gives a table's peer the keyboard focus (on a row of it); NO if the widget is not one (gtk/CRTable.m) */
+extern BOOL _CRTableGrabFocus(GtkWidget *widget);
 
 /* -[NSWorkspace activateFileViewerSelectingURLs:] (gtk/CRWorkspace.m): shows the items in the file manager.
    `call` asks the file manager for it (the D-Bus call org.freedesktop.FileManager1.ShowItems when nil) with the URIs of

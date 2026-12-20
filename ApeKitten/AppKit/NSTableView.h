@@ -73,6 +73,7 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
 @protocol NSTableViewDelegate <NSObject>
 @optional
 - (nullable NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(nullable NSTableColumn *)tableColumn row:(NSInteger)row;
+- (CGFloat)tableView:(NSTableView *)tableView heightOfRow:(NSInteger)row;
 - (void)tableViewSelectionDidChange:(NSNotification *)notification;
 @end
 
@@ -110,6 +111,13 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
 
 - (void)addTableColumn:(NSTableColumn *)tableColumn;
 - (void)removeTableColumn:(NSTableColumn *)tableColumn;
+/* Gives the last column what the other ones leave of the visible width */
+- (void)sizeLastColumnToFit;
+/* A cell's frame in the table's coordinates */
+- (NSRect)frameOfCellAtColumn:(NSInteger)column row:(NSInteger)row;
+/* The cell view of the delegate, nil if there is none (all rows have their views from -reloadData on) */
+- (nullable __kindof NSView *)viewAtColumn:(NSInteger)column row:(NSInteger)row makeIfNecessary:(BOOL)makeIfNecessary NS_SWIFT_NAME(view(atColumn:row:makeIfNecessary:));
+- (void)noteHeightOfRowsWithIndexesChanged:(NSIndexSet *)indexSet;
 - (void)reloadData;
 - (void)reloadDataForRowIndexes:(NSIndexSet *)rowIndexes columnIndexes:(NSIndexSet *)columnIndexes;
 - (void)beginUpdates;

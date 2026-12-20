@@ -128,7 +128,9 @@ typedef NS_ENUM(NSUInteger, NSTableViewColumnAutoresizingStyle) {
 typedef NS_ENUM(NSInteger, NSTableViewStyle) {
     NSTableViewStyleAutomatic = 0,
     NSTableViewStyleFullWidth = 1,
-    NSTableViewStyleInset = 2
+    NSTableViewStyleInset = 2,
+    NSTableViewStyleSourceList = 3,
+    NSTableViewStylePlain = 4
 } NS_SWIFT_NAME(NSTableView.Style);
 
 typedef NS_OPTIONS(NSUInteger, NSTableViewAnimationOptions) {
@@ -469,8 +471,6 @@ extern NSString *const NSControlTextDidEndEditingNotification NS_SWIFT_NAME(NSCo
 @property (nonatomic, assign, getter=isSelected) BOOL selected;
 @property (nonatomic, assign, getter=isEmphasized) BOOL emphasized;
 - (nullable id)viewAtColumn:(NSInteger)column;
-/* ApeKitten: the cell view of the row's first column (the tables keep no other row objects) */
-@property (nonatomic, strong) NSView *_firstCellView;
 @end
 
 typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {

@@ -392,8 +392,8 @@ static void test_table_selection(void) {
     SendMessageW(header, HDM_GETITEMRECT, 0, (LPARAM)&first);
     SendMessageW(header, HDM_GETITEMRECT, 1, (LPARAM)&second);
     double scale = window.backingScaleFactor;
-    ASSERT_EQ(first.right, (int)(100 * scale));
-    ASSERT_EQ(second.right, (int)(300 * scale)); /* the last column fills the table */
+    ASSERT_EQ(first.right, (int)(125 * scale)); /* the margin and the column, half way into the space after it */
+    ASSERT_EQ(second.right, (int)(300 * scale)); /* the last item reaches the edge */
 
     NSPoint at = row_middle(table, 2);
     click_at(hwnd, at.x, at.y);
@@ -461,17 +461,22 @@ static void test_table_cell_views(void) {
     NSTableView *table = new_table(owner, window, &scroll);
     _CRWin32View *list = peer_of(table);
     ASSERT_EQ(_crb_table_row_count([table _peer]), 3);
-    ASSERT_EQ(_crb_table_cell_count([table _peer], 0), 2);
-    /* the rows come before the header: the second one, its second cell, the picture and the text of it */
-    _CRWin32View *row = list->children[1], *cell = row->children[1];
-    ASSERT_EQ(cell->children.count, 2);
-    ASSERT_TRUE(cell->x >= 100);
-    _CRWin32View *image = cell->children[0], *label = cell->children[1];
+    /* the rows come before the header; each shows its row view, which holds the cells where AppKit puts them */
+    _CRWin32View *row = list->children[1];
+    NSTableRowView *rowView = [table rowViewAtRow:1 makeIfNecessary:YES];
+    ASSERT_EQ(row->children.count, 1);
+    ASSERT_TRUE(row->children[0] == peer_of(rowView));
+    NSTableCellView *cell = [table viewAtColumn:1 row:1 makeIfNecessary:NO];
+    ASSERT_EQ(peer_of(cell)->x, 133); /* the margin, the first column and the space between */
+    ASSERT_EQ(peer_of(cell)->width, 100);
+    ASSERT_EQ(peer_of(cell)->height, 24);
+    /* the views in a cell are where their frames say */
+    _CRWin32View *image = peer_of(cell.imageView), *label = peer_of(cell.textField);
+    ASSERT_EQ(image->x, 0);
     ASSERT_EQ(image->width, 18);
     ASSERT_EQ(image->height, 18);
-    ASSERT_TRUE(label->x >= 18 && label->width > 100 && label->height > 0);
+    ASSERT_EQ(label->x, 0);
     ASSERT_EQ(_crb_table_row_for_view([table _peer], (__bridge CRViewPeer)label), 1);
-    NSTableRowView *rowView = [table rowViewAtRow:1 makeIfNecessary:YES];
     ASSERT_EQ([table rowForView:[rowView viewAtColumn:0]], 1);
     [window close];
 }

@@ -6,7 +6,8 @@
 /*
  * The header of a table has a thin vertical line between adjacent column titles (AppKit draws one between the header
  * cells): none after the last shown column, none in a table of one column, none for a hidden column, and it follows
- * a resized, hidden or re-added column; light and dark. Checked with the pixels of the rendered header strip.
+ * a resized, hidden or re-added column; light and dark. Checked with the pixels of the rendered header strip. Also
+ * the colour of the selection with and without the keyboard focus.
  * Suite "tableheadersep" (--suite=tableheadersep).
  */
 #import <Cocoa/Cocoa.h>
@@ -114,7 +115,10 @@ static NSTableView *make_table(int columns, NSWindow **window) {
     return tv;
 }
 
-static GtkWidget *header_of(NSTableView *tv) { return _cr_gtk_first_child([tv _gtkWidget]); }
+/* the titles lie over a spacer of the header's height */
+static GtkWidget *header_of(NSTableView *tv) {
+    return _cr_gtk_next_sibling(_cr_gtk_first_child(_cr_gtk_first_child([tv _gtkWidget])));
+}
 
 /* Whether the strip has a line just inside the right edge of the n-th title: a pixel there that differs from the
    background of the strip (taken from the same row, inside the title's empty right part), checked in the upper part of
@@ -239,7 +243,48 @@ static void test_table_header_of_an_outline_view_has_lines(void) {
     [win close];
 }
 
+/* how far from grey a pixel is */
+static int chroma(unsigned p) {
+    int r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255;
+    return MAX(r, MAX(g, b)) - MIN(r, MIN(g, b));
+}
+
+/* A pixel of the selected row, right of its text */
+static unsigned selected_row_pixel(NSTableView *tv) {
+    Render r = render_widget([tv _gtkWidget]);
+    int y = (int)NSMidY([tv frameOfCellAtColumn:0 row:0]);
+    unsigned pixel = y < r.height ? r.pixels[y * r.width + r.width - 40] : 0;
+    free(r.pixels);
+    return pixel;
+}
+
+/* The selection has the accent colour only while the table is the first responder, else it is grey (as AppKit's) */
+static void test_table_selection_is_grey_without_focus(void) {
+    NSWindow *win = nil;
+    NSTableView *tv = make_table(1, &win);
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 700, 240)];
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 200, 200, 24)];
+    tv.headerView = nil;
+    tv.frame = NSMakeRect(0, 0, 700, 200);
+    [content addSubview:tv];
+    [content addSubview:field];
+    win.contentView = content;
+    pump(60);
+    [tv selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+    [win makeFirstResponder:tv];
+    pump(60);
+    unsigned focused = selected_row_pixel(tv);
+    [win makeFirstResponder:field];
+    pump(600); /* the theme fades from one colour to the other */
+    unsigned unfocused = selected_row_pixel(tv);
+    ASSERT_TRUE(chroma(focused) > 60);
+    ASSERT_TRUE(chroma(unfocused) < 20);
+    ASSERT_TRUE(lum(unfocused) < 0.95); /* still marked */
+    [win close];
+}
+
 void run_table_header_sep_tests(void) {
+    RUN_TEST(test_table_selection_is_grey_without_focus);
     RUN_TEST(test_table_header_has_lines_between_columns_in_light);
     RUN_TEST(test_table_header_has_lines_between_columns_in_dark);
     RUN_TEST(test_table_header_of_one_column_has_no_line);

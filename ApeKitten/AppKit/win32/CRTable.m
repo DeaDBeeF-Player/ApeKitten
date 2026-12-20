@@ -20,90 +20,14 @@
 #include <math.h>
 #include <stdlib.h>
 
-#define CR_ROW_MINIMUM 24
-#define CR_ROW_PADDING 3  /* above and below the cells */
-#define CR_CELL_PADDING 6 /* left and right of a cell, as the titles of the header are indented */
-#define CR_CELL_SPACING 6 /* between the picture and the text of a cell view */
-#define CR_INDENT_ARROW 14
+#define CR_HEADER_HEIGHT 28 /* as AppKit's */
 
 /* The scroll view's peer (CRContainer.m) is found by this */
 @protocol _CRWin32Scrolling
 - (void)scrollToX:(double)ox y:(double)oy;
 @end
 
-/* --- The peer of an NSTableCellView --- */
-
-@interface _CRWin32CellView : _CRWin32View {
-@public
-    NSMutableArray<NSView *> *kept;       /* the views of the children, which nothing else may hold */
-    NSMutableArray<NSValue *> *imageSizes; /* of each child; (-1, -1): not an image */
-}
-@end
-
-static int _cr_natural(_CRWin32View *v, BOOL vertical) {
-    int natural = 0;
-    _crb_view_measure((__bridge CRViewPeer)v, vertical, -1, NULL, &natural);
-    return natural;
-}
-
-@implementation _CRWin32CellView
-
-- (instancetype)init {
-    self = [super init];
-    if (self) {
-        kept = [NSMutableArray array];
-        imageSizes = [NSMutableArray array];
-    }
-    return self;
-}
-
-- (void)measureVertical:(BOOL)vertical forSize:(int)forSize minimum:(int *)minimum natural:(int *)natural {
-    (void)forSize;
-    int result = 0;
-    for (NSUInteger i = 0; i < children.count; i++) {
-        NSSize image = imageSizes[i].sizeValue;
-        int size = image.width > 0 && image.height > 0 ? (int)(vertical ? image.height : image.width)
-                                                       : _cr_natural(children[i], vertical);
-        if (vertical) {
-            if (size > result) result = size;
-        } else {
-            result += size + (i ? CR_CELL_SPACING : 0);
-        }
-    }
-    *minimum = vertical ? result : 0;
-    *natural = result;
-}
-
-/* A picture keeps its size, one without a size fills the cell; a text takes what is left */
-- (void)layoutNativeChildren {
-    if (view) _CRViewLayoutAllocate((__bridge NSView *)view, (__bridge CRViewPeer)self, width, height);
-    int at = 0;
-    for (NSUInteger i = 0; i < children.count; i++) {
-        _CRWin32View *child = children[i];
-        NSSize image = imageSizes[i].sizeValue;
-        int w, h;
-        if (image.width > 0 && image.height > 0) {
-            w = (int)image.width;
-            h = (int)image.height;
-        } else if (image.width == 0 || image.height == 0) {
-            w = width - at;
-            h = height;
-        } else {
-            w = width - at;
-            h = _cr_natural(child, YES);
-            if (h <= 0 || h > height) h = height;
-        }
-        child->x = at;
-        child->y = (height - h) / 2;
-        child->width = w > 0 ? w : 0;
-        child->height = h;
-        at += w + CR_CELL_SPACING;
-    }
-}
-
-@end
-
-/* --- Rows --- */
+/* --- Rows: each shows its row view, which places the cells --- */
 
 @class _CRWin32Table;
 
@@ -111,9 +35,8 @@ static int _cr_natural(_CRWin32View *v, BOOL vertical) {
 @public
     __unsafe_unretained _CRWin32Table *table;
     NSInteger index;
-    NSMutableArray<NSNumber *> *columns; /* the column of each child */
-    NSMutableArray<NSView *> *kept;      /* the cell views */
-    CGFloat indent, wantedHeight;
+    NSView *kept; /* the row view */
+    CGFloat indent;
     BOOL group, expandable, expanded, outline;
 }
 @end
@@ -131,42 +54,27 @@ static int _cr_natural(_CRWin32View *v, BOOL vertical) {
     _CRWin32Header *header;
     CRTableColumnLayout *columns;
     NSUInteger columnCount;
+    CRTableGeometry geometry;
     NSMutableIndexSet *selection;
     BOOL multiple, striped, outline;
     NSInteger cursor; /* the row the keys move from */
 }
 - (int)headerHeight;
-- (NSRect)columnFrame:(NSUInteger)column;
+- (void)placeRows;
 @end
 
 @implementation _CRWin32Row
 
-- (instancetype)init {
-    self = [super init];
-    if (self) {
-        columns = [NSMutableArray array];
-        kept = [NSMutableArray array];
-    }
-    return self;
-}
-
 - (int)arrowLeft {
-    return (int)indent + CR_CELL_PADDING;
+    return (int)indent;
 }
 
 - (void)layoutNativeChildren {
-    for (NSUInteger i = 0; i < children.count; i++) {
-        _CRWin32View *cell = children[i];
-        NSUInteger column = columns[i].unsignedIntegerValue;
-        NSRect frame = [table columnFrame:column];
-        int left = CR_CELL_PADDING, right = CR_CELL_PADDING;
-        if (outline && i == 0 && !group) left += (int)indent + CR_INDENT_ARROW;
-        int w = (int)frame.size.width - left - right;
-        cell->visible = frame.size.width > 0;
-        cell->x = (int)frame.origin.x + left;
-        cell->y = CR_ROW_PADDING;
-        cell->width = w > 0 ? w : 0;
-        cell->height = height - 2 * CR_ROW_PADDING;
+    for (_CRWin32View *child in children) {
+        child->x = 0;
+        child->y = 0;
+        child->width = width;
+        child->height = height;
     }
 }
 
@@ -217,15 +125,27 @@ static int _cr_natural(_CRWin32View *v, BOOL vertical) {
     return NO;
 }
 
-/* The widths of the items follow the columns, in pixels of the window */
+/* The items lie over the columns, in pixels of the window. One ends where AppKit draws its line: half the space
+   between columns before the next one's cells; the first begins at the edge and the last ends there. */
 - (void)syncNativeAtScale:(double)scale x:(int)px y:(int)py shown:(BOOL)shown {
     [super syncNativeAtScale:scale x:px y:py shown:shown];
-    for (int i = 0; hwnd && table && i < items; i++) {
-        NSRect frame = [table columnFrame:(NSUInteger)i];
+    int last = -1;
+    for (int i = 0; table && i < items && (NSUInteger)i < table->columnCount; i++) {
+        if (!table->columns[i].hidden) last = i;
+    }
+    double left = 0;
+    for (int i = 0; hwnd && table && i < items && (NSUInteger)i < table->columnCount; i++) {
+        CRTableColumnLayout column = table->columns[i];
+        double right = left;
+        if (i == last) right = width;
+        else if (!column.hidden) {
+            right = column.x + column.width + table->geometry.spacing - floor(table->geometry.spacing / 2);
+        }
         HDITEMW item = { 0 };
         item.mask = HDI_WIDTH;
-        item.cxy = (int)((frame.origin.x + frame.size.width) * scale + 0.5) - (int)(frame.origin.x * scale + 0.5);
+        item.cxy = (int)(right * scale + 0.5) - (int)(left * scale + 0.5);
         SendMessageW(hwnd, HDM_SETITEMW, (WPARAM)i, (LPARAM)&item);
+        left = right;
     }
 }
 
@@ -255,23 +175,15 @@ static int _cr_natural(_CRWin32View *v, BOOL vertical) {
 }
 
 - (int)headerHeight {
-    if (!header->visible) return 0;
-    double line, ascent;
-    _cr_win32_font_metrics(header, &line, &ascent);
-    return (int)ceil(line) + 8;
+    return header->visible ? CR_HEADER_HEIGHT : 0;
 }
 
-/* Where a column is: x and width in points. A hidden one has no width; the one which fills reaches the right edge. */
-- (NSRect)columnFrame:(NSUInteger)column {
-    if (!columnCount) return NSMakeRect(0, 0, column ? 0 : width, 0);
-    CGFloat at = 0;
-    for (NSUInteger i = 0; i < columnCount && i < column; i++) {
-        if (!columns[i].hidden) at += columns[i].width;
+- (void)placeRows {
+    int at = [self headerHeight] + (int)geometry.top;
+    for (_CRWin32Row *row in rows) {
+        row->y = at;
+        at += row->height;
     }
-    if (column >= columnCount || columns[column].hidden) return NSMakeRect(at, 0, 0, 0);
-    CGFloat w = columns[column].width;
-    if (columns[column].fills && width - at > w) w = width - at;
-    return NSMakeRect(at, 0, w, 0);
 }
 
 - (void)measureVertical:(BOOL)vertical forSize:(int)forSize minimum:(int *)minimum natural:(int *)natural {
@@ -279,11 +191,9 @@ static int _cr_natural(_CRWin32View *v, BOOL vertical) {
     int size = 0;
     if (vertical) {
         _CRWin32Row *last = rows.lastObject;
-        size = last ? last->y + last->height : [self headerHeight];
+        size = last ? last->y + last->height + (int)geometry.bottom : [self headerHeight];
     } else {
-        for (NSUInteger i = 0; i < columnCount; i++) {
-            if (!columns[i].hidden) size += (int)columns[i].width;
-        }
+        size = (int)geometry.requestWidth;
     }
     *minimum = *natural = size;
 }
@@ -294,6 +204,8 @@ static int _cr_natural(_CRWin32View *v, BOOL vertical) {
     header->width = width;
     header->height = [self headerHeight];
     [self contentScrolled];
+    /* in a scroll view what can be seen is the clip, the table may be wider and scroll sideways */
+    [[self tableView] _peerVisibleWidthChanged:scrolledContent && parent ? parent->width : width];
 }
 
 - (void)contentScrolled {
@@ -333,6 +245,9 @@ static int _cr_natural(_CRWin32View *v, BOOL vertical) {
     if (index < 0 || (NSUInteger)index >= rows.count || !scrolledContent || !parent || !parent->parent) return;
     _CRWin32Row *row = rows[(NSUInteger)index];
     int top = row->y - [self headerHeight], bottom = row->y + row->height - parent->height;
+    /* the first and the last row take the table's margin with them, as AppKit does */
+    if (index == 0) top = 0;
+    if ((NSUInteger)index == rows.count - 1) bottom += (int)geometry.bottom;
     double offset = -y;
     if (offset > top) offset = top;
     else if (offset < bottom) offset = bottom;
@@ -366,8 +281,8 @@ static int _cr_natural(_CRWin32View *v, BOOL vertical) {
     NSInteger index = [self rowAt:py];
     if (index < 0) return;
     _CRWin32Row *row = rows[(NSUInteger)index];
-    if (outline && row->expandable && !row->group && button == CRButtonPrimary && px >= [row arrowLeft] - 2 &&
-        px < [row arrowLeft] + CR_INDENT_ARROW) {
+    if (outline && row->expandable && !row->group && button == CRButtonPrimary && px >= [row arrowLeft] - 4 &&
+        px < [row arrowLeft] + CR_TABLE_ARROW_WIDTH + 2) {
         [tv _peerDisclosureClickedForRow:index];
         return;
     }
@@ -456,18 +371,21 @@ BOOL _crb_table_has_list(CRViewPeer peer) {
 
 /* --- Columns and header --- */
 
-void _crb_table_set_columns(CRViewPeer peer, const CRTableColumnLayout *columns, NSUInteger count) {
+void _crb_table_set_columns(CRViewPeer peer, const CRTableColumnLayout *columns, NSUInteger count,
+                            CRTableGeometry geometry) {
     _CRWin32Table *t = _cr_table(peer);
     if (!t) return;
     free(t->columns);
     t->columns = count ? malloc(count * sizeof(*columns)) : NULL;
     for (NSUInteger i = 0; t->columns && i < count; i++) t->columns[i] = columns[i];
     t->columnCount = t->columns ? count : 0;
+    t->geometry = geometry;
 }
 
 void _crb_table_apply_columns(CRViewPeer peer) {
     _CRWin32Table *t = _cr_table(peer);
     if (!t) return;
+    [t placeRows];
     _cr_win32_schedule_layout(t);
     [t redraw];
 }
@@ -492,44 +410,20 @@ void _crb_table_set_header(CRViewPeer peer, NSArray<NSString *> *titles) {
     if (h->visible != show) {
         h->visible = show;
         if (!show) ShowWindow(h->hwnd, SW_HIDE);
-        /* the rows start below it */
-        int at = [t headerHeight];
-        for (_CRWin32Row *row in t->rows) {
-            row->y = at;
-            at += row->height;
-        }
+        [t placeRows]; /* they start below it */
     }
     _cr_win32_schedule_layout(t);
 }
 
 /* --- Rows --- */
 
-static void _cr_adopt_cell(_CRWin32Row *row, _CRWin32View *cell, NSUInteger column) {
-    if (cell->parent) _crb_view_remove_from_parent((__bridge CRViewPeer)cell);
-    cell->parent = row;
-    [row->children addObject:cell];
-    [row->columns addObject:@(column)];
-}
-
-static void _cr_row_measure(_CRWin32Row *row) {
-    int h = 0;
-    for (_CRWin32View *cell in row->children) {
-        int natural = _cr_natural(cell, YES);
-        if (natural > h) h = natural;
-    }
-    h += 2 * CR_ROW_PADDING;
-    if (h < CR_ROW_MINIMUM) h = CR_ROW_MINIMUM;
-    if (h < (int)row->wantedHeight) h = (int)row->wantedHeight;
-    row->height = h;
-}
-
 void _crb_table_remove_rows(CRViewPeer peer) {
     _CRWin32Table *t = _cr_table(peer);
     if (!t) return;
     for (_CRWin32Row *row in [t->rows copy]) {
         _crb_view_remove_from_parent((__bridge CRViewPeer)row);
-        /* the cell views may be shown again, and live longer than the row */
-        for (_CRWin32View *cell in [row->children copy]) _crb_view_remove_from_parent((__bridge CRViewPeer)cell);
+        /* the row view goes with the row view object, not with this one */
+        for (_CRWin32View *view in [row->children copy]) _crb_view_remove_from_parent((__bridge CRViewPeer)view);
     }
     [t->rows removeAllObjects];
     [t->selection removeAllIndexes];
@@ -549,24 +443,17 @@ void _crb_table_add_rows(CRViewPeer peer, NSInteger count) {
         row->group = model.group;
         row->expandable = model.expandable;
         row->expanded = model.expanded;
-        row->wantedHeight = model.height;
-        for (CRTableCell *cell in model.cells) {
-            NSUInteger column = cell.column == (NSUInteger)NSNotFound ? 0 : cell.column;
-            CRViewPeer given = cell.view ? [cell.view _peer] : NULL;
-            if (given) {
-                [row->kept addObject:cell.view];
-                _cr_adopt_cell(row, _cr_win32_view(given), column);
-            } else {
-                CRViewPeer label = _crb_label_create();
-                _crb_field_set_text(label, YES, cell.text ?: @"");
-                if (cell.font) _crb_control_set_font(label, cell.font);
-                _cr_adopt_cell(row, _cr_win32_view(label), column);
-                (void)CFBridgingRelease(label); /* the row holds it */
-            }
+        row->height = (int)model.height;
+        row->kept = model.view;
+        CRViewPeer view = [model.view _peer];
+        if (view) {
+            _CRWin32View *v = _cr_win32_view(view);
+            if (v->parent) _crb_view_remove_from_parent(view);
+            v->parent = row;
+            [row->children addObject:v];
         }
-        _cr_row_measure(row);
         _CRWin32Row *last = t->rows.lastObject;
-        row->y = last ? last->y + last->height : [t headerHeight];
+        row->y = last ? last->y + last->height : [t headerHeight] + (int)t->geometry.top;
         row->width = t->width;
         row->parent = t;
         [t->rows addObject:row];
@@ -580,24 +467,25 @@ NSInteger _crb_table_row_count(CRViewPeer peer) {
     return t ? (NSInteger)t->rows.count : 0;
 }
 
-NSInteger _crb_table_cell_count(CRViewPeer peer, NSInteger row) {
+void _crb_table_set_row_height(CRViewPeer peer, NSInteger row, CGFloat height) {
+    _CRWin32Table *t = _cr_table(peer);
     _CRWin32Row *r = _cr_row(peer, row);
-    return r ? (NSInteger)r->children.count : 0;
+    if (!r || r->height == (int)height) return;
+    r->height = (int)height;
+    [t placeRows];
+    _cr_win32_schedule_layout(t);
 }
 
-void _crb_table_set_cell_text(CRViewPeer peer, NSInteger row, NSInteger cell, NSString *text, NSFont *font) {
-    _CRWin32Row *r = _cr_row(peer, row);
-    if (!r || cell < 0 || (NSUInteger)cell >= r->children.count) return;
-    _CRWin32View *v = r->children[(NSUInteger)cell];
-    CRViewPeer p = (__bridge CRViewPeer)v;
-    if (!v->view) { /* a label of the list's own */
-        _crb_field_set_text(p, YES, text);
-        if (font) _crb_control_set_font(p, font);
-    } else if (v->hwnd && !v->editsText) {
-        _crb_field_set_text(p, NO, text);
-    } else if (v->hwnd && GetFocus() != v->hwnd) {
-        _crb_field_set_text(p, NO, text);
-    }
+/* --- The text of a cell of a table without views --- */
+
+CRViewPeer _crb_table_text_create(void) {
+    return _crb_label_create();
+}
+
+void _crb_table_text_set(CRViewPeer peer, NSString *text, NSFont *font) {
+    if (!peer) return;
+    _crb_field_set_text(peer, YES, text);
+    if (font) _crb_control_set_font(peer, font);
 }
 
 /* --- Look --- */
@@ -613,6 +501,12 @@ void _crb_table_set_striped(CRViewPeer peer, BOOL striped) {
 void _crb_table_set_source_list(CRViewPeer peer, BOOL sourceList) {
     (void)peer;
     (void)sourceList;
+}
+
+/* The rows paint the selection as the window's focus says (-onEmphasizedSelection) */
+void _crb_table_set_emphasized(CRViewPeer peer, BOOL emphasized) {
+    (void)emphasized;
+    [_cr_table(peer) redraw];
 }
 
 /* --- Selection --- */
@@ -724,25 +618,6 @@ BOOL _crb_table_mark_drop(CRViewPeer peer, NSInteger row, CRTableDrop kind, BOOL
     (void)kind;
     (void)show;
     return NO;
-}
-
-/* --- The cell view --- */
-
-CRViewPeer _crb_table_cell_view_create(void) {
-    return (CRViewPeer)CFBridgingRetain([[_CRWin32CellView alloc] init]);
-}
-
-void _crb_table_cell_view_add(CRViewPeer cell, CRViewPeer child, BOOL isImage, NSSize size) {
-    _CRWin32View *v = _cr_win32_view(cell);
-    if (![v isKindOfClass:[_CRWin32CellView class]]) return;
-    _CRWin32CellView *c = (_CRWin32CellView *)v;
-    _CRWin32View *part = _cr_win32_view(child);
-    if (part->parent) _crb_view_remove_from_parent(child);
-    if (part->view) [c->kept addObject:(__bridge NSView *)part->view];
-    part->parent = c;
-    [c->children addObject:part];
-    [c->imageSizes addObject:[NSValue valueWithSize:isImage ? size : NSMakeSize(-1, -1)]];
-    _cr_win32_schedule_layout(c);
 }
 
 #endif /* _WIN32 */

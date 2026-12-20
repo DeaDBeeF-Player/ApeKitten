@@ -6,6 +6,7 @@
 /* NSClipView and NSScrollView, over the peer of a scroll view (backend/_crb_container.h); no toolkit header or type */
 
 #import "_CRContainers.h"
+#import "_CRTables.h"
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
    (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
@@ -71,6 +72,8 @@
 }
 
 - (void)_syncPolicies {
+    /* a table's least width depends on whether it can scroll sideways */
+    if ([_documentView isKindOfClass:[NSTableView class]]) [(NSTableView *)_documentView _columnLayoutChanged];
     if (!_peer) return;
     _crb_scroll_view_set_scrollers(_peer, _hasHorizontalScroller, _hasVerticalScroller);
 }

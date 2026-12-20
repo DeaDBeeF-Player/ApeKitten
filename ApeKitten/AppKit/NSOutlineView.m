@@ -318,7 +318,6 @@
         [_visibleDepths addObject:@(depth)];
         [_visibleGroups addObject:@(group)];
         [_visibleExpandable addObject:@(expandable)];
-        [_rowViews addObject:[[NSView alloc] init]];
 
         /* a group row (a section title) always shows what is below it */
         if (expandable && (group || [self isItemExpanded:child])) {
@@ -330,30 +329,26 @@
 /* The row: the outline column (disclosure arrow and content, indented by its level) and then the other columns */
 - (CRTableRow *)_peerRow:(NSInteger)r {
     CRTableRow *row = [[CRTableRow alloc] init];
+    NSTableRowView *rowView = [self _newRowViewForRow:r];
+    [_rowViews addObject:rowView];
+    row.view = rowView;
+    row.height = [self _heightOfRow:r] + self.intercellSpacing.height;
     id item = [self itemAtRow:r];
-    if (!item) {
-        row.cells = @[];
-        return row;
-    }
+    if (!item) return row;
     id<NSOutlineViewDataSource> ds = _outlineDataSource;
-    NSTableColumn *col = _outlineTableColumn ?: (_columns.count > 0 ? _columns[0] : nil);
+    NSTableColumn *col = [self _outlineColumn];
     id<NSOutlineViewDelegate> dg = self.delegate;
     BOOL hasViewDelegate = [dg respondsToSelector:@selector(outlineView:viewForTableColumn:item:)];
-    CGFloat indent = _indentationPerLevel > 0.0 ? _indentationPerLevel : 16.0;
 
-    /* every row is as tall as the outline's row height (a group row too) */
-    row.height = self.rowHeight;
-    row.indent = _visibleDepths[(NSUInteger)r].intValue * indent;
+    row.indent = [self _arrowLeftForRow:r];
     row.group = _visibleGroups[(NSUInteger)r].boolValue;
     row.expandable = _visibleExpandable[(NSUInteger)r].boolValue;
+    row.expanded = [self isItemExpanded:item];
 
-    NSMutableArray<CRTableCell *> *cells = [NSMutableArray array];
-    CRTableCell *main = [[CRTableCell alloc] init];
-    main.column = col ? [_columns indexOfObject:col] : 0;
-    NSView *firstCell = nil;
+    NSUInteger mainColumn = col ? [_columns indexOfObject:col] : 0;
+    NSView *main = nil;
     if (hasViewDelegate) {
-        firstCell = [dg outlineView:self viewForTableColumn:col item:item];
-        main.view = firstCell;
+        main = [dg outlineView:self viewForTableColumn:col item:item];
     } else {
         id val = [ds respondsToSelector:@selector(outlineView:objectValueForTableColumn:byItem:)]
             ? [ds outlineView:self objectValueForTableColumn:col byItem:item]
@@ -363,24 +358,40 @@
             text = [val isKindOfClass:[NSAttributedString class]] ? [(NSAttributedString *)val string] : ([val description] ?: @"");
         }
         NSFont *font = [val isKindOfClass:[NSAttributedString class]] ? [(NSAttributedString *)val attributes][NSFontAttributeName] : nil;
-        main.text = text;
-        main.font = [font isKindOfClass:[NSFont class]] ? font : nil;
+        main = [self _newTextCell:text font:[font isKindOfClass:[NSFont class]] ? font : nil];
     }
-    [cells addObject:main];
-    row.expanded = [self isItemExpanded:item];
+    if (main) [rowView _addCell:main column:mainColumn];
 
     if (hasViewDelegate && _columns.count > 1) {
         for (NSTableColumn *oc in _columns) {
             if (oc == col) continue;
-            CRTableCell *cell = [[CRTableCell alloc] init];
-            cell.view = [dg outlineView:self viewForTableColumn:oc item:item]; /* without one the place stays empty */
-            cell.column = [_columns indexOfObject:oc];
-            [cells addObject:cell];
+            NSView *cell = [dg outlineView:self viewForTableColumn:oc item:item]; /* without one the place stays empty */
+            if (cell) [rowView _addCell:cell column:[_columns indexOfObject:oc]];
         }
     }
-    row.cells = cells;
-    if (firstCell && (NSUInteger)r < _rowViews.count) _rowViews[(NSUInteger)r] = firstCell;
     return row;
+}
+
+- (NSTableColumn *)_outlineColumn {
+    return _outlineTableColumn ?: (_columns.count > 0 ? _columns[0] : nil);
+}
+
+/* As AppKit: each level is indentationPerLevel further in, after the margin of the table */
+- (CGFloat)_arrowLeftForRow:(NSInteger)r {
+    CGFloat left = [super _arrowLeftForRow:r];
+    if (r < 0 || (NSUInteger)r >= _visibleDepths.count) return left;
+    CGFloat indent = _indentationPerLevel > 0.0 ? _indentationPerLevel : 16.0;
+    return left + _visibleDepths[(NSUInteger)r].intValue * indent;
+}
+
+/* The cell of the outline column begins after the arrow's place; that of a group row, which has none, does not */
+- (CGFloat)_indentOfColumn:(NSUInteger)column row:(NSInteger)r {
+    NSTableColumn *col = [self _outlineColumn];
+    if (column != (col ? [_columns indexOfObject:col] : 0) || r < 0 || (NSUInteger)r >= _visibleGroups.count ||
+        _visibleGroups[(NSUInteger)r].boolValue) {
+        return 0;
+    }
+    return [self _arrowLeftForRow:r] - [super _arrowLeftForRow:r] + CR_TABLE_ARROW_WIDTH;
 }
 
 - (void)reloadData {

@@ -35,6 +35,7 @@ extern void run_win32_control_tests(void);
 extern void run_win32_container_tests(void);
 extern void run_view_order_tests(void);
 extern void run_stack_layout_tests(void);
+extern void run_table_layout_tests(void);
 extern void run_app_modal_tests(void);
 extern void run_url_session_tests(void);
 extern void run_win32_file_tests(void);
@@ -64,6 +65,7 @@ int main(void) {
         run_win32_container_tests();
         run_view_order_tests();
         run_stack_layout_tests();
+        run_table_layout_tests();
         run_app_modal_tests();
         run_about_rtf_tests();
         run_win32_about_tests();

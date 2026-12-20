@@ -207,6 +207,7 @@ void _CRViewApplyFocusPolicy(NSView *view, GtkWidget *widget) {
 /* The program makes a view the first responder: a widget which is not focusable for the user takes the focus anyway */
 void _crb_view_grab_focus(CRViewPeer peer) {
     GtkWidget *widget = (GtkWidget *)peer;
+    if (_CRTableGrabFocus(widget)) return;
     int mode = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(widget), "cr-no-focus"));
     if (mode == 2) _cr_set_subtree_focusable(widget, TRUE);
     else if (mode == 1) _cr_gtk_set_focusable(widget, TRUE);

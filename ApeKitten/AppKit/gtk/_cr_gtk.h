@@ -202,6 +202,59 @@ static inline GtkWidget *_cr_gtk_next_sibling(GtkWidget *w) {
 #endif
 }
 
+/* An overlay: the main child, which gives it its size, and a child over it, which does not count */
+static inline void _cr_gtk_overlay_set_main(GtkWidget *overlay, GtkWidget *child) {
+#if CR_GTK == 3
+    gtk_container_add(GTK_CONTAINER(overlay), child);
+    _cr_gtk_show_new(child);
+#else
+    gtk_overlay_set_child(GTK_OVERLAY(overlay), child);
+#endif
+}
+
+static inline void _cr_gtk_overlay_add(GtkWidget *overlay, GtkWidget *child) {
+    gtk_overlay_add_overlay(GTK_OVERLAY(overlay), child);
+#if CR_GTK == 3
+    _cr_gtk_show_new(child);
+#endif
+}
+
+static inline GtkWidget *_cr_gtk_overlay_main(GtkWidget *overlay) {
+#if CR_GTK == 3
+    return gtk_bin_get_child(GTK_BIN(overlay));
+#else
+    return gtk_overlay_get_child(GTK_OVERLAY(overlay));
+#endif
+}
+
+/* Calls func with the box and the width it is given, whenever that changes. GTK 4 has no signal for it: a drawing area
+   of no height at the end of the (vertical) box tells. */
+typedef void (*CRGtkWidthFunc)(GtkWidget *box, int width);
+
+#if CR_GTK == 3
+static inline void _cr_gtk_width_cb(GtkWidget *box, GdkRectangle *allocation, gpointer func) {
+    (*(CRGtkWidthFunc *)func)(box, allocation->width);
+}
+#else
+static inline void _cr_gtk_width_cb(GtkDrawingArea *area, int width, int height, gpointer func) {
+    (void)height;
+    (*(CRGtkWidthFunc *)func)(gtk_widget_get_parent(GTK_WIDGET(area)), width);
+}
+#endif
+
+/* func is a pointer to storage which lives as long as the box */
+static inline void _cr_gtk_watch_width(GtkWidget *box, const CRGtkWidthFunc *func) {
+#if CR_GTK == 3
+    g_signal_connect(box, "size-allocate", G_CALLBACK(_cr_gtk_width_cb), (gpointer)func);
+#else
+    GtkWidget *area = gtk_drawing_area_new();
+    gtk_widget_set_hexpand(area, TRUE);
+    gtk_widget_set_can_target(area, FALSE);
+    g_signal_connect(area, "resize", G_CALLBACK(_cr_gtk_width_cb), (gpointer)func);
+    gtk_box_append(GTK_BOX(box), area);
+#endif
+}
+
 /* The rows of a GtkListBox: the child of a row is the widget the program added. GTK 3 puts a widget which is not a
    row in a row of its own, as GTK 4 does, and shows it. _cr_gtk_list_remove takes the row or its child. */
 static inline void _cr_gtk_list_append(GtkWidget *list, GtkWidget *child) {

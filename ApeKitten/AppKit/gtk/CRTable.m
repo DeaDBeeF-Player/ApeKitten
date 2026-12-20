@@ -16,9 +16,13 @@ typedef struct {
     BOOL outline;
     GtkWidget *headerBox; /* weak, as the two below */
     GtkWidget *headerSep;
+    GtkWidget *headerStrip; /* holds headerBox without taking its width */
     GtkWidget *listBox;
     CRTableColumnLayout *columns;
     NSUInteger columnCount;
+    CRTableGeometry geometry;
+    gulong adjustmentHandler;
+    GtkAdjustment *adjustment; /* of the scroll view the table is in, referenced */
 } _CRTablePeer;
 
 static _CRTablePeer *_cr_table_data(CRViewPeer peer) {
@@ -39,6 +43,11 @@ static void _cr_table_data_free(gpointer data) {
     if (t->headerBox) g_clear_weak_pointer(&t->headerBox);
     if (t->headerSep) g_clear_weak_pointer(&t->headerSep);
     if (t->listBox) g_clear_weak_pointer(&t->listBox);
+    if (t->headerStrip) g_clear_weak_pointer(&t->headerStrip);
+    if (t->adjustment) {
+        g_signal_handler_disconnect(t->adjustment, t->adjustmentHandler);
+        g_clear_object(&t->adjustment);
+    }
     g_free(t->columns);
     g_free(t);
 }
@@ -128,6 +137,59 @@ static void _cr_table_released_cb(GtkGestureClick *g, int n, double x, double y,
     _cr_table_apply_click(box, pressed - 1, state, ud);
 }
 
+/* --- The visible width ---
+   In a scroll view it is the page of the scroll view's adjustment (the table may be wider and scroll sideways),
+   anywhere else the width the table is given. */
+
+static void _cr_table_report_width(GtkWidget *peer, int width) {
+    _CRTablePeer *t = _cr_table_data(peer);
+    if (!t || !t->view) return;
+    if (t->adjustment && gtk_adjustment_get_page_size(t->adjustment) > 1) {
+        width = (int)gtk_adjustment_get_page_size(t->adjustment);
+    }
+    [_cr_table_view(t) _peerVisibleWidthChanged:width];
+}
+
+static void _cr_table_adjustment_cb(GtkAdjustment *adjustment, gpointer peer) {
+    _cr_table_report_width(peer, (int)gtk_adjustment_get_page_size(adjustment));
+}
+
+static void _cr_table_width_cb(GtkWidget *peer, int width) {
+    _CRTablePeer *t = _cr_table_data(peer);
+    if (!t) return;
+    GtkWidget *parent = gtk_widget_get_parent(peer);
+    GtkAdjustment *adjustment = parent && GTK_IS_VIEWPORT(parent)
+        ? gtk_scrollable_get_hadjustment(GTK_SCROLLABLE(parent)) : NULL;
+    if (adjustment != t->adjustment) {
+        if (t->adjustment) {
+            g_signal_handler_disconnect(t->adjustment, t->adjustmentHandler);
+            g_clear_object(&t->adjustment);
+        }
+        if (adjustment) {
+            t->adjustment = g_object_ref(adjustment);
+            t->adjustmentHandler = g_signal_connect(adjustment, "changed", G_CALLBACK(_cr_table_adjustment_cb), peer);
+        }
+    }
+    _cr_table_report_width(peer, width);
+}
+
+static const CRGtkWidthFunc _cr_table_width_func = _cr_table_width_cb;
+
+/* A list takes the keyboard focus on a row */
+BOOL _CRTableGrabFocus(GtkWidget *peer) {
+    GtkWidget *list = _cr_table_list(peer);
+    if (!list) return NO;
+    GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(list));
+    if (!row) row = gtk_list_box_get_row_at_index(GTK_LIST_BOX(list), 0);
+    if (row) {
+        gtk_widget_grab_focus(GTK_WIDGET(row));
+    } else {
+        _cr_gtk_set_focusable(list, TRUE);
+        gtk_widget_grab_focus(list);
+    }
+    return YES;
+}
+
 /* --- Life --- */
 
 CRViewPeer _crb_table_create(void *view, BOOL outline) {
@@ -139,12 +201,22 @@ CRViewPeer _crb_table_create(void *view, BOOL outline) {
     gtk_widget_set_hexpand(vbox, TRUE);
     gtk_widget_set_vexpand(vbox, TRUE);
     g_object_set_data_full(G_OBJECT(vbox), "cr-table", t, _cr_table_data_free);
+    _cr_gtk_add_class(vbox, "cr-table-view");
 
-    t->headerBox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    /* The header lies over a spacer of its height (28 with the separator, as AppKit's), so that the widths of its
+       titles do not keep the table from getting narrower: the columns follow the table */
+    t->headerStrip = gtk_overlay_new();
+    g_object_add_weak_pointer(G_OBJECT(t->headerStrip), (gpointer *)&t->headerStrip);
+    GtkWidget *spacer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_size_request(spacer, -1, 27);
+    _cr_gtk_overlay_set_main(t->headerStrip, spacer);
+    t->headerBox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     g_object_add_weak_pointer(G_OBJECT(t->headerBox), (gpointer *)&t->headerBox);
     _cr_gtk_add_class(t->headerBox, "cr-table-header");
+    _cr_gtk_overlay_add(t->headerStrip, t->headerBox);
     /* hidden after it is added: GTK 3 shows a widget when it is added to a box */
-    _cr_gtk_box_append(vbox, t->headerBox);
+    _cr_gtk_box_append(vbox, t->headerStrip);
+    gtk_widget_set_visible(t->headerStrip, FALSE);
     gtk_widget_set_visible(t->headerBox, FALSE);
 
     t->headerSep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
@@ -154,6 +226,7 @@ CRViewPeer _crb_table_create(void *view, BOOL outline) {
 
     GtkWidget *list = gtk_list_box_new();
     t->listBox = list;
+    _cr_gtk_add_class(list, "cr-table");
     if (outline) _cr_gtk_add_class(list, "cr-outline");
     gtk_widget_set_hexpand(list, TRUE);
     gtk_widget_set_vexpand(list, TRUE);
@@ -173,6 +246,7 @@ CRViewPeer _crb_table_create(void *view, BOOL outline) {
     /* The rows are plain widgets: without this the table never hears of a secondary click (no context menu).
        A field being edited keeps its own text menu. */
     _CRViewForwardSecondaryClicks((__bridge NSView *)view, list);
+    _cr_gtk_watch_width(vbox, &_cr_table_width_func);
     return vbox;
 }
 
@@ -192,54 +266,59 @@ BOOL _crb_table_has_list(CRViewPeer peer) {
 
 /* --- Columns and header --- */
 
-/* Lays out a header cell or a cell of a row as its column says. A column's width is the least a cell gets (a size
-   request); a text in the last column is cut by "…" only at the table's edge. */
-static void _cr_table_fill(_CRTablePeer *t, GtkWidget *widget, NSUInteger index) {
-    if (!widget || index >= t->columnCount) return;
-    CRTableColumnLayout col = t->columns[index];
-    /* The header's title and the cells of every row are styled alike, so the strip and the rows lay out the same
-       whatever the width of the table is. The expansion is set explicitly: otherwise a cell whose text expands makes
-       its whole cell expand, and the cells share the extra width while the titles do not. */
-    gtk_widget_set_size_request(widget, col.width > 0.0 ? (int)col.width : -1, -1);
-    gtk_widget_set_hexpand(widget, col.fills ? TRUE : FALSE);
-    gtk_widget_set_halign(widget, GTK_ALIGN_FILL);
-    if (GTK_IS_LABEL(widget) && col.width > 0.0) {
-        /* a long text is cut at the column's edge, it does not widen the column */
-        gtk_label_set_ellipsize(GTK_LABEL(widget), PANGO_ELLIPSIZE_END);
-        gtk_label_set_max_width_chars(GTK_LABEL(widget), 1);
+/* The titles of the header lie where the cells of the rows do */
+static void _cr_table_fill_header(_CRTablePeer *t) {
+    if (!t->headerBox) return;
+    gtk_box_set_spacing(GTK_BOX(t->headerBox), (int)t->geometry.spacing);
+    NSUInteger first = NSNotFound, last = NSNotFound;
+    for (NSUInteger i = 0; i < t->columnCount; i++) {
+        if (t->columns[i].hidden) continue;
+        if (first == (NSUInteger)NSNotFound) first = i;
+        last = i;
     }
-    gtk_widget_set_visible(widget, col.hidden ? FALSE : TRUE);
-    if (t->headerBox && gtk_widget_get_parent(widget) == t->headerBox) {
+    NSUInteger i = 0;
+    for (GtkWidget *w = _cr_gtk_first_child(t->headerBox); w && i < t->columnCount; w = _cr_gtk_next_sibling(w), i++) {
+        CRTableColumnLayout col = t->columns[i];
+        gtk_widget_set_size_request(w, col.width > 0.0 ? (int)col.width : -1, -1);
+        gtk_widget_set_margin_start(w, i == first ? (int)col.x : 0);
+        gtk_widget_set_visible(w, col.hidden ? FALSE : TRUE);
         /* a thin line after every title but the last shown one, as AppKit's header cells are separated */
-        if (!col.hidden && !col.fills) _cr_gtk_add_class(widget, "cr-th-sep");
-        else _cr_gtk_remove_class(widget, "cr-th-sep");
-    }
-    g_object_set_data(G_OBJECT(widget), "cr-col", GUINT_TO_POINTER((guint)index + 1));
-}
-
-/* the widgets of a header or a row which follow a column */
-static void _cr_table_fill_children(_CRTablePeer *t, GtkWidget *box) {
-    for (GtkWidget *w = box ? _cr_gtk_first_child(box) : NULL; w; w = _cr_gtk_next_sibling(w)) {
-        guint tag = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(w), "cr-col"));
-        if (tag > 0) _cr_table_fill(t, w, tag - 1);
+        if (!col.hidden && i != last) _cr_gtk_add_class(w, "cr-th-sep");
+        else _cr_gtk_remove_class(w, "cr-th-sep");
     }
 }
 
-void _crb_table_set_columns(CRViewPeer peer, const CRTableColumnLayout *columns, NSUInteger count) {
+/* The row view of a row of the list, NULL if it has none */
+static GtkWidget *_cr_table_row_view(GtkListBoxRow *row) {
+    GtkWidget *child = _cr_gtk_list_row_child(row);
+    return child && GTK_IS_OVERLAY(child) ? _cr_gtk_overlay_main(child) : child;
+}
+
+void _crb_table_set_columns(CRViewPeer peer, const CRTableColumnLayout *columns, NSUInteger count,
+                            CRTableGeometry geometry) {
     _CRTablePeer *t = _cr_table_data(peer);
     if (!t) return;
     g_free(t->columns);
     t->columns = count ? g_new(CRTableColumnLayout, count) : NULL;
     for (NSUInteger i = 0; i < count; i++) t->columns[i] = columns[i];
     t->columnCount = count;
+    t->geometry = geometry;
 }
 
 void _crb_table_apply_columns(CRViewPeer peer) {
     _CRTablePeer *t = _cr_table_data(peer);
     if (!t || !t->listBox) return;
-    _cr_table_fill_children(t, t->headerBox);
+    _cr_table_fill_header(t);
+    int width = (int)t->geometry.requestWidth;
+    gtk_widget_set_margin_top(t->listBox, (int)t->geometry.top);
+    gtk_widget_set_margin_bottom(t->listBox, (int)t->geometry.bottom);
+    gtk_widget_set_size_request(t->listBox, width, -1);
     for (GtkWidget *row = _cr_gtk_first_child(t->listBox); row; row = _cr_gtk_next_sibling(row)) {
-        _cr_table_fill_children(t, GTK_IS_LIST_BOX_ROW(row) ? _cr_gtk_list_row_child(GTK_LIST_BOX_ROW(row)) : NULL);
+        GtkWidget *view = GTK_IS_LIST_BOX_ROW(row) ? _cr_table_row_view(GTK_LIST_BOX_ROW(row)) : NULL;
+        if (!view) continue;
+        int height = -1;
+        gtk_widget_get_size_request(view, NULL, &height);
+        gtk_widget_set_size_request(view, width, height);
     }
 }
 
@@ -251,15 +330,19 @@ void _crb_table_set_header(CRViewPeer peer, NSArray<NSString *> *titles) {
         _cr_gtk_box_remove(t->headerBox, child);
     }
     BOOL show = titles.count > 0;
+    if (t->headerStrip) gtk_widget_set_visible(t->headerStrip, show ? TRUE : FALSE);
     gtk_widget_set_visible(t->headerBox, show ? TRUE : FALSE);
     gtk_widget_set_visible(t->headerSep, show ? TRUE : FALSE);
 
     for (NSUInteger c = 0; c < titles.count; c++) {
         GtkWidget *lbl = gtk_label_new([titles[c] UTF8String]);
         gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+        /* a long title is cut at the column's edge */
+        gtk_label_set_ellipsize(GTK_LABEL(lbl), PANGO_ELLIPSIZE_END);
+        gtk_label_set_max_width_chars(GTK_LABEL(lbl), 1);
         _cr_gtk_box_append(t->headerBox, lbl);
-        _cr_table_fill(t, lbl, c); /* after it is added: that shows it, and a hidden column stays hidden */
     }
+    _cr_table_fill_header(t); /* after they are added: that shows them, and a hidden column stays hidden */
 }
 
 /* --- Rows --- */
@@ -289,111 +372,32 @@ static void _cr_label_set_cell_value(GtkWidget *label, NSString *text, NSFont *f
     if (list) pango_attr_list_unref(list);
 }
 
-static GtkWidget *_cr_table_text_label(CRTableCell *cell) {
-    GtkWidget *lbl = gtk_label_new("");
-    _cr_label_set_cell_value(lbl, cell.text ?: @"", cell.font);
-    gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
-    return lbl;
-}
-
-static void _cr_table_append_row(_CRTablePeer *t, CRTableRow *row) {
-    GtkWidget *hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_widget_set_margin_top(hbox, 3);
-    gtk_widget_set_margin_bottom(hbox, 3);
-    gtk_widget_set_margin_start(hbox, 4);
-    gtk_widget_set_margin_end(hbox, 4);
-    /* a taller row (picture rows) keeps the height the program asked for; text rows size themselves */
-    if (row.height > 24.0) {
-        gtk_widget_set_size_request(hbox, -1, (int)row.height - 6);
-    }
-    for (CRTableCell *cell in row.cells) {
-        GtkWidget *w = cell.view ? (GtkWidget *)[cell.view _peer] : _cr_table_text_label(cell);
-        if (!w) continue;
-        _cr_table_fill(t, w, cell.column);
-        _cr_gtk_box_append(hbox, w);
-    }
-    _cr_gtk_list_append(t->listBox, hbox);
-}
-
-/* The delegate's cells are reused between rows: detach from any previous row. The caller owns a reference. */
-static GtkWidget *_cr_outline_take_cell(GtkWidget *w) {
-    g_object_ref(w);
-    GtkWidget *old = gtk_widget_get_parent(w);
-    if (old && GTK_IS_BOX(old)) _cr_gtk_box_remove(old, w);
-    return w;
-}
-
-static void _cr_outline_append_row(_CRTablePeer *t, CRTableRow *row, NSInteger rowIndex) {
-    CRTableCell *main = row.cells.count > 0 ? row.cells[0] : nil;
-    GtkWidget *content = NULL;
-    if (main.view) {
-        GtkWidget *w = [main.view _peer];
-        if (w) {
-            content = _cr_outline_take_cell(w);
-            gtk_widget_set_hexpand(content, TRUE);
-        }
-    } else if (main.text) {
-        content = _cr_table_text_label(main);
-        gtk_widget_set_hexpand(content, TRUE);
-        g_object_ref_sink(content);
-    }
-
-    /* every row is as tall as the outline's row height (a group row too), without extra margins */
-    GtkWidget *hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-    if (row.height > 0.0) gtk_widget_set_size_request(hbox, -1, (int)row.height);
-    BOOL otherColumns = row.cells.count > 1;
-    GtkWidget *outer = hbox;
-    if (otherColumns) {
-        hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-        _cr_table_fill(t, hbox, main.column);
-        _cr_gtk_box_append(outer, hbox);
-    }
-    int firstMargin = (int)row.indent + 4;
-    if (content) {
-        /* the delegate's cells are reused between rows */
-        if (row.group) _cr_gtk_add_class(content, "cr-outline-group");
-        else _cr_gtk_remove_class(content, "cr-outline-group");
-    }
-
-    if (row.group) {
-        /* no arrow, and no room for one: the title sits at the left edge */
-    } else if (row.expandable) {
+/* The list shows the row view, which places the cells itself; an expandable outline row has the arrow over it */
+static void _cr_table_append_row(_CRTablePeer *t, CRTableRow *row, NSInteger rowIndex) {
+    GtkWidget *view = (GtkWidget *)[row.view _peer];
+    if (!view) return;
+    gtk_widget_set_size_request(view, (int)t->geometry.requestWidth, (int)row.height);
+    if (row.group) _cr_gtk_add_class(view, "cr-outline-group");
+    GtkWidget *child = view;
+    if (row.expandable && !row.group) {
+        child = gtk_overlay_new();
+        _cr_gtk_overlay_set_main(child, view);
         GtkWidget *arrow = _cr_gtk_icon_button_new(row.expanded ? "pan-down-symbolic" : "pan-end-symbolic");
         _cr_gtk_button_set_framed(arrow, FALSE);
         _cr_gtk_add_class(arrow, "cr-outline-arrow");
+        gtk_widget_set_halign(arrow, GTK_ALIGN_START);
         gtk_widget_set_valign(arrow, GTK_ALIGN_CENTER);
+        /* the button (14 wide) is centred on the arrow's place */
+        gtk_widget_set_margin_start(arrow, MAX((int)row.indent + CR_TABLE_ARROW_WIDTH / 2 - 7, 0));
         _cr_gtk_set_focusable(arrow, FALSE);
         g_object_set_data(G_OBJECT(arrow), "cr-row", GINT_TO_POINTER((int)rowIndex + 1));
         g_signal_connect(arrow, "clicked", G_CALLBACK(_cr_outline_disclosure_cb), t->view);
-        _cr_gtk_box_append(hbox, arrow);
-    } else {
-        /* keep leaf labels aligned with their expandable siblings */
-        GtkWidget *spacer = gtk_image_new();
-        gtk_image_set_pixel_size(GTK_IMAGE(spacer), 12);
-        _cr_gtk_box_append(hbox, spacer);
+        _cr_gtk_overlay_add(child, arrow);
     }
-    if (content) {
-        _cr_gtk_box_append(hbox, content);
-        g_object_unref(content);
-    }
-    GtkWidget *first = _cr_gtk_first_child(hbox);
-    if (first) gtk_widget_set_margin_start(first, row.group ? 8 : firstMargin);
-    for (NSUInteger i = 1; i < row.cells.count; i++) {
-        CRTableCell *cell = row.cells[i];
-        GtkWidget *cw = cell.view ? (GtkWidget *)[cell.view _peer] : NULL;
-        if (cw) {
-            _cr_outline_take_cell(cw);
-        } else {
-            cw = g_object_ref_sink(gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0)); /* keeps the next columns in place */
-        }
-        _cr_table_fill(t, cw, cell.column);
-        _cr_gtk_box_append(outer, cw);
-        g_object_unref(cw);
-    }
-    _cr_gtk_list_append(t->listBox, outer);
+    _cr_gtk_list_append(t->listBox, child);
     if (row.group) {
         /* a section title is not a row one can select */
-        GtkWidget *lbrow = gtk_widget_get_parent(outer);
+        GtkWidget *lbrow = gtk_widget_get_parent(child);
         if (lbrow && GTK_IS_LIST_BOX_ROW(lbrow)) {
             gtk_list_box_row_set_selectable(GTK_LIST_BOX_ROW(lbrow), FALSE);
             gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(lbrow), FALSE);
@@ -416,8 +420,7 @@ void _crb_table_add_rows(CRViewPeer peer, NSInteger count) {
     for (NSInteger r = 0; r < count && t->view && t->listBox; r++) {
         CRTableRow *row = [_cr_table_view(t) _peerRow:r];
         if (!t->listBox) return;
-        if (t->outline) _cr_outline_append_row(t, row, r);
-        else _cr_table_append_row(t, row);
+        _cr_table_append_row(t, row, r);
     }
 }
 
@@ -435,29 +438,26 @@ NSInteger _crb_table_row_count(CRViewPeer peer) {
     return n;
 }
 
-/* the widget of a cell of a row, NULL if there is none */
-static GtkWidget *_cr_table_cell(CRViewPeer peer, NSInteger row, NSInteger cell) {
+void _crb_table_set_row_height(CRViewPeer peer, NSInteger row, CGFloat height) {
+    _CRTablePeer *t = _cr_table_data(peer);
     GtkListBoxRow *r = _cr_table_row(peer, row);
-    GtkWidget *w = r ? _cr_gtk_list_row_child(r) : NULL;
-    w = w ? _cr_gtk_first_child(w) : NULL;
-    for (NSInteger i = 0; w && i < cell; i++) w = _cr_gtk_next_sibling(w);
-    return w;
+    GtkWidget *view = r ? _cr_table_row_view(r) : NULL;
+    if (view) gtk_widget_set_size_request(view, (int)t->geometry.requestWidth, (int)height);
 }
 
-NSInteger _crb_table_cell_count(CRViewPeer peer, NSInteger row) {
-    NSInteger n = 0;
-    for (GtkWidget *w = _cr_table_cell(peer, row, 0); w; w = _cr_gtk_next_sibling(w)) n++;
-    return n;
+/* --- The text of a cell of a table without views --- */
+
+CRViewPeer _crb_table_text_create(void) {
+    GtkWidget *label = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(label), 0.0f);
+    /* a long text is cut at the column's edge */
+    gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+    gtk_label_set_max_width_chars(GTK_LABEL(label), 1);
+    return label;
 }
 
-void _crb_table_set_cell_text(CRViewPeer peer, NSInteger row, NSInteger cell, NSString *text, NSFont *font) {
-    GtkWidget *w = _cr_table_cell(peer, row, cell);
-    if (!w) return;
-    if (GTK_IS_LABEL(w)) {
-        _cr_label_set_cell_value(w, text, font);
-    } else if (GTK_IS_EDITABLE(w) && !_cr_gtk_focus_within(w)) {
-        _cr_gtk_editable_set_text(w, [text UTF8String]);
-    }
+void _crb_table_text_set(CRViewPeer peer, NSString *text, NSFont *font) {
+    if (peer) _cr_label_set_cell_value((GtkWidget *)peer, text, font);
 }
 
 /* --- Look --- */
@@ -475,6 +475,10 @@ void _crb_table_set_striped(CRViewPeer peer, BOOL striped) {
 
 void _crb_table_set_source_list(CRViewPeer peer, BOOL sourceList) {
     _cr_table_set_class(peer, "cr-source-list", sourceList);
+}
+
+void _crb_table_set_emphasized(CRViewPeer peer, BOOL emphasized) {
+    _cr_table_set_class(peer, "cr-emphasized", emphasized);
 }
 
 /* --- Selection --- */
@@ -543,6 +547,10 @@ void _crb_table_scroll_row_to_visible(CRViewPeer peer, NSInteger row) {
     if (!adj || !_cr_gtk_bounds(GTK_WIDGET(r), (GtkWidget *)peer, &b)) return;
     double top = b.y, bottom = b.y + b.height;
     double value = gtk_adjustment_get_value(adj), page = gtk_adjustment_get_page_size(adj);
+    /* the first and the last row take the table's margin with them, as AppKit does */
+    _CRTablePeer *t = _cr_table_data(peer);
+    if (t && row == 0) top -= t->geometry.top;
+    if (t && row == _crb_table_row_count(peer) - 1) bottom += t->geometry.bottom;
     if (top < value) {
         gtk_adjustment_set_value(adj, top);
     } else if (bottom > value + page) {
@@ -630,44 +638,4 @@ BOOL _crb_table_mark_drop(CRViewPeer peer, NSInteger row, CRTableDrop kind, BOOL
     if (show) _cr_gtk_add_class(w, name);
     else _cr_gtk_remove_class(w, name);
     return YES;
-}
-
-/* --- The cell view --- */
-
-CRViewPeer _crb_table_cell_view_create(void) {
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    gtk_widget_set_valign(box, GTK_ALIGN_CENTER);
-    return box;
-}
-
-void _crb_table_cell_view_add(CRViewPeer cell, CRViewPeer child, BOOL isImage, NSSize size) {
-    GtkWidget *w = child;
-    _cr_gtk_box_append(cell, w);
-    /* the cell is a box that ignores constraints: a text takes the rest of the cell and is cut with "…" */
-    if (GTK_IS_LABEL(w)) {
-        gtk_widget_set_hexpand(w, TRUE);
-        gtk_widget_set_halign(w, GTK_ALIGN_FILL);
-        gtk_label_set_xalign(GTK_LABEL(w), 0.0f);
-        gtk_label_set_ellipsize(GTK_LABEL(w), PANGO_ELLIPSIZE_END);
-        gtk_label_set_max_width_chars(GTK_LABEL(w), 1);
-    }
-    /* so does a text field that is a GtkEntry (an editable or selectable text): without this it keeps its own
-       width (150 points) and cuts a longer name although the cell is wider */
-    if (GTK_IS_ENTRY(w)) {
-        gtk_widget_set_hexpand(w, TRUE);
-        gtk_widget_set_halign(w, GTK_ALIGN_FILL);
-    }
-    /* a picture with a size keeps it (the text follows it); one without a size would get none, so it fills the cell */
-    if (isImage && size.width > 0 && size.height > 0) {
-        gtk_widget_set_size_request(w, (int)size.width, (int)size.height);
-        gtk_widget_set_hexpand(w, FALSE);
-        gtk_widget_set_halign(w, GTK_ALIGN_START);
-        gtk_widget_set_valign(w, GTK_ALIGN_CENTER);
-    } else if (isImage) {
-        gtk_widget_set_hexpand(w, TRUE);
-        gtk_widget_set_vexpand(w, TRUE);
-        gtk_widget_set_halign(w, GTK_ALIGN_FILL);
-        gtk_widget_set_valign(w, GTK_ALIGN_FILL);
-        gtk_widget_set_valign((GtkWidget *)cell, GTK_ALIGN_FILL);
-    }
 }

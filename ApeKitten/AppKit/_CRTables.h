@@ -20,7 +20,11 @@
 @public
     NSTableHeaderView *_headerView;
     NSMutableArray<NSTableColumn *> *_columns;
-    NSMutableArray<NSView *> *_rowViews;
+    NSMutableArray<NSTableRowView *> *_rowViews;
+    /* the width the columns were last fitted to (0: not yet), the one the backend reported since, and the width of the
+       scroll view when the table was put in it */
+    CGFloat _visibleWidth, _pendingVisibleWidth, _designedClipWidth;
+    BOOL _fitScheduled;
     NSMutableArray *_cellFields; /* the text fields of the editable cells of a table without views */
     NSInteger _rowCount;
     BOOL _reloadScheduled;
@@ -49,6 +53,34 @@
 - (NSIndexSet *)_takePendingSelectionAndCancelScheduledReload;
 - (void)_clearRows;
 - (void)_rebuildHeader;
+- (void)_columnLayoutChanged;
+- (BOOL)_columnsFill;
+- (void)_refitColumns;
+@end
+
+/* Geometry, as AppKit's (see "Geometry" in NSTableView.m) */
+@interface NSTableView (CRTableGeometry)
+/* The row view of row r, with the given cell views in the given columns */
+- (NSTableRowView *)_newRowViewForRow:(NSInteger)r;
+- (CGFloat)_heightOfRow:(NSInteger)r;
+/* A cell's frame in its row view */
+- (NSRect)_cellFrameForColumn:(NSUInteger)column row:(NSInteger)r;
+/* Where the disclosure arrow of an outline row goes, and what the cell of the outline column gives up for it */
+- (CGFloat)_arrowLeftForRow:(NSInteger)r;
+- (CGFloat)_indentOfColumn:(NSUInteger)column row:(NSInteger)r;
+- (void)_layoutRows;
+/* The cell of a table without views which shows a text */
+- (NSView *)_newTextCell:(NSString *)text font:(NSFont *)font;
+@end
+
+@interface NSTableRowView () {
+@public
+    __unsafe_unretained NSTableView *_table; /* nil once the row is gone */
+    NSInteger _row;
+    NSMutableArray<NSView *> *_cells;
+    NSMutableArray<NSNumber *> *_cellColumns; /* of each cell */
+}
+- (void)_addCell:(NSView *)cell column:(NSUInteger)column;
 @end
 
 /* Drag and drop of a table or an outline (see "Drag and drop" in NSTableView.m). The outline overrides the hooks which
@@ -87,6 +119,8 @@
 - (void)_peerRowActivated;
 /* Outline: the disclosure arrow of a row */
 - (void)_peerDisclosureClickedForRow:(NSInteger)row;
+/* The width the table can be seen in: the scroll view's, else its own */
+- (void)_peerVisibleWidthChanged:(CGFloat)width;
 @end
 
 #endif /* APEKITTEN_CRTABLES_H */

@@ -13,6 +13,7 @@
 #import "gtk_test_helpers.h"
 #import "test_harness.h"
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
+#import "../ApeKitten/AppKit/_CRViewLayout.h"
 
 static void pump(int iterations) {
     for (int i = 0; i < iterations; i++) {
@@ -81,7 +82,10 @@ static HeaderFixture make_fixture(BOOL cellViews, CGFloat windowWidth) {
     return f;
 }
 
-static GtkWidget *header_box(NSTableView *tv) { return _cr_gtk_first_child([tv _gtkWidget]); }
+/* the titles lie over a spacer of the header's height */
+static GtkWidget *header_box(NSTableView *tv) {
+    return _cr_gtk_next_sibling(_cr_gtk_first_child(_cr_gtk_first_child([tv _gtkWidget])));
+}
 
 /* Every visible title lies over the cells of its column in every row: same left edge and same width, in the
    coordinates of the table. A hidden column has neither title nor cells on screen. Returns the number of the
@@ -93,10 +97,10 @@ static int compare_header_to_cells(NSTableView *tv, NSArray<NSTableColumn *> *co
     int compared = 0;
     int rows = 0;
     for (GtkWidget *row = _cr_gtk_test_list_row(list, 0); row; row = _cr_gtk_test_list_row(list, ++rows)) {
-        GtkWidget *rbox = _cr_gtk_test_list_row_child(row);
+        NSTableRowView *rowView = [tv rowViewAtRow:rows makeIfNecessary:NO];
         GtkWidget *title = _cr_gtk_first_child(hbox);
-        GtkWidget *cell = _cr_gtk_first_child(rbox);
-        for (NSUInteger c = 0; c < columns.count; c++, title = _cr_gtk_next_sibling(title), cell = _cr_gtk_next_sibling(cell)) {
+        for (NSUInteger c = 0; c < columns.count; c++, title = _cr_gtk_next_sibling(title)) {
+            GtkWidget *cell = (GtkWidget *)[(NSView *)[rowView viewAtColumn:(NSInteger)c] _peer];
             if (!title || !cell) { fprintf(stderr, "    column %lu: widget missing\n", (unsigned long)c); return -1; }
             if (columns[c].hidden) {
                 if (gtk_widget_get_visible(title) || gtk_widget_get_visible(cell)) {
@@ -147,7 +151,7 @@ static void check_all_layouts(BOOL cellViews) {
     [f.window setContentSize:NSMakeSize(1200, 240)];
     pump(30);
     ASSERT_EQ(compare_header_to_cells(f.table, f.columns), 3);
-    [f.window setContentSize:NSMakeSize(500, 240)];
+    [f.window setContentSize:NSMakeSize(560, 240)];
     pump(30);
     ASSERT_EQ(compare_header_to_cells(f.table, f.columns), 3);
     [f.window setContentSize:NSMakeSize(900, 240)];
@@ -167,6 +171,8 @@ static void check_all_layouts(BOOL cellViews) {
     ASSERT_TRUE(x + w > 800);
     f.columns[1].hidden = NO;
     f.columns[2].hidden = NO;
+    f.columns[0].width = 240;
+    f.columns[2].width = 140;
     pump(30);
     ASSERT_EQ(compare_header_to_cells(f.table, f.columns), 3);
 }

@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <sys/wait.h>
 #include "../ApeKitten/AppKit/CRCassowary.h"
+#import "../ApeKitten/AppKit/_CRViewLayout.h"
 
 static void pump_events(int iterations) {
     for (int i = 0; i < iterations; i++) {
@@ -1921,8 +1922,9 @@ static void test_nsalert_suppression_button(void) {
 - (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row {
     (void)tableView; (void)tableColumn; (void)row;
     NSTableCellView *view = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, 304, 17)];
-    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 150, 16)];
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 304, 16)];
     field.editable = YES;
+    field.autoresizingMask = NSViewWidthSizable;
     field.stringValue = @"Resampler (Secret Rabbit Code)";
     [view addSubview:field];
     view.textField = field;
@@ -1951,14 +1953,10 @@ static void test_table_last_column_fills_the_table(void) {
     [window makeKeyAndOrderFront:nil];
     pump_events(20);
 
-    GtkWidget *list = _cr_gtk_test_find([tv _gtkWidget], _CR_TEST_LIST_BOX);
-    GtkWidget *row = _cr_gtk_test_list_row(list, 0);
-    GtkWidget *hbox = _cr_gtk_test_list_row_child(row);
-    GtkWidget *cell0 = _cr_gtk_first_child(hbox);
-    GtkWidget *cell1 = _cr_gtk_test_last_child(hbox);
-    int w0 = _cr_gtk_width(cell0), w1 = _cr_gtk_width(cell1);
-    ASSERT_TRUE(w0 >= 100 && w0 < 250); /* a label keeps the width of its text, not the rest */
-    ASSERT_TRUE(w1 > 300); /* the rest of the 600 points, not the 120 of the column */
+    GtkWidget *cell0 = (GtkWidget *)[(NSView *)[tv viewAtColumn:0 row:0 makeIfNecessary:NO] _peer];
+    GtkWidget *cell1 = (GtkWidget *)[(NSView *)[tv viewAtColumn:1 row:0 makeIfNecessary:NO] _peer];
+    ASSERT_EQ(_cr_gtk_width(cell0), 100);
+    ASSERT_EQ(_cr_gtk_width(cell1), 451); /* what the margins, the first column and the spacing leave of 600 */
 
     /* a view-based single column: the cell and the text field in it follow the width of the table */
     NSTableView *tv2 = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 600, 200)];
@@ -1970,9 +1968,7 @@ static void test_table_last_column_fills_the_table(void) {
     tv2.dataSource = ds;
     window.contentView = tv2;
     pump_events(20);
-    GtkWidget *list2 = _cr_gtk_test_find([tv2 _gtkWidget], _CR_TEST_LIST_BOX);
-    GtkWidget *row2 = _cr_gtk_test_list_row(list2, 0);
-    GtkWidget *cell = _cr_gtk_first_child(_cr_gtk_test_list_row_child(row2));
+    GtkWidget *cell = (GtkWidget *)[(NSView *)[tv2 viewAtColumn:0 row:0 makeIfNecessary:NO] _peer];
     GtkWidget *entry = _cr_gtk_test_find(cell, _CR_TEST_ENTRY);
     ASSERT_TRUE(entry != NULL);
     ASSERT_TRUE(_cr_gtk_width(cell) > 500);

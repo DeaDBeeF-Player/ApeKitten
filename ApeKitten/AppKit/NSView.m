@@ -722,6 +722,23 @@ BOOL _CRViewAcceptsFocusByItself(NSView *view) {
     return !view.refusesFirstResponder && [view acceptsFirstResponder];
 }
 
+/* What AppKit gives the focus to when a window is first shown and the program named nothing: a table, a text the user
+   can select or edit, and a view whose class says it accepts the first responder; not a button or other control which
+   needs "full keyboard access" */
+BOOL _CRViewIsKeyViewCandidate(NSView *view) {
+    if (view.hidden || view.refusesFirstResponder) return NO;
+    if ([view isKindOfClass:[NSTableView class]]) return ((NSTableView *)view).tableColumns.count > 0;
+    if ([view isKindOfClass:[NSTextField class]]) {
+        NSTextField *field = (NSTextField *)view;
+        return field.enabled && (field.editable || field.selectable);
+    }
+    if ([view isKindOfClass:[NSTextView class]]) {
+        NSTextView *text = (NSTextView *)view;
+        return text.editable || text.selectable;
+    }
+    return _cr_view_says_about_focus(view) && [view acceptsFirstResponder];
+}
+
 BOOL _CRViewIsTabStop(NSView *view) {
     /* every view with a peer can take the keyboard focus (-makeFirstResponder:), but only the views of a class which
        says it accepts the first responder are in the Tab chain (AppKit's NSView says no) */

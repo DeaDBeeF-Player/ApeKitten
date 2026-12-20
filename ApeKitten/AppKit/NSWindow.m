@@ -7,6 +7,7 @@
    peer (backend/_crb_window.h). No toolkit header or type. */
 
 #import "_CRWindow.h"
+#import "backend/_crb_app.h"
 #import <objc/runtime.h>
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
@@ -209,6 +210,38 @@ void _CRWindowKeyStateChanged(NSWindow *win, BOOL active) {
     [[NSNotificationCenter defaultCenter] postNotificationName:note.name object:win];
 }
 
+/* The order AppKit walks the views of one superview in (measured on macOS): those which overlap vertically from left
+   to right, any others from the top down; each with its own views before the next */
+static BOOL _cr_key_view_precedes(NSView *a, NSView *b) {
+    NSRect ra = [a convertRect:a.bounds toView:nil], rb = [b convertRect:b.bounds toView:nil];
+    if (NSMinY(ra) < NSMaxY(rb) && NSMinY(rb) < NSMaxY(ra)) return NSMinX(ra) < NSMinX(rb);
+    return NSMaxY(ra) > NSMaxY(rb);
+}
+
+static NSView *_cr_first_key_view(NSView *view) {
+    if (!view || view.hidden) return nil;
+    if (_CRViewIsKeyViewCandidate(view)) return view;
+    NSMutableArray<NSView *> *views = [NSMutableArray array];
+    if ([view isKindOfClass:[NSScrollView class]]) {
+        NSView *document = [(NSScrollView *)view documentView];
+        if (document) [views addObject:document];
+    } else if ([view isKindOfClass:[NSTabView class]]) {
+        NSView *page = [(NSTabView *)view selectedTabViewItem].view;
+        if (page) [views addObject:page];
+    } else {
+        for (NSView *sub in view.subviews) {
+            NSUInteger at = 0;
+            while (at < views.count && !_cr_key_view_precedes(sub, views[at])) at++;
+            [views insertObject:sub atIndex:at];
+        }
+    }
+    for (NSView *sub in views) {
+        NSView *found = _cr_first_key_view(sub);
+        if (found) return found;
+    }
+    return nil;
+}
+
 void _CRWindowDidShow(NSWindow *win) {
     [win _applyWantedContentSize];
     /* the first time the window is shown, the view the program named gets the focus, unless it chose one itself */
@@ -216,6 +249,14 @@ void _CRWindowDidShow(NSWindow *win) {
         win->_initialResponderDone = YES;
         NSView *initial = win.initialFirstResponder;
         if (initial && !win->_responderChosen && initial.window == win) [win makeFirstResponder:initial];
+        if (!initial && !win->_responderChosen) {
+            /* from the main loop: the views' places, which decide, are not there before the first layout */
+            _crb_app_perform_when_idle(^{
+                if (win->_responderChosen) return;
+                NSView *view = _cr_first_key_view(win->_contentView);
+                if (view) [win makeFirstResponder:view];
+            });
+        }
     }
 }
 

@@ -1,0 +1,388 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * Where a table puts its cells and the views in them, how wide its columns get and what a window gives the focus to.
+ * The numbers are what the same code does on macOS. Suite "tablelayout" (--suite=tablelayout), also part of the
+ * Windows test program.
+ */
+#import <Cocoa/Cocoa.h>
+#import "test_harness.h"
+#include <math.h>
+/* the delegate methods take what AppKit gives them */
+#pragma clang diagnostic ignored "-Wunused-parameter"
+#ifdef _WIN32
+extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+#elif !defined(__APPLE__)
+#include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
+#endif
+
+static void pump(void) {
+#ifdef _WIN32
+    _CRPlatformPumpMainLoop(80);
+#elif defined(__APPLE__)
+    /* (on macOS the file checks its own numbers against AppKit) */
+    [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
+#else
+    for (int i = 0; i < 80; i++) {
+        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
+        g_usleep(1000);
+    }
+#endif
+}
+
+typedef NSView *(^CellMaker)(NSTableColumn *column, NSInteger row);
+
+@interface LayoutOwner : NSObject <NSTableViewDataSource, NSTableViewDelegate> {
+@public
+    NSInteger rows;
+    CellMaker make;
+}
+@end
+
+@implementation LayoutOwner
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView { return rows; }
+- (id)tableView:(NSTableView *)tableView objectValueForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    return @"value";
+}
+- (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    return make ? make(column, row) : nil;
+}
+@end
+
+@interface TallRowOwner : LayoutOwner
+@end
+@implementation TallRowOwner
+- (CGFloat)tableView:(NSTableView *)tableView heightOfRow:(NSInteger)row { return row == 1 ? 50 : 30; }
+@end
+
+/* one item with one child */
+@interface TreeSource : NSObject <NSOutlineViewDataSource>
+@end
+@implementation TreeSource
+- (NSInteger)outlineView:(NSOutlineView *)outlineView numberOfChildrenOfItem:(id)item {
+    return item == nil || [item isEqual:@"parent"] ? 1 : 0;
+}
+- (id)outlineView:(NSOutlineView *)outlineView child:(NSInteger)index ofItem:(id)item {
+    return item == nil ? @"parent" : @"child";
+}
+- (BOOL)outlineView:(NSOutlineView *)outlineView isItemExpandable:(id)item { return [item isEqual:@"parent"]; }
+- (id)outlineView:(NSOutlineView *)outlineView objectValueForTableColumn:(NSTableColumn *)column byItem:(id)item {
+    return item;
+}
+@end
+
+static NSWindow *new_window(CGFloat w, CGFloat h) {
+    [NSApplication sharedApplication];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, w, h)
+                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
+    return window;
+}
+
+static NSTableView *table_of(LayoutOwner *owner, NSArray<NSNumber *> *widths) {
+    NSTableView *table = [[NSTableView alloc] initWithFrame:NSZeroRect];
+    for (NSUInteger i = 0; i < widths.count; i++) {
+        NSString *name = [NSString stringWithFormat:@"%d", (int)i];
+        NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:name];
+        column.width = widths[i].doubleValue;
+        [table addTableColumn:column];
+    }
+    table.dataSource = owner;
+    table.delegate = owner;
+    return table;
+}
+
+/* Shows the table in a scroll view which fills a window. A scroll view which has its size when the table goes into it
+   leaves columns which do not fill it as they are; one which has none yet lets them fill it. */
+static NSWindow *show_table(NSTableView *table, CGFloat width, BOOL sized) {
+    NSWindow *window = new_window(width, 240);
+    NSScrollView *scroll =
+        [[NSScrollView alloc] initWithFrame:sized ? NSMakeRect(0, 0, width, 240) : NSZeroRect];
+    scroll.documentView = table;
+    window.contentView = scroll;
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    return window;
+}
+
+/* A view's place from the top left corner of the first row, downwards */
+static NSRect place_of(NSTableView *table, NSView *view) {
+    NSRect r = [view convertRect:view.bounds toView:table];
+    NSRect first = [table frameOfCellAtColumn:0 row:0];
+    r.origin.y -= first.origin.y;
+    return r;
+}
+
+#define ASSERT_PLACE(table, view, px, py, pw, ph)                                                                  \
+    do {                                                                                                           \
+        NSRect got = place_of(table, view);                                                                        \
+        ASSERT_DOUBLE_EQ(got.origin.x, px, 0.6);                                                                   \
+        ASSERT_DOUBLE_EQ(got.origin.y, py, 0.6);                                                                   \
+        ASSERT_DOUBLE_EQ(got.size.width, pw, 0.6);                                                                 \
+        ASSERT_DOUBLE_EQ(got.size.height, ph, 0.6);                                                                \
+    } while (0)
+
+static void test_table_defaults(void) {
+    [NSApplication sharedApplication];
+    NSTableView *table = [[NSTableView alloc] initWithFrame:NSZeroRect];
+    ASSERT_EQ(table.rowHeight, 24);
+    ASSERT_EQ(table.intercellSpacing.width, 17);
+    ASSERT_EQ(table.intercellSpacing.height, 0);
+    ASSERT_EQ(table.columnAutoresizingStyle, NSTableViewLastColumnOnlyAutoresizingStyle);
+    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"a"];
+    ASSERT_EQ(column.width, 100);
+    ASSERT_EQ(column.minWidth, 10);
+    column.width = 1;
+    ASSERT_EQ(column.width, 10);
+    /* a source list whose rows follow the system's size */
+    table.rowHeight = 28;
+    table.selectionHighlightStyle = NSTableViewSelectionHighlightStyleSourceList;
+    table.rowSizeStyle = NSTableViewRowSizeStyleDefault;
+    ASSERT_EQ(table.rowHeight, 32);
+}
+
+/* A cell view is as large as its column and row, and places nothing: the views in it stay where their frames say */
+static void test_cell_view_places_nothing(void) {
+    LayoutOwner *owner = [[LayoutOwner alloc] init];
+    owner->rows = 2;
+    owner->make = ^NSView *(NSTableColumn *column, NSInteger row) {
+        NSTableCellView *cell = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
+        NSView *picture = [[NSView alloc] initWithFrame:NSMakeRect(3, 4, 12, 11)];
+        NSView *text = [[NSView alloc] initWithFrame:NSMakeRect(30, 2, 40, 14)];
+        [cell addSubview:picture];
+        [cell addSubview:text];
+        return cell;
+    };
+    NSTableView *table = table_of(owner, @[ @100, @120 ]);
+    NSWindow *window = show_table(table, 400, YES);
+    NSView *second = [table viewAtColumn:1 row:1 makeIfNecessary:NO];
+    ASSERT_PLACE(table, [table viewAtColumn:0 row:0 makeIfNecessary:NO], 16, 0, 100, 24);
+    ASSERT_PLACE(table, second, 133, 24, 120, 24);
+    ASSERT_PLACE(table, second.subviews[0], 136, 33, 12, 11);
+    ASSERT_PLACE(table, second.subviews[1], 163, 32, 40, 14);
+    ASSERT_EQ([table rowForView:second.subviews[1]], 1);
+    [window close];
+}
+
+/* Masks resize from the size the cell was made with */
+static void test_cell_view_autoresizing_masks(void) {
+    LayoutOwner *owner = [[LayoutOwner alloc] init];
+    owner->rows = 3;
+    owner->make = ^NSView *(NSTableColumn *column, NSInteger row) {
+        NSTableCellView *cell = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, 100, 17)];
+        NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 17)];
+        view.autoresizingMask = row == 0   ? (NSViewWidthSizable | NSViewMinYMargin)
+                                : row == 1 ? (NSViewWidthSizable | NSViewMinYMargin | NSViewMaxYMargin)
+                                           : (NSViewWidthSizable | NSViewHeightSizable);
+        [cell addSubview:view];
+        return cell;
+    };
+    NSTableView *table = table_of(owner, @[ @100 ]);
+    table.rowHeight = 40;
+    NSWindow *window = show_table(table, 400, YES);
+    NSView *(^content)(NSInteger) = ^(NSInteger row) {
+        return [table viewAtColumn:0 row:row makeIfNecessary:NO].subviews[0];
+    };
+    ASSERT_PLACE(table, content(0), 16, 0, 100, 17);
+    ASSERT_PLACE(table, content(1), 16, 40 + 11.5, 100, 17);
+    ASSERT_PLACE(table, content(2), 16, 80, 100, 40);
+    table.tableColumns[0].width = 150;
+    pump();
+    ASSERT_PLACE(table, content(2), 16, 80, 150, 40);
+    [window close];
+}
+
+static void test_cell_view_constraints(void) {
+    LayoutOwner *owner = [[LayoutOwner alloc] init];
+    owner->rows = 2;
+    owner->make = ^NSView *(NSTableColumn *column, NSInteger row) {
+        NSTableCellView *cell = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
+        NSView *picture = [[NSView alloc] initWithFrame:NSZeroRect];
+        NSView *text = [[NSView alloc] initWithFrame:NSZeroRect];
+        picture.translatesAutoresizingMaskIntoConstraints = NO;
+        text.translatesAutoresizingMaskIntoConstraints = NO;
+        [cell addSubview:picture];
+        [cell addSubview:text];
+        [NSLayoutConstraint activateConstraints:@[
+            [picture.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor],
+            [picture.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
+            [picture.widthAnchor constraintEqualToConstant:18],
+            [picture.heightAnchor constraintEqualToConstant:18],
+            [text.leadingAnchor constraintEqualToAnchor:picture.trailingAnchor constant:6],
+            [text.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-2],
+            [text.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
+            [text.heightAnchor constraintEqualToConstant:16],
+        ]];
+        return cell;
+    };
+    NSTableView *table = table_of(owner, @[ @100, @120 ]);
+    NSWindow *window = show_table(table, 400, YES);
+    NSView *cell = [table viewAtColumn:1 row:1 makeIfNecessary:NO];
+    ASSERT_PLACE(table, cell.subviews[0], 133, 27, 18, 18);
+    ASSERT_PLACE(table, cell.subviews[1], 157, 28, 94, 16);
+    table.tableColumns[1].width = 160;
+    pump();
+    ASSERT_PLACE(table, cell.subviews[1], 157, 28, 134, 16);
+    [window close];
+}
+
+static void test_custom_row_heights(void) {
+    TallRowOwner *owner = [[TallRowOwner alloc] init];
+    owner->rows = 3;
+    NSTableView *table = table_of(owner, @[ @100 ]);
+    NSWindow *window = show_table(table, 400, YES);
+    CGFloat top = [table frameOfCellAtColumn:0 row:0].origin.y;
+    ASSERT_DOUBLE_EQ([table frameOfCellAtColumn:0 row:0].size.height, 30, 0.6);
+    ASSERT_DOUBLE_EQ([table frameOfCellAtColumn:0 row:1].origin.y - top, 30, 0.6);
+    ASSERT_DOUBLE_EQ([table frameOfCellAtColumn:0 row:1].size.height, 50, 0.6);
+    ASSERT_DOUBLE_EQ([table frameOfCellAtColumn:0 row:2].origin.y - top, 80, 0.6);
+    [window close];
+}
+
+static NSArray<NSTableColumn *> *resized(NSTableView *table, NSWindow *window, CGFloat width) {
+    [window setContentSize:NSMakeSize(width, 240)];
+    pump();
+    return table.tableColumns;
+}
+
+/* The last column takes what the window gains and gives what it loses */
+static void test_columns_follow_the_width(void) {
+    LayoutOwner *owner = [[LayoutOwner alloc] init];
+    NSTableView *table = table_of(owner, @[ @100, @120 ]);
+    NSWindow *window = show_table(table, 400, NO);
+    ASSERT_EQ(table.tableColumns[0].width, 100);
+    ASSERT_EQ(table.tableColumns[1].width, 251);
+    ASSERT_EQ(resized(table, window, 600)[1].width, 451);
+    ASSERT_EQ(resized(table, window, 300)[1].width, 151);
+    ASSERT_EQ(table.tableColumns[0].width, 100);
+    /* a width the program sets stays */
+    table.tableColumns[0].width = 150;
+    pump();
+    ASSERT_EQ(table.tableColumns[1].width, 151);
+    [window close];
+}
+
+/* Columns which leave room in a scroll view that already had a size keep their widths */
+static void test_columns_with_room_to_spare(void) {
+    LayoutOwner *owner = [[LayoutOwner alloc] init];
+    NSTableView *table = table_of(owner, @[ @100, @120 ]);
+    NSWindow *window = show_table(table, 400, YES);
+    ASSERT_EQ(table.tableColumns[1].width, 120);
+    ASSERT_EQ(resized(table, window, 600)[1].width, 120);
+    [table sizeLastColumnToFit];
+    ASSERT_EQ(table.tableColumns[1].width, 451);
+    [window close];
+}
+
+static void test_uniform_column_autoresizing(void) {
+    LayoutOwner *owner = [[LayoutOwner alloc] init];
+    NSTableView *table = table_of(owner, @[ @300, @120 ]);
+    table.columnAutoresizingStyle = NSTableViewUniformColumnAutoresizingStyle;
+    NSWindow *window = show_table(table, 400, YES);
+    ASSERT_EQ(table.tableColumns[0].width, 300);
+    NSArray<NSTableColumn *> *columns = resized(table, window, 700);
+    ASSERT_DOUBLE_EQ(columns[0].width, 415.5, 0.6);
+    ASSERT_DOUBLE_EQ(columns[1].width, 235.5, 0.6);
+    columns = resized(table, window, 200);
+    ASSERT_DOUBLE_EQ(columns[0].width, 141, 0.6);
+    ASSERT_DOUBLE_EQ(columns[1].width, 10, 0.6);
+    [window close];
+}
+
+static void test_hidden_column_leaves_its_width(void) {
+    LayoutOwner *owner = [[LayoutOwner alloc] init];
+    NSTableView *table = table_of(owner, @[ @240, @180, @140 ]);
+    NSWindow *window = show_table(table, 900, NO);
+    table.tableColumns[1].hidden = YES;
+    pump();
+    ASSERT_EQ(table.tableColumns[0].width, 240);
+    ASSERT_EQ(table.tableColumns[2].width, 611);
+    table.tableColumns[2].hidden = YES;
+    pump();
+    ASSERT_EQ(table.tableColumns[0].width, 868);
+    [window close];
+}
+
+static void test_outline_cells_are_indented(void) {
+    [NSApplication sharedApplication];
+    NSOutlineView *outline = [[NSOutlineView alloc] initWithFrame:NSZeroRect];
+    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"a"];
+    column.width = 200;
+    [outline addTableColumn:column];
+    outline.outlineTableColumn = column;
+    outline.indentationPerLevel = 13;
+    outline.autoresizesOutlineColumn = NO;
+    TreeSource *source = [[TreeSource alloc] init];
+    outline.dataSource = (id)source;
+    NSWindow *window = show_table(outline, 400, YES);
+    [outline expandItem:[outline itemAtRow:0]];
+    pump();
+    ASSERT_DOUBLE_EQ([outline frameOfCellAtColumn:0 row:0].origin.x, 25, 0.6);
+    ASSERT_DOUBLE_EQ([outline frameOfCellAtColumn:0 row:0].size.width, 191, 0.6);
+    ASSERT_DOUBLE_EQ([outline frameOfCellAtColumn:0 row:1].origin.x, 38, 0.6);
+    ASSERT_DOUBLE_EQ([outline frameOfCellAtColumn:0 row:1].size.width, 178, 0.6);
+    [window close];
+}
+
+static BOOL is_editing(NSWindow *window, NSTextField *field) {
+    id responder = window.firstResponder;
+    /* (macOS edits a field through a text view) */
+    if ([responder isKindOfClass:[NSTextView class]]) responder = [responder delegate];
+    return responder == field;
+}
+
+static NSWindow *show_views(NSArray<NSView *> *views) {
+    NSWindow *window = new_window(400, 300);
+    for (NSView *view in views) [window.contentView addSubview:view];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    return window;
+}
+
+/* A window whose program names no first responder gives the focus to a table or a text, from the top left */
+static void test_initial_first_responder(void) {
+    [NSApplication sharedApplication];
+    NSButton *button = [[NSButton alloc] initWithFrame:NSMakeRect(0, 250, 80, 30)];
+    NSTextField *label = [NSTextField labelWithString:@"label"];
+    label.frame = NSMakeRect(0, 220, 80, 20);
+    NSTableView *table = [[NSTableView alloc] initWithFrame:NSZeroRect];
+    [table addTableColumn:[[NSTableColumn alloc] initWithIdentifier:@"a"]];
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 400, 100)];
+    scroll.documentView = table;
+    NSWindow *window = show_views(@[ scroll, button, label ]);
+    ASSERT_TRUE(window.firstResponder == table);
+    [window close];
+
+    /* of two beside each other the left one, whatever the order they were added in */
+    NSTextField *right = [[NSTextField alloc] initWithFrame:NSMakeRect(200, 110, 100, 22)];
+    NSTextField *left = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 100, 100, 22)];
+    window = show_views(@[ right, left ]);
+    ASSERT_TRUE(is_editing(window, left));
+    [window close];
+
+    /* else the higher one */
+    NSTextField *low = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 100, 100, 22)];
+    NSTextField *high = [[NSTextField alloc] initWithFrame:NSMakeRect(200, 130, 100, 22)];
+    window = show_views(@[ low, high ]);
+    ASSERT_TRUE(is_editing(window, high));
+    [window close];
+}
+
+void run_table_layout_tests(void) {
+    RUN_TEST(test_table_defaults);
+    RUN_TEST(test_cell_view_places_nothing);
+    RUN_TEST(test_cell_view_autoresizing_masks);
+    RUN_TEST(test_cell_view_constraints);
+    RUN_TEST(test_custom_row_heights);
+    RUN_TEST(test_columns_follow_the_width);
+    RUN_TEST(test_columns_with_room_to_spare);
+    RUN_TEST(test_uniform_column_autoresizing);
+    RUN_TEST(test_hidden_column_leaves_its_width);
+    RUN_TEST(test_outline_cells_are_indented);
+    RUN_TEST(test_initial_first_responder);
+}

@@ -80,6 +80,8 @@ extern BOOL _CRViewAcceptsFocusByItself(NSView *view);
 /* Whether Tab stops at a plain view: its class says it accepts the first responder (an NSView does not unless a
    subclass does) */
 extern BOOL _CRViewIsTabStop(NSView *view);
+/* Whether the view can be the first responder a window chooses when it is first shown */
+extern BOOL _CRViewIsKeyViewCandidate(NSView *view);
 
 /* What the source of a drag allows for a context */
 extern NSDragOperation _CRDragSourceMask(id source, NSDraggingSession *session, NSDraggingContext context);

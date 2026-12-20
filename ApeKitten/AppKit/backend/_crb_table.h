@@ -6,12 +6,15 @@
 /*
  * _crb_table.h: what the shared table and outline code (NSTableView.m, NSOutlineView.m) asks of the toolkit: a list
  * peer with an optional header, which shows rows and keeps their selection. The data source, the delegate, the cell
- * views, the expansion state of an outline, what a click selects and where a drop goes are the shared code's.
+ * views, the expansion state of an outline, what a click selects, where a drop goes and the geometry of columns, rows
+ * and cells are the shared code's.
  *
- * The rows are pulled: the shared code says how many there are (_crb_table_add_rows) and answers what one row holds
- * (-_peerRow: of _CRTables.h). Asking for a row makes and records its views (cell views, editable fields), so a row
- * which has them is asked for once, in row order; a row of texts may be asked for later, when it is first shown, and
- * again.
+ * A row is a view of its own (an NSTableRowView), which places its cell views; the list shows it and gives it the
+ * list's width and the height the shared code says. The rows are pulled: the shared code says how many there are
+ * (_crb_table_add_rows) and answers what one row is (-_peerRow: of _CRTables.h). Asking for a row makes and records
+ * its views, so a row is asked for once, in row order.
+ *
+ * The backend tells the table how wide it can be seen (-_peerVisibleWidthChanged:), from which the columns are fitted.
  *
  * `table` arguments of type void * are the unretained NSTableView the peer belongs to. Row arguments outside the list
  * are allowed everywhere: there is then nothing to do. Every function accepts a peer whose list the toolkit has
@@ -29,31 +32,33 @@ NS_ASSUME_NONNULL_BEGIN
 
 /* --- What a row holds (implemented in NSTableView.m) --- */
 
-/* One cell: a view (a cell view of the delegate, or the field of an editable cell), else a text, else nothing */
-@interface CRTableCell : NSObject
-@property (nonatomic, strong, nullable) NSView *view;
-@property (nonatomic, copy, nullable) NSString *text;
-@property (nonatomic, strong, nullable) NSFont *font; /* of the text; nil: the list's own */
-@property (nonatomic) NSUInteger column;              /* the column whose layout the cell follows; NSNotFound: none */
-@end
-
 @interface CRTableRow : NSObject
-/* The cells in the order they are shown. In an outline the first one is that of the outline column. */
-@property (nonatomic, strong) NSArray<CRTableCell *> *cells;
-@property (nonatomic) CGFloat height; /* the row height the program set, 0 for none */
+@property (nonatomic, strong) NSView *view; /* the row view, with the cell views in it */
+@property (nonatomic) CGFloat height;       /* the whole row, the space between rows included */
 /* Outline only */
-@property (nonatomic) CGFloat indent; /* how far the outline column of the row is indented */
+@property (nonatomic) CGFloat indent; /* where the disclosure arrow's place (CR_TABLE_ARROW_WIDTH wide) begins */
 @property (nonatomic) BOOL group;     /* a section title: no disclosure arrow, cannot be selected */
 @property (nonatomic) BOOL expandable;
 @property (nonatomic) BOOL expanded;
 @end
 
-/* How a column is laid out, in its header cell and in the cells of the rows */
+/* What an outline keeps free before the cell of its column, for the disclosure arrow */
+#define CR_TABLE_ARROW_WIDTH 9
+
+/* Where the cells of a column are, and its header cell */
 typedef struct {
+    CGFloat x;
     CGFloat width;
     BOOL hidden;
-    BOOL fills; /* the last shown column takes the rest of the table */
 } CRTableColumnLayout;
+
+/* The table as a whole */
+typedef struct {
+    CGFloat spacing;      /* between the columns */
+    CGFloat top, bottom;  /* above the first row and below the last */
+    CGFloat requestWidth; /* the least width the table can be given */
+    CGFloat naturalWidth; /* that of all the columns and margins */
+} CRTableGeometry;
 
 /* --- Life --- */
 
@@ -66,10 +71,13 @@ extern BOOL _crb_table_has_list(CRViewPeer _Nullable peer);
 
 /* --- Columns and header --- */
 
-/* Notes the layout of the columns, which new header cells and rows get */
-extern void _crb_table_set_columns(CRViewPeer peer, const CRTableColumnLayout *_Nullable columns, NSUInteger count);
-/* Applies it to the header and the rows there are */
+/* Notes the layout of the columns and the table, which new header cells and rows get */
+extern void _crb_table_set_columns(CRViewPeer peer, const CRTableColumnLayout *_Nullable columns, NSUInteger count,
+                                   CRTableGeometry geometry);
+/* Applies it to the header and the rows there are, which are laid out again */
 extern void _crb_table_apply_columns(CRViewPeer peer);
+/* The height of one row, the space between rows included */
+extern void _crb_table_set_row_height(CRViewPeer peer, NSInteger row, CGFloat height);
 /* Makes the header anew with one cell for each title; nil: no header */
 extern void _crb_table_set_header(CRViewPeer peer, NSArray<NSString *> *_Nullable titles);
 
@@ -80,15 +88,19 @@ extern void _crb_table_remove_rows(CRViewPeer peer);
 extern void _crb_table_add_rows(CRViewPeer peer, NSInteger count);
 /* The rows the list has */
 extern NSInteger _crb_table_row_count(CRViewPeer peer);
-/* The cells of a row, and the text of one of them; an editable field which has the focus keeps its text */
-extern NSInteger _crb_table_cell_count(CRViewPeer peer, NSInteger row);
-extern void _crb_table_set_cell_text(CRViewPeer peer, NSInteger row, NSInteger cell, NSString *text,
-                                     NSFont *_Nullable font);
+
+/* --- The text of a cell of a table without views: a peer which shows one line, cut with "..." --- */
+
+extern CRViewPeer _crb_table_text_create(void);
+/* font nil: the list's own */
+extern void _crb_table_text_set(CRViewPeer peer, NSString *text, NSFont *_Nullable font);
 
 /* --- Look --- */
 
 extern void _crb_table_set_striped(CRViewPeer peer, BOOL striped);
 extern void _crb_table_set_source_list(CRViewPeer peer, BOOL sourceList);
+/* Whether the selection is shown in the accent colour (the table is the first responder), else grey */
+extern void _crb_table_set_emphasized(CRViewPeer peer, BOOL emphasized);
 
 /* --- Selection. A change is reported once, with -_peerSelectionChanged. --- */
 
@@ -132,12 +144,6 @@ typedef NS_ENUM(int, CRTableDrop) {
 
 /* Shows or removes the mark of a drop on a row (or the whole table); NO if there is no such row */
 extern BOOL _crb_table_mark_drop(CRViewPeer peer, NSInteger row, CRTableDrop kind, BOOL show);
-
-/* --- The peer of an NSTableCellView, which lays out its picture and text itself --- */
-
-extern CRViewPeer _crb_table_cell_view_create(void);
-/* isImage: child is an image view, of this size */
-extern void _crb_table_cell_view_add(CRViewPeer cell, CRViewPeer child, BOOL isImage, NSSize size);
 
 NS_ASSUME_NONNULL_END
 

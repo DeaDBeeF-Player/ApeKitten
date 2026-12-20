@@ -50,7 +50,10 @@ static void _cr_install_default_style(void) {
         " border-right-width: 0; }\n"
         "entry.search { border-radius: 9999px; }\n"
         "button.cr-alert-button { min-height: 28px; border-radius: 9999px; }\n"
-        ".cr-table-header { background-color: @theme_base_color; padding: 3px 6px; }\n"
+        ".cr-table-header { background-color: @theme_base_color; padding: 0; }\n"
+        /* the rows are laid out by their row views: no room of the theme around them */
+        ".cr-table-view { background-color: @theme_base_color; }\n"
+        "list.cr-table > row { padding: 0; min-height: 0; border-width: 0; }\n"
         /* the line between two header cells: drawn inside the right edge of the title (no layout change), in the
            colour of NSColor.separatorColor (the text colour 16% over the background) */
         ".cr-table-header label.cr-th-sep { box-shadow: inset -1px 0 0 0 alpha(currentColor, 0.16); }\n"
@@ -84,12 +87,19 @@ static void _cr_install_default_style(void) {
         /* the tab strip's colour is 5% towards white in a dark theme (10% towards black in a light one) */
         "window.cr-dark button.cr-circular { background-color: alpha(currentColor, 0.07); }\n"
         "window.cr-dark button.cr-circular:hover { background-color: alpha(currentColor, 0.2); }\n"
-        "list.cr-outline > row { padding: 0; min-height: 0; }\n"
-        "list.cr-source-list > row { margin: 0 8px; border-radius: 6px; }\n"
+        "list.cr-source-list > row { border-radius: 6px; }\n"
         "list.cr-source-list > row:selected { background-color: @theme_selected_bg_color; color: @theme_selected_fg_color; }\n"
         "list.cr-source-list > row:selected label { font-weight: bold; color: @theme_selected_fg_color; }\n"
         "list.cr-source-list > row:selected button.cr-outline-arrow { color: @theme_selected_fg_color; }\n"
-        "button.cr-outline-arrow { padding: 0; min-width: 14px; min-height: 14px; margin: 0 2px; }\n"
+        "button.cr-outline-arrow { padding: 0; min-width: 14px; min-height: 14px; margin: 0; }\n"
+        /* as AppKit: the selection of a table which is not the first responder is grey, with the usual text */
+        "list.cr-table:not(.cr-emphasized) > row:selected { background-image: none;"
+        " background-color: alpha(@theme_text_color, 0.12); color: @theme_text_color; }\n"
+        "list.cr-table:not(.cr-emphasized) > row:selected label,"
+        " list.cr-table:not(.cr-emphasized) > row:selected button.cr-outline-arrow,"
+        " list.cr-table:not(.cr-emphasized) > row:selected entry.cr-plain-field:not(.cr-cell-editing),"
+        " list.cr-table:not(.cr-emphasized) > row:selected entry.cr-plain-field:not(.cr-cell-editing) > text"
+        " { color: @theme_text_color; }\n"
         /* a disclosure triangle has no button look in any state (the theme's hover/active box is not drawn) */
         "button.cr-outline-arrow, button.cr-outline-arrow:hover, button.cr-outline-arrow:active,"
         " button.cr-outline-arrow:focus, button.cr-outline-arrow:checked, button.cr-outline-arrow:backdrop {"
