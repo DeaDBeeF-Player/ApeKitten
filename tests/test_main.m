@@ -129,6 +129,7 @@ extern int run_hidpi_scenario(void);
 extern int run_sigterm_scenario(const char *name);
 extern void run_image_drawing_tests(void);
 extern void run_affine_transform_tests(void);
+extern void run_bitmap_context_tests(void);
 extern void run_pdf_tests(void);
 extern void run_pdfcg_tests(void);
 extern void run_nsimagepdf_tests(void);
@@ -163,6 +164,7 @@ static const TestSuite g_suites[] = {
 #endif
     { "image", 1, run_image_drawing_tests },
     { "affine", 1, run_affine_transform_tests },
+    { "bitmap", 1, run_bitmap_context_tests },
     { "menus", 0, run_menu_title_tests },
     { "edit", 0, run_edit_action_tests },
     { "dealloc", 0, run_dealloc_order_tests },

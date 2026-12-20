@@ -7,16 +7,12 @@
 #define APEKITTEN_COREGRAPHICS_COREGRAPHICS_H
 
 #import <Foundation/NSGeometry.h>
+#import <CoreGraphics/CGBase.h>
+#import <CoreGraphics/CGImage.h>
+#import <CoreGraphics/CGColorSpace.h>
+#import <CoreGraphics/CGContext.h>
+#import <CoreGraphics/CGBitmapContext.h>
 
-#ifdef _WIN32
-typedef struct CGContext *CGContextRef;
-typedef struct CGImage *CGImageRef;
-#else
-/* On Linux a CGContextRef is a cairo_t and a CGImageRef a cairo image surface, which programs may rely on */
-typedef struct _cairo *CGContextRef;
-typedef struct _cairo_surface *CGImageRef;
-#endif
-typedef struct CGColorSpace *CGColorSpaceRef;
 typedef struct CGGradient *CGGradientRef;
 
 typedef enum {
@@ -29,10 +25,6 @@ typedef enum {
 
 typedef enum { kCGLineCapButt = 0, kCGLineCapRound = 1, kCGLineCapSquare = 2 } CGLineCap;
 typedef enum { kCGLineJoinMiter = 0, kCGLineJoinRound = 1, kCGLineJoinBevel = 2 } CGLineJoin;
-
-/* State management */
-extern void CGContextSaveGState(CGContextRef c);
-extern void CGContextRestoreGState(CGContextRef c);
 
 /* Transforms */
 /* x' = a*x + c*y + tx, y' = b*x + d*y + ty */
@@ -88,15 +80,12 @@ extern void CGContextFillPath(CGContextRef c);
 extern void CGContextEOFillPath(CGContextRef c);
 /* Fill and/or stroke the current path, which is then consumed */
 extern void CGContextDrawPath(CGContextRef c, CGPathDrawingMode mode);
-extern void CGContextDrawImage(CGContextRef c, CGRect rect, CGImageRef image);
 
 /* Gradients. There are only RGB colour spaces: four components (red, green, blue, alpha) for every location. */
 typedef enum {
     kCGGradientDrawsBeforeStartLocation = 1,
     kCGGradientDrawsAfterEndLocation = 2
 } CGGradientDrawingOptions;
-extern CGColorSpaceRef CGColorSpaceCreateDeviceRGB(void);
-extern void CGColorSpaceRelease(CGColorSpaceRef space);
 /* locations == NULL: evenly spaced from 0 to 1 */
 extern CGGradientRef CGGradientCreateWithColorComponents(CGColorSpaceRef space, const CGFloat *components,
                                                          const CGFloat *locations, size_t count);
@@ -105,18 +94,8 @@ extern void CGGradientRelease(CGGradientRef gradient);
 extern void CGContextDrawLinearGradient(CGContextRef c, CGGradientRef gradient, CGPoint startPoint, CGPoint endPoint,
                                         CGGradientDrawingOptions options);
 
-/* Bitmap contexts (ApeKitten: ARGB32, premultiplied alpha, native endian, cleared to transparent, y pointing down,
-   one device pixel per user unit). CGBitmapContextCreateImage returns a CGImage which shares the pixels with the
-   context (release it with CGImageRelease); the pixels stay valid after the context is released. */
+/* ApeKitten extension: a bitmap context of its own with ARGB32 pixels, premultiplied alpha, native endian, cleared
+   to transparent, y pointing down, one device pixel per user unit (CGBitmapContextCreate is the CoreGraphics one) */
 extern CGContextRef CGBitmapContextCreateARGB32(size_t width, size_t height);
-extern CGImageRef CGBitmapContextCreateImage(CGContextRef c);
-extern CGContextRef CGContextRetain(CGContextRef c);
-extern void CGContextRelease(CGContextRef c);
-
-/* CGImage helpers */
-extern size_t CGImageGetWidth(CGImageRef image);
-extern size_t CGImageGetHeight(CGImageRef image);
-extern CGImageRef CGImageRetain(CGImageRef image);
-extern void CGImageRelease(CGImageRef image);
 
 #endif /* APEKITTEN_COREGRAPHICS_COREGRAPHICS_H */

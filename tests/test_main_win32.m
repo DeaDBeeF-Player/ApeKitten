@@ -96,6 +96,7 @@ extern void run_foundation_tests(void);
 extern void run_win32_drawing_tests(void);
 extern void run_image_drawing_tests(void);
 extern void run_affine_transform_tests(void);
+extern void run_bitmap_context_tests(void);
 extern void run_win32_window_tests(void);
 extern void run_win32_sample_tests(void);
 extern void run_win32_control_tests(void);
@@ -131,6 +132,7 @@ int main(void) {
         run_win32_drawing_tests();
         run_image_drawing_tests();
         run_affine_transform_tests();
+        run_bitmap_context_tests();
         run_win32_window_tests();
         run_key_events_tests();
         run_win32_control_tests();

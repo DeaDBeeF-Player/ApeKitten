@@ -4,7 +4,9 @@
  */
 
 /* CoreGraphics on Cairo, and the painting of _crb_drawing.h; the same for both GTK versions */
+#import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import "../backend/_crb_bitmap.h"
 #import "../backend/_crb_drawing.h"
 #import <cairo.h>
 #include <math.h>
@@ -30,6 +32,7 @@ typedef struct {
     double fill[4], stroke[4];
     double alpha;
     int hairline; /* the line width is 0: one device pixel */
+    int interpolation; /* CGInterpolationQuality */
 } _CRCGColors;
 
 typedef struct {
@@ -435,6 +438,13 @@ void _crb_draw_image(CGContextRef c, CGRect rect, CGImageRef image, CGFloat alph
         cairo_scale(c, rect.size.width / imgW, -rect.size.height / imgH);
     }
     cairo_set_source_surface(c, image, 0.0, 0.0);
+    _CRCGData *d = cairo_get_user_data(c, &g_cgDataKey);
+    int quality = d ? d->cur.interpolation : kCGInterpolationDefault;
+    if (quality != kCGInterpolationDefault) {
+        cairo_pattern_set_filter(cairo_get_source(c), quality == kCGInterpolationNone ? CAIRO_FILTER_NEAREST
+                                                      : quality == kCGInterpolationLow ? CAIRO_FILTER_BILINEAR
+                                                                                       : CAIRO_FILTER_GOOD);
+    }
     cairo_paint_with_alpha(c, alpha * _crb_context_alpha(c));
     cairo_restore(c);
 }
@@ -450,9 +460,16 @@ struct CGGradient {
     double (*stops)[5]; /* location, red, green, blue, alpha */
 };
 
+const CFStringRef kCGColorSpaceSRGB = (__bridge CFStringRef)@"kCGColorSpaceSRGB";
+
 CGColorSpaceRef CGColorSpaceCreateDeviceRGB(void) {
     static struct CGColorSpace rgb;
     return &rgb;
+}
+
+CGColorSpaceRef CGColorSpaceCreateWithName(CFStringRef name) {
+    if (!name || ![(__bridge NSString *)name isEqualToString:(__bridge NSString *)kCGColorSpaceSRGB]) return NULL;
+    return CGColorSpaceCreateDeviceRGB();
 }
 
 void CGColorSpaceRelease(CGColorSpaceRef space) {
@@ -609,12 +626,69 @@ CGContextRef CGBitmapContextCreateARGB32(size_t width, size_t height) {
     return c;
 }
 
+static const cairo_user_data_key_t g_cgPixelsKey;
+
+CGContextRef CGBitmapContextCreate(void *data, size_t width, size_t height, size_t bitsPerComponent,
+                                   size_t bytesPerRow, CGColorSpaceRef space, CGBitmapInfo bitmapInfo) {
+    BOOL opaque;
+    if (!_crb_bitmap_format(data, width, height, bitsPerComponent, &bytesPerRow, space, bitmapInfo, &opaque)) {
+        return NULL;
+    }
+    void *own = NULL;
+    if (!data) {
+        data = own = calloc(height, bytesPerRow);
+        if (!own) return NULL;
+    }
+    cairo_surface_t *s = cairo_image_surface_create_for_data(data, opaque ? CAIRO_FORMAT_RGB24 : CAIRO_FORMAT_ARGB32,
+                                                             (int)width, (int)height, (int)bytesPerRow);
+    if (cairo_surface_status(s) != CAIRO_STATUS_SUCCESS
+        || (own && cairo_surface_set_user_data(s, &g_cgPixelsKey, own, free) != CAIRO_STATUS_SUCCESS)) {
+        cairo_surface_destroy(s);
+        free(own);
+        return NULL;
+    }
+    cairo_t *c = cairo_create(s);
+    cairo_surface_destroy(s);
+    if (cairo_status(c) != CAIRO_STATUS_SUCCESS) {
+        cairo_destroy(c);
+        return NULL;
+    }
+    /* y points up, and the line width is that of CoreGraphics */
+    cairo_translate(c, 0.0, (double)height);
+    cairo_scale(c, 1.0, -1.0);
+    cairo_set_line_width(c, 1.0);
+    return c;
+}
+
 CGImageRef CGBitmapContextCreateImage(CGContextRef c) {
     if (!c) return NULL;
     cairo_surface_t *s = cairo_get_target(c);
     if (!s || cairo_surface_get_type(s) != CAIRO_SURFACE_TYPE_IMAGE) return NULL;
     cairo_surface_flush(s);
-    return cairo_surface_reference(s);
+    cairo_surface_mark_dirty(s); /* the caller of CGBitmapContextCreate may have changed the pixels */
+    cairo_surface_t *copy = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, cairo_image_surface_get_width(s),
+                                                       cairo_image_surface_get_height(s));
+    double sx = 1.0, sy = 1.0;
+    cairo_surface_get_device_scale(s, &sx, &sy);
+    cairo_surface_set_device_scale(copy, sx, sy);
+    cairo_t *cr = cairo_create(copy);
+    cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+    cairo_set_source_surface(cr, s, 0.0, 0.0);
+    cairo_paint(cr);
+    cairo_status_t status = cairo_status(cr);
+    cairo_destroy(cr);
+    if (status != CAIRO_STATUS_SUCCESS) {
+        cairo_surface_destroy(copy);
+        return NULL;
+    }
+    cairo_surface_flush(copy);
+    return copy;
+}
+
+void CGContextSetInterpolationQuality(CGContextRef c, CGInterpolationQuality quality) {
+    if (!c) return;
+    _CRCGData *d = _cr_cg_data(c);
+    if (d) d->cur.interpolation = (int)quality;
 }
 
 CGContextRef CGContextRetain(CGContextRef c) {

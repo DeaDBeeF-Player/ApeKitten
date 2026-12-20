@@ -25,6 +25,11 @@ struct _CRTextLayout;
 /* --- Images (CRGraphics.cpp): 32 bit premultiplied ARGB, top down, rows width * 4 bytes apart --- */
 
 struct CGImage *_cr_image_create(size_t width, size_t height);
+/* An image over the caller's pixels (NULL: zeroed ones of its own), rows `stride` bytes apart (a multiple of 4), for a
+   context to draw into; it has no GDI bitmap. opaque: the alpha byte of the pixels means nothing. */
+struct CGImage *_cr_image_create_over(void *data, size_t width, size_t height, size_t stride, int opaque);
+/* A new image (as of _cr_image_create) with the pixels as they are now; opaque ones get alpha 255 */
+struct CGImage *_cr_image_copy(struct CGImage *image);
 struct CGImage *_cr_image_retain(struct CGImage *image);
 void _cr_image_release(struct CGImage *image);
 size_t _cr_image_width(struct CGImage *image);
@@ -59,6 +64,7 @@ void _cr_gfx_clip_path(struct CGContext *c, int even_odd);
 
 void _cr_gfx_set_color(struct CGContext *c, int stroke, const double rgba[4]);
 void _cr_gfx_set_alpha(struct CGContext *c, double alpha);
+void _cr_gfx_set_interpolation(struct CGContext *c, int quality); /* CGInterpolationQuality */
 double _cr_gfx_alpha(struct CGContext *c);
 void _cr_gfx_set_line_width(struct CGContext *c, double width);
 void _cr_gfx_set_line_cap(struct CGContext *c, int cap);   /* CGLineCap */

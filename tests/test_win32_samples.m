@@ -287,7 +287,6 @@ static DWORD WINAPI serve(LPVOID parameter) {
 /* 320 x 200: a blue frame around an orange middle, with a white disc in a corner */
 static NSData *test_picture(void) {
     CGContextRef c = CGBitmapContextCreateARGB32(320, 200);
-    CGImageRef image = CGBitmapContextCreateImage(c);
     CGContextSetRGBFillColor(c, 0.1, 0.3, 0.7, 1);
     CGContextFillRect(c, CGRectMake(0, 0, 320, 200));
     CGContextSetRGBFillColor(c, 1, 128 / 255.0, 0, 1);
@@ -296,6 +295,7 @@ static NSData *test_picture(void) {
     CGContextBeginPath(c);
     CGContextAddArc(c, 36, 36, 22, 0, 2 * M_PI, 0);
     CGContextFillPath(c);
+    CGImageRef image = CGBitmapContextCreateImage(c);
     NSData *data = png_data(image);
     CGImageRelease(image);
     CGContextRelease(c);

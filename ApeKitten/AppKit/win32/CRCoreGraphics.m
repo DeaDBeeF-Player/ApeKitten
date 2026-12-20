@@ -6,7 +6,9 @@
 /* CoreGraphics and the painting of _crb_drawing.h on Windows; the work is done in CRGraphics.cpp (GDI+) */
 #ifdef _WIN32
 
+#import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import "../backend/_crb_bitmap.h"
 #import "../backend/_crb_drawing.h"
 #import "_cr_win32.h"
 #include <math.h>
@@ -136,9 +138,16 @@ struct CGGradient {
     double (*stops)[5]; /* location, red, green, blue, alpha */
 };
 
+const CFStringRef kCGColorSpaceSRGB = (__bridge CFStringRef)@"kCGColorSpaceSRGB";
+
 CGColorSpaceRef CGColorSpaceCreateDeviceRGB(void) {
     static struct CGColorSpace rgb;
     return &rgb;
+}
+
+CGColorSpaceRef CGColorSpaceCreateWithName(CFStringRef name) {
+    if (!name || ![(__bridge NSString *)name isEqualToString:(__bridge NSString *)kCGColorSpaceSRGB]) return NULL;
+    return CGColorSpaceCreateDeviceRGB();
 }
 
 void CGColorSpaceRelease(CGColorSpaceRef space) {
@@ -211,8 +220,30 @@ CGContextRef CGBitmapContextCreateARGB32(size_t width, size_t height) {
     return c;
 }
 
+CGContextRef CGBitmapContextCreate(void *data, size_t width, size_t height, size_t bitsPerComponent,
+                                   size_t bytesPerRow, CGColorSpaceRef space, CGBitmapInfo bitmapInfo) {
+    BOOL opaque;
+    if (!_crb_bitmap_format(data, width, height, bitsPerComponent, &bytesPerRow, space, bitmapInfo, &opaque)) {
+        return NULL;
+    }
+    CGImageRef image = _cr_image_create_over(data, width, height, bytesPerRow, opaque);
+    if (!image) return NULL;
+    CGContextRef c = _cr_gfx_create(image);
+    _cr_image_release(image);
+    if (!c) return NULL;
+    /* y points up, and the line width is that of CoreGraphics */
+    CGContextTranslateCTM(c, 0, (CGFloat)height);
+    CGContextScaleCTM(c, 1, -1);
+    CGContextSetLineWidth(c, 1);
+    return c;
+}
+
 CGImageRef CGBitmapContextCreateImage(CGContextRef c) {
-    return _cr_image_retain(_cr_gfx_target(c));
+    return _cr_image_copy(_cr_gfx_target(c));
+}
+
+void CGContextSetInterpolationQuality(CGContextRef c, CGInterpolationQuality quality) {
+    _cr_gfx_set_interpolation(c, (int)quality);
 }
 
 CGContextRef CGContextRetain(CGContextRef c) { return _cr_gfx_retain(c); }

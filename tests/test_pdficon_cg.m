@@ -168,9 +168,13 @@ static void test_pdfcg_bitmap_context_and_image(void) {
     ASSERT_TRUE(!CGContextIsFlipped(c));
     CGContextRestoreGState(c);
     ASSERT_TRUE(CGContextIsFlipped(c));
-    /* the pixels outlive the context */
     CGContextSetRGBFillColor(c, 1, 0, 0, 1);
     CGContextFillRect(c, CGRectMake(0, 0, 5, 3));
+    /* the image has the pixels of when it was made */
+    ASSERT_RECT(im, 0, 0, 5, 3, 0);
+    CGImageRelease(im);
+    /* and outlives the context */
+    im = CGBitmapContextCreateImage(c);
     CGContextRelease(c);
     ASSERT_RECT(im, 0, 0, 5, 3, 0xFFFF0000);
     CGImageRelease(im);

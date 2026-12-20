@@ -52,6 +52,34 @@ static inline NSRange NSMakeRange(NSUInteger loc, NSUInteger len) {
 #define NS_OPTIONS(_type, _name) enum _name : _type _name; enum __attribute__((flag_enum, enum_extensibility(open))) _name : _type
 #endif
 
+/* The CoreFoundation forms of the macros, for the C APIs (CoreGraphics) */
+#ifndef CF_ENUM
+#define CF_ENUM(_type, _name) enum _name : _type _name; enum __attribute__((enum_extensibility(open))) _name : _type
+#endif
+
+#ifndef CF_OPTIONS
+#define CF_OPTIONS(_type, _name) enum _name : _type _name; enum __attribute__((flag_enum, enum_extensibility(open))) _name : _type
+#endif
+
+#ifndef CF_ASSUME_NONNULL_BEGIN
+#define CF_ASSUME_NONNULL_BEGIN _Pragma("clang assume_nonnull begin")
+#define CF_ASSUME_NONNULL_END _Pragma("clang assume_nonnull end")
+#endif
+
+/* Between the two, functions follow the naming rules of CoreFoundation (Create: the caller releases) */
+#ifndef CF_IMPLICIT_BRIDGING_ENABLED
+#define CF_IMPLICIT_BRIDGING_ENABLED _Pragma("clang arc_cf_code_audited begin")
+#define CF_IMPLICIT_BRIDGING_DISABLED _Pragma("clang arc_cf_code_audited end")
+#endif
+
+#ifndef CF_BRIDGED_TYPE
+#define CF_BRIDGED_TYPE(T) __attribute__((objc_bridge(T)))
+#endif
+
+#ifndef CF_RELEASES_ARGUMENT
+#define CF_RELEASES_ARGUMENT __attribute__((cf_consumed))
+#endif
+
 #ifndef NS_TYPED_ENUM
 #define NS_TYPED_ENUM __attribute__((swift_wrapper(enum)))
 #endif
@@ -151,6 +179,8 @@ typedef uint32_t uint32;
 typedef const void *CFTypeRef;
 typedef const void *CFBooleanRef;
 typedef double CFTimeInterval;
+/* Toll-free bridged with NSString */
+typedef const struct CF_BRIDGED_TYPE(NSString) __CFString *CFStringRef;
 
 static inline CFTypeRef _Nullable CFBridgingRetain(id _Nullable X) {
     return (__bridge_retained CFTypeRef)X;

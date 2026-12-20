@@ -36,6 +36,10 @@ struct CGImage {
     uint32_t *px;
     HBITMAP dib;
     Gdiplus::Bitmap *bmp;
+    size_t row;    /* pixels from a row to the next: w, unless the pixels are the caller's */
+    void *memory;  /* the pixels of an image without a DIB section which it owns */
+    int external;  /* what a context draws into it has to be in the pixels at once (_cr_image_create_over) */
+    int opaque;    /* the alpha byte of the pixels means nothing */
 };
 
 namespace {
@@ -56,6 +60,7 @@ struct State {
     double miter;
     double dash[CR_MAX_DASH], dash_phase;
     int ndash;
+    int interpolation; /* CGInterpolationQuality */
     Mat ctm;
 };
 
@@ -115,6 +120,11 @@ int ensure_gdiplus(void) {
 void flush(CGContext *c) {
     if (c->g) c->g->Flush(Gdiplus::FlushIntentionSync);
     GdiFlush();
+}
+
+/* The caller of CGBitmapContextCreate reads the pixels without any call which would flush */
+void painted(CGContext *c) {
+    if (c->target->external) flush(c);
 }
 
 void apply(const Mat &m, double x, double y, double *ox, double *oy) {
@@ -275,6 +285,7 @@ void fill_current(CGContext *c, const double rgba[4], int even_odd) {
     Gdiplus::SolidBrush brush(painted_color(c, rgba));
     set_identity(c->g);
     c->g->FillPath(&brush, &path);
+    painted(c);
 }
 
 /* One device pixel in user units */
@@ -334,14 +345,68 @@ void stroke_current(CGContext *c, const double rgba[4]) {
         set_transform(c->g, s.ctm);
         c->g->DrawPath(&pen, &path);
         set_identity(c->g);
+        painted(c);
     }
     free((void *)pts);
 }
 
+/* The source pixel of each device pixel from `first` on, along one axis (device = scale * source + offset): the one
+   under its centre, the earlier one when the centre is between two, as CoreGraphics takes it */
+void sample_axis(int *source, int count, int first, double scale, double offset, int size) {
+    for (int i = 0; i < count; i++) {
+        double u = (first + i + 0.5 - offset) / scale;
+        int s = (int)ceil(u - 1e-7) - 1;
+        source[i] = s < 0 ? 0 : (s >= size ? size - 1 : s);
+    }
+}
+
+/* The device pixels of one axis of the target whose centres the image covers */
+int covered(double scale, double offset, int size, int target, int *first) {
+    double a = offset, b = offset + scale * size;
+    double lo = ceil(fmin(a, b) - 0.5), hi = ceil(fmax(a, b) - 0.5);
+    if (lo < 0) lo = 0;
+    if (hi > target) hi = target;
+    *first = (int)lo;
+    return hi > lo ? (int)(hi - lo) : 0;
+}
+
+void draw_bitmap(CGContext *c, CGImage *image, const Mat &m, double alpha);
+
+/* Without interpolation GDI+ picks other pixels than CoreGraphics does: the scaled picture is made here, and drawn
+   pixel for pixel */
+void draw_nearest(CGContext *c, CGImage *image, const Mat &m, double alpha) {
+    int left, top;
+    int w = covered(m.a, m.tx, image->w, c->target->w, &left);
+    int h = covered(m.d, m.ty, image->h, c->target->h, &top);
+    if (!w || !h) return;
+    CGImage *scaled = _cr_image_create((size_t)w, (size_t)h);
+    int *xs = (int *)malloc((size_t)(w + h) * sizeof(*xs));
+    if (scaled && xs) {
+        int *ys = xs + w;
+        sample_axis(xs, w, left, m.a, m.tx, image->w);
+        sample_axis(ys, h, top, m.d, m.ty, image->h);
+        for (int y = 0; y < h; y++) {
+            const uint32_t *src = image->px + (size_t)ys[y] * image->row;
+            uint32_t *dst = scaled->px + (size_t)y * scaled->row;
+            for (int x = 0; x < w; x++) dst[x] = src[xs[x]];
+        }
+        Mat place = {1, 0, 0, 1, (double)left, (double)top};
+        draw_bitmap(c, scaled, place, alpha);
+        flush(c);
+    }
+    free(xs);
+    _cr_image_release(scaled);
+}
+
 /* Draws the image with its pixels mapped to the device by m, its opacity multiplied with the global alpha */
 void draw_bitmap(CGContext *c, CGImage *image, const Mat &m, double alpha) {
+    if (!image || !(alpha * c->cur.alpha > 0.0)) return;
+    int exact = m.a == 1.0 && m.d == 1.0 && m.b == 0.0 && m.c == 0.0 && m.tx == floor(m.tx) && m.ty == floor(m.ty);
+    if (!exact && c->cur.interpolation == 1 && m.b == 0.0 && m.c == 0.0 && m.a != 0.0 && m.d != 0.0) {
+        draw_nearest(c, image, m, alpha);
+        return;
+    }
     alpha *= c->cur.alpha;
-    if (!image || !(alpha > 0.0)) return;
     set_transform(c->g, m);
     Gdiplus::ImageAttributes attributes;
     /* without it the edges of a scaled picture blend with transparency */
@@ -354,16 +419,18 @@ void draw_bitmap(CGContext *c, CGImage *image, const Mat &m, double alpha) {
                                         {0, 0, 0, 0, 1}}};
         attributes.SetColorMatrix(&matrix);
     }
-    int exact = m.a == 1.0 && m.d == 1.0 && m.b == 0.0 && m.c == 0.0 && m.tx == floor(m.tx) && m.ty == floor(m.ty);
-    c->g->SetInterpolationMode(exact ? Gdiplus::InterpolationModeNearestNeighbor
-                                     : Gdiplus::InterpolationModeHighQualityBilinear);
+    int quality = c->cur.interpolation;
+    c->g->SetInterpolationMode(exact || quality == 1   ? Gdiplus::InterpolationModeNearestNeighbor
+                               : quality == 2          ? Gdiplus::InterpolationModeBilinear
+                                                       : Gdiplus::InterpolationModeHighQualityBilinear);
     Gdiplus::RectF dst(0, 0, (Gdiplus::REAL)image->w, (Gdiplus::REAL)image->h);
     /* a bitmap of its own over the same pixels: other threads may draw this image now, and a GDI+ object is busy for
        all but one of them */
-    Gdiplus::Bitmap source(image->w, image->h, image->w * 4, PixelFormat32bppPARGB, (BYTE *)image->px);
+    Gdiplus::Bitmap source(image->w, image->h, (INT)image->row * 4, PixelFormat32bppPARGB, (BYTE *)image->px);
     c->g->DrawImage(&source, dst, 0, 0, (Gdiplus::REAL)image->w, (Gdiplus::REAL)image->h, Gdiplus::UnitPixel,
                     &attributes);
     set_identity(c->g);
+    painted(c);
 }
 
 /* The pixel bounds of the clip */
@@ -392,7 +459,7 @@ void end_mask(CGContext *c) {
     int mw = m->mask->w, mh = m->mask->h;
     for (int y = 0; y < layer->h; y++) {
         uint32_t *src = layer->px + (size_t)y * layer->w;
-        uint32_t *dst = parent->px + (size_t)y * parent->w;
+        uint32_t *dst = parent->px + (size_t)y * parent->row;
         for (int x = 0; x < layer->w; x++) {
             if (!(src[x] >> 24)) continue;
             double ux, uy;
@@ -424,6 +491,7 @@ struct CGImage *_cr_image_create(size_t width, size_t height) {
     image->refs = 1;
     image->w = (int)width;
     image->h = (int)height;
+    image->row = width;
     BITMAPINFO info;
     memset(&info, 0, sizeof(info));
     info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -444,6 +512,43 @@ struct CGImage *_cr_image_create(size_t width, size_t height) {
     return image;
 }
 
+struct CGImage *_cr_image_create_over(void *data, size_t width, size_t height, size_t stride, int opaque) {
+    if (!width || !height || width > CR_MAX_SIDE || height > CR_MAX_SIDE || !ensure_gdiplus()) return NULL;
+    CGImage *image = (CGImage *)calloc(1, sizeof(*image));
+    if (!image) return NULL;
+    image->refs = 1;
+    image->w = (int)width;
+    image->h = (int)height;
+    image->row = stride / 4;
+    image->external = 1;
+    image->opaque = opaque;
+    if (!data) data = image->memory = calloc(height, stride);
+    if (data) {
+        image->px = (uint32_t *)data;
+        image->bmp = new Gdiplus::Bitmap(image->w, image->h, (INT)stride,
+                                         opaque ? PixelFormat32bppRGB : PixelFormat32bppPARGB, (BYTE *)data);
+    }
+    if (!image->bmp || image->bmp->GetLastStatus() != Gdiplus::Ok) {
+        _cr_image_release(image);
+        return NULL;
+    }
+    return image;
+}
+
+struct CGImage *_cr_image_copy(struct CGImage *image) {
+    if (!image) return NULL;
+    CGImage *copy = _cr_image_create((size_t)image->w, (size_t)image->h);
+    if (!copy) return NULL;
+    GdiFlush();
+    uint32_t alpha = image->opaque ? 0xFF000000u : 0;
+    for (int y = 0; y < image->h; y++) {
+        const uint32_t *src = image->px + (size_t)y * image->row;
+        uint32_t *dst = copy->px + (size_t)y * copy->row;
+        for (int x = 0; x < image->w; x++) dst[x] = src[x] | alpha;
+    }
+    return copy;
+}
+
 struct CGImage *_cr_image_retain(struct CGImage *image) {
     if (image) InterlockedIncrement(&image->refs);
     return image;
@@ -453,6 +558,7 @@ void _cr_image_release(struct CGImage *image) {
     if (!image || InterlockedDecrement(&image->refs) > 0) return;
     delete image->bmp;
     if (image->dib) DeleteObject(image->dib);
+    free(image->memory);
     free(image);
 }
 
@@ -467,7 +573,7 @@ size_t _cr_image_height(struct CGImage *image) {
 unsigned char *_cr_image_pixels(struct CGImage *image, size_t *stride) {
     if (!image) return NULL;
     GdiFlush();
-    if (stride) *stride = (size_t)image->w * 4;
+    if (stride) *stride = image->row * 4;
     return (unsigned char *)image->px;
 }
 
@@ -730,6 +836,10 @@ void _cr_gfx_set_alpha(struct CGContext *c, double alpha) {
     if (c) c->cur.alpha = alpha < 0.0 ? 0.0 : (alpha > 1.0 ? 1.0 : alpha);
 }
 
+void _cr_gfx_set_interpolation(struct CGContext *c, int quality) {
+    if (c) c->cur.interpolation = quality;
+}
+
 double _cr_gfx_alpha(struct CGContext *c) {
     return c ? c->cur.alpha : 1.0;
 }
@@ -894,7 +1004,9 @@ void *_cr_gfx_begin_text(struct CGContext *c) {
 }
 
 void _cr_gfx_end_text(struct CGContext *c) {
-    if (c) set_identity(c->g);
+    if (!c) return;
+    set_identity(c->g);
+    painted(c);
 }
 
 void _cr_gfx_draw_gradient(struct CGContext *c, const double (*stops)[5], size_t count, double x0, double y0,

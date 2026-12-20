@@ -324,6 +324,61 @@ static void test_draw_rect_into_the_back_buffer(void) {
     ASSERT_EQ(window_px(image, window, 50, 25), 0xFFFFFFFF);
 }
 
+/* A view which shows a pixel buffer of its own, as a program which draws in software does: a bitmap context over the
+   buffer, an image of it, scaled into the bounds without interpolation */
+@interface CRBufferView : NSView {
+@public
+    BOOL flipped;
+}
+@end
+
+@implementation CRBufferView
+
+- (BOOL)isFlipped { return flipped; }
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    /* the top row is red and green, the bottom row blue and black */
+    uint32_t pixels[4] = { 0x00FF0000u, 0x0000FF00u, 0x000000FFu, 0 };
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef bitmap = CGBitmapContextCreate(pixels, 2, 2, 8, 8, space,
+        (uint32_t)kCGImageAlphaNoneSkipFirst | (uint32_t)kCGBitmapByteOrder32Little);
+    CGColorSpaceRelease(space);
+    CGImageRef image = CGBitmapContextCreateImage(bitmap);
+    CGContextRelease(bitmap);
+
+    CGContextRef context = NSGraphicsContext.currentContext.CGContext;
+    CGContextSaveGState(context);
+    CGContextSetInterpolationQuality(context, kCGInterpolationNone);
+    CGContextDrawImage(context, NSRectToCGRect(self.bounds), image);
+    CGContextRestoreGState(context);
+    CGImageRelease(image);
+}
+
+@end
+
+static void test_draw_rect_shows_a_pixel_buffer(void) {
+    NSWindow *window = new_window(200, 100);
+    CRTestView *content = new_view(NSMakeRect(0, 0, 200, 100), [NSColor whiteColor]);
+    window.contentView = content;
+    CRBufferView *view = [[CRBufferView alloc] initWithFrame:NSMakeRect(20, 10, 80, 40)];
+    [content addSubview:view];
+    pump();
+    for (int flipped = 0; flipped < 2; flipped++) {
+        view->flipped = flipped;
+        [view setNeedsDisplay:YES];
+        CGImageRef image = _cr_win32_window_render(window);
+        ASSERT_TRUE(image != NULL);
+        /* upright either way, with sharp edges between the quadrants */
+        ASSERT_EQ(window_px(image, window, 21, 49), 0xFFFF0000);
+        ASSERT_EQ(window_px(image, window, 59, 31), 0xFFFF0000);
+        ASSERT_EQ(window_px(image, window, 61, 49), 0xFF00FF00);
+        ASSERT_EQ(window_px(image, window, 59, 29), 0xFF0000FF);
+        ASSERT_EQ(window_px(image, window, 61, 29), 0xFF000000);
+        ASSERT_EQ(window_px(image, window, 101, 29), 0xFFFFFFFF);
+    }
+}
+
 /* --- Mouse --- */
 
 static void test_mouse_clicks_and_drags(void) {
@@ -654,6 +709,7 @@ void run_win32_window_tests(void) {
     RUN_TEST(test_layout_constraints);
     RUN_TEST(test_hit_testing);
     RUN_TEST(test_draw_rect_into_the_back_buffer);
+    RUN_TEST(test_draw_rect_shows_a_pixel_buffer);
     RUN_TEST(test_mouse_clicks_and_drags);
     RUN_TEST(test_mouse_tracking_loop);
     RUN_TEST(test_mouse_motion_wheel_and_cursor);
