@@ -243,6 +243,32 @@ void _crb_view_remove_from_parent(CRViewPeer peer) {
     [p->children removeObject:v];
 }
 
+void _crb_view_replace_peer(CRViewPeer oldPeer, CRViewPeer newPeer, void *view) {
+    _CRWin32View *old = _cr_win32_view(oldPeer), *neu = _cr_win32_view(newPeer);
+    _CRWin32View *p = old->parent;
+    neu->requestWidth = old->requestWidth;
+    neu->requestHeight = old->requestHeight;
+    neu->expands = old->expands;
+    if (p) {
+        neu->x = old->x;
+        neu->y = old->y;
+        neu->width = old->width;
+        neu->height = old->height;
+        neu->paneHidden = old->paneHidden;
+        neu->scrolledContent = old->scrolledContent;
+        /* the native windows overlap in an order of their own */
+        _CRWin32Window *w = _cr_win32_view_window(old);
+        if (w && w->hwnd && old->hwnd && neu->hwnd && GetParent(old->hwnd) == w->hwnd) {
+            SetParent(neu->hwnd, w->hwnd);
+            SetWindowPos(neu->hwnd, old->hwnd, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        if (w && w->content == old) w->content = neu;
+        neu->parent = p;
+        [p->children insertObject:neu atIndex:[p->children indexOfObject:old]];
+    }
+    _crb_view_release(oldPeer, view); /* takes it out of the parent */
+}
+
 /* --- Frame and visibility --- */
 
 void _crb_view_size(CRViewPeer peer, int *width, int *height) {

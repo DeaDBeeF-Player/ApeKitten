@@ -4119,6 +4119,143 @@ static void test_window_key_equivalents_and_default_buttons(void) {
     NSApp.mainMenu = nil;
 }
 
+@interface CRTypeChangeTarget : NSObject {
+@public
+    int actions;
+    id sender;
+}
+@end
+
+@implementation CRTypeChangeTarget
+- (void)act:(id)from {
+    actions++;
+    sender = from;
+}
+@end
+
+/* setButtonType: changes the look and behaviour of a button, not the button: no action is sent */
+static void test_button_type_change_sends_no_action(void) {
+    [NSApplication sharedApplication];
+    CRTypeChangeTarget *target = [[CRTypeChangeTarget alloc] init];
+    NSButton *button = [NSButton buttonWithTitle:@"On" target:target action:@selector(act:)];
+    button.state = NSControlStateValueOn;
+    [button setButtonType:NSButtonTypeSwitch];
+    pump_events(5);
+    ASSERT_EQ(button.state, NSControlStateValueOn);
+    ASSERT_EQ(target->actions, 0);
+    [button setButtonType:NSButtonTypeRadio];
+    pump_events(5);
+    ASSERT_EQ(button.state, NSControlStateValueOn);
+    ASSERT_EQ(target->actions, 0);
+}
+
+static void test_button_type_change_keeps_the_button_in_place(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = sheet_test_window();
+    CRTypeChangeTarget *target = [[CRTypeChangeTarget alloc] init];
+    NSView *content = window.contentView;
+    NSButton *button = [NSButton buttonWithTitle:@"Shuffle" target:target action:@selector(act:)];
+    button.frame = NSMakeRect(10, 40, 120, 40);
+    button.font = [NSFont systemFontOfSize:17.0];
+    [content addSubview:button];
+    /* a sibling above it, which overlaps it */
+    NSButton *above = [NSButton buttonWithTitle:@"Above" target:nil action:NULL];
+    above.frame = NSMakeRect(100, 40, 80, 40);
+    [content addSubview:above];
+    [window makeKeyAndOrderFront:nil];
+    pump_events(20);
+    [window makeFirstResponder:button];
+    int index = _cr_gtk_test_child_index([button _gtkWidget]);
+    int width, height, newWidth, newHeight; /* with the padding, which a check box has none of */
+    _cr_gtk_test_size([button _gtkWidget], &width, &height);
+    NSRect viewFrame = button.frame;
+
+    [button setButtonType:NSButtonTypeSwitch];
+    pump_events(20);
+    GtkWidget *widget = [button _gtkWidget];
+    ASSERT_TRUE(gtk_widget_get_parent(widget) == [content _gtkWidget]);
+    ASSERT_EQ(_cr_gtk_test_child_index(widget), index);
+    ASSERT_EQ(_cr_gtk_test_child_index([above _gtkWidget]), index + 1);
+    ASSERT_TRUE(_cr_gtk_test_button_takes_pointer_before([above _gtkWidget], widget));
+    ASSERT_TRUE(_cr_gtk_test_mapped(widget));
+    _cr_gtk_test_size(widget, &newWidth, &newHeight);
+    ASSERT_EQ(newWidth, width);
+    ASSERT_EQ(newHeight, height);
+    ASSERT_TRUE(NSEqualRects(button.frame, viewFrame));
+    ASSERT_STR_EQ(_cr_gtk_test_check_label_text(widget), "Shuffle");
+    ASSERT_TRUE(gtk_widget_get_sensitive(widget));
+    ASSERT_TRUE(window.firstResponder == button);
+    ASSERT_EQ(target->actions, 0);
+    [button performClick:nil];
+    pump_events(10);
+    ASSERT_EQ(target->actions, 1);
+    ASSERT_TRUE(target->sender == button);
+
+    /* a disabled and hidden button stays so */
+    button.enabled = NO;
+    button.hidden = YES;
+    [button setButtonType:NSButtonTypeRadio];
+    pump_events(20);
+    widget = [button _gtkWidget];
+    ASSERT_TRUE(gtk_widget_get_parent(widget) == [content _gtkWidget]);
+    ASSERT_EQ(_cr_gtk_test_child_index(widget), index);
+    ASSERT_TRUE(!gtk_widget_get_sensitive(widget));
+    ASSERT_TRUE(!gtk_widget_get_visible(widget));
+    button.hidden = NO;
+    pump_events(20);
+    ASSERT_TRUE(_cr_gtk_test_mapped(widget));
+    _cr_gtk_test_size(widget, &newWidth, &newHeight);
+    ASSERT_EQ(newWidth, width);
+    [window close];
+}
+
+/* The button of a table's cell is in a box, not in a view */
+@interface CRTypeChangeCellDelegate : NSObject <NSTableViewDelegate> {
+@public
+    NSButton *button;
+}
+@end
+
+@implementation CRTypeChangeCellDelegate
+- (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row {
+    (void)tableView; (void)row;
+    if (![tableColumn.identifier isEqualToString:@"b"]) return [NSTextField labelWithString:@"text"];
+    if (!button) button = [NSButton buttonWithTitle:@"Cell" target:nil action:NULL];
+    return button;
+}
+@end
+
+static void test_button_type_change_in_a_table_cell(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = sheet_test_window();
+    TestEditableTableDS *ds = [TestEditableTableDS new];
+    ds.rows = [@[ @"one" ] mutableCopy];
+    NSTableView *table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 400, 200)];
+    for (NSString *identifier in @[ @"a", @"b", @"c" ]) {
+        NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:identifier];
+        column.width = 100;
+        [table addTableColumn:column];
+    }
+    CRTypeChangeCellDelegate *delegate = [CRTypeChangeCellDelegate new];
+    table.delegate = delegate;
+    table.dataSource = ds;
+    window.contentView = table;
+    [window makeKeyAndOrderFront:nil];
+    pump_events(20);
+    ASSERT_TRUE(delegate->button != nil);
+    GtkWidget *box = gtk_widget_get_parent([delegate->button _gtkWidget]);
+    ASSERT_TRUE(box != NULL);
+    ASSERT_EQ(_cr_gtk_test_child_index([delegate->button _gtkWidget]), 1);
+
+    [delegate->button setButtonType:NSButtonTypeSwitch];
+    pump_events(20);
+    GtkWidget *widget = [delegate->button _gtkWidget];
+    ASSERT_TRUE(gtk_widget_get_parent(widget) == box);
+    ASSERT_EQ(_cr_gtk_test_child_index(widget), 1);
+    ASSERT_TRUE(_cr_gtk_test_mapped(widget));
+    [window close];
+}
+
 void run_appkit_tests(void) {
     RUN_TEST(test_cassowary_priority_hierarchy);
     RUN_TEST(test_nsapplication_singleton);
@@ -4181,6 +4318,9 @@ void run_appkit_tests(void) {
     RUN_TEST(test_typing_into_a_native_entry_is_not_taken);
 #endif
     RUN_TEST(test_window_key_equivalents_and_default_buttons);
+    RUN_TEST(test_button_type_change_sends_no_action);
+    RUN_TEST(test_button_type_change_keeps_the_button_in_place);
+    RUN_TEST(test_button_type_change_in_a_table_cell);
     RUN_TEST(test_first_responder_follows_the_gtk_focus);
     RUN_TEST(test_text_field_focus_ends_editing);
     RUN_TEST(test_tab_walks_the_controls);

@@ -224,3 +224,22 @@ void _cr_view_widget_add(GtkWidget *widget, GtkWidget *child) {
     gtk_container_add(GTK_CONTAINER(widget), child);
     _cr_gtk_show_new(child);
 }
+
+void _cr_view_widget_replace(GtkWidget *widget, GtkWidget *old, GtkWidget *child) {
+    _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
+    guint index = 0;
+    if (!g_ptr_array_find(self->views, old, &index)) return;
+    gtk_container_remove(GTK_CONTAINER(widget), old);
+    _cr_view_widget_add(widget, child);
+    g_ptr_array_remove(self->views, child);
+    g_ptr_array_insert(self->views, (gint)index, child);
+    /* The input windows of widgets (a button's) are stacked in the order they were mapped, so the new one is on top:
+       those of the siblings above it are mapped again */
+    for (guint i = index + 1; i < self->views->len; i++) {
+        GtkWidget *above = g_ptr_array_index(self->views, i);
+        if (gtk_widget_get_mapped(above)) {
+            gtk_widget_unmap(above);
+            gtk_widget_map(above);
+        }
+    }
+}

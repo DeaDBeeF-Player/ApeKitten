@@ -42,6 +42,10 @@ extern void _crb_view_release(CRViewPeer peer, void *view);
 extern void _crb_view_add_child(CRViewPeer parent, CRViewPeer child);
 /* Takes the peer out of whatever it is in */
 extern void _crb_view_remove_from_parent(CRViewPeer peer);
+/* The view's peer is replaced: the new one (adopted) takes the old one's place in whatever that is in, among its
+   siblings, with the size and alignment it was given there, and the old one is released. The view's own state (title,
+   enabled, hidden, ...) is the caller's to set on the new peer. */
+extern void _crb_view_replace_peer(CRViewPeer oldPeer, CRViewPeer newPeer, void *view);
 
 /* --- Frame and visibility --- */
 

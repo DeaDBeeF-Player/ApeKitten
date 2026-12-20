@@ -194,6 +194,30 @@ static inline gboolean _cr_gtk_test_is_ancestor(GtkWidget *w, GtkWidget *ancesto
 
 static inline double _cr_gtk_test_opacity(GtkWidget *w) { return gtk_widget_get_opacity(w); }
 
+/* The position of a widget among the children of its parent, in the order they are drawn; -1: it has no parent */
+static inline int _cr_gtk_test_child_index(GtkWidget *w) {
+    GtkWidget *parent = gtk_widget_get_parent(w);
+    int i = 0;
+    for (GtkWidget *c = parent ? _cr_gtk_first_child(parent) : NULL; c; c = _cr_gtk_next_sibling(c), i++) {
+        if (c == w) return i;
+    }
+    return -1;
+}
+
+/* Whether the pointer finds button a before button b where the two overlap. GTK 3 buttons have input windows of their
+   own, stacked apart from the order of drawing; GTK 4 picks in the order of drawing. */
+static inline gboolean _cr_gtk_test_button_takes_pointer_before(GtkWidget *a, GtkWidget *b) {
+#if CR_GTK == 3
+    GdkWindow *wa = gtk_button_get_event_window(GTK_BUTTON(a));
+    GdkWindow *wb = gtk_button_get_event_window(GTK_BUTTON(b));
+    if (!wa || !wb) return FALSE;
+    GList *stack = gdk_window_peek_children(gdk_window_get_parent(wa)); /* the topmost one first */
+    return g_list_index(stack, wa) >= 0 && g_list_index(stack, wa) < g_list_index(stack, wb);
+#else
+    return _cr_gtk_test_child_index(a) > _cr_gtk_test_child_index(b);
+#endif
+}
+
 /* Stands for a click on a button */
 static inline void _cr_gtk_test_click(GtkWidget *button) {
     g_signal_emit_by_name(button, "clicked");

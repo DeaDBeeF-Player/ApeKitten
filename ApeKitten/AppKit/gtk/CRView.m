@@ -82,6 +82,48 @@ void _crb_view_remove_from_parent(CRViewPeer peer) {
     }
 }
 
+/* What a container has set on a widget it holds: its size and place, and the column of a table it follows */
+static void _cr_copy_placement(GtkWidget *old, GtkWidget *neu) {
+    int width = -1, height = -1;
+    gtk_widget_get_size_request(old, &width, &height);
+    gtk_widget_set_size_request(neu, width, height);
+    gtk_widget_set_halign(neu, gtk_widget_get_halign(old));
+    gtk_widget_set_valign(neu, gtk_widget_get_valign(old));
+    gboolean set = FALSE;
+    g_object_get(old, "hexpand-set", &set, NULL);
+    if (set) gtk_widget_set_hexpand(neu, gtk_widget_get_hexpand(old));
+    g_object_get(old, "vexpand-set", &set, NULL);
+    if (set) gtk_widget_set_vexpand(neu, gtk_widget_get_vexpand(old));
+    gtk_widget_set_margin_start(neu, gtk_widget_get_margin_start(old));
+    gtk_widget_set_margin_end(neu, gtk_widget_get_margin_end(old));
+    gtk_widget_set_margin_top(neu, gtk_widget_get_margin_top(old));
+    gtk_widget_set_margin_bottom(neu, gtk_widget_get_margin_bottom(old));
+    g_object_set_data(G_OBJECT(neu), "cr-col", g_object_get_data(G_OBJECT(old), "cr-col"));
+}
+
+void _crb_view_replace_peer(CRViewPeer oldPeer, CRViewPeer newPeer, void *view) {
+    GtkWidget *old = (GtkWidget *)oldPeer, *neu = (GtkWidget *)newPeer;
+    GtkWidget *parent = gtk_widget_get_parent(old);
+    _cr_copy_placement(old, neu);
+    if (parent && _cr_view_widget_is_view(parent)) {
+        _cr_view_widget_replace(parent, old, neu);
+    } else if (parent && GTK_IS_BOX(parent)) {
+#if CR_GTK == 3
+        int position = 0;
+        gtk_container_child_get(GTK_CONTAINER(parent), old, "position", &position, NULL);
+        _cr_gtk_box_remove(parent, old);
+        _cr_gtk_box_append(parent, neu);
+        gtk_box_reorder_child(GTK_BOX(parent), neu, position);
+#else
+        gtk_box_insert_child_after(GTK_BOX(parent), neu, old);
+        _cr_gtk_box_remove(parent, old);
+#endif
+    } else if (parent) {
+        _cr_gtk_set_child(parent, neu);
+    }
+    _crb_view_release(oldPeer, view);
+}
+
 void _crb_view_size(CRViewPeer peer, int *width, int *height) {
     *width = _cr_gtk_width((GtkWidget *)peer);
     *height = _cr_gtk_height((GtkWidget *)peer);

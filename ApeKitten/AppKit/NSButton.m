@@ -184,19 +184,38 @@
         _isCheckbox = YES;
         _isRadio = radio;
         _radioGrouped = NO;
-        if (_peer) {
-            _crb_view_release(_peer, (__bridge void *)self);
-        }
-        _peer = [self _createPeer];
-        _crb_view_adopt(_peer, (__bridge void *)self);
-        if (_title) {
-            _crb_check_set_title(_peer, _title);
-        }
-        _crb_check_set_on(_peer, _isRadio, _state == NSControlStateValueOn, YES);
-        _crb_control_set_enabled(_peer, self.isEnabled);
-        [self _applyFont]; /* a new widget */
-        [self _updateRadioGroup];
+        [self _replacePeer];
     }
+}
+
+/* A widget of the other kind takes the old one's place. The button stays what it was: nothing is sent. */
+- (void)_replacePeer {
+    NSWindow *window = self.window;
+    BOOL focused = window && window.firstResponder == self;
+    CRViewPeer old = _peer;
+    _peer = [self _createPeer];
+    _crb_view_adopt(_peer, (__bridge void *)self);
+    if (_title) {
+        _crb_check_set_title(_peer, _title);
+    }
+    _crb_check_set_on(_peer, _isRadio, _state == NSControlStateValueOn, NO);
+    _crb_control_set_enabled(_peer, self.isEnabled);
+    [self _applyFont];
+    if (_hidden) {
+        _crb_view_set_visible(_peer, NO);
+    }
+    if (_registeredDraggedTypes.count > 0) {
+        _crb_view_register_drag_types(_peer, (__bridge void *)self, _registeredDraggedTypes);
+    }
+    if (old) {
+        _crb_view_replace_peer(old, _peer, (__bridge void *)self);
+    }
+    [self _updateRadioGroup];
+    if (focused) {
+        [window makeFirstResponder:self];
+        _crb_view_grab_focus(_peer);
+    }
+    [self _invalidateAutoLayout];
 }
 
 - (NSString *)title { return _title ? _title : @""; }

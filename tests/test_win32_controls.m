@@ -234,6 +234,77 @@ static void test_check_box_and_radio_buttons(void) {
     [window close];
 }
 
+/* setButtonType: changes the look and behaviour of a button, not the button: no action is sent */
+static void test_button_type_change_sends_no_action(void) {
+    NSWindow *window = new_window(300, 100);
+    CRActionTarget *target = [[CRActionTarget alloc] init];
+    NSButton *button = [NSButton buttonWithTitle:@"On" target:target action:@selector(act:)];
+    place(window, button, 10, 10, 100, 24);
+    button.state = NSControlStateValueOn;
+    pump();
+    [button setButtonType:NSButtonTypeSwitch];
+    pump();
+    ASSERT_EQ(button.state, NSControlStateValueOn);
+    ASSERT_EQ(target->actions, 0);
+    [button setButtonType:NSButtonTypeRadio];
+    pump();
+    ASSERT_EQ(button.state, NSControlStateValueOn);
+    ASSERT_EQ(target->actions, 0);
+    [window close];
+}
+
+static void test_button_type_change_keeps_the_button_in_place(void) {
+    NSWindow *window = new_window(300, 100);
+    CRActionTarget *target = [[CRActionTarget alloc] init];
+    NSButton *button = [NSButton buttonWithTitle:@"Shuffle" target:target action:@selector(act:)];
+    place(window, button, 10, 40, 120, 24);
+    button.font = [NSFont systemFontOfSize:17.0];
+    /* a sibling above it, which overlaps it */
+    NSButton *above = [NSButton buttonWithTitle:@"Above" target:nil action:NULL];
+    place(window, above, 100, 40, 80, 24);
+    pump();
+    [window makeFirstResponder:button];
+    NSRect frame = peer_frame(button), viewFrame = button.frame;
+    _CRWin32View *parent = peer_of(window.contentView);
+    NSUInteger index = [parent->children indexOfObject:peer_of(button)];
+
+    [button setButtonType:NSButtonTypeSwitch];
+    pump();
+    ASSERT_TRUE(peer_of(button)->parent == parent);
+    ASSERT_EQ([parent->children indexOfObject:peer_of(button)], index);
+    ASSERT_EQ(parent->children.count, 2);
+    HWND hwnd = native_of(button);
+    ASSERT_TRUE(GetParent(hwnd) == _cr_win32_window_hwnd(window));
+    ASSERT_TRUE((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE) != 0);
+    ASSERT_TRUE(GetWindow(hwnd, GW_HWNDPREV) == native_of(above));
+    ASSERT_TRUE(NSEqualRects(peer_frame(button), frame));
+    ASSERT_TRUE(NSEqualRects(button.frame, viewFrame));
+    WCHAR title[64];
+    GetWindowTextW(hwnd, title, 64);
+    ASSERT_TRUE(wcscmp(title, L"Shuffle") == 0);
+    ASSERT_DOUBLE_EQ(((_CRWin32Control *)peer_of(button))->fontSize, 17.0, 0.01);
+    ASSERT_TRUE(window.firstResponder == button);
+    ASSERT_TRUE(IsWindowEnabled(hwnd));
+    click_native(hwnd);
+    ASSERT_EQ(target->actions, 1);
+    ASSERT_TRUE(target->sender == button);
+
+    /* a disabled and hidden button stays so */
+    button.enabled = NO;
+    button.hidden = YES;
+    [button setButtonType:NSButtonTypeRadio];
+    pump();
+    ASSERT_TRUE(peer_of(button)->parent == parent);
+    ASSERT_TRUE(!IsWindowEnabled(native_of(button)));
+    ASSERT_TRUE((GetWindowLongPtrW(native_of(button), GWL_STYLE) & WS_VISIBLE) == 0);
+    button.hidden = NO;
+    pump();
+    ASSERT_TRUE((GetWindowLongPtrW(native_of(button), GWL_STYLE) & WS_VISIBLE) != 0);
+    ASSERT_TRUE(GetWindow(native_of(button), GW_HWNDPREV) == native_of(above));
+    ASSERT_TRUE(NSEqualRects(peer_frame(button), frame));
+    [window close];
+}
+
 /* --- Popup --- */
 
 static void test_popup_button(void) {
@@ -606,6 +677,8 @@ void run_win32_control_tests(void) {
     RUN_AND_DRAIN(test_push_button);
     RUN_AND_DRAIN(test_default_button_and_borderless);
     RUN_AND_DRAIN(test_check_box_and_radio_buttons);
+    RUN_AND_DRAIN(test_button_type_change_sends_no_action);
+    RUN_AND_DRAIN(test_button_type_change_keeps_the_button_in_place);
     RUN_AND_DRAIN(test_popup_button);
     RUN_AND_DRAIN(test_slider);
     RUN_AND_DRAIN(test_label);

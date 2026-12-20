@@ -92,3 +92,8 @@ gboolean _cr_view_widget_is_view(GtkWidget *widget) {
 void _cr_view_widget_add(GtkWidget *widget, GtkWidget *child) {
     gtk_widget_set_parent(child, widget);
 }
+
+void _cr_view_widget_replace(GtkWidget *widget, GtkWidget *old, GtkWidget *child) {
+    gtk_widget_insert_before(child, widget, old);
+    gtk_widget_unparent(old);
+}

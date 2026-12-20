@@ -50,6 +50,8 @@ extern gboolean _cr_view_widget_is_tab_stop(GtkWidget *widget);
 /* Makes child a child of the view widget. The child is shown, unless the program hid it (_cr_gtk_set_visible).
    Take it out again with _cr_gtk_unparent. */
 extern void _cr_view_widget_add(GtkWidget *widget, GtkWidget *child);
+/* Takes old out of the view widget and puts child in its place among the other children */
+extern void _cr_view_widget_replace(GtkWidget *widget, GtkWidget *old, GtkWidget *child);
 
 /* --- Input ---
    GTK 4: every view widget has its own event controllers (gtk4/CRViewInput.m). GTK 3: a windowless widget gets no
