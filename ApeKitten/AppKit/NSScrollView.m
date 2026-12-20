@@ -16,6 +16,15 @@
 - (NSRect)_clipFrame;
 @end
 
+/* A text view may scroll itself (backend/_crb_textview.h): it knows then what of it shows */
+@interface NSTextView (CRVisibleRect)
+- (BOOL)_crVisibleRect:(NSRect *)visible;
+@end
+
+static BOOL _cr_self_scrolled(NSView *document, NSRect *visible) {
+    return [document isKindOfClass:[NSTextView class]] && [(NSTextView *)document _crVisibleRect:visible];
+}
+
 @implementation NSClipView
 /* The scroll view's own: the part of it which shows the document */
 - (NSRect)frame {
@@ -25,7 +34,14 @@
     NSSize size = self.frame.size;
     return NSMakeRect(0, 0, size.width, size.height);
 }
-- (NSRect)documentVisibleRect { return self.bounds; }
+- (NSRect)documentVisibleRect {
+    NSRect visible;
+    if ([_superview isKindOfClass:[NSScrollView class]] &&
+        _cr_self_scrolled([(NSScrollView *)_superview documentView], &visible)) {
+        return visible;
+    }
+    return self.bounds;
+}
 - (void)scrollToPoint:(NSPoint)newOrigin { (void)newOrigin; }
 @end
 
@@ -72,7 +88,8 @@
 }
 
 - (NSRect)documentVisibleRect {
-    return self.bounds;
+    NSRect visible;
+    return _cr_self_scrolled(_documentView, &visible) ? visible : self.bounds;
 }
 
 - (NSSize)contentSize {

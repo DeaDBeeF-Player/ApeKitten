@@ -905,10 +905,29 @@ NSString *const NSParagraphStyleAttributeName = @"NSParagraphStyle";
 @implementation NSMutableParagraphStyle
 @end
 
+/* A stretch of characters with the same attributes */
+@interface _CRAttributeRun : NSObject {
+@public
+    NSUInteger length;
+    NSDictionary *attributes;
+}
+@end
+
+@implementation _CRAttributeRun
+@end
+
+static _CRAttributeRun *_cr_attribute_run(NSUInteger length, NSDictionary *attributes) {
+    _CRAttributeRun *run = [[_CRAttributeRun alloc] init];
+    run->length = length;
+    run->attributes = attributes;
+    return run;
+}
+
 @interface NSAttributedString () {
 @protected
     NSString *_string;
-    NSDictionary *_attributes;
+    NSDictionary *_attributes;               /* of a string which is empty */
+    NSMutableArray<_CRAttributeRun *> *_runs; /* cover the string, in order */
 }
 @end
 
@@ -923,51 +942,98 @@ NSString *const NSParagraphStyleAttributeName = @"NSParagraphStyle";
     if (self) {
         _string = str ? [str copy] : @"";
         _attributes = attrs ? [attrs copy] : [NSDictionary dictionary];
+        _runs = [NSMutableArray array];
+        if (_string.length) [_runs addObject:_cr_attribute_run(_string.length, _attributes)];
     }
     return self;
 }
 
 - (NSString *)string { return _string ? _string : @""; }
-- (NSDictionary *)attributes { return _attributes ? _attributes : @{}; }
+- (NSDictionary *)attributes {
+    if (_runs.count) return _runs[0]->attributes;
+    return _attributes ? _attributes : @{};
+}
 - (NSUInteger)length { return self.string.length; }
+
+/* AppKit raises for an index which is out of range; here there are no attributes and no range */
+- (NSDictionary<NSString *, id> *)attributesAtIndex:(NSUInteger)location effectiveRange:(NSRangePointer)range {
+    NSUInteger start = 0;
+    for (_CRAttributeRun *run in _runs) {
+        if (location < start + run->length) {
+            if (range) *range = NSMakeRange(start, run->length);
+            return run->attributes;
+        }
+        start += run->length;
+    }
+    if (range) *range = NSMakeRange((NSUInteger)NSNotFound, 0);
+    return @{};
+}
 
 @end
 
 @implementation NSMutableAttributedString
 
+- (void)_appendRun:(NSUInteger)length attributes:(NSDictionary *)attributes {
+    if (!length) return;
+    if (!_runs) _runs = [NSMutableArray array];
+    _CRAttributeRun *last = _runs.lastObject;
+    if (last && (last->attributes == attributes || [last->attributes isEqual:attributes])) {
+        last->length += length;
+    } else {
+        [_runs addObject:_cr_attribute_run(length, attributes)];
+    }
+}
+
 - (void)appendAttributedString:(NSAttributedString *)attrString {
     if (!attrString) return;
-    _string = [self.string stringByAppendingString:attrString.string];
-    if (attrString.attributes.count > 0) {
-        _attributes = [attrString.attributes copy];
+    NSString *added = attrString.string;
+    _string = [self.string stringByAppendingString:added];
+    NSUInteger at = 0, length = added.length;
+    while (at < length) {
+        NSRange range;
+        NSDictionary *attributes = [attrString attributesAtIndex:at effectiveRange:&range];
+        if (!range.length || range.location == (NSUInteger)NSNotFound) break;
+        [self _appendRun:range.length attributes:attributes];
+        at = range.location + range.length;
     }
 }
 
 - (void)setAttributedString:(NSAttributedString *)attrString {
-    _string = attrString ? [attrString.string copy] : @"";
-    _attributes = attrString ? [attrString.attributes copy] : @{};
+    NSDictionary *attributes = attrString ? [attrString.attributes copy] : @{};
+    /* (the argument may be the receiver) */
+    NSMutableAttributedString *copy = [[NSMutableAttributedString alloc] initWithString:@"" attributes:nil];
+    if (attrString) [copy appendAttributedString:attrString];
+    _string = [copy.string copy];
+    _runs = copy->_runs;
+    _attributes = attributes;
 }
 
 - (void)addAttribute:(NSString *)name value:(id)value range:(NSRange)range {
-    (void)range;
     if (!name || !value) return;
-    NSMutableDictionary *d = [NSMutableDictionary dictionary];
-    if (_attributes) {
-        for (id k in [_attributes allKeys]) [d setObject:[_attributes objectForKey:k] forKey:k];
-    }
-    [d setObject:value forKey:name];
-    _attributes = [d copy];
+    [self addAttributes:@{ name: value } range:range];
 }
 
 - (void)addAttributes:(NSDictionary<NSString *, id> *)attrs range:(NSRange)range {
-    (void)range;
     if (!attrs) return;
-    NSMutableDictionary *d = [NSMutableDictionary dictionary];
-    if (_attributes) {
-        for (id k in [_attributes allKeys]) [d setObject:[_attributes objectForKey:k] forKey:k];
+    NSUInteger end = range.location + range.length, start = 0;
+    NSArray<_CRAttributeRun *> *old = [_runs copy];
+    _runs = [NSMutableArray array];
+    for (_CRAttributeRun *run in old) {
+        NSUInteger runEnd = start + run->length;
+        NSUInteger from = range.location > start ? range.location : start;
+        NSUInteger to = end < runEnd ? end : runEnd;
+        if (from >= to) {
+            [self _appendRun:run->length attributes:run->attributes];
+        } else {
+            NSMutableDictionary *d = [NSMutableDictionary dictionary];
+            for (id k in [run->attributes allKeys]) [d setObject:[run->attributes objectForKey:k] forKey:k];
+            for (id k in [attrs allKeys]) [d setObject:[attrs objectForKey:k] forKey:k];
+            [self _appendRun:from - start attributes:run->attributes];
+            [self _appendRun:to - from attributes:[d copy]];
+            [self _appendRun:runEnd - to attributes:run->attributes];
+        }
+        start = runEnd;
     }
-    for (id k in [attrs allKeys]) [d setObject:[attrs objectForKey:k] forKey:k];
-    _attributes = [d copy];
 }
 
 @end

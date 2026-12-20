@@ -38,10 +38,6 @@
     [super setAttributedString:attrString];
     [self.owner _storageReplaced];
 }
-- (void)addAttribute:(NSString *)name value:(id)value range:(NSRange)range {
-    [super addAttribute:name value:value range:range];
-    [self.owner _storageReplaced];
-}
 - (void)addAttributes:(NSDictionary<NSString *, id> *)attrs range:(NSRange)range {
     [super addAttributes:attrs range:range];
     [self.owner _storageReplaced];
@@ -49,23 +45,68 @@
 @end
 
 @implementation NSTextView {
-    NSMutableAttributedString *_textStorage;
+    _CRTextStorage *_textStorage;
     NSLayoutManager *_layoutManager;
+    NSRange _selection; /* for a backend which does not tell */
     BOOL _syncing;
 }
 
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    self = [super initWithFrame:frameRect];
+    if (self) {
+        _editable = YES;
+        _selectable = YES;
+        _drawsBackground = YES;
+        _textColor = NSColor.textColor;
+        _backgroundColor = NSColor.textBackgroundColor;
+        _font = [NSFont systemFontOfSize:12];
+        if (_peer) {
+            _crb_text_view_set_font(_peer, _font);
+            _crb_text_view_set_text_color(_peer, _textColor);
+            _crb_text_view_set_background(_peer, _backgroundColor);
+            [self _optionsChanged];
+        }
+    }
+    return self;
+}
+
+- (BOOL)isFlipped { return YES; }
+
+/* What text which comes without attributes of its own gets */
+- (NSDictionary *)_typingAttributes {
+    NSMutableDictionary *d = [NSMutableDictionary dictionary];
+    if (_font) d[NSFontAttributeName] = _font;
+    if (_textColor) d[NSForegroundColorAttributeName] = _textColor;
+    return d;
+}
+
 - (NSMutableAttributedString *)textStorage {
+    NSString *string = self.string;
     if (!_textStorage) {
-        _CRTextStorage *ts = [[_CRTextStorage alloc] initWithString:self.string];
+        _CRTextStorage *ts = [[_CRTextStorage alloc] initWithString:string attributes:[self _typingAttributes]];
         ts.owner = self;
         _textStorage = ts;
+    } else if (![_textStorage.string isEqualToString:string]) {
+        /* the user has edited the text */
+        _syncing = YES;
+        [_textStorage setAttributedString:[[NSAttributedString alloc] initWithString:string
+                                                                          attributes:[self _typingAttributes]]];
+        _syncing = NO;
     }
     return _textStorage;
 }
 
 - (void)_storageAppended:(NSAttributedString *)text {
     if (_syncing || !_peer || !text) return;
-    _crb_text_view_append(_peer, text.string, text.attributes);
+    NSString *string = text.string;
+    NSUInteger at = 0, length = string.length;
+    while (at < length) {
+        NSRange range;
+        NSDictionary *attributes = [text attributesAtIndex:at effectiveRange:&range];
+        if (!range.length || range.location != at) break;
+        _crb_text_view_append(_peer, range.length == length ? string : [string substringWithRange:range], attributes);
+        at += range.length;
+    }
 }
 
 /* The whole storage changed: show it again */
@@ -73,6 +114,7 @@
     if (_syncing || !_peer) return;
     _crb_text_view_set_string(_peer, @"");
     [self _storageAppended:_textStorage];
+    _selection = NSMakeRange(_textStorage.length, 0);
 }
 
 - (NSLayoutManager *)layoutManager {
@@ -94,16 +136,100 @@
 - (void)setString:(NSString *)string {
     if (!_peer) return;
     _crb_text_view_set_string(_peer, string);
+    _selection = NSMakeRange(string.length, 0);
     if (_textStorage) {
         _syncing = YES;
-        [_textStorage setAttributedString:[[NSAttributedString alloc] initWithString:string ?: @""]];
+        [_textStorage setAttributedString:[[NSAttributedString alloc] initWithString:string ?: @""
+                                                                          attributes:[self _typingAttributes]]];
         _syncing = NO;
     }
 }
 
+/* --- Appearance --- */
+
+/* The storage takes an attribute which the widget has applied to all the text already */
+- (void)_storageTakes:(NSString *)name value:(id)value {
+    if (!_textStorage || !value) return;
+    _syncing = YES;
+    [_textStorage addAttributes:@{ name: value } range:NSMakeRange(0, _textStorage.length)];
+    _syncing = NO;
+}
+
+- (void)setFont:(NSFont *)font {
+    _font = font;
+    if (_peer) _crb_text_view_set_font(_peer, font);
+    [self _storageTakes:NSFontAttributeName value:font];
+}
+
+- (void)setTextColor:(NSColor *)textColor {
+    _textColor = textColor;
+    if (_peer) _crb_text_view_set_text_color(_peer, textColor);
+    [self _storageTakes:NSForegroundColorAttributeName value:textColor];
+}
+
+- (void)setBackgroundColor:(NSColor *)backgroundColor {
+    _backgroundColor = backgroundColor;
+    if (_peer) _crb_text_view_set_background(_peer, _drawsBackground ? backgroundColor : nil);
+}
+
+- (void)setDrawsBackground:(BOOL)drawsBackground {
+    _drawsBackground = drawsBackground;
+    if (_peer) _crb_text_view_set_background(_peer, drawsBackground ? _backgroundColor : nil);
+}
+
+- (void)setTextContainerInset:(NSSize)textContainerInset {
+    _textContainerInset = textContainerInset;
+    if (_peer) _crb_text_view_set_inset(_peer, textContainerInset.width, textContainerInset.height);
+}
+
+/* --- Behaviour --- */
+
+- (void)_optionsChanged {
+    if (_peer) _crb_text_view_set_options(_peer, _selectable, _allowsUndo, _usesFindPanel || _usesFindBar);
+}
+
+/* As in AppKit, a text which can be edited can be selected */
 - (void)setEditable:(BOOL)editable {
     _editable = editable;
+    if (editable) _selectable = YES;
     if (_peer) _crb_text_view_set_editable(_peer, editable);
+    [self _optionsChanged];
+}
+
+- (void)setSelectable:(BOOL)selectable {
+    _selectable = selectable;
+    if (!selectable) {
+        _editable = NO;
+        if (_peer) _crb_text_view_set_editable(_peer, NO);
+    }
+    [self _optionsChanged];
+}
+
+- (void)setAllowsUndo:(BOOL)allowsUndo {
+    _allowsUndo = allowsUndo;
+    [self _optionsChanged];
+}
+
+- (void)setUsesFindPanel:(BOOL)usesFindPanel {
+    _usesFindPanel = usesFindPanel;
+    [self _optionsChanged];
+}
+
+- (void)setUsesFindBar:(BOOL)usesFindBar {
+    _usesFindBar = usesFindBar;
+    [self _optionsChanged];
+}
+
+/* --- Selection, scrolling and geometry --- */
+
+- (NSRange)selectedRange {
+    NSRange range;
+    return _peer && _crb_text_view_selection(_peer, &range) ? range : _selection;
+}
+
+- (void)setSelectedRange:(NSRange)selectedRange {
+    _selection = selectedRange;
+    if (_peer) _crb_text_view_set_selection(_peer, selectedRange);
 }
 
 + (NSScrollView *)scrollableTextView {
@@ -117,6 +243,21 @@
 - (void)scrollRangeToVisible:(NSRange)range {
     if (!_peer) return;
     _crb_text_view_scroll_to(_peer, range.location >= self.string.length ? -1 : (NSInteger)range.location);
+}
+
+- (BOOL)_crVisibleRect:(NSRect *)visible {
+    CGFloat height;
+    return _peer && _crb_text_view_visible_rect(_peer, visible, &height);
+}
+
+/* As in AppKit, the document view of a scroll view is as tall as its text */
+- (NSRect)frame {
+    NSRect visible;
+    CGFloat height;
+    if (_peer && _crb_text_view_visible_rect(_peer, &visible, &height)) {
+        return NSMakeRect(0, 0, visible.size.width, height);
+    }
+    return [super frame];
 }
 
 /* The Edit menu (the same as for a text field); -undo: and -redo: come from the backend which has them */

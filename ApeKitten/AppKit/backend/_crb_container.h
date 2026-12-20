@@ -48,6 +48,18 @@ extern void _crb_view_set_cursor(CRViewPeer peer, const char *_Nullable name);
 /* --- Tab view. The backend keeps the pages and which of them is shown; the user picks with the tabs. --- */
 
 extern CRViewPeer _crb_tab_view_create(void);
+/* The NSTabView of the peer, unretained; NULL when it is going away */
+extern void _crb_tab_view_set_owner(CRViewPeer peer, void *_Nullable tabView);
+/* Implemented by the shared code (NSTabView.m), for the backend to call with that owner: the user picked a tab. The
+   shared code then calls _crb_tab_view_select with what is to be shown. */
+extern void _CRTabViewPageSwitched(void *tabView, NSInteger index);
+extern void _crb_tab_view_set_label(CRViewPeer peer, NSInteger index, NSString *label);
+/* position: an NSTabPosition, border: an NSTabViewBorderType */
+extern void _crb_tab_view_set_style(CRViewPeer peer, NSInteger position, NSInteger border);
+/* How far inside the frame a page is, and the alignment rect; each top, left, bottom, right, all 0 when not set */
+extern void _crb_tab_view_insets(CRViewPeer peer, CGFloat content[_Nonnull 4], CGFloat alignment[_Nonnull 4]);
+/* The tab at a point from the top left of the peer, -1: none */
+extern NSInteger _crb_tab_view_item_at(CRViewPeer peer, double x, double y);
 /* page: the peer of the item's view, NULL for an empty page. index: -1 at the end. */
 extern void _crb_tab_view_insert(CRViewPeer peer, CRViewPeer _Nullable page, NSString *_Nullable label,
                                  NSInteger index);

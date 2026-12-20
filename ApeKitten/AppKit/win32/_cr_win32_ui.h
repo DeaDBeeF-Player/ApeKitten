@@ -85,6 +85,9 @@
 - (BOOL)wheelByX:(double)dx y:(double)dy;
 /* The scroll view which holds the peer as its content has moved it */
 - (void)contentScrolled;
+/* Asked by a scroll view of its content. YES: the peer scrolls itself, with a vertical scroller if one is allowed, and
+   gets the size of the viewport. */
+- (BOOL)scrollsItselfWithScroller:(BOOL)allowed;
 /* The peer is in a selected row of the table which has the focus: its text takes the selection's text colour */
 - (BOOL)onEmphasizedSelection;
 @end

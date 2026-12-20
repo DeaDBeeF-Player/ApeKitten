@@ -34,6 +34,7 @@
 - (void)command:(unsigned)code;                 /* WM_COMMAND */
 - (void)scrolled:(unsigned)code;                /* WM_HSCROLL, WM_VSCROLL */
 - (void)drawOwned:(const DRAWITEMSTRUCT *)item; /* WM_DRAWITEM */
+- (void)notified:(const NMHDR *)header;         /* WM_NOTIFY */
 - (void)focusChanged:(BOOL)focused;
 /* A key press while the native control has the focus, after the window had its turn. YES: used up. */
 - (BOOL)nativeKey:(WPARAM)key;
@@ -52,6 +53,13 @@
 /* The colour of the text of a text field's peer, on an emphasized selected row or elsewhere. NO, rgba untouched: the
    field has none of its own and is on no emphasized row, so the theme's colour of the place is the one. */
 BOOL _cr_win32_text_color(_CRWin32Control *peer, BOOL emphasized, CGFloat rgba[4]);
+
+/* --- CRTextView.m --- */
+
+/* The Edit menu's actions on the peer of a text view; NO from the first: not one */
+BOOL _cr_win32_is_text_view(_CRWin32View *peer);
+BOOL _cr_win32_text_view_validate(_CRWin32View *peer, SEL action);
+void _cr_win32_text_view_perform(_CRWin32View *peer, SEL action);
 
 /* --- CRNative.m --- */
 

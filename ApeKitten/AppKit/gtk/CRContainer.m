@@ -78,8 +78,10 @@ static gboolean _cr_tab_view_repaint_tick(GtkWidget *widget, GdkFrameClock *cloc
 }
 
 static void _cr_tab_view_page_switched(GtkNotebook *notebook, GtkWidget *page, guint pageNum, gpointer userData) {
-    (void)page; (void)pageNum; (void)userData;
+    (void)page; (void)userData;
     GtkWidget *widget = GTK_WIDGET(notebook);
+    void *owner = g_object_get_data(G_OBJECT(widget), "cr-tab-owner");
+    if (owner) _CRTabViewPageSwitched(owner, (NSInteger)pageNum);
     g_object_set_data(G_OBJECT(widget), "cr-tab-repaint-frame", GINT_TO_POINTER(0));
     if (g_object_get_data(G_OBJECT(widget), "cr-tab-repaint-tick")) return; /* one is running, it starts over */
     guint tick = gtk_widget_add_tick_callback(widget, _cr_tab_view_repaint_tick, NULL, NULL);
@@ -90,6 +92,29 @@ CRViewPeer _crb_tab_view_create(void) {
     GtkWidget *notebook = gtk_notebook_new();
     g_signal_connect_after(notebook, "switch-page", G_CALLBACK(_cr_tab_view_page_switched), NULL);
     return notebook;
+}
+
+void _crb_tab_view_set_owner(CRViewPeer peer, void *tabView) {
+    g_object_set_data(G_OBJECT(peer), "cr-tab-owner", tabView);
+}
+
+void _crb_tab_view_set_label(CRViewPeer peer, NSInteger index, NSString *label) {
+    GtkWidget *page = gtk_notebook_get_nth_page(GTK_NOTEBOOK(peer), (gint)index);
+    if (page) gtk_notebook_set_tab_label_text(GTK_NOTEBOOK(peer), page, label ? [label UTF8String] : "");
+}
+
+/* The notebook keeps its tabs at the top, and its own look and geometry */
+void _crb_tab_view_set_style(CRViewPeer peer, NSInteger position, NSInteger border) {
+    (void)peer; (void)position; (void)border;
+}
+
+void _crb_tab_view_insets(CRViewPeer peer, CGFloat content[4], CGFloat alignment[4]) {
+    (void)peer; (void)content; (void)alignment;
+}
+
+NSInteger _crb_tab_view_item_at(CRViewPeer peer, double x, double y) {
+    (void)peer; (void)x; (void)y;
+    return -1;
 }
 
 void _crb_tab_view_insert(CRViewPeer peer, CRViewPeer pagePeer, NSString *label, NSInteger index) {

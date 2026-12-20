@@ -29,7 +29,7 @@ static void pump(void) {
 
 /* --- The target of the actions --- */
 
-@interface CRActionTarget : NSObject {
+@interface CRActionTarget : NSObject <NSTextFieldDelegate> {
 @public
     int actions, changes, ends;
     id sender;

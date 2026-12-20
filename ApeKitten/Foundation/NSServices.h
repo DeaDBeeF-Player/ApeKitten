@@ -130,10 +130,12 @@ extern NSString *const NSParagraphStyleAttributeName NS_SWIFT_NAME(paragraphStyl
 
 @interface NSAttributedString : NSObject
 @property (readonly, copy) NSString *string;
+/* Not Apple's: the attributes of the first character, or those given to a string which is empty */
 @property (readonly, copy) NSDictionary *attributes;
 @property (readonly) NSUInteger length;
 - (instancetype)initWithString:(NSString *)str;
 - (instancetype)initWithString:(NSString *)str attributes:(nullable NSDictionary *)attrs;
+- (NSDictionary<NSString *, id> *)attributesAtIndex:(NSUInteger)location effectiveRange:(nullable NSRangePointer)range;
 @end
 
 @interface NSMutableAttributedString : NSAttributedString

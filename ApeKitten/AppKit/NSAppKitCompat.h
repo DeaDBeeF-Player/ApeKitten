@@ -151,20 +151,6 @@ typedef NS_ENUM(NSInteger, NSTableViewSelectionHighlightStyle) {
     NSTableViewSelectionHighlightStyleSourceList = 1
 } NS_SWIFT_NAME(NSTableView.SelectionHighlightStyle);
 
-typedef NS_ENUM(NSUInteger, NSTabViewBorderType) {
-    NSTabViewBorderTypeNone = 0,
-    NSTabViewBorderTypeLine = 1,
-    NSTabViewBorderTypeBezel = 2
-} NS_SWIFT_NAME(NSTabView.TabViewBorderType);
-
-typedef NS_ENUM(NSUInteger, NSTabPosition) {
-    NSTabPositionNone = 0,
-    NSTabPositionTop = 1,
-    NSTabPositionLeft = 2,
-    NSTabPositionBottom = 3,
-    NSTabPositionRight = 4
-} NS_SWIFT_NAME(NSTabView.TabPosition);
-
 typedef NS_ENUM(NSInteger, NSDraggingFormation) {
     NSDraggingFormationDefault = 0,
     NSDraggingFormationNone = 1
@@ -438,11 +424,6 @@ extern NSString *const NSControlTextDidEndEditingNotification NS_SWIFT_NAME(NSCo
 - (CGFloat)splitView:(NSSplitView *)splitView constrainMaxCoordinate:(CGFloat)proposedMaximumPosition ofSubviewAt:(NSInteger)dividerIndex;
 - (CGFloat)splitView:(NSSplitView *)splitView constrainSplitPosition:(CGFloat)proposedPosition ofSubviewAt:(NSInteger)dividerIndex;
 - (void)splitViewDidResizeSubviews:(NSNotification *)notification;
-@end
-
-@protocol NSTabViewDelegate <NSObject>
-@optional
-- (void)tabView:(NSTabView *)tabView didSelectTabViewItem:(nullable NSTabViewItem *)tabViewItem;
 @end
 
 /* --- Controls, Views & Layout Helpers --- */

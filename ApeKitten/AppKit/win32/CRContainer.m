@@ -5,7 +5,7 @@
 
 /*
  * The scroll view on Windows (backend/_crb_container.h): a peer with a viewport which clips the content and moves it,
- * and the system's SCROLLBARs. Tab views are stubs (CRStubs.m).
+ * and the system's SCROLLBARs. Tab views are in CRTabView.m.
  */
 #ifdef _WIN32
 
@@ -94,8 +94,11 @@ static void _cr_set_bar(_CRWin32Scrollbar *bar, int size, int page, int position
     if (innerH < 0) innerH = 0;
     int cw = 0, ch = 0;
     CRViewPeer c = (__bridge CRViewPeer)content;
-    if (content && allowH) _crb_view_measure(c, NO, -1, NULL, &cw);
-    if (content && allowV) _crb_view_measure(c, YES, allowH && cw > innerW ? cw : innerW, NULL, &ch);
+    BOOL itself = [content scrollsItselfWithScroller:allowV]; /* it is given the viewport */
+    if (content && allowH && !itself) _crb_view_measure(c, NO, -1, NULL, &cw);
+    if (content && allowV && !itself) {
+        _crb_view_measure(c, YES, allowH && cw > innerW ? cw : innerW, NULL, &ch);
+    }
     BOOL needV = allowV && ch > innerH;
     int vw = innerW - (needV ? bar : 0);
     BOOL needH = allowH && cw > vw;

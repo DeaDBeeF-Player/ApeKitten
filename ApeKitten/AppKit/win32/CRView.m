@@ -100,6 +100,11 @@
 
 - (void)contentScrolled {}
 
+- (BOOL)scrollsItselfWithScroller:(BOOL)allowed {
+    (void)allowed;
+    return NO;
+}
+
 - (BOOL)onEmphasizedSelection {
     return [parent onEmphasizedSelection];
 }

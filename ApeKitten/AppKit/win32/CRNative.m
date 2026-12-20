@@ -268,6 +268,13 @@ BOOL _cr_win32_control_message(_CRWin32Window *w, UINT message, WPARAM wparam, L
             else [peer scrolled:LOWORD(wparam)];
             return YES;
         }
+        case WM_NOTIFY: {
+            const NMHDR *header = (const NMHDR *)lparam;
+            _CRWin32Control *peer = _cr_peer_of(header->hwndFrom);
+            if (!peer) return NO;
+            [peer notified:header];
+            return YES;
+        }
         case WM_DRAWITEM: {
             const DRAWITEMSTRUCT *item = (const DRAWITEMSTRUCT *)lparam;
             _CRWin32Control *peer = _cr_peer_of(item->hwndItem);
@@ -328,6 +335,7 @@ BOOL _cr_win32_control_message(_CRWin32Window *w, UINT message, WPARAM wparam, L
 
 - (void)command:(unsigned)code { (void)code; }
 - (void)scrolled:(unsigned)code { (void)code; }
+- (void)notified:(const NMHDR *)header { (void)header; }
 - (void)drawOwned:(const DRAWITEMSTRUCT *)item {
     int pw = item->rcItem.right - item->rcItem.left, ph = item->rcItem.bottom - item->rcItem.top;
     if (pw <= 0 || ph <= 0) return;

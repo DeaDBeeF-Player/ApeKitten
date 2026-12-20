@@ -31,29 +31,75 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable NSMenuItem *)itemAtIndex:(NSInteger)index;
 @end
 
+typedef NS_ENUM(NSUInteger, NSTabViewType) {
+    NSTopTabsBezelBorder = 0,
+    NSLeftTabsBezelBorder = 1,
+    NSBottomTabsBezelBorder = 2,
+    NSRightTabsBezelBorder = 3,
+    NSNoTabsBezelBorder = 4,
+    NSNoTabsLineBorder = 5,
+    NSNoTabsNoBorder = 6
+} NS_SWIFT_NAME(NSTabView.TabType);
+
+typedef NS_ENUM(NSUInteger, NSTabPosition) {
+    NSTabPositionNone = 0,
+    NSTabPositionTop = 1,
+    NSTabPositionLeft = 2,
+    NSTabPositionBottom = 3,
+    NSTabPositionRight = 4
+} NS_SWIFT_NAME(NSTabView.TabPosition);
+
+typedef NS_ENUM(NSUInteger, NSTabViewBorderType) {
+    NSTabViewBorderTypeNone = 0,
+    NSTabViewBorderTypeLine = 1,
+    NSTabViewBorderTypeBezel = 2
+} NS_SWIFT_NAME(NSTabView.TabViewBorderType);
+
+@class NSTabView;
+@protocol NSTabViewDelegate;
+
 @interface NSTabViewItem : NSObject
-@property (nullable, nonatomic, copy) NSString *identifier;
+@property (nullable, nonatomic, strong) id identifier;
 @property (nonatomic, copy) NSString *label;
-@property (nullable, nonatomic, strong) NSView *view;
-- (instancetype)initWithIdentifier:(nullable NSString *)identifier;
+@property (nullable, nonatomic, strong) __kindof NSView *view;
+@property (nullable, readonly, weak) NSTabView *tabView;
+- (instancetype)initWithIdentifier:(nullable id)identifier NS_DESIGNATED_INITIALIZER;
 @end
 
 @interface NSTabView : NSView
-@property (nonatomic, weak) id delegate;
-@property (nonatomic, copy) NSArray<NSTabViewItem *> *tabViewItems;
+@property (nullable, nonatomic, weak) id<NSTabViewDelegate> delegate;
+@property (nonatomic, copy) NSArray<__kindof NSTabViewItem *> *tabViewItems;
 @property (readonly) NSInteger numberOfTabViewItems;
 @property (nullable, readonly, strong) NSTabViewItem *selectedTabViewItem;
-@property (nonatomic, assign) NSUInteger tabViewBorderType;
-@property (nonatomic, assign) NSUInteger tabPosition;
+@property (nonatomic, assign) NSTabViewType tabViewType;
+@property (nonatomic, assign) NSTabViewBorderType tabViewBorderType;
+@property (nonatomic, assign) NSTabPosition tabPosition;
 @property (nonatomic, assign) BOOL drawsBackground;
 @property (nonatomic, assign) BOOL allowsTruncatedLabels;
+@property (nonatomic, readonly) NSSize minimumSize;
+@property (nonatomic, readonly) NSRect contentRect;
 - (void)addTabViewItem:(NSTabViewItem *)tabViewItem NS_SWIFT_NAME(addTabViewItem(_:));
 - (void)insertTabViewItem:(NSTabViewItem *)tabViewItem atIndex:(NSInteger)index;
 - (void)removeTabViewItem:(NSTabViewItem *)tabViewItem;
 - (void)selectTabViewItemAtIndex:(NSInteger)index NS_SWIFT_NAME(selectTabViewItem(at:));
 - (void)selectTabViewItem:(nullable NSTabViewItem *)tabViewItem;
+- (void)selectTabViewItemWithIdentifier:(id)identifier;
+- (void)selectFirstTabViewItem:(nullable id)sender;
+- (void)selectLastTabViewItem:(nullable id)sender;
+- (void)selectNextTabViewItem:(nullable id)sender;
+- (void)selectPreviousTabViewItem:(nullable id)sender;
+- (nullable NSTabViewItem *)tabViewItemAtPoint:(NSPoint)point;
 - (NSTabViewItem *)tabViewItemAtIndex:(NSInteger)index;
 - (NSInteger)indexOfTabViewItem:(NSTabViewItem *)tabViewItem NS_SWIFT_NAME(indexOfTabViewItem(_:));
+- (NSInteger)indexOfTabViewItemWithIdentifier:(id)identifier;
+@end
+
+@protocol NSTabViewDelegate <NSObject>
+@optional
+- (BOOL)tabView:(NSTabView *)tabView shouldSelectTabViewItem:(nullable NSTabViewItem *)tabViewItem;
+- (void)tabView:(NSTabView *)tabView willSelectTabViewItem:(nullable NSTabViewItem *)tabViewItem;
+- (void)tabView:(NSTabView *)tabView didSelectTabViewItem:(nullable NSTabViewItem *)tabViewItem;
+- (void)tabViewDidChangeNumberOfTabViewItems:(NSTabView *)tabView;
 @end
 
 @interface NSSegmentedControl : NSControl
@@ -144,6 +190,16 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nullable, nonatomic, strong) NSFont *font;
 + (NSScrollView *)scrollableTextView;
 - (void)scrollRangeToVisible:(NSRange)range;
+- (void)selectAll:(nullable id)sender;
+- (void)copy:(nullable id)sender;
+- (void)cut:(nullable id)sender;
+- (void)paste:(nullable id)sender;
+- (void)delete:(nullable id)sender;
+@end
+
+/* Implemented on Windows only so far */
+@interface NSTextView (NSFindPanel)
+- (void)performFindPanelAction:(nullable id)sender;
 @end
 
 NS_ASSUME_NONNULL_END

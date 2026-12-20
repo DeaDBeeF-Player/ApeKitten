@@ -35,6 +35,8 @@ typedef struct _NSRange {
     NSUInteger length;
 } NSRange;
 
+typedef NSRange *NSRangePointer;
+
 static inline NSRange NSMakeRange(NSUInteger loc, NSUInteger len) {
     NSRange r = { loc, len };
     return r;

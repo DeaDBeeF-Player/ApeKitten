@@ -4,8 +4,8 @@
  */
 
 /*
- * STUBS: the parts of the backend which are not implemented on Windows yet (tab and text views, editing in table cells,
- * popovers, dragging, workspace). A program links and runs; these parts show nothing and do nothing.
+ * STUBS: the parts of the backend which are not implemented on Windows yet (editing in table cells, popovers,
+ * dragging, workspace). A program links and runs; these parts show nothing and do nothing.
  * Replace a section with the real implementation and remove it from here.
  *
  * A `create` gives an empty peer which takes part in the layout (a size only if the program asks for one).
@@ -13,30 +13,13 @@
 #ifdef _WIN32
 
 #import "_cr_win32_ui.h"
-#import "../backend/_crb_container.h"
 #import "../backend/_crb_control.h"
 #import "../backend/_crb_popover.h"
-#import "../backend/_crb_textview.h"
 #import "../backend/_crb_toolbar.h"
 #import "../backend/_crb_workspace.h"
 
 #pragma clang diagnostic ignored "-Wunused-parameter"
 #pragma clang diagnostic ignored "-Wnonnull" /* NULL for the popover which there is none of */
-
-/* ===== STUB: tab view, text view ===== */
-
-CRViewPeer _crb_tab_view_create(void) { return _cr_win32_view_new(); }
-void _crb_tab_view_insert(CRViewPeer peer, CRViewPeer page, NSString *label, NSInteger index) {}
-void _crb_tab_view_remove(CRViewPeer peer, NSInteger index) {}
-NSInteger _crb_tab_view_selected(CRViewPeer peer) { return -1; }
-void _crb_tab_view_select(CRViewPeer peer, NSInteger index) {}
-
-CRViewPeer _crb_text_view_create(void) { return _cr_win32_view_new(); }
-NSString *_crb_text_view_string(CRViewPeer peer) { return @""; }
-void _crb_text_view_set_string(CRViewPeer peer, NSString *string) {}
-void _crb_text_view_append(CRViewPeer peer, NSString *string, NSDictionary *attributes) {}
-void _crb_text_view_set_editable(CRViewPeer peer, BOOL editable) {}
-void _crb_text_view_scroll_to(CRViewPeer peer, NSInteger offset) {}
 
 /* ===== STUB: parts of the toolbar. Its items do not stretch; the sidebar button looks like any segment. ===== */
 

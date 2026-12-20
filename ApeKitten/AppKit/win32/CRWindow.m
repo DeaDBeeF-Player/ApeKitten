@@ -363,6 +363,7 @@ static LRESULT CALLBACK _cr_window_proc(HWND hwnd, UINT message, WPARAM wparam, 
         case WM_HSCROLL:
         case WM_VSCROLL:
         case WM_DRAWITEM:
+        case WM_NOTIFY:
         case WM_CTLCOLOREDIT:
         case WM_CTLCOLORLISTBOX:
         case WM_CTLCOLORSTATIC:

@@ -73,6 +73,22 @@ void _crb_text_view_append(CRViewPeer peer, NSString *string, NSDictionary *attr
     else gtk_text_buffer_insert(buf, &end, s, -1);
 }
 
+/* GtkTextView keeps the theme's font and colours, its own margins and selection, and is scrolled by the scroll view as
+   a whole */
+void _crb_text_view_set_font(CRViewPeer peer, NSFont *font) { (void)peer; (void)font; }
+void _crb_text_view_set_text_color(CRViewPeer peer, NSColor *color) { (void)peer; (void)color; }
+void _crb_text_view_set_background(CRViewPeer peer, NSColor *color) { (void)peer; (void)color; }
+void _crb_text_view_set_inset(CRViewPeer peer, CGFloat width, CGFloat height) { (void)peer; (void)width; (void)height; }
+void _crb_text_view_set_options(CRViewPeer peer, BOOL selectable, BOOL allowsUndo, BOOL findable) {
+    (void)peer; (void)selectable; (void)allowsUndo; (void)findable;
+}
+BOOL _crb_text_view_selection(CRViewPeer peer, NSRange *range) { (void)peer; (void)range; return NO; }
+void _crb_text_view_set_selection(CRViewPeer peer, NSRange range) { (void)peer; (void)range; }
+BOOL _crb_text_view_visible_rect(CRViewPeer peer, NSRect *visible, CGFloat *contentHeight) {
+    (void)peer; (void)visible; (void)contentHeight;
+    return NO;
+}
+
 void _crb_text_view_set_editable(CRViewPeer peer, BOOL editable) {
     gtk_text_view_set_editable(GTK_TEXT_VIEW(peer), editable ? TRUE : FALSE);
 }

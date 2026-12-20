@@ -453,6 +453,9 @@ void _crb_field_set_look(CRViewPeer peer, BOOL plain, BOOL inert, BOOL idleCell)
 /* --- The Edit menu's actions --- */
 
 BOOL _crb_edit_validate(CRViewPeer peer, SEL action) {
+    if (peer && _cr_win32_is_text_view(_cr_win32_view(peer))) {
+        return _cr_win32_text_view_validate(_cr_win32_view(peer), action);
+    }
     _CRWin32Entry *e = _cr_entry(peer);
     if (!e) return NO;
     const char *name = sel_getName(action);
@@ -468,6 +471,10 @@ BOOL _crb_edit_validate(CRViewPeer peer, SEL action) {
 }
 
 void _crb_edit_perform(CRViewPeer peer, SEL action) {
+    if (peer && _cr_win32_is_text_view(_cr_win32_view(peer))) {
+        _cr_win32_text_view_perform(_cr_win32_view(peer), action);
+        return;
+    }
     _CRWin32Entry *e = _cr_entry(peer);
     if (!e || !_crb_edit_validate(peer, action)) return;
     const char *name = sel_getName(action);
