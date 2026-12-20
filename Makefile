@@ -1,5 +1,11 @@
 CC := clang
 
+# Without a DRM render node (a container, Xvfb) Mesa renders in software anyway, but first probes DRI3 and prints
+# "MESA-EGL: warning: DRI3 error: Could not get DRI3 device". Asking for software rendering skips the probe.
+ifeq ($(wildcard /dev/dri/renderD*),)
+export LIBGL_ALWAYS_SOFTWARE ?= 1
+endif
+
 # Where libdispatch and the other non-distro libraries are installed
 PREFIX ?= /usr/local
 
