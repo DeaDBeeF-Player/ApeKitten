@@ -9,6 +9,7 @@
  */
 
 #import "_CRContainers.h"
+#import "_CRView.h"
 #import <math.h>
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
@@ -177,8 +178,16 @@
     p->holdingPriority = holding;
     p->minSize = minThickness > 0.0 ? minThickness : 0.0;
     p->maxSize = maxThickness > 0.0 ? maxThickness : 0.0;
+    _CRAppearanceChange *change = [self _willSetPane:p collapsed:collapsed];
     p->collapsed = collapsed;
     [self _relayout];
+    _CRViewShownDidChangeLater(change);
+}
+
+/* The controllers in a pane which collapses disappear, and appear when it expands */
+- (_CRAppearanceChange *)_willSetPane:(_CRSplitPane *)p collapsed:(BOOL)collapsed {
+    if (p->collapsed == collapsed) return nil;
+    return _CRViewShownWillChange(p->view, !collapsed && !p->view.isHidden && _CRViewIsShown(self));
 }
 
 - (void)_setSubview:(NSView *)view collapseHandler:(void (^)(void))handler {
@@ -194,9 +203,11 @@
 - (void)_setSubview:(NSView *)view collapsed:(BOOL)collapsed {
     _CRSplitPane *p = [self _paneForView:view];
     if (!p || p->collapsed == collapsed) return;
+    _CRAppearanceChange *change = [self _willSetPane:p collapsed:collapsed];
     p->collapsed = collapsed;
     [self _relayout];
     [self _saveAutosave];
+    _CRViewShownDidChangeLater(change);
 }
 
 #pragma mark Autosave

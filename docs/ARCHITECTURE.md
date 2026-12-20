@@ -131,11 +131,12 @@ ApeKitten/
                           segmented, color well, spinner, separator, image view), CRTextField.m (labels and entries),
                           with _cr_win32_control.h; CRMenu.m (menu bar, context menus), CRContainer.m (scroll view),
                           CRTable.m (rows of views, header), CRPanels.m (file and color panels),
-                          CRShellDialogs.cpp (IFileDialog); CRWorkspace.m and CRShellTrash.cpp (the Recycle Bin,
-                          IFileOperation), CRShellTrashSystem.cpp (its system calls, mocked by the tests);
+                          CRShellDialogs.cpp (IFileDialog); CRWorkspace.m (opening, showing in Explorer),
+                          CRShellOpenSystem.c (their system calls, mocked by the tests), CRShellTrash.cpp (the Recycle
+                          Bin, IFileOperation), CRShellTrashSystem.cpp (its system calls, mocked by the tests);
                           CRPasteboard.m (the formats of the clipboard and of drags), CRClipboardSystem.c (the
                           clipboard's system calls, mocked by the tests), CRDrag.m (drag and drop), CRDragOLE.cpp
-                          (its OLE objects); CRStubs.m (what is not implemented); app.manifest and app.rc, linked
+                          (its OLE objects); app.manifest and app.rc, linked
                           into every program; CRActCtx.m and app_dll.rc (the same manifest in libapekitten.dll,
                           docs/WINDOWS.md)
 examples/                 hello-alert, sine-wave, image-loader, kitchen-sink

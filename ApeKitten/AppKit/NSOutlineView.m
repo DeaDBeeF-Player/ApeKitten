@@ -411,6 +411,16 @@ NSString *const NSOutlineViewItemDidCollapseNotification = @"NSOutlineViewItemDi
     return _outlineTableColumn ?: (_columns.count > 0 ? _columns[0] : nil);
 }
 
+/* As AppKit: a section title of a source list is shorter than the other rows, unless the delegate gives the heights */
+- (CGFloat)_heightOfRow:(NSInteger)r {
+    if (r >= 0 && (NSUInteger)r < _visibleGroups.count && _visibleGroups[(NSUInteger)r].boolValue &&
+        [self _effectiveStyle] == NSTableViewStyleSourceList &&
+        ![(id)self.delegate respondsToSelector:@selector(tableView:heightOfRow:)]) {
+        return 19.0;
+    }
+    return [super _heightOfRow:r];
+}
+
 /* As AppKit: each level is indentationPerLevel further in, after the margin of the table */
 - (CGFloat)_arrowLeftForRow:(NSInteger)r {
     CGFloat left = [super _arrowLeftForRow:r];

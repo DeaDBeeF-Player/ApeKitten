@@ -120,6 +120,10 @@
     return [parent onEmphasizedSelection];
 }
 
+- (BOOL)onSourceListHeading {
+    return [parent onSourceListHeading];
+}
+
 @end
 
 /* --- The tree --- */
@@ -405,6 +409,19 @@ void _crb_view_set_clips(CRViewPeer peer) {
 void _crb_view_set_expands(CRViewPeer peer) {
     _cr_win32_view(peer)->expands = YES;
     _cr_win32_schedule_layout(_cr_win32_view(peer));
+}
+
+/* --- What the toolbar asks of its items (backend/_crb_toolbar.h) --- */
+
+/* The toolbar view places its items itself: whether one stretches is only remembered, as for any peer */
+void _crb_toolbar_set_expands(CRViewPeer peer, BOOL horizontally) {
+    _cr_win32_view(peer)->expands = horizontally;
+}
+
+/* The system's sidebar button is a one segment control like the other buttons of a toolbar, with a picture of its own
+   (NSToolbar.m): Windows has no look of its own for it */
+void _crb_toolbar_style_sidebar_toggle(CRViewPeer peer) {
+    (void)peer;
 }
 
 void _crb_view_set_cursor(CRViewPeer peer, const char *name) {

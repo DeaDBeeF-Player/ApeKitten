@@ -9,6 +9,7 @@
  */
 
 #import "_CRContainers.h"
+#import "_CRView.h"
 #import <objc/runtime.h>
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
@@ -26,15 +27,29 @@ NSString *const NSPopoverDidCloseNotification = @"NSPopoverDidCloseNotification"
 
 typedef NS_ENUM(int, _CRPopoverEvent) { _CRPopoverWillShow, _CRPopoverDidShow, _CRPopoverWillClose, _CRPopoverDidClose };
 
+/* viewDidAppear or viewDidDisappear for the controllers in the content */
+static void _cr_popover_appear(NSView *content, BOOL appear) {
+    if (!content) return;
+    NSMutableArray<NSView *> *views = [NSMutableArray arrayWithObject:content];
+    for (NSUInteger i = 0; i < views.count; i++) {
+        NSViewController *controller = [views[i] _owningController];
+        if (appear) [controller _crDidAppear];
+        else [controller _crDidDisappear];
+        [views addObjectsFromArray:views[i].subviews];
+    }
+}
+
 /* The appearance callback of the content's controller which goes with the event, then the delegate's popoverWillShow:
    etc. In the order AppKit has: willShow, viewWillAppear, viewDidAppear, didShow, and the same for closing. */
 static void _cr_popover_send(NSPopover *pop, _CRPopoverEvent event) {
     NSViewController *controller = pop.contentViewController;
+    /* (the controllers in the content go with it; without a loaded view there is nothing to tell) */
+    NSView *content = controller.isViewLoaded ? controller.view : nil;
     switch (event) {
     case _CRPopoverWillShow: break;
-    case _CRPopoverDidShow: [controller viewDidAppear]; break;
+    case _CRPopoverDidShow: _cr_popover_appear(content, YES); break;
     case _CRPopoverWillClose: break;
-    case _CRPopoverDidClose: [controller viewDidDisappear]; break;
+    case _CRPopoverDidClose: _cr_popover_appear(content, NO); break;
     }
     id delegate = pop.delegate;
     SEL sel = NULL;
@@ -51,8 +66,8 @@ static void _cr_popover_send(NSPopover *pop, _CRPopoverEvent event) {
         IMP imp = class_getMethodImplementation(object_getClass(delegate), sel);
         if (imp) ((void (*)(id, SEL, NSNotification *))(void *)imp)(delegate, sel, note);
     }
-    if (event == _CRPopoverWillShow) [controller viewWillAppear];
-    if (event == _CRPopoverWillClose) [controller viewWillDisappear];
+    if (event == _CRPopoverWillShow) _CRViewSubtreeChange(content, YES);
+    if (event == _CRPopoverWillClose) _CRViewSubtreeChange(content, NO);
 }
 
 @implementation NSPopover {
@@ -104,13 +119,9 @@ static void _cr_popover_send(NSPopover *pop, _CRPopoverEvent event) {
 
 /* The popover was hidden or shown again with its window, and stays shown */
 - (void)_peerSetAppeared:(BOOL)appeared {
-    if (appeared) {
-        [_contentViewController viewWillAppear];
-        [_contentViewController viewDidAppear];
-    } else {
-        [_contentViewController viewWillDisappear];
-        [_contentViewController viewDidDisappear];
-    }
+    NSView *content = _contentViewController.isViewLoaded ? _contentViewController.view : nil;
+    _CRViewSubtreeChange(content, appeared);
+    _cr_popover_appear(content, appeared);
 }
 
 - (void)setBehavior:(NSPopoverBehavior)behavior {

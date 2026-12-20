@@ -195,8 +195,9 @@ void _CRWorkspaceShowItems(NSArray<NSURL *> *urls, void (^call)(NSArray<NSString
     });
 }
 
-void _crb_workspace_open_url(NSString *url) {
+BOOL _crb_workspace_open_url(NSString *url) {
     _cr_gtk_open_uri(NULL, [url UTF8String]);
+    return YES;
 }
 
 void _crb_workspace_show_items(NSArray<NSURL *> *urls) {

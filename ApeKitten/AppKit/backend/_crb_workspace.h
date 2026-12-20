@@ -12,8 +12,8 @@
 
 #import <Foundation/Foundation.h>
 
-/* Opens an address (a web page, a file) in the program the system has for it */
-extern void _crb_workspace_open_url(NSString *_Nonnull url);
+/* Opens an address (a web page, a file) in the program the system has for it. NO if that is known not to happen. */
+extern BOOL _crb_workspace_open_url(NSString *_Nonnull url);
 /* Shows the items in the file manager, selected in their folders where the system can do that. A URL which is not a
    file is opened, when there is no file among them. */
 extern void _crb_workspace_show_items(NSArray<NSURL *> *_Nonnull urls);

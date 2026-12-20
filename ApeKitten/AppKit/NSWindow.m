@@ -80,6 +80,10 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
     /* Sheets of this window: the first one is attached, the others wait for their turn */
     NSMutableArray<_CRSheetEntry *> *_sheets;
     __weak NSWindow *_sheetParent; /* set while this window is attached to another one as its sheet */
+    BOOL _miniaturized;          /* as the backend tells */
+    BOOL _viewsShown;            /* what the view controllers were told of */
+    BOOL _changingShown;         /* this code shows or hides the window and settles that itself */
+    NSWindowOcclusionState _occlusion; /* what the observers were told of last */
 }
 - (BOOL)_hasSheet:(NSWindow *)sheetWindow;
 - (void)_presentSheet;
@@ -92,6 +96,7 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
 - (void)_applyToolbarVisibility;
 - (CGFloat)_chromeHeight;
 - (void)_applyWantedContentSize;
+- (void)_updateViewsShown;
 @end
 
 /* The windows that exist, in the order they were made, not retained: -[NSApplication windows], and so that a change to
@@ -260,7 +265,13 @@ void _CRWindowDidShow(NSWindow *win) {
     }
 }
 
-/* The new first responder is not told twice: -makeFirstResponder: sets _changingFirstResponder while it moves the focus
+void _CRWindowShowStateChanged(NSWindow *win, BOOL miniaturized) {
+    if (win->_deallocating) return;
+    win->_miniaturized = miniaturized;
+    if (!win->_changingShown) [win _updateViewsShown];
+}
+
+/* The new first responder is not told twice:-makeFirstResponder: sets _changingFirstResponder while it moves the focus
    itself. */
 void _CRWindowFocusChanged(NSWindow *win, CRViewPeer focus) {
     NSView *target = (focus && win->_contentView) ? [win->_contentView _deepestViewContainingPeer:focus] : nil;
@@ -426,8 +437,8 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
     }
     _contentView = contentView;
     if (_contentView) {
+        [_contentView _setSuperview:_frameView]; /* first: it tells controllers of the view appearing */
         [_contentView _setWindow:self];
-        [_contentView _setSuperview:_frameView];
     }
     [self _rebuildChrome];
 }
@@ -496,8 +507,69 @@ static void _cr_view_backing_changed(NSView *view) {
     return _sheetParent;
 }
 
+/* As in AppKit, a minimized window is not visible */
 - (BOOL)isVisible {
-    return (_peer && _crb_window_is_visible(_peer)) ? YES : NO;
+    return (_peer && !_miniaturized && _crb_window_is_visible(_peer)) ? YES : NO;
+}
+
+- (BOOL)isMiniaturized {
+    return _miniaturized;
+}
+
+/* --- What can be seen: the view controllers and the occlusion state --- */
+
+- (BOOL)_crViewsAreShown {
+    return _viewsShown;
+}
+
+- (BOOL)_crTellsControllers {
+    return YES;
+}
+
+/* Tells the view controllers when the window has become shown or hidden, and then the observers of the occlusion state,
+   which AppKit does a little later */
+- (void)_settleViewsShown:(BOOL)shown change:(_CRAppearanceChange *)change {
+    if (_viewsShown == shown || ![self _crTellsControllers]) return;
+    if (!change) change = _CRViewSubtreeChange(_contentView.hidden ? nil : _contentView, shown);
+    _viewsShown = shown;
+    _CRViewShownDidChange(change, NO);
+    __weak NSWindow *weakSelf = self;
+    _crb_app_perform_when_idle(^{
+        [weakSelf _updateOcclusionState];
+    });
+}
+
+- (void)_updateViewsShown {
+    [self _settleViewsShown:[self isVisible] change:nil];
+}
+
+- (void)_updateOcclusionState {
+    NSWindowOcclusionState state = _viewsShown ? NSWindowOcclusionStateVisible : 0;
+    if (state == _occlusion) return;
+    _occlusion = state;
+    id delegate = self.delegate;
+    SEL selector = @selector(windowDidChangeOcclusionState:);
+    if ([delegate respondsToSelector:selector]) {
+        NSNotification *note = [NSNotification notificationWithName:NSWindowDidChangeOcclusionStateNotification
+                                                             object:self];
+        IMP imp = class_getMethodImplementation(object_getClass(delegate), selector);
+        ((void (*)(id, SEL, id))(void *)imp)(delegate, selector, note);
+    }
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidChangeOcclusionStateNotification
+                                                        object:self];
+}
+
+/* Before the program shows (shown) or hides the window: viewWillAppear or viewWillDisappear */
+- (_CRAppearanceChange *)_willSetViewsShown:(BOOL)shown {
+    _changingShown = YES;
+    if (shown == _viewsShown || _contentView.hidden || ![self _crTellsControllers]) return nil;
+    return _CRViewSubtreeChange(_contentView, shown);
+}
+
+- (void)_didSetViewsShown:(_CRAppearanceChange *)change {
+    _changingShown = NO;
+    BOOL shown = [self isVisible];
+    [self _settleViewsShown:shown change:change && change->appearing == shown ? change : nil];
 }
 
 - (void)setVisible:(BOOL)visible {
@@ -654,8 +726,9 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
     return (_peer && _crb_window_is_active(_peer)) ? YES : NO;
 }
 
+/* Shown and not minimized. (Whether other windows cover all of it is not known.) */
 - (NSWindowOcclusionState)occlusionState {
-    return [self isVisible] ? NSWindowOcclusionStateVisible : 0;
+    return _occlusion;
 }
 
 - (void)orderFront:(id)sender {
@@ -670,7 +743,9 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
         return;
     }
     if (_peer) {
+        _CRAppearanceChange *change = [self _willSetViewsShown:NO];
         _crb_window_hide(_peer);
+        [self _didSetViewsShown:change];
     }
     if (g_menuWindow == self) g_menuWindow = nil; /* a hidden window gives up the menu bar */
 }
@@ -811,7 +886,9 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
             _CRAppWindowOpened();
         }
         _CRModalStateChanged(); /* a window shown during a modal session: blocked, unless it is the session's */
+        _CRAppearanceChange *change = [self _willSetViewsShown:YES];
         _crb_window_present(_peer);
+        [self _didSetViewsShown:change];
     }
 }
 
@@ -876,7 +953,9 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
     }
     [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowWillCloseNotification object:self];
     if (_peer) {
+        _CRAppearanceChange *change = [self _willSetViewsShown:NO];
         _crb_window_hide(_peer);
+        [self _didSetViewsShown:change];
     }
     if (g_menuWindow == self) g_menuWindow = nil; /* a closed window gives up the menu bar */
 }

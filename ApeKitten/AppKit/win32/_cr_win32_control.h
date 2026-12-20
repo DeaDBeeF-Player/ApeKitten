@@ -44,6 +44,8 @@
 - (RECT)nativeRectForFrame:(RECT)frame scale:(double)scale;
 /* A key press while the native control has the focus, before the window has its turn. YES: used up. */
 - (BOOL)keyBeforeWindow:(WPARAM)key;
+/* YES: the keys are for the native control alone (a list which it has open) */
+- (BOOL)keyGoesToControl;
 /* The program (or Tab) gave the peer the focus, not a click in it */
 - (void)focusedByProgram;
 /* The font of the peer changed: the native control has it already */
@@ -87,6 +89,10 @@ void _cr_win32_text_view_perform(_CRWin32View *peer, SEL action);
 
 /* Makes the native control of a peer */
 void _cr_win32_native_create(_CRWin32Control *peer, const WCHAR *windowClass, DWORD style, DWORD exStyle);
+/* A window which is a part of the native control (the edit of a combo box): its keys, focus and messages are the
+   peer's too. The peer takes the property away again before it destroys the control. */
+void _cr_win32_native_attach(_CRWin32Control *peer, HWND part);
+void _cr_win32_native_detach(HWND part);
 /* The scale of the window the peer is in, else that of the system */
 double _cr_win32_peer_scale(_CRWin32View *peer);
 /* Gives the native control its font for a scale (nothing to do if it has it) */

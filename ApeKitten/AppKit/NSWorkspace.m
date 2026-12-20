@@ -33,8 +33,7 @@ NSString *NSFileTypeForHFSTypeCode(uint32_t hfsFileTypeCode) {
 
 - (BOOL)openURL:(NSURL *)url {
     if (!url || !url.absoluteString) return NO;
-    _crb_workspace_open_url(url.absoluteString);
-    return YES;
+    return _crb_workspace_open_url(url.absoluteString);
 }
 
 - (NSImage *)iconForFileType:(NSString *)fileType {

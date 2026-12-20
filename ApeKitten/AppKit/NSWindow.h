@@ -76,6 +76,7 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
 @property (nullable, nonatomic, readonly, strong) NSScreen *screen;
 @property (nonatomic, readonly, weak) NSWindow *sheetParent;
 @property (nonatomic, assign, getter=isVisible) BOOL visible;
+@property (nonatomic, readonly, getter=isMiniaturized) BOOL miniaturized;
 @property (nonatomic, readonly, getter=isKeyWindow) BOOL keyWindow;
 @property (nonatomic, weak) NSView *initialFirstResponder;
 @property (nonatomic, assign) NSWindowTabbingMode tabbingMode;

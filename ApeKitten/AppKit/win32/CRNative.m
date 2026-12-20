@@ -54,6 +54,7 @@ double _cr_win32_peer_scale(_CRWin32View *peer) {
 /* The keys of a native control go to the window first (key equivalents, the Escape and Return buttons, Tab) */
 static BOOL _cr_native_key(_CRWin32Control *peer, WPARAM wparam, LPARAM lparam) {
     if ([peer keyBeforeWindow:wparam]) return YES;
+    if ([peer keyGoesToControl]) return NO;
     _CRWin32Window *w = _cr_win32_view_window(peer);
     if (w && _cr_win32_control_key(w, wparam, lparam, peer->editsText)) return YES;
     return [peer nativeKey:wparam];
@@ -106,6 +107,15 @@ void _cr_win32_native_create(_CRWin32Control *peer, const WCHAR *windowClass, DW
     SetWindowSubclass(peer->hwnd, _cr_native_proc, CR_SUBCLASS_ID, 0);
     peer->fontScale = 0;
     _cr_win32_native_apply_font(peer, _cr_win32_peer_scale(peer));
+}
+
+void _cr_win32_native_attach(_CRWin32Control *peer, HWND part) {
+    SetPropW(part, CR_PEER_PROPERTY, (__bridge void *)peer);
+    SetWindowSubclass(part, _cr_native_proc, CR_SUBCLASS_ID, 0);
+}
+
+void _cr_win32_native_detach(HWND part) {
+    RemovePropW(part, CR_PEER_PROPERTY);
 }
 
 /* --- Fonts and text --- */
@@ -406,6 +416,9 @@ BOOL _cr_win32_control_message(_CRWin32Window *w, UINT message, WPARAM wparam, L
     return NO;
 }
 - (void)focusedByProgram {}
+- (BOOL)keyGoesToControl {
+    return NO;
+}
 
 - (BOOL)isTabStop {
     return hwnd && enabled && !inert;

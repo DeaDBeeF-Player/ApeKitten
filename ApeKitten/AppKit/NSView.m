@@ -115,7 +115,12 @@ void _CRViewDropFocus(NSWindow *window, NSView *view) {
     }
     return sv;
 }
-- (void)_setSuperview:(NSView *)sv { _superview = sv; _cursorRectsValid = NO; }
+- (void)_setSuperview:(NSView *)sv {
+    _CRAppearanceChange *change = _CRViewShownWillChange(self, !_hidden && sv && _CRViewIsShown(sv));
+    _superview = sv;
+    _cursorRectsValid = NO;
+    _CRViewShownDidChangeLater(change);
+}
 - (void)_setWindow:(NSWindow *)win { _window = win; _cursorRectsValid = NO; }
 - (NSArray<NSView *> *)subviews { return _subviews ? [_subviews copy] : @[]; }
 
@@ -181,11 +186,15 @@ void _CRViewDropFocus(NSWindow *window, NSView *view) {
 - (NSEdgeInsets)safeAreaInsets { return NSEdgeInsetsMake(0, 0, 0, 0); }
 - (void)setHidden:(BOOL)hidden {
     if (_hidden == hidden) return;
+    /* (the content of a popover has no superview: hiding it is not told of) */
+    BOOL shown = !hidden && (_superview ? _CRViewIsShown(_superview) : [_window _crViewsAreShown]);
+    _CRAppearanceChange *change = _CRViewShownWillChange(self, shown);
     _hidden = hidden;
     if (_peer) {
         _crb_view_set_visible(_peer, hidden ? NO : YES);
     }
     [self _invalidateAutoLayout];
+    _CRViewShownDidChange(change, NO);
 }
 
 - (void)addSubview:(NSView *)view {
@@ -255,6 +264,7 @@ void _CRViewDropFocus(NSWindow *window, NSView *view) {
 - (void)removeFromSuperview {
     NSView *sv = _superview;
     if (!sv) return;
+    _CRAppearanceChange *change = _CRViewShownWillChange(self, NO);
     if (sv->_subviews) {
         [sv->_subviews removeObject:self];
     }
@@ -269,6 +279,7 @@ void _CRViewDropFocus(NSWindow *window, NSView *view) {
     _superview = nil;
     _hasSolvedLayout = NO;
     [sv _invalidateAutoLayout];
+    _CRViewShownDidChange(change, YES);
 }
 
 - (void)didAddSubview:(NSView *)subview { (void)subview; }

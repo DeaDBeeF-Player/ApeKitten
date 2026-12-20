@@ -452,6 +452,13 @@ BOOL _CRIsEditAction(SEL action) {
 
 /* --- NSComboBox --- */
 
+NSString *const NSComboBoxSelectionDidChangeNotification = @"NSComboBoxSelectionDidChangeNotification";
+NSString *const NSComboBoxWillPopUpNotification = @"NSComboBoxWillPopUpNotification";
+NSString *const NSComboBoxWillDismissNotification = @"NSComboBoxWillDismissNotification";
+
+/* As in AppKit (measured on macOS): the selected item is of its own, typing or setting the text does not change it;
+   the selection's notification comes before the text of the item is in the field; only an item which the user picks
+   and Return send the action. */
 @implementation NSComboBox {
     NSMutableArray *_items;
     NSInteger _selectedIndex;
@@ -462,38 +469,132 @@ BOOL _CRIsEditAction(SEL action) {
     if (self) {
         _items = [NSMutableArray array];
         _selectedIndex = -1;
+        _numberOfVisibleItems = 5;
     }
     return self;
 }
 
+- (CRViewPeer)_createPeer {
+    return _crb_combo_box_create((__bridge void *)self);
+}
+
+- (void)setNumberOfVisibleItems:(NSInteger)count {
+    _numberOfVisibleItems = count;
+    if (_peer) _crb_combo_box_set_visible_items(_peer, count);
+}
+
 - (NSInteger)numberOfItems { return (NSInteger)_items.count; }
 - (NSInteger)indexOfSelectedItem { return _selectedIndex; }
+- (NSArray *)objectValues { return [_items copy]; }
+
+- (void)_itemsChanged {
+    if (!_peer) return;
+    NSMutableArray<NSString *> *titles = [NSMutableArray array];
+    for (id item in _items) [titles addObject:[item description]];
+    NSString *text = self.stringValue; /* a list which is filled leaves the text alone */
+    _crb_combo_box_set_items(_peer, titles);
+    _crb_combo_box_set_visible_items(_peer, _numberOfVisibleItems);
+    _crb_combo_box_select(_peer, _selectedIndex);
+    self.stringValue = text;
+}
 
 - (void)addItemWithObjectValue:(id)object {
-    if (object) [_items addObject:object];
+    if (!object) return;
+    [_items addObject:object];
+    [self _itemsChanged];
 }
 
 - (void)addItemsWithObjectValues:(NSArray *)objects {
-    for (id o in objects) {
-        [self addItemWithObjectValue:o];
-    }
+    [_items addObjectsFromArray:objects];
+    [self _itemsChanged];
+}
+
+- (void)insertItemWithObjectValue:(id)object atIndex:(NSInteger)index {
+    if (!object || index < 0 || (NSUInteger)index > _items.count) return;
+    [_items insertObject:object atIndex:(NSUInteger)index];
+    if (_selectedIndex >= index) _selectedIndex++;
+    [self _itemsChanged];
+}
+
+- (void)removeItemAtIndex:(NSInteger)index {
+    if (index < 0 || (NSUInteger)index >= _items.count) return;
+    [_items removeObjectAtIndex:(NSUInteger)index];
+    if (_selectedIndex == index) _selectedIndex = -1;
+    else if (_selectedIndex > index) _selectedIndex--;
+    [self _itemsChanged];
+}
+
+- (void)removeItemWithObjectValue:(id)object {
+    NSInteger index = [self indexOfItemWithObjectValue:object];
+    if (index != NSNotFound) [self removeItemAtIndex:index];
 }
 
 - (void)removeAllItems {
     [_items removeAllObjects];
     _selectedIndex = -1;
-}
-
-- (void)selectItemAtIndex:(NSInteger)index {
-    if (index < 0 || (NSUInteger)index >= _items.count) return;
-    _selectedIndex = index;
-    id val = _items[(NSUInteger)index];
-    self.stringValue = val ? [val description] : @"";
+    [self _itemsChanged];
 }
 
 - (id)itemObjectValueAtIndex:(NSInteger)index {
     if (index < 0 || (NSUInteger)index >= _items.count) return nil;
     return _items[(NSUInteger)index];
+}
+
+- (NSInteger)indexOfItemWithObjectValue:(id)object {
+    for (NSUInteger i = 0; i < _items.count; i++) {
+        if ([_items[i] isEqual:object]) return (NSInteger)i;
+    }
+    return NSNotFound;
+}
+
+- (id)objectValueOfSelectedItem {
+    return [self itemObjectValueAtIndex:_selectedIndex];
+}
+
+- (void)_postComboNotification:(NSString *)name delegateSelector:(SEL)selector {
+    [self _postTextNotification:name delegateSelector:selector];
+}
+
+- (void)selectItemAtIndex:(NSInteger)index {
+    if (index < 0 || (NSUInteger)index >= _items.count || index == _selectedIndex) return;
+    _selectedIndex = index;
+    if (_peer) _crb_combo_box_select(_peer, index);
+    NSString *text = [_items[(NSUInteger)index] description];
+    [self _postComboNotification:NSComboBoxSelectionDidChangeNotification
+                delegateSelector:@selector(comboBoxSelectionDidChange:)];
+    self.stringValue = text;
+}
+
+- (void)selectItemWithObjectValue:(id)object {
+    NSInteger index = object ? [self indexOfItemWithObjectValue:object] : NSNotFound;
+    if (index != NSNotFound) [self selectItemAtIndex:index];
+}
+
+- (void)deselectItemAtIndex:(NSInteger)index {
+    if (index != _selectedIndex || _selectedIndex < 0) return;
+    _selectedIndex = -1;
+    if (_peer) _crb_combo_box_select(_peer, -1);
+    self.stringValue = @"";
+}
+
+- (void)_peerWillPopUp {
+    [self _postComboNotification:NSComboBoxWillPopUpNotification delegateSelector:@selector(comboBoxWillPopUp:)];
+}
+
+- (void)_peerWillDismiss {
+    [self _postComboNotification:NSComboBoxWillDismissNotification delegateSelector:@selector(comboBoxWillDismiss:)];
+}
+
+- (void)_peerChoseItemAtIndex:(NSInteger)index {
+    if (index < 0 || (NSUInteger)index >= _items.count) return;
+    NSString *text = [_items[(NSUInteger)index] description];
+    if (index != _selectedIndex) {
+        _selectedIndex = index;
+        [self _postComboNotification:NSComboBoxSelectionDidChangeNotification
+                    delegateSelector:@selector(comboBoxSelectionDidChange:)];
+    }
+    self.stringValue = text;
+    [self _sendFieldAction];
 }
 
 @end

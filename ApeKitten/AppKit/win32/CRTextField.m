@@ -7,7 +7,7 @@
  * Text fields on Windows (backend/_crb_control.h). A label paints its text itself (GDI+), wrapped at the words when
  * asked to. An entry or a search field is an EDIT; one which looks and behaves like text (inert) paints itself as a
  * label does. The Edit menu's actions work on the EDIT. A field which is the cell of a table is inert until it is
- * edited.
+ * edited. A combo box is a COMBOBOX with an edit of its own.
  */
 #ifdef _WIN32
 
@@ -138,12 +138,15 @@ static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *stri
     if (!string.length) return;
     CRTextAlignment a = alignment == NSTextAlignmentCenter ? CRTextAlignmentCenter
                         : alignment == NSTextAlignmentRight ? CRTextAlignmentRight : CRTextAlignmentLeft;
-    CRTextLayoutRef layout = _crb_text_create(c, string, _cr_win32_font_family(peer), peer->fontSize, peer->fontBold,
-                                              a, width);
+    /* AppKit draws the section title of a source list in a style of its own, whatever the field's font is */
+    BOOL heading = [peer onSourceListHeading];
+    CRTextLayoutRef layout = _crb_text_create(c, string, _cr_win32_font_family(peer), heading ? 11 : peer->fontSize,
+                                              heading ? YES : peer->fontBold, a, width);
     NSSize size = _crb_text_size(layout);
     CRThemeRGB fg = _crb_theme()->windowForeground;
     CGFloat rgba[4] = { fg.r, fg.g, fg.b, 1.0 };
     _cr_win32_text_color(peer, [peer onEmphasizedSelection], rgba);
+    if (heading) rgba[3] *= 0.6;
     if (!peer->enabled) rgba[3] *= 0.45;
     CGContextSaveGState(c);
     CGFloat above = floor((height - size.height) / 2);
@@ -173,6 +176,7 @@ static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *stri
     NSTextAlignment alignment;
     NSString *placeholder;
     NSString *text; /* what the control holds, to tell what changes it */
+    HWND edit;      /* the EDIT: the control itself, or a part of a combo box */
     DWORD armedClick; /* the time of the click which CR_EDIT_TIMER follows */
 }
 @end
@@ -218,7 +222,7 @@ static void _cr_cell_timer(_CRWin32Entry *e);
 }
 
 - (void)focusedByProgram {
-    if (!inert) SendMessageW(hwnd, EM_SETSEL, 0, -1);
+    if (!inert) SendMessageW(edit, EM_SETSEL, 0, -1);
 }
 
 - (BOOL)keyBeforeWindow:(WPARAM)key {
@@ -264,7 +268,7 @@ static void _cr_cell_timer(_CRWin32Entry *e);
 
 - (BOOL)nativeKey:(WPARAM)key {
     if (key == 'A' && GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_MENU) >= 0) {
-        SendMessageW(hwnd, EM_SETSEL, 0, -1); /* not every EDIT does it */
+        SendMessageW(edit, EM_SETSEL, 0, -1); /* not every EDIT does it */
         return YES;
     }
     if (key != VK_RETURN) return NO;
@@ -420,8 +424,203 @@ static _CRWin32Entry *_cr_new_entry(void *field, BOOL search) {
     e->view = field;
     e->search = search;
     _cr_win32_native_create(e, L"EDIT", ES_AUTOHSCROLL | WS_TABSTOP, WS_EX_CLIENTEDGE);
-    SendMessageW(e->hwnd, EM_SETLIMITTEXT, 0, 0);
+    e->edit = e->hwnd;
+    SendMessageW(e->edit, EM_SETLIMITTEXT, 0, 0);
     return e;
+}
+
+/* --- Combo boxes --- */
+
+/* An entry whose native control is a combo box. The list is the system's: Down and Up open it, as they do on macOS;
+   Return and Escape are its own while it is open. */
+@interface _CRWin32Combo : _CRWin32Entry {
+@public
+    BOOL chosen, cancelled; /* what became of the open list */
+    NSString *openText;     /* what the field held when the list opened */
+}
+@end
+
+@implementation _CRWin32Combo
+
+- (void)dealloc {
+    if (edit && edit != hwnd) _cr_win32_native_detach(edit);
+}
+
+- (NSComboBox *)comboBox {
+    return [self field];
+}
+
+- (BOOL)dropped {
+    return SendMessageW(hwnd, CB_GETDROPPEDSTATE, 0, 0) != 0;
+}
+
+/* The height of the closed control, in pixels: that of the selection and the frame */
+- (int)closedHeight {
+    return (int)SendMessageW(hwnd, CB_GETITEMHEIGHT, (WPARAM)-1, 0) + 6;
+}
+
+- (void)command:(unsigned)code {
+    NSComboBox *combo = [self comboBox];
+    switch (code) {
+        case CBN_EDITCHANGE:
+            [super command:EN_CHANGE];
+            break;
+        case CBN_DROPDOWN:
+            chosen = cancelled = NO;
+            openText = _cr_win32_window_text(hwnd);
+            [combo _peerWillPopUp];
+            break;
+        case CBN_SELENDOK:
+            [self choose:SendMessageW(hwnd, CB_GETCURSEL, 0, 0)];
+            break;
+        case CBN_CLOSEUP: {
+            [combo _peerWillDismiss];
+            /* the list puts what it highlights into the edit: that goes again unless it was chosen */
+            __weak _CRWin32Combo *weakSelf = self;
+            _crb_app_perform_when_idle(^{
+                [weakSelf restoreText];
+            });
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+/* The item was picked: told once the combo box is done with it, as it puts the item's text into the edit */
+- (void)choose:(NSInteger)index {
+    if (index < 0 || chosen || cancelled) return;
+    chosen = YES;
+    __weak _CRWin32Combo *weakSelf = self;
+    _crb_app_perform_when_idle(^{
+        _CRWin32Combo *peer = weakSelf;
+        if (!peer) return;
+        [[peer comboBox] _peerChoseItemAtIndex:index];
+        peer->text = _cr_win32_window_text(peer->hwnd);
+    });
+}
+
+- (void)restoreText {
+    if (chosen || !openText || [self dropped]) return;
+    text = openText;
+    WCHAR *wide = _cr_win32_wstring(openText);
+    SetWindowTextW(hwnd, wide);
+    free(wide);
+}
+
+- (BOOL)keepsKeyEscape:(BOOL)escape {
+    (void)escape;
+    return [self dropped];
+}
+
+- (BOOL)keyBeforeWindow:(WPARAM)key {
+    if ((key == VK_DOWN || key == VK_UP) && ![self dropped] && GetKeyState(VK_CONTROL) >= 0 &&
+        GetKeyState(VK_SHIFT) >= 0) {
+        SendMessageW(hwnd, CB_SHOWDROPDOWN, TRUE, 0);
+        return YES;
+    }
+    /* Return takes the highlighted item, Escape none (the combo box of every system does not do so by itself) */
+    if ((key == VK_RETURN || key == VK_ESCAPE) && [self dropped]) {
+        NSInteger index = SendMessageW(hwnd, CB_GETCURSEL, 0, 0);
+        if (key == VK_ESCAPE) cancelled = YES;
+        else [self choose:index];
+        SendMessageW(hwnd, CB_SHOWDROPDOWN, FALSE, 0);
+        return YES;
+    }
+    return NO;
+}
+
+/* (neither the window's buttons nor the field's own Return) */
+- (BOOL)keyGoesToControl {
+    return [self dropped];
+}
+
+- (BOOL)nativeMessage:(UINT)message wparam:(WPARAM)wparam lparam:(LPARAM)lparam result:(LRESULT *)result {
+    /* the edit's frame is the combo box's: nothing of an entry's own bezel */
+    if (message == WM_NCCALCSIZE || message == WM_NCPAINT || message == WM_NCHITTEST) return NO;
+    /* the wheel does not change the value of a closed combo box, as on macOS */
+    if (message == WM_MOUSEWHEEL && ![self dropped]) {
+        *result = 0;
+        return YES;
+    }
+    return [super nativeMessage:message wparam:wparam lparam:lparam result:result];
+}
+
+/* The focus moving between the combo box and its edit is not the field's losing it */
+- (void)focusChanged:(BOOL)focused {
+    HWND now = GetFocus();
+    if (!focused && now && (now == hwnd || IsChild(hwnd, now))) return;
+    [super focusChanged:focused];
+}
+
+- (void)measureVertical:(BOOL)vertical forSize:(int)forSize minimum:(int *)minimum natural:(int *)natural {
+    if (!vertical) {
+        [super measureVertical:vertical forSize:forSize minimum:minimum natural:natural];
+        return;
+    }
+    _cr_win32_native_apply_font(self, _cr_win32_peer_scale(self));
+    *minimum = *natural = (int)ceil([self closedHeight] / fontScale);
+}
+
+/* The window of a combo box includes its list; the closed control sits in the middle of the frame */
+- (RECT)nativeRectForFrame:(RECT)frame scale:(double)scale {
+    (void)scale;
+    int closed = [self closedHeight];
+    frame.top += (frame.bottom - frame.top - closed) / 2;
+    frame.bottom = frame.top + closed + 8 * (int)SendMessageW(hwnd, CB_GETITEMHEIGHT, 0, 0);
+    return frame;
+}
+
+@end
+
+CRViewPeer _crb_combo_box_create(void *comboBox) {
+    _CRWin32Combo *c = [[_CRWin32Combo alloc] init];
+    c->view = comboBox;
+    _cr_win32_native_create(c, L"COMBOBOX", CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP, 0);
+    COMBOBOXINFO info = { .cbSize = sizeof(info) };
+    if (c->hwnd && GetComboBoxInfo(c->hwnd, &info) && info.hwndItem) {
+        c->edit = info.hwndItem;
+        _cr_win32_native_attach(c, c->edit);
+    } else {
+        c->edit = c->hwnd;
+    }
+    SendMessageW(c->hwnd, CB_LIMITTEXT, 0, 0);
+    return (CRViewPeer)CFBridgingRetain(c);
+}
+
+static _CRWin32Combo *_cr_combo(CRViewPeer peer) {
+    _CRWin32View *v = peer ? _cr_win32_view(peer) : nil;
+    return [v isKindOfClass:[_CRWin32Combo class]] ? (_CRWin32Combo *)v : nil;
+}
+
+void _crb_combo_box_set_items(CRViewPeer peer, NSArray<NSString *> *titles) {
+    _CRWin32Combo *c = _cr_combo(peer);
+    if (!c) return;
+    SendMessageW(c->hwnd, CB_RESETCONTENT, 0, 0);
+    for (NSString *title in titles) {
+        WCHAR *wide = _cr_win32_wstring(title);
+        SendMessageW(c->hwnd, CB_ADDSTRING, 0, (LPARAM)wide);
+        free(wide);
+    }
+    c->text = _cr_win32_window_text(c->hwnd);
+    _cr_win32_control_changed(c);
+}
+
+void _crb_combo_box_select(CRViewPeer peer, NSInteger index) {
+    _CRWin32Combo *c = _cr_combo(peer);
+    if (!c) return;
+    /* (CB_SETCURSEL puts the item's text into the edit, -1 empties it: the text is the caller's) */
+    NSString *text = _cr_win32_window_text(c->hwnd);
+    SendMessageW(c->hwnd, CB_SETCURSEL, (WPARAM)index, 0);
+    WCHAR *wide = _cr_win32_wstring(text);
+    SetWindowTextW(c->hwnd, wide);
+    free(wide);
+    c->text = text;
+}
+
+void _crb_combo_box_set_visible_items(CRViewPeer peer, NSInteger count) {
+    _CRWin32Combo *c = _cr_combo(peer);
+    if (c && count > 0) SendMessageW(c->hwnd, CB_SETMINVISIBLE, (WPARAM)count, 0);
 }
 
 CRViewPeer _crb_field_create(void *field) {
@@ -448,8 +647,8 @@ static void _cr_change_style(HWND hwnd, int index, LONG_PTR clear, LONG_PTR set)
 void _crb_field_set_secure(CRViewPeer peer) {
     _CRWin32Entry *e = _cr_entry(peer);
     if (!e) return;
-    _cr_change_style(e->hwnd, GWL_STYLE, 0, ES_PASSWORD);
-    SendMessageW(e->hwnd, EM_SETPASSWORDCHAR, 0x2022, 0);
+    _cr_change_style(e->edit, GWL_STYLE, 0, ES_PASSWORD);
+    SendMessageW(e->edit, EM_SETPASSWORDCHAR, 0x2022, 0);
 }
 
 /* --- Text and appearance --- */
@@ -490,7 +689,7 @@ void _crb_field_set_alignment(CRViewPeer peer, BOOL isLabel, NSTextAlignment ali
     }
     _CRWin32Entry *e = _cr_entry(peer);
     e->alignment = alignment;
-    _cr_change_style(e->hwnd, GWL_STYLE, ES_CENTER | ES_RIGHT,
+    _cr_change_style(e->edit, GWL_STYLE, ES_CENTER | ES_RIGHT,
                      alignment == NSTextAlignmentCenter ? ES_CENTER
                      : alignment == NSTextAlignmentRight ? ES_RIGHT : 0);
 }
@@ -503,7 +702,7 @@ void _crb_field_set_placeholder(CRViewPeer peer, NSString *placeholder) {
     _CRWin32Entry *e = _cr_entry(peer);
     e->placeholder = [placeholder copy];
     WCHAR *wide = _cr_win32_wstring(placeholder ?: @"");
-    SendMessageW(e->hwnd, EM_SETCUEBANNER, TRUE, (LPARAM)wide); /* TRUE: with the focus too */
+    SendMessageW(e->edit, EM_SETCUEBANNER, TRUE, (LPARAM)wide); /* TRUE: with the focus too */
     free(wide);
 }
 
@@ -518,7 +717,7 @@ void _crb_search_field_set_placeholder(CRViewPeer peer, NSString *placeholder) {
 void _crb_field_set_editable(CRViewPeer peer, BOOL editable) {
     _CRWin32Entry *e = _cr_entry(peer);
     e->editable = editable;
-    SendMessageW(e->hwnd, EM_SETREADONLY, !editable, 0);
+    SendMessageW(e->edit, EM_SETREADONLY, !editable, 0);
     _cr_win32_control_changed(e);
 }
 
@@ -741,12 +940,12 @@ BOOL _crb_edit_validate(CRViewPeer peer, SEL action) {
     const char *name = sel_getName(action);
     BOOL editable = e->editable && e->enabled;
     DWORD from = 0, to = 0;
-    SendMessageW(e->hwnd, EM_GETSEL, (WPARAM)&from, (LPARAM)&to);
+    SendMessageW(e->edit, EM_GETSEL, (WPARAM)&from, (LPARAM)&to);
     if (strcmp(name, "cut:") == 0 || strcmp(name, "delete:") == 0) return editable && from != to;
     if (strcmp(name, "copy:") == 0) return from != to;
     if (strcmp(name, "paste:") == 0) return editable && IsClipboardFormatAvailable(CF_UNICODETEXT);
     if (strcmp(name, "selectAll:") == 0) return GetWindowTextLengthW(e->hwnd) > 0;
-    if (strcmp(name, "undo:") == 0) return editable && SendMessageW(e->hwnd, EM_CANUNDO, 0, 0) != 0;
+    if (strcmp(name, "undo:") == 0) return editable && SendMessageW(e->edit, EM_CANUNDO, 0, 0) != 0;
     return NO; /* an EDIT has no redo */
 }
 
@@ -758,12 +957,12 @@ void _crb_edit_perform(CRViewPeer peer, SEL action) {
     _CRWin32Entry *e = _cr_entry(peer);
     if (!e || !_crb_edit_validate(peer, action)) return;
     const char *name = sel_getName(action);
-    if (strcmp(name, "cut:") == 0) SendMessageW(e->hwnd, WM_CUT, 0, 0);
-    else if (strcmp(name, "copy:") == 0) SendMessageW(e->hwnd, WM_COPY, 0, 0);
-    else if (strcmp(name, "paste:") == 0) SendMessageW(e->hwnd, WM_PASTE, 0, 0);
-    else if (strcmp(name, "selectAll:") == 0) SendMessageW(e->hwnd, EM_SETSEL, 0, -1);
-    else if (strcmp(name, "delete:") == 0) SendMessageW(e->hwnd, WM_CLEAR, 0, 0);
-    else if (strcmp(name, "undo:") == 0) SendMessageW(e->hwnd, EM_UNDO, 0, 0);
+    if (strcmp(name, "cut:") == 0) SendMessageW(e->edit, WM_CUT, 0, 0);
+    else if (strcmp(name, "copy:") == 0) SendMessageW(e->edit, WM_COPY, 0, 0);
+    else if (strcmp(name, "paste:") == 0) SendMessageW(e->edit, WM_PASTE, 0, 0);
+    else if (strcmp(name, "selectAll:") == 0) SendMessageW(e->edit, EM_SETSEL, 0, -1);
+    else if (strcmp(name, "delete:") == 0) SendMessageW(e->edit, WM_CLEAR, 0, 0);
+    else if (strcmp(name, "undo:") == 0) SendMessageW(e->edit, EM_UNDO, 0, 0);
 }
 
 @implementation NSTextField (CRUndo)

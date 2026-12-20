@@ -27,7 +27,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)loadView;
 - (void)viewDidLoad;
 - (void)viewDidLayout;
-/* (the four appearance callbacks are sent for the content of a popover) */
+/* (sent when the view can be seen or no longer: in a shown window which is not minimized, or in a popover) */
 - (void)viewWillAppear;
 - (void)viewDidAppear;
 - (void)viewWillDisappear;

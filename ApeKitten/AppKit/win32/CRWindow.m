@@ -209,7 +209,11 @@ static void _cr_window_blit(_CRWin32Window *w) {
 void _cr_win32_window_set_focus(_CRWin32Window *w, _CRWin32View *v) {
     if (w->focus == v) {
         /* a control chosen before it was in the window could not take the keyboard then */
-        if (v && v->hwnd && w->active && GetFocus() != v->hwnd && IsChild(w->hwnd, v->hwnd)) SetFocus(v->hwnd);
+        /* (a combo box has the focus in the edit which is a part of it) */
+        if (v && v->hwnd && w->active && GetFocus() != v->hwnd && !IsChild(v->hwnd, GetFocus()) &&
+            IsChild(w->hwnd, v->hwnd)) {
+            SetFocus(v->hwnd);
+        }
         return;
     }
     w->focus = v;
@@ -328,6 +332,13 @@ static LRESULT CALLBACK _cr_window_proc(HWND hwnd, UINT message, WPARAM wparam, 
                 }
             }
             break;
+        case WM_WINDOWPOSCHANGED: {
+            /* shown, hidden, minimized or restored, by the program or the system (after the fact, unlike
+               WM_SHOWWINDOW); DefWindowProc sends WM_SIZE from here */
+            LRESULT result = DefWindowProcW(hwnd, message, wparam, lparam);
+            if (window && w->hwnd) _CRWindowShowStateChanged(window, IsIconic(hwnd) != 0);
+            return result;
+        }
         case WM_GETMINMAXINFO: {
             MINMAXINFO *info = (MINMAXINFO *)lparam;
             int minW = 0, minH = 0;

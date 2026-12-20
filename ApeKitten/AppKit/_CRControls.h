@@ -85,6 +85,13 @@
 - (void)_textEndedEditing;
 @end
 
+/* What the peer of a combo box tells (NSTextField.m) */
+@interface NSComboBox (CRPeer)
+- (void)_peerWillPopUp;
+- (void)_peerWillDismiss;
+- (void)_peerChoseItemAtIndex:(NSInteger)index;
+@end
+
 @interface NSSearchField (CRSignals)
 - (void)_searchTextChanged;
 - (void)_searchDelayElapsed;

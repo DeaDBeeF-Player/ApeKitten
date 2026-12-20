@@ -141,6 +141,11 @@
 
 @implementation _CRPopoverPanel
 
+/* NSPopover tells the content's controllers when it appears */
+- (BOOL)_crTellsControllers {
+    return NO;
+}
+
 - (NSWindow *)_crAttachedParent {
     _CRWin32View *anchor = popover ? popover->anchor : nil;
     _CRWin32Window *w = anchor ? _cr_win32_view_window(anchor) : nil;

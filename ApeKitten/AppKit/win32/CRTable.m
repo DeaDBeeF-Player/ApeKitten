@@ -7,8 +7,8 @@
  * The list of a table or an outline on Windows (backend/_crb_table.h). The rows are windowless peers of the view tree,
  * so that cell views are what they are anywhere else; the header is the system's header control, which stays at the top
  * of a scroll view. Cells are edited in place (CRTextField.m). Rows are dragged and dropped on by the shared code
- * (NSTableView.m), which the peer tells of the pointer and which has it show where a drop would go. The source list
- * look is a stub.
+ * (NSTableView.m), which the peer tells of the pointer and which has it show where a drop would go. A source list (the
+ * list of a sidebar) has the window's background, a rounded selection, chevrons and small grey section titles.
  */
 #ifdef _WIN32
 
@@ -24,6 +24,20 @@
 #include <stdlib.h>
 
 #define CR_HEADER_HEIGHT 28 /* as AppKit's */
+/* The selection of a source list: its distance from the sides and its corners, as measured on macOS */
+#define CR_SIDEBAR_INSET 10.0
+#define CR_SIDEBAR_RADIUS 8.0
+
+static void _cr_add_rounded_rect(CGContextRef c, CGRect r, CGFloat radius) {
+    CGFloat left = r.origin.x, top = r.origin.y, right = left + r.size.width, bottom = top + r.size.height;
+    radius = MIN(radius, MIN(r.size.width, r.size.height) / 2);
+    CGContextBeginPath(c);
+    CGContextAddArc(c, right - radius, top + radius, radius, -M_PI / 2, 0, 0);
+    CGContextAddArc(c, right - radius, bottom - radius, radius, 0, M_PI / 2, 0);
+    CGContextAddArc(c, left + radius, bottom - radius, radius, M_PI / 2, M_PI, 0);
+    CGContextAddArc(c, left + radius, top + radius, radius, M_PI, M_PI * 3 / 2, 0);
+    CGContextClosePath(c);
+}
 
 /* The scroll view's peer (CRContainer.m) is found by this */
 @protocol _CRWin32Scrolling
@@ -69,7 +83,7 @@ static BOOL _cr_table_has_focus(_CRWin32View *table) {
     NSUInteger columnCount;
     CRTableGeometry geometry;
     NSMutableIndexSet *selection;
-    BOOL multiple, striped, outline;
+    BOOL multiple, striped, outline, sourceList;
     NSInteger cursor; /* the row the keys move from */
     /* a press on a row of a selection of several, which selects that row alone when it is let go without a drag */
     NSInteger deferredRow;
@@ -103,18 +117,47 @@ static BOOL _cr_table_has_focus(_CRWin32View *table) {
     return _cr_table_has_focus(table);
 }
 
+/* The section title of a source list: its text is small, bold and grey */
+- (BOOL)onSourceListHeading {
+    return group && table && table->sourceList;
+}
+
 - (void)paintInContext:(CGContextRef)c {
     const CRTheme *theme = _crb_theme();
     CRThemeRGB accent = theme->accentBackground, fg = theme->viewForeground;
+    BOOL sidebar = table && table->sourceList;
     if ([table->selection containsIndex:(NSUInteger)index]) {
         if ([self onEmphasizedSelection]) CGContextSetRGBFillColor(c, accent.r, accent.g, accent.b, 1.0);
         else CGContextSetRGBFillColor(c, fg.r, fg.g, fg.b, 0.12);
-        CGContextFillRect(c, CGRectMake(0, 0, width, height));
-    } else if (table->striped && (index & 1)) {
+        if (sidebar) {
+            _cr_add_rounded_rect(c, CGRectMake(CR_SIDEBAR_INSET, 0, width - 2 * CR_SIDEBAR_INSET, height),
+                                 CR_SIDEBAR_RADIUS);
+            CGContextFillPath(c);
+        } else {
+            CGContextFillRect(c, CGRectMake(0, 0, width, height));
+        }
+    } else if (!sidebar && table->striped && (index & 1)) {
         CGContextSetRGBFillColor(c, fg.r, fg.g, fg.b, 0.04);
         CGContextFillRect(c, CGRectMake(0, 0, width, height));
     }
-    if (outline && expandable && !group) {
+    if (outline && expandable && !group && sidebar) {
+        /* a chevron, pointing right or down */
+        CGFloat left = [self arrowLeft], middle = height / 2.0;
+        CRThemeRGB arrow = [self onEmphasizedSelection] ? theme->accentForeground : fg;
+        CGContextSetRGBStrokeColor(c, arrow.r, arrow.g, arrow.b, [self onEmphasizedSelection] ? 1.0 : 0.6);
+        CGContextSetLineWidth(c, 1.5);
+        CGContextBeginPath(c);
+        if (expanded) {
+            CGContextMoveToPoint(c, left, middle - 2);
+            CGContextAddLineToPoint(c, left + 4, middle + 2);
+            CGContextAddLineToPoint(c, left + 8, middle - 2);
+        } else {
+            CGContextMoveToPoint(c, left + 2, middle - 4);
+            CGContextAddLineToPoint(c, left + 6, middle);
+            CGContextAddLineToPoint(c, left + 2, middle + 4);
+        }
+        CGContextStrokePath(c);
+    } else if (outline && expandable && !group) {
         /* the disclosure triangle */
         CGFloat left = [self arrowLeft], middle = height / 2.0;
         CRThemeRGB arrow = [self onEmphasizedSelection] ? theme->accentForeground : fg;
@@ -235,7 +278,7 @@ static BOOL _cr_table_has_focus(_CRWin32View *table) {
 }
 
 - (void)paintInContext:(CGContextRef)c {
-    CRThemeRGB bg = _crb_theme()->viewBackground;
+    CRThemeRGB bg = sourceList ? _crb_theme()->windowBackground : _crb_theme()->viewBackground;
     CGContextSetRGBFillColor(c, bg.r, bg.g, bg.b, 1.0);
     CGContextFillRect(c, CGRectMake(0, 0, width, height));
 }
@@ -627,10 +670,11 @@ void _crb_table_set_striped(CRViewPeer peer, BOOL striped) {
     [t redraw];
 }
 
-/* (stub: a source list looks like any other) */
 void _crb_table_set_source_list(CRViewPeer peer, BOOL sourceList) {
-    (void)peer;
-    (void)sourceList;
+    _CRWin32Table *t = _cr_table(peer);
+    if (!t) return;
+    t->sourceList = sourceList;
+    [t redraw];
 }
 
 /* The rows paint the selection as the window's focus says (-onEmphasizedSelection) */
@@ -750,7 +794,7 @@ NSImage *_crb_table_row_picture(CRViewPeer peer, NSInteger row, NSSize size) {
         if (image) CGImageRelease(image);
         return nil;
     }
-    CRThemeRGB bg = _crb_theme()->viewBackground;
+    CRThemeRGB bg = t->sourceList ? _crb_theme()->windowBackground : _crb_theme()->viewBackground;
     CGContextScaleCTM(c, scale, scale);
     CGContextSetRGBFillColor(c, bg.r, bg.g, bg.b, 1.0);
     CGContextFillRect(c, CGRectMake(0, 0, size.width, size.height));

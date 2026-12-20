@@ -96,6 +96,8 @@
 - (BOOL)scrollsItselfWithScroller:(BOOL)allowed;
 /* The peer is in a selected row of the table which has the focus: its text takes the selection's text colour */
 - (BOOL)onEmphasizedSelection;
+/* The peer is in a section title of a source list */
+- (BOOL)onSourceListHeading;
 @end
 
 @interface _CRWin32Window : NSObject {

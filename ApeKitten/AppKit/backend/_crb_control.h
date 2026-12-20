@@ -142,6 +142,18 @@ extern BOOL _crb_cell_end(CRViewPeer peer, void *field, BOOL wasEditing);
 /* The field goes away */
 extern void _crb_field_release(CRViewPeer peer, void *field);
 
+/* --- Combo box: a text field with a list of values to choose from --- */
+
+/* A field peer (the calls for fields above apply to it). A backend without a list makes a plain field and ignores the
+   rest. It tells the field of the list opening and closing and of the item the user chose (-_peerWillPopUp,
+   -_peerWillDismiss, -_peerChoseItemAtIndex:, of NSComboBox). */
+extern CRViewPeer _crb_combo_box_create(void *comboBox);
+extern void _crb_combo_box_set_items(CRViewPeer peer, NSArray<NSString *> *titles);
+/* The item marked in the list, -1: none. The text is not changed. */
+extern void _crb_combo_box_select(CRViewPeer peer, NSInteger index);
+/* How many items the list shows before it scrolls */
+extern void _crb_combo_box_set_visible_items(CRViewPeer peer, NSInteger count);
+
 /* --- Spinner --- */
 
 extern CRViewPeer _crb_spinner_create(void); /* hidden */

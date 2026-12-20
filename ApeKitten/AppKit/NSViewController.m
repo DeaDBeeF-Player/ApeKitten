@@ -6,6 +6,9 @@
 /* NSViewController. No toolkit header or type. */
 
 #import "_CRWindow.h"
+#import "_CRView.h"
+
+typedef NS_ENUM(int, _CRAppearanceState) { _CRAbsent, _CRAppearing, _CRPresent, _CRLeaving };
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
    (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
@@ -18,6 +21,35 @@
     __weak NSViewController *_parent;
     NSSize _preferredContentSize;
     __weak NSPopover *_popover; /* the one which showed this content last */
+    _CRAppearanceState _appearance;
+}
+
+- (void)_crWillAppear {
+    if (_appearance != _CRAbsent && _appearance != _CRLeaving) return;
+    _appearance = _CRAppearing;
+    [self viewWillAppear];
+}
+
+- (void)_crDidAppear {
+    if (_appearance != _CRAppearing) return;
+    _appearance = _CRPresent;
+    [self viewDidAppear];
+}
+
+- (void)_crWillDisappear {
+    if (_appearance != _CRAppearing && _appearance != _CRPresent) return;
+    _appearance = _CRLeaving;
+    [self viewWillDisappear];
+}
+
+- (void)_crDidDisappear {
+    if (_appearance != _CRLeaving) return;
+    _appearance = _CRAbsent;
+    [self viewDidDisappear];
+}
+
+- (BOOL)_crIsPresentInPopover {
+    return (_appearance == _CRAppearing || _appearance == _CRPresent) && _popover.contentViewController == self;
 }
 
 - (NSSize)preferredContentSize { return _preferredContentSize; }

@@ -3,8 +3,8 @@
 Status: the runtime, Foundation and these parts of the AppKit backend work, tested under Wine: drawing, text, images,
 the theme, the application and its event loop, windows, views, input, alerts, controls, menus, toolbars, tables,
 scroll views, the open, save, color and About panels, the pasteboard, and drag and drop. All examples (`hello-alert`,
-`sine-wave`, `image-loader`, `kitchen-sink`) build and run. Tab and text views, popovers, editing in table cells,
-opening URLs and showing files in the file manager are stubs.
+`sine-wave`, `image-loader`, `kitchen-sink`) build and run. So do tab and text views, popovers, editing in table
+cells, combo boxes, source lists, and opening URLs and showing files in Explorer (tested against a mock of the shell).
 
 `-[NSWorkspace recycleURLs:completionHandler:]` moves to the Recycle Bin with `IFileOperation`, and leaves a file where
 it cannot do that (network drives, paths of 260 characters or more). Wine cannot delete through `IFileOperation`, so it
@@ -111,7 +111,8 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
 - An alert is a task dialog (`TaskDialogIndirect`). An alert which is a sheet runs as a modal dialog over its window.
 - A sheet is an owned window over a disabled owner.
 - Dead keys and input methods are not supported in views yet. `NSScreen` knows the main screen only.
-- The stubs are in one file, `ApeKitten/AppKit/win32/CRStubs.m`, in marked sections.
+- View controllers are told of their views appearing and disappearing, and windows of their occlusion state, when a
+  window is shown, hidden or minimized. Whether other windows cover one is not known.
 
 ## Controls
 

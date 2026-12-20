@@ -431,16 +431,35 @@ extern NSString *const NSControlTextDidEndEditingNotification NS_SWIFT_NAME(NSCo
 @interface NSSecureTextField : NSTextField
 @end
 
+extern NSString *const NSComboBoxSelectionDidChangeNotification NS_SWIFT_NAME(NSComboBox.selectionDidChangeNotification);
+extern NSString *const NSComboBoxWillPopUpNotification NS_SWIFT_NAME(NSComboBox.willPopUpNotification);
+extern NSString *const NSComboBoxWillDismissNotification NS_SWIFT_NAME(NSComboBox.willDismissNotification);
+
+@protocol NSComboBoxDelegate <NSTextFieldDelegate>
+@optional
+- (void)comboBoxSelectionDidChange:(NSNotification *)notification;
+- (void)comboBoxWillPopUp:(NSNotification *)notification;
+- (void)comboBoxWillDismiss:(NSNotification *)notification;
+@end
+
 @interface NSComboBox : NSTextField
 @property (readonly) NSInteger numberOfItems;
 @property (readonly) NSInteger indexOfSelectedItem;
 @property (nonatomic, assign) NSInteger numberOfVisibleItems;
 @property (nonatomic, assign) BOOL completes;
+@property (readonly, copy) NSArray *objectValues;
+@property (nullable, readonly, strong) id objectValueOfSelectedItem;
 - (void)addItemWithObjectValue:(id)object NS_SWIFT_NAME(addItem(withObjectValue:));
 - (void)addItemsWithObjectValues:(NSArray *)objects NS_SWIFT_NAME(addItems(withObjectValues:));
+- (void)insertItemWithObjectValue:(id)object atIndex:(NSInteger)index;
+- (void)removeItemWithObjectValue:(id)object;
+- (void)removeItemAtIndex:(NSInteger)index;
 - (void)removeAllItems;
 - (void)selectItemAtIndex:(NSInteger)index;
+- (void)deselectItemAtIndex:(NSInteger)index;
+- (void)selectItemWithObjectValue:(nullable id)object;
 - (id)itemObjectValueAtIndex:(NSInteger)index;
+- (NSInteger)indexOfItemWithObjectValue:(id)object;
 @end
 
 @interface NSTextFieldCell : NSCell

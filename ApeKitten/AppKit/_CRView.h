@@ -71,7 +71,45 @@
 - (NSView *)_deepestViewContainingPeer:(CRViewPeer)target;
 @end
 
-/* A view (a pane of a window, the content view) is going out of its window: the first responder and the focus leave it
+/* --- Appearance of view controllers (NSViewAppearance.m) --- */
+
+/* What was told as about to appear or disappear, to be told again when it has */
+@interface _CRAppearanceChange : NSObject {
+@public
+    NSArray<NSViewController *> *controllers;
+    BOOL appearing;
+}
+@end
+
+@interface NSViewController (CRAppearance)
+/* Each sends the callback if it follows from what was sent before, so that two which tell of the same do no harm */
+- (void)_crWillAppear;
+- (void)_crDidAppear;
+- (void)_crWillDisappear;
+- (void)_crDidDisappear;
+/* The content of a popover which has appeared */
+- (BOOL)_crIsPresentInPopover;
+@end
+
+@interface NSWindow (CRAppearance)
+/* Whether the views in the window can be seen: it is shown and not minimized */
+- (BOOL)_crViewsAreShown;
+/* NO for the window of a popover, whose content NSPopover tells of */
+- (BOOL)_crTellsControllers;
+@end
+
+/* Whether the view can be seen */
+extern BOOL _CRViewIsShown(NSView *view);
+/* Before a change after which the view can (shown) or cannot be seen: sends viewWillAppear or viewWillDisappear to the
+   controllers in it. nil: nothing changes. */
+extern _CRAppearanceChange *_CRViewShownWillChange(NSView *view, BOOL shown);
+/* The same without asking whether the view can be seen now; view may be nil */
+extern _CRAppearanceChange *_CRViewSubtreeChange(NSView *view, BOOL appearing);
+/* After the change */
+extern void _CRViewShownDidChange(_CRAppearanceChange *change, BOOL innerFirst);
+extern void _CRViewShownDidChangeLater(_CRAppearanceChange *change);
+
+/* A view (a pane of a window, the content view) is going out of its window:the first responder and the focus leave it
    first */
 extern void _CRViewDropFocus(NSWindow *window, NSView *view);
 

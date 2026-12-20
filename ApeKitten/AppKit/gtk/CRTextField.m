@@ -406,6 +406,26 @@ CRViewPeer _crb_label_create(void) {
     return lbl;
 }
 
+/* (no list yet: a combo box is a plain field) */
+CRViewPeer _crb_combo_box_create(void *comboBox) {
+    return _crb_field_create(comboBox);
+}
+
+void _crb_combo_box_set_items(CRViewPeer peer, NSArray<NSString *> *titles) {
+    (void)peer;
+    (void)titles;
+}
+
+void _crb_combo_box_select(CRViewPeer peer, NSInteger index) {
+    (void)peer;
+    (void)index;
+}
+
+void _crb_combo_box_set_visible_items(CRViewPeer peer, NSInteger count) {
+    (void)peer;
+    (void)count;
+}
+
 CRViewPeer _crb_field_create(void *field) {
     GtkWidget *entry = gtk_entry_new();
     g_signal_connect(entry, "changed", G_CALLBACK(_cr_entry_changed_cb), field);

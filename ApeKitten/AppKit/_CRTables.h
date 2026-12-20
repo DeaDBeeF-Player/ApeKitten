@@ -63,6 +63,8 @@
 /* The row view of row r, with the given cell views in the given columns */
 - (NSTableRowView *)_newRowViewForRow:(NSInteger)r;
 - (CGFloat)_heightOfRow:(NSInteger)r;
+/* The style the automatic one stands for */
+- (NSInteger)_effectiveStyle;
 /* A cell's frame in its row view */
 - (NSRect)_cellFrameForColumn:(NSUInteger)column row:(NSInteger)r;
 /* Where the disclosure arrow of an outline row goes, and what the cell of the outline column gives up for it */
