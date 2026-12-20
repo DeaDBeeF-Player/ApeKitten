@@ -111,7 +111,7 @@ static HeaderFixture make_fixture(BOOL cellViews, CGFloat windowWidth, int count
                                                defer:NO];
     f.window.contentView = f.table;
     [f.window makeKeyAndOrderFront:nil];
-    pump();
+    pump_ms(250);
     return f;
 }
 
@@ -141,10 +141,12 @@ static int compare_header_to_cells(NSTableView *tv, NSArray<NSTableColumn *> *co
                 continue;
             }
             if (!view) { fprintf(stderr, "    column %lu row %ld: no cell\n", (unsigned long)c, (long)row); return -1; }
-            NSRect placed = [view convertRect:view.bounds toView:tv];
+            NSRect placed = [tv convertRect:view.frame fromView:view.superview];
             if (fabs(placed.origin.x - cell.origin.x) > 1.0 || fabs(placed.size.width - cell.size.width) > 1.0) {
-                fprintf(stderr, "    row %ld column %lu: cell x %.1f w %.1f, expected x %.1f w %.1f\n", (long)row,
-                        (unsigned long)c, placed.origin.x, placed.size.width, cell.origin.x, cell.size.width);
+                fprintf(stderr, "    row %ld column %lu: cell x %.1f w %.1f, expected x %.1f w %.1f (view frame %.1f,%.1f %.1fx%.1f in a %s at %.1f)\n", (long)row,
+                        (unsigned long)c, placed.origin.x, placed.size.width, cell.origin.x, cell.size.width,
+                        view.frame.origin.x, view.frame.origin.y, view.frame.size.width, view.frame.size.height,
+                        [NSStringFromClass([view.superview class]) UTF8String], view.superview.frame.origin.x);
                 return -1;
             }
             if (edge >= 0.0 && cell.origin.x < edge - 1.0) { fprintf(stderr, "    columns overlap\n"); return -1; }
