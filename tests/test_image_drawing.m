@@ -321,10 +321,40 @@ static void test_text_layer_keeps_its_font(void) {
     ASSERT_TRUE(layer.font == (__bridge const void *)font);
 }
 
+static void test_font_manager_keeps_family_and_size(void) {
+    NSFontManager *manager = [NSFontManager sharedFontManager];
+    NSFont *plain = [NSFont fontWithName:@"Monospace" size:18];
+    NSFont *bold = [manager convertFont:plain toHaveTrait:NSBoldFontMask];
+    ASSERT_TRUE(bold.isBold);
+    ASSERT_TRUE([bold.familyName isEqualToString:@"Monospace"]);
+    ASSERT_DOUBLE_EQ(bold.pointSize, 18, 0);
+    ASSERT_TRUE(!plain.isBold);
+    ASSERT_TRUE(same_pixels(string_image(bold),
+                            string_image([NSFont monospacedSystemFontOfSize:18 weight:NSFontWeightBold])));
+
+    NSFont *unbold = [manager convertFont:bold toNotHaveTrait:NSBoldFontMask];
+    ASSERT_TRUE(!unbold.isBold);
+    ASSERT_TRUE([unbold.familyName isEqualToString:@"Monospace"]);
+    ASSERT_DOUBLE_EQ(unbold.pointSize, 18, 0);
+    ASSERT_TRUE(same_pixels(string_image(unbold), string_image(plain)));
+
+    NSFont *system = [NSFont systemFontOfSize:17];
+    NSFont *boldSystem = [manager convertFont:system toHaveTrait:NSBoldFontMask];
+    ASSERT_TRUE(boldSystem.isBold);
+    ASSERT_TRUE([boldSystem.familyName isEqualToString:system.familyName]);
+    ASSERT_DOUBLE_EQ(boldSystem.pointSize, 17, 0);
+    ASSERT_TRUE(same_pixels(string_image(boldSystem), string_image([NSFont boldSystemFontOfSize:17])));
+    NSFont *unboldSystem = [manager convertFont:boldSystem toNotHaveTrait:NSBoldFontMask];
+    ASSERT_TRUE(!unboldSystem.isBold);
+    ASSERT_DOUBLE_EQ(unboldSystem.pointSize, 17, 0);
+    ASSERT_TRUE(same_pixels(string_image(unboldSystem), string_image(system)));
+}
+
 void run_image_drawing_tests(void) {
     RUN_TEST(test_text_layer_font_name);
     RUN_TEST(test_text_layer_nsfont);
     RUN_TEST(test_text_layer_keeps_its_font);
+    RUN_TEST(test_font_manager_keeps_family_and_size);
     RUN_TEST(test_drawing_handler_image_fill_covers_the_rect);
     RUN_TEST(test_drawing_handler_image_orientation);
     RUN_TEST(test_lock_focus_image_fill_covers_the_rect);

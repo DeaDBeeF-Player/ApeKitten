@@ -28,6 +28,12 @@ NSFont *_CRFontWithFamily(NSString *family, CGFloat size, BOOL bold) {
     return f;
 }
 
+/* The same family (the system font stays the system font) and size, bold or not */
+static NSFont *_cr_font_with_bold(NSFont *font, BOOL bold) {
+    if (font.isBold == bold) return font;
+    return _CRFontWithFamily(font->_isSystemFont ? nil : font->_fontName, font.pointSize, bold);
+}
+
 - (NSString *)fontName {
     return _isSystemFont ? _CRSystemFontFamily() : (_fontName ?: _CRSystemFontFamily());
 }
@@ -131,7 +137,7 @@ NSFont *_CRFontWithFamily(NSString *family, CGFloat size, BOOL bold) {
 - (NSFont *)convertFont:(NSFont *)fontObj toHaveTrait:(NSFontTraitMask)trait {
     if (!fontObj) return nil;
     if (trait & NSBoldFontMask) {
-        return [NSFont boldSystemFontOfSize:fontObj.pointSize];
+        return _cr_font_with_bold(fontObj, YES);
     }
     return fontObj;
 }
@@ -139,7 +145,7 @@ NSFont *_CRFontWithFamily(NSString *family, CGFloat size, BOOL bold) {
 - (NSFont *)convertFont:(NSFont *)fontObj toNotHaveTrait:(NSFontTraitMask)trait {
     if (!fontObj) return nil;
     if (trait & NSBoldFontMask) {
-        return [NSFont systemFontOfSize:fontObj.pointSize];
+        return _cr_font_with_bold(fontObj, NO);
     }
     return fontObj;
 }
