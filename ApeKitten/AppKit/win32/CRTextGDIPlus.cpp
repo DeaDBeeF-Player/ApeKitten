@@ -234,6 +234,27 @@ void _cr_gp_text_release(struct _CRTextLayout *layout) {
     free(layout);
 }
 
+void _cr_gp_font_metrics(const char *family, double size, int bold, double *line_height, double *ascent) {
+    *line_height = size * 1.2;
+    *ascent = size;
+    if (!ensure_gdiplus()) return;
+    Gdiplus::Font *font = create_font(family, (float)(size > 0.0 ? size : 13.0), bold);
+    if (!font) return;
+    Gdiplus::FontFamily face;
+    if (font->GetFamily(&face) == Gdiplus::Ok) {
+        int style = font->GetStyle();
+        double em = face.GetEmHeight(style);
+        if (em > 0) {
+            Gdiplus::Bitmap bitmap(1, 1, PixelFormat32bppPARGB);
+            Gdiplus::Graphics g(&bitmap);
+            setup_text(&g);
+            *line_height = font->GetHeight(&g);
+            *ascent = font->GetSize() * face.GetCellAscent(style) / em;
+        }
+    }
+    delete font;
+}
+
 namespace {
 
 int compare_faces(const void *a, const void *b) {

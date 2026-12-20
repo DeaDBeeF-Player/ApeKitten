@@ -155,7 +155,20 @@ static CGImageRef _cr_window_paint(_CRWin32Window *w) {
     CGContextFillRect(context, CGRectMake(0, 0, client.right / scale, client.bottom / scale));
     _cr_win32_view_paint(w->root, context);
     CGContextRelease(context);
+    _cr_win32_native_refresh(w, w->root);
     return w->back;
+}
+
+/* The back buffer into another DC: a native control asks its parent for what is behind it */
+static void _cr_window_copy_back(_CRWin32Window *w, HDC dc) {
+    if (!w->back) return;
+    size_t stride;
+    _cr_image_pixels(w->back, &stride); /* what was drawn has arrived in the bitmap */
+    HDC memory = CreateCompatibleDC(dc);
+    HGDIOBJ old = SelectObject(memory, (HBITMAP)_cr_image_hbitmap(w->back));
+    BitBlt(dc, 0, 0, (int)CGImageGetWidth(w->back), (int)CGImageGetHeight(w->back), memory, 0, 0, SRCCOPY);
+    SelectObject(memory, old);
+    DeleteDC(memory);
 }
 
 CGImageRef _cr_win32_window_render(NSWindow *window) {
@@ -250,6 +263,7 @@ static LRESULT CALLBACK _cr_window_proc(HWND hwnd, UINT message, WPARAM wparam, 
         case WM_DESTROY:
             if (!w->destroying) {
                 /* destroyed by the system (with its owner): the peer is gone */
+                _cr_win32_view_park_native(w->root);
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
                 w->hwnd = NULL;
                 w->root->window = nil;
@@ -296,7 +310,28 @@ static LRESULT CALLBACK _cr_window_proc(HWND hwnd, UINT message, WPARAM wparam, 
             return 0;
         }
         case WM_ERASEBKGND:
+            /* a DC of another window: a native control paints its background with its parent's */
+            if (WindowFromDC((HDC)wparam) != hwnd) _cr_window_copy_back(w, (HDC)wparam);
             return 1;
+        case WM_PRINTCLIENT:
+            _cr_window_copy_back(w, (HDC)wparam);
+            return 0;
+        case WM_SETFOCUS:
+            /* the keyboard goes back to the native control which had it */
+            if (w->focus && w->focus->hwnd && IsChild(hwnd, w->focus->hwnd)) SetFocus(w->focus->hwnd);
+            break;
+        case WM_COMMAND:
+        case WM_HSCROLL:
+        case WM_VSCROLL:
+        case WM_DRAWITEM:
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX:
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN: {
+            LRESULT result = 0;
+            if (_cr_win32_control_message(w, message, wparam, lparam, &result)) return result;
+            break;
+        }
         case WM_PAINT:
             _cr_window_blit(w);
             return 0;
@@ -370,6 +405,7 @@ void _crb_window_destroy(CRWindowPeer peer, void *window) {
     _CRWin32Window *w = (_CRWin32Window *)CFBridgingRelease(peer);
     w->nsWindow = NULL;
     w->destroying = YES;
+    _cr_win32_view_park_native(w->root); /* the controls keep their state */
     w->root->window = nil;
     w->focus = nil;
     w->pressView = nil;

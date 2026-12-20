@@ -8,6 +8,7 @@
 
 #import "_CRWindow.h"
 #import "backend/_crb_theme.h"
+#import <objc/runtime.h>
 #import <stdlib.h>
 
 NSString *const NSApplicationDidBecomeActiveNotification = @"NSApplicationDidBecomeActiveNotification";
@@ -266,7 +267,10 @@ static id _cr_find_in_views(NSView *view, SEL action, int depth) {
     if (!action) return NO;
     id receiver = target ?: [self targetForAction:action];
     if (receiver && [receiver respondsToSelector:action]) {
-        [receiver performSelector:action withObject:sender];
+        /* an action returns nothing: called as such, not with -performSelector:, whose caller would retain whatever
+           is left in the return register */
+        IMP imp = class_getMethodImplementation(object_getClass(receiver), action);
+        ((void (*)(id, SEL, id))(void *)imp)(receiver, action, sender);
         return YES;
     }
     return NO;

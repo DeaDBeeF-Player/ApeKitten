@@ -1,0 +1,436 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * The native controls in the windowless view tree (_cr_win32_control.h): their child windows, where they are, how much
+ * of them shows, their font, the messages they send to their parent and the keys they get.
+ */
+#ifdef _WIN32
+
+#import "_cr_win32_control.h"
+#import "../backend/_crb_theme.h"
+#import "../backend/_crb_image.h"
+
+#define CR_PEER_PROPERTY L"ApeKittenPeer"
+#define CR_SUBCLASS_ID 1
+
+static HWND g_parking; /* the parent of the controls which are in no window */
+
+static _CRWin32Control *_cr_peer_of(HWND hwnd) {
+    return hwnd ? (__bridge _CRWin32Control *)(void *)GetPropW(hwnd, CR_PEER_PROPERTY) : nil;
+}
+
+static LRESULT CALLBACK _cr_parking_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+    LRESULT result = 0;
+    if (_cr_win32_control_message(nil, message, wparam, lparam, &result)) return result;
+    return DefWindowProcW(hwnd, message, wparam, lparam);
+}
+
+static HWND _cr_parking(void) {
+    if (!g_parking) {
+        WNDCLASSW cls = { 0 };
+        cls.lpfnWndProc = _cr_parking_proc;
+        cls.hInstance = GetModuleHandleW(NULL);
+        cls.lpszClassName = L"ApeKittenParking";
+        RegisterClassW(&cls);
+        /* never shown; not a message only window, whose children could not be moved to a real one everywhere */
+        g_parking = CreateWindowExW(WS_EX_TOOLWINDOW, cls.lpszClassName, L"", WS_POPUP, 0, 0, 0, 0, NULL, NULL,
+                                    cls.hInstance, NULL);
+    }
+    return g_parking;
+}
+
+double _cr_win32_peer_scale(_CRWin32View *peer) {
+    _CRWin32Window *w = _cr_win32_view_window(peer);
+    if (w && w->hwnd) return _cr_win32_window_scale(w);
+    UINT dpi = GetDpiForSystem();
+    return dpi ? dpi / 96.0 : 1.0;
+}
+
+/* --- Keys --- */
+
+/* The keys of a native control go to the window first (key equivalents, the Escape and Return buttons, Tab) */
+static BOOL _cr_native_key(_CRWin32Control *peer, WPARAM wparam, LPARAM lparam) {
+    _CRWin32Window *w = _cr_win32_view_window(peer);
+    if (w && _cr_win32_control_key(w, wparam, lparam, peer->editsText)) return YES;
+    return [peer nativeKey:wparam];
+}
+
+static LRESULT CALLBACK _cr_native_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR id,
+                                        DWORD_PTR data) {
+    (void)id;
+    (void)data;
+    _CRWin32Control *peer = _cr_peer_of(hwnd); /* (a strong reference while the message is handled) */
+    if (message == WM_NCDESTROY) {
+        RemovePropW(hwnd, CR_PEER_PROPERTY);
+        RemoveWindowSubclass(hwnd, _cr_native_proc, CR_SUBCLASS_ID);
+    }
+    if (!peer) return DefSubclassProc(hwnd, message, wparam, lparam);
+    LRESULT result = 0;
+    if ([peer nativeMessage:message wparam:wparam lparam:lparam result:&result]) return result;
+    switch (message) {
+        case WM_SETFOCUS: {
+            result = DefSubclassProc(hwnd, message, wparam, lparam);
+            _CRWin32Window *w = _cr_win32_view_window(peer);
+            if (w && w->focus != peer) _cr_win32_window_set_focus(w, peer);
+            [peer focusChanged:YES];
+            return result;
+        }
+        case WM_KILLFOCUS:
+            result = DefSubclassProc(hwnd, message, wparam, lparam);
+            [peer focusChanged:NO];
+            return result;
+        case WM_KEYDOWN:
+        case WM_SYSKEYDOWN:
+            if (_cr_native_key(peer, wparam, lparam)) return 0;
+            break;
+        case WM_GETDLGCODE:
+            return DefSubclassProc(hwnd, message, wparam, lparam) | DLGC_WANTTAB;
+        default:
+            break;
+    }
+    return DefSubclassProc(hwnd, message, wparam, lparam);
+}
+
+/* --- Life --- */
+
+void _cr_win32_native_create(_CRWin32Control *peer, const WCHAR *windowClass, DWORD style, DWORD exStyle) {
+    peer->hwnd = CreateWindowExW(exStyle, windowClass, L"", style | WS_CHILD | WS_CLIPSIBLINGS, 0, 0, 10, 10,
+                                 _cr_parking(), NULL, GetModuleHandleW(NULL), NULL);
+    if (!peer->hwnd) return;
+    SetPropW(peer->hwnd, CR_PEER_PROPERTY, (__bridge void *)peer);
+    SetWindowSubclass(peer->hwnd, _cr_native_proc, CR_SUBCLASS_ID, 0);
+    peer->fontScale = 0;
+    _cr_win32_native_apply_font(peer, _cr_win32_peer_scale(peer));
+}
+
+/* --- Fonts and text --- */
+
+NSString *_cr_win32_font_family(_CRWin32Control *peer) {
+    NSString *family = peer->fontFamily ?: _crb_system_font_family();
+    if ([family isEqualToString:@"Monospace"] || [family isEqualToString:@"Menlo"]) return @"Consolas";
+    return family;
+}
+
+void _cr_win32_native_apply_font(_CRWin32Control *peer, double scale) {
+    if (!peer->hwnd || (peer->font && peer->fontScale == scale)) return;
+    LOGFONTW spec = { 0 };
+    spec.lfHeight = -(LONG)(peer->fontSize * scale + 0.5); /* a point of AppKit is a pixel at 96 dpi */
+    spec.lfWeight = peer->fontBold ? FW_BOLD : FW_NORMAL;
+    spec.lfCharSet = DEFAULT_CHARSET;
+    spec.lfQuality = CLEARTYPE_QUALITY;
+    WCHAR *face = _cr_win32_wstring(_cr_win32_font_family(peer));
+    if (face) wcsncpy(spec.lfFaceName, face, LF_FACESIZE - 1);
+    free(face);
+    HFONT font = CreateFontIndirectW(&spec);
+    if (!font) return;
+    SendMessageW(peer->hwnd, WM_SETFONT, (WPARAM)font, TRUE);
+    if (peer->font) DeleteObject(peer->font);
+    peer->font = font;
+    peer->fontScale = scale;
+    [peer fontChanged];
+}
+
+NSSize _cr_win32_native_text_size(_CRWin32Control *peer, NSString *text) {
+    double scale = _cr_win32_peer_scale(peer);
+    _cr_win32_native_apply_font(peer, scale);
+    WCHAR *string = _cr_win32_wstring(text ?: @"");
+    HDC dc = GetDC(NULL);
+    HGDIOBJ old = SelectObject(dc, peer->font ? (HGDIOBJ)peer->font : GetStockObject(DEFAULT_GUI_FONT));
+    SIZE size = { 0, 0 };
+    if (string) GetTextExtentPoint32W(dc, string, (int)wcslen(string), &size);
+    SelectObject(dc, old);
+    ReleaseDC(NULL, dc);
+    free(string);
+    return NSMakeSize(ceil(size.cx / scale), ceil(size.cy / scale));
+}
+
+void _cr_win32_font_metrics(_CRWin32Control *peer, double *lineHeight, double *ascent) {
+    _cr_gp_font_metrics([_cr_win32_font_family(peer) UTF8String], peer->fontSize, peer->fontBold, lineHeight, ascent);
+}
+
+NSString *_cr_win32_window_text(HWND hwnd) {
+    int length = GetWindowTextLengthW(hwnd);
+    WCHAR *wide = calloc((size_t)length + 1, sizeof(WCHAR));
+    if (!wide) return @"";
+    GetWindowTextW(hwnd, wide, length + 1);
+    int bytes = WideCharToMultiByte(CP_UTF8, 0, wide, -1, NULL, 0, NULL, NULL);
+    char *utf8 = bytes > 0 ? malloc((size_t)bytes) : NULL;
+    NSString *text = nil;
+    if (utf8 && WideCharToMultiByte(CP_UTF8, 0, wide, -1, utf8, bytes, NULL, NULL)) {
+        text = [NSString stringWithUTF8String:utf8];
+    }
+    free(utf8);
+    free(wide);
+    return text ?: @"";
+}
+
+/* --- Painting --- */
+
+void _cr_win32_native_redraw(_CRWin32Control *peer) {
+    if (peer->hwnd) InvalidateRect(peer->hwnd, NULL, TRUE);
+}
+
+void _cr_win32_control_changed(_CRWin32View *peer) {
+    _CRWin32Window *w = _cr_win32_view_window(peer);
+    if (!w || !w->hwnd) return;
+    _cr_win32_window_schedule_layout(w);
+    InvalidateRect(w->hwnd, NULL, FALSE);
+}
+
+/* The pixels of the window's back buffer under the native control of a peer, as a brush and as a hash of them */
+static void _cr_refresh_background(_CRWin32Window *w, _CRWin32Control *peer) {
+    RECT r;
+    GetWindowRect(peer->hwnd, &r);
+    MapWindowPoints(NULL, w->hwnd, (POINT *)&r, 2);
+    int width = r.right - r.left, height = r.bottom - r.top;
+    /* (a combo box's window includes its list) */
+    int closed = (int)(peer->height * peer->fontScale + 0.5);
+    if (height > closed * 2 && closed > 0) height = closed;
+    if (width <= 0 || height <= 0 || width > 8192 || height > 8192) return;
+    size_t stride;
+    unsigned char *pixels = _cr_image_pixels(w->back, &stride);
+    int backWidth = (int)CGImageGetWidth(w->back), backHeight = (int)CGImageGetHeight(w->back);
+    uint64_t hash = 1469598103934665603ull ^ (uint64_t)((uint32_t)width << 16 ^ (uint32_t)height);
+    for (int y = r.top < 0 ? 0 : r.top; y < r.top + height && y < backHeight; y++) {
+        const uint32_t *row = (const uint32_t *)(const void *)(pixels + (size_t)y * stride);
+        for (int x = r.left < 0 ? 0 : r.left; x < r.left + width && x < backWidth; x++) {
+            hash = (hash ^ row[x]) * 1099511628211ull;
+        }
+    }
+    if (peer->background && hash == peer->backgroundHash) return;
+    HDC screen = GetDC(NULL);
+    HDC source = CreateCompatibleDC(screen), copy = CreateCompatibleDC(screen);
+    HBITMAP bitmap = CreateCompatibleBitmap(screen, width, height);
+    HGDIOBJ oldSource = SelectObject(source, (HBITMAP)_cr_image_hbitmap(w->back));
+    HGDIOBJ oldCopy = SelectObject(copy, bitmap);
+    BitBlt(copy, 0, 0, width, height, source, r.left, r.top, SRCCOPY);
+    SelectObject(source, oldSource);
+    SelectObject(copy, oldCopy);
+    if (peer->background) DeleteObject(peer->background);
+    peer->background = CreatePatternBrush(bitmap);
+    peer->backgroundHash = hash;
+    DeleteObject(bitmap);
+    DeleteDC(source);
+    DeleteDC(copy);
+    ReleaseDC(NULL, screen);
+    InvalidateRect(peer->hwnd, NULL, TRUE);
+}
+
+void _cr_win32_native_refresh(_CRWin32Window *w, _CRWin32View *v) {
+    if (v->hwnd && w->back && [v isKindOfClass:[_CRWin32Control class]] && IsWindowVisible(v->hwnd)) {
+        _cr_refresh_background(w, (_CRWin32Control *)v);
+    }
+    for (_CRWin32View *child in v->children) _cr_win32_native_refresh(w, child);
+}
+
+/* --- Messages a native control sends to its parent --- */
+
+static void _cr_text_colours(HDC dc) {
+    CRThemeRGB fg = _crb_theme()->windowForeground;
+    SetTextColor(dc, RGB((int)(fg.r * 255), (int)(fg.g * 255), (int)(fg.b * 255)));
+    SetBkMode(dc, TRANSPARENT);
+}
+
+static HBRUSH _cr_field_colours(HDC dc) {
+    const CRTheme *theme = _crb_theme();
+    COLORREF bg = RGB((int)(theme->viewBackground.r * 255), (int)(theme->viewBackground.g * 255),
+                      (int)(theme->viewBackground.b * 255));
+    SetTextColor(dc, RGB((int)(theme->viewForeground.r * 255), (int)(theme->viewForeground.g * 255),
+                         (int)(theme->viewForeground.b * 255)));
+    SetBkColor(dc, bg);
+    SetDCBrushColor(dc, bg);
+    return (HBRUSH)GetStockObject(DC_BRUSH);
+}
+
+BOOL _cr_win32_control_message(_CRWin32Window *w, UINT message, WPARAM wparam, LPARAM lparam, LRESULT *result) {
+    (void)w;
+    *result = 0;
+    switch (message) {
+        case WM_COMMAND:
+        case WM_HSCROLL:
+        case WM_VSCROLL: {
+            _CRWin32Control *peer = _cr_peer_of((HWND)lparam);
+            if (!peer) return NO;
+            if (message == WM_COMMAND) [peer command:HIWORD(wparam)];
+            else [peer scrolled:LOWORD(wparam)];
+            return YES;
+        }
+        case WM_DRAWITEM: {
+            const DRAWITEMSTRUCT *item = (const DRAWITEMSTRUCT *)lparam;
+            _CRWin32Control *peer = _cr_peer_of(item->hwndItem);
+            if (!peer) return NO;
+            [peer drawOwned:item];
+            *result = TRUE;
+            return YES;
+        }
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX:
+            *result = (LRESULT)_cr_field_colours((HDC)wparam);
+            return YES;
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN: {
+            _CRWin32Control *peer = _cr_peer_of((HWND)lparam);
+            if (!peer) return NO;
+            /* an entry with a bezel which is read only or disabled keeps the look of an entry */
+            if (GetWindowLongPtrW(peer->hwnd, GWL_EXSTYLE) & WS_EX_CLIENTEDGE) {
+                *result = (LRESULT)_cr_field_colours((HDC)wparam);
+                return YES;
+            }
+            if (!peer->background) return NO;
+            _cr_text_colours((HDC)wparam);
+            SetBrushOrgEx((HDC)wparam, 0, 0, NULL);
+            *result = (LRESULT)peer->background;
+            return YES;
+        }
+        default:
+            return NO;
+    }
+}
+
+/* --- The peer --- */
+
+@implementation _CRWin32Control
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        enabled = YES;
+        fontSize = 13.0;
+    }
+    return self;
+}
+
+- (void)dealloc {
+    if (hwnd) {
+        RemovePropW(hwnd, CR_PEER_PROPERTY); /* nothing is reported from now on */
+        DestroyWindow(hwnd);
+        hwnd = NULL;
+    }
+    if (font) DeleteObject(font);
+    if (background) DeleteObject(background);
+}
+
+- (void)command:(unsigned)code { (void)code; }
+- (void)scrolled:(unsigned)code { (void)code; }
+- (void)drawOwned:(const DRAWITEMSTRUCT *)item {
+    int pw = item->rcItem.right - item->rcItem.left, ph = item->rcItem.bottom - item->rcItem.top;
+    if (pw <= 0 || ph <= 0) return;
+    CGContextRef made = CGBitmapContextCreateARGB32((size_t)pw, (size_t)ph);
+    CGImageRef image = made ? CGBitmapContextCreateImage(made) : NULL;
+    CGContextRelease(made);
+    CGContextRef c = image ? _crb_image_context(image) : NULL;
+    if (c) {
+        CRThemeRGB bg = _crb_theme()->windowBackground;
+        CGContextSetRGBFillColor(c, bg.r, bg.g, bg.b, 1.0);
+        CGContextFillRect(c, CGRectMake(0, 0, pw, ph));
+        /* what is behind the button */
+        _CRWin32Window *w = _cr_win32_view_window(self);
+        if (w && w->back) {
+            RECT r;
+            GetWindowRect(hwnd, &r);
+            MapWindowPoints(NULL, w->hwnd, (POINT *)&r, 2);
+            CGContextDrawImage(c, CGRectMake(-r.left, -r.top, CGImageGetWidth(w->back), CGImageGetHeight(w->back)),
+                               w->back);
+        }
+        double scale = fontScale > 0 ? fontScale : 1.0;
+        CGContextScaleCTM(c, scale, scale);
+        if (!enabled || (item->itemState & ODS_DISABLED)) CGContextSetAlpha(c, 0.45);
+        [self paintFace:c width:pw / scale height:ph / scale state:item->itemState];
+        CGContextRelease(c);
+        size_t stride;
+        _cr_image_pixels(image, &stride);
+        HDC memory = CreateCompatibleDC(item->hDC);
+        HGDIOBJ old = SelectObject(memory, (HBITMAP)_cr_image_hbitmap(image));
+        BitBlt(item->hDC, item->rcItem.left, item->rcItem.top, pw, ph, memory, 0, 0, SRCCOPY);
+        SelectObject(memory, old);
+        DeleteDC(memory);
+    }
+    CGImageRelease(image);
+}
+
+- (void)paintFace:(CGContextRef)context width:(CGFloat)w height:(CGFloat)h state:(UINT)state {
+    (void)context;
+    (void)w;
+    (void)h;
+    (void)state;
+}
+
+- (void)focusChanged:(BOOL)focused { (void)focused; }
+- (BOOL)nativeKey:(WPARAM)key {
+    (void)key;
+    return NO;
+}
+- (BOOL)nativeMessage:(UINT)message wparam:(WPARAM)wparam lparam:(LPARAM)lparam result:(LRESULT *)result {
+    (void)message;
+    (void)wparam;
+    (void)lparam;
+    (void)result;
+    return NO;
+}
+- (RECT)nativeRectForFrame:(RECT)frame scale:(double)scale {
+    (void)scale;
+    return frame;
+}
+- (void)fontChanged {}
+
+- (BOOL)isTabStop {
+    return hwnd && enabled && !inert;
+}
+
+/* The part of the frame of the peer which its ancestors leave visible, in points of the root; NO: none */
+static BOOL _cr_visible_part(_CRWin32View *v, int x, int y, RECT *out) {
+    out->left = x;
+    out->top = y;
+    out->right = x + v->width;
+    out->bottom = y + v->height;
+    for (_CRWin32View *p = v->parent; p; p = p->parent) {
+        int px, py;
+        _cr_win32_view_origin(p, &px, &py);
+        if (out->left < px) out->left = px;
+        if (out->top < py) out->top = py;
+        if (out->right > px + p->width) out->right = px + p->width;
+        if (out->bottom > py + p->height) out->bottom = py + p->height;
+    }
+    return out->right > out->left && out->bottom > out->top;
+}
+
+- (void)syncNativeAtScale:(double)scale x:(int)px y:(int)py shown:(BOOL)shown {
+    if (!hwnd) return;
+    _CRWin32Window *w = _cr_win32_view_window(self);
+    if (!w || !w->hwnd) return;
+    if (GetParent(hwnd) != w->hwnd) SetParent(hwnd, w->hwnd);
+    _cr_win32_native_apply_font(self, scale);
+    RECT frame = { (LONG)(px * scale + 0.5), (LONG)(py * scale + 0.5), (LONG)((px + width) * scale + 0.5),
+                   (LONG)((py + height) * scale + 0.5) };
+    RECT r = [self nativeRectForFrame:frame scale:scale];
+    SetWindowPos(hwnd, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    RECT part;
+    shown = shown && !inert && _cr_visible_part(self, px, py, &part);
+    if (shown) {
+        BOOL clipped = part.left != px || part.top != py || part.right != px + width || part.bottom != py + height;
+        HRGN region = NULL;
+        if (clipped) {
+            region = CreateRectRgn((int)(part.left * scale + 0.5) - r.left, (int)(part.top * scale + 0.5) - r.top,
+                                   (int)(part.right * scale + 0.5) - r.left, (int)(part.bottom * scale + 0.5) - r.top);
+        }
+        SetWindowRgn(hwnd, region, TRUE); /* the system owns the region from now on */
+    }
+    /* (ShowWindow tells nothing about a window whose parent is hidden: its own style does) */
+    BOOL was = (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE) != 0;
+    if (was != shown) ShowWindow(hwnd, shown ? SW_SHOWNA : SW_HIDE);
+}
+
+- (void)parkNative {
+    if (!hwnd) return;
+    ShowWindow(hwnd, SW_HIDE);
+    SetParent(hwnd, _cr_parking());
+    if (background) DeleteObject(background);
+    background = NULL;
+}
+
+@end
+
+#endif /* _WIN32 */

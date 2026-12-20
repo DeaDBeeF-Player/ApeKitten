@@ -1,0 +1,620 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * The controls of the Win32 backend: their values, the actions they send for messages posted to their native controls
+ * (or to the window, for those which have none), their sizes and what they draw.
+ */
+#ifdef _WIN32
+
+#import "../ApeKitten/AppKit/win32/_cr_win32_control.h"
+#import "../ApeKitten/AppKit/_CRViewLayout.h"
+#import "win32/test_png.h"
+#import "test_harness.h"
+#include <stdlib.h>
+
+extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+
+/* The Edit menu's actions, which a field takes through the responder chain */
+@interface NSTextField (CRTestEdit)
+- (void)selectAll:(id)sender;
+- (void)delete:(id)sender;
+@end
+
+static void pump(void) {
+    _CRPlatformPumpMainLoop(30);
+}
+
+/* --- The target of the actions --- */
+
+@interface CRActionTarget : NSObject {
+@public
+    int actions, changes, ends;
+    id sender;
+}
+@end
+
+@implementation CRActionTarget
+- (void)act:(id)from {
+    actions++;
+    sender = from;
+}
+- (void)controlTextDidChange:(NSNotification *)note { changes++; }
+- (void)controlTextDidEndEditing:(NSNotification *)note { ends++; }
+@end
+
+/* --- A window with controls --- */
+
+static NSWindow *new_window(int width, int height) {
+    NSWindow *window = [[NSWindow alloc]
+        initWithContentRect:NSMakeRect(0, 0, width, height)
+                  styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                    backing:NSBackingStoreBuffered
+                      defer:NO];
+    return window;
+}
+
+/* Adds a control at a place from the bottom left */
+static void place(NSWindow *window, NSView *view, int x, int y, int width, int height) {
+    view.frame = NSMakeRect(x, y, width, height);
+    [window.contentView addSubview:view];
+}
+
+static _CRWin32View *peer_of(NSView *view) {
+    return _cr_win32_view([view _peer]);
+}
+
+static HWND native_of(NSView *view) {
+    return peer_of(view)->hwnd;
+}
+
+static void click_native(HWND hwnd) {
+    RECT r;
+    GetClientRect(hwnd, &r);
+    LPARAM at = MAKELPARAM(r.right / 2, r.bottom / 2);
+    PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, at);
+    PostMessageW(hwnd, WM_LBUTTONUP, 0, at);
+    pump();
+}
+
+static void hold(int virtualKey) {
+    BYTE state[256] = { 0 };
+    if (virtualKey) state[virtualKey] = 0x80;
+    SetKeyboardState(state);
+}
+
+static void key(HWND hwnd, int virtualKey) {
+    LPARAM lparam = 1 | ((LPARAM)MapVirtualKeyW((UINT)virtualKey, MAPVK_VK_TO_VSC) << 16);
+    PostMessageW(hwnd, WM_KEYDOWN, (WPARAM)virtualKey, lparam);
+    PostMessageW(hwnd, WM_KEYUP, (WPARAM)virtualKey, lparam | (LPARAM)0xC0000000);
+    pump();
+}
+
+static void type(HWND hwnd, const WCHAR *text) {
+    for (; *text; text++) PostMessageW(hwnd, WM_CHAR, (WPARAM)*text, 1);
+    pump();
+}
+
+/* The back buffer's pixel at a point of the window, from its top left */
+static uint32_t top_px(CGImageRef image, NSWindow *window, double x, double y) {
+    double scale = window.backingScaleFactor;
+    return image_px(image, (int)(x * scale), (int)(y * scale));
+}
+
+/* The frame of a view's peer from the top left of the window, in points */
+static NSRect peer_frame(NSView *view) {
+    int x, y;
+    _cr_win32_view_origin(peer_of(view), &x, &y);
+    return NSMakeRect(x, y, peer_of(view)->width, peer_of(view)->height);
+}
+
+static int count_colours(CGImageRef image, NSWindow *window, NSRect area) {
+    uint32_t first = top_px(image, window, area.origin.x, area.origin.y);
+    int different = 0;
+    for (int y = 0; y < area.size.height; y++) {
+        for (int x = 0; x < area.size.width; x++) {
+            different += top_px(image, window, area.origin.x + x, area.origin.y + y) != first;
+        }
+    }
+    return different;
+}
+
+/* --- Buttons --- */
+
+static void test_push_button(void) {
+    NSWindow *window = new_window(300, 200);
+    CRActionTarget *target = [[CRActionTarget alloc] init];
+    NSButton *button = [NSButton buttonWithTitle:@"Save & close" target:target action:@selector(act:)];
+    place(window, button, 10, 10, 140, 30);
+    pump();
+    HWND hwnd = native_of(button);
+    ASSERT_TRUE(hwnd != NULL && GetParent(hwnd) == _cr_win32_window_hwnd(window));
+    ASSERT_TRUE((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE) != 0);
+    WCHAR title[64];
+    GetWindowTextW(hwnd, title, 64);
+    ASSERT_TRUE(wcscmp(title, L"Save && close") == 0);
+
+    double scale = window.backingScaleFactor;
+    RECT r;
+    GetWindowRect(hwnd, &r);
+    ASSERT_DOUBLE_EQ(r.right - r.left, 140 * scale, 1);
+    ASSERT_DOUBLE_EQ(r.bottom - r.top, 30 * scale, 1);
+    MapWindowPoints(NULL, _cr_win32_window_hwnd(window), (POINT *)&r, 2);
+    ASSERT_DOUBLE_EQ(r.left, 10 * scale, 1);
+    ASSERT_DOUBLE_EQ(r.top, (200 - 40) * scale, 1);
+
+    click_native(hwnd);
+    ASSERT_EQ(target->actions, 1);
+    ASSERT_TRUE(target->sender == button);
+    PostMessageW(hwnd, WM_LBUTTONDBLCLK, MK_LBUTTON, MAKELPARAM(5, 5)); /* a second click */
+    PostMessageW(hwnd, WM_LBUTTONUP, 0, MAKELPARAM(5, 5));
+    pump();
+    ASSERT_EQ(target->actions, 2);
+    [button performClick:nil];
+    ASSERT_EQ(target->actions, 3);
+
+    button.enabled = NO;
+    ASSERT_TRUE(!IsWindowEnabled(hwnd));
+    [button performClick:nil];
+    ASSERT_EQ(target->actions, 3);
+    button.enabled = YES;
+
+    int minW, minH, natW, natH;
+    _crb_view_preferred_size([button _peer], &minW, &minH, &natW, &natH);
+    ASSERT_TRUE(natW >= 75 && natW < 200 && natH >= 24 && natH < 34);
+    NSButton *wide = [NSButton buttonWithTitle:@"A much longer title, which needs more room than that"
+                                        target:nil
+                                        action:NULL];
+    int wideW;
+    _crb_view_preferred_size([wide _peer], &minW, &minH, &wideW, &natH);
+    ASSERT_TRUE(wideW > natW + 100);
+    [window close];
+}
+
+static void test_default_button_and_borderless(void) {
+    NSWindow *window = new_window(300, 100);
+    CRActionTarget *target = [[CRActionTarget alloc] init];
+    NSButton *ok = [NSButton buttonWithTitle:@"OK" target:target action:@selector(act:)];
+    ok.keyEquivalent = @"\r";
+    place(window, ok, 10, 10, 80, 28);
+    NSButton *flat = [NSButton buttonWithTitle:@"Flat" target:target action:@selector(act:)];
+    flat.bordered = NO;
+    place(window, flat, 100, 10, 80, 28);
+    pump();
+    ASSERT_EQ(GetWindowLongPtrW(native_of(ok), GWL_STYLE) & 15, BS_DEFPUSHBUTTON);
+    ASSERT_EQ(GetWindowLongPtrW(native_of(flat), GWL_STYLE) & 15, BS_OWNERDRAW);
+    /* Return in the window presses the default button */
+    key(_cr_win32_window_hwnd(window), VK_RETURN);
+    ASSERT_EQ(target->actions, 1);
+    ASSERT_TRUE(target->sender == ok);
+    click_native(native_of(flat));
+    ASSERT_EQ(target->actions, 2);
+    [window close];
+}
+
+static void test_check_box_and_radio_buttons(void) {
+    NSWindow *window = new_window(300, 100);
+    CRActionTarget *target = [[CRActionTarget alloc] init];
+    NSButton *check = [NSButton checkboxWithTitle:@"Repeat" target:target action:@selector(act:)];
+    place(window, check, 10, 70, 100, 20);
+    NSButton *first = [NSButton radioButtonWithTitle:@"One" target:target action:@selector(act:)];
+    NSButton *second = [NSButton radioButtonWithTitle:@"Two" target:target action:@selector(act:)];
+    place(window, first, 10, 40, 100, 20);
+    place(window, second, 10, 10, 100, 20);
+    pump();
+
+    ASSERT_EQ(check.state, NSControlStateValueOff);
+    check.state = NSControlStateValueOn;
+    ASSERT_EQ(check.state, NSControlStateValueOn);
+    ASSERT_EQ(target->actions, 0);
+    click_native(native_of(check));
+    ASSERT_EQ(check.state, NSControlStateValueOff);
+    ASSERT_EQ(target->actions, 1);
+    [check performClick:nil];
+    ASSERT_EQ(check.state, NSControlStateValueOn);
+    ASSERT_EQ(target->actions, 2);
+
+    first.state = NSControlStateValueOn;
+    click_native(native_of(second));
+    ASSERT_EQ(second.state, NSControlStateValueOn);
+    ASSERT_EQ(first.state, NSControlStateValueOff);
+    ASSERT_TRUE(target->sender == second);
+    int actions = target->actions;
+    click_native(native_of(second)); /* it stays on */
+    ASSERT_EQ(second.state, NSControlStateValueOn);
+    ASSERT_EQ(target->actions, actions + 1);
+    first.state = NSControlStateValueOn;
+    ASSERT_EQ(second.state, NSControlStateValueOff);
+
+    int minW, minH, natW, natH;
+    _crb_view_preferred_size([check _peer], &minW, &minH, &natW, &natH);
+    ASSERT_TRUE(natW > 40 && natW < 120 && natH >= 20 && natH < 30);
+    [window close];
+}
+
+/* --- Popup --- */
+
+static void test_popup_button(void) {
+    NSWindow *window = new_window(300, 100);
+    CRActionTarget *target = [[CRActionTarget alloc] init];
+    NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    popup.target = target;
+    popup.action = @selector(act:);
+    ASSERT_EQ(popup.indexOfSelectedItem, -1);
+    [popup addItemsWithTitles:@[ @"First", @"Second", @"Third" ]];
+    ASSERT_EQ(popup.indexOfSelectedItem, 0);
+    place(window, popup, 10, 40, 160, 30);
+    pump();
+    [popup selectItemAtIndex:2];
+    ASSERT_STR_EQ(popup.titleOfSelectedItem.UTF8String, "Third");
+    ASSERT_EQ(target->actions, 0);
+    key(native_of(popup), VK_UP);
+    ASSERT_EQ(popup.indexOfSelectedItem, 1);
+    ASSERT_EQ(target->actions, 1);
+
+    int minW, minH, natW, natH;
+    _crb_view_preferred_size([popup _peer], &minW, &minH, &natW, &natH);
+    ASSERT_TRUE(natW > 60 && natW < 160 && natH >= 20 && natH <= 32);
+    /* the closed control is in the frame, whatever the size of its list */
+    RECT r;
+    GetWindowRect(native_of(popup), &r);
+    ASSERT_TRUE(r.bottom - r.top <= (int)(40 * window.backingScaleFactor));
+
+    [popup removeAllItems];
+    ASSERT_EQ(popup.numberOfItems, 0);
+    ASSERT_EQ(popup.indexOfSelectedItem, -1);
+    [window close];
+}
+
+/* --- Slider --- */
+
+static void test_slider(void) {
+    NSWindow *window = new_window(300, 200);
+    CRActionTarget *target = [[CRActionTarget alloc] init];
+    NSSlider *slider = [NSSlider sliderWithValue:50 minValue:10 maxValue:1000 target:target action:@selector(act:)];
+    place(window, slider, 10, 160, 200, 24);
+    pump();
+    ASSERT_DOUBLE_EQ(slider.doubleValue, 50, 1e-9);
+    slider.doubleValue = 100;
+    ASSERT_DOUBLE_EQ(slider.doubleValue, 100, 1e-9);
+    slider.doubleValue = 5000;
+    ASSERT_DOUBLE_EQ(slider.doubleValue, 1000, 1e-9);
+    slider.doubleValue = 100;
+    ASSERT_EQ(target->actions, 0);
+    HWND hwnd = native_of(slider);
+    ASSERT_DOUBLE_EQ(SendMessageW(hwnd, TBM_GETPOS, 0, 0), 909, 1); /* (100 - 10) / 990 of 10000 */
+    key(hwnd, VK_RIGHT);
+    ASSERT_EQ(target->actions, 1);
+    ASSERT_DOUBLE_EQ(slider.doubleValue, 10 + 990 * 0.1009, 0.2);
+    key(hwnd, VK_END);
+    ASSERT_DOUBLE_EQ(slider.doubleValue, 1000, 1e-9);
+    ASSERT_EQ(target->actions, 2);
+    /* the wheel does not move it */
+    PostMessageW(hwnd, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), 0);
+    pump();
+    ASSERT_DOUBLE_EQ(slider.doubleValue, 1000, 1e-9);
+    ASSERT_EQ(target->actions, 2);
+
+    NSSlider *upright = [NSSlider sliderWithValue:0 minValue:0 maxValue:100 target:target action:@selector(act:)];
+    upright.vertical = YES;
+    place(window, upright, 250, 10, 24, 150);
+    pump();
+    key(native_of(upright), VK_UP); /* up is more */
+    ASSERT_DOUBLE_EQ(upright.doubleValue, 1, 1e-9);
+    int minW, minH, natW, natH;
+    _crb_view_preferred_size([upright _peer], &minW, &minH, &natW, &natH);
+    ASSERT_TRUE(natW == 24 && natH == 150);
+    [window close];
+}
+
+/* --- Text fields --- */
+
+static void test_label(void) {
+    NSTextField *label = [NSTextField labelWithString:@"URL:"];
+    ASSERT_STR_EQ(label.stringValue.UTF8String, "URL:");
+    ASSERT_TRUE(native_of(label) == NULL);
+    int minW, minH, natW, natH;
+    _crb_view_preferred_size([label _peer], &minW, &minH, &natW, &natH);
+    ASSERT_TRUE(natW > 15 && natW < 50 && natH >= 13 && natH <= 20);
+    ASSERT_EQ(minW, natW);
+
+    NSTextField *wrapping = [NSTextField wrappingLabelWithString:@"several words which do not fit on one short line"];
+    ASSERT_TRUE(_crb_view_height_depends_on_width([wrapping _peer]));
+    int oneLine, threeLines, narrow;
+    _crb_view_measure([wrapping _peer], YES, 1000, NULL, &oneLine);
+    _crb_view_measure([wrapping _peer], YES, 100, NULL, &threeLines);
+    _crb_view_measure([wrapping _peer], NO, -1, &narrow, &natW);
+    ASSERT_TRUE(threeLines >= 2 * oneLine);
+    ASSERT_TRUE(narrow < natW / 2);
+
+    NSWindow *window = new_window(200, 100);
+    place(window, label, 10, 40, 100, 20);
+    pump();
+    CGImageRef image = _cr_win32_window_render(window);
+    ASSERT_TRUE(count_colours(image, window, peer_frame(label)) > 20);
+    label.stringValue = @"";
+    pump();
+    image = _cr_win32_window_render(window);
+    ASSERT_EQ(count_colours(image, window, peer_frame(label)), 0);
+    [window close];
+}
+
+static void test_text_field(void) {
+    NSWindow *window = new_window(300, 120);
+    CRActionTarget *target = [[CRActionTarget alloc] init];
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSZeroRect];
+    field.target = target;
+    field.action = @selector(act:);
+    field.delegate = target;
+    field.placeholderString = @"An address";
+    ASSERT_STR_EQ(field.placeholderString.UTF8String, "An address");
+    field.stringValue = @"one";
+    ASSERT_EQ(target->changes, 0);
+    place(window, field, 10, 70, 200, 24);
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    HWND hwnd = native_of(field);
+    ASSERT_STR_EQ(field.stringValue.UTF8String, "one");
+
+    [window makeFirstResponder:field];
+    pump();
+    ASSERT_TRUE(GetFocus() == hwnd);
+    ASSERT_TRUE(window.firstResponder == field);
+    SendMessageW(hwnd, EM_SETSEL, 3, 3);
+    type(hwnd, L" two \x00e4");
+    ASSERT_STR_EQ(field.stringValue.UTF8String, "one two \xc3\xa4");
+    ASSERT_EQ(target->changes, 6);
+    ASSERT_EQ(target->actions, 0);
+    key(hwnd, VK_RETURN);
+    ASSERT_EQ(target->actions, 1);
+    ASSERT_EQ(target->ends, 1);
+    ASSERT_STR_EQ(field.stringValue.UTF8String, "one two \xc3\xa4");
+
+    /* Escape puts back what was there */
+    type(hwnd, L"!");
+    key(hwnd, VK_ESCAPE);
+    ASSERT_STR_EQ(field.stringValue.UTF8String, "one two \xc3\xa4");
+
+    /* the Edit menu's actions */
+    ASSERT_TRUE(_crb_edit_validate([field _peer], @selector(selectAll:)));
+    [field selectAll:nil];
+    ASSERT_TRUE(_crb_edit_validate([field _peer], @selector(copy:)));
+    [field delete:nil];
+    ASSERT_STR_EQ(field.stringValue.UTF8String, "");
+    ASSERT_TRUE(!_crb_edit_validate([field _peer], @selector(copy:)));
+
+    /* Ctrl+A selects, and typing replaces */
+    type(hwnd, L"abc");
+    hold(VK_CONTROL);
+    key(hwnd, 'A');
+    hold(0);
+    type(hwnd, L"d");
+    ASSERT_STR_EQ(field.stringValue.UTF8String, "d");
+
+    field.editable = NO;
+    ASSERT_TRUE((GetWindowLongPtrW(hwnd, GWL_STYLE) & ES_READONLY) != 0);
+    ASSERT_TRUE(!_crb_edit_validate([field _peer], @selector(paste:)));
+
+    NSSecureTextField *secret = [[NSSecureTextField alloc] initWithFrame:NSZeroRect];
+    ASSERT_TRUE((GetWindowLongPtrW(native_of(secret), GWL_STYLE) & ES_PASSWORD) != 0);
+
+    int minW, minH, natW, natH;
+    _crb_view_preferred_size([field _peer], &minW, &minH, &natW, &natH);
+    ASSERT_TRUE(natW == 150 && natH >= 23 && natH <= 30);
+    [window close];
+}
+
+static void test_search_field_and_tab(void) {
+    NSWindow *window = new_window(300, 120);
+    CRActionTarget *target = [[CRActionTarget alloc] init];
+    NSSearchField *search = [[NSSearchField alloc] initWithFrame:NSZeroRect];
+    search.target = target;
+    search.action = @selector(act:);
+    ASSERT_STR_EQ(search.placeholderString.UTF8String, "Search");
+    place(window, search, 10, 80, 200, 24);
+    NSButton *button = [NSButton buttonWithTitle:@"Next" target:target action:@selector(act:)];
+    place(window, button, 10, 20, 80, 28);
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    [window makeFirstResponder:search];
+    pump();
+    HWND hwnd = native_of(search);
+    type(hwnd, L"ab");
+    ASSERT_EQ(target->actions, 0);
+    _CRPlatformPumpMainLoop(400); /* a moment after the last key press */
+    ASSERT_EQ(target->actions, 1);
+
+    key(hwnd, VK_TAB);
+    ASSERT_TRUE(GetFocus() == native_of(button));
+    ASSERT_STR_EQ(search.stringValue.UTF8String, "ab");
+    key(native_of(button), VK_RETURN); /* the focused button's own press */
+    ASSERT_EQ(target->actions, 2);
+    ASSERT_TRUE(target->sender == button);
+    [window close];
+}
+
+/* --- Segmented control and color well --- */
+
+static void test_segmented_control(void) {
+    NSWindow *window = new_window(300, 100);
+    CRActionTarget *target = [[CRActionTarget alloc] init];
+    NSSegmentedControl *control = [NSSegmentedControl segmentedControlWithLabels:@[ @"Day", @"Week", @"Month" ]
+                                                                    trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                                          target:target
+                                                                          action:@selector(act:)];
+    control.selectedSegment = 0;
+    int minW, minH, natW, natH;
+    _crb_view_preferred_size([control _peer], &minW, &minH, &natW, &natH);
+    ASSERT_TRUE(natW > 100 && natW < 250 && natH == 24);
+    place(window, control, 10, 40, 220, 24);
+    pump();
+    _CRWin32View *group = peer_of(control);
+    ASSERT_EQ(group->children.count, 3);
+    _CRWin32View *last = group->children[2];
+    ASSERT_DOUBLE_EQ(last->x + last->width, 220, 1);
+    ASSERT_EQ(target->actions, 0);
+    click_native(group->children[1]->hwnd);
+    ASSERT_EQ(control.selectedSegment, 1);
+    ASSERT_EQ(target->actions, 1);
+    ASSERT_TRUE(!_crb_segment_is_on([control _peer], 0));
+    ASSERT_TRUE(_crb_segment_is_on([control _peer], 1));
+    click_native(group->children[1]->hwnd);
+    ASSERT_TRUE(_crb_segment_is_on([control _peer], 1));
+    [control setEnabled:NO forSegment:2];
+    ASSERT_TRUE(!IsWindowEnabled(group->children[2]->hwnd));
+    [control setWidth:80 forSegment:0];
+    pump();
+    ASSERT_EQ(group->children[0]->width, 80);
+    [window close];
+}
+
+static void answer_colour_dialog(void) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        HWND dialog = NULL;
+        while ((dialog = FindWindowExW(NULL, dialog, L"#32770", NULL))) {
+            DWORD process = 0;
+            GetWindowThreadProcessId(dialog, &process);
+            if (process == GetCurrentProcessId() && IsWindowVisible(dialog)) break;
+        }
+        if (dialog) PostMessageW(dialog, WM_COMMAND, IDOK, 0);
+        else answer_colour_dialog();
+    });
+}
+
+static void test_color_well(void) {
+    NSWindow *window = new_window(200, 100);
+    CRActionTarget *target = [[CRActionTarget alloc] init];
+    NSColorWell *well = [[NSColorWell alloc] initWithFrame:NSZeroRect];
+    well.target = target;
+    well.action = @selector(act:);
+    well.color = [NSColor colorWithRed:1 green:0 blue:0 alpha:1];
+    place(window, well, 10, 40, 44, 24);
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    ASSERT_EQ(target->actions, 0);
+    answer_colour_dialog();
+    click_native(native_of(well));
+    for (int i = 0; i < 100 && !target->actions; i++) pump();
+    ASSERT_EQ(target->actions, 1);
+    ASSERT_DOUBLE_EQ(well.color.redComponent, 1, 0.02);
+    ASSERT_DOUBLE_EQ(well.color.greenComponent, 0, 0.02);
+    [window close];
+}
+
+/* --- What paints itself --- */
+
+static void test_separator_spinner_and_image_view(void) {
+    NSWindow *window = new_window(200, 100);
+    NSBox *line = [[NSBox alloc] initWithFrame:NSZeroRect];
+    line.boxType = NSBoxSeparator;
+    place(window, line, 0, 80, 200, 2);
+    NSProgressIndicator *spinner = [[NSProgressIndicator alloc] initWithFrame:NSZeroRect];
+    spinner.displayedWhenStopped = NO;
+    place(window, spinner, 20, 20, 32, 32);
+    NSImageView *view = [[NSImageView alloc] initWithFrame:NSZeroRect];
+    view.imageScaling = NSImageScaleProportionallyUpOrDown;
+    place(window, view, 100, 10, 80, 60);
+    pump();
+    CGImageRef image = _cr_win32_window_render(window);
+    ASSERT_TRUE(count_colours(image, window, NSMakeRect(10, 14, 1, 10)) > 0);
+    ASSERT_EQ(count_colours(image, window, peer_frame(spinner)), 0);
+    ASSERT_EQ(count_colours(image, window, peer_frame(view)), 0);
+
+    [spinner startAnimation:nil];
+    pump();
+    image = _cr_win32_window_render(window);
+    ASSERT_TRUE(count_colours(image, window, peer_frame(spinner)) > 40);
+    [spinner stopAnimation:nil];
+    pump();
+    image = _cr_win32_window_render(window);
+    ASSERT_EQ(count_colours(image, window, peer_frame(spinner)), 0);
+
+    /* a picture of 20 x 10 points, red, fills the width: 80 x 40 in the middle of 80 x 60 */
+    view.image = [NSImage imageWithSize:NSMakeSize(20, 10)
+                                flipped:NO
+                         drawingHandler:^BOOL(NSRect rect) {
+                             [[NSColor redColor] setFill];
+                             [NSBezierPath fillRect:rect];
+                             return YES;
+                         }];
+    pump();
+    image = _cr_win32_window_render(window);
+    NSRect f = peer_frame(view);
+    ASSERT_EQ(top_px(image, window, f.origin.x + 40, f.origin.y + 30), 0xFFFF0000);
+    ASSERT_EQ(top_px(image, window, f.origin.x + 2, f.origin.y + 12), 0xFFFF0000);
+    ASSERT_TRUE(top_px(image, window, f.origin.x + 40, f.origin.y + 3) != 0xFFFF0000);
+    [window close];
+}
+
+/* --- Native controls in the view tree --- */
+
+static void test_clipping_hiding_and_moving(void) {
+    NSWindow *window = new_window(200, 100);
+    NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 60, 60)];
+    [window.contentView addSubview:box];
+    NSButton *button = [NSButton buttonWithTitle:@"Clipped" target:nil action:NULL];
+    button.frame = NSMakeRect(20, 10, 100, 30);
+    [box addSubview:button];
+    pump();
+    HWND hwnd = native_of(button);
+    RECT region;
+    ASSERT_TRUE(GetWindowRgnBox(hwnd, &region) != 0);
+    ASSERT_DOUBLE_EQ(region.right, 40 * window.backingScaleFactor, 1);
+
+    button.hidden = YES;
+    pump();
+    ASSERT_TRUE((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE) == 0);
+    button.hidden = NO;
+    box.hidden = YES;
+    pump();
+    ASSERT_TRUE((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE) == 0);
+    box.hidden = NO;
+    pump();
+    ASSERT_TRUE((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE) != 0);
+
+    /* out of its window and into another: the same control, which keeps its state */
+    button.enabled = NO;
+    [button removeFromSuperview];
+    ASSERT_TRUE(IsWindow(hwnd) && GetParent(hwnd) != _cr_win32_window_hwnd(window));
+    NSWindow *other = new_window(200, 100);
+    [other.contentView addSubview:button];
+    pump();
+    ASSERT_TRUE(GetParent(hwnd) == _cr_win32_window_hwnd(other));
+    ASSERT_TRUE(!IsWindowEnabled(hwnd));
+    /* a window which the system destroys does not take the controls along */
+    DestroyWindow(_cr_win32_window_hwnd(other));
+    ASSERT_TRUE(IsWindow(hwnd));
+
+    CGFloat before;
+    int minW, minH, natW, natH;
+    _crb_view_preferred_size([button _peer], &minW, &minH, &natW, &natH);
+    before = natW;
+    button.font = [NSFont boldSystemFontOfSize:26];
+    _crb_view_preferred_size([button _peer], &minW, &minH, &natW, &natH);
+    ASSERT_TRUE(natW > before && natH > 28);
+    [window close];
+}
+
+void run_win32_control_tests(void) {
+    [NSApplication sharedApplication];
+    /* (each with a pool of its own, so that what it made goes away right after it) */
+#define RUN_AND_DRAIN(f) \
+    @autoreleasepool { RUN_TEST(f); } \
+    pump()
+    RUN_AND_DRAIN(test_push_button);
+    RUN_AND_DRAIN(test_default_button_and_borderless);
+    RUN_AND_DRAIN(test_check_box_and_radio_buttons);
+    RUN_AND_DRAIN(test_popup_button);
+    RUN_AND_DRAIN(test_slider);
+    RUN_AND_DRAIN(test_label);
+    RUN_AND_DRAIN(test_text_field);
+    RUN_AND_DRAIN(test_search_field_and_tab);
+    RUN_AND_DRAIN(test_segmented_control);
+    RUN_AND_DRAIN(test_color_well);
+    RUN_AND_DRAIN(test_separator_spinner_and_image_view);
+    RUN_AND_DRAIN(test_clipping_hiding_and_moving);
+}
+
+#endif /* _WIN32 */

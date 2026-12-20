@@ -62,6 +62,21 @@
     return NO;
 }
 
+- (BOOL)heightDependsOnWidth {
+    return view && hostsSubviews && _CRViewLayoutDependsOnWidth((__bridge NSView *)view, (__bridge CRViewPeer)self);
+}
+
+- (void)layoutNativeChildren {}
+
+- (void)syncNativeAtScale:(double)scale x:(int)px y:(int)py shown:(BOOL)shown {
+    (void)scale;
+    (void)px;
+    (void)py;
+    (void)shown;
+}
+
+- (void)parkNative {}
+
 @end
 
 /* --- The tree --- */
@@ -121,19 +136,20 @@ void _cr_win32_view_layout(_CRWin32View *v) {
         NSView *owner = (__bridge NSView *)v->view;
         _CRViewLayoutAllocate(owner, (__bridge CRViewPeer)v, v->width, v->height);
     }
+    [v layoutNativeChildren];
     for (_CRWin32View *child in [v->children copy]) _cr_win32_view_layout(child);
 }
 
 void _cr_win32_view_sync_native(_CRWin32View *v, double scale, int originX, int originY, BOOL shown) {
     int x = originX + v->x, y = originY + v->y;
     shown = shown && v->visible && !v->paneHidden;
-    if (v->hwnd) {
-        int left = (int)(x * scale + 0.5), top = (int)(y * scale + 0.5);
-        int right = (int)((x + v->width) * scale + 0.5), bottom = (int)((y + v->height) * scale + 0.5);
-        SetWindowPos(v->hwnd, NULL, left, top, right - left, bottom - top, SWP_NOZORDER | SWP_NOACTIVATE);
-        ShowWindow(v->hwnd, shown ? SW_SHOWNA : SW_HIDE);
-    }
+    [v syncNativeAtScale:scale x:x y:y shown:shown];
     for (_CRWin32View *child in v->children) _cr_win32_view_sync_native(child, scale, x, y, shown);
+}
+
+void _cr_win32_view_park_native(_CRWin32View *v) {
+    [v parkNative];
+    for (_CRWin32View *child in v->children) _cr_win32_view_park_native(child);
 }
 
 /* The order GTK uses for a container without a focus chain: top to bottom, then left to right */
@@ -193,7 +209,7 @@ void _crb_view_remove_from_parent(CRViewPeer peer) {
     if (!p) return;
     _crb_view_drop_focus(peer);
     _cr_win32_schedule_layout(p);
-    if (v->hwnd) ShowWindow(v->hwnd, SW_HIDE);
+    _cr_win32_view_park_native(v);
     v->parent = nil;
     [p->children removeObject:v];
 }
@@ -216,6 +232,7 @@ void _crb_view_set_visible(CRViewPeer peer, BOOL visible) {
     v->visible = visible;
     if (v->hwnd && !visible) ShowWindow(v->hwnd, SW_HIDE);
     _cr_win32_schedule_layout(v);
+    _crb_view_invalidate(peer);
 }
 
 BOOL _crb_view_is_visible(CRViewPeer peer) {
@@ -338,8 +355,7 @@ void _crb_view_preferred_size(CRViewPeer peer, int *minWidth, int *minHeight, in
 }
 
 BOOL _crb_view_height_depends_on_width(CRViewPeer peer) {
-    _CRWin32View *v = _cr_win32_view(peer);
-    return v->view && v->hostsSubviews && _CRViewLayoutDependsOnWidth((__bridge NSView *)v->view, peer);
+    return [_cr_win32_view(peer) heightDependsOnWidth];
 }
 
 void _crb_view_set_size_request(CRViewPeer peer, int width, int height) {

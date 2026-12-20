@@ -67,6 +67,15 @@
 - (BOOL)isTabStop;
 /* Escape (or Return) is the peer's own, not that of a button of the window */
 - (BOOL)keepsKeyEscape:(BOOL)escape;
+/* The height asked for depends on the width given */
+- (BOOL)heightDependsOnWidth;
+/* The peer places the children which are parts of itself (the segments of a segmented control) */
+- (void)layoutNativeChildren;
+/* The native control goes where the peer is, at (x, y) points of its window, and shows the part its ancestors leave
+   visible (CRNative.m) */
+- (void)syncNativeAtScale:(double)scale x:(int)x y:(int)y shown:(BOOL)shown;
+/* The native control leaves its window, which may be destroyed */
+- (void)parkNative;
 @end
 
 @interface _CRWin32Window : NSObject {
@@ -122,6 +131,15 @@ void _cr_win32_view_layout(_CRWin32View *v);
 void _cr_win32_view_sync_native(_CRWin32View *v, double scale, int originX, int originY, BOOL visible);
 void _cr_win32_view_collect_tab_stops(_CRWin32View *v, NSMutableArray<_CRWin32View *> *out);
 void _cr_win32_schedule_layout(_CRWin32View *v);
+/* Takes the native controls of v and of what is in it out of their window */
+void _cr_win32_view_park_native(_CRWin32View *v);
+
+/* --- CRNative.m --- */
+
+/* What the native controls send to their parent (WM_COMMAND, WM_DRAWITEM, the colours...); NO: not from one */
+BOOL _cr_win32_control_message(_CRWin32Window *w, UINT message, WPARAM wparam, LPARAM lparam, LRESULT *result);
+/* The window was painted: the native controls over what has changed are painted again */
+void _cr_win32_native_refresh(_CRWin32Window *w, _CRWin32View *v);
 
 /* --- CRWindow.m --- */
 
@@ -139,6 +157,10 @@ void _cr_win32_window_set_focus(_CRWin32Window *w, _CRWin32View *v);
 void _cr_win32_window_set_cursor(_CRWin32Window *w, NSString *name);
 
 /* --- CRInput.m --- */
+
+/* A key press while a native control of the window has the focus; editing: it is one which text is typed into, which
+   keeps what it types. YES: the key is used up. */
+BOOL _cr_win32_control_key(_CRWin32Window *w, WPARAM wparam, LPARAM lparam, BOOL editing);
 
 /* Mouse and key messages of a window; NO: the message is left to DefWindowProc */
 BOOL _cr_win32_input(_CRWin32Window *w, UINT message, WPARAM wparam, LPARAM lparam, LRESULT *result);

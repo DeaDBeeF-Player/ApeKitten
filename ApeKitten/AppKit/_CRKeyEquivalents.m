@@ -197,7 +197,9 @@ static BOOL _cr_escape_cancel(NSWindow *window, CRViewPeer focus, unsigned keyco
     for (int i = 0; i < 2; i++) {
         id target = _cr_escape_target(window, start, actions[i]);
         if (target) {
-            [target performSelector:actions[i] withObject:window];
+            /* (an action returns nothing: -performSelector: would retain what it did not return) */
+            IMP imp = class_getMethodImplementation(object_getClass(target), actions[i]);
+            ((void (*)(id, SEL, id))(void *)imp)(target, actions[i], window);
             return YES;
         }
     }

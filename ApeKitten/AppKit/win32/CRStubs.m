@@ -4,9 +4,9 @@
  */
 
 /*
- * STUBS: the parts of the backend which are not implemented on Windows yet (controls, containers, menus, toolbar,
- * tables, popovers, panels, pasteboard, dragging, workspace). A program links and runs; these parts show nothing and do
- * nothing. Replace a section with the real implementation and remove it from here.
+ * STUBS: the parts of the backend which are not implemented on Windows yet (containers, menus, toolbar, tables and
+ * their cells, popovers, panels, pasteboard, dragging, workspace). A program links and runs; these parts show nothing
+ * and do nothing. Replace a section with the real implementation and remove it from here.
  *
  * A `create` gives an empty peer which takes part in the layout (a size only if the program asks for one).
  */
@@ -27,121 +27,6 @@
 
 #pragma clang diagnostic ignored "-Wunused-parameter"
 #pragma clang diagnostic ignored "-Wnonnull" /* NULL for the popover which there is none of */
-
-/* ===== STUB: controls (buttons, popup, slider, text fields, spinner, box, segmented, color well, image view) ===== */
-
-/* A check box keeps its state in the peer, where the control reads it (the alert's "do not show again") */
-@interface _CRStubCheckPeer : _CRWin32View {
-@public
-    BOOL on;
-}
-@end
-@implementation _CRStubCheckPeer
-@end
-
-void _crb_control_set_enabled(CRViewPeer peer, BOOL enabled) {}
-void _crb_control_set_font(CRViewPeer peer, NSFont *font) {}
-
-CRViewPeer _crb_button_create(void *view) { return _cr_win32_view_new(); }
-CRViewPeer _crb_check_create(void *view, BOOL radio) {
-    return (CRViewPeer)CFBridgingRetain([[_CRStubCheckPeer alloc] init]);
-}
-void _crb_button_perform_click(CRViewPeer peer) {}
-void _crb_button_set_label(CRViewPeer peer, NSString *label) {}
-void _crb_button_set_circular(CRViewPeer peer, BOOL circular) {}
-void _crb_button_set_framed(CRViewPeer peer, BOOL framed) {}
-void _crb_button_set_default(CRViewPeer peer, BOOL isDefault) {}
-void _crb_button_set_content(CRViewPeer peer, NSImage *image, NSString *title) {}
-void _crb_check_set_title(CRViewPeer peer, NSString *title) {}
-BOOL _crb_check_is_on(CRViewPeer peer) { return ((__bridge _CRStubCheckPeer *)peer)->on; }
-void _crb_check_set_on(CRViewPeer peer, BOOL radio, BOOL on, BOOL notify) {
-    ((__bridge _CRStubCheckPeer *)peer)->on = on;
-}
-void _crb_radio_join(CRViewPeer peer, CRViewPeer leader) {}
-
-CRViewPeer _crb_popup_create(void *view) { return _cr_win32_view_new(); }
-NSInteger _crb_popup_selected(CRViewPeer peer) { return -1; }
-void _crb_popup_add(CRViewPeer peer, NSString *title, BOOL first) {}
-void _crb_popup_remove_all(CRViewPeer peer, NSUInteger count) {}
-void _crb_popup_select(CRViewPeer peer, NSInteger index) {}
-
-CRViewPeer _crb_slider_create(void *view) { return _cr_win32_view_new(); }
-void _crb_slider_set_vertical(CRViewPeer peer, BOOL vertical) {}
-void _crb_slider_set_range(CRViewPeer peer, double low, double high, double value) {}
-void _crb_slider_set_value(CRViewPeer peer, double value) {}
-double _crb_slider_value(CRViewPeer peer) { return 0.0; }
-
-CRViewPeer _crb_label_create(void) { return _cr_win32_view_new(); }
-CRViewPeer _crb_field_create(void *field) { return _cr_win32_view_new(); }
-CRViewPeer _crb_search_field_create(void *field) { return _cr_win32_view_new(); }
-void _crb_field_set_secure(CRViewPeer peer) {}
-NSString *_crb_field_text(CRViewPeer peer, BOOL isLabel) { return @""; }
-BOOL _crb_field_set_text(CRViewPeer peer, BOOL isLabel, NSString *text) { return NO; }
-void _crb_label_set_wrap(CRViewPeer peer) {}
-void _crb_field_set_alignment(CRViewPeer peer, BOOL isLabel, NSTextAlignment alignment) {}
-NSString *_crb_field_placeholder(CRViewPeer peer) { return nil; }
-void _crb_field_set_placeholder(CRViewPeer peer, NSString *placeholder) {}
-NSString *_crb_search_field_placeholder(CRViewPeer peer) { return nil; }
-void _crb_search_field_set_placeholder(CRViewPeer peer, NSString *placeholder) {}
-void _crb_field_set_editable(CRViewPeer peer, BOOL editable) {}
-int _crb_field_text_width(CRViewPeer peer) { return 0; }
-void _crb_field_set_width(CRViewPeer peer, CRFieldWidth width) {}
-void _crb_field_set_look(CRViewPeer peer, BOOL plain, BOOL inert, BOOL idleCell) {}
-void _crb_field_release(CRViewPeer peer, void *field) {}
-
-BOOL _crb_edit_validate(CRViewPeer peer, SEL action) { return NO; }
-void _crb_edit_perform(CRViewPeer peer, SEL action) {}
-
-BOOL _crb_field_is_in_table(CRViewPeer peer) { return NO; }
-void _crb_cell_set_table_text(CRViewPeer peer) {}
-void _crb_cell_enter(CRViewPeer peer, void *field) {}
-void _crb_cell_leave(CRViewPeer peer, BOOL editable) {}
-void _crb_cell_will_begin(CRViewPeer peer, NSTextField *field) {}
-void _crb_cell_begin(CRViewPeer peer) {}
-BOOL _crb_cell_end(CRViewPeer peer, void *field, BOOL wasEditing) { return NO; }
-
-CRViewPeer _crb_spinner_create(void) {
-    CRViewPeer peer = _cr_win32_view_new();
-    _cr_win32_view(peer)->visible = NO;
-    return peer;
-}
-void _crb_spinner_set_visible(CRViewPeer peer, BOOL visible) {}
-void _crb_spinner_set_running(CRViewPeer peer, BOOL running) {}
-
-CRViewPeer _crb_separator_create(void) { return _cr_win32_view_new(); }
-
-/* (not a stub: the shared code depends on it) */
-void _crb_box_replace_peer(CRViewPeer oldPeer, CRViewPeer newPeer, NSView *view, CRViewPeer parent, BOOL hidden,
-                           int width, int height) {
-    _crb_view_adopt(newPeer, (__bridge void *)view);
-    _crb_view_set_size_request(newPeer, width > 0 ? width : -1, height > 0 ? height : -1);
-    _crb_view_set_visible(newPeer, !hidden);
-    _crb_view_remove_from_parent(oldPeer);
-    if (parent) _crb_view_add_child(parent, newPeer);
-    _crb_view_release(oldPeer, (__bridge void *)view);
-}
-
-CRViewPeer _crb_segmented_create(void) { return _cr_win32_view_new(); }
-void _crb_segmented_set_count(CRViewPeer peer, NSSegmentedControl *control, NSInteger count, BOOL selectOne) {}
-void _crb_segmented_release(CRViewPeer peer, void *control) {}
-void _crb_segment_set_label(CRViewPeer peer, NSInteger segment, NSString *label) {}
-BOOL _crb_segment_is_on(CRViewPeer peer, NSInteger segment) { return NO; }
-void _crb_segment_set_on(CRViewPeer peer, NSInteger segment, BOOL on) {}
-void _crb_segmented_keep_one(CRViewPeer peer, NSInteger segment) {}
-void _crb_segmented_turn_off_others(CRViewPeer peer, NSInteger segment) {}
-void _crb_segment_set_width(CRViewPeer peer, NSInteger segment, CGFloat width) {}
-void _crb_segment_set_tooltip(CRViewPeer peer, NSInteger segment, NSString *toolTip) {}
-BOOL _crb_segment_set_image(CRViewPeer peer, NSInteger segment, NSImage *image, NSString *label) { return NO; }
-void _crb_segmented_refresh_images(CRViewPeer peer) {}
-void _crb_segment_set_enabled(CRViewPeer peer, NSInteger segment, BOOL enabled) {}
-
-CRViewPeer _crb_color_well_create(void *well) { return _cr_win32_view_new(); }
-void _crb_color_well_set_color(CRViewPeer peer, CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha) {}
-BOOL _crb_color_well_color(CRViewPeer peer, CGFloat *red, CGFloat *green, CGFloat *blue, CGFloat *alpha) {
-    return NO;
-}
-
-CRViewPeer _crb_image_view_create(NSView *view) { return _cr_win32_view_new(); }
 
 /* ===== STUB: containers (scroll view, tab view, text view) ===== */
 
@@ -211,6 +96,15 @@ NSImage *_crb_table_row_picture(CRViewPeer peer, NSInteger row, NSSize size) { r
 BOOL _crb_table_mark_drop(CRViewPeer peer, NSInteger row, CRTableDrop kind, BOOL show) { return NO; }
 CRViewPeer _crb_table_cell_view_create(void) { return _cr_win32_view_new(); }
 void _crb_table_cell_view_add(CRViewPeer cell, CRViewPeer child, BOOL isImage, NSSize size) {}
+
+/* A text field as the cell of a table */
+BOOL _crb_field_is_in_table(CRViewPeer peer) { return NO; }
+void _crb_cell_set_table_text(CRViewPeer peer) {}
+void _crb_cell_enter(CRViewPeer peer, void *field) {}
+void _crb_cell_leave(CRViewPeer peer, BOOL editable) {}
+void _crb_cell_will_begin(CRViewPeer peer, NSTextField *field) {}
+void _crb_cell_begin(CRViewPeer peer) {}
+BOOL _crb_cell_end(CRViewPeer peer, void *field, BOOL wasEditing) { return NO; }
 
 /* ===== STUB: popovers (there is none: the peer is NULL) ===== */
 

@@ -1,0 +1,1120 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * The peers of the controls on Windows (backend/_crb_control.h): buttons, popup buttons, sliders, segmented controls
+ * and color wells are native controls; the spinner, the box's separator and the image view paint themselves. Text
+ * fields are in CRTextField.m, the plumbing of the native controls in CRNative.m.
+ *
+ * A push button with a title is the system's. One with a picture, a round one, one without a frame, a segment and a
+ * color well are owner drawn BUTTONs: they keep the keyboard and the notifications of a button.
+ */
+#ifdef _WIN32
+
+#import "_cr_win32_control.h"
+#import "../_CRContainers.h"
+#import "../_CRImage.h"
+#import "../backend/_crb_theme.h"
+#import "../backend/_crb_text.h"
+#include <commdlg.h>
+#include <math.h>
+
+static _CRWin32Control *_cr_control(CRViewPeer peer) {
+    _CRWin32View *v = _cr_win32_view(peer);
+    return [v isKindOfClass:[_CRWin32Control class]] ? (_CRWin32Control *)v : nil;
+}
+
+static CRViewPeer _cr_retain_peer(_CRWin32View *v, void *view) {
+    v->view = view;
+    return (CRViewPeer)CFBridgingRetain(v);
+}
+
+static void _cr_set_colour(CGContextRef c, CRThemeRGB rgb, double alpha) {
+    CGContextSetRGBFillColor(c, rgb.r, rgb.g, rgb.b, alpha);
+    CGContextSetRGBStrokeColor(c, rgb.r, rgb.g, rgb.b, alpha);
+}
+
+static void _cr_rounded_path(CGContextRef c, CGRect rect, CGFloat radius) {
+    CGFloat x0 = rect.origin.x, y0 = rect.origin.y, x1 = x0 + rect.size.width, y1 = y0 + rect.size.height;
+    CGContextBeginPath(c);
+    CGContextMoveToPoint(c, x0 + radius, y0);
+    CGContextAddArc(c, x1 - radius, y0 + radius, radius, -M_PI_2, 0, 0);
+    CGContextAddArc(c, x1 - radius, y1 - radius, radius, 0, M_PI_2, 0);
+    CGContextAddArc(c, x0 + radius, y1 - radius, radius, M_PI_2, M_PI, 0);
+    CGContextAddArc(c, x0 + radius, y0 + radius, radius, M_PI, 3 * M_PI_2, 0);
+    CGContextClosePath(c);
+}
+
+/* A line of text in the middle of a rectangle */
+static void _cr_draw_title(_CRWin32Control *peer, CGContextRef c, NSString *title, CGRect r, CRThemeRGB colour) {
+    CRTextLayoutRef layout = _crb_text_create(c, title, _cr_win32_font_family(peer), peer->fontSize, peer->fontBold,
+                                              CRTextAlignmentCenter, r.size.width);
+    NSSize size = _crb_text_size(layout);
+    CGFloat rgba[4] = { colour.r, colour.g, colour.b, 1.0 };
+    CGContextSaveGState(c);
+    CGContextTranslateCTM(c, r.origin.x, r.origin.y + floor((r.size.height - size.height) / 2));
+    _crb_text_draw(layout, c, rgba);
+    CGContextRestoreGState(c);
+    _crb_text_release(layout);
+}
+
+static NSSize _cr_image_points(NSImage *image, CGFloat maxHeight) {
+    NSSize s = image.size;
+    if (s.height > maxHeight && s.height > 0) {
+        s.width = s.width * maxHeight / s.height;
+        s.height = maxHeight;
+    }
+    return s;
+}
+
+static void _cr_draw_image(CGContextRef c, NSImage *image, CGRect r) {
+    CGImageRef bitmap = [image _copySurfaceForDestination:r.size context:c];
+    if (!bitmap) return;
+    CGContextDrawImage(c, r, bitmap);
+    CGImageRelease(bitmap);
+}
+
+/* A title as a BUTTON takes it: "&" marks an access key, so it is doubled */
+static void _cr_set_button_text(HWND hwnd, NSString *title) {
+    WCHAR *text = _cr_win32_wstring([title ?: @"" stringByReplacingOccurrencesOfString:@"&" withString:@"&&"]);
+    SetWindowTextW(hwnd, text);
+    free(text);
+}
+
+/* --- Buttons --- */
+
+/* What the BUTTON peers share: a second click comes as a double click, which is a click like the first */
+@interface _CRWin32ButtonBase : _CRWin32Control
+- (void)click;
+@end
+
+@implementation _CRWin32ButtonBase
+- (void)click {}
+- (void)command:(unsigned)code {
+    if (code == BN_CLICKED && enabled) [self click];
+}
+- (BOOL)nativeMessage:(UINT)message wparam:(WPARAM)wparam lparam:(LPARAM)lparam result:(LRESULT *)result {
+    if (message == WM_LBUTTONDBLCLK) {
+        *result = DefSubclassProc(hwnd, WM_LBUTTONDOWN, wparam, lparam);
+        return YES;
+    }
+    return NO;
+}
+/* Return presses the button which has the focus (there is no dialog manager to do it) */
+- (BOOL)nativeKey:(WPARAM)key {
+    if (key != VK_RETURN || !enabled) return NO;
+    [self click];
+    return YES;
+}
+- (BOOL)keepsKeyEscape:(BOOL)escape {
+    return !escape;
+}
+@end
+
+@interface _CRWin32Button : _CRWin32ButtonBase {
+@public
+    NSString *title;
+    NSImage *image;
+    BOOL circular, frameless, isDefault;
+}
+@end
+
+@implementation _CRWin32Button
+
+- (void)click {
+    if (view) [(__bridge NSButton *)view _peerClicked];
+}
+
+/* The style follows what the button shows */
+- (void)restyle {
+    ownerDrawn = image != nil || circular || frameless;
+    DWORD type = ownerDrawn ? BS_OWNERDRAW : (isDefault ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON);
+    SendMessageW(hwnd, BM_SETSTYLE, type, TRUE);
+    _cr_set_button_text(hwnd, title);
+    _cr_win32_native_redraw(self);
+    _cr_win32_control_changed(self);
+}
+
+- (void)measureVertical:(BOOL)vertical forSize:(int)forSize minimum:(int *)minimum natural:(int *)natural {
+    (void)forSize;
+    NSSize text = title.length ? _cr_win32_native_text_size(self, title) : NSZeroSize;
+    double line, ascent;
+    _cr_win32_font_metrics(self, &line, &ascent);
+    int h = (int)ceil(line) + 9, w;
+    if (h < 24) h = 24;
+    if (circular) {
+        w = (int)text.width + 10;
+        if (w < h) w = h;
+        h = w;
+    } else if (image) {
+        NSSize picture = _cr_image_points(image, 32);
+        if (h < (int)ceil(picture.height) + 8) h = (int)ceil(picture.height) + 8;
+        w = (int)ceil(picture.width) + (title.length ? 6 + (int)text.width : 0) + 12;
+    } else {
+        w = (int)text.width + 24;
+        if (!frameless && title.length && w < 75) w = 75; /* the width of a button of Windows */
+    }
+    *minimum = *natural = vertical ? h : w;
+}
+
+- (int)baselineForNaturalHeight:(int)natural {
+    double line, ascent;
+    _cr_win32_font_metrics(self, &line, &ascent);
+    return (int)((natural - line) / 2 + ascent + 0.5);
+}
+
+- (void)paintFace:(CGContextRef)c width:(CGFloat)w height:(CGFloat)h state:(UINT)state {
+    const CRTheme *theme = _crb_theme();
+    BOOL pressed = (state & ODS_SELECTED) != 0;
+    CGRect face = CGRectMake(0.5, 0.5, w - 1, h - 1);
+    CRThemeRGB text = theme->windowForeground;
+    if (!frameless) {
+        _cr_rounded_path(c, face, circular ? (h - 1) / 2 : 4);
+        if (isDefault) {
+            _cr_set_colour(c, theme->accentBackground, 1.0);
+            text = theme->accentForeground;
+        } else {
+            _cr_set_colour(c, theme->viewBackground, 1.0);
+        }
+        CGContextFillPath(c);
+        _cr_rounded_path(c, face, circular ? (h - 1) / 2 : 4);
+        _cr_set_colour(c, theme->windowForeground, 0.25);
+        CGContextSetLineWidth(c, 1);
+        CGContextStrokePath(c);
+    }
+    if (pressed) {
+        _cr_rounded_path(c, face, circular ? (h - 1) / 2 : 4);
+        _cr_set_colour(c, theme->windowForeground, 0.12);
+        CGContextFillPath(c);
+    }
+    if (image) {
+        NSSize picture = _cr_image_points(image, h - 6);
+        CGFloat textWidth = title.length ? _cr_win32_native_text_size(self, title).width + 2 : 0;
+        CGFloat total = picture.width + (textWidth > 0 ? 6 + textWidth : 0);
+        CGFloat x = floor((w - total) / 2);
+        _cr_draw_image(c, image, CGRectMake(x, floor((h - picture.height) / 2), picture.width, picture.height));
+        if (textWidth > 0) {
+            _cr_draw_title(self, c, title, CGRectMake(x + picture.width + 6, 0, textWidth, h), text);
+        }
+    } else if (title.length) {
+        _cr_draw_title(self, c, title, CGRectMake(0, 0, w, h), text);
+    }
+    if ((state & ODS_FOCUS) && !(state & ODS_NOFOCUSRECT)) {
+        _cr_rounded_path(c, CGRectInset(face, 2, 2), 3);
+        _cr_set_colour(c, theme->accentBackground, 1.0);
+        CGContextSetLineWidth(c, 1);
+        CGContextStrokePath(c);
+    }
+}
+
+@end
+
+/* Check boxes and radio buttons keep their state in the control; the radio buttons of a group form a ring */
+@interface _CRWin32Check : _CRWin32ButtonBase {
+@public
+    BOOL radio;
+    __unsafe_unretained _CRWin32Check *next;
+}
+@end
+
+@implementation _CRWin32Check
+
+- (void)dealloc {
+    [self leaveGroup];
+}
+
+- (void)leaveGroup {
+    if (next == self) return;
+    _CRWin32Check *previous = next;
+    while (previous->next != self) previous = previous->next;
+    previous->next = next;
+    next = self;
+}
+
+- (BOOL)isOn {
+    return SendMessageW(hwnd, BM_GETCHECK, 0, 0) == BST_CHECKED;
+}
+
+- (void)setOn:(BOOL)on {
+    SendMessageW(hwnd, BM_SETCHECK, on ? BST_CHECKED : BST_UNCHECKED, 0);
+    if (!on || !radio) return;
+    for (_CRWin32Check *other = next; other != self; other = other->next) {
+        SendMessageW(other->hwnd, BM_SETCHECK, BST_UNCHECKED, 0);
+    }
+}
+
+- (void)click {
+    [self setOn:radio ? YES : ![self isOn]];
+    if (view) [(__bridge NSButton *)view _peerClicked];
+}
+
+- (void)measureVertical:(BOOL)vertical forSize:(int)forSize minimum:(int *)minimum natural:(int *)natural {
+    (void)forSize;
+    NSString *title = _cr_win32_window_text(hwnd);
+    NSSize text = _cr_win32_native_text_size(self, [title stringByReplacingOccurrencesOfString:@"&&" withString:@"&"]);
+    int h = (int)ceil(text.height) + 2;
+    if (h < 20) h = 20;
+    int w = 13 + (title.length ? 8 + (int)text.width : 0) + 2; /* the box, the gap, the title */
+    *minimum = *natural = vertical ? h : w;
+}
+
+- (int)baselineForNaturalHeight:(int)natural {
+    double line, ascent;
+    _cr_win32_font_metrics(self, &line, &ascent);
+    return (int)((natural - line) / 2 + ascent + 0.5);
+}
+
+/* (Space is the control's own; Return is not a click of a check box) */
+- (BOOL)nativeKey:(WPARAM)key {
+    (void)key;
+    return NO;
+}
+- (BOOL)keepsKeyEscape:(BOOL)escape {
+    (void)escape;
+    return NO;
+}
+
+@end
+
+static _CRWin32Button *_cr_button_peer(CRViewPeer peer) {
+    _CRWin32View *v = _cr_win32_view(peer);
+    return [v isKindOfClass:[_CRWin32Button class]] ? (_CRWin32Button *)v : nil;
+}
+
+static _CRWin32Check *_cr_check_peer(CRViewPeer peer) {
+    _CRWin32View *v = _cr_win32_view(peer);
+    return [v isKindOfClass:[_CRWin32Check class]] ? (_CRWin32Check *)v : nil;
+}
+
+CRViewPeer _crb_button_create(void *view) {
+    _CRWin32Button *b = [[_CRWin32Button alloc] init];
+    _cr_win32_native_create(b, L"BUTTON", BS_PUSHBUTTON | WS_TABSTOP, 0);
+    return _cr_retain_peer(b, view);
+}
+
+CRViewPeer _crb_check_create(void *view, BOOL radio) {
+    _CRWin32Check *b = [[_CRWin32Check alloc] init];
+    b->radio = radio;
+    b->next = b;
+    _cr_win32_native_create(b, L"BUTTON", (radio ? BS_RADIOBUTTON : BS_CHECKBOX) | WS_TABSTOP, 0);
+    return _cr_retain_peer(b, view);
+}
+
+void _crb_button_perform_click(CRViewPeer peer) {
+    if (!peer) return;
+    _CRWin32View *v = _cr_win32_view(peer);
+    if (![v isKindOfClass:[_CRWin32ButtonBase class]]) return;
+    _CRWin32ButtonBase *b = (_CRWin32ButtonBase *)v; /* kept while its action runs */
+    if (b->enabled) [b click];
+}
+
+void _crb_button_set_label(CRViewPeer peer, NSString *label) {
+    _CRWin32Button *b = _cr_button_peer(peer);
+    if (!b) return;
+    b->title = [label copy];
+    b->image = nil;
+    [b restyle];
+}
+
+void _crb_button_set_circular(CRViewPeer peer, BOOL circular) {
+    _CRWin32Button *b = _cr_button_peer(peer);
+    if (!b || b->circular == circular) return;
+    b->circular = circular;
+    [b restyle];
+}
+
+void _crb_button_set_framed(CRViewPeer peer, BOOL framed) {
+    _CRWin32Button *b = _cr_button_peer(peer);
+    if (!b || b->frameless == !framed) return;
+    b->frameless = !framed;
+    [b restyle];
+}
+
+void _crb_button_set_default(CRViewPeer peer, BOOL isDefault) {
+    _CRWin32Button *b = _cr_button_peer(peer);
+    if (!b || b->isDefault == isDefault) return;
+    b->isDefault = isDefault;
+    [b restyle];
+}
+
+void _crb_button_set_content(CRViewPeer peer, NSImage *image, NSString *title) {
+    _CRWin32Button *b = _cr_button_peer(peer);
+    if (!b) return;
+    b->image = image;
+    b->title = [title copy];
+    [b restyle];
+}
+
+void _crb_check_set_title(CRViewPeer peer, NSString *title) {
+    _CRWin32Check *b = _cr_check_peer(peer);
+    if (!b) return;
+    _cr_set_button_text(b->hwnd, title);
+    _cr_win32_control_changed(b);
+}
+
+BOOL _crb_check_is_on(CRViewPeer peer) {
+    return [_cr_check_peer(peer) isOn];
+}
+
+void _crb_check_set_on(CRViewPeer peer, BOOL radio, BOOL on, BOOL notify) {
+    (void)radio;
+    _CRWin32Check *b = _cr_check_peer(peer);
+    if (!b || [b isOn] == on) return;
+    [b setOn:on];
+    /* the switching off of a radio button is not reported (the control asks for that) */
+    if (notify && (on || !b->radio) && b->view) [(__bridge NSButton *)b->view _peerClicked];
+}
+
+void _crb_radio_join(CRViewPeer peer, CRViewPeer leader) {
+    _CRWin32Check *b = _cr_check_peer(peer), *other = leader ? _cr_check_peer(leader) : nil;
+    if (!b) return;
+    [b leaveGroup];
+    if (!other || other == b) return;
+    b->next = other->next;
+    other->next = b;
+    /* one is on: the group's, if it has one */
+    if ([b isOn]) [b setOn:YES];
+}
+
+/* --- Popup button: a drop down list --- */
+
+#define CR_POPUP_ROWS 12
+
+@interface _CRWin32Popup : _CRWin32Control
+@end
+
+@implementation _CRWin32Popup
+
+/* The height of the closed control, in pixels: that of the selection and the frame */
+- (int)closedHeight {
+    return (int)SendMessageW(hwnd, CB_GETITEMHEIGHT, (WPARAM)-1, 0) + 6;
+}
+
+- (void)command:(unsigned)code {
+    if (code == CBN_SELCHANGE && view) [(__bridge NSPopUpButton *)view _peerSelectionChanged];
+}
+
+- (void)measureVertical:(BOOL)vertical forSize:(int)forSize minimum:(int *)minimum natural:(int *)natural {
+    (void)forSize;
+    _cr_win32_native_apply_font(self, _cr_win32_peer_scale(self));
+    if (vertical) {
+        *minimum = *natural = (int)ceil([self closedHeight] / fontScale);
+        return;
+    }
+    double widest = 20;
+    int count = (int)SendMessageW(hwnd, CB_GETCOUNT, 0, 0);
+    for (int i = 0; i < count; i++) {
+        int length = (int)SendMessageW(hwnd, CB_GETLBTEXTLEN, (WPARAM)i, 0);
+        if (length <= 0) continue;
+        WCHAR *text = calloc((size_t)length + 1, sizeof(WCHAR));
+        if (!text) continue;
+        SendMessageW(hwnd, CB_GETLBTEXT, (WPARAM)i, (LPARAM)text);
+        HDC dc = GetDC(NULL);
+        HGDIOBJ old = SelectObject(dc, font);
+        SIZE size = { 0, 0 };
+        GetTextExtentPoint32W(dc, text, (int)wcslen(text), &size);
+        SelectObject(dc, old);
+        ReleaseDC(NULL, dc);
+        free(text);
+        if (size.cx / fontScale > widest) widest = size.cx / fontScale;
+    }
+    *minimum = 40;
+    *natural = (int)ceil(widest) + 32; /* the margins and the arrow */
+}
+
+- (int)baselineForNaturalHeight:(int)natural {
+    double line, ascent;
+    _cr_win32_font_metrics(self, &line, &ascent);
+    return (int)((natural - line) / 2 + ascent + 0.5);
+}
+
+/* The window of a combo box includes its list; the closed control sits in the middle of the frame */
+- (RECT)nativeRectForFrame:(RECT)frame scale:(double)scale {
+    (void)scale;
+    int closed = [self closedHeight];
+    frame.top += (frame.bottom - frame.top - closed) / 2;
+    frame.bottom = frame.top + closed + CR_POPUP_ROWS * (int)SendMessageW(hwnd, CB_GETITEMHEIGHT, 0, 0);
+    return frame;
+}
+
+- (BOOL)keepsKeyEscape:(BOOL)escape {
+    (void)escape;
+    return SendMessageW(hwnd, CB_GETDROPPEDSTATE, 0, 0) != 0;
+}
+
+@end
+
+CRViewPeer _crb_popup_create(void *view) {
+    _CRWin32Popup *p = [[_CRWin32Popup alloc] init];
+    _cr_win32_native_create(p, L"COMBOBOX", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 0);
+    return _cr_retain_peer(p, view);
+}
+
+NSInteger _crb_popup_selected(CRViewPeer peer) {
+    LRESULT i = SendMessageW(_cr_control(peer)->hwnd, CB_GETCURSEL, 0, 0);
+    return i == CB_ERR ? -1 : (NSInteger)i;
+}
+
+void _crb_popup_add(CRViewPeer peer, NSString *title, BOOL first) {
+    _CRWin32Control *p = _cr_control(peer);
+    WCHAR *text = _cr_win32_wstring(title ?: @"");
+    SendMessageW(p->hwnd, CB_ADDSTRING, 0, (LPARAM)text);
+    free(text);
+    if (first) SendMessageW(p->hwnd, CB_SETCURSEL, 0, 0);
+    _cr_win32_control_changed(p);
+}
+
+void _crb_popup_remove_all(CRViewPeer peer, NSUInteger count) {
+    (void)count;
+    _CRWin32Control *p = _cr_control(peer);
+    SendMessageW(p->hwnd, CB_RESETCONTENT, 0, 0);
+    _cr_win32_control_changed(p);
+}
+
+void _crb_popup_select(CRViewPeer peer, NSInteger index) {
+    SendMessageW(_cr_control(peer)->hwnd, CB_SETCURSEL, (WPARAM)index, 0);
+}
+
+/* --- Slider: a trackbar, whose whole numbers stand for the range --- */
+
+#define CR_SLIDER_STEPS 10000
+
+@interface _CRWin32Slider : _CRWin32Control {
+@public
+    double low, high, value;
+    BOOL vertical;
+}
+@end
+
+@implementation _CRWin32Slider
+
+/* The position of a trackbar grows downwards: the maximum of a vertical slider is at the top */
+- (void)showValue {
+    double part = high > low ? (value - low) / (high - low) : 0;
+    part = part < 0 ? 0 : part > 1 ? 1 : part;
+    int position = (int)(part * CR_SLIDER_STEPS + 0.5);
+    SendMessageW(hwnd, TBM_SETPOS, TRUE, vertical ? CR_SLIDER_STEPS - position : position);
+}
+
+- (void)scrolled:(unsigned)code {
+    (void)code;
+    int position = (int)SendMessageW(hwnd, TBM_GETPOS, 0, 0);
+    if (vertical) position = CR_SLIDER_STEPS - position;
+    double part = (double)position / CR_SLIDER_STEPS;
+    double now = low + part * (high - low);
+    /* the end of a drag repeats the last position */
+    double was = high > low ? (value - low) / (high - low) : 0;
+    if ((int)(was * CR_SLIDER_STEPS + 0.5) == position) return;
+    value = now;
+    if (view) [(__bridge NSSlider *)view _peerValueChanged];
+}
+
+/* Scrolling over a slider does not move it: the view gets the event (the window's input does that) */
+- (BOOL)nativeMessage:(UINT)message wparam:(WPARAM)wparam lparam:(LPARAM)lparam result:(LRESULT *)result {
+    if (message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL) {
+        SendMessageW(GetParent(hwnd), message, wparam, lparam);
+        *result = 0;
+        return YES;
+    }
+    return NO;
+}
+
+- (void)measureVertical:(BOOL)measureVertical forSize:(int)forSize minimum:(int *)minimum natural:(int *)natural {
+    (void)forSize;
+    if (measureVertical == vertical) {
+        *minimum = 40;
+        *natural = 150;
+    } else {
+        *minimum = *natural = 24;
+    }
+}
+
+- (void)fontChanged {
+    /* (the thumb follows the scale of the monitor) */
+    SendMessageW(hwnd, TBM_SETTHUMBLENGTH, (WPARAM)(20 * fontScale + 0.5), 0);
+}
+
+@end
+
+static _CRWin32Slider *_cr_slider(CRViewPeer peer) {
+    return (_CRWin32Slider *)_cr_win32_view(peer);
+}
+
+CRViewPeer _crb_slider_create(void *view) {
+    _CRWin32Slider *s = [[_CRWin32Slider alloc] init];
+    s->high = 100;
+    _cr_win32_native_create(s, TRACKBAR_CLASSW,
+                            TBS_HORZ | TBS_BOTH | TBS_NOTICKS | TBS_FIXEDLENGTH | WS_TABSTOP, 0);
+    SendMessageW(s->hwnd, TBM_SETRANGEMIN, FALSE, 0);
+    SendMessageW(s->hwnd, TBM_SETRANGEMAX, TRUE, CR_SLIDER_STEPS);
+    SendMessageW(s->hwnd, TBM_SETLINESIZE, 0, CR_SLIDER_STEPS / 100);
+    SendMessageW(s->hwnd, TBM_SETPAGESIZE, 0, CR_SLIDER_STEPS / 10);
+    [s fontChanged];
+    return _cr_retain_peer(s, view);
+}
+
+void _crb_slider_set_vertical(CRViewPeer peer, BOOL vertical) {
+    _CRWin32Slider *s = _cr_slider(peer);
+    s->vertical = vertical;
+    LONG_PTR style = GetWindowLongPtrW(s->hwnd, GWL_STYLE);
+    style = vertical ? style | TBS_VERT : style & ~(LONG_PTR)TBS_VERT;
+    SetWindowLongPtrW(s->hwnd, GWL_STYLE, style);
+    SendMessageW(s->hwnd, TBM_SETRANGEMAX, TRUE, CR_SLIDER_STEPS);
+    [s showValue];
+    _cr_win32_control_changed(s);
+}
+
+void _crb_slider_set_range(CRViewPeer peer, double low, double high, double value) {
+    _CRWin32Slider *s = _cr_slider(peer);
+    s->low = low;
+    s->high = high;
+    s->value = value < low ? low : value > high ? high : value;
+    [s showValue];
+}
+
+void _crb_slider_set_value(CRViewPeer peer, double value) {
+    _CRWin32Slider *s = _cr_slider(peer);
+    s->value = value < s->low ? s->low : value > s->high ? s->high : value;
+    [s showValue];
+}
+
+double _crb_slider_value(CRViewPeer peer) {
+    return _cr_slider(peer)->value;
+}
+
+/* --- Segmented control: a button for each segment, next to each other --- */
+
+@class _CRWin32Segmented;
+
+@interface _CRWin32Segment : _CRWin32ButtonBase {
+@public
+    __unsafe_unretained _CRWin32Segmented *group;
+    NSInteger index;
+    BOOL on, segmentEnabled;
+    NSString *label;
+    NSImage *image;
+    CGFloat wanted; /* 0: as wide as it needs */
+    HWND tooltip;
+}
+@end
+
+@interface _CRWin32Segmented : _CRWin32Control {
+@public
+    void *control;
+    BOOL selectOne;
+}
+@end
+
+@implementation _CRWin32Segment
+
+- (void)dealloc {
+    if (tooltip) DestroyWindow(tooltip);
+}
+
+- (void)setOn:(BOOL)value {
+    if (on == value) return;
+    on = value;
+    _cr_win32_native_redraw(self);
+}
+
+- (void)click {
+    _CRWin32Segmented *parentControl = group;
+    if (!parentControl) return;
+    [self setOn:parentControl->selectOne ? YES : !on];
+    if (parentControl->control) [(__bridge NSSegmentedControl *)parentControl->control _segmentClicked:index];
+}
+
+- (CGFloat)naturalWidth {
+    if (wanted > 0) return wanted;
+    CGFloat w = image ? _cr_image_points(image, 16).width : _cr_win32_native_text_size(self, label ?: @"").width;
+    return ceil(w) + 24;
+}
+
+- (void)paintFace:(CGContextRef)c width:(CGFloat)w height:(CGFloat)h state:(UINT)state {
+    const CRTheme *theme = _crb_theme();
+    CGRect face = CGRectMake(0.5, 0.5, w - 1, h - 1);
+    _cr_set_colour(c, on ? theme->accentBackground : theme->viewBackground, 1.0);
+    CGContextFillRect(c, face);
+    if (state & ODS_SELECTED) {
+        _cr_set_colour(c, theme->windowForeground, 0.12);
+        CGContextFillRect(c, face);
+    }
+    _cr_set_colour(c, theme->windowForeground, 0.25);
+    CGContextSetLineWidth(c, 1);
+    CGContextStrokeRect(c, face);
+    if (image) {
+        NSSize picture = _cr_image_points(image, 16);
+        _cr_draw_image(c, image, CGRectMake(floor((w - picture.width) / 2), floor((h - picture.height) / 2),
+                                            picture.width, picture.height));
+    } else if (label.length) {
+        _cr_draw_title(self, c, label, CGRectMake(0, 0, w, h),
+                       on ? theme->accentForeground : theme->viewForeground);
+    }
+    if ((state & ODS_FOCUS) && !(state & ODS_NOFOCUSRECT)) {
+        _cr_set_colour(c, on ? theme->accentForeground : theme->accentBackground, 1.0);
+        CGContextStrokeRect(c, CGRectInset(face, 2, 2));
+    }
+}
+
+@end
+
+@implementation _CRWin32Segmented
+
+/* (the segments take the focus, not the control around them) */
+- (BOOL)isTabStop {
+    return NO;
+}
+
+- (void)measureVertical:(BOOL)vertical forSize:(int)forSize minimum:(int *)minimum natural:(int *)natural {
+    (void)forSize;
+    CGFloat total = 0;
+    for (_CRWin32Segment *s in children) total += [s naturalWidth];
+    *minimum = *natural = vertical ? 24 : (int)ceil(total);
+}
+
+/* Each segment as wide as it needs; room to spare is shared by those without a width of their own */
+- (void)layoutNativeChildren {
+    CGFloat total = 0;
+    int automatic = 0;
+    for (_CRWin32Segment *s in children) {
+        total += [s naturalWidth];
+        if (s->wanted <= 0) automatic++;
+    }
+    CGFloat spare = width > total && automatic ? (width - total) / automatic : 0;
+    CGFloat at = 0;
+    for (_CRWin32Segment *s in children) {
+        CGFloat w = [s naturalWidth] + (s->wanted <= 0 ? spare : 0);
+        s->x = (int)(at + 0.5);
+        s->width = (int)(at + w + 0.5) - s->x;
+        s->y = 0;
+        s->height = height;
+        at += w;
+    }
+}
+
+@end
+
+static _CRWin32Segmented *_cr_segmented(CRViewPeer peer) {
+    return (_CRWin32Segmented *)_cr_win32_view(peer);
+}
+
+static _CRWin32Segment *_cr_segment(CRViewPeer peer, NSInteger segment) {
+    _CRWin32Segmented *s = _cr_segmented(peer);
+    if (segment < 0 || (NSUInteger)segment >= s->children.count) return nil;
+    return (_CRWin32Segment *)s->children[(NSUInteger)segment];
+}
+
+static void _cr_segment_apply_enabled(_CRWin32Segment *s) {
+    s->enabled = s->segmentEnabled && s->group->enabled;
+    EnableWindow(s->hwnd, s->enabled);
+    _cr_win32_native_redraw(s);
+}
+
+CRViewPeer _crb_segmented_create(void) {
+    return _cr_retain_peer([[_CRWin32Segmented alloc] init], NULL);
+}
+
+void _crb_segmented_set_count(CRViewPeer peer, NSSegmentedControl *control, NSInteger count, BOOL selectOne) {
+    _CRWin32Segmented *group = _cr_segmented(peer);
+    group->control = (__bridge void *)control;
+    group->selectOne = selectOne;
+    for (_CRWin32View *old in group->children) {
+        [(_CRWin32Segment *)old parkNative];
+        old->parent = nil;
+    }
+    [group->children removeAllObjects];
+    for (NSInteger i = 0; i < count; i++) {
+        _CRWin32Segment *s = [[_CRWin32Segment alloc] init];
+        s->group = group;
+        s->index = i;
+        s->segmentEnabled = YES;
+        s->ownerDrawn = YES;
+        s->fontFamily = group->fontFamily;
+        s->fontSize = group->fontSize;
+        s->fontBold = group->fontBold;
+        _cr_win32_native_create(s, L"BUTTON", BS_OWNERDRAW | WS_TABSTOP, 0);
+        s->parent = group;
+        [group->children addObject:s];
+        _cr_segment_apply_enabled(s);
+    }
+    _cr_win32_control_changed(group);
+}
+
+void _crb_segmented_release(CRViewPeer peer, void *control) {
+    if (_cr_segmented(peer)->control == control) _cr_segmented(peer)->control = NULL;
+}
+
+void _crb_segment_set_label(CRViewPeer peer, NSInteger segment, NSString *label) {
+    _CRWin32Segment *s = _cr_segment(peer, segment);
+    if (!s) return;
+    s->label = [label copy];
+    s->image = nil;
+    _cr_set_button_text(s->hwnd, label);
+    _cr_win32_native_redraw(s);
+    _cr_win32_control_changed(s);
+}
+
+BOOL _crb_segment_is_on(CRViewPeer peer, NSInteger segment) {
+    _CRWin32Segment *s = _cr_segment(peer, segment);
+    return s && s->on;
+}
+
+void _crb_segment_set_on(CRViewPeer peer, NSInteger segment, BOOL on) {
+    [_cr_segment(peer, segment) setOn:on];
+}
+
+void _crb_segmented_keep_one(CRViewPeer peer, NSInteger segment) {
+    [_cr_segment(peer, segment) setOn:YES];
+    _crb_segmented_turn_off_others(peer, segment);
+}
+
+void _crb_segmented_turn_off_others(CRViewPeer peer, NSInteger segment) {
+    if (!_cr_segment(peer, segment)) return;
+    for (_CRWin32View *child in _cr_segmented(peer)->children) {
+        _CRWin32Segment *s = (_CRWin32Segment *)child;
+        if (s->index != segment) [s setOn:NO];
+    }
+}
+
+void _crb_segment_set_width(CRViewPeer peer, NSInteger segment, CGFloat width) {
+    _CRWin32Segment *s = _cr_segment(peer, segment);
+    if (!s) return;
+    s->wanted = width > 0 ? width : 0;
+    _cr_win32_control_changed(s);
+}
+
+void _crb_segment_set_tooltip(CRViewPeer peer, NSInteger segment, NSString *toolTip) {
+    _CRWin32Segment *s = _cr_segment(peer, segment);
+    if (!s) return;
+    if (s->tooltip) DestroyWindow(s->tooltip);
+    s->tooltip = NULL;
+    if (!toolTip.length) return;
+    s->tooltip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL, WS_POPUP | TTS_ALWAYSTIP, 0, 0, 0, 0, NULL,
+                                 NULL, GetModuleHandleW(NULL), NULL);
+    if (!s->tooltip) return;
+    WCHAR *text = _cr_win32_wstring(toolTip);
+    TTTOOLINFOW tool = { 0 };
+    tool.cbSize = TTTOOLINFOW_V2_SIZE;
+    tool.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+    tool.hwnd = s->hwnd;
+    tool.uId = (UINT_PTR)s->hwnd;
+    tool.lpszText = text;
+    SendMessageW(s->tooltip, TTM_ADDTOOLW, 0, (LPARAM)&tool); /* the text is copied */
+    free(text);
+}
+
+BOOL _crb_segment_set_image(CRViewPeer peer, NSInteger segment, NSImage *image, NSString *label) {
+    _CRWin32Segment *s = _cr_segment(peer, segment);
+    if (!s) return NO;
+    s->image = image;
+    s->label = [label copy];
+    _cr_set_button_text(s->hwnd, label);
+    _cr_win32_native_redraw(s);
+    _cr_win32_control_changed(s);
+    return YES;
+}
+
+/* The pictures are drawn each time the segment is */
+void _crb_segmented_refresh_images(CRViewPeer peer) {
+    for (_CRWin32View *child in _cr_segmented(peer)->children) _cr_win32_native_redraw((_CRWin32Control *)child);
+}
+
+void _crb_segment_set_enabled(CRViewPeer peer, NSInteger segment, BOOL enabled) {
+    _CRWin32Segment *s = _cr_segment(peer, segment);
+    if (!s) return;
+    s->segmentEnabled = enabled;
+    _cr_segment_apply_enabled(s);
+}
+
+/* --- Color well: a button showing the colour, which the system's dialog changes --- */
+
+@interface _CRWin32ColorWell : _CRWin32ButtonBase {
+@public
+    double r, g, b, a;
+}
+@end
+
+@implementation _CRWin32ColorWell
+
+- (void)click {
+    static COLORREF custom[16];
+    NSColorWell *well = view ? (__bridge NSColorWell *)view : nil; /* kept while the dialog is open */
+    CHOOSECOLORW choose = { 0 };
+    choose.lStructSize = sizeof(choose);
+    choose.hwndOwner = GetAncestor(hwnd, GA_ROOT);
+    if (!IsWindowVisible(choose.hwndOwner)) choose.hwndOwner = NULL;
+    choose.rgbResult = RGB((int)(r * 255 + 0.5), (int)(g * 255 + 0.5), (int)(b * 255 + 0.5));
+    choose.lpCustColors = custom;
+    choose.Flags = CC_RGBINIT | CC_FULLOPEN;
+    if (!ChooseColorW(&choose)) return;
+    r = GetRValue(choose.rgbResult) / 255.0;
+    g = GetGValue(choose.rgbResult) / 255.0;
+    b = GetBValue(choose.rgbResult) / 255.0;
+    _cr_win32_native_redraw(self);
+    [well _peerColorChanged];
+}
+
+- (void)measureVertical:(BOOL)vertical forSize:(int)forSize minimum:(int *)minimum natural:(int *)natural {
+    (void)forSize;
+    *minimum = *natural = vertical ? 24 : 44;
+}
+
+- (void)paintFace:(CGContextRef)c width:(CGFloat)w height:(CGFloat)h state:(UINT)state {
+    const CRTheme *theme = _crb_theme();
+    CGRect face = CGRectMake(0.5, 0.5, w - 1, h - 1);
+    _cr_rounded_path(c, face, 4);
+    _cr_set_colour(c, theme->viewBackground, 1.0);
+    CGContextFillPath(c);
+    _cr_rounded_path(c, face, 4);
+    _cr_set_colour(c, theme->windowForeground, (state & ODS_SELECTED) ? 0.5 : 0.25);
+    CGContextSetLineWidth(c, 1);
+    CGContextStrokePath(c);
+    CGContextSetRGBFillColor(c, r, g, b, a);
+    CGContextFillRect(c, CGRectInset(face, 4, 4));
+}
+
+@end
+
+CRViewPeer _crb_color_well_create(void *well) {
+    _CRWin32ColorWell *w = [[_CRWin32ColorWell alloc] init];
+    w->a = 1;
+    w->ownerDrawn = YES;
+    _cr_win32_native_create(w, L"BUTTON", BS_OWNERDRAW | WS_TABSTOP, 0);
+    return _cr_retain_peer(w, well);
+}
+
+void _crb_color_well_set_color(CRViewPeer peer, CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha) {
+    _CRWin32ColorWell *w = (_CRWin32ColorWell *)_cr_win32_view(peer);
+    w->r = red;
+    w->g = green;
+    w->b = blue;
+    w->a = alpha;
+    _cr_win32_native_redraw(w);
+}
+
+BOOL _crb_color_well_color(CRViewPeer peer, CGFloat *red, CGFloat *green, CGFloat *blue, CGFloat *alpha) {
+    _CRWin32ColorWell *w = (_CRWin32ColorWell *)_cr_win32_view(peer);
+    *red = w->r;
+    *green = w->g;
+    *blue = w->b;
+    *alpha = w->a;
+    return YES;
+}
+
+/* --- Spinner: an arc which turns while it runs, nothing otherwise --- */
+
+@class _CRWin32Spinner;
+static __unsafe_unretained _CRWin32Spinner *g_spinners; /* those which run */
+
+@interface _CRWin32Spinner : _CRWin32Control {
+@public
+    UINT_PTR timer;
+    int phase;
+    __unsafe_unretained _CRWin32Spinner *nextRunning;
+}
+@end
+
+static void CALLBACK _cr_spinner_tick(HWND hwnd, UINT message, UINT_PTR timer, DWORD time) {
+    (void)hwnd;
+    (void)message;
+    (void)time;
+    for (_CRWin32Spinner *s = g_spinners; s; s = s->nextRunning) {
+        if (s->timer != timer) continue;
+        s->phase = (s->phase + 1) % 24;
+        _CRWin32Window *w = _cr_win32_view_window(s);
+        if (w && w->hwnd && s->visible) InvalidateRect(w->hwnd, NULL, FALSE);
+        return;
+    }
+    KillTimer(NULL, timer);
+}
+
+@implementation _CRWin32Spinner
+
+- (void)dealloc {
+    [self stop];
+}
+
+- (void)start {
+    if (timer) return;
+    timer = SetTimer(NULL, 0, 40, _cr_spinner_tick);
+    if (!timer) return;
+    nextRunning = g_spinners;
+    g_spinners = self;
+    _cr_win32_control_changed(self);
+}
+
+- (void)stop {
+    if (!timer) return;
+    KillTimer(NULL, timer);
+    timer = 0;
+    if (g_spinners == self) {
+        g_spinners = nextRunning;
+    } else {
+        for (_CRWin32Spinner *s = g_spinners; s; s = s->nextRunning) {
+            if (s->nextRunning == self) {
+                s->nextRunning = nextRunning;
+                break;
+            }
+        }
+    }
+    nextRunning = nil;
+    _cr_win32_control_changed(self);
+}
+
+- (BOOL)isTabStop {
+    return NO;
+}
+
+- (void)measureVertical:(BOOL)vertical forSize:(int)forSize minimum:(int *)minimum natural:(int *)natural {
+    (void)vertical;
+    (void)forSize;
+    *minimum = *natural = 32;
+}
+
+- (void)paintInContext:(CGContextRef)c {
+    if (!timer) return;
+    CGFloat side = width < height ? width : height;
+    CGFloat line = side / 10 < 2 ? 2 : side / 10;
+    CGFloat radius = side / 2 - line;
+    if (radius <= 0) return;
+    double start = phase * M_PI / 12;
+    CGContextSetLineWidth(c, line);
+    CGContextSetLineCap(c, kCGLineCapRound);
+    _cr_set_colour(c, _crb_theme()->windowForeground, 0.15);
+    CGContextBeginPath(c);
+    CGContextAddArc(c, width / 2.0, height / 2.0, radius, 0, 2 * M_PI, 0);
+    CGContextStrokePath(c);
+    _cr_set_colour(c, _crb_theme()->accentBackground, 1.0);
+    CGContextBeginPath(c);
+    CGContextAddArc(c, width / 2.0, height / 2.0, radius, start, start + M_PI_2, 0);
+    CGContextStrokePath(c);
+}
+
+@end
+
+CRViewPeer _crb_spinner_create(void) {
+    _CRWin32Spinner *s = [[_CRWin32Spinner alloc] init];
+    s->visible = NO;
+    return _cr_retain_peer(s, NULL);
+}
+
+void _crb_spinner_set_visible(CRViewPeer peer, BOOL visible) {
+    _crb_view_set_visible(peer, visible);
+}
+
+void _crb_spinner_set_running(CRViewPeer peer, BOOL running) {
+    _CRWin32Spinner *s = (_CRWin32Spinner *)_cr_win32_view(peer);
+    if (running) [s start];
+    else [s stop];
+}
+
+/* --- Box: a separator line --- */
+
+@interface _CRWin32Separator : _CRWin32Control
+@end
+
+@implementation _CRWin32Separator
+
+- (BOOL)isTabStop {
+    return NO;
+}
+
+- (void)measureVertical:(BOOL)vertical forSize:(int)forSize minimum:(int *)minimum natural:(int *)natural {
+    (void)vertical;
+    (void)forSize;
+    *minimum = *natural = 1;
+}
+
+- (void)paintInContext:(CGContextRef)c {
+    _cr_set_colour(c, _crb_theme()->windowForeground, 0.18);
+    if (width >= height) CGContextFillRect(c, CGRectMake(0, height / 2, width, 1));
+    else CGContextFillRect(c, CGRectMake(width / 2, 0, 1, height));
+}
+
+@end
+
+CRViewPeer _crb_separator_create(void) {
+    return _cr_retain_peer([[_CRWin32Separator alloc] init], NULL);
+}
+
+void _crb_box_replace_peer(CRViewPeer oldPeer, CRViewPeer newPeer, NSView *view, CRViewPeer parent, BOOL hidden,
+                           int width, int height) {
+    _crb_view_adopt(newPeer, (__bridge void *)view);
+    _crb_view_set_size_request(newPeer, width > 0 ? width : -1, height > 0 ? height : -1);
+    _crb_view_set_visible(newPeer, !hidden);
+    _crb_view_remove_from_parent(oldPeer);
+    if (parent) _crb_view_add_child(parent, newPeer);
+    _crb_view_release(oldPeer, (__bridge void *)view);
+}
+
+/* --- Image view --- */
+
+@interface _CRWin32ImageView : _CRWin32Control
+@end
+
+@implementation _CRWin32ImageView
+
+- (BOOL)isTabStop {
+    return NO;
+}
+
+- (void)measureVertical:(BOOL)vertical forSize:(int)forSize minimum:(int *)minimum natural:(int *)natural {
+    (void)vertical;
+    (void)forSize;
+    *minimum = *natural = 0;
+}
+
+- (void)paintInContext:(CGContextRef)c {
+    if (view) [(__bridge NSImageView *)view _drawInContext:c width:width height:height];
+}
+
+@end
+
+CRViewPeer _crb_image_view_create(NSView *view) {
+    return _cr_retain_peer([[_CRWin32ImageView alloc] init], (__bridge void *)view);
+}
+
+/* --- Any control --- */
+
+void _crb_control_set_enabled(CRViewPeer peer, BOOL enabled) {
+    _CRWin32Control *c = _cr_control(peer);
+    if (!c) return;
+    c->enabled = enabled;
+    if (!enabled) {
+        /* a disabled window keeps the keyboard, which then goes nowhere */
+        _CRWin32Window *w = _cr_win32_view_window(c);
+        if (w && w->focus && _crb_view_contains(peer, (__bridge CRViewPeer)w->focus)) {
+            _cr_win32_window_set_focus(w, nil);
+        }
+    }
+    if (c->hwnd) EnableWindow(c->hwnd, enabled);
+    for (_CRWin32View *child in c->children) {
+        if ([child isKindOfClass:[_CRWin32Segment class]]) _cr_segment_apply_enabled((_CRWin32Segment *)child);
+    }
+    _cr_win32_native_redraw(c);
+    _crb_view_invalidate(peer);
+}
+
+static void _cr_apply_font(_CRWin32Control *c, NSFont *font) {
+    NSString *family = font.fontName;
+    c->fontFamily = family.length && ![family isEqualToString:_crb_system_font_family()] ? [family copy] : nil;
+    c->fontSize = font && font.pointSize > 0 ? font.pointSize : 13.0;
+    c->fontBold = font.isBold;
+    c->fontScale = 0; /* the font of the native control is made anew */
+    _cr_win32_native_apply_font(c, _cr_win32_peer_scale(c));
+    for (_CRWin32View *child in c->children) {
+        if ([child isKindOfClass:[_CRWin32Control class]]) _cr_apply_font((_CRWin32Control *)child, font);
+    }
+}
+
+void _crb_control_set_font(CRViewPeer peer, NSFont *font) {
+    if (!peer) return;
+    _CRWin32Control *c = _cr_control(peer);
+    if (!c) return;
+    _cr_apply_font(c, font);
+    _cr_win32_control_changed(c);
+}
+
+#endif /* _WIN32 */

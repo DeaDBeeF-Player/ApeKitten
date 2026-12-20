@@ -121,12 +121,16 @@ ApeKitten/
                           contexts), CRTextGDIPlus.cpp (text), CRThemeSystem.cpp (colours, dark mode, font); over it
                           CRCoreGraphics.m, CRImage.m, CRText.m, CRTheme.m. CRApp.m (event loop), CRWindow.m,
                           CRView.m (windowless views), CRInput.m, CREvents.m, CRAlert.m (task dialog), with the
-                          internal header _cr_win32_ui.h; CRStubs.m (controls, containers, menus, tables, panels:
-                          not implemented); app.manifest and app.rc, linked into every program
+                          internal header _cr_win32_ui.h; the controls: CRNative.m (native child windows: hosting,
+                          clipping, their background, fonts, messages), CRControl.m (buttons, popup, slider,
+                          segmented, color well, spinner, separator, image view), CRTextField.m (labels and entries),
+                          with _cr_win32_control.h; CRStubs.m (containers, menus, tables, panels: not implemented);
+                          app.manifest and app.rc, linked into every program
 examples/                 hello-alert, sine-wave, image-loader, kitchen-sink
 tests/                    the suites (test_*.m, test_pdficon.c), gtk_test_helpers.h, gtk3_expected_failures.txt; for
                           Windows test_main_win32.m, test_win32_drawing.m, test_win32_window.m (windows, views, input,
-                          alerts), test_win32_samples.m (runs the built samples), win32/cairo.h (pixel access for shared
+                          alerts), test_win32_controls.m, test_win32_samples.m (runs the built samples),
+                          win32/cairo.h (pixel access for shared
                           tests), win32/test_png.h and win32/capture_window.c (screenshots)
 scripts/                  bootstrap-ubuntu.sh, xvfb-wm.sh (openbox display), test-hidpi.sh
 docker/                   Dockerfile, dev.sh (container), test.sh (both backends)

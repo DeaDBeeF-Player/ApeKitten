@@ -254,6 +254,37 @@ static BOOL _cr_key_down(_CRWin32Window *w, WPARAM wparam, LPARAM lparam) {
     return used;
 }
 
+BOOL _cr_win32_control_key(_CRWin32Window *w, WPARAM wparam, LPARAM lparam, BOOL editing) {
+    if (!w->nsWindow || !w->root) return NO;
+    NSWindow *window = (__bridge NSWindow *)w->nsWindow; /* kept alive while the key is handled */
+    (void)window;
+    if (!editing) return _cr_key_down(w, wparam, lparam);
+    /* The characters stay in the queue for the control: only keys with a name, and those with Control or Alt, are
+       the window's to take. AltGr types. */
+    NSEventModifierFlags flags = _cr_win32_modifiers();
+    CRKey key = _cr_win32_named_key(wparam, lparam);
+    if (!key) {
+        BOOL altGr = GetKeyState(VK_RMENU) < 0 && GetKeyState(VK_LCONTROL) < 0 && GetKeyState(VK_RCONTROL) >= 0;
+        if (altGr || !(flags & (NSEventModifierFlagControl | NSEventModifierFlagOption))) return NO;
+        key = _cr_win32_key_char(wparam, lparam);
+    }
+    if (!key || _CRKeyModifierFlag(key)) return NO;
+    unsigned keycode = (unsigned)(HIWORD(lparam) & 0x1ff);
+    CRViewPeer focus = (__bridge CRViewPeer)w->focus;
+    BOOL used = _CRWindowKeyPressed(window, focus, key, keycode, flags);
+    if (!used && (key == CRKeyTab || key == CRKeyBackTab) &&
+        !(flags & (NSEventModifierFlagControl | NSEventModifierFlagOption)) && w->nsWindow) {
+        _crb_window_move_focus((__bridge CRWindowPeer)w, key == CRKeyTab);
+        used = YES;
+    }
+    if (used && w->hwnd) {
+        MSG msg;
+        PeekMessageW(&msg, w->hwnd, WM_CHAR, WM_CHAR, PM_REMOVE);
+        PeekMessageW(&msg, w->hwnd, WM_SYSCHAR, WM_SYSCHAR, PM_REMOVE);
+    }
+    return used;
+}
+
 static void _cr_key_up(_CRWin32Window *w, WPARAM wparam, LPARAM lparam) {
     NSWindow *window = (__bridge NSWindow *)w->nsWindow;
     unsigned keycode = (unsigned)(HIWORD(lparam) & 0x1ff);

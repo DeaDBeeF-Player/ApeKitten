@@ -94,6 +94,8 @@ struct _CRTextLayout *_cr_gp_text_create(struct CGContext *context, const char *
                                          double size, int bold, int alignment, double max_width);
 void _cr_gp_text_size(struct _CRTextLayout *layout, double *width, double *height);
 long _cr_gp_text_line_count(struct _CRTextLayout *layout);
+/* The height of a line and how far below its top the baseline is, in points */
+void _cr_gp_font_metrics(const char *family, double size, int bold, double *line_height, double *ascent);
 void _cr_gp_text_draw(struct _CRTextLayout *layout, struct CGContext *c, const double rgba[4]);
 void _cr_gp_text_release(struct _CRTextLayout *layout);
 void _cr_gp_font_families(void (*add)(const char *name, void *data), void *data);

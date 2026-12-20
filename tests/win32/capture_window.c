@@ -4,8 +4,9 @@
  */
 
 /*
- * A DLL for the sample tests. Loaded into a sample program, it writes a picture of that program's dialog (the client
- * area, from its window DC) next to itself as <dll>.raw: width and height (32 bits each), then BGRA rows, top first.
+ * A DLL for the sample tests. Loaded into a sample program, it writes a picture of that program's dialog or window
+ * (the client area with its controls, from its window DC) next to itself as <dll>.raw: width and height (32 bits
+ * each), then BGRA rows, top first.
  * It has to run inside the program: under Wine a process reads only black from another process's window.
  */
 #ifdef _WIN32
@@ -21,7 +22,8 @@ static BOOL CALLBACK find_dialog(HWND hwnd, LPARAM lparam) {
     WCHAR name[32] = { 0 };
     GetWindowThreadProcessId(hwnd, &process);
     GetClassNameW(hwnd, name, 32);
-    if (process == GetCurrentProcessId() && IsWindowVisible(hwnd) && wcscmp(name, L"#32770") == 0) {
+    if (process == GetCurrentProcessId() && IsWindowVisible(hwnd) &&
+        (wcscmp(name, L"#32770") == 0 || wcscmp(name, L"ApeKittenWindow") == 0)) {
         *(HWND *)lparam = hwnd;
         return FALSE;
     }
