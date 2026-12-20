@@ -447,7 +447,7 @@ NSRunLoopMode const NSRunLoopCommonModes = @"NSRunLoopCommonModes";
 
 @end
 
-/* --- NSURLRequest & NSHTTPURLResponse --- */
+/* --- NSURLRequest (NSHTTPURLResponse is in NSFoundationNet.m) --- */
 
 @implementation NSURLRequest {
 @protected
@@ -479,12 +479,5 @@ NSRunLoopMode const NSRunLoopCommonModes = @"NSRunLoopCommonModes";
 - (void)setHTTPMethod:(NSString *)HTTPMethod {
     _HTTPMethod = HTTPMethod ? [HTTPMethod copy] : @"GET";
 }
-
-@end
-
-@implementation NSHTTPURLResponse
-
-- (NSInteger)statusCode { return 200; }
-- (NSDictionary *)allHeaderFields { return @{}; }
 
 @end

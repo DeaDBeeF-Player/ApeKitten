@@ -203,52 +203,117 @@ char _CRPlatformPathListSeparator(void) {
 
 /* --- HTTP (WinHTTP, synchronous; redirects are followed by default) --- */
 
-long _CRPlatformHTTPGet(const char *url, int (*cancelled)(void *context), void *context, unsigned char **data,
-                        size_t *length) {
-    *data = NULL;
-    *length = 0;
+static long _cr_url_error(DWORD error) {
+    switch (error) {
+    case ERROR_CANCELLED: return _CR_URL_ERROR_CANCELLED;
+    case ERROR_WINHTTP_INVALID_URL: return _CR_URL_ERROR_BAD_URL;
+    case ERROR_WINHTTP_UNRECOGNIZED_SCHEME: return _CR_URL_ERROR_UNSUPPORTED_URL;
+    case ERROR_WINHTTP_TIMEOUT: return _CR_URL_ERROR_TIMED_OUT;
+    case ERROR_WINHTTP_NAME_NOT_RESOLVED: return _CR_URL_ERROR_CANNOT_FIND_HOST;
+    case ERROR_WINHTTP_CANNOT_CONNECT: return _CR_URL_ERROR_CANNOT_CONNECT;
+    case ERROR_WINHTTP_CONNECTION_ERROR: return _CR_URL_ERROR_CONNECTION_LOST;
+    case ERROR_WINHTTP_REDIRECT_FAILED: return _CR_URL_ERROR_TOO_MANY_REDIRECTS;
+    case ERROR_WINHTTP_INVALID_SERVER_RESPONSE: return _CR_URL_ERROR_BAD_SERVER_RESPONSE;
+    case ERROR_WINHTTP_SECURE_FAILURE: return _CR_URL_ERROR_SECURE_CONNECTION;
+    default: return _CR_URL_ERROR_UNKNOWN;
+    }
+}
+
+/* A response header as a string, to be freed; NULL if there is none */
+static wchar_t *_cr_header(HINTERNET request, DWORD query) {
+    DWORD size = 0;
+    WinHttpQueryHeaders(request, query, WINHTTP_HEADER_NAME_BY_INDEX, NULL, &size, WINHTTP_NO_HEADER_INDEX);
+    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || size == 0) return NULL;
+    wchar_t *value = calloc(1, size + sizeof(wchar_t));
+    if (value
+        && !WinHttpQueryHeaders(request, query, WINHTTP_HEADER_NAME_BY_INDEX, value, &size, WINHTTP_NO_HEADER_INDEX)) {
+        free(value);
+        return NULL;
+    }
+    return value;
+}
+
+/* The address which answered, after the redirects; to be freed */
+static char *_cr_effective_url(HINTERNET request) {
+    DWORD size = 0;
+    WinHttpQueryOption(request, WINHTTP_OPTION_URL, NULL, &size);
+    if (size == 0) return NULL;
+    wchar_t *url = calloc(1, size + sizeof(wchar_t));
+    char *result = NULL;
+    if (url && WinHttpQueryOption(request, WINHTTP_OPTION_URL, url, &size)) {
+        int n = WideCharToMultiByte(CP_UTF8, 0, url, -1, NULL, 0, NULL, NULL);
+        result = n > 0 ? malloc((size_t)n) : NULL;
+        if (result) WideCharToMultiByte(CP_UTF8, 0, url, -1, result, n, NULL, NULL);
+    }
+    free(url);
+    return result;
+}
+
+long _CRPlatformHTTPGet(const char *url, int (*cancelled)(void *context), void *context, _CRHTTPResponse *response) {
+    memset(response, 0, sizeof(*response));
     long error = 0;
     HINTERNET session = NULL, connection = NULL, request = NULL;
     unsigned char *body = NULL;
     size_t used = 0, capacity = 0;
-    wchar_t *host = NULL;
+    wchar_t *host = NULL, *object = NULL, *headers = NULL, *contentLength = NULL;
 
     wchar_t *wurl = _cr_wide(url);
-    if (!wurl) return ERROR_WINHTTP_INVALID_URL;
+    if (!wurl) return _CR_URL_ERROR_BAD_URL;
     URL_COMPONENTS parts;
     memset(&parts, 0, sizeof(parts));
     parts.dwStructSize = sizeof(parts);
     parts.dwHostNameLength = (DWORD)-1;
     parts.dwUrlPathLength = (DWORD)-1;
     parts.dwExtraInfoLength = (DWORD)-1;
-    if (!WinHttpCrackUrl(wurl, 0, 0, &parts)) goto failed;
+    if (!WinHttpCrackUrl(wurl, 0, 0, &parts) || parts.dwHostNameLength == 0) {
+        error = _CR_URL_ERROR_BAD_URL;
+        goto done;
+    }
 
     host = calloc((size_t)parts.dwHostNameLength + 1, sizeof(wchar_t));
-    if (!host) {
-        error = ERROR_OUTOFMEMORY;
+    /* the path and the query, which follow each other in the URL; "/" without a path. The fragment stays here. */
+    size_t tail = (size_t)parts.dwUrlPathLength + parts.dwExtraInfoLength;
+    object = calloc(tail + 2, sizeof(wchar_t));
+    if (!host || !object) {
+        error = _CR_URL_ERROR_UNKNOWN;
         goto done;
     }
     memcpy(host, parts.lpszHostName, parts.dwHostNameLength * sizeof(wchar_t));
+    size_t slash = parts.dwUrlPathLength ? 0 : 1;
+    if (slash) object[0] = L'/';
+    if (tail) {
+        const wchar_t *from = parts.dwUrlPathLength ? parts.lpszUrlPath : parts.lpszExtraInfo;
+        memcpy(object + slash, from, tail * sizeof(wchar_t));
+    }
+    wchar_t *fragment = wcschr(object, L'#');
+    if (fragment) *fragment = 0;
 
     session = WinHttpOpen(L"ApeKitten-NSURLSession/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
                           WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session) goto failed;
-    WinHttpSetTimeouts(session, 30000, 30000, 30000, 30000);
+    /* resolve, connect, send, receive. Connecting is left to the limit of TCP (0): with a limit of its own wine reports
+       a refused connection only when that is over. */
+    WinHttpSetTimeouts(session, 30000, 0, 30000, 30000);
     connection = WinHttpConnect(session, host, parts.nPort, 0);
     if (!connection) goto failed;
-    /* the path and the query follow each other in the URL */
-    request = WinHttpOpenRequest(connection, L"GET", parts.dwUrlPathLength ? parts.lpszUrlPath : L"/", NULL,
-                                 WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+    request = WinHttpOpenRequest(connection, L"GET", object, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                                  parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0);
     if (!request) goto failed;
+    DWORD redirects = _CR_HTTP_MAX_REDIRECTS;
+    WinHttpSetOption(request, WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS, &redirects, sizeof(redirects));
     if (!WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0)
         || !WinHttpReceiveResponse(request, NULL)) {
+        goto failed;
+    }
+    DWORD status = 0, statusSize = sizeof(status);
+    if (!WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                             WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize, WINHTTP_NO_HEADER_INDEX)) {
         goto failed;
     }
 
     for (;;) {
         if (cancelled(context)) {
-            error = ERROR_CANCELLED;
+            error = _CR_URL_ERROR_CANCELLED;
             goto done;
         }
         DWORD available = 0;
@@ -259,7 +324,7 @@ long _CRPlatformHTTPGet(const char *url, int (*cancelled)(void *context), void *
             while (grown < used + available) grown *= 2;
             unsigned char *next = realloc(body, grown);
             if (!next) {
-                error = ERROR_OUTOFMEMORY;
+                error = _CR_URL_ERROR_UNKNOWN;
                 goto done;
             }
             body = next;
@@ -269,17 +334,33 @@ long _CRPlatformHTTPGet(const char *url, int (*cancelled)(void *context), void *
         if (!WinHttpReadData(request, body + used, available, &read)) goto failed;
         used += read;
     }
-    *data = body;
-    *length = used;
+    /* a connection which is closed too early ends the data without an error */
+    contentLength = _cr_header(request, WINHTTP_QUERY_CONTENT_LENGTH);
+    if (contentLength && status != 204 && status != 304 && used < _wcstoui64(contentLength, NULL, 10)) {
+        error = _CR_URL_ERROR_CONNECTION_LOST;
+        goto done;
+    }
+    headers = _cr_header(request, WINHTTP_QUERY_RAW_HEADERS_CRLF);
+    if (headers) {
+        int n = WideCharToMultiByte(CP_UTF8, 0, headers, -1, NULL, 0, NULL, NULL);
+        response->headers = n > 0 ? malloc((size_t)n) : NULL;
+        if (response->headers) WideCharToMultiByte(CP_UTF8, 0, headers, -1, response->headers, n, NULL, NULL);
+    }
+    response->url = _cr_effective_url(request);
+    response->status = (long)status;
+    response->body = body;
+    response->length = used;
     body = NULL;
     goto done;
 
 failed:
-    error = (long)GetLastError();
-    if (!error) error = -1;
+    error = _cr_url_error(GetLastError());
 done:
     free(body);
     free(host);
+    free(object);
+    free(headers);
+    free(contentLength);
     free(wurl);
     if (request) WinHttpCloseHandle(request);
     if (connection) WinHttpCloseHandle(connection);

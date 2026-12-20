@@ -15,6 +15,24 @@ NS_ASSUME_NONNULL_BEGIN
 
 @class NSURLRequest;
 
+/* The errors of a task, in NSURLErrorDomain (Apple: NSURLError.h) */
+extern NSString *const NSURLErrorDomain;
+enum {
+    NSURLErrorUnknown = -1,
+    NSURLErrorCancelled = -999,
+    NSURLErrorBadURL = -1000,
+    NSURLErrorTimedOut = -1001,
+    NSURLErrorUnsupportedURL = -1002,
+    NSURLErrorCannotFindHost = -1003,
+    NSURLErrorCannotConnectToHost = -1004,
+    NSURLErrorNetworkConnectionLost = -1005,
+    NSURLErrorHTTPTooManyRedirects = -1007,
+    NSURLErrorBadServerResponse = -1011,
+    NSURLErrorFileDoesNotExist = -1100,
+    NSURLErrorSecureConnectionFailed = -1200,
+    NSURLErrorServerCertificateUntrusted = -1202,
+};
+
 NS_SWIFT_NAME(URLResponse)
 @interface NSURLResponse : NSObject
 @property (nullable, readonly, strong) NSURL *URL;

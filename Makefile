@@ -236,6 +236,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_layout_fixes.o \
 	$(BUILD_DIR)/test_view_order.o \
 	$(BUILD_DIR)/test_app_modal.o \
+	$(BUILD_DIR)/test_url_session.o \
 	$(BUILD_DIR)/test_click_focus.o \
 	$(BUILD_DIR)/test_toolbar_toggle.o \
 	$(BUILD_DIR)/test_escape_key.o \
@@ -712,6 +713,9 @@ $(BUILD_DIR)/test_dispatch.o: tests/test_dispatch.m tests/test_harness.h | $(BUI
 
 $(BUILD_DIR)/test_appkit.o: tests/test_appkit.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_url_session.o: tests/test_url_session.m tests/test_harness.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_image_drawing.o: tests/test_image_drawing.m tests/test_harness.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@

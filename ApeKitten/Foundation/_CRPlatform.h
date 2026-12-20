@@ -47,10 +47,37 @@ extern char _CRPlatformPathListSeparator(void);
 
 /* --- HTTP --- */
 
-/* Fetches a URL, following redirects, with a timeout of 30 seconds; blocks, call it from a thread of its own.
-   `cancelled` is asked while the transfer runs. Returns 0 and the body in *data (to be freed; NULL when empty), or an
-   error code of the transport. */
+/* What the server answered. The pointers are to be freed. */
+typedef struct {
+    unsigned char *body; /* NULL when empty */
+    size_t length;
+    long status;
+    char *headers; /* the lines "Name: value\r\n" of the answer (after the redirects), UTF-8 */
+    char *url;     /* the address which answered, after the redirects */
+} _CRHTTPResponse;
+
+/* The errors, with the values of NSURLError (NSURLSession.h) */
+enum {
+    _CR_URL_ERROR_UNKNOWN = -1,
+    _CR_URL_ERROR_CANCELLED = -999,
+    _CR_URL_ERROR_BAD_URL = -1000,
+    _CR_URL_ERROR_TIMED_OUT = -1001,
+    _CR_URL_ERROR_UNSUPPORTED_URL = -1002,
+    _CR_URL_ERROR_CANNOT_FIND_HOST = -1003,
+    _CR_URL_ERROR_CANNOT_CONNECT = -1004,
+    _CR_URL_ERROR_CONNECTION_LOST = -1005,
+    _CR_URL_ERROR_TOO_MANY_REDIRECTS = -1007,
+    _CR_URL_ERROR_BAD_SERVER_RESPONSE = -1011,
+    _CR_URL_ERROR_SECURE_CONNECTION = -1200,
+    _CR_URL_ERROR_UNTRUSTED_CERTIFICATE = -1202,
+};
+
+#define _CR_HTTP_MAX_REDIRECTS 20
+
+/* Fetches an http or https URL, following redirects, with a timeout of 30 seconds; blocks, call it from a thread of
+   its own. `cancelled` is asked while the transfer runs. Returns 0 and the answer in *response, whatever its status,
+   or one of the errors above (*response is then empty). */
 extern long _CRPlatformHTTPGet(const char *url, int (*cancelled)(void *context), void *context,
-                               unsigned char **data, size_t *length);
+                               _CRHTTPResponse *response);
 
 #endif /* APEKITTEN_FOUNDATION_CRPLATFORM_H */

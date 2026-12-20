@@ -155,6 +155,10 @@
     NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithURL:url
                                                              completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         (void)response;
+        /* replaced by a newer load, which has the spinner now */
+        if (error.code == NSURLErrorCancelled) {
+            return;
+        }
         NSImage *loadedImage = (!error && data) ? [[NSImage alloc] initWithData:data] : nil;
 
         dispatch_async(dispatch_get_main_queue(), ^{

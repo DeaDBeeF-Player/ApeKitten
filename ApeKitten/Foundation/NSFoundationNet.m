@@ -168,6 +168,34 @@ NSString *const NSLocalizedDescriptionKey = @"NSLocalizedDescription";
 
 /* --- NSURL --- */
 
+NSString *const NSURLErrorDomain = @"NSURLErrorDomain";
+
+static int _cr_hex(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+/* "%XX" replaced by its byte; the string as it is if that does not give UTF-8 */
+static NSString *_cr_percent_decoded(const char *s) {
+    char *out = (char *)malloc(strlen(s) + 1);
+    if (!out) return nil;
+    size_t n = 0;
+    for (const char *p = s; *p; p++) {
+        if (*p == '%' && _cr_hex(p[1]) >= 0 && _cr_hex(p[2]) >= 0 && (p[1] != '0' || p[2] != '0')) {
+            out[n++] = (char)(_cr_hex(p[1]) * 16 + _cr_hex(p[2]));
+            p += 2;
+        } else {
+            out[n++] = *p;
+        }
+    }
+    out[n] = 0;
+    NSString *result = [NSString stringWithUTF8String:out] ?: [NSString stringWithUTF8String:s];
+    free(out);
+    return result;
+}
+
 @implementation NSURL
 
 + (instancetype)URLWithString:(NSString *)URLString {
@@ -203,7 +231,7 @@ NSString *const NSLocalizedDescriptionKey = @"NSLocalizedDescription";
             }
             if ([_scheme isEqualToString:@"file"]) {
                 _fileURL = YES;
-                _path = [NSString stringWithUTF8String:colon + 3];
+                _path = _cr_percent_decoded(colon + 3);
             }
         }
     }
@@ -247,6 +275,7 @@ NSString *const NSLocalizedDescriptionKey = @"NSLocalizedDescription";
 /* --- NSURLResponse / NSURLSessionDataTask / NSURLSession (the transport is _CRPlatformHTTPGet) --- */
 
 @interface NSURLResponse ()
+@property (readwrite, copy) NSString *MIMEType;
 - (instancetype)_initWithURL:(NSURL *)url;
 @end
 
@@ -262,6 +291,69 @@ NSString *const NSLocalizedDescriptionKey = @"NSLocalizedDescription";
 
 @end
 
+@interface NSHTTPURLResponse () {
+@public
+    NSInteger _statusCode;
+    NSDictionary *_allHeaderFields;
+}
+@end
+
+@implementation NSHTTPURLResponse
+
+- (NSInteger)statusCode {
+    return _statusCode;
+}
+
+- (NSDictionary *)allHeaderFields {
+    return _allHeaderFields;
+}
+
+@end
+
+/* "Name: value" lines into a dictionary; the values of a repeated name are joined with ", " */
+static NSDictionary *_cr_header_fields(const char *lines) {
+    NSMutableDictionary *fields = [NSMutableDictionary dictionary];
+    while (lines && *lines) {
+        size_t length = strcspn(lines, "\r\n");
+        const char *colon = memchr(lines, ':', length);
+        if (colon && colon > lines) {
+            const char *from = colon + 1, *to = lines + length;
+            while (from < to && (*from == ' ' || *from == '\t')) from++;
+            while (to > from && (to[-1] == ' ' || to[-1] == '\t')) to--;
+            char *name = strndup(lines, (size_t)(colon - lines));
+            char *value = strndup(from, (size_t)(to - from));
+            NSString *key = name ? [NSString stringWithUTF8String:name] : nil;
+            NSString *text = value ? [NSString stringWithUTF8String:value] : nil;
+            free(name);
+            free(value);
+            if (key && text) {
+                for (NSString *other in [fields allKeys]) {
+                    if ([other caseInsensitiveCompare:key] == NSOrderedSame) {
+                        key = other;
+                        text = [NSString stringWithFormat:@"%@, %@", fields[other], text];
+                        break;
+                    }
+                }
+                fields[key] = text;
+            }
+        }
+        lines += length;
+        lines += strspn(lines, "\r\n");
+    }
+    return fields;
+}
+
+/* The type of a Content-Type value, without its parameters; nil without one */
+static NSString *_cr_mime_type(NSDictionary *fields) {
+    for (NSString *name in [fields allKeys]) {
+        if ([name caseInsensitiveCompare:@"Content-Type"] != NSOrderedSame) continue;
+        NSString *type = [[fields[name] componentsSeparatedByString:@";"] firstObject];
+        type = [type stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        return type.length ? [type lowercaseString] : nil;
+    }
+    return nil;
+}
+
 typedef void (^_CRSessionCompletion)(NSData *data, NSURLResponse *response, NSError *error);
 
 static int _cr_transfer_cancelled(void *context) {
@@ -272,43 +364,94 @@ static int _cr_transfer_cancelled(void *context) {
 @interface NSURLSessionDataTask () {
 @public
     NSURL *_url;
-    _CRSessionCompletion _completion;
+    _CRSessionCompletion _completion; /* for whoever sets _completed, who calls it: once */
+    atomic_int _resumed;
     atomic_int _cancelled;
+    atomic_int _completed;
 }
 - (instancetype)_initWithURL:(NSURL *)url completion:(_CRSessionCompletion)completion;
+- (void)_completeWithData:(NSData *)data response:(NSURLResponse *)response error:(NSError *)error;
 @end
+
+static NSError *_cr_url_error_with_code(NSInteger code) {
+    return [NSError errorWithDomain:NSURLErrorDomain code:code userInfo:nil];
+}
+
+static void _cr_load_file(NSURLSessionDataTask *task) {
+    NSString *path = task->_url.path;
+#ifdef _WIN32
+    /* file:///C:/... */
+    const char *s = [path UTF8String];
+    if (s && s[0] == '/' && s[1] && s[2] == ':') path = [path substringFromIndex:1];
+#endif
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    if (data) {
+        [task _completeWithData:data response:[[NSURLResponse alloc] _initWithURL:task->_url] error:nil];
+    } else {
+        [task _completeWithData:nil response:nil error:_cr_url_error_with_code(NSURLErrorFileDoesNotExist)];
+    }
+}
+
+static void _cr_load_http(NSURLSessionDataTask *task) {
+    _CRHTTPResponse answer;
+    long result = _CRPlatformHTTPGet([task->_url.absoluteString UTF8String], _cr_transfer_cancelled,
+                                     &task->_cancelled, &answer);
+    if (result != 0) {
+        [task _completeWithData:nil response:nil error:_cr_url_error_with_code((NSInteger)result)];
+        return;
+    }
+    NSURL *url = answer.url ? [NSURL URLWithString:[NSString stringWithUTF8String:answer.url]] : nil;
+    NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] _initWithURL:url ?: task->_url];
+    response->_statusCode = (NSInteger)answer.status;
+    response->_allHeaderFields = _cr_header_fields(answer.headers);
+    response.MIMEType = _cr_mime_type(response->_allHeaderFields);
+    /* an empty body is empty data, not none */
+    NSData *data = answer.length ? [NSData dataWithBytes:answer.body length:answer.length] : [NSData data];
+    free(answer.body);
+    free(answer.headers);
+    free(answer.url);
+    [task _completeWithData:data response:response error:nil];
+}
 
 static void *_cr_session_worker(void *arg) {
     @autoreleasepool {
         NSURLSessionDataTask *task = (__bridge_transfer NSURLSessionDataTask *)arg;
-        if (!task) {
-            return NULL;
-        }
-
-        NSError *error = nil;
-        NSData *data = nil;
-        NSURLResponse *response = [[NSURLResponse alloc] _initWithURL:task->_url];
-
-        if (!atomic_load(&task->_cancelled)) {
-            unsigned char *body = NULL;
-            size_t length = 0;
-            long result = _CRPlatformHTTPGet([task->_url.absoluteString UTF8String], _cr_transfer_cancelled,
-                                             &task->_cancelled, &body, &length);
-            if (result != 0) {
-                error = [NSError errorWithDomain:@"NSURLErrorDomain" code:(NSInteger)result userInfo:nil];
-            } else if (body && length > 0) {
-                data = [NSData dataWithBytes:body length:length];
-            }
-            free(body);
+        NSString *scheme = [task->_url.scheme lowercaseString];
+        if (atomic_load(&task->_cancelled)) {
+            [task _completeWithData:nil response:nil error:_cr_url_error_with_code(NSURLErrorCancelled)];
+        } else if (task->_url.isFileURL) {
+            _cr_load_file(task);
+        } else if ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"]) {
+            _cr_load_http(task);
         } else {
-            error = [NSError errorWithDomain:@"NSURLErrorDomain" code:-999 userInfo:nil];
-        }
-
-        if (task->_completion && !atomic_load(&task->_cancelled)) {
-            task->_completion(data, response, error);
+            [task _completeWithData:nil response:nil error:_cr_url_error_with_code(NSURLErrorUnsupportedURL)];
         }
     }
     return NULL;
+}
+
+/* The completion handler of a cancelled task, without waiting for the transfer to notice */
+static void *_cr_session_cancelled(void *arg) {
+    @autoreleasepool {
+        NSURLSessionDataTask *task = (__bridge_transfer NSURLSessionDataTask *)arg;
+        _CRSessionCompletion completion = task->_completion;
+        task->_completion = nil;
+        if (completion) completion(nil, nil, _cr_url_error_with_code(NSURLErrorCancelled));
+    }
+    return NULL;
+}
+
+static void _cr_start_thread(void *(*function)(void *), NSURLSessionDataTask *task) {
+    pthread_t tid;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    void *retained = (__bridge_retained void *)task;
+    if (pthread_create(&tid, &attr, function, retained) != 0) {
+        NSURLSessionDataTask *releaseOnFail = (__bridge_transfer NSURLSessionDataTask *)retained;
+        (void)releaseOnFail;
+    }
+    pthread_attr_destroy(&attr);
 }
 
 @implementation NSURLSessionDataTask
@@ -318,26 +461,28 @@ static void *_cr_session_worker(void *arg) {
     if (self) {
         _url = url;
         _completion = [completion copy];
+        atomic_init(&_resumed, 0);
         atomic_init(&_cancelled, 0);
+        atomic_init(&_completed, 0);
     }
     return self;
 }
 
+- (void)_completeWithData:(NSData *)data response:(NSURLResponse *)response error:(NSError *)error {
+    if (atomic_exchange(&_completed, 1)) return;
+    _CRSessionCompletion completion = _completion;
+    _completion = nil;
+    if (completion) completion(data, response, error);
+}
+
 - (void)resume {
-    pthread_t tid;
-    pthread_attr_t attr;
-    pthread_attr_init(&attr);
-    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-    void *retainedSelf = (__bridge_retained void *)self;
-    if (pthread_create(&tid, &attr, _cr_session_worker, retainedSelf) != 0) {
-        NSURLSessionDataTask *releaseOnFail = (__bridge_transfer NSURLSessionDataTask *)retainedSelf;
-        (void)releaseOnFail;
-    }
-    pthread_attr_destroy(&attr);
+    if (!atomic_exchange(&_resumed, 1)) _cr_start_thread(_cr_session_worker, self);
 }
 
 - (void)cancel {
     atomic_store(&_cancelled, 1);
+    atomic_store(&_resumed, 1);
+    if (!atomic_exchange(&_completed, 1)) _cr_start_thread(_cr_session_cancelled, self);
 }
 
 @end

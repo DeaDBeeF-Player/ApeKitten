@@ -100,6 +100,8 @@ typedef struct {
     unsigned char *data;
     size_t length;
     size_t capacity;
+    char *headers;
+    size_t headersLength;
     int (*cancelled)(void *context);
     void *context;
 } _CRTransfer;
@@ -136,14 +138,47 @@ static void _cr_curl_init(void) {
     curl_global_init(CURL_GLOBAL_DEFAULT);
 }
 
-long _CRPlatformHTTPGet(const char *url, int (*cancelled)(void *context), void *context, unsigned char **data,
-                        size_t *length) {
-    *data = NULL;
-    *length = 0;
+/* The header lines of the last answer: a status line starts them anew (redirects) */
+static size_t _cr_curl_header(char *line, size_t size, size_t nmemb, void *userp) {
+    size_t total = size * nmemb;
+    _CRTransfer *t = userp;
+    if (total >= 5 && memcmp(line, "HTTP/", 5) == 0) t->headersLength = 0;
+    char *headers = realloc(t->headers, t->headersLength + total + 1);
+    if (!headers) return 0;
+    memcpy(headers + t->headersLength, line, total);
+    t->headers = headers;
+    t->headersLength += total;
+    headers[t->headersLength] = 0;
+    return total;
+}
+
+static long _cr_url_error(CURLcode result) {
+    switch (result) {
+    case CURLE_ABORTED_BY_CALLBACK: return _CR_URL_ERROR_CANCELLED;
+    case CURLE_URL_MALFORMAT: return _CR_URL_ERROR_BAD_URL;
+    case CURLE_UNSUPPORTED_PROTOCOL: return _CR_URL_ERROR_UNSUPPORTED_URL;
+    case CURLE_OPERATION_TIMEDOUT: return _CR_URL_ERROR_TIMED_OUT;
+    case CURLE_COULDNT_RESOLVE_HOST:
+    case CURLE_COULDNT_RESOLVE_PROXY: return _CR_URL_ERROR_CANNOT_FIND_HOST;
+    case CURLE_COULDNT_CONNECT: return _CR_URL_ERROR_CANNOT_CONNECT;
+    case CURLE_PARTIAL_FILE:
+    case CURLE_GOT_NOTHING:
+    case CURLE_SEND_ERROR:
+    case CURLE_RECV_ERROR: return _CR_URL_ERROR_CONNECTION_LOST;
+    case CURLE_TOO_MANY_REDIRECTS: return _CR_URL_ERROR_TOO_MANY_REDIRECTS;
+    case CURLE_WEIRD_SERVER_REPLY: return _CR_URL_ERROR_BAD_SERVER_RESPONSE;
+    case CURLE_SSL_CONNECT_ERROR: return _CR_URL_ERROR_SECURE_CONNECTION;
+    case CURLE_PEER_FAILED_VERIFICATION: return _CR_URL_ERROR_UNTRUSTED_CERTIFICATE;
+    default: return _CR_URL_ERROR_UNKNOWN;
+    }
+}
+
+long _CRPlatformHTTPGet(const char *url, int (*cancelled)(void *context), void *context, _CRHTTPResponse *response) {
+    memset(response, 0, sizeof(*response));
     pthread_once(&g_curl_once, _cr_curl_init);
     CURL *curl = curl_easy_init();
-    if (!curl) return -1;
-    _CRTransfer t = { NULL, 0, 0, cancelled, context };
+    if (!curl) return _CR_URL_ERROR_UNKNOWN;
+    _CRTransfer t = { .cancelled = cancelled, .context = context };
     curl_easy_setopt(curl, CURLOPT_URL, url);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
@@ -153,14 +188,24 @@ long _CRPlatformHTTPGet(const char *url, int (*cancelled)(void *context), void *
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, _cr_curl_progress);
     curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &t);
+    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, (long)_CR_HTTP_MAX_REDIRECTS);
+    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, _cr_curl_header);
+    curl_easy_setopt(curl, CURLOPT_HEADERDATA, &t);
     CURLcode result = curl_easy_perform(curl);
-    curl_easy_cleanup(curl);
     if (result != CURLE_OK) {
+        curl_easy_cleanup(curl);
         free(t.data);
-        return (long)result;
+        free(t.headers);
+        return _cr_url_error(result);
     }
-    *data = t.data;
-    *length = t.length;
+    char *effective = NULL;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response->status);
+    curl_easy_getinfo(curl, CURLINFO_EFFECTIVE_URL, &effective);
+    response->url = effective ? strdup(effective) : NULL;
+    curl_easy_cleanup(curl);
+    response->headers = t.headers;
+    response->body = t.data;
+    response->length = t.length;
     return 0;
 }
 
