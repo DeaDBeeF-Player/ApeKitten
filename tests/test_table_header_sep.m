@@ -48,8 +48,7 @@ typedef struct { int width, height; unsigned *pixels; } Render;
 
 static Render render_widget(GtkWidget *w) {
     Render r;
-    r.width = gtk_widget_get_allocated_width(w);
-    r.height = gtk_widget_get_allocated_height(w);
+    _cr_gtk_test_size(w, &r.width, &r.height);
     cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, r.width, r.height);
     cairo_t *cr = cairo_create(surface);
 #if CR_GTK == 3

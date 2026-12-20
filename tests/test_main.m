@@ -38,6 +38,7 @@ int cr_test_expects_failure(const char *name) {
     return 0;
 }
 
+#ifdef CR_TEST_EXPECTED_FAILURES
 /* Returns 0, or the number of the malformed or unreadable part (a message is printed) */
 static int load_expected_failures(const char *path) {
     FILE *f = fopen(path, "r");
@@ -75,6 +76,7 @@ static int load_expected_failures(const char *path) {
     g_expected_loaded = 1;
     return errors;
 }
+#endif
 
 extern void run_runtime_tests(void);
 extern void run_arc_tests(void);

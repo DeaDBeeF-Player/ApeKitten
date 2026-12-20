@@ -24,17 +24,6 @@
 #import "test_harness.h"
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
 
-static void pump(int iterations) {
-    for (int i = 0; i < iterations; i++) {
-        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
-        g_usleep(5000);
-    }
-}
-
-static void pump_until(BOOL (^done)(void)) {
-    for (int i = 0; i < 300 && !done(); i++) pump(1);
-}
-
 static NSString *const kItemsType = @"test.outbound.items";
 static NSString *const kFirstURI = @"file:///tmp/ob%20one.mp3";
 
@@ -126,6 +115,17 @@ static BOOL same_strings(NSArray *a, NSArray *b) {
 }
 
 #if CR_GTK == 3
+static void pump(int iterations) {
+    for (int i = 0; i < iterations; i++) {
+        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
+        g_usleep(5000);
+    }
+}
+
+static void pump_until(BOOL (^done)(void)) {
+    for (int i = 0; i < 300 && !done(); i++) pump(1);
+}
+
 /* A window of another program, in this process: it takes text/uri-list and text, asks for MOVE when it is offered (a
    hostile file manager), deletes at the source after a move, and records what it saw */
 @interface OBTarget : NSObject

@@ -115,10 +115,9 @@ static NSWindow *make_window(NSView *content) {
 /* --- Buttons --- */
 
 static void button_press(OEView *view, guint btn) {
-    GtkWidget *lw = [view _gtkWidget];
 #if CR_GTK == 3
     _cr_gtk_test_advance_time(2000);
-    _cr_gtk_test_press(lw, 20, 20, btn, 1, 0);
+    _cr_gtk_test_press([view _gtkWidget], 20, 20, btn, 1, 0);
 #else
     _CRViewMouseDown(view, btn, 1, 0, [view _windowPointFromGtkX:20 y:20]);
 #endif
@@ -131,9 +130,8 @@ static void button_drag_to(OEView *view, guint btn, double x, double y) {
 }
 
 static void button_release(OEView *view, guint btn) {
-    GtkWidget *lw = [view _gtkWidget];
 #if CR_GTK == 3
-    _cr_gtk_test_release(lw, 20, 20, btn, 0);
+    _cr_gtk_test_release([view _gtkWidget], 20, 20, btn, 0);
 #else
     _CRViewMouseUp(view, btn, 1, 0, [view _windowPointFromGtkX:20 y:20]);
 #endif

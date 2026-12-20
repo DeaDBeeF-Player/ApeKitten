@@ -247,7 +247,8 @@ static void test_window_made_in_dark_appearance_has_the_dark_class(void) {
 
 /* The pixels of a rendered widget, as 0xRRGGBB at (x, y) of its own area */
 static unsigned render_pixel(GtkWidget *w, int x, int y) {
-    int width = gtk_widget_get_allocated_width(w), height = gtk_widget_get_allocated_height(w);
+    int width, height;
+    _cr_gtk_test_size(w, &width, &height);
     cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
     cairo_t *cr = cairo_create(surface);
 #if CR_GTK == 3

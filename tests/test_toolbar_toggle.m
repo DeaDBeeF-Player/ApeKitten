@@ -95,7 +95,8 @@ static NSString *classes_of(GtkWidget *w) {
 }
 
 static unsigned render_pixel(GtkWidget *w, int x, int y) {
-    int width = gtk_widget_get_allocated_width(w), height = gtk_widget_get_allocated_height(w);
+    int width, height;
+    _cr_gtk_test_size(w, &width, &height);
     cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
     cairo_t *cr = cairo_create(surface);
 #if CR_GTK == 3
@@ -187,8 +188,9 @@ static void test_the_toggle_has_the_style_classes_of_a_transport_button(void) {
 static void test_the_toggle_draws_the_border_and_background_of_a_transport_button(void) {
     TTFixture f = fixture();
     ASSERT_TRUE(f.toggle != NULL && f.transport != NULL);
-    int tw = gtk_widget_get_allocated_width(f.toggle), th = gtk_widget_get_allocated_height(f.toggle);
-    int bw = gtk_widget_get_allocated_width(f.transport), bh = gtk_widget_get_allocated_height(f.transport);
+    int tw, th, bw, bh;
+    _cr_gtk_test_size(f.toggle, &tw, &th);
+    _cr_gtk_test_size(f.transport, &bw, &bh);
     /* the top edge (border), the left edge (border), a point left of the glyph (background) */
     ASSERT_EQ(render_pixel(f.toggle, tw / 2, 0), render_pixel(f.transport, bw / 2, 0));
     ASSERT_EQ(render_pixel(f.toggle, 0, th / 2), render_pixel(f.transport, 0, bh / 2));

@@ -21,11 +21,6 @@ static void pump(int iterations) {
     }
 }
 
-/* The GtkLabel inside a widget, or NULL */
-static GtkWidget *label_inside(GtkWidget *w) {
-    return _cr_gtk_test_find_type(w, GTK_TYPE_LABEL);
-}
-
 /* A style sheet which GTK cannot parse is only a warning on the console: the library counts them. A window is made
    first, so the style sheets have been installed (there is a display in the test run). */
 static void test_css_has_no_parsing_errors(void) {
@@ -44,6 +39,11 @@ static void test_css_has_no_parsing_errors(void) {
 }
 
 #if CR_GTK == 3
+/* The GtkLabel inside a widget, or NULL */
+static GtkWidget *label_inside(GtkWidget *w) {
+    return _cr_gtk_test_find_type(w, GTK_TYPE_LABEL);
+}
+
 /* Finds the menu item of a GtkMenuShell with the text, as GTK shows it (a mnemonic is not in gtk_label_get_text) */
 static GtkWidget *shell_item_with_text(GtkWidget *shell, const char *text) {
     GtkWidget *found = NULL;

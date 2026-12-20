@@ -20,6 +20,22 @@ void _crb_control_set_enabled(CRViewPeer peer, BOOL enabled) {
    bold or normal). CSS font properties are inherited, so it reaches whatever text the widget shows: a label, the
    text of an entry, the label inside a button, however GTK builds them and whenever they are replaced. Without a
    font the rule is removed and the widget has the application default (13 px). */
+/* The CSS declarations of a font, to be freed with g_free */
+static char *_cr_font_declarations(NSFont *font) {
+    GString *css = g_string_new("");
+    NSString *family = font.fontName;
+    if (family.length > 0 && ![family isEqualToString:_CRSystemFontFamily()]) {
+        /* a family name is data: keep quotes and backslashes out of the rule */
+        NSString *clean = [[family stringByReplacingOccurrencesOfString:@"\"" withString:@""]
+                           stringByReplacingOccurrencesOfString:@"\\" withString:@""];
+        g_string_append_printf(css, "font-family: \"%s\"; ", [clean UTF8String]);
+    }
+    g_string_append_printf(css, "font-size: %gpx; font-weight: %s;", (double)font.pointSize,
+                           font.isBold ? "bold" : "normal");
+    return g_string_free(css, FALSE);
+}
+
+#if CR_GTK == 3
 static void _cr_widget_apply_font(GtkWidget *w, NSFont *font) {
     if (!w) return;
     GtkStyleContext *sc = gtk_widget_get_style_context(w);
@@ -29,22 +45,46 @@ static void _cr_widget_apply_font(GtkWidget *w, NSFont *font) {
         g_object_set_data(G_OBJECT(w), "cr-font-provider", NULL); /* releases the provider */
     }
     if (!font) return;
-    GString *css = g_string_new("* { ");
-    NSString *family = font.fontName;
-    if (family.length > 0 && ![family isEqualToString:_CRSystemFontFamily()]) {
-        /* a family name is data: keep quotes and backslashes out of the rule */
-        NSString *clean = [[family stringByReplacingOccurrencesOfString:@"\"" withString:@""]
-                           stringByReplacingOccurrencesOfString:@"\\" withString:@""];
-        g_string_append_printf(css, "font-family: \"%s\"; ", [clean UTF8String]);
-    }
-    g_string_append_printf(css, "font-size: %gpx; font-weight: %s; }", (double)font.pointSize,
-                           font.isBold ? "bold" : "normal");
+    char *declarations = _cr_font_declarations(font);
+    char *css = g_strdup_printf("* { %s }", declarations);
     GtkCssProvider *provider = gtk_css_provider_new();
-    _cr_gtk_css_load(provider, css->str);
-    g_string_free(css, TRUE);
+    _cr_gtk_css_load(provider, css);
+    g_free(css);
+    g_free(declarations);
     gtk_style_context_add_provider(sc, GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
     g_object_set_data_full(G_OBJECT(w), "cr-font-provider", provider, g_object_unref);
 }
+#else
+/* GTK 4 deprecates the style providers of a single widget: each distinct font is a rule of an application-wide style
+   sheet, selected by a style class of its own which the widget carries. */
+static void _cr_widget_apply_font(GtkWidget *w, NSFont *font) {
+    static GHashTable *classes; /* declarations -> class name, kept for the life of the program like the rules */
+    if (!w) return;
+    const char *old = g_object_get_data(G_OBJECT(w), "cr-font-class");
+    if (old) {
+        gtk_widget_remove_css_class(w, old);
+        g_object_set_data(G_OBJECT(w), "cr-font-class", NULL);
+    }
+    if (!font) return;
+    if (!classes) classes = g_hash_table_new(g_str_hash, g_str_equal);
+    char *declarations = _cr_font_declarations(font);
+    char *name = g_hash_table_lookup(classes, declarations);
+    if (name) {
+        g_free(declarations);
+    } else {
+        name = g_strdup_printf("cr-font-%u", g_hash_table_size(classes));
+        char *css = g_strdup_printf(".%s { %s }", name, declarations);
+        GtkCssProvider *provider = gtk_css_provider_new();
+        _cr_gtk_css_load(provider, css);
+        g_free(css);
+        _cr_gtk_css_install_screen(provider, GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+        g_object_unref(provider); /* the display holds it */
+        g_hash_table_insert(classes, declarations, name);
+    }
+    gtk_widget_add_css_class(w, name);
+    g_object_set_data(G_OBJECT(w), "cr-font-class", name);
+}
+#endif
 
 void _crb_control_set_font(CRViewPeer peer, NSFont *font) {
     _cr_widget_apply_font(peer, font);

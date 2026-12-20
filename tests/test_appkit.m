@@ -917,9 +917,11 @@ static void test_view_events_and_dnd(void) {
 - (NSPoint)_windowPointFromGtkX:(double)x y:(double)y;
 @end
 
+#if CR_GTK == 3
 static BOOL dnd_points_equal(NSPoint a, NSPoint b) {
     return fabs(a.x - b.x) < 1.01 && fabs(a.y - b.y) < 1.01;
 }
+#endif
 
 /* A view which drags what it is told to and records what drops on it. */
 @interface TestDndView : NSView <NSDraggingDestination, NSDraggingSource>
@@ -2577,10 +2579,10 @@ static void test_popup_button_baseline_and_width(void) {
     [longPopup addItemsWithTitles:@[ @"A", @"A very long item title of the popup list" ]];
     [longPopup selectItemAtIndex:1];
     int shortW = _cr_gtk_test_natural_width([shortPopup _gtkWidget]);
-    int longW = _cr_gtk_test_natural_width([longPopup _gtkWidget]);
     ASSERT_TRUE(shortW > 0);
 #if CR_GTK == 3
     /* (GTK 4: the drop down's width does not depend on its items before it is shown) */
+    int longW = _cr_gtk_test_natural_width([longPopup _gtkWidget]);
     ASSERT_TRUE(longW > shortW + 100);
     ASSERT_TRUE([longPopup fittingSize].width >= longW - 1); /* what the solver uses as the intrinsic width */
     ASSERT_TRUE([longPopup fittingSize].width > [shortPopup fittingSize].width + 100);

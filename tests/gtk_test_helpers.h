@@ -232,6 +232,14 @@ static inline gboolean _cr_gtk_test_bounds(GtkWidget *w, GtkWidget *target, doub
 #endif
 }
 
+/* The size of the area a widget draws (with its CSS padding and border), in whole pixels; 0 x 0 when unknown */
+static inline void _cr_gtk_test_size(GtkWidget *w, int *width, int *height) {
+    double x, y, wd = 0, ht = 0;
+    if (!_cr_gtk_test_bounds(w, w, &x, &y, &wd, &ht)) wd = ht = 0;
+    *width = (int)wd;
+    *height = (int)ht;
+}
+
 /* Window y of the first text baseline of a widget; controls centre their text in extra height. -1000 if the widget
    has no window to measure in. */
 static inline double _cr_gtk_test_first_baseline_y(GtkWidget *w) {

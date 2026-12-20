@@ -29,7 +29,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) BOOL allowsEditingTextAttributes;
 @property (nonatomic, assign) BOOL allowsExpansionToolTips;
 @property (nonatomic, assign) CGFloat preferredMaxLayoutWidth;
-@property (nullable, nonatomic, strong) NSFormatter *formatter;
 
 + (instancetype)labelWithString:(NSString *)stringValue NS_SWIFT_NAME(init(labelWithString:));
 + (instancetype)wrappingLabelWithString:(NSString *)stringValue NS_SWIFT_NAME(init(wrappingLabelWithString:));

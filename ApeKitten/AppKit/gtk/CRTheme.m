@@ -14,9 +14,13 @@ static BOOL g_themeLoaded = NO;
 static CRTheme g_theme;
 static NSString *g_themeFontFamily = nil;
 
+/* GtkStyleContext is deprecated since GTK 4.10 without a replacement for reading a named colour of the theme */
 static BOOL _cr_lookup_color(GtkStyleContext *sc, const char *name, CRThemeRGB *out) {
     GdkRGBA c;
-    if (!gtk_style_context_lookup_color(sc, name, &c)) return NO;
+    G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+    gboolean found = gtk_style_context_lookup_color(sc, name, &c);
+    G_GNUC_END_IGNORE_DEPRECATIONS
+    if (!found) return NO;
     out->r = c.red; out->g = c.green; out->b = c.blue;
     return YES;
 }
@@ -296,7 +300,9 @@ static void _cr_load_theme(void) {
         probe = gtk_label_new("");
         g_object_ref_sink(probe);
     }
+    G_GNUC_BEGIN_IGNORE_DEPRECATIONS /* only for the named colours, see _cr_lookup_color */
     GtkStyleContext *sc = gtk_widget_get_style_context(probe);
+    G_GNUC_END_IGNORE_DEPRECATIONS
     _cr_lookup_first(sc, "window_bg_color", "theme_bg_color", g_theme.windowBackground, &g_theme.windowBackground);
     _cr_lookup_first(sc, "window_fg_color", "theme_fg_color", g_theme.windowForeground, &g_theme.windowForeground);
     _cr_lookup_first(sc, "view_bg_color", "theme_base_color", g_theme.viewBackground, &g_theme.viewBackground);
