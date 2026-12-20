@@ -24,7 +24,7 @@ typedef NS_ENUM(NSUInteger, NSImageInterpolation) {
 @property (readonly) CGContextRef CGContext;
 @property (nonatomic, assign) NSImageInterpolation imageInterpolation;
 
-+ (nullable NSGraphicsContext *)currentContext;
+@property (class, nullable, readonly, strong) NSGraphicsContext *currentContext;
 + (void)saveGraphicsState;
 + (void)restoreGraphicsState;
 - (void)saveGraphicsState;

@@ -133,7 +133,7 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 - (void)cacheDisplayInRect:(NSRect)rect toBitmapImageRep:(id)bitmapImageRep;
 - (void)scrollPoint:(NSPoint)point;
 - (instancetype)animator;
-- (BOOL)isFlipped;
+@property (readonly, getter=isFlipped) BOOL flipped;
 - (void)drawRect:(NSRect)dirtyRect;
 - (CALayer *)makeBackingLayer;
 - (void)viewDidChangeBackingProperties;

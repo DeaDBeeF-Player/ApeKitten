@@ -277,15 +277,14 @@ ifeq ($(RUNTIME),apple)
 SWIFT_RT_FLAGS := -Xcc -fobjc-runtime=macosx-10.12 -Xcc -fno-constant-cfstrings -Xcc -DCR_RUNTIME_APPLE=1
 # the Apple runtime names its classes OBJC_CLASS_$_Name, like the compiler does: no aliases
 SWIFT_ALIASES =
-SWIFT_EXAMPLES := hello-date hello-selector hello-subclass hello-appkit sine-wave
-SWIFT_MODULES := Foundation ObjectiveC AppKit
+SWIFT_EXAMPLES := hello-date hello-selector hello-window hello-subclass hello-appkit sine-wave
 else
 SWIFT_RT_FLAGS := -Xcc -fobjc-runtime=gnustep-2.0
 # Swift refers to a class as OBJC_CLASS_$_Name, this runtime names it ._OBJC_CLASS_Name: an alias for every class.
 SWIFT_ALIASES = $$(nm -g $(APEKITTEN_LIB) 2>/dev/null | sed -n 's/.* D \.\(_OBJC_CLASS_\(.*\)\)$$/-Xlinker --defsym=OBJC_CLASS_$$_\2=.\1/p')
-SWIFT_EXAMPLES := hello-date hello-selector
-SWIFT_MODULES := Foundation ObjectiveC
+SWIFT_EXAMPLES := hello-date hello-selector hello-window
 endif
+SWIFT_MODULES := Foundation ObjectiveC AppKit
 SWIFT_OBJC_FLAGS := -Xfrontend -enable-objc-interop $(SWIFT_RT_FLAGS) -Xcc -fobjc-arc -Xcc -fblocks \
 	-Xcc -I$(RT_DIR) -Xcc -IApeKitten -Xcc -I$(PREFIX)/include \
 	-Xcc -fmodule-map-file=swift/modules/module.modulemap -module-cache-path $(SWIFT_DIR)/modcache
@@ -334,6 +333,8 @@ swift-test: $(addprefix $(SWIFT_DIR)/,$(SWIFT_EXAMPLES))
 	grep -q '^NSString from ApeKitten Foundation: HELLO FROM APEKITTEN 20$$' $(SWIFT_DIR)/hello-date.out
 	./$(SWIFT_DIR)/hello-selector | tee $(SWIFT_DIR)/hello-selector.out
 	grep -q '^responds: true false$$' $(SWIFT_DIR)/hello-selector.out
+	if [ -n "$$DISPLAY" ]; then ./$(SWIFT_DIR)/hello-window; else xvfb-run -a ./$(SWIFT_DIR)/hello-window; fi | tee $(SWIFT_DIR)/hello-window.out
+	diff -u swift/examples/hello-window/expected.txt $(SWIFT_DIR)/hello-window.out
 
 # The Swift interface of the modules Foundation and AppKit as a symbol graph (what the importer made of the headers and
 # the API notes plus the overlay), for tools/swift-headers/diff_interface.py. swift-symbolgraph-extract cannot enable

@@ -4,7 +4,8 @@ Swift programs on Linux which use ApeKitten's Foundation and AppKit, with the st
 Objective-C interop in the toolchain's runtime. Experimental.
 
 ```
-docker/swift-test.sh        # RUNTIME=gnustep: swift/examples/* which need no subclassing (hello-date, hello-selector)
+docker/swift-test.sh        # RUNTIME=gnustep: swift/examples/* which need no subclassing (hello-date, hello-selector,
+                            # hello-window)
 docker/swift-test-apple.sh  # RUNTIME=apple: all of them, with Swift subclasses of Objective-C classes and AppKit
 ```
 
@@ -14,7 +15,7 @@ Both build in the image with the toolchain (docker/Dockerfile.swift, `docker/swi
 | | `RUNTIME=gnustep` | `RUNTIME=apple` |
 |---|---|---|
 | import Foundation, ObjectiveC | yes | yes |
-| import AppKit | no | yes |
+| import AppKit | yes | yes |
 | create objects, send messages, `#selector` | yes | yes |
 | Swift subclass of an Objective-C class | does not link | yes |
 | Swift delegates, targets, data sources called by AppKit | no | yes |
@@ -73,7 +74,9 @@ knows.
 `hash`, `copy`, `isEqual:`) which Objective-C code of ApeKitten calls, `super.description()`, stored properties (a value
 and an object), `deinit`, objects released by Swift and by Objective-C; protocol conformance, casts, `[Talker]` and a
 plain Swift class. `swift/examples/hello-appkit`: a controller which is the target of a `NSButton`, the
-`NSApplicationDelegate` of `-[NSApplication run]` and the data source of a `NSTableView`. Output of
+`NSApplicationDelegate` of `-[NSApplication run]` and the data source of a `NSTableView`, and a `NSView` subclass
+which draws in a window. `swift/examples/hello-window` (both runtimes): a window, a button and the value types, without
+a Swift subclass. Output of
 `docker/swift-test-apple.sh` (checked against `expected.txt` of each example):
 
 ```
@@ -96,6 +99,7 @@ deinit count at the end: 10103
 ---
 table has 3 rows, asked 1 times for the count and 3 times for a value, clicked 1 by Click, clicked 2 by Click, did finish launching
 clicks: 2
+drawn: 320.0x240.0 flipped true context true
 ```
 
 Why it works with the Apple runtime and not with the gnustep one: swiftc emits Apple's class layout
