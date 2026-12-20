@@ -12,7 +12,6 @@
 #include <windows.h>
 #include <shlobj.h>
 #include <winhttp.h>
-#include <direct.h>
 #include <errno.h>
 #include <io.h>
 #include <stdlib.h>
@@ -123,20 +122,84 @@ FILE *_CRPlatformFopen(const char *path, const char *mode) {
     return fp;
 }
 
+/* Is there a file where `path` needs a directory? ("file/name", "file/") */
+static int _cr_path_goes_through_file(const wchar_t *path) {
+    wchar_t *part = _wcsdup(path);
+    if (!part) return 0;
+    int result = 0;
+    size_t n = wcslen(part);
+    while (n > 0) {
+        /* cut the last name, then its separator */
+        while (n > 0 && part[n - 1] != L'/' && part[n - 1] != L'\\') n--;
+        if (n == 0) break;
+        part[--n] = 0;
+        DWORD attributes = GetFileAttributesW(part);
+        if (attributes != INVALID_FILE_ATTRIBUTES) {
+            result = !(attributes & FILE_ATTRIBUTE_DIRECTORY);
+            break;
+        }
+    }
+    free(part);
+    return result;
+}
+
+/* The errno value of the failure `error` of a call about `path` */
+static int _cr_errno(DWORD error, const wchar_t *path) {
+    switch (error) {
+    case ERROR_FILE_NOT_FOUND:
+    case ERROR_PATH_NOT_FOUND:
+    case ERROR_INVALID_NAME:
+        /* Windows says this too when a part of the path is a file */
+        return _cr_path_goes_through_file(path) ? ENOTDIR : ENOENT;
+    case ERROR_INVALID_DRIVE:
+    case ERROR_BAD_PATHNAME:
+    case ERROR_BAD_NETPATH:
+    case ERROR_BAD_NET_NAME:
+    case ERROR_BAD_DEV_TYPE: return ENOENT;
+    case ERROR_DIRECTORY: return ENOTDIR;
+    case ERROR_ACCESS_DENIED:
+    case ERROR_NETWORK_ACCESS_DENIED: return EACCES;
+    case ERROR_SHARING_VIOLATION:
+    case ERROR_LOCK_VIOLATION:
+    case ERROR_CURRENT_DIRECTORY:
+    case ERROR_BUSY: return EBUSY;
+    case ERROR_ALREADY_EXISTS:
+    case ERROR_FILE_EXISTS: return EEXIST;
+    case ERROR_DIR_NOT_EMPTY: return ENOTEMPTY;
+    case ERROR_WRITE_PROTECT: return EROFS;
+    case ERROR_DISK_FULL:
+    case ERROR_HANDLE_DISK_FULL: return ENOSPC;
+    case ERROR_FILENAME_EXCED_RANGE: return ENAMETOOLONG;
+    case ERROR_CANT_RESOLVE_FILENAME: return ELOOP;
+    case ERROR_TOO_MANY_OPEN_FILES: return EMFILE;
+    case ERROR_NOT_ENOUGH_MEMORY:
+    case ERROR_OUTOFMEMORY: return ENOMEM;
+    default: return EIO;
+    }
+}
+
 int _CRPlatformStat(const char *path, int *isDirectory) {
     wchar_t *wpath = _cr_wide(path);
     if (!wpath) return EINVAL;
     DWORD attributes = GetFileAttributesW(wpath);
+    int result = attributes == INVALID_FILE_ATTRIBUTES ? _cr_errno(GetLastError(), wpath) : 0;
     free(wpath);
-    if (attributes == INVALID_FILE_ATTRIBUTES) return ENOENT;
-    if (isDirectory) *isDirectory = (attributes & FILE_ATTRIBUTE_DIRECTORY) ? 1 : 0;
-    return 0;
+    if (result == 0 && isDirectory) *isDirectory = (attributes & FILE_ATTRIBUTE_DIRECTORY) ? 1 : 0;
+    return result;
 }
 
 int _CRPlatformMakeDirectory(const char *path) {
     wchar_t *wpath = _cr_wide(path);
     if (!wpath) return EINVAL;
-    int result = _wmkdir(wpath) == 0 ? 0 : errno;
+    int result = 0;
+    if (!CreateDirectoryW(wpath, NULL)) {
+        result = _cr_errno(GetLastError(), wpath);
+        /* the root of a drive, for one, is refused rather than reported as there already */
+        if (result == EACCES) {
+            DWORD attributes = GetFileAttributesW(wpath);
+            if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY)) result = EEXIST;
+        }
+    }
     free(wpath);
     return result;
 }
@@ -147,13 +210,14 @@ int _CRPlatformRemove(const char *path) {
     if (result != 0) return result;
     wchar_t *wpath = _cr_wide(path);
     if (!wpath) return EINVAL;
-    result = (isDirectory ? _wrmdir(wpath) : _wremove(wpath)) == 0 ? 0 : errno;
+    if (!(isDirectory ? RemoveDirectoryW(wpath) : DeleteFileW(wpath))) result = _cr_errno(GetLastError(), wpath);
     free(wpath);
     return result;
 }
 
 int _CRPlatformListDirectory(const char *path, void (*entry)(const char *name, void *context), void *context) {
     size_t length = strlen(path);
+    if (length == 0) return ENOENT; /* the pattern would be that of the root */
     char *pattern = malloc(length + 3);
     if (!pattern) return ENOMEM;
     memcpy(pattern, path, length);
@@ -163,8 +227,16 @@ int _CRPlatformListDirectory(const char *path, void (*entry)(const char *name, v
     if (!wpattern) return EINVAL;
     WIN32_FIND_DATAW data;
     HANDLE find = FindFirstFileW(wpattern, &data);
+    if (find == INVALID_HANDLE_VALUE) {
+        DWORD error = GetLastError();
+        int result = _cr_errno(error, wpattern);
+        /* an empty root of a drive has not even "." and ".." */
+        int isDirectory = 0;
+        if (error == ERROR_FILE_NOT_FOUND && _CRPlatformStat(path, &isDirectory) == 0 && isDirectory) result = 0;
+        free(wpattern);
+        return result;
+    }
     free(wpattern);
-    if (find == INVALID_HANDLE_VALUE) return ENOENT;
     do {
         if (wcscmp(data.cFileName, L".") == 0 || wcscmp(data.cFileName, L"..") == 0) continue;
         char *name = _cr_utf8_path(data.cFileName);
