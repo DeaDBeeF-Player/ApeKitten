@@ -15,7 +15,7 @@ int main(int argc, const char *argv[]) {
 
         NSAlert *alert = [[NSAlert alloc] init];
         alert.messageText = @"Hello from ApeKitten";
-        alert.informativeText = @"This NSAlert is running on Linux with ARC and Foundation.";
+        alert.informativeText = @"This NSAlert comes from an ARC program using Foundation.";
         [alert addButtonWithTitle:@"OK"];
         [alert runModal];
     }

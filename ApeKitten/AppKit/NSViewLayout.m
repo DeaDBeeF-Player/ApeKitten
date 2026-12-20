@@ -167,6 +167,16 @@ static int _cr_ctx_add_node(_CRLayoutSolveCtx *ctx, NSView *view, int parentIdx,
     return idx;
 }
 
+/* Widgets have a natural width which AppKit's views of these kinds do not: a stack view gives them what is left */
+static BOOL _cr_has_no_intrinsic_width(NSView *v) {
+    if ([v isKindOfClass:[NSBox class]]) return [(NSBox *)v boxType] == NSBoxSeparator;
+    if ([v isKindOfClass:[NSTextField class]]) return [(NSTextField *)v isEditable];
+    if ([v isKindOfClass:[NSProgressIndicator class]]) {
+        return [(NSProgressIndicator *)v style] == NSProgressIndicatorStyleBar;
+    }
+    return NO;
+}
+
 static void _cr_ctx_measure_leaf(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
     NSView *v = nd->view;
     CRViewPeer peer = [v _peer];
@@ -260,7 +270,10 @@ static void _cr_ctx_measure_leaf(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
     }
     if (hasW && natW > 0) {
         cr_add_constraint(ctx->solver, &tw, 1, -(double)natW, CR_GE, crH, NULL);
-        cr_add_constraint(ctx->solver, &tw, 1, -(double)natW, CR_LE, hugH, NULL);
+        /* (in a stack view only: elsewhere nothing else would say how wide they are) */
+        if (!([v->_superview isKindOfClass:[NSStackView class]] && _cr_has_no_intrinsic_width(v))) {
+            cr_add_constraint(ctx->solver, &tw, 1, -(double)natW, CR_LE, hugH, NULL);
+        }
     }
 
     if (minH > 0) {

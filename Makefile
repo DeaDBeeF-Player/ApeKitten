@@ -240,6 +240,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_table_keys.o \
 	$(BUILD_DIR)/test_layout_fixes.o \
 	$(BUILD_DIR)/test_view_order.o \
+	$(BUILD_DIR)/test_stack_layout.o \
 	$(BUILD_DIR)/test_app_modal.o \
 	$(BUILD_DIR)/test_url_session.o \
 	$(BUILD_DIR)/test_click_focus.o \
@@ -793,6 +794,9 @@ $(BUILD_DIR)/test_layout_fixes.o: tests/test_layout_fixes.m tests/test_harness.h
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_view_order.o: tests/test_view_order.m tests/test_harness.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_stack_layout.o: tests/test_stack_layout.m tests/test_harness.h ApeKitten/AppKit/_CRToolbar.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_app_modal.o: tests/test_app_modal.m tests/test_harness.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)

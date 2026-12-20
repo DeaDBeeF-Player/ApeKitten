@@ -786,6 +786,10 @@ static void test_table_reload_keeps_selection(void) {
     return @[ @"play", NSToolbarFlexibleSpaceItemIdentifier, @"stop" ];
 }
 
+- (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar {
+    return [self toolbarDefaultItemIdentifiers:toolbar];
+}
+
 - (NSToolbarItem *)toolbar:(NSToolbar *)toolbar
      itemForItemIdentifier:(NSToolbarItemIdentifier)itemIdentifier
  willBeInsertedIntoToolbar:(BOOL)flag {

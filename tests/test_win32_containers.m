@@ -14,6 +14,7 @@
 
 #import "../ApeKitten/AppKit/win32/_cr_win32_control.h"
 #import "../ApeKitten/AppKit/backend/_crb_table.h"
+#import "../ApeKitten/AppKit/backend/_crb_theme.h"
 #import "win32/test_png.h"
 #import "test_harness.h"
 #include <commctrl.h>
@@ -233,6 +234,9 @@ static void test_context_menu(void) {
 - (void)act:(id)sender { actions++; }
 - (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
     return @[ @"left", NSToolbarFlexibleSpaceItemIdentifier, @"picture" ];
+}
+- (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar {
+    return [self toolbarDefaultItemIdentifiers:toolbar];
 }
 - (NSArray<NSToolbarItemIdentifier> *)toolbarSelectableItemIdentifiers:(NSToolbar *)toolbar {
     return @[ @"picture" ];
@@ -470,6 +474,55 @@ static void test_table_cell_views(void) {
     NSTableRowView *rowView = [table rowViewAtRow:1 makeIfNecessary:YES];
     ASSERT_EQ([table rowForView:[rowView viewAtColumn:0]], 1);
     [window close];
+}
+
+/* How many pixels of a row are of one colour (0xRRGGBB, within a little), in what the window painted last */
+static int row_pixels(NSWindow *window, NSTableView *table, int row, uint32_t colour) {
+    _CRWin32View *list = peer_of(table);
+    _CRWin32Window *w = _cr_win32_view_window(list);
+    UpdateWindow(w->hwnd);
+    NSRect frame = peer_frame(list), r = NSZeroRect;
+    _crb_table_row_frame([table _peer], row, &r);
+    double scale = window.backingScaleFactor;
+    int found = 0;
+    for (int y = (int)((frame.origin.y + r.origin.y) * scale) + 1;
+         y < (int)((frame.origin.y + r.origin.y + r.size.height) * scale) - 1; y++) {
+        for (int x = (int)(frame.origin.x * scale) + 1; x < (int)((frame.origin.x + 300) * scale) - 1; x++) {
+            uint32_t p = image_px(w->back, x, y);
+            int close = 1;
+            for (int shift = 0; shift < 24; shift += 8) {
+                close = close && abs((int)((p >> shift) & 255) - (int)((colour >> shift) & 255)) <= 2;
+            }
+            found += close;
+        }
+    }
+    return found;
+}
+
+static uint32_t rgb_of(CRThemeRGB c) {
+    return (uint32_t)(c.r * 255 + 0.5) << 16 | (uint32_t)(c.g * 255 + 0.5) << 8 | (uint32_t)(c.b * 255 + 0.5);
+}
+
+/* As in AppKit: the selected row of the table which has the focus is in the accent colour and its text in the colour
+   which goes with it; without the focus it is grey */
+static void test_table_selection_colours(void) {
+    CRViewTableOwner *owner = [[CRViewTableOwner alloc] init];
+    owner->rows = 3;
+    NSWindow *window = new_window(300, 160);
+    NSScrollView *scroll = nil;
+    NSTableView *table = new_table(owner, window, &scroll);
+    uint32_t accent = rgb_of(_crb_theme()->accentBackground), text = rgb_of(_crb_theme()->accentForeground);
+    [table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+    [window makeFirstResponder:table];
+    pump();
+    int filled = row_pixels(window, table, 1, accent), letters = row_pixels(window, table, 1, text);
+    [window makeFirstResponder:nil];
+    pump();
+    int grey = row_pixels(window, table, 1, accent);
+    [window close];
+    ASSERT_TRUE(filled > 2000);
+    ASSERT_TRUE(letters > 10);
+    ASSERT_EQ(grey, 0);
 }
 
 static void test_scrolling(void) {
@@ -728,6 +781,7 @@ void run_win32_container_tests(void) {
     RUN_TEST(test_toolbar);
     RUN_TEST(test_table_selection);
     RUN_TEST(test_table_cell_views);
+    RUN_TEST(test_table_selection_colours);
     RUN_TEST(test_scrolling);
     RUN_TEST(test_containers_picture);
     RUN_TEST(test_open_panel);

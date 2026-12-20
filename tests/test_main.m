@@ -108,6 +108,7 @@ extern void run_table_dnd_tests(void);
 extern void run_table_keys_tests(void);
 extern void run_layout_fixes_tests(void);
 extern void run_view_order_tests(void);
+extern void run_stack_layout_tests(void);
 extern void run_app_modal_tests(void);
 extern void run_table_header_sep_tests(void);
 extern void run_click_focus_tests(void);
@@ -176,6 +177,7 @@ static const TestSuite g_suites[] = {
     { "tablekeys", 0, run_table_keys_tests },
     { "layoutfixes", 0, run_layout_fixes_tests },
     { "vieworder", 0, run_view_order_tests },
+    { "stacklayout", 0, run_stack_layout_tests },
     { "appmodal", 0, run_app_modal_tests },
     { "tableheadersep", 0, run_table_header_sep_tests },
     { "clickfocus", 0, run_click_focus_tests },

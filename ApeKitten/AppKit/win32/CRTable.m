@@ -170,13 +170,19 @@ static int _cr_natural(_CRWin32View *v, BOOL vertical) {
     }
 }
 
+/* As in AppKit: the selection of the table which has the focus, in the key window, is in the accent colour with the
+   selection's text colour; any other is grey with the usual text */
+- (BOOL)onEmphasizedSelection {
+    if (!table || ![table->selection containsIndex:(NSUInteger)index]) return NO;
+    _CRWin32Window *w = _cr_win32_view_window(self);
+    return w && w->active && w->focus == table;
+}
+
 - (void)paintInContext:(CGContextRef)c {
     const CRTheme *theme = _crb_theme();
     CRThemeRGB accent = theme->accentBackground, fg = theme->viewForeground;
     if ([table->selection containsIndex:(NSUInteger)index]) {
-        _CRWin32Window *w = _cr_win32_view_window(self);
-        BOOL focused = w && w->active && w->focus == table;
-        if (focused) CGContextSetRGBFillColor(c, accent.r, accent.g, accent.b, 0.3);
+        if ([self onEmphasizedSelection]) CGContextSetRGBFillColor(c, accent.r, accent.g, accent.b, 1.0);
         else CGContextSetRGBFillColor(c, fg.r, fg.g, fg.b, 0.12);
         CGContextFillRect(c, CGRectMake(0, 0, width, height));
     } else if (table->striped && (index & 1)) {
@@ -186,7 +192,8 @@ static int _cr_natural(_CRWin32View *v, BOOL vertical) {
     if (outline && expandable && !group) {
         /* the disclosure triangle */
         CGFloat left = [self arrowLeft], middle = height / 2.0;
-        CGContextSetRGBFillColor(c, fg.r, fg.g, fg.b, 0.6);
+        CRThemeRGB arrow = [self onEmphasizedSelection] ? theme->accentForeground : fg;
+        CGContextSetRGBFillColor(c, arrow.r, arrow.g, arrow.b, 0.6);
         CGContextBeginPath(c);
         if (expanded) {
             CGContextMoveToPoint(c, left, middle - 2);

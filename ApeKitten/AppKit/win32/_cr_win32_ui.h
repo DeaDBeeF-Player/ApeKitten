@@ -85,6 +85,8 @@
 - (BOOL)wheelByX:(double)dx y:(double)dy;
 /* The scroll view which holds the peer as its content has moved it */
 - (void)contentScrolled;
+/* The peer is in a selected row of the table which has the focus: its text takes the selection's text colour */
+- (BOOL)onEmphasizedSelection;
 @end
 
 @interface _CRWin32Window : NSObject {

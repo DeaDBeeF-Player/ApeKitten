@@ -100,6 +100,10 @@
 
 - (void)contentScrolled {}
 
+- (BOOL)onEmphasizedSelection {
+    return [parent onEmphasizedSelection];
+}
+
 @end
 
 /* --- The tree --- */

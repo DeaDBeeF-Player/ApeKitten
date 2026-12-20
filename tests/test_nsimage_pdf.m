@@ -774,6 +774,9 @@ static void test_image_view_releases_its_pdf_when_it_goes_away(void) {
     (void)toolbar;
     return @[ @"play" ];
 }
+- (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar {
+    return [self toolbarDefaultItemIdentifiers:toolbar];
+}
 - (NSToolbarItem *)toolbar:(NSToolbar *)toolbar itemForItemIdentifier:(NSToolbarItemIdentifier)ident
  willBeInsertedIntoToolbar:(BOOL)flag {
     (void)toolbar; (void)flag;

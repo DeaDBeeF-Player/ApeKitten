@@ -260,7 +260,9 @@ static NSImage *_cr_sidebar_glyph(void) {
 NSView *_CRToolbarCreateView(NSToolbar *toolbar, NSMutableArray *retainedItems) {
     if (!toolbar) return nil;
     id<NSToolbarDelegate> del = toolbar.delegate;
+    /* as in AppKit, the delegate has to name the allowed items too: without that the toolbar stays empty */
     if (!del || ![del respondsToSelector:@selector(toolbarDefaultItemIdentifiers:)] ||
+        ![del respondsToSelector:@selector(toolbarAllowedItemIdentifiers:)] ||
         ![del respondsToSelector:@selector(toolbar:itemForItemIdentifier:willBeInsertedIntoToolbar:)]) {
         return nil;
     }

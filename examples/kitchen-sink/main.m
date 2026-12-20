@@ -122,6 +122,7 @@ static NSImage *makeCircleIcon(NSColor *fillColor, BOOL isNote) {
 
     NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"ShowcaseToolbar"];
     toolbar.delegate = self;
+    toolbar.displayMode = NSToolbarDisplayModeLabelOnly; /* the items have no pictures */
     self.window.toolbar = toolbar;
 
     /* Root vertical stack */
@@ -170,20 +171,20 @@ static NSImage *makeCircleIcon(NSColor *fillColor, BOOL isNote) {
 
     NSTableColumn *formatCol = [[NSTableColumn alloc] initWithIdentifier:@"format"];
     formatCol.title = @"Format";
-    formatCol.width = 140.0;
+    formatCol.width = 120.0;
     [self.tableView addTableColumn:formatCol];
 
     [self.tableView reloadData];
     [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
 
-    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 600, 260)];
+    /* no size of its own: it takes what the stack has left */
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
     scroll.hasVerticalScroller = YES;
     scroll.documentView = self.tableView;
     [rootStack addArrangedSubview:scroll];
 
     self.window.contentView = rootStack;
-    [self.window makeKeyAndOrderFront:nil];
-}
+    [self.window makeKeyAndOrderFront:nil];}
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
     (void)sender;
@@ -224,11 +225,7 @@ static NSImage *makeCircleIcon(NSColor *fillColor, BOOL isNote) {
     (void)sender;
     NSAlert *alert = [[NSAlert alloc] init];
     alert.messageText = @"ApeKitten Showcase";
-#ifdef _WIN32
-    alert.informativeText = @"Native Objective-C AppKit running on Windows.";
-#else
-    alert.informativeText = [NSString stringWithFormat:@"Native Objective-C AppKit running on Linux with GTK%d.", CR_GTK];
-#endif
+    alert.informativeText = @"One Objective-C AppKit program, built for macOS, Linux and Windows.";
     [alert addButtonWithTitle:@"OK"];
     [alert runModal];
 }
@@ -248,6 +245,10 @@ static NSImage *makeCircleIcon(NSColor *fillColor, BOOL isNote) {
 - (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
     (void)toolbar;
     return @[ @"open", @"color", NSToolbarFlexibleSpaceItemIdentifier, @"about" ];
+}
+
+- (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar {
+    return [self toolbarDefaultItemIdentifiers:toolbar];
 }
 
 - (NSToolbarItem *)toolbar:(NSToolbar *)toolbar
@@ -298,9 +299,23 @@ static NSImage *makeCircleIcon(NSColor *fillColor, BOOL isNote) {
 
     NSTextField *lbl = [NSTextField labelWithString:text];
     cell.imageView = iv;
+    lbl.lineBreakMode = NSLineBreakByTruncatingTail;
     cell.textField = lbl;
     [cell addSubview:iv];
     [cell addSubview:lbl];
+
+    /* a table cell view does not place its picture and text: the program does */
+    iv.translatesAutoresizingMaskIntoConstraints = NO;
+    lbl.translatesAutoresizingMaskIntoConstraints = NO;
+    [NSLayoutConstraint activateConstraints:@[
+        [iv.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor],
+        [iv.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
+        [iv.widthAnchor constraintEqualToConstant:18.0],
+        [iv.heightAnchor constraintEqualToConstant:18.0],
+        [lbl.leadingAnchor constraintEqualToAnchor:iv.trailingAnchor constant:6.0],
+        [lbl.trailingAnchor constraintLessThanOrEqualToAnchor:cell.trailingAnchor],
+        [lbl.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
+    ]];
     return cell;
 }
 

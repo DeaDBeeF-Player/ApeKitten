@@ -107,7 +107,7 @@ static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *stri
     CRTextLayoutRef layout = _crb_text_create(c, string, _cr_win32_font_family(peer), peer->fontSize, peer->fontBold,
                                               a, width);
     NSSize size = _crb_text_size(layout);
-    CRThemeRGB fg = _crb_theme()->windowForeground;
+    CRThemeRGB fg = [peer onEmphasizedSelection] ? _crb_theme()->accentForeground : _crb_theme()->windowForeground;
     CGFloat rgba[4] = { fg.r, fg.g, fg.b, peer->enabled ? 1.0 : 0.45 };
     CGContextSaveGState(c);
     CGFloat above = floor((height - size.height) / 2);
