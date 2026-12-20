@@ -60,7 +60,9 @@ extern void CGContextEOClip(CGContextRef c);
    been set is whatever the underlying source is (so code which only sets one colour keeps working). */
 extern void CGContextSetRGBFillColor(CGContextRef c, CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha);
 extern void CGContextSetRGBStrokeColor(CGContextRef c, CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha);
-/* A global alpha, multiplied into the colours set with CGContextSetRGB*Color (not into other sources) */
+/* A global alpha, part of the graphics state, multiplied into everything which is painted afterwards: colours
+   (whenever they were set), images, gradients, shadows and text. A new value replaces the old one. As in AppKit,
+   -[NSImage drawInRect:...] draws with its fraction in place of this alpha. */
 extern void CGContextSetAlpha(CGContextRef c, CGFloat alpha);
 extern void CGContextSetLineWidth(CGContextRef c, CGFloat width);
 extern void CGContextSetLineCap(CGContextRef c, CGLineCap cap);

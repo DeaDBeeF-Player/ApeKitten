@@ -4,6 +4,7 @@
  */
 
 /* Text with Pango, drawn with Cairo (_crb_text.h); the same for both GTK versions */
+#import "../backend/_crb_drawing.h"
 #import "../backend/_crb_text.h"
 #import <pango/pangocairo.h>
 
@@ -65,8 +66,9 @@ NSInteger _crb_text_line_count(CRTextLayoutRef layout) {
 
 void _crb_text_draw(CRTextLayoutRef layout, CGContextRef context, const CGFloat rgba[4]) {
     if (!layout || !context) return;
-    cairo_set_source_rgba(context, rgba[0], rgba[1], rgba[2], rgba[3]);
+    cairo_set_source_rgba(context, rgba[0], rgba[1], rgba[2], rgba[3] * _crb_context_alpha(context));
     pango_cairo_show_layout(context, _cr_layout(layout));
+    cairo_set_source_rgba(context, rgba[0], rgba[1], rgba[2], rgba[3]);
 }
 
 void _crb_text_release(CRTextLayoutRef layout) {

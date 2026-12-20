@@ -22,7 +22,10 @@ extern void _crb_stroke_path(CGContextRef _Nullable c, const CGFloat rgba[_Nonnu
 extern CGAffineTransform _crb_get_ctm(CGContextRef _Nullable c);
 extern void _crb_set_ctm(CGContextRef _Nullable c, CGAffineTransform ctm);
 
-/* CGContextDrawImage with the opacity of the picture */
+/* The alpha of CGContextSetAlpha, which every backend applies to all it paints, text included */
+extern CGFloat _crb_context_alpha(CGContextRef _Nullable c);
+
+/* CGContextDrawImage with the opacity of the picture, multiplied with the context's alpha */
 extern void _crb_draw_image(CGContextRef _Nullable c, CGRect rect, CGImageRef _Nullable image, CGFloat alpha);
 
 /* The blurred silhouette of the rounded rectangle from (0, 0) to size (a shadow) */

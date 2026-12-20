@@ -326,7 +326,6 @@ CGImageRef _CRImageCopySurface(NSImage *image, int pixelWidth, int pixelHeight, 
     if (!ctx) return;
     CGContextRef cg = ctx.CGContext;
     if (!cg) return;
-    (void)delta;
     if (_pdf || _handler) {
         /* drawn from the vectors (or by the handler) at the pixel size of the destination (an icon without geometry
            draws nothing) */
@@ -334,12 +333,14 @@ CGImageRef _CRImageCopySurface(NSImage *image, int pixelWidth, int pixelHeight, 
         CGImageRef bitmap = [self _copySurfaceForDestination:dstSpacePortionRect.size context:cg];
         if (!bitmap) return;
         CGContextSaveGState(cg);
+        CGContextSetAlpha(cg, delta); /* in place of the context's alpha, as in AppKit */
         CGContextDrawImage(cg, dstSpacePortionRect, bitmap);
         CGContextRestoreGState(cg);
         CGImageRelease(bitmap);
         return;
     }
     CGContextSaveGState(cg);
+    CGContextSetAlpha(cg, delta);
     CGContextDrawImage(cg, dstSpacePortionRect, _surface);
     CGContextRestoreGState(cg);
 }

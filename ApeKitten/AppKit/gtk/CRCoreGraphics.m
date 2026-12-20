@@ -23,7 +23,8 @@ static __thread int g_cgMaskCount = 0;
 static __thread int g_cgStateDepth = 0;
 
 /* The graphics state which Cairo has no place for: separate fill and stroke colours and the global alpha. It lives
-   on the cairo_t (user data) and is saved and restored with it. A colour counts only after it was set. */
+   on the cairo_t (user data) and is saved and restored with it. A colour counts only after it was set. The sources
+   keep the colours as they were set: the global alpha is applied when something is painted. */
 typedef struct {
     int hasFill, hasStroke;
     double fill[4], stroke[4];
@@ -64,7 +65,42 @@ static void _cr_cg_apply_color(CGContextRef c, int stroke) {
     if (!d) return;
     if (stroke ? !d->cur.hasStroke : !d->cur.hasFill) return;
     const double *k = stroke ? d->cur.stroke : d->cur.fill;
-    cairo_set_source_rgba(c, k[0], k[1], k[2], k[3] * d->cur.alpha);
+    cairo_set_source_rgba(c, k[0], k[1], k[2], k[3]);
+}
+
+CGFloat _crb_context_alpha(CGContextRef c) {
+    _CRCGData *d = c ? cairo_get_user_data(c, &g_cgDataKey) : NULL;
+    return d ? d->cur.alpha : 1.0;
+}
+
+/* Multiplies the global alpha into a solid source for one painting operation; returns what _cr_cg_end_paint puts
+   back, NULL if the source stays as it is */
+static cairo_pattern_t *_cr_cg_begin_paint(CGContextRef c) {
+    double alpha = _crb_context_alpha(c), r, g, b, a;
+    if (alpha >= 1.0) return NULL;
+    cairo_pattern_t *source = cairo_get_source(c);
+    if (cairo_pattern_get_rgba(source, &r, &g, &b, &a) != CAIRO_STATUS_SUCCESS) return NULL;
+    cairo_pattern_reference(source);
+    cairo_set_source_rgba(c, r, g, b, a * alpha);
+    return source;
+}
+
+static void _cr_cg_end_paint(CGContextRef c, cairo_pattern_t *source) {
+    if (!source) return;
+    cairo_set_source(c, source);
+    cairo_pattern_destroy(source);
+}
+
+static void _cr_cg_fill(CGContextRef c, int preserve) {
+    cairo_pattern_t *source = _cr_cg_begin_paint(c);
+    if (preserve) cairo_fill_preserve(c); else cairo_fill(c);
+    _cr_cg_end_paint(c, source);
+}
+
+static void _cr_cg_stroke(CGContextRef c) {
+    cairo_pattern_t *source = _cr_cg_begin_paint(c);
+    cairo_stroke(c);
+    _cr_cg_end_paint(c, source);
 }
 
 void CGContextSaveGState(CGContextRef c) {
@@ -198,7 +234,7 @@ void CGContextSetRGBFillColor(CGContextRef c, CGFloat red, CGFloat green, CGFloa
         d->cur.hasFill = 1;
         d->cur.fill[0] = red; d->cur.fill[1] = green; d->cur.fill[2] = blue; d->cur.fill[3] = alpha;
     }
-    cairo_set_source_rgba(c, red, green, blue, d ? alpha * d->cur.alpha : alpha);
+    cairo_set_source_rgba(c, red, green, blue, alpha);
 }
 
 void CGContextSetRGBStrokeColor(CGContextRef c, CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha) {
@@ -208,7 +244,7 @@ void CGContextSetRGBStrokeColor(CGContextRef c, CGFloat red, CGFloat green, CGFl
         d->cur.hasStroke = 1;
         d->cur.stroke[0] = red; d->cur.stroke[1] = green; d->cur.stroke[2] = blue; d->cur.stroke[3] = alpha;
     }
-    cairo_set_source_rgba(c, red, green, blue, d ? alpha * d->cur.alpha : alpha);
+    cairo_set_source_rgba(c, red, green, blue, alpha);
 }
 
 void CGContextSetAlpha(CGContextRef c, CGFloat alpha) {
@@ -281,7 +317,7 @@ void CGContextFillRect(CGContextRef c, CGRect rect) {
     if (!c) return;
     cairo_rectangle(c, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
     _cr_cg_apply_color(c, 0);
-    cairo_fill(c);
+    _cr_cg_fill(c, 0);
 }
 
 void CGContextStrokeRect(CGContextRef c, CGRect rect) {
@@ -289,7 +325,7 @@ void CGContextStrokeRect(CGContextRef c, CGRect rect) {
     cairo_rectangle(c, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
     _cr_cg_apply_color(c, 1);
     _cr_cg_prepare_stroke(c);
-    cairo_stroke(c);
+    _cr_cg_stroke(c);
 }
 
 void CGContextBeginPath(CGContextRef c) {
@@ -327,35 +363,35 @@ void CGContextAddArc(CGContextRef c, CGFloat x, CGFloat y, CGFloat radius, CGFlo
 void _crb_fill_path(CGContextRef c, const CGFloat rgba[4]) {
     if (!c) return;
     cairo_set_source_rgba(c, rgba[0], rgba[1], rgba[2], rgba[3]);
-    cairo_fill(c);
+    _cr_cg_fill(c, 0);
 }
 
 void _crb_stroke_path(CGContextRef c, const CGFloat rgba[4]) {
     if (!c) return;
     cairo_set_source_rgba(c, rgba[0], rgba[1], rgba[2], rgba[3]);
     _cr_cg_prepare_stroke(c);
-    cairo_stroke(c);
+    _cr_cg_stroke(c);
 }
 
 void CGContextStrokePath(CGContextRef c) {
     if (!c) return;
     _cr_cg_apply_color(c, 1);
     _cr_cg_prepare_stroke(c);
-    cairo_stroke(c);
+    _cr_cg_stroke(c);
 }
 
 void CGContextFillPath(CGContextRef c) {
     if (!c) return;
     cairo_set_fill_rule(c, CAIRO_FILL_RULE_WINDING);
     _cr_cg_apply_color(c, 0);
-    cairo_fill(c);
+    _cr_cg_fill(c, 0);
 }
 
 void CGContextEOFillPath(CGContextRef c) {
     if (!c) return;
     cairo_set_fill_rule(c, CAIRO_FILL_RULE_EVEN_ODD);
     _cr_cg_apply_color(c, 0);
-    cairo_fill(c);
+    _cr_cg_fill(c, 0);
     cairo_set_fill_rule(c, CAIRO_FILL_RULE_WINDING);
 }
 
@@ -367,13 +403,13 @@ void CGContextDrawPath(CGContextRef c, CGPathDrawingMode mode) {
         cairo_set_fill_rule(c, (mode == kCGPathEOFill || mode == kCGPathEOFillStroke) ? CAIRO_FILL_RULE_EVEN_ODD
                                                                                       : CAIRO_FILL_RULE_WINDING);
         _cr_cg_apply_color(c, 0);
-        if (stroke) cairo_fill_preserve(c); else cairo_fill(c);
+        _cr_cg_fill(c, stroke);
         cairo_set_fill_rule(c, CAIRO_FILL_RULE_WINDING);
     }
     if (stroke) {
         _cr_cg_apply_color(c, 1);
         _cr_cg_prepare_stroke(c);
-        cairo_stroke(c);
+        _cr_cg_stroke(c);
     }
 }
 
@@ -399,7 +435,7 @@ void _crb_draw_image(CGContextRef c, CGRect rect, CGImageRef image, CGFloat alph
         cairo_scale(c, rect.size.width / imgW, -rect.size.height / imgH);
     }
     cairo_set_source_surface(c, image, 0.0, 0.0);
-    cairo_paint_with_alpha(c, alpha);
+    cairo_paint_with_alpha(c, alpha * _crb_context_alpha(c));
     cairo_restore(c);
 }
 
@@ -469,7 +505,7 @@ void CGContextDrawLinearGradient(CGContextRef c, CGGradientRef gradient, CGPoint
     }
     cairo_save(c);
     cairo_set_source(c, pat);
-    cairo_paint(c);
+    cairo_paint_with_alpha(c, _crb_context_alpha(c));
     cairo_restore(c);
     cairo_pattern_destroy(pat);
 }
@@ -550,7 +586,7 @@ void _crb_fill_blurred_rounded_rect(CGContextRef c, CGSize size, CGFloat cornerR
         _cr_blur_alpha_surface(mask, boxR);
         cairo_save(c);
         cairo_translate(c, -pad, -pad);
-        cairo_set_source_rgba(c, rgba[0], rgba[1], rgba[2], rgba[3]);
+        cairo_set_source_rgba(c, rgba[0], rgba[1], rgba[2], rgba[3] * _crb_context_alpha(c));
         cairo_mask_surface(c, mask, 0.0, 0.0);
         cairo_restore(c);
     }

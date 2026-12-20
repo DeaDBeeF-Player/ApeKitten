@@ -6,6 +6,7 @@
 /* Text on Windows (backend/_crb_text.h); a CRTextLayoutRef is that of CRTextGDIPlus.cpp */
 #ifdef _WIN32
 
+#import "../backend/_crb_drawing.h"
 #import "../backend/_crb_text.h"
 #import "_cr_win32.h"
 
@@ -26,7 +27,8 @@ NSInteger _crb_text_line_count(CRTextLayoutRef layout) {
 }
 
 void _crb_text_draw(CRTextLayoutRef layout, CGContextRef context, const CGFloat rgba[4]) {
-    _cr_gp_text_draw(layout, context, rgba);
+    const double faded[4] = { rgba[0], rgba[1], rgba[2], rgba[3] * _crb_context_alpha(context) };
+    _cr_gp_text_draw(layout, context, faded);
 }
 
 void _crb_text_release(CRTextLayoutRef layout) {

@@ -61,6 +61,7 @@ void CGContextSetRGBStrokeColor(CGContextRef c, CGFloat red, CGFloat green, CGFl
 }
 
 void CGContextSetAlpha(CGContextRef c, CGFloat alpha) { _cr_gfx_set_alpha(c, alpha); }
+CGFloat _crb_context_alpha(CGContextRef c) { return _cr_gfx_alpha(c); }
 void CGContextSetLineWidth(CGContextRef c, CGFloat width) { _cr_gfx_set_line_width(c, width); }
 void CGContextSetLineCap(CGContextRef c, CGLineCap cap) { _cr_gfx_set_line_cap(c, (int)cap); }
 void CGContextSetLineJoin(CGContextRef c, CGLineJoin join) { _cr_gfx_set_line_join(c, (int)join); }

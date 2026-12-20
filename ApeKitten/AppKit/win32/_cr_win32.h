@@ -59,6 +59,7 @@ void _cr_gfx_clip_path(struct CGContext *c, int even_odd);
 
 void _cr_gfx_set_color(struct CGContext *c, int stroke, const double rgba[4]);
 void _cr_gfx_set_alpha(struct CGContext *c, double alpha);
+double _cr_gfx_alpha(struct CGContext *c);
 void _cr_gfx_set_line_width(struct CGContext *c, double width);
 void _cr_gfx_set_line_cap(struct CGContext *c, int cap);   /* CGLineCap */
 void _cr_gfx_set_line_join(struct CGContext *c, int join); /* CGLineJoin */

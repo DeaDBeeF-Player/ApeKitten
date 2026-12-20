@@ -247,6 +247,185 @@ static void test_cg_gradient_inner_stops_without_options(void) {
     ASSERT_EQ(image_pixel(img, 90, 25), 0);
 }
 
+/* CGContextSetAlpha. The expected pixels are those of macOS. */
+
+#define HALF_RED 0x80800000u
+
+/* A 40x40 image of what `draw` paints; it is given the context */
+static NSImage *drawn_image(void (^draw)(CGContextRef c, NSRect all)) {
+    return [NSImage imageWithSize:NSMakeSize(40, 40)
+                          flipped:NO
+                   drawingHandler:^BOOL(NSRect bounds) {
+        draw([NSGraphicsContext currentContext].CGContext, bounds);
+        return YES;
+    }];
+}
+
+#define ASSERT_DRAWN_PIXEL(expected, ...) \
+    ASSERT_TRUE(pixel_near(image_pixel(drawn_image(^(CGContextRef c, NSRect all) { \
+        (void)all; __VA_ARGS__ }), 20, 20), expected, 2))
+
+static void test_context_alpha_colours(void) {
+    /* a colour set before the alpha and one set after it */
+    ASSERT_DRAWN_PIXEL(HALF_RED, {
+        CGContextSetRGBFillColor(c, 1, 0, 0, 1);
+        CGContextSetAlpha(c, 0.5);
+        CGContextFillRect(c, NSRectToCGRect(all));
+    });
+    ASSERT_DRAWN_PIXEL(0x40400000u, {
+        CGContextSetAlpha(c, 0.5);
+        CGContextSetRGBFillColor(c, 1, 0, 0, 0.5);
+        CGContextFillRect(c, NSRectToCGRect(all));
+    });
+    /* without a colour: black */
+    ASSERT_DRAWN_PIXEL(0x80000000u, {
+        CGContextSetAlpha(c, 0.5);
+        CGContextFillRect(c, NSRectToCGRect(all));
+    });
+    /* a second fill with the same colour is not faded twice */
+    ASSERT_DRAWN_PIXEL(0xC0C00000u, {
+        CGContextSetRGBFillColor(c, 1, 0, 0, 1);
+        CGContextSetAlpha(c, 0.5);
+        CGContextFillRect(c, NSRectToCGRect(all));
+        CGContextFillRect(c, NSRectToCGRect(all));
+    });
+    ASSERT_DRAWN_PIXEL(HALF_RED, {
+        CGContextSetAlpha(c, 0.5);
+        CGContextSetRGBStrokeColor(c, 1, 0, 0, 1);
+        CGContextSetLineWidth(c, 40);
+        CGContextStrokeRect(c, NSRectToCGRect(all));
+    });
+    ASSERT_DRAWN_PIXEL(HALF_RED, {
+        CGContextSetAlpha(c, 0.5);
+        [[NSColor redColor] setFill];
+        [[NSBezierPath bezierPathWithRect:all] fill];
+    });
+    ASSERT_DRAWN_PIXEL(HALF_RED, {
+        CGContextSetAlpha(c, 0.5);
+        [[NSColor redColor] setFill];
+        NSRectFill(all);
+    });
+}
+
+static void test_context_alpha_state(void) {
+    /* replaced, not multiplied; saved and restored */
+    ASSERT_DRAWN_PIXEL(HALF_RED, {
+        CGContextSetRGBFillColor(c, 1, 0, 0, 1);
+        CGContextSetAlpha(c, 0.5);
+        CGContextSetAlpha(c, 0.5);
+        CGContextFillRect(c, NSRectToCGRect(all));
+    });
+    ASSERT_DRAWN_PIXEL(0x40400000u, {
+        CGContextSetRGBFillColor(c, 1, 0, 0, 1);
+        CGContextSetAlpha(c, 0.25);
+        CGContextSaveGState(c);
+        CGContextSetAlpha(c, 1);
+        CGContextRestoreGState(c);
+        CGContextFillRect(c, NSRectToCGRect(all));
+    });
+}
+
+static void test_context_alpha_images_and_gradients(void) {
+    NSImage *red = drawn_image(^(CGContextRef c, NSRect all) {
+        CGContextSetRGBFillColor(c, 1, 0, 0, 1);
+        CGContextFillRect(c, NSRectToCGRect(all));
+    });
+    CGImageRef bitmap = (CGImageRef)[red CGImageForProposedRect:NULL context:nil hints:nil];
+    ASSERT_TRUE(bitmap != NULL);
+    ASSERT_DRAWN_PIXEL(HALF_RED, {
+        CGContextSetAlpha(c, 0.5);
+        CGContextDrawImage(c, NSRectToCGRect(all), bitmap);
+    });
+    /* through a mask: faded once */
+    ASSERT_DRAWN_PIXEL(HALF_RED, {
+        CGContextSetRGBFillColor(c, 1, 0, 0, 1);
+        CGContextSetAlpha(c, 0.5);
+        CGContextSaveGState(c);
+        CGContextClipToMask(c, NSRectToCGRect(all), bitmap);
+        CGContextFillRect(c, NSRectToCGRect(all));
+        CGContextRestoreGState(c);
+    });
+    ASSERT_DRAWN_PIXEL(HALF_RED, {
+        CGContextSetAlpha(c, 0.5);
+        [[[NSGradient alloc] initWithColors:@[ rgb(1, 0, 0), rgb(1, 0, 0) ]] drawInRect:all angle:0];
+    });
+}
+
+/* NSImage draws with its fraction in place of the context's alpha, which stays for what follows */
+static void test_context_alpha_nsimage(void) {
+    NSImage *fromHandler = drawn_image(^(CGContextRef c, NSRect all) {
+        CGContextSetRGBFillColor(c, 1, 0, 0, 1);
+        CGContextFillRect(c, NSRectToCGRect(all));
+    });
+    NSImage *focused = [[NSImage alloc] initWithSize:NSMakeSize(40, 40)];
+    [focused lockFocus];
+    [[NSColor redColor] setFill];
+    NSRectFill(NSMakeRect(0, 0, 40, 40));
+    [focused unlockFocus];
+    for (NSImage *image in @[ fromHandler, focused ]) {
+        ASSERT_DRAWN_PIXEL(RED, {
+            CGContextSetAlpha(c, 0.5);
+            [image drawInRect:all];
+        });
+        ASSERT_DRAWN_PIXEL(HALF_RED, {
+            CGContextSetAlpha(c, 0.25);
+            [image drawInRect:all fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:0.5];
+        });
+        ASSERT_DRAWN_PIXEL(HALF_RED, {
+            CGContextSetAlpha(c, 0.5);
+            [image drawInRect:NSZeroRect];
+            CGContextSetRGBFillColor(c, 1, 0, 0, 1);
+            CGContextFillRect(c, NSRectToCGRect(all));
+        });
+    }
+}
+
+/* The highest alpha of the pixels of a string drawn under the context's alpha */
+static int text_alpha(CGFloat alpha) {
+    NSImage *image = drawn_image(^(CGContextRef c, NSRect all) {
+        CGContextSetAlpha(c, alpha);
+        [@"WW" drawInRect:all withAttributes:@{
+            NSFontAttributeName: [NSFont boldSystemFontOfSize:20],
+            NSForegroundColorAttributeName: [NSColor redColor] }];
+    });
+    int highest = 0;
+    for (int y = 0; y < 40; y++) {
+        for (int x = 0; x < 40; x++) {
+            int a = (int)(image_pixel(image, x, y) >> 24);
+            if (a > highest) highest = a;
+        }
+    }
+    return highest;
+}
+
+static void test_context_alpha_text(void) {
+    int solid = text_alpha(1.0), half = text_alpha(0.5);
+    ASSERT_TRUE(solid > 200);
+    ASSERT_TRUE(abs(half - solid / 2) <= 3);
+}
+
+/* A layer's background and its blurred shadow, painted into a context with an alpha */
+static int layer_pixel_alpha(CGFloat alpha, int x) {
+    CALayer *layer = [CALayer layer];
+    layer.backgroundColor = (__bridge CGColorRef)[NSColor redColor];
+    layer.shadowOpacity = 1.0f;
+    layer.shadowRadius = 2.0;
+    layer.shadowOffset = CGSizeMake(20, 0);
+    NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(60, 40)];
+    [image lockFocus];
+    CGContextRef c = [NSGraphicsContext currentContext].CGContext;
+    CGContextSetAlpha(c, alpha);
+    _CRViewPaintLayerTree((NSView *_Nonnull)nil, layer, c, 40, 40);
+    [image unlockFocus];
+    return (int)(image_pixel(image, x, 20) >> 24);
+}
+
+static void test_context_alpha_shadow(void) {
+    /* at x = 50 there is only the shadow */
+    ASSERT_TRUE(layer_pixel_alpha(1.0, 50) > 240);
+    ASSERT_TRUE(abs(layer_pixel_alpha(0.5, 50) - 128) <= 3);
+}
+
 /* CATextLayer's font. A layer is compared with a string drawn with the font which is expected. */
 
 static NSString *const layer_text = @"iiiiiiii WWW";
@@ -362,4 +541,10 @@ void run_image_drawing_tests(void) {
     RUN_TEST(test_gradient_angle_geometry);
     RUN_TEST(test_gradient_stops);
     RUN_TEST(test_cg_gradient_inner_stops_without_options);
+    RUN_TEST(test_context_alpha_colours);
+    RUN_TEST(test_context_alpha_state);
+    RUN_TEST(test_context_alpha_images_and_gradients);
+    RUN_TEST(test_context_alpha_nsimage);
+    RUN_TEST(test_context_alpha_text);
+    RUN_TEST(test_context_alpha_shadow);
 }

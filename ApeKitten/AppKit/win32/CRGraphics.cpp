@@ -254,24 +254,25 @@ int usable_points(const CGContext *c) {
 
 /* --- painting --- */
 
-/* The colour of a fill or stroke: the one set, else the last one used */
+/* The colour of a fill or stroke: the one set, else the last one used. Without the global alpha, which the painting
+   applies. */
 void resolve_color(CGContext *c, int stroke, double rgba[4]) {
     State &s = c->cur;
-    if (stroke ? s.has_stroke : s.has_fill) {
-        const double *k = stroke ? s.stroke : s.fill;
-        s.source[0] = k[0];
-        s.source[1] = k[1];
-        s.source[2] = k[2];
-        s.source[3] = k[3] * s.alpha;
-    }
+    if (stroke ? s.has_stroke : s.has_fill) memcpy(s.source, stroke ? s.stroke : s.fill, sizeof(s.source));
     memcpy(rgba, s.source, sizeof(s.source));
+}
+
+/* A colour as it is painted */
+Gdiplus::Color painted_color(const CGContext *c, const double rgba[4]) {
+    const double faded[4] = { rgba[0], rgba[1], rgba[2], rgba[3] * c->cur.alpha };
+    return to_color(faded);
 }
 
 void fill_current(CGContext *c, const double rgba[4], int even_odd) {
     int n = usable_points(c);
     if (!n) return;
     Gdiplus::GraphicsPath path(c->pts, c->types, n, even_odd ? Gdiplus::FillModeAlternate : Gdiplus::FillModeWinding);
-    Gdiplus::SolidBrush brush(to_color(rgba));
+    Gdiplus::SolidBrush brush(painted_color(c, rgba));
     set_identity(c->g);
     c->g->FillPath(&brush, &path);
 }
@@ -321,7 +322,7 @@ void stroke_current(CGContext *c, const double rgba[4]) {
     {
         Gdiplus::GraphicsPath path(pts, c->types, n);
         double width = s.hairline ? hairline_width(s.ctm) : s.width;
-        Gdiplus::Pen pen(to_color(rgba), (Gdiplus::REAL)width);
+        Gdiplus::Pen pen(painted_color(c, rgba), (Gdiplus::REAL)width);
         Gdiplus::LineCap cap = s.cap == 1 ? Gdiplus::LineCapRound
                                : s.cap == 2 ? Gdiplus::LineCapSquare : Gdiplus::LineCapFlat;
         pen.SetLineCap(cap, cap, s.cap == 1 ? Gdiplus::DashCapRound : Gdiplus::DashCapFlat);
@@ -337,8 +338,9 @@ void stroke_current(CGContext *c, const double rgba[4]) {
     free((void *)pts);
 }
 
-/* Draws the image with its pixels mapped to the device by m */
+/* Draws the image with its pixels mapped to the device by m, its opacity multiplied with the global alpha */
 void draw_bitmap(CGContext *c, CGImage *image, const Mat &m, double alpha) {
+    alpha *= c->cur.alpha;
     if (!image || !(alpha > 0.0)) return;
     set_transform(c->g, m);
     Gdiplus::ImageAttributes attributes;
@@ -723,6 +725,10 @@ void _cr_gfx_set_color(struct CGContext *c, int stroke, const double rgba[4]) {
 
 void _cr_gfx_set_alpha(struct CGContext *c, double alpha) {
     if (c) c->cur.alpha = alpha < 0.0 ? 0.0 : (alpha > 1.0 ? 1.0 : alpha);
+}
+
+double _cr_gfx_alpha(struct CGContext *c) {
+    return c ? c->cur.alpha : 1.0;
 }
 
 void _cr_gfx_set_line_width(struct CGContext *c, double width) {
