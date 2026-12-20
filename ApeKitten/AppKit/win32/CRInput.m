@@ -1,0 +1,330 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * The mouse and keyboard messages of a window, given to the shared dispatch (_CREvents.h), as the GTK 3 input router
+ * does: a press goes to the view under the pointer, which then gets the drags and the release wherever the pointer goes;
+ * keys go to the window (key equivalents, the Escape and Return buttons) and then to the view with the focus.
+ */
+#ifdef _WIN32
+
+#import "_cr_win32_ui.h"
+#include <windowsx.h>
+
+/* A point of the client area (pixels) in the coordinates of the window: the content view's origin, y up */
+static NSPoint _cr_window_point(_CRWin32Window *w, int px, int py) {
+    double scale = _cr_win32_window_scale(w);
+    double x = px / scale, y = py / scale;
+    _CRWin32View *content = w->content;
+    if (content) return NSMakePoint(x - content->x, content->y + content->height - y);
+    return NSMakePoint(x, w->root->height - y);
+}
+
+/* The view at a point of the client area, and the peer there */
+static NSView *_cr_view_at(_CRWin32Window *w, int px, int py, _CRWin32View **peer) {
+    double scale = _cr_win32_window_scale(w);
+    _CRWin32View *deepest = _cr_win32_view_at(w->root, px / scale, py / scale);
+    if (peer) *peer = deepest;
+    NSView *view = _cr_win32_view_nsview(deepest);
+    if (!view) return nil;
+    NSWindow *window = (__bridge NSWindow *)w->nsWindow;
+    NSView *content = window.contentView;
+    if (content && w->content &&
+        _crb_view_contains((__bridge CRViewPeer)w->content, (__bridge CRViewPeer)deepest)) {
+        /* -hitTest: as the views define it */
+        return [content hitTest:_cr_window_point(w, px, py)];
+    }
+    return view;
+}
+
+/* --- Mouse buttons --- */
+
+static unsigned _cr_button(UINT message, WPARAM wparam) {
+    switch (message) {
+        case WM_LBUTTONDOWN:
+        case WM_LBUTTONUP:
+        case WM_LBUTTONDBLCLK:
+            return CRButtonPrimary;
+        case WM_RBUTTONDOWN:
+        case WM_RBUTTONUP:
+        case WM_RBUTTONDBLCLK:
+            return CRButtonSecondary;
+        case WM_MBUTTONDOWN:
+        case WM_MBUTTONUP:
+        case WM_MBUTTONDBLCLK:
+            return CRButtonMiddle;
+        default:
+            return GET_XBUTTON_WPARAM(wparam) == XBUTTON1 ? 8 : 9;
+    }
+}
+
+static WPARAM _cr_button_mask(unsigned button) {
+    switch (button) {
+        case CRButtonPrimary: return MK_LBUTTON;
+        case CRButtonSecondary: return MK_RBUTTON;
+        case CRButtonMiddle: return MK_MBUTTON;
+        case 8: return MK_XBUTTON1;
+        default: return MK_XBUTTON2;
+    }
+}
+
+static int _cr_click_count(_CRWin32Window *w, unsigned button, int px, int py) {
+    DWORD time = (DWORD)GetMessageTime();
+    BOOL again = w->clickButton == button && time - w->clickTime <= GetDoubleClickTime() &&
+                 abs(px - w->clickPoint.x) <= GetSystemMetrics(SM_CXDOUBLECLK) / 2 &&
+                 abs(py - w->clickPoint.y) <= GetSystemMetrics(SM_CYDOUBLECLK) / 2;
+    w->clickCount = again ? w->clickCount + 1 : 1;
+    w->clickButton = button;
+    w->clickTime = time;
+    w->clickPoint.x = px;
+    w->clickPoint.y = py;
+    return w->clickCount;
+}
+
+static void _cr_press(_CRWin32Window *w, unsigned button, int px, int py) {
+    NSWindow *window = (__bridge NSWindow *)w->nsWindow;
+    _cr_win32_window_layout_if_needed(w);
+    _CRCursorMouseMoved();
+    int count = _cr_click_count(w, button, px, py);
+    NSEventModifierFlags flags = _cr_win32_modifiers();
+    NSPoint point = _cr_window_point(w, px, py);
+    /* the window sees every press first; a window subclass which swallows it takes it from everybody */
+    if (!_CRWindowSendMouseDown(window, button, count, flags, point)) return;
+    NSView *hit = _cr_view_at(w, px, py, NULL);
+    if (!hit) return;
+    /* a primary click gives the focus to a view which takes it */
+    if (button == CRButtonPrimary && window.firstResponder != hit && _CRViewAcceptsFocusByItself(hit)) {
+        [window makeFirstResponder:hit];
+    }
+    w->pressView = hit;
+    w->pressButton = button;
+    w->pressActive = YES;
+    w->dragPoint = point;
+    SetCapture(w->hwnd);
+    _CRViewMouseDown(hit, button, count, flags, point);
+}
+
+/* The release goes to the view which got the press, wherever the pointer is now */
+static void _cr_release(_CRWin32Window *w, unsigned button, int px, int py) {
+    if (!w->pressActive || w->pressButton != button) return;
+    NSView *view = w->pressView;
+    w->pressActive = NO;
+    w->pressView = nil;
+    if (GetCapture() == w->hwnd) ReleaseCapture();
+    if (view) _CRViewMouseUp(view, button, w->clickCount, _cr_win32_modifiers(), _cr_window_point(w, px, py));
+}
+
+/* Another window took the pointer: there will be no release */
+static void _cr_press_lost(_CRWin32Window *w) {
+    if (!w->pressActive) return;
+    NSView *view = w->pressView;
+    w->pressActive = NO;
+    w->pressView = nil;
+    if (!view) return;
+    if (w->pressButton == CRButtonPrimary) {
+        _CRViewPrimaryDragEnded(view, w->dragPoint);
+    } else {
+        _CRViewMouseUp(view, w->pressButton, 1, _cr_win32_modifiers(), w->dragPoint);
+    }
+}
+
+/* --- Motion --- */
+
+/* The views the pointer entered and left since the last motion */
+static void _cr_update_hover(_CRWin32Window *w, NSView *hit, NSPoint point) {
+    NSMutableArray<NSView *> *now = [NSMutableArray array];
+    NSWindow *window = (__bridge NSWindow *)w->nsWindow;
+    NSView *content = window.contentView;
+    for (NSView *v = hit; v; v = v->_superview) {
+        [now addObject:v];
+        if (v == content) break;
+    }
+    NSArray<NSView *> *before = w->hover;
+    w->hover = now;
+    for (NSView *v in before) {
+        if (![now containsObject:v]) _CRViewMouseExited(v);
+    }
+    for (NSUInteger i = now.count; i > 0; i--) { /* the outermost first */
+        NSView *v = now[i - 1];
+        if (![before containsObject:v]) _CRViewMouseEntered(v, point);
+    }
+}
+
+static void _cr_motion(_CRWin32Window *w, WPARAM wparam, int px, int py) {
+    NSWindow *window = (__bridge NSWindow *)w->nsWindow;
+    _cr_win32_window_layout_if_needed(w);
+    if (!w->trackingLeave) {
+        TRACKMOUSEEVENT track = { sizeof(track), TME_LEAVE, w->hwnd, 0 };
+        w->trackingLeave = TrackMouseEvent(&track) != 0;
+    }
+    _CRCursorMouseMoved();
+    NSPoint point = _cr_window_point(w, px, py);
+    if (w->pressActive) {
+        if (!(wparam & _cr_button_mask(w->pressButton))) {
+            _cr_release(w, w->pressButton, px, py); /* the button went up without telling */
+        } else {
+            NSView *view = w->pressView;
+            /* a press which turned into a drag is not the first half of a double click */
+            if (abs(px - w->clickPoint.x) > GetSystemMetrics(SM_CXDOUBLECLK) / 2 ||
+                abs(py - w->clickPoint.y) > GetSystemMetrics(SM_CYDOUBLECLK) / 2) {
+                w->clickButton = 0;
+            }
+            double dx = point.x - w->dragPoint.x, dy = w->dragPoint.y - point.y;
+            w->dragPoint = point;
+            if (view) _CRViewMouseDraggedButton(view, w->pressButton, _cr_win32_modifiers(), point, dx, dy);
+            return;
+        }
+    }
+    NSUInteger serial = _CRCursorSetSerial;
+    _CRWin32View *peer = nil;
+    NSView *hit = _cr_view_at(w, px, py, &peer);
+    _cr_update_hover(w, hit, point);
+    if (hit) _CRViewMouseMoved(hit, point);
+    /* what a view set while the motion was handled, else what a peer asks for, else the cursor rects */
+    const char *name = NULL;
+    if (serial != _CRCursorSetSerial) {
+        name = _CRCursorSetName();
+    } else {
+        for (_CRWin32View *v = peer; v && !name; v = v->parent) name = v->cursorName.UTF8String;
+        if (!name && hit) name = [[window _cursorRectCursorAtPoint:point] _cursorName];
+    }
+    name = _CRCursorVisibleName(name);
+    _cr_win32_window_set_cursor(w, name ? [NSString stringWithUTF8String:name] : nil);
+}
+
+static void _cr_wheel(_CRWin32Window *w, BOOL horizontal, WPARAM wparam, LPARAM lparam) {
+    POINT p = { GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam) };
+    ScreenToClient(w->hwnd, &p);
+    _cr_win32_window_layout_if_needed(w);
+    NSView *hit = _cr_view_at(w, p.x, p.y, NULL);
+    if (!hit) return;
+    /* positive is right and down */
+    double delta = GET_WHEEL_DELTA_WPARAM(wparam) / (double)WHEEL_DELTA;
+    _CRViewScroll(hit, horizontal ? delta : 0.0, horizontal ? 0.0 : -delta);
+}
+
+/* --- Keys --- */
+
+static NSView *_cr_focus_view_of(_CRWin32Window *w) {
+    return w->focus && w->focus->view ? (__bridge NSView *)w->focus->view : nil;
+}
+
+/* YES: the key is used up */
+static BOOL _cr_key_down(_CRWin32Window *w, WPARAM wparam, LPARAM lparam) {
+    NSWindow *window = (__bridge NSWindow *)w->nsWindow;
+    unsigned keycode = (unsigned)(HIWORD(lparam) & 0x1ff); /* the scan code */
+    NSEventModifierFlags flags = _cr_win32_modifiers();
+    CRKey key = _cr_win32_named_key(wparam, lparam);
+    if (_CRKeyModifierFlag(key)) {
+        _CRWindowFlagsChanged(window, key, keycode, flags, YES);
+        return NO;
+    }
+    if (!key) {
+        /* TranslateMessage has put the character of the key into the queue: that of a dead key combination too */
+        MSG msg;
+        if (PeekMessageW(&msg, w->hwnd, WM_DEADCHAR, WM_DEADCHAR, PM_REMOVE)) return YES;
+        uint32_t c = 0;
+        BOOL altGr = GetKeyState(VK_RMENU) < 0 && GetKeyState(VK_LCONTROL) < 0 && GetKeyState(VK_RCONTROL) >= 0;
+        if (PeekMessageW(&msg, w->hwnd, WM_CHAR, WM_CHAR, PM_REMOVE) && msg.wParam >= 0x20 && msg.wParam != 0x7f &&
+            (altGr || !(flags & NSEventModifierFlagControl))) {
+            c = (uint32_t)msg.wParam;
+            if (altGr) flags &= ~(NSEventModifierFlags)(NSEventModifierFlagControl | NSEventModifierFlagOption);
+        }
+        if (!c) c = _cr_win32_key_char(wparam, lparam);
+        key = c;
+    }
+    if (!key) return NO;
+    CRViewPeer focus = (__bridge CRViewPeer)w->focus;
+    BOOL used = _CRWindowKeyPressed(window, focus, key, keycode, flags);
+    if (!used) {
+        NSView *view = _cr_focus_view_of(w);
+        if (view) used = _CRViewKeyDown(view, key, keycode, flags);
+    }
+    if (!used && (key == CRKeyTab || key == CRKeyBackTab) &&
+        !(flags & (NSEventModifierFlagControl | NSEventModifierFlagOption)) && w->nsWindow) {
+        _crb_window_move_focus((__bridge CRWindowPeer)w, key == CRKeyTab);
+        used = YES;
+    }
+    if (used) {
+        MSG msg;
+        PeekMessageW(&msg, w->hwnd, WM_SYSCHAR, WM_SYSCHAR, PM_REMOVE); /* else the system beeps */
+    }
+    return used;
+}
+
+static void _cr_key_up(_CRWin32Window *w, WPARAM wparam, LPARAM lparam) {
+    NSWindow *window = (__bridge NSWindow *)w->nsWindow;
+    unsigned keycode = (unsigned)(HIWORD(lparam) & 0x1ff);
+    NSEventModifierFlags flags = _cr_win32_modifiers();
+    CRKey key = _cr_win32_named_key(wparam, lparam);
+    if (_CRKeyModifierFlag(key)) {
+        _CRWindowFlagsChanged(window, key, keycode, flags, NO);
+        return;
+    }
+    if (!key) key = _cr_win32_key_char(wparam, lparam);
+    NSView *view = _cr_focus_view_of(w);
+    if (view && key) _CRViewKeyUp(view, key, keycode, flags);
+}
+
+BOOL _cr_win32_input(_CRWin32Window *w, UINT message, WPARAM wparam, LPARAM lparam, LRESULT *result) {
+    if (!w->nsWindow || !w->root) return NO;
+    NSWindow *window = (__bridge NSWindow *)w->nsWindow; /* kept alive while its views handle the message */
+    (void)window;
+    int x = GET_X_LPARAM(lparam), y = GET_Y_LPARAM(lparam);
+    *result = 0;
+    switch (message) {
+        case WM_LBUTTONDOWN:
+        case WM_LBUTTONDBLCLK:
+        case WM_RBUTTONDOWN:
+        case WM_RBUTTONDBLCLK:
+        case WM_MBUTTONDOWN:
+        case WM_MBUTTONDBLCLK:
+            _cr_press(w, _cr_button(message, wparam), x, y);
+            return YES;
+        case WM_LBUTTONUP:
+        case WM_RBUTTONUP:
+        case WM_MBUTTONUP:
+            _cr_release(w, _cr_button(message, wparam), x, y);
+            return YES;
+        case WM_XBUTTONDOWN:
+        case WM_XBUTTONDBLCLK:
+            _cr_press(w, _cr_button(message, wparam), x, y);
+            *result = TRUE;
+            return YES;
+        case WM_XBUTTONUP:
+            _cr_release(w, _cr_button(message, wparam), x, y);
+            *result = TRUE;
+            return YES;
+        case WM_CAPTURECHANGED:
+            if ((HWND)lparam != w->hwnd) _cr_press_lost(w);
+            return YES;
+        case WM_MOUSEMOVE:
+            _cr_motion(w, wparam, x, y);
+            return YES;
+        case WM_MOUSELEAVE:
+            w->trackingLeave = NO;
+            if (!w->pressActive) {
+                _cr_update_hover(w, nil, NSZeroPoint);
+                _cr_win32_window_set_cursor(w, nil);
+            }
+            return YES;
+        case WM_MOUSEWHEEL:
+        case WM_MOUSEHWHEEL:
+            _cr_wheel(w, message == WM_MOUSEHWHEEL, wparam, lparam);
+            return YES;
+        case WM_KEYDOWN:
+        case WM_SYSKEYDOWN:
+            /* what was not used goes on to the system (Alt+F4, the system menu) */
+            return _cr_key_down(w, wparam, lparam);
+        case WM_KEYUP:
+        case WM_SYSKEYUP:
+            _cr_key_up(w, wparam, lparam);
+            return NO;
+        default:
+            return NO;
+    }
+}
+
+#endif /* _WIN32 */

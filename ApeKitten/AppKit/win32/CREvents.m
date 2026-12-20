@@ -1,0 +1,136 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/* What the shared event code asks of the system (backend/_crb_events.h): keys, modifiers, the pointer and the focus */
+#ifdef _WIN32
+
+#import "_cr_win32_ui.h"
+
+/* --- Keys --- */
+
+NSEventModifierFlags _cr_win32_modifiers(void) {
+    NSEventModifierFlags flags = 0;
+    if (GetKeyState(VK_SHIFT) < 0) flags |= NSEventModifierFlagShift;
+    if (GetKeyState(VK_CONTROL) < 0) flags |= NSEventModifierFlagControl;
+    if (GetKeyState(VK_MENU) < 0) flags |= NSEventModifierFlagOption;
+    if (GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0) flags |= NSEventModifierFlagCommand;
+    if (GetKeyState(VK_CAPITAL) & 1) flags |= NSEventModifierFlagCapsLock;
+    return flags;
+}
+
+CRKey _cr_win32_named_key(WPARAM virtualKey, LPARAM lparam) {
+    BOOL extended = (HIWORD(lparam) & KF_EXTENDED) != 0;
+    switch (virtualKey) {
+        case VK_RETURN: return extended ? CRKeyKeypadEnter : CRKeyReturn;
+        case VK_ESCAPE: return CRKeyEscape;
+        case VK_BACK: return CRKeyBackspace;
+        case VK_TAB: return GetKeyState(VK_SHIFT) < 0 ? CRKeyBackTab : CRKeyTab;
+        case VK_DELETE: return CRKeyDelete;
+        case VK_INSERT: return CRKeyInsert;
+        case VK_HOME: return CRKeyHome;
+        case VK_END: return CRKeyEnd;
+        case VK_PRIOR: return CRKeyPageUp;
+        case VK_NEXT: return CRKeyPageDown;
+        case VK_UP: return CRKeyUp;
+        case VK_DOWN: return CRKeyDown;
+        case VK_LEFT: return CRKeyLeft;
+        case VK_RIGHT: return CRKeyRight;
+        case VK_SHIFT: return CRKeyShift;
+        case VK_CONTROL: return CRKeyControl;
+        case VK_MENU: return CRKeyOption;
+        case VK_LWIN:
+        case VK_RWIN: return CRKeyCommand;
+        case VK_CAPITAL: return CRKeyCapsLock;
+        case VK_MULTIPLY: return CRKeyAlternate | '*';
+        case VK_ADD: return CRKeyAlternate | '+';
+        case VK_SUBTRACT: return CRKeyAlternate | '-';
+        case VK_DECIMAL: return CRKeyAlternate | '.';
+        case VK_DIVIDE: return CRKeyAlternate | '/';
+        default: break;
+    }
+    if (virtualKey >= VK_NUMPAD0 && virtualKey <= VK_NUMPAD9) {
+        return CRKeyAlternate | (CRKey)('0' + (virtualKey - VK_NUMPAD0));
+    }
+    if (virtualKey >= VK_F1 && virtualKey <= VK_F12) return CRKeyF1 + (CRKey)(virtualKey - VK_F1);
+    return CRKeyNone;
+}
+
+uint32_t _cr_win32_key_char(WPARAM virtualKey, LPARAM lparam) {
+    BYTE state[256];
+    if (!GetKeyboardState(state)) return 0;
+    state[VK_CONTROL] = state[VK_LCONTROL] = state[VK_RCONTROL] = 0;
+    state[VK_MENU] = state[VK_LMENU] = state[VK_RMENU] = 0;
+    WCHAR text[4] = { 0 };
+    /* 4: the state of the keyboard (a dead key) is left as it is */
+    int n = ToUnicodeEx((UINT)virtualKey, HIWORD(lparam) & 0xff, state, text, 4, 4, GetKeyboardLayout(0));
+    if (!n || text[0] < 0x20 || (text[0] >= 0xd800 && text[0] < 0xe000)) return 0;
+    return text[0];
+}
+
+CRKey _crb_key_to_lower(CRKey key) {
+    uint32_t c = CRKeyUnicode(key);
+    if (!c) return key;
+    return (key & CRKeyAlternate) | _crb_char_to_lower(c);
+}
+
+BOOL _crb_char_is_upper(uint32_t c) {
+    return c <= 0xffff && IsCharUpperW((WCHAR)c);
+}
+
+uint32_t _crb_char_to_lower(uint32_t c) {
+    if (c > 0xffff) return c;
+    return (uint32_t)(uintptr_t)CharLowerW((LPWSTR)(uintptr_t)c) & 0xffff;
+}
+
+/* --- The input devices --- */
+
+BOOL _crb_pointer_on_screen(NSPoint *point) {
+    POINT p, origin = { 0, 0 };
+    MONITORINFO info = { .cbSize = sizeof(info) };
+    if (!GetCursorPos(&p) || !GetMonitorInfoW(MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY), &info)) return NO;
+    double scale = GetDpiForSystem() / 96.0;
+    *point = NSMakePoint(p.x / scale, (info.rcMonitor.bottom - p.y) / scale);
+    return YES;
+}
+
+NSUInteger _crb_pressed_mouse_buttons(void) {
+    BOOL swapped = GetSystemMetrics(SM_SWAPBUTTON) != 0;
+    NSUInteger buttons = 0;
+    if (GetAsyncKeyState(swapped ? VK_RBUTTON : VK_LBUTTON) < 0) buttons |= 1 << 0;
+    if (GetAsyncKeyState(swapped ? VK_LBUTTON : VK_RBUTTON) < 0) buttons |= 1 << 1;
+    if (GetAsyncKeyState(VK_MBUTTON) < 0) buttons |= 1 << 2;
+    return buttons;
+}
+
+NSEventModifierFlags _crb_modifier_flags(void) {
+    return _cr_win32_modifiers();
+}
+
+/* --- The peer with the keyboard focus --- */
+
+NSView *_crb_focus_view(CRViewPeer focus) {
+    return _cr_win32_view_nsview(_cr_win32_view(focus));
+}
+
+BOOL _crb_focus_is_editing_text(CRViewPeer focus) {
+    for (_CRWin32View *v = _cr_win32_view(focus); v; v = v->parent) {
+        if (v->editsText) return YES;
+    }
+    return NO;
+}
+
+/* An open popup list of the system has a message loop of its own, so only text is typed */
+BOOL _crb_focus_is_typing(CRViewPeer focus) {
+    return _crb_focus_is_editing_text(focus);
+}
+
+BOOL _crb_focus_keeps_key(CRViewPeer focus, BOOL escape) {
+    for (_CRWin32View *v = _cr_win32_view(focus); v; v = v->parent) {
+        if ([v keepsKeyEscape:escape]) return YES;
+    }
+    return NO;
+}
+
+#endif /* _WIN32 */

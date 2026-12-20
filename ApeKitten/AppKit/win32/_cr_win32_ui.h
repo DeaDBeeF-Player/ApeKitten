@@ -1,0 +1,173 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * _cr_win32_ui.h: what the Objective-C files of the Win32 backend share about windows and views.
+ *
+ * A window is one HWND. The peer of a view (CRViewPeer) is a _CRWin32View: a record of parent, frame and visibility in
+ * the tree of its window, which paints the whole tree into a back buffer. A peer of a control is a subclass of it, which
+ * overrides the hooks below and may own a child window (hwnd); the tree places and shows that one.
+ *
+ * Frames are in points, relative to the parent, y pointing down. The root peer of a window covers the client area.
+ */
+#ifndef APEKITTEN_APPKIT_CRWIN32UI_H
+#define APEKITTEN_APPKIT_CRWIN32UI_H
+
+#ifdef _WIN32
+
+/* Windows 10, for per monitor DPI. Before anything else: Foundation's headers bring Windows headers along. */
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
+#import "../_CRWindow.h"
+
+/* In Objective-C windows.h leaves BOOL alone: what the system writes or returns as its own BOOL (4 bytes) is WINBOOL */
+#include <windows.h>
+
+#import "_cr_win32.h"
+
+@class _CRWin32Window;
+
+@interface _CRWin32View : NSObject {
+@public
+    void *view; /* the NSView, unretained; NULL for the root of a window and for a view which has gone */
+    __unsafe_unretained _CRWin32View *parent;
+    NSMutableArray<_CRWin32View *> *children; /* in the order they are painted: the last one is on top */
+    __unsafe_unretained _CRWin32Window *window; /* set for the root only */
+    int x, y, width, height;
+    int requestWidth, requestHeight; /* _crb_view_set_size_request, -1: none */
+    BOOL visible;
+    BOOL paneHidden; /* a pane of a split view which is not shown */
+    BOOL hostsSubviews;
+    BOOL hasDraw;
+    BOOL customLayout;
+    BOOL expands;
+    BOOL scrolledContent; /* directly in the scrolled area of a scroll view */
+    BOOL editsText;       /* it has the keys while it has the focus */
+    NSString *cursorName; /* _crb_view_set_cursor */
+    HWND hwnd;            /* the native control, NULL for a view without a window */
+}
+/* --- Hooks for peers of controls --- */
+
+/* The minimum and natural size along one axis, without the size request */
+- (void)measureVertical:(BOOL)vertical forSize:(int)forSize minimum:(int *)minimum natural:(int *)natural;
+/* The first baseline at the natural height, -1: none */
+- (int)baselineForNaturalHeight:(int)natural;
+/* The peer's own content, under its children; the context has its origin at the top left of the peer */
+- (void)paintInContext:(CGContextRef)context;
+- (BOOL)isTabStop;
+/* Escape (or Return) is the peer's own, not that of a button of the window */
+- (BOOL)keepsKeyEscape:(BOOL)escape;
+@end
+
+@interface _CRWin32Window : NSObject {
+@public
+    HWND hwnd;
+    void *nsWindow; /* the NSWindow, unretained; NULL once it is going away */
+    _CRWin32View *root;
+    _CRWin32View *content;
+    _CRWin32View *focus; /* the peer with the keyboard focus, nil: none */
+    CGImageRef back;     /* what was painted last, in pixels */
+    BOOL active, destroying;
+    BOOL layoutPosted, inLayout, layoutAgain;
+    int minWidth, minHeight;
+    /* input */
+    NSView *pressView; /* the view which got the mouse down which has not been released yet */
+    unsigned pressButton;
+    BOOL pressActive;
+    BOOL trackingLeave;
+    NSPoint dragPoint;
+    unsigned clickButton;
+    int clickCount;
+    DWORD clickTime;
+    POINT clickPoint;
+    NSMutableArray<NSView *> *hover; /* the views the pointer is over, innermost first */
+    HCURSOR cursor;                  /* NULL: hidden */
+    NSString *cursorName;            /* the CSS name of it, nil: the default one */
+    /* full screen */
+    BOOL fullScreen;
+    LONG_PTR savedStyle;
+    WINDOWPLACEMENT savedPlacement;
+}
+@end
+
+/* --- CRView.m --- */
+
+static inline _CRWin32View *_cr_win32_view(CRViewPeer peer) {
+    return (__bridge _CRWin32View *)peer;
+}
+
+/* A new peer which the caller holds a reference of (_crb_view_release gives it back); it hosts nothing */
+CRViewPeer _cr_win32_view_new(void);
+_CRWin32Window *_cr_win32_view_window(_CRWin32View *v);
+/* The origin of the peer in its topmost ancestor, which is returned */
+_CRWin32View *_cr_win32_view_origin(_CRWin32View *v, int *x, int *y);
+/* The NSView of the peer or of the nearest one around it, or nil */
+NSView *_cr_win32_view_nsview(_CRWin32View *v);
+/* The deepest visible peer at a point in the coordinates of the parent of v, or nil */
+_CRWin32View *_cr_win32_view_at(_CRWin32View *v, double px, double py);
+void _cr_win32_view_paint(_CRWin32View *v, CGContextRef context);
+/* Has the views place their subviews, from v down */
+void _cr_win32_view_layout(_CRWin32View *v);
+/* Puts the child windows where their peers are */
+void _cr_win32_view_sync_native(_CRWin32View *v, double scale, int originX, int originY, BOOL visible);
+void _cr_win32_view_collect_tab_stops(_CRWin32View *v, NSMutableArray<_CRWin32View *> *out);
+void _cr_win32_schedule_layout(_CRWin32View *v);
+
+/* --- CRWindow.m --- */
+
+/* The HWND of a window, NULL without one */
+HWND _cr_win32_window_hwnd(NSWindow *window);
+_CRWin32Window *_cr_win32_window_peer(NSWindow *window);
+double _cr_win32_window_scale(_CRWin32Window *w);
+void _cr_win32_window_schedule_layout(_CRWin32Window *w);
+/* Lays the views out now, if that was asked for */
+void _cr_win32_window_layout_if_needed(_CRWin32Window *w);
+/* Lays out and paints the whole window into its back buffer, which is returned (not retained); NULL without a size */
+CGImageRef _cr_win32_window_render(NSWindow *window);
+/* The keyboard focus of the window: the first responder follows, unless it is the one which moves the focus */
+void _cr_win32_window_set_focus(_CRWin32Window *w, _CRWin32View *v);
+void _cr_win32_window_set_cursor(_CRWin32Window *w, NSString *name);
+
+/* --- CRInput.m --- */
+
+/* Mouse and key messages of a window; NO: the message is left to DefWindowProc */
+BOOL _cr_win32_input(_CRWin32Window *w, UINT message, WPARAM wparam, LPARAM lparam, LRESULT *result);
+
+/* --- CREvents.m --- */
+
+NSEventModifierFlags _cr_win32_modifiers(void);
+/* The key of a virtual key code which has a name, or of the keypad; CRKeyNone for one which types a character */
+CRKey _cr_win32_named_key(WPARAM virtualKey, LPARAM lparam);
+/* The character the key types with Shift and the layout, without Control and Alt; 0: none */
+uint32_t _cr_win32_key_char(WPARAM virtualKey, LPARAM lparam);
+
+/* --- CRApp.m --- */
+
+/* UTF-16, to be freed; never NULL for a string which is not nil */
+WCHAR *_cr_win32_wstring(NSString *string);
+/* While a loop waits for the user: the console's Ctrl+C ends the program */
+void _cr_win32_signals_retain(void);
+void _cr_win32_signals_release(void);
+/* The system's settings have changed: reload the theme once the messages have been handled */
+void _cr_win32_theme_changed_soon(void);
+
+/* --- CRAlert.m --- */
+
+/* The dialog of the alert which is shown now, NULL without one */
+HWND _cr_win32_alert_window(void);
+/* Closes it: the program is ending */
+void _cr_win32_alert_abort(void);
+
+#endif /* _WIN32 */
+
+#endif /* APEKITTEN_APPKIT_CRWIN32UI_H */

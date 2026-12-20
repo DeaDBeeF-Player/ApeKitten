@@ -44,36 +44,51 @@ CXXFLAGS := -std=c++14 -fno-exceptions -fno-rtti -fno-threadsafe-statics -DUNICO
 # 4217: clang refers to the class of constant strings as if it came from a DLL; lld resolves it in the program
 LDFLAGS := -g -L$(SYSROOT)/lib -Wl,-Xlink=-ignore:4217
 LIBS := -ldispatch -lBlocksRuntime -lz -lwinhttp -lshell32 -lole32 -luuid -lgdiplus -lgdi32 -ldwmapi -ladvapi32 \
-	-luser32 -lpthread
+	-lcomctl32 -lshcore -luser32 -lpthread
 
 VPATH := runtime ApeKitten/Foundation ApeKitten/Foundation/win32 ApeKitten/PDF ApeKitten/CoreGraphics \
-	ApeKitten/QuartzCore ApeKitten/Metal ApeKitten/AppKit ApeKitten/AppKit/win32 tests
+	ApeKitten/QuartzCore ApeKitten/Metal ApeKitten/MediaPlayer ApeKitten/CoreImage ApeKitten/UniformTypeIdentifiers \
+	ApeKitten/AppKit ApeKitten/AppKit/win32 tests
 
 RUNTIME_OBJS := objc_runtime.o objc_msgSend_x86_64.o dispatch_win32_bridge.o
 FOUNDATION_OBJS := Foundation.o NSCollections.o NSServices.o NSKeyedArchiver.o NSFoundationNet.o NSExtra.o \
 	NSKeyValueObserving.o _CRPlatformWin32.o
 CORE_OBJS := $(addprefix $(BUILD_DIR)/,$(RUNTIME_OBJS) $(FOUNDATION_OBJS))
 
-# The drawing, text, image and theme backend
-BACKEND_OBJS := CRCoreGraphics.o CRImage.o CRText.o CRTheme.o CRGraphics.o CRTextGDIPlus.o CRThemeSystem.o
-# The shared AppKit code which draws, and what it takes along
-DRAWING_OBJS := NSColor.o NSGraphicsContext.o NSBezierPath.o NSGradient.o NSAffineTransform.o NSFont.o \
-	NSStringDrawing.o _CRLayerPaint.o NSImage.o _CRImageCache.o _CRBuiltinImages.o NSAppearance.o NSScreen.o \
-	QuartzCore.o pdficon.o pdficon_content.o pdficon_flate.o pdficon_cg.o
-APPKIT_OBJS := $(addprefix $(BUILD_DIR)/,$(BACKEND_OBJS) $(DRAWING_OBJS))
+# The Win32 backend of AppKit; CRStubs.o is what is not implemented yet
+BACKEND_OBJS := CRCoreGraphics.o CRImage.o CRText.o CRTheme.o CRGraphics.o CRTextGDIPlus.o CRThemeSystem.o \
+	CRApp.o CRWindow.o CRInput.o CREvents.o CRView.o CRAlert.o CRStubs.o
+# The shared AppKit code and what it takes along
+SHARED_OBJS := $(patsubst %.m,%.o,$(notdir $(wildcard ApeKitten/AppKit/*.m))) QuartzCore.o Metal.o MediaPlayer.o \
+	CoreImage.o UniformTypeIdentifiers.o pdficon.o pdficon_content.o pdficon_flate.o pdficon_cg.o
+APPKIT_OBJS := $(addprefix $(BUILD_DIR)/,$(BACKEND_OBJS) $(SHARED_OBJS))
+# The manifest every program carries (common controls 6, per monitor DPI)
+MANIFEST_OBJ := $(BUILD_DIR)/app.res.o
+
+HELLO_ALERT := $(BIN_DIR)/hello-alert.exe
+CAPTURE_DLL := $(BIN_DIR)/capture-window.dll
+SAMPLES := $(HELLO_ALERT)
 
 TEST_OBJS := $(addprefix $(BUILD_DIR)/,test_main_win32.o test_runtime.o test_arc.o test_msgsendsuper.o \
-	test_dispatch.o test_foundation.o test_win32_drawing.o test_win32_stubs.o test_image_drawing.o)
+	test_dispatch.o test_foundation.o test_win32_drawing.o test_image_drawing.o test_win32_window.o \
+	test_win32_samples.o)
 TEST_TARGET := $(BIN_DIR)/apekitten-tests.exe
+# Where the tests write their pictures
+SHOTS_DIR ?= $(BUILD_DIR)
 # Shared tests which read pixels through Cairo's calls get the stand-in of tests/win32
 $(BUILD_DIR)/test_image_drawing.o: OBJCFLAGS += -Itests/win32
 
 DLLS := libdispatch.dll libBlocksRuntime.dll libz-1.dll libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll
 BIN_DLLS := $(addprefix $(BIN_DIR)/,$(DLLS))
 
-.PHONY: all test clean
+.PHONY: all test samples hello-alert clean
 
-all: $(TEST_TARGET)
+all: $(TEST_TARGET) $(SAMPLES)
+
+# The sample programs: .exe files with the DLLs they need in $(BIN_DIR)
+samples: $(SAMPLES)
+
+hello-alert: $(HELLO_ALERT)
 
 $(BUILD_DIR) $(BIN_DIR):
 	mkdir -p $@
@@ -93,13 +108,31 @@ $(BUILD_DIR)/%.o: %.cpp | $(BUILD_DIR)
 $(BUILD_DIR)/%.o: %.S | $(BUILD_DIR)
 	$(CC) -c $< -o $@
 
-$(TEST_TARGET): $(CORE_OBJS) $(APPKIT_OBJS) $(TEST_OBJS) $(BIN_DLLS) | $(BIN_DIR)
-	$(CC) $(LDFLAGS) $(CORE_OBJS) $(APPKIT_OBJS) $(TEST_OBJS) $(LIBS) -o $@
+$(MANIFEST_OBJ): ApeKitten/AppKit/win32/app.rc ApeKitten/AppKit/win32/app.manifest | $(BUILD_DIR)
+	cd ApeKitten/AppKit/win32 && $(TOOLS)/bin/x86_64-w64-mingw32-windres app.rc $(abspath $@)
 
-# winedbg off: a crash ends the program instead of waiting for a debugger. The sheet: what the backend draws.
-test: $(TEST_TARGET)
+$(TEST_TARGET): $(CORE_OBJS) $(APPKIT_OBJS) $(TEST_OBJS) $(MANIFEST_OBJ) $(BIN_DLLS) | $(BIN_DIR)
+	$(CC) $(LDFLAGS) $(CORE_OBJS) $(APPKIT_OBJS) $(TEST_OBJS) $(MANIFEST_OBJ) $(LIBS) -o $@
+
+# (the samples' sources are all called main.m: each has an object file of its own)
+$(BUILD_DIR)/hello-alert-main.o: examples/hello-alert/main.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+# -mwindows: no console window
+$(HELLO_ALERT): $(CORE_OBJS) $(APPKIT_OBJS) $(BUILD_DIR)/hello-alert-main.o $(MANIFEST_OBJ) $(BIN_DLLS) | $(BIN_DIR)
+	$(CC) $(LDFLAGS) -mwindows $(CORE_OBJS) $(APPKIT_OBJS) $(BUILD_DIR)/hello-alert-main.o $(MANIFEST_OBJ) $(LIBS) -o $@
+
+# The sample tests load it into a sample program to take a picture of its window
+$(CAPTURE_DLL): tests/win32/capture_window.c | $(BIN_DIR)
+	$(CC) -O1 -Wall -shared $< -o $@ -luser32 -lgdi32
+
+# winedbg off: a crash ends the program instead of waiting for a debugger. The pictures: what the backend draws, and
+# the windows of the window tests.
+test: $(TEST_TARGET) $(SAMPLES) $(CAPTURE_DLL)
+	mkdir -p $(SHOTS_DIR)
 	WINEDEBUG=-all WINEDLLOVERRIDES='winedbg.exe,mscoree,mshtml=d' $(if $(WINEPREFIX),WINEPREFIX="$(WINEPREFIX)") \
-		MVK_CONFIG_LOG_LEVEL=0 CR_TEST_PNG=$(BUILD_DIR)/drawing.png $(TEST_TIMEOUT) $(WINE) $(TEST_TARGET)
+		MVK_CONFIG_LOG_LEVEL=0 CR_TEST_PNG=$(BUILD_DIR)/drawing.png CR_TEST_SHOTS=$(SHOTS_DIR) \
+		$(TEST_TIMEOUT) $(WINE) $(TEST_TARGET)
 
 clean:
 	rm -rf $(BUILD_DIR)

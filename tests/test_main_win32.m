@@ -3,7 +3,7 @@
  * Licensed under the MIT license, see the LICENSE file in the root of this repository.
  */
 
-/* The test program on Windows (Makefile.windows): the suites which need no windows */
+/* The test program on Windows (Makefile.windows) */
 
 #import <Foundation/Foundation.h>
 #import "test_harness.h"
@@ -28,6 +28,8 @@ extern void run_dispatch_tests(void);
 extern void run_foundation_tests(void);
 extern void run_win32_drawing_tests(void);
 extern void run_image_drawing_tests(void);
+extern void run_win32_window_tests(void);
+extern void run_win32_sample_tests(void);
 
 int main(void) {
     /* every line at once, so that the output of a crash is complete */
@@ -40,6 +42,8 @@ int main(void) {
         run_foundation_tests();
         run_win32_drawing_tests();
         run_image_drawing_tests();
+        run_win32_window_tests();
+        run_win32_sample_tests();
     }
     printf("\nSummary: %d/%d tests passed\n", g_tests_run - g_tests_failed, g_tests_run);
     return g_tests_failed == 0 ? 0 : 1;

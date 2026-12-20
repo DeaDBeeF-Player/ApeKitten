@@ -1,7 +1,8 @@
 # Native Windows build
 
-Status: the runtime, Foundation and the drawing, text, image and theme parts of the AppKit backend work, tested under
-Wine. Windows, views and controls are missing, so the sample apps do not build.
+Status: the runtime, Foundation and these parts of the AppKit backend work, tested under Wine: drawing, text, images,
+the theme, the application and its event loop, windows, views, input and alerts. `examples/hello-alert` builds and
+runs. Controls, containers, menus, toolbars, tables and panels are stubs, so the other samples do not work yet.
 
 x86_64, clang from [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) (MinGW ABI), cross-compiled on macOS or
 Linux without Docker. Libraries come from [MSYS2](https://www.msys2.org) ucrt64 packages.
@@ -9,12 +10,18 @@ Linux without Docker. Libraries come from [MSYS2](https://www.msys2.org) ucrt64 
 ```sh
 scripts/setup-windows-cross.sh          # once: the toolchain and libraries, into windows-cross/
 make -f Makefile.windows test           # build and run the tests under wine (WINE=... to choose it)
+make -f Makefile.windows samples        # the sample programs (so far build/windows/bin/hello-alert.exe)
 ```
+
+To run a sample under Wine: `wine build/windows/bin/hello-alert.exe`.
 
 The `.exe` and the DLLs it needs are in `build/windows/bin/`; that folder can be copied to a Windows machine as it is.
 Only Wine has been tried.
 
-`make ... test` also writes `build/windows/drawing.png`, a sheet of what the drawing backend renders.
+`make ... test` also writes `build/windows/drawing.png`, a sheet of what the drawing backend renders, and two
+screenshots into `SHOTS_DIR` (`build/windows`): `window.png`, a window of custom views, and `hello-alert.png`, the
+sample's dialog. Under Wine a process cannot read another one's window, so the picture of the sample is taken by a
+DLL which the test loads into it (`tests/win32/capture_window.c`). The window tests show some windows briefly.
 
 ## Wine
 
@@ -42,11 +49,26 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
 - There is no hit testing inside text; a caret position is the width of the prefix
   (`MeasureString`, trailing spaces included).
 
+## Windows, views and input
+
+- An `NSWindow` is one `HWND`. Views have no windows of their own: the view tree is painted into the window's back
+  buffer (a DIB), which `WM_PAINT` copies to the screen. Native controls, when added, are child windows.
+- Frames are in points; a point is `GetDpiForWindow / 96` pixels. The program is per monitor DPI aware (version 2),
+  declared in `app.manifest`, which also asks for version 6 of the common controls. Every program has to link
+  `app.rc` (`MANIFEST_OBJ` in the makefile).
+- Layout runs from a posted message, and before anything which needs it (painting, hit testing).
+- Input goes through the same dispatch as on Linux. A primary click gives the focus to a view which accepts it, and
+  Tab moves it.
+- An alert is a task dialog (`TaskDialogIndirect`). An alert which is a sheet runs as a modal dialog over its window.
+- A sheet is an owned window over a disabled owner.
+- Dead keys and input methods are not supported in views yet. `NSScreen` knows the main screen only.
+- The stubs are in one file, `ApeKitten/AppKit/win32/CRStubs.m`, in marked sections.
+
 ## C++
 
 Classes of GDI+ are used from C++ files which offer a C interface (`ApeKitten/AppKit/win32/_cr_win32.h`). C++14
 without exceptions, RTTI and thread safe statics; no C++ library is linked. A build which collects `*.{c,m}` has to add
-these `*.cpp` files and link `gdiplus`, `gdi32`, `dwmapi`, `advapi32`, `ole32` and `user32`.
+these `*.cpp` files and link `gdiplus`, `gdi32`, `dwmapi`, `advapi32`, `ole32`, `user32`, `comctl32` and `shcore`.
 
 ## What differs from Linux
 

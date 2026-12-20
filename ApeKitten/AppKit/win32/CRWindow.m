@@ -1,0 +1,596 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * The Win32 side of a window (backend/_crb_window.h): one HWND, whose views are painted into a back buffer. Sizes given
+ * by the shared code are points of the client area; the window is that of the monitor's DPI (per monitor v2, see the
+ * application manifest). The mouse and the keys are in CRInput.m.
+ */
+#ifdef _WIN32
+
+#import "_cr_win32_ui.h"
+#import "../backend/_crb_image.h"
+#import "../backend/_crb_theme.h"
+#include <dwmapi.h>
+#include <shellscalingapi.h>
+
+#define CR_WM_LAYOUT (WM_APP + 16)
+#define CR_WINDOW_CLASS L"ApeKittenWindow"
+
+/* (DWMWA_USE_IMMERSIVE_DARK_MODE, which older headers lack) */
+#define CR_DWM_DARK_MODE 20
+
+@implementation _CRWin32Window
+- (void)dealloc {
+    if (back) CGImageRelease(back);
+}
+@end
+
+/* The window whose views the pointer was over last: where -[NSCursor set] puts its cursor */
+static __weak _CRWin32Window *g_cursorWindow;
+
+static _CRWin32Window *_cr_peer(CRWindowPeer peer) {
+    return (__bridge _CRWin32Window *)peer;
+}
+
+static NSWindow *_cr_nswindow(_CRWin32Window *w) {
+    return w->nsWindow ? (__bridge NSWindow *)w->nsWindow : nil;
+}
+
+_CRWin32Window *_cr_win32_window_peer(NSWindow *window) {
+    return _cr_peer([window _windowPeer]);
+}
+
+HWND _cr_win32_window_hwnd(NSWindow *window) {
+    _CRWin32Window *w = _cr_win32_window_peer(window);
+    return w ? w->hwnd : NULL;
+}
+
+double _cr_win32_window_scale(_CRWin32Window *w) {
+    UINT dpi = w && w->hwnd ? GetDpiForWindow(w->hwnd) : 0;
+    return dpi ? dpi / 96.0 : 1.0;
+}
+
+static int _cr_pixels(_CRWin32Window *w, int points) {
+    return (int)(points * _cr_win32_window_scale(w) + 0.5);
+}
+
+static int _cr_points(_CRWin32Window *w, int pixels) {
+    return (int)(pixels / _cr_win32_window_scale(w) + 0.5);
+}
+
+/* The size of the whole window for a size of its client area, both in pixels */
+static SIZE _cr_outer_size(_CRWin32Window *w, int width, int height) {
+    RECT r = { 0, 0, width, height };
+    AdjustWindowRectExForDpi(&r, (DWORD)GetWindowLongPtrW(w->hwnd, GWL_STYLE), GetMenu(w->hwnd) != NULL,
+                             (DWORD)GetWindowLongPtrW(w->hwnd, GWL_EXSTYLE), GetDpiForWindow(w->hwnd));
+    SIZE size = { r.right - r.left, r.bottom - r.top };
+    return size;
+}
+
+/* The smallest client area the content asks for, in points: its constraints', as GTK keeps to them */
+static void _cr_content_minimum(_CRWin32Window *w, int *width, int *height) {
+    *width = 0;
+    *height = 0;
+    if (!w->content) return;
+    CRViewPeer content = (__bridge CRViewPeer)w->content;
+    _crb_view_measure(content, NO, -1, width, NULL);
+    _crb_view_measure(content, YES, *width > 0 ? *width : -1, height, NULL);
+    if (*height > 0) *height += (int)_crb_window_chrome_height((__bridge CRWindowPeer)w);
+}
+
+/* --- Layout and painting --- */
+
+static void _cr_window_layout(_CRWin32Window *w) {
+    if (!w->hwnd || w->inLayout) return;
+    w->inLayout = YES;
+    int pass = 0;
+    do {
+        w->layoutAgain = NO;
+        RECT client;
+        GetClientRect(w->hwnd, &client);
+        int width = _cr_points(w, client.right), height = _cr_points(w, client.bottom);
+        if (w->content && width > 0 && height > 0 && !IsZoomed(w->hwnd) && !IsIconic(w->hwnd) && !w->fullScreen) {
+            int minW, minH;
+            _cr_content_minimum(w, &minW, &minH);
+            if (minW > width || minH > height) {
+                SIZE outer = _cr_outer_size(w, _cr_pixels(w, minW > width ? minW : width),
+                                            _cr_pixels(w, minH > height ? minH : height));
+                SetWindowPos(w->hwnd, NULL, 0, 0, outer.cx, outer.cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                GetClientRect(w->hwnd, &client);
+                width = _cr_points(w, client.right);
+                height = _cr_points(w, client.bottom);
+            }
+        }
+        w->root->width = width;
+        w->root->height = height;
+        if (w->content) {
+            int chrome = (int)_crb_window_chrome_height((__bridge CRWindowPeer)w);
+            _crb_view_place((__bridge CRViewPeer)w->content, 0, chrome, width,
+                            height > chrome ? height - chrome : 0);
+        }
+        _cr_win32_view_layout(w->root);
+    } while (w->layoutAgain && ++pass < 4);
+    w->inLayout = NO;
+    _cr_win32_view_sync_native(w->root, _cr_win32_window_scale(w), 0, 0, YES);
+    InvalidateRect(w->hwnd, NULL, FALSE);
+}
+
+void _cr_win32_window_schedule_layout(_CRWin32Window *w) {
+    if (!w->hwnd) return;
+    if (w->inLayout) {
+        w->layoutAgain = YES;
+    } else if (!w->layoutPosted) {
+        w->layoutPosted = PostMessageW(w->hwnd, CR_WM_LAYOUT, 0, 0) != 0;
+    }
+}
+
+void _cr_win32_window_layout_if_needed(_CRWin32Window *w) {
+    if (!w->layoutPosted) return;
+    w->layoutPosted = NO;
+    _cr_window_layout(w);
+}
+
+static CGImageRef _cr_window_paint(_CRWin32Window *w) {
+    if (!w->hwnd) return NULL;
+    _cr_win32_window_layout_if_needed(w);
+    RECT client;
+    GetClientRect(w->hwnd, &client);
+    if (client.right <= 0 || client.bottom <= 0) return NULL;
+    if (!w->back || CGImageGetWidth(w->back) != (size_t)client.right ||
+        CGImageGetHeight(w->back) != (size_t)client.bottom) {
+        if (w->back) CGImageRelease(w->back);
+        CGContextRef c = CGBitmapContextCreateARGB32((size_t)client.right, (size_t)client.bottom);
+        w->back = c ? CGBitmapContextCreateImage(c) : NULL;
+        CGContextRelease(c);
+    }
+    CGContextRef context = w->back ? _crb_image_context(w->back) : NULL;
+    if (!context) return NULL;
+    double scale = _cr_win32_window_scale(w);
+    CGContextScaleCTM(context, scale, scale);
+    CRThemeRGB background = _crb_theme()->windowBackground;
+    CGContextSetRGBFillColor(context, background.r, background.g, background.b, 1.0);
+    CGContextFillRect(context, CGRectMake(0, 0, client.right / scale, client.bottom / scale));
+    _cr_win32_view_paint(w->root, context);
+    CGContextRelease(context);
+    return w->back;
+}
+
+CGImageRef _cr_win32_window_render(NSWindow *window) {
+    _CRWin32Window *w = _cr_win32_window_peer(window);
+    return w ? _cr_window_paint(w) : NULL;
+}
+
+static void _cr_window_blit(_CRWin32Window *w) {
+    CGImageRef image = _cr_window_paint(w);
+    PAINTSTRUCT paint;
+    HDC dc = BeginPaint(w->hwnd, &paint);
+    if (image) {
+        size_t stride;
+        _cr_image_pixels(image, &stride); /* what was drawn has arrived in the bitmap */
+        HDC memory = CreateCompatibleDC(dc);
+        HGDIOBJ old = SelectObject(memory, (HBITMAP)_cr_image_hbitmap(image));
+        BitBlt(dc, 0, 0, (int)CGImageGetWidth(image), (int)CGImageGetHeight(image), memory, 0, 0, SRCCOPY);
+        SelectObject(memory, old);
+        DeleteDC(memory);
+    }
+    EndPaint(w->hwnd, &paint);
+}
+
+/* --- Focus and cursor --- */
+
+void _cr_win32_window_set_focus(_CRWin32Window *w, _CRWin32View *v) {
+    if (w->focus == v) return;
+    w->focus = v;
+    if (v && v->hwnd) {
+        if (w->active) SetFocus(v->hwnd);
+    } else if (w->hwnd && IsChild(w->hwnd, GetFocus())) {
+        SetFocus(w->hwnd);
+    }
+    NSWindow *window = _cr_nswindow(w);
+    if (window && !_CRWindowIsChangingFirstResponder(window)) {
+        _CRWindowFocusChanged(window, (__bridge CRViewPeer)v);
+    }
+    if (w->hwnd) InvalidateRect(w->hwnd, NULL, FALSE);
+}
+
+/* The system cursor which stands for a CSS cursor name */
+static HCURSOR _cr_cursor_of_name(NSString *name) {
+    static const struct {
+        const char *name;
+        int id;
+    } cursors[] = {
+        { "text", 32513 },        { "vertical-text", 32513 }, { "crosshair", 32515 },  { "pointer", 32649 },
+        { "grab", 32646 },        { "grabbing", 32646 },      { "w-resize", 32644 },   { "e-resize", 32644 },
+        { "ew-resize", 32644 },   { "col-resize", 32644 },    { "n-resize", 32645 },   { "s-resize", 32645 },
+        { "ns-resize", 32645 },   { "row-resize", 32645 },    { "no-drop", 32648 },    { "not-allowed", 32648 },
+    };
+    const char *s = name.UTF8String;
+    if (s && strcmp(s, "none") == 0) return NULL;
+    int id = 32512; /* IDC_ARROW */
+    for (size_t i = 0; s && i < sizeof(cursors) / sizeof(cursors[0]); i++) {
+        if (strcmp(s, cursors[i].name) == 0) id = cursors[i].id;
+    }
+    return LoadCursorW(NULL, MAKEINTRESOURCEW(id));
+}
+
+void _cr_win32_window_set_cursor(_CRWin32Window *w, NSString *name) {
+    g_cursorWindow = w;
+    w->cursorName = name;
+    w->cursor = _cr_cursor_of_name(name);
+    POINT p;
+    if (w->hwnd && GetCursorPos(&p) && WindowFromPoint(p) == w->hwnd) SetCursor(w->cursor);
+}
+
+void _crb_cursor_apply(const char *name) {
+    _CRWin32Window *w = g_cursorWindow;
+    if (w) _cr_win32_window_set_cursor(w, name ? [NSString stringWithUTF8String:name] : nil);
+}
+
+/* --- Messages --- */
+
+static void _cr_window_dark_title(HWND hwnd) {
+    WINBOOL dark = _crb_theme()->dark;
+    DwmSetWindowAttribute(hwnd, CR_DWM_DARK_MODE, &dark, sizeof(dark));
+}
+
+static LRESULT CALLBACK _cr_window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+    if (message == WM_NCCREATE) {
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)((CREATESTRUCTW *)lparam)->lpCreateParams);
+    }
+    _CRWin32Window *w = (__bridge _CRWin32Window *)(void *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    if (!w) return DefWindowProcW(hwnd, message, wparam, lparam);
+    NSWindow *window = _cr_nswindow(w);
+    switch (message) {
+        case WM_CLOSE:
+            [window performClose:nil];
+            return 0;
+        case WM_DESTROY:
+            if (!w->destroying) {
+                /* destroyed by the system (with its owner): the peer is gone */
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+                w->hwnd = NULL;
+                w->root->window = nil;
+                w->nsWindow = NULL;
+                (void)CFBridgingRelease((__bridge void *)w); /* the reference of the peer */
+                if (window) _CRWindowPeerDestroyed(window);
+            }
+            return 0;
+        case WM_ACTIVATE:
+            w->active = LOWORD(wparam) != WA_INACTIVE;
+            if (window) _CRWindowKeyStateChanged(window, w->active);
+            InvalidateRect(hwnd, NULL, FALSE);
+            break;
+        case WM_SIZE:
+            if (wparam != SIZE_MINIMIZED && w->root) {
+                if (w->inLayout) {
+                    w->layoutAgain = YES;
+                } else {
+                    w->layoutPosted = NO;
+                    _cr_window_layout(w);
+                }
+            }
+            break;
+        case WM_GETMINMAXINFO: {
+            MINMAXINFO *info = (MINMAXINFO *)lparam;
+            int minW = 0, minH = 0;
+            if (w->root) _cr_content_minimum(w, &minW, &minH);
+            if (w->minWidth > minW) minW = w->minWidth;
+            if (w->minHeight > minH) minH = w->minHeight;
+            if ((minW > 0 || minH > 0) && w->hwnd) {
+                SIZE outer = _cr_outer_size(w, _cr_pixels(w, minW), _cr_pixels(w, minH));
+                if (minW > 0) info->ptMinTrackSize.x = outer.cx;
+                if (minH > 0) info->ptMinTrackSize.y = outer.cy;
+            }
+            return 0;
+        }
+        case WM_DPICHANGED: {
+            const RECT *r = (const RECT *)lparam;
+            SetWindowPos(hwnd, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+            [window _backingScaleMayHaveChanged];
+            _cr_win32_window_schedule_layout(w);
+            InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_PAINT:
+            _cr_window_blit(w);
+            return 0;
+        case CR_WM_LAYOUT:
+            _cr_win32_window_layout_if_needed(w);
+            return 0;
+        case WM_SETTINGCHANGE:
+        case WM_SYSCOLORCHANGE:
+        case WM_THEMECHANGED:
+        case WM_DWMCOLORIZATIONCOLORCHANGED:
+            _cr_win32_theme_changed_soon();
+            _cr_window_dark_title(hwnd);
+            InvalidateRect(hwnd, NULL, FALSE);
+            break;
+        case WM_QUERYENDSESSION:
+            return TRUE;
+        case WM_ENDSESSION:
+            if (wparam) _CRApplicationTerminateSignal();
+            return 0;
+        case WM_SETCURSOR:
+            if ((HWND)wparam == hwnd && LOWORD(lparam) == HTCLIENT) {
+                SetCursor(w->cursor);
+                return TRUE;
+            }
+            break;
+        default: {
+            LRESULT result = 0;
+            if (_cr_win32_input(w, message, wparam, lparam, &result)) return result;
+            break;
+        }
+    }
+    return DefWindowProcW(hwnd, message, wparam, lparam);
+}
+
+/* --- Life --- */
+
+CRWindowPeer _crb_window_create(void *window, NSSize contentSize, BOOL resizable) {
+    static ATOM atom;
+    if (!atom) {
+        WNDCLASSEXW cls = { 0 };
+        cls.cbSize = sizeof(cls);
+        cls.lpfnWndProc = _cr_window_proc;
+        cls.hInstance = GetModuleHandleW(NULL);
+        cls.lpszClassName = CR_WINDOW_CLASS;
+        cls.hIcon = LoadIconW(NULL, MAKEINTRESOURCEW(32512)); /* IDI_APPLICATION */
+        atom = RegisterClassExW(&cls);
+        if (!atom) return NULL;
+    }
+    _CRWin32Window *w = [[_CRWin32Window alloc] init];
+    w->nsWindow = window;
+    w->hover = [NSMutableArray array];
+    w->cursor = _cr_cursor_of_name(nil);
+    DWORD style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
+    if (!resizable) style &= ~(DWORD)(WS_THICKFRAME | WS_MAXIMIZEBOX);
+    CRWindowPeer peer = (CRWindowPeer)CFBridgingRetain(w);
+    w->hwnd = CreateWindowExW(0, CR_WINDOW_CLASS, L"", style, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
+                              CW_USEDEFAULT, NULL, NULL, GetModuleHandleW(NULL), (__bridge void *)w);
+    if (!w->hwnd) {
+        (void)CFBridgingRelease(peer);
+        return NULL;
+    }
+    w->root = (_CRWin32View *)CFBridgingRelease(_cr_win32_view_new());
+    w->root->window = w;
+    _cr_window_dark_title(w->hwnd);
+    _crb_window_set_size(peer, (int)contentSize.width, (int)contentSize.height);
+    return peer;
+}
+
+void _crb_window_destroy(CRWindowPeer peer, void *window) {
+    (void)window;
+    _CRWin32Window *w = (_CRWin32Window *)CFBridgingRelease(peer);
+    w->nsWindow = NULL;
+    w->destroying = YES;
+    w->root->window = nil;
+    w->focus = nil;
+    w->pressView = nil;
+    if (w->hwnd) {
+        HWND hwnd = w->hwnd;
+        w->hwnd = NULL;
+        DestroyWindow(hwnd);
+    }
+}
+
+CRViewPeer _crb_window_retain_root_peer(CRWindowPeer peer) {
+    return (CRViewPeer)CFBridgingRetain(_cr_peer(peer)->root);
+}
+
+/* --- Title and size --- */
+
+void _crb_window_set_title(CRWindowPeer peer, NSString *title) {
+    WCHAR *text = _cr_win32_wstring(title ?: @"");
+    SetWindowTextW(_cr_peer(peer)->hwnd, text);
+    free(text);
+}
+
+void _crb_window_set_size(CRWindowPeer peer, int width, int height) {
+    _CRWin32Window *w = _cr_peer(peer);
+    if (!w->hwnd || width <= 0 || height <= 0) return;
+    int minW, minH;
+    _cr_content_minimum(w, &minW, &minH);
+    if (minW > width) width = minW;
+    if (minH > height) height = minH;
+    SIZE outer = _cr_outer_size(w, _cr_pixels(w, width), _cr_pixels(w, height));
+    SetWindowPos(w->hwnd, NULL, 0, 0, outer.cx, outer.cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    _cr_win32_window_schedule_layout(w);
+}
+
+void _crb_window_set_min_size(CRWindowPeer peer, int width, int height) {
+    _CRWin32Window *w = _cr_peer(peer);
+    w->minWidth = width;
+    w->minHeight = height;
+}
+
+void _crb_window_size(CRWindowPeer peer, int *width, int *height) {
+    _CRWin32Window *w = _cr_peer(peer);
+    RECT client = { 0, 0, 0, 0 };
+    if (w->hwnd) GetClientRect(w->hwnd, &client);
+    *width = _cr_points(w, client.right);
+    *height = _cr_points(w, client.bottom);
+}
+
+/* --- Show, hide, state --- */
+
+void _crb_window_present(CRWindowPeer peer) {
+    _CRWin32Window *w = _cr_peer(peer);
+    if (!w->hwnd) return;
+    BOOL wasVisible = IsWindowVisible(w->hwnd) != 0;
+    ShowWindow(w->hwnd, IsIconic(w->hwnd) ? SW_RESTORE : SW_SHOW);
+    SetForegroundWindow(w->hwnd);
+    SetActiveWindow(w->hwnd);
+    NSWindow *window = _cr_nswindow(w);
+    if (!wasVisible && window) _CRWindowDidShow(window);
+}
+
+void _crb_window_hide(CRWindowPeer peer) {
+    ShowWindow(_cr_peer(peer)->hwnd, SW_HIDE);
+}
+
+BOOL _crb_window_is_visible(CRWindowPeer peer) {
+    return IsWindowVisible(_cr_peer(peer)->hwnd) != 0;
+}
+
+BOOL _crb_window_is_active(CRWindowPeer peer) {
+    return _cr_peer(peer)->active;
+}
+
+void _crb_window_minimize(CRWindowPeer peer) {
+    ShowWindow(_cr_peer(peer)->hwnd, SW_MINIMIZE);
+}
+
+void _crb_window_toggle_zoom(CRWindowPeer peer) {
+    HWND hwnd = _cr_peer(peer)->hwnd;
+    ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE);
+}
+
+void _crb_window_toggle_fullscreen(CRWindowPeer peer) {
+    _CRWin32Window *w = _cr_peer(peer);
+    if (!w->hwnd) return;
+    if (!w->fullScreen) {
+        MONITORINFO monitor = { .cbSize = sizeof(monitor) };
+        w->savedPlacement.length = sizeof(w->savedPlacement);
+        if (!GetMonitorInfoW(MonitorFromWindow(w->hwnd, MONITOR_DEFAULTTONEAREST), &monitor) ||
+            !GetWindowPlacement(w->hwnd, &w->savedPlacement)) {
+            return;
+        }
+        w->savedStyle = GetWindowLongPtrW(w->hwnd, GWL_STYLE);
+        w->fullScreen = YES;
+        SetWindowLongPtrW(w->hwnd, GWL_STYLE, w->savedStyle & ~(LONG_PTR)WS_OVERLAPPEDWINDOW);
+        const RECT *r = &monitor.rcMonitor;
+        SetWindowPos(w->hwnd, HWND_TOP, r->left, r->top, r->right - r->left, r->bottom - r->top,
+                     SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+    } else {
+        w->fullScreen = NO;
+        SetWindowLongPtrW(w->hwnd, GWL_STYLE, w->savedStyle);
+        SetWindowPlacement(w->hwnd, &w->savedPlacement);
+        SetWindowPos(w->hwnd, NULL, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+    }
+}
+
+/* --- Chrome: the menu bar and toolbar are still stubs (CRStubs.m) --- */
+
+void _crb_window_set_chrome(CRWindowPeer peer, NSMenu *menu, NSToolbar *toolbar, NSMutableArray *toolbarItems,
+                            CRViewPeer content) {
+    (void)toolbar;
+    _CRWin32Window *w = _cr_peer(peer);
+    _crb_window_set_menu(peer, menu);
+    [toolbarItems removeAllObjects];
+    _CRWin32View *view = _cr_win32_view(content);
+    if (w->content && w->content != view && w->content->parent == w->root) {
+        _crb_view_remove_from_parent((__bridge CRViewPeer)w->content);
+    }
+    w->content = view;
+    if (view && view->parent != w->root) {
+        if (view->parent) _crb_view_remove_from_parent(content);
+        view->parent = w->root;
+        [w->root->children addObject:view];
+    }
+    _cr_win32_window_schedule_layout(w);
+}
+
+/* --- Sheets: a window owned by its parent, which is disabled meanwhile --- */
+
+static void _cr_window_center_over(HWND window, HWND parent) {
+    RECT outer, over;
+    GetWindowRect(window, &outer);
+    GetWindowRect(parent, &over);
+    int x = over.left + ((over.right - over.left) - (outer.right - outer.left)) / 2;
+    int y = over.top + ((over.bottom - over.top) - (outer.bottom - outer.top)) / 2;
+    SetWindowPos(window, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+void _crb_window_attach_sheet(CRWindowPeer parent, CRWindowPeer sheetPeer) {
+    HWND owner = _cr_peer(parent)->hwnd, sheet = _cr_peer(sheetPeer)->hwnd;
+    SetWindowLongPtrW(sheet, GWLP_HWNDPARENT, (LONG_PTR)owner);
+    EnableWindow(owner, FALSE);
+    _cr_window_center_over(sheet, owner);
+    SetWindowTextW(sheet, L""); /* sheets show no title */
+}
+
+void _crb_window_detach_sheet(CRWindowPeer sheetPeer) {
+    HWND sheet = _cr_peer(sheetPeer)->hwnd;
+    HWND owner = GetWindow(sheet, GW_OWNER);
+    /* before the sheet goes, so that the activation returns to the parent */
+    if (owner) EnableWindow(owner, TRUE);
+    ShowWindow(sheet, SW_HIDE);
+    SetWindowLongPtrW(sheet, GWLP_HWNDPARENT, 0);
+}
+
+void _crb_window_sheets_ended(CRWindowPeer parent) {
+    EnableWindow(_cr_peer(parent)->hwnd, TRUE);
+}
+
+/* --- Focus --- */
+
+void _crb_window_clear_focus(CRWindowPeer peer) {
+    _cr_win32_window_set_focus(_cr_peer(peer), nil);
+}
+
+void _crb_window_move_focus(CRWindowPeer peer, BOOL forward) {
+    _CRWin32Window *w = _cr_peer(peer);
+    _cr_win32_window_layout_if_needed(w);
+    NSMutableArray<_CRWin32View *> *stops = [NSMutableArray array];
+    _cr_win32_view_collect_tab_stops(w->root, stops);
+    if (!stops.count) return;
+    NSUInteger current = w->focus ? [stops indexOfObject:w->focus] : NSNotFound;
+    NSUInteger next;
+    if (current == NSNotFound) {
+        next = forward ? 0 : stops.count - 1;
+    } else {
+        next = (current + (forward ? 1 : stops.count - 1)) % stops.count;
+    }
+    _cr_win32_window_set_focus(w, stops[next]);
+}
+
+/* --- Pointer, scale, screens --- */
+
+BOOL _crb_window_pointer_location(CRWindowPeer peer, CRViewPeer content, NSPoint *point) {
+    _CRWin32Window *w = _cr_peer(peer);
+    POINT screen, client;
+    if (!w->hwnd || !GetCursorPos(&screen)) return NO;
+    client = screen;
+    ScreenToClient(w->hwnd, &client);
+    double scale = _cr_win32_window_scale(w);
+    double x = client.x / scale, y = client.y / scale;
+    RECT r;
+    GetClientRect(w->hwnd, &r);
+    _CRWin32View *view = _cr_win32_view(content);
+    if (view) {
+        *point = NSMakePoint(x - view->x, view->y + view->height - y);
+    } else {
+        *point = NSMakePoint(x, r.bottom / scale - y);
+    }
+    return PtInRect(&r, client) && WindowFromPoint(screen) == w->hwnd;
+}
+
+CGFloat _crb_window_scale(CRWindowPeer peer) {
+    return (CGFloat)_cr_win32_window_scale(_cr_peer(peer));
+}
+
+BOOL _crb_screen_info(CRWindowPeer peer, NSRect *frame, CGFloat *outScale) {
+    HWND hwnd = peer ? _cr_peer(peer)->hwnd : NULL;
+    POINT origin = { 0, 0 };
+    HMONITOR monitor = hwnd && IsWindowVisible(hwnd) ? MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+                                                     : MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO info = { .cbSize = sizeof(info) };
+    if (!monitor || !GetMonitorInfoW(monitor, &info)) return NO;
+    UINT dpiX = 96, dpiY = 96;
+    if (FAILED(GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpiX, &dpiY)) || !dpiX) dpiX = 96;
+    double scale = dpiX / 96.0;
+    const RECT *r = &info.rcMonitor;
+    *frame = NSMakeRect(r->left / scale, r->top / scale, (r->right - r->left) / scale, (r->bottom - r->top) / scale);
+    *outScale = (CGFloat)scale;
+    return YES;
+}
+
+#endif /* _WIN32 */

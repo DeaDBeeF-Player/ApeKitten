@@ -1,0 +1,366 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * The Win32 side of a view (backend/_crb_view.h, _crb_layout.h): the peers, their tree, painting it, and what the
+ * layout code asks of them. See _cr_win32_ui.h.
+ */
+#ifdef _WIN32
+
+#import "_cr_win32_ui.h"
+#import <objc/runtime.h>
+#import "../backend/_crb_container.h"
+#import "../backend/_crb_control.h"
+
+@implementation _CRWin32View
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        children = [NSMutableArray array];
+        requestWidth = -1;
+        requestHeight = -1;
+        visible = YES;
+    }
+    return self;
+}
+
+- (void)dealloc {
+    for (_CRWin32View *child in children) child->parent = nil;
+}
+
+- (void)measureVertical:(BOOL)vertical forSize:(int)forSize minimum:(int *)minimum natural:(int *)natural {
+    *minimum = 0;
+    *natural = 0;
+    if (view && hostsSubviews) {
+        _CRViewLayoutMeasure((__bridge NSView *)view, (__bridge CRViewPeer)self, vertical, forSize, minimum, natural);
+    }
+}
+
+- (int)baselineForNaturalHeight:(int)natural {
+    (void)natural;
+    return -1;
+}
+
+- (void)paintInContext:(CGContextRef)context {
+    if (!view || !hostsSubviews) return;
+    NSView *owner = (__bridge NSView *)view;
+    if (!_CRViewNeedsDraw(owner, hasDraw, width, height)) return;
+    CGContextSaveGState(context);
+    _CRViewDraw(owner, hasDraw, context, width, height);
+    CGContextRestoreGState(context);
+}
+
+- (BOOL)isTabStop {
+    return view && _CRViewIsTabStop((__bridge NSView *)view);
+}
+
+- (BOOL)keepsKeyEscape:(BOOL)escape {
+    (void)escape;
+    return NO;
+}
+
+@end
+
+/* --- The tree --- */
+
+CRViewPeer _cr_win32_view_new(void) {
+    return (CRViewPeer)CFBridgingRetain([[_CRWin32View alloc] init]);
+}
+
+_CRWin32View *_cr_win32_view_origin(_CRWin32View *v, int *x, int *y) {
+    int ox = 0, oy = 0;
+    while (v->parent) {
+        ox += v->x;
+        oy += v->y;
+        v = v->parent;
+    }
+    *x = ox;
+    *y = oy;
+    return v;
+}
+
+_CRWin32Window *_cr_win32_view_window(_CRWin32View *v) {
+    if (!v) return nil;
+    while (v->parent) v = v->parent;
+    return v->window;
+}
+
+NSView *_cr_win32_view_nsview(_CRWin32View *v) {
+    for (; v; v = v->parent) {
+        if (v->view) return (__bridge NSView *)v->view;
+    }
+    return nil;
+}
+
+_CRWin32View *_cr_win32_view_at(_CRWin32View *v, double px, double py) {
+    if (!v->visible || v->paneHidden) return nil;
+    if (px < v->x || py < v->y || px >= v->x + v->width || py >= v->y + v->height) return nil;
+    for (NSUInteger i = v->children.count; i > 0; i--) {
+        _CRWin32View *hit = _cr_win32_view_at(v->children[i - 1], px - v->x, py - v->y);
+        if (hit) return hit;
+    }
+    return v;
+}
+
+void _cr_win32_view_paint(_CRWin32View *v, CGContextRef context) {
+    if (!v->visible || v->paneHidden || v->width <= 0 || v->height <= 0) return;
+    CGContextSaveGState(context);
+    CGContextTranslateCTM(context, v->x, v->y);
+    CGContextClipToRect(context, CGRectMake(0, 0, v->width, v->height));
+    [v paintInContext:context];
+    for (_CRWin32View *child in [v->children copy]) _cr_win32_view_paint(child, context);
+    CGContextRestoreGState(context);
+}
+
+void _cr_win32_view_layout(_CRWin32View *v) {
+    if (!v->visible || v->paneHidden) return;
+    if (v->view && v->hostsSubviews && v->width > 0 && v->height > 0) {
+        NSView *owner = (__bridge NSView *)v->view;
+        _CRViewLayoutAllocate(owner, (__bridge CRViewPeer)v, v->width, v->height);
+    }
+    for (_CRWin32View *child in [v->children copy]) _cr_win32_view_layout(child);
+}
+
+void _cr_win32_view_sync_native(_CRWin32View *v, double scale, int originX, int originY, BOOL shown) {
+    int x = originX + v->x, y = originY + v->y;
+    shown = shown && v->visible && !v->paneHidden;
+    if (v->hwnd) {
+        int left = (int)(x * scale + 0.5), top = (int)(y * scale + 0.5);
+        int right = (int)((x + v->width) * scale + 0.5), bottom = (int)((y + v->height) * scale + 0.5);
+        SetWindowPos(v->hwnd, NULL, left, top, right - left, bottom - top, SWP_NOZORDER | SWP_NOACTIVATE);
+        ShowWindow(v->hwnd, shown ? SW_SHOWNA : SW_HIDE);
+    }
+    for (_CRWin32View *child in v->children) _cr_win32_view_sync_native(child, scale, x, y, shown);
+}
+
+/* The order GTK uses for a container without a focus chain: top to bottom, then left to right */
+void _cr_win32_view_collect_tab_stops(_CRWin32View *v, NSMutableArray<_CRWin32View *> *out) {
+    if (!v->visible || v->paneHidden) return;
+    if ([v isTabStop]) [out addObject:v];
+    NSArray<_CRWin32View *> *ordered = [v->children sortedArrayUsingComparator:^NSComparisonResult(id a, id b) {
+        _CRWin32View *first = a, *second = b;
+        if (first->y != second->y) return first->y < second->y ? NSOrderedAscending : NSOrderedDescending;
+        if (first->x != second->x) return first->x < second->x ? NSOrderedAscending : NSOrderedDescending;
+        return NSOrderedSame;
+    }];
+    for (_CRWin32View *child in ordered) _cr_win32_view_collect_tab_stops(child, out);
+}
+
+void _cr_win32_schedule_layout(_CRWin32View *v) {
+    _CRWin32Window *w = _cr_win32_view_window(v);
+    if (w) _cr_win32_window_schedule_layout(w);
+}
+
+/* --- Life --- */
+
+CRViewPeer _crb_view_create(void *view, BOOL hasDraw, BOOL hasCustomLayout) {
+    CRViewPeer peer = _cr_win32_view_new();
+    _CRWin32View *v = _cr_win32_view(peer);
+    v->view = view;
+    v->hostsSubviews = YES;
+    v->hasDraw = hasDraw;
+    v->customLayout = hasCustomLayout;
+    return peer;
+}
+
+void _crb_view_adopt(CRViewPeer peer, void *view) {
+    _cr_win32_view(peer)->view = view;
+}
+
+void _crb_view_release(CRViewPeer peer, void *view) {
+    _CRWin32View *v = (_CRWin32View *)CFBridgingRelease(peer);
+    if (v->view != view) return; /* the root of a window, held by its frame view */
+    v->view = NULL;
+    _crb_view_remove_from_parent((__bridge CRViewPeer)v);
+}
+
+/* --- Parent and order --- */
+
+void _crb_view_add_child(CRViewPeer parent, CRViewPeer child) {
+    _CRWin32View *p = _cr_win32_view(parent), *c = _cr_win32_view(child);
+    if (!p->hostsSubviews || c->parent) return;
+    c->parent = p;
+    [p->children addObject:c];
+    _cr_win32_schedule_layout(p);
+}
+
+void _crb_view_remove_from_parent(CRViewPeer peer) {
+    _CRWin32View *v = _cr_win32_view(peer);
+    _CRWin32View *p = v->parent;
+    if (!p) return;
+    _crb_view_drop_focus(peer);
+    _cr_win32_schedule_layout(p);
+    if (v->hwnd) ShowWindow(v->hwnd, SW_HIDE);
+    v->parent = nil;
+    [p->children removeObject:v];
+}
+
+/* --- Frame and visibility --- */
+
+void _crb_view_size(CRViewPeer peer, int *width, int *height) {
+    _CRWin32View *v = _cr_win32_view(peer);
+    *width = v->width;
+    *height = v->height;
+}
+
+void _crb_view_queue_place(CRViewPeer peer) {
+    _cr_win32_schedule_layout(_cr_win32_view(peer));
+}
+
+void _crb_view_set_visible(CRViewPeer peer, BOOL visible) {
+    _CRWin32View *v = _cr_win32_view(peer);
+    if (v->visible == visible) return;
+    v->visible = visible;
+    if (v->hwnd && !visible) ShowWindow(v->hwnd, SW_HIDE);
+    _cr_win32_schedule_layout(v);
+}
+
+BOOL _crb_view_is_visible(CRViewPeer peer) {
+    for (_CRWin32View *v = _cr_win32_view(peer); v; v = v->parent) {
+        if (!v->visible || v->paneHidden) return NO;
+    }
+    return YES;
+}
+
+void _crb_view_invalidate(CRViewPeer peer) {
+    _CRWin32Window *w = _cr_win32_view_window(_cr_win32_view(peer));
+    if (w && w->hwnd) InvalidateRect(w->hwnd, NULL, FALSE);
+}
+
+/* --- Focus --- */
+
+void _crb_view_grab_focus(CRViewPeer peer) {
+    _CRWin32View *v = _cr_win32_view(peer);
+    _CRWin32Window *w = _cr_win32_view_window(v);
+    if (w) _cr_win32_window_set_focus(w, v);
+}
+
+void _crb_view_drop_focus(CRViewPeer peer) {
+    _CRWin32Window *w = _cr_win32_view_window(_cr_win32_view(peer));
+    if (w && w->focus && _crb_view_contains(peer, (__bridge CRViewPeer)w->focus)) _cr_win32_window_set_focus(w, nil);
+}
+
+/* --- Points --- */
+
+BOOL _crb_view_translate_point(CRViewPeer from, CRViewPeer to, double x, double y, double *outX, double *outY) {
+    int fx, fy, tx, ty;
+    if (_cr_win32_view_origin(_cr_win32_view(from), &fx, &fy) != _cr_win32_view_origin(_cr_win32_view(to), &tx, &ty)) {
+        return NO;
+    }
+    *outX = x + fx - tx;
+    *outY = y + fy - ty;
+    return YES;
+}
+
+BOOL _crb_view_contains(CRViewPeer peer, CRViewPeer other) {
+    for (_CRWin32View *v = _cr_win32_view(other); v; v = v->parent) {
+        if (v == _cr_win32_view(peer)) return YES;
+    }
+    return NO;
+}
+
+NSWindow *_crb_view_window(CRViewPeer peer) {
+    _CRWin32Window *w = _cr_win32_view_window(_cr_win32_view(peer));
+    return w && w->nsWindow ? (__bridge NSWindow *)w->nsWindow : nil;
+}
+
+/* --- Appearance of a peer (backend/_crb_container.h; _crb_view_kind_name of _crb_control.h) --- */
+
+/* Children are always clipped to their parent */
+void _crb_view_set_clips(CRViewPeer peer) {
+    (void)peer;
+}
+
+void _crb_view_set_expands(CRViewPeer peer) {
+    _cr_win32_view(peer)->expands = YES;
+    _cr_win32_schedule_layout(_cr_win32_view(peer));
+}
+
+void _crb_view_set_cursor(CRViewPeer peer, const char *name) {
+    _cr_win32_view(peer)->cursorName = name ? [NSString stringWithUTF8String:name] : nil;
+}
+
+void _crb_split_view_show_pane(CRViewPeer pane, BOOL visible) {
+    _CRWin32View *v = _cr_win32_view(pane);
+    if (v->paneHidden == !visible) return;
+    v->paneHidden = !visible;
+    _cr_win32_schedule_layout(v);
+}
+
+NSString *_crb_view_kind_name(CRViewPeer peer) {
+    return [NSString stringWithUTF8String:class_getName(object_getClass(_cr_win32_view(peer)))];
+}
+
+/* --- Layout --- */
+
+BOOL _crb_view_hosts_subviews(CRViewPeer peer) {
+    return peer && _cr_win32_view(peer)->hostsSubviews;
+}
+
+BOOL _crb_view_has_custom_layout(CRViewPeer peer) {
+    return _crb_view_hosts_subviews(peer) && _cr_win32_view(peer)->customLayout;
+}
+
+CRViewPeer _crb_view_parent(CRViewPeer peer) {
+    return (__bridge CRViewPeer)_cr_win32_view(peer)->parent;
+}
+
+BOOL _crb_view_is_scrolled_content(CRViewPeer peer) {
+    return _cr_win32_view(peer)->scrolledContent;
+}
+
+void _crb_view_measure(CRViewPeer peer, BOOL vertical, int forSize, int *minimum, int *natural) {
+    _CRWin32View *v = _cr_win32_view(peer);
+    int min = 0, nat = 0;
+    if (v->visible) {
+        [v measureVertical:vertical forSize:forSize minimum:&min natural:&nat];
+        int request = vertical ? v->requestHeight : v->requestWidth;
+        if (request > min) min = request;
+        if (nat < min) nat = min;
+    }
+    if (minimum) *minimum = min;
+    if (natural) *natural = nat;
+}
+
+void _crb_view_measure_baseline(CRViewPeer peer, int *natural, int *baseline) {
+    int minimum = 0, nat = 0;
+    _crb_view_measure(peer, YES, -1, &minimum, &nat);
+    *natural = nat;
+    *baseline = nat > 0 ? [_cr_win32_view(peer) baselineForNaturalHeight:nat] : -1;
+}
+
+void _crb_view_preferred_size(CRViewPeer peer, int *minWidth, int *minHeight, int *natWidth, int *natHeight) {
+    _crb_view_measure(peer, NO, -1, minWidth, natWidth);
+    _crb_view_measure(peer, YES, _crb_view_height_depends_on_width(peer) ? *natWidth : -1, minHeight, natHeight);
+}
+
+BOOL _crb_view_height_depends_on_width(CRViewPeer peer) {
+    _CRWin32View *v = _cr_win32_view(peer);
+    return v->view && v->hostsSubviews && _CRViewLayoutDependsOnWidth((__bridge NSView *)v->view, peer);
+}
+
+void _crb_view_set_size_request(CRViewPeer peer, int width, int height) {
+    _CRWin32View *v = _cr_win32_view(peer);
+    if (v->requestWidth == width && v->requestHeight == height) return;
+    v->requestWidth = width;
+    v->requestHeight = height;
+    _cr_win32_schedule_layout(v);
+}
+
+void _crb_view_place(CRViewPeer peer, int x, int y, int width, int height) {
+    _CRWin32View *v = _cr_win32_view(peer);
+    if (!v->visible) return;
+    v->x = x;
+    v->y = y;
+    v->width = width;
+    v->height = height;
+}
+
+void _crb_view_queue_layout(CRViewPeer peer) {
+    _cr_win32_schedule_layout(_cr_win32_view(peer));
+}
+
+#endif /* _WIN32 */

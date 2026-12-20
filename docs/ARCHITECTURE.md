@@ -116,14 +116,18 @@ ApeKitten/
     gtk3/                 CRViewWidget.m, CRInput.m (input router), CRDnd.m (drag and drop); compiled for GTK=3
     gtk4/                 CRViewWidget.m, CRViewInput.m (per-view event controllers), CRViewDnd.m (drag and drop);
                           compiled for GTK=4
-    win32/                the Windows backend (docs/WINDOWS.md), so far drawing, text, images and the theme. C++ files
-                          for GDI+ and the system, with the C interface _cr_win32.h: CRGraphics.cpp (images and
-                          graphics contexts), CRTextGDIPlus.cpp (text), CRThemeSystem.cpp (colours, dark mode, font);
-                          over it CRCoreGraphics.m, CRImage.m, CRText.m, CRTheme.m. Whole files under #ifdef _WIN32
+    win32/                the Windows backend (docs/WINDOWS.md). Whole files under #ifdef _WIN32. C++ files for GDI+
+                          and the system, with the C interface _cr_win32.h: CRGraphics.cpp (images and graphics
+                          contexts), CRTextGDIPlus.cpp (text), CRThemeSystem.cpp (colours, dark mode, font); over it
+                          CRCoreGraphics.m, CRImage.m, CRText.m, CRTheme.m. CRApp.m (event loop), CRWindow.m,
+                          CRView.m (windowless views), CRInput.m, CREvents.m, CRAlert.m (task dialog), with the
+                          internal header _cr_win32_ui.h; CRStubs.m (controls, containers, menus, tables, panels:
+                          not implemented); app.manifest and app.rc, linked into every program
 examples/                 hello-alert, sine-wave, image-loader, kitchen-sink
 tests/                    the suites (test_*.m, test_pdficon.c), gtk_test_helpers.h, gtk3_expected_failures.txt; for
-                          Windows test_main_win32.m, test_win32_drawing.m, test_win32_stubs.m (stand-ins for parts of the
-                          backend which are missing) and win32/cairo.h (pixel access for shared tests)
+                          Windows test_main_win32.m, test_win32_drawing.m, test_win32_window.m (windows, views, input,
+                          alerts), test_win32_samples.m (runs the built samples), win32/cairo.h (pixel access for shared
+                          tests), win32/test_png.h and win32/capture_window.c (screenshots)
 scripts/                  bootstrap-ubuntu.sh, xvfb-wm.sh (openbox display), test-hidpi.sh
 docker/                   Dockerfile, dev.sh (container), test.sh (both backends)
 build/gtk3, build/gtk4    output of the two builds, never shared
