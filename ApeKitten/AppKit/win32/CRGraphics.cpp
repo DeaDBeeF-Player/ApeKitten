@@ -598,6 +598,35 @@ void _cr_gfx_scale(struct CGContext *c, double sx, double sy) {
     m.d *= sy;
 }
 
+void _cr_gfx_concat(struct CGContext *c, const double t[6]) {
+    if (!c) return;
+    const Mat m = c->cur.ctm;
+    Mat &r = c->cur.ctm;
+    r.a = m.a * t[0] + m.c * t[1];
+    r.b = m.b * t[0] + m.d * t[1];
+    r.c = m.a * t[2] + m.c * t[3];
+    r.d = m.b * t[2] + m.d * t[3];
+    r.tx = m.a * t[4] + m.c * t[5] + m.tx;
+    r.ty = m.b * t[4] + m.d * t[5] + m.ty;
+}
+
+void _cr_gfx_get_ctm(struct CGContext *c, double t[6]) {
+    Mat m = {1, 0, 0, 1, 0, 0};
+    if (c) m = c->cur.ctm;
+    t[0] = m.a;
+    t[1] = m.b;
+    t[2] = m.c;
+    t[3] = m.d;
+    t[4] = m.tx;
+    t[5] = m.ty;
+}
+
+void _cr_gfx_set_ctm(struct CGContext *c, const double t[6]) {
+    if (!c) return;
+    Mat m = {t[0], t[1], t[2], t[3], t[4], t[5]};
+    c->cur.ctm = m;
+}
+
 int _cr_gfx_is_flipped(struct CGContext *c) {
     return c && c->cur.ctm.d > 0.0;
 }

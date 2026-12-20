@@ -35,8 +35,15 @@ extern void CGContextSaveGState(CGContextRef c);
 extern void CGContextRestoreGState(CGContextRef c);
 
 /* Transforms */
+/* x' = a*x + c*y + tx, y' = b*x + d*y + ty */
+typedef struct CGAffineTransform {
+    CGFloat a, b, c, d;
+    CGFloat tx, ty;
+} CGAffineTransform;
 extern void CGContextTranslateCTM(CGContextRef c, CGFloat tx, CGFloat ty);
 extern void CGContextScaleCTM(CGContextRef c, CGFloat sx, CGFloat sy);
+/* The transform applies to user coordinates first, then the current matrix */
+extern void CGContextConcatCTM(CGContextRef c, CGAffineTransform transform);
 /* ApeKitten extension: nonzero if the user space has y pointing down (the device orientation), as in a flipped
    view; zero if y points up. CGContextDrawImage and pdficon_cg_draw use it to draw upright. */
 extern int CGContextIsFlipped(CGContextRef c);

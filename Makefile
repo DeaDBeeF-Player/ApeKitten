@@ -211,6 +211,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_foundation.o \
 	$(TEST_APPKIT_OBJS) \
 	$(BUILD_DIR)/test_image_drawing.o \
+	$(BUILD_DIR)/test_affine_transform.o \
 	$(BUILD_DIR)/test_menu_titles.o \
 	$(BUILD_DIR)/test_edit_actions.o \
 	$(BUILD_DIR)/test_dealloc_order.o \
@@ -711,6 +712,9 @@ $(BUILD_DIR)/test_appkit.o: tests/test_appkit.m tests/test_harness.h tests/gtk_t
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_image_drawing.o: tests/test_image_drawing.m tests/test_harness.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_affine_transform.o: tests/test_affine_transform.m tests/test_harness.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_menu_titles.o: tests/test_menu_titles.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h | $(BUILD_DIR)

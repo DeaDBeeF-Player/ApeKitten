@@ -18,6 +18,8 @@ NS_ASSUME_NONNULL_BEGIN
    for a view which is not flipped it is turned, so that (0, 0) is at the bottom left of the height. */
 extern void _CRGraphicsContextPush(CGContextRef c, CGFloat height, BOOL flipped);
 extern void _CRGraphicsContextPop(void);
+/* Takes back every transform applied to the current graphics context since it was made */
+extern void _CRGraphicsContextResetCTM(void);
 
 /* The colour set in the current graphics context with -[NSColor setFill] or -setStroke; NO without a context */
 extern BOOL _CRGetCurrentColor(BOOL stroke, CGFloat rgba[_Nonnull 4]);

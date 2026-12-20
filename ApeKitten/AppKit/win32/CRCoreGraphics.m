@@ -20,6 +20,23 @@ void CGContextTranslateCTM(CGContextRef c, CGFloat tx, CGFloat ty) { _cr_gfx_tra
 void CGContextScaleCTM(CGContextRef c, CGFloat sx, CGFloat sy) { _cr_gfx_scale(c, sx, sy); }
 int CGContextIsFlipped(CGContextRef c) { return _cr_gfx_is_flipped(c); }
 
+void CGContextConcatCTM(CGContextRef c, CGAffineTransform t) {
+    const double m[6] = { t.a, t.b, t.c, t.d, t.tx, t.ty };
+    _cr_gfx_concat(c, m);
+}
+
+CGAffineTransform _crb_get_ctm(CGContextRef c) {
+    double m[6];
+    _cr_gfx_get_ctm(c, m);
+    CGAffineTransform t = { m[0], m[1], m[2], m[3], m[4], m[5] };
+    return t;
+}
+
+void _crb_set_ctm(CGContextRef c, CGAffineTransform t) {
+    const double m[6] = { t.a, t.b, t.c, t.d, t.tx, t.ty };
+    _cr_gfx_set_ctm(c, m);
+}
+
 void CGContextClip(CGContextRef c) { _cr_gfx_clip_path(c, 0); }
 void CGContextEOClip(CGContextRef c) { _cr_gfx_clip_path(c, 1); }
 

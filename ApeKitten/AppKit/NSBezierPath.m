@@ -3,12 +3,14 @@
  * Licensed under the MIT license, see the LICENSE file in the root of this repository.
  */
 
+#import <AppKit/NSAppKitCompat.h>
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSGraphicsContext.h>
 #import "_CRDrawing.h"
 #import "backend/_crb_drawing.h"
 #import <math.h>
 #import <stdlib.h>
+#import <string.h>
 
 typedef enum {
     _CRPathOpMoveTo = 0,
@@ -169,6 +171,36 @@ void NSRectFill(NSRect rect) {
     [self lineToPoint:NSMakePoint(rect.origin.x + rect.size.width, rect.origin.y + rect.size.height)];
     [self lineToPoint:NSMakePoint(rect.origin.x, rect.origin.y + rect.size.height)];
     [self lineToPoint:NSMakePoint(rect.origin.x, rect.origin.y)];
+}
+
+- (void)transformUsingAffineTransform:(NSAffineTransform *)transform {
+    for (size_t i = 0; i < _count; i++) {
+        NSPoint p = [transform transformPoint:NSMakePoint(_ops[i].x, _ops[i].y)];
+        _ops[i].x = p.x;
+        _ops[i].y = p.y;
+        if (_ops[i].type == _CRPathOpCurveTo) {
+            NSPoint p1 = [transform transformPoint:NSMakePoint(_ops[i].x1, _ops[i].y1)];
+            NSPoint p2 = [transform transformPoint:NSMakePoint(_ops[i].x2, _ops[i].y2)];
+            _ops[i].x1 = p1.x;
+            _ops[i].y1 = p1.y;
+            _ops[i].x2 = p2.x;
+            _ops[i].y2 = p2.y;
+        }
+    }
+}
+
+- (NSBezierPath *)_pathTransformedBy:(NSAffineTransform *)transform {
+    NSBezierPath *path = [NSBezierPath bezierPath];
+    path.lineWidth = _lineWidth;
+    if (_count) {
+        path->_ops = (_CRPathOp *)malloc(_count * sizeof(_CRPathOp));
+        if (path->_ops) {
+            memcpy(path->_ops, _ops, _count * sizeof(_CRPathOp));
+            path->_count = path->_capacity = _count;
+        }
+    }
+    [path transformUsingAffineTransform:transform];
+    return path;
 }
 
 /* Makes this path the current path of the context */

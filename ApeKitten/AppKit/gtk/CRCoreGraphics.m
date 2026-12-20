@@ -124,6 +124,35 @@ void CGContextScaleCTM(CGContextRef c, CGFloat sx, CGFloat sy) {
     if (c) cairo_scale(c, sx, sy);
 }
 
+void CGContextConcatCTM(CGContextRef c, CGAffineTransform t) {
+    if (!c) return;
+    double det = t.a * t.d - t.b * t.c;
+    if (det == 0.0 || !isfinite(det)) {
+        /* Cairo would put the context into an error state for good; nothing is visible under such a matrix */
+        cairo_new_path(c);
+        cairo_clip(c);
+        return;
+    }
+    cairo_matrix_t m;
+    cairo_matrix_init(&m, t.a, t.b, t.c, t.d, t.tx, t.ty);
+    cairo_transform(c, &m);
+}
+
+CGAffineTransform _crb_get_ctm(CGContextRef c) {
+    cairo_matrix_t m;
+    cairo_matrix_init_identity(&m);
+    if (c) cairo_get_matrix(c, &m);
+    CGAffineTransform t = { m.xx, m.yx, m.xy, m.yy, m.x0, m.y0 };
+    return t;
+}
+
+void _crb_set_ctm(CGContextRef c, CGAffineTransform t) {
+    if (!c) return;
+    cairo_matrix_t m;
+    cairo_matrix_init(&m, t.a, t.b, t.c, t.d, t.tx, t.ty);
+    cairo_set_matrix(c, &m);
+}
+
 int CGContextIsFlipped(CGContextRef c) {
     if (!c) return 0;
     cairo_matrix_t m;

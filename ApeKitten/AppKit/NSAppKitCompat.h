@@ -601,12 +601,41 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
 - (void)drawInRect:(NSRect)rect angle:(CGFloat)angle;
 @end
 
+/* x' = m11*x + m21*y + tX, y' = m12*x + m22*y + tY */
+typedef struct {
+    CGFloat m11, m12, m21, m22;
+    CGFloat tX, tY;
+} NSAffineTransformStruct;
+
+@class NSBezierPath;
+
 @interface NSAffineTransform : NSObject
 + (NSAffineTransform *)transform;
+- (instancetype)init NS_DESIGNATED_INITIALIZER;
+- (instancetype)initWithTransform:(NSAffineTransform *)transform NS_DESIGNATED_INITIALIZER;
+@property NSAffineTransformStruct transformStruct;
+
+/* As on macOS, each of these applies to points before what the receiver already does */
 - (void)translateXBy:(CGFloat)deltaX yBy:(CGFloat)deltaY;
+- (void)rotateByDegrees:(CGFloat)angle;
+- (void)rotateByRadians:(CGFloat)angle;
 - (void)scaleBy:(CGFloat)scale;
 - (void)scaleXBy:(CGFloat)scaleX yBy:(CGFloat)scaleY;
+
+/* A transform without an inverse is left as it is (macOS raises an exception) */
+- (void)invert;
+/* The other transform is applied after the receiver (append) or before it (prepend) */
+- (void)appendTransform:(NSAffineTransform *)transform;
+- (void)prependTransform:(NSAffineTransform *)transform;
+
+- (NSPoint)transformPoint:(NSPoint)point;
+- (NSSize)transformSize:(NSSize)size;
+- (NSBezierPath *)transformBezierPath:(NSBezierPath *)path;
+
+/* concat adds the receiver to the current graphics context's transform; set replaces what has been applied since
+   the context was made */
 - (void)concat;
+- (void)set;
 @end
 
 @interface NSBitmapImageRep : NSObject

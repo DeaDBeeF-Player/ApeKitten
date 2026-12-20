@@ -5,6 +5,7 @@
 
 #import <AppKit/NSGraphicsContext.h>
 #import "_CRDrawing.h"
+#import "backend/_crb_drawing.h"
 
 typedef struct {
     CGFloat fill[4];
@@ -17,6 +18,7 @@ typedef struct {
 @interface NSGraphicsContext () {
 @public
     CGContextRef _cg;
+    CGAffineTransform _baseCTM; /* as the context was made, with the flip of an unflipped view */
     _CRGraphicsState _stateStack[CR_MAX_GSTATE_DEPTH];
     int _stateTop;
 }
@@ -40,6 +42,7 @@ void _CRGraphicsContextPush(CGContextRef c, CGFloat height, BOOL flipped) {
 
     NSGraphicsContext *ctx = [[NSGraphicsContext alloc] init];
     ctx->_cg = c;
+    ctx->_baseCTM = _crb_get_ctm(c);
     ctx->_stateTop = 0;
     ctx->_stateStack[0] = (_CRGraphicsState){ { 0.0, 0.0, 0.0, 1.0 }, { 0.0, 0.0, 0.0, 1.0 } };
 
@@ -55,6 +58,13 @@ void _CRGraphicsContextPop(void) {
     if (ctx && ctx->_cg) {
         CGContextRestoreGState(ctx->_cg);
         ctx->_cg = NULL;
+    }
+}
+
+void _CRGraphicsContextResetCTM(void) {
+    NSGraphicsContext *ctx = [NSGraphicsContext currentContext];
+    if (ctx && ctx->_cg) {
+        _crb_set_ctm(ctx->_cg, ctx->_baseCTM);
     }
 }
 

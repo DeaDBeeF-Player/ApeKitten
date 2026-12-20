@@ -10,6 +10,8 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+@class NSAffineTransform;
+
 @interface NSBezierPath : NSObject
 
 @property (nonatomic, assign) CGFloat lineWidth;
@@ -30,7 +32,13 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setClip;
 - (void)stroke;
 - (void)fill;
+- (void)transformUsingAffineTransform:(NSAffineTransform *)transform NS_SWIFT_NAME(transform(using:));
 
+@end
+
+/* ApeKitten internal: what -[NSAffineTransform transformBezierPath:] returns */
+@interface NSBezierPath (_CRTransform)
+- (NSBezierPath *)_pathTransformedBy:(NSAffineTransform *)transform;
 @end
 
 NS_ASSUME_NONNULL_END

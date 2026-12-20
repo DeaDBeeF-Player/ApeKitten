@@ -18,6 +18,10 @@
 extern void _crb_fill_path(CGContextRef _Nullable c, const CGFloat rgba[_Nonnull 4]);
 extern void _crb_stroke_path(CGContextRef _Nullable c, const CGFloat rgba[_Nonnull 4]);
 
+/* The whole current transform, in the backend's own device space: only for putting back what was read before */
+extern CGAffineTransform _crb_get_ctm(CGContextRef _Nullable c);
+extern void _crb_set_ctm(CGContextRef _Nullable c, CGAffineTransform ctm);
+
 /* CGContextDrawImage with the opacity of the picture */
 extern void _crb_draw_image(CGContextRef _Nullable c, CGRect rect, CGImageRef _Nullable image, CGFloat alpha);
 
