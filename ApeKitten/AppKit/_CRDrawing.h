@@ -10,7 +10,7 @@
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 
-@class CALayer, NSView;
+@class CALayer, NSFont, NSView;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -30,6 +30,8 @@ extern void _CRSetCurrentColor(BOOL stroke, const CGFloat rgba[_Nonnull 4]);
 extern void _CRViewPaintLayerTree(NSView *view, CALayer *root, CGContextRef c, int width, int height);
 
 extern NSString *_CRSystemFontFamily(void);
+/* A font of a family (nil: the system's), which may be bold; NSFont has no public way to make a bold named font */
+extern NSFont *_CRFontWithFamily(NSString *_Nullable family, CGFloat size, BOOL bold);
 
 NS_ASSUME_NONNULL_END
 

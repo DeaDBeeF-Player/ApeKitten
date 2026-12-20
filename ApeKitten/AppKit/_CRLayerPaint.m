@@ -84,6 +84,35 @@ static CGRect _cr_contents_rect(double w, double h, double imgW, double imgH,
     return CGRectMake(x, y, imgW, imgH);
 }
 
+/* The font of a text layer: its family and weight from `font` (an NSFont or a font name), its size from `fontSize`.
+   A name may end in a style, as PostScript names do ("Courier-Bold"): the bold ones are bold, and the rest of the name
+   is the family. Italic is not drawn. */
+static NSFont *_cr_text_layer_font(CATextLayer *layer) {
+    id object = (__bridge id)layer.font;
+    NSString *family = nil;
+    BOOL bold = NO;
+    CGFloat size = layer.fontSize;
+    if ([object isKindOfClass:[NSFont class]]) {
+        NSFont *font = object;
+        family = font.fontName;
+        bold = font.isBold;
+        if (size <= 0) size = font.pointSize;
+    } else if ([object isKindOfClass:[NSString class]]) {
+        family = object;
+        NSArray<NSString *> *parts = [family componentsSeparatedByString:@"-"];
+        NSString *style = parts.count > 1 ? [parts.lastObject lowercaseString] : @"";
+        if ([style hasSuffix:@"mt"]) style = [style substringToIndex:style.length - 2];
+        NSArray<NSString *> *boldStyles = @[ @"bold", @"semibold", @"demibold", @"extrabold", @"heavy", @"black",
+                                             @"bolditalic", @"boldoblique" ];
+        NSArray<NSString *> *otherStyles = @[ @"regular", @"roman", @"light", @"medium", @"italic", @"oblique" ];
+        bold = [boldStyles containsObject:style];
+        if (bold || [otherStyles containsObject:style]) {
+            family = [family substringToIndex:family.length - parts.lastObject.length - 1];
+        }
+    }
+    return _CRFontWithFamily(family, size > 0 ? size : 13.0, bold);
+}
+
 /* Paints a layer and its sublayers: shadow (blurred when shadowRadius > 0), background, contents,
    delegate drawLayer:inContext: / drawInContext:, text, sublayers, and border.
    A sublayer's frame is in its parent's coordinates; the space of the context is the layer tree's (y up for a view
@@ -153,10 +182,7 @@ static void _cr_paint_layer(CALayer *layer, CGContextRef cg, CGRect rect, int de
         NSString *text = [str isKindOfClass:[NSString class]] ? str : ([str respondsToSelector:@selector(string)] ? [str string] : nil);
         if (text.length > 0) {
             NSMutableDictionary *attrs = [NSMutableDictionary dictionary];
-            id fontObj = tl.font ? (__bridge id)tl.font : nil;
-            NSFont *font = [fontObj isKindOfClass:[NSFont class]] ? fontObj : nil;
-            CGFloat size = tl.fontSize > 0 ? tl.fontSize : (font ? font.pointSize : 13.0);
-            attrs[NSFontAttributeName] = (font && font.isBold) ? [NSFont boldSystemFontOfSize:size] : [NSFont systemFontOfSize:size];
+            attrs[NSFontAttributeName] = _cr_text_layer_font(tl);
             id fg = tl.foregroundColor ? (__bridge id)tl.foregroundColor : nil;
             if ([fg isKindOfClass:[NSColor class]]) attrs[NSForegroundColorAttributeName] = fg;
             NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];

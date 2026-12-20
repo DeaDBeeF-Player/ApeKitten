@@ -220,6 +220,7 @@ CR_LAYER_SETTER(float, Opacity, _opacity)
 /* --- CATextLayer --- */
 
 @implementation CATextLayer {
+    id _fontObject; /* retained, as Core Animation does */
     id _foregroundColorObject;
 }
 
@@ -237,8 +238,12 @@ CR_LAYER_SETTER(float, Opacity, _opacity)
     [self _invalidate];
 }
 
+- (const void *)font {
+    return (__bridge const void *)_fontObject;
+}
+
 - (void)setFont:(const void *)font {
-    _font = font;
+    _fontObject = (__bridge id)font;
     [self _invalidate];
 }
 

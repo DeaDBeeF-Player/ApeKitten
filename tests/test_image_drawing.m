@@ -9,6 +9,8 @@
  * backends share the NSImage code (Cairo image surfaces); the suite runs on both.
  */
 #import <Cocoa/Cocoa.h>
+#import <QuartzCore/QuartzCore.h>
+#import "../ApeKitten/AppKit/_CRDrawing.h"
 #import "test_harness.h"
 #include <cairo.h>
 #include <stdint.h>
@@ -245,7 +247,84 @@ static void test_cg_gradient_inner_stops_without_options(void) {
     ASSERT_EQ(image_pixel(img, 90, 25), 0);
 }
 
+/* CATextLayer's font. A layer is compared with a string drawn with the font which is expected. */
+
+static NSString *const layer_text = @"iiiiiiii WWW";
+
+static NSImage *text_layer_image(id font, CGFloat fontSize) {
+    NSImage *img = [[NSImage alloc] initWithSize:NSMakeSize(240, 40)];
+    CATextLayer *layer = [CATextLayer layer];
+    layer.string = layer_text;
+    layer.foregroundColor = (__bridge CGColorRef)[NSColor redColor];
+    layer.font = (__bridge const void *)font;
+    layer.fontSize = fontSize;
+    [img lockFocus];
+    _CRViewPaintLayerTree((NSView *_Nonnull)nil, layer, [NSGraphicsContext currentContext].CGContext, 240, 40);
+    [img unlockFocus];
+    return img;
+}
+
+static NSImage *string_image(NSFont *font) {
+    return [NSImage imageWithSize:NSMakeSize(240, 40)
+                          flipped:YES
+                   drawingHandler:^BOOL(NSRect bounds) {
+        [layer_text drawInRect:bounds withAttributes:@{
+            NSFontAttributeName: font,
+            NSForegroundColorAttributeName: [NSColor redColor] }];
+        return YES;
+    }];
+}
+
+static int same_pixels(NSImage *a, NSImage *b) {
+    int drawn = 0;
+    for (int y = 0; y < image_pixel_height(a); y++) {
+        for (int x = 0; x < image_pixel_width(a); x++) {
+            if (image_pixel(a, x, y) != image_pixel(b, x, y)) return 0;
+            drawn |= image_pixel(a, x, y) != 0;
+        }
+    }
+    return drawn;
+}
+
+static void test_text_layer_font_name(void) {
+    NSImage *mono = text_layer_image(@"Monospace", 18);
+    ASSERT_TRUE(same_pixels(mono, string_image([NSFont fontWithName:@"Monospace" size:18])));
+    ASSERT_TRUE(!same_pixels(mono, string_image([NSFont systemFontOfSize:18])));
+    /* the style at the end of a name */
+    ASSERT_TRUE(same_pixels(text_layer_image(@"Monospace-Regular", 18), mono));
+    NSImage *bold = text_layer_image(@"Monospace-Bold", 18);
+    ASSERT_TRUE(same_pixels(bold, string_image([NSFont monospacedSystemFontOfSize:18 weight:NSFontWeightBold])));
+    ASSERT_TRUE(!same_pixels(bold, mono));
+}
+
+static void test_text_layer_nsfont(void) {
+    /* fontSize counts, not the size of the font */
+    NSImage *mono = text_layer_image([NSFont fontWithName:@"Monospace" size:9], 18);
+    ASSERT_TRUE(same_pixels(mono, string_image([NSFont fontWithName:@"Monospace" size:18])));
+    NSImage *bold = text_layer_image([NSFont monospacedSystemFontOfSize:9 weight:NSFontWeightBold], 18);
+    ASSERT_TRUE(same_pixels(bold, string_image([NSFont monospacedSystemFontOfSize:18 weight:NSFontWeightBold])));
+    ASSERT_TRUE(!same_pixels(bold, mono));
+    ASSERT_TRUE(same_pixels(text_layer_image([NSFont boldSystemFontOfSize:9], 18),
+                            string_image([NSFont boldSystemFontOfSize:18])));
+    ASSERT_TRUE(same_pixels(text_layer_image(nil, 18), string_image([NSFont systemFontOfSize:18])));
+}
+
+static void test_text_layer_keeps_its_font(void) {
+    CATextLayer *layer = [CATextLayer layer];
+    __weak NSFont *font = nil;
+    @autoreleasepool {
+        NSFont *temporary = [NSFont fontWithName:@"Monospace" size:9];
+        font = temporary;
+        layer.font = (__bridge const void *)temporary;
+    }
+    ASSERT_TRUE(font != nil);
+    ASSERT_TRUE(layer.font == (__bridge const void *)font);
+}
+
 void run_image_drawing_tests(void) {
+    RUN_TEST(test_text_layer_font_name);
+    RUN_TEST(test_text_layer_nsfont);
+    RUN_TEST(test_text_layer_keeps_its_font);
     RUN_TEST(test_drawing_handler_image_fill_covers_the_rect);
     RUN_TEST(test_drawing_handler_image_orientation);
     RUN_TEST(test_lock_focus_image_fill_covers_the_rect);

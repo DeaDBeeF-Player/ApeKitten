@@ -22,6 +22,12 @@ NSString *_CRSystemFontFamily(void) {
     BOOL _isSystemFont;
 }
 
+NSFont *_CRFontWithFamily(NSString *family, CGFloat size, BOOL bold) {
+    NSFont *f = [NSFont fontWithName:family ?: @"" size:size];
+    f->_bold = bold;
+    return f;
+}
+
 - (NSString *)fontName {
     return _isSystemFont ? _CRSystemFontFamily() : (_fontName ?: _CRSystemFontFamily());
 }
