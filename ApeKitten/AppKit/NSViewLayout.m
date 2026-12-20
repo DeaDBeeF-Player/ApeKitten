@@ -679,9 +679,11 @@ static void _cr_al_allocate_solved_children(NSView *parent) {
     for (NSView *sub in parent->_subviews) {
         if (sub->_hidden) continue;
         if (sub->_hasSolvedLayout) {
-            [sub _allocateInParentX:sub->_solvedX y:sub->_solvedY width:sub->_solvedW height:sub->_solvedH];
+            NSRect old = sub->_frame;
+            [sub _placeInParentX:sub->_solvedX y:sub->_solvedY width:sub->_solvedW height:sub->_solvedH];
             /* the widget is placed from the top left; the frame is in the superview's coordinates */
             if (!flipped) sub->_frame.origin.y = parent->_frame.size.height - sub->_solvedY - sub->_solvedH;
+            [sub _postFrameChangeFrom:old];
         }
     }
 }
@@ -982,11 +984,19 @@ void _CRViewLayoutAllocate(NSView *view, CRViewPeer peer, int width, int height)
 
 - (void)_noteAllocatedWidth:(int)w height:(int)h {
     if ((int)_frame.size.width != w || (int)_frame.size.height != h) {
+        NSRect old = _frame;
         _frame.size = NSMakeSize((CGFloat)w, (CGFloat)h);
+        [self _postFrameChangeFrom:old];
     }
 }
 
 - (void)_allocateInParentX:(int)x y:(int)y width:(int)w height:(int)h {
+    NSRect old = _frame;
+    [self _placeInParentX:x y:y width:w height:h];
+    [self _postFrameChangeFrom:old];
+}
+
+- (void)_placeInParentX:(int)x y:(int)y width:(int)w height:(int)h {
     if (w < 1) w = 1;
     if (h < 1) h = 1;
     /* The allocated frame; the design frame (the autoresizing basis) is left alone */
@@ -1038,9 +1048,11 @@ void _CRViewLayoutAllocate(NSView *view, CRViewPeer peer, int width, int height)
         if (!sub.translatesAutoresizingMaskIntoConstraints || sub.autoresizingMask == 0) continue;
         NSSize subOld = sub->_designFrame.size;
         NSRect frame = [sub _designFrameAutoresizedBy:delta];
+        NSRect old = sub->_frame;
         sub->_designFrame = frame;
         sub->_frame = frame;
         [sub _autoresizeSubviewsFromSize:subOld];
+        [sub _postFrameChangeFrom:old];
     }
 }
 

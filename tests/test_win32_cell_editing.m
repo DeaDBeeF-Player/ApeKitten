@@ -98,6 +98,37 @@ static void pump(void) {
 
 @end
 
+/* A field which hears that it got the focus, as one which records the next key pressed does */
+@interface CRFocusedField : NSTextField {
+@public
+    int focused;
+}
+@end
+
+@implementation CRFocusedField
+- (BOOL)becomeFirstResponder {
+    focused++;
+    return [super becomeFirstResponder];
+}
+@end
+
+@interface CRFocusedFieldOwner : CRCellOwner
+@end
+
+@implementation CRFocusedFieldOwner
+- (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    CRFocusedField *field = [[CRFocusedField alloc] initWithFrame:NSMakeRect(0, 0, 80, 16)];
+    field.stringValue = values[(NSUInteger)row][(NSUInteger)column.identifier.intValue];
+    field.bordered = NO;
+    field.drawsBackground = NO;
+    field.editable = YES;
+    NSTableCellView *cell = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, 80, 18)];
+    [cell addSubview:field];
+    cell.textField = field;
+    return cell;
+}
+@end
+
 /* --- Helpers --- */
 
 static _CRWin32View *peer_of(NSView *view) {
@@ -115,9 +146,9 @@ typedef struct {
     HWND hwnd;
 } Fixture;
 
-static Fixture make(BOOL viewBased) {
+static Fixture make_owned(BOOL viewBased, Class ownerClass) {
     Fixture f;
-    f.owner = [[CRCellOwner alloc] init];
+    f.owner = [[ownerClass alloc] init];
     f.owner->viewBased = viewBased;
     f.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 360, 200) styleMask:NSWindowStyleMaskTitled
                                              backing:NSBackingStoreBuffered defer:NO];
@@ -139,6 +170,28 @@ static Fixture make(BOOL viewBased) {
     pump();
     f.hwnd = _cr_win32_window_hwnd(f.window);
     return f;
+}
+
+static Fixture make(BOOL viewBased) {
+    return make_owned(viewBased, [CRCellOwner class]);
+}
+
+/* The field of a cell view which is edited hears of it */
+static void test_cell_edit_field_becomes_first_responder(void) {
+    Fixture f = make_owned(YES, [CRFocusedFieldOwner class]);
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 360, 160)];
+    [f.table removeFromSuperview];
+    scroll.documentView = f.table;
+    [f.window.contentView addSubview:scroll];
+    pump();
+    NSTableCellView *cell = [f.table viewAtColumn:1 row:1 makeIfNecessary:NO];
+    CRFocusedField *field = (CRFocusedField *)cell.textField;
+    [f.table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+    [f.table editColumn:1 row:1 withEvent:nil select:YES];
+    pump();
+    ASSERT_TRUE(f.window.firstResponder == field);
+    ASSERT_EQ(field->focused, 1);
+    [f.window close];
 }
 
 static NSTextField *field_at(Fixture f, NSInteger column, NSInteger row) {
@@ -517,6 +570,7 @@ static void test_popover_fits_its_field(void) {
 void run_win32_cell_editing_tests(void) {
     [NSApplication sharedApplication];
     RUN_TEST(test_cell_edit_start_and_return);
+    RUN_TEST(test_cell_edit_field_becomes_first_responder);
     RUN_TEST(test_cell_edit_escape);
     RUN_TEST(test_cell_edit_return_and_default_button);
     RUN_TEST(test_cell_edit_tab);

@@ -1004,8 +1004,97 @@ static void test_color_panel(void) {
     ASSERT_EQ(target->picks, 0);
 }
 
+@interface CRFrameObserver : NSObject {
+@public
+    int changes;
+}
+@end
+@implementation CRFrameObserver
+- (void)changed:(NSNotification *)notification { (void)notification; changes++; }
+@end
+
+/* A view hears of its frame: set by the program, by an autoresizing mask and by Auto Layout */
+static void test_frame_change_notification(void) {
+    CRFrameObserver *observer = [[CRFrameObserver alloc] init];
+    NSView *parent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    NSView *child = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    child.autoresizingMask = NSViewWidthSizable;
+    [parent addSubview:child];
+    [NSNotificationCenter.defaultCenter addObserver:observer selector:@selector(changed:)
+                                               name:NSViewFrameDidChangeNotification object:child];
+    ASSERT_TRUE(child.postsFrameChangedNotifications);
+    parent.frameSize = NSMakeSize(200, 100);
+    ASSERT_EQ(observer->changes, 1);
+    child.frame = child.frame;
+    ASSERT_EQ(observer->changes, 1);
+    child.frameOrigin = NSMakePoint(5, 5);
+    ASSERT_EQ(observer->changes, 2);
+    child.postsFrameChangedNotifications = NO;
+    child.frameSize = NSMakeSize(10, 10);
+    ASSERT_EQ(observer->changes, 2);
+
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200) styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    NSView *filled = [[NSView alloc] initWithFrame:NSZeroRect];
+    filled.translatesAutoresizingMaskIntoConstraints = NO;
+    [NSNotificationCenter.defaultCenter addObserver:observer selector:@selector(changed:)
+                                               name:NSViewFrameDidChangeNotification object:filled];
+    [window.contentView addSubview:filled];
+    [filled.leadingAnchor constraintEqualToAnchor:window.contentView.leadingAnchor].active = YES;
+    [filled.trailingAnchor constraintEqualToAnchor:window.contentView.trailingAnchor].active = YES;
+    [filled.topAnchor constraintEqualToAnchor:window.contentView.topAnchor].active = YES;
+    [filled.bottomAnchor constraintEqualToAnchor:window.contentView.bottomAnchor].active = YES;
+    [window makeKeyAndOrderFront:nil];
+    _CRPlatformPumpMainLoop(200);
+    ASSERT_TRUE(filled.frame.size.width > 0);
+    ASSERT_TRUE(observer->changes > 2);
+    [NSNotificationCenter.defaultCenter removeObserver:observer];
+    [window close];
+}
+
+@interface CRFlippedDocument : NSView
+@end
+@implementation CRFlippedDocument
+- (BOOL)isFlipped { return YES; }
+@end
+
+/* A view scrolls its scroll view, which tells where it is and that it moved */
+static void test_scroll_point(void) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100) styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    scroll.hasHorizontalScroller = YES;
+    NSView *document = [[CRFlippedDocument alloc] initWithFrame:NSMakeRect(0, 0, 500, 1000)];
+    document.translatesAutoresizingMaskIntoConstraints = NO;
+    scroll.documentView = document;
+    [document.widthAnchor constraintEqualToConstant:500].active = YES;
+    [document.heightAnchor constraintEqualToConstant:1000].active = YES;
+    [window.contentView addSubview:scroll];
+    [window makeKeyAndOrderFront:nil];
+    _CRPlatformPumpMainLoop(200);
+    CRFrameObserver *observer = [[CRFrameObserver alloc] init];
+    scroll.contentView.postsBoundsChangedNotifications = YES;
+    [NSNotificationCenter.defaultCenter addObserver:observer selector:@selector(changed:)
+                                               name:NSViewBoundsDidChangeNotification object:scroll.contentView];
+    ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, 0.0, 0.5);
+    [document scrollPoint:NSMakePoint(40, 300)];
+    ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.x, 40.0, 0.5);
+    ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, 300.0, 0.5);
+    ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.size.height, scroll.contentSize.height, 0.5);
+    ASSERT_EQ(observer->changes, 1);
+    [document scrollPoint:NSMakePoint(40, 5000)]; /* limited to the end */
+    ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, 1000.0 - scroll.contentSize.height, 0.5);
+    ASSERT_EQ(observer->changes, 2);
+    [NSNotificationCenter.defaultCenter removeObserver:observer];
+    [window close];
+}
+
 void run_win32_container_tests(void) {
     [NSApplication sharedApplication];
+    RUN_TEST(test_scroll_point);
+    RUN_TEST(test_frame_change_notification);
     RUN_TEST(test_menu_bar);
     RUN_TEST(test_context_menu);
     RUN_TEST(test_toolbar);

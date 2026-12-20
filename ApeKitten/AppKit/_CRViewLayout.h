@@ -77,6 +77,8 @@ typedef enum {
     /* The frame the app asked for; the basis for autoresizing masks. _frame is the allocated one. */
     NSRect _designFrame;
 }
+/* Posts NSViewFrameDidChangeNotification when the frame is no longer the old one (NSView.m) */
+- (void)_postFrameChangeFrom:(NSRect)old;
 /* The view's widget, NULL if it has none (NSView.m) */
 - (CRViewPeer)_peer;
 @end
@@ -102,6 +104,8 @@ typedef enum {
 - (int)_maxRequestedWidth;
 /* Places this view in its parent (top left origin, in pixels) and allocates its widget */
 - (void)_allocateInParentX:(int)x y:(int)y width:(int)w height:(int)h;
+/* The same without the notification, for a caller which still adjusts the frame */
+- (void)_placeInParentX:(int)x y:(int)y width:(int)w height:(int)h;
 @end
 
 @interface NSTextField (CRLayout)

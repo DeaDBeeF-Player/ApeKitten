@@ -120,8 +120,55 @@ static void test_combo_box(void) {
     [window close];
 }
 
+/* Whether some of the text of the combo box's edit is selected (which the system shows also without the focus) */
+static BOOL shows_selection(HWND hwnd) {
+    COMBOBOXINFO info = { .cbSize = sizeof(info) };
+    if (!GetComboBoxInfo(hwnd, &info)) return YES;
+    DWORD start = 0, end = 0;
+    SendMessageW(info.hwndItem, EM_GETSEL, (WPARAM)&start, (LPARAM)&end);
+    return start != end;
+}
+
+/* A combo box without the focus shows no selected text, whatever was done to it, enabled or not */
+static void test_combo_box_without_focus_selects_nothing(void) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
+    NSComboBox *combo = [[NSComboBox alloc] initWithFrame:NSMakeRect(20, 100, 150, 24)];
+    [combo addItemsWithObjectValues:@[ @"44100", @"48000" ]];
+    combo.stringValue = @"44100";
+    combo.enabled = NO;
+    NSTextField *other = [[NSTextField alloc] initWithFrame:NSMakeRect(20, 40, 150, 24)];
+    [window.contentView addSubview:combo];
+    [window.contentView addSubview:other];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    HWND hwnd = ((_CRWin32Control *)_cr_win32_view([combo _peer]))->hwnd;
+    ASSERT_TRUE(!shows_selection(hwnd));
+    [combo selectItemAtIndex:1];
+    ASSERT_TRUE(!shows_selection(hwnd));
+    combo.stringValue = @"123";
+    ASSERT_TRUE(!shows_selection(hwnd));
+    combo.frame = NSMakeRect(20, 100, 220, 24);
+    pump();
+    ASSERT_TRUE(!shows_selection(hwnd));
+
+    /* with the focus the text is selected, and is not when the focus has gone */
+    combo.enabled = YES;
+    ASSERT_TRUE([window makeFirstResponder:combo]);
+    pump();
+    ASSERT_TRUE(shows_selection(hwnd));
+    ASSERT_TRUE([window makeFirstResponder:other]);
+    pump();
+    ASSERT_TRUE(!shows_selection(hwnd));
+    [window close];
+}
+
 void run_win32_combo_box_tests(void) {
     RUN_TEST(test_combo_box);
+    RUN_TEST(test_combo_box_without_focus_selects_nothing);
 }
 
 #endif /* _WIN32 */

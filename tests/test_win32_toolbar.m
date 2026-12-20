@@ -8,6 +8,8 @@
 
 #import "../ApeKitten/AppKit/win32/_cr_win32_control.h"
 #import "test_harness.h"
+#import "../ApeKitten/AppKit/_CRView.h"
+#import "../ApeKitten/AppKit/backend/_crb_view.h"
 #undef interface
 
 extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
@@ -33,6 +35,33 @@ extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
     if (![identifier isEqualToString:@"seek"]) return nil;
     NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:identifier];
     slider = [[NSSlider alloc] initWithFrame:NSMakeRect(0, 0, 100, 24)];
+    item.view = slider;
+    item.minSize = NSMakeSize(100, 24);
+    item.maxSize = NSMakeSize(10000, 24);
+    return item;
+}
+@end
+
+/* Gives the same view every time, as a program which owns its item views does */
+@interface CRReusingToolbarSource : NSObject <NSToolbarDelegate> {
+@public
+    NSSlider *slider;
+}
+@end
+
+@implementation CRReusingToolbarSource
+- (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar {
+    return [self toolbarDefaultItemIdentifiers:toolbar];
+}
+- (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
+    (void)toolbar;
+    return @[ @"seek" ];
+}
+- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar itemForItemIdentifier:(NSToolbarItemIdentifier)identifier
+    willBeInsertedIntoToolbar:(BOOL)inserted {
+    (void)toolbar;
+    (void)inserted;
+    NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:identifier];
     item.view = slider;
     item.minSize = NSMakeSize(100, 24);
     item.maxSize = NSMakeSize(10000, 24);
@@ -87,9 +116,56 @@ static void test_toolbar_sidebar_toggle(void) {
     [window close];
 }
 
+/* A view outlives its superview: it can be added elsewhere */
+static void test_subview_of_deallocated_view(void) {
+    NSView *child = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+    /* made first, so that it cannot take the dead view's place in memory */
+    NSView *second = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    id held = nil; /* the dead view's peer, which something may still refer to */
+    @autoreleasepool {
+        NSView *first = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+        [first addSubview:child];
+        held = (__bridge id)[first _peer];
+    }
+    ASSERT_TRUE(held != nil && child.superview == nil);
+    ASSERT_TRUE(_crb_view_parent([child _peer]) == NULL);
+    [second addSubview:child];
+    ASSERT_TRUE(child.superview == second);
+    ASSERT_TRUE(_crb_view_parent([child _peer]) == [second _peer]);
+}
+
+/* Showing a window again makes its toolbar anew, with the same item views */
+static void test_toolbar_item_view_survives_reorder_front(void) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 200)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
+    CRReusingToolbarSource *source = [[CRReusingToolbarSource alloc] init];
+    source->slider = [[NSSlider alloc] initWithFrame:NSMakeRect(0, 0, 100, 24)];
+    NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"cr toolbar test 3"];
+    toolbar.delegate = source;
+    window.toolbar = toolbar;
+    for (int i = 0; i < 3; i++) {
+        @autoreleasepool {
+            [window makeKeyAndOrderFront:nil];
+            _CRPlatformPumpMainLoop(50);
+        }
+    }
+    _CRWin32View *peer = (__bridge _CRWin32View *)[source->slider _peer];
+    ASSERT_TRUE(source->slider.window == window);
+    ASSERT_TRUE(source->slider.superview != nil);
+    ASSERT_TRUE(_crb_view_parent([source->slider _peer]) == [source->slider.superview _peer]);
+    ASSERT_TRUE(peer->hwnd && IsWindowVisible(peer->hwnd));
+    ASSERT_TRUE(source->slider.frame.size.width > 250);
+    [window close];
+}
+
 void run_win32_toolbar_tests(void) {
     RUN_TEST(test_toolbar_stretching_item);
     RUN_TEST(test_toolbar_sidebar_toggle);
+    RUN_TEST(test_subview_of_deallocated_view);
+    RUN_TEST(test_toolbar_item_view_survives_reorder_front);
 }
 
 #endif /* _WIN32 */

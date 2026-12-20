@@ -200,6 +200,22 @@ BOOL _CRIsEditAction(SEL action) {
     return _crb_field_text(_peer, _isLabel);
 }
 
+/* The field draws its text in one font and colour: an attributed string gives it those of its beginning */
+- (void)setAttributedStringValue:(NSAttributedString *)value {
+    self.stringValue = value.string;
+    if (!value.length) return;
+    NSDictionary *attributes = [value attributesAtIndex:0 effectiveRange:NULL];
+    if (attributes[NSFontAttributeName]) self.font = attributes[NSFontAttributeName];
+    if (attributes[NSForegroundColorAttributeName]) self.textColor = attributes[NSForegroundColorAttributeName];
+}
+
+- (NSAttributedString *)attributedStringValue {
+    NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
+    if (self.font) attributes[NSFontAttributeName] = self.font;
+    if (self.textColor) attributes[NSForegroundColorAttributeName] = self.textColor;
+    return [[NSAttributedString alloc] initWithString:self.stringValue attributes:attributes];
+}
+
 - (void)setStringValue:(NSString *)stringValue {
     NSString *text = stringValue ?: @"";
     if (!_peer) return;

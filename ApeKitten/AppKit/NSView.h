@@ -91,6 +91,7 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 @property (nonatomic, assign) NSUInteger autoresizingMask;
 @property (nonatomic, assign) BOOL autoresizesSubviews;
 @property (nonatomic, assign) BOOL postsBoundsChangedNotifications;
+@property (nonatomic, assign) BOOL postsFrameChangedNotifications;
 @property (nonatomic, readonly) NSEdgeInsets safeAreaInsets;
 @property (nullable, nonatomic, copy) NSString *identifier;
 @property (nullable, nonatomic, strong) NSMenu *menu;

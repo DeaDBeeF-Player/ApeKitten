@@ -538,6 +538,16 @@ void _crb_window_present(CRWindowPeer peer) {
     if (!wasVisible && window) _CRWindowDidShow(window);
 }
 
+void _crb_window_present_inactive(CRWindowPeer peer, BOOL floating) {
+    _CRWin32Window *w = _cr_peer(peer);
+    if (!w->hwnd) return;
+    BOOL wasVisible = IsWindowVisible(w->hwnd) != 0;
+    ShowWindow(w->hwnd, IsIconic(w->hwnd) ? SW_SHOWNOACTIVATE : SW_SHOWNA);
+    SetWindowPos(w->hwnd, floating ? HWND_TOPMOST : HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    NSWindow *window = _cr_nswindow(w);
+    if (!wasVisible && window) _CRWindowDidShow(window);
+}
+
 void _crb_window_hide(CRWindowPeer peer) {
     ShowWindow(_cr_peer(peer)->hwnd, SW_HIDE);
 }

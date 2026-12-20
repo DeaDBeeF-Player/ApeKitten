@@ -608,6 +608,41 @@ static void test_show_close_and_sheet(void) {
     ASSERT_TRUE(!window.isVisible);
 }
 
+static void test_attributed_string_of_a_label(void) {
+    NSTextField *label = [NSTextField labelWithString:@""];
+    NSColor *red = NSColor.redColor;
+    label.attributedStringValue = [[NSAttributedString alloc] initWithString:@"Artist: somebody"
+                                                                  attributes:@{ NSForegroundColorAttributeName : red }];
+    ASSERT_TRUE([label.stringValue isEqualToString:@"Artist: somebody"]);
+    ASSERT_TRUE(label.textColor == red);
+    ASSERT_TRUE([label.attributedStringValue.string isEqualToString:@"Artist: somebody"]);
+}
+
+/* A non-activating panel is shown above without taking the keys from the key window */
+static void test_non_activating_panel(void) {
+    NSWindow *window = new_window(200, 100);
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    HWND active = GetActiveWindow();
+
+    NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 120, 60)
+                                                styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskNonactivatingPanel
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:YES];
+    panel.floatingPanel = YES;
+    panel.releasedWhenClosed = NO;
+    [panel orderFrontRegardless];
+    pump();
+    ASSERT_TRUE(panel.isVisible);
+    ASSERT_TRUE(!panel.isKeyWindow);
+    ASSERT_TRUE(GetActiveWindow() == active);
+    ASSERT_TRUE((GetWindowLongPtrW(_cr_win32_window_hwnd(panel), GWL_EXSTYLE) & WS_EX_TOPMOST) != 0);
+
+    [panel orderOut:nil];
+    [window close];
+    pump();
+}
+
 /* --- Alerts --- */
 
 /* Clicks a button of the alert once its dialog is there */
@@ -718,6 +753,8 @@ void run_win32_window_tests(void) {
     RUN_TEST(test_focus_and_tab);
     RUN_TEST(test_run_loop_and_idle);
     RUN_TEST(test_show_close_and_sheet);
+    RUN_TEST(test_non_activating_panel);
+    RUN_TEST(test_attributed_string_of_a_label);
     RUN_TEST(test_alert);
     RUN_TEST(test_window_picture);
 }

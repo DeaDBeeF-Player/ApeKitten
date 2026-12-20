@@ -48,6 +48,7 @@ BOOL _CRMenuItemKey(NSMenuItem *item, CRKey *outKey, NSEventModifierFlags *outFl
         case 3: key = CRKeyKeypadEnter; break; /* NSEnterCharacter */
         case '\033': key = CRKeyEscape; break;
         case '\t': key = CRKeyTab; break;
+        case 0x08: /* NSBackspaceCharacter */
         case 0x7f: key = CRKeyBackspace; break;
         case 0xF700: key = CRKeyUp; break;
         case 0xF701: key = CRKeyDown; break;

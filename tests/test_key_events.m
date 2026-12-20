@@ -154,6 +154,12 @@ static void test_key_equivalents_of_keys(void) {
         ASSERT_TRUE(_CRMenuItemKey(item, &key, &flags));
         ASSERT_EQ(key, cases[i].key);
     }
+    /* "\b" (NSBackspaceCharacter) names the Backspace key too */
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@"Delete" action:NULL keyEquivalent:@"\b"];
+    CRKey key = CRKeyNone;
+    NSEventModifierFlags flags = 0;
+    ASSERT_TRUE(_CRMenuItemKey(item, &key, &flags));
+    ASSERT_EQ(key, CRKeyBackspace);
 }
 
 #ifndef _WIN32

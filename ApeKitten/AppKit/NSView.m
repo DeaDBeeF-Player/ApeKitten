@@ -66,6 +66,7 @@ void _CRViewDropFocus(NSWindow *window, NSView *view) {
         _compressionResistanceV = NSLayoutPriorityDefaultHigh;
         _translatesAutoresizingMaskIntoConstraints = YES;
         _autoresizesSubviews = YES;
+        _postsFrameChangedNotifications = YES;
         _subviews = [NSMutableArray array];
 
         _peer = [self _createPeer];
@@ -88,6 +89,11 @@ void _CRViewDropFocus(NSWindow *window, NSView *view) {
 
 - (void)dealloc {
     if (_peer) {
+        /* The subviews which live on leave with their peers: else a peer keeps its dead parent, and the view cannot be
+           added anywhere else (their weak superview is nil already) */
+        for (NSView *sub in _subviews) {
+            if (sub->_peer && _crb_view_parent(sub->_peer) == _peer) _crb_view_remove_from_parent(sub->_peer);
+        }
         _crb_view_release(_peer, (__bridge void *)self);
         _peer = NULL;
     }
@@ -442,7 +448,7 @@ void _CRViewDropFocus(NSWindow *window, NSView *view) {
 - (void)cacheDisplayInRect:(NSRect)rect toBitmapImageRep:(id)bitmapImageRep {
     (void)rect; (void)bitmapImageRep;
 }
-- (void)scrollPoint:(NSPoint)point { (void)point; }
+- (void)scrollPoint:(NSPoint)point { [self.enclosingScrollView _crScrollPoint:point inView:self]; }
 - (instancetype)animator { return self; }
 - (BOOL)isFlipped { return NO; }
 
@@ -539,25 +545,36 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
 /* --- Frame and bounds --- */
 
 - (NSRect)frame { return _frame; }
+- (void)_postFrameChangeFrom:(NSRect)old {
+    if (_postsFrameChangedNotifications && !NSEqualRects(old, _frame)) {
+        [NSNotificationCenter.defaultCenter postNotificationName:NSViewFrameDidChangeNotification object:self];
+    }
+}
 - (void)setFrame:(NSRect)frame {
+    NSRect old = _frame;
     NSSize oldSize = _designFrame.size;
     _frame = frame;
     _designFrame = frame;
     [self _autoresizeSubviewsFromSize:oldSize];
     [self _placeAgain];
+    [self _postFrameChangeFrom:old];
 }
 /* The one of the two which is not set stays as the program asked for it: _frame is what the layout made of it */
 - (void)setFrameSize:(NSSize)newSize {
+    NSRect old = _frame;
     NSSize oldSize = _designFrame.size;
     _frame.size = newSize;
     _designFrame.size = newSize;
     [self _autoresizeSubviewsFromSize:oldSize];
     [self _placeAgain];
+    [self _postFrameChangeFrom:old];
 }
 - (void)setFrameOrigin:(NSPoint)newOrigin {
+    NSRect old = _frame;
     _frame.origin = newOrigin;
     _designFrame.origin = newOrigin;
     [self _placeAgain];
+    [self _postFrameChangeFrom:old];
 }
 
 /* The program changed the frame: the superview's widget places it again */

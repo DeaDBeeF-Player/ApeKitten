@@ -34,6 +34,12 @@ extern void _crb_scroll_view_set_scrollers(CRViewPeer peer, BOOL horizontal, BOO
 extern void _crb_scroll_view_set_border(CRViewPeer peer, BOOL border);
 /* The part of the scroll view where its content shows, from the top left; NO when it is not known */
 extern BOOL _crb_scroll_view_viewport(CRViewPeer peer, NSRect *viewport);
+/* How far the content is scrolled, from the top left; NO when it is not known */
+extern BOOL _crb_scroll_view_offset(CRViewPeer peer, NSPoint *offset);
+/* Scrolls the content; an offset beyond it is limited to it */
+extern void _crb_scroll_view_scroll_to(CRViewPeer peer, NSPoint offset);
+/* For the backend: the content has been scrolled (NSScrollView.m) */
+extern void _CRScrollViewScrolled(NSView *view);
 
 /* --- Split view (the peer is that of a view which places its subviews itself) --- */
 

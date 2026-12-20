@@ -535,7 +535,29 @@ static _CRWin32Entry *_cr_new_entry(void *field, BOOL search) {
     return [self dropped];
 }
 
+- (BOOL)hasKeyboardFocus {
+    HWND now = GetFocus();
+    return now && (now == hwnd || IsChild(hwnd, now));
+}
+
+/* The edit of a combo box shows its selection also without the focus (ES_NOHIDESEL), and the combo box selects all of
+   the text when it is resized or an item is set: without the focus nothing is selected, as on macOS */
+- (void)dropSelectionWithoutFocus {
+    if (edit && edit != hwnd && ![self hasKeyboardFocus]) SendMessageW(edit, EM_SETSEL, 0, 0);
+}
+
 - (BOOL)nativeMessage:(UINT)message wparam:(WPARAM)wparam lparam:(LPARAM)lparam result:(LRESULT *)result {
+    if (message == EM_SETSEL && (wparam || lparam) && ![self hasKeyboardFocus]) {
+        *result = 0;
+        return YES;
+    }
+    if (message == WM_SIZE || message == WM_ENABLE) {
+        /* (the combo box does its part after this) */
+        __weak _CRWin32Combo *weakSelf = self;
+        _crb_app_perform_when_idle(^{
+            [weakSelf dropSelectionWithoutFocus];
+        });
+    }
     /* the edit's frame is the combo box's: nothing of an entry's own bezel */
     if (message == WM_NCCALCSIZE || message == WM_NCPAINT || message == WM_NCHITTEST) return NO;
     /* the wheel does not change the value of a closed combo box, as on macOS */
@@ -550,6 +572,8 @@ static _CRWin32Entry *_cr_new_entry(void *field, BOOL search) {
 - (void)focusChanged:(BOOL)focused {
     HWND now = GetFocus();
     if (!focused && now && (now == hwnd || IsChild(hwnd, now))) return;
+    /* (a window which is left keeps its selection for when it is back) */
+    if (!focused && !windowLeft) SendMessageW(edit, EM_SETSEL, 0, 0);
     [super focusChanged:focused];
 }
 
@@ -616,6 +640,7 @@ void _crb_combo_box_select(CRViewPeer peer, NSInteger index) {
     SetWindowTextW(c->hwnd, wide);
     free(wide);
     c->text = text;
+    [c dropSelectionWithoutFocus];
 }
 
 void _crb_combo_box_set_visible_items(CRViewPeer peer, NSInteger count) {

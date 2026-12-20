@@ -301,6 +301,7 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
     if (self) {
         [NSApplication sharedApplication];
         _toolbarItems = [NSMutableArray array];
+        _styleMask = style;
         _cr_window_registry_add(self);
         _peer = _crb_window_create((__bridge void *)self, contentRect.size,
                                    (style & NSWindowStyleMaskResizable) ? YES : NO);
@@ -605,7 +606,7 @@ static void _cr_view_backing_changed(NSView *view) {
 }
 
 - (void)orderFrontRegardless {
-    [self makeKeyAndOrderFront:nil];
+    [self _orderFrontActivating:![self _showsWithoutActivating]];
 }
 
 - (BOOL)_getPointerLocation:(NSPoint *)point {
@@ -732,7 +733,8 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
 }
 
 - (void)orderFront:(id)sender {
-    [self makeKeyAndOrderFront:sender];
+    (void)sender;
+    [self _orderFrontActivating:![self _showsWithoutActivating]];
 }
 
 - (void)orderOut:(id)sender {
@@ -871,15 +873,30 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
                        (int)(_wantedContentSize.height + [self _chromeHeight]));
 }
 
+/* Shown without becoming the key window: a non-activating panel (the keys stay where they are) and a window which
+   lets the mouse through. Only the Win32 backend can do that so far. */
+- (BOOL)_showsWithoutActivating {
+#ifdef _WIN32
+    if (_ignoresMouseEvents) return YES;
+    return [self isKindOfClass:[NSPanel class]] && (self.styleMask & NSWindowStyleMaskNonactivatingPanel) != 0;
+#else
+    return NO;
+#endif
+}
+
 - (void)makeKeyAndOrderFront:(id)sender {
     (void)sender;
+    [self _orderFrontActivating:YES];
+}
+
+- (void)_orderFrontActivating:(BOOL)activating {
     if (_peer) {
         /* The first main window shown carries the menu bar, until it is closed: then the next one shown takes it.
            Panels (utility windows) and sheets never do. */
         if (!g_menuWindow && !_sheetParent && ![self isKindOfClass:NSClassFromString(@"NSPanel")]) {
             g_menuWindow = self;
         }
-        g_lastKeyWindow = self;
+        if (activating) g_lastKeyWindow = self;
         [self _rebuildChrome];
         if (!_countedOpen) {
             _countedOpen = YES;
@@ -887,6 +904,12 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
         }
         _CRModalStateChanged(); /* a window shown during a modal session: blocked, unless it is the session's */
         _CRAppearanceChange *change = [self _willSetViewsShown:YES];
+#ifdef _WIN32
+        if (!activating) {
+            BOOL floating = [self isKindOfClass:[NSPanel class]] && ((NSPanel *)self).floatingPanel;
+            _crb_window_present_inactive(_peer, floating);
+        } else
+#endif
         _crb_window_present(_peer);
         [self _didSetViewsShown:change];
     }

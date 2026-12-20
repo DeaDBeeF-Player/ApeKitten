@@ -51,6 +51,11 @@
 @end
 
 /* The view's controller, which takes part in the chain of actions with a nil target */
+@interface NSScrollView (CRScrolling)
+/* -[NSView scrollPoint:] of a view in the document (NSScrollView.m) */
+- (void)_crScrollPoint:(NSPoint)point inView:(NSView *)view;
+@end
+
 @interface NSView (CRController)
 - (NSViewController *)_owningController;
 - (void)_setOwningController:(NSViewController *)controller;

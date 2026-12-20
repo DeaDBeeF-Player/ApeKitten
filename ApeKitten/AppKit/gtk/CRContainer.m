@@ -42,6 +42,20 @@ BOOL _crb_scroll_view_viewport(CRViewPeer peer, NSRect *viewport) {
     return NO;
 }
 
+BOOL _crb_scroll_view_offset(CRViewPeer peer, NSPoint *offset) {
+    GtkScrolledWindow *sw = GTK_SCROLLED_WINDOW(peer);
+    offset->x = gtk_adjustment_get_value(gtk_scrolled_window_get_hadjustment(sw));
+    offset->y = gtk_adjustment_get_value(gtk_scrolled_window_get_vadjustment(sw));
+    return YES;
+}
+
+/* (scrolling by the user does not call _CRScrollViewScrolled here yet) */
+void _crb_scroll_view_scroll_to(CRViewPeer peer, NSPoint offset) {
+    GtkScrolledWindow *sw = GTK_SCROLLED_WINDOW(peer);
+    gtk_adjustment_set_value(gtk_scrolled_window_get_hadjustment(sw), offset.x);
+    gtk_adjustment_set_value(gtk_scrolled_window_get_vadjustment(sw), offset.y);
+}
+
 /* --- Split view --- */
 
 void _crb_split_view_show_pane(CRViewPeer pane, BOOL visible) {

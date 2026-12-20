@@ -25,6 +25,25 @@ static BOOL _cr_self_scrolled(NSView *document, NSRect *visible) {
     return [document isKindOfClass:[NSTextView class]] && [(NSTextView *)document _crVisibleRect:visible];
 }
 
+/* The part of the document which shows, in the document's coordinates */
+static BOOL _cr_visible_rect(NSScrollView *scroll, NSRect *visible) {
+    NSView *document = scroll.documentView;
+    if (_cr_self_scrolled(document, visible)) return YES;
+    NSPoint offset;
+    if (!document || ![scroll _peer] || !_crb_scroll_view_offset([scroll _peer], &offset)) return NO;
+    NSSize size = [scroll _clipFrame].size;
+    CGFloat y = document.isFlipped ? offset.y : document.frame.size.height - offset.y - size.height;
+    *visible = NSMakeRect(offset.x, y, size.width, size.height);
+    return YES;
+}
+
+void _CRScrollViewScrolled(NSView *view) {
+    if (![view isKindOfClass:[NSScrollView class]]) return;
+    NSClipView *clip = [(NSScrollView *)view contentView];
+    if (!clip.postsBoundsChangedNotifications) return;
+    [NSNotificationCenter.defaultCenter postNotificationName:NSViewBoundsDidChangeNotification object:clip];
+}
+
 @implementation NSClipView
 /* The scroll view's own: the part of it which shows the document */
 - (NSRect)frame {
@@ -36,13 +55,16 @@ static BOOL _cr_self_scrolled(NSView *document, NSRect *visible) {
 }
 - (NSRect)documentVisibleRect {
     NSRect visible;
-    if ([_superview isKindOfClass:[NSScrollView class]] &&
-        _cr_self_scrolled([(NSScrollView *)_superview documentView], &visible)) {
+    if ([_superview isKindOfClass:[NSScrollView class]] && _cr_visible_rect((NSScrollView *)_superview, &visible)) {
         return visible;
     }
     return self.bounds;
 }
-- (void)scrollToPoint:(NSPoint)newOrigin { (void)newOrigin; }
+- (void)scrollToPoint:(NSPoint)newOrigin {
+    if ([_superview isKindOfClass:[NSScrollView class]]) {
+        [[(NSScrollView *)_superview documentView] scrollPoint:newOrigin];
+    }
+}
 @end
 
 @implementation NSScrollView {
@@ -76,6 +98,12 @@ static BOOL _cr_self_scrolled(NSView *document, NSRect *visible) {
 }
 - (NSView *)documentView { return _documentView; }
 
+/* The document view is not among the subviews: the focus of a control in it goes to that control, not to us */
+- (NSView *)_deepestViewContainingPeer:(CRViewPeer)target {
+    NSView *found = [_documentView _deepestViewContainingPeer:target];
+    return found ?: [super _deepestViewContainingPeer:target];
+}
+
 - (void)setDocumentView:(NSView *)documentView {
     _documentView = documentView;
     _clipView.documentView = documentView;
@@ -89,7 +117,15 @@ static BOOL _cr_self_scrolled(NSView *document, NSRect *visible) {
 
 - (NSRect)documentVisibleRect {
     NSRect visible;
-    return _cr_self_scrolled(_documentView, &visible) ? visible : self.bounds;
+    return _cr_visible_rect(self, &visible) ? visible : self.bounds;
+}
+
+- (void)_crScrollPoint:(NSPoint)point inView:(NSView *)view {
+    if (!_peer || !_documentView) return;
+    NSPoint offset = [view convertPoint:point toView:_documentView];
+    /* the point goes to the top left of what shows of a flipped document, to the bottom left of another */
+    if (!_documentView.isFlipped) offset.y = _documentView.frame.size.height - offset.y - [self _clipFrame].size.height;
+    _crb_scroll_view_scroll_to(_peer, offset);
 }
 
 - (NSSize)contentSize {

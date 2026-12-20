@@ -157,12 +157,14 @@ static void _cr_set_bar(_CRWin32Scrollbar *bar, int size, int page, int position
     [self placeContent];
     if (oldX == (int)(offsetX + 0.5) && oldY == (int)(offsetY + 0.5)) return;
     _CRWin32Window *w = _cr_win32_view_window(self);
-    if (!w || !w->hwnd) return;
-    int left = 0, top = 0;
-    if (parent) _cr_win32_view_origin(parent, &left, &top);
-    _cr_win32_view_sync_native(self, _cr_win32_window_scale(w), left, top,
-                               !parent || _crb_view_is_visible((__bridge CRViewPeer)parent));
-    InvalidateRect(w->hwnd, NULL, FALSE);
+    if (w && w->hwnd) {
+        int left = 0, top = 0;
+        if (parent) _cr_win32_view_origin(parent, &left, &top);
+        _cr_win32_view_sync_native(self, _cr_win32_window_scale(w), left, top,
+                                   !parent || _crb_view_is_visible((__bridge CRViewPeer)parent));
+        InvalidateRect(w->hwnd, NULL, FALSE);
+    }
+    if (view) _CRScrollViewScrolled((__bridge NSView *)view);
 }
 
 - (BOOL)scrollByY:(double)dy {
@@ -288,6 +290,17 @@ BOOL _crb_scroll_view_viewport(CRViewPeer peer, NSRect *viewport) {
     if (!s || s->viewport->width <= 0 || s->viewport->height <= 0) return NO;
     *viewport = NSMakeRect(s->viewport->x, s->viewport->y, s->viewport->width, s->viewport->height);
     return YES;
+}
+
+BOOL _crb_scroll_view_offset(CRViewPeer peer, NSPoint *offset) {
+    _CRWin32Scroll *s = _cr_scroll(peer);
+    if (!s) return NO;
+    *offset = NSMakePoint((int)(s->offsetX + 0.5), (int)(s->offsetY + 0.5));
+    return YES;
+}
+
+void _crb_scroll_view_scroll_to(CRViewPeer peer, NSPoint offset) {
+    [_cr_scroll(peer) scrollToX:offset.x y:offset.y];
 }
 
 #endif /* _WIN32 */
