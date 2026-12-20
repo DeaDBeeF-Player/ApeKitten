@@ -486,7 +486,185 @@ static void test_nsmutablestring_constructors_are_mutable(void) {
     ASSERT_STR_EQ([h UTF8String], "reset");
 }
 
+/* The expected values of the URL tests are those of Apple's Foundation (which also decomposes accented letters; here
+   names keep their bytes) */
+#define ASSERT_URL(url, absolute, thePath) do { \
+    NSURL *_u = (url); \
+    ASSERT_STR_EQ(_u.absoluteString.UTF8String, (absolute)); \
+    ASSERT_STR_EQ(_u.path.UTF8String, (thePath)); \
+} while (0)
+
+static void test_nsurl_file_paths_are_encoded(void) {
+#ifdef _WIN32
+#define ROOT "C:"
+#define URL_ROOT "file:///C:"
+#else
+#define ROOT ""
+#define URL_ROOT "file://"
+    ASSERT_URL([NSURL fileURLWithPath:@"/nx/\\" isDirectory:NO], "file:///nx/%5C", "/nx/\\");
+#endif
+    ASSERT_URL([NSURL fileURLWithPath:@ROOT "/nx/ !\"#$%&'()*+,-.:;<=>?@[]^_`{|}~" isDirectory:NO],
+               URL_ROOT "/nx/%20!%22%23$%25&'()*+,-.:%3B%3C=%3E%3F@%5B%5D%5E_%60%7B%7C%7D~",
+               ROOT "/nx/ !\"#$%&'()*+,-.:;<=>?@[]^_`{|}~");
+
+    NSURL *url = [NSURL fileURLWithPath:@ROOT "/nx/a b/100% #1 [x];\u00e9 \u65e5.flac"];
+    ASSERT_URL(url, URL_ROOT "/nx/a%20b/100%25%20%231%20%5Bx%5D%3B%C3%A9%20%E6%97%A5.flac",
+               ROOT "/nx/a b/100% #1 [x];\u00e9 \u65e5.flac");
+    ASSERT_TRUE(url.isFileURL);
+    ASSERT_STR_EQ(url.scheme.UTF8String, "file");
+    ASSERT_STR_EQ(url.lastPathComponent.UTF8String, "100% #1 [x];\u00e9 \u65e5.flac");
+    ASSERT_STR_EQ(url.pathExtension.UTF8String, "flac");
+    /* and back from the string */
+    NSURL *parsed = [NSURL URLWithString:url.absoluteString];
+    ASSERT_URL(parsed, url.absoluteString.UTF8String, url.path.UTF8String);
+
+    ASSERT_URL([NSURL fileURLWithPath:@ROOT "/nx/a b" isDirectory:YES], URL_ROOT "/nx/a%20b/", ROOT "/nx/a b");
+    ASSERT_URL([NSURL fileURLWithPath:@ROOT "/nx/a/"], URL_ROOT "/nx/a/", ROOT "/nx/a");
+    ASSERT_URL([NSURL fileURLWithPath:@ROOT "/nx/a/" isDirectory:NO], URL_ROOT "/nx/a", ROOT "/nx/a");
+    ASSERT_URL([NSURL fileURLWithPath:@ROOT "/"], URL_ROOT "/", ROOT "/");
+    ASSERT_STR_EQ([NSURL fileURLWithPath:@ROOT "/"].lastPathComponent.UTF8String,
+#ifdef _WIN32
+                  "C:");
+#else
+                  "/");
+#endif
+    ASSERT_TRUE([NSURL fileURLWithPath:@""] == nil);
+
+    /* a relative path is in the current directory */
+    NSURL *relative = [NSURL fileURLWithPath:@"nx/./b/../c d" isDirectory:NO];
+    ASSERT_TRUE([relative.absoluteString hasPrefix:@"file:///"]);
+    ASSERT_TRUE([relative.absoluteString hasSuffix:@"/nx/c%20d"]);
+    ASSERT_TRUE([relative.path hasSuffix:@"/nx/c d"]);
+    ASSERT_TRUE(relative.path.length > strlen("/nx/c d"));
+}
+
+static void test_nsurl_strings_are_parsed(void) {
+    NSURL *url = [NSURL URLWithString:@"file:///tmp/a%20b/%23%C3%A9.mp3"];
+    ASSERT_URL(url, "file:///tmp/a%20b/%23%C3%A9.mp3", "/tmp/a b/#\u00e9.mp3");
+    ASSERT_STR_EQ(url.pathExtension.UTF8String, "mp3");
+    ASSERT_URL([NSURL URLWithString:@"file://localhost/tmp/a"], "file://localhost/tmp/a", "/tmp/a");
+    ASSERT_URL([NSURL URLWithString:@"file:/tmp/x?q=1#f"], "file:/tmp/x?q=1#f", "/tmp/x");
+    ASSERT_URL([NSURL URLWithString:@"file:///tmp/dir/"], "file:///tmp/dir/", "/tmp/dir");
+    ASSERT_URL([NSURL URLWithString:@"file:///tmp/a%2Fb%00"], "file:///tmp/a%2Fb%00", "/tmp/a%2Fb%00");
+    ASSERT_URL([NSURL URLWithString:@"file:///a%20b c/%zz/[x]\u00e9"],
+               "file:///a%20b%20c/%25zz/%5Bx%5D%C3%A9", "/a b c/%zz/[x]\u00e9");
+    ASSERT_TRUE([NSURL URLWithString:@"FILE:///tmp/x"].isFileURL);
+    ASSERT_TRUE([NSURL URLWithString:@"file://"].path == nil);
+
+    NSURL *http = [NSURL URLWithString:@"http://[::1]:80/a%20b/c d.txt?q=/z.mp3&x=[1]#f#g"];
+    ASSERT_STR_EQ(http.absoluteString.UTF8String, "http://[::1]:80/a%20b/c%20d.txt?q=/z.mp3&x=%5B1%5D#f%23g");
+    ASSERT_STR_EQ(http.scheme.UTF8String, "http");
+    ASSERT_TRUE(!http.isFileURL);
+    ASSERT_STR_EQ(http.lastPathComponent.UTF8String, "c d.txt");
+    ASSERT_STR_EQ(http.pathExtension.UTF8String, "txt");
+    ASSERT_STR_EQ([NSURL URLWithString:@"http://h.com"].lastPathComponent.UTF8String, "");
+
+#ifdef _WIN32
+    ASSERT_URL([NSURL URLWithString:@"file:///C:/Music/a%20b.flac"], "file:///C:/Music/a%20b.flac",
+               "C:/Music/a b.flac");
+    ASSERT_URL([NSURL URLWithString:@"file://localhost/C:/x"], "file://localhost/C:/x", "C:/x");
+    ASSERT_URL([NSURL URLWithString:@"file://C:/x"], "file://C:/x", "C:/x");
+    ASSERT_URL([NSURL URLWithString:@"file:///C%3A%5Cx%5Cy"], "file:///C%3A%5Cx%5Cy", "C:/x/y");
+    ASSERT_URL([NSURL URLWithString:@"file:///C:/"], "file:///C:/", "C:/");
+    ASSERT_URL([NSURL URLWithString:@"file://server/share/x%20y.mp3"], "file://server/share/x%20y.mp3",
+               "//server/share/x y.mp3");
+    ASSERT_URL([NSURL URLWithString:@"file:////server/share"], "file:////server/share", "//server/share");
+#else
+    /* the host is not part of the path */
+    ASSERT_URL([NSURL URLWithString:@"file://server/share/x.mp3"], "file://server/share/x.mp3", "/share/x.mp3");
+    ASSERT_URL([NSURL URLWithString:@"file:////srv/sh"], "file:////srv/sh", "//srv/sh");
+#endif
+}
+
+static void test_nsurl_appending_components(void) {
+    NSURL *base = [NSURL fileURLWithPath:@ROOT "/nx/a" isDirectory:YES];
+    NSURL *url = [base URLByAppendingPathComponent:@"b c#.txt"];
+    ASSERT_URL(url, URL_ROOT "/nx/a/b%20c%23.txt", ROOT "/nx/a/b c#.txt");
+    ASSERT_STR_EQ(url.lastPathComponent.UTF8String, "b c#.txt");
+    ASSERT_STR_EQ(url.pathExtension.UTF8String, "txt");
+    ASSERT_URL([base URLByAppendingPathComponent:@"/100%20" isDirectory:NO], URL_ROOT "/nx/a/100%2520",
+               ROOT "/nx/a/100%20");
+    ASSERT_URL([base URLByAppendingPathComponent:@"s" isDirectory:YES], URL_ROOT "/nx/a/s/", ROOT "/nx/a/s");
+    ASSERT_URL([base URLByAppendingPathComponent:@""], URL_ROOT "/nx/a/", ROOT "/nx/a");
+    ASSERT_URL([[NSURL fileURLWithPath:@ROOT "/"] URLByAppendingPathComponent:@"x"], URL_ROOT "/x", ROOT "/x");
+    ASSERT_STR_EQ([[NSURL URLWithString:@"http://h.com/a?q=1"] URLByAppendingPathComponent:@"b c"]
+                      .absoluteString.UTF8String, "http://h.com/a/b%20c?q=1");
+    ASSERT_STR_EQ([[NSURL URLWithString:@"http://h.com"] URLByAppendingPathComponent:@"b"].absoluteString.UTF8String,
+                  "http://h.com/b");
+    ASSERT_STR_EQ([[NSURL URLWithString:@"file://server/share"] URLByAppendingPathComponent:@"a b" isDirectory:NO]
+                      .absoluteString.UTF8String, "file://server/share/a%20b");
+
+    ASSERT_STR_EQ(@"/".lastPathComponent.UTF8String, "/");
+    ASSERT_STR_EQ(@"/a".stringByDeletingLastPathComponent.UTF8String, "/");
+}
+
+/* A directory which is there gets a trailing separator in its URL, and the path leads to what was written */
+static void test_nsurl_on_the_file_system(void) {
+    NSFileManager *files = [NSFileManager defaultManager];
+    const char *folder = getenv("CR_TEST_FILES");
+    NSString *top = [NSString stringWithFormat:@"%s/url test \u00e9", folder ? folder : "build"];
+    NSURL *topURL = [NSURL fileURLWithPath:top isDirectory:YES];
+    NSURL *sub = [topURL URLByAppendingPathComponent:@"sub #1" isDirectory:YES];
+    ASSERT_TRUE([files createDirectoryAtURL:sub withIntermediateDirectories:YES attributes:nil error:NULL]);
+    NSURL *file = [sub URLByAppendingPathComponent:@"100% \u65e5.txt"];
+    ASSERT_TRUE([[NSData dataWithBytes:"here" length:4] writeToURL:file options:0 error:NULL]);
+
+    ASSERT_TRUE([[NSURL fileURLWithPath:top].absoluteString hasSuffix:@"/url%20test%20%C3%A9/"]);
+    ASSERT_TRUE([[topURL URLByAppendingPathComponent:@"sub #1"].absoluteString hasSuffix:@"/sub%20%231/"]);
+    ASSERT_EQ([NSData dataWithContentsOfURL:[NSURL URLWithString:file.absoluteString]].length, 4);
+    NSArray<NSURL *> *listed = [files contentsOfDirectoryAtURL:sub includingPropertiesForKeys:nil options:0 error:NULL];
+    ASSERT_EQ(listed.count, 1);
+    ASSERT_STR_EQ(listed[0].absoluteString.UTF8String, file.absoluteString.UTF8String);
+    ASSERT_STR_EQ(listed[0].path.UTF8String, file.path.UTF8String);
+
+    ASSERT_TRUE([files removeItemAtPath:file.path error:NULL]);
+    ASSERT_TRUE([files removeItemAtPath:sub.path error:NULL]);
+    ASSERT_TRUE([files removeItemAtPath:topURL.path error:NULL]);
+}
+
+#ifdef _WIN32
+static void test_nsurl_windows_paths(void) {
+    NSURL *url = [NSURL fileURLWithPath:@"C:\\Music\\A & B\\\u00e9.flac"];
+    ASSERT_URL(url, "file:///C:/Music/A%20&%20B/%C3%A9.flac", "C:/Music/A & B/\u00e9.flac");
+    ASSERT_STR_EQ(url.lastPathComponent.UTF8String, "\u00e9.flac");
+    ASSERT_STR_EQ([url URLByAppendingPathComponent:@"x\\y" isDirectory:NO].path.UTF8String,
+                  "C:/Music/A & B/\u00e9.flac/x/y");
+    ASSERT_URL([NSURL fileURLWithPath:@"C:\\"], "file:///C:/", "C:/");
+    ASSERT_URL([NSURL fileURLWithPath:@"\\\\server\\share\\a b.mp3" isDirectory:NO],
+               "file://server/share/a%20b.mp3", "//server/share/a b.mp3");
+    ASSERT_URL([NSURL fileURLWithPath:@"//server/share/dir" isDirectory:YES], "file://server/share/dir/",
+               "//server/share/dir");
+    ASSERT_URL([NSURL fileURLWithPath:@"\\\\?\\C:\\long\\x" isDirectory:NO], "file:///C:/long/x", "C:/long/x");
+    ASSERT_URL([NSURL fileURLWithPath:@"\\\\?\\UNC\\server\\share\\x" isDirectory:NO], "file://server/share/x",
+               "//server/share/x");
+    /* rooted: on the current drive */
+    NSString *rooted = [NSURL fileURLWithPath:@"\\nx\\a" isDirectory:NO].path;
+    ASSERT_EQ(rooted.length, strlen("C:/nx/a"));
+    ASSERT_TRUE([rooted hasSuffix:@":/nx/a"]);
+
+    NSString *path = @"C:\\dir.x\\name.tar.gz";
+    ASSERT_STR_EQ(path.lastPathComponent.UTF8String, "name.tar.gz");
+    ASSERT_STR_EQ(path.pathExtension.UTF8String, "gz");
+    ASSERT_STR_EQ(path.stringByDeletingLastPathComponent.UTF8String, "C:\\dir.x");
+    ASSERT_STR_EQ(path.stringByDeletingPathExtension.UTF8String, "C:\\dir.x\\name.tar");
+    ASSERT_STR_EQ(@"C:\\dir.x\\name".stringByDeletingPathExtension.UTF8String, "C:\\dir.x\\name");
+    ASSERT_STR_EQ(@"C:\\dir\\".lastPathComponent.UTF8String, "dir");
+    ASSERT_STR_EQ(@"C:\\x".stringByDeletingLastPathComponent.UTF8String, "C:\\");
+    ASSERT_STR_EQ(@"C:/".stringByDeletingLastPathComponent.UTF8String, "C:/");
+    ASSERT_STR_EQ([@"C:\\dir\\" stringByAppendingPathComponent:@"a"].UTF8String, "C:\\dir/a");
+}
+#endif
+#undef ROOT
+#undef URL_ROOT
+
 void run_foundation_tests(void) {
+#ifdef _WIN32
+    RUN_TEST(test_nsurl_windows_paths);
+#endif
+    RUN_TEST(test_nsurl_file_paths_are_encoded);
+    RUN_TEST(test_nsurl_strings_are_parsed);
+    RUN_TEST(test_nsurl_appending_components);
+    RUN_TEST(test_nsurl_on_the_file_system);
     RUN_TEST(test_nsobject_basics);
     RUN_TEST(test_nsstring_tiny_literals);
     RUN_TEST(test_nsstring_constant_literals);

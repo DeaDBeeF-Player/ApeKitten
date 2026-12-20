@@ -267,10 +267,11 @@ static void _cr_collect_name(const char *name, void *context) {
         char *copy = strdup(p);
         if (!copy) return NO;
         for (char *s = copy + 1; *s; s++) {
-            if (*s == '/') {
+            if (_cr_is_path_separator(*s)) {
+                char separator = *s;
                 *s = '\0';
                 _CRPlatformMakeDirectory(copy);
-                *s = '/';
+                *s = separator;
             }
         }
         err = _CRPlatformMakeDirectory(copy);

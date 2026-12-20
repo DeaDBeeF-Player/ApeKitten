@@ -175,6 +175,42 @@ int _CRPlatformListDirectory(const char *path, void (*entry)(const char *name, v
     return 0;
 }
 
+/* --- Paths --- */
+
+char *_CRPlatformAbsolutePath(const char *path) {
+    wchar_t *wpath = _cr_wide(path);
+    if (!wpath) return NULL;
+    for (wchar_t *p = wpath; *p; p++) {
+        if (*p == L'/') *p = L'\\';
+    }
+    /* the long path forms "\\?\C:\..." and "\\?\UNC\server\..." name what the plain forms do */
+    wchar_t *start = wpath;
+    if (wcsncmp(start, L"\\\\?\\", 4) == 0) {
+        if (_wcsnicmp(start + 4, L"UNC\\", 4) == 0) {
+            start += 6;
+            *start = L'\\';
+        } else {
+            start += 4;
+        }
+    }
+    int drive = ((start[0] >= L'A' && start[0] <= L'Z') || (start[0] >= L'a' && start[0] <= L'z')) && start[1] == L':';
+    char *result = NULL;
+    if ((drive && start[2] == L'\\') || (start[0] == L'\\' && start[1] == L'\\')) {
+        result = _cr_utf8_path(start);
+    } else {
+        /* relative, "\..." on the current drive, or "C:..." in the current directory of that drive */
+        DWORD size = GetFullPathNameW(start, 0, NULL, NULL);
+        wchar_t *full = size ? malloc((size_t)size * sizeof(wchar_t)) : NULL;
+        if (full) {
+            DWORD length = GetFullPathNameW(start, size, full, NULL);
+            if (length > 0 && length < size) result = _cr_utf8_path(full);
+        }
+        free(full);
+    }
+    free(wpath);
+    return result;
+}
+
 /* --- Places --- */
 
 char *_CRPlatformExecutablePath(void) {

@@ -36,6 +36,22 @@ extern int _CRPlatformRemove(const char *path);
 /* Calls `entry` for every name in the directory, "." and ".." left out */
 extern int _CRPlatformListDirectory(const char *path, void (*entry)(const char *name, void *context), void *context);
 
+/* --- Paths --- */
+
+/* Does `c` separate the parts of a path? Windows accepts '\' too. */
+static inline int _cr_is_path_separator(char c) {
+#ifdef _WIN32
+    return c == '/' || c == '\\';
+#else
+    return c == '/';
+#endif
+}
+
+/* `path` (not empty) as an absolute path with '/' separators, to be freed; NULL if it cannot be told. A relative path is
+   resolved against the current directory, "." and ".." taken out; an absolute one keeps them. A trailing separator
+   stays. On Windows the result is "X:/..." or "//server/share...". */
+extern char *_CRPlatformAbsolutePath(const char *path);
+
 /* --- Places --- */
 
 /* The full path of the running program, to be freed; NULL if not known */

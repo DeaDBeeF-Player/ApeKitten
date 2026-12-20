@@ -10,6 +10,25 @@
 #import <stdio.h>
 #import <stdlib.h>
 #import <string.h>
+#import "_CRPlatform.h"
+
+/* The length of the path without its trailing separators; the root ("/", on Windows also "C:/") keeps its own */
+static size_t _cr_path_length(const char *s) {
+    size_t len = strlen(s);
+    while (len > 1 && _cr_is_path_separator(s[len - 1])) {
+#ifdef _WIN32
+        if (len == 3 && s[1] == ':') break;
+#endif
+        len--;
+    }
+    return len;
+}
+
+/* Where the last part of the first `len` bytes of `s` begins */
+static size_t _cr_path_last_start(const char *s, size_t len) {
+    while (len > 0 && !_cr_is_path_separator(s[len - 1])) len--;
+    return len;
+}
 
 @implementation NSObject
 
@@ -514,11 +533,11 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
     const char *a = [self UTF8String];
     const char *b = [str UTF8String];
     size_t al = strlen(a);
-    while (al > 1 && a[al - 1] == '/') al--;
-    while (*b == '/') b++;
+    while (al > 1 && _cr_is_path_separator(a[al - 1])) al--;
+    while (_cr_is_path_separator(*b)) b++;
     size_t bl = strlen(b);
     if (al == 0) return [NSString stringWithUTF8String:b];
-    int needSlash = (a[al - 1] != '/');
+    int needSlash = !_cr_is_path_separator(a[al - 1]);
     char *buf = (char *)malloc(al + (size_t)needSlash + bl + 1);
     if (!buf) return @"";
     memcpy(buf, a, al);
@@ -531,15 +550,14 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
 
 - (NSString *)lastPathComponent {
     const char *s = [self UTF8String];
-    size_t len = strlen(s);
-    while (len > 1 && s[len - 1] == '/') len--;
+    size_t len = _cr_path_length(s);
     if (len == 0) return @"";
-    const char *slash = NULL;
-    for (size_t i = len; i > 0; i--) {
-        if (s[i - 1] == '/') { slash = s + i; break; }
-    }
-    if (!slash) return [self substringToIndex:len];
-    return [self substringWithRange:NSMakeRange((NSUInteger)(slash - s), len - (size_t)(slash - s))];
+    if (len == 1 && _cr_is_path_separator(s[0])) return @"/";
+#ifdef _WIN32
+    if (len == 3 && s[1] == ':' && _cr_is_path_separator(s[2])) return [self substringToIndex:2];
+#endif
+    size_t start = _cr_path_last_start(s, len);
+    return [self substringWithRange:NSMakeRange(start, len - start)];
 }
 
 - (NSString *)pathExtension {
@@ -552,22 +570,21 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
 
 - (NSString *)stringByDeletingLastPathComponent {
     const char *s = [self UTF8String];
-    size_t len = strlen(s);
-    while (len > 1 && s[len - 1] == '/') len--;
-    for (size_t i = len; i > 0; i--) {
-        if (s[i - 1] == '/') {
-            if (i == 1) return @"/";
-            return [self substringToIndex:i - 1];
-        }
-    }
-    return @"";
+    size_t len = _cr_path_length(s);
+    size_t start = _cr_path_last_start(s, len);
+    if (start == 0) return @"";
+    if (start == 1) return [self substringToIndex:1];
+#ifdef _WIN32
+    /* "C:/" and not "C:", which is the current directory of the drive */
+    if (start == 3 && s[1] == ':') return [self substringToIndex:3];
+#endif
+    return [self substringToIndex:start - 1];
 }
 
 - (NSString *)stringByDeletingPathExtension {
     const char *s = [self UTF8String];
-    const char *slash = strrchr(s, '/');
     const char *dot = strrchr(s, '.');
-    if (!dot || (slash && dot < slash) || dot == s) return [self copy];
+    if (!dot || (size_t)(dot - s) < _cr_path_last_start(s, strlen(s)) || dot == s) return [self copy];
     return [self substringToIndex:(NSUInteger)(dot - s)];
 }
 

@@ -71,6 +71,38 @@ int _CRPlatformListDirectory(const char *path, void (*entry)(const char *name, v
     return 0;
 }
 
+char *_CRPlatformAbsolutePath(const char *path) {
+    if (path[0] == '/') return strdup(path);
+    char *current = g_get_current_dir();
+    size_t size = strlen(current) + strlen(path) + 3;
+    char *out = malloc(size);
+    if (out) {
+        /* the parts of the current directory, then those of the path, "." and ".." taken out */
+        const char *sources[] = { current, path };
+        size_t n = 0;
+        for (int i = 0; i < 2; i++) {
+            const char *p = sources[i];
+            while (*p) {
+                size_t length = strcspn(p, "/");
+                if (length == 2 && p[0] == '.' && p[1] == '.') {
+                    while (n > 0 && out[--n] != '/') {
+                    }
+                } else if (length > 0 && !(length == 1 && p[0] == '.')) {
+                    out[n++] = '/';
+                    memcpy(out + n, p, length);
+                    n += length;
+                }
+                p += length;
+                if (*p == '/') p++;
+            }
+        }
+        if (n == 0 || path[strlen(path) - 1] == '/') out[n++] = '/';
+        out[n] = '\0';
+    }
+    g_free(current);
+    return out;
+}
+
 char *_CRPlatformExecutablePath(void) {
     char buf[1024];
     ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);

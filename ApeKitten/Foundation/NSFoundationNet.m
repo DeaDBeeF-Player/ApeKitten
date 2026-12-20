@@ -177,26 +177,121 @@ static int _cr_hex(char c) {
     return -1;
 }
 
-/* "%XX" replaced by its byte; the string as it is if that does not give UTF-8 */
-static NSString *_cr_percent_decoded(const char *s) {
-    char *out = (char *)malloc(strlen(s) + 1);
-    if (!out) return nil;
+/* The first `n` bytes of `s` */
+static NSString *_cr_string(const char *s, size_t n) {
+    char *copy = (char *)malloc(n + 1);
+    if (!copy) return @"";
+    memcpy(copy, s, n);
+    copy[n] = 0;
+    NSString *result = [NSString stringWithUTF8String:copy] ?: @"";
+    free(copy);
+    return result;
+}
+
+/* "%XX" replaced by its byte, but for "%00" and "%2F" (they cannot be part of a name, and stay as on macOS) */
+static NSString *_cr_percent_decoded(const char *s, size_t length) {
+    char *out = (char *)malloc(length + 1);
+    if (!out) return @"";
     size_t n = 0;
-    for (const char *p = s; *p; p++) {
-        if (*p == '%' && _cr_hex(p[1]) >= 0 && _cr_hex(p[2]) >= 0 && (p[1] != '0' || p[2] != '0')) {
-            out[n++] = (char)(_cr_hex(p[1]) * 16 + _cr_hex(p[2]));
-            p += 2;
+    for (size_t i = 0; i < length; i++) {
+        int byte = -1;
+        if (s[i] == '%' && i + 2 < length && _cr_hex(s[i + 1]) >= 0 && _cr_hex(s[i + 2]) >= 0) {
+            byte = _cr_hex(s[i + 1]) * 16 + _cr_hex(s[i + 2]);
+        }
+        if (byte > 0 && byte != '/') {
+            out[n++] = (char)byte;
+            i += 2;
         } else {
-            out[n++] = *p;
+            out[n++] = s[i];
         }
     }
-    out[n] = 0;
-    NSString *result = [NSString stringWithUTF8String:out] ?: [NSString stringWithUTF8String:s];
+    NSString *result = _cr_string(out, n);
     free(out);
     return result;
 }
 
-@implementation NSURL
+/* Is `c` written as it is in a URL? Letters, digits and the characters of `others` are. */
+static int _cr_url_allows(char c, const char *others) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || (c && strchr(others, c));
+}
+
+static char *_cr_url_put(char *out, char c, int asItIs) {
+    if (asItIs) {
+        *out++ = c;
+    } else {
+        *out++ = '%';
+        *out++ = "0123456789ABCDEF"[(unsigned char)c >> 4];
+        *out++ = "0123456789ABCDEF"[(unsigned char)c & 15];
+    }
+    return out;
+}
+
+/* A part of a file path, percent encoded as Foundation does it; returns where `out` has got to (at most 3 * length) */
+static char *_cr_url_put_path(char *out, const char *path, size_t length) {
+    for (size_t i = 0; i < length; i++) {
+        out = _cr_url_put(out, path[i], _cr_url_allows(path[i], "-._~!$&'()*+,=:@/"));
+    }
+    return out;
+}
+
+/* Where the parts of a URL are: "scheme:" "//authority" path, then the query and the fragment */
+typedef struct {
+    size_t schemeLength; /* 0 without a scheme */
+    int hasAuthority;
+    size_t authority, authorityEnd;
+    size_t path, pathEnd;
+} _CRURLParts;
+
+static _CRURLParts _cr_url_split(const char *s) {
+    _CRURLParts parts = { 0, 0, 0, 0, 0, 0 };
+    size_t i = 0;
+    if ((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z')) {
+        while (_cr_url_allows(s[i], "+-.")) i++;
+        if (s[i] == ':') parts.schemeLength = i;
+    }
+    i = parts.schemeLength ? parts.schemeLength + 1 : 0;
+    if (s[i] == '/' && s[i + 1] == '/') {
+        parts.hasAuthority = 1;
+        parts.authority = i + 2;
+        parts.authorityEnd = parts.authority + strcspn(s + parts.authority, "/?#");
+        i = parts.authorityEnd;
+    }
+    parts.path = i;
+    parts.pathEnd = i + strcspn(s + i, "?#");
+    return parts;
+}
+
+/* The path of a file URL with this host and this (decoded) path */
+static NSString *_cr_file_url_path(NSString *host, NSString *path) {
+    BOOL local = host.length == 0 || [host caseInsensitiveCompare:@"localhost"] == NSOrderedSame;
+#ifdef _WIN32
+    path = [path stringByReplacingOccurrencesOfString:@"\\" withString:@"/"];
+    if (host.length == 2 && [host characterAtIndex:1] == ':') {
+        path = [host stringByAppendingString:path]; /* "file://C:/..." */
+    } else if (!local) {
+        path = [NSString stringWithFormat:@"//%@%@", host, path]; /* a share: "file://server/share/..." */
+    } else {
+        const char *s = [path UTF8String];
+        if (s[0] == '/' && s[1] && s[2] == ':') path = [path substringFromIndex:1]; /* "file:///C:/..." */
+        if (path.length == 2 && [path characterAtIndex:1] == ':') path = [path stringByAppendingString:@"/"];
+    }
+#else
+    (void)local;
+#endif
+    const char *s = [path UTF8String];
+    size_t length = strlen(s);
+    while (length > 1 && s[length - 1] == '/') {
+#ifdef _WIN32
+        if (length == 3 && s[1] == ':') break;
+#endif
+        length--;
+    }
+    return _cr_string(s, length);
+}
+
+@implementation NSURL {
+    NSString *_urlPath; /* the decoded path of a URL which is not a file URL */
+}
 
 + (instancetype)URLWithString:(NSString *)URLString {
     return [[self alloc] initWithString:URLString];
@@ -207,8 +302,7 @@ static NSString *_cr_percent_decoded(const char *s) {
 }
 
 + (instancetype)fileURLWithPath:(NSString *)path isDirectory:(BOOL)isDir {
-    (void)isDir;
-    return [self fileURLWithPath:path];
+    return [[self alloc] _initFileURLWithPath:path directory:isDir ? 1 : 0];
 }
 
 - (instancetype)initWithString:(NSString *)URLString {
@@ -216,58 +310,147 @@ static NSString *_cr_percent_decoded(const char *s) {
         return nil;
     }
     self = [super init];
-    if (self) {
-        _absoluteString = [URLString copy];
-        const char *s = [_absoluteString UTF8String];
-        const char *colon = strstr(s, "://");
-        if (colon && colon > s) {
-            size_t len = (size_t)(colon - s);
-            char *buf = (char *)malloc(len + 1);
-            if (buf) {
-                memcpy(buf, s, len);
-                buf[len] = '\0';
-                _scheme = [NSString stringWithUTF8String:buf];
-                free(buf);
-            }
-            if ([_scheme isEqualToString:@"file"]) {
-                _fileURL = YES;
-                _path = _cr_percent_decoded(colon + 3);
-            }
-        }
+    if (!self) return nil;
+
+    /* what cannot be in a URL is percent encoded; escapes which are there stay */
+    const char *given = [URLString UTF8String];
+    _CRURLParts parts = _cr_url_split(given);
+    char *encoded = (char *)malloc(3 * strlen(given) + 1);
+    if (!encoded) return nil;
+    char *out = encoded;
+    BOOL fragment = NO;
+    for (size_t i = 0; given[i]; i++) {
+        char c = given[i];
+        BOOL inAuthority = parts.hasAuthority && i >= parts.authority && i < parts.authorityEnd;
+        BOOL asItIs = _cr_url_allows(c, "-._~!$&'()*+,;=:@/?") || (inAuthority && (c == '[' || c == ']')) ||
+            (c == '%' && _cr_hex(given[i + 1]) >= 0 && _cr_hex(given[i + 2]) >= 0) || (c == '#' && !fragment);
+        fragment = fragment || c == '#';
+        out = _cr_url_put(out, c, asItIs);
     }
+    *out = 0;
+    _absoluteString = [NSString stringWithUTF8String:encoded];
+
+    parts = _cr_url_split(encoded);
+    if (parts.schemeLength) _scheme = _cr_string(encoded, parts.schemeLength);
+    _fileURL = _scheme && [_scheme caseInsensitiveCompare:@"file"] == NSOrderedSame;
+    size_t length = parts.pathEnd - parts.path;
+    NSString *path = _cr_percent_decoded(encoded + parts.path, length);
+    /* "scheme:something" has no path of folders and files */
+    BOOL opaque = parts.schemeLength && !parts.hasAuthority && encoded[parts.path] != '/';
+    if (_fileURL) {
+        NSString *host = _cr_percent_decoded(encoded + parts.authority, parts.authorityEnd - parts.authority);
+        if (!opaque && (host.length > 0 || length > 0)) _path = _cr_file_url_path(host, path);
+    } else {
+        const char *s = opaque ? "" : [path UTF8String];
+        size_t n = strlen(s);
+        while (n > 1 && s[n - 1] == '/') n--;
+        _urlPath = _cr_string(s, n);
+    }
+    free(encoded);
     return self;
 }
 
 - (instancetype)initFileURLWithPath:(NSString *)path {
-    if (!path) return nil;
+    return [self _initFileURLWithPath:path directory:-1];
+}
+
+/* `directory`: 1 and 0 as the caller says, -1 to look at the file system (and at a trailing separator) */
+- (instancetype)_initFileURLWithPath:(NSString *)path directory:(int)directory {
+    if (path.length == 0) return nil;
     self = [super init];
-    if (self) {
-        _fileURL = YES;
-        _scheme = @"file";
-        _path = [path copy];
-        _absoluteString = [@"file://" stringByAppendingString:_path];
+    if (!self) return nil;
+
+    char *absolute = _CRPlatformAbsolutePath([path UTF8String]);
+    const char *s = absolute ? absolute : [path UTF8String];
+    size_t length = strlen(s);
+    BOOL trailing = s[length - 1] == '/';
+    while (length > 1 && s[length - 1] == '/') {
+#ifdef _WIN32
+        if (length == 3 && s[1] == ':') break;
+#endif
+        length--;
     }
+    _fileURL = YES;
+    _scheme = @"file";
+    _path = _cr_string(s, length);
+    free(absolute);
+
+    if (directory < 0) {
+        int isDirectory = 0;
+        directory = trailing || (_CRPlatformStat([_path UTF8String], &isDirectory) == 0 && isDirectory);
+    }
+
+    const char *p = [_path UTF8String];
+    char *url = (char *)malloc(sizeof("file:///") + 3 * length + 1);
+    if (!url) return nil;
+    char *out = url;
+    memcpy(out, "file://", 7);
+    out += 7;
+#ifdef _WIN32
+    if (p[0] == '/' && p[1] == '/') {
+        p += 2; /* "//server/share": the server is the host of the URL */
+        length -= 2;
+    } else if (p[0] != '/') {
+        *out++ = '/'; /* "C:/..." */
+    }
+#endif
+    out = _cr_url_put_path(out, p, length);
+    if (directory && out[-1] != '/') *out++ = '/';
+    *out = 0;
+    _absoluteString = [NSString stringWithUTF8String:url];
+    free(url);
     return self;
 }
 
 - (NSString *)lastPathComponent {
-    return _path ? [_path lastPathComponent] : [_absoluteString lastPathComponent];
+    return [(_fileURL ? _path : _urlPath) lastPathComponent];
 }
 
 - (NSString *)pathExtension {
-    return _path ? [_path pathExtension] : [_absoluteString pathExtension];
+    return [(_fileURL ? _path : _urlPath) pathExtension];
+}
+
+/* `directory`: 1 and 0 as the caller says, -1 to look at the file system (file URLs) */
+- (NSURL *)_URLByAppendingPathComponent:(NSString *)pathComponent directory:(int)directory {
+    if (!pathComponent) return nil;
+#ifdef _WIN32
+    if (_fileURL) pathComponent = [pathComponent stringByReplacingOccurrencesOfString:@"\\" withString:@"/"];
+#endif
+    const char *s = [_absoluteString UTF8String];
+    const char *component = [pathComponent UTF8String];
+    while (*component == '/') component++;
+    _CRURLParts parts = _cr_url_split(s);
+
+    size_t end = parts.pathEnd;
+    while (end > parts.path && s[end - 1] == '/') end--;
+    char *url = (char *)malloc(strlen(s) + 3 * strlen(component) + 3);
+    if (!url) return nil;
+    memcpy(url, s, end);
+    char *out = url + end;
+    if (parts.hasAuthority || parts.pathEnd > parts.path) *out++ = '/';
+    out = _cr_url_put_path(out, component, strlen(component));
+    char *start = url + parts.path;
+    if (directory == 1 && out > start && out[-1] != '/') *out++ = '/';
+    while (directory == 0 && out > start + 1 && out[-1] == '/') out--;
+    BOOL hasSlash = out > start && out[-1] == '/';
+    strcpy(out, s + parts.pathEnd); /* the query and the fragment */
+    NSURL *result = [NSURL URLWithString:[NSString stringWithUTF8String:url]];
+    free(url);
+
+    int isDirectory = 0;
+    if (directory < 0 && !hasSlash && result.fileURL && result.path &&
+        _CRPlatformStat([result.path UTF8String], &isDirectory) == 0 && isDirectory) {
+        return [self _URLByAppendingPathComponent:pathComponent directory:1];
+    }
+    return result;
 }
 
 - (NSURL *)URLByAppendingPathComponent:(NSString *)pathComponent {
-    if (_fileURL && _path) {
-        return [NSURL fileURLWithPath:[_path stringByAppendingPathComponent:pathComponent]];
-    }
-    return [NSURL URLWithString:[_absoluteString stringByAppendingPathComponent:pathComponent]];
+    return [self _URLByAppendingPathComponent:pathComponent directory:-1];
 }
 
 - (NSURL *)URLByAppendingPathComponent:(NSString *)pathComponent isDirectory:(BOOL)isDirectory {
-    (void)isDirectory;
-    return [self URLByAppendingPathComponent:pathComponent];
+    return [self _URLByAppendingPathComponent:pathComponent directory:isDirectory ? 1 : 0];
 }
 
 @end
@@ -378,13 +561,7 @@ static NSError *_cr_url_error_with_code(NSInteger code) {
 }
 
 static void _cr_load_file(NSURLSessionDataTask *task) {
-    NSString *path = task->_url.path;
-#ifdef _WIN32
-    /* file:///C:/... */
-    const char *s = [path UTF8String];
-    if (s && s[0] == '/' && s[1] && s[2] == ':') path = [path substringFromIndex:1];
-#endif
-    NSData *data = [NSData dataWithContentsOfFile:path];
+    NSData *data = [NSData dataWithContentsOfFile:task->_url.path];
     if (data) {
         [task _completeWithData:data response:[[NSURLResponse alloc] _initWithURL:task->_url] error:nil];
     } else {
