@@ -43,6 +43,7 @@ static void _cr_install_default_style(void) {
     g_object_unref(baseProvider);
     static const char *css =
         "window { font-size: 13px; }\n"
+        "label.cr-text-label { padding-left: 2px; padding-right: 2px; }\n"
         "button.cr-borderless { padding-left: 3px; padding-right: 3px; min-width: 22px; }\n"
         /* a borderless button that is only a picture is as large as the picture, so the gaps around it are
            the ones of the layout */

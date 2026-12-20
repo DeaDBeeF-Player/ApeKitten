@@ -403,6 +403,7 @@ BOOL _CRCellKeyPressed(GtkWidget *focus, guint keyval, GdkModifierType state) {
 CRViewPeer _crb_label_create(void) {
     GtkWidget *lbl = gtk_label_new("");
     gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+    _cr_gtk_add_class(lbl, "cr-text-label"); /* its padding: _crb_label_padding */
     return lbl;
 }
 
@@ -548,9 +549,9 @@ void _crb_field_set_editable(CRViewPeer peer, BOOL editable) {
     gtk_editable_set_editable(GTK_EDITABLE(peer), editable ? TRUE : FALSE);
 }
 
-/* (GTK's labels draw from their edge) */
+/* AppKit's labels draw two points inside their frame; the CSS of "label.cr-text-label" (CRApp.m) does that */
 int _crb_label_padding(void) {
-    return 0;
+    return 2;
 }
 
 int _crb_field_text_width(CRViewPeer peer) {

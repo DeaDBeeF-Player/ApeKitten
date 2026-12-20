@@ -6,8 +6,8 @@
 /*
  * Two layout fixes, with their sizes read from the widget allocations:
  *  - a view made with only a frame (translatesAutoresizingMaskIntoConstraints stays YES) gets the size of its frame
- *    in a stack view and in a superview laid out with constraints (AppKit translates the frame into constraints), not
- *    zero; views which have constraints of their own keep them;
+ *    in a superview laid out with constraints (AppKit translates the frame into constraints), not zero; views which
+ *    have constraints of their own keep them. A stack view places its arranged views itself, as in AppKit;
  *  - -[NSLayoutConstraint setConstant:] of a constraint between a view and its superview, which is not the root of
  *    the layout, places the view again.
  * Suite "layoutfixes" (--suite=layoutfixes).
@@ -60,7 +60,9 @@ static NSStackView *stack_in(NSView *content) {
 
 /* --- frame-only views --- */
 
-static void test_frame_only_scroll_view_in_a_vertical_stack_keeps_its_frame_size(void) {
+/* As in AppKit, a stack places its arranged views: -addArrangedSubview: turns the translation of the frame into
+   constraints off, and the frame says nothing about the size. */
+static void test_stack_places_a_frame_only_view_itself(void) {
     NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 400, 400)];
     NSStackView *stack = stack_in(content);
     NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 240, 100)];
@@ -68,26 +70,27 @@ static void test_frame_only_scroll_view_in_a_vertical_stack_keeps_its_frame_size
     NSTextField *below = label(@"below");
     [stack addArrangedSubview:scroll];
     [stack addArrangedSubview:below];
+    ASSERT_TRUE(!scroll.translatesAutoresizingMaskIntoConstraints);
     NSWindow *win = show_window(content, 400, 400);
     (void)win;
-    double x, y, w, h;
+    double x, y, w, h, stackX, stackY, stackW, stackH;
+    ASSERT_TRUE(bounds_in(stack, content, &stackX, &stackY, &stackW, &stackH));
     ASSERT_TRUE(bounds_in(scroll, stack, &x, &y, &w, &h));
-    ASSERT_DOUBLE_EQ(w, 240, 1.0);
-    ASSERT_DOUBLE_EQ(h, 100, 1.0);
+    ASSERT_DOUBLE_EQ(w, stackW, 1.0);
     ASSERT_DOUBLE_EQ(y, 0, 1.0);
-    ASSERT_TRUE(bounds_in(below, stack, &x, &y, &w, &h));
-    ASSERT_DOUBLE_EQ(y, 108, 1.0);
-    ASSERT_TRUE(bounds_in(stack, content, &x, &y, &w, &h));
-    ASSERT_TRUE(h > 108);
+    double belowY;
+    ASSERT_TRUE(bounds_in(below, stack, &x, &belowY, &w, &stackY));
+    ASSERT_DOUBLE_EQ(belowY, h + 8, 1.0);
 }
 
-static void test_frame_only_plain_view_in_a_stack_keeps_its_frame_size(void) {
+static void test_stack_keeps_the_size_constraints_of_an_arranged_view(void) {
     NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 400, 400)];
     NSStackView *stack = stack_in(content);
-    NSView *plain = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 180, 60)];
-    NSTextField *inner = [NSTextField labelWithString:@"inside"];
-    [plain addSubview:inner];
-    NSView *plain2 = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 90, 30)];
+    NSView *plain = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 20, 20)];
+    [plain.widthAnchor constraintEqualToConstant:180].active = YES;
+    [plain.heightAnchor constraintEqualToConstant:60].active = YES;
+    NSView *plain2 = [[NSView alloc] initWithFrame:NSZeroRect];
+    [plain2.heightAnchor constraintEqualToConstant:30].active = YES;
     [stack addArrangedSubview:plain];
     [stack addArrangedSubview:plain2];
     NSWindow *win = show_window(content, 400, 400);
@@ -99,22 +102,6 @@ static void test_frame_only_plain_view_in_a_stack_keeps_its_frame_size(void) {
     ASSERT_TRUE(bounds_in(plain2, stack, &x, &y, &w, &h));
     ASSERT_DOUBLE_EQ(y, 68, 1.0);
     ASSERT_DOUBLE_EQ(h, 30, 1.0);
-}
-
-static void test_frame_only_scroll_view_in_a_horizontal_stack_keeps_its_frame_size(void) {
-    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 500, 300)];
-    NSStackView *stack = stack_in(content);
-    stack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
-    stack.alignment = NSLayoutAttributeTop;
-    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 150, 120)];
-    [stack addArrangedSubview:scroll];
-    [stack addArrangedSubview:label(@"beside")];
-    NSWindow *win = show_window(content, 500, 300);
-    (void)win;
-    double x, y, w, h;
-    ASSERT_TRUE(bounds_in(scroll, stack, &x, &y, &w, &h));
-    ASSERT_DOUBLE_EQ(w, 150, 1.0);
-    ASSERT_DOUBLE_EQ(h, 120, 1.0);
 }
 
 static void test_frame_only_view_in_a_constraint_laid_out_superview_keeps_its_frame_size(void) {
@@ -260,9 +247,8 @@ static void test_set_constant_of_a_size_inside_a_nested_view_resizes_the_view(vo
 }
 
 void run_layout_fixes_tests(void) {
-    RUN_TEST(test_frame_only_scroll_view_in_a_vertical_stack_keeps_its_frame_size);
-    RUN_TEST(test_frame_only_plain_view_in_a_stack_keeps_its_frame_size);
-    RUN_TEST(test_frame_only_scroll_view_in_a_horizontal_stack_keeps_its_frame_size);
+    RUN_TEST(test_stack_places_a_frame_only_view_itself);
+    RUN_TEST(test_stack_keeps_the_size_constraints_of_an_arranged_view);
     RUN_TEST(test_frame_only_view_in_a_constraint_laid_out_superview_keeps_its_frame_size);
     RUN_TEST(test_frame_only_scroll_view_still_takes_the_room_left_over_in_a_stack);
     RUN_TEST(test_views_with_constraints_keep_them_in_a_stack);

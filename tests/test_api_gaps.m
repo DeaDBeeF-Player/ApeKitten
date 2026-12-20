@@ -194,7 +194,7 @@ static void test_box_holds_subviews_added_to_it(void) {
     ASSERT_TRUE(gtk_widget_get_mapped([label _gtkWidget]));
     double x, y, w, h;
     ASSERT_TRUE(bounds_in(label, box, &x, &y, &w, &h));
-    ASSERT_DOUBLE_EQ(x, 8, 1.0);
+    ASSERT_DOUBLE_EQ(x, 6, 1.0); /* the frame of a label is two points left of what is at the inset */
     ASSERT_DOUBLE_EQ(y, 8, 1.0);
     ASSERT_TRUE(w > 20 && h > 8);
     ASSERT_TRUE(bounds_in(box, content, &x, &y, &w, &h));
@@ -234,7 +234,7 @@ static void test_box_content_view_holds_subviews(void) {
     ASSERT_TRUE(gtk_widget_get_mapped([label _gtkWidget]));
     double x, y, w, h;
     ASSERT_TRUE(bounds_in(label, box, &x, &y, &w, &h));
-    ASSERT_DOUBLE_EQ(x, 8, 1.0); /* the margin 5 and the inset 3 */
+    ASSERT_DOUBLE_EQ(x, 6, 1.0); /* the margin 5 and the inset 3, less the two points of a label's frame */
     ASSERT_DOUBLE_EQ(y, 8, 1.0);
     ASSERT_TRUE(w > 20 && h > 8);
 }
@@ -252,7 +252,7 @@ static void test_box_replaced_content_view(void) {
     (void)win;
     double x, y, w, h;
     ASSERT_TRUE(bounds_in(second, box, &x, &y, &w, &h));
-    ASSERT_DOUBLE_EQ(w, 190, 1.0);
+    ASSERT_DOUBLE_EQ(w, 188, 1.0); /* a custom box keeps its margins and one point more, as in AppKit */
 }
 
 static void test_box_separator_is_a_line_and_the_other_types_are_views(void) {

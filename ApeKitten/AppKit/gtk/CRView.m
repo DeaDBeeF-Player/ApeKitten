@@ -133,8 +133,17 @@ void _crb_view_replace_peer(CRViewPeer oldPeer, CRViewPeer newPeer, void *view) 
 }
 
 void _crb_view_size(CRViewPeer peer, int *width, int *height) {
-    *width = _cr_gtk_width((GtkWidget *)peer);
-    *height = _cr_gtk_height((GtkWidget *)peer);
+    GtkWidget *widget = (GtkWidget *)peer;
+    *width = _cr_gtk_width(widget);
+    *height = _cr_gtk_height(widget);
+#if CR_GTK == 4
+    /* GTK 4's width and height are those of the content: the view is the widget with its CSS padding and border */
+    GdkRectangle whole;
+    if ((*width > 0 || *height > 0) && _cr_gtk_bounds(widget, widget, &whole)) {
+        *width = whole.width;
+        *height = whole.height;
+    }
+#endif
 }
 
 void _crb_view_queue_place(CRViewPeer peer) {
