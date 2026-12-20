@@ -48,7 +48,7 @@ LIBS := -ldispatch -lBlocksRuntime -lz -lwinhttp -lshell32 -lole32 -luuid -lgdip
 
 VPATH := runtime ApeKitten/Foundation ApeKitten/Foundation/win32 ApeKitten/PDF ApeKitten/CoreGraphics \
 	ApeKitten/QuartzCore ApeKitten/Metal ApeKitten/MediaPlayer ApeKitten/CoreImage ApeKitten/UniformTypeIdentifiers \
-	ApeKitten/AppKit ApeKitten/AppKit/win32 tests
+	ApeKitten/AppKit ApeKitten/AppKit/win32 tests tests/win32
 
 RUNTIME_OBJS := objc_runtime.o objc_msgSend_x86_64.o dispatch_win32_bridge.o
 FOUNDATION_OBJS := Foundation.o NSCollections.o NSServices.o NSKeyedArchiver.o NSFoundationNet.o NSExtra.o \
@@ -58,7 +58,7 @@ CORE_OBJS := $(addprefix $(BUILD_DIR)/,$(RUNTIME_OBJS) $(FOUNDATION_OBJS))
 # The Win32 backend of AppKit; CRStubs.o is what is not implemented yet
 BACKEND_OBJS := CRCoreGraphics.o CRImage.o CRText.o CRTheme.o CRGraphics.o CRTextGDIPlus.o CRThemeSystem.o \
 	CRApp.o CRWindow.o CRInput.o CREvents.o CRView.o CRNative.o CRControl.o CRTextField.o CRAlert.o CRMenu.o \
-	CRContainer.o CRTable.o CRPanels.o CRAbout.o CRShellDialogs.o CRStubs.o
+	CRContainer.o CRTable.o CRPanels.o CRAbout.o CRShellDialogs.o CRShellTrash.o CRShellTrashSystem.o CRWorkspace.o CRStubs.o
 # The shared AppKit code and what it takes along
 SHARED_OBJS := $(patsubst %.m,%.o,$(notdir $(wildcard ApeKitten/AppKit/*.m))) QuartzCore.o Metal.o MediaPlayer.o \
 	CoreImage.o UniformTypeIdentifiers.o pdficon.o pdficon_content.o pdficon_flate.o pdficon_cg.o
@@ -77,7 +77,7 @@ TEST_OBJS := $(addprefix $(BUILD_DIR)/,test_main_win32.o test_runtime.o test_arc
 	test_dispatch.o test_foundation.o test_win32_drawing.o test_image_drawing.o test_win32_window.o \
 	test_win32_controls.o test_win32_containers.o test_win32_samples.o test_affine_transform.o test_view_order.o \
 	test_app_modal.o test_url_session.o test_win32_files.o test_about_rtf.o test_win32_about.o \
-	test_key_events.o)
+	test_key_events.o test_recycle.o trash_mock.o)
 TEST_TARGET := $(BIN_DIR)/apekitten-tests.exe
 # Where the tests write their pictures
 SHOTS_DIR ?= $(BUILD_DIR)
@@ -120,8 +120,13 @@ $(BUILD_DIR)/%.o: %.S | $(BUILD_DIR)
 $(MANIFEST_OBJ): ApeKitten/AppKit/win32/app.rc ApeKitten/AppKit/win32/app.manifest | $(BUILD_DIR)
 	cd ApeKitten/AppKit/win32 && $(TOOLS)/bin/x86_64-w64-mingw32-windres app.rc $(abspath $@)
 
-$(TEST_TARGET): $(CORE_OBJS) $(APPKIT_OBJS) $(TEST_OBJS) $(MANIFEST_OBJ) $(BIN_DLLS) | $(BIN_DIR)
-	$(CC) $(LDFLAGS) $(CORE_OBJS) $(APPKIT_OBJS) $(TEST_OBJS) $(MANIFEST_OBJ) $(LIBS) -lws2_32 -o $@
+# The test program has tests/win32/trash_mock.cpp in the place of CRShellTrashSystem.o, so that no test can recycle
+# anything
+TEST_APPKIT_OBJS := $(filter-out $(BUILD_DIR)/CRShellTrashSystem.o,$(APPKIT_OBJS))
+$(BUILD_DIR)/trash_mock.o: CXXFLAGS += -IApeKitten/AppKit/win32 -Itests
+
+$(TEST_TARGET): $(CORE_OBJS) $(TEST_APPKIT_OBJS) $(TEST_OBJS) $(MANIFEST_OBJ) $(BIN_DLLS) | $(BIN_DIR)
+	$(CC) $(LDFLAGS) $(CORE_OBJS) $(TEST_APPKIT_OBJS) $(TEST_OBJS) $(MANIFEST_OBJ) $(LIBS) -lws2_32 -o $@
 
 # (the samples' sources are all called main.m: each has an object file of its own)
 $(BUILD_DIR)/%-main.o: examples/%/main.m | $(BUILD_DIR)

@@ -4,7 +4,11 @@ Status: the runtime, Foundation and these parts of the AppKit backend work, test
 the theme, the application and its event loop, windows, views, input, alerts, controls, menus, toolbars, tables,
 scroll views, the open, save, color and About panels, and text on the pasteboard. All examples (`hello-alert`,
 `sine-wave`, `image-loader`, `kitchen-sink`) build and run. Tab and text views, popovers, editing in table cells, drag
-and drop and opening URLs are stubs.
+and drop, opening URLs and showing files in the file manager are stubs.
+
+`-[NSWorkspace recycleURLs:completionHandler:]` moves to the Recycle Bin with `IFileOperation`, and leaves a file where
+it cannot do that (network drives, paths of 260 characters or more). Wine cannot delete through `IFileOperation`, so it
+reports an error there. The tests run it against a mock of the shell only; on Windows it has not been tried.
 
 x86_64, clang from [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) (MinGW ABI), cross-compiled on macOS or
 Linux without Docker. Libraries come from [MSYS2](https://www.msys2.org) ucrt64 packages.
@@ -114,7 +118,8 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
 
 Classes of GDI+ and the COM file dialog are used from C++ files which offer a C interface (`ApeKitten/AppKit/win32/_cr_win32.h`). C++14
 without exceptions, RTTI and thread safe statics; no C++ library is linked. A build which collects `*.{c,m}` has to add
-these `*.cpp` files (`CRGraphics`, `CRTextGDIPlus`, `CRThemeSystem`, `CRShellDialogs`) and link `gdiplus`, `gdi32`,
+these `*.cpp` files (`CRGraphics`, `CRTextGDIPlus`, `CRThemeSystem`, `CRShellDialogs`, `CRShellTrash`,
+`CRShellTrashSystem`) and link `gdiplus`, `gdi32`,
 `dwmapi`, `advapi32`, `ole32`, `uuid`, `user32`, `comctl32`, `comdlg32` and `shcore`.
 
 ## What differs from Linux

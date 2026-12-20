@@ -170,6 +170,7 @@ CORE_OBJS := \
 	$(BUILD_DIR)/CRPasteboard.o \
 	$(BUILD_DIR)/CRPanels.o \
 	$(BUILD_DIR)/CRWorkspace.o \
+	$(BUILD_DIR)/CRTrashSystem.o \
 	$(BUILD_DIR)/NSTableView.o \
 	$(BUILD_DIR)/NSOutlineView.o \
 	$(BUILD_DIR)/CRTable.o \
@@ -203,8 +204,10 @@ else
 TEST_EXPECTED_FAILURES :=
 endif
 
+# (without CRTrashSystem.o: tests/test_recycle.m has mocks in its place, so that no test can trash anything)
 TEST_OBJS := \
-	$(CORE_OBJS) \
+	$(filter-out $(BUILD_DIR)/CRTrashSystem.o,$(CORE_OBJS)) \
+	$(BUILD_DIR)/test_recycle.o \
 	$(BUILD_DIR)/test_runtime.o \
 	$(BUILD_DIR)/test_arc.o \
 	$(BUILD_DIR)/test_msgsendsuper.o \
@@ -644,6 +647,9 @@ $(BUILD_DIR)/CRPanels.o: ApeKitten/AppKit/gtk/CRPanels.m | $(BUILD_DIR)
 $(BUILD_DIR)/CRWorkspace.o: ApeKitten/AppKit/gtk/CRWorkspace.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/CRTrashSystem.o: ApeKitten/AppKit/gtk/CRTrashSystem.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+
 # The shared table and outline code, also without GTK flags, and the GTK side of it
 $(BUILD_DIR)/NSTableView.o: ApeKitten/AppKit/NSTableView.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
@@ -763,6 +769,9 @@ $(BUILD_DIR)/test_outbound_drag.o: tests/test_outbound_drag.m tests/test_harness
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_workspace.o: tests/test_workspace.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_recycle.o: tests/test_recycle.m tests/test_harness.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_about_rtf.o: tests/test_about_rtf.m tests/test_harness.h ApeKitten/AppKit/_CRAboutCredits.h | $(BUILD_DIR)

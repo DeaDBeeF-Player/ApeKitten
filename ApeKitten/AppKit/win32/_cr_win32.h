@@ -112,6 +112,12 @@ void _cr_gp_font_families(void (*add)(const char *name, void *data), void *data)
 int _cr_shell_file_dialog(void *owner, int save, int folders, int multiple, const wchar_t *title, const wchar_t *name,
                           void (*add)(const wchar_t *path, void *data), void *data);
 
+/* --- The Recycle Bin (CRShellTrash.cpp) --- */
+
+/* Moves a file or folder (a full path with backslashes) to the Recycle Bin, never deleting it for good. Returns an
+   HRESULT; on success *new_path is the place it has there (the caller frees it), or NULL when it cannot be told. */
+long _cr_shell_trash(const wchar_t *path, wchar_t **new_path);
+
 /* --- The theme of the system (CRThemeSystem.cpp) --- */
 
 typedef struct {

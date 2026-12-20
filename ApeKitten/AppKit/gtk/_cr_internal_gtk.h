@@ -41,6 +41,13 @@ extern void _CRWorkspaceShowItems(NSArray<NSURL *> *urls,
 /* The production `call` of the above: the session bus, 2 second timeout, the reply on the main loop */
 extern void _CRWorkspaceDBusShowItems(NSArray<NSString *> *uris, void (^reply)(BOOL ok));
 
+/* The system calls of -[NSWorkspace recycleURLs:completionHandler:] (gtk/CRTrashSystem.m: lstat, g_file_trash, and
+   the user's trash directory, to be freed). The test program links mocks in place of that file. */
+struct stat;
+extern int _CRSystemStat(const char *path, struct stat *info);
+extern gboolean _CRSystemTrash(GFile *file, GError **error);
+extern char *_CRSystemTrashDirectory(void);
+
 /* What the items of a drag carry out to other programs (URIs, text): both backends build what the drag offers from them
    (gtk/CRView.m) */
 extern void _CRDragOutboundData(NSArray<NSDraggingItem *> *items, NSArray<NSString *> **uris, NSString **text);

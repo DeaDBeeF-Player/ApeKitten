@@ -7,6 +7,118 @@
 
 #import "_cr_internal_gtk.h"
 #import "../backend/_crb_workspace.h"
+#include <dirent.h>
+#include <errno.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+/* --- The trash (the freedesktop one, through GIO) --- */
+
+/* Looks in the trash directory `trash` for the entry which is the file `moved` and came from `path`. g_file_trash does
+   not say where an item went; it is renamed there, so it has the same inode, and its .trashinfo file names the path it
+   had (relative to the top folder of the volume in a trash of that volume). */
+static NSString *_cr_find_in_trash(const char *trash, const char *path, const struct stat *moved) {
+    char *files = g_build_filename(trash, "files", NULL);
+    DIR *dir = opendir(files);
+    NSString *found = nil;
+    struct dirent *entry;
+    while (dir && !found && (entry = readdir(dir))) {
+        char *item = g_build_filename(files, entry->d_name, NULL);
+        struct stat s;
+        if (lstat(item, &s) == 0 && s.st_dev == moved->st_dev && s.st_ino == moved->st_ino) {
+            char *name = g_strconcat(entry->d_name, ".trashinfo", NULL);
+            char *info = g_build_filename(trash, "info", name, NULL);
+            GKeyFile *keys = g_key_file_new();
+            if (g_key_file_load_from_file(keys, info, G_KEY_FILE_NONE, NULL)) {
+                char *stored = g_key_file_get_string(keys, "Trash Info", "Path", NULL);
+                char *original = stored ? g_uri_unescape_string(stored, NULL) : NULL;
+                if (original && g_str_has_suffix(path, original)) {
+                    size_t before = strlen(path) - strlen(original);
+                    if (before == 0 || (original[0] != '/' && path[before - 1] == '/')) found = @(item);
+                }
+                g_free(original);
+                g_free(stored);
+            }
+            g_key_file_free(keys);
+            g_free(info);
+            g_free(name);
+        }
+        g_free(item);
+    }
+    if (dir) closedir(dir);
+    g_free(files);
+    return found;
+}
+
+/* The place of a trashed item: in the user's trash, or in one of the volume it is on */
+static NSString *_cr_trashed_path(const char *path, const struct stat *moved) {
+    char *home = _CRSystemTrashDirectory();
+    NSString *found = _cr_find_in_trash(home, path, moved);
+    g_free(home);
+    if (found) return found;
+
+    /* the top folder of the volume: the outermost parent on the same device */
+    char *top = g_path_get_dirname(path);
+    for (;;) {
+        char *parent = g_path_get_dirname(top);
+        struct stat s;
+        if (strcmp(parent, top) == 0 || _CRSystemStat(parent, &s) != 0 || s.st_dev != moved->st_dev) {
+            g_free(parent);
+            break;
+        }
+        g_free(top);
+        top = parent;
+    }
+    char user[32];
+    g_snprintf(user, sizeof(user), "%lu", (unsigned long)getuid());
+    char *shared = g_build_filename(top, ".Trash", user, NULL);
+    found = _cr_find_in_trash(shared, path, moved);
+    g_free(shared);
+    if (!found) {
+        char *name = g_strconcat(".Trash-", user, NULL);
+        char *own = g_build_filename(top, name, NULL);
+        found = _cr_find_in_trash(own, path, moved);
+        g_free(own);
+        g_free(name);
+    }
+    g_free(top);
+    return found;
+}
+
+NSInteger _crb_workspace_trash_item(NSString *path, NSString **newPath) {
+    *newPath = nil;
+    const char *p = path.UTF8String;
+    struct stat before;
+    if (_CRSystemStat(p, &before) != 0) {
+        return errno == ENOENT || errno == ENOTDIR ? _CRTrashNoSuchFile
+            : errno == EACCES ? _CRTrashNoPermission : _CRTrashFailed;
+    }
+    GFile *file = g_file_new_for_path(p);
+    /* GIO resolves ".." in the text of a path, which after a symbolic link can name another file */
+    char *canonical = g_file_get_path(file);
+    struct stat same;
+    NSInteger result = _CRTrashFailed;
+    if (canonical && _CRSystemStat(canonical, &same) == 0 && same.st_dev == before.st_dev &&
+        same.st_ino == before.st_ino) {
+        GError *error = NULL;
+        if (_CRSystemTrash(file, &error)) {
+            result = 0;
+            *newPath = _cr_trashed_path(canonical, &before);
+        } else if (error->domain == G_IO_ERROR) {
+            switch (error->code) {
+            case G_IO_ERROR_NOT_FOUND: result = _CRTrashNoSuchFile; break;
+            case G_IO_ERROR_PERMISSION_DENIED: result = _CRTrashNoPermission; break;
+            case G_IO_ERROR_READ_ONLY: result = _CRTrashReadOnlyVolume; break;
+            case G_IO_ERROR_NOT_SUPPORTED: result = _CRTrashUnsupported; break;
+            default: break;
+            }
+        }
+        g_clear_error(&error);
+    }
+    g_free(canonical);
+    g_object_unref(file);
+    return result;
+}
 
 /* "Show in File Manager": the freedesktop way is org.freedesktop.FileManager1.ShowItems(as uris, s startup_id) on the
    session bus, which shows all the items selected in their folders. Without a session bus, without a file manager which

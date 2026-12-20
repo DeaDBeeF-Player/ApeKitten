@@ -97,6 +97,7 @@ extern void run_other_events_tests(void);
 extern void run_key_events_tests(void);
 extern void run_outbound_drag_tests(void);
 extern void run_workspace_tests(void);
+extern void run_recycle_tests(void);
 extern void run_about_rtf_tests(void);
 #if CR_GTK == 4
 extern int run_gtk4_startup_scenario(void);
@@ -167,6 +168,7 @@ static const TestSuite g_suites[] = {
     { "keyevents", 0, run_key_events_tests },
     { "outbounddrag", 0, run_outbound_drag_tests },
     { "workspace", 0, run_workspace_tests },
+    { "recycle", 0, run_recycle_tests },
     { "aboutrtf", 1, run_about_rtf_tests },
     { "tableheader", 0, run_table_header_tests },
     { "apigaps", 0, run_api_gaps_tests },

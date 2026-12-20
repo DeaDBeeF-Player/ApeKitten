@@ -97,11 +97,11 @@ ApeKitten/
                           (the popup of a popover), _crb_textview.h (the multi line text widget), _crb_table.h (the list of
                           a table or outline: header, rows, selection, places, drop marks, and the cell view's peer),
                           _crb_pasteboard.h (text to the system's clipboard), _crb_panel.h (the file and colour dialogs),
-                          _crb_workspace.h (open an address, show files in the file manager)
+                          _crb_workspace.h (open an address, show files in the file manager, move files to the trash)
     gtk/                  _cr_gtk.h (GTK3/GTK4 wrappers), _cr_backend.h (the per-backend interface), _cr_internal_gtk.h
                           (what the GTK files declare to each other and to the tests), CRPasteboard.m, CRPanels.m (the
-                          file and colour dialogs), CRWorkspace.m (opening addresses, the file manager over D-Bus),
-                          CREvents.m and
+                          file and colour dialogs), CRWorkspace.m (opening addresses, the file manager over D-Bus, the
+                          trash), CRTrashSystem.m (the system calls of the trash, mocked by the tests), CREvents.m and
                           _cr_events_gtk.h (the GTK side of the events, the same for both versions), CRViewLayout.m
                           (the GTK side of the layout, also for both), CRView.m (the GTK side of the views: the peer,
                           the focus policy of widgets, painting entry points, also for both); CRCoreGraphics.m (CG* on Cairo), CRText.m (text
@@ -128,7 +128,9 @@ ApeKitten/
                           segmented, color well, spinner, separator, image view), CRTextField.m (labels and entries),
                           with _cr_win32_control.h; CRMenu.m (menu bar, context menus), CRContainer.m (scroll view),
                           CRTable.m (rows of views, header), CRPanels.m (file and color panels, pasteboard),
-                          CRShellDialogs.cpp (IFileDialog); CRStubs.m (what is not implemented: tab and text views,
+                          CRShellDialogs.cpp (IFileDialog); CRWorkspace.m and CRShellTrash.cpp (the Recycle Bin,
+                          IFileOperation), CRShellTrashSystem.cpp (its system calls, mocked by the tests);
+                          CRStubs.m (what is not implemented: tab and text views,
                           popovers, dragging); app.manifest and app.rc, linked into every program
 examples/                 hello-alert, sine-wave, image-loader, kitchen-sink
 tests/                    the suites (test_*.m, test_pdficon.c), gtk_test_helpers.h, gtk3_expected_failures.txt; for
