@@ -80,7 +80,27 @@ extern void cr_test_mark(const char *name, int running);
 #define cr_test_mark(name, running) ((void)0)
 #endif
 
+/* --only=a,b: run the tests whose name contains one of the substrings. NULL (the default, defined by the test
+   program) runs every test. */
+extern const char *g_tests_only;
+
+static inline int cr_test_selected(const char *name) {
+    if (!g_tests_only) return 1;
+    const char *item = g_tests_only;
+    while (*item) {
+        size_t length = strcspn(item, ",");
+        if (length > 0) {
+            for (const char *at = name; *at; at++) {
+                if (strncmp(at, item, length) == 0) return 1;
+            }
+        }
+        item += length + (item[length] == ',');
+    }
+    return 0;
+}
+
 #define RUN_TEST(fn) do { \
+    if (!cr_test_selected(#fn)) break; \
     g_tests_run++; \
     g_current_test_failed = 0; \
     g_current_test_skipped = 0; \

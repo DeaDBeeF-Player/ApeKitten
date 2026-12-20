@@ -35,15 +35,8 @@ NS_ASSUME_NONNULL_BEGIN
 @interface CRTableRow : NSObject
 @property (nonatomic, strong) NSView *view; /* the row view, with the cell views in it */
 @property (nonatomic) CGFloat height;       /* the whole row, the space between rows included */
-/* Outline only */
-@property (nonatomic) CGFloat indent; /* where the disclosure arrow's place (CR_TABLE_ARROW_WIDTH wide) begins */
-@property (nonatomic) BOOL group;     /* a section title: no disclosure arrow, cannot be selected */
-@property (nonatomic) BOOL expandable;
-@property (nonatomic) BOOL expanded;
+@property (nonatomic) BOOL group;     /* a section title: cannot be selected */
 @end
-
-/* What an outline keeps free before the cell of its column, for the disclosure arrow */
-#define CR_TABLE_ARROW_WIDTH 9
 
 /* Where the cells of a column are, and its header cell */
 typedef struct {
@@ -64,7 +57,7 @@ typedef struct {
 
 /* A new peer which nobody references yet (_crb_view_adopt does). It expands, and it sends secondary clicks on its
    rows to the table's -rightMouseDown:. */
-extern CRViewPeer _crb_table_create(void *table, BOOL outline);
+extern CRViewPeer _crb_table_create(void *table);
 /* The table goes away: the peer tells it nothing from now on */
 extern void _crb_table_release(CRViewPeer peer, void *table);
 extern BOOL _crb_table_has_list(CRViewPeer _Nullable peer);

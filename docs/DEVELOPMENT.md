@@ -83,13 +83,16 @@ Test targets:
 - `make test-core`: runs only the backend independent suites (`runtime`, `arc`, `dispatch`, `foundation`,
   `metal`; `Summary: 31/31 tests passed`). `make GTK=4 test-core` works on GTK4, too (same five suites).
 - The test program takes `--suite=NAME[,NAME...]` (`runtime`, `arc`, `dispatch`, `foundation`, `appkit`, `metal`, or
-  `core` for the five backend independent ones); without it every suite built into the program runs.
+  `core` for the five backend independent ones); without it every suite built into the program runs. `--only=X[,Y...]`
+  runs only the tests whose name contains one of the substrings (with `--suite=`: those tests of those suites). A run
+  limited this way says "scoped" in its summary line, and does not check for stale entries of the expectation list.
 
 ```sh
 DISPLAY=:99 make test                   # everything on GTK3; or without DISPLAY: it runs under xvfb-run -a
 DISPLAY=:99 make test-core              # the backend independent suites only
 DISPLAY=:99 make GTK=4 test             # everything on GTK4
 ./build/gtk3/apekitten-tests --suite=foundation,metal
+./build/gtk3/apekitten-tests --suite=arc --only=weak
 ```
 
 - `make test-all`: a clean build and the full test run of GTK3, then of GTK4, as separate `make` invocations (`./docker/test.sh` runs it; `GTK=3 ./docker/test.sh` or `GTK=4 ./docker/test.sh` runs one backend).

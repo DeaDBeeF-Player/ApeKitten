@@ -112,6 +112,7 @@ extern void run_layout_fixes_tests(void);
 extern void run_view_order_tests(void);
 extern void run_stack_layout_tests(void);
 extern void run_table_layout_tests(void);
+extern void run_outline_view_tests(void);
 extern void run_view_layout_tests(void);
 extern void run_app_modal_tests(void);
 extern void run_table_header_sep_tests(void);
@@ -187,6 +188,7 @@ static const TestSuite g_suites[] = {
     { "vieworder", 0, run_view_order_tests },
     { "stacklayout", 0, run_stack_layout_tests },
     { "tablelayout", 0, run_table_layout_tests },
+    { "outlineview", 0, run_outline_view_tests },
     { "viewlayout", 0, run_view_layout_tests },
     { "appmodal", 0, run_app_modal_tests },
     { "tableheadersep", 0, run_table_header_sep_tests },
@@ -222,6 +224,8 @@ static int suite_selected(const TestSuite *s, const char *list) {
     }
     return 0;
 }
+
+const char *g_tests_only = NULL; /* --only=a,b, see test_harness.h */
 
 static int g_suite_finished = 0;
 
@@ -288,8 +292,10 @@ int main(int argc, const char *argv[]) {
     for (int i = 1; i < argc; i++) {
         if (strncmp(argv[i], "--suite=", 8) == 0) {
             suites = argv[i] + 8;
+        } else if (strncmp(argv[i], "--only=", 7) == 0) {
+            g_tests_only = argv[i] + 7;
         } else {
-            fprintf(stderr, "usage: %s [--suite=core|runtime,arc,dispatch,foundation,appkit,image,menus,edit,dealloc,sigterm,tableheader,apigaps,pdf,pdfcg,nsimagepdf,metal]\n", argv[0]);
+            fprintf(stderr, "usage: %s [--only=substring,...] [--suite=core|runtime,arc,dispatch,foundation,appkit,image,menus,edit,dealloc,sigterm,tableheader,apigaps,pdf,pdfcg,nsimagepdf,metal]\n", argv[0]);
             return 2;
         }
     }
@@ -321,7 +327,7 @@ int main(int argc, const char *argv[]) {
 
     /* an entry which names no test of the suite which has run is a typo or a left-over */
     int staleEntries = 0;
-    if (appkitRan) {
+    if (appkitRan && !g_tests_only) {
         for (int i = 0; i < g_expected_count; i++) {
             if (!g_expected[i].used) {
                 fprintf(stderr, "[STALE] %s is in the expected failure list but no such test ran\n", g_expected[i].name);
@@ -332,7 +338,12 @@ int main(int argc, const char *argv[]) {
 
     g_suite_finished = 1;
     int failed = g_tests_failed + staleEntries;
-    printf("\nSummary: %d/%d tests passed\n", g_tests_run - g_tests_failed - g_tests_expected_failed, g_tests_run);
+    printf("\nSummary: %d/%d tests passed%s\n", g_tests_run - g_tests_failed - g_tests_expected_failed, g_tests_run,
+           g_tests_only ? " (scoped by --only: a partial run)" : "");
+    if (g_tests_only && g_tests_run == 0 && g_tests_skipped == 0) {
+        fprintf(stderr, "no test name contains any of '%s'\n", g_tests_only);
+        return 2;
+    }
     if (g_expected_loaded) {
         printf("Passed: %d, failed: %d, expected failures: %d, skipped: %d\n",
                g_tests_run - g_tests_failed - g_tests_expected_failed, g_tests_failed + staleEntries,

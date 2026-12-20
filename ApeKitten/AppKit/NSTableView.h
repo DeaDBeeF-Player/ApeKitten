@@ -22,6 +22,8 @@ extern NSString *const NSOutlineViewItemDidExpandNotification
     NS_SWIFT_NAME(NSOutlineView.itemDidExpandNotification);
 extern NSString *const NSOutlineViewItemDidCollapseNotification
     NS_SWIFT_NAME(NSOutlineView.itemDidCollapseNotification);
+extern NSString *const NSOutlineViewSelectionDidChangeNotification
+    NS_SWIFT_NAME(NSOutlineView.selectionDidChangeNotification);
 
 /* Where a drop lands relative to a row: on it, or between it and the one above (row = number of rows: after the last) */
 typedef NS_ENUM(NSUInteger, NSTableViewDropOperation) {
@@ -177,6 +179,10 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
 - (nullable NSTableRowView *)outlineView:(NSOutlineView *)outlineView rowViewForItem:(id)item;
 - (void)outlineViewItemDidExpand:(NSNotification *)notification;
 - (void)outlineViewItemDidCollapse:(NSNotification *)notification;
+- (BOOL)outlineView:(NSOutlineView *)outlineView shouldExpandItem:(id)item;
+- (BOOL)outlineView:(NSOutlineView *)outlineView shouldCollapseItem:(id)item;
+- (CGFloat)outlineView:(NSOutlineView *)outlineView heightOfRowByItem:(id)item;
+- (BOOL)outlineView:(NSOutlineView *)outlineView isGroupItem:(id)item;
 @end
 
 @interface NSOutlineView : NSTableView
@@ -201,6 +207,15 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
 - (NSInteger)rowForItem:(nullable id)item;
 - (nullable id)itemAtRow:(NSInteger)row;
 - (nullable id)parentForItem:(nullable id)item;
+- (BOOL)isExpandable:(nullable id)item;
+/* How deep an item is: 0 for a top level item, -1 for one which is not loaded (the children of group rows do not count
+   a level for their group) */
+- (NSInteger)levelForItem:(nullable id)item;
+- (NSInteger)levelForRow:(NSInteger)row;
+- (void)reloadItem:(nullable id)item;
+/* Asks again for the item (and with reloadChildren: for what is below it); nil is the whole outline */
+- (void)reloadItem:(nullable id)item reloadChildren:(BOOL)reloadChildren;
+- (void)selectAll:(nullable id)sender;
 /* From validateDrop: retargets the drop (item nil: the root; index: NSOutlineViewDropOnItemIndex or a place) */
 - (void)setDropItem:(nullable id)item dropChildIndex:(NSInteger)index;
 

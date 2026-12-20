@@ -16,9 +16,17 @@ Linux without Docker. Libraries come from [MSYS2](https://www.msys2.org) ucrt64 
 ```sh
 scripts/setup-windows-cross.sh          # once: the toolchain and libraries, into windows-cross/
 make -f Makefile.windows test           # build and run the tests under wine (WINE=... to choose it)
+make -f Makefile.windows test SUITE=win32_window,arc   # only these test suites
+make -f Makefile.windows test ONLY=outline,table_      # only the tests whose name contains one of these
 make -f Makefile.windows dll            # libapekitten.dll and its import library
 make -f Makefile.windows samples        # the examples, into build/windows/bin
 ```
+
+`SUITE=a,b` runs the named test suites (the names of the `run_<name>_tests` functions, for example `win32_window`; an
+unknown name prints the valid ones) and `ONLY=x,y` the tests whose name contains one of the substrings; together they
+select those tests of those suites. A scoped run says "scoped" in its summary line, and it fails if `ONLY` matches no
+test. The tests are one program: a scoped run links all of it, and builds only what is out of date. The test program
+takes the same as `--suite=` and `--only=`; the GTK test program (`tests/test_main.m`) takes `--only=` too.
 
 To run a sample under Wine: `wine build/windows/bin/kitchen-sink.exe` (also the targets `hello-alert`, `sine-wave`,
 `image-loader` and `kitchen-sink` build one each).

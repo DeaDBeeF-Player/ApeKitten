@@ -13,7 +13,6 @@
 
 typedef struct {
     void *view;          /* the NSTableView, unretained; NULL once it is gone */
-    BOOL outline;
     GtkWidget *headerBox; /* weak, as the two below */
     GtkWidget *headerSep;
     GtkWidget *headerStrip; /* holds headerBox without taking its width */
@@ -74,11 +73,6 @@ static void _cr_listbox_row_selected_cb(GtkListBox *box, GtkListBoxRow *row, gpo
 static void _cr_listbox_row_activated_cb(GtkListBox *box, GtkListBoxRow *row, gpointer user_data) {
     (void)box; (void)row;
     [(__bridge NSTableView *)user_data _peerRowActivated];
-}
-
-static void _cr_outline_disclosure_cb(GtkWidget *button, gpointer user_data) {
-    int tag = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "cr-row"));
-    if (tag > 0) [(__bridge NSTableView *)user_data _peerDisclosureClickedForRow:tag - 1];
 }
 
 /* Selection by mouse in a table that allows several rows: the table says what a click selects (-_peerSelectionFor...).
@@ -192,10 +186,9 @@ BOOL _CRTableGrabFocus(GtkWidget *peer) {
 
 /* --- Life --- */
 
-CRViewPeer _crb_table_create(void *view, BOOL outline) {
+CRViewPeer _crb_table_create(void *view) {
     _CRTablePeer *t = g_new0(_CRTablePeer, 1);
     t->view = view;
-    t->outline = outline;
 
     GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_set_hexpand(vbox, TRUE);
@@ -227,7 +220,6 @@ CRViewPeer _crb_table_create(void *view, BOOL outline) {
     GtkWidget *list = gtk_list_box_new();
     t->listBox = list;
     _cr_gtk_add_class(list, "cr-table");
-    if (outline) _cr_gtk_add_class(list, "cr-outline");
     gtk_widget_set_hexpand(list, TRUE);
     gtk_widget_set_vexpand(list, TRUE);
     gtk_list_box_set_selection_mode(GTK_LIST_BOX(list), GTK_SELECTION_SINGLE);
@@ -372,28 +364,13 @@ static void _cr_label_set_cell_value(GtkWidget *label, NSString *text, NSFont *f
     if (list) pango_attr_list_unref(list);
 }
 
-/* The list shows the row view, which places the cells itself; an expandable outline row has the arrow over it */
-static void _cr_table_append_row(_CRTablePeer *t, CRTableRow *row, NSInteger rowIndex) {
+/* The list shows the row view, which places the cells itself */
+static void _cr_table_append_row(_CRTablePeer *t, CRTableRow *row) {
     GtkWidget *view = (GtkWidget *)[row.view _peer];
     if (!view) return;
     gtk_widget_set_size_request(view, (int)t->geometry.requestWidth, (int)row.height);
     if (row.group) _cr_gtk_add_class(view, "cr-outline-group");
     GtkWidget *child = view;
-    if (row.expandable && !row.group) {
-        child = gtk_overlay_new();
-        _cr_gtk_overlay_set_main(child, view);
-        GtkWidget *arrow = _cr_gtk_icon_button_new(row.expanded ? "pan-down-symbolic" : "pan-end-symbolic");
-        _cr_gtk_button_set_framed(arrow, FALSE);
-        _cr_gtk_add_class(arrow, "cr-outline-arrow");
-        gtk_widget_set_halign(arrow, GTK_ALIGN_START);
-        gtk_widget_set_valign(arrow, GTK_ALIGN_CENTER);
-        /* the button (14 wide) is centred on the arrow's place */
-        gtk_widget_set_margin_start(arrow, MAX((int)row.indent + CR_TABLE_ARROW_WIDTH / 2 - 7, 0));
-        _cr_gtk_set_focusable(arrow, FALSE);
-        g_object_set_data(G_OBJECT(arrow), "cr-row", GINT_TO_POINTER((int)rowIndex + 1));
-        g_signal_connect(arrow, "clicked", G_CALLBACK(_cr_outline_disclosure_cb), t->view);
-        _cr_gtk_overlay_add(child, arrow);
-    }
     _cr_gtk_list_append(t->listBox, child);
     if (row.group) {
         /* a section title is not a row one can select */
@@ -420,7 +397,7 @@ void _crb_table_add_rows(CRViewPeer peer, NSInteger count) {
     for (NSInteger r = 0; r < count && t->view && t->listBox; r++) {
         CRTableRow *row = [_cr_table_view(t) _peerRow:r];
         if (!t->listBox) return;
-        _cr_table_append_row(t, row, r);
+        _cr_table_append_row(t, row);
     }
 }
 

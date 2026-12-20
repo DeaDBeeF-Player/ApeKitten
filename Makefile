@@ -174,6 +174,7 @@ CORE_OBJS := \
 	$(BUILD_DIR)/CRTrashSystem.o \
 	$(BUILD_DIR)/NSTableView.o \
 	$(BUILD_DIR)/NSOutlineView.o \
+	$(BUILD_DIR)/_CROutlineModel.o \
 	$(BUILD_DIR)/CRTable.o \
 	$(BUILD_DIR)/NSEvent.o \
 	$(BUILD_DIR)/NSResponder.o \
@@ -246,6 +247,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_view_order.o \
 	$(BUILD_DIR)/test_stack_layout.o \
 	$(BUILD_DIR)/test_table_layout.o \
+	$(BUILD_DIR)/test_outline_view.o \
 	$(BUILD_DIR)/test_view_layout.o \
 	$(BUILD_DIR)/test_app_modal.o \
 	$(BUILD_DIR)/test_url_session.o \
@@ -667,6 +669,9 @@ $(BUILD_DIR)/NSTableView.o: ApeKitten/AppKit/NSTableView.m | $(BUILD_DIR)
 $(BUILD_DIR)/NSOutlineView.o: ApeKitten/AppKit/NSOutlineView.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/_CROutlineModel.o: ApeKitten/AppKit/_CROutlineModel.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
 $(BUILD_DIR)/CRTable.o: ApeKitten/AppKit/gtk/CRTable.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
@@ -812,6 +817,9 @@ $(BUILD_DIR)/test_stack_layout.o: tests/test_stack_layout.m tests/test_harness.h
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_table_layout.o: tests/test_table_layout.m tests/test_harness.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_outline_view.o: tests/test_outline_view.m tests/test_harness.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_view_layout.o: tests/test_view_layout.m tests/test_harness.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)

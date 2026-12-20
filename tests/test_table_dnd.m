@@ -181,7 +181,15 @@ static NSWindow *show_in_window(NSArray<NSView *> *views, CGFloat width) {
 static GtkWidget *list_of(NSTableView *t) { return _cr_gtk_test_find_type([t _gtkWidget], GTK_TYPE_LIST_BOX); }
 
 /* a point of row `row` of a table, `frac` of the row's height from its top (the table's coordinates, Y down) */
+@interface NSOutlineView (CRDropMarkForTests)
+- (NSString *)_dropMarkDescription;
+@end
+
 static NSPoint table_point(NSTableView *t, NSInteger row, double frac) {
+    if ([t isKindOfClass:[NSOutlineView class]]) { /* (the outline is made of views) */
+        NSRect r = [t frameOfCellAtColumn:0 row:row];
+        return NSMakePoint(20, r.origin.y + frac * r.size.height);
+    }
     GtkWidget *list = list_of(t);
     GtkWidget *rw = _cr_gtk_test_list_row(list, (int)row);
     double x, y, w, h;
@@ -204,11 +212,17 @@ static NSDraggingSession *info_at(NSTableView *t, NSPoint tablePoint) {
 }
 
 static BOOL row_has(NSTableView *t, NSInteger row, const char *cls) {
+    if ([t isKindOfClass:[NSOutlineView class]]) {
+        NSString *mark = [(NSOutlineView *)t _dropMarkDescription];
+        const char *word = !strcmp(cls, "cr-drop-on") ? "on" : !strcmp(cls, "cr-drop-above") ? "above" : "below";
+        return [mark isEqualToString:[NSString stringWithFormat:@"%s %ld", word, (long)row]];
+    }
     GtkWidget *rw = _cr_gtk_test_list_row(list_of(t), (int)row);
     return rw && has_class(rw, cls);
 }
 
 static BOOL any_feedback(NSTableView *t) {
+    if ([t isKindOfClass:[NSOutlineView class]]) return [(NSOutlineView *)t _dropMarkDescription] != nil;
     GtkWidget *list = list_of(t);
     if (has_class(list, "cr-drop-table")) return YES;
     for (NSInteger r = 0; r < t.numberOfRows; r++) {

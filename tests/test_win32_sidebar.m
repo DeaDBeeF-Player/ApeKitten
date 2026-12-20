@@ -12,10 +12,6 @@
 
 extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 
-@interface NSOutlineView (CRSidebarTest)
-- (CGFloat)_heightOfRow:(NSInteger)row;
-@end
-
 /* One section "Library" with two items */
 @interface CRSidebarSource : NSObject <NSOutlineViewDataSource, NSOutlineViewDelegate>
 @end
@@ -68,19 +64,20 @@ static void test_source_list(void) {
     [outline expandItem:@"Library"];
     _CRPlatformPumpMainLoop(50);
     ASSERT_EQ(outline.numberOfRows, 3);
-    ASSERT_DOUBLE_EQ([outline _heightOfRow:0], 28, 0.5);
+    ASSERT_DOUBLE_EQ([outline frameOfCellAtColumn:0 row:0].size.height, 28, 0.5);
 
     outline.selectionHighlightStyle = NSTableViewSelectionHighlightStyleSourceList;
     [outline reloadData];
     _CRPlatformPumpMainLoop(50);
-    ASSERT_DOUBLE_EQ([outline _heightOfRow:0], 19, 0.5);
-    ASSERT_DOUBLE_EQ([outline _heightOfRow:1], 28, 0.5);
+    ASSERT_DOUBLE_EQ([outline frameOfCellAtColumn:0 row:0].size.height, 19, 0.5);
+    ASSERT_DOUBLE_EQ([outline frameOfCellAtColumn:0 row:1].size.height, 28, 0.5);
 
-    NSView *heading = [outline viewAtColumn:0 row:0 makeIfNecessary:YES];
-    NSView *item = [outline viewAtColumn:0 row:1 makeIfNecessary:YES];
+    /* the title is small and bold, the items are not */
+    NSTextField *heading = (NSTextField *)[outline viewAtColumn:0 row:0 makeIfNecessary:YES];
+    NSTextField *item = (NSTextField *)[outline viewAtColumn:0 row:1 makeIfNecessary:YES];
     ASSERT_TRUE(heading && item);
-    ASSERT_TRUE([_cr_win32_view([heading _peer]) onSourceListHeading]);
-    ASSERT_TRUE(![_cr_win32_view([item _peer]) onSourceListHeading]);
+    ASSERT_DOUBLE_EQ(heading.font.pointSize, 11, 0.01);
+    ASSERT_TRUE(item.font.pointSize != 11);
     [window close];
 }
 

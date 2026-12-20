@@ -12,6 +12,7 @@
 #ifdef _WIN32
 
 #import "_cr_win32_control.h"
+#import "../_CRTables.h"
 #import "../backend/_crb_theme.h"
 #import "../backend/_crb_text.h"
 #import <objc/runtime.h>
@@ -121,6 +122,7 @@ static CGFloat _cr_label_strength(NSColor *color) {
 BOOL _cr_win32_text_color(_CRWin32Control *peer, BOOL emphasized, CGFloat rgba[4]) {
     NSView *field = _cr_win32_view_nsview(peer);
     NSColor *color = [field isKindOfClass:[NSTextField class]] ? ((NSTextField *)field).textColor : nil;
+    if ([field isKindOfClass:[NSTextField class]] && [(NSTextField *)field _onEmphasizedBackground]) emphasized = YES;
     CGFloat strength = emphasized ? _cr_label_strength(color) : 0;
     if (strength > 0) {
         CRThemeRGB selected = _crb_theme()->accentForeground;

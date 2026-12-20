@@ -202,14 +202,20 @@ static void test_outline_attributed_value(void) {
     win.contentView = ov;
     [win makeKeyAndOrderFront:nil];
     pump(30);
-    GtkWidget *list = _cr_gtk_test_find([ov _gtkWidget], _CR_TEST_LIST_BOX);
-    GtkWidget *l0 = row_label(list, 0);
+    /* (the outline is made of views: the labels are those of its cells) */
+    NSView *c0 = [ov viewAtColumn:0 row:0 makeIfNecessary:NO];
+    NSView *c1 = [ov viewAtColumn:0 row:1 makeIfNecessary:NO];
+    NSView *c2 = [ov viewAtColumn:0 row:2 makeIfNecessary:NO];
+    ASSERT_TRUE(c0 && c1 && c2);
+    GtkWidget *l0 = [c0 _gtkWidget];
     ASSERT_TRUE(l0 != NULL);
     ASSERT_STR_EQ(gtk_label_get_text(GTK_LABEL(l0)), "Section");
-    ASSERT_TRUE(label_weight(l0) >= PANGO_WEIGHT_BOLD);
-    ASSERT_STR_EQ(gtk_label_get_text(GTK_LABEL(row_label(list, 1))), "Leaf");
-    ASSERT_EQ(label_weight(row_label(list, 1)), 0);
-    ASSERT_STR_EQ(gtk_label_get_text(GTK_LABEL(row_label(list, 2))), "7");
+    /* (a field takes the font of the beginning of an attributed string) */
+    ASSERT_TRUE([[(NSTextField *)c0 font].fontName isEqualToString:[NSFont boldSystemFontOfSize:13.0].fontName]);
+    ASSERT_DOUBLE_EQ([(NSTextField *)c0 font].pointSize, 13.0, 0.01);
+    ASSERT_STR_EQ(gtk_label_get_text(GTK_LABEL([c1 _gtkWidget])), "Leaf");
+    ASSERT_TRUE(![[(NSTextField *)c1 font].fontName isEqualToString:[NSFont boldSystemFontOfSize:13.0].fontName]);
+    ASSERT_STR_EQ(gtk_label_get_text(GTK_LABEL([c2 _gtkWidget])), "7");
 }
 
 void run_table_attributed_tests(void) {

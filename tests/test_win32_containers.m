@@ -367,7 +367,11 @@ static NSTableView *new_table(CRTableOwner *owner, NSWindow *window, NSScrollVie
 /* The middle of a row, in window points */
 static NSPoint row_middle(NSTableView *table, int row) {
     NSRect frame = peer_frame(peer_of(table)), r = NSZeroRect;
-    _crb_table_row_frame([table _peer], row, &r);
+    if ([table isKindOfClass:[NSOutlineView class]]) {
+        r = [table frameOfCellAtColumn:0 row:row]; /* (the outline is made of views) */
+    } else {
+        _crb_table_row_frame([table _peer], row, &r);
+    }
     return NSMakePoint(frame.origin.x + 30, frame.origin.y + r.origin.y + r.size.height / 2);
 }
 

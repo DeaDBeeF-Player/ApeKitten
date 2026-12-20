@@ -1,0 +1,170 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * What a view draws, as pixels, for the tests which check that the text, the arrows and the selection are on the
+ * screen and not only in the model: the view (with the views in it) is rendered into an image, on Windows through the
+ * painting of the peers, on GTK through the widget's snapshot. Not for macOS (the tests which use it run on the two
+ * backends).
+ */
+#ifndef APEKITTEN_TEST_RENDER_VIEW_H
+#define APEKITTEN_TEST_RENDER_VIEW_H
+
+#import <Cocoa/Cocoa.h>
+#include <stdlib.h>
+#ifdef _WIN32
+#import "../ApeKitten/AppKit/win32/_cr_win32_control.h"
+#undef interface
+#else
+#include "gtk_test_helpers.h"
+#include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
+#endif
+
+/* The pixels as 0xRRGGBB, the first row at the top */
+typedef struct {
+    int width, height;
+    unsigned *pixels;
+} CRRender;
+
+static inline unsigned render_pixel(CRRender r, int x, int y) {
+    if (x < 0 || y < 0 || x >= r.width || y >= r.height) return 0;
+    return r.pixels[(size_t)y * (size_t)r.width + (size_t)x];
+}
+
+static inline void render_free(CRRender r) {
+    free(r.pixels);
+}
+
+#ifdef _WIN32
+
+/* A view and what is in it (the content of a scroll view as scrolled) */
+static inline CRRender render_view(NSView *view) {
+    CRRender r = { 0, 0, NULL };
+    _CRWin32View *peer = _cr_win32_view([view _peer]);
+    if (!peer) return r;
+    r.width = peer->width;
+    r.height = peer->height;
+    if (r.width <= 0 || r.height <= 0) return r;
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    unsigned *buffer = calloc((size_t)r.width * (size_t)r.height, 4);
+    CGContextRef context = CGBitmapContextCreate(buffer, (size_t)r.width, (size_t)r.height, 8, (size_t)r.width * 4,
+                                                 space, kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+    CGColorSpaceRelease(space);
+    /* white behind the view, as the window is */
+    CGContextSetRGBFillColor(context, 1, 1, 1, 1);
+    CGContextFillRect(context, CGRectMake(0, 0, r.width, r.height));
+    /* the peers paint with the origin at the top left */
+    CGContextTranslateCTM(context, 0, r.height);
+    CGContextScaleCTM(context, 1, -1);
+    CGContextTranslateCTM(context, -peer->x, -peer->y);
+    _cr_win32_view_paint(peer, context, NSMakeRect(peer->x, peer->y, r.width, r.height));
+    CGContextRelease(context);
+    for (size_t i = 0; i < (size_t)r.width * (size_t)r.height; i++) buffer[i] &= 0xffffff;
+    r.pixels = buffer;
+    return r;
+}
+
+#else
+
+static inline CRRender render_view(NSView *view) {
+    CRRender r = { 0, 0, NULL };
+    GtkWidget *w = [view _gtkWidget];
+    if (!w) return r;
+    _cr_gtk_test_size(w, &r.width, &r.height);
+    if (r.width <= 0 || r.height <= 0) return r;
+    cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, r.width, r.height);
+    cairo_t *cr = cairo_create(surface);
+    cairo_set_source_rgb(cr, 1, 1, 1);
+    cairo_paint(cr);
+#if CR_GTK == 3
+    gtk_widget_draw(w, cr);
+#else
+    GdkPaintable *paintable = gtk_widget_paintable_new(w);
+    GtkSnapshot *snapshot = gtk_snapshot_new();
+    gdk_paintable_snapshot(paintable, snapshot, r.width, r.height);
+    GskRenderNode *node = gtk_snapshot_free_to_node(snapshot);
+    if (node) {
+        gsk_render_node_draw(node, cr);
+        gsk_render_node_unref(node);
+    }
+    g_object_unref(paintable);
+#endif
+    cairo_destroy(cr);
+    cairo_surface_flush(surface);
+    r.pixels = calloc((size_t)r.width * (size_t)r.height, sizeof(unsigned));
+    const unsigned char *data = cairo_image_surface_get_data(surface);
+    int stride = cairo_image_surface_get_stride(surface);
+    for (int y = 0; y < r.height; y++) {
+        for (int x = 0; x < r.width; x++) {
+            r.pixels[(size_t)y * (size_t)r.width + (size_t)x] = *(const unsigned *)(data + y * stride + x * 4) & 0xffffff;
+        }
+    }
+    cairo_surface_destroy(surface);
+    return r;
+}
+
+#endif
+
+/* The rectangle of pixels in the render of `root` which `rect` of `view` covers */
+static inline NSRect render_rect_of(NSView *root, NSView *view, NSRect rect) {
+    NSRect inRoot = [view convertRect:rect toView:root];
+    CGFloat top = root.isFlipped ? inRoot.origin.y : root.bounds.size.height - NSMaxY(inRoot);
+    return NSMakeRect(inRoot.origin.x, top, inRoot.size.width, inRoot.size.height);
+}
+
+static inline int render_colour_distance(unsigned a, unsigned b) {
+    return abs((int)((a >> 16) & 255) - (int)((b >> 16) & 255)) + abs((int)((a >> 8) & 255) - (int)((b >> 8) & 255)) +
+           abs((int)(a & 255) - (int)(b & 255));
+}
+
+/* How many pixels of the rectangle differ from the colour of its first pixel by more than a little: ink on a
+   background */
+static inline int render_ink(CRRender r, NSRect rect) {
+    int x0 = (int)rect.origin.x, y0 = (int)rect.origin.y, x1 = (int)NSMaxX(rect), y1 = (int)NSMaxY(rect);
+    unsigned background = render_pixel(r, x0, y0);
+    int count = 0;
+    for (int y = y0; y < y1; y++) {
+        for (int x = x0; x < x1; x++) {
+            if (render_colour_distance(render_pixel(r, x, y), background) > 90) count++;
+        }
+    }
+    return count;
+}
+
+/* The pixel of the rectangle which is the furthest from the colour of its first pixel (the colour of the text) */
+static inline unsigned render_strongest_ink(CRRender r, NSRect rect) {
+    int x0 = (int)rect.origin.x, y0 = (int)rect.origin.y, x1 = (int)NSMaxX(rect), y1 = (int)NSMaxY(rect);
+    unsigned background = render_pixel(r, x0, y0), best = background;
+    int bestDistance = 0;
+    for (int y = y0; y < y1; y++) {
+        for (int x = x0; x < x1; x++) {
+            unsigned p = render_pixel(r, x, y);
+            int d = render_colour_distance(p, background);
+            if (d > bestDistance) {
+                bestDistance = d;
+                best = p;
+            }
+        }
+    }
+    return best;
+}
+
+static inline double render_luminance(unsigned p) {
+    return (0.299 * ((p >> 16) & 255) + 0.587 * ((p >> 8) & 255) + 0.114 * (p & 255)) / 255.0;
+}
+
+/* The leftmost x of such ink, or -1 */
+static inline int render_first_ink_x(CRRender r, NSRect rect) {
+    int x0 = (int)rect.origin.x, y0 = (int)rect.origin.y, x1 = (int)NSMaxX(rect), y1 = (int)NSMaxY(rect);
+    unsigned background = render_pixel(r, x0, y0);
+    for (int x = x0; x < x1; x++) {
+        for (int y = y0; y < y1; y++) {
+            if (render_colour_distance(render_pixel(r, x, y), background) > 90) return x;
+        }
+    }
+    return -1;
+}
+
+#endif /* APEKITTEN_TEST_RENDER_VIEW_H */

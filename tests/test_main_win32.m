@@ -108,6 +108,7 @@ extern void run_win32_cell_editing_tests(void);
 extern void run_view_order_tests(void);
 extern void run_stack_layout_tests(void);
 extern void run_table_layout_tests(void);
+extern void run_outline_view_tests(void);
 extern void run_view_layout_tests(void);
 extern void run_app_modal_tests(void);
 extern void run_url_session_tests(void);
@@ -125,50 +126,90 @@ extern void run_win32_sidebar_tests(void);
 extern void run_win32_combo_box_tests(void);
 extern void run_win32_toolbar_tests(void);
 
-int main(void) {
+const char *g_tests_only = NULL; /* --only=a,b, see test_harness.h */
+
+/* The suites, in the order of a full run; --suite=a,b runs the named ones ("runtime" for run_runtime_tests) */
+typedef struct {
+    const char *name;
+    void (*run)(void);
+} TestSuite;
+
+#define SUITE(name) { #name, run_##name##_tests }
+static const TestSuite g_suites[] = {
+    SUITE(runtime), SUITE(runtime_thread), SUITE(ref_table), SUITE(arc), SUITE(msgsendsuper), SUITE(dispatch),
+    SUITE(foundation), SUITE(url_session), SUITE(win32_file), SUITE(recycle), SUITE(win32_drawing),
+    SUITE(image_drawing), SUITE(affine_transform), SUITE(bitmap_context), SUITE(win32_window), SUITE(key_events),
+    SUITE(win32_control), SUITE(win32_container), SUITE(win32_tabs_text), SUITE(win32_popover),
+    SUITE(win32_cell_editing), SUITE(view_order), SUITE(stack_layout), SUITE(table_layout), SUITE(outline_view), SUITE(view_layout),
+    SUITE(app_modal), SUITE(about_rtf), SUITE(win32_about), SUITE(win32_action), SUITE(win32_dnd),
+    SUITE(win32_appearance), SUITE(win32_workspace), SUITE(win32_sidebar), SUITE(win32_combo_box),
+    SUITE(win32_toolbar), SUITE(win32_sample), SUITE(win32_dll),
+};
+#define SUITE_COUNT (sizeof(g_suites) / sizeof(g_suites[0]))
+
+/* The index of the suite named by the first `length` characters of `name`, or -1 */
+static int find_suite(const char *name, size_t length) {
+    for (size_t i = 0; i < SUITE_COUNT; i++) {
+        if (strlen(g_suites[i].name) == length && strncmp(g_suites[i].name, name, length) == 0) return (int)i;
+    }
+    return -1;
+}
+
+static void print_suite_names(FILE *out) {
+    fprintf(out, "suites:");
+    for (size_t i = 0; i < SUITE_COUNT; i++) fprintf(out, " %s", g_suites[i].name);
+    fprintf(out, "\n");
+}
+
+int main(int argc, char **argv) {
     /* every line at once, so that the output of a crash is complete */
     setvbuf(stdout, NULL, _IONBF, 0);
+    /* --suite=a,b runs the named suites only, --only=a,b the tests whose name contains one of the substrings */
+    const char *suites = NULL;
+    for (int i = 1; i < argc; i++) {
+        if (strncmp(argv[i], "--suite=", 8) == 0) {
+            suites = argv[i] + 8;
+        } else if (strncmp(argv[i], "--only=", 7) == 0) {
+            g_tests_only = argv[i] + 7;
+        } else {
+            fprintf(stderr, "usage: %s [--suite=name,...] [--only=substring,...]\n", argv[0]);
+            print_suite_names(stderr);
+            return 2;
+        }
+    }
+    char selected[SUITE_COUNT] = {0};
+    if (suites) {
+        for (const char *p = suites; *p;) {
+            size_t length = strcspn(p, ",");
+            if (length > 0) {
+                int index = find_suite(p, length);
+                if (index < 0) {
+                    fprintf(stderr, "unknown test suite '%.*s'\n", (int)length, p);
+                    print_suite_names(stderr);
+                    return 2;
+                }
+                selected[index] = 1;
+            }
+            p += length + (p[length] == ',');
+        }
+    }
+    if (g_tests_only && !g_tests_only[strspn(g_tests_only, ",")]) {
+        fprintf(stderr, "--only names no test\n");
+        return 2;
+    }
     guard_against_crashes();
     cr_test_use_us_layout(); /* whatever the computer's keyboard layout is */
     @autoreleasepool {
-        run_runtime_tests();
-        run_runtime_thread_tests();
-        run_ref_table_tests();
-        run_arc_tests();
-        run_msgsendsuper_tests();
-        run_dispatch_tests();
-        run_foundation_tests();
-        run_url_session_tests();
-        run_win32_file_tests();
-        run_recycle_tests();
-        run_win32_drawing_tests();
-        run_image_drawing_tests();
-        run_affine_transform_tests();
-        run_bitmap_context_tests();
-        run_win32_window_tests();
-        run_key_events_tests();
-        run_win32_control_tests();
-        run_win32_container_tests();
-        run_win32_tabs_text_tests();
-        run_win32_popover_tests();
-        run_win32_cell_editing_tests();
-        run_view_order_tests();
-        run_stack_layout_tests();
-        run_table_layout_tests();
-        run_view_layout_tests();
-        run_app_modal_tests();
-        run_about_rtf_tests();
-        run_win32_about_tests();
-        run_win32_action_tests();
-        run_win32_dnd_tests();
-        run_win32_appearance_tests();
-        run_win32_workspace_tests();
-        run_win32_sidebar_tests();
-        run_win32_combo_box_tests();
-        run_win32_toolbar_tests();
-        run_win32_sample_tests();
-        run_win32_dll_tests();
+        for (size_t i = 0; i < SUITE_COUNT; i++) {
+            if (!suites || selected[i]) g_suites[i].run();
+        }
     }
-    printf("\nSummary: %d/%d tests passed\n", g_tests_run - g_tests_failed, g_tests_run);
+    int scoped = suites || g_tests_only;
+    printf("\nSummary: %d/%d tests passed%s\n", g_tests_run - g_tests_failed, g_tests_run,
+           scoped ? ", scoped (a partial run, not the whole suite)" : "");
+    if (g_tests_only && g_tests_run == 0 && g_tests_skipped == 0) {
+        fprintf(stderr, "no test name contains any of '%s'\n", g_tests_only);
+        return 2;
+    }
     return g_tests_failed == 0 ? 0 : 1;
 }

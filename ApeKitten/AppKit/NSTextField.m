@@ -27,7 +27,17 @@ BOOL _CRIsEditAction(SEL action) {
     return NO;
 }
 
-@implementation NSTextField
+@implementation NSTextField {
+    BOOL _onEmphasizedBackground;
+}
+
+- (BOOL)_onEmphasizedBackground { return _onEmphasizedBackground; }
+
+- (void)_setOnEmphasizedBackground:(BOOL)on {
+    if (on == _onEmphasizedBackground) return;
+    _onEmphasizedBackground = on;
+    [self setNeedsDisplay:YES];
+}
 
 + (instancetype)labelWithString:(NSString *)stringValue {
     return [[self alloc] _initAsLabelWithString:stringValue];

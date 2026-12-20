@@ -63,8 +63,7 @@ static BOOL _cr_table_has_focus(_CRWin32View *table) {
     __unsafe_unretained _CRWin32Table *table;
     NSInteger index;
     NSView *kept; /* the row view */
-    CGFloat indent;
-    BOOL group, expandable, expanded, outline;
+    BOOL group;
 }
 @end
 
@@ -83,7 +82,7 @@ static BOOL _cr_table_has_focus(_CRWin32View *table) {
     NSUInteger columnCount;
     CRTableGeometry geometry;
     NSMutableIndexSet *selection;
-    BOOL multiple, striped, outline, sourceList;
+    BOOL multiple, striped, sourceList;
     NSInteger cursor; /* the row the keys move from */
     /* a press on a row of a selection of several, which selects that row alone when it is let go without a drag */
     NSInteger deferredRow;
@@ -96,10 +95,6 @@ static BOOL _cr_table_has_focus(_CRWin32View *table) {
 @end
 
 @implementation _CRWin32Row
-
-- (int)arrowLeft {
-    return (int)indent;
-}
 
 - (void)layoutNativeChildren {
     for (_CRWin32View *child in children) {
@@ -139,41 +134,6 @@ static BOOL _cr_table_has_focus(_CRWin32View *table) {
     } else if (!sidebar && table->striped && (index & 1)) {
         CGContextSetRGBFillColor(c, fg.r, fg.g, fg.b, 0.04);
         CGContextFillRect(c, CGRectMake(0, 0, width, height));
-    }
-    if (outline && expandable && !group && sidebar) {
-        /* a chevron, pointing right or down */
-        CGFloat left = [self arrowLeft], middle = height / 2.0;
-        CRThemeRGB arrow = [self onEmphasizedSelection] ? theme->accentForeground : fg;
-        CGContextSetRGBStrokeColor(c, arrow.r, arrow.g, arrow.b, [self onEmphasizedSelection] ? 1.0 : 0.6);
-        CGContextSetLineWidth(c, 1.5);
-        CGContextBeginPath(c);
-        if (expanded) {
-            CGContextMoveToPoint(c, left, middle - 2);
-            CGContextAddLineToPoint(c, left + 4, middle + 2);
-            CGContextAddLineToPoint(c, left + 8, middle - 2);
-        } else {
-            CGContextMoveToPoint(c, left + 2, middle - 4);
-            CGContextAddLineToPoint(c, left + 6, middle);
-            CGContextAddLineToPoint(c, left + 2, middle + 4);
-        }
-        CGContextStrokePath(c);
-    } else if (outline && expandable && !group) {
-        /* the disclosure triangle */
-        CGFloat left = [self arrowLeft], middle = height / 2.0;
-        CRThemeRGB arrow = [self onEmphasizedSelection] ? theme->accentForeground : fg;
-        CGContextSetRGBFillColor(c, arrow.r, arrow.g, arrow.b, 0.6);
-        CGContextBeginPath(c);
-        if (expanded) {
-            CGContextMoveToPoint(c, left, middle - 2);
-            CGContextAddLineToPoint(c, left + 8, middle - 2);
-            CGContextAddLineToPoint(c, left + 4, middle + 3);
-        } else {
-            CGContextMoveToPoint(c, left + 2, middle - 4);
-            CGContextAddLineToPoint(c, left + 7, middle);
-            CGContextAddLineToPoint(c, left + 2, middle + 4);
-        }
-        CGContextClosePath(c);
-        CGContextFillPath(c);
     }
 }
 
@@ -346,11 +306,6 @@ static BOOL _cr_table_has_focus(_CRWin32View *table) {
     if (index < 0) return;
     _CRWin32Row *row = rows[(NSUInteger)index];
     BOOL wasSelected = _cr_win32_table_only_selected(row);
-    if (outline && row->expandable && !row->group && button == CRButtonPrimary && px >= [row arrowLeft] - 4 &&
-        px < [row arrowLeft] + CR_TABLE_ARROW_WIDTH + 2) {
-        [tv _peerDisclosureClickedForRow:index];
-        return;
-    }
     BOOL unmodified = !(flags & (NSEventModifierFlagShift | NSEventModifierFlagControl));
     pressedRow = button == CRButtonPrimary;
     /* as AppKit: pressing on one of several selected rows leaves them selected, so that they can all be dragged */
@@ -516,10 +471,9 @@ void _cr_win32_tables_update_styles(_CRWin32View *root) {
 
 /* --- Life --- */
 
-CRViewPeer _crb_table_create(void *table, BOOL outline) {
+CRViewPeer _crb_table_create(void *table) {
     _CRWin32Table *t = [[_CRWin32Table alloc] init];
     t->view = table;
-    t->outline = outline;
     t->header = [[_CRWin32Header alloc] init];
     t->header->table = t;
     t->header->fontSize = 12;
@@ -608,11 +562,7 @@ void _crb_table_add_rows(CRViewPeer peer, NSInteger count) {
         _CRWin32Row *row = [[_CRWin32Row alloc] init];
         row->table = t;
         row->index = r;
-        row->outline = t->outline;
-        row->indent = model.indent;
         row->group = model.group;
-        row->expandable = model.expandable;
-        row->expanded = model.expanded;
         row->height = (int)model.height;
         row->kept = model.view;
         CRViewPeer view = [model.view _peer];

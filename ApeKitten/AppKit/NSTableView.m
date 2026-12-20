@@ -114,6 +114,9 @@ static void _cr_tell_background_style(NSView *view, NSBackgroundStyle style) {
         [(NSTableCellView *)view setBackgroundStyle:style];
     }
     if (control) ((NSControl *)view).cell.backgroundStyle = style;
+    if ([view isKindOfClass:[NSTextField class]]) {
+        [(NSTextField *)view _setOnEmphasizedBackground:style == NSBackgroundStyleEmphasized];
+    }
     for (NSView *subview in [view.subviews copy]) _cr_tell_background_style(subview, style);
 }
 
@@ -130,16 +133,41 @@ static void _cr_tell_background_style(NSView *view, NSBackgroundStyle style) {
     return self.selected && self.emphasized ? NSBackgroundStyleEmphasized : NSBackgroundStyleNormal;
 }
 
-- (void)_crSetSelected:(BOOL)selected emphasized:(BOOL)emphasized {
-    self.selected = selected;
-    self.emphasized = emphasized;
+/* The cells hear of the style which the selection gives their background, as in AppKit, when it changes */
+- (void)_tellCellsTheStyle {
     NSBackgroundStyle style = self.interiorBackgroundStyle;
     if (_styleTold && style == _toldStyle) return;
     _styleTold = YES;
     _toldStyle = style;
-    for (NSView *cell in [_cells copy]) {
-        if (cell->_superview == self) _cr_tell_background_style(cell, style);
+    if (_cells) {
+        for (NSView *cell in [_cells copy]) {
+            if (cell->_superview == self) _cr_tell_background_style(cell, style);
+        }
+    } else {
+        for (NSView *cell in [self.subviews copy]) _cr_tell_background_style(cell, style);
     }
+}
+
+- (void)setSelected:(BOOL)selected {
+    _selected = selected;
+    [self _tellCellsTheStyle];
+}
+
+- (void)setEmphasized:(BOOL)emphasized {
+    _emphasized = emphasized;
+    [self _tellCellsTheStyle];
+}
+
+/* A view which comes into the row hears of the style at once */
+- (void)didAddSubview:(NSView *)subview {
+    if (!_cells) { /* (the cells of the old table are told with the row's) */
+        _cr_tell_background_style(subview, self.interiorBackgroundStyle);
+    }
+}
+
+- (void)_crSetSelected:(BOOL)selected emphasized:(BOOL)emphasized {
+    self.selected = selected;
+    self.emphasized = emphasized;
 }
 
 - (void)_addCell:(NSView *)cell column:(NSUInteger)column {
@@ -163,7 +191,14 @@ static void _cr_tell_background_style(NSView *view, NSBackgroundStyle style) {
     (void)W;
     (void)H;
     NSTableView *table = _table;
-    if (!table) return;
+    if (!table) { /* a row of the outline: its cells have frames of their own, which the row places */
+        for (NSView *cell in _subviews) {
+            NSRect frame = cell->_designFrame;
+            [cell _allocateInParentX:(int)lround(frame.origin.x) y:(int)lround(frame.origin.y)
+                               width:(int)lround(frame.size.width) height:(int)lround(frame.size.height)];
+        }
+        return;
+    }
     for (NSUInteger i = 0; i < _cells.count; i++) {
         NSView *cell = _cells[i];
         NSUInteger column = _cellColumns[i].unsignedIntegerValue;
@@ -198,7 +233,10 @@ static NSFont *_cr_cell_value_font(id val) {
 @synthesize rowHeight = _rowHeight;
 
 - (CRViewPeer)_createPeer {
-    return _crb_table_create((__bridge void *)self, [self isKindOfClass:[NSOutlineView class]]);
+    /* The outline (NSOutlineView.m) is an ordinary view which draws its rows and keeps views for those which show; the
+       table will be too (N179), and this is then the one place which goes */
+    if ([self isKindOfClass:[NSOutlineView class]]) return [super _createPeer];
+    return _crb_table_create((__bridge void *)self);
 }
 
 /* As in AppKit, rows count from the top: points converted to the table have their origin there, which is what
@@ -336,21 +374,7 @@ static NSFont *_cr_cell_value_font(id val) {
     return width;
 }
 
-- (CGFloat)_arrowLeftForRow:(NSInteger)r {
-    (void)r;
-    CGFloat left, right, vertical;
-    [self _getMarginsLeft:&left right:&right vertical:&vertical];
-    return left;
-}
-
-- (CGFloat)_indentOfColumn:(NSUInteger)column row:(NSInteger)r {
-    (void)column;
-    (void)r;
-    return 0; /* the outline indents its column */
-}
-
 - (NSRect)_cellFrameForColumn:(NSUInteger)column row:(NSInteger)r {
-    CGFloat indent = [self _indentOfColumn:column row:r];
     CGFloat width;
     if (column < _columns.count) {
         width = _columns[column].width;
@@ -359,8 +383,8 @@ static NSFont *_cr_cell_value_font(id val) {
         [self _getMarginsLeft:&left right:&right vertical:&vertical];
         width = MAX(_visibleWidth, [self _columnsWidth]) - left - right; /* a table without columns */
     }
-    return NSMakeRect([self _xOfColumn:column] + indent, floor(_intercellSpacing.height / 2.0),
-                      MAX(width - indent, 0.0), [self _heightOfRow:r]);
+    return NSMakeRect([self _xOfColumn:column], floor(_intercellSpacing.height / 2.0), MAX(width, 0.0),
+                      [self _heightOfRow:r]);
 }
 
 - (NSRect)frameOfCellAtColumn:(NSInteger)column row:(NSInteger)row {
@@ -931,10 +955,6 @@ static NSTextField *_cr_editing_field(NSView *view) {
         IMP imp = class_getMethodImplementation(object_getClass(target), act);
         if (imp) ((void (*)(id, SEL, id))(void *)imp)(target, act, self);
     }
-}
-
-- (void)_peerDisclosureClickedForRow:(NSInteger)row {
-    (void)row; /* an outline's */
 }
 
 - (void)reloadDataForRowIndexes:(NSIndexSet *)rowIndexes columnIndexes:(NSIndexSet *)columnIndexes {

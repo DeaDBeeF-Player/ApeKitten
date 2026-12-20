@@ -49,8 +49,18 @@
 - (BOOL)outlineView:(NSOutlineView *)outlineView isGroupItem:(id)item;
 @end
 
+/* Whether the text field sits in a row whose background is the selection's emphasized colour: the row tells its fields
+   (the style which AppKit gives the cell), and the field then shows the selection's text colour where it has a
+   label's colour */
+@interface NSTextField (CRRowStyle)
+- (BOOL)_onEmphasizedBackground;
+- (void)_setOnEmphasizedBackground:(BOOL)on;
+@end
+
 @interface NSTableView (CRTableRows)
 - (NSIndexSet *)_takePendingSelectionAndCancelScheduledReload;
+/* The reload which the data source or the delegate being set has scheduled, done now */
+- (void)_deferredReload;
 - (void)_clearRows;
 - (void)_rebuildHeader;
 - (void)_columnLayoutChanged;
@@ -67,10 +77,11 @@
 - (NSInteger)_effectiveStyle;
 /* A cell's frame in its row view */
 - (NSRect)_cellFrameForColumn:(NSUInteger)column row:(NSInteger)r;
-/* Where the disclosure arrow of an outline row goes, and what the cell of the outline column gives up for it */
-- (CGFloat)_arrowLeftForRow:(NSInteger)r;
-- (CGFloat)_indentOfColumn:(NSUInteger)column row:(NSInteger)r;
 - (void)_layoutRows;
+/* The margins of the columns and above and below the rows, the x of a column's cells, and the width of all columns */
+- (void)_getMarginsLeft:(CGFloat *)left right:(CGFloat *)right vertical:(CGFloat *)vertical;
+- (CGFloat)_xOfColumn:(NSUInteger)column;
+- (CGFloat)_columnsWidth;
 /* The cell of a table without views which shows a text */
 - (NSView *)_newTextCell:(NSString *)text font:(NSFont *)font;
 @end
@@ -124,8 +135,6 @@
 - (void)_peerApplyClickSelection:(NSIndexSet *)rows;
 /* A double click or Return on a row */
 - (void)_peerRowActivated;
-/* Outline: the disclosure arrow of a row */
-- (void)_peerDisclosureClickedForRow:(NSInteger)row;
 /* The width the table can be seen in: the scroll view's, else its own */
 - (void)_peerVisibleWidthChanged:(CGFloat)width;
 @end
