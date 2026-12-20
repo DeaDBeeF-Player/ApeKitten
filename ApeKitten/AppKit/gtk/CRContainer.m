@@ -7,6 +7,7 @@
    what the split view asks of widgets, and the tab view (GtkNotebook) */
 
 #import "_cr_internal_gtk.h"
+#import "../backend/_crb_container.h"
 
 void _crb_view_set_expands(CRViewPeer peer) {
     gtk_widget_set_hexpand((GtkWidget *)peer, TRUE);

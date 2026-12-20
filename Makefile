@@ -154,6 +154,7 @@ CORE_OBJS := \
 	$(BUILD_DIR)/NSTextView.o \
 	$(BUILD_DIR)/NSPopover.o \
 	$(BUILD_DIR)/NSViewExtras.o \
+	$(BUILD_DIR)/NSViewAppearance.o \
 	$(BUILD_DIR)/CRContainer.o \
 	$(BUILD_DIR)/CRSegmented.o \
 	$(BUILD_DIR)/CRTextView.o \
@@ -479,6 +480,9 @@ $(BUILD_DIR)/CRText.o: ApeKitten/AppKit/gtk/CRText.m | $(BUILD_DIR)
 
 # The shared view code, no GTK flags
 $(BUILD_DIR)/NSView.o: ApeKitten/AppKit/NSView.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSViewAppearance.o: ApeKitten/AppKit/NSViewAppearance.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
 # The GTK side of it, the same file for both versions
