@@ -99,6 +99,31 @@
     return (int)((above > 0 ? above : 0) + ascent + 0.5);
 }
 
+/* How much of the selection's text colour a semantic label colour keeps on an emphasized row (nil: a label's);
+   0: not one of them, the colour stays */
+static CGFloat _cr_label_strength(NSColor *color) {
+    if (!color || color == NSColor.labelColor) return 1.0;
+    if (color == NSColor.secondaryLabelColor) return 0.85;
+    if (color == NSColor.tertiaryLabelColor) return 0.65;
+    if (color == NSColor.quaternaryLabelColor) return 0.5;
+    return 0;
+}
+
+BOOL _cr_win32_text_color(_CRWin32Control *peer, BOOL emphasized, CGFloat rgba[4]) {
+    NSView *field = _cr_win32_view_nsview(peer);
+    NSColor *color = [field isKindOfClass:[NSTextField class]] ? ((NSTextField *)field).textColor : nil;
+    CGFloat strength = emphasized ? _cr_label_strength(color) : 0;
+    if (strength > 0) {
+        CRThemeRGB selected = _crb_theme()->accentForeground;
+        rgba[0] = selected.r, rgba[1] = selected.g, rgba[2] = selected.b, rgba[3] = strength;
+    } else if (color) {
+        [color getRed:&rgba[0] green:&rgba[1] blue:&rgba[2] alpha:&rgba[3]];
+    } else {
+        return NO;
+    }
+    return YES;
+}
+
 static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *string, NSTextAlignment alignment,
                            CGFloat width, CGFloat height) {
     if (!string.length) return;
@@ -107,8 +132,10 @@ static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *stri
     CRTextLayoutRef layout = _crb_text_create(c, string, _cr_win32_font_family(peer), peer->fontSize, peer->fontBold,
                                               a, width);
     NSSize size = _crb_text_size(layout);
-    CRThemeRGB fg = [peer onEmphasizedSelection] ? _crb_theme()->accentForeground : _crb_theme()->windowForeground;
-    CGFloat rgba[4] = { fg.r, fg.g, fg.b, peer->enabled ? 1.0 : 0.45 };
+    CRThemeRGB fg = _crb_theme()->windowForeground;
+    CGFloat rgba[4] = { fg.r, fg.g, fg.b, 1.0 };
+    _cr_win32_text_color(peer, [peer onEmphasizedSelection], rgba);
+    if (!peer->enabled) rgba[3] *= 0.45;
     CGContextSaveGState(c);
     CGFloat above = floor((height - size.height) / 2);
     CGContextTranslateCTM(c, 0, above > 0 ? above : 0);

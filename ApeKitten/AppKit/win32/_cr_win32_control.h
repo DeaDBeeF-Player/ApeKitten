@@ -47,6 +47,12 @@
 - (void)paintFace:(CGContextRef)context width:(CGFloat)width height:(CGFloat)height state:(UINT)state;
 @end
 
+/* --- CRTextField.m --- */
+
+/* The colour of the text of a text field's peer, on an emphasized selected row or elsewhere. NO, rgba untouched: the
+   field has none of its own and is on no emphasized row, so the theme's colour of the place is the one. */
+BOOL _cr_win32_text_color(_CRWin32Control *peer, BOOL emphasized, CGFloat rgba[4]);
+
 /* --- CRNative.m --- */
 
 /* Makes the native control of a peer */

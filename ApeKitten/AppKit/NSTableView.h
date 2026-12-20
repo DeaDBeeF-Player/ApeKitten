@@ -50,6 +50,8 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
 @interface NSTableCellView : NSView
 @property (nullable, nonatomic, strong) NSTextField *textField;
 @property (nullable, nonatomic, strong) NSImageView *imageView;
+/* Set by the row of the table (now by the Win32 backend only) */
+@property (nonatomic, assign) NSBackgroundStyle backgroundStyle;
 @end
 
 @interface NSTableHeaderView : NSView

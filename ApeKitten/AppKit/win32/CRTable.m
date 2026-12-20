@@ -344,6 +344,23 @@ static _CRWin32Row *_cr_row(CRViewPeer peer, NSInteger row) {
     return t && row >= 0 && (NSUInteger)row < t->rows.count ? t->rows[(NSUInteger)row] : nil;
 }
 
+/* --- The background styles of the cells --- */
+
+/* (as -onEmphasizedSelection says, for every row) */
+static void _cr_table_update_styles(_CRWin32Table *t) {
+    _CRWin32Window *w = _cr_win32_view_window(t);
+    BOOL emphasized = w && w->active && w->focus == t;
+    for (_CRWin32Row *row in [t->rows copy]) {
+        [(NSTableRowView *)row->kept _crSetSelected:[t->selection containsIndex:(NSUInteger)row->index]
+                                         emphasized:emphasized];
+    }
+}
+
+void _cr_win32_tables_update_styles(_CRWin32View *root) {
+    if ([root isKindOfClass:[_CRWin32Table class]]) _cr_table_update_styles((_CRWin32Table *)root);
+    for (_CRWin32View *child in [root->children copy]) _cr_win32_tables_update_styles(child);
+}
+
 /* --- Life --- */
 
 CRViewPeer _crb_table_create(void *table, BOOL outline) {
@@ -459,7 +476,10 @@ void _crb_table_add_rows(CRViewPeer peer, NSInteger count) {
         [t->rows addObject:row];
         [t->children insertObject:row atIndex:t->children.count - 1];
     }
-    if (t) _cr_win32_schedule_layout(t);
+    if (t) {
+        _cr_table_update_styles(t);
+        _cr_win32_schedule_layout(t);
+    }
 }
 
 NSInteger _crb_table_row_count(CRViewPeer peer) {
@@ -534,6 +554,7 @@ NSIndexSet *_crb_table_selected_rows(CRViewPeer peer) {
 
 static void _cr_selection_changed(_CRWin32Table *t) {
     NSTableView *tv = [t tableView]; /* kept while the program is told */
+    _cr_table_update_styles(t);
     [t redraw];
     [tv _peerSelectionChanged];
 }

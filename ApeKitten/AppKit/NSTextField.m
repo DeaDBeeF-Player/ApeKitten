@@ -324,6 +324,12 @@ BOOL _CRIsEditAction(SEL action) {
 - (void)setSelectable:(BOOL)selectable { _selectable = selectable; [self _updateEntryLook]; }
 - (void)setDrawsBackground:(BOOL)drawsBackground { _drawsBackground = drawsBackground; [self _updateEntryLook]; }
 
+/* (the Win32 backend reads it when it paints; the GTK ones do not show it yet) */
+- (void)setTextColor:(NSColor *)textColor {
+    _textColor = textColor;
+    [self setNeedsDisplay:YES];
+}
+
 - (void)setAlignment:(NSTextAlignment)alignment {
     [super setAlignment:alignment];
     if (!_peer) return;

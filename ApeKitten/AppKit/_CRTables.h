@@ -79,8 +79,13 @@
     NSInteger _row;
     NSMutableArray<NSView *> *_cells;
     NSMutableArray<NSNumber *> *_cellColumns; /* of each cell */
+    BOOL _styleTold;                           /* the cells have heard of a background style */
+    NSBackgroundStyle _toldStyle;
 }
 - (void)_addCell:(NSView *)cell column:(NSUInteger)column;
+/* The backend's: the row is selected, and the selection is the emphasized one (the table has the focus, in the key
+   window). Tells the cells their background style when it is another than before. */
+- (void)_crSetSelected:(BOOL)selected emphasized:(BOOL)emphasized;
 @end
 
 /* Drag and drop of a table or an outline (see "Drag and drop" in NSTableView.m). The outline overrides the hooks which

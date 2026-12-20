@@ -219,6 +219,7 @@ void _cr_win32_window_set_focus(_CRWin32Window *w, _CRWin32View *v) {
     if (window && !_CRWindowIsChangingFirstResponder(window)) {
         _CRWindowFocusChanged(window, (__bridge CRViewPeer)v);
     }
+    if (w->root) _cr_win32_tables_update_styles(w->root);
     if (w->hwnd) InvalidateRect(w->hwnd, NULL, FALSE);
 }
 
@@ -305,6 +306,7 @@ static LRESULT CALLBACK _cr_window_proc(HWND hwnd, UINT message, WPARAM wparam, 
             return 0;
         case WM_ACTIVATE:
             w->active = LOWORD(wparam) != WA_INACTIVE;
+            if (window && w->root) _cr_win32_tables_update_styles(w->root); /* (not while the window goes away) */
             if (window) _CRWindowKeyStateChanged(window, w->active);
             InvalidateRect(hwnd, NULL, FALSE);
             break;

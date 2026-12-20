@@ -333,8 +333,10 @@ BOOL _crb_view_is_visible(CRViewPeer peer) {
 }
 
 void _crb_view_invalidate(CRViewPeer peer) {
-    _CRWin32Window *w = _cr_win32_view_window(_cr_win32_view(peer));
+    _CRWin32View *v = _cr_win32_view(peer);
+    _CRWin32Window *w = _cr_win32_view_window(v);
     if (w && w->hwnd) InvalidateRect(w->hwnd, NULL, FALSE);
+    if (v->hwnd) InvalidateRect(v->hwnd, NULL, TRUE); /* a native control is not painted with its window */
 }
 
 /* --- Focus --- */

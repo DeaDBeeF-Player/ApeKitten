@@ -245,6 +245,15 @@ static HBRUSH _cr_field_colours(HDC dc) {
     return (HBRUSH)GetStockObject(DC_BRUSH);
 }
 
+/* A text field's own colour in its EDIT (the other controls have none) */
+static void _cr_own_text_colour(HDC dc, HWND hwnd) {
+    _CRWin32Control *peer = _cr_peer_of(hwnd);
+    CGFloat rgba[4];
+    if (peer && _cr_win32_text_color(peer, NO, rgba)) {
+        SetTextColor(dc, RGB((int)(rgba[0] * 255), (int)(rgba[1] * 255), (int)(rgba[2] * 255)));
+    }
+}
+
 BOOL _cr_win32_control_message(_CRWin32Window *w, UINT message, WPARAM wparam, LPARAM lparam, LRESULT *result) {
     (void)w;
     *result = 0;
@@ -269,6 +278,7 @@ BOOL _cr_win32_control_message(_CRWin32Window *w, UINT message, WPARAM wparam, L
         case WM_CTLCOLOREDIT:
         case WM_CTLCOLORLISTBOX:
             *result = (LRESULT)_cr_field_colours((HDC)wparam);
+            if (message == WM_CTLCOLOREDIT) _cr_own_text_colour((HDC)wparam, (HWND)lparam);
             return YES;
         case WM_CTLCOLORSTATIC:
         case WM_CTLCOLORBTN: {
@@ -277,10 +287,12 @@ BOOL _cr_win32_control_message(_CRWin32Window *w, UINT message, WPARAM wparam, L
             /* an entry with a bezel which is read only or disabled keeps the look of an entry */
             if (GetWindowLongPtrW(peer->hwnd, GWL_EXSTYLE) & WS_EX_CLIENTEDGE) {
                 *result = (LRESULT)_cr_field_colours((HDC)wparam);
+                _cr_own_text_colour((HDC)wparam, (HWND)lparam);
                 return YES;
             }
             if (!peer->background) return NO;
             _cr_text_colours((HDC)wparam);
+            _cr_own_text_colour((HDC)wparam, (HWND)lparam);
             SetBrushOrgEx((HDC)wparam, 0, 0, NULL);
             *result = (LRESULT)peer->background;
             return YES;

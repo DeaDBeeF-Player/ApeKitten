@@ -105,6 +105,18 @@
 @implementation NSTableCellView
 @end
 
+/* Who hears of a background style, as measured on macOS: the cell views and the controls, with their cells, however
+   deep in the row; no other view */
+static void _cr_tell_background_style(NSView *view, NSBackgroundStyle style) {
+    BOOL control = [view isKindOfClass:[NSControl class]];
+    if ((control || [view isKindOfClass:[NSTableCellView class]]) &&
+        [view respondsToSelector:@selector(setBackgroundStyle:)]) {
+        [(NSTableCellView *)view setBackgroundStyle:style];
+    }
+    if (control) ((NSControl *)view).cell.backgroundStyle = style;
+    for (NSView *subview in [view.subviews copy]) _cr_tell_background_style(subview, style);
+}
+
 @implementation NSTableHeaderView
 @end
 
@@ -113,6 +125,22 @@
 @implementation NSTableRowView
 
 - (BOOL)isFlipped { return YES; }
+
+- (NSBackgroundStyle)interiorBackgroundStyle {
+    return self.selected && self.emphasized ? NSBackgroundStyleEmphasized : NSBackgroundStyleNormal;
+}
+
+- (void)_crSetSelected:(BOOL)selected emphasized:(BOOL)emphasized {
+    self.selected = selected;
+    self.emphasized = emphasized;
+    NSBackgroundStyle style = self.interiorBackgroundStyle;
+    if (_styleTold && style == _toldStyle) return;
+    _styleTold = YES;
+    _toldStyle = style;
+    for (NSView *cell in [_cells copy]) {
+        if (cell->_superview == self) _cr_tell_background_style(cell, style);
+    }
+}
 
 - (void)_addCell:(NSView *)cell column:(NSUInteger)column {
     if (!_cells) {

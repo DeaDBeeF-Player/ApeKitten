@@ -97,6 +97,13 @@ static void type(HWND hwnd, const WCHAR *text) {
     pump();
 }
 
+/* The view is the window's first responder and its native control has the keyboard. The latter only while the system
+   has the window active, which it may end at any time (another application comes forward): the control gets the
+   keyboard when the window is activated again. */
+static BOOL has_keyboard(NSWindow *window, NSView *view) {
+    return window.firstResponder == view && (!_cr_win32_window_peer(window)->active || GetFocus() == native_of(view));
+}
+
 /* The back buffer's pixel at a point of the window, from its top left */
 static uint32_t top_px(CGImageRef image, NSWindow *window, double x, double y) {
     double scale = window.backingScaleFactor;
@@ -431,8 +438,7 @@ static void test_text_field(void) {
 
     [window makeFirstResponder:field];
     pump();
-    ASSERT_TRUE(GetFocus() == hwnd);
-    ASSERT_TRUE(window.firstResponder == field);
+    ASSERT_TRUE(has_keyboard(window, field));
     SendMessageW(hwnd, EM_SETSEL, 3, 3);
     type(hwnd, L" two \x00e4");
     ASSERT_STR_EQ(field.stringValue.UTF8String, "one two \xc3\xa4");
@@ -492,17 +498,63 @@ static void test_search_field_and_tab(void) {
     [window makeFirstResponder:search];
     pump();
     HWND hwnd = native_of(search);
-    type(hwnd, L"ab");
+    /* sent, not posted: no message loop runs, so the delay cannot elapse before the check, however slow the machine */
+    SendMessageW(hwnd, WM_CHAR, 'a', 1);
+    SendMessageW(hwnd, WM_CHAR, 'b', 1);
     ASSERT_EQ(target->actions, 0);
-    _CRPlatformPumpMainLoop(400); /* a moment after the last key press */
+    for (int i = 0; i < 200 && !target->actions; i++) pump(); /* a moment after the last key press */
     ASSERT_EQ(target->actions, 1);
 
     key(hwnd, VK_TAB);
-    ASSERT_TRUE(GetFocus() == native_of(button));
+    ASSERT_TRUE(has_keyboard(window, button));
     ASSERT_STR_EQ(search.stringValue.UTF8String, "ab");
     key(native_of(button), VK_RETURN); /* the focused button's own press */
     ASSERT_EQ(target->actions, 2);
     ASSERT_TRUE(target->sender == button);
+    [window close];
+}
+
+static BOOL has_red(CGImageRef image, NSWindow *window, NSView *view) {
+    NSRect area = peer_frame(view);
+    for (int y = 0; y < area.size.height; y++) {
+        for (int x = 0; x < area.size.width; x++) {
+            if (top_px(image, window, area.origin.x + x, area.origin.y + y) == 0xFFFF0000) return YES;
+        }
+    }
+    return NO;
+}
+
+/* The colour which the parent of an entry gives its text */
+static COLORREF edit_text_colour(NSWindow *window, NSView *field) {
+    HDC dc = CreateCompatibleDC(NULL);
+    SendMessageW(_cr_win32_window_hwnd(window), WM_CTLCOLOREDIT, (WPARAM)dc, (LPARAM)native_of(field));
+    COLORREF colour = GetTextColor(dc);
+    DeleteDC(dc);
+    return colour;
+}
+
+static void test_text_color(void) {
+    NSWindow *window = new_window(200, 100);
+    NSTextField *label = [NSTextField labelWithString:@"MMMM"];
+    label.font = [NSFont boldSystemFontOfSize:20];
+    place(window, label, 10, 50, 100, 30);
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSZeroRect];
+    place(window, field, 10, 10, 100, 24);
+    pump();
+    ASSERT_TRUE(!has_red(_cr_win32_window_render(window), window, label));
+    COLORREF usual = edit_text_colour(window, field);
+
+    label.textColor = [NSColor redColor];
+    field.textColor = [NSColor redColor];
+    pump();
+    ASSERT_TRUE(has_red(_cr_win32_window_render(window), window, label));
+    ASSERT_EQ(edit_text_colour(window, field), RGB(255, 0, 0));
+
+    label.textColor = nil;
+    field.textColor = nil;
+    pump();
+    ASSERT_TRUE(!has_red(_cr_win32_window_render(window), window, label));
+    ASSERT_EQ(edit_text_colour(window, field), usual);
     [window close];
 }
 
@@ -684,6 +736,7 @@ void run_win32_control_tests(void) {
     RUN_AND_DRAIN(test_label);
     RUN_AND_DRAIN(test_text_field);
     RUN_AND_DRAIN(test_search_field_and_tab);
+    RUN_AND_DRAIN(test_text_color);
     RUN_AND_DRAIN(test_segmented_control);
     RUN_AND_DRAIN(test_color_well);
     RUN_AND_DRAIN(test_separator_spinner_and_image_view);

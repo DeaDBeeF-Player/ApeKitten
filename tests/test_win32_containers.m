@@ -508,6 +508,12 @@ static uint32_t rgb_of(CRThemeRGB c) {
     return (uint32_t)(c.r * 255 + 0.5) << 16 | (uint32_t)(c.g * 255 + 0.5) << 8 | (uint32_t)(c.b * 255 + 0.5);
 }
 
+/* Whether the system has the window active is not the tests' to say (another application may come forward at any
+   time): the window is told what a test needs */
+static void activate(NSWindow *window, BOOL active) {
+    SendMessageW(_cr_win32_window_hwnd(window), WM_ACTIVATE, active ? WA_ACTIVE : WA_INACTIVE, 0);
+}
+
 /* As in AppKit: the selected row of the table which has the focus is in the accent colour and its text in the colour
    which goes with it; without the focus it is grey */
 static void test_table_selection_colours(void) {
@@ -517,6 +523,7 @@ static void test_table_selection_colours(void) {
     NSScrollView *scroll = nil;
     NSTableView *table = new_table(owner, window, &scroll);
     uint32_t accent = rgb_of(_crb_theme()->accentBackground), text = rgb_of(_crb_theme()->accentForeground);
+    activate(window, YES);
     [table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
     [window makeFirstResponder:table];
     pump();
@@ -528,6 +535,155 @@ static void test_table_selection_colours(void) {
     ASSERT_TRUE(filled > 2000);
     ASSERT_TRUE(letters > 10);
     ASSERT_EQ(grey, 0);
+}
+
+/* --- Background styles of cells --- */
+
+/* A cell view which draws by its style, as programs' own cells do */
+@interface CRStyledCell : NSTableCellView {
+@public
+    int told;
+}
+@end
+
+@implementation CRStyledCell
+- (void)setBackgroundStyle:(NSBackgroundStyle)style {
+    told++;
+    [super setBackgroundStyle:style];
+}
+- (void)drawRect:(NSRect)dirty {
+    (void)dirty;
+    BOOL emphasized = self.backgroundStyle == NSBackgroundStyleEmphasized;
+    [[NSColor colorWithRed:emphasized ? 0 : 1 green:emphasized ? 1 : 0 blue:emphasized ? 0 : 1 alpha:1] setFill];
+    NSRectFill(NSMakeRect(200, 0, 10, 10));
+}
+@end
+
+@interface CRStyledControl : NSControl {
+@public
+    NSBackgroundStyle style;
+}
+@end
+
+@implementation CRStyledControl
+- (void)setBackgroundStyle:(NSBackgroundStyle)backgroundStyle {
+    style = backgroundStyle;
+}
+@end
+
+/* (a plain view hears nothing) */
+@interface CRStyledView : NSView {
+@public
+    int told;
+}
+@end
+
+@implementation CRStyledView
+- (void)setBackgroundStyle:(NSBackgroundStyle)style {
+    (void)style;
+    told++;
+}
+@end
+
+@interface CRStyleOwner : NSObject <NSTableViewDataSource, NSTableViewDelegate> {
+@public
+    CRStyledCell *cells[2], *inner[2];
+    CRStyledControl *controls[2];
+    CRStyledView *views[2];
+    NSTextField *labels[2], *reds[2];
+}
+@end
+
+@implementation CRStyleOwner
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView {
+    (void)tableView;
+    return 2;
+}
+- (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    (void)tableView;
+    (void)column;
+    CRStyledCell *cell = [[CRStyledCell alloc] initWithFrame:NSZeroRect];
+    cells[row] = cell;
+    labels[row] = [NSTextField labelWithString:@"MMMM"];
+    reds[row] = [NSTextField labelWithString:@"MMMM"];
+    reds[row].textColor = [NSColor redColor];
+    labels[row].font = reds[row].font = [NSFont boldSystemFontOfSize:14];
+    labels[row].frame = NSMakeRect(0, 0, 60, 20);
+    reds[row].frame = NSMakeRect(70, 0, 60, 20);
+    [cell addSubview:labels[row]];
+    [cell addSubview:reds[row]];
+    controls[row] = [[CRStyledControl alloc] initWithFrame:NSMakeRect(140, 0, 10, 10)];
+    controls[row].cell = [[NSCell alloc] init];
+    [cell addSubview:controls[row]];
+    views[row] = [[CRStyledView alloc] initWithFrame:NSMakeRect(160, 0, 30, 10)];
+    inner[row] = [[CRStyledCell alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+    [views[row] addSubview:inner[row]];
+    [cell addSubview:views[row]];
+    return cell;
+}
+@end
+
+/* As measured on macOS: the cell views and controls of a selected row hear that they are on an emphasized background
+   while the table has the focus in the key window; a label's own colour stays, the usual one gives way */
+static void test_table_background_styles(void) {
+    CRStyleOwner *owner = [[CRStyleOwner alloc] init];
+    NSWindow *window = new_window(300, 120);
+    NSTableView *table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 300, 120)];
+    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"styles"];
+    column.width = 250;
+    [table addTableColumn:column];
+    table.headerView = nil;
+    table.dataSource = owner;
+    table.delegate = owner;
+    [window.contentView addSubview:table];
+    [window makeKeyAndOrderFront:nil];
+    [table reloadData];
+    pump();
+    activate(window, YES);
+    CRStyledCell *cell = owner->cells[1];
+    ASSERT_EQ(cell->told, 1);
+    ASSERT_EQ(cell.backgroundStyle, NSBackgroundStyleNormal);
+
+    uint32_t text = rgb_of(_crb_theme()->accentForeground);
+    [window makeFirstResponder:table];
+    [table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+    pump();
+    ASSERT_EQ(cell.backgroundStyle, NSBackgroundStyleEmphasized);
+    ASSERT_EQ(owner->inner[1].backgroundStyle, NSBackgroundStyleEmphasized);
+    ASSERT_EQ(owner->controls[1]->style, NSBackgroundStyleEmphasized);
+    ASSERT_EQ(owner->controls[1].cell.backgroundStyle, NSBackgroundStyleEmphasized);
+    ASSERT_EQ(owner->labels[1].cell.backgroundStyle, NSBackgroundStyleEmphasized);
+    ASSERT_EQ(owner->views[1]->told, 0);
+    NSTableRowView *rowView = [table rowViewAtRow:1 makeIfNecessary:NO];
+    ASSERT_EQ(rowView.interiorBackgroundStyle, NSBackgroundStyleEmphasized);
+    ASSERT_EQ(owner->cells[0].backgroundStyle, NSBackgroundStyleNormal);
+    ASSERT_EQ(owner->cells[0]->told, 1); /* only changes are told */
+    ASSERT_TRUE(row_pixels(window, table, 1, 0x00FF00) > 50);
+    ASSERT_TRUE(row_pixels(window, table, 1, 0xFF0000) > 5);
+    ASSERT_TRUE(row_pixels(window, table, 1, text) > 5);
+    ASSERT_TRUE(row_pixels(window, table, 0, 0xFF00FF) > 50);
+
+    activate(window, NO);
+    pump();
+    ASSERT_EQ(cell.backgroundStyle, NSBackgroundStyleNormal);
+    ASSERT_TRUE(row_pixels(window, table, 1, 0xFF00FF) > 50);
+    activate(window, YES);
+    ASSERT_EQ(cell.backgroundStyle, NSBackgroundStyleEmphasized);
+    [window makeFirstResponder:nil];
+    ASSERT_EQ(cell.backgroundStyle, NSBackgroundStyleNormal);
+    [window makeFirstResponder:table];
+    ASSERT_EQ(cell.backgroundStyle, NSBackgroundStyleEmphasized);
+    [table deselectAll:nil];
+    ASSERT_EQ(cell.backgroundStyle, NSBackgroundStyleNormal);
+
+    /* a reload tells the new cells, which the selection is restored to */
+    [table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+    [table reloadData];
+    pump();
+    ASSERT_TRUE(owner->cells[1] != cell);
+    ASSERT_EQ(owner->cells[0].backgroundStyle, NSBackgroundStyleEmphasized);
+    ASSERT_EQ(owner->cells[1].backgroundStyle, NSBackgroundStyleNormal);
+    [window close];
 }
 
 static void test_scrolling(void) {
@@ -787,6 +943,7 @@ void run_win32_container_tests(void) {
     RUN_TEST(test_table_selection);
     RUN_TEST(test_table_cell_views);
     RUN_TEST(test_table_selection_colours);
+    RUN_TEST(test_table_background_styles);
     RUN_TEST(test_scrolling);
     RUN_TEST(test_containers_picture);
     RUN_TEST(test_open_panel);

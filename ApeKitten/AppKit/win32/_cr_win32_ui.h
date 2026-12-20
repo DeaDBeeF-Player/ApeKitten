@@ -174,6 +174,12 @@ CGImageRef _cr_win32_window_render(NSWindow *window);
 void _cr_win32_window_set_focus(_CRWin32Window *w, _CRWin32View *v);
 void _cr_win32_window_set_cursor(_CRWin32Window *w, NSString *name);
 
+/* --- CRTable.m --- */
+
+/* The selection, the focus or the window's activation has changed: the rows of the tables in the tree tell their cells
+   what they are drawn on */
+void _cr_win32_tables_update_styles(_CRWin32View *root);
+
 /* --- CRInput.m --- */
 
 /* A key press while a native control of the window has the focus; editing: it is one which text is typed into, which

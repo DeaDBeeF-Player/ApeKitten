@@ -470,6 +470,7 @@ extern NSString *const NSControlTextDidEndEditingNotification NS_SWIFT_NAME(NSCo
 @interface NSTableRowView : NSView
 @property (nonatomic, assign, getter=isSelected) BOOL selected;
 @property (nonatomic, assign, getter=isEmphasized) BOOL emphasized;
+@property (nonatomic, readonly) NSBackgroundStyle interiorBackgroundStyle;
 - (nullable id)viewAtColumn:(NSInteger)column;
 @end
 
