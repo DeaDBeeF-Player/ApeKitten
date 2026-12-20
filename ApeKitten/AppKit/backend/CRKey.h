@@ -6,8 +6,8 @@
 /*
  * CRKey.h: toolkit-neutral key codes and pointer buttons, what a backend gives the shared event code.
  *
- * A CRKey says which key it is after the keyboard layout and Shift. It is not the hardware key code (NSEvent.keyCode),
- * which is passed separately.
+ * A CRKey says which key it is after the keyboard layout and Shift. It is not the hardware key code, which is passed
+ * separately; NSEvent.keyCode (the macOS virtual key code) is made from both.
  *   - A key which types a character is that character's Unicode code point ('a', 'A', ' ', '+').
  *   - Another key which types the same character (the keypad) is CRKeyAlternate | code point: it has the character,
  *     but it is not the key a key equivalent names.

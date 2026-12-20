@@ -13,10 +13,10 @@
 #import <stdlib.h>
 #import <stdio.h>
 
-/* The characters of a function key (arrows, Page Up, Delete...) are one UTF-16 unit in the private use area, 0xF700
-   and up. ApeKitten's NSString counts bytes, so such a string would be 3 long with 0xEF as its first character, and a
-   program checking `characters.length == 1` and `characterAtIndex:0` (as the playlist's keyDown: does) would ignore
-   the key. This string reports the single unit AppKit does. */
+/* The characters of a key are one UTF-16 unit: a letter, or for a function key (arrows, Page Up, Delete...) a unit in
+   the private use area, 0xF700 and up. ApeKitten's NSString counts bytes, so such a string would be 2 or 3 long with a
+   UTF-8 lead byte as its first character, and a program checking `characters.length == 1` and `characterAtIndex:0`
+   would ignore the key. This string reports the single unit AppKit does. */
 @interface _CRKeyString : NSString {
     NSString *_utf8Text;
     unichar _unit;
@@ -28,9 +28,16 @@
 - (instancetype)initWithUnit:(unichar)unit {
     self = [super init];
     if (self) {
-        /* the units given here are U+0800 and up: three bytes of UTF-8 */
-        char utf8[4] = { (char)(0xE0 | (unit >> 12)), (char)(0x80 | ((unit >> 6) & 0x3F)),
-                         (char)(0x80 | (unit & 0x3F)), '\0' };
+        /* the units given here are U+0080 and up: two or three bytes of UTF-8 */
+        char utf8[4] = { 0 };
+        if (unit < 0x800) {
+            utf8[0] = (char)(0xC0 | (unit >> 6));
+            utf8[1] = (char)(0x80 | (unit & 0x3F));
+        } else {
+            utf8[0] = (char)(0xE0 | (unit >> 12));
+            utf8[1] = (char)(0x80 | ((unit >> 6) & 0x3F));
+            utf8[2] = (char)(0x80 | (unit & 0x3F));
+        }
         _utf8Text = [NSString stringWithUTF8String:utf8];
         _unit = unit;
     }
@@ -350,9 +357,110 @@ NSEventModifierFlags _CRKeyModifierFlag(CRKey key) {
         case CRKeyControl: return NSEventModifierFlagControl;
         case CRKeyOption: return NSEventModifierFlagOption;
         case CRKeyCommand: return NSEventModifierFlagCommand;
-        case CRKeyCapsLock: return NSEventModifierFlagCapsLock;
+        case CRKeyCapsLock: case CRKeyShiftLock: return NSEventModifierFlagCapsLock;
         default: return 0;
     }
+}
+
+/* --- NSEvent.keyCode: the virtual key code of macOS (kVK_* of Carbon's Events.h) --- */
+
+/* The keys which type characters, by position: the scan code of the PC keyboard and the code of the Mac key there */
+static const struct {
+    unsigned char scan, mac;
+} g_positionalKeys[] = {
+    /* 1 to 9, 0, minus, equals */
+    { 0x02, 0x12 }, { 0x03, 0x13 }, { 0x04, 0x14 }, { 0x05, 0x15 }, { 0x06, 0x17 }, { 0x07, 0x16 }, { 0x08, 0x1A },
+    { 0x09, 0x1C }, { 0x0A, 0x19 }, { 0x0B, 0x1D }, { 0x0C, 0x1B }, { 0x0D, 0x18 },
+    /* Q to ] */
+    { 0x10, 0x0C }, { 0x11, 0x0D }, { 0x12, 0x0E }, { 0x13, 0x0F }, { 0x14, 0x11 }, { 0x15, 0x10 }, { 0x16, 0x20 },
+    { 0x17, 0x22 }, { 0x18, 0x1F }, { 0x19, 0x23 }, { 0x1A, 0x21 }, { 0x1B, 0x1E },
+    /* A to ', the grave accent, the backslash */
+    { 0x1E, 0x00 }, { 0x1F, 0x01 }, { 0x20, 0x02 }, { 0x21, 0x03 }, { 0x22, 0x05 }, { 0x23, 0x04 }, { 0x24, 0x26 },
+    { 0x25, 0x28 }, { 0x26, 0x25 }, { 0x27, 0x29 }, { 0x28, 0x27 }, { 0x29, 0x32 }, { 0x2B, 0x2A },
+    /* Z to /, the space bar, the extra key of ISO keyboards */
+    { 0x2C, 0x06 }, { 0x2D, 0x07 }, { 0x2E, 0x08 }, { 0x2F, 0x09 }, { 0x30, 0x0B }, { 0x31, 0x2D }, { 0x32, 0x2E },
+    { 0x33, 0x2B }, { 0x34, 0x2F }, { 0x35, 0x2C }, { 0x39, 0x31 }, { 0x56, 0x0A },
+};
+
+/* The keypad's code for a character which a second key types (CRKeyAlternate), 0 if the keypad has no such key */
+static unsigned short _cr_keypad_key_code(CRKey key) {
+    if (!(key & CRKeyAlternate)) return 0;
+    uint32_t c = CRKeyUnicode(key);
+    static const unsigned char digits[10] = { 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5B, 0x5C };
+    if (c >= '0' && c <= '9') return digits[c - '0'];
+    switch (c) {
+        case '.': case ',': return 0x41;
+        case '*': return 0x43;
+        case '+': return 0x45;
+        case '/': return 0x4B;
+        case '-': return 0x4E;
+        case '=': return 0x51;
+        default: return 0;
+    }
+}
+
+/* `keycode` is the hardware key code the backend got. A key with no counterpart on a Mac gives 0xFFFF (0 is A). */
+static unsigned short _cr_mac_key_code(CRKey key, unsigned keycode) {
+    static const unsigned char functionKeys[12] = { 0x7A, 0x78, 0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6D,
+                                                    0x67, 0x6F };
+    if (key >= CRKeyF1 && key <= CRKeyF12) return functionKeys[key - CRKeyF1];
+    unsigned scan = _crb_scan_code(keycode);
+    switch (key) {
+        case CRKeyReturn: return 0x24;
+        case CRKeyKeypadEnter: return 0x4C;
+        case CRKeyEscape: return 0x35;
+        case CRKeyBackspace: return 0x33;
+        case CRKeyTab: case CRKeyBackTab: return 0x30;
+        case CRKeyDelete: return 0x75;
+        case CRKeyInsert: return 0x72; /* where the Help key of a Mac keyboard is */
+        case CRKeyHome: return 0x73;
+        case CRKeyEnd: return 0x77;
+        case CRKeyPageUp: return 0x74;
+        case CRKeyPageDown: return 0x79;
+        case CRKeyUp: return 0x7E;
+        case CRKeyDown: return 0x7D;
+        case CRKeyLeft: return 0x7B;
+        case CRKeyRight: return 0x7C;
+        /* the right hand modifiers have codes of their own */
+        case CRKeyShift: return scan == 0x36 ? 0x3C : 0x38;
+        case CRKeyControl: return scan == 0x11D ? 0x3E : 0x3B;
+        case CRKeyOption: return scan == 0x138 ? 0x3D : 0x3A;
+        case CRKeyCommand: return scan == 0x15C ? 0x36 : 0x37;
+        case CRKeyCapsLock: case CRKeyShiftLock: return 0x39;
+        default: break;
+    }
+    unsigned short keypad = _cr_keypad_key_code(key);
+    if (keypad) return keypad;
+    for (size_t i = 0; i < sizeof(g_positionalKeys) / sizeof(g_positionalKeys[0]); i++) {
+        if (g_positionalKeys[i].scan == scan) return g_positionalKeys[i].mac;
+    }
+    return 0xFFFF;
+}
+
+/* The flags AppKit adds to a key event for what the key is: the arrows and the keypad are on the "numeric pad", the
+   arrows and the other keys without a character of their own are "function" keys */
+static NSEventModifierFlags _cr_key_kind_flags(CRKey key) {
+    switch (key) {
+        case CRKeyUp: case CRKeyDown: case CRKeyLeft: case CRKeyRight:
+            return NSEventModifierFlagFunction | NSEventModifierFlagNumericPad;
+        case CRKeyDelete: case CRKeyHome: case CRKeyEnd: case CRKeyPageUp: case CRKeyPageDown:
+            return NSEventModifierFlagFunction;
+        case CRKeyInsert:
+            return NSEventModifierFlagFunction | NSEventModifierFlagHelp;
+        case CRKeyKeypadEnter:
+            return NSEventModifierFlagNumericPad;
+        default: break;
+    }
+    if (key >= CRKeyF1 && key <= CRKeyF12) return NSEventModifierFlagFunction;
+    return _cr_keypad_key_code(key) ? NSEventModifierFlagNumericPad : 0;
+}
+
+/* A string of one UTF-16 unit, empty for a code point which is none (no character, or outside the BMP) */
+static NSString *_cr_key_string(uint32_t c) {
+    if (c == 0 || c > 0xFFFF || (c >= 0xD800 && c < 0xE000)) return @"";
+    if (c >= 0x80) return [[_CRKeyString alloc] initWithUnit:(unichar)c];
+    char buf[2] = { (char)c, '\0' };
+    return [NSString stringWithUTF8String:buf];
 }
 
 /* A modifier key went down or up alone: -flagsChanged: of the window's first responder, with the modifier flags as they
@@ -372,7 +480,7 @@ void _CRWindowFlagsChanged(NSWindow *window, CRKey key, unsigned keycode, NSEven
     NSEvent *ev = [[NSEvent alloc] init];
     ev.type = NSEventTypeFlagsChanged;
     ev.window = window;
-    ev.keyCode = (unsigned short)keycode;
+    ev.keyCode = _cr_mac_key_code(key, keycode);
     ev.modifierFlags = flags;
     NSEvent *prevEvent = _CRSetCurrentEvent(ev);
     if (!_CRRunLocalKeyMonitors(ev)) [window.firstResponder flagsChanged:ev];
@@ -382,46 +490,42 @@ void _CRWindowFlagsChanged(NSWindow *window, CRKey key, unsigned keycode, NSEven
 NSEvent *_CRMakeKeyEvent(NSEventType type, CRKey key, unsigned keycode, NSEventModifierFlags flags) {
     NSEvent *ev = [[NSEvent alloc] init];
     ev.type = type;
-    ev.keyCode = (unsigned short)keycode;
-    ev.modifierFlags = flags;
-    uint32_t uc = CRKeyUnicode(key);
-    if (uc > 0 && uc < 128) {
-        char buf[2] = { (char)uc, '\0' };
-        ev.characters = [NSString stringWithUTF8String:buf];
-    } else {
-        ev.characters = @"";
-    }
-    /* the keys AppKit gives as private characters or controls */
+    ev.keyCode = _cr_mac_key_code(key, keycode);
+    ev.modifierFlags = flags | _cr_key_kind_flags(key);
+    /* the keys AppKit gives as private characters (NS...FunctionKey) or controls */
     unichar special = 0;
     switch (key) {
-    case CRKeyReturn: case CRKeyKeypadEnter: special = 0x0d; break;
+    case CRKeyReturn: special = 0x0d; break;
+    case CRKeyKeypadEnter: special = 0x03; break; /* NSEnterCharacter */
     case CRKeyEscape: special = 0x1b; break;
     case CRKeyBackspace: special = 0x7f; break;
     case CRKeyTab: special = 0x09; break;
-    case CRKeyDelete: special = 63272; break;
-    case CRKeyPageUp: special = 63276; break;
-    case CRKeyPageDown: special = 63277; break;
-    case CRKeyHome: special = 63273; break;
-    case CRKeyEnd: special = 63275; break;
-    case CRKeyUp: special = 63232; break;
-    case CRKeyDown: special = 63233; break;
-    case CRKeyLeft: special = 63234; break;
-    case CRKeyRight: special = 63235; break;
-    default: break;
+    case CRKeyBackTab: special = 0x19; break; /* NSBackTabCharacter */
+    case CRKeyUp: special = 0xF700; break;
+    case CRKeyDown: special = 0xF701; break;
+    case CRKeyLeft: special = 0xF702; break;
+    case CRKeyRight: special = 0xF703; break;
+    case CRKeyInsert: special = 0xF746; break; /* NSHelpFunctionKey: what a Mac makes of the Insert key */
+    case CRKeyDelete: special = 0xF728; break;
+    case CRKeyHome: special = 0xF729; break;
+    case CRKeyEnd: special = 0xF72B; break;
+    case CRKeyPageUp: special = 0xF72C; break;
+    case CRKeyPageDown: special = 0xF72D; break;
+    default:
+        if (key >= CRKeyF1 && key <= CRKeyF12) special = (unichar)(0xF704 + (key - CRKeyF1));
+        break;
     }
     if (special) {
-        ev.characters = special >= 0xF700 ? [[_CRKeyString alloc] initWithUnit:special]
-                                          : [NSString stringWithFormat:@"%c", (char)special];
+        ev.characters = _cr_key_string(special);
         ev.charactersIgnoringModifiers = ev.characters;
     } else {
-        /* the character of the key without Shift (letters lower case) */
-        uint32_t lower = CRKeyUnicode(_crb_key_to_lower(key));
-        if (lower > 0 && lower < 128) {
-            char buf[2] = { (char)lower, '\0' };
-            ev.charactersIgnoringModifiers = [NSString stringWithUTF8String:buf];
-        } else {
-            ev.charactersIgnoringModifiers = ev.characters;
-        }
+        uint32_t c = CRKeyUnicode(key);
+        /* "ignoring modifiers" keeps Shift, as AppKit does; Caps Lock and Control are left out */
+        ev.charactersIgnoringModifiers =
+            _cr_key_string((flags & NSEventModifierFlagShift) ? c : CRKeyUnicode(_crb_key_to_lower(key)));
+        /* Control with a letter types the control character: Control+A is U+0001 */
+        if ((flags & NSEventModifierFlagControl) && c < 0x80 && ((c | 0x20) >= 'a' && (c | 0x20) <= 'z')) c &= 0x1f;
+        ev.characters = _cr_key_string(c);
     }
     return ev;
 }

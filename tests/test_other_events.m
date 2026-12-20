@@ -253,29 +253,29 @@ static void test_modifier_keys_give_flags_changed(void) {
     ASSERT_EQ(view.flagsEvents, 1);
     ASSERT_EQ((long long)view.lastType, (long long)NSEventTypeFlagsChanged);
     ASSERT_EQ((long long)view.lastFlags, (long long)NSEventModifierFlagShift);
-    ASSERT_EQ(view.lastKeyCode, 50);
+    ASSERT_EQ(view.lastKeyCode, 0x38); /* kVK_Shift */
     send_key(window, GDK_KEY_Shift_L, 50, NO, GDK_SHIFT_MASK);
     ASSERT_EQ(view.flagsEvents, 2);
     ASSERT_EQ((long long)view.lastFlags, 0);
 
     /* each modifier on its own, and on top of another one which is held */
-    struct { guint keyval; guint keycode; guint held; NSEventModifierFlags flag, heldFlag; } cases[] = {
-        { GDK_KEY_Control_L, 37, 0, NSEventModifierFlagControl, 0 },
-        { GDK_KEY_Control_R, 105, 0, NSEventModifierFlagControl, 0 },
-        { GDK_KEY_Alt_L, 64, 0, NSEventModifierFlagOption, 0 },
-        { GDK_KEY_Alt_R, 108, 0, NSEventModifierFlagOption, 0 },
-        { GDK_KEY_ISO_Level3_Shift, 92, 0, NSEventModifierFlagOption, 0 },
-        { GDK_KEY_Super_L, 133, 0, NSEventModifierFlagCommand, 0 },
-        { GDK_KEY_Shift_R, 62, GDK_CONTROL_MASK, NSEventModifierFlagShift, NSEventModifierFlagControl },
+    struct { guint keyval; guint keycode; guint held; NSEventModifierFlags flag, heldFlag; unsigned macCode; } cases[] = {
+        { GDK_KEY_Control_L, 37, 0, NSEventModifierFlagControl, 0, 0x3B },
+        { GDK_KEY_Control_R, 105, 0, NSEventModifierFlagControl, 0, 0x3E },
+        { GDK_KEY_Alt_L, 64, 0, NSEventModifierFlagOption, 0, 0x3A },
+        { GDK_KEY_Alt_R, 108, 0, NSEventModifierFlagOption, 0, 0x3D },
+        { GDK_KEY_ISO_Level3_Shift, 92, 0, NSEventModifierFlagOption, 0, 0x3A },
+        { GDK_KEY_Super_L, 133, 0, NSEventModifierFlagCommand, 0, 0x37 },
+        { GDK_KEY_Shift_R, 62, GDK_CONTROL_MASK, NSEventModifierFlagShift, NSEventModifierFlagControl, 0x3C },
         { GDK_KEY_Super_R, 134, GDK_SHIFT_MASK | GDK_ALT_MASK, NSEventModifierFlagCommand,
-          NSEventModifierFlagShift | NSEventModifierFlagOption },
+          NSEventModifierFlagShift | NSEventModifierFlagOption, 0x36 },
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         int before = view.flagsEvents;
         send_key(window, cases[i].keyval, cases[i].keycode, YES, cases[i].held);
         ASSERT_EQ(view.flagsEvents, before + 1);
         ASSERT_EQ((long long)view.lastFlags, (long long)(cases[i].flag | cases[i].heldFlag));
-        ASSERT_EQ(view.lastKeyCode, cases[i].keycode);
+        ASSERT_EQ(view.lastKeyCode, cases[i].macCode);
         send_key(window, cases[i].keyval, cases[i].keycode, NO, cases[i].held | (cases[i].flag == NSEventModifierFlagShift ? GDK_SHIFT_MASK :
                  cases[i].flag == NSEventModifierFlagControl ? GDK_CONTROL_MASK : cases[i].flag == NSEventModifierFlagOption ? GDK_ALT_MASK : GDK_SUPER_MASK));
         ASSERT_EQ(view.flagsEvents, before + 2);
@@ -374,7 +374,7 @@ static void test_real_shift_key_flags(void) {
     for (int i = 0; i < 100 && view.flagsEvents < 1; i++) pump(1);
     ASSERT_EQ(view.flagsEvents, 1);
     ASSERT_EQ((long long)view.lastFlags, (long long)NSEventModifierFlagShift);
-    ASSERT_EQ(view.lastKeyCode, keycode);
+    ASSERT_EQ(view.lastKeyCode, 0x38); /* kVK_Shift */
     ASSERT_TRUE((NSEvent.modifierFlags & NSEventModifierFlagShift) != 0);
     fake(gdk_x11_display_get_xdisplay(display), keycode, 0, 0);
     gdk_display_sync(display);

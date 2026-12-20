@@ -125,8 +125,7 @@ void _CRViewRemoveConstraintsToView(NSView *container, NSView *view) {
     return constraint;
 }
 
-/* Inequalities between two anchors are still solved as equalities (the solver has no
-   inequality support for those); the relation is recorded for debugging output. */
+/* Inequalities: an equality with its relation changed (1: >=, -1: <=), which the solver takes as it is */
 - (NSLayoutConstraint *)constraintGreaterThanOrEqualToAnchor:(NSLayoutAnchor *)anchor {
     return [self constraintGreaterThanOrEqualToAnchor:anchor constant:0.0];
 }

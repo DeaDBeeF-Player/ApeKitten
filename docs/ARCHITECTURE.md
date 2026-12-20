@@ -161,7 +161,7 @@ build/gtk3, build/gtk4    output of the two builds, never shared
    - GTK + Cairo-backed AppKit layer (the descriptions below name the widget; the GTK4 names are given where they differ, see [GTK backends](#gtk-backends)):
      - `NSApplication` (`NSApp`, `NSApplicationDelegate`, `-run` -> `GMainLoop`)
      - `NSWindow` (`GtkWindow`) & `NSAlert` (modal `GtkWindow` + nested `GMainLoop`)
-     - `NSView` (`GtkDrawingArea` draw func), custom Auto Layout container (a window-less `GtkContainer` with `get_preferred_*`/`size_allocate` on GTK3, a `GtkWidget` with `measure`/`size_allocate` on GTK4), `NSStackView` (`GtkBox`), `NSControl`/`NSSlider` (`GtkScale`), `NSTextField`, `NSBox`, `NSImage`/`NSImageView`, `NSProgressIndicator`
+     - `NSView` (`GtkDrawingArea` draw func), custom Auto Layout container (a window-less `GtkContainer` with `get_preferred_*`/`size_allocate` on GTK3, a `GtkWidget` with `measure`/`size_allocate` on GTK4), `NSStackView` (a view whose arranged subviews are placed by Auto Layout constraints of its own, not a `GtkBox`), `NSControl`/`NSSlider` (`GtkScale`), `NSTextField`, `NSBox`, `NSImage`/`NSImageView`, `NSProgressIndicator`
      - `NSGraphicsContext`, `NSColor`, `NSBezierPath` drawing through CoreGraphics (Cairo on Linux) with AppKit bottom-left coordinate transform.
 
 ### GTK backends

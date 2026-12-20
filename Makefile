@@ -226,6 +226,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_gtk4_menu.o \
 	$(BUILD_DIR)/test_gtk4_drop.o \
 	$(BUILD_DIR)/test_other_events.o \
+	$(BUILD_DIR)/test_key_events.o \
 	$(BUILD_DIR)/test_outbound_drag.o \
 	$(BUILD_DIR)/test_workspace.o \
 	$(BUILD_DIR)/test_about_rtf.o \
@@ -752,6 +753,9 @@ $(BUILD_DIR)/test_gtk4_drop.o: tests/test_gtk4_drop.m tests/test_harness.h tests
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_other_events.o: tests/test_other_events.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_key_events.o: tests/test_key_events.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CREvents.h ApeKitten/AppKit/backend/_crb_events.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_outbound_drag.o: tests/test_outbound_drag.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)

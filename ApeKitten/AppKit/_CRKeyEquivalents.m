@@ -44,7 +44,8 @@ BOOL _CRMenuItemKey(NSMenuItem *item, CRKey *outKey, NSEventModifierFlags *outFl
     unichar ch = [k characterAtIndex:0];
     CRKey key = CRKeyNone;
     switch (ch) {
-        case '\r': case 3: key = CRKeyReturn; break;
+        case '\r': key = CRKeyReturn; break;
+        case 3: key = CRKeyKeypadEnter; break; /* NSEnterCharacter */
         case '\033': key = CRKeyEscape; break;
         case '\t': key = CRKeyTab; break;
         case 0x7f: key = CRKeyBackspace; break;
@@ -52,6 +53,7 @@ BOOL _CRMenuItemKey(NSMenuItem *item, CRKey *outKey, NSEventModifierFlags *outFl
         case 0xF701: key = CRKeyDown; break;
         case 0xF702: key = CRKeyLeft; break;
         case 0xF703: key = CRKeyRight; break;
+        case 0xF727: case 0xF746: key = CRKeyInsert; break;
         case 0xF728: key = CRKeyDelete; break;
         case 0xF729: key = CRKeyHome; break;
         case 0xF72B: key = CRKeyEnd; break;
@@ -207,7 +209,7 @@ static BOOL _cr_escape_cancel(NSWindow *window, CRViewPeer focus, unsigned keyco
 }
 
 /* Escape presses the button whose key equivalent is Escape (Cancel), Return the default button */
-static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, CRViewPeer focus, CRKey key,
+static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, CRViewPeer focus, CRKey key, unsigned keycode,
                                    NSEventModifierFlags flags) {
     /* local event monitors see the key first (a shortcut field that records the next key pressed) */
     BOOL modifierOnly = key >= CRKeyShift && key <= CRKeyShiftLock;
@@ -244,7 +246,7 @@ static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, CRViewPeer 
         [button performClick:nil];
         return YES;
     }
-    if (key == CRKeyEscape) return _cr_escape_cancel(window, focus, (unsigned)event.keyCode, flags);
+    if (key == CRKeyEscape) return _cr_escape_cancel(window, focus, keycode, flags);
     return NO;
 }
 
@@ -252,7 +254,7 @@ static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, CRViewPeer 
 BOOL _CRWindowKeyPressed(NSWindow *window, CRViewPeer focus, CRKey key, unsigned keycode, NSEventModifierFlags flags) {
     NSEvent *ev = _CRMakeKeyEvent(NSEventTypeKeyDown, key, keycode, flags);
     NSEvent *prevEvent = _CRSetCurrentEvent(ev);
-    BOOL used = _cr_window_key_pressed(window, ev, focus, key, flags);
+    BOOL used = _cr_window_key_pressed(window, ev, focus, key, keycode, flags);
     _CRSetCurrentEvent(prevEvent);
     return used;
 }

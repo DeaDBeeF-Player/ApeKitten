@@ -94,6 +94,7 @@ extern void run_cursor_tests(void);
 extern void run_gtk4_menu_tests(void);
 extern void run_gtk4_drop_tests(void);
 extern void run_other_events_tests(void);
+extern void run_key_events_tests(void);
 extern void run_outbound_drag_tests(void);
 extern void run_workspace_tests(void);
 extern void run_about_rtf_tests(void);
@@ -163,6 +164,7 @@ static const TestSuite g_suites[] = {
     { "gtk4menu", 0, run_gtk4_menu_tests },
     { "gtk4drop", 0, run_gtk4_drop_tests },
     { "otherevents", 0, run_other_events_tests },
+    { "keyevents", 0, run_key_events_tests },
     { "outbounddrag", 0, run_outbound_drag_tests },
     { "workspace", 0, run_workspace_tests },
     { "aboutrtf", 1, run_about_rtf_tests },

@@ -81,7 +81,7 @@ static NSString *_cr_menu_accelerator(NSMenuItem *item) {
     if (!_CRMenuItemKey(item, &key, &flags)) return nil;
     NSString *name = nil;
     switch (key) {
-        case CRKeyReturn: name = @"Enter"; break;
+        case CRKeyReturn: case CRKeyKeypadEnter: name = @"Enter"; break;
         case CRKeyEscape: name = @"Esc"; break;
         case CRKeyTab: name = @"Tab"; break;
         case CRKeyBackspace: name = @"Backspace"; break;

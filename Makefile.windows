@@ -76,7 +76,8 @@ SAMPLES := $(HELLO_ALERT) $(SINE_WAVE) $(IMAGE_LOADER) $(KITCHEN_SINK)
 TEST_OBJS := $(addprefix $(BUILD_DIR)/,test_main_win32.o test_runtime.o test_arc.o test_msgsendsuper.o \
 	test_dispatch.o test_foundation.o test_win32_drawing.o test_image_drawing.o test_win32_window.o \
 	test_win32_controls.o test_win32_containers.o test_win32_samples.o test_affine_transform.o test_view_order.o \
-	test_app_modal.o test_url_session.o test_win32_files.o test_about_rtf.o test_win32_about.o)
+	test_app_modal.o test_url_session.o test_win32_files.o test_about_rtf.o test_win32_about.o \
+	test_key_events.o)
 TEST_TARGET := $(BIN_DIR)/apekitten-tests.exe
 # Where the tests write their pictures
 SHOTS_DIR ?= $(BUILD_DIR)

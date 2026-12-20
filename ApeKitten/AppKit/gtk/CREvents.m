@@ -39,7 +39,32 @@ static const struct {
     { GDK_KEY_Hyper_L, CRKeyCommand }, { GDK_KEY_Hyper_R, CRKeyCommand },
     { GDK_KEY_Caps_Lock, CRKeyCapsLock },
     { GDK_KEY_Shift_Lock, CRKeyShiftLock },
+    /* the keypad with Num Lock off */
+    { GDK_KEY_KP_Tab, CRKeyTab },
+    { GDK_KEY_KP_Delete, CRKeyDelete },
+    { GDK_KEY_KP_Insert, CRKeyInsert },
+    { GDK_KEY_KP_Home, CRKeyHome },
+    { GDK_KEY_KP_End, CRKeyEnd },
+    { GDK_KEY_KP_Page_Up, CRKeyPageUp },
+    { GDK_KEY_KP_Page_Down, CRKeyPageDown },
+    { GDK_KEY_KP_Up, CRKeyUp },
+    { GDK_KEY_KP_Down, CRKeyDown },
+    { GDK_KEY_KP_Left, CRKeyLeft },
+    { GDK_KEY_KP_Right, CRKeyRight },
 };
+
+/* The hardware key code of X11 and Wayland is the Linux (evdev) code plus 8. Its main block is the scan code; of the
+   extended keys only the modifiers are told apart here, the others are known by their key value. */
+unsigned _crb_scan_code(unsigned keycode) {
+    unsigned code = keycode >= 8 ? keycode - 8 : 0;
+    switch (code) {
+        case 97: return 0x11D;  /* right Control */
+        case 100: return 0x138; /* right Alt */
+        case 125: return 0x15B; /* left Super */
+        case 126: return 0x15C; /* right Super */
+        default: return code <= 0x58 ? code : 0;
+    }
+}
 
 CRKey _CRKeyFromGdk(guint keyval) {
     for (size_t i = 0; i < G_N_ELEMENTS(g_namedKeys); i++) {

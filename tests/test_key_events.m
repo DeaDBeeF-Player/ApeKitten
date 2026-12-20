@@ -1,0 +1,348 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * What a key gives in its NSEvent: characters, charactersIgnoringModifiers, keyCode and modifierFlags as AppKit has
+ * them (NSEvent.h, NSText.h, and the kVK_* codes of Carbon's Events.h), and how the backend's keys (GDK key values,
+ * Win32 virtual keys) become them. Suite "keyevents" (--suite=keyevents).
+ */
+#import <Cocoa/Cocoa.h>
+#ifdef _WIN32
+#import "../ApeKitten/AppKit/win32/_cr_win32_ui.h"
+#else
+#import "gtk_test_helpers.h"
+#import "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
+#endif
+#import "../ApeKitten/AppKit/_CREvents.h"
+#import "test_harness.h"
+
+#define FN NSEventModifierFlagFunction
+#define PAD NSEventModifierFlagNumericPad
+#define SHIFT NSEventModifierFlagShift
+#define CTRL NSEventModifierFlagControl
+
+/* One key and what its event has to say; `unit` is the one unit of both strings */
+typedef struct {
+    CRKey key;
+    unichar unit;
+    unsigned short keyCode;
+    NSEventModifierFlags flags;
+} KeyCase;
+
+static int check_string(NSString *s, unichar unit) {
+    return s.length == 1 && [s characterAtIndex:0] == unit;
+}
+
+/* The number of the first case which is wrong, -1 if all are right */
+static int first_wrong(const KeyCase *cases, size_t count) {
+    for (size_t i = 0; i < count; i++) {
+        NSEvent *e = _CRMakeKeyEvent(NSEventTypeKeyDown, cases[i].key, 0, 0);
+        if (!check_string(e.characters, cases[i].unit) || !check_string(e.charactersIgnoringModifiers, cases[i].unit) ||
+            e.keyCode != cases[i].keyCode || e.modifierFlags != cases[i].flags) {
+            fprintf(stderr, "  case %zu: characters U+%04X, keyCode 0x%X, flags 0x%lx\n", i,
+                    e.characters.length ? (unsigned)[e.characters characterAtIndex:0] : 0, (unsigned)e.keyCode,
+                    (unsigned long)e.modifierFlags);
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+#define CHECK_CASES(cases) ASSERT_EQ(first_wrong(cases, sizeof(cases) / sizeof(cases[0])), -1)
+
+static void test_editing_keys(void) {
+    static const KeyCase cases[] = {
+        { CRKeyReturn, 0x0D, 0x24, 0 },
+        { CRKeyKeypadEnter, 0x03, 0x4C, PAD },
+        { CRKeyEscape, 0x1B, 0x35, 0 },
+        { CRKeyBackspace, 0x7F, 0x33, 0 },
+        { CRKeyTab, 0x09, 0x30, 0 },
+        { CRKeyBackTab, 0x19, 0x30, 0 },
+        { CRKeyDelete, 0xF728, 0x75, FN },
+        { CRKeyInsert, 0xF746, 0x72, FN | NSEventModifierFlagHelp },
+        { CRKeyHome, 0xF729, 0x73, FN },
+        { CRKeyEnd, 0xF72B, 0x77, FN },
+        { CRKeyPageUp, 0xF72C, 0x74, FN },
+        { CRKeyPageDown, 0xF72D, 0x79, FN },
+    };
+    CHECK_CASES(cases);
+}
+
+static void test_arrow_keys(void) {
+    static const KeyCase cases[] = {
+        { CRKeyUp, 0xF700, 0x7E, FN | PAD },
+        { CRKeyDown, 0xF701, 0x7D, FN | PAD },
+        { CRKeyLeft, 0xF702, 0x7B, FN | PAD },
+        { CRKeyRight, 0xF703, 0x7C, FN | PAD },
+    };
+    CHECK_CASES(cases);
+}
+
+static void test_function_keys(void) {
+    static const KeyCase cases[] = {
+        { CRKeyF1, 0xF704, 0x7A, FN },      { CRKeyF1 + 1, 0xF705, 0x78, FN },  { CRKeyF1 + 2, 0xF706, 0x63, FN },
+        { CRKeyF1 + 3, 0xF707, 0x76, FN },  { CRKeyF1 + 4, 0xF708, 0x60, FN },  { CRKeyF1 + 5, 0xF709, 0x61, FN },
+        { CRKeyF1 + 6, 0xF70A, 0x62, FN },  { CRKeyF1 + 7, 0xF70B, 0x64, FN },  { CRKeyF1 + 8, 0xF70C, 0x65, FN },
+        { CRKeyF1 + 9, 0xF70D, 0x6D, FN },  { CRKeyF1 + 10, 0xF70E, 0x67, FN }, { CRKeyF12, 0xF70F, 0x6F, FN },
+    };
+    CHECK_CASES(cases);
+}
+
+static void test_keypad_keys(void) {
+    static const KeyCase cases[] = {
+        { CRKeyAlternate | '0', '0', 0x52, PAD }, { CRKeyAlternate | '1', '1', 0x53, PAD },
+        { CRKeyAlternate | '7', '7', 0x59, PAD }, { CRKeyAlternate | '8', '8', 0x5B, PAD },
+        { CRKeyAlternate | '9', '9', 0x5C, PAD }, { CRKeyAlternate | '.', '.', 0x41, PAD },
+        { CRKeyAlternate | ',', ',', 0x41, PAD }, { CRKeyAlternate | '*', '*', 0x43, PAD },
+        { CRKeyAlternate | '+', '+', 0x45, PAD }, { CRKeyAlternate | '/', '/', 0x4B, PAD },
+        { CRKeyAlternate | '-', '-', 0x4E, PAD }, { CRKeyAlternate | '=', '=', 0x51, PAD },
+    };
+    CHECK_CASES(cases);
+}
+
+/* The modifiers held are reported with what the key is; Shift is kept by charactersIgnoringModifiers, Control makes
+   a control character of a letter */
+static void test_modifiers(void) {
+    NSEvent *e = _CRMakeKeyEvent(NSEventTypeKeyDown, 'A', 0, SHIFT);
+    ASSERT_TRUE(check_string(e.characters, 'A'));
+    ASSERT_TRUE(check_string(e.charactersIgnoringModifiers, 'A'));
+    ASSERT_EQ(e.modifierFlags, SHIFT);
+
+    /* Caps Lock */
+    e = _CRMakeKeyEvent(NSEventTypeKeyDown, 'A', 0, NSEventModifierFlagCapsLock);
+    ASSERT_TRUE(check_string(e.characters, 'A'));
+    ASSERT_TRUE(check_string(e.charactersIgnoringModifiers, 'a'));
+
+    e = _CRMakeKeyEvent(NSEventTypeKeyDown, 'a', 0, CTRL);
+    ASSERT_TRUE(check_string(e.characters, 0x01));
+    ASSERT_TRUE(check_string(e.charactersIgnoringModifiers, 'a'));
+    ASSERT_EQ(e.modifierFlags, CTRL);
+
+    e = _CRMakeKeyEvent(NSEventTypeKeyDown, CRKeyLeft, 0, CTRL | SHIFT);
+    ASSERT_TRUE(check_string(e.characters, 0xF702));
+    ASSERT_EQ(e.modifierFlags, CTRL | SHIFT | FN | PAD);
+
+    /* a character outside ASCII is one unit too */
+    e = _CRMakeKeyEvent(NSEventTypeKeyDown, 0x00E9, 0, 0);
+    ASSERT_TRUE(check_string(e.characters, 0x00E9));
+    ASSERT_TRUE(check_string(e.charactersIgnoringModifiers, 0x00E9));
+    ASSERT_STR_EQ(e.characters.UTF8String, "\xc3\xa9");
+
+    ASSERT_EQ(_CRKeyModifierFlag(CRKeyShift), SHIFT);
+    ASSERT_EQ(_CRKeyModifierFlag(CRKeyControl), CTRL);
+    ASSERT_EQ(_CRKeyModifierFlag(CRKeyOption), NSEventModifierFlagOption);
+    ASSERT_EQ(_CRKeyModifierFlag(CRKeyCommand), NSEventModifierFlagCommand);
+    ASSERT_EQ(_CRKeyModifierFlag(CRKeyCapsLock), NSEventModifierFlagCapsLock);
+    ASSERT_EQ(_CRKeyModifierFlag(CRKeyShiftLock), NSEventModifierFlagCapsLock);
+    ASSERT_EQ(_CRKeyModifierFlag(CRKeyReturn), 0);
+}
+
+/* A menu item's key equivalent names the key with the same character in AppKit */
+static void test_key_equivalents_of_keys(void) {
+    static const struct { unichar unit; CRKey key; } cases[] = {
+        { '\r', CRKeyReturn }, { 0x03, CRKeyKeypadEnter }, { 0xF746, CRKeyInsert }, { 0xF728, CRKeyDelete },
+        { 0xF700, CRKeyUp },   { 0xF708, CRKeyF1 + 4 },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        NSEvent *e = _CRMakeKeyEvent(NSEventTypeKeyDown, cases[i].key, 0, 0);
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@"Item" action:NULL keyEquivalent:e.characters];
+        CRKey key = CRKeyNone;
+        NSEventModifierFlags flags = 0;
+        ASSERT_EQ([e.characters characterAtIndex:0], cases[i].unit);
+        ASSERT_TRUE(_CRMenuItemKey(item, &key, &flags));
+        ASSERT_EQ(key, cases[i].key);
+    }
+}
+
+#ifndef _WIN32
+
+/* GDK key values to CRKey: the named keys, the keypad with and without Num Lock, the function keys, the modifiers */
+static void test_gdk_keys(void) {
+    static const struct { guint keyval; CRKey key; } cases[] = {
+        { GDK_KEY_Return, CRKeyReturn },          { GDK_KEY_KP_Enter, CRKeyKeypadEnter },
+        { GDK_KEY_BackSpace, CRKeyBackspace },    { GDK_KEY_Delete, CRKeyDelete },
+        { GDK_KEY_KP_Delete, CRKeyDelete },       { GDK_KEY_KP_Insert, CRKeyInsert },
+        { GDK_KEY_Up, CRKeyUp },                  { GDK_KEY_Down, CRKeyDown },
+        { GDK_KEY_Left, CRKeyLeft },              { GDK_KEY_Right, CRKeyRight },
+        { GDK_KEY_KP_Up, CRKeyUp },               { GDK_KEY_KP_Down, CRKeyDown },
+        { GDK_KEY_KP_Left, CRKeyLeft },           { GDK_KEY_KP_Right, CRKeyRight },
+        { GDK_KEY_KP_Home, CRKeyHome },           { GDK_KEY_KP_End, CRKeyEnd },
+        { GDK_KEY_KP_Page_Up, CRKeyPageUp },      { GDK_KEY_KP_Page_Down, CRKeyPageDown },
+        { GDK_KEY_ISO_Left_Tab, CRKeyBackTab },   { GDK_KEY_F1, CRKeyF1 },
+        { GDK_KEY_F12, CRKeyF12 },                { GDK_KEY_KP_0, CRKeyAlternate | '0' },
+        { GDK_KEY_KP_9, CRKeyAlternate | '9' },   { GDK_KEY_KP_Add, CRKeyAlternate | '+' },
+        { GDK_KEY_KP_Decimal, CRKeyAlternate | '.' }, { GDK_KEY_a, 'a' },
+        { GDK_KEY_eacute, 0x00E9 },               { GDK_KEY_Shift_R, CRKeyShift },
+        { GDK_KEY_Control_L, CRKeyControl },      { GDK_KEY_Alt_L, CRKeyOption },
+        { GDK_KEY_Super_L, CRKeyCommand },        { GDK_KEY_Caps_Lock, CRKeyCapsLock },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        ASSERT_EQ(_CRKeyFromGdk(cases[i].keyval), cases[i].key);
+    }
+    /* the keypad's keys do not take over the way back */
+    ASSERT_EQ(_CRGdkKeyvalFromKey(CRKeyDelete), GDK_KEY_Delete);
+    ASSERT_EQ(_CRGdkKeyvalFromKey(CRKeyUp), GDK_KEY_Up);
+    ASSERT_EQ(_CRModifierFlagsFromGdk(GDK_SHIFT_MASK | GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK),
+              SHIFT | CTRL | NSEventModifierFlagOption | NSEventModifierFlagCommand);
+}
+
+/* The hardware key code of X11 and Wayland (evdev plus 8) gives the Mac key code of the key at that place */
+static void test_gdk_key_codes_by_position(void) {
+    static const struct { CRKey key; unsigned keycode; unsigned short mac; } cases[] = {
+        { 'a', 38, 0x00 }, { 'q', 24, 0x0C }, { 'x', 53, 0x07 }, { '1', 10, 0x12 }, { '!', 10, 0x12 },
+        { ' ', 65, 0x31 }, { '/', 61, 0x2C }, { '`', 49, 0x32 },
+        { CRKeyShift, 50, 0x38 }, { CRKeyShift, 62, 0x3C }, { CRKeyControl, 37, 0x3B }, { CRKeyControl, 105, 0x3E },
+        { CRKeyOption, 64, 0x3A }, { CRKeyOption, 108, 0x3D }, { CRKeyCommand, 133, 0x37 },
+        { CRKeyCommand, 134, 0x36 }, { 'a', 0, 0xFFFF },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        ASSERT_EQ(_CRMakeKeyEvent(NSEventTypeKeyDown, cases[i].key, cases[i].keycode, 0).keyCode, cases[i].mac);
+    }
+}
+
+#else
+
+static LPARAM key_lparam(UINT virtualKey, BOOL extended) {
+    LPARAM lparam = 1 | ((LPARAM)MapVirtualKeyW(virtualKey, MAPVK_VK_TO_VSC) << 16);
+    return extended ? lparam | ((LPARAM)KF_EXTENDED << 16) : lparam;
+}
+
+/* Virtual keys to CRKey, with no modifier held */
+static void test_win32_keys(void) {
+    BYTE state[256] = { 0 };
+    SetKeyboardState(state);
+    static const struct { UINT vk; BOOL extended; CRKey key; } cases[] = {
+        { VK_RETURN, NO, CRKeyReturn },      { VK_RETURN, YES, CRKeyKeypadEnter },
+        { VK_BACK, NO, CRKeyBackspace },     { VK_DELETE, YES, CRKeyDelete },
+        { VK_INSERT, YES, CRKeyInsert },     { VK_HOME, YES, CRKeyHome },
+        { VK_END, YES, CRKeyEnd },           { VK_PRIOR, YES, CRKeyPageUp },
+        { VK_NEXT, YES, CRKeyPageDown },     { VK_UP, YES, CRKeyUp },
+        { VK_DOWN, YES, CRKeyDown },         { VK_LEFT, YES, CRKeyLeft },
+        { VK_RIGHT, YES, CRKeyRight },       { VK_TAB, NO, CRKeyTab },
+        { VK_F1, NO, CRKeyF1 },              { VK_F12, NO, CRKeyF12 },
+        { VK_NUMPAD0, NO, CRKeyAlternate | '0' }, { VK_NUMPAD9, NO, CRKeyAlternate | '9' },
+        { VK_ADD, NO, CRKeyAlternate | '+' },     { VK_DIVIDE, YES, CRKeyAlternate | '/' },
+        { VK_SHIFT, NO, CRKeyShift },        { VK_CONTROL, NO, CRKeyControl },
+        { VK_MENU, NO, CRKeyOption },        { VK_LWIN, YES, CRKeyCommand },
+        { VK_CAPITAL, NO, CRKeyCapsLock },   { 'A', NO, CRKeyNone },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        ASSERT_EQ(_cr_win32_named_key(cases[i].vk, key_lparam(cases[i].vk, cases[i].extended)), cases[i].key);
+    }
+    state[VK_SHIFT] = 0x80;
+    SetKeyboardState(state);
+    CRKey backTab = _cr_win32_named_key(VK_TAB, key_lparam(VK_TAB, NO));
+    NSEventModifierFlags flags = _cr_win32_modifiers();
+    state[VK_SHIFT] = 0;
+    SetKeyboardState(state);
+    ASSERT_EQ(backTab, CRKeyBackTab);
+    ASSERT_EQ(flags, SHIFT);
+}
+
+/* The scan code (with the extended bit) gives the Mac key code of the key at that place */
+static void test_win32_key_codes_by_position(void) {
+    static const struct { CRKey key; unsigned scan; unsigned short mac; } cases[] = {
+        { 'a', 0x1E, 0x00 }, { 'q', 0x10, 0x0C }, { 'x', 0x2D, 0x07 }, { '1', 0x02, 0x12 }, { ' ', 0x39, 0x31 },
+        { CRKeyShift, 0x2A, 0x38 }, { CRKeyShift, 0x36, 0x3C }, { CRKeyControl, 0x1D, 0x3B },
+        { CRKeyControl, 0x11D, 0x3E }, { CRKeyOption, 0x38, 0x3A }, { CRKeyOption, 0x138, 0x3D },
+        { CRKeyCommand, 0x15B, 0x37 }, { CRKeyCommand, 0x15C, 0x36 }, { 'a', 0, 0xFFFF },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        ASSERT_EQ(_CRMakeKeyEvent(NSEventTypeKeyDown, cases[i].key, cases[i].scan, 0).keyCode, cases[i].mac);
+    }
+}
+
+#endif
+
+/* --- Through the input of the backend --- */
+
+@interface KEView : NSView
+@property (nonatomic, strong) NSEvent *last;
+@end
+@implementation KEView
+- (BOOL)acceptsFirstResponder { return YES; }
+- (void)keyDown:(NSEvent *)event { self.last = event; }
+@end
+
+#ifdef _WIN32
+extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+#endif
+
+static void pump(void) {
+#ifdef _WIN32
+    _CRPlatformPumpMainLoop(30);
+#else
+    for (int i = 0; i < 10; i++) {
+        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
+        g_usleep(2000);
+    }
+#endif
+}
+
+static void test_keys_reach_key_down(void) {
+    KEView *view = [[KEView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.contentView = view;
+#ifndef _WIN32
+    [window makeKeyAndOrderFront:nil];
+#endif
+    pump();
+    ASSERT_TRUE([window makeFirstResponder:view]);
+    static const KeyCase cases[] = {
+        { CRKeyReturn, 0x0D, 0x24, 0 },
+        { CRKeyDelete, 0xF728, 0x75, FN },
+        { CRKeyLeft, 0xF702, 0x7B, FN | PAD },
+        { CRKeyF1 + 4, 0xF708, 0x60, FN },
+        { CRKeyAlternate | '5', '5', 0x57, PAD },
+        { 'a', 'a', 0x00, 0 },
+    };
+#ifdef _WIN32
+    static const UINT keys[] = { VK_RETURN, VK_DELETE, VK_LEFT, VK_F5, VK_NUMPAD5, 'A' };
+    BYTE state[256] = { 0 };
+    SetKeyboardState(state);
+#else
+    static const struct { guint keyval, keycode; } keys[] = {
+        { GDK_KEY_Return, 36 }, { GDK_KEY_Delete, 119 }, { GDK_KEY_Left, 113 }, { GDK_KEY_F5, 71 },
+        { GDK_KEY_KP_5, 84 }, { GDK_KEY_a, 38 },
+    };
+#endif
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        view.last = nil;
+#ifdef _WIN32
+        PostMessageW(_cr_win32_window_hwnd(window), WM_KEYDOWN, keys[i],
+                     key_lparam(keys[i], keys[i] == VK_DELETE || keys[i] == VK_LEFT));
+#else
+        _cr_gtk_test_window_key([window _gtkWindowWidget], keys[i].keyval, keys[i].keycode, 0);
+#endif
+        pump();
+        ASSERT_TRUE(view.last != nil);
+        ASSERT_TRUE(check_string(view.last.characters, cases[i].unit));
+        ASSERT_EQ(view.last.keyCode, cases[i].keyCode);
+        ASSERT_EQ(view.last.modifierFlags, cases[i].flags);
+    }
+    [window close];
+    pump();
+}
+
+void run_key_events_tests(void) {
+    [NSApplication sharedApplication];
+    RUN_TEST(test_editing_keys);
+    RUN_TEST(test_arrow_keys);
+    RUN_TEST(test_function_keys);
+    RUN_TEST(test_keypad_keys);
+    RUN_TEST(test_modifiers);
+    RUN_TEST(test_key_equivalents_of_keys);
+#ifdef _WIN32
+    RUN_TEST(test_win32_keys);
+    RUN_TEST(test_win32_key_codes_by_position);
+#else
+    RUN_TEST(test_gdk_keys);
+    RUN_TEST(test_gdk_key_codes_by_position);
+#endif
+    RUN_TEST(test_keys_reach_key_down);
+}

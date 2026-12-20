@@ -29,7 +29,7 @@ These print to stderr while the app runs. They are off unless the variable is se
 
 | Variable | What it prints |
 | --- | --- |
-| `APEKITTEN_DEBUG_LAYOUT=1` | One `[layout]` line per Auto Layout pass (container class, size, number of subviews and constraints) and one indented line per subview with its solved box, its preferred size, which anchors the solver knew (`has x r cx w y b cy h`) and which axes were left open (`open`). Use it when a view ends up in the wrong place or with a negative size. |
+| `APEKITTEN_DEBUG_LAYOUT=1` | One `[cassowary]` line per view each time its tree is laid out: the class, the solved position and size in the superview, and the superview's class. Use it when a view ends up in the wrong place or with the wrong size. |
 | `APEKITTEN_DEBUG_TOOLBAR=1` | One `[toolbar]` line per toolbar item with its base width, maximum, whether it is flexible, and the allocated position and size. |
 | `APEKITTEN_DEBUG_EVENTS=1` | One `[events]` line each time `-[NSWindow nextEventMatchingMask:]` returns (the event type and position, or `nil`). A mouse-down handler that runs its own tracking loop and appears to hang shows up here. |
 
@@ -67,15 +67,12 @@ Keep it off by default and controlled by an environment variable named `APEKITTE
 
 ## Related: Auto Layout limits worth knowing when a layout looks wrong
 
-The solver in `NSView.m` (`_solveAndAllocateWidth:height:`) is small. In particular:
+A whole Auto Layout tree is solved at once by a Cassowary solver (`ApeKitten/AppKit/CRCassowary.h`);
+`ApeKitten/AppKit/NSViewLayout.m` turns the views and their constraints into its input. In particular:
 
-- `<=` and `>=` against a **constant** on width or height are bounds: the solver clamps the view to
-  them. A `<=` bound also marks the view as expandable in GTK (`hexpand`/`vexpand`), because on macOS a
-  large maximum is the usual trick to make a toolbar item fill the space.
-- `<=` and `>=` between **two anchors** are still solved as equalities.
-- Constraints are also solved backwards: with `A.top = B.bottom + 2` and `A` already pinned, `B.bottom`
-  is derived. A view's far edge (bottom/trailing) that another constraint refers to is never filled
-  from the natural size, because that other constraint pins it.
-- A view with one edge pinned and no size constraint gets its natural (GTK preferred) size.
-- Constraint priorities and content hugging / compression resistance are ignored.
+- `==`, `<=` and `>=` work between two anchors and against a constant, with constraint priorities.
+- When a required constraint conflicts with those added before it, it is added again with priority 999,
+  so it gives way without a message.
+- The natural size of a control is kept by its content hugging and compression resistance priorities.
+- A `width <= constant` constraint also gives the maximum width of a toolbar item.
 - `multiplier:` is applied to the second anchor's value.

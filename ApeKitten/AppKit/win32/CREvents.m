@@ -46,7 +46,11 @@ CRKey _cr_win32_named_key(WPARAM virtualKey, LPARAM lparam) {
         case VK_MULTIPLY: return CRKeyAlternate | '*';
         case VK_ADD: return CRKeyAlternate | '+';
         case VK_SUBTRACT: return CRKeyAlternate | '-';
-        case VK_DECIMAL: return CRKeyAlternate | '.';
+        case VK_DECIMAL: {
+            /* a comma on the keyboards of many languages */
+            uint32_t c = MapVirtualKeyW(VK_DECIMAL, MAPVK_VK_TO_CHAR) & 0xffff;
+            return CRKeyAlternate | (c ? c : '.');
+        }
         case VK_DIVIDE: return CRKeyAlternate | '/';
         default: break;
     }
@@ -67,6 +71,11 @@ uint32_t _cr_win32_key_char(WPARAM virtualKey, LPARAM lparam) {
     int n = ToUnicodeEx((UINT)virtualKey, HIWORD(lparam) & 0xff, state, text, 4, 4, GetKeyboardLayout(0));
     if (!n || text[0] < 0x20 || (text[0] >= 0xd800 && text[0] < 0xe000)) return 0;
     return text[0];
+}
+
+/* The hardware key code here is the scan code with the extended bit already (CRInput.m) */
+unsigned _crb_scan_code(unsigned keycode) {
+    return keycode;
 }
 
 CRKey _crb_key_to_lower(CRKey key) {

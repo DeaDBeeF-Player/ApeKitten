@@ -16,6 +16,8 @@ typedef NS_OPTIONS(NSUInteger, NSEventModifierFlags) {
     NSEventModifierFlagControl  = 1 << 18,
     NSEventModifierFlagOption   = 1 << 19,
     NSEventModifierFlagCommand  = 1 << 20,
+    NSEventModifierFlagNumericPad = 1 << 21,
+    NSEventModifierFlagHelp     = 1 << 22,
     NSEventModifierFlagFunction = 1 << 23
 } NS_SWIFT_NAME(NSEvent.ModifierFlags);
 

@@ -39,6 +39,7 @@ extern void run_url_session_tests(void);
 extern void run_win32_file_tests(void);
 extern void run_about_rtf_tests(void);
 extern void run_win32_about_tests(void);
+extern void run_key_events_tests(void);
 
 int main(void) {
     /* every line at once, so that the output of a crash is complete */
@@ -55,6 +56,7 @@ int main(void) {
         run_image_drawing_tests();
         run_affine_transform_tests();
         run_win32_window_tests();
+        run_key_events_tests();
         run_win32_control_tests();
         run_win32_container_tests();
         run_view_order_tests();

@@ -7,13 +7,13 @@
  * CRInput.m (GTK 3): the input router of a toplevel. The GTK 4 counterpart is the per-view controllers in
  * gtk4/CRViewInput.m.
  *
- * A GTK 3 view widget has no GdkWindow, so GTK never sends it a pointer event (plan apekitten-gtk3, experiment E1), and
+ * A GTK 3 view widget has no GdkWindow, so GTK never sends it a pointer event, and
  * a capture phase controller only runs on the toplevel. So every NSWindow gets one set of capture phase controllers on
- * its GtkWindow (E1b): press and release (a multi press gesture for any button, and a drag gesture, whose end always
+ * its GtkWindow: press and release (a multi press gesture for any button, and a drag gesture, whose end always
  * comes), motion, scroll and keys. For a pointer event the router
  *   1. asks the window (-sendEvent:) about a press, as the GTK 4 window controller does;
  *   2. looks at the widget under the pointer: a native control with a window of its own (button, entry, scale,
- *      scrollbar, notebook tab) keeps the event, it is not taken from GTK (E1b: claiming a sequence suppresses the
+ *      scrollbar, notebook tab) keeps the event, it is not taken from GTK (claiming a sequence suppresses the
  *      widget's own handling, not claiming leaves it alone);
  *   3. finds the NSView under the pointer (the deepest widget, the view widget around it, -[NSView hitTest:]) and gives
  *      the event to it through the same _CRView* functions the GTK 4 callbacks use (_CREvents.h);

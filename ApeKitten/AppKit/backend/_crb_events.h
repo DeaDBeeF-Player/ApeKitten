@@ -35,6 +35,9 @@ extern void _crb_wait_for_event(void);
 extern CRKey _crb_key_to_lower(CRKey key);
 extern BOOL _crb_char_is_upper(uint32_t c);
 extern uint32_t _crb_char_to_lower(uint32_t c);
+/* The scan code of the PC keyboard (set 1, with 0x100 for an extended key) of a hardware key code as the backend gives
+   it to the dispatch functions, 0 if it has none */
+extern unsigned _crb_scan_code(unsigned keycode);
 
 /* --- The widget with the keyboard focus ---
    `focus` is what the backend gave to _CRWindowKeyPressed, NULL if no widget has the focus. */
