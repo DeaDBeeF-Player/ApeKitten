@@ -66,6 +66,8 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
     NSSize _minSize;
     NSSize _wantedContentSize; /* the content area the program asked for; the menu bar and toolbar come on top */
     BOOL _countedOpen;
+    BOOL _deallocating;    /* -dealloc runs: not to be handed out any more */
+    BOOL _blockedByModal;  /* another window has a modal session */
     BOOL _sendEventForwardedToSuper;
     BOOL _cursorRectsDisabled;
     BOOL _changingFirstResponder;
@@ -91,17 +93,24 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
 - (void)_applyWantedContentSize;
 @end
 
-/* The windows that exist, not retained, so a change to the main menu can reach every menu bar */
-#define CR_MAX_WINDOWS 256
-static __unsafe_unretained NSWindow *g_windows[CR_MAX_WINDOWS];
-static int g_windowCount;
+/* The windows that exist, in the order they were made, not retained: -[NSApplication windows], and so that a change to
+   the main menu can reach every menu bar */
+static __unsafe_unretained NSWindow **g_windows;
+static int g_windowCount, g_windowCapacity;
 /* The window that carries the main menu */
 static __unsafe_unretained NSWindow *g_menuWindow;
 /* The window most recently shown: where actions go when no window is the key one */
 static __unsafe_unretained NSWindow *g_lastKeyWindow;
 
 static void _cr_window_registry_add(NSWindow *w) {
-    if (g_windowCount < CR_MAX_WINDOWS) g_windows[g_windowCount++] = w;
+    if (g_windowCount == g_windowCapacity) {
+        int capacity = g_windowCapacity ? g_windowCapacity * 2 : 16;
+        void *grown = realloc((void *)g_windows, (size_t)capacity * sizeof(*g_windows));
+        if (!grown) return;
+        g_windows = (__unsafe_unretained NSWindow **)grown;
+        g_windowCapacity = capacity;
+    }
+    g_windows[g_windowCount++] = w;
 }
 
 static void _cr_window_registry_remove(NSWindow *w) {
@@ -113,6 +122,35 @@ static void _cr_window_registry_remove(NSWindow *w) {
             g_windowCount--;
             return;
         }
+    }
+}
+
+NSArray<NSWindow *> *_CRAllWindows(void) {
+    NSMutableArray<NSWindow *> *windows = [NSMutableArray array];
+    for (int i = 0; i < g_windowCount; i++) {
+        if (!g_windows[i]->_deallocating) [windows addObject:g_windows[i]];
+    }
+    return windows;
+}
+
+/* A modal session takes input away from every window but its own, that one's sheets, and the panels which say that
+   they work when a modal session runs */
+static BOOL _cr_window_is_blocked(NSWindow *window, NSWindow *modal) {
+    for (NSWindow *w = window; w; w = w->_sheetParent) {
+        if (w == modal) return NO;
+    }
+    return !([window respondsToSelector:@selector(worksWhenModal)] && [(NSPanel *)window worksWhenModal]);
+}
+
+void _CRModalStateChanged(void) {
+    NSWindow *modal = _CRModalWindow();
+    for (int i = 0; i < g_windowCount; i++) {
+        NSWindow *w = g_windows[i];
+        if (w->_deallocating) continue;
+        BOOL blocked = modal && _cr_window_is_blocked(w, modal);
+        if (blocked == w->_blockedByModal) continue;
+        w->_blockedByModal = blocked;
+        if (w->_peer) _crb_window_set_modal_blocked(w->_peer, blocked);
     }
 }
 
@@ -227,6 +265,7 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
 }
 
 - (void)dealloc {
+    _deallocating = YES;
     for (_CRSheetEntry *entry in _sheets) {
         if (entry.window->_peer && entry == _sheets.firstObject) [self _detachSheet:entry.window];
     }
@@ -241,6 +280,7 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
 }
 
 - (CRWindowPeer)_windowPeer { return _peer; }
+- (BOOL)_isBlockedByModal { return _blockedByModal; }
 
 /* The main menu belongs to the program's first window. The other windows (Preferences, dialogs) have none:
    a menu bar on each of them is not what a Mac program looks like. */
@@ -485,19 +525,33 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
     return p;
 }
 
+/* Where the origin of window coordinates (the bottom left of the content) is on the screen, Y up from the bottom of the
+   primary monitor; zero where the platform does not tell */
+- (NSPoint)_screenOrigin {
+    NSPoint origin = NSZeroPoint;
+    if (!_peer || !_crb_window_screen_origin(_peer, _contentView ? [_contentView _peer] : NULL, &origin)) {
+        return NSZeroPoint;
+    }
+    return origin;
+}
+
 - (NSPoint)convertPointFromScreen:(NSPoint)point {
-    return point;
+    NSPoint origin = [self _screenOrigin];
+    return NSMakePoint(point.x - origin.x, point.y - origin.y);
 }
 
 - (NSPoint)convertPointToScreen:(NSPoint)point {
-    return point;
+    NSPoint origin = [self _screenOrigin];
+    return NSMakePoint(point.x + origin.x, point.y + origin.y);
 }
 
 - (NSRect)convertRectFromScreen:(NSRect)rect {
+    rect.origin = [self convertPointFromScreen:rect.origin];
     return rect;
 }
 
 - (NSRect)convertRectToScreen:(NSRect)rect {
+    rect.origin = [self convertPointToScreen:rect.origin];
     return rect;
 }
 
@@ -690,8 +744,11 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
     [self _rebuildChrome];
 }
 
+/* As in AppKit: horizontally in the middle of the screen, vertically above it. A sheet stays where its parent has it. */
 - (void)center {
-    /* GTK4 lets the compositor/WM position windows */
+    if (!_peer || _sheetParent) return;
+    _crb_window_center(_peer, (int)_wantedContentSize.width,
+                       (int)(_wantedContentSize.height + [self _chromeHeight]));
 }
 
 - (void)makeKeyAndOrderFront:(id)sender {
@@ -708,6 +765,7 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
             _countedOpen = YES;
             _CRAppWindowOpened();
         }
+        _CRModalStateChanged(); /* a window shown during a modal session: blocked, unless it is the session's */
         _crb_window_present(_peer);
     }
 }

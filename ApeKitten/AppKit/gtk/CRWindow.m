@@ -13,6 +13,11 @@
 
 #import "_cr_internal_gtk.h"
 #import "../_CRToolbar.h"
+#if CR_GTK == 4
+#include <dlfcn.h>
+#endif
+
+#define CR_MODAL_BLOCKED "cr-modal-blocked" /* object data of a toplevel which a modal session blocks */
 
 extern void _CRApplyThemeClass(GtkWidget *window);
 
@@ -26,6 +31,8 @@ extern void _CRApplyThemeClass(GtkWidget *window);
     BOOL focusSettling;   /* GTK 4: the window has just been mapped, GTK's focus changes do not reach the first responder */
     BOOL menuFocusActive; /* the GTK focus is in (or was just in) a menu popover: the first responder is kept */
     BOOL ownsSheetGroup;  /* this window made the GTK window group which keeps its sheet's modality to itself */
+    BOOL placed;          /* -center chose a position which the window, not shown yet, takes when it is */
+    int placedX, placedY, placedHeight; /* of its top left, Y down */
 }
 @end
 
@@ -74,15 +81,192 @@ static void _cr_window_destroy_cb(GtkWidget *widget, gpointer user_data) {
 
 /* The close button of the title bar: ask the delegate, then hide. Returning TRUE stops GTK from destroying it. */
 static gboolean _cr_window_close_request_cb(GtkWindow *window, gpointer user_data) {
-    (void)window;
+    if (g_object_get_data(G_OBJECT(window), CR_MODAL_BLOCKED)) return TRUE;
     NSWindow *win = (__bridge NSWindow *)user_data;
     [win performClose:nil];
     return TRUE;
 }
 
+/* --- Modal sessions ---
+   GTK's own modality works within a window group, which the sheets use already (and it would leave the sheets' groups
+   usable), so the input of a blocked window is taken away instead. */
+
+static BOOL _cr_event_is_input(GdkEventType type) {
+#if CR_GTK == 3
+    return type == GDK_BUTTON_PRESS || type == GDK_2BUTTON_PRESS || type == GDK_3BUTTON_PRESS ||
+           type == GDK_MOTION_NOTIFY || type == GDK_KEY_PRESS || type == GDK_SCROLL || type == GDK_TOUCH_BEGIN ||
+           type == GDK_TOUCH_UPDATE;
+#else
+    return type == GDK_BUTTON_PRESS || type == GDK_MOTION_NOTIFY || type == GDK_KEY_PRESS || type == GDK_SCROLL ||
+           type == GDK_TOUCH_BEGIN || type == GDK_TOUCH_UPDATE || type == GDK_TOUCHPAD_SWIPE ||
+           type == GDK_TOUCHPAD_PINCH;
+#endif
+}
+
+#if CR_GTK == 3
+/* In the place of GTK's own handler of the display's events, which it calls */
+static void _cr_modal_event_handler(GdkEvent *event, gpointer data) {
+    (void)data;
+    if (_cr_event_is_input(event->type)) {
+        GtkWidget *widget = gtk_get_event_widget(event);
+        GtkWidget *top = widget ? gtk_widget_get_toplevel(widget) : NULL;
+        if (top && g_object_get_data(G_OBJECT(top), CR_MODAL_BLOCKED)) return;
+    }
+    gtk_main_do_event(event);
+}
+#else
+/* Before everything else of the window; its own controllers ask too (one which handles an event does not keep the
+   others of the same widget from it) */
+static gboolean _cr_window_modal_cb(GtkEventControllerLegacy *controller, GdkEvent *event, gpointer user_data) {
+    (void)user_data;
+    GtkWidget *window = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(controller));
+    return g_object_get_data(G_OBJECT(window), CR_MODAL_BLOCKED) && _cr_event_is_input(gdk_event_get_event_type(event));
+}
+#endif
+
+void _crb_window_set_modal_blocked(CRWindowPeer peer, BOOL blocked) {
+    GtkWidget *window = _cr_peer(peer)->window;
+    if (!window) return;
+#if CR_GTK == 3
+    static BOOL installed;
+    if (blocked && !installed) {
+        installed = YES;
+        gdk_event_handler_set(_cr_modal_event_handler, NULL, NULL);
+    }
+#endif
+    g_object_set_data(G_OBJECT(window), CR_MODAL_BLOCKED, blocked ? GINT_TO_POINTER(1) : NULL);
+}
+
+/* --- Position on the screen ---
+   GTK 3 knows it, but for Wayland, which tells a program nothing about where its windows are. GTK 4 has no call for it:
+   on X11 the X server is asked, through functions looked up in the libraries GTK has loaded. */
+
+#if CR_GTK == 4
+typedef struct {
+    void *display;
+    unsigned long xid; /* 0 before the window is realized */
+    int (*translate)(void *, unsigned long, unsigned long, int, int, int *, int *, unsigned long *);
+    unsigned long (*root)(void *);
+    int (*move)(void *, unsigned long, int, int);
+    int (*flush)(void *);
+} _CRX11Window;
+
+/* NO if the display is not an X11 one */
+static BOOL _cr_x11_window(GtkWidget *window, _CRX11Window *x) {
+    GdkDisplay *display = gtk_widget_get_display(window);
+    if (strcmp(G_OBJECT_TYPE_NAME(display), "GdkX11Display") != 0) return NO;
+    void *(*xdisplay)(GdkDisplay *) = (void *(*)(GdkDisplay *))dlsym(RTLD_DEFAULT, "gdk_x11_display_get_xdisplay");
+    unsigned long (*xid)(GdkSurface *) =
+        (unsigned long (*)(GdkSurface *))dlsym(RTLD_DEFAULT, "gdk_x11_surface_get_xid");
+    *(void **)&x->translate = dlsym(RTLD_DEFAULT, "XTranslateCoordinates");
+    *(void **)&x->root = dlsym(RTLD_DEFAULT, "XDefaultRootWindow");
+    *(void **)&x->move = dlsym(RTLD_DEFAULT, "XMoveWindow");
+    *(void **)&x->flush = dlsym(RTLD_DEFAULT, "XFlush");
+    if (!xdisplay || !xid || !x->translate || !x->root || !x->move || !x->flush) return NO;
+    x->display = xdisplay(display);
+    GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(window));
+    x->xid = surface ? xid(surface) : 0;
+    return YES;
+}
+
+/* Moves the window so that its top left (without the shadow around it) is there */
+static void _cr_x11_move(GtkWidget *window, int left, int top) {
+    _CRX11Window x;
+    if (!_cr_x11_window(window, &x) || !x.xid) return;
+    double tx = 0, ty = 0;
+    gtk_native_get_surface_transform(GTK_NATIVE(window), &tx, &ty);
+    int scale = gtk_widget_get_scale_factor(window);
+    x.move(x.display, x.xid, (int)((left - tx) * scale), (int)((top - ty) * scale));
+    x.flush(x.display);
+}
+#endif
+
+/* The top left of the window's surface on the screen and, in it, the origin of window coordinates; Y down */
+static BOOL _cr_window_position(GtkWidget *window, GtkWidget *content, double *x, double *y) {
+    if (!gtk_widget_get_realized(window)) return NO;
+    int height = content ? _cr_gtk_height(content) : 0;
+    double px = 0, py = 0;
+    if (height <= 1 || !_cr_gtk_translate_point(content, window, 0, height, &px, &py)) {
+        px = 0;
+        py = _cr_gtk_height(window);
+    }
+#if CR_GTK == 3
+    if (strcmp(G_OBJECT_TYPE_NAME(gtk_widget_get_display(window)), "GdkWaylandDisplay") == 0) return NO;
+    int ox = 0, oy = 0;
+    gdk_window_get_origin(gtk_widget_get_window(window), &ox, &oy);
+    *x = ox + px;
+    *y = oy + py;
+#else
+    _CRX11Window x11;
+    if (!_cr_x11_window(window, &x11) || !x11.xid) return NO;
+    int ox = 0, oy = 0;
+    unsigned long child = 0;
+    x11.translate(x11.display, x11.xid, x11.root(x11.display), 0, 0, &ox, &oy, &child);
+    double tx = 0, ty = 0;
+    gtk_native_get_surface_transform(GTK_NATIVE(window), &tx, &ty);
+    int scale = gtk_widget_get_scale_factor(window);
+    *x = (double)ox / scale + tx + px;
+    *y = (double)oy / scale + ty + py;
+#endif
+    return YES;
+}
+
+BOOL _crb_window_screen_origin(CRWindowPeer peer, CRViewPeer content, NSPoint *origin) {
+    _CRGtkWindow *s = _cr_peer(peer);
+    GdkRectangle primary;
+    if (!s->window || !_cr_gtk_monitor_geometry(0, &primary, NULL)) return NO;
+    double x, y;
+    if (s->placed) {
+        x = s->placedX;
+        y = s->placedY + s->placedHeight;
+    } else if (!_cr_window_position(s->window, (GtkWidget *)content, &x, &y)) {
+        return NO;
+    }
+    *origin = NSMakePoint(x, primary.y + primary.height - y);
+    return YES;
+}
+
+void _crb_window_center(CRWindowPeer peer, int width, int height) {
+    _CRGtkWindow *s = _cr_peer(peer);
+    GtkWidget *window = s->window;
+    if (!window) return;
+    BOOL mapped = gtk_widget_get_mapped(window) ? YES : NO;
+    if (mapped) {
+        width = _cr_gtk_width(window);
+        height = _cr_gtk_height(window);
+    }
+    GdkRectangle area;
+    if (!_cr_gtk_widget_monitor(window, &area, NULL)) return;
+#if CR_GTK == 3
+    if (strcmp(G_OBJECT_TYPE_NAME(gtk_widget_get_display(window)), "GdkWaylandDisplay") == 0) return;
+    GdkDisplay *display = gtk_widget_get_display(window);
+    GdkMonitor *monitor = gtk_widget_get_realized(window)
+                              ? gdk_display_get_monitor_at_window(display, gtk_widget_get_window(window))
+                              : gdk_display_get_primary_monitor(display);
+    if (monitor) gdk_monitor_get_workarea(monitor, &area); /* without the panels */
+#else
+    _CRX11Window x11;
+    if (!_cr_x11_window(window, &x11)) return;
+#endif
+    int x = area.x + (area.width - width) / 2;
+    int y = area.y + (area.height > height ? (area.height - height) / 3 : 0);
+#if CR_GTK == 3
+    gtk_window_move(GTK_WINDOW(window), x, y);
+#else
+    if (mapped) _cr_x11_move(window, x, y);
+#endif
+    s->placed = !mapped;
+    s->placedX = x;
+    s->placedY = y;
+    s->placedHeight = height;
+}
+
 #if CR_GTK == 4
 static gboolean _cr_window_key_cb(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state, gpointer user_data) {
     NSWindow *window = (__bridge NSWindow *)user_data;
+    if (g_object_get_data(G_OBJECT(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c))), CR_MODAL_BLOCKED)) {
+        return TRUE;
+    }
     CRKey key = _CRKeyFromGdk(keyval);
     NSEventModifierFlags flags = _CRModifierFlagsFromGdk(state);
     if (_CRKeyModifierFlag(key)) {
@@ -104,6 +288,7 @@ static void _cr_window_pressed_cb(GtkGestureClick *gesture, int n_press, double 
     NSWindow *win = (__bridge NSWindow *)user_data;
     _CRGtkWindow *s = _cr_state(win);
     GtkWidget *window = s ? s->window : NULL;
+    if (window && g_object_get_data(G_OBJECT(window), CR_MODAL_BLOCKED)) return;
     guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
     NSPoint point;
     NSView *content = win.contentView;
@@ -261,6 +446,13 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
         g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, _cr_window_focus_settled_idle, (__bridge_retained void *)win, (GDestroyNotify)_cr_release_cb);
     }
 #endif
+    _CRGtkWindow *placed = _cr_state(win);
+    if (placed && placed->placed) {
+        placed->placed = NO;
+#if CR_GTK == 4
+        _cr_x11_move(placed->window, placed->placedX, placed->placedY);
+#endif
+    }
     _CRWindowDidShow(win);
 }
 
@@ -294,6 +486,11 @@ CRWindowPeer _crb_window_create(void *window, NSSize contentSize, BOOL resizable
     g_signal_connect(keyEquivalents, "key-pressed", G_CALLBACK(_cr_window_key_cb), window);
     g_signal_connect(keyEquivalents, "key-released", G_CALLBACK(_cr_window_key_released_cb), window);
     gtk_widget_add_controller(w, keyEquivalents);
+
+    GtkEventController *modal = gtk_event_controller_legacy_new();
+    gtk_event_controller_set_propagation_phase(modal, GTK_PHASE_CAPTURE);
+    g_signal_connect(modal, "event", G_CALLBACK(_cr_window_modal_cb), NULL);
+    gtk_widget_add_controller(w, modal);
 
     GtkGesture *winClick = gtk_gesture_click_new();
     gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(winClick), 0);
@@ -543,7 +740,9 @@ BOOL _crb_screen_info(CRWindowPeer peer, NSRect *frame, CGFloat *outScale) {
     int scale = 1;
     BOOL ok = widget ? _cr_gtk_widget_monitor(widget, &geo, &scale) : _cr_gtk_monitor_geometry(0, &geo, &scale);
     if (!ok) return NO;
-    *frame = NSMakeRect(geo.x, geo.y, geo.width, geo.height);
+    GdkRectangle primary = geo;
+    _cr_gtk_monitor_geometry(0, &primary, NULL);
+    *frame = NSMakeRect(geo.x, primary.y + primary.height - (geo.y + geo.height), geo.width, geo.height);
     *outScale = (CGFloat)scale;
     return YES;
 }

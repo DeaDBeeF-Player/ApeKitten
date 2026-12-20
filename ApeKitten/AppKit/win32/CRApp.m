@@ -143,6 +143,24 @@ void _crb_wait_for_event(void) {
     _cr_app_handle_message();
 }
 
+void _crb_app_modal_begin(void) {
+    ReleaseCapture(); /* a session started from a mouseDown: */
+    _cr_win32_signals_retain();
+}
+
+void _crb_app_modal_end(void) {
+    _cr_win32_signals_release();
+}
+
+BOOL _crb_app_modal_wait(void) {
+    return _cr_app_handle_message();
+}
+
+/* (a message which was sent, not posted, does not make GetMessage return) */
+void _crb_app_modal_wake(void) {
+    if (g_appWindow) PostMessageW(g_appWindow, WM_NULL, 0, 0);
+}
+
 /* No debugging aids on Windows */
 void _crb_app_debug_install(void) {
 }

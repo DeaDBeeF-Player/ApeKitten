@@ -21,6 +21,14 @@ extern void _crb_app_run(void);
 extern BOOL _crb_app_is_running(void);
 /* Ends the loop of -run, and those nested in it which wait for the user */
 extern void _crb_app_stop(void);
+/* Around the loop of a modal session, which the shared code runs with _crb_app_modal_wait: the system's request to end
+   the program is handled in between */
+extern void _crb_app_modal_begin(void);
+extern void _crb_app_modal_end(void);
+/* Waits for something to happen and handles it; NO if the event loop cannot go on */
+extern BOOL _crb_app_modal_wait(void);
+/* Makes _crb_app_modal_wait return */
+extern void _crb_app_modal_wake(void);
 /* Calls the block from the event loop, once, when the events before it have been handled */
 extern void _crb_app_perform_when_idle(void (^_Nonnull block)(void));
 /* The standard About panel, with the options of -orderFrontStandardAboutPanelWithOptions: */

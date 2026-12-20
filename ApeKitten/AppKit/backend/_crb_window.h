@@ -78,6 +78,22 @@ extern void _crb_window_detach_sheet(CRWindowPeer _Nonnull sheet);
 /* The last sheet of parent has gone */
 extern void _crb_window_sheets_ended(CRWindowPeer _Nonnull parent);
 
+/* --- Modal sessions --- */
+
+/* A blocked window takes no input (mouse, keys, its menu bar, its close button); it looks as before. A new window is
+   not blocked. This is apart from what sheets block. */
+extern void _crb_window_set_modal_blocked(CRWindowPeer _Nonnull peer, BOOL blocked);
+
+/* --- Position on the screen: points, Y up from the bottom left of the primary monitor --- */
+
+/* Where the origin of window coordinates (the bottom left of content, or of the window without one) is, shown or not;
+   NO if the platform does not tell */
+extern BOOL _crb_window_screen_origin(CRWindowPeer _Nonnull peer, CRViewPeer _Nullable content,
+                                      NSPoint *_Nonnull origin);
+/* Puts the window in the horizontal middle of its monitor, above the vertical middle; width and height are the size it
+   is to have. Does nothing where the platform does not let a program place its windows. */
+extern void _crb_window_center(CRWindowPeer _Nonnull peer, int width, int height);
+
 /* --- Keyboard focus (of a view: _crb_view_grab_focus) --- */
 
 /* No widget of the window has the focus afterwards */
@@ -98,8 +114,8 @@ extern void _crb_cursor_apply(const char *_Nullable name);
 
 /* The scale factor the window has (that of its monitor) */
 extern CGFloat _crb_window_scale(CRWindowPeer _Nonnull peer);
-/* The monitor the window is on: its frame and scale factor; the primary one for NULL or a window which is not shown
-   yet. NO if there is no screen to ask about. */
+/* The monitor the window is on: its frame (Y up, as above) and scale factor; the primary one for NULL or a window which
+   is not shown yet. NO if there is no screen to ask about. */
 extern BOOL _crb_screen_info(CRWindowPeer _Nullable peer, NSRect *_Nonnull frame, CGFloat *_Nonnull scale);
 
 #endif /* APEKITTEN_CRB_WINDOW_H */

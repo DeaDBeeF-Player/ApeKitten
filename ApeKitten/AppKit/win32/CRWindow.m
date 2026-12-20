@@ -265,6 +265,24 @@ static LRESULT CALLBACK _cr_window_proc(HWND hwnd, UINT message, WPARAM wparam, 
     _CRWin32Window *w = (__bridge _CRWin32Window *)(void *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
     if (!w) return DefWindowProcW(hwnd, message, wparam, lparam);
     NSWindow *window = _cr_nswindow(w);
+    /* a window blocked by a modal session is disabled, so the system gives it no input; a message which was posted to
+       it arrives nevertheless, and so may a WM_CLOSE from the taskbar */
+    if (w->modalBlocked) {
+        BOOL press = message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN || message == WM_MBUTTONDOWN ||
+                     message == WM_LBUTTONDBLCLK || message == WM_RBUTTONDBLCLK || message == WM_MBUTTONDBLCLK;
+        if (message == WM_CLOSE || press || message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL ||
+            message == WM_KEYDOWN || message == WM_SYSKEYDOWN || message == WM_CHAR ||
+            (message == WM_COMMAND && !lparam)) {
+            return 0;
+        }
+        /* a click on it brings the session's window forward */
+        if (message == WM_SETCURSOR && LOWORD(lparam) == (WORD)HTERROR &&
+            (HIWORD(lparam) == WM_LBUTTONDOWN || HIWORD(lparam) == WM_RBUTTONDOWN)) {
+            NSWindow *modal = _CRModalWindow();
+            HWND front = modal ? _cr_win32_window_hwnd(modal) : NULL;
+            if (front) SetForegroundWindow(front);
+        }
+    }
     switch (message) {
         case WM_CLOSE:
             [window performClose:nil];
@@ -607,10 +625,15 @@ static void _cr_window_center_over(HWND window, HWND parent) {
     SetWindowPos(window, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+static void _cr_window_update_enabled(_CRWin32Window *w) {
+    if (w->hwnd) EnableWindow(w->hwnd, !w->modalBlocked && !w->sheetBlocked);
+}
+
 void _crb_window_attach_sheet(CRWindowPeer parent, CRWindowPeer sheetPeer) {
     HWND owner = _cr_peer(parent)->hwnd, sheet = _cr_peer(sheetPeer)->hwnd;
     SetWindowLongPtrW(sheet, GWLP_HWNDPARENT, (LONG_PTR)owner);
-    EnableWindow(owner, FALSE);
+    _cr_peer(parent)->sheetBlocked = YES;
+    _cr_window_update_enabled(_cr_peer(parent));
     _cr_window_center_over(sheet, owner);
     SetWindowTextW(sheet, L""); /* sheets show no title */
 }
@@ -619,13 +642,63 @@ void _crb_window_detach_sheet(CRWindowPeer sheetPeer) {
     HWND sheet = _cr_peer(sheetPeer)->hwnd;
     HWND owner = GetWindow(sheet, GW_OWNER);
     /* before the sheet goes, so that the activation returns to the parent */
-    if (owner) EnableWindow(owner, TRUE);
+    if (owner) {
+        _CRWin32Window *o = (__bridge _CRWin32Window *)(void *)GetWindowLongPtrW(owner, GWLP_USERDATA);
+        if (o) {
+            o->sheetBlocked = NO;
+            _cr_window_update_enabled(o);
+        }
+    }
     ShowWindow(sheet, SW_HIDE);
     SetWindowLongPtrW(sheet, GWLP_HWNDPARENT, 0);
 }
 
 void _crb_window_sheets_ended(CRWindowPeer parent) {
-    EnableWindow(_cr_peer(parent)->hwnd, TRUE);
+    _cr_peer(parent)->sheetBlocked = NO;
+    _cr_window_update_enabled(_cr_peer(parent));
+}
+
+/* --- Modal sessions --- */
+
+void _crb_window_set_modal_blocked(CRWindowPeer peer, BOOL blocked) {
+    _cr_peer(peer)->modalBlocked = blocked;
+    _cr_window_update_enabled(_cr_peer(peer));
+}
+
+/* --- Position on the screen --- */
+
+/* The height of the primary monitor in pixels: the system's Y points down from its top */
+static LONG _cr_primary_height(void) {
+    return GetSystemMetrics(SM_CYSCREEN);
+}
+
+BOOL _crb_window_screen_origin(CRWindowPeer peer, CRViewPeer content, NSPoint *origin) {
+    (void)content; /* the content reaches the bottom left of the client area */
+    _CRWin32Window *w = _cr_peer(peer);
+    if (!w->hwnd) return NO;
+    RECT client;
+    GetClientRect(w->hwnd, &client);
+    POINT p = { 0, client.bottom };
+    if (!ClientToScreen(w->hwnd, &p)) return NO;
+    double scale = _cr_win32_window_scale(w);
+    *origin = NSMakePoint(p.x / scale, (_cr_primary_height() - p.y) / scale);
+    return YES;
+}
+
+void _crb_window_center(CRWindowPeer peer, int width, int height) {
+    (void)width;
+    (void)height; /* the window has its size already */
+    _CRWin32Window *w = _cr_peer(peer);
+    MONITORINFO monitor = { .cbSize = sizeof(monitor) };
+    RECT r;
+    if (!w->hwnd || w->fullScreen || IsZoomed(w->hwnd) || IsIconic(w->hwnd) || !GetWindowRect(w->hwnd, &r) ||
+        !GetMonitorInfoW(MonitorFromWindow(w->hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) {
+        return;
+    }
+    const RECT *work = &monitor.rcWork;
+    int x = work->left + ((work->right - work->left) - (r.right - r.left)) / 2;
+    int y = work->top + ((work->bottom - work->top) - (r.bottom - r.top)) / 3;
+    SetWindowPos(w->hwnd, NULL, x, y > work->top ? y : work->top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 /* --- Focus --- */
@@ -686,7 +759,8 @@ BOOL _crb_screen_info(CRWindowPeer peer, NSRect *frame, CGFloat *outScale) {
     if (FAILED(GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpiX, &dpiY)) || !dpiX) dpiX = 96;
     double scale = dpiX / 96.0;
     const RECT *r = &info.rcMonitor;
-    *frame = NSMakeRect(r->left / scale, r->top / scale, (r->right - r->left) / scale, (r->bottom - r->top) / scale);
+    *frame = NSMakeRect(r->left / scale, (_cr_primary_height() - r->bottom) / scale, (r->right - r->left) / scale,
+                        (r->bottom - r->top) / scale);
     *outScale = (CGFloat)scale;
     return YES;
 }

@@ -215,6 +215,23 @@ void _crb_app_perform_when_idle(void (^block)(void)) {
     g_idle_add(_cr_idle_block_cb, (__bridge_retained void *)[block copy]);
 }
 
+void _crb_app_modal_begin(void) {
+    _cr_signals_retain();
+}
+
+void _crb_app_modal_end(void) {
+    _cr_signals_release();
+}
+
+BOOL _crb_app_modal_wait(void) {
+    g_main_context_iteration(NULL, TRUE);
+    return YES;
+}
+
+void _crb_app_modal_wake(void) {
+    g_main_context_wakeup(NULL);
+}
+
 void _crb_app_run(void) {
     if (!g_mainLoop) {
         g_mainLoop = g_main_loop_new(NULL, FALSE);

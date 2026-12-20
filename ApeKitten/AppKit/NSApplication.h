@@ -65,9 +65,14 @@ typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
 - (void)replyToApplicationShouldTerminate:(BOOL)shouldTerminate;
 - (void)endSheet:(NSWindow *)sheetWindow;
 - (void)endSheet:(NSWindow *)sheetWindow returnCode:(NSInteger)returnCode;
+/* Shows the window (centred, if it was not visible) and runs a loop of its own until the session is stopped. Meanwhile
+   the other windows take no input; the window's sheets and the panels with worksWhenModal do. Closing the window does
+   not end the session. Sessions nest: the calls below mean the innermost one. */
 - (NSInteger)runModalForWindow:(NSWindow *)window;
-- (void)stopModal;
+- (void)stopModal; /* NSModalResponseStop */
 - (void)stopModalWithCode:(NSInteger)returnCode;
+- (void)abortModal; /* NSModalResponseAbort */
+@property (nullable, nonatomic, readonly, strong) NSWindow *modalWindow;
 - (BOOL)sendAction:(SEL)action to:(nullable id)target from:(nullable id)sender;
 /* Who would answer an action with no target: views, their controllers, the window, its delegate, the program */
 - (nullable id)targetForAction:(SEL)action;

@@ -72,6 +72,24 @@ BOOL _CRApplicationTerminateSignal(void) {
     return YES;
 }
 
+/* One -runModalForWindow: which has not returned yet */
+@interface _CRModalSession : NSObject {
+@public
+    NSWindow *window;
+    NSInteger code; /* NSModalResponseContinue while it runs */
+}
+@end
+
+@implementation _CRModalSession
+@end
+
+static NSMutableArray<_CRModalSession *> *g_modalSessions; /* the innermost one last */
+
+NSWindow *_CRModalWindow(void) {
+    _CRModalSession *session = g_modalSessions.lastObject;
+    return session ? session->window : nil;
+}
+
 @implementation NSApplication
 
 + (NSApplication *)sharedApplication {
@@ -160,7 +178,8 @@ static void _cr_terminate_now(NSApplication *app) {
 
 - (NSWindow *)mainWindow { return _CRActiveWindow(); }
 - (NSWindow *)keyWindow { return _CRActiveWindow(); }
-- (NSArray<NSWindow *> *)windows { return @[]; }
+- (NSArray<NSWindow *> *)windows { return _CRAllWindows(); }
+- (NSWindow *)modalWindow { return _CRModalWindow(); }
 - (NSAppearance *)effectiveAppearance { return [NSAppearance currentAppearance]; }
 
 static NSAppearance *g_appAppearance = nil;
@@ -192,13 +211,47 @@ static NSAppearance *g_appAppearance = nil;
     else [sheetWindow close];
 }
 
+/* A loop inside the one which runs, until the session is stopped or the program ends */
 - (NSInteger)runModalForWindow:(NSWindow *)window {
+    if (!window || !g_hasUI) return NSModalResponseAbort;
+    _CRModalSession *session = [[_CRModalSession alloc] init];
+    session->window = window;
+    session->code = NSModalResponseContinue;
+    if (!g_modalSessions) g_modalSessions = [NSMutableArray array];
+    [g_modalSessions addObject:session];
+    if (!window.isVisible) [window center];
     [window makeKeyAndOrderFront:nil];
-    return NSModalResponseOK;
+    _CRModalStateChanged();
+    _crb_app_modal_begin();
+    BOOL wasTerminating = g_terminateDone;
+    while (session->code == NSModalResponseContinue) {
+        BOOL alive;
+        @autoreleasepool {
+            alive = _crb_app_modal_wait();
+        }
+        if (!alive || (!wasTerminating && g_terminateDone)) break;
+    }
+    _crb_app_modal_end();
+    [g_modalSessions removeLastObject];
+    _CRModalStateChanged();
+    return session->code == NSModalResponseContinue ? NSModalResponseAbort : session->code;
 }
 
-- (void)stopModal {}
-- (void)stopModalWithCode:(NSInteger)returnCode { (void)returnCode; }
+- (void)stopModal {
+    [self stopModalWithCode:NSModalResponseStop];
+}
+
+/* The loop returns when the event which called this has been handled */
+- (void)stopModalWithCode:(NSInteger)returnCode {
+    _CRModalSession *session = g_modalSessions.lastObject;
+    if (!session) return;
+    session->code = returnCode;
+    _crb_app_modal_wake();
+}
+
+- (void)abortModal {
+    [self stopModalWithCode:NSModalResponseAbort];
+}
 
 /* The first object that answers an action with no target, along the responder chain from a responder (a view,
    its controller, the views above it) up to the window, which is left to the caller */

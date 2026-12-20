@@ -34,6 +34,7 @@ extern void run_win32_sample_tests(void);
 extern void run_win32_control_tests(void);
 extern void run_win32_container_tests(void);
 extern void run_view_order_tests(void);
+extern void run_app_modal_tests(void);
 
 int main(void) {
     /* every line at once, so that the output of a crash is complete */
@@ -51,6 +52,7 @@ int main(void) {
         run_win32_control_tests();
         run_win32_container_tests();
         run_view_order_tests();
+        run_app_modal_tests();
         run_win32_sample_tests();
     }
     printf("\nSummary: %d/%d tests passed\n", g_tests_run - g_tests_failed, g_tests_run);

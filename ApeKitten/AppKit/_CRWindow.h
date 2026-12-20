@@ -36,7 +36,15 @@ extern BOOL _CRApplicationTerminateSignal(void);
 - (BOOL)_crSkipAsFallbackTargetForAction:(SEL)action;
 @end
 
+/* The window of the innermost modal session, nil without one */
+extern NSWindow *_CRModalWindow(void);
+
 /* --- Windows --- */
+
+/* Those which exist, in the order they were made */
+extern NSArray<NSWindow *> *_CRAllWindows(void);
+/* A modal session began or ended, or a window was shown: blocks the windows which are to take no input */
+extern void _CRModalStateChanged(void);
 
 /* The window actions go to: the key one, or else the last one shown, or else the main window */
 extern NSWindow *_CRActiveWindow(void);
@@ -64,6 +72,7 @@ extern void _CRWindowGrabFocus(NSWindow *window, CRViewPeer peer);
 
 @interface NSWindow (CRInternal)
 - (CRWindowPeer)_windowPeer; /* NULL once the toolkit's window is gone */
+- (BOOL)_isBlockedByModal;   /* another window has a modal session */
 /* Tests: this window reports the scale (0: the real one) as if its monitor had it, and tells its views and observers
    of the change as when it moves to another monitor */
 - (void)_setBackingScaleFactorOverride:(CGFloat)scale;

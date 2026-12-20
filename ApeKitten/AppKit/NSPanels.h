@@ -15,7 +15,8 @@ NS_ASSUME_NONNULL_BEGIN
 static const NSModalResponse NSModalResponseCancel = 0;
 static const NSModalResponse NSModalResponseOK = 1;
 static const NSModalResponse NSModalResponseStop = -1000; /* ended without an answer */
-static const NSModalResponse NSModalResponseAbort = -1001; /* a modal loop ended by the application terminating */
+static const NSModalResponse NSModalResponseAbort = -1001; /* -abortModal, or the application terminating */
+static const NSModalResponse NSModalResponseContinue = -1002; /* a modal session which has not been stopped */
 
 typedef NS_ENUM(NSUInteger, NSRectEdge) {
     NSRectEdgeMinX = 0,
