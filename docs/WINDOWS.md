@@ -132,7 +132,13 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
 - Menus are the system's (`HMENU`). A menu is filled and validated when it opens. The menu bar is outside the client
   area: setting it keeps the size of the client area.
 - Command is Control. Key equivalents go through the dispatch which Linux uses too (no accelerator table); the menus
-  show them.
+  show them. With Control held, a layout of another script (Cyrillic, Greek) gives the Latin key, as on macOS; typing
+  is the layout's.
+- Hide minimizes the program's windows (the taskbar restores them), Hide Others those of other programs, and Bring All
+  to Front raises the program's. Undo and Redo go to the window's undo manager when no view answers them.
+- There is no Dock: `applicationDockMenu:` and `applicationShouldHandleReopen:hasVisibleWindows:` are never sent.
+  Files named on the command line go to `application:openFiles:` (or `openFile:`) at launch.
+- The tests set their own keyboard layout (`_cr_win32_layout_translate`), so the computer's does not matter to them.
 - A toolbar is a row of views under the menu bar. Its buttons are owner drawn `BUTTON`s, with the picture above the
   label. Items do not stretch.
 
