@@ -158,6 +158,15 @@ static inline struct objc_protocol_list *class_protocol_lists(Class cls) {
     return __atomic_load_n(&cls->protocols, __ATOMIC_ACQUIRE);
 }
 
+/* Raised after every change of a method list, which makes what the method caches hold outdated */
+static unsigned long g_method_generation = 1;
+
+static inline void publish_method_list(struct objc_class *cls, struct objc_method_list *ml) {
+    ml->next = cls->methods;
+    __atomic_store_n(&cls->methods, ml, __ATOMIC_RELEASE);
+    __atomic_fetch_add(&g_method_generation, 1, __ATOMIC_RELEASE);
+}
+
 /* --- Class registry, categories, and resolution --- */
 
 /* Readers have no lock: an array which has become too small is replaced and never freed (all of the old ones together
@@ -224,8 +233,7 @@ static void attach_method_list(struct objc_class *cls, struct objc_method_list *
             return;
         }
     }
-    ml->next = cls->methods;
-    __atomic_store_n(&cls->methods, ml, __ATOMIC_RELEASE);
+    publish_method_list(cls, ml);
 }
 
 static void attach_protocol_list(struct objc_class *cls, struct objc_protocol_list *pl) {
@@ -493,6 +501,43 @@ static IMP lookup_method_in_class(Class cls, SEL sel) {
     return NULL;
 }
 
+/* --- The method cache of message sending --- */
+
+/* Looking a method up compares names, class by class, so what was found is kept: a table per thread (no locks), direct
+ * mapped by the class and the selector's name. The names of the selectors which are sent stay where they are for the
+ * life of the program (the selectors themselves may be on a stack). Methods which were not found are not kept. */
+#define METHOD_CACHE_SIZE 2048
+
+typedef struct {
+    Class cls;
+    const char *name;
+    IMP imp;
+    unsigned long generation;
+} MethodCacheEntry;
+
+static _Thread_local MethodCacheEntry tls_method_cache[METHOD_CACHE_SIZE];
+
+static inline IMP lookup_method_cached(Class cls, SEL sel) {
+    if (!sel || !sel->name) {
+        return NULL;
+    }
+    uintptr_t hash = ((uintptr_t)cls >> 4) * 31 + ((uintptr_t)sel->name >> 2);
+    MethodCacheEntry *e = &tls_method_cache[(hash ^ (hash >> 11)) & (METHOD_CACHE_SIZE - 1)];
+    /* read before looking: a method added meanwhile makes the entry outdated */
+    unsigned long generation = __atomic_load_n(&g_method_generation, __ATOMIC_ACQUIRE);
+    if (e->cls == cls && e->name == sel->name && e->generation == generation) {
+        return e->imp;
+    }
+    IMP imp = lookup_method_in_class(cls, sel);
+    if (imp) {
+        e->cls = cls;
+        e->name = sel->name;
+        e->imp = imp;
+        e->generation = generation;
+    }
+    return imp;
+}
+
 const char *class_getMethodTypeEncoding(Class cls, SEL sel) {
     const char *target = (sel && sel->name) ? sel->name : NULL;
     if (!cls || !target) return NULL;
@@ -570,8 +615,7 @@ BOOL class_addMethod(Class cls, SEL name, IMP imp, const char *types) {
     pthread_mutex_lock(&g_runtime_lock);
     BOOL add = lookup_method_own_class(cls, name->name) == NULL;
     if (add) {
-        ml->next = cls->methods;
-        __atomic_store_n(&cls->methods, ml, __ATOMIC_RELEASE);
+        publish_method_list(cls, ml);
     }
     pthread_mutex_unlock(&g_runtime_lock);
     if (!add) {
@@ -669,7 +713,7 @@ IMP objc_runtime_lookup(id self, SEL sel) {
             ensure_class_initialized(cls);
         }
     }
-    IMP imp = lookup_method_in_class(cls, sel);
+    IMP imp = lookup_method_cached(cls, sel);
     return imp ? imp : (IMP)unimplemented_method;
 }
 
@@ -702,7 +746,7 @@ IMP objc_msg_lookup_super(struct objc_super *super, SEL sel) {
 /* Used by objc_msgSendSuper: the IMP for sel in super->super_class. The trampoline has checked that super and
  * its receiver are not nil, and replaces self with super->receiver before it jumps to the IMP. */
 IMP objc_runtime_lookup_super(struct objc_super *super, SEL sel) {
-    IMP imp = lookup_method_in_class(super->super_class, sel);
+    IMP imp = lookup_method_cached(super->super_class, sel);
     return imp ? imp : (IMP)unimplemented_method;
 }
 
@@ -720,22 +764,14 @@ typedef struct {
     id obj;
     intptr_t refcount; /* 0 = deallocating, >0 = live */
     uint8_t state;     /* 0 = empty, 1 = occupied, 2 = tombstone */
+    struct WeakRef *weak; /* the zeroing weak references to the object, see objc_weak_table.h */
 } RefEntry;
-
-typedef struct {
-    id *location;
-    id target;
-} WeakEntry;
 
 static pthread_mutex_t g_arc_lock = PTHREAD_MUTEX_INITIALIZER;
 static RefEntry *g_ref_table = NULL;
 static size_t g_ref_cap = 0;
 static size_t g_ref_count = 0;
 static size_t g_ref_tombstones = 0;
-
-static WeakEntry *g_weak_entries = NULL;
-static size_t g_weak_count = 0;
-static size_t g_weak_cap = 0;
 
 static size_t hash_ptr(id obj) {
     uintptr_t x = (uintptr_t)obj >> 3;
@@ -810,6 +846,7 @@ static void ref_table_insert(id obj) {
             dst->obj = obj;
             dst->refcount = 1;
             dst->state = 1;
+            dst->weak = NULL;
             g_ref_count++;
             return;
         }
@@ -820,50 +857,7 @@ static void ref_table_insert(id obj) {
     }
 }
 
-static void weak_clear_for_target_locked(id target) {
-    size_t out = 0;
-    for (size_t i = 0; i < g_weak_count; i++) {
-        if (g_weak_entries[i].target == target) {
-            if (g_weak_entries[i].location) {
-                *(g_weak_entries[i].location) = nil;
-            }
-        } else {
-            g_weak_entries[out++] = g_weak_entries[i];
-        }
-    }
-    g_weak_count = out;
-}
-
-static void weak_unregister_locked(id *location) {
-    size_t out = 0;
-    for (size_t i = 0; i < g_weak_count; i++) {
-        if (g_weak_entries[i].location != location) {
-            g_weak_entries[out++] = g_weak_entries[i];
-        }
-    }
-    g_weak_count = out;
-}
-
-static void weak_register_locked(id *location, id target) {
-    for (size_t i = 0; i < g_weak_count; i++) {
-        if (g_weak_entries[i].location == location) {
-            g_weak_entries[i].target = target;
-            return;
-        }
-    }
-    if (g_weak_count == g_weak_cap) {
-        size_t new_cap = g_weak_cap ? g_weak_cap * 2 : 64;
-        WeakEntry *next = (WeakEntry *)realloc(g_weak_entries, new_cap * sizeof(WeakEntry));
-        if (!next) {
-            abort();
-        }
-        g_weak_entries = next;
-        g_weak_cap = new_cap;
-    }
-    g_weak_entries[g_weak_count].location = location;
-    g_weak_entries[g_weak_count].target = target;
-    g_weak_count++;
-}
+#include "objc_weak_table.h"
 
 /* --- Core runtime API --- */
 
@@ -1120,7 +1114,7 @@ void objc_release(id obj) {
             e->state = 2; /* tombstone */
             g_ref_count--;
             g_ref_tombstones++;
-            weak_clear_for_target_locked(obj);
+            weak_clear_locked(e);
             should_dealloc = YES;
         }
     }

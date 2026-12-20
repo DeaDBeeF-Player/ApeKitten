@@ -313,7 +313,25 @@ static void test_runtime_sel_is_equal(void) {
     ASSERT_TRUE(sel_isEqual(NULL, NULL));
 }
 
+static NSInteger late_compute(id self, SEL _cmd, NSInteger x) {
+    (void)self; (void)_cmd;
+    return x + 100;
+}
+
+/* A method added after the inherited one has been called, and so may be cached, takes its place */
+static void test_runtime_method_added_after_first_call(void) {
+    Class cls = objc_allocateClassPair([TestBase class], "TestLateOverride", 0);
+    objc_registerClassPair(cls);
+    TestBase *object = [[cls alloc] init];
+    ASSERT_EQ([object compute:1], 1);
+    ASSERT_EQ([object compute:1], 1);
+    ASSERT_TRUE(class_addMethod(cls, @selector(compute:), (IMP)(void *)late_compute, "q@:q"));
+    ASSERT_EQ([object compute:1], 101);
+    ASSERT_EQ([[[TestBase alloc] init] compute:1], 1);
+}
+
 void run_runtime_tests(void) {
+    RUN_TEST(test_runtime_method_added_after_first_call);
     RUN_TEST(test_runtime_sel_is_equal);
     RUN_TEST(test_runtime_nil_messaging);
     RUN_TEST(test_runtime_inheritance_and_super);

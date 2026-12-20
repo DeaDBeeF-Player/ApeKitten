@@ -50,21 +50,13 @@ typedef struct {
     id obj;
     intptr_t refcount; /* 0 = deallocating, >0 = live */
     uint8_t state;     /* 0 = empty, 1 = occupied, 2 = tombstone */
+    struct WeakRef *weak; /* the zeroing weak references to the object, see runtime/objc_weak_table.h */
 } RefEntry;
-
-typedef struct {
-    id *location;
-    id target;
-} WeakEntry;
 
 static pthread_mutex_t g_arc_lock = PTHREAD_MUTEX_INITIALIZER;
 static RefEntry *g_ref_table = NULL;
 static size_t g_ref_cap = 0;
 static size_t g_ref_count = 0;
-
-static WeakEntry *g_weak_entries = NULL;
-static size_t g_weak_count = 0;
-static size_t g_weak_cap = 0;
 
 static size_t hash_ptr(id obj) {
     uintptr_t x = (uintptr_t)obj >> 3;
@@ -129,6 +121,7 @@ static void ref_table_insert(id obj) {
             dst->obj = obj;
             dst->refcount = 1;
             dst->state = 1;
+            dst->weak = NULL;
             g_ref_count++;
             return;
         }
@@ -139,50 +132,7 @@ static void ref_table_insert(id obj) {
     }
 }
 
-static void weak_clear_for_target_locked(id target) {
-    size_t out = 0;
-    for (size_t i = 0; i < g_weak_count; i++) {
-        if (g_weak_entries[i].target == target) {
-            if (g_weak_entries[i].location) {
-                *(g_weak_entries[i].location) = nil;
-            }
-        } else {
-            g_weak_entries[out++] = g_weak_entries[i];
-        }
-    }
-    g_weak_count = out;
-}
-
-static void weak_unregister_locked(id *location) {
-    size_t out = 0;
-    for (size_t i = 0; i < g_weak_count; i++) {
-        if (g_weak_entries[i].location != location) {
-            g_weak_entries[out++] = g_weak_entries[i];
-        }
-    }
-    g_weak_count = out;
-}
-
-static void weak_register_locked(id *location, id target) {
-    for (size_t i = 0; i < g_weak_count; i++) {
-        if (g_weak_entries[i].location == location) {
-            g_weak_entries[i].target = target;
-            return;
-        }
-    }
-    if (g_weak_count == g_weak_cap) {
-        size_t new_cap = g_weak_cap ? g_weak_cap * 2 : 64;
-        WeakEntry *next = (WeakEntry *)realloc(g_weak_entries, new_cap * sizeof(WeakEntry));
-        if (!next) {
-            abort();
-        }
-        g_weak_entries = next;
-        g_weak_cap = new_cap;
-    }
-    g_weak_entries[g_weak_count].location = location;
-    g_weak_entries[g_weak_count].target = target;
-    g_weak_count++;
-}
+#include "../runtime/objc_weak_table.h"
 
 /* A new object (retain count 1) */
 void _objc_arc_track(id obj) {
@@ -198,7 +148,7 @@ void _objc_arc_untrack(id obj) {
     if (e) {
         e->state = 2;
         g_ref_count--;
-        weak_clear_for_target_locked(obj);
+        weak_clear_locked(e);
     }
     pthread_mutex_unlock(&g_arc_lock);
 }
@@ -337,7 +287,7 @@ void objc_release(id obj) {
         if (e->refcount == 0) {
             e->state = 2; /* tombstone */
             g_ref_count--;
-            weak_clear_for_target_locked(obj);
+            weak_clear_locked(e);
             should_dealloc = YES;
         }
     }
