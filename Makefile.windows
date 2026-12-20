@@ -21,6 +21,8 @@ ifeq ($(origin WINE),undefined)
 ifneq ($(wildcard $(WINDOWS_CROSS_DIR)/wine-11.23/root),)
 WINE := "$(WINDOWS_CROSS_DIR)/wine-11.23/root/Wine Devel.app/Contents/Resources/wine/bin/wine"
 WINEPREFIX ?= $(WINDOWS_CROSS_DIR)/wine-11.23/prefix
+# an empty home, so that wine does not link the folders of the real one (desktop, documents, trash) into the prefix
+WINE_HOME ?= $(WINDOWS_CROSS_DIR)/wine-11.23/home
 else
 WINE := wine
 endif
@@ -144,8 +146,9 @@ $(CAPTURE_DLL): tests/win32/capture_window.c | $(BIN_DIR)
 # winedbg off: a crash ends the program instead of waiting for a debugger. The pictures: what the backend draws, and
 # the windows of the window tests.
 test: $(TEST_TARGET) $(SAMPLES) $(CAPTURE_DLL)
-	mkdir -p $(SHOTS_DIR)
-	WINEDEBUG=-all WINEDLLOVERRIDES='winedbg.exe,mscoree,mshtml=d' $(if $(WINEPREFIX),WINEPREFIX="$(WINEPREFIX)") \
+	mkdir -p $(SHOTS_DIR) $(if $(WINE_HOME),"$(WINE_HOME)")
+	WINEDEBUG=-all WINEDLLOVERRIDES='winedbg.exe,mscoree,mshtml,winemenubuilder.exe=d' \
+		$(if $(WINE_HOME),HOME="$(WINE_HOME)") $(if $(WINEPREFIX),WINEPREFIX="$(WINEPREFIX)") \
 		MVK_CONFIG_LOG_LEVEL=0 CR_TEST_PNG=$(BUILD_DIR)/drawing.png CR_TEST_SHOTS=$(SHOTS_DIR) \
 		CR_TEST_FILES=$(BUILD_DIR) \
 		$(TEST_TIMEOUT) $(WINE) $(TEST_TARGET)
