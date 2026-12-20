@@ -7,7 +7,9 @@
 #import <AppKit/NSAppKitCompat.h>
 #import "_CRDrawing.h"
 #import "backend/_crb_theme.h"
+#import <dispatch/dispatch.h>
 #import <math.h>
+#import <pthread.h>
 
 BOOL _CRThemeIsDark(void) {
     return _crb_theme()->dark;
@@ -30,21 +32,31 @@ static NSColor *_cr_rgb(CRThemeRGB c) {
     return [NSColor colorWithRed:c.r green:c.g blue:c.b alpha:1.0];
 }
 
+/* Any thread may be the first to ask for a colour. The lock is not held while one is computed: the theme which that
+   reads may be loaded then, and loading refreshes the colours. */
+static pthread_mutex_t g_dynLock = PTHREAD_MUTEX_INITIALIZER;
 static NSMutableDictionary<NSString *, NSColor *> *g_dynColors;
 static NSMutableDictionary<NSString *, id> *g_dynBlocks;
 
 static NSColor *_cr_dyn(SEL sel, NSColor *(^compute)(void)) {
+    NSString *key = NSStringFromSelector(sel);
+    pthread_mutex_lock(&g_dynLock);
+    NSColor *c = g_dynColors[key];
+    pthread_mutex_unlock(&g_dynLock);
+    if (c) return c;
+    NSColor *fresh = compute();
+    pthread_mutex_lock(&g_dynLock);
     if (!g_dynColors) {
         g_dynColors = [NSMutableDictionary dictionary];
         g_dynBlocks = [NSMutableDictionary dictionary];
     }
-    NSString *key = NSStringFromSelector(sel);
-    NSColor *c = g_dynColors[key];
-    if (!c) {
-        c = compute();
+    c = g_dynColors[key];
+    if (!c && fresh) {
+        c = fresh;
         g_dynColors[key] = c;
         g_dynBlocks[key] = [compute copy];
     }
+    pthread_mutex_unlock(&g_dynLock);
     return c;
 }
 
@@ -188,10 +200,14 @@ static NSColor *_cr_named(BOOL dark, int lr, int lg, int lb, int dr, int dg, int
 + (NSColor *)systemCyanColor { CR_DYN(_cr_named(theme->dark, 50, 173, 230, 100, 210, 255)); }
 
 + (void)_crRefreshDynamic {
-    for (NSString *key in [g_dynColors allKeys]) {
-        NSColor *(^compute)(void) = g_dynBlocks[key];
+    pthread_mutex_lock(&g_dynLock);
+    NSDictionary *colors = [g_dynColors copy];
+    NSDictionary *blocks = [g_dynBlocks copy];
+    pthread_mutex_unlock(&g_dynLock);
+    for (NSString *key in [colors allKeys]) {
+        NSColor *(^compute)(void) = blocks[key];
         NSColor *fresh = compute ? compute() : nil;
-        NSColor *c = g_dynColors[key];
+        NSColor *c = colors[key];
         if (fresh && c) {
             c->_r = fresh->_r; c->_g = fresh->_g; c->_b = fresh->_b; c->_a = fresh->_a;
         }
@@ -289,7 +305,14 @@ static NSColor *_cr_named(BOOL dark, int lr, int lg, int lb, int dr, int dg, int
 @end
 
 @implementation NSColorSpace
-+ (NSColorSpace *)sRGBColorSpace { static NSColorSpace *s; if (!s) s = [[self alloc] init]; return s; }
++ (NSColorSpace *)sRGBColorSpace {
+    static NSColorSpace *s;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        s = [[NSColorSpace alloc] init];
+    });
+    return s;
+}
 + (NSColorSpace *)genericRGBColorSpace { return [self sRGBColorSpace]; }
 + (NSColorSpace *)deviceRGBColorSpace { return [self sRGBColorSpace]; }
 @end

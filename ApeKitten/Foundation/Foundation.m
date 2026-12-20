@@ -837,8 +837,8 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
     /* Clang gnustep-2.0 NSConstantString flags: 0=ASCII, 1=UTF-8, 2=UTF-16, 3=UTF-32 */
     uint32_t enc = _flags & 0x3;
     if (enc == 2) {
-        static char ring[16][1024];
-        static unsigned int slot = 0;
+        static _Thread_local char ring[16][1024]; /* per thread: others may be in here */
+        static _Thread_local unsigned int slot = 0;
         char *out = ring[slot++ & 15];
         const uint16_t *u16 = (const uint16_t *)_data;
         size_t pos = 0;
@@ -897,8 +897,8 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
 }
 
 - (const char *)UTF8String {
-    static char ring[16][16];
-    static unsigned int slot = 0;
+    static _Thread_local char ring[16][16]; /* per thread: others may be in here */
+    static _Thread_local unsigned int slot = 0;
     char *buf = ring[slot++ & 15];
 
     uintptr_t v = (uintptr_t)(__bridge void *)self;

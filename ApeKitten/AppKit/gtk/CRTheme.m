@@ -6,13 +6,31 @@
 /* The theme of the desktop through GTK (_crb_theme.h): its colours and font, dark or light, and their changes */
 #import <AppKit/AppKit.h>
 #import "../backend/_crb_theme.h"
+#import "../_CRDrawing.h"
 #import "_cr_gtk.h"
 #import <pango/pango.h>
+#import <pthread.h>
 #import <stdlib.h>
 
+/* Only the main thread loads the theme (it asks GTK); the others, which draw pictures, read what it has, the values
+   here until then */
 static BOOL g_themeLoaded = NO;
-static CRTheme g_theme;
+static CRTheme g_theme = {
+    .windowBackground = { 0.95, 0.95, 0.95 },
+    .windowForeground = { 0.12, 0.12, 0.12 },
+    .viewBackground = { 1.0, 1.0, 1.0 },
+    .viewForeground = { 0.12, 0.12, 0.12 },
+    .accentBackground = { 0.21, 0.52, 0.89 },
+    .accentForeground = { 1.0, 1.0, 1.0 },
+};
 static NSString *g_themeFontFamily = nil;
+static pthread_mutex_t g_fontFamilyLock = PTHREAD_MUTEX_INITIALIZER;
+
+static void _cr_set_font_family(NSString *family) {
+    pthread_mutex_lock(&g_fontFamilyLock);
+    g_themeFontFamily = family;
+    pthread_mutex_unlock(&g_fontFamilyLock);
+}
 
 /* GtkStyleContext is deprecated since GTK 4.10 without a replacement for reading a named colour of the theme */
 static BOOL _cr_lookup_color(GtkStyleContext *sc, const char *name, CRThemeRGB *out) {
@@ -258,13 +276,15 @@ static void _cr_theme_changed(GObject *settings, GParamSpec *pspec, gpointer dat
 
 static void _cr_load_theme(void) {
     if (g_themeLoaded) return;
-    g_theme.windowBackground = (CRThemeRGB){ 0.95, 0.95, 0.95 };
-    g_theme.windowForeground = (CRThemeRGB){ 0.12, 0.12, 0.12 };
-    g_theme.viewBackground = (CRThemeRGB){ 1.0, 1.0, 1.0 };
-    g_theme.viewForeground = (CRThemeRGB){ 0.12, 0.12, 0.12 };
-    g_theme.accentBackground = (CRThemeRGB){ 0.21, 0.52, 0.89 };
-    g_theme.accentForeground = (CRThemeRGB){ 1.0, 1.0, 1.0 };
-    if (!_cr_gtk_is_initialized()) return; /* the defaults, asked again once GTK is up */
+    if (!_cr_gtk_is_initialized()) return; /* what there is, asked again once GTK is up */
+    CRTheme theme = {
+        .windowBackground = { 0.95, 0.95, 0.95 },
+        .windowForeground = { 0.12, 0.12, 0.12 },
+        .viewBackground = { 1.0, 1.0, 1.0 },
+        .viewForeground = { 0.12, 0.12, 0.12 },
+        .accentBackground = { 0.21, 0.52, 0.89 },
+        .accentForeground = { 1.0, 1.0, 1.0 },
+    };
 
     static BOOL observing;
     if (!observing) {
@@ -303,29 +323,30 @@ static void _cr_load_theme(void) {
     G_GNUC_BEGIN_IGNORE_DEPRECATIONS /* only for the named colours, see _cr_lookup_color */
     GtkStyleContext *sc = gtk_widget_get_style_context(probe);
     G_GNUC_END_IGNORE_DEPRECATIONS
-    _cr_lookup_first(sc, "window_bg_color", "theme_bg_color", g_theme.windowBackground, &g_theme.windowBackground);
-    _cr_lookup_first(sc, "window_fg_color", "theme_fg_color", g_theme.windowForeground, &g_theme.windowForeground);
-    _cr_lookup_first(sc, "view_bg_color", "theme_base_color", g_theme.viewBackground, &g_theme.viewBackground);
-    _cr_lookup_first(sc, "view_fg_color", "theme_text_color", g_theme.viewForeground, &g_theme.viewForeground);
-    _cr_lookup_first(sc, _CR_THEME_ACCENT_BG_NAME, "theme_selected_bg_color", g_theme.accentBackground,
-                     &g_theme.accentBackground);
-    _cr_lookup_first(sc, _CR_THEME_ACCENT_FG_NAME, "theme_selected_fg_color", g_theme.accentForeground,
-                     &g_theme.accentForeground);
+    _cr_lookup_first(sc, "window_bg_color", "theme_bg_color", theme.windowBackground, &theme.windowBackground);
+    _cr_lookup_first(sc, "window_fg_color", "theme_fg_color", theme.windowForeground, &theme.windowForeground);
+    _cr_lookup_first(sc, "view_bg_color", "theme_base_color", theme.viewBackground, &theme.viewBackground);
+    _cr_lookup_first(sc, "view_fg_color", "theme_text_color", theme.viewForeground, &theme.viewForeground);
+    _cr_lookup_first(sc, _CR_THEME_ACCENT_BG_NAME, "theme_selected_bg_color", theme.accentBackground,
+                     &theme.accentBackground);
+    _cr_lookup_first(sc, _CR_THEME_ACCENT_FG_NAME, "theme_selected_fg_color", theme.accentForeground,
+                     &theme.accentForeground);
 #if CR_GTK == 3
     {
         /* the style sheet above has the accent as a named colour; the lookup may still give the previous one */
         double r, g, b;
         if (desktopAccent && _CRAccentColorNamed(desktopAccent, &r, &g, &b)) {
-            g_theme.accentBackground = (CRThemeRGB){ r, g, b };
-            g_theme.accentForeground = (CRThemeRGB){ 1.0, 1.0, 1.0 };
+            theme.accentBackground = (CRThemeRGB){ r, g, b };
+            theme.accentForeground = (CRThemeRGB){ 1.0, 1.0, 1.0 };
         }
     }
 #endif
     /* the colours of a variant GTK is still loading are the old ones: the appearance of NSApp is not taken from them */
-    g_theme.dark = g_appearanceOverride >= 0 ? g_appearanceOverride == 1
-        : (0.299 * g_theme.windowBackground.r + 0.587 * g_theme.windowBackground.g
-           + 0.114 * g_theme.windowBackground.b) < 0.5;
-    g_themeFontFamily = @"Sans";
+    theme.dark = g_appearanceOverride >= 0 ? g_appearanceOverride == 1
+        : (0.299 * theme.windowBackground.r + 0.587 * theme.windowBackground.g
+           + 0.114 * theme.windowBackground.b) < 0.5;
+    g_theme = theme;
+    NSString *family = @"Sans";
     GtkSettings *fontSettings = gtk_settings_get_default();
     if (fontSettings) {
         gchar *fontStr = NULL;
@@ -335,13 +356,14 @@ static void _cr_load_theme(void) {
             if (desc) {
                 const char *fam = pango_font_description_get_family(desc);
                 if (fam && fam[0]) {
-                    g_themeFontFamily = [NSString stringWithUTF8String:fam];
+                    family = [NSString stringWithUTF8String:fam];
                 }
                 pango_font_description_free(desc);
             }
         }
         g_free(fontStr);
     }
+    _cr_set_font_family(family);
     g_themeLoaded = YES;
     /* Colours handed out before GTK was up have the defaults: bring them to the real values once */
     static BOOL realLoaded;
@@ -352,11 +374,14 @@ static void _cr_load_theme(void) {
 }
 
 const CRTheme *_crb_theme(void) {
-    _cr_load_theme();
+    if (_CRIsMainThread()) _cr_load_theme();
     return &g_theme;
 }
 
 NSString *_crb_system_font_family(void) {
-    _cr_load_theme();
-    return g_themeFontFamily ?: @"Sans";
+    if (_CRIsMainThread()) _cr_load_theme();
+    pthread_mutex_lock(&g_fontFamilyLock);
+    NSString *family = g_themeFontFamily;
+    pthread_mutex_unlock(&g_fontFamilyLock);
+    return family ?: @"Sans";
 }

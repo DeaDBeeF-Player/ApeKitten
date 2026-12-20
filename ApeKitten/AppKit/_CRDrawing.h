@@ -17,7 +17,11 @@ NS_ASSUME_NONNULL_BEGIN
 /* Makes c the context of +[NSGraphicsContext currentContext] until the matching pop. c has its y axis pointing down;
    for a view which is not flipped it is turned, so that (0, 0) is at the bottom left of the height. */
 extern void _CRGraphicsContextPush(CGContextRef c, CGFloat height, BOOL flipped);
+/* The same, not flipped, for a context which the stack takes over: its pop releases c (-lockFocus) */
+extern void _CRGraphicsContextPushOwned(CGContextRef c, CGFloat height);
 extern void _CRGraphicsContextPop(void);
+/* The stack of these is that of the calling thread. Is that the main one, which alone may ask the toolkit? */
+extern BOOL _CRIsMainThread(void);
 /* Takes back every transform applied to the current graphics context since it was made */
 extern void _CRGraphicsContextResetCTM(void);
 

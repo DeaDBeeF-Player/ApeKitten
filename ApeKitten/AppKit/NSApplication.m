@@ -96,6 +96,7 @@ NSWindow *_CRModalWindow(void) {
     if (!NSApp) {
         g_hasUI = _crb_app_init();
         NSApp = [[NSApplication alloc] init];
+        (void)[NSScreen mainScreen]; /* other threads see the screen which the main one saw last */
     }
     return NSApp;
 }

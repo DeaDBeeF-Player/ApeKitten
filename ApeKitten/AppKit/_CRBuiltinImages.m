@@ -8,6 +8,7 @@
    them for dark/light theme re-tinting). Non-template status/folder images keep their own colours. */
 
 #import "_CRImage.h"
+#import <dispatch/dispatch.h>
 #import <math.h>
 #import <string.h>
 
@@ -252,9 +253,7 @@ static void _cr_rect(CGContextRef c, CGFloat x, CGFloat y, CGFloat w, CGFloat h)
 /* The generic folder icon (the file type icon of a folder): a red folder, as macOS draws it */
 @implementation NSImage (CRGenericIcons)
 
-+ (NSImage *)_genericFolderIcon {
-    static NSImage *icon;
-    if (icon) return icon;
+static NSImage *_cr_draw_folder_icon(void) {
     const int W = 56, H = 56; /* 2x of 28 points */
     NSImage *img = [[NSImage alloc] _initWithPixelSize:NSMakeSize(28, 28)];
     CGImageRelease(img->_surface);
@@ -290,7 +289,15 @@ static void _cr_rect(CGContextRef c, CGFloat x, CGFloat y, CGFloat w, CGFloat h)
     CGGradientRelease(grad);
     CGColorSpaceRelease(space);
     CGContextRelease(c);
-    icon = img;
+    return img;
+}
+
++ (NSImage *)_genericFolderIcon {
+    static NSImage *icon;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        icon = _cr_draw_folder_icon();
+    });
     return icon;
 }
 

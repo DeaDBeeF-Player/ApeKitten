@@ -5,6 +5,7 @@
 
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
+#import <dispatch/dispatch.h>
 #import <ctype.h>
 #import <errno.h>
 #import <stdio.h>
@@ -220,7 +221,10 @@ static int _cr_timer_cb(void *context) {
 
 + (NSFileManager *)defaultManager {
     static NSFileManager *shared = nil;
-    if (!shared) shared = [[NSFileManager alloc] init];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        shared = [[NSFileManager alloc] init];
+    });
     return shared;
 }
 
@@ -322,7 +326,10 @@ static void _cr_collect_name(const char *name, void *context) {
 
 + (NSBundle *)mainBundle {
     static NSBundle *shared = nil;
-    if (!shared) shared = [[NSBundle alloc] init];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        shared = [[NSBundle alloc] init];
+    });
     return shared;
 }
 

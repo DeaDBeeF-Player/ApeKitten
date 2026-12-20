@@ -9,7 +9,10 @@
 #import "../backend/_crb_theme.h"
 #import "../backend/_crb_image.h"
 #import "_cr_win32.h"
+#import <pthread.h>
 
+/* Threads which draw pictures read the theme too: loading it is behind the lock */
+static pthread_mutex_t g_themeLock = PTHREAD_MUTEX_INITIALIZER;
 static BOOL g_themeLoaded = NO;
 static CRTheme g_theme;
 static NSString *g_themeFontFamily = nil;
@@ -20,7 +23,7 @@ static CRThemeRGB _cr_rgb(const double v[3]) {
     return c;
 }
 
-static void _cr_load_theme(void) {
+static void _cr_load_theme_locked(void) {
     if (g_themeLoaded) return;
     _CRSystemTheme t;
     _cr_system_theme(&t, g_appearanceOverride);
@@ -36,18 +39,25 @@ static void _cr_load_theme(void) {
 }
 
 const CRTheme *_crb_theme(void) {
-    _cr_load_theme();
+    pthread_mutex_lock(&g_themeLock);
+    _cr_load_theme_locked();
+    pthread_mutex_unlock(&g_themeLock);
     return &g_theme;
 }
 
 NSString *_crb_system_font_family(void) {
-    _cr_load_theme();
-    return g_themeFontFamily ?: @"Segoe UI";
+    pthread_mutex_lock(&g_themeLock);
+    _cr_load_theme_locked();
+    NSString *family = g_themeFontFamily;
+    pthread_mutex_unlock(&g_themeLock);
+    return family ?: @"Segoe UI";
 }
 
 void _CRWin32ThemeChanged(void) {
+    pthread_mutex_lock(&g_themeLock);
     g_themeLoaded = NO;
-    _cr_load_theme();
+    _cr_load_theme_locked();
+    pthread_mutex_unlock(&g_themeLock);
     _CRColorsRefresh();
     _CRRetintTemplateImages();
     [[NSNotificationCenter defaultCenter] postNotificationName:@"NSSystemColorsDidChangeNotification" object:nil];

@@ -424,6 +424,7 @@ static void _cr_view_backing_changed(NSView *view) {
 /* The scale factor may have changed: when it did, tell the delegate, the observers and the views, which draw again.
    The first call only remembers the scale. */
 - (void)_backingScaleMayHaveChanged {
+    (void)[NSScreen mainScreen]; /* refreshes what other threads see */
     CGFloat now = [self backingScaleFactor];
     CGFloat old = _lastBackingScale;
     _lastBackingScale = now;

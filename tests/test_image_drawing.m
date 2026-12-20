@@ -13,6 +13,8 @@
 #import "../ApeKitten/AppKit/_CRDrawing.h"
 #import "test_harness.h"
 #include <cairo.h>
+#include <dispatch/dispatch.h>
+#include <pthread.h>
 #include <stdint.h>
 
 /* The ARGB32 pixel (premultiplied, native endian) of the image at (x, y) counted from the top; 0 outside */
@@ -529,7 +531,152 @@ static void test_font_manager_keeps_family_and_size(void) {
     ASSERT_TRUE(same_pixels(string_image(unboldSystem), string_image(system)));
 }
 
+/* --- Drawing into images on several threads at once --- */
+
+/* The graphics context stack is that of the thread: what another thread has locked is not current here, and a context
+   which a finished thread left behind (no unlockFocus) is released with it */
+typedef struct {
+    int sawForeignContext;
+    int lostOwnContext;
+    __weak NSGraphicsContext *left;
+} LeftContext;
+
+static void *leave_focus_locked(void *arg) {
+    LeftContext *result = arg;
+    @autoreleasepool {
+        if ([NSGraphicsContext currentContext] != nil) result->sawForeignContext = 1;
+        NSImage *img = [[NSImage alloc] initWithSize:NSMakeSize(8, 8)];
+        [img lockFocus];
+        result->left = [NSGraphicsContext currentContext];
+        if (result->left == nil) result->lostOwnContext = 1;
+    }
+    return NULL;
+}
+
+static void test_graphics_context_is_per_thread(void) {
+    NSImage *img = [[NSImage alloc] initWithSize:NSMakeSize(8, 8)];
+    [img lockFocus];
+    NSGraphicsContext *mine = [NSGraphicsContext currentContext];
+    static LeftContext result;
+    pthread_t thread;
+    int started = pthread_create(&thread, NULL, leave_focus_locked, &result) == 0;
+    if (started) pthread_join(thread, NULL);
+    BOOL unchanged = [NSGraphicsContext currentContext] == mine;
+    [[NSColor redColor] setFill];
+    NSRectFill(NSMakeRect(0, 0, 8, 8));
+    [img unlockFocus];
+    ASSERT_TRUE(started);
+    ASSERT_EQ(result.sawForeignContext, 0);
+    ASSERT_EQ(result.lostOwnContext, 0);
+    ASSERT_TRUE(unchanged);
+    ASSERT_TRUE([NSGraphicsContext currentContext] == nil);
+    ASSERT_TRUE(result.left == nil);
+    ASSERT_EQ(count_other_pixels(img, RED), 0);
+}
+
+#define GREEN 0xFF00FF00u
+
+static int count_pixels_of(NSImage *image, uint32_t color, BOOL rightHalf) {
+    int count = 0, width = image_pixel_width(image);
+    for (int y = 0; y < image_pixel_height(image); y++) {
+        for (int x = rightHalf ? width / 2 : 0; x < (rightHalf ? width : width / 2); x++) {
+            count += image_pixel(image, x, y) == color;
+        }
+    }
+    return count;
+}
+
+/* One round of what a thread which makes pictures does; the number of wrong results */
+static int draw_one_picture(size_t round, NSImage *source, NSImage *shared) {
+    int bad = 0;
+    @autoreleasepool {
+        NSColor *color = (round & 1) ? [NSColor greenColor] : [NSColor blueColor];
+        uint32_t expected = (round & 1) ? GREEN : 0xFF0000FFu;
+
+        /* shapes and another image: red on the left, the colour of this round on the right */
+        NSImage *picture = [[NSImage alloc] initWithSize:NSMakeSize(24, 24)];
+        [picture lockFocus];
+        NSGraphicsContext *context = [NSGraphicsContext currentContext];
+        [color setFill];
+        NSRectFill(NSMakeRect(0, 0, 24, 24));
+        [NSGraphicsContext saveGraphicsState];
+        [[NSColor redColor] setFill];
+        [NSGraphicsContext restoreGraphicsState];
+        NSBezierPath *path = [NSBezierPath bezierPathWithRect:NSMakeRect(12, 0, 12, 24)];
+        [path fill]; /* the colour again, the state was restored */
+        [source drawAtPoint:NSZeroPoint fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1.0];
+        bad += context == nil || [NSGraphicsContext currentContext] != context;
+        [picture unlockFocus];
+        int half = image_pixel_width(picture) / 2 * image_pixel_height(picture);
+        bad += half <= 0 || count_pixels_of(picture, RED, NO) != half;
+        bad += count_pixels_of(picture, expected, YES) != half;
+
+        /* text, a shared template image drawn by a handler, a built-in one and a named one */
+        NSImage *text = [[NSImage alloc] initWithSize:NSMakeSize(64, 24)];
+        [text lockFocus];
+        [[NSColor whiteColor] setFill];
+        NSRectFill(NSMakeRect(0, 0, 64, 24));
+        [@"Text" drawAtPoint:NSMakePoint(2, 2) withAttributes:@{
+            NSFontAttributeName : [NSFont fontWithName:@"Sans" size:14],
+            NSForegroundColorAttributeName : [NSColor blackColor],
+        }];
+        [text unlockFocus];
+        bad += count_other_pixels(text, 0xFFFFFFFFu) == 0;
+
+        NSImage *others = [[NSImage alloc] initWithSize:NSMakeSize(48, 48)];
+        [others lockFocus];
+        CGFloat side = 8 + (CGFloat)(round % 7); /* different bitmaps in the cache */
+        [shared drawInRect:NSMakeRect(0, 0, side, side)];
+        [[NSImage imageWithSystemSymbolName:@"plus" accessibilityDescription:nil]
+            drawInRect:NSMakeRect(16, 16, 16, 16)];
+        [[NSImage imageNamed:NSImageNameRemoveTemplate] drawInRect:NSMakeRect(32, 32, 16, 16)];
+        [[NSColor labelColor] setStroke];
+        [NSBezierPath strokeLineFromPoint:NSMakePoint(0, 47) toPoint:NSMakePoint(48, 47)];
+        [@"x" drawAtPoint:NSMakePoint(20, 2) withAttributes:nil];
+        others.template = YES;
+        [others unlockFocus];
+        bad += count_other_pixels(others, 0) == 0;
+    }
+    return bad;
+}
+
+static void test_drawing_into_images_on_several_threads(void) {
+    NSImage *source = [[NSImage alloc] initWithSize:NSMakeSize(12, 24)];
+    [source lockFocus];
+    [[NSColor redColor] setFill];
+    NSRectFill(NSMakeRect(0, 0, 12, 24));
+    [source unlockFocus];
+    NSImage *shared = [NSImage imageWithSize:NSMakeSize(16, 16)
+                                     flipped:NO
+                              drawingHandler:^BOOL(NSRect rect) {
+        [[NSColor labelColor] setFill];
+        [[NSBezierPath bezierPathWithOvalInRect:rect] fill];
+        return YES;
+    }];
+    shared.template = YES;
+
+    __block int bad = 0;
+    dispatch_group_t group = dispatch_group_create();
+    for (int worker = 0; worker < 6; worker++) {
+        dispatch_group_async(group, dispatch_get_global_queue(0, 0), ^{
+            for (size_t round = 0; round < 300; round++) {
+                __sync_add_and_fetch(&bad, draw_one_picture(round + (size_t)worker, source, shared));
+            }
+        });
+    }
+    /* the main thread draws at the same time */
+    size_t round = 0;
+    int mainBad = 0;
+    do {
+        mainBad += draw_one_picture(round++, source, shared);
+    } while (dispatch_group_wait(group, DISPATCH_TIME_NOW) != 0);
+    ASSERT_EQ(mainBad, 0);
+    ASSERT_EQ(bad, 0);
+}
+
 void run_image_drawing_tests(void) {
+    RUN_TEST(test_drawing_into_images_on_several_threads);
+    RUN_TEST(test_graphics_context_is_per_thread);
     RUN_TEST(test_text_layer_font_name);
     RUN_TEST(test_text_layer_nsfont);
     RUN_TEST(test_text_layer_keeps_its_font);

@@ -8,6 +8,7 @@
 #import "_CRDrawing.h"
 #import "backend/_crb_text.h"
 #import "backend/_crb_theme.h"
+#import <dispatch/dispatch.h>
 
 NSFontTextStyle const NSFontTextStyleTitle1 = @"NSFontTextStyleTitle1";
 NSFontTextStyle const NSFontTextStyleTitle3 = @"NSFontTextStyleTitle3";
@@ -130,7 +131,10 @@ static NSFont *_cr_font_with_bold(NSFont *font, BOOL bold) {
 
 + (NSFontManager *)sharedFontManager {
     static NSFontManager *shared = nil;
-    if (!shared) shared = [[NSFontManager alloc] init];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        shared = [[NSFontManager alloc] init];
+    });
     return shared;
 }
 

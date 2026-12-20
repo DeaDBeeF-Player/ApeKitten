@@ -8,6 +8,7 @@
 
 #import "_CRImage.h"
 #import <math.h>
+#import <pthread.h>
 #import <string.h>
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
@@ -104,6 +105,10 @@ static int _cr_pdf_pixels(double points, double scale) {
 }
 
 static void _cr_register_tinted(NSImage *img);
+
+/* What all images share, which threads that make pictures use at once: the images by name, the registry of the tinted
+   templates and the bitmap an image keeps for CGImageForProposedRect: */
+static pthread_mutex_t g_imageLock = PTHREAD_MUTEX_INITIALIZER;
 
 /* The scale of the pictures which are made when no destination is known: that of the main screen (the key window's
    monitor), 1 or more. A handler image is as big as its size in points times this, a drawn image (lockFocus) too. */
@@ -264,7 +269,7 @@ CGImageRef _CRImageCopySurface(NSImage *image, int pixelWidth, int pixelHeight, 
             CGContextScaleCTM(c, (double)CGImageGetWidth(_surface) / _size.width,
                               (double)CGImageGetHeight(_surface) / _size.height);
         }
-        _CRGraphicsContextPush(c, _size.height, NO);
+        _CRGraphicsContextPushOwned(c, _size.height);
     }
 }
 
@@ -274,10 +279,7 @@ CGImageRef _CRImageCopySurface(NSImage *image, int pixelWidth, int pixelHeight, 
 }
 
 - (void)unlockFocus {
-    NSGraphicsContext *ctx = [NSGraphicsContext currentContext];
-    CGContextRef c = ctx ? ctx.CGContext : NULL;
     _CRGraphicsContextPop();
-    if (c) CGContextRelease(c);
     if (_surface) {
         if (_template) {
             _CRImageTint(_surface, [NSColor labelColor]);
@@ -350,10 +352,12 @@ static NSMutableArray<NSImage *> *g_tintedImages;
 
 static void _cr_register_tinted(NSImage *img) {
     if (!img) return;
+    pthread_mutex_lock(&g_imageLock);
     if (!g_tintedImages) g_tintedImages = [NSMutableArray array];
     if (![g_tintedImages containsObject:img]) {
         [g_tintedImages addObject:img];
     }
+    pthread_mutex_unlock(&g_imageLock);
 }
 
 - (void)setTemplate:(BOOL)flag {
@@ -370,7 +374,10 @@ static void _cr_register_tinted(NSImage *img) {
 
 void _CRRetintTemplateImages(void) {
     NSColor *label = [NSColor labelColor];
-    for (NSImage *img in g_tintedImages) {
+    pthread_mutex_lock(&g_imageLock);
+    NSArray<NSImage *> *images = [g_tintedImages copy];
+    pthread_mutex_unlock(&g_imageLock);
+    for (NSImage *img in images) {
         _CRImageTint(img->_surface, label);
     }
 }
@@ -407,36 +414,44 @@ static NSImage *_cr_load_named_image(NSString *name) {
     return img;
 }
 
+/* The images by name; g_imageLock is held */
 static NSMutableDictionary<NSString *, NSImage *> *_cr_image_cache(void) {
     static NSMutableDictionary<NSString *, NSImage *> *cache;
     if (!cache) cache = [NSMutableDictionary dictionary];
     return cache;
 }
 
+static NSImage *_cr_cached_image(NSString *name) {
+    pthread_mutex_lock(&g_imageLock);
+    NSImage *image = _cr_image_cache()[name];
+    pthread_mutex_unlock(&g_imageLock);
+    return image;
+}
+
+/* Keeps the image under the name, unless another thread was first: the one which is kept. The images are loaded
+   without the lock, which they take themselves. */
+static NSImage *_cr_cache_image(NSString *name, NSImage *image) {
+    if (!image) return nil;
+    pthread_mutex_lock(&g_imageLock);
+    NSImage *first = _cr_image_cache()[name];
+    if (!first) _cr_image_cache()[name] = first = image;
+    pthread_mutex_unlock(&g_imageLock);
+    return first;
+}
+
 + (NSImage *)imageWithSystemSymbolName:(NSString *)name
               accessibilityDescription:(NSString *)description {
     (void)description;
     if (!name || name.length == 0) return nil;
-    NSMutableDictionary<NSString *, NSImage *> *cache = _cr_image_cache();
-    NSImage *cached = cache[name];
-    if (cached) return cached;
-    NSImage *img = _CRBuiltinImage(name);
-    if (img) {
-        cache[name] = img;
-    }
-    return img;
+    return _cr_cached_image(name) ?: _cr_cache_image(name, _CRBuiltinImage(name));
 }
 
 + (NSImage *)imageNamed:(NSString *)name {
     if (!name || name.length == 0) return nil;
-    NSMutableDictionary<NSString *, NSImage *> *cache = _cr_image_cache();
-    NSImage *cached = cache[name];
+    NSImage *cached = _cr_cached_image(name);
     if (cached) return cached;
     NSImage *loaded = _cr_load_named_image(name) ?: _CRBuiltinImage(name);
-    if (loaded) {
-        cache[name] = loaded;
-        return loaded;
-    }
+    if (loaded) return _cr_cache_image(name, loaded);
     /* No file for it: a dot, so there is something to see and to click */
     NSImage *dot = [self imageWithSize:NSMakeSize(16, 16)
                                flipped:NO
@@ -467,8 +482,11 @@ static NSMutableDictionary<NSString *, NSImage *> *_cr_image_cache(void) {
         h = (int)lround(proposedDestRect->size.height * scale);
     }
     CGImageRef bitmap = [self _copySurfaceForPixelWidth:w height:h tint:nil];
-    if (_pdfHeld) CGImageRelease(_pdfHeld);
+    pthread_mutex_lock(&g_imageLock);
+    CGImageRef previous = _pdfHeld;
     _pdfHeld = bitmap;
+    pthread_mutex_unlock(&g_imageLock);
+    if (previous) CGImageRelease(previous);
     return bitmap;
 }
 

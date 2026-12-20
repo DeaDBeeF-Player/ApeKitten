@@ -65,6 +65,17 @@ int available(const wchar_t *face) {
     return family.IsAvailable();
 }
 
+/* The generic family and format of GDI+ are single objects (made on first use, without a lock of their own): threads
+   which draw text take turns to make their fonts and formats from them */
+SRWLOCK g_shared_lock = SRWLOCK_INIT;
+
+Gdiplus::StringFormat *typographic_format(void) {
+    AcquireSRWLockExclusive(&g_shared_lock);
+    Gdiplus::StringFormat *format = Gdiplus::StringFormat::GenericTypographic()->Clone();
+    ReleaseSRWLockExclusive(&g_shared_lock);
+    return format;
+}
+
 /* The generic names the shared code uses, and those of macOS, stand for faces of this system. GDI+ takes outline fonts
    only: a face it has not gives way to the generic sans serif one. */
 Gdiplus::Font *create_font(const char *name, float size, int bold) {
@@ -85,8 +96,10 @@ Gdiplus::Font *create_font(const char *name, float size, int bold) {
     }
     int style = bold ? Gdiplus::FontStyleBold : Gdiplus::FontStyleRegular;
     Gdiplus::FontFamily family(face);
+    AcquireSRWLockExclusive(&g_shared_lock);
     const Gdiplus::FontFamily *chosen = family.IsAvailable() ? &family : Gdiplus::FontFamily::GenericSansSerif();
     Gdiplus::Font *font = new Gdiplus::Font(chosen, size, style, Gdiplus::UnitPixel); /* one point per unit */
+    ReleaseSRWLockExclusive(&g_shared_lock);
     if (font && font->GetLastStatus() != Gdiplus::Ok) {
         delete font;
         font = NULL;
@@ -161,8 +174,12 @@ struct _CRTextLayout *_cr_gp_text_create(struct CGContext *context, const char *
         return NULL;
     }
 
-    Gdiplus::StringFormat format(Gdiplus::StringFormat::GenericTypographic());
-    setup_format(&format, layout->font, alignment);
+    Gdiplus::StringFormat *format = typographic_format();
+    if (!format) {
+        _cr_gp_text_release(layout);
+        return NULL;
+    }
+    setup_format(format, layout->font, alignment);
     {
         Gdiplus::Bitmap bitmap(1, 1, PixelFormat32bppPARGB);
         Gdiplus::Graphics g(&bitmap);
@@ -178,20 +195,21 @@ struct _CRTextLayout *_cr_gp_text_create(struct CGContext *context, const char *
         line->start = (int)(start - layout->text);
         line->length = (int)(end - start);
         if (line->length > 0 && start[line->length - 1] == L'\r') line->length--;
-        line->width = natural_width(start, line->length, layout->font, &format, scale);
+        line->width = natural_width(start, line->length, layout->font, format, scale);
         line->room = line->width;
         float limit = (float)layout->max_width;
         if (limit > 0 && line->width > limit) {
             /* a text which fits at scale 1 is not trimmed because it is a little wider at another scale */
-            if (scale == 1.0 || natural_width(start, line->length, layout->font, &format, 1.0) > limit) {
+            if (scale == 1.0 || natural_width(start, line->length, layout->font, format, 1.0) > limit) {
                 line->room = limit;
-                line->width = trimmed_width(start, line->length, layout->font, &format, scale, limit,
+                line->width = trimmed_width(start, line->length, layout->font, format, scale, limit,
                                             layout->line_height);
             }
         }
         if (line->width > layout->widest) layout->widest = line->width;
         start = *end ? end + 1 : end;
     }
+    delete format;
     return layout;
 }
 
@@ -212,8 +230,12 @@ void _cr_gp_text_draw(struct _CRTextLayout *layout, struct CGContext *c, const d
     BYTE k[4];
     for (int i = 0; i < 4; i++) k[i] = (BYTE)(rgba[i] > 0 ? (rgba[i] < 1 ? rgba[i] * 255.0 + 0.5 : 255) : 0);
     Gdiplus::SolidBrush brush(Gdiplus::Color(k[3], k[0], k[1], k[2]));
-    Gdiplus::StringFormat format(Gdiplus::StringFormat::GenericTypographic());
-    setup_format(&format, layout->font, layout->alignment);
+    Gdiplus::StringFormat *format = typographic_format();
+    if (!format) {
+        _cr_gfx_end_text(c);
+        return;
+    }
+    setup_format(format, layout->font, layout->alignment);
     float box = layout->max_width > 0 ? (float)layout->max_width : layout->widest;
     for (int i = 0; i < layout->nlines; i++) {
         const Line &line = layout->lines[i];
@@ -221,8 +243,9 @@ void _cr_gp_text_draw(struct _CRTextLayout *layout, struct CGContext *c, const d
         /* the rectangle of the alignment; wider than the box for a line which is let through at this scale */
         float room = line.room > box ? line.room : box;
         Gdiplus::RectF rect(0, (float)i * layout->line_height, room, layout->line_height * 1.5f);
-        g->DrawString(layout->text + line.start, line.length, layout->font, rect, &format, &brush);
+        g->DrawString(layout->text + line.start, line.length, layout->font, rect, format, &brush);
     }
+    delete format;
     _cr_gfx_end_text(c);
 }
 

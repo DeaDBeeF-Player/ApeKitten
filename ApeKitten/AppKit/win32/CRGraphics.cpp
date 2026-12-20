@@ -358,7 +358,10 @@ void draw_bitmap(CGContext *c, CGImage *image, const Mat &m, double alpha) {
     c->g->SetInterpolationMode(exact ? Gdiplus::InterpolationModeNearestNeighbor
                                      : Gdiplus::InterpolationModeHighQualityBilinear);
     Gdiplus::RectF dst(0, 0, (Gdiplus::REAL)image->w, (Gdiplus::REAL)image->h);
-    c->g->DrawImage(image->bmp, dst, 0, 0, (Gdiplus::REAL)image->w, (Gdiplus::REAL)image->h, Gdiplus::UnitPixel,
+    /* a bitmap of its own over the same pixels: other threads may draw this image now, and a GDI+ object is busy for
+       all but one of them */
+    Gdiplus::Bitmap source(image->w, image->h, image->w * 4, PixelFormat32bppPARGB, (BYTE *)image->px);
+    c->g->DrawImage(&source, dst, 0, 0, (Gdiplus::REAL)image->w, (Gdiplus::REAL)image->h, Gdiplus::UnitPixel,
                     &attributes);
     set_identity(c->g);
 }

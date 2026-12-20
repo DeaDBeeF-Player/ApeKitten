@@ -14,9 +14,13 @@
  * entries and CR_PDF_CACHE_BYTES bytes, keyed by integers: (box id, pixel width, pixel height, template, tint). A
  * template image is rendered black with alpha and tinted before it is cached, so the tint is part of the key and a
  * theme change makes new entries, the old ones age out. A bitmap handed out has its own reference: eviction never
- * pulls one from under a caller. */
+ * pulls one from under a caller.
+ *
+ * Images are drawn on any thread: the boxes, the cache and the counters are behind one lock. Bitmaps are rendered
+ * without it (a handler may draw other images), so two threads may render the same one; the first to finish is kept. */
 
 #import "_CRImage.h"
+#import <pthread.h>
 #import <stdlib.h>
 #import <stdio.h>
 
@@ -41,6 +45,7 @@ typedef struct {
     unsigned parses, live_icons;
 } CRImageStats;
 
+static pthread_mutex_t g_cacheLock = PTHREAD_MUTEX_INITIALIZER;
 static CRPDFBox *g_pdfBoxes;
 static uint32_t g_pdfNextIdent = 1;
 static CRPDFBitmap g_pdfBitmaps[CR_PDF_CACHE_MAX];
@@ -67,7 +72,7 @@ static uint64_t _cr_hash_bytes(const unsigned char *bytes, size_t length) {
     return h;
 }
 
-CRPDFBox *_CRPDFBoxRetain(const unsigned char *bytes, size_t length) {
+static CRPDFBox *_cr_box_retain_locked(const unsigned char *bytes, size_t length) {
     uint64_t hash = _cr_hash_bytes(bytes, length);
     for (CRPDFBox *b = g_pdfBoxes; b; b = b->next) {
         if (b->hash == hash && b->length == length) {
@@ -93,9 +98,18 @@ CRPDFBox *_CRPDFBoxRetain(const unsigned char *bytes, size_t length) {
     return box;
 }
 
+CRPDFBox *_CRPDFBoxRetain(const unsigned char *bytes, size_t length) {
+    pthread_mutex_lock(&g_cacheLock);
+    CRPDFBox *box = _cr_box_retain_locked(bytes, length);
+    pthread_mutex_unlock(&g_cacheLock);
+    return box;
+}
+
 uint32_t _CRImageCacheNewIdent(void) {
+    pthread_mutex_lock(&g_cacheLock);
     uint32_t ident = g_pdfNextIdent++;
     if (!g_pdfNextIdent) g_pdfNextIdent = 1;
+    pthread_mutex_unlock(&g_cacheLock);
     return ident;
 }
 
@@ -106,24 +120,34 @@ static void _cr_pdf_bitmap_drop(unsigned index) {
     g_pdfBitmaps[index] = g_pdfBitmaps[--g_pdfBitmapCount];
 }
 
-void _CRImageCacheDropIdent(uint32_t ident) {
+static void _cr_drop_ident_locked(uint32_t ident) {
     for (unsigned i = 0; i < g_pdfBitmapCount;) {
         if (g_pdfBitmaps[i].ident == ident) _cr_pdf_bitmap_drop(i);
         else i++;
     }
 }
 
+void _CRImageCacheDropIdent(uint32_t ident) {
+    pthread_mutex_lock(&g_cacheLock);
+    _cr_drop_ident_locked(ident);
+    pthread_mutex_unlock(&g_cacheLock);
+}
+
 void _CRPDFBoxRelease(CRPDFBox *box) {
-    if (!box || --box->refs > 0) return;
-    _CRImageCacheDropIdent(box->ident);
-    for (CRPDFBox **p = &g_pdfBoxes; *p; p = &(*p)->next) {
-        if (*p == box) {
-            *p = box->next;
-            break;
+    if (!box) return;
+    pthread_mutex_lock(&g_cacheLock);
+    if (--box->refs <= 0) {
+        _cr_drop_ident_locked(box->ident);
+        for (CRPDFBox **p = &g_pdfBoxes; *p; p = &(*p)->next) {
+            if (*p == box) {
+                *p = box->next;
+                break;
+            }
         }
+        pdficon_free(box->icon);
+        free(box);
     }
-    pdficon_free(box->icon);
-    free(box);
+    pthread_mutex_unlock(&g_cacheLock);
 }
 
 static uint32_t _cr_color_argb(NSColor *color) {
@@ -153,6 +177,19 @@ void _CRImageTint(CGImageRef image, NSColor *color) {
     _crb_image_unlock_pixels(image, YES);
 }
 
+/* The entry with the key, marked as used now; the lock is held */
+static CRPDFBitmap *_cr_find_bitmap_locked(uint32_t ident, int width, int height, BOOL is_template, uint32_t tint) {
+    for (unsigned i = 0; i < g_pdfBitmapCount; i++) {
+        CRPDFBitmap *e = &g_pdfBitmaps[i];
+        if (e->ident == ident && e->width == width && e->height == height &&
+            e->is_template == (uint8_t)is_template && e->tint == tint) {
+            e->stamp = ++g_pdfClock;
+            return e;
+        }
+    }
+    return NULL;
+}
+
 /* The bitmap of an image (a PDF box, or an image drawn by a handler: `ident` names it) at the pixel size, made by
    `render` when the cache has none; with a reference of its own (CGImageRelease it); NULL when it cannot be made.
    tint: the colour of a template image (an image in its own colours: nil). */
@@ -162,26 +199,37 @@ static CGImageRef _cr_cached_bitmap(uint32_t ident, BOOL handler, int width, int
     if (width > CR_PDF_MAX_PIXELS) width = CR_PDF_MAX_PIXELS;
     if (height > CR_PDF_MAX_PIXELS) height = CR_PDF_MAX_PIXELS;
     uint32_t tint_key = is_template ? _cr_color_argb(tint) : 0;
-    for (unsigned i = 0; i < g_pdfBitmapCount; i++) {
-        CRPDFBitmap *e = &g_pdfBitmaps[i];
-        if (e->ident == ident && e->width == width && e->height == height &&
-            e->is_template == (uint8_t)is_template && e->tint == tint_key) {
-            e->stamp = ++g_pdfClock;
-            if (handler) g_handlerHits++;
-            else g_pdfHits++;
-            return CGImageRetain(e->surface);
-        }
+    pthread_mutex_lock(&g_cacheLock);
+    CRPDFBitmap *found = _cr_find_bitmap_locked(ident, width, height, is_template, tint_key);
+    if (found) {
+        if (handler) g_handlerHits++;
+        else g_pdfHits++;
+        CGImageRef hit = CGImageRetain(found->surface);
+        pthread_mutex_unlock(&g_cacheLock);
+        return hit;
     }
+    pthread_mutex_unlock(&g_cacheLock);
+
     CGImageRef surf = render(width, height);
     if (!surf) return NULL;
+    if (is_template) _CRImageTint(surf, tint ?: [NSColor labelColor]);
+    size_t bytes = CGImageGetWidth(surf) * 4 * (size_t)height;
+
+    pthread_mutex_lock(&g_cacheLock);
     if (handler) g_handlerRenders++;
     else g_pdfRenders++;
     if (getenv("APEKITTEN_DEBUG_PDF")) {
         fprintf(stderr, "apekitten: %s render %dx%d%s tint %08x (%u renders)\n", handler ? "handler" : "pdf", width,
                 height, is_template ? " template" : "", tint_key, handler ? g_handlerRenders : g_pdfRenders);
     }
-    if (is_template) _CRImageTint(surf, tint ?: [NSColor labelColor]);
-    size_t bytes = CGImageGetWidth(surf) * 4 * (size_t)height;
+    found = _cr_find_bitmap_locked(ident, width, height, is_template, tint_key);
+    if (found) {
+        /* another thread has made it meanwhile */
+        CGImageRef first = CGImageRetain(found->surface);
+        pthread_mutex_unlock(&g_cacheLock);
+        CGImageRelease(surf);
+        return first;
+    }
     /* make room: the least recently used entries go first */
     while (g_pdfBitmapCount > 0 && (g_pdfBitmapCount >= CR_PDF_CACHE_MAX || g_pdfBitmapBytes + bytes > CR_PDF_CACHE_BYTES)) {
         unsigned oldest = 0;
@@ -201,7 +249,9 @@ static CGImageRef _cr_cached_bitmap(uint32_t ident, BOOL handler, int width, int
     e->bytes = bytes;
     e->stamp = ++g_pdfClock;
     g_pdfBitmapBytes += bytes;
-    return CGImageRetain(surf);
+    CGImageRef result = CGImageRetain(surf);
+    pthread_mutex_unlock(&g_cacheLock);
+    return result;
 }
 
 CGImageRef _CRPDFBitmapCopy(CRPDFBox *box, int width, int height, BOOL is_template, NSColor *tint) {
@@ -231,6 +281,7 @@ CGImageRef _CRHandlerBitmapCopy(uint32_t ident, BOOL (^handler)(NSRect dstRect),
 /* Statistics and a reset, for the tests (declared there) */
 void _CRImageCacheGetStats(CRImageStats *out) {
     if (!out) return;
+    pthread_mutex_lock(&g_cacheLock);
     out->renders = g_pdfRenders;
     out->hits = g_pdfHits;
     out->entries = 0;
@@ -243,21 +294,26 @@ void _CRImageCacheGetStats(CRImageStats *out) {
     out->parses = g_pdfParses;
     out->live_icons = 0;
     for (CRPDFBox *b = g_pdfBoxes; b; b = b->next) out->live_icons++;
+    pthread_mutex_unlock(&g_cacheLock);
 }
 
 /* The same for the bitmaps of the images drawn by a handler (they share the cache and its limits with the PDF ones) */
 void _CRImageCacheGetHandlerStats(unsigned *renders, unsigned *hits, unsigned *entries) {
+    pthread_mutex_lock(&g_cacheLock);
     if (renders) *renders = g_handlerRenders;
     if (hits) *hits = g_handlerHits;
     if (entries) {
         *entries = 0;
         for (unsigned i = 0; i < g_pdfBitmapCount; i++) *entries += g_pdfBitmaps[i].handler ? 1 : 0;
     }
+    pthread_mutex_unlock(&g_cacheLock);
 }
 
 /* Drops every bitmap and zeroes the counters (the parsed icons stay as long as an image holds them) */
 void _CRImageCacheReset(void) {
+    pthread_mutex_lock(&g_cacheLock);
     while (g_pdfBitmapCount > 0) _cr_pdf_bitmap_drop(g_pdfBitmapCount - 1);
     g_pdfRenders = g_pdfHits = g_pdfParses = 0;
     g_handlerRenders = g_handlerHits = 0;
+    pthread_mutex_unlock(&g_cacheLock);
 }
