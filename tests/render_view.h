@@ -22,6 +22,33 @@
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
 #endif
 
+/* Brings the program up and puts it in the state the tests of colours expect, so that such a test does not depend on
+   an earlier suite for that: NSApp exists (without it NSApp.appearance and NSApp.mainMenu go nowhere, and on GTK
+   there is no GtkSettings yet) and, on GTK, the theme is GTK's own Adwaita, which has a dark variant (the machine's
+   setting may name a theme that is not installed, the Docker image says Yaru, and the colours are then others). The
+   appearance is the system's again. */
+static inline void render_prepare_colours(void) {
+    [NSApplication sharedApplication];
+    NSApp.appearance = nil;
+#ifndef _WIN32
+    GtkSettings *settings = gtk_settings_get_default();
+    gchar *name = NULL;
+    g_object_get(settings, "gtk-theme-name", &name, NULL);
+    if (!name || strcmp(name, "Adwaita") != 0) g_object_set(settings, "gtk-theme-name", "Adwaita", NULL);
+    g_free(name);
+#endif
+}
+
+/* Makes the window the key window, which a selection needs to be drawn in the accent colour (a table whose window is
+   not key shows it grey). On GTK the container has no window manager to give the focus, so the focus is a synthetic
+   one (the tests passed in a full run only because an earlier test had left such a focus on some window). */
+static inline void render_make_key(NSWindow *window) {
+    [window makeKeyAndOrderFront:nil];
+#ifndef _WIN32
+    _cr_gtk_test_window_focus_change([window _gtkWindowWidget], TRUE);
+#endif
+}
+
 /* The pixels as 0xRRGGBB, the first row at the top */
 typedef struct {
     int width, height;

@@ -542,11 +542,20 @@ static void test_outline_arrows_and_indentation_are_drawn(void) {
 }
 
 static void test_outline_selected_rows_are_drawn(void) {
+    render_prepare_colours(); /* (the colours of the selection are the theme's: light text on the accent colour) */
     CRTree *tree = [[CRTree alloc] initWithFolders:4 leaves:3];
     tree->tableCells = YES;
     NSWindow *window;
     NSScrollView *scroll;
     NSOutlineView *outline = make_outline(tree, &window, &scroll);
+    render_make_key(window);
+    for (int i = 0; i < 100; i++) { /* (the theme is applied a moment after it is set: until the text is dark) */
+        CGFloat red, green, blue, alpha;
+        [NSColor.textColor getRed:&red green:&green blue:&blue alpha:&alpha];
+        if (red < 0.4) break;
+        pump();
+    }
+    pump(); /* (the rows are made and drawn on the main loop) */
     CRRender plain = render_view(outline);
     [window makeFirstResponder:outline];
     [outline selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];

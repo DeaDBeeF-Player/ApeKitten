@@ -3,10 +3,43 @@
  * Licensed under the MIT license, see the LICENSE file in the root of this repository.
  */
 
+#define _GNU_SOURCE /* (nftw) */
 #import <Foundation/Foundation.h>
 #import "test_harness.h"
+#include <ftw.h>
 #include <stdlib.h>
 #include <unistd.h>
+
+/* The scratch folder (test_harness.h) */
+static char g_scratch[1024];
+static int g_scratch_is_ours;
+
+static int remove_entry(const char *path, const struct stat *info, int type, struct FTW *where) {
+    (void)info; (void)type; (void)where;
+    return remove(path);
+}
+
+static void remove_scratch(void) {
+    if (g_scratch_is_ours) nftw(g_scratch, remove_entry, 16, FTW_DEPTH | FTW_PHYS);
+}
+
+const char *cr_test_scratch_dir(void) {
+    if (g_scratch[0]) return g_scratch;
+    const char *given = getenv("CR_TEST_FILES");
+    if (given && *given) {
+        snprintf(g_scratch, sizeof(g_scratch), "%s", given);
+        return g_scratch;
+    }
+    const char *tmp = getenv("TMPDIR");
+    snprintf(g_scratch, sizeof(g_scratch), "%s/apekitten-tests-XXXXXX", tmp && *tmp ? tmp : "/tmp");
+    if (!mkdtemp(g_scratch)) {
+        fprintf(stderr, "cannot make the scratch folder %s\n", g_scratch);
+        exit(2);
+    }
+    g_scratch_is_ours = 1;
+    atexit(remove_scratch);
+    return g_scratch;
+}
 
 int g_tests_run = 0;
 int g_tests_failed = 0;

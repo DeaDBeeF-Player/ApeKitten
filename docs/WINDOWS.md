@@ -87,6 +87,15 @@ there, with the prefix `windows-cross/wine-11.23/prefix`; otherwise the installe
 and `WINEPREFIX` override both. The setup script does not install either. Debugger, Mono and Gecko are switched off
 (`WINEDLLOVERRIDES`).
 
+Paths under Wine: the tests run with this folder as the working directory, and the build tree (`build/windows`) is in
+it, so the relative paths of the program (`build/windows/bin/...`, the pictures) lead to it through the drive Z:. The
+prefix of our own (inside `windows-cross/`) has Z: mapped to this folder and nothing else of the computer, and
+`make -f Makefile.windows test` points Z: at the folder it runs in every time, so a copy of the checkout or a worktree
+works with the prefix it brought, or a shared one, without a step by hand (do not run two checkouts on one prefix at
+the same time: there is one Z:). A prefix of `WINEPREFIX`'s own is left as it is. The files which the tests write for
+themselves are not under Z: but in `cr_test_scratch_dir()`, the temporary folder of the prefix (C:), so they do not
+depend on the mapping.
+
 What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the normal way and Windows provides it):
 
 - trimming with an ellipsis: a text which is too long is cut off

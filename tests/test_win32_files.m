@@ -17,8 +17,7 @@
 
 /* A new directory with the file "file" in it */
 static NSString *files_folder(const char *name) {
-    const char *build = getenv("CR_TEST_FILES");
-    NSString *folder = [NSString stringWithFormat:@"%s/errno-%s", build ? build : ".", name];
+    NSString *folder = [NSString stringWithFormat:@"%s/errno-%s", cr_test_scratch_dir(), name];
     _CRPlatformMakeDirectory(folder.UTF8String);
     FILE *fp = _CRPlatformFopen([folder stringByAppendingString:@"/file"].UTF8String, "wb");
     if (fp) fclose(fp);

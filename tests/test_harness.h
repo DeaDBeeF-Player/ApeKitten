@@ -21,6 +21,13 @@ extern int g_tests_unexpected_passed;
    (test_main.m); on GTK4 this is always 0. Also marks the entry as used. */
 extern int cr_test_expects_failure(const char *name);
 
+/* A folder of this run of the test program for the files its tests write: absolute, with forward slashes, no trailing
+   separator, made on first use, unique to the process (the suites of GTK 3 and GTK 4 and of other checkouts run at the
+   same time and must not meet) and removed with what is in it when the program ends. On Windows it is in the
+   temporary folder of the wine prefix, so it is there wherever the checkout is. A test which wants a file of its own
+   makes it in here, and removes what it makes. CR_TEST_FILES, when set, names the folder instead (not removed). */
+extern const char *cr_test_scratch_dir(void);
+
 /* The test cannot run on this backend (a feature which a later plan item adds): it counts as neither run nor failed
    and the summary names how many were skipped. Use it at the top of the test, for example through
    CR_GTK_TEST_SKIP_ON_GTK3 (gtk_test_helpers.h). */

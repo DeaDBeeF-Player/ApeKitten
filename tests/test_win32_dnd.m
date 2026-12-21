@@ -405,6 +405,8 @@ static long test_loop(void *object, void *source, uint32_t allowed, uint32_t *ef
     IDataObject *data = object;
     IDropSource *drop = source;
     IDropTarget *target = target_of(g_loop.window);
+    /* a drag which no test of this suite started (one an earlier suite left pending) has no window to go over */
+    if (!target) return DRAGDROP_S_CANCEL;
     g_loop.runs++;
     g_loop.allowed = allowed;
     FORMATETC format = { CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };

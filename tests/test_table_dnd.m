@@ -15,6 +15,7 @@
 #import <Cocoa/Cocoa.h>
 #import "test_harness.h"
 #ifdef _WIN32
+#import "../ApeKitten/AppKit/win32/_cr_drag_ole.h"
 extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 #else
 #import "gtk_test_helpers.h"
@@ -506,21 +507,51 @@ static void test_table_drop_of_files_from_another_program(void) {
     ASSERT_TRUE((ds.maskSeen & NSDragOperationCopy) != 0);
 }
 
+#ifdef _WIN32
+static int g_loops_started;
+static long counting_drag_loop(void *data, void *source, uint32_t allowed, uint32_t *effect) {
+    (void)data; (void)source; (void)allowed; (void)effect;
+    g_loops_started++;
+    return 0x00040101L; /* DRAGDROP_S_CANCEL */
+}
+#endif
+
 /* The start of a drag from the table: the writers are asked, willBegin comes after them and the items are on the drag
    pasteboard */
 static void test_table_drag_start_path(void) {
     DndTableDS *ds = [DndTableDS new];
     NSTableView *t = make_table(ds, NSMakeRect(0, 0, 200, 200));
-    show_in_window(@[ t ], 220);
+    NSWindow *window = show_in_window(@[ t ], 220);
+#ifdef _WIN32
+    /* Windows starts the system's drag loop from a posted message: it has to run here, with a loop which ends at once,
+       and not in the next test which pumps messages (it once started inside the drag tests of another suite and
+       crashed them) */
+    _CRDragLoop system = _cr_win32_drag_loop;
+    _cr_win32_drag_loop = counting_drag_loop;
+    g_loops_started = 0;
+#endif
     NSMutableIndexSet *rows = [NSMutableIndexSet indexSetWithIndex:0];
     [rows addIndex:4];
     NSDraggingSession *session = [t _dndBeginDragForRows:rows];
+#ifdef _WIN32
+    NSArray *calls = [ds.calls copy]; /* (the cancelled drag ends the session: the data source hears of that too) */
+    pump(40);
+    _cr_win32_drag_loop = system;
+    int started = g_loops_started;
+#endif
     ASSERT_TRUE(session != nil);
-    ASSERT_TRUE(strings_are(ds.calls, (@[ @"writer 0", @"writer 4", @"willBegin" ])));
+#ifndef _WIN32
+    NSArray *calls = ds.calls;
+#endif
+    ASSERT_TRUE(strings_are(calls, (@[ @"writer 0", @"writer 4", @"willBegin" ])));
     ASSERT_TRUE(session.draggingSource == t);
     NSArray *items = session.draggingPasteboard.pasteboardItems;
     ASSERT_EQ(items.count, 2);
     ASSERT_STR_EQ([[items[1] stringForType:NSPasteboardTypeString] UTF8String], "4");
+#ifdef _WIN32
+    ASSERT_EQ(started, 1);
+#endif
+    [window close];
 }
 
 /* --- An outline --- */

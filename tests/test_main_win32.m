@@ -12,6 +12,56 @@
 #include <signal.h>
 #include <windows.h>
 
+/* The scratch folder (test_harness.h): in the temporary folder of the prefix, "apekitten-tests-<process id>" */
+static char g_scratch[MAX_PATH + 64];
+static int g_scratch_is_ours;
+
+static void remove_folder(const char *folder) {
+    char pattern[MAX_PATH + 64];
+    snprintf(pattern, sizeof(pattern), "%s/*", folder);
+    WIN32_FIND_DATAA found;
+    HANDLE find = FindFirstFileA(pattern, &found);
+    if (find != INVALID_HANDLE_VALUE) {
+        do {
+            if (strcmp(found.cFileName, ".") == 0 || strcmp(found.cFileName, "..") == 0) continue;
+            char path[MAX_PATH + 64];
+            snprintf(path, sizeof(path), "%s/%s", folder, found.cFileName);
+            if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) remove_folder(path);
+            else DeleteFileA(path);
+        } while (FindNextFileA(find, &found));
+        FindClose(find);
+    }
+    RemoveDirectoryA(folder);
+}
+
+static void remove_scratch(void) {
+    if (g_scratch_is_ours) remove_folder(g_scratch);
+}
+
+const char *cr_test_scratch_dir(void) {
+    if (g_scratch[0]) return g_scratch;
+    const char *given = getenv("CR_TEST_FILES");
+    if (given && *given) {
+        snprintf(g_scratch, sizeof(g_scratch), "%s", given);
+        return g_scratch;
+    }
+    char temp[MAX_PATH];
+    DWORD length = GetTempPathA(sizeof(temp), temp);
+    if (length == 0 || length >= sizeof(temp)) strcpy(temp, "C:\\windows\\temp\\");
+    snprintf(g_scratch, sizeof(g_scratch), "%sapekitten-tests-%lu", temp, (unsigned long)GetCurrentProcessId());
+    for (char *p = g_scratch; *p; p++) {
+        if (*p == '\\') *p = '/';
+    }
+    remove_folder(g_scratch); /* (what a crashed run of the same process id left) */
+    if (!CreateDirectoryA(g_scratch, NULL)) {
+        fprintf(stderr, "cannot make the scratch folder %s\n", g_scratch);
+        exit(2);
+    }
+    g_scratch_is_ours = 1;
+    atexit(remove_scratch);
+    return g_scratch;
+}
+
 /* A crash or a hang ends the program at once, with the name of the test: wine cannot be left to it, as its debugger
    is off and after a stack overflow it ends the thread only, leaving the process to run on. */
 

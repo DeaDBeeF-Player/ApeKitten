@@ -797,8 +797,7 @@ static void test_nsurl_appending_components(void) {
 /* A directory which is there gets a trailing separator in its URL, and the path leads to what was written */
 static void test_nsurl_on_the_file_system(void) {
     NSFileManager *files = [NSFileManager defaultManager];
-    const char *folder = getenv("CR_TEST_FILES");
-    NSString *top = [NSString stringWithFormat:@"%s/url test \u00e9", folder ? folder : "build"];
+    NSString *top = [NSString stringWithFormat:@"%s/url test \u00e9", cr_test_scratch_dir()];
     NSURL *topURL = [NSURL fileURLWithPath:top isDirectory:YES];
     NSURL *sub = [topURL URLByAppendingPathComponent:@"sub #1" isDirectory:YES];
     ASSERT_TRUE([files createDirectoryAtURL:sub withIntermediateDirectories:YES attributes:nil error:NULL]);
@@ -816,6 +815,17 @@ static void test_nsurl_on_the_file_system(void) {
     ASSERT_TRUE([files removeItemAtPath:file.path error:NULL]);
     ASSERT_TRUE([files removeItemAtPath:sub.path error:NULL]);
     ASSERT_TRUE([files removeItemAtPath:topURL.path error:NULL]);
+}
+
+/* The folder the tests write their files in is absolute (so it does not depend on the working directory or on where
+   the checkout is), there, and this run's own (a file in it is not seen by another run) */
+static void test_scratch_folder_is_absolute_and_of_this_run(void) {
+    NSString *folder = @(cr_test_scratch_dir());
+    BOOL isDirectory = NO;
+    ASSERT_TRUE([[NSFileManager defaultManager] fileExistsAtPath:folder isDirectory:&isDirectory] && isDirectory);
+    ASSERT_TRUE([folder hasPrefix:@"/"] || (folder.length > 2 && [folder characterAtIndex:1] == ':'));
+    ASSERT_TRUE(getenv("CR_TEST_FILES") != NULL || [folder rangeOfString:@"apekitten-tests-"].location != NSNotFound);
+    ASSERT_STR_EQ(cr_test_scratch_dir(), folder.UTF8String);
 }
 
 #ifdef _WIN32
@@ -939,6 +949,7 @@ void run_foundation_tests(void) {
     RUN_TEST(test_nsurl_strings_are_parsed);
     RUN_TEST(test_nsurl_appending_components);
     RUN_TEST(test_nsurl_on_the_file_system);
+    RUN_TEST(test_scratch_folder_is_absolute_and_of_this_run);
     RUN_TEST(test_nsobject_basics);
     RUN_TEST(test_nsstring_tiny_literals);
     RUN_TEST(test_nsstring_constant_literals);

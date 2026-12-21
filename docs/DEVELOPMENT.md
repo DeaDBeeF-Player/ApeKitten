@@ -87,6 +87,20 @@ Test targets:
   runs only the tests whose name contains one of the substrings (with `--suite=`: those tests of those suites). A run
   limited this way says "scoped" in its summary line, and does not check for stale entries of the expectation list.
 
+- Where the tests write and find files: a test which needs a file or a folder of its own makes it under
+  `cr_test_scratch_dir()` (`tests/test_harness.h`), never under a fixed path (`/tmp/x`, `build/x`) or the working
+  directory. It is absolute, unique to the process (`apekitten-tests-<id>`, in `$TMPDIR` or `/tmp`; on Windows in the
+  temporary folder of the Wine prefix) and removed with its contents when the program ends. The suites of GTK 3 and
+  GTK 4, and of other checkouts, run at the same time and must not meet in a file (`test_url_file` and
+  `test_autolayout_url_session_and_imageview` once failed from that). `CR_TEST_FILES`, when set, names the folder
+  instead (and is not removed). The pictures which tests write for people to look at (`CR_TEST_SHOTS`) are the
+  exception: they go to a named place of the build tree on purpose.
+- A test does not depend on what an earlier test or suite left (NSApp, a theme, a key window, a pending message): it
+  sets up what it needs, so that `--suite=X` and `--only=Y` give the result of the full run. For the colour tests
+  `render_prepare_colours()` and `render_make_key(window)` (`tests/render_view.h`) do that; a test waits for its
+  result (`pump_events_until`, `pump_until`) and does not count iterations of the main loop, since the three suites run
+  in parallel on a loaded machine.
+
 ```sh
 DISPLAY=:99 make test                   # everything on GTK3; or without DISPLAY: it runs under xvfb-run -a
 DISPLAY=:99 make test-core              # the backend independent suites only

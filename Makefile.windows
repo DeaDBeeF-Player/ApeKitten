@@ -202,12 +202,18 @@ TEST_EXTRAS :=
 endif
 endif
 endif
+# The prefix of our own (inside WINDOWS_CROSS_DIR) maps Z: to this folder and nothing else of the computer: Z: is made
+# to point here on every run,
+# so that it is right wherever the checkout (or a copy of it, a worktree) is and the relative paths of the program
+# (build/windows/bin/..., the pictures) lead somewhere. What the tests write for themselves is in the temporary folder
+# of the prefix (tests/test_harness.h, cr_test_scratch_dir), not under Z:.
 test: $(TEST_TARGET) $(TEST_EXTRAS)
 	mkdir -p $(SHOTS_DIR) $(if $(WINE_HOME),"$(WINE_HOME)")
+	$(if $(and $(WINE_HOME),$(findstring $(WINDOWS_CROSS_DIR)/,$(WINEPREFIX))),mkdir -p "$(WINEPREFIX)/dosdevices"; \
+		[ "`readlink "$(WINEPREFIX)/dosdevices/z:"`" = "$(CURDIR)" ] || ln -sfn "$(CURDIR)" "$(WINEPREFIX)/dosdevices/z:")
 	WINEDEBUG=-all WINEDLLOVERRIDES='winedbg.exe,mscoree,mshtml,winemenubuilder.exe=d' \
 		$(if $(WINE_HOME),HOME="$(WINE_HOME)") $(if $(WINEPREFIX),WINEPREFIX="$(WINEPREFIX)") \
 		MVK_CONFIG_LOG_LEVEL=0 CR_TEST_PNG=$(BUILD_DIR)/drawing.png CR_TEST_SHOTS=$(SHOTS_DIR) \
-		CR_TEST_FILES=$(BUILD_DIR) \
 		$(TEST_TIMEOUT) $(WINE) $(TEST_TARGET) $(TEST_ARGS)
 
 # Times of an outline view with a large tree (tests/bench/outline_bench.m); BENCH_ARGS: folders and items of each

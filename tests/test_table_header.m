@@ -402,6 +402,7 @@ static unsigned selected_row_pixel(NSTableView *tv) {
 
 /* The selection has the accent colour only while the table is the first responder, else it is grey (as AppKit's) */
 static void test_table_selection_is_grey_without_focus(void) {
+    render_prepare_colours();
     HeaderFixture f = make_fixture(NO, 700, 1, (CGFloat[]){ 200 });
     NSTableView *tv = f.table;
     NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 700, 240)];
@@ -411,6 +412,7 @@ static void test_table_selection_is_grey_without_focus(void) {
     [content addSubview:tv];
     [content addSubview:field];
     pump();
+    render_make_key(f.window);
     [tv selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
     [f.window makeFirstResponder:tv];
     pump();
@@ -477,13 +479,7 @@ static unsigned row_pixel(NSTableView *tv, NSInteger row) {
 }
 
 static void test_table_rows_alternate_in_light_and_dark(void) {
-#ifndef _WIN32
-    /* the theme the tests run in is GTK's own Adwaita (it has a dark variant) */
-    gchar *theme = NULL;
-    g_object_get(gtk_settings_get_default(), "gtk-theme-name", &theme, NULL);
-    if (!theme || strcmp(theme, "Adwaita") != 0) g_object_set(gtk_settings_get_default(), "gtk-theme-name", "Adwaita", NULL);
-    g_free(theme);
-#endif
+    render_prepare_colours(); /* (GTK's own theme, which has a dark variant) */
     HeaderFixture f = make_fixture(NO, 300, 1, (CGFloat[]){ 100 });
     NSTableView *tv = f.table;
     tv.usesAlternatingRowBackgroundColors = YES;
@@ -513,11 +509,13 @@ static void test_table_rows_alternate_in_light_and_dark(void) {
 
 /* the selected row has the accent colour while the table has the focus */
 static void test_selected_table_row_has_the_accent_colour(void) {
+    render_prepare_colours();
     NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
     HeaderFixture f = make_fixture(NO, 300, 1, (CGFloat[]){ 100 });
     NSTableView *tv = f.table;
     tv.usesAlternatingRowBackgroundColors = YES;
     pump_until(^BOOL { return color_luminance(NSColor.textBackgroundColor) > 0.5; });
+    render_make_key(f.window);
     [f.window makeFirstResponder:tv];
     [tv selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
     pump_ms(300);

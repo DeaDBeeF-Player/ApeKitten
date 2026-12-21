@@ -949,8 +949,7 @@ static void test_open_panel(void) {
     ASSERT_EQ(g_dialogsSeen, 1);
     ASSERT_EQ(panel.URLs.count, 0);
 
-    const char *folder = getenv("CR_TEST_FILES");
-    if (!folder) SKIP_TEST("CR_TEST_FILES is not set");
+    const char *folder = cr_test_scratch_dir();
     NSString *relative = [NSString stringWithFormat:@"%s/chosen-by-test.txt", folder];
     WCHAR wide[MAX_PATH], full[MAX_PATH];
     MultiByteToWideChar(CP_UTF8, 0, relative.UTF8String, -1, wide, MAX_PATH);

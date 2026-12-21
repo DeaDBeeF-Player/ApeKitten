@@ -415,7 +415,9 @@ static void test_window_stack_slider_and_cairo_draw(void) {
 static void test_autolayout_url_session_and_imageview(void) {
     [NSApplication sharedApplication];
 
-    const char *tmpPath = "/tmp/apekitten_test_img.png";
+    /* (a file of this run: GTK 3 and GTK 4 runs at the same time wrote and read one fixed path and met half-written) */
+    NSString *tmpFile = [NSString stringWithFormat:@"%s/apekitten_test_img.png", cr_test_scratch_dir()];
+    const char *tmpPath = tmpFile.UTF8String;
     cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 64, 48);
     cairo_t *cr = cairo_create(surf);
     cairo_set_source_rgb(cr, 0.2, 0.7, 0.9);
@@ -466,7 +468,7 @@ static void test_autolayout_url_session_and_imageview(void) {
     ]];
 
     [window makeKeyAndOrderFront:nil];
-    pump_events(20);
+    pump_events_until(^BOOL { return iv.frame.size.width > 200.0 && iv.frame.size.height > 100.0; });
 
     ASSERT_TRUE(field.frame.origin.x > label.frame.origin.x);
     /* (frames go up from the bottom) */
@@ -476,7 +478,7 @@ static void test_autolayout_url_session_and_imageview(void) {
     ASSERT_TRUE(iv.frame.size.height > 100.0);
 
     __block int done = 0;
-    NSURL *url = [NSURL URLWithString:@"file:///tmp/apekitten_test_img.png"];
+    NSURL *url = [NSURL fileURLWithPath:tmpFile];
     ASSERT_STR_EQ([url.scheme UTF8String], "file");
 
     [spinner startAnimation:nil];
@@ -492,7 +494,8 @@ static void test_autolayout_url_session_and_imageview(void) {
     }];
     [task resume];
 
-    for (int i = 0; i < 100 && !done; i++) {
+    /* (up to about 10 seconds: the session answers from its own thread, which a loaded machine runs late) */
+    for (int i = 0; i < 2000 && !done; i++) {
         pump_events(1);
     }
 
@@ -824,6 +827,7 @@ static void _click_button_with_label(GtkWidget *w, const char *label) {
 }
 
 static void test_window_menubar_and_toolbar(void) {
+    [NSApplication sharedApplication]; /* (NSApp is nil in a run of this test alone, and the menu goes nowhere) */
     NSMenu *mainMenu = [[NSMenu alloc] initWithTitle:@"MainMenu"];
     NSMenuItem *fileRoot = [[NSMenuItem alloc] initWithTitle:@"File" action:NULL keyEquivalent:@""];
     NSMenu *fileMenu = [[NSMenu alloc] initWithTitle:@"File"];
@@ -843,7 +847,11 @@ static void test_window_menubar_and_toolbar(void) {
     win.title = @"Chrome Test";
     win.toolbar = tb;
     [win makeKeyAndOrderFront:nil];
-    pump_events(5);
+    /* (until the window and its menu bar are there, not a count of iterations: a loaded machine takes longer) */
+    pump_events_until(^BOOL {
+        GtkWidget *found = _cr_gtk_test_find_window_titled("Chrome Test");
+        return found && _cr_gtk_test_count(found, _CR_TEST_MENU_BAR) == 1;
+    });
 
     /* Inspect the live window to verify the menu bar and toolbar buttons exist */
     GtkWidget *foundWin = _cr_gtk_test_find_window_titled("Chrome Test");
@@ -851,6 +859,7 @@ static void test_window_menubar_and_toolbar(void) {
     ASSERT_EQ(_cr_gtk_test_count(foundWin, _CR_TEST_MENU_BAR), 1);
 
     _click_button_with_label(foundWin, "Play");
+    pump_events_until(^BOOL { return tbDel.playClicks > 0; });
     ASSERT_EQ(tbDel.playClicks, 1);
 
     [win close];

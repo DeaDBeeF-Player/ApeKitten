@@ -355,10 +355,10 @@ static BOOL write_text(const char *path, const char *text) {
     return g_file_set_contents(path, text, -1, NULL);
 }
 
-/* The new URL is looked up in the trash, here one made under the build folder */
+/* The new URL is looked up in the trash, here one made in the scratch folder of this run */
 static void test_the_new_url_is_the_entry_of_that_file_in_the_trash(void) {
-    char *current = g_get_current_dir();
-    char *trash = g_build_filename(current, "build", "recycle-fixture", NULL);
+    char *current = g_strdup(cr_test_scratch_dir());
+    char *trash = g_build_filename(current, "recycle-fixture", NULL);
     char *files = g_build_filename(trash, "files", NULL);
     char *info = g_build_filename(trash, "info", NULL);
     g_mkdir_with_parents(files, 0700);

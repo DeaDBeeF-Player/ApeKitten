@@ -434,8 +434,7 @@ static void test_url_request(void) {
 }
 
 static void test_url_file(void) {
-    const char *folder = getenv("CR_TEST_FILES");
-    NSString *path = [NSString stringWithFormat:@"%s/url session.txt", folder ? folder : "build"];
+    NSString *path = [NSString stringWithFormat:@"%s/url session.txt", cr_test_scratch_dir()];
     ASSERT_TRUE([[NSData dataWithBytes:"from a file" length:11] writeToFile:path atomically:YES]);
 
     TestFetch *fetch = fetch_create([NSURL fileURLWithPath:path]);
@@ -447,14 +446,9 @@ static void test_url_file(void) {
     ASSERT_TRUE(fetch.response != nil);
     ASSERT_TRUE(![fetch.response isKindOfClass:[NSHTTPURLResponse class]]);
 
-    /* an absolute address as a string, with an escaped space */
-    char current[1024];
-    ASSERT_TRUE(getcwd(current, sizeof(current)) != NULL);
-    for (char *p = current; *p; p++) {
-        if (*p == '\\') *p = '/';
-    }
-    NSString *string = [NSString stringWithFormat:@"file://%s%s/%s/url%%20session.txt", current[0] == '/' ? "" : "/",
-                                                  current, folder ? folder : "build"];
+    /* an absolute address as a string, with an escaped space (the scratch folder is absolute: C:/... on Windows) */
+    const char *folder = cr_test_scratch_dir();
+    NSString *string = [NSString stringWithFormat:@"file://%s%s/url%%20session.txt", folder[0] == '/' ? "" : "/", folder];
     fetch = fetch_url(string);
     ASSERT_EQ(fetch.error.code, 0);
     ASSERT_TRUE(data_is(fetch.data, "from a file"));
