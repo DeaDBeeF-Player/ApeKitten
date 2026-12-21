@@ -522,7 +522,90 @@ static void test_cell_editor_text_after_the_window_loses_the_focus(void) {
 
 #endif
 
+/* --- The text of a cell which is edited in a narrow column (N251) ---
+   A shortcut such as "Ctrl+Shift+K" fits a narrow column as a label, and was clipped once the cell was edited: the look
+   of the edit took 4 points of border and padding at each side. The text of the edit has the room the label has. */
+
+@interface NarrowRows : NSObject <NSTableViewDataSource, NSTableViewDelegate>
+@end
+@implementation NarrowRows
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)t { return 2; }
+- (NSView *)tableView:(NSTableView *)t viewForTableColumn:(NSTableColumn *)c row:(NSInteger)r {
+    NSTextField *field = [NSTextField textFieldWithString:@"Ctrl+Shift+Alt+K"];
+    field.bordered = NO;
+    field.drawsBackground = NO;
+    field.editable = YES;
+    field.alignment = NSTextAlignmentCenter;
+    field.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    return field;
+}
+@end
+
+static void test_edited_cell_keeps_the_room_of_its_text_in_a_narrow_column(void) {
+    render_prepare_colours();
+    static NarrowRows *rows;
+    if (!rows) rows = [NarrowRows new];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 80) styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 80)];
+    window.contentView = content;
+    NSTableView *table = [[NSTableView alloc] initWithFrame:NSMakeRect(10, 10, 180, 60)];
+    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"k"];
+    column.editable = YES;
+    column.width = 100;
+    [table addTableColumn:column];
+    table.dataSource = rows;
+    table.delegate = rows;
+    [content addSubview:table];
+    render_make_key(window);
+    pump_idle(100);
+    /* the column is as wide as the text and four points more: the border and padding of an edit (4 + 4) do not fit */
+    NSTextField *label = (NSTextField *)[table viewAtColumn:0 row:1 makeIfNecessary:YES];
+    ASSERT_TRUE([label isKindOfClass:[NSTextField class]]);
+    double needed = ceil([label.attributedStringValue size].width);
+    table.columnAutoresizingStyle = NSTableViewNoColumnAutoresizing;
+    column.minWidth = 10;
+    column.width = needed + 4;
+    [table reloadData];
+    pump_idle(100);
+    [table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+    [window makeFirstResponder:table];
+    pump_until(^BOOL { return window.firstResponder == table; });
+    [table editColumn:0 row:1 withEvent:nil select:YES];
+    pump_until(^BOOL {
+        NSResponder *r = window.firstResponder;
+        return [r isKindOfClass:[NSTextField class]] && toolkit_focus_in((NSTextField *)r);
+    });
+    NSTextField *editor = (NSTextField *)window.firstResponder;
+    ASSERT_TRUE([editor isKindOfClass:[NSTextField class]]);
+    ASSERT_TRUE(editor.frame.size.width < needed + 8); /* (the column is narrow, the editor is not wider than it) */
+#ifdef _WIN32
+    _CRWin32Control *control = (_CRWin32Control *)_cr_win32_view([editor _peer]);
+    RECT client;
+    GetClientRect(control->hwnd, &client);
+    int room = client.right - client.left;
+#else
+    int room = 0, height = 0;
+    GtkWidget *entry = [editor _gtkWidget];
+    _cr_gtk_test_size(_cr_gtk_editable_text_widget(entry), &room, &height);
+    /* (GTK 3: the entry is its own text, the room is what its border and padding leave) */
+    GtkStyleContext *style = gtk_widget_get_style_context(entry);
+#if CR_GTK == 3
+    GtkBorder padding, border;
+    gtk_style_context_get_padding(style, gtk_style_context_get_state(style), &padding);
+    gtk_style_context_get_border(style, gtk_style_context_get_state(style), &border);
+    if (_cr_gtk_editable_text_widget(entry) == entry) room -= padding.left + padding.right + border.left + border.right;
+#else
+    (void)style;
+#endif
+#endif
+    ASSERT_TRUE(room >= (int)needed);
+    [window close];
+}
+
 void run_field_selection_tests(void) {
+    RUN_TEST(test_edited_cell_keeps_the_room_of_its_text_in_a_narrow_column);
     RUN_TEST(test_cell_editor_text_over_a_selected_row);
     RUN_TEST(test_view_editor_text_over_a_selected_row);
     RUN_TEST(test_picture_of_the_editor);

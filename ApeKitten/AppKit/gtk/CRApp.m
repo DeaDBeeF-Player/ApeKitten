@@ -74,7 +74,10 @@ static void _cr_install_default_style(void) {
         /* (the text of a field of a cell in a selected row, before the look of the edit, which takes it over) */
         "entry.cr-plain-field.cr-on-emphasized, entry.cr-plain-field.cr-on-emphasized > text { color: @theme_selected_fg_color; }\n"
         "entry.cr-plain-field.cr-cell-editing { background-color: @theme_base_color; color: @theme_text_color;"
-        " caret-color: @theme_text_color; border: 1px solid @theme_selected_bg_color; border-radius: 2px; padding: 0 3px; }\n"
+        /* (the frame of the edit is drawn inside the cell, over the text, with no border and no padding: the text of the
+           edit has the position and the width it has as a label, so a text which fits a narrow column is not clipped) */
+        " caret-color: @theme_text_color; border: none; border-radius: 2px; padding: 0;"
+        " box-shadow: inset 0 0 0 1px @theme_selected_bg_color; }\n"
         "entry.cr-plain-field.cr-cell-editing > text { color: @theme_text_color; }\n"
         /* Selected text as AppKit draws it (field editor and text view alike, an editable field and a selectable one):
            the accent colour at 35 % on the background (NSColor.selectedTextBackgroundColor) with the text keeping its
