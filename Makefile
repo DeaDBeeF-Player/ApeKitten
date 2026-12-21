@@ -240,6 +240,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_workspace.o \
 	$(BUILD_DIR)/test_about_rtf.o \
 	$(BUILD_DIR)/test_table_header.o \
+	$(BUILD_DIR)/test_field_selection.o \
 	$(BUILD_DIR)/test_api_gaps.o \
 	$(BUILD_DIR)/test_table_dnd.o \
 	$(BUILD_DIR)/test_table_keys.o \
@@ -807,6 +808,9 @@ $(BUILD_DIR)/test_about_rtf.o: tests/test_about_rtf.m tests/test_harness.h ApeKi
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_table_header.o: tests/test_table_header.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_field_selection.o: tests/test_field_selection.m tests/test_harness.h tests/render_view.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_api_gaps.o: tests/test_api_gaps.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)

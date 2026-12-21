@@ -69,6 +69,14 @@ static void _cr_install_default_style(void) {
         "entry.cr-plain-field.cr-cell-editing { background-color: @theme_base_color; color: @theme_text_color;"
         " caret-color: @theme_text_color; border: 1px solid @theme_selected_bg_color; border-radius: 2px; padding: 0 3px; }\n"
         "entry.cr-plain-field.cr-cell-editing > text { color: @theme_text_color; }\n"
+        /* Selected text as AppKit draws it (field editor and text view alike, an editable field and a selectable one):
+           the accent colour at 35 % on the background (NSColor.selectedTextBackgroundColor) with the text keeping its
+           colour; the grey of NSColor.unemphasizedSelectedTextBackgroundColor in a window which is not active. GTK's
+           own is the solid accent colour with white text. */
+        "entry selection, textview selection, label selection { background-color: alpha(@theme_selected_bg_color, 0.35);"
+        " color: @theme_text_color; transition: none; }\n"
+        "entry:backdrop selection, textview:backdrop selection, label:backdrop selection"
+        " { background-color: alpha(@theme_text_color, 0.16); color: @theme_text_color; }\n"
         ".cr-toolbar-item.cr-with-icon { background: none; border-color: transparent; box-shadow: none; padding: 4px 10px; border-radius: 8px; transition: none; }\n"
         "box.cr-segmented > button { padding-left: 2px; padding-right: 2px; }\n"
         "button.cr-circular { padding: 0; min-width: 0; min-height: 0; border-radius: 9999px; border: none; box-shadow: none;"

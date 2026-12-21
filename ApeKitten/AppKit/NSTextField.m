@@ -211,8 +211,23 @@ BOOL _CRIsEditAction(SEL action) {
     BOOL changed = _textEditingBegun && _focusText && ![[self stringValue] isEqualToString:_focusText];
     [self _textEndedEditing];
     if (changed && !_isLabel && [self _cellTable]) [self _sendFieldAction];
-    /* the cell is text again: no selected text (the entry would show it, as its toolkit shows one without the focus) */
-    if (_peer && !_isLabel && [self _cellTable]) _crb_field_clear_selection(_peer);
+    /* The field is text again: no selected text (its toolkit would show it without the focus). In AppKit the selection
+       is the field editor's, which only a field that is the first responder has: a field which is not editable (but
+       selectable) and one whose editing ended show none. Not when the window is left (the focus returns with it,
+       and the selection with the focus; the cell of a table has its own end of edit). */
+    if (_peer && !_isLabel) {
+        if ([self _cellTable] || !self.window) {
+            _crb_field_clear_selection(_peer);
+        } else {
+            /* (a moment later: the toolkit tells of the loss of the focus before it tells that the window is not
+               active, and the field may have the focus again by then) */
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (self->_peer && self.window.isKeyWindow && self.window.firstResponder != self) {
+                    _crb_field_clear_selection(self->_peer);
+                }
+            });
+        }
+    }
     if (!self.window) [self resignFirstResponder];
 }
 

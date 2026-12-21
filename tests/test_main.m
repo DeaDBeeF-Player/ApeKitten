@@ -138,6 +138,7 @@ extern void run_about_rtf_tests(void);
 extern int run_gtk4_startup_scenario(void);
 #endif
 extern void run_table_header_tests(void);
+extern void run_field_selection_tests(void);
 extern void run_api_gaps_tests(void);
 extern void run_table_dnd_tests(void);
 extern void run_table_keys_tests(void);
@@ -221,6 +222,7 @@ static const TestSuite g_suites[] = {
     { "recycle", 0, run_recycle_tests },
     { "aboutrtf", 1, run_about_rtf_tests },
     { "tableheader", 0, run_table_header_tests },
+    { "fieldselection", 0, run_field_selection_tests },
     { "apigaps", 0, run_api_gaps_tests },
     { "tablednd", 0, run_table_dnd_tests },
     { "tablekeys", 0, run_table_keys_tests },

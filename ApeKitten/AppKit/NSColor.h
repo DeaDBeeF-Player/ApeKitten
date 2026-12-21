@@ -52,6 +52,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (class, readonly, strong) NSColor *alternateSelectedControlColor NS_SWIFT_NAME(alternateSelectedControlColor);
 @property (class, readonly, strong) NSColor *selectedControlColor NS_SWIFT_NAME(selectedControlColor);
 @property (class, readonly, strong) NSColor *selectedTextBackgroundColor NS_SWIFT_NAME(selectedTextBackgroundColor);
+@property (class, readonly, strong) NSColor *selectedTextColor NS_SWIFT_NAME(selectedTextColor);
+@property (class, readonly, strong) NSColor *unemphasizedSelectedTextBackgroundColor NS_SWIFT_NAME(unemphasizedSelectedTextBackgroundColor);
+@property (class, readonly, strong) NSColor *unemphasizedSelectedTextColor NS_SWIFT_NAME(unemphasizedSelectedTextColor);
 @property (class, readonly, strong) NSColor *separatorColor NS_SWIFT_NAME(separatorColor);
 @property (class, readonly, strong) NSColor *controlTextColor NS_SWIFT_NAME(controlTextColor);
 @property (class, readonly, strong) NSColor *alternateSelectedControlTextColor NS_SWIFT_NAME(alternateSelectedControlTextColor);

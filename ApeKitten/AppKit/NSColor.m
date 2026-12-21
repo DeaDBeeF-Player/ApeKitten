@@ -165,6 +165,11 @@ void _CRColorsRefresh(void) {
 + (NSColor *)alternateSelectedControlColor { return [self selectedContentBackgroundColor]; }
 + (NSColor *)selectedControlColor { CR_DYN(_cr_mix(theme->viewBackground, theme->accentBackground, 0.35)); }
 + (NSColor *)selectedTextBackgroundColor { return [self selectedControlColor]; }
+/* (measured in AppKit: the text keeps its colour in a selection, in a window which is active or not; the grey of an
+   inactive window is 14 % (light) to 18 % (dark) of the text colour on the background) */
++ (NSColor *)selectedTextColor { return [self labelColor]; }
++ (NSColor *)unemphasizedSelectedTextBackgroundColor { CR_DYN(_cr_mix(theme->viewBackground, theme->viewForeground, 0.16)); }
++ (NSColor *)unemphasizedSelectedTextColor { return [self labelColor]; }
 + (NSColor *)separatorColor { CR_DYN(_cr_mix(theme->viewBackground, theme->viewForeground, 0.16)); }
 + (NSColor *)controlTextColor { return [self labelColor]; }
 + (NSColor *)alternateSelectedControlTextColor { CR_DYN(_cr_rgb(theme->accentForeground)); }
