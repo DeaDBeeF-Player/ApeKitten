@@ -23,12 +23,13 @@ static void pump_events(int iterations) {
     }
 }
 
-/* Runs the main loop until `done` returns YES, for at most about a second. For results which a backend delivers a
-   frame or two later than a fixed pump_events() count; the caller asserts the result afterwards. */
+static BOOL pump_until_timeout(BOOL (^done)(void), int ms);
+
+/* Runs the main loop until `done` returns YES (up to 15 s of wall clock, not a count of iterations: a loaded machine
+   takes longer). The caller asserts the result afterwards, so a timeout fails there with the real values; PUMP_UNTIL
+   fails at once with the condition as the message. */
 static void pump_events_until(BOOL (^done)(void)) {
-    for (int i = 0; i < 200 && !done(); i++) {
-        pump_events(1);
-    }
+    pump_until_timeout(done, 15000);
 }
 
 /* Runs the main loop until `done` returns YES, for at most `ms` milliseconds of wall clock; returns the final state.
@@ -45,6 +46,39 @@ static BOOL pump_until_timeout(BOOL (^done)(void), int ms) {
         }
         pump_events(1);
     }
+}
+
+/* Runs the main loop for `ms` milliseconds of wall clock and waits for nothing: for the two cases where no state can
+   be waited for. (1) "Nothing happens": a negative assertion follows (nothing came back, nothing was redrawn), so the
+   time only gives a wrong result the chance to show itself; the caller says what it rules out. (2) A pure flush: the
+   idle callbacks and frames a call queued (a window which was closed, a pending reload) run before the next step,
+   with no state of their own. Everything else is waited for with PUMP_UNTIL() (what the test asserts next). */
+static void pump_idle(int ms) {
+    gint64 end = g_get_monotonic_time() + (gint64)ms * 1000;
+    do {
+        pump_events(1);
+    } while (g_get_monotonic_time() < end);
+}
+
+/* Whether the window is on screen and its content has been given a size */
+static BOOL window_shown(NSWindow *window) {
+    GtkWidget *w = [window _gtkWindowWidget];
+    int width = 0, height = 0;
+    if (!w || !_cr_gtk_test_mapped(w)) {
+        return NO;
+    }
+    _cr_gtk_test_size(w, &width, &height);
+    return width > 1 && height > 1;
+}
+
+/* Whether the widget is on screen and has been given a size */
+static BOOL widget_laid_out(GtkWidget *w) {
+    int width = 0, height = 0;
+    if (!w || !_cr_gtk_test_mapped(w)) {
+        return NO;
+    }
+    _cr_gtk_test_size(w, &width, &height);
+    return width > 0 && height > 0;
 }
 
 /* Waits (up to 15 s) until the condition holds; fails the test with the condition as the message when it does not */
@@ -406,9 +440,7 @@ static void test_window_stack_slider_and_cairo_draw(void) {
     [window center];
     [window makeKeyAndOrderFront:nil];
 
-    for (int i = 0; i < 40 && drawView.drawCount == 0; i++) {
-        pump_events(1);
-    }
+    PUMP_UNTIL(drawView.drawCount > 0);
 
     ASSERT_TRUE(drawView.drawCount > 0);
     ASSERT_DOUBLE_EQ(slider.doubleValue, 25.0, 1e-6);
@@ -424,9 +456,7 @@ static void test_window_stack_slider_and_cairo_draw(void) {
     int prevDraws = drawView.drawCount;
     _cr_gtk_test_scale_set_value(foundScale, 77.0);
 
-    for (int i = 0; i < 40 && drawView.drawCount <= prevDraws; i++) {
-        pump_events(1);
-    }
+    PUMP_UNTIL(drawView.drawCount > prevDraws && target.actionCount >= 1);
 
     ASSERT_EQ(target.actionCount, 1);
     ASSERT_DOUBLE_EQ(target.receivedValue, 77.0, 1e-6);
@@ -434,7 +464,7 @@ static void test_window_stack_slider_and_cairo_draw(void) {
     ASSERT_TRUE(drawView.drawCount > prevDraws);
 
     [window close];
-    pump_events(3);
+    pump_idle(15); /* (flush: what the closed window had queued) */
 }
 
 static void test_autolayout_url_session_and_imageview(void) {
@@ -520,9 +550,7 @@ static void test_autolayout_url_session_and_imageview(void) {
     [task resume];
 
     /* (up to about 10 seconds: the session answers from its own thread, which a loaded machine runs late) */
-    for (int i = 0; i < 2000 && !done; i++) {
-        pump_events(1);
-    }
+    PUMP_UNTIL(done);
 
     ASSERT_EQ(done, 1);
     ASSERT_TRUE(iv.image != nil);
@@ -530,7 +558,7 @@ static void test_autolayout_url_session_and_imageview(void) {
     ASSERT_DOUBLE_EQ(iv.image.size.height, 48.0, 1e-6);
 
     [window close];
-    pump_events(3);
+    pump_idle(15); /* (flush: what the closed window had queued) */
     remove(tmpPath);
 }
 
@@ -780,7 +808,7 @@ static void test_table_reload_keeps_selection(void) {
     [tv reloadData];
     [tv selectRowIndexes:[NSIndexSet indexSetWithIndex:2] byExtendingSelection:NO];
     ASSERT_EQ(tv.selectedRow, 2);
-    pump_events(20); /* the reload scheduled by dataSource must not drop or redo anything */
+    pump_idle(100); /* negative: the reload scheduled by dataSource must not drop or redo anything (no state shows it ran) */
     ASSERT_EQ(tv.selectedRow, 2);
 
     [tv reloadData];
@@ -804,7 +832,7 @@ static void test_table_reload_keeps_selection(void) {
     [tv2 addTableColumn:[[NSTableColumn alloc] initWithIdentifier:@"title"]];
     tv2.dataSource = ds;
     [tv2 selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
-    pump_events(20);
+    pump_idle(100); /* negative: the scheduled reload must not drop the selection (no state shows it ran) */
     ASSERT_EQ(tv2.selectedRow, 1);
 }
 
@@ -898,7 +926,7 @@ static void test_window_menubar_and_toolbar(void) {
 
     [win close];
     NSApp.mainMenu = nil;
-    pump_events(5);
+    pump_idle(25); /* (flush: what the closed window had queued) */
 }
 
 @interface TestInteractiveView : NSView <NSDraggingDestination>
@@ -941,7 +969,7 @@ static void test_view_events_and_dnd(void) {
     NSWindow *window = sheet_test_window();
     window.contentView = view;
     [window makeKeyAndOrderFront:nil];
-    pump_events(20);
+    PUMP_UNTIL(widget_laid_out([view _gtkWidget]));
     _cr_gtk_test_scroll([view _gtkWidget], 50, 40, 0.0, 3.0);
     ASSERT_EQ(view.scrollCount, 1);
     ASSERT_DOUBLE_EQ(view.lastScrollY, -3.0, 1e-6);
@@ -1052,7 +1080,8 @@ static void test_drag_and_drop_between_views(void) {
     NSWindow *window = sheet_test_window();
     window.contentView = root;
     [window makeKeyAndOrderFront:nil];
-    pump_events(30);
+    PUMP_UNTIL(widget_laid_out([left _gtkWidget]) && widget_laid_out([rightA _gtkWidget]) &&
+               widget_laid_out([rightB _gtkWidget]));
     GtkWidget *lw = [left _gtkWidget];
     GtkWidget *top = _cr_gtk_toplevel(lw);
 
@@ -1064,7 +1093,7 @@ static void test_drag_and_drop_between_views(void) {
     NSDraggingItem *di = [[NSDraggingItem alloc] initWithPasteboardWriter:(id<NSPasteboardWriting>)@"pb-item"];
     NSDraggingSession *probe = [rightA beginDraggingSessionWithItems:@[ di ] event:(NSEvent * _Nonnull)nil source:left];
     ASSERT_STR_EQ([[probe.draggingPasteboard stringForType:NSPasteboardTypeString] UTF8String], "pb-item");
-    pump_events(5);
+    pump_idle(25); /* negative: no drag may start, so none may end */
     ASSERT_EQ(left.ended, 0);
 
     /* the left view is not a drop site: a drop on it is refused; the others are */
@@ -1142,7 +1171,7 @@ static void test_drag_and_drop_between_views(void) {
     ASSERT_EQ(rightA.exited, exitedA + 1);
     ASSERT_EQ(rightA.performed, performedA);
     ASSERT_TRUE(_cr_gtk_test_real_button(top, FALSE)); /* let go of the button the test pressed */
-    pump_events(10);
+    pump_events_until(^BOOL { return left.ups >= 1; });
     ASSERT_EQ(left.ups, 1);
     [window orderOut:nil];
 #endif
@@ -1301,7 +1330,7 @@ static void test_grid_first_baseline_alignment(void) {
     grid.rowAlignment = NSGridRowAlignmentFirstBaseline;
     window.contentView = grid;
     [window makeKeyAndOrderFront:nil];
-    pump_events(10);
+    PUMP_UNTIL(window_shown(window) && widget_laid_out([label _gtkWidget]) && widget_laid_out([field _gtkWidget]));
 
     GtkWidget *gtkLabel = NULL, *gtkEntry = NULL;
     GList *toplevels = _cr_gtk_toplevels();
@@ -1341,17 +1370,18 @@ static void test_tab_view_page_change_repaints_everything(void) {
                                                        defer:NO];
     window.contentView = tabs;
     [window makeKeyAndOrderFront:nil];
-    pump_events(20);
+    PUMP_UNTIL(widget_laid_out([tabs _gtkWidget]));
     GtkWidget *nb = [tabs _gtkWidget];
     ASSERT_DOUBLE_EQ(_cr_gtk_test_opacity(nb), 1.0, 0.0001);
 
     [tabs selectTabViewItemAtIndex:1];
-    double lowest = 1.0;
-    for (int i = 0; i < 60; i++) {
-        pump_events(1);
+    __block double lowest = 1.0;
+    /* (sampled at every turn of the loop: until the opacity has dipped and is back to full) */
+    PUMP_UNTIL(({
         double o = _cr_gtk_test_opacity(nb);
         if (o < lowest) lowest = o;
-    }
+        lowest < 1.0 && fabs(o - 1.0) <= 0.0001;
+    }));
     ASSERT_TRUE(lowest < 1.0);
     ASSERT_TRUE(lowest > 0.9);
     ASSERT_DOUBLE_EQ(_cr_gtk_test_opacity(nb), 1.0, 0.0001);
@@ -1360,7 +1390,12 @@ static void test_tab_view_page_change_repaints_everything(void) {
     [tabs selectTabViewItemAtIndex:2];
     [tabs selectTabViewItemAtIndex:0];
     [tabs selectTabViewItemAtIndex:0];
-    pump_events(60);
+    lowest = 1.0;
+    PUMP_UNTIL(({
+        double o = _cr_gtk_test_opacity(nb);
+        if (o < lowest) lowest = o;
+        lowest < 1.0 && fabs(o - 1.0) <= 0.0001;
+    }));
     ASSERT_DOUBLE_EQ(_cr_gtk_test_opacity(nb), 1.0, 0.0001);
     ASSERT_TRUE([tabs selectedTabViewItem] == [tabs tabViewItemAtIndex:0]);
     [window close];
@@ -1400,7 +1435,11 @@ static void test_control_font_reaches_text(void) {
     stack.orientation = NSUserInterfaceLayoutOrientationVertical;
     window.contentView = stack;
     [window makeKeyAndOrderFront:nil];
-    pump_events(10);
+    PUMP_UNTIL(({
+        BOOL laidOut = window_shown(window);
+        for (NSView *v in all) laidOut = laidOut && widget_laid_out([v _gtkWidget]);
+        laidOut;
+    }));
 
     int normal[5], big[5];
     for (NSUInteger i = 0; i < 5; i++) {
@@ -1502,7 +1541,7 @@ static void test_stack_view_stretches_vertical_slider_column(void) {
         [stack.heightAnchor constraintGreaterThanOrEqualToConstant:200.0],
     ]];
     [window makeKeyAndOrderFront:nil];
-    pump_events(10);
+    PUMP_UNTIL(fabs(column.frame.size.height - 200.0) <= 1.0 && slider.frame.size.height > 100.0);
 
     ASSERT_DOUBLE_EQ(column.frame.size.height, 200.0, 1.0);
     ASSERT_TRUE(slider.frame.size.height > 100.0);
@@ -1513,7 +1552,7 @@ static void test_stack_view_stretches_vertical_slider_column(void) {
 
     CGFloat narrow = label.frame.size.width;
     label.stringValue = @"Preamplifier";
-    pump_events(10);
+    PUMP_UNTIL(label.frame.size.width > narrow + 20.0);
     ASSERT_TRUE(label.frame.size.width > narrow + 20.0);
 
     /* programs look for the clip view above a document view (to lay out the content against it) */
@@ -1582,7 +1621,7 @@ static void test_search_field_and_image_button(void) {
 
     /* the program setting the text sends nothing */
     field.stringValue = @"abc";
-    pump_events(60);
+    pump_idle(300); /* negative: nothing may be sent, also not a moment later (the search delay) */
     ASSERT_EQ(target.actions, 0);
     ASSERT_EQ(target.changes, 0);
 
@@ -1591,14 +1630,14 @@ static void test_search_field_and_image_button(void) {
     _cr_gtk_test_type_text([field _gtkWidget], "d");
     ASSERT_EQ(target.actions, 1);
     ASSERT_EQ(target.changes, 1);
-    pump_events(60);
+    pump_idle(300); /* negative: no second action for the same text, also not a moment later */
     ASSERT_EQ(target.actions, 1);
 
     /* otherwise a moment later */
     field.sendsSearchStringImmediately = NO;
     _cr_gtk_test_type_text([field _gtkWidget], "e");
     ASSERT_EQ(target.actions, 1);
-    pump_events(60);
+    PUMP_UNTIL(target.actions >= 2);
     ASSERT_EQ(target.actions, 2);
 
     /* a borderless button that is only a picture is no wider than the picture */
@@ -1644,7 +1683,7 @@ static void test_text_field_sends_text_notifications(void) {
 
         /* the program setting the text sends nothing */
         field.stringValue = @"abc";
-        pump_events(20);
+        pump_idle(100); /* negative: nothing may be sent, also not a moment later */
         ASSERT_EQ(d.begins, 0);
         ASSERT_EQ(d.changes, 0);
         ASSERT_EQ(d.notifications, 0);
@@ -1718,7 +1757,7 @@ static void test_sheet_ends_with_its_return_code(void) {
         code = returnCode;
     };
     [parent beginSheet:sheet completionHandler:handler];
-    pump_events(5);
+    PUMP_UNTIL(sheet.isVisible && parent.attachedSheet == sheet);
     ASSERT_EQ(calls, 0); /* not before the sheet ends */
     ASSERT_TRUE(sheet.isVisible);
     ASSERT_TRUE(sheet.sheetParent == parent);
@@ -1800,13 +1839,13 @@ static void test_sheet_closed_by_the_window_manager_and_queue(void) {
     __block int secondCode = -1;
     [parent beginSheet:first completionHandler:^(NSModalResponse returnCode) { firstCode = (int)returnCode; }];
     [parent beginSheet:second completionHandler:^(NSModalResponse returnCode) { secondCode = (int)returnCode; }];
-    pump_events(5);
+    PUMP_UNTIL(parent.attachedSheet == first && first.isVisible);
     ASSERT_TRUE(parent.attachedSheet == first);
     ASSERT_TRUE(!second.isVisible); /* waits for its turn */
 
     /* closing it presses its Cancel button */
     _cr_gtk_test_window_close(WIN_WIDGET(first));
-    pump_events(80); /* GTK presses an activated button a moment later */
+    PUMP_UNTIL(target.presses >= 1 && parent.attachedSheet == second); /* (GTK presses an activated button a moment later) */
     ASSERT_EQ(target.presses, 1);
     ASSERT_EQ(firstCode, NSModalResponseCancel);
     ASSERT_TRUE(parent.attachedSheet == second);
@@ -1839,7 +1878,7 @@ static void test_nsalert_sheet(void) {
         code = returnCode;
     };
     [alert beginSheetModalForWindow:parent completionHandler:handler];
-    pump_events(5);
+    PUMP_UNTIL(parent.attachedSheet != nil);
     ASSERT_EQ(calls, 0); /* returns at once */
     NSWindow *sheet = parent.attachedSheet;
     ASSERT_TRUE(sheet != nil);
@@ -1891,7 +1930,10 @@ static void test_nsalert_suppression_button(void) {
         state = alert.suppressionButton.state;
     };
     [alert beginSheetModalForWindow:parent completionHandler:handler];
-    pump_events(5);
+    PUMP_UNTIL(parent.attachedSheet != nil && ({
+        GtkWidget *shown = find_check_button([parent.attachedSheet _gtkWindowWidget]);
+        shown && _cr_gtk_test_mapped(shown);
+    }));
     GtkWidget *sheet = [parent.attachedSheet _gtkWindowWidget];
     GtkWidget *check = find_check_button(sheet);
     ASSERT_TRUE(check != NULL);
@@ -1905,7 +1947,7 @@ static void test_nsalert_suppression_button(void) {
 
     /* shown again, it has the same checkbox with the same state */
     [alert beginSheetModalForWindow:parent completionHandler:handler];
-    pump_events(5);
+    PUMP_UNTIL(parent.attachedSheet != nil && _cr_gtk_test_mapped(check));
     sheet = [parent.attachedSheet _gtkWindowWidget];
     ASSERT_TRUE(find_check_button(sheet) == check);
     ASSERT_TRUE(_cr_gtk_check_get_active(check));
@@ -2011,7 +2053,7 @@ static void test_image_view_context_menu(void) {
     [container addSubview:plain];
     window.contentView = container;
     [window makeKeyAndOrderFront:nil];
-    pump_events(20);
+    PUMP_UNTIL(widget_laid_out([container _gtkWidget]) && widget_laid_out([withMenu _gtkWidget]));
 
     /* a secondary click on an image view asks that view for its menu (this one has none, so the click goes on to
        the superview, as in AppKit) */
@@ -2033,7 +2075,7 @@ static void test_popover_positioning_rect(void) {
     NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
     window.contentView = view;
     [window makeKeyAndOrderFront:nil];
-    pump_events(20);
+    PUMP_UNTIL(widget_laid_out([view _gtkWidget]));
 
     NSViewController *controller = [NSViewController new];
     controller.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 50)];
@@ -2064,7 +2106,7 @@ static void test_popover_positioning_rect(void) {
     ASSERT_EQ(rect.height, 6);
 
     [popover close];
-    pump_events(5);
+    PUMP_UNTIL(!popover.shown);
     [window orderOut:nil];
 }
 
@@ -2082,7 +2124,7 @@ static void test_popover_shows_when_there_is_no_room(void) {
     NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 400, geometry.height)];
     window.contentView = view;
     [window makeKeyAndOrderFront:nil];
-    pump_events(40);
+    PUMP_UNTIL(widget_laid_out([view _gtkWidget]));
 
     NSViewController *controller = [NSViewController new];
     controller.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, geometry.height / 3)];
@@ -2123,7 +2165,7 @@ static void test_popover_shows_when_there_is_no_room(void) {
     PUMP_UNTIL(popover.shown && _cr_gtk_test_mapped(widget));
 
     [popover close];
-    pump_events(20);
+    PUMP_UNTIL(!popover.shown && !_cr_gtk_test_mapped(widget));
     [window orderOut:nil];
 }
 
@@ -2138,7 +2180,7 @@ static void click_bottom_left_of(NSView *view) {
     _cr_gtk_test_advance_time(2000);
     _cr_gtk_test_press(w, 10, 190, GDK_BUTTON_PRIMARY, 1, 0);
     _cr_gtk_test_release(w, 10, 190, GDK_BUTTON_PRIMARY, 0);
-    pump_events(30);
+    pump_idle(150); /* (flush: the click is delivered at once; what it queued runs here. Callers wait for their own result) */
 }
 #endif
 
@@ -2150,7 +2192,7 @@ static void test_popover_keeps_grab_after_dropdown(void) {
     NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
     window.contentView = view;
     [window makeKeyAndOrderFront:nil];
-    pump_events(20);
+    PUMP_UNTIL(widget_laid_out([view _gtkWidget]));
 
     NSViewController *controller = [NSViewController new];
     NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 150, 30)];
@@ -2240,7 +2282,7 @@ static void test_popup_button_selection_and_actions(void) {
 
     /* a choice made by the user sends the action once, with the popup button as the sender */
     _cr_gtk_test_popup_choose(widget, 3);
-    pump_events(5);
+    PUMP_UNTIL(popup.indexOfSelectedItem == 3 && target.actions >= 1);
     ASSERT_EQ(popup.indexOfSelectedItem, 3);
     ASSERT_STR_EQ([popup.titleOfSelectedItem UTF8String], "Folders and tracks");
     ASSERT_EQ(target.actions, 1);
@@ -2248,7 +2290,7 @@ static void test_popup_button_selection_and_actions(void) {
 
     /* the same choice again changes nothing, no second action */
     _cr_gtk_test_popup_choose(widget, 3);
-    pump_events(5);
+    pump_idle(25); /* negative: no second action for the same choice */
     ASSERT_EQ(target.actions, 1);
 
     /* removing all items and adding again: nothing selected, then the first item, no action */
@@ -2271,18 +2313,18 @@ static void test_popup_button_list_opens_and_closes(void) {
     [content addSubview:popup];
     [window makeKeyAndOrderFront:nil];
     [window makeFirstResponder:content];
-    pump_events(20);
+    PUMP_UNTIL(widget_laid_out([popup _gtkWidget]));
 
     GtkWidget *widget = [popup _gtkWidget];
     NSResponder *before = window.firstResponder;
     ASSERT_TRUE(!_cr_gtk_test_popup_showing(widget));
     _cr_gtk_test_popup_open(widget);
-    pump_events(20);
+    PUMP_UNTIL(_cr_gtk_test_popup_showing(widget));
     ASSERT_TRUE(_cr_gtk_test_popup_showing(widget));
     /* the list does not take the first responder away from the window's view */
     ASSERT_TRUE(window.firstResponder == before);
     _cr_gtk_test_popup_close(widget);
-    pump_events(20);
+    PUMP_UNTIL(!_cr_gtk_test_popup_showing(widget));
     ASSERT_TRUE(!_cr_gtk_test_popup_showing(widget));
     ASSERT_TRUE(window.firstResponder == before);
     ASSERT_EQ(popup.indexOfSelectedItem, 0);
@@ -2312,7 +2354,7 @@ static void test_popup_button_baseline_and_width(void) {
         [popup.firstBaselineAnchor constraintEqualToAnchor:label.firstBaselineAnchor],
     ]];
     [window makeKeyAndOrderFront:nil];
-    pump_events(20);
+    PUMP_UNTIL(widget_laid_out([popup _gtkWidget]) && widget_laid_out([label _gtkWidget]));
 
     GtkWidget *widget = [popup _gtkWidget];
     int natH = 0, natBase = -1;
@@ -2373,20 +2415,28 @@ static void test_popup_button_baseline_and_width(void) {
 @end
 
 /* Stands for the user choosing the first item of the open context menu */
+static BOOL g_context_item_chosen;
+
 static gboolean choose_first_context_item(gpointer user_data) {
     GtkWidget *popover = _cr_gtk_test_find((GtkWidget *)user_data, _CR_TEST_CONTEXT_MENU);
     if (!popover || !_cr_gtk_test_mapped(popover)) return G_SOURCE_CONTINUE;
     _cr_gtk_test_menu_activate(popover, "cr.item0");
     _cr_gtk_test_popover_popdown(popover);
+    g_context_item_chosen = YES;
     return G_SOURCE_REMOVE;
 }
 
 static void choose_from_context_menu(SEL action, NSView *view) {
     NSMenu *menu = [NSMenu new];
     [menu addItemWithTitle:@"Item" action:action keyEquivalent:@""];
+    g_context_item_chosen = NO;
     g_timeout_add(20, choose_first_context_item, [view _gtkWidget]);
     [NSMenu popUpContextMenu:menu withEvent:(NSEvent * _Nonnull)nil forView:view];
-    pump_events(10);
+    /* (the item is chosen from a timeout, and the menu is gone after that; a caller waits for its action) */
+    PUMP_UNTIL(g_context_item_chosen && ({
+        GtkWidget *open = _cr_gtk_test_find([view _gtkWidget], _CR_TEST_CONTEXT_MENU);
+        !open || !_cr_gtk_test_mapped(open);
+    }));
 }
 
 static void test_context_menu_action_follows_responder_chain(void) {
@@ -2406,26 +2456,31 @@ static void test_context_menu_action_follows_responder_chain(void) {
     [content addSubview:second.view];
     window.contentView = content;
     [window makeKeyAndOrderFront:nil];
-    pump_events(20);
+    PUMP_UNTIL(widget_laid_out([first.view _gtkWidget]) && widget_laid_out([second.view _gtkWidget]) &&
+               widget_laid_out([inner _gtkWidget]));
 
     /* the action goes to the widget whose menu was opened, which also validates it */
     choose_from_context_menu(@selector(widgetAction:), second.view);
+    PUMP_UNTIL(second.actions >= 1);
     ASSERT_EQ(second.actions, 1);
     ASSERT_EQ(first.actions, 0);
     ASSERT_TRUE(second.validations > 0);
     ASSERT_EQ(first.validations, 0);
 
     choose_from_context_menu(@selector(widgetAction:), first.view);
+    PUMP_UNTIL(first.actions >= 1);
     ASSERT_EQ(first.actions, 1);
     ASSERT_EQ(second.actions, 1);
 
     /* from a view inside the widget, the chain leads up to its controller */
     choose_from_context_menu(@selector(widgetAction:), inner);
+    PUMP_UNTIL(second.actions >= 2);
     ASSERT_EQ(second.actions, 2);
     ASSERT_EQ(first.actions, 1);
 
     /* what the views do not answer, the window's delegate does */
     choose_from_context_menu(@selector(windowAction:), inner);
+    PUMP_UNTIL(windowDelegate.actions >= 1);
     ASSERT_EQ(windowDelegate.actions, 1);
 
     /* outside a context menu the chain starts at the first responder */
@@ -2448,6 +2503,7 @@ typedef struct {
     GtkWidget *window;
     BOOL focusWasInMenu;  /* GTK 4: the GTK focus is inside the menu; GTK 3: it is where it was (the menu holds a grab) */
     GtkWidget *focusBefore;
+    BOOL closed;          /* the probe has looked and closed the menu */
 } MenuFocusProbe;
 
 /* Stands for the user pressing Escape in the open context menu */
@@ -2463,6 +2519,7 @@ static gboolean close_context_menu_unchosen(gpointer user_data) {
     probe->focusWasInMenu = focus && _cr_gtk_test_is_ancestor(focus, popover);
 #endif
     _cr_gtk_test_popover_popdown(popover);
+    probe->closed = YES;
     return G_SOURCE_REMOVE;
 }
 
@@ -2479,20 +2536,22 @@ static void test_context_menu_keeps_first_responder(void) {
     [content addSubview:other];
     window.contentView = content;
     [window makeKeyAndOrderFront:nil];
-    pump_events(20);
+    PUMP_UNTIL(widget_laid_out([list _gtkWidget]) && widget_laid_out([other _gtkWidget]));
 
     for (int round = 0; round < 2; round++) {
         /* the second round opens the menu of the other view: the responder is still the list */
         TestFocusView *menuView = round == 0 ? list : other;
         ASSERT_TRUE([window makeFirstResponder:list]);
-        pump_events(10);
+        PUMP_UNTIL(_cr_gtk_focus(WIN_WIDGET(window)) == [list _gtkWidget]);
 
         NSMenu *menu = [NSMenu new];
         [menu addItemWithTitle:@"Item" action:@selector(copy:) keyEquivalent:@""];
-        MenuFocusProbe probe = { [menuView _gtkWidget], WIN_WIDGET(window), NO, _cr_gtk_focus(WIN_WIDGET(window)) };
+        MenuFocusProbe probe = { [menuView _gtkWidget], WIN_WIDGET(window), NO, _cr_gtk_focus(WIN_WIDGET(window)), NO };
+        MenuFocusProbe *probePtr = &probe;
         g_timeout_add(20, close_context_menu_unchosen, &probe);
         [NSMenu popUpContextMenu:menu withEvent:(NSEvent * _Nonnull)nil forView:menuView];
-        pump_events(20);
+        /* (until the probe has looked at the open menu and closed it, and the focus is back where it was) */
+        PUMP_UNTIL(probePtr->closed && _cr_gtk_focus(probePtr->window) == [list _gtkWidget]);
 
         ASSERT_TRUE(probe.focusWasInMenu);
         ASSERT_TRUE(window.firstResponder == list);
@@ -2501,7 +2560,7 @@ static void test_context_menu_keeps_first_responder(void) {
     [window orderOut:nil];
 }
 
-static BOOL g_outer_submenu_is_right, g_nested_submenu_is_right;
+static BOOL g_outer_submenu_is_right, g_nested_submenu_is_right, g_submenus_inspected;
 
 static gboolean inspect_submenus(gpointer user_data) {
     GtkWidget *popover = _cr_gtk_test_find((GtkWidget *)user_data, _CR_TEST_CONTEXT_MENU);
@@ -2517,6 +2576,7 @@ static gboolean inspect_submenus(gpointer user_data) {
         g_nested_submenu_is_right = nested && _cr_gtk_test_menu_entry(nested, "Parents") && !_cr_gtk_test_menu_entry(nested, "Own");
     }
     _cr_gtk_test_popover_popdown(popover);
+    g_submenus_inspected = YES;
     return G_SOURCE_REMOVE;
 }
 
@@ -2534,7 +2594,7 @@ static void test_context_menu_submenus_with_equal_titles(void) {
     NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
     window.contentView = view;
     [window makeKeyAndOrderFront:nil];
-    pump_events(20);
+    PUMP_UNTIL(widget_laid_out([view _gtkWidget]));
 
     NSMenu *own = [NSMenu new];
     [own addItemWithTitle:@"Own" action:nil keyEquivalent:@""];
@@ -2545,9 +2605,11 @@ static void test_context_menu_submenus_with_equal_titles(void) {
     NSMenuItem *parentItem = [menu addItemWithTitle:@"Parent…" action:nil keyEquivalent:@""];
     parentItem.submenu = menu_with_submenu(@"Replace with…", parents);
 
+    g_submenus_inspected = NO;
+    g_outer_submenu_is_right = g_nested_submenu_is_right = NO;
     g_timeout_add(20, inspect_submenus, [view _gtkWidget]);
     [NSMenu popUpContextMenu:menu withEvent:(NSEvent * _Nonnull)nil forView:view];
-    pump_events(10);
+    PUMP_UNTIL(g_submenus_inspected);
 
     ASSERT_TRUE(g_outer_submenu_is_right);
     ASSERT_TRUE(g_nested_submenu_is_right);
@@ -2610,7 +2672,7 @@ static void test_context_menu_state_validation_and_return_after_action(void) {
     NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
     window.contentView = view;
     [window makeKeyAndOrderFront:nil];
-    pump_events(20);
+    PUMP_UNTIL(widget_laid_out([view _gtkWidget]));
 
     TestMenuStateTarget *target = [TestMenuStateTarget new];
     NSMenu *menu = [NSMenu new];
@@ -2678,7 +2740,7 @@ static void test_key_down_consumed_or_left_to_gtk(void) {
     TestKeyView *view = [[TestKeyView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
     window.contentView = view;
     [window makeKeyAndOrderFront:nil];
-    pump_events(20);
+    PUMP_UNTIL(widget_laid_out([view _gtkWidget]));
 
     ASSERT_TRUE(view_key_press_stops_gtk(view, GDK_KEY_Down, 116));
     ASSERT_EQ(view.keyDownCount, 1);
@@ -2765,7 +2827,12 @@ static FocusFixture focus_fixture(void) {
     [content addSubview:f.button2];
     f.window.contentView = content;
     [f.window makeKeyAndOrderFront:nil];
-    pump_events(30);
+    FocusFixture *fixture = &f;
+    pump_until_timeout(^BOOL {
+        return window_shown(fixture->window) && widget_laid_out([fixture->view _gtkWidget]) &&
+               widget_laid_out([fixture->field _gtkWidget]) && widget_laid_out([fixture->button _gtkWidget]) &&
+               widget_laid_out([fixture->button2 _gtkWidget]);
+    }, 15000); /* (a timeout shows in the first assertion of the test) */
     return f;
 }
 
@@ -2803,7 +2870,7 @@ static void test_first_responder_follows_the_gtk_focus(void) {
     ASSERT_TRUE(f.window.firstResponder == f.field);
     ASSERT_TRUE(_cr_gtk_focus_within([f.field _gtkWidget]));
     ASSERT_STR_EQ([focus_log_take() UTF8String], "resign view,become field");
-    pump_events(10);
+    pump_idle(50); /* negative: nobody may hear of the move a second time, when GTK's focus event comes */
     ASSERT_STR_EQ([focus_log_take() UTF8String], "");
     ASSERT_TRUE([f.window makeFirstResponder:f.button]);
     ASSERT_TRUE(_cr_gtk_focus_within([f.button _gtkWidget]));
@@ -2832,7 +2899,7 @@ static void test_text_field_focus_ends_editing(void) {
     TestTextDelegate *d = [TestTextDelegate new];
     f.field.delegate = d;
     BOOL canSendFocus = _cr_gtk_test_window_focus_change(win, TRUE); /* the container has no window manager */
-    pump_events(10);
+    PUMP_UNTIL(!canSendFocus || f.window.isKeyWindow);
 
     ASSERT_TRUE([f.window makeFirstResponder:f.field]);
     _cr_gtk_test_type_text([f.field _gtkWidget], "x");
@@ -2913,7 +2980,7 @@ static void test_tab_walks_the_controls(void) {
     _cr_gtk_test_window_key(win, GDK_KEY_space, 65, 0);
     pump_events_until(^BOOL { return target.actions > 0; });
     ASSERT_EQ(target.actions, 1);
-    pump_events(100);
+    pump_idle(500); /* GTK's own press of the button runs out (GTK 3 shows it pressed for a quarter of a second): no state */
     _cr_gtk_test_window_key(win, GDK_KEY_Return, 36, 0);
     pump_events_until(^BOOL { return target.actions > 1; });
     ASSERT_EQ(target.actions, 2);
@@ -2940,14 +3007,14 @@ static void test_first_responder_kept_across_a_sheet(void) {
     sheet.contentView = sheetContent;
     __block BOOL ended = NO;
     [f.window beginSheet:sheet completionHandler:^(NSModalResponse r) { (void)r; ended = YES; }];
-    pump_events(30);
+    PUMP_UNTIL(f.window.attachedSheet == sheet && sheet.isVisible);
     ASSERT_TRUE([sheet makeFirstResponder:sheetView]);
     ASSERT_TRUE(sheet.firstResponder == sheetView);
     /* the window under the sheet keeps its responder */
     ASSERT_TRUE(f.window.firstResponder == f.field);
     [f.window endSheet:sheet];
     pump_events_until(^BOOL { return ended; });
-    pump_events(30);
+    PUMP_UNTIL(ended && f.window.firstResponder == f.field && _cr_gtk_focus_within([f.field _gtkWidget]));
     ASSERT_TRUE(f.window.firstResponder == f.field);
     ASSERT_TRUE(_cr_gtk_focus_within([f.field _gtkWidget]));
     ASSERT_STR_EQ([focus_log_take() UTF8String], "become sheet");
@@ -2973,7 +3040,10 @@ static void test_initial_first_responder(void) {
         window.initialFirstResponder = b;
         if (round == 1) ASSERT_TRUE([window makeFirstResponder:c]);
         [window makeKeyAndOrderFront:nil];
-        pump_events(30);
+        {
+            NSView *expected = round == 0 ? b : c;
+            PUMP_UNTIL(window.firstResponder == expected && _cr_gtk_focus_within([expected _gtkWidget]));
+        }
         ASSERT_TRUE(window.firstResponder == (round == 0 ? b : c));
         ASSERT_TRUE(_cr_gtk_focus_within([(round == 0 ? b : c) _gtkWidget]));
         [window orderOut:nil];
@@ -2986,19 +3056,19 @@ static void test_first_responder_survives_chrome_rebuild(void) {
     [NSApplication sharedApplication];
     FocusFixture f = focus_fixture();
     ASSERT_TRUE([f.window makeFirstResponder:f.button2]);
-    pump_events(30);
+    PUMP_UNTIL(f.window.firstResponder == f.button2 && _cr_gtk_focus_within([f.button2 _gtkWidget]));
     ASSERT_TRUE(f.window.firstResponder == f.button2);
     ASSERT_TRUE(_cr_gtk_focus_within([f.button2 _gtkWidget]));
     focus_log_take();
 
     f.window.toolbar = [[NSToolbar alloc] initWithIdentifier:@"rebuild"];
-    pump_events(30);
+    pump_idle(150); /* the rebuild drops GTK's focus and puts it back later: it must be as it was, nothing logged */
     ASSERT_TRUE(f.window.firstResponder == f.button2);
     ASSERT_TRUE(_cr_gtk_focus_within([f.button2 _gtkWidget]));
     ASSERT_STR_EQ([focus_log_take() UTF8String], "");
 
     f.window.contentView = f.window.contentView;
-    pump_events(30);
+    pump_idle(150); /* (the same) */
     ASSERT_TRUE(f.window.firstResponder == f.button2);
     ASSERT_TRUE(_cr_gtk_focus_within([f.button2 _gtkWidget]));
     ASSERT_STR_EQ([focus_log_take() UTF8String], "");
@@ -3033,7 +3103,7 @@ static void test_key_window_follows_the_window_focus(void) {
                                                  name:NSWindowDidResignKeyNotification object:w1];
     _cr_gtk_test_window_focus_change(WIN_WIDGET(w1), FALSE);
     _cr_gtk_test_window_focus_change(WIN_WIDGET(w2), FALSE);
-    pump_events(10);
+    PUMP_UNTIL(!w1.isKeyWindow && !w2.isKeyWindow);
     ASSERT_TRUE(!w1.isKeyWindow && !w2.isKeyWindow);
     d1.becomes = d1.resigns = d1.notes = d2.becomes = d2.resigns = 0;
 
@@ -3131,7 +3201,11 @@ static NSWindow *event_test_window(TestEventView **root, TestEventView **left, T
     [*root addSubview:*right];
     window.contentView = *root;
     [window makeKeyAndOrderFront:nil];
-    pump_events(20);
+    TestEventView *rootView = *root, *leftView = *left, *rightView = *right;
+    pump_until_timeout(^BOOL {
+        return widget_laid_out([rootView _gtkWidget]) && widget_laid_out([leftView _gtkWidget]) &&
+               widget_laid_out([rightView _gtkWidget]);
+    }, 15000); /* (a timeout shows in the assertions of the test) */
     return window;
 }
 
@@ -3262,12 +3336,13 @@ static void test_native_controls_keep_their_clicks_inside_a_view(void) {
     [container addSubview:tv];
     window.contentView = container;
     [window makeKeyAndOrderFront:nil];
-    pump_events(20);
+    PUMP_UNTIL(widget_laid_out([container _gtkWidget]) && widget_laid_out([button _gtkWidget]) &&
+               widget_laid_out([tv _gtkWidget]));
 
     GtkWidget *bw = [button _gtkWidget];
     _cr_gtk_test_press(bw, 10, 10, GDK_BUTTON_PRIMARY, 1, 0);
     _cr_gtk_test_release(bw, 10, 10, GDK_BUTTON_PRIMARY, 0);
-    pump_events(5);
+    PUMP_UNTIL(counter.clicks >= 1);
     ASSERT_EQ(counter.clicks, 1);
     ASSERT_EQ(container.downs, 0);
 
@@ -3285,7 +3360,7 @@ static void test_native_controls_keep_their_clicks_inside_a_view(void) {
     _cr_gtk_test_advance_time(2000);
     _cr_gtk_test_press([tv _gtkWidget], 20.0, NSMidY(cell), GDK_BUTTON_PRIMARY, 1, 0);
     _cr_gtk_test_release([tv _gtkWidget], 20.0, NSMidY(cell), GDK_BUTTON_PRIMARY, 0);
-    pump_events(10);
+    PUMP_UNTIL(tv.selectedRow == 1);
     ASSERT_EQ(tv.selectedRow, 1);
     [window orderOut:nil];
 }
@@ -3301,7 +3376,7 @@ static void test_typing_into_a_native_entry_is_not_taken(void) {
     [container addSubview:field];
     window.contentView = container;
     [window makeKeyAndOrderFront:nil];
-    pump_events(20);
+    PUMP_UNTIL(widget_laid_out([field _gtkWidget]));
     GtkWidget *entry = [field _gtkWidget];
     gtk_widget_grab_focus(entry);
     ASSERT_TRUE(gtk_window_get_focus(GTK_WINDOW(WIN_WIDGET(window))) == entry);
@@ -3358,7 +3433,8 @@ static PopoverFixture popover_fixture(NSPopoverBehavior behavior, NSRectEdge edg
     f.view = [[TestEventView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
     f.window.contentView = f.view;
     [f.window makeKeyAndOrderFront:nil];
-    pump_events(20);
+    TestEventView *fixtureView = f.view;
+    pump_until_timeout(^BOOL { return widget_laid_out([fixtureView _gtkWidget]); }, 15000); /* (a timeout shows in the test) */
     f.content = [[TestEventView alloc] initWithFrame:NSMakeRect(0, 0, 120, 60)];
     NSViewController *controller = [NSViewController new];
     controller.view = f.content;
@@ -3401,39 +3477,39 @@ static void test_popover_delegate_and_state(void) {
     /* the delegate may refuse performClose:, but not close */
     f.delegate.allowClose = NO;
     [popover performClose:nil];
-    pump_events(10);
+    pump_idle(50); /* negative: a refused close must not close it later either */
     ASSERT_TRUE(popover.shown);
     ASSERT_STR_EQ([[f.delegate joined] UTF8String], "willShow,didShow,should");
     f.delegate.allowClose = YES;
     [popover performClose:nil];
-    pump_events(30);
+    PUMP_UNTIL(!popover.shown && [[f.delegate joined] hasSuffix:@"didClose"]);
     ASSERT_TRUE(!popover.shown);
     ASSERT_STR_EQ([[f.delegate joined] UTF8String], "willShow,didShow,should,should,willClose,didClose");
 
     /* closing what is closed is nothing */
     [popover close];
     [popover performClose:nil];
-    pump_events(5);
+    pump_idle(25); /* negative: nothing may be reported, also not later */
     ASSERT_EQ(f.delegate.log.count, 6);
 
     /* show, close: no questions asked */
     [f.delegate.log removeAllObjects];
     [popover showRelativeToRect:NSMakeRect(140, 60, 20, 20) ofView:f.view preferredEdge:NSRectEdgeMaxY];
-    pump_events(20);
+    PUMP_UNTIL(popover.shown);
     ASSERT_TRUE(popover.shown);
     [popover close];
-    pump_events(30);
+    PUMP_UNTIL(!popover.shown && [[f.delegate joined] hasSuffix:@"didClose"]);
     ASSERT_TRUE(!popover.shown);
     ASSERT_STR_EQ([[f.delegate joined] UTF8String], "willShow,didShow,willClose,didClose");
 
     /* contentSize wins over the frame of the content view */
     popover.contentSize = NSMakeSize(180, 90);
     [popover showRelativeToRect:NSMakeRect(140, 60, 20, 20) ofView:f.view preferredEdge:NSRectEdgeMaxY];
-    pump_events(20);
+    PUMP_UNTIL(popover.shown && _cr_gtk_width([f.content _gtkWidget]) == 180 && _cr_gtk_height([f.content _gtkWidget]) == 90);
     ASSERT_EQ(_cr_gtk_width([f.content _gtkWidget]), 180);
     ASSERT_EQ(_cr_gtk_height([f.content _gtkWidget]), 90);
     [popover close];
-    pump_events(30);
+    PUMP_UNTIL(!popover.shown);
     [f.window orderOut:nil];
 }
 
@@ -3466,7 +3542,7 @@ static void test_popover_transient_closes_on_outside_click_and_escape(void) {
     _cr_gtk_test_advance_time(2000);
     _cr_gtk_test_press(cw, 10, 10, GDK_BUTTON_PRIMARY, 1, 0);
     _cr_gtk_test_release(cw, 10, 10, GDK_BUTTON_PRIMARY, 0);
-    pump_events(30);
+    pump_idle(150); /* negative: a click inside must not close the popover, also not a moment later */
     ASSERT_TRUE(f.popover.shown);
     ASSERT_EQ(f.content.downs, 1);
     ASSERT_EQ(f.view.downs, 0);
@@ -3498,7 +3574,7 @@ static void test_popover_transient_closes_on_outside_click_and_escape(void) {
     PUMP_UNTIL(f.view.downs == 1); /* an open popover which takes no grab leaves the click to the view */
     ASSERT_EQ(f.view.downs, 1);
     _cr_gtk_test_window_key(WIN_WIDGET(f.window), GDK_KEY_Escape, 9, 0);
-    pump_events(30);
+    pump_idle(150); /* negative: Escape must not close a popover without a grab, also not a moment later */
     ASSERT_TRUE(f.popover.shown);
     [f.popover close];
     PUMP_UNTIL(!f.popover.shown);
@@ -3514,7 +3590,7 @@ static void test_popover_transient_closes_on_outside_click_and_escape(void) {
     _cr_gtk_test_release(cw, 10, 10, GDK_BUTTON_PRIMARY, 0);
     ASSERT_EQ(f.content.downs, downs + 1);
     [f.popover close];
-    pump_events(30);
+    PUMP_UNTIL(!f.popover.shown);
     [f.window orderOut:nil];
 }
 
@@ -3566,7 +3642,7 @@ static void test_popover_edge_and_flip(void) {
         ASSERT_TRUE(f.popover.shown);
     }
     [f.popover close];
-    pump_events(30);
+    PUMP_UNTIL(!f.popover.shown);
     [f.window orderOut:nil];
 }
 
@@ -3583,7 +3659,7 @@ static void test_popover_edge_and_flip(void) {
 static void popover_input_checks(NSPopoverBehavior behavior) {
     PopoverFixture f = popover_fixture(behavior, NSRectEdgeMaxY);
     [f.popover close];
-    pump_events(20);
+    PUMP_UNTIL(!f.popover.shown);
     TestPopoverClickTarget *target = [TestPopoverClickTarget new];
     NSButton *button = [NSButton buttonWithTitle:@"Press" target:target action:@selector(clicked:)];
     button.frame = NSMakeRect(10, 60, 90, 28);
@@ -3594,7 +3670,8 @@ static void popover_input_checks(NSPopoverBehavior behavior) {
     [f.content addSubview:field];
     f.popover.contentSize = NSMakeSize(200, 100);
     [f.popover showRelativeToRect:NSMakeRect(140, 60, 20, 20) ofView:f.view preferredEdge:NSRectEdgeMaxY];
-    pump_events(30);
+    PUMP_UNTIL(f.popover.shown && widget_laid_out([f.content _gtkWidget]) && widget_laid_out([button _gtkWidget]) &&
+               widget_laid_out([field _gtkWidget]));
     ASSERT_TRUE(f.popover.shown);
     GtkWidget *cw = [f.content _gtkWidget];
 
@@ -3603,7 +3680,7 @@ static void popover_input_checks(NSPopoverBehavior behavior) {
     _cr_gtk_test_advance_time(2000);
     _cr_gtk_test_press(bw, 10, 10, GDK_BUTTON_PRIMARY, 1, 0);
     _cr_gtk_test_release(bw, 10, 10, GDK_BUTTON_PRIMARY, 0);
-    pump_events(5);
+    PUMP_UNTIL(target.clicks >= 1);
     ASSERT_EQ(target.clicks, 1);
     ASSERT_EQ(f.content.downs, 0);
     ASSERT_TRUE(f.popover.shown);
@@ -3627,7 +3704,7 @@ static void popover_input_checks(NSPopoverBehavior behavior) {
     _cr_gtk_test_motion(cw, 172, 22, 0);
     ASSERT_TRUE(f.content.moves >= 1);
     ASSERT_EQ(f.content.enters, 1);
-    pump_events(10);
+    pump_idle(50); /* negative: the events must not close the popover, also not a moment later */
     ASSERT_TRUE(f.popover.shown);
 
     /* typing into the text field of the popover */
@@ -3637,7 +3714,7 @@ static void popover_input_checks(NSPopoverBehavior behavior) {
     _cr_gtk_test_window_key(WIN_WIDGET(f.window), GDK_KEY_x, 53, 0);
     _cr_gtk_test_window_key(WIN_WIDGET(f.window), GDK_KEY_y, 29, 0);
     ASSERT_STR_EQ(_cr_gtk_editable_get_text(entry), "xy");
-    pump_events(10);
+    pump_idle(50); /* negative: typing must not close the popover, also not a moment later */
     ASSERT_TRUE(f.popover.shown);
 
     /* a click on the field goes to the field, not to the view around it */
@@ -3666,7 +3743,7 @@ static void popover_input_checks(NSPopoverBehavior behavior) {
     }
 
     [f.popover close];
-    pump_events(30);
+    PUMP_UNTIL(!f.popover.shown);
     [f.window orderOut:nil];
 }
 
@@ -3679,17 +3756,18 @@ static void test_popover_forwards_input_to_its_views(void) {
 static void test_popover_stays_for_a_context_menu_of_its_view(void) {
     PopoverFixture f = popover_fixture(NSPopoverBehaviorTransient, NSRectEdgeMaxY);
     [f.popover close];
-    pump_events(20);
+    PUMP_UNTIL(!f.popover.shown);
     TestMenuController *controller = [TestMenuController new];
     controller.view = f.content;
     f.popover.contentViewController = controller;
     [f.popover showRelativeToRect:NSMakeRect(140, 60, 20, 20) ofView:f.view preferredEdge:NSRectEdgeMaxY];
-    pump_events(30);
+    PUMP_UNTIL(f.popover.shown && widget_laid_out([f.content _gtkWidget]));
     ASSERT_TRUE(f.popover.shown);
 
     choose_from_context_menu(@selector(widgetAction:), f.content);
+    PUMP_UNTIL(controller.actions >= 1);
     ASSERT_EQ(controller.actions, 1);
-    pump_events(20);
+    pump_idle(100); /* negative: the context menu closing must not close the popover, also not a moment later */
     ASSERT_TRUE(f.popover.shown);
     ASSERT_TRUE(!pointer_grabbed());
     _cr_gtk_test_advance_time(2000);
@@ -3716,14 +3794,14 @@ static void test_popover_for_a_window_which_is_not_shown_yet(void) {
     popover.delegate = delegate;
 
     [popover showRelativeToRect:NSMakeRect(140, 60, 20, 20) ofView:view preferredEdge:NSRectEdgeMaxY];
-    pump_events(20);
+    PUMP_UNTIL(_cr_gtk_test_find([view _gtkWidget], _CR_TEST_POPOVER) != NULL);
     GtkWidget *pop = _cr_gtk_test_find([view _gtkWidget], _CR_TEST_POPOVER);
     ASSERT_TRUE(pop != NULL);
+    pump_idle(100); /* negative: it must not be mapped, with no window on the screen to attach to */
     ASSERT_TRUE(!_cr_gtk_test_mapped(pop)); /* nothing to attach to on the screen */
 
     [window makeKeyAndOrderFront:nil];
-    PUMP_UNTIL(popover.shown && _cr_gtk_test_mapped(pop));
-    pump_events(5);
+    PUMP_UNTIL(popover.shown && _cr_gtk_test_mapped(pop) && widget_laid_out([content _gtkWidget]));
     double x, y, w, h;
     ASSERT_TRUE(_cr_gtk_test_bounds([content _gtkWidget], [view _gtkWidget], &x, &y, &w, &h));
     ASSERT_TRUE(y + h <= 120 && x >= 0 && y >= 0 && x + w <= 300);
@@ -3756,7 +3834,7 @@ static void test_popover_follows_and_leaves_with_its_window(void) {
     PUMP_UNTIL(!f.popover.shown);
     ASSERT_STR_EQ([[f.delegate joined] UTF8String], "willShow,didShow,willClose,didClose");
     [f.window makeKeyAndOrderFront:nil];
-    pump_events(30); /* (it must not come back: nothing to wait for, a late reappearance is the failure) */
+    pump_idle(150); /* negative: it must not come back; a late reappearance is the failure */
     ASSERT_TRUE(!f.popover.shown);
     ASSERT_TRUE(!_cr_gtk_test_mapped(pop));
     [f.window orderOut:nil];
@@ -3810,7 +3888,7 @@ static void test_window_key_equivalents_and_default_buttons(void) {
     [content addSubview:field];
     window.contentView = content;
     [window makeKeyAndOrderFront:nil];
-    pump_events(20);
+    PUMP_UNTIL(window_shown(window) && widget_laid_out([cancel _gtkWidget]) && widget_laid_out([ok _gtkWidget]));
     GtkWidget *win = WIN_WIDGET(window);
 
     /* Ctrl+I runs the item; I alone does not */
@@ -3832,7 +3910,7 @@ static void test_window_key_equivalents_and_default_buttons(void) {
     [window makeFirstResponder:cancel]; /* a plain button is not focusable for GTK itself, the program can still do it */
     ASSERT_TRUE(!_cr_gtk_test_window_key(win, GDK_KEY_Return, 36, 0));
     ASSERT_EQ(target.okCount, 1);
-    pump_events(100); /* the focused button's own press (GTK 3 shows it pressed for a quarter of a second) */
+    pump_idle(500); /* the focused button's own press runs out (GTK 3 shows it pressed for a quarter of a second): no state */
     int cancelBase = target.cancelCount;
     ASSERT_TRUE(_cr_gtk_test_window_key(win, GDK_KEY_Escape, 9, 0));
     pump_events_until(^BOOL { return target.cancelCount > cancelBase; });
@@ -3871,11 +3949,11 @@ static void test_button_type_change_sends_no_action(void) {
     NSButton *button = [NSButton buttonWithTitle:@"On" target:target action:@selector(act:)];
     button.state = NSControlStateValueOn;
     [button setButtonType:NSButtonTypeSwitch];
-    pump_events(5);
+    pump_idle(25); /* negative: no action, also not a moment later */
     ASSERT_EQ(button.state, NSControlStateValueOn);
     ASSERT_EQ(target->actions, 0);
     [button setButtonType:NSButtonTypeRadio];
-    pump_events(5);
+    pump_idle(25); /* (the same) */
     ASSERT_EQ(button.state, NSControlStateValueOn);
     ASSERT_EQ(target->actions, 0);
 }
@@ -3894,7 +3972,7 @@ static void test_button_type_change_keeps_the_button_in_place(void) {
     above.frame = NSMakeRect(100, 40, 80, 40);
     [content addSubview:above];
     [window makeKeyAndOrderFront:nil];
-    pump_events(20);
+    PUMP_UNTIL(widget_laid_out([button _gtkWidget]) && widget_laid_out([above _gtkWidget]));
     [window makeFirstResponder:button];
     int index = _cr_gtk_test_child_index([button _gtkWidget]);
     int width, height, newWidth, newHeight; /* with the padding, which a check box has none of */
@@ -3902,7 +3980,8 @@ static void test_button_type_change_keeps_the_button_in_place(void) {
     NSRect viewFrame = button.frame;
 
     [button setButtonType:NSButtonTypeSwitch];
-    pump_events(20);
+    PUMP_UNTIL(_cr_gtk_test_is_check([button _gtkWidget]) && widget_laid_out([button _gtkWidget]) &&
+               gtk_widget_get_parent([button _gtkWidget]) == [content _gtkWidget]);
     GtkWidget *widget = [button _gtkWidget];
     ASSERT_TRUE(gtk_widget_get_parent(widget) == [content _gtkWidget]);
     ASSERT_EQ(_cr_gtk_test_child_index(widget), index);
@@ -3918,7 +3997,7 @@ static void test_button_type_change_keeps_the_button_in_place(void) {
     ASSERT_TRUE(window.firstResponder == button);
     ASSERT_EQ(target->actions, 0);
     [button performClick:nil];
-    pump_events(10);
+    PUMP_UNTIL(target->actions >= 1);
     ASSERT_EQ(target->actions, 1);
     ASSERT_TRUE(target->sender == button);
 
@@ -3926,14 +4005,18 @@ static void test_button_type_change_keeps_the_button_in_place(void) {
     button.enabled = NO;
     button.hidden = YES;
     [button setButtonType:NSButtonTypeRadio];
-    pump_events(20);
+    PUMP_UNTIL(({
+        GtkWidget *replaced = [button _gtkWidget];
+        gtk_widget_get_parent(replaced) == [content _gtkWidget] && !gtk_widget_get_sensitive(replaced) &&
+            !gtk_widget_get_visible(replaced);
+    }));
     widget = [button _gtkWidget];
     ASSERT_TRUE(gtk_widget_get_parent(widget) == [content _gtkWidget]);
     ASSERT_EQ(_cr_gtk_test_child_index(widget), index);
     ASSERT_TRUE(!gtk_widget_get_sensitive(widget));
     ASSERT_TRUE(!gtk_widget_get_visible(widget));
     button.hidden = NO;
-    pump_events(20);
+    PUMP_UNTIL(_cr_gtk_test_mapped(widget) && widget_laid_out(widget));
     ASSERT_TRUE(_cr_gtk_test_mapped(widget));
     _cr_gtk_test_size(widget, &newWidth, &newHeight);
     ASSERT_EQ(newWidth, width);
@@ -3972,14 +4055,17 @@ static void test_button_type_change_in_a_table_cell(void) {
     table.dataSource = ds;
     window.contentView = table;
     [window makeKeyAndOrderFront:nil];
-    pump_events(20);
+    PUMP_UNTIL(delegate->button != nil && widget_laid_out([delegate->button _gtkWidget]));
     ASSERT_TRUE(delegate->button != nil);
     GtkWidget *box = gtk_widget_get_parent([delegate->button _gtkWidget]);
     ASSERT_TRUE(box != NULL);
     ASSERT_EQ(_cr_gtk_test_child_index([delegate->button _gtkWidget]), 1);
 
     [delegate->button setButtonType:NSButtonTypeSwitch];
-    pump_events(20);
+    PUMP_UNTIL(({
+        GtkWidget *replaced = [delegate->button _gtkWidget];
+        _cr_gtk_test_is_check(replaced) && gtk_widget_get_parent(replaced) == box && _cr_gtk_test_mapped(replaced);
+    }));
     GtkWidget *widget = [delegate->button _gtkWidget];
     ASSERT_TRUE(gtk_widget_get_parent(widget) == box);
     ASSERT_EQ(_cr_gtk_test_child_index(widget), 1);

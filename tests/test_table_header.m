@@ -440,7 +440,8 @@ static void test_table_selection_is_grey_without_focus(void) {
     WAIT_FOR(chroma(selected_row_pixel(tv)) > 60);
     unsigned focused = selected_row_pixel(tv);
     [f.window makeFirstResponder:field];
-    WAIT_FOR(chroma(selected_row_pixel(tv)) < 20); /* (a theme may fade from one colour to the other) */
+    /* (a theme may fade from one colour to the other: until the row is the grey, not the white on the way) */
+    WAIT_FOR(chroma(selected_row_pixel(tv)) < 20 && lum(selected_row_pixel(tv)) < 0.95);
     unsigned unfocused = selected_row_pixel(tv);
     ASSERT_TRUE(chroma(focused) > 60);
     ASSERT_TRUE(chroma(unfocused) < 20);
