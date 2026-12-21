@@ -128,6 +128,58 @@ static void test_selection_ends_with_the_focus(void) {
     [f.window close];
 }
 
+@interface FieldEditingCounter : NSObject
+@property (nonatomic) int began, ended;
+@end
+@implementation FieldEditingCounter
+- (void)began:(NSNotification *)n { (void)n; self.began++; }
+- (void)ended:(NSNotification *)n { (void)n; self.ended++; }
+@end
+
+@interface NSSearchField (FieldSelectionTest)
+- (void)_searchTextChanged;
+@end
+
+/* A search field is a text field too (the media library's, the playlist search): its selection ends with its focus
+   (a click in the playlist), and it ends editing then, after it began with the first change of its text (N217) */
+static void test_search_field_selection_ends_with_the_focus(void) {
+    render_prepare_colours();
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 260, 100) styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 260, 100)];
+    window.contentView = content;
+    NSSearchField *search = [[NSSearchField alloc] initWithFrame:NSMakeRect(10, 60, 200, 24)];
+    search.stringValue = @"Selected search text";
+    NSTextField *other = [NSTextField textFieldWithString:@"other"];
+    other.frame = NSMakeRect(10, 20, 140, 24);
+    [content addSubview:search];
+    [content addSubview:other];
+    render_make_key(window);
+    pump_ms(100);
+    FieldEditingCounter *counter = [FieldEditingCounter new];
+    [[NSNotificationCenter defaultCenter] addObserver:counter selector:@selector(began:)
+                                                 name:NSControlTextDidBeginEditingNotification object:search];
+    [[NSNotificationCenter defaultCenter] addObserver:counter selector:@selector(ended:)
+                                                 name:NSControlTextDidEndEditingNotification object:search];
+    for (int round = 0; round < 2; round++) {
+        ASSERT_TRUE([window makeFirstResponder:search]);
+        pump_ms(60);
+        [search _searchTextChanged]; /* (the user typed) */
+        [search selectAll:nil];
+        pump_ms(60);
+        ASSERT_EQ(selection_of(search).length, search.stringValue.length);
+        ASSERT_EQ(counter.began, round + 1);
+        ASSERT_EQ(counter.ended, round);
+        ASSERT_TRUE([window makeFirstResponder:other]);
+        pump_ms(60);
+        ASSERT_EQ(selection_of(search).length, 0);
+        ASSERT_EQ(counter.ended, round + 1);
+    }
+    [[NSNotificationCenter defaultCenter] removeObserver:counter];
+    [window close];
+}
+
 #ifndef _WIN32
 
 /* The colour of the selection: the most common colour in the field's rectangle (the text is long enough to fill it) */
@@ -218,6 +270,7 @@ static void test_selection_colour_in_an_inactive_window(void) {
 
 void run_field_selection_tests(void) {
     RUN_TEST(test_selection_ends_with_the_focus);
+    RUN_TEST(test_search_field_selection_ends_with_the_focus);
 #ifndef _WIN32
     RUN_TEST(test_selection_colour_in_an_active_window);
     RUN_TEST(test_selection_colour_in_an_inactive_window);

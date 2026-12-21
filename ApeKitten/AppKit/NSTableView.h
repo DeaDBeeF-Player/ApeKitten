@@ -172,6 +172,8 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
 - (NSInteger)columnForView:(NSView *)view;
 - (void)selectAll:(nullable id)sender;
 - (void)editColumn:(NSInteger)column row:(NSInteger)row withEvent:(nullable NSEvent *)event select:(BOOL)select;
+/* Gives up the edit of a cell (the text is as it was); NO when none is being edited. The caller gives the table the focus. */
+- (BOOL)abortEditing;
 
 @end
 

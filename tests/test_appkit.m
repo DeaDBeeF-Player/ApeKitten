@@ -1659,7 +1659,7 @@ static void test_text_field_sends_text_notifications(void) {
     _cr_gtk_test_type_text([search _gtkWidget], "q");
     ASSERT_EQ(sd.changes, 1);
     ASSERT_EQ(sd.notifications, 1);
-    ASSERT_EQ(sd.begins, 0);
+    ASSERT_EQ(sd.begins, 1); /* (as in AppKit: the first change begins editing; the end comes with the loss of the focus, N217) */
     [[NSNotificationCenter defaultCenter] removeObserver:sd];
 }
 

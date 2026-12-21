@@ -781,7 +781,10 @@ static inline gboolean _cr_gtk_test_window_key(GtkWidget *window, guint keyval, 
         GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(window));
         if (focus) {
             k.result = FALSE;
-            _cr_gtk_test_foreach_controller(focus, _cr_gtk_test_key_press_cb, &k);
+            /* the focused widget, then the widgets around it (the entry of a field has the focus in its text) */
+            for (GtkWidget *w = focus; w && w != window && !k.result; w = gtk_widget_get_parent(w)) {
+                _cr_gtk_test_foreach_controller(w, _cr_gtk_test_key_press_cb, &k);
+            }
         }
     }
     return k.result;

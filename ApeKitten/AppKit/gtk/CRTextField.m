@@ -166,21 +166,28 @@ void _crb_combo_box_set_visible_items(CRViewPeer peer, NSInteger count) {
     (void)count;
 }
 
+/* The focus of an entry (also a search entry, whose text is inside it on GTK 4) tells the field: -_peerFocused,
+   -_peerUnfocused (ends editing, drops the selected text) */
+static void _cr_entry_connect_focus(GtkWidget *entry, void *field) {
+#if CR_GTK == 4
+    GtkEventController *focus = gtk_event_controller_focus_new();
+    g_signal_connect(focus, "leave", G_CALLBACK(_cr_cell_focus_leave_cb), field);
+    g_signal_connect(focus, "enter", G_CALLBACK(_cr_field_focus_enter_cb), field);
+    gtk_widget_add_controller(entry, focus);
+#else /* GTK 3 has no focus controller: the focus is "focus-in/out-event" (out also with the window) */
+    g_signal_connect(entry, "focus-out-event", G_CALLBACK(_cr_entry_focus_out_cb), field);
+    g_signal_connect(entry, "focus-in-event", G_CALLBACK(_cr_entry_focus_in_cb), field);
+#endif
+}
+
 CRViewPeer _crb_field_create(void *field) {
     GtkWidget *entry = gtk_entry_new();
     g_signal_connect(entry, "changed", G_CALLBACK(_cr_entry_changed_cb), field);
     g_signal_connect(entry, "activate", G_CALLBACK(_cr_entry_end_editing_cb), field);
     g_signal_connect(entry, "activate", G_CALLBACK(_cr_entry_activate_cb), field);
     g_signal_connect(entry, "activate", G_CALLBACK(_cr_entry_returned_cb), field);
-#if CR_GTK == 4
-    GtkEventController *focus = gtk_event_controller_focus_new();
-    g_signal_connect(focus, "leave", G_CALLBACK(_cr_cell_focus_leave_cb), field);
-    g_signal_connect(focus, "enter", G_CALLBACK(_cr_field_focus_enter_cb), field);
-    gtk_widget_add_controller(entry, focus);
-#else /* GTK 3 has no focus controller: the focus is "focus-in/out-event" (out also with the window); the windows of an
-         inert entry are made pass-through when it is realized */
-    g_signal_connect(entry, "focus-out-event", G_CALLBACK(_cr_entry_focus_out_cb), field);
-    g_signal_connect(entry, "focus-in-event", G_CALLBACK(_cr_entry_focus_in_cb), field);
+    _cr_entry_connect_focus(entry, field);
+#if CR_GTK != 4 /* the windows of an inert entry are made pass-through when it is realized */
     g_signal_connect_after(entry, "realize", G_CALLBACK(_cr_entry_realize_cb), NULL);
 #endif
     /* GTK 3: a capture controller only works on a toplevel, and an entry does not use Escape: the bubble phase does */
@@ -210,6 +217,7 @@ CRViewPeer _crb_search_field_create(void *field) {
     g_signal_connect(entry, "changed", G_CALLBACK(_cr_search_changed_cb), field);
     g_signal_connect(entry, "search-changed", G_CALLBACK(_cr_search_delayed_cb), field);
     g_signal_connect(entry, "activate", G_CALLBACK(_cr_search_activate_cb), field);
+    _cr_entry_connect_focus(entry, field);
     return entry;
 }
 

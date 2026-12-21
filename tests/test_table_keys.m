@@ -177,6 +177,28 @@ static void test_return_in_a_table_without_editable_cells_does_not_edit(void) {
     [k.window close];
 }
 
+/* abortEditing (what a delegate answering cancelOperation: calls): the text is as it was, nothing is set, the table
+   then takes the focus */
+static void test_abort_editing_gives_up_the_edit(void) {
+    Keys k = keys_fixture(YES, YES);
+    ASSERT_TRUE(![k.table abortEditing]);
+    select_row(k, 1);
+    [k.table keyDown:key_event(k.table, '\r', 0)];
+    pump();
+    ASSERT_TRUE(editing(k, 0, 1));
+    NSTextField *a1 = field_at(k, 0, 1);
+    NSString *before = a1.stringValue;
+    type_into(a1, @"a1!");
+    ASSERT_TRUE([k.table abortEditing]);
+    [k.window makeFirstResponder:k.table];
+    pump();
+    ASSERT_STR_EQ([a1.stringValue UTF8String], [before UTF8String]);
+    ASSERT_EQ(k.ds.sets, 0);
+    ASSERT_EQ(k.table.editedRow, -1);
+    ASSERT_TRUE(k.window.firstResponder == k.table);
+    [k.window close];
+}
+
 static void test_tab_and_shift_tab_move_between_the_cells_of_a_row(void) {
     Keys k = keys_fixture(YES, YES);
     select_row(k, 0);
@@ -604,6 +626,7 @@ void run_table_keys_tests(void) {
     RUN_TEST(test_selected_row_is_one_colour_at_the_left_edge_of_its_cells);
     RUN_TEST(test_return_on_a_selected_row_edits_it_and_return_commits);
     RUN_TEST(test_return_edits_the_first_editable_column);
+    RUN_TEST(test_abort_editing_gives_up_the_edit);
     RUN_TEST(test_return_in_a_table_without_editable_cells_does_not_edit);
     RUN_TEST(test_tab_and_shift_tab_move_between_the_cells_of_a_row);
     RUN_TEST(test_tab_skips_columns_which_cannot_be_edited);

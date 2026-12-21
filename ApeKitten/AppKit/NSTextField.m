@@ -791,8 +791,7 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
 - (void)_searchTextChanged {
     if (_settingText) return;
     _searchPending = YES;
-    [self _postTextNotification:NSControlTextDidChangeNotification
-               delegateSelector:@selector(controlTextDidChange:)];
+    [self _textChangedByUser]; /* (begin editing, then change; the end comes with the loss of the focus) */
     if (self.sendsSearchStringImmediately) [self _sendSearchAction];
 }
 

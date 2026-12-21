@@ -92,6 +92,10 @@ static void pump(int iterations) {
     (void)tableView; (void)col; (void)row;
     return @"row";
 }
+/* (the column's cells can be edited: a data source which takes the value) */
+- (void)tableView:(NSTableView *)tableView setObjectValue:(id)value forTableColumn:(NSTableColumn *)col row:(NSInteger)row {
+    (void)tableView; (void)value; (void)col; (void)row;
+}
 @end
 
 typedef struct {
@@ -226,6 +230,60 @@ static void test_escape_in_a_field_being_edited_cancels_the_edit_only(void) {
     ASSERT_TRUE(!f.window.visible);
 }
 
+/* A cell of a table being edited, in a window with a Cancel button (Escape as its key equivalent): the first Escape
+   gives up the edit only, the table has the focus, the second one presses the button (N218; macOS gets the same with
+   the table's delegate answering cancelOperation:) */
+static void test_escape_in_a_cell_being_edited_cancels_the_edit_before_the_cancel_button(void) {
+    [NSApplication sharedApplication];
+    g_keep = [NSMutableArray array];
+    EKTarget *t = [EKTarget new];
+    EKRows *rows = [EKRows new];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 240)
+                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 240)];
+    NSTableView *table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 40, 300, 190)];
+    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"c"];
+    column.width = 280;
+    column.editable = YES;
+    [table addTableColumn:column];
+    table.dataSource = rows;
+    NSButton *cancel = [NSButton buttonWithTitle:@"Cancel" target:t action:@selector(act:)];
+    cancel.keyEquivalent = @"\033";
+    cancel.frame = NSMakeRect(190, 5, 100, 30);
+    [root addSubview:table];
+    [root addSubview:cancel];
+    window.contentView = root;
+    [g_keep addObjectsFromArray:@[ window, root, table, cancel, t, rows ]];
+    [window makeKeyAndOrderFront:nil];
+    _cr_gtk_test_window_focus_change([window _gtkWindowWidget], TRUE); /* (no window manager: a synthetic focus) */
+    pump(60);
+    EKFixture f = { window, nil, nil, table, nil };
+    [table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+    [window makeFirstResponder:table];
+    pump(60);
+    [table editColumn:0 row:1 withEvent:nil select:YES];
+    pump(30);
+    ASSERT_EQ(f.table.editedRow, 1);
+    NSTextField *cell = (NSTextField *)f.window.firstResponder;
+    ASSERT_TRUE([cell isKindOfClass:[NSTextField class]]);
+    _cr_gtk_editable_set_text([cell _gtkWidget], "changed");
+    pump(10);
+    ASSERT_TRUE([cell.stringValue isEqualToString:@"changed"]);
+    press_escape(f.window);
+    pump(400);
+    ASSERT_EQ(t.actions, 0);
+    ASSERT_TRUE(f.window.visible);
+    ASSERT_EQ(f.table.editedRow, -1);
+    ASSERT_TRUE(f.window.firstResponder == f.table);
+    ASSERT_TRUE([cell.stringValue isEqualToString:@"row"]);
+    press_escape(f.window);
+    pump(400); /* (GTK 4 activates a button after a timeout of 250 ms) */
+    ASSERT_EQ(t.actions, 1);
+    [f.window orderOut:nil];
+}
+
 /* --- nothing to do --- */
 
 static void test_a_window_with_no_handler_is_not_closed(void) {
@@ -294,6 +352,7 @@ void run_escape_key_tests(void) {
     RUN_TEST(test_cancel_of_the_window_delegate_is_reached);
     RUN_TEST(test_the_button_with_escape_as_key_equivalent_is_pressed_first);
     RUN_TEST(test_escape_in_a_field_being_edited_cancels_the_edit_only);
+    RUN_TEST(test_escape_in_a_cell_being_edited_cancels_the_edit_before_the_cancel_button);
     RUN_TEST(test_a_window_with_no_handler_is_not_closed);
     RUN_TEST(test_a_view_which_handles_escape_itself_has_it_first);
     RUN_TEST(test_replacing_the_content_view_does_not_leave_the_focus_in_the_old_one);

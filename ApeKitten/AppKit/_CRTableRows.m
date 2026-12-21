@@ -913,6 +913,16 @@ static NSString *_cr_cell_value_string(id val) {
     [self _beginEditingColumn:column row:row select:select];
 }
 
+/* Gives up the edit of a cell: the text is as it was, no end of editing is told. NO when no cell is being edited. */
+- (BOOL)abortEditing {
+    NSResponder *responder = self.window.firstResponder;
+    if (![responder isKindOfClass:[NSTextField class]]) return NO;
+    NSInteger row = -1, column = -1;
+    if (![self _locateView:(NSView *)responder row:&row column:&column]) return NO;
+    [(NSTextField *)responder _revertEditing];
+    return YES;
+}
+
 - (void)keyDown:(NSEvent *)event {
     NSString *characters = event.characters;
     unichar key = characters.length ? [characters characterAtIndex:0] : 0;
