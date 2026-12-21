@@ -8,7 +8,8 @@
  * itself (a child window as tall as a long text would pass the limits of window coordinates). What the program asks
  * about the whole document and the part of it which shows is worked out from where the control has the characters.
  *
- * The strings of the program are indexed by their UTF-8 bytes, the control by UTF-16 units with one for a line break.
+ * The strings of the program are indexed by UTF-16 units (NSString's), as the control is, except that the control counts
+ * one for a line break (CR LF of the program's text), and the helpers _cr_cp_of and _cr_offset_of convert.
  * The text the program gave is kept as it is (with its CR LF) until the user edits it.
  *
  * Also here: the context menu, and the find panel (-performFindPanelAction:), which is the system's Find dialog.
@@ -678,7 +679,9 @@ void _crb_text_view_set_selection(CRViewPeer peer, NSRange range) {
     _CRWin32Text *t = _cr_text(peer);
     if (!t) return;
     NSString *string = [t string];
-    CHARRANGE selection = { _cr_cp_of(string, range.location), _cr_cp_of(string, range.location + range.length) };
+    NSUInteger end = range.location + range.length;
+    if (end < range.location) end = NSUIntegerMax; /* overflow: to the end */
+    CHARRANGE selection = { _cr_cp_of(string, range.location), _cr_cp_of(string, end) };
     int first = (int)SendMessageW(t->hwnd, EM_GETFIRSTVISIBLELINE, 0, 0);
     SendMessageW(t->hwnd, EM_EXSETSEL, 0, (LPARAM)&selection);
     /* selecting does not scroll */

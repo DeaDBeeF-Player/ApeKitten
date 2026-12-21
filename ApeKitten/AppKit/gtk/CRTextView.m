@@ -8,8 +8,8 @@
  * The text keeps its attributes as tags of the buffer (font, colour, alignment of a paragraph). What the view says of
  * all its text (font, colour, background) is a style rule of the widget, which a tag overrides; a font or colour set
  * on the view after text was put in also replaces the font or colour of that text, as in AppKit (an override tag over
- * the text there is). The indexes of the shared code are those of the string (bytes of its UTF-8 here), those of the
- * buffer count characters (code points). */
+ * the text there is). The indexes of the shared code are those of the string (UTF-16 units: an emoji is two), those of
+ * the buffer count characters (code points: an emoji is one); _cr_text_index_of and _cr_text_offset_of convert. */
 
 #import "_cr_internal_gtk.h"
 #import "../backend/_crb_textview.h"
@@ -482,7 +482,9 @@ BOOL _crb_text_view_selection(CRViewPeer peer, NSRange *range) {
 
 void _crb_text_view_set_selection(CRViewPeer peer, NSRange range) {
     GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(peer));
-    int from = _cr_text_offset_of(buf, range.location), to = _cr_text_offset_of(buf, range.location + range.length);
+    NSUInteger end = range.location + range.length;
+    if (end < range.location) end = NSUIntegerMax; /* overflow: to the end */
+    int from = _cr_text_offset_of(buf, range.location), to = _cr_text_offset_of(buf, end);
     GtkTextIter a, b;
     gtk_text_buffer_get_iter_at_offset(buf, &a, from);
     gtk_text_buffer_get_iter_at_offset(buf, &b, to);
@@ -615,6 +617,11 @@ static NSString *g_findString; /* what the Find menu searches, for all the text 
         /* forward: from the end of the selection on; backward: from the place before its start */
         NSInteger at = tag == 2 ? ((NSInteger)start + step) % places : ((NSInteger)start - 1 - step) % places;
         if (at < 0) at += places;
+        /* a match does not begin on the low half of an emoji (a selection may have begun there) */
+        if (at > 0 && ([haystack characterAtIndex:(NSUInteger)at] & 0xFC00) == 0xDC00 &&
+            ([haystack characterAtIndex:(NSUInteger)at - 1] & 0xFC00) == 0xD800) {
+            continue;
+        }
         NSUInteger i = 0;
         while (i < size && [haystack characterAtIndex:(NSUInteger)at + i] == [needle characterAtIndex:i]) i++;
         if (i < size) continue;

@@ -38,7 +38,12 @@ extern void _crb_text_view_set_background(CRViewPeer peer, NSColor *_Nullable co
 extern void _crb_text_view_set_inset(CRViewPeer peer, CGFloat width, CGFloat height);
 /* findable: -performFindPanelAction: searches it */
 extern void _crb_text_view_set_options(CRViewPeer peer, BOOL selectable, BOOL allowsUndo, BOOL findable);
-/* The selection, in the indexes of the string. NO: the backend does not tell. */
+/* The selection, in the indexes of the string. NO: the backend does not tell.
+   ALL INDEXES, OFFSETS AND RANGES OF THIS HEADER (selection, scroll_to) ARE UTF-16 UNITS of the string, as NSString
+   counts them: an emoji is two, a line break CR LF is two. The backend converts to what its widget counts (GTK: code
+   points; Windows: UTF-16 units with CR LF as one). An index between the two halves of an emoji is taken as after the
+   emoji (a selection never starts or ends inside one; a range which is only the low half is empty); an index or a
+   length past the end is the end. */
 extern BOOL _crb_text_view_selection(CRViewPeer peer, NSRange *range);
 extern void _crb_text_view_set_selection(CRViewPeer peer, NSRange range);
 /* For a view which is what a scroll view shows and which scrolls itself: the part of the whole text which shows, from

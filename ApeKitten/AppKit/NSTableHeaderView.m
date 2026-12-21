@@ -16,6 +16,25 @@
 /* How far from a line a press resizes */
 #define CR_HEADER_GRAB 4.0
 
+/* The title as it is shown in `room` points: whole, or cut with an ellipsis. The cut is at the start of a composed
+   character sequence (an emoji, which is two UTF-16 units, or a letter with its combining marks, is never cut in the
+   middle); at least the ellipsis is shown. Not static: the tests call it. */
+NSString *_CRHeaderTitleToFit(NSString *title, NSDictionary *attributes, CGFloat room) {
+    /* (a title of one character, however many units it has, is not cut: nothing would be left of it) */
+    if (!title.length || [title rangeOfComposedCharacterSequenceAtIndex:0].length >= title.length ||
+        [title sizeWithAttributes:attributes].width <= room) {
+        return title;
+    }
+    NSUInteger cut = title.length;
+    NSString *shown = @"\u2026";
+    while (cut > 0) {
+        cut = [title rangeOfComposedCharacterSequenceAtIndex:cut - 1].location;
+        shown = [[title substringToIndex:cut] stringByAppendingString:@"\u2026"];
+        if ([shown sizeWithAttributes:attributes].width <= room) break;
+    }
+    return shown;
+}
+
 @implementation NSTableHeaderView {
     NSInteger _dragColumn;       /* the column which a press began on, -1 for none */
     BOOL _resizing, _moving, _moved;
@@ -66,10 +85,8 @@
         /* cut with an ellipsis when it does not fit */
         CGFloat room = MAX(column.width - 2.0, 0.0);
         NSString *shown = title;
-        if (size.width > room && title.length > 1) {
-            NSUInteger n = title.length;
-            while (n > 1 && [[[title substringToIndex:n - 1] stringByAppendingString:@"\u2026"] sizeWithAttributes:attributes].width > room) n--;
-            shown = [[title substringToIndex:n - 1] stringByAppendingString:@"\u2026"];
+        if (size.width > room) {
+            shown = _CRHeaderTitleToFit(title, attributes, room);
             size = [shown sizeWithAttributes:attributes];
         }
         [shown drawAtPoint:NSMakePoint(x, floor((bounds.size.height - size.height) / 2.0)) withAttributes:attributes];

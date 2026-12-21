@@ -269,6 +269,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_tabs_text.o \
 	$(BUILD_DIR)/test_text_smoothing.o \
 	$(BUILD_DIR)/test_text_runs.o \
+	$(BUILD_DIR)/test_text_utf16.o \
 	$(BUILD_DIR)/test_pasteboard.o \
 	$(BUILD_DIR)/test_popover_fit.o \
 	$(BUILD_DIR)/test_hidpi.o \
@@ -831,6 +832,9 @@ $(BUILD_DIR)/test_tabs_text.o: tests/test_tabs_text.m tests/test_harness.h tests
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_text_smoothing.o: tests/test_text_smoothing.m tests/test_harness.h tests/render_view.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_text_utf16.o: tests/test_text_utf16.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_text_runs.o: tests/test_text_runs.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/backend/_crb_text.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)

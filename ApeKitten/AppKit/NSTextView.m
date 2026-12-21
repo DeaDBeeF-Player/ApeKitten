@@ -103,9 +103,18 @@
     while (at < length) {
         NSRange range;
         NSDictionary *attributes = [text attributesAtIndex:at effectiveRange:&range];
-        if (!range.length || range.location != at) break;
-        _crb_text_view_append(_peer, range.length == length ? string : [string substringWithRange:range], attributes);
-        at += range.length;
+        if (!range.length || range.location == (NSUInteger)NSNotFound || range.location > at) break;
+        NSUInteger end = range.location + range.length;
+        if (end > length) end = length;
+        /* a run which ends between the two halves of an emoji takes the whole of it: the halves are not text alone */
+        if (end < length && end > at && ([string characterAtIndex:end - 1] & 0xFC00) == 0xD800 &&
+            ([string characterAtIndex:end] & 0xFC00) == 0xDC00) {
+            end++;
+        }
+        if (end <= at) break;
+        NSRange chunk = NSMakeRange(at, end - at);
+        _crb_text_view_append(_peer, chunk.length == length ? string : [string substringWithRange:chunk], attributes);
+        at = end;
     }
 }
 
@@ -227,7 +236,12 @@
     return _peer && _crb_text_view_selection(_peer, &range) ? range : _selection;
 }
 
+/* The range in UTF-16 units of the string (as everywhere in NSString and NSTextView), cut to the text. A boundary
+   between the two halves of an emoji goes after the emoji (the backends do the same). */
 - (void)setSelectedRange:(NSRange)selectedRange {
+    NSUInteger length = self.string.length;
+    if (selectedRange.location > length) selectedRange.location = length;
+    if (selectedRange.length > length - selectedRange.location) selectedRange.length = length - selectedRange.location;
     _selection = selectedRange;
     if (_peer) _crb_text_view_set_selection(_peer, selectedRange);
 }
