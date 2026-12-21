@@ -50,7 +50,9 @@ static void _cr_install_default_style(void) {
     g_object_unref(baseProvider);
     static const char *css =
         "window { font-size: 13px; }\n"
-        "label.cr-text-label { padding-left: 2px; padding-right: 2px; }\n"
+        /* the line of AppKit's label of the 13 point system font is 16 high (GTK's is 14); a label with a font of its
+           own has the height of that font set by _crb_control_set_font */
+        "label.cr-text-label { padding-left: 2px; padding-right: 2px; min-height: 16px; }\n"
         "button.cr-borderless { padding-left: 3px; padding-right: 3px; min-width: 22px; }\n"
         /* a borderless button that is only a picture is as large as the picture, so the gaps around it are
            the ones of the layout */

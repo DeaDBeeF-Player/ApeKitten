@@ -16,6 +16,8 @@
 #import "test_harness.h"
 #include "render_view.h"
 #ifdef _WIN32
+#import "win32/test_png.h"
+#import "../ApeKitten/AppKit/win32/_cr_win32_ui.h"
 extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 #endif
 
@@ -130,9 +132,7 @@ static void test_auto_layout_content_is_measured(void) {
     [window close];
 }
 
-#ifndef _WIN32
-/* When the content changes its fitting size the popover follows: it grows with a longer label and shrinks back
-   (GTK only: the Windows popover keeps the size it had when it was shown, see the plan) */
+/* When the content changes its fitting size the popover follows: it grows with a longer label and shrinks back */
 static void test_popover_grows_and_shrinks_with_the_content(void) {
     NSWindow *window = new_window();
     CRFitContent *c = rename_content();
@@ -149,7 +149,9 @@ static void test_popover_grows_and_shrinks_with_the_content(void) {
     pump();
     NSSize longer = c.root.frame.size;
     ASSERT_TRUE(c.label.frame.size.width > labelBefore + 40);
-    ASSERT_DOUBLE_EQ(longer.width - before.width, c.label.frame.size.width - labelBefore, 1);
+    /* (the label of a content which is 276 wide, less than its constraints' 280, is squeezed by 5 at first: Windows
+       and AppKit keep the frame given, GTK measures) */
+    ASSERT_DOUBLE_EQ(longer.width - before.width, c.label.frame.size.width - labelBefore, 5.5);
     ASSERT_DOUBLE_EQ(longer.height, before.height, 0.5);
     ASSERT_TRUE(NSEqualSizes(popover.contentSize, longer));
     ASSERT_DOUBLE_EQ(NSMaxX(c.field.frame), longer.width - 8, 0.5);
@@ -161,7 +163,35 @@ static void test_popover_grows_and_shrinks_with_the_content(void) {
     [popover close];
     [window close];
 }
-#endif
+
+/* The heights AppKit has (measured on macOS 27 with a label, a text field and a push button of the 13 point system
+   font): label 16, field 24 (the rounded bezel too), button 24, and the Rename Playlist content 72 high */
+static void test_label_field_and_content_heights_are_appkits(void) {
+    NSWindow *window = new_window();
+    NSTextField *label = [NSTextField labelWithString:@"Rename Playlist:"];
+    NSTextField *field = [NSTextField textFieldWithString:@"Playlist 1"];
+    NSTextField *rounded = [NSTextField textFieldWithString:@"x"];
+    rounded.bezelStyle = NSTextFieldRoundedBezel;
+    for (NSView *v in @[ label, field, rounded ]) [window.contentView addSubview:v];
+    pump();
+    ASSERT_DOUBLE_EQ(label.fittingSize.height, 16, 0);
+    ASSERT_DOUBLE_EQ(field.fittingSize.height, 24, 0);
+    ASSERT_DOUBLE_EQ(rounded.fittingSize.height, 24, 0);
+
+    CRFitContent *c = rename_content();
+    NSViewController *controller = [NSViewController new];
+    controller.view = c.root;
+    NSPopover *popover = [NSPopover new];
+    popover.contentViewController = controller;
+    [popover showRelativeToRect:NSMakeRect(200, 100, 20, 20) ofView:window.contentView preferredEdge:NSRectEdgeMaxY];
+    pump();
+    ASSERT_DOUBLE_EQ(c.label.frame.size.height, 16, 0);
+    ASSERT_DOUBLE_EQ(c.field.frame.size.height, 24, 0);
+    ASSERT_DOUBLE_EQ(c.ok.frame.size.height, 24, 0);
+    ASSERT_DOUBLE_EQ(c.root.frame.size.height, 72, 0);
+    [popover close];
+    [window close];
+}
 
 /* A preferredContentSize given by the controller (before or after showing) is the size of the popover */
 static void test_preferred_content_size(void) {
@@ -332,12 +362,70 @@ static void test_text_field_with_a_bigger_font_keeps_its_text_inside(void) {
 }
 #endif
 
+/* CR_TEST_SHOTS (a folder): N191-<backend>-popover-grown.png, the Rename Playlist popover after its label got longer,
+   is written there (the window of the popover on Windows, the content on GTK) */
+static void test_picture_of_the_grown_popover(void) {
+    const char *folder = getenv("CR_TEST_SHOTS");
+    if (!folder) SKIP_TEST("CR_TEST_SHOTS is not set");
+    NSWindow *window = new_window();
+    CRFitContent *c = rename_content();
+    NSViewController *controller = [NSViewController new];
+    controller.view = c.root;
+    NSPopover *popover = [NSPopover new];
+    popover.contentViewController = controller;
+    [popover showRelativeToRect:NSMakeRect(200, 100, 20, 20) ofView:window.contentView preferredEdge:NSRectEdgeMaxY];
+    pump();
+    c.label.stringValue = @"Rename the Playlist to something longer:";
+    pump();
+    pump();
+#ifdef _WIN32
+    HWND hwnd = _cr_win32_window_hwnd(c.root.window);
+    ASSERT_TRUE(hwnd != NULL);
+    RECT outer;
+    GetWindowRect(hwnd, &outer);
+    int w = outer.right - outer.left, h = outer.bottom - outer.top;
+    CGContextRef context = CGBitmapContextCreateARGB32((size_t)w, (size_t)h);
+    CGImageRef image = CGBitmapContextCreateImage(context);
+    CGContextRelease(context);
+    HDC memory = CreateCompatibleDC(NULL);
+    HGDIOBJ old = SelectObject(memory, (HBITMAP)_cr_image_hbitmap(image));
+    HDC dc = GetWindowDC(hwnd);
+    BitBlt(memory, 0, 0, w, h, dc, 0, 0, SRCCOPY);
+    ReleaseDC(hwnd, dc);
+    GdiFlush();
+    SelectObject(memory, old);
+    DeleteDC(memory);
+    size_t stride;
+    unsigned char *pixels = _cr_image_pixels(image, &stride);
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) pixels[(size_t)y * stride + (size_t)x * 4 + 3] = 255;
+    }
+    NSData *data = png_data(image);
+    CGImageRelease(image);
+    NSString *path = [NSString stringWithFormat:@"%s/N191-windows-popover-grown.png", folder];
+    FILE *file = fopen(path.UTF8String, "wb");
+    if (file) {
+        fwrite(data.bytes, 1, data.length, file);
+        fclose(file);
+    }
+#else
+    CRRender r = render_view(c.root);
+    ASSERT_TRUE(r.pixels != NULL);
+    write_render(r, [[NSString stringWithFormat:@"%s/N191-gtk%d-popover-grown.png", folder, CR_GTK] UTF8String]);
+    render_free(r);
+#endif
+    [popover close];
+    [window close];
+}
+
 void run_popover_fit_tests(void) {
     [NSApplication sharedApplication];
     RUN_TEST(test_auto_layout_content_is_measured);
     RUN_TEST(test_preferred_content_size);
-#ifndef _WIN32
     RUN_TEST(test_popover_grows_and_shrinks_with_the_content);
+    RUN_TEST(test_label_field_and_content_heights_are_appkits);
+    RUN_TEST(test_picture_of_the_grown_popover);
+#ifndef _WIN32
     RUN_TEST(test_popover_keeps_its_anchor_when_it_grows);
     RUN_TEST(test_text_field_height_and_text_placement);
     RUN_TEST(test_text_field_with_a_bigger_font_keeps_its_text_inside);

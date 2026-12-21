@@ -28,9 +28,15 @@
 
 @class _CRWin32Popover;
 
+@interface NSObject (CRPopoverFit)
+/* The content was laid out: the popover takes the size it fits in now */
+- (void)_crFitContent;
+@end
+
 /* The bubble behind the content: the content view of the panel */
 @interface _CRPopoverFrameView : NSView {
 @public
+    __unsafe_unretained id popover;
     NSRect body;     /* flipped coordinates */
     NSPoint tip;     /* of the arrow */
     CRPopoverSide side;
@@ -46,6 +52,8 @@
 - (void)_layoutSubviewsWidth:(int)width height:(int)height {
     (void)width;
     (void)height;
+    /* the content's constraints or texts changed since the popover was placed: it is as big as they ask for now */
+    [popover _crFitContent];
     for (NSView *view in self.subviews) {
         NSRect f = view.frame;
         [view _allocateInParentX:(int)f.origin.x y:(int)f.origin.y width:(int)f.size.width height:(int)f.size.height];
@@ -123,6 +131,9 @@
     _CRPopoverPanel *panel;
     _CRPopoverFrameView *frame;
     NSView *content;
+    NSSize baseSize;   /* the size the content had when it was given: the least it is laid out in, as it shrinks back to it */
+    NSSize placedSize; /* the content's size when it was placed last */
+    BOOL placing;
     _CRWin32View *anchor;
     HWND anchorWindow; /* subclassed */
     CRPopoverSide side;
@@ -134,6 +145,7 @@
     RECT anchorAt;           /* the positioning view when the popover was placed, pixels of the screen */
 }
 - (BOOL)place;
+- (BOOL)placeNow;
 - (void)sync;
 - (void)userClose;
 - (void)popdown;
@@ -304,7 +316,7 @@ static LRESULT CALLBACK _cr_popover_window_proc(HWND hwnd, UINT message, WPARAM 
     int minW = 0, minH = 0, natW = 0, natH = 0;
     CRViewPeer peer = [content _peer];
     if (peer) _crb_view_preferred_size(peer, &minW, &minH, &natW, &natH);
-    size = content.frame.size;
+    size = baseSize.width > 0 && baseSize.height > 0 ? baseSize : content.frame.size;
     if (size.width <= 0) size.width = natW;
     if (size.height <= 0) size.height = natH;
     if (size.width < minW) size.width = minW;
@@ -318,6 +330,23 @@ static LRESULT CALLBACK _cr_popover_window_proc(HWND hwnd, UINT message, WPARAM 
 /* Puts the window next to the rect: on the preferred side, else the opposite one, else one of the other two, inside
    the work area of the monitor. NO: there is nothing to point at. */
 - (BOOL)place {
+    if (placing) return YES;
+    placing = YES;
+    BOOL placed = [self placeNow];
+    placing = NO;
+    return placed;
+}
+
+/* The content grew or shrank (a longer text, other constraints): the popover follows, on the same edge of the same rect */
+- (void)_crFitContent {
+    if (!up || !onScreen || placing || !content) return;
+    NSSize want = [self contentSize];
+    NSSize have = content.frame.size;
+    if (fabs(want.width - have.width) < 0.5 && fabs(want.height - have.height) < 0.5) return;
+    [self place];
+}
+
+- (BOOL)placeNow {
     RECT at;
     HWND hwnd = _cr_win32_window_hwnd(panel);
     if (!hwnd || !content || ![self anchorRect:&at]) return NO;
@@ -395,6 +424,7 @@ static LRESULT CALLBACK _cr_popover_window_proc(HWND hwnd, UINT message, WPARAM 
     int pw = (int)(window.size.width * scale + 0.5), ph = (int)(window.size.height * scale + 0.5);
     SetWindowPos(hwnd, NULL, px, py, pw, ph, SWP_NOZORDER | SWP_NOACTIVATE);
     content.frame = NSMakeRect(local.origin.x + BORDER, local.origin.y + BORDER, size.width, size.height);
+    placedSize = size;
     [frame setNeedsDisplay:YES];
 
     /* the window is cut to the bubble */
@@ -526,6 +556,7 @@ CRPopoverPeer _crb_popover_create(NSPopover *owner, CRViewPeer anchor, BOOL moda
                                                       defer:NO];
     p->panel->popover = p;
     p->frame = [[_CRPopoverFrameView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    p->frame->popover = p;
     p->panel.contentView = p->frame;
     HWND hwnd = _cr_win32_window_hwnd(p->panel);
     if (hwnd) SetWindowSubclass(hwnd, _cr_popover_window_proc, (UINT_PTR)(__bridge void *)p, 0);
@@ -566,6 +597,8 @@ void _crb_popover_set_content(CRPopoverPeer peer, CRViewPeer content) {
     if (p->content == view && view.superview == p->frame) return;
     if (p->content.superview == p->frame) [p->content removeFromSuperview];
     p->content = view;
+    p->baseSize = view.frame.size;
+    p->placedSize = NSZeroSize;
     if (view) [p->frame addSubview:view];
 }
 
@@ -606,6 +639,10 @@ void _crb_popover_popup(CRPopoverPeer peer) {
         SetWindowSubclass(w->hwnd, _cr_popover_anchor_proc, (UINT_PTR)(__bridge void *)p, 0);
     }
     BOOL was = p->up;
+    /* shown again with another frame given by the program: that is its size now (else the one it was placed in) */
+    if (!was && p->content && !NSEqualSizes(p->content.frame.size, p->placedSize) && p->placedSize.width > 0) {
+        p->baseSize = p->content.frame.size;
+    }
     p->up = YES;
     p->disappeared = NO;
     p->kept = p->owner;

@@ -227,7 +227,10 @@ static void _cr_set_button_text(HWND hwnd, NSString *title) {
     NSSize text = title.length ? _cr_win32_native_text_size(self, title) : NSZeroSize;
     double line, ascent;
     _cr_win32_font_metrics(self, &line, &ascent);
-    int h = (int)ceil(line) + 9, w;
+    /* as AppKit's push button (24 at 13 points) and as the text field here: 8 more than its line of 16 at 13 points,
+       and never less than this font's line and the edges need */
+    int asMac = (int)(fontSize * 16 / 13 + 0.5) + 8;
+    int h = (int)ceil(line) + 4 > asMac ? (int)ceil(line) + 4 : asMac, w;
     if (h < 24) h = 24;
     if (toolbarItem) {
         NSSize picture = image && pictureAbove ? _cr_image_points(image, 20) : NSZeroSize;

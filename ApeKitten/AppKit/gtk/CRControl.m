@@ -35,6 +35,16 @@ char *_cr_font_declarations(NSFont *font) {
     return g_string_free(css, FALSE);
 }
 
+/* The declarations for a widget: those of the font, and for a label the height of AppKit's, a line of the font as
+   AppKit sets it (16 points at 13: the line of the system font there is taller than GTK's 14 px) */
+static char *_cr_widget_font_declarations(GtkWidget *w, NSFont *font) {
+    char *declarations = _cr_font_declarations(font);
+    if (!GTK_IS_LABEL(w)) return declarations;
+    char *with = g_strdup_printf("%s min-height: %dpx;", declarations, (int)((double)font.pointSize * 16 / 13 + 0.5));
+    g_free(declarations);
+    return with;
+}
+
 #if CR_GTK == 3
 static void _cr_widget_apply_font(GtkWidget *w, NSFont *font) {
     if (!w) return;
@@ -45,7 +55,7 @@ static void _cr_widget_apply_font(GtkWidget *w, NSFont *font) {
         g_object_set_data(G_OBJECT(w), "cr-font-provider", NULL); /* releases the provider */
     }
     if (!font) return;
-    char *declarations = _cr_font_declarations(font);
+    char *declarations = _cr_widget_font_declarations(w, font);
     char *css = g_strdup_printf("* { %s }", declarations);
     GtkCssProvider *provider = gtk_css_provider_new();
     _cr_gtk_css_load(provider, css);
@@ -67,7 +77,7 @@ static void _cr_widget_apply_font(GtkWidget *w, NSFont *font) {
     }
     if (!font) return;
     if (!classes) classes = g_hash_table_new(g_str_hash, g_str_equal);
-    char *declarations = _cr_font_declarations(font);
+    char *declarations = _cr_widget_font_declarations(w, font);
     char *name = g_hash_table_lookup(classes, declarations);
     if (name) {
         g_free(declarations);

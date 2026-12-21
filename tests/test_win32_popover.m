@@ -310,6 +310,56 @@ static void test_popover_size_and_rect(void) {
     done(f);
 }
 
+/* The popover of an Auto Layout content follows its fitting size while it is shown: a constraint changes (and the
+   label of the Rename Playlist content, in suite popover_fit), the content, its window and the arrow side stay
+   anchored to the rect, and it stays inside the work area */
+static void test_popover_follows_the_fitting_size(void) {
+    Fixture f = fixture(NSPopoverBehaviorApplicationDefined);
+    NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 50)];
+    NSView *inner = [[NSView alloc] initWithFrame:NSZeroRect];
+    inner.translatesAutoresizingMaskIntoConstraints = NO;
+    [box addSubview:inner];
+    NSLayoutConstraint *width = [inner.widthAnchor constraintEqualToConstant:203];
+    NSLayoutConstraint *height = [inner.heightAnchor constraintEqualToConstant:40];
+    [NSLayoutConstraint activateConstraints:@[
+        [inner.leadingAnchor constraintEqualToAnchor:box.leadingAnchor constant:8],
+        [inner.trailingAnchor constraintEqualToAnchor:box.trailingAnchor constant:-8],
+        [inner.topAnchor constraintEqualToAnchor:box.topAnchor constant:8],
+        [inner.bottomAnchor constraintEqualToAnchor:box.bottomAnchor constant:-8],
+        width, height,
+    ]];
+    NSViewController *controller = [NSViewController new];
+    controller.view = box;
+    NSPopover *popover = [NSPopover new];
+    popover.contentViewController = controller;
+    [popover showRelativeToRect:RECT_AT ofView:f.view preferredEdge:NSRectEdgeMaxY];
+    pump();
+    ASSERT_TRUE(NSEqualSizes(box.frame.size, NSMakeSize(219, 56)));
+    NSRect before = on_screen(box, box.bounds);
+    NSRect rect = on_screen(f.view, RECT_AT);
+
+    width.constant = 303;
+    height.constant = 70;
+    pump();
+    ASSERT_TRUE(NSEqualSizes(box.frame.size, NSMakeSize(319, 86)));
+    ASSERT_TRUE(NSEqualSizes(inner.frame.size, NSMakeSize(303, 70)));
+    ASSERT_TRUE(NSEqualSizes(popover.contentSize, NSMakeSize(319, 86)));
+    NSRect grown = on_screen(box, box.bounds);
+    ASSERT_DOUBLE_EQ(grown.size.width, 319, 0.5);
+    ASSERT_DOUBLE_EQ(grown.size.height, 86, 0.5);
+    ASSERT_DOUBLE_EQ(grown.origin.y - NSMaxY(rect), 13, 1); /* the same edge of the same rect */
+    ASSERT_DOUBLE_EQ(NSMidX(grown), NSMidX(rect), 1);
+    ASSERT_DOUBLE_EQ(NSMidX(grown), NSMidX(before), 1);
+
+    width.constant = 203;
+    height.constant = 40;
+    pump();
+    ASSERT_TRUE(NSEqualSizes(box.frame.size, NSMakeSize(219, 56)));
+    ASSERT_TRUE(NSEqualSizes(popover.contentSize, NSMakeSize(219, 56)));
+    [popover close];
+    done(f);
+}
+
 static void test_popover_outside_press(void) {
     Fixture f = fixture(NSPopoverBehaviorTransient);
     show(f);
@@ -523,6 +573,7 @@ void run_win32_popover_tests(void) {
     RUN_TEST(test_popover_window);
     RUN_TEST(test_popover_placement);
     RUN_TEST(test_popover_size_and_rect);
+    RUN_TEST(test_popover_follows_the_fitting_size);
     RUN_TEST(test_popover_outside_press);
     RUN_TEST(test_popover_in_a_popover);
     RUN_TEST(test_popover_escape_and_return);
