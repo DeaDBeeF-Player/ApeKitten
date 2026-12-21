@@ -37,9 +37,10 @@ extern const char *cr_test_scratch_dir(void);
     return; \
 } while (0)
 
-#define ASSERT_TRUE(cond) do { \
-    if (!(cond)) { \
-        fprintf(stderr, "  FAIL %s:%d: expected true: %s\n", __FILE__, __LINE__, #cond); \
+/* (variadic: an expression with array or dictionary literals has commas outside parentheses) */
+#define ASSERT_TRUE(...) do { \
+    if (!(__VA_ARGS__)) { \
+        fprintf(stderr, "  FAIL %s:%d: expected true: %s\n", __FILE__, __LINE__, #__VA_ARGS__); \
         g_current_test_failed = 1; \
         return; \
     } \
@@ -80,6 +81,35 @@ extern const char *cr_test_scratch_dir(void);
     } \
 } while (0)
 
+/* Windows which a suite leaves visible: the test program counts the visible top-level windows of its process after
+   every suite (GTK: the visible GtkWindows; Windows: EnumWindows). A suite ends with none, so the next one starts with
+   a clean screen and its focus, selection and colour checks do not depend on what ran before. The function returns the
+   count and describes the windows ("Type 'title'; ...") in `report`, then hides them. */
+extern int cr_test_hide_leftover_windows(char *report, size_t size);
+extern int g_tests_leaked_windows;
+
+/* After a suite: a leak is a failure of its own */
+static inline void cr_test_check_leftover_windows(const char *suite) {
+    char report[1024] = "";
+    int count = cr_test_hide_leftover_windows(report, sizeof(report));
+    if (count > 0) {
+        fprintf(stderr, "[LEAK] suite %s left %d visible window(s): %s\n", suite, count, report);
+        g_tests_failed++;
+        g_tests_leaked_windows += count;
+    }
+}
+
+/* After a test (RUN_TEST): the same, and the test fails */
+static inline int cr_test_left_windows_visible(const char *test) {
+    char report[1024] = "";
+    int count = cr_test_hide_leftover_windows(report, sizeof(report));
+    if (count > 0) {
+        fprintf(stderr, "  FAIL %s left %d visible window(s): %s\n", test, count, report);
+        g_tests_leaked_windows += count;
+    }
+    return count > 0;
+}
+
 /* On Windows a crash or a hang is reported with the name of the test (test_main_win32.m) */
 #ifdef _WIN32
 extern void cr_test_mark(const char *name, int running);
@@ -106,14 +136,23 @@ static inline int cr_test_selected(const char *name) {
     return 0;
 }
 
+/* Every test runs in an autorelease pool of its own: what it made and released (a window, which a returned +1 object
+   leaves in the pool) is gone when the test ends, not at the end of the program */
+#ifdef __OBJC__
+#define CR_TEST_CALL(fn) do { @autoreleasepool { fn(); } } while (0)
+#else
+#define CR_TEST_CALL(fn) fn()
+#endif
+
 #define RUN_TEST(fn) do { \
     if (!cr_test_selected(#fn)) break; \
     g_tests_run++; \
     g_current_test_failed = 0; \
     g_current_test_skipped = 0; \
     cr_test_mark(#fn, 1); \
-    fn(); \
+    CR_TEST_CALL(fn); \
     cr_test_mark(#fn, 0); \
+    if (!g_current_test_skipped && cr_test_left_windows_visible(#fn)) g_current_test_failed = 1; \
     int _expected = cr_test_expects_failure(#fn); \
     if (g_current_test_skipped) { \
         g_tests_run--; \

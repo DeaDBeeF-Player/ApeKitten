@@ -72,8 +72,6 @@ extern NSInteger _crb_tab_view_item_at(CRViewPeer peer, double x, double y);
 extern void _crb_tab_view_insert(CRViewPeer peer, CRViewPeer _Nullable page, NSString *_Nullable label,
                                  NSInteger index);
 extern void _crb_tab_view_remove(CRViewPeer peer, NSInteger index);
-/* -1 for none */
-extern NSInteger _crb_tab_view_selected(CRViewPeer peer);
 extern void _crb_tab_view_select(CRViewPeer peer, NSInteger index);
 
 NS_ASSUME_NONNULL_END

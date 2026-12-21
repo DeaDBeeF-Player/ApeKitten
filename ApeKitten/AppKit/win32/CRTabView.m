@@ -207,11 +207,6 @@ void _crb_tab_view_remove(CRViewPeer peer, NSInteger index) {
     _cr_tabs_changed(t);
 }
 
-NSInteger _crb_tab_view_selected(CRViewPeer peer) {
-    _CRWin32TabView *t = _cr_tabs(peer);
-    return t ? t->selected : -1;
-}
-
 void _crb_tab_view_select(CRViewPeer peer, NSInteger index) {
     _CRWin32TabView *t = _cr_tabs(peer);
     if (!t || index < 0 || index >= (NSInteger)t->pages.count) return;

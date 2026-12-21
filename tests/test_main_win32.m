@@ -132,10 +132,42 @@ int g_tests_skipped = 0;
 int g_current_test_skipped = 0;
 int g_tests_expected_failed = 0;
 int g_tests_unexpected_passed = 0;
+int g_tests_leaked_windows = 0;
 
 int cr_test_expects_failure(const char *name) {
     (void)name;
     return 0;
+}
+
+/* The visible top-level windows of this process (test_harness.h): counted, described and hidden */
+typedef struct {
+    char *report;
+    size_t size;
+    size_t used;
+    int count;
+} LeftoverWindows;
+
+static WINBOOL CALLBACK collect_leftover_window(HWND window, LPARAM param) {
+    LeftoverWindows *state = (LeftoverWindows *)param;
+    DWORD process = 0;
+    GetWindowThreadProcessId(window, &process);
+    if (process != GetCurrentProcessId() || !IsWindowVisible(window)) return TRUE;
+    char class_name[96] = "", title[96] = "";
+    GetClassNameA(window, class_name, sizeof(class_name));
+    GetWindowTextA(window, title, sizeof(title));
+    int n = snprintf(state->report + state->used, state->size - state->used, "%s%s '%s'", state->count ? "; " : "",
+                     class_name, title);
+    if (n > 0 && (size_t)n < state->size - state->used) state->used += (size_t)n;
+    state->count++;
+    ShowWindow(window, SW_HIDE);
+    return TRUE;
+}
+
+int cr_test_hide_leftover_windows(char *report, size_t size) {
+    LeftoverWindows state = { report, size, 0, 0 };
+    report[0] = 0;
+    EnumWindows(collect_leftover_window, (LPARAM)&state);
+    return state.count;
 }
 
 extern void run_runtime_tests(void);
@@ -148,6 +180,7 @@ extern void run_arc_tests(void);
 extern void run_msgsendsuper_tests(void);
 extern void run_dispatch_tests(void);
 extern void run_foundation_tests(void);
+extern void run_foundation_copy_tests(void);
 extern void run_win32_drawing_tests(void);
 extern void run_image_drawing_tests(void);
 extern void run_affine_transform_tests(void);
@@ -213,7 +246,7 @@ typedef struct {
 #define SUITE(name) { #name, run_##name##_tests }
 static const TestSuite g_suites[] = {
     SUITE(runtime), SUITE(runtime_thread), SUITE(ref_table), SUITE(utf), SUITE(string16), SUITE(attrstring), SUITE(arc), SUITE(msgsendsuper), SUITE(dispatch),
-    SUITE(foundation), SUITE(url_session), SUITE(win32_file), SUITE(recycle), SUITE(win32_drawing),
+    SUITE(foundation), SUITE(foundation_copy), SUITE(url_session), SUITE(win32_file), SUITE(recycle), SUITE(win32_drawing),
     SUITE(image_drawing), SUITE(affine_transform), SUITE(bitmap_context), SUITE(win32_window), SUITE(key_events),
     SUITE(win32_control), SUITE(win32_container), SUITE(win32_tabs_text), SUITE(win32_popover),
     SUITE(win32_cell_editing), SUITE(view_order), SUITE(stack_layout), SUITE(table_layout), SUITE(outline_view), SUITE(selection_shape), SUITE(table_dnd), SUITE(table_keys), SUITE(table_header), SUITE(field_selection), SUITE(win32_pictures),
@@ -281,9 +314,13 @@ int main(int argc, char **argv) {
     cr_test_use_us_layout(); /* whatever the computer's keyboard layout is */
     @autoreleasepool {
         for (size_t i = 0; i < SUITE_COUNT; i++) {
-            if (!suites || selected[i]) g_suites[i].run();
+            if (!suites || selected[i]) {
+                g_suites[i].run();
+                cr_test_check_leftover_windows(g_suites[i].name);
+            }
         }
     }
+    if (g_tests_leaked_windows > 0) printf("Windows left visible by tests (counted as failures): %d\n", g_tests_leaked_windows);
     int scoped = suites || g_tests_only;
     printf("\nSummary: %d/%d tests passed%s\n", g_tests_run - g_tests_failed, g_tests_run,
            scoped ? ", scoped (a partial run, not the whole suite)" : "");

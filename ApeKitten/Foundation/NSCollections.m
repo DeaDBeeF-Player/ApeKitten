@@ -395,8 +395,31 @@ typedef enum {
     return m;
 }
 
+/* As in Foundation: an immutable array is its own copy, of a mutable one the copy is an immutable snapshot */
 - (id)copy {
+    if (![self isKindOfClass:[NSMutableArray class]]) return self;
     return [NSArray arrayWithArray:self];
+}
+
+- (BOOL)isEqualToArray:(NSArray *)other {
+    if (self == other) return YES;
+    if (!other || _count != other->_count) return NO;
+    for (NSUInteger i = 0; i < _count; i++) {
+        id a = (__bridge id)_items[i], b = (__bridge id)other->_items[i];
+        if (a != b && ![a isEqual:b]) return NO;
+    }
+    return YES;
+}
+
+/* As in Foundation: arrays with equal objects in the same order are equal, mutable or not, and the hash is the count */
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[NSArray class]]) return NO;
+    return [self isEqualToArray:object];
+}
+
+- (NSUInteger)hash {
+    return _count;
 }
 
 - (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state
@@ -554,21 +577,84 @@ typedef enum {
     return [[self alloc] init];
 }
 
+/* The storage is the dictionary's own, so an immutable NSDictionary is filled here, and NSMutableDictionary changes
+   it through the same two methods */
+- (void)_ensureCapacity:(NSUInteger)needed {
+    if (needed <= _capacity) return;
+    NSUInteger newCap = _capacity ? _capacity * 2 : 8;
+    while (newCap < needed) newCap *= 2;
+    void **nk = (void **)realloc(_keys, newCap * sizeof(void *));
+    if (nk) _keys = nk;
+    void **nv = (void **)realloc(_values, newCap * sizeof(void *));
+    if (nv) _values = nv;
+    if (nk && nv) _capacity = newCap;
+}
+
+/* Sets the value of the key, adding the key (copied) when it is not in yet */
+- (void)_putObject:(id)anObject forKey:(id)aKey {
+    for (NSUInteger i = 0; i < _count; i++) {
+        id k = (__bridge id)_keys[i];
+        if (k == aKey || [k isEqual:aKey]) {
+            id oldV = (__bridge_transfer id)_values[i];
+            (void)oldV;
+            _values[i] = (__bridge_retained void *)anObject;
+            _mutations++;
+            return;
+        }
+    }
+    [self _ensureCapacity:_count + 1];
+    if (_count < _capacity) {
+        id keyCopy = [aKey copy];
+        _keys[_count] = (__bridge_retained void *)keyCopy;
+        _values[_count] = (__bridge_retained void *)anObject;
+        _count++;
+        _mutations++;
+    }
+}
+
 + (instancetype)dictionaryWithObjects:(const id *)objects
                               forKeys:(const id *)keys
                                 count:(NSUInteger)cnt {
-    NSMutableDictionary *d = [NSMutableDictionary dictionaryWithCapacity:cnt];
+    NSDictionary *d = [[self alloc] init];
+    [d _ensureCapacity:cnt];
     for (NSUInteger i = 0; i < cnt; i++) {
         if (keys[i] && objects[i]) {
-            [d setObject:objects[i] forKey:keys[i]];
+            [d _putObject:objects[i] forKey:keys[i]];
         }
     }
     return d;
 }
 
 + (instancetype)dictionaryWithDictionary:(NSDictionary *)dict {
-    if (!dict) return [self dictionary];
-    return [dict mutableCopy];
+    NSDictionary *d = [[self alloc] init];
+    if (!dict) return d;
+    [d _ensureCapacity:dict->_count];
+    for (NSUInteger i = 0; i < dict->_count; i++) {
+        [d _putObject:(__bridge id)dict->_values[i] forKey:(__bridge id)dict->_keys[i]];
+    }
+    return d;
+}
+
+- (BOOL)isEqualToDictionary:(NSDictionary *)other {
+    if (self == other) return YES;
+    if (!other || _count != other->_count) return NO;
+    for (NSUInteger i = 0; i < _count; i++) {
+        id value = [other objectForKey:(__bridge id)_keys[i]];
+        id mine = (__bridge id)_values[i];
+        if (!value || !(value == mine || [mine isEqual:value])) return NO;
+    }
+    return YES;
+}
+
+/* As in Foundation: dictionaries with equal keys and values are equal, mutable or not, and the hash is the count */
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[NSDictionary class]]) return NO;
+    return [self isEqualToDictionary:object];
+}
+
+- (NSUInteger)hash {
+    return _count;
 }
 
 - (void)dealloc {
@@ -618,15 +704,13 @@ typedef enum {
 }
 
 - (NSMutableDictionary *)mutableCopy {
-    NSMutableDictionary *m = [NSMutableDictionary dictionaryWithCapacity:_count];
-    for (NSUInteger i = 0; i < _count; i++) {
-        [m setObject:(__bridge id)_values[i] forKey:(__bridge id)_keys[i]];
-    }
-    return m;
+    return [NSMutableDictionary dictionaryWithDictionary:self];
 }
 
+/* As in Foundation: an immutable dictionary is its own copy, of a mutable one the copy is an immutable snapshot */
 - (id)copy {
-    return [self mutableCopy];
+    if (![self isKindOfClass:[NSMutableDictionary class]]) return self;
+    return [NSDictionary dictionaryWithDictionary:self];
 }
 
 - (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state
@@ -662,43 +746,13 @@ typedef enum {
     return self;
 }
 
-- (void)_ensureCapacity:(NSUInteger)needed {
-    if (needed <= _capacity) return;
-    NSUInteger newCap = _capacity ? _capacity * 2 : 8;
-    while (newCap < needed) newCap *= 2;
-    void **nk = (void **)realloc(_keys, newCap * sizeof(void *));
-    void **nv = (void **)realloc(_values, newCap * sizeof(void *));
-    if (nk && nv) {
-        _keys = nk;
-        _values = nv;
-        _capacity = newCap;
-    }
-}
-
 - (void)setObject:(id)anObject forKey:(id)aKey {
     if (!aKey) return;
     if (!anObject) {
         [self removeObjectForKey:aKey];
         return;
     }
-    for (NSUInteger i = 0; i < _count; i++) {
-        id k = (__bridge id)_keys[i];
-        if (k == aKey || [k isEqual:aKey]) {
-            id oldV = (__bridge_transfer id)_values[i];
-            (void)oldV;
-            _values[i] = (__bridge_retained void *)anObject;
-            _mutations++;
-            return;
-        }
-    }
-    [self _ensureCapacity:_count + 1];
-    if (_keys && _values) {
-        id keyCopy = [aKey copy];
-        _keys[_count] = (__bridge_retained void *)keyCopy;
-        _values[_count] = (__bridge_retained void *)anObject;
-        _count++;
-        _mutations++;
-    }
+    [self _putObject:anObject forKey:aKey];
 }
 
 - (void)setObject:(id)obj forKeyedSubscript:(id)key {
@@ -826,6 +880,21 @@ static NSUInteger index_lower_bound(const NSUInteger *indices, NSUInteger count,
     if (indexSet == self) return YES;
     if (!indexSet || indexSet->_count != _count) return NO;
     return _count == 0 || memcmp(_indices, indexSet->_indices, _count * sizeof(NSUInteger)) == 0;
+}
+
+/* Index sets with the same indexes are equal, mutable or not, and have the same hash */
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[NSIndexSet class]]) return NO;
+    return [self isEqualToIndexSet:object];
+}
+
+- (NSUInteger)hash {
+    uint64_t h = 1469598103934665603ULL; /* FNV-1a over the indexes */
+    for (NSUInteger i = 0; i < _count; i++) {
+        h = (h ^ (uint64_t)_indices[i]) * 1099511628211ULL;
+    }
+    return (NSUInteger)h;
 }
 
 /* A copy which does not change when this set does: this set itself if it cannot change */

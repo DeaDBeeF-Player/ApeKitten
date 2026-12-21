@@ -511,7 +511,7 @@ static NSData *cr_read_bytes(GdkClipboard *clip, const char *const *mimes) {
     gint64 deadline = g_get_monotonic_time() + CR_READ_TIMEOUT_US;
     GCancellable *cancel = g_cancellable_new();
     CRRead *r = g_new0(CRRead, 1);
-    gdk_clipboard_read_async(clip, mimes, G_PRIORITY_DEFAULT, cancel, cr_read_done, r);
+    gdk_clipboard_read_async(clip, (const char **)mimes, G_PRIORITY_DEFAULT, cancel, cr_read_done, r);
     NSData *result = nil;
     if (!cr_spin(r, deadline) || !r->stream) {
         if (r->done) cr_read_release(r);

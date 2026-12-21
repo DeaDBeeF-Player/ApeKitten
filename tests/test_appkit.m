@@ -31,6 +31,31 @@ static void pump_events_until(BOOL (^done)(void)) {
     }
 }
 
+/* Runs the main loop until `done` returns YES, for at most `ms` milliseconds of wall clock; returns the final state.
+   For state which GTK settles asynchronously (popovers, grabs, size allocation): a fixed pump_events() count is too
+   short when the machine is loaded. */
+static BOOL pump_until_timeout(BOOL (^done)(void), int ms) {
+    gint64 end = g_get_monotonic_time() + (gint64)ms * 1000;
+    for (;;) {
+        if (done()) {
+            return YES;
+        }
+        if (g_get_monotonic_time() > end) {
+            return NO;
+        }
+        pump_events(1);
+    }
+}
+
+/* Waits (up to 15 s) until the condition holds; fails the test with the condition as the message when it does not */
+#define PUMP_UNTIL(...) do { \
+    if (!pump_until_timeout(^BOOL { return (__VA_ARGS__) ? YES : NO; }, 15000)) { \
+        fprintf(stderr, "  FAIL %s:%d: timed out waiting for: %s\n", __FILE__, __LINE__, #__VA_ARGS__); \
+        g_current_test_failed = 1; \
+        return; \
+    } \
+} while (0)
+
 typedef struct {
     int dialog_found;
     int expected_response;
@@ -2064,10 +2089,13 @@ static void test_popover_shows_when_there_is_no_room(void) {
     NSPopover *popover = [NSPopover new];
     popover.contentViewController = controller;
     [popover showRelativeToRect:NSZeroRect ofView:view preferredEdge:NSRectEdgeMaxY];
-    pump_events(100);
+    PUMP_UNTIL(popover.shown && _cr_gtk_test_find([view _gtkWidget], _CR_TEST_POPOVER) != NULL);
 
     GtkWidget *widget = _cr_gtk_test_find([view _gtkWidget], _CR_TEST_POPOVER);
     ASSERT_TRUE(widget != NULL);
+    PUMP_UNTIL(popover.shown && _cr_gtk_test_mapped(widget));
+    /* (GTK 3 tries a side first and then the centre: the rect it points at is the centre when it has settled) */
+    PUMP_UNTIL(({ GdkRectangle r; _cr_gtk_test_popover_pointing_to(widget, &r) && r.width == 1 && r.height == 1; }));
     ASSERT_TRUE(popover.shown);
     ASSERT_TRUE(_cr_gtk_test_mapped(widget));
     GdkRectangle rect;
@@ -2080,6 +2108,9 @@ static void test_popover_shows_when_there_is_no_room(void) {
        attempt); it is tried at the centre as on GTK 4, and then the content is inside the window */
     double cx, cy, cw, ch;
     GtkWidget *top = _cr_gtk_toplevel([view _gtkWidget]);
+    PUMP_UNTIL(({ double bx, by, bw, bh;
+                  _cr_gtk_test_bounds([controller.view _gtkWidget], top, &bx, &by, &bw, &bh) && bx >= 0 && by >= 0 &&
+                  bx + bw <= _cr_gtk_width(top) && by + bh <= _cr_gtk_height(top); }));
     ASSERT_TRUE(_cr_gtk_test_bounds([controller.view _gtkWidget], top, &cx, &cy, &cw, &ch));
     ASSERT_TRUE(cx >= 0 && cy >= 0);
     ASSERT_TRUE(cx + cw <= _cr_gtk_width(top) && cy + ch <= _cr_gtk_height(top));
@@ -2087,13 +2118,9 @@ static void test_popover_shows_when_there_is_no_room(void) {
 
     /* closing it by the app is not mistaken for GTK giving up, and showing it again starts over with the whole rect */
     [popover close];
-    pump_events(100);
-    ASSERT_TRUE(!popover.shown);
-    ASSERT_TRUE(!_cr_gtk_test_mapped(widget));
+    PUMP_UNTIL(!popover.shown && !_cr_gtk_test_mapped(widget));
     [popover showRelativeToRect:NSZeroRect ofView:view preferredEdge:NSRectEdgeMaxY];
-    pump_events(100);
-    ASSERT_TRUE(popover.shown);
-    ASSERT_TRUE(_cr_gtk_test_mapped(widget));
+    PUMP_UNTIL(popover.shown && _cr_gtk_test_mapped(widget));
 
     [popover close];
     pump_events(20);
@@ -2133,42 +2160,38 @@ static void test_popover_keeps_grab_after_dropdown(void) {
     popover.contentViewController = controller;
     popover.behavior = NSPopoverBehaviorTransient;
     [popover showRelativeToRect:NSZeroRect ofView:view preferredEdge:NSRectEdgeMaxY];
-    pump_events(30);
+    PUMP_UNTIL(popover.shown);
 #if CR_GTK == 4
-    ASSERT_TRUE(pointer_grabbed());
+    PUMP_UNTIL(pointer_grabbed());
 #endif
 
     GtkWidget *dropdown = [popup _gtkWidget];
     _cr_gtk_test_popup_open(dropdown);
-    pump_events(30);
-    ASSERT_TRUE(_cr_gtk_test_popup_showing(dropdown));
+    PUMP_UNTIL(_cr_gtk_test_popup_showing(dropdown));
     _cr_gtk_test_popup_close(dropdown);
-    pump_events(30);
-    ASSERT_TRUE(!_cr_gtk_test_popup_showing(dropdown));
+    PUMP_UNTIL(!_cr_gtk_test_popup_showing(dropdown));
 
     /* without the grab, clicks outside no longer close the popover. GTK 3: the modal popover is a widget grab, not a
        grab of the seat's pointer, so the same is seen by a click outside: it must still close the popover once the
        menu is gone (the menu must also have released its own pointer grab) */
 #if CR_GTK == 4
-    ASSERT_TRUE(pointer_grabbed());
+    PUMP_UNTIL(pointer_grabbed());
 #else
-    ASSERT_TRUE(!pointer_grabbed());
+    PUMP_UNTIL(!pointer_grabbed());
 #endif
     ASSERT_TRUE(popover.shown);
     ASSERT_TRUE(_cr_gtk_test_mapped(dropdown));
 #if CR_GTK == 3
     click_bottom_left_of(view);
-    ASSERT_TRUE(!popover.shown);
-    ASSERT_TRUE(!_cr_gtk_test_mapped(dropdown));
+    PUMP_UNTIL(!popover.shown);
+    PUMP_UNTIL(!_cr_gtk_test_mapped(dropdown));
     [popover showRelativeToRect:NSZeroRect ofView:view preferredEdge:NSRectEdgeMaxY];
-    pump_events(30);
-    ASSERT_TRUE(popover.shown);
+    PUMP_UNTIL(popover.shown);
 #endif
 
     [popover close];
-    pump_events(30);
-    ASSERT_TRUE(!popover.shown);
-    ASSERT_TRUE(!pointer_grabbed());
+    PUMP_UNTIL(!popover.shown);
+    PUMP_UNTIL(!pointer_grabbed());
 }
 
 @interface TestPopupTarget : NSObject
@@ -3344,7 +3367,19 @@ static PopoverFixture popover_fixture(NSPopoverBehavior behavior, NSRectEdge edg
     f.delegate = [TestPopoverDelegate new];
     f.popover.delegate = f.delegate;
     [f.popover showRelativeToRect:NSMakeRect(140, 60, 20, 20) ofView:f.view preferredEdge:edge];
-    pump_events(30);
+    pump_until_timeout(^BOOL { return f.popover.shown && _cr_gtk_test_mapped([f.content _gtkWidget]); }, 15000);
+    /* the popover is placed a frame or more after it is mapped: wait until its content stays where it is */
+    __block struct { double v[4]; } last = { { -1, -1, -1, -1 } };
+    __block int still = 0;
+    pump_until_timeout(^BOOL {
+        double now[4] = { 0, 0, 0, 0 };
+        if (!_cr_gtk_test_bounds([f.content _gtkWidget], [f.view _gtkWidget], &now[0], &now[1], &now[2], &now[3])) {
+            return NO;
+        }
+        still = memcmp(now, last.v, sizeof(now)) == 0 ? still + 1 : 0;
+        memcpy(last.v, now, sizeof(now));
+        return still >= 3;
+    }, 5000);
     return f;
 }
 
@@ -3436,20 +3471,18 @@ static void test_popover_transient_closes_on_outside_click_and_escape(void) {
     ASSERT_EQ(f.view.downs, 0);
 
     press_outside_popover(f);
-    ASSERT_TRUE(!f.popover.shown);
-    ASSERT_TRUE(!_cr_gtk_test_mapped(pop));
+    PUMP_UNTIL(!f.popover.shown);
+    PUMP_UNTIL(!_cr_gtk_test_mapped(pop));
     ASSERT_STR_EQ([[f.delegate joined] UTF8String], "willShow,didShow,willClose,didClose");
     ASSERT_EQ(f.view.downs, 0); /* the click closed the popover, it was not given to the view behind */
 
     /* Escape */
     [f.delegate.log removeAllObjects];
     [f.popover showRelativeToRect:NSMakeRect(140, 60, 20, 20) ofView:f.view preferredEdge:NSRectEdgeMaxY];
-    pump_events(30);
-    ASSERT_TRUE(f.popover.shown);
+    PUMP_UNTIL(f.popover.shown && _cr_gtk_test_mapped(pop));
     _cr_gtk_test_window_key(WIN_WIDGET(f.window), GDK_KEY_Escape, 9, 0);
-    pump_events(30);
-    ASSERT_TRUE(!f.popover.shown);
-    ASSERT_TRUE(!_cr_gtk_test_mapped(pop));
+    PUMP_UNTIL(!f.popover.shown);
+    PUMP_UNTIL(!_cr_gtk_test_mapped(pop));
     /* (the delegate is asked, as for performClose:; a click outside is the user's and not asked) */
     ASSERT_STR_EQ([[f.delegate joined] UTF8String], "willShow,didShow,should,willClose,didClose");
 
@@ -3457,22 +3490,22 @@ static void test_popover_transient_closes_on_outside_click_and_escape(void) {
     f.popover.behavior = NSPopoverBehaviorApplicationDefined;
     [f.delegate.log removeAllObjects];
     [f.popover showRelativeToRect:NSMakeRect(140, 60, 20, 20) ofView:f.view preferredEdge:NSRectEdgeMaxY];
-    pump_events(30);
+    PUMP_UNTIL(f.popover.shown && _cr_gtk_test_mapped(pop));
     press_outside_popover(f);
     ASSERT_TRUE(f.popover.shown);
     ASSERT_TRUE(_cr_gtk_test_mapped(pop));
-    ASSERT_EQ(f.view.downs, 1); /* an open popover which takes no grab leaves the click to the view */
+    PUMP_UNTIL(f.view.downs == 1); /* an open popover which takes no grab leaves the click to the view */
+    ASSERT_EQ(f.view.downs, 1);
     _cr_gtk_test_window_key(WIN_WIDGET(f.window), GDK_KEY_Escape, 9, 0);
     pump_events(30);
     ASSERT_TRUE(f.popover.shown);
     [f.popover close];
-    pump_events(30);
-    ASSERT_TRUE(!f.popover.shown);
+    PUMP_UNTIL(!f.popover.shown);
     ASSERT_STR_EQ([[f.delegate joined] UTF8String], "willShow,didShow,willClose,didClose");
 
     /* its views get the clicks once each (the popover has its own window, the toplevel's router must not repeat them) */
     [f.popover showRelativeToRect:NSMakeRect(140, 60, 20, 20) ofView:f.view preferredEdge:NSRectEdgeMaxY];
-    pump_events(30);
+    PUMP_UNTIL(f.popover.shown && _cr_gtk_test_mapped(pop));
     cw = [f.content _gtkWidget];
     int downs = f.content.downs;
     _cr_gtk_test_advance_time(2000);
@@ -3489,6 +3522,7 @@ static void test_popover_edge_and_flip(void) {
     PopoverFixture f = popover_fixture(NSPopoverBehaviorTransient, NSRectEdgeMaxY);
     double x, y, w, h;
     /* the view is 200 high, Y up: this rect is at y 120 to 140 from the top */
+    PUMP_UNTIL(({ double bx, by, bw, bh; popover_content_bounds(f, &bx, &by, &bw, &bh) && by + bh <= 120; }));
     ASSERT_TRUE(popover_content_bounds(f, &x, &y, &w, &h));
     ASSERT_TRUE(y + h <= 120); /* above it, the preferred edge MaxY of an unflipped view */
 
@@ -3502,10 +3536,22 @@ static void test_popover_edge_and_flip(void) {
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         [f.popover showRelativeToRect:cases[i].rect ofView:f.view preferredEdge:cases[i].edge];
-        pump_events(20);
-        ASSERT_TRUE(popover_content_bounds(f, &x, &y, &w, &h));
         double rx = cases[i].rect.origin.x, rw = cases[i].rect.size.width, rh = cases[i].rect.size.height;
         double ry = 200 - cases[i].rect.origin.y - rh;
+        size_t which = i;
+        /* placed where the case says (the popover moves a frame or more after the call) */
+        PUMP_UNTIL(({
+            double bx, by, bw, bh;
+            BOOL ok = popover_content_bounds(f, &bx, &by, &bw, &bh);
+            switch (which) {
+            case 0: ok = ok && by + bh <= ry; break;
+            case 1: case 2: ok = ok && by >= ry + rh; break;
+            case 3: ok = ok && bx + bw <= rx; break;
+            default: ok = ok && bx >= rx + rw; break;
+            }
+            ok && f.popover.shown;
+        }));
+        ASSERT_TRUE(popover_content_bounds(f, &x, &y, &w, &h));
         switch (i) {
         case 0: ASSERT_TRUE(y + h <= ry); break;
         case 1: ASSERT_TRUE(y >= ry + rh); break;
@@ -3675,15 +3721,14 @@ static void test_popover_for_a_window_which_is_not_shown_yet(void) {
     ASSERT_TRUE(!_cr_gtk_test_mapped(pop)); /* nothing to attach to on the screen */
 
     [window makeKeyAndOrderFront:nil];
-    pump_events(40);
-    ASSERT_TRUE(popover.shown);
-    ASSERT_TRUE(_cr_gtk_test_mapped(pop));
+    PUMP_UNTIL(popover.shown && _cr_gtk_test_mapped(pop));
+    pump_events(5);
     double x, y, w, h;
     ASSERT_TRUE(_cr_gtk_test_bounds([content _gtkWidget], [view _gtkWidget], &x, &y, &w, &h));
     ASSERT_TRUE(y + h <= 120 && x >= 0 && y >= 0 && x + w <= 300);
     /* it is transient once it is on screen */
     click_bottom_left_of(view);
-    ASSERT_TRUE(!popover.shown);
+    PUMP_UNTIL(!popover.shown);
     [window orderOut:nil];
 }
 
@@ -3695,8 +3740,10 @@ static void test_popover_follows_and_leaves_with_its_window(void) {
     ASSERT_TRUE(popover_content_bounds(f, &x, &y, &w, &h));
     double bottomBefore = y + h;
     [f.window setContentSize:NSMakeSize(300, 300)];
-    pump_events(60);
-    ASSERT_TRUE(f.popover.shown);
+    PUMP_UNTIL(f.popover.shown && _cr_gtk_height([f.view _gtkWidget]) == 300);
+    /* the popover follows the allocation of the view a frame or more later */
+    PUMP_UNTIL(({ double bx, by, bw, bh;
+                  popover_content_bounds(f, &bx, &by, &bw, &bh) && by + bh > bottomBefore + 50 && by + bh <= 220; }));
     ASSERT_EQ(_cr_gtk_height([f.view _gtkWidget]), 300);
     ASSERT_TRUE(popover_content_bounds(f, &x, &y, &w, &h));
     /* the rect is 60 from the bottom of the view: its top was at y 120 of 200, it is at 220 of 300 now */
@@ -3705,11 +3752,10 @@ static void test_popover_follows_and_leaves_with_its_window(void) {
 
     GtkWidget *pop = popover_widget(f);
     [f.window orderOut:nil];
-    pump_events(30);
-    ASSERT_TRUE(!f.popover.shown);
+    PUMP_UNTIL(!f.popover.shown);
     ASSERT_STR_EQ([[f.delegate joined] UTF8String], "willShow,didShow,willClose,didClose");
     [f.window makeKeyAndOrderFront:nil];
-    pump_events(30);
+    pump_events(30); /* (it must not come back: nothing to wait for, a late reappearance is the failure) */
     ASSERT_TRUE(!f.popover.shown);
     ASSERT_TRUE(!_cr_gtk_test_mapped(pop));
     [f.window orderOut:nil];
@@ -4007,4 +4053,29 @@ void run_appkit_tests(void) {
 #if CR_GTK == 3
     RUN_TEST(test_key_window_follows_the_window_focus);
 #endif
+}
+
+/* The visible toplevel windows of the process (test_harness.h): counted, described and hidden */
+int cr_test_hide_leftover_windows(char *report, size_t size) {
+    int count = 0;
+    size_t used = 0;
+    report[0] = 0;
+    GList *toplevels = _cr_gtk_toplevels();
+    for (GList *l = toplevels; l; l = l->next) {
+        GtkWidget *w = l->data;
+        /* the windows of NSWindows only: GTK has windows of its own (drag icons, grab windows) which stay */
+        if (!GTK_IS_WINDOW(w) || !gtk_widget_get_visible(w) || !g_object_get_data(G_OBJECT(w), "cr-nswindow")) {
+            continue;
+        }
+        const char *title = gtk_window_get_title(GTK_WINDOW(w));
+        int n = snprintf(report + used, size - used, "%s%s '%s'", count ? "; " : "", G_OBJECT_TYPE_NAME(w),
+                         title ? title : "");
+        if (n > 0 && (size_t)n < size - used) {
+            used += (size_t)n;
+        }
+        count++;
+        gtk_widget_set_visible(w, FALSE);
+    }
+    _cr_gtk_toplevels_free(toplevels);
+    return count;
 }

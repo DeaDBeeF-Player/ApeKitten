@@ -1053,7 +1053,7 @@ static inline BOOL _cr_value_equal(id a, id b) {
     return a == b || (a && b && [a isEqual:b]);
 }
 
-/* The same keys with equal values (-isEqual: of this NSDictionary compares the object only) */
+/* The same keys with equal values (either may be nil: nil equals nil) */
 static BOOL _cr_attrs_equal(NSDictionary *a, NSDictionary *b) {
     if (a == b) return YES;
     if (!a || !b || [a count] != [b count]) return NO;

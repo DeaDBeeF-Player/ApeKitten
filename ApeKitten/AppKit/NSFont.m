@@ -126,10 +126,6 @@ NSFont *_CRFontWithFamilyTraits(NSString *family, CGFloat size, NSUInteger trait
     return f;
 }
 
-NSFont *_CRFontWithFamily(NSString *family, CGFloat size, BOOL bold) {
-    return _CRFontWithFamilyTraits(family, size, bold ? CRFontTraitBold : CRFontTraitsRegular);
-}
-
 /* The same family (the system font stays the system font) and size, with other traits */
 static NSFont *_cr_font_with_traits(NSFont *font, CRFontTraits traits) {
     if (font->_traits == traits) return font;

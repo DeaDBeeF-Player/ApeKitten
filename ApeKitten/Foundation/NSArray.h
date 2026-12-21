@@ -37,6 +37,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSArray<ObjectType> *)arrayByAddingObject:(ObjectType)anObject;
 - (void)enumerateObjectsUsingBlock:(void (^)(ObjectType obj, NSUInteger idx, BOOL *stop))block;
 - (NSString *)componentsJoinedByString:(NSString *)separator;
+- (BOOL)isEqualToArray:(NSArray<ObjectType> *)otherArray;
 - (NSMutableArray *)mutableCopy;
 
 @end

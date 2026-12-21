@@ -99,7 +99,14 @@ Test targets:
   sets up what it needs, so that `--suite=X` and `--only=Y` give the result of the full run. For the colour tests
   `render_prepare_colours()` and `render_make_key(window)` (`tests/render_view.h`) do that; a test waits for its
   result (`pump_events_until`, `pump_until`) and does not count iterations of the main loop, since the three suites run
-  in parallel on a loaded machine.
+  in parallel on a loaded machine. In `tests/test_appkit.m` `PUMP_UNTIL(condition)` does that (up to 15 s, then the
+  test fails with the condition as the message): use it for popovers, grabs, size allocation and anything else GTK
+  settles a frame or more later, and wait for the condition the test asserts, not for the first one that is close.
+- Every test runs in an autorelease pool of its own (`RUN_TEST`), and the program checks after each test, and after each
+  suite, that no window is left visible (GTK: the visible windows of `NSWindow`s; Windows: `EnumWindows` of the
+  process). A test which leaves one fails with `left N visible window(s)`, with the windows named (the harness hides
+  them, so the next test does not meet them). Close what a test shows (`orderOut:`/`close`), and let the objects of a
+  window go (no static or global reference to an `NSWindow`).
 
 ```sh
 DISPLAY=:99 make test                   # everything on GTK3; or without DISPLAY: it runs under xvfb-run -a
@@ -252,6 +259,7 @@ With the application's sources present at `/tmp/app` inside `apekitten-dev` (set
   - `tests/test_arc.m` — Scope dealloc, `.cxx_destruct`, `@autoreleasepool`, zeroing `__weak`, property reassignment
   - `tests/test_dispatch.m` — `dispatch_once`, serial/global queues, semaphores, `dispatch_main_queue` on GLib, `dispatch_after`, block cancel
   - `tests/test_foundation.m` — `NSObject`, tiny/constant/UTF-16/heap `NSString`, collections, `NSIndexSet`, notifications, JSON, undo, `NSKeyedArchiver`, `NSUserDefaults` disk persistence, extras/geometry, KVC/KVO
+  - `tests/test_foundation_copy.m` — suite `foundationcopy` (Windows `foundation_copy`): `copy`/`mutableCopy` and `isEqual:`/`hash` of the collections, data, URLs, strings and attributed strings as Foundation does them (probed on macOS), and constant strings with characters beyond ASCII
   - `tests/test_string_utf16.m` — suite `string16`: `NSString` lengths, indices, ranges, `NSMutableString` edits and `NSScanner` locations in UTF-16 units (values from Apple's Foundation), sanitized UTF-8, UTF-16 encodings, long-string loops, threads sharing one string
   - `tests/test_appkit.m` — (widget tests, run on both backends through `tests/gtk_test_helpers.h`) `NSApplication`, `NSAlert`, `NSWindow`, `NSStackView`, `NSSlider`, Cairo drawing, Auto Layout, `NSURLSession`, `NSImageView`, pasteboard, menus, toolbars, fonts, tables, panels, events/DnD, `CoreGraphics`
   - `tests/test_metal.m` — `simd` types, `MTLCreateSystemDefaultDevice() == nil`, `CALayer`/`CAMetalLayer`

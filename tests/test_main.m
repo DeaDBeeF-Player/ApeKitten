@@ -48,6 +48,14 @@ int g_tests_skipped = 0;
 int g_current_test_skipped = 0;
 int g_tests_expected_failed = 0;
 int g_tests_unexpected_passed = 0;
+int g_tests_leaked_windows = 0;
+
+#if !CR_TEST_APPKIT
+int cr_test_hide_leftover_windows(char *report, size_t size) {
+    (void)report; (void)size;
+    return 0;
+}
+#endif
 
 /* The expectation list (GTK3 only): one test per line, "name  item  reason", '#' starts a comment. The item is the
    plan item (6.x) that makes the test pass. A listed test which fails is an expected failure; one which passes is
@@ -118,6 +126,7 @@ extern void run_arc_tests(void);
 extern void run_msgsendsuper_tests(void);
 extern void run_dispatch_tests(void);
 extern void run_foundation_tests(void);
+extern void run_foundation_copy_tests(void);
 extern void run_url_session_tests(void);
 extern void run_metal_tests(void);
 extern void run_menu_title_tests(void);
@@ -213,6 +222,7 @@ static const TestSuite g_suites[] = {
     { "msgsendsuper", 1, run_msgsendsuper_tests },
     { "dispatch", 1, run_dispatch_tests },
     { "foundation", 1, run_foundation_tests },
+    { "foundationcopy", 1, run_foundation_copy_tests },
     { "urlsession", 1, run_url_session_tests },
 #if CR_TEST_APPKIT
     { "appkit", 0, run_appkit_tests },
@@ -395,6 +405,7 @@ int main(int argc, const char *argv[]) {
         for (size_t i = 0; i < SUITE_COUNT; i++) {
             if (suite_selected(&g_suites[i], suites)) {
                 g_suites[i].run();
+                cr_test_check_leftover_windows(g_suites[i].name);
                 appkitRan |= strcmp(g_suites[i].name, "appkit") == 0;
             }
         }
@@ -429,6 +440,9 @@ int main(int argc, const char *argv[]) {
         if (staleEntries > 0) {
             printf("Stale list entries (counted as failed): %d\n", staleEntries);
         }
+    }
+    if (g_tests_leaked_windows > 0) {
+        printf("Windows left visible by suites (counted as failures): %d\n", g_tests_leaked_windows);
     }
     if (g_tests_skipped > 0) {
         printf("Skipped on this backend: %d\n", g_tests_skipped);

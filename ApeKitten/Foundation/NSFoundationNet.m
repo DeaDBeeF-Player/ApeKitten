@@ -142,6 +142,32 @@
     return _length;
 }
 
+- (BOOL)isEqualToData:(NSData *)other {
+    if (self == other) return YES;
+    if (!other || _length != other->_length) return NO;
+    return _length == 0 || memcmp(_bytes, other->_bytes, _length) == 0;
+}
+
+/* As in Foundation: the same bytes are equal data; the hash comes from the bytes */
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[NSData class]]) return NO;
+    return [self isEqualToData:object];
+}
+
+- (NSUInteger)hash {
+    uint64_t h = 1469598103934665603ULL; /* FNV-1a */
+    for (NSUInteger i = 0; i < _length; i++) {
+        h = (h ^ ((const unsigned char *)_bytes)[i]) * 1099511628211ULL;
+    }
+    return (NSUInteger)h;
+}
+
+/* The data cannot change: it is its own copy */
+- (id)copy {
+    return self;
+}
+
 @end
 
 /* --- NSError --- */
@@ -451,6 +477,17 @@ static NSString *_cr_file_url_path(NSString *host, NSString *path) {
 
 - (NSURL *)URLByAppendingPathComponent:(NSString *)pathComponent isDirectory:(BOOL)isDirectory {
     return [self _URLByAppendingPathComponent:pathComponent directory:isDirectory ? 1 : 0];
+}
+
+/* As in Foundation: URLs with the same address are equal */
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[NSURL class]]) return NO;
+    return [_absoluteString isEqualToString:((NSURL *)object)->_absoluteString];
+}
+
+- (NSUInteger)hash {
+    return [_absoluteString hash];
 }
 
 @end

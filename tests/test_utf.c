@@ -24,6 +24,8 @@ int g_tests_run, g_tests_failed, g_current_test_failed, g_tests_skipped, g_curre
 int g_tests_expected_failed, g_tests_unexpected_passed;
 const char *g_tests_only = NULL;
 int cr_test_expects_failure(const char *name) { (void)name; return 0; }
+int g_tests_leaked_windows;
+int cr_test_hide_leftover_windows(char *report, size_t size) { (void)report; (void)size; return 0; }
 #endif
 
 static long g_utf_checks; /* comparisons made by the exhaustive and fuzz tests */

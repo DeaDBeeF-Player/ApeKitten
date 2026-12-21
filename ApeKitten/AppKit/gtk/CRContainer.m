@@ -257,10 +257,6 @@ void _crb_tab_view_remove(CRViewPeer peer, NSInteger index) {
     gtk_notebook_remove_page(GTK_NOTEBOOK(peer), (gint)index);
 }
 
-NSInteger _crb_tab_view_selected(CRViewPeer peer) {
-    return gtk_notebook_get_current_page(GTK_NOTEBOOK(peer));
-}
-
 void _crb_tab_view_select(CRViewPeer peer, NSInteger index) {
     gtk_notebook_set_current_page(GTK_NOTEBOOK(peer), (gint)index);
 }

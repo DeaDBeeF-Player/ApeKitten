@@ -198,6 +198,42 @@ static void test_function_key_items_map_to_function_keys(void) {
     ASSERT_EQ(f, 0);
 }
 
+/* A key equivalent written as a literal with the private use character of a function key (N194): it maps like the one
+   made with "%C", and is the same string as the character of the event */
+static void test_literal_function_key_equivalents_map_to_function_keys(void) {
+    id target = [MenuShortcutsTarget new];
+    CRKey k; NSEventModifierFlags f;
+    NSString *literal = @"\uF728";
+    ASSERT_EQ(literal.length, 1);
+    ASSERT_EQ([literal characterAtIndex:0], NSDeleteFunctionKey);
+    unichar deleteKey = NSDeleteFunctionKey;
+    NSString *made = [NSString stringWithCharacters:&deleteKey length:1];
+    ASSERT_TRUE([literal isEqualToString:made]);
+    ASSERT_TRUE([made isEqualToString:literal]);
+    ASSERT_TRUE([literal isEqual:made]);
+    ASSERT_EQ([literal hash], [made hash]);
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@"Delete" action:@selector(anAction:) keyEquivalent:@"\uF728"];
+    item.target = target;
+    item.keyEquivalentModifierMask = 0; /* (the default one is Command) */
+    ASSERT_EQ(item.keyEquivalent.length, 1);
+    ASSERT_TRUE(_CRMenuItemKey(item, &k, &f));
+    ASSERT_EQ(k, CRKeyDelete);
+    ASSERT_EQ(f, 0);
+    struct { NSString *key; CRKey expected; } cases[] = {
+        { @"\uF700", CRKeyUp }, { @"\uF701", CRKeyDown }, { @"\uF702", CRKeyLeft }, { @"\uF703", CRKeyRight },
+        { @"\uF729", CRKeyHome }, { @"\uF72B", CRKeyEnd }, { @"\uF72C", CRKeyPageUp }, { @"\uF72D", CRKeyPageDown },
+        { @"\uF704", CRKeyF1 }, { @"\uF70F", CRKeyF1 + 11 },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        NSMenuItem *other = [[NSMenuItem alloc] initWithTitle:@"x" action:@selector(anAction:) keyEquivalent:cases[i].key];
+        other.target = target;
+        other.keyEquivalentModifierMask = 0;
+        ASSERT_TRUE(_CRMenuItemKey(other, &k, &f));
+        ASSERT_EQ(k, cases[i].expected);
+        ASSERT_EQ(f, 0);
+    }
+}
+
 /* --- A main menu without an application menu (Linux, Windows) --- */
 
 static void add_separator(NSMenu *menu) { [menu addItem:NSMenuItem.separatorItem]; }
@@ -444,6 +480,7 @@ void run_menu_shortcuts_tests(void) {
     RUN_TEST(test_main_menu_has_no_application_menu_and_no_odd_separators);
     RUN_TEST(test_quit_and_preferences_keys_are_unique);
     RUN_TEST(test_function_key_items_map_to_function_keys);
+    RUN_TEST(test_literal_function_key_equivalents_map_to_function_keys);
     RUN_TEST(test_function_key_items_show_their_names);
     RUN_TEST(test_moved_items_show_their_shortcuts_in_the_menu_bar);
     RUN_TEST(test_format_c_makes_the_function_key_character);
@@ -601,6 +638,7 @@ void run_menu_shortcuts_tests(void) {
     RUN_TEST(test_main_menu_has_no_application_menu_and_no_odd_separators);
     RUN_TEST(test_quit_and_preferences_keys_are_unique);
     RUN_TEST(test_function_key_items_map_to_function_keys);
+    RUN_TEST(test_literal_function_key_equivalents_map_to_function_keys);
     RUN_TEST(test_function_key_items_show_their_names);
     RUN_TEST(test_moved_items_show_their_shortcuts_in_the_menu_bar);
     RUN_TEST(test_format_c_makes_the_function_key_character);

@@ -50,6 +50,7 @@ extern NSRunLoopMode const NSRunLoopCommonModes NS_SWIFT_NAME(common);
 - (instancetype)initWithArray:(NSArray<ObjectType> *)array;
 - (BOOL)containsObject:(ObjectType)anObject;
 - (nullable ObjectType)anyObject;
+- (BOOL)isEqualToSet:(NSSet<ObjectType> *)otherSet;
 @end
 
 @interface NSMutableSet<ObjectType> : NSSet<ObjectType>
@@ -67,6 +68,7 @@ extern NSRunLoopMode const NSRunLoopCommonModes NS_SWIFT_NAME(common);
 - (BOOL)containsObject:(ObjectType)object;
 - (ObjectType)objectAtIndex:(NSUInteger)idx;
 - (NSUInteger)indexOfObject:(ObjectType)object;
+- (BOOL)isEqualToOrderedSet:(NSOrderedSet<ObjectType> *)other;
 @end
 
 @interface NSEnumerator<__covariant ObjectType> : NSObject <NSFastEnumeration>

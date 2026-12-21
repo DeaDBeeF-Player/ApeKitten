@@ -566,11 +566,6 @@ static NSString *_cr_cell_value_string(id val) {
     [self _updateEmphasis];
 }
 
-/* The focus moved into or out of a cell of the table: the selection looks the same as with the table's own focus */
-- (void)_windowFocusMayHaveChanged {
-    [self _updateEmphasis];
-}
-
 /* --- Scrolling and size --- */
 
 - (void)_scrolled:(NSNotification *)notification {

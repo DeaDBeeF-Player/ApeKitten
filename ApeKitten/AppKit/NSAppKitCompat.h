@@ -271,7 +271,9 @@ enum {
     NSDownArrowFunctionKey  = 0xF701,
     NSLeftArrowFunctionKey  = 0xF702,
     NSRightArrowFunctionKey = 0xF703,
-    NSHomeFunctionKey       = 0xF729,
+    NSInsertFunctionKey     = 0xF727,
+    NSDeleteFunctionKey     = 0xF728,
+    NSHomeFunctionKey      = 0xF729,
     NSEndFunctionKey        = 0xF72B,
     NSPageUpFunctionKey     = 0xF72C,
     NSPageDownFunctionKey   = 0xF72D

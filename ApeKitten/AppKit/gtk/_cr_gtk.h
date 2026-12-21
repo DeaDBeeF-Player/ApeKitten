@@ -202,78 +202,7 @@ static inline GtkWidget *_cr_gtk_next_sibling(GtkWidget *w) {
 #endif
 }
 
-/* An overlay: the main child, which gives it its size, and a child over it, which does not count */
-static inline void _cr_gtk_overlay_set_main(GtkWidget *overlay, GtkWidget *child) {
-#if CR_GTK == 3
-    gtk_container_add(GTK_CONTAINER(overlay), child);
-    _cr_gtk_show_new(child);
-#else
-    gtk_overlay_set_child(GTK_OVERLAY(overlay), child);
-#endif
-}
-
-static inline void _cr_gtk_overlay_add(GtkWidget *overlay, GtkWidget *child) {
-    gtk_overlay_add_overlay(GTK_OVERLAY(overlay), child);
-#if CR_GTK == 3
-    _cr_gtk_show_new(child);
-#endif
-}
-
-static inline GtkWidget *_cr_gtk_overlay_main(GtkWidget *overlay) {
-#if CR_GTK == 3
-    return gtk_bin_get_child(GTK_BIN(overlay));
-#else
-    return gtk_overlay_get_child(GTK_OVERLAY(overlay));
-#endif
-}
-
-/* Calls func with the box and the width it is given, whenever that changes. GTK 4 has no signal for it: a drawing area
-   of no height at the end of the (vertical) box tells. */
-typedef void (*CRGtkWidthFunc)(GtkWidget *box, int width);
-
-#if CR_GTK == 3
-static inline void _cr_gtk_width_cb(GtkWidget *box, GdkRectangle *allocation, gpointer func) {
-    (*(CRGtkWidthFunc *)func)(box, allocation->width);
-}
-#else
-static inline void _cr_gtk_width_cb(GtkDrawingArea *area, int width, int height, gpointer func) {
-    (void)height;
-    (*(CRGtkWidthFunc *)func)(gtk_widget_get_parent(GTK_WIDGET(area)), width);
-}
-#endif
-
-/* func is a pointer to storage which lives as long as the box */
-static inline void _cr_gtk_watch_width(GtkWidget *box, const CRGtkWidthFunc *func) {
-#if CR_GTK == 3
-    g_signal_connect(box, "size-allocate", G_CALLBACK(_cr_gtk_width_cb), (gpointer)func);
-#else
-    GtkWidget *area = gtk_drawing_area_new();
-    gtk_widget_set_hexpand(area, TRUE);
-    gtk_widget_set_can_target(area, FALSE);
-    g_signal_connect(area, "resize", G_CALLBACK(_cr_gtk_width_cb), (gpointer)func);
-    gtk_box_append(GTK_BOX(box), area);
-#endif
-}
-
-/* The rows of a GtkListBox: the child of a row is the widget the program added. GTK 3 puts a widget which is not a
-   row in a row of its own, as GTK 4 does, and shows it. _cr_gtk_list_remove takes the row or its child. */
-static inline void _cr_gtk_list_append(GtkWidget *list, GtkWidget *child) {
-#if CR_GTK == 3
-    gtk_container_add(GTK_CONTAINER(list), child);
-    _cr_gtk_show_new(child);
-#else
-    gtk_list_box_append(GTK_LIST_BOX(list), child);
-#endif
-}
-
-static inline void _cr_gtk_list_remove(GtkWidget *list, GtkWidget *child) {
-#if CR_GTK == 3
-    gtk_container_remove(GTK_CONTAINER(list), child);
-#else
-    gtk_list_box_remove(GTK_LIST_BOX(list), child);
-#endif
-}
-
+/* The rows of a GtkListBox: the child of a row is the widget the program added */
 static inline GtkWidget *_cr_gtk_list_row_child(GtkListBoxRow *row) {
 #if CR_GTK == 3
     return gtk_bin_get_child(GTK_BIN(row));
@@ -728,34 +657,6 @@ static inline GtkGesture *_cr_gtk_add_click(GtkWidget *w, guint button, GtkPropa
     return g;
 }
 
-/* Draws a widget (as it looks now) into cr with its top left at the origin of cr. GTK 4 has no such call: FALSE. */
-static inline gboolean _cr_gtk_widget_draw(GtkWidget *w, cairo_t *cr) {
-#if CR_GTK == 3
-    gtk_widget_draw(w, cr);
-    return TRUE;
-#else
-    (void)w; (void)cr;
-    return FALSE;
-#endif
-}
-
-/* A drag gesture for one button (0: any); signals drag-begin (start x, y) and drag-update (offset x, y) in the
-   coordinates of the widget */
-static inline GtkGesture *_cr_gtk_add_drag(GtkWidget *w, guint button, GtkPropagationPhase phase) {
-#if CR_GTK == 3
-    GtkGesture *g = gtk_gesture_drag_new(w);
-    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(g), button);
-    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(g), phase);
-    _cr_gtk_keep_controller(w, g);
-#else
-    GtkGesture *g = gtk_gesture_drag_new();
-    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(g), button);
-    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(g), phase);
-    gtk_widget_add_controller(w, GTK_EVENT_CONTROLLER(g));
-#endif
-    return g;
-}
-
 /* A scroll controller; signal scroll (dx, dy). On GTK 3 a capture phase controller only works on a toplevel (the input
    router of the window, gtk3/CRInput.m, is the one there), and it uses the event up: what no view took is passed on
    again to the widgets by the router. */
@@ -793,18 +694,6 @@ static inline void _cr_gtk_disconnect_controllers(GtkWidget *w, gpointer data) {
         }
         g_object_unref(ctrls);
     }
-#endif
-}
-
-/* The modifier keys and buttons of the event a controller is handling (GTK 3: of the event being dispatched) */
-static inline GdkModifierType _cr_gtk_current_state(GtkEventController *controller) {
-#if CR_GTK == 3
-    (void)controller;
-    GdkModifierType state = (GdkModifierType)0;
-    gtk_get_current_event_state(&state);
-    return state;
-#else
-    return gtk_event_controller_get_current_event_state(controller);
 #endif
 }
 
@@ -897,15 +786,6 @@ static inline GtkWidget *_cr_gtk_image_new_from_bgra(GBytes *bytes, int width, i
 #endif
 }
 
-/* A button which shows an icon of the theme */
-static inline GtkWidget *_cr_gtk_icon_button_new(const char *name) {
-#if CR_GTK == 3
-    return gtk_button_new_from_icon_name(name, GTK_ICON_SIZE_BUTTON);
-#else
-    return gtk_button_new_from_icon_name(name);
-#endif
-}
-
 /* Wrapping on or off; mode is how a line breaks (GTK 4 set_wrap + set_wrap_mode, GTK 3 set_line_wrap(_mode)) */
 static inline void _cr_gtk_label_set_wrap(GtkWidget *label, gboolean wrap, PangoWrapMode mode) {
 #if CR_GTK == 3
@@ -942,15 +822,6 @@ static inline void _cr_gtk_button_set_framed(GtkWidget *button, gboolean framed)
     gtk_button_set_relief(GTK_BUTTON(button), framed ? GTK_RELIEF_NORMAL : GTK_RELIEF_NONE);
 #else
     gtk_button_set_has_frame(GTK_BUTTON(button), framed);
-#endif
-}
-
-/* The button shows only the icon of the theme (GTK 3: as its single child, replacing the label) */
-static inline void _cr_gtk_button_set_icon_name(GtkWidget *button, const char *icon_name) {
-#if CR_GTK == 3
-    _cr_gtk_set_child(button, gtk_image_new_from_icon_name(icon_name, GTK_ICON_SIZE_BUTTON));
-#else
-    gtk_button_set_icon_name(GTK_BUTTON(button), icon_name);
 #endif
 }
 
@@ -1160,19 +1031,6 @@ static inline void _cr_gtk_set_clip_to_allocation(GtkWidget *w) {
     (void)w;
 #else
     gtk_widget_set_overflow(w, GTK_OVERFLOW_HIDDEN);
-#endif
-}
-
-/* Puts text on the clipboard of the default display */
-static inline void _cr_gtk_clipboard_set_text(const char *text) {
-    GdkDisplay *disp = gdk_display_get_default();
-    if (!disp) return;
-#if CR_GTK == 3
-    GtkClipboard *clip = gtk_clipboard_get_default(disp);
-    if (clip) gtk_clipboard_set_text(clip, text, -1);
-#else
-    GdkClipboard *clip = gdk_display_get_clipboard(disp);
-    if (clip) gdk_clipboard_set_text(clip, text);
 #endif
 }
 

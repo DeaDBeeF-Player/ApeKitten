@@ -753,21 +753,11 @@ static void _cr_tell_background_style(NSView *view, NSBackgroundStyle style) {
     [self _updateRows];
 }
 
-/* The rows came or went: the data source has the new count, the selection moves with the rows */
-- (void)_rowsChangedFrom:(NSInteger)index delta:(NSInteger)delta {
+/* The rows came or went (the caller has moved the selection with them): the data source has the new count */
+- (void)_rowsChanged {
     [self _flushReload];
     if (!_loaded) return;
     NSIndexSet *before = [_selected copy];
-    if (delta != 0) {
-        NSMutableIndexSet *moved = [NSMutableIndexSet indexSet];
-        for (NSUInteger i = before.firstIndex; i != (NSUInteger)NSNotFound; i = [before indexGreaterThanIndex:i]) {
-            if ((NSInteger)i < index) [moved addIndex:i];
-            else if (delta > 0) [moved addIndex:i + (NSUInteger)delta];
-            else if ((NSInteger)i >= index - delta) [moved addIndex:i - (NSUInteger)(-delta)];
-        }
-        [_selected removeAllIndexes];
-        [_selected addIndexes:moved];
-    }
     NSInteger count = [_dataSource respondsToSelector:@selector(numberOfRowsInTableView:)]
         ? MAX([_dataSource numberOfRowsInTableView:self], 0) : 0;
     _rowCount = count;
@@ -792,11 +782,9 @@ static void _cr_tell_background_style(NSView *view, NSBackgroundStyle style) {
         }
         [shifted addIndex:at];
     }
-    NSIndexSet *before = [_selected copy];
     [_selected removeAllIndexes];
     [_selected addIndexes:shifted];
-    [self _rowsChangedFrom:0 delta:0];
-    if (![before isEqualToIndexSet:_selected]) { /* (the selection moved with its rows: no change for the program) */ }
+    [self _rowsChanged];
 }
 
 - (void)removeRowsAtIndexes:(NSIndexSet *)indexes withAnimation:(NSUInteger)animationOptions {
@@ -811,7 +799,7 @@ static void _cr_tell_background_style(NSView *view, NSBackgroundStyle style) {
     }
     [_selected removeAllIndexes];
     [_selected addIndexes:kept];
-    [self _rowsChangedFrom:0 delta:0];
+    [self _rowsChanged];
 }
 
 - (void)moveRowAtIndex:(NSInteger)oldIndex toIndex:(NSInteger)newIndex {
@@ -830,7 +818,7 @@ static void _cr_tell_background_style(NSView *view, NSBackgroundStyle style) {
     }
     [_selected removeAllIndexes];
     [_selected addIndexes:moved];
-    [self _rowsChangedFrom:0 delta:0];
+    [self _rowsChanged];
 }
 
 /* --- Selection (the plain list) --- */

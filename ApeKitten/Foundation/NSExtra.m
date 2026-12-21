@@ -66,6 +66,34 @@ NSRunLoopMode const NSRunLoopCommonModes = @"NSRunLoopCommonModes";
 - (BOOL)containsObject:(id)anObject { return anObject && [_storage containsObject:anObject]; }
 - (id)anyObject { return _storage.count > 0 ? _storage[0] : nil; }
 
+- (BOOL)isEqualToSet:(NSSet *)other {
+    if (self == other) return YES;
+    if (!other || _storage.count != other->_storage.count) return NO;
+    for (id object in _storage) {
+        if (![other containsObject:object]) return NO;
+    }
+    return YES;
+}
+
+/* As in Foundation: sets with equal members are equal, mutable or not, and the hash is the count */
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[NSSet class]]) return NO;
+    return [self isEqualToSet:object];
+}
+
+- (NSUInteger)hash { return _storage.count; }
+
+/* An immutable set is its own copy, of a mutable one the copy is an immutable snapshot */
+- (id)copy {
+    if (![self isKindOfClass:[NSMutableSet class]]) return self;
+    return [NSSet setWithArray:_storage];
+}
+
+- (id)mutableCopy {
+    return [NSMutableSet setWithArray:_storage];
+}
+
 - (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state
                                   objects:(id __unsafe_unretained [])buffer
                                     count:(NSUInteger)len {
@@ -125,6 +153,23 @@ NSRunLoopMode const NSRunLoopCommonModes = @"NSRunLoopCommonModes";
 - (BOOL)containsObject:(id)object { return object && [_storage containsObject:object]; }
 - (id)objectAtIndex:(NSUInteger)idx { return [_storage objectAtIndex:idx]; }
 - (NSUInteger)indexOfObject:(id)object { return [_storage indexOfObject:object]; }
+
+- (BOOL)isEqualToOrderedSet:(NSOrderedSet *)other {
+    if (self == other) return YES;
+    return other && [_storage isEqualToArray:other->_storage];
+}
+
+/* As in Foundation: the same members in the same order are equal; the hash is the count */
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[NSOrderedSet class]]) return NO;
+    return [self isEqualToOrderedSet:object];
+}
+
+- (NSUInteger)hash { return _storage.count; }
+
+/* There is no mutable ordered set: the set is its own copy */
+- (id)copy { return self; }
 
 - (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state
                                   objects:(id __unsafe_unretained [])buffer

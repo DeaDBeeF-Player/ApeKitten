@@ -25,6 +25,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (nullable instancetype)dataWithContentsOfURL:(NSURL *)url;
 + (nullable instancetype)dataWithContentsOfURL:(NSURL *)url options:(NSUInteger)readOptionsMask error:(NSError **)errorPtr;
 - (instancetype)initWithBytes:(nullable const void *)bytes length:(NSUInteger)length;
+- (BOOL)isEqualToData:(NSData *)other;
 - (BOOL)writeToFile:(NSString *)path atomically:(BOOL)useAuxiliaryFile;
 - (BOOL)writeToURL:(NSURL *)url options:(NSUInteger)writeOptionsMask error:(NSError **)errorPtr;
 
