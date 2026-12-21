@@ -165,6 +165,99 @@ static void test_plain_letters_do_not_run_items_while_typing(void) {
     pump(3);
 }
 
+/* A player's menu: Previous, Play, Pause, Stop, Next, Random on z x c v b n and Delete on Backspace, all with no
+   modifier, and Copy on Command+C. Typing in a text field or a text view reaches the field: no item runs, not for a
+   letter, not for Backspace or Delete, not for Shift and a letter. With a first responder which takes no text the
+   items run. Command+C stays the field's own copy; another Command key still runs its item. */
+static void test_plain_key_items_stay_out_of_text_inputs(void) {
+    [NSApplication sharedApplication];
+    EditKeyTarget *target = [EditKeyTarget new];
+    NSMenu *mainMenu = [[NSMenu alloc] initWithTitle:@"MainMenu"];
+    NSMenuItem *root = [[NSMenuItem alloc] initWithTitle:@"Playback" action:NULL keyEquivalent:@""];
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Playback"];
+    NSString *letters = @"zxcvbn";
+    for (NSUInteger i = 0; i < letters.length; i++) {
+        NSMenuItem *item = [menu addItemWithTitle:[NSString stringWithFormat:@"Item %c", (char)[letters characterAtIndex:i]]
+                                           action:@selector(fire:)
+                                    keyEquivalent:[letters substringWithRange:NSMakeRange(i, 1)]];
+        item.keyEquivalentModifierMask = 0;
+        item.target = target;
+    }
+    NSMenuItem *del = [menu addItemWithTitle:@"Delete" action:@selector(fire:) keyEquivalent:@"\b"];
+    del.keyEquivalentModifierMask = 0;
+    del.target = target;
+    NSMenuItem *copyItem = [menu addItemWithTitle:@"Copy Item" action:@selector(fire:) keyEquivalent:@"k"];
+    copyItem.target = target;
+    root.submenu = menu;
+    [mainMenu addItem:root];
+    NSApp.mainMenu = mainMenu;
+
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 320, 200)];
+    NSTextField *field = [NSTextField textFieldWithString:@"abc"];
+    field.frame = NSMakeRect(10, 150, 200, 24);
+    NSTextView *text = [[NSTextView alloc] initWithFrame:NSMakeRect(10, 60, 200, 60)];
+    text.string = @"abc def";
+    EditFocusView *plain = [[EditFocusView alloc] initWithFrame:NSMakeRect(220, 10, 80, 40)];
+    [content addSubview:field];
+    [content addSubview:text];
+    [content addSubview:plain];
+    NSWindow *window = edit_window(content);
+    GtkWidget *win = [window _gtkWindowWidget];
+
+    static const struct { guint keyval; guint keycode; } plainKeys[] = {
+        { GDK_KEY_z, 52 }, { GDK_KEY_x, 53 }, { GDK_KEY_c, 54 }, { GDK_KEY_v, 55 }, { GDK_KEY_b, 56 },
+        { GDK_KEY_n, 57 }, { GDK_KEY_BackSpace, 22 }, { GDK_KEY_Delete, 119 }, { GDK_KEY_space, 65 },
+    };
+    NSArray<NSResponder *> *inputs = @[ field, text ];
+    for (NSResponder *input in inputs) {
+        ASSERT_TRUE([window makeFirstResponder:input]);
+        pump(5);
+        ASSERT_TRUE(window.firstResponder == input);
+        for (size_t i = 0; i < sizeof(plainKeys) / sizeof(plainKeys[0]); i++) {
+            ASSERT_TRUE(!_cr_gtk_test_window_key(win, plainKeys[i].keyval, plainKeys[i].keycode, 0));
+            ASSERT_TRUE(!_cr_gtk_test_window_key(win, plainKeys[i].keyval, plainKeys[i].keycode, GDK_SHIFT_MASK));
+        }
+        ASSERT_EQ(target.count, 0);
+        /* the modified key which is no editing key of the field runs its item, Copy is the field's */
+        ASSERT_TRUE(!_cr_gtk_test_window_key(win, GDK_KEY_c, 54, GDK_CONTROL_MASK));
+        ASSERT_EQ(target.count, 0);
+        ASSERT_TRUE(_cr_gtk_test_window_key(win, GDK_KEY_k, 45, GDK_CONTROL_MASK));
+        ASSERT_EQ(target.count, 1);
+        target.count = 0;
+    }
+
+#if CR_GTK == 3
+    /* the text itself: Delete removes the selection of the field, no item runs (GTK 4 has the key in the text
+       widget's own controller, which the test helper does not reach) */
+    ASSERT_TRUE([window makeFirstResponder:field]);
+    field.stringValue = @"abc"; /* (the keys above may have typed into it) */
+    pump(5);
+    select_region(field, 0, 3);
+    _cr_gtk_test_window_key(win, GDK_KEY_Delete, 119, 0);
+    ASSERT_STR_EQ([field.stringValue UTF8String], "");
+    ASSERT_EQ(target.count, 0);
+#endif
+
+    /* a first responder which takes no text: every item runs */
+    ASSERT_TRUE([window makeFirstResponder:plain]);
+    pump(5);
+    ASSERT_TRUE(window.firstResponder == plain);
+    int expected = 0;
+    for (size_t i = 0; i < 8; i++) { /* z x c v b n BackSpace Delete */
+        ASSERT_TRUE(_cr_gtk_test_window_key(win, plainKeys[i].keyval, plainKeys[i].keycode, 0));
+        expected++;
+        ASSERT_EQ(target.count, expected);
+    }
+    ASSERT_TRUE(!_cr_gtk_test_window_key(win, GDK_KEY_Z, 52, GDK_SHIFT_MASK));
+    ASSERT_EQ(target.count, expected);
+    ASSERT_TRUE(_cr_gtk_test_window_key(win, GDK_KEY_k, 45, GDK_CONTROL_MASK));
+    ASSERT_EQ(target.count, expected + 1);
+
+    NSApp.mainMenu = nil;
+    [window close];
+    pump(3);
+}
+
 /* Select all, copy, paste elsewhere, cut, delete: through the responder chain from the first responder, as the Edit
    menu sends them */
 static void test_edit_actions_on_text_fields(void) {
@@ -302,6 +395,7 @@ static void test_edit_actions_on_text_views(void) {
 void run_edit_action_tests(void) {
     RUN_TEST(test_menu_item_default_modifier_mask_is_command);
     RUN_TEST(test_plain_letters_do_not_run_items_while_typing);
+    RUN_TEST(test_plain_key_items_stay_out_of_text_inputs);
     RUN_TEST(test_edit_actions_on_text_fields);
     RUN_TEST(test_edit_actions_on_text_views);
 }

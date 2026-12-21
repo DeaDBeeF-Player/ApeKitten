@@ -432,6 +432,107 @@ static void test_text_typing_and_menu(void) {
     [window close];
 }
 
+/* --- Plain key items of a menu and text inputs --- */
+
+@interface CRPlainKeyTarget : NSObject {
+@public
+    int performed;
+}
+- (void)perform:(id)sender;
+@end
+
+@implementation CRPlainKeyTarget
+- (void)perform:(id)sender { (void)sender; performed++; }
+@end
+
+/* A view which can have the focus and takes no text */
+@interface CRPlainFocusView : NSView
+@end
+
+@implementation CRPlainFocusView
+- (BOOL)acceptsFirstResponder { return YES; }
+@end
+
+static void hold_key(int virtualKey) {
+    BYTE state[256] = { 0 };
+    if (virtualKey) state[virtualKey] = 0x80;
+    SetKeyboardState(state);
+}
+
+/* A player's menu has z x c v b n and Delete with no modifier, and Command+K (Control here): typing in a text field or
+   a text view reaches the field and runs no item, Control+K runs its item in the field too. With a first responder
+   which takes no text, the plain keys run the items. */
+static void test_plain_key_items_stay_out_of_text_inputs(void) {
+    CRPlainKeyTarget *target = [[CRPlainKeyTarget alloc] init];
+    NSMenu *main = [[NSMenu alloc] initWithTitle:@"main"];
+    NSMenuItem *top = [[NSMenuItem alloc] initWithTitle:@"Playback" action:NULL keyEquivalent:@""];
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Playback"];
+    for (NSString *letter in @[ @"z", @"x", @"c", @"v", @"b", @"n", @"\b" ]) {
+        NSMenuItem *item = [menu addItemWithTitle:letter action:@selector(perform:) keyEquivalent:letter];
+        item.keyEquivalentModifierMask = 0;
+        item.target = target;
+    }
+    NSMenuItem *command = [menu addItemWithTitle:@"K" action:@selector(perform:) keyEquivalent:@"k"];
+    command.target = target;
+    top.submenu = menu;
+    [main addItem:top];
+    NSMenu *saved = NSApp.mainMenu;
+    NSApp.mainMenu = main;
+
+    NSWindow *window = new_window(300, 300);
+    NSTextField *field = [NSTextField textFieldWithString:@""];
+    field.frame = NSMakeRect(10, 250, 200, 24);
+    NSScrollView *scroll = [NSTextView scrollableTextView];
+    scroll.frame = NSMakeRect(10, 100, 200, 100);
+    NSTextView *text = scroll.documentView;
+    CRPlainFocusView *plain = [[CRPlainFocusView alloc] initWithFrame:NSMakeRect(10, 10, 100, 50)];
+    [window.contentView addSubview:field];
+    [window.contentView addSubview:scroll];
+    [window.contentView addSubview:plain];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+
+    static const int letters[] = { 'Z', 'X', 'C', 'V', 'B', 'N' };
+    NSArray<NSView *> *inputs = @[ field, text ];
+    for (NSView *input in inputs) {
+        ASSERT_TRUE([window makeFirstResponder:input]);
+        pump();
+        HWND hwnd = hwnd_of(input);
+        ASSERT_TRUE(GetFocus() == hwnd);
+        hold_key(0);
+        for (size_t i = 0; i < sizeof(letters) / sizeof(letters[0]); i++) key(hwnd, letters[i]);
+        ASSERT_EQ(target->performed, 0);
+        NSString *typed = [input isKindOfClass:[NSTextView class]] ? ((NSTextView *)input).string
+                                                                  : ((NSTextField *)input).stringValue;
+        ASSERT_STR_EQ(typed.UTF8String, "zxcvbn");
+        /* Delete at the end of the text does nothing, no item runs for it either */
+        key(hwnd, VK_DELETE);
+        key(hwnd, VK_BACK);
+        ASSERT_EQ(target->performed, 0);
+        /* Control+K is no editing key of the field */
+        hold_key(VK_CONTROL);
+        key(hwnd, 'K');
+        hold_key(0);
+        ASSERT_EQ(target->performed, 1);
+        target->performed = 0;
+    }
+
+    /* the first responder takes no text: the items run for the plain keys */
+    ASSERT_TRUE([window makeFirstResponder:plain]);
+    pump();
+    HWND hwnd = _cr_win32_window_hwnd(window);
+    hold_key(0);
+    for (size_t i = 0; i < sizeof(letters) / sizeof(letters[0]); i++) key(hwnd, letters[i]);
+    ASSERT_EQ(target->performed, 6);
+    key(hwnd, VK_BACK);
+    ASSERT_EQ(target->performed, 7);
+    key(hwnd, VK_DELETE);
+    ASSERT_EQ(target->performed, 8);
+
+    NSApp.mainMenu = saved;
+    [window close];
+}
+
 static void test_text_find(void) {
     NSWindow *window = new_window(300, 200);
     NSScrollView *scroll = [NSTextView scrollableTextView];
@@ -513,6 +614,7 @@ void run_win32_tabs_text_tests(void) {
     RUN_TEST(test_text_selection_indexes);
     RUN_TEST(test_text_scrolls_as_a_log);
     RUN_TEST(test_text_typing_and_menu);
+    RUN_TEST(test_plain_key_items_stay_out_of_text_inputs);
     RUN_TEST(test_text_find);
     RUN_TEST(test_text_in_tab_page);
 }
