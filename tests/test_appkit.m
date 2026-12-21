@@ -2835,6 +2835,8 @@ static FocusFixture focus_fixture(void) {
                widget_laid_out([fixture->field _gtkWidget]) && widget_laid_out([fixture->button _gtkWidget]) &&
                widget_laid_out([fixture->button2 _gtkWidget]);
     }, 15000); /* (a timeout shows in the first assertion of the test) */
+    pump_idle(150); /* GTK 3's focus chain and the first paint settle with no state of their own to wait for (the
+                       Tab key tests fail without this time) */
     return f;
 }
 
@@ -3339,7 +3341,10 @@ static void test_native_controls_keep_their_clicks_inside_a_view(void) {
     window.contentView = container;
     [window makeKeyAndOrderFront:nil];
     PUMP_UNTIL(widget_laid_out([container _gtkWidget]) && widget_laid_out([button _gtkWidget]) &&
-               widget_laid_out([tv _gtkWidget]));
+               widget_laid_out([tv _gtkWidget]) && ({
+                   GtkWidget *list = _cr_gtk_test_find([tv _gtkWidget], _CR_TEST_LIST_BOX);
+                   list && _cr_gtk_test_list_row(list, 1) != NULL; /* (the rows of the table are built) */
+               }));
 
     GtkWidget *bw = [button _gtkWidget];
     _cr_gtk_test_press(bw, 10, 10, GDK_BUTTON_PRIMARY, 1, 0);
@@ -3672,7 +3677,10 @@ static void popover_input_checks(NSPopoverBehavior behavior) {
     [f.content addSubview:field];
     f.popover.contentSize = NSMakeSize(200, 100);
     [f.popover showRelativeToRect:NSMakeRect(140, 60, 20, 20) ofView:f.view preferredEdge:NSRectEdgeMaxY];
-    PUMP_UNTIL(f.popover.shown && widget_laid_out([f.content _gtkWidget]) && widget_laid_out([button _gtkWidget]) &&
+    PUMP_UNTIL(f.popover.shown && ({
+                   GtkWidget *shownPopover = _cr_gtk_test_find([f.view _gtkWidget], _CR_TEST_POPOVER);
+                   shownPopover && _cr_gtk_test_mapped(shownPopover);
+               }) && widget_laid_out([f.content _gtkWidget]) && widget_laid_out([button _gtkWidget]) &&
                widget_laid_out([field _gtkWidget]));
     ASSERT_TRUE(f.popover.shown);
     GtkWidget *cw = [f.content _gtkWidget];
@@ -4026,7 +4034,11 @@ static void test_button_type_change_keeps_the_button_in_place(void) {
     ASSERT_TRUE(!gtk_widget_get_sensitive(widget));
     ASSERT_TRUE(!gtk_widget_get_visible(widget));
     button.hidden = NO;
-    PUMP_UNTIL(_cr_gtk_test_mapped(widget) && widget_laid_out(widget));
+    PUMP_UNTIL(({
+        int nowWidth = 0, nowHeight = 0;
+        _cr_gtk_test_size(widget, &nowWidth, &nowHeight);
+        _cr_gtk_test_mapped(widget) && nowWidth == width && nowHeight == height;
+    }));
     ASSERT_TRUE(_cr_gtk_test_mapped(widget));
     _cr_gtk_test_size(widget, &newWidth, &newHeight);
     ASSERT_EQ(newWidth, width);
