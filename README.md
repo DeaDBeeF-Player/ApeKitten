@@ -2,12 +2,26 @@
 
 # ApeKitten
 
-Compile and run macOS Objective-C (ARC + Foundation + AppKit) applications natively on Linux using a minimal custom Objective-C 2.0 runtime, `swift-corelibs-libdispatch`, and a GTK + Cairo-backed Foundation/AppKit layer (`ApeKitten/`). The UI layer builds against **GTK 3.24 or newer** (default, `make`) or **GTK4** (`make GTK=4`), as two separate builds of the same sources. GTK3 is the primary backend; GTK4 stays supported and tested.
+Compile and run macOS Objective-C (ARC + Foundation + AppKit) applications natively on Linux and Windows using a minimal custom Objective-C 2.0 runtime, `swift-corelibs-libdispatch`, and a Foundation/AppKit layer (`ApeKitten/`) with three backends built from the same sources:
+
+- **GTK3** (3.24 or newer, default, `make`) and **GTK4** (`make GTK=4`) on Linux, drawing with Cairo and Pango. GTK3 is the primary Linux backend; GTK4 stays supported and tested.
+- **Win32** (no GTK) on Windows, drawing with GDI+ and using the system controls, cross-compiled with llvm-mingw; the runtime, Foundation and AppKit are one DLL, `libapekitten.dll`. It runs the sample apps and a large real-world application (the DeaDBeeF music player's `cocoaui` plugin), is tested under Wine, and has been tried by hand on Windows 11 (including 200% display scaling). [docs/WINDOWS.md](docs/WINDOWS.md) says how to build it and what works.
 
 > **Note:** This project was written by the Sonnet 5.5 and Gemini 4 Neon coding agents. There is no guarantee that it will work with any projects other than the ones it has been tested with.
 
-A native Windows backend (Win32, no GTK) is in progress; [docs/WINDOWS.md](docs/WINDOWS.md) says how to build it and
-what works.
+The goal is the behaviour of AppKit itself: where the two differ, the behaviour was measured on a Mac and ApeKitten follows it. ApeKitten does not translate what an application sees: key presses arrive with the physical modifiers (Control is `NSEventModifierFlagControl`, the Windows or Super key is `NSEventModifierFlagCommand`), and key equivalents of menu items are matched literally, so an application chooses its own shortcuts per platform. Classes which only exist to match AppKit's signatures are marked and listed in [docs/STUBS.md](docs/STUBS.md).
+
+## Quick Start (Windows)
+
+Cross-compiled on macOS or Linux, tested under Wine:
+
+```sh
+scripts/setup-windows-cross.sh          # once: the toolchain and libraries, into windows-cross/
+make -f Makefile.windows samples        # the examples, into build/windows/bin
+make -f Makefile.windows test           # build and run the tests under Wine
+```
+
+No C++ runtime is needed: the few C++ files use no standard library. See [docs/WINDOWS.md](docs/WINDOWS.md).
 
 ## Quick Start (Ubuntu)
 
@@ -53,9 +67,11 @@ what works.
    `make test` runs on GTK3 and `make GTK=4 test` runs the same suites on GTK4; all tests pass on both. A test which
    cannot pass on GTK3 yet would be listed in `tests/gtk3_expected_failures.txt` (counted as "expected failure"; a
    listed test which passes is reported as a failure, so the list stays honest). The list is empty now.
-   `make test-core` runs only the backend independent suites (31 tests). `make test-all` (also `./docker/test.sh`) does
+   `make test-core` runs only the backend independent suites. `make test-all` (also `./docker/test.sh`) does
    a clean build and test run of both backends, GTK3 first and then GTK4. `--suite=NAME,...` on
-   `build/gtk*/apekitten-tests` selects suites, see `docs/DEVELOPMENT.md`.
+   `build/gtk*/apekitten-tests` selects suites, see `docs/DEVELOPMENT.md`. Every test runs in its own autorelease pool
+   and fails when it leaves a window open. The Windows backend has its own test program (`make -f Makefile.windows
+   test`, about 700 tests under Wine).
 
    More checks, none of them part of `make test` or `make test-all`:
    - `make test-wm` (also `make GTK=4 test-wm`) runs the suite under openbox on a private display (focus, transient
@@ -69,7 +85,8 @@ what works.
 ## Supported Features
 
 A class listed here implements part of Apple's API, not all of it. Methods which do nothing are listed under [Stubs](#stubs).
-The AppKit list below is the same on both GTK backends, except for the [GTK3 and GTK4 differences](#gtk3-differences).
+The AppKit list below is the same on all backends (GTK3, GTK4 and Windows), except for the [GTK3 and GTK4 differences](#gtk3-differences)
+and [docs/WINDOWS.md](docs/WINDOWS.md).
 
 ### Objective-C runtime and language
 
@@ -82,29 +99,29 @@ The AppKit list below is the same on both GTK backends, except for the [GTK3 and
 ### Foundation
 
 - **Objects and values:** `NSObject`, `NSNumber`, `NSValue`, `NSNull`, `NSError`, geometry types
-- **Strings:** `NSString`, `NSMutableString`, `NSAttributedString`, `NSMutableAttributedString`, `NSMutableParagraphStyle`, `NSCharacterSet`, `NSScanner`
-- **Collections:** `NSArray`, `NSMutableArray`, `NSDictionary`, `NSMutableDictionary`, `NSSet`, `NSMutableSet`, `NSOrderedSet`, `NSIndexSet`, `NSMutableIndexSet`, `NSHashTable`, `NSEnumerator`, `NSCache`
+- **Strings:** `NSString` and `NSMutableString` (UTF-8 storage, with AppKit's UTF-16 lengths, indexes and ranges), `NSAttributedString` and `NSMutableAttributedString` (run based: font, colour, paragraph style, with the cross-platform text layout used to draw them), `NSMutableParagraphStyle`, `NSCharacterSet`, `NSScanner`
+- **Collections:** `NSArray`, `NSMutableArray`, `NSDictionary`, `NSMutableDictionary`, `NSSet`, `NSMutableSet`, `NSOrderedSet`, `NSIndexSet`, `NSMutableIndexSet`, `NSHashTable`, `NSEnumerator`, `NSCache` (`copy`, `mutableCopy`, `isEqual:` and `hash` as in Foundation)
 - **Data, files and persistence:** `NSData`, `NSFileManager`, `NSBundle` (resources, localized strings), `NSUserDefaults` (saved as JSON), `NSKeyedArchiver`, `NSKeyedUnarchiver`, `NSJSONSerialization`
 - **Formatting:** `NSFormatter`, `NSNumberFormatter`
 - **Networking:** `NSURL`, `NSURLRequest`, `NSMutableURLRequest`, `NSURLSession`, data tasks, responses (`libcurl`)
-- **Events and coordination:** Key-Value Coding, Key-Value Observing, `NSNotificationCenter`, `NSTimer`, `NSRunLoop`, `NSCondition`, `NSUndoManager`
+- **Events and coordination:** Key-Value Coding, Key-Value Observing, `NSNotificationCenter`, `NSTimer`, `NSRunLoop`, `NSCondition`, `NSUndoManager` (groups per run loop pass, action names, one manager per window)
 
-### AppKit (GTK3 and GTK4)
+### AppKit (GTK3, GTK4 and Windows)
 
-- **Application:** `NSApplication`, the responder chain, target/action, local event monitors, the About panel
+- **Application:** `NSApplication` (with `applicationIconImage`, used for the window icons on Windows), the responder chain, target/action, local event monitors, the About panel
 - **Windows:** `NSWindow`, `NSPanel`, `NSWindowController`, `NSViewController`, sheets, `NSPopover`, `NSScreen`
 - **Views and events:** `NSView` with custom drawing, mouse, scroll and keyboard events, mouse-moved tracking areas
 - **Layout:** Auto Layout with a Cassowary solver (`NSLayoutConstraint`, anchors, `NSLayoutGuide`, priorities, hugging and compression resistance, first baselines), autoresizing
 - **Containers:** `NSStackView`, `NSGridView`, `NSSplitView`, `NSSplitViewController`, `NSScrollView`, `NSClipView`, `NSTabView`, `NSBox`
-- **Controls:** `NSButton` (push, checkbox, radio), `NSTextField`, `NSSecureTextField`, `NSSearchField`, `NSTextView`, `NSComboBox`, `NSPopUpButton`, `NSSegmentedControl`, `NSSlider`, `NSProgressIndicator`, `NSImageView`, `NSColorWell`
-- **Tables:** `NSTableView` and `NSOutlineView` (cell and view based), columns, header, selection, cell editing (Return, Tab and Shift-Tab between cells, Escape), context menus, drag and drop of rows (pasteboard writers, validate/accept drop, drop feedback, a picture of the row)
-- **Menus and toolbars:** `NSMenu`, `NSMenuItem` (menu bar, context menus, key equivalents), `NSToolbar`, `NSToolbarItem`
+- **Controls:** `NSButton` (push, checkbox, radio), `NSTextField` (with a real `NSTextFieldCell`, formatters, and AppKit's editing notifications, delegate commands and text movements), `NSSecureTextField`, `NSSearchField`, `NSText` and `NSTextView`, `NSComboBox`, `NSPopUpButton`, `NSSegmentedControl` (rounded in toolbars), `NSSlider`, `NSProgressIndicator`, `NSImageView`, `NSColorWell`
+- **Tables:** `NSTableView` and `NSOutlineView` (cell and view based), columns, header, selection (source lists draw a run of selected rows as one block), cell editing (Return, Tab and Shift-Tab between the cells of a row, Escape, `control:textShouldBeginEditing:` and `textShouldEndEditing:`, `willDisplayCell:`), context menus, drag and drop of rows (pasteboard writers, validate/accept drop, drop feedback, a picture of the row)
+- **Menus and toolbars:** `NSMenu`, `NSMenuItem` (menu bar, context menus, key equivalents matched literally against the physical modifiers), `NSToolbar` and `NSToolbarItem` with AppKit's item metrics
 - **Popovers:** `NSPopover` (transient or application defined, delegate, positioning edge and flip, input to the views inside)
 - **Dialogs:** `NSAlert` (with suppression button), `NSOpenPanel`, `NSSavePanel`, `NSColorPanel`
 - **Focus and the keyboard:** first responder, Tab and Shift-Tab, default button, `NSWindow` key and main state and window manager close
 - **Pasteboard and drag and drop:** `NSPasteboard`, `NSPasteboardItem`, `NSDraggingSession`, `NSDraggingItem` (drags inside the application and to the application from other programs: files as `public.file-url`, text; drags to other programs offer files and text as copy)
 - **Mouse and events:** all mouse buttons, scroll, modifier changes, cursor rects, local event monitors
-- **Drawing:** `NSGraphicsContext`, `NSBezierPath`, `NSColor`, `NSColorSpace`, `NSGradient`, `NSAffineTransform`, `NSImage` (including system symbol names and PDF images, see [Graphics](#graphics)), `NSBitmapImageRep`, `NSFont`, `NSFontManager`, string drawing with Pango
+- **Drawing:** `NSGraphicsContext`, `NSBezierPath`, `NSColor`, `NSColorSpace`, `NSGradient`, `NSAffineTransform`, `NSImage` (including system symbol names and PDF images, see [Graphics](#graphics)), `NSBitmapImageRep`, `NSFont` (with bold, italic and weight traits), `NSFontManager`, string drawing with Pango (GTK) or GDI+ (Windows)
 - **HiDPI:** `backingScaleFactor` is the scale of the window and its monitor (`GDK_SCALE`), layout is in points, images drawn by a handler are sharp at the scale of the screen, hairlines are one device pixel
 - **Other:** `NSWorkspace`, `NSAppearance` (names and comparison)
 
@@ -132,7 +149,7 @@ GTK3 (3.24 or newer) is the baseline and the default backend. GTK4 is the other 
 
 ## Stubs
 
-These compile and link, but do nothing or return a fixed value.
+These compile and link, but do nothing or return a fixed value. Classes and methods which only exist to match AppKit's signatures (`NSText` beyond what `NSTextView` backs, the cell classes, parts of `NSCell`) are marked `APEKITTEN STUB` in the code and listed in [docs/STUBS.md](docs/STUBS.md).
 
 - **Metal:** `MTLCreateSystemDefaultDevice()` returns `nil`, so the descriptor classes can be set up but nothing is rendered; `CAMetalLayer -nextDrawable` returns `nil`
 - **MediaPlayer:** `MPRemoteCommandCenter`, `MPRemoteCommand`, `MPNowPlayingInfoCenter`, `MPMediaItemArtwork` (no system media controls)
@@ -143,4 +160,4 @@ These compile and link, but do nothing or return a fixed value.
 - **Application and windows:** `NSApplication -windows`, `-currentEvent`, `-stopModal`, `-stopModalWithCode:`; `NSWindow -recalculateKeyViewLoop`, `-sendEvent:`
 - **Views and controls:** `NSView -scrollPoint:`, `-autoscroll:`; `NSClipView -scrollToPoint:`; `NSControl -sizeToFit`
 - **Tables:** `NSTableView -beginUpdates`, `-endUpdates`, `-clickedColumn`
-- **Foundation:** `NSBundle -objectForInfoDictionaryKey:`, `NSHTTPURLResponse -allHeaderFields`, `NSUndoManager -isRedoing`, `NSPasteboard -pasteboardItems`
+- **Foundation:** `NSBundle -objectForInfoDictionaryKey:`, `NSHTTPURLResponse -allHeaderFields`, `NSPasteboard -pasteboardItems`; `NSUndoManager -prepareWithInvocationTarget:` is not implemented (no `NSInvocation`) and misuse which AppKit raises as an exception is only logged
