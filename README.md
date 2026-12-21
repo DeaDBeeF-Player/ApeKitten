@@ -133,7 +133,7 @@ GTK3 (3.24 or newer) is the baseline and the default backend. GTK4 is the other 
 - GTK3: views clip to their bounds.
 - GTK3: mouse and keyboard input of custom views goes through one input router on each top-level window, instead of the per-view GTK controllers of GTK4.
 - The look follows the GTK theme; the style sheet has GTK3 specific rules.
-- Open on GTK3: the file and colour dialogs are the first working version (`GtkFileChooserNative`, `GtkColorChooserDialog`) and are still to be polished; `tests/gtk3_expected_failures.txt` lists the tests which wait for a missing part (empty now). GTK4 has no such list.
+- GTK3: the file dialogs are `GtkFileChooserNative` (the desktop's own dialog through the portal where there is one) and the colour dialog is a `GtkColorChooserDialog`. `tests/gtk3_expected_failures.txt` lists the tests which wait for a missing part on GTK3; it is empty now. GTK4 has no such list.
 
 ### Graphics
 

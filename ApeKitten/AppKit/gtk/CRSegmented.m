@@ -179,7 +179,7 @@ static void _cr_color_well_rgba_cb(GObject *button, GParamSpec *pspec, gpointer 
     [(__bridge NSColorWell *)user_data _peerColorChanged];
 }
 #else
-/* CR-GTK3-STUB (6.7): a GtkColorButton, which opens a GtkColorChooserDialog. "color-set" comes only for a colour
+/* GTK 3: a GtkColorButton, which opens a GtkColorChooserDialog. "color-set" comes only for a colour
    picked by the user, not for gtk_color_chooser_set_rgba. */
 static void _cr_color_well_color_set_cb(GtkColorButton *button, gpointer user_data) {
     (void)button;

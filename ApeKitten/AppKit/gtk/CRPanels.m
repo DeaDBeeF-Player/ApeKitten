@@ -43,7 +43,7 @@ static void _cr_file_dialog_run(_CRFileDialogState *st, gpointer dialog) {
 }
 
 #if CR_GTK == 3
-/* CR-GTK3-STUB (6.7): the dialogs are GtkFileChooserNative (the desktop's own dialog through the portal when there
+/* GTK 3: the dialogs are GtkFileChooserNative (the desktop's own dialog through the portal when there
    is one, GTK's under X without it). The answer is the same as the GTK 4 one: a single file, or for several files a
    GListModel of GFile, so the code after the nested loop does not differ. */
 static void _cr_file_chooser_response_cb(GtkNativeDialog *dialog, gint response, gpointer user_data) {
@@ -332,7 +332,7 @@ NSInteger _crb_panel_run_file_dialog(NSWindow *parentWindow, _CRFileDialogReques
 typedef void (^_CRColorChosen)(double red, double green, double blue, double alpha);
 
 #if CR_GTK == 3
-/* CR-GTK3-STUB (6.7): a GtkColorChooserDialog, shown at once; the answer comes with "response" */
+/* GTK 3: a GtkColorChooserDialog, shown at once; the answer comes with "response" */
 static void _cr_color_dialog_response_cb(GtkDialog *dialog, gint response, gpointer user_data) {
     _CRColorChosen chosen = (__bridge _CRColorChosen)user_data;
     if (response == GTK_RESPONSE_OK) {
