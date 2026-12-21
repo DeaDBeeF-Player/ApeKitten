@@ -291,9 +291,25 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     if (table && self.window.firstResponder == self) [self.window makeFirstResponder:table];
 }
 
+- (BOOL)_delegateDoesCommand:(SEL)command {
+    id<NSTextFieldDelegate> delegate = self.delegate;
+    if (![delegate respondsToSelector:@selector(control:textView:doCommandBySelector:)]) return NO;
+    /* the field editor the delegate is given: one for all fields, holding the text of the field (AppKit's is the
+       window's, the one text view all its fields are edited in) */
+    static NSTextView *editor;
+    if (!editor) editor = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 100, 20)];
+    editor.string = [self stringValue];
+    return [delegate control:self textView:editor doCommandBySelector:command];
+}
+
 - (BOOL)_tableCellKey:(NSInteger)kind {
     NSTableView *table = [self _cellTable];
-    return table ? [table _cellField:self key:kind] : NO;
+    if (!table) return NO;
+    /* the delegate has the command first; what it does not handle is the table's (Escape goes up the responder chain
+       to it, as in AppKit) */
+    SEL command = kind == 0 ? @selector(cancelOperation:) : kind == 1 ? @selector(insertTab:) : @selector(insertBacktab:);
+    if ([self _delegateDoesCommand:command]) return YES;
+    return [table _cellField:self key:kind];
 }
 
 - (void)_revertEditing {

@@ -378,6 +378,7 @@ static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *stri
         KillTimer(hwnd, CR_SEARCH_TIMER);
         [(NSSearchField *)field _sendSearchAction];
     } else {
+        if ([field _delegateDoesCommand:@selector(insertNewline:)]) return YES;
         [field _textEndedEditing];
         [field _sendFieldAction];
         [field _returnPressed];

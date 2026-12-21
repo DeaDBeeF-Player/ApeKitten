@@ -871,6 +871,13 @@ static NSString *_cr_cell_value_string(id val) {
     NSInteger row = -1, column = -1;
     if (![self _locateView:field row:&row column:&column]) return NO;
     if (kind == 0) {
+        /* cancelOperation: not handled by the delegate goes up the responder chain from the field (to this table,
+           unless a view between has it) */
+        for (NSResponder *r = field.nextResponder; r; r = r.nextResponder) {
+            if (![r respondsToSelector:@selector(cancelOperation:)]) continue;
+            [(id)r cancelOperation:nil];
+            return YES;
+        }
         [field _revertEditing];
         [self.window makeFirstResponder:self];
         return YES;
@@ -921,6 +928,26 @@ static NSString *_cr_cell_value_string(id val) {
     if (![self _locateView:(NSView *)responder row:&row column:&column]) return NO;
     [(NSTextField *)responder _revertEditing];
     return YES;
+}
+
+- (void)cancelOperation:(id)sender {
+    if ([self abortEditing]) {
+        [self.window makeFirstResponder:self];
+        return;
+    }
+    for (NSResponder *r = self.nextResponder; r; r = r.nextResponder) {
+        if (![r respondsToSelector:@selector(cancelOperation:)]) continue;
+        [(id)r cancelOperation:sender];
+        return;
+    }
+}
+
+/* The editor of a cell which has no delegate of its own (the cells a table without views makes) reports to the
+   delegate of the table */
+- (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)command {
+    id<NSTableViewDelegate> delegate = self.delegate;
+    if (![delegate respondsToSelector:@selector(control:textView:doCommandBySelector:)]) return NO;
+    return [delegate control:control textView:textView doCommandBySelector:command];
 }
 
 - (void)keyDown:(NSEvent *)event {

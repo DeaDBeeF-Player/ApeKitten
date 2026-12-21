@@ -69,6 +69,9 @@
 - (void)_cellTableChanged;
 /* A key of a field which is the cell of a table (0: Escape, 1: Tab, 2: Shift-Tab): YES when the table took it */
 - (BOOL)_tableCellKey:(NSInteger)kind;
+/* A command of the field editor (insertNewline:, cancelOperation:, insertTab:, insertBacktab:) is offered to the
+   delegate, -control:textView:doCommandBySelector: (with an editor object holding the text): YES when it handled it */
+- (BOOL)_delegateDoesCommand:(SEL)command;
 /* The text is put back as it was when the field got the focus, and editing ends without telling anyone */
 - (void)_revertEditing;
 @end

@@ -87,8 +87,12 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
 - (BOOL)tableView:(NSTableView *)tableView acceptDrop:(id<NSDraggingInfo>)info row:(NSInteger)row dropOperation:(NSTableViewDropOperation)dropOperation;
 @end
 
+@class NSTextView;
+
 @protocol NSTableViewDelegate <NSObject>
 @optional
+/* A command of the editor of a cell without a delegate of its own (as for NSTextFieldDelegate) */
+- (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)commandSelector;
 - (nullable NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(nullable NSTableColumn *)tableColumn row:(NSInteger)row;
 - (CGFloat)tableView:(NSTableView *)tableView heightOfRow:(NSInteger)row;
 - (nullable NSTableRowView *)tableView:(NSTableView *)tableView rowViewForRow:(NSInteger)row;
@@ -174,6 +178,9 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
 - (void)editColumn:(NSInteger)column row:(NSInteger)row withEvent:(nullable NSEvent *)event select:(BOOL)select;
 /* Gives up the edit of a cell (the text is as it was); NO when none is being edited. The caller gives the table the focus. */
 - (BOOL)abortEditing;
+/* Escape which the editor of a cell and its delegate did not handle: the edit is given up and the table has the focus.
+   Without an edit it goes on to the next responder which has it. */
+- (void)cancelOperation:(nullable id)sender;
 
 @end
 

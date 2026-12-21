@@ -164,6 +164,7 @@ NSButton *_CRFindKeyButton(NSView *root, NSString *key) {
 
 @interface NSTextField (CREscape)
 - (BOOL)_cancelUserEditing;
+- (BOOL)_delegateDoesCommand:(SEL)command;
 @end
 
 /* The first object which answers the action: the responder chain from the first responder (the views, their
@@ -171,6 +172,8 @@ NSButton *_CRFindKeyButton(NSView *root, NSString *key) {
 static id _cr_escape_target(NSWindow *window, NSResponder *start, SEL action) {
     NSResponder *r = start;
     for (int depth = 0; r && depth < 128; depth++, r = r.nextResponder) {
+        /* (a table has cancelOperation: for the edit of a cell, and passes it on: the table is not the one to ask) */
+        if ([r isKindOfClass:[NSTableView class]] && action == @selector(cancelOperation:)) continue;
         if ([r respondsToSelector:action]) return r;
     }
     if ([window respondsToSelector:action]) return window;
@@ -253,6 +256,14 @@ static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, CRViewPeer 
     if (!equivalent) return NO;
     if (_crb_focus_keeps_key(focus, key == CRKeyEscape)) return NO;
     NSButton *button = _CRFindKeyButton(window.contentView, equivalent);
+    /* A text field being edited has the command first: the delegate of the field editor (Escape is cancelOperation:
+       also when no button has it; Return only goes here when a button takes it, else the field's own Return does) */
+    NSView *focusView = (key == CRKeyEscape || (button && button.enabled)) ? _crb_focus_view(focus) : nil;
+    if ([focusView isKindOfClass:[NSTextField class]] && [(NSTextField *)focusView isEditable] &&
+        [(NSTextField *)focusView _delegateDoesCommand:key == CRKeyEscape ? @selector(cancelOperation:)
+                                                                          : @selector(insertNewline:)]) {
+        return YES;
+    }
     if (button && button.enabled) {
         [button performClick:nil];
         return YES;

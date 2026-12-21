@@ -17,6 +17,14 @@ static void _cr_entry_changed_cb(GtkEditable *editable, gpointer user_data) {
     [(__bridge NSTextField *)user_data _textChangedByUser];
 }
 
+/* Return is a command of the field editor, insertNewline:, which the delegate has first: when it handles it, nothing
+   else (end of editing, the action, the window's default button) happens. Connected before the other handlers. */
+static void _cr_entry_command_cb(GtkEntry *entry, gpointer user_data) {
+    if ([(__bridge NSTextField *)user_data _delegateDoesCommand:@selector(insertNewline:)]) {
+        g_signal_stop_emission_by_name(entry, "activate");
+    }
+}
+
 /* Return ends editing before the action is sent, as in AppKit */
 static void _cr_entry_end_editing_cb(GtkEntry *entry, gpointer user_data) {
     (void)entry;
@@ -183,6 +191,7 @@ static void _cr_entry_connect_focus(GtkWidget *entry, void *field) {
 CRViewPeer _crb_field_create(void *field) {
     GtkWidget *entry = gtk_entry_new();
     g_signal_connect(entry, "changed", G_CALLBACK(_cr_entry_changed_cb), field);
+    g_signal_connect(entry, "activate", G_CALLBACK(_cr_entry_command_cb), field);
     g_signal_connect(entry, "activate", G_CALLBACK(_cr_entry_end_editing_cb), field);
     g_signal_connect(entry, "activate", G_CALLBACK(_cr_entry_activate_cb), field);
     g_signal_connect(entry, "activate", G_CALLBACK(_cr_entry_returned_cb), field);

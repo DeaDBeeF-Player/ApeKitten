@@ -443,11 +443,16 @@ extern NSString *const NSControlTextDidEndEditingNotification NS_SWIFT_NAME(NSCo
 - (void)windowDidChangeBackingProperties:(NSNotification *)notification;
 @end
 
+@class NSTextView;
+
 @protocol NSTextFieldDelegate <NSObject>
 @optional
 - (void)controlTextDidBeginEditing:(NSNotification *)obj;
 - (void)controlTextDidChange:(NSNotification *)obj;
 - (void)controlTextDidEndEditing:(NSNotification *)obj;
+/* A command of the field editor (Return: insertNewline:, Escape: cancelOperation:, Tab: insertTab:, Shift-Tab:
+   insertBacktab:) is offered here first; YES: handled, the field does nothing more with it */
+- (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)commandSelector;
 @end
 
 @protocol NSSearchFieldDelegate <NSTextFieldDelegate>

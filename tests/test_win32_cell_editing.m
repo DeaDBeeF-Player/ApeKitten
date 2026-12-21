@@ -25,6 +25,9 @@ static void pump(void) {
 @interface CRCellOwner : NSObject <NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate> {
 @public
     BOOL viewBased;
+    BOOL logCommands;       /* the commands of the field editor which the delegate is offered go to the log */
+    NSString *handles;      /* the command the delegate handles (and tells so), nil: none */
+    BOOL abortsOnCancel;    /* what a delegate which handles cancelOperation: for a table does: gives up the edit */
     NSMutableArray<NSString *> *log;
     NSMutableArray<NSMutableArray<NSString *> *> *values;
     NSTableView *table;
@@ -86,6 +89,17 @@ static void pump(void) {
 
 - (void)controlTextDidEndEditing:(NSNotification *)note {
     [log addObject:[NSString stringWithFormat:@"end %@", [note.object stringValue]]];
+}
+
+- (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)command {
+    if (!logCommands) return NO;
+    [log addObject:[NSString stringWithFormat:@"cmd %@", NSStringFromSelector(command)]];
+    if (![handles isEqualToString:NSStringFromSelector(command)]) return NO;
+    if (abortsOnCancel && command == @selector(cancelOperation:)) {
+        [table abortEditing];
+        [table.window makeFirstResponder:table];
+    }
+    return YES;
 }
 
 - (void)doubleClicked:(id)sender {
@@ -311,6 +325,85 @@ static void test_cell_edit_escape(void) {
     key(f.hwnd, VK_ESCAPE);
     ASSERT_LOG(f, "begin, button");
     [f.window close];
+}
+
+/* The editing commands go to the delegate (control:textView:doCommandBySelector:) first, in tables with views and
+   without; what it does not handle is AppKit's own: Escape goes up to the table, which gives up the edit and does not
+   press the window's Cancel button (measured on macOS); Return ends the edit; Tab moves on. */
+static Fixture make_with_cancel_button(BOOL viewBased, NSString *handles, BOOL abortsOnCancel) {
+    Fixture f = make(viewBased);
+    f.owner->logCommands = YES;
+    f.owner->handles = handles;
+    f.owner->abortsOnCancel = abortsOnCancel;
+    NSButton *cancel = [NSButton buttonWithTitle:@"Cancel" target:f.owner action:@selector(pressed:)];
+    cancel.keyEquivalent = @"\033";
+    cancel.frame = NSMakeRect(10, 170, 80, 24);
+    [f.window.contentView addSubview:cancel];
+    pump();
+    [f.table editColumn:1 row:1 withEvent:nil select:YES];
+    pump();
+    type(f, L"typed");
+    [f.owner->log removeAllObjects]; /* (what the program heard of the start) */
+    return f;
+}
+
+static void test_cell_edit_escape_handled_by_the_delegate(void) {
+    for (int viewBased = 0; viewBased < 2; viewBased++) {
+        /* handled, and nothing done: the edit goes on, the button has no part in it */
+        Fixture f = make_with_cancel_button(viewBased, @"cancelOperation:", NO);
+        edit_key(f, VK_ESCAPE);
+        ASSERT_LOG(f, "cmd cancelOperation:");
+        ASSERT_TRUE(editing(f, 1, 1));
+        ASSERT_STR_EQ([field_at(f, 1, 1).stringValue UTF8String], "typed");
+        [f.window close];
+
+        /* handled as the CocoaUI delegate does: the edit is given up, then the next Escape presses the button */
+        f = make_with_cancel_button(viewBased, @"cancelOperation:", YES);
+        edit_key(f, VK_ESCAPE);
+        ASSERT_LOG(f, "cmd cancelOperation:");
+        ASSERT_TRUE(!editor(f) && f.window.firstResponder == f.table);
+        ASSERT_STR_EQ([field_at(f, 1, 1).stringValue UTF8String], "b1");
+        key(f.hwnd, VK_ESCAPE);
+        ASSERT_LOG(f, "cmd cancelOperation:, button");
+        [f.window close];
+    }
+}
+
+static void test_cell_edit_escape_not_handled_goes_up_to_the_table(void) {
+    for (int viewBased = 0; viewBased < 2; viewBased++) {
+        Fixture f = make_with_cancel_button(viewBased, nil, NO);
+        edit_key(f, VK_ESCAPE);
+        ASSERT_LOG(f, "cmd cancelOperation:"); /* (not the Cancel button) */
+        ASSERT_TRUE(!editor(f) && f.window.firstResponder == f.table);
+        ASSERT_STR_EQ([field_at(f, 1, 1).stringValue UTF8String], "b1");
+        ASSERT_TRUE(f.window.visible);
+        [f.window close];
+    }
+}
+
+static void test_cell_edit_return_and_tab_are_offered_to_the_delegate(void) {
+    for (int viewBased = 0; viewBased < 2; viewBased++) {
+        Fixture f = make_with_cancel_button(viewBased, @"insertNewline:", NO);
+        edit_key(f, VK_RETURN);
+        ASSERT_LOG(f, "cmd insertNewline:"); /* handled: not ended, no action */
+        ASSERT_TRUE(editing(f, 1, 1));
+        f.owner->handles = nil;
+        edit_key(f, VK_RETURN);
+        if (viewBased) ASSERT_LOG(f, "cmd insertNewline:, cmd insertNewline:, end typed, action typed");
+        ASSERT_TRUE(!editor(f));
+        ASSERT_STR_EQ([field_at(f, 1, 1).stringValue UTF8String], "typed");
+        [f.window close];
+
+        f = make_with_cancel_button(viewBased, @"insertTab:", NO);
+        edit_key(f, VK_TAB);
+        ASSERT_LOG(f, "cmd insertTab:");
+        ASSERT_TRUE(editing(f, 1, 1));
+        f.owner->handles = nil;
+        edit_key(f, VK_TAB);
+        ASSERT_TRUE(!editing(f, 1, 1)); /* (the next cell, or the table at the end of the row) */
+        ASSERT_TRUE([f.owner->log containsObject:@"cmd insertTab:"]);
+        [f.window close];
+    }
 }
 
 static void test_cell_edit_return_and_default_button(void) {
@@ -605,6 +698,9 @@ void run_win32_cell_editing_tests(void) {
     RUN_TEST(test_cell_edit_start_and_return);
     RUN_TEST(test_cell_edit_field_becomes_first_responder);
     RUN_TEST(test_cell_edit_escape);
+    RUN_TEST(test_cell_edit_escape_handled_by_the_delegate);
+    RUN_TEST(test_cell_edit_escape_not_handled_goes_up_to_the_table);
+    RUN_TEST(test_cell_edit_return_and_tab_are_offered_to_the_delegate);
     RUN_TEST(test_cell_edit_return_and_default_button);
     RUN_TEST(test_cell_edit_tab);
     RUN_TEST(test_cell_edit_click_sequence);

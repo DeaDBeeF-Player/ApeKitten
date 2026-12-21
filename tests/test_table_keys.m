@@ -238,6 +238,58 @@ static void test_tab_and_shift_tab_move_between_the_cells_of_a_row(void) {
     [k.window close];
 }
 
+/* The delegate of the table gets the commands of the editors of its cells first (control:textView:doCommandBySelector:) */
+@interface KeysCommands : NSObject <NSTableViewDelegate>
+@property (nonatomic, strong) NSMutableArray<NSString *> *commands;
+@property (nonatomic, copy) NSString *handles;
+@end
+@implementation KeysCommands
+- (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)command {
+    if (!self.commands) self.commands = [NSMutableArray array];
+    [self.commands addObject:NSStringFromSelector(command)];
+    return [self.handles isEqualToString:NSStringFromSelector(command)] && control && textView;
+}
+@end
+
+static void test_commands_of_a_cell_editor_go_to_the_delegate_first(void) {
+    Keys k = keys_fixture(YES, YES);
+    KeysCommands *d = [KeysCommands new];
+    k.table.delegate = d;
+    select_row(k, 0);
+    [k.table keyDown:key_event(k.table, '\r', 0)];
+    pump();
+    NSTextField *a0 = field_at(k, 0, 0);
+    ASSERT_TRUE(editing(k, 0, 0));
+
+    /* handled: the editor stays as it is */
+    d.handles = @"insertTab:";
+    ASSERT_TRUE([a0 _tableCellKey:1]);
+    d.handles = @"insertBacktab:";
+    ASSERT_TRUE([a0 _tableCellKey:2]);
+    d.handles = @"cancelOperation:";
+    ASSERT_TRUE([a0 _tableCellKey:0]);
+    d.handles = @"insertNewline:";
+    ASSERT_TRUE([a0 _delegateDoesCommand:@selector(insertNewline:)]);
+    ASSERT_TRUE(editing(k, 0, 0));
+    ASSERT_EQ(k.ds.sets, 0);
+    NSArray *expected = @[ @"insertTab:", @"insertBacktab:", @"cancelOperation:", @"insertNewline:" ];
+    ASSERT_EQ((int)d.commands.count, 4);
+    for (NSUInteger i = 0; i < 4; i++) ASSERT_STR_EQ([d.commands[i] UTF8String], [expected[i] UTF8String]);
+
+    /* not handled: Tab moves on, then Escape (back in the first cell) goes up to the table, which gives the edit up */
+    d.handles = nil;
+    ASSERT_TRUE(![a0 _delegateDoesCommand:@selector(insertNewline:)]);
+    ASSERT_TRUE([a0 _tableCellKey:1]);
+    pump();
+    ASSERT_TRUE(editing(k, 1, 0));
+    ASSERT_TRUE([field_at(k, 1, 0) _tableCellKey:0]);
+    pump();
+    ASSERT_EQ(k.table.editedRow, -1);
+    ASSERT_TRUE(k.window.firstResponder == k.table);
+    k.table.delegate = nil;
+    [k.window close];
+}
+
 static void test_tab_skips_columns_which_cannot_be_edited(void) {
     Keys k = keys_fixture(YES, NO);
     select_row(k, 0);
@@ -627,6 +679,7 @@ void run_table_keys_tests(void) {
     RUN_TEST(test_return_on_a_selected_row_edits_it_and_return_commits);
     RUN_TEST(test_return_edits_the_first_editable_column);
     RUN_TEST(test_abort_editing_gives_up_the_edit);
+    RUN_TEST(test_commands_of_a_cell_editor_go_to_the_delegate_first);
     RUN_TEST(test_return_in_a_table_without_editable_cells_does_not_edit);
     RUN_TEST(test_tab_and_shift_tab_move_between_the_cells_of_a_row);
     RUN_TEST(test_tab_skips_columns_which_cannot_be_edited);

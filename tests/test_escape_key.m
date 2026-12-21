@@ -230,14 +230,42 @@ static void test_escape_in_a_field_being_edited_cancels_the_edit_only(void) {
     ASSERT_TRUE(!f.window.visible);
 }
 
-/* A cell of a table being edited, in a window with a Cancel button (Escape as its key equivalent): the first Escape
-   gives up the edit only, the table has the focus, the second one presses the button (N218; macOS gets the same with
-   the table's delegate answering cancelOperation:) */
-static void test_escape_in_a_cell_being_edited_cancels_the_edit_before_the_cancel_button(void) {
+/* A cell of a table being edited, in a window with a Cancel button (Escape as its key equivalent). As measured on
+   macOS: cancelOperation: is offered to the delegate (the table's, for the cells it makes) first; when it is not handled
+   it goes up the responder chain to the table, which gives up the edit and takes the focus: the button is not pressed
+   by that Escape, the next one presses it (N218, N227). */
+/* The delegate of a table for the commands of its cell editors: records them, handles one (and does what the delegate
+   of CocoaUI's Track Properties does for cancelOperation: when `aborts`) */
+@interface EKCommandDelegate : NSObject <NSTableViewDelegate>
+@property (nonatomic, copy) NSString *handles;
+@property (nonatomic) BOOL aborts;
+@property (nonatomic, strong) NSMutableArray<NSString *> *commands;
+@property (nonatomic, weak) NSTableView *table;
+@end
+@implementation EKCommandDelegate
+- (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)command {
+    if (!self.commands) self.commands = [NSMutableArray array];
+    [self.commands addObject:NSStringFromSelector(command)];
+    if (!control || !textView) [self.commands addObject:@"missing argument"];
+    if (![self.handles isEqualToString:NSStringFromSelector(command)]) return NO;
+    if (self.aborts && command == @selector(cancelOperation:)) {
+        [self.table abortEditing];
+        [self.table.window makeFirstResponder:self.table];
+    }
+    return YES;
+}
+@end
+
+/* mode 0: no delegate; 1: the delegate handles cancelOperation: and gives up the edit; 2: it handles it and does
+   nothing; 3: it does not handle it */
+static void cell_escape_case(int mode) {
     [NSApplication sharedApplication];
     g_keep = [NSMutableArray array];
     EKTarget *t = [EKTarget new];
     EKRows *rows = [EKRows new];
+    EKCommandDelegate *commands = mode ? [EKCommandDelegate new] : nil;
+    commands.handles = mode == 1 || mode == 2 ? @"cancelOperation:" : nil;
+    commands.aborts = mode == 1;
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 240)
                                                    styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
                                                      backing:NSBackingStoreBuffered
@@ -249,6 +277,9 @@ static void test_escape_in_a_cell_being_edited_cancels_the_edit_before_the_cance
     column.editable = YES;
     [table addTableColumn:column];
     table.dataSource = rows;
+    table.delegate = commands;
+    commands.table = table;
+    [g_keep addObject:commands ?: (id)[NSNull null]];
     NSButton *cancel = [NSButton buttonWithTitle:@"Cancel" target:t action:@selector(act:)];
     cancel.keyEquivalent = @"\033";
     cancel.frame = NSMakeRect(190, 5, 100, 30);
@@ -273,8 +304,21 @@ static void test_escape_in_a_cell_being_edited_cancels_the_edit_before_the_cance
     ASSERT_TRUE([cell.stringValue isEqualToString:@"changed"]);
     press_escape(f.window);
     pump(400);
-    ASSERT_EQ(t.actions, 0);
+    ASSERT_EQ(t.actions, 0); /* (the button has no part in it, as in AppKit) */
     ASSERT_TRUE(f.window.visible);
+    if (mode) {
+        ASSERT_EQ((int)commands.commands.count, 1);
+        ASSERT_STR_EQ([commands.commands[0] UTF8String], "cancelOperation:");
+    }
+    if (mode == 2) {
+        /* handled and nothing done: the edit goes on */
+        ASSERT_EQ(f.table.editedRow, 1);
+        ASSERT_TRUE(f.window.firstResponder == cell);
+        ASSERT_TRUE([cell.stringValue isEqualToString:@"changed"]);
+        [f.window orderOut:nil];
+        return;
+    }
+    /* not handled: the table gives the edit up (cancelOperation: goes up to it), as with a delegate that does it */
     ASSERT_EQ(f.table.editedRow, -1);
     ASSERT_TRUE(f.window.firstResponder == f.table);
     ASSERT_TRUE([cell.stringValue isEqualToString:@"row"]);
@@ -282,6 +326,59 @@ static void test_escape_in_a_cell_being_edited_cancels_the_edit_before_the_cance
     pump(400); /* (GTK 4 activates a button after a timeout of 250 ms) */
     ASSERT_EQ(t.actions, 1);
     [f.window orderOut:nil];
+}
+
+static void test_escape_in_a_cell_being_edited_cancels_the_edit_before_the_cancel_button(void) {
+    cell_escape_case(0);
+}
+
+static void test_escape_in_a_cell_is_offered_to_the_delegate_which_gives_up_the_edit(void) {
+    cell_escape_case(1);
+}
+
+static void test_escape_in_a_cell_handled_by_the_delegate_is_left_to_it(void) {
+    cell_escape_case(2);
+}
+
+static void test_escape_in_a_cell_not_handled_by_the_delegate_goes_up_to_the_table(void) {
+    cell_escape_case(3);
+}
+
+/* A plain field being edited, the window with a Cancel button: cancelOperation: is offered to the field's delegate,
+   which stops the key; without one the window's key equivalent gets it (measured on macOS) */
+@interface EKFieldDelegate : NSObject <NSTextFieldDelegate>
+@property (nonatomic) BOOL handles;
+@property (nonatomic, strong) NSMutableArray<NSString *> *commands;
+@end
+@implementation EKFieldDelegate
+- (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)command {
+    if (!self.commands) self.commands = [NSMutableArray array];
+    [self.commands addObject:NSStringFromSelector(command)];
+    return self.handles;
+}
+@end
+
+static void test_escape_in_a_field_is_offered_to_the_delegate_before_the_cancel_button(void) {
+    for (int handles = 0; handles < 2; handles++) {
+        EKFixture f = fixture(nil);
+        EKTarget *t = [EKTarget new];
+        EKFieldDelegate *d = [EKFieldDelegate new];
+        d.handles = handles;
+        f.field.delegate = d;
+        NSButton *cancel = [NSButton buttonWithTitle:@"Cancel" target:t action:@selector(act:)];
+        cancel.keyEquivalent = @"\033";
+        cancel.frame = NSMakeRect(120, 40, 100, 30);
+        [f.window.contentView addSubview:cancel];
+        [g_keep addObjectsFromArray:@[ t, d, cancel ]];
+        pump(30);
+        with_first_responder(f, 2);
+        press_escape(f.window);
+        pump(400);
+        ASSERT_EQ((int)d.commands.count, 1);
+        ASSERT_STR_EQ([d.commands[0] UTF8String], "cancelOperation:");
+        ASSERT_EQ(t.actions, handles ? 0 : 1);
+        [f.window orderOut:nil];
+    }
 }
 
 /* --- nothing to do --- */
@@ -353,6 +450,10 @@ void run_escape_key_tests(void) {
     RUN_TEST(test_the_button_with_escape_as_key_equivalent_is_pressed_first);
     RUN_TEST(test_escape_in_a_field_being_edited_cancels_the_edit_only);
     RUN_TEST(test_escape_in_a_cell_being_edited_cancels_the_edit_before_the_cancel_button);
+    RUN_TEST(test_escape_in_a_cell_is_offered_to_the_delegate_which_gives_up_the_edit);
+    RUN_TEST(test_escape_in_a_cell_handled_by_the_delegate_is_left_to_it);
+    RUN_TEST(test_escape_in_a_cell_not_handled_by_the_delegate_goes_up_to_the_table);
+    RUN_TEST(test_escape_in_a_field_is_offered_to_the_delegate_before_the_cancel_button);
     RUN_TEST(test_a_window_with_no_handler_is_not_closed);
     RUN_TEST(test_a_view_which_handles_escape_itself_has_it_first);
     RUN_TEST(test_replacing_the_content_view_does_not_leave_the_focus_in_the_old_one);
