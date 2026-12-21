@@ -287,6 +287,97 @@ static void test_center_before_showing(void) {
     pump();
 }
 
+/* --- Where a new window first appears (N186) --- */
+
+/* The middle of the content of a window on the screen, Y up */
+static NSPoint content_middle(NSWindow *window, CGFloat width, CGFloat height) {
+    NSRect r = [window convertRectToScreen:NSMakeRect(0, 0, width, height)];
+    return NSMakePoint(NSMidX(r), NSMidY(r));
+}
+
+/* Windows which earlier tests left shown would be the one the new window is centred over */
+static void close_shown_windows(void) {
+    for (NSWindow *w in [NSApp.windows copy]) {
+        if (w.isVisible) [w close];
+    }
+    pump();
+}
+
+static void test_window_first_shown_over_the_main_window(void) {
+    if (!screen_positions_known()) return;
+    close_shown_windows();
+    NSWindow *main = new_window(600, 400);
+    [main center];
+    [main makeKeyAndOrderFront:nil];
+    pump();
+    NSWindow *other = show_window(200, 100);
+    NSPoint m = content_middle(main, 600, 400), o = content_middle(other, 200, 100);
+    ASSERT_DOUBLE_EQ(o.x, m.x, 12.0);
+    ASSERT_DOUBLE_EQ(o.y, m.y, 40.0);
+    /* never moved afterwards: not by hiding and showing it, not by another window */
+    NSPoint before = [other convertPointToScreen:NSZeroPoint];
+    [other orderOut:nil];
+    pump();
+    NSWindow *third = show_window(100, 100);
+    [other makeKeyAndOrderFront:nil];
+    pump();
+    NSPoint after = [other convertPointToScreen:NSZeroPoint];
+    ASSERT_DOUBLE_EQ(after.x, before.x, 1.0);
+    ASSERT_DOUBLE_EQ(after.y, before.y, 1.0);
+    [third close];
+    [other close];
+    [main close];
+    pump();
+}
+
+static void test_window_with_a_chosen_place_is_not_moved(void) {
+    if (!screen_positions_known()) return;
+    close_shown_windows();
+    NSWindow *main = new_window(600, 400);
+    [main center];
+    [main makeKeyAndOrderFront:nil];
+    pump();
+    NSWindow *other = new_window(200, 100);
+    [other center];
+    NSPoint chosen = [other convertPointToScreen:NSZeroPoint];
+    [other makeKeyAndOrderFront:nil];
+    pump();
+    NSPoint shown = [other convertPointToScreen:NSZeroPoint];
+    ASSERT_DOUBLE_EQ(shown.x, chosen.x, 1.0);
+    ASSERT_DOUBLE_EQ(shown.y, chosen.y, 1.0);
+    [other close];
+    [main close];
+    pump();
+}
+
+static void test_window_frame_autosave(void) {
+    if (!screen_positions_known()) return;
+    NSString *name = @"ApeKittenTestFrame";
+    NSString *key = @"NSWindow Frame ApeKittenTestFrame";
+    close_shown_windows();
+    CGFloat screenHeight = NSScreen.mainScreen.frame.size.height;
+    [[NSUserDefaults standardUserDefaults] setObject:@[ @120, @(screenHeight - 160.0), @200, @100 ] forKey:key];
+    NSWindow *main = show_window(600, 400);
+    NSWindow *window = new_window(200, 100);
+    window.frameAutosaveName = name;
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    NSPoint origin = [window convertPointToScreen:NSZeroPoint];
+    ASSERT_DOUBLE_EQ(origin.x, 120.0, 12.0);
+    ASSERT_DOUBLE_EQ(origin.y + 100.0, screenHeight - 160.0, 45.0); /* the title bar is not in the content */
+    /* hiding saves where it is now */
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:key];
+    [window orderOut:nil];
+    NSArray *saved = [[NSUserDefaults standardUserDefaults] arrayForKey:key];
+    ASSERT_EQ(saved.count, 4);
+    ASSERT_DOUBLE_EQ([saved[0] doubleValue], 120.0, 12.0);
+    ASSERT_DOUBLE_EQ([saved[2] doubleValue], 200.0, 1.0);
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:key];
+    [window close];
+    [main close];
+    pump();
+}
+
 /* --- Modal sessions --- */
 
 static void test_run_modal_returns_the_code(void) {
@@ -428,6 +519,9 @@ void run_app_modal_tests(void) {
     RUN_TEST(test_windows_forget_released_windows);
     RUN_TEST(test_screen_coordinates);
     RUN_TEST(test_center_before_showing);
+    RUN_TEST(test_window_first_shown_over_the_main_window);
+    RUN_TEST(test_window_with_a_chosen_place_is_not_moved);
+    RUN_TEST(test_window_frame_autosave);
     RUN_TEST(test_run_modal_returns_the_code);
     RUN_TEST(test_stop_without_a_session_is_ignored);
     RUN_TEST(test_modal_session_blocks_the_other_windows);

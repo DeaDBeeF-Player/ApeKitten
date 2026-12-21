@@ -92,6 +92,8 @@ extern void _CRWindowGrabFocus(NSWindow *window, CRViewPeer peer);
 - (BOOL)_getPointerLocation:(NSPoint *)point;
 /* The cursor of the topmost cursor rect of the views at a window point (the content view's origin, Y up), or nil */
 - (NSCursor *)_cursorRectCursorAtPoint:(NSPoint)point;
+/* Saves the frame under the -frameAutosaveName, if there is one and the window is shown */
+- (void)_saveAutosavedFrame;
 @end
 
 /* --- Screens --- */

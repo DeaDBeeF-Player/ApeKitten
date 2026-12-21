@@ -121,6 +121,25 @@ static void _cr_install_default_style(void) {
     g_object_unref(provider);
 }
 
+/* A program installed in a prefix of its own (<prefix>/bin, <prefix>/share/icons) is not in the icon theme's search path
+   unless the prefix is in XDG_DATA_DIRS: its icon (About panel, window icons) was a placeholder. */
+static void _cr_add_program_icon_path(void) {
+    char *exe = g_file_read_link("/proc/self/exe", NULL);
+    if (!exe) return;
+    char *bin = g_path_get_dirname(exe);
+    char *icons = g_build_filename(bin, "..", "share", "icons", NULL);
+    if (g_file_test(icons, G_FILE_TEST_IS_DIR)) {
+#if CR_GTK == 3
+        gtk_icon_theme_append_search_path(gtk_icon_theme_get_default(), icons);
+#else
+        gtk_icon_theme_add_search_path(gtk_icon_theme_get_for_display(gdk_display_get_default()), icons);
+#endif
+    }
+    g_free(icons);
+    g_free(bin);
+    g_free(exe);
+}
+
 static BOOL g_gtkInitialized = NO;
 static GMainLoop *g_mainLoop = NULL;
 
@@ -147,6 +166,7 @@ BOOL _crb_app_init(void) {
         g_gtkInitialized = _cr_gtk_init(&gtkArgc, &gtkArgvPtr) ? YES : NO;
         if (g_gtkInitialized) {
             _cr_install_default_style();
+            _cr_add_program_icon_path();
             /* every window takes the icon with the program's name from the icon theme, if there is one */
             if (g_get_prgname()) gtk_window_set_default_icon_name(g_get_prgname());
         }

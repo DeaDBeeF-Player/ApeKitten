@@ -303,6 +303,18 @@ static void test_items_are_48_high_and_55_wide_at_least_with_the_label_in_11_poi
     [window close];
 }
 
+/* N186: a window which grows (a Preferences pane which is wider) leaves the items of its toolbar where they were */
+static void test_toolbar_items_stay_when_the_window_grows(void) {
+    NSWindow *window = open_window();
+    _CRWin32Control *last = item_at(window, 7);
+    int x0 = last->x;
+    NSRect frame = window.frame;
+    [window setFrame:NSMakeRect(0, 0, frame.size.width + 400, frame.size.height) display:YES];
+    pump();
+    ASSERT_EQ(item_at(window, 7)->x, x0);
+    [window close];
+}
+
 static void test_items_are_one_point_apart(void) {
     NSWindow *window = open_window();
     for (NSUInteger i = 0; i + 1 < labels().count; i++) {
@@ -420,6 +432,7 @@ void run_toolbarmetrics_tests(void) {
     RUN_TEST(test_swapping_the_content_view_keeps_the_toolbar_items);
     RUN_TEST(test_items_are_48_high_and_55_wide_at_least_with_the_label_in_11_points);
     RUN_TEST(test_items_are_one_point_apart);
+    RUN_TEST(test_toolbar_items_stay_when_the_window_grows);
     RUN_TEST(test_the_glyph_is_22_points_above_the_label_at_every_scale);
     RUN_TEST(test_a_toolbar_item_view_keeps_the_height_of_its_frame);
 }
@@ -500,6 +513,23 @@ static void test_items_are_one_point_apart(void) {
     [window close];
 }
 
+/* N186: a window which grows (a Preferences pane which is wider) leaves the items of its toolbar where they were */
+static void test_toolbar_items_stay_when_the_window_grows(void) {
+    NSWindow *window = open_window();
+    GtkWidget *items[8];
+    ASSERT_EQ(items_of(window, items), 8);
+    GtkWidget *top = [window _gtkWindowWidget];
+    double x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    ASSERT_TRUE(_cr_gtk_translate_point(items[7], top, 0, 0, &x0, &y0));
+    NSRect frame = window.frame;
+    [window setFrame:NSMakeRect(0, 0, frame.size.width + 400, frame.size.height) display:YES];
+    pump();
+    ASSERT_TRUE(_cr_gtk_translate_point(items[7], top, 0, 0, &x1, &y1));
+    ASSERT_DOUBLE_EQ(x1, x0, 1.0);
+    ASSERT_DOUBLE_EQ(y1, y0, 1.0);
+    [window close];
+}
+
 /* N222: swapping the content view keeps the toolbar's items (the same widgets), the selection included */
 static void test_swapping_the_content_view_keeps_the_toolbar_items(void) {
     NSWindow *window = open_window();
@@ -556,6 +586,7 @@ void run_toolbarmetrics_tests(void) {
     RUN_TEST(test_items_are_48_high_and_55_wide_at_least);
     RUN_TEST(test_the_picture_is_the_32_point_canvas_above_the_label_in_11_points);
     RUN_TEST(test_items_are_one_point_apart);
+    RUN_TEST(test_toolbar_items_stay_when_the_window_grows);
     RUN_TEST(test_a_toolbar_item_view_keeps_the_height_of_its_frame);
 }
 

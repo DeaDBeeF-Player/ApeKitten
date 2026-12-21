@@ -110,6 +110,11 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
                             backing:(NSBackingStoreType)backingStoreType
                               defer:(BOOL)flag NS_DESIGNATED_INITIALIZER;
 - (void)center;
+/* The frame saved under a name (user defaults "NSWindow Frame <name>"): the position, and the size of a resizable
+   window. A window with a -frameAutosaveName takes its saved frame when it is first shown, and saves it when it is
+   hidden, closed and when the program ends. */
+- (BOOL)setFrameUsingName:(NSString *)name;
+- (void)saveFrameUsingName:(NSString *)name;
 - (void)makeKeyAndOrderFront:(nullable id)sender;
 - (void)makeKeyWindow NS_SWIFT_NAME(makeKey());
 - (void)setIsVisible:(BOOL)flag;

@@ -226,6 +226,21 @@ BOOL _crb_window_screen_origin(CRWindowPeer peer, CRViewPeer content, NSPoint *o
     return YES;
 }
 
+/* Puts the top left of the window at x, y (Y down); a window which is not mapped yet takes the place when it is */
+static void _cr_window_place(_CRGtkWindow *s, int x, int y, int height) {
+    GtkWidget *window = s->window;
+    BOOL mapped = gtk_widget_get_mapped(window) ? YES : NO;
+#if CR_GTK == 3
+    gtk_window_move(GTK_WINDOW(window), x, y);
+#else
+    if (mapped) _cr_x11_move(window, x, y);
+#endif
+    s->placed = !mapped;
+    s->placedX = x;
+    s->placedY = y;
+    s->placedHeight = height;
+}
+
 void _crb_window_center(CRWindowPeer peer, int width, int height) {
     _CRGtkWindow *s = _cr_peer(peer);
     GtkWidget *window = s->window;
@@ -250,15 +265,97 @@ void _crb_window_center(CRWindowPeer peer, int width, int height) {
 #endif
     int x = area.x + (area.width - width) / 2;
     int y = area.y + (area.height > height ? (area.height - height) / 3 : 0);
+    _cr_window_place(s, x, y, height);
+}
+
+/* Whether the program can place its windows here (not on Wayland) */
+static BOOL _cr_window_can_place(GtkWidget *window) {
 #if CR_GTK == 3
-    gtk_window_move(GTK_WINDOW(window), x, y);
+    return strcmp(G_OBJECT_TYPE_NAME(gtk_widget_get_display(window)), "GdkWaylandDisplay") != 0;
 #else
-    if (mapped) _cr_x11_move(window, x, y);
+    _CRX11Window x11;
+    return _cr_x11_window(window, &x11);
 #endif
-    s->placed = !mapped;
-    s->placedX = x;
-    s->placedY = y;
-    s->placedHeight = height;
+}
+
+/* The top left of the window (Y down, without the shadow around it), as far as the system tells */
+static BOOL _cr_window_top_left_down(_CRGtkWindow *s, int width, int height, double *x, double *y) {
+    GtkWidget *window = s->window;
+    if (s->placed) {
+        *x = s->placedX;
+        *y = s->placedY;
+        return YES;
+    }
+    if (!window || !gtk_widget_get_mapped(window) || !_cr_window_can_place(window)) return NO;
+    (void)width;
+    (void)height;
+#if CR_GTK == 3
+    int ix = 0, iy = 0;
+    gtk_window_get_position(GTK_WINDOW(window), &ix, &iy);
+    *x = ix;
+    *y = iy;
+    return YES;
+#else
+    double bx, by;
+    if (!_cr_window_position(window, NULL, &bx, &by)) return NO;
+    *x = bx;
+    *y = by - _cr_gtk_height(window);
+    return YES;
+#endif
+}
+
+BOOL _crb_window_top_left(CRWindowPeer peer, int width, int height, NSPoint *topLeft) {
+    _CRGtkWindow *s = _cr_peer(peer);
+    GdkRectangle primary;
+    double x, y;
+    if (!s->window || !_cr_gtk_monitor_geometry(0, &primary, NULL) ||
+        !_cr_window_top_left_down(s, width, height, &x, &y)) {
+        return NO;
+    }
+    *topLeft = NSMakePoint(x, primary.y + primary.height - y);
+    return YES;
+}
+
+void _crb_window_move_to(CRWindowPeer peer, NSPoint topLeft, int width, int height) {
+    _CRGtkWindow *s = _cr_peer(peer);
+    GdkRectangle primary;
+    if (!s->window || !_cr_window_can_place(s->window) || !_cr_gtk_monitor_geometry(0, &primary, NULL)) return;
+    if (gtk_widget_get_mapped(s->window)) height = _cr_gtk_height(s->window);
+    (void)width;
+    _cr_window_place(s, (int)topLeft.x, (int)(primary.y + primary.height - topLeft.y), height);
+}
+
+void _crb_window_center_over(CRWindowPeer peer, CRWindowPeer other, int width, int height) {
+    _CRGtkWindow *s = _cr_peer(peer);
+    _CRGtkWindow *o = other ? _cr_peer(other) : NULL;
+    double ox, oy;
+    if (!s->window || !o || o == s || !o->window || !gtk_widget_get_mapped(o->window) ||
+        !_cr_window_can_place(s->window) || !_cr_window_top_left_down(o, 0, 0, &ox, &oy)) {
+        _crb_window_center(peer, width, height);
+        return;
+    }
+    if (gtk_widget_get_mapped(s->window)) {
+        width = _cr_gtk_width(s->window);
+        height = _cr_gtk_height(s->window);
+    }
+    int ow = _cr_gtk_width(o->window), oh = _cr_gtk_height(o->window);
+    GdkRectangle area;
+    if (!_cr_gtk_widget_monitor(o->window, &area, NULL)) {
+        _crb_window_center(peer, width, height);
+        return;
+    }
+#if CR_GTK == 3
+    GdkMonitor *monitor = gdk_display_get_monitor_at_window(gtk_widget_get_display(o->window),
+                                                            gtk_widget_get_window(o->window));
+    if (monitor) gdk_monitor_get_workarea(monitor, &area);
+#endif
+    int x = (int)ox + (ow - width) / 2;
+    int y = (int)oy + (oh - height) / 2;
+    if (x + width > area.x + area.width) x = area.x + area.width - width;
+    if (y + height > area.y + area.height) y = area.y + area.height - height;
+    if (x < area.x) x = area.x;
+    if (y < area.y) y = area.y;
+    _cr_window_place(s, x, y, height);
 }
 
 #if CR_GTK == 4

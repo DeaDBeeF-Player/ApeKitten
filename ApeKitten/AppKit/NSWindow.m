@@ -84,6 +84,8 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
     /* Sheets of this window: the first one is attached, the others wait for their turn */
     NSMutableArray<_CRSheetEntry *> *_sheets;
     __weak NSWindow *_sheetParent; /* set while this window is attached to another one as its sheet */
+    BOOL _positionChosen;        /* -center or a saved frame placed the window: it is not placed when first shown */
+    BOOL _placementDone;         /* the window was shown once (its first place was chosen) */
     BOOL _miniaturized;          /* as the backend tells */
     BOOL _viewsShown;            /* what the view controllers were told of */
     BOOL _changingShown;         /* this code shows or hides the window and settles that itself */
@@ -101,6 +103,7 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
 - (CGFloat)_chromeHeight;
 - (void)_applyWantedContentSize;
 - (void)_updateViewsShown;
+- (void)_placeBeforeFirstShow;
 @end
 
 /* The windows that exist, in the order they were made, not retained: -[NSApplication windows], and so that a change to
@@ -816,6 +819,7 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
         return;
     }
     if (_peer) {
+        [self _saveAutosavedFrame];
         _CRAppearanceChange *change = [self _willSetViewsShown:NO];
         _crb_window_hide(_peer);
         [self _didSetViewsShown:change];
@@ -940,8 +944,73 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
 /* As in AppKit: horizontally in the middle of the screen, vertically above it. A sheet stays where its parent has it. */
 - (void)center {
     if (!_peer || _sheetParent) return;
+    _positionChosen = YES;
     _crb_window_center(_peer, (int)_wantedContentSize.width,
                        (int)(_wantedContentSize.height + [self _chromeHeight]));
+}
+
+/* --- Where a window first appears ---
+   A window which the program has not placed (-center, a saved frame) is put where AppKit puts one: in the middle of
+   the main window, or of the screen if there is no other window. Once shown it is never moved by this code again. */
+
+- (NSString *)_savedFrameKey:(NSString *)name {
+    return name.length > 0 ? [@"NSWindow Frame " stringByAppendingString:name] : nil;
+}
+
+/* The saved frame of a name: x, the top, width and height (Y up) */
+- (BOOL)setFrameUsingName:(NSString *)name {
+    NSString *key = [self _savedFrameKey:name];
+    NSArray *saved = key ? [[NSUserDefaults standardUserDefaults] arrayForKey:key] : nil;
+    if (!_peer || saved.count != 4) return NO;
+    NSPoint topLeft = NSMakePoint([saved[0] doubleValue], [saved[1] doubleValue]);
+    double width = [saved[2] doubleValue], height = [saved[3] doubleValue];
+    if (width <= 0.0 || height <= 0.0) return NO;
+    if (_styleMask & NSWindowStyleMaskResizable) {
+        [self setFrame:NSMakeRect(0.0, 0.0, width, height) display:NO];
+    }
+    int w = (int)_wantedContentSize.width, h = (int)(_wantedContentSize.height + [self _chromeHeight]);
+    _crb_window_move_to(_peer, topLeft, w, h);
+    _positionChosen = YES;
+    return YES;
+}
+
+- (void)saveFrameUsingName:(NSString *)name {
+    NSString *key = [self _savedFrameKey:name];
+    NSPoint topLeft;
+    if (!key || !_peer || _sheetParent || !_crb_window_is_visible(_peer) ||
+        !_crb_window_top_left(_peer, (int)_wantedContentSize.width,
+                              (int)(_wantedContentSize.height + [self _chromeHeight]), &topLeft)) {
+        return;
+    }
+    NSRect size = self.frame;
+    [[NSUserDefaults standardUserDefaults]
+        setObject:@[ @(topLeft.x), @(topLeft.y), @(size.size.width), @(size.size.height) ]
+           forKey:key];
+}
+
+- (void)_saveAutosavedFrame {
+    if (self.frameAutosaveName.length > 0) [self saveFrameUsingName:self.frameAutosaveName];
+}
+
+/* Windows without a title bar (popups, overlays) are not placed */
+- (BOOL)_canAnchor:(NSWindow *)candidate {
+    return candidate && candidate != self && candidate->_peer && !candidate->_sheetParent &&
+           !candidate->_miniaturized && [candidate isVisible];
+}
+
+- (void)_placeBeforeFirstShow {
+    if (_placementDone || !_peer) return;
+    _placementDone = YES;
+    if (_sheetParent || !(_styleMask & NSWindowStyleMaskTitled)) return;
+    if (!_positionChosen && self.frameAutosaveName.length > 0) [self setFrameUsingName:self.frameAutosaveName];
+    if (_positionChosen) return;
+    NSWindow *anchor = [self _canAnchor:g_menuWindow] ? g_menuWindow : ([self _canAnchor:g_lastKeyWindow] ? g_lastKeyWindow : nil);
+    int w = (int)_wantedContentSize.width, h = (int)(_wantedContentSize.height + [self _chromeHeight]);
+    if (anchor) {
+        _crb_window_center_over(_peer, anchor->_peer, w, h);
+    } else {
+        _crb_window_center(_peer, w, h);
+    }
 }
 
 - (BOOL)canBecomeKeyWindow { return YES; }
@@ -976,6 +1045,7 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
         }
         _CRModalStateChanged(); /* a window shown during a modal session: blocked, unless it is the session's */
         _CRAppearanceChange *change = [self _willSetViewsShown:YES];
+        [self _placeBeforeFirstShow];
         if (!activating) {
             BOOL floating = [self isKindOfClass:[NSPanel class]] && ((NSPanel *)self).floatingPanel;
             _crb_window_present_inactive(_peer, floating);
@@ -1052,6 +1122,7 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
     }
     [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowWillCloseNotification object:self];
     if (_peer) {
+        [self _saveAutosavedFrame];
         _CRAppearanceChange *change = [self _willSetViewsShown:NO];
         _crb_window_hide(_peer);
         [self _didSetViewsShown:change];

@@ -107,6 +107,16 @@ extern BOOL _crb_window_screen_origin(CRWindowPeer _Nonnull peer, CRViewPeer _Nu
 /* Puts the window in the horizontal middle of its monitor, above the vertical middle; width and height are the size it
    is to have. Does nothing where the platform does not let a program place its windows. */
 extern void _crb_window_center(CRWindowPeer _Nonnull peer, int width, int height);
+/* Puts the window in the middle of another one (both in the same place on the screen as they are), kept inside its
+   monitor; the window is centred on its monitor when the other one is not shown or its place is not known. As above,
+   a window which is not shown yet takes the place when it is. */
+extern void _crb_window_center_over(CRWindowPeer _Nonnull peer, CRWindowPeer _Nullable other, int width, int height);
+/* The top left of the window on the screen (Y up from the bottom of the primary monitor); NO if the platform does not
+   tell. width and height are the size of a window which is not shown yet. */
+extern BOOL _crb_window_top_left(CRWindowPeer _Nonnull peer, int width, int height, NSPoint *_Nonnull topLeft);
+/* Moves the window so that its top left is there (taken when it is shown, if it is not yet); does nothing where the
+   platform does not let a program place its windows. */
+extern void _crb_window_move_to(CRWindowPeer _Nonnull peer, NSPoint topLeft, int width, int height);
 
 /* --- Keyboard focus (of a view: _crb_view_grab_focus) --- */
 

@@ -142,6 +142,7 @@ NSWindow *_CRModalWindow(void) {
 static void _cr_terminate_now(NSApplication *app) {
     if (g_terminateDone) return;
     g_terminateDone = YES;
+    for (NSWindow *window in _CRAllWindows()) [window _saveAutosavedFrame]; /* the windows still shown */
     id<NSApplicationDelegate> del = app.delegate;
     if (del && [del respondsToSelector:@selector(applicationWillTerminate:)]) {
         NSNotification *n = [NSNotification notificationWithName:@"NSApplicationWillTerminateNotification" object:app];

@@ -832,6 +832,50 @@ void _crb_window_center(CRWindowPeer peer, int width, int height) {
     SetWindowPos(w->hwnd, NULL, x, y > work->top ? y : work->top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+BOOL _crb_window_top_left(CRWindowPeer peer, int width, int height, NSPoint *topLeft) {
+    (void)width;
+    (void)height;
+    _CRWin32Window *w = _cr_peer(peer);
+    RECT r;
+    if (!w->hwnd || !GetWindowRect(w->hwnd, &r)) return NO;
+    double scale = _cr_win32_window_scale(w);
+    *topLeft = NSMakePoint(r.left / scale, (_cr_primary_height() - r.top) / scale);
+    return YES;
+}
+
+void _crb_window_move_to(CRWindowPeer peer, NSPoint topLeft, int width, int height) {
+    (void)width;
+    (void)height;
+    _CRWin32Window *w = _cr_peer(peer);
+    if (!w->hwnd || w->fullScreen || IsZoomed(w->hwnd) || IsIconic(w->hwnd)) return;
+    double scale = _cr_win32_window_scale(w);
+    SetWindowPos(w->hwnd, NULL, (int)(topLeft.x * scale), (int)(_cr_primary_height() - topLeft.y * scale), 0, 0,
+                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+void _crb_window_center_over(CRWindowPeer peer, CRWindowPeer other, int width, int height) {
+    _CRWin32Window *w = _cr_peer(peer);
+    _CRWin32Window *o = other ? _cr_peer(other) : NULL;
+    RECT r, orect;
+    MONITORINFO monitor = { .cbSize = sizeof(monitor) };
+    if (!w->hwnd || !o || o == w || !o->hwnd || !IsWindowVisible(o->hwnd) || IsIconic(o->hwnd) ||
+        !GetWindowRect(o->hwnd, &orect) || !GetWindowRect(w->hwnd, &r) ||
+        !GetMonitorInfoW(MonitorFromWindow(o->hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) {
+        _crb_window_center(peer, width, height);
+        return;
+    }
+    if (w->fullScreen || IsZoomed(w->hwnd) || IsIconic(w->hwnd)) return;
+    const RECT *work = &monitor.rcWork;
+    int ww = r.right - r.left, wh = r.bottom - r.top;
+    int x = orect.left + ((orect.right - orect.left) - ww) / 2;
+    int y = orect.top + ((orect.bottom - orect.top) - wh) / 2;
+    if (x + ww > work->right) x = work->right - ww;
+    if (y + wh > work->bottom) y = work->bottom - wh;
+    if (x < work->left) x = work->left;
+    if (y < work->top) y = work->top;
+    SetWindowPos(w->hwnd, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 /* --- Focus --- */
 
 void _crb_window_clear_focus(CRWindowPeer peer) {
