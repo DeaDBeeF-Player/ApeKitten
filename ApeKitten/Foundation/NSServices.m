@@ -950,43 +950,165 @@ static id _cr_jp_parse_value(_CRJsonParser *jp) {
 NSString *const NSFontAttributeName = @"NSFont";
 NSString *const NSForegroundColorAttributeName = @"NSColor";
 NSString *const NSParagraphStyleAttributeName = @"NSParagraphStyle";
+NSString *const NSBackgroundColorAttributeName = @"NSBackgroundColor";
+NSString *const NSUnderlineStyleAttributeName = @"NSUnderline";
+NSString *const NSStrikethroughStyleAttributeName = @"NSStrikethrough";
+NSString *const NSLinkAttributeName = @"NSLink";
+NSString *const NSKernAttributeName = @"NSKern";
+NSString *const NSBaselineOffsetAttributeName = @"NSBaselineOffset";
+NSString *const NSObliquenessAttributeName = @"NSObliqueness";
+NSString *const NSShadowAttributeName = @"NSShadow";
+
+@interface NSParagraphStyle ()
+- (void)_crCopyFrom:(NSParagraphStyle *)o;
+@end
 
 @implementation NSParagraphStyle
 + (NSParagraphStyle *)defaultParagraphStyle {
     return [[NSParagraphStyle alloc] init];
+}
+
+- (void)_crCopyFrom:(NSParagraphStyle *)o {
+    self.alignment = o.alignment;
+    self.lineBreakMode = o.lineBreakMode;
+    self.lineSpacing = o.lineSpacing;
+    self.paragraphSpacing = o.paragraphSpacing;
+    self.firstLineHeadIndent = o.firstLineHeadIndent;
+    self.headIndent = o.headIndent;
+    self.tailIndent = o.tailIndent;
+    self.lineHeightMultiple = o.lineHeightMultiple;
+    self.minimumLineHeight = o.minimumLineHeight;
+    self.maximumLineHeight = o.maximumLineHeight;
+}
+
+/* always a new object: the properties are settable here also on the immutable class */
+- (id)copy {
+    NSParagraphStyle *c = [[NSParagraphStyle alloc] init];
+    [c _crCopyFrom:self];
+    return c;
+}
+
+- (id)mutableCopy {
+    NSMutableParagraphStyle *c = [[NSMutableParagraphStyle alloc] init];
+    [c _crCopyFrom:self];
+    return c;
+}
+
+- (BOOL)isEqual:(id)object {
+    if (object == self) return YES;
+    if (![object isKindOfClass:[NSParagraphStyle class]]) return NO;
+    NSParagraphStyle *o = object;
+    return self.alignment == o.alignment && self.lineBreakMode == o.lineBreakMode && self.lineSpacing == o.lineSpacing &&
+           self.paragraphSpacing == o.paragraphSpacing && self.firstLineHeadIndent == o.firstLineHeadIndent &&
+           self.headIndent == o.headIndent && self.tailIndent == o.tailIndent &&
+           self.lineHeightMultiple == o.lineHeightMultiple && self.minimumLineHeight == o.minimumLineHeight &&
+           self.maximumLineHeight == o.maximumLineHeight;
+}
+
+- (NSUInteger)hash {
+    return (NSUInteger)self.alignment * 31u + self.lineBreakMode * 7u + (NSUInteger)self.lineSpacing;
 }
 @end
 
 @implementation NSMutableParagraphStyle
 @end
 
-/* A stretch of characters with the same attributes */
-@interface _CRAttributeRun : NSObject {
+/* The text of a mutable attributed string. Changing it from outside goes through the owner (its runs follow, the
+   attributes of the text come from replaceCharactersInRange:withString:); the owner itself changes it with _internal set. */
+@interface _CRAttrMutableString : NSMutableString {
 @public
-    NSUInteger length;
-    NSDictionary *attributes;
+    __unsafe_unretained NSMutableAttributedString *_owner;
+    BOOL _internal;
 }
 @end
 
-@implementation _CRAttributeRun
+@implementation _CRAttrMutableString
+
+- (void)replaceCharactersInRange:(NSRange)range withString:(NSString *)aString {
+    if (_owner && !_internal) [_owner replaceCharactersInRange:range withString:aString];
+    else [super replaceCharactersInRange:range withString:aString];
+}
+
+- (void)deleteCharactersInRange:(NSRange)range {
+    if (_owner && !_internal) [_owner replaceCharactersInRange:range withString:@""];
+    else [super deleteCharactersInRange:range];
+}
+
+- (void)appendString:(NSString *)aString {
+    if (_owner && !_internal) {
+        if (aString) [_owner replaceCharactersInRange:NSMakeRange(self.length, 0) withString:aString];
+    } else {
+        [super appendString:aString];
+    }
+}
+
+- (void)setString:(NSString *)aString {
+    if (_owner && !_internal) [_owner replaceCharactersInRange:NSMakeRange(0, self.length) withString:aString ?: @""];
+    else [super setString:aString];
+}
+
 @end
 
-static _CRAttributeRun *_cr_attribute_run(NSUInteger length, NSDictionary *attributes) {
-    _CRAttributeRun *run = [[_CRAttributeRun alloc] init];
-    run->length = length;
-    run->attributes = attributes;
-    return run;
+static inline BOOL _cr_value_equal(id a, id b) {
+    return a == b || (a && b && [a isEqual:b]);
 }
+
+/* The same keys with equal values (-isEqual: of this NSDictionary compares the object only) */
+static BOOL _cr_attrs_equal(NSDictionary *a, NSDictionary *b) {
+    if (a == b) return YES;
+    if (!a || !b || [a count] != [b count]) return NO;
+    for (id k in [a allKeys]) {
+        id other = [b objectForKey:k];
+        if (!other || !_cr_value_equal([a objectForKey:k], other)) return NO;
+    }
+    return YES;
+}
+
+/* The part of range inside limit */
+static NSRange _cr_range_inside(NSRange range, NSRange limit) {
+    NSUInteger from = range.location > limit.location ? range.location : limit.location;
+    NSUInteger re = range.location + range.length, le = limit.location + limit.length;
+    NSUInteger to = re < le ? re : le;
+    return to > from ? NSMakeRange(from, to - from) : NSMakeRange(from, 0);
+}
+
+/* A range inside a text of len units: the start is limited to the end, the length to what is left */
+static NSRange _cr_clamp_range(NSRange range, NSUInteger len) {
+    if (range.location > len) range.location = len;
+    if (range.length > len - range.location) range.length = len - range.location;
+    return range;
+}
+
+/* The runs: starts[i] is where run i starts (the first is 0), it ends where the next starts or at the end of the text;
+   attrs[i] is its NSDictionary (retained by hand). Neighbours never have equal attributes. */
+#define CR_RUN_ATTRS(i) ((__bridge NSDictionary *)_attrs[i])
 
 @interface NSAttributedString () {
 @protected
-    NSString *_string;
-    NSDictionary *_attributes;               /* of a string which is empty */
-    NSMutableArray<_CRAttributeRun *> *_runs; /* cover the string, in order */
+    NSString *_string;            /* the text; of a mutable one a snapshot, nil when it is stale */
+    _CRAttrMutableString *_mstr;  /* the text of a mutable one */
+    NSDictionary *_attributes;    /* of a string which is empty */
+    NSUInteger _len;              /* of the text, UTF-16 units */
+    NSUInteger *_starts;
+    void **_attrs;
+    NSUInteger _count, _cap;
 }
+- (NSUInteger)_runIndexAt:(NSUInteger)loc;
+- (NSUInteger)_runEnd:(NSUInteger)i;
+- (void)_openRunsAt:(NSUInteger)at count:(NSUInteger)n;
+- (void)_removeRunsAt:(NSUInteger)at count:(NSUInteger)n;
+- (void)_setRunsFrom:(NSAttributedString *)src range:(NSRange)r;
+- (void)_fixRunsToLength;
+- (NSUInteger)_splitAt:(NSUInteger)loc;
+- (NSUInteger)_boundaryIndexAt:(NSUInteger)loc;
+- (void)_coalesceFrom:(NSUInteger)lo to:(NSUInteger)hi;
 @end
 
 @implementation NSAttributedString
+
+- (instancetype)init {
+    return [self initWithString:@"" attributes:nil];
+}
 
 - (instancetype)initWithString:(NSString *)str {
     return [self initWithString:str attributes:nil];
@@ -997,70 +1119,445 @@ static _CRAttributeRun *_cr_attribute_run(NSUInteger length, NSDictionary *attri
     if (self) {
         _string = str ? [str copy] : @"";
         _attributes = attrs ? [attrs copy] : [NSDictionary dictionary];
-        _runs = [NSMutableArray array];
-        if (_string.length) [_runs addObject:_cr_attribute_run(_string.length, _attributes)];
+        _len = _string.length;
+        if (_len) {
+            [self _openRunsAt:0 count:1];
+            _starts[0] = 0;
+            _attrs[0] = (__bridge_retained void *)_attributes;
+        }
     }
     return self;
 }
 
+- (instancetype)initWithAttributedString:(NSAttributedString *)attrStr {
+    self = [self initWithString:attrStr ? attrStr.string : @"" attributes:nil];
+    if (self && attrStr) {
+        [self _setRunsFrom:attrStr range:NSMakeRange(0, attrStr->_len)];
+        _attributes = [attrStr.attributes copy];
+    }
+    return self;
+}
+
+- (void)dealloc {
+    if (_mstr) _mstr->_owner = nil;
+    [self _removeRunsAt:0 count:_count];
+    free(_starts);
+    free(_attrs);
+}
+
 - (NSString *)string { return _string ? _string : @""; }
 - (NSDictionary *)attributes {
-    if (_runs.count) return _runs[0]->attributes;
+    if (_count) return CR_RUN_ATTRS(0);
     return _attributes ? _attributes : @{};
 }
-- (NSUInteger)length { return self.string.length; }
+- (NSUInteger)length { return _len; }
+
+/* --- storage --- */
+
+/* The run which has the location: the last whose start is not behind it (there is a run, and loc < the length) */
+- (NSUInteger)_runIndexAt:(NSUInteger)loc {
+    NSUInteger lo = 0, hi = _count;
+    while (hi - lo > 1) {
+        NSUInteger mid = lo + (hi - lo) / 2;
+        if (_starts[mid] <= loc) lo = mid;
+        else hi = mid;
+    }
+    return lo;
+}
+
+- (NSUInteger)_runEnd:(NSUInteger)i {
+    return i + 1 < _count ? _starts[i + 1] : _len;
+}
+
+/* Makes room for n runs at index at (the slots are empty: the caller fills starts and attrs) */
+- (void)_openRunsAt:(NSUInteger)at count:(NSUInteger)n {
+    if (!n) return;
+    if (_count + n > _cap) {
+        NSUInteger cap = _cap ? _cap * 2 : 4;
+        while (cap < _count + n) cap *= 2;
+        _starts = (NSUInteger *)realloc(_starts, cap * sizeof(NSUInteger));
+        _attrs = (void **)realloc(_attrs, cap * sizeof(void *));
+        _cap = cap;
+    }
+    if (at < _count) {
+        memmove(&_starts[at + n], &_starts[at], (_count - at) * sizeof(NSUInteger));
+        memmove(&_attrs[at + n], &_attrs[at], (_count - at) * sizeof(void *));
+    }
+    for (NSUInteger i = at; i < at + n; i++) {
+        _starts[i] = 0;
+        _attrs[i] = NULL;
+    }
+    _count += n;
+}
+
+- (void)_removeRunsAt:(NSUInteger)at count:(NSUInteger)n {
+    if (!n || at >= _count) return;
+    if (n > _count - at) n = _count - at;
+    for (NSUInteger i = at; i < at + n; i++) {
+        id old = (__bridge_transfer id)_attrs[i];
+        (void)old;
+    }
+    if (at + n < _count) {
+        memmove(&_starts[at], &_starts[at + n], (_count - at - n) * sizeof(NSUInteger));
+        memmove(&_attrs[at], &_attrs[at + n], (_count - at - n) * sizeof(void *));
+    }
+    _count -= n;
+}
+
+/* The runs of the receiver are those of src over the range r, the text (of r.length units) is already the receiver's */
+- (void)_setRunsFrom:(NSAttributedString *)src range:(NSRange)r {
+    [self _removeRunsAt:0 count:_count];
+    r = _cr_clamp_range(r, src->_len);
+    if (r.length && src->_count) {
+        NSUInteger first = [src _runIndexAt:r.location], end = r.location + r.length, n = 0;
+        while (first + n < src->_count && src->_starts[first + n] < end) n++;
+        [self _openRunsAt:0 count:n];
+        for (NSUInteger k = 0; k < n; k++) {
+            NSUInteger st = src->_starts[first + k];
+            _starts[k] = (st > r.location ? st : r.location) - r.location;
+            _attrs[k] = (__bridge_retained void *)((__bridge NSDictionary *)src->_attrs[first + k]);
+        }
+    }
+    [self _fixRunsToLength];
+}
+
+/* The runs cover the text again after a change which left them short or too long (a cut surrogate pair, a source which
+   did not match): the last run takes what is missing, runs behind the end go */
+- (void)_fixRunsToLength {
+    if (!_len) {
+        [self _removeRunsAt:0 count:_count];
+        return;
+    }
+    if (!_count) {
+        [self _openRunsAt:0 count:1];
+        _attrs[0] = (__bridge_retained void *)@{};
+    }
+    _starts[0] = 0;
+    while (_count > 1 && _starts[_count - 1] >= _len) [self _removeRunsAt:_count - 1 count:1];
+}
+
+/* Makes a run start at loc and returns its index (the number of runs when loc is the end of the text) */
+- (NSUInteger)_splitAt:(NSUInteger)loc {
+    if (loc >= _len || !_count) return _count;
+    NSUInteger i = [self _runIndexAt:loc];
+    if (_starts[i] == loc) return i;
+    [self _openRunsAt:i + 1 count:1];
+    _starts[i + 1] = loc;
+    _attrs[i + 1] = (__bridge_retained void *)CR_RUN_ATTRS(i);
+    return i + 1;
+}
+
+/* The index of the run which starts at loc (a boundary which exists) */
+- (NSUInteger)_boundaryIndexAt:(NSUInteger)loc {
+    return (loc >= _len || !_count) ? _count : [self _runIndexAt:loc];
+}
+
+/* Merges the neighbours with equal attributes among the runs lo-1 ... hi+1 */
+- (void)_coalesceFrom:(NSUInteger)lo to:(NSUInteger)hi {
+    if (_count < 2) return;
+    if (lo > 0) lo--;
+    hi = hi + 1 < _count ? hi + 1 : _count - 1;
+    if (lo >= hi) return;
+    NSUInteger w = lo;
+    for (NSUInteger r = lo + 1; r <= hi; r++) {
+        if (_cr_attrs_equal(CR_RUN_ATTRS(w), CR_RUN_ATTRS(r))) continue;
+        w++;
+        if (w != r) {
+            NSUInteger st = _starts[w];
+            void *at = _attrs[w];
+            _starts[w] = _starts[r];
+            _attrs[w] = _attrs[r];
+            _starts[r] = st;
+            _attrs[r] = at;
+        }
+    }
+    if (w < hi) [self _removeRunsAt:w + 1 count:hi - w];
+}
+
+/* --- reading --- */
 
 /* AppKit raises for an index which is out of range; here there are no attributes and no range */
 - (NSDictionary<NSString *, id> *)attributesAtIndex:(NSUInteger)location effectiveRange:(NSRangePointer)range {
-    NSUInteger start = 0;
-    for (_CRAttributeRun *run in _runs) {
-        if (location < start + run->length) {
-            if (range) *range = NSMakeRange(start, run->length);
-            return run->attributes;
-        }
-        start += run->length;
+    if (location >= _len || !_count) {
+        if (range) *range = (location == 0 && _len == 0) ? NSMakeRange(0, 0) : NSMakeRange((NSUInteger)NSNotFound, 0);
+        return @{};
     }
-    if (range) *range = NSMakeRange((NSUInteger)NSNotFound, 0);
-    return @{};
+    NSUInteger i = [self _runIndexAt:location];
+    if (range) *range = NSMakeRange(_starts[i], [self _runEnd:i] - _starts[i]);
+    return CR_RUN_ATTRS(i);
+}
+
+/* Runs are merged, so a run is the longest range of one set of attributes */
+- (NSDictionary<NSString *, id> *)attributesAtIndex:(NSUInteger)location longestEffectiveRange:(NSRangePointer)range inRange:(NSRange)limit {
+    limit = _cr_clamp_range(limit, _len);
+    if (location < limit.location || location - limit.location >= limit.length) {
+        if (range) *range = NSMakeRange((NSUInteger)NSNotFound, 0);
+        return @{};
+    }
+    NSRange run;
+    NSDictionary *d = [self attributesAtIndex:location effectiveRange:&run];
+    if (range) *range = _cr_range_inside(run, limit);
+    return d;
+}
+
+/* The range of the run, as in AppKit (not the longest with this attribute: that is the next method) */
+- (id)attribute:(NSString *)attrName atIndex:(NSUInteger)location effectiveRange:(NSRangePointer)range {
+    NSDictionary *d = [self attributesAtIndex:location effectiveRange:range];
+    return attrName ? [d objectForKey:attrName] : nil;
+}
+
+- (id)attribute:(NSString *)attrName atIndex:(NSUInteger)location longestEffectiveRange:(NSRangePointer)range inRange:(NSRange)limit {
+    limit = _cr_clamp_range(limit, _len);
+    if (!attrName || location < limit.location || location - limit.location >= limit.length) {
+        if (range) *range = NSMakeRange((NSUInteger)NSNotFound, 0);
+        return nil;
+    }
+    NSUInteger limitEnd = limit.location + limit.length;
+    NSUInteger i = [self _runIndexAt:location], j = i, k = i;
+    id value = [CR_RUN_ATTRS(i) objectForKey:attrName];
+    while (j > 0 && _starts[j] > limit.location && _cr_value_equal([CR_RUN_ATTRS(j - 1) objectForKey:attrName], value)) j--;
+    while (k + 1 < _count && _starts[k + 1] < limitEnd && _cr_value_equal([CR_RUN_ATTRS(k + 1) objectForKey:attrName], value)) k++;
+    if (range) *range = _cr_range_inside(NSMakeRange(_starts[j], [self _runEnd:k] - _starts[j]), limit);
+    return value;
+}
+
+- (NSAttributedString *)attributedSubstringFromRange:(NSRange)range {
+    range = _cr_clamp_range(range, _len);
+    NSAttributedString *s = [[NSAttributedString alloc] initWithString:[self.string substringWithRange:range] attributes:nil];
+    [s _setRunsFrom:self range:range];
+    return s;
+}
+
+/* Enumeration: the pieces of the range in order (or reversed); the first and last piece are cut to the range. The text
+   must not change meanwhile. */
+- (void)enumerateAttributesInRange:(NSRange)enumerationRange options:(NSAttributedStringEnumerationOptions)opts
+                        usingBlock:(void (^)(NSDictionary<NSString *, id> *attrs, NSRange range, BOOL *stop))block {
+    NSRange r = _cr_clamp_range(enumerationRange, _len);
+    if (!block || !r.length || !_count) return;
+    NSUInteger first = [self _runIndexAt:r.location], last = [self _runIndexAt:r.location + r.length - 1];
+    BOOL stop = NO;
+    if (opts & NSAttributedStringEnumerationReverse) {
+        for (NSUInteger i = last + 1; i-- > first && !stop;) {
+            block(CR_RUN_ATTRS(i), _cr_range_inside(NSMakeRange(_starts[i], [self _runEnd:i] - _starts[i]), r), &stop);
+        }
+    } else {
+        for (NSUInteger i = first; i <= last && !stop; i++) {
+            block(CR_RUN_ATTRS(i), _cr_range_inside(NSMakeRange(_starts[i], [self _runEnd:i] - _starts[i]), r), &stop);
+        }
+    }
+}
+
+/* The pieces are the longest ranges with an equal value, unless LongestEffectiveRangeNotRequired: then one per run */
+- (void)enumerateAttribute:(NSString *)attrName inRange:(NSRange)enumerationRange options:(NSAttributedStringEnumerationOptions)opts
+                usingBlock:(void (^)(id value, NSRange range, BOOL *stop))block {
+    NSRange r = _cr_clamp_range(enumerationRange, _len);
+    if (!block || !attrName || !r.length || !_count) return;
+    NSUInteger first = [self _runIndexAt:r.location], last = [self _runIndexAt:r.location + r.length - 1];
+    BOOL merge = !(opts & NSAttributedStringEnumerationLongestEffectiveRangeNotRequired), stop = NO;
+    if (opts & NSAttributedStringEnumerationReverse) {
+        NSUInteger i = last;
+        while (!stop) {
+            id value = [CR_RUN_ATTRS(i) objectForKey:attrName];
+            NSUInteger j = i;
+            while (merge && j > first && _cr_value_equal([CR_RUN_ATTRS(j - 1) objectForKey:attrName], value)) j--;
+            block(value, _cr_range_inside(NSMakeRange(_starts[j], [self _runEnd:i] - _starts[j]), r), &stop);
+            if (j == first) break;
+            i = j - 1;
+        }
+    } else {
+        NSUInteger i = first;
+        while (i <= last && !stop) {
+            id value = [CR_RUN_ATTRS(i) objectForKey:attrName];
+            NSUInteger j = i;
+            while (merge && j < last && _cr_value_equal([CR_RUN_ATTRS(j + 1) objectForKey:attrName], value)) j++;
+            block(value, _cr_range_inside(NSMakeRange(_starts[i], [self _runEnd:j] - _starts[i]), r), &stop);
+            i = j + 1;
+        }
+    }
+}
+
+- (BOOL)isEqualToAttributedString:(NSAttributedString *)other {
+    if (other == self) return YES;
+    if (!other || _len != other->_len || _count != other->_count) return NO;
+    if (![self.string isEqualToString:other.string]) return NO;
+    for (NSUInteger i = 0; i < _count; i++) {
+        if (_starts[i] != other->_starts[i] || !_cr_attrs_equal(CR_RUN_ATTRS(i), (__bridge NSDictionary *)other->_attrs[i])) return NO;
+    }
+    return YES;
+}
+
+- (BOOL)isEqual:(id)object {
+    if (object == self) return YES;
+    if (![object isKindOfClass:[NSAttributedString class]]) return NO;
+    return [self isEqualToAttributedString:object];
+}
+
+- (NSUInteger)hash {
+    return [self.string hash];
+}
+
+/* An immutable one is its own copy; of a mutable one a snapshot */
+- (id)copy {
+    return _mstr ? [[NSAttributedString alloc] initWithAttributedString:self] : self;
+}
+
+- (id)mutableCopy {
+    return [[NSMutableAttributedString alloc] initWithAttributedString:self];
 }
 
 @end
 
 @implementation NSMutableAttributedString
 
-- (void)_appendRun:(NSUInteger)length attributes:(NSDictionary *)attributes {
-    if (!length) return;
-    if (!_runs) _runs = [NSMutableArray array];
-    _CRAttributeRun *last = _runs.lastObject;
-    if (last && (last->attributes == attributes || [last->attributes isEqual:attributes])) {
-        last->length += length;
-    } else {
-        [_runs addObject:_cr_attribute_run(length, attributes)];
+/* Edits and queries are the base class's; a mutable one keeps its text in _mstr and _string only as a snapshot of it */
+
+- (instancetype)initWithString:(NSString *)str attributes:(NSDictionary *)attrs {
+    self = [super initWithString:str attributes:attrs];
+    if (self) {
+        _CRAttrMutableString *m = [_CRAttrMutableString stringWithCapacity:_len];
+        m->_internal = YES;
+        [m appendString:_string];
+        m->_internal = NO;
+        m->_owner = self;
+        _mstr = m;
     }
+    return self;
+}
+
+- (NSString *)string {
+    if (!_string) _string = [_mstr copy];
+    return _string;
+}
+
+- (NSMutableString *)mutableString {
+    return _mstr;
+}
+
+- (void)beginEditing {}
+- (void)endEditing {}
+
+/* r inside the text. The new text is `text`; its runs are those of src over sr, or one run with the attributes `single`
+   (none when the text is empty). */
+- (void)_replaceRange:(NSRange)r text:(NSString *)text single:(NSDictionary *)single source:(NSAttributedString *)src sourceRange:(NSRange)sr {
+    NSUInteger nl = text.length, end = r.location + r.length;
+    [self _splitAt:end];
+    NSUInteger s = [self _splitAt:r.location];
+    NSUInteger e = [self _boundaryIndexAt:end];
+    [self _removeRunsAt:s count:e - s];
+    NSUInteger delta = nl - r.length; /* (wraps for a text which gets shorter; the sum is right) */
+    for (NSUInteger i = s; i < _count; i++) _starts[i] += delta;
+    NSUInteger n = 0, first = 0;
+    if (src) {
+        sr = _cr_clamp_range(sr, src->_len);
+        if (sr.length && src->_count) {
+            first = [src _runIndexAt:sr.location];
+            while (first + n < src->_count && src->_starts[first + n] < sr.location + sr.length) n++;
+        }
+    } else if (nl) {
+        n = 1;
+    }
+    [self _openRunsAt:s count:n];
+    for (NSUInteger k = 0; k < n; k++) {
+        if (src) {
+            NSUInteger st = src->_starts[first + k];
+            _starts[s + k] = r.location + (st > sr.location ? st : sr.location) - sr.location;
+            _attrs[s + k] = (__bridge_retained void *)((__bridge NSDictionary *)src->_attrs[first + k]);
+        } else {
+            _starts[s + k] = r.location;
+            _attrs[s + k] = (__bridge_retained void *)single;
+        }
+    }
+    _len = _len - r.length + nl;
+    _mstr->_internal = YES;
+    if (!r.length && r.location == _len - nl) [_mstr appendString:text]; /* (at the end of the old text: no copy of it) */
+    else [_mstr replaceCharactersInRange:r withString:text];
+    _mstr->_internal = NO;
+    _string = nil;
+    if (_mstr.length != _len) { /* a surrogate pair was cut by the range: its half became one unit */
+        _len = _mstr.length;
+        [self _fixRunsToLength];
+    }
+    [self _coalesceFrom:s to:s + (n ? n - 1 : 0)];
+}
+
+/* As in AppKit: the new text gets the attributes of the first replaced character; for an insertion those of the
+   character before (of the first one at 0); in an empty string none */
+- (void)replaceCharactersInRange:(NSRange)range withString:(NSString *)str {
+    if (range.location > _len) return;
+    range = _cr_clamp_range(range, _len);
+    if (!str) str = @"";
+    if (!range.length && !str.length) return;
+    NSDictionary *a = @{};
+    if (_len) {
+        NSUInteger at = range.length ? range.location : (range.location ? range.location - 1 : 0);
+        a = CR_RUN_ATTRS([self _runIndexAt:at]);
+    }
+    [self _replaceRange:range text:str single:a source:nil sourceRange:NSMakeRange(0, 0)];
+}
+
+- (void)replaceCharactersInRange:(NSRange)range withAttributedString:(NSAttributedString *)attrString {
+    if (range.location > _len) return;
+    range = _cr_clamp_range(range, _len);
+    if (!attrString) {
+        [self replaceCharactersInRange:range withString:@""];
+        return;
+    }
+    if (attrString == self) attrString = [attrString copy]; /* (a snapshot) */
+    if (!range.length && !attrString->_len) return;
+    [self _replaceRange:range text:attrString.string single:nil source:attrString sourceRange:NSMakeRange(0, attrString->_len)];
+}
+
+- (void)insertAttributedString:(NSAttributedString *)attrString atIndex:(NSUInteger)loc {
+    [self replaceCharactersInRange:NSMakeRange(loc, 0) withAttributedString:attrString];
+}
+
+- (void)deleteCharactersInRange:(NSRange)range {
+    [self replaceCharactersInRange:range withString:@""];
 }
 
 - (void)appendAttributedString:(NSAttributedString *)attrString {
     if (!attrString) return;
-    NSString *added = attrString.string;
-    _string = [self.string stringByAppendingString:added];
-    NSUInteger at = 0, length = added.length;
-    while (at < length) {
-        NSRange range;
-        NSDictionary *attributes = [attrString attributesAtIndex:at effectiveRange:&range];
-        if (!range.length || range.location == (NSUInteger)NSNotFound) break;
-        [self _appendRun:range.length attributes:attributes];
-        at = range.location + range.length;
-    }
+    [self replaceCharactersInRange:NSMakeRange(_len, 0) withAttributedString:attrString];
 }
 
 - (void)setAttributedString:(NSAttributedString *)attrString {
+    if (attrString == self) return;
     NSDictionary *attributes = attrString ? [attrString.attributes copy] : @{};
-    /* (the argument may be the receiver) */
-    NSMutableAttributedString *copy = [[NSMutableAttributedString alloc] initWithString:@"" attributes:nil];
-    if (attrString) [copy appendAttributedString:attrString];
-    _string = [copy.string copy];
-    _runs = copy->_runs;
+    [self replaceCharactersInRange:NSMakeRange(0, _len) withAttributedString:attrString];
     _attributes = attributes;
+}
+
+/* The runs of r (clamped) get what transform makes of their attributes (called once for a run of the same dictionary
+   as the one before) */
+- (void)_modifyRange:(NSRange)r with:(NSDictionary * (^)(NSDictionary *))transform {
+    r = _cr_clamp_range(r, _len);
+    if (!r.length) return;
+    NSUInteger end = r.location + r.length;
+    [self _splitAt:end];
+    NSUInteger s = [self _splitAt:r.location];
+    NSUInteger e = [self _boundaryIndexAt:end];
+    NSDictionary *lastIn = nil, *lastOut = nil;
+    for (NSUInteger i = s; i < e; i++) {
+        NSDictionary *d = CR_RUN_ATTRS(i), *nd;
+        if (d == lastIn) {
+            nd = lastOut;
+        } else {
+            nd = transform(d);
+            lastIn = d;
+            lastOut = nd;
+        }
+        if (nd != d) {
+            id old = (__bridge_transfer id)_attrs[i];
+            (void)old;
+            _attrs[i] = (__bridge_retained void *)nd;
+        }
+    }
+    if (e > s) [self _coalesceFrom:s to:e - 1];
+}
+
+- (void)setAttributes:(NSDictionary<NSString *, id> *)attrs range:(NSRange)range {
+    NSDictionary *fresh = attrs ? [attrs copy] : @{};
+    [self _modifyRange:range with:^NSDictionary *(NSDictionary *d) { (void)d; return fresh; }];
 }
 
 - (void)addAttribute:(NSString *)name value:(id)value range:(NSRange)range {
@@ -1069,26 +1566,25 @@ static _CRAttributeRun *_cr_attribute_run(NSUInteger length, NSDictionary *attri
 }
 
 - (void)addAttributes:(NSDictionary<NSString *, id> *)attrs range:(NSRange)range {
-    if (!attrs) return;
-    NSUInteger end = range.location + range.length, start = 0;
-    NSArray<_CRAttributeRun *> *old = [_runs copy];
-    _runs = [NSMutableArray array];
-    for (_CRAttributeRun *run in old) {
-        NSUInteger runEnd = start + run->length;
-        NSUInteger from = range.location > start ? range.location : start;
-        NSUInteger to = end < runEnd ? end : runEnd;
-        if (from >= to) {
-            [self _appendRun:run->length attributes:run->attributes];
-        } else {
-            NSMutableDictionary *d = [NSMutableDictionary dictionary];
-            for (id k in [run->attributes allKeys]) [d setObject:[run->attributes objectForKey:k] forKey:k];
-            for (id k in [attrs allKeys]) [d setObject:[attrs objectForKey:k] forKey:k];
-            [self _appendRun:from - start attributes:run->attributes];
-            [self _appendRun:to - from attributes:[d copy]];
-            [self _appendRun:runEnd - to attributes:run->attributes];
+    if (!attrs || ![attrs count]) return;
+    [self _modifyRange:range with:^NSDictionary *(NSDictionary *d) {
+        NSMutableDictionary *m = [NSMutableDictionary dictionary];
+        for (id k in [d allKeys]) [m setObject:[d objectForKey:k] forKey:k];
+        for (id k in [attrs allKeys]) [m setObject:[attrs objectForKey:k] forKey:k];
+        return [m copy];
+    }];
+}
+
+- (void)removeAttribute:(NSString *)name range:(NSRange)range {
+    if (!name) return;
+    [self _modifyRange:range with:^NSDictionary *(NSDictionary *d) {
+        if (![d objectForKey:name]) return d;
+        NSMutableDictionary *m = [NSMutableDictionary dictionary];
+        for (id k in [d allKeys]) {
+            if (![k isEqual:name]) [m setObject:[d objectForKey:k] forKey:k];
         }
-        start = runEnd;
-    }
+        return [m copy];
+    }];
 }
 
 @end

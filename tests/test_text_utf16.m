@@ -457,6 +457,87 @@ static void test_textutf16_attributed_string_runs(void) {
     ASSERT_EQ(r.length, 3);
 }
 
+/* N189d: the runs of an attributed string over text of every kind (emoji, combining marks, CR LF, Cyrillic): ranges in
+   units, whole emoji as the text of a run, an attribute across a pair and across the boundary of two appended strings,
+   merging of equal neighbours, the text of each run read back. (No byte range helper: the layout step takes the text of
+   a run with substringWithRange:, which converts from units itself.) */
+static void test_textutf16_attributed_string_pairs_and_boundaries(void) {
+    /* "e" + combining acute (2 units, one character), CR LF (2 units), "Ж" (1 unit), an emoji (2), "z" */
+    NSString *text = @"e\u0301\r\n\u0416\U0001F600z";
+    NSMutableAttributedString *ms = [[NSMutableAttributedString alloc] initWithString:text attributes:@{ @"k": @"1" }];
+    ASSERT_EQ(ms.length, 8);
+    NSRange r;
+    /* an attribute across the combining pair and the CR LF: one run, in units */
+    [ms addAttribute:@"j" value:@"2" range:NSMakeRange(0, 4)];
+    [ms attributesAtIndex:3 effectiveRange:&r];
+    ASSERT_EQ(r.location, 0);
+    ASSERT_EQ(r.length, 4);
+    ASSERT_TRUE([[ms.string substringWithRange:r] isEqualToString:@"e\u0301\r\n"]);
+    /* the rest is one run: Cyrillic, the emoji and z */
+    [ms attributesAtIndex:4 effectiveRange:&r];
+    ASSERT_EQ(r.location, 4);
+    ASSERT_EQ(r.length, 4);
+    ASSERT_TRUE([[ms.string substringWithRange:r] isEqualToString:@"\u0416\U0001F600z"]);
+    /* over the emoji alone: the text of the run is it whole, the neighbours are cut at its units */
+    [ms addAttribute:@"e" value:@"3" range:NSMakeRange(5, 2)];
+    [ms attributesAtIndex:5 effectiveRange:&r];
+    ASSERT_EQ(r.location, 5);
+    ASSERT_EQ(r.length, 2);
+    ASSERT_TRUE([[ms.string substringWithRange:r] isEqualToString:@"\U0001F600"]);
+    [ms attributesAtIndex:4 effectiveRange:&r];
+    ASSERT_EQ(r.location, 4);
+    ASSERT_EQ(r.length, 1);
+    [ms attributesAtIndex:7 effectiveRange:&r];
+    ASSERT_EQ(r.location, 7);
+    ASSERT_EQ(r.length, 1);
+    /* the same attribute value on the neighbours makes one run again */
+    [ms removeAttribute:@"e" range:NSMakeRange(5, 2)];
+    [ms attributesAtIndex:4 effectiveRange:&r];
+    ASSERT_EQ(r.location, 4);
+    ASSERT_EQ(r.length, 4);
+    /* two strings appended: the second starts where the first ends in units, however long in bytes */
+    NSMutableAttributedString *p = [[NSMutableAttributedString alloc] init];
+    [p appendAttributedString:attributed(@"\U0001F600\u0416", @{ @"k": @"a" })];
+    [p appendAttributedString:attributed(@"e\u0301", @{ @"k": @"b" })];
+    [p appendAttributedString:attributed(@"\r\n", @{ @"k": @"b" })];
+    [p appendAttributedString:attributed(@"\U0001F3B5", @{ @"k": @"c" })];
+    ASSERT_EQ(p.length, 9);
+    NSDictionary *d = [p attributesAtIndex:3 effectiveRange:&r];
+    ASSERT_EQ(r.location, 3);
+    ASSERT_EQ(r.length, 4); /* "e", acute, CR, LF: the last two strings have equal attributes */
+    ASSERT_STR_EQ([d[@"k"] UTF8String], "b");
+    ASSERT_TRUE([[p.string substringWithRange:r] isEqualToString:@"e\u0301\r\n"]);
+    [p attributesAtIndex:8 effectiveRange:&r];
+    ASSERT_EQ(r.location, 7);
+    ASSERT_EQ(r.length, 2);
+    ASSERT_EQ([p attributesAtIndex:6 effectiveRange:&r].count, 1);
+    ASSERT_EQ(r.location, 3);
+    /* the sum of the lengths of all runs, and the text of all runs joined, is the string */
+    NSMutableString *joined = [NSMutableString string];
+    NSUInteger at = 0, total = 0;
+    while (at < p.length) {
+        [p attributesAtIndex:at effectiveRange:&r];
+        ASSERT_EQ(r.location, at);
+        [joined appendString:[p.string substringWithRange:r]];
+        total += r.length;
+        at += r.length;
+    }
+    ASSERT_EQ(total, p.length);
+    ASSERT_TRUE([joined isEqualToString:p.string]);
+    /* an emoji replaced by Cyrillic: the later runs move by one unit */
+    [p replaceCharactersInRange:NSMakeRange(0, 2) withString:@"\u0416"];
+    ASSERT_EQ(p.length, 8);
+    [p attributesAtIndex:0 effectiveRange:&r];
+    ASSERT_EQ(r.location, 0);
+    ASSERT_EQ(r.length, 2);
+    [p attributesAtIndex:3 effectiveRange:&r];
+    ASSERT_EQ(r.location, 2);
+    ASSERT_EQ(r.length, 4);
+    [p attributesAtIndex:7 effectiveRange:&r];
+    ASSERT_EQ(r.location, 6);
+    ASSERT_EQ(r.length, 2);
+}
+
 static void test_textutf16_format_unichar(void) {
     NSString *s = [NSString stringWithFormat:@"[%C%C]", (unichar)0x0416, (unichar)'x'];
     ASSERT_TRUE([s isEqualToString:@"[\u0416x]"]);
@@ -497,6 +578,7 @@ void run_textutf16_tests(void) {
     RUN_TEST(test_textutf16_undo);
     RUN_TEST(test_textutf16_header_ellipsis);
     RUN_TEST(test_textutf16_attributed_string_runs);
+    RUN_TEST(test_textutf16_attributed_string_pairs_and_boundaries);
     RUN_TEST(test_textutf16_format_unichar);
     RUN_TEST(test_textutf16_text_field_text);
 }

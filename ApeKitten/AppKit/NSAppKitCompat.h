@@ -336,7 +336,6 @@ extern NSFontTextStyle const NSFontTextStyleTitle1;
 extern NSFontTextStyle const NSFontTextStyleTitle3;
 extern NSFontTextStyle const NSFontTextStyleBody;
 
-extern NSString *const NSBaselineOffsetAttributeName NS_SWIFT_NAME(baselineOffset);
 extern NSString *const NSFilenamesPboardType NS_SWIFT_UNAVAILABLE("use 'PasteboardType.fileURL'");
 extern NSString *const NSStringPboardType NS_SWIFT_UNAVAILABLE("use 'PasteboardType.string'");
 

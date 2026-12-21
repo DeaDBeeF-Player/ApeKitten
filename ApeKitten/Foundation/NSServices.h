@@ -7,6 +7,7 @@
 #define APEKITTEN_FOUNDATION_NSSERVICES_H
 
 #import <Foundation/NSObject.h>
+#import <Foundation/NSGeometry.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSDictionary.h>
@@ -118,31 +119,107 @@ typedef NS_ENUM(NSInteger, NSTextAlignment) {
 extern NSString *const NSFontAttributeName NS_SWIFT_NAME(font);
 extern NSString *const NSForegroundColorAttributeName NS_SWIFT_NAME(foregroundColor);
 extern NSString *const NSParagraphStyleAttributeName NS_SWIFT_NAME(paragraphStyle);
+extern NSString *const NSBackgroundColorAttributeName NS_SWIFT_NAME(backgroundColor);
+extern NSString *const NSUnderlineStyleAttributeName NS_SWIFT_NAME(underlineStyle);
+extern NSString *const NSStrikethroughStyleAttributeName NS_SWIFT_NAME(strikethroughStyle);
+extern NSString *const NSLinkAttributeName NS_SWIFT_NAME(link);
+extern NSString *const NSKernAttributeName NS_SWIFT_NAME(kern);
+extern NSString *const NSBaselineOffsetAttributeName NS_SWIFT_NAME(baselineOffset);
+extern NSString *const NSObliquenessAttributeName NS_SWIFT_NAME(obliqueness);
+/* Only the key: there is no NSShadow class, a value is stored and returned as it is */
+extern NSString *const NSShadowAttributeName NS_SWIFT_NAME(shadow);
 
+/* The values of NSUnderlineStyleAttributeName and NSStrikethroughStyleAttributeName (NSNumber, the style | pattern | by-word) */
+typedef NS_OPTIONS(NSInteger, NSUnderlineStyle) {
+    NSUnderlineStyleNone = 0x00,
+    NSUnderlineStyleSingle = 0x01,
+    NSUnderlineStyleThick = 0x02,
+    NSUnderlineStyleDouble = 0x09,
+    NSUnderlinePatternSolid = 0x0000,
+    NSUnderlinePatternDot = 0x0100,
+    NSUnderlinePatternDash = 0x0200,
+    NSUnderlinePatternDashDot = 0x0300,
+    NSUnderlinePatternDashDotDot = 0x0400,
+    NSUnderlineByWord = 0x8000
+};
+
+typedef NS_OPTIONS(NSUInteger, NSEnumerationOptions) {
+    NSEnumerationConcurrent = (1UL << 0),
+    NSEnumerationReverse = (1UL << 1)
+};
+
+typedef NS_OPTIONS(NSUInteger, NSAttributedStringEnumerationOptions) {
+    NSAttributedStringEnumerationReverse = (1UL << 1),
+    NSAttributedStringEnumerationLongestEffectiveRangeNotRequired = (1UL << 20)
+};
+
+/* Properties are readwrite on NSParagraphStyle too (Apple: readonly there): code written for AppKit only sets them
+   on an NSMutableParagraphStyle, so the superset compiles the same. copy gives an immutable copy, mutableCopy a
+   mutable one; isEqual: compares every property. */
 @interface NSParagraphStyle : NSObject
 @property (nonatomic, assign) NSTextAlignment alignment;
 @property (nonatomic, assign) NSUInteger lineBreakMode;
+@property (nonatomic, assign) CGFloat lineSpacing;
+@property (nonatomic, assign) CGFloat paragraphSpacing;
+@property (nonatomic, assign) CGFloat firstLineHeadIndent;
+@property (nonatomic, assign) CGFloat headIndent;
+@property (nonatomic, assign) CGFloat tailIndent;
+@property (nonatomic, assign) CGFloat lineHeightMultiple;
+@property (nonatomic, assign) CGFloat minimumLineHeight;
+@property (nonatomic, assign) CGFloat maximumLineHeight;
 + (NSParagraphStyle *)defaultParagraphStyle;
 @end
 
 @interface NSMutableParagraphStyle : NSParagraphStyle
 @end
 
+/*
+ * Cross-platform: the same code on Linux (GTK 3/4) and Windows, no backend calls. All indexes and ranges are in
+ * UTF-16 units, like NSString's (an emoji is 2).
+ *
+ * Storage: the text, and the runs (a start and an attributes dictionary each) in two C arrays; the runs cover the text,
+ * and neighbours with equal attributes (isEqual:) are always merged, so a run is also the longest effective range.
+ * Lookup by location is a binary search; an edit costs a search plus a move of the runs behind it. An immutable
+ * instance has no state which changes after init (no caches), so it may be read from several threads at once; a
+ * mutable one is not thread safe (like Apple's).
+ *
+ * Out of range (Apple raises NSRangeException): a range is clamped to the string and an edit with a range which
+ * starts behind the end is ignored; attributesAtIndex: at or after the end returns an empty dictionary and the
+ * effective range {NSNotFound, 0} (for the empty string at 0: {0, 0}); the other query methods do the same.
+ */
 @interface NSAttributedString : NSObject
 @property (readonly, copy) NSString *string;
 /* Not Apple's: the attributes of the first character, or those given to a string which is empty */
 @property (readonly, copy) NSDictionary *attributes;
 @property (readonly) NSUInteger length;
 - (instancetype)initWithString:(NSString *)str;
-- (instancetype)initWithString:(NSString *)str attributes:(nullable NSDictionary *)attrs;
+- (instancetype)initWithString:(NSString *)str attributes:(nullable NSDictionary<NSString *, id> *)attrs;
+- (instancetype)initWithAttributedString:(NSAttributedString *)attrStr;
 - (NSDictionary<NSString *, id> *)attributesAtIndex:(NSUInteger)location effectiveRange:(nullable NSRangePointer)range;
+- (NSDictionary<NSString *, id> *)attributesAtIndex:(NSUInteger)location longestEffectiveRange:(nullable NSRangePointer)range inRange:(NSRange)rangeLimit;
+- (nullable id)attribute:(NSString *)attrName atIndex:(NSUInteger)location effectiveRange:(nullable NSRangePointer)range;
+- (nullable id)attribute:(NSString *)attrName atIndex:(NSUInteger)location longestEffectiveRange:(nullable NSRangePointer)range inRange:(NSRange)rangeLimit;
+- (NSAttributedString *)attributedSubstringFromRange:(NSRange)range;
+- (void)enumerateAttributesInRange:(NSRange)enumerationRange options:(NSAttributedStringEnumerationOptions)opts usingBlock:(void (^)(NSDictionary<NSString *, id> *attrs, NSRange range, BOOL *stop))block;
+- (void)enumerateAttribute:(NSString *)attrName inRange:(NSRange)enumerationRange options:(NSAttributedStringEnumerationOptions)opts usingBlock:(void (^)(id _Nullable value, NSRange range, BOOL *stop))block;
+- (BOOL)isEqualToAttributedString:(NSAttributedString *)other;
 @end
 
 @interface NSMutableAttributedString : NSAttributedString
+/* The text of the receiver, live: changing it changes the receiver (the attributes follow replaceCharactersInRange:withString:) */
+@property (readonly, retain) NSMutableString *mutableString;
+- (void)replaceCharactersInRange:(NSRange)range withString:(NSString *)str;
+- (void)replaceCharactersInRange:(NSRange)range withAttributedString:(NSAttributedString *)attrString;
+- (void)insertAttributedString:(NSAttributedString *)attrString atIndex:(NSUInteger)loc;
+- (void)deleteCharactersInRange:(NSRange)range;
 - (void)appendAttributedString:(NSAttributedString *)attrString;
 - (void)setAttributedString:(NSAttributedString *)attrString;
+- (void)setAttributes:(nullable NSDictionary<NSString *, id> *)attrs range:(NSRange)range;
 - (void)addAttribute:(NSString *)name value:(id)value range:(NSRange)range;
 - (void)addAttributes:(NSDictionary<NSString *, id> *)attrs range:(NSRange)range;
+- (void)removeAttribute:(NSString *)name range:(NSRange)range;
+- (void)beginEditing;
+- (void)endEditing;
 @end
 
 NS_ASSUME_NONNULL_END

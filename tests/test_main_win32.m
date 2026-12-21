@@ -143,6 +143,7 @@ extern void run_runtime_thread_tests(void);
 extern void run_ref_table_tests(void);
 extern void run_utf_tests(void);
 extern void run_string16_tests(void);
+extern void run_attrstring_tests(void);
 extern void run_arc_tests(void);
 extern void run_msgsendsuper_tests(void);
 extern void run_dispatch_tests(void);
@@ -204,7 +205,7 @@ typedef struct {
 
 #define SUITE(name) { #name, run_##name##_tests }
 static const TestSuite g_suites[] = {
-    SUITE(runtime), SUITE(runtime_thread), SUITE(ref_table), SUITE(utf), SUITE(string16), SUITE(arc), SUITE(msgsendsuper), SUITE(dispatch),
+    SUITE(runtime), SUITE(runtime_thread), SUITE(ref_table), SUITE(utf), SUITE(string16), SUITE(attrstring), SUITE(arc), SUITE(msgsendsuper), SUITE(dispatch),
     SUITE(foundation), SUITE(url_session), SUITE(win32_file), SUITE(recycle), SUITE(win32_drawing),
     SUITE(image_drawing), SUITE(affine_transform), SUITE(bitmap_context), SUITE(win32_window), SUITE(key_events),
     SUITE(win32_control), SUITE(win32_container), SUITE(win32_tabs_text), SUITE(win32_popover),
