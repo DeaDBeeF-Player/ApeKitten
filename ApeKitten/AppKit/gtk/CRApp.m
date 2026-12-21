@@ -62,7 +62,10 @@ static void _cr_install_default_style(void) {
         "checkbutton > check, radiobutton > radio { min-height: 14px; min-width: 14px; }\n"
         ".cr-toolbar-item { font-size: 10px; min-height: 0; }\n"
         "notebook > stack { padding-top: 4px; padding-bottom: 4px; }\n"
-        "entry.cr-plain-field { border: none; box-shadow: none; outline: none; background: none; padding: 0; min-height: 0; }\n"
+        "entry.cr-plain-field { border: none; box-shadow: none; outline: none; background: none; padding: 0; min-height: 0;"
+        " transition: none; }\n" /* (a cell takes the colours of its row at once: the text colour does not fade) */
+        /* (the text of a field of a cell in a selected row, before the look of the edit, which takes it over) */
+        "entry.cr-plain-field.cr-on-emphasized, entry.cr-plain-field.cr-on-emphasized > text { color: @theme_selected_fg_color; }\n"
         "entry.cr-plain-field.cr-cell-editing { background-color: @theme_base_color; color: @theme_text_color;"
         " caret-color: @theme_text_color; border: 1px solid @theme_selected_bg_color; border-radius: 2px; padding: 0 3px; }\n"
         "entry.cr-plain-field.cr-cell-editing > text { color: @theme_text_color; }\n"

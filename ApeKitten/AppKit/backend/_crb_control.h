@@ -117,9 +117,13 @@ extern void _crb_field_set_width(CRViewPeer peer, CRFieldWidth width);
    pointer. idleCell: a table cell which is not being edited: no focus, the pointer goes to its row. */
 extern void _crb_field_set_look(CRViewPeer peer, BOOL plain, BOOL inert, BOOL idleCell);
 
-/* A label in a row whose background is the emphasized selection shows the selection's text colour. The backend which
+/* A label, or the field of a cell, in a row whose background is the emphasized selection shows the selection's text
+   colour (the field which is edited keeps the look of an edit). The backend which
    asks the field when it paints (Windows) has nothing to do here. */
 extern void _crb_field_set_on_emphasized(CRViewPeer peer, BOOL on);
+
+/* The text of the entry has no selection (the caret stays): a cell which is not edited any more shows no selected text */
+extern void _crb_field_clear_selection(CRViewPeer peer);
 
 /* --- The Edit menu's cut:, copy:, paste:, selectAll:, delete:, undo: and redo: on the text of a field or a text
    view --- */

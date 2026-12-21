@@ -338,6 +338,12 @@ void _crb_field_set_on_emphasized(CRViewPeer peer, BOOL on) {
     }
 }
 
+void _crb_field_clear_selection(CRViewPeer peer) {
+    if (!peer || !GTK_IS_EDITABLE(peer)) return;
+    int position = gtk_editable_get_position(GTK_EDITABLE(peer));
+    gtk_editable_select_region(GTK_EDITABLE(peer), position, position);
+}
+
 /* Return belongs to the view (the field of a cell of a table, the table): the window's default button does not get it */
 void _crb_view_set_keeps_return(CRViewPeer peer, BOOL keeps) {
     g_object_set_data(G_OBJECT(peer), "cr-keeps-return", keeps ? GINT_TO_POINTER(1) : NULL);

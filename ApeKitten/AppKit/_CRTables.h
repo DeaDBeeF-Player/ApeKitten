@@ -199,6 +199,9 @@ typedef NS_ENUM(int, CRTableDrop) {
 - (NSInteger)_firstEditableColumnOfRow:(NSInteger)row;
 - (NSTextField *)_textFieldOfCell:(NSView *)cell;
 - (BOOL)_beginEditingColumn:(NSInteger)column row:(NSInteger)row select:(BOOL)select;
+/* Whether a click on the (editable or selectable) field of a cell is the field's (it starts the edit, or places the
+   caret) and not the table's (it selects the row): only in the one selected row, or in the field which is edited */
+- (BOOL)_fieldTakesClick:(NSTextField *)field;
 @end
 
 /* Geometry, as AppKit's (see "Geometry" in NSTableView.m) */

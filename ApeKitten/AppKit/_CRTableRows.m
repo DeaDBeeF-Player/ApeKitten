@@ -679,8 +679,17 @@ static NSString *_cr_cell_value_string(id val) {
 
 /* --- Events --- */
 
+- (BOOL)_fieldTakesClick:(NSTextField *)field {
+    if (self.window.firstResponder == field) return YES; /* being edited */
+    NSInteger row = [self rowForView:field];
+    /* (a click in a selection of several rows makes the row the only one, it does not edit) */
+    return row >= 0 && [self _modelRowSelected:row] && [self selectedRowIndexes].count == 1;
+}
+
 /* The rows belong to the table; a control which acts on a click keeps it. Text which can be edited (or selected) takes
-   the click when its row is selected, or it is being edited: the first click on a row only selects it, as on macOS. */
+   the click when its row is selected, or it is being edited: the first click on a row only selects it, as on macOS.
+   (A backend which gives the press to the field itself, as the GTK 3 router does for a native entry, gets the same
+   from -[NSTextField mouseDown:], which hands the click over to the table.) */
 - (NSView *)hitTest:(NSPoint)point {
     NSView *hit = [super hitTest:point];
     if (!hit || hit == self) return hit;
@@ -692,10 +701,7 @@ static NSString *_cr_cell_value_string(id val) {
         if ([view isKindOfClass:[NSTextField class]]) {
             NSTextField *field = (NSTextField *)view;
             if (!field.editable && !field.selectable) continue;
-            if (self.window.firstResponder == field) return hit; /* being edited */
-            NSInteger row = [self rowForView:field];
-            /* (a click in a selection of several rows makes the row the only one, it does not edit) */
-            if (row < 0 || ![self _modelRowSelected:row] || [self selectedRowIndexes].count != 1) continue;
+            if (![self _fieldTakesClick:field]) continue;
         }
         return hit;
     }

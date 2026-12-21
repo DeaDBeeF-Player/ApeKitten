@@ -763,6 +763,11 @@ void _crb_field_set_on_emphasized(CRViewPeer peer, BOOL on) {
     (void)on;
 }
 
+void _crb_field_clear_selection(CRViewPeer peer) {
+    _CRWin32Entry *e = _cr_entry(peer);
+    if (e && e->edit) SendMessageW(e->edit, EM_SETSEL, (WPARAM)-1, 0); /* (-1: no selection, the caret stays) */
+}
+
 void _crb_field_set_look(CRViewPeer peer, BOOL plain, BOOL inert, BOOL idleCell) {
     _CRWin32Entry *e = _cr_entry(peer);
     if (!e) return;

@@ -8,12 +8,16 @@
  * the table's keyDown: does in AppKit; Return in the editor commits it and the table has the focus again; Tab and
  * Shift-Tab commit it and edit the next and the previous editable cell of the row (not of another row: past the last
  * cell the table has the focus, as on macOS); Escape undoes the edit. editedRow and editedColumn follow the editing.
+ * Clicks on the fields of cells as a backend gives them (the press goes to the field itself, not through the table's
+ * hit test): the first click selects the row, the next one edits; the text colours of the cells of a selected row, and
+ * the look of a cell after its edit ended (pixels).
  * The same code runs on every backend. Suite "tablekeys" (--suite=tablekeys), also part of the Windows test program.
  */
 #import <Cocoa/Cocoa.h>
 #import "test_harness.h"
 #import "../ApeKitten/AppKit/_CRControls.h"
 #import "../ApeKitten/AppKit/_CREvents.h"
+#import "render_view.h"
 #pragma clang diagnostic ignored "-Wunused-parameter"
 #ifdef _WIN32
 extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
@@ -83,7 +87,7 @@ static Keys keys_fixture(BOOL editableA, BOOL editableB) {
     k.table.dataSource = k.ds;
     [content addSubview:k.table];
     k.window.contentView = content;
-    [k.window makeKeyAndOrderFront:nil];
+    render_make_key(k.window); /* (on GTK the keyboard focus of the window is synthetic: the cells end edits by losing it) */
     pump();
     return k;
 }
@@ -301,6 +305,133 @@ static void test_modifier_clicks_select_rows_and_do_not_edit(void) {
     [k.window close];
 }
 
+/* --- the same clicks as a backend may give them: the press goes to the field of the cell (GTK 3 hands the press to the
+   view of the native entry under the pointer, a table's -hitTest: is not asked), and what the cells look like --- */
+
+/* A click with the primary button on the field of a cell itself */
+static void press_field(Keys k, NSInteger column, NSInteger row, NSEventModifierFlags flags) {
+    NSTextField *field = field_at(k, column, row);
+    ASSERT_TRUE(field != nil);
+    NSRect cell = [k.table frameOfCellAtColumn:column row:row];
+    NSPoint inWindow = [k.table convertPoint:NSMakePoint(NSMidX(cell), NSMidY(cell)) toView:nil];
+    _CRViewMouseDown(field, 1, 1, flags, inWindow);
+    _CRViewMouseUp(field, 1, 1, flags, inWindow);
+    pump();
+}
+
+static void test_press_on_a_field_selects_its_row_first_and_edits_in_the_selected_row(void) {
+    Keys k = keys_fixture(NO, YES);
+    k.table.allowsMultipleSelection = YES;
+    /* a row which is not selected: the click selects it and does not edit, whichever cell it is on */
+    press_field(k, 1, 1, 0);
+    ASSERT_EQ(k.table.selectedRow, 1);
+    ASSERT_EQ(k.table.editedRow, -1);
+    ASSERT_TRUE(k.window.firstResponder != field_at(k, 1, 1));
+    press_field(k, 1, 2, 0);
+    ASSERT_EQ(k.table.selectedRow, 2);
+    ASSERT_EQ(k.table.editedRow, -1);
+    /* the cell of the only selected row: edits */
+    press_field(k, 1, 2, 0);
+    ASSERT_TRUE(editing(k, 1, 2));
+    /* a click on the cell of another row ends the edit and selects that row, which is not edited */
+    press_field(k, 1, 0, 0);
+    ASSERT_EQ(k.table.editedRow, -1);
+    ASSERT_EQ(k.table.selectedRow, 0);
+    ASSERT_TRUE(k.window.firstResponder != field_at(k, 1, 0));
+    /* rows of a selection of several: a plain click makes the row the only one and does not edit */
+    [k.table selectRowIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, 3)] byExtendingSelection:NO];
+    pump();
+    press_field(k, 1, 1, 0);
+    ASSERT_EQ(k.table.selectedRowIndexes.count, 1);
+    ASSERT_EQ(k.table.selectedRow, 1);
+    ASSERT_EQ(k.table.editedRow, -1);
+    /* with a modifier it toggles the row */
+    press_field(k, 1, 2, NSEventModifierFlagCommand);
+    ASSERT_EQ(k.table.selectedRowIndexes.count, 2);
+    ASSERT_EQ(k.table.editedRow, -1);
+    [k.window close];
+}
+
+/* The colour of the text of a cell: the pixel of its text which is the furthest from the background of the cell */
+static double cell_text_luminance(Keys k, CRRender render, NSInteger column, NSInteger row) {
+    NSRect cell = render_rect_of(k.table, k.table, [k.table frameOfCellAtColumn:column row:row]);
+    return render_luminance(render_strongest_ink(render, NSInsetRect(cell, 3, 1)));
+}
+
+static double cell_background_luminance(Keys k, CRRender render, NSInteger column, NSInteger row) {
+    NSRect cell = render_rect_of(k.table, k.table, [k.table frameOfCellAtColumn:column row:row]);
+    return render_luminance(render_pixel(render, (int)cell.origin.x + 3, (int)cell.origin.y + 1)); /* (not the edge) */
+}
+
+/* the pixels of the cell which are of the colour (the accent colour of a selection) */
+static int cell_pixels_of_colour(Keys k, CRRender render, NSInteger column, NSInteger row, unsigned colour) {
+    NSRect cell = render_rect_of(k.table, k.table, [k.table frameOfCellAtColumn:column row:row]);
+    int count = 0;
+    for (int y = (int)cell.origin.y; y < (int)NSMaxY(cell); y++) {
+        for (int x = (int)cell.origin.x; x < (int)NSMaxX(cell); x++) {
+            if (render_colour_distance(render_pixel(render, x, y), colour) < 24) count++;
+        }
+    }
+    return count;
+}
+
+static void test_cells_of_a_selected_row_have_the_text_colour_of_the_selection_and_after_the_edit_the_look_of_their_row(void) {
+    render_prepare_colours();
+    Keys k = keys_fixture(NO, YES);
+    render_make_key(k.window);
+    for (int i = 0; i < 100; i++) { /* (the theme is applied a moment after it is set: until the text is dark) */
+        CGFloat red, green, blue, alpha;
+        [NSColor.textColor getRed:&red green:&green blue:&blue alpha:&alpha];
+        if (red < 0.4) break;
+        pump();
+    }
+    pump();
+    [k.window makeFirstResponder:k.table];
+    pump();
+    /* the row is selected by the click: the text of both its cells (the second is an editable field) is light on the
+       accent colour, the text of the other rows is dark */
+    press_field(k, 0, 1, 0);
+    ASSERT_EQ(k.table.selectedRow, 1);
+    CRRender selected = render_view(k.table);
+    for (NSInteger column = 0; column < 2; column++) {
+        ASSERT_TRUE(cell_text_luminance(k, selected, column, 1) > cell_background_luminance(k, selected, column, 1) + 0.4);
+        ASSERT_TRUE(cell_text_luminance(k, selected, column, 0) < 0.4);
+    }
+    unsigned accent = render_pixel(selected, 2, (int)render_rect_of(k.table, k.table, [k.table frameOfCellAtColumn:0 row:1]).origin.y + 1);
+    render_free(selected);
+
+    /* the table gives up the focus: the selection is grey and its text dark */
+    [k.window makeFirstResponder:nil];
+    pump();
+    CRRender inactive = render_view(k.table);
+    for (NSInteger column = 0; column < 2; column++) {
+        ASSERT_TRUE(cell_text_luminance(k, inactive, column, 1) < 0.4);
+        ASSERT_TRUE(cell_background_luminance(k, inactive, column, 1) > cell_text_luminance(k, inactive, column, 1) + 0.2);
+    }
+    render_free(inactive);
+    [k.window makeFirstResponder:k.table];
+    pump();
+
+    /* edit the cell of another row: the text of the field is selected (the edit shows it so), until a click elsewhere
+       ends the edit: then the cell is text of its row (dark on the light background), without a selection */
+    press_field(k, 1, 2, 0);
+    press_field(k, 1, 2, 0);
+    ASSERT_TRUE(editing(k, 1, 2));
+    press_field(k, 0, 0, 0);
+    ASSERT_EQ(k.table.editedRow, -1);
+    ASSERT_EQ(k.table.selectedRow, 0);
+    CRRender after = render_view(k.table);
+    ASSERT_EQ(cell_pixels_of_colour(k, after, 1, 2, accent), 0);
+    ASSERT_TRUE(cell_text_luminance(k, after, 1, 2) < 0.4);
+    ASSERT_TRUE(cell_background_luminance(k, after, 1, 2) > 0.8);
+    ASSERT_TRUE(cell_text_luminance(k, after, 1, 0) > cell_background_luminance(k, after, 1, 0) + 0.4); /* the new selection */
+    /* the text is where the text of a cell which was not edited is */
+    ASSERT_EQ(render_first_ink_x(after, render_rect_of(k.table, k.table, [k.table frameOfCellAtColumn:1 row:2])),
+              render_first_ink_x(after, render_rect_of(k.table, k.table, [k.table frameOfCellAtColumn:1 row:1])));
+    render_free(after);
+    [k.window close];
+}
+
 /* --- the divider of a split view whose pane is a table (the sidebar): the table must not take its grab margin --- */
 
 static void test_divider_next_to_a_table_can_be_dragged(void) {
@@ -436,6 +567,8 @@ void run_table_keys_tests(void) {
     RUN_TEST(test_divider_next_to_a_table_can_be_dragged);
     RUN_TEST(test_click_selects_then_second_click_edits_then_outside_click_ends);
     RUN_TEST(test_modifier_clicks_select_rows_and_do_not_edit);
+    RUN_TEST(test_press_on_a_field_selects_its_row_first_and_edits_in_the_selected_row);
+    RUN_TEST(test_cells_of_a_selected_row_have_the_text_colour_of_the_selection_and_after_the_edit_the_look_of_their_row);
     RUN_TEST(test_return_on_a_selected_row_edits_it_and_return_commits);
     RUN_TEST(test_return_edits_the_first_editable_column);
     RUN_TEST(test_return_in_a_table_without_editable_cells_does_not_edit);

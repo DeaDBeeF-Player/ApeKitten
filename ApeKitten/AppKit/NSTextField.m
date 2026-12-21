@@ -30,6 +30,7 @@ BOOL _CRIsEditAction(SEL action) {
 
 @implementation NSTextField {
     BOOL _onEmphasizedBackground;
+    BOOL _pressForwarded; /* the press which is going on was given to the table (see -mouseDown:) */
 }
 
 - (BOOL)_onEmphasizedBackground { return _onEmphasizedBackground; }
@@ -43,7 +44,7 @@ BOOL _CRIsEditAction(SEL action) {
 - (void)_setOnEmphasizedBackground:(BOOL)on {
     if (on == _onEmphasizedBackground) return;
     _onEmphasizedBackground = on;
-    if (_peer && _isLabel) _crb_field_set_on_emphasized(_peer, on);
+    if (_peer) _crb_field_set_on_emphasized(_peer, on); /* (a field of a cell too, which is an entry) */
     [self setNeedsDisplay:YES];
 }
 
@@ -175,8 +176,13 @@ BOOL _CRIsEditAction(SEL action) {
    that): it starts the edit, with the text selected */
 - (void)mouseDown:(NSEvent *)event {
     NSTableView *table = [self _cellTable];
-    if (table && (event.modifierFlags & (NSEventModifierFlagShift | NSEventModifierFlagCommand | NSEventModifierFlagControl))) {
-        [table mouseDown:event]; /* a click which changes the selection is the table's, not an edit */
+    _pressForwarded = NO;
+    BOOL modified = (event.modifierFlags & (NSEventModifierFlagShift | NSEventModifierFlagCommand | NSEventModifierFlagControl)) != 0;
+    if (table && (modified || ![table _fieldTakesClick:self])) {
+        /* a click which changes the selection is the table's, not an edit; so is the click on a cell of a row which is
+           not the only selected one (the press may come to the field itself: a backend gives it to the native widget) */
+        _pressForwarded = YES;
+        [table mouseDown:event];
         return;
     }
     if (!_isLabel && _editable && self.enabled && table && self.window.firstResponder != self) {
@@ -188,11 +194,25 @@ BOOL _CRIsEditAction(SEL action) {
     [super mouseDown:event];
 }
 
+/* The rest of a press which went to the table goes to the table too (its drag, its end) */
+- (void)mouseUp:(NSEvent *)event {
+    NSTableView *table = _pressForwarded ? [self _cellTable] : nil;
+    _pressForwarded = NO;
+    if (table) [table mouseUp:event]; else [super mouseUp:event];
+}
+
+- (void)mouseDragged:(NSEvent *)event {
+    NSTableView *table = _pressForwarded ? [self _cellTable] : nil;
+    if (table) [table mouseDragged:event]; else [super mouseDragged:event];
+}
+
 /* losing the keyboard focus ends editing; in a cell of a table the action goes out when the text changed */
 - (void)_peerUnfocused {
     BOOL changed = _textEditingBegun && _focusText && ![[self stringValue] isEqualToString:_focusText];
     [self _textEndedEditing];
     if (changed && !_isLabel && [self _cellTable]) [self _sendFieldAction];
+    /* the cell is text again: no selected text (the entry would show it, as its toolkit shows one without the focus) */
+    if (_peer && !_isLabel && [self _cellTable]) _crb_field_clear_selection(_peer);
     if (!self.window) [self resignFirstResponder];
 }
 
