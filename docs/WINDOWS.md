@@ -61,7 +61,11 @@ Rules:
   static variables as they were, and `+load` does not run again. A plugin has to stop its own timers, observers and
   threads itself.
 - `@selector(x)` of one module is **not equal** (`==`) to `@selector(x)` of another, nor to `sel_registerName("x")` or
-  `NSSelectorFromString`. Compare selectors with `sel_isEqual` (`<objc/runtime.h>`), in the DLL's code too.
+  `NSSelectorFromString`. Compare selectors with `sel_isEqual` (`<objc/runtime.h>`), in the DLL's code too. This holds
+  on Linux too (a plugin `.so` against `libapekitten`), and for every selector which comes from ApeKitten
+  (`menuItem.action` in `validateMenuItem:`, `commandSelector` in `control:textView:doCommandBySelector:`,
+  `respondsToSelector:`'s argument). `sel_isEqual` is valid on macOS as well. `scripts/check-selector-compare.sh DIR...`
+  greps an application's sources for `==`/`!=` comparisons of selectors.
 
 ### Manifest and DPI
 
