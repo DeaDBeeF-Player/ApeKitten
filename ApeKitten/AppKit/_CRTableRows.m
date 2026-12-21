@@ -33,6 +33,10 @@
 #define CR_TABLE_SEPARATOR_START_INSET 36.0
 #define CR_TABLE_SEPARATOR_END_INSET 6.0
 #define CR_TABLE_SEPARATOR_ALPHA 0.1
+/* The ring around the selected rows while their context menu is open (see "The context menu highlight"): its line, and
+   the distance of the fill from the outer edge (the line and the 2 pt gap) */
+#define CR_TABLE_CONTEXT_RING_LINE 1.0
+#define CR_TABLE_CONTEXT_RING_INSET 3.0
 /* The views kept for reuse, of each identifier, and rows */
 #define CR_TABLE_QUEUE_LIMIT 120
 
@@ -386,7 +390,7 @@ static NSString *_cr_cell_value_string(id val) {
     rowView->_row = row;
     CGFloat y = [self _rowsTop] + [self _modelOffsetOfRow:row];
     rowView.frame = NSMakeRect(0, y, self.frame.size.width, [self _modelHeightOfRow:row]);
-    rowView.selected = [self _modelRowSelected:row] && ![_contextRows containsIndex:(NSUInteger)row];
+    rowView.selected = [self _modelRowSelected:row] && ![self _contextMenuHidesSelectionOfRow:row];
     rowView.emphasized = _emphasizedNow;
     if (attach) {
         if (_headerView) [self addSubview:rowView positioned:NSWindowBelow relativeTo:_headerView];
@@ -548,7 +552,8 @@ static NSString *_cr_cell_value_string(id val) {
    a font of its own, not the system one, keeps it) */
 - (void)_applySelectionFontToRow:(_CRLiveRow *)live {
     if (![self _isSourceList] || [self _modelRowIsGroup:live->row]) return;
-    BOOL selected = [self _modelRowSelected:live->row];
+    /* (the bold text goes with the fill: an outline in place of the fill has the normal text) */
+    BOOL selected = [self _modelRowSelected:live->row] && ![self _contextMenuHidesSelectionOfRow:live->row];
     for (NSView *cell in live->view->_cells) {
         NSTextField *field = [self _textFieldOfCell:cell];
         if (!field) continue;
@@ -561,7 +566,7 @@ static NSString *_cr_cell_value_string(id val) {
 
 - (void)_refreshSelectionOfRows {
     for (_CRLiveRow *live in _live) {
-        live->view.selected = [self _modelRowSelected:live->row] && ![_contextRows containsIndex:(NSUInteger)live->row];
+        live->view.selected = [self _modelRowSelected:live->row] && ![self _contextMenuHidesSelectionOfRow:live->row];
         [self _applySelectionFontToRow:live];
     }
     [self setNeedsDisplay:YES];
@@ -729,26 +734,31 @@ static NSString *_cr_cell_value_string(id val) {
     }
     CGFloat y = top + [self _modelOffsetOfRow:row];
     CGFloat width = self.bounds.size.width;
+    [self _drawContextMenuRingsInRect:dirtyRect];
     for (; row < count && y < NSMaxY(dirtyRect); row++) {
         CGFloat height = [self _modelHeightOfRow:row];
         NSRect rowRect = NSMakeRect(0, y, width, height);
-        BOOL selected = [self _modelRowSelected:row] && ![_contextRows containsIndex:(NSUInteger)row];
+        BOOL selected = [self _modelRowSelected:row] && ![self _contextMenuHidesSelectionOfRow:row];
         if (selected) {
             [(emphasized ? [NSColor selectedContentBackgroundColor] : [NSColor unemphasizedSelectedContentBackgroundColor]) setFill];
+            /* A run of adjacent selected rows is one block: only its outer corners are round, and the rows are
+               told apart by a thin line (a single row stays a pill) */
+            BOOL joinsAbove = row > 0 && [self _modelRowSelected:row - 1];
+            BOOL joinsBelow = row + 1 < count && [self _modelRowSelected:row + 1];
+            /* (while the menu of a selected row is open, the block is drawn smaller, inside of the ring) */
+            BOOL ringed = [self _contextMenuRingsRow:row];
+            CGFloat gap = ringed ? CR_TABLE_CONTEXT_RING_INSET : 0.0;
+            CGFloat radius = ringed ? CR_TABLE_SIDEBAR_RADIUS - CR_TABLE_CONTEXT_RING_INSET : CR_TABLE_SIDEBAR_RADIUS;
             if (sourceList) {
-                NSRect pill = NSInsetRect(rowRect, CR_TABLE_SIDEBAR_INSET, 0);
-                /* A run of adjacent selected rows is one block: only its outer corners are round, and the rows are
-                   told apart by a thin line (a single row stays a pill) */
-                BOOL joinsAbove = row > 0 && [self _modelRowSelected:row - 1];
-                BOOL joinsBelow = row + 1 < count && [self _modelRowSelected:row + 1];
-                [[NSBezierPath bezierPathWithRoundedRect:pill xRadius:CR_TABLE_SIDEBAR_RADIUS
-                                                 yRadius:CR_TABLE_SIDEBAR_RADIUS] fill];
+                NSRect pill = NSInsetRect(rowRect, CR_TABLE_SIDEBAR_INSET + gap, 0);
+                if (!joinsAbove) { pill.origin.y += gap; pill.size.height -= gap; }
+                if (!joinsBelow) pill.size.height -= gap;
+                [[NSBezierPath bezierPathWithRoundedRect:pill xRadius:radius yRadius:radius] fill];
                 if (joinsAbove) {
-                    NSRectFill(NSMakeRect(pill.origin.x, pill.origin.y, pill.size.width, CR_TABLE_SIDEBAR_RADIUS));
+                    NSRectFill(NSMakeRect(pill.origin.x, pill.origin.y, pill.size.width, radius));
                 }
                 if (joinsBelow) {
-                    NSRectFill(NSMakeRect(pill.origin.x, NSMaxY(pill) - CR_TABLE_SIDEBAR_RADIUS, pill.size.width,
-                                          CR_TABLE_SIDEBAR_RADIUS));
+                    NSRectFill(NSMakeRect(pill.origin.x, NSMaxY(pill) - radius, pill.size.width, radius));
                     CGFloat start = [self _selectionSeparatorStartInPill:pill row:row];
                     CGFloat end = NSMaxX(pill) - CR_TABLE_SEPARATOR_END_INSET;
                     if (end > start) {
@@ -757,7 +767,10 @@ static NSString *_cr_cell_value_string(id val) {
                     }
                 }
             } else {
-                NSRectFill(rowRect);
+                NSRect block = NSInsetRect(rowRect, gap, 0);
+                if (!joinsAbove) { block.origin.y += gap; block.size.height -= gap; }
+                if (!joinsBelow) block.size.height -= gap;
+                NSRectFill(block);
             }
         } else if (!sourceList && self.usesAlternatingRowBackgroundColors && (row & 1)) {
             [[[NSColor labelColor] colorWithAlphaComponent:0.04] setFill];
@@ -770,10 +783,20 @@ static NSString *_cr_cell_value_string(id val) {
     [self _drawDropMark];
 }
 
-/* --- The context menu highlight (measured in AppKit: the outline is 2 pt wide in the selection's colour; its outer edge
-   is the row, in a source list the row without the 10 pt of each side, with round corners of 6 pt (the path of the line
-   has 5), in the other styles the whole row, square; the rows of a run of adjacent rows have one outline; while it
-   shows, the selected rows it surrounds are not filled; the selection itself does not change) --- */
+/* --- The context menu highlight. Measured in AppKit (a source list; the outer edge of every shape is the row, without
+   the 10 pt of each side, with round corners of 8 pt; the selection itself does not change; the rows of a run of
+   adjacent rows have one shape; the look is chosen when the menu opens):
+   - the clicked row is not selected: a 2 pt outline in a darker shade of the accent (AppKit: the selected content
+     background colour; the accent itself is the fill), the row keeps its background and text; the selected rows
+     elsewhere keep their fill (both in an active and an inactive window);
+   - the clicked row is selected, the window is active: the fill and the text of the selected rows stay; each run of
+     them is surrounded by a ring: 1 pt in the accent, then 2 pt of the view's background colour, then the fill, which is
+     drawn 3 pt smaller on every side (corner radius 8 - 3 = 5);
+   - the clicked row is selected, the window is not active: the fill of the selected rows is replaced by the 2 pt
+     outline (this variant was measured on a window which was not key; the outline colour here is assumed to be the
+     one of the unselected row).
+   Not measured, assumed alike: the other styles (the whole row, square corners) and the dark appearance (the white of
+   the gap is the view's background colour). --- */
 
 #define CR_TABLE_CONTEXT_LINE 2.0
 
@@ -784,7 +807,63 @@ static NSString *_cr_cell_value_string(id val) {
     }
     if (rows == _contextRows || [rows isEqualToIndexSet:_contextRows]) return;
     _contextRows = rows;
+    _contextActive = rows != nil && [self _isEmphasized];
     [self _refreshSelectionOfRows];
+}
+
+/* Whether the fill (and the selected text style) of a selected row is replaced by the outline while the menu is open */
+- (BOOL)_contextMenuHidesSelectionOfRow:(NSInteger)row {
+    return !_contextActive && [_contextRows containsIndex:(NSUInteger)row];
+}
+
+/* Whether a selected row is part of a ringed block (the active table, the menu of a selected row) */
+- (BOOL)_contextMenuRingsRow:(NSInteger)row {
+    return _contextActive && [_contextRows containsIndex:(NSUInteger)row];
+}
+
+/* The outline's colour: the accent, a little darker and more saturated (AppKit's selected content background colour is
+   that next to its accent colour: 0xC4262B next to 0xE0383E in light mode) */
+- (NSColor *)_contextMenuOutlineColor {
+    CGFloat h, s, b, a;
+    [[NSColor selectedContentBackgroundColor] getHue:&h saturation:&s brightness:&b alpha:&a];
+    return [NSColor colorWithHue:h saturation:MIN(1.0, s + 0.06) brightness:b * 0.85 alpha:a];
+}
+
+/* The rings of the selected rows (before the rows, which draw the smaller fill in them) */
+- (void)_drawContextMenuRingsInRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    if (!_contextActive || _contextRows.count == 0 || ![self _modelRowSelected:(NSInteger)_contextRows.firstIndex]) return;
+    NSInteger count = [self _modelRowCount];
+    BOOL sourceList = [self _isSourceList];
+    CGFloat inset = sourceList ? CR_TABLE_SIDEBAR_INSET : 0.0;
+    CGFloat top = [self _rowsTop];
+    CGFloat width = self.bounds.size.width;
+    NSColor *accent = [NSColor selectedContentBackgroundColor];
+    NSUInteger i = _contextRows.firstIndex;
+    while (i != (NSUInteger)NSNotFound) {
+        NSUInteger first = i, last = i;
+        while ((i = [_contextRows indexGreaterThanIndex:i]) != (NSUInteger)NSNotFound && i == last + 1) last = i;
+        if ((NSInteger)last >= count) break;
+        CGFloat y0 = top + [self _modelOffsetOfRow:(NSInteger)first];
+        CGFloat y1 = top + [self _modelOffsetOfRow:(NSInteger)last] + [self _modelHeightOfRow:(NSInteger)last];
+        NSRect outer = NSMakeRect(inset, y0, width - 2.0 * inset, y1 - y0);
+        CGFloat w = CR_TABLE_CONTEXT_RING_LINE;
+        if (sourceList) {
+            NSRect line = NSInsetRect(outer, w / 2.0, w / 2.0);
+            NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:line xRadius:CR_TABLE_SIDEBAR_RADIUS - w / 2.0
+                                                                 yRadius:CR_TABLE_SIDEBAR_RADIUS - w / 2.0];
+            [[NSColor textBackgroundColor] setFill];
+            [path fill];
+            [accent setStroke];
+            path.lineWidth = w;
+            [path stroke];
+        } else {
+            [accent setFill];
+            NSRectFill(outer);
+            [[NSColor textBackgroundColor] setFill];
+            NSRectFill(NSInsetRect(outer, w, w));
+        }
+    }
 }
 
 /* Shows the menu and returns when it has closed (the tests stand in for the real one) */
@@ -802,11 +881,12 @@ static NSString *_cr_cell_value_string(id val) {
 
 - (void)_drawContextMenuHighlightInRect:(NSRect)dirtyRect {
     (void)dirtyRect;
-    if (_contextRows.count == 0) return;
+    /* (an active table whose selected rows are clicked shows the rings instead) */
+    if (_contextRows.count == 0 || (_contextActive && [self _modelRowSelected:(NSInteger)_contextRows.firstIndex])) return;
     NSInteger count = [self _modelRowCount];
     BOOL sourceList = [self _isSourceList];
     CGFloat inset = sourceList ? CR_TABLE_SIDEBAR_INSET : 0.0;
-    NSColor *color = [NSColor selectedContentBackgroundColor];
+    NSColor *color = [self _contextMenuOutlineColor];
     [color setStroke];
     CGFloat top = [self _rowsTop];
     CGFloat width = self.bounds.size.width;
@@ -820,7 +900,8 @@ static NSString *_cr_cell_value_string(id val) {
         NSRect outer = NSMakeRect(inset, y0, width - 2.0 * inset, y1 - y0);
         NSRect line = NSInsetRect(outer, CR_TABLE_CONTEXT_LINE / 2.0, CR_TABLE_CONTEXT_LINE / 2.0);
         if (sourceList) {
-            NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:line xRadius:5.0 yRadius:5.0];
+            NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:line xRadius:CR_TABLE_SIDEBAR_RADIUS - 1.0
+                                                                 yRadius:CR_TABLE_SIDEBAR_RADIUS - 1.0];
             path.lineWidth = CR_TABLE_CONTEXT_LINE;
             [path stroke];
         } else {

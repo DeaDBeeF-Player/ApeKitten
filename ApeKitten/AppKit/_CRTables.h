@@ -72,6 +72,7 @@ typedef NS_ENUM(int, CRTableDrop) {
     BOOL _resigning;
     NSInteger _clickedRow, _clickedColumn;
     NSIndexSet *_contextRows;    /* the rows outlined while a context menu is open, nil for none */
+    BOOL _contextActive;         /* the table was active (emphasized) when the menu opened: the look is chosen then */
     __weak NSView *_observedClip;
     __weak NSScrollView *_observedScroll;
     __weak NSWindow *_observedWindow;
