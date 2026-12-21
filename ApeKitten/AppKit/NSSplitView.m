@@ -502,6 +502,15 @@
     _pendingDividerIndex = -1;
 }
 
+/* The grab margin of a divider (a few points either side of it, which are on the panes) belongs to the split view, as a
+   divider can be thinner than a finger: a pane which takes clicks (a table, a text view) would otherwise have them. */
+- (NSView *)hitTest:(NSPoint)point {
+    NSView *hit = [super hitTest:point];
+    if (!hit || hit == self || _dividerStarts.count == 0) return hit;
+    NSPoint local = [self convertPoint:point fromView:self.superview];
+    return [self _dividerAtPoint:local] >= 0 ? self : hit;
+}
+
 - (void)mouseDown:(NSEvent *)event {
     NSPoint local = [self convertPoint:event.locationInWindow fromView:nil];
     NSInteger d = [self _dividerAtPoint:local];

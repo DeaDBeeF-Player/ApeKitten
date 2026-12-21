@@ -34,6 +34,12 @@ BOOL _CRIsEditAction(SEL action) {
 
 - (BOOL)_onEmphasizedBackground { return _onEmphasizedBackground; }
 
+/* A label whose text does not fit ends with an ellipsis when it truncates at the tail */
+- (void)setLineBreakMode:(NSUInteger)mode {
+    [super setLineBreakMode:mode];
+    if (_peer && _isLabel) _crb_label_set_truncates(_peer, mode == NSLineBreakByTruncatingTail);
+}
+
 - (void)_setOnEmphasizedBackground:(BOOL)on {
     if (on == _onEmphasizedBackground) return;
     _onEmphasizedBackground = on;

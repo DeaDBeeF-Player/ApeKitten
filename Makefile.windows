@@ -99,7 +99,7 @@ TEST_OBJS := $(addprefix $(BUILD_DIR)/,test_main_win32.o test_runtime.o test_run
 	test_key_events.o test_recycle.o test_stack_layout.o test_table_layout.o test_view_layout.o test_win32_dll.o \
 	test_bitmap_context.o test_win32_tabs_text.o test_win32_popover.o test_win32_cell_editing.o test_win32_actions.o \
 	test_win32_dnd.o test_win32_appearance.o test_win32_workspace.o test_win32_sidebar.o test_win32_combo_box.o \
-	test_win32_toolbar.o test_outline_view.o test_table_dnd.o test_table_keys.o test_table_header.o test_table_attributed.o trash_mock.o clipboard_mock.o shell_mock.o)
+	test_win32_toolbar.o test_outline_view.o test_table_dnd.o test_table_keys.o test_table_header.o test_table_attributed.o test_win32_pictures.o trash_mock.o clipboard_mock.o shell_mock.o)
 TEST_TARGET := $(BIN_DIR)/apekitten-tests.exe
 # Where the tests write their pictures
 SHOTS_DIR ?= $(BUILD_DIR)
@@ -225,6 +225,22 @@ bench-outline: $(BENCH_TARGET)
 	WINEDEBUG=-all WINEDLLOVERRIDES='winedbg.exe,mscoree,mshtml,winemenubuilder.exe=d' \
 		$(if $(WINE_HOME),HOME="$(WINE_HOME)") $(if $(WINEPREFIX),WINEPREFIX="$(WINEPREFIX)") \
 		MVK_CONFIG_LOG_LEVEL=0 $(TEST_TIMEOUT) $(WINE) $(BENCH_TARGET) $(BENCH_ARGS)
+
+# Times of a table view with a large table (tests/bench/table_bench.m); TABLE_BENCH_ARGS: the number of rows
+TABLE_BENCH_TARGET := $(BIN_DIR)/table-bench.exe
+TABLE_BENCH_ARGS ?= 100000
+
+$(BUILD_DIR)/table_bench.o: tests/bench/table_bench.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(TABLE_BENCH_TARGET): $(CORE_OBJS) $(APPKIT_OBJS) $(BUILD_DIR)/table_bench.o $(MANIFEST_OBJ) $(BIN_DLLS) | $(BIN_DIR)
+	$(CC) $(LDFLAGS) $(CORE_OBJS) $(APPKIT_OBJS) $(BUILD_DIR)/table_bench.o $(MANIFEST_OBJ) $(LIBS) -o $@
+
+bench-table: $(TABLE_BENCH_TARGET)
+	mkdir -p $(if $(WINE_HOME),"$(WINE_HOME)")
+	WINEDEBUG=-all WINEDLLOVERRIDES='winedbg.exe,mscoree,mshtml,winemenubuilder.exe=d' \
+		$(if $(WINE_HOME),HOME="$(WINE_HOME)") $(if $(WINEPREFIX),WINEPREFIX="$(WINEPREFIX)") \
+		MVK_CONFIG_LOG_LEVEL=0 $(TEST_TIMEOUT) $(WINE) $(TABLE_BENCH_TARGET) $(TABLE_BENCH_ARGS)
 
 clean:
 	rm -rf $(BUILD_DIR)

@@ -338,6 +338,7 @@ static NSString *_cr_cell_value_string(id val) {
         cell.frame = [self _cellFrameForColumn:i row:row];
         [rowView _addCell:cell column:i];
     }
+    [self _applySelectionFontToRow:live];
     return live;
 }
 
@@ -477,8 +478,26 @@ static NSString *_cr_cell_value_string(id val) {
 
 /* --- Selection --- */
 
+/* As on macOS, the text of a selected row of a source list is bold and that of the others is regular (a field which has
+   a font of its own, not the system one, keeps it) */
+- (void)_applySelectionFontToRow:(_CRLiveRow *)live {
+    if (![self _isSourceList] || [self _modelRowIsGroup:live->row]) return;
+    BOOL selected = [self _modelRowSelected:live->row];
+    for (NSView *cell in live->view->_cells) {
+        NSTextField *field = [self _textFieldOfCell:cell];
+        if (!field) continue;
+        NSFont *font = field.font ?: [NSFont systemFontOfSize:[NSFont systemFontSize]];
+        if (![font.fontName isEqualToString:[NSFont systemFontOfSize:font.pointSize].fontName]) continue;
+        if (font.isBold == selected) continue;
+        field.font = selected ? [NSFont boldSystemFontOfSize:font.pointSize] : [NSFont systemFontOfSize:font.pointSize];
+    }
+}
+
 - (void)_refreshSelectionOfRows {
-    for (_CRLiveRow *live in _live) live->view.selected = [self _modelRowSelected:live->row];
+    for (_CRLiveRow *live in _live) {
+        live->view.selected = [self _modelRowSelected:live->row];
+        [self _applySelectionFontToRow:live];
+    }
     [self setNeedsDisplay:YES];
 }
 

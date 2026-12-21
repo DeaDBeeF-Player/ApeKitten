@@ -251,13 +251,9 @@ static void click_cell(Keys k, NSInteger column, NSInteger row, NSEventModifierF
     NSPoint inTable = NSMakePoint(NSMidX(cell), NSMidY(cell));
     NSView *hit = [k.table hitTest:[k.table.superview convertPoint:inTable fromView:k.table]];
     NSPoint inWindow = [k.table convertPoint:inTable toView:nil];
-    if (getenv("CR_TEST_DEBUG")) fprintf(stderr, "    click %ld,%ld hits %s at %.0f,%.0f\n", (long)column, (long)row, [NSStringFromClass([hit class]) UTF8String], inWindow.x, inWindow.y);
     _CRViewMouseDown(hit, 1, 1, flags, inWindow);
-    if (getenv("CR_TEST_DEBUG")) fprintf(stderr, "    after down: first responder %s, edited %ld\n", [NSStringFromClass([k.window.firstResponder class]) UTF8String], (long)k.table.editedRow);
     _CRViewMouseUp(hit, 1, 1, flags, inWindow);
-    if (getenv("CR_TEST_DEBUG")) fprintf(stderr, "    after up: first responder %s, edited %ld\n", [NSStringFromClass([k.window.firstResponder class]) UTF8String], (long)k.table.editedRow);
     pump();
-    if (getenv("CR_TEST_DEBUG")) fprintf(stderr, "    after pump: first responder %s, edited %ld\n", [NSStringFromClass([k.window.firstResponder class]) UTF8String], (long)k.table.editedRow);
 }
 
 static void test_click_selects_then_second_click_edits_then_outside_click_ends(void) {
@@ -305,7 +301,139 @@ static void test_modifier_clicks_select_rows_and_do_not_edit(void) {
     [k.window close];
 }
 
+/* --- the divider of a split view whose pane is a table (the sidebar): the table must not take its grab margin --- */
+
+static void test_divider_next_to_a_table_can_be_dragged(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 500, 240)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    NSSplitView *split = [[NSSplitView alloc] initWithFrame:NSMakeRect(0, 0, 500, 240)];
+    split.vertical = YES;
+    split.dividerStyle = NSSplitViewDividerStyleThin;
+    KeysTable *ds = [KeysTable new];
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 200, 240)];
+    NSTableView *table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 200, 240)];
+    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"a"];
+    column.width = 180;
+    [table addTableColumn:column];
+    table.dataSource = ds;
+    scroll.documentView = table;
+    NSView *right = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 240)];
+    [split addSubview:scroll];
+    [split addSubview:right];
+    window.contentView = split;
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    [split setPosition:200 ofDividerAtIndex:0];
+    pump();
+
+    /* a press a pixel or two inside the table pane, over the row of a table, is the divider's */
+    CGFloat edge = scroll.frame.size.width;
+    NSPoint inSplit = NSMakePoint(edge - 2.0, 40.0);
+    NSView *hit = [split hitTest:[split.superview convertPoint:inSplit fromView:split]];
+    ASSERT_TRUE(hit == split);
+    NSPoint inWindow = [split convertPoint:inSplit toView:nil];
+    _CRViewMouseDown(hit, 1, 1, 0, inWindow);
+    NSPoint dragTo = NSMakePoint(inWindow.x + 60.0, inWindow.y);
+    _CRViewMouseDragged(hit, 0, dragTo, 60.0, 0.0);
+    _CRViewMouseUp(hit, 1, 1, 0, dragTo);
+    pump();
+    ASSERT_DOUBLE_EQ(scroll.frame.size.width, edge + 60.0, 3.0);
+    /* away from the divider the table still takes its clicks */
+    NSPoint middle = NSMakePoint(80.0, 40.0);
+    ASSERT_TRUE([split hitTest:[split.superview convertPoint:middle fromView:split]] != split);
+    [window close];
+}
+
+/* --- Expanding and collapsing a whole subtree --- */
+
+/* A section "All" with two folders, each with two tracks (the arrays are the children of an item, the strings are leaves) */
+@interface DeepTree : NSObject <NSOutlineViewDataSource, NSOutlineViewDelegate>
+@property (nonatomic, strong) NSArray *top;
+@end
+@implementation DeepTree
+- (instancetype)init {
+    if ((self = [super init])) {
+        _top = @[ @[ @"All", @[ @"A", @"a1", @"a2" ], @[ @"B", @"b1", @"b2" ] ] ];
+    }
+    return self;
+}
+- (NSInteger)outlineView:(NSOutlineView *)ov numberOfChildrenOfItem:(id)item {
+    NSArray *a = item ?: _top;
+    return item ? (NSInteger)a.count - 1 : (NSInteger)a.count;
+}
+- (id)outlineView:(NSOutlineView *)ov child:(NSInteger)i ofItem:(id)item {
+    return item ? ((NSArray *)item)[(NSUInteger)i + 1] : _top[(NSUInteger)i];
+}
+- (BOOL)outlineView:(NSOutlineView *)ov isItemExpandable:(id)item { return [item isKindOfClass:[NSArray class]]; }
+- (BOOL)outlineView:(NSOutlineView *)ov isGroupItem:(id)item { return item == _top[0]; }
+- (id)outlineView:(NSOutlineView *)ov objectValueForTableColumn:(NSTableColumn *)c byItem:(id)item {
+    return [item isKindOfClass:[NSArray class]] ? ((NSArray *)item)[0] : item;
+}
+@end
+
+static void option_click_row(NSOutlineView *ov, NSWindow *window, NSInteger row, CGFloat x) {
+    NSRect rect = [ov rectOfRow:row];
+    NSPoint p = NSMakePoint(x, NSMidY(rect));
+    NSView *hit = [ov hitTest:[ov.superview convertPoint:p fromView:ov]];
+    NSPoint inWindow = [ov convertPoint:p toView:nil];
+    _CRViewMouseDown(hit, 1, 1, NSEventModifierFlagOption, inWindow);
+    _CRViewMouseUp(hit, 1, 1, NSEventModifierFlagOption, inWindow);
+    pump();
+}
+
+/* Option-click on a section row opens everything below it and the next one closes all of it, as on macOS; the same
+   on the arrow of a folder, where Shift does it too (the combination of the GTK and Windows trees) */
+static void test_option_click_expands_and_collapses_a_whole_subtree(void) {
+    DeepTree *tree = [DeepTree new];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 240)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 300, 240)];
+    NSOutlineView *ov = [[NSOutlineView alloc] initWithFrame:NSMakeRect(0, 0, 300, 240)];
+    ov.headerView = nil;
+    ov.selectionHighlightStyle = NSTableViewSelectionHighlightStyleSourceList;
+    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"c"];
+    column.width = 280;
+    [ov addTableColumn:column];
+    ov.outlineTableColumn = column;
+    ov.dataSource = tree;
+    ov.delegate = tree;
+    scroll.documentView = ov;
+    window.contentView = scroll;
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    ASSERT_EQ(ov.numberOfRows, 3);                   /* the section shows its two folders, closed */
+    option_click_row(ov, window, 0, 60.0);
+    ASSERT_EQ(ov.numberOfRows, 1 + 2 + 4);           /* the section, two folders, four tracks */
+    ASSERT_TRUE([ov isItemExpanded:tree.top[0][1]]); /* the folders are open too */
+    option_click_row(ov, window, 0, 60.0);
+    ASSERT_EQ(ov.numberOfRows, 3);                   /* all of it is closed again */
+    ASSERT_TRUE(![ov isItemExpanded:tree.top[0][1]]);
+    /* a plain click on the section changes nothing */
+    NSRect rect = [ov rectOfRow:0];
+    NSPoint p = NSMakePoint(60.0, NSMidY(rect));
+    NSView *hit = [ov hitTest:[ov.superview convertPoint:p fromView:ov]];
+    _CRViewMouseDown(hit, 1, 1, 0, [ov convertPoint:p toView:nil]);
+    _CRViewMouseUp(hit, 1, 1, 0, [ov convertPoint:p toView:nil]);
+    pump();
+    ASSERT_EQ(ov.numberOfRows, 3);
+    /* the program asks for the same: the folder alone, then the whole section */
+    [ov expandItem:tree.top[0][1]];
+    ASSERT_EQ(ov.numberOfRows, 5);
+    [ov expandItem:tree.top[0] expandChildren:YES];
+    ASSERT_EQ(ov.numberOfRows, 7);
+    [ov collapseItem:tree.top[0] collapseChildren:YES];
+    ASSERT_EQ(ov.numberOfRows, 3);
+    [window close];
+}
+
 void run_table_keys_tests(void) {
+    RUN_TEST(test_option_click_expands_and_collapses_a_whole_subtree);
+    RUN_TEST(test_divider_next_to_a_table_can_be_dragged);
     RUN_TEST(test_click_selects_then_second_click_edits_then_outside_click_ends);
     RUN_TEST(test_modifier_clicks_select_rows_and_do_not_edit);
     RUN_TEST(test_return_on_a_selected_row_edits_it_and_return_commits);

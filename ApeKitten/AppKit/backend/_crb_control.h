@@ -92,6 +92,8 @@ extern NSString *_crb_field_text(CRViewPeer peer, BOOL isLabel);
 /* YES if the text of an entry is not what it was (NO for a label) */
 extern BOOL _crb_field_set_text(CRViewPeer peer, BOOL isLabel, NSString *_Nullable text);
 extern void _crb_label_set_wrap(CRViewPeer peer);
+/* A text which is wider than the label ends with an ellipsis (the Win32 label always does when it is given a width) */
+extern void _crb_label_set_truncates(CRViewPeer peer, BOOL truncates);
 extern void _crb_field_set_alignment(CRViewPeer peer, BOOL isLabel, NSTextAlignment alignment);
 extern NSString *_Nullable _crb_field_placeholder(CRViewPeer peer);
 extern void _crb_field_set_placeholder(CRViewPeer peer, NSString *_Nullable placeholder);

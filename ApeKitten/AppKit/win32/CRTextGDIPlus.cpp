@@ -29,6 +29,8 @@ struct Line {
     int start, length; /* in the text */
     float width;       /* points */
     float room;        /* the width it is given: what it may take before it is trimmed */
+    wchar_t *shown;    /* the line cut to its room with an ellipsis, when it is too long (NULL: the text is shown) */
+    int shown_length;
 };
 
 } // namespace
@@ -147,6 +149,28 @@ float trimmed_width(const wchar_t *text, int length, const Gdiplus::Font *font, 
     return box.Width;
 }
 
+/* The longest beginning of the line which fits `limit` with an ellipsis after it. GDI+ trims by itself (the format says
+   so), but Wine's GDI+ does not: it lets the text run on to the edge of the box. Returns NULL when nothing can be cut. */
+wchar_t *ellipsized(const wchar_t *text, int length, const Gdiplus::Font *font, const Gdiplus::StringFormat *format,
+                    double scale, float limit, int *shown_length) {
+    wchar_t *buffer = (wchar_t *)calloc((size_t)length + 2, sizeof(wchar_t));
+    if (!buffer) return NULL;
+    int low = 0, high = length; /* characters kept: `low` fits, the answer is the largest which does */
+    while (low < high) {
+        int middle = (low + high + 1) / 2;
+        memcpy(buffer, text, (size_t)middle * sizeof(wchar_t));
+        buffer[middle] = 0x2026;
+        if (natural_width(buffer, middle + 1, font, format, scale) <= limit) low = middle;
+        else high = middle - 1;
+    }
+    /* (a pair of surrogates is not cut in the middle) */
+    if (low > 0 && low < length && (text[low - 1] & 0xFC00) == 0xD800) low--;
+    memcpy(buffer, text, (size_t)low * sizeof(wchar_t));
+    buffer[low] = 0x2026;
+    *shown_length = low + 1;
+    return buffer;
+}
+
 } // namespace
 
 extern "C" {
@@ -202,8 +226,11 @@ struct _CRTextLayout *_cr_gp_text_create(struct CGContext *context, const char *
             /* a text which fits at scale 1 is not trimmed because it is a little wider at another scale */
             if (scale == 1.0 || natural_width(start, line->length, layout->font, format, 1.0) > limit) {
                 line->room = limit;
-                line->width = trimmed_width(start, line->length, layout->font, format, scale, limit,
-                                            layout->line_height);
+                line->shown = ellipsized(start, line->length, layout->font, format, scale, limit, &line->shown_length);
+                line->width = line->shown ? natural_width(line->shown, line->shown_length, layout->font, format, scale)
+                                          : trimmed_width(start, line->length, layout->font, format, scale, limit,
+                                                          layout->line_height);
+                if (line->width > limit) line->width = limit;
             }
         }
         if (line->width > layout->widest) layout->widest = line->width;
@@ -243,7 +270,8 @@ void _cr_gp_text_draw(struct _CRTextLayout *layout, struct CGContext *c, const d
         /* the rectangle of the alignment; wider than the box for a line which is let through at this scale */
         float room = line.room > box ? line.room : box;
         Gdiplus::RectF rect(0, (float)i * layout->line_height, room, layout->line_height * 1.5f);
-        g->DrawString(layout->text + line.start, line.length, layout->font, rect, format, &brush);
+        if (line.shown) g->DrawString(line.shown, line.shown_length, layout->font, rect, format, &brush);
+        else g->DrawString(layout->text + line.start, line.length, layout->font, rect, format, &brush);
     }
     delete format;
     _cr_gfx_end_text(c);
@@ -252,6 +280,9 @@ void _cr_gp_text_draw(struct _CRTextLayout *layout, struct CGContext *c, const d
 void _cr_gp_text_release(struct _CRTextLayout *layout) {
     if (!layout) return;
     delete layout->font;
+    if (layout->lines) {
+        for (int i = 0; i < layout->nlines; i++) free(layout->lines[i].shown);
+    }
     free(layout->lines);
     free(layout->text);
     free(layout);

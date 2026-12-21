@@ -697,6 +697,10 @@ void _crb_label_set_wrap(CRViewPeer peer) {
     _cr_win32_control_changed(_cr_label(peer));
 }
 
+void _crb_label_set_truncates(CRViewPeer peer, BOOL truncates) {
+    (void)peer; (void)truncates; /* the label is always cut with an ellipsis at the width it has (_cr_paint_text) */
+}
+
 void _crb_field_set_alignment(CRViewPeer peer, BOOL isLabel, NSTextAlignment alignment) {
     if (isLabel) {
         _cr_label(peer)->alignment = alignment;

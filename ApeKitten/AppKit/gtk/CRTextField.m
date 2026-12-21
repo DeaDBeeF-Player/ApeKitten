@@ -243,6 +243,10 @@ void _crb_label_set_wrap(CRViewPeer peer) {
     _cr_gtk_label_set_wrap(peer, TRUE, PANGO_WRAP_WORD); /* WORD is the default mode */
 }
 
+void _crb_label_set_truncates(CRViewPeer peer, BOOL truncates) {
+    gtk_label_set_ellipsize(GTK_LABEL(peer), truncates ? PANGO_ELLIPSIZE_END : PANGO_ELLIPSIZE_NONE);
+}
+
 void _crb_field_set_alignment(CRViewPeer peer, BOOL isLabel, NSTextAlignment alignment) {
     float x = alignment == NSTextAlignmentCenter ? 0.5f : (alignment == NSTextAlignmentRight ? 1.0f : 0.0f);
     if (isLabel) {

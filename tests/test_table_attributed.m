@@ -198,7 +198,44 @@ static void test_outline_attributed_value(void) {
     [win close];
 }
 
+/* The text of the selected row of a source list is bold and that of the others regular, in the same font family */
+static void test_source_list_selected_row_is_bold(void) {
+    [NSApplication sharedApplication];
+    NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0.0, 0.0, 300.0, 240.0)
+                                                styleMask:NSWindowStyleMaskTitled
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:NO];
+    static AttrOutline *ds;
+    ds = [AttrOutline new];
+    NSOutlineView *ov = [[NSOutlineView alloc] initWithFrame:NSMakeRect(0, 0, 300, 240)];
+    ov.selectionHighlightStyle = NSTableViewSelectionHighlightStyleSourceList;
+    NSTableColumn *col = [[NSTableColumn alloc] initWithIdentifier:@"c"];
+    col.width = 280;
+    [ov addTableColumn:col];
+    ov.outlineTableColumn = col;
+    ov.dataSource = (id)ds;
+    win.contentView = ov;
+    [win makeKeyAndOrderFront:nil];
+    pump();
+    NSTextField *leaf = (NSTextField *)[ov viewAtColumn:0 row:1 makeIfNecessary:NO];
+    NSTextField *other = (NSTextField *)[ov viewAtColumn:0 row:2 makeIfNecessary:NO];
+    ASSERT_TRUE(!leaf.font.isBold && !other.font.isBold);
+    NSString *family = [NSFont systemFontOfSize:13.0].fontName;
+    [ov selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+    pump();
+    ASSERT_TRUE(leaf.font.isBold);
+    ASSERT_TRUE(!other.font.isBold);
+    ASSERT_STR_EQ([leaf.font.fontName UTF8String], [family UTF8String]);
+    ASSERT_DOUBLE_EQ(leaf.font.pointSize, 13.0, 0.01);
+    [ov selectRowIndexes:[NSIndexSet indexSetWithIndex:2] byExtendingSelection:NO];
+    pump();
+    ASSERT_TRUE(!leaf.font.isBold);
+    ASSERT_TRUE(other.font.isBold);
+    [win close];
+}
+
 void run_table_attributed_tests(void) {
+    RUN_TEST(test_source_list_selected_row_is_bold);
     RUN_TEST(test_attributed_value_shows_its_string_in_bold);
     RUN_TEST(test_attributed_value_after_reload_data);
     RUN_TEST(test_refresh_of_values_applies_the_attributes);

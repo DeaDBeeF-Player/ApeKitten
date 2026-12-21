@@ -112,6 +112,7 @@ extern void run_outline_view_tests(void);
 extern void run_table_dnd_tests(void);
 extern void run_table_keys_tests(void);
 extern void run_table_header_tests(void);
+extern void run_win32_pictures_tests(void);
 extern void run_table_attributed_tests(void);
 extern void run_view_layout_tests(void);
 extern void run_app_modal_tests(void);
@@ -144,7 +145,7 @@ static const TestSuite g_suites[] = {
     SUITE(foundation), SUITE(url_session), SUITE(win32_file), SUITE(recycle), SUITE(win32_drawing),
     SUITE(image_drawing), SUITE(affine_transform), SUITE(bitmap_context), SUITE(win32_window), SUITE(key_events),
     SUITE(win32_control), SUITE(win32_container), SUITE(win32_tabs_text), SUITE(win32_popover),
-    SUITE(win32_cell_editing), SUITE(view_order), SUITE(stack_layout), SUITE(table_layout), SUITE(outline_view), SUITE(table_dnd), SUITE(table_keys), SUITE(table_header),
+    SUITE(win32_cell_editing), SUITE(view_order), SUITE(stack_layout), SUITE(table_layout), SUITE(outline_view), SUITE(table_dnd), SUITE(table_keys), SUITE(table_header), SUITE(win32_pictures),
     SUITE(table_attributed), SUITE(view_layout),
     SUITE(app_modal), SUITE(about_rtf), SUITE(win32_about), SUITE(win32_action), SUITE(win32_dnd),
     SUITE(win32_appearance), SUITE(win32_workspace), SUITE(win32_sidebar), SUITE(win32_combo_box),

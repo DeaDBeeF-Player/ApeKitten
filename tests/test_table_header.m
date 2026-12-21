@@ -235,12 +235,6 @@ static BOOL has_line_after(NSTableView *tv, int n) {
         }
         if (best >= 8) found = YES;
     }
-    if (!found && getenv("CR_TEST_DEBUG")) {
-        fprintf(stderr, "    no line after column %d: right %d, header y %.0f h %.0f, render %dx%d\n    row:", n, right,
-                header.origin.y, header.size.height, r.width, r.height);
-        for (int cx = right - 6; cx <= right + 6; cx++) fprintf(stderr, " %06x", render_pixel(r, cx, (int)header.origin.y + 10));
-        fprintf(stderr, "\n");
-    }
     render_free(r);
     return found;
 }
@@ -344,12 +338,6 @@ static void test_table_header_of_an_outline_view_has_lines(void) {
     [win makeKeyAndOrderFront:nil];
     pump();
     ASSERT_TRUE(ov.headerView != nil);
-    if (getenv("CR_TEST_DEBUG")) {
-        NSRect c0 = [ov frameOfCellAtColumn:0 row:0], c1 = [ov frameOfCellAtColumn:1 row:0];
-        fprintf(stderr, "    outline: header %.0f,%.0f %.0fx%.0f; col0 %.0f..%.0f col1 %.0f..%.0f spacing %.0f\n",
-                ov.headerView.frame.origin.x, ov.headerView.frame.origin.y, ov.headerView.frame.size.width,
-                ov.headerView.frame.size.height, c0.origin.x, NSMaxX(c0), c1.origin.x, NSMaxX(c1), ov.intercellSpacing.width);
-    }
     ASSERT_TRUE(has_line_after(ov, 0));
     ASSERT_TRUE(!has_line_after(ov, 1));
     [win close];
@@ -433,6 +421,47 @@ static void test_table_selection_is_grey_without_focus(void) {
     ASSERT_TRUE(chroma(focused) > 60);
     ASSERT_TRUE(chroma(unfocused) < 20);
     ASSERT_TRUE(lum(unfocused) < 0.95); /* still marked */
+    [f.window close];
+}
+
+/* --- text which does not fit --- */
+
+/* A cell text longer than its column ends with an ellipsis (three dots on the baseline) before the edge of the cell,
+   and does not run into the next column or get cut in the middle of a letter */
+static void test_long_cell_text_is_cut_with_an_ellipsis(void) {
+    HeaderFixture f = make_fixture(NO, 300, 2, (CGFloat[]){ 36, 150 }); /* ("track 0" is wider than that) */
+    NSTableView *tv = f.table;
+    NSRect cell = [tv frameOfCellAtColumn:0 row:0];
+    NSRect next = [tv frameOfCellAtColumn:1 row:0];
+    for (int selected = 0; selected < 2; selected++) {
+    if (selected) { /* a selected row has the white text on the accent colour: ink is what is not the colour of the row */
+        [f.window makeFirstResponder:tv];
+        [tv selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+        pump_ms(300);
+    }
+    CRRender r = render_view(tv);
+    unsigned background = render_pixel(r, (int)NSMaxX(next) - 4, (int)NSMidY(cell));
+    int top = (int)cell.origin.y, bottom = (int)NSMaxY(cell);
+    int left = (int)cell.origin.x, right = (int)NSMaxX(cell);
+    int lastInk = -1;
+    for (int x = left; x < (int)next.origin.x; x++) {
+        for (int y = top; y < bottom; y++) {
+            if (fabs(lum(render_pixel(r, x, y)) - lum(background)) > 0.3) { lastInk = x; break; }
+        }
+    }
+    ASSERT_TRUE(lastInk > left + 12);   /* the text is there */
+    ASSERT_TRUE(lastInk <= right);      /* and stops inside the cell: nothing of it in the space between the columns */
+    /* the last glyph is the dots of the ellipsis: ink only low in the line, at most three rows tall */
+    int inkTop = 1000, inkBottom = -1;
+    for (int x = lastInk - 2; x <= lastInk; x++) {
+        for (int y = top; y < bottom; y++) {
+            if (fabs(lum(render_pixel(r, x, y)) - lum(background)) > 0.3) { inkTop = MIN(inkTop, y); inkBottom = MAX(inkBottom, y); }
+        }
+    }
+    ASSERT_TRUE(inkBottom - inkTop <= 3);
+    ASSERT_TRUE(inkTop > top + (bottom - top) / 2);
+    render_free(r);
+    }
     [f.window close];
 }
 
@@ -520,4 +549,5 @@ void run_table_header_tests(void) {
     RUN_TEST(test_table_header_of_an_outline_view_has_lines);
     RUN_TEST(test_header_click_reaches_the_delegate_and_a_drag_resizes);
     RUN_TEST(test_table_selection_is_grey_without_focus);
+    RUN_TEST(test_long_cell_text_is_cut_with_an_ellipsis);
 }
