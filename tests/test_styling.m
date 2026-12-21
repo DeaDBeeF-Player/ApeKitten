@@ -11,6 +11,7 @@
  */
 #import <Cocoa/Cocoa.h>
 #import "gtk_test_helpers.h"
+#import "render_view.h"
 #import "test_harness.h"
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
 #include <glib/gstdio.h>
@@ -124,6 +125,79 @@ static void test_text_field_height_follows_its_font(void) {
     late.font = nil;
     pump_until(^BOOL { return natural_height([late _gtkWidget]) <= hPlain; });
     ASSERT_DOUBLE_EQ(natural_height([late _gtkWidget]), hPlain, 0.5);
+    [window close];
+}
+
+/* --- a colour which a CSS transition would fade (N204) --- */
+
+/* GTK 3 fades the colours of a widget over ~200 ms after a change of its state (the focus, the checked and the
+   insensitive state, the selected tab...). A reading of a colour right after such a change (a pixel test, and the
+   user's eye, AppKit changes at once) must see the end colour: the widget is drawn right after the change and a
+   second later, and the two must be the same. Returns the number of pixels which differ. */
+static int pixels_changing_after(NSView *view, void (^change)(void)) {
+    pump(900); /* the settled look */
+    change();
+    pump(25);
+    CRRender early = render_view(view);
+    pump(900);
+    CRRender late = render_view(view);
+    int count = 0;
+    if (early.width != late.width || early.height != late.height) count = -1;
+    else {
+        for (int y = 0; y < late.height; y++) {
+            for (int x = 0; x < late.width; x++) {
+                if (render_colour_distance(render_pixel(early, x, y), render_pixel(late, x, y)) > 9) count++;
+            }
+        }
+    }
+    render_free(early);
+    render_free(late);
+    return count;
+}
+
+static void test_state_changes_of_controls_show_their_final_colours_at_once(void) {
+    render_prepare_colours();
+    NSButton *button = [NSButton buttonWithTitle:@"Button" target:nil action:nil];
+    NSButton *check = [NSButton checkboxWithTitle:@"Check" target:nil action:nil];
+    NSButton *radio = [NSButton radioButtonWithTitle:@"Radio" target:nil action:nil];
+    NSSlider *slider = [NSSlider sliderWithValue:0.5 minValue:0 maxValue:1 target:nil action:nil];
+    NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 100, 24) pullsDown:NO];
+    [popup addItemsWithTitles:@[ @"One", @"Two" ]];
+    NSSegmentedControl *segments = [NSSegmentedControl segmentedControlWithLabels:@[ @"A", @"B", @"C" ]
+                                                                     trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                                           target:nil action:nil];
+    NSTextField *field = [NSTextField textFieldWithString:@"Text"];
+    NSTextField *other = [NSTextField textFieldWithString:@"Other"];
+    NSTabView *tabs = [[NSTabView alloc] initWithFrame:NSMakeRect(0, 0, 200, 80)];
+    for (int i = 0; i < 2; i++) {
+        NSTabViewItem *item = [[NSTabViewItem alloc] initWithIdentifier:@(i)];
+        item.label = i ? @"Second" : @"First";
+        item.view = [[NSView alloc] initWithFrame:NSZeroRect];
+        [tabs addTabViewItem:item];
+    }
+    NSStackView *stack = [NSStackView stackViewWithViews:@[ button, check, radio, slider, popup, segments, field, other, tabs ]];
+    stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    NSWindow *window = show_window(stack, 260, 420);
+    render_make_key(window);
+    [window makeFirstResponder:other];
+
+    int unstable = 0;
+#define CHECK_FINAL(view, change) do { \
+        int n = pixels_changing_after(view, ^{ change; }); \
+        if (n != 0) { printf("  [fading] %s after %s: %d pixels\n", #view, #change, n); unstable++; } \
+    } while (0)
+    CHECK_FINAL(button, button.enabled = NO);
+    CHECK_FINAL(button, button.enabled = YES);
+    CHECK_FINAL(check, check.state = NSControlStateValueOn);
+    CHECK_FINAL(radio, radio.state = NSControlStateValueOn);
+    CHECK_FINAL(slider, slider.enabled = NO);
+    CHECK_FINAL(popup, popup.enabled = NO);
+    CHECK_FINAL(segments, segments.selectedSegment = 1);
+    CHECK_FINAL(field, [window makeFirstResponder:field]);
+    CHECK_FINAL(field, [window makeFirstResponder:other]);
+    CHECK_FINAL(tabs, [tabs selectTabViewItemAtIndex:1]);
+#undef CHECK_FINAL
+    ASSERT_EQ(unstable, 0);
     [window close];
 }
 
@@ -339,6 +413,7 @@ void run_styling_tests(void) {
     RUN_TEST(test_style_sheets_have_no_parse_errors);
     RUN_TEST(test_default_style_makes_controls_the_size_of_appkits);
     RUN_TEST(test_text_field_height_follows_its_font);
+    RUN_TEST(test_state_changes_of_controls_show_their_final_colours_at_once);
     RUN_TEST(test_accent_colour_names);
     RUN_TEST(test_accent_colour_is_the_selection_colour_of_the_theme);
     RUN_TEST(test_system_colours_have_a_light_and_a_dark_value);

@@ -432,6 +432,38 @@ static void test_cells_of_a_selected_row_have_the_text_colour_of_the_selection_a
     [k.window close];
 }
 
+/* N204: the pixels of a selected row at the left edge of a cell (and of the table) are the colour of the selection like
+   the ones inside the cell, on every row line */
+static void test_selected_row_is_one_colour_at_the_left_edge_of_its_cells(void) {
+    render_prepare_colours();
+    Keys k = keys_fixture(NO, YES);
+    render_make_key(k.window);
+    pump();
+    [k.window makeFirstResponder:k.table];
+    pump();
+    press_field(k, 0, 1, 0);
+    ASSERT_EQ(k.table.selectedRow, 1);
+    for (int i = 0; i < 5; i++) pump(); /* (a theme may fade) */
+    CRRender r = render_view(k.table);
+    for (NSInteger column = 0; column < 2; column++) {
+        NSRect cell = render_rect_of(k.table, k.table, [k.table frameOfCellAtColumn:column row:1]);
+        unsigned inside = render_pixel(r, (int)cell.origin.x + 1, (int)NSMaxY(cell) - 2);
+        for (int dx = -2; dx < 2; dx++) { /* (the text begins two pixels later) */
+            for (int y = (int)cell.origin.y; y < (int)NSMaxY(cell); y++) {
+                /* (the lines between are those of the text, whose first column is anti-aliased white on the accent
+                   colour and so lighter than the row: that is the "lighter first column" of N204, not the selection) */
+                if (y > (int)cell.origin.y && y < (int)NSMaxY(cell) - 2) continue;
+                unsigned p = render_pixel(r, (int)cell.origin.x + dx, y);
+                int d = render_colour_distance(p, inside);
+                if (d > 6) printf("  [edge] column %ld x=%d y=%d %06x, inside %06x\n", (long)column, (int)cell.origin.x + dx, y, p, inside);
+                ASSERT_TRUE(d <= 6);
+            }
+        }
+    }
+    render_free(r);
+    [k.window close];
+}
+
 /* --- the divider of a split view whose pane is a table (the sidebar): the table must not take its grab margin --- */
 
 static void test_divider_next_to_a_table_can_be_dragged(void) {
@@ -569,6 +601,7 @@ void run_table_keys_tests(void) {
     RUN_TEST(test_modifier_clicks_select_rows_and_do_not_edit);
     RUN_TEST(test_press_on_a_field_selects_its_row_first_and_edits_in_the_selected_row);
     RUN_TEST(test_cells_of_a_selected_row_have_the_text_colour_of_the_selection_and_after_the_edit_the_look_of_their_row);
+    RUN_TEST(test_selected_row_is_one_colour_at_the_left_edge_of_its_cells);
     RUN_TEST(test_return_on_a_selected_row_edits_it_and_return_commits);
     RUN_TEST(test_return_edits_the_first_editable_column);
     RUN_TEST(test_return_in_a_table_without_editable_cells_does_not_edit);

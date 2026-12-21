@@ -51,8 +51,11 @@ static int chroma(unsigned p) {
     return MAX(r, MAX(g, b)) - MIN(r, MIN(g, b));
 }
 
+static BOOL g_editable_cells; /* make_fixture: the text fields of the cell views are editable */
+
 @interface TableHeaderDS : NSObject <NSTableViewDataSource, NSTableViewDelegate>
 @property (nonatomic, assign) BOOL cellViews;
+@property (nonatomic, assign) BOOL editableCells; /* the text of a cell view is a text field which can be edited */
 @property (nonatomic, strong) NSTableColumn *clicked;
 @end
 
@@ -67,6 +70,13 @@ static int chroma(unsigned p) {
     NSTableCellView *cell = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
     NSImageView *iv = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, 18, 18)];
     NSTextField *label = [NSTextField labelWithString:[NSString stringWithFormat:@"%@ %ld", tableColumn.identifier, (long)row]];
+    if (self.editableCells) {
+        label = [[NSTextField alloc] initWithFrame:NSZeroRect];
+        label.stringValue = [NSString stringWithFormat:@"%@ %ld", tableColumn.identifier, (long)row];
+        label.bordered = NO;
+        label.drawsBackground = NO;
+        label.editable = YES;
+    }
     cell.imageView = iv;
     cell.textField = label;
     [cell addSubview:iv];
@@ -91,6 +101,7 @@ static HeaderFixture make_fixture(BOOL cellViews, CGFloat windowWidth, int count
     HeaderFixture f;
     f.ds = [TableHeaderDS new];
     f.ds.cellViews = cellViews;
+    f.ds.editableCells = g_editable_cells;
     f.table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, windowWidth, 200)];
     NSMutableArray *cols = [NSMutableArray array];
     const char *names[] = { "track", "artist", "format", "extra" };
@@ -536,7 +547,82 @@ static void test_selected_table_row_has_the_accent_colour(void) {
     [f.window close];
 }
 
+/* The selected row has one colour from its first pixel column to its last, in a table of cells and in a table of cell
+   views (N204: on GTK 4 the first column was lighter), also at the edges of the table and in the cell's left part. */
+static void check_selection_is_even(BOOL cellViews) {
+    render_prepare_colours();
+    NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    HeaderFixture f = make_fixture(cellViews, 300, 2, (CGFloat[]){ 150, 150 });
+    NSTableView *tv = f.table;
+    pump_until(^BOOL { return color_luminance(NSColor.textBackgroundColor) > 0.5; });
+    render_make_key(f.window);
+    [f.window makeFirstResponder:tv];
+    [tv selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+    pump_ms(300);
+    CRRender r = render_view(tv);
+    NSRect cell = [tv frameOfCellAtColumn:0 row:1];
+    int y = (int)NSMaxY(cell) - 2; /* the lowest line of the row has no text */
+    unsigned middle = render_pixel(r, r.width - 6, y);
+    for (int x = 0; x < 4; x++) {
+        unsigned p = render_pixel(r, x, y);
+        if (render_colour_distance(p, middle) > 6) printf("  [edge] x=%d %06x, middle %06x\n", x, p, middle);
+        ASSERT_TRUE(render_colour_distance(p, middle) <= 6);
+    }
+    for (int x = (int)NSMinX(cell); x < (int)NSMinX(cell) + 4; x++) {
+        unsigned p = render_pixel(r, x, y);
+        if (render_colour_distance(p, middle) > 6) printf("  [cell edge] x=%d %06x, middle %06x\n", x, p, middle);
+        ASSERT_TRUE(render_colour_distance(p, middle) <= 6);
+    }
+    for (int x = r.width - 4; x < r.width; x++) ASSERT_TRUE(render_colour_distance(render_pixel(r, x, y), middle) <= 6);
+    render_free(r);
+    NSApp.appearance = nil;
+    [f.window close];
+}
+
+static void test_selected_row_is_even_from_the_first_pixel_column(void) {
+    check_selection_is_even(NO);
+    check_selection_is_even(YES);
+    g_editable_cells = YES;
+    check_selection_is_even(YES);
+    g_editable_cells = NO;
+}
+
+/* The table in a scroll view (with and without a border): what the scroll view draws at the left edge of a selected row */
+static void test_selected_row_in_a_scroll_view_is_even_at_the_edges(void) {
+    for (int border = 0; border < 2; border++) {
+        render_prepare_colours();
+        HeaderFixture f = make_fixture(NO, 300, 2, (CGFloat[]){ 150, 150 });
+        NSTableView *tv = f.table;
+        NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 300, 240)];
+        scroll.hasVerticalScroller = YES;
+        scroll.borderType = border ? NSBezelBorder : NSNoBorder;
+        f.window.contentView = scroll;
+        scroll.documentView = tv;
+        pump_ms(250);
+        render_make_key(f.window);
+        [f.window makeFirstResponder:tv];
+        [tv selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+        pump_ms(400);
+        CRRender r = render_view(scroll);
+        NSRect cell = render_rect_of(scroll, tv, [tv frameOfCellAtColumn:0 row:1]);
+        int y = (int)NSMaxY(cell) - 3;
+        unsigned middle = render_pixel(r, 100, y);
+        for (int x = 0; x < 3; x++) {
+            unsigned p = render_pixel(r, x, y);
+            if (render_colour_distance(p, middle) > 6) printf("  [edge] border=%d x=%d %06x, middle %06x (width %d)\n", border, x, p, middle, r.width);
+        }
+        for (int x = r.width - 3; x < r.width; x++) {
+            unsigned p = render_pixel(r, x, y);
+            if (render_colour_distance(p, middle) > 6) printf("  [edge] border=%d x=%d %06x, middle %06x (width %d)\n", border, x, p, middle, r.width);
+        }
+        render_free(r);
+        [f.window close];
+    }
+}
+
 void run_table_header_tests(void) {
+    RUN_TEST(test_selected_row_in_a_scroll_view_is_even_at_the_edges);
+    RUN_TEST(test_selected_row_is_even_from_the_first_pixel_column);
     RUN_TEST(test_table_rows_alternate_in_light_and_dark);
     RUN_TEST(test_selected_table_row_has_the_accent_colour);
     RUN_TEST(test_table_header_follows_the_cells_of_a_table_of_labels);

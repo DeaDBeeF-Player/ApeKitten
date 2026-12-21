@@ -50,6 +50,11 @@ static void _cr_install_default_style(void) {
     g_object_unref(baseProvider);
     static const char *css =
         "window { font-size: 13px; }\n"
+        /* AppKit changes the look of a control at once (focus, checked, selected, enabled); a theme fades the colours
+           over ~200 ms, so a colour read right after a change (a test, a screenshot) is an in-between one. The
+           controls change at once, in every theme (the overlay scrollbars keep their fade). */
+        "button, button *, entry, entry *, spinbutton, spinbutton *, check, radio, switch, switch *, scale, scale *,\n"
+        "combobox *, notebook header tab, menuitem, modelbutton, row, checkbutton, radiobutton, togglebutton { transition: none; }\n"
         /* the line of AppKit's label of the 13 point system font is 16 high (GTK's is 14); a label with a font of its
            own has the height of that font set by _crb_control_set_font */
         "label.cr-text-label { padding-left: 2px; padding-right: 2px; min-height: 16px; }\n"
