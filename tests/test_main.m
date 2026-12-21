@@ -124,6 +124,7 @@ extern void run_panels_tests(void);
 extern void run_selection_loop_tests(void);
 extern void run_styling_tests(void);
 extern void run_table_attributed_tests(void);
+extern void run_tabs_text_tests(void);
 extern void run_popover_fit_tests(void);
 #if CR_GTK == 3
 extern int run_styling_scenario(const char *name);
@@ -203,6 +204,7 @@ static const TestSuite g_suites[] = {
     { "selectionloop", 0, run_selection_loop_tests },
     { "styling", 0, run_styling_tests },
     { "tableattributed", 0, run_table_attributed_tests },
+    { "tabstext", 0, run_tabs_text_tests },
     { "popoverfit", 0, run_popover_fit_tests },
     { "hidpi", 0, run_hidpi_tests },
     { "pdf", 1, run_pdf_tests },

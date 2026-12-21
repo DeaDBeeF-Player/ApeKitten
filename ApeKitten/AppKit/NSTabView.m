@@ -122,6 +122,17 @@
     [_shownPage _allocateInParentX:(int)r.origin.x y:(int)r.origin.y width:(int)r.size.width height:(int)r.size.height];
 }
 
+/* A toolkit which places the page itself (GTK's notebook) has done it by now: the page's frame says where */
+- (void)_notePagePlace {
+    NSSize size = _shownPage.frame.size;
+    [_shownPage _noteAllocatedWidth:(int)size.width height:(int)size.height];
+}
+
+- (void)_allocateInParentX:(int)x y:(int)y width:(int)w height:(int)h {
+    [super _allocateInParentX:x y:y width:w height:h];
+    [self _notePagePlace];
+}
+
 - (void)_styleChanged {
     if (!_peer) return;
     _crb_tab_view_set_style(_peer, (NSInteger)_tabPosition, (NSInteger)_tabViewBorderType);
@@ -188,6 +199,7 @@
         _crb_tab_view_select(_peer, index);
         _updating = NO;
     }
+    [self _notePagePlace];
     [self _invalidateAutoLayout];
 }
 

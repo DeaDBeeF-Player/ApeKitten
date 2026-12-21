@@ -366,6 +366,10 @@ BOOL _crb_edit_validate(CRViewPeer peer, SEL action) {
     if (strcmp(name, "copy:") == 0) return _cr_gtk_edit_has_selection(target);
     if (strcmp(name, "paste:") == 0) return editable && _cr_gtk_clipboard_has_text();
     if (strcmp(name, "selectAll:") == 0) return _cr_gtk_edit_has_text(target);
+    /* a text view: the history the user made, when the program allows undo (there is no state to ask for in an entry) */
+    if (GTK_IS_TEXT_VIEW(target) && (strcmp(name, "undo:") == 0 || strcmp(name, "redo:") == 0)) {
+        return editable && _cr_text_view_can_undo(target, strcmp(name, "redo:") == 0);
+    }
     if (strcmp(name, "undo:") == 0 || strcmp(name, "redo:") == 0) return editable;
     return YES;
 }
@@ -379,6 +383,9 @@ void _crb_edit_perform(CRViewPeer peer, SEL action) {
     else if (strcmp(name, "paste:") == 0) _cr_gtk_edit_paste(target);
     else if (strcmp(name, "selectAll:") == 0) _cr_gtk_edit_select_all(target);
     else if (strcmp(name, "delete:") == 0) _cr_gtk_edit_delete_selection(target);
+    else if (GTK_IS_TEXT_VIEW(target) && (strcmp(name, "undo:") == 0 || strcmp(name, "redo:") == 0)) {
+        _cr_text_view_undo(target, strcmp(name, "redo:") == 0);
+    }
 #if CR_GTK == 4
     else if (strcmp(name, "undo:") == 0) _cr_gtk_edit_undo(target);
     else if (strcmp(name, "redo:") == 0) _cr_gtk_edit_redo(target);

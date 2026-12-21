@@ -172,7 +172,14 @@ BOOL _crb_view_contains(CRViewPeer peer, CRViewPeer other) {
     return other == peer || gtk_widget_is_ancestor((GtkWidget *)other, (GtkWidget *)peer);
 }
 
+/* The window which shows the widget; a page of a tab view which is not the selected one is in no window, though the
+   notebook keeps its widget */
 NSWindow *_crb_view_window(CRViewPeer peer) {
+    for (GtkWidget *child = (GtkWidget *)peer, *parent = gtk_widget_get_parent(child); parent;
+         child = parent, parent = gtk_widget_get_parent(child)) {
+        if (GTK_IS_NOTEBOOK(parent) && gtk_notebook_get_nth_page(GTK_NOTEBOOK(parent),
+                gtk_notebook_get_current_page(GTK_NOTEBOOK(parent))) != child) return nil;
+    }
     return _cr_window_for_widget((GtkWidget *)peer);
 }
 

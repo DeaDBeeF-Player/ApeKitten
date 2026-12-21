@@ -150,17 +150,94 @@ void _crb_tab_view_set_label(CRViewPeer peer, NSInteger index, NSString *label) 
     if (page) gtk_notebook_set_tab_label_text(GTK_NOTEBOOK(peer), page, label ? [label UTF8String] : "");
 }
 
-/* The notebook keeps its tabs at the top, and its own look and geometry */
+/* The position of the tabs and the border: NSTabPosition (none, top, left, bottom, right: 0 to 4 as in AppKit) and
+   NSTabViewBorderType (none, line, bezel). The notebook keeps its own look. */
 void _crb_tab_view_set_style(CRViewPeer peer, NSInteger position, NSInteger border) {
-    (void)peer; (void)position; (void)border;
+    GtkNotebook *notebook = GTK_NOTEBOOK(peer);
+    switch (position) {
+        case NSTabPositionLeft: gtk_notebook_set_tab_pos(notebook, GTK_POS_LEFT); break;
+        case NSTabPositionBottom: gtk_notebook_set_tab_pos(notebook, GTK_POS_BOTTOM); break;
+        case NSTabPositionRight: gtk_notebook_set_tab_pos(notebook, GTK_POS_RIGHT); break;
+        default: gtk_notebook_set_tab_pos(notebook, GTK_POS_TOP); break;
+    }
+    gtk_notebook_set_show_tabs(notebook, position != NSTabPositionNone);
+    gtk_notebook_set_show_border(notebook, border != NSTabViewBorderTypeNone);
 }
 
+/* Where the page is in the notebook, as the notebook has put it (top, left, bottom, right); the insets which the
+   page has when it has no place yet are zero. */
 void _crb_tab_view_insets(CRViewPeer peer, CGFloat content[4], CGFloat alignment[4]) {
-    (void)peer; (void)content; (void)alignment;
+    GtkNotebook *notebook = GTK_NOTEBOOK(peer);
+    GtkWidget *widget = GTK_WIDGET(peer);
+    GtkWidget *page = gtk_notebook_get_nth_page(notebook, gtk_notebook_get_current_page(notebook));
+    /* the size the tab view has as its view knows it (GTK 4 has more than one idea of a widget's size) */
+    int width = _cr_gtk_width(widget), height = _cr_gtk_height(widget);
+    NSView *owner = (__bridge NSView *)g_object_get_data(G_OBJECT(widget), "cr-tab-owner");
+    if (owner) {
+        width = (int)owner.bounds.size.width;
+        height = (int)owner.bounds.size.height;
+    }
+    double x, y;
+    if (!page || width <= 1 || height <= 1) return;
+#if CR_GTK == 3
+    /* the allocations are relative to the same window: no need to be realized for this */
+    GtkAllocation pa, na;
+    gtk_widget_get_allocation(page, &pa);
+    gtk_widget_get_allocation(widget, &na);
+    x = pa.x - na.x;
+    y = pa.y - na.y;
+#else
+    if (!_cr_gtk_translate_point(page, widget, 0, 0, &x, &y)) return;
+#endif
+    /* and the page, as it was given its size */
+    int pageWidth = _cr_gtk_width(page), pageHeight = _cr_gtk_height(page);
+    if (_cr_view_widget_is_view(page) && ((_CRAutoLayoutGtkWidget *)page)->objc_container) {
+        NSSize size = ((__bridge NSView *)((_CRAutoLayoutGtkWidget *)page)->objc_container).frame.size;
+        pageWidth = (int)size.width;
+        pageHeight = (int)size.height;
+    }
+    if (pageWidth <= 1) return;
+    content[0] = y;
+    content[1] = x;
+    content[2] = height - (y + pageHeight);
+    content[3] = width - (x + pageWidth);
+    (void)alignment;
 }
 
+/* The tab under the point, in the notebook's coordinates: the strip along the side of the tabs, between the middles
+   of the gaps of the labels */
 NSInteger _crb_tab_view_item_at(CRViewPeer peer, double x, double y) {
-    (void)peer; (void)x; (void)y;
+    GtkNotebook *notebook = GTK_NOTEBOOK(peer);
+    GtkWidget *widget = GTK_WIDGET(peer);
+    if (!gtk_notebook_get_show_tabs(notebook)) return -1;
+    GtkPositionType side = gtk_notebook_get_tab_pos(notebook);
+    BOOL horizontal = side == GTK_POS_TOP || side == GTK_POS_BOTTOM;
+    GtkWidget *current = gtk_notebook_get_nth_page(notebook, gtk_notebook_get_current_page(notebook));
+    GdkRectangle page;
+    if (!current || !_cr_gtk_bounds(current, widget, &page)) return -1;
+    BOOL inStrip = horizontal ? (side == GTK_POS_TOP ? y >= 0 && y < page.y : y >= page.y + page.height)
+                              : (side == GTK_POS_LEFT ? x >= 0 && x < page.x : x >= page.x + page.width);
+    if (!inStrip) return -1;
+    double along = horizontal ? x : y;
+    /* the labels' places along the strip; a tab is as wide as its label and its padding, 12 points each side */
+    int count = gtk_notebook_get_n_pages(notebook);
+    double previousEnd = 0;
+    for (int i = 0; i < count; i++) {
+        GtkWidget *label = gtk_notebook_get_tab_label(notebook, gtk_notebook_get_nth_page(notebook, i));
+        GdkRectangle r;
+        if (!label || !_cr_gtk_bounds(label, widget, &r)) continue;
+        double start = horizontal ? r.x : r.y, end = start + (horizontal ? r.width : r.height);
+        double from = i == 0 ? start - 12 : (previousEnd + start) / 2;
+        if (along < from) return -1;
+        previousEnd = end;
+        double next = end + 12;
+        if (i + 1 < count) {
+            GtkWidget *after = gtk_notebook_get_tab_label(notebook, gtk_notebook_get_nth_page(notebook, i + 1));
+            GdkRectangle n;
+            if (after && _cr_gtk_bounds(after, widget, &n)) next = (end + (horizontal ? n.x : n.y)) / 2;
+        }
+        if (along < next) return i;
+    }
     return -1;
 }
 

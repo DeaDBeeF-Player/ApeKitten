@@ -29,6 +29,12 @@ extern GtkWidget *_cr_image_widget_for_nsimage(NSImage *image, int pixelSize);
 extern GtkWidget *_cr_trimmed_image_widget_for_nsimage(NSImage *image, int size, NSColor *tint);
 extern void _CRDisconnectWidgetSignals(GtkWidget *widget, gpointer data);
 extern void _CRDisconnectWidgetTreeSignals(GtkWidget *widget, gpointer data);
+/* The CSS declarations of a font (family, absolute size, weight), to be freed with g_free (gtk/CRControl.m) */
+extern char *_cr_font_declarations(NSFont *font);
+/* The undo history of a text view the user has made (gtk/CRTextView.m): whether there is a change to undo or redo, and
+   undoing or redoing the last one. */
+extern gboolean _cr_text_view_can_undo(GtkWidget *view, gboolean redo);
+extern void _cr_text_view_undo(GtkWidget *view, gboolean redo);
 
 /* -[NSWorkspace activateFileViewerSelectingURLs:] (gtk/CRWorkspace.m): shows the items in the file manager.
    `call` asks the file manager for it (the D-Bus call org.freedesktop.FileManager1.ShowItems when nil) with the URIs of

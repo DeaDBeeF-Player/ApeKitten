@@ -21,7 +21,7 @@ void _crb_control_set_enabled(CRViewPeer peer, BOOL enabled) {
    text of an entry, the label inside a button, however GTK builds them and whenever they are replaced. Without a
    font the rule is removed and the widget has the application default (13 px). */
 /* The CSS declarations of a font, to be freed with g_free */
-static char *_cr_font_declarations(NSFont *font) {
+char *_cr_font_declarations(NSFont *font) {
     GString *css = g_string_new("");
     NSString *family = font.fontName;
     if (family.length > 0 && ![family isEqualToString:_CRSystemFontFamily()]) {

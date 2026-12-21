@@ -985,6 +985,8 @@ void _CRViewLayoutAllocate(NSView *view, CRViewPeer peer, int width, int height)
 - (int)_maxRequestedWidth { return _maxRequestedWidth; }
 
 - (void)_noteAllocatedWidth:(int)w height:(int)h {
+    /* a page of a tab view is placed by the toolkit's own tab widget: it is where the tab view says its content is */
+    if ([_superview isKindOfClass:[NSTabView class]]) _frame.origin = [(NSTabView *)_superview contentRect].origin;
     if ((int)_frame.size.width != w || (int)_frame.size.height != h) {
         NSRect old = _frame;
         _frame.size = NSMakeSize((CGFloat)w, (CGFloat)h);
