@@ -30,8 +30,9 @@ NSString *const NSOutlineViewItemDidExpandNotification = @"NSOutlineViewItemDidE
 NSString *const NSOutlineViewItemDidCollapseNotification = @"NSOutlineViewItemDidCollapseNotification";
 NSString *const NSOutlineViewSelectionDidChangeNotification = @"NSOutlineViewSelectionDidChangeNotification";
 
-/* The width of the place of the disclosure arrow */
-#define CR_OUTLINE_ARROW_WIDTH 9.0
+/* The width of the outline cell (AppKit's -frameOfOutlineCellAtRow:, the place of the disclosure arrow; measured on
+   macOS, where the cell of the row starts right after it) */
+#define CR_OUTLINE_ARROW_WIDTH 13.0
 
 /* The characters of the function keys (AppKit's NSLeftArrowFunctionKey and NSRightArrowFunctionKey) */
 enum {
@@ -257,11 +258,31 @@ static NSString *const CROutlineTextCellIdentifier = @"_CROutlineTextCell";
     return level;
 }
 
+/* How deep a node is, group rows counted (AppKit's level: a group is 0, its children 1) */
+- (NSInteger)_depthOfNode:(const CROutlineNode *)node {
+    NSInteger depth = 0;
+    for (const CROutlineNode *up = node->parent; up && up->parent; up = up->parent) depth++;
+    return depth;
+}
+
+/* The left of the outline cell of a node. As AppKit (measured with a source list, an inset and a full width table): the
+   column's rectangle starts 6 pt left of its cells' margin (plain tables: at 0), the arrow's cell 2 pt in from there,
+   and each level 'indentationPerLevel' further. */
 - (CGFloat)_arrowLeftOfNode:(const CROutlineNode *)node {
     CGFloat left, right, vertical;
     [self _getMarginsLeft:&left right:&right vertical:&vertical];
     CGFloat indent = _indentationPerLevel > 0.0 ? _indentationPerLevel : 16.0;
-    return left + (CGFloat)[self _visualLevelOfNode:node] * indent;
+    CGFloat column = [self _effectiveStyle] == NSTableViewStylePlain ? 0.0 : left - 6.0;
+    return column + 2.0 + (CGFloat)[self _visualLevelOfNode:node] * indent;
+}
+
+- (NSRect)frameOfOutlineCellAtRow:(NSInteger)row {
+    [self _flushReload];
+    CROutlineNode *node = [_model nodeAtRow:row];
+    if (!node || !node->expandable || node->group) return NSZeroRect;
+    CGFloat spacing = self.intercellSpacing.height;
+    return NSMakeRect([self _arrowLeftOfNode:node], [self _rowsTop] + [_model offsetOfNode:node] + floor(spacing / 2.0),
+                      CR_OUTLINE_ARROW_WIDTH, MAX(node->height - spacing, 0.0));
 }
 
 /* A cell's frame in its row */
@@ -277,6 +298,10 @@ static NSString *const CROutlineTextCellIdentifier = @"_CROutlineTextCell";
         CGFloat indent = [self _arrowLeftOfNode:node] - left + CR_OUTLINE_ARROW_WIDTH;
         x += indent;
         width -= indent;
+    } else if (tableColumn == [self _outlineColumn] && [self _isSourceList]) {
+        /* the title of a section of a source list starts 2 pt before the other cells (measured on macOS) */
+        x -= 2.0;
+        width += 2.0;
     }
     CGFloat spacing = self.intercellSpacing.height;
     return NSMakeRect(x, floor(spacing / 2.0), MAX(width, 0.0), MAX(node->height - spacing, 0.0));
@@ -356,13 +381,13 @@ static NSString *const CROutlineTextCellIdentifier = @"_CROutlineTextCell";
 
 - (NSInteger)levelForItem:(id)item {
     CROutlineNode *node = item ? [self _nodeForItem:item] : NULL;
-    return node ? [self _visualLevelOfNode:node] : -1;
+    return node ? [self _depthOfNode:node] : -1;
 }
 
 - (NSInteger)levelForRow:(NSInteger)row {
     [self _flushReload];
     CROutlineNode *node = [_model nodeAtRow:row];
-    return node ? [self _visualLevelOfNode:node] : -1;
+    return node ? [self _depthOfNode:node] : -1;
 }
 
 /* --- Expanding and collapsing --- */
@@ -567,7 +592,8 @@ static int _cr_compare_rows(const void *a, const void *b) {
 /* --- Drawing --- */
 
 - (void)_strokeArrowForNode:(const CROutlineNode *)node atY:(CGFloat)y color:(NSColor *)color {
-    CGFloat left = [self _arrowLeftOfNode:node];
+    /* (the shapes are 8 pt wide, in the middle of the outline cell) */
+    CGFloat left = [self _arrowLeftOfNode:node] + (CR_OUTLINE_ARROW_WIDTH - 8.0) / 2.0;
     CGFloat middle = y + (node->height - self.intercellSpacing.height) / 2.0 + floor(self.intercellSpacing.height / 2.0);
     NSBezierPath *path = [NSBezierPath bezierPath];
     BOOL expanded = node->expanded;
@@ -626,7 +652,7 @@ static int _cr_compare_rows(const void *a, const void *b) {
     }
     if ([self _outlineColumn]) {
         CGFloat left = [self _arrowLeftOfNode:node];
-        if (point.x >= left - 4.0 && point.x <= left + CR_OUTLINE_ARROW_WIDTH + 2.0) {
+        if (point.x >= left - 2.0 && point.x <= left + CR_OUTLINE_ARROW_WIDTH) {
             [self _userToggleNode:node deep:option || (modifiers & NSEventModifierFlagShift) != 0];
             return YES;
         }

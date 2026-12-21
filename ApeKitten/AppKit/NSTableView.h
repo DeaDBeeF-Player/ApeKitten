@@ -228,10 +228,14 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
 - (nullable id)itemAtRow:(NSInteger)row;
 - (nullable id)parentForItem:(nullable id)item;
 - (BOOL)isExpandable:(nullable id)item;
-/* How deep an item is: 0 for a top level item, -1 for one which is not loaded (the children of group rows do not count
-   a level for their group) */
+/* How deep an item is, as AppKit: 0 for a top level item, -1 for one which is not loaded. A group row counts as a
+   level (the children of a group are at level 1, but are not indented further than the group: the indentation of a
+   row does not count groups) */
 - (NSInteger)levelForItem:(nullable id)item;
 - (NSInteger)levelForRow:(NSInteger)row;
+/* The place of the disclosure arrow (the outline cell) of a row, in the outline's coordinates; empty for a row without
+   one (not expandable, group row) */
+- (NSRect)frameOfOutlineCellAtRow:(NSInteger)row;
 - (void)reloadItem:(nullable id)item;
 /* Asks again for the item (and with reloadChildren: for what is below it); nil is the whole outline */
 - (void)reloadItem:(nullable id)item reloadChildren:(BOOL)reloadChildren;

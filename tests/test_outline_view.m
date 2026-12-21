@@ -445,7 +445,7 @@ static void test_outline_group_rows(void) {
     ASSERT_EQ(outline.numberOfRows, 5);
     [outline collapseItem:tree->groupNode]; /* (it stays open: it has no arrow) */
     ASSERT_EQ(outline.numberOfRows, 5);
-    ASSERT_EQ([outline levelForItem:tree->groupNode->kids[0]], 0);
+    ASSERT_EQ([outline levelForItem:tree->groupNode->kids[0]], 1); /* as AppKit: the group counts as a level */
     [outline mouseDown:click_event(outline, row_point(outline, 0, 100), 0, 1)]; /* the title is not selected */
     ASSERT_EQ(outline.selectedRow, -1);
     [outline mouseDown:click_event(outline, row_point(outline, 2, 100), 0, 1)];
@@ -615,6 +615,245 @@ static void test_outline_group_rows_and_scrolled_rows_are_drawn(void) {
     [window close];
 }
 
+/* --- The media library's sidebar: a source list with a group row, a folder with an image and a track with one --- */
+
+@interface CRAlbumItem : NSObject
+@property (nonatomic) NSString *title;
+@property (nonatomic) NSMutableArray<CRAlbumItem *> *kids;
+@property (nonatomic) BOOL group, art;
+@end
+@implementation CRAlbumItem
+@end
+
+/* The outline view and the cell views of the media library (28 pt rows, 13 pt per level, 3 pt between the cells, the
+   cell with its image and its label placed by constraints, the label 10 pt right of the image) */
+@interface CRAlbumTree : NSObject <NSOutlineViewDataSource, NSOutlineViewDelegate>
+@property (nonatomic) CRAlbumItem *root;
+@property (nonatomic) NSImage *image;
+@end
+
+@implementation CRAlbumTree
+- (NSInteger)outlineView:(NSOutlineView *)o numberOfChildrenOfItem:(CRAlbumItem *)i { return i ? (NSInteger)i.kids.count : 1; }
+- (id)outlineView:(NSOutlineView *)o child:(NSInteger)n ofItem:(CRAlbumItem *)i { return i ? i.kids[(NSUInteger)n] : self.root; }
+- (BOOL)outlineView:(NSOutlineView *)o isItemExpandable:(CRAlbumItem *)i { return i.kids.count > 0; }
+- (BOOL)outlineView:(NSOutlineView *)o isGroupItem:(CRAlbumItem *)i { return i.group; }
+- (BOOL)outlineView:(NSOutlineView *)o shouldSelectItem:(CRAlbumItem *)i { return !i.group; }
+- (NSView *)outlineView:(NSOutlineView *)o viewForTableColumn:(NSTableColumn *)column item:(CRAlbumItem *)item {
+    NSTableCellView *view;
+    NSTextField *tf = [NSTextField labelWithString:item.title];
+    tf.translatesAutoresizingMaskIntoConstraints = NO;
+    tf.lineBreakMode = NSLineBreakByTruncatingTail;
+    if (!item.art) {
+        view = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, 262, 24)];
+        [view addSubview:tf];
+        view.textField = tf;
+        [NSLayoutConstraint activateConstraints:@[
+            [tf.leadingAnchor constraintEqualToAnchor:view.leadingAnchor],
+            [tf.trailingAnchor constraintEqualToAnchor:view.trailingAnchor],
+            [tf.centerYAnchor constraintEqualToAnchor:view.centerYAnchor],
+        ]];
+        return view;
+    }
+    view = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, 262, 28)];
+    NSImageView *iv = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, 28, 28)];
+    iv.translatesAutoresizingMaskIntoConstraints = NO;
+    iv.wantsLayer = YES;
+    iv.imageScaling = NSImageScaleProportionallyDown;
+    [view addSubview:iv];
+    view.imageView = iv;
+    iv.image = self.image;
+    [view addSubview:tf];
+    view.textField = tf;
+    [NSLayoutConstraint activateConstraints:@[
+        [iv.topAnchor constraintEqualToAnchor:view.topAnchor],
+        [iv.bottomAnchor constraintEqualToAnchor:view.bottomAnchor],
+        [iv.leadingAnchor constraintEqualToAnchor:view.leadingAnchor],
+        [iv.widthAnchor constraintEqualToAnchor:iv.heightAnchor],
+        [tf.leadingAnchor constraintEqualToAnchor:iv.trailingAnchor constant:10],
+        [tf.trailingAnchor constraintEqualToAnchor:view.trailingAnchor],
+        [tf.centerYAnchor constraintEqualToAnchor:view.centerYAnchor],
+    ]];
+    return view;
+}
+@end
+
+static CRAlbumItem *album_item(NSString *title, BOOL group, BOOL art) {
+    CRAlbumItem *item = [[CRAlbumItem alloc] init];
+    item.title = title;
+    item.group = group;
+    item.art = art;
+    item.kids = [NSMutableArray array];
+    return item;
+}
+
+static NSOutlineView *make_album_outline(CRAlbumTree *tree, NSWindow *__strong *windowOut, NSScrollView *__strong *scrollOut) {
+    NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(64, 64)];
+    [image lockFocus];
+    [[NSColor orangeColor] setFill];
+    NSRectFill(NSMakeRect(0, 0, 64, 64));
+    [image unlockFocus];
+    tree.image = image;
+    tree.root = album_item(@"All Music", YES, NO);
+    CRAlbumItem *folder = album_item(@"Various Artists - [Disc 1] Echoes from the", NO, YES);
+    [folder.kids addObject:album_item(@"03. Left Hand Path", NO, YES)];
+    [tree.root.kids addObject:folder];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 285, 216)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 285, 216)];
+    scroll.borderType = NSNoBorder;
+    scroll.drawsBackground = NO;
+    NSOutlineView *outline = [[NSOutlineView alloc] initWithFrame:NSMakeRect(0, 0, 285, 216)];
+    outline.headerView = nil;
+    outline.selectionHighlightStyle = NSTableViewSelectionHighlightStyleSourceList;
+    outline.allowsMultipleSelection = YES;
+    outline.rowHeight = 28;
+    outline.rowSizeStyle = NSTableViewRowSizeStyleDefault;
+    outline.floatsGroupRows = NO;
+    outline.indentationPerLevel = 13;
+    outline.intercellSpacing = NSMakeSize(3, 0);
+    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"column"];
+    column.width = 253;
+    column.minWidth = 40;
+    column.maxWidth = 1000;
+    [outline addTableColumn:column];
+    outline.outlineTableColumn = column;
+    scroll.documentView = outline;
+    window.contentView = scroll;
+    outline.dataSource = tree;
+    outline.delegate = tree;
+    [outline expandItem:tree.root expandChildren:YES];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    *windowOut = window;
+    *scrollOut = scroll;
+    return outline;
+}
+
+/* The numbers below are those of AppKit on macOS (a program with the same outline and cell views, measured with
+   -rectOfRow:, -frameOfOutlineCellAtRow:, -frameOfCellAtColumn:row: and the frames of the cell views): the first
+   row is the title of the section, 19 pt high after the 10 pt margin; the rows of the other cells are 32 pt; the
+   outline cell (the place of the arrow) is 13 pt wide at x = 12 (+ 13 pt per level); the cell follows it. */
+static void test_outline_source_list_geometry_is_appkits(void) {
+    CRAlbumTree *tree = [[CRAlbumTree alloc] init];
+    NSWindow *window;
+    NSScrollView *scroll;
+    NSOutlineView *outline = make_album_outline(tree, &window, &scroll);
+    ASSERT_EQ(outline.numberOfRows, 3);
+    ASSERT_EQ([outline levelForRow:0], 0);
+    ASSERT_EQ([outline levelForRow:1], 1); /* the section counts as a level... */
+    ASSERT_EQ([outline levelForRow:2], 2);
+    NSRect row0 = [outline rectOfRow:0], row1 = [outline rectOfRow:1], row2 = [outline rectOfRow:2];
+    ASSERT_EQ(row0.origin.y, 10);
+    ASSERT_EQ(row0.size.height, 19);
+    ASSERT_EQ(row1.origin.y, 29);
+    ASSERT_EQ(row1.size.height, 32);
+    ASSERT_EQ(row2.origin.y, 61);
+    /* the arrow's place: 13 pt wide, none for the section and for a row which has no children */
+    NSRect arrow = [outline frameOfOutlineCellAtRow:1];
+    ASSERT_EQ(arrow.origin.x, 12);
+    ASSERT_EQ(arrow.size.width, 13);
+    ASSERT_EQ(arrow.origin.y, 29);
+    ASSERT_EQ(arrow.size.height, 32);
+    ASSERT_EQ([outline frameOfOutlineCellAtRow:0].size.width, 0);
+    ASSERT_EQ([outline frameOfOutlineCellAtRow:2].size.width, 0);
+    /* the cell of a row begins where its arrow's place ends, 13 pt per level (the section is not a level of indentation) */
+    ASSERT_EQ([outline frameOfCellAtColumn:0 row:1].origin.x, 25);
+    ASSERT_EQ([outline frameOfCellAtColumn:0 row:1].size.width, 244);
+    ASSERT_EQ([outline frameOfCellAtColumn:0 row:2].origin.x, 38);
+    ASSERT_EQ([outline frameOfCellAtColumn:0 row:2].size.width, 231);
+    /* inside the cells: the image fills the row's height, the text is 10 pt (the cell's constraint) after it; the
+       section's own cell starts at 14 */
+    NSTableCellView *section = [outline viewAtColumn:0 row:0 makeIfNecessary:YES];
+    ASSERT_EQ(section.frame.origin.x, 14);
+    for (NSInteger row = 1; row <= 2; row++) {
+        NSTableCellView *cell = [outline viewAtColumn:0 row:row makeIfNecessary:YES];
+        ASSERT_TRUE(cell.imageView.image != nil);
+        ASSERT_TRUE(!cell.imageView.hidden);
+        ASSERT_EQ(cell.imageView.frame.origin.x, 0);
+        ASSERT_EQ(cell.imageView.frame.size.width, 32);
+        ASSERT_EQ(cell.imageView.frame.size.height, 32);
+        ASSERT_EQ(cell.textField.frame.origin.x, 40); /* (the label's frame is 2 pt wider than its text on each side) */
+    }
+    [window close];
+}
+
+static BOOL album_is_orange(unsigned p) {
+    return ((p >> 16) & 255) > 200 && ((p >> 8) & 255) > 90 && ((p >> 8) & 255) < 170 && (p & 255) < 70;
+}
+
+/* The first and the last x of the orange image in the pixel rows y0 <= y < y1 (or -1) */
+static void album_image_extent(CRRender render, int y0, int y1, int *first, int *last) {
+    *first = *last = -1;
+    for (int x = 0; x < render.width; x++) {
+        for (int y = y0; y < y1; y++) {
+            if (!album_is_orange(render_pixel(render, x, y))) continue;
+            if (*first < 0) *first = x;
+            *last = x;
+            break;
+        }
+    }
+}
+
+static void test_outline_source_list_is_drawn_as_on_macos(void) {
+    CRAlbumTree *tree = [[CRAlbumTree alloc] init];
+    NSWindow *window;
+    NSScrollView *scroll;
+    NSOutlineView *outline = make_album_outline(tree, &window, &scroll);
+    CRRender plain = render_view(outline);
+    ASSERT_TRUE(plain.pixels != NULL);
+    ASSERT_EQ(plain.width, 285);
+    /* a cell with an image shows it, in a folder row and in a track row; the track's is one level (13 pt) further in,
+       and the image of a row is 32 pt wide and starts where the cell does, 13 pt after the arrow's place begins */
+    int first1, last1, first2, last2;
+    album_image_extent(plain, 29 + 8, 29 + 24, &first1, &last1);
+    album_image_extent(plain, 61 + 8, 61 + 24, &first2, &last2);
+    ASSERT_TRUE(first1 >= 0 && first2 >= 0); /* the image is on the screen */
+    ASSERT_EQ(first1, 25);
+    ASSERT_EQ(last1 - first1 + 1, 32);
+    ASSERT_EQ(first2 - first1, 13);
+    ASSERT_EQ(last2 - first2 + 1, 32);
+    /* the folder's arrow (a chevron, 8 pt wide) is in the middle of its 13 pt place: 12 pt to 25 pt, so that between
+       the arrow and the image there are about 4 pt, not a gap of tens */
+    NSRect arrowArea = render_rect_of(outline, outline, [outline frameOfOutlineCellAtRow:1]);
+    int arrowFirst = render_first_ink_x(plain, arrowArea);
+    ASSERT_TRUE(arrowFirst >= 14 && arrowFirst <= 16);
+    int arrowLast = -1;
+    for (int x = (int)NSMaxX(arrowArea) - 1; x >= (int)arrowArea.origin.x && arrowLast < 0; x--) {
+        for (int y = (int)arrowArea.origin.y; y < (int)NSMaxY(arrowArea); y++) {
+            if (render_colour_distance(render_pixel(plain, x, y), render_pixel(plain, (int)arrowArea.origin.x, (int)arrowArea.origin.y)) > 90) {
+                arrowLast = x;
+                break;
+            }
+        }
+    }
+    ASSERT_TRUE(arrowLast >= 20 && arrowLast <= 23);
+    ASSERT_TRUE(first1 - arrowLast <= 6);
+    render_free(plain);
+
+    /* the selected row is a rounded rectangle 10 pt in from both edges of the outline, as many rows high as the row */
+    [outline selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+    pump();
+    CRRender selected = render_view(outline);
+    int middle = 29 + 4; /* (above the images: nothing else is drawn at the sides) */
+    unsigned background = render_pixel(selected, 2, middle);
+    ASSERT_TRUE(render_colour_distance(render_pixel(selected, 9, middle), background) < 30);
+    ASSERT_TRUE(render_colour_distance(render_pixel(selected, 11, middle), background) > 40);
+    ASSERT_TRUE(render_colour_distance(render_pixel(selected, 272, middle), background) > 40); /* (GTK3 draws it a pixel short) */
+    ASSERT_TRUE(render_colour_distance(render_pixel(selected, 276, middle), background) < 30);
+    /* its corners are rounded: the pixel in the corner is background */
+    ASSERT_TRUE(render_colour_distance(render_pixel(selected, 10, 29), background) < 30);
+    /* and the images of the selected row and of the track still show */
+    album_image_extent(selected, 29 + 8, 29 + 24, &first1, &last1);
+    album_image_extent(selected, 61 + 8, 61 + 24, &first2, &last2);
+    ASSERT_EQ(first1, 25);
+    ASSERT_EQ(first2, 38);
+    render_free(selected);
+    [window close];
+}
+
 static void test_outline_text_is_drawn_in_plain_cells(void) {
     test_outline_text_is_drawn_in_cells(NO);
 }
@@ -641,5 +880,7 @@ void run_outline_view_tests(void) {
     RUN_TEST(test_outline_arrows_and_indentation_are_drawn);
     RUN_TEST(test_outline_selected_rows_are_drawn);
     RUN_TEST(test_outline_group_rows_and_scrolled_rows_are_drawn);
+    RUN_TEST(test_outline_source_list_geometry_is_appkits);
+    RUN_TEST(test_outline_source_list_is_drawn_as_on_macos);
 #endif
 }
