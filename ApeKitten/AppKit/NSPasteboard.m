@@ -146,16 +146,13 @@ NSString *const NSStringPboardType = @"public.utf8-plain-text";
     NSMutableDictionary<NSString *, NSData *> *_dataByType;
     NSMutableArray<NSMutableDictionary<NSString *, NSData *> *> *_items;
     NSInteger _changeCount;
-#ifdef _WIN32
     BOOL _synced;
     unsigned long _sequence; /* of the clipboard, when the content was last read or written */
-#endif
 }
 
-/* The general pasteboard on Windows is the system's clipboard: read again when it has changed, and written out after
-   every change */
+/* The general pasteboard is the system's clipboard: read again when it has changed, and written out after every
+   change */
 - (void)_crSync {
-#ifdef _WIN32
     if (![_name isEqualToString:NSPasteboardNameGeneral]) return;
     unsigned long sequence = _crb_pasteboard_sequence();
     if (_synced && sequence == _sequence) return;
@@ -165,16 +162,13 @@ NSString *const NSStringPboardType = @"public.utf8-plain-text";
     if (_synced) _changeCount++;
     _synced = YES;
     _sequence = sequence;
-#endif
 }
 
 - (void)_crPublish {
-#ifdef _WIN32
     if (![_name isEqualToString:NSPasteboardNameGeneral]) return;
     _crb_pasteboard_write(_items);
     _synced = YES;
     _sequence = _crb_pasteboard_sequence();
-#endif
 }
 
 - (NSArray<_CRPasteboardItemData *> *)_crItems {
@@ -286,13 +280,7 @@ static NSMutableDictionary<NSString *, NSPasteboard *> *g_pasteboards = nil;
     if (!string || !dataType) return NO;
     const char *s = [string UTF8String];
     NSData *d = [NSData dataWithBytes:s length:strlen(s)];
-    BOOL ok = [self setData:d forType:dataType];
-#ifndef _WIN32
-    if (ok && [_name isEqualToString:NSPasteboardNameGeneral] && [dataType isEqualToString:NSPasteboardTypeString]) {
-        _crb_pasteboard_set_text(s);
-    }
-#endif
-    return ok;
+    return [self setData:d forType:dataType];
 }
 
 - (NSString *)stringForType:(NSPasteboardType)dataType {
