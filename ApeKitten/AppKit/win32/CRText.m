@@ -10,9 +10,9 @@
 #import "../backend/_crb_text.h"
 #import "_cr_win32.h"
 
-CRTextLayoutRef _crb_text_create(CGContextRef context, NSString *text, NSString *family, CGFloat size, BOOL bold,
-                                 CRTextAlignment alignment, CGFloat maxWidth) {
-    return _cr_gp_text_create(context, text ? [text UTF8String] : "", [family UTF8String], size, bold,
+CRTextLayoutRef _crb_text_create(CGContextRef context, NSString *text, NSString *family, CGFloat size,
+                                 CRFontTraits traits, CRTextAlignment alignment, CGFloat maxWidth) {
+    return _cr_gp_text_create(context, text ? [text UTF8String] : "", [family UTF8String], size, (int)traits,
                               (int)alignment, maxWidth);
 }
 
@@ -35,23 +35,25 @@ void _crb_text_release(CRTextLayoutRef layout) {
     _cr_gp_text_release(layout);
 }
 
-void _crb_font_metrics(NSString *family, CGFloat size, BOOL bold, CGFloat *ascent, CGFloat *descent, CGFloat *leading) {
+void _crb_font_metrics(NSString *family, CGFloat size, CRFontTraits traits, CGFloat *ascent, CGFloat *descent,
+                       CGFloat *leading) {
     double a = 0, d = 0, l = 0;
-    _cr_gp_run_metrics([family UTF8String], size, bold, &a, &d, &l);
+    _cr_gp_run_metrics([family UTF8String], size, (int)traits, &a, &d, &l);
     if (ascent) *ascent = a;
     if (descent) *descent = d;
     if (leading) *leading = l;
 }
 
-CGFloat _crb_text_measure_run(NSString *family, CGFloat size, BOOL bold, const char *utf8, size_t byteLength) {
-    return _cr_gp_run_measure([family UTF8String], size, bold, utf8, byteLength);
+CGFloat _crb_text_measure_run(NSString *family, CGFloat size, CRFontTraits traits, const char *utf8,
+                              size_t byteLength) {
+    return _cr_gp_run_measure([family UTF8String], size, (int)traits, utf8, byteLength);
 }
 
-void _crb_text_draw_run(CGContextRef context, CGFloat x, CGFloat baselineY, NSString *family, CGFloat size, BOOL bold,
-                        const CGFloat rgba[4], const char *utf8, size_t byteLength) {
+void _crb_text_draw_run(CGContextRef context, CGFloat x, CGFloat baselineY, NSString *family, CGFloat size,
+                        CRFontTraits traits, const CGFloat rgba[4], const char *utf8, size_t byteLength) {
     if (!context) return;
     const double faded[4] = { rgba[0], rgba[1], rgba[2], rgba[3] * _crb_context_alpha(context) };
-    _cr_gp_run_draw(context, x, baselineY, [family UTF8String], size, bold, faded, utf8, byteLength);
+    _cr_gp_run_draw(context, x, baselineY, [family UTF8String], size, (int)traits, faded, utf8, byteLength);
 }
 
 static void _cr_add_family(const char *name, void *data) {

@@ -8,6 +8,7 @@
 #import "_CRControls.h"
 #import "_CRTables.h"
 #import "_CRTextLayout.h"
+#import "backend/_crb_text.h"
 #import <objc/runtime.h>
 #import <stdio.h>
 #import <string.h>
@@ -38,7 +39,7 @@ BOOL _CRIsEditAction(SEL action) {
 static BOOL _cr_fonts_match(NSFont *a, NSFont *b) {
     if (a == b) return YES;
     if (!a || !b) return NO;
-    return [a.fontName isEqualToString:b.fontName] && a.pointSize == b.pointSize && a.isBold == b.isBold;
+    return [a.fontName isEqualToString:b.fontName] && a.pointSize == b.pointSize && _CRFontTraits(a) == _CRFontTraits(b);
 }
 
 static BOOL _cr_values_match(id a, id b) {
@@ -51,7 +52,8 @@ static BOOL _cr_values_match(id a, id b) {
 static BOOL _cr_attributes_differ(NSDictionary *a, NSDictionary *b) {
     if (!_cr_fonts_match(a[NSFontAttributeName], b[NSFontAttributeName])) return YES;
     NSString *const keys[] = { NSForegroundColorAttributeName, NSBackgroundColorAttributeName, NSUnderlineStyleAttributeName,
-                               NSStrikethroughStyleAttributeName, NSKernAttributeName, NSBaselineOffsetAttributeName };
+                               NSStrikethroughStyleAttributeName, NSKernAttributeName, NSBaselineOffsetAttributeName,
+                               NSObliquenessAttributeName };
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
         if (!_cr_values_match(a[keys[i]], b[keys[i]])) return YES;
     }

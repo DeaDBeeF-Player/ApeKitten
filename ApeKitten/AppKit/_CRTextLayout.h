@@ -50,6 +50,10 @@ extern const NSUInteger _CRTextLayoutParagraphLineBreakMode;
 @property (readonly, copy) NSString *fontFamily;
 @property (readonly) CGFloat fontSize;
 @property (readonly) BOOL bold;
+/* The font is italic, or the run is slanted by NSObliquenessAttributeName */
+@property (readonly) BOOL italic;
+/* The traits of the font (CRFontTraits of backend/_crb_text.h) */
+@property (readonly) NSUInteger fontTraits;
 @property (readonly) CGFloat x;
 @property (readonly) CGFloat width;
 @end

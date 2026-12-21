@@ -21,7 +21,7 @@ static CRTextLayoutRef _cr_create_text(CGContextRef cg, NSString *text, NSDictio
     CRTextAlignment alignment = CRTextAlignmentLeft;
     if (ps && ps.alignment == NSTextAlignmentCenter) alignment = CRTextAlignmentCenter;
     else if (ps && ps.alignment == NSTextAlignmentRight) alignment = CRTextAlignmentRight;
-    return _crb_text_create(cg, text, fam, font ? font.pointSize : 13.0, font && font.isBold, alignment, maxWidth);
+    return _crb_text_create(cg, text, fam, font ? font.pointSize : 13.0, _CRFontTraits(font), alignment, maxWidth);
 }
 
 static void _cr_text_color(NSDictionary *attrs, CGFloat rgba[4]) {
@@ -102,6 +102,7 @@ static BOOL _cr_attributes_need_layout(NSDictionary *attrs) {
                      _cr_number_set([attrs objectForKey:NSUnderlineStyleAttributeName]) ||
                      _cr_number_set([attrs objectForKey:NSStrikethroughStyleAttributeName]) ||
                      _cr_number_set([attrs objectForKey:NSKernAttributeName]) ||
+                     _cr_number_set([attrs objectForKey:NSObliquenessAttributeName]) ||
                      _cr_number_set([attrs objectForKey:NSBaselineOffsetAttributeName]));
 }
 

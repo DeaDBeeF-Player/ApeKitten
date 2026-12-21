@@ -21,11 +21,27 @@ typedef NS_ENUM(NSInteger, CRTextAlignment) {
     CRTextAlignmentRight = 2
 };
 
+/* The style of a font beyond its family and size. A plain BOOL "bold" converts to it (YES is CRFontTraitBold, NO is
+   regular). Semibold also has the Bold bit, so a backend which knows only regular and bold (GDI+ on Windows) draws it
+   bold; Medium has no Bold bit, there it is regular. Italic is the font's italic or oblique face; where the family has
+   none, the backend slants the regular face (Pango does it itself, the Windows backend by a shear). */
+typedef NS_OPTIONS(NSUInteger, CRFontTraits) {
+    CRFontTraitsRegular = 0,
+    CRFontTraitBold = 1,
+    CRFontTraitItalic = 2,
+    CRFontTraitMedium = 4,   /* weight 500 */
+    CRFontTraitSemibold = 8  /* weight 600, with CRFontTraitBold */
+};
+
+@class NSFont;
+/* The traits of a font as the text primitives take them (regular for nil) */
+extern CRFontTraits _CRFontTraits(NSFont *_Nullable font);
+
 /* size is the font size in points. maxWidth > 0: lines that long, truncated with an ellipsis at the end; the alignment
    is within that width. context: where the text is going to be drawn, with the transform it has now, NULL to only
    measure. */
 extern CRTextLayoutRef _Nullable _crb_text_create(CGContextRef _Nullable context, NSString *_Nullable text,
-                                                  NSString *family, CGFloat size, BOOL bold,
+                                                  NSString *family, CGFloat size, CRFontTraits traits,
                                                   CRTextAlignment alignment, CGFloat maxWidth);
 /* In whole points */
 extern NSSize _crb_text_size(CRTextLayoutRef _Nullable layout);
@@ -35,26 +51,26 @@ extern void _crb_text_draw(CRTextLayoutRef _Nullable layout, CGContextRef contex
 extern void _crb_text_release(CRTextLayoutRef _Nullable layout);
 
 /* --- Single line runs: the pieces of an attributed string, laid out by shared code (the layout is not the backend's)
-   and drawn run by run. A run is one font (family, size in points, bold: the traits of NSFont here, there is no
-   italic) and UTF-8 text (byteLength bytes, no NUL needed, no line breaks: a run is one line; invalid UTF-8 is drawn
-   as far as it is valid). Nothing is wrapped, truncated or ellipsized. --- */
+   and drawn run by run. A run is one font (family, size in points, traits: those of NSFont) and UTF-8 text
+   (byteLength bytes, no NUL needed, no line breaks: a run is one line; invalid UTF-8 is drawn as far as it is valid).
+   Nothing is wrapped, truncated or ellipsized. --- */
 
 /* The metrics of the font in points at 1x: ascent and descent above and below the baseline (both >= 0), leading the
    gap the font wants between two lines (>= 0). Any of the three pointers may be NULL. */
-extern void _crb_font_metrics(NSString *family, CGFloat size, BOOL bold, CGFloat *_Nullable ascent,
+extern void _crb_font_metrics(NSString *family, CGFloat size, CRFontTraits traits, CGFloat *_Nullable ascent,
                               CGFloat *_Nullable descent, CGFloat *_Nullable leading);
 
 /* The advance of the run in points, trailing spaces included, 0 for an empty one. Kerning inside the run is
    included, between two runs it is not: the widths of runs add up to that of their concatenation to within rounding
    (and kerning). */
-extern CGFloat _crb_text_measure_run(NSString *family, CGFloat size, BOOL bold, const char *_Nullable utf8,
+extern CGFloat _crb_text_measure_run(NSString *family, CGFloat size, CRFontTraits traits, const char *_Nullable utf8,
                                      size_t byteLength);
 
 /* Draws the run with the left end of its baseline at (x, baselineY) of the user space of the context, whose y axis
    points down (the contract of _crb_text_draw: the same transform, scale, smoothing and colour handling; rgba is not
    premultiplied). The glyphs of letters without descenders end at baselineY. */
 extern void _crb_text_draw_run(CGContextRef context, CGFloat x, CGFloat baselineY, NSString *family, CGFloat size,
-                               BOOL bold, const CGFloat rgba[_Nonnull 4], const char *_Nullable utf8,
+                               CRFontTraits traits, const CGFloat rgba[_Nonnull 4], const char *_Nullable utf8,
                                size_t byteLength);
 
 /* The names of the installed font families */

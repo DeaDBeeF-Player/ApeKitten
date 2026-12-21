@@ -14,6 +14,7 @@
 #import <objc/runtime.h>
 #import "_CRDrawing.h"
 #import "backend/_crb_drawing.h"
+#import "backend/_crb_text.h"
 #import <math.h>
 #import <stdio.h>
 #import <stdlib.h>
@@ -86,16 +87,17 @@ static CGRect _cr_contents_rect(double w, double h, double imgW, double imgH,
 
 /* The font of a text layer: its family and weight from `font` (an NSFont or a font name), its size from `fontSize`.
    A name may end in a style, as PostScript names do ("Courier-Bold"): the bold ones are bold, and the rest of the name
-   is the family. Italic is not drawn. */
+   is the family; the italic and oblique ones are italic. */
 static NSFont *_cr_text_layer_font(CATextLayer *layer) {
     id object = (__bridge id)layer.font;
     NSString *family = nil;
-    BOOL bold = NO;
+    BOOL bold = NO, italic = NO;
     CGFloat size = layer.fontSize;
     if ([object isKindOfClass:[NSFont class]]) {
         NSFont *font = object;
         family = font.fontName;
         bold = font.isBold;
+        italic = font.isItalic;
         if (size <= 0) size = font.pointSize;
     } else if ([object isKindOfClass:[NSString class]]) {
         family = object;
@@ -106,11 +108,13 @@ static NSFont *_cr_text_layer_font(CATextLayer *layer) {
                                              @"bolditalic", @"boldoblique" ];
         NSArray<NSString *> *otherStyles = @[ @"regular", @"roman", @"light", @"medium", @"italic", @"oblique" ];
         bold = [boldStyles containsObject:style];
+        italic = [@[ @"italic", @"oblique", @"bolditalic", @"boldoblique" ] containsObject:style];
         if (bold || [otherStyles containsObject:style]) {
             family = [family substringToIndex:family.length - parts.lastObject.length - 1];
         }
     }
-    return _CRFontWithFamily(family, size > 0 ? size : 13.0, bold);
+    return _CRFontWithFamilyTraits(family, size > 0 ? size : 13.0,
+                                   (bold ? CRFontTraitBold : 0) | (italic ? CRFontTraitItalic : 0));
 }
 
 /* Paints a layer and its sublayers: shadow (blurred when shadowRadius > 0), background, contents,

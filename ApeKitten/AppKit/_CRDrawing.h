@@ -36,6 +36,8 @@ extern void _CRViewPaintLayerTree(NSView *view, CALayer *root, CGContextRef c, i
 extern NSString *_CRSystemFontFamily(void);
 /* A font of a family (nil: the system's), which may be bold; NSFont has no public way to make a bold named font */
 extern NSFont *_CRFontWithFamily(NSString *_Nullable family, CGFloat size, BOOL bold);
+/* The same with the traits of backend/_crb_text.h (CRFontTraits: bold, italic, medium, semibold) */
+extern NSFont *_CRFontWithFamilyTraits(NSString *_Nullable family, CGFloat size, NSUInteger traits);
 
 NS_ASSUME_NONNULL_END
 

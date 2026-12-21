@@ -25,7 +25,8 @@ static const CGFloat kFitEpsilon = 0.001;
     NSRange range;
     NSString *family;
     CGFloat size;
-    BOOL bold;
+    CRFontTraits traits;
+    CGFloat oblique; /* NSObliquenessAttributeName: the slant of the text, 0.2 is the usual italic one */
     CGFloat rgba[4];
     BOOL hasBackground;
     CGFloat background[4];
@@ -62,7 +63,13 @@ static const CGFloat kFitEpsilon = 0.001;
     return self.style->size;
 }
 - (BOOL)bold {
-    return self.style->bold;
+    return (self.style->traits & CRFontTraitBold) != 0;
+}
+- (BOOL)italic {
+    return (self.style->traits & CRFontTraitItalic) != 0 || self.style->oblique != 0.0;
+}
+- (NSUInteger)fontTraits {
+    return self.style->traits;
 }
 @end
 
@@ -239,7 +246,9 @@ static NSInteger largest_true(NSInteger count, BOOL (^pred)(NSInteger)) {
     NSFont *font = [attrs objectForKey:NSFontAttributeName];
     st->family = (font && font.fontName) ? font.fontName : _CRSystemFontFamily();
     st->size = font ? font.pointSize : 13.0;
-    st->bold = font && font.isBold;
+    st->traits = _CRFontTraits(font);
+    id oblique = [attrs objectForKey:NSObliquenessAttributeName];
+    st->oblique = [oblique isKindOfClass:[NSNumber class]] ? [oblique doubleValue] : 0.0;
     NSColor *color = [attrs objectForKey:NSForegroundColorAttributeName] ?: [NSColor labelColor];
     st->rgba[0] = color.redComponent;
     st->rgba[1] = color.greenComponent;
@@ -263,7 +272,7 @@ static NSInteger largest_true(NSInteger count, BOOL (^pred)(NSInteger)) {
     st->kern = [kern isKindOfClass:[NSNumber class]] ? [kern doubleValue] : 0.0;
     st->paragraph = [attrs objectForKey:NSParagraphStyleAttributeName];
     CGFloat a = 0, d = 0, l = 0;
-    _crb_font_metrics(st->family, st->size, st->bold, &a, &d, &l);
+    _crb_font_metrics(st->family, st->size, st->traits, &a, &d, &l);
     st->ascent = ceil(a);
     st->descent = ceil(d);
     st->leading = ceil(l);
@@ -304,7 +313,7 @@ static NSString *substring(const unichar *chars, NSUInteger from, NSUInteger to)
 static CGFloat measure_plain(_CRTLStyle *st, NSString *s) {
     NSString *keep __attribute__((objc_precise_lifetime)) = s;
     const char *utf8 = keep.UTF8String;
-    return utf8 ? _crb_text_measure_run(st->family, st->size, st->bold, utf8, strlen(utf8)) : 0;
+    return utf8 ? _crb_text_measure_run(st->family, st->size, st->traits, utf8, strlen(utf8)) : 0;
 }
 
 /* The width of the text in the style: with a kern value every character is measured alone (the pair kerning of the
@@ -660,9 +669,15 @@ static CGFloat measure_string(_CRTLStyle *st, NSString *s) {
             CGFloat x = origin.x + line.x + run.x;
             CGFloat baseline = origin.y + line.baseline - st->baselineOffset;
             NSString *text __attribute__((objc_precise_lifetime)) = run.text;
+            if (st->oblique != 0.0) {
+                /* the text sheared about its baseline (to the right for a positive value), the lines not */
+                CGContextSaveGState(cg);
+                CGAffineTransform shear = { 1, 0, -st->oblique, 1, st->oblique * baseline, 0 };
+                CGContextConcatCTM(cg, shear);
+            }
             if (st->kern == 0.0) {
                 const char *utf8 = text.UTF8String;
-                if (utf8) _crb_text_draw_run(cg, x, baseline, st->family, st->size, st->bold, st->rgba, utf8, strlen(utf8));
+                if (utf8) _crb_text_draw_run(cg, x, baseline, st->family, st->size, st->traits, st->rgba, utf8, strlen(utf8));
             } else {
                 CGFloat cx = x;
                 for (NSUInteger i = 0; i < text.length;) {
@@ -671,13 +686,14 @@ static CGFloat measure_string(_CRTLStyle *st, NSString *s) {
                     NSString *one __attribute__((objc_precise_lifetime)) = [text substringWithRange:r];
                     const char *utf8 = one.UTF8String;
                     if (utf8) {
-                        _crb_text_draw_run(cg, cx, baseline, st->family, st->size, st->bold, st->rgba, utf8, strlen(utf8));
-                        cx += _crb_text_measure_run(st->family, st->size, st->bold, utf8, strlen(utf8));
+                        _crb_text_draw_run(cg, cx, baseline, st->family, st->size, st->traits, st->rgba, utf8, strlen(utf8));
+                        cx += _crb_text_measure_run(st->family, st->size, st->traits, utf8, strlen(utf8));
                     }
                     cx += st->kern;
                     i = NSMaxRange(r);
                 }
             }
+            if (st->oblique != 0.0) CGContextRestoreGState(cg);
             if (st->underline || st->strike) {
                 CGFloat thickness = MAX(1.0, round(st->size / 14.0));
                 CGContextSetRGBFillColor(cg, st->rgba[0], st->rgba[1], st->rgba[2], st->rgba[3]);

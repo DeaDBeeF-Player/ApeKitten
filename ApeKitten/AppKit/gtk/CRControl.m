@@ -30,8 +30,8 @@ char *_cr_font_declarations(NSFont *font) {
                            stringByReplacingOccurrencesOfString:@"\\" withString:@""];
         g_string_append_printf(css, "font-family: \"%s\"; ", [clean UTF8String]);
     }
-    g_string_append_printf(css, "font-size: %gpx; font-weight: %s;", (double)font.pointSize,
-                           font.isBold ? "bold" : "normal");
+    g_string_append_printf(css, "font-size: %gpx; font-weight: %s;%s", (double)font.pointSize,
+                           font.isBold ? "bold" : "normal", font.isItalic ? " font-style: italic;" : "");
     return g_string_free(css, FALSE);
 }
 

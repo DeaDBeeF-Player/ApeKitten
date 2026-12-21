@@ -107,7 +107,7 @@ static PangoLayout *_cr_layout(CRTextLayoutRef layout) {
 
 /* The layout of _crb_text_create, of the UTF-8 bytes of the text (length -1: up to the NUL) */
 static CRTextLayoutRef _cr_make_layout(CGContextRef context, const char *utf8, int length, NSString *family,
-                                       CGFloat size, BOOL bold, CRTextAlignment alignment, CGFloat maxWidth) {
+                                       CGFloat size, CRFontTraits traits, CRTextAlignment alignment, CGFloat maxWidth) {
     cairo_surface_t *tmpSurf = NULL;
     cairo_t *cr = context;
     if (!cr) {
@@ -134,8 +134,16 @@ static CRTextLayoutRef _cr_make_layout(CGContextRef context, const char *utf8, i
     /* AppKit points are device pixels at 1x. Pango's plain size is in points scaled by the 96/72 screen
        resolution, which made every string a third too large. */
     pango_font_description_set_absolute_size(desc, size * PANGO_SCALE);
-    if (bold) {
+    if (traits & CRFontTraitSemibold) {
+        pango_font_description_set_weight(desc, PANGO_WEIGHT_SEMIBOLD);
+    } else if (traits & CRFontTraitBold) {
         pango_font_description_set_weight(desc, PANGO_WEIGHT_BOLD);
+    } else if (traits & CRFontTraitMedium) {
+        pango_font_description_set_weight(desc, (PangoWeight)500);
+    }
+    if (traits & CRFontTraitItalic) {
+        /* the italic face, else the oblique one, else fontconfig slants the regular one */
+        pango_font_description_set_style(desc, PANGO_STYLE_ITALIC);
     }
     pango_layout_set_font_description(layout, desc);
     pango_font_description_free(desc);
@@ -151,23 +159,24 @@ static CRTextLayoutRef _cr_make_layout(CGContextRef context, const char *utf8, i
     return (CRTextLayoutRef)layout;
 }
 
-CRTextLayoutRef _crb_text_create(CGContextRef context, NSString *text, NSString *family, CGFloat size, BOOL bold,
-                                 CRTextAlignment alignment, CGFloat maxWidth) {
-    return _cr_make_layout(context, text ? [text UTF8String] : "", -1, family, size, bold, alignment, maxWidth);
+CRTextLayoutRef _crb_text_create(CGContextRef context, NSString *text, NSString *family, CGFloat size,
+                                 CRFontTraits traits, CRTextAlignment alignment, CGFloat maxWidth) {
+    return _cr_make_layout(context, text ? [text UTF8String] : "", -1, family, size, traits, alignment, maxWidth);
 }
 
 /* --- Single line runs (the pieces of an attributed string laid out by shared code) --- */
 
 /* The layout of a run, measured on a surface of its own or made for the context */
-static CRTextLayoutRef _cr_run_layout(CGContextRef context, NSString *family, CGFloat size, BOOL bold,
-                                      const char *utf8, size_t byteLength) {
+static CRTextLayoutRef _cr_run_layout(CGContextRef context, NSString *family, CGFloat size,
+                                      CRFontTraits traits, const char *utf8, size_t byteLength) {
     if (byteLength > (size_t)INT_MAX) byteLength = INT_MAX;
-    return _cr_make_layout(context, utf8, utf8 ? (int)byteLength : 0, family, size, bold, CRTextAlignmentLeft, 0);
+    return _cr_make_layout(context, utf8, utf8 ? (int)byteLength : 0, family, size, traits, CRTextAlignmentLeft, 0);
 }
 
-void _crb_font_metrics(NSString *family, CGFloat size, BOOL bold, CGFloat *ascent, CGFloat *descent, CGFloat *leading) {
+void _crb_font_metrics(NSString *family, CGFloat size, CRFontTraits traits, CGFloat *ascent, CGFloat *descent,
+                       CGFloat *leading) {
     CGFloat a = 0, d = 0, l = 0;
-    CRTextLayoutRef layout = _cr_run_layout(NULL, family, size, bold, "H", 1);
+    CRTextLayoutRef layout = _cr_run_layout(NULL, family, size, traits, "H", 1);
     if (layout) {
         PangoLayout *pl = _cr_layout(layout);
         PangoFontMetrics *metrics = pango_context_get_metrics(pango_layout_get_context(pl),
@@ -186,9 +195,10 @@ void _crb_font_metrics(NSString *family, CGFloat size, BOOL bold, CGFloat *ascen
     if (leading) *leading = l;
 }
 
-CGFloat _crb_text_measure_run(NSString *family, CGFloat size, BOOL bold, const char *utf8, size_t byteLength) {
+CGFloat _crb_text_measure_run(NSString *family, CGFloat size, CRFontTraits traits, const char *utf8,
+                              size_t byteLength) {
     if (!utf8 || !byteLength) return 0;
-    CRTextLayoutRef layout = _cr_run_layout(NULL, family, size, bold, utf8, byteLength);
+    CRTextLayoutRef layout = _cr_run_layout(NULL, family, size, traits, utf8, byteLength);
     if (!layout) return 0;
     PangoRectangle logical;
     pango_layout_line_get_extents(pango_layout_get_line_readonly(_cr_layout(layout), 0), NULL, &logical);
@@ -196,10 +206,10 @@ CGFloat _crb_text_measure_run(NSString *family, CGFloat size, BOOL bold, const c
     return (CGFloat)logical.width / PANGO_SCALE;
 }
 
-void _crb_text_draw_run(CGContextRef context, CGFloat x, CGFloat baselineY, NSString *family, CGFloat size, BOOL bold,
-                        const CGFloat rgba[4], const char *utf8, size_t byteLength) {
+void _crb_text_draw_run(CGContextRef context, CGFloat x, CGFloat baselineY, NSString *family, CGFloat size,
+                        CRFontTraits traits, const CGFloat rgba[4], const char *utf8, size_t byteLength) {
     if (!context || !utf8 || !byteLength) return;
-    CRTextLayoutRef layout = _cr_run_layout(context, family, size, bold, utf8, byteLength);
+    CRTextLayoutRef layout = _cr_run_layout(context, family, size, traits, utf8, byteLength);
     if (!layout) return;
     cairo_set_source_rgba(context, rgba[0], rgba[1], rgba[2], rgba[3] * _crb_context_alpha(context));
     /* the origin of a line of Pango is on its baseline */

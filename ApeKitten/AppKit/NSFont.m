@@ -18,21 +18,151 @@ NSString *_CRSystemFontFamily(void) {
     return _crb_system_font_family();
 }
 
+/* --- Descriptors --- */
+
+@interface NSFontDescriptor ()
++ (NSFontDescriptor *)descriptorWithFamily:(nullable NSString *)family size:(CGFloat)size traits:(CRFontTraits)traits;
+- (CRFontTraits)crTraits;
+- (nullable NSString *)familyOrNil;
+@end
+
+@implementation NSFontDescriptor {
+    NSString *_family; /* nil: the system font */
+    CGFloat _size;
+    CRFontTraits _traits;
+}
+
++ (NSFontDescriptor *)descriptorWithFamily:(NSString *)family size:(CGFloat)size traits:(CRFontTraits)traits {
+    NSFontDescriptor *d = [[NSFontDescriptor alloc] init];
+    d->_family = [family copy];
+    d->_size = size;
+    d->_traits = traits;
+    return d;
+}
+
++ (NSFontDescriptor *)fontDescriptorWithName:(NSString *)fontName size:(CGFloat)size {
+    return [self descriptorWithFamily:fontName.length ? fontName : nil size:size traits:0];
+}
+
+- (CRFontTraits)crTraits {
+    return _traits;
+}
+
+- (NSString *)familyOrNil {
+    return _family;
+}
+
+- (NSString *)postscriptName {
+    return _family ?: _CRSystemFontFamily();
+}
+
+- (CGFloat)pointSize {
+    return _size;
+}
+
+- (NSFontDescriptorSymbolicTraits)symbolicTraits {
+    NSFontDescriptorSymbolicTraits t = 0;
+    if (_traits & CRFontTraitBold) t |= NSFontDescriptorTraitBold;
+    if (_traits & CRFontTraitItalic) t |= NSFontDescriptorTraitItalic;
+    if ([_family isEqualToString:@"Monospace"]) t |= NSFontDescriptorTraitMonoSpace;
+    return t;
+}
+
+/* Bold and italic as the traits say; a weight between (medium, semibold) stays while bold stays as it was */
+- (NSFontDescriptor *)fontDescriptorWithSymbolicTraits:(NSFontDescriptorSymbolicTraits)symbolicTraits {
+    CRFontTraits t = _traits & (CRFontTraitBold | CRFontTraitSemibold | CRFontTraitMedium);
+    BOOL wantBold = (symbolicTraits & NSFontDescriptorTraitBold) != 0;
+    if (wantBold && !(_traits & CRFontTraitBold)) t = CRFontTraitBold;
+    else if (!wantBold && (_traits & CRFontTraitBold)) t = 0;
+    if (symbolicTraits & NSFontDescriptorTraitItalic) t |= CRFontTraitItalic;
+    return [NSFontDescriptor descriptorWithFamily:_family size:_size traits:t];
+}
+
+- (NSFontDescriptor *)fontDescriptorWithSize:(CGFloat)newPointSize {
+    return [NSFontDescriptor descriptorWithFamily:_family size:newPointSize traits:_traits];
+}
+
+- (NSFontDescriptor *)fontDescriptorWithFamily:(NSString *)newFamily {
+    return [NSFontDescriptor descriptorWithFamily:newFamily.length ? newFamily : nil size:_size traits:_traits];
+}
+
+- (BOOL)isEqual:(id)other {
+    if (other == self) return YES;
+    if (![other isKindOfClass:[NSFontDescriptor class]]) return NO;
+    NSFontDescriptor *o = other;
+    return _size == o->_size && _traits == o->_traits && (_family == o->_family || [_family isEqualToString:o->_family]);
+}
+
+- (NSUInteger)hash {
+    return [_family hash] ^ (NSUInteger)(_size * 64) ^ (_traits << 24);
+}
+
+@end
+
+/* --- Fonts --- */
+
+/* The traits of a weight of AppKit (NSFontWeight): 0.25 and up is bold, as it was before the weights between, of which
+   semibold is bold too for a backend which has only regular and bold */
+static CRFontTraits _cr_traits_for_weight(CGFloat weight) {
+    if (weight >= 0.35) return CRFontTraitBold;
+    if (weight >= 0.25) return CRFontTraitBold | CRFontTraitSemibold;
+    if (weight >= 0.115) return CRFontTraitMedium;
+    return CRFontTraitsRegular;
+}
+
 @implementation NSFont {
     NSString *_fontName;
     BOOL _isSystemFont;
+    CRFontTraits _traits;
 }
 
-NSFont *_CRFontWithFamily(NSString *family, CGFloat size, BOOL bold) {
+CRFontTraits _CRFontTraits(NSFont *font) {
+    return font ? font->_traits : CRFontTraitsRegular;
+}
+
+NSFont *_CRFontWithFamilyTraits(NSString *family, CGFloat size, NSUInteger traits) {
     NSFont *f = [NSFont fontWithName:family ?: @"" size:size];
-    f->_bold = bold;
+    f->_traits = (CRFontTraits)traits;
     return f;
 }
 
-/* The same family (the system font stays the system font) and size, bold or not */
-static NSFont *_cr_font_with_bold(NSFont *font, BOOL bold) {
-    if (font.isBold == bold) return font;
-    return _CRFontWithFamily(font->_isSystemFont ? nil : font->_fontName, font.pointSize, bold);
+NSFont *_CRFontWithFamily(NSString *family, CGFloat size, BOOL bold) {
+    return _CRFontWithFamilyTraits(family, size, bold ? CRFontTraitBold : CRFontTraitsRegular);
+}
+
+/* The same family (the system font stays the system font) and size, with other traits */
+static NSFont *_cr_font_with_traits(NSFont *font, CRFontTraits traits) {
+    if (font->_traits == traits) return font;
+    return _CRFontWithFamilyTraits(font->_isSystemFont ? nil : font->_fontName, font.pointSize, traits);
+}
+
+- (BOOL)isBold {
+    return (_traits & CRFontTraitBold) != 0;
+}
+
+- (BOOL)isItalic {
+    return (_traits & CRFontTraitItalic) != 0;
+}
+
+- (NSFontDescriptor *)fontDescriptor {
+    return [NSFontDescriptor descriptorWithFamily:_isSystemFont ? nil : _fontName size:_pointSize traits:_traits];
+}
+
++ (NSFont *)fontWithDescriptor:(NSFontDescriptor *)fontDescriptor size:(CGFloat)fontSize {
+    if (!fontDescriptor) return nil;
+    CGFloat size = fontSize > 0.0 ? fontSize : fontDescriptor.pointSize;
+    return _CRFontWithFamilyTraits(fontDescriptor.familyOrNil, size, fontDescriptor.crTraits);
+}
+
+- (BOOL)isEqual:(id)other {
+    if (other == self) return YES;
+    if (![other isKindOfClass:[NSFont class]]) return NO;
+    NSFont *o = other;
+    return _pointSize == o->_pointSize && _traits == o->_traits && [self.fontName isEqualToString:o.fontName];
+}
+
+- (NSUInteger)hash {
+    return [self.fontName hash] ^ (NSUInteger)(_pointSize * 64) ^ (_traits << 24);
 }
 
 - (NSString *)fontName {
@@ -57,13 +187,13 @@ static NSFont *_cr_font_with_bold(NSFont *font, BOOL bold) {
     NSFont *f = [[NSFont alloc] init];
     f->_isSystemFont = YES;
     f->_pointSize = fontSize > 0.0 ? fontSize : [self systemFontSize];
-    f->_bold = NO;
+    f->_traits = CRFontTraitsRegular;
     return f;
 }
 
 + (NSFont *)systemFontOfSize:(CGFloat)fontSize weight:(CGFloat)weight {
     NSFont *f = [self systemFontOfSize:fontSize];
-    f->_bold = (weight >= 0.25);
+    f->_traits = _cr_traits_for_weight(weight);
     return f;
 }
 
@@ -71,13 +201,13 @@ static NSFont *_cr_font_with_bold(NSFont *font, BOOL bold) {
     NSFont *f = [[NSFont alloc] init];
     f->_isSystemFont = YES;
     f->_pointSize = fontSize > 0.0 ? fontSize : [self systemFontSize];
-    f->_bold = YES;
+    f->_traits = CRFontTraitBold;
     return f;
 }
 
 + (NSFont *)monospacedSystemFontOfSize:(CGFloat)fontSize weight:(CGFloat)weight {
     NSFont *f = [self fontWithName:@"Monospace" size:fontSize];
-    f->_bold = (weight >= 0.25);
+    f->_traits = _cr_traits_for_weight(weight);
     return f;
 }
 
@@ -114,7 +244,7 @@ static NSFont *_cr_font_with_bold(NSFont *font, BOOL bold) {
         f->_isSystemFont = YES;
     }
     f->_pointSize = fontSize > 0.0 ? fontSize : [self systemFontSize];
-    f->_bold = NO;
+    f->_traits = CRFontTraitsRegular;
     return f;
 }
 
@@ -138,20 +268,44 @@ static NSFont *_cr_font_with_bold(NSFont *font, BOOL bold) {
     return shared;
 }
 
+/* The traits of the font with bold and italic set or cleared; any weight between regular and bold goes with the bold */
+static CRFontTraits _cr_traits_changed(CRFontTraits traits, BOOL setBold, BOOL clearBold, BOOL setItalic,
+                                       BOOL clearItalic) {
+    if (setBold) traits = (traits & CRFontTraitItalic) | CRFontTraitBold;
+    if (clearBold && (traits & CRFontTraitBold)) traits &= CRFontTraitItalic;
+    if (setItalic) traits |= CRFontTraitItalic;
+    if (clearItalic) traits &= ~(CRFontTraits)CRFontTraitItalic;
+    return traits;
+}
+
 - (NSFont *)convertFont:(NSFont *)fontObj toHaveTrait:(NSFontTraitMask)trait {
     if (!fontObj) return nil;
-    if (trait & NSBoldFontMask) {
-        return _cr_font_with_bold(fontObj, YES);
-    }
-    return fontObj;
+    CRFontTraits t = _CRFontTraits(fontObj);
+    /* (a bold font stays as it is: it may be a semibold one) */
+    BOOL setBold = (trait & NSBoldFontMask) && !(t & CRFontTraitBold);
+    return _cr_font_with_traits(fontObj, _cr_traits_changed(t, setBold, (trait & NSUnboldFontMask) != 0,
+                                                            (trait & NSItalicFontMask) != 0,
+                                                            (trait & NSUnitalicFontMask) != 0));
 }
 
 - (NSFont *)convertFont:(NSFont *)fontObj toNotHaveTrait:(NSFontTraitMask)trait {
     if (!fontObj) return nil;
-    if (trait & NSBoldFontMask) {
-        return _cr_font_with_bold(fontObj, NO);
-    }
-    return fontObj;
+    CRFontTraits t = _CRFontTraits(fontObj);
+    BOOL setBold = (trait & NSUnboldFontMask) && !(t & CRFontTraitBold);
+    return _cr_font_with_traits(fontObj, _cr_traits_changed(t, setBold, (trait & NSBoldFontMask) != 0,
+                                                            (trait & NSUnitalicFontMask) != 0,
+                                                            (trait & NSItalicFontMask) != 0));
+}
+
+- (NSFontTraitMask)traitsOfFont:(NSFont *)fontObj {
+    CRFontTraits t = _CRFontTraits(fontObj);
+    return ((t & CRFontTraitBold) ? NSBoldFontMask : NSUnboldFontMask) |
+           ((t & CRFontTraitItalic) ? NSItalicFontMask : NSUnitalicFontMask);
+}
+
+- (NSInteger)weightOfFont:(NSFont *)fontObj {
+    CRFontTraits t = _CRFontTraits(fontObj);
+    return (t & CRFontTraitSemibold) ? 8 : (t & CRFontTraitBold) ? 9 : (t & CRFontTraitMedium) ? 6 : 5;
 }
 
 - (NSArray<NSString *> *)availableFontFamilies {

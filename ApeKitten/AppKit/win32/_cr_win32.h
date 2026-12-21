@@ -111,19 +111,20 @@ void _cr_gfx_end_text(struct CGContext *c);
 
 /* --- Text (CRTextGDIPlus.cpp) --- */
 
-/* context may be NULL (measuring). alignment: CRTextAlignment. Strings are UTF-8. */
+/* context may be NULL (measuring). alignment: CRTextAlignment. Strings are UTF-8. traits: CRFontTraits (bit 0 bold,
+   bit 1 italic; GDI+ has no other weights). */
 struct _CRTextLayout *_cr_gp_text_create(struct CGContext *context, const char *text, const char *family,
-                                         double size, int bold, int alignment, double max_width);
+                                         double size, int traits, int alignment, double max_width);
 void _cr_gp_text_size(struct _CRTextLayout *layout, double *width, double *height);
 long _cr_gp_text_line_count(struct _CRTextLayout *layout);
 /* The height of a line and how far below its top the baseline is, in points */
-void _cr_gp_font_metrics(const char *family, double size, int bold, double *line_height, double *ascent);
+void _cr_gp_font_metrics(const char *family, double size, int traits, double *line_height, double *ascent);
 void _cr_gp_text_draw(struct _CRTextLayout *layout, struct CGContext *c, const double rgba[4]);
 void _cr_gp_text_release(struct _CRTextLayout *layout);
 /* Single line runs (_crb_text_measure_run and the others of backend/_crb_text.h). The text is UTF-8 of byte_len bytes. */
-void _cr_gp_run_metrics(const char *family, double size, int bold, double *ascent, double *descent, double *leading);
-double _cr_gp_run_measure(const char *family, double size, int bold, const char *utf8, size_t byte_len);
-void _cr_gp_run_draw(struct CGContext *c, double x, double baseline_y, const char *family, double size, int bold,
+void _cr_gp_run_metrics(const char *family, double size, int traits, double *ascent, double *descent, double *leading);
+double _cr_gp_run_measure(const char *family, double size, int traits, const char *utf8, size_t byte_len);
+void _cr_gp_run_draw(struct CGContext *c, double x, double baseline_y, const char *family, double size, int traits,
                      const double rgba[4], const char *utf8, size_t byte_len);
 void _cr_gp_font_families(void (*add)(const char *name, void *data), void *data);
 

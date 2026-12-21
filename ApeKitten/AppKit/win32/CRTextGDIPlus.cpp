@@ -43,6 +43,7 @@ struct _CRTextLayout {
     int alignment;
     float line_height, widest;
     double max_width; /* points, 0: none */
+    bool slant;       /* italic was asked for and the face has none: the lines are sheared */
 };
 
 namespace {
@@ -78,9 +79,88 @@ Gdiplus::StringFormat *typographic_format(void) {
     return format;
 }
 
+/* The traits of CRFontTraits (backend/_crb_text.h). GDI+ has regular and bold only: Semibold is bold, Medium regular. */
+enum { TRAIT_BOLD = 1, TRAIT_ITALIC = 2 };
+
+double run_ascent(const Gdiplus::Font *font);
+
+/* Whether italic was asked for and the font, which has no italic face, is the upright one: drawn sheared (the way
+   Pango's fontconfig does for a family without an italic) */
+bool needs_slant(const Gdiplus::Font *font, int traits) {
+    return font && (traits & TRAIT_ITALIC) && !(font->GetStyle() & Gdiplus::FontStyleItalic);
+}
+
+/* Whether the transform of the context skews or rotates: DrawString of Wine's GDI+ draws the text upright under that */
+bool skewed(struct CGContext *c) {
+    double m[6];
+    _cr_gfx_get_ctm(c, m);
+    return fabs(m[1]) > 1e-9 || fabs(m[2]) > 1e-9;
+}
+
+/* Draws the text as outlines filled under the transform of the graphics, and sheared by `k` about the baseline at y
+   first (0.2 is the usual slant of an italic, NSObliquenessAttributeName's too; 0: not sheared, for a context whose
+   transform skews the text itself). `at` is the top left of the text (the rectangle of its alignment for a layout);
+   `format` as for DrawString. */
+void fill_sheared_text(Gdiplus::Graphics *g, const wchar_t *text, int count, const Gdiplus::Font *font,
+                       const Gdiplus::RectF &at, const Gdiplus::StringFormat *format, const Gdiplus::Brush *brush,
+                       double y, float k) {
+    Gdiplus::FontFamily face;
+    if (count <= 0 || font->GetFamily(&face) != Gdiplus::Ok) return;
+    Gdiplus::GraphicsPath path;
+    if (path.AddString(text, count, &face, font->GetStyle(), font->GetSize(), at, format) != Gdiplus::Ok) return;
+    Gdiplus::Matrix saved;
+    g->GetTransform(&saved);
+    Gdiplus::Matrix shear(1.0f, 0.0f, -k, 1.0f, (Gdiplus::REAL)(k * y), 0.0f);
+    g->MultiplyTransform(&shear, Gdiplus::MatrixOrderPrepend);
+    Gdiplus::SmoothingMode smoothing = g->GetSmoothingMode();
+    g->SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    g->FillPath(brush, &path);
+    g->SetSmoothingMode(smoothing);
+    g->SetTransform(&saved);
+}
+
+/* Whether the family has an italic (or oblique) face of its own, as GDI lists the faces. Italic is asked of GDI+ only
+   for such a family; for another one this code draws the upright face sheared (fill_sheared_text), the same on every
+   system (what GDI+ does for a style the face lacks is not the same on all of them).
+   The answers are kept (the last few families); called with g_shared_lock held. */
+struct ItalicAnswer {
+    wchar_t face[LF_FACESIZE];
+    bool has;
+};
+ItalicAnswer g_italic_answers[8];
+int g_italic_next = 0;
+
+int CALLBACK italic_face_found(const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD type, LPARAM param) {
+    (void)tm;
+    (void)type;
+    if (lf->lfItalic) *(bool *)param = true;
+    return 1;
+}
+
+bool has_italic_face(const wchar_t *face) {
+    for (const ItalicAnswer &a : g_italic_answers) {
+        if (a.face[0] && !_wcsicmp(a.face, face)) return a.has;
+    }
+    bool has = false;
+    HDC dc = GetDC(NULL);
+    if (dc) {
+        LOGFONTW wanted;
+        memset(&wanted, 0, sizeof(wanted));
+        wanted.lfCharSet = DEFAULT_CHARSET;
+        wcsncpy(wanted.lfFaceName, face, LF_FACESIZE - 1);
+        EnumFontFamiliesExW(dc, &wanted, italic_face_found, (LPARAM)&has, 0);
+        ReleaseDC(NULL, dc);
+    }
+    ItalicAnswer &slot = g_italic_answers[g_italic_next++ % 8];
+    wcsncpy(slot.face, face, LF_FACESIZE - 1);
+    slot.face[LF_FACESIZE - 1] = 0;
+    slot.has = has;
+    return has;
+}
+
 /* The generic names the shared code uses, and those of macOS, stand for faces of this system. GDI+ takes outline fonts
    only: a face it has not gives way to the generic sans serif one. */
-Gdiplus::Font *create_font(const char *name, float size, int bold) {
+Gdiplus::Font *create_font(const char *name, float size, int traits) {
     wchar_t face[256] = L"";
     if (!name || !*name || !_stricmp(name, "Sans") || !_stricmp(name, "Sans-Serif")) {
         NONCLIENTMETRICSW metrics;
@@ -96,10 +176,19 @@ Gdiplus::Font *create_font(const char *name, float size, int bold) {
     } else if (!MultiByteToWideChar(CP_UTF8, 0, name, -1, face, 256)) {
         face[0] = 0;
     }
-    int style = bold ? Gdiplus::FontStyleBold : Gdiplus::FontStyleRegular;
+    int style = (traits & TRAIT_BOLD ? Gdiplus::FontStyleBold : 0) | (traits & TRAIT_ITALIC ? Gdiplus::FontStyleItalic : 0);
     Gdiplus::FontFamily family(face);
     AcquireSRWLockExclusive(&g_shared_lock);
     const Gdiplus::FontFamily *chosen = family.IsAvailable() ? &family : Gdiplus::FontFamily::GenericSansSerif();
+    if (style & Gdiplus::FontStyleItalic) {
+        wchar_t chosen_face[LF_FACESIZE] = L"";
+        if (chosen->GetFamilyName(chosen_face) != Gdiplus::Ok || !has_italic_face(chosen_face)) {
+            style &= ~Gdiplus::FontStyleItalic; /* the upright face, drawn sheared (needs_slant) */
+        }
+    }
+    /* a style the family lacks makes the font fail: give up the italic first (then drawn sheared), then the bold */
+    if (!chosen->IsStyleAvailable(style)) style &= ~Gdiplus::FontStyleItalic;
+    if (!chosen->IsStyleAvailable(style)) style = Gdiplus::FontStyleRegular;
     Gdiplus::Font *font = new Gdiplus::Font(chosen, size, style, Gdiplus::UnitPixel); /* one point per unit */
     ReleaseSRWLockExclusive(&g_shared_lock);
     if (font && font->GetLastStatus() != Gdiplus::Ok) {
@@ -240,7 +329,7 @@ void _cr_win32_text_smoothing_override(int mode) {
 }
 
 struct _CRTextLayout *_cr_gp_text_create(struct CGContext *context, const char *text, const char *family, double size,
-                                         int bold, int alignment, double max_width) {
+                                         int traits, int alignment, double max_width) {
     if (!ensure_gdiplus()) return NULL;
     _CRTextLayout *layout = (_CRTextLayout *)calloc(1, sizeof(*layout));
     if (!layout) return NULL;
@@ -256,7 +345,8 @@ struct _CRTextLayout *_cr_gp_text_create(struct CGContext *context, const char *
     int count = 1;
     for (const wchar_t *p = layout->text; p && *p; p++) count += *p == L'\n';
     layout->lines = (Line *)calloc((size_t)count, sizeof(Line));
-    layout->font = create_font(family, (float)(size > 0.0 ? size : 13.0), bold);
+    layout->font = create_font(family, (float)(size > 0.0 ? size : 13.0), traits);
+    layout->slant = needs_slant(layout->font, traits);
     if (!layout->text || !layout->lines || !layout->font) {
         _cr_gp_text_release(layout);
         return NULL;
@@ -328,14 +418,21 @@ void _cr_gp_text_draw(struct _CRTextLayout *layout, struct CGContext *c, const d
     }
     setup_format(format, layout->font, layout->alignment);
     float box = layout->max_width > 0 ? (float)layout->max_width : layout->widest;
+    bool skew = skewed(c);
     for (int i = 0; i < layout->nlines; i++) {
         const Line &line = layout->lines[i];
         if (!line.length) continue;
         /* the rectangle of the alignment; wider than the box for a line which is let through at this scale */
         float room = line.room > box ? line.room : box;
         Gdiplus::RectF rect(0, (float)i * layout->line_height, room, layout->line_height * 1.5f);
-        if (line.shown) g->DrawString(line.shown, line.shown_length, layout->font, rect, format, &brush);
-        else g->DrawString(layout->text + line.start, line.length, layout->font, rect, format, &brush);
+        const wchar_t *shown = line.shown ? line.shown : layout->text + line.start;
+        int shown_length = line.shown ? line.shown_length : line.length;
+        if (layout->slant || skew) {
+            fill_sheared_text(g, shown, shown_length, layout->font, rect, format, &brush,
+                              rect.Y + run_ascent(layout->font), layout->slant ? 0.2f : 0.0f);
+        } else {
+            g->DrawString(shown, shown_length, layout->font, rect, format, &brush);
+        }
     }
     delete format;
     _cr_gfx_end_text(c);
@@ -352,11 +449,11 @@ void _cr_gp_text_release(struct _CRTextLayout *layout) {
     free(layout);
 }
 
-void _cr_gp_font_metrics(const char *family, double size, int bold, double *line_height, double *ascent) {
+void _cr_gp_font_metrics(const char *family, double size, int traits, double *line_height, double *ascent) {
     *line_height = size * 1.2;
     *ascent = size;
     if (!ensure_gdiplus()) return;
-    Gdiplus::Font *font = create_font(family, (float)(size > 0.0 ? size : 13.0), bold);
+    Gdiplus::Font *font = create_font(family, (float)(size > 0.0 ? size : 13.0), traits);
     if (!font) return;
     Gdiplus::FontFamily face;
     if (font->GetFamily(&face) == Gdiplus::Ok) {
@@ -414,12 +511,12 @@ double run_ascent(const Gdiplus::Font *font) {
 
 extern "C" {
 
-void _cr_gp_run_metrics(const char *family, double size, int bold, double *ascent, double *descent, double *leading) {
+void _cr_gp_run_metrics(const char *family, double size, int traits, double *ascent, double *descent, double *leading) {
     *ascent = size;
     *descent = size * 0.2;
     *leading = 0;
     if (!ensure_gdiplus()) return;
-    Gdiplus::Font *font = create_font(family, (float)(size > 0.0 ? size : 13.0), bold);
+    Gdiplus::Font *font = create_font(family, (float)(size > 0.0 ? size : 13.0), traits);
     if (!font) return;
     Gdiplus::FontFamily face;
     if (font->GetFamily(&face) == Gdiplus::Ok) {
@@ -436,13 +533,13 @@ void _cr_gp_run_metrics(const char *family, double size, int bold, double *ascen
     delete font;
 }
 
-double _cr_gp_run_measure(const char *family, double size, int bold, const char *utf8, size_t byte_len) {
+double _cr_gp_run_measure(const char *family, double size, int traits, const char *utf8, size_t byte_len) {
     int count;
     wchar_t *text = run_text(utf8, byte_len, &count);
     if (!text) return 0;
     double width = 0;
     if (ensure_gdiplus()) {
-        Gdiplus::Font *font = create_font(family, (float)(size > 0.0 ? size : 13.0), bold);
+        Gdiplus::Font *font = create_font(family, (float)(size > 0.0 ? size : 13.0), traits);
         Gdiplus::StringFormat *format = run_format();
         if (font && format) width = natural_width(text, count, font, format, 1.0);
         delete format;
@@ -452,13 +549,13 @@ double _cr_gp_run_measure(const char *family, double size, int bold, const char 
     return width;
 }
 
-void _cr_gp_run_draw(struct CGContext *c, double x, double baseline_y, const char *family, double size, int bold,
+void _cr_gp_run_draw(struct CGContext *c, double x, double baseline_y, const char *family, double size, int traits,
                      const double rgba[4], const char *utf8, size_t byte_len) {
     int count;
     wchar_t *text = run_text(utf8, byte_len, &count);
     if (!text) return;
     if (ensure_gdiplus()) {
-        Gdiplus::Font *font = create_font(family, (float)(size > 0.0 ? size : 13.0), bold);
+        Gdiplus::Font *font = create_font(family, (float)(size > 0.0 ? size : 13.0), traits);
         Gdiplus::StringFormat *format = run_format();
         Gdiplus::Graphics *g = font && format ? (Gdiplus::Graphics *)_cr_gfx_begin_text(c) : NULL;
         if (g) {
@@ -466,8 +563,14 @@ void _cr_gp_run_draw(struct CGContext *c, double x, double baseline_y, const cha
             BYTE k[4];
             for (int i = 0; i < 4; i++) k[i] = (BYTE)(rgba[i] > 0 ? (rgba[i] < 1 ? rgba[i] * 255.0 + 0.5 : 255) : 0);
             Gdiplus::SolidBrush brush(Gdiplus::Color(k[3], k[0], k[1], k[2]));
-            g->DrawString(text, count, font, Gdiplus::PointF((Gdiplus::REAL)x, (Gdiplus::REAL)(baseline_y - run_ascent(font))),
-                          format, &brush);
+            Gdiplus::PointF top((Gdiplus::REAL)x, (Gdiplus::REAL)(baseline_y - run_ascent(font)));
+            bool slant = needs_slant(font, traits);
+            if (slant || skewed(c)) {
+                fill_sheared_text(g, text, count, font, Gdiplus::RectF(top.X, top.Y, 1e5f, 1e4f), format, &brush,
+                                  baseline_y, slant ? 0.2f : 0.0f);
+            } else {
+                g->DrawString(text, count, font, top, format, &brush);
+            }
             _cr_gfx_end_text(c);
         }
         delete format;

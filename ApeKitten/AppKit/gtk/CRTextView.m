@@ -13,6 +13,7 @@
 
 #import "_cr_internal_gtk.h"
 #import "../backend/_crb_textview.h"
+#import "../backend/_crb_text.h"
 
 #define CR_TEXT_OVERRIDE_FONT "cr-override-font"
 #define CR_TEXT_OVERRIDE_COLOR "cr-override-color"
@@ -57,6 +58,7 @@ static PangoFontDescription *_cr_text_font_desc(NSFont *font) {
     pango_font_description_set_family(desc, [family UTF8String]);
     pango_font_description_set_absolute_size(desc, font.pointSize * PANGO_SCALE);
     if (font.isBold) pango_font_description_set_weight(desc, PANGO_WEIGHT_BOLD);
+    if (font.isItalic) pango_font_description_set_style(desc, PANGO_STYLE_ITALIC);
     return desc;
 }
 
@@ -79,7 +81,7 @@ static GtkTextTag *_cr_text_tag_for(GtkTextBuffer *buf, NSDictionary *attrs) {
     if (color) [color getRed:&r green:&g blue:&b alpha:&a];
     char name[256];
     snprintf(name, sizeof(name), "cr-%s-%g-%d-%d-%.3f-%.3f-%.3f-%.3f", font ? [font.fontName UTF8String] : "",
-             font ? (double)font.pointSize : 0.0, font && font.isBold ? 1 : 0, aligned ? (int)style.alignment : 0,
+             font ? (double)font.pointSize : 0.0, font ? (int)_CRFontTraits(font) : 0, aligned ? (int)style.alignment : 0,
              (double)r, (double)g, (double)b, (double)a);
     GtkTextTagTable *table = gtk_text_buffer_get_tag_table(buf);
     GtkTextTag *tag = gtk_text_tag_table_lookup(table, name);

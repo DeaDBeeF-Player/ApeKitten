@@ -189,10 +189,10 @@ static void _cr_find_show(_CRWin32Text *target) {
     CHARFORMATW f;
     memset(&f, 0, sizeof(f));
     f.cbSize = sizeof(f);
-    f.dwMask = CFM_FACE | CFM_SIZE | CFM_COLOR | CFM_BOLD | CFM_CHARSET;
+    f.dwMask = CFM_FACE | CFM_SIZE | CFM_COLOR | CFM_BOLD | CFM_ITALIC | CFM_CHARSET;
     double size = typeface ? typeface.pointSize : 12;
     f.yHeight = (LONG)(size * 15 + 0.5); /* a point of AppKit is a pixel at 96 dpi, which is 15 twips */
-    f.dwEffects = typeface.isBold ? CFE_BOLD : 0;
+    f.dwEffects = (typeface.isBold ? CFE_BOLD : 0) | (typeface.isItalic ? CFE_ITALIC : 0);
     f.bCharSet = DEFAULT_CHARSET;
     NSString *family = typeface.fontName ?: _crb_system_font_family();
     if ([family isEqualToString:@"Monospace"] || [family isEqualToString:@"Menlo"]) family = @"Consolas";
@@ -628,7 +628,7 @@ void _crb_text_view_set_font(CRViewPeer peer, NSFont *font) {
     _CRWin32Text *t = _cr_text(peer);
     if (!t) return;
     t->textFont = font;
-    [t formatAll:CFM_FACE | CFM_SIZE | CFM_BOLD | CFM_CHARSET];
+    [t formatAll:CFM_FACE | CFM_SIZE | CFM_BOLD | CFM_ITALIC | CFM_CHARSET];
 }
 
 void _crb_text_view_set_text_color(CRViewPeer peer, NSColor *color) {
