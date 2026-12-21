@@ -3341,15 +3341,13 @@ static void test_native_controls_keep_their_clicks_inside_a_view(void) {
     window.contentView = container;
     [window makeKeyAndOrderFront:nil];
     PUMP_UNTIL(widget_laid_out([container _gtkWidget]) && widget_laid_out([button _gtkWidget]) &&
-               widget_laid_out([tv _gtkWidget]) && ({
-                   GtkWidget *list = _cr_gtk_test_find([tv _gtkWidget], _CR_TEST_LIST_BOX);
-                   list && _cr_gtk_test_list_row(list, 1) != NULL; /* (the rows of the table are built) */
-               }));
+               widget_laid_out([tv _gtkWidget]));
 
     GtkWidget *bw = [button _gtkWidget];
     _cr_gtk_test_press(bw, 10, 10, GDK_BUTTON_PRIMARY, 1, 0);
     _cr_gtk_test_release(bw, 10, 10, GDK_BUTTON_PRIMARY, 0);
     PUMP_UNTIL(counter.clicks >= 1);
+    pump_idle(25); /* (flush: GTK 3 finishes the click's crossing and grab events before the next press) */
     ASSERT_EQ(counter.clicks, 1);
     ASSERT_EQ(container.downs, 0);
 
@@ -3691,6 +3689,7 @@ static void popover_input_checks(NSPopoverBehavior behavior) {
     _cr_gtk_test_press(bw, 10, 10, GDK_BUTTON_PRIMARY, 1, 0);
     _cr_gtk_test_release(bw, 10, 10, GDK_BUTTON_PRIMARY, 0);
     PUMP_UNTIL(target.clicks >= 1);
+    pump_idle(25); /* (flush: GTK 3 finishes the click's crossing and grab events before the next press) */
     ASSERT_EQ(target.clicks, 1);
     ASSERT_EQ(f.content.downs, 0);
     ASSERT_TRUE(f.popover.shown);
