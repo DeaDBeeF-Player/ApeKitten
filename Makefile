@@ -865,7 +865,7 @@ $(BUILD_DIR)/test_workspace.o: tests/test_workspace.m tests/test_harness.h tests
 $(BUILD_DIR)/test_recycle.o: tests/test_recycle.m tests/test_harness.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
-$(BUILD_DIR)/test_about_rtf.o: tests/test_about_rtf.m tests/test_harness.h ApeKitten/AppKit/_CRAboutCredits.h | $(BUILD_DIR)
+$(BUILD_DIR)/test_about_rtf.o: tests/test_about_rtf.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/_CRAboutCredits.h ApeKitten/AppKit/_CRTextLayout.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_table_header.o: tests/test_table_header.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)

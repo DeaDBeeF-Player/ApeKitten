@@ -13,6 +13,7 @@
 #import "../backend/_crb_app.h"
 #import "../backend/_crb_theme.h"
 #import "../_CRAboutCredits.h"
+#import <AppKit/NSFont.h>
 #include <commctrl.h>
 #include <dwmapi.h>
 #include <richedit.h>
@@ -36,8 +37,7 @@ static struct {
     HBRUSH background;
     HICON image;
 } g_about;
-static NSString *g_creditsText;
-static NSArray<NSValue *> *g_creditsBold, *g_creditsItalic;
+static NSAttributedString *g_credits;
 
 static COLORREF _cr_about_color(CRThemeRGB c) {
     return RGB((int)(c.r * 255 + 0.5), (int)(c.g * 255 + 0.5), (int)(c.b * 255 + 0.5));
@@ -74,24 +74,19 @@ static int _cr_about_text_height(HWND control, HFONT font, int width) {
     return r.bottom;
 }
 
-/* Puts the credits into the control. The runs count characters (code points); the control counts UTF-16 units, and a
-   line end is one. */
+/* Puts the credits into the control. The ranges of the attributed string are UTF-16 ranges of its string, the same
+   units as the control's, but a line end is one unit there ("\r\n" is one). */
 static void _cr_about_set_credits(UINT dpi) {
     HWND edit = g_about.credits;
-    WCHAR *text = _cr_win32_wstring(g_creditsText);
-    size_t length = wcslen(text), units = 0, characters = 0;
-    LONG *at = calloc(length + 1, sizeof(*at)); /* where each character is in the control */
-    for (size_t i = 0; i < length;) {
-        at[characters++] = (LONG)units;
-        if (text[i] == L'\r' && text[i + 1] == L'\n') {
-            i++;
-            continue;
-        }
-        BOOL pair = IS_HIGH_SURROGATE(text[i]) && IS_LOW_SURROGATE(text[i + 1]);
-        text[units++] = text[i++];
-        if (pair) text[units++] = text[i++];
+    WCHAR *text = _cr_win32_wstring(g_credits.string);
+    size_t length = wcslen(text), units = 0;
+    LONG *at = calloc(length + 1, sizeof(*at)); /* where each UTF-16 unit of the string is in the control */
+    for (size_t i = 0; i < length; i++) {
+        at[i] = (LONG)units;
+        if (text[i] == L'\r' && text[i + 1] == L'\n') continue; /* the "\n" takes its place */
+        text[units++] = text[i];
     }
-    at[characters] = (LONG)units;
+    at[length] = (LONG)units;
     text[units] = 0;
     SetWindowTextW(edit, text);
 
@@ -108,19 +103,23 @@ static void _cr_about_set_credits(UINT dpi) {
     free(family);
     SendMessageW(edit, EM_SETCHARFORMAT, SCF_ALL, (LPARAM)&format);
 
-    NSArray<NSValue *> *runs[2] = { g_creditsBold, g_creditsItalic };
-    const DWORD masks[2] = { CFM_BOLD, CFM_ITALIC };
-    const DWORD effects[2] = { CFE_BOLD, CFE_ITALIC };
-    for (int k = 0; k < 2; k++) {
-        for (NSValue *v in runs[k]) {
-            NSRange range = v.rangeValue;
-            if (range.location + range.length > characters) continue;
-            format.dwMask = masks[k];
-            format.dwEffects = effects[k];
-            SendMessageW(edit, EM_SETSEL, (WPARAM)at[range.location], (LPARAM)at[range.location + range.length]);
-            SendMessageW(edit, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&format);
-        }
-    }
+    /* the traits of the font of each run (the family and the size are the panel's) */
+    [g_credits enumerateAttribute:NSFontAttributeName
+                          inRange:NSMakeRange(0, g_credits.length)
+                          options:0
+                       usingBlock:^(id font, NSRange range, BOOL *stop) {
+                           (void)stop;
+                           if (![font isKindOfClass:[NSFont class]] || range.location + range.length > length) return;
+                           CHARFORMAT2W run;
+                           memset(&run, 0, sizeof(run));
+                           run.cbSize = sizeof(run);
+                           run.dwMask = CFM_BOLD | CFM_ITALIC;
+                           run.dwEffects = ([font isBold] ? CFE_BOLD : 0) | ([font isItalic] ? CFE_ITALIC : 0);
+                           if (!run.dwEffects) return; /* the base format is regular */
+                           SendMessageW(edit, EM_SETSEL, (WPARAM)at[range.location],
+                                        (LPARAM)at[range.location + range.length]);
+                           SendMessageW(edit, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&run);
+                       }];
     SendMessageW(edit, EM_SETSEL, 0, 0);
     free(at);
     free(text);
@@ -249,8 +248,7 @@ static LRESULT CALLBACK _cr_about_proc(HWND hwnd, UINT message, WPARAM wparam, L
             DeleteObject(g_about.background);
             if (g_about.image) DestroyIcon(g_about.image);
             memset(&g_about, 0, sizeof(g_about));
-            g_creditsText = nil;
-            g_creditsBold = g_creditsItalic = nil;
+            g_credits = nil;
             return 0;
         default:
             break;
@@ -324,11 +322,8 @@ void _crb_app_show_about_panel(NSDictionary *options) {
         g_about.version = _cr_about_child(L"STATIC", [NSString stringWithFormat:@"Version %@", version], label,
                                           CRAboutVersionID);
     }
-    NSArray<NSValue *> *bold = nil, *italic = nil;
-    g_creditsText = _CRAboutCredits(options, &bold, &italic);
-    g_creditsBold = bold;
-    g_creditsItalic = italic;
-    if (g_creditsText.length > 0) {
+    g_credits = _CRAboutCredits(options);
+    if (g_credits.length > 0) {
         g_about.topLine = _cr_about_child(L"STATIC", nil, SS_ETCHEDHORZ, 0);
         g_about.credits = _cr_about_child(MSFTEDIT_CLASS, nil,
                                           WS_VSCROLL | WS_TABSTOP | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,

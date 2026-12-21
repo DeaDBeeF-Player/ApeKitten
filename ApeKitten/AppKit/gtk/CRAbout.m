@@ -7,6 +7,7 @@
 
 #import "_cr_internal_gtk.h"
 #import "../_CRAboutCredits.h"
+#import <AppKit/NSFont.h>
 
 static void _cr_about_destroyed_cb(GtkWidget *widget, gpointer user_data) {
     (void)widget;
@@ -22,23 +23,39 @@ static gboolean _cr_about_key_cb(GtkEventControllerKey *c, guint keyval, guint k
     return FALSE;
 }
 
-/* Puts the credits into the text buffer, the bold and italic runs with their tags */
+/* Puts the credits into the text buffer, the runs whose font is bold or italic with their tags. The ranges of the
+   string are UTF-16, the buffer counts characters (code points). */
 static void _cr_about_load_credits(GtkTextBuffer *buf, GtkTextTag *boldTag, GtkTextTag *italicTag,
-                                   NSDictionary *options) {
-    NSArray<NSValue *> *bold = nil, *italic = nil;
-    NSString *text = _CRAboutCredits(options, &bold, &italic);
+                                   NSAttributedString *credits) {
+    NSString *text = credits.string;
     gtk_text_buffer_set_text(buf, [text UTF8String], -1);
-    NSArray<NSValue *> *runs[2] = { bold, italic };
-    GtkTextTag *tags[2] = { boldTag, italicTag };
-    for (int k = 0; k < 2; k++) {
-        if (!tags[k]) continue;
-        for (NSValue *v in runs[k]) {
-            GtkTextIter from, to;
-            gtk_text_buffer_get_iter_at_offset(buf, &from, (gint)v.rangeValue.location);
-            gtk_text_buffer_get_iter_at_offset(buf, &to, (gint)(v.rangeValue.location + v.rangeValue.length));
-            gtk_text_buffer_apply_tag(buf, tags[k], &from, &to);
+    NSUInteger length = text.length, characters = 0;
+    gint *at = calloc(length + 1, sizeof(*at)); /* the character where each UTF-16 unit is */
+    for (NSUInteger i = 0; i < length; i++) {
+        at[i] = (gint)characters;
+        if (i + 1 < length && ([text characterAtIndex:i] & 0xFC00) == 0xD800 &&
+            ([text characterAtIndex:i + 1] & 0xFC00) == 0xDC00) {
+            at[++i] = (gint)characters;
         }
+        characters++;
     }
+    at[length] = (gint)characters;
+    [credits enumerateAttribute:NSFontAttributeName
+                        inRange:NSMakeRange(0, length)
+                        options:0
+                     usingBlock:^(id font, NSRange range, BOOL *stop) {
+                         (void)stop;
+                         if (![font isKindOfClass:[NSFont class]]) return;
+                         GtkTextTag *tags[2] = { [font isBold] ? boldTag : NULL, [font isItalic] ? italicTag : NULL };
+                         for (int k = 0; k < 2; k++) {
+                             if (!tags[k]) continue;
+                             GtkTextIter from, to;
+                             gtk_text_buffer_get_iter_at_offset(buf, &from, at[range.location]);
+                             gtk_text_buffer_get_iter_at_offset(buf, &to, at[range.location + range.length]);
+                             gtk_text_buffer_apply_tag(buf, tags[k], &from, &to);
+                         }
+                     }];
+    free(at);
 }
 
 /* Custom About panel matching macOS: app icon, bold name, version, single scrollable credits view (no tabs), copyright */
@@ -91,7 +108,7 @@ void _crb_app_show_about_panel(NSDictionary *options) {
     GtkTextBuffer *buf = gtk_text_buffer_new(NULL);
     GtkTextTag *boldTag = gtk_text_buffer_create_tag(buf, "bold", "weight", PANGO_WEIGHT_BOLD, NULL);
     GtkTextTag *italicTag = gtk_text_buffer_create_tag(buf, "italic", "style", PANGO_STYLE_ITALIC, NULL);
-    _cr_about_load_credits(buf, boldTag, italicTag, options);
+    _cr_about_load_credits(buf, boldTag, italicTag, _CRAboutCredits(options));
 
     if (gtk_text_buffer_get_char_count(buf) > 0) {
         _cr_gtk_box_append(vbox, gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));

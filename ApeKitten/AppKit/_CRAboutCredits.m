@@ -6,6 +6,7 @@
 /* The credits of the standard About panel and the reader of the RTF ones */
 
 #import "_CRAboutCredits.h"
+#import <AppKit/NSFont.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -13,7 +14,8 @@
    group, \b0 \i0 \plain end them); it understands \uN with its fallback characters (\ucN, default 1, \uc0 none; a
    fallback is plain text or one \'hh), UTF-16 surrogate pairs in two \u escapes, \'hh (Windows 1252), the special
    characters (\~ \- \_ \emdash \endash \bullet \lquote \rquote \ldblquote \rdblquote \tab \par \line ...), and skips the
-   groups \*, \fonttbl, \colortbl, \stylesheet, \info and \pict. Fonts, colours, sizes and alignment are ignored. */
+   groups \*, \fonttbl, \colortbl, \stylesheet, \info and \pict. Fonts, colours, sizes and alignment are ignored;
+   the result has the system font (12 points) with bold and italic through NSFontManager. There are no links. */
 typedef struct {
     BOOL bold, italic;
     int uc; /* the number of fallback characters after \uN */
@@ -22,8 +24,8 @@ typedef struct {
 typedef struct {
     char *text; /* UTF-8, not terminated */
     size_t length, capacity;
-    NSUInteger count; /* characters in `text` */
-    NSMutableArray<NSValue *> *bold, *italic;
+    NSUInteger count; /* UTF-16 units in `text` */
+    NSMutableArray<NSValue *> *bold, *italic; /* UTF-16 ranges */
     uint32_t high; /* a high surrogate which waits for its low one */
 } _CRRTFOut;
 
@@ -39,14 +41,41 @@ static void _cr_rtf_write(_CRRTFOut *o, const void *s, size_t len) {
     o->length += len;
 }
 
-/* The text and the runs, which the output gives up */
-static NSString *_cr_rtf_finish(_CRRTFOut *o, NSArray<NSValue *> **boldRanges, NSArray<NSValue *> **italicRanges) {
-    if (boldRanges) *boldRanges = o->bold;
-    if (italicRanges) *italicRanges = o->italic;
+/* The text with the font of every character: the system font, bold and italic where the runs say so. The output gives
+   up its text */
+static NSAttributedString *_cr_rtf_finish(_CRRTFOut *o) {
     _cr_rtf_write(o, "", 1);
-    NSString *result = [NSString stringWithUTF8String:o->text];
+    NSString *text = [NSString stringWithUTF8String:o->text] ?: @"";
     free(o->text);
     o->text = NULL;
+    NSMutableAttributedString *result = [[NSMutableAttributedString alloc] initWithString:text];
+    if (text.length == 0) return result;
+    NSFont *base = [NSFont systemFontOfSize:12];
+    NSFontManager *manager = [NSFontManager sharedFontManager];
+    [result addAttribute:NSFontAttributeName value:base range:NSMakeRange(0, result.length)];
+    NSArray<NSValue *> *runs[2] = { o->bold, o->italic };
+    const NSFontTraitMask traits[2] = { NSBoldFontMask, NSItalicFontMask };
+    for (int k = 0; k < 2; k++) {
+        for (NSValue *v in runs[k]) {
+            NSRange range = v.rangeValue;
+            if (range.location + range.length > result.length) continue;
+            /* convert the font of each piece, which the other trait may have changed already */
+            NSFontTraitMask trait = traits[k];
+            NSMutableArray<NSValue *> *pieces = [NSMutableArray array];
+            NSMutableArray<NSFont *> *fonts = [NSMutableArray array];
+            [result enumerateAttribute:NSFontAttributeName
+                               inRange:range
+                               options:0
+                            usingBlock:^(id value, NSRange piece, BOOL *stop) {
+                                (void)stop;
+                                [pieces addObject:[NSValue valueWithRange:piece]];
+                                [fonts addObject:[manager convertFont:value toHaveTrait:trait]];
+                            }];
+            for (NSUInteger p = 0; p < pieces.count; p++) {
+                [result addAttribute:NSFontAttributeName value:fonts[p] range:pieces[p].rangeValue];
+            }
+        }
+    }
     return result;
 }
 
@@ -81,12 +110,13 @@ static size_t _cr_rtf_utf8_length(const uint8_t *s, size_t n) {
     return len;
 }
 
-/* The number of characters of the bytes, or -1 if they are not UTF-8 */
+/* The number of UTF-16 units of the bytes, or -1 if they are not UTF-8 */
 static long _cr_rtf_utf8_count(const uint8_t *s, size_t n) {
     long count = 0;
-    for (size_t i = 0; i < n; count++) {
+    for (size_t i = 0; i < n;) {
         size_t len = _cr_rtf_utf8_length(s + i, n - i);
         if (!len) return -1;
+        count += len == 4 ? 2 : 1;
         i += len;
     }
     return count;
@@ -103,7 +133,7 @@ static void _cr_rtf_add_run(NSMutableArray<NSValue *> *runs, NSUInteger pos, NSU
 
 static void _cr_rtf_emit_char(_CRRTFOut *o, const _CRRTFState *st, uint32_t c);
 
-/* Appends valid UTF-8 of n characters */
+/* Appends valid UTF-8 of n UTF-16 units */
 static void _cr_rtf_emit(_CRRTFOut *o, const _CRRTFState *st, const void *s, size_t len, NSUInteger n) {
     if (len == 0) return;
     if (o->high) { /* a high surrogate without its low one */
@@ -139,7 +169,7 @@ static void _cr_rtf_emit_char(_CRRTFOut *o, const _CRRTFState *st, uint32_t c) {
         u8[3] = (uint8_t)(0x80 | (c & 0x3F));
         n = 4;
     }
-    _cr_rtf_emit(o, st, u8, n, 1);
+    _cr_rtf_emit(o, st, u8, n, c >= 0x10000 ? 2 : 1);
 }
 
 /* \'hh: Windows 1252 (what the RTF files of macOS declare with \ansicpg1252); 0x80..0x9f differ from Latin 1 */
@@ -178,7 +208,7 @@ static NSUInteger _cr_rtf_skip_fallback(const uint8_t *b, NSUInteger i, NSUInteg
     return i;
 }
 
-NSString *_CRRTFParse(const uint8_t *bytes, NSUInteger len, NSArray<NSValue *> **boldRanges, NSArray<NSValue *> **italicRanges) {
+NSAttributedString *_CRRTFAttributedString(const uint8_t *bytes, NSUInteger len) {
     static const struct { const char *word; uint32_t c; } specials[] = {
         { "emdash", 0x2014 }, { "endash", 0x2013 }, { "emspace", 0x2003 }, { "enspace", 0x2002 }, { "bullet", 0x2022 },
         { "lquote", 0x2018 }, { "rquote", 0x2019 }, { "ldblquote", 0x201C }, { "rdblquote", 0x201D }, { "tab", '\t' },
@@ -317,7 +347,7 @@ NSString *_CRRTFParse(const uint8_t *bytes, NSUInteger len, NSArray<NSValue *> *
         o.high = 0;
         _cr_rtf_emit_char(&o, &cur, 0xFFFD);
     }
-    return _cr_rtf_finish(&o, boldRanges, italicRanges);
+    return _cr_rtf_finish(&o);
 }
 
 /* Appends to the credits put together from the options; bold text is recorded in the runs */
@@ -326,20 +356,24 @@ static void _cr_about_append(_CRRTFOut *o, NSString *string, BOOL bold) {
     if (!s || !*s) return;
     size_t len = strlen(s);
     NSUInteger n = 0;
-    for (size_t i = 0; i < len; i++) n += ((uint8_t)s[i] & 0xC0) != 0x80;
+    for (size_t i = 0; i < len; i++) {
+        uint8_t c = (uint8_t)s[i];
+        n += (c & 0xC0) != 0x80; /* a character... */
+        n += c >= 0xF0;          /* ... of two UTF-16 units */
+    }
     if (bold) _cr_rtf_add_run(o->bold, o->count, n);
     _cr_rtf_write(o, s, len);
     o->count += n;
 }
 
-NSString *_CRAboutCredits(NSDictionary *options, NSArray<NSValue *> **boldRanges, NSArray<NSValue *> **italicRanges) {
+NSAttributedString *_CRAboutCredits(NSDictionary *options) {
     id credits = options[@"Credits"];
-    NSString *creditsStr = [credits isKindOfClass:[NSString class]] ? credits
-                           : ([credits respondsToSelector:@selector(string)] ? [credits string] : nil);
+    if ([credits isKindOfClass:[NSAttributedString class]] && [credits length] > 0) return credits;
+    NSString *creditsStr = [credits isKindOfClass:[NSString class]] ? credits : nil;
     NSString *rtfPath = (!creditsStr.length) ? [[NSBundle mainBundle] pathForResource:@"Credits" ofType:@"rtf"] : nil;
     NSData *rtfData = rtfPath ? [NSData dataWithContentsOfFile:rtfPath] : nil;
     if (rtfData.length > 0) {
-        return _CRRTFParse((const uint8_t *)rtfData.bytes, rtfData.length, boldRanges, italicRanges);
+        return _CRRTFAttributedString((const uint8_t *)rtfData.bytes, rtfData.length);
     }
     _CRRTFOut o = { .bold = [NSMutableArray array], .italic = [NSMutableArray array] };
     if (creditsStr.length > 0) {
@@ -363,5 +397,5 @@ NSString *_CRAboutCredits(NSDictionary *options, NSArray<NSValue *> **boldRanges
         }
         _cr_about_append(&o, options[@"License"], NO);
     }
-    return _cr_rtf_finish(&o, boldRanges, italicRanges);
+    return _cr_rtf_finish(&o);
 }
