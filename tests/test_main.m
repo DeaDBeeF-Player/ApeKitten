@@ -121,6 +121,7 @@ extern void run_foundation_tests(void);
 extern void run_url_session_tests(void);
 extern void run_metal_tests(void);
 extern void run_menu_title_tests(void);
+extern void run_menu_shortcuts_tests(void);
 extern void run_edit_action_tests(void);
 extern void run_dealloc_order_tests(void);
 extern void run_sigterm_tests(void);
@@ -211,6 +212,7 @@ static const TestSuite g_suites[] = {
     { "affine", 1, run_affine_transform_tests },
     { "bitmap", 1, run_bitmap_context_tests },
     { "menus", 0, run_menu_title_tests },
+    { "menushortcuts", 0, run_menu_shortcuts_tests },
     { "edit", 0, run_edit_action_tests },
     { "dealloc", 0, run_dealloc_order_tests },
     { "sigterm", 0, run_sigterm_tests },

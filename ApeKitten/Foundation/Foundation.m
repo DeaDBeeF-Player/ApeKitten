@@ -251,6 +251,26 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
             if (!s) s = "(null)";
             _cr_sb_append(&sb, s, strlen(s));
             continue;
+        } else if (conv == 'C') {
+            /* %C is one UTF-16 code unit (a unichar); an unpaired surrogate becomes U+FFFD, U+0000 adds nothing */
+            unsigned c = (unsigned)va_arg(ap, int) & 0xFFFF;
+            if (c >= 0xD800 && c <= 0xDFFF) c = 0xFFFD;
+            char enc[3];
+            size_t n = 0;
+            if (c == 0) {
+                n = 0;
+            } else if (c < 0x80) {
+                enc[n++] = (char)c;
+            } else if (c < 0x800) {
+                enc[n++] = (char)(0xC0 | (c >> 6));
+                enc[n++] = (char)(0x80 | (c & 0x3F));
+            } else {
+                enc[n++] = (char)(0xE0 | (c >> 12));
+                enc[n++] = (char)(0x80 | ((c >> 6) & 0x3F));
+                enc[n++] = (char)(0x80 | (c & 0x3F));
+            }
+            _cr_sb_append(&sb, enc, n);
+            continue;
         } else if (conv == 'c') {
             int c = va_arg(ap, int);
             written = snprintf(tmp, sizeof(tmp), spec, c);

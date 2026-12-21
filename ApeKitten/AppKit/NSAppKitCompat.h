@@ -277,6 +277,45 @@ enum {
     NSPageDownFunctionKey   = 0xF72D
 };
 
+/* Function keys, same values as AppKit's NSEvent.h (F1 = 0xF704 ... F35 = 0xF726) */
+enum {
+    NSF1FunctionKey  = 0xF704,
+    NSF2FunctionKey  = 0xF705,
+    NSF3FunctionKey  = 0xF706,
+    NSF4FunctionKey  = 0xF707,
+    NSF5FunctionKey  = 0xF708,
+    NSF6FunctionKey  = 0xF709,
+    NSF7FunctionKey  = 0xF70A,
+    NSF8FunctionKey  = 0xF70B,
+    NSF9FunctionKey  = 0xF70C,
+    NSF10FunctionKey = 0xF70D,
+    NSF11FunctionKey = 0xF70E,
+    NSF12FunctionKey = 0xF70F,
+    NSF13FunctionKey = 0xF710,
+    NSF14FunctionKey = 0xF711,
+    NSF15FunctionKey = 0xF712,
+    NSF16FunctionKey = 0xF713,
+    NSF17FunctionKey = 0xF714,
+    NSF18FunctionKey = 0xF715,
+    NSF19FunctionKey = 0xF716,
+    NSF20FunctionKey = 0xF717,
+    NSF21FunctionKey = 0xF718,
+    NSF22FunctionKey = 0xF719,
+    NSF23FunctionKey = 0xF71A,
+    NSF24FunctionKey = 0xF71B,
+    NSF25FunctionKey = 0xF71C,
+    NSF26FunctionKey = 0xF71D,
+    NSF27FunctionKey = 0xF71E,
+    NSF28FunctionKey = 0xF71F,
+    NSF29FunctionKey = 0xF720,
+    NSF30FunctionKey = 0xF721,
+    NSF31FunctionKey = 0xF722,
+    NSF32FunctionKey = 0xF723,
+    NSF33FunctionKey = 0xF724,
+    NSF34FunctionKey = 0xF725,
+    NSF35FunctionKey = 0xF726
+};
+
 enum {
     kGenericFolderIcon = 0x666C6472
 };
