@@ -921,6 +921,71 @@ static void test_outline_reused_cell_views_are_drawn_after_expanding(void) {
     [window close];
 }
 
+/* The rows of the tracks of a library tree (the section title "All Music", albums with art, tracks without) are all
+   drawn in one font: the text cell which was the section title (small, bold, grey) and is reused for the first track
+   keeps no part of that style (the first track of the library was drawn smaller and grey) */
+static int ink_height_of_row(CRRender render, NSOutlineView *outline, NSInteger row) {
+    NSRect cell = render_rect_of(outline, outline, [outline frameOfCellAtColumn:0 row:row]);
+    int top = -1, bottom = -1;
+    unsigned background = render_pixel(render, (int)cell.origin.x, (int)cell.origin.y);
+    for (int y = (int)cell.origin.y; y < (int)NSMaxY(cell); y++) {
+        for (int x = (int)cell.origin.x; x < (int)NSMaxX(cell); x++) {
+            if (render_colour_distance(render_pixel(render, x, y), background) <= 90) continue;
+            if (top < 0) top = y;
+            bottom = y;
+            break;
+        }
+    }
+    return top < 0 ? 0 : bottom - top + 1;
+}
+
+static void test_outline_first_track_has_the_font_of_the_others(void) {
+    CRAlbumTree *tree = [[CRAlbumTree alloc] init];
+    tree.reuse = YES;
+    NSWindow *window;
+    NSScrollView *scroll;
+    NSOutlineView *outline = make_album_outline(tree, &window, &scroll);
+    NSArray *titles = @[@"20. Bits of Color", @"07. NYC Sunrise", @"03. Lets Work It Out", @"23. The Last Stand"];
+    for (NSString *title in titles) {
+        CRAlbumItem *folder = album_item([@"Album - " stringByAppendingString:title], NO, YES);
+        [folder.kids addObject:album_item(@"20. Bits of Color", NO, NO)]; /* (the same text: the same ink height) */
+        [tree.root.kids addObject:folder];
+    }
+    [outline reloadData];
+    [outline expandItem:tree.root expandChildren:YES];
+    pump();
+    /* the cells of all rows go to the queue and come back to other rows (as when the library is searched and the
+       search is cleared): the cell of the section title is taken by a track */
+    [window setContentSize:NSMakeSize(285, 600)];
+    for (int round = 0; round < 3; round++) {
+        [outline reloadData];
+        [outline expandItem:tree.root expandChildren:YES];
+        pump();
+    }
+    NSMutableArray<NSNumber *> *tracks = [NSMutableArray array];
+    for (NSInteger row = 0; row < outline.numberOfRows; row++) {
+        CRAlbumItem *item = [outline itemAtRow:row];
+        if (!item.group && !item.art) [tracks addObject:@(row)];
+    }
+    ASSERT_EQ((int)tracks.count, 4);
+    CRRender render = render_view(outline);
+    ASSERT_TRUE(render.pixels != NULL);
+    NSInteger first = tracks[0].integerValue;
+    NSTextField *firstField = ((NSTableCellView *)[[outline rowViewAtRow:first makeIfNecessary:NO] viewAtColumn:0]).textField;
+    int firstHeight = ink_height_of_row(render, outline, first);
+    ASSERT_TRUE(firstHeight > 5);
+    for (NSNumber *n in tracks) {
+        NSTextField *field = ((NSTableCellView *)[[outline rowViewAtRow:n.integerValue makeIfNecessary:NO] viewAtColumn:0]).textField;
+        ASSERT_TRUE(field.font.pointSize == firstField.font.pointSize);
+        ASSERT_TRUE(!field.font.isBold);
+        ASSERT_TRUE([field.textColor isEqual:firstField.textColor] || field.textColor == firstField.textColor);
+        ASSERT_TRUE(![field.textColor isEqual:[NSColor secondaryLabelColor]]);
+        ASSERT_EQ(ink_height_of_row(render, outline, n.integerValue), firstHeight);
+    }
+    render_free(render);
+    [window close];
+}
+
 static void test_outline_text_is_drawn_in_plain_cells(void) {
     test_outline_text_is_drawn_in_cells(NO);
 }
@@ -950,5 +1015,6 @@ void run_outline_view_tests(void) {
     RUN_TEST(test_outline_source_list_geometry_is_appkits);
     RUN_TEST(test_outline_source_list_is_drawn_as_on_macos);
     RUN_TEST(test_outline_reused_cell_views_are_drawn_after_expanding);
+    RUN_TEST(test_outline_first_track_has_the_font_of_the_others);
 #endif
 }

@@ -52,6 +52,7 @@ static NSString *const CROutlineTextCellIdentifier = @"_CROutlineTextCell";
     id _dropItem;        /* the drop target: an item and a place among its children, or on the item */
     NSInteger _dropChildIndex;
     BOOL _dropShown;
+    NSMutableArray *_titleStyled; /* {field, font, colour} of the fields given the section title style */
 }
 
 @dynamic delegate;
@@ -343,9 +344,22 @@ static NSString *const CROutlineTextCellIdentifier = @"_CROutlineTextCell";
 
 /* As AppKit: the text of a section title of a source list is small, bold and grey */
 - (void)_styleCell:(NSView *)cell ofRow:(NSInteger)row {
-    if (![self _isSourceList] || ![self _modelRowIsGroup:row]) return;
     NSTextField *field = [self _textFieldOfCell:cell];
     if (!field) return;
+    /* a cell view which was a section title and is reused for another row gets its own font and colour back */
+    for (NSUInteger i = 0; i < _titleStyled.count; i++) {
+        NSArray *saved = _titleStyled[i];
+        if (saved[0] != field) continue;
+        id font = saved[1], color = saved[2];
+        field.font = font == NSNull.null ? nil : font;
+        field.textColor = color == NSNull.null ? nil : color;
+        [_titleStyled removeObjectAtIndex:i];
+        break;
+    }
+    if (![self _isSourceList] || ![self _modelRowIsGroup:row]) return;
+    if (!_titleStyled) _titleStyled = [NSMutableArray array];
+    if (_titleStyled.count >= 64) [_titleStyled removeObjectAtIndex:0]; /* (cells which were never reused) */
+    [_titleStyled addObject:@[field, field.font ?: NSNull.null, field.textColor ?: NSNull.null]];
     field.font = [NSFont boldSystemFontOfSize:11.0];
     field.textColor = [NSColor secondaryLabelColor];
 }
