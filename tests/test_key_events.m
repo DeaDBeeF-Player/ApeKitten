@@ -162,6 +162,49 @@ static void test_key_equivalents_of_keys(void) {
     ASSERT_EQ(key, CRKeyBackspace);
 }
 
+@interface KEDeleteTarget : NSObject {
+@public
+    int deletes, forwardDeletes;
+}
+@end
+@implementation KEDeleteTarget
+- (void)deleteSelection:(id)sender { (void)sender; deletes++; }
+- (void)deleteForward:(id)sender { (void)sender; forwardDeletes++; }
+@end
+
+/* The Delete item of a Mac menu has the Backspace key; the Delete key of the keyboard runs it too, unless an item
+   has that key itself */
+static void test_forward_delete_runs_the_delete_item(void) {
+    [NSApplication sharedApplication];
+    NSMenu *main = [[NSMenu alloc] initWithTitle:@""];
+    NSMenuItem *bar = [[NSMenuItem alloc] initWithTitle:@"Edit" action:NULL keyEquivalent:@""];
+    NSMenu *edit = [[NSMenu alloc] initWithTitle:@"Edit"];
+    bar.submenu = edit;
+    [main addItem:bar];
+    KEDeleteTarget *target = [[KEDeleteTarget alloc] init];
+    NSMenuItem *del = [edit addItemWithTitle:@"Delete" action:@selector(deleteSelection:) keyEquivalent:@"\b"];
+    del.target = target;
+    del.keyEquivalentModifierMask = 0;
+    NSMenu *saved = NSApp.mainMenu;
+    NSApp.mainMenu = main;
+
+    ASSERT_TRUE(_CRPerformMenuKeyEquivalent(CRKeyBackspace, 0));
+    ASSERT_EQ(target->deletes, 1);
+    ASSERT_TRUE(_CRPerformMenuKeyEquivalent(CRKeyDelete, 0));
+    ASSERT_EQ(target->deletes, 2);
+    ASSERT_TRUE(!_CRPerformMenuKeyEquivalent(CRKeyDelete, NSEventModifierFlagControl));
+    ASSERT_EQ(target->deletes, 2);
+
+    NSMenuItem *forward = [edit addItemWithTitle:@"Delete Forward" action:@selector(deleteForward:)
+                                   keyEquivalent:_CRMakeKeyEvent(NSEventTypeKeyDown, CRKeyDelete, 0, 0).characters];
+    forward.target = target;
+    forward.keyEquivalentModifierMask = 0;
+    ASSERT_TRUE(_CRPerformMenuKeyEquivalent(CRKeyDelete, 0));
+    ASSERT_EQ(target->forwardDeletes, 1);
+    ASSERT_EQ(target->deletes, 2);
+    NSApp.mainMenu = saved;
+}
+
 #ifndef _WIN32
 
 /* GDK key values to CRKey: the named keys, the keypad with and without Num Lock, the function keys, the modifiers */
@@ -343,6 +386,7 @@ void run_key_events_tests(void) {
     RUN_TEST(test_keypad_keys);
     RUN_TEST(test_modifiers);
     RUN_TEST(test_key_equivalents_of_keys);
+    RUN_TEST(test_forward_delete_runs_the_delete_item);
 #ifdef _WIN32
     RUN_TEST(test_win32_keys);
     RUN_TEST(test_win32_key_codes_by_position);

@@ -689,6 +689,15 @@ static void test_milestone5_tables_controls_and_panels(void) {
     [popup selectItemAtIndex:2];
     ASSERT_EQ(popup.indexOfSelectedItem, 2);
     ASSERT_STR_EQ([popup.titleOfSelectedItem UTF8String], "PipeWire");
+    /* items added to its menu count like the others */
+    [popup.menu addItemWithTitle:@"JACK" action:NULL keyEquivalent:@""];
+    ASSERT_EQ(popup.numberOfItems, 4);
+    ASSERT_EQ(popup.indexOfSelectedItem, 2);
+    [popup selectItemWithTitle:@"JACK"];
+    ASSERT_EQ(popup.indexOfSelectedItem, 3);
+    [popup.menu removeItemAtIndex:0];
+    ASSERT_EQ(popup.numberOfItems, 3);
+    ASSERT_STR_EQ([popup.titleOfSelectedItem UTF8String], "JACK");
 
     /* NSTabView */
     NSTabView *tabs = [[NSTabView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];

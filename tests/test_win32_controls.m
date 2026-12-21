@@ -348,6 +348,32 @@ static void test_popup_button(void) {
     [window close];
 }
 
+/* Items added to the popup button's menu reach the control, as AppKit's do */
+static void test_popup_button_menu_items(void) {
+    NSWindow *window = new_window(300, 100);
+    NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    place(window, popup, 10, 40, 160, 30);
+    pump();
+    [popup.menu addItemWithTitle:@"One" action:NULL keyEquivalent:@""];
+    [popup.menu addItemWithTitle:@"Two" action:NULL keyEquivalent:@""];
+    ASSERT_EQ(popup.numberOfItems, 2);
+    ASSERT_EQ(popup.indexOfSelectedItem, 0);
+    ASSERT_EQ(SendMessageW(native_of(popup), CB_GETCOUNT, 0, 0), 2);
+    [popup selectItemAtIndex:1];
+    [popup.menu insertItemWithTitle:@"Zero" action:NULL keyEquivalent:@"" atIndex:0];
+    ASSERT_EQ(SendMessageW(native_of(popup), CB_GETCOUNT, 0, 0), 3);
+    ASSERT_STR_EQ(popup.titleOfSelectedItem.UTF8String, "Two");
+    ASSERT_STR_EQ([popup itemAtIndex:0].title.UTF8String, "Zero");
+    [popup.menu removeItemAtIndex:0];
+    ASSERT_EQ(SendMessageW(native_of(popup), CB_GETCOUNT, 0, 0), 2);
+    [popup addItemWithTitle:@"Three"];
+    ASSERT_EQ(popup.menu.numberOfItems, 3);
+    [popup removeAllItems];
+    ASSERT_EQ(popup.menu.numberOfItems, 0);
+    ASSERT_EQ(SendMessageW(native_of(popup), CB_GETCOUNT, 0, 0), 0);
+    [window close];
+}
+
 /* --- Slider --- */
 
 static void test_slider(void) {
@@ -857,6 +883,7 @@ void run_win32_control_tests(void) {
     RUN_AND_DRAIN(test_button_type_change_sends_no_action);
     RUN_AND_DRAIN(test_button_type_change_keeps_the_button_in_place);
     RUN_AND_DRAIN(test_popup_button);
+    RUN_AND_DRAIN(test_popup_button_menu_items);
     RUN_AND_DRAIN(test_slider);
     RUN_AND_DRAIN(test_label);
     RUN_AND_DRAIN(test_text_field);

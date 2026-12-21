@@ -644,6 +644,10 @@ void _crb_window_toggle_fullscreen(CRWindowPeer peer) {
     else gtk_window_fullscreen(GTK_WINDOW(w));
 }
 
+BOOL _crb_window_is_fullscreen(CRWindowPeer peer) {
+    return _cr_gtk_window_is_fullscreen(_cr_peer(peer)->window) ? YES : NO;
+}
+
 /* --- Chrome --- */
 
 static void _cr_remove_menu(_CRGtkWindow *s) {

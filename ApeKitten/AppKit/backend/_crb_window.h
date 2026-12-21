@@ -62,6 +62,8 @@ extern BOOL _crb_window_is_active(CRWindowPeer _Nonnull peer);
 extern void _crb_window_minimize(CRWindowPeer _Nonnull peer);
 extern void _crb_window_toggle_zoom(CRWindowPeer _Nonnull peer);
 extern void _crb_window_toggle_fullscreen(CRWindowPeer _Nonnull peer);
+/* The window fills the screen now (as far as the window manager has made it so) */
+extern BOOL _crb_window_is_fullscreen(CRWindowPeer _Nonnull peer);
 
 /* --- Chrome: what the window shows around the content --- */
 

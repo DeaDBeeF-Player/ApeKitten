@@ -268,6 +268,27 @@ static void append(CRActionTarget *target, NSUndoManager *um, NSString *text) {
     }];
 }
 
+/* The View menu's "Enter Full Screen" says "Exit Full Screen" while the window fills the screen */
+static void test_full_screen_item_changes_its_title(void) {
+    NSWindow *window = new_window();
+    show(window);
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@"Enter Full Screen" action:NSSelectorFromString(@"toggleFullScreen:")
+                                           keyEquivalent:@""];
+    _CRMenuItemValidate(item, nil);
+    ASSERT_TRUE(item.enabled);
+    ASSERT_STR_EQ(item.title.UTF8String, "Enter Full Screen");
+    [NSApp sendAction:item.action to:nil from:item];
+    pump();
+    _CRMenuItemValidate(item, nil);
+    ASSERT_STR_EQ(item.title.UTF8String, "Exit Full Screen");
+    [NSApp sendAction:item.action to:nil from:item];
+    pump();
+    _CRMenuItemValidate(item, nil);
+    ASSERT_STR_EQ(item.title.UTF8String, "Enter Full Screen");
+    [window close];
+    pump();
+}
+
 static void test_undo_and_redo_of_the_window(void) {
     NSWindow *window = new_window();
     show(window);
@@ -450,6 +471,7 @@ void run_win32_action_tests(void) {
     RUN_TEST(test_shortcut_key_of_layouts);
     RUN_TEST(test_shortcuts_with_russian_layout);
     RUN_TEST(test_unhandled_escape_reaches_key_down_once);
+    RUN_TEST(test_full_screen_item_changes_its_title);
     RUN_TEST(test_undo_and_redo_of_the_window);
     RUN_TEST(test_hide_unhide_and_arrange);
     RUN_TEST(test_files_of_the_command_line);

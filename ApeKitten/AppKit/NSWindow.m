@@ -399,6 +399,10 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
         if (!_toolbar) return NO;
         menuItem.title = _toolbar.visible ? @"Hide Toolbar" : @"Show Toolbar";
     }
+    /* "Enter Full Screen" becomes "Exit Full Screen" while the window fills the screen, as in AppKit */
+    if (sel_isEqual(menuItem.action, @selector(toggleFullScreen:)) && _peer) {
+        menuItem.title = _crb_window_is_fullscreen(_peer) ? @"Exit Full Screen" : @"Enter Full Screen";
+    }
     if (sel_isEqual(menuItem.action, @selector(undo:))) return self.undoManager.canUndo;
     if (sel_isEqual(menuItem.action, @selector(redo:))) return self.undoManager.canRedo;
     return YES;

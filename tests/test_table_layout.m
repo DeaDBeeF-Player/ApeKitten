@@ -294,6 +294,48 @@ static void test_uniform_column_autoresizing(void) {
     [window close];
 }
 
+/* A table of one column which is wider than what shows once the table's margins are counted, in a bordered scroll view
+   with both scrollers on automatic: the last column takes what there is, nothing scrolls, the table is as wide as what
+   shows (a list of folders in a preferences pane) */
+static void test_single_column_that_fits_does_not_scroll(void) {
+    LayoutOwner *owner = [[LayoutOwner alloc] init];
+    NSWindow *window = new_window(520, 300);
+    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 520, 300)];
+    window.contentView = root;
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    scroll.borderType = NSBezelBorder;
+    scroll.hasVerticalScroller = YES;
+    scroll.hasHorizontalScroller = YES;
+    scroll.autohidesScrollers = YES;
+    NSTableView *table = [[NSTableView alloc] initWithFrame:NSZeroRect];
+    table.headerView = nil;
+    table.columnAutoresizingStyle = NSTableViewLastColumnOnlyAutoresizingStyle;
+    table.rowHeight = 17;
+    table.intercellSpacing = NSMakeSize(3, 2);
+    table.dataSource = owner;
+    table.delegate = owner;
+    owner->rows = 1;
+    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"Folder"];
+    column.width = 450;
+    column.minWidth = 40;
+    column.maxWidth = 1000;
+    column.resizingMask = NSTableColumnAutoresizingMask;
+    [table addTableColumn:column];
+    scroll.documentView = table;
+    [root addSubview:scroll];
+    [NSLayoutConstraint activateConstraints:@[
+        [scroll.topAnchor constraintEqualToAnchor:root.topAnchor constant:20],
+        [scroll.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:20],
+        [scroll.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-20],
+        [scroll.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-20],
+    ]];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    ASSERT_TRUE(table.frame.size.width <= scroll.contentSize.width + 0.5);
+    [window close];
+}
+
 static void test_hidden_column_leaves_its_width(void) {
     LayoutOwner *owner = [[LayoutOwner alloc] init];
     NSTableView *table = table_of(owner, @[ @240, @180, @140 ]);
@@ -382,6 +424,7 @@ void run_table_layout_tests(void) {
     RUN_TEST(test_columns_follow_the_width);
     RUN_TEST(test_columns_with_room_to_spare);
     RUN_TEST(test_uniform_column_autoresizing);
+    RUN_TEST(test_single_column_that_fits_does_not_scroll);
     RUN_TEST(test_hidden_column_leaves_its_width);
     RUN_TEST(test_outline_cells_are_indented);
     RUN_TEST(test_initial_first_responder);

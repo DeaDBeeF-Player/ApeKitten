@@ -570,6 +570,10 @@ BOOL _crb_window_is_active(CRWindowPeer peer) {
     return _cr_peer(peer)->active;
 }
 
+BOOL _crb_window_is_fullscreen(CRWindowPeer peer) {
+    return _cr_peer(peer)->fullScreen ? YES : NO;
+}
+
 void _crb_window_minimize(CRWindowPeer peer) {
     ShowWindow(_cr_peer(peer)->hwnd, SW_MINIMIZE);
 }

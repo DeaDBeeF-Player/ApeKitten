@@ -139,6 +139,9 @@ BOOL _CRPerformMenuKeyEquivalent(CRKey key, NSEventModifierFlags flags) {
     NSEventModifierFlags want = flags & (NSEventModifierFlagControl | NSEventModifierFlagOption |
                                          NSEventModifierFlagShift | NSEventModifierFlagCommand);
     NSMenuItem *item = _cr_find_key_item(main, key, want);
+    /* A Mac menu's Delete item has the Delete key (Backspace) for its key equivalent; on a keyboard with a Delete key
+       of its own, that one deletes too, unless an item has it */
+    if (!item && key == CRKeyDelete) item = _cr_find_key_item(main, CRKeyBackspace, want);
     if (!item) return NO;
     _CRMenuItemValidate(item, nil);
     if (!item.isEnabled) return NO;

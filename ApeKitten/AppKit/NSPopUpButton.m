@@ -15,9 +15,95 @@
    (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
 #pragma clang diagnostic ignored "-Wobjc-designated-initializers"
 
+@interface NSPopUpButton (CRMenuChanged)
+- (void)_menuItemsChanged;
+@end
+
+/* The menu of a popup button (NSPopUpButton.menu): items added to it or removed from it reach the peer */
+@interface _CRPopUpMenu : NSMenu
+@property (nonatomic, weak) NSPopUpButton *owner;
+@end
+
+@implementation _CRPopUpMenu
+- (void)addItem:(NSMenuItem *)newItem {
+    [super addItem:newItem];
+    [self.owner _menuItemsChanged];
+}
+- (void)insertItem:(NSMenuItem *)newItem atIndex:(NSInteger)index {
+    [super insertItem:newItem atIndex:index];
+    [self.owner _menuItemsChanged];
+}
+- (void)removeItem:(NSMenuItem *)item {
+    [super removeItem:item];
+    [self.owner _menuItemsChanged];
+}
+- (void)removeItemAtIndex:(NSInteger)index {
+    [super removeItemAtIndex:index];
+    [self.owner _menuItemsChanged];
+}
+- (void)removeAllItems {
+    [super removeAllItems];
+    [self.owner _menuItemsChanged];
+}
+@end
+
 @implementation NSPopUpButton {
-    NSMutableArray<NSString *> *_titles;
+    NSMutableArray<NSString *> *_titles; /* the titles of the items of _itemsMenu, as the peer has them */
+    NSArray<NSMenuItem *> *_shownItems;  /* the items of _itemsMenu the peer has */
+    _CRPopUpMenu *_itemsMenu;
+    BOOL _syncingMenu;
     int _codeChangeDepth; /* > 0 while items or the selection are changed by the program */
+}
+
+- (NSMenu *)menu { return _itemsMenu; }
+
+/* AppKit's popup button takes the items of the menu which is set */
+- (void)setMenu:(NSMenu *)menu {
+    if (menu == _itemsMenu) return;
+    NSArray<NSMenuItem *> *items = menu.itemArray;
+    [menu removeAllItems];
+    _syncingMenu = YES;
+    [_itemsMenu removeAllItems];
+    for (NSMenuItem *item in items) [_itemsMenu addItem:item];
+    _syncingMenu = NO;
+    [self _menuItemsChanged];
+}
+
+/* Puts the titles of the menu's items on the peer, keeping the selection where it still is */
+- (void)_menuItemsChanged {
+    if (_syncingMenu) return;
+    NSArray<NSMenuItem *> *items = _itemsMenu.itemArray;
+    NSMutableArray<NSString *> *titles = [NSMutableArray array];
+    for (NSMenuItem *item in items) [titles addObject:item.title ?: @""];
+    NSUInteger old = _titles.count;
+    BOOL appended = titles.count >= old;
+    for (NSUInteger i = 0; appended && i < old; i++)
+        appended = items[i] == _shownItems[i] && [titles[i] isEqualToString:_titles[i]];
+    NSInteger selected = _peer && old > 0 ? _crb_popup_selected(_peer) : -1;
+    /* the selection stays with its item, where that has gone to */
+    NSInteger target = selected;
+    if (selected >= 0 && (NSUInteger)selected < _shownItems.count) {
+        NSMenuItem *kept = _shownItems[(NSUInteger)selected];
+        for (NSUInteger i = 0; i < items.count; i++) {
+            if (items[i] == kept) {
+                target = (NSInteger)i;
+                break;
+            }
+        }
+    }
+    _codeChangeDepth++;
+    if (_peer) {
+        if (!appended) {
+            if (old > 0) _crb_popup_remove_all(_peer, old);
+            old = 0;
+        }
+        for (NSUInteger i = old; i < titles.count; i++) _crb_popup_add(_peer, titles[i], i == 0);
+        if (!appended && target >= 0 && titles.count > 0)
+            _crb_popup_select(_peer, target < (NSInteger)titles.count ? target : (NSInteger)titles.count - 1);
+    }
+    _codeChangeDepth--;
+    _titles = titles;
+    _shownItems = items;
 }
 
 - (CRViewPeer)_createPeer {
@@ -44,23 +130,24 @@
     if (self) {
         _pullsDown = flag;
         _titles = [NSMutableArray array];
+        _shownItems = @[];
+        _itemsMenu = [[_CRPopUpMenu alloc] initWithTitle:@""];
+        _itemsMenu.owner = self;
         [self setContentHuggingPriority:NSLayoutPriorityDefaultHigh
                          forOrientation:NSLayoutConstraintOrientationVertical];
     }
     return self;
 }
 
+/* A secondary click does not show the items */
+- (NSMenu *)menuForEvent:(NSEvent *)event { return nil; }
+
 - (NSArray<NSMenuItem *> *)itemArray {
-    NSMutableArray<NSMenuItem *> *arr = [NSMutableArray arrayWithCapacity:_titles.count];
-    for (NSString *t in _titles) {
-        [arr addObject:[[NSMenuItem alloc] initWithTitle:t action:NULL keyEquivalent:@""]];
-    }
-    return arr;
+    return _itemsMenu.itemArray;
 }
 
 - (NSMenuItem *)itemAtIndex:(NSInteger)index {
-    if (index < 0 || (NSUInteger)index >= _titles.count) return nil;
-    return [[NSMenuItem alloc] initWithTitle:_titles[(NSUInteger)index] action:NULL keyEquivalent:@""];
+    return [_itemsMenu itemAtIndex:index];
 }
 
 - (void)selectItemWithTitle:(NSString *)title {
@@ -91,11 +178,7 @@
 }
 
 - (void)addItemWithTitle:(NSString *)title {
-    NSString *t = title ? [title copy] : @"";
-    [_titles addObject:t];
-    _codeChangeDepth++;
-    if (_peer) _crb_popup_add(_peer, t, _titles.count == 1);
-    _codeChangeDepth--;
+    [_itemsMenu addItem:[[NSMenuItem alloc] initWithTitle:title ?: @"" action:NULL keyEquivalent:@""]];
 }
 
 - (void)addItemsWithTitles:(NSArray<NSString *> *)itemTitles {
@@ -105,13 +188,7 @@
 }
 
 - (void)removeAllItems {
-    NSUInteger n = _titles.count;
-    [_titles removeAllObjects];
-    if (_peer && n > 0) {
-        _codeChangeDepth++;
-        _crb_popup_remove_all(_peer, n);
-        _codeChangeDepth--;
-    }
+    [_itemsMenu removeAllItems];
 }
 
 - (void)selectItemAtIndex:(NSInteger)index {
