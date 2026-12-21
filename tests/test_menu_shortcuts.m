@@ -18,6 +18,7 @@
 #import "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
 #endif
 #import "../ApeKitten/AppKit/_CREvents.h"
+#import "../ApeKitten/AppKit/_CRMenus.h"
 #import "test_harness.h"
 
 #ifdef _WIN32
@@ -72,16 +73,16 @@ typedef struct {
 #define CTL NSEventModifierFlagControl
 
 /* The items of the main menu of DeaDBeeF's CocoaUI which have a key equivalent, as -[AppDelegate buildMainMenu]
-   (plugins/cocoaui/AppDelegate.m) has them in its `#ifndef __APPLE__` form: the keys of its application, File, Edit,
-   View, Playback, Window and Help menus (the items "Hide DeaDBeeF" and "Hide Others" are not in it off Apple). A
-   change of a key there has to be made here. */
+   (plugins/cocoaui/AppDelegate.m) has them in its `#ifndef __APPLE__` form: the keys of its File, Edit, View,
+   Playback, Window and Help menus. Off Apple there is no application menu: "Quit DeaDBeeF" is the last item of File,
+   "Preferences…" is in Edit (the items "Hide DeaDBeeF" and "Hide Others" are not in it). A change of a key there has to
+   be made here. */
 static const MenuKey g_mainMenuKeys[] = {
-    { "Preferences…", ',', CMD },
-    { "Quit DeaDBeeF", 'q', CMD },
     { "Open File(s)", 'o', CMD },
     { "Close Window", 'w', CMD | SHF },
     { "Close Tab", 'w', CMD },
     { "New Playlist", 'n', CMD },
+    { "Quit DeaDBeeF", 'q', CMD },
     { "Undo", 'z', CMD },
     { "Redo", 'Z', CMD },
     { "Cut", 'x', CMD },
@@ -96,6 +97,7 @@ static const MenuKey g_mainMenuKeys[] = {
     { "Find Previous", 'G', CMD },
     { "Use Selection for Find", 'e', CMD },
     { "Jump to Selection", 'j', CMD },
+    { "Preferences…", ',', CMD },
     { "Show Spelling and Grammar", ':', CMD },
     { "Check Document Now", ';', CMD },
     { "Show Toolbar", 't', CMD | SHF },
@@ -119,7 +121,7 @@ static const MenuKey g_mainMenuKeys[] = {
 @end
 
 static NSMenuItem *make_item(const char *title, unichar key, NSEventModifierFlags mask, id target) {
-    NSString *k = [NSString stringWithCharacters:&key length:1];
+    NSString *k = key ? [NSString stringWithCharacters:&key length:1] : @"";
     NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@(title) action:@selector(anAction:) keyEquivalent:k];
     item.keyEquivalentModifierMask = mask;
     item.target = target;
@@ -196,6 +198,160 @@ static void test_function_key_items_map_to_function_keys(void) {
     ASSERT_EQ(f, 0);
 }
 
+/* --- A main menu without an application menu (Linux, Windows) --- */
+
+static void add_separator(NSMenu *menu) { [menu addItem:NSMenuItem.separatorItem]; }
+
+static NSMenuItem *add_submenu(NSMenu *parent, const char *title, NSMenu **outSubmenu) {
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@(title) action:NULL keyEquivalent:@""];
+    NSMenu *submenu = [[NSMenu alloc] initWithTitle:@(title)];
+    item.submenu = submenu;
+    [parent addItem:item];
+    *outSubmenu = submenu;
+    return item;
+}
+
+/* The structure of -[AppDelegate buildMainMenu] off Apple: File, Edit and Help hold what the application menu holds on
+   a Mac, as the last items behind a separator. */
+static NSMenu *app_style_main_menu(id target) {
+    NSMenu *main = [[NSMenu alloc] initWithTitle:@"AMainMenu"];
+    NSMenu *file, *edit, *view, *help, *find;
+    add_submenu(main, "File", &file);
+    [file addItem:make_item("Open File(s)", 'o', CMD, target)];
+    add_separator(file);
+    [file addItem:make_item("Relocate…", 0, 0, target)];
+    add_separator(file);
+    [file addItem:make_item("Quit DeaDBeeF", 'q', CMD, target)];
+    add_submenu(main, "Edit", &edit);
+    [edit addItem:make_item("Undo", 'z', CMD, target)];
+    add_separator(edit);
+    add_submenu(edit, "Find", &find);
+    [find addItem:make_item("Find…", 'f', CMD, target)];
+    add_separator(edit);
+    [edit addItem:make_item("Preferences…", ',', CMD, target)];
+    [edit addItem:make_item("Media Library Settings…", 0, 0, target)];
+    [edit addItem:make_item("Hotkey Settings…", 0, 0, target)];
+    [edit addItem:make_item("DSP Settings…", 0, 0, target)];
+    add_submenu(main, "View", &view);
+    [view addItem:make_item("Show Sidebar", NSF9FunctionKey, 0, target)];
+    add_submenu(main, "Help", &help);
+    [help addItem:make_item("DeaDBeeF Help", '?', CMD, target)];
+    add_separator(help);
+    [help addItem:make_item("GPLv2", 0, 0, target)];
+    add_separator(help);
+    [help addItem:make_item("About DeaDBeeF", 0, 0, target)];
+    return main;
+}
+
+/* "" when the menu has no leading, trailing or adjacent separators and no empty submenu, else what is wrong */
+static NSString *menu_shape_problem(NSMenu *menu) {
+    if (menu.numberOfItems == 0) return [NSString stringWithFormat:@"\"%@\" is empty", menu.title];
+    BOOL previousSeparator = YES; /* a separator first is a leading one */
+    for (NSMenuItem *item in menu.itemArray) {
+        if (item.isSeparatorItem) {
+            if (previousSeparator) return [NSString stringWithFormat:@"\"%@\" has a leading or double separator", menu.title];
+            previousSeparator = YES;
+            continue;
+        }
+        previousSeparator = NO;
+        if (item.submenu) {
+            NSString *problem = menu_shape_problem(item.submenu);
+            if (problem.length) return problem;
+        }
+    }
+    if (previousSeparator) return [NSString stringWithFormat:@"\"%@\" ends with a separator", menu.title];
+    return @"";
+}
+
+static NSMenuItem *find_item(NSMenu *menu, NSString *title, NSMenu **outParent) {
+    for (NSMenuItem *item in menu.itemArray) {
+        if ([item.title isEqualToString:title]) {
+            if (outParent) *outParent = menu;
+            return item;
+        }
+        NSMenuItem *found = item.submenu ? find_item(item.submenu, title, outParent) : nil;
+        if (found) return found;
+    }
+    return nil;
+}
+
+static void test_main_menu_has_no_application_menu_and_no_odd_separators(void) {
+    id target = [MenuShortcutsTarget new];
+    NSMenu *main = app_style_main_menu(target);
+    NSArray<NSString *> *titles = @[ @"File", @"Edit", @"View", @"Help" ];
+    ASSERT_EQ(main.numberOfItems, 4);
+    for (NSUInteger i = 0; i < titles.count; i++) {
+        ASSERT_TRUE([[main itemAtIndex:(NSInteger)i].title isEqualToString:titles[i]]);
+    }
+    ASSERT_TRUE(find_item(main, @"deadbeef", NULL) == nil);
+
+    /* the backend does not invent an application title for the first entry, which has a title */
+    NSMenu *previous = NSApp.mainMenu;
+    NSApp.mainMenu = main;
+    ASSERT_TRUE([_CRMenuSubmenuTitle(main, [main itemAtIndex:0]) isEqualToString:@"File"]);
+    NSApp.mainMenu = previous;
+
+    NSString *problem = menu_shape_problem(main);
+    if (problem.length) fprintf(stderr, "  %s\n", problem.UTF8String);
+    ASSERT_EQ(problem.length, 0);
+
+    /* where the moved items are: last of their menu (Edit: the settings behind a separator after Find) */
+    NSMenu *parent = nil;
+    ASSERT_TRUE(find_item(main, @"Quit DeaDBeeF", &parent) != nil);
+    ASSERT_TRUE([parent.title isEqualToString:@"File"]);
+    ASSERT_TRUE([parent.itemArray.lastObject.title isEqualToString:@"Quit DeaDBeeF"]);
+    ASSERT_TRUE([parent.itemArray[parent.numberOfItems - 2] isSeparatorItem]);
+    ASSERT_TRUE(find_item(main, @"About DeaDBeeF", &parent) != nil);
+    ASSERT_TRUE([parent.title isEqualToString:@"Help"]);
+    ASSERT_TRUE([parent.itemArray.lastObject.title isEqualToString:@"About DeaDBeeF"]);
+    ASSERT_TRUE(find_item(main, @"Preferences…", &parent) != nil);
+    ASSERT_TRUE([parent.title isEqualToString:@"Edit"]);
+    ASSERT_TRUE([parent.itemArray.lastObject.title isEqualToString:@"DSP Settings…"]);
+
+    /* the check does find a problem */
+    NSMenu *bad = [[NSMenu alloc] initWithTitle:@"Bad"];
+    [bad addItem:make_item("A", 0, 0, target)];
+    add_separator(bad);
+    ASSERT_TRUE(menu_shape_problem(bad).length > 0);
+    [bad addItem:make_item("B", 0, 0, target)];
+    ASSERT_EQ(menu_shape_problem(bad).length, 0);
+    add_separator(bad);
+    add_separator(bad);
+    [bad addItem:make_item("C", 0, 0, target)];
+    ASSERT_TRUE(menu_shape_problem(bad).length > 0);
+    NSMenu *empty;
+    NSMenu *withEmpty = [[NSMenu alloc] initWithTitle:@"Top"];
+    add_submenu(withEmpty, "Empty", &empty);
+    ASSERT_TRUE(menu_shape_problem(withEmpty).length > 0);
+}
+
+/* Ctrl+Q (Quit) and Ctrl+, (Preferences) are not shared with another item, in the table of the whole menu */
+static void test_quit_and_preferences_keys_are_unique(void) {
+    id target = [MenuShortcutsTarget new];
+    int quit = 0, prefs = 0;
+    for (size_t i = 0; i < sizeof(g_mainMenuKeys) / sizeof(g_mainMenuKeys[0]); i++) {
+        if (g_mainMenuKeys[i].key == 'q' && g_mainMenuKeys[i].mask == CMD) quit++;
+        if (g_mainMenuKeys[i].key == ',' && g_mainMenuKeys[i].mask == CMD) prefs++;
+    }
+    ASSERT_EQ(quit, 1);
+    ASSERT_EQ(prefs, 1);
+    NSMenu *main = app_style_main_menu(target);
+    NSMutableArray<NSMenuItem *> *items = [NSMutableArray array];
+    for (NSMenuItem *top in main.itemArray) {
+        for (NSMenuItem *item in top.submenu.itemArray) {
+            if (item.keyEquivalent.length) [items addObject:item];
+        }
+    }
+    int a, b;
+    first_collision(items, &a, &b);
+    ASSERT_EQ(a, -1);
+    CRKey k; NSEventModifierFlags f;
+    NSMenuItem *quitItem = find_item(main, @"Quit DeaDBeeF", NULL);
+    ASSERT_TRUE(_CRMenuItemKey(quitItem, &k, &f));
+    ASSERT_EQ(k, 'q');
+    ASSERT_EQ(f, CTL); /* Command is shown as Ctrl */
+}
+
 /* --- The shortcut text of the backend --- */
 
 static NSMenu *view_main_menu(id target) {
@@ -244,11 +400,52 @@ static void test_function_key_items_show_their_names(void) {
     [window close];
 }
 
+static void test_moved_items_show_their_shortcuts_in_the_menu_bar(void) {
+    id target = [MenuShortcutsTarget new];
+    NSMenu *previous = NSApp.mainMenu;
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200)
+                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    [window makeKeyAndOrderFront:nil];
+    _CRPlatformPumpMainLoop(50);
+    HWND hwnd = _cr_win32_window_hwnd(window);
+    NSApp.mainMenu = app_style_main_menu(target);
+    _crb_window_set_menu([window _windowPeer], NSApp.mainMenu);
+    _CRPlatformPumpMainLoop(50);
+    HMENU bar = GetMenu(hwnd);
+    ASSERT_TRUE(bar != NULL);
+    ASSERT_EQ(GetMenuItemCount(bar), 4);
+    ASSERT_TRUE([menu_item_text(bar, 0) isEqualToString:@"File"]);
+    ASSERT_TRUE([menu_item_text(bar, 1) isEqualToString:@"Edit"]);
+    ASSERT_TRUE([menu_item_text(bar, 3) isEqualToString:@"Help"]);
+    HMENU file = GetSubMenu(bar, 0);
+    ASSERT_TRUE(file != NULL);
+    int n = GetMenuItemCount(file);
+    ASSERT_EQ(n, 5);
+    ASSERT_TRUE([menu_item_text(file, n - 1) isEqualToString:@"Quit DeaDBeeF\tCtrl+Q"]);
+    HMENU edit = GetSubMenu(bar, 1);
+    ASSERT_TRUE(edit != NULL);
+    n = GetMenuItemCount(edit);
+    ASSERT_EQ(n, 8);
+    ASSERT_TRUE([menu_item_text(edit, 4) isEqualToString:@"Preferences…\tCtrl+,"]);
+    HMENU help = GetSubMenu(bar, 3);
+    ASSERT_TRUE(help != NULL);
+    n = GetMenuItemCount(help);
+    ASSERT_TRUE([menu_item_text(help, n - 1) isEqualToString:@"About DeaDBeeF"]);
+    NSApp.mainMenu = previous;
+    _crb_window_set_menu([window _windowPeer], nil);
+    [window close];
+}
+
 void run_menu_shortcuts_tests(void) {
     RUN_TEST(test_function_key_constants_have_appkit_values);
     RUN_TEST(test_main_menu_has_no_two_items_with_the_same_key);
+    RUN_TEST(test_main_menu_has_no_application_menu_and_no_odd_separators);
+    RUN_TEST(test_quit_and_preferences_keys_are_unique);
     RUN_TEST(test_function_key_items_map_to_function_keys);
     RUN_TEST(test_function_key_items_show_their_names);
+    RUN_TEST(test_moved_items_show_their_shortcuts_in_the_menu_bar);
     RUN_TEST(test_format_c_makes_the_function_key_character);
 }
 
@@ -334,11 +531,78 @@ static void test_function_key_items_show_their_names(void) {
 #endif
 }
 
+static void test_moved_items_show_their_shortcuts_in_the_menu_bar(void) {
+    [NSApplication sharedApplication];
+    id target = [MenuShortcutsTarget new];
+    NSMenu *main = app_style_main_menu(target);
+#if CR_GTK == 3
+    GtkWidget *host = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+#else
+    GtkWidget *host = gtk_window_new();
+#endif
+    GtkWidget *bar = _CRMenuCreateMenuBarWidget(main, host);
+    ASSERT_TRUE(bar != NULL);
+    g_object_ref_sink(bar);
+#if CR_GTK == 3
+    GList *tops = gtk_container_get_children(GTK_CONTAINER(bar));
+    ASSERT_EQ(g_list_length(tops), 4);
+    const char *expected[] = { "File", "Edit", "View", "Help" };
+    int i = 0;
+    for (GList *l = tops; l; l = l->next, i++) {
+        GtkWidget *child = gtk_bin_get_child(GTK_BIN(l->data));
+        ASSERT_TRUE(child && GTK_IS_LABEL(child));
+        ASSERT_STR_EQ(gtk_label_get_text(GTK_LABEL(child)), expected[i]);
+    }
+    g_list_free(tops);
+    char *quit = shell_accel(bar, "Quit DeaDBeeF");
+    char *prefs = shell_accel(bar, "Preferences…");
+#else
+    GMenuModel *model = NULL;
+    g_object_get(bar, "menu-model", &model, NULL);
+    ASSERT_TRUE(model != NULL);
+    /* the entries of the bar are in one section */
+    ASSERT_EQ(g_menu_model_get_n_items(model), 1);
+    GMenuModel *entries = g_menu_model_get_item_link(model, 0, "section");
+    ASSERT_TRUE(entries != NULL);
+    ASSERT_EQ(g_menu_model_get_n_items(entries), 4);
+    const char *expected[] = { "File", "Edit", "View", "Help" };
+    for (int i = 0; i < 4; i++) {
+        char *label = NULL;
+        g_menu_model_get_item_attribute(entries, i, "label", "s", &label);
+        ASSERT_TRUE(label != NULL);
+        ASSERT_STR_EQ(label, expected[i]);
+        g_free(label);
+    }
+    g_object_unref(entries);
+    char *quit = model_accel(model, "Quit DeaDBeeF");
+    char *prefs = model_accel(model, "Preferences…");
+    g_object_unref(model);
+#endif
+    ASSERT_TRUE(quit != NULL);
+    ASSERT_TRUE(prefs != NULL);
+    /* Command is Ctrl: "<Control>q" or "<Primary>q" and the comma key, whichever way the toolkit writes them */
+    ASSERT_TRUE(strstr(quit, "Control") || strstr(quit, "Primary"));
+    ASSERT_TRUE(quit[strlen(quit) - 1] == 'q');
+    ASSERT_TRUE(strstr(prefs, "Control") || strstr(prefs, "Primary"));
+    ASSERT_TRUE(strstr(prefs, "comma") || prefs[strlen(prefs) - 1] == ',');
+    g_free(quit);
+    g_free(prefs);
+    g_object_unref(bar);
+#if CR_GTK == 3
+    gtk_widget_destroy(host);
+#else
+    gtk_window_destroy(GTK_WINDOW(host));
+#endif
+}
+
 void run_menu_shortcuts_tests(void) {
     RUN_TEST(test_function_key_constants_have_appkit_values);
     RUN_TEST(test_main_menu_has_no_two_items_with_the_same_key);
+    RUN_TEST(test_main_menu_has_no_application_menu_and_no_odd_separators);
+    RUN_TEST(test_quit_and_preferences_keys_are_unique);
     RUN_TEST(test_function_key_items_map_to_function_keys);
     RUN_TEST(test_function_key_items_show_their_names);
+    RUN_TEST(test_moved_items_show_their_shortcuts_in_the_menu_bar);
     RUN_TEST(test_format_c_makes_the_function_key_character);
 }
 
