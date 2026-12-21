@@ -9,6 +9,7 @@
 #import <pango/pangocairo.h>
 
 #import "_cr_gtk.h"
+#include <limits.h>
 #include <string.h>
 
 /* --- How text is smoothed: what GtkSettings says (the xft settings of the desktop), under the flags of the context --- */
@@ -104,8 +105,9 @@ static PangoLayout *_cr_layout(CRTextLayoutRef layout) {
     return (PangoLayout *)layout;
 }
 
-CRTextLayoutRef _crb_text_create(CGContextRef context, NSString *text, NSString *family, CGFloat size, BOOL bold,
-                                 CRTextAlignment alignment, CGFloat maxWidth) {
+/* The layout of _crb_text_create, of the UTF-8 bytes of the text (length -1: up to the NUL) */
+static CRTextLayoutRef _cr_make_layout(CGContextRef context, const char *utf8, int length, NSString *family,
+                                       CGFloat size, BOOL bold, CRTextAlignment alignment, CGFloat maxWidth) {
     cairo_surface_t *tmpSurf = NULL;
     cairo_t *cr = context;
     if (!cr) {
@@ -125,7 +127,7 @@ CRTextLayoutRef _crb_text_create(CGContextRef context, NSString *text, NSString 
         cairo_destroy(cr);
         cairo_surface_destroy(tmpSurf);
     }
-    pango_layout_set_text(layout, text ? [text UTF8String] : "", -1);
+    pango_layout_set_text(layout, utf8 ? utf8 : "", length);
 
     PangoFontDescription *desc = pango_font_description_new();
     pango_font_description_set_family(desc, [family UTF8String]);
@@ -147,6 +149,64 @@ CRTextLayoutRef _crb_text_create(CGContextRef context, NSString *text, NSString 
                                        : alignment == CRTextAlignmentRight ? PANGO_ALIGN_RIGHT
                                                                            : PANGO_ALIGN_LEFT);
     return (CRTextLayoutRef)layout;
+}
+
+CRTextLayoutRef _crb_text_create(CGContextRef context, NSString *text, NSString *family, CGFloat size, BOOL bold,
+                                 CRTextAlignment alignment, CGFloat maxWidth) {
+    return _cr_make_layout(context, text ? [text UTF8String] : "", -1, family, size, bold, alignment, maxWidth);
+}
+
+/* --- Single line runs (the pieces of an attributed string laid out by shared code) --- */
+
+/* The layout of a run, measured on a surface of its own or made for the context */
+static CRTextLayoutRef _cr_run_layout(CGContextRef context, NSString *family, CGFloat size, BOOL bold,
+                                      const char *utf8, size_t byteLength) {
+    if (byteLength > (size_t)INT_MAX) byteLength = INT_MAX;
+    return _cr_make_layout(context, utf8, utf8 ? (int)byteLength : 0, family, size, bold, CRTextAlignmentLeft, 0);
+}
+
+void _crb_font_metrics(NSString *family, CGFloat size, BOOL bold, CGFloat *ascent, CGFloat *descent, CGFloat *leading) {
+    CGFloat a = 0, d = 0, l = 0;
+    CRTextLayoutRef layout = _cr_run_layout(NULL, family, size, bold, "H", 1);
+    if (layout) {
+        PangoLayout *pl = _cr_layout(layout);
+        PangoFontMetrics *metrics = pango_context_get_metrics(pango_layout_get_context(pl),
+                                                              pango_layout_get_font_description(pl), NULL);
+        a = (CGFloat)pango_font_metrics_get_ascent(metrics) / PANGO_SCALE;
+        d = (CGFloat)pango_font_metrics_get_descent(metrics) / PANGO_SCALE;
+        pango_font_metrics_unref(metrics);
+        PangoRectangle logical;
+        pango_layout_line_get_extents(pango_layout_get_line_readonly(pl, 0), NULL, &logical);
+        l = (CGFloat)logical.height / PANGO_SCALE - a - d;
+        if (l < 0) l = 0;
+        _crb_text_release(layout);
+    }
+    if (ascent) *ascent = a;
+    if (descent) *descent = d;
+    if (leading) *leading = l;
+}
+
+CGFloat _crb_text_measure_run(NSString *family, CGFloat size, BOOL bold, const char *utf8, size_t byteLength) {
+    if (!utf8 || !byteLength) return 0;
+    CRTextLayoutRef layout = _cr_run_layout(NULL, family, size, bold, utf8, byteLength);
+    if (!layout) return 0;
+    PangoRectangle logical;
+    pango_layout_line_get_extents(pango_layout_get_line_readonly(_cr_layout(layout), 0), NULL, &logical);
+    _crb_text_release(layout);
+    return (CGFloat)logical.width / PANGO_SCALE;
+}
+
+void _crb_text_draw_run(CGContextRef context, CGFloat x, CGFloat baselineY, NSString *family, CGFloat size, BOOL bold,
+                        const CGFloat rgba[4], const char *utf8, size_t byteLength) {
+    if (!context || !utf8 || !byteLength) return;
+    CRTextLayoutRef layout = _cr_run_layout(context, family, size, bold, utf8, byteLength);
+    if (!layout) return;
+    cairo_set_source_rgba(context, rgba[0], rgba[1], rgba[2], rgba[3] * _crb_context_alpha(context));
+    /* the origin of a line of Pango is on its baseline */
+    cairo_move_to(context, x, baselineY);
+    pango_cairo_show_layout_line(context, pango_layout_get_line_readonly(_cr_layout(layout), 0));
+    cairo_set_source_rgba(context, rgba[0], rgba[1], rgba[2], rgba[3]);
+    _crb_text_release(layout);
 }
 
 NSSize _crb_text_size(CRTextLayoutRef layout) {

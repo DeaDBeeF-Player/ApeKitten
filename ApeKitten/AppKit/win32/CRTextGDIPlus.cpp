@@ -373,6 +373,111 @@ void _cr_gp_font_metrics(const char *family, double size, int bold, double *line
     delete font;
 }
 
+/* --- Single line runs --- */
+
+namespace {
+
+/* The UTF-16 of the bytes (malloc, NUL-terminated); *count its length, 0 for nothing */
+wchar_t *run_text(const char *utf8, size_t byte_len, int *count) {
+    *count = 0;
+    if (!utf8 || !byte_len || byte_len > 0x7fffffff) return NULL;
+    int n = MultiByteToWideChar(CP_UTF8, 0, utf8, (int)byte_len, NULL, 0);
+    if (n <= 0) return NULL;
+    wchar_t *text = (wchar_t *)calloc((size_t)n + 1, sizeof(wchar_t));
+    if (!text) return NULL;
+    *count = MultiByteToWideChar(CP_UTF8, 0, utf8, (int)byte_len, text, n);
+    return text;
+}
+
+/* The format of a run: no wrapping, no trimming, trailing spaces count, and no tab stops of the layouts (a tab is not
+   a thing a run holds) */
+Gdiplus::StringFormat *run_format(void) {
+    Gdiplus::StringFormat *format = typographic_format();
+    if (!format) return NULL;
+    format->SetFormatFlags(format->GetFormatFlags() | Gdiplus::StringFormatFlagsNoWrap
+                           | Gdiplus::StringFormatFlagsMeasureTrailingSpaces);
+    format->SetTrimming(Gdiplus::StringTrimmingNone);
+    format->SetAlignment(Gdiplus::StringAlignmentNear);
+    return format;
+}
+
+/* How far below the top of the line box the baseline is (the cell ascent of the face at the size of the font) */
+double run_ascent(const Gdiplus::Font *font) {
+    Gdiplus::FontFamily face;
+    if (font->GetFamily(&face) != Gdiplus::Ok) return font->GetSize();
+    int style = font->GetStyle();
+    double em = face.GetEmHeight(style);
+    return em > 0 ? font->GetSize() * face.GetCellAscent(style) / em : font->GetSize();
+}
+
+} // namespace
+
+extern "C" {
+
+void _cr_gp_run_metrics(const char *family, double size, int bold, double *ascent, double *descent, double *leading) {
+    *ascent = size;
+    *descent = size * 0.2;
+    *leading = 0;
+    if (!ensure_gdiplus()) return;
+    Gdiplus::Font *font = create_font(family, (float)(size > 0.0 ? size : 13.0), bold);
+    if (!font) return;
+    Gdiplus::FontFamily face;
+    if (font->GetFamily(&face) == Gdiplus::Ok) {
+        int style = font->GetStyle();
+        double em = face.GetEmHeight(style);
+        if (em > 0) {
+            double scale = font->GetSize() / em;
+            *ascent = face.GetCellAscent(style) * scale;
+            *descent = face.GetCellDescent(style) * scale;
+            double gap = (double)face.GetLineSpacing(style) * scale - *ascent - *descent;
+            *leading = gap > 0 ? gap : 0;
+        }
+    }
+    delete font;
+}
+
+double _cr_gp_run_measure(const char *family, double size, int bold, const char *utf8, size_t byte_len) {
+    int count;
+    wchar_t *text = run_text(utf8, byte_len, &count);
+    if (!text) return 0;
+    double width = 0;
+    if (ensure_gdiplus()) {
+        Gdiplus::Font *font = create_font(family, (float)(size > 0.0 ? size : 13.0), bold);
+        Gdiplus::StringFormat *format = run_format();
+        if (font && format) width = natural_width(text, count, font, format, 1.0);
+        delete format;
+        delete font;
+    }
+    free(text);
+    return width;
+}
+
+void _cr_gp_run_draw(struct CGContext *c, double x, double baseline_y, const char *family, double size, int bold,
+                     const double rgba[4], const char *utf8, size_t byte_len) {
+    int count;
+    wchar_t *text = run_text(utf8, byte_len, &count);
+    if (!text) return;
+    if (ensure_gdiplus()) {
+        Gdiplus::Font *font = create_font(family, (float)(size > 0.0 ? size : 13.0), bold);
+        Gdiplus::StringFormat *format = run_format();
+        Gdiplus::Graphics *g = font && format ? (Gdiplus::Graphics *)_cr_gfx_begin_text(c) : NULL;
+        if (g) {
+            InterlockedExchange(&g_last_drawn, setup_text(g, _cr_gfx_target_opaque(c) != 0, _cr_gfx_text_flags(c)));
+            BYTE k[4];
+            for (int i = 0; i < 4; i++) k[i] = (BYTE)(rgba[i] > 0 ? (rgba[i] < 1 ? rgba[i] * 255.0 + 0.5 : 255) : 0);
+            Gdiplus::SolidBrush brush(Gdiplus::Color(k[3], k[0], k[1], k[2]));
+            g->DrawString(text, count, font, Gdiplus::PointF((Gdiplus::REAL)x, (Gdiplus::REAL)(baseline_y - run_ascent(font))),
+                          format, &brush);
+            _cr_gfx_end_text(c);
+        }
+        delete format;
+        delete font;
+    }
+    free(text);
+}
+
+} // extern "C"
+
 namespace {
 
 int compare_faces(const void *a, const void *b) {

@@ -94,7 +94,9 @@ ApeKitten/
                           _crb_bitmap.h (the formats CGBitmapContextCreate takes),
                           _crb_drawing.h (painting beyond CG*; the smoothing flags of a graphics state,
                           _crb_textflags.h: text follows the system's smoothing setting under them), _crb_text.h
-                          (fonts and text), _crb_theme.h (the
+                          (fonts and text: layouts, and the single line run primitives
+                          _crb_font_metrics / _crb_text_measure_run / _crb_text_draw_run for the shared layout of
+                          attributed strings), _crb_theme.h (the
                           colours and font of the desktop's theme), _crb_control.h (the peers of the controls, the
                           Edit menu's actions on text, table cells), _crb_image.h (decode pictures, reach their pixels),
                           _crb_menu.h (show a context menu), _crb_toolbar.h (the looks of the toolbar's widgets),

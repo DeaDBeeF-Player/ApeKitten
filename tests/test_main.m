@@ -161,6 +161,7 @@ extern void run_styling_tests(void);
 extern void run_table_attributed_tests(void);
 extern void run_tabs_text_tests(void);
 extern void run_text_smoothing_tests(void);
+extern void run_text_runs_tests(void);
 extern void run_pasteboard_tests(void);
 extern void run_popover_fit_tests(void);
 #if CR_GTK == 3
@@ -246,6 +247,7 @@ static const TestSuite g_suites[] = {
     { "tableattributed", 0, run_table_attributed_tests },
     { "tabstext", 0, run_tabs_text_tests },
     { "text_smoothing", 0, run_text_smoothing_tests },
+    { "text_runs", 0, run_text_runs_tests },
     { "pasteboard", 0, run_pasteboard_tests },
     { "popoverfit", 0, run_popover_fit_tests },
     { "hidpi", 0, run_hidpi_tests },
