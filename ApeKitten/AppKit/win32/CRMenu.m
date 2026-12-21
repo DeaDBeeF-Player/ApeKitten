@@ -68,9 +68,13 @@
 /* The context menu which is open */
 static _CRWin32Menu *g_popup;
 
-/* The text of an item: "&" marks an access key, so it is doubled; the key follows a tab */
+/* The text of an item, which Windows shows as the title is: "&" marks an access key, so it is doubled; a tab starts the
+   shortcut text and a line break is drawn as a box, so they are spaces (the key follows a tab) */
 static WCHAR *_cr_menu_text(NSString *title, NSString *accelerator) {
     NSString *text = [title ?: @"" stringByReplacingOccurrencesOfString:@"&" withString:@"&&"];
+    for (NSString *control in @[ @"\t", @"\r", @"\n" ]) {
+        text = [text stringByReplacingOccurrencesOfString:control withString:@" "];
+    }
     if (accelerator) text = [NSString stringWithFormat:@"%@\t%@", text, accelerator];
     return _cr_win32_wstring(text);
 }

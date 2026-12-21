@@ -62,20 +62,18 @@ static GSimpleAction *_cr_menu_make_action(GSimpleActionGroup *group, const char
     return act;
 }
 
-/* The label to give GMenuModel for a title. A GTK 3 menu built from a model reads "_" in a label as a mnemonic (it is
-   dropped and the next letter underlined); AppKit has none, so the title "my_playlist" has to reach the screen as it
-   is: "_" becomes "__". GTK 4 has no mnemonics there, so nothing changes. The one place which does this: every label which goes into a GMenu comes through here. Free the result with g_free. */
+/* The label to give GMenuModel for a title. A menu built from a model (GTK 3 and GTK 4 alike: the labels of the
+   GtkPopoverMenu items use underline too) reads "_" in a label as a mnemonic (it is dropped and the next letter
+   underlined); AppKit has none, so the title "my_playlist" has to reach the screen as it is: "_" becomes "__". Nothing
+   else in a label is special (no markup). The one place which does this: every label which goes into a GMenu comes
+   through here. Free the result with g_free. */
 static char *_cr_menu_model_label(const char *title) {
-#if CR_GTK == 3
     GString *s = g_string_new(NULL);
     for (const char *p = title ?: ""; *p; p++) {
         if (*p == '_') g_string_append_c(s, '_');
         g_string_append_c(s, *p);
     }
     return g_string_free(s, FALSE);
-#else
-    return g_strdup(title ?: "");
-#endif
 }
 
 static void _cr_menu_put_item(GMenu *section, gint position, const char *title, const char *fullAction, const char *accel) {

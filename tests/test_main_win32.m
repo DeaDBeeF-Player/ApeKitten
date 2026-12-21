@@ -212,6 +212,7 @@ extern void run_textlayout_tests(void);
 extern void run_labelruns_tests(void);
 extern void run_fonttraits_tests(void);
 extern void run_menu_shortcuts_tests(void);
+extern void run_menu_literal_tests(void);
 extern void run_toolbarmetrics_tests(void);
 extern void run_textutf16_tests(void);
 extern void run_pasteboard_tests(void);
@@ -253,7 +254,7 @@ static const TestSuite g_suites[] = {
     SUITE(image_drawing), SUITE(affine_transform), SUITE(bitmap_context), SUITE(win32_window), SUITE(key_events),
     SUITE(win32_control), SUITE(win32_container), SUITE(win32_tabs_text), SUITE(win32_popover),
     SUITE(win32_cell_editing), SUITE(view_order), SUITE(stack_layout), SUITE(table_layout), SUITE(outline_view), SUITE(selection_shape), SUITE(table_dnd), SUITE(table_keys), SUITE(table_header), SUITE(field_selection), SUITE(win32_pictures),
-    SUITE(table_attributed), SUITE(tabs_text), SUITE(text_smoothing), SUITE(text_runs), SUITE(textlayout), SUITE(labelruns), SUITE(fonttraits), SUITE(textutf16), SUITE(menu_shortcuts), SUITE(pasteboard), SUITE(view_layout), SUITE(scroll_notifications), SUITE(popover_fit), SUITE(undo), SUITE(text_signatures),
+    SUITE(table_attributed), SUITE(tabs_text), SUITE(text_smoothing), SUITE(text_runs), SUITE(textlayout), SUITE(labelruns), SUITE(fonttraits), SUITE(textutf16), SUITE(menu_shortcuts), SUITE(menu_literal),SUITE(pasteboard), SUITE(view_layout), SUITE(scroll_notifications), SUITE(popover_fit), SUITE(undo), SUITE(text_signatures),
     SUITE(tabsfit), SUITE(drag_image), SUITE(toolbarmetrics),
     SUITE(app_modal), SUITE(about_rtf), SUITE(win32_about), SUITE(win32_panel),SUITE(win32_action), SUITE(win32_icon),SUITE(win32_dnd),
     SUITE(win32_appearance), SUITE(win32_workspace), SUITE(win32_sidebar), SUITE(win32_combo_box),
