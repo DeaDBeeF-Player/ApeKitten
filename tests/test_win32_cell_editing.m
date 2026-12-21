@@ -10,10 +10,10 @@
  */
 #ifdef _WIN32
 
-#import <objc/runtime.h>
 #import "../ApeKitten/AppKit/win32/_cr_win32_control.h"
 #import "../ApeKitten/AppKit/backend/_crb_layout.h"
 #import "test_harness.h"
+#import <objc/runtime.h>
 
 extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 
