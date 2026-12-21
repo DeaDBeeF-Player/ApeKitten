@@ -131,6 +131,9 @@ static void _cr_set_button_text(HWND hwnd, NSString *title) {
 }
 @end
 
+/* The label of a toolbar item with a picture (macOS, measured): a 14 pt line, its bottom 5 pt above the item's */
+enum { kToolbarLabelHeight = 14, kToolbarLabelBottom = 5 };
+
 @interface _CRWin32Button : _CRWin32ButtonBase {
 @public
     NSString *title;
@@ -186,11 +189,10 @@ static void _cr_set_button_text(HWND hwnd, NSString *title) {
     CGContextSaveGState(c);
     if (!active) CGContextSetAlpha(c, 0.5); /* (the label's; the picture sets its own below) */
     if (image && pictureAbove) {
-        NSSize picture = _cr_image_points(image, 20);
-        double line, ascent;
-        _cr_win32_font_metrics(self, &line, &ascent);
-        CGFloat total = picture.height + (title.length ? 2 + ceil(line) : 0);
-        CGFloat top = floor((h - total) / 2);
+        /* as AppKit's: the picture (the whole canvas, at its size in points) flush with the top, the label's line
+           5 pt above the bottom, overlapping the canvas' lower padding by 3 */
+        NSSize picture = image.size;
+        CGFloat top = 0;
         CGRect at = CGRectMake(floor((w - picture.width) / 2), top, picture.width, picture.height);
         CGContextSaveGState(c);
         if (!image.isTemplate) CGContextSetAlpha(c, 1.0);
@@ -198,7 +200,7 @@ static void _cr_set_button_text(HWND hwnd, NSString *title) {
         else _cr_draw_image(c, image, at);
         CGContextRestoreGState(c);
         if (title.length) {
-            _cr_draw_title(self, c, title, CGRectMake(0, top + picture.height + 2, w, ceil(line)), text);
+            _cr_draw_title(self, c, title, CGRectMake(0, h - kToolbarLabelBottom - kToolbarLabelHeight, w, kToolbarLabelHeight), text);
         }
     } else if (title.length) {
         _cr_draw_title(self, c, title, CGRectMake(0, 0, w, h), text);
@@ -233,11 +235,19 @@ static void _cr_set_button_text(HWND hwnd, NSString *title) {
     int h = (int)ceil(line) + 4 > asMac ? (int)ceil(line) + 4 : asMac, w;
     if (h < 24) h = 24;
     if (toolbarItem) {
-        NSSize picture = image && pictureAbove ? _cr_image_points(image, 20) : NSZeroSize;
-        w = (int)ceil(picture.width > text.width ? picture.width : text.width) + 18;
-        if (w < h) w = h;
-        if (picture.height > 0) h = (int)ceil(picture.height + (title.length ? 2 + ceil(line) : 0)) + 8;
-        else h = (int)ceil(line) + 12;
+        if (image && pictureAbove) {
+            /* AppKit's preferences item (measured): 32 pt canvas + 14 pt label line - 3 overlap + 5 below = 48 high; at
+               least 55 wide, 12 wider than its label */
+            NSSize picture = image.size;
+            w = (int)ceil(text.width) + 12;
+            if (w < 55) w = 55;
+            if (w < (int)ceil(picture.width)) w = (int)ceil(picture.width);
+            h = (int)ceil(picture.height) + (title.length ? kToolbarLabelHeight - 3 : 0) + kToolbarLabelBottom - (title.length ? 0 : 3);
+        } else {
+            w = (int)ceil(text.width) + 18;
+            if (w < h) w = h;
+            h = (int)ceil(line) + 12;
+        }
     } else if (circular) {
         w = (int)text.width + 10;
         if (w < h) w = h;
@@ -483,6 +493,8 @@ void _crb_toolbar_style_button(CRViewPeer peer) {
     if (!b) return;
     b->toolbarItem = YES;
     b->frameless = YES;
+    b->fontSize = 11; /* the label of a toolbar item, as AppKit's (not the 13 pt of a button) */
+    b->fontScale = 0; /* (the font is made again) */
     [b restyle];
 }
 

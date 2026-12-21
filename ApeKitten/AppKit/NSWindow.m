@@ -67,6 +67,7 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
     __weak NSResponder *_firstResponderView;
     NSSize _minSize;
     NSSize _wantedContentSize; /* the content area the program asked for; the menu bar and toolbar come on top */
+    BOOL _chromeBuilt; /* the menu bar and the toolbar were made for the peer: a new content view needs no more */
     BOOL _countedOpen;
     BOOL _deallocating;    /* -dealloc runs: not to be handed out any more */
     BOOL _blockedByModal;  /* another window has a modal session */
@@ -340,6 +341,7 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
     if (_peer) {
         CRWindowPeer peer = _peer;
         _peer = NULL;
+        _chromeBuilt = NO;
         _crb_window_destroy(peer, (__bridge void *)self);
     }
 }
@@ -384,6 +386,7 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
     _changingFirstResponder = YES;
     _crb_window_set_chrome(_peer, [self _menuBarMenu], _toolbar, _toolbarItems,
                            _contentView ? [_contentView _peer] : NULL);
+    _chromeBuilt = YES;
     [self _applyWantedContentSize];
     _changingFirstResponder = wasChanging;
     if (keepResponder) {
@@ -456,6 +459,28 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
     if (_contentView) {
         [_contentView _setSuperview:_frameView]; /* first: it tells controllers of the view appearing */
         [_contentView _setWindow:self];
+    }
+    if (_peer && _chromeBuilt) {
+        /* only the content changes: the menu bar and the toolbar are not made again (they would flash, and lose
+           their state); the focus follows as in _rebuildChrome */
+        NSResponder *keepResponder = _firstResponderView;
+        BOOL wasChanging = _changingFirstResponder;
+        _changingFirstResponder = YES;
+        _crb_window_set_content(_peer, _contentView ? [_contentView _peer] : NULL);
+        [self _applyWantedContentSize];
+        _changingFirstResponder = wasChanging;
+        if (keepResponder) {
+            NSView *view = [keepResponder isKindOfClass:[NSView class]] ? (NSView *)keepResponder : nil;
+            CRViewPeer w = (view && view.window == self) ? [view _peer] : NULL;
+            if (w) {
+                _changingFirstResponder = YES;
+                _crb_view_grab_focus(w);
+                _changingFirstResponder = wasChanging;
+            } else {
+                [self _setFirstResponderInternal:nil];
+            }
+        }
+        return;
     }
     [self _rebuildChrome];
 }

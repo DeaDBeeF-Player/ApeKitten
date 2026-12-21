@@ -26,7 +26,7 @@ extern void _CRNestedLoopRun(GMainLoop *loop);
 extern GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidget);
 /* A GtkImage showing an NSImage, or NULL (pixelSize 0: the size of the picture) */
 extern GtkWidget *_cr_image_widget_for_nsimage(NSImage *image, int pixelSize);
-extern GtkWidget *_cr_trimmed_image_widget_for_nsimage(NSImage *image, int size, NSColor *tint);
+extern GtkWidget *_cr_trimmed_image_widget_for_nsimage(NSImage *image, int size, NSColor *tint, BOOL trim);
 extern void _CRDisconnectWidgetSignals(GtkWidget *widget, gpointer data);
 extern void _CRDisconnectWidgetTreeSignals(GtkWidget *widget, gpointer data);
 /* The CSS declarations of a font (family, absolute size, weight), to be freed with g_free (gtk/CRControl.m) */

@@ -26,13 +26,19 @@ void _crb_toolbar_style_button(CRViewPeer peer) {
 
 BOOL _crb_toolbar_button_set_picture(CRViewPeer peer, NSImage *image, NSString *label) {
     GtkWidget *button = (GtkWidget *)peer;
-    GtkWidget *icon = _cr_trimmed_image_widget_for_nsimage(image, 20, nil);
+    /* As AppKit's preferences toolbar: the whole picture at its size in points (a 32 pt canvas with the glyph inside,
+       not cut to the glyph), at the top of an item 48 pt high, the label (11 pt, CSS) under it */
+    GtkWidget *icon = _cr_trimmed_image_widget_for_nsimage(image, 0, nil, NO);
     if (!icon) return NO;
     g_object_set_data_full(G_OBJECT(button), "cr-icon-image", (void *)CFBridgingRetain(image),
                            (GDestroyNotify)_cr_release_object);
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     _cr_gtk_box_append(box, icon);
-    _cr_gtk_box_append(box, gtk_label_new(label ? [label UTF8String] : ""));
+    GtkWidget *text = gtk_label_new(label ? [label UTF8String] : "");
+    gtk_widget_set_valign(text, GTK_ALIGN_START);
+    gtk_widget_set_valign(box, GTK_ALIGN_START);
+    _cr_gtk_box_append(box, text);
+    gtk_widget_set_size_request(button, -1, 48);
     _cr_gtk_set_child(button, box);
     _cr_gtk_add_class(button, "cr-with-icon");
     /* the picture follows the window's active state */
@@ -72,7 +78,7 @@ static void _cr_toolbar_item_refresh_picture(GtkWidget *w) {
     NSColor *colour = tint == CRToolbarPictureAccent ? [NSColor controlAccentColor]
                       : tint == CRToolbarPictureDimmed ? [[NSColor labelColor] colorWithAlphaComponent:0.5]
                                                        : nil;
-    GtkWidget *newIcon = _cr_trimmed_image_widget_for_nsimage(image, 20, colour);
+    GtkWidget *newIcon = _cr_trimmed_image_widget_for_nsimage(image, 0, colour, NO);
     if (!newIcon) return;
     _cr_gtk_box_remove(box, oldIcon);
     _cr_gtk_box_prepend(box, newIcon);

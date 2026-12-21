@@ -113,10 +113,14 @@ GtkWidget *_cr_image_widget_for_nsimage(NSImage *image, int pixelSize) {
     return img;
 }
 
-/* Like the above, but trimmed to the visible part of the picture and scaled to `size` points on its longer side:
-   toolbar pictures come with transparent padding, and the program expects the glyph itself to be about 20 pt */
-GtkWidget *_cr_trimmed_image_widget_for_nsimage(NSImage *image, int size, NSColor *tint) {
+/* Like the above, but tinted (a template takes `tint`) and, with `trim`, cut to the visible part of the picture and
+   scaled to `size` points on its longer side. Without `trim` the whole picture is shown at its size in points. */
+GtkWidget *_cr_trimmed_image_widget_for_nsimage(NSImage *image, int size, NSColor *tint, BOOL trim) {
     if (!image) return NULL;
+    if (!trim) {
+        NSSize points = image.size;
+        size = (int)((points.width > points.height ? points.width : points.height) + 0.5);
+    }
     if (!tint && image.isTemplate) tint = [NSColor labelColor]; /* a template takes the text colour of the theme */
     cairo_surface_t *surf = (cairo_surface_t *)[image CGImageForProposedRect:NULL context:nil hints:nil];
     if (!surf || cairo_surface_get_type(surf) != CAIRO_SURFACE_TYPE_IMAGE) return NULL;
@@ -138,6 +142,7 @@ GtkWidget *_cr_trimmed_image_widget_for_nsimage(NSImage *image, int size, NSColo
             }
         }
     }
+    if (!trim) { x0 = 0; y0 = 0; x1 = w - 1; y1 = h - 1; } /* the whole picture, its padding included, as AppKit shows it */
     if (x1 < x0 || y1 < y0) return _cr_image_widget_for_nsimage(image, size);
     int cw = x1 - x0 + 1, ch = y1 - y0 + 1;
     GBytes *bytes = g_bytes_new(data + (size_t)y0 * stride + (size_t)x0 * 4, (gsize)stride * (gsize)ch - (size_t)x0 * 4);
@@ -167,7 +172,12 @@ GtkWidget *_cr_trimmed_image_widget_for_nsimage(NSImage *image, int size, NSColo
     g_bytes_unref(bytes);
     /* The paintable is as wide as it is tall at most: a size request that keeps the longer side at `size` */
     int longer = cw > ch ? cw : ch;
-    gtk_widget_set_size_request(img, cw * size / longer, size); /* the same height for all: labels line up */
+    if (!trim) {
+        NSSize points = image.size; /* its size in points, whatever the pixels */
+        gtk_widget_set_size_request(img, (int)(points.width + 0.5), (int)(points.height + 0.5));
+    } else {
+        gtk_widget_set_size_request(img, cw * size / longer, size); /* the same height for all: labels line up */
+    }
     gtk_widget_set_halign(img, GTK_ALIGN_CENTER);
     return img;
 }

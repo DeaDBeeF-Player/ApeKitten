@@ -706,6 +706,23 @@ void _crb_window_set_chrome(CRWindowPeer peer, NSMenu *menu, NSToolbar *toolbar,
     }
 }
 
+/* Replaces only the content: the menu bar and the toolbar stay as they are (not made again) */
+void _crb_window_set_content(CRWindowPeer peer, CRViewPeer content) {
+    _CRGtkWindow *s = _cr_peer(peer);
+    if (!s->rootBox) return;
+    if (s->contentWidget == (GtkWidget *)content) return;
+    if (s->contentWidget) {
+        _cr_gtk_box_remove(s->rootBox, s->contentWidget);
+        s->contentWidget = NULL;
+    }
+    s->contentWidget = (GtkWidget *)content;
+    if (s->contentWidget) {
+        gtk_widget_set_hexpand(s->contentWidget, TRUE);
+        gtk_widget_set_vexpand(s->contentWidget, TRUE);
+        _cr_gtk_box_append(s->rootBox, s->contentWidget);
+    }
+}
+
 void _crb_window_set_toolbar_visible(CRWindowPeer peer, BOOL visible) {
     _CRGtkWindow *s = _cr_peer(peer);
     if (s->toolbarWidget) _cr_gtk_set_visible(s->toolbarWidget, visible ? TRUE : FALSE);

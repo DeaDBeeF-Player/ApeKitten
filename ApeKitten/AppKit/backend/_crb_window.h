@@ -71,6 +71,8 @@ extern BOOL _crb_window_is_fullscreen(CRWindowPeer _Nonnull peer);
    content view (NULL: none). The array keeps what the toolbar's items need to stay alive, it is emptied first. */
 extern void _crb_window_set_chrome(CRWindowPeer _Nonnull peer, NSMenu *_Nullable menu, NSToolbar *_Nullable toolbar,
                                    NSMutableArray *_Nonnull toolbarItems, CRViewPeer _Nullable content);
+/* Replaces only the content (the peer of the content view, NULL: none); menu bar and toolbar are left alone */
+extern void _crb_window_set_content(CRWindowPeer _Nonnull peer, CRViewPeer _Nullable content);
 /* Replaces only the menu bar */
 extern void _crb_window_set_menu(CRWindowPeer _Nonnull peer, NSMenu *_Nullable menu);
 extern void _crb_window_set_toolbar_visible(CRWindowPeer _Nonnull peer, BOOL visible);

@@ -67,7 +67,7 @@ static void _cr_install_default_style(void) {
         "button.cr-alert-button { min-height: 28px; border-radius: 9999px; }\n"
         "checkbutton, radiobutton { min-height: 18px; padding-top: 0; padding-bottom: 0; }\n"
         "checkbutton > check, radiobutton > radio { min-height: 14px; min-width: 14px; }\n"
-        ".cr-toolbar-item { font-size: 10px; min-height: 0; }\n"
+        ".cr-toolbar-item { font-size: 11px; min-height: 0; }\n" /* (AppKit's toolbar label: 11 pt) */
         "notebook > stack { padding-top: 4px; padding-bottom: 4px; }\n"
         "entry.cr-plain-field { border: none; box-shadow: none; outline: none; background: none; padding: 0; min-height: 0;"
         " transition: none; }\n" /* (a cell takes the colours of its row at once: the text colour does not fade) */
@@ -84,7 +84,9 @@ static void _cr_install_default_style(void) {
         " color: @theme_text_color; transition: none; }\n"
         "entry:backdrop selection, textview:backdrop selection, label:backdrop selection"
         " { background-color: alpha(@theme_text_color, 0.16); color: @theme_text_color; }\n"
-        ".cr-toolbar-item.cr-with-icon { background: none; border-color: transparent; box-shadow: none; padding: 4px 10px; border-radius: 8px; transition: none; }\n"
+        ".cr-toolbar-item.cr-with-icon { background: none; border-color: transparent; box-shadow: none; padding: 0 6px; border-width: 0;"
+        " min-width: 43px; min-height: 48px;" /* (the content box: 6 + 43 + 6) */
+        " border-radius: 8px; transition: none; }\n" /* (AppKit's item: 48 pt high, at least 55 wide, 6 pt beside its label) */
         "box.cr-segmented > button { padding-left: 2px; padding-right: 2px; }\n"
         "button.cr-circular { padding: 0; min-width: 0; min-height: 0; border-radius: 9999px; border: none; box-shadow: none;"
         " background-image: none; background-color: alpha(currentColor, 0.12); }\n"

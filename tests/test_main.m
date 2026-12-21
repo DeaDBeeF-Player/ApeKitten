@@ -122,6 +122,7 @@ extern void run_url_session_tests(void);
 extern void run_metal_tests(void);
 extern void run_menu_title_tests(void);
 extern void run_menu_shortcuts_tests(void);
+extern void run_toolbarmetrics_tests(void);
 extern void run_edit_action_tests(void);
 extern void run_dealloc_order_tests(void);
 extern void run_sigterm_tests(void);
@@ -250,6 +251,7 @@ static const TestSuite g_suites[] = {
     { "initialfocus", 0, run_initial_focus_tests },
     { "toolbartoggle", 0, run_toolbar_toggle_tests },
     { "toolbarselect", 0, run_toolbar_select_tests },
+    { "toolbarmetrics", 0, run_toolbarmetrics_tests },
     { "escapekey", 0, run_escape_key_tests },
     { "panels", 0, run_panels_tests },
     { "selectionloop", 0, run_selection_loop_tests },

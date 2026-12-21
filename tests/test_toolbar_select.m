@@ -161,7 +161,7 @@ static void picture_middle(GtkWidget *item, int *x, int *y) {
     if (icon && _cr_gtk_test_bounds(icon, box, &ix, &iy, &iw, &ih) && _cr_gtk_test_bounds(box, box, &bx, &by, &bw, &bh)) {
         _cr_gtk_test_size(item, &w, &h);
         *x = (int)((w - bw) / 2 + ix + iw / 2);
-        *y = (int)((h - bh) / 2 + iy + ih / 2);
+        *y = (int)(iy + ih / 2); /* (the box is at the top of the item: the picture is flush with it) */
     }
     if (getenv("APEKITTEN_TOOLBAR_DEBUG")) {
         fprintf(stderr, "  (item %dx%d, box %gx%g, picture %g,%g %gx%g -> %d,%d)\n", w, h, bw, bh, ix, iy, iw, ih, *x, *y);

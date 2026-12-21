@@ -124,9 +124,10 @@ enum { kToolbarMargin = 6, kToolbarSpacing = 6, kToolbarVPad = 4, kToolbarMinHei
     }
 }
 
-/* The space after a slot: none between two items that have a picture over a label (the preferences style) */
+/* The space after a slot: 1 pt between two items that have a picture over a label (the preferences style; measured
+   on macOS: the items are 48 pt high and 1 pt apart) */
 static int _cr_toolbar_gap(_CRToolbarSlot *a, _CRToolbarSlot *b) {
-    if (a && b && a->view && b->view && a->withPicture && b->withPicture) return 0;
+    if (a && b && a->view && b->view && a->withPicture && b->withPicture) return 1;
     return kToolbarSpacing;
 }
 

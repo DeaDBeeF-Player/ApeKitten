@@ -662,6 +662,13 @@ void _crb_window_set_chrome(CRWindowPeer peer, NSMenu *menu, NSToolbar *toolbar,
         [w->root->children addObject:w->toolbar];
         _crb_view_set_visible([bar _peer], toolbar.visible);
     }
+    _crb_window_set_content(peer, content);
+}
+
+/* Replaces only the content: the menu bar and the toolbar stay as they are (they are not made again, so a program
+   which swaps its content view, like a preferences window with its tabs, does not make them flash) */
+void _crb_window_set_content(CRWindowPeer peer, CRViewPeer content) {
+    _CRWin32Window *w = _cr_peer(peer);
     _CRWin32View *view = _cr_win32_view(content);
     if (w->content && w->content != view && w->content->parent == w->root) {
         _crb_view_remove_from_parent((__bridge CRViewPeer)w->content);
