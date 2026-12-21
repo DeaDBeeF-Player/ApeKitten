@@ -20,6 +20,8 @@
 /* The implementation of NSTableView is in two files: the row machinery is a category in _CRTableRows.m */
 #pragma clang diagnostic ignored "-Wincomplete-implementation"
 
+static NSEventModifierFlags g_defaultToggleSelectionModifierMask = NSEventModifierFlagCommand;
+
 NSString *const NSTableViewSelectionDidChangeNotification = @"NSTableViewSelectionDidChangeNotification";
 NSString *const NSTableViewColumnDidResizeNotification = @"NSTableViewColumnDidResizeNotification";
 NSString *const NSTableViewColumnDidMoveNotification = @"NSTableViewColumnDidMoveNotification";
@@ -253,8 +255,17 @@ static void _cr_tell_background_style(NSView *view, NSBackgroundStyle style) {
         _allowsColumnResizing = YES;
         _intercellSpacing = NSMakeSize(17.0, 0.0);
         _columnAutoresizingStyle = NSTableViewLastColumnOnlyAutoresizingStyle;
+        _toggleSelectionModifierMask = g_defaultToggleSelectionModifierMask;
     }
     return self;
+}
+
++ (NSEventModifierFlags)defaultToggleSelectionModifierMask {
+    return g_defaultToggleSelectionModifierMask;
+}
+
++ (void)setDefaultToggleSelectionModifierMask:(NSEventModifierFlags)mask {
+    g_defaultToggleSelectionModifierMask = mask;
 }
 
 /* A table in a scroll view which already has a size keeps its columns as they are while they leave room in it */

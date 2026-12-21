@@ -507,6 +507,7 @@ static void test_menu_key_equivalent(void) {
     NSMenuItem *top = [[NSMenuItem alloc] initWithTitle:@"File" action:NULL keyEquivalent:@""];
     NSMenu *file = [[NSMenu alloc] initWithTitle:@"File"];
     NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@"Do" action:@selector(perform:) keyEquivalent:@"k"];
+    item.keyEquivalentModifierMask = NSEventModifierFlagControl;
     item.target = target;
     [file addItem:item];
     top.submenu = file;

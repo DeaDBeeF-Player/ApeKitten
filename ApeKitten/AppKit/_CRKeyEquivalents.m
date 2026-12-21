@@ -35,8 +35,8 @@ void _CRMenuItemPerform(NSMenuItem *item, NSView *contextView) {
     }
 }
 
-/* Key equivalents: Command is the Control key here (as on other Linux programs), Option is Alt, and the Control
-   key of the Mac, which has no Linux counterpart, is Super. */
+/* Key equivalents are matched literally against the keys held: Control is the Ctrl key, Option is Alt, Command is
+   the Super (Windows) key. A program that wants Ctrl+W on these systems gives its item the Control mask. */
 BOOL _CRMenuItemKey(NSMenuItem *item, CRKey *outKey, NSEventModifierFlags *outFlags) {
     NSString *k = item.keyEquivalent;
     if (k.length == 0) return NO;
@@ -67,11 +67,8 @@ BOOL _CRMenuItemKey(NSMenuItem *item, CRKey *outKey, NSEventModifierFlags *outFl
             break;
     }
     if (!key) return NO;
-    NSEventModifierFlags flags = 0;
-    if (m & NSEventModifierFlagCommand) flags |= NSEventModifierFlagControl;
-    if (m & NSEventModifierFlagOption) flags |= NSEventModifierFlagOption;
-    if (m & NSEventModifierFlagShift) flags |= NSEventModifierFlagShift;
-    if (m & NSEventModifierFlagControl) flags |= NSEventModifierFlagCommand;
+    NSEventModifierFlags flags = m & (NSEventModifierFlagControl | NSEventModifierFlagOption |
+                                      NSEventModifierFlagShift | NSEventModifierFlagCommand);
     *outKey = key;
     *outFlags = flags;
     return YES;
@@ -231,7 +228,7 @@ static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, CRViewPeer 
         return YES;
     }
     if (flags & (NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagCommand)) {
-        /* Key equivalents of the main menu (Command is Control here). The editing keys stay with a text field or
+        /* Key equivalents of the main menu (matched literally). The editing keys stay with a text field or
            text view that has the focus: they do their own cut, copy, paste, select all and undo. */
         BOOL editing = _crb_focus_is_editing_text(focus);
         CRKey lower = _crb_key_to_lower(key);

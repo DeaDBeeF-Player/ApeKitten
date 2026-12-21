@@ -107,6 +107,7 @@ static void test_plain_letters_do_not_run_items_while_typing(void) {
     NSMenuItem *root = [[NSMenuItem alloc] initWithTitle:@"Test" action:NULL keyEquivalent:@""];
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Test"];
     NSMenuItem *defaultItem = [menu addItemWithTitle:@"Default" action:@selector(fire:) keyEquivalent:@"j"];
+    defaultItem.keyEquivalentModifierMask = NSEventModifierFlagControl;
     defaultItem.target = target;
     NSMenuItem *bareItem = [menu addItemWithTitle:@"Bare" action:@selector(fire:) keyEquivalent:@"z"];
     bareItem.keyEquivalentModifierMask = 0;
@@ -187,6 +188,7 @@ static void test_plain_key_items_stay_out_of_text_inputs(void) {
     del.keyEquivalentModifierMask = 0;
     del.target = target;
     NSMenuItem *copyItem = [menu addItemWithTitle:@"Copy Item" action:@selector(fire:) keyEquivalent:@"k"];
+    copyItem.keyEquivalentModifierMask = NSEventModifierFlagControl;
     copyItem.target = target;
     root.submenu = menu;
     [mainMenu addItem:root];

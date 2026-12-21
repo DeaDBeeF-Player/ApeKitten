@@ -89,7 +89,7 @@ extern BOOL _CRWindowSendMouseDown(NSWindow *window, unsigned button, int nPress
 /* --- Menus and buttons --- */
 
 /* The key of an item's key equivalent and the modifier keys to hold for it, as NSEvent.modifierFlags reports them
-   (Command of the item is the Control key here, its Control is the Super key). NO if it has none. */
+   (literally: Control is the Ctrl key, Command is the Super/Windows key). NO if it has none. */
 extern BOOL _CRMenuItemKey(NSMenuItem *item, CRKey *outKey, NSEventModifierFlags *outFlags);
 /* A key press: performs the main menu item that has that key equivalent. NO if there is none or it is not available. */
 extern BOOL _CRPerformMenuKeyEquivalent(CRKey key, NSEventModifierFlags flags);

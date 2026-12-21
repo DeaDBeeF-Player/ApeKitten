@@ -41,7 +41,7 @@ static int _crMenuRefreshDepth = 0;
         _enabled = YES;
         _title = @"";
         _keyEquivalent = @"";
-        /* AppKit's default: an item with a key equivalent is Command+key (Control here, see _CRMenuItemKey); a
+        /* AppKit's default: an item with a key equivalent is Command+key (the Super key here, see _CRMenuItemKey); a
            program that wants the bare key sets the mask to 0 */
         _keyEquivalentModifierMask = NSEventModifierFlagCommand;
     }

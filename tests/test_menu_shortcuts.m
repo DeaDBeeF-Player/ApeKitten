@@ -6,7 +6,8 @@
 /*
  * The function key constants (NSF1FunctionKey ... NSF35FunctionKey) have the values of AppKit's NSEvent.h; no two items
  * of a main menu like the one of a program with a Mac style menu share a key and modifiers once the keys have been
- * mapped to what this library shows (Command is Ctrl, Control is Super, Option is Alt); and an item with the key F9 or
+ * mapped by the program to the keys of its platform (Command to Control, as the program does off Apple; this library
+ * matches and shows the modifiers literally: Control is Ctrl, Command is Super/Win, Option is Alt); and an item with the key F9 or
  * F11 shows "F9" or "F11" in its shortcut text. GTK 3, GTK 4 and Windows. Suite "menushortcuts" (GTK, --suite=menushortcuts)
  * and "menu_shortcuts" (Windows).
  */
@@ -67,7 +68,10 @@ typedef struct {
     NSEventModifierFlags mask;
 } MenuKey;
 
-#define CMD NSEventModifierFlagCommand
+/* CMD is what the program's `addMenuItem` uses for the Mac's Command key off Apple (DdbCommandModifierFlag in
+   plugins/cocoaui/Utility/PlatformModifiers.h): the Control key. ApeKitten matches key equivalents literally. */
+#define CMD NSEventModifierFlagControl
+#define SUP NSEventModifierFlagCommand
 #define OPT NSEventModifierFlagOption
 #define SHF NSEventModifierFlagShift
 #define CTL NSEventModifierFlagControl
@@ -163,10 +167,10 @@ static void test_main_menu_has_no_two_items_with_the_same_key(void) {
         ASSERT_TRUE(_CRMenuItemKey(item, &k, &f));
     }
 
-    /* the check does find a collision: Control+Command (Mac) becomes Super+Ctrl, Command alone stays Ctrl */
+    /* the check does find a collision: the keys are literal, Ctrl+W and Super+W are two keys */
     NSMutableArray<NSMenuItem *> *two = [NSMutableArray array];
     [two addObject:make_item("One", 'w', CMD, target)];
-    [two addObject:make_item("Two", 'w', CTL | CMD, target)];
+    [two addObject:make_item("Two", 'w', SUP, target)];
     first_collision(two, &a, &b);
     ASSERT_EQ(a, -1);
     [two addObject:make_item("Three", 'W', CMD | SHF, target)]; /* an upper case letter is Shift */
@@ -232,6 +236,80 @@ static void test_literal_function_key_equivalents_map_to_function_keys(void) {
         ASSERT_EQ(k, cases[i].expected);
         ASSERT_EQ(f, 0);
     }
+}
+
+/* --- The keys are matched literally (no Command/Control swap in the library) --- */
+
+@interface MenuKeyCounter : NSObject
+@property (nonatomic, assign) int control, command, bare;
+- (void)controlAction:(id)sender;
+- (void)commandAction:(id)sender;
+- (void)bareAction:(id)sender;
+@end
+@implementation MenuKeyCounter
+- (void)controlAction:(id)sender { (void)sender; _control++; }
+- (void)commandAction:(id)sender { (void)sender; _command++; }
+- (void)bareAction:(id)sender { (void)sender; _bare++; }
+@end
+
+/* An item with the Control mask runs on Ctrl+W and not on Super+W; an item with the Command mask runs on Super (Windows)
+   +E and not on Ctrl+E; an item that only has the key (the default mask is Command) is Super too */
+static void test_menu_keys_are_matched_literally(void) {
+    [NSApplication sharedApplication];
+    MenuKeyCounter *target = [MenuKeyCounter new];
+    NSMenu *main = [[NSMenu alloc] initWithTitle:@"MainMenu"];
+    NSMenuItem *top = [[NSMenuItem alloc] initWithTitle:@"Test" action:NULL keyEquivalent:@""];
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Test"];
+    NSMenuItem *ctrlItem = [menu addItemWithTitle:@"Close" action:@selector(controlAction:) keyEquivalent:@"w"];
+    ctrlItem.keyEquivalentModifierMask = NSEventModifierFlagControl;
+    ctrlItem.target = target;
+    NSMenuItem *superItem = [menu addItemWithTitle:@"Edit" action:@selector(commandAction:) keyEquivalent:@"e"];
+    superItem.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+    superItem.target = target;
+    NSMenuItem *defaultItem = [menu addItemWithTitle:@"Default" action:@selector(bareAction:) keyEquivalent:@"d"];
+    defaultItem.target = target;
+    top.submenu = menu;
+    [main addItem:top];
+    NSMenu *previous = NSApp.mainMenu;
+    NSApp.mainMenu = main;
+
+    ASSERT_TRUE(!_CRPerformMenuKeyEquivalent('w', NSEventModifierFlagCommand)); /* Super+W: not the Control item */
+    ASSERT_EQ(target.control, 0);
+    ASSERT_TRUE(_CRPerformMenuKeyEquivalent('w', NSEventModifierFlagControl));
+    ASSERT_EQ(target.control, 1);
+    ASSERT_TRUE(!_CRPerformMenuKeyEquivalent('w', NSEventModifierFlagControl | NSEventModifierFlagCommand));
+    ASSERT_EQ(target.control, 1);
+
+    ASSERT_TRUE(!_CRPerformMenuKeyEquivalent('e', NSEventModifierFlagControl)); /* Ctrl+E: not the Command item */
+    ASSERT_EQ(target.command, 0);
+    ASSERT_TRUE(_CRPerformMenuKeyEquivalent('e', NSEventModifierFlagCommand));
+    ASSERT_EQ(target.command, 1);
+
+    ASSERT_TRUE(!_CRPerformMenuKeyEquivalent('d', NSEventModifierFlagControl));
+    ASSERT_TRUE(_CRPerformMenuKeyEquivalent('d', NSEventModifierFlagCommand));
+    ASSERT_EQ(target.bare, 1);
+
+    /* what the library reports for the masks */
+    CRKey k; NSEventModifierFlags f;
+    ASSERT_TRUE(_CRMenuItemKey(ctrlItem, &k, &f));
+    ASSERT_EQ(f, NSEventModifierFlagControl);
+    ASSERT_TRUE(_CRMenuItemKey(superItem, &k, &f));
+    ASSERT_EQ(f, NSEventModifierFlagCommand);
+    NSApp.mainMenu = previous;
+}
+
+/* The table toggles a row with Command, as AppKit does, unless the program set another key (the program configures,
+   the library does not map) */
+static void test_table_toggle_key_is_command_unless_set(void) {
+    [NSApplication sharedApplication];
+    ASSERT_EQ([NSTableView defaultToggleSelectionModifierMask], NSEventModifierFlagCommand);
+    NSTableView *table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    ASSERT_EQ(table.toggleSelectionModifierMask, NSEventModifierFlagCommand);
+    [NSTableView setDefaultToggleSelectionModifierMask:NSEventModifierFlagControl];
+    NSTableView *other = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    ASSERT_EQ(other.toggleSelectionModifierMask, NSEventModifierFlagControl);
+    ASSERT_EQ(table.toggleSelectionModifierMask, NSEventModifierFlagCommand); /* a table made earlier keeps its own */
+    [NSTableView setDefaultToggleSelectionModifierMask:NSEventModifierFlagCommand];
 }
 
 /* --- A main menu without an application menu (Linux, Windows) --- */
@@ -385,7 +463,7 @@ static void test_quit_and_preferences_keys_are_unique(void) {
     NSMenuItem *quitItem = find_item(main, @"Quit DeaDBeeF", NULL);
     ASSERT_TRUE(_CRMenuItemKey(quitItem, &k, &f));
     ASSERT_EQ(k, 'q');
-    ASSERT_EQ(f, CTL); /* Command is shown as Ctrl */
+    ASSERT_EQ(f, CTL); /* (the program gave it the Control mask) */
 }
 
 /* --- The shortcut text of the backend --- */
@@ -474,6 +552,40 @@ static void test_moved_items_show_their_shortcuts_in_the_menu_bar(void) {
     [window close];
 }
 
+/* The text of the shortcut is literal: Control is Ctrl+, Command is Win+ */
+static void test_control_and_command_items_show_ctrl_and_win(void) {
+    id target = [MenuShortcutsTarget new];
+    NSMenu *previous = NSApp.mainMenu;
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200)
+                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    [window makeKeyAndOrderFront:nil];
+    _CRPlatformPumpMainLoop(50);
+    HWND hwnd = _cr_win32_window_hwnd(window);
+    NSMenu *main = [[NSMenu alloc] initWithTitle:@"MainMenu"];
+    NSMenuItem *top = [[NSMenuItem alloc] initWithTitle:@"Test" action:NULL keyEquivalent:@""];
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Test"];
+    [menu addItem:make_item("Close", 'w', CTL, target)];
+    [menu addItem:make_item("Reload", 'r', SUP, target)];
+    [menu addItem:make_item("Both", 'b', CTL | SUP | SHF, target)];
+    top.submenu = menu;
+    [main addItem:top];
+    NSApp.mainMenu = main;
+    _crb_window_set_menu([window _windowPeer], main);
+    _CRPlatformPumpMainLoop(50);
+    HMENU bar = GetMenu(hwnd);
+    ASSERT_TRUE(bar != NULL);
+    HMENU sub = GetSubMenu(bar, 0);
+    ASSERT_TRUE(sub != NULL);
+    ASSERT_TRUE([menu_item_text(sub, 0) isEqualToString:@"Close\tCtrl+W"]);
+    ASSERT_TRUE([menu_item_text(sub, 1) isEqualToString:@"Reload\tWin+R"]);
+    ASSERT_TRUE([menu_item_text(sub, 2) isEqualToString:@"Both\tWin+Ctrl+Shift+B"]);
+    NSApp.mainMenu = previous;
+    _crb_window_set_menu([window _windowPeer], nil);
+    [window close];
+}
+
 void run_menu_shortcuts_tests(void) {
     RUN_TEST(test_function_key_constants_have_appkit_values);
     RUN_TEST(test_main_menu_has_no_two_items_with_the_same_key);
@@ -484,6 +596,9 @@ void run_menu_shortcuts_tests(void) {
     RUN_TEST(test_function_key_items_show_their_names);
     RUN_TEST(test_moved_items_show_their_shortcuts_in_the_menu_bar);
     RUN_TEST(test_format_c_makes_the_function_key_character);
+    RUN_TEST(test_menu_keys_are_matched_literally);
+    RUN_TEST(test_table_toggle_key_is_command_unless_set);
+    RUN_TEST(test_control_and_command_items_show_ctrl_and_win);
 }
 
 #else /* GTK */
@@ -617,13 +732,63 @@ static void test_moved_items_show_their_shortcuts_in_the_menu_bar(void) {
 #endif
     ASSERT_TRUE(quit != NULL);
     ASSERT_TRUE(prefs != NULL);
-    /* Command is Ctrl: "<Control>q" or "<Primary>q" and the comma key, whichever way the toolkit writes them */
+    /* the program's Command is Ctrl here: "<Control>q" or "<Primary>q" and the comma key, whichever way the toolkit writes them */
     ASSERT_TRUE(strstr(quit, "Control") || strstr(quit, "Primary"));
     ASSERT_TRUE(quit[strlen(quit) - 1] == 'q');
     ASSERT_TRUE(strstr(prefs, "Control") || strstr(prefs, "Primary"));
     ASSERT_TRUE(strstr(prefs, "comma") || prefs[strlen(prefs) - 1] == ',');
     g_free(quit);
     g_free(prefs);
+    g_object_unref(bar);
+#if CR_GTK == 3
+    gtk_widget_destroy(host);
+#else
+    gtk_window_destroy(GTK_WINDOW(host));
+#endif
+}
+
+/* The accelerator shown is literal: Control is Ctrl, Command is Super (the Windows key), both together are both */
+static void test_control_and_command_items_show_ctrl_and_super(void) {
+    [NSApplication sharedApplication];
+    id target = [MenuShortcutsTarget new];
+    NSMenu *main = [[NSMenu alloc] initWithTitle:@"MainMenu"];
+    NSMenuItem *top = [[NSMenuItem alloc] initWithTitle:@"Test" action:NULL keyEquivalent:@""];
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Test"];
+    [menu addItem:make_item("Close", 'w', CTL, target)];
+    [menu addItem:make_item("Reload", 'r', SUP, target)];
+    [menu addItem:make_item("Both", 'b', CTL | SUP, target)];
+    top.submenu = menu;
+    [main addItem:top];
+#if CR_GTK == 3
+    GtkWidget *host = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+#else
+    GtkWidget *host = gtk_window_new();
+#endif
+    GtkWidget *bar = _CRMenuCreateMenuBarWidget(main, host);
+    ASSERT_TRUE(bar != NULL);
+    g_object_ref_sink(bar);
+#if CR_GTK == 3
+    char *close = shell_accel(bar, "Close");
+    char *reload = shell_accel(bar, "Reload");
+    char *both = shell_accel(bar, "Both");
+#else
+    GMenuModel *model = NULL;
+    g_object_get(bar, "menu-model", &model, NULL);
+    ASSERT_TRUE(model != NULL);
+    char *close = model_accel(model, "Close");
+    char *reload = model_accel(model, "Reload");
+    char *both = model_accel(model, "Both");
+    g_object_unref(model);
+#endif
+    ASSERT_TRUE(close && reload && both);
+    ASSERT_TRUE((strstr(close, "Control") || strstr(close, "Primary")) && !strstr(close, "Super"));
+    ASSERT_TRUE(close[strlen(close) - 1] == 'w');
+    ASSERT_TRUE(strstr(reload, "Super") && !strstr(reload, "Control") && !strstr(reload, "Primary"));
+    ASSERT_TRUE(reload[strlen(reload) - 1] == 'r');
+    ASSERT_TRUE(strstr(both, "Super") && (strstr(both, "Control") || strstr(both, "Primary")));
+    g_free(close);
+    g_free(reload);
+    g_free(both);
     g_object_unref(bar);
 #if CR_GTK == 3
     gtk_widget_destroy(host);
@@ -642,6 +807,9 @@ void run_menu_shortcuts_tests(void) {
     RUN_TEST(test_function_key_items_show_their_names);
     RUN_TEST(test_moved_items_show_their_shortcuts_in_the_menu_bar);
     RUN_TEST(test_format_c_makes_the_function_key_character);
+    RUN_TEST(test_menu_keys_are_matched_literally);
+    RUN_TEST(test_table_toggle_key_is_command_unless_set);
+    RUN_TEST(test_control_and_command_items_show_ctrl_and_super);
 }
 
 #endif

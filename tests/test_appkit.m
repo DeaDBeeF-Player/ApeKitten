@@ -2619,7 +2619,7 @@ static void test_context_menu_state_validation_and_return_after_action(void) {
     off.target = target;
     [menu addItem:[NSMenuItem separatorItem]];
     NSMenuItem *on = [menu addItemWithTitle:@"On" action:@selector(onAction:) keyEquivalent:@"k"];
-    on.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+    on.keyEquivalentModifierMask = NSEventModifierFlagControl;
     on.target = target;
     on.state = NSControlStateValueOn;
     /* the separator is not an action: the second item is "cr.item1" */
@@ -3785,10 +3785,10 @@ static void test_window_key_equivalents_and_default_buttons(void) {
     NSMenuItem *root = [[NSMenuItem alloc] initWithTitle:@"Test" action:NULL keyEquivalent:@""];
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Test"];
     NSMenuItem *go = [menu addItemWithTitle:@"Go" action:@selector(go:) keyEquivalent:@"i"];
-    go.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+    go.keyEquivalentModifierMask = NSEventModifierFlagControl;
     go.target = target;
     NSMenuItem *copy = [menu addItemWithTitle:@"Copy" action:@selector(go:) keyEquivalent:@"c"];
-    copy.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+    copy.keyEquivalentModifierMask = NSEventModifierFlagControl;
     copy.target = target;
     root.submenu = menu;
     [mainMenu addItem:root];

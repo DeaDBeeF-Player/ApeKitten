@@ -372,6 +372,23 @@ static void test_modifier_clicks_select_rows_and_do_not_edit(void) {
     ASSERT_EQ(k.table.selectedRowIndexes.count, 2);
     ASSERT_TRUE(![k.table isRowSelected:1]);
     ASSERT_EQ(k.table.editedRow, -1);
+    /* Ctrl is not the toggle key of the library (the program maps keys, the library does not): it selects the row alone */
+    click_cell(k, 0, 1, NSEventModifierFlagControl);
+    ASSERT_EQ(k.table.selectedRowIndexes.count, 1);
+    ASSERT_TRUE([k.table isRowSelected:1]);
+    /* ... unless the program made it the toggle key of the table */
+    click_cell(k, 0, 0, NSEventModifierFlagShift);
+    ASSERT_EQ(k.table.selectedRowIndexes.count, 2);
+    k.table.toggleSelectionModifierMask = NSEventModifierFlagControl;
+    click_cell(k, 0, 1, NSEventModifierFlagControl);
+    ASSERT_EQ(k.table.selectedRowIndexes.count, 1);
+    ASSERT_TRUE(![k.table isRowSelected:1]);
+    click_cell(k, 0, 2, NSEventModifierFlagCommand); /* Command is then a plain click */
+    ASSERT_EQ(k.table.selectedRowIndexes.count, 1);
+    ASSERT_TRUE([k.table isRowSelected:2]);
+    k.table.toggleSelectionModifierMask = NSEventModifierFlagCommand;
+    click_cell(k, 0, 0, 0); /* (not on the selected row 2: the second click on a row edits) */
+    ASSERT_EQ(k.table.editedRow, -1);
     click_cell(k, 0, 2, 0); /* a plain click makes it the only one */
     ASSERT_EQ(k.table.selectedRowIndexes.count, 1);
     ASSERT_EQ(k.table.selectedRow, 2);

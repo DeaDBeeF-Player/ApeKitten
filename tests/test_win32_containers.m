@@ -111,11 +111,14 @@ static NSMenu *test_menu(CRMenuTarget *target) {
     [bar addItem:root];
     NSMenuItem *plain = [menu addItemWithTitle:@"Run & stop" action:@selector(plain:) keyEquivalent:@"g"];
     plain.target = target;
+    plain.keyEquivalentModifierMask = NSEventModifierFlagControl; /* (the default, Command, is the Windows key) */
     [menu addItem:[NSMenuItem separatorItem]];
     NSMenuItem *check = [menu addItemWithTitle:@"Checked" action:@selector(check:) keyEquivalent:@"K"];
     check.target = target;
+    check.keyEquivalentModifierMask = NSEventModifierFlagControl;
     NSMenuItem *never = [menu addItemWithTitle:@"Never" action:@selector(never:) keyEquivalent:@"j"];
     never.target = target;
+    never.keyEquivalentModifierMask = NSEventModifierFlagControl;
     return bar;
 }
 
@@ -432,7 +435,7 @@ static void test_table_selection(void) {
     hold(0);
     ASSERT_EQ(table.selectedRowIndexes.count, 3);
     at = row_middle(table, 2);
-    hold(VK_CONTROL);
+    hold(VK_LWIN); /* Command (the Windows key) toggles, as in AppKit; the library does not map Ctrl */
     click_at(hwnd, at.x, at.y);
     hold(0);
     ASSERT_EQ(table.selectedRowIndexes.count, 2);

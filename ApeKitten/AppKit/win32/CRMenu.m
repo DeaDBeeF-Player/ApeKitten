@@ -6,7 +6,7 @@
 /*
  * Menus on Windows (backend/_crb_menu.h): HMENUs built from the model (_CRMenus.h), as a window's menu bar or as a
  * context menu. A popup is filled again each time it opens, so that validation, check marks and titles follow what the
- * targets say then. The keys of the items are handled by the shared code (Command is Control); a menu only names them.
+ * targets say then. The keys of the items are handled by the shared code (matched literally: Control is Ctrl, Command is the Windows key); a menu only names them.
  */
 #ifdef _WIN32
 

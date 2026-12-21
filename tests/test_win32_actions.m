@@ -169,6 +169,7 @@ static NSMenu *menu_with(NSString *equivalent, id target) {
     NSMenuItem *top = [[NSMenuItem alloc] initWithTitle:@"File" action:NULL keyEquivalent:@""];
     NSMenu *file = [[NSMenu alloc] initWithTitle:@"File"];
     NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@"Do" action:@selector(perform:) keyEquivalent:equivalent];
+    item.keyEquivalentModifierMask = NSEventModifierFlagControl; /* (the default, Command, is the Windows key) */
     item.target = target;
     [file addItem:item];
     top.submenu = file;

@@ -507,12 +507,12 @@ static NSString *_cr_cell_value_string(id val) {
     [self setNeedsDisplay:YES];
 }
 
-/* What a click on a row selects, with shift (from the anchor) and command or control (toggle) as AppKit does it */
+/* What a click on a row selects, with shift (from the anchor) and the toggle modifier (Command, see toggleSelectionModifierMask) as AppKit does it */
 - (void)_userSelectRowsForClick:(NSInteger)row modifiers:(NSEventModifierFlags)modifiers {
     NSMutableIndexSet *proposed = [NSMutableIndexSet indexSet];
     BOOL multiple = self.allowsMultipleSelection;
     NSInteger anchor = [self _anchorRowValue];
-    BOOL toggle = (modifiers & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) != 0;
+    BOOL toggle = (modifiers & self.toggleSelectionModifierMask) != 0;
     BOOL selected = [self _modelRowSelected:row];
     if (multiple && (modifiers & NSEventModifierFlagShift) && anchor >= 0) {
         NSInteger lo = MIN(anchor, row), hi = MAX(anchor, row);
@@ -769,7 +769,7 @@ static NSString *_cr_cell_value_string(id val) {
     NSEventModifierFlags modifiers = event.modifierFlags;
     if ([self _mouseDownHandledOnRow:row point:point event:event]) return;
     BOOL group = [self _modelRowIsGroup:row];
-    BOOL plain = (modifiers & (NSEventModifierFlagShift | NSEventModifierFlagCommand | NSEventModifierFlagControl)) == 0;
+    BOOL plain = (modifiers & (NSEventModifierFlagShift | self.toggleSelectionModifierMask)) == 0;
     BOOL canDrag = [self _modelRowCanDragOnPress:row] && !group;
     if (!group) {
         if (plain && [self _modelRowSelected:row] && [self _modelNumberOfSelected] > 1 && canDrag) {
@@ -1020,7 +1020,7 @@ static NSString *_cr_cell_value_string(id val) {
         default:
             break;
     }
-    if ((modifiers & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) && (key == 'a' || key == 'A')) {
+    if ((modifiers & self.toggleSelectionModifierMask) && (key == 'a' || key == 'A')) {
         [self selectAll:nil];
         return;
     }

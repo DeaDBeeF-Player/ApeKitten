@@ -473,6 +473,7 @@ static void test_plain_key_items_stay_out_of_text_inputs(void) {
         item.target = target;
     }
     NSMenuItem *command = [menu addItemWithTitle:@"K" action:@selector(perform:) keyEquivalent:@"k"];
+    command.keyEquivalentModifierMask = NSEventModifierFlagControl;
     command.target = target;
     top.submenu = menu;
     [main addItem:top];

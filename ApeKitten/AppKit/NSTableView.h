@@ -108,6 +108,12 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
 @property (nonatomic, weak) id<NSTableViewDelegate> delegate;
 @property (nullable, nonatomic, assign) SEL doubleAction;
 @property (nonatomic, assign) BOOL allowsMultipleSelection;
+/** Not AppKit API. The modifier key that toggles a row on a click (and selects all with the A key when no menu item
+    does). Command, as in AppKit; the keys are never mapped by ApeKitten, so a program for a system where another key
+    is customary (Control) sets it, once for all tables with +setDefaultToggleSelectionModifierMask: or per table. */
+@property (nonatomic, assign) NSEventModifierFlags toggleSelectionModifierMask;
++ (NSEventModifierFlags)defaultToggleSelectionModifierMask; /**< the initial value of new tables */
++ (void)setDefaultToggleSelectionModifierMask:(NSEventModifierFlags)mask;
 @property (nonatomic, assign) BOOL allowsColumnReordering;
 @property (nonatomic, assign) BOOL allowsColumnResizing;
 @property (nonatomic, assign) BOOL allowsColumnSelection;
