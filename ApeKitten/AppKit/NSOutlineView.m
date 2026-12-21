@@ -914,7 +914,18 @@ static int _cr_compare_rows(const void *a, const void *b) {
     } else {
         y = vertical + [_model height];
     }
-    NSRectFill(NSMakeRect(0, y - 1.0, self.bounds.size.width, 2.0));
+    /* As AppKit (measured, 2x): a ring (8 pt outside, a 2 pt stroke) 3 pt left of the cells' margin, indented by the level
+       of the drop, and a 2 pt line from the ring to the right margin, square at its end. Both are centred on the gap. */
+    CGFloat left, right, margin;
+    [self _getMarginsLeft:&left right:&right vertical:&margin];
+    NSInteger level = parent->parent ? [self _visualLevelOfNode:parent] + 1 : 0;
+    CGFloat indent = _indentationPerLevel > 0.0 ? _indentationPerLevel : 16.0;
+    CGFloat ringX = left - 3.0 + (CGFloat)level * indent;
+    NSBezierPath *ring = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(ringX + 1.0, y - 3.0, 6.0, 6.0)];
+    ring.lineWidth = 2.0;
+    [ring stroke];
+    CGFloat lineLeft = ringX + 8.0;
+    NSRectFill(NSMakeRect(lineLeft, y - 1.0, MAX(self.bounds.size.width - right - lineLeft, 0.0), 2.0));
 }
 
 @end

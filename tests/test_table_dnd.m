@@ -14,6 +14,7 @@
  */
 #import <Cocoa/Cocoa.h>
 #import "test_harness.h"
+#import "render_view.h"
 #ifdef _WIN32
 #import "../ApeKitten/AppKit/win32/_cr_drag_ole.h"
 extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
@@ -709,6 +710,72 @@ static void test_outline_drop_target_from_pointer_position(void) {
     ASSERT_TRUE(!any_feedback(ov));
 }
 
+static unsigned drop_accent_rgb(void) {
+    CGFloat r, g, b, a;
+    [NSColor.selectedContentBackgroundColor getRed:&r green:&g blue:&b alpha:&a];
+    return ((unsigned)lround(r * 255) << 16) | ((unsigned)lround(g * 255) << 8) | (unsigned)lround(b * 255);
+}
+
+/* The row of pixels the line of the drop mark is in (the first of its two), looked for at x; -1: none */
+static int drop_line_row(CRRender render, int x, int fromY, int toY, unsigned accent) {
+    for (int y = fromY; y <= toY; y++) {
+        if (render_colour_distance(render_pixel(render, x, y), accent) < 30 &&
+            render_colour_distance(render_pixel(render, x, y + 1), accent) < 30) return y;
+    }
+    return -1;
+}
+
+/* The first x of the pixels in row y which are of the accent colour */
+static int drop_first_accent_x(CRRender render, int y, unsigned accent) {
+    for (int x = 0; x < render.width; x++) {
+        if (render_colour_distance(render_pixel(render, x, y), accent) < 60) return x;
+    }
+    return -1;
+}
+
+/* N187i: the drop mark between the items of an outline is as AppKit draws it: a ring (8 pt, a 2 pt stroke) and a 2 pt
+   line from it to the right margin; the ring is further in for a deeper level */
+static void test_outline_drop_line_has_a_ring_at_its_start(void) {
+    render_prepare_colours();
+    DndOutlineDS *ds = [DndOutlineDS new];
+    NSOutlineView *ov = make_outline(ds, NSMakeRect(0, 0, 200, 220));
+    [ov registerForDraggedTypes:@[ NSPasteboardTypeString ]];
+    show_in_window(@[ ov ], 220);
+    pump(40);
+    unsigned accent = drop_accent_rgb();
+
+    [ov draggingUpdated:info_at(ov, table_point(ov, 2, 0.05))]; /* before a2, among the children of A: level 1 */
+    ASSERT_TRUE(row_has(ov, 2, "cr-drop-above"));
+    pump(10);
+    CRRender deep = render_view(ov);
+    int lineY = drop_line_row(deep, 120, (int)[ov rectOfRow:2].origin.y - 3, (int)[ov rectOfRow:2].origin.y + 3, accent);
+    ASSERT_TRUE(lineY >= 0);
+    ASSERT_TRUE(render_colour_distance(render_pixel(deep, 120, lineY - 1), accent) >= 30);  /* 2 pt: no more */
+    ASSERT_TRUE(render_colour_distance(render_pixel(deep, 120, lineY + 2), accent) >= 30);
+    int ringX = drop_first_accent_x(deep, lineY, accent);
+    ASSERT_TRUE(ringX >= 0);
+    ASSERT_TRUE(render_colour_distance(render_pixel(deep, ringX + 1, lineY), accent) < 60);   /* the ring's stroke */
+    ASSERT_TRUE(render_colour_distance(render_pixel(deep, ringX + 4, lineY), accent) >= 60);  /* the hole in the ring */
+    ASSERT_TRUE(render_colour_distance(render_pixel(deep, ringX + 7, lineY), accent) < 60);   /* its right stroke */
+    ASSERT_TRUE(render_colour_distance(render_pixel(deep, ringX + 12, lineY), accent) < 30);  /* the line goes on */
+    ASSERT_TRUE(render_colour_distance(render_pixel(deep, ringX + 40, lineY), accent) < 30);
+    /* the ring is not a part of the line: above and below it the row's pixels are not accent coloured at its end */
+    ASSERT_TRUE(render_colour_distance(render_pixel(deep, ringX + 1, lineY - 6), accent) >= 60);
+    render_free(deep);
+
+    [ov draggingUpdated:info_at(ov, table_point(ov, 6, 0.95))]; /* after the last row: the root, level 0 */
+    ASSERT_TRUE(row_has(ov, 6, "cr-drop-below"));
+    pump(10);
+    CRRender shallow = render_view(ov);
+    NSRect last = [ov rectOfRow:6];
+    lineY = drop_line_row(shallow, 120, (int)NSMaxY(last) - 3, (int)NSMaxY(last) + 3, accent);
+    ASSERT_TRUE(lineY >= 0);
+    int shallowX = drop_first_accent_x(shallow, lineY, accent);
+    ASSERT_TRUE(shallowX >= 0 && shallowX < ringX);
+    render_free(shallow);
+    [ov draggingExited:info_at(ov, NSMakePoint(5, 5))];
+}
+
 static void test_outline_retarget_accept_and_writers(void) {
     DndOutlineDS *ds = [DndOutlineDS new];
     ds.retarget = YES;
@@ -1066,6 +1133,7 @@ void run_table_dnd_tests(void) {
     RUN_TEST(test_table_drop_of_rows_from_another_table);
     RUN_TEST(test_table_drop_of_files_from_another_program);
     RUN_TEST(test_outline_drop_target_from_pointer_position);
+    RUN_TEST(test_outline_drop_line_has_a_ring_at_its_start);
     RUN_TEST(test_outline_retarget_accept_and_writers);
     RUN_TEST(test_outline_and_table_drop_each_other);
     RUN_TEST(test_outline_drag_of_a_class_of_its_own_reaches_the_pasteboard);

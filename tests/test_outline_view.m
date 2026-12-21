@@ -939,7 +939,13 @@ static void test_outline_source_list_is_drawn_as_on_macos(void) {
     unsigned background = render_pixel(selected, 2, middle);
     ASSERT_TRUE(render_colour_distance(render_pixel(selected, 9, middle), background) < 30);
     ASSERT_TRUE(render_colour_distance(render_pixel(selected, 11, middle), background) > 40);
-    ASSERT_TRUE(render_colour_distance(render_pixel(selected, 272, middle), background) > 40); /* (GTK3 draws it a pixel short) */
+    ASSERT_TRUE(render_colour_distance(render_pixel(selected, 272, middle), background) > 40);
+    /* (N187j: the last pixel column of the pill is 274, as the first is 10) */
+    int lastColumn = -1;
+    for (int x = 284; x > 200 && lastColumn < 0; x--) {
+        if (render_colour_distance(render_pixel(selected, x, middle), background) > 40) lastColumn = x;
+    }
+    ASSERT_EQ(lastColumn, 274);
     ASSERT_TRUE(render_colour_distance(render_pixel(selected, 276, middle), background) < 30);
     /* its corners are rounded: the pixel in the corner is background */
     ASSERT_TRUE(render_colour_distance(render_pixel(selected, 10, 29), background) < 30);
