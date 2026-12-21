@@ -257,6 +257,44 @@ static void test_keyed_archiver_roundtrip(void) {
     ASSERT_EQ(((const uint8_t *)decoded.rawTag.bytes)[3], 0xEF);
 }
 
+/* A class which names another class than the one it archived (a blob of data, decoded "as an array") */
+@interface TestWrongClassCoded : NSObject <NSSecureCoding>
+@property (nonatomic, strong) NSData *blob;
+@end
+
+@implementation TestWrongClassCoded
++ (BOOL)supportsSecureCoding { return YES; }
+- (void)encodeWithCoder:(NSCoder *)coder { [coder encodeObject:self.blob forKey:@"blob"]; }
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    self = [super init];
+    if (self) _blob = [coder decodeObjectOfClass:[NSArray class] forKey:@"blob"];
+    return self;
+}
+@end
+
+/* Only an unarchiver which requires secure coding checks the class: unarchiveObjectWithData: does not (the pasteboard
+   reads a program's class so), unarchivedObjectOfClass:fromData:error: does */
+static void test_keyed_archiver_secure_class_check(void) {
+    TestWrongClassCoded *c = [[TestWrongClassCoded alloc] init];
+    c.blob = [NSData dataWithBytes:"abc" length:3];
+    NSData *archived = [NSKeyedArchiver archivedDataWithRootObject:c requiringSecureCoding:NO error:nil];
+    ASSERT_TRUE(archived != nil);
+
+    TestWrongClassCoded *loose = [NSKeyedUnarchiver unarchiveObjectWithData:archived];
+    ASSERT_TRUE(loose != nil);
+    ASSERT_EQ(loose.blob.length, 3);
+
+    TestWrongClassCoded *strict = [NSKeyedUnarchiver unarchivedObjectOfClass:[TestWrongClassCoded class]
+                                                                    fromData:archived
+                                                                       error:nil];
+    ASSERT_TRUE(strict != nil);
+    ASSERT_TRUE(strict.blob == nil);
+
+    /* and the strict one does not leave the setting behind */
+    loose = [NSKeyedUnarchiver unarchiveObjectWithData:archived];
+    ASSERT_EQ(loose.blob.length, 3);
+}
+
 static void test_user_defaults_persistence(void) {
     NSString *suite = @"apekitten_test_suite_persist";
     NSUserDefaults *ud1 = [[NSUserDefaults alloc] initWithSuiteName:suite];
@@ -911,6 +949,7 @@ void run_foundation_tests(void) {
     RUN_TEST(test_sort_comparator_magnitude_and_stability);
     RUN_TEST(test_notifications_json_and_undo);
     RUN_TEST(test_keyed_archiver_roundtrip);
+    RUN_TEST(test_keyed_archiver_secure_class_check);
     RUN_TEST(test_user_defaults_persistence);
     RUN_TEST(test_foundation_extras_and_geometry);
     RUN_TEST(test_nshashtable_fast_enumeration);

@@ -24,6 +24,10 @@
 static id _cr_archive_value(id obj);
 static id _cr_unarchive_value(id val);
 
+/* whether the unarchiving which runs requires secure coding (unarchivedObjectOfClass:fromData:error: does,
+   unarchiveObjectWithData: does not) */
+static __thread BOOL g_requiresSecureDecoding;
+
 static const char g_base64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 static NSString *_cr_base64_encode(NSData *data) {
@@ -257,7 +261,9 @@ static id _cr_unarchive_value(id val) {
 
 - (id)decodeObjectOfClass:(Class)aClass forKey:(NSString *)key {
     id obj = [self decodeObjectForKey:key];
-    if (obj && aClass && ![obj isKindOfClass:aClass]) {
+    /* only an unarchiver which requires secure coding checks the class (as Apple's): a program's class which names
+       another class than the one it archived (a blob of data decoded as an array) decodes in the others */
+    if (obj && aClass && g_requiresSecureDecoding && ![obj isKindOfClass:aClass]) {
         return nil;
     }
     return obj;
@@ -330,13 +336,20 @@ static id _cr_unarchive_value(id val) {
 @implementation NSKeyedUnarchiver
 
 + (id)unarchiveObjectWithData:(NSData *)data {
-    return [self unarchivedObjectOfClass:(Class _Nonnull)Nil fromData:data error:nil];   /* Apple: the class is nonnull */
+    return [self _unarchivedObjectOfClass:Nil fromData:data secure:NO error:nil];
 }
 
 + (id)unarchivedObjectOfClass:(Class)cls fromData:(NSData *)data error:(NSError **)error {
+    return [self _unarchivedObjectOfClass:cls fromData:data secure:YES error:error];
+}
+
++ (id)_unarchivedObjectOfClass:(Class)cls fromData:(NSData *)data secure:(BOOL)secure error:(NSError **)error {
     id raw = [NSJSONSerialization JSONObjectWithData:data options:0 error:error];
     if (!raw) return nil;
+    BOOL was = g_requiresSecureDecoding;
+    g_requiresSecureDecoding = secure;
     id obj = _cr_unarchive_value(raw);
+    g_requiresSecureDecoding = was;
     if (obj && cls && ![obj isKindOfClass:cls]) {
         if (error) *error = [NSError errorWithDomain:@"NSCocoaErrorDomain" code:4864 userInfo:nil];
         return nil;

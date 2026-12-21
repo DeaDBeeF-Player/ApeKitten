@@ -648,6 +648,164 @@ static void test_table_drag(void) {
     [window close];
 }
 
+/* --- An outline which drags items to a plain view, with a class which archives a blob of data --- */
+
+static NSString *const kBlobType = @"test.blob";
+
+/* As a program which saves its items as one blob does: it decodes the blob as "an array" (the class it names is not
+   the one it archived; the archive has to decode it all the same) */
+@interface CRBlobItems : NSObject <NSPasteboardReading, NSPasteboardWriting, NSSecureCoding> {
+@public
+    NSData *blob;
+}
+@end
+
+@implementation CRBlobItems
++ (BOOL)supportsSecureCoding { return YES; }
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    self = [super init];
+    if (self) blob = [coder decodeObjectOfClass:NSArray.class forKey:@"Blob"];
+    return self;
+}
+- (void)encodeWithCoder:(NSCoder *)coder { [coder encodeObject:blob forKey:@"Blob"]; }
++ (NSArray<NSPasteboardType> *)readableTypesForPasteboard:(NSPasteboard *)board { return @[ kBlobType ]; }
++ (NSPasteboardReadingOptions)readingOptionsForType:(NSPasteboardType)type pasteboard:(NSPasteboard *)board {
+    return NSPasteboardReadingAsKeyedArchive;
+}
+- (NSArray<NSPasteboardType> *)writableTypesForPasteboard:(NSPasteboard *)board { return @[ kBlobType ]; }
+- (id)pasteboardPropertyListForType:(NSPasteboardType)type {
+    return [NSKeyedArchiver archivedDataWithRootObject:self requiringSecureCoding:NO error:nil];
+}
+@end
+
+@interface CRBlobOutline : NSObject <NSOutlineViewDataSource> {
+@public
+    NSArray<NSString *> *names;
+    NSMutableArray<NSString *> *calls;
+}
+@end
+
+@implementation CRBlobOutline
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        names = @[ @"Artists", @"Albums", @"Genres" ];
+        calls = [NSMutableArray array];
+    }
+    return self;
+}
+- (NSInteger)outlineView:(NSOutlineView *)view numberOfChildrenOfItem:(id)item { return item ? 0 : (NSInteger)names.count; }
+- (BOOL)outlineView:(NSOutlineView *)view isItemExpandable:(id)item { return NO; }
+- (id)outlineView:(NSOutlineView *)view child:(NSInteger)index ofItem:(id)item { return names[(NSUInteger)index]; }
+- (id)outlineView:(NSOutlineView *)view objectValueForTableColumn:(NSTableColumn *)column byItem:(id)item { return item; }
+- (id<NSPasteboardWriting>)outlineView:(NSOutlineView *)view pasteboardWriterForItem:(id)item {
+    [calls addObject:[@"writer " stringByAppendingString:item]];
+    CRBlobItems *items = [[CRBlobItems alloc] init];
+    items->blob = utf8(item);
+    return items;
+}
+- (void)outlineView:(NSOutlineView *)view draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)point
+          operation:(NSDragOperation)operation {
+    [calls addObject:[NSString stringWithFormat:@"ended %d", (int)operation]];
+}
+@end
+
+/* A view which takes the blobs as the playlist of a player does: the whole view is the destination */
+@interface CRBlobView : NSView {
+@public
+    NSMutableArray<NSString *> *log, *received;
+}
+@end
+
+@implementation CRBlobView
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        log = [NSMutableArray array];
+        received = [NSMutableArray array];
+        [self registerForDraggedTypes:@[ kBlobType ]];
+    }
+    return self;
+}
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+    [log addObject:@"entered"];
+    return NSDragOperationMove;
+}
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender { return NSDragOperationMove; }
+- (void)draggingExited:(id<NSDraggingInfo>)sender { [log addObject:@"exited"]; }
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    [log addObject:@"perform"];
+    NSPasteboard *board = sender.draggingPasteboard;
+    if (![board.types containsObject:kBlobType]) return NO;
+    for (CRBlobItems *items in [board readObjectsForClasses:@[ CRBlobItems.class ] options:@{}]) {
+        [received addObject:[[NSString alloc] initWithData:items->blob encoding:NSUTF8StringEncoding] ?: @"(no data)"];
+    }
+    return YES;
+}
+@end
+
+static void test_outline_drag_to_a_view_of_blobs(void) {
+    CRBlobOutline *owner = [[CRBlobOutline alloc] init];
+    NSWindow *window = new_window(300, 200);
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 150, 200)];
+    NSOutlineView *outline = [[NSOutlineView alloc] initWithFrame:NSMakeRect(0, 0, 150, 200)];
+    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"name"];
+    column.width = 130;
+    [outline addTableColumn:column];
+    outline.outlineTableColumn = column;
+    outline.dataSource = owner;
+    [outline reloadData];
+    scroll.documentView = outline;
+    CRBlobView *view = [[CRBlobView alloc] initWithFrame:NSMakeRect(150, 0, 150, 200)];
+    [window.contentView addSubview:scroll];
+    [window.contentView addSubview:view];
+    pump();
+    HWND hwnd = _cr_win32_window_hwnd(window);
+    memset(&g_loop, 0, sizeof(g_loop));
+    g_loop.window = hwnd;
+    g_loop.over = screen_at(hwnd, 220, 100);
+
+    /* the press on an item and a movement start the drag, the drop on the view brings the items' data */
+    int x, y;
+    _cr_win32_view_origin(_cr_win32_view([outline _peer]), &x, &y);
+    NSRect r = [outline rectOfRow:1];
+    double px = x + 30, py = y + r.origin.y + r.size.height / 2;
+    post_at(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, px, py);
+    post_at(hwnd, WM_MOUSEMOVE, MK_LBUTTON, px, py + 12);
+    pump();
+    pump();
+    ASSERT_EQ(g_loop.runs, 1);
+    ASSERT_TRUE(g_loop.image);
+    ASSERT_STR_EQ([view->log componentsJoinedByString:@","].UTF8String, "entered,perform");
+    ASSERT_EQ(view->received.count, 1);
+    ASSERT_STR_EQ(view->received.firstObject.UTF8String, "Albums");
+    ASSERT_STR_EQ([owner->calls componentsJoinedByString:@","].UTF8String, "writer Albums,ended 16"); /* move */
+    ASSERT_EQ(outline.selectedRow, 1);
+
+    /* a press on another item, a movement of less than the threshold, and a release: a click, no drag */
+    [view->log removeAllObjects];
+    [owner->calls removeAllObjects];
+    [view->received removeAllObjects];
+    r = [outline rectOfRow:2];
+    py = y + r.origin.y + r.size.height / 2;
+    post_at(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, px, py);
+    post_at(hwnd, WM_MOUSEMOVE, MK_LBUTTON, px, py + 1);
+    post_at(hwnd, WM_LBUTTONUP, 0, px, py + 1);
+    pump();
+    ASSERT_EQ(g_loop.runs, 1);
+    ASSERT_EQ(view->received.count, 0);
+    ASSERT_EQ(outline.selectedRow, 2);
+
+    /* the drag of the selected item again, after the click (the selection does not stop it) */
+    post_at(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, px, py);
+    post_at(hwnd, WM_MOUSEMOVE, MK_LBUTTON, px, py + 12);
+    pump();
+    pump();
+    ASSERT_EQ(g_loop.runs, 2);
+    ASSERT_STR_EQ(view->received.firstObject.UTF8String, "Genres");
+    [window close];
+}
+
 /* A drag near the lower edge of a scroll view scrolls it */
 static void test_drag_autoscroll(void) {
     CRDragRows *owner = [[CRDragRows alloc] init];
@@ -707,6 +865,7 @@ void run_win32_dnd_tests(void) {
     RUN_TEST(test_drop_files);
     RUN_TEST(test_drag_session);
     RUN_TEST(test_table_drag);
+    RUN_TEST(test_outline_drag_to_a_view_of_blobs);
     RUN_TEST(test_drag_autoscroll);
     _cr_win32_drag_loop = system;
 }

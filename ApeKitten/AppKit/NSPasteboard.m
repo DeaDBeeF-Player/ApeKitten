@@ -392,7 +392,10 @@ static NSMutableDictionary<NSString *, NSPasteboard *> *g_pasteboards = nil;
                         }
                         if (ro & NSPasteboardReadingAsKeyedArchive) {
                             /* the class is decoded from an archive (initWithCoder:) */
-                            obj = [NSKeyedUnarchiver unarchivedObjectOfClass:cls fromData:data error:nil];
+                            /* (AppKit does not insist on secure coding here: a program's class may decode its
+                               members as it likes, the class of the result is checked) */
+                            obj = [NSKeyedUnarchiver unarchiveObjectWithData:data];
+                            if (obj && ![obj isKindOfClass:cls]) obj = nil;
                         } else {
                             id propertyList = data;
                             if (ro & NSPasteboardReadingAsString) {

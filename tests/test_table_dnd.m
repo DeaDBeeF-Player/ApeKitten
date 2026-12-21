@@ -718,6 +718,78 @@ static void test_outline_retarget_accept_and_writers(void) {
     ASSERT_TRUE(strings_are(ds.calls, (@[ @"validate", @"validate" ])));
 }
 
+/* A program's class which archives a blob and decodes it "as an array", as the writers of a media library do */
+static NSString *const kBlobType = @"test.dnd.blob";
+
+@interface DndBlob : NSObject <NSPasteboardReading, NSPasteboardWriting, NSSecureCoding>
+@property (nonatomic, strong) NSData *blob;
+@end
+
+@implementation DndBlob
++ (BOOL)supportsSecureCoding { return YES; }
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    self = [super init];
+    if (self) _blob = [coder decodeObjectOfClass:[NSArray class] forKey:@"Blob"];
+    return self;
+}
+- (void)encodeWithCoder:(NSCoder *)coder { [coder encodeObject:_blob forKey:@"Blob"]; }
++ (NSArray<NSPasteboardType> *)readableTypesForPasteboard:(NSPasteboard *)pb { (void)pb; return @[ kBlobType ]; }
++ (NSPasteboardReadingOptions)readingOptionsForType:(NSPasteboardType)type pasteboard:(NSPasteboard *)pb {
+    (void)type; (void)pb;
+    return NSPasteboardReadingAsKeyedArchive;
+}
+- (NSArray<NSPasteboardType> *)writableTypesForPasteboard:(NSPasteboard *)pb { (void)pb; return @[ kBlobType ]; }
+- (id)pasteboardPropertyListForType:(NSPasteboardType)type {
+    (void)type;
+    return [NSKeyedArchiver archivedDataWithRootObject:self requiringSecureCoding:NO error:nil];
+}
+@end
+
+@interface DndBlobOutlineDS : DndOutlineDS
+@end
+@implementation DndBlobOutlineDS
+- (id<NSPasteboardWriting>)outlineView:(NSOutlineView *)ov pasteboardWriterForItem:(id)item {
+    (void)ov;
+    DndBlob *b = [DndBlob new];
+    b.blob = [[(DndNode *)item name] dataUsingEncoding:NSUTF8StringEncoding];
+    return b;
+}
+@end
+
+/* The items of an outline which writes a class of its own on the drag pasteboard come back from it with their data,
+   and are dropped on a table which registered the type */
+static void test_outline_drag_of_a_class_of_its_own_reaches_the_pasteboard(void) {
+    DndBlobOutlineDS *ods = [DndBlobOutlineDS new];
+    NSOutlineView *ov = make_outline(ods, NSMakeRect(0, 0, 200, 220));
+    DndTableDS *tds = [DndTableDS new];
+    NSTableView *t = make_table(tds, NSMakeRect(220, 0, 200, 220));
+    [t registerForDraggedTypes:@[ kBlobType ]];
+    show_in_window(@[ ov, t ], 440);
+
+    NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
+    [pb clearContents];
+    NSMutableIndexSet *rows = [NSMutableIndexSet indexSetWithIndex:1];
+    [rows addIndex:5];
+    NSMutableArray *writers = [NSMutableArray array];
+    for (NSDraggingItem *di in [ov _dndItemsForRows:rows]) [writers addObject:di.item];
+    ASSERT_TRUE([pb writeObjects:writers]);
+    ASSERT_TRUE([pb.types containsObject:kBlobType]);
+
+    NSArray<DndBlob *> *read = [pb readObjectsForClasses:@[ [DndBlob class] ] options:@{}];
+    ASSERT_EQ(read.count, 2);
+    ASSERT_TRUE(read[0].blob != nil && read[1].blob != nil);
+    NSString *first = [[NSString alloc] initWithData:read[0].blob encoding:NSUTF8StringEncoding];
+    NSString *second = [[NSString alloc] initWithData:read[1].blob encoding:NSUTF8StringEncoding];
+    ASSERT_TRUE([first isEqualToString:@"a1"]);
+    ASSERT_TRUE([second isEqualToString:@"b1"]);
+
+    /* the table takes the drop of the type */
+    NSDraggingSession *info = info_at(t, table_point(t, 2, 0.05));
+    ASSERT_EQ((long long)[t draggingEntered:info], (long long)NSDragOperationMove);
+    ASSERT_TRUE([t performDragOperation:info]);
+    ASSERT_EQ(tds.acceptedRow, 2);
+}
+
 /* A drop of a row of a table on an outline, and of an outline item on a table */
 static void test_outline_and_table_drop_each_other(void) {
     DndTableDS *tds = [DndTableDS new];
@@ -965,6 +1037,7 @@ void run_table_dnd_tests(void) {
     RUN_TEST(test_outline_drop_target_from_pointer_position);
     RUN_TEST(test_outline_retarget_accept_and_writers);
     RUN_TEST(test_outline_and_table_drop_each_other);
+    RUN_TEST(test_outline_drag_of_a_class_of_its_own_reaches_the_pasteboard);
     RUN_TEST(test_table_drag_start_path);
 #if !defined(_WIN32) && CR_GTK == 3
     RUN_TEST(test_gtk3_table_drag_reorders_rows_in_one_table);
