@@ -495,6 +495,35 @@ static void _cr_tell_will_move_to_window(NSView *view, NSWindow *newWindow) {
     (void)rect; (void)bitmapImageRep;
 }
 - (void)scrollPoint:(NSPoint)point { [self.enclosingScrollView _crScrollPoint:point inView:self]; }
+
+- (NSRect)visibleRect {
+    NSScrollView *scroll = self.enclosingScrollView;
+    if (!scroll || !scroll.documentView) return self.bounds;
+    NSRect shown = [self convertRect:scroll.documentVisibleRect fromView:scroll.documentView];
+    NSRect bounds = self.bounds;
+    CGFloat x = fmax(shown.origin.x, bounds.origin.x), y = fmax(shown.origin.y, bounds.origin.y);
+    CGFloat right = fmin(NSMaxX(shown), NSMaxX(bounds)), bottom = fmin(NSMaxY(shown), NSMaxY(bounds));
+    if (right <= x || bottom <= y) return NSZeroRect;
+    return NSMakeRect(x, y, right - x, bottom - y);
+}
+
+- (BOOL)scrollRectToVisible:(NSRect)rect {
+    NSScrollView *scroll = self.enclosingScrollView;
+    if (!scroll || !scroll.documentView) return NO;
+    /* in the document's coordinates, where documentVisibleRect is */
+    NSView *document = scroll.documentView;
+    NSRect target = [document convertRect:rect fromView:self];
+    NSRect shown = scroll.documentVisibleRect;
+    NSPoint origin = shown.origin;
+    if (target.origin.x < shown.origin.x) origin.x = target.origin.x;
+    else if (NSMaxX(target) > NSMaxX(shown)) origin.x = fmin(target.origin.x, NSMaxX(target) - shown.size.width);
+    if (target.origin.y < shown.origin.y) origin.y = target.origin.y;
+    else if (NSMaxY(target) > NSMaxY(shown)) origin.y = fmin(target.origin.y, NSMaxY(target) - shown.size.height);
+    if (origin.x == shown.origin.x && origin.y == shown.origin.y) return NO;
+    [document scrollPoint:origin];
+    NSRect now = scroll.documentVisibleRect;
+    return now.origin.x != shown.origin.x || now.origin.y != shown.origin.y;
+}
 - (instancetype)animator { return self; }
 - (BOOL)isFlipped { return NO; }
 

@@ -1,0 +1,472 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * What views which follow a scroll view or another view are told: NSViewBoundsDidChangeNotification of the clip view
+ * (a header which follows the scroll, a pinned title, rows which show only when scrolled to), live scroll
+ * notifications of the scroll view, NSViewFrameDidChangeNotification (an image which is drawn again when its view got
+ * another size), and the positions which Home and End scroll to. Suite "scrollnotify" (--suite=scrollnotify), also part
+ * of the Windows test program. Scrolling by the user is simulated on GTK only (the adjustments of the scrolled window).
+ */
+#import <Cocoa/Cocoa.h>
+#import "test_harness.h"
+#include <math.h>
+#ifdef _WIN32
+extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+#elif !defined(__APPLE__)
+#include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
+#include "gtk_test_helpers.h"
+#endif
+
+#define ASSERT_FALSE(cond) ASSERT_TRUE(!(cond))
+
+static void pump(unsigned int milliseconds) {
+#ifdef _WIN32
+    _CRPlatformPumpMainLoop(milliseconds);
+#elif defined(__APPLE__)
+    [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:milliseconds / 1000.0]];
+#else
+    gint64 end = g_get_monotonic_time() + (gint64)milliseconds * 1000;
+    do {
+        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
+        g_usleep(1000);
+    } while (g_get_monotonic_time() < end);
+#endif
+}
+
+@interface CRNotifyCounter : NSObject {
+@public
+    int bounds, frames, willStart, live, didEnd;
+    NSMutableArray<NSString *> *order;
+    NSScrollView *watched;      /* its position when the bounds changed is kept in followed */
+    CGFloat followed;
+}
+- (void)observe:(NSString *)name object:(id)object selector:(SEL)selector;
+@end
+
+@implementation CRNotifyCounter
+- (instancetype)init {
+    self = [super init];
+    order = [NSMutableArray array];
+    return self;
+}
+- (void)observe:(NSString *)name object:(id)object selector:(SEL)selector {
+    [NSNotificationCenter.defaultCenter addObserver:self selector:selector name:name object:object];
+}
+- (void)boundsChanged:(NSNotification *)n {
+    (void)n;
+    bounds++;
+    [order addObject:@"bounds"];
+    if (watched) followed = watched.documentVisibleRect.origin.y;
+}
+- (void)frameChanged:(NSNotification *)n { (void)n; frames++; }
+- (void)willStart:(NSNotification *)n { (void)n; willStart++; [order addObject:@"will"]; }
+- (void)live:(NSNotification *)n { (void)n; live++; [order addObject:@"live"]; }
+- (void)ended:(NSNotification *)n { (void)n; didEnd++; [order addObject:@"end"]; }
+- (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
+@end
+
+@interface CRNotifyFlipped : NSView
+@end
+@implementation CRNotifyFlipped
+- (BOOL)isFlipped { return YES; }
+@end
+
+/* A scroll view (300 x 200, vertical scroller) with a flipped 280 x 2000 document, in a window; the header follows
+   the scroll as the playlist's does */
+typedef struct {
+    NSWindow *window;
+    NSScrollView *scroll;
+    NSView *document;
+} CRScrollFixture;
+
+static CRScrollFixture make_fixture(void) {
+    [NSApplication sharedApplication];
+    CRScrollFixture f;
+    f.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200) styleMask:NSWindowStyleMaskTitled
+                                             backing:NSBackingStoreBuffered defer:NO];
+    f.window.releasedWhenClosed = NO;
+    f.scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    f.scroll.hasVerticalScroller = YES;
+    f.scroll.hasHorizontalScroller = NO;
+    f.document = [[CRNotifyFlipped alloc] initWithFrame:NSMakeRect(0, 0, 280, 2000)];
+    f.document.translatesAutoresizingMaskIntoConstraints = NO;
+    f.scroll.documentView = f.document;
+    [f.document.widthAnchor constraintEqualToConstant:280].active = YES;
+    [f.document.heightAnchor constraintEqualToConstant:2000].active = YES;
+    [f.window.contentView addSubview:f.scroll];
+    [f.window makeKeyAndOrderFront:nil];
+    pump(200);
+    return f;
+}
+
+/* Scrolling by the program tells the clip view's observers once per change, and none of the live scroll ones */
+static void test_programmatic_scroll_posts_bounds_changes_only(void) {
+    CRScrollFixture f = make_fixture();
+    CRNotifyCounter *c = [[CRNotifyCounter alloc] init];
+    f.scroll.contentView.postsBoundsChangedNotifications = YES;
+    [c observe:NSViewBoundsDidChangeNotification object:f.scroll.contentView selector:@selector(boundsChanged:)];
+    [c observe:NSScrollViewWillStartLiveScrollNotification object:f.scroll selector:@selector(willStart:)];
+    [c observe:NSScrollViewDidLiveScrollNotification object:f.scroll selector:@selector(live:)];
+    [c observe:NSScrollViewDidEndLiveScrollNotification object:f.scroll selector:@selector(ended:)];
+
+    [f.document scrollPoint:NSMakePoint(0, 400)];
+    ASSERT_DOUBLE_EQ(f.scroll.documentVisibleRect.origin.y, 400.0, 0.5);
+    ASSERT_EQ(c->bounds, 1);
+    [f.scroll.contentView scrollToPoint:NSMakePoint(0, 700)];
+    ASSERT_DOUBLE_EQ(f.scroll.documentVisibleRect.origin.y, 700.0, 0.5);
+    ASSERT_EQ(c->bounds, 2);
+    pump(400);
+    ASSERT_EQ(c->willStart, 0);
+    ASSERT_EQ(c->live, 0);
+    ASSERT_EQ(c->didEnd, 0);
+
+    f.scroll.contentView.postsBoundsChangedNotifications = NO;
+    [f.document scrollPoint:NSMakePoint(0, 100)];
+    ASSERT_DOUBLE_EQ(f.scroll.documentVisibleRect.origin.y, 100.0, 0.5);
+    ASSERT_EQ(c->bounds, 2); /* not asked for */
+    [f.window close];
+}
+
+/* Home and End as the playlist does them: the top, and the document's height less what shows */
+static void test_scroll_to_first_and_last_position(void) {
+    CRScrollFixture f = make_fixture();
+    CRNotifyCounter *c = [[CRNotifyCounter alloc] init];
+    f.scroll.contentView.postsBoundsChangedNotifications = YES;
+    [c observe:NSViewBoundsDidChangeNotification object:f.scroll.contentView selector:@selector(boundsChanged:)];
+    CGFloat last = f.document.frame.size.height - f.scroll.contentSize.height;
+    [f.document scrollPoint:NSMakePoint(0, last)];
+    ASSERT_DOUBLE_EQ(f.scroll.documentVisibleRect.origin.y, last, 0.5);
+    ASSERT_DOUBLE_EQ(NSMaxY(f.scroll.documentVisibleRect), 2000.0, 0.5);
+    ASSERT_EQ(c->bounds, 1);
+    [f.document scrollPoint:NSMakePoint(0, 0)];
+    ASSERT_DOUBLE_EQ(f.scroll.documentVisibleRect.origin.y, 0.0, 0.5);
+    ASSERT_EQ(c->bounds, 2);
+    [f.document scrollPoint:NSMakePoint(0, 0)]; /* where it is: nothing changed */
+    ASSERT_EQ(c->bounds, 2);
+    /* page down and up, as PageDown and PageUp do */
+    NSRect visible = f.scroll.documentVisibleRect;
+    [f.document scrollPoint:NSMakePoint(visible.origin.x, visible.origin.y + visible.size.height - 20)];
+    ASSERT_DOUBLE_EQ(f.scroll.documentVisibleRect.origin.y, visible.size.height - 20, 0.5);
+    [f.window close];
+}
+
+/* scrollRectToVisible: moves the least, and tells whether it did */
+static void test_scroll_rect_to_visible(void) {
+    CRScrollFixture f = make_fixture();
+    CRNotifyCounter *c = [[CRNotifyCounter alloc] init];
+    f.scroll.contentView.postsBoundsChangedNotifications = YES;
+    [c observe:NSViewBoundsDidChangeNotification object:f.scroll.contentView selector:@selector(boundsChanged:)];
+    CGFloat height = f.scroll.contentSize.height;
+
+    ASSERT_FALSE([f.document scrollRectToVisible:NSMakeRect(0, 10, 50, 20)]); /* shows already */
+    ASSERT_EQ(c->bounds, 0);
+    ASSERT_TRUE([f.document scrollRectToVisible:NSMakeRect(0, 1000, 50, 20)]); /* below: its bottom edge at the bottom */
+    ASSERT_DOUBLE_EQ(f.scroll.documentVisibleRect.origin.y, 1020 - height, 0.5);
+    ASSERT_EQ(c->bounds, 1);
+    ASSERT_FALSE([f.document scrollRectToVisible:NSMakeRect(0, 1000, 50, 20)]);
+    ASSERT_EQ(c->bounds, 1);
+    ASSERT_TRUE([f.document scrollRectToVisible:NSMakeRect(0, 500, 50, 20)]); /* above: its top edge at the top */
+    ASSERT_DOUBLE_EQ(f.scroll.documentVisibleRect.origin.y, 500.0, 0.5);
+    ASSERT_EQ(c->bounds, 2);
+    NSRect visible = f.scroll.documentVisibleRect;
+    /* a rect in a subview of the document is converted */
+    NSView *inner = [[CRNotifyFlipped alloc] initWithFrame:NSMakeRect(0, 1500, 100, 100)];
+    [f.document addSubview:inner];
+    pump(100);
+    ASSERT_TRUE([inner scrollRectToVisible:NSMakeRect(0, 0, 100, 10)]);
+    ASSERT_TRUE(NSMaxY(f.scroll.documentVisibleRect) >= 1500.0 + 10 - 0.5);
+    ASSERT_TRUE(f.scroll.documentVisibleRect.origin.y > visible.origin.y);
+    /* what shows of a view */
+    NSRect shown = f.document.visibleRect;
+    ASSERT_DOUBLE_EQ(shown.origin.y, f.scroll.documentVisibleRect.origin.y, 0.5);
+    ASSERT_DOUBLE_EQ(shown.size.height, height, 0.5);
+    NSView *loose = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 40, 30)];
+    ASSERT_TRUE(NSEqualRects(loose.visibleRect, loose.bounds));
+    ASSERT_FALSE([loose scrollRectToVisible:NSMakeRect(0, 0, 10, 10)]);
+    [f.window close];
+}
+
+/* A header which follows the scroll hears of every position, in the order it was scrolled to */
+static void test_header_follows_the_scroll(void) {
+    CRScrollFixture f = make_fixture();
+    f.scroll.contentView.postsBoundsChangedNotifications = YES;
+    CRNotifyCounter *c = [[CRNotifyCounter alloc] init];
+    c->watched = f.scroll;
+    [c observe:NSViewBoundsDidChangeNotification object:f.scroll.contentView selector:@selector(boundsChanged:)];
+    for (int i = 1; i <= 5; i++) {
+        [f.document scrollPoint:NSMakePoint(0, i * 100)];
+        ASSERT_EQ(c->bounds, i);
+        ASSERT_DOUBLE_EQ(c->followed, i * 100.0, 0.5); /* the position is the new one when it is told */
+    }
+    [f.window close];
+}
+
+/* A view hears of its frame: set by the program, by an autoresizing mask, by Auto Layout and by the window's size */
+static void test_frame_change_notifications(void) {
+    [NSApplication sharedApplication];
+    CRNotifyCounter *c = [[CRNotifyCounter alloc] init];
+    NSView *parent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    NSView *child = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    child.autoresizingMask = NSViewWidthSizable;
+    [parent addSubview:child];
+    [c observe:NSViewFrameDidChangeNotification object:child selector:@selector(frameChanged:)];
+    ASSERT_TRUE(child.postsFrameChangedNotifications);
+    child.frame = NSMakeRect(0, 0, 90, 100);
+    ASSERT_EQ(c->frames, 1);
+    child.frame = child.frame;
+    ASSERT_EQ(c->frames, 1);
+    parent.frameSize = NSMakeSize(200, 100); /* the autoresizing mask */
+    ASSERT_EQ(c->frames, 2);
+    child.postsFrameChangedNotifications = NO;
+    child.frameSize = NSMakeSize(10, 10);
+    ASSERT_EQ(c->frames, 2);
+
+    /* Auto Layout and the window: an image view like the Album Art widget's, filling the content view */
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200)
+                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                                                     backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    NSImageView *image = [[NSImageView alloc] initWithFrame:NSZeroRect];
+    image.translatesAutoresizingMaskIntoConstraints = NO;
+    CRNotifyCounter *d = [[CRNotifyCounter alloc] init];
+    [d observe:NSViewFrameDidChangeNotification object:image selector:@selector(frameChanged:)];
+    [window.contentView addSubview:image];
+    [image.leadingAnchor constraintEqualToAnchor:window.contentView.leadingAnchor].active = YES;
+    [image.trailingAnchor constraintEqualToAnchor:window.contentView.trailingAnchor].active = YES;
+    [image.topAnchor constraintEqualToAnchor:window.contentView.topAnchor].active = YES;
+    [image.bottomAnchor constraintEqualToAnchor:window.contentView.bottomAnchor].active = YES;
+    [window makeKeyAndOrderFront:nil];
+    pump(200);
+    ASSERT_DOUBLE_EQ(image.frame.size.width, 300.0, 1.0);
+    ASSERT_TRUE(d->frames >= 1);
+    int before = d->frames;
+    [window setContentSize:NSMakeSize(420, 260)];
+    pump(300);
+    ASSERT_DOUBLE_EQ(image.frame.size.width, 420.0, 1.0);
+    ASSERT_DOUBLE_EQ(image.frame.size.height, 260.0, 1.0);
+    ASSERT_TRUE(d->frames > before);
+    [window close];
+}
+
+/* The scroll view itself, when its window gets another size (the playlist's header and its pinned title are placed by
+   what the scroll view's frame and the clip view's size say) */
+static void test_scroll_view_frame_follows_the_window(void) {
+    CRScrollFixture f = make_fixture();
+    f.scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    NSView *content = f.window.contentView;
+    [f.scroll.leadingAnchor constraintEqualToAnchor:content.leadingAnchor].active = YES;
+    [f.scroll.trailingAnchor constraintEqualToAnchor:content.trailingAnchor].active = YES;
+    [f.scroll.topAnchor constraintEqualToAnchor:content.topAnchor].active = YES;
+    [f.scroll.bottomAnchor constraintEqualToAnchor:content.bottomAnchor].active = YES;
+    pump(200);
+    CRNotifyCounter *c = [[CRNotifyCounter alloc] init];
+    f.scroll.postsFrameChangedNotifications = YES;
+    [c observe:NSViewFrameDidChangeNotification object:f.scroll selector:@selector(frameChanged:)];
+    [f.window setContentSize:NSMakeSize(360, 320)];
+    pump(300);
+    ASSERT_DOUBLE_EQ(f.scroll.frame.size.height, 320.0, 1.0);
+    ASSERT_TRUE(c->frames >= 1);
+    ASSERT_TRUE(f.scroll.contentSize.height > 250);
+    ASSERT_DOUBLE_EQ(f.scroll.documentVisibleRect.size.height, f.scroll.contentSize.height, 0.5);
+    [f.window close];
+}
+
+/* A list view built as CocoaUI's playlist is: the document is pinned to the clip view's leading and top edges, at least
+   as wide and as high as the clip view and as high as its rows need, with a title which stays at the top while the
+   rows scroll under it (placed at every scroll notification), under a header of its own. Home and End scroll to the
+   first and last row. */
+@interface CRPinHolder : NSObject {
+@public
+    NSScrollView *scroll;
+    NSView *pinned;
+    int placed;
+}
+@end
+@implementation CRPinHolder
+- (void)scrolled:(NSNotification *)n {
+    (void)n;
+    NSRect visible = scroll.documentVisibleRect;
+    pinned.frame = NSMakeRect(0, visible.origin.y, NSWidth(scroll.documentView.frame), 20);
+    placed++;
+}
+- (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
+@end
+
+static void test_pinned_title_and_end_in_a_list_like_view(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 240)
+                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                                                     backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    NSView *list = [[NSView alloc] initWithFrame:NSZeroRect];
+    list.translatesAutoresizingMaskIntoConstraints = NO;
+    NSView *header = [[NSView alloc] initWithFrame:NSZeroRect];
+    header.translatesAutoresizingMaskIntoConstraints = NO;
+    NSScrollView *sv = [NSScrollView new];
+    sv.translatesAutoresizingMaskIntoConstraints = NO;
+    [list addSubview:header];
+    [list addSubview:sv];
+    [window.contentView addSubview:list];
+    NSView *content = window.contentView;
+    [list.leadingAnchor constraintEqualToAnchor:content.leadingAnchor].active = YES;
+    [list.trailingAnchor constraintEqualToAnchor:content.trailingAnchor].active = YES;
+    [list.topAnchor constraintEqualToAnchor:content.topAnchor].active = YES;
+    [list.bottomAnchor constraintEqualToAnchor:content.bottomAnchor].active = YES;
+    [header.leadingAnchor constraintEqualToAnchor:list.leadingAnchor].active = YES;
+    [header.trailingAnchor constraintEqualToAnchor:list.trailingAnchor].active = YES;
+    [header.topAnchor constraintEqualToAnchor:list.topAnchor].active = YES;
+    [header.heightAnchor constraintEqualToConstant:24].active = YES;
+    [sv.leadingAnchor constraintEqualToAnchor:list.leadingAnchor].active = YES;
+    [sv.trailingAnchor constraintEqualToAnchor:list.trailingAnchor].active = YES;
+    [sv.topAnchor constraintEqualToAnchor:header.bottomAnchor].active = YES;
+    [sv.bottomAnchor constraintEqualToAnchor:list.bottomAnchor].active = YES;
+
+    NSView *rows = [[CRNotifyFlipped alloc] initWithFrame:NSZeroRect];
+    rows.translatesAutoresizingMaskIntoConstraints = NO;
+    sv.documentView = rows;
+    [rows.leadingAnchor constraintEqualToAnchor:sv.contentView.leadingAnchor].active = YES;
+    [rows.topAnchor constraintEqualToAnchor:sv.contentView.topAnchor].active = YES;
+    [rows.widthAnchor constraintGreaterThanOrEqualToAnchor:sv.contentView.widthAnchor].active = YES;
+    [rows.heightAnchor constraintGreaterThanOrEqualToAnchor:sv.contentView.heightAnchor].active = YES;
+    NSLayoutConstraint *rowsHeight = [rows.heightAnchor constraintGreaterThanOrEqualToConstant:50];
+    rowsHeight.priority = NSLayoutPriorityDefaultHigh;
+    rowsHeight.active = YES;
+    sv.hasVerticalScroller = YES;
+    sv.hasHorizontalScroller = YES;
+    sv.autohidesScrollers = YES;
+    NSView *pinned = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 20)];
+    [rows addSubview:pinned];
+
+    CRPinHolder *holder = [[CRPinHolder alloc] init];
+    holder->scroll = sv;
+    holder->pinned = pinned;
+    sv.contentView.postsBoundsChangedNotifications = YES;
+    [NSNotificationCenter.defaultCenter addObserver:holder selector:@selector(scrolled:)
+                                               name:NSViewBoundsDidChangeNotification object:sv.contentView];
+    [window makeKeyAndOrderFront:nil];
+    pump(200);
+
+    /* few rows: the document is as large as what shows and there is nothing to scroll */
+    ASSERT_DOUBLE_EQ(rows.frame.size.height, sv.contentSize.height, 1.0);
+    ASSERT_DOUBLE_EQ(rows.frame.size.width, sv.contentSize.width, 1.0);
+    [rows scrollPoint:NSMakePoint(0, 100)];
+    ASSERT_DOUBLE_EQ(sv.documentVisibleRect.origin.y, 0.0, 0.5);
+
+    /* the rows are loaded: the document grows, the clip view's size stays */
+    rowsHeight.constant = 3000;
+    pump(200);
+    ASSERT_DOUBLE_EQ(rows.frame.size.height, 3000.0, 1.0);
+    ASSERT_DOUBLE_EQ(sv.documentVisibleRect.size.height, sv.contentSize.height, 0.5);
+
+    /* End, as the list's key handler does it */
+    [rows scrollPoint:NSMakePoint(0, rows.frame.size.height - sv.contentSize.height)];
+    ASSERT_DOUBLE_EQ(NSMaxY(sv.documentVisibleRect), 3000.0, 1.0);
+    ASSERT_TRUE(holder->placed >= 1);
+    ASSERT_DOUBLE_EQ(pinned.frame.origin.y, sv.documentVisibleRect.origin.y, 0.5);
+
+    /* Home */
+    int placed = holder->placed;
+    [rows scrollPoint:NSMakePoint(0, 0)];
+    ASSERT_DOUBLE_EQ(sv.documentVisibleRect.origin.y, 0.0, 0.5);
+    ASSERT_TRUE(holder->placed > placed);
+    ASSERT_DOUBLE_EQ(pinned.frame.origin.y, 0.0, 0.5);
+    [rows scrollPoint:NSMakePoint(0, 1234)];
+    ASSERT_DOUBLE_EQ(pinned.frame.origin.y, 1234.0, 0.5);
+
+    /* the window grows: the scroll view shows more of the rows, the position is kept */
+    [window setContentSize:NSMakeSize(420, 400)];
+    pump(300);
+    ASSERT_DOUBLE_EQ(sv.documentVisibleRect.size.height, sv.contentSize.height, 0.5);
+    ASSERT_TRUE(sv.contentSize.height > 340);
+    ASSERT_DOUBLE_EQ(rows.frame.size.width, sv.contentSize.width, 1.0);
+    ASSERT_DOUBLE_EQ(header.frame.size.width, 420.0, 1.0);
+    [window close];
+}
+
+#if !defined(_WIN32) && !defined(__APPLE__)
+/* The user scrolls: here by the adjustments of the scrolled window, which the wheel, the scroll bar, kinetic scrolling
+   and the keys of a scrolled window all change */
+static void user_scroll_to(NSScrollView *scroll, double y) {
+    GtkAdjustment *adjustment = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW([scroll _gtkWidget]));
+    gtk_adjustment_set_value(adjustment, y);
+}
+
+static void test_user_scroll_posts_bounds_and_live_scroll_notifications(void) {
+    CRScrollFixture f = make_fixture();
+    CRNotifyCounter *c = [[CRNotifyCounter alloc] init];
+    f.scroll.contentView.postsBoundsChangedNotifications = YES;
+    [c observe:NSViewBoundsDidChangeNotification object:f.scroll.contentView selector:@selector(boundsChanged:)];
+    [c observe:NSScrollViewWillStartLiveScrollNotification object:f.scroll selector:@selector(willStart:)];
+    [c observe:NSScrollViewDidLiveScrollNotification object:f.scroll selector:@selector(live:)];
+    [c observe:NSScrollViewDidEndLiveScrollNotification object:f.scroll selector:@selector(ended:)];
+
+    user_scroll_to(f.scroll, 300);
+    ASSERT_DOUBLE_EQ(f.scroll.documentVisibleRect.origin.y, 300.0, 0.5);
+    user_scroll_to(f.scroll, 350);
+    user_scroll_to(f.scroll, 420);
+    ASSERT_EQ(c->bounds, 3);
+    ASSERT_EQ(c->willStart, 1);
+    ASSERT_EQ(c->live, 3);
+    ASSERT_EQ(c->didEnd, 0); /* still scrolling */
+    ASSERT_TRUE([c->order[0] isEqualToString:@"bounds"] || [c->order[0] isEqualToString:@"will"]);
+    pump(500);
+    ASSERT_EQ(c->didEnd, 1);
+    ASSERT_EQ(c->willStart, 1);
+    ASSERT_TRUE([c->order.lastObject isEqualToString:@"end"]);
+
+    /* a second scroll is a second live scroll */
+    user_scroll_to(f.scroll, 100);
+    ASSERT_EQ(c->willStart, 2);
+    pump(500);
+    ASSERT_EQ(c->didEnd, 2);
+
+    /* the program's own scrolling in the middle of nothing is not one */
+    int bounds = c->bounds;
+    [f.document scrollPoint:NSMakePoint(0, 900)];
+    ASSERT_EQ(c->bounds, bounds + 1);
+    pump(400);
+    ASSERT_EQ(c->willStart, 2);
+    ASSERT_EQ(c->didEnd, 2);
+    [f.window close];
+}
+
+#if CR_GTK == 3
+/* The wheel over the document moves the scroll view and tells the observers (GTK 3 delivers a real wheel event; the
+   GTK 4 helper can only emit to the library's own controllers, not to the scrolled window's) */
+static void test_wheel_scroll_posts_bounds_change(void) {
+    CRScrollFixture f = make_fixture();
+    CRNotifyCounter *c = [[CRNotifyCounter alloc] init];
+    f.scroll.contentView.postsBoundsChangedNotifications = YES;
+    [c observe:NSViewBoundsDidChangeNotification object:f.scroll.contentView selector:@selector(boundsChanged:)];
+    CRNotifyCounter *live = [[CRNotifyCounter alloc] init];
+    [live observe:NSScrollViewDidLiveScrollNotification object:f.scroll selector:@selector(live:)];
+    double before = f.scroll.documentVisibleRect.origin.y;
+    _cr_gtk_test_scroll([f.document _gtkWidget], 50, 40, 0.0, 3.0);
+    pump(100);
+    ASSERT_TRUE(f.scroll.documentVisibleRect.origin.y > before);
+    ASSERT_TRUE(c->bounds >= 1);
+    ASSERT_TRUE(live->live >= 1);
+    [f.window close];
+}
+#endif
+#endif
+
+void run_scroll_notifications_tests(void) {
+    [NSApplication sharedApplication];
+    RUN_TEST(test_programmatic_scroll_posts_bounds_changes_only);
+    RUN_TEST(test_scroll_to_first_and_last_position);
+    RUN_TEST(test_scroll_rect_to_visible);
+    RUN_TEST(test_header_follows_the_scroll);
+    RUN_TEST(test_frame_change_notifications);
+    RUN_TEST(test_scroll_view_frame_follows_the_window);
+    RUN_TEST(test_pinned_title_and_end_in_a_list_like_view);
+#if !defined(_WIN32) && !defined(__APPLE__)
+    RUN_TEST(test_user_scroll_posts_bounds_and_live_scroll_notifications);
+#if CR_GTK == 3
+    RUN_TEST(test_wheel_scroll_posts_bounds_change);
+#endif
+#endif
+}

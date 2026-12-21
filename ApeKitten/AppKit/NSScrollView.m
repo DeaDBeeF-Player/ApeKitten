@@ -40,9 +40,15 @@ static BOOL _cr_visible_rect(NSScrollView *scroll, NSRect *visible) {
 void _CRScrollViewScrolled(NSView *view) {
     if (![view isKindOfClass:[NSScrollView class]]) return;
     NSClipView *clip = [(NSScrollView *)view contentView];
-    if (!clip.postsBoundsChangedNotifications) return;
-    [NSNotificationCenter.defaultCenter postNotificationName:NSViewBoundsDidChangeNotification object:clip];
+    if (clip.postsBoundsChangedNotifications) {
+        [NSNotificationCenter.defaultCenter postNotificationName:NSViewBoundsDidChangeNotification object:clip];
+    }
+    [(NSScrollView *)view _crUserScrolled];
 }
+
+NSString *const NSScrollViewWillStartLiveScrollNotification = @"NSScrollViewWillStartLiveScrollNotification";
+NSString *const NSScrollViewDidLiveScrollNotification = @"NSScrollViewDidLiveScrollNotification";
+NSString *const NSScrollViewDidEndLiveScrollNotification = @"NSScrollViewDidEndLiveScrollNotification";
 
 /* The part which shows got another size (the backend knows it from its scrollers): views which follow it are told as
    they are of a frame change */
@@ -77,6 +83,30 @@ void _CRScrollViewViewportChanged(NSView *view) {
 @implementation NSScrollView {
     NSView *_documentView;
     NSClipView *_clipView;
+    BOOL _programmaticScroll;   /* the program is scrolling: the user is not */
+    BOOL _liveScrolling;        /* between WillStart and DidEnd of a live scroll */
+    NSUInteger _liveScrollGeneration;
+}
+
+/* A live scroll ends when the user has not scrolled for a moment (the toolkits do not tell the end of a wheel turn) */
+- (void)_crUserScrolled {
+    if (_programmaticScroll) return;
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    if (!_liveScrolling) {
+        _liveScrolling = YES;
+        [center postNotificationName:NSScrollViewWillStartLiveScrollNotification object:self];
+    }
+    [center postNotificationName:NSScrollViewDidLiveScrollNotification object:self];
+    NSUInteger generation = ++_liveScrollGeneration;
+    __weak NSScrollView *weakSelf = self;
+    [NSTimer scheduledTimerWithTimeInterval:0.15 repeats:NO block:^(NSTimer *timer) {
+        (void)timer;
+        NSScrollView *strongSelf = weakSelf;
+        if (!strongSelf || !strongSelf->_liveScrolling || strongSelf->_liveScrollGeneration != generation) return;
+        strongSelf->_liveScrolling = NO;
+        [NSNotificationCenter.defaultCenter postNotificationName:NSScrollViewDidEndLiveScrollNotification
+                                                          object:strongSelf];
+    }];
 }
 
 - (CRViewPeer)_createPeer {
@@ -132,7 +162,10 @@ void _CRScrollViewViewportChanged(NSView *view) {
     NSPoint offset = [view convertPoint:point toView:_documentView];
     /* the point goes to the top left of what shows of a flipped document, to the bottom left of another */
     if (!_documentView.isFlipped) offset.y = _documentView.frame.size.height - offset.y - [self _clipFrame].size.height;
+    BOOL was = _programmaticScroll;
+    _programmaticScroll = YES; /* (the backend tells of the change at once, from inside) */
     _crb_scroll_view_scroll_to(_peer, offset);
+    _programmaticScroll = was;
 }
 
 - (NSSize)contentSize {

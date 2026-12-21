@@ -114,6 +114,7 @@ extern void run_stack_layout_tests(void);
 extern void run_table_layout_tests(void);
 extern void run_outline_view_tests(void);
 extern void run_view_layout_tests(void);
+extern void run_scroll_notifications_tests(void);
 extern void run_app_modal_tests(void);
 extern void run_click_focus_tests(void);
 extern void run_toolbar_toggle_tests(void);
@@ -189,6 +190,7 @@ static const TestSuite g_suites[] = {
     { "tablelayout", 0, run_table_layout_tests },
     { "outlineview", 0, run_outline_view_tests },
     { "viewlayout", 0, run_view_layout_tests },
+    { "scrollnotify", 0, run_scroll_notifications_tests },
     { "appmodal", 0, run_app_modal_tests },
     { "clickfocus", 0, run_click_focus_tests },
     { "toolbartoggle", 0, run_toolbar_toggle_tests },

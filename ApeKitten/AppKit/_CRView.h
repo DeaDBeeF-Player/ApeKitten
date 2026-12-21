@@ -54,6 +54,8 @@
 @interface NSScrollView (CRScrolling)
 /* -[NSView scrollPoint:] of a view in the document (NSScrollView.m) */
 - (void)_crScrollPoint:(NSPoint)point inView:(NSView *)view;
+/* The scroll position changed for another reason than the program: the user scrolled (live scroll notifications) */
+- (void)_crUserScrolled;
 @end
 
 @interface NSView (CRController)

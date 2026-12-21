@@ -32,6 +32,13 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)reflectScrolledClipView:(NSClipView *)cView;
 @end
 
+/* The user scrolls (wheel, scroll bar, keys): the first change posts WillStartLiveScroll, every change DidLiveScroll,
+   and a pause in the scrolling DidEndLiveScroll; the object is the scroll view. Scrolling by the program
+   (-[NSView scrollPoint:], -[NSClipView scrollToPoint:]) posts none of them, as on AppKit. */
+extern NSString *const NSScrollViewWillStartLiveScrollNotification;
+extern NSString *const NSScrollViewDidLiveScrollNotification;
+extern NSString *const NSScrollViewDidEndLiveScrollNotification;
+
 @interface NSSplitView : NSView
 @property (nonatomic, assign, getter=isVertical) BOOL vertical;
 @property (nonatomic, weak) id delegate;

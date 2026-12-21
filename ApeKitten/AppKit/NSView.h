@@ -138,6 +138,11 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 - (nullable id)bitmapImageRepForCachingDisplayInRect:(NSRect)rect;
 - (void)cacheDisplayInRect:(NSRect)rect toBitmapImageRep:(id)bitmapImageRep;
 - (void)scrollPoint:(NSPoint)point;
+/* Scrolls the enclosing scroll view by the least that shows the rect (the view's coordinates); NO when nothing moved
+   (the rect shows already, or there is no scroll view) */
+- (BOOL)scrollRectToVisible:(NSRect)rect;
+/* The part of the view which shows in its enclosing scroll view, in the view's coordinates (the bounds with none) */
+@property (nonatomic, readonly) NSRect visibleRect;
 - (instancetype)animator;
 @property (readonly, getter=isFlipped) BOOL flipped;
 - (void)drawRect:(NSRect)dirtyRect;
