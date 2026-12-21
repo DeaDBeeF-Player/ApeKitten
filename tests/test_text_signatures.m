@@ -184,7 +184,7 @@ static void test_the_cell_settings_are_the_fields(void) {
     id target = [NSObject new];
     field.target = target;
     field.action = @selector(copy);
-    ASSERT_TRUE(cell.target == target && cell.action == @selector(copy));
+    ASSERT_TRUE(cell.target == target && sel_isEqual(cell.action, @selector(copy)));
     /* cell -> field (what CocoaUI does in willDisplayCell:) */
     TextSigFormatter *other = [TextSigFormatter new];
     cell.formatter = other;
@@ -249,7 +249,7 @@ static void test_a_cell_without_a_control_keeps_its_own_settings(void) {
     NSActionCell *action = [[NSActionCell alloc] init];
     action.tag = 7;
     action.action = @selector(copy);
-    ASSERT_TRUE(action.tag == 7 && action.action == @selector(copy));
+    ASSERT_TRUE(action.tag == 7 && sel_isEqual(action.action, @selector(copy)));
 }
 
 static void test_the_delegate_of_willdisplaycell_is_given_the_text_field_cell(void) {

@@ -65,7 +65,11 @@ Rules:
   on Linux too (a plugin `.so` against `libapekitten`), and for every selector which comes from ApeKitten
   (`menuItem.action` in `validateMenuItem:`, `commandSelector` in `control:textView:doCommandBySelector:`,
   `respondsToSelector:`'s argument). `sel_isEqual` is valid on macOS as well. `scripts/check-selector-compare.sh DIR...`
-  greps an application's sources for `==`/`!=` comparisons of selectors.
+  greps an application's sources for `==`/`!=` comparisons of selectors (exit 1 on a hit; `// check-selector-compare: ok`
+  on a line excludes it). `make check-selectors` / `make -f Makefile.windows check-selectors` runs it over ApeKitten's
+  own `ApeKitten/`, `examples/` and `tests/` plus a self-test (`scripts/test-check-selector-compare.sh`), and both
+  `test` targets run that first. An application which builds on Windows or Linux should run it over its own sources in
+  its CI.
 
 ### Manifest and DPI
 

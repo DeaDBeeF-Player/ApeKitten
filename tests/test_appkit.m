@@ -2630,7 +2630,7 @@ static void test_context_menu_submenus_with_equal_titles(void) {
 - (void)offAction:(id)sender { (void)sender; _offActions++; }
 - (void)menuNeedsUpdate:(NSMenu *)menu { (void)menu; _updates++; }
 - (BOOL)validateMenuItem:(NSMenuItem *)menuItem {
-    return menuItem.action != @selector(offAction:);
+    return !sel_isEqual(menuItem.action, @selector(offAction:));
 }
 @end
 

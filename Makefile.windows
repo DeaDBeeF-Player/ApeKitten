@@ -113,7 +113,7 @@ $(BUILD_DIR)/test_image_drawing.o $(BUILD_DIR)/test_affine_transform.o: OBJCFLAG
 DLLS := libdispatch.dll libBlocksRuntime.dll libz-1.dll libwinpthread-1.dll
 BIN_DLLS := $(addprefix $(BIN_DIR)/,$(DLLS))
 
-.PHONY: all test dll samples hello-alert sine-wave image-loader kitchen-sink clean
+.PHONY: all check-selectors test dll samples hello-alert sine-wave image-loader kitchen-sink clean
 
 all: $(TEST_TARGET) $(SAMPLES) $(DLL_HOST) $(DLL_PLUGIN)
 
@@ -211,7 +211,11 @@ endif
 # so that it is right wherever the checkout (or a copy of it, a worktree) is and the relative paths of the program
 # (build/windows/bin/..., the pictures) lead somewhere. What the tests write for themselves is in the temporary folder
 # of the prefix (tests/test_harness.h, cr_test_scratch_dir), not under Z:.
-test: $(TEST_TARGET) $(TEST_EXTRAS)
+check-selectors:
+	scripts/test-check-selector-compare.sh
+	scripts/check-selector-compare.sh ApeKitten examples tests
+
+test: check-selectors $(TEST_TARGET) $(TEST_EXTRAS)
 	mkdir -p $(SHOTS_DIR) $(if $(WINE_HOME),"$(WINE_HOME)")
 	$(if $(and $(WINE_HOME),$(findstring $(WINDOWS_CROSS_DIR)/,$(WINEPREFIX))),mkdir -p "$(WINEPREFIX)/dosdevices"; \
 		[ "`readlink "$(WINEPREFIX)/dosdevices/z:"`" = "$(CURDIR)" ] || ln -sfn "$(CURDIR)" "$(WINEPREFIX)/dosdevices/z:")

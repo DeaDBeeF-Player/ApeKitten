@@ -245,8 +245,8 @@ static void test_escape_in_a_field_being_edited_keeps_the_text_and_goes_up_the_c
 @end
 @implementation EKCommandDelegate
 - (BOOL)respondsToSelector:(SEL)selector {
-    if (!self.viewBased && selector == @selector(tableView:viewForTableColumn:row:)) return NO;
-    if (self.noMethod && selector == @selector(control:textView:doCommandBySelector:)) return NO;
+    if (!self.viewBased && sel_isEqual(selector, @selector(tableView:viewForTableColumn:row:))) return NO;
+    if (self.noMethod && sel_isEqual(selector, @selector(control:textView:doCommandBySelector:))) return NO;
     return [super respondsToSelector:selector];
 }
 - (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
@@ -263,7 +263,7 @@ static void test_escape_in_a_field_being_edited_keeps_the_text_and_goes_up_the_c
     [self.commands addObject:NSStringFromSelector(command)];
     if (!control || !textView) [self.commands addObject:@"missing argument"];
     if (![self.handles isEqualToString:NSStringFromSelector(command)]) return NO;
-    if (self.aborts && command == @selector(cancelOperation:)) {
+    if (self.aborts && sel_isEqual(command, @selector(cancelOperation:))) {
         [self.table abortEditing];
         [self.table.window makeFirstResponder:self.table];
     }

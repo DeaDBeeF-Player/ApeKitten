@@ -286,7 +286,7 @@ static BOOL _cr_context_menu_location(NSEvent *event, NSView *view, NSPoint *at)
         /* NULL action: any action. AppKit does not find an item with a submenu which has neither a target nor an
            action, even for (nil, NULL) */
         BOOL plainSubmenuItem = item.submenu && !item.target && !item.action;
-        if (item.target == target && (!actionSelector || item.action == actionSelector) && !plainSubmenuItem) {
+        if (item.target == target && (!actionSelector || sel_isEqual(item.action, actionSelector)) && !plainSubmenuItem) {
             return (NSInteger)i;
         }
         i++;

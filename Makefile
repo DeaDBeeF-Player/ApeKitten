@@ -296,7 +296,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_metal.o \
 	$(BUILD_DIR)/test_main.o
 
-.PHONY: swift-test all clean clean-all run test test-wm test-hidpi test-all test-all-wm test-core test-pdf-asan test-utf-asan syntax3 syntax3-tests
+.PHONY: swift-test all clean clean-all run check-selectors test test-wm test-hidpi test-all test-all-wm test-core test-pdf-asan test-utf-asan syntax3 syntax3-tests
 
 all: $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET) $(KITCHEN_TARGET)
 
@@ -1023,7 +1023,14 @@ $(TEST_TARGET): $(TEST_OBJS)
 run: $(TARGET)
 	./$(TARGET)
 
-test: $(TEST_TARGET) $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET) $(KITCHEN_TARGET)
+# Selectors compared with == / != never match across shared objects with the GNUstep runtime (use sel_isEqual): the
+# sources are searched for such comparisons (scripts/check-selector-compare.sh, "// check-selector-compare: ok"
+# excludes a line), and the script is tested with its own fixtures. Part of test (and Makefile.windows' test).
+check-selectors:
+	scripts/test-check-selector-compare.sh
+	scripts/check-selector-compare.sh ApeKitten examples tests
+
+test: check-selectors $(TEST_TARGET) $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET) $(KITCHEN_TARGET)
 	@if [ -n "$$DISPLAY" ]; then \
 		./$(TEST_TARGET); \
 	else \

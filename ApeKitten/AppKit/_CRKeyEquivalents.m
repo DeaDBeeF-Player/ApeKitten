@@ -184,7 +184,7 @@ static id _cr_escape_target(NSWindow *window, NSResponder *start, SEL action) {
     NSResponder *r = start;
     for (int depth = 0; r && depth < 128; depth++, r = r.nextResponder) {
         /* (a table has cancelOperation: for the edit of a cell, and passes it on: the table is not the one to ask) */
-        if ([r isKindOfClass:[NSTableView class]] && action == @selector(cancelOperation:)) continue;
+        if ([r isKindOfClass:[NSTableView class]] && sel_isEqual(action, @selector(cancelOperation:))) continue;
         if ([r respondsToSelector:action]) return r;
     }
     if ([window respondsToSelector:action]) return window;

@@ -353,7 +353,7 @@ static NSString *_cr_cell_value_string(id val) {
 
 - (void)controlTextDidEndEditing:(NSNotification *)notification {
     id object = notification.object;
-    if (![object isKindOfClass:[NSTextField class]] || ((NSTextField *)object).action != @selector(_cellFieldEdited:)) return;
+    if (![object isKindOfClass:[NSTextField class]] || !sel_isEqual(((NSTextField *)object).action, @selector(_cellFieldEdited:))) return;
     [self _forwardTextNotification:notification to:_cmd];
     [self _cellFieldEdited:object];
 }

@@ -718,8 +718,8 @@ static void test_option_click_expands_and_collapses_a_whole_subtree(void) {
     return self;
 }
 - (BOOL)respondsToSelector:(SEL)selector {
-    if (!self.viewBased && selector == @selector(tableView:viewForTableColumn:row:)) return NO;
-    if (self.viewBased && selector == @selector(tableView:willDisplayCell:forTableColumn:row:)) return NO;
+    if (!self.viewBased && sel_isEqual(selector, @selector(tableView:viewForTableColumn:row:))) return NO;
+    if (self.viewBased && sel_isEqual(selector, @selector(tableView:willDisplayCell:forTableColumn:row:))) return NO;
     return [super respondsToSelector:selector];
 }
 - (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row {

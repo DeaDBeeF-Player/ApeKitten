@@ -77,9 +77,9 @@ static void pump(void) {
 }
 
 - (BOOL)respondsToSelector:(SEL)selector {
-    if (noCommandMethod && selector == @selector(control:textView:doCommandBySelector:)) return NO;
-    if (viewBased && selector == @selector(tableView:setObjectValue:forTableColumn:row:)) return NO;
-    if (!viewBased && selector == @selector(tableView:viewForTableColumn:row:)) return NO;
+    if (noCommandMethod && sel_isEqual(selector, @selector(control:textView:doCommandBySelector:))) return NO;
+    if (viewBased && sel_isEqual(selector, @selector(tableView:setObjectValue:forTableColumn:row:))) return NO;
+    if (!viewBased && sel_isEqual(selector, @selector(tableView:viewForTableColumn:row:))) return NO;
     return [super respondsToSelector:selector];
 }
 
@@ -124,7 +124,7 @@ static void pump(void) {
     if (!logCommands) return NO;
     [log addObject:[NSString stringWithFormat:@"cmd %@", NSStringFromSelector(command)]];
     if (![handles isEqualToString:NSStringFromSelector(command)]) return NO;
-    if (abortsOnCancel && command == @selector(cancelOperation:)) {
+    if (abortsOnCancel && sel_isEqual(command, @selector(cancelOperation:))) {
         [table abortEditing];
         [table.window makeFirstResponder:table];
     }

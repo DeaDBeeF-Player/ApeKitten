@@ -89,8 +89,8 @@ static void hold(int virtualKey) {
 - (void)never:(id)sender { disabled++; }
 - (void)context:(id)sender { context++; }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
-    if (item.action == @selector(never:)) return allow;
-    if (item.action == @selector(check:)) item.state = checked ? NSControlStateValueOn : NSControlStateValueOff;
+    if (sel_isEqual(item.action, @selector(never:))) return allow;
+    if (sel_isEqual(item.action, @selector(check:))) item.state = checked ? NSControlStateValueOn : NSControlStateValueOff;
     return YES;
 }
 @end
