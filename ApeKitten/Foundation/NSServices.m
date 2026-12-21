@@ -833,22 +833,93 @@ static id _cr_jp_parse_value(_CRJsonParser *jp) {
 
 /* --- NSUndoManager --- */
 
+/* One registration: what to call on the target to undo */
 @interface _CRUndoItem : NSObject
 @property (nonatomic, weak) id target;
 @property (nonatomic, assign) SEL selector;
 @property (nonatomic, strong) id object;
 @property (nonatomic, copy) void (^handler)(id target);
-@property (nonatomic, copy) NSString *actionName;
 @end
 
 @implementation _CRUndoItem
 @end
 
+/* A group: registrations (_CRUndoItem) and groups ended inside of it, in the order they came. Undoing runs them
+   last to first. */
+@interface _CRUndoGroup : NSObject
+@property (nonatomic, strong) NSMutableArray *entries;
+@property (nonatomic, copy) NSString *name;
+@property (nonatomic, assign) BOOL discardable;
+@end
+
+@implementation _CRUndoGroup
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _entries = [NSMutableArray array];
+        _name = @"";
+    }
+    return self;
+}
+
+- (void)perform {
+    for (NSInteger i = (NSInteger)_entries.count - 1; i >= 0; i--) {
+        id entry = _entries[(NSUInteger)i];
+        if ([entry isKindOfClass:[_CRUndoGroup class]]) {
+            [(_CRUndoGroup *)entry perform];
+            continue;
+        }
+        _CRUndoItem *item = entry;
+        id target = item.target;
+        if (!target) continue;
+        if (item.handler) {
+            item.handler(target);
+        } else if (item.selector) {
+            IMP imp = class_getMethodImplementation(object_getClass(target), item.selector);
+            if (imp) ((void (*)(id, SEL, id))(void *)imp)(target, item.selector, item.object);
+        }
+    }
+}
+
+/* Takes out what is for `target` (nil: all dead targets only); the number of registrations left */
+- (NSUInteger)removeTarget:(id)target {
+    NSUInteger left = 0;
+    for (NSInteger i = (NSInteger)_entries.count - 1; i >= 0; i--) {
+        id entry = _entries[(NSUInteger)i];
+        if ([entry isKindOfClass:[_CRUndoGroup class]]) {
+            if ([(_CRUndoGroup *)entry removeTarget:target] == 0) {
+                [_entries removeObjectAtIndex:(NSUInteger)i];
+            } else {
+                left++;
+            }
+            continue;
+        }
+        id itemTarget = ((_CRUndoItem *)entry).target;
+        if (!itemTarget || itemTarget == target) {
+            [_entries removeObjectAtIndex:(NSUInteger)i];
+        } else {
+            left++;
+        }
+    }
+    return left;
+}
+@end
+
+static void _cr_undo_misuse(const char *what) {
+    fprintf(stderr, "NSUndoManager: %s\n", what);
+}
+
 @implementation NSUndoManager {
-    NSMutableArray<_CRUndoItem *> *_undoStack;
-    NSMutableArray<_CRUndoItem *> *_redoStack;
+    NSMutableArray<_CRUndoGroup *> *_undoStack;   /* ended groups, the last one is undone first */
+    NSMutableArray<_CRUndoGroup *> *_redoStack;
+    NSMutableArray<_CRUndoGroup *> *_openGroups;  /* begun and not ended, the last one is the innermost */
+    BOOL _implicitOpen;                           /* _openGroups[0] was opened by the first registration of an event */
+    NSUInteger _implicitEpoch;                    /* tells the end-of-pass block of an older group from this one */
     BOOL _isUndoing;
     BOOL _isRedoing;
+    BOOL _groupsByEvent;
+    NSUInteger _levelsOfUndo;
+    NSInteger _disabledCount;
 }
 
 - (instancetype)init {
@@ -856,16 +927,101 @@ static id _cr_jp_parse_value(_CRJsonParser *jp) {
     if (self) {
         _undoStack = [NSMutableArray array];
         _redoStack = [NSMutableArray array];
+        _openGroups = [NSMutableArray array];
+        _groupsByEvent = YES;
     }
     return self;
 }
 
-- (BOOL)canUndo { return _undoStack.count > 0; }
-- (BOOL)canRedo { return _redoStack.count > 0; }
+- (BOOL)groupsByEvent { return _groupsByEvent; }
+- (void)setGroupsByEvent:(BOOL)groupsByEvent { _groupsByEvent = groupsByEvent; }
+- (NSUInteger)levelsOfUndo { return _levelsOfUndo; }
+- (void)setLevelsOfUndo:(NSUInteger)levels {
+    _levelsOfUndo = levels;
+    [self _trimUndoStack];
+}
+- (NSInteger)groupingLevel { return (NSInteger)_openGroups.count; }
+- (BOOL)isUndoRegistrationEnabled { return _disabledCount == 0; }
 - (BOOL)isUndoing { return _isUndoing; }
 - (BOOL)isRedoing { return _isRedoing; }
-- (NSString *)undoActionName { return _undoStack.count > 0 ? [_undoStack lastObject].actionName : @""; }
-- (NSString *)redoActionName { return _redoStack.count > 0 ? [_redoStack lastObject].actionName : @""; }
+
+/* The group which is being built for the undo stack (not the redo group which an undo builds) */
+- (_CRUndoGroup *)_pendingUndoGroup {
+    return (!_isUndoing && !_isRedoing && _openGroups.count > 0) ? _openGroups[0] : nil;
+}
+
+- (BOOL)canUndo {
+    _CRUndoGroup *open = [self _pendingUndoGroup];
+    return _undoStack.count > 0 || (open && open.entries.count > 0);
+}
+
+- (BOOL)canRedo { return _redoStack.count > 0; }
+
+- (NSString *)undoActionName {
+    _CRUndoGroup *open = [self _pendingUndoGroup];
+    if (open && open.entries.count > 0) return open.name;
+    return _undoStack.count > 0 ? [_undoStack lastObject].name : @"";
+}
+
+- (NSString *)redoActionName { return _redoStack.count > 0 ? [_redoStack lastObject].name : @""; }
+
+- (BOOL)undoActionIsDiscardable {
+    _CRUndoGroup *open = [self _pendingUndoGroup];
+    if (open && open.entries.count > 0) return open.discardable;
+    return _undoStack.count > 0 && [_undoStack lastObject].discardable;
+}
+
+- (BOOL)redoActionIsDiscardable { return _redoStack.count > 0 && [_redoStack lastObject].discardable; }
+
+- (NSString *)undoMenuTitleForUndoActionName:(NSString *)actionName {
+    return actionName.length ? [@"Undo " stringByAppendingString:actionName] : @"Undo";
+}
+
+- (NSString *)redoMenuTitleForUndoActionName:(NSString *)actionName {
+    return actionName.length ? [@"Redo " stringByAppendingString:actionName] : @"Redo";
+}
+
+- (NSString *)undoMenuItemTitle { return [self undoMenuTitleForUndoActionName:self.undoActionName]; }
+- (NSString *)redoMenuItemTitle { return [self redoMenuTitleForUndoActionName:self.redoActionName]; }
+
+- (void)_trimUndoStack {
+    if (_levelsOfUndo == 0) return;
+    while (_undoStack.count > _levelsOfUndo) [_undoStack removeObjectAtIndex:0];
+}
+
+/* The first registration (or name) of an event opens its group; it ends when the main queue next runs, that is when
+   what is running now has returned to the run loop */
+- (void)_openEventGroup {
+    [_openGroups addObject:[[_CRUndoGroup alloc] init]];
+    _implicitOpen = YES;
+    NSUInteger epoch = ++_implicitEpoch;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_implicitOpen && self->_implicitEpoch == epoch) {
+            while (self->_openGroups.count > 0) [self endUndoGrouping];
+        }
+    });
+}
+
+/* The innermost open group, opened by the event when there is none (nil: there is none and it cannot be) */
+- (_CRUndoGroup *)_currentGroupForRegistration {
+    if (_openGroups.count == 0) {
+        if (!_groupsByEvent) return nil;
+        [self _openEventGroup];
+    }
+    return [_openGroups lastObject];
+}
+
+- (void)_register:(_CRUndoItem *)item {
+    if (_disabledCount > 0) return;
+    _CRUndoGroup *group = [self _currentGroupForRegistration];
+    if (!group) {
+        _cr_undo_misuse("a registration needs beginUndoGrouping when groupsByEvent is NO; ignored");
+        return;
+    }
+    [group.entries addObject:item];
+    /* a new action ends what could be redone, but what is registered while redoing is the action again */
+    if (!_isUndoing && !_isRedoing) [_redoStack removeAllObjects];
+}
 
 - (void)registerUndoWithTarget:(id)target selector:(SEL)selector object:(id)anObject {
     if (!target || !selector) return;
@@ -873,13 +1029,7 @@ static id _cr_jp_parse_value(_CRJsonParser *jp) {
     item.target = target;
     item.selector = selector;
     item.object = anObject;
-    item.actionName = @"";
-    if (_isUndoing) {
-        [_redoStack addObject:item];
-    } else {
-        [_undoStack addObject:item];
-        if (!_isRedoing) [_redoStack removeAllObjects];
-    }
+    [self _register:item];
 }
 
 - (void)registerUndoWithTarget:(id)target handler:(void (^)(id target))undoHandler {
@@ -887,60 +1037,134 @@ static id _cr_jp_parse_value(_CRJsonParser *jp) {
     _CRUndoItem *item = [[_CRUndoItem alloc] init];
     item.target = target;
     item.handler = undoHandler;
-    item.actionName = @"";
-    if (_isUndoing) {
-        [_redoStack addObject:item];
+    [self _register:item];
+}
+
+- (void)beginUndoGrouping {
+    if (_openGroups.count == 0 && _groupsByEvent) [self _openEventGroup];
+    [_openGroups addObject:[[_CRUndoGroup alloc] init]];
+}
+
+- (void)endUndoGrouping {
+    if (_openGroups.count == 0) {
+        _cr_undo_misuse("endUndoGrouping without beginUndoGrouping; ignored");
+        return;
+    }
+    _CRUndoGroup *group = [_openGroups lastObject];
+    [_openGroups removeLastObject];
+    if (_openGroups.count == 0) _implicitOpen = NO;
+    if (group.entries.count == 0) return;
+    _CRUndoGroup *parent = [_openGroups lastObject];
+    if (parent) {
+        /* an unnamed group takes the name of what ended in it */
+        if (parent.name.length == 0) parent.name = group.name;
+        parent.discardable = parent.discardable || group.discardable;
+        [parent.entries addObject:group];
+    } else if (_isUndoing) {
+        [_redoStack addObject:group];
     } else {
-        [_undoStack addObject:item];
-        if (!_isRedoing) [_redoStack removeAllObjects];
+        [_undoStack addObject:group];
+        [self _trimUndoStack];
     }
 }
 
+- (void)enableUndoRegistration {
+    if (_disabledCount > 0) _disabledCount--;
+    else _cr_undo_misuse("enableUndoRegistration without disableUndoRegistration; ignored");
+}
+
+- (void)disableUndoRegistration { _disabledCount++; }
+
 - (void)setActionName:(NSString *)actionName {
-    NSMutableArray<_CRUndoItem *> *stack = _isUndoing ? _redoStack : _undoStack;
-    if (stack.count > 0) {
-        [stack lastObject].actionName = actionName ? actionName : @"";
+    _CRUndoGroup *group = [self _currentGroupForRegistration];
+    if (!group) {
+        _cr_undo_misuse("setActionName needs beginUndoGrouping when groupsByEvent is NO; ignored");
+        return;
     }
+    group.name = actionName ? actionName : @"";
+}
+
+- (void)setActionIsDiscardable:(BOOL)discardable {
+    [[_openGroups lastObject] setDiscardable:discardable];
+}
+
+/* Undoes `group` (taken off its stack): what it registers meanwhile is the opposite step, with the same name unless
+   the call names it */
+- (void)_perform:(_CRUndoGroup *)group undoing:(BOOL)undoing {
+    _CRUndoGroup *opposite = [[_CRUndoGroup alloc] init];
+    opposite.name = group.name;
+    NSMutableArray<_CRUndoGroup *> *savedOpen = [_openGroups copy];
+    BOOL savedImplicit = _implicitOpen;
+    [_openGroups removeAllObjects];
+    _implicitOpen = NO;
+    [_openGroups addObject:opposite];
+    _isUndoing = undoing;
+    _isRedoing = !undoing;
+    [group perform];
+    while (_openGroups.count > 1) [self endUndoGrouping];
+    if (_openGroups.count == 1) {
+        [_openGroups removeLastObject];
+        if (opposite.entries.count > 0) {
+            if (undoing) {
+                [_redoStack addObject:opposite];
+            } else {
+                [_undoStack addObject:opposite];
+                [self _trimUndoStack];
+            }
+        }
+    }
+    _isUndoing = NO;
+    _isRedoing = NO;
+    [_openGroups removeAllObjects];
+    for (_CRUndoGroup *saved in savedOpen) [_openGroups addObject:saved];
+    _implicitOpen = savedImplicit;
+}
+
+/* The group of this pass (opened by a registration) ends before undoing; open groups of the caller's are an error */
+- (BOOL)_closeOpenGroupBeforeUndo {
+    if (_openGroups.count > 1) {
+        _cr_undo_misuse("undo with open groups; ignored");
+        return NO;
+    }
+    if (_openGroups.count == 1) [self endUndoGrouping];
+    return YES;
 }
 
 - (void)undo {
+    if (_isUndoing || _isRedoing) return;
+    if (![self _closeOpenGroupBeforeUndo]) return;
     if (_undoStack.count == 0) return;
-    _CRUndoItem *item = [_undoStack lastObject];
+    _CRUndoGroup *group = [_undoStack lastObject];
     [_undoStack removeLastObject];
-    id target = item.target;
-    if (target) {
-        _isUndoing = YES;
-        if (item.handler) {
-            item.handler(target);
-        } else if (item.selector) {
-            IMP imp = class_getMethodImplementation(object_getClass(target), item.selector);
-            if (imp) ((void (*)(id, SEL, id))(void *)imp)(target, item.selector, item.object);
-        }
-        _isUndoing = NO;
-    }
+    [self _perform:group undoing:YES];
 }
 
+- (void)undoNestedGroup { [self undo]; }
+
 - (void)redo {
+    if (_isUndoing || _isRedoing) return;
     if (_redoStack.count == 0) return;
-    _CRUndoItem *item = [_redoStack lastObject];
+    _CRUndoGroup *group = [_redoStack lastObject];
     [_redoStack removeLastObject];
-    id target = item.target;
-    if (target) {
-        /* what it registers is for Undo, and leaves the rest of what can be redone */
-        _isRedoing = YES;
-        if (item.handler) {
-            item.handler(target);
-        } else if (item.selector) {
-            IMP imp = class_getMethodImplementation(object_getClass(target), item.selector);
-            if (imp) ((void (*)(id, SEL, id))(void *)imp)(target, item.selector, item.object);
-        }
-        _isRedoing = NO;
-    }
+    [self _perform:group undoing:NO];
 }
 
 - (void)removeAllActions {
     [_undoStack removeAllObjects];
     [_redoStack removeAllObjects];
+    [_openGroups removeAllObjects];
+    _implicitOpen = NO;
+}
+
+- (void)removeAllActionsWithTarget:(id)target {
+    if (!target) return;
+    for (NSMutableArray<_CRUndoGroup *> *stack in @[_undoStack, _redoStack, _openGroups]) {
+        for (NSInteger i = (NSInteger)stack.count - 1; i >= 0; i--) {
+            if ([stack[(NSUInteger)i] removeTarget:target] == 0 && stack != _openGroups) {
+                [stack removeObjectAtIndex:(NSUInteger)i];
+            }
+        }
+    }
 }
 
 @end

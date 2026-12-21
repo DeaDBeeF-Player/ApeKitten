@@ -89,6 +89,8 @@ typedef NS_OPTIONS(NSUInteger, NSEventPhase) {
 
 @property (nonatomic, weak) NSResponder *nextResponder NS_SWIFT_NAME(nextResponder);
 @property (nonatomic, readonly) BOOL acceptsFirstResponder;
+/* The undo manager of whoever is next in the responder chain (a view: its window's); nil when nobody has one */
+@property (nullable, nonatomic, readonly, strong) NSUndoManager *undoManager;
 
 - (BOOL)becomeFirstResponder;
 - (BOOL)resignFirstResponder;

@@ -301,8 +301,11 @@ static void test_undo_and_redo_of_the_window(void) {
     NSMenuItem *redo = [[NSMenuItem alloc] initWithTitle:@"Redo" action:NSSelectorFromString(@"redo:") keyEquivalent:@""];
     _CRMenuItemValidate(undo, nil);
     BOOL emptyDisabled = !undo.enabled;
+    /* each edit is an event of its own: one undo step (the run loop ends a group) */
     append(target, um, @"a");
+    pump();
     append(target, um, @"b");
+    pump();
     _CRMenuItemValidate(undo, nil);
     _CRMenuItemValidate(redo, nil);
     BOOL afterEdit = undo.enabled && !redo.enabled;

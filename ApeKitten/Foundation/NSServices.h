@@ -93,6 +93,11 @@ NS_SWIFT_NAME(JSONSerialization)
 @end
 
 NS_SWIFT_NAME(UndoManager)
+/* Registrations are collected into groups, as in AppKit. With groupsByEvent (the default) a registration outside of a
+   group opens one, and it ends when the run loop comes back (the next pass of the main queue): all the registrations
+   of one event are one undo step. Differences: -prepareWithInvocationTarget: (there is no message forwarding), the
+   undo notifications and the exceptions AppKit raises for a wrong sequence of calls (ApeKitten has no exceptions: the
+   call is ignored and a line goes to stderr). */
 @interface NSUndoManager : NSObject
 @property (readonly) BOOL canUndo;
 @property (readonly) BOOL canRedo;
@@ -100,12 +105,37 @@ NS_SWIFT_NAME(UndoManager)
 @property (readonly, getter=isRedoing) BOOL redoing;
 @property (readonly, copy) NSString *undoActionName;
 @property (readonly, copy) NSString *redoActionName;
+/* "Undo" or "Undo <action name>", "Redo" or "Redo <action name>" */
+@property (readonly, copy) NSString *undoMenuItemTitle;
+@property (readonly, copy) NSString *redoMenuItemTitle;
+/* The number of groups begun and not ended */
+@property (readonly) NSInteger groupingLevel;
+/* YES (default): a registration outside of a group opens one, which ends at the end of the run loop pass */
+@property (nonatomic, assign) BOOL groupsByEvent;
+/* The most undo steps kept, the oldest are dropped; 0 (default): no limit */
+@property (nonatomic, assign) NSUInteger levelsOfUndo;
+@property (readonly, getter=isUndoRegistrationEnabled) BOOL undoRegistrationEnabled;
+@property (readonly) BOOL undoActionIsDiscardable;
+@property (readonly) BOOL redoActionIsDiscardable;
 - (void)registerUndoWithTarget:(id)target selector:(SEL)selector object:(nullable id)anObject;
 - (void)registerUndoWithTarget:(id)target handler:(void (^)(id target))undoHandler NS_SWIFT_NAME(__registerUndoWithTarget(_:handler:)) NS_REFINED_FOR_SWIFT;
+- (void)beginUndoGrouping;
+- (void)endUndoGrouping;
+- (void)enableUndoRegistration;
+- (void)disableUndoRegistration;
 - (void)undo;
 - (void)redo;
+/* Ends the open group (when there is exactly one), then undoes the last group */
+- (void)undoNestedGroup;
 - (void)removeAllActions;
+- (void)removeAllActionsWithTarget:(id)target;
+/* Names the group being built (the open one, which an unnamed registration also joins): before or after the
+   registration. While undoing it names the redo step, while redoing the undo step. */
 - (void)setActionName:(NSString *)actionName;
+/* The group being built is not an edit worth a "modified" mark */
+- (void)setActionIsDiscardable:(BOOL)discardable;
+- (NSString *)undoMenuTitleForUndoActionName:(NSString *)actionName;
+- (NSString *)redoMenuTitleForUndoActionName:(NSString *)actionName;
 @end
 
 typedef NS_ENUM(NSInteger, NSTextAlignment) {

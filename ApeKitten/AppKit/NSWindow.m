@@ -63,6 +63,7 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
     NSView *_frameView;
     NSView *_contentView;
     NSToolbar *_toolbar;
+    NSUndoManager *_undoManager; /* the window's own, made when it is first asked for and the delegate gives none */
     NSMutableArray *_toolbarItems;
     __weak NSResponder *_firstResponderView;
     NSSize _minSize;
@@ -420,8 +421,17 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
     if (sel_isEqual(menuItem.action, @selector(toggleFullScreen:)) && _peer) {
         menuItem.title = _crb_window_is_fullscreen(_peer) ? @"Exit Full Screen" : @"Enter Full Screen";
     }
-    if (sel_isEqual(menuItem.action, @selector(undo:))) return self.undoManager.canUndo;
-    if (sel_isEqual(menuItem.action, @selector(redo:))) return self.undoManager.canRedo;
+    /* Edit > Undo and Redo say what they undo or redo, as in AppKit */
+    if (sel_isEqual(menuItem.action, @selector(undo:))) {
+        NSUndoManager *um = self.undoManager;
+        menuItem.title = um.undoMenuItemTitle;
+        return um.canUndo;
+    }
+    if (sel_isEqual(menuItem.action, @selector(redo:))) {
+        NSUndoManager *um = self.undoManager;
+        menuItem.title = um.redoMenuItemTitle;
+        return um.canRedo;
+    }
     return YES;
 }
 
@@ -636,10 +646,17 @@ static void _cr_view_backing_changed(NSView *view) {
     return self;
 }
 
+/* The one the window made, else (until it has made one) the delegate's, asked every time; a delegate which has none
+   leaves it to the window: it makes one and keeps it, as AppKit does */
 - (NSUndoManager *)undoManager {
-    static NSUndoManager *um = nil;
-    if (!um) um = [[NSUndoManager alloc] init];
-    return um;
+    if (_undoManager) return _undoManager;
+    id delegate = self.delegate;
+    if ([delegate respondsToSelector:@selector(windowWillReturnUndoManager:)]) {
+        NSUndoManager *given = [delegate windowWillReturnUndoManager:self];
+        if (given) return given;
+    }
+    _undoManager = [[NSUndoManager alloc] init];
+    return _undoManager;
 }
 
 - (id)contentLayoutGuide {

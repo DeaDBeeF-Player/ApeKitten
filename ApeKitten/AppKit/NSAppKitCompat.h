@@ -443,6 +443,8 @@ extern NSString *const NSControlTextDidEndEditingNotification NS_SWIFT_NAME(NSCo
 - (void)windowDidBecomeKey:(NSNotification *)notification;
 - (void)windowDidResignKey:(NSNotification *)notification;
 - (void)windowDidChangeBackingProperties:(NSNotification *)notification;
+/* Asked each time the window's undoManager is read, until the window has made one of its own (when this returns nil) */
+- (nullable NSUndoManager *)windowWillReturnUndoManager:(NSWindow *)window;
 @end
 
 @class NSTextView;

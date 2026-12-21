@@ -133,6 +133,7 @@ extern void run_menu_title_tests(void);
 extern void run_menu_shortcuts_tests(void);
 extern void run_toolbarmetrics_tests(void);
 extern void run_edit_action_tests(void);
+extern void run_undo_tests(void);
 extern void run_dealloc_order_tests(void);
 extern void run_sigterm_tests(void);
 extern void run_current_event_tests(void);
@@ -233,6 +234,7 @@ static const TestSuite g_suites[] = {
     { "menus", 0, run_menu_title_tests },
     { "menushortcuts", 0, run_menu_shortcuts_tests },
     { "edit", 0, run_edit_action_tests },
+    { "undo", 0, run_undo_tests },
     { "dealloc", 0, run_dealloc_order_tests },
     { "sigterm", 0, run_sigterm_tests },
     { "currentevent", 0, run_current_event_tests },

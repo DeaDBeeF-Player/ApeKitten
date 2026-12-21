@@ -229,6 +229,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_menu_titles.o \
 	$(BUILD_DIR)/test_menu_shortcuts.o \
 	$(BUILD_DIR)/test_edit_actions.o \
+	$(BUILD_DIR)/test_undo.o \
 	$(BUILD_DIR)/test_dealloc_order.o \
 	$(BUILD_DIR)/test_utf.o \
 	$(BUILD_DIR)/test_string_utf16.o \
@@ -958,6 +959,9 @@ $(BUILD_DIR)/test_nsimage_pdf.o: tests/test_nsimage_pdf.m tests/test_harness.h t
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_edit_actions.o: tests/test_edit_actions.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_undo.o: tests/test_undo.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_metal.o: tests/test_metal.m tests/test_harness.h | $(BUILD_DIR)
