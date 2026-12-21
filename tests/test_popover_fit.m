@@ -1,0 +1,346 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * Popovers whose content is laid out by Auto Layout (no frame given) and editable text fields: the popover is as big as
+ * the content's fitting size, grows and shrinks with the content, follows preferredContentSize and stays where its
+ * anchor is; a text field is as high as AppKit's (24 points, as measured with the macOS 27 SDK; 22 with older ones),
+ * its text is centred between the top and the bottom and inset from the left, the placeholder starts at the same x as
+ * the text, and no descender is clipped. The Rename Playlist content is built as CocoaUI builds it. Suite
+ * "popoverfit" (--suite=popoverfit; "popover_fit" in the Windows test program, which runs the same tests; the pixels of the fields are checked on GTK
+ * only: Windows draws them with the system's edit control).
+ */
+#import <Cocoa/Cocoa.h>
+#import "test_harness.h"
+#include "render_view.h"
+#ifdef _WIN32
+extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+#endif
+
+static void pump(void) {
+#ifdef _WIN32
+    _CRPlatformPumpMainLoop(80);
+#else
+    for (int i = 0; i < 60; i++) {
+        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
+        g_usleep(1000);
+    }
+#endif
+}
+
+@interface CRFitContent : NSObject
+@property (nonatomic, strong) NSView *root;
+@property (nonatomic, strong) NSTextField *label, *field;
+@property (nonatomic, strong) NSButton *ok, *cancel;
+@end
+@implementation CRFitContent
+@end
+
+/* The Rename Playlist content as CocoaUI builds it: an Auto Layout view with an initial frame of 276 x 65 */
+static CRFitContent *rename_content(void) {
+    CRFitContent *c = [CRFitContent new];
+    NSView *rootView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 276, 65)];
+    NSTextField *label = [NSTextField labelWithString:@"Rename Playlist:"];
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    [label setContentHuggingPriority:251 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [label setContentHuggingPriority:NSLayoutPriorityDefaultHigh forOrientation:NSLayoutConstraintOrientationVertical];
+    NSTextField *field = [NSTextField textFieldWithString:@"Playlist 1"];
+    field.translatesAutoresizingMaskIntoConstraints = NO;
+    field.lineBreakMode = NSLineBreakByClipping;
+    field.cell.scrollable = YES;
+    [field setContentHuggingPriority:NSLayoutPriorityDefaultHigh forOrientation:NSLayoutConstraintOrientationVertical];
+    NSButton *ok = [NSButton buttonWithTitle:@"OK" target:nil action:nil];
+    ok.translatesAutoresizingMaskIntoConstraints = NO;
+    ok.keyEquivalent = @"\r";
+    [ok setContentHuggingPriority:NSLayoutPriorityDefaultHigh forOrientation:NSLayoutConstraintOrientationVertical];
+    NSButton *cancel = [NSButton buttonWithTitle:@"Cancel" target:nil action:nil];
+    cancel.translatesAutoresizingMaskIntoConstraints = NO;
+    [cancel setContentHuggingPriority:NSLayoutPriorityDefaultHigh forOrientation:NSLayoutConstraintOrientationVertical];
+    [rootView addSubview:label];
+    [rootView addSubview:field];
+    [rootView addSubview:cancel];
+    [rootView addSubview:ok];
+    [NSLayoutConstraint activateConstraints:@[
+        [label.leadingAnchor constraintEqualToAnchor:rootView.leadingAnchor constant:8],
+        [field.leadingAnchor constraintEqualToAnchor:label.trailingAnchor constant:8],
+        [field.trailingAnchor constraintEqualToAnchor:rootView.trailingAnchor constant:-8],
+        [field.topAnchor constraintEqualToAnchor:rootView.topAnchor constant:8],
+        [field.firstBaselineAnchor constraintEqualToAnchor:label.firstBaselineAnchor],
+        [field.widthAnchor constraintGreaterThanOrEqualToConstant:152],
+        [ok.topAnchor constraintEqualToAnchor:field.bottomAnchor constant:8],
+        [ok.trailingAnchor constraintEqualToAnchor:field.trailingAnchor],
+        [ok.bottomAnchor constraintEqualToAnchor:rootView.bottomAnchor constant:-8],
+        [ok.leadingAnchor constraintEqualToAnchor:cancel.trailingAnchor constant:14],
+        [cancel.bottomAnchor constraintEqualToAnchor:ok.bottomAnchor],
+    ]];
+    c.root = rootView;
+    c.label = label;
+    c.field = field;
+    c.ok = ok;
+    c.cancel = cancel;
+    return c;
+}
+
+static NSWindow *new_window(void) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 500, 300)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    return window;
+}
+
+/* The content is measured: the popover is as big as the constraints make it (not the 276 x 65 of the frame it was
+   created with), and the views are laid out inside */
+static void test_auto_layout_content_is_measured(void) {
+    NSWindow *window = new_window();
+    CRFitContent *c = rename_content();
+    NSViewController *controller = [NSViewController new];
+    controller.view = c.root;
+    NSPopover *popover = [NSPopover new];
+    popover.contentViewController = controller;
+    [popover showRelativeToRect:NSMakeRect(200, 100, 20, 20) ofView:window.contentView preferredEdge:NSRectEdgeMaxY];
+    pump();
+    ASSERT_TRUE(popover.shown);
+
+    NSSize size = c.root.frame.size;
+    ASSERT_TRUE(NSEqualSizes(popover.contentSize, size));
+    NSRect label = c.label.frame, field = c.field.frame, cancel = c.cancel.frame, ok = c.ok.frame;
+    /* the editable field is as high as AppKit's (22 to 24 points, never the 34 of a stock GTK entry) */
+    ASSERT_TRUE(field.size.height >= 22 && field.size.height <= 26);
+    ASSERT_TRUE(ok.size.height >= 22 && ok.size.height <= 26);
+    ASSERT_DOUBLE_EQ(field.size.height, ok.size.height, 2);
+    /* the constraints: 8 around, the label and the field side by side, the buttons below, the field at least 152 wide */
+    ASSERT_DOUBLE_EQ(label.origin.x, 8, 3); /* AppKit: the label's frame starts 2 left of its alignment rect */
+    ASSERT_DOUBLE_EQ(field.origin.x - NSMaxX(label), 8, 3);
+    ASSERT_DOUBLE_EQ(NSMaxX(field), size.width - 8, 0.5);
+    ASSERT_TRUE(field.size.width >= 152);
+    ASSERT_DOUBLE_EQ(NSMaxX(ok), NSMaxX(field), 0.5);
+    ASSERT_DOUBLE_EQ(ok.origin.x - NSMaxX(cancel), 14, 0.5);
+    ASSERT_DOUBLE_EQ(ok.origin.y, 8, 0.5);
+    ASSERT_DOUBLE_EQ(NSMaxY(field), size.height - 8, 0.5);
+    ASSERT_DOUBLE_EQ(NSMinY(field) - NSMaxY(ok), 8, 0.5);
+    ASSERT_DOUBLE_EQ(size.height, 24 + field.size.height + ok.size.height, 0.5);
+    /* the label sits at the height of the field's text */
+    ASSERT_DOUBLE_EQ(NSMidY(label), NSMidY(field), 3);
+    [popover close];
+    [window close];
+}
+
+#ifndef _WIN32
+/* When the content changes its fitting size the popover follows: it grows with a longer label and shrinks back
+   (GTK only: the Windows popover keeps the size it had when it was shown, see the plan) */
+static void test_popover_grows_and_shrinks_with_the_content(void) {
+    NSWindow *window = new_window();
+    CRFitContent *c = rename_content();
+    NSViewController *controller = [NSViewController new];
+    controller.view = c.root;
+    NSPopover *popover = [NSPopover new];
+    popover.contentViewController = controller;
+    [popover showRelativeToRect:NSMakeRect(200, 100, 20, 20) ofView:window.contentView preferredEdge:NSRectEdgeMaxY];
+    pump();
+    NSSize before = c.root.frame.size;
+    CGFloat labelBefore = c.label.frame.size.width;
+
+    c.label.stringValue = @"Rename the Playlist to something longer:";
+    pump();
+    NSSize longer = c.root.frame.size;
+    ASSERT_TRUE(c.label.frame.size.width > labelBefore + 40);
+    ASSERT_DOUBLE_EQ(longer.width - before.width, c.label.frame.size.width - labelBefore, 1);
+    ASSERT_DOUBLE_EQ(longer.height, before.height, 0.5);
+    ASSERT_TRUE(NSEqualSizes(popover.contentSize, longer));
+    ASSERT_DOUBLE_EQ(NSMaxX(c.field.frame), longer.width - 8, 0.5);
+
+    c.label.stringValue = @"Rename Playlist:";
+    pump();
+    ASSERT_TRUE(NSEqualSizes(c.root.frame.size, before));
+    ASSERT_TRUE(NSEqualSizes(popover.contentSize, before));
+    [popover close];
+    [window close];
+}
+#endif
+
+/* A preferredContentSize given by the controller (before or after showing) is the size of the popover */
+static void test_preferred_content_size(void) {
+    NSWindow *window = new_window();
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 50)];
+    NSViewController *controller = [NSViewController new];
+    controller.view = content;
+    controller.preferredContentSize = NSMakeSize(210, 90);
+    NSPopover *popover = [NSPopover new];
+    popover.contentViewController = controller;
+    [popover showRelativeToRect:NSMakeRect(200, 100, 20, 20) ofView:window.contentView preferredEdge:NSRectEdgeMaxY];
+    pump();
+    ASSERT_TRUE(NSEqualSizes(content.frame.size, NSMakeSize(210, 90)));
+    controller.preferredContentSize = NSMakeSize(250, 120);
+    pump();
+    ASSERT_TRUE(NSEqualSizes(content.frame.size, NSMakeSize(250, 120)));
+    ASSERT_TRUE(NSEqualSizes(popover.contentSize, NSMakeSize(250, 120)));
+    [popover close];
+    [window close];
+}
+
+#ifndef _WIN32
+#include "gtk_test_helpers.h"
+
+/* The popover of GTK points at the same rect after it grew, and is as wide as its content (plus the frame GTK draws) */
+static void test_popover_keeps_its_anchor_when_it_grows(void) {
+    NSWindow *window = new_window();
+    CRFitContent *c = rename_content();
+    NSViewController *controller = [NSViewController new];
+    controller.view = c.root;
+    NSPopover *popover = [NSPopover new];
+    popover.contentViewController = controller;
+    popover.behavior = NSPopoverBehaviorTransient;
+    NSView *anchor = window.contentView;
+    [popover showRelativeToRect:NSMakeRect(200, 100, 20, 20) ofView:anchor preferredEdge:NSRectEdgeMaxY];
+    pump();
+    GtkWidget *widget = _cr_gtk_test_find([anchor _gtkWidget], _CR_TEST_POPOVER);
+    ASSERT_TRUE(widget != NULL);
+    GdkRectangle before, after;
+    ASSERT_TRUE(_cr_gtk_test_popover_pointing_to(widget, &before));
+    int widthBefore = _cr_gtk_width(widget);
+    ASSERT_TRUE(widthBefore >= c.root.frame.size.width);
+
+    c.label.stringValue = @"Rename the Playlist to something longer:";
+    pump();
+    ASSERT_TRUE(_cr_gtk_test_popover_pointing_to(widget, &after));
+    ASSERT_EQ(after.x, before.x);
+    ASSERT_EQ(after.y, before.y);
+    ASSERT_EQ(after.width, before.width);
+    ASSERT_EQ(after.height, before.height);
+    ASSERT_TRUE(_cr_gtk_width(widget) >= c.root.frame.size.width);
+    ASSERT_TRUE(_cr_gtk_width(widget) > widthBefore + 40);
+    [popover close];
+    [window close];
+}
+
+/* The extent of the dark (or placeholder grey) pixels, away from the bezel: x0, x1, y0, y1 */
+static void ink_bbox(CRRender r, int inset, int *x0, int *x1, int *y0, int *y1) {
+    *x0 = r.width; *x1 = -1; *y0 = r.height; *y1 = -1;
+    unsigned bg = render_pixel(r, inset, inset);
+    for (int y = inset; y < r.height - inset; y++) {
+        for (int x = inset; x < r.width - inset; x++) {
+            if (render_colour_distance(render_pixel(r, x, y), bg) <= 150) continue;
+            if (x < *x0) *x0 = x;
+            if (x > *x1) *x1 = x;
+            if (y < *y0) *y0 = y;
+            if (y > *y1) *y1 = y;
+        }
+    }
+}
+
+/* What AppKit gives (a 13 point field with "Hxgy", macOS 27 SDK; see docs/DEVELOPMENT.md): 24 high, the text starts
+   7 points from the left edge, the placeholder at the same x, the ink 7.5 below the top and 5 above the bottom */
+static void test_text_field_height_and_text_placement(void) {
+    NSWindow *window = new_window();
+    int textX[2] = { 0, 0 };
+    for (int bezel = 0; bezel < 2; bezel++) {
+        for (int placeholder = 0; placeholder < 2; placeholder++) {
+            NSTextField *field = [NSTextField textFieldWithString:placeholder ? @"" : @"Hxgy"];
+            field.bezelStyle = bezel ? NSTextFieldRoundedBezel : NSTextFieldSquareBezel;
+            if (placeholder) field.placeholderString = @"Hxgy";
+            [window.contentView addSubview:field];
+            ASSERT_EQ(field.fittingSize.height, 24);
+            field.frame = NSMakeRect(20, 20, 120, field.fittingSize.height);
+            pump();
+            CRRender r = render_view(field);
+            ASSERT_EQ(r.height, 24);
+            int x0, x1, y0, y1;
+            ink_bbox(r, 3, &x0, &x1, &y0, &y1);
+            render_free(r);
+            ASSERT_TRUE(x1 > x0 && y1 > y0);
+            /* inset from the left like AppKit's 7, the text not wider than its field */
+            ASSERT_DOUBLE_EQ(x0, 7, 1.5);
+            ASSERT_TRUE(x1 < 120 - 5);
+            /* centred: AppKit has 7.5 above and 5 below; no clipped descender: the ink ends well inside the field */
+            ASSERT_TRUE(y0 >= 4);
+            ASSERT_TRUE(y1 <= 24 - 4);
+            ASSERT_DOUBLE_EQ(y0 - (24 - 1 - y1), 1.5, 2.5);
+            if (bezel == 0) textX[placeholder] = x0;
+            else ASSERT_DOUBLE_EQ(x0, textX[placeholder], 1);
+            [field removeFromSuperview];
+        }
+    }
+    /* the placeholder and the text start at the same x */
+    ASSERT_DOUBLE_EQ(textX[0], textX[1], 1);
+    [window close];
+}
+
+static void write_render(CRRender r, const char *path) {
+    cairo_surface_t *s = cairo_image_surface_create_for_data((unsigned char *)r.pixels, CAIRO_FORMAT_RGB24, r.width, r.height, r.width * 4);
+    cairo_surface_write_to_png(s, path);
+    cairo_surface_destroy(s);
+}
+
+/* CR_TEST_SHOTS (a folder): popoverfit-rename.png and popoverfit-fields.png, the Rename Playlist content and the four
+   kinds of editable fields, are written there (for comparing with the same views drawn by AppKit) */
+static void test_pictures_of_the_content_and_the_fields(void) {
+    const char *folder = getenv("CR_TEST_SHOTS");
+    if (!folder) SKIP_TEST("CR_TEST_SHOTS is not set");
+    NSWindow *window = new_window();
+    CRFitContent *c = rename_content();
+    NSViewController *controller = [NSViewController new];
+    controller.view = c.root;
+    NSPopover *popover = [NSPopover new];
+    popover.contentViewController = controller;
+    [popover showRelativeToRect:NSMakeRect(200, 100, 20, 20) ofView:window.contentView preferredEdge:NSRectEdgeMaxY];
+    pump();
+    CRRender r = render_view(c.root);
+    ASSERT_TRUE(r.pixels != NULL);
+    write_render(r, [[NSString stringWithFormat:@"%s/popoverfit-rename.png", folder] UTF8String]);
+    render_free(r);
+    [popover close];
+
+    NSView *row = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 4 * 130 + 10, 34)];
+    for (int i = 0; i < 4; i++) {
+        NSTextField *field = [NSTextField textFieldWithString:(i & 1) ? @"" : @"Hxgy"];
+        field.bezelStyle = (i & 2) ? NSTextFieldRoundedBezel : NSTextFieldSquareBezel;
+        if (i & 1) field.placeholderString = @"Hxgy";
+        field.frame = NSMakeRect(5 + i * 130, 5, 120, 24);
+        [row addSubview:field];
+    }
+    [window.contentView addSubview:row];
+    pump();
+    r = render_view(row);
+    ASSERT_TRUE(r.pixels != NULL);
+    write_render(r, [[NSString stringWithFormat:@"%s/popoverfit-fields.png", folder] UTF8String]);
+    render_free(r);
+    [window close];
+}
+
+/* A field with a bigger font grows and keeps its text inside */
+static void test_text_field_with_a_bigger_font_keeps_its_text_inside(void) {
+    NSWindow *window = new_window();
+    NSTextField *field = [NSTextField textFieldWithString:@"Hxgy"];
+    field.font = [NSFont systemFontOfSize:30];
+    [window.contentView addSubview:field];
+    for (int i = 0; i < 6; i++) pump(); /* GTK 3 animates the change of a font size */
+    CGFloat height = field.fittingSize.height;
+    ASSERT_TRUE(height > 24);
+    field.frame = NSMakeRect(20, 20, 160, height);
+    pump();
+    CRRender r = render_view(field);
+    int x0, x1, y0, y1;
+    ink_bbox(r, 3, &x0, &x1, &y0, &y1);
+    ASSERT_TRUE(y0 >= 2 && y1 <= r.height - 3);
+    render_free(r);
+    [window close];
+}
+#endif
+
+void run_popover_fit_tests(void) {
+    [NSApplication sharedApplication];
+    RUN_TEST(test_auto_layout_content_is_measured);
+    RUN_TEST(test_preferred_content_size);
+#ifndef _WIN32
+    RUN_TEST(test_popover_grows_and_shrinks_with_the_content);
+    RUN_TEST(test_popover_keeps_its_anchor_when_it_grows);
+    RUN_TEST(test_text_field_height_and_text_placement);
+    RUN_TEST(test_text_field_with_a_bigger_font_keeps_its_text_inside);
+    RUN_TEST(test_pictures_of_the_content_and_the_fields);
+#endif
+}

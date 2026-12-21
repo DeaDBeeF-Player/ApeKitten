@@ -23,7 +23,12 @@ int _cr_css_error_count = 0; /* see _cr_gtk_css_load in _cr_gtk.h */
 static void _cr_install_default_style(void) {
     if (getenv("APEKITTEN_NO_STYLE")) return;
     if (!gdk_display_get_default()) return;
-    /* The default size of every button, entry and spin button. The rules must not reach the window controls of the
+    /* Measured with AppKit (the macOS 27 SDK; 22 points with the older ones): a regular push button and an editable
+       text field are 24 points high with the borders, the text of a field starts 7 points from its left edge (a 13
+       point line box 4 points below the top) and is as far from the bottom as the line is from the top. A push button
+       is 22 + 2 of borders; a field 20 + 2 (padding on top, which moves its centred line 1 down) + 2 of borders,
+       and 5 px at the sides so that the text starts at x 7 as AppKit's.
+       The default size of every button, entry and spin button. The rules must not reach the window controls of the
        title bar (a CSS node "button" too: class "titlebutton" on GTK 3, "minimize", "maximize" and "close" on GTK
        4): their round shape and size are the theme's. The ":not()" adds to the specificity of the rule, so the rules
        with a class of their own below (which are meant to override these) would lose; this sheet therefore has a
@@ -31,11 +36,13 @@ static void _cr_install_default_style(void) {
     static const char *baseCss =
 #if CR_GTK == 3
         "button:not(.titlebutton), entry, spinbutton { min-height: 21px; padding-top: 0; padding-bottom: 0; }\n"
-        "button:not(.titlebutton) { padding-left: 8px; padding-right: 8px; }\n";
+        "button:not(.titlebutton) { padding-left: 8px; padding-right: 8px; min-height: 22px; }\n"
+        "entry { min-height: 20px; padding-left: 5px; padding-right: 5px; padding-top: 2px; }\n";
 #else
         "button:not(.minimize):not(.maximize):not(.close), entry, spinbutton"
         " { min-height: 21px; padding-top: 0; padding-bottom: 0; }\n"
-        "button:not(.minimize):not(.maximize):not(.close) { padding-left: 8px; padding-right: 8px; }\n";
+        "button:not(.minimize):not(.maximize):not(.close) { padding-left: 8px; padding-right: 8px; min-height: 22px; }\n"
+        "entry { min-height: 20px; padding-left: 5px; padding-right: 5px; padding-top: 2px; }\n";
 #endif
     GtkCssProvider *baseProvider = gtk_css_provider_new();
     _cr_gtk_css_load(baseProvider, baseCss);

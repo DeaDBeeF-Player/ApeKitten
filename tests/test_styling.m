@@ -80,7 +80,7 @@ static void test_style_sheets_have_no_parse_errors(void) {
     [win close];
 }
 
-/* the sizes of the default style: AppKit's regular controls are about 21 points tall, not the theme's 34 */
+/* the sizes of the default style: AppKit's regular controls are about 24 points tall, not the theme's 34 */
 static void test_default_style_makes_controls_the_size_of_appkits(void) {
     [NSApplication sharedApplication];
     NSButton *button = [NSButton buttonWithTitle:@"Button" target:nil action:nil];
