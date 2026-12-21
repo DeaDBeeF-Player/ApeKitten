@@ -195,6 +195,10 @@ extern BOOL _crb_segment_set_image(CRViewPeer peer, NSInteger segment, NSImage *
 /* Makes the pictures again (the theme changed) */
 extern void _crb_segmented_refresh_images(CRViewPeer peer);
 extern void _crb_segment_set_enabled(CRViewPeer peer, NSInteger segment, BOOL enabled);
+/* The look of the group: rounded (the default, as macOS's rounded and capsule styles: the outer corners rounded, thin
+   separators between the segments) or square with a frame (NSSegmentStyleSmallSquare, the bar under a table). A
+   toolkit whose segments are already drawn by its theme may ignore it. */
+extern void _crb_segmented_set_square(CRViewPeer peer, BOOL square);
 
 /* --- Color well: a button showing a colour, which the user picks in a dialog. That calls
    -[NSColorWell _peerColorChanged] (changes made by the program may call it too). --- */

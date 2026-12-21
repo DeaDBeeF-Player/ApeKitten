@@ -531,9 +531,16 @@ void _crb_toolbar_item_set_selected(CRViewPeer peer, BOOL selected) {
 
 @implementation _CRWin32Popup
 
-/* The height of the closed control, in pixels: that of the selection and the frame */
+/* The height of the closed control, in pixels: that of the selection and the frame. The system does not make it
+   lower than its font needs, so it can be taller than the frame the program gave (21 pt in the media library's
+   container of 20): it then reaches out of the frame, which the clip of the container must not cut (clipTolerance). */
 - (int)closedHeight {
     return (int)SendMessageW(hwnd, CB_GETITEMHEIGHT, (WPARAM)-1, 0) + 6;
+}
+
+/* A few points which the closed control reaches out of its container are not clipped, as AppKit's views are not */
+- (int)clipTolerance {
+    return 4;
 }
 
 - (void)command:(unsigned)code {
@@ -732,6 +739,9 @@ double _crb_slider_value(CRViewPeer peer) {
 
 @class _CRWin32Segmented;
 
+/* What macOS draws for a rounded segmented control (measured, see paintRoundedFace) */
+static const CGFloat _CRWin32SegmentRadius = 6, _CRWin32SegmentFill = 0.078, _CRWin32SeparatorAlpha = 0.22;
+
 @interface _CRWin32Segment : _CRWin32ButtonBase {
 @public
     __unsafe_unretained _CRWin32Segmented *group;
@@ -748,6 +758,7 @@ double _crb_slider_value(CRViewPeer peer) {
 @public
     void *control;
     BOOL selectOne;
+    BOOL square; /* NSSegmentStyleSmallSquare: a frame and square corners */
 }
 @end
 
@@ -776,7 +787,59 @@ double _crb_slider_value(CRViewPeer peer) {
     return ceil(w) + 24;
 }
 
+/* As macOS draws a rounded segmented control (measured: 24 pt high, a fill of the text colour at 8 %, no frame, the
+   outer corners 6 pt, separators 1 pt wide at 22 % which stop 5 pt short of the top and the bottom): the first segment
+   rounds its left corners, the last its right ones; a segment which is on has the accent colour */
+- (void)paintRoundedFace:(CGContextRef)c width:(CGFloat)w height:(CGFloat)h state:(UINT)state {
+    const CRTheme *theme = _crb_theme();
+    NSUInteger count = group ? group->children.count : 1;
+    BOOL first = index == 0, last = (NSUInteger)index + 1 >= count;
+    CGFloat radius = _CRWin32SegmentRadius;
+    CGRect face = CGRectMake(0, 0, w, h);
+    /* the corners: a rounded rectangle which reaches beyond the segment where it has no round corner */
+    CGRect shape = face;
+    if (!first) shape.origin.x -= radius, shape.size.width += radius;
+    if (!last) shape.size.width += radius;
+    CGContextSaveGState(c);
+    CGContextClipToRect(c, face);
+    _cr_rounded_path(c, shape, radius);
+    if (on) _cr_set_colour(c, theme->accentBackground, 1.0);
+    else _cr_set_colour(c, theme->windowForeground, _CRWin32SegmentFill);
+    CGContextFillPath(c);
+    if (state & ODS_SELECTED) {
+        _cr_rounded_path(c, shape, radius);
+        _cr_set_colour(c, theme->windowForeground, 0.12);
+        CGContextFillPath(c);
+    }
+    CGContextRestoreGState(c);
+    if (!first && !on) {
+        _cr_set_colour(c, theme->windowForeground, _CRWin32SeparatorAlpha);
+        CGContextFillRect(c, CGRectMake(0, 5, 1, h - 10));
+    }
+    CRThemeRGB ink = on ? theme->accentForeground : theme->windowForeground;
+    if (image) {
+        NSSize picture = _cr_image_points(image, 16);
+        CGRect at = CGRectMake(floor((w - picture.width) / 2), floor((h - picture.height) / 2), picture.width, picture.height);
+        _cr_draw_image(c, image, at);
+    } else if (label.length) {
+        _cr_draw_title(self, c, label, CGRectMake(0, 0, w, h), ink);
+    }
+    if ((state & ODS_FOCUS) && !(state & ODS_NOFOCUSRECT)) {
+        _cr_rounded_path(c, CGRectInset(shape, 2, 2), radius - 2);
+        _cr_set_colour(c, on ? theme->accentForeground : theme->accentBackground, 1.0);
+        CGContextSetLineWidth(c, 1);
+        CGContextSaveGState(c);
+        CGContextClipToRect(c, face);
+        CGContextStrokePath(c);
+        CGContextRestoreGState(c);
+    }
+}
+
 - (void)paintFace:(CGContextRef)c width:(CGFloat)w height:(CGFloat)h state:(UINT)state {
+    if (!group || !group->square) {
+        [self paintRoundedFace:c width:w height:h state:state];
+        return;
+    }
     const CRTheme *theme = _crb_theme();
     CGRect face = CGRectMake(0.5, 0.5, w - 1, h - 1);
     _cr_set_colour(c, on ? theme->accentBackground : theme->viewBackground, 1.0);
@@ -964,6 +1027,13 @@ BOOL _crb_segment_set_image(CRViewPeer peer, NSInteger segment, NSImage *image, 
 /* The pictures are drawn each time the segment is */
 void _crb_segmented_refresh_images(CRViewPeer peer) {
     for (_CRWin32View *child in _cr_segmented(peer)->children) _cr_win32_native_redraw((_CRWin32Control *)child);
+}
+
+void _crb_segmented_set_square(CRViewPeer peer, BOOL square) {
+    _CRWin32Segmented *group = _cr_segmented(peer);
+    if (group->square == square) return;
+    group->square = square;
+    for (_CRWin32View *child in group->children) _cr_win32_native_redraw((_CRWin32Control *)child);
 }
 
 void _crb_segment_set_enabled(CRViewPeer peer, NSInteger segment, BOOL enabled) {

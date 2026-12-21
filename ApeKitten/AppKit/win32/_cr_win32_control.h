@@ -42,6 +42,8 @@
 - (BOOL)nativeMessage:(UINT)message wparam:(WPARAM)wparam lparam:(LPARAM)lparam result:(LRESULT *)result;
 /* The window of the peer's native control, in pixels, for the frame of the peer in pixels */
 - (RECT)nativeRectForFrame:(RECT)frame scale:(double)scale;
+/* How many points of its frame the ancestors may cut off without the native control being clipped there (0: none) */
+- (int)clipTolerance;
 /* A key press while the native control has the focus, before the window has its turn. YES: used up. */
 - (BOOL)keyBeforeWindow:(WPARAM)key;
 /* YES: the keys are for the native control alone (a list which it has open) */
@@ -50,6 +52,10 @@
 - (void)focusedByProgram;
 /* The font of the peer changed: the native control has it already */
 - (void)fontChanged;
+/* The whole window of the native control painted with CoreGraphics over what is behind it and put into `dc` at x, y
+   (`paint` draws in points of the control; the whole window when painting a non-client area) */
+- (void)paintWindowRectInto:(HDC)dc at:(int)destX y:(int)destY width:(int)pw height:(int)ph disabled:(BOOL)disabled
+                      paint:(void (^)(CGContextRef c, CGFloat w, CGFloat h))paint;
 /* An owner drawn button: its face, in points */
 - (void)paintFace:(CGContextRef)context width:(CGFloat)width height:(CGFloat)height state:(UINT)state;
 @end

@@ -17,6 +17,7 @@
 @implementation NSSegmentedControl {
     NSInteger _segmentCount;
     NSInteger _selectedSegment;
+    NSInteger _segmentStyle;
     NSMutableArray<NSString *> *_labels;
     NSMutableArray<NSNumber *> *_widths;
     BOOL _updatingFromCode;
@@ -54,6 +55,13 @@
         }
     }
     [self sendAction:self.action to:self.target];
+}
+
+/* Only the small square style (the bar under a table) is square; the others are rounded, as on macOS */
+- (NSInteger)segmentStyle { return _segmentStyle; }
+- (void)setSegmentStyle:(NSInteger)segmentStyle {
+    _segmentStyle = segmentStyle;
+    if (_peer) _crb_segmented_set_square(_peer, segmentStyle == NSSegmentStyleSmallSquare);
 }
 
 - (NSInteger)segmentCount { return _segmentCount; }

@@ -22,6 +22,11 @@
 #define CR_SEARCH_TIMER 0x4352
 #define CR_SEARCH_DELAY 150 /* ms, as a GtkSearchEntry waits */
 #define CR_ENTRY_WIDTH 150
+/* A search field as macOS draws it (measured with NSSearchField): corners 7 pt, the magnifier in the first 24 pt,
+   the clear button in the last 24 */
+#define CR_SEARCH_RADIUS 7.0
+#define CR_SEARCH_LEFT 24
+#define CR_SEARCH_RIGHT 24
 /* As on macOS, a label's text is this far inside its frame */
 #define CR_LABEL_PADDING 2
 
@@ -205,6 +210,7 @@ static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *stri
     text = now;
     if (inert) _cr_win32_control_changed(self);
     if (search) {
+        [self redrawFrame]; /* (the clear button comes and goes with the text) */
         SetTimer(hwnd, CR_SEARCH_TIMER, CR_SEARCH_DELAY, NULL);
         [(NSSearchField *)[self field] _searchTextChanged];
     } else {
@@ -214,6 +220,7 @@ static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *stri
 
 - (void)focusChanged:(BOOL)focused {
     NSTextField *field = [self field];
+    [self redrawFrame];
     if (focused) [field _peerFocused];
     else if (!windowLeft) [field _peerUnfocused];
 }
@@ -256,6 +263,108 @@ static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *stri
 
 - (void)fontChanged {
     SetWindowPos(hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+}
+
+/* --- The frame of a search field ---
+   As macOS draws NSSearchField: a rounded rectangle filled with the field's background, a hairline, a magnifier at
+   the left and, while there is text, a round clear button at the right. The EDIT sits between them; the frame is its
+   non-client area, painted over what is behind the field. */
+
+- (double)searchScale {
+    return fontScale > 0 ? fontScale : 1.0;
+}
+
+- (BOOL)hasSearchText {
+    return GetWindowTextLengthW(hwnd) > 0;
+}
+
+- (void)paintSearchFrame:(CGContextRef)c width:(CGFloat)w height:(CGFloat)h focused:(BOOL)focused {
+    const CRTheme *theme = _crb_theme();
+    CRThemeRGB fg = theme->windowForeground;
+    CGFloat radius = CR_SEARCH_RADIUS < h / 2 ? CR_SEARCH_RADIUS : h / 2;
+    CGRect face = CGRectMake(0.5, 0.5, w - 1, h - 1);
+    CGFloat x0 = face.origin.x, y0 = face.origin.y, x1 = x0 + face.size.width, y1 = y0 + face.size.height;
+#define SEARCH_PATH() \
+    CGContextBeginPath(c); \
+    CGContextMoveToPoint(c, x0 + radius, y0); \
+    CGContextAddArc(c, x1 - radius, y0 + radius, radius, -M_PI_2, 0, 0); \
+    CGContextAddArc(c, x1 - radius, y1 - radius, radius, 0, M_PI_2, 0); \
+    CGContextAddArc(c, x0 + radius, y1 - radius, radius, M_PI_2, M_PI, 0); \
+    CGContextAddArc(c, x0 + radius, y0 + radius, radius, M_PI, 3 * M_PI_2, 0); \
+    CGContextClosePath(c)
+    CRThemeRGB bg = theme->viewBackground;
+    SEARCH_PATH();
+    CGContextSetRGBFillColor(c, bg.r, bg.g, bg.b, 1.0);
+    CGContextFillPath(c);
+    SEARCH_PATH();
+    if (focused) {
+        CRThemeRGB accent = theme->accentBackground;
+        CGContextSetRGBStrokeColor(c, accent.r, accent.g, accent.b, 1.0);
+    } else {
+        CGContextSetRGBStrokeColor(c, fg.r, fg.g, fg.b, 0.25);
+    }
+    CGContextSetLineWidth(c, 1);
+    CGContextStrokePath(c);
+#undef SEARCH_PATH
+    /* the magnifier: a ring and a handle, in the secondary label colour */
+    CGFloat midY = h / 2;
+    CGContextSetRGBStrokeColor(c, fg.r, fg.g, fg.b, 0.5);
+    CGContextSetLineWidth(c, 1.4);
+    CGContextSetLineCap(c, kCGLineCapRound);
+    CGContextBeginPath(c);
+    CGContextAddArc(c, 12.5, midY - 1, 4.2, 0, 2 * M_PI, 0);
+    CGContextStrokePath(c);
+    CGContextBeginPath(c);
+    CGContextMoveToPoint(c, 15.7, midY + 2.2);
+    CGContextAddLineToPoint(c, 19, midY + 5.5);
+    CGContextStrokePath(c);
+    if ([self hasSearchText]) {
+        /* the clear button: a grey disc with a cross */
+        CGFloat cx = w - CR_SEARCH_RIGHT / 2.0 - 1;
+        CGContextBeginPath(c);
+        CGContextAddArc(c, cx, midY, 7, 0, 2 * M_PI, 0);
+        CGContextSetRGBFillColor(c, fg.r, fg.g, fg.b, 0.45);
+        CGContextFillPath(c);
+        CGContextSetRGBStrokeColor(c, bg.r, bg.g, bg.b, 1.0);
+        CGContextSetLineWidth(c, 1.4);
+        CGContextBeginPath(c);
+        CGContextMoveToPoint(c, cx - 2.4, midY - 2.4);
+        CGContextAddLineToPoint(c, cx + 2.4, midY + 2.4);
+        CGContextMoveToPoint(c, cx + 2.4, midY - 2.4);
+        CGContextAddLineToPoint(c, cx - 2.4, midY + 2.4);
+        CGContextStrokePath(c);
+    }
+}
+
+- (void)paintSearchNonClient {
+    RECT outer, client;
+    GetWindowRect(hwnd, &outer);
+    GetClientRect(hwnd, &client);
+    MapWindowPoints(hwnd, NULL, (POINT *)&client, 2);
+    OffsetRect(&client, -outer.left, -outer.top);
+    int w = outer.right - outer.left, h = outer.bottom - outer.top;
+    HDC dc = GetWindowDC(hwnd);
+    ExcludeClipRect(dc, client.left, client.top, client.right, client.bottom);
+    BOOL focused = GetFocus() == hwnd;
+    [self paintWindowRectInto:dc at:0 y:0 width:w height:h disabled:NO
+                        paint:^(CGContextRef c, CGFloat pw, CGFloat ph) {
+                            [self paintSearchFrame:c width:pw height:ph focused:focused];
+                        }];
+    ReleaseDC(hwnd, dc);
+}
+
+/* The clear button's place, as a point in the field's window in pixels */
+- (BOOL)searchClearAt:(POINT)clientPoint {
+    if (!search || [self hasSearchText] == NO) return NO;
+    POINT p = clientPoint;
+    ClientToScreen(hwnd, &p);
+    RECT outer;
+    GetWindowRect(hwnd, &outer);
+    return p.x - outer.left >= (outer.right - outer.left) - (int)(CR_SEARCH_RIGHT * [self searchScale]);
+}
+
+- (void)redrawFrame {
+    if (search && !plain) RedrawWindow(hwnd, NULL, NULL, RDW_FRAME | RDW_INVALIDATE);
 }
 
 - (BOOL)nativeKey:(WPARAM)key {
@@ -310,6 +419,41 @@ static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *stri
         return NO;
     }
     if (plain) return NO;
+    if (search && !released) {
+        if ((message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK) &&
+            [self searchClearAt:(POINT){ (short)LOWORD(lparam), (short)HIWORD(lparam) }]) {
+            SetFocus(hwnd);
+            SetWindowTextW(hwnd, L""); /* EN_CHANGE: the search goes on with nothing */
+            return YES;
+        }
+        if (message == WM_SETCURSOR && LOWORD(lparam) == HTCLIENT) {
+            POINT p;
+            GetCursorPos(&p);
+            ScreenToClient(hwnd, &p);
+            if ([self searchClearAt:p]) {
+                SetCursor(LoadCursorW(NULL, IDC_ARROW));
+                *result = TRUE;
+                return YES;
+            }
+        }
+        if (message == WM_NCPAINT) {
+            [self paintSearchNonClient];
+            return YES;
+        }
+    }
+    if (message == WM_NCCALCSIZE && search && !released) {
+        *result = DefSubclassProc(hwnd, message, wparam, lparam);
+        RECT *r = (RECT *)lparam;
+        double s = [self searchScale];
+        r->left += (int)(CR_SEARCH_LEFT * s + 0.5);
+        r->right -= (int)(CR_SEARCH_RIGHT * s + 0.5);
+        int line = [self linePixels], slack = r->bottom - r->top - line;
+        if (slack > 0) {
+            r->top += slack / 2;
+            r->bottom = r->top + line;
+        }
+        return YES;
+    }
     if (message == WM_NCCALCSIZE) {
         *result = DefSubclassProc(hwnd, message, wparam, lparam);
         RECT *r = (RECT *)lparam; /* (the first of NCCALCSIZE_PARAMS' rects too) */
@@ -418,7 +562,8 @@ static _CRWin32Entry *_cr_new_entry(void *field, BOOL search) {
     _CRWin32Entry *e = [[_CRWin32Entry alloc] init];
     e->view = field;
     e->search = search;
-    _cr_win32_native_create(e, L"EDIT", ES_AUTOHSCROLL | WS_TABSTOP, WS_EX_CLIENTEDGE);
+    /* (a search field has the frame it paints itself, no client edge) */
+    _cr_win32_native_create(e, L"EDIT", ES_AUTOHSCROLL | WS_TABSTOP, search ? 0 : WS_EX_CLIENTEDGE);
     e->edit = e->hwnd;
     SendMessageW(e->edit, EM_SETLIMITTEXT, 0, 0);
     return e;

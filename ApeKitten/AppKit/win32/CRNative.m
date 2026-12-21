@@ -353,6 +353,18 @@ BOOL _cr_win32_control_message(_CRWin32Window *w, UINT message, WPARAM wparam, L
 - (void)notified:(const NMHDR *)header { (void)header; }
 - (void)drawOwned:(const DRAWITEMSTRUCT *)item {
     int pw = item->rcItem.right - item->rcItem.left, ph = item->rcItem.bottom - item->rcItem.top;
+    UINT state = item->itemState;
+    [self paintWindowRectInto:item->hDC at:item->rcItem.left y:item->rcItem.top width:pw height:ph
+                     disabled:(state & ODS_DISABLED) != 0
+                        paint:^(CGContextRef c, CGFloat w, CGFloat h) {
+                            [self paintFace:c width:w height:h state:state];
+                        }];
+}
+
+/* The whole window of the native control, painted with CoreGraphics over what is behind it (the window's back buffer)
+   and put into `dc` at x, y; `paint` draws in points */
+- (void)paintWindowRectInto:(HDC)dc at:(int)destX y:(int)destY width:(int)pw height:(int)ph disabled:(BOOL)disabled
+                      paint:(void (^)(CGContextRef c, CGFloat w, CGFloat h))paint {
     if (pw <= 0 || ph <= 0) return;
     CGContextRef made = CGBitmapContextCreateARGB32((size_t)pw, (size_t)ph);
     CGImageRef image = made ? CGBitmapContextCreateImage(made) : NULL;
@@ -373,14 +385,14 @@ BOOL _cr_win32_control_message(_CRWin32Window *w, UINT message, WPARAM wparam, L
         }
         double scale = fontScale > 0 ? fontScale : 1.0;
         CGContextScaleCTM(c, scale, scale);
-        if (!enabled || (item->itemState & ODS_DISABLED)) CGContextSetAlpha(c, 0.45);
-        [self paintFace:c width:pw / scale height:ph / scale state:item->itemState];
+        if (!enabled || disabled) CGContextSetAlpha(c, 0.45);
+        paint(c, pw / scale, ph / scale);
         CGContextRelease(c);
         size_t stride;
         _cr_image_pixels(image, &stride);
-        HDC memory = CreateCompatibleDC(item->hDC);
+        HDC memory = CreateCompatibleDC(dc);
         HGDIOBJ old = SelectObject(memory, (HBITMAP)_cr_image_hbitmap(image));
-        BitBlt(item->hDC, item->rcItem.left, item->rcItem.top, pw, ph, memory, 0, 0, SRCCOPY);
+        BitBlt(dc, destX, destY, pw, ph, memory, 0, 0, SRCCOPY);
         SelectObject(memory, old);
         DeleteDC(memory);
     }
@@ -411,6 +423,9 @@ BOOL _cr_win32_control_message(_CRWin32Window *w, UINT message, WPARAM wparam, L
     return frame;
 }
 - (void)fontChanged {}
+- (int)clipTolerance {
+    return 0;
+}
 - (BOOL)keyBeforeWindow:(WPARAM)key {
     (void)key;
     return NO;
@@ -449,16 +464,25 @@ static BOOL _cr_visible_part(_CRWin32View *v, int x, int y, RECT *out) {
     _cr_win32_native_apply_font(self, scale);
     RECT frame = { (LONG)(px * scale + 0.5), (LONG)(py * scale + 0.5), (LONG)((px + width) * scale + 0.5),
                    (LONG)((py + height) * scale + 0.5) };
+    RECT part;
+    BOOL inside = _cr_visible_part(self, px, py, &part);
     RECT r = [self nativeRectForFrame:frame scale:scale];
     SetWindowPos(hwnd, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
-    RECT part;
-    shown = shown && !inert && _cr_visible_part(self, px, py, &part);
+    shown = shown && !inert && inside;
     if (shown) {
-        BOOL clipped = part.left != px || part.top != py || part.right != px + width || part.bottom != py + height;
+        /* An edge which the ancestors do not cut (or by no more than the peer tolerates) leaves the window's own edge
+           visible, which may lie outside of the frame (a pop-up button is taller than the frame it was given): only
+           a cut edge is clipped, at the place where the cut is */
+        int tolerance = [self clipTolerance];
+        BOOL cutLeft = part.left - px > tolerance, cutTop = part.top - py > tolerance,
+             cutRight = px + width - part.right > tolerance, cutBottom = py + height - part.bottom > tolerance;
         HRGN region = NULL;
-        if (clipped) {
-            region = CreateRectRgn((int)(part.left * scale + 0.5) - r.left, (int)(part.top * scale + 0.5) - r.top,
-                                   (int)(part.right * scale + 0.5) - r.left, (int)(part.bottom * scale + 0.5) - r.top);
+        if (cutLeft || cutTop || cutRight || cutBottom) {
+            int w = r.right - r.left, h = r.bottom - r.top;
+            region = CreateRectRgn(cutLeft ? (int)(part.left * scale + 0.5) - r.left : 0,
+                                   cutTop ? (int)(part.top * scale + 0.5) - r.top : 0,
+                                   cutRight ? (int)(part.right * scale + 0.5) - r.left : w,
+                                   cutBottom ? (int)(part.bottom * scale + 0.5) - r.top : h);
         }
         SetWindowRgn(hwnd, region, TRUE); /* the system owns the region from now on */
     }

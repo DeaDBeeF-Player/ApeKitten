@@ -105,6 +105,76 @@ static NSWindow *open_window(void) {
     return window;
 }
 
+/* N224, N225: the toolbar's buttons and the other segmented controls, the search field and the pop-up button of the
+   media library's sidebar (21 pt in a 20 pt container), in one window; the picture test of both backends shows it */
+static NSImage *glyph_image(int kind) {
+    NSImage *image = [NSImage imageWithSize:NSMakeSize(16, 16) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+        (void)rect;
+        [[NSColor blackColor] setFill];
+        if (kind == 0) [NSBezierPath fillRect:NSMakeRect(2, 2, 12, 12)];
+        else [NSBezierPath fillRect:NSMakeRect(3, 3, 4 + 2 * (kind % 4), 10)];
+        return YES;
+    }];
+    image.template = YES;
+    return image;
+}
+
+static NSWindow *open_rounded_window(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 440, 150)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
+    NSView *content = window.contentView;
+    /* a row of buttons as the main window's toolbar has: the sidebar button, the transport buttons */
+    NSSegmentedControl *one = [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(10, 110, 24, 24)];
+    one.segmentStyle = NSSegmentStyleRounded;
+    one.trackingMode = NSSegmentSwitchTrackingMomentary;
+    one.segmentCount = 1;
+    [one setImage:glyph_image(0) forSegment:0];
+    [one setWidth:24 forSegment:0];
+    [content addSubview:one];
+    NSSegmentedControl *bar = [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(44, 110, 130, 24)];
+    bar.segmentStyle = NSSegmentStyleRounded;
+    bar.trackingMode = NSSegmentSwitchTrackingMomentary;
+    bar.segmentCount = 5;
+    for (NSInteger i = 0; i < 5; i++) {
+        [bar setImage:glyph_image((int)i + 1) forSegment:i];
+        [bar setWidth:24 forSegment:i];
+    }
+    [content addSubview:bar];
+    NSSegmentedControl *square = [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(190, 110, 60, 22)];
+    square.segmentStyle = NSSegmentStyleSmallSquare;
+    square.trackingMode = NSSegmentSwitchTrackingMomentary;
+    square.segmentCount = 2;
+    [square setLabel:@"+" forSegment:0];
+    [square setLabel:@"-" forSegment:1];
+    [square setWidth:30 forSegment:0];
+    [square setWidth:30 forSegment:1];
+    [content addSubview:square];
+    NSButton *button = [NSButton buttonWithTitle:@"Button" target:nil action:NULL];
+    button.frame = NSMakeRect(270, 108, 90, 28);
+    [content addSubview:button];
+    /* search fields: empty and with text */
+    NSSearchField *empty = [[NSSearchField alloc] initWithFrame:NSMakeRect(10, 70, 200, 24)];
+    [content addSubview:empty];
+    NSSearchField *filled = [[NSSearchField alloc] initWithFrame:NSMakeRect(230, 70, 200, 24)];
+    filled.stringValue = @"night";
+    [content addSubview:filled];
+    /* the pop-up of the sidebar: 21 pt high in a container of 20 */
+    NSView *container = [[NSView alloc] initWithFrame:NSMakeRect(10, 30, 200, 20)];
+    NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 200, 21) pullsDown:NO];
+    [popup addItemsWithTitles:@[ @"Albums", @"Artists", @"Genres" ]];
+    [container addSubview:popup];
+    [content addSubview:container];
+    NSPopUpButton *plain = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(230, 28, 200, 24) pullsDown:NO];
+    [plain addItemsWithTitles:@[ @"Albums", @"Artists", @"Genres" ]];
+    [content addSubview:plain];
+    [window makeKeyAndOrderFront:nil];
+    return window;
+}
+
 #ifdef _WIN32
 
 static _CRWin32Control *item_at(NSWindow *window, NSUInteger i) {
@@ -219,11 +289,31 @@ static void test_swapping_the_content_view_keeps_the_toolbar_items(void) {
     [window close];
 }
 
+static void write_picture_of_window(NSWindow *window, NSString *path);
+
+/* CR_TEST_SHOTS (a folder): roundedcontrols-<dpi>.png, a picture of the rounded controls, is written there */
+static void test_picture_of_the_rounded_controls(void) {
+    const char *folder = getenv("CR_TEST_SHOTS");
+    if (!folder) SKIP_TEST("CR_TEST_SHOTS is not set");
+    NSWindow *window = open_rounded_window();
+    pump();
+    NSString *path = [NSString stringWithFormat:@"%s/roundedcontrols-%d.png", folder, (int)(window.backingScaleFactor * 96 + 0.5)];
+    write_picture_of_window(window, path);
+    [window close];
+}
+
 /* CR_TEST_SHOTS (a folder): toolbarmetrics-<dpi>.png, a picture of the window with the toolbar, is written there */
 static void test_picture_of_the_toolbar(void) {
     const char *folder = getenv("CR_TEST_SHOTS");
     if (!folder) SKIP_TEST("CR_TEST_SHOTS is not set");
     NSWindow *window = open_window();
+    NSString *path = [NSString stringWithFormat:@"%s/toolbarmetrics-%d.png", folder, (int)(window.backingScaleFactor * 96 + 0.5)];
+    write_picture_of_window(window, path);
+    [window close];
+}
+
+/* What is on the screen of the window, the native controls included, as a PNG */
+static void write_picture_of_window(NSWindow *window, NSString *path) {
     _CRWin32Window *w = _cr_win32_window_peer(window);
     SendMessageW(w->hwnd, WM_ACTIVATE, WA_ACTIVE, 0);
     _CRPlatformPumpMainLoop(500);
@@ -251,13 +341,12 @@ static void test_picture_of_the_toolbar(void) {
         for (int x = 0; x < client.right; x++) pixels[(size_t)y * stride + (size_t)x * 4 + 3] = 255;
     }
     NSData *png = png_data(image);
-    NSString *path = [NSString stringWithFormat:@"%s/toolbarmetrics-%d.png", folder, (int)(window.backingScaleFactor * 96 + 0.5)];
     [png writeToFile:path atomically:YES];
-    [window close];
 }
 
 void run_toolbarmetrics_tests(void) {
     RUN_TEST(test_picture_of_the_toolbar);
+    RUN_TEST(test_picture_of_the_rounded_controls);
     RUN_TEST(test_swapping_the_content_view_keeps_the_toolbar_items);
     RUN_TEST(test_items_are_48_high_and_55_wide_at_least_with_the_label_in_11_points);
     RUN_TEST(test_items_are_one_point_apart);
@@ -374,8 +463,24 @@ static void test_picture_of_the_toolbar(void) {
     [window close];
 }
 
+/* CR_TEST_SHOTS (a folder): roundedcontrols-gtk<3|4>.png, a picture of the rounded controls, is written there */
+static void test_picture_of_the_rounded_controls(void) {
+    const char *folder = getenv("CR_TEST_SHOTS");
+    if (!folder) SKIP_TEST("CR_TEST_SHOTS is not set");
+    NSWindow *window = open_rounded_window();
+    pump();
+    CRRender r = render_view(window.contentView);
+    ASSERT_TRUE(r.pixels != NULL);
+    cairo_surface_t *s = cairo_image_surface_create_for_data((unsigned char *)r.pixels, CAIRO_FORMAT_RGB24, r.width, r.height, r.width * 4);
+    cairo_surface_write_to_png(s, [[NSString stringWithFormat:@"%s/roundedcontrols-gtk%d.png", folder, CR_GTK] UTF8String]);
+    cairo_surface_destroy(s);
+    render_free(r);
+    [window close];
+}
+
 void run_toolbarmetrics_tests(void) {
     RUN_TEST(test_picture_of_the_toolbar);
+    RUN_TEST(test_picture_of_the_rounded_controls);
     RUN_TEST(test_swapping_the_content_view_keeps_the_toolbar_items);
     RUN_TEST(test_items_are_48_high_and_55_wide_at_least);
     RUN_TEST(test_the_picture_is_the_32_point_canvas_above_the_label_in_11_points);

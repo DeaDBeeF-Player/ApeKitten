@@ -155,6 +155,13 @@ void _crb_segmented_refresh_images(CRViewPeer peer) {
     }
 }
 
+/* GTK's "linked" buttons are rounded at the ends of the row and square inside; a square group only gets a class */
+void _crb_segmented_set_square(CRViewPeer peer, BOOL square) {
+    GtkWidget *box = (GtkWidget *)peer;
+    if (square) _cr_gtk_add_class(box, "cr-segmented-square");
+    else _cr_gtk_remove_class(box, "cr-segmented-square");
+}
+
 void _crb_segment_set_enabled(CRViewPeer peer, NSInteger segment, BOOL enabled) {
     GtkWidget *b = _cr_segment_button(peer, segment);
     if (b) {

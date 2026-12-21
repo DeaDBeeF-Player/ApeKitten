@@ -149,6 +149,13 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
   view is in no window, keeping their state.
 - Buttons with an image, round or without a border, the segments of a segmented control and the color well are owner
   drawn `BUTTON`s. Labels, separators, the spinner and image views are painted into the back buffer.
+- The segments of a segmented control are drawn as macOS draws it: rounded (6 pt) at the ends of the row, a fill of the
+  text colour at 8 %, thin separators between the segments; only `NSSegmentStyleSmallSquare` keeps a square frame.
+  Push buttons and pop-up buttons with a title keep the square look of the system's controls.
+- A search field is an `EDIT` whose frame is its non-client area, painted over what is behind it: a rounded rectangle
+  (7 pt), a magnifier, and a clear button while there is text. A native control is clipped by its ancestors only on an
+  edge they cut by more than `-clipTolerance` points (a pop-up button, which the system makes taller than the 21 pt
+  frame it is given, is not cut at the top and bottom by a container of 20 pt).
 - Behind a native control its parent's back buffer is used as the background brush; the control is repainted when
   what is behind it changes. What a view paints over a native control is hidden by the control.
 - Native controls draw their own text (with GDI); check box titles do not wrap. They do not follow the dark

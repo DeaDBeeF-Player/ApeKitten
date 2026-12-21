@@ -871,6 +871,249 @@ static void test_clipping_hiding_and_moving(void) {
     [window close];
 }
 
+/* --- Rounded toolbar buttons and segmented controls, the search field, a popup in a container (N224, N225) --- */
+
+@interface _CRWin32Control (SearchFrameTest)
+- (void)paintSearchFrame:(CGContextRef)c width:(CGFloat)w height:(CGFloat)h focused:(BOOL)focused;
+@end
+
+static CGImageRef painted(int w, int h, double scale, void (^paint)(CGContextRef c));
+
+/* The pixel which a colour gives on the bitmaps of the controls */
+static uint32_t rgb_px(CRThemeRGB colour) {
+    CGImageRef image = painted(1, 1, 1, ^(CGContextRef c) {
+        CGContextSetRGBFillColor(c, colour.r, colour.g, colour.b, 1.0);
+        CGContextFillRect(c, CGRectMake(0, 0, 1, 1));
+    });
+    uint32_t px = image_px(image, 0, 0);
+    CGImageRelease(image);
+    return px;
+}
+
+/* What `paint` draws at a scale over the window background, as a picture of w x h points */
+static CGImageRef painted(int w, int h, double scale, void (^paint)(CGContextRef c)) {
+    CGContextRef c = CGBitmapContextCreateARGB32((size_t)(w * scale), (size_t)(h * scale));
+    CRThemeRGB background = _crb_theme()->windowBackground;
+    CGContextSetRGBFillColor(c, background.r, background.g, background.b, 1.0);
+    CGContextFillRect(c, CGRectMake(0, 0, w * scale, h * scale));
+    CGContextScaleCTM(c, scale, scale);
+    paint(c);
+    CGImageRef image = CGBitmapContextCreateImage(c);
+    CGContextRelease(c);
+    return image;
+}
+
+static int red_of(uint32_t px) {
+    return (px >> 16) & 255;
+}
+
+static NSSegmentedControl *five_segments(NSWindow *window, NSInteger style) {
+    NSSegmentedControl *control = [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(0, 0, 120, 24)];
+    control.segmentStyle = style;
+    control.trackingMode = NSSegmentSwitchTrackingMomentary;
+    control.segmentCount = 5;
+    for (NSInteger i = 0; i < 5; i++) {
+        [control setLabel:@"M" forSegment:i];
+        [control setWidth:24 forSegment:i];
+    }
+    place(window, control, 10, 40, 120, 24);
+    pump();
+    return control;
+}
+
+/* The ends of a rounded segmented control are rounded (the corner pixel is what is behind it), its middle is filled
+   and a thin separator lies between the segments; at 1x and 2x */
+static void test_rounded_segmented_control(void) {
+    NSWindow *window = new_window(300, 100);
+    NSSegmentedControl *control = five_segments(window, NSSegmentStyleRounded);
+    _CRWin32View *group = peer_of(control);
+    ASSERT_EQ(group->children.count, 5);
+    uint32_t back = rgb_px(_crb_theme()->windowBackground);
+    for (int scale = 1; scale <= 2; scale++) {
+        _CRWin32Control *segs[5];
+        CGImageRef pictures[5];
+        for (int i = 0; i < 5; i++) {
+            segs[i] = (_CRWin32Control *)group->children[(NSUInteger)i];
+            _CRWin32Control *s = segs[i];
+            pictures[i] = painted(s->width, s->height, scale, ^(CGContextRef c) {
+                [s paintFace:c width:s->width height:s->height state:ODS_NOFOCUSRECT];
+            });
+        }
+        int w = segs[0]->width * scale, h = segs[0]->height * scale;
+        /* the outer corners: behind the control */
+        ASSERT_EQ(image_px(pictures[0], 0, 0), back);
+        ASSERT_EQ(image_px(pictures[0], 0, h - 1), back);
+        ASSERT_EQ(image_px(pictures[4], segs[4]->width * scale - 1, 0), back);
+        ASSERT_EQ(image_px(pictures[4], segs[4]->width * scale - 1, h - 1), back);
+        /* their other corners, and the corners between segments, are not rounded */
+        ASSERT_TRUE(image_px(pictures[0], w - 1, 0) != back);
+        ASSERT_TRUE(image_px(pictures[4], 0, 0) != back);
+        ASSERT_TRUE(image_px(pictures[2], 0, h - 1) != back && image_px(pictures[2], w - 1, h - 1) != back);
+        /* the middle of the left edge is filled (not a frame: the fill alone), 6 pt in from the corner too */
+        ASSERT_TRUE(image_px(pictures[0], 0, h / 2) != back);
+        ASSERT_TRUE(image_px(pictures[0], 6 * scale, 0) != back);
+        /* a separator: darker than the fill beside it, in the middle and not at the ends */
+        uint32_t fill = image_px(pictures[1], 3 * scale, 2 * scale);
+        ASSERT_TRUE(fill != back);
+        ASSERT_TRUE(red_of(image_px(pictures[1], 0, h / 2)) < red_of(fill));
+        ASSERT_EQ(image_px(pictures[1], 0, 2 * scale), fill);
+        ASSERT_EQ(image_px(pictures[1], 0, h - 2 * scale), fill);
+        for (int i = 0; i < 5; i++) CGImageRelease(pictures[i]);
+    }
+    [window close];
+}
+
+/* The sidebar button is one segment: rounded on both sides */
+static void test_one_segment_is_rounded_on_both_sides(void) {
+    NSWindow *window = new_window(300, 100);
+    NSSegmentedControl *control = [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(0, 0, 24, 24)];
+    control.segmentStyle = NSSegmentStyleRounded;
+    control.segmentCount = 1;
+    [control setLabel:@"M" forSegment:0];
+    [control setWidth:24 forSegment:0];
+    place(window, control, 10, 40, 24, 24);
+    pump();
+    _CRWin32Control *segment = (_CRWin32Control *)peer_of(control)->children[0];
+    uint32_t back = rgb_px(_crb_theme()->windowBackground);
+    for (int scale = 1; scale <= 2; scale++) {
+        CGImageRef picture = painted(24, 24, scale, ^(CGContextRef c) {
+            [segment paintFace:c width:24 height:24 state:ODS_NOFOCUSRECT];
+        });
+        int e = 24 * scale - 1;
+        ASSERT_EQ(image_px(picture, 0, 0), back);
+        ASSERT_EQ(image_px(picture, e, 0), back);
+        ASSERT_EQ(image_px(picture, 0, e), back);
+        ASSERT_EQ(image_px(picture, e, e), back);
+        ASSERT_TRUE(image_px(picture, 12 * scale, 2 * scale) != back);
+        CGImageRelease(picture);
+    }
+    [window close];
+}
+
+/* The small square style (the bar under a table) keeps its square frame */
+static void test_small_square_segmented_control_stays_square(void) {
+    NSWindow *window = new_window(300, 100);
+    NSSegmentedControl *control = five_segments(window, NSSegmentStyleSmallSquare);
+    _CRWin32Control *first = (_CRWin32Control *)peer_of(control)->children[0];
+    uint32_t back = rgb_px(_crb_theme()->windowBackground);
+    for (int scale = 1; scale <= 2; scale++) {
+        CGImageRef picture = painted(first->width, first->height, scale, ^(CGContextRef c) {
+            [first paintFace:c width:first->width height:first->height state:ODS_NOFOCUSRECT];
+        });
+        ASSERT_TRUE(image_px(picture, 0, 0) != back); /* the frame reaches the corner */
+        CGImageRelease(picture);
+    }
+    [window close];
+}
+
+/* The search field: rounded corners, a magnifier, the clear button only with text, the EDIT between them; 1x and 2x */
+static void test_search_field_is_rounded_with_magnifier_and_clear_button(void) {
+    NSWindow *window = new_window(300, 100);
+    NSSearchField *search = [[NSSearchField alloc] initWithFrame:NSZeroRect];
+    place(window, search, 10, 40, 200, 24);
+    pump();
+    _CRWin32Control *peer = (_CRWin32Control *)peer_of(search);
+    uint32_t back = rgb_px(_crb_theme()->windowBackground), face = rgb_px(_crb_theme()->viewBackground);
+    ASSERT_TRUE(back != face);
+    int shown = 0;
+    for (int withText = 0; withText < 2; withText++) {
+        search.stringValue = withText ? @"night" : @"";
+        pump();
+        for (int scale = 1; scale <= 2; scale++) {
+            CGImageRef picture = painted(200, 24, scale, ^(CGContextRef c) {
+                [peer paintSearchFrame:c width:200 height:24 focused:NO];
+            });
+            int w = 200 * scale, h = 24 * scale;
+            ASSERT_EQ(image_px(picture, 0, 0), back);
+            ASSERT_EQ(image_px(picture, w - 1, 0), back);
+            ASSERT_EQ(image_px(picture, 0, h - 1), back);
+            ASSERT_EQ(image_px(picture, w - 1, h - 1), back);
+            ASSERT_EQ(image_px(picture, 7 * scale, 0) != back, 1); /* the top edge starts 7 pt in: its frame */
+            ASSERT_EQ(image_px(picture, 100 * scale, h / 2), face);
+            /* the magnifier: ink in the first 24 pt */
+            int ink = 0, clear = 0;
+            for (int y = 4 * scale; y < h - 4 * scale; y++) {
+                for (int x = 6 * scale; x < 22 * scale; x++) ink += image_px(picture, x, y) != face;
+                for (int x = w - 22 * scale; x < w - 4 * scale; x++) clear += image_px(picture, x, y) != face;
+            }
+            ASSERT_TRUE(ink > 8 * scale);
+            if (withText) ASSERT_TRUE(clear > 40 * scale);
+            else ASSERT_EQ(clear, 0);
+            CGImageRelease(picture);
+            shown++;
+        }
+    }
+    ASSERT_EQ(shown, 4);
+    /* the EDIT sits between the magnifier and the clear button, in the middle of the height */
+    HWND hwnd = native_of(search);
+    double scale = window.backingScaleFactor;
+    RECT outer, client;
+    GetWindowRect(hwnd, &outer);
+    GetClientRect(hwnd, &client);
+    MapWindowPoints(hwnd, NULL, (POINT *)&client, 2);
+    ASSERT_DOUBLE_EQ(client.left - outer.left, 24 * scale, 1);
+    ASSERT_DOUBLE_EQ(outer.right - client.right, 24 * scale, 1);
+    ASSERT_TRUE(client.top - outer.top > 0 && outer.bottom - client.bottom > 0);
+    /* the clear button empties the field */
+    ASSERT_EQ(search.stringValue.length, 5);
+    POINT at = { outer.right - outer.left - (int)(10 * scale), (outer.bottom - outer.top) / 2 };
+    POINT in_client = at;
+    in_client.x += outer.left;
+    in_client.y += outer.top;
+    ScreenToClient(hwnd, &in_client);
+    SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(in_client.x, in_client.y));
+    SendMessageW(hwnd, WM_LBUTTONUP, 0, MAKELPARAM(in_client.x, in_client.y));
+    pump();
+    ASSERT_EQ(search.stringValue.length, 0);
+    [window close];
+}
+
+/* A popup button which is taller than the container which holds it (21 pt in 20: as the media library's) is not cut
+   at the top and the bottom: the closed control keeps all of its frame inside the container */
+static void test_popup_in_a_smaller_container_keeps_its_border(void) {
+    NSWindow *window = new_window(300, 100);
+    NSView *container = [[NSView alloc] initWithFrame:NSZeroRect];
+    place(window, container, 10, 40, 200, 20);
+    NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 160, 21) pullsDown:NO];
+    [popup addItemsWithTitles:@[ @"Albums", @"Artists" ]];
+    [container addSubview:popup];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    pump();
+    HWND hwnd = native_of(popup);
+    double scale = window.backingScaleFactor;
+    RECT r;
+    GetWindowRect(hwnd, &r);
+    MapWindowPoints(NULL, _cr_win32_window_hwnd(window), (POINT *)&r, 2);
+    int closed = (int)SendMessageW(hwnd, CB_GETITEMHEIGHT, (WPARAM)-1, 0) + 6;
+    (void)scale;
+    /* the closed control is a little taller than its frame (the system's own minimum): it is centred on the frame, and
+       the container's clip cuts none of it: what the window shows (its region, if it has one) is all of it */
+    HRGN region = CreateRectRgn(0, 0, 0, 0);
+    if (GetWindowRgn(hwnd, region) != ERROR) {
+        RECT part;
+        GetRgnBox(region, &part);
+        ASSERT_TRUE(part.top <= 0);
+        ASSERT_TRUE(part.bottom >= closed);
+    }
+    DeleteObject(region);
+    /* the frame of the control is in its first and last row */
+    HDC screen = GetDC(NULL), memory = CreateCompatibleDC(screen);
+    HBITMAP bitmap = CreateCompatibleBitmap(screen, r.right - r.left, closed);
+    HGDIOBJ old = SelectObject(memory, bitmap);
+    PrintWindow(hwnd, memory, 0);
+    COLORREF top = GetPixel(memory, (r.right - r.left) / 2, 0), below = GetPixel(memory, (r.right - r.left) / 2, 3);
+    COLORREF bottom = GetPixel(memory, (r.right - r.left) / 2, closed - 1);
+    COLORREF above = GetPixel(memory, (r.right - r.left) / 2, closed - 4);
+    SelectObject(memory, old);
+    DeleteObject(bitmap);
+    DeleteDC(memory);
+    ReleaseDC(NULL, screen);
+    ASSERT_TRUE(top != below);
+    ASSERT_TRUE(bottom != above);
+    [window close];
+}
+
 void run_win32_control_tests(void) {
     [NSApplication sharedApplication];
     /* (each with a pool of its own, so that what it made goes away right after it) */
@@ -890,6 +1133,11 @@ void run_win32_control_tests(void) {
     RUN_AND_DRAIN(test_search_field_and_tab);
     RUN_AND_DRAIN(test_text_color);
     RUN_AND_DRAIN(test_segmented_control);
+    RUN_AND_DRAIN(test_rounded_segmented_control);
+    RUN_AND_DRAIN(test_one_segment_is_rounded_on_both_sides);
+    RUN_AND_DRAIN(test_small_square_segmented_control_stays_square);
+    RUN_AND_DRAIN(test_search_field_is_rounded_with_magnifier_and_clear_button);
+    RUN_AND_DRAIN(test_popup_in_a_smaller_container_keeps_its_border);
     RUN_AND_DRAIN(test_color_well);
     RUN_AND_DRAIN(test_separator_spinner_and_image_view);
     RUN_AND_DRAIN(test_clipping_hiding_and_moving);
