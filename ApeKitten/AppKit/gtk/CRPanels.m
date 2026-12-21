@@ -124,18 +124,175 @@ static void _cr_file_dialog_take(GFile *file, NSMutableArray<NSString *> *paths)
     g_object_unref(file);
 }
 
-NSInteger _crb_panel_run_file_dialog(NSWindow *parentWindow, BOOL save, BOOL directories, BOOL multiple,
-                                     NSString *title, NSString *name, NSArray<NSString *> **outPaths) {
-    GtkWindow *parent = _cr_file_dialog_parent(parentWindow);
-    _CRFileDialogState st = {
-        g_main_loop_new(NULL, FALSE), NSModalResponseCancel, NULL, NULL,
-        !save, directories, multiple, NO, NULL
-    };
+/* The label of the accept button for a prompt: GTK takes "_" for a mnemonic, so it is doubled */
+static NSString *_cr_file_dialog_accept_label(_CRFileDialogRequest *r) {
+    if (!r.prompt.length) return r.save ? @"_Save" : @"_Open";
+    return [r.prompt stringByReplacingOccurrencesOfString:@"_" withString:@"__"];
+}
+
+/* The folder the dialog starts in: the one asked for if it is there, else the home folder. The caller releases. */
+static GFile *_cr_file_dialog_start_folder(_CRFileDialogRequest *r) {
+    if (r.directory.length) {
+        GFile *f = g_file_new_for_path([r.directory UTF8String]);
+        if (g_file_query_file_type(f, G_FILE_QUERY_INFO_NONE, NULL) == G_FILE_TYPE_DIRECTORY) return f;
+        g_object_unref(f);
+    }
+    return g_file_new_for_path(g_get_home_dir());
+}
+
+/* The filter of the extensions, "*.[mM][pP]3" for each: the patterns of GTK are case sensitive. The caller owns it. */
+static GtkFileFilter *_cr_file_dialog_filter(NSArray<NSString *> *extensions) {
+    GtkFileFilter *filter = gtk_file_filter_new();
+    gtk_file_filter_set_name(filter, "Supported files");
+    for (NSString *ext in extensions) {
+        NSMutableString *glob = [NSMutableString stringWithString:@"*."];
+        for (NSUInteger i = 0; i < ext.length; i++) {
+            NSString *c = [ext substringWithRange:NSMakeRange(i, 1)];
+            NSString *up = [c uppercaseString];
+            if ([@"[]*?\\" rangeOfString:c].location != NSNotFound) {
+                [glob appendFormat:@"\\%@", c];
+            } else if ([up isEqualToString:c]) {
+                [glob appendString:c];
+            } else {
+                [glob appendFormat:@"[%@%@]", c, up];
+            }
+        }
+        gtk_file_filter_add_pattern(filter, [glob UTF8String]);
+    }
+    return filter;
+}
+
 #if CR_GTK == 4
+/* The dialog of a request (GTK 4: GtkFileDialog has no message line and always lets a folder be made) */
+static GtkFileDialog *_cr_file_dialog_new(_CRFileDialogRequest *r) {
     GtkFileDialog *dlg = gtk_file_dialog_new();
     gtk_file_dialog_set_modal(dlg, TRUE);
-    if (title) gtk_file_dialog_set_title(dlg, [title UTF8String]);
-    if (save && name) gtk_file_dialog_set_initial_name(dlg, [name UTF8String]);
+    gtk_file_dialog_set_title(dlg, [r.title UTF8String]);
+    NSString *accept = _cr_file_dialog_accept_label(r);
+    gtk_file_dialog_set_accept_label(dlg, [accept UTF8String]);
+    if (r.save && r.name) gtk_file_dialog_set_initial_name(dlg, [r.name UTF8String]);
+    GFile *folder = _cr_file_dialog_start_folder(r);
+    gtk_file_dialog_set_initial_folder(dlg, folder);
+    g_object_unref(folder);
+    if (!r.save && !r.directories && r.extensions.count) {
+        GtkFileFilter *filter = _cr_file_dialog_filter(r.extensions);
+        GListStore *store = g_list_store_new(GTK_TYPE_FILE_FILTER);
+        g_list_store_append(store, filter);
+        gtk_file_dialog_set_filters(dlg, G_LIST_MODEL(store));
+        gtk_file_dialog_set_default_filter(dlg, filter);
+        g_object_unref(store);
+        g_object_unref(filter);
+    }
+    return dlg;
+}
+#else
+/* The dialog of a request (GTK 3: the message is a label above the list, which only GTK's own dialog shows, not a
+   portal's) */
+static GtkFileChooserNative *_cr_file_dialog_new(_CRFileDialogRequest *r, GtkWindow *parent) {
+    GtkFileChooserAction action = r.save ? GTK_FILE_CHOOSER_ACTION_SAVE
+                                  : r.directories ? GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER : GTK_FILE_CHOOSER_ACTION_OPEN;
+    NSString *accept = _cr_file_dialog_accept_label(r);
+    GtkFileChooserNative *dlg = gtk_file_chooser_native_new([r.title UTF8String], parent, action,
+                                                            [accept UTF8String], "_Cancel");
+    GtkFileChooser *chooser = GTK_FILE_CHOOSER(dlg);
+    gtk_native_dialog_set_modal(GTK_NATIVE_DIALOG(dlg), TRUE);
+    if (r.save && r.name) gtk_file_chooser_set_current_name(chooser, [r.name UTF8String]);
+    if (r.multiple && !r.directories && !r.save) gtk_file_chooser_set_select_multiple(chooser, TRUE);
+    gtk_file_chooser_set_create_folders(chooser, r.canCreateDirectories ? TRUE : FALSE);
+    GFile *folder = _cr_file_dialog_start_folder(r);
+    gtk_file_chooser_set_current_folder_file(chooser, folder, NULL);
+    g_object_unref(folder);
+    if (!r.save && !r.directories && r.extensions.count) {
+        GtkFileFilter *filter = _cr_file_dialog_filter(r.extensions);
+        gtk_file_chooser_add_filter(chooser, filter); /* takes the floating reference */
+    }
+    if (r.message.length) {
+        GtkWidget *label = gtk_label_new([r.message UTF8String]);
+        gtk_label_set_xalign(GTK_LABEL(label), 0);
+        gtk_widget_show(label);
+        gtk_file_chooser_set_extra_widget(chooser, label);
+    }
+    return dlg;
+}
+#endif
+
+/* What the dialog of the panel has been given, for the tests (the dialog is made and let go, not shown): "title",
+   "accept" (the label, mnemonic as GTK has it), "folder" (a path), "name", "patterns" (the filter's, an array), and
+   on GTK 3 "message" (the label above the list) and "createFolders" */
+NSDictionary *_cr_file_dialog_describe(NSSavePanel *panel) {
+    _CRFileDialogRequest *r = [panel _cr_fileDialogRequest];
+    NSMutableDictionary *d = [NSMutableDictionary dictionary];
+    GtkFileFilter *filter = NULL;
+#if CR_GTK == 4
+    GtkFileDialog *dlg = _cr_file_dialog_new(r);
+    d[@"title"] = @(gtk_file_dialog_get_title(dlg));
+    if (gtk_file_dialog_get_accept_label(dlg)) d[@"accept"] = @(gtk_file_dialog_get_accept_label(dlg));
+    GFile *folder = gtk_file_dialog_get_initial_folder(dlg);
+    char *path = folder ? g_file_get_path(folder) : NULL;
+    if (path) d[@"folder"] = @(path);
+    g_free(path);
+    if (gtk_file_dialog_get_initial_name(dlg)) d[@"name"] = @(gtk_file_dialog_get_initial_name(dlg));
+    GListModel *filters = gtk_file_dialog_get_filters(dlg);
+    if (filters && g_list_model_get_n_items(filters) > 0) filter = g_list_model_get_item(filters, 0);
+#else
+    GtkFileChooserNative *dlg = _cr_file_dialog_new(r, NULL);
+    GtkFileChooser *chooser = GTK_FILE_CHOOSER(dlg);
+    d[@"title"] = @(gtk_native_dialog_get_title(GTK_NATIVE_DIALOG(dlg)) ?: "");
+    d[@"accept"] = @(gtk_file_chooser_native_get_accept_label(dlg) ?: "");
+    /* GTK 3 tells the current folder only once the dialog has been shown: show it for a moment and hide it again */
+    GFile *folder = gtk_file_chooser_get_current_folder_file(chooser);
+    if (!folder) {
+        gtk_native_dialog_show(GTK_NATIVE_DIALOG(dlg));
+        gint64 end = g_get_monotonic_time() + 3 * G_USEC_PER_SEC;
+        while (!folder && g_get_monotonic_time() < end) {
+            while (g_main_context_iteration(NULL, FALSE)) {}
+            folder = gtk_file_chooser_get_current_folder_file(chooser);
+            if (!folder) g_usleep(5000);
+        }
+        gtk_native_dialog_hide(GTK_NATIVE_DIALOG(dlg));
+    }
+    char *path = folder ? g_file_get_path(folder) : NULL;
+    if (path) d[@"folder"] = @(path);
+    g_free(path);
+    if (folder) g_object_unref(folder);
+    char *name = r.save ? gtk_file_chooser_get_current_name(chooser) : NULL;
+    if (name) d[@"name"] = @(name);
+    g_free(name);
+    GSList *filters = gtk_file_chooser_list_filters(chooser);
+    if (filters) filter = g_object_ref(filters->data);
+    g_slist_free(filters);
+    GtkWidget *extra = gtk_file_chooser_get_extra_widget(chooser);
+    if (extra && GTK_IS_LABEL(extra)) d[@"message"] = @(gtk_label_get_text(GTK_LABEL(extra)));
+    d[@"createFolders"] = @(gtk_file_chooser_get_create_folders(chooser) ? YES : NO);
+#endif
+    NSMutableArray *patterns = [NSMutableArray array];
+    if (filter) {
+        GVariant *v = gtk_file_filter_to_gvariant(filter);
+        GVariantIter *it = NULL;
+        const char *fname = NULL;
+        g_variant_get(v, "(&sa(us))", &fname, &it);
+        guint type;
+        const char *pat;
+        while (g_variant_iter_next(it, "(u&s)", &type, &pat)) [patterns addObject:@(pat)];
+        g_variant_iter_free(it);
+        g_variant_unref(v);
+        g_object_unref(filter);
+    }
+    d[@"patterns"] = patterns;
+    g_object_unref(dlg);
+    return d;
+}
+
+NSInteger _crb_panel_run_file_dialog(NSWindow *parentWindow, _CRFileDialogRequest *request,
+                                     NSArray<NSString *> **outPaths) {
+    GtkWindow *parent = _cr_file_dialog_parent(parentWindow);
+    BOOL save = request.save;
+    _CRFileDialogState st = {
+        g_main_loop_new(NULL, FALSE), NSModalResponseCancel, NULL, NULL,
+        !save, request.directories, request.multiple, NO, NULL
+    };
+#if CR_GTK == 4
+    GtkFileDialog *dlg = _cr_file_dialog_new(request);
     st.cancellable = g_cancellable_new();
     if (save) {
         gtk_file_dialog_save(dlg, parent, st.cancellable, _cr_file_dialog_done_cb, &st);
@@ -147,13 +304,7 @@ NSInteger _crb_panel_run_file_dialog(NSWindow *parentWindow, BOOL save, BOOL dir
         gtk_file_dialog_open(dlg, parent, st.cancellable, _cr_file_dialog_done_cb, &st);
     }
 #else
-    GtkFileChooserAction action = save ? GTK_FILE_CHOOSER_ACTION_SAVE
-                                  : st.isFolder ? GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER : GTK_FILE_CHOOSER_ACTION_OPEN;
-    GtkFileChooserNative *dlg = gtk_file_chooser_native_new(title ? [title UTF8String] : NULL, parent, action,
-                                                            save ? "_Save" : "_Open", "_Cancel");
-    gtk_native_dialog_set_modal(GTK_NATIVE_DIALOG(dlg), TRUE);
-    if (save && name) gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dlg), [name UTF8String]);
-    if (st.isMulti && !st.isFolder) gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(dlg), TRUE);
+    GtkFileChooserNative *dlg = _cr_file_dialog_new(request, parent);
     g_signal_connect(dlg, "response", G_CALLBACK(_cr_file_chooser_response_cb), &st);
     gtk_native_dialog_show(GTK_NATIVE_DIALOG(dlg));
 #endif

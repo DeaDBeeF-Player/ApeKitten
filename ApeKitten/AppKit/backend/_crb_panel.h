@@ -11,18 +11,46 @@
 #define APEKITTEN_CRB_PANEL_H
 
 #import <Foundation/Foundation.h>
+#import <AppKit/NSPanels.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
 @class NSWindow;
 
-/* Shows the dialog which saves (save) or opens a file and returns when it has been answered, or when the application
-   terminates (NSModalResponseCancel then). directories (open only): a folder is chosen, one at a time. multiple (open
-   only): any number of files. title and name (the suggested file name, save only) may be nil. parent may be nil: the
-   active window then, if there is one. *paths gets the chosen items which have a path in the file system, in UTF-8;
-   nil or empty if there are none. Returns NSModalResponseOK when something has been chosen. */
-extern NSInteger _crb_panel_run_file_dialog(NSWindow *_Nullable parent, BOOL save, BOOL directories, BOOL multiple,
-                                            NSString *_Nullable title, NSString *_Nullable name,
+/* What a file panel (NSSavePanel, NSOpenPanel) asks for, worked out by the shared code (the title, the start
+   folder and so on) and handed to the backend, which shows the dialog */
+@interface _CRFileDialogRequest : NSObject
+@property (nonatomic) BOOL save;
+/* open only: a folder is chosen, one at a time */
+@property (nonatomic) BOOL directories;
+/* open only: any number of files */
+@property (nonatomic) BOOL multiple;
+/* the title of the dialog: never empty (the panel's title, else its message, else "Open"/"Save"/"Select Folder") */
+@property (nonatomic, copy) NSString *title;
+/* the text above the file list, where the system has room for it (nil if none, or if it is the title) */
+@property (nonatomic, copy, nullable) NSString *message;
+/* the label of the accept button, without mnemonics (nil: the system's "Open"/"Save") */
+@property (nonatomic, copy, nullable) NSString *prompt;
+/* save only: the suggested file name */
+@property (nonatomic, copy, nullable) NSString *name;
+/* the folder to start in, a path in UTF-8: the panel's directoryURL, else the folder of the last accepted dialog; nil
+   when there is neither (the backend picks: the home folder, or the system's own last folder) */
+@property (nonatomic, copy, nullable) NSString *directory;
+/* open files only: the extensions which can be chosen (lower case, no dot); empty: any file */
+@property (nonatomic, copy) NSArray<NSString *> *extensions;
+@property (nonatomic) BOOL canCreateDirectories;
+@end
+
+/* The request of a panel as it is now (the shared code's; also the hook of the tests) */
+@interface NSSavePanel (_CRFileDialog)
+- (_CRFileDialogRequest *)_cr_fileDialogRequest;
+@end
+
+/* Shows the dialog which saves or opens (request) and returns when it has been answered, or when the application
+   terminates (NSModalResponseCancel then). parent may be nil: the active window then, if there is one. *paths gets the
+   chosen items which have a path in the file system, in UTF-8; nil or empty if there are none. Returns
+   NSModalResponseOK when something has been chosen. */
+extern NSInteger _crb_panel_run_file_dialog(NSWindow *_Nullable parent, _CRFileDialogRequest *request,
                                             NSArray<NSString *> *_Nullable *_Nonnull paths);
 
 /* Shows the colour dialog, starting with the colour given (components 0...1). chosen is called once if a colour is

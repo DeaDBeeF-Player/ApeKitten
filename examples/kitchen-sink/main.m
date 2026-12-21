@@ -198,6 +198,9 @@ static NSImage *makeCircleIcon(NSColor *fillColor, BOOL isNote) {
     NSOpenPanel *panel = [NSOpenPanel openPanel];
     panel.canChooseFiles = YES;
     panel.canChooseDirectories = NO;
+    panel.title = @"Open File";
+    panel.message = @"Choose a file to show its path.";
+    panel.prompt = @"Choose";
     if ([panel runModal] == NSModalResponseOK && panel.URL) {
         self.statusLabel.stringValue = [NSString stringWithFormat:@"Selected file: %@", panel.URL.path];
     } else {

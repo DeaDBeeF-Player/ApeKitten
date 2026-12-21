@@ -54,23 +54,42 @@ static void _cr_add_path(const wchar_t *wide, void *data) {
     free(utf8);
 }
 
-NSInteger _crb_panel_run_file_dialog(NSWindow *parent, BOOL save, BOOL directories, BOOL multiple, NSString *title,
-                                     NSString *name, NSArray<NSString *> **outPaths) {
+/* The patterns of the extensions for the dialog's file types: "*.mp3;*.flac" */
+static NSString *_cr_file_dialog_patterns(NSArray<NSString *> *extensions) {
+    NSMutableArray<NSString *> *list = [NSMutableArray array];
+    for (NSString *ext in extensions) [list addObject:[@"*." stringByAppendingString:ext]];
+    return [list componentsJoinedByString:@";"];
+}
+
+NSInteger _crb_panel_run_file_dialog(NSWindow *parent, _CRFileDialogRequest *request,
+                                     NSArray<NSString *> **outPaths) {
     NSMutableArray<NSString *> *paths = [NSMutableArray array];
     *outPaths = paths;
     if (g_dialogOpen) return NSModalResponseCancel;
-    WCHAR *wideTitle = title.length ? _cr_win32_wstring(title) : NULL;
-    WCHAR *wideName = name.length ? _cr_win32_wstring(name) : NULL;
+    BOOL save = request.save;
+    /* The shell's dialog has no line for the message: it is the title when there is no other. The start folder is
+       the shell's own (the last one used by this application) unless the panel gave one or one was used before. */
+    WCHAR *wideTitle = request.title.length ? _cr_win32_wstring(request.title) : NULL;
+    WCHAR *wideName = save && request.name.length ? _cr_win32_wstring(request.name) : NULL;
+    WCHAR *widePrompt = request.prompt.length ? _cr_win32_wstring(request.prompt) : NULL;
+    NSString *directory = [request.directory stringByReplacingOccurrencesOfString:@"/" withString:@"\\"];
+    WCHAR *wideFolder = directory.length ? _cr_win32_wstring(directory) : NULL;
+    WCHAR *widePatterns = !save && request.extensions.count
+        ? _cr_win32_wstring(_cr_file_dialog_patterns(request.extensions)) : NULL;
+    BOOL directories = request.directories, multiple = request.multiple;
     ReleaseCapture();
     BOOL wasTerminating = _CRApplicationIsTerminating();
     g_dialogOpen = YES;
     _cr_win32_signals_retain();
     int chosen = _cr_shell_file_dialog(_cr_owner(parent), save, directories, multiple, wideTitle, wideName,
-                                       _cr_add_path, (__bridge void *)paths);
+                                       widePrompt, wideFolder, widePatterns, _cr_add_path, (__bridge void *)paths);
     _cr_win32_signals_release();
     g_dialogOpen = NO;
     free(wideTitle);
     free(wideName);
+    free(widePrompt);
+    free(wideFolder);
+    free(widePatterns);
     if (!wasTerminating && _CRApplicationIsTerminating()) return NSModalResponseCancel;
     return chosen && paths.count ? NSModalResponseOK : NSModalResponseCancel;
 }

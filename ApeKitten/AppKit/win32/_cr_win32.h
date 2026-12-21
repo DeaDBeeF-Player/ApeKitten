@@ -151,9 +151,11 @@ void _cr_actctx_leave(_CRActCtxScope *scope);
 
 /* --- The file dialog (CRShellDialogs.cpp) --- */
 
-/* owner: an HWND or NULL; title and name (the suggested one, save only) may be NULL. add is called with the path of
-   each chosen item which has one. 0: cancelled, or there is no dialog. */
+/* owner: an HWND or NULL; title, name (the suggested one, save only), prompt (the label of the accept button), folder
+   (a full path to start in) and filter (open files only: the patterns "*.mp3;*.flac" of what can be chosen) may be
+   NULL. add is called with the path of each chosen item which has one. 0: cancelled, or there is no dialog. */
 int _cr_shell_file_dialog(void *owner, int save, int folders, int multiple, const wchar_t *title, const wchar_t *name,
+                          const wchar_t *prompt, const wchar_t *folder, const wchar_t *filter,
                           void (*add)(const wchar_t *path, void *data), void *data);
 
 /* --- The Recycle Bin (CRShellTrash.cpp) --- */

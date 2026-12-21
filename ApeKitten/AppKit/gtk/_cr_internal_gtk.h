@@ -106,4 +106,8 @@ extern GtkWidget *_cr_window_peer_widget(CRWindowPeer peer);
 - (GtkWidget *)_gtkWindowWidget;
 @end
 
+/* What the file dialog of a panel is given (CRPanels.m), read back from a dialog made and let go, not shown: the keys
+   "title", "accept", "folder", "name", "patterns", and on GTK 3 "message" and "createFolders". For the tests. */
+extern NSDictionary *_cr_file_dialog_describe(NSSavePanel *panel);
+
 #endif /* APEKITTEN_CR_INTERNAL_GTK_H */

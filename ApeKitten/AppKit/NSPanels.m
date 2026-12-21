@@ -16,6 +16,31 @@
 @implementation NSPanel
 @end
 
+@implementation _CRFileDialogRequest
+@end
+
+@interface NSSavePanel (_CRFileDialogPrivate)
+- (NSArray<NSString *> *)_cr_allowedExtensions;
+@end
+
+/* The folder of the last accepted file dialog: where the next one starts when its panel has no directoryURL */
+static NSString *g_lastDirectory = nil;
+
+/* A file path of a URL given to a panel: only file URLs and paths have one */
+static NSString *_cr_panel_path(NSURL *url) {
+    if (!url) return nil;
+    NSString *path = url.isFileURL ? url.path : nil;
+    return path.length ? path : nil;
+}
+
+/* The extension a content type of the panel stands for (an item which has -preferredFilenameExtension) */
+static NSString *_cr_panel_type_extension(id type) {
+    SEL sel = @selector(preferredFilenameExtension);
+    if (![type respondsToSelector:sel]) return nil;
+    IMP imp = class_getMethodImplementation(object_getClass(type), sel);
+    return imp ? ((NSString * (*)(id, SEL))(void *)imp)(type, sel) : nil;
+}
+
 @implementation NSSavePanel {
 @protected
     NSURL *_url;
@@ -25,7 +50,50 @@
     return [[NSSavePanel alloc] init];
 }
 
+- (instancetype)init {
+    self = [super init];
+    if (self) _canCreateDirectories = YES; /* as AppKit's save panel; the open panel turns it off */
+    return self;
+}
+
 - (NSURL *)URL { return _url; }
+
+- (NSArray<NSString *> *)_cr_allowedExtensions {
+    NSMutableArray<NSString *> *list = [NSMutableArray array];
+    NSMutableArray *raw = [NSMutableArray arrayWithArray:self.allowedFileTypes ?: @[]];
+    for (id type in self.allowedContentTypes ?: @[]) {
+        NSString *ext = _cr_panel_type_extension(type);
+        if (ext) [raw addObject:ext];
+    }
+    for (id item in raw) {
+        if (![item isKindOfClass:[NSString class]]) continue;
+        NSString *ext = [(NSString *)item lowercaseString];
+        while ([ext hasPrefix:@"."]) ext = [ext substringFromIndex:1];
+        if (ext.length && ![ext isEqualToString:@"*"] && ![list containsObject:ext]) [list addObject:ext];
+    }
+    return list;
+}
+
+- (_CRFileDialogRequest *)_cr_fileDialogRequest {
+    _CRFileDialogRequest *r = [[_CRFileDialogRequest alloc] init];
+    r.save = YES;
+    NSString *title = self.title, *message = self.message;
+    BOOL hasTitle = title.length > 0, hasMessage = message.length > 0;
+    r.title = hasTitle ? title : hasMessage ? message : @"Save";
+    r.message = hasTitle && hasMessage ? message : nil;
+    r.prompt = self.prompt.length ? self.prompt : nil;
+    r.name = self.nameFieldStringValue.length ? self.nameFieldStringValue : nil;
+    r.directory = _cr_panel_path(self.directoryURL) ?: g_lastDirectory;
+    r.extensions = @[];
+    r.canCreateDirectories = self.canCreateDirectories;
+    return r;
+}
+
+/* Remembers where the next dialog starts: the folder of what was chosen (of a chosen folder, the one it is in) */
+static void _cr_panel_remember(NSArray<NSString *> *paths) {
+    NSString *first = paths.firstObject;
+    if (first.length) g_lastDirectory = [first stringByDeletingLastPathComponent];
+}
 
 /* One file dialog at a time: a second one, asked for while the first runs, is cancelled at once */
 static BOOL g_fileDialogOpen = NO;
@@ -35,10 +103,12 @@ static BOOL g_fileDialogOpen = NO;
     g_fileDialogOpen = YES;
     [NSApplication sharedApplication];
     NSArray<NSString *> *paths = nil;
-    NSModalResponse response = _crb_panel_run_file_dialog(parentWindow, YES, NO, NO, self.title,
-                                                          self.nameFieldStringValue, &paths);
+    NSModalResponse response = _crb_panel_run_file_dialog(parentWindow, [self _cr_fileDialogRequest], &paths);
     g_fileDialogOpen = NO;
-    if (paths.count > 0) _url = [NSURL fileURLWithPath:paths[0]];
+    if (paths.count > 0) {
+        _url = [NSURL fileURLWithPath:paths[0]];
+        if (response == NSModalResponseOK) _cr_panel_remember(paths);
+    }
     return response;
 }
 
@@ -64,10 +134,23 @@ static BOOL g_fileDialogOpen = NO;
     p.canChooseFiles = YES;
     p.canChooseDirectories = NO;
     p.allowsMultipleSelection = NO;
+    p.canCreateDirectories = NO;
     return p;
 }
 
 - (NSArray<NSURL *> *)URLs { return _urls ? [_urls copy] : [NSArray array]; }
+
+- (_CRFileDialogRequest *)_cr_fileDialogRequest {
+    _CRFileDialogRequest *r = [super _cr_fileDialogRequest];
+    BOOL folder = _canChooseDirectories && !_canChooseFiles;
+    r.save = NO;
+    r.directories = folder;
+    r.multiple = _allowsMultipleSelection;
+    r.name = nil;
+    if (![self.title length] && ![self.message length]) r.title = folder ? @"Select Folder" : @"Open";
+    r.extensions = folder ? @[] : [self _cr_allowedExtensions];
+    return r;
+}
 
 - (NSModalResponse)_runModalForWindow:(NSWindow *)parentWindow {
     if (g_fileDialogOpen) return NSModalResponseCancel;
@@ -77,9 +160,9 @@ static BOOL g_fileDialogOpen = NO;
     BOOL folder = _canChooseDirectories && !_canChooseFiles;
     BOOL several = _allowsMultipleSelection && !folder;
     NSArray<NSString *> *paths = nil;
-    NSModalResponse response = _crb_panel_run_file_dialog(parentWindow, NO, folder, _allowsMultipleSelection,
-                                                          self.title, nil, &paths);
+    NSModalResponse response = _crb_panel_run_file_dialog(parentWindow, [self _cr_fileDialogRequest], &paths);
     g_fileDialogOpen = NO;
+    if (response == NSModalResponseOK) _cr_panel_remember(paths);
     for (NSString *path in paths) {
         NSURL *u = [NSURL fileURLWithPath:path];
         /* -URL is the file just chosen; of several it keeps what it has */

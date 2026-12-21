@@ -10,10 +10,13 @@
  * the key one, the main window otherwise); Escape reaches the controller of a panel (-cancelOperation:) which closes
  * it, and a view of the main window which uses Escape itself can close the panel. The window flags which the toolkit
  * has are checked as well (GTK 3: focus on map, accept focus). Suite "panels" (--suite=panels).
+ * The file panels (NSOpenPanel, NSSavePanel): the title, message, prompt, start folder, name and file types of a panel
+ * reach the dialog of the toolkit (made and read back with _cr_file_dialog_describe, not shown).
  * The last test needs a window manager (the focus is the window manager's): it is skipped without one; run it with
  * scripts/xvfb-wm.sh (make test-wm).
  */
 #import <Cocoa/Cocoa.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "gtk_test_helpers.h"
 #import "test_harness.h"
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
@@ -397,7 +400,129 @@ static void test_with_a_window_manager_the_panel_does_not_take_the_focus(void) {
     pump(20);
 }
 
+/* --- The file dialogs: what a panel asks for reaches the dialog (made and read back, not shown) --- */
+
+static NSString *str(NSDictionary *d, NSString *key) {
+    id v = d[key];
+    return [v isKindOfClass:[NSString class]] ? v : @"(none)";
+}
+
+static void test_a_folder_panel_gives_its_title_prompt_and_start_folder_to_the_dialog(void) {
+    [NSApplication sharedApplication];
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.canChooseFiles = NO;
+    panel.canChooseDirectories = YES;
+    panel.allowsMultipleSelection = YES;
+    panel.title = @"Add Folder";
+    panel.prompt = @"Add";
+    panel.directoryURL = [NSURL fileURLWithPath:@(g_get_tmp_dir())];
+    NSDictionary *d = _cr_file_dialog_describe(panel);
+    ASSERT_STR_EQ(str(d, @"title").UTF8String, "Add Folder");
+    ASSERT_STR_EQ(str(d, @"accept").UTF8String, "Add");
+    ASSERT_STR_EQ(str(d, @"folder").UTF8String, g_get_tmp_dir());
+    ASSERT_EQ((int)[d[@"patterns"] count], 0);
+}
+
+static void test_a_panel_without_title_or_directory_has_a_default_title_and_the_home_folder(void) {
+    [NSApplication sharedApplication];
+    NSOpenPanel *folder = [NSOpenPanel openPanel];
+    folder.canChooseFiles = NO;
+    folder.canChooseDirectories = YES;
+    NSDictionary *d = _cr_file_dialog_describe(folder);
+    ASSERT_STR_EQ(str(d, @"title").UTF8String, "Select Folder");
+    ASSERT_STR_EQ(str(d, @"folder").UTF8String, g_get_home_dir());
+    ASSERT_STR_EQ(str(d, @"accept").UTF8String, "_Open");
+    NSOpenPanel *files = [NSOpenPanel openPanel];
+    d = _cr_file_dialog_describe(files);
+    ASSERT_STR_EQ(str(d, @"title").UTF8String, "Open");
+    /* a directory which is not there is the home folder as well */
+    files.directoryURL = [NSURL fileURLWithPath:@"/no/such/folder/anywhere"];
+    d = _cr_file_dialog_describe(files);
+    ASSERT_STR_EQ(str(d, @"folder").UTF8String, g_get_home_dir());
+}
+
+static void test_the_message_is_the_title_when_there_is_no_title(void) {
+    [NSApplication sharedApplication];
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.message = @"Choose the folder with your music";
+    NSDictionary *d = _cr_file_dialog_describe(panel);
+    ASSERT_STR_EQ(str(d, @"title").UTF8String, "Choose the folder with your music");
+    ASSERT_STR_EQ(str(d, @"message").UTF8String, "(none)");
+#if CR_GTK == 3
+    /* with a title the message is a line above the list */
+    panel.title = @"Music";
+    d = _cr_file_dialog_describe(panel);
+    ASSERT_STR_EQ(str(d, @"title").UTF8String, "Music");
+    ASSERT_STR_EQ(str(d, @"message").UTF8String, "Choose the folder with your music");
+#endif
+}
+
+static void test_a_prompt_is_the_accept_label_with_its_underscores_kept(void) {
+    [NSApplication sharedApplication];
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.prompt = @"Add_Music";
+    NSDictionary *d = _cr_file_dialog_describe(panel);
+    ASSERT_STR_EQ(str(d, @"accept").UTF8String, "Add__Music");
+}
+
+static void test_allowed_file_types_make_a_case_insensitive_filter(void) {
+    [NSApplication sharedApplication];
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.allowedFileTypes = @[@"mp3", @".FLAC", @"*"];
+    NSDictionary *d = _cr_file_dialog_describe(panel);
+    NSArray *patterns = d[@"patterns"];
+    ASSERT_EQ((int)patterns.count, 2);
+    ASSERT_STR_EQ([patterns[0] UTF8String], "*.[mM][pP]3");
+    ASSERT_STR_EQ([patterns[1] UTF8String], "*.[fF][lL][aA][cC]");
+    /* the same through the content types; none for a folder */
+    NSOpenPanel *types = [NSOpenPanel openPanel];
+    types.allowedContentTypes = @[[UTType typeWithFilenameExtension:@"ogg"]];
+    patterns = _cr_file_dialog_describe(types)[@"patterns"];
+    ASSERT_EQ((int)patterns.count, 1);
+    ASSERT_STR_EQ([patterns[0] UTF8String], "*.[oO][gG][gG]");
+    panel.canChooseFiles = NO;
+    panel.canChooseDirectories = YES;
+    ASSERT_EQ((int)[_cr_file_dialog_describe(panel)[@"patterns"] count], 0);
+}
+
+static void test_a_save_panel_gives_its_name_and_title_to_the_dialog(void) {
+    [NSApplication sharedApplication];
+    NSSavePanel *panel = [NSSavePanel savePanel];
+    NSDictionary *d = _cr_file_dialog_describe(panel);
+    ASSERT_STR_EQ(str(d, @"title").UTF8String, "Save");
+    ASSERT_STR_EQ(str(d, @"accept").UTF8String, "_Save");
+    panel.title = @"Export Playlist";
+    panel.prompt = @"Export";
+    panel.nameFieldStringValue = @"list.m3u";
+    panel.directoryURL = [NSURL fileURLWithPath:@(g_get_tmp_dir())];
+    d = _cr_file_dialog_describe(panel);
+    ASSERT_STR_EQ(str(d, @"title").UTF8String, "Export Playlist");
+    ASSERT_STR_EQ(str(d, @"accept").UTF8String, "Export");
+    ASSERT_STR_EQ(str(d, @"name").UTF8String, "list.m3u");
+    ASSERT_STR_EQ(str(d, @"folder").UTF8String, g_get_tmp_dir());
+}
+
+#if CR_GTK == 3
+static void test_creating_folders_is_for_a_save_panel_as_on_appkit(void) {
+    [NSApplication sharedApplication];
+    ASSERT_TRUE([_cr_file_dialog_describe([NSSavePanel savePanel])[@"createFolders"] boolValue]);
+    ASSERT_TRUE(![_cr_file_dialog_describe([NSOpenPanel openPanel])[@"createFolders"] boolValue]);
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.canCreateDirectories = YES;
+    ASSERT_TRUE([_cr_file_dialog_describe(panel)[@"createFolders"] boolValue]);
+}
+#endif
+
 void run_panels_tests(void) {
+    RUN_TEST(test_a_folder_panel_gives_its_title_prompt_and_start_folder_to_the_dialog);
+    RUN_TEST(test_a_panel_without_title_or_directory_has_a_default_title_and_the_home_folder);
+    RUN_TEST(test_the_message_is_the_title_when_there_is_no_title);
+    RUN_TEST(test_a_prompt_is_the_accept_label_with_its_underscores_kept);
+    RUN_TEST(test_allowed_file_types_make_a_case_insensitive_filter);
+    RUN_TEST(test_a_save_panel_gives_its_name_and_title_to_the_dialog);
+#if CR_GTK == 3
+    RUN_TEST(test_creating_folders_is_for_a_save_panel_as_on_appkit);
+#endif
     RUN_TEST(test_defaults_of_the_key_and_main_window_questions);
     RUN_TEST(test_a_non_activating_panel_is_shown_without_the_keys);
     RUN_TEST(test_orderfront_of_a_non_activating_panel_does_not_take_the_keys_either);
