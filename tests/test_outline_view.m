@@ -630,6 +630,8 @@ static void test_outline_group_rows_and_scrolled_rows_are_drawn(void) {
 @interface CRAlbumTree : NSObject <NSOutlineViewDataSource, NSOutlineViewDelegate>
 @property (nonatomic) CRAlbumItem *root;
 @property (nonatomic) NSImage *image;
+/* the cell views are taken from the queue of the outline view and given a title and an image, as programs do */
+@property (nonatomic) BOOL reuse;
 @end
 
 @implementation CRAlbumTree
@@ -640,11 +642,21 @@ static void test_outline_group_rows_and_scrolled_rows_are_drawn(void) {
 - (BOOL)outlineView:(NSOutlineView *)o shouldSelectItem:(CRAlbumItem *)i { return !i.group; }
 - (NSView *)outlineView:(NSOutlineView *)o viewForTableColumn:(NSTableColumn *)column item:(CRAlbumItem *)item {
     NSTableCellView *view;
+    if (self.reuse) {
+        NSString *identifier = item.art ? @"ImageTextCell" : @"TextCell";
+        view = [o makeViewWithIdentifier:identifier owner:self];
+        if (view) {
+            view.textField.stringValue = item.title;
+            if (item.art) view.imageView.image = self.image;
+            return view;
+        }
+    }
     NSTextField *tf = [NSTextField labelWithString:item.title];
     tf.translatesAutoresizingMaskIntoConstraints = NO;
     tf.lineBreakMode = NSLineBreakByTruncatingTail;
     if (!item.art) {
         view = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, 262, 24)];
+        if (self.reuse) view.identifier = @"TextCell";
         [view addSubview:tf];
         view.textField = tf;
         [NSLayoutConstraint activateConstraints:@[
@@ -655,6 +667,7 @@ static void test_outline_group_rows_and_scrolled_rows_are_drawn(void) {
         return view;
     }
     view = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, 262, 28)];
+    if (self.reuse) view.identifier = @"ImageTextCell";
     NSImageView *iv = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, 28, 28)];
     iv.translatesAutoresizingMaskIntoConstraints = NO;
     iv.wantsLayer = YES;
@@ -854,6 +867,51 @@ static void test_outline_source_list_is_drawn_as_on_macos(void) {
     [window close];
 }
 
+/* The media library's sidebar takes its cell views from the outline view's queue: after an item was expanded or
+   collapsed, the reused cells show their text and image as before */
+static void test_outline_reused_cell_views_are_drawn_after_expanding(void) {
+    CRAlbumTree *tree = [[CRAlbumTree alloc] init];
+    tree.reuse = YES;
+    NSWindow *window;
+    NSScrollView *scroll;
+    NSOutlineView *outline = make_album_outline(tree, &window, &scroll);
+    CRAlbumItem *folder = tree.root.kids[0];
+    /* the rows which a change makes are allocated at once, not at the next pass of the toolkit (which a window
+       the size of the screen may not make: the rows stayed 1 pt large and nothing showed) */
+    [outline collapseItem:folder];
+    [outline expandItem:folder];
+    NSTableRowView *track = [outline rowViewAtRow:2 makeIfNecessary:NO];
+    ASSERT_TRUE(track != nil);
+    CRRender row = render_view(track);
+    ASSERT_EQ(row.width, 285);
+    ASSERT_EQ(row.height, 32);
+    render_free(row);
+    for (int round = 0; round < 3; round++) {
+        pump();
+        CRRender render = render_view(outline);
+        ASSERT_TRUE(render.pixels != NULL);
+        for (NSInteger row = 0; row < outline.numberOfRows; row++) {
+            NSRect cell = render_rect_of(outline, outline, [outline frameOfCellAtColumn:0 row:row]);
+            ASSERT_TRUE(render_ink(render, cell) >= 10);
+        }
+        int first, last;
+        album_image_extent(render, 29 + 8, 29 + 24, &first, &last);
+        ASSERT_EQ(first, 25);
+        album_image_extent(render, 61 + 8, 61 + 24, &first, &last);
+        ASSERT_EQ(first, 38);
+        render_free(render);
+        /* what the user does with the arrow: collapse, and expand again */
+        [outline collapseItem:folder];
+        pump();
+        ASSERT_EQ(outline.numberOfRows, 2);
+        CRRender collapsed = render_view(outline);
+        ASSERT_TRUE(render_ink(collapsed, render_rect_of(outline, outline, [outline frameOfCellAtColumn:0 row:1])) >= 10);
+        render_free(collapsed);
+        [outline expandItem:folder];
+    }
+    [window close];
+}
+
 static void test_outline_text_is_drawn_in_plain_cells(void) {
     test_outline_text_is_drawn_in_cells(NO);
 }
@@ -882,5 +940,6 @@ void run_outline_view_tests(void) {
     RUN_TEST(test_outline_group_rows_and_scrolled_rows_are_drawn);
     RUN_TEST(test_outline_source_list_geometry_is_appkits);
     RUN_TEST(test_outline_source_list_is_drawn_as_on_macos);
+    RUN_TEST(test_outline_reused_cell_views_are_drawn_after_expanding);
 #endif
 }

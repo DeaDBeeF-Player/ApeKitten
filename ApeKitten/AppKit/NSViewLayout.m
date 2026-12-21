@@ -12,6 +12,7 @@
 #import "_CRViewLayout.h"
 #define CR_CASSOWARY_IMPLEMENTATION
 #import "CRCassowary.h"
+#import "backend/_crb_view.h"
 #import <objc/runtime.h>
 #import <stdio.h>
 #import <stdlib.h>
@@ -992,6 +993,20 @@ void _CRViewLayoutAllocate(NSView *view, CRViewPeer peer, int width, int height)
         _frame.size = NSMakeSize((CGFloat)w, (CGFloat)h);
         [self _postFrameChangeFrom:old];
     }
+}
+
+- (void)_layoutNow {
+    /* (the allocation may add subviews again, and then comes here: once is enough) */
+    static BOOL inside = NO;
+    CRViewPeer peer = [self _peer];
+    if (!peer || inside) return;
+    int w = 0, h = 0;
+    _crb_view_size(peer, &w, &h);
+    /* (a view which was not allocated yet has the toolkit's default size, or none) */
+    if (w <= 1 || h <= 1) return;
+    inside = YES;
+    _CRViewLayoutAllocate(self, peer, w, h);
+    inside = NO;
 }
 
 - (void)_allocateInParentX:(int)x y:(int)y width:(int)w height:(int)h {

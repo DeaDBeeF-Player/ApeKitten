@@ -372,6 +372,7 @@ static NSString *_cr_cell_value_string(id val) {
         for (NSInteger row = firstRow; row < end; row++) [_live addObject:[self _makeLiveForRow:row attach:YES]];
         _liveFirst = firstRow;
         _rowsStale = NO;
+        [self _layoutNow];
         return;
     }
 
@@ -399,6 +400,7 @@ static NSString *_cr_cell_value_string(id val) {
         [_live addObject:[self _makeLiveForRow:row attach:YES]];
     }
     [self _positionHeader];
+    [self _layoutNow];
 }
 
 - (id)rowViewAtRow:(NSInteger)row makeIfNecessary:(BOOL)makeIfNecessary {

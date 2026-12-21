@@ -106,6 +106,9 @@ typedef enum {
 - (void)_allocateInParentX:(int)x y:(int)y width:(int)w height:(int)h;
 /* The same without the notification, for a caller which still adjusts the frame */
 - (void)_placeInParentX:(int)x y:(int)y width:(int)w height:(int)h;
+/* Allocates the subviews now, from the size the view has: for a view which adds subviews between two layout passes of
+   the toolkit (the rows of a table), so that they do not wait for a pass which the toolkit may not make */
+- (void)_layoutNow;
 @end
 
 @interface NSTextField (CRLayout)
