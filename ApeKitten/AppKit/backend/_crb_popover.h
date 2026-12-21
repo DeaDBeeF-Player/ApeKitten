@@ -41,6 +41,9 @@ extern void _crb_popover_destroy(CRPopoverPeer popover);
 extern void _crb_popover_release(CRPopoverPeer popover);
 
 extern CRViewPeer _Nullable _crb_popover_anchor(CRPopoverPeer popover);
+/* The NSPopover whose content contains the widget which has the window's focus, nil if the focus is not in a popover
+   (the first responder of the window follows the focus into the popover's views) */
+extern NSPopover *_Nullable _crb_popover_owner_of_focus(CRViewPeer focus);
 extern void _crb_popover_set_content(CRPopoverPeer popover, CRViewPeer content);
 extern void _crb_popover_set_modal(CRPopoverPeer popover, BOOL modal);
 extern void _crb_popover_set_animates(CRPopoverPeer popover, BOOL animates);

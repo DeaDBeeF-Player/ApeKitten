@@ -189,7 +189,15 @@ static void _cr_popover_send(NSPopover *pop, _CRPopoverEvent event) {
 
 /* Return presses the button of the content which has it as its key equivalent */
 - (BOOL)_peerReturnPressed {
+    /* a text field with an action of its own sends it on Return (AppKit: the field editor's Return is the field's,
+       the default button has it when the field has no action) */
+    NSResponder *focused = _positioningView.window.firstResponder;
     NSView *cv = self.contentViewController.view;
+    if ([focused isKindOfClass:[NSTextField class]] && ((NSTextField *)focused).action) {
+        for (NSView *v = (NSView *)focused; v; v = v.superview) {
+            if (v == cv) return NO;
+        }
+    }
     for (NSView *sub in cv.subviews) {
         if ([sub isKindOfClass:[NSButton class]] && [((NSButton *)sub).keyEquivalent isEqualToString:@"\r"]) {
             [(NSButton *)sub performClick:nil];

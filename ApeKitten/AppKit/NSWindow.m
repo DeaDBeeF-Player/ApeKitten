@@ -8,6 +8,7 @@
 
 #import "_CRWindow.h"
 #import "backend/_crb_app.h"
+#import "backend/_crb_popover.h"
 #import <objc/runtime.h>
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
@@ -277,7 +278,15 @@ void _CRWindowShowStateChanged(NSWindow *win, BOOL miniaturized) {
 /* The new first responder is not told twice:-makeFirstResponder: sets _changingFirstResponder while it moves the focus
    itself. */
 void _CRWindowFocusChanged(NSWindow *win, CRViewPeer focus) {
-    NSView *target = (focus && win->_contentView) ? [win->_contentView _deepestViewContainingPeer:focus] : nil;
+    NSView *target = nil;
+    if (focus) {
+        /* the focus is in a popover of the window: its views are not in the window's view tree (the toolkit may put
+           the popover below the widget it points at), the first responder is the view of the popover (AppKit's popover
+           has a window of its own, the focus is there) */
+        NSView *content = _crb_popover_owner_of_focus(focus).contentViewController.view;
+        target = [content _deepestViewContainingPeer:focus];
+    }
+    if (!target && focus && win->_contentView) target = [win->_contentView _deepestViewContainingPeer:focus];
     [win _setFirstResponderInternal:target];
 }
 
@@ -739,9 +748,19 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
     return _occlusion;
 }
 
+/* orderFront: shows the window in front of the others, it does not make it the key window (makeKeyAndOrderFront: does):
+   while another window of the program has the keys (the one shown last, if it is still on the screen), the window is
+   shown without taking them, so a window which opens by itself (a log window) does not take the typed keys from the
+   window the user works in. With no such window the window takes the keys, as AppKit does for the first one. */
+- (BOOL)_anotherWindowHasTheKeys {
+    NSWindow *other = g_lastKeyWindow;
+    return other && other != self && other->_peer && other->_countedOpen && [other isVisible] &&
+           [other canBecomeKeyWindow];
+}
+
 - (void)orderFront:(id)sender {
     (void)sender;
-    [self _orderFrontActivating:![self _showsWithoutActivating]];
+    [self _orderFrontActivating:![self _showsWithoutActivating] && ![self _anotherWindowHasTheKeys]];
 }
 
 - (void)orderOut:(id)sender {

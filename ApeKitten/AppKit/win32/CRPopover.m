@@ -587,6 +587,12 @@ void _crb_popover_release(CRPopoverPeer peer) {
     _crb_popover_destroy(peer);
 }
 
+/* A popover here is a window of its own with its own focus: the window's first responder stays where it is */
+NSPopover *_crb_popover_owner_of_focus(CRViewPeer focus) {
+    (void)focus;
+    return nil;
+}
+
 CRViewPeer _crb_popover_anchor(CRPopoverPeer peer) {
     return (__bridge CRViewPeer)_cr_popover_of(peer)->anchor;
 }

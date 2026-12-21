@@ -487,6 +487,45 @@ static void test_popover_escape_and_return(void) {
     done(f);
 }
 
+/* Return in a text field of the popover (the Rename Playlist popover): the default button has it, unless the field has an
+   action of its own (N203) */
+@interface CRPopoverFieldTarget : NSObject {
+@public
+    int action;
+}
+- (void)fieldAction:(id)sender;
+@end
+@implementation CRPopoverFieldTarget
+- (void)fieldAction:(id)sender { (void)sender; action++; }
+@end
+
+static void test_popover_return_in_a_text_field(void) {
+    Fixture f = fixture(NSPopoverBehaviorTransient);
+    CRPopoverTarget *target = [[CRPopoverTarget alloc] init];
+    target->popover = f.popover;
+    CRPopoverFieldTarget *fieldTarget = [[CRPopoverFieldTarget alloc] init];
+    NSTextField *field = [NSTextField textFieldWithString:@"Default"];
+    field.frame = NSMakeRect(10, 10, 90, 24);
+    NSButton *ok = [NSButton buttonWithTitle:@"OK" target:target action:@selector(ok:)];
+    ok.keyEquivalent = @"\r";
+    ok.frame = NSMakeRect(10, 40, 50, 20);
+    [f.content addSubview:field];
+    [f.content addSubview:ok];
+    show(f);
+    [f.content.window makeFirstResponder:field];
+    pump();
+    key(GetFocus(), VK_RETURN);
+    ASSERT_EQ(target->ok, 1);
+    ASSERT_TRUE(f.popover.shown);
+    /* a field with an action of its own sends it */
+    field.target = fieldTarget;
+    field.action = @selector(fieldAction:);
+    key(GetFocus(), VK_RETURN);
+    ASSERT_EQ(fieldTarget->action, 1);
+    ASSERT_EQ(target->ok, 1);
+    done(f);
+}
+
 static void test_popover_follows_its_view(void) {
     Fixture f = fixture(NSPopoverBehaviorApplicationDefined);
     show(f);
@@ -577,6 +616,7 @@ void run_win32_popover_tests(void) {
     RUN_TEST(test_popover_outside_press);
     RUN_TEST(test_popover_in_a_popover);
     RUN_TEST(test_popover_escape_and_return);
+    RUN_TEST(test_popover_return_in_a_text_field);
     RUN_TEST(test_popover_follows_its_view);
     RUN_TEST(test_popover_life);
 }

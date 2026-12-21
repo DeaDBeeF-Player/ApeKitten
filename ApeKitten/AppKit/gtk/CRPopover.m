@@ -319,24 +319,28 @@ static gboolean _cr_popover_key_cb(GtkEventControllerKey *c, guint keyval, guint
     (void)keycode; (void)state;
     _CRGtkPopover *p = (__bridge _CRGtkPopover *)ud;
     NSPopover *owner = p->owner; /* kept: the key may close and drop it */
+    BOOL capture = gtk_event_controller_get_propagation_phase(GTK_EVENT_CONTROLLER(c)) == GTK_PHASE_CAPTURE;
     if (keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter) {
-#if CR_GTK == 3
-        /* the controller is a capture one on GTK 3 (a GtkEntry uses Return up before it gets to the popover): a button
-           with the focus presses itself and a text view takes a new line */
+        /* Return is taken in the capture phase (a GtkEntry uses Return up for its own "activate" before it gets to the
+           popover): a button with the focus presses itself and a text view takes a new line. A text field with an
+           action of its own sends it (-_peerReturnPressed knows). */
+        if (!capture) return FALSE;
         GtkWidget *popover = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c));
+#if CR_GTK == 3
         GtkWidget *top = popover ? gtk_widget_get_toplevel(popover) : NULL;
         GtkWidget *focus = top && GTK_IS_WINDOW(top) ? gtk_window_get_focus(GTK_WINDOW(top)) : NULL;
-        if (focus && (GTK_IS_TEXT_VIEW(focus) || GTK_IS_BUTTON(focus))) return FALSE;
 #else
-        (void)c;
+        GtkRoot *root = popover ? gtk_widget_get_root(popover) : NULL;
+        GtkWidget *focus = root ? gtk_root_get_focus(root) : NULL;
 #endif
+        if (focus && (GTK_IS_TEXT_VIEW(focus) || GTK_IS_BUTTON(focus))) return FALSE;
         if ([owner _peerReturnPressed]) return TRUE;
     } else if (keyval == GDK_KEY_Escape) {
+#if CR_GTK == 4
+        if (capture) return FALSE; /* Escape goes to what has the focus first (a drop down of the popover) */
+#endif
         if ([owner _peerEscapePressed]) return TRUE;
     }
-#if CR_GTK == 4
-    (void)c;
-#endif
     return FALSE;
 }
 
@@ -358,6 +362,9 @@ CRPopoverPeer _crb_popover_create(NSPopover *owner, CRViewPeer anchor, BOOL moda
     GtkEventController *keys = _cr_gtk_add_key(popover, GTK_PHASE_CAPTURE);
 #else
     GtkEventController *keys = _cr_gtk_add_key(popover, GTK_PHASE_BUBBLE);
+    /* Return before the focused field has it (its "activate" would use it up) */
+    GtkEventController *returnKeys = _cr_gtk_add_key(popover, GTK_PHASE_CAPTURE);
+    g_signal_connect(returnKeys, "key-pressed", G_CALLBACK(_cr_popover_key_cb), data);
 #endif
     g_signal_connect(keys, "key-pressed", G_CALLBACK(_cr_popover_key_cb), data);
     _cr_gtk_popover_attach(popover, parent);
@@ -399,6 +406,14 @@ void _crb_popover_destroy(CRPopoverPeer peer) {
 
 void _crb_popover_release(CRPopoverPeer peer) {
     (void)CFBridgingRelease(peer);
+}
+
+NSPopover *_crb_popover_owner_of_focus(CRViewPeer focus) {
+    for (GtkWidget *w = (GtkWidget *)focus; w; w = gtk_widget_get_parent(w)) {
+        void *data = g_object_get_data(G_OBJECT(w), "cr-nspopover-object");
+        if (data) return ((__bridge _CRGtkPopover *)data)->owner;
+    }
+    return nil;
 }
 
 CRViewPeer _crb_popover_anchor(CRPopoverPeer peer) {
