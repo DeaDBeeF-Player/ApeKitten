@@ -38,6 +38,11 @@ extern uint32_t _crb_char_to_lower(uint32_t c);
 /* The scan code of the PC keyboard (set 1, with 0x100 for an extended key) of a hardware key code as the backend gives
    it to the dispatch functions, 0 if it has none */
 extern unsigned _crb_scan_code(unsigned keycode);
+/* The key to look for a shortcut (a key equivalent of a menu item, the editing keys of a text field) when Control or
+   Command is held: the Latin letter, digit or punctuation mark at the place of the physical key (`keycode` as the
+   backend gives it) when the layout types another script (Cyrillic, Greek, Hebrew, ...), else `key` itself. The event
+   keeps the key the layout typed. */
+extern CRKey _crb_shortcut_key(CRKey key, unsigned keycode, NSEventModifierFlags flags);
 
 /* --- The widget with the keyboard focus ---
    `focus` is what the backend gave to _CRWindowKeyPressed, NULL if no widget has the focus. */

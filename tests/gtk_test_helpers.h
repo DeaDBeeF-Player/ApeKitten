@@ -736,7 +736,8 @@ static inline gboolean _cr_gtk_test_key_probe_signal(GtkWidget *w, GdkEvent *ev,
     return FALSE;
 }
 
-static inline void _cr_gtk_test_send_key(GtkWidget *window, GdkEventType type, guint keyval, guint state) {
+static inline void _cr_gtk_test_send_key_code(GtkWidget *window, GdkEventType type, guint keyval, guint keycode,
+                                              guint state) {
     GdkEvent *ev = gdk_event_new(type);
     ev->key.window = g_object_ref(gtk_widget_get_window(window));
     ev->key.send_event = TRUE;
@@ -751,6 +752,8 @@ static inline void _cr_gtk_test_send_key(GtkWidget *window, GdkEventType type, g
         ev->key.group = (guint8)keys[0].group;
     }
     g_free(keys);
+    /* a key value the keymap of the display has no key for (another layout's): the physical key is the caller's */
+    if (keycode && !ev->key.hardware_keycode) ev->key.hardware_keycode = (guint16)keycode;
     guint32 uc = gdk_keyval_to_unicode(keyval);
     char buf[8] = { 0 };
     if (uc) g_unichar_to_utf8(uc, buf);
@@ -760,6 +763,10 @@ static inline void _cr_gtk_test_send_key(GtkWidget *window, GdkEventType type, g
     gtk_main_do_event(ev);
     gdk_event_free(ev);
 }
+
+static inline void _cr_gtk_test_send_key(GtkWidget *window, GdkEventType type, guint keyval, guint state) {
+    _cr_gtk_test_send_key_code(window, type, keyval, 0, state);
+}
 #endif
 
 /* A key press for the toplevel window; the key release follows. YES if the key was used up before GTK's own handling of
@@ -767,12 +774,11 @@ static inline void _cr_gtk_test_send_key(GtkWidget *window, GdkEventType type, g
    navigation, the focused widget, the default button). */
 static inline gboolean _cr_gtk_test_window_key(GtkWidget *window, guint keyval, guint keycode, guint state) {
 #if CR_GTK == 3
-    (void)keycode;
     gboolean reachedGtk = FALSE;
     gulong id = g_signal_connect(window, "key-press-event", G_CALLBACK(_cr_gtk_test_key_probe_signal), &reachedGtk);
-    _cr_gtk_test_send_key(window, GDK_KEY_PRESS, keyval, state);
+    _cr_gtk_test_send_key_code(window, GDK_KEY_PRESS, keyval, keycode, state);
     g_signal_handler_disconnect(window, id);
-    _cr_gtk_test_send_key(window, GDK_KEY_RELEASE, keyval, state);
+    _cr_gtk_test_send_key_code(window, GDK_KEY_RELEASE, keyval, keycode, state);
     return !reachedGtk;
 #else
     _CRGtkTestKeyPress k = { keyval, keycode, FALSE, state };

@@ -287,7 +287,7 @@ static BOOL _cr_key_down(_CRWin32Window *w, WPARAM wparam, LPARAM lparam) {
             if (altGr) flags &= ~(NSEventModifierFlags)(NSEventModifierFlagControl | NSEventModifierFlagOption);
         }
         if (!c) c = _cr_win32_key_char(wparam, lparam);
-        key = _cr_win32_shortcut_key(c, wparam, flags);
+        key = (CRKey)c; /* (what the layout types: a shortcut is looked for with _crb_shortcut_key) */
     }
     if (!key) return NO;
     CRViewPeer focus = (__bridge CRViewPeer)w->focus;
@@ -322,7 +322,7 @@ BOOL _cr_win32_control_key(_CRWin32Window *w, WPARAM wparam, LPARAM lparam, BOOL
     if (!key) {
         BOOL altGr = GetKeyState(VK_RMENU) < 0 && GetKeyState(VK_LCONTROL) < 0 && GetKeyState(VK_RCONTROL) >= 0;
         if (altGr || !(flags & (NSEventModifierFlagControl | NSEventModifierFlagOption))) return NO;
-        key = _cr_win32_shortcut_key(_cr_win32_key_char(wparam, lparam), wparam, flags);
+        key = (CRKey)_cr_win32_key_char(wparam, lparam);
     }
     if (!key || _CRKeyModifierFlag(key)) return NO;
     unsigned keycode = (unsigned)(HIWORD(lparam) & 0x1ff);
@@ -350,7 +350,7 @@ static void _cr_key_up(_CRWin32Window *w, WPARAM wparam, LPARAM lparam) {
         _CRWindowFlagsChanged(window, key, keycode, flags, NO);
         return;
     }
-    if (!key) key = _cr_win32_shortcut_key(_cr_win32_key_char(wparam, lparam), wparam, flags);
+    if (!key) key = (CRKey)_cr_win32_key_char(wparam, lparam);
     NSView *view = _cr_focus_view_of(w);
     if (view && key) _CRViewKeyUp(view, key, keycode, flags);
 }

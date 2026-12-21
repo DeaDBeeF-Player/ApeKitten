@@ -207,6 +207,8 @@ static gboolean _cr_view_key_pressed_cb(GtkEventControllerKey *ctrl, guint keyva
                                         GdkModifierType state, gpointer user_data) {
     static _CREventRing g_keyPressedEvents;
     if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(ctrl), &g_keyPressedEvents)) return FALSE;
+    /* the window has given the key to keyDown: already, looking for someone who cancels on Escape */
+    if (_CRWindowTakeKeyReachedView()) return FALSE;
     return _CRViewKeyDown((__bridge NSView *)user_data, _CRKeyFromGdk(keyval), keycode,
                           _CRModifierFlagsFromGdk(state)) ? TRUE : FALSE;
 }

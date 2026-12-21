@@ -125,6 +125,13 @@ CRKey _cr_win32_shortcut_key(CRKey key, WPARAM virtualKey, NSEventModifierFlags 
     return key;
 }
 
+CRKey _crb_shortcut_key(CRKey key, unsigned keycode, NSEventModifierFlags flags) {
+    if (!(flags & (NSEventModifierFlagControl | NSEventModifierFlagCommand))) return key;
+    /* the virtual key of the place of the key (Cyrillic, Greek, ... layouts keep the Latin one) */
+    UINT virtualKey = MapVirtualKeyW(keycode & 0xff, MAPVK_VSC_TO_VK);
+    return virtualKey ? _cr_win32_shortcut_key(key, virtualKey, flags) : key;
+}
+
 /* The hardware key code here is the scan code with the extended bit already (CRInput.m) */
 unsigned _crb_scan_code(unsigned keycode) {
     return keycode;

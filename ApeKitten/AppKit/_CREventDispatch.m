@@ -523,8 +523,12 @@ NSEvent *_CRMakeKeyEvent(NSEventType type, CRKey key, unsigned keycode, NSEventM
         /* "ignoring modifiers" keeps Shift, as AppKit does; Caps Lock and Control are left out */
         ev.charactersIgnoringModifiers =
             _cr_key_string((flags & NSEventModifierFlagShift) ? c : CRKeyUnicode(_crb_key_to_lower(key)));
-        /* Control with a letter types the control character: Control+A is U+0001 */
-        if ((flags & NSEventModifierFlagControl) && c < 0x80 && ((c | 0x20) >= 'a' && (c | 0x20) <= 'z')) c &= 0x1f;
+        /* Control with a letter types the control character: Control+A is U+0001. On a layout of another script
+           (ф at the place of A) it is the control character of the Latin letter of that place, as on macOS. */
+        if (flags & NSEventModifierFlagControl) {
+            if (c >= 0x80) c = CRKeyUnicode(_crb_shortcut_key(key, keycode, flags)) ?: c;
+            if (c < 0x80 && ((c | 0x20) >= 'a' && (c | 0x20) <= 'z')) c &= 0x1f;
+        }
         ev.characters = _cr_key_string(c);
     }
     return ev;

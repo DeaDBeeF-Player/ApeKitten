@@ -378,6 +378,83 @@ static void test_keys_reach_key_down(void) {
     pump();
 }
 
+#ifndef _WIN32
+
+@interface KEShortcutTarget : NSObject {
+@public
+    int performed;
+}
+@end
+@implementation KEShortcutTarget
+- (void)perform:(id)sender { (void)sender; performed++; }
+@end
+
+static NSMenu *ke_menu_with(NSString *equivalent, KEShortcutTarget *target) {
+    NSMenu *main = [[NSMenu alloc] initWithTitle:@"main"];
+    NSMenuItem *top = [[NSMenuItem alloc] initWithTitle:@"File" action:NULL keyEquivalent:@""];
+    NSMenu *file = [[NSMenu alloc] initWithTitle:@"File"];
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@"Do" action:@selector(perform:) keyEquivalent:equivalent];
+    item.keyEquivalentModifierMask = NSEventModifierFlagControl;
+    item.target = target;
+    [file addItem:item];
+    top.submenu = file;
+    [main addItem:top];
+    return main;
+}
+
+/* Ctrl+A with a Cyrillic layout (the key at the place of A types ф, GDK_KEY_Cyrillic_ef): the event is what the layout
+   types, as on macOS: charactersIgnoringModifiers is "ф", characters the control character 0x01, keyCode the physical
+   key (kVK_ANSI_A); the item whose key equivalent is "a" runs, not the view (N198h) */
+static void test_cyrillic_layout_control_key(void) {
+    KEView *view = [[KEView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.contentView = view;
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    ASSERT_TRUE([window makeFirstResponder:view]);
+    GtkWidget *toplevel = [window _gtkWindowWidget];
+    guint ef = GDK_KEY_Cyrillic_ef;
+
+    _cr_gtk_test_window_key(toplevel, ef, 38, GDK_CONTROL_MASK);
+    pump();
+    NSEvent *event = view.last;
+    ASSERT_TRUE(event != nil);
+    ASSERT_TRUE(check_string(event.characters, 0x01));
+    ASSERT_TRUE(check_string(event.charactersIgnoringModifiers, 0x0444));
+    ASSERT_EQ(event.keyCode, 0x00);
+    ASSERT_EQ(event.modifierFlags, CTRL);
+
+    KEShortcutTarget *target = [[KEShortcutTarget alloc] init];
+    NSMenu *saved = NSApp.mainMenu;
+    NSApp.mainMenu = ke_menu_with(@"a", target);
+    view.last = nil;
+    _cr_gtk_test_window_key(toplevel, ef, 38, GDK_CONTROL_MASK);
+    pump();
+    ASSERT_EQ(target->performed, 1);
+    ASSERT_TRUE(view.last == nil);
+
+    /* typing, without Control: the key stays the layout's and is no shortcut */
+    _cr_gtk_test_window_key(toplevel, ef, 38, 0);
+    pump();
+    ASSERT_EQ(target->performed, 1);
+    ASSERT_TRUE(check_string(view.last.characters, 0x0444));
+
+    /* a Latin key at another place (the Q of AZERTY is where A is) is that letter: Ctrl+Q, not Ctrl+A */
+    view.last = nil;
+    _cr_gtk_test_window_key(toplevel, GDK_KEY_q, 38, GDK_CONTROL_MASK);
+    pump();
+    ASSERT_EQ(target->performed, 1);
+    ASSERT_TRUE(view.last != nil);
+    NSApp.mainMenu = saved;
+    [window close];
+    pump();
+}
+
+#endif
+
 void run_key_events_tests(void) {
     [NSApplication sharedApplication];
     RUN_TEST(test_editing_keys);
@@ -395,4 +472,7 @@ void run_key_events_tests(void) {
     RUN_TEST(test_gdk_key_codes_by_position);
 #endif
     RUN_TEST(test_keys_reach_key_down);
+#ifndef _WIN32
+    RUN_TEST(test_cyrillic_layout_control_key);
+#endif
 }

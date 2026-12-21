@@ -66,6 +66,21 @@ unsigned _crb_scan_code(unsigned keycode) {
     }
 }
 
+/* As on macOS, a shortcut is found by a Latin character also when the layout types another script: the one of the
+   place of the key on a US keyboard (the Linux key code is the index) */
+CRKey _crb_shortcut_key(CRKey key, unsigned keycode, NSEventModifierFlags flags) {
+    if (!(flags & (NSEventModifierFlagControl | NSEventModifierFlagCommand))) return key;
+    /* (Latin letters with their accents end here) */
+    if (key && (key <= 0x24f || CRKeyUnicode(key) == 0 || (key & CRKeyAlternate))) return key;
+    static const char usKeys[] = "\0\0" "1234567890" "-=" "\0\0" "qwertyuiop" "[]" "\0\0" "asdfghjkl" ";'`" "\0"
+                                 "\\" "zxcvbnm" ",./";
+    unsigned code = keycode >= 8 ? keycode - 8 : 0;
+    if (code >= sizeof(usKeys) - 1 || !usKeys[code]) return key;
+    char c = usKeys[code];
+    if ((flags & NSEventModifierFlagShift) && c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+    return (CRKey)c;
+}
+
 CRKey _CRKeyFromGdk(guint keyval) {
     for (size_t i = 0; i < G_N_ELEMENTS(g_namedKeys); i++) {
         if (g_namedKeys[i].keyval == keyval) return g_namedKeys[i].key;

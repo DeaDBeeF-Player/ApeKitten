@@ -84,7 +84,8 @@ void cr_test_use_russian_layout(void) {
 @interface CRActionView : NSView {
 @public
     int downs;
-    NSString *characters;
+    NSString *characters, *ignoring;
+    unsigned short keyCode;
     BOOL focusable, refuses, decides;
 }
 @end
@@ -94,6 +95,8 @@ void cr_test_use_russian_layout(void) {
 - (void)keyDown:(NSEvent *)event {
     downs++;
     characters = event.characters;
+    ignoring = event.charactersIgnoringModifiers;
+    keyCode = event.keyCode;
     [super keyDown:event];
 }
 - (BOOL)validateProposedFirstResponder:(NSResponder *)responder forEvent:(NSEvent *)event {
@@ -214,6 +217,41 @@ static void test_shortcuts_with_russian_layout(void) {
     ASSERT_STR_EQ(typed.UTF8String, "л");
     ASSERT_EQ(target->performed, 2);
     ASSERT_EQ([chord characterAtIndex:0], 1); /* Control makes a control character of a letter */
+}
+
+/* With Control held on a Cyrillic layout the key event is what the layout types, as on macOS: charactersIgnoringModifiers
+   is the Cyrillic letter, characters the control character of the key's place, keyCode the physical key; the shortcut
+   of a menu item is still found by the Latin letter of that place (N198h) */
+static void test_russian_layout_control_key_event(void) {
+    NSWindow *window = new_window();
+    CRActionView *view = [[CRActionView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    view->focusable = YES;
+    window.contentView = view;
+    show(window);
+    ASSERT_TRUE([window makeFirstResponder:view]);
+    HWND hwnd = _cr_win32_window_hwnd(window);
+    CRActionTarget *target = [[CRActionTarget alloc] init];
+    cr_test_use_russian_layout();
+    hold(VK_CONTROL);
+    key(hwnd, 'A');
+    NSString *characters = view->characters, *ignoring = view->ignoring;
+    unsigned short code = view->keyCode;
+    int downs = view->downs;
+    NSApp.mainMenu = menu_with(@"a", target);
+    key(hwnd, 'A');
+    NSApp.mainMenu = nil;
+    hold(0);
+    cr_test_use_us_layout();
+    [window close];
+    pump();
+    ASSERT_EQ(downs, 1);
+    ASSERT_EQ(characters.length, 1);
+    ASSERT_EQ([characters characterAtIndex:0], 1);
+    ASSERT_EQ(ignoring.length, 1);
+    ASSERT_EQ([ignoring characterAtIndex:0], 0x444); /* ф */
+    ASSERT_EQ(code, 0x00);                           /* kVK_ANSI_A */
+    ASSERT_EQ(target->performed, 1);
+    ASSERT_EQ(view->downs, 1); /* the shortcut did not reach the view */
 }
 
 static void test_shortcut_key_of_layouts(void) {
@@ -493,6 +531,7 @@ void run_win32_action_tests(void) {
     [NSApplication sharedApplication];
     RUN_TEST(test_shortcut_key_of_layouts);
     RUN_TEST(test_shortcuts_with_russian_layout);
+    RUN_TEST(test_russian_layout_control_key_event);
     RUN_TEST(test_unhandled_escape_reaches_key_down_once);
     RUN_TEST(test_full_screen_item_changes_its_title);
     RUN_TEST(test_undo_and_redo_of_the_window);

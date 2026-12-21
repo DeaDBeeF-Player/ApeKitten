@@ -81,6 +81,8 @@ extern BOOL _CRWindowKeyPressed(NSWindow *window, CRViewPeer focus, CRKey key, u
                                 NSEventModifierFlags flags);
 /* Right after the above gave NO: the view with the focus has had keyDown: already, and is not to get it again */
 extern BOOL _CRWindowKeyReachedView(void);
+/* The same, for the backend whose view gets the key from its own controller after the window's: asks once */
+extern BOOL _CRWindowTakeKeyReachedView(void);
 /* A press on the window, which -sendEvent: sees first. NO if a window subclass swallowed it (the toolkit's event is
    then to be claimed). */
 extern BOOL _CRWindowSendMouseDown(NSWindow *window, unsigned button, int nPress, NSEventModifierFlags flags,

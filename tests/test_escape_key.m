@@ -443,7 +443,64 @@ static void test_removing_the_view_with_the_focus_gives_the_focus_up(void) {
     [f.window orderOut:nil];
 }
 
+/* --- one keyDown: per press (N198e) --- */
+
+/* a view that counts the Escape key presses it gets and hands them on, as an unhandled key is */
+@interface EKCountView : NSView
+@property (nonatomic) int downs;
+@end
+@implementation EKCountView
+- (BOOL)acceptsFirstResponder { return YES; }
+- (void)keyDown:(NSEvent *)event {
+    if ([event.characters isEqualToString:@"\033"]) self.downs++;
+    [super keyDown:event];
+}
+@end
+
+static NSWindow *count_window(NSWindowController *controller, EKCountView **outView) {
+    [NSApplication sharedApplication];
+    EKCountView *view = [[EKCountView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100)
+                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.contentView = view;
+    if (controller) controller.window = window;
+    [window makeKeyAndOrderFront:nil];
+    pump(60);
+    [window makeFirstResponder:view];
+    pump(10);
+    g_keep = [NSMutableArray array];
+    [g_keep addObjectsFromArray:@[ window, view ]];
+    if (controller) [g_keep addObject:controller];
+    *outView = view;
+    return window;
+}
+
+/* AppKit calls keyDown: once for an Escape nobody handles */
+static void test_unhandled_escape_reaches_key_down_once(void) {
+    EKCountView *view = nil;
+    NSWindow *window = count_window(nil, &view);
+    press_escape(window);
+    ASSERT_EQ(view.downs, 1);
+    ASSERT_TRUE(window.visible); /* nobody has cancel: the window stays */
+    [window orderOut:nil];
+}
+
+/* with cancel: above the view, the view gets keyDown: once (it hands the key on) and the controller cancels once */
+static void test_escape_with_a_cancel_handler_reaches_key_down_once(void) {
+    EKController *c = [EKController new];
+    EKCountView *view = nil;
+    NSWindow *window = count_window(c, &view);
+    press_escape(window);
+    ASSERT_EQ(view.downs, 1);
+    ASSERT_EQ(c.cancels, 1);
+    ASSERT_TRUE(!window.visible);
+}
+
 void run_escape_key_tests(void) {
+    RUN_TEST(test_unhandled_escape_reaches_key_down_once);
+    RUN_TEST(test_escape_with_a_cancel_handler_reaches_key_down_once);
     RUN_TEST(test_cancel_of_the_controller_closes_with_any_first_responder);
     RUN_TEST(test_cancel_operation_of_the_controller_closes_with_any_first_responder);
     RUN_TEST(test_cancel_of_the_window_delegate_is_reached);

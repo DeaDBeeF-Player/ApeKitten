@@ -516,6 +516,8 @@ static gboolean _cr_router_key_pressed_cb(GtkEventControllerKey *ctrl, guint key
     }
     GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(r->toplevel));
     if (_CRWindowKeyPressed(r->window, focus, key, keycode, flags)) return TRUE;
+    /* (the window may have given it to keyDown: already, looking for someone who cancels on Escape) */
+    if (_CRWindowKeyReachedView()) return FALSE;
     NSView *view = _cr_router_focus_view(r->toplevel);
     if (view) return _CRViewKeyDown(view, key, keycode, flags) ? TRUE : FALSE;
     return FALSE;
@@ -526,6 +528,7 @@ static gboolean _cr_router_key_pressed_bubble_cb(GtkEventControllerKey *ctrl, gu
     (void)ctrl;
     _CRInputRouter *r = _cr_router_of(data);
     if (!r || _cr_router_focus_view(r->toplevel)) return FALSE; /* a focused view had its chance already */
+    if (_CRWindowKeyReachedView()) return FALSE;
     NSView *view = _cr_router_focus_ancestor_view(r->toplevel);
     if (view) {
         return _CRViewKeyDown(view, _CRKeyFromGdk(keyval), keycode, _CRModifierFlagsFromGdk(state)) ? TRUE : FALSE;
