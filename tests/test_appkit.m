@@ -60,6 +60,10 @@ static void pump_idle(int ms) {
     } while (g_get_monotonic_time() < end);
 }
 
+@interface NSWindow (CRTestWidget)
+- (GtkWidget *)_gtkWindowWidget;
+@end
+
 /* Whether the window is on screen and its content has been given a size */
 static BOOL window_shown(NSWindow *window) {
     GtkWidget *w = [window _gtkWindowWidget];
@@ -1726,10 +1730,6 @@ static void test_text_field_sends_text_notifications(void) {
     ASSERT_EQ(sd.begins, 1); /* (as in AppKit: the first change begins editing; the end comes with the loss of the focus, N217) */
     [[NSNotificationCenter defaultCenter] removeObserver:sd];
 }
-
-@interface NSWindow (CRTestWidget)
-- (GtkWidget *)_gtkWindowWidget;
-@end
 
 static NSWindow *sheet_test_window(void) {
     return [[NSWindow alloc] initWithContentRect:NSMakeRect(0.0, 0.0, 300.0, 200.0)
