@@ -160,6 +160,7 @@ extern void run_panels_tests(void);
 extern void run_selection_loop_tests(void);
 extern void run_styling_tests(void);
 extern void run_table_attributed_tests(void);
+extern void run_drag_image_tests(void);
 extern void run_tabs_text_tests(void);
 extern void run_text_smoothing_tests(void);
 extern void run_text_runs_tests(void);
@@ -252,6 +253,7 @@ static const TestSuite g_suites[] = {
     { "selectionloop", 0, run_selection_loop_tests },
     { "styling", 0, run_styling_tests },
     { "tableattributed", 0, run_table_attributed_tests },
+    { "dragimage", 0, run_drag_image_tests },
     { "tabstext", 0, run_tabs_text_tests },
     { "text_smoothing", 0, run_text_smoothing_tests },
     { "text_runs", 0, run_text_runs_tests },

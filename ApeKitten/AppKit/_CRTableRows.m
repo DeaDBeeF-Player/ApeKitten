@@ -1130,17 +1130,13 @@ static NSString *_cr_cell_value_string(id val) {
         NSRect frame = [self _frameOfRow:(NSInteger)r];
         NSImage *picture = nil;
         NSInteger index = (NSInteger)r - _liveFirst;
-        if (index >= 0 && index < (NSInteger)_live.count) {
+        NSRect shown = NSMakeRect(frame.origin.x, frame.origin.y, MIN(frame.size.width, 360.0), frame.size.height);
+        /* the pictures of the first rows only: a drag of a thousand rows shows as many as fit */
+        if (items.count < 24 && index >= 0 && index < (NSInteger)_live.count) {
             NSView *rowView = _live[(NSUInteger)index]->view;
-            NSBitmapImageRep *rep = [rowView bitmapImageRepForCachingDisplayInRect:rowView.bounds];
-            if (rep) {
-                [rowView cacheDisplayInRect:rowView.bounds toBitmapImageRep:rep];
-                picture = [[NSImage alloc] initWithSize:rowView.bounds.size];
-                [picture addRepresentation:rep];
-            }
+            picture = _CRViewSnapshotImage(rowView, NSMakeRect(0.0, 0.0, shown.size.width, rowView.bounds.size.height));
         }
-        [di setDraggingFrame:NSMakeRect(frame.origin.x, frame.origin.y, MIN(frame.size.width, 360.0), frame.size.height)
-                    contents:picture];
+        [di setDraggingFrame:shown contents:picture];
         [items addObject:di];
     }
     return items;

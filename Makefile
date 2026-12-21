@@ -178,6 +178,7 @@ CORE_OBJS := \
 	$(BUILD_DIR)/NSOutlineView.o \
 	$(BUILD_DIR)/_CROutlineModel.o \
 	$(BUILD_DIR)/_CRTableRows.o \
+	$(BUILD_DIR)/_CRDragImage.o \
 	$(BUILD_DIR)/NSTableHeaderView.o \
 	$(BUILD_DIR)/NSEvent.o \
 	$(BUILD_DIR)/NSResponder.o \
@@ -268,6 +269,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_selection_loop.o \
 	$(BUILD_DIR)/test_styling.o \
 	$(BUILD_DIR)/test_table_attributed.o \
+	$(BUILD_DIR)/test_drag_image.o \
 	$(BUILD_DIR)/test_tabs_text.o \
 	$(BUILD_DIR)/test_text_smoothing.o \
 	$(BUILD_DIR)/test_text_runs.o \
@@ -700,6 +702,9 @@ $(BUILD_DIR)/_CROutlineModel.o: ApeKitten/AppKit/_CROutlineModel.m | $(BUILD_DIR
 $(BUILD_DIR)/_CRTableRows.o: ApeKitten/AppKit/_CRTableRows.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/_CRDragImage.o: ApeKitten/AppKit/_CRDragImage.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
 $(BUILD_DIR)/NSTableHeaderView.o: ApeKitten/AppKit/NSTableHeaderView.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
@@ -908,6 +913,9 @@ $(BUILD_DIR)/test_panels.o: tests/test_panels.m tests/test_harness.h tests/gtk_t
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_selection_loop.o: tests/test_selection_loop.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_drag_image.o: tests/test_drag_image.m tests/test_harness.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_styling.o: tests/test_styling.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)

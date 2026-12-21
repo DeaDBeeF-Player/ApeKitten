@@ -347,3 +347,22 @@ void _CRDragOutboundData(NSArray<NSDraggingItem *> *items, NSArray<NSString *> *
     *outUris = uris;
     *outText = texts.count > 0 ? [texts componentsJoinedByString:@"\n"] : nil;
 }
+
+/* The picture of a drag as a surface (see _cr_internal_gtk.h): _CRDragPicture drawn at the pixels of the default image
+   scale, the hot spot scaled to them */
+cairo_surface_t *_cr_dnd_picture(NSView *view, NSArray<NSDraggingItem *> *items, NSEvent *event, double *ptW,
+                                 double *ptH, double *hotX, double *hotY) {
+    NSPoint origin = NSZeroPoint;
+    NSImage *picture = _CRDragPicture(view, items, &origin);
+    if (!picture) return NULL;
+    NSSize size = picture.size;
+    NSRect proposed = NSMakeRect(0, 0, size.width, size.height);
+    cairo_surface_t *surf = (cairo_surface_t *)[picture CGImageForProposedRect:&proposed context:nil hints:nil];
+    if (!surf || cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) return NULL;
+    NSPoint hot = _CRDragPictureHotspot(view, event, origin, size);
+    *ptW = size.width;
+    *ptH = size.height;
+    *hotX = hot.x * cairo_image_surface_get_width(surf) / size.width;
+    *hotY = hot.y * cairo_image_surface_get_height(surf) / size.height;
+    return surf;
+}

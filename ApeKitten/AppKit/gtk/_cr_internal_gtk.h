@@ -67,6 +67,12 @@ extern GdkContentProvider *_CRDragContentProvider(NSArray<NSDraggingItem *> *ite
                                                   GdkDragAction *actions, NSDragOperation *within, BOOL *restricted);
 #endif
 
+/* The picture of a drag (all the dragging items with a picture, seen through, with their number; _CRDragPicture) as a
+   surface in its own pixels (the caller does not release it), with its size in points and where the pointer is on it
+   in those pixels; NULL when no item has a picture (gtk/CRView.m) */
+extern cairo_surface_t *_cr_dnd_picture(NSView *view, NSArray<NSDraggingItem *> *items, NSEvent *event, double *ptW,
+                                        double *ptH, double *hotX, double *hotY);
+
 #if CR_GTK == 3
 /* Drag and drop on GTK 3 (gtk3/CRInput.m, gtk3/CRDnd.m): the NSView under a point of the toplevel (hit tested, nil if
    none) and the point in window coordinates (Y up), asked by the drop site of the toplevel. */

@@ -348,9 +348,32 @@ static void _cr_drag_cancel_cb(GdkDrag *drag, GdkDragCancelReason reason, gpoint
 
 static void _cr_release_object_ptr(void *p) { if (p) (void)CFBridgingRelease(p); }
 
+/* The picture of the items as the icon of the drag: a texture of the size in points, the pointer at the point of the
+   picture which was pressed */
+static void _cr_drag_set_icon(GdkDrag *drag, NSView *view, NSArray<NSDraggingItem *> *items, NSEvent *event) {
+    double ptW = 0, ptH = 0, hotX = 0, hotY = 0;
+    cairo_surface_t *picture = _cr_dnd_picture(view, items, event, &ptW, &ptH, &hotX, &hotY);
+    if (!picture) return;
+    int iw = cairo_image_surface_get_width(picture), ih = cairo_image_surface_get_height(picture);
+    int w = MAX(1, (int)lround(ptW)), h = MAX(1, (int)lround(ptH));
+    cairo_surface_t *copy = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+    cairo_t *cr = cairo_create(copy);
+    cairo_scale(cr, (double)w / iw, (double)h / ih);
+    cairo_set_source_surface(cr, picture, 0, 0);
+    cairo_paint(cr);
+    cairo_destroy(cr);
+    cairo_surface_flush(copy);
+    int stride = cairo_image_surface_get_stride(copy);
+    GBytes *bytes = g_bytes_new(cairo_image_surface_get_data(copy), (gsize)stride * (gsize)h);
+    GdkTexture *texture = gdk_memory_texture_new(w, h, GDK_MEMORY_B8G8R8A8_PREMULTIPLIED, bytes, (gsize)stride);
+    gtk_drag_icon_set_from_paintable(drag, GDK_PAINTABLE(texture), (int)lround(hotX * w / iw), (int)lround(hotY * h / ih));
+    g_object_unref(texture);
+    g_bytes_unref(bytes);
+    cairo_surface_destroy(copy);
+}
+
 void _crb_view_begin_drag(NSView *view, NSDraggingSession *session, NSArray<NSDraggingItem *> *items, NSEvent *event,
                           id source) {
-    (void)event;
     GtkWidget *widget = view->_peer;
     if (!widget) return;
     GtkNative *native = gtk_widget_get_native(widget);
@@ -370,6 +393,7 @@ void _crb_view_begin_drag(NSView *view, NSDraggingSession *session, NSArray<NSDr
     GdkDrag *drag = gdk_drag_begin(surface, device, content, actions, 0, 0);
     g_object_unref(content);
     if (!drag) return;
+    _cr_drag_set_icon(drag, view, items, event);
     if (restricted) {
         g_object_set_data(G_OBJECT(drag), "cr-restricted", GINT_TO_POINTER(1));
         g_object_set_data(G_OBJECT(drag), "cr-within-mask", (gpointer)(uintptr_t)within);

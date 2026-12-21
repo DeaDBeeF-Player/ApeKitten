@@ -131,6 +131,16 @@ extern BOOL _CRViewIsKeyViewCandidate(NSView *view);
 /* What the source of a drag allows for a context */
 extern NSDragOperation _CRDragSourceMask(id source, NSDraggingSession *session, NSDraggingContext context);
 
+/* --- The picture of a drag (_CRDragImage.m) --- */
+
+/* A picture of the part rect (in its coordinates) of the view and what is in it (a row of a table), nil when empty */
+extern NSImage *_CRViewSnapshotImage(NSView *view, NSRect rect);
+/* The pictures of the dragging items together, seen through, with the number of items when there are several. *origin
+   is the top left corner of the result in the coordinates of the view. nil when no item has a picture. */
+extern NSImage *_CRDragPicture(NSView *view, NSArray<NSDraggingItem *> *items, NSPoint *origin);
+/* Where the pointer is on that picture (in points from its top left), the middle when the event is not on it */
+extern NSPoint _CRDragPictureHotspot(NSView *view, NSEvent *event, NSPoint origin, NSSize size);
+
 /* --- Painting of the peer of a view. view may be nil. --- */
 
 /* Whether the view paints anything of its own (a drawRect: or a layer) at this size */

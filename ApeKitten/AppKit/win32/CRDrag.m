@@ -356,63 +356,7 @@ void _cr_win32_drag_revoke(void *hwnd) {
 
 /* --- The picture of a drag --- */
 
-/* The pictures of the items where their frames put them, seen through, with the number of items when one picture stands
-   for several. *origin: its top left corner in the coordinates of the view. */
-static NSImage *_cr_drag_picture(NSView *view, NSArray<NSDraggingItem *> *items, NSPoint *origin) {
-    NSRect bounds = NSZeroRect;
-    NSUInteger pictures = 0;
-    NSMutableArray<NSDraggingItem *> *shown = [NSMutableArray array];
-    for (NSDraggingItem *item in items) {
-        if (![item.draggingContents isKindOfClass:[NSImage class]]) continue;
-        NSRect frame = item.draggingFrame;
-        if (frame.size.width <= 0 || frame.size.height <= 0) continue;
-        NSRect both = frame;
-        if (pictures) {
-            CGFloat left = MIN(NSMinX(bounds), NSMinX(frame)), bottom = MIN(NSMinY(bounds), NSMinY(frame));
-            CGFloat right = MAX(NSMaxX(bounds), NSMaxX(frame)), top = MAX(NSMaxY(bounds), NSMaxY(frame));
-            both = NSMakeRect(left, bottom, right - left, top - bottom);
-        }
-        if (pictures && (both.size.height > 600 || both.size.width > 800)) continue; /* as many as fit */
-        bounds = both;
-        pictures++;
-        [shown addObject:item];
-    }
-    if (!pictures) return nil;
-    BOOL flipped = view.isFlipped;
-    NSUInteger count = items.count;
-    CGFloat badge = count > 1 ? 18 : 0;
-    NSSize size = NSMakeSize(bounds.size.width + badge / 2, bounds.size.height + badge / 2);
-    *origin = NSMakePoint(bounds.origin.x, flipped ? bounds.origin.y - badge / 2
-                                                   : NSMaxY(bounds) + badge / 2);
-    return [NSImage imageWithSize:size flipped:YES drawingHandler:^BOOL(NSRect target) {
-        (void)target;
-        for (NSDraggingItem *item in shown) {
-            NSRect frame = item.draggingFrame;
-            CGFloat top = flipped ? frame.origin.y - bounds.origin.y : NSMaxY(bounds) - NSMaxY(frame);
-            [(NSImage *)item.draggingContents drawInRect:NSMakeRect(frame.origin.x - bounds.origin.x,
-                                                                    top + badge / 2, frame.size.width,
-                                                                    frame.size.height)
-                                                fromRect:NSZeroRect
-                                               operation:NSCompositingOperationSourceOver
-                                                fraction:0.75
-                                          respectFlipped:YES
-                                                   hints:nil];
-        }
-        if (badge > 0) {
-            NSString *text = [NSString stringWithFormat:@"%lu", (unsigned long)count];
-            NSDictionary *attributes = @{ NSFontAttributeName : [NSFont boldSystemFontOfSize:11],
-                                          NSForegroundColorAttributeName : [NSColor whiteColor] };
-            NSSize textSize = [text sizeWithAttributes:attributes];
-            CGFloat width = MAX(badge, textSize.width + 8);
-            NSRect circle = NSMakeRect(size.width - width, 0, width, badge);
-            [[NSColor systemRedColor] setFill];
-            [[NSBezierPath bezierPathWithRoundedRect:circle xRadius:badge / 2 yRadius:badge / 2] fill];
-            [text drawAtPoint:NSMakePoint(NSMidX(circle) - textSize.width / 2, NSMidY(circle) - textSize.height / 2)
-                withAttributes:attributes];
-        }
-        return YES;
-    }];
-}
+/* The picture is _CRDragPicture (_CRDragImage.m), the same as on the other backends */
 
 static void _cr_drag_image_move(_CRDragSourceState *drag) {
     POINT p;
@@ -432,7 +376,7 @@ static void _cr_drag_image_show(_CRDragSourceState *drag, _CRWin32Window *w, NSP
         atom = RegisterClassW(&cls);
     }
     NSPoint origin = NSZeroPoint;
-    NSImage *picture = _cr_drag_picture(drag->view, drag->items, &origin);
+    NSImage *picture = _CRDragPicture(drag->view, drag->items, &origin);
     if (!picture || !atom) return;
     double scale = _cr_win32_window_scale(w);
     NSRect proposed = NSMakeRect(0, 0, picture.size.width, picture.size.height);

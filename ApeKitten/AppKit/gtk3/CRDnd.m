@@ -518,30 +518,6 @@ static void _cr_dnd_end_cb(GtkWidget *widget, GdkDragContext *ctx, gpointer data
     }
 }
 
-/* The image of the first dragging item which has one, and where the pointer is on it */
-static cairo_surface_t *_cr_dnd_icon(NSView *view, NSArray<NSDraggingItem *> *items, NSEvent *event, double *hotX, double *hotY) {
-    for (NSDraggingItem *di in items) {
-        id contents = di.draggingContents;
-        if (![contents isKindOfClass:[NSImage class]]) continue;
-        cairo_surface_t *surf = (cairo_surface_t *)[(NSImage *)contents CGImageForProposedRect:NULL context:nil hints:nil];
-        if (!surf || cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) continue;
-        NSRect frame = di.draggingFrame;
-        double w = cairo_image_surface_get_width(surf), h = cairo_image_surface_get_height(surf);
-        *hotX = w / 2;
-        *hotY = h / 2;
-        if (event && frame.size.width > 0 && frame.size.height > 0) {
-            NSPoint pt = [view convertPoint:event.locationInWindow fromView:nil];
-            double sx = w / frame.size.width, sy = h / frame.size.height;
-            *hotX = (pt.x - frame.origin.x) * sx;
-            *hotY = ([view isFlipped] ? (pt.y - frame.origin.y) : (frame.origin.y + frame.size.height - pt.y)) * sy;
-            if (*hotX < 0 || *hotX > w) *hotX = w / 2;
-            if (*hotY < 0 || *hotY > h) *hotY = h / 2;
-        }
-        return surf;
-    }
-    return NULL;
-}
-
 /* The surface for gtk_drag_set_icon_surface. GTK keeps the surface and takes the hot spot from its device offset, and
    the offset also shifts what its icon window draws (a quarter of the image was visible); a copy of the image carries
    the offset instead. The icon has the size of its image in points (ptW x ptH; 0 means the pixels of the image) on
@@ -642,17 +618,9 @@ void _crb_view_begin_drag(NSView *view, NSDraggingSession *session, NSArray<NSDr
     src->endId = g_signal_connect(toplevel, "drag-end", G_CALLBACK(_cr_dnd_end_cb), (__bridge void *)src);
     src->failedId = g_signal_connect(toplevel, "drag-failed", G_CALLBACK(_cr_dnd_failed_cb), (__bridge void *)src);
 
-    double hx = 0, hy = 0;
-    cairo_surface_t *icon = _cr_dnd_icon(view, items, event, &hx, &hy);
+    double hx = 0, hy = 0, ptW = 0, ptH = 0;
+    cairo_surface_t *icon = _cr_dnd_picture(view, items, event, &ptW, &ptH, &hx, &hy);
     if (icon) {
-        double ptW = 0, ptH = 0;
-        for (NSDraggingItem *di in items) {
-            if (![di.draggingContents isKindOfClass:[NSImage class]]) continue;
-            NSSize size = [(NSImage *)di.draggingContents size];
-            ptW = size.width;
-            ptH = size.height;
-            break;
-        }
         cairo_surface_t *copy = _cr_dnd_icon_copy(icon, hx, hy, ptW, ptH, gtk_widget_get_scale_factor(toplevel));
         gtk_drag_set_icon_surface(ctx, copy);
         cairo_surface_destroy(copy);
