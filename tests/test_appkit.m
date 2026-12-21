@@ -4,6 +4,7 @@
  */
 
 #import <Cocoa/Cocoa.h>
+#import <objc/runtime.h>
 #import <MediaPlayer/MediaPlayer.h>
 #import <CoreImage/CIFilterBuiltins.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>

@@ -14,6 +14,7 @@
  * The same code runs on every backend. Suite "tablekeys" (--suite=tablekeys), also part of the Windows test program.
  */
 #import <Cocoa/Cocoa.h>
+#import <objc/runtime.h>
 #import "test_harness.h"
 #import "../ApeKitten/AppKit/_CRControls.h"
 #import "../ApeKitten/AppKit/_CREvents.h"

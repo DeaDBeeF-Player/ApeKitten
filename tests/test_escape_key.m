@@ -18,6 +18,7 @@
  * Suite "escapekey" (--suite=escapekey).
  */
 #import <Cocoa/Cocoa.h>
+#import <objc/runtime.h>
 #import "gtk_test_helpers.h"
 #import "test_harness.h"
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"

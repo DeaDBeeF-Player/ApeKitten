@@ -13,7 +13,7 @@ out=$("$check" "$fx/good.m" 2>&1); rc=$?
 if [ $rc -ne 0 ] || [ -n "$out" ]; then echo "FAIL: good.m: exit $rc, output:"; echo "$out"; fail=1; fi
 
 out=$("$check" "$fx/bad.m" 2>/dev/null); rc=$?
-n=$(printf '%s\n' "$out" | grep -c 'bad.m:')
+n=$(printf '%s\n' "$out" | grep -c '@selector\|action\|Selector')
 if [ $rc -ne 1 ] || [ "$n" -ne $BAD_LINES ]; then echo "FAIL: bad.m: exit $rc, $n hits (expected 1, $BAD_LINES):"; echo "$out"; fail=1; fi
 
 "$check" >/dev/null 2>&1; rc=$?

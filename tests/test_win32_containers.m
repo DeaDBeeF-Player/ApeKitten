@@ -12,6 +12,7 @@
  */
 #ifdef _WIN32
 
+#import <objc/runtime.h>
 #import "../ApeKitten/AppKit/win32/_cr_win32_control.h"
 #import "../ApeKitten/AppKit/backend/_crb_theme.h"
 #import "win32/test_png.h"

@@ -8,6 +8,7 @@
  * shows the native menus (_CRMenus.h, backend/_crb_menu.h); no toolkit header or type here.
  */
 
+#import <objc/runtime.h>
 #import "_CRMenus.h"
 #import "_CREvents.h"
 #import "_CRView.h"
