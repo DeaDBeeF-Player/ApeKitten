@@ -27,10 +27,16 @@
     BOOL retryPending;
     BOOL fitPending;           /* GTK 3: where the popover ended up has not been looked at since it was shown */
     BOOL modal;                /* GTK 3: asked for; in effect only while the positioning view is mapped */
+    GtkWidget *previousFocus;  /* GTK 4: the widget with the window's focus before the popover took it (weak) */
 }
 @end
 
 @implementation _CRGtkPopover
+#if CR_GTK == 4
+- (void)dealloc {
+    if (previousFocus) g_object_remove_weak_pointer(G_OBJECT(previousFocus), (gpointer *)&previousFocus);
+}
+#endif
 @end
 
 static _CRGtkPopover *_cr_popover_of(CRPopoverPeer peer) {
@@ -78,12 +84,70 @@ static void _cr_popover_widget_init(_CRPopoverWidget *self) {
 }
 #endif
 
+#if CR_GTK == 4
+/* GtkPopover moves the focus inside itself when it is shown, but only within the popover: the window's own focus
+ * stays on the widget it had (a list under the popover) when it has one, so the keys the user types do not reach the
+ * field which looks focused (nothing is typed until it is clicked). The widget the popover focused takes the window's
+ * focus, like the first responder of a window; the widget that had it gets it back when the popover closes. */
+static gboolean _cr_widget_in_popover(GtkWidget *widget) {
+    for (GtkWidget *w = widget; w; w = gtk_widget_get_parent(w)) {
+        if (GTK_IS_POPOVER(w)) return TRUE;
+    }
+    return FALSE;
+}
+
+/* The widget of the window which has the focus when the popover is shown (not one in a menu or another popover) */
+static void _cr_popover_note_previous_focus(_CRGtkPopover *p) {
+    GtkRoot *root = p->popover ? gtk_widget_get_root(p->popover) : NULL;
+    GtkWidget *current = root ? gtk_root_get_focus(root) : NULL;
+    if (!current || p->previousFocus || _cr_widget_in_popover(current)) return;
+    p->previousFocus = current;
+    g_object_add_weak_pointer(G_OBJECT(current), (gpointer *)&p->previousFocus);
+}
+
+static void _cr_popover_take_focus(_CRGtkPopover *p) {
+    GtkWidget *popover = p->popover;
+    if (!popover || !gtk_widget_get_mapped(popover)) return;
+    GtkRoot *root = gtk_widget_get_root(popover);
+    if (!root) return;
+    GtkWidget *current = gtk_root_get_focus(root);
+    if (current && gtk_widget_is_ancestor(current, popover)) return; /* it has the window's focus */
+    GtkWidget *contents = gtk_widget_get_first_child(popover);
+    if (!contents) return;
+    _cr_popover_note_previous_focus(p);
+    gtk_widget_child_focus(contents, GTK_DIR_TAB_FORWARD); /* what GtkPopover did when it was shown */
+}
+
+static void _cr_popover_restore_focus(_CRGtkPopover *p) {
+    GtkWidget *previous = p->previousFocus;
+    if (!previous) return;
+    g_object_remove_weak_pointer(G_OBJECT(previous), (gpointer *)&p->previousFocus);
+    p->previousFocus = NULL;
+    GtkRoot *root = gtk_widget_get_root(previous);
+    GtkWidget *current = root ? gtk_root_get_focus(root) : NULL;
+    if (!root || !gtk_widget_get_mapped(previous)) return;
+    if (!current || (p->popover && gtk_widget_is_ancestor(current, p->popover))) _crb_view_grab_focus((CRViewPeer)previous);
+}
+
+static gboolean _cr_popover_focus_idle(gpointer data) {
+    NSArray *kept = (__bridge_transfer NSArray *)data;
+    _CRGtkPopover *p = kept[0];
+    _cr_popover_take_focus(p);
+    return G_SOURCE_REMOVE;
+}
+#endif
+
 static void _cr_popover_gtk_popup(_CRGtkPopover *p) {
 #if CR_GTK == 3
     p->fitPending = YES;
     _cr_popover_apply_modal(p);
+#else
+    _cr_popover_note_previous_focus(p);
 #endif
     gtk_popover_popup(GTK_POPOVER(p->popover));
+#if CR_GTK == 4
+    g_idle_add(_cr_popover_focus_idle, (__bridge_retained void *)@[ p ]);
+#endif
     p->shownAt = g_get_monotonic_time();
 }
 
@@ -114,6 +178,7 @@ static gboolean _cr_popover_retry_idle(gpointer data) {
 static void _cr_popover_did_close(_CRGtkPopover *p) {
     NSPopover *pop = p->owner;
 #if CR_GTK == 4
+    _cr_popover_restore_focus(p);
     BOOL selfClosed = pop.isShown && !p->retriedAtCentre && (g_get_monotonic_time() - p->shownAt) < CR_POPOVER_SELF_CLOSE_US
         && (p->pointingRect.width > 1 || p->pointingRect.height > 1);
     if (selfClosed) {
@@ -319,6 +384,12 @@ void _crb_popover_destroy(CRPopoverPeer peer) {
     GtkWidget *popover = p->popover;
     p->popover = NULL;
     p->retryPending = NO;
+#if CR_GTK == 4
+    if (p->previousFocus) {
+        g_object_remove_weak_pointer(G_OBJECT(p->previousFocus), (gpointer *)&p->previousFocus);
+        p->previousFocus = NULL;
+    }
+#endif
     if (!popover) return;
     _CRDisconnectWidgetSignals(popover, (__bridge void *)p);
     g_object_set_data(G_OBJECT(popover), "cr-nspopover-object", NULL);

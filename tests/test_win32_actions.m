@@ -425,6 +425,25 @@ static void test_field_focused_on_show_selects_its_text(void) {
     }
 }
 
+/* A window which names no first responder gives the focus to the first view of its key view loop: the search field
+   above a list, also while the window is still settling its size and the field overlaps the top of the list a little
+   (the list is left of it) */
+static void test_first_key_view_is_the_field_above_a_list(void) {
+    NSWindow *window = new_window();
+    NSTextField *field = [NSTextField textFieldWithString:@""];
+    field.frame = NSMakeRect(11, 142, 270, 22);
+    CRActionView *list = [[CRActionView alloc] initWithFrame:NSMakeRect(0, 0, 300, 145)];
+    list->focusable = YES;
+    [window.contentView addSubview:field];
+    [window.contentView addSubview:list];
+    show(window);
+    pump();
+    BOOL focused = window.firstResponder == field;
+    [window close];
+    pump();
+    ASSERT_TRUE(focused);
+}
+
 static void test_popover_preferred_size_and_notifications(void) {
     NSWindow *window = new_window();
     show(window);
@@ -477,6 +496,7 @@ void run_win32_action_tests(void) {
     RUN_TEST(test_files_of_the_command_line);
     RUN_TEST(test_proposed_first_responder);
     RUN_TEST(test_field_focused_on_show_selects_its_text);
+    RUN_TEST(test_first_key_view_is_the_field_above_a_list);
     RUN_TEST(test_popover_preferred_size_and_notifications);
 }
 

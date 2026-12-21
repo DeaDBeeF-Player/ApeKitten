@@ -216,10 +216,13 @@ void _CRWindowKeyStateChanged(NSWindow *win, BOOL active) {
 }
 
 /* The order AppKit walks the views of one superview in (measured on macOS): those which overlap vertically from left
-   to right, any others from the top down; each with its own views before the next */
+   to right, any others from the top down; each with its own views before the next. Views of one row overlap by most
+   of their height: a few points of overlap (a window which is still settling its size lays out some views of a column
+   a little late, so a search field above a list overlaps the list's top by 3 points) is not a row. */
 static BOOL _cr_key_view_precedes(NSView *a, NSView *b) {
     NSRect ra = [a convertRect:a.bounds toView:nil], rb = [b convertRect:b.bounds toView:nil];
-    if (NSMinY(ra) < NSMaxY(rb) && NSMinY(rb) < NSMaxY(ra)) return NSMinX(ra) < NSMinX(rb);
+    CGFloat overlap = MIN(NSMaxY(ra), NSMaxY(rb)) - MAX(NSMinY(ra), NSMinY(rb));
+    if (overlap > 0 && overlap * 2 > MIN(NSHeight(ra), NSHeight(rb))) return NSMinX(ra) < NSMinX(rb);
     return NSMaxY(ra) > NSMaxY(rb);
 }
 
