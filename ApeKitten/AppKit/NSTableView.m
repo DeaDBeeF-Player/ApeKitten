@@ -759,9 +759,17 @@ static void _cr_tell_background_style(NSView *view, NSBackgroundStyle style) {
     }
 }
 
-- (void)beginUpdates {}
+- (void)beginUpdates {
+    _updatesDepth++;
+}
 
 - (void)endUpdates {
+    if (_updatesDepth > 0) _updatesDepth--;
+    if (_updatesDepth > 0) return;
+    if (_updatesDirty) {
+        _updatesDirty = NO;
+        [self setNeedsDisplay:YES];
+    }
     [self _updateRows];
 }
 

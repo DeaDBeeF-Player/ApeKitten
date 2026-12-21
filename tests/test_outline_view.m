@@ -145,6 +145,8 @@ static void pump(void) {
 }
 @end
 
+static Class gOutlineClass; /* the class make_outline makes, NSOutlineView when nil */
+
 static NSOutlineView *make_outline(CRTree *tree, NSWindow *__strong *windowOut, NSScrollView *__strong *scrollOut) {
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 240)
                                                    styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
@@ -153,7 +155,7 @@ static NSOutlineView *make_outline(CRTree *tree, NSWindow *__strong *windowOut, 
     window.releasedWhenClosed = NO;
     NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 320, 240)];
     scroll.hasVerticalScroller = YES;
-    NSOutlineView *outline = [[NSOutlineView alloc] initWithFrame:NSMakeRect(0, 0, 320, 240)];
+    NSOutlineView *outline = [[(gOutlineClass ?: [NSOutlineView class]) alloc] initWithFrame:NSMakeRect(0, 0, 320, 240)];
     NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"name"];
     column.width = 300;
     [outline addTableColumn:column];
@@ -468,6 +470,80 @@ static void test_outline_reload_item_asks_again(void) {
     [outline reloadItem:folder reloadChildren:YES];
     ASSERT_EQ(outline.numberOfRows, 11);
     ASSERT_TRUE([outline isItemExpanded:folder]);
+    [window close];
+}
+
+/* --- Searching and clearing the search of a large tree (N248): the media library reloads the tree for every key --- */
+
+@interface CRCountingOutline : NSOutlineView {
+@public
+    int frameSizeCalls;
+}
+@end
+@implementation CRCountingOutline
+- (void)setFrameSize:(NSSize)size {
+    frameSizeCalls++;
+    [super setFrameSize:size];
+}
+@end
+
+/* A reload with the few folders which match a search, everything below them open (as the library does for a
+   search), then the reload with all of them, and the stored state restored folder by folder between beginUpdates
+   and endUpdates. What it costs must follow the number of items loaded and the rows which show, not the number of
+   expansions times the number of rows. */
+static void test_outline_search_and_clear_cost_follows_the_items(void) {
+    CRTree *tree = [[CRTree alloc] initWithFolders:3000 leaves:10];
+    NSArray<CRTreeNode *> *all = tree->roots;
+    NSWindow *window;
+    NSScrollView *scroll;
+    gOutlineClass = [CRCountingOutline class];
+    NSOutlineView *outline = make_outline(tree, &window, &scroll);
+    gOutlineClass = nil;
+    ASSERT_EQ(outline.numberOfRows, 3000);
+
+    /* the search: 30 folders match, they and their leaves are opened */
+    tree->roots = [all subarrayWithRange:NSMakeRange(100, 30)];
+    int count0 = tree->countCalls, child0 = tree->childCalls, cells0 = tree->cellCalls;
+    [outline reloadData];
+    [outline expandItem:nil expandChildren:YES];
+    pump();
+    ASSERT_EQ(outline.numberOfRows, 30 + 30 * 10);
+    ASSERT_TRUE(tree->countCalls - count0 <= 1 + 30 + 30);
+    ASSERT_TRUE(tree->childCalls - child0 <= 30 + 30 * 10);
+    ASSERT_TRUE(tree->cellCalls - cells0 < 80); /* the rows which show, not all 330 */
+    ASSERT_TRUE(outline.subviews.count < 60);
+
+    /* the search is cleared: all the folders again, the opened ones of the state are opened one by one */
+    [outline collapseItem:nil collapseChildren:YES]; /* (the outline would keep the folders it has seen open) */
+    tree->roots = all;
+    [outline reloadData];
+    ASSERT_EQ(outline.numberOfRows, 3000);
+    pump();
+    cells0 = tree->cellCalls;
+    count0 = tree->countCalls;
+    tree->expanded = 0;
+    CRCountingOutline *counting = (CRCountingOutline *)outline;
+    int frames0 = 0;
+    if ([outline isKindOfClass:[CRCountingOutline class]]) frames0 = counting->frameSizeCalls;
+    [outline beginUpdates];
+    for (NSInteger i = 0; i < 3000; i += 2) [outline expandItem:all[(NSUInteger)i] expandChildren:NO];
+    [outline endUpdates];
+    pump();
+    ASSERT_EQ(outline.numberOfRows, 3000 + 1500 * 10);
+    ASSERT_EQ(tree->expanded, 1500);
+    ASSERT_EQ(tree->countCalls - count0, 1500);          /* each folder was asked once */
+    ASSERT_TRUE(tree->cellCalls - cells0 < 80);          /* only what shows got views, once */
+    ASSERT_TRUE(outline.frame.size.height >= (3000 + 15000) * 24 - 1);
+#ifndef __APPLE__
+    ASSERT_TRUE(counting->frameSizeCalls - frames0 <= 3); /* resized once, not for each of the 1500 folders */
+#endif
+    ASSERT_TRUE(outline.subviews.count < 60);
+
+    /* outside of beginUpdates every change is followed by the size as before */
+    [outline expandItem:all[1] expandChildren:NO];
+    pump();
+    ASSERT_EQ(outline.numberOfRows, 3000 + 1501 * 10);
+    ASSERT_TRUE(outline.frame.size.height >= (3000 + 15010) * 24 - 1);
     [window close];
 }
 
@@ -1006,6 +1082,7 @@ void run_outline_view_tests(void) {
     RUN_TEST(test_outline_keys);
     RUN_TEST(test_outline_group_rows);
     RUN_TEST(test_outline_reload_item_asks_again);
+    RUN_TEST(test_outline_search_and_clear_cost_follows_the_items);
 #ifndef __APPLE__
     RUN_TEST(test_outline_text_is_drawn_in_plain_cells);
     RUN_TEST(test_outline_text_is_drawn_in_cell_views_with_constraints);

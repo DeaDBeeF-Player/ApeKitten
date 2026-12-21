@@ -141,6 +141,13 @@ static NSString *_cr_cell_value_string(id val) {
 - (void)_contentChanged {
     [self _recycleAllRows];
     _rowsStale = YES;
+    if (_updatesDepth > 0) {
+        /* Between beginUpdates and endUpdates (as AppKit) the size and the picture follow once, at the end: a
+           program which expands thousands of items there does not resize the table for every one of them */
+        _updatesDirty = YES;
+        [self _scheduleUpdate];
+        return;
+    }
     [self _syncSize];
     [self setNeedsDisplay:YES];
     [self _scheduleUpdate];

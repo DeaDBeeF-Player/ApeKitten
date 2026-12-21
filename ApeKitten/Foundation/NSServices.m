@@ -33,11 +33,14 @@
 
 @end
 
-@interface _CRObserverEntry : NSObject
-@property (nonatomic, weak) id observer;
-@property (nonatomic, assign) SEL selector;
-@property (nonatomic, copy) NSString *name;
-@property (nonatomic, weak) id object;
+/* (the ivars are public: a post looks at every entry, and the properties' accessors cost more than the comparison) */
+@interface _CRObserverEntry : NSObject {
+@public
+    __weak id _observer;
+    SEL _selector;
+    NSString *_name;
+    __weak id _object;
+}
 @end
 
 @implementation _CRObserverEntry
@@ -66,10 +69,10 @@
 - (void)addObserver:(id)observer selector:(SEL)aSelector name:(NSString *)aName object:(id)anObject {
     if (!observer || !aSelector) return;
     _CRObserverEntry *e = [[_CRObserverEntry alloc] init];
-    e.observer = observer;
-    e.selector = aSelector;
-    e.name = aName;
-    e.object = anObject;
+    e->_observer = observer;
+    e->_selector = aSelector;
+    e->_name = [aName copy];
+    e->_object = anObject;
     [_entries addObject:e];
 }
 
@@ -81,10 +84,10 @@
     if (!observer) return;
     for (NSInteger i = (NSInteger)_entries.count - 1; i >= 0; i--) {
         _CRObserverEntry *e = _entries[(NSUInteger)i];
-        id obs = e.observer;
+        id obs = e->_observer;
         if (obs == nil || (obs == observer &&
-            (!aName || [aName isEqualToString:e.name]) &&
-            (!anObject || anObject == e.object))) {
+            (!aName || [aName isEqualToString:e->_name]) &&
+            (!anObject || anObject == e->_object))) {
             [_entries removeObjectAtIndex:(NSUInteger)i];
         }
     }
@@ -95,16 +98,23 @@
 }
 
 - (void)postNotificationName:(NSString *)aName object:(id)anObject userInfo:(NSDictionary *)aUserInfo {
+    /* Most notifications (the expansion of every item of an outline, for one) have no observer: find those which have
+       before anything is made for them. The observers are called from a snapshot: they may add and remove observers. */
+    NSMutableArray<_CRObserverEntry *> *matching = nil;
+    for (_CRObserverEntry *e in _entries) {
+        if (e->_name && e->_name != aName && ![e->_name isEqualToString:aName]) continue;
+        if (e->_object && e->_object != anObject) continue;
+        if (!matching) matching = [NSMutableArray array];
+        [matching addObject:e];
+    }
+    if (!matching) return;
     NSNotification *notif = [NSNotification notificationWithName:aName object:anObject userInfo:aUserInfo];
-    NSArray *snapshot = [_entries copy];
-    for (_CRObserverEntry *e in snapshot) {
-        id obs = e.observer;
+    for (_CRObserverEntry *e in matching) {
+        id obs = e->_observer;
         if (!obs) continue;
-        if (e.name && ![e.name isEqualToString:aName]) continue;
-        if (e.object && e.object != anObject) continue;
-        IMP imp = class_getMethodImplementation(object_getClass(obs), e.selector);
+        IMP imp = class_getMethodImplementation(object_getClass(obs), e->_selector);
         if (imp) {
-            ((void (*)(id, SEL, id))(void *)imp)(obs, e.selector, notif);
+            ((void (*)(id, SEL, id))(void *)imp)(obs, e->_selector, notif);
         }
     }
 }

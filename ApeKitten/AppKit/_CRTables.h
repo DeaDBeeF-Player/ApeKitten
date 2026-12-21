@@ -67,6 +67,8 @@ typedef NS_ENUM(int, CRTableDrop) {
     BOOL _loaded;        /* the model has been loaded */
     BOOL _rowsStale;     /* the rows which have views have to be made again */
     BOOL _updateScheduled;
+    NSInteger _updatesDepth; /* beginUpdates calls without their endUpdates */
+    BOOL _updatesDirty;      /* the size and the picture are to be brought up to date at the last endUpdates */
     BOOL _syncing;
     BOOL _emphasizedNow;
     BOOL _resigning;

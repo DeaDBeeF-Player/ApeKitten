@@ -53,6 +53,10 @@ static NSString *const CROutlineTextCellIdentifier = @"_CROutlineTextCell";
     NSInteger _dropChildIndex;
     BOOL _dropShown;
     NSMutableArray *_titleStyled; /* {field, font, colour} of the fields given the section title style */
+    /* What the data source and the delegate answer to, found out once for the pair (asking for every item of a tree
+       with 40,000 of them costs more than the answers do) */
+    __unsafe_unretained id _capDelegate, _capSource; /* only compared, never used */
+    BOOL _capValid, _capHasCount, _capHasExpandable, _capHasGroup, _capHasHeight;
 }
 
 @dynamic delegate;
@@ -76,9 +80,27 @@ static NSString *const CROutlineTextCellIdentifier = @"_CROutlineTextCell";
 
 /* --- The model's source --- */
 
+- (void)_ensureCapsForDelegate:(id)delegate {
+    id ds = _outlineDataSource;
+    if (_capValid && delegate == _capDelegate && ds == _capSource) return;
+    _capDelegate = delegate;
+    _capSource = ds;
+    _capHasCount = [ds respondsToSelector:@selector(outlineView:numberOfChildrenOfItem:)];
+    _capHasExpandable = [ds respondsToSelector:@selector(outlineView:isItemExpandable:)];
+    _capHasGroup = [delegate respondsToSelector:@selector(outlineView:isGroupItem:)];
+    _capHasHeight = [delegate respondsToSelector:@selector(outlineView:heightOfRowByItem:)];
+    _capValid = YES;
+}
+
+- (void)setDelegate:(id<NSOutlineViewDelegate>)delegate {
+    _capValid = NO;
+    [super setDelegate:delegate];
+}
+
 - (NSInteger)_modelNumberOfChildrenOfItem:(id)item {
     id<NSOutlineViewDataSource> ds = _outlineDataSource;
-    if (![ds respondsToSelector:@selector(outlineView:numberOfChildrenOfItem:)]) return 0;
+    [self _ensureCapsForDelegate:self.delegate];
+    if (!_capHasCount) return 0;
     return [ds outlineView:self numberOfChildrenOfItem:item];
 }
 
@@ -88,9 +110,13 @@ static NSString *const CROutlineTextCellIdentifier = @"_CROutlineTextCell";
 
 /* The height of a row with the space between rows */
 - (CGFloat)_heightForItem:(id)item group:(BOOL)group {
-    id<NSOutlineViewDelegate> delegate = self.delegate;
+    return [self _heightForItem:item group:group delegate:self.delegate];
+}
+
+- (CGFloat)_heightForItem:(id)item group:(BOOL)group delegate:(id<NSOutlineViewDelegate>)delegate {
+    [self _ensureCapsForDelegate:delegate];
     CGFloat height;
-    if ([delegate respondsToSelector:@selector(outlineView:heightOfRowByItem:)]) {
+    if (_capHasHeight) {
         height = [delegate outlineView:self heightOfRowByItem:item];
     } else if (group && [self _isSourceList]) {
         /* as AppKit: a section title of a source list is shorter than the other rows */
@@ -104,9 +130,10 @@ static NSString *const CROutlineTextCellIdentifier = @"_CROutlineTextCell";
 - (void)_modelDescribeItem:(id)item expandable:(BOOL *)expandable group:(BOOL *)group height:(CGFloat *)height {
     id<NSOutlineViewDataSource> ds = _outlineDataSource;
     id<NSOutlineViewDelegate> delegate = self.delegate;
-    *expandable = [ds respondsToSelector:@selector(outlineView:isItemExpandable:)] && [ds outlineView:self isItemExpandable:item];
-    *group = [delegate respondsToSelector:@selector(outlineView:isGroupItem:)] && [delegate outlineView:self isGroupItem:item];
-    *height = [self _heightForItem:item group:*group];
+    [self _ensureCapsForDelegate:delegate];
+    *expandable = _capHasExpandable && [ds outlineView:self isItemExpandable:item];
+    *group = _capHasGroup && [delegate outlineView:self isGroupItem:item];
+    *height = [self _heightForItem:item group:*group delegate:delegate];
 }
 
 /* --- Loading --- */
