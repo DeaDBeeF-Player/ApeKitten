@@ -536,14 +536,18 @@ static void test_pdfcg_replay_stroke_width_and_dash(void) {
     ASSERT_RECT(im, 8, 0, 12, 20, 0xFF000000);
     ASSERT_RECT(im, 0, 0, 8, 20, 0);
     CGImageRelease(im);
-    /* a different horizontal and vertical scale: the width is scaled by the average (2 and 1 give 1.5) */
+    /* a different horizontal and vertical scale (2 and 1): the pen is stretched with the geometry, as in
+       CoreGraphics, so a vertical line is 2 * 2 = 4 wide: columns 8..11 (the pen is not the average, 1.5 * 2) */
     im = render(10, 10, "", "0 0 0 RG 2 w 5 0 m 5 10 l S", 20, 10, 0);
-    ASSERT_PX(im, 9, 5, 0xFF000000);                /* 3 wide around x = 10: 8.5 .. 11.5 */
-    ASSERT_PX(im, 10, 5, 0xFF000000);
-    ASSERT_PX_NEAR(im, 8, 5, 0x80000000, 1);
-    ASSERT_PX_NEAR(im, 11, 5, 0x80000000, 1);
-    ASSERT_PX(im, 7, 5, 0);
-    ASSERT_PX(im, 12, 5, 0);
+    ASSERT_RECT(im, 8, 0, 12, 10, 0xFF000000);
+    ASSERT_RECT(im, 0, 0, 8, 10, 0);
+    ASSERT_RECT(im, 12, 0, 20, 10, 0);
+    CGImageRelease(im);
+    /* a horizontal line in the same rect keeps 2 * 1 = 2 rows */
+    im = render(10, 10, "", "0 0 0 RG 2 w 0 5 m 10 5 l S", 20, 10, 0);
+    ASSERT_RECT(im, 0, 4, 20, 6, 0xFF000000);
+    ASSERT_RECT(im, 0, 0, 20, 4, 0);
+    ASSERT_RECT(im, 0, 6, 20, 10, 0);
     CGImageRelease(im);
     /* dash [2 2] 1 wide on y = 5.5 (row 4 of 10): columns on 0,1 / off 2,3 / on 4,5 / off 6,7 / on 8,9 */
     im = render(10, 10, "", "0 0 0 RG 1 w [2 2] 0 d 0 5.5 m 10 5.5 l S", 10, 10, 0);
