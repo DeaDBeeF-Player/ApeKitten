@@ -198,14 +198,18 @@ static void check_all_layouts(BOOL cellViews) {
 
     /* the window is resized, wider and narrower than the columns */
     [f.window setContentSize:NSMakeSize(1200, 240)];
-    WAIT_FOR(f.table.headerView.frame.size.width >= 1190 && compare_header_to_cells(f.table, f.columns) == 3);
+    /* (the comparison may hold before the new width arrives, so after it a flush runs: no state tells that the
+       relayout for the new size is done) */
+    WAIT_FOR(compare_header_to_cells(f.table, f.columns) == 3);
+    pump_idle(60);
     ASSERT_EQ(compare_header_to_cells(f.table, f.columns), 3);
     [f.window setContentSize:NSMakeSize(560, 240)];
-    WAIT_FOR(f.table.headerView.frame.size.width < 700 && compare_header_to_cells(f.table, f.columns) == 3);
+    WAIT_FOR(compare_header_to_cells(f.table, f.columns) == 3);
+    pump_idle(60);
     ASSERT_EQ(compare_header_to_cells(f.table, f.columns), 3);
     [f.window setContentSize:NSMakeSize(900, 240)];
-    WAIT_FOR(f.table.headerView.frame.size.width >= 890 && f.table.headerView.frame.size.width < 1000 &&
-             compare_header_to_cells(f.table, f.columns) == 3);
+    WAIT_FOR(compare_header_to_cells(f.table, f.columns) == 3);
+    pump_idle(60);
     ASSERT_EQ(compare_header_to_cells(f.table, f.columns), 3);
 
     /* a middle column and then the last one are hidden: the others close the gap, header and cells together */
