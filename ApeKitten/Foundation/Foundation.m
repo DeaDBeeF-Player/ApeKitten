@@ -611,11 +611,55 @@ static NSString *_cr_new_string(const char *bytes, size_t n) {
 }
 
 - (NSComparisonResult)compare:(NSString *)string {
+    return [self compare:string options:0];
+}
+
+/* Unicode aware comparison (N189e): see _CRUtf.h. The ASCII strings, the common case, take a byte loop (for them the
+   canonical decomposition changes nothing, and the case folding is tolower). */
+static NSComparisonResult _cr_result(int r) {
+    return r < 0 ? NSOrderedAscending : r > 0 ? NSOrderedDescending : NSOrderedSame;
+}
+
+static int _cr_ascii_compare(const char *a, const char *b, int fold) {
+    for (;; a++, b++) {
+        unsigned char x = (unsigned char)*a, y = (unsigned char)*b;
+        if (fold) {
+            if (x >= 'A' && x <= 'Z') x = (unsigned char)(x + 32);
+            if (y >= 'A' && y <= 'Z') y = (unsigned char)(y + 32);
+        }
+        if (x != y) return x < y ? -1 : 1;
+        if (!x) return 0;
+    }
+}
+
+static NSComparisonResult _cr_compare_options(NSString *a, NSString *b, unsigned options) {
+    const char *x = [a UTF8String], *y = [b UTF8String];
+    if (!x) x = "";
+    if (!y) y = "";
+    size_t xn = strlen(x), yn = strlen(y);
+    if (!(options & ~(unsigned)(CR_UTF_COMPARE_CASE_INSENSITIVE | CR_UTF_COMPARE_LITERAL)) && cr_utf8_is_ascii(x, xn)
+        && cr_utf8_is_ascii(y, yn)) {
+        return _cr_result(_cr_ascii_compare(x, y, (options & CR_UTF_COMPARE_CASE_INSENSITIVE) != 0));
+    }
+    return _cr_result(cr_utf8_compare(x, xn, y, yn, options));
+}
+
+- (NSComparisonResult)compare:(NSString *)string options:(NSStringCompareOptions)mask {
     if (!string) return NSOrderedDescending;
-    int cmp = strcmp([self UTF8String], [string UTF8String]);
-    if (cmp < 0) return NSOrderedAscending;
-    if (cmp > 0) return NSOrderedDescending;
-    return NSOrderedSame;
+    return _cr_compare_options(self, string,
+                               (unsigned)(mask & (NSCaseInsensitiveSearch | NSLiteralSearch | NSNumericSearch | NSDiacriticInsensitiveSearch)));
+}
+
+- (NSComparisonResult)localizedCompare:(NSString *)string {
+    if (!string) return NSOrderedDescending;
+    const char *x = [self UTF8String], *y = [string UTF8String];
+    return _cr_result(cr_utf8_collate(x, strlen(x), y, strlen(y), 0));
+}
+
+- (NSComparisonResult)localizedCaseInsensitiveCompare:(NSString *)string {
+    if (!string) return NSOrderedDescending;
+    const char *x = [self UTF8String], *y = [string UTF8String];
+    return _cr_result(cr_utf8_collate(x, strlen(x), y, strlen(y), CR_UTF_COLLATE_CASE_INSENSITIVE));
 }
 
 - (BOOL)hasPrefix:(NSString *)str {
@@ -637,9 +681,15 @@ static NSString *_cr_new_string(const char *bytes, size_t n) {
 }
 
 - (NSRange)rangeOfString:(NSString *)searchString {
-    if (!searchString) return NSMakeRange((NSUInteger)NSNotFound, 0);
-    /* The range is in UTF-16 units; a match of valid UTF-8 always starts and ends at character boundaries */
+    return [self rangeOfString:searchString options:0];
+}
+
+/* Searches with the Unicode rules of cr_utf8_search (case insensitive, canonical equivalence, ...) */
+- (NSRange)rangeOfString:(NSString *)searchString options:(NSStringCompareOptions)mask {
+    unsigned options = (unsigned)(mask & (NSCaseInsensitiveSearch | NSLiteralSearch | NSBackwardsSearch | NSAnchoredSearch | NSDiacriticInsensitiveSearch));
     NSRange notFound = NSMakeRange((NSUInteger)NSNotFound, 0);
+    if (!searchString) return notFound;
+    /* The range is in UTF-16 units; a match of valid UTF-8 always starts and ends at character boundaries */
     _CRStrData h, t;
     _cr_fill(searchString, &t, NO);
     if (t.n == 0) {
@@ -648,8 +698,18 @@ static NSString *_cr_new_string(const char *bytes, size_t n) {
     }
     _cr_fill(self, &h, YES);
     NSRange res = notFound;
-    const char *found = (h.ascii || h.idx) ? strstr(h.s, t.s) : NULL;
-    if (found) res = NSMakeRange((NSUInteger)_cr_u16_of_byte(&h, (size_t)(found - h.s)), (NSUInteger)t.u16);
+    if (h.ascii || h.idx) {
+        if (!(options & ~(unsigned)NSLiteralSearch) && ((options & NSLiteralSearch) || (h.ascii && t.ascii))) {
+            /* the plain search: bytes (no case or canonical equivalence to take care of) */
+            const char *found = strstr(h.s, t.s);
+            if (found) res = NSMakeRange((NSUInteger)_cr_u16_of_byte(&h, (size_t)(found - h.s)), (NSUInteger)t.u16);
+        } else {
+            size_t bs, bl;
+            if (cr_utf8_search(h.s, h.n, t.s, t.n, options, &bs, &bl)) {
+                res = NSMakeRange((NSUInteger)_cr_u16_of_byte(&h, bs), (NSUInteger)cr_utf8_utf16_len(h.s + bs, bl));
+            }
+        }
+    }
     _cr_data_release(&h);
     _cr_data_release(&t);
     return res;
@@ -808,15 +868,14 @@ static BOOL _cr_encoding_is_utf16(NSUInteger e) {
 }
 
 - (NSComparisonResult)caseInsensitiveCompare:(NSString *)string {
-    if (!string) return NSOrderedDescending;
-    int r = strcasecmp([self UTF8String], [string UTF8String]);
-    if (r < 0) return NSOrderedAscending;
-    if (r > 0) return NSOrderedDescending;
-    return NSOrderedSame;
+    return [self compare:string options:NSCaseInsensitiveSearch];
 }
 
+/* The order of Finder: digits compare by value, then letters before accents before case */
 - (NSComparisonResult)localizedStandardCompare:(NSString *)string {
-    return [self caseInsensitiveCompare:string];
+    if (!string) return NSOrderedDescending;
+    const char *x = [self UTF8String], *y = [string UTF8String];
+    return _cr_result(cr_utf8_collate(x, strlen(x), y, strlen(y), CR_UTF_COLLATE_NUMERIC));
 }
 
 - (NSUInteger)lengthOfBytesUsingEncoding:(NSUInteger)enc {
@@ -937,29 +996,25 @@ static BOOL _cr_encoding_is_utf16(NSUInteger e) {
     return _cr_new_string(s, (size_t)(dot - s));
 }
 
-- (NSString *)lowercaseString {
+/* Full Unicode case mapping (N189e), see cr_utf8_case_map_alloc */
+static NSString *_cr_case_mapped(NSString *self, int mode) {
     const char *s = [self UTF8String];
-    size_t len = strlen(s);
-    char *buf = (char *)malloc(len + 1);
+    if (!s) return @"";
+    size_t len = 0;
+    char *buf = cr_utf8_case_map_alloc(s, strlen(s), mode, &len);
     if (!buf) return @"";
-    for (size_t i = 0; i < len; i++) buf[i] = (char)tolower((unsigned char)s[i]);
-    buf[len] = '\0';
     NSString *res = [NSString stringWithUTF8String:buf];
     free(buf);
     return res;
 }
 
-- (NSString *)uppercaseString {
-    const char *s = [self UTF8String];
-    size_t len = strlen(s);
-    char *buf = (char *)malloc(len + 1);
-    if (!buf) return @"";
-    for (size_t i = 0; i < len; i++) buf[i] = (char)toupper((unsigned char)s[i]);
-    buf[len] = '\0';
-    NSString *res = [NSString stringWithUTF8String:buf];
-    free(buf);
-    return res;
-}
+- (NSString *)lowercaseString { return _cr_case_mapped(self, CR_UTF_CASE_LOWER); }
+- (NSString *)uppercaseString { return _cr_case_mapped(self, CR_UTF_CASE_UPPER); }
+- (NSString *)capitalizedString { return _cr_case_mapped(self, CR_UTF_CASE_CAPITALIZED); }
+/* no locale: every locale is treated like en_US, which has no case rules of its own */
+- (NSString *)localizedLowercaseString { return _cr_case_mapped(self, CR_UTF_CASE_LOWER); }
+- (NSString *)localizedUppercaseString { return _cr_case_mapped(self, CR_UTF_CASE_UPPER); }
+- (NSString *)localizedCapitalizedString { return _cr_case_mapped(self, CR_UTF_CASE_CAPITALIZED); }
 
 - (int)intValue { return atoi([self UTF8String]); }
 - (NSInteger)integerValue { return (NSInteger)strtoll([self UTF8String], NULL, 10); }

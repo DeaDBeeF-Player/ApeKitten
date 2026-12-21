@@ -15,6 +15,21 @@ NS_ASSUME_NONNULL_BEGIN
 @class NSData;
 @class NSError;
 
+/* The options of compare:options: and rangeOfString:options: (the values of Apple's). NSWidthInsensitiveSearch,
+ * NSForcedOrderingSearch and NSRegularExpressionSearch are accepted and ignored; NSNumericSearch does not apply to
+ * rangeOfString:options:. */
+typedef NS_OPTIONS(NSUInteger, NSStringCompareOptions) {
+    NSCaseInsensitiveSearch = 1,
+    NSLiteralSearch = 2,
+    NSBackwardsSearch = 4,
+    NSAnchoredSearch = 8,
+    NSNumericSearch = 64,
+    NSDiacriticInsensitiveSearch = 128,
+    NSWidthInsensitiveSearch = 256,
+    NSForcedOrderingSearch = 512,
+    NSRegularExpressionSearch = 1024
+};
+
 /*
  * Lengths, indices and ranges of NSString count UTF-16 code units, as in Apple's Foundation (an emoji has length 2),
  * although the text is stored as UTF-8: UTF8String, lengthOfBytesUsingEncoding:NSUTF8StringEncoding and
@@ -22,6 +37,11 @@ NS_ASSUME_NONNULL_BEGIN
  * (from initWithCharacters:, or the cut half of a range which splits a surrogate pair) becomes U+FFFD; ill-formed UTF-8
  * given to initWithUTF8String: and the like is sanitized (each bad subpart becomes U+FFFD), so UTF8String returns the
  * sanitized text; U+0000 ends the text. Out of range arguments are clamped or ignored, not raised.
+ *
+ * Case mapping, folding, comparison and search cover all of Unicode (the tables of Unicode 17, as macOS 27 has them),
+ * without a locale: the localized methods behave like the default locale (en_US). The rules are those of macOS, see
+ * _CRUtf.h (what is not done: Turkish/Lithuanian case rules, reordering of combining marks, the full collation of
+ * the localized orders; the non-localized caseInsensitiveCompare: does not fold characters beyond the BMP, as on macOS).
  */
 @interface NSString : NSObject
 
@@ -49,6 +69,10 @@ NS_ASSUME_NONNULL_BEGIN
 @property (readonly) BOOL boolValue;
 @property (readonly, copy) NSString *lowercaseString NS_SWIFT_NAME(lowercased);
 @property (readonly, copy) NSString *uppercaseString NS_SWIFT_NAME(uppercased);
+@property (readonly, copy) NSString *capitalizedString;
+@property (readonly, copy) NSString *localizedLowercaseString;
+@property (readonly, copy) NSString *localizedUppercaseString;
+@property (readonly, copy) NSString *localizedCapitalizedString;
 @property (readonly, copy) NSString *lastPathComponent;
 @property (readonly, copy) NSString *pathExtension;
 @property (readonly, copy) NSString *stringByDeletingLastPathComponent;
@@ -57,11 +81,15 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)isEqualToString:(NSString *)aString;
 - (unichar)characterAtIndex:(NSUInteger)index;
 - (NSComparisonResult)compare:(NSString *)string;
+- (NSComparisonResult)compare:(NSString *)string options:(NSStringCompareOptions)mask;
 - (NSComparisonResult)caseInsensitiveCompare:(NSString *)string;
+- (NSComparisonResult)localizedCompare:(NSString *)string;
+- (NSComparisonResult)localizedCaseInsensitiveCompare:(NSString *)string;
 - (NSComparisonResult)localizedStandardCompare:(NSString *)string;
 - (BOOL)hasPrefix:(NSString *)str;
 - (BOOL)hasSuffix:(NSString *)str;
 - (NSRange)rangeOfString:(NSString *)searchString;
+- (NSRange)rangeOfString:(NSString *)searchString options:(NSStringCompareOptions)mask;
 - (NSString *)substringFromIndex:(NSUInteger)from;
 - (NSString *)substringToIndex:(NSUInteger)to;
 - (NSString *)substringWithRange:(NSRange)range;

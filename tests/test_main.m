@@ -201,6 +201,8 @@ extern void run_bitmap_context_tests(void);
 extern void run_pdf_tests(void);
 extern void run_utf_tests(void);
 extern void run_string16_tests(void);
+extern void run_utftext_tests(void);
+extern void run_stringunicode_tests(void);
 extern void run_attrstring_tests(void);
 extern void run_pdfcg_tests(void);
 extern void run_pdfstroke_tests(void);
@@ -299,6 +301,8 @@ static const TestSuite g_suites[] = {
     { "pdf", 1, run_pdf_tests },
     { "utf", 1, run_utf_tests },
     { "string16", 1, run_string16_tests },
+    { "utftext", 1, run_utftext_tests },
+    { "stringunicode", 1, run_stringunicode_tests },
     { "attrstring", 1, run_attrstring_tests },
     { "pdfcg", 1, run_pdfcg_tests },
     { "pdfstroke", 1, run_pdfstroke_tests },

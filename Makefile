@@ -98,6 +98,8 @@ CORE_OBJS := \
 	$(BUILD_DIR)/NSKeyValueObserving.o \
 	$(BUILD_DIR)/_CRPlatformPosix.o \
 	$(BUILD_DIR)/_CRUtf.o \
+	$(BUILD_DIR)/_CRUtfText.o \
+	$(BUILD_DIR)/_CRUtfData.o \
 	$(BUILD_DIR)/CRCoreGraphics.o \
 	$(BUILD_DIR)/Metal.o \
 	$(BUILD_DIR)/QuartzCore.o \
@@ -235,7 +237,9 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_undo.o \
 	$(BUILD_DIR)/test_dealloc_order.o \
 	$(BUILD_DIR)/test_utf.o \
+	$(BUILD_DIR)/test_utf_text.o \
 	$(BUILD_DIR)/test_string_utf16.o \
+	$(BUILD_DIR)/test_string_unicode.o \
 	$(BUILD_DIR)/test_attributed_string.o \
 	$(BUILD_DIR)/test_pdficon.o \
 	$(BUILD_DIR)/test_pdficon_cg.o \
@@ -463,6 +467,13 @@ $(BUILD_DIR)/_CRPlatformPosix.o: ApeKitten/Foundation/posix/_CRPlatformPosix.c |
 	$(CC) $(CFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/_CRUtf.o: ApeKitten/Foundation/_CRUtf.c ApeKitten/Foundation/_CRUtf.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+# The text functions (case mapping, comparison, search) and their generated Unicode tables (scripts/gen_unicode_data.py)
+$(BUILD_DIR)/_CRUtfText.o: ApeKitten/Foundation/_CRUtfText.c ApeKitten/Foundation/_CRUtf.h ApeKitten/Foundation/_CRUtfData.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/_CRUtfData.o: ApeKitten/Foundation/_CRUtfData.c ApeKitten/Foundation/_CRUtfData.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/CRCoreGraphics.o: ApeKitten/AppKit/gtk/CRCoreGraphics.m | $(BUILD_DIR)
@@ -977,6 +988,9 @@ $(BUILD_DIR)/test_pdficon.o: tests/test_pdficon.c tests/test_harness.h tests/pdf
 $(BUILD_DIR)/test_utf.o: tests/test_utf.c tests/test_harness.h ApeKitten/Foundation/_CRUtf.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/test_utf_text.o: tests/test_utf_text.c tests/test_harness.h ApeKitten/Foundation/_CRUtf.h ApeKitten/Foundation/_CRUtfData.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
 # Uses Cairo to read pixels and write PNG files (the CGImageRef is a cairo surface), hence the GTK flags
 $(BUILD_DIR)/test_pdficon_cg.o: tests/test_pdficon_cg.m tests/test_harness.h tests/pdficon_test_dir.h ApeKitten/PDF/pdficon_cg.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
@@ -1094,11 +1108,20 @@ test-pdf-asan: $(PDF_ASAN_SRCS) $(wildcard ApeKitten/PDF/*.h) tests/test_harness
 # The UTF-8 / UTF-16 engine suite (tests/test_utf.c, plain C) with AddressSanitizer and UBSan; same flags as above
 UTF_ASAN_TARGET := build/utf-asan
 
-test-utf-asan: ApeKitten/Foundation/_CRUtf.c ApeKitten/Foundation/_CRUtf.h tests/test_utf.c tests/test_harness.h
+test-utf-asan: ApeKitten/Foundation/_CRUtf.c ApeKitten/Foundation/_CRUtfText.c ApeKitten/Foundation/_CRUtfData.c ApeKitten/Foundation/_CRUtf.h ApeKitten/Foundation/_CRUtfData.h tests/test_utf.c tests/test_harness.h
 	mkdir -p build
 	$(CC) -g -O1 -fno-omit-frame-pointer -Wall -Wextra -std=c99 -DUTF_STANDALONE $(ASAN_FLAGS) -fno-sanitize-recover=undefined \
-		ApeKitten/Foundation/_CRUtf.c tests/test_utf.c $(ASAN_LIBS) -o $(UTF_ASAN_TARGET)
+		ApeKitten/Foundation/_CRUtf.c ApeKitten/Foundation/_CRUtfText.c ApeKitten/Foundation/_CRUtfData.c tests/test_utf.c $(ASAN_LIBS) -o $(UTF_ASAN_TARGET)
 	env $(if $(ASAN_PRELOAD),LD_PRELOAD=$(ASAN_PRELOAD)) ./$(UTF_ASAN_TARGET)
+
+# The Unicode text functions suite (tests/test_utf_text.c: case mapping, comparison, search), the same way
+UTF_TEXT_ASAN_TARGET := build/utf-text-asan
+
+test-utf-text-asan: ApeKitten/Foundation/_CRUtf.c ApeKitten/Foundation/_CRUtfText.c ApeKitten/Foundation/_CRUtfData.c ApeKitten/Foundation/_CRUtf.h ApeKitten/Foundation/_CRUtfData.h tests/test_utf_text.c tests/test_harness.h
+	mkdir -p build
+	$(CC) -g -O1 -fno-omit-frame-pointer -Wall -Wextra -std=c99 -DUTF_TEXT_STANDALONE $(ASAN_FLAGS) -fno-sanitize-recover=undefined \
+		ApeKitten/Foundation/_CRUtf.c ApeKitten/Foundation/_CRUtfText.c ApeKitten/Foundation/_CRUtfData.c tests/test_utf_text.c $(ASAN_LIBS) -o $(UTF_TEXT_ASAN_TARGET)
+	env $(if $(ASAN_PRELOAD),LD_PRELOAD=$(ASAN_PRELOAD)) ./$(UTF_TEXT_ASAN_TARGET)
 
 # Compile check of the GTK-using files against GTK3, whatever GTK is set to: prints the number of compile errors
 # per file and in total. It writes no object files and does not fail because of compile errors.

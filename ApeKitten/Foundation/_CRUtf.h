@@ -136,6 +136,71 @@ int cr_utf8_substring_utf16_bytes(const CRUtfIndex *idx, const char *s, size_t n
 size_t cr_utf8_substring_utf16(const CRUtfIndex *idx, const char *s, size_t n, CRUtfCursor *cursor, size_t loc,
                                size_t len, char *out, size_t cap);
 
+/* ---- Unicode text: case mapping, folding, comparison, search (_CRUtfText.c, N189e) ----
+ *
+ * Follows macOS (probed against Foundation of macOS 27; Unicode 17.0.0 data, see scripts/gen_unicode_data.py), not the
+ * letter of the standards, where they differ. All text is UTF-8; ill-formed input is sanitized as above. No locale:
+ * the "localized" operations are those of the default locale en_US (and of every locale which has no tailoring).
+ * NOT done: language specific case rules (Turkish, Lithuanian, Azeri), canonical reordering of combining marks (so
+ * "a\u0323\u0301" and "a\u0301\u0323" differ), canonical decompositions above U+30FF (compatibility ideographs,
+ * Hebrew presentation forms), width insensitivity, and the full collation: the localized orders approximate the
+ * Unicode root collation for Latin, Greek, Cyrillic and the common punctuation (see cr_utf8_collate). */
+
+#define CR_UTF_CASE_LOWER 0
+#define CR_UTF_CASE_UPPER 1
+#define CR_UTF_CASE_CAPITALIZED 2
+
+/* The full case mapping of the n bytes at s (lowerCase / upperCase / capitalizedString of Foundation): the
+   unconditional SpecialCasing expansions (ß -> SS, ŉ -> ʼN), the final sigma rule of lowercasing (Σ -> ς at the end of
+   a word), and for CAPITALIZED the first letter of each word is titlecased (ǆ -> ǅ, ß -> Ss) and the others are
+   lowercased; a word starts after anything which is not a cased letter, apostrophes, combining marks and format
+   characters not counting. malloc'd, NUL terminated; NULL when out of memory. *outlen (may be NULL) is the length
+   without the NUL. Free with free(). */
+char *cr_utf8_case_map_alloc(const char *s, size_t n, int mode, size_t *outlen);
+
+/* Simple (one code point to one) mappings of the UCD, and the class bits of a code point (CR_UTF_CLASS_* in
+   _CRUtfData.h; mainly for tests) */
+uint32_t cr_unicode_simple_lower(uint32_t cp);
+uint32_t cr_unicode_simple_upper(uint32_t cp);
+uint32_t cr_unicode_simple_title(uint32_t cp);
+unsigned cr_unicode_class(uint32_t cp);
+/* Full case folding (CaseFolding.txt C and F): up to 3 code points into out; returns the count */
+size_t cr_unicode_fold(uint32_t cp, uint32_t out[3]);
+/* Full canonical decomposition without reordering, Hangul included: up to 8 code points into out; returns the count
+   (1 when the code point does not decompose) */
+size_t cr_unicode_decompose(uint32_t cp, uint32_t out[8]);
+
+/* Options of cr_utf8_compare() and cr_utf8_search(); the values are those of NSStringCompareOptions */
+#define CR_UTF_COMPARE_CASE_INSENSITIVE 1u
+#define CR_UTF_COMPARE_LITERAL 2u
+#define CR_UTF_COMPARE_BACKWARDS 4u       /* search only */
+#define CR_UTF_COMPARE_ANCHORED 8u        /* search only */
+#define CR_UTF_COMPARE_NUMERIC 64u        /* compare only */
+#define CR_UTF_COMPARE_DIACRITIC_INSENSITIVE 128u
+#define CR_UTF_COMPARE_FOLD_SUPPLEMENTARY 0x10000u /* case folding includes characters beyond the BMP */
+
+/* Foundation's compare:options: (-1, 0, 1). Without LITERAL the strings are compared by canonical decomposition, as
+   code points (not UTF-16 units: U+10000 sorts after U+FFFF); LITERAL compares the UTF-16 units as they are.
+   CASE_INSENSITIVE folds with the full case folding (ß = ss, ﬁ = fi), but as macOS does for the non-localized
+   compare, only characters of the BMP, unless FOLD_SUPPLEMENTARY is given (the localized compares do). NUMERIC compares
+   runs of ASCII digits by value ("a2" < "a10", "a02" = "a2"). DIACRITIC_INSENSITIVE drops combining marks. */
+int cr_utf8_compare(const char *a, size_t an, const char *b, size_t bn, unsigned options);
+
+#define CR_UTF_COLLATE_CASE_INSENSITIVE 1u
+#define CR_UTF_COLLATE_NUMERIC 2u /* localizedStandardCompare: digit runs by value, more leading zeros last */
+
+/* localizedCompare: and its relatives (-1, 0, 1): primary differences first (whitespace and punctuation in the order
+   of the Unicode root collation, then digits, then letters by base letter, case and accents ignored), then accents
+   (acute < grave < breve < circumflex < ... < macron), then case (lowercase first) unless CASE_INSENSITIVE */
+int cr_utf8_collate(const char *a, size_t an, const char *b, size_t bn, unsigned flags);
+
+/* Foundation's rangeOfString:options: on UTF-8 (options: CASE_INSENSITIVE, LITERAL, BACKWARDS, ANCHORED,
+   DIACRITIC_INSENSITIVE, FOLD_SUPPLEMENTARY; no NUMERIC). A match starts and ends at character boundaries of the
+   haystack, so "e" is not found in "é", nor in "e" + U+0301 (unless DIACRITIC_INSENSITIVE); an empty needle is not
+   found. Returns 1 and the byte range of the match, or 0. */
+int cr_utf8_search(const char *h, size_t hn, const char *t, size_t tn, unsigned options, size_t *byte_start,
+                   size_t *byte_len);
+
 #ifdef __cplusplus
 }
 #endif
