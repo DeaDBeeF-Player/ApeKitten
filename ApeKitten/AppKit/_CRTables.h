@@ -186,6 +186,7 @@ typedef NS_ENUM(int, CRTableDrop) {
 - (void)_positionHeader;
 - (NSSize)_idealSize;
 - (BOOL)_hasViewDelegate;
+- (BOOL)_cellBased;
 - (BOOL)_modelRowCanDragOnPress:(NSInteger)row;
 - (CGFloat)_rowsTop;     /* the header and the margin above the first row */
 - (CGFloat)_rowsBottom;  /* the margin below the last */

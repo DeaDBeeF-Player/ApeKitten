@@ -138,6 +138,7 @@ static gboolean _cr_cell_key_cb(GtkEventControllerKey *c, guint keyval, guint ke
     (void)c; (void)keycode;
     NSTextField *field = (__bridge NSTextField *)ud;
     if (state & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK | GDK_META_MASK)) return FALSE;
+    /* (a cell of a table without views: the window had Escape before, see _CRWindowKeyPressed) */
     if (keyval == GDK_KEY_Escape) return [field _tableCellKey:0] ? TRUE : FALSE;
     if (keyval == GDK_KEY_Tab || keyval == GDK_KEY_ISO_Left_Tab || keyval == GDK_KEY_KP_Tab) {
         BOOL backward = keyval == GDK_KEY_ISO_Left_Tab || (state & GDK_SHIFT_MASK);

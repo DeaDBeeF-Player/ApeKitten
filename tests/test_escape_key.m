@@ -229,9 +229,10 @@ static void test_escape_in_a_field_being_edited_keeps_the_text_and_goes_up_the_c
 }
 
 /* A cell of a table being edited, in a window with a Cancel button (Escape as its key equivalent). As measured on
-   macOS: cancelOperation: is offered to the delegate (the table's, for the cells it makes) first; when it is not handled
-   it goes up the responder chain to the table, which gives up the edit and takes the focus: the button is not pressed
-   by that Escape, the next one presses it (N218, N227). */
+   macOS with real keys (N218, N227, N233): cancelOperation: is offered to the delegate (the table's, for the cells it
+   makes) first. VIEW BASED table: when it is not handled it goes up the responder chain to the table, which gives up the
+   edit and takes the focus: the button is not pressed by that Escape, the next one presses it. CELL BASED table (no
+   views): the cell editor does not take it, the window presses the Cancel button on every Escape and the edit stays. */
 /* The delegate of a table for the commands of its cell editors: records them, handles one (and does what the delegate
    of CocoaUI's Track Properties does for cancelOperation: when `aborts`) */
 @interface EKCommandDelegate : NSObject <NSTableViewDelegate>
@@ -239,8 +240,24 @@ static void test_escape_in_a_field_being_edited_keeps_the_text_and_goes_up_the_c
 @property (nonatomic) BOOL aborts;
 @property (nonatomic, strong) NSMutableArray<NSString *> *commands;
 @property (nonatomic, weak) NSTableView *table;
+@property (nonatomic) BOOL noMethod;  /* has no control:textView:doCommandBySelector: */
+@property (nonatomic) BOOL viewBased; /* gives the table views (editable text fields whose delegate it is) */
 @end
 @implementation EKCommandDelegate
+- (BOOL)respondsToSelector:(SEL)selector {
+    if (!self.viewBased && selector == @selector(tableView:viewForTableColumn:row:)) return NO;
+    if (self.noMethod && selector == @selector(control:textView:doCommandBySelector:)) return NO;
+    return [super respondsToSelector:selector];
+}
+- (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    (void)tableView; (void)column; (void)row;
+    NSTextField *field = [NSTextField textFieldWithString:@"row"];
+    field.bordered = NO;
+    field.drawsBackground = NO;
+    field.editable = YES;
+    field.delegate = (id<NSTextFieldDelegate>)self;
+    return field;
+}
 - (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)command {
     if (!self.commands) self.commands = [NSMutableArray array];
     [self.commands addObject:NSStringFromSelector(command)];
@@ -254,14 +271,16 @@ static void test_escape_in_a_field_being_edited_keeps_the_text_and_goes_up_the_c
 }
 @end
 
-/* mode 0: no delegate; 1: the delegate handles cancelOperation: and gives up the edit; 2: it handles it and does
-   nothing; 3: it does not handle it */
-static void cell_escape_case(int mode) {
+/* mode 0: the delegate has no control:textView:doCommandBySelector: (a cell based table: no delegate); 1: the delegate
+   handles cancelOperation: and gives up the edit; 2: it handles it and does nothing; 3: it answers NO. Two Escape keys. */
+static void cell_escape_case(int mode, BOOL viewBased) {
     [NSApplication sharedApplication];
     g_keep = [NSMutableArray array];
     EKTarget *t = [EKTarget new];
     EKRows *rows = [EKRows new];
-    EKCommandDelegate *commands = mode ? [EKCommandDelegate new] : nil;
+    EKCommandDelegate *commands = mode || viewBased ? [EKCommandDelegate new] : nil;
+    commands.viewBased = viewBased;
+    commands.noMethod = mode == 0;
     commands.handles = mode == 1 || mode == 2 ? @"cancelOperation:" : nil;
     commands.aborts = mode == 1;
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 240)
@@ -289,57 +308,107 @@ static void cell_escape_case(int mode) {
     _cr_gtk_test_window_focus_change([window _gtkWindowWidget], TRUE); /* (no window manager: a synthetic focus) */
     pump(60);
     EKFixture f = { window, nil, nil, table, nil };
+    if (viewBased) {
+        [table reloadData];
+        pump(60);
+    }
     [table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
     [window makeFirstResponder:table];
     pump(60);
     [table editColumn:0 row:1 withEvent:nil select:YES];
     pump(30);
-    ASSERT_EQ(f.table.editedRow, 1);
+    /* (as in AppKit a table with views never knows the cell which is edited) */
+    const NSInteger editedWhileEditing = viewBased ? -1 : 1;
+    ASSERT_EQ(f.table.editedRow, editedWhileEditing);
     NSTextField *cell = (NSTextField *)f.window.firstResponder;
     ASSERT_TRUE([cell isKindOfClass:[NSTextField class]]);
     _cr_gtk_editable_set_text([cell _gtkWidget], "changed");
     pump(10);
     ASSERT_TRUE([cell.stringValue isEqualToString:@"changed"]);
     press_escape(f.window);
-    pump(400);
-    ASSERT_EQ(t.actions, 0); /* (the button has no part in it, as in AppKit) */
+    pump(400); /* (GTK 4 activates a button after a timeout of 250 ms) */
     ASSERT_TRUE(f.window.visible);
     if (mode) {
         ASSERT_EQ((int)commands.commands.count, 1);
         ASSERT_STR_EQ([commands.commands[0] UTF8String], "cancelOperation:");
     }
+    BOOL editGoesOn = !viewBased && mode != 1;
     if (mode == 2) {
-        /* handled and nothing done: the edit goes on */
-        ASSERT_EQ(f.table.editedRow, 1);
+        /* handled and nothing done: the edit goes on, the button has no part in it, on every Escape */
+        ASSERT_EQ(t.actions, 0);
+        ASSERT_EQ(f.table.editedRow, editedWhileEditing);
         ASSERT_TRUE(f.window.firstResponder == cell);
+        ASSERT_TRUE([cell.stringValue isEqualToString:@"changed"]);
+        press_escape(f.window);
+        pump(400);
+        ASSERT_EQ(t.actions, 0);
+        ASSERT_EQ((int)commands.commands.count, 2);
+        ASSERT_EQ(f.table.editedRow, editedWhileEditing);
         ASSERT_TRUE([cell.stringValue isEqualToString:@"changed"]);
         [f.window orderOut:nil];
         return;
     }
-    /* not handled: the table gives the edit up (cancelOperation: goes up to it), as with a delegate that does it */
+    if (editGoesOn) {
+        /* CELL BASED table, the delegate does not handle it: the cell editor does not take the key, the window's
+           Cancel button does, and the edit stays */
+        ASSERT_EQ(t.actions, 1);
+        ASSERT_EQ(f.table.editedRow, editedWhileEditing);
+        ASSERT_TRUE(f.window.firstResponder == cell);
+        ASSERT_TRUE([cell.stringValue isEqualToString:@"changed"]);
+        press_escape(f.window);
+        pump(400);
+        ASSERT_EQ(t.actions, 2);
+        ASSERT_EQ((int)commands.commands.count, mode ? 2 : 0);
+        ASSERT_EQ(f.table.editedRow, editedWhileEditing);
+        ASSERT_TRUE([cell.stringValue isEqualToString:@"changed"]);
+        [f.window orderOut:nil];
+        return;
+    }
+    /* the edit is given up (by the delegate, or by the table the key goes up to in a table with views): the button
+       has no part in it, the next Escape presses it, the delegate is not asked again (no editor) */
+    ASSERT_EQ(t.actions, 0);
     ASSERT_EQ(f.table.editedRow, -1);
     ASSERT_TRUE(f.window.firstResponder == f.table);
     ASSERT_TRUE([cell.stringValue isEqualToString:@"row"]);
     press_escape(f.window);
-    pump(400); /* (GTK 4 activates a button after a timeout of 250 ms) */
+    pump(400);
     ASSERT_EQ(t.actions, 1);
+    ASSERT_EQ((int)commands.commands.count, mode ? 1 : 0);
     [f.window orderOut:nil];
 }
 
-static void test_escape_in_a_cell_being_edited_cancels_the_edit_before_the_cancel_button(void) {
-    cell_escape_case(0);
+/* CELL BASED table */
+static void test_cell_based_escape_without_a_delegate_method_presses_the_cancel_button_every_time(void) {
+    cell_escape_case(0, NO);
 }
 
-static void test_escape_in_a_cell_is_offered_to_the_delegate_which_gives_up_the_edit(void) {
-    cell_escape_case(1);
+static void test_cell_based_escape_handled_by_the_delegate_which_gives_up_the_edit(void) {
+    cell_escape_case(1, NO);
 }
 
-static void test_escape_in_a_cell_handled_by_the_delegate_is_left_to_it(void) {
-    cell_escape_case(2);
+static void test_cell_based_escape_handled_by_the_delegate_is_left_to_it_every_time(void) {
+    cell_escape_case(2, NO);
 }
 
-static void test_escape_in_a_cell_not_handled_by_the_delegate_goes_up_to_the_table(void) {
-    cell_escape_case(3);
+static void test_cell_based_escape_not_handled_by_the_delegate_presses_the_cancel_button_every_time(void) {
+    cell_escape_case(3, NO);
+}
+
+/* VIEW BASED table */
+static void test_view_based_escape_without_a_delegate_method_goes_up_to_the_table(void) {
+    cell_escape_case(0, YES);
+}
+
+static void test_view_based_escape_handled_by_the_delegate_which_gives_up_the_edit(void) {
+    cell_escape_case(1, YES);
+}
+
+static void test_view_based_escape_handled_by_the_delegate_is_left_to_it_every_time(void) {
+    cell_escape_case(2, YES);
+}
+
+static void test_view_based_escape_not_handled_by_the_delegate_goes_up_to_the_table(void) {
+    cell_escape_case(3, YES);
 }
 
 /* A plain field being edited, the window with a Cancel button: cancelOperation: is offered to the field's delegate,
@@ -504,10 +573,14 @@ void run_escape_key_tests(void) {
     RUN_TEST(test_cancel_of_the_window_delegate_is_reached);
     RUN_TEST(test_the_button_with_escape_as_key_equivalent_is_pressed_first);
     RUN_TEST(test_escape_in_a_field_being_edited_keeps_the_text_and_goes_up_the_chain);
-    RUN_TEST(test_escape_in_a_cell_being_edited_cancels_the_edit_before_the_cancel_button);
-    RUN_TEST(test_escape_in_a_cell_is_offered_to_the_delegate_which_gives_up_the_edit);
-    RUN_TEST(test_escape_in_a_cell_handled_by_the_delegate_is_left_to_it);
-    RUN_TEST(test_escape_in_a_cell_not_handled_by_the_delegate_goes_up_to_the_table);
+    RUN_TEST(test_cell_based_escape_without_a_delegate_method_presses_the_cancel_button_every_time);
+    RUN_TEST(test_cell_based_escape_handled_by_the_delegate_which_gives_up_the_edit);
+    RUN_TEST(test_cell_based_escape_handled_by_the_delegate_is_left_to_it_every_time);
+    RUN_TEST(test_cell_based_escape_not_handled_by_the_delegate_presses_the_cancel_button_every_time);
+    RUN_TEST(test_view_based_escape_without_a_delegate_method_goes_up_to_the_table);
+    RUN_TEST(test_view_based_escape_handled_by_the_delegate_which_gives_up_the_edit);
+    RUN_TEST(test_view_based_escape_handled_by_the_delegate_is_left_to_it_every_time);
+    RUN_TEST(test_view_based_escape_not_handled_by_the_delegate_goes_up_to_the_table);
     RUN_TEST(test_escape_in_a_field_is_offered_to_the_delegate_before_the_cancel_button);
     RUN_TEST(test_a_window_with_no_handler_is_not_closed);
     RUN_TEST(test_a_view_which_handles_escape_itself_has_it_first);

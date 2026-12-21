@@ -162,7 +162,21 @@ NSButton *_CRFindKeyButton(NSView *root, NSString *key) {
 @interface NSTextField (CREscape)
 - (BOOL)_cancelUserEditing;
 - (BOOL)_delegateDoesCommand:(SEL)command;
+- (NSTableView *)_cellTable;
 @end
+
+@interface NSTableView (CREscape)
+- (BOOL)_cellBased;
+- (BOOL)_cellField:(NSTextField *)field key:(NSInteger)kind;
+@end
+
+/* The field of a cell which a table without views made, as it is edited: AppKit's cell editor does not take an Escape
+   the delegate leaves alone, the window's Cancel button gets it (measured on a Mac; a view based table consumes it) */
+static BOOL _cr_is_cell_based_editor(NSView *view) {
+    if (![view isKindOfClass:[NSTextField class]]) return NO;
+    NSTableView *table = [(NSTextField *)view _cellTable];
+    return table && [table _cellBased];
+}
 
 /* The first object which answers the action: the responder chain from the first responder (the views, their
    controllers, the window), the window's delegate, its window controller, then the application and its delegate */
@@ -222,6 +236,11 @@ static BOOL _cr_escape_cancel(NSWindow *window, CRViewPeer focus, unsigned keyco
             return YES;
         }
     }
+    /* nobody has it: the cell editor of a table without views ends its edit (the table's cancelOperation:) */
+    if (_cr_is_cell_based_editor((NSView *)start)) {
+        NSTextField *field = (NSTextField *)start;
+        if ([[field _cellTable] _cellField:field key:0]) return YES;
+    }
     return NO;
 }
 
@@ -259,7 +278,11 @@ static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, CRViewPeer 
     if (key == CRKeyEscape) equivalent = @"\033";
     else if (key == CRKeyReturn || key == CRKeyKeypadEnter) equivalent = @"\r";
     if (!equivalent) return NO;
-    if (_crb_focus_keeps_key(focus, key == CRKeyEscape)) return NO;
+    /* (the cell editor of a table without views does not keep Escape: the delegate, then the button, have it) */
+    if (_crb_focus_keeps_key(focus, key == CRKeyEscape) &&
+        !(key == CRKeyEscape && _cr_is_cell_based_editor(_crb_focus_view(focus)))) {
+        return NO;
+    }
     NSButton *button = _CRFindKeyButton(window.contentView, equivalent);
     /* A text field being edited has the command first: the delegate of the field editor (Escape is cancelOperation:
        also when no button has it; Return only goes here when a button takes it, else the field's own Return does) */

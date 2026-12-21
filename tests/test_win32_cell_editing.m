@@ -30,6 +30,7 @@ static void pump(void) {
     BOOL beginVeto;         /* ... and says no */
     NSString *handles;      /* the command the delegate handles (and tells so), nil: none */
     BOOL abortsOnCancel;    /* what a delegate which handles cancelOperation: for a table does: gives up the edit */
+    BOOL noCommandMethod;   /* the delegate has no control:textView:doCommandBySelector: at all */
     NSMutableArray<NSString *> *log;
     NSMutableArray<NSMutableArray<NSString *> *> *values;
     NSTableView *table;
@@ -76,6 +77,7 @@ static void pump(void) {
 }
 
 - (BOOL)respondsToSelector:(SEL)selector {
+    if (noCommandMethod && selector == @selector(control:textView:doCommandBySelector:)) return NO;
     if (viewBased && selector == @selector(tableView:setObjectValue:forTableColumn:row:)) return NO;
     if (!viewBased && selector == @selector(tableView:viewForTableColumn:row:)) return NO;
     return [super respondsToSelector:selector];
@@ -355,8 +357,9 @@ static void test_cell_edit_escape(void) {
 }
 
 /* The editing commands go to the delegate (control:textView:doCommandBySelector:) first, in tables with views and
-   without; what it does not handle is AppKit's own: Escape goes up to the table, which gives up the edit and does not
-   press the window's Cancel button (measured on macOS); Return ends the edit; Tab moves on. */
+   without; what it does not handle is AppKit's own: Escape in a table with views goes up to the table, which gives up the
+   edit and does not press the window's Cancel button; in a table without views the Cancel button is pressed and the
+   edit stays (measured on macOS); Return ends the edit; Tab moves on. */
 static Fixture make_with_cancel_button(BOOL viewBased, NSString *handles, BOOL abortsOnCancel) {
     Fixture f = make(viewBased);
     f.owner->logCommands = YES;
@@ -396,16 +399,66 @@ static void test_cell_edit_escape_handled_by_the_delegate(void) {
     }
 }
 
-static void test_cell_edit_escape_not_handled_goes_up_to_the_table(void) {
-    for (int viewBased = 0; viewBased < 2; viewBased++) {
-        Fixture f = make_with_cancel_button(viewBased, nil, NO);
+/* A VIEW BASED table, Escape not handled by the delegate (method absent or answering NO): the first Escape is the
+   table's, it gives the edit up and the Cancel button is not pressed; the second has no edit to cancel and presses the
+   button (measured on a Mac with real keys) */
+static void test_view_based_cell_edit_escape_not_handled_goes_up_to_the_table(void) {
+    for (int absent = 0; absent < 2; absent++) {
+        Fixture f = make_with_cancel_button(YES, nil, NO);
+        f.owner->noCommandMethod = absent;
         edit_key(f, VK_ESCAPE);
-        ASSERT_LOG(f, "cmd cancelOperation:"); /* (not the Cancel button) */
+        ASSERT_LOG(f, absent ? "" : "cmd cancelOperation:"); /* (not the Cancel button) */
         ASSERT_TRUE(!editor(f) && f.window.firstResponder == f.table);
         ASSERT_STR_EQ([field_at(f, 1, 1).stringValue UTF8String], "b1");
         ASSERT_TRUE(f.window.visible);
+        key(f.hwnd, VK_ESCAPE); /* (no editor any more: the delegate is not asked) */
+        ASSERT_LOG(f, absent ? "button" : "cmd cancelOperation:, button");
         [f.window close];
     }
+}
+
+/* A VIEW BASED table, the delegate handles Escape and does nothing: asked on every Escape, nothing else happens */
+static void test_view_based_cell_edit_escape_handled_by_the_delegate_every_time(void) {
+    Fixture f = make_with_cancel_button(YES, @"cancelOperation:", NO);
+    edit_key(f, VK_ESCAPE);
+    edit_key(f, VK_ESCAPE);
+    ASSERT_LOG(f, "cmd cancelOperation:, cmd cancelOperation:");
+    ASSERT_TRUE(editing(f, 1, 1));
+    [f.window close];
+}
+
+/* A CELL BASED table (no views): the cell editor does not take an Escape the delegate leaves alone: it goes on to the
+   window, whose key equivalent presses the Cancel button, on every Escape, and the edit stays (measured on a Mac with
+   real keys). Delegate method absent: only the button. Answering NO: asked first, then the button. Answering YES:
+   asked, nothing else. */
+static void test_cell_based_cell_edit_escape_goes_on_to_the_cancel_button(void) {
+    for (int mode = 0; mode < 3; mode++) { /* 0: no method, 1: NO, 2: YES */
+        Fixture f = make_with_cancel_button(NO, mode == 2 ? @"cancelOperation:" : nil, NO);
+        f.owner->noCommandMethod = mode == 0;
+        edit_key(f, VK_ESCAPE);
+        ASSERT_TRUE(editing(f, 1, 1));
+        ASSERT_STR_EQ([field_at(f, 1, 1).stringValue UTF8String], "typed");
+        edit_key(f, VK_ESCAPE);
+        ASSERT_TRUE(editing(f, 1, 1));
+        ASSERT_STR_EQ([field_at(f, 1, 1).stringValue UTF8String], "typed");
+        ASSERT_TRUE(f.window.visible);
+        if (mode == 0) ASSERT_LOG(f, "button, button");
+        if (mode == 1) ASSERT_LOG(f, "cmd cancelOperation:, button, cmd cancelOperation:, button");
+        if (mode == 2) ASSERT_LOG(f, "cmd cancelOperation:, cmd cancelOperation:");
+        [f.window close];
+    }
+}
+
+/* A CELL BASED table with no Cancel button and nobody to take Escape: the table gives the edit up (kept) */
+static void test_cell_based_cell_edit_escape_with_nobody_to_take_it_gives_up_the_edit(void) {
+    Fixture f = make(NO);
+    [f.table editColumn:1 row:1 withEvent:nil select:YES];
+    pump();
+    type(f, L"typed");
+    edit_key(f, VK_ESCAPE);
+    ASSERT_TRUE(!editor(f) && f.window.firstResponder == f.table);
+    ASSERT_STR_EQ([field_at(f, 1, 1).stringValue UTF8String], "b1");
+    [f.window close];
 }
 
 static void test_cell_edit_return_and_tab_are_offered_to_the_delegate(void) {
@@ -1070,7 +1123,10 @@ void run_win32_cell_editing_tests(void) {
     RUN_TEST(test_cell_edit_field_becomes_first_responder);
     RUN_TEST(test_cell_edit_escape);
     RUN_TEST(test_cell_edit_escape_handled_by_the_delegate);
-    RUN_TEST(test_cell_edit_escape_not_handled_goes_up_to_the_table);
+    RUN_TEST(test_view_based_cell_edit_escape_not_handled_goes_up_to_the_table);
+    RUN_TEST(test_view_based_cell_edit_escape_handled_by_the_delegate_every_time);
+    RUN_TEST(test_cell_based_cell_edit_escape_goes_on_to_the_cancel_button);
+    RUN_TEST(test_cell_based_cell_edit_escape_with_nobody_to_take_it_gives_up_the_edit);
     RUN_TEST(test_cell_edit_return_and_tab_are_offered_to_the_delegate);
     RUN_TEST(test_cell_edit_return_and_default_button);
     RUN_TEST(test_cell_edit_tab);

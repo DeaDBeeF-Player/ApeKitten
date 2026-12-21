@@ -225,6 +225,14 @@ static NSString *_cr_cell_value_string(id val) {
     return delegate && [delegate respondsToSelector:@selector(tableView:viewForTableColumn:row:)];
 }
 
+/* A table which makes its cells itself (the delegate has no views for it), as AppKit's cell based table */
+- (BOOL)_cellBased {
+    id delegate = self.delegate;
+    if (!delegate) return YES;
+    return ![delegate respondsToSelector:@selector(tableView:viewForTableColumn:row:)] &&
+           ![delegate respondsToSelector:NSSelectorFromString(@"outlineView:viewForTableColumn:item:")];
+}
+
 /* The field of a cell: the cell itself or the text field of a cell view */
 - (NSTextField *)_textFieldOfCell:(NSView *)cell {
     if ([cell isKindOfClass:[NSTextField class]]) return (NSTextField *)cell;

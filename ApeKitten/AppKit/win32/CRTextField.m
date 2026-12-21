@@ -411,6 +411,9 @@ static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *stri
     }
     if (GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_MENU) < 0) return NO;
     NSInteger kind = key == VK_ESCAPE ? 0 : GetKeyState(VK_SHIFT) < 0 ? 2 : 1;
+    /* The cell editor of a table without views does not take Escape (measured on a Mac): the window offers it to the
+       delegate and presses its Cancel button, the table gives the edit up only when nobody else has the key */
+    if (kind == 0 && [[[self field] _cellTable] _cellBased]) return NO;
     return [[self field] _tableCellKey:kind];
 }
 
