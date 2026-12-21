@@ -260,7 +260,10 @@ static void _cr_tell_background_style(NSView *view, NSBackgroundStyle style) {
 /* A table in a scroll view which already has a size keeps its columns as they are while they leave room in it */
 - (void)_setSuperview:(NSView *)sv {
     [super _setSuperview:sv];
-    if ([sv isKindOfClass:[NSScrollView class]]) _designedClipWidth = sv.frame.size.width;
+    if ([sv isKindOfClass:[NSScrollView class]]) {
+        _designedClipWidth = sv.frame.size.width;
+        if (_style == NSTableViewStyleAutomatic) [self _heightsChanged]; /* the margins depend on the scroll view's border */
+    }
 }
 
 /* --- Geometry, as AppKit's (measured on macOS) ---
@@ -270,8 +273,12 @@ static void _cr_tell_background_style(NSView *view, NSBackgroundStyle style) {
 
 - (NSInteger)_effectiveStyle {
     if (_style != NSTableViewStyleAutomatic) return _style;
-    return _selectionHighlightStyle == NSTableViewSelectionHighlightStyleSourceList ? NSTableViewStyleSourceList
-                                                                                    : NSTableViewStyleInset;
+    if (_selectionHighlightStyle == NSTableViewSelectionHighlightStyleSourceList) return NSTableViewStyleSourceList;
+    /* (measured on macOS: a table in a scroll view with a border of any kind has the margins of full width, 6 and no
+       space above the first row, not the inset ones; the plugin list of the settings is such a table) */
+    NSScrollView *scroll = self.enclosingScrollView;
+    if (scroll && scroll.borderType != 0) return NSTableViewStyleFullWidth;
+    return NSTableViewStyleInset;
 }
 
 - (BOOL)_isSourceList {

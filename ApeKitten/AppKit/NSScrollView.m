@@ -199,6 +199,7 @@ void _CRScrollViewViewportChanged(NSView *view) {
 - (void)setHasHorizontalScroller:(BOOL)flag { _hasHorizontalScroller = flag; [self _syncPolicies]; }
 - (void)setBorderType:(NSUInteger)borderType {
     _borderType = borderType;
+    if ([_documentView isKindOfClass:[NSTableView class]]) [(NSTableView *)_documentView _heightsChanged]; /* its margins */
     if (_peer) {
         _crb_scroll_view_set_border(_peer, borderType != 0);
     }

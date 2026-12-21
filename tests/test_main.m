@@ -162,6 +162,7 @@ extern void run_styling_tests(void);
 extern void run_table_attributed_tests(void);
 extern void run_drag_image_tests(void);
 extern void run_tabs_text_tests(void);
+extern void run_tabsfit_tests(void);
 extern void run_text_smoothing_tests(void);
 extern void run_text_runs_tests(void);
 extern void run_textlayout_tests(void);
@@ -256,6 +257,7 @@ static const TestSuite g_suites[] = {
     { "tableattributed", 0, run_table_attributed_tests },
     { "dragimage", 0, run_drag_image_tests },
     { "tabstext", 0, run_tabs_text_tests },
+    { "tabsfit", 0, run_tabsfit_tests },
     { "text_smoothing", 0, run_text_smoothing_tests },
     { "text_runs", 0, run_text_runs_tests },
     { "textlayout", 0, run_textlayout_tests },

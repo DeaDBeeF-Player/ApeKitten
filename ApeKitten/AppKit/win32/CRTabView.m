@@ -5,8 +5,9 @@
 
 /*
  * The tab view on Windows (backend/_crb_container.h): the system's tab control as the row of tabs, and below it a
- * frame which the peer paints, with the page of the selected tab. The control covers its tabs only, since what a window
- * paints under a child window does not show. The geometry is that of an NSTabView, so that a page has the same size.
+ * frame which the peer paints, with the page of the selected tab. The control is the row of the tabs only (above the
+ * frame, since what a window paints under a child window does not show) and as wide as the tab view, so that it never
+ * scrolls its tabs. The geometry is that of an NSTabView, so that a page has the same size.
  * Tabs are at the top whatever the position asked for, or there are none.
  */
 #ifdef _WIN32
@@ -98,8 +99,12 @@
     r.left = frame.left + (LONG)(a[1] * scale + 0.5);
     r.top = frame.top + (LONG)(CR_TAB_TOP * scale + 0.5);
     r.bottom = r.top + (LONG)(CR_TAB_HEIGHT * scale + 0.5);
-    LONG room = frame.right - (LONG)(a[3] * scale + 0.5) - r.left, tabs = [self tabsWidth];
-    r.right = r.left + (tabs < room ? tabs : room > 0 ? room : 0);
+    /* All the width the tab view has, whatever the tabs measure: the system's control decides what it needs from its
+       own metrics (the font, the theme, the padding at the DPI of its window) which are not those at the time it was
+       asked, and a control which is too narrow by a few pixels scrolls its tabs and shows arrows. What it leaves free
+       to the right of the tabs it fills with its parent's picture (WM_ERASEBKGND of the window). */
+    LONG room = frame.right - (LONG)(a[3] * scale + 0.5) - r.left;
+    r.right = r.left + (room > 0 ? room : 0);
     return r;
 }
 

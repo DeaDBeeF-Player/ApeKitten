@@ -271,6 +271,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_table_attributed.o \
 	$(BUILD_DIR)/test_drag_image.o \
 	$(BUILD_DIR)/test_tabs_text.o \
+	$(BUILD_DIR)/test_tab_fit.o \
 	$(BUILD_DIR)/test_text_smoothing.o \
 	$(BUILD_DIR)/test_text_runs.o \
 	$(BUILD_DIR)/test_text_layout.o \
@@ -842,6 +843,9 @@ $(BUILD_DIR)/test_api_gaps.o: tests/test_api_gaps.m tests/test_harness.h tests/g
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_tabs_text.o: tests/test_tabs_text.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_tab_fit.o: tests/test_tab_fit.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_text_smoothing.o: tests/test_text_smoothing.m tests/test_harness.h tests/render_view.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
