@@ -65,6 +65,18 @@ NSToolbarItemIdentifier const NSToolbarToggleSidebarItemIdentifier = @"NSToolbar
 @implementation _CRToolbarSlot
 @end
 
+/* The size an item view asks for. A custom view which asks for no height (no intrinsic height, no height constraint)
+   keeps the height of its frame, as in AppKit, where the toolbar item is as high as the view was made; the toolkit's
+   preferred height of such a view is the little its own drawing needs (the seekbar of DeaDBeeF: 13 pt for a 26 pt
+   view), and the subviews of a view that is shorter than they are are cut off. */
+static void _cr_toolbar_item_size(NSView *view, int *w, int *h) {
+    [view _preferredAutoLayoutSizeWidth:w height:h];
+    int reqW = 0, reqH = 0;
+    [view _requestedSizeWidth:&reqW height:&reqH];
+    int frameH = (int)view.frame.size.height;
+    if (reqH <= 0 && frameH > *h) *h = frameH;
+}
+
 @interface _CRToolbarView : NSView
 - (void)addSpaceWidth:(int)width flexible:(BOOL)flexible;
 - (void)addItemView:(NSView *)view minSize:(NSSize)minSize maxSize:(NSSize)maxSize withPicture:(BOOL)withPicture;
@@ -104,7 +116,7 @@ enum { kToolbarMargin = 6, kToolbarSpacing = 6, kToolbarVPad = 4, kToolbarMinHei
         _crb_toolbar_set_expands(w, NO);
     }
     int prefW = 0, prefH = 0;
-    [view _preferredAutoLayoutSizeWidth:&prefW height:&prefH];
+    _cr_toolbar_item_size(view, &prefW, &prefH);
     if (minSize.width > prefW) prefW = (int)minSize.width;
 
     _CRToolbarSlot *s = [[_CRToolbarSlot alloc] init];
@@ -170,7 +182,7 @@ static int _cr_toolbar_gap(_CRToolbarSlot *a, _CRToolbarSlot *b) {
         _CRToolbarSlot *s = _slots[i];
         if (s->view) {
             int prefW = 0, prefH = 0;
-            [s->view _preferredAutoLayoutSizeWidth:&prefW height:&prefH];
+            _cr_toolbar_item_size(s->view, &prefW, &prefH);
             int h = prefH > 0 ? prefH : H - 2 * kToolbarVPad;
             if (h > H) h = H;
             if (getenv("APEKITTEN_DEBUG_TOOLBAR")) fprintf(stderr, "[toolbar] slot %lu %s base=%d max=%d flex=%d -> x=%d w=%d h=%d (bar %dx%d)\n", (unsigned long)i, class_getName(object_getClass(s->view)), s->baseWidth, s->maxWidth, s->flexible, x, widths[i], h, W, H);

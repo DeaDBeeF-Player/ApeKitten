@@ -175,6 +175,76 @@ static NSWindow *open_rounded_window(void) {
     return window;
 }
 
+/* N232: a custom view in a toolbar item (DeaDBeeF's seekbar: a control made 163 x 26 with no intrinsic size, holding
+   a 120 x 26 overlay centred by constraints). AppKit makes the item as high as the view; the toolbar used the toolkit's
+   preferred height of the view (13 pt) and cut the overlay off at the top and bottom, on Windows and Linux. */
+@interface SeekLikeOverlay : NSView
+@end
+@implementation SeekLikeOverlay
+- (NSSize)intrinsicContentSize {
+    return NSMakeSize(120, 26);
+}
+@end
+
+@interface SeekLikeBar : NSControl
+@property(nonatomic) SeekLikeOverlay *overlay;
+@end
+@implementation SeekLikeBar
+@end
+
+@interface SeekLikeDelegate : NSObject <NSToolbarDelegate>
+@property(nonatomic) SeekLikeBar *bar;
+@end
+@implementation SeekLikeDelegate
+- (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
+    return @[ @"seek" ];
+}
+- (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar {
+    return @[ @"seek" ];
+}
+- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar itemForItemIdentifier:(NSToolbarItemIdentifier)identifier
+ willBeInsertedIntoToolbar:(BOOL)flag {
+    NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:identifier];
+    _bar = [[SeekLikeBar alloc] initWithFrame:NSMakeRect(0, 0, 163, 26)];
+    _bar.translatesAutoresizingMaskIntoConstraints = NO;
+    _bar.wantsLayer = YES;
+    _bar.overlay = [[SeekLikeOverlay alloc] initWithFrame:NSZeroRect];
+    [_bar addSubview:_bar.overlay];
+    _bar.overlay.translatesAutoresizingMaskIntoConstraints = NO;
+    [_bar.overlay.centerXAnchor constraintEqualToAnchor:_bar.centerXAnchor].active = YES;
+    [_bar.overlay.centerYAnchor constraintEqualToAnchor:_bar.centerYAnchor].active = YES;
+    item.view = _bar;
+    return item;
+}
+@end
+
+static SeekLikeDelegate *g_seek_delegate;
+
+static void test_a_toolbar_item_view_keeps_the_height_of_its_frame(void) {
+    [NSApplication sharedApplication];
+    g_seek_delegate = [[SeekLikeDelegate alloc] init];
+    NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"SeekLikeToolbar"];
+    toolbar.delegate = g_seek_delegate;
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 600, 120)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
+    window.toolbar = toolbar;
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    SeekLikeBar *bar = g_seek_delegate.bar;
+    ASSERT_TRUE(bar != nil);
+    ASSERT_TRUE(bar.frame.size.height >= 26 - 0.5);
+    /* the overlay is inside the bar, whole */
+    NSRect overlay = g_seek_delegate.bar.overlay.frame;
+    ASSERT_DOUBLE_EQ(overlay.size.height, 26, 0.5);
+    ASSERT_DOUBLE_EQ(overlay.size.width, 120, 0.5);
+    ASSERT_TRUE(overlay.origin.y >= -0.5);
+    ASSERT_TRUE(overlay.origin.y + overlay.size.height <= bar.frame.size.height + 0.5);
+    [window close];
+}
+
 #ifdef _WIN32
 
 static _CRWin32Control *item_at(NSWindow *window, NSUInteger i) {
@@ -351,6 +421,7 @@ void run_toolbarmetrics_tests(void) {
     RUN_TEST(test_items_are_48_high_and_55_wide_at_least_with_the_label_in_11_points);
     RUN_TEST(test_items_are_one_point_apart);
     RUN_TEST(test_the_glyph_is_22_points_above_the_label_at_every_scale);
+    RUN_TEST(test_a_toolbar_item_view_keeps_the_height_of_its_frame);
 }
 
 #else /* GTK */
@@ -485,6 +556,7 @@ void run_toolbarmetrics_tests(void) {
     RUN_TEST(test_items_are_48_high_and_55_wide_at_least);
     RUN_TEST(test_the_picture_is_the_32_point_canvas_above_the_label_in_11_points);
     RUN_TEST(test_items_are_one_point_apart);
+    RUN_TEST(test_a_toolbar_item_view_keeps_the_height_of_its_frame);
 }
 
 #endif
