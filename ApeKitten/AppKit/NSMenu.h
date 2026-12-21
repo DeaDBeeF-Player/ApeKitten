@@ -67,6 +67,18 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable NSMenuItem *)itemWithTag:(NSInteger)tag;
 - (nullable NSMenuItem *)itemWithTitle:(NSString *)title;
 - (NSInteger)indexOfItem:(NSMenuItem *)item;
+/* The index of the first item with the title (compared as strings, case sensitive), or -1 */
+- (NSInteger)indexOfItemWithTitle:(NSString *)title;
+/* The first item with the tag, or -1 */
+- (NSInteger)indexOfItemWithTag:(NSInteger)tag;
+/* The first item whose representedObject isEqual: the object, or -1. For nil: the first item without one which is
+   neither a separator nor has a submenu (as AppKit does) */
+- (NSInteger)indexOfItemWithRepresentedObject:(nullable id)object;
+/* The first item with this very submenu (nil: the first item without a submenu), or -1 */
+- (NSInteger)indexOfItemWithSubmenu:(nullable NSMenu *)submenu;
+/* The first item with this very target (nil: none) and this action (NULL: any), or -1. An item with a submenu which
+   has neither a target nor an action is never found (as AppKit) */
+- (NSInteger)indexOfItemWithTarget:(nullable id)target andAction:(nullable SEL)actionSelector;
 
 + (void)popUpContextMenu:(NSMenu *)menu withEvent:(NSEvent *)event forView:(NSView *)view;
 

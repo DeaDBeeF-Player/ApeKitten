@@ -100,7 +100,7 @@ TEST_OBJS := $(addprefix $(BUILD_DIR)/,test_main_win32.o test_runtime.o test_run
 	test_key_events.o test_recycle.o test_stack_layout.o test_table_layout.o test_view_layout.o test_scroll_notifications.o test_popover_fit.o test_undo.o test_win32_dll.o \
 	test_bitmap_context.o test_win32_tabs_text.o test_win32_popover.o test_win32_cell_editing.o test_text_signatures.o test_win32_actions.o test_win32_icon.o \
 	test_win32_dnd.o test_win32_appearance.o test_win32_workspace.o test_win32_sidebar.o test_win32_combo_box.o \
-	test_win32_toolbar.o test_outline_view.o test_selection_shape.o test_context_menu_outline.o test_table_dnd.o test_table_keys.o test_table_header.o test_field_selection.o test_table_attributed.o test_tabs_text.o test_tab_fit.o test_text_smoothing.o test_text_runs.o test_text_layout.o test_label_runs.o test_font_traits.o test_text_utf16.o test_pasteboard.o test_menu_shortcuts.o test_menu_literal.o test_win32_pictures.o \
+	test_win32_toolbar.o test_outline_view.o test_selection_shape.o test_context_menu_outline.o test_table_dnd.o test_table_keys.o test_table_header.o test_field_selection.o test_table_attributed.o test_tabs_text.o test_tab_fit.o test_text_smoothing.o test_text_runs.o test_text_layout.o test_label_runs.o test_font_traits.o test_text_utf16.o test_pasteboard.o test_menu_shortcuts.o test_menu_literal.o test_search_index.o test_win32_pictures.o \
 	test_drag_image.o test_toolbar_metrics.o \
 	trash_mock.o clipboard_mock.o shell_mock.o)
 TEST_TARGET := $(BIN_DIR)/apekitten-tests.exe

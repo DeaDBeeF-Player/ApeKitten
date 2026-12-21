@@ -187,6 +187,11 @@ typedef NS_CLOSED_ENUM(NSInteger, NSComparisonResult) {
 
 typedef NSComparisonResult (^NSComparator)(id obj1, id obj2);
 
+typedef NS_OPTIONS(NSUInteger, NSEnumerationOptions) {
+    NSEnumerationConcurrent = (1UL << 0),
+    NSEnumerationReverse = (1UL << 1)
+};
+
 typedef unsigned short unichar;
 typedef uint32_t uint32;
 

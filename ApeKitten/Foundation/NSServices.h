@@ -173,11 +173,6 @@ typedef NS_OPTIONS(NSInteger, NSUnderlineStyle) {
     NSUnderlineByWord = 0x8000
 };
 
-typedef NS_OPTIONS(NSUInteger, NSEnumerationOptions) {
-    NSEnumerationConcurrent = (1UL << 0),
-    NSEnumerationReverse = (1UL << 1)
-};
-
 typedef NS_OPTIONS(NSUInteger, NSAttributedStringEnumerationOptions) {
     NSAttributedStringEnumerationReverse = (1UL << 1),
     NSAttributedStringEnumerationLongestEffectiveRangeNotRequired = (1UL << 20)

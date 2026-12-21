@@ -355,6 +355,64 @@ typedef enum {
     return [self indexOfObject:anObject] != (NSUInteger)NSNotFound;
 }
 
+/* The common search: calls the block for the indexes of the set (all of the array for nil) in order, or in reverse
+   order, until it sets *stop; every index for which it returns YES goes to `found`, and with `firstOnly` the search
+   ends at the first. Indexes which are out of the array are skipped (AppKit's Foundation raises). */
+- (void)_cr_searchIndexes:(NSIndexSet *)indexSet
+                  options:(NSEnumerationOptions)opts
+                    block:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate
+                 firstOnly:(BOOL)firstOnly
+                    found:(NSMutableIndexSet *)found {
+    if (!predicate) return;
+    NSMutableArray *order = [NSMutableArray array];
+    NSUInteger count = _count;
+    if (indexSet) {
+        for (NSUInteger i = indexSet.firstIndex; i != (NSUInteger)NSNotFound; i = [indexSet indexGreaterThanIndex:i]) {
+            if (i < count) [order addObject:@(i)];
+        }
+    }
+    else {
+        for (NSUInteger i = 0; i < count; i++) [order addObject:@(i)];
+    }
+    BOOL reverse = (opts & NSEnumerationReverse) != 0;
+    BOOL stop = NO;
+    for (NSUInteger n = 0; n < order.count && !stop; n++) {
+        NSUInteger idx = [order[reverse ? order.count - 1 - n : n] unsignedIntegerValue];
+        if (predicate([self objectAtIndex:idx], idx, &stop)) {
+            [found addIndex:idx];
+            if (firstOnly) return;
+        }
+    }
+}
+
+- (NSUInteger)indexOfObjectAtIndexes:(NSIndexSet *)indexSet options:(NSEnumerationOptions)opts passingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate {
+    NSMutableIndexSet *found = [NSMutableIndexSet indexSet];
+    [self _cr_searchIndexes:indexSet options:opts block:predicate firstOnly:YES found:found];
+    return found.count ? found.firstIndex : (NSUInteger)NSNotFound;
+}
+
+- (NSUInteger)indexOfObjectWithOptions:(NSEnumerationOptions)opts passingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate {
+    return [self indexOfObjectAtIndexes:nil options:opts passingTest:predicate];
+}
+
+- (NSUInteger)indexOfObjectPassingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate {
+    return [self indexOfObjectAtIndexes:nil options:0 passingTest:predicate];
+}
+
+- (NSIndexSet *)indexesOfObjectsAtIndexes:(NSIndexSet *)indexSet options:(NSEnumerationOptions)opts passingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate {
+    NSMutableIndexSet *found = [NSMutableIndexSet indexSet];
+    [self _cr_searchIndexes:indexSet options:opts block:predicate firstOnly:NO found:found];
+    return found;
+}
+
+- (NSIndexSet *)indexesOfObjectsWithOptions:(NSEnumerationOptions)opts passingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate {
+    return [self indexesOfObjectsAtIndexes:nil options:opts passingTest:predicate];
+}
+
+- (NSIndexSet *)indexesOfObjectsPassingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate {
+    return [self indexesOfObjectsAtIndexes:nil options:0 passingTest:predicate];
+}
+
 - (NSArray *)sortedArrayUsingComparator:(NSComparator)cmptr {
     NSMutableArray *res = [self mutableCopy];
     if (!cmptr || res.count < 2) return res;

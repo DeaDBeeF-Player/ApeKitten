@@ -31,6 +31,16 @@ NS_ASSUME_NONNULL_BEGIN
 - (ObjectType)objectAtIndexedSubscript:(NSUInteger)idx;
 - (NSUInteger)indexOfObject:(ObjectType)anObject;
 - (BOOL)containsObject:(ObjectType)anObject;
+/* The index of the first object (the last one with NSEnumerationReverse) for which the block returns YES, NSNotFound
+   if none does. Setting *stop to YES ends the search. NSEnumerationConcurrent is accepted and runs in order. */
+- (NSUInteger)indexOfObjectPassingTest:(BOOL (^)(ObjectType obj, NSUInteger idx, BOOL *stop))predicate;
+- (NSUInteger)indexOfObjectWithOptions:(NSEnumerationOptions)opts passingTest:(BOOL (^)(ObjectType obj, NSUInteger idx, BOOL *stop))predicate;
+/* The same, over the indexes of the set only (in increasing order, decreasing with NSEnumerationReverse) */
+- (NSUInteger)indexOfObjectAtIndexes:(NSIndexSet *)indexSet options:(NSEnumerationOptions)opts passingTest:(BOOL (^)(ObjectType obj, NSUInteger idx, BOOL *stop))predicate;
+/* The indexes of all objects for which the block returns YES (an empty set if none) */
+- (NSIndexSet *)indexesOfObjectsPassingTest:(BOOL (^)(ObjectType obj, NSUInteger idx, BOOL *stop))predicate;
+- (NSIndexSet *)indexesOfObjectsWithOptions:(NSEnumerationOptions)opts passingTest:(BOOL (^)(ObjectType obj, NSUInteger idx, BOOL *stop))predicate;
+- (NSIndexSet *)indexesOfObjectsAtIndexes:(NSIndexSet *)indexSet options:(NSEnumerationOptions)opts passingTest:(BOOL (^)(ObjectType obj, NSUInteger idx, BOOL *stop))predicate;
 - (NSArray<ObjectType> *)sortedArrayUsingComparator:(NSComparator)cmptr;
 - (NSArray<ObjectType> *)sortedArrayUsingSelector:(SEL)comparator;
 - (NSArray<ObjectType> *)subarrayWithRange:(NSRange)range;

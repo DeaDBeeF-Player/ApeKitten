@@ -230,6 +230,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_menu_titles.o \
 	$(BUILD_DIR)/test_menu_shortcuts.o \
 	$(BUILD_DIR)/test_menu_literal.o \
+	$(BUILD_DIR)/test_search_index.o \
 	$(BUILD_DIR)/test_edit_actions.o \
 	$(BUILD_DIR)/test_undo.o \
 	$(BUILD_DIR)/test_dealloc_order.o \
@@ -808,6 +809,9 @@ $(BUILD_DIR)/test_menu_shortcuts.o: tests/test_menu_shortcuts.m tests/test_harne
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_menu_literal.o: tests/test_menu_literal.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CREvents.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_search_index.o: tests/test_search_index.m tests/test_harness.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_dealloc_order.o: tests/test_dealloc_order.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h | $(BUILD_DIR)

@@ -241,6 +241,59 @@ static BOOL _cr_context_menu_location(NSEvent *event, NSView *view, NSPoint *at)
     return idx == (NSUInteger)NSNotFound ? -1 : (NSInteger)idx;
 }
 
+- (NSInteger)indexOfItemWithTitle:(NSString *)title {
+    NSUInteger i = 0;
+    for (NSMenuItem *item in _items) {
+        if (title && [item.title isEqualToString:title]) return (NSInteger)i;
+        i++;
+    }
+    return -1;
+}
+
+- (NSInteger)indexOfItemWithTag:(NSInteger)tag {
+    NSUInteger i = 0;
+    for (NSMenuItem *item in _items) {
+        if (item.tag == tag) return (NSInteger)i;
+        i++;
+    }
+    return -1;
+}
+
+- (NSInteger)indexOfItemWithRepresentedObject:(id)object {
+    NSUInteger i = 0;
+    for (NSMenuItem *item in _items) {
+        id represented = item.representedObject;
+        if (object ? [represented isEqual:object] : (!represented && !item.separatorItem && !item.submenu)) {
+            return (NSInteger)i;
+        }
+        i++;
+    }
+    return -1;
+}
+
+- (NSInteger)indexOfItemWithSubmenu:(NSMenu *)submenu {
+    NSUInteger i = 0;
+    for (NSMenuItem *item in _items) {
+        if (item.submenu == submenu) return (NSInteger)i;
+        i++;
+    }
+    return -1;
+}
+
+- (NSInteger)indexOfItemWithTarget:(id)target andAction:(SEL)actionSelector {
+    NSUInteger i = 0;
+    for (NSMenuItem *item in _items) {
+        /* NULL action: any action. AppKit does not find an item with a submenu which has neither a target nor an
+           action, even for (nil, NULL) */
+        BOOL plainSubmenuItem = item.submenu && !item.target && !item.action;
+        if (item.target == target && (!actionSelector || item.action == actionSelector) && !plainSubmenuItem) {
+            return (NSInteger)i;
+        }
+        i++;
+    }
+    return -1;
+}
+
 + (void)popUpContextMenu:(NSMenu *)menu withEvent:(NSEvent *)event forView:(NSView *)view {
     if (!menu || !view) return;
     NSPoint where;
