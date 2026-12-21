@@ -265,7 +265,7 @@ static HBRUSH _cr_field_colours(HDC dc) {
 static void _cr_own_text_colour(HDC dc, HWND hwnd) {
     _CRWin32Control *peer = _cr_peer_of(hwnd);
     CGFloat rgba[4];
-    if (peer && _cr_win32_text_color(peer, NO, rgba)) {
+    if (peer && _cr_win32_edit_text_color(peer, rgba)) {
         SetTextColor(dc, RGB((int)(rgba[0] * 255), (int)(rgba[1] * 255), (int)(rgba[2] * 255)));
     }
 }

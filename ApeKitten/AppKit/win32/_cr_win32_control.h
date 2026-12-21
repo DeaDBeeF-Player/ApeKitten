@@ -66,6 +66,10 @@
    field has none of its own and is on no emphasized row, so the theme's colour of the place is the one. */
 BOOL _cr_win32_text_color(_CRWin32Control *peer, BOOL emphasized, CGFloat rgba[4]);
 
+/* The text colour of the field's native EDIT: the field's own colour, never the emphasized one of a selected row (the
+   EDIT is on the entry background). NO, rgba untouched: the theme's text colour. */
+BOOL _cr_win32_edit_text_color(_CRWin32Control *peer, CGFloat rgba[4]);
+
 /* --- CRTextView.m --- */
 
 /* The Edit menu's actions on the peer of a text view; NO from the first: not one */
