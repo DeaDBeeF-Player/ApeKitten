@@ -290,18 +290,18 @@ static void test_text_strings_and_attributes(void) {
 
 static void test_text_selection_indexes(void) {
     NSTextView *view = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
-    /* two bytes, one unit of UTF-16, and four bytes, two units */
+    /* the NSString indexes are UTF-16 units (the emoji is two); the control counts a CR LF as one */
     view.string = @"\u00e9\r\n\U0001F3B5x";
-    view.selectedRange = NSMakeRange(8, 1);
+    view.selectedRange = NSMakeRange(5, 1);
     CHARRANGE selection;
     SendMessageW(hwnd_of(view), EM_EXGETSEL, 0, (LPARAM)&selection);
     ASSERT_EQ(selection.cpMin, 4);
     ASSERT_EQ(selection.cpMax, 5);
-    ASSERT_EQ(view.selectedRange.location, 8);
+    ASSERT_EQ(view.selectedRange.location, 5);
     ASSERT_EQ(view.selectedRange.length, 1);
     /* a selection stays where it is when text comes, an insertion point at the end moves along */
     [view.textStorage appendAttributedString:attributed(@"yz", nil)];
-    ASSERT_EQ(view.selectedRange.location, 8);
+    ASSERT_EQ(view.selectedRange.location, 5);
     ASSERT_EQ(view.selectedRange.length, 1);
     view.selectedRange = NSMakeRange(view.string.length, 0);
     [view.textStorage appendAttributedString:attributed(@"!", nil)];

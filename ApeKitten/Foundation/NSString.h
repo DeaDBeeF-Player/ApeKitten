@@ -15,9 +15,22 @@ NS_ASSUME_NONNULL_BEGIN
 @class NSData;
 @class NSError;
 
+/*
+ * Lengths, indices and ranges of NSString count UTF-16 code units, as in Apple's Foundation (an emoji has length 2),
+ * although the text is stored as UTF-8: UTF8String, lengthOfBytesUsingEncoding:NSUTF8StringEncoding and
+ * dataUsingEncoding: are bytes. Differences from Apple's strings: UTF-8 cannot hold an unpaired surrogate, so one
+ * (from initWithCharacters:, or the cut half of a range which splits a surrogate pair) becomes U+FFFD; ill-formed UTF-8
+ * given to initWithUTF8String: and the like is sanitized (each bad subpart becomes U+FFFD), so UTF8String returns the
+ * sanitized text; U+0000 ends the text. Out of range arguments are clamped or ignored, not raised.
+ */
 @interface NSString : NSObject
 
 + (instancetype)string;
++ (instancetype)stringWithCharacters:(const unichar *)characters length:(NSUInteger)length;
+- (instancetype)initWithCharacters:(const unichar *)characters length:(NSUInteger)length;
+- (nullable instancetype)initWithBytes:(const void *)bytes length:(NSUInteger)len encoding:(NSUInteger)encoding;
+- (void)getCharacters:(unichar *)buffer range:(NSRange)range;
+- (NSRange)rangeOfComposedCharacterSequenceAtIndex:(NSUInteger)index;
 + (nullable instancetype)stringWithUTF8String:(const char *)nullTerminatedCString;
 + (instancetype)stringWithString:(NSString *)string;
 + (instancetype)stringWithFormat:(NSString *)format, ...;
@@ -70,6 +83,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)appendString:(NSString *)aString;
 - (void)appendFormat:(NSString *)format, ...;
 - (void)setString:(NSString *)aString;
+- (void)replaceCharactersInRange:(NSRange)range withString:(NSString *)aString;
+- (void)insertString:(NSString *)aString atIndex:(NSUInteger)loc;
+- (void)deleteCharactersInRange:(NSRange)range;
 
 @end
 

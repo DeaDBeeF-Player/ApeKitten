@@ -227,6 +227,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_edit_actions.o \
 	$(BUILD_DIR)/test_dealloc_order.o \
 	$(BUILD_DIR)/test_utf.o \
+	$(BUILD_DIR)/test_string_utf16.o \
 	$(BUILD_DIR)/test_pdficon.o \
 	$(BUILD_DIR)/test_pdficon_cg.o \
 	$(BUILD_DIR)/test_nsimage_pdf.o \

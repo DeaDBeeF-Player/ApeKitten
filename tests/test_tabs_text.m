@@ -456,17 +456,17 @@ static void test_text_font_and_colour_of_the_view(void) {
 static void test_text_selection_indexes(void) {
     [NSApplication sharedApplication];
     NSTextView *view = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
-    /* two bytes, one unit of UTF-16, and four bytes, two units: the indexes are those of the bytes of the string */
+    /* the indexes are those of the UTF-16 units of the string (the emoji is two of them, two code points would be one) */
     view.string = @"\u00e9\r\n\U0001F3B5x";
-    view.selectedRange = NSMakeRange(4, 4);
-    ASSERT_EQ(view.selectedRange.location, 4);
-    ASSERT_EQ(view.selectedRange.length, 4);
-    view.selectedRange = NSMakeRange(8, 1);
-    ASSERT_EQ(view.selectedRange.location, 8);
+    view.selectedRange = NSMakeRange(3, 2);
+    ASSERT_EQ(view.selectedRange.location, 3);
+    ASSERT_EQ(view.selectedRange.length, 2);
+    view.selectedRange = NSMakeRange(5, 1);
+    ASSERT_EQ(view.selectedRange.location, 5);
     ASSERT_EQ(view.selectedRange.length, 1);
     /* a selection stays where it is when text comes, an insertion point at the end moves along */
     [view.textStorage appendAttributedString:attributed(@"yz", nil)];
-    ASSERT_EQ(view.selectedRange.location, 8);
+    ASSERT_EQ(view.selectedRange.location, 5);
     ASSERT_EQ(view.selectedRange.length, 1);
     view.selectedRange = NSMakeRange(view.string.length, 0);
     [view.textStorage appendAttributedString:attributed(@"!", nil)];
@@ -475,7 +475,7 @@ static void test_text_selection_indexes(void) {
     /* the widget is where the string says (the characters are code points there) */
     GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW([view _gtkWidget]));
     GtkTextIter a, b;
-    view.selectedRange = NSMakeRange(8, 1);
+    view.selectedRange = NSMakeRange(5, 1);
     ASSERT_TRUE(gtk_text_buffer_get_selection_bounds(buf, &a, &b));
     ASSERT_EQ(gtk_text_iter_get_offset(&a), 4);
     ASSERT_EQ(gtk_text_iter_get_offset(&b), 5);

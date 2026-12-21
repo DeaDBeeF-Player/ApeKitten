@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#import "_CRUtf.h"
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
    (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
@@ -452,8 +453,18 @@ NSRunLoopMode const NSRunLoopCommonModes = @"NSRunLoopCommonModes";
 
 /* --- NSScanner --- */
 
+/* The scanner works on its own copy of the UTF-8 bytes with a byte position; scanLocation is the same position in
+   UTF-16 units (kept up to date by the scans, and converted with an index when it is set). */
 @implementation NSScanner {
     NSString *_string;
+    char *_bytes;
+    size_t _n;
+    size_t _u16Length;
+    BOOL _ascii;
+    size_t _byteLoc;
+    NSUInteger _u16Loc;
+    CRUtfIndex _index;
+    BOOL _indexBuilt;
 }
 
 + (instancetype)scannerWithString:(NSString *)string {
@@ -464,23 +475,65 @@ NSRunLoopMode const NSRunLoopCommonModes = @"NSRunLoopCommonModes";
     self = [super init];
     if (self) {
         _string = string ? [string copy] : @"";
-        _scanLocation = 0;
+        const char *s = [_string UTF8String];
+        _n = s ? strlen(s) : 0;
+        _bytes = (char *)malloc(_n + 1);
+        if (!_bytes) {
+            _n = 0;
+        } else {
+            if (_n) memcpy(_bytes, s, _n);
+            _bytes[_n] = '\0';
+        }
+        _ascii = _bytes ? (BOOL)cr_utf8_is_ascii(_bytes, _n) : YES;
+        _u16Length = _ascii ? _n : cr_utf8_utf16_len(_bytes, _n);
     }
     return self;
 }
 
+- (void)dealloc {
+    free(_bytes);
+    if (_indexBuilt) cr_utf_index_free(&_index);
+}
+
 - (NSString *)string { return _string; }
 
+- (NSUInteger)scanLocation { return _u16Loc; }
+
+/* A location inside a surrogate pair rounds down to the start of the character (a position between the halves does
+   not exist in UTF-8); a location beyond the end is the end */
+- (void)setScanLocation:(NSUInteger)location {
+    if (location >= _u16Length) {
+        _byteLoc = _n;
+        _u16Loc = _u16Length;
+        return;
+    }
+    if (_ascii) {
+        _byteLoc = location;
+        _u16Loc = location;
+        return;
+    }
+    if (!_indexBuilt) _indexBuilt = (BOOL)cr_utf_index_build(&_index, _bytes, _n);
+    if (!_indexBuilt) return;
+    int mid = 0;
+    _byteLoc = cr_utf_index_byte_of_utf16(&_index, _bytes, _n, NULL, location, &mid);
+    _u16Loc = mid ? location - 1 : location;
+}
+
 - (BOOL)isAtEnd {
-    return _scanLocation >= _string.length;
+    return _byteLoc >= _n;
+}
+
+/* Moves the position to a later byte offset, counting the UTF-16 units passed */
+- (void)_advanceTo:(size_t)byte {
+    if (byte <= _byteLoc) return;
+    _u16Loc += _ascii ? (byte - _byteLoc) : cr_utf8_utf16_len(_bytes + _byteLoc, byte - _byteLoc);
+    _byteLoc = byte;
 }
 
 - (void)_skipWhitespace {
-    const char *s = [_string UTF8String];
-    size_t len = strlen(s);
-    while (_scanLocation < len && isspace((unsigned char)s[_scanLocation])) {
-        _scanLocation++;
-    }
+    size_t at = _byteLoc;
+    while (at < _n && isspace((unsigned char)_bytes[at])) at++;
+    [self _advanceTo:at];
 }
 
 - (BOOL)scanInt:(int *)result {
@@ -492,24 +545,22 @@ NSRunLoopMode const NSRunLoopCommonModes = @"NSRunLoopCommonModes";
 
 - (BOOL)scanInteger:(NSInteger *)result {
     [self _skipWhitespace];
-    const char *s = [_string UTF8String];
-    if (_scanLocation >= strlen(s)) return NO;
+    if (_byteLoc >= _n) return NO;
     char *end = NULL;
-    long long v = strtoll(s + _scanLocation, &end, 10); /* long is 32 bit on Windows */
-    if (end == s + _scanLocation) return NO;
-    _scanLocation = (NSUInteger)(end - s);
+    long long v = strtoll(_bytes + _byteLoc, &end, 10); /* long is 32 bit on Windows */
+    if (end == _bytes + _byteLoc) return NO;
+    [self _advanceTo:(size_t)(end - _bytes)];
     if (result) *result = (NSInteger)v;
     return YES;
 }
 
 - (BOOL)scanDouble:(double *)result {
     [self _skipWhitespace];
-    const char *s = [_string UTF8String];
-    if (_scanLocation >= strlen(s)) return NO;
+    if (_byteLoc >= _n) return NO;
     char *end = NULL;
-    double v = strtod(s + _scanLocation, &end);
-    if (end == s + _scanLocation) return NO;
-    _scanLocation = (NSUInteger)(end - s);
+    double v = strtod(_bytes + _byteLoc, &end);
+    if (end == _bytes + _byteLoc) return NO;
+    [self _advanceTo:(size_t)(end - _bytes)];
     if (result) *result = v;
     return YES;
 }
@@ -523,12 +574,11 @@ NSRunLoopMode const NSRunLoopCommonModes = @"NSRunLoopCommonModes";
 
 - (BOOL)scanHexInt:(unsigned int *)result {
     [self _skipWhitespace];
-    const char *s = [_string UTF8String];
-    if (_scanLocation >= strlen(s)) return NO;
+    if (_byteLoc >= _n) return NO;
     char *end = NULL;
-    unsigned long v = strtoul(s + _scanLocation, &end, 16);
-    if (end == s + _scanLocation) return NO;
-    _scanLocation = (NSUInteger)(end - s);
+    unsigned long v = strtoul(_bytes + _byteLoc, &end, 16);
+    if (end == _bytes + _byteLoc) return NO;
+    [self _advanceTo:(size_t)(end - _bytes)];
     if (result) *result = (unsigned int)v;
     return YES;
 }
@@ -536,11 +586,10 @@ NSRunLoopMode const NSRunLoopCommonModes = @"NSRunLoopCommonModes";
 - (BOOL)scanString:(NSString *)string intoString:(NSString **)result {
     [self _skipWhitespace];
     if (!string) return NO;
-    const char *s = [_string UTF8String];
     const char *t = [string UTF8String];
     size_t tlen = strlen(t);
-    if (strncmp(s + _scanLocation, t, tlen) == 0) {
-        _scanLocation += tlen;
+    if (strncmp(_bytes + _byteLoc, t, tlen) == 0) {
+        [self _advanceTo:_byteLoc + tlen];
         if (result) *result = [string copy];
         return YES;
     }

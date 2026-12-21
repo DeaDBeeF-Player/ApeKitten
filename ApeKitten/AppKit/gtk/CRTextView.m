@@ -19,7 +19,7 @@
 
 /* --- Indexes --- */
 
-/* The index (in bytes of the UTF-8 string, as NSString counts here) of the character at `offset` (characters) of the
+/* The index (in UTF-16 units, as NSString counts) of the character at `offset` (characters, code points) of the
    buffer */
 static NSUInteger _cr_text_index_of(GtkTextBuffer *buf, int offset) {
     if (offset <= 0) return 0;
@@ -27,12 +27,14 @@ static NSUInteger _cr_text_index_of(GtkTextBuffer *buf, int offset) {
     gtk_text_buffer_get_start_iter(buf, &start);
     gtk_text_buffer_get_iter_at_offset(buf, &at, offset);
     gchar *text = gtk_text_buffer_get_text(buf, &start, &at, FALSE);
-    NSUInteger bytes = strlen(text);
+    NSUInteger units = 0;
+    for (const gchar *p = text; *p; p = g_utf8_next_char(p)) units += g_utf8_get_char(p) > 0xFFFF ? 2 : 1;
     g_free(text);
-    return bytes;
+    return units;
 }
 
-/* The offset in characters of the buffer of the index in bytes; one in the middle of a character is after it */
+/* The offset in characters of the buffer of the index in UTF-16 units; one in the middle of a surrogate pair is
+   after it */
 static int _cr_text_offset_of(GtkTextBuffer *buf, NSUInteger index) {
     GtkTextIter start, end;
     gtk_text_buffer_get_bounds(buf, &start, &end);
@@ -40,7 +42,7 @@ static int _cr_text_offset_of(GtkTextBuffer *buf, NSUInteger index) {
     NSUInteger at = 0;
     int offset = 0;
     for (const gchar *p = text; *p && at < index; p = g_utf8_next_char(p)) {
-        at += (NSUInteger)(g_utf8_next_char(p) - p);
+        at += g_utf8_get_char(p) > 0xFFFF ? 2 : 1;
         offset++;
     }
     g_free(text);

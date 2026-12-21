@@ -252,6 +252,7 @@ With the application's sources present at `/tmp/app` inside `apekitten-dev` (set
   - `tests/test_arc.m` — Scope dealloc, `.cxx_destruct`, `@autoreleasepool`, zeroing `__weak`, property reassignment
   - `tests/test_dispatch.m` — `dispatch_once`, serial/global queues, semaphores, `dispatch_main_queue` on GLib, `dispatch_after`, block cancel
   - `tests/test_foundation.m` — `NSObject`, tiny/constant/UTF-16/heap `NSString`, collections, `NSIndexSet`, notifications, JSON, undo, `NSKeyedArchiver`, `NSUserDefaults` disk persistence, extras/geometry, KVC/KVO
+  - `tests/test_string_utf16.m` — suite `string16`: `NSString` lengths, indices, ranges, `NSMutableString` edits and `NSScanner` locations in UTF-16 units (values from Apple's Foundation), sanitized UTF-8, UTF-16 encodings, long-string loops, threads sharing one string
   - `tests/test_appkit.m` — (widget tests, run on both backends through `tests/gtk_test_helpers.h`) `NSApplication`, `NSAlert`, `NSWindow`, `NSStackView`, `NSSlider`, Cairo drawing, Auto Layout, `NSURLSession`, `NSImageView`, pasteboard, menus, toolbars, fonts, tables, panels, events/DnD, `CoreGraphics`
   - `tests/test_metal.m` — `simd` types, `MTLCreateSystemDefaultDevice() == nil`, `CALayer`/`CAMetalLayer`
 

@@ -10,7 +10,9 @@
 #import <stdio.h>
 #import <stdlib.h>
 #import <string.h>
+#import <pthread.h>
 #import "_CRPlatform.h"
+#import "_CRUtf.h"
 
 /* The length of the path without its trailing separators; the root ("/", on Windows also "C:/") keeps its own */
 static size_t _cr_path_length(const char *s) {
@@ -277,23 +279,194 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
     return result;
 }
 
+/* ---- The UTF-16 view of the UTF-8 storage (N189b) ----
+ *
+ * Strings are stored as UTF-8 (NUL terminated, valid: the heap strings sanitize their input at creation, ill-formed
+ * subparts become U+FFFD as in _CRUtf.h), but NSString's length, indices and ranges count UTF-16 code units like
+ * Apple's Foundation; UTF8String, lengthOfBytesUsingEncoding:NSUTF8StringEncoding and dataUsingEncoding: are bytes.
+ * Embedded U+0000 is not representable (the storage is a C string): it ends the text.
+ *
+ * Every string class fills a _CRStrData (bytes, byte length, UTF-16 length, ASCII flag) from values it keeps:
+ *  - ASCII strings (the common case): UTF-16 index == byte offset, nothing else is needed;
+ *  - other strings: a CRUtfIndex (a checkpoint every 64 units), built lazily on the first indexed access and then
+ *    cached in the string. Immutable strings publish it with a compare-and-swap (the loser of a race frees its own
+ *    copy), so several threads may index one string; NSMutableString drops it on every mutation (it is not thread safe,
+ *    as on Apple's side).
+ * The last-access cache (CRUtfCursor) of sequential characterAtIndex: loops is per thread, tagged with the serial number
+ * of the index it belongs to, so it is never used for another string or for an index which was rebuilt. */
+typedef struct {
+    CRUtfIndex idx;
+    uint64_t serial;
+} _CRStrIdx;
+
+typedef struct {
+    const char *s;          /* the bytes, NUL terminated */
+    size_t n;               /* byte length */
+    size_t u16;             /* length in UTF-16 units */
+    int ascii;
+    const CRUtfIndex *idx;  /* set for ASCII strings, and when an index was asked for and could be built */
+    uint64_t serial;        /* of the shared index; 0: none (no cursor) */
+    CRUtfIndex local;       /* the ASCII index, or a temporary one (own) */
+    int own;
+} _CRStrData;
+
+static uint64_t _cr_idx_serials;
+
+static void _cr_data_init(_CRStrData *d, const char *s, size_t n, size_t u16, int ascii) {
+    memset(d, 0, sizeof(*d));
+    d->s = s ? s : "";
+    d->n = n;
+    d->u16 = u16;
+    d->ascii = ascii;
+    if (ascii) {
+        d->local.byte_len = n;
+        d->local.utf16_len = n;
+        d->local.ascii = 1;
+        d->idx = &d->local;
+    }
+}
+
+static void _cr_data_release(_CRStrData *d) {
+    if (d->own) {
+        cr_utf_index_free(&d->local);
+        d->own = 0;
+    }
+}
+
+/* The shared, lazily built index in *slot (a non ASCII string only); NULL when it cannot be built (out of memory) */
+static _CRStrIdx *_cr_idx_get(void **slot, const char *s, size_t n) {
+    _CRStrIdx *p = __atomic_load_n((_CRStrIdx **)slot, __ATOMIC_ACQUIRE);
+    if (p) return p;
+    _CRStrIdx *fresh = (_CRStrIdx *)calloc(1, sizeof(*fresh));
+    if (!fresh) return NULL;
+    if (!cr_utf_index_build(&fresh->idx, s, n)) {
+        free(fresh);
+        return NULL;
+    }
+    fresh->serial = __atomic_add_fetch(&_cr_idx_serials, 1, __ATOMIC_RELAXED);
+    _CRStrIdx *expected = NULL;
+    if (__atomic_compare_exchange_n((_CRStrIdx **)slot, &expected, fresh, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        return fresh;
+    }
+    cr_utf_index_free(&fresh->idx);
+    free(fresh);
+    return expected;
+}
+
+static void _cr_idx_drop(void **slot) {
+    _CRStrIdx *p = (_CRStrIdx *)*slot;
+    if (p) {
+        cr_utf_index_free(&p->idx);
+        free(p);
+        *slot = NULL;
+    }
+}
+
+static void _cr_data_shared(_CRStrData *d, void **slot, BOOL need) {
+    if (d->ascii || !need) return;
+    _CRStrIdx *p = _cr_idx_get(slot, d->s, d->n);
+    if (p) {
+        d->idx = &p->idx;
+        d->serial = p->serial;
+    }
+}
+
+static _Thread_local struct {
+    uint64_t serial;
+    CRUtfCursor cursor;
+} _cr_tls_cursor;
+
+static CRUtfCursor *_cr_cursor(const _CRStrData *d) {
+    if (!d->serial) return NULL;
+    if (_cr_tls_cursor.serial != d->serial) {
+        _cr_tls_cursor.serial = d->serial;
+        cr_utf_cursor_reset(&_cr_tls_cursor.cursor);
+    }
+    return &_cr_tls_cursor.cursor;
+}
+
+/* d->idx is NULL only when the index of a non ASCII string could not be built: the callers then give up */
+
+static size_t _cr_byte_of_u16(const _CRStrData *d, size_t u16, int *mid) {
+    if (mid) *mid = 0;
+    if (d->ascii) return u16 <= d->n ? u16 : (size_t)-1;
+    return cr_utf_index_byte_of_utf16(d->idx, d->s, d->n, _cr_cursor(d), u16, mid);
+}
+
+static size_t _cr_u16_of_byte(const _CRStrData *d, size_t byte) {
+    if (d->ascii) return byte < d->n ? byte : d->n;
+    return cr_utf_index_utf16_of_byte(d->idx, d->s, d->n, _cr_cursor(d), byte, NULL);
+}
+
+static unichar _cr_unit_at(const _CRStrData *d, size_t i) {
+    if (i >= d->u16) return 0;
+    if (d->ascii) return (unichar)(unsigned char)d->s[i];
+    return (unichar)cr_utf_unichar_at(d->idx, d->s, d->n, _cr_cursor(d), i);
+}
+
+static BOOL _cr_trim_member(NSCharacterSet *set, uint32_t cp) {
+    if (!set) return cp == ' ' || cp == '\t' || cp == '\n' || cp == '\r';
+    return cp <= 0xFFFF && [set characterIsMember:(unichar)cp];
+}
+
+@interface NSString ()
+/* Fills d with the bytes and the UTF-16 information of the string; with `need` also the index (non ASCII strings).
+   The default (any subclass which only has UTF8String) computes everything from UTF8String on every call. Release with
+   _cr_data_release(). */
+- (void)_crFill:(_CRStrData *)d needIndex:(BOOL)need;
+@end
+
+static void _cr_fill(NSString *str, _CRStrData *d, BOOL need) {
+    [str _crFill:d needIndex:need];
+}
+
 /* Internal heap-backed NSString subclass so NSString itself has no ivars
  * (allowing NSConstantString to match Clang's gnustep-2.0 static layout). */
 @interface _NSHeapString : NSString {
     char *_cString;
-    NSUInteger _length;
+    NSUInteger _length;     /* bytes */
+    NSUInteger _u16;        /* UTF-16 units */
+    BOOL _nonAscii;
+    void *_idxp;            /* _CRStrIdx, lazily */
 }
+- (instancetype)_initWithBytes:(const char *)bytes length:(size_t)n;
 @end
+
+/* A new immutable string from n bytes of UTF-8 (sanitized; ends at a NUL) */
+static NSString *_cr_new_string(const char *bytes, size_t n) {
+    return [[_NSHeapString alloc] _initWithBytes:bytes length:n];
+}
 
 @implementation _NSHeapString
 
-- (instancetype)initWithUTF8String:(const char *)nullTerminatedCString {
+- (instancetype)_initWithBytes:(const char *)bytes length:(size_t)n {
     self = [super init];
-    if (self && nullTerminatedCString) {
-        _length = strlen(nullTerminatedCString);
-        _cString = strdup(nullTerminatedCString);
+    if (!self) return nil;
+    if (!bytes) n = 0;
+    const char *nul = n ? (const char *)memchr(bytes, 0, n) : NULL;
+    if (nul) n = (size_t)(nul - bytes);
+    char *copy = NULL;
+    size_t len = 0;
+    if (cr_utf8_is_ascii(bytes, n) || cr_utf8_validate(bytes, n)) {
+        copy = (char *)malloc(n + 1);
+        if (copy) {
+            if (n) memcpy(copy, bytes, n);
+            len = n;
+        }
+    } else {
+        copy = cr_utf8_sanitize_alloc(bytes, n, &len);
     }
+    if (!copy) return self;
+    copy[len] = '\0';
+    _cString = copy;
+    _length = len;
+    _nonAscii = !cr_utf8_is_ascii(copy, len);
+    _u16 = _nonAscii ? cr_utf8_utf16_len(copy, len) : len;
     return self;
+}
+
+- (instancetype)initWithUTF8String:(const char *)nullTerminatedCString {
+    return [self _initWithBytes:nullTerminatedCString length:nullTerminatedCString ? strlen(nullTerminatedCString) : 0];
 }
 
 - (const char *)UTF8String {
@@ -301,11 +474,17 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
 }
 
 - (NSUInteger)length {
-    return _length;
+    return _u16;
+}
+
+- (void)_crFill:(_CRStrData *)d needIndex:(BOOL)need {
+    _cr_data_init(d, _cString, _length, _u16, !_nonAscii);
+    _cr_data_shared(d, &_idxp, need);
 }
 
 - (void)dealloc {
     free(_cString);
+    _cr_idx_drop(&_idxp);
 }
 
 @end
@@ -344,12 +523,45 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
     return [[_NSHeapString alloc] initWithUTF8String:aString ? [aString UTF8String] : ""];
 }
 
++ (instancetype)stringWithCharacters:(const unichar *)characters length:(NSUInteger)length {
+    return [[self alloc] initWithCharacters:characters length:length];
+}
+
+/* UTF-16 text; an unpaired surrogate becomes U+FFFD (UTF-8 cannot hold it), U+0000 ends the text */
+- (instancetype)initWithCharacters:(const unichar *)characters length:(NSUInteger)length {
+    if (!characters) length = 0;
+    size_t need = cr_utf16_to_utf8((const uint16_t *)characters, length, NULL, 0);
+    char *buf = (char *)malloc(need + 1);
+    if (!buf) return [self initWithUTF8String:""];
+    cr_utf16_to_utf8((const uint16_t *)characters, length, buf, need);
+    buf[need] = '\0';
+    NSString *res = [self initWithUTF8String:buf];
+    free(buf);
+    return res;
+}
+
 - (const char *)UTF8String {
     return "";
 }
 
+- (void)_crFill:(_CRStrData *)d needIndex:(BOOL)need {
+    const char *s = [self UTF8String];
+    if (!s) s = "";
+    size_t n = strlen(s);
+    int ascii = cr_utf8_is_ascii(s, n);
+    _cr_data_init(d, s, n, ascii ? n : cr_utf8_utf16_len(s, n), ascii);
+    if (need && !ascii && cr_utf_index_build(&d->local, s, n)) {
+        d->own = 1;
+        d->idx = &d->local;
+    }
+}
+
 - (NSUInteger)length {
-    return 0;
+    _CRStrData d;
+    _cr_fill(self, &d, NO);
+    NSUInteger u16 = d.u16;
+    _cr_data_release(&d);
+    return u16;
 }
 
 - (NSString *)description {
@@ -406,47 +618,151 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
 
 - (NSRange)rangeOfString:(NSString *)searchString {
     if (!searchString) return NSMakeRange((NSUInteger)NSNotFound, 0);
-    const char *a = [self UTF8String];
-    const char *b = [searchString UTF8String];
-    size_t blen = strlen(b);
-    if (blen == 0) return NSMakeRange((NSUInteger)NSNotFound, 0);
-    const char *found = strstr(a, b);
-    if (!found) return NSMakeRange((NSUInteger)NSNotFound, 0);
-    return NSMakeRange((NSUInteger)(found - a), blen);
+    /* The range is in UTF-16 units; a match of valid UTF-8 always starts and ends at character boundaries */
+    NSRange notFound = NSMakeRange((NSUInteger)NSNotFound, 0);
+    _CRStrData h, t;
+    _cr_fill(searchString, &t, NO);
+    if (t.n == 0) {
+        _cr_data_release(&t);
+        return notFound;
+    }
+    _cr_fill(self, &h, YES);
+    NSRange res = notFound;
+    const char *found = (h.ascii || h.idx) ? strstr(h.s, t.s) : NULL;
+    if (found) res = NSMakeRange((NSUInteger)_cr_u16_of_byte(&h, (size_t)(found - h.s)), (NSUInteger)t.u16);
+    _cr_data_release(&h);
+    _cr_data_release(&t);
+    return res;
 }
 
 - (unichar)characterAtIndex:(NSUInteger)index {
-    const char *s = [self UTF8String];
-    if (!s) return 0;
-    size_t len = strlen(s);
-    if (index >= len) return 0;
-    return (unichar)(unsigned char)s[index];
+    _CRStrData d;
+    _cr_fill(self, &d, YES);
+    unichar c = (d.ascii || d.idx) ? _cr_unit_at(&d, index) : 0;
+    _cr_data_release(&d);
+    return c;
+}
+
+- (void)getCharacters:(unichar *)buffer range:(NSRange)range {
+    if (!buffer) return;
+    _CRStrData d;
+    _cr_fill(self, &d, YES);
+    if ((d.ascii || d.idx) && range.location <= d.u16 && range.length <= d.u16 - range.location) {
+        for (NSUInteger i = 0; i < range.length; i++) buffer[i] = _cr_unit_at(&d, range.location + i);
+    }
+    _cr_data_release(&d);
+}
+
+/* The surrogate pair, and the combining marks which follow, around the index (the common marks only: the combining
+   diacritical blocks, the variation selectors and the enclosing marks; not the full grapheme cluster rules) */
+static BOOL _cr_is_combining(unichar c) {
+    return (c >= 0x0300 && c <= 0x036F) || (c >= 0x1AB0 && c <= 0x1AFF) || (c >= 0x1DC0 && c <= 0x1DFF)
+        || (c >= 0x20D0 && c <= 0x20FF) || (c >= 0xFE00 && c <= 0xFE0F) || (c >= 0xFE20 && c <= 0xFE2F);
+}
+
+- (NSRange)rangeOfComposedCharacterSequenceAtIndex:(NSUInteger)index {
+    _CRStrData d;
+    _cr_fill(self, &d, YES);
+    NSRange res = NSMakeRange(index, 0);
+    if ((d.ascii || d.idx) && index < d.u16) {
+        size_t start = index;
+        if (start > 0 && (_cr_unit_at(&d, start) & 0xFC00) == 0xDC00 && (_cr_unit_at(&d, start - 1) & 0xFC00) == 0xD800) start--;
+        while (start > 0 && _cr_is_combining(_cr_unit_at(&d, start))) {
+            start--;
+            if (start > 0 && (_cr_unit_at(&d, start) & 0xFC00) == 0xDC00 && (_cr_unit_at(&d, start - 1) & 0xFC00) == 0xD800) start--;
+        }
+        size_t end = start + 1;
+        if ((_cr_unit_at(&d, start) & 0xFC00) == 0xD800 && end < d.u16 && (_cr_unit_at(&d, end) & 0xFC00) == 0xDC00) end++;
+        while (end < d.u16 && _cr_is_combining(_cr_unit_at(&d, end))) end++;
+        res = NSMakeRange(start, end - start);
+    }
+    _cr_data_release(&d);
+    return res;
+}
+
+/* UTF-16 flavours of NSStringEncoding (the values of Apple's constants) */
+#define CR_ENC_UNICODE 10u
+#define CR_ENC_UTF16BE 0x90000100u
+#define CR_ENC_UTF16LE 0x94000100u
+
+static BOOL _cr_encoding_is_utf16(NSUInteger e) {
+    return e == CR_ENC_UNICODE || e == CR_ENC_UTF16BE || e == CR_ENC_UTF16LE;
+}
+
+- (instancetype)initWithBytes:(const void *)bytes length:(NSUInteger)len encoding:(NSUInteger)encoding {
+    return [self initWithData:[NSData dataWithBytes:bytes length:bytes ? len : 0] encoding:encoding];
 }
 
 - (instancetype)initWithData:(NSData *)data encoding:(NSUInteger)encoding {
-    (void)encoding;
     if (!data || !data.bytes || data.length == 0) {
         return [self initWithUTF8String:""];
     }
-    char *buf = (char *)malloc(data.length + 1);
-    if (!buf) return nil;
-    memcpy(buf, data.bytes, data.length);
-    buf[data.length] = '\0';
-    /* A byte order mark at the start is not part of the text */
-    const char *text = buf;
-    if (data.length >= 3 && (unsigned char)buf[0] == 0xEF && (unsigned char)buf[1] == 0xBB && (unsigned char)buf[2] == 0xBF) {
-        text += 3;
+    const unsigned char *raw = (const unsigned char *)data.bytes;
+    size_t rawLen = (size_t)data.length;
+    if (_cr_encoding_is_utf16(encoding)) {
+        /* NSUnicodeStringEncoding: a byte order mark decides, little endian without one */
+        BOOL big = encoding == CR_ENC_UTF16BE;
+        if (encoding == CR_ENC_UNICODE && rawLen >= 2) {
+            if (raw[0] == 0xFF && raw[1] == 0xFE) { raw += 2; rawLen -= 2; }
+            else if (raw[0] == 0xFE && raw[1] == 0xFF) { raw += 2; rawLen -= 2; big = YES; }
+        }
+        size_t units = rawLen / 2;
+        uint16_t *u = (uint16_t *)malloc((units + 1) * sizeof(uint16_t));
+        if (!u) return nil;
+        for (size_t i = 0; i < units; i++) {
+            u[i] = big ? (uint16_t)((raw[2 * i] << 8) | raw[2 * i + 1]) : (uint16_t)((raw[2 * i + 1] << 8) | raw[2 * i]);
+        }
+        NSString *res = [self initWithCharacters:(const unichar *)u length:units];
+        free(u);
+        return res;
     }
-    NSString *res = [self initWithUTF8String:text];
+    /* A byte order mark at the start is not part of the text; the bytes are sanitized by the initializer */
+    if (rawLen >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF) {
+        raw += 3;
+        rawLen -= 3;
+    }
+    char *buf = (char *)malloc(rawLen + 1);
+    if (!buf) return nil;
+    memcpy(buf, raw, rawLen);
+    buf[rawLen] = '\0';
+    NSString *res = [self initWithUTF8String:buf];
     free(buf);
     return res;
 }
 
 - (NSData *)dataUsingEncoding:(NSUInteger)encoding {
-    (void)encoding;
-    const char *s = [self UTF8String];
-    if (!s) return [NSData data];
-    return [NSData dataWithBytes:s length:strlen(s)];
+    _CRStrData d;
+    _cr_fill(self, &d, NO);
+    NSData *res;
+    if (_cr_encoding_is_utf16(encoding)) {
+        size_t units = cr_utf8_to_utf16(d.s, d.n, NULL, 0);
+        uint16_t *u = (uint16_t *)malloc((units + 1) * sizeof(uint16_t));
+        size_t bom = encoding == CR_ENC_UNICODE ? 2 : 0;
+        unsigned char *out = u ? (unsigned char *)malloc(bom + units * 2 + 1) : NULL;
+        if (!out) {
+            free(u);
+            _cr_data_release(&d);
+            return nil;
+        }
+        cr_utf8_to_utf16(d.s, d.n, u, units);
+        if (bom) { out[0] = 0xFF; out[1] = 0xFE; }
+        for (size_t i = 0; i < units; i++) {
+            if (encoding == CR_ENC_UTF16BE) {
+                out[bom + 2 * i] = (unsigned char)(u[i] >> 8);
+                out[bom + 2 * i + 1] = (unsigned char)(u[i] & 0xFF);
+            } else {
+                out[bom + 2 * i] = (unsigned char)(u[i] & 0xFF);
+                out[bom + 2 * i + 1] = (unsigned char)(u[i] >> 8);
+            }
+        }
+        res = [NSData dataWithBytes:out length:bom + units * 2];
+        free(u);
+        free(out);
+    } else {
+        res = [NSData dataWithBytes:d.s length:d.n];
+    }
+    _cr_data_release(&d);
+    return res;
 }
 
 + (instancetype)stringWithContentsOfFile:(NSString *)path encoding:(NSUInteger)enc error:(NSError **)error {
@@ -484,34 +800,46 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
 }
 
 - (NSUInteger)lengthOfBytesUsingEncoding:(NSUInteger)enc {
-    (void)enc;
-    const char *s = [self UTF8String];
-    return s ? (NSUInteger)strlen(s) : 0;
+    _CRStrData d;
+    _cr_fill(self, &d, NO);
+    NSUInteger res = _cr_encoding_is_utf16(enc) ? (NSUInteger)d.u16 * 2 : (NSUInteger)d.n;
+    _cr_data_release(&d);
+    return res;
 }
 
 - (NSString *)substringFromIndex:(NSUInteger)from {
-    const char *s = [self UTF8String];
-    size_t len = strlen(s);
+    NSUInteger len = [self length];
     if (from >= len) return @"";
-    return [NSString stringWithUTF8String:s + from];
+    return [self substringWithRange:NSMakeRange(from, len - from)];
 }
 
 - (NSString *)substringToIndex:(NSUInteger)to {
     return [self substringWithRange:NSMakeRange(0, to)];
 }
 
+/* The range is in UTF-16 units and is clamped to the string. A range which cuts an astral character in two leaves the
+   cut half as U+FFFD (UTF-8 cannot hold a lone surrogate) */
 - (NSString *)substringWithRange:(NSRange)range {
-    const char *s = [self UTF8String];
-    size_t len = strlen(s);
-    if (range.location >= len || range.length == 0) return @"";
-    size_t n = range.length;
-    if (range.location + n > len) n = len - range.location;
-    char *buf = (char *)malloc(n + 1);
-    if (!buf) return @"";
-    memcpy(buf, s + range.location, n);
-    buf[n] = '\0';
-    NSString *res = [NSString stringWithUTF8String:buf];
-    free(buf);
+    _CRStrData d;
+    _cr_fill(self, &d, YES);
+    NSString *res = @"";
+    if ((d.ascii || d.idx) && range.location < d.u16 && range.length > 0) {
+        size_t len = range.length;
+        if (len > d.u16 - range.location) len = d.u16 - range.location;
+        if (d.ascii) {
+            res = _cr_new_string(d.s + range.location, len);
+        } else {
+            CRUtfCursor *cur = _cr_cursor(&d);
+            size_t need = cr_utf8_substring_utf16(d.idx, d.s, d.n, cur, range.location, len, NULL, 0);
+            char *buf = need != (size_t)-1 ? (char *)malloc(need + 1) : NULL;
+            if (buf) {
+                cr_utf8_substring_utf16(d.idx, d.s, d.n, cur, range.location, len, buf, need);
+                res = _cr_new_string(buf, need);
+                free(buf);
+            }
+        }
+    }
+    _cr_data_release(&d);
     return res;
 }
 
@@ -554,10 +882,11 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
     if (len == 0) return @"";
     if (len == 1 && _cr_is_path_separator(s[0])) return @"/";
 #ifdef _WIN32
-    if (len == 3 && s[1] == ':' && _cr_is_path_separator(s[2])) return [self substringToIndex:2];
+    if (len == 3 && s[1] == ':' && _cr_is_path_separator(s[2])) return _cr_new_string(s, 2);
 #endif
+    /* the path helpers work on byte offsets, not on the UTF-16 ranges of the substring methods */
     size_t start = _cr_path_last_start(s, len);
-    return [self substringWithRange:NSMakeRange(start, len - start)];
+    return _cr_new_string(s + start, len - start);
 }
 
 - (NSString *)pathExtension {
@@ -573,19 +902,19 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
     size_t len = _cr_path_length(s);
     size_t start = _cr_path_last_start(s, len);
     if (start == 0) return @"";
-    if (start == 1) return [self substringToIndex:1];
+    if (start == 1) return _cr_new_string(s, 1);
 #ifdef _WIN32
     /* "C:/" and not "C:", which is the current directory of the drive */
-    if (start == 3 && s[1] == ':') return [self substringToIndex:3];
+    if (start == 3 && s[1] == ':') return _cr_new_string(s, 3);
 #endif
-    return [self substringToIndex:start - 1];
+    return _cr_new_string(s, start - 1);
 }
 
 - (NSString *)stringByDeletingPathExtension {
     const char *s = [self UTF8String];
     const char *dot = strrchr(s, '.');
     if (!dot || (size_t)(dot - s) < _cr_path_last_start(s, strlen(s)) || dot == s) return [self copy];
-    return [self substringToIndex:(NSUInteger)(dot - s)];
+    return _cr_new_string(s, (size_t)(dot - s));
 }
 
 - (NSString *)lowercaseString {
@@ -623,18 +952,27 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
 }
 
 - (NSString *)stringByTrimmingCharactersInSet:(NSCharacterSet *)set {
-    (void)set;
+    /* Characters are code points here; the set answers for unichars, so a character beyond the BMP is never a member
+       (whitespace sets have none). Without a set: ASCII white space. */
     const char *s = [self UTF8String];
     if (!s) return @"";
     size_t start = 0;
     size_t end = strlen(s);
-    while (start < end && (s[start] == ' ' || s[start] == '\t' || s[start] == '\n' || s[start] == '\r')) {
-        start++;
+    while (start < end) {
+        uint32_t cp;
+        size_t step = cr_utf8_decode(s + start, end - start, &cp);
+        if (!_cr_trim_member(set, cp)) break;
+        start += step;
     }
-    while (end > start && (s[end - 1] == ' ' || s[end - 1] == '\t' || s[end - 1] == '\n' || s[end - 1] == '\r')) {
-        end--;
+    while (end > start) {
+        size_t p = end - 1;
+        while (p > start && ((unsigned char)s[p] & 0xC0) == 0x80) p--;
+        uint32_t cp;
+        cr_utf8_decode(s + p, end - p, &cp);
+        if (!_cr_trim_member(set, cp)) break;
+        end = p;
     }
-    return [self substringWithRange:NSMakeRange(start, end - start)];
+    return _cr_new_string(s + start, end - start);
 }
 
 - (NSString *)stringByReplacingOccurrencesOfString:(NSString *)target withString:(NSString *)replacement {
@@ -689,8 +1027,11 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
 
 @implementation NSMutableString {
     char *_buf;
-    size_t _len;
+    size_t _len;            /* bytes */
     size_t _cap;
+    size_t _u16;            /* UTF-16 units */
+    BOOL _nonAscii;
+    void *_idxp;            /* _CRStrIdx, dropped by every mutation */
 }
 
 + (instancetype)string {
@@ -743,8 +1084,15 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
     return self;
 }
 
+- (instancetype)initWithCharacters:(const unichar *)characters length:(NSUInteger)length {
+    self = [self init];
+    if (self) [self appendString:[NSString stringWithCharacters:characters length:length]];
+    return self;
+}
+
 - (void)dealloc {
     free(_buf);
+    _cr_idx_drop(&_idxp);
 }
 
 - (const char *)UTF8String {
@@ -752,7 +1100,68 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
 }
 
 - (NSUInteger)length {
-    return (NSUInteger)_len;
+    return (NSUInteger)_u16;
+}
+
+- (void)_crFill:(_CRStrData *)d needIndex:(BOOL)need {
+    _cr_data_init(d, _buf, _len, _u16, !_nonAscii);
+    _cr_data_shared(d, &_idxp, need);
+}
+
+/* After a mutation other than an append: count again */
+- (void)_recount {
+    _cr_idx_drop(&_idxp);
+    _nonAscii = !cr_utf8_is_ascii(_buf ? _buf : "", _len);
+    _u16 = _nonAscii ? cr_utf8_utf16_len(_buf, _len) : _len;
+}
+
+/* Replaces the UTF-16 range with the UTF-8 bytes b (valid). An astral character cut by the range (the range starts at
+   its low half or ends after its high half) keeps its cut half as U+FFFD, the one thing UTF-8 can say. A range outside
+   the string does nothing. */
+- (void)_spliceRange:(NSRange)range bytes:(const char *)b length:(size_t)bl {
+    _CRStrData d;
+    _cr_fill(self, &d, YES);
+    if ((d.ascii || d.idx) && range.location <= d.u16 && range.length <= d.u16 - range.location) {
+        int midA = 0, midB = 0;
+        size_t bs = _cr_byte_of_u16(&d, range.location, &midA);
+        size_t be = _cr_byte_of_u16(&d, range.location + range.length, &midB);
+        if (midB) be += 4;
+        size_t total = _len - (be - bs) + bl + (midA ? 3 : 0) + (midB ? 3 : 0);
+        char *fresh = (char *)malloc(total + 1);
+        if (fresh) {
+            static const char fffd[3] = { (char)0xEF, (char)0xBF, (char)0xBD };
+            size_t p = 0;
+            if (bs) memcpy(fresh, _buf, bs);
+            p += bs;
+            if (midA) { memcpy(fresh + p, fffd, 3); p += 3; }
+            if (bl) { memcpy(fresh + p, b, bl); p += bl; }
+            if (midB) { memcpy(fresh + p, fffd, 3); p += 3; }
+            if (_len > be) memcpy(fresh + p, _buf + be, _len - be);
+            p += _len - be;
+            fresh[p] = '\0';
+            free(_buf);
+            _buf = fresh;
+            _len = p;
+            _cap = total + 1;
+            [self _recount];
+        }
+    }
+    _cr_data_release(&d);
+}
+
+- (void)replaceCharactersInRange:(NSRange)range withString:(NSString *)aString {
+    _CRStrData s;
+    _cr_fill(aString ?: @"", &s, NO);
+    [self _spliceRange:range bytes:s.s length:s.n];
+    _cr_data_release(&s);
+}
+
+- (void)insertString:(NSString *)aString atIndex:(NSUInteger)loc {
+    [self replaceCharactersInRange:NSMakeRange(loc, 0) withString:aString];
+}
+
+- (void)deleteCharactersInRange:(NSRange)range {
+    [self _spliceRange:range bytes:"" length:0];
 }
 
 - (void)_ensureCapacity:(size_t)needed {
@@ -768,13 +1177,26 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
 
 - (void)appendString:(NSString *)aString {
     if (!aString) return;
-    const char *s = [aString UTF8String];
-    size_t slen = strlen(s);
-    [self _ensureCapacity:_len + slen + 1];
-    if (_buf) {
-        memcpy(_buf + _len, s, slen + 1);
-        _len += slen;
+    _CRStrData d;
+    _cr_fill(aString, &d, NO);
+    /* appending the string to itself: its bytes move with the buffer */
+    char *own = (aString == self && d.n) ? (char *)malloc(d.n + 1) : NULL;
+    const char *s = d.s;
+    if (own) {
+        memcpy(own, d.s, d.n + 1);
+        s = own;
     }
+    [self _ensureCapacity:_len + d.n + 1];
+    if (_buf) {
+        _cr_idx_drop(&_idxp);
+        memcpy(_buf + _len, s, d.n);
+        _len += d.n;
+        _buf[_len] = '\0';
+        _u16 += d.u16;
+        if (!d.ascii) _nonAscii = YES;
+    }
+    free(own);
+    _cr_data_release(&d);
 }
 
 - (void)appendFormat:(NSString *)format, ... {
@@ -786,9 +1208,13 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
 }
 
 - (void)setString:(NSString *)aString {
+    NSString *keep = aString == self ? [NSString stringWithUTF8String:[self UTF8String]] : aString;
+    _cr_idx_drop(&_idxp);
     _len = 0;
+    _u16 = 0;
+    _nonAscii = NO;
     if (_buf) _buf[0] = '\0';
-    [self appendString:aString];
+    [self appendString:keep];
 }
 
 - (id)copy {
@@ -797,19 +1223,86 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
 
 @end
 
+/* The UTF-16 information of the compiler emitted constant strings. Their layout is fixed by the compiler (no room for
+ * ivars), so it lives in a side table keyed by the object address; constants are immortal, so the entries are never
+ * freed, and they are immutable after creation (the index is published with a compare-and-swap like the heap strings').
+ * The table is guarded by a lock; a per thread last-hit cache keeps repeated access (a characterAtIndex: loop) off it. */
+typedef struct _CRConstInfo {
+    const void *key;
+    const char *utf8;       /* NUL terminated; for UTF-16 literals a converted copy */
+    size_t n;
+    size_t u16;
+    int ascii;
+    void *idxp;
+    struct _CRConstInfo *next;
+} _CRConstInfo;
+
+#define CR_CONST_BUCKETS 256
+static _CRConstInfo *_cr_const_table[CR_CONST_BUCKETS];
+static pthread_mutex_t _cr_const_lock = PTHREAD_MUTEX_INITIALIZER;
+static _Thread_local _CRConstInfo *_cr_const_last;
+static _CRConstInfo _cr_const_empty = { NULL, "", 0, 0, 1, NULL, NULL };
+
+/* `data` is the literal: UTF-8 bytes (NUL terminated), or n UTF-16 units when `utf16` */
+static _CRConstInfo *_cr_const_info(const void *key, const void *data, size_t n, BOOL utf16) {
+    _CRConstInfo *c = _cr_const_last;
+    if (c && c->key == key) return c;
+    pthread_mutex_lock(&_cr_const_lock);
+    size_t h = ((uintptr_t)key >> 4) % CR_CONST_BUCKETS;
+    for (c = _cr_const_table[h]; c; c = c->next) {
+        if (c->key == key) break;
+    }
+    if (!c) {
+        c = (_CRConstInfo *)calloc(1, sizeof(*c));
+        if (c) {
+            c->key = key;
+            c->utf8 = "";
+            if (utf16) {
+                size_t nb = cr_utf16_to_utf8((const uint16_t *)data, n, NULL, 0);
+                char *u = (char *)malloc(nb + 1);
+                if (u) {
+                    cr_utf16_to_utf8((const uint16_t *)data, n, u, nb);
+                    u[nb] = '\0';
+                    c->utf8 = u;
+                    c->n = nb;
+                }
+            } else if (data) {
+                c->utf8 = (const char *)data;
+                c->n = strlen((const char *)data);
+            }
+            c->ascii = cr_utf8_is_ascii(c->utf8, c->n);
+            c->u16 = c->ascii ? c->n : cr_utf8_utf16_len(c->utf8, c->n);
+            c->next = _cr_const_table[h];
+            _cr_const_table[h] = c;
+        }
+    }
+    pthread_mutex_unlock(&_cr_const_lock);
+    if (!c) return &_cr_const_empty;
+    _cr_const_last = c;
+    return c;
+}
+
+static void _cr_const_fill(_CRConstInfo *c, _CRStrData *d, BOOL need) {
+    _cr_data_init(d, c->utf8, c->n, c->u16, c->ascii);
+    _cr_data_shared(d, &c->idxp, need);
+}
+
 #ifdef CR_RUNTIME_APPLE
 /* Clang -fobjc-runtime=macosx -fno-constant-cfstrings emits a literal as { Class isa; const char *data; int length; }
- * (the ivars declared in NSString.h): the bytes of the literal as UTF-8 and their count. A string with characters
- * beyond ASCII has more bytes than characters: its length is the number of bytes, as for the strings made by
- * stringWithUTF8String: (_NSHeapString). */
+ * (the ivars declared in NSString.h): the bytes of the literal as UTF-8 and their count. The length in UTF-16 units
+ * (which differs from the byte count for characters beyond ASCII) comes from the side table above. */
 @implementation NSConstantString
 
 - (const char *)UTF8String {
     return _data ? _data : "";
 }
 
+- (void)_crFill:(_CRStrData *)d needIndex:(BOOL)need {
+    _cr_const_fill(_cr_const_info((__bridge const void *)self, _data, 0, NO), d, need);
+}
+
 - (NSUInteger)length {
-    return (NSUInteger)_length;
+    return (NSUInteger)_cr_const_info((__bridge const void *)self, _data, 0, NO)->u16;
 }
 
 - (id)copy {
@@ -836,45 +1329,28 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
     if (!_data) return "";
     /* Clang gnustep-2.0 NSConstantString flags: 0=ASCII, 1=UTF-8, 2=UTF-16, 3=UTF-32 */
     uint32_t enc = _flags & 0x3;
-    if (enc == 2) {
-        static _Thread_local char ring[16][1024]; /* per thread: others may be in here */
-        static _Thread_local unsigned int slot = 0;
-        char *out = ring[slot++ & 15];
-        const uint16_t *u16 = (const uint16_t *)_data;
-        size_t pos = 0;
-        for (uint32_t i = 0; i < _length && pos + 5 < sizeof(ring[0]); i++) {
-            uint32_t cp = u16[i];
-            if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < _length) {
-                uint32_t low = u16[i + 1];
-                if (low >= 0xDC00 && low <= 0xDFFF) {
-                    cp = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));
-                    i++;
-                }
-            }
-            if (cp < 0x80) {
-                out[pos++] = (char)cp;
-            } else if (cp < 0x800) {
-                out[pos++] = (char)(0xC0 | (cp >> 6));
-                out[pos++] = (char)(0x80 | (cp & 0x3F));
-            } else if (cp < 0x10000) {
-                out[pos++] = (char)(0xE0 | (cp >> 12));
-                out[pos++] = (char)(0x80 | ((cp >> 6) & 0x3F));
-                out[pos++] = (char)(0x80 | (cp & 0x3F));
-            } else {
-                out[pos++] = (char)(0xF0 | (cp >> 18));
-                out[pos++] = (char)(0x80 | ((cp >> 12) & 0x3F));
-                out[pos++] = (char)(0x80 | ((cp >> 6) & 0x3F));
-                out[pos++] = (char)(0x80 | (cp & 0x3F));
-            }
-        }
-        out[pos] = '\0';
-        return out;
-    }
+    /* The UTF-8 form of a UTF-16 literal is converted once and kept in the side table (the string is immortal) */
+    if (enc == 2) return _cr_const_info((__bridge const void *)self, _data, _length, YES)->utf8;
     return _data;
 }
 
+- (_CRConstInfo *)_crInfo {
+    return _cr_const_info((__bridge const void *)self, _data, _length, (_flags & 0x3) == 2);
+}
+
+- (void)_crFill:(_CRStrData *)d needIndex:(BOOL)need {
+    if (!_data || (_flags & 0x3) == 0) {
+        /* ASCII: the bytes are the units */
+        _cr_data_init(d, _data, _data ? _length : 0, _data ? _length : 0, 1);
+        return;
+    }
+    _cr_const_fill([self _crInfo], d, need);
+}
+
 - (NSUInteger)length {
-    return _length;
+    if (!_data) return 0;
+    if ((_flags & 0x3) == 0) return _length;
+    return (NSUInteger)[self _crInfo]->u16;
 }
 
 - (id)copy {

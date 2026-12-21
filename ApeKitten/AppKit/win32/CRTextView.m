@@ -55,36 +55,47 @@
 
 /* --- Indexes --- */
 
-/* The UTF-16 units of the control before the byte at offset */
+/* The UTF-16 units of the control before the NSString index `offset` (also UTF-16 units; the control counts a CR LF
+   as one; an index inside a surrogate pair is taken as after it) */
 static LONG _cr_cp_of(NSString *string, NSUInteger offset) {
     const unsigned char *p = (const unsigned char *)string.UTF8String;
     LONG cp = 0;
-    for (NSUInteger i = 0; i < offset && p[i];) {
+    NSUInteger units = 0;
+    for (NSUInteger i = 0; units < offset && p[i];) {
         if (p[i] == '\r' && p[i + 1] == '\n') {
             i += 2;
+            units += 2;
             cp++;
         } else {
-            if ((p[i] & 0xC0) != 0x80) cp += p[i] >= 0xF0 ? 2 : 1;
+            NSUInteger width = p[i] >= 0xF0 ? 2 : 1;
             i++;
+            while ((p[i] & 0xC0) == 0x80) i++;
+            units += width;
+            cp += (LONG)width;
         }
     }
     return cp;
 }
 
+/* The NSString index (UTF-16 units) of the control's position cp */
 static NSUInteger _cr_offset_of(NSString *string, LONG cp) {
     const unsigned char *p = (const unsigned char *)string.UTF8String;
+    NSUInteger units = 0;
     NSUInteger i = 0;
     for (LONG at = 0; at < cp && p[i];) {
         if (p[i] == '\r' && p[i + 1] == '\n') {
             i += 2;
+            units += 2;
             at++;
         } else {
-            at += p[i] >= 0xF0 ? 2 : 1;
+            NSUInteger width = p[i] >= 0xF0 ? 2 : 1;
+            at += (LONG)width;
+            units += width;
             i++;
             while ((p[i] & 0xC0) == 0x80) i++;
         }
     }
-    return i;
+    return units;
 }
 
 /* --- The find panel --- */

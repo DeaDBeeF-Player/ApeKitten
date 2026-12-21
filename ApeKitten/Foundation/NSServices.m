@@ -572,11 +572,27 @@ BOOL (*_CRThemeIsDarkHook)(void);
 
 /* --- NSJSONSerialization --- */
 
+/* Appends n bytes of UTF-8 which are whole characters (a string is valid UTF-8 from the moment it is made: bytes cannot
+   be appended one at a time) */
+static void _cr_json_append_bytes(NSMutableString *out, const char *bytes, size_t n) {
+    if (!n) return;
+    char *copy = (char *)malloc(n + 1);
+    if (!copy) return;
+    memcpy(copy, bytes, n);
+    copy[n] = '\0';
+    [out appendString:[NSString stringWithUTF8String:copy]];
+    free(copy);
+}
+
 static void _cr_json_append_escaped(NSMutableString *out, NSString *s) {
     [out appendString:@"\""];
     const char *p = [s UTF8String];
+    const char *run = p; /* the bytes since the last escape, copied together */
     while (*p) {
         unsigned char c = (unsigned char)*p++;
+        if (c >= 0x20 && c != '"' && c != '\\') continue;
+        _cr_json_append_bytes(out, run, (size_t)(p - 1 - run));
+        run = p;
         switch (c) {
             case '"':  [out appendString:@"\\\""]; break;
             case '\\': [out appendString:@"\\\\"]; break;
@@ -586,15 +602,11 @@ static void _cr_json_append_escaped(NSMutableString *out, NSString *s) {
             case '\r': [out appendString:@"\\r"]; break;
             case '\t': [out appendString:@"\\t"]; break;
             default:
-                if (c < 0x20) {
-                    [out appendFormat:@"\\u%04x", (unsigned int)c];
-                } else {
-                    char tmp[2] = { (char)c, '\0' };
-                    [out appendString:[NSString stringWithUTF8String:tmp]];
-                }
+                [out appendFormat:@"\\u%04x", (unsigned int)c];
                 break;
         }
     }
+    _cr_json_append_bytes(out, run, (size_t)(p - run));
     [out appendString:@"\""];
 }
 
@@ -655,6 +667,12 @@ static NSString *_cr_jp_parse_string(_CRJsonParser *jp) {
     jp->pos++;
     NSMutableString *ms = [NSMutableString string];
     while (jp->pos < jp->len) {
+        /* the plain bytes up to the next quote or backslash, together (they are whole characters) */
+        size_t run = jp->pos;
+        while (run < jp->len && jp->s[run] != '"' && jp->s[run] != '\\') run++;
+        _cr_json_append_bytes(ms, jp->s + jp->pos, run - jp->pos);
+        jp->pos = run;
+        if (jp->pos >= jp->len) break;
         char c = jp->s[jp->pos++];
         if (c == '"') return [ms copy];
         if (c == '\\' && jp->pos < jp->len) {
@@ -668,7 +686,40 @@ static NSString *_cr_jp_parse_string(_CRJsonParser *jp) {
                 case 'n':  [ms appendString:@"\n"]; break;
                 case 'r':  [ms appendString:@"\r"]; break;
                 case 't':  [ms appendString:@"\t"]; break;
+                case 'u': {
+                    /* \uXXXX, a surrogate pair for a character beyond the BMP (an unpaired one becomes U+FFFD) */
+                    unichar units[2];
+                    NSUInteger count = 0;
+                    for (int k = 0; k < 2; k++) {
+                        size_t at = jp->pos;
+                        if (k == 1) {
+                            if (at + 6 > jp->len || jp->s[at] != '\\' || jp->s[at + 1] != 'u') break;
+                            at += 2;
+                        }
+                        if (at + 4 > jp->len) break;
+                        unsigned int v = 0;
+                        int digits = 0;
+                        for (; digits < 4; digits++) {
+                            char h = jp->s[at + (size_t)digits];
+                            int d = h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10
+                                  : h >= 'A' && h <= 'F' ? h - 'A' + 10 : -1;
+                            if (d < 0) break;
+                            v = v * 16 + (unsigned int)d;
+                        }
+                        if (digits < 4) break;
+                        if (k == 1 && (v & 0xFC00) != 0xDC00) break;
+                        units[count++] = (unichar)v;
+                        jp->pos = at + 4;
+                        if ((v & 0xFC00) != 0xD800) break;
+                    }
+                    if (count) [ms appendString:[NSString stringWithCharacters:units length:count]];
+                    break;
+                }
                 default: {
+                    if ((unsigned char)e >= 0x80) {
+                        jp->pos--; /* the first byte of a character: it is text, not an escape */
+                        break;
+                    }
                     char tmp[2] = { e, '\0' };
                     [ms appendString:[NSString stringWithUTF8String:tmp]];
                     break;

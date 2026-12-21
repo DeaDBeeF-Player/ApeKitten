@@ -18,6 +18,12 @@ NS_ASSUME_NONNULL_BEGIN
 
 typedef NSUInteger NSStringEncoding;
 static const NSStringEncoding NSUTF8StringEncoding = 4;
+/* NSString converts UTF-8 (the others act as UTF-8) and the UTF-16 encodings: NSUnicodeStringEncoding writes a byte
+   order mark and little endian, and reads by the mark (little endian without one) */
+static const NSStringEncoding NSUnicodeStringEncoding = 10;
+static const NSStringEncoding NSUTF16StringEncoding = 10;
+static const NSStringEncoding NSUTF16BigEndianStringEncoding = 0x90000100;
+static const NSStringEncoding NSUTF16LittleEndianStringEncoding = 0x94000100;
 
 typedef NS_OPTIONS(NSUInteger, NSDataWritingOptions) {
     NSDataWritingAtomic NS_SWIFT_NAME(atomic) = 1 << 0
