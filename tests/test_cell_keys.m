@@ -56,7 +56,7 @@ static void pump(int iterations) {
     [self.log addObject:[NSString stringWithFormat:@"end %@ %@", n.object == self.table ? @"table" : @"?",
                                                    n.userInfo[NSTextMovementUserInfoKey]]];
 }
-- (BOOL)control:(NSControl *)c textShouldEndEditing:(NSTextView *)e {
+- (BOOL)control:(NSControl *)c textShouldEndEditing:(NSText *)e {
     [self.log addObject:@"should"];
     return !self.vetoes;
 }

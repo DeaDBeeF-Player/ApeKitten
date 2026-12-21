@@ -153,6 +153,7 @@ CORE_OBJS := \
 	$(BUILD_DIR)/NSSegmentedControl.o \
 	$(BUILD_DIR)/NSColorWell.o \
 	$(BUILD_DIR)/NSGridView.o \
+	$(BUILD_DIR)/NSText.o \
 	$(BUILD_DIR)/NSTextView.o \
 	$(BUILD_DIR)/NSPopover.o \
 	$(BUILD_DIR)/NSViewExtras.o \
@@ -271,6 +272,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_escape_key.o \
 	$(BUILD_DIR)/test_cell_keys.o \
 	$(BUILD_DIR)/test_field_editing.o \
+	$(BUILD_DIR)/test_text_signatures.o \
 	$(BUILD_DIR)/test_panels.o \
 	$(BUILD_DIR)/test_selection_loop.o \
 	$(BUILD_DIR)/test_styling.o \
@@ -611,6 +613,9 @@ $(BUILD_DIR)/NSColorWell.o: ApeKitten/AppKit/NSColorWell.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/NSGridView.o: ApeKitten/AppKit/NSGridView.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSText.o: ApeKitten/AppKit/NSText.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/NSTextView.o: ApeKitten/AppKit/NSTextView.m | $(BUILD_DIR)
@@ -967,6 +972,9 @@ $(BUILD_DIR)/test_nsimage_pdf.o: tests/test_nsimage_pdf.m tests/test_harness.h t
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_edit_actions.o: tests/test_edit_actions.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_text_signatures.o: tests/test_text_signatures.m tests/test_harness.h tests/gtk_test_helpers.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_undo.o: tests/test_undo.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h | $(BUILD_DIR)

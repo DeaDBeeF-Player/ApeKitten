@@ -706,6 +706,7 @@ static void test_option_click_expands_and_collapses_a_whole_subtree(void) {
 @property (nonatomic, assign) BOOL viewBased;
 @property (nonatomic, assign) BOOL formats;      /* willDisplayCell: gives the cells of column b a formatter */
 @property (nonatomic, strong) KeysFormatter *formatter;
+@property (nonatomic, strong) id lastCell;      /* what willDisplayCell: was given last */
 @property (nonatomic, weak) KeysTable *ds;
 @end
 @implementation KeysListener
@@ -735,7 +736,8 @@ static void test_option_click_expands_and_collapses_a_whole_subtree(void) {
 - (void)acted:(NSTextField *)field { [self.log addObject:[NSString stringWithFormat:@"action %@", field.identifier]]; }
 - (void)tableView:(NSTableView *)tableView willDisplayCell:(id)cell forTableColumn:(NSTableColumn *)column row:(NSInteger)row {
     [self.log addObject:[NSString stringWithFormat:@"display %@%ld", column.identifier, (long)row]];
-    if (self.formats && [column.identifier isEqualToString:@"b"]) ((NSTextField *)cell).formatter = self.formatter;
+    if ([column.identifier isEqualToString:@"b"]) self.lastCell = cell;
+    if (self.formats && [column.identifier isEqualToString:@"b"]) ((NSTextFieldCell *)cell).formatter = self.formatter;
 }
 - (void)controlTextDidBeginEditing:(NSNotification *)note { [self.log addObject:@"begin"]; }
 - (void)controlTextDidEndEditing:(NSNotification *)note {
@@ -747,7 +749,7 @@ static void test_option_click_expands_and_collapses_a_whole_subtree(void) {
     [self.log addObject:[NSString stringWithFormat:@"valid %@ %@", control == self.table ? @"table" : @"field", object]];
     return YES;
 }
-- (BOOL)control:(NSControl *)control textShouldEndEditing:(NSTextView *)editor {
+- (BOOL)control:(NSControl *)control textShouldEndEditing:(NSText *)editor {
     [self.log addObject:[NSString stringWithFormat:@"should %@", editor.string]];
     return !self.vetoes;
 }
@@ -956,6 +958,11 @@ static void test_the_delegate_sets_the_formatter_of_a_cell_before_it_is_shown(vo
     ASSERT_TRUE([l.log containsObject:@"display a2"]);
     ASSERT_STR_EQ([field_at(k, 1, 0).stringValue UTF8String], "B0");
     ASSERT_STR_EQ([field_at(k, 0, 0).stringValue UTF8String], "a0");
+    /* the delegate got the NSTextFieldCell of the field (not the field), whose formatter is the field's */
+    ASSERT_TRUE([l.lastCell isKindOfClass:[NSTextFieldCell class]]);
+    ASSERT_TRUE(![l.lastCell isKindOfClass:[NSView class]]);
+    ASSERT_TRUE(l.lastCell == [(NSTextField *)[l.lastCell controlView] cell]);
+    ASSERT_TRUE(field_at(k, 1, 0).formatter == l.formatter && field_at(k, 1, 0).cell.formatter == l.formatter);
     /* an edit starts with the editing string (here the value itself, as the formatter of Track Properties does: the
        text of a cell with many values is edited whole) */
     select_row(k, 0);

@@ -26,6 +26,8 @@ static void pump(void) {
 @public
     BOOL viewBased;
     BOOL logCommands;       /* the commands of the field editor which the delegate is offered go to the log */
+    BOOL logShouldBegin;    /* control:textShouldBeginEditing: of a plain field goes to the log ("shouldBegin <editor text>") */
+    BOOL beginVeto;         /* ... and says no */
     NSString *handles;      /* the command the delegate handles (and tells so), nil: none */
     BOOL abortsOnCancel;    /* what a delegate which handles cancelOperation: for a table does: gives up the edit */
     NSMutableArray<NSString *> *log;
@@ -105,8 +107,13 @@ static void pump(void) {
     [log addObject:[NSString stringWithFormat:@"action %@", field.identifier]];
 }
 
+- (BOOL)control:(NSControl *)control textShouldBeginEditing:(NSText *)editor {
+    if (control.identifier && logShouldBegin) [log addObject:[NSString stringWithFormat:@"shouldBegin %@", editor.string]];
+    return !(control.identifier && beginVeto);
+}
+
 /* (only a plain field is logged: the cells of the tests do not have an identifier) */
-- (BOOL)control:(NSControl *)control textShouldEndEditing:(NSTextView *)editor {
+- (BOOL)control:(NSControl *)control textShouldEndEditing:(NSText *)editor {
     if (control.identifier) [log addObject:@"should"];
     return YES;
 }
@@ -680,7 +687,7 @@ static BOOL g_veto;
     [log addObject:[NSString stringWithFormat:@"valid %@", object]];
     return YES;
 }
-- (BOOL)control:(NSControl *)control textShouldEndEditing:(NSTextView *)editor {
+- (BOOL)control:(NSControl *)control textShouldEndEditing:(NSText *)editor {
     [log addObject:@"should"];
     return !g_veto;
 }
@@ -1000,6 +1007,31 @@ static void test_field_sends_action_on_end_editing(void) {
     [f.window close];
 }
 
+/* Measured on macOS: control:textShouldBeginEditing: comes with the first change of an edit, before the text changes (the
+   field editor holds the old text), then controlTextDidBeginEditing:. NO keeps the old text; the next change asks again. */
+static void test_field_should_begin_editing_before_the_first_change_and_refusal(void) {
+    FieldFixture f = make_fields();
+    f.owner->logShouldBegin = YES;
+    field_focus(f, f.a);
+    field_type(f.a, L"x");
+    ASSERT_FIELD_LOG(f, "shouldBegin old, begin");
+    field_type(f.a, L"y"); /* the edit has begun: no new question */
+    ASSERT_FIELD_LOG(f, "shouldBegin old, begin");
+    field_focus(f, f.b);
+    f.owner->beginVeto = YES;
+    field_type(f.b, L"x");
+    ASSERT_FIELD_LOG(f, "shouldBegin old");
+    ASSERT_STR_EQ([f.b.stringValue UTF8String], "old");
+    field_type(f.b, L"z");
+    ASSERT_FIELD_LOG(f, "shouldBegin old, shouldBegin old");
+    ASSERT_STR_EQ([f.b.stringValue UTF8String], "old");
+    f.owner->beginVeto = NO;
+    field_type(f.b, L"w");
+    ASSERT_FIELD_LOG(f, "shouldBegin old, shouldBegin old, shouldBegin old, begin");
+    ASSERT_TRUE(![f.b.stringValue isEqualToString:@"old"]);
+    [f.window close];
+}
+
 static void test_field_not_editable_has_no_edit(void) {
     FieldFixture f = make_fields();
     f.a.editable = NO;
@@ -1063,6 +1095,7 @@ void run_win32_cell_editing_tests(void) {
     RUN_TEST(test_field_edit_goes_on_in_another_window_and_when_the_window_closes);
     RUN_TEST(test_field_moved_by_the_program_and_then_the_window_closing_ends_once);
     RUN_TEST(test_field_sends_action_on_end_editing);
+    RUN_TEST(test_field_should_begin_editing_before_the_first_change_and_refusal);
     RUN_TEST(test_field_not_editable_has_no_edit);
     RUN_TEST(test_search_field_end_of_edit_and_return);
 }

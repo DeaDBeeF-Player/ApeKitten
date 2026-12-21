@@ -8,6 +8,7 @@
 
 #import <AppKit/NSControl.h>
 #import <AppKit/NSTextField.h>
+#import <AppKit/NSText.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSContainers.h>
@@ -160,7 +161,8 @@ typedef NS_ENUM(NSUInteger, NSTabViewBorderType) {
 @property (nonatomic, assign) BOOL allowsNonContiguousLayout;
 @end
 
-@interface NSTextView : NSView
+/* (an NSText, as in AppKit; the properties below are the ones this class backs with its widget) */
+@interface NSTextView : NSText
 @property (nonatomic, copy) NSString *string;
 @property (nullable, nonatomic, readonly, strong) NSMutableAttributedString *textStorage;
 @property (nullable, nonatomic, readonly, strong) NSLayoutManager *layoutManager;
@@ -168,7 +170,7 @@ typedef NS_ENUM(NSUInteger, NSTabViewBorderType) {
 @property (nonatomic, assign, getter=isEditable) BOOL editable;
 @property (nonatomic, assign, getter=isSelectable) BOOL selectable;
 @property (nullable, nonatomic, strong) NSColor *textColor;
-@property (nonatomic, strong) NSColor *backgroundColor;
+@property (nullable, nonatomic, strong) NSColor *backgroundColor;
 @property (null_unspecified, nonatomic, strong) NSColor *insertionPointColor;
 @property (nonatomic, assign) BOOL drawsBackground;
 @property (nonatomic, assign, getter=isVerticallyResizable) BOOL verticallyResizable;

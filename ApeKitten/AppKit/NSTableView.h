@@ -87,20 +87,14 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
 - (BOOL)tableView:(NSTableView *)tableView acceptDrop:(id<NSDraggingInfo>)info row:(NSInteger)row dropOperation:(NSTableViewDropOperation)dropOperation;
 @end
 
-@class NSTextView;
-
-@protocol NSTableViewDelegate <NSObject>
+/* The text editing delegate methods of a table without views (its cells are edited by the table, which is their control)
+   are those of NSControlTextEditingDelegate (NSControl.h; see NSTextFieldDelegate in NSAppKitCompat.h for which are
+   called). APEKITTEN STUB: control:textShouldBeginEditing:, didFailToFormatString:, didFailToValidatePartialString: and
+   textView:completions: are never called for the cells of a table. */
+@protocol NSTableViewDelegate <NSControlTextEditingDelegate>
 @optional
-/* A command of the editor of a cell without a delegate of its own (as for NSTextFieldDelegate) */
-- (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)commandSelector;
-/* The text editing delegate methods of a table without views (its cells are edited by the table, which is their control) */
-- (void)controlTextDidBeginEditing:(NSNotification *)obj;
-- (void)controlTextDidChange:(NSNotification *)obj;
-- (void)controlTextDidEndEditing:(NSNotification *)obj;
-- (BOOL)control:(NSControl *)control isValidObject:(id)obj;
-- (BOOL)control:(NSControl *)control textShouldEndEditing:(NSTextView *)fieldEditor;
-/* Before a cell of a table without views is shown (not for tables with views): the cell is the text field which shows
-   the value (it has no NSCell of its own), whose formatter, font, colours and so on the delegate may set */
+/* Before a cell of a table without views is shown (not for tables with views): the cell is the NSTextFieldCell of the text
+   field which shows the value, whose formatter, font, colours and so on (the field's) the delegate may set */
 - (void)tableView:(NSTableView *)tableView willDisplayCell:(id)cell forTableColumn:(nullable NSTableColumn *)tableColumn
               row:(NSInteger)row;
 - (nullable NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(nullable NSTableColumn *)tableColumn row:(NSInteger)row;

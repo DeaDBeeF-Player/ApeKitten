@@ -36,6 +36,8 @@ static void pump(int iterations) {
 @property (nonatomic, strong) NSMutableArray<NSString *> *log;
 @property (nonatomic) BOOL logsCommands;
 @property (nonatomic) BOOL vetoes;
+@property (nonatomic) BOOL logsShouldBegin;   /* control:textShouldBeginEditing: is logged ("shouldBegin <text of the editor>") */
+@property (nonatomic) BOOL beginVetoes;       /* ... and says no */
 @end
 @implementation FEOwner
 - (instancetype)init {
@@ -48,7 +50,11 @@ static void pump(int iterations) {
 - (void)controlTextDidEndEditing:(NSNotification *)n {
     [self.log addObject:[NSString stringWithFormat:@"end %@ %@", [self name:n.object], n.userInfo[NSTextMovementUserInfoKey]]];
 }
-- (BOOL)control:(NSControl *)c textShouldEndEditing:(NSTextView *)editor {
+- (BOOL)control:(NSControl *)c textShouldBeginEditing:(NSText *)editor {
+    if (self.logsShouldBegin) [self.log addObject:[NSString stringWithFormat:@"shouldBegin %@", editor.string]];
+    return !self.beginVetoes;
+}
+- (BOOL)control:(NSControl *)c textShouldEndEditing:(NSText *)editor {
     [self.log addObject:@"should"];
     return !self.vetoes;
 }
@@ -298,6 +304,39 @@ static void test_sends_action_on_end_editing_sends_it_for_every_end(void) {
     [f.window orderOut:nil];
 }
 
+/* Measured on macOS: control:textShouldBeginEditing: comes with the first change of an edit, before the text changes (the
+   field editor holds the old text), then controlTextDidBeginEditing:. NO keeps the old text and the next change asks again. */
+static void test_should_begin_editing_comes_before_the_first_change_and_may_refuse(void) {
+    FEFixture f = fixture();
+    f.owner.logsShouldBegin = YES;
+    focus(f, f.a);
+    ASSERT_FE_LOG(f, ""); /* the focus alone asks nothing */
+    type(f.a, "x");
+    ASSERT_FE_LOG(f, "shouldBegin old, begin");
+    ASSERT_STR_EQ([f.a.stringValue UTF8String], "oldx");
+    type(f.a, "y"); /* the edit has begun: no new question */
+    ASSERT_FE_LOG(f, "shouldBegin old, begin");
+    /* a refusal: the text stays, no beginning, and the next change asks again */
+    focus(f, f.b);
+    f.owner.beginVetoes = YES;
+    type(f.b, "x");
+    ASSERT_FE_LOG(f, "shouldBegin old");
+    ASSERT_STR_EQ([f.b.stringValue UTF8String], "old");
+    type(f.b, "z");
+    ASSERT_FE_LOG(f, "shouldBegin old, shouldBegin old");
+    ASSERT_STR_EQ([f.b.stringValue UTF8String], "old");
+    f.owner.beginVetoes = NO;
+    type(f.b, "w");
+    ASSERT_FE_LOG(f, "shouldBegin old, shouldBegin old, shouldBegin old, begin");
+    ASSERT_STR_EQ([f.b.stringValue UTF8String], "oldw");
+    /* after the end of the edit the next one asks again, with the text as it is then */
+    press_return(f.b);
+    [f.owner.log removeAllObjects];
+    type(f.b, "v");
+    ASSERT_FE_LOG(f, "shouldBegin oldw, begin");
+    [f.window orderOut:nil];
+}
+
 static void test_a_field_which_is_not_editable_has_no_edit(void) {
     FEFixture f = fixture();
     f.a.editable = NO;
@@ -349,6 +388,7 @@ void run_field_editing_tests(void) {
     RUN_TEST(test_the_window_going_away_does_not_end_the_edit);
     RUN_TEST(test_a_focus_moved_by_the_program_and_then_the_window_closing_ends_once);
     RUN_TEST(test_sends_action_on_end_editing_sends_it_for_every_end);
+    RUN_TEST(test_should_begin_editing_comes_before_the_first_change_and_may_refuse);
     RUN_TEST(test_a_field_which_is_not_editable_has_no_edit);
     RUN_TEST(test_a_search_field_sends_the_search_when_its_edit_ends);
     RUN_TEST(test_return_in_a_search_field_sends_one_action_or_two);

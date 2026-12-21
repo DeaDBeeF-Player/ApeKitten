@@ -475,21 +475,16 @@ enum {
 - (nullable NSUndoManager *)windowWillReturnUndoManager:(NSWindow *)window;
 @end
 
-@class NSTextView;
-
-@protocol NSTextFieldDelegate <NSObject>
-@optional
-- (void)controlTextDidBeginEditing:(NSNotification *)obj;
-- (void)controlTextDidChange:(NSNotification *)obj;
-- (void)controlTextDidEndEditing:(NSNotification *)obj;
-/* A command of the field editor (Return: insertNewline:, Escape: cancelOperation:, Tab: insertTab:, Shift-Tab:
-   insertBacktab:) is offered here first; YES: handled, the field does nothing more with it */
-- (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)commandSelector;
-/* Asked, in this order, when the user changed the text and something ends the edit (Return, Tab, another field, ...):
-   the value the text stands for, then the editor. NO from either keeps the edit going. Not asked for an edit which
-   changed nothing. */
-- (BOOL)control:(NSControl *)control isValidObject:(id)obj;
-- (BOOL)control:(NSControl *)control textShouldEndEditing:(NSTextView *)fieldEditor;
+/* The editing delegate methods of AppKit (NSControl.h): NSTextFieldDelegate and NSTableViewDelegate have them.
+   Implemented here: the three notifications; textShouldBeginEditing: (asked, before the text of an edit which would be
+   the first changes, with the text as it was; NO keeps the text as it was, and it is asked again for the next change);
+   textView:doCommandBySelector: (Return: insertNewline:, Escape: cancelOperation:, Tab: insertTab:, Shift-Tab:
+   insertBacktab: are offered first; YES: handled); isValidObject: then textShouldEndEditing: (asked, in this order,
+   when the user changed the text and something ends the edit (Return, Tab, another field, ...); NO from either keeps
+   the edit going; not asked for an edit which changed nothing).
+   APEKITTEN STUB: didFailToFormatString:, didFailToValidatePartialString: and textView:completions: are declared and
+   never called. */
+@protocol NSTextFieldDelegate <NSControlTextEditingDelegate>
 @end
 
 @protocol NSSearchFieldDelegate <NSTextFieldDelegate>
@@ -542,7 +537,18 @@ extern NSString *const NSComboBoxWillDismissNotification NS_SWIFT_NAME(NSComboBo
 - (NSInteger)indexOfItemWithObjectValue:(id)object;
 @end
 
-@interface NSTextFieldCell : NSCell
+/* APEKITTEN STUB (partly): the cell of an NSTextField (see NSCell.h); text colour, background, placeholder are the field's
+   (a cell of no field keeps them), bezelStyle and the attributed placeholder are only kept, setUpFieldEditorAttributes:
+   changes nothing */
+@interface NSTextFieldCell : NSActionCell
+- (instancetype)initTextCell:(NSString *)string;
+@property (nullable, nonatomic, strong) NSColor *backgroundColor;
+@property (nonatomic, assign) BOOL drawsBackground;
+@property (nullable, nonatomic, strong) NSColor *textColor;
+@property (nullable, nonatomic, copy) NSString *placeholderString;
+@property (nullable, nonatomic, copy) NSAttributedString *placeholderAttributedString; /* APEKITTEN STUB: only kept */
+@property (nonatomic, assign) NSUInteger bezelStyle; /* APEKITTEN STUB: only kept */
+- (NSText *)setUpFieldEditorAttributes:(NSText *)textObj; /* APEKITTEN STUB: returns its argument */
 @end
 
 @interface NSSearchFieldCell : NSTextFieldCell

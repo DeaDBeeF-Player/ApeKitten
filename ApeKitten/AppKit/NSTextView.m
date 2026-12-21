@@ -51,6 +51,19 @@
     BOOL _syncing;
 }
 
+/* (properties NSText declares too: this class keeps its own, backed by its widget) */
+@synthesize editable = _editable;
+@synthesize selectable = _selectable;
+@synthesize drawsBackground = _drawsBackground;
+@synthesize textColor = _textColor;
+@synthesize backgroundColor = _backgroundColor;
+@synthesize font = _font;
+@synthesize richText = _richText;
+@synthesize importsGraphics = _importsGraphics;
+@synthesize usesFontPanel = _usesFontPanel;
+@synthesize verticallyResizable = _verticallyResizable;
+@synthesize horizontallyResizable = _horizontallyResizable;
+
 - (instancetype)initWithFrame:(NSRect)frameRect {
     self = [super initWithFrame:frameRect];
     if (self) {

@@ -10,7 +10,43 @@
    (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
 #pragma clang diagnostic ignored "-Wobjc-designated-initializers"
 
+static NSMutableDictionary<NSString *, id> *CRCellClasses; /* +setCellClass: of a class (by its name) */
+
 @implementation NSControl
+
+@synthesize cell = _cell;
+
++ (Class)cellClass {
+    for (Class c = self; c; c = class_getSuperclass(c)) {
+        id set = CRCellClasses[NSStringFromClass(c)];
+        if (set) return set == [NSNull null] ? nil : (Class)set;
+    }
+    return nil;
+}
+
++ (void)setCellClass:(Class)cellClass {
+    if (!CRCellClasses) CRCellClasses = [NSMutableDictionary dictionary];
+    CRCellClasses[NSStringFromClass(self)] = cellClass ? (id)cellClass : (id)[NSNull null];
+}
+
+/* The cell is made when it is first asked for (not for a class which has no cell class) */
+- (NSCell *)cell {
+    if (!_cell) {
+        Class cellClass = [[self class] cellClass];
+        if (cellClass) {
+            _cell = [[cellClass alloc] init];
+            [_cell _attachToControl:self];
+        }
+    }
+    return _cell;
+}
+
+- (void)setCell:(NSCell *)cell {
+    if (_cell == cell) return;
+    if (_cell.controlView == self) _cell.controlView = nil;
+    _cell = cell;
+    [_cell _attachToControl:self];
+}
 
 - (instancetype)initWithFrame:(NSRect)frameRect {
     self = [super initWithFrame:frameRect];

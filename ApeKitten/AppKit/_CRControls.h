@@ -20,6 +20,12 @@
 - (void)_applyFont;
 @end
 
+@interface NSCell (CRControl)
+/* The cell becomes the cell of the control: the settings it holds itself go to the control, from then on the control's
+   are the cell's (NSCell.m) */
+- (void)_attachToControl:(NSControl *)control;
+@end
+
 @interface NSControl (CRPeerAction)
 /* Calls the action on the target, when there are both */
 - (void)_performPeerAction;
@@ -53,6 +59,7 @@
     BOOL _settingText;    /* the program is setting the text, which sends no text notifications */
     BOOL _textEditingBegun; /* the user changed the text since the field got focus or Return */
     NSString *_focusText;   /* the text when the field got the focus, which Escape puts back */
+    NSString *_lastText;    /* the text before the user's latest change (textShouldBeginEditing: may take it back) */
     BOOL _sessionOpen;      /* the field is edited (it got the focus and nothing ended the edit yet) */
     BOOL _endChecked;       /* the delegate agreed to the end of this edit (it is not asked again) */
     BOOL _valueSent;        /* a cell of a table without views gave its value to the data source in this edit */
@@ -108,7 +115,8 @@
    name, like AppKit's text controls do */
 - (void)_postTextNotification:(NSString *)name delegateSelector:(SEL)selector;
 - (void)_postTextNotification:(NSString *)name userInfo:(NSDictionary *)userInfo delegateSelector:(SEL)selector;
-- (void)_textChangedByUser;
+/* NO: the delegate's control:textShouldBeginEditing: said no and the text is as it was */
+- (BOOL)_textChangedByUser;
 @end
 
 /* What the peer of a combo box tells (NSTextField.m) */

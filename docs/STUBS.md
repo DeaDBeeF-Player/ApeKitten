@@ -1,0 +1,77 @@
+# Stubs
+
+Some classes and methods exist in ApeKitten only so that a program written against AppKit compiles with AppKit's
+signatures and finds the classes it expects. Where ApeKitten does not do (all of) what AppKit does, the code says so:
+a comment `APEKITTEN STUB: <what is missing>` at the declaration (header) and at the implementation. This file is the
+one list of them. A test (`textsignatures`, `test_every_stub_marker_is_listed_in_stubs_md`) fails when a source file
+under `ApeKitten/AppKit/` holds the marker and is not named here, or when a file named here holds none. Keep both in
+step: when a stub gets a real implementation, remove its marker; when the last marker of a file goes, remove the file
+from this list.
+
+## Text and cells
+
+### `ApeKitten/AppKit/NSText.h`, `ApeKitten/AppKit/NSText.m`: `NSText`
+
+AppKit's `NSText` is the superclass of `NSTextView` (`NSTextView : NSText : NSView`). Here an `NSText` which is not an
+`NSTextView` keeps the values it is given and shows nothing.
+
+- Works for every `NSText`: `string`, `selectedRange` (clamped to the string), `replaceCharactersInRange:withString:`,
+  `selectAll:` (sets the selection), `delegate`, `editable`, `selectable`, `richText` / `importsGraphics` (as AppKit,
+  one switches the other), `fieldEditor`, `usesFontPanel`, `drawsBackground`, `backgroundColor`, `font`, `textColor`,
+  `alignment` (`alignLeft:`, `alignRight:`, `alignCenter:` set it), `maxSize`, `minSize`, the resizable flags.
+- `NSTextView` overrides what its widget backs: `string`, `selectedRange`, `font`, `textColor`, `backgroundColor`,
+  `drawsBackground`, `editable`, `selectable`, `scrollRangeToVisible:`, `selectAll:`, `cut:`, `copy:`, `paste:`,
+  `delete:`. The properties it does not override (`alignment`, `maxSize`, `minSize`, `fieldEditor`, `delegate`, ...) are
+  the stubs' storage and change nothing on screen.
+- Stubs (do nothing): `sizeToFit`, `rulerVisible` (always NO), `changeFont:`, `copyFont:`, `pasteFont:`, `copyRuler:`,
+  `pasteRuler:`, `toggleRuler:`, `underline:`, `subscript:`, `superscript:`, `unscript:`, `checkSpelling:`,
+  `showGuessPanel:`; in a plain `NSText` also `scrollRangeToVisible:`, `cut:`, `copy:`, `paste:`, `delete:`.
+- Not declared at all: the RTF methods (`RTFFromRange:`, `replaceCharactersInRange:withRTF:`, `writeRTFDToFile:...`),
+  `setTextColor:range:`, `setFont:range:`, `baseWritingDirection`, `NSChangeSpelling` and `NSIgnoreMisspelledWords`.
+- `NSTextDidBeginEditingNotification`, `NSTextDidEndEditingNotification` and `NSTextDidChangeNotification` exist as
+  names; nothing posts them (text fields post the `NSControlText...` ones).
+
+### `ApeKitten/AppKit/NSCell.h`, `ApeKitten/AppKit/NSCell.m`: `NSCell`, `NSActionCell`
+
+`NSCell` is a holder of settings; the control draws and edits. The cell of a control is not a copy: font, formatter,
+string value, object value, alignment, line break mode, control size, enabled, editable, selectable and single line
+mode are the control's; a cell which has no control (the data cell of a table column, one made by a program) keeps them
+itself, and gives them to the control it is set on (`-[NSControl setCell:]`: font and formatter).
+`controlView` is set for the cell of a control. `wraps`, `scrollable`, `backgroundStyle`, `truncatesLastVisibleLine`,
+`sendsActionOnEndEditing` are kept by the cell (`sendsActionOnEndEditing` is what the text field reads: one source).
+
+- `NSCell` in AppKit has much more (drawing, `initTextCell:`, `initImageCell:`, `state`, `menu`, `title`, hit testing,
+  `trackMouse:...`, ...): none of it exists.
+- `NSActionCell`: `target` and `action` are the control's when it has one; `tag` is the cell's own.
+- `lineBreakMode` and `controlSize` are `NSUInteger` (AppKit: `NSLineBreakMode`, `NSControlSize`), as the control's.
+
+### `ApeKitten/AppKit/NSAppKitCompat.h`: `NSTextFieldCell`, `NSTextFieldDelegate`
+
+- `NSTextFieldCell : NSActionCell`: `initTextCell:`, `backgroundColor`, `drawsBackground`, `textColor`,
+  `placeholderString` are the text field's (kept by a cell without a field); `placeholderAttributedString` and
+  `bezelStyle` are only kept, `setUpFieldEditorAttributes:` returns its argument, `allowedInputSourceLocales` and
+  `setWantsNotificationForMarkedText:` do not exist.
+- `NSSearchFieldCell` has `cancelButtonCell` declared and no behaviour.
+- `NSTextFieldDelegate` (through `NSControlTextEditingDelegate`, `NSControl.h`): `controlTextDidBeginEditing:`,
+  `controlTextDidChange:`, `controlTextDidEndEditing:`, `control:textShouldBeginEditing:`,
+  `control:textShouldEndEditing:`, `control:isValidObject:`, `control:textView:doCommandBySelector:` are called.
+  `control:didFailToFormatString:`, `control:didFailToValidatePartialString:` and
+  `control:textView:completions:forPartialWordRange:indexOfSelectedItem:` are declared and never called. The two
+  candidate methods of `NSTextFieldDelegate` (`textField:textView:candidatesForSelectedRange:`,
+  `textField:textView:candidates:forSelectedRange:`) are not declared.
+
+### `ApeKitten/AppKit/NSControl.h`: `cell`, `cellClass`
+
+`-[NSControl cell]` is made when asked for from `+cellClass`: `NSTextFieldCell` for `NSTextField` (`NSSearchFieldCell` for
+`NSSearchField`); every other control has `cellClass == nil` and no cell (AppKit has `NSButtonCell`, `NSSliderCell`,
+and so on: none of them exists). `selectedCell`, `selectedTag`, `updateCell:`, `drawCell:` and the other cell
+methods of `NSControl` do not exist.
+
+### `ApeKitten/AppKit/NSTableView.h`: delegate editing methods
+
+`NSTableViewDelegate` is an `NSControlTextEditingDelegate` as in AppKit. For the cells of a table without views the table
+is the control: `control:isValidObject:`, `control:textShouldEndEditing:`, `control:textView:doCommandBySelector:`
+and the three `controlText...` notifications reach its delegate; `control:textShouldBeginEditing:`,
+`control:didFailToFormatString:`, `control:didFailToValidatePartialString:` and `control:textView:completions:...` are
+never called there. `tableView:willDisplayCell:forTableColumn:row:` gets the `NSTextFieldCell` of the text field which
+shows the value (nothing else of the cell machinery of `NSTableColumn` is used: `dataCell` is a plain `NSCell`).

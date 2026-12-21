@@ -272,10 +272,11 @@ static NSString *_cr_cell_value_string(id val) {
     } else {
         field.stringValue = _cr_cell_value_string(value);
     }
-    /* as AppKit: the delegate may set the formatter, the font and so on of the cell (a field here) before it is shown;
-       a formatter makes the text shown, and the text an edit starts with, from the value */
+    /* as AppKit: the delegate may set the formatter, the font and so on of the cell (the NSTextFieldCell of the field
+       here, whose settings are the field's) before it is shown; a formatter makes the text shown, and the text an edit
+       starts with, from the value */
     if ([delegate respondsToSelector:@selector(tableView:willDisplayCell:forTableColumn:row:)]) {
-        [delegate tableView:self willDisplayCell:field forTableColumn:column row:row];
+        [delegate tableView:self willDisplayCell:field.cell forTableColumn:column row:row];
         if (field.formatter && ![value isKindOfClass:[NSAttributedString class]]) [field _setCellObjectValue:value];
     }
     return field;
@@ -351,7 +352,7 @@ static NSString *_cr_cell_value_string(id val) {
     return ![delegate respondsToSelector:_cmd] || [delegate control:self isValidObject:object];
 }
 
-- (BOOL)control:(NSControl *)control textShouldEndEditing:(NSTextView *)fieldEditor {
+- (BOOL)control:(NSControl *)control textShouldEndEditing:(NSText *)fieldEditor {
     (void)control;
     id delegate = self.delegate;
     return ![delegate respondsToSelector:_cmd] || [delegate control:self textShouldEndEditing:fieldEditor];

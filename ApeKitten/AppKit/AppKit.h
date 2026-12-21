@@ -19,6 +19,7 @@
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSSlider.h>
 #import <AppKit/NSTextField.h>
+#import <AppKit/NSText.h>
 #import <AppKit/NSBox.h>
 #import <AppKit/NSProgressIndicator.h>
 #import <AppKit/NSStackView.h>

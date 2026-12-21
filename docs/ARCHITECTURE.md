@@ -45,7 +45,8 @@ ApeKitten/
     NSControl.m NSCell.m NSButton.m NSSlider.m NSTextField.m NSProgressIndicator.m NSImageView.m NSBox.m
                           controls: state, target/action and behaviour (NSTextField.m also the secure and search
                           fields and the combo box), over a peer per control kind (_CRControls.h); no toolkit
-                          header or type
+                          header or type; the cells and NSText are partly stubs, listed in STUBS.md
+    NSText.m              NSText, the superclass of NSTextView (a stub for AppKit's signatures, docs/STUBS.md)
     NSPopUpButton.m       the popup button: titles, selection and action, over its peer (_CRControls.h); no toolkit
                           header or type
     NSMenu.m NSToolbar.m  menus and toolbars: the menu model, which items are shown, their titles, where a context menu

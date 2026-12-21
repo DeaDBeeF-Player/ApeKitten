@@ -141,7 +141,6 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     self = [super initWithFrame:NSZeroRect];
     if (self) {
         [self _setDefaultHugging];
-        self.cell = [[NSCell alloc] init];
         _editable = NO;
         _selectable = NO;
         if (_peer && stringValue) {
@@ -151,11 +150,14 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     return self;
 }
 
+/* The cell of a text field is an NSTextFieldCell (an NSSearchFieldCell for a search field), made when asked for */
++ (Class)_defaultCellClass { return [NSTextFieldCell class]; }
++ (Class)cellClass { return [super cellClass] ?: [self _defaultCellClass]; }
+
 - (instancetype)initWithFrame:(NSRect)frameRect {
     _isLabel = NO;
     self = [super initWithFrame:frameRect];
     if (self) {
-        self.cell = [[NSCell alloc] init];
         _editable = YES;
         _selectable = YES;
         _bezeled = YES; /* AppKit's default for a text field */
@@ -430,6 +432,8 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
 - (NSTextView *)_fieldEditorForDelegate {
     static NSTextView *editor;
     if (!editor) editor = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 100, 20)];
+    editor.fieldEditor = YES;
+    editor.delegate = (id<NSTextDelegate>)self; /* (as AppKit's: the control is the delegate of its field editor) */
     editor.string = [self stringValue];
     return editor;
 }
@@ -728,6 +732,7 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
         _settingText = wasSetting;
         _focusText = [NSString stringWithUTF8String:[text UTF8String]]; /* what Escape puts back (no focus event may
                                                                           have come) */
+        _lastText = _focusText;
         /* the width of static text follows the text, which GTK does not know about */
         /* (resizing the widget itself, so that every container above it places its views again) */
         if (changed && [self _staticTextWidth] >= 0) _crb_view_queue_layout(_peer);
@@ -749,16 +754,35 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
 }
 
 /* The first edit begins editing (NSControlTextDidBeginEditing), each edit changes the text */
-- (void)_textChangedByUser {
-    if (_settingText || _isLabel) return;
+- (BOOL)_textChangedByUser {
+    if (_settingText || _isLabel) return YES;
     _endChecked = NO; /* the text is another: the delegate has to agree to the end of the edit again */
     if (!_textEditingBegun) {
+        /* Measured on macOS: before the text changes the delegate is asked control:textShouldBeginEditing: (with the
+           field editor holding the text as it was); NO keeps the text as it was, and the next change asks again. Then
+           come NSControlTextDidBeginEditing and the first NSControlTextDidChange. */
+        id delegate = self.delegate;
+        if ([delegate respondsToSelector:@selector(control:textShouldBeginEditing:)]) {
+            NSString *now = [self stringValue];
+            NSString *before = _lastText ?: _focusText ?: @"";
+            NSTextView *editor = [self _fieldEditorForDelegate];
+            editor.string = before;
+            if (![delegate control:self textShouldBeginEditing:editor]) {
+                BOOL wasSetting = _settingText;
+                _settingText = YES;
+                if (![now isEqualToString:before]) _crb_field_set_text(_peer, NO, before);
+                _settingText = wasSetting;
+                return NO;
+            }
+        }
         _textEditingBegun = YES;
         [self _postTextNotification:NSControlTextDidBeginEditingNotification
                    delegateSelector:@selector(controlTextDidBeginEditing:)];
     }
+    _lastText = [self stringValue];
     [self _postTextNotification:NSControlTextDidChangeNotification
                delegateSelector:@selector(controlTextDidChange:)];
+    return YES;
 }
 
 /* Escape in a field which is not a cell, after the window offered cancelOperation: to the delegate. Measured on macOS:
@@ -815,7 +839,7 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
 }
 
 - (void)setDoubleValue:(double)doubleValue {
-    NSFormatter *formatter = self.formatter ?: self.cell.formatter;
+    NSFormatter *formatter = self.formatter;
     if (formatter) {
         [self setStringValue:[formatter stringForObjectValue:@(doubleValue)]];
         return;
@@ -923,11 +947,12 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     BOOL _searchPending; /* the user changed the text and the action has not been sent */
 }
 
++ (Class)_defaultCellClass { return [NSSearchFieldCell class]; }
+
 - (instancetype)initWithFrame:(NSRect)frameRect {
     self = [super initWithFrame:frameRect];
     if (self) {
-        // Like AppKit, a search field uses a search field cell (apps access its cancel/search button cells)
-        self.cell = [[NSSearchFieldCell alloc] init];
+        // Like AppKit, a search field uses a search field cell (apps access its cancel/search button cells): +cellClass
         self.placeholderString = @"Search";
     }
     return self;
@@ -959,7 +984,10 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
 - (void)_searchTextChanged {
     if (_settingText) return;
     _searchPending = YES;
-    [self _textChangedByUser]; /* (begin editing, then change; the end comes with the loss of the focus) */
+    if (![self _textChangedByUser]) { /* (begin editing, then change; the end comes with the loss of the focus) */
+        _searchPending = NO; /* (the delegate took the change back) */
+        return;
+    }
     if (self.sendsSearchStringImmediately) [self _sendSearchAction];
 }
 
