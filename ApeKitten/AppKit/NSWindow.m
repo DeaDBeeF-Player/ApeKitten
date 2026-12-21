@@ -319,6 +319,8 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
         _peer = _crb_window_create((__bridge void *)self, contentRect.size,
                                    (style & NSWindowStyleMaskResizable) ? YES : NO);
         if (_peer) {
+            CGImageRef icon = _CRApplicationIconCGImage();
+            if (icon) _crb_window_set_icon(_peer, icon);
             _wantedContentSize = contentRect.size;
             _lastBackingScale = [self backingScaleFactor];
             _frameView = [[_CRWindowFrameView alloc] initWithRootPeer:_crb_window_retain_root_peer(_peer) window:self];

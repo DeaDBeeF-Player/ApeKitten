@@ -30,6 +30,9 @@ extern BOOL _CRApplicationHasUI(void);
    default action is then to be taken */
 extern BOOL _CRApplicationTerminateSignal(void);
 
+/* The picture of NSApp.applicationIconImage, NULL if none was set (for a new window's peer) */
+extern CGImageRef _CRApplicationIconCGImage(void);
+
 /* A view which answers YES is left out when the views are searched for the target of an action no first responder
    answered (text fields and text views for the Edit actions: only the one which has the focus takes them) */
 @interface NSObject (CRFallbackTarget)

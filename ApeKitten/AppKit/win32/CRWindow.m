@@ -466,6 +466,7 @@ CRWindowPeer _crb_window_create(void *window, NSSize contentSize, BOOL resizable
     w->root->window = w;
     _cr_window_dark_title(w->hwnd);
     _cr_win32_drag_register(w->hwnd);
+    if (!popover) _crb_window_set_icon(peer, NULL); /* the program's own, until the application sets one */
     _crb_window_set_size(peer, (int)contentSize.width, (int)contentSize.height);
     return peer;
 }
@@ -486,10 +487,72 @@ void _crb_window_destroy(CRWindowPeer peer, void *window) {
         _cr_win32_drag_revoke(hwnd);
         DestroyWindow(hwnd);
     }
+    if (w->iconBig) DestroyIcon(w->iconBig);
+    if (w->iconSmall) DestroyIcon(w->iconSmall);
+    w->iconBig = w->iconSmall = NULL;
 }
 
 CRViewPeer _crb_window_retain_root_peer(CRWindowPeer peer) {
     return (CRViewPeer)CFBridgingRetain(_cr_peer(peer)->root);
+}
+
+/* --- Icon --- */
+
+/* An icon of the pixels of the image (ARGB, premultiplied), scaled to cx x cy; NULL if that fails */
+static HICON _cr_icon_of_image(CGImageRef image, int cx, int cy) {
+    unsigned char *pixels;
+    size_t stride;
+    size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
+    if (!width || !height || !_crb_image_lock_pixels(image, &pixels, &stride)) return NULL;
+    BITMAPINFO info = { .bmiHeader = { sizeof(BITMAPINFOHEADER), (LONG)width, -(LONG)height, 1, 32, BI_RGB, 0, 0, 0, 0, 0 } };
+    void *bits = NULL;
+    HBITMAP color = CreateDIBSection(NULL, &info, DIB_RGB_COLORS, &bits, NULL, 0);
+    HBITMAP mask = CreateBitmap((int)width, (int)height, 1, 1, NULL); /* (not used where there is alpha) */
+    HICON icon = NULL;
+    if (color && bits && mask) {
+        for (size_t y = 0; y < height; y++) {
+            memcpy((unsigned char *)bits + y * width * 4, pixels + y * stride, width * 4);
+        }
+        ICONINFO ii = { TRUE, 0, 0, mask, color };
+        icon = CreateIconIndirect(&ii);
+    }
+    _crb_image_unlock_pixels(image, NO);
+    if (color) DeleteObject(color);
+    if (mask) DeleteObject(mask);
+    if (icon && ((int)width != cx || (int)height != cy)) {
+        HICON scaled = (HICON)CopyImage(icon, IMAGE_ICON, cx, cy, 0);
+        if (scaled) {
+            DestroyIcon(icon);
+            icon = scaled;
+        }
+    }
+    return icon;
+}
+
+/* The first icon of the program's file, in the size cx x cy; NULL if it has none */
+static HICON _cr_icon_of_program(int cx, int cy) {
+    WCHAR program[MAX_PATH];
+    HICON icon = NULL;
+    GetModuleFileNameW(NULL, program, MAX_PATH);
+    if (PrivateExtractIconsW(program, 0, cx, cy, &icon, NULL, 1, 0) != 1) return NULL;
+    return icon;
+}
+
+void _crb_window_set_icon(CRWindowPeer peer, CGImageRef image) {
+    _CRWin32Window *w = _cr_peer(peer);
+    if (!w->hwnd) return;
+    UINT dpi = GetDpiForWindow(w->hwnd);
+    if (!dpi) dpi = 96;
+    int big = GetSystemMetricsForDpi(SM_CXICON, dpi), small = GetSystemMetricsForDpi(SM_CXSMICON, dpi);
+    HICON newBig = image ? _cr_icon_of_image(image, big, big) : _cr_icon_of_program(big, big);
+    HICON newSmall = image ? _cr_icon_of_image(image, small, small) : _cr_icon_of_program(small, small);
+    /* (the window no longer uses the old ones when WM_SETICON has returned) */
+    SendMessageW(w->hwnd, WM_SETICON, ICON_BIG, (LPARAM)newBig);
+    SendMessageW(w->hwnd, WM_SETICON, ICON_SMALL, (LPARAM)newSmall);
+    if (w->iconBig) DestroyIcon(w->iconBig);
+    if (w->iconSmall) DestroyIcon(w->iconSmall);
+    w->iconBig = newBig;
+    w->iconSmall = newSmall;
 }
 
 /* --- Title and size --- */

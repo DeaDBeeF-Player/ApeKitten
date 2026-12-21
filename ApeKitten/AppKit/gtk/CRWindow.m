@@ -540,6 +540,12 @@ void _crb_window_set_title(CRWindowPeer peer, NSString *title) {
     gtk_window_set_title(GTK_WINDOW(_cr_peer(peer)->window), title ? [title UTF8String] : NULL);
 }
 
+/* The windows have the icon of the theme with the program's name (CRApp.m) */
+void _crb_window_set_icon(CRWindowPeer peer, CGImageRef image) {
+    (void)peer;
+    (void)image;
+}
+
 void _crb_window_set_size(CRWindowPeer peer, int width, int height) {
     _cr_gtk_window_set_size(_cr_peer(peer)->window, width, height);
 }

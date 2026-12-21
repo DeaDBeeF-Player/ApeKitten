@@ -7,6 +7,7 @@
    of the backend (backend/_crb_app.h). No toolkit header or type. */
 
 #import "_CRWindow.h"
+#import "NSImage.h"
 #import "backend/_crb_theme.h"
 #import <objc/runtime.h>
 #import <stdlib.h>
@@ -192,6 +193,23 @@ static void _cr_terminate_now(NSApplication *app) {
 - (NSArray<NSWindow *> *)windows { return _CRAllWindows(); }
 - (NSWindow *)modalWindow { return _CRModalWindow(); }
 - (NSAppearance *)effectiveAppearance { return [NSAppearance currentAppearance]; }
+
+static NSImage *g_iconImage = nil;
+
+- (NSImage *)applicationIconImage { return g_iconImage; }
+
+- (void)setApplicationIconImage:(NSImage *)image {
+    g_iconImage = image;
+    CGImageRef cg = _CRApplicationIconCGImage();
+    for (NSWindow *window in _CRAllWindows()) {
+        CRWindowPeer peer = [window _windowPeer];
+        if (peer) _crb_window_set_icon(peer, cg);
+    }
+}
+
+CGImageRef _CRApplicationIconCGImage(void) {
+    return g_iconImage ? [g_iconImage CGImageForProposedRect:NULL context:nil hints:nil] : NULL;
+}
 
 static NSAppearance *g_appAppearance = nil;
 

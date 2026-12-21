@@ -15,6 +15,7 @@ NS_ASSUME_NONNULL_BEGIN
 @class NSWindow;
 @class NSAppearance;
 @class NSEvent;
+@class NSImage;
 
 typedef NS_ENUM(NSInteger, NSApplicationActivationPolicy) {
     NSApplicationActivationPolicyRegular = 0,
@@ -59,6 +60,10 @@ typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
    system's (the desktop's dark preference). It switches the GTK theme variant of every window of the program. */
 @property (nullable, nonatomic, strong) NSAppearance *appearance;
 @property (nullable, nonatomic, readonly, strong) NSEvent *currentEvent;
+/* The icon of the program: on Windows the icon of every window (title bar, task bar, Alt+Tab), in the sizes the
+   system asks for, also of the windows made later. nil (the default) takes the icon of the program's file. On Linux the
+   windows have the icon of the theme with the program's name; this does not change it. */
+@property (nullable, nonatomic, strong) NSImage *applicationIconImage;
 
 + (NSApplication *)sharedApplication;
 - (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)activationPolicy;

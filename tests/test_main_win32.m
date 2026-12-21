@@ -228,6 +228,7 @@ extern void run_key_events_tests(void);
 extern void run_recycle_tests(void);
 extern void run_win32_dll_tests(void);
 extern void run_win32_action_tests(void);
+extern void run_win32_icon_tests(void);
 extern void run_win32_dnd_tests(void);
 extern void run_win32_appearance_tests(void);
 extern void run_win32_workspace_tests(void);
@@ -252,7 +253,7 @@ static const TestSuite g_suites[] = {
     SUITE(win32_cell_editing), SUITE(view_order), SUITE(stack_layout), SUITE(table_layout), SUITE(outline_view), SUITE(selection_shape), SUITE(table_dnd), SUITE(table_keys), SUITE(table_header), SUITE(field_selection), SUITE(win32_pictures),
     SUITE(table_attributed), SUITE(tabs_text), SUITE(text_smoothing), SUITE(text_runs), SUITE(textlayout), SUITE(labelruns), SUITE(fonttraits), SUITE(textutf16), SUITE(menu_shortcuts), SUITE(pasteboard), SUITE(view_layout), SUITE(scroll_notifications), SUITE(popover_fit),
     SUITE(tabsfit), SUITE(drag_image), SUITE(toolbarmetrics),
-    SUITE(app_modal), SUITE(about_rtf), SUITE(win32_about), SUITE(win32_panel),SUITE(win32_action), SUITE(win32_dnd),
+    SUITE(app_modal), SUITE(about_rtf), SUITE(win32_about), SUITE(win32_panel),SUITE(win32_action), SUITE(win32_icon),SUITE(win32_dnd),
     SUITE(win32_appearance), SUITE(win32_workspace), SUITE(win32_sidebar), SUITE(win32_combo_box),
     SUITE(win32_toolbar), SUITE(win32_sample), SUITE(win32_dll),
 };

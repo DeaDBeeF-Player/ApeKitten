@@ -20,6 +20,7 @@
 #define APEKITTEN_CRB_WINDOW_H
 
 #import <Foundation/Foundation.h>
+#import <CoreGraphics/CoreGraphics.h>
 #include "CRViewPeer.h"
 #include "CRWindowPeer.h"
 
@@ -39,6 +40,9 @@ extern CRViewPeer _Nullable _crb_window_retain_root_peer(CRWindowPeer _Nonnull p
 /* --- Title and size --- */
 
 extern void _crb_window_set_title(CRWindowPeer _Nonnull peer, NSString *_Nullable title);
+/* The icon of the window (NSApplication's applicationIconImage), also for a new window; NULL: the icon of the program's
+   file, or the toolkit's own. Not every toolkit has window icons: the GTK backends leave them to the icon theme. */
+extern void _crb_window_set_icon(CRWindowPeer _Nonnull peer, CGImageRef _Nullable image);
 /* The size the window is to have, shown or not */
 extern void _crb_window_set_size(CRWindowPeer _Nonnull peer, int width, int height);
 extern void _crb_window_set_min_size(CRWindowPeer _Nonnull peer, int width, int height);

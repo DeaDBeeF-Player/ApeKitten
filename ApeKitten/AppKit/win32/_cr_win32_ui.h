@@ -111,6 +111,7 @@
     _CRWin32View *focus; /* the peer with the keyboard focus, nil: none */
     CGImageRef back;     /* what was painted last, in pixels */
     BOOL active, destroying;
+    HICON iconBig, iconSmall;        /* the window's own icons (WM_SETICON), NULL: the system's */
     BOOL modalBlocked, sheetBlocked; /* why it is disabled */
     BOOL layoutPosted, inLayout, layoutAgain;
     int minWidth, minHeight;
