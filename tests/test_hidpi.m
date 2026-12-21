@@ -13,6 +13,7 @@
 #import <Cocoa/Cocoa.h>
 #import "gtk_test_helpers.h"
 #import "test_harness.h"
+#import "pdficon_test_dir.h"
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
 #include <math.h>
 #include <stdlib.h>
@@ -525,18 +526,13 @@ static void test_image_view_draws_a_handler_image_at_the_pixels_of_the_view(void
 
 /* A test PDF image (from the directory PDFICON_IMAGES_DIR, or tests/data/pdficon/icons), found as in test_nsimage_pdf.m */
 static NSString *pdf_icon_path(void) {
-    const char *cand[] = { getenv("PDFICON_IMAGES_DIR"), "tests/data/pdficon/icons" };
-    for (int i = 0; i < 2; i++) {
-        if (!cand[i]) continue;
-        NSString *path = [NSString stringWithFormat:@"%s/btnplayTemplate.pdf", cand[i]];
-        if ([[NSFileManager defaultManager] fileExistsAtPath:path]) return path;
-    }
-    return nil;
+    const char *dir = pdficon_test_images_dir();
+    return dir ? [NSString stringWithFormat:@"%s/btnplayTemplate.pdf", dir] : nil;
 }
 
 static void test_image_view_lays_out_a_pdf_image_by_its_size_in_points(void) {
     NSString *path = pdf_icon_path();
-    if (!path) SKIP_TEST("the test PDFs are not found (set PDFICON_IMAGES_DIR)");
+    ASSERT_ICON_DIR(path);
     NSImage *img = [[NSImage alloc] initWithContentsOfFile:path];
     ASSERT_TRUE(img != nil);
     int w = (int)img.size.width, h = (int)img.size.height;

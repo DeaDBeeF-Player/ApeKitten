@@ -813,7 +813,7 @@ $(BUILD_DIR)/test_cursors.o: tests/test_cursors.m tests/test_harness.h tests/gtk
 $(BUILD_DIR)/test_gtk4_menu.o: tests/test_gtk4_menu.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
-$(BUILD_DIR)/test_hidpi.o: tests/test_hidpi.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
+$(BUILD_DIR)/test_hidpi.o: tests/test_hidpi.m tests/test_harness.h tests/pdficon_test_dir.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_gtk4_drop.o: tests/test_gtk4_drop.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
@@ -942,20 +942,20 @@ $(BUILD_DIR)/test_styling.o: tests/test_styling.m tests/test_harness.h tests/gtk
 $(BUILD_DIR)/test_table_attributed.o: tests/test_table_attributed.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
-$(BUILD_DIR)/test_pdficon.o: tests/test_pdficon.c tests/test_harness.h | $(BUILD_DIR)
+$(BUILD_DIR)/test_pdficon.o: tests/test_pdficon.c tests/test_harness.h tests/pdficon_test_dir.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/test_utf.o: tests/test_utf.c tests/test_harness.h ApeKitten/Foundation/_CRUtf.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 # Uses Cairo to read pixels and write PNG files (the CGImageRef is a cairo surface), hence the GTK flags
-$(BUILD_DIR)/test_pdficon_cg.o: tests/test_pdficon_cg.m tests/test_harness.h ApeKitten/PDF/pdficon_cg.h | $(BUILD_DIR)
+$(BUILD_DIR)/test_pdficon_cg.o: tests/test_pdficon_cg.m tests/test_harness.h tests/pdficon_test_dir.h ApeKitten/PDF/pdficon_cg.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_blocks.o: tests/test_blocks.m tests/test_harness.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
-$(BUILD_DIR)/test_nsimage_pdf.o: tests/test_nsimage_pdf.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h ApeKitten/PDF/pdficon.h ApeKitten/PDF/pdficon_cg.h | $(BUILD_DIR)
+$(BUILD_DIR)/test_nsimage_pdf.o: tests/test_nsimage_pdf.m tests/test_harness.h tests/pdficon_test_dir.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h ApeKitten/PDF/pdficon.h ApeKitten/PDF/pdficon_cg.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_edit_actions.o: tests/test_edit_actions.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h | $(BUILD_DIR)
@@ -1046,7 +1046,7 @@ ASAN_PRELOAD ?=
 PDF_ASAN_TARGET := build/pdf-asan
 PDF_ASAN_SRCS := ApeKitten/PDF/pdficon.c ApeKitten/PDF/pdficon_content.c ApeKitten/PDF/pdficon_flate.c tests/test_pdficon.c
 
-test-pdf-asan: $(PDF_ASAN_SRCS) $(wildcard ApeKitten/PDF/*.h) tests/test_harness.h
+test-pdf-asan: $(PDF_ASAN_SRCS) $(wildcard ApeKitten/PDF/*.h) tests/test_harness.h tests/pdficon_test_dir.h
 	mkdir -p build
 	$(CC) -g -O1 -fno-omit-frame-pointer -Wall -Wextra -DPDFICON_STANDALONE -IApeKitten/PDF $(ASAN_FLAGS) -fno-sanitize-recover=undefined \
 		$(PDF_ASAN_SRCS) $(ASAN_LIBS) -lz -lm -o $(PDF_ASAN_TARGET)

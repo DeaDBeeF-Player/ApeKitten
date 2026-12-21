@@ -26,6 +26,7 @@
 
 #include "../ApeKitten/PDF/pdficon_cg.h"
 #include "test_harness.h"
+#include "pdficon_test_dir.h"
 
 /* ---- pixel helpers ---- */
 
@@ -703,24 +704,7 @@ static const char *g_icon_names[] = {
 #define NICONS (sizeof(g_icon_names) / sizeof(g_icon_names[0]))
 
 static const char *icons_dir(void) {
-    static char dir[1024];
-    static int found = -1;
-    if (found >= 0) return found ? dir : NULL;
-    const char *cand[] = { getenv("PDFICON_IMAGES_DIR"), "tests/data/pdficon/icons" };
-    for (int i = 0; i < 2; i++) {
-        if (!cand[i]) continue;
-        char path[1200];
-        snprintf(path, sizeof(path), "%s/btnplayTemplate.pdf", cand[i]);
-        FILE *f = fopen(path, "rb");
-        if (f) {
-            fclose(f);
-            snprintf(dir, sizeof(dir), "%s", cand[i]);
-            found = 1;
-            return dir;
-        }
-    }
-    found = 0;
-    return NULL;
+    return pdficon_test_images_dir();
 }
 
 static pdficon_t *load_icon(const char *name) {
@@ -752,7 +736,7 @@ static void test_pdfcg_text_only_page_renders_blank(void) {
 }
 
 static void test_pdfcg_icons_render_non_empty(void) {
-    if (!icons_dir()) SKIP_TEST("the directory of the PDF images was not found (set PDFICON_IMAGES_DIR)");
+    ASSERT_ICON_DIR(icons_dir());
     static const int sizes[] = { 16, 32, 64 };
     int nonblank = 0;
     for (size_t i = 0; i < NICONS; i++) {
@@ -828,7 +812,7 @@ static double compare_icon(const char *name, int size, const char *tmpdir, CGIma
 }
 
 static void test_pdfcg_compare_with_pdftocairo_when_available(void) {
-    if (!icons_dir()) SKIP_TEST("the directory of the PDF images was not found (set PDFICON_IMAGES_DIR)");
+    ASSERT_ICON_DIR(icons_dir());
     if (!have_pdftocairo()) SKIP_TEST("pdftocairo is not installed");
     char tmpdir[] = "/tmp/pdfcgXXXXXX";
     ASSERT_TRUE(mkdtemp(tmpdir) != NULL);
@@ -905,7 +889,8 @@ static void test_pdfcg_compare_with_pdftocairo_when_available(void) {
    mode (black) and in colour mode on grey, then at 32 and 16 px (template), the sizes of the toolbar */
 static void test_pdfcg_contact_sheet_is_written_on_request(void) {
     const char *dir = getenv("PDFCG_SHEET_DIR");
-    if (!dir || !icons_dir()) return;
+    if (!dir) return;
+    ASSERT_ICON_DIR(icons_dir());
     const int cell = 72;
     cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, (int)NICONS * cell, 3 * cell);
     cairo_t *c = cairo_create(s);

@@ -22,10 +22,12 @@
 
 #include "../ApeKitten/PDF/pdficon.h"
 #include "test_harness.h"
+#include "pdficon_test_dir.h"
 
 #ifdef PDFICON_STANDALONE
 int g_tests_run, g_tests_failed, g_current_test_failed, g_tests_skipped, g_current_test_skipped;
 int g_tests_expected_failed, g_tests_unexpected_passed;
+const char *g_tests_only = NULL;
 int cr_test_expects_failure(const char *name) { (void)name; return 0; }
 int g_tests_leaked_windows;
 int cr_test_hide_leftover_windows(char *report, size_t size) { (void)report; (void)size; return 0; }
@@ -243,29 +245,7 @@ static const IconExp g_icons[] = {
 #define ICON_COUNT (sizeof(g_icons) / sizeof(g_icons[0]))
 
 static const char *icons_dir(void) {
-    static char dir[1024];
-    static int found = -1;
-    if (found >= 0) {
-        return found ? dir : NULL;
-    }
-    const char *cand[] = { getenv("PDFICON_IMAGES_DIR"), "tests/data/pdficon/icons" };
-    for (int i = 0; i < 2; i++) {
-        if (!cand[i]) {
-            continue;
-        }
-        char path[1200];
-        snprintf(path, sizeof(path), "%s/btnplayTemplate.pdf", cand[i]);
-        FILE *f = fopen(path, "rb");
-        if (f) {
-            fclose(f);
-            snprintf(dir, sizeof(dir), "%s", cand[i]);
-            found = 1;
-            return dir;
-        }
-    }
-    fprintf(stderr, "  note: the icon directory was not found (set PDFICON_IMAGES_DIR)\n");
-    found = 0;
-    return NULL;
+    return pdficon_test_images_dir();
 }
 
 static uint8_t *load_icon(const char *name, size_t *n) {
@@ -274,8 +254,31 @@ static uint8_t *load_icon(const char *name, size_t *n) {
     return read_file(path, n);
 }
 
+/* The icon tests fail, not skip, when the directory of the images is missing (pdficon_test_dir.h); the lookup and its
+   message are checked here with bogus directories, as the macro itself would fail this very test */
+static void test_pdf_icon_directory_lookup_reports_a_missing_directory(void) {
+    char dir[1024];
+    char msg[600];
+    ASSERT_TRUE(!pdficon_test_find_dir("/nonexistent-pdficon-dir", "/nonexistent-pdficon-too", dir, sizeof(dir)));
+    ASSERT_TRUE(!pdficon_test_find_dir(NULL, NULL, dir, sizeof(dir)));
+    ASSERT_TRUE(!pdficon_test_find_dir("", "", dir, sizeof(dir)));
+    pdficon_test_missing_message("/nonexistent-pdficon-dir", PDFICON_TEST_DEFAULT_DIR, msg, sizeof(msg));
+    ASSERT_TRUE(strstr(msg, "missing") != NULL);
+    ASSERT_TRUE(strstr(msg, "/nonexistent-pdficon-dir") != NULL);
+    ASSERT_TRUE(strstr(msg, PDFICON_TEST_DEFAULT_DIR) != NULL);
+    /* the real directory is found, also as the second candidate after a bogus first one */
+    const char *real = icons_dir();
+    ASSERT_ICON_DIR(real);
+    ASSERT_TRUE(pdficon_test_find_dir("/nonexistent-pdficon-dir", real, dir, sizeof(dir)));
+    ASSERT_TRUE(strcmp(dir, real) == 0);
+    ASSERT_TRUE(pdficon_test_find_dir(real, "/nonexistent-pdficon-dir", dir, sizeof(dir)));
+    /* a small buffer does not overflow and does not count as found */
+    char tiny[4];
+    ASSERT_TRUE(!pdficon_test_find_dir(real, NULL, tiny, sizeof(tiny)));
+}
+
 static void test_pdf_icons_parse_with_the_expected_structure(void) {
-    if (!icons_dir()) SKIP_TEST("the directory of the PDF images was not found (set PDFICON_IMAGES_DIR)");
+    ASSERT_ICON_DIR(icons_dir());
     for (size_t i = 0; i < ICON_COUNT; i++) {
         const IconExp *e = &g_icons[i];
         size_t n;
@@ -308,7 +311,7 @@ static void test_pdf_icons_parse_with_the_expected_structure(void) {
 
 /* No icon relies on text, which is not drawn (a text only page: test_pdf_text_only_page_is_blank_not_an_error) */
 static void test_pdf_every_icon_has_geometry_and_no_text(void) {
-    if (!icons_dir()) SKIP_TEST("the directory of the PDF images was not found (set PDFICON_IMAGES_DIR)");
+    ASSERT_ICON_DIR(icons_dir());
     for (size_t i = 0; i < ICON_COUNT; i++) {
         size_t n;
         uint8_t *buf = load_icon(g_icons[i].name, &n);
@@ -324,7 +327,7 @@ static void test_pdf_every_icon_has_geometry_and_no_text(void) {
 
 /* A new PDF in the directory must be added to the table above */
 static void test_pdf_icon_table_lists_every_pdf_in_the_directory(void) {
-    if (!icons_dir()) SKIP_TEST("the directory of the PDF images was not found (set PDFICON_IMAGES_DIR)");
+    ASSERT_ICON_DIR(icons_dir());
     DIR *d = opendir(icons_dir());
     ASSERT_TRUE(d != NULL);
     unsigned count = 0;
@@ -348,7 +351,7 @@ static void test_pdf_icon_table_lists_every_pdf_in_the_directory(void) {
 }
 
 static void test_pdf_keyboard_icon_outline_and_keys(void) {
-    if (!icons_dir()) SKIP_TEST("the directory of the PDF images was not found (set PDFICON_IMAGES_DIR)");
+    ASSERT_ICON_DIR(icons_dir());
     size_t n;
     uint8_t *buf = load_icon("btnKeyboardTemplate", &n);
     ASSERT_TRUE(buf != NULL);
@@ -390,7 +393,7 @@ static void test_pdf_alpha_and_clips_of_an_invisible_form(void) {
 }
 
 static void test_pdf_stroked_icons_have_widths(void) {
-    if (!icons_dir()) SKIP_TEST("the directory of the PDF images was not found (set PDFICON_IMAGES_DIR)");
+    ASSERT_ICON_DIR(icons_dir());
     size_t n;
     uint8_t *buf = load_icon("btnduplicateTemplate", &n);
     ASSERT_TRUE(buf != NULL);
@@ -409,7 +412,7 @@ static void test_pdf_stroked_icons_have_widths(void) {
 static const char *g_golden_icons[] = { "btnstopTemplate", "btnduplicateTemplate", "iconAppearanceTemplate" };
 
 static void test_pdf_golden_dump_of_three_icons(void) {
-    if (!icons_dir()) SKIP_TEST("the directory of the PDF images was not found (set PDFICON_IMAGES_DIR)");
+    ASSERT_ICON_DIR(icons_dir());
     const char *data = getenv("PDFICON_DATA_DIR");
     if (!data) data = "tests/data/pdficon";
     int update = getenv("PDFICON_UPDATE_GOLDEN") != NULL;
@@ -891,7 +894,7 @@ static uint32_t rnd(void) {
 }
 
 static void test_pdf_robust_truncated_icons(void) {
-    if (!icons_dir()) SKIP_TEST("the directory of the PDF images was not found (set PDFICON_IMAGES_DIR)");
+    ASSERT_ICON_DIR(icons_dir());
     long bad = 0;
     for (size_t i = 0; i < ICON_COUNT; i++) {
         size_t n;
@@ -907,7 +910,7 @@ static void test_pdf_robust_truncated_icons(void) {
 }
 
 static void test_pdf_robust_byte_flipped_icons(void) {
-    if (!icons_dir()) SKIP_TEST("the directory of the PDF images was not found (set PDFICON_IMAGES_DIR)");
+    ASSERT_ICON_DIR(icons_dir());
     long bad = 0;
     g_seed = 777;
     for (size_t i = 0; i < ICON_COUNT; i++) {
@@ -1089,6 +1092,7 @@ static void test_pdf_hostile_inputs(void) {
 void run_pdf_tests(void) {
     RUN_TEST(test_pdf_icons_parse_with_the_expected_structure);
     RUN_TEST(test_pdf_every_icon_has_geometry_and_no_text);
+    RUN_TEST(test_pdf_icon_directory_lookup_reports_a_missing_directory);
     RUN_TEST(test_pdf_icon_table_lists_every_pdf_in_the_directory);
     RUN_TEST(test_pdf_keyboard_icon_outline_and_keys);
     RUN_TEST(test_pdf_alpha_and_clips_of_an_invisible_form);

@@ -12,13 +12,14 @@
  * (the widget is rendered and its pixels counted). Suite "nsimagepdf" (--suite=nsimagepdf).
  *
  * Environment: PDFICON_IMAGES_DIR (the 17 PDFs, default: tests/data/pdficon/icons; the tests which need
- * them skip with a message when they are missing), PDFICON_PNG_DIR (optional: the name@2x.png files of the old
+ * them fail with a message when they are missing), PDFICON_PNG_DIR (optional: the name@2x.png files of the old
  * build time conversion, to compare the sizes in points).
  */
 #import <Cocoa/Cocoa.h>
 #import <cairo.h>
 #import "gtk_test_helpers.h"
 #import "test_harness.h"
+#import "pdficon_test_dir.h"
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -58,29 +59,10 @@ static void pump(int iterations) {
 /* ---- files ---- */
 
 static const char *images_dir(void) {
-    static char dir[1024];
-    static int found = -1;
-    if (found >= 0) return found ? dir : NULL;
-    const char *cand[] = { getenv("PDFICON_IMAGES_DIR"), "tests/data/pdficon/icons" };
-    for (int i = 0; i < 2; i++) {
-        if (!cand[i]) continue;
-        char path[1200];
-        snprintf(path, sizeof(path), "%s/btnplayTemplate.pdf", cand[i]);
-        FILE *f = fopen(path, "rb");
-        if (f) {
-            fclose(f);
-            snprintf(dir, sizeof(dir), "%s", cand[i]);
-            found = 1;
-            return dir;
-        }
-    }
-    found = 0;
-    return NULL;
+    return pdficon_test_images_dir();
 }
 
-#define NEED_IMAGES() do { \
-    if (!images_dir()) SKIP_TEST("the test PDFs are not found (set PDFICON_IMAGES_DIR)"); \
-} while (0)
+#define NEED_IMAGES() ASSERT_ICON_DIR(images_dir())
 
 static NSString *icon_path(int index) {
     return [NSString stringWithFormat:@"%s/%s.pdf", images_dir(), kIcons[index]];
@@ -596,13 +578,12 @@ static void test_blank_icon_is_valid_and_draws_nothing(void) {
     ASSERT_EQ(surf_opaque_count(image_surface(draw_scaled(text, 16, 16, 2))), 0);
 
     /* the icons are not blank */
-    if (images_dir()) {
-        for (int i = 0; i < ICON_COUNT; i++) {
-            NSImage *img = [[NSImage alloc] initWithContentsOfFile:icon_path(i)];
-            ASSERT_TRUE(img != nil);
-            NSImage *d = draw_scaled(img, 16, 16, 2);
-            ASSERT_TRUE(surf_opaque_count(image_surface(d)) > 0);
-        }
+    NEED_IMAGES();
+    for (int i = 0; i < ICON_COUNT; i++) {
+        NSImage *img = [[NSImage alloc] initWithContentsOfFile:icon_path(i)];
+        ASSERT_TRUE(img != nil);
+        NSImage *d = draw_scaled(img, 16, 16, 2);
+        ASSERT_TRUE(surf_opaque_count(image_surface(d)) > 0);
     }
 }
 
