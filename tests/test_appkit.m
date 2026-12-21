@@ -2824,7 +2824,7 @@ static void test_first_responder_follows_the_gtk_focus(void) {
 }
 
 /* A field which loses the focus ends editing (controlTextDidEndEditing:), as does Return, once; the window losing the
- * keyboard focus is such a loss (GTK 3 only: GTK 4 cannot be sent the event) */
+ * keyboard focus does not (GTK 3 only: GTK 4 cannot be sent the event). More: test_field_editing.m */
 static void test_text_field_focus_ends_editing(void) {
     [NSApplication sharedApplication];
     FocusFixture f = focus_fixture();
@@ -2842,32 +2842,33 @@ static void test_text_field_focus_ends_editing(void) {
     ASSERT_TRUE([f.window makeFirstResponder:f.button]);
     ASSERT_EQ(d.ends, 1);
 
-    /* the program sets the text: no editing was begun */
+    /* as measured on macOS, a field which is only focused ends its edit too (no editing begun) */
     ASSERT_TRUE([f.window makeFirstResponder:f.view]);
     ASSERT_TRUE([f.window makeFirstResponder:f.field]);
     ASSERT_TRUE([f.window makeFirstResponder:f.view]);
-    ASSERT_EQ(d.ends, 1);
+    ASSERT_EQ(d.begins, 1);
+    ASSERT_EQ(d.ends, 2);
 
-    /* Return ends it, and leaving the field afterwards does not end it again */
+    /* Return ends it; the field keeps the focus, so leaving it afterwards is another end (macOS: the same) */
     ASSERT_TRUE([f.window makeFirstResponder:f.field]);
     _cr_gtk_test_type_text([f.field _gtkWidget], "y");
     ASSERT_EQ(d.begins, 2);
     _cr_gtk_test_activate([f.field _gtkWidget]);
-    ASSERT_EQ(d.ends, 2);
+    ASSERT_EQ(d.ends, 3);
     ASSERT_TRUE([f.window makeFirstResponder:f.view]);
-    ASSERT_EQ(d.ends, 2);
+    ASSERT_EQ(d.ends, 4);
 
-    /* the first responder is still the field after the window lost the focus, and the edit ended */
+    /* the window losing the keyboard focus does not end the edit, as on macOS */
     if (canSendFocus) {
         ASSERT_TRUE([f.window makeFirstResponder:f.field]);
         _cr_gtk_test_type_text([f.field _gtkWidget], "z");
         ASSERT_EQ(d.begins, 3);
         _cr_gtk_test_window_focus_change(win, FALSE);
-        ASSERT_EQ(d.ends, 3);
+        ASSERT_EQ(d.ends, 4);
         ASSERT_TRUE(f.window.firstResponder == f.field);
         _cr_gtk_test_window_focus_change(win, TRUE);
         ASSERT_TRUE(f.window.firstResponder == f.field);
-        ASSERT_EQ(d.ends, 3);
+        ASSERT_EQ(d.ends, 4);
     }
     [f.window orderOut:nil];
 }

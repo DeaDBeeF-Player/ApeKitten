@@ -93,7 +93,22 @@ static void pump(void) {
         [log addObject:[NSString stringWithFormat:@"end table %@", note.userInfo[NSTextMovementUserInfoKey]]];
         return;
     }
+    NSString *name = [note.object identifier];
+    if (name) { /* a plain field (see make_fields) */
+        [log addObject:[NSString stringWithFormat:@"end %@ %@", name, note.userInfo[NSTextMovementUserInfoKey]]];
+        return;
+    }
     [log addObject:[NSString stringWithFormat:@"end %@", [note.object stringValue]]];
+}
+
+- (void)plainAction:(NSTextField *)field {
+    [log addObject:[NSString stringWithFormat:@"action %@", field.identifier]];
+}
+
+/* (only a plain field is logged: the cells of the tests do not have an identifier) */
+- (BOOL)control:(NSControl *)control textShouldEndEditing:(NSTextView *)editor {
+    if (control.identifier) [log addObject:@"should"];
+    return YES;
 }
 
 - (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)command {
@@ -798,6 +813,225 @@ static void test_popover_fits_its_field(void) {
     [window close];
 }
 
+/* --- A plain text field (not a cell of a table) ---
+   As measured on macOS: every edit ends with controlTextDidEndEditing: when the first responder changes (also for an
+   unchanged text; Tab 0x11, Shift-Tab 0x12, Return 0x10, otherwise 0), the action goes out for Return only (every end when
+   the cell sends it on the end of editing), Escape ends nothing and keeps the text, another window being key or closing
+   the window do not end the edit. The same on GTK: test_field_editing.m. */
+
+typedef struct {
+    NSWindow *window;
+    NSTextField *a, *b;
+    NSSearchField *search;
+    CRCellOwner *owner;
+} FieldFixture;
+
+static FieldFixture make_fields(void) {
+    FieldFixture f;
+    f.owner = [[CRCellOwner alloc] init];
+    f.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200) styleMask:NSWindowStyleMaskTitled
+                                             backing:NSBackingStoreBuffered defer:NO];
+    f.a = [NSTextField textFieldWithString:@"old"];
+    f.b = [NSTextField textFieldWithString:@"old"];
+    f.search = [[NSSearchField alloc] initWithFrame:NSZeroRect];
+    NSTextField *fields[3] = { f.a, f.b, f.search };
+    for (int i = 0; i < 3; i++) {
+        fields[i].frame = NSMakeRect(10, 160 - 40 * i, 200, 24);
+        fields[i].identifier = i == 0 ? @"A" : i == 1 ? @"B" : @"S";
+        fields[i].delegate = f.owner;
+        fields[i].target = f.owner;
+        fields[i].action = @selector(plainAction:);
+        [f.window.contentView addSubview:fields[i]];
+    }
+    f.search.stringValue = @"";
+    [f.window makeKeyAndOrderFront:nil];
+    pump();
+    pump();
+    [f.window makeFirstResponder:f.window.contentView];
+    pump();
+    [f.owner->log removeAllObjects]; /* (the window gave its first field the focus and took it away again) */
+    return f;
+}
+
+static void field_focus(FieldFixture f, NSView *field) {
+    [f.window makeFirstResponder:field];
+    pump();
+    [f.owner->log removeAllObjects];
+}
+
+static void field_type(NSView *field, const WCHAR *text) {
+    SendMessageW(native_of(field), EM_REPLACESEL, TRUE, (LPARAM)text);
+    pump();
+}
+
+#define ASSERT_FIELD_LOG(f, expected)                                                                                  \
+    ASSERT_STR_EQ([[f.owner->log componentsJoinedByString:@", "] UTF8String], expected)
+
+static void test_field_unchanged_focus_loss_ends_the_edit(void) {
+    FieldFixture f = make_fields();
+    field_focus(f, f.a);
+    ASSERT_FIELD_LOG(f, "");
+    [f.window makeFirstResponder:f.b];
+    pump();
+    ASSERT_FIELD_LOG(f, "end A 0"); /* once, no action */
+    [f.owner->log removeAllObjects];
+    [f.window makeFirstResponder:f.window.contentView];
+    pump();
+    ASSERT_FIELD_LOG(f, "end B 0");
+    [f.a selectText:nil];
+    pump();
+    [f.owner->log removeAllObjects];
+    [f.b selectText:nil];
+    pump();
+    ASSERT_FIELD_LOG(f, "end A 0");
+    [f.window close];
+}
+
+static void test_field_changed_focus_loss_asks_the_delegate(void) {
+    FieldFixture f = make_fields();
+    field_focus(f, f.a);
+    field_type(f.a, L"x");
+    [f.window makeFirstResponder:f.b];
+    pump();
+    ASSERT_FIELD_LOG(f, "begin, should, end A 0");
+    ASSERT_STR_EQ([f.a.stringValue UTF8String], "x"); /* (typing replaced the selected text) */
+    [f.window close];
+}
+
+static void test_field_tab_and_shift_tab_movements(void) {
+    FieldFixture f = make_fields();
+    field_focus(f, f.a);
+    key(native_of(f.a), VK_TAB);
+    ASSERT_TRUE(f.window.firstResponder == f.b);
+    ASSERT_FIELD_LOG(f, "end A 17");
+    [f.owner->log removeAllObjects];
+    hold_shift(YES);
+    key(native_of(f.b), VK_TAB);
+    hold_shift(NO);
+    ASSERT_TRUE(f.window.firstResponder == f.a);
+    ASSERT_FIELD_LOG(f, "end B 18");
+    /* the command comes first, then the question */
+    [f.owner->log removeAllObjects];
+    f.owner->logCommands = YES;
+    field_type(f.a, L"x");
+    key(native_of(f.a), VK_TAB);
+    ASSERT_FIELD_LOG(f, "begin, cmd insertTab:, should, end A 17");
+    f.owner->logCommands = NO;
+    [f.window close];
+}
+
+static void test_field_return_sends_the_action_once(void) {
+    FieldFixture f = make_fields();
+    field_focus(f, f.a);
+    key(native_of(f.a), VK_RETURN);
+    ASSERT_FIELD_LOG(f, "end A 16, action A");
+    ASSERT_TRUE(f.window.firstResponder == f.a);
+    [f.owner->log removeAllObjects];
+    [f.window makeFirstResponder:f.b];
+    pump();
+    ASSERT_FIELD_LOG(f, "end A 0"); /* a new edit ended: no action */
+    field_focus(f, f.a);
+    field_type(f.a, L"x");
+    key(native_of(f.a), VK_RETURN);
+    ASSERT_FIELD_LOG(f, "begin, should, end A 16, action A");
+    [f.window close];
+}
+
+static void test_field_escape_ends_nothing(void) {
+    FieldFixture f = make_fields();
+    f.owner->logCommands = YES;
+    field_focus(f, f.a);
+    key(native_of(f.a), VK_ESCAPE);
+    ASSERT_FIELD_LOG(f, "cmd cancelOperation:, cmd cancel:");
+    [f.owner->log removeAllObjects];
+    field_type(f.a, L"x");
+    key(native_of(f.a), VK_ESCAPE);
+    ASSERT_FIELD_LOG(f, "begin, cmd cancelOperation:, cmd cancel:");
+    ASSERT_STR_EQ([f.a.stringValue UTF8String], "x"); /* not put back */
+    ASSERT_TRUE(f.window.firstResponder == f.a);
+    f.owner->logCommands = NO;
+    [f.owner->log removeAllObjects];
+    [f.window makeFirstResponder:f.b];
+    pump();
+    ASSERT_FIELD_LOG(f, "should, end A 0");
+    [f.window close];
+}
+
+static void test_field_edit_goes_on_in_another_window_and_when_the_window_closes(void) {
+    FieldFixture f = make_fields();
+    field_focus(f, f.a);
+    field_type(f.a, L"x");
+    [f.owner->log removeAllObjects];
+    NSWindow *other = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100) styleMask:NSWindowStyleMaskTitled
+                                                    backing:NSBackingStoreBuffered defer:NO];
+    [other makeKeyAndOrderFront:nil];
+    pump();
+    ASSERT_FIELD_LOG(f, "");
+    [other close];
+    [f.window makeKeyAndOrderFront:nil];
+    pump();
+    ASSERT_FIELD_LOG(f, "");
+    ASSERT_TRUE(f.window.firstResponder == f.a);
+    [f.window close];
+    pump();
+    ASSERT_FIELD_LOG(f, "");
+}
+
+static void test_field_moved_by_the_program_and_then_the_window_closing_ends_once(void) {
+    FieldFixture f = make_fields();
+    field_focus(f, f.a);
+    [f.window makeFirstResponder:f.b];
+    pump();
+    [f.window close];
+    pump();
+    ASSERT_FIELD_LOG(f, "end A 0");
+}
+
+static void test_field_sends_action_on_end_editing(void) {
+    FieldFixture f = make_fields();
+    f.a.cell.sendsActionOnEndEditing = YES;
+    field_focus(f, f.a);
+    key(native_of(f.a), VK_TAB);
+    ASSERT_FIELD_LOG(f, "end A 17, action A");
+    field_focus(f, f.a);
+    [f.window makeFirstResponder:f.b];
+    pump();
+    ASSERT_FIELD_LOG(f, "end A 0, action A");
+    [f.window close];
+}
+
+static void test_field_not_editable_has_no_edit(void) {
+    FieldFixture f = make_fields();
+    f.a.editable = NO;
+    [f.window makeFirstResponder:f.a];
+    pump();
+    [f.window makeFirstResponder:f.b];
+    pump();
+    ASSERT_FIELD_LOG(f, "");
+    [f.window close];
+}
+
+static void test_search_field_end_of_edit_and_return(void) {
+    FieldFixture f = make_fields();
+    field_focus(f, f.search);
+    [f.window makeFirstResponder:f.a];
+    pump();
+    ASSERT_FIELD_LOG(f, "end S 0");
+    field_focus(f, f.search);
+    field_type(f.search, L"x");
+    [f.window makeFirstResponder:f.a];
+    pump();
+    ASSERT_FIELD_LOG(f, "begin, should, end S 0, action S");
+    field_focus(f, f.search);
+    key(native_of(f.search), VK_RETURN);
+    ASSERT_FIELD_LOG(f, "end S 16, action S");
+    field_focus(f, f.search);
+    field_type(f.search, L"y");
+    key(native_of(f.search), VK_RETURN);
+    ASSERT_FIELD_LOG(f, "begin, should, end S 16, action S, action S");
+    [f.window close];
+}
+
 void run_win32_cell_editing_tests(void) {
     [NSApplication sharedApplication];
     RUN_TEST(test_cell_edit_start_and_return);
@@ -821,6 +1055,16 @@ void run_win32_cell_editing_tests(void) {
     RUN_TEST(test_field_focus_selects);
     RUN_TEST(test_field_line_is_centred);
     RUN_TEST(test_popover_fits_its_field);
+    RUN_TEST(test_field_unchanged_focus_loss_ends_the_edit);
+    RUN_TEST(test_field_changed_focus_loss_asks_the_delegate);
+    RUN_TEST(test_field_tab_and_shift_tab_movements);
+    RUN_TEST(test_field_return_sends_the_action_once);
+    RUN_TEST(test_field_escape_ends_nothing);
+    RUN_TEST(test_field_edit_goes_on_in_another_window_and_when_the_window_closes);
+    RUN_TEST(test_field_moved_by_the_program_and_then_the_window_closing_ends_once);
+    RUN_TEST(test_field_sends_action_on_end_editing);
+    RUN_TEST(test_field_not_editable_has_no_edit);
+    RUN_TEST(test_search_field_end_of_edit_and_return);
 }
 
 #endif /* _WIN32 */

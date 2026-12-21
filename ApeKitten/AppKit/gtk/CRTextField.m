@@ -132,7 +132,8 @@ static gboolean _cr_entry_focus_in_cb(GtkWidget *entry, GdkEvent *event, gpointe
 }
 #endif /* CR_GTK == 4 */
 
-/* Escape and Tab in the field of a cell of a table belong to the table (the entry keeps the others) */
+/* Escape and Tab in the field of a cell of a table belong to the table (the entry keeps the others). Tab in another field
+   gives the delegate the command and tells the field which way the focus moves (it ends the edit when it has moved). */
 static gboolean _cr_cell_key_cb(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType state, gpointer ud) {
     (void)c; (void)keycode;
     NSTextField *field = (__bridge NSTextField *)ud;
@@ -218,7 +219,7 @@ static void _cr_search_delayed_cb(GtkSearchEntry *entry, gpointer user_data) {
 
 static void _cr_search_activate_cb(GtkSearchEntry *entry, gpointer user_data) {
     (void)entry;
-    [(__bridge NSSearchField *)user_data _sendSearchAction];
+    [(__bridge NSSearchField *)user_data _searchReturnPressed];
 }
 
 CRViewPeer _crb_search_field_create(void *field) {
@@ -227,6 +228,9 @@ CRViewPeer _crb_search_field_create(void *field) {
     g_signal_connect(entry, "search-changed", G_CALLBACK(_cr_search_delayed_cb), field);
     g_signal_connect(entry, "activate", G_CALLBACK(_cr_search_activate_cb), field);
     _cr_entry_connect_focus(entry, field);
+    /* Tab ends the edit with its movement (see _crb_field_create) */
+    GtkEventController *keys = _cr_gtk_add_key(entry, CR_GTK == 4 ? GTK_PHASE_CAPTURE : GTK_PHASE_BUBBLE);
+    g_signal_connect(keys, "key-pressed", G_CALLBACK(_cr_cell_key_cb), field);
     return entry;
 }
 

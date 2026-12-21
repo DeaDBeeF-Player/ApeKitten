@@ -477,10 +477,10 @@ static void test_text_field(void) {
     ASSERT_EQ(target->ends, 1);
     ASSERT_STR_EQ(field.stringValue.UTF8String, "one two \xc3\xa4");
 
-    /* Escape puts back what was there */
+    /* Escape of a field (not a cell) leaves the text as it is (measured on macOS) */
     type(hwnd, L"!");
     key(hwnd, VK_ESCAPE);
-    ASSERT_STR_EQ(field.stringValue.UTF8String, "one two \xc3\xa4");
+    ASSERT_STR_EQ(field.stringValue.UTF8String, "one two \xc3\xa4!");
 
     /* the Edit menu's actions */
     ASSERT_TRUE(_crb_edit_validate([field _peer], @selector(selectAll:)));

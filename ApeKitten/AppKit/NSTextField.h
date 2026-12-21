@@ -36,6 +36,9 @@ NS_ASSUME_NONNULL_BEGIN
 + (instancetype)wrappingLabelWithString:(NSString *)stringValue NS_SWIFT_NAME(init(wrappingLabelWithString:));
 + (instancetype)textFieldWithString:(NSString *)stringValue;
 
+/* Makes the field the first responder (its window's) and selects all its text */
+- (void)selectText:(nullable id)sender;
+
 @end
 
 NS_ASSUME_NONNULL_END

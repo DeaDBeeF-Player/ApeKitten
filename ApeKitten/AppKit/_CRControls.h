@@ -59,8 +59,8 @@
     id _cellObject;        /* the value which a cell with a formatter stands for (-_setCellObjectValue:) */
     NSInteger _pendingMovement; /* what moves the user on when the edit ends (NSTextMovement), 0: nothing in particular */
 }
-/* Escape in a field whose text the user changed: the old text is back and editing ends (the action is not sent).
-   NO when there is nothing to cancel, then Escape goes on to the window. */
+/* Escape in a field which is not a cell: the delegate's cancelOperation:/cancel: commands (a search field also puts its old
+   text back). NO when nothing used the key up, then Escape goes on up the responder chain. */
 - (BOOL)_cancelUserEditing;
 - (void)_sendFieldAction;
 - (void)_peerFocused;
@@ -84,6 +84,13 @@
 - (void)_cellTableChanged;
 /* A key of a field which is the cell of a table (0: Escape, 1: Tab, 2: Shift-Tab): YES when the table took it */
 - (BOOL)_tableCellKey:(NSInteger)kind;
+/* Tab (1) or Shift-Tab (2) in a field which is not a cell: the edit ends with that movement when the focus moves
+   (YES: the key is used up, the delegate handled it or keeps the edit going) */
+- (BOOL)_plainFieldTab:(NSInteger)kind;
+/* The action a field which is not a cell sends when an edit ends other than by Return (see NSTextField.m) */
+- (void)_actionAfterEndOfEdit;
+/* A search field's Escape: the old text back (YES when there was a change to undo) */
+- (BOOL)_cancelSearchEditing;
 /* A command of the field editor (insertNewline:, cancelOperation:, insertTab:, insertBacktab:) is offered to the
    delegate, -control:textView:doCommandBySelector: (with an editor object holding the text): YES when it handled it */
 - (BOOL)_delegateDoesCommand:(SEL)command;
@@ -115,6 +122,8 @@
 - (void)_searchTextChanged;
 - (void)_searchDelayElapsed;
 - (void)_sendSearchAction;
+/* Return in a search field: the end of the edit and the action (see NSTextField.m) */
+- (void)_searchReturnPressed;
 @end
 
 /* Whether the action is one of the Edit menu's, which text takes (NSTextField.m) */

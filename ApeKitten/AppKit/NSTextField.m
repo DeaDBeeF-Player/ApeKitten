@@ -189,7 +189,7 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
 
 /* An edit starts with the focus. A cell with a formatter starts with the formatter's editing string for its value. */
 - (void)_beginSession {
-    if (_sessionOpen) return;
+    if (_sessionOpen || _isLabel || !_editable) return; /* (a field which cannot be edited has no edit to end) */
     _sessionOpen = YES;
     _endChecked = NO;
     _valueSent = NO;
@@ -252,7 +252,7 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
         _cellFocused = NO;
         [self _updateEntryLook];
     }
-    if (ok && !_isLabel && _editable && [self _cellTable]) [self _beginSession];
+    if (ok && !_isLabel && _editable) [self _beginSession];
     return ok;
 }
 
@@ -324,18 +324,31 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     if (!self.window) [self resignFirstResponder];
 }
 
-/* The edit of a field ends because the focus went. A cell of a table is edited in a session which ends with the end of
-   editing notification and the action also when the text is not changed (measured on macOS); another field tells of it
-   only when the user changed the text, and the action is not sent. The session of a cell ends when the first responder
-   changes (the toolkit's loss of the focus may come with the window being left, which does not end an edit). */
+/* The edit of a field ends because the focus went. Measured on macOS: every edit of a field ends with the end of
+   editing notification when the first responder changes (the movement is Tab, Backtab or none, as the key said), also when
+   the text was not changed. A cell of a table (a field in a row) sends its action then too; any other field sends it
+   only for Return (not here), unless its cell sends it on the end of editing (-_actionAfterEndOfEdit). The edit of a
+   field in a window ends when the first responder changes: the toolkit's loss of the focus may be the window's being
+   left, which does not end an edit (nor does closing the window). */
 - (void)_endEditingForLostFocus:(BOOL)responderChanged {
-    BOOL cell = !_isLabel && [self _cellTable] != nil;
-    BOOL session = cell && _sessionOpen && responderChanged && self.window != nil;
+    if (_isLabel) return;
+    BOOL cell = [self _cellTable] != nil;
+    if (!cell && !responderChanged && self.window) return;
+    BOOL session = _sessionOpen && responderChanged && (self.window != nil || !cell);
     BOOL changed = _textEditingBegun && _focusText && ![[self stringValue] isEqualToString:_focusText];
     if (!_textEditingBegun && !session) return;
     if (_textEditingBegun) [self _mayEndEditing]; /* (the focus is gone already: an answer of NO cannot keep it) */
     [self _endSession];
-    if (session || (changed && cell)) [self _sendFieldAction];
+    if (cell) {
+        if (session || changed) [self _sendFieldAction];
+    } else {
+        [self _actionAfterEndOfEdit];
+    }
+}
+
+/* The action which a field which is not a cell sends when an edit ends other than by Return */
+- (void)_actionAfterEndOfEdit {
+    if (self.cell.sendsActionOnEndEditing) [self _sendFieldAction];
 }
 
 - (void)_firstResponderLost {
@@ -361,7 +374,25 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     if (!_isLabel && ![self _mayEndEditing]) return NO;
     _pendingMovement = NSTextMovementReturn;
     [self _endSession];
+    /* a field which is not a cell keeps the focus, and the next end of editing is a new one (measured on macOS) */
+    if (!_isLabel && ![self _cellTable]) _sessionOpen = YES;
     return YES;
+}
+
+/* Tab or Shift-Tab (1, 2) in a field which is not a cell: the delegate has the command first, then it may keep the edit
+   going; otherwise the toolkit moves the focus, and the edit ends with the movement. The key is used up (YES) when the
+   delegate handled it or kept the edit. */
+- (BOOL)_plainFieldTab:(NSInteger)kind {
+    if (_isLabel || !_editable || !self.enabled) return NO;
+    if ([self _delegateDoesCommand:kind == 2 ? @selector(insertBacktab:) : @selector(insertTab:)]) return YES;
+    if (![self _mayEndEditing]) return YES;
+    NSInteger movement = kind == 2 ? NSTextMovementBacktab : NSTextMovementTab;
+    _pendingMovement = movement;
+    /* (the focus moves with this key; when it does not, the movement is not meant for a later end of the edit) */
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_pendingMovement == movement) self->_pendingMovement = 0;
+    });
+    return NO;
 }
 
 /* Before an edit which changed the text ends, the delegate is asked about the value and the editor: either may say no */
@@ -411,7 +442,7 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
 
 - (BOOL)_tableCellKey:(NSInteger)kind {
     NSTableView *table = [self _cellTable];
-    if (!table) return NO;
+    if (!table) return kind == 0 ? NO : [self _plainFieldTab:kind];
     /* the delegate has the command first; what it does not handle is the table's (Escape goes up the responder chain
        to it, as in AppKit) */
     SEL command = kind == 0 ? @selector(cancelOperation:) : kind == 1 ? @selector(insertTab:) : @selector(insertBacktab:);
@@ -730,13 +761,19 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
                delegateSelector:@selector(controlTextDidChange:)];
 }
 
+/* Escape in a field which is not a cell, after the window offered cancelOperation: to the delegate. Measured on macOS:
+   the field editor sends cancelOperation: and then cancel: to the delegate (-control:textView:doCommandBySelector:), the
+   text stays, nothing ends and no action goes out; what the delegate does not handle goes on up the responder chain. A
+   search field puts its old text back. YES: used up. */
 - (BOOL)_cancelUserEditing {
-    if (!_textEditingBegun || _isLabel) return NO;
-    if (_focusText) [self setStringValue:_focusText];
-    _textEditingBegun = NO;
-    [self _postTextNotification:NSControlTextDidEndEditingNotification
-               delegateSelector:@selector(controlTextDidEndEditing:)];
-    return YES;
+    if (_isLabel || !_editable) return NO;
+    /* (cancelOperation: was offered to the delegate by the window before the key came here) */
+    if ([self _delegateDoesCommand:NSSelectorFromString(@"cancel:")]) return YES;
+    return [self _cancelSearchEditing];
+}
+
+- (BOOL)_cancelSearchEditing {
+    return NO;
 }
 
 - (int)_staticTextWidth {
@@ -848,6 +885,12 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
 - (void)selectAll:(id)sender { (void)sender; _crb_edit_perform(_peer, @selector(selectAll:)); }
 - (void)delete:(id)sender { (void)sender; _crb_edit_perform(_peer, @selector(delete:)); }
 
+- (void)selectText:(id)sender {
+    (void)sender;
+    if (_isLabel || !self.window || !(_editable || _selectable)) return;
+    if ([self.window makeFirstResponder:self]) [self selectAll:nil];
+}
+
 - (BOOL)validateMenuItem:(NSMenuItem *)menuItem {
     if (!_CRIsEditAction(menuItem.action)) return YES;
     return _crb_edit_validate(_peer, menuItem.action);
@@ -922,6 +965,29 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
 
 - (void)_searchDelayElapsed {
     if (_searchPending) [self _sendSearchAction];
+}
+
+/* As in AppKit (measured): an edit which ends other than by Return sends the search which has not gone out */
+- (void)_actionAfterEndOfEdit {
+    if (_searchPending) [self _sendSearchAction];
+    else [super _actionAfterEndOfEdit];
+}
+
+/* Return: the delegate's command first, the end of the edit (movement Return), the search which has not gone out and
+   the action itself (a changed text sends two actions on macOS, an unchanged one a single one) */
+- (void)_searchReturnPressed {
+    if ([self _delegateDoesCommand:@selector(insertNewline:)]) return;
+    if (![self _endEditingByReturn]) return;
+    if (_searchPending) [self _sendSearchAction];
+    [self _sendSearchAction];
+}
+
+/* Escape puts the text of the beginning of the edit back (nothing ends) */
+- (BOOL)_cancelSearchEditing {
+    if (!_textEditingBegun) return NO;
+    if (_focusText) [self setStringValue:_focusText];
+    _textEditingBegun = NO;
+    return YES;
 }
 
 - (void)_sendSearchAction {

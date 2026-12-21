@@ -376,7 +376,7 @@ static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *stri
     NSTextField *field = [self field];
     if (search) {
         KillTimer(hwnd, CR_SEARCH_TIMER);
-        [(NSSearchField *)field _sendSearchAction];
+        [(NSSearchField *)field _searchReturnPressed];
     } else {
         if ([field _delegateDoesCommand:@selector(insertNewline:)]) return YES;
         if (![field _endEditingByReturn]) return YES; /* the delegate keeps the edit going */
@@ -388,6 +388,10 @@ static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *stri
 
 /* Return, Escape and Tab in the field of a cell of a table belong to the cell, not to the window's buttons */
 - (BOOL)keyBeforeWindow:(WPARAM)key {
+    if (key == VK_TAB && search) {
+        if (GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_MENU) < 0) return NO;
+        return [[self field] _plainFieldTab:GetKeyState(VK_SHIFT) < 0 ? 2 : 1];
+    }
     if (search || (key != VK_ESCAPE && key != VK_TAB && key != VK_RETURN)) return NO;
     /* (a field with an action of its own has Return before the default button of the window, as in AppKit) */
     if (key == VK_RETURN) {

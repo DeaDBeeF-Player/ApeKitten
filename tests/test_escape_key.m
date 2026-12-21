@@ -11,7 +11,8 @@
  *  - the controller with cancel: (or cancelOperation:) is reached with any first responder: none, a custom view, a
  *    text field which is not being edited, a table, a button which accepts the focus;
  *  - a button whose key equivalent is Escape is pressed instead;
- *  - a text field whose text the user changed gives up the edit and puts the old text back, and the window stays;
+ *  - a text field (not a cell) being edited keeps its text, nothing ends, and the key goes on up the responder chain (the
+ *    delegate of the field has the commands cancelOperation: and cancel: first: test_field_editing.m);
  *  - a plain window with no handler does nothing, it is not closed;
  *  - a custom view which handles keyDown: for Escape itself has it first.
  * Suite "escapekey" (--suite=escapekey).
@@ -213,7 +214,7 @@ static void test_the_button_with_escape_as_key_equivalent_is_pressed_first(void)
 
 /* --- editing --- */
 
-static void test_escape_in_a_field_being_edited_cancels_the_edit_only(void) {
+static void test_escape_in_a_field_being_edited_keeps_the_text_and_goes_up_the_chain(void) {
     EKController *c = [EKController new];
     EKFixture f = fixture(c);
     with_first_responder(f, 2);
@@ -221,11 +222,8 @@ static void test_escape_in_a_field_being_edited_cancels_the_edit_only(void) {
     pump(10);
     ASSERT_TRUE([f.field.stringValue isEqualToString:@"new text"]);
     press_escape(f.window);
-    ASSERT_TRUE([f.field.stringValue isEqualToString:@"old"]);
-    ASSERT_EQ(c.cancels, 0);
-    ASSERT_TRUE(f.window.visible);
-    /* the next press has no edit to cancel: it closes */
-    press_escape(f.window);
+    /* as measured on macOS, the text stays and nothing ends: the key goes on up the responder chain (to the controller) */
+    ASSERT_TRUE([f.field.stringValue isEqualToString:@"new text"]);
     ASSERT_EQ(c.cancels, 1);
     ASSERT_TRUE(!f.window.visible);
 }
@@ -505,7 +503,7 @@ void run_escape_key_tests(void) {
     RUN_TEST(test_cancel_operation_of_the_controller_closes_with_any_first_responder);
     RUN_TEST(test_cancel_of_the_window_delegate_is_reached);
     RUN_TEST(test_the_button_with_escape_as_key_equivalent_is_pressed_first);
-    RUN_TEST(test_escape_in_a_field_being_edited_cancels_the_edit_only);
+    RUN_TEST(test_escape_in_a_field_being_edited_keeps_the_text_and_goes_up_the_chain);
     RUN_TEST(test_escape_in_a_cell_being_edited_cancels_the_edit_before_the_cancel_button);
     RUN_TEST(test_escape_in_a_cell_is_offered_to_the_delegate_which_gives_up_the_edit);
     RUN_TEST(test_escape_in_a_cell_handled_by_the_delegate_is_left_to_it);
