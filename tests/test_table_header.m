@@ -19,7 +19,10 @@
 extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 #endif
 
-static void pump_ms(int ms) {
+/* Runs the main loop for a fixed time, with nothing to wait for: a pure flush of the frames and repaints a call has
+   queued, for a picture to be read after it (the caller says why). A result the test asserts is waited for with
+   pump_until() / WAIT_FOR(). */
+static void pump_idle(int ms) {
 #ifdef _WIN32
     _CRPlatformPumpMainLoop((unsigned)ms);
 #else
@@ -30,11 +33,18 @@ static void pump_ms(int ms) {
 #endif
 }
 
-static void pump(void) { pump_ms(60); }
-
-static void pump_until(BOOL (^done)(void)) {
-    for (int i = 0; i < 200 && !done(); i++) pump_ms(10);
+/* Runs the main loop until the condition holds (up to 10 s, in steps of 5 ms: the three platforms run in parallel on a
+   loaded machine); returns whether it did. The caller asserts the result afterwards, so a timeout fails there with the
+   real values. */
+static BOOL pump_until(BOOL (^done)(void)) {
+    for (int i = 0; i < 2000; i++) {
+        if (done()) return YES;
+        pump_idle(5);
+    }
+    return done();
 }
+
+#define WAIT_FOR(...) pump_until(^BOOL { return (__VA_ARGS__) ? YES : NO; })
 
 static double lum(unsigned p) {
     return (0.299 * ((p >> 16) & 255) + 0.587 * ((p >> 8) & 255) + 0.114 * (p & 255)) / 255.0;
@@ -122,7 +132,7 @@ static HeaderFixture make_fixture(BOOL cellViews, CGFloat windowWidth, int count
                                                defer:NO];
     f.window.contentView = f.table;
     [f.window makeKeyAndOrderFront:nil];
-    pump_ms(250);
+    pump_idle(250); /* (the first paint and the layout of the new window: the tests read what they show, no single state tells) */
     return f;
 }
 
@@ -181,28 +191,29 @@ static void check_all_layouts(BOOL cellViews) {
 
     /* a column is resized */
     f.columns[0].width = 300;
-    pump();
+    WAIT_FOR(compare_header_to_cells(f.table, f.columns) == 3 && [f.table frameOfCellAtColumn:0 row:0].size.width >= 299);
     ASSERT_EQ(compare_header_to_cells(f.table, f.columns), 3);
     NSRect first = [f.table frameOfCellAtColumn:0 row:0];
     ASSERT_TRUE(first.size.width >= 299 && first.size.width < 320);
 
     /* the window is resized, wider and narrower than the columns */
     [f.window setContentSize:NSMakeSize(1200, 240)];
-    pump();
+    WAIT_FOR(f.table.headerView.frame.size.width >= 1190 && compare_header_to_cells(f.table, f.columns) == 3);
     ASSERT_EQ(compare_header_to_cells(f.table, f.columns), 3);
     [f.window setContentSize:NSMakeSize(560, 240)];
-    pump();
+    WAIT_FOR(f.table.headerView.frame.size.width < 700 && compare_header_to_cells(f.table, f.columns) == 3);
     ASSERT_EQ(compare_header_to_cells(f.table, f.columns), 3);
     [f.window setContentSize:NSMakeSize(900, 240)];
-    pump();
+    WAIT_FOR(f.table.headerView.frame.size.width >= 890 && f.table.headerView.frame.size.width < 1000 &&
+             compare_header_to_cells(f.table, f.columns) == 3);
     ASSERT_EQ(compare_header_to_cells(f.table, f.columns), 3);
 
     /* a middle column and then the last one are hidden: the others close the gap, header and cells together */
     f.columns[1].hidden = YES;
-    pump();
+    WAIT_FOR(compare_header_to_cells(f.table, f.columns) == 2);
     ASSERT_EQ(compare_header_to_cells(f.table, f.columns), 2);
     f.columns[2].hidden = YES;
-    pump();
+    WAIT_FOR(compare_header_to_cells(f.table, f.columns) == 1);
     ASSERT_EQ(compare_header_to_cells(f.table, f.columns), 1);
     last = [f.table frameOfCellAtColumn:0 row:0];
     ASSERT_TRUE(last.origin.x + last.size.width > 850); /* the last visible column takes the rest of the table */
@@ -210,7 +221,7 @@ static void check_all_layouts(BOOL cellViews) {
     f.columns[2].hidden = NO;
     f.columns[0].width = 240;
     f.columns[2].width = 140;
-    pump();
+    WAIT_FOR(compare_header_to_cells(f.table, f.columns) == 3);
     ASSERT_EQ(compare_header_to_cells(f.table, f.columns), 3);
     [f.window close];
 }
@@ -260,24 +271,24 @@ static void check_three_columns(void) {
 
     /* a column is resized: the line follows its right edge */
     tv.tableColumns[0].width = 260;
-    pump();
+    WAIT_FOR(has_line_after(tv, 0) && has_line_after(tv, 1) && !has_line_after(tv, 2));
     ASSERT_TRUE(has_line_after(tv, 0));
     ASSERT_TRUE(has_line_after(tv, 1));
     ASSERT_TRUE(!has_line_after(tv, 2));
 
     /* the last column is hidden: the one before it is now the last, it has no line any more */
     tv.tableColumns[2].hidden = YES;
-    pump();
+    WAIT_FOR(has_line_after(tv, 0) && !has_line_after(tv, 1));
     ASSERT_TRUE(has_line_after(tv, 0));
     ASSERT_TRUE(!has_line_after(tv, 1));
     /* a middle column is hidden: the first one is followed by the last shown one, which has no line */
     tv.tableColumns[2].hidden = NO;
     tv.tableColumns[1].hidden = YES;
-    pump();
+    WAIT_FOR(has_line_after(tv, 0) && !has_line_after(tv, 2));
     ASSERT_TRUE(has_line_after(tv, 0));
     ASSERT_TRUE(!has_line_after(tv, 2));
     tv.tableColumns[1].hidden = NO;
-    pump();
+    WAIT_FOR(has_line_after(tv, 1));
     ASSERT_TRUE(has_line_after(tv, 1));
 
     /* a column is added after the header was made: the old last column gets its line, the new one has none */
@@ -285,11 +296,11 @@ static void check_three_columns(void) {
     extra.title = @"Extra";
     extra.width = 100;
     [tv addTableColumn:extra];
-    pump();
+    WAIT_FOR(has_line_after(tv, 2) && !has_line_after(tv, 3));
     ASSERT_TRUE(has_line_after(tv, 2));
     ASSERT_TRUE(!has_line_after(tv, 3));
     [tv removeTableColumn:extra];
-    pump();
+    WAIT_FOR(has_line_after(tv, 1) && !has_line_after(tv, 2));
     ASSERT_TRUE(has_line_after(tv, 1));
     ASSERT_TRUE(!has_line_after(tv, 2));
     [f.window close];
@@ -299,7 +310,7 @@ static void test_table_header_has_lines_between_columns_in_light(void) {
     [NSApplication sharedApplication];
     NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
     pump_until(^BOOL { return color_luminance(NSColor.textBackgroundColor) > 0.5; });
-    pump_ms(300);
+    pump_idle(300); /* (the second pass of the theme change; the tests below build a new table, so no state of it to wait for) */
     check_three_columns();
     NSApp.appearance = nil;
 }
@@ -308,10 +319,10 @@ static void test_table_header_has_lines_between_columns_in_dark(void) {
     [NSApplication sharedApplication];
     NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     pump_until(^BOOL { return color_luminance(NSColor.textBackgroundColor) < 0.5; });
-    pump_ms(300);
+    pump_idle(300); /* (the same) */
     check_three_columns();
     NSApp.appearance = nil;
-    pump_ms(300);
+    pump_idle(300); /* (back to the system look before the next test: its own wait cannot tell the second pass) */
 }
 
 static void test_table_header_of_one_column_has_no_line(void) {
@@ -347,7 +358,7 @@ static void test_table_header_of_an_outline_view_has_lines(void) {
                                                     defer:NO];
     win.contentView = ov;
     [win makeKeyAndOrderFront:nil];
-    pump();
+    WAIT_FOR(ov.headerView != nil && has_line_after(ov, 0));
     ASSERT_TRUE(ov.headerView != nil);
     ASSERT_TRUE(has_line_after(ov, 0));
     ASSERT_TRUE(!has_line_after(ov, 1));
@@ -394,7 +405,7 @@ static void test_header_click_reaches_the_delegate_and_a_drag_resizes(void) {
     [header mouseDragged:drag];
     up.locationInWindow = drag.locationInWindow;
     [header mouseUp:up];
-    pump();
+    WAIT_FOR(fabs(f.columns[1].width - (before + 50.0)) <= 3.0 && compare_header_to_cells(tv, f.columns) == 3);
     ASSERT_DOUBLE_EQ(f.columns[1].width, before + 50.0, 3.0);
     ASSERT_EQ(compare_header_to_cells(tv, f.columns), 3);
     [f.window close];
@@ -422,14 +433,14 @@ static void test_table_selection_is_grey_without_focus(void) {
     f.window.contentView = content;
     [content addSubview:tv];
     [content addSubview:field];
-    pump();
+    pump_idle(60); /* (the first paint of the new content view: no state to wait for) */
     render_make_key(f.window);
     [tv selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
     [f.window makeFirstResponder:tv];
-    pump();
+    WAIT_FOR(chroma(selected_row_pixel(tv)) > 60);
     unsigned focused = selected_row_pixel(tv);
     [f.window makeFirstResponder:field];
-    pump_ms(600); /* a theme may fade from one colour to the other */
+    WAIT_FOR(chroma(selected_row_pixel(tv)) < 20); /* (a theme may fade from one colour to the other) */
     unsigned unfocused = selected_row_pixel(tv);
     ASSERT_TRUE(chroma(focused) > 60);
     ASSERT_TRUE(chroma(unfocused) < 20);
@@ -450,7 +461,7 @@ static void test_long_cell_text_is_cut_with_an_ellipsis(void) {
     if (selected) { /* a selected row has the white text on the accent colour: ink is what is not the colour of the row */
         [f.window makeFirstResponder:tv];
         [tv selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
-        pump_ms(300);
+        WAIT_FOR(chroma(selected_row_pixel(tv)) > 60); /* (the row is painted in the accent colour) */
     }
     CRRender r = render_view(tv);
     unsigned background = render_pixel(r, (int)NSMaxX(next) - 4, (int)NSMidY(cell));
@@ -496,7 +507,7 @@ static void test_table_rows_alternate_in_light_and_dark(void) {
     tv.usesAlternatingRowBackgroundColors = YES;
     NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
     pump_until(^BOOL { return color_luminance(NSColor.textBackgroundColor) > 0.5; });
-    pump_ms(700);
+    WAIT_FOR(lum(row_pixel(tv, 0)) > 0.8 && row_pixel(tv, 0) != row_pixel(tv, 1)); /* (the theme's second pass, the redraw) */
     unsigned odd = row_pixel(tv, 0), even = row_pixel(tv, 1), odd2 = row_pixel(tv, 2);
     ASSERT_TRUE(lum(odd) > 0.8);
     ASSERT_EQ((int)odd, (int)odd2);
@@ -507,7 +518,7 @@ static void test_table_rows_alternate_in_light_and_dark(void) {
 
     NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     pump_until(^BOOL { return color_luminance(NSColor.textBackgroundColor) < 0.5; });
-    pump_ms(700); /* the second pass of the theme change, and the redraw */
+    WAIT_FOR(lum(row_pixel(tv, 0)) < 0.5 && row_pixel(tv, 0) != row_pixel(tv, 1)); /* (the second pass of the theme change, and the redraw) */
     odd = row_pixel(tv, 0);
     even = row_pixel(tv, 1);
     ASSERT_TRUE(lum(odd) < 0.5);
@@ -529,10 +540,10 @@ static void test_selected_table_row_has_the_accent_colour(void) {
     render_make_key(f.window);
     [f.window makeFirstResponder:tv];
     [tv selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
-    pump_ms(300);
-    unsigned selected = row_pixel(tv, 1);
     CGFloat r, g, b, a;
     [NSColor.selectedContentBackgroundColor getRed:&r green:&g blue:&b alpha:&a];
+    WAIT_FOR(fabs((double)((row_pixel(tv, 1) >> 16) & 255) - r * 255.0) <= 3.0);
+    unsigned selected = row_pixel(tv, 1);
     ASSERT_DOUBLE_EQ((double)((selected >> 16) & 255), r * 255.0, 3.0);
     ASSERT_DOUBLE_EQ((double)((selected >> 8) & 255), g * 255.0, 3.0);
     ASSERT_DOUBLE_EQ((double)(selected & 255), b * 255.0, 3.0);
@@ -541,7 +552,7 @@ static void test_selected_table_row_has_the_accent_colour(void) {
     ASSERT_TRUE(selected != row_pixel(tv, 2));
     /* taking the selection away takes the colour away */
     [tv selectRowIndexes:[NSIndexSet indexSet] byExtendingSelection:NO];
-    pump_ms(300);
+    WAIT_FOR(row_pixel(tv, 1) != selected);
     ASSERT_TRUE(row_pixel(tv, 1) != selected);
     NSApp.appearance = nil;
     [f.window close];
@@ -558,7 +569,7 @@ static void check_selection_is_even(BOOL cellViews) {
     render_make_key(f.window);
     [f.window makeFirstResponder:tv];
     [tv selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
-    pump_ms(300);
+    WAIT_FOR(chroma(row_pixel(tv, 1)) > 60); /* (the row is painted in the accent colour) */
     CRRender r = render_view(tv);
     NSRect cell = [tv frameOfCellAtColumn:0 row:1];
     int y = (int)NSMaxY(cell) - 2; /* the lowest line of the row has no text */
@@ -598,11 +609,11 @@ static void test_selected_row_in_a_scroll_view_is_even_at_the_edges(void) {
         scroll.borderType = border ? NSBezelBorder : NSNoBorder;
         f.window.contentView = scroll;
         scroll.documentView = tv;
-        pump_ms(250);
+        pump_idle(250); /* (the first paint of the new content view: no state to wait for) */
         render_make_key(f.window);
         [f.window makeFirstResponder:tv];
         [tv selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
-        pump_ms(400);
+        WAIT_FOR(chroma(row_pixel(tv, 1)) > 60); /* (the row is painted in the accent colour) */
         CRRender r = render_view(scroll);
         NSRect cell = render_rect_of(scroll, tv, [tv frameOfCellAtColumn:0 row:1]);
         int y = (int)NSMaxY(cell) - 3;

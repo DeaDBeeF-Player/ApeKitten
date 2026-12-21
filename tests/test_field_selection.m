@@ -28,7 +28,10 @@ extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 - (void)selectAll:(id)sender;
 @end
 
-static void pump_ms(int ms) {
+/* Runs the main loop for a fixed time, with nothing to wait for: a pure flush of the frames, the focus and the
+   repaint a call has queued, for a picture to be read after it, or for "nothing changed" (the caller says why). A
+   result the test asserts is waited for with pump_until(). */
+static void pump_idle(int ms) {
 #ifdef _WIN32
     _CRPlatformPumpMainLoop((unsigned)ms);
 #else
@@ -37,6 +40,17 @@ static void pump_ms(int ms) {
         g_usleep(1000);
     }
 #endif
+}
+
+/* Runs the main loop until the condition holds (up to 10 s, in steps of 5 ms: the three platforms run in parallel on a
+   loaded machine) and returns whether it did; the caller asserts the result afterwards, so a timeout fails there with
+   the real values */
+static BOOL pump_until(BOOL (^done)(void)) {
+    for (int i = 0; i < 2000; i++) {
+        if (done()) return YES;
+        pump_idle(5);
+    }
+    return done();
 }
 
 /* The selected range of the field's text, length 0 when none */
@@ -53,6 +67,20 @@ static NSRange selection_of(NSTextField *field) {
         return NSMakeRange(0, 0);
     }
     return NSMakeRange((NSUInteger)start, (NSUInteger)(end - start));
+#endif
+}
+
+/* Whether the toolkit's widget of the field has the keyboard focus (the toolkit moves it a moment after
+   makeFirstResponder:) */
+static BOOL toolkit_focus_in(NSTextField *field) {
+#ifdef _WIN32
+    _CRWin32Control *control = (_CRWin32Control *)_cr_win32_view([field _peer]);
+    return GetFocus() == control->hwnd;
+#else
+    GtkWidget *focused = gtk_window_get_focus(GTK_WINDOW([field.window _gtkWindowWidget]));
+    GtkWidget *entry = [field _gtkWidget];
+    /* (a GTK 4 entry keeps the focus in its inner text widget) */
+    return focused && (focused == entry || gtk_widget_is_ancestor(focused, entry));
 #endif
 }
 
@@ -99,7 +127,7 @@ static FieldsFixture make_fields(void) {
     f.table.dataSource = data;
     [content addSubview:f.table];
     render_make_key(f.window);
-    pump_ms(100);
+    pump_idle(100);
     return f;
 }
 
@@ -111,21 +139,21 @@ static void test_selection_ends_with_the_focus(void) {
     for (int i = 0; i < 2; i++) {
         NSTextField *field = fields[i];
         ASSERT_TRUE([f.window makeFirstResponder:field]);
-        pump_ms(60);
+        pump_until(^BOOL { return toolkit_focus_in(field); });
         [field selectAll:nil];
-        pump_ms(60);
+        pump_until(^BOOL { return selection_of(field).length == field.stringValue.length; });
         ASSERT_EQ(selection_of(field).length, field.stringValue.length);
         /* (a toolkit may clear the selection when another text takes the focus: also to a list, as a click in a table) */
         for (int target = 0; target < 2; target++) {
             if (target) {
                 ASSERT_TRUE([f.window makeFirstResponder:field]);
-                pump_ms(60);
+                pump_until(^BOOL { return toolkit_focus_in(field); });
                 [field selectAll:nil];
-                pump_ms(60);
+                pump_until(^BOOL { return selection_of(field).length == field.stringValue.length; });
                 ASSERT_EQ(selection_of(field).length, field.stringValue.length);
             }
             ASSERT_TRUE([f.window makeFirstResponder:target ? (NSResponder *)f.table : (NSResponder *)f.other]);
-            pump_ms(60);
+            pump_until(^BOOL { return selection_of(field).length == 0; });
             ASSERT_EQ(selection_of(field).length, 0);
         }
     }
@@ -160,7 +188,7 @@ static void test_search_field_selection_ends_with_the_focus(void) {
     [content addSubview:search];
     [content addSubview:other];
     render_make_key(window);
-    pump_ms(100);
+    pump_idle(100);
     FieldEditingCounter *counter = [FieldEditingCounter new];
     [[NSNotificationCenter defaultCenter] addObserver:counter selector:@selector(began:)
                                                  name:NSControlTextDidBeginEditingNotification object:search];
@@ -168,15 +196,15 @@ static void test_search_field_selection_ends_with_the_focus(void) {
                                                  name:NSControlTextDidEndEditingNotification object:search];
     for (int round = 0; round < 2; round++) {
         ASSERT_TRUE([window makeFirstResponder:search]);
-        pump_ms(60);
+        pump_until(^BOOL { return toolkit_focus_in(search); });
         [search _searchTextChanged]; /* (the user typed) */
         [search selectAll:nil];
-        pump_ms(60);
+        pump_until(^BOOL { return selection_of(search).length == search.stringValue.length; });
         ASSERT_EQ(selection_of(search).length, search.stringValue.length);
         ASSERT_EQ(counter.began, round + 1);
         ASSERT_EQ(counter.ended, round);
         ASSERT_TRUE([window makeFirstResponder:other]);
-        pump_ms(60);
+        pump_until(^BOOL { return selection_of(search).length == 0 && counter.ended == round + 1; });
         ASSERT_EQ(selection_of(search).length, 0);
         ASSERT_EQ(counter.ended, round + 1);
     }
@@ -223,10 +251,14 @@ static void test_selection_colour_in_an_active_window(void) {
     NSTextField *fields[] = { f.readOnly, f.editable };
     unsigned seen[2];
     for (int i = 0; i < 2; i++) {
-        ASSERT_TRUE([f.window makeFirstResponder:fields[i]]);
-        pump_ms(60);
-        [fields[i] selectAll:nil];
-        pump_ms(300); /* (a theme may fade from one colour to the other) */
+        NSTextField *field = fields[i];
+        ASSERT_TRUE([f.window makeFirstResponder:field]);
+        pump_until(^BOOL { return toolkit_focus_in(field); });
+        [field selectAll:nil];
+        /* (a theme may fade from one colour to the other: until the field shows the selection colour) */
+        pump_until(^BOOL {
+            return render_colour_distance(selection_colour(field, NULL), rgb_of(NSColor.selectedTextBackgroundColor)) < 40;
+        });
         unsigned ink = 0;
         seen[i] = selection_colour(fields[i], &ink);
         unsigned expected = rgb_of(NSColor.selectedTextBackgroundColor);        ASSERT_TRUE(render_colour_distance(seen[i], expected) < 40);
@@ -246,15 +278,19 @@ static void test_selection_colour_in_an_inactive_window(void) {
     FieldsFixture f = make_fields();
     NSTextField *fields[] = { f.readOnly, f.editable };
     for (int i = 0; i < 2; i++) {
-        ASSERT_TRUE([f.window makeFirstResponder:fields[i]]);
-        pump_ms(60);
-        [fields[i] selectAll:nil];
-        pump_ms(60);
+        NSTextField *field = fields[i];
+        ASSERT_TRUE([f.window makeFirstResponder:field]);
+        pump_until(^BOOL { return toolkit_focus_in(field); });
+        [field selectAll:nil];
+        pump_until(^BOOL { return selection_of(field).length == field.stringValue.length; });
         if (!_cr_gtk_test_window_focus_change([f.window _gtkWindowWidget], FALSE)) break; /* (GTK 4: no way to send it) */
         /* (the window manager's window state, which makes the window and what is in it "backdrop", does not come
            either) */
         gtk_widget_set_state_flags([f.window _gtkWindowWidget], GTK_STATE_FLAG_BACKDROP, FALSE);
-        pump_ms(300);
+        pump_until(^BOOL {
+            return render_colour_distance(selection_colour(field, NULL),
+                                          rgb_of(NSColor.unemphasizedSelectedTextBackgroundColor)) < 40;
+        });
         unsigned ink = 0;
         unsigned seen = selection_colour(fields[i], &ink);
         unsigned expected = rgb_of(NSColor.unemphasizedSelectedTextBackgroundColor);        ASSERT_TRUE(render_colour_distance(seen, expected) < 40);
@@ -265,7 +301,7 @@ static void test_selection_colour_in_an_inactive_window(void) {
         ASSERT_EQ(selection_of(fields[i]).length, fields[i].stringValue.length);
         gtk_widget_unset_state_flags([f.window _gtkWindowWidget], GTK_STATE_FLAG_BACKDROP);
         render_make_key(f.window);
-        pump_ms(60);
+        pump_until(^BOOL { return f.window.isKeyWindow; });
     }
     [f.window close];
 }
@@ -296,6 +332,8 @@ typedef struct {
     NSTableView *table;
 } EditorFixture;
 
+static NSTextField *editor_of(EditorFixture f);
+
 /* A table (cell based, or view based) with a selected row, the window active, and the value cell of that row being edited
    with its text selected */
 static EditorFixture make_editor(BOOL viewBased) {
@@ -319,12 +357,15 @@ static EditorFixture make_editor(BOOL viewBased) {
     if (viewBased) f.table.delegate = rows;
     [content addSubview:f.table];
     render_make_key(f.window);
-    pump_ms(100);
+    pump_idle(100); /* (the first paint of the window: no state to wait for) */
     [f.table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
     [f.window makeFirstResponder:f.table];
-    pump_ms(60);
+    pump_until(^BOOL { return f.window.firstResponder == f.table; });
     [f.table editColumn:1 row:1 withEvent:nil select:YES];
-    pump_ms(100);
+    pump_until(^BOOL {
+        NSTextField *editor = editor_of(f);
+        return editor && toolkit_focus_in(editor);
+    });
     return f;
 }
 
@@ -341,7 +382,7 @@ static void collapse_selection(NSTextField *field) {
 #else
     gtk_editable_select_region(GTK_EDITABLE([field _gtkWidget]), 3, 3);
 #endif
-    pump_ms(100);
+    pump_idle(100); /* (the repaint of the collapsed selection, which the pixels read next show: no state to wait for) */
 }
 
 #ifdef _WIN32
@@ -393,7 +434,6 @@ static void check_editor_over_selected_row(BOOL viewBased) {
     ASSERT_TRUE(field != nil);
     ASSERT_EQ(f.table.selectedRow, 1);
     /* the selection is inside the editor (all of the text: the system colours of the selection) */
-    pump_ms(100);
     collapse_selection(field);
     assert_editor_text_visible(field);
     [f.window close];
@@ -470,11 +510,11 @@ static void test_cell_editor_text_after_the_window_loses_the_focus(void) {
     collapse_selection(field);
     if (_cr_gtk_test_window_focus_change([f.window _gtkWindowWidget], FALSE)) {
         gtk_widget_set_state_flags([f.window _gtkWindowWidget], GTK_STATE_FLAG_BACKDROP, FALSE);
-        pump_ms(300);
+        pump_idle(300); /* (a theme fades between the colours: the text is legible in both, so no state tells when it ended) */
         assert_editor_text_visible(field);
         gtk_widget_unset_state_flags([f.window _gtkWindowWidget], GTK_STATE_FLAG_BACKDROP);
         render_make_key(f.window);
-        pump_ms(300);
+        pump_idle(300); /* (the same) */
         assert_editor_text_visible(field);
     }
     [f.window close];
