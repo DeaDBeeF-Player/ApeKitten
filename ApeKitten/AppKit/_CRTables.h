@@ -71,6 +71,7 @@ typedef NS_ENUM(int, CRTableDrop) {
     BOOL _emphasizedNow;
     BOOL _resigning;
     NSInteger _clickedRow, _clickedColumn;
+    NSIndexSet *_contextRows;    /* the rows outlined while a context menu is open, nil for none */
     __weak NSView *_observedClip;
     __weak NSScrollView *_observedScroll;
     __weak NSWindow *_observedWindow;
@@ -203,6 +204,12 @@ typedef NS_ENUM(int, CRTableDrop) {
 /* Whether a click on the (editable or selectable) field of a cell is the field's (it starts the edit, or places the
    caret) and not the table's (it selects the row): only in the one selected row, or in the field which is edited */
 - (BOOL)_fieldTakesClick:(NSTextField *)field;
+/* The context menu highlight (as AppKit's): while a context menu of a row is open the row (the selected rows, when the
+   row is one of them) is outlined, and the selection does not change. The rows which show it, for the tests: nil none */
+- (void)_beginContextMenuHighlightForRow:(NSInteger)row;
+- (void)_endContextMenuHighlight;
+- (void)_showContextMenu:(NSMenu *)menu forEvent:(NSEvent *)event;
+- (NSIndexSet *)_contextMenuHighlightRows;
 @end
 
 /* Geometry, as AppKit's (see "Geometry" in NSTableView.m) */

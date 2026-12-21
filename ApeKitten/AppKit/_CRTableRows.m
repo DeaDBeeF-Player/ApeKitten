@@ -386,7 +386,7 @@ static NSString *_cr_cell_value_string(id val) {
     rowView->_row = row;
     CGFloat y = [self _rowsTop] + [self _modelOffsetOfRow:row];
     rowView.frame = NSMakeRect(0, y, self.frame.size.width, [self _modelHeightOfRow:row]);
-    rowView.selected = [self _modelRowSelected:row];
+    rowView.selected = [self _modelRowSelected:row] && ![_contextRows containsIndex:(NSUInteger)row];
     rowView.emphasized = _emphasizedNow;
     if (attach) {
         if (_headerView) [self addSubview:rowView positioned:NSWindowBelow relativeTo:_headerView];
@@ -561,7 +561,7 @@ static NSString *_cr_cell_value_string(id val) {
 
 - (void)_refreshSelectionOfRows {
     for (_CRLiveRow *live in _live) {
-        live->view.selected = [self _modelRowSelected:live->row];
+        live->view.selected = [self _modelRowSelected:live->row] && ![_contextRows containsIndex:(NSUInteger)live->row];
         [self _applySelectionFontToRow:live];
     }
     [self setNeedsDisplay:YES];
@@ -732,7 +732,7 @@ static NSString *_cr_cell_value_string(id val) {
     for (; row < count && y < NSMaxY(dirtyRect); row++) {
         CGFloat height = [self _modelHeightOfRow:row];
         NSRect rowRect = NSMakeRect(0, y, width, height);
-        BOOL selected = [self _modelRowSelected:row];
+        BOOL selected = [self _modelRowSelected:row] && ![_contextRows containsIndex:(NSUInteger)row];
         if (selected) {
             [(emphasized ? [NSColor selectedContentBackgroundColor] : [NSColor unemphasizedSelectedContentBackgroundColor]) setFill];
             if (sourceList) {
@@ -766,7 +766,73 @@ static NSString *_cr_cell_value_string(id val) {
         [self _drawDecorationsOfRow:row rect:rowRect selected:selected emphasized:emphasized];
         y += height;
     }
+    [self _drawContextMenuHighlightInRect:dirtyRect];
     [self _drawDropMark];
+}
+
+/* --- The context menu highlight (measured in AppKit: the outline is 2 pt wide in the selection's colour; its outer edge
+   is the row, in a source list the row without the 10 pt of each side, with round corners of 6 pt (the path of the line
+   has 5), in the other styles the whole row, square; the rows of a run of adjacent rows have one outline; while it
+   shows, the selected rows it surrounds are not filled; the selection itself does not change) --- */
+
+#define CR_TABLE_CONTEXT_LINE 2.0
+
+- (void)_beginContextMenuHighlightForRow:(NSInteger)row {
+    NSIndexSet *rows = nil;
+    if (row >= 0 && row < [self _modelRowCount]) {
+        rows = [self _modelRowSelected:row] ? [self selectedRowIndexes] : [NSIndexSet indexSetWithIndex:(NSUInteger)row];
+    }
+    if (rows == _contextRows || [rows isEqualToIndexSet:_contextRows]) return;
+    _contextRows = rows;
+    [self _refreshSelectionOfRows];
+}
+
+/* Shows the menu and returns when it has closed (the tests stand in for the real one) */
+- (void)_showContextMenu:(NSMenu *)menu forEvent:(NSEvent *)event {
+    [NSMenu popUpContextMenu:menu withEvent:event forView:self];
+}
+
+- (void)_endContextMenuHighlight {
+    if (!_contextRows) return;
+    _contextRows = nil;
+    [self _refreshSelectionOfRows];
+}
+
+- (NSIndexSet *)_contextMenuHighlightRows { return _contextRows; }
+
+- (void)_drawContextMenuHighlightInRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    if (_contextRows.count == 0) return;
+    NSInteger count = [self _modelRowCount];
+    BOOL sourceList = [self _isSourceList];
+    CGFloat inset = sourceList ? CR_TABLE_SIDEBAR_INSET : 0.0;
+    NSColor *color = [NSColor selectedContentBackgroundColor];
+    [color setStroke];
+    CGFloat top = [self _rowsTop];
+    CGFloat width = self.bounds.size.width;
+    NSUInteger i = _contextRows.firstIndex;
+    while (i != (NSUInteger)NSNotFound) {
+        NSUInteger first = i, last = i;
+        while ((i = [_contextRows indexGreaterThanIndex:i]) != (NSUInteger)NSNotFound && i == last + 1) last = i;
+        if ((NSInteger)last >= count) break;
+        CGFloat y0 = top + [self _modelOffsetOfRow:(NSInteger)first];
+        CGFloat y1 = top + [self _modelOffsetOfRow:(NSInteger)last] + [self _modelHeightOfRow:(NSInteger)last];
+        NSRect outer = NSMakeRect(inset, y0, width - 2.0 * inset, y1 - y0);
+        NSRect line = NSInsetRect(outer, CR_TABLE_CONTEXT_LINE / 2.0, CR_TABLE_CONTEXT_LINE / 2.0);
+        if (sourceList) {
+            NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:line xRadius:5.0 yRadius:5.0];
+            path.lineWidth = CR_TABLE_CONTEXT_LINE;
+            [path stroke];
+        } else {
+            /* (four bars: the corners are square, whatever the line joins of the backend are) */
+            [color setFill];
+            CGFloat w = CR_TABLE_CONTEXT_LINE;
+            NSRectFill(NSMakeRect(outer.origin.x, outer.origin.y, outer.size.width, w));
+            NSRectFill(NSMakeRect(outer.origin.x, NSMaxY(outer) - w, outer.size.width, w));
+            NSRectFill(NSMakeRect(outer.origin.x, outer.origin.y + w, w, outer.size.height - 2.0 * w));
+            NSRectFill(NSMakeRect(NSMaxX(outer) - w, outer.origin.y + w, w, outer.size.height - 2.0 * w));
+        }
+    }
 }
 
 /* --- Events --- */
@@ -890,7 +956,17 @@ static NSString *_cr_cell_value_string(id val) {
     if (window.firstResponder != self) [window makeFirstResponder:self];
     _clickedRow = [self rowAtPoint:point];
     _clickedColumn = [self _columnAtX:point.x];
-    [super rightMouseDown:event];
+    NSMenu *menu = [self menuForEvent:event];
+    if (menu) {
+        /* The menu runs until it closes: the row shows the highlight meanwhile, the selection does not change */
+        [self _beginContextMenuHighlightForRow:_clickedRow];
+        [self _showContextMenu:menu forEvent:event];
+        [self _endContextMenuHighlight];
+    } else {
+        /* (what NSView does, without asking for the menu a second time) */
+        void (*next)(id, SEL, NSEvent *) = (void (*)(id, SEL, NSEvent *))(void *)class_getMethodImplementation([NSResponder class], _cmd);
+        next(self, _cmd, event);
+    }
     _clickedRow = -1;
     _clickedColumn = -1;
 }
