@@ -20,8 +20,8 @@
  *   drag-data-received   the drag pasteboard is filled (files and text of other programs), then
  *                 prepareForDragOperation:, performDragOperation:, concludeDragOperation:, gtk_drag_finish.
  * The draggingInfo is an NSDraggingSession (as on GTK 4): the location in window coordinates, the pasteboard, the
- * source operation mask (copy when Control or Alt is held or the destination last answered copy, else what the drag
- * offers) and the source object of a drag of this process.
+ * source operation mask (copy when Control or Alt is held or the destination last answered copy, the generic operation
+ * alone when Shift or Command is held, else what the drag offers) and the source object of a drag of this process.
  *
  * Source. -beginDraggingSessionWithItems:event:source: starts gtk_drag_begin_with_coordinates on the toplevel from the
  * motion event the router is handling (E5). The items stay on the drag pasteboard, which a destination of the same
@@ -232,8 +232,14 @@ static NSDraggingSession *_cr_dnd_info(_CRDndSite *site, double x, double y, Gdk
         /* GTK offers COPY only (the drag carries files for other programs), so the action says nothing: the source's
            own mask is what the views get, and it is a copy when a view answered that and nothing else */
         ops = g_dragSource->withinMask ? g_dragSource->withinMask : (NSDragOperationCopy | NSDragOperationMove);
-        copy = (NSEvent.modifierFlags & (NSEventModifierFlagControl | NSEventModifierFlagOption)) != 0 ||
-               (site->lastOp != NSDragOperationNone && !(site->lastOp & (NSDragOperationMove | NSDragOperationGeneric)));
+        NSEventModifierFlags held = NSEvent.modifierFlags;
+        BOOL copyKey = (held & (NSEventModifierFlagControl | NSEventModifierFlagOption)) != 0;
+        /* Shift (the GTK and Windows convention) or Command (as on macOS) leaves the generic operation of the
+           source's mask only: what a view which copies by default (the playlist tabs) takes for a move */
+        BOOL moveKey = !copyKey && (held & (NSEventModifierFlagShift | NSEventModifierFlagCommand)) != 0;
+        if (moveKey && (ops & NSDragOperationGeneric)) ops = NSDragOperationGeneric;
+        copy = copyKey || (!moveKey && site->lastOp != NSDragOperationNone &&
+                           !(site->lastOp & (NSDragOperationMove | NSDragOperationGeneric)));
         offered = (GdkDragAction)(offered | GDK_ACTION_COPY);
     }
     if (!site->internal && (offered & GDK_ACTION_COPY)) ops = NSDragOperationCopy; /* what a file manager offers */
@@ -297,7 +303,12 @@ static gboolean _cr_dnd_motion_cb(GtkWidget *widget, GdkDragContext *ctx, gint x
             op = site->lastAction ? _cr_dnd_ops_from_actions(site->lastAction) : NSDragOperationCopy;
         }
     }
-    GdkDragAction action = view ? _cr_dnd_pick_action(op, gdk_drag_context_get_actions(ctx), site->internal) : (GdkDragAction)0;
+    GdkDragAction offeredActions = gdk_drag_context_get_actions(ctx);
+    /* GTK limits what a drag offers to the action of the modifier held (Shift: MOVE only), so a drag which offers COPY
+       only has nothing at all with Shift: the destination of this process still takes it as the copy it is for GTK,
+       the operation (generic) is what the views and the source see */
+    if (site->internal && g_dragSource && g_dragSource->copyOnly) offeredActions = (GdkDragAction)(offeredActions | GDK_ACTION_COPY);
+    GdkDragAction action = view ? _cr_dnd_pick_action(op, offeredActions, site->internal) : (GdkDragAction)0;
     site->lastAction = action;
     site->lastOp = view ? op : NSDragOperationNone;
     gdk_drag_status(ctx, action, time);

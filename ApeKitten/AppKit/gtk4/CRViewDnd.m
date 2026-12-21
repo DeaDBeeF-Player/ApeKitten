@@ -34,16 +34,30 @@ static BOOL _cr_drop_is_restricted(GtkDropTarget *target) {
     return drag && g_object_get_data(G_OBJECT(drag), "cr-restricted") != NULL;
 }
 
-static BOOL _cr_drop_is_copy(GtkDropTarget *target) {
-    if (!target) return NO;
+/* The modifiers held during the drag: the state of the event the target is handling, and the keyboard's */
+static GdkModifierType _cr_drop_modifiers(GtkDropTarget *target) {
     GdkModifierType state = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(target));
-    if (state & (GDK_CONTROL_MASK | GDK_ALT_MASK)) return YES;
     GtkWidget *w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(target));
     GdkDisplay *disp = w ? gtk_widget_get_display(w) : NULL;
     GdkSeat *seat = disp ? gdk_display_get_default_seat(disp) : NULL;
     GdkDevice *kb = seat ? gdk_seat_get_keyboard(seat) : NULL;
-    if (kb && (gdk_device_get_modifier_state(kb) & (GDK_CONTROL_MASK | GDK_ALT_MASK))) return YES;
+    if (kb) state = (GdkModifierType)(state | gdk_device_get_modifier_state(kb));
+    return state;
+}
+
+/* Shift (the GTK and Windows convention) or Command (as on macOS), without Control or Alt: the source's generic
+   operation only, which a view that copies by default (the playlist tabs) takes for a move */
+static BOOL _cr_drop_is_move_key(GtkDropTarget *target) {
+    if (!target) return NO;
+    GdkModifierType state = _cr_drop_modifiers(target);
+    return !(state & (GDK_CONTROL_MASK | GDK_ALT_MASK)) && (state & (GDK_SHIFT_MASK | GDK_SUPER_MASK));
+}
+
+static BOOL _cr_drop_is_copy(GtkDropTarget *target) {
+    if (!target) return NO;
+    if (_cr_drop_modifiers(target) & (GDK_CONTROL_MASK | GDK_ALT_MASK)) return YES;
     if (_cr_drop_is_restricted(target)) {
+        if (_cr_drop_is_move_key(target)) return NO;
         /* a copy when the view answered a copy and nothing else */
         return g_lastDropOp != NSDragOperationNone && !(g_lastDropOp & (NSDragOperationMove | NSDragOperationGeneric));
     }
@@ -89,6 +103,7 @@ static NSDragOperation _cr_drop_full_mask(GtkDropTarget *target) {
     if (_cr_drop_is_restricted(target)) {
         GdkDrag *drag = gdk_drop_get_drag(gtk_drop_target_get_current_drop(target));
         NSDragOperation mask = (NSDragOperation)(uintptr_t)g_object_get_data(G_OBJECT(drag), "cr-within-mask");
+        if ((mask & NSDragOperationGeneric) && _cr_drop_is_move_key(target)) return NSDragOperationGeneric;
         if (mask != NSDragOperationNone) return mask;
     }
     return NSDragOperationCopy | NSDragOperationMove;
@@ -194,8 +209,12 @@ static gboolean _cr_drop_drop_cb(GtkDropTarget *target, const GValue *value, dou
            else move */
         BOOL isCopy = external || _cr_drop_is_copy(target) ||
                       (!_cr_drop_is_restricted(target) && g_lastDropAction == GDK_ACTION_COPY);
-        info.draggingSourceOperationMask = isCopy ? NSDragOperationCopy : NSDragOperationMove;
-        if (ownDrag) g_inProcessDropOp = isCopy ? NSDragOperationCopy : NSDragOperationMove;
+        NSDragOperation dropMask = isCopy ? NSDragOperationCopy : NSDragOperationMove;
+        if (!isCopy && !external && _cr_drop_is_restricted(target) && _cr_drop_full_mask(target) == NSDragOperationGeneric) {
+            dropMask = NSDragOperationGeneric; /* Shift or Command held: the move of the playlist tabs */
+        }
+        info.draggingSourceOperationMask = dropMask;
+        if (ownDrag) g_inProcessDropOp = dropMask;
         id<NSDraggingDestination> dest = (id<NSDraggingDestination>)view;
         id<NSDraggingInfo> sender = (id<NSDraggingInfo>)info;
         /* the sequence of AppKit: prepare, perform, conclude (the first and the last are optional) */

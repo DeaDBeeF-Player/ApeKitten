@@ -84,14 +84,18 @@ static NSString *const kFirstURI = @"file:///tmp/ob%20one.mp3";
 @property (nonatomic, assign) int entered, updated, performed, ended;
 @property (nonatomic, assign) NSDragOperation lastMask;
 @property (nonatomic, copy) NSString *playlistData;
+@property (nonatomic, assign) BOOL tabStyle; /* as a playlist tab: a copy, a move only when the mask is the generic one */
 @end
 
 @implementation OBDest
-- (NSDragOperation)answer {
+- (NSDragOperation)answerFor:(id<NSDraggingInfo>)sender {
+    if (_tabStyle) {
+        return sender.draggingSourceOperationMask == NSDragOperationGeneric ? NSDragOperationGeneric : NSDragOperationCopy;
+    }
     return (NSEvent.modifierFlags & NSEventModifierFlagOption) ? NSDragOperationCopy : NSDragOperationMove;
 }
-- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender { (void)sender; _entered++; return [self answer]; }
-- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender { (void)sender; _updated++; return [self answer]; }
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender { _entered++; return [self answerFor:sender]; }
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender { _updated++; return [self answerFor:sender]; }
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
     _performed++;
     _lastMask = sender.draggingSourceOperationMask;
@@ -373,6 +377,61 @@ static void test_drop_in_the_application_with_alt_is_a_copy(void) {
     ob_teardown(s);
 }
 
+/* A view which copies by default and moves only when the mask is the generic one alone (a playlist tab: the drop of
+   tracks on it copies, and moves with Command on macOS): the mask the view sees is a copy by default, and is the generic
+   operation alone with Shift held (the GTK and Windows key for a move) and with Alt a copy again */
+static void ob_tab_drop(int key /* 0 none, 1 Shift, 2 Alt */, NSDragOperation expectMask, NSDragOperation expectEnd) {
+    OBSetup *s = ob_setup();
+    if (!s) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
+    s.dest.tabStyle = YES;
+#if CR_GTK == 3
+    GdkDisplay *display = gtk_widget_get_display(s.top);
+    guint keycode = 0;
+    if (key) {
+        GdkKeymapKey *keys = NULL;
+        int n = 0;
+        ASSERT_TRUE(gdk_keymap_get_entries_for_keyval(gdk_keymap_get_for_display(display),
+                                                      key == 1 ? GDK_KEY_Shift_L : GDK_KEY_Alt_L, &keys, &n) && n > 0);
+        keycode = keys[0].keycode;
+        g_free(keys);
+    }
+    _CRXTestFakeKeyFn fake = (_CRXTestFakeKeyFn)_cr_gtk_test_xtest_symbol("XTestFakeKeyEvent");
+    ASSERT_TRUE(ob_begin_drag(s));
+    if (key) {
+        fake(gdk_x11_display_get_xdisplay(display), keycode, 1, 0);
+        gdk_display_sync(display);
+        pump(10);
+    }
+    ob_move_over(s, s.dx, s.dy);
+    ob_drop(s);
+    if (key) {
+        fake(gdk_x11_display_get_xdisplay(display), keycode, 0, 0);
+        gdk_display_sync(display);
+    }
+    ASSERT_TRUE(s.dest.entered > 0);
+    ASSERT_EQ(s.source.ended, 1);
+    ASSERT_EQ((long long)s.source.endedOp, (long long)expectEnd);
+    ASSERT_EQ(s.dest.performed, 1);
+    ASSERT_EQ((long long)s.dest.lastMask, (long long)expectMask);
+    ASSERT_EQ((long long)s.source.endedOp, (long long)expectEnd);
+#else
+    (void)key; (void)expectMask; (void)expectEnd;
+#endif
+    ob_teardown(s);
+}
+
+static void test_tab_style_drop_copies_by_default(void) {
+    ob_tab_drop(0, NSDragOperationCopy, NSDragOperationCopy); /* the view answered a copy, so the mask is a copy */
+}
+
+static void test_tab_style_drop_moves_with_shift(void) {
+    ob_tab_drop(1, NSDragOperationGeneric, NSDragOperationGeneric);
+}
+
+static void test_tab_style_drop_copies_with_alt(void) {
+    ob_tab_drop(2, NSDragOperationCopy, NSDragOperationCopy);
+}
+
 /* Escape: the source ends with no operation and nobody got anything */
 static void test_cancelled_drag_ends_with_no_operation(void) {
     OBSetup *s = ob_setup();
@@ -540,6 +599,9 @@ void run_outbound_drag_tests(void) {
     RUN_TEST(test_files_are_offered_to_another_program_as_copy_only);
     RUN_TEST(test_drop_in_the_application_is_still_a_move);
     RUN_TEST(test_drop_in_the_application_with_alt_is_a_copy);
+    RUN_TEST(test_tab_style_drop_copies_by_default);
+    RUN_TEST(test_tab_style_drop_moves_with_shift);
+    RUN_TEST(test_tab_style_drop_copies_with_alt);
     RUN_TEST(test_cancelled_drag_ends_with_no_operation);
     RUN_TEST(test_text_is_offered_as_text);
     RUN_TEST(test_nothing_is_offered_when_the_source_allows_nothing_outside);
