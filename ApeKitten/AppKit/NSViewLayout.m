@@ -116,7 +116,16 @@ uint32_t _cr_layout_ctx_baseline_var(_CRLayoutSolveCtx *ctx, NSView *view) {
 
     int natH = 0, natBase = -1;
     CRViewPeer peer = [view _peer];
-    if (peer) _crb_view_measure_baseline(peer, &natH, &natBase);
+    if ([view isKindOfClass:[NSTextField class]] && [(NSTextField *)view _isDrawnLabel]) {
+        /* (the baseline of the first line; the height share is that of a wrapping label: from the top) */
+        NSTextField *label = (NSTextField *)view;
+        int minW = 0, natW = 0;
+        [label _drawnMinWidth:&minW naturalWidth:&natW];
+        natH = [label _drawnHeightForWidth:natW];
+        natBase = [label _drawnBaselineForWidth:natW height:natH];
+    } else if (peer) {
+        _crb_view_measure_baseline(peer, &natH, &natBase);
+    }
     if (natBase >= 0) {
         nd->vBase = cr_var_new(ctx->solver);
         /* Controls centre their text in extra height. The height of a wrapping label depends on its width,
@@ -207,7 +216,15 @@ static void _cr_ctx_measure_leaf(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
     int minH = hasH ? (int)ceil(intrinsic.height) : 0;
     int natH = minH;
 
-    if (!hasW || !hasH) {
+    if ([v isKindOfClass:[NSTextField class]] && [(NSTextField *)v _isDrawnLabel]) {
+        /* a label of several runs is as wide as its lines, no narrower than its widest word if it wraps, and as tall
+           as its lines are at the width it gets (like the toolkit's label) */
+        NSTextField *label = (NSTextField *)v;
+        [label _drawnMinWidth:&minW naturalWidth:&natW];
+        minH = natH = [label _drawnHeightForWidth:natW];
+        hasW = hasH = YES;
+        if ([label _drawnLabelWraps]) nd->isWrapping = YES;
+    } else if (!hasW || !hasH) {
         if ([v isKindOfClass:[NSScrollView class]] ||
             [v isKindOfClass:[NSSplitView class]] ||
             [v isKindOfClass:[NSImageView class]]) {
@@ -458,7 +475,11 @@ static void _cr_ctx_update_wrapping_leaves(_CRLayoutSolveCtx *ctx) {
         NSEdgeInsets insets = nd->view.alignmentRectInsets;
         int measureW = (solvedW > nd->minW ? solvedW : nd->minW) + (int)(insets.left + insets.right);
         int minH2 = 0, natH2 = 0;
-        _crb_view_measure(peer, YES, measureW, &minH2, &natH2);
+        if ([nd->view isKindOfClass:[NSTextField class]] && [(NSTextField *)nd->view _isDrawnLabel]) {
+            minH2 = natH2 = [(NSTextField *)nd->view _drawnHeightForWidth:measureW];
+        } else {
+            _crb_view_measure(peer, YES, measureW, &minH2, &natH2);
+        }
         int h2 = natH2 > 0 ? natH2 : minH2;
         if (h2 == nd->natH && minH2 == nd->minH) continue;
 
@@ -910,9 +931,13 @@ void _CRViewLayoutAllocate(NSView *view, CRViewPeer peer, int width, int height)
     if (outH) *outH = h;
 }
 
+- (NSSize)_sizeRequestIntrinsicContentSize {
+    return [self intrinsicContentSize];
+}
+
 - (void)_syncSizeConstraints {
     int reqW = -1, reqH = -1, maxW = 0;
-    NSSize intrinsic = [self intrinsicContentSize];
+    NSSize intrinsic = [self _sizeRequestIntrinsicContentSize];
     if (intrinsic.width > 0.0) reqW = (int)intrinsic.width;
     if (intrinsic.height > 0.0) reqH = (int)intrinsic.height;
 

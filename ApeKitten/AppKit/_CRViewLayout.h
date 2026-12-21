@@ -88,6 +88,9 @@ typedef enum {
 - (void)_applyRequestedSizeWidth:(int)w height:(int)h;
 - (void)_requestedSizeWidth:(int *)outW height:(int *)outH;
 - (void)_syncSizeConstraints;
+/* The intrinsic size which -_syncSizeConstraints turns into the size request of the widget: -intrinsicContentSize, or
+   no size for a view whose widget must be free to be narrower */
+- (NSSize)_sizeRequestIntrinsicContentSize;
 - (void)_preferredAutoLayoutSizeWidth:(int *)outW height:(int *)outH;
 - (void)_addConstraint:(NSLayoutConstraint *)constraint;
 - (void)_removeConstraint:(NSLayoutConstraint *)constraint;
@@ -115,6 +118,16 @@ typedef enum {
 /* The intrinsic width of a field used as static text (not editable, no bezel or border), or -1 for any other
    field. Such a field is a text entry, which would otherwise ask for its default width of about 20 characters. */
 - (int)_staticTextWidth;
+
+/* A label whose text has several runs is drawn by the shared code (NSTextField.m), and the layout asks it, not the
+   toolkit's widget, for its sizes. Widths and heights are those of the frame (with the padding of a label). */
+- (BOOL)_isDrawnLabel;
+- (BOOL)_drawnLabelWraps;
+/* The least and the natural width: a wrapping label can be as narrow as its widest word */
+- (void)_drawnMinWidth:(int *)minimum naturalWidth:(int *)natural;
+- (int)_drawnHeightForWidth:(int)frameWidth;
+/* The baseline of the first line from the top of the frame, -1 if there is no text */
+- (int)_drawnBaselineForWidth:(int)frameWidth height:(int)frameHeight;
 @end
 
 /* Takes the constraints which refer to a view out of `container` and its ancestors (the view is leaving them) */

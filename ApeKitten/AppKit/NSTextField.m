@@ -7,6 +7,7 @@
 
 #import "_CRControls.h"
 #import "_CRTables.h"
+#import "_CRTextLayout.h"
 #import <objc/runtime.h>
 #import <stdio.h>
 #import <string.h>
@@ -28,9 +29,52 @@ BOOL _CRIsEditAction(SEL action) {
     return NO;
 }
 
+/* --- Labels of several runs ---
+   A label (labelWithString:, wrappingLabelWithString:) whose attributed string has runs of different fonts or colours
+   is drawn by the shared code, not by the toolkit's label: its peer is a plain view whose -drawRect: lays the string
+   out with _CRTextLayout. The label is given a native peer again when it gets a string of one run (or a plain string).
+   Not drawn this way: the fields (also those which look like a label), which show the first run's font and colour. */
+
+static BOOL _cr_fonts_match(NSFont *a, NSFont *b) {
+    if (a == b) return YES;
+    if (!a || !b) return NO;
+    return [a.fontName isEqualToString:b.fontName] && a.pointSize == b.pointSize && a.isBold == b.isBold;
+}
+
+static BOOL _cr_values_match(id a, id b) {
+    if (a == b) return YES;
+    if (!a || !b) return NO;
+    return [a isEqual:b];
+}
+
+/* Whether the runs differ in what the native label could not show (a font, a colour, a line, a background, a baseline) */
+static BOOL _cr_attributes_differ(NSDictionary *a, NSDictionary *b) {
+    if (!_cr_fonts_match(a[NSFontAttributeName], b[NSFontAttributeName])) return YES;
+    NSString *const keys[] = { NSForegroundColorAttributeName, NSBackgroundColorAttributeName, NSUnderlineStyleAttributeName,
+                               NSStrikethroughStyleAttributeName, NSKernAttributeName, NSBaselineOffsetAttributeName };
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        if (!_cr_values_match(a[keys[i]], b[keys[i]])) return YES;
+    }
+    return NO;
+}
+
+static BOOL _cr_has_several_runs(NSAttributedString *string) {
+    if (string.length == 0) return NO;
+    NSRange range;
+    NSDictionary *first = [string attributesAtIndex:0 effectiveRange:&range];
+    for (NSUInteger i = NSMaxRange(range); i < string.length; i = NSMaxRange(range)) {
+        if (_cr_attributes_differ(first, [string attributesAtIndex:i effectiveRange:&range])) return YES;
+        if (range.length == 0) break;
+    }
+    return NO;
+}
+
 @implementation NSTextField {
     BOOL _onEmphasizedBackground;
     BOOL _pressForwarded; /* the press which is going on was given to the table (see -mouseDown:) */
+    BOOL _drawn;          /* a label with several runs: the peer is a plain view which draws _drawnText */
+    BOOL _labelWraps;     /* a wrapping label (wrappingLabelWithString:) */
+    NSAttributedString *_drawnText;
 }
 
 - (BOOL)_onEmphasizedBackground { return _onEmphasizedBackground; }
@@ -38,13 +82,17 @@ BOOL _CRIsEditAction(SEL action) {
 /* A label whose text does not fit ends with an ellipsis when it truncates at the tail */
 - (void)setLineBreakMode:(NSUInteger)mode {
     [super setLineBreakMode:mode];
-    if (_peer && _isLabel) _crb_label_set_truncates(_peer, mode == NSLineBreakByTruncatingTail);
+    if (_drawn) {
+        [self _drawnTextChanged];
+    } else if (_peer && _isLabel) {
+        _crb_label_set_truncates(_peer, mode == NSLineBreakByTruncatingTail);
+    }
 }
 
 - (void)_setOnEmphasizedBackground:(BOOL)on {
     if (on == _onEmphasizedBackground) return;
     _onEmphasizedBackground = on;
-    if (_peer) _crb_field_set_on_emphasized(_peer, on); /* (a field of a cell too, which is an entry) */
+    if (_peer && !_drawn) _crb_field_set_on_emphasized(_peer, on); /* (a field of a cell too, which is an entry) */
     [self setNeedsDisplay:YES];
 }
 
@@ -60,6 +108,7 @@ BOOL _CRIsEditAction(SEL action) {
                                   forOrientation:NSLayoutConstraintOrientationHorizontal];
     if (lbl->_peer && lbl->_isLabel) {
         _crb_label_set_wrap(lbl->_peer);
+        lbl->_labelWraps = YES;
     }
     return lbl;
 }
@@ -115,6 +164,9 @@ BOOL _CRIsEditAction(SEL action) {
 }
 
 - (CRViewPeer)_createPeer {
+    if (_isLabel && _drawn) {
+        return _crb_view_create((__bridge void *)self, YES, NO);
+    }
     if (_isLabel) {
         return _crb_label_create();
     }
@@ -248,19 +300,25 @@ BOOL _CRIsEditAction(SEL action) {
 }
 
 - (void)dealloc {
-    if (_peer) {
+    if (_peer && !_drawn) {
         _crb_field_release(_peer, (__bridge void *)self);
     }
 }
 
 - (NSString *)stringValue {
+    if (_drawn) return _drawnText.string ?: @"";
     if (!_peer) return @"";
     return _crb_field_text(_peer, _isLabel);
 }
 
-/* The field draws its text in one font and colour: an attributed string gives it those of its beginning */
+/* The field draws its text in one font and colour: an attributed string gives it those of its beginning. A label
+   whose string has runs of several fonts or colours draws them all (see the start of this file). */
 - (void)setAttributedStringValue:(NSAttributedString *)value {
-    self.stringValue = value.string;
+    if (_isLabel && _peer && _cr_has_several_runs(value)) {
+        [self _setDrawnText:value];
+        return;
+    }
+    self.stringValue = value.string; /* (a drawn label gets its own peer back) */
     if (!value.length) return;
     NSDictionary *attributes = [value attributesAtIndex:0 effectiveRange:NULL];
     if (attributes[NSFontAttributeName]) self.font = attributes[NSFontAttributeName];
@@ -268,15 +326,239 @@ BOOL _CRIsEditAction(SEL action) {
 }
 
 - (NSAttributedString *)attributedStringValue {
+    if (_drawn) return [_drawnText copy];
     NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
     if (self.font) attributes[NSFontAttributeName] = self.font;
     if (self.textColor) attributes[NSForegroundColorAttributeName] = self.textColor;
     return [[NSAttributedString alloc] initWithString:self.stringValue attributes:attributes];
 }
 
+/* --- The drawn label --- */
+
+- (BOOL)_isDrawnLabel { return _drawn; }
+- (BOOL)_drawnLabelWraps { return _drawn && _labelWraps; }
+
+/* The label shows `text` itself (several runs): a plain view takes the place of the toolkit's label */
+- (void)_setDrawnText:(NSAttributedString *)text {
+    _drawnText = [text copy];
+    if (!_drawn) {
+        _drawn = YES;
+        [self _replacePeer];
+    }
+    [self _drawnTextChanged];
+}
+
+/* The label is the toolkit's again, with the plain text of what it showed */
+- (void)_endDrawn {
+    if (!_drawn) return;
+    _drawn = NO;
+    [self _replacePeer];
+    _crb_field_set_text(_peer, YES, _drawnText.string ?: @"");
+    _drawnText = nil;
+    if (_labelWraps) _crb_label_set_wrap(_peer);
+    _crb_label_set_truncates(_peer, self.lineBreakMode == NSLineBreakByTruncatingTail);
+    _crb_field_set_alignment(_peer, YES, self.alignment);
+    if (!self.enabled) _crb_control_set_enabled(_peer, NO);
+    if (_onEmphasizedBackground) _crb_field_set_on_emphasized(_peer, YES);
+    [self _applyFont];
+    [self _invalidateAutoLayout];
+    [self setNeedsDisplay:YES];
+}
+
+/* A widget of the other kind takes the old one's place; the label stays what it was */
+- (void)_replacePeer {
+    CRViewPeer old = _peer;
+    _peer = [self _createPeer];
+    _crb_view_adopt(_peer, (__bridge void *)self);
+    if (_hidden) _crb_view_set_visible(_peer, NO);
+    if (_registeredDraggedTypes.count > 0) {
+        _crb_view_register_drag_types(_peer, (__bridge void *)self, _registeredDraggedTypes);
+    }
+    if (old) _crb_view_replace_peer(old, _peer, (__bridge void *)self);
+}
+
+/* The text, the font or the look of the drawn label changed: what it asks for and what it shows */
+- (void)_drawnTextChanged {
+    [self _invalidateAutoLayout];
+    if (_peer) _crb_view_queue_layout(_peer);
+    [self setNeedsDisplay:YES];
+}
+
+- (void)setEnabled:(BOOL)enabled {
+    [super setEnabled:enabled];
+    if (_drawn) [self setNeedsDisplay:YES]; /* (it is drawn in a dimmed colour) */
+}
+
+- (void)_applyFont {
+    if (!_drawn) {
+        [super _applyFont];
+        return;
+    }
+    [self _drawnTextChanged];
+}
+
+- (void)sizeToFit {
+    if (!_drawn) return;
+    NSSize size = [self intrinsicContentSize];
+    [self setFrameSize:NSMakeSize(size.width, size.height)];
+}
+
+/* The attributed string as it is drawn: the font and colour of the label where a run has none, the colour of a label
+   which is disabled or on an emphasized row, a paragraph style from the label where the string has none */
+- (NSAttributedString *)_drawnStyledString {
+    NSMutableAttributedString *styled = [[NSMutableAttributedString alloc] initWithAttributedString:_drawnText];
+    NSRange all = NSMakeRange(0, styled.length);
+    NSFont *font = self.font ?: [NSFont systemFontOfSize:13.0];
+    NSColor *base = _onEmphasizedBackground ? [NSColor alternateSelectedControlTextColor]
+                                            : (self.textColor ?: [NSColor labelColor]);
+    BOOL dim = !self.enabled;
+    NSMutableArray<NSValue *> *ranges = [NSMutableArray array];
+    NSMutableArray<NSColor *> *colours = [NSMutableArray array];
+    [_drawnText enumerateAttribute:NSForegroundColorAttributeName inRange:all options:0
+                        usingBlock:^(id value, NSRange range, BOOL *stop) {
+        (void)stop;
+        NSColor *colour = _onEmphasizedBackground ? base : (value ?: base);
+        if (dim) colour = [colour colorWithAlphaComponent:colour.alphaComponent * 0.5];
+        [ranges addObject:[NSValue valueWithRange:range]];
+        [colours addObject:colour];
+    }];
+    for (NSUInteger i = 0; i < ranges.count; i++) {
+        [styled addAttribute:NSForegroundColorAttributeName value:colours[i] range:ranges[i].rangeValue];
+    }
+    [_drawnText enumerateAttribute:NSFontAttributeName inRange:all options:0
+                        usingBlock:^(id value, NSRange range, BOOL *stop) {
+        (void)stop;
+        if (!value) [styled addAttribute:NSFontAttributeName value:font range:range];
+    }];
+    if (styled.length && ![styled attribute:NSParagraphStyleAttributeName atIndex:0 effectiveRange:NULL]) {
+        NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
+        style.alignment = self.alignment;
+        [styled addAttribute:NSParagraphStyleAttributeName value:style range:all];
+    }
+    return styled;
+}
+
+/* How the label breaks lines: a wrapping label wraps (at words, or at characters if it says so), the others cut off
+   what does not fit (with an ellipsis when it truncates) like the toolkit's label */
+- (NSUInteger)_drawnLineBreakMode {
+    NSUInteger mode = self.lineBreakMode;
+    if (_labelWraps) return mode == NSLineBreakByCharWrapping ? mode : NSLineBreakByWordWrapping;
+    if (mode == NSLineBreakByWordWrapping || mode == NSLineBreakByCharWrapping) return NSLineBreakByClipping;
+    return mode;
+}
+
+- (_CRTextLayout *)_drawnLayoutForWidth:(CGFloat)width {
+    NSInteger lines = self.maximumNumberOfLines;
+    return [[_CRTextLayout alloc] initWithAttributedString:[self _drawnStyledString]
+                                                     width:width
+                                             lineBreakMode:[self _drawnLineBreakMode]
+                                                  maxLines:lines > 0 ? (NSUInteger)lines : 0];
+}
+
+/* The width of the text of a label whose frame is `frameWidth` wide (the frame has the label padding at both sides) */
+- (CGFloat)_drawnRoomForFrameWidth:(CGFloat)frameWidth {
+    CGFloat room = frameWidth - 2.0 * _crb_label_padding();
+    return room > 1.0 ? room : 1.0;
+}
+
+/* A wrapping label wants the width of its text on one line, but at most the preferred maximum layout width; a
+   label which wraps can be narrower than that, down to its widest word */
+- (void)_drawnMinWidth:(int *)minimum naturalWidth:(int *)natural {
+    CGFloat padding = 2.0 * _crb_label_padding();
+    CGFloat limit = self.preferredMaxLayoutWidth;
+    _CRTextLayout *whole = [self _drawnLayoutForWidth:0.0];
+    CGFloat width = whole.size.width;
+    if (_labelWraps && limit > 0.0 && width + padding > limit) width = limit - padding;
+    int nat = (int)ceil(width + padding);
+    int min = nat;
+    if (_labelWraps) {
+        CGFloat widest = 0.0;
+        NSAttributedString *styled = [self _drawnStyledString];
+        NSString *string = styled.string;
+        NSUInteger start = NSNotFound;
+        for (NSUInteger i = 0; i <= string.length; i++) {
+            unichar c = i < string.length ? [string characterAtIndex:i] : ' ';
+            BOOL space = c == ' ' || c == '\n' || c == '\r' || c == '\t';
+            if (!space && start == NSNotFound) start = i;
+            if (space && start != NSNotFound) {
+                NSAttributedString *word = [styled attributedSubstringFromRange:NSMakeRange(start, i - start)];
+                CGFloat w = [[_CRTextLayout alloc] initWithAttributedString:word width:0.0
+                                                              lineBreakMode:NSLineBreakByClipping maxLines:0].size.width;
+                if (w > widest) widest = w;
+                start = NSNotFound;
+            }
+        }
+        min = (int)ceil(widest + padding);
+        if (min > nat) min = nat;
+    } else if (self.lineBreakMode >= NSLineBreakByTruncatingHead) {
+        min = (int)ceil(2.0 * padding + 12.0 < nat ? 2.0 * padding + 12.0 : nat); /* about an ellipsis and a letter */
+    }
+    if (minimum) *minimum = min;
+    if (natural) *natural = nat;
+}
+
+/* The height of the label which is `frameWidth` wide */
+- (int)_drawnHeightForWidth:(int)frameWidth {
+    CGFloat width = _labelWraps ? [self _drawnRoomForFrameWidth:frameWidth] : 0.0;
+    CGFloat height = [self _drawnLayoutForWidth:width].size.height;
+    return (int)ceil(height);
+}
+
+/* The baseline of the first line, from the top of the label, which is `frameWidth` by `frameHeight` */
+- (int)_drawnBaselineForWidth:(int)frameWidth height:(int)frameHeight {
+    CGFloat width = _labelWraps ? [self _drawnRoomForFrameWidth:frameWidth] : 0.0;
+    _CRTextLayout *layout = [self _drawnLayoutForWidth:width];
+    if (!layout.lines.count) return -1;
+    CGFloat above = floor((frameHeight - layout.size.height) / 2.0);
+    return (int)(layout.lines[0].baseline + (above > 0.0 ? above : 0.0) + 0.5);
+}
+
+/* The size of the string as it is laid out: wrapped at the preferred maximum layout width of a wrapping label */
+- (NSSize)intrinsicContentSize {
+    if (!_drawn) return [super intrinsicContentSize];
+    int minimum = 0, natural = 0;
+    [self _drawnMinWidth:&minimum naturalWidth:&natural];
+    return NSMakeSize(natural, [self _drawnHeightForWidth:natural]);
+}
+
+- (NSSize)fittingSize {
+    return _drawn ? [self intrinsicContentSize] : [super fittingSize];
+}
+
+/* The size request which the layout code makes of the view is the one of -_drawnMinWidth:naturalWidth:, not this size */
+- (NSSize)_sizeRequestIntrinsicContentSize {
+    return _drawn ? NSMakeSize(NSViewNoIntrinsicMetric, NSViewNoIntrinsicMetric) : [self intrinsicContentSize];
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    if (!_drawn) return;
+    CGContextRef cg = [NSGraphicsContext currentContext].CGContext;
+    if (!cg) return;
+    NSRect bounds = self.bounds;
+    CGFloat padding = _crb_label_padding();
+    CGFloat room = bounds.size.width - 2.0 * padding;
+    if (room <= 0.0) return;
+    _CRTextLayout *layout = [self _drawnLayoutForWidth:room];
+    /* centred vertically, as the toolkit's label is */
+    CGFloat dy = floor((bounds.size.height - layout.size.height) / 2.0);
+    if (dy < 0.0) dy = 0.0;
+    CGContextSaveGState(cg);
+    CGContextClipToRect(cg, NSRectToCGRect(bounds));
+    if (CGContextIsFlipped(cg)) {
+        CGContextTranslateCTM(cg, bounds.origin.x + padding, bounds.origin.y + dy);
+    } else {
+        CGContextTranslateCTM(cg, bounds.origin.x + padding, bounds.origin.y + bounds.size.height - dy);
+        CGContextScaleCTM(cg, 1.0, -1.0);
+    }
+    [layout drawAtPoint:NSZeroPoint inContext:cg];
+    CGContextRestoreGState(cg);
+}
+
 - (void)setStringValue:(NSString *)stringValue {
     NSString *text = stringValue ?: @"";
     if (!_peer) return;
+    if (_drawn) [self _endDrawn];
     if (_isLabel) {
         _crb_field_set_text(_peer, YES, text);
     } else {
@@ -425,6 +707,10 @@ BOOL _CRIsEditAction(SEL action) {
 
 - (void)setAlignment:(NSTextAlignment)alignment {
     [super setAlignment:alignment];
+    if (_drawn) {
+        [self _drawnTextChanged];
+        return;
+    }
     if (!_peer) return;
     _crb_field_set_alignment(_peer, _isLabel, alignment);
 }
