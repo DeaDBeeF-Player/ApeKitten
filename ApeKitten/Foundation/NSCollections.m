@@ -392,11 +392,13 @@ typedef enum {
 }
 
 - (NSUInteger)indexOfObjectWithOptions:(NSEnumerationOptions)opts passingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate {
-    return [self indexOfObjectAtIndexes:nil options:opts passingTest:predicate];
+    NSMutableIndexSet *found = [NSMutableIndexSet indexSet];
+    [self _cr_searchIndexes:nil options:opts block:predicate firstOnly:YES found:found];
+    return found.count ? found.firstIndex : (NSUInteger)NSNotFound;
 }
 
 - (NSUInteger)indexOfObjectPassingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate {
-    return [self indexOfObjectAtIndexes:nil options:0 passingTest:predicate];
+    return [self indexOfObjectWithOptions:0 passingTest:predicate];
 }
 
 - (NSIndexSet *)indexesOfObjectsAtIndexes:(NSIndexSet *)indexSet options:(NSEnumerationOptions)opts passingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate {
@@ -406,11 +408,13 @@ typedef enum {
 }
 
 - (NSIndexSet *)indexesOfObjectsWithOptions:(NSEnumerationOptions)opts passingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate {
-    return [self indexesOfObjectsAtIndexes:nil options:opts passingTest:predicate];
+    NSMutableIndexSet *found = [NSMutableIndexSet indexSet];
+    [self _cr_searchIndexes:nil options:opts block:predicate firstOnly:NO found:found];
+    return found;
 }
 
 - (NSIndexSet *)indexesOfObjectsPassingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate {
-    return [self indexesOfObjectsAtIndexes:nil options:0 passingTest:predicate];
+    return [self indexesOfObjectsWithOptions:0 passingTest:predicate];
 }
 
 - (NSArray *)sortedArrayUsingComparator:(NSComparator)cmptr {

@@ -11,6 +11,9 @@
 #import <Cocoa/Cocoa.h>
 #import "test_harness.h"
 
+/* The blocks of the searches have the parameters of AppKit's signature, which a test does not always use */
+#pragma clang diagnostic ignored "-Wunused-parameter"
+
 @interface SearchTarget : NSObject
 - (void)first:(id)sender;
 - (void)second:(id)sender;
@@ -155,7 +158,8 @@ static void test_menu_index_of_item_with_tag_and_object(void) {
 
     ASSERT_EQ([menu indexOfItemWithRepresentedObject:@"rep"], 0);
     /* isEqual:, not identity */
-    ASSERT_EQ([menu indexOfItemWithRepresentedObject:[NSString stringWithFormat:@"%@", @"rep"]], 0);
+    NSString *copy = [@"re" stringByAppendingString:@"p"];
+    ASSERT_EQ([menu indexOfItemWithRepresentedObject:copy], 0);
     ASSERT_EQ([menu indexOfItemWithRepresentedObject:@"other"], -1);
     /* nil: the first plain item without an object; not a separator, not an item with a submenu */
     ASSERT_EQ([menu indexOfItemWithRepresentedObject:nil], 4);
