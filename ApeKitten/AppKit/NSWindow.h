@@ -116,6 +116,12 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
 - (instancetype)animator;
 - (void)orderFront:(nullable id)sender;
 - (void)orderFrontRegardless;
+/* Subclasses answer NO to keep the keyboard focus where it is: the window is then shown without taking the keys (also
+   by -makeKeyAndOrderFront:) and is never the key window. The default is YES for every window (AppKit says NO for a
+   borderless one). */
+- (BOOL)canBecomeKeyWindow;
+/* NO for a panel (AppKit's NSPanel does not carry the menu bar either) */
+- (BOOL)canBecomeMainWindow;
 - (void)orderOut:(nullable id)sender;
 /* Cursor rects (see NSView): the view makes its rects again the next time the pointer position needs them. A window
    with disabled cursor rects uses none. */

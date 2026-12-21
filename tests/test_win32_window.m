@@ -643,6 +643,40 @@ static void test_non_activating_panel(void) {
     pump();
 }
 
+@interface CRTestNoKeyWindow : NSWindow
+@end
+@implementation CRTestNoKeyWindow
+- (BOOL)canBecomeKeyWindow { return NO; }
+- (BOOL)canBecomeMainWindow { return NO; }
+@end
+
+/* A window which cannot become the key one is shown (also by makeKeyAndOrderFront:) without taking the keys, and a
+   click does not activate it; it can be activated again when it may. */
+static void test_window_which_cannot_become_key(void) {
+    NSWindow *window = new_window(200, 100);
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    HWND active = GetActiveWindow();
+    ASSERT_TRUE([window canBecomeKeyWindow] && [window canBecomeMainWindow]);
+
+    CRTestNoKeyWindow *other = [[CRTestNoKeyWindow alloc] initWithContentRect:NSMakeRect(0, 0, 120, 60)
+                                                                   styleMask:NSWindowStyleMaskTitled
+                                                                     backing:NSBackingStoreBuffered
+                                                                       defer:YES];
+    other.releasedWhenClosed = NO;
+    [other makeKeyAndOrderFront:nil];
+    pump();
+    ASSERT_TRUE(other.isVisible);
+    ASSERT_TRUE(!other.isKeyWindow);
+    ASSERT_TRUE(GetActiveWindow() == active);
+    ASSERT_TRUE((GetWindowLongPtrW(_cr_win32_window_hwnd(other), GWL_EXSTYLE) & WS_EX_NOACTIVATE) != 0);
+    ASSERT_TRUE((GetWindowLongPtrW(_cr_win32_window_hwnd(window), GWL_EXSTYLE) & WS_EX_NOACTIVATE) == 0);
+
+    [other orderOut:nil];
+    [window close];
+    pump();
+}
+
 /* --- Alerts --- */
 
 /* Clicks a button of the alert once its dialog is there */
@@ -754,6 +788,7 @@ void run_win32_window_tests(void) {
     RUN_TEST(test_run_loop_and_idle);
     RUN_TEST(test_show_close_and_sheet);
     RUN_TEST(test_non_activating_panel);
+    RUN_TEST(test_window_which_cannot_become_key);
     RUN_TEST(test_attributed_string_of_a_label);
     RUN_TEST(test_alert);
     RUN_TEST(test_window_picture);

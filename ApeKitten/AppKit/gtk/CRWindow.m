@@ -556,7 +556,64 @@ void _crb_window_size(CRWindowPeer peer, int *width, int *height) {
 /* --- Show, hide, state --- */
 
 void _crb_window_present(CRWindowPeer peer) {
-    gtk_window_present(GTK_WINDOW(_cr_peer(peer)->window));
+    GtkWidget *window = _cr_peer(peer)->window;
+#if CR_GTK == 3
+    gtk_window_set_focus_on_map(GTK_WINDOW(window), TRUE); /* it may have been shown without the focus before */
+#endif
+    gtk_window_present(GTK_WINDOW(window));
+}
+
+/* A window shown without taking the keys (a non-activating panel, a window which cannot be the key one): the window
+   manager is told not to focus it when it maps. GTK 3 has the hint ("focus on map": a user time of 0); GTK 4 dropped it
+   from the API but the X11 backend still has the user time, which is looked up in the library GTK has loaded. No
+   focus hint exists on Wayland: there a new window gets focus as the compositor decides. A floating panel stays over
+   the window which has the keys now (transient for it; "keep above" where GTK has it). */
+void _crb_window_present_inactive(CRWindowPeer peer, BOOL floating) {
+    GtkWidget *window = _cr_peer(peer)->window;
+    if (floating && !gtk_widget_get_visible(window)) {
+        GtkWindow *owner = NULL;
+        GList *all = gtk_window_list_toplevels();
+        for (GList *l = all; l; l = l->next) {
+            GtkWindow *candidate = GTK_WINDOW(l->data);
+            if (GTK_WIDGET(candidate) == window || !gtk_widget_get_visible(GTK_WIDGET(candidate))) continue;
+            if (gtk_window_is_active(candidate)) owner = candidate;
+        }
+        g_list_free(all);
+        gtk_window_set_transient_for(GTK_WINDOW(window), owner); /* NULL: none has the keys, no stale owner */
+    }
+#if CR_GTK == 3
+    GtkWindow *w = GTK_WINDOW(window);
+    gtk_window_set_focus_on_map(w, FALSE);
+    gtk_window_set_keep_above(w, floating ? TRUE : FALSE);
+    if (gtk_widget_get_visible(window)) {
+        GdkWindow *gdkWindow = gtk_widget_get_window(window);
+        if (gdkWindow) gdk_window_raise(gdkWindow);
+    } else {
+        gtk_widget_show(window);
+    }
+#else
+    if (!gtk_widget_get_visible(window)) {
+        gtk_widget_realize(window);
+        GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(window));
+        void (*setUserTime)(GdkSurface *, guint32) =
+            (void (*)(GdkSurface *, guint32))dlsym(RTLD_DEFAULT, "gdk_x11_surface_set_user_time");
+        if (surface && setUserTime && strcmp(G_OBJECT_TYPE_NAME(gtk_widget_get_display(window)), "GdkX11Display") == 0) {
+            setUserTime(surface, 0);
+        }
+        gtk_widget_set_visible(window, TRUE);
+    }
+#endif
+}
+
+/* GTK 3 can refuse the focus for good. GTK 4 has no such call: a window which cannot be the key one is only kept
+   from the focus when it is shown (_crb_window_present_inactive). */
+void _crb_window_set_accepts_key(CRWindowPeer peer, BOOL accepts) {
+#if CR_GTK == 3
+    gtk_window_set_accept_focus(GTK_WINDOW(_cr_peer(peer)->window), accepts ? TRUE : FALSE);
+#else
+    (void)peer;
+    (void)accepts;
+#endif
 }
 
 void _crb_window_hide(CRWindowPeer peer) {

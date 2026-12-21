@@ -255,6 +255,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_click_focus.o \
 	$(BUILD_DIR)/test_toolbar_toggle.o \
 	$(BUILD_DIR)/test_escape_key.o \
+	$(BUILD_DIR)/test_panels.o \
 	$(BUILD_DIR)/test_selection_loop.o \
 	$(BUILD_DIR)/test_styling.o \
 	$(BUILD_DIR)/test_table_attributed.o \
@@ -842,6 +843,9 @@ $(BUILD_DIR)/test_toolbar_toggle.o: tests/test_toolbar_toggle.m tests/test_harne
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_escape_key.o: tests/test_escape_key.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_panels.o: tests/test_panels.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_selection_loop.o: tests/test_selection_loop.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)

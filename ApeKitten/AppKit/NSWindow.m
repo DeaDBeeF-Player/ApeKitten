@@ -873,30 +873,31 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
                        (int)(_wantedContentSize.height + [self _chromeHeight]));
 }
 
-/* Shown without becoming the key window: a non-activating panel (the keys stay where they are) and a window which
-   lets the mouse through. Only the Win32 backend can do that so far. */
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (BOOL)canBecomeMainWindow { return ![self isKindOfClass:[NSPanel class]]; }
+
+/* Shown without becoming the key window: a non-activating panel (the keys stay where they are), a window which
+   lets the mouse through and a window which cannot be the key one. */
 - (BOOL)_showsWithoutActivating {
-#ifdef _WIN32
-    if (_ignoresMouseEvents) return YES;
+    if (_ignoresMouseEvents || ![self canBecomeKeyWindow]) return YES;
     return [self isKindOfClass:[NSPanel class]] && (self.styleMask & NSWindowStyleMaskNonactivatingPanel) != 0;
-#else
-    return NO;
-#endif
 }
 
+/* A window which cannot become key is only ordered front, as in AppKit */
 - (void)makeKeyAndOrderFront:(id)sender {
     (void)sender;
-    [self _orderFrontActivating:YES];
+    [self _orderFrontActivating:[self canBecomeKeyWindow]];
 }
 
 - (void)_orderFrontActivating:(BOOL)activating {
     if (_peer) {
         /* The first main window shown carries the menu bar, until it is closed: then the next one shown takes it.
            Panels (utility windows) and sheets never do. */
-        if (!g_menuWindow && !_sheetParent && ![self isKindOfClass:NSClassFromString(@"NSPanel")]) {
+        if (!g_menuWindow && !_sheetParent && [self canBecomeMainWindow]) {
             g_menuWindow = self;
         }
         if (activating) g_lastKeyWindow = self;
+        _crb_window_set_accepts_key(_peer, [self canBecomeKeyWindow]);
         [self _rebuildChrome];
         if (!_countedOpen) {
             _countedOpen = YES;
@@ -904,13 +905,12 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
         }
         _CRModalStateChanged(); /* a window shown during a modal session: blocked, unless it is the session's */
         _CRAppearanceChange *change = [self _willSetViewsShown:YES];
-#ifdef _WIN32
         if (!activating) {
             BOOL floating = [self isKindOfClass:[NSPanel class]] && ((NSPanel *)self).floatingPanel;
             _crb_window_present_inactive(_peer, floating);
-        } else
-#endif
-        _crb_window_present(_peer);
+        } else {
+            _crb_window_present(_peer);
+        }
         [self _didSetViewsShown:change];
     }
 }

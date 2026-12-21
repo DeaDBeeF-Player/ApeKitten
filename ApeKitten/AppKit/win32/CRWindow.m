@@ -546,6 +546,15 @@ void _crb_window_present_inactive(CRWindowPeer peer, BOOL floating) {
     if (!wasVisible && window) _CRWindowDidShow(window);
 }
 
+/* A window which cannot be the key one is not activated by a click either */
+void _crb_window_set_accepts_key(CRWindowPeer peer, BOOL accepts) {
+    _CRWin32Window *w = _cr_peer(peer);
+    if (!w->hwnd) return;
+    LONG_PTR style = GetWindowLongPtrW(w->hwnd, GWL_EXSTYLE);
+    LONG_PTR wanted = accepts ? (style & ~(LONG_PTR)WS_EX_NOACTIVATE) : (style | WS_EX_NOACTIVATE);
+    if (wanted != style) SetWindowLongPtrW(w->hwnd, GWL_EXSTYLE, wanted);
+}
+
 void _crb_window_hide(CRWindowPeer peer) {
     ShowWindow(_cr_peer(peer)->hwnd, SW_HIDE);
 }

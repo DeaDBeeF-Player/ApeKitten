@@ -194,6 +194,7 @@ Other differences:
 - File dialogs are `GtkFileChooserNative` on GTK3, `GtkFileDialog` on GTK4; the colour panel `GtkColorChooserDialog` / `GtkColorDialog`.
 - A GTK3 event controller made with `gtk_*_controller_new (widget)` is owned by the caller: `_cr_gtk.h` keeps them in an array on the widget.
 - The style sheet has GTK3 node names and properties under `#if CR_GTK == 3`.
+- Windows which must not take the keys (a non-activating `NSPanel`, a window with `-canBecomeKeyWindow` NO, shown by `-orderFront:`, `-orderFrontRegardless` or `-makeKeyAndOrderFront:`) go through `_crb_window_present_inactive`: GTK3 clears "focus on map" and sets "keep above" for a floating panel, and `-canBecomeKeyWindow` NO also clears "accept focus" for good; GTK4 has neither, so on X11 the window's user time is set to 0 before it maps (the hint window managers use) and nothing is possible on Wayland, where the compositor decides. A floating panel is made transient for the window which has the keys, so that it stays over it (GTK4 cannot set "keep above"). `-ignoresMouseEvents` is stored only (no input region).
 
 State of GTK3: runs the sample apps and larger real-world applications, and passes the same test suites as GTK4 (`tests/gtk3_expected_failures.txt`, the list of tests which still wait for a missing part, is empty). The file and colour dialogs are a first version. `make GTK=3 syntax3` compile-checks the GTK-using files against GTK3 without building.
 

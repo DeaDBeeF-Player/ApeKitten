@@ -49,10 +49,12 @@ extern void _crb_window_size(CRWindowPeer _Nonnull peer, int *_Nonnull width, in
 
 /* Shows the window, raised and active */
 extern void _crb_window_present(CRWindowPeer _Nonnull peer);
-#ifdef _WIN32
-/* Shows the window raised, without activating it; `floating` keeps it above the other windows */
+/* Shows the window raised, without activating it (the keyboard focus stays where it is); `floating` keeps it above the
+   other windows where the toolkit and the window manager allow that */
 extern void _crb_window_present_inactive(CRWindowPeer _Nonnull peer, BOOL floating);
-#endif
+/* Whether the window may become the active one: NO for a window which -canBecomeKeyWindow refuses (no click and no
+   window manager focus gives it the keys) */
+extern void _crb_window_set_accepts_key(CRWindowPeer _Nonnull peer, BOOL accepts);
 extern void _crb_window_hide(CRWindowPeer _Nonnull peer);
 extern BOOL _crb_window_is_visible(CRWindowPeer _Nonnull peer);
 /* The window is the active one of the desktop */
