@@ -132,7 +132,7 @@ void _cr_win32_native_apply_font(_CRWin32Control *peer, double scale) {
     spec.lfHeight = -(LONG)(peer->fontSize * scale + 0.5); /* a point of AppKit is a pixel at 96 dpi */
     spec.lfWeight = peer->fontBold ? FW_BOLD : FW_NORMAL;
     spec.lfCharSet = DEFAULT_CHARSET;
-    spec.lfQuality = CLEARTYPE_QUALITY;
+    spec.lfQuality = DEFAULT_QUALITY; /* as the system smooths text (not always ClearType), also when that changes */
     WCHAR *face = _cr_win32_wstring(_cr_win32_font_family(peer));
     if (face) wcsncpy(spec.lfFaceName, face, LF_FACESIZE - 1);
     free(face);

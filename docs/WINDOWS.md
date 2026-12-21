@@ -99,6 +99,17 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
   are types of the backend's own.
 - Text is GDI+ (`DrawString` and `MeasureString` with the typographic format). One point is one unit of the user space.
   One line per paragraph, no wrapping. GDI+ takes outline fonts only.
+- Text smoothing follows the system's font smoothing setting (`SystemParametersInfo`: `SPI_GETFONTSMOOTHING`,
+  `SPI_GETFONTSMOOTHINGTYPE`, `SPI_GETFONTSMOOTHINGCONTRAST`), read again on `WM_SETTINGCHANGE`: off is
+  `SingleBitPerPixelGridFit`, standard is `AntiAliasGridFit`, ClearType is `ClearTypeGridFit` (the orientation is the
+  system's). GDI+ draws ClearType only into a target without alpha: the back buffer of a window is one
+  (`_cr_image_create_opaque`), and so is a `CGBitmapContextCreate` with `kCGImageAlphaNoneSkipFirst`; layers and
+  bitmaps with alpha get grey smoothing, as on macOS. `CGContextSetShouldAntialias` and `SetAllowsAntialiasing` false
+  turn the smoothing off for what is drawn with the state, `SetShouldSmoothFonts` and `SetAllowsFontSmoothing` false take
+  ClearType down to grey (the subpixel positioning calls have no effect). Native controls use `DEFAULT_QUALITY` fonts,
+  which follow the system by themselves. The GDI+ of Wine ignores the hint and draws every text in grey, so the
+  tests (`tests/test_text_smoothing.m`) check on Wine the mode that was asked for (`_cr_win32_text_last_drawn`) and the
+  pixels only where the GDI+ draws them differently.
 - Clips made from a path are not antialiased (GDI+), so the edges of rounded clips are harder than on Linux.
 - Dashes with square caps are drawn with flat ones (GDI+ has no square dash cap).
 - The system colours have no dark variant, so the dark colours are fixed; the accent colour is that of the window

@@ -14,6 +14,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "../backend/_crb_textflags.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -66,6 +68,15 @@ void _cr_gfx_set_color(struct CGContext *c, int stroke, const double rgba[4]);
 void _cr_gfx_set_alpha(struct CGContext *c, double alpha);
 void _cr_gfx_set_interpolation(struct CGContext *c, int quality); /* CGInterpolationQuality */
 double _cr_gfx_alpha(struct CGContext *c);
+/* The text flags of the graphics state (CRContextText* of backend/_crb_textflags.h; 0: as the system) */
+void _cr_gfx_set_text_flags(struct CGContext *c, int flags);
+int _cr_gfx_text_flags(struct CGContext *c);
+/* The pixels of the target are opaque: its alpha byte means nothing, so text may use the colour fringes of ClearType */
+int _cr_gfx_target_opaque(struct CGContext *c);
+/* A new image like _cr_image_create, but opaque: GDI+ draws ClearType text into it (the back buffer of a window) */
+struct CGImage *_cr_image_create_opaque(size_t width, size_t height);
+/* GDI+ leaves the alpha byte of an opaque image as it likes: 255 again, for whoever reads the pixels as ARGB */
+void _cr_image_fix_alpha(struct CGImage *image);
 void _cr_gfx_set_line_width(struct CGContext *c, double width);
 void _cr_gfx_set_line_cap(struct CGContext *c, int cap);   /* CGLineCap */
 void _cr_gfx_set_line_join(struct CGContext *c, int join); /* CGLineJoin */
@@ -110,6 +121,18 @@ void _cr_gp_font_metrics(const char *family, double size, int bold, double *line
 void _cr_gp_text_draw(struct _CRTextLayout *layout, struct CGContext *c, const double rgba[4]);
 void _cr_gp_text_release(struct _CRTextLayout *layout);
 void _cr_gp_font_families(void (*add)(const char *name, void *data), void *data);
+
+/* How text is smoothed: the system's setting (SPI_GETFONTSMOOTHING, SPI_GETFONTSMOOTHINGTYPE and its contrast), read
+   again when the system says it changed; or the one a test chose */
+enum { CR_TEXT_SMOOTH_OFF = 0, CR_TEXT_SMOOTH_GRAY = 1, CR_TEXT_SMOOTH_LCD = 2 };
+int _cr_win32_text_smoothing(void);
+/* The system settings changed (WM_SETTINGCHANGE): read them again */
+void _cr_win32_text_smoothing_changed(void);
+/* mode: a CR_TEXT_SMOOTH_ value instead of the system's setting, or -1 for the system's again. For tests. */
+void _cr_win32_text_smoothing_override(int mode);
+/* The CR_TEXT_SMOOTH_ mode GDI+ was asked for by the last drawing of text (-1: none yet). For tests: the GDI+ of Wine
+   draws every text in grey, whatever it is asked for. */
+int _cr_win32_text_last_drawn(void);
 
 /* --- The activation context of the DLL (CRActCtx.m) --- */
 

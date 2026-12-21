@@ -8,6 +8,97 @@
 #import "../backend/_crb_text.h"
 #import <pango/pangocairo.h>
 
+#import "_cr_gtk.h"
+#include <string.h>
+
+/* --- How text is smoothed: what GtkSettings says (the xft settings of the desktop), under the flags of the context --- */
+
+/* The font options of the desktop. On GTK 4.16 and newer "gtk-font-rendering" may say the desktop's own settings are
+   not to be followed (automatic): then grey smoothing, as GTK draws its own text. */
+static cairo_font_options_t *_cr_font_options(int flags) {
+    cairo_font_options_t *options = cairo_font_options_create();
+    GtkSettings *s = gtk_settings_get_default();
+    gint antialias = -1, hinting = -1;
+    gchar *hintstyle = NULL, *rgba = NULL;
+    BOOL manual = YES;
+    if (s) {
+        g_object_get(s, "gtk-xft-antialias", &antialias, "gtk-xft-hinting", &hinting, "gtk-xft-hintstyle", &hintstyle,
+                     "gtk-xft-rgba", &rgba, NULL);
+        if (g_object_class_find_property(G_OBJECT_GET_CLASS(s), "gtk-font-rendering")) {
+            gint rendering = 0;
+            g_object_get(s, "gtk-font-rendering", &rendering, NULL);
+            manual = rendering == 1; /* GTK_FONT_RENDERING_MANUAL */
+        }
+    }
+    cairo_antialias_t mode = CAIRO_ANTIALIAS_GRAY;
+    cairo_subpixel_order_t order = CAIRO_SUBPIXEL_ORDER_DEFAULT;
+    if (manual) {
+        if (antialias == 0) {
+            mode = CAIRO_ANTIALIAS_NONE;
+        } else if (rgba && strcmp(rgba, "none") != 0) {
+            mode = CAIRO_ANTIALIAS_SUBPIXEL;
+            order = !strcmp(rgba, "bgr")    ? CAIRO_SUBPIXEL_ORDER_BGR
+                    : !strcmp(rgba, "vrgb") ? CAIRO_SUBPIXEL_ORDER_VRGB
+                    : !strcmp(rgba, "vbgr") ? CAIRO_SUBPIXEL_ORDER_VBGR
+                                            : CAIRO_SUBPIXEL_ORDER_RGB;
+        }
+        if (hinting == 0) {
+            cairo_font_options_set_hint_style(options, CAIRO_HINT_STYLE_NONE);
+        } else if (hintstyle) {
+            cairo_font_options_set_hint_style(options, !strcmp(hintstyle, "hintnone")     ? CAIRO_HINT_STYLE_NONE
+                                                       : !strcmp(hintstyle, "hintslight") ? CAIRO_HINT_STYLE_SLIGHT
+                                                       : !strcmp(hintstyle, "hintmedium") ? CAIRO_HINT_STYLE_MEDIUM
+                                                       : !strcmp(hintstyle, "hintfull")   ? CAIRO_HINT_STYLE_FULL
+                                                                                          : CAIRO_HINT_STYLE_DEFAULT);
+        }
+    }
+    g_free(hintstyle);
+    g_free(rgba);
+    if (flags & (CRContextTextNoAntialias | CRContextTextAntialiasDisallowed)) {
+        mode = CAIRO_ANTIALIAS_NONE;
+    } else if ((flags & (CRContextTextNoSmoothing | CRContextTextSmoothingDisallowed)) &&
+               mode == CAIRO_ANTIALIAS_SUBPIXEL) {
+        mode = CAIRO_ANTIALIAS_GRAY; /* what macOS calls smoothing is the heavier, fringed kind */
+    }
+    cairo_font_options_set_antialias(options, mode);
+    cairo_font_options_set_subpixel_order(options, order);
+    return options;
+}
+
+/* A change of the settings: the text is drawn again with the new options (every layout is made at its drawing) */
+static void _cr_queue_draw_all(GtkWidget *w) {
+    gtk_widget_queue_draw(w);
+#if CR_GTK == 4
+    /* (each widget keeps the render node of its last drawing: the children are not redrawn with the window) */
+    for (GtkWidget *child = gtk_widget_get_first_child(w); child; child = gtk_widget_get_next_sibling(child)) {
+        _cr_queue_draw_all(child);
+    }
+#endif
+}
+
+static void _cr_font_settings_changed(GObject *settings, GParamSpec *pspec, gpointer data) {
+    (void)settings; (void)pspec; (void)data;
+    GList *tops = _cr_gtk_toplevels();
+    for (GList *l = tops; l; l = l->next) _cr_queue_draw_all(GTK_WIDGET(l->data));
+    _cr_gtk_toplevels_free(tops);
+}
+
+static void _cr_observe_font_settings(void) {
+    static BOOL observing;
+    GtkSettings *s = observing ? NULL : gtk_settings_get_default();
+    if (!s) return;
+    observing = YES;
+    static const char *const names[] = { "notify::gtk-xft-antialias", "notify::gtk-xft-hinting",
+                                         "notify::gtk-xft-hintstyle", "notify::gtk-xft-rgba",
+                                         "notify::gtk-font-rendering" };
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        /* (a property which this GTK does not have is not connected) */
+        if (g_object_class_find_property(G_OBJECT_GET_CLASS(s), names[i] + 8)) {
+            g_signal_connect(s, names[i], G_CALLBACK(_cr_font_settings_changed), NULL);
+        }
+    }
+}
+
 /* A CRTextLayoutRef is a PangoLayout */
 static PangoLayout *_cr_layout(CRTextLayoutRef layout) {
     return (PangoLayout *)layout;
@@ -26,6 +117,10 @@ CRTextLayoutRef _crb_text_create(CGContextRef context, NSString *text, NSString 
         cr = cairo_create(tmpSurf);
     }
     PangoLayout *layout = pango_cairo_create_layout(cr);
+    _cr_observe_font_settings();
+    cairo_font_options_t *fontOptions = _cr_font_options(context ? _crb_context_text_flags(context) : 0);
+    pango_cairo_context_set_font_options(pango_layout_get_context(layout), fontOptions);
+    cairo_font_options_destroy(fontOptions);
     if (tmpSurf) {
         cairo_destroy(cr);
         cairo_surface_destroy(tmpSurf);

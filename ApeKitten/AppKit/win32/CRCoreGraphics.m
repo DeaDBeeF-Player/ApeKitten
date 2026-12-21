@@ -64,6 +64,28 @@ void CGContextSetRGBStrokeColor(CGContextRef c, CGFloat red, CGFloat green, CGFl
 
 void CGContextSetAlpha(CGContextRef c, CGFloat alpha) { _cr_gfx_set_alpha(c, alpha); }
 CGFloat _crb_context_alpha(CGContextRef c) { return _cr_gfx_alpha(c); }
+
+/* --- The smoothing of text: the flags of the state, with the system's setting under them (CRTextGDIPlus.cpp) --- */
+
+int _crb_context_text_flags(CGContextRef c) { return _cr_gfx_text_flags(c); }
+
+static void _cr_set_text_flag(CGContextRef c, int flag, BOOL on) {
+    if (c) _cr_gfx_set_text_flags(c, on ? (_cr_gfx_text_flags(c) | flag) : (_cr_gfx_text_flags(c) & ~flag));
+}
+
+void CGContextSetShouldAntialias(CGContextRef c, bool value) { _cr_set_text_flag(c, CRContextTextNoAntialias, !value); }
+void CGContextSetAllowsAntialiasing(CGContextRef c, bool value) {
+    _cr_set_text_flag(c, CRContextTextAntialiasDisallowed, !value);
+}
+void CGContextSetShouldSmoothFonts(CGContextRef c, bool value) { _cr_set_text_flag(c, CRContextTextNoSmoothing, !value); }
+void CGContextSetAllowsFontSmoothing(CGContextRef c, bool value) {
+    _cr_set_text_flag(c, CRContextTextSmoothingDisallowed, !value);
+}
+/* Where glyphs are placed (whole pixels or not) is the text engine's: GDI+ and Pango have their own rules */
+void CGContextSetShouldSubpixelPositionFonts(CGContextRef c, bool value) { (void)c; (void)value; }
+void CGContextSetAllowsFontSubpixelPositioning(CGContextRef c, bool value) { (void)c; (void)value; }
+void CGContextSetShouldSubpixelQuantizeFonts(CGContextRef c, bool value) { (void)c; (void)value; }
+void CGContextSetAllowsFontSubpixelQuantization(CGContextRef c, bool value) { (void)c; (void)value; }
 void CGContextSetLineWidth(CGContextRef c, CGFloat width) { _cr_gfx_set_line_width(c, width); }
 void CGContextSetLineCap(CGContextRef c, CGLineCap cap) { _cr_gfx_set_line_cap(c, (int)cap); }
 void CGContextSetLineJoin(CGContextRef c, CGLineJoin join) { _cr_gfx_set_line_join(c, (int)join); }

@@ -46,7 +46,7 @@ static COLORREF _cr_about_color(CRThemeRGB c) {
 static HFONT _cr_about_font(int size, int weight, UINT dpi) {
     WCHAR *family = _cr_win32_wstring(_crb_system_font_family());
     HFONT font = CreateFontW(-MulDiv(size, (int)dpi, 96), 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, family);
+                             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH, family);
     free(family);
     return font;
 }

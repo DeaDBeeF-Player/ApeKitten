@@ -50,7 +50,7 @@ static inline CRRender render_view(NSView *view) {
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
     unsigned *buffer = calloc((size_t)r.width * (size_t)r.height, 4);
     CGContextRef context = CGBitmapContextCreate(buffer, (size_t)r.width, (size_t)r.height, 8, (size_t)r.width * 4,
-                                                 space, kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+                                                 space, kCGBitmapByteOrder32Little | kCGImageAlphaNoneSkipFirst);
     CGColorSpaceRelease(space);
     /* white behind the view, as the window is */
     CGContextSetRGBFillColor(context, 1, 1, 1, 1);

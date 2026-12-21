@@ -33,6 +33,7 @@ typedef struct {
     double alpha;
     int hairline; /* the line width is 0: one device pixel */
     int interpolation; /* CGInterpolationQuality */
+    int textFlags; /* CRContextText*: what the program asked of the smoothing of text */
 } _CRCGColors;
 
 typedef struct {
@@ -70,6 +71,32 @@ static void _cr_cg_apply_color(CGContextRef c, int stroke) {
     const double *k = stroke ? d->cur.stroke : d->cur.fill;
     cairo_set_source_rgba(c, k[0], k[1], k[2], k[3]);
 }
+
+int _crb_context_text_flags(CGContextRef c) {
+    _CRCGData *d = c ? cairo_get_user_data(c, &g_cgDataKey) : NULL;
+    return d ? d->cur.textFlags : 0;
+}
+
+static void _cr_set_text_flag(CGContextRef c, int flag, bool on) {
+    _CRCGData *d = c ? _cr_cg_data(c) : NULL;
+    if (!d) return;
+    if (on) d->cur.textFlags |= flag;
+    else d->cur.textFlags &= ~flag;
+}
+
+void CGContextSetShouldAntialias(CGContextRef c, bool value) { _cr_set_text_flag(c, CRContextTextNoAntialias, !value); }
+void CGContextSetAllowsAntialiasing(CGContextRef c, bool value) {
+    _cr_set_text_flag(c, CRContextTextAntialiasDisallowed, !value);
+}
+void CGContextSetShouldSmoothFonts(CGContextRef c, bool value) { _cr_set_text_flag(c, CRContextTextNoSmoothing, !value); }
+void CGContextSetAllowsFontSmoothing(CGContextRef c, bool value) {
+    _cr_set_text_flag(c, CRContextTextSmoothingDisallowed, !value);
+}
+/* Where glyphs are placed (whole pixels or not) is the text engine's: GDI+ and Pango have their own rules */
+void CGContextSetShouldSubpixelPositionFonts(CGContextRef c, bool value) { (void)c; (void)value; }
+void CGContextSetAllowsFontSubpixelPositioning(CGContextRef c, bool value) { (void)c; (void)value; }
+void CGContextSetShouldSubpixelQuantizeFonts(CGContextRef c, bool value) { (void)c; (void)value; }
+void CGContextSetAllowsFontSubpixelQuantization(CGContextRef c, bool value) { (void)c; (void)value; }
 
 CGFloat _crb_context_alpha(CGContextRef c) {
     _CRCGData *d = c ? cairo_get_user_data(c, &g_cgDataKey) : NULL;

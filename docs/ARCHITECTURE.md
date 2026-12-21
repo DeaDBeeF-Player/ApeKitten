@@ -92,7 +92,9 @@ ApeKitten/
                           screens and scale), _crb_app.h (start the toolkit, the run loop, the About panel),
                           _crb_alert.h (show an alert, natively or in a sheet's window),
                           _crb_bitmap.h (the formats CGBitmapContextCreate takes),
-                          _crb_drawing.h (painting beyond CG*), _crb_text.h (fonts and text), _crb_theme.h (the
+                          _crb_drawing.h (painting beyond CG*; the smoothing flags of a graphics state,
+                          _crb_textflags.h: text follows the system's smoothing setting under them), _crb_text.h
+                          (fonts and text), _crb_theme.h (the
                           colours and font of the desktop's theme), _crb_control.h (the peers of the controls, the
                           Edit menu's actions on text, table cells), _crb_image.h (decode pictures, reach their pixels),
                           _crb_menu.h (show a context menu), _crb_toolbar.h (the looks of the toolbar's widgets),

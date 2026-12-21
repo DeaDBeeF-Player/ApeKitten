@@ -149,9 +149,9 @@ static CGImageRef _cr_window_paint(_CRWin32Window *w) {
     if (!w->back || CGImageGetWidth(w->back) != (size_t)client.right ||
         CGImageGetHeight(w->back) != (size_t)client.bottom) {
         if (w->back) CGImageRelease(w->back);
-        CGContextRef c = CGBitmapContextCreateARGB32((size_t)client.right, (size_t)client.bottom);
-        w->back = c ? CGBitmapContextCreateImage(c) : NULL;
-        CGContextRelease(c);
+        /* opaque (the window paints its background first): text can be smoothed with ClearType */
+        CGImageRef back = _cr_image_create_opaque((size_t)client.right, (size_t)client.bottom);
+        w->back = back;
     }
     CGContextRef context = w->back ? _crb_image_context(w->back) : NULL;
     if (!context) return NULL;
@@ -185,7 +185,9 @@ static void _cr_window_copy_back(_CRWin32Window *w, HDC dc) {
 
 CGImageRef _cr_win32_window_render(NSWindow *window) {
     _CRWin32Window *w = _cr_win32_window_peer(window);
-    return w ? _cr_window_paint(w) : NULL;
+    CGImageRef image = w ? _cr_window_paint(w) : NULL;
+    _cr_image_fix_alpha(image);
+    return image;
 }
 
 static void _cr_window_blit(_CRWin32Window *w) {
@@ -399,6 +401,7 @@ static LRESULT CALLBACK _cr_window_proc(HWND hwnd, UINT message, WPARAM wparam, 
         case WM_SYSCOLORCHANGE:
         case WM_THEMECHANGED:
         case WM_DWMCOLORIZATIONCOLORCHANGED:
+            _cr_win32_text_smoothing_changed(); /* (font smoothing is one of the settings) */
             _cr_win32_theme_changed_soon();
             _cr_window_dark_title(hwnd);
             InvalidateRect(hwnd, NULL, FALSE);

@@ -56,6 +56,20 @@ extern void CGContextSetRGBStrokeColor(CGContextRef c, CGFloat red, CGFloat gree
    (whenever they were set), images, gradients, shadows and text. A new value replaces the old one. As in AppKit,
    -[NSImage drawInRect:...] draws with its fraction in place of this alpha. */
 extern void CGContextSetAlpha(CGContextRef c, CGFloat alpha);
+/* The smoothing of text, part of the graphics state. Without these calls text is smoothed as the system's setting says
+   (Windows: the font smoothing and ClearType settings; GTK: the xft settings of GtkSettings; the user's own choice,
+   whatever it is). The flags can only take away from it: shouldAntialias or allowsAntialiasing false draw text with
+   edges which are on or off; shouldSmoothFonts or allowsFontSmoothing false leave out the colour fringes of LCD
+   smoothing (grey smoothing at most). Both of a pair must be true, as in Core Graphics. The subpixel positioning and
+   quantization calls are accepted and have no effect: the text engines place glyphs by their own rules. */
+extern void CGContextSetShouldAntialias(CGContextRef c, bool shouldAntialias);
+extern void CGContextSetAllowsAntialiasing(CGContextRef c, bool allowsAntialiasing);
+extern void CGContextSetShouldSmoothFonts(CGContextRef c, bool shouldSmoothFonts);
+extern void CGContextSetAllowsFontSmoothing(CGContextRef c, bool allowsFontSmoothing);
+extern void CGContextSetShouldSubpixelPositionFonts(CGContextRef c, bool shouldSubpixelPositionFonts);
+extern void CGContextSetAllowsFontSubpixelPositioning(CGContextRef c, bool allowsFontSubpixelPositioning);
+extern void CGContextSetShouldSubpixelQuantizeFonts(CGContextRef c, bool shouldSubpixelQuantizeFonts);
+extern void CGContextSetAllowsFontSubpixelQuantization(CGContextRef c, bool allowsFontSubpixelQuantization);
 extern void CGContextSetLineWidth(CGContextRef c, CGFloat width);
 extern void CGContextSetLineCap(CGContextRef c, CGLineCap cap);
 extern void CGContextSetLineJoin(CGContextRef c, CGLineJoin join);

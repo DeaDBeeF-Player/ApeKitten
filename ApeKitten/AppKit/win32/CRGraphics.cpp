@@ -61,6 +61,7 @@ struct State {
     double dash[CR_MAX_DASH], dash_phase;
     int ndash;
     int interpolation; /* CGInterpolationQuality */
+    int text_flags;    /* CRContextText*: what the program asked of the smoothing of text */
     Mat ctm;
 };
 
@@ -512,6 +513,36 @@ struct CGImage *_cr_image_create(size_t width, size_t height) {
     return image;
 }
 
+struct CGImage *_cr_image_create_opaque(size_t width, size_t height) {
+    CGImage *image = _cr_image_create(width, height);
+    if (!image) return NULL;
+    /* the same pixels seen as 32bppRGB: GDI+ draws ClearType text into such a bitmap (not into one with alpha) */
+    Gdiplus::Bitmap *rgb = new Gdiplus::Bitmap(image->w, image->h, image->w * 4, PixelFormat32bppRGB,
+                                               (BYTE *)image->px);
+    if (!rgb || rgb->GetLastStatus() != Gdiplus::Ok) {
+        delete rgb;
+        return image; /* a plain one: text is smoothed in grey */
+    }
+    delete image->bmp;
+    image->bmp = rgb;
+    image->opaque = 1;
+    for (size_t i = 0; i < (size_t)image->w * (size_t)image->h; i++) image->px[i] = 0xFF000000u;
+    return image;
+}
+
+void _cr_image_fix_alpha(struct CGImage *image) {
+    if (!image || !image->opaque || !image->px) return;
+    GdiFlush();
+    for (int y = 0; y < image->h; y++) {
+        uint32_t *row = image->px + (size_t)y * image->row;
+        for (int x = 0; x < image->w; x++) row[x] |= 0xFF000000u;
+    }
+}
+
+int _cr_gfx_target_opaque(struct CGContext *c) {
+    return c && c->target && c->target->opaque;
+}
+
 struct CGImage *_cr_image_create_over(void *data, size_t width, size_t height, size_t stride, int opaque) {
     if (!width || !height || width > CR_MAX_SIDE || height > CR_MAX_SIDE || !ensure_gdiplus()) return NULL;
     CGImage *image = (CGImage *)calloc(1, sizeof(*image));
@@ -838,6 +869,14 @@ void _cr_gfx_set_alpha(struct CGContext *c, double alpha) {
 
 void _cr_gfx_set_interpolation(struct CGContext *c, int quality) {
     if (c) c->cur.interpolation = quality;
+}
+
+void _cr_gfx_set_text_flags(struct CGContext *c, int flags) {
+    if (c) c->cur.text_flags = flags;
+}
+
+int _cr_gfx_text_flags(struct CGContext *c) {
+    return c ? c->cur.text_flags : 0;
 }
 
 double _cr_gfx_alpha(struct CGContext *c) {

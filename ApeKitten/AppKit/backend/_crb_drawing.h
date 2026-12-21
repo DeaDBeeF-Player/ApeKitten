@@ -11,6 +11,10 @@
 #define APEKITTEN_CRB_DRAWING_H
 
 #import <CoreGraphics/CoreGraphics.h>
+#import "_crb_textflags.h"
+
+/* The CRContextText* flags of the graphics state of the context (0: text is smoothed as the system says) */
+extern int _crb_context_text_flags(CGContextRef _Nullable c);
 
 /* Fill (nonzero winding) or stroke the current path, which is then consumed, with a colour of its own (red, green,
    blue, alpha): the fill and stroke colours and the global alpha of the graphics state have no part in it.

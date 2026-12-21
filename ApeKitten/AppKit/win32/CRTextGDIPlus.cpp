@@ -109,8 +109,53 @@ Gdiplus::Font *create_font(const char *name, float size, int bold) {
     return font;
 }
 
-void setup_text(Gdiplus::Graphics *g) {
+/* How the system smooths text; -1: not read yet. The override is for tests. */
+volatile LONG g_system_mode = -1;
+volatile LONG g_system_contrast = 4;
+volatile LONG g_override_mode = -1;
+
+void read_system_smoothing(void) {
+    BOOL on = FALSE;
+    LONG mode = CR_TEXT_SMOOTH_OFF;
+    if (SystemParametersInfoW(SPI_GETFONTSMOOTHING, 0, &on, 0) && on) {
+        UINT type = 0;
+        mode = CR_TEXT_SMOOTH_GRAY;
+        if (SystemParametersInfoW(SPI_GETFONTSMOOTHINGTYPE, 0, &type, 0) && type == FE_FONTSMOOTHINGCLEARTYPE) {
+            mode = CR_TEXT_SMOOTH_LCD;
+        }
+    }
+    /* 1000 to 2200 (1400 by default) is 0 to 12 (4) of GDI+ */
+    UINT contrast = 1400;
+    LONG level = 4;
+    if (SystemParametersInfoW(SPI_GETFONTSMOOTHINGCONTRAST, 0, &contrast, 0) && contrast >= 1000 && contrast <= 2200) {
+        level = (LONG)((contrast - 1000 + 50) / 100);
+    }
+    InterlockedExchange(&g_system_contrast, level);
+    InterlockedExchange(&g_system_mode, mode);
+}
+
+/* `opaque`: the target has no alpha, so ClearType has what to blend with */
+volatile LONG g_last_drawn = -1; /* what the last drawing of text used (for tests: GDI+ of Wine ignores the hint) */
+
+/* Returns the CR_TEXT_SMOOTH_ mode it asked GDI+ for */
+int setup_text(Gdiplus::Graphics *g, bool opaque = false, int flags = 0) {
+    int mode = _cr_win32_text_smoothing();
+    if (flags & (CRContextTextNoAntialias | CRContextTextAntialiasDisallowed)) {
+        mode = CR_TEXT_SMOOTH_OFF;
+    } else if ((flags & (CRContextTextNoSmoothing | CRContextTextSmoothingDisallowed)) && mode == CR_TEXT_SMOOTH_LCD) {
+        mode = CR_TEXT_SMOOTH_GRAY; /* what macOS calls smoothing is the heavier, fringed kind */
+    }
+    if (mode == CR_TEXT_SMOOTH_OFF) {
+        g->SetTextRenderingHint(Gdiplus::TextRenderingHintSingleBitPerPixelGridFit);
+        return CR_TEXT_SMOOTH_OFF;
+    }
+    g->SetTextContrast((UINT)g_system_contrast);
+    if (mode == CR_TEXT_SMOOTH_LCD && opaque) {
+        g->SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
+        return CR_TEXT_SMOOTH_LCD;
+    }
     g->SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
+    return CR_TEXT_SMOOTH_GRAY;
 }
 
 void setup_format(Gdiplus::StringFormat *format, const Gdiplus::Font *font, int alignment) {
@@ -174,6 +219,25 @@ wchar_t *ellipsized(const wchar_t *text, int length, const Gdiplus::Font *font, 
 } // namespace
 
 extern "C" {
+
+int _cr_win32_text_smoothing(void) {
+    LONG mode = g_override_mode;
+    if (mode >= 0) return (int)mode;
+    if (g_system_mode < 0) read_system_smoothing();
+    return (int)g_system_mode;
+}
+
+int _cr_win32_text_last_drawn(void) {
+    return (int)g_last_drawn;
+}
+
+void _cr_win32_text_smoothing_changed(void) {
+    read_system_smoothing();
+}
+
+void _cr_win32_text_smoothing_override(int mode) {
+    InterlockedExchange(&g_override_mode, mode >= 0 && mode <= CR_TEXT_SMOOTH_LCD ? mode : -1);
+}
 
 struct _CRTextLayout *_cr_gp_text_create(struct CGContext *context, const char *text, const char *family, double size,
                                          int bold, int alignment, double max_width) {
@@ -253,7 +317,7 @@ void _cr_gp_text_draw(struct _CRTextLayout *layout, struct CGContext *c, const d
     if (!layout) return;
     Gdiplus::Graphics *g = (Gdiplus::Graphics *)_cr_gfx_begin_text(c);
     if (!g) return;
-    setup_text(g);
+    InterlockedExchange(&g_last_drawn, setup_text(g, _cr_gfx_target_opaque(c) != 0, _cr_gfx_text_flags(c)));
     BYTE k[4];
     for (int i = 0; i < 4; i++) k[i] = (BYTE)(rgba[i] > 0 ? (rgba[i] < 1 ? rgba[i] * 255.0 + 0.5 : 255) : 0);
     Gdiplus::SolidBrush brush(Gdiplus::Color(k[3], k[0], k[1], k[2]));
