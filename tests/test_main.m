@@ -173,6 +173,7 @@ extern void run_image_drawing_tests(void);
 extern void run_affine_transform_tests(void);
 extern void run_bitmap_context_tests(void);
 extern void run_pdf_tests(void);
+extern void run_utf_tests(void);
 extern void run_pdfcg_tests(void);
 extern void run_nsimagepdf_tests(void);
 extern void run_blocks_tests(void);
@@ -249,6 +250,7 @@ static const TestSuite g_suites[] = {
     { "popoverfit", 0, run_popover_fit_tests },
     { "hidpi", 0, run_hidpi_tests },
     { "pdf", 1, run_pdf_tests },
+    { "utf", 1, run_utf_tests },
     { "pdfcg", 1, run_pdfcg_tests },
     { "nsimagepdf", 0, run_nsimagepdf_tests },
     { "blocks", 1, run_blocks_tests },
@@ -344,7 +346,7 @@ int main(int argc, const char *argv[]) {
         } else if (strncmp(argv[i], "--only=", 7) == 0) {
             g_tests_only = argv[i] + 7;
         } else {
-            fprintf(stderr, "usage: %s [--only=substring,...] [--suite=core|runtime,arc,dispatch,foundation,appkit,image,menus,edit,dealloc,sigterm,tableheader,apigaps,pdf,pdfcg,nsimagepdf,metal]\n", argv[0]);
+            fprintf(stderr, "usage: %s [--only=substring,...] [--suite=core|runtime,arc,dispatch,foundation,appkit,image,menus,edit,dealloc,sigterm,tableheader,apigaps,pdf,utf,pdfcg,nsimagepdf,metal]\n", argv[0]);
             return 2;
         }
     }
