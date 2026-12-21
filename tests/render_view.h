@@ -68,9 +68,9 @@ static inline CRRender render_view(NSView *view) {
 
 #else
 
-static inline CRRender render_view(NSView *view) {
+/* A widget (with its children) on white; for the tests which build the GTK widgets without a view of their own */
+static inline CRRender render_gtk_widget(GtkWidget *w) {
     CRRender r = { 0, 0, NULL };
-    GtkWidget *w = [view _gtkWidget];
     if (!w) return r;
     _cr_gtk_test_size(w, &r.width, &r.height);
     if (r.width <= 0 || r.height <= 0) return r;
@@ -103,6 +103,10 @@ static inline CRRender render_view(NSView *view) {
     }
     cairo_surface_destroy(surface);
     return r;
+}
+
+static inline CRRender render_view(NSView *view) {
+    return render_gtk_widget([view _gtkWidget]);
 }
 
 #endif

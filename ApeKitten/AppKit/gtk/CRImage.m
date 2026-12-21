@@ -153,10 +153,11 @@ GtkWidget *_cr_trimmed_image_widget_for_nsimage(NSImage *image, int size, NSColo
             unsigned char *row = copy + (size_t)y * stride;
             for (int x = 0; x < cw; x++) {
                 unsigned char *p = row + x * 4;
-                double a = p[3] / 255.0;
+                double a = p[3] / 255.0 * ta;
                 p[0] = (unsigned char)(tb * a * 255.0 + 0.5);
                 p[1] = (unsigned char)(tg * a * 255.0 + 0.5);
                 p[2] = (unsigned char)(tr * a * 255.0 + 0.5);
+                p[3] = (unsigned char)(a * 255.0 + 0.5); /* (the tint's own opacity too) */
             }
         }
         g_bytes_unref(bytes);

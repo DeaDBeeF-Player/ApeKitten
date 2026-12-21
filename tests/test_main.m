@@ -118,6 +118,7 @@ extern void run_scroll_notifications_tests(void);
 extern void run_app_modal_tests(void);
 extern void run_click_focus_tests(void);
 extern void run_toolbar_toggle_tests(void);
+extern void run_toolbar_select_tests(void);
 extern void run_escape_key_tests(void);
 extern void run_panels_tests(void);
 extern void run_selection_loop_tests(void);
@@ -196,6 +197,7 @@ static const TestSuite g_suites[] = {
     { "appmodal", 0, run_app_modal_tests },
     { "clickfocus", 0, run_click_focus_tests },
     { "toolbartoggle", 0, run_toolbar_toggle_tests },
+    { "toolbarselect", 0, run_toolbar_select_tests },
     { "escapekey", 0, run_escape_key_tests },
     { "panels", 0, run_panels_tests },
     { "selectionloop", 0, run_selection_loop_tests },

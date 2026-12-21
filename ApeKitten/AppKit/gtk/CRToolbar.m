@@ -9,6 +9,7 @@
 #import "../backend/_crb_toolbar.h"
 
 static void _cr_release_object(void *p) { if (p) (void)CFBridgingRelease(p); }
+static void _cr_toolbar_item_state_flags_cb(GtkWidget *w, GtkStateFlags previous, gpointer user_data);
 
 void _crb_toolbar_set_expands(CRViewPeer peer, BOOL horizontally) {
     gtk_widget_set_hexpand((GtkWidget *)peer, horizontally ? TRUE : FALSE);
@@ -34,6 +35,8 @@ BOOL _crb_toolbar_button_set_picture(CRViewPeer peer, NSImage *image, NSString *
     _cr_gtk_box_append(box, gtk_label_new(label ? [label UTF8String] : ""));
     _cr_gtk_set_child(button, box);
     _cr_gtk_add_class(button, "cr-with-icon");
+    /* the picture follows the window's active state */
+    g_signal_connect(button, "state-flags-changed", G_CALLBACK(_cr_toolbar_item_state_flags_cb), NULL);
     return YES;
 }
 
@@ -50,22 +53,44 @@ void _crb_toolbar_button_selects(CRViewPeer peer, NSToolbar *toolbar, NSString *
     g_signal_connect(peer, "clicked", G_CALLBACK(_cr_toolbar_item_clicked_cb), (__bridge void *)toolbar);
 }
 
+/* The template picture of an item is drawn in the accent colour while the item is selected and its window is the
+   active one; in a window which is not, at half strength (as AppKit does); a picture which is not a template keeps
+   its colours. The colour is part of the picture's pixels, so the picture is made again when its colour changes (the
+   item's selection or its window's backdrop state, which the CSS follows for the label and the background). */
+typedef enum { CRToolbarPictureNormal = 0, CRToolbarPictureAccent, CRToolbarPictureDimmed } CRToolbarPictureTint;
+
+static void _cr_toolbar_item_refresh_picture(GtkWidget *w) {
+    NSImage *image = (__bridge NSImage *)g_object_get_data(G_OBJECT(w), "cr-icon-image");
+    if (!image || !image.isTemplate) return;
+    BOOL selected = g_object_get_data(G_OBJECT(w), "cr-selected") != NULL;
+    BOOL inactive = (gtk_widget_get_state_flags(w) & GTK_STATE_FLAG_BACKDROP) != 0;
+    CRToolbarPictureTint tint = inactive ? CRToolbarPictureDimmed : selected ? CRToolbarPictureAccent : CRToolbarPictureNormal;
+    if ((int)GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "cr-icon-tint")) == (int)tint + 1) return;
+    GtkWidget *box = GTK_IS_BUTTON(w) ? _cr_gtk_get_child(w) : NULL;
+    GtkWidget *oldIcon = box ? _cr_gtk_first_child(box) : NULL;
+    if (!oldIcon) return;
+    NSColor *colour = tint == CRToolbarPictureAccent ? [NSColor controlAccentColor]
+                      : tint == CRToolbarPictureDimmed ? [[NSColor labelColor] colorWithAlphaComponent:0.5]
+                                                       : nil;
+    GtkWidget *newIcon = _cr_trimmed_image_widget_for_nsimage(image, 20, colour);
+    if (!newIcon) return;
+    _cr_gtk_box_remove(box, oldIcon);
+    _cr_gtk_box_prepend(box, newIcon);
+    g_object_set_data(G_OBJECT(w), "cr-icon-tint", GINT_TO_POINTER((int)tint + 1));
+}
+
+static void _cr_toolbar_item_state_flags_cb(GtkWidget *w, GtkStateFlags previous, gpointer user_data) {
+    (void)user_data;
+    if ((previous ^ gtk_widget_get_state_flags(w)) & GTK_STATE_FLAG_BACKDROP) _cr_toolbar_item_refresh_picture(w);
+}
+
 void _crb_toolbar_item_set_selected(CRViewPeer peer, BOOL selected) {
     GtkWidget *w = (GtkWidget *)peer;
+    g_object_set_data(G_OBJECT(w), "cr-selected", selected ? GINT_TO_POINTER(1) : NULL);
     if (selected) {
         _cr_gtk_add_class(w, "cr-selected");
     } else {
         _cr_gtk_remove_class(w, "cr-selected");
     }
-    /* The picture of an item with one is drawn in the accent colour while it is selected */
-    NSImage *image = (__bridge NSImage *)g_object_get_data(G_OBJECT(w), "cr-icon-image");
-    GtkWidget *box = GTK_IS_BUTTON(w) ? _cr_gtk_get_child(w) : NULL;
-    GtkWidget *oldIcon = box ? _cr_gtk_first_child(box) : NULL;
-    if (image && oldIcon) {
-        GtkWidget *newIcon = _cr_trimmed_image_widget_for_nsimage(image, 20, selected ? [NSColor controlAccentColor] : nil);
-        if (newIcon) {
-            _cr_gtk_box_remove(box, oldIcon);
-            _cr_gtk_box_prepend(box, newIcon);
-        }
-    }
+    _cr_toolbar_item_refresh_picture(w);
 }

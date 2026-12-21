@@ -66,7 +66,7 @@ static void _cr_install_default_style(void) {
         "entry.cr-plain-field.cr-cell-editing { background-color: @theme_base_color; color: @theme_text_color;"
         " caret-color: @theme_text_color; border: 1px solid @theme_selected_bg_color; border-radius: 2px; padding: 0 3px; }\n"
         "entry.cr-plain-field.cr-cell-editing > text { color: @theme_text_color; }\n"
-        ".cr-toolbar-item.cr-with-icon { background: none; border-color: transparent; box-shadow: none; padding: 4px 10px; border-radius: 6px; }\n"
+        ".cr-toolbar-item.cr-with-icon { background: none; border-color: transparent; box-shadow: none; padding: 4px 10px; border-radius: 8px; transition: none; }\n"
         "box.cr-segmented > button { padding-left: 2px; padding-right: 2px; }\n"
         "button.cr-circular { padding: 0; min-width: 0; min-height: 0; border-radius: 9999px; border: none; box-shadow: none;"
         " background-image: none; background-color: alpha(currentColor, 0.12); }\n"
@@ -76,8 +76,18 @@ static void _cr_install_default_style(void) {
         "window.cr-dark button.cr-circular:hover { background-color: alpha(currentColor, 0.2); }\n"
         "label.cr-on-emphasized { color: @theme_selected_fg_color; }\n"
         ".cr-outline-group label, label.cr-outline-group { font-weight: bold; font-size: 0.85em; opacity: 0.55; }\n"
-        ".cr-toolbar-item.cr-selected { background: alpha(currentColor, 0.18); }\n"
-        ".cr-toolbar-item.cr-selected.cr-with-icon label { color: @theme_selected_bg_color; }\n"
+        /* The items of a toolbar as AppKit draws them: under the pointer or pressed a faint background in the text
+           colour (7 % and 14 %); the selected one on a grey rounded background (9 %, 11 % in a dark theme), its picture
+           (see _crb_toolbar_item_set_selected) and its label in the accent colour; in a window which is not active no
+           accent and the labels at half strength. */
+        ".cr-toolbar-item.cr-with-icon:hover { background: alpha(@theme_text_color, 0.07); }\n"
+        ".cr-toolbar-item.cr-with-icon:active { background: alpha(@theme_text_color, 0.14); }\n"
+        ".cr-toolbar-item.cr-selected, .cr-toolbar-item.cr-selected.cr-with-icon { background: alpha(@theme_text_color, 0.09); }\n"
+        "window.cr-dark .cr-toolbar-item.cr-selected, window.cr-dark .cr-toolbar-item.cr-selected.cr-with-icon"
+        " { background: alpha(@theme_text_color, 0.11); }\n"
+        ".cr-toolbar-item.cr-with-icon label { color: @theme_text_color; }\n"
+        ".cr-toolbar-item.cr-selected.cr-with-icon:not(:backdrop) label { color: @theme_selected_bg_color; }\n"
+        ".cr-toolbar-item.cr-with-icon:backdrop label { opacity: 0.5; }\n"
         ".cr-about-title { font-size: 16px; font-weight: bold; }\n"
         ".cr-about-version { font-size: 11px; opacity: 0.85; }\n"
         ".cr-about-copyright { font-size: 11px; opacity: 0.85; }\n"
