@@ -718,7 +718,8 @@ static void _cr_tell_background_style(NSView *view, NSBackgroundStyle style) {
     NSIndexSet *pendingSel = [self _takePendingSelectionAndCancelScheduledReload];
     NSIndexSet *oldSel = pendingSel ?: [_selected copy];
     /* as AppKit, an edit is committed before its row goes */
-    if (self.editedRow >= 0) [self.window makeFirstResponder:self];
+    NSInteger editedRow = -1, editedColumn = -1;
+    if ([self _locateEditedRow:&editedRow column:&editedColumn]) [self.window makeFirstResponder:self];
     [self _recycleAllRows];
     if (!_dataSource) {
         _rowCount = 0;
@@ -1046,14 +1047,17 @@ static void _cr_tell_background_style(NSView *view, NSBackgroundStyle style) {
 
 - (NSInteger)clickedRow { return _clickedRow; }
 - (NSInteger)clickedColumn { return _clickedColumn; }
-/* The cell being edited is the one whose view holds the keyboard focus */
+/* The cell being edited is the one whose view holds the keyboard focus. As in AppKit, only a table without views has
+   one (measured: with views the table never knows the cell which is edited, -1, also with -editColumn:row:...). */
 - (NSInteger)editedRow {
     NSInteger row = -1, column = -1;
+    if ([self _hasViewDelegate]) return -1;
     return [self _locateEditedRow:&row column:&column] ? row : -1;
 }
 
 - (NSInteger)editedColumn {
     NSInteger row = -1, column = -1;
+    if ([self _hasViewDelegate]) return -1;
     return [self _locateEditedRow:&row column:&column] ? column : -1;
 }
 

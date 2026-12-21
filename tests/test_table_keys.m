@@ -139,7 +139,7 @@ static void test_return_on_a_selected_row_edits_it_and_return_commits(void) {
     NSTextField *a1 = field_at(k, 0, 1);
     type_into(a1, @"a1!");
     ASSERT_EQ(k.ds.sets, 0);
-    [a1 _textEndedEditing];
+    ASSERT_TRUE([a1 _endEditingByReturn]);
     [a1 _sendFieldAction];
     [a1 _returnPressed]; /* what Return does */
     pump();
@@ -685,7 +685,310 @@ static void test_option_click_expands_and_collapses_a_whole_subtree(void) {
     [window close];
 }
 
+/* --- What the program hears of an edit, as measured on macOS (N198a, N198b) --- */
+
+@interface KeysFormatter : NSFormatter
+@end
+@implementation KeysFormatter
+- (NSString *)stringForObjectValue:(id)value { return [value isKindOfClass:[NSString class]] ? [value uppercaseString] : @""; }
+- (NSString *)editingStringForObjectValue:(id)value { return value; }
+- (BOOL)getObjectValue:(id *)value forString:(NSString *)string errorDescription:(NSString **)error {
+    *value = string;
+    return YES;
+}
+@end
+
+/* The delegate of a table, and of the fields of the cells of a table with views: writes down what it is told */
+@interface KeysListener : NSObject <NSTableViewDelegate, NSTextFieldDelegate>
+@property (nonatomic, strong) NSMutableArray<NSString *> *log;
+@property (nonatomic, weak) NSTableView *table;
+@property (nonatomic, assign) BOOL vetoes;       /* textShouldEndEditing: says no */
+@property (nonatomic, assign) BOOL viewBased;
+@property (nonatomic, assign) BOOL formats;      /* willDisplayCell: gives the cells of column b a formatter */
+@property (nonatomic, strong) KeysFormatter *formatter;
+@property (nonatomic, weak) KeysTable *ds;
+@end
+@implementation KeysListener
+- (instancetype)init {
+    if ((self = [super init])) {
+        _log = [NSMutableArray array];
+        _formatter = [KeysFormatter new];
+    }
+    return self;
+}
+- (BOOL)respondsToSelector:(SEL)selector {
+    if (!self.viewBased && selector == @selector(tableView:viewForTableColumn:row:)) return NO;
+    if (self.viewBased && selector == @selector(tableView:willDisplayCell:forTableColumn:row:)) return NO;
+    return [super respondsToSelector:selector];
+}
+- (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    NSTextField *field = [NSTextField textFieldWithString:self.ds.cells[(NSUInteger)row][[column.identifier isEqualToString:@"a"] ? 0 : 1]];
+    field.bordered = NO;
+    field.drawsBackground = NO;
+    field.editable = YES;
+    field.identifier = [NSString stringWithFormat:@"%@%ld", column.identifier, (long)row];
+    field.target = self;
+    field.action = @selector(acted:);
+    field.delegate = self;
+    return field;
+}
+- (void)acted:(NSTextField *)field { [self.log addObject:[NSString stringWithFormat:@"action %@", field.identifier]]; }
+- (void)tableView:(NSTableView *)tableView willDisplayCell:(id)cell forTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    [self.log addObject:[NSString stringWithFormat:@"display %@%ld", column.identifier, (long)row]];
+    if (self.formats && [column.identifier isEqualToString:@"b"]) ((NSTextField *)cell).formatter = self.formatter;
+}
+- (void)controlTextDidBeginEditing:(NSNotification *)note { [self.log addObject:@"begin"]; }
+- (void)controlTextDidEndEditing:(NSNotification *)note {
+    id control = note.object;
+    NSString *who = control == self.table ? @"table" : @"field";
+    [self.log addObject:[NSString stringWithFormat:@"end %@ %@", who, note.userInfo[NSTextMovementUserInfoKey]]];
+}
+- (BOOL)control:(NSControl *)control isValidObject:(id)object {
+    [self.log addObject:[NSString stringWithFormat:@"valid %@ %@", control == self.table ? @"table" : @"field", object]];
+    return YES;
+}
+- (BOOL)control:(NSControl *)control textShouldEndEditing:(NSTextView *)editor {
+    [self.log addObject:[NSString stringWithFormat:@"should %@", editor.string]];
+    return !self.vetoes;
+}
+@end
+
+#define ASSERT_KEYS_LOG(listener, expected) \
+    ASSERT_STR_EQ([[(listener).log componentsJoinedByString:@", "] UTF8String], expected)
+
+static KeysListener *listen(Keys k, BOOL viewBased) {
+    KeysListener *l = [KeysListener new];
+    l.table = k.table;
+    l.ds = k.ds;
+    l.viewBased = viewBased;
+    k.table.delegate = l;
+    [k.table reloadData];
+    pump();
+    [l.log removeAllObjects];
+    return l;
+}
+
+/* The cell at row 0 is being edited after Return on the selected row */
+static void start_editing_row(Keys k, NSInteger row) {
+    select_row(k, row);
+    [k.table keyDown:key_event(k.table, '\r', 0)];
+    pump();
+}
+
+static void test_tab_on_a_table_with_a_selected_row_edits_its_first_editable_cell(void) {
+    Keys k = keys_fixture(NO, YES);
+    /* with no selected row Tab is left to the key view loop */
+    [k.window makeFirstResponder:k.table];
+    [k.table keyDown:key_event(k.table, '\t', 0)];
+    pump();
+    ASSERT_EQ(k.table.editedRow, -1);
+    select_row(k, 1);
+    [k.table keyDown:key_event(k.table, '\t', NSEventModifierFlagShift)];
+    pump();
+    ASSERT_EQ(k.table.editedRow, -1); /* Shift-Tab does not */
+    ASSERT_TRUE(k.window.firstResponder == k.table);
+    [k.table keyDown:key_event(k.table, '\t', 0)];
+    pump();
+    ASSERT_TRUE(editing(k, 1, 1)); /* column a cannot be edited: the first editable cell of the row */
+    ASSERT_EQ(k.table.selectedRow, 1);
+    [k.window close];
+
+    k = keys_fixture(NO, NO);
+    select_row(k, 1);
+    [k.table keyDown:key_event(k.table, '\t', 0)];
+    pump();
+    ASSERT_EQ(k.table.editedRow, -1); /* no cell can be edited */
+    [k.window close];
+
+    /* the same with fields in cell views */
+    k = keys_fixture(YES, YES);
+    KeysListener *l = listen(k, YES);
+    select_row(k, 2);
+    [k.table keyDown:key_event(k.table, '\t', 0)];
+    pump();
+    ASSERT_TRUE(k.window.firstResponder == field_at(k, 0, 2));
+    k.table.delegate = nil;
+    (void)l;
+    [k.window close];
+}
+
+static void test_the_end_of_editing_tells_the_movement_which_ended_it(void) {
+    Keys k = keys_fixture(YES, YES);
+    KeysListener *l = listen(k, NO);
+    start_editing_row(k, 0);
+    NSTextField *a0 = field_at(k, 0, 0), *b0 = field_at(k, 1, 0);
+    ASSERT_TRUE(editing(k, 0, 0));
+    ASSERT_KEYS_LOG(l, "");
+
+    /* Tab and Shift-Tab: Tab (0x11) and Backtab (0x12), the object is the table, which is the control of its cells; the
+       cell was not changed: the notification is sent all the same, and nothing is set */
+    ASSERT_TRUE([a0 _tableCellKey:1]);
+    pump();
+    ASSERT_TRUE(editing(k, 1, 0));
+    ASSERT_TRUE([b0 _tableCellKey:2]);
+    pump();
+    ASSERT_TRUE(editing(k, 0, 0));
+    ASSERT_KEYS_LOG(l, "end table 17, end table 18");
+    ASSERT_EQ(k.ds.sets, 0);
+    /* Return (0x10) */
+    [l.log removeAllObjects];
+    ASSERT_TRUE([a0 _endEditingByReturn]);
+    [a0 _sendFieldAction];
+    [a0 _returnPressed];
+    pump();
+    ASSERT_KEYS_LOG(l, "end table 16");
+    ASSERT_TRUE(k.window.firstResponder == k.table);
+    /* the focus going somewhere else (Other, 0) */
+    [l.log removeAllObjects];
+    [k.table keyDown:key_event(k.table, '\r', 0)];
+    pump();
+    ASSERT_TRUE(editing(k, 0, 0));
+    [k.window makeFirstResponder:nil];
+    pump();
+    ASSERT_KEYS_LOG(l, "end table 0");
+    ASSERT_EQ(k.ds.sets, 0);
+    /* Escape gives the edit up: no notification at all */
+    [l.log removeAllObjects];
+    select_row(k, 0);
+    [k.table keyDown:key_event(k.table, '\r', 0)];
+    pump();
+    ASSERT_TRUE([field_at(k, 0, 0) _tableCellKey:0]);
+    pump();
+    ASSERT_KEYS_LOG(l, "");
+    k.table.delegate = nil;
+    [k.window close];
+}
+
+static void test_a_cell_with_views_sends_its_action_when_the_edit_ends_also_if_not_changed(void) {
+    Keys k = keys_fixture(YES, YES);
+    KeysListener *l = listen(k, YES);
+    start_editing_row(k, 0);
+    NSTextField *a0 = field_at(k, 0, 0);
+    ASSERT_TRUE(k.window.firstResponder == a0);
+    ASSERT_EQ(k.table.editedRow, -1); /* (as on macOS, a table with views does not know the cell which is edited) */
+    ASSERT_EQ(k.table.editedColumn, -1);
+    /* Tab: the end (movement Tab) and the action of the cell, then the next cell is edited */
+    ASSERT_TRUE([a0 _tableCellKey:1]);
+    pump();
+    ASSERT_KEYS_LOG(l, "end field 17, action a0");
+    ASSERT_TRUE(k.window.firstResponder == field_at(k, 1, 0));
+    /* Shift-Tab, at the first cell: the table has the focus */
+    [l.log removeAllObjects];
+    ASSERT_TRUE([field_at(k, 1, 0) _tableCellKey:2]);
+    pump();
+    ASSERT_KEYS_LOG(l, "end field 18, action b0");
+    ASSERT_TRUE(k.window.firstResponder == a0);
+    [l.log removeAllObjects];
+    ASSERT_TRUE([a0 _tableCellKey:2]);
+    pump();
+    ASSERT_KEYS_LOG(l, "end field 18, action a0");
+    ASSERT_TRUE(k.window.firstResponder == k.table);
+    /* the focus going elsewhere ends the edit of a cell which was not changed too */
+    [l.log removeAllObjects];
+    [k.window makeFirstResponder:field_at(k, 1, 1)];
+    [k.window makeFirstResponder:k.table];
+    pump();
+    ASSERT_KEYS_LOG(l, "end field 0, action b1");
+    /* Return */
+    [l.log removeAllObjects];
+    [k.window makeFirstResponder:a0];
+    ASSERT_TRUE([a0 _endEditingByReturn]);
+    [a0 _sendFieldAction];
+    [a0 _returnPressed];
+    pump();
+    ASSERT_KEYS_LOG(l, "end field 16, action a0");
+    /* Escape: neither */
+    [l.log removeAllObjects];
+    [k.window makeFirstResponder:a0];
+    ASSERT_TRUE([a0 _tableCellKey:0]);
+    pump();
+    ASSERT_KEYS_LOG(l, "");
+    k.table.delegate = nil;
+    [k.window close];
+}
+
+static void test_the_delegate_can_keep_an_edit_which_changed_the_text_going(void) {
+    Keys k = keys_fixture(YES, YES);
+    KeysListener *l = listen(k, NO);
+    start_editing_row(k, 0);
+    NSTextField *a0 = field_at(k, 0, 0);
+    /* nothing changed: the delegate is not asked */
+    ASSERT_TRUE([a0 _mayEndEditing]);
+    ASSERT_KEYS_LOG(l, "");
+    type_into(a0, @"a0x");
+    ASSERT_KEYS_LOG(l, "begin");
+    l.vetoes = YES;
+    [l.log removeAllObjects];
+    /* the value is asked about first, then the editor (which holds the text), the control is the table */
+    ASSERT_TRUE(![a0 _mayEndEditing]);
+    ASSERT_KEYS_LOG(l, "valid table a0x, should a0x");
+    /* Tab, Return and the program's own change of the first responder are refused; the edit goes on */
+    ASSERT_TRUE([a0 _tableCellKey:1]);
+    ASSERT_TRUE(![a0 _endEditingByReturn]);
+    ASSERT_TRUE(![k.window makeFirstResponder:k.table]);
+    pump();
+    ASSERT_TRUE(editing(k, 0, 0));
+    ASSERT_EQ(k.ds.sets, 0);
+    ASSERT_TRUE(![l.log containsObject:@"end table 17"]);
+    ASSERT_TRUE(![l.log containsObject:@"end table 16"]);
+    /* agreed: it ends, and the delegate is not asked twice for the same text */
+    l.vetoes = NO;
+    [l.log removeAllObjects];
+    ASSERT_TRUE([a0 _tableCellKey:1]);
+    pump();
+    ASSERT_KEYS_LOG(l, "valid table a0x, should a0x, end table 17");
+    ASSERT_EQ(k.ds.sets, 1);
+    ASSERT_STR_EQ([k.ds.cells[0][0] UTF8String], "a0x");
+    ASSERT_TRUE(editing(k, 1, 0));
+    k.table.delegate = nil;
+    [k.window close];
+}
+
+static void test_the_delegate_sets_the_formatter_of_a_cell_before_it_is_shown(void) {
+    Keys k = keys_fixture(YES, YES);
+    KeysListener *l = listen(k, NO);
+    l.formats = YES;
+    [l.log removeAllObjects];
+    [k.table reloadData];
+    pump();
+    /* the cell is given to the delegate for each cell which is made; the text shown is the formatter's */
+    ASSERT_TRUE([l.log containsObject:@"display b0"]);
+    ASSERT_TRUE([l.log containsObject:@"display a2"]);
+    ASSERT_STR_EQ([field_at(k, 1, 0).stringValue UTF8String], "B0");
+    ASSERT_STR_EQ([field_at(k, 0, 0).stringValue UTF8String], "a0");
+    /* an edit starts with the editing string (here the value itself, as the formatter of Track Properties does: the
+       text of a cell with many values is edited whole) */
+    select_row(k, 0);
+    [k.table editColumn:1 row:0 withEvent:nil select:YES];
+    pump();
+    ASSERT_TRUE(editing(k, 1, 0));
+    ASSERT_STR_EQ([field_at(k, 1, 0).stringValue UTF8String], "b0");
+    /* and shows the formatter's text again when it ended without a change */
+    ASSERT_TRUE([field_at(k, 1, 0) _endEditingByReturn]);
+    [field_at(k, 1, 0) _returnPressed];
+    pump();
+    ASSERT_STR_EQ([field_at(k, 1, 0).stringValue UTF8String], "B0");
+    ASSERT_EQ(k.ds.sets, 0);
+    /* and when it was changed: what the formatter makes of the value is set, then shown */
+    [k.table editColumn:1 row:0 withEvent:nil select:YES];
+    pump();
+    type_into(field_at(k, 1, 0), @"new");
+    [field_at(k, 1, 0) _tableCellKey:2];
+    pump();
+    ASSERT_EQ(k.ds.sets, 1);
+    ASSERT_STR_EQ([k.ds.cells[0][1] UTF8String], "new");
+    ASSERT_STR_EQ([field_at(k, 1, 0).stringValue UTF8String], "NEW");
+    /* a table with views asks for no cell */
+    k.table.delegate = nil;
+    [k.window close];
+}
+
 void run_table_keys_tests(void) {
+    RUN_TEST(test_tab_on_a_table_with_a_selected_row_edits_its_first_editable_cell);
+    RUN_TEST(test_the_end_of_editing_tells_the_movement_which_ended_it);
+    RUN_TEST(test_a_cell_with_views_sends_its_action_when_the_edit_ends_also_if_not_changed);
+    RUN_TEST(test_the_delegate_can_keep_an_edit_which_changed_the_text_going);
+    RUN_TEST(test_the_delegate_sets_the_formatter_of_a_cell_before_it_is_shown);
     RUN_TEST(test_option_click_expands_and_collapses_a_whole_subtree);
     RUN_TEST(test_divider_next_to_a_table_can_be_dragged);
     RUN_TEST(test_click_selects_then_second_click_edits_then_outside_click_ends);

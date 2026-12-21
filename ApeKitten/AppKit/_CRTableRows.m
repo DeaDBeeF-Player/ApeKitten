@@ -16,6 +16,7 @@
 
 #import "_CRTables.h"
 #import "backend/_crb_app.h"
+#import <objc/runtime.h>
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
    (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
@@ -265,10 +266,17 @@ static NSString *_cr_cell_value_string(id val) {
     NSFont *dataFont = nil;
     if (column.dataCell && [column.dataCell respondsToSelector:@selector(font)]) dataFont = [column.dataCell font];
     if (dataFont) field.font = dataFont;
+    field.formatter = nil;
     if ([value isKindOfClass:[NSAttributedString class]]) {
         field.attributedStringValue = value;
     } else {
         field.stringValue = _cr_cell_value_string(value);
+    }
+    /* as AppKit: the delegate may set the formatter, the font and so on of the cell (a field here) before it is shown;
+       a formatter makes the text shown, and the text an edit starts with, from the value */
+    if ([delegate respondsToSelector:@selector(tableView:willDisplayCell:forTableColumn:row:)]) {
+        [delegate tableView:self willDisplayCell:field forTableColumn:column row:row];
+        if (field.formatter && ![value isKindOfClass:[NSAttributedString class]]) [field _setCellObjectValue:value];
     }
     return field;
 }
@@ -290,20 +298,63 @@ static NSString *_cr_cell_value_string(id val) {
         row >= [source numberOfRowsInTableView:self]) {
         return;
     }
-    /* as AppKit: a value which was not changed is not set (Return sends the action for one too) */
-    if ([source respondsToSelector:@selector(tableView:objectValueForTableColumn:row:)] &&
-        [[field stringValue] isEqualToString:_cr_cell_value_string(
-            [source tableView:self objectValueForTableColumn:column row:row])]) {
-        return;
+    /* the value the text stands for: a formatter makes it from the text (it may refuse) */
+    id newValue = [field stringValue];
+    NSFormatter *formatter = field.formatter;
+    if (formatter) {
+        id parsed = nil;
+        NSString *error = nil;
+        if (![formatter getObjectValue:&parsed forString:[field stringValue] errorDescription:&error]) return;
+        newValue = parsed;
     }
-    [source tableView:self setObjectValue:[field stringValue] forTableColumn:column row:row];
+    /* as AppKit: a value which was not changed is not set (Return sends the action for one too) */
+    BOOL hasValue = [source respondsToSelector:@selector(tableView:objectValueForTableColumn:row:)];
+    id oldValue = hasValue ? [source tableView:self objectValueForTableColumn:column row:row] : nil;
+    BOOL same = formatter ? (oldValue == newValue || [oldValue isEqual:newValue])
+                          : [[field stringValue] isEqualToString:_cr_cell_value_string(oldValue)];
+    if (hasValue && same) return;
+    if (field->_valueSent) return; /* (the end of the edit and then its action both come here) */
+    field->_valueSent = YES;
+    [source tableView:self setObjectValue:newValue forTableColumn:column row:row];
+    if (formatter && hasValue) [field _setCellObjectValue:[source tableView:self objectValueForTableColumn:column row:row]];
+}
+
+/* The cells of a table without views are edited by the table, which is their control and the delegate of their fields:
+   what the fields tell goes on to the delegate of the table with the table as the control (the end of editing first,
+   then the value is set, as in AppKit) */
+- (void)_forwardTextNotification:(NSNotification *)notification to:(SEL)selector {
+    id delegate = self.delegate;
+    if (![delegate respondsToSelector:selector]) return;
+    NSNotification *own = [NSNotification notificationWithName:notification.name object:self userInfo:notification.userInfo];
+    IMP imp = class_getMethodImplementation(object_getClass(delegate), selector);
+    ((void (*)(id, SEL, id))(void *)imp)(delegate, selector, own);
+}
+
+- (void)controlTextDidBeginEditing:(NSNotification *)notification {
+    [self _forwardTextNotification:notification to:_cmd];
+}
+
+- (void)controlTextDidChange:(NSNotification *)notification {
+    [self _forwardTextNotification:notification to:_cmd];
 }
 
 - (void)controlTextDidEndEditing:(NSNotification *)notification {
     id object = notification.object;
-    if ([object isKindOfClass:[NSTextField class]] && ((NSTextField *)object).action == @selector(_cellFieldEdited:)) {
-        [self _cellFieldEdited:object];
-    }
+    if (![object isKindOfClass:[NSTextField class]] || ((NSTextField *)object).action != @selector(_cellFieldEdited:)) return;
+    [self _forwardTextNotification:notification to:_cmd];
+    [self _cellFieldEdited:object];
+}
+
+- (BOOL)control:(NSControl *)control isValidObject:(id)object {
+    (void)control;
+    id delegate = self.delegate;
+    return ![delegate respondsToSelector:_cmd] || [delegate control:self isValidObject:object];
+}
+
+- (BOOL)control:(NSControl *)control textShouldEndEditing:(NSTextView *)fieldEditor {
+    (void)control;
+    id delegate = self.delegate;
+    return ![delegate respondsToSelector:_cmd] || [delegate control:self textShouldEndEditing:fieldEditor];
 }
 
 /* The row of a node: its row view, with its cell views (not yet in the table when `attach` is NO) */
@@ -916,7 +967,12 @@ static NSString *_cr_cell_value_string(id val) {
     }
     /* Tab ends the edit (the field sends what it should as it loses the focus) and goes on to the next editable cell of
        the row: it does not go on to the next row, past the last cell the table has the focus */
-    [self.window makeFirstResponder:self];
+    if (![field _mayEndEditing]) return YES; /* the delegate keeps the edit going: the key is used up */
+    [field _setPendingMovement:kind == 2 ? NSTextMovementBacktab : NSTextMovementTab];
+    if (![self.window makeFirstResponder:self]) {
+        [field _setPendingMovement:0];
+        return YES;
+    }
     NSInteger step = kind == 2 ? -1 : 1;
     for (NSInteger c = column + step; c >= 0 && c < (NSInteger)_columns.count; c += step) {
         if (!_columns[(NSUInteger)c].hidden && [self _beginEditingColumn:c row:row select:YES]) break;
@@ -977,9 +1033,10 @@ static NSString *_cr_cell_value_string(id val) {
 /* The editor of a cell which has no delegate of its own (the cells a table without views makes) reports to the
    delegate of the table */
 - (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)command {
+    (void)control;
     id<NSTableViewDelegate> delegate = self.delegate;
     if (![delegate respondsToSelector:@selector(control:textView:doCommandBySelector:)]) return NO;
-    return [delegate control:control textView:textView doCommandBySelector:command];
+    return [delegate control:self textView:textView doCommandBySelector:command]; /* (the table is the control, as in AppKit) */
 }
 
 - (void)keyDown:(NSEvent *)event {
@@ -1016,6 +1073,18 @@ static NSString *_cr_cell_value_string(id val) {
             if (column >= 0) [self _beginEditingColumn:column row:row select:YES];
             else [self _activateRow];
             return;
+        }
+        case '\t': {
+            /* as AppKit: Tab on a table with a selected row edits the row's first editable cell (Shift-Tab and a table
+               with no such row leave it to the key view loop) */
+            if (modifiers & (NSEventModifierFlagShift | NSEventModifierFlagControl | NSEventModifierFlagOption |
+                             NSEventModifierFlagCommand)) {
+                break;
+            }
+            NSInteger row = [self selectedRow];
+            NSInteger column = row < 0 ? -1 : [self _firstEditableColumnOfRow:row];
+            if (column >= 0 && [self _beginEditingColumn:column row:row select:YES]) return;
+            break;
         }
         default:
             break;

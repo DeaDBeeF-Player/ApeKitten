@@ -53,6 +53,11 @@
     BOOL _settingText;    /* the program is setting the text, which sends no text notifications */
     BOOL _textEditingBegun; /* the user changed the text since the field got focus or Return */
     NSString *_focusText;   /* the text when the field got the focus, which Escape puts back */
+    BOOL _sessionOpen;      /* the field is edited (it got the focus and nothing ended the edit yet) */
+    BOOL _endChecked;       /* the delegate agreed to the end of this edit (it is not asked again) */
+    BOOL _valueSent;        /* a cell of a table without views gave its value to the data source in this edit */
+    id _cellObject;        /* the value which a cell with a formatter stands for (-_setCellObjectValue:) */
+    NSInteger _pendingMovement; /* what moves the user on when the edit ends (NSTextMovement), 0: nothing in particular */
 }
 /* Escape in a field whose text the user changed: the old text is back and editing ends (the action is not sent).
    NO when there is nothing to cancel, then Escape goes on to the window. */
@@ -60,6 +65,16 @@
 - (void)_sendFieldAction;
 - (void)_peerFocused;
 - (void)_peerUnfocused;
+/* Return: the edit ends (the end of editing notification, movement Return, also when the text was not changed) unless
+   the delegate keeps it going (NO: nothing else may happen with the key, no action). The action follows. */
+- (BOOL)_endEditingByReturn;
+/* The delegate is asked whether the edit may end (isValidObject, textShouldEndEditing: only when the user changed the
+   text); NO keeps the edit going. Asked once per edit. */
+- (BOOL)_mayEndEditing;
+/* What moves the user on when the edit ends next (NSTextMovement), as the key of a cell says */
+- (void)_setPendingMovement:(NSInteger)movement;
+/* The field is told that the first responder changes away from it (NSWindow) */
+- (void)_firstResponderLost;
 /* Return ended an edit (the action has been sent): in the cell of a table the table has the focus again */
 - (void)_returnPressed;
 /* The table the field is a cell of, nil: none */
@@ -72,6 +87,11 @@
 /* A command of the field editor (insertNewline:, cancelOperation:, insertTab:, insertBacktab:) is offered to the
    delegate, -control:textView:doCommandBySelector: (with an editor object holding the text): YES when it handled it */
 - (BOOL)_delegateDoesCommand:(SEL)command;
+/* A field editor object holding the text of the field, which the delegate is given with its commands and questions */
+- (NSTextView *)_fieldEditorForDelegate;
+/* The text of a field with a formatter which is a cell: what it shows (the formatter's string for the value) and what
+   it starts an edit with (its editing string) */
+- (void)_setCellObjectValue:(id)value;
 /* The text is put back as it was when the field got the focus, and editing ends without telling anyone */
 - (void)_revertEditing;
 @end
@@ -80,8 +100,8 @@
 /* Posts the notification (object: the control, no field editor here) and calls the delegate's method of the same
    name, like AppKit's text controls do */
 - (void)_postTextNotification:(NSString *)name delegateSelector:(SEL)selector;
+- (void)_postTextNotification:(NSString *)name userInfo:(NSDictionary *)userInfo delegateSelector:(SEL)selector;
 - (void)_textChangedByUser;
-- (void)_textEndedEditing;
 @end
 
 /* What the peer of a combo box tells (NSTextField.m) */

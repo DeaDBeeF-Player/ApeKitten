@@ -7,6 +7,7 @@
    peer (backend/_crb_window.h). No toolkit header or type. */
 
 #import "_CRWindow.h"
+#import "_CRControls.h"
 #import "backend/_crb_app.h"
 #import "backend/_crb_popover.h"
 #import <objc/runtime.h>
@@ -1009,6 +1010,11 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
         return NO;
     }
     _responderChosen = YES;
+    /* a field whose text was changed may not give up the focus when its delegate does not agree to the end of the edit */
+    if (_firstResponderView != responder && [_firstResponderView isKindOfClass:[NSTextField class]] &&
+        ![(NSTextField *)_firstResponderView _mayEndEditing]) {
+        return NO;
+    }
     [self _setFirstResponderInternal:responder];
     _changingFirstResponder = YES;
     if (_firstResponderView && [_firstResponderView isKindOfClass:[NSView class]]) {

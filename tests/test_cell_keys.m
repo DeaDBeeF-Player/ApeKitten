@@ -1,0 +1,210 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * Editing the cells of a table with real key presses (GTK): the keys go through the window and the entry which has the
+ * focus, as with a keyboard. What macOS does, measured with key events sent to NSApp:
+ *  - Tab on a table with a selected row edits the first editable cell of the row;
+ *  - Tab and Shift-Tab in a cell end the edit and edit the next and the previous editable cell of the same row; at the
+ *    end of the row they end the edit and the table has the focus (no wrap to the next row);
+ *  - every end of an edit tells the delegate of the table (the table is the control of its cells) with the movement:
+ *    Tab 0x11, Shift-Tab 0x12, Return 0x10, anything else 0; also for a cell which was not changed, for which nothing
+ *    goes to the data source;
+ *  - the delegate may keep an edit which changed the text going (control:textShouldEndEditing:).
+ * Suite "cellkeys" (--suite=cellkeys). The same on Windows: test_win32_cell_editing.m.
+ */
+#import <Cocoa/Cocoa.h>
+#import "gtk_test_helpers.h"
+#import "test_harness.h"
+#include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
+
+static void pump(int iterations) {
+    for (int i = 0; i < iterations; i++) {
+        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
+        g_usleep(1000);
+    }
+}
+
+@interface CKRows : NSObject <NSTableViewDataSource, NSTableViewDelegate>
+@property (nonatomic, strong) NSMutableArray<NSString *> *log;
+@property (nonatomic, strong) NSMutableArray<NSMutableArray<NSString *> *> *cells;
+@property (nonatomic, weak) NSTableView *table;
+@property (nonatomic) BOOL vetoes;
+@end
+@implementation CKRows
+- (instancetype)init {
+    if ((self = [super init])) {
+        _log = [NSMutableArray array];
+        _cells = [NSMutableArray array];
+        for (int r = 0; r < 3; r++) {
+            [_cells addObject:[@[ [NSString stringWithFormat:@"a%d", r], [NSString stringWithFormat:@"b%d", r] ] mutableCopy]];
+        }
+    }
+    return self;
+}
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)t { return 3; }
+- (id)tableView:(NSTableView *)t objectValueForTableColumn:(NSTableColumn *)c row:(NSInteger)r {
+    return self.cells[(NSUInteger)r][[c.identifier isEqualToString:@"a"] ? 0 : 1];
+}
+- (void)tableView:(NSTableView *)t setObjectValue:(id)v forTableColumn:(NSTableColumn *)c row:(NSInteger)r {
+    [self.log addObject:[NSString stringWithFormat:@"set %@", v]];
+    self.cells[(NSUInteger)r][[c.identifier isEqualToString:@"a"] ? 0 : 1] = v;
+}
+- (void)controlTextDidEndEditing:(NSNotification *)n {
+    [self.log addObject:[NSString stringWithFormat:@"end %@ %@", n.object == self.table ? @"table" : @"?",
+                                                   n.userInfo[NSTextMovementUserInfoKey]]];
+}
+- (BOOL)control:(NSControl *)c textShouldEndEditing:(NSTextView *)e {
+    [self.log addObject:@"should"];
+    return !self.vetoes;
+}
+@end
+
+typedef struct {
+    __unsafe_unretained NSWindow *window;
+    __unsafe_unretained NSTableView *table;
+    __unsafe_unretained CKRows *rows;
+} CKFixture;
+
+static NSMutableArray *g_keep;
+
+static CKFixture fixture(void) {
+    [NSApplication sharedApplication];
+    g_keep = [NSMutableArray array];
+    CKRows *rows = [CKRows new];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 240)
+                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 240)];
+    NSTableView *table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 40, 300, 190)];
+    for (NSString *name in @[ @"a", @"b" ]) {
+        NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:name];
+        column.width = 140;
+        column.editable = YES;
+        [table addTableColumn:column];
+    }
+    table.dataSource = rows;
+    table.delegate = rows;
+    rows.table = table;
+    [root addSubview:table];
+    window.contentView = root;
+    [g_keep addObjectsFromArray:@[ window, root, table, rows ]];
+    [window makeKeyAndOrderFront:nil];
+    _cr_gtk_test_window_focus_change([window _gtkWindowWidget], TRUE); /* (no window manager: a synthetic focus) */
+    pump(60);
+    [table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+    [window makeFirstResponder:table];
+    pump(30);
+    CKFixture f = { window, table, rows };
+    return f;
+}
+
+static void press(CKFixture f, guint keyval, guint state) {
+    _cr_gtk_test_window_key([f.window _gtkWindowWidget], keyval, keyval == GDK_KEY_Tab ? 23 : keyval == GDK_KEY_Return ? 36 : 9,
+                            state);
+    pump(40);
+}
+
+static NSTextField *editor(CKFixture f) {
+    NSResponder *r = f.window.firstResponder;
+    return [r isKindOfClass:[NSTextField class]] ? (NSTextField *)r : nil;
+}
+
+/* Return in an entry is its "activate" signal (a binding of the entry, which the test keys of the window do not reach on
+   GTK 4) */
+static void press_return(CKFixture f) {
+    NSTextField *field = editor(f);
+    ASSERT_TRUE(field != nil);
+    g_signal_emit_by_name([field _gtkWidget], "activate");
+    pump(40);
+}
+
+#define ASSERT_CK_LOG(f, expected) ASSERT_STR_EQ([[(f).rows.log componentsJoinedByString:@", "] UTF8String], expected)
+
+static void test_tab_on_the_table_edits_the_selected_row_and_tab_does_not_wrap(void) {
+    CKFixture f = fixture();
+    /* Shift-Tab on the table does not start an edit; Tab does */
+    press(f, GDK_KEY_ISO_Left_Tab, GDK_SHIFT_MASK);
+    ASSERT_EQ(f.table.editedRow, -1);
+    press(f, GDK_KEY_Tab, 0);
+    ASSERT_EQ(f.table.editedRow, 1);
+    ASSERT_EQ(f.table.editedColumn, 0);
+    ASSERT_TRUE(editor(f) != nil);
+    /* Tab: the next cell of the row; again: the end of the row, the table has the focus and the row does not change */
+    press(f, GDK_KEY_Tab, 0);
+    ASSERT_EQ(f.table.editedRow, 1);
+    ASSERT_EQ(f.table.editedColumn, 1);
+    press(f, GDK_KEY_Tab, 0);
+    ASSERT_EQ(f.table.editedRow, -1);
+    ASSERT_TRUE(f.window.firstResponder == f.table);
+    ASSERT_EQ(f.table.selectedRow, 1);
+    ASSERT_CK_LOG(f, "end table 17, end table 17");
+    /* Shift-Tab goes back, and stops at the first cell too */
+    [f.rows.log removeAllObjects];
+    [f.table editColumn:1 row:1 withEvent:nil select:YES];
+    pump(30);
+    press(f, GDK_KEY_ISO_Left_Tab, GDK_SHIFT_MASK);
+    ASSERT_EQ(f.table.editedColumn, 0);
+    press(f, GDK_KEY_ISO_Left_Tab, GDK_SHIFT_MASK);
+    ASSERT_EQ(f.table.editedRow, -1);
+    ASSERT_TRUE(f.window.firstResponder == f.table);
+    ASSERT_EQ(f.table.selectedRow, 1);
+    ASSERT_CK_LOG(f, "end table 18, end table 18");
+    [f.window orderOut:nil];
+}
+
+static void test_return_and_escape_in_a_cell_with_the_keyboard(void) {
+    CKFixture f = fixture();
+    [f.table editColumn:0 row:1 withEvent:nil select:YES];
+    pump(30);
+    press_return(f);
+    ASSERT_CK_LOG(f, "end table 16"); /* not changed: nothing set, the end is told all the same */
+    ASSERT_TRUE(f.window.firstResponder == f.table);
+    [f.rows.log removeAllObjects];
+    [f.table editColumn:0 row:1 withEvent:nil select:YES];
+    pump(30);
+    _cr_gtk_editable_set_text([editor(f) _gtkWidget], "typed");
+    pump(10);
+    press_return(f);
+    ASSERT_CK_LOG(f, "should, end table 16, set typed");
+    /* Escape: no end, no value */
+    [f.rows.log removeAllObjects];
+    [f.table editColumn:0 row:1 withEvent:nil select:YES];
+    pump(30);
+    _cr_gtk_editable_set_text([editor(f) _gtkWidget], "thrown away");
+    pump(10);
+    press(f, GDK_KEY_Escape, 0);
+    ASSERT_CK_LOG(f, "");
+    ASSERT_EQ(f.table.editedRow, -1);
+    [f.window orderOut:nil];
+}
+
+static void test_the_delegate_keeps_a_changed_edit_going_with_tab_and_return(void) {
+    CKFixture f = fixture();
+    [f.table editColumn:0 row:1 withEvent:nil select:YES];
+    pump(30);
+    f.rows.vetoes = YES;
+    _cr_gtk_editable_set_text([editor(f) _gtkWidget], "typed");
+    pump(10);
+    press(f, GDK_KEY_Tab, 0);
+    press_return(f);
+    ASSERT_EQ(f.table.editedRow, 1);
+    ASSERT_EQ(f.table.editedColumn, 0);
+    ASSERT_TRUE(editor(f) != nil);
+    ASSERT_CK_LOG(f, "should, should");
+    f.rows.vetoes = NO;
+    [f.rows.log removeAllObjects];
+    press_return(f);
+    ASSERT_CK_LOG(f, "should, end table 16, set typed");
+    ASSERT_EQ(f.table.editedRow, -1);
+    [f.window orderOut:nil];
+}
+
+void run_cell_keys_tests(void) {
+    RUN_TEST(test_tab_on_the_table_edits_the_selected_row_and_tab_does_not_wrap);
+    RUN_TEST(test_return_and_escape_in_a_cell_with_the_keyboard);
+    RUN_TEST(test_the_delegate_keeps_a_changed_edit_going_with_tab_and_return);
+}

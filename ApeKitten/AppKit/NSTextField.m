@@ -20,6 +20,7 @@
 NSString *const NSControlTextDidBeginEditingNotification = @"NSControlTextDidBeginEditingNotification";
 NSString *const NSControlTextDidChangeNotification = @"NSControlTextDidChangeNotification";
 NSString *const NSControlTextDidEndEditingNotification = @"NSControlTextDidEndEditingNotification";
+NSString *const NSTextMovementUserInfoKey = @"NSTextMovement";
 
 BOOL _CRIsEditAction(SEL action) {
     static const char *const names[] = { "cut:", "copy:", "paste:", "selectAll:", "delete:", "undo:", "redo:" };
@@ -182,7 +183,44 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
 /* the field became the first responder (a subclass may record keys from now on) */
 - (void)_peerFocused {
     if (!_textEditingBegun) _focusText = [self stringValue];
+    [self _beginSession];
     if (!self.window) [self becomeFirstResponder];
+}
+
+/* An edit starts with the focus. A cell with a formatter starts with the formatter's editing string for its value. */
+- (void)_beginSession {
+    if (_sessionOpen) return;
+    _sessionOpen = YES;
+    _endChecked = NO;
+    _valueSent = NO;
+    _pendingMovement = 0;
+    NSFormatter *formatter = self.formatter;
+    if (formatter && !_isLabel && !_textEditingBegun && [self _cellTable] && _cellObject) {
+        NSString *editing = [formatter editingStringForObjectValue:_cellObject];
+        if (editing && ![editing isEqualToString:[self stringValue]]) {
+            [self setStringValue:editing];
+            [self _selectAllIfFocused];
+        }
+        _focusText = [self stringValue];
+    }
+}
+
+- (void)_selectAllIfFocused {
+    if (_peer && self.window.firstResponder == self && [self respondsToSelector:@selector(selectAll:)]) {
+        [(id)self selectAll:nil];
+    }
+}
+
+- (void)_setCellObjectValue:(id)value {
+    _cellObject = value;
+    NSFormatter *formatter = self.formatter;
+    if (!formatter) return;
+    NSString *shown = [formatter stringForObjectValue:value];
+    if (shown && ![shown isEqualToString:[self stringValue]]) [self setStringValue:shown];
+}
+
+- (void)_setPendingMovement:(NSInteger)movement {
+    _pendingMovement = movement;
 }
 
 /* The table the field is a cell of (the field is in a row view of it), nil: none */
@@ -214,6 +252,7 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
         _cellFocused = NO;
         [self _updateEntryLook];
     }
+    if (ok && !_isLabel && _editable && [self _cellTable]) [self _beginSession];
     return ok;
 }
 
@@ -223,6 +262,8 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
         _cellFocused = NO;
         [self _updateEntryLook];
     }
+    /* (the edit of a cell which was not changed ends here: the toolkit's own loss of the focus may be the window's) */
+    if (ok) [self _endEditingForLostFocus:YES];
     return ok;
 }
 
@@ -262,9 +303,7 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
 
 /* losing the keyboard focus ends editing; in a cell of a table the action goes out when the text changed */
 - (void)_peerUnfocused {
-    BOOL changed = _textEditingBegun && _focusText && ![[self stringValue] isEqualToString:_focusText];
-    [self _textEndedEditing];
-    if (changed && !_isLabel && [self _cellTable]) [self _sendFieldAction];
+    [self _endEditingForLostFocus:NO];
     /* The field is text again: no selected text (its toolkit would show it without the focus). In AppKit the selection
        is the field editor's, which only a field that is the first responder has: a field which is not editable (but
        selectable) and one whose editing ended show none. Not when the window is left (the focus returns with it,
@@ -285,21 +324,89 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     if (!self.window) [self resignFirstResponder];
 }
 
+/* The edit of a field ends because the focus went. A cell of a table is edited in a session which ends with the end of
+   editing notification and the action also when the text is not changed (measured on macOS); another field tells of it
+   only when the user changed the text, and the action is not sent. The session of a cell ends when the first responder
+   changes (the toolkit's loss of the focus may come with the window being left, which does not end an edit). */
+- (void)_endEditingForLostFocus:(BOOL)responderChanged {
+    BOOL cell = !_isLabel && [self _cellTable] != nil;
+    BOOL session = cell && _sessionOpen && responderChanged && self.window != nil;
+    BOOL changed = _textEditingBegun && _focusText && ![[self stringValue] isEqualToString:_focusText];
+    if (!_textEditingBegun && !session) return;
+    if (_textEditingBegun) [self _mayEndEditing]; /* (the focus is gone already: an answer of NO cannot keep it) */
+    [self _endSession];
+    if (session || (changed && cell)) [self _sendFieldAction];
+}
+
+- (void)_firstResponderLost {
+    [self _endEditingForLostFocus:YES];
+}
+
+/* The end of an edit: the notification with the movement, the edit is over */
+- (void)_endSession {
+    NSInteger movement = _pendingMovement;
+    _textEditingBegun = NO;
+    _sessionOpen = NO;
+    _endChecked = NO;
+    _pendingMovement = 0;
+    _focusText = [self stringValue];
+    [self _postTextNotification:NSControlTextDidEndEditingNotification
+                       userInfo:@{ NSTextMovementUserInfoKey : @(movement) }
+               delegateSelector:@selector(controlTextDidEndEditing:)];
+    /* a cell with a formatter shows what the formatter makes of its value again (the table has the new value) */
+    if (_cellObject && self.formatter && [self _cellTable]) [self _setCellObjectValue:_cellObject];
+}
+
+- (BOOL)_endEditingByReturn {
+    if (!_isLabel && ![self _mayEndEditing]) return NO;
+    _pendingMovement = NSTextMovementReturn;
+    [self _endSession];
+    return YES;
+}
+
+/* Before an edit which changed the text ends, the delegate is asked about the value and the editor: either may say no */
+- (BOOL)_mayEndEditing {
+    if (_endChecked || !_textEditingBegun || _isLabel) return YES;
+    id delegate = self.delegate;
+    NSTextView *editor = [self _fieldEditorForDelegate];
+    id object = [self stringValue];
+    NSFormatter *formatter = self.formatter;
+    if (formatter && [self _cellTable]) {
+        id parsed = nil;
+        NSString *error = nil;
+        if (![formatter getObjectValue:&parsed forString:[self stringValue] errorDescription:&error]) return NO;
+        object = parsed;
+    }
+    if ([delegate respondsToSelector:@selector(control:isValidObject:)] && ![delegate control:self isValidObject:object]) {
+        return NO;
+    }
+    if ([delegate respondsToSelector:@selector(control:textShouldEndEditing:)] &&
+        ![delegate control:self textShouldEndEditing:editor]) {
+        return NO;
+    }
+    _endChecked = YES;
+    return YES;
+}
+
 - (void)_returnPressed {
     NSTableView *table = [self _cellTable];
     /* the table has the focus again (as AppKit's does after Return ends the edit of a cell) */
     if (table && self.window.firstResponder == self) [self.window makeFirstResponder:table];
 }
 
-- (BOOL)_delegateDoesCommand:(SEL)command {
-    id<NSTextFieldDelegate> delegate = self.delegate;
-    if (![delegate respondsToSelector:@selector(control:textView:doCommandBySelector:)]) return NO;
-    /* the field editor the delegate is given: one for all fields, holding the text of the field (AppKit's is the
-       window's, the one text view all its fields are edited in) */
+/* the field editor the delegate is given: one for all fields, holding the text of the field (AppKit's is the window's,
+   the one text view all its fields are edited in) */
+- (NSTextView *)_fieldEditorForDelegate {
     static NSTextView *editor;
     if (!editor) editor = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 100, 20)];
     editor.string = [self stringValue];
-    return [delegate control:self textView:editor doCommandBySelector:command];
+    return editor;
+}
+
+- (BOOL)_delegateDoesCommand:(SEL)command {
+    id<NSTextFieldDelegate> delegate = self.delegate;
+    if (![delegate respondsToSelector:@selector(control:textView:doCommandBySelector:)]) return NO;
+    return [delegate control:self textView:[self _fieldEditorForDelegate] doCommandBySelector:command];
 }
 
 - (BOOL)_tableCellKey:(NSInteger)kind {
@@ -315,6 +422,10 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
 - (void)_revertEditing {
     if (_textEditingBegun && _focusText) [self setStringValue:_focusText];
     _textEditingBegun = NO; /* AppKit tells of no end of an edit which was cancelled */
+    _sessionOpen = NO;
+    _endChecked = NO;
+    _pendingMovement = 0;
+    if (_cellObject && self.formatter && [self _cellTable]) [self _setCellObjectValue:_cellObject];
 }
 
 - (void)dealloc {
@@ -593,7 +704,11 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
 }
 
 - (void)_postTextNotification:(NSString *)name delegateSelector:(SEL)selector {
-    NSNotification *note = [NSNotification notificationWithName:name object:self];
+    [self _postTextNotification:name userInfo:nil delegateSelector:selector];
+}
+
+- (void)_postTextNotification:(NSString *)name userInfo:(NSDictionary *)userInfo delegateSelector:(SEL)selector {
+    NSNotification *note = [NSNotification notificationWithName:name object:self userInfo:userInfo];
     id delegate = self.delegate;
     if (delegate && [delegate respondsToSelector:selector]) {
         IMP imp = class_getMethodImplementation(object_getClass(delegate), selector);
@@ -605,6 +720,7 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
 /* The first edit begins editing (NSControlTextDidBeginEditing), each edit changes the text */
 - (void)_textChangedByUser {
     if (_settingText || _isLabel) return;
+    _endChecked = NO; /* the text is another: the delegate has to agree to the end of the edit again */
     if (!_textEditingBegun) {
         _textEditingBegun = YES;
         [self _postTextNotification:NSControlTextDidBeginEditingNotification
@@ -621,15 +737,6 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     [self _postTextNotification:NSControlTextDidEndEditingNotification
                delegateSelector:@selector(controlTextDidEndEditing:)];
     return YES;
-}
-
-/* Return and losing the focus end editing, when the user changed the text */
-- (void)_textEndedEditing {
-    if (!_textEditingBegun) return;
-    _textEditingBegun = NO;
-    _focusText = [self stringValue];
-    [self _postTextNotification:NSControlTextDidEndEditingNotification
-               delegateSelector:@selector(controlTextDidEndEditing:)];
 }
 
 - (int)_staticTextWidth {

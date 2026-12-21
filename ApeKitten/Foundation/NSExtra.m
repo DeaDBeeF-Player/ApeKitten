@@ -424,6 +424,11 @@ NSRunLoopMode const NSRunLoopCommonModes = @"NSRunLoopCommonModes";
     return obj ? [obj description] : @"";
 }
 
+/* what a field starts an edit with; as in Foundation, the text shown unless a formatter has another */
+- (NSString *)editingStringForObjectValue:(id)obj {
+    return [self stringForObjectValue:obj];
+}
+
 - (BOOL)getObjectValue:(id *)obj forString:(NSString *)string errorDescription:(NSString **)error {
     (void)error;
     if (obj) *obj = string;

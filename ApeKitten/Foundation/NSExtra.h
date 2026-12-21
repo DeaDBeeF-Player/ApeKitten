@@ -103,6 +103,7 @@ extern NSRunLoopMode const NSRunLoopCommonModes NS_SWIFT_NAME(common);
 NS_SWIFT_NAME(Formatter)
 @interface NSFormatter : NSObject
 - (nullable NSString *)stringForObjectValue:(nullable id)obj;
+- (nullable NSString *)editingStringForObjectValue:(id)obj;
 - (BOOL)getObjectValue:(id _Nullable * _Nullable)obj forString:(NSString *)string errorDescription:(NSString * _Nullable * _Nullable)error;
 @end
 

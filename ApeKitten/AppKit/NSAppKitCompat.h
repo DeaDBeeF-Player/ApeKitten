@@ -432,6 +432,34 @@ extern NSString *const NSViewBoundsDidChangeNotification NS_SWIFT_NAME(NSView.bo
 extern NSString *const NSControlTextDidBeginEditingNotification NS_SWIFT_NAME(NSControl.textDidBeginEditingNotification);
 extern NSString *const NSControlTextDidChangeNotification NS_SWIFT_NAME(NSControl.textDidChangeNotification);
 extern NSString *const NSControlTextDidEndEditingNotification NS_SWIFT_NAME(NSControl.textDidEndEditingNotification);
+/* The key of the userInfo of the end of editing notification: what moved the user on (an NSNumber of an NSTextMovement) */
+extern NSString *const NSTextMovementUserInfoKey;
+
+/* How an edit of a text ended: the number under NSTextMovementUserInfoKey (0 for what is none of the others, as losing
+   the focus) */
+typedef NS_ENUM(NSInteger, NSTextMovement) {
+    NSTextMovementReturn = 0x10,
+    NSTextMovementTab = 0x11,
+    NSTextMovementBacktab = 0x12,
+    NSTextMovementLeft = 0x13,
+    NSTextMovementRight = 0x14,
+    NSTextMovementUp = 0x15,
+    NSTextMovementDown = 0x16,
+    NSTextMovementCancel = 0x17,
+    NSTextMovementOther = 0
+};
+enum {
+    NSIllegalTextMovement = 0,
+    NSReturnTextMovement = 0x10,
+    NSTabTextMovement = 0x11,
+    NSBacktabTextMovement = 0x12,
+    NSLeftTextMovement = 0x13,
+    NSRightTextMovement = 0x14,
+    NSUpTextMovement = 0x15,
+    NSDownTextMovement = 0x16,
+    NSCancelTextMovement = 0x17,
+    NSOtherTextMovement = 0
+};
 
 /* --- Delegate Protocols --- */
 
@@ -457,6 +485,11 @@ extern NSString *const NSControlTextDidEndEditingNotification NS_SWIFT_NAME(NSCo
 /* A command of the field editor (Return: insertNewline:, Escape: cancelOperation:, Tab: insertTab:, Shift-Tab:
    insertBacktab:) is offered here first; YES: handled, the field does nothing more with it */
 - (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)commandSelector;
+/* Asked, in this order, when the user changed the text and something ends the edit (Return, Tab, another field, ...):
+   the value the text stands for, then the editor. NO from either keeps the edit going. Not asked for an edit which
+   changed nothing. */
+- (BOOL)control:(NSControl *)control isValidObject:(id)obj;
+- (BOOL)control:(NSControl *)control textShouldEndEditing:(NSTextView *)fieldEditor;
 @end
 
 @protocol NSSearchFieldDelegate <NSTextFieldDelegate>

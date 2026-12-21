@@ -88,6 +88,11 @@ static void pump(void) {
 }
 
 - (void)controlTextDidEndEditing:(NSNotification *)note {
+    /* (in a table without views the table is the control of its cells, as in AppKit) */
+    if (note.object == table) {
+        [log addObject:[NSString stringWithFormat:@"end table %@", note.userInfo[NSTextMovementUserInfoKey]]];
+        return;
+    }
     [log addObject:[NSString stringWithFormat:@"end %@", [note.object stringValue]]];
 }
 
@@ -286,8 +291,8 @@ static void test_cell_edit_start_and_return(void) {
     [f.table editColumn:0 row:0 withEvent:nil select:YES];
     pump();
     ASSERT_TRUE(editing(f, 0, 0));
-    ASSERT_EQ(f.table.editedRow, 0);
-    ASSERT_EQ(f.table.editedColumn, 0);
+    ASSERT_EQ(f.table.editedRow, -1); /* (as on macOS, a table with views does not know the cell which is edited) */
+    ASSERT_EQ(f.table.editedColumn, -1);
     int from, to;
     selection_of(editor(f)->hwnd, &from, &to);
     ASSERT_EQ(from, 0);
@@ -302,7 +307,7 @@ static void test_cell_edit_start_and_return(void) {
     [f.table editColumn:0 row:0 withEvent:nil select:YES];
     pump();
     edit_key(f, VK_RETURN);
-    ASSERT_LOG(f, "action new");
+    ASSERT_LOG(f, "end new, action new"); /* (the end of editing too, macOS) */
     [f.window close];
 }
 
@@ -464,15 +469,16 @@ static void test_cell_edit_click_sequence(void) {
     click_cell(f, 1, 2, NO);
     wait_double_click();
     ASSERT_TRUE(editing(f, 1, 2));
-    ASSERT_EQ(f.table.editedRow, 2);
-    ASSERT_EQ(f.table.editedColumn, 1);
-    ASSERT_LOG(f, ""); /* no action for a cell which was only entered */
+    ASSERT_EQ(f.table.editedRow, -1); /* (a table with views does not know it) */
+    ASSERT_LOG(f, ""); /* nothing is told of a cell which was only entered */
     /* a click on another row ends the edit and selects that row, without editing it */
     click_cell(f, 0, 0, NO);
     wait_double_click();
     ASSERT_TRUE(!editor(f));
     ASSERT_EQ(f.table.editedRow, -1);
     ASSERT_EQ(f.table.selectedRow, 0);
+    ASSERT_LOG(f, "end b2, action b2"); /* (the end of an edit which changed nothing is told too, with the action) */
+    [f.owner->log removeAllObjects];
     /* a cell which cannot be edited is not edited by a click on the selected row, a double click activates the row */
     click_cell(f, 2, 0, NO);
     wait_double_click();
@@ -549,8 +555,8 @@ static void test_cell_edit_kept_in_another_window(void) {
                                                     backing:NSBackingStoreBuffered defer:NO];
     [other makeKeyAndOrderFront:nil];
     pump();
-    ASSERT_LOG(f, "begin");
-    ASSERT_EQ(f.table.editedRow, 0);
+    ASSERT_LOG(f, "begin"); /* (the edit goes on: not ended, not an unchanged one either) */
+    ASSERT_TRUE(editing(f, 0, 0));
     [other close];
     [f.window makeKeyAndOrderFront:nil];
     pump();
@@ -569,12 +575,13 @@ static void test_cell_edit_set_object_value(void) {
     pump();
     ASSERT_TRUE(editor(f) != nil);
     edit_key(f, VK_RETURN);
-    ASSERT_LOG(f, ""); /* an unchanged value is not set */
+    ASSERT_LOG(f, "end table 16"); /* an unchanged value is not set (the end of editing is told: macOS) */
+    [f.owner->log removeAllObjects];
     [f.table editColumn:1 row:1 withEvent:nil select:YES];
     pump();
     type(f, L"v");
     edit_key(f, VK_RETURN);
-    ASSERT_LOG(f, "set v 1 1");
+    ASSERT_LOG(f, "begin, end table 16, set v 1 1");
     ASSERT_TRUE(f.window.firstResponder == f.table);
     [f.window close];
 }
@@ -586,8 +593,106 @@ static void test_cell_edit_reload(void) {
     type(f, L"kept");
     [f.table reloadData];
     pump();
-    ASSERT_LOG(f, "set kept 2 0"); /* committed before the rows go */
+    ASSERT_LOG(f, "begin, end table 0, set kept 2 0"); /* committed before the rows go */
     ASSERT_TRUE(!editor(f));
+    [f.window close];
+}
+
+/* Tab on a table with a selected row edits the first editable cell of the row; Shift-Tab does not (as macOS) */
+static void test_cell_edit_tab_on_the_table_starts_editing(void) {
+    for (int viewBased = 0; viewBased < 2; viewBased++) {
+        Fixture f = make(viewBased);
+        [f.table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+        [f.window makeFirstResponder:f.table];
+        pump();
+        hold_shift(YES);
+        key(f.hwnd, VK_TAB);
+        hold_shift(NO);
+        ASSERT_TRUE(!editor(f));
+        key(f.hwnd, VK_TAB);
+        ASSERT_TRUE(editing(f, 0, 1));
+        ASSERT_LOG(f, "");
+        [f.window close];
+    }
+}
+
+/* What the program hears of a cell without views: the table is the control, the movement says what ended the edit,
+   an unchanged cell tells too, and nothing goes to the data source for it (measured on macOS) */
+static void test_cell_edit_movement_of_the_end_of_editing(void) {
+    Fixture f = make(NO);
+    [f.table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+    [f.table editColumn:0 row:0 withEvent:nil select:YES];
+    pump();
+    ASSERT_EQ(f.table.editedRow, 0);
+    ASSERT_EQ(f.table.editedColumn, 0);
+    edit_key(f, VK_TAB);
+    ASSERT_TRUE(editing(f, 1, 0));
+    ASSERT_EQ(f.table.editedColumn, 1);
+    hold_shift(YES);
+    edit_key(f, VK_TAB);
+    hold_shift(NO);
+    ASSERT_TRUE(editing(f, 0, 0));
+    edit_key(f, VK_RETURN);
+    ASSERT_TRUE(!editor(f));
+    ASSERT_EQ(f.table.editedRow, -1);
+    ASSERT_LOG(f, "end table 17, end table 18, end table 16");
+    [f.owner->log removeAllObjects];
+    /* a cell of the last editable column: Tab ends it and the table has the focus, not the next row */
+    [f.table editColumn:1 row:2 withEvent:nil select:YES];
+    pump();
+    edit_key(f, VK_TAB);
+    ASSERT_TRUE(!editor(f) && f.window.firstResponder == f.table);
+    ASSERT_EQ(f.table.selectedRow, 0);
+    ASSERT_EQ(f.table.editedRow, -1);
+    ASSERT_LOG(f, "end table 17");
+    /* the focus going elsewhere: no movement */
+    [f.owner->log removeAllObjects];
+    [f.table editColumn:0 row:1 withEvent:nil select:YES];
+    pump();
+    [f.window makeFirstResponder:nil];
+    pump();
+    ASSERT_LOG(f, "end table 0");
+    [f.window close];
+}
+
+/* The delegate may keep an edit which changed the text going, with Tab, Return and a change of the first responder;
+   it is asked about the value, then about the editor (control:isValidObject:, control:textShouldEndEditing:) */
+static BOOL g_veto;
+@interface CRVetoOwner : CRCellOwner
+@end
+@implementation CRVetoOwner
+- (BOOL)control:(NSControl *)control isValidObject:(id)object {
+    [log addObject:[NSString stringWithFormat:@"valid %@", object]];
+    return YES;
+}
+- (BOOL)control:(NSControl *)control textShouldEndEditing:(NSTextView *)editor {
+    [log addObject:@"should"];
+    return !g_veto;
+}
+@end
+
+static void test_cell_edit_delegate_keeps_the_edit_going(void) {
+    Fixture f = make_owned(NO, [CRVetoOwner class]);
+    [f.table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+    [f.table editColumn:0 row:0 withEvent:nil select:YES];
+    pump();
+    edit_key(f, VK_TAB); /* not changed: not asked */
+    ASSERT_TRUE(editing(f, 1, 0));
+    ASSERT_LOG(f, "end table 17");
+    [f.owner->log removeAllObjects];
+    g_veto = YES;
+    type(f, L"x");
+    edit_key(f, VK_TAB);
+    ASSERT_TRUE(editing(f, 1, 0));
+    edit_key(f, VK_RETURN);
+    ASSERT_TRUE(editing(f, 1, 0));
+    ASSERT_TRUE(![f.window makeFirstResponder:f.table]);
+    ASSERT_LOG(f, "begin, valid x, should, valid x, should, valid x, should");
+    g_veto = NO;
+    [f.owner->log removeAllObjects];
+    edit_key(f, VK_RETURN);
+    ASSERT_TRUE(!editor(f));
+    ASSERT_LOG(f, "valid x, should, end table 16, set x 0 1");
     [f.window close];
 }
 
@@ -710,6 +815,9 @@ void run_win32_cell_editing_tests(void) {
     RUN_TEST(test_cell_edit_kept_in_another_window);
     RUN_TEST(test_cell_edit_set_object_value);
     RUN_TEST(test_cell_edit_reload);
+    RUN_TEST(test_cell_edit_tab_on_the_table_starts_editing);
+    RUN_TEST(test_cell_edit_movement_of_the_end_of_editing);
+    RUN_TEST(test_cell_edit_delegate_keeps_the_edit_going);
     RUN_TEST(test_field_focus_selects);
     RUN_TEST(test_field_line_is_centred);
     RUN_TEST(test_popover_fits_its_field);

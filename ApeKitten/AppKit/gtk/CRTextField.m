@@ -27,8 +27,8 @@ static void _cr_entry_command_cb(GtkEntry *entry, gpointer user_data) {
 
 /* Return ends editing before the action is sent, as in AppKit */
 static void _cr_entry_end_editing_cb(GtkEntry *entry, gpointer user_data) {
-    (void)entry;
-    [(__bridge NSTextField *)user_data _textEndedEditing];
+    /* the delegate may keep the edit going: then Return does nothing else (no action, no default button) */
+    if (![(__bridge NSTextField *)user_data _endEditingByReturn]) g_signal_stop_emission_by_name(entry, "activate");
 }
 
 static void _cr_entry_activate_cb(GtkEntry *entry, gpointer user_data) {
