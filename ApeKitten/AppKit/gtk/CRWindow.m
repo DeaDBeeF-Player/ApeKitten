@@ -226,6 +226,22 @@ BOOL _crb_window_screen_origin(CRWindowPeer peer, CRViewPeer content, NSPoint *o
     return YES;
 }
 
+/* The size a window which is not shown yet will have: what the program asked for, or the room its content needs if
+   that is more (the layout of the program's views can need more than it asked for) */
+static void _cr_window_expected_size(GtkWidget *window, int *width, int *height) {
+    if (gtk_widget_get_mapped(window)) {
+        *width = _cr_gtk_width(window);
+        *height = _cr_gtk_height(window);
+        return;
+    }
+    int w = 0, h = 0;
+    _cr_gtk_measure(window, GTK_ORIENTATION_HORIZONTAL, -1, NULL, &w);
+    if (w < *width) w = *width;
+    _cr_gtk_measure(window, GTK_ORIENTATION_VERTICAL, w, NULL, &h);
+    *width = w;
+    if (h > *height) *height = h;
+}
+
 /* Puts the top left of the window at x, y (Y down); a window which is not mapped yet takes the place when it is */
 static void _cr_window_place(_CRGtkWindow *s, int x, int y, int height) {
     GtkWidget *window = s->window;
@@ -245,11 +261,7 @@ void _crb_window_center(CRWindowPeer peer, int width, int height) {
     _CRGtkWindow *s = _cr_peer(peer);
     GtkWidget *window = s->window;
     if (!window) return;
-    BOOL mapped = gtk_widget_get_mapped(window) ? YES : NO;
-    if (mapped) {
-        width = _cr_gtk_width(window);
-        height = _cr_gtk_height(window);
-    }
+    _cr_window_expected_size(window, &width, &height);
     GdkRectangle area;
     if (!_cr_gtk_widget_monitor(window, &area, NULL)) return;
 #if CR_GTK == 3
@@ -334,10 +346,7 @@ void _crb_window_center_over(CRWindowPeer peer, CRWindowPeer other, int width, i
         _crb_window_center(peer, width, height);
         return;
     }
-    if (gtk_widget_get_mapped(s->window)) {
-        width = _cr_gtk_width(s->window);
-        height = _cr_gtk_height(s->window);
-    }
+    _cr_window_expected_size(s->window, &width, &height);
     int ow = _cr_gtk_width(o->window), oh = _cr_gtk_height(o->window);
     GdkRectangle area;
     if (!_cr_gtk_widget_monitor(o->window, &area, NULL)) {
