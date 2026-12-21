@@ -109,7 +109,8 @@ SHOTS_DIR ?= $(BUILD_DIR)
 # Shared tests which read pixels through Cairo's calls get the stand-in of tests/win32
 $(BUILD_DIR)/test_image_drawing.o $(BUILD_DIR)/test_affine_transform.o: OBJCFLAGS += -Itests/win32
 
-DLLS := libdispatch.dll libBlocksRuntime.dll libz-1.dll libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll
+# Only what the program and libapekitten.dll import (checked with objdump -p); no C++ runtime (libstdc++, libgcc_s)
+DLLS := libdispatch.dll libBlocksRuntime.dll libz-1.dll libwinpthread-1.dll
 BIN_DLLS := $(addprefix $(BIN_DIR)/,$(DLLS))
 
 .PHONY: all test dll samples hello-alert sine-wave image-loader kitchen-sink clean
