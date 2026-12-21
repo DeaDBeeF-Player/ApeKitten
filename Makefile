@@ -239,6 +239,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_attributed_string.o \
 	$(BUILD_DIR)/test_pdficon.o \
 	$(BUILD_DIR)/test_pdficon_cg.o \
+	$(BUILD_DIR)/test_pdficon_stroke.o \
 	$(BUILD_DIR)/test_nsimage_pdf.o \
 	$(BUILD_DIR)/test_blocks.o \
 	$(BUILD_DIR)/test_sigterm.o \
@@ -800,6 +801,9 @@ $(BUILD_DIR)/test_affine_transform.o: tests/test_affine_transform.m tests/test_h
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_bitmap_context.o: tests/test_bitmap_context.m tests/test_harness.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_pdficon_stroke.o: tests/test_pdficon_stroke.m tests/test_harness.h ApeKitten/PDF/pdficon_cg.h ApeKitten/PDF/pdficon.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_menu_titles.o: tests/test_menu_titles.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h | $(BUILD_DIR)

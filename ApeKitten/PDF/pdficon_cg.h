@@ -11,8 +11,10 @@
  * rectangle exactly: x and y are scaled separately (sx = dest.width / width, sy = dest.height / height), so the
  * aspect ratio is not preserved, like -[NSImage drawInRect:]. The page is drawn upright: in a context whose y axis
  * points down (CGContextIsFlipped) the page is flipped (y' = dest.y + (height - y) * sy), in one whose y axis points
- * up it is not. Line widths, dash lengths and phases are scaled by the average of sx and sy, so a stroke keeps its
- * proportion to the geometry for uniform scaling. A stroke of width 0 is drawn one user unit wide.
+ * up it is not. A stroke is scaled like the geometry, as CoreGraphics does it: the pen is stretched by the same
+ * non-uniform scale (an elliptical pen: a line of width w is w * sx wide across x and w * sy across y), and dash
+ * lengths and phases are in the stretched space too. For uniform scaling this is the plain scale. A stroke of width 0
+ * is drawn one user unit wide, and does not stretch.
  *
  * Clips: each path is clipped by the intersection of its clip chain (the clip and its parents, oldest first); the
  * clip state is kept from path to path while the clip index stays the same. A clip without segments clips

@@ -24,7 +24,8 @@
  *
  * Paths: the CTM is already applied to all points. line_width, miter_limit and dash lengths are scaled by
  * sqrt(|det(CTM)|), the geometric mean of the scale factors, which is exact for uniform scaling; a non-uniform
- * scale of a stroke is approximated by this mean (the pen stays round in the replay).
+ * CTM inside the PDF is approximated by this mean (the pen stays round). The replay (pdficon_cg.h) stretches the
+ * pen when the whole page is drawn into a rectangle of a different aspect.
  *
  * Clips: a W or W* operator adds an entry to icon->clips: its own outline (segments in page space) and the rule,
  * with `parent` = the clip index which was active before it (-1 for none). A path (and a clip) is clipped by the

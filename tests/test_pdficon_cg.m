@@ -771,8 +771,8 @@ static int have_pdftocairo(void) {
 }
 
 /* Our template bitmap (black, alpha) against `pdftocairo -png -transp -scale-to-x N -scale-to-y M`: the mean
-   absolute difference of the alpha channels in 0..255. M keeps the aspect of the page: with unequal scales we stroke
-   with their average, pdftocairo stretches the pen. Returns -1 if it could not be made. */
+   absolute difference of the alpha channels in 0..255. M keeps the aspect of the page (the stretched pen of a different
+   aspect is covered by the suite pdfstroke). Returns -1 if it could not be made. */
 static double compare_icon(const char *name, int size, const char *tmpdir, CGImageRef *ours_out,
                            cairo_surface_t **theirs_out) {
     pdficon_t *ic = load_icon(name);

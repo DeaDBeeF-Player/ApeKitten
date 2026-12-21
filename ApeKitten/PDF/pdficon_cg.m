@@ -103,6 +103,8 @@ void pdficon_cg_draw(CGContextRef ctx, const pdficon_t *icon, CGRect dest, const
                 CGContextSetRGBFillColor(ctx, p->fill_rgba[0], p->fill_rgba[1], p->fill_rgba[2], p->fill_rgba[3]);
             }
         }
+        double pen_scale = scale;   /* the scale of line widths and dashes */
+        double stretch = 1.0;       /* the y scale of the context while the path is painted */
         if (p->stroke) {
             if (tint) {
                 CGContextSetRGBStrokeColor(ctx, opts->tint_rgba[0], opts->tint_rgba[1], opts->tint_rgba[2],
@@ -111,7 +113,16 @@ void pdficon_cg_draw(CGContextRef ctx, const pdficon_t *icon, CGRect dest, const
                 CGContextSetRGBStrokeColor(ctx, p->stroke_rgba[0], p->stroke_rgba[1], p->stroke_rgba[2],
                                            p->stroke_rgba[3]);
             }
-            double lw = p->line_width * scale;
+            /* A stroke under a non-uniform scale: the pen is stretched with the geometry, as CoreGraphics does (an
+               elliptical pen: the line is line_width * sx wide across x and line_width * sy across y). The path is
+               built in a space where both scales are sx, and the context is stretched by sy / sx in y while it is
+               stroked. A hairline (width 0) stays one unit wide: it has no shape to stretch. */
+            double k = m.sy / m.sx;
+            if (p->line_width > 0 && fabs(k - 1.0) > 1e-9) {
+                pen_scale = m.sx;
+                stretch = k;
+            }
+            double lw = p->line_width * pen_scale;
             CGContextSetLineWidth(ctx, lw > 0 ? lw : 1.0);
             CGContextSetLineCap(ctx, p->cap == PDFICON_CAP_ROUND ? kCGLineCapRound
                                      : p->cap == PDFICON_CAP_SQUARE ? kCGLineCapSquare : kCGLineCapButt);
@@ -121,15 +132,23 @@ void pdficon_cg_draw(CGContextRef ctx, const pdficon_t *icon, CGRect dest, const
             if (p->ndash > 0) {
                 CGFloat dash[PDFICON_MAX_DASH];
                 uint8_t n = p->ndash > PDFICON_MAX_DASH ? PDFICON_MAX_DASH : p->ndash;
-                for (uint8_t k = 0; k < n; k++) dash[k] = p->dash[k] * scale;
-                CGContextSetLineDash(ctx, p->dash_phase * scale, dash, n);
+                for (uint8_t d = 0; d < n; d++) dash[d] = p->dash[d] * pen_scale;
+                CGContextSetLineDash(ctx, p->dash_phase * pen_scale, dash, n);
             } else {
                 CGContextSetLineDash(ctx, 0, NULL, 0);
             }
         }
 
+        Map pm = m;
+        if (stretch != 1.0) {
+            /* the state is restored after the path: the stretch and the line attributes belong to this path only */
+            CGContextSaveGState(ctx);
+            CGContextScaleCTM(ctx, 1, stretch);
+            pm.sy = m.sx;
+            pm.oy = m.oy / stretch;
+        }
         CGContextBeginPath(ctx);
-        add_segments(ctx, icon, p->first_seg, p->nsegs, &m);
+        add_segments(ctx, icon, p->first_seg, p->nsegs, &pm);
         CGPathDrawingMode mode;
         if (p->fill && p->stroke) {
             mode = p->even_odd ? kCGPathEOFillStroke : kCGPathFillStroke;
@@ -139,6 +158,7 @@ void pdficon_cg_draw(CGContextRef ctx, const pdficon_t *icon, CGRect dest, const
             mode = kCGPathStroke;
         }
         CGContextDrawPath(ctx, mode);
+        if (stretch != 1.0) CGContextRestoreGState(ctx);
     }
     if (clip_saved) CGContextRestoreGState(ctx);
     CGContextRestoreGState(ctx);
