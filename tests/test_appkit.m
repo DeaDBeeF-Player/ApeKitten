@@ -992,6 +992,7 @@ static void test_view_events_and_dnd(void) {
 
     [view unregisterDraggedTypes];
     ASSERT_EQ(view.registeredDraggedTypes.count, 0);
+    [window orderOut:nil];
 }
 
 @interface NSView (CRTestDndPoint)
@@ -1347,7 +1348,7 @@ static void test_grid_first_baseline_alignment(void) {
     ASSERT_TRUE(gtkLabel != NULL && gtkEntry != NULL);
     /* window y of the first text baseline; controls centre their text in extra height */
     ASSERT_DOUBLE_EQ(_cr_gtk_test_first_baseline_y(gtkLabel), _cr_gtk_test_first_baseline_y(gtkEntry), 1.0);
-    /* left open: closing the last window would end the test program */
+    [window orderOut:nil]; /* (not close: closing the last window would end the test program) */
 }
 
 /* The width of "Wxyz Wxyz" as the widget's own text (a label, the text of an entry, the label of a button) draws it */
@@ -1806,6 +1807,7 @@ static void test_sheet_ends_with_its_return_code(void) {
     ASSERT_EQ(code, NSModalResponseStop);
     ASSERT_TRUE(!sheet.isVisible);
     ASSERT_TRUE(!parent.isVisible);
+    [other orderOut:nil];
 }
 
 @interface TestSheetCancelTarget : NSObject
@@ -3972,7 +3974,11 @@ static void test_button_type_change_keeps_the_button_in_place(void) {
     above.frame = NSMakeRect(100, 40, 80, 40);
     [content addSubview:above];
     [window makeKeyAndOrderFront:nil];
-    PUMP_UNTIL(widget_laid_out([button _gtkWidget]) && widget_laid_out([above _gtkWidget]));
+    PUMP_UNTIL(({
+        int firstWidth = 0, firstHeight = 0;
+        _cr_gtk_test_size([button _gtkWidget], &firstWidth, &firstHeight);
+        firstWidth >= 100 && firstHeight >= 30 && widget_laid_out([above _gtkWidget]); /* (the size the frame asks for) */
+    }));
     [window makeFirstResponder:button];
     int index = _cr_gtk_test_child_index([button _gtkWidget]);
     int width, height, newWidth, newHeight; /* with the padding, which a check box has none of */
@@ -3980,8 +3986,12 @@ static void test_button_type_change_keeps_the_button_in_place(void) {
     NSRect viewFrame = button.frame;
 
     [button setButtonType:NSButtonTypeSwitch];
-    PUMP_UNTIL(_cr_gtk_test_is_check([button _gtkWidget]) && widget_laid_out([button _gtkWidget]) &&
-               gtk_widget_get_parent([button _gtkWidget]) == [content _gtkWidget]);
+    PUMP_UNTIL(({
+        int nowWidth = 0, nowHeight = 0;
+        _cr_gtk_test_size([button _gtkWidget], &nowWidth, &nowHeight);
+        _cr_gtk_test_is_check([button _gtkWidget]) && gtk_widget_get_parent([button _gtkWidget]) == [content _gtkWidget] &&
+            nowWidth == width && nowHeight == height;
+    }));
     GtkWidget *widget = [button _gtkWidget];
     ASSERT_TRUE(gtk_widget_get_parent(widget) == [content _gtkWidget]);
     ASSERT_EQ(_cr_gtk_test_child_index(widget), index);
