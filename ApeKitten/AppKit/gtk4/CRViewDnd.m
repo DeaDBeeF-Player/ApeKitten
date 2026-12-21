@@ -199,11 +199,11 @@ static gboolean _cr_drop_drop_cb(GtkDropTarget *target, const GValue *value, dou
         id<NSDraggingDestination> dest = (id<NSDraggingDestination>)view;
         id<NSDraggingInfo> sender = (id<NSDraggingInfo>)info;
         /* the sequence of AppKit: prepare, perform, conclude (the first and the last are optional) */
-        if ([view respondsToSelector:@selector(prepareForDragOperation:)] && ![dest prepareForDragOperation:sender]) {
-            return FALSE;
-        }
-        BOOL ok = [dest performDragOperation:sender];
+        BOOL ok = ![view respondsToSelector:@selector(prepareForDragOperation:)] || [dest prepareForDragOperation:sender];
+        ok = ok && [dest performDragOperation:sender];
         if (ok && [view respondsToSelector:@selector(concludeDragOperation:)]) [dest concludeDragOperation:sender];
+        /* the drag is over for the destination, whatever came of it */
+        if ([view respondsToSelector:@selector(draggingEnded:)]) [dest draggingEnded:sender];
         return ok ? TRUE : FALSE;
     }
     return FALSE;

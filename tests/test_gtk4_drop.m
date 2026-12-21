@@ -54,6 +54,10 @@
     (void)sender;
     [_calls addObject:@"conclude"];
 }
+- (void)draggingEnded:(id<NSDraggingInfo>)sender {
+    (void)sender;
+    [_calls addObject:@"ended"];
+}
 @end
 
 /* The strings of the two arrays are the same, in the same order */
@@ -100,7 +104,7 @@ static void test_gtk4_external_file_drop_gives_all_the_files(void) {
 
     const char *paths[] = { "/tmp/apekitten drop/one.mp3", "/tmp/apekitten-two.flac", "/tmp/three.wav" };
     ASSERT_TRUE(drop_files(view, paths, 3));
-    NSArray *expected = @[ @"prepare", @"perform", @"conclude" ];
+    NSArray *expected = @[ @"prepare", @"perform", @"conclude", @"ended" ];
     ASSERT_TRUE(same_strings(view.calls, expected));
     NSArray *want = @[ @"/tmp/apekitten drop/one.mp3", @"/tmp/apekitten-two.flac", @"/tmp/three.wav" ];
     ASSERT_TRUE(same_strings(view.pathsSeen, want));
@@ -140,7 +144,7 @@ static void test_gtk4_drop_stops_when_prepare_says_no(void) {
     [view registerForDraggedTypes:@[ NSFilenamesPboardType ]];
     const char *paths[] = { "/tmp/a.mp3" };
     ASSERT_TRUE(!drop_files(view, paths, 1));
-    ASSERT_TRUE(same_strings(view.calls, @[ @"prepare" ]));
+    ASSERT_TRUE(same_strings(view.calls, (@[ @"prepare", @"ended" ])));
 #endif
 }
 
@@ -160,7 +164,7 @@ static void test_gtk4_text_drop_puts_the_string_on_the_pasteboard(void) {
     g_value_unset(&value);
     ASSERT_TRUE(handled);
     ASSERT_STR_EQ([view.stringSeen UTF8String], "dropped text");
-    ASSERT_TRUE(same_strings(view.calls, (@[ @"prepare", @"perform", @"conclude" ])));
+    ASSERT_TRUE(same_strings(view.calls, (@[ @"prepare", @"perform", @"conclude", @"ended" ])));
 #endif
 }
 

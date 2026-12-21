@@ -81,7 +81,7 @@ static NSString *const kFirstURI = @"file:///tmp/ob%20one.mp3";
 /* A view of the application which takes the drag as the playlist does: the playlist data on the pasteboard, a move
    (a copy when Option is held), and what it saw in the drop */
 @interface OBDest : NSView
-@property (nonatomic, assign) int entered, updated, performed;
+@property (nonatomic, assign) int entered, updated, performed, ended;
 @property (nonatomic, assign) NSDragOperation lastMask;
 @property (nonatomic, copy) NSString *playlistData;
 @end
@@ -99,6 +99,7 @@ static NSString *const kFirstURI = @"file:///tmp/ob%20one.mp3";
     _playlistData = d ? [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] : nil;
     return YES;
 }
+- (void)draggingEnded:(id<NSDraggingInfo>)sender { (void)sender; _ended++; }
 @end
 
 static NSArray<NSString *> *expected_uris(void) {
@@ -335,6 +336,7 @@ static void test_drop_in_the_application_is_still_a_move(void) {
     ASSERT_EQ(s.target.motions, 0);
     ob_drop(s);
     ASSERT_EQ(s.dest.performed, 1);
+    ASSERT_EQ(s.dest.ended, 1); /* draggingEnded: follows the drop, as on Windows */
     ASSERT_TRUE((s.dest.lastMask & NSDragOperationMove) != 0);
     ASSERT_TRUE(s.dest.lastMask != NSDragOperationCopy);
     ASSERT_STR_EQ([s.dest.playlistData UTF8String], "playlist-items");

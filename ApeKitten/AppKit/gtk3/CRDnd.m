@@ -402,6 +402,8 @@ static void _cr_dnd_data_received_cb(GtkWidget *widget, GdkDragContext *ctx, gin
         if (ok && [view respondsToSelector:@selector(concludeDragOperation:)]) {
             [dest concludeDragOperation:sender];
         }
+        /* the drag is over for the destination, whatever came of it */
+        if ([view respondsToSelector:@selector(draggingEnded:)]) [dest draggingEnded:sender];
     }
     if (site->internal && g_dragSource) {
         g_dragSource->internalOp = !ok ? NSDragOperationNone :

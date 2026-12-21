@@ -18,6 +18,7 @@ extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 #else
 #import "gtk_test_helpers.h"
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
+#include "render_view.h"
 #endif
 
 static void pump(void) {
@@ -665,7 +666,45 @@ static void test_text_in_tab_page(void) {
     [window close];
 }
 
+#ifndef _WIN32
+/* CR_TEST_SHOTS (a folder): tabstext.png, a tab view with a page of text in two fonts and colours, is written there */
+static void test_picture_of_a_tab_with_text(void) {
+    const char *folder = getenv("CR_TEST_SHOTS");
+    if (!folder) SKIP_TEST("CR_TEST_SHOTS is not set");
+    [NSApplication sharedApplication];
+    NSWindow *window = new_window(420, 260);
+    NSTabView *tabs = [[NSTabView alloc] initWithFrame:NSMakeRect(0, 0, 420, 260)];
+    NSTabViewItem *a = tab_item(@"Info"), *b = tab_item(@"Lyrics");
+    NSScrollView *scroll = [NSTextView scrollableTextView];
+    scroll.borderType = NSBezelBorder;
+    scroll.frame = NSMakeRect(10, 10, 380, 190);
+    NSTextView *view = scroll.documentView;
+    view.editable = NO;
+    [b.view addSubview:scroll];
+    [tabs addTabViewItem:a];
+    [tabs addTabViewItem:b];
+    [window.contentView addSubview:tabs];
+    [window makeKeyAndOrderFront:nil];
+    [tabs selectTabViewItem:b];
+    view.textStorage.attributedString = attributed(@"", attributes_of(12, NO, NSColor.blackColor));
+    [view.textStorage appendAttributedString:attributed(@"Heading in bold red\n", attributes_of(18, YES, NSColor.redColor))];
+    [view.textStorage appendAttributedString:attributed(@"Plain text in the font of the view,\n", attributes_of(12, NO, NSColor.blackColor))];
+    [view.textStorage appendAttributedString:attributed(@"then blue text and \u00e9\u00e8 accents.\n", attributes_of(14, NO, NSColor.blueColor))];
+    pump();
+    CRRender r = render_view(window.contentView);
+    ASSERT_TRUE(r.pixels != NULL);
+    cairo_surface_t *s = cairo_image_surface_create_for_data((unsigned char *)r.pixels, CAIRO_FORMAT_RGB24, r.width, r.height, r.width * 4);
+    cairo_surface_write_to_png(s, [[NSString stringWithFormat:@"%s/tabstext.png", folder] UTF8String]);
+    cairo_surface_destroy(s);
+    render_free(r);
+    [window close];
+}
+#endif
+
 void run_tabs_text_tests(void) {
+#ifndef _WIN32
+    RUN_TEST(test_picture_of_a_tab_with_text);
+#endif
     RUN_TEST(test_tab_delegate_and_selection);
     RUN_TEST(test_tab_pages_and_geometry);
     RUN_TEST(test_tab_item_at_point);
