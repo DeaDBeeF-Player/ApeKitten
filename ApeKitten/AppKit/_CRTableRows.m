@@ -28,6 +28,10 @@
 #define CR_TABLE_SPARE_ROWS 4
 #define CR_TABLE_SIDEBAR_INSET 10.0
 #define CR_TABLE_SIDEBAR_RADIUS 8.0
+/* The line between two selected rows of a source list (see -_selectionSeparatorStartInPill:row:) */
+#define CR_TABLE_SEPARATOR_START_INSET 36.0
+#define CR_TABLE_SEPARATOR_END_INSET 6.0
+#define CR_TABLE_SEPARATOR_ALPHA 0.1
 /* The views kept for reuse, of each identifier, and rows */
 #define CR_TABLE_QUEUE_LIMIT 120
 
@@ -635,6 +639,22 @@ static NSString *_cr_cell_value_string(id val) {
 
 /* --- Drawing --- */
 
+/* Where the line between two selected rows starts: at the text of the row's cell when there is one, else a fixed
+   distance from the left end of the block (measured in AppKit: 36 pt, a line 1 pt tall at the bottom of the upper row,
+   ending 6 pt before the right end, black or white at 10 % depending on the appearance) */
+- (CGFloat)_selectionSeparatorStartInPill:(NSRect)pill row:(NSInteger)row {
+    CGFloat start = pill.origin.x + CR_TABLE_SEPARATOR_START_INSET;
+    NSView *cell = [self viewAtColumn:0 row:row makeIfNecessary:NO];
+    if ([cell isKindOfClass:[NSTableCellView class]]) {
+        NSTextField *field = ((NSTableCellView *)cell).textField;
+        if (field && field.superview) {
+            CGFloat x = [self convertRect:field.bounds fromView:field].origin.x;
+            if (x > pill.origin.x + CR_TABLE_SIDEBAR_RADIUS) start = x;
+        }
+    }
+    return start;
+}
+
 - (void)drawRect:(NSRect)dirtyRect {
     NSColor *background = self.backgroundColor;
     if (!background) background = [self _isSourceList] ? [NSColor windowBackgroundColor] : [NSColor controlBackgroundColor];
@@ -662,8 +682,25 @@ static NSString *_cr_cell_value_string(id val) {
             [(emphasized ? [NSColor selectedContentBackgroundColor] : [NSColor unemphasizedSelectedContentBackgroundColor]) setFill];
             if (sourceList) {
                 NSRect pill = NSInsetRect(rowRect, CR_TABLE_SIDEBAR_INSET, 0);
+                /* A run of adjacent selected rows is one block: only its outer corners are round, and the rows are
+                   told apart by a thin line (a single row stays a pill) */
+                BOOL joinsAbove = row > 0 && [self _modelRowSelected:row - 1];
+                BOOL joinsBelow = row + 1 < count && [self _modelRowSelected:row + 1];
                 [[NSBezierPath bezierPathWithRoundedRect:pill xRadius:CR_TABLE_SIDEBAR_RADIUS
                                                  yRadius:CR_TABLE_SIDEBAR_RADIUS] fill];
+                if (joinsAbove) {
+                    NSRectFill(NSMakeRect(pill.origin.x, pill.origin.y, pill.size.width, CR_TABLE_SIDEBAR_RADIUS));
+                }
+                if (joinsBelow) {
+                    NSRectFill(NSMakeRect(pill.origin.x, NSMaxY(pill) - CR_TABLE_SIDEBAR_RADIUS, pill.size.width,
+                                          CR_TABLE_SIDEBAR_RADIUS));
+                    CGFloat start = [self _selectionSeparatorStartInPill:pill row:row];
+                    CGFloat end = NSMaxX(pill) - CR_TABLE_SEPARATOR_END_INSET;
+                    if (end > start) {
+                        [[[NSColor labelColor] colorWithAlphaComponent:CR_TABLE_SEPARATOR_ALPHA] setFill];
+                        NSRectFill(NSMakeRect(start, NSMaxY(rowRect) - 1.0, end - start, 1.0));
+                    }
+                }
             } else {
                 NSRectFill(rowRect);
             }
