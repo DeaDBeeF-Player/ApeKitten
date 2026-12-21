@@ -1,0 +1,988 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * The shared layout of attributed strings (suite "textlayout"; --suite=textlayout, part of the Windows test program
+ * too): AppKit/_CRTextLayout.m, which breaks an NSAttributedString into lines of runs over the primitives of
+ * backend/_crb_text.h, and the drawing of NSAttributedString and NSString which uses it. The relations are asserted,
+ * not the metrics of one font (the fonts differ between the backends): lines fit the width, the number of lines
+ * grows as the width shrinks, a truncated line ends with an ellipsis and fits, runs are in order, an emoji is never
+ * split. The drawing is checked on pixels: a bitmap context for the layout, and the rendering of a view
+ * (tests/render_view.h) for the drawing of attributed strings.
+ */
+#import <Cocoa/Cocoa.h>
+#import "test_harness.h"
+#import "../ApeKitten/AppKit/_CRTextLayout.h"
+#include "render_view.h"
+#include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#import "win32/test_png.h"
+extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+#endif
+
+static NSString *const kLong = @"The quick brown fox jumps over the lazy dog and keeps running far away";
+
+static NSDictionary *plain_attributes(CGFloat size) {
+    return @{ NSFontAttributeName : [NSFont systemFontOfSize:size], NSForegroundColorAttributeName : [NSColor blackColor] };
+}
+
+static NSMutableAttributedString *string_of(NSString *text) {
+    return [[NSMutableAttributedString alloc] initWithString:text attributes:plain_attributes(14)];
+}
+
+static _CRTextLayout *layout_of(NSAttributedString *s, CGFloat width, NSUInteger mode, NSUInteger maxLines) {
+    return [[_CRTextLayout alloc] initWithAttributedString:s width:width lineBreakMode:mode maxLines:maxLines];
+}
+
+static NSString *line_text(_CRTextLayoutLine *line) {
+    NSMutableString *text = [NSMutableString string];
+    for (_CRTextLayoutRun *run in line.runs) [text appendString:run.text];
+    return text;
+}
+
+/* The text of the runs which are not an ellipsis */
+static NSString *line_shown(_CRTextLayoutLine *line) {
+    NSMutableString *text = [NSMutableString string];
+    for (_CRTextLayoutRun *run in line.runs) if (!run.isEllipsis) [text appendString:run.text];
+    return text;
+}
+
+static NSString *without_spaces(NSString *s) {
+    return [s stringByReplacingOccurrencesOfString:@" " withString:@""];
+}
+
+static NSAttributedString *with_paragraph(NSString *text, void (^configure)(NSMutableParagraphStyle *)) {
+    NSMutableAttributedString *s = string_of(text);
+    NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
+    configure(style);
+    [s addAttribute:NSParagraphStyleAttributeName value:style range:NSMakeRange(0, s.length)];
+    return s;
+}
+
+static const CGFloat kEps = 0.01;
+
+#define ASSERT_NSEQ(a, b) ASSERT_TRUE([(a) isEqualToString:(b)])
+
+/* --- Lines --- */
+
+static void test_textlayout_empty_string(void) {
+    _CRTextLayout *l = layout_of(string_of(@""), 100, NSLineBreakByWordWrapping, 0);
+    ASSERT_EQ(l.lines.count, 1);
+    ASSERT_EQ(l.lines[0].runs.count, 0);
+    ASSERT_DOUBLE_EQ(l.lines[0].width, 0, kEps);
+    ASSERT_TRUE(l.size.height > 4);
+    ASSERT_DOUBLE_EQ(l.size.width, 0, kEps);
+    /* and drawing it does nothing */
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    uint32_t pixels[16 * 16] = { 0 };
+    CGContextRef cg = CGBitmapContextCreate(pixels, 16, 16, 8, 64, space, (uint32_t)kCGImageAlphaNoneSkipFirst);
+    CGColorSpaceRelease(space);
+    [l drawAtPoint:NSMakePoint(0, 0) inContext:cg];
+    CGContextRelease(cg);
+}
+
+static void test_textlayout_only_newlines(void) {
+    _CRTextLayout *l = layout_of(string_of(@"\n\n\n"), 0, NSLineBreakByWordWrapping, 0);
+    ASSERT_EQ(l.lines.count, 3);
+    for (_CRTextLayoutLine *line in l.lines) {
+        ASSERT_EQ(line.runs.count, 0);
+        ASSERT_DOUBLE_EQ(line.height, l.lines[0].height, kEps);
+    }
+    ASSERT_DOUBLE_EQ(l.lines[1].top, l.lines[0].height, kEps);
+    ASSERT_DOUBLE_EQ(l.size.height, 3 * l.lines[0].height, kEps);
+    /* \r\n is one terminator, and a text with a final terminator has no empty line behind it */
+    ASSERT_EQ(layout_of(string_of(@"a\r\nb\r\n"), 0, NSLineBreakByWordWrapping, 0).lines.count, 2);
+    ASSERT_EQ(layout_of(string_of(@"a\u2028b\u2029c"), 0, NSLineBreakByWordWrapping, 0).lines.count, 3);
+}
+
+static void test_textlayout_unbounded_is_one_line(void) {
+    _CRTextLayout *l = layout_of(string_of(kLong), 0, NSLineBreakByWordWrapping, 0);
+    ASSERT_EQ(l.lines.count, 1);
+    ASSERT_TRUE(l.lines[0].width > 100);
+    ASSERT_NSEQ(line_text(l.lines[0]), kLong);
+    ASSERT_DOUBLE_EQ(l.size.width, l.lines[0].width, kEps);
+    ASSERT_TRUE(l.lines[0].baseline > 0 && l.lines[0].baseline <= l.lines[0].height + kEps);
+    ASSERT_TRUE(NSEqualRanges(l.lines[0].range, NSMakeRange(0, kLong.length)));
+}
+
+static void test_textlayout_wrapped_lines_fit(void) {
+    NSMutableAttributedString *s = string_of(kLong);
+    CGFloat widths[] = { 300, 200, 150, 100, 85 };
+    for (size_t i = 0; i < sizeof(widths) / sizeof(widths[0]); i++) {
+        _CRTextLayout *l = layout_of(s, widths[i], NSLineBreakByWordWrapping, 0);
+        ASSERT_TRUE(l.lines.count >= 1);
+        NSMutableString *all = [NSMutableString string];
+        for (NSUInteger k = 0; k < l.lines.count; k++) {
+            _CRTextLayoutLine *line = l.lines[k];
+            ASSERT_TRUE(line.width <= widths[i] + kEps);
+            ASSERT_TRUE(!line.truncated);
+            [all appendString:line_text(line)];
+            if (k + 1 < l.lines.count) {
+                /* a break between words: the next line starts a word, the text before it ends in a space */
+                NSUInteger end = NSMaxRange(line.range);
+                ASSERT_TRUE(end < kLong.length && [kLong characterAtIndex:end] == ' ');
+            }
+        }
+        ASSERT_NSEQ(without_spaces(all), without_spaces(kLong));
+        ASSERT_TRUE(l.size.width <= widths[i] + kEps);
+    }
+}
+
+static void test_textlayout_line_count_grows_as_width_shrinks(void) {
+    NSMutableAttributedString *s = string_of(kLong);
+    NSUInteger last = 0;
+    CGFloat widths[] = { 2000, 400, 250, 180, 120, 90, 60, 40 };
+    for (size_t i = 0; i < sizeof(widths) / sizeof(widths[0]); i++) {
+        NSUInteger count = layout_of(s, widths[i], NSLineBreakByWordWrapping, 0).lines.count;
+        ASSERT_TRUE(count >= last);
+        last = count;
+    }
+    ASSERT_EQ(layout_of(s, 2000, NSLineBreakByWordWrapping, 0).lines.count, 1);
+    ASSERT_TRUE(last > 3);
+    /* and the height with it */
+    ASSERT_TRUE(layout_of(s, 90, NSLineBreakByWordWrapping, 0).size.height >
+                layout_of(s, 400, NSLineBreakByWordWrapping, 0).size.height);
+}
+
+static void test_textlayout_long_word_is_broken_between_characters(void) {
+    NSString *word = @"Supercalifragilisticexpialidocious";
+    _CRTextLayout *l = layout_of(string_of(word), 60, NSLineBreakByWordWrapping, 0);
+    ASSERT_TRUE(l.lines.count > 1);
+    NSMutableString *all = [NSMutableString string];
+    for (_CRTextLayoutLine *line in l.lines) {
+        ASSERT_TRUE(line.width <= 60 + kEps);
+        ASSERT_TRUE(line.range.length >= 1);
+        [all appendString:line_text(line)];
+    }
+    ASSERT_NSEQ(all, word);
+}
+
+static void test_textlayout_character_wrapping_breaks_inside_words(void) {
+    NSString *text = @"abcdefghij klmnopqrst uvwxyz";
+    _CRTextLayout *words = layout_of(string_of(text), 90, NSLineBreakByWordWrapping, 0);
+    _CRTextLayout *chars = layout_of(string_of(text), 90, NSLineBreakByCharWrapping, 0);
+    ASSERT_TRUE(chars.lines.count >= 2);
+    for (_CRTextLayoutLine *line in chars.lines) ASSERT_TRUE(line.width <= 90 + kEps);
+    /* characters fill the lines up, so there are no more lines than with words */
+    ASSERT_TRUE(chars.lines.count <= words.lines.count);
+    NSMutableString *all = [NSMutableString string];
+    for (_CRTextLayoutLine *line in chars.lines) [all appendString:line_text(line)];
+    ASSERT_NSEQ(without_spaces(all), without_spaces(text));
+}
+
+static void test_textlayout_hyphen_is_a_break_point(void) {
+    NSString *text = @"well-known-state-of-the-art-technology-here";
+    _CRTextLayout *l = layout_of(string_of(text), 110, NSLineBreakByWordWrapping, 0);
+    ASSERT_TRUE(l.lines.count >= 2);
+    for (NSUInteger k = 0; k + 1 < l.lines.count; k++) {
+        NSUInteger end = NSMaxRange(l.lines[k].range);
+        ASSERT_TRUE(end >= 1 && [text characterAtIndex:end - 1] == '-');
+    }
+}
+
+static void test_textlayout_runs_are_in_order(void) {
+    NSMutableAttributedString *s = string_of(kLong);
+    [s addAttribute:NSForegroundColorAttributeName value:[NSColor redColor] range:NSMakeRange(10, 15)];
+    [s addAttribute:NSFontAttributeName value:[NSFont boldSystemFontOfSize:18] range:NSMakeRange(30, 12)];
+    _CRTextLayout *l = layout_of(s, 160, NSLineBreakByWordWrapping, 0);
+    NSUInteger position = 0;
+    for (_CRTextLayoutLine *line in l.lines) {
+        CGFloat x = 0;
+        for (_CRTextLayoutRun *run in line.runs) {
+            ASSERT_TRUE(!run.isEllipsis);
+            ASSERT_TRUE(run.range.location >= position);
+            position = NSMaxRange(run.range);
+            ASSERT_DOUBLE_EQ(run.x, x, kEps);
+            x += run.width;
+            ASSERT_NSEQ(run.text, [kLong substringWithRange:run.range]);
+        }
+        ASSERT_DOUBLE_EQ(line.width, x, kEps);
+    }
+    /* the lines are one under the other */
+    for (NSUInteger k = 1; k < l.lines.count; k++) {
+        ASSERT_DOUBLE_EQ(l.lines[k].top, l.lines[k - 1].top + l.lines[k - 1].height, kEps);
+        ASSERT_TRUE(l.lines[k].baseline > l.lines[k - 1].baseline);
+    }
+}
+
+static void test_textlayout_runs_of_a_line_add_up(void) {
+    NSMutableAttributedString *s = string_of(@"Hello world");
+    [s addAttribute:NSForegroundColorAttributeName value:[NSColor redColor] range:NSMakeRange(6, 5)];
+    [s addAttribute:NSFontAttributeName value:[NSFont boldSystemFontOfSize:14] range:NSMakeRange(6, 5)];
+    _CRTextLayout *l = layout_of(s, 0, NSLineBreakByWordWrapping, 0);
+    ASSERT_EQ(l.lines.count, 1);
+    ASSERT_EQ(l.lines[0].runs.count, 2);
+    _CRTextLayoutRun *a = l.lines[0].runs[0], *b = l.lines[0].runs[1];
+    ASSERT_NSEQ(a.text, @"Hello ");
+    ASSERT_NSEQ(b.text, @"world");
+    ASSERT_TRUE(!a.bold && b.bold);
+    ASSERT_DOUBLE_EQ(b.x, a.width, kEps);
+    ASSERT_DOUBLE_EQ(l.lines[0].width, a.width + b.width, kEps);
+    ASSERT_TRUE(NSEqualRanges(a.range, NSMakeRange(0, 6)) && NSEqualRanges(b.range, NSMakeRange(6, 5)));
+    /* the spaces are measured with the run */
+    NSSize hello = [[[NSAttributedString alloc] initWithString:@"Hello " attributes:plain_attributes(14)] size];
+    ASSERT_TRUE(a.width >= hello.width - 1.0 && a.width <= hello.width + 1.0);
+}
+
+static void test_textlayout_a_wrap_may_fall_inside_a_run_of_two_fonts(void) {
+    NSMutableAttributedString *s = string_of(kLong);
+    [s addAttribute:NSFontAttributeName value:[NSFont boldSystemFontOfSize:14] range:NSMakeRange(4, 30)];
+    _CRTextLayout *l = layout_of(s, 140, NSLineBreakByWordWrapping, 0);
+    ASSERT_TRUE(l.lines.count >= 3);
+    for (_CRTextLayoutLine *line in l.lines) ASSERT_TRUE(line.width <= 140 + kEps);
+}
+
+/* --- Truncation --- */
+
+static void test_textlayout_truncating_tail(void) {
+    NSMutableAttributedString *s = string_of(kLong);
+    [s addAttribute:NSForegroundColorAttributeName value:[NSColor redColor] range:NSMakeRange(20, 20)];
+    _CRTextLayout *l = layout_of(s, 140, NSLineBreakByTruncatingTail, 0);
+    ASSERT_EQ(l.lines.count, 1);
+    _CRTextLayoutLine *line = l.lines[0];
+    ASSERT_TRUE(line.truncated);
+    ASSERT_TRUE(line.width <= 140 + kEps);
+    _CRTextLayoutRun *last = line.runs.lastObject;
+    ASSERT_TRUE(last.isEllipsis);
+    ASSERT_NSEQ(last.text, @"\u2026");
+    ASSERT_TRUE([kLong hasPrefix:line_shown(line)]);
+    ASSERT_TRUE(line_shown(line).length > 5);
+    ASSERT_TRUE(line_shown(line).length < kLong.length);
+    /* a text which fits is not truncated */
+    ASSERT_TRUE(!layout_of(s, 2000, NSLineBreakByTruncatingTail, 0).lines[0].truncated);
+    /* a narrower width shows less */
+    NSUInteger narrower = line_shown(layout_of(s, 80, NSLineBreakByTruncatingTail, 0).lines[0]).length;
+    ASSERT_TRUE(narrower < line_shown(line).length);
+}
+
+static void test_textlayout_truncating_head_and_middle(void) {
+    NSMutableAttributedString *s = string_of(kLong);
+    [s addAttribute:NSForegroundColorAttributeName value:[NSColor blueColor] range:NSMakeRange(40, 20)];
+    _CRTextLayout *head = layout_of(s, 140, NSLineBreakByTruncatingHead, 0);
+    ASSERT_EQ(head.lines.count, 1);
+    ASSERT_TRUE(head.lines[0].truncated && head.lines[0].width <= 140 + kEps);
+    ASSERT_TRUE(head.lines[0].runs.firstObject.isEllipsis);
+    ASSERT_TRUE([kLong hasSuffix:line_shown(head.lines[0])]);
+    ASSERT_TRUE(line_shown(head.lines[0]).length > 5);
+
+    _CRTextLayout *middle = layout_of(s, 140, NSLineBreakByTruncatingMiddle, 0);
+    ASSERT_EQ(middle.lines.count, 1);
+    _CRTextLayoutLine *line = middle.lines[0];
+    ASSERT_TRUE(line.truncated && line.width <= 140 + kEps);
+    NSInteger ellipsis = -1;
+    for (NSUInteger k = 0; k < line.runs.count; k++) if (line.runs[k].isEllipsis) ellipsis = (NSInteger)k;
+    ASSERT_TRUE(ellipsis > 0 && ellipsis < (NSInteger)line.runs.count - 1);
+    NSMutableString *left = [NSMutableString string], *right = [NSMutableString string];
+    for (NSUInteger k = 0; k < line.runs.count; k++) {
+        if ((NSInteger)k < ellipsis) [left appendString:line.runs[k].text];
+        if ((NSInteger)k > ellipsis) [right appendString:line.runs[k].text];
+    }
+    ASSERT_TRUE([kLong hasPrefix:left] && [kLong hasSuffix:right]);
+    ASSERT_TRUE(left.length > 2 && right.length > 2);
+}
+
+static void test_textlayout_ellipsis_has_the_font_of_the_last_visible_run(void) {
+    NSMutableAttributedString *s = string_of(@"aaaaaa");
+    NSMutableAttributedString *big = [[NSMutableAttributedString alloc]
+        initWithString:@"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            attributes:@{ NSFontAttributeName : [NSFont boldSystemFontOfSize:22],
+                          NSForegroundColorAttributeName : [NSColor redColor] }];
+    [s appendAttributedString:big];
+    _CRTextLayout *l = layout_of(s, 150, NSLineBreakByTruncatingTail, 0);
+    _CRTextLayoutLine *line = l.lines[0];
+    ASSERT_TRUE(line.truncated && line.width <= 150 + kEps);
+    _CRTextLayoutRun *ellipsis = line.runs.lastObject;
+    _CRTextLayoutRun *before = line.runs[line.runs.count - 2];
+    ASSERT_TRUE(ellipsis.isEllipsis);
+    ASSERT_DOUBLE_EQ(ellipsis.fontSize, before.fontSize, kEps);
+    ASSERT_EQ(ellipsis.bold, before.bold);
+    ASSERT_NSEQ(ellipsis.fontFamily, before.fontFamily);
+    ASSERT_TRUE(before.fontSize > 20);  /* some of the big text is visible */
+}
+
+static void test_textlayout_clipping_does_not_shorten(void) {
+    _CRTextLayout *l = layout_of(string_of(kLong), 50, NSLineBreakByClipping, 0);
+    ASSERT_EQ(l.lines.count, 1);
+    ASSERT_TRUE(!l.lines[0].truncated);
+    ASSERT_TRUE(l.lines[0].width > 50);
+    ASSERT_NSEQ(line_text(l.lines[0]), kLong);
+}
+
+static void test_textlayout_truncation_per_paragraph(void) {
+    NSString *text = [NSString stringWithFormat:@"%@\nshort\n%@", kLong, kLong];
+    _CRTextLayout *l = layout_of(string_of(text), 120, NSLineBreakByTruncatingTail, 0);
+    ASSERT_EQ(l.lines.count, 3);
+    ASSERT_TRUE(l.lines[0].truncated && !l.lines[1].truncated && l.lines[2].truncated);
+    ASSERT_NSEQ(line_text(l.lines[1]), @"short");
+}
+
+static void test_textlayout_max_lines(void) {
+    NSMutableAttributedString *s = string_of(kLong);
+    _CRTextLayout *all = layout_of(s, 100, NSLineBreakByWordWrapping, 0);
+    ASSERT_TRUE(all.lines.count > 3);
+    _CRTextLayout *two = layout_of(s, 100, NSLineBreakByWordWrapping, 2);
+    ASSERT_EQ(two.lines.count, 2);
+    ASSERT_TRUE(!two.lines[0].truncated);
+    ASSERT_TRUE(two.lines[1].truncated);
+    ASSERT_TRUE(two.lines[1].runs.lastObject.isEllipsis);
+    ASSERT_TRUE(two.lines[1].width <= 100 + kEps);
+    ASSERT_DOUBLE_EQ(two.lines[0].width, all.lines[0].width, kEps);
+    /* a text which fits in the lines is not marked */
+    NSString *shortText = @"one two three";
+    _CRTextLayout *fits = layout_of(string_of(shortText), 60, NSLineBreakByWordWrapping, 5);
+    ASSERT_TRUE(fits.lines.count <= 5);
+    for (_CRTextLayoutLine *line in fits.lines) ASSERT_TRUE(!line.truncated);
+    ASSERT_EQ(layout_of(s, 100, NSLineBreakByWordWrapping, 1).lines.count, 1);
+}
+
+/* --- Characters --- */
+
+static void test_textlayout_emoji_is_not_split(void) {
+    /* 30 x U+1F600 (a surrogate pair each) */
+    NSMutableString *emoji = [NSMutableString string];
+    for (int i = 0; i < 30; i++) [emoji appendString:@"\U0001F600"];
+    NSUInteger modes[] = { NSLineBreakByWordWrapping, NSLineBreakByCharWrapping };
+    CGFloat widths[] = { 1, 30, 70 };
+    for (int m = 0; m < 2; m++) {
+        for (int w = 0; w < 3; w++) {
+            _CRTextLayout *l = layout_of(string_of(emoji), widths[w], modes[m], 0);
+            NSUInteger total = 0;
+            for (_CRTextLayoutLine *line in l.lines) {
+                ASSERT_TRUE(line.range.location % 2 == 0 && line.range.length % 2 == 0);
+                ASSERT_TRUE(line.range.length >= 2);
+                total += line.range.length;
+            }
+            ASSERT_EQ(total, emoji.length);
+        }
+    }
+}
+
+static void test_textlayout_emoji_sequences_are_not_split(void) {
+    NSString *family = @"\U0001F468\u200D\U0001F469\u200D\U0001F467"; /* 8 units */
+    NSString *thumb = @"\U0001F44D\U0001F3FD";                         /* a thumb and a skin tone: 4 units */
+    NSString *flag = @"\U0001F1E9\U0001F1EA";                          /* two regional indicators: 4 units */
+    NSString *accent = @"e\u0301";                                      /* 2 units */
+    NSString *text = [NSString stringWithFormat:@"%@%@%@%@%@%@%@%@", family, thumb, flag, accent, family, flag, thumb,
+                                                accent];
+    /* where the clusters end */
+    NSMutableArray<NSNumber *> *edges = [NSMutableArray arrayWithObject:@0];
+    NSUInteger p = 0;
+    NSArray<NSString *> *clusters = @[ family, thumb, flag, accent, family, flag, thumb, accent ];
+    for (NSString *c in clusters) {
+        p += c.length;
+        [edges addObject:@(p)];
+    }
+    ASSERT_EQ(p, text.length);
+    CGFloat widths[] = { 1, 15, 40 };
+    for (int w = 0; w < 3; w++) {
+        _CRTextLayout *l = layout_of(string_of(text), widths[w], NSLineBreakByCharWrapping, 0);
+        for (_CRTextLayoutLine *line in l.lines) {
+            ASSERT_TRUE([edges containsObject:@(line.range.location)]);
+            ASSERT_TRUE([edges containsObject:@(NSMaxRange(line.range))]);
+        }
+    }
+    /* a truncation does not cut one either */
+    for (int w = 0; w < 3; w++) {
+        _CRTextLayout *l = layout_of(string_of(text), widths[w] + 10, NSLineBreakByTruncatingTail, 0);
+        NSString *shown = line_shown(l.lines[0]);
+        ASSERT_TRUE([text hasPrefix:shown]);
+        ASSERT_TRUE([edges containsObject:@(shown.length)]);
+    }
+}
+
+/* --- Paragraph style --- */
+
+static void test_textlayout_alignment(void) {
+    NSString *text = @"Hi there";
+    _CRTextLayout *left = layout_of(with_paragraph(text, ^(NSMutableParagraphStyle *p) { p.alignment = NSTextAlignmentLeft; }), 300, NSLineBreakByWordWrapping, 0);
+    _CRTextLayout *right = layout_of(with_paragraph(text, ^(NSMutableParagraphStyle *p) { p.alignment = NSTextAlignmentRight; }), 300, NSLineBreakByWordWrapping, 0);
+    _CRTextLayout *center = layout_of(with_paragraph(text, ^(NSMutableParagraphStyle *p) { p.alignment = NSTextAlignmentCenter; }), 300, NSLineBreakByWordWrapping, 0);
+    _CRTextLayout *justified = layout_of(with_paragraph(text, ^(NSMutableParagraphStyle *p) { p.alignment = NSTextAlignmentJustified; }), 300, NSLineBreakByWordWrapping, 0);
+    CGFloat w = left.lines[0].width;
+    ASSERT_DOUBLE_EQ(left.lines[0].x, 0, kEps);
+    ASSERT_DOUBLE_EQ(right.lines[0].x + right.lines[0].width, 300, kEps);
+    ASSERT_DOUBLE_EQ(center.lines[0].x, (300 - w) / 2, kEps);
+    ASSERT_DOUBLE_EQ(justified.lines[0].x, 0, kEps);
+    ASSERT_DOUBLE_EQ(right.size.width, 300, kEps);
+    /* without a width the widest line is the box */
+    NSAttributedString *two = with_paragraph(@"Hi\nthere you are", ^(NSMutableParagraphStyle *p) { p.alignment = NSTextAlignmentRight; });
+    _CRTextLayout *l = layout_of(two, 0, NSLineBreakByWordWrapping, 0);
+    ASSERT_DOUBLE_EQ(l.lines[1].x, 0, kEps);
+    ASSERT_DOUBLE_EQ(l.lines[0].x + l.lines[0].width, l.lines[1].width, kEps);
+}
+
+static void test_textlayout_spacing(void) {
+    NSAttributedString *s = with_paragraph(@"one\ntwo\nthree", ^(NSMutableParagraphStyle *p) { p.paragraphSpacing = 10; p.lineSpacing = 3; });
+    _CRTextLayout *l = layout_of(s, 0, NSLineBreakByWordWrapping, 0);
+    ASSERT_EQ(l.lines.count, 3);
+    ASSERT_DOUBLE_EQ(l.lines[1].top - l.lines[0].top, l.lines[0].height + 10, kEps);
+    ASSERT_DOUBLE_EQ(l.lines[2].top - l.lines[1].top, l.lines[1].height + 10, kEps);
+    ASSERT_DOUBLE_EQ(l.size.height, 3 * l.lines[0].height + 20, kEps);
+
+    NSAttributedString *wrapped = with_paragraph(kLong, ^(NSMutableParagraphStyle *p) { p.lineSpacing = 4; p.paragraphSpacing = 50; });
+    _CRTextLayout *w = layout_of(wrapped, 120, NSLineBreakByWordWrapping, 0);
+    ASSERT_TRUE(w.lines.count > 2);
+    ASSERT_DOUBLE_EQ(w.lines[1].top - w.lines[0].top, w.lines[0].height + 4, kEps);
+    /* no paragraph spacing behind the last paragraph */
+    ASSERT_DOUBLE_EQ(w.size.height, w.lines.lastObject.top + w.lines.lastObject.height, kEps);
+}
+
+static void test_textlayout_indents(void) {
+    NSAttributedString *s = with_paragraph(kLong, ^(NSMutableParagraphStyle *p) { p.firstLineHeadIndent = 30; p.headIndent = 12; p.tailIndent = -20; });
+    _CRTextLayout *l = layout_of(s, 200, NSLineBreakByWordWrapping, 0);
+    ASSERT_TRUE(l.lines.count > 2);
+    ASSERT_DOUBLE_EQ(l.lines[0].x, 30, kEps);
+    for (NSUInteger k = 0; k < l.lines.count; k++) {
+        ASSERT_DOUBLE_EQ(l.lines[k].x, k == 0 ? 30 : 12, kEps);
+        ASSERT_TRUE(l.lines[k].x + l.lines[k].width <= 180 + kEps);
+    }
+    /* a positive tail indent is the position of the right edge */
+    NSAttributedString *t = with_paragraph(kLong, ^(NSMutableParagraphStyle *p) { p.tailIndent = 100; });
+    for (_CRTextLayoutLine *line in layout_of(t, 300, NSLineBreakByWordWrapping, 0).lines) ASSERT_TRUE(line.width <= 100 + kEps);
+}
+
+static void test_textlayout_line_height(void) {
+    CGFloat normal = layout_of(string_of(@"abc"), 0, NSLineBreakByWordWrapping, 0).lines[0].height;
+    NSAttributedString *twice = with_paragraph(@"abc", ^(NSMutableParagraphStyle *p) { p.lineHeightMultiple = 2; });
+    ASSERT_DOUBLE_EQ(layout_of(twice, 0, NSLineBreakByWordWrapping, 0).lines[0].height, normal * 2, kEps);
+    NSAttributedString *min = with_paragraph(@"abc", ^(NSMutableParagraphStyle *p) { p.minimumLineHeight = 60; });
+    ASSERT_DOUBLE_EQ(layout_of(min, 0, NSLineBreakByWordWrapping, 0).lines[0].height, 60, kEps);
+    NSAttributedString *max = with_paragraph(@"abc", ^(NSMutableParagraphStyle *p) { p.maximumLineHeight = 5; });
+    ASSERT_DOUBLE_EQ(layout_of(max, 0, NSLineBreakByWordWrapping, 0).lines[0].height, 5, kEps);
+}
+
+static void test_textlayout_paragraph_style_line_break_mode(void) {
+    NSAttributedString *s = with_paragraph(kLong, ^(NSMutableParagraphStyle *p) { p.lineBreakMode = NSLineBreakByTruncatingTail; });
+    _CRTextLayout *l = layout_of(s, 120, _CRTextLayoutParagraphLineBreakMode, 0);
+    ASSERT_EQ(l.lines.count, 1);
+    ASSERT_TRUE(l.lines[0].truncated);
+    ASSERT_TRUE(layout_of(string_of(kLong), 120, _CRTextLayoutParagraphLineBreakMode, 0).lines.count > 1);
+}
+
+static void test_textlayout_mixed_sizes_share_a_line(void) {
+    NSMutableAttributedString *s = string_of(@"small BIG small");
+    [s addAttribute:NSFontAttributeName value:[NSFont systemFontOfSize:30] range:NSMakeRange(6, 3)];
+    _CRTextLayout *l = layout_of(s, 0, NSLineBreakByWordWrapping, 0);
+    ASSERT_EQ(l.lines.count, 1);
+    ASSERT_EQ(l.lines[0].runs.count, 3);
+    CGFloat small = layout_of(string_of(@"small"), 0, NSLineBreakByWordWrapping, 0).lines[0].height;
+    ASSERT_TRUE(l.lines[0].height > small + 5);
+    ASSERT_TRUE(l.lines[0].baseline > small * 0.5);
+}
+
+static void test_textlayout_kern_widens(void) {
+    NSMutableAttributedString *s = string_of(@"abcdef");
+    CGFloat plain = layout_of(s, 0, NSLineBreakByWordWrapping, 0).lines[0].width;
+    [s addAttribute:NSKernAttributeName value:@4 range:NSMakeRange(0, 6)];
+    CGFloat kerned = layout_of(s, 0, NSLineBreakByWordWrapping, 0).lines[0].width;
+    ASSERT_TRUE(kerned > plain + 18 && kerned < plain + 30);
+}
+
+/* --- Pixels of the layout in a bitmap --- */
+
+enum { CanvasW = 200, CanvasH = 80 };
+
+typedef struct {
+    CGContextRef context;
+    uint32_t *pixels;
+} Canvas;
+
+static Canvas canvas_make(void) {
+    Canvas c;
+    c.pixels = calloc((size_t)CanvasW * CanvasH, 4);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    c.context = CGBitmapContextCreate(c.pixels, CanvasW, CanvasH, 8, CanvasW * 4, space,
+                                      (uint32_t)kCGImageAlphaNoneSkipFirst | (uint32_t)kCGBitmapByteOrder32Little);
+    CGColorSpaceRelease(space);
+    CGContextSetRGBFillColor(c.context, 1, 1, 1, 1);
+    CGContextFillRect(c.context, CGRectMake(0, 0, CanvasW, CanvasH));
+    CGContextTranslateCTM(c.context, 0, CanvasH);
+    CGContextScaleCTM(c.context, 1, -1);
+    return c;
+}
+
+static void canvas_free(Canvas c) {
+    CGContextRelease(c.context);
+    free(c.pixels);
+}
+
+static uint32_t canvas_pixel(Canvas c, int x, int y) {
+    if (x < 0 || y < 0 || x >= CanvasW || y >= CanvasH) return 0xffffff;
+    return c.pixels[(size_t)y * CanvasW + (size_t)x] & 0xffffff;
+}
+
+static int is_ink(uint32_t p) {
+    return ((p >> 16) & 255) < 128 || ((p >> 8) & 255) < 128 || (p & 255) < 128;
+}
+
+/* The lowest row with ink in the columns [x0, x1), -1 for none */
+static int ink_bottom(Canvas c, int x0, int x1) {
+    int bottom = -1;
+    for (int y = 0; y < CanvasH; y++) {
+        for (int x = x0; x < x1; x++) {
+            if (is_ink(canvas_pixel(c, x, y))) bottom = y;
+        }
+    }
+    return bottom;
+}
+
+static void test_textlayout_baselines_of_mixed_runs_agree(void) {
+    NSMutableAttributedString *s = string_of(@"xxxx");
+    [s addAttribute:NSFontAttributeName value:[NSFont boldSystemFontOfSize:32] range:NSMakeRange(2, 2)];
+    _CRTextLayout *l = layout_of(s, 0, NSLineBreakByWordWrapping, 0);
+    ASSERT_EQ(l.lines[0].runs.count, 2);
+    Canvas c = canvas_make();
+    [l drawAtPoint:NSMakePoint(10, 10) inContext:c.context];
+    _CRTextLayoutRun *a = l.lines[0].runs[0], *b = l.lines[0].runs[1];
+    int split = 10 + (int)ceil(b.x - 0.5);
+    int bottomSmall = ink_bottom(c, 10, split - 1);
+    int bottomBig = ink_bottom(c, split + 1, 10 + (int)ceil(l.lines[0].width));
+    canvas_free(c);
+    (void)a;
+    int expected = (int)(10 + l.lines[0].baseline) - 1;
+    ASSERT_EQ(bottomSmall, expected);
+    ASSERT_EQ(bottomBig, expected);
+}
+
+static void test_textlayout_baseline_offset_moves_a_run(void) {
+    NSMutableAttributedString *s = string_of(@"xxxx");
+    [s addAttribute:NSBaselineOffsetAttributeName value:@8 range:NSMakeRange(2, 2)];
+    _CRTextLayout *l = layout_of(s, 0, NSLineBreakByWordWrapping, 0);
+    ASSERT_EQ(l.lines[0].runs.count, 2);
+    _CRTextLayout *flat = layout_of(string_of(@"xxxx"), 0, NSLineBreakByWordWrapping, 0);
+    ASSERT_TRUE(l.lines[0].height >= flat.lines[0].height + 7);
+    Canvas c = canvas_make();
+    [l drawAtPoint:NSMakePoint(10, 10) inContext:c.context];
+    int split = 10 + (int)ceil(l.lines[0].runs[1].x) ;
+    int left = ink_bottom(c, 10, split - 1);
+    int right = ink_bottom(c, split + 1, 10 + (int)ceil(l.lines[0].width));
+    canvas_free(c);
+    ASSERT_EQ(left, (int)(10 + l.lines[0].baseline) - 1);
+    ASSERT_EQ(right, left - 8);
+}
+
+static void test_textlayout_underline_and_background_are_drawn(void) {
+    NSMutableAttributedString *plain = string_of(@"xxxxxx");
+    Canvas c = canvas_make();
+    [layout_of(plain, 0, NSLineBreakByWordWrapping, 0) drawAtPoint:NSMakePoint(10, 10) inContext:c.context];
+    int plainBottom = ink_bottom(c, 0, CanvasW);
+    canvas_free(c);
+
+    NSMutableAttributedString *under = string_of(@"xxxxxx");
+    [under addAttribute:NSUnderlineStyleAttributeName value:@(NSUnderlineStyleSingle) range:NSMakeRange(2, 3)];
+    c = canvas_make();
+    [layout_of(under, 0, NSLineBreakByWordWrapping, 0) drawAtPoint:NSMakePoint(10, 10) inContext:c.context];
+    int underBottom = ink_bottom(c, 0, CanvasW);
+    canvas_free(c);
+    ASSERT_TRUE(underBottom > plainBottom);
+
+    NSMutableAttributedString *back = string_of(@"xxxxxx");
+    [back addAttribute:NSBackgroundColorAttributeName value:[NSColor colorWithRed:1 green:1 blue:0 alpha:1] range:NSMakeRange(0, 6)];
+    c = canvas_make();
+    [layout_of(back, 0, NSLineBreakByWordWrapping, 0) drawAtPoint:NSMakePoint(10, 10) inContext:c.context];
+    int yellow = 0;
+    for (int y = 0; y < CanvasH; y++) {
+        for (int x = 0; x < CanvasW; x++) if (canvas_pixel(c, x, y) == 0xffff00) yellow++;
+    }
+    canvas_free(c);
+    ASSERT_TRUE(yellow > 100);
+}
+
+static void test_textlayout_clipping_clips_the_drawing(void) {
+    NSMutableAttributedString *s = string_of(kLong);
+    _CRTextLayout *l = layout_of(s, 40, NSLineBreakByClipping, 0);
+    Canvas c = canvas_make();
+    [l drawAtPoint:NSMakePoint(10, 10) inContext:c.context];
+    int right = 0;
+    for (int y = 0; y < CanvasH; y++) {
+        for (int x = 0; x < CanvasW; x++) if (is_ink(canvas_pixel(c, x, y))) right = x > right ? x : right;
+    }
+    canvas_free(c);
+    ASSERT_TRUE(right > 20 && right < 10 + 40);
+}
+
+/* --- NSAttributedString and NSString drawing: pixels of a view --- */
+
+@interface TLView : NSView
+@property (nonatomic, strong) NSAttributedString *attributed;
+@property (nonatomic, copy) NSString *plain;
+@property (nonatomic, copy) NSDictionary *attributes;
+@property (nonatomic) NSRect textRect;
+@end
+
+@implementation TLView
+- (void)drawRect:(NSRect)dirtyRect {
+    [[NSColor whiteColor] setFill];
+    [NSBezierPath fillRect:self.bounds];
+    if (self.attributed) [self.attributed drawInRect:self.textRect];
+    if (self.plain) [self.plain drawInRect:self.textRect withAttributes:self.attributes];
+}
+@end
+
+static void pump(void) {
+#ifdef _WIN32
+    _CRPlatformPumpMainLoop(50);
+#else
+    for (int i = 0; i < 40; i++) {
+        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
+        g_usleep(1000);
+    }
+#endif
+}
+
+static CRRender render_text(TLView *view) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:view.frame
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    [window.contentView addSubview:view];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    [view setNeedsDisplay:YES];
+    pump();
+    CRRender r = render_view(window.contentView);
+    [window close];
+    return r;
+}
+
+static BOOL is_red(unsigned p) {
+    return ((p >> 16) & 255) > 200 && ((p >> 8) & 255) < 90 && (p & 255) < 90;
+}
+
+static BOOL is_blue(unsigned p) {
+    return (p & 255) > 200 && ((p >> 16) & 255) < 90 && ((p >> 8) & 255) < 90;
+}
+
+static BOOL is_dark(unsigned p) {
+    return ((p >> 16) & 255) < 90 && ((p >> 8) & 255) < 90 && (p & 255) < 90;
+}
+
+typedef struct {
+    int count;
+    int minX, maxX, minY, maxY;
+} Spread;
+
+static Spread spread_of(CRRender r, BOOL (*match)(unsigned)) {
+    Spread s = { 0, 100000, -1, 100000, -1 };
+    for (int y = 0; y < r.height; y++) {
+        for (int x = 0; x < r.width; x++) {
+            if (!match(render_pixel(r, x, y))) continue;
+            s.count++;
+            if (x < s.minX) s.minX = x;
+            if (x > s.maxX) s.maxX = x;
+            if (y < s.minY) s.minY = y;
+            if (y > s.maxY) s.maxY = y;
+        }
+    }
+    return s;
+}
+
+static NSDictionary *colour_attributes(NSColor *colour, BOOL bold) {
+    return @{ NSFontAttributeName : bold ? [NSFont boldSystemFontOfSize:20] : [NSFont systemFontOfSize:20],
+              NSForegroundColorAttributeName : colour };
+}
+
+static NSAttributedString *red_and_blue(void) {
+    NSMutableAttributedString *s = [[NSMutableAttributedString alloc] init];
+    [s appendAttributedString:[[NSAttributedString alloc] initWithString:@"RedRed " attributes:colour_attributes([NSColor redColor], YES)]];
+    [s appendAttributedString:[[NSAttributedString alloc] initWithString:@"BlueBlue" attributes:colour_attributes([NSColor blueColor], YES)]];
+    return s;
+}
+
+static void test_textlayout_draw_two_colours_in_order(void) {
+    TLView *view = [[TLView alloc] initWithFrame:NSMakeRect(0, 0, 300, 40)];
+    view.attributed = red_and_blue();
+    view.textRect = NSMakeRect(6, 4, 288, 32);
+    CRRender r = render_text(view);
+    Spread red = spread_of(r, is_red), blue = spread_of(r, is_blue);
+    render_free(r);
+    ASSERT_TRUE(red.count > 20);
+    ASSERT_TRUE(blue.count > 20);
+    ASSERT_TRUE(red.minX >= 6);
+    ASSERT_TRUE(red.maxX < blue.minX);   /* left to right, in the order of the runs */
+    ASSERT_TRUE(blue.maxX < 6 + 288);
+    /* the text of both is on the same line */
+    ASSERT_TRUE(abs(red.maxY - blue.maxY) <= 6 && abs(red.minY - blue.minY) <= 6);
+}
+
+static void test_textlayout_draw_two_colours_after_a_plain_run(void) {
+    NSMutableAttributedString *s = [[NSMutableAttributedString alloc] initWithString:@"Plain " attributes:colour_attributes([NSColor blackColor], NO)];
+    [s appendAttributedString:red_and_blue()];
+    TLView *view = [[TLView alloc] initWithFrame:NSMakeRect(0, 0, 400, 40)];
+    view.attributed = s;
+    view.textRect = NSMakeRect(4, 4, 392, 32);
+    CRRender r = render_text(view);
+    Spread dark = spread_of(r, is_dark), red = spread_of(r, is_red), blue = spread_of(r, is_blue);
+    render_free(r);
+    ASSERT_TRUE(dark.count > 20 && red.count > 20 && blue.count > 20);
+    ASSERT_TRUE(dark.maxX < red.minX && red.maxX < blue.minX);
+}
+
+static void test_textlayout_draw_truncates_in_the_rect(void) {
+    NSMutableAttributedString *s = [[NSMutableAttributedString alloc] initWithAttributedString:red_and_blue()];
+    [s appendAttributedString:[[NSAttributedString alloc] initWithString:@" and a lot of more text which does not fit" attributes:colour_attributes([NSColor blueColor], YES)]];
+    TLView *view = [[TLView alloc] initWithFrame:NSMakeRect(0, 0, 300, 40)];
+    view.attributed = s;
+    view.textRect = NSMakeRect(6, 4, 200, 32);
+    CRRender r = render_text(view);
+    Spread red = spread_of(r, is_red), blue = spread_of(r, is_blue);
+    /* nothing to the right of the rectangle: the last 94 columns are white */
+    int stray = 0;
+    for (int y = 0; y < r.height; y++) {
+        for (int x = 6 + 200 + 1; x < r.width; x++) if (render_pixel(r, x, y) != 0xffffff) stray++;
+    }
+    render_free(r);
+    ASSERT_TRUE(red.count > 20 && blue.count > 20);
+    ASSERT_EQ(stray, 0);
+    ASSERT_TRUE(blue.maxX <= 6 + 200);
+}
+
+static void test_textlayout_draw_wraps_with_a_wrapping_paragraph_style(void) {
+    NSMutableAttributedString *s = [[NSMutableAttributedString alloc] initWithAttributedString:red_and_blue()];
+    NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
+    style.lineBreakMode = NSLineBreakByWordWrapping;
+    [s addAttribute:NSParagraphStyleAttributeName value:style range:NSMakeRange(0, s.length)];
+    TLView *view = [[TLView alloc] initWithFrame:NSMakeRect(0, 0, 130, 80)];
+    view.attributed = s;
+    view.textRect = NSMakeRect(4, 4, 122, 72);
+    CRRender r = render_text(view);
+    Spread red = spread_of(r, is_red), blue = spread_of(r, is_blue);
+    render_free(r);
+    ASSERT_TRUE(red.count > 20 && blue.count > 20);
+    ASSERT_TRUE(blue.minY > red.maxY - 4);  /* the blue word is on the next line */
+    ASSERT_TRUE(blue.maxX <= 4 + 122);
+}
+
+static void test_textlayout_draw_right_aligned_runs(void) {
+    NSMutableAttributedString *s = [[NSMutableAttributedString alloc] initWithAttributedString:red_and_blue()];
+    NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
+    style.alignment = NSTextAlignmentRight;
+    style.lineBreakMode = NSLineBreakByTruncatingTail;
+    [s addAttribute:NSParagraphStyleAttributeName value:style range:NSMakeRange(0, s.length)];
+    TLView *view = [[TLView alloc] initWithFrame:NSMakeRect(0, 0, 400, 40)];
+    view.attributed = s;
+    view.textRect = NSMakeRect(0, 4, 400, 32);
+    CRRender r = render_text(view);
+    Spread red = spread_of(r, is_red), blue = spread_of(r, is_blue);
+    render_free(r);
+    ASSERT_TRUE(red.count > 20 && blue.count > 20);
+    ASSERT_TRUE(red.maxX < blue.minX);
+    ASSERT_TRUE(blue.maxX > 400 - 14 && blue.maxX < 400);
+    ASSERT_TRUE(red.minX > 150);
+}
+
+static void test_textlayout_nsstring_draws_an_underline(void) {
+    NSDictionary *plain = colour_attributes([NSColor blackColor], NO);
+    NSMutableDictionary *under = [plain mutableCopy];
+    under[NSUnderlineStyleAttributeName] = @(NSUnderlineStyleSingle);
+    TLView *view = [[TLView alloc] initWithFrame:NSMakeRect(0, 0, 200, 40)];
+    view.plain = @"xxxxxxxx";
+    view.attributes = plain;
+    view.textRect = NSMakeRect(4, 4, 190, 32);
+    CRRender a = render_text(view);
+    Spread flat = spread_of(a, is_dark);
+    render_free(a);
+    TLView *view2 = [[TLView alloc] initWithFrame:NSMakeRect(0, 0, 200, 40)];
+    view2.plain = @"xxxxxxxx";
+    view2.attributes = under;
+    view2.textRect = NSMakeRect(4, 4, 190, 32);
+    CRRender b = render_text(view2);
+    Spread line = spread_of(b, is_dark);
+    render_free(b);
+    ASSERT_TRUE(flat.count > 20);
+    ASSERT_TRUE(line.count > flat.count);
+    ASSERT_TRUE(line.maxY > flat.maxY);
+}
+
+static void test_textlayout_one_run_is_drawn_as_before(void) {
+    /* the attributed string of one run and the NSString with its attributes: the same pixels */
+    NSDictionary *attrs = colour_attributes([NSColor redColor], NO);
+    TLView *a = [[TLView alloc] initWithFrame:NSMakeRect(0, 0, 220, 40)];
+    a.attributed = [[NSAttributedString alloc] initWithString:@"Single run text" attributes:attrs];
+    a.textRect = NSMakeRect(5, 4, 200, 32);
+    TLView *b = [[TLView alloc] initWithFrame:NSMakeRect(0, 0, 220, 40)];
+    b.plain = @"Single run text";
+    b.attributes = attrs;
+    b.textRect = NSMakeRect(5, 4, 200, 32);
+    CRRender ra = render_text(a), rb = render_text(b);
+    int differing = 0, ink = 0;
+    for (int y = 0; y < ra.height; y++) {
+        for (int x = 0; x < ra.width; x++) {
+            if (render_pixel(ra, x, y) != render_pixel(rb, x, y)) differing++;
+            if (render_pixel(ra, x, y) != 0xffffff) ink++;
+        }
+    }
+    ASSERT_TRUE(ra.width == rb.width && ra.height == rb.height);
+    render_free(ra);
+    render_free(rb);
+    ASSERT_TRUE(ink > 50);
+    ASSERT_EQ(differing, 0);
+}
+
+static void test_textlayout_sizes(void) {
+    NSAttributedString *both = red_and_blue();
+    NSSize size = [both size];
+    NSSize first = [[both attributedSubstringFromRange:NSMakeRange(0, 7)] size];
+    NSSize second = [[both attributedSubstringFromRange:NSMakeRange(7, 8)] size];
+    ASSERT_TRUE(size.width > 40);
+    ASSERT_TRUE(fabs(size.width - (first.width + second.width)) <= 3.0);
+    ASSERT_TRUE(fabs(size.height - first.height) <= 1.0);
+
+    /* bounding rect: one line without UsesLineFragmentOrigin, wrapped with it */
+    NSAttributedString *text = string_of(kLong);
+    NSRect line = [text boundingRectWithSize:NSMakeSize(100, 1000) options:0];
+    NSRect wrapped = [text boundingRectWithSize:NSMakeSize(100, 1000) options:NSStringDrawingUsesLineFragmentOrigin];
+    ASSERT_TRUE(line.size.width > 150);
+    ASSERT_TRUE(wrapped.size.width <= 100 + kEps);
+    ASSERT_TRUE(wrapped.size.height > line.size.height * 2);
+    ASSERT_DOUBLE_EQ(line.origin.x, 0, kEps);
+    NSRect fromString = [kLong boundingRectWithSize:NSMakeSize(100, 1000)
+                                            options:NSStringDrawingUsesLineFragmentOrigin
+                                         attributes:plain_attributes(14)];
+    ASSERT_DOUBLE_EQ(fromString.size.height, wrapped.size.height, kEps);
+    ASSERT_DOUBLE_EQ(fromString.size.width, wrapped.size.width, kEps);
+    /* narrower is taller */
+    NSRect narrow = [text boundingRectWithSize:NSMakeSize(60, 1000) options:NSStringDrawingUsesLineFragmentOrigin];
+    ASSERT_TRUE(narrow.size.height >= wrapped.size.height);
+    /* an unlimited width is one line */
+    NSRect unlimited = [text boundingRectWithSize:NSMakeSize(0, 0) options:NSStringDrawingUsesLineFragmentOrigin];
+    ASSERT_DOUBLE_EQ(unlimited.size.width, line.size.width, kEps);
+}
+
+/* A picture: cells of a playlist as the tint of its titles makes them (runs of several colours in one cell, as
+   CocoaUI builds them with stringWithTintAttributesFromString:), truncated, right and centre aligned, selected */
+@interface TLPictureView : NSView
+@end
+
+@implementation TLPictureView
+- (void)drawRect:(NSRect)dirtyRect {
+    [[NSColor whiteColor] setFill];
+    [NSBezierPath fillRect:self.bounds];
+    NSFont *font = [NSFont systemFontOfSize:13];
+    NSColor *text = [NSColor blackColor];
+    NSColor *red = [NSColor colorWithRed:0.78 green:0.12 blue:0.12 alpha:1];
+    NSColor *blue = [NSColor colorWithRed:0.12 green:0.24 blue:0.86 alpha:1];
+    NSColor *green = [NSColor colorWithRed:0.08 green:0.59 blue:0.24 alpha:1];
+    NSColor *grey = [NSColor colorWithRed:0.55 green:0.55 blue:0.55 alpha:1];
+    struct { NSTextAlignment alignment; BOOL selected; NSArray *parts; } rows[] = {
+        { NSTextAlignmentLeft, NO, @[ @[ @"Unknown Artist", red ], @[ @" - Album Name", blue ] ] },
+        { NSTextAlignmentLeft, NO, @[ @[ @"Title of the track", text ], @[ @" // Track Artist", green ], @[ @" and a long tail of text which gets truncated", grey ] ] },
+        { NSTextAlignmentRight, NO, @[ @[ @"Right ", red ], @[ @"aligned ", text ], @[ @"runs", blue ] ] },
+        { NSTextAlignmentCenter, NO, @[ @[ @"Centre ", green ], @[ @"aligned ", text ], @[ @"runs", red ] ] },
+        { NSTextAlignmentLeft, YES, @[ @[ @"Selected row ", [NSColor whiteColor] ], @[ @"with a dimmed tail", [NSColor colorWithRed:0.8 green:0.85 blue:1 alpha:1] ] ] },
+    };
+    for (int i = 0; i < 5; i++) {
+        NSRect row = NSMakeRect(0, i * 22, 250, 22);
+        if (rows[i].selected) {
+            [[NSColor colorWithRed:0.2 green:0.45 blue:0.85 alpha:1] setFill];
+        } else {
+            [(i % 2 ? [NSColor colorWithRed:0.95 green:0.95 blue:0.95 alpha:1] : [NSColor whiteColor]) setFill];
+        }
+        [NSBezierPath fillRect:row];
+        NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
+        style.alignment = rows[i].alignment;
+        style.lineBreakMode = NSLineBreakByTruncatingTail;
+        NSMutableAttributedString *s = [[NSMutableAttributedString alloc] init];
+        for (NSArray *part in rows[i].parts) {
+            [s appendAttributedString:[[NSAttributedString alloc] initWithString:part[0]
+                                                                      attributes:@{ NSFontAttributeName : font,
+                                                                                    NSForegroundColorAttributeName : part[1],
+                                                                                    NSParagraphStyleAttributeName : style }]];
+        }
+        [s drawInRect:NSInsetRect(row, 6, 0)];
+    }
+}
+@end
+
+static void test_picture_of_tinted_cells(void) {
+    const char *folder = getenv("CR_TEST_SHOTS");
+    if (!folder) SKIP_TEST("CR_TEST_SHOTS is not set");
+    TLPictureView *view = [[TLPictureView alloc] initWithFrame:NSMakeRect(0, 0, 250, 110)];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:view.frame
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    [window.contentView addSubview:view];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    [view setNeedsDisplay:YES];
+    pump();
+    CRRender r = render_view(window.contentView);
+    [window close];
+    ASSERT_TRUE(r.width >= 250 && r.height >= 110);
+    enum { Zoom = 3 };
+    int w = r.width * Zoom, h = r.height * Zoom;
+    uint32_t *out = malloc((size_t)w * (size_t)h * 4);
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) out[(size_t)y * (size_t)w + (size_t)x] = render_pixel(r, x / Zoom, y / Zoom) | 0xff000000;
+    }
+    render_free(r);
+#ifdef _WIN32
+    NSString *path = [NSString stringWithFormat:@"%s/N192d-tinted-cells-windows.png", folder];
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef big = CGBitmapContextCreate(out, (size_t)w, (size_t)h, 8, (size_t)w * 4, space,
+                                             kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+    CGColorSpaceRelease(space);
+    CGImageRef image = CGBitmapContextCreateImage(big);
+    NSData *data = png_data(image);
+    FILE *file = fopen(path.UTF8String, "wb");
+    if (file) {
+        fwrite(data.bytes, 1, data.length, file);
+        fclose(file);
+    }
+    CGImageRelease(image);
+    CGContextRelease(big);
+#else
+    NSString *path = [NSString stringWithFormat:@"%s/N192d-tinted-cells-gtk%d.png", folder, CR_GTK];
+    cairo_surface_t *s = cairo_image_surface_create_for_data((unsigned char *)out, CAIRO_FORMAT_RGB24, w, h, w * 4);
+    cairo_surface_write_to_png(s, path.UTF8String);
+    cairo_surface_destroy(s);
+#endif
+    free(out);
+}
+
+void run_textlayout_tests(void) {
+    printf("\n=== textlayout ===\n");
+    RUN_TEST(test_textlayout_empty_string);
+    RUN_TEST(test_textlayout_only_newlines);
+    RUN_TEST(test_textlayout_unbounded_is_one_line);
+    RUN_TEST(test_textlayout_wrapped_lines_fit);
+    RUN_TEST(test_textlayout_line_count_grows_as_width_shrinks);
+    RUN_TEST(test_textlayout_long_word_is_broken_between_characters);
+    RUN_TEST(test_textlayout_character_wrapping_breaks_inside_words);
+    RUN_TEST(test_textlayout_hyphen_is_a_break_point);
+    RUN_TEST(test_textlayout_runs_are_in_order);
+    RUN_TEST(test_textlayout_runs_of_a_line_add_up);
+    RUN_TEST(test_textlayout_a_wrap_may_fall_inside_a_run_of_two_fonts);
+    RUN_TEST(test_textlayout_truncating_tail);
+    RUN_TEST(test_textlayout_truncating_head_and_middle);
+    RUN_TEST(test_textlayout_ellipsis_has_the_font_of_the_last_visible_run);
+    RUN_TEST(test_textlayout_clipping_does_not_shorten);
+    RUN_TEST(test_textlayout_truncation_per_paragraph);
+    RUN_TEST(test_textlayout_max_lines);
+    RUN_TEST(test_textlayout_emoji_is_not_split);
+    RUN_TEST(test_textlayout_emoji_sequences_are_not_split);
+    RUN_TEST(test_textlayout_alignment);
+    RUN_TEST(test_textlayout_spacing);
+    RUN_TEST(test_textlayout_indents);
+    RUN_TEST(test_textlayout_line_height);
+    RUN_TEST(test_textlayout_paragraph_style_line_break_mode);
+    RUN_TEST(test_textlayout_mixed_sizes_share_a_line);
+    RUN_TEST(test_textlayout_kern_widens);
+    RUN_TEST(test_textlayout_baselines_of_mixed_runs_agree);
+    RUN_TEST(test_textlayout_baseline_offset_moves_a_run);
+    RUN_TEST(test_textlayout_underline_and_background_are_drawn);
+    RUN_TEST(test_textlayout_clipping_clips_the_drawing);
+    RUN_TEST(test_textlayout_draw_two_colours_in_order);
+    RUN_TEST(test_textlayout_draw_two_colours_after_a_plain_run);
+    RUN_TEST(test_textlayout_draw_truncates_in_the_rect);
+    RUN_TEST(test_textlayout_draw_wraps_with_a_wrapping_paragraph_style);
+    RUN_TEST(test_textlayout_draw_right_aligned_runs);
+    RUN_TEST(test_textlayout_nsstring_draws_an_underline);
+    RUN_TEST(test_textlayout_one_run_is_drawn_as_before);
+    RUN_TEST(test_textlayout_sizes);
+    RUN_TEST(test_picture_of_tinted_cells);
+}

@@ -3,12 +3,14 @@
  * Licensed under the MIT license, see the LICENSE file in the root of this repository.
  */
 
-/* Drawing of strings: the attributes and where the text goes; the text itself is the backend's (_crb_text.h) */
+/* Drawing of strings: the attributes and where the text goes; the text itself is the backend's (_crb_text.h) when it is
+   of one font and colour, else it is laid out by _CRTextLayout and drawn run by run */
 #import <AppKit/NSAppKitCompat.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSGraphicsContext.h>
 #import "_CRDrawing.h"
+#import "_CRTextLayout.h"
 #import "backend/_crb_text.h"
 #import <math.h>
 
@@ -30,16 +32,16 @@ static void _cr_text_color(NSDictionary *attrs, CGFloat rgba[4]) {
     rgba[3] = color.alphaComponent;
 }
 
-@implementation NSString (NSStringDrawing)
+/* --- One font and colour: the text as a whole, by the backend --- */
 
-- (NSSize)sizeWithAttributes:(NSDictionary *)attrs {
+static NSSize _cr_plain_size(NSString *self, NSDictionary *attrs) {
     CRTextLayoutRef layout = _cr_create_text(NULL, self, attrs, 0.0);
     NSSize size = _crb_text_size(layout);
     _crb_text_release(layout);
     return size;
 }
 
-- (void)drawAtPoint:(NSPoint)point withAttributes:(NSDictionary *)attrs {
+static void _cr_plain_draw_at_point(NSString *self, NSPoint point, NSDictionary *attrs) {
     CGContextRef cg = [NSGraphicsContext currentContext].CGContext;
     if (!cg) return;
 
@@ -61,7 +63,7 @@ static void _cr_text_color(NSDictionary *attrs, CGFloat rgba[4]) {
     _crb_text_release(layout);
 }
 
-- (void)drawInRect:(NSRect)rect withAttributes:(NSDictionary *)attrs {
+static void _cr_plain_draw_in_rect(NSString *self, NSRect rect, NSDictionary *attrs) {
     CGContextRef cg = [NSGraphicsContext currentContext].CGContext;
     if (!cg) return;
 
@@ -89,20 +91,134 @@ static void _cr_text_color(NSDictionary *attrs, CGFloat rgba[4]) {
     _crb_text_release(layout);
 }
 
+/* --- Several runs, or the attributes which the backend does not draw: _CRTextLayout --- */
+
+static BOOL _cr_number_set(id value) {
+    return [value isKindOfClass:[NSNumber class]] && [value doubleValue] != 0.0;
+}
+
+static BOOL _cr_attributes_need_layout(NSDictionary *attrs) {
+    return attrs && ([attrs objectForKey:NSBackgroundColorAttributeName] != nil ||
+                     _cr_number_set([attrs objectForKey:NSUnderlineStyleAttributeName]) ||
+                     _cr_number_set([attrs objectForKey:NSStrikethroughStyleAttributeName]) ||
+                     _cr_number_set([attrs objectForKey:NSKernAttributeName]) ||
+                     _cr_number_set([attrs objectForKey:NSBaselineOffsetAttributeName]));
+}
+
+/* One run, with attributes which the backend draws: it draws the text as a whole (as before) */
+static BOOL _cr_attributed_is_plain(NSAttributedString *self) {
+    if (self.length == 0) return !_cr_attributes_need_layout(self.attributes);
+    NSRange range;
+    NSDictionary *attrs = [self attributesAtIndex:0 effectiveRange:&range];
+    return range.length >= self.length && !_cr_attributes_need_layout(attrs);
+}
+
+static NSParagraphStyle *_cr_first_paragraph_style(NSAttributedString *self) {
+    return self.length ? [self attribute:NSParagraphStyleAttributeName atIndex:0 effectiveRange:NULL] : nil;
+}
+
+static _CRTextLayout *_cr_make_layout(NSAttributedString *self, CGFloat width, NSUInteger mode) {
+    return [[_CRTextLayout alloc] initWithAttributedString:self width:width lineBreakMode:mode maxLines:0];
+}
+
+/* A rectangle shows one line, truncated, unless the paragraph style says otherwise: as the text of one run is drawn */
+static NSUInteger _cr_rect_mode(NSAttributedString *self) {
+    NSParagraphStyle *ps = _cr_first_paragraph_style(self);
+    return ps ? ps.lineBreakMode : NSLineBreakByTruncatingTail;
+}
+
+static void _cr_layout_draw_at_point(NSAttributedString *self, NSPoint point) {
+    CGContextRef cg = [NSGraphicsContext currentContext].CGContext;
+    if (!cg) return;
+    _CRTextLayout *layout = _cr_make_layout(self, 0.0, NSLineBreakByWordWrapping);
+    CGContextSaveGState(cg);
+    if (CGContextIsFlipped(cg)) {
+        CGContextTranslateCTM(cg, point.x, point.y);
+    } else {
+        CGContextTranslateCTM(cg, point.x, point.y + layout.size.height);
+        CGContextScaleCTM(cg, 1.0, -1.0);
+    }
+    [layout drawAtPoint:NSZeroPoint inContext:cg];
+    CGContextRestoreGState(cg);
+}
+
+static void _cr_layout_draw_in_rect(NSAttributedString *self, NSRect rect) {
+    CGContextRef cg = [NSGraphicsContext currentContext].CGContext;
+    if (!cg) return;
+    _CRTextLayout *layout = _cr_make_layout(self, rect.size.width, _cr_rect_mode(self));
+    CGFloat height = layout.size.height;
+    CGContextSaveGState(cg);
+    CGContextClipToRect(cg, NSRectToCGRect(rect));
+    /* (a single line is centred vertically, as the text of one run) */
+    CGFloat dy = 0.0;
+    if (layout.lines.count == 1 && rect.size.height > height && rect.size.height < height * 2.0) {
+        dy = floor((rect.size.height - height) / 2.0);
+    }
+    if (CGContextIsFlipped(cg)) {
+        CGContextTranslateCTM(cg, rect.origin.x, rect.origin.y + dy);
+    } else {
+        CGContextTranslateCTM(cg, rect.origin.x, rect.origin.y + rect.size.height - dy);
+        CGContextScaleCTM(cg, 1.0, -1.0);
+    }
+    [layout drawAtPoint:NSZeroPoint inContext:cg];
+    CGContextRestoreGState(cg);
+}
+
+@implementation NSString (NSStringDrawing)
+
+- (NSSize)sizeWithAttributes:(NSDictionary *)attrs {
+    if (_cr_attributes_need_layout(attrs)) {
+        return [[[NSAttributedString alloc] initWithString:self attributes:attrs] size];
+    }
+    return _cr_plain_size(self, attrs);
+}
+
+- (void)drawAtPoint:(NSPoint)point withAttributes:(NSDictionary *)attrs {
+    if (_cr_attributes_need_layout(attrs)) {
+        [[[NSAttributedString alloc] initWithString:self attributes:attrs] drawAtPoint:point];
+        return;
+    }
+    _cr_plain_draw_at_point(self, point, attrs);
+}
+
+- (void)drawInRect:(NSRect)rect withAttributes:(NSDictionary *)attrs {
+    if (_cr_attributes_need_layout(attrs)) {
+        [[[NSAttributedString alloc] initWithString:self attributes:attrs] drawInRect:rect];
+        return;
+    }
+    _cr_plain_draw_in_rect(self, rect, attrs);
+}
+
+- (NSRect)boundingRectWithSize:(NSSize)size options:(NSStringDrawingOptions)options attributes:(NSDictionary *)attrs {
+    return [[[NSAttributedString alloc] initWithString:self attributes:attrs] boundingRectWithSize:size options:options];
+}
+
 @end
 
 @implementation NSAttributedString (NSAttributedStringDrawing)
 
 - (NSSize)size {
-    return [self.string sizeWithAttributes:self.attributes];
+    if (_cr_attributed_is_plain(self)) return _cr_plain_size(self.string, self.attributes);
+    return _cr_make_layout(self, 0.0, NSLineBreakByWordWrapping).size;
 }
 
 - (void)drawAtPoint:(NSPoint)point {
-    [self.string drawAtPoint:point withAttributes:self.attributes];
+    if (_cr_attributed_is_plain(self)) _cr_plain_draw_at_point(self.string, point, self.attributes);
+    else _cr_layout_draw_at_point(self, point);
 }
 
 - (void)drawInRect:(NSRect)rect {
-    [self.string drawInRect:rect withAttributes:self.attributes];
+    if (_cr_attributed_is_plain(self)) _cr_plain_draw_in_rect(self.string, rect, self.attributes);
+    else _cr_layout_draw_in_rect(self, rect);
+}
+
+- (NSRect)boundingRectWithSize:(NSSize)size options:(NSStringDrawingOptions)options {
+    BOOL lines = (options & NSStringDrawingUsesLineFragmentOrigin) != 0;
+    CGFloat width = lines && size.width > 0 ? size.width : 0.0;
+    NSParagraphStyle *ps = _cr_first_paragraph_style(self);
+    NSUInteger mode = lines && ps ? ps.lineBreakMode : NSLineBreakByWordWrapping;
+    NSSize used = _cr_make_layout(self, width, mode).size;
+    return NSMakeRect(0, 0, used.width, used.height);
 }
 
 @end

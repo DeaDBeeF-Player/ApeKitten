@@ -42,6 +42,18 @@ static inline NSRange NSMakeRange(NSUInteger loc, NSUInteger len) {
     return r;
 }
 
+static inline NSUInteger NSMaxRange(NSRange range) {
+    return range.location + range.length;
+}
+
+static inline BOOL NSLocationInRange(NSUInteger loc, NSRange range) {
+    return loc >= range.location && loc - range.location < range.length;
+}
+
+static inline BOOL NSEqualRanges(NSRange a, NSRange b) {
+    return a.location == b.location && a.length == b.length;
+}
+
 #ifndef NS_ENUM
 #define NS_ENUM(_type, _name) enum _name : _type _name; enum __attribute__((enum_extensibility(open))) _name : _type
 #endif

@@ -163,6 +163,7 @@ extern void run_table_attributed_tests(void);
 extern void run_tabs_text_tests(void);
 extern void run_text_smoothing_tests(void);
 extern void run_text_runs_tests(void);
+extern void run_textlayout_tests(void);
 extern void run_textutf16_tests(void);
 extern void run_pasteboard_tests(void);
 extern void run_popover_fit_tests(void);
@@ -253,6 +254,7 @@ static const TestSuite g_suites[] = {
     { "tabstext", 0, run_tabs_text_tests },
     { "text_smoothing", 0, run_text_smoothing_tests },
     { "text_runs", 0, run_text_runs_tests },
+    { "textlayout", 0, run_textlayout_tests },
     { "textutf16", 0, run_textutf16_tests },
     { "pasteboard", 0, run_pasteboard_tests },
     { "popoverfit", 0, run_popover_fit_tests },

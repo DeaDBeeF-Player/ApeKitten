@@ -111,6 +111,7 @@ CORE_OBJS := \
 	$(BUILD_DIR)/NSAffineTransform.o \
 	$(BUILD_DIR)/NSFont.o \
 	$(BUILD_DIR)/NSStringDrawing.o \
+	$(BUILD_DIR)/_CRTextLayout.o \
 	$(BUILD_DIR)/_CRLayerPaint.o \
 	$(BUILD_DIR)/CRTheme.o \
 	$(BUILD_DIR)/CRText.o \
@@ -270,6 +271,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_tabs_text.o \
 	$(BUILD_DIR)/test_text_smoothing.o \
 	$(BUILD_DIR)/test_text_runs.o \
+	$(BUILD_DIR)/test_text_layout.o \
 	$(BUILD_DIR)/test_text_utf16.o \
 	$(BUILD_DIR)/test_pasteboard.o \
 	$(BUILD_DIR)/test_popover_fit.o \
@@ -484,6 +486,9 @@ $(BUILD_DIR)/NSFont.o: ApeKitten/AppKit/NSFont.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/NSStringDrawing.o: ApeKitten/AppKit/NSStringDrawing.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/_CRTextLayout.o: ApeKitten/AppKit/_CRTextLayout.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/_CRLayerPaint.o: ApeKitten/AppKit/_CRLayerPaint.m | $(BUILD_DIR)
@@ -833,6 +838,9 @@ $(BUILD_DIR)/test_tabs_text.o: tests/test_tabs_text.m tests/test_harness.h tests
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_text_smoothing.o: tests/test_text_smoothing.m tests/test_harness.h tests/render_view.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_text_layout.o: tests/test_text_layout.m tests/test_harness.h tests/gtk_test_helpers.h tests/render_view.h ApeKitten/AppKit/_CRTextLayout.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_text_utf16.o: tests/test_text_utf16.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
