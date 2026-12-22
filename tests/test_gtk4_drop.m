@@ -168,9 +168,61 @@ static void test_gtk4_text_drop_puts_the_string_on_the_pasteboard(void) {
 #endif
 }
 
+/* As in AppKit, a window which a modal session or a sheet of its own blocks takes no drop: its views are not asked */
+static void test_gtk4_blocked_window_takes_no_drop(void) {
+#if CR_GTK == 3
+    SKIP_TEST("GTK 4 only (the GTK 3 drop: test_drop_on_a_blocked_window_is_refused)");
+#else
+    [NSApplication sharedApplication];
+    DropRecorderView *view = [[DropRecorderView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    [view registerForDraggedTypes:@[ NSFilenamesPboardType ]];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 150)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.contentView = view;
+    [window makeKeyAndOrderFront:nil];
+    const char *paths[] = { "/tmp/a.mp3" };
+    /* a sheet of its own */
+    NSWindow *sheet = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 80, 40)
+                                                  styleMask:NSWindowStyleMaskTitled
+                                                    backing:NSBackingStoreBuffered
+                                                      defer:NO];
+    [window beginSheet:sheet completionHandler:nil];
+    gboolean withSheet = drop_files(view, paths, 1);
+    NSUInteger callsWithSheet = view.calls.count;
+    [window endSheet:sheet];
+    /* a modal session of another window */
+    NSWindow *modal = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 80, 40)
+                                                  styleMask:NSWindowStyleMaskTitled
+                                                    backing:NSBackingStoreBuffered
+                                                      defer:NO];
+    __block gboolean inSession = TRUE;
+    __block NSUInteger callsInSession = 99;
+    const char *const *dropped = paths;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        inSession = drop_files(view, dropped, 1);
+        callsInSession = view.calls.count;
+        [NSApp stopModal];
+    });
+    [NSApp runModalForWindow:modal];
+    [modal close];
+    /* and afterwards it takes one */
+    gboolean after = drop_files(view, paths, 1);
+    [window close];
+    ASSERT_TRUE(!withSheet);
+    ASSERT_EQ(callsWithSheet, 0);
+    ASSERT_TRUE(!inSession);
+    ASSERT_EQ(callsInSession, 0);
+    ASSERT_TRUE(after);
+    ASSERT_TRUE([view.calls containsObject:@"perform"]);
+#endif
+}
+
 void run_gtk4_drop_tests(void) {
     RUN_TEST(test_gtk4_external_file_drop_gives_all_the_files);
     RUN_TEST(test_gtk4_external_file_drop_replaces_the_previous_data);
     RUN_TEST(test_gtk4_drop_stops_when_prepare_says_no);
     RUN_TEST(test_gtk4_text_drop_puts_the_string_on_the_pasteboard);
+    RUN_TEST(test_gtk4_blocked_window_takes_no_drop);
 }

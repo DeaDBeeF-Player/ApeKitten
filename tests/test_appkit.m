@@ -1186,6 +1186,59 @@ static void test_drag_and_drop_between_views(void) {
 #endif
 }
 
+/* As in AppKit, a window which a sheet of its own (or a modal session) blocks takes no drop: a real drag from the
+   window's own view, with the sheet put on after the drag began, is not entered, performed or accepted */
+static void test_drop_on_a_blocked_window_is_refused(void) {
+    [NSApplication sharedApplication];
+    TestDndView *root = [[TestDndView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    TestDndView *left = [[TestDndView alloc] initWithFrame:NSMakeRect(0, 0, 150, 200)];
+    TestDndView *right = [[TestDndView alloc] initWithFrame:NSMakeRect(150, 0, 150, 200)];
+    [root addSubview:left];
+    [root addSubview:right];
+    left.canDrag = YES;
+    right.answer = NSDragOperationCopy;
+    [right registerForDraggedTypes:@[ NSPasteboardTypeString ]];
+    NSWindow *window = sheet_test_window();
+    window.contentView = root;
+    [window makeKeyAndOrderFront:nil];
+    PUMP_UNTIL(widget_laid_out([left _gtkWidget]) && widget_laid_out([right _gtkWidget]));
+    GtkWidget *top = _cr_gtk_toplevel([left _gtkWidget]);
+    if (!_cr_gtk_test_real_pointer_available(top)) {
+        [window orderOut:nil];
+        SKIP_TEST("needs a real pointer (GTK 3 on X11; the GTK 4 drop: test_gtk4_blocked_window_takes_no_drop)");
+    }
+#if CR_GTK == 3
+    /* low in the window: the sheet is at its top */
+    _cr_gtk_test_real_move(top, 50, 170);
+    ASSERT_TRUE(_cr_gtk_test_real_button(top, TRUE));
+    pump_events_until(^BOOL { return left.downs == 1; });
+    _cr_gtk_test_real_move(top, 60, 175);
+    pump_events_until(^BOOL { return left.began; });
+    ASSERT_TRUE(left.began);
+    NSWindow *sheet = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 60, 30)
+                                                  styleMask:NSWindowStyleMaskTitled
+                                                    backing:NSBackingStoreBuffered
+                                                      defer:NO];
+    [window beginSheet:sheet completionHandler:nil];
+    pump_idle(100);
+    _cr_gtk_test_real_move(top, 230, 170);
+    _cr_gtk_test_real_move(top, 240, 175);
+    pump_idle(300); /* negative: the view may not be entered */
+    int entered = right.entered;
+    ASSERT_TRUE(_cr_gtk_test_real_button(top, FALSE));
+    BOOL ended = pump_until_timeout(^BOOL { return left.ended == 1; }, 5000);
+    if (!ended) _cr_gtk_test_real_escape(top);
+    pump_idle(100);
+    [window endSheet:sheet];
+    pump_idle(50);
+    [window orderOut:nil];
+    ASSERT_EQ(entered, 0);
+    ASSERT_TRUE(ended);
+    ASSERT_EQ(right.performed, 0);
+    ASSERT_EQ((long long)left.endedOp, (long long)NSDragOperationNone);
+#endif
+}
+
 static void test_font_manager_color_panel_and_table_headers(void) {
     /* NSFontManager */
     NSFontManager *fm = [NSFontManager sharedFontManager];
@@ -4215,6 +4268,7 @@ void run_appkit_tests(void) {
     RUN_TEST(test_window_menubar_and_toolbar);
     RUN_TEST(test_view_events_and_dnd);
     RUN_TEST(test_drag_and_drop_between_views);
+    RUN_TEST(test_drop_on_a_blocked_window_is_refused);
     RUN_TEST(test_font_manager_color_panel_and_table_headers);
     RUN_TEST(test_coregraphics_compat_and_framework_stubs);
     RUN_TEST(test_grid_first_baseline_alignment);

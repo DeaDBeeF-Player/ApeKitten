@@ -36,6 +36,7 @@ static void pump(void) {
 @interface CRModalTestView : NSView {
 @public
     int keys;
+    int actions;
 }
 @end
 
@@ -45,6 +46,26 @@ static void pump(void) {
     (void)event;
     keys++;
 }
+- (void)modalTestAction:(id)sender {
+    (void)sender;
+    actions++;
+}
+@end
+
+/* The target of a menu item which is not in a window */
+@interface CRModalTestTarget : NSObject {
+@public
+    int actions;
+    BOOL worksWhenModal;
+}
+@end
+
+@implementation CRModalTestTarget
+- (void)modalTestAction:(id)sender {
+    (void)sender;
+    actions++;
+}
+- (BOOL)worksWhenModal { return worksWhenModal; }
 @end
 
 static NSWindow *new_window(int width, int height) {
@@ -715,6 +736,124 @@ static void test_modal_sessions_nest(void) {
     pump();
 }
 
+/* As in AppKit, a timer of the default mode (scheduledTimer...) does not fire in a modal session: it fires once when
+   the session ends. One added for the common modes or the modal panel mode fires in it. */
+static void test_default_mode_timers_wait_for_the_end_of_a_session(void) {
+    NSWindow *window = new_window(200, 100);
+    __block int repeating = 0, once = 0, common = 0, modal = 0;
+    NSTimer *repeatingTimer = [NSTimer scheduledTimerWithTimeInterval:0.02 repeats:YES block:^(NSTimer *t) {
+        (void)t;
+        repeating++;
+    }];
+    NSTimer *onceTimer = [NSTimer scheduledTimerWithTimeInterval:0.03 repeats:NO block:^(NSTimer *t) {
+        (void)t;
+        once++;
+    }];
+    NSTimer *commonTimer = [NSTimer scheduledTimerWithTimeInterval:0.02 repeats:YES block:^(NSTimer *t) {
+        (void)t;
+        common++;
+    }];
+    [[NSRunLoop currentRunLoop] addTimer:commonTimer forMode:NSRunLoopCommonModes];
+    NSTimer *modalTimer = [NSTimer timerWithTimeInterval:0.02 repeats:YES block:^(NSTimer *t) {
+        (void)t;
+        modal++;
+    }];
+    [[NSRunLoop currentRunLoop] addTimer:modalTimer forMode:NSModalPanelRunLoopMode];
+    __block int repeatingInside = -1, onceInside = -1, commonInside = -1, modalInside = -1;
+    run_modal(window, ^{
+        repeatingInside = repeating;
+        onceInside = once;
+        commonInside = common;
+        modalInside = modal;
+        [NSApp stopModal];
+    });
+    BOOL onceValidAfterSession = onceTimer.valid;
+    pump();
+    ASSERT_EQ(repeatingInside, 0);
+    ASSERT_EQ(onceInside, 0);
+    ASSERT_TRUE(commonInside > 0);
+    ASSERT_TRUE(modalInside > 0);
+    /* when the session is over: the held timers fire, the one which does not repeat once, and is done */
+    ASSERT_TRUE(onceValidAfterSession);
+    ASSERT_EQ(once, 1);
+    ASSERT_TRUE(!onceTimer.valid);
+    ASSERT_TRUE(repeating >= 1);
+    int before = repeating;
+    pump();
+    pump();
+    ASSERT_TRUE(repeating > before); /* and it keeps its schedule */
+    [repeatingTimer invalidate];
+    [commonTimer invalidate];
+    [modalTimer invalidate];
+    [window close];
+    pump();
+}
+
+/* -fire calls the timer now; one which does not repeat is done then */
+static void test_timer_fire(void) {
+    __block int fired = 0;
+    NSTimer *timer = [NSTimer scheduledTimerWithTimeInterval:60 repeats:NO block:^(NSTimer *t) {
+        (void)t;
+        fired++;
+    }];
+    [timer fire];
+    ASSERT_EQ(fired, 1);
+    ASSERT_TRUE(!timer.valid);
+    NSTimer *repeating = [NSTimer scheduledTimerWithTimeInterval:60 repeats:YES block:^(NSTimer *t) {
+        (void)t;
+        fired++;
+    }];
+    [repeating fire];
+    ASSERT_EQ(fired, 2);
+    ASSERT_TRUE(repeating.valid);
+    [repeating invalidate];
+}
+
+/* As in AppKit, in a modal session a key equivalent of the main menu runs only an item which acts on the modal window
+   (its target, or whoever answers it, is in that window) or whose target works when modal */
+static void test_menu_key_equivalents_in_a_modal_session(void) {
+    if (!can_press_keys()) SKIP_TEST("cannot press keys here (GTK 4 without xdotool)");
+    NSMenu *saved = NSApp.mainMenu;
+    NSMenu *mainMenu = [[NSMenu alloc] initWithTitle:@"Main"];
+    NSMenuItem *top = [mainMenu addItemWithTitle:@"File" action:nil keyEquivalent:@""];
+    NSMenu *file = [[NSMenu alloc] initWithTitle:@"File"];
+    top.submenu = file;
+    NSMenuItem *item = [file addItemWithTitle:@"Act" action:@selector(modalTestAction:) keyEquivalent:@"a"];
+    item.keyEquivalentModifierMask = 0;
+    CRModalTestTarget *appTarget = [[CRModalTestTarget alloc] init];
+    item.target = appTarget;
+    NSApp.mainMenu = mainMenu;
+    NSWindow *window = show_window(200, 100);
+    CRModalTestView *view = (CRModalTestView *)window.contentView;
+    /* outside a session the item runs */
+    press_key(window);
+    int outside = appTarget->actions;
+    __block int appInside = -1, worksInside = -1, viewInside = -1, chainInside = -1;
+    run_modal(window, ^{
+        [window makeFirstResponder:view];
+        press_key(window); /* the application's item waits */
+        appInside = appTarget->actions;
+        appTarget->worksWhenModal = YES;
+        press_key(window);
+        worksInside = appTarget->actions;
+        item.target = view; /* a view of the modal window */
+        press_key(window);
+        viewInside = view->actions;
+        item.target = nil; /* the responder chain: the view, which is in the modal window */
+        press_key(window);
+        chainInside = view->actions;
+        [NSApp stopModal];
+    });
+    NSApp.mainMenu = saved;
+    ASSERT_EQ(outside, 1);
+    ASSERT_EQ(appInside, 1);
+    ASSERT_EQ(worksInside, 2);
+    ASSERT_EQ(viewInside, 1);
+    ASSERT_EQ(chainInside, 2);
+    [window close];
+    pump();
+}
+
 void run_app_modal_tests(void) {
     printf("=== Window list, screen coordinates, modal sessions ===\n");
     @autoreleasepool {
@@ -739,4 +878,7 @@ void run_app_modal_tests(void) {
     RUN_TEST(test_modal_session_blocks_the_other_windows);
     RUN_TEST(test_stop_from_the_main_queue);
     RUN_TEST(test_modal_sessions_nest);
+    RUN_TEST(test_default_mode_timers_wait_for_the_end_of_a_session);
+    RUN_TEST(test_timer_fire);
+    RUN_TEST(test_menu_key_equivalents_in_a_modal_session);
 }

@@ -9,6 +9,7 @@
  */
 
 #import "_CREvents.h"
+#import "_CRWindow.h"
 #import <objc/runtime.h>
 #import <string.h>
 
@@ -130,6 +131,30 @@ static NSMenuItem *_cr_find_key_item(NSMenu *menu, CRKey key, NSEventModifierFla
 }
 
 /* The window handles the key itself when this gives NO */
+/* As in AppKit, a modal session leaves only the items which act on the modal window: those whose target (or, without
+   one, whoever in the responder chain answers) is that window, its sheet, a view or controller in it or its delegate,
+   or says that it works when modal (-worksWhenModal). The application's own items (Quit, Preferences, ...) wait. */
+static BOOL _cr_item_works_in_modal_session(NSMenuItem *item) {
+    NSWindow *modal = _CRModalWindow();
+    if (!modal) return YES;
+    id target = item.target ?: [NSApp targetForAction:item.action];
+    if (!target) return NO;
+    if ([target respondsToSelector:@selector(worksWhenModal)] && [(NSPanel *)target worksWhenModal]) return YES;
+    if (target == modal.delegate) return YES;
+    NSWindow *window = nil;
+    if ([target isKindOfClass:[NSWindow class]]) window = target;
+    else if ([target isKindOfClass:[NSView class]]) window = [(NSView *)target window];
+    else if ([target isKindOfClass:[NSViewController class]] && [(NSViewController *)target isViewLoaded]) {
+        window = [(NSViewController *)target view].window;
+    } else if ([target isKindOfClass:[NSWindowController class]] && [(NSWindowController *)target isWindowLoaded]) {
+        window = [(NSWindowController *)target window];
+    }
+    for (int depth = 0; window && depth < 16; depth++, window = window.sheetParent) {
+        if (window == modal) return YES;
+    }
+    return NO;
+}
+
 BOOL _CRPerformMenuKeyEquivalent(CRKey key, NSEventModifierFlags flags) {
     NSMenu *main = NSApp.mainMenu;
     if (!main) return NO;
@@ -140,6 +165,7 @@ BOOL _CRPerformMenuKeyEquivalent(CRKey key, NSEventModifierFlags flags) {
        of its own, that one deletes too, unless an item has it */
     if (!item && key == CRKeyDelete) item = _cr_find_key_item(main, CRKeyBackspace, want);
     if (!item) return NO;
+    if (!_cr_item_works_in_modal_session(item)) return NO;
     _CRMenuItemValidate(item, nil);
     if (!item.isEnabled) return NO;
     _CRMenuItemPerform(item, nil);

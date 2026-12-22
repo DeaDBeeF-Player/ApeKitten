@@ -28,6 +28,7 @@ NS_SWIFT_NAME(Timer)
                            repeats:(BOOL)repeats
                              block:(void (^)(NSTimer *timer))block;
 
+- (void)fire;
 - (void)invalidate;
 
 @end

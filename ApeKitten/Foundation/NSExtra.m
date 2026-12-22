@@ -1162,6 +1162,10 @@ static NSArray *_cr_objects_of_list(id first, va_list args) {
 
 /* --- NSRunLoop --- */
 
+@interface NSTimer (CRRunLoopModes)
+- (void)_addToRunLoopMode:(NSString *)mode; /* NSServices.m */
+@end
+
 @implementation NSRunLoop
 
 + (NSRunLoop *)mainRunLoop {
@@ -1174,10 +1178,9 @@ static NSArray *_cr_objects_of_list(id first, va_list args) {
     return [self mainRunLoop];
 }
 
+/* NSTimer already schedules on the main loop (NSServices.m); the mode says whether it fires in a modal session */
 - (void)addTimer:(NSTimer *)timer forMode:(NSRunLoopMode)mode {
-    (void)timer;
-    (void)mode;
-    /* NSTimer already schedules on the GLib main loop */
+    [timer _addToRunLoopMode:mode];
 }
 
 @end

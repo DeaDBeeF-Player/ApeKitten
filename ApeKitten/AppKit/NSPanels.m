@@ -6,6 +6,16 @@
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
 #import "backend/_crb_panel.h"
+#import "_CRWindow.h"
+
+/* -runModal of a file panel is a modal session in AppKit's modal panel mode (timers, see _CRWindow.h); as a sheet it
+   is not */
+static NSModalResponse _cr_run_modal_panel(NSModalResponse (^run)(void)) {
+    _CRTimersEnterModalMode();
+    NSModalResponse response = run();
+    _CRTimersLeaveModalMode();
+    return response;
+}
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
    (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
@@ -113,7 +123,9 @@ static BOOL g_fileDialogOpen = NO;
 }
 
 - (NSModalResponse)runModal {
-    return [self _runModalForWindow:nil];
+    return _cr_run_modal_panel(^NSModalResponse {
+        return [self _runModalForWindow:nil];
+    });
 }
 
 - (void)beginSheetModalForWindow:(NSWindow *)sheetWindow completionHandler:(void (^)(NSModalResponse result))handler {
@@ -176,7 +188,9 @@ static BOOL g_fileDialogOpen = NO;
 }
 
 - (NSModalResponse)runModal {
-    return [self _runModalForWindow:nil];
+    return _cr_run_modal_panel(^NSModalResponse {
+        return [self _runModalForWindow:nil];
+    });
 }
 
 - (void)beginSheetModalForWindow:(NSWindow *)sheetWindow completionHandler:(void (^)(NSModalResponse result))handler {

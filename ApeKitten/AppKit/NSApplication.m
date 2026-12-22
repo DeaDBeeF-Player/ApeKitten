@@ -14,6 +14,8 @@
 
 NSString *const NSApplicationDidBecomeActiveNotification = @"NSApplicationDidBecomeActiveNotification";
 NSString *const NSApplicationDidResignActiveNotification = @"NSApplicationDidResignActiveNotification";
+NSRunLoopMode const NSModalPanelRunLoopMode = @"NSModalPanelRunLoopMode";
+NSRunLoopMode const NSEventTrackingRunLoopMode = @"NSEventTrackingRunLoopMode";
 
 NSApplication *NSApp = nil;
 
@@ -264,6 +266,7 @@ static NSAppearance *g_appAppearance = nil;
     if (!window.isVisible) [window center];
     [window makeKeyAndOrderFront:nil];
     _CRModalStateChanged();
+    _CRTimersEnterModalMode();
     _crb_app_modal_begin();
     BOOL wasTerminating = g_terminateDone;
     while (session->code == NSModalResponseContinue) {
@@ -274,6 +277,7 @@ static NSAppearance *g_appAppearance = nil;
         if (!alive || (!wasTerminating && g_terminateDone)) break;
     }
     _crb_app_modal_end();
+    _CRTimersLeaveModalMode();
     [g_modalSessions removeLastObject];
     _CRModalStateChanged();
     return session->code == NSModalResponseContinue ? NSModalResponseAbort : session->code;

@@ -270,10 +270,26 @@ static void _cr_dnd_begin_tracking(_CRDndSite *site, GdkDragContext *ctx) {
 
 /* --- Destination signals --- */
 
+/* A window which a modal session or a sheet of its own blocks takes no drop, as in AppKit (the pointer events GTK 3
+   blocks do not include those of a drag) */
+static BOOL _cr_dnd_window_blocked(_CRDndSite *site) {
+    NSWindow *window = site->window;
+    return window && ([window _isBlockedByModal] || window.attachedSheet);
+}
+
 static gboolean _cr_dnd_motion_cb(GtkWidget *widget, GdkDragContext *ctx, gint x, gint y, guint time, gpointer data) {
     (void)widget;
     _CRDndSite *site = _cr_dnd_site_of(data);
     if (!site) return FALSE;
+    if (_cr_dnd_window_blocked(site)) {
+        if (site->leaveIdle) {
+            g_source_remove(site->leaveIdle);
+            site->leaveIdle = 0;
+        }
+        _cr_dnd_send_exited(site);
+        gdk_drag_status(ctx, (GdkDragAction)0, time);
+        return FALSE;
+    }
     if (site->leaveIdle) { /* it left and came back: the exit is due now */
         g_source_remove(site->leaveIdle);
         site->leaveIdle = 0;
@@ -348,6 +364,11 @@ static gboolean _cr_dnd_drop_cb(GtkWidget *widget, GdkDragContext *ctx, gint x, 
         site->leaveIdle = 0;
     }
     if (site->context != ctx) _cr_dnd_begin_tracking(site, ctx);
+    if (_cr_dnd_window_blocked(site)) {
+        _cr_dnd_send_exited(site);
+        _cr_dnd_finish(site, ctx, NO, time);
+        return TRUE;
+    }
     NSView *view = site->target ?: _cr_dnd_view_at(site, x, y);
     if (!view) {
         _cr_dnd_finish(site, ctx, NO, time);

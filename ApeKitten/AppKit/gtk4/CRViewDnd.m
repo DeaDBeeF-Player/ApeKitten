@@ -121,8 +121,16 @@ static GdkDragAction _cr_drop_answer(GtkDropTarget *target, NSDragOperation op, 
     return g_lastDropAction;
 }
 
+/* A window which a modal session or a sheet of its own blocks takes no drop, as in AppKit (the events the modal
+   session blocks do not include those of a drag) */
+static BOOL _cr_drop_window_blocked(NSView *view) {
+    NSWindow *window = view.window;
+    return window && ([window _isBlockedByModal] || window.attachedSheet);
+}
+
 static GdkDragAction _cr_drop_enter_cb(GtkDropTarget *target, double x, double y, gpointer user_data) {
     NSView *view = (__bridge NSView *)user_data;
+    if (_cr_drop_window_blocked(view)) return (GdkDragAction)0;
     _cr_drop_declare_external_types(target);
     g_lastDropOp = NSDragOperationNone;
     BOOL copy = _cr_drop_is_copy(target) || _cr_drop_is_external(target);
@@ -138,6 +146,7 @@ static GdkDragAction _cr_drop_enter_cb(GtkDropTarget *target, double x, double y
 
 static GdkDragAction _cr_drop_motion_cb(GtkDropTarget *target, double x, double y, gpointer user_data) {
     NSView *view = (__bridge NSView *)user_data;
+    if (_cr_drop_window_blocked(view)) return (GdkDragAction)0;
     BOOL copy = _cr_drop_is_copy(target) || _cr_drop_is_external(target);
     if ([view respondsToSelector:@selector(draggingUpdated:)]) {
         NSDraggingSession *info = [[NSDraggingSession alloc] init];
@@ -160,6 +169,7 @@ static void _cr_drop_leave_cb(GtkDropTarget *target, gpointer user_data) {
 
 static gboolean _cr_drop_drop_cb(GtkDropTarget *target, const GValue *value, double x, double y, gpointer user_data) {
     NSView *view = (__bridge NSView *)user_data;
+    if (_cr_drop_window_blocked(view)) return FALSE;
     NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
     BOOL external = _cr_drop_is_external(target);
     GdkDrop *currentDrop = target ? gtk_drop_target_get_current_drop(target) : NULL;

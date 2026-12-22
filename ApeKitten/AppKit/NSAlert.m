@@ -77,7 +77,10 @@
 
 - (NSModalResponse)runModal {
     [NSApplication sharedApplication];
-    return [self _runModalOverWindow:_CRActiveWindow()];
+    _CRTimersEnterModalMode();
+    NSModalResponse response = [self _runModalOverWindow:_CRActiveWindow()];
+    _CRTimersLeaveModalMode();
+    return response;
 }
 
 /* As a sheet the alert returns at once, and the handler runs when a button is pressed */

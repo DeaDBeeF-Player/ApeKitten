@@ -132,9 +132,56 @@
     void (^_block)(NSTimer *);
     BOOL _repeats;
     BOOL _valid;
+    BOOL _commonModes; /* added for a mode besides the default one: it also fires in a modal session */
+    BOOL _held;        /* it came due in a modal session and fires when the session ends */
     unsigned long _timerId;
 }
 @end
+
+/* The run loop modes, as far as timers see them. A timer is in the default mode (scheduledTimer...), and also in the
+   common modes once it is added for one with -[NSRunLoop addTimer:forMode:]. In a modal session (-runModalForWindow:,
+   -[NSAlert runModal], -[NSSavePanel runModal]: AppKit's modal panel mode) a timer of the default mode only does not fire;
+   when it comes due it is held, and fires once when the session ends, as in AppKit. */
+static int g_modalDepth;
+static NSMutableArray<NSTimer *> *g_heldTimers;
+
+void _CRTimersEnterModalMode(void) {
+    g_modalDepth++;
+}
+
+void _CRTimersLeaveModalMode(void) {
+    if (g_modalDepth <= 0 || --g_modalDepth > 0 || !g_heldTimers.count) return;
+    NSArray<NSTimer *> *held = g_heldTimers;
+    g_heldTimers = nil;
+    /* from the main loop, after the code which ended the session */
+    dispatch_async(dispatch_get_main_queue(), ^{
+        for (NSTimer *timer in held) {
+            timer->_held = NO;
+            if (timer->_valid && g_modalDepth == 0) [timer fire];
+            else if (timer->_valid) {
+                /* in another session already: held for that one */
+                timer->_held = YES;
+                if (!g_heldTimers) g_heldTimers = [NSMutableArray array];
+                [g_heldTimers addObject:timer];
+            }
+        }
+    });
+}
+
+/* Calls what the timer calls; NO if it has no target any more */
+static BOOL _cr_timer_call(NSTimer *timer) {
+    if (timer->_block) {
+        timer->_block(timer);
+        return YES;
+    }
+    id target = timer->_target;
+    if (!target) return NO;
+    IMP imp = class_getMethodImplementation(object_getClass(target), timer->_selector);
+    if (imp) {
+        ((void (*)(id, SEL, id))(void *)imp)(target, timer->_selector, timer);
+    }
+    return YES;
+}
 
 /* The timer holds a reference to itself while it is scheduled: -invalidate, or the end of a timer which does not
    repeat, gives it up (once) */
@@ -143,18 +190,18 @@ static int _cr_timer_cb(void *context) {
     if (!timer || !timer->_valid) {
         return 0;
     }
-    if (timer->_block) {
-        timer->_block(timer);
-    } else {
-        id target = timer->_target;
-        if (!target) {
-            [timer invalidate];
-            return 0;
+    if (g_modalDepth > 0 && !timer->_commonModes) {
+        /* it stays scheduled (and keeps its reference) until the session ends */
+        if (!timer->_held) {
+            timer->_held = YES;
+            if (!g_heldTimers) g_heldTimers = [NSMutableArray array];
+            [g_heldTimers addObject:timer];
         }
-        IMP imp = class_getMethodImplementation(object_getClass(target), timer->_selector);
-        if (imp) {
-            ((void (*)(id, SEL, id))(void *)imp)(target, timer->_selector, timer);
-        }
+        return 1;
+    }
+    if (!_cr_timer_call(timer)) {
+        [timer invalidate];
+        return 0;
     }
     if (!timer->_valid) {
         return 0; /* invalidated by what it called */
@@ -211,6 +258,21 @@ static int _cr_timer_cb(void *context) {
 
 - (BOOL)isValid { return _valid; }
 - (id)userInfo { return _userInfo; }
+
+/* As in AppKit: what the timer calls, now; a timer which does not repeat is invalidated, one which repeats keeps its
+   schedule */
+- (void)fire {
+    if (!_valid) return;
+    NSTimer *keep = self;
+    BOOL called = _cr_timer_call(keep);
+    if (!called || !_repeats) [keep invalidate];
+}
+
+/* -[NSRunLoop addTimer:forMode:]: any mode besides the default one (the common modes, the modal panel mode, the event
+   tracking mode) lets the timer fire in a modal session */
+- (void)_addToRunLoopMode:(NSString *)mode {
+    if (mode && ![mode isEqualToString:NSDefaultRunLoopMode]) _commonModes = YES;
+}
 
 - (void)invalidate {
     if (!_valid) return;
