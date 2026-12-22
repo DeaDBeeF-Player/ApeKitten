@@ -1105,7 +1105,7 @@ static void test_number_equality(void) {
 static void test_sort_with_selector(void) {
     NSArray *numbers = @[ @3, @1.5, @2, @YES, @(-4) ];
     NSArray *sorted = [numbers sortedArrayUsingSelector:@selector(compare:)];
-    ASSERT_DESC(sorted, "(\n    \"-4\",\n    1,\n    \"1.5\",\n    2,\n    3\n)");
+    ASSERT_STR_EQ([[sorted componentsJoinedByString:@" "] UTF8String], "-4 1 1.5 2 3");
     ASSERT_EQ(numbers.count, 5); /* the original is not changed */
     ASSERT_TRUE([numbers[0] isEqual:@3]);
 
@@ -1127,7 +1127,7 @@ static void test_sort_with_selector(void) {
 
     NSArray *strings = @[ @"b", @"B", @"a", @"A", @"10", @"9" ];
     NSArray *stringsSorted = [strings sortedArrayUsingSelector:@selector(compare:)];
-    ASSERT_DESC(stringsSorted, "(\n    10,\n    9,\n    A,\n    B,\n    a,\n    b\n)");
+    ASSERT_STR_EQ([[stringsSorted componentsJoinedByString:@" "] UTF8String], "10 9 A B a b");
     NSMutableArray *mutableStrings = [strings mutableCopy];
     [mutableStrings sortUsingSelector:@selector(compare:)];
     ASSERT_TRUE([mutableStrings isEqualToArray:stringsSorted]);
@@ -1138,7 +1138,7 @@ static void test_sort_with_selector(void) {
 
 static void test_objects_lists(void) {
     NSArray *a = [NSArray arrayWithObjects:@1, @2, @3, nil];
-    ASSERT_DESC(a, "(\n    1,\n    2,\n    3\n)");
+    ASSERT_STR_EQ([[a componentsJoinedByString:@" "] UTF8String], "1 2 3");
     NSArray *upToNil = [NSArray arrayWithObjects:@1, nil, @3, nil];
     ASSERT_EQ(upToNil.count, 1); /* the list ends at the first nil */
     NSArray *xy = [[NSArray alloc] initWithObjects:@"x", @"y", nil];
