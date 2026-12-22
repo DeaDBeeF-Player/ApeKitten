@@ -897,6 +897,7 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
 /* Takes the attached sheet off this window and hides it. Unlike -close, this posts no notification. */
 - (void)_detachSheet:(NSWindow *)sheetWindow {
     sheetWindow->_sheetParent = nil;
+    sheetWindow->_orderedIn = NO; /* the backend hides it */
     if (!sheetWindow->_peer) return;
     _crb_window_detach_sheet(sheetWindow->_peer);
     _crb_window_set_title(sheetWindow->_peer, sheetWindow->_title);
