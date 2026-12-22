@@ -14,6 +14,15 @@ NS_ASSUME_NONNULL_BEGIN
 @class NSURL;
 @class NSError;
 
+typedef NS_OPTIONS(NSUInteger, NSDataSearchOptions) {
+    NSDataSearchBackwards = 1UL << 0,
+    NSDataSearchAnchored = 1UL << 1
+};
+
+/*
+ * Out of range (Apple raises NSRangeException): a range is clamped to the data; a range which starts behind the end
+ * is empty (getBytes: copies nothing, subdataWithRange: returns empty data, and the edits of NSMutableData ignore it).
+ */
 @interface NSData : NSObject
 
 @property (readonly) const void *bytes;
@@ -21,13 +30,60 @@ NS_ASSUME_NONNULL_BEGIN
 
 + (instancetype)data;
 + (instancetype)dataWithBytes:(nullable const void *)bytes length:(NSUInteger)length;
+/* The data takes the bytes (it frees them with free()) */
++ (instancetype)dataWithBytesNoCopy:(void *)bytes length:(NSUInteger)length;
++ (instancetype)dataWithBytesNoCopy:(void *)bytes length:(NSUInteger)length freeWhenDone:(BOOL)b;
++ (instancetype)dataWithData:(NSData *)data;
 + (nullable instancetype)dataWithContentsOfFile:(NSString *)path;
 + (nullable instancetype)dataWithContentsOfURL:(NSURL *)url;
 + (nullable instancetype)dataWithContentsOfURL:(NSURL *)url options:(NSUInteger)readOptionsMask error:(NSError **)errorPtr;
 - (instancetype)initWithBytes:(nullable const void *)bytes length:(NSUInteger)length;
+- (instancetype)initWithBytesNoCopy:(void *)bytes length:(NSUInteger)length;
+- (instancetype)initWithBytesNoCopy:(void *)bytes length:(NSUInteger)length freeWhenDone:(BOOL)b;
+- (instancetype)initWithData:(NSData *)data;
 - (BOOL)isEqualToData:(NSData *)other;
+- (void)getBytes:(void *)buffer length:(NSUInteger)length;
+- (void)getBytes:(void *)buffer range:(NSRange)range;
+- (NSData *)subdataWithRange:(NSRange)range;
+/* The range of the first (the last, with NSDataSearchBackwards) place in `searchRange` where the bytes of `dataToFind`
+   are; with NSDataSearchAnchored only at the start (the end, backwards) of `searchRange`; {NSNotFound, 0} when not
+   found, and for empty `dataToFind` */
+- (NSRange)rangeOfData:(NSData *)dataToFind options:(NSDataSearchOptions)mask range:(NSRange)searchRange;
 - (BOOL)writeToFile:(NSString *)path atomically:(BOOL)useAuxiliaryFile;
 - (BOOL)writeToURL:(NSURL *)url options:(NSUInteger)writeOptionsMask error:(NSError **)errorPtr;
+/* "{length = 5, bytes = 0x0102030405}"; from 25 bytes on the first 16 and the last 8: "{length = 25, bytes = 0x01080f16
+   1d242b32 3940474e 555c636a ... 787f868d 949ba2a9 }" */
+- (NSString *)description;
+/* An immutable copy of the same bytes (the object itself for an NSData which is not mutable) */
+- (id)copy;
+/* An NSMutableData with a copy of the bytes */
+- (id)mutableCopy;
+
+@end
+
+@interface NSMutableData : NSData
+
+/* The bytes, to write to. Never NULL, also for empty data. May change when the data grows. */
+@property (readonly) void *mutableBytes;
+/* Setting it: shorter, the data is cut; longer, the new bytes are zero */
+@property (readwrite) NSUInteger length;
+
++ (nullable instancetype)dataWithCapacity:(NSUInteger)aNumItems;
+/* Data of `length` bytes, all zero */
++ (nullable instancetype)dataWithLength:(NSUInteger)length;
+- (nullable instancetype)initWithCapacity:(NSUInteger)capacity;
+- (nullable instancetype)initWithLength:(NSUInteger)length;
+
+- (void)increaseLengthBy:(NSUInteger)extraLength;
+- (void)appendBytes:(nullable const void *)bytes length:(NSUInteger)length;
+- (void)appendData:(NSData *)other;
+/* The bytes of the range become `replacementLength` bytes from `replacementBytes` (the data grows or shrinks; NULL
+   bytes with a length give zero bytes; length 0 deletes the range) */
+- (void)replaceBytesInRange:(NSRange)range withBytes:(nullable const void *)replacementBytes length:(NSUInteger)replacementLength;
+- (void)replaceBytesInRange:(NSRange)range withBytes:(const void *)bytes;
+/* The bytes of the range become zero */
+- (void)resetBytesInRange:(NSRange)range;
+- (void)setData:(NSData *)data;
 
 @end
 

@@ -13,6 +13,7 @@
 #import <Foundation/NSNumber.h>
 #import <Foundation/NSTimer.h>
 #import <Foundation/NSURL.h>
+#import <Foundation/NSPointerFunctions.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -42,51 +43,156 @@ extern NSRunLoopMode const NSRunLoopCommonModes NS_SWIFT_NAME(common);
 + (NSNull *)null;
 @end
 
-@interface NSSet<__covariant ObjectType> : NSObject <NSFastEnumeration>
-@property (readonly) NSUInteger count;
-@property (readonly, copy) NSArray<ObjectType> *allObjects;
-+ (instancetype)set;
-+ (instancetype)setWithArray:(NSArray<ObjectType> *)array;
-- (instancetype)initWithArray:(NSArray<ObjectType> *)array;
-- (BOOL)containsObject:(ObjectType)anObject;
-- (nullable ObjectType)anyObject;
-- (BOOL)isEqualToSet:(NSSet<ObjectType> *)otherSet;
-@end
-
-@interface NSMutableSet<ObjectType> : NSSet<ObjectType>
-+ (instancetype)setWithCapacity:(NSUInteger)numItems;
-- (void)addObject:(ObjectType)object;
-- (void)removeObject:(ObjectType)object;
-- (void)removeAllObjects;
-@end
-
-@interface NSOrderedSet<__covariant ObjectType> : NSObject <NSFastEnumeration>
-@property (readonly) NSUInteger count;
-@property (readonly, copy) NSArray<ObjectType> *array;
-+ (instancetype)orderedSetWithArray:(NSArray<ObjectType> *)array;
-- (instancetype)initWithArray:(NSArray<ObjectType> *)array;
-- (BOOL)containsObject:(ObjectType)object;
-- (ObjectType)objectAtIndex:(NSUInteger)idx;
-- (NSUInteger)indexOfObject:(ObjectType)object;
-- (BOOL)isEqualToOrderedSet:(NSOrderedSet<ObjectType> *)other;
-@end
+@class NSIndexSet;
 
 @interface NSEnumerator<__covariant ObjectType> : NSObject <NSFastEnumeration>
 @property (readonly, copy) NSArray<ObjectType> *allObjects;
 - (nullable ObjectType)nextObject;
 @end
 
+@interface NSSet<__covariant ObjectType> : NSObject <NSFastEnumeration>
+@property (readonly) NSUInteger count;
+@property (readonly, copy) NSArray<ObjectType> *allObjects;
++ (instancetype)set;
++ (instancetype)setWithObject:(ObjectType)object;
++ (instancetype)setWithArray:(NSArray<ObjectType> *)array;
++ (instancetype)setWithSet:(NSSet<ObjectType> *)set;
+- (instancetype)initWithArray:(NSArray<ObjectType> *)array;
+- (instancetype)initWithSet:(NSSet<ObjectType> *)set;
+- (BOOL)containsObject:(ObjectType)anObject;
+/* The member which isEqual: to the object, nil when there is none */
+- (nullable ObjectType)member:(ObjectType)object;
+- (nullable ObjectType)anyObject;
+- (NSEnumerator<ObjectType> *)objectEnumerator;
+- (NSSet<ObjectType> *)setByAddingObject:(ObjectType)anObject;
+- (BOOL)isSubsetOfSet:(NSSet<ObjectType> *)otherSet;
+- (BOOL)intersectsSet:(NSSet<ObjectType> *)otherSet;
+- (BOOL)isEqualToSet:(NSSet<ObjectType> *)otherSet;
+@end
+
+@interface NSMutableSet<ObjectType> : NSSet<ObjectType>
++ (instancetype)setWithCapacity:(NSUInteger)numItems;
+- (instancetype)initWithCapacity:(NSUInteger)numItems;
+- (void)addObject:(ObjectType)object;
+- (void)addObjectsFromArray:(NSArray<ObjectType> *)array;
+- (void)removeObject:(ObjectType)object;
+- (void)removeAllObjects;
+- (void)unionSet:(NSSet<ObjectType> *)otherSet;
+- (void)minusSet:(NSSet<ObjectType> *)otherSet;
+- (void)intersectSet:(NSSet<ObjectType> *)otherSet;
+- (void)setSet:(NSSet<ObjectType> *)otherSet;
+@end
+
+/*
+ * A mutable set which counts how many times an object was added: addObject: of a member adds one to its count,
+ * removeObject: takes one off (the object leaves the set at 0). `count` is the number of different objects. A copy
+ * (copy and mutableCopy alike) is an NSCountedSet with the same counts. Two counted sets are equal when they have the
+ * same objects with the same counts; a counted set and another kind of set, when they have the same objects.
+ * unionSet: and minusSet: add and take off one for each object of the other set; intersectSet: removes the objects
+ * which are not in the other set. The description is that of a set, "{(\n    a,\n    b\n)}", without the counts (the
+ * order of the objects is that of their first addition, Apple's is by hash).
+ */
+@interface NSCountedSet<ObjectType> : NSMutableSet<ObjectType>
+- (NSUInteger)countForObject:(ObjectType)object;
+@end
+
+@interface NSOrderedSet<__covariant ObjectType> : NSObject <NSFastEnumeration>
+@property (readonly) NSUInteger count;
+@property (readonly, copy) NSArray<ObjectType> *array;
+@property (nullable, nonatomic, readonly) ObjectType firstObject;
+@property (nullable, nonatomic, readonly) ObjectType lastObject;
+@property (readonly, copy) NSSet<ObjectType> *set;
++ (instancetype)orderedSet;
++ (instancetype)orderedSetWithObject:(ObjectType)object;
++ (instancetype)orderedSetWithArray:(NSArray<ObjectType> *)array;
++ (instancetype)orderedSetWithOrderedSet:(NSOrderedSet<ObjectType> *)set;
+- (instancetype)initWithArray:(NSArray<ObjectType> *)array;
+- (instancetype)initWithOrderedSet:(NSOrderedSet<ObjectType> *)set;
+- (BOOL)containsObject:(ObjectType)object;
+- (ObjectType)objectAtIndex:(NSUInteger)idx;
+- (ObjectType)objectAtIndexedSubscript:(NSUInteger)idx;
+- (NSArray<ObjectType> *)objectsAtIndexes:(NSIndexSet *)indexes;
+- (NSUInteger)indexOfObject:(ObjectType)object;
+- (NSEnumerator<ObjectType> *)objectEnumerator;
+- (NSEnumerator<ObjectType> *)reverseObjectEnumerator;
+- (NSIndexSet *)indexesOfObjectsPassingTest:(BOOL (^)(ObjectType obj, NSUInteger idx, BOOL *stop))predicate;
+- (NSArray<ObjectType> *)sortedArrayUsingComparator:(NSComparator)cmptr;
+- (BOOL)isEqualToOrderedSet:(NSOrderedSet<ObjectType> *)other;
+- (BOOL)isSubsetOfOrderedSet:(NSOrderedSet<ObjectType> *)other;
+- (BOOL)intersectsOrderedSet:(NSOrderedSet<ObjectType> *)other;
+/* "{(\n    a,\n    b\n)}" (the objects as their descriptions, one per line) */
+- (NSString *)description;
+/* The set itself for an immutable one; the copy of a mutable one is an immutable snapshot */
+- (id)copy;
+- (id)mutableCopy;
+@end
+
+/*
+ * An ordered set you can change. An object which is already a member is not added again: addObject: and
+ * insertObject:atIndex: of a member do nothing, and replaceObjectAtIndex:withObject: with a member which sits at
+ * another index does nothing (as macOS).
+ * Out of range (Apple raises NSRangeException): indexes behind the end are ignored.
+ */
+@interface NSMutableOrderedSet<ObjectType> : NSOrderedSet<ObjectType>
++ (instancetype)orderedSetWithCapacity:(NSUInteger)numItems;
+- (instancetype)initWithCapacity:(NSUInteger)numItems;
+- (void)addObject:(ObjectType)object;
+- (void)addObjectsFromArray:(NSArray<ObjectType> *)array;
+- (void)insertObject:(ObjectType)object atIndex:(NSUInteger)idx;
+- (void)insertObjects:(NSArray<ObjectType> *)objects atIndexes:(NSIndexSet *)indexes;
+- (void)removeObject:(ObjectType)object;
+- (void)removeObjectAtIndex:(NSUInteger)idx;
+- (void)removeObjectsAtIndexes:(NSIndexSet *)indexes;
+- (void)removeObjectsInRange:(NSRange)range;
+- (void)removeAllObjects;
+- (void)replaceObjectAtIndex:(NSUInteger)idx withObject:(ObjectType)object;
+- (void)replaceObjectsInRange:(NSRange)range withObjects:(const ObjectType _Nonnull * _Nullable)objects count:(NSUInteger)count;
+- (void)setObject:(ObjectType)obj atIndexedSubscript:(NSUInteger)idx;
+- (void)exchangeObjectAtIndex:(NSUInteger)idx1 withObjectAtIndex:(NSUInteger)idx2;
+/* The objects of the indexes move so that the first of them is at `idx` afterwards, in their order */
+- (void)moveObjectsAtIndexes:(NSIndexSet *)indexes toIndex:(NSUInteger)idx;
+- (void)sortUsingComparator:(NSComparator)cmptr;
+/* The objects of the other set which are not members are added at the end */
+- (void)unionOrderedSet:(NSOrderedSet<ObjectType> *)other;
+/* Only the objects which are in the other set stay, in this set's order */
+- (void)intersectOrderedSet:(NSOrderedSet<ObjectType> *)other;
+- (void)minusOrderedSet:(NSOrderedSet<ObjectType> *)other;
+@end
+
+static const NSPointerFunctionsOptions NSHashTableStrongMemory = NSPointerFunctionsStrongMemory;
+static const NSPointerFunctionsOptions NSHashTableCopyIn = NSPointerFunctionsCopyIn;
+static const NSPointerFunctionsOptions NSHashTableObjectPointerPersonality = NSPointerFunctionsObjectPointerPersonality;
+static const NSPointerFunctionsOptions NSHashTableWeakMemory = NSPointerFunctionsWeakMemory;
+typedef NSUInteger NSHashTableOptions;
+
 /* A table from weakObjectsHashTable does not retain its objects: one which goes away leaves the table. A table
-   from init retains them. */
+   from init retains them. With options (see NSPointerFunctions.h): WeakMemory (OpaqueMemory too) is weak, anything
+   else strong; ObjectPointerPersonality and the other personalities but ObjectPersonality compare by pointer;
+   CopyIn puts in a copy. Unlike Apple's, `count` does not count the objects which are already gone. The order is
+   the order of insertion. */
 @interface NSHashTable<ObjectType> : NSObject <NSFastEnumeration>
 @property (readonly) NSUInteger count;
 @property (readonly, copy) NSArray<ObjectType> *allObjects;
+@property (nullable, nonatomic, readonly) ObjectType anyObject;
+@property (readonly, copy) NSSet<ObjectType> *setRepresentation;
+- (instancetype)initWithOptions:(NSPointerFunctionsOptions)options capacity:(NSUInteger)initialCapacity;
++ (NSHashTable<ObjectType> *)hashTableWithOptions:(NSPointerFunctionsOptions)options;
 + (NSHashTable<ObjectType> *)weakObjectsHashTable;
 - (NSEnumerator<ObjectType> *)objectEnumerator;
 - (void)addObject:(nullable ObjectType)object;
 - (void)removeObject:(nullable ObjectType)object;
 - (BOOL)containsObject:(nullable ObjectType)anObject;
+/* The member which matches the object (isEqual:, or the same pointer), nil when there is none */
+- (nullable ObjectType)member:(nullable ObjectType)object;
 - (void)removeAllObjects;
+- (void)unionHashTable:(NSHashTable<ObjectType> *)other;
+- (void)intersectHashTable:(NSHashTable<ObjectType> *)other;
+- (void)minusHashTable:(NSHashTable<ObjectType> *)other;
+- (BOOL)isSubsetOfHashTable:(NSHashTable<ObjectType> *)other;
+- (BOOL)intersectsHashTable:(NSHashTable<ObjectType> *)other;
+- (BOOL)isEqualToHashTable:(NSHashTable<ObjectType> *)other;
+/* A table with the same options and objects */
+- (id)copy;
 @end
 
 @interface NSCache<KeyType, ObjectType> : NSObject

@@ -127,6 +127,7 @@ extern void run_msgsendsuper_tests(void);
 extern void run_dispatch_tests(void);
 extern void run_foundation_tests(void);
 extern void run_foundation_copy_tests(void);
+extern void run_foundation_types_tests(void);
 extern void run_url_session_tests(void);
 extern void run_metal_tests(void);
 extern void run_menu_title_tests(void);
@@ -233,6 +234,7 @@ static const TestSuite g_suites[] = {
     { "dispatch", 1, run_dispatch_tests },
     { "foundation", 1, run_foundation_tests },
     { "foundationcopy", 1, run_foundation_copy_tests },
+    { "foundationtypes", 1, run_foundation_types_tests },
     { "urlsession", 1, run_url_session_tests },
 #if CR_TEST_APPKIT
     { "appkit", 0, run_appkit_tests },

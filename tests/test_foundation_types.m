@@ -1,0 +1,1030 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * Suite "foundationtypes" (GTK; "foundation_types" on Windows): NSMutableData, NSDate, NSIndexPath, NSCountedSet,
+ * NSMutableOrderedSet, NSCharacterSet and NSMutableCharacterSet, NSMapTable, NSPointerArray, the options of NSHashTable
+ * and the enumerators of the collections. Every expectation is what macOS Foundation answers (probed there; this file
+ * uses only Foundation and builds against Apple's too: its tests pass on macOS), except what a comment says is the
+ * behaviour of this library on its own (out of range arguments, where Apple raises).
+ */
+
+#import <Foundation/Foundation.h>
+#import "test_harness.h"
+
+/* The same text of two descriptions? */
+#define ASSERT_DESC(object, text) ASSERT_STR_EQ([[(object) description] UTF8String], (text))
+
+/* An object which is equal to the others with the same value (and its hash), to tell isEqual: and pointer from each other */
+@interface TTObject : NSObject
+@property (nonatomic, assign) int value;
++ (instancetype)objectWithValue:(int)value;
+@end
+
+@implementation TTObject
++ (instancetype)objectWithValue:(int)value {
+    TTObject *object = [[TTObject alloc] init];
+    object.value = value;
+    return object;
+}
+- (BOOL)isEqual:(id)other {
+    return [other isKindOfClass:[TTObject class]] && ((TTObject *)other).value == _value;
+}
+- (NSUInteger)hash {
+    return (NSUInteger)_value;
+}
+@end
+
+static NSData *pattern_data(NSUInteger n) {
+    unsigned char bytes[64];
+    for (NSUInteger i = 0; i < sizeof(bytes); i++) bytes[i] = (unsigned char)(i * 7 + 1);
+    return [NSData dataWithBytes:bytes length:n];
+}
+
+/* --- NSData and NSMutableData --- */
+
+static void test_data_description(void) {
+    ASSERT_DESC([NSData data], "{length = 0, bytes = 0x}");
+    ASSERT_DESC(pattern_data(1), "{length = 1, bytes = 0x01}");
+    ASSERT_DESC(pattern_data(4), "{length = 4, bytes = 0x01080f16}");
+    ASSERT_DESC(pattern_data(24), "{length = 24, bytes = 0x01080f161d242b323940474e555c636a71787f868d949ba2}");
+    ASSERT_DESC(pattern_data(25), "{length = 25, bytes = 0x01080f16 1d242b32 3940474e 555c636a ... 787f868d 949ba2a9 }");
+    ASSERT_DESC(pattern_data(33), "{length = 33, bytes = 0x01080f16 1d242b32 3940474e 555c636a ... b0b7bec5 ccd3dae1 }");
+    ASSERT_DESC([NSMutableData dataWithLength:2], "{length = 2, bytes = 0x0000}");
+}
+
+static void test_mutable_data_edits(void) {
+    unsigned char b[] = { 1, 2, 3, 4, 5 };
+    NSMutableData *m = [NSMutableData dataWithLength:3];
+    ASSERT_EQ(m.length, 3);
+    ASSERT_DESC(m, "{length = 3, bytes = 0x000000}");
+    [m appendBytes:b length:5];
+    ASSERT_DESC(m, "{length = 8, bytes = 0x0000000102030405}");
+    [m setLength:2];
+    ASSERT_DESC(m, "{length = 2, bytes = 0x0000}");
+    [m setLength:6]; /* the bytes which come back are zero, not what was cut off */
+    ASSERT_DESC(m, "{length = 6, bytes = 0x000000000000}");
+    [m increaseLengthBy:2];
+    ASSERT_DESC(m, "{length = 8, bytes = 0x0000000000000000}");
+    [m replaceBytesInRange:NSMakeRange(1, 2) withBytes:b length:5]; /* longer: the tail moves up */
+    ASSERT_DESC(m, "{length = 11, bytes = 0x0001020304050000000000}");
+    [m replaceBytesInRange:NSMakeRange(1, 3) withBytes:b length:1]; /* shorter: the tail moves down */
+    ASSERT_DESC(m, "{length = 9, bytes = 0x000104050000000000}");
+    [m replaceBytesInRange:NSMakeRange(1, 1) withBytes:NULL length:0]; /* deletes */
+    ASSERT_DESC(m, "{length = 8, bytes = 0x0004050000000000}");
+    [m resetBytesInRange:NSMakeRange(0, 2)];
+    ASSERT_DESC(m, "{length = 8, bytes = 0x0000050000000000}");
+    [m setData:[NSData dataWithBytes:b length:3]];
+    ASSERT_DESC(m, "{length = 3, bytes = 0x010203}");
+    [m appendData:[NSData dataWithBytes:b length:2]];
+    ASSERT_DESC(m, "{length = 5, bytes = 0x0102030102}");
+    [m replaceBytesInRange:NSMakeRange(5, 0) withBytes:b + 4 length:1]; /* an insertion at the end */
+    ASSERT_DESC(m, "{length = 6, bytes = 0x010203010205}");
+    ASSERT_TRUE([NSMutableData data].mutableBytes != NULL); /* also for empty data */
+    ASSERT_EQ([NSMutableData dataWithCapacity:100].length, 0);
+    ASSERT_EQ([[NSMutableData alloc] initWithCapacity:5].length, 0);
+    ASSERT_EQ([[NSMutableData alloc] initWithLength:5].length, 5);
+
+    /* mutableBytes is the data */
+    NSMutableData *w = [NSMutableData dataWithLength:4];
+    memcpy(w.mutableBytes, "abcd", 4);
+    ASSERT_DESC(w, "{length = 4, bytes = 0x61626364}");
+    ASSERT_TRUE(memcmp(w.bytes, "abcd", 4) == 0);
+
+    /* more than one growth step: appending many times */
+    NSMutableData *big = [NSMutableData data];
+    for (int i = 0; i < 1000; i++) {
+        unsigned char c = (unsigned char)i;
+        [big appendBytes:&c length:1];
+    }
+    ASSERT_EQ(big.length, 1000);
+    ASSERT_EQ(((const unsigned char *)big.bytes)[999], (unsigned char)999);
+    ASSERT_EQ(((const unsigned char *)big.bytes)[0], 0);
+}
+
+static void test_data_copies_and_equality(void) {
+    unsigned char b[] = { 1, 2, 3, 1, 2 };
+    NSMutableData *m = [NSMutableData dataWithBytes:b length:5];
+    ASSERT_TRUE([m isKindOfClass:[NSMutableData class]]); /* a class method of the mutable class makes a mutable one */
+    NSData *snapshot = [m copy];
+    ASSERT_TRUE(snapshot != (id)m);
+    ASSERT_TRUE(![snapshot isKindOfClass:[NSMutableData class]]);
+    [m appendBytes:b length:1];
+    ASSERT_EQ(snapshot.length, 5); /* the snapshot does not change with the data */
+    [m setLength:5];
+    ASSERT_TRUE([snapshot copy] == snapshot);
+    ASSERT_TRUE([snapshot isEqual:m]);
+    ASSERT_TRUE([m isEqual:snapshot]);
+    ASSERT_TRUE([snapshot isEqualToData:m]);
+    ASSERT_EQ([snapshot hash], [m hash]);
+    ASSERT_TRUE(![snapshot isEqual:[NSData dataWithBytes:b length:4]]);
+
+    NSData *immutable = [NSData dataWithBytes:b length:2];
+    NSMutableData *mc = [immutable mutableCopy];
+    ASSERT_TRUE([mc isKindOfClass:[NSMutableData class]]);
+    [mc appendBytes:b length:1];
+    ASSERT_EQ(immutable.length, 2);
+    ASSERT_EQ(mc.length, 3);
+
+    ASSERT_DESC([NSData dataWithData:m], "{length = 5, bytes = 0x0102030102}");
+    ASSERT_EQ([[NSData alloc] initWithData:m].length, 5);
+    ASSERT_TRUE([[[NSMutableData alloc] initWithBytes:b length:3] isKindOfClass:[NSMutableData class]]);
+
+    /* bytes which the data takes over */
+    void *taken = malloc(3);
+    memcpy(taken, "xyz", 3);
+    NSData *adopted = [NSData dataWithBytesNoCopy:taken length:3];
+    ASSERT_TRUE(adopted.bytes == taken);
+    ASSERT_DESC(adopted, "{length = 3, bytes = 0x78797a}");
+}
+
+static void test_data_sub_ranges(void) {
+    unsigned char b[] = { 1, 2, 3, 1, 2 };
+    NSData *d = [NSData dataWithBytes:b length:5];
+    ASSERT_DESC([d subdataWithRange:NSMakeRange(1, 2)], "{length = 2, bytes = 0x0203}");
+    ASSERT_TRUE(![[d subdataWithRange:NSMakeRange(1, 2)] isKindOfClass:[NSMutableData class]]);
+    unsigned char out[8] = { 0 };
+    [d getBytes:out length:3];
+    ASSERT_EQ(out[0], 1);
+    ASSERT_EQ(out[2], 3);
+    [d getBytes:out range:NSMakeRange(1, 2)];
+    ASSERT_EQ(out[0], 2);
+    ASSERT_EQ(out[1], 3);
+
+    NSData *find = [NSData dataWithBytes:b length:2]; /* 01 02 */
+    NSRange r = [d rangeOfData:find options:0 range:NSMakeRange(0, 5)];
+    ASSERT_EQ(r.location, 0);
+    ASSERT_EQ(r.length, 2);
+    r = [d rangeOfData:find options:NSDataSearchBackwards range:NSMakeRange(0, 5)];
+    ASSERT_EQ(r.location, 3);
+    r = [d rangeOfData:find options:0 range:NSMakeRange(1, 4)];
+    ASSERT_EQ(r.location, 3);
+    r = [d rangeOfData:find options:NSDataSearchAnchored range:NSMakeRange(0, 5)];
+    ASSERT_EQ(r.location, 0);
+    r = [d rangeOfData:find options:(NSDataSearchAnchored | NSDataSearchBackwards) range:NSMakeRange(0, 5)];
+    ASSERT_EQ(r.location, 3);
+    r = [d rangeOfData:find options:NSDataSearchAnchored range:NSMakeRange(1, 4)];
+    ASSERT_EQ(r.location, NSNotFound);
+    ASSERT_EQ(r.length, 0);
+    r = [d rangeOfData:[NSData dataWithBytes:b + 2 length:3] options:0 range:NSMakeRange(0, 5)]; /* 03 01 02 */
+    ASSERT_EQ(r.location, 2);
+    r = [d rangeOfData:[NSData dataWithBytes:b length:3] options:0 range:NSMakeRange(1, 4)]; /* 01 02 03: not in 02 03 01 02 */
+    ASSERT_EQ(r.location, NSNotFound);
+}
+
+/* --- NSDate --- */
+
+static NSString *ref_date(NSTimeInterval t) {
+    return [[NSDate dateWithTimeIntervalSinceReferenceDate:t] description];
+}
+
+static NSString *unix_date(NSTimeInterval t) {
+    return [[NSDate dateWithTimeIntervalSince1970:t] description];
+}
+
+static void test_date_description(void) {
+    ASSERT_STR_EQ(ref_date(0).UTF8String, "2001-01-01 00:00:00 +0000");
+    ASSERT_STR_EQ(unix_date(0).UTF8String, "1970-01-01 00:00:00 +0000");
+    ASSERT_STR_EQ(ref_date(1.5).UTF8String, "2001-01-01 00:00:01 +0000");
+    ASSERT_STR_EQ(unix_date(1700000000.75).UTF8String, "2023-11-14 22:13:20 +0000");
+    ASSERT_STR_EQ(unix_date(951782400).UTF8String, "2000-02-29 00:00:00 +0000");
+    ASSERT_STR_EQ(unix_date(253402300799).UTF8String, "9999-12-31 23:59:59 +0000");
+    /* the fraction is dropped after rounding to the millisecond; before the reference date it counts down */
+    ASSERT_STR_EQ(ref_date(0.0001).UTF8String, "2001-01-01 00:00:00 +0000");
+    ASSERT_STR_EQ(ref_date(0.9999).UTF8String, "2001-01-01 00:00:01 +0000");
+    ASSERT_STR_EQ(ref_date(-0.0004).UTF8String, "2001-01-01 00:00:00 +0000");
+    ASSERT_STR_EQ(ref_date(-0.5).UTF8String, "2000-12-31 23:59:59 +0000");
+    ASSERT_STR_EQ(ref_date(-1).UTF8String, "2000-12-31 23:59:59 +0000");
+    ASSERT_STR_EQ(ref_date(-1.4).UTF8String, "2000-12-31 23:59:58 +0000");
+    ASSERT_STR_EQ(ref_date(86399.999).UTF8String, "2001-01-01 23:59:59 +0000");
+    ASSERT_STR_EQ(ref_date(59.9999).UTF8String, "2001-01-01 00:01:00 +0000");
+    /* the Gregorian calendar from 1582-10-15, the Julian one before it, with a year 0 and negative years */
+    ASSERT_STR_EQ(ref_date(-13197600000.0).UTF8String, "1582-10-15 00:00:00 +0000");
+    ASSERT_STR_EQ(ref_date(-13197600001.0).UTF8String, "1582-10-04 23:59:59 +0000");
+    ASSERT_STR_EQ(ref_date(-13197686400.0).UTF8String, "1582-10-04 00:00:00 +0000");
+    ASSERT_STR_EQ(unix_date(-62135596800.0).UTF8String, "0001-01-03 00:00:00 +0000");
+    ASSERT_STR_EQ(ref_date(-63145526400.0).UTF8String, "0000-01-03 00:00:00 +0000");
+    ASSERT_STR_EQ(ref_date(-63145526401.0).UTF8String, "0000-01-02 23:59:59 +0000");
+    ASSERT_STR_EQ(ref_date(-63177062400.0).UTF8String, "-0001-01-03 00:00:00 +0000");
+    ASSERT_STR_EQ(ref_date(-1e11).UTF8String, "-1168-02-27 14:13:20 +0000");
+    ASSERT_STR_EQ(ref_date(-2e11).UTF8String, "-4337-05-08 04:26:40 +0000");
+    ASSERT_STR_EQ(ref_date(2e11).UTF8String, "8338-10-01 19:33:20 +0000");
+    ASSERT_STR_EQ([[NSDate distantPast] description].UTF8String, "0001-01-01 00:00:00 +0000");
+    ASSERT_STR_EQ([[NSDate distantFuture] description].UTF8String, "4001-01-01 00:00:00 +0000");
+    ASSERT_DOUBLE_EQ([[NSDate distantPast] timeIntervalSinceReferenceDate], -63114076800.0, 0);
+    ASSERT_DOUBLE_EQ([[NSDate distantFuture] timeIntervalSinceReferenceDate], 63113904000.0, 0);
+    NSArray *dates = @[ [NSDate dateWithTimeIntervalSinceReferenceDate:0] ]; /* inside a collection too */
+    ASSERT_TRUE([[dates[0] description] isEqualToString:@"2001-01-01 00:00:00 +0000"]);
+}
+
+static void test_date_arithmetic_and_comparison(void) {
+    ASSERT_DOUBLE_EQ(NSTimeIntervalSince1970, 978307200.0, 0);
+    NSDate *d = [NSDate dateWithTimeIntervalSinceReferenceDate:0];
+    NSDate *e = [d dateByAddingTimeInterval:10];
+    ASSERT_DOUBLE_EQ([e timeIntervalSinceReferenceDate], 10, 0);
+    ASSERT_DOUBLE_EQ([e timeIntervalSinceDate:d], 10, 0);
+    ASSERT_DOUBLE_EQ([d timeIntervalSinceDate:e], -10, 0);
+    ASSERT_DOUBLE_EQ([d timeIntervalSince1970], 978307200.0, 0);
+    ASSERT_DOUBLE_EQ([[NSDate dateWithTimeInterval:3 sinceDate:d] timeIntervalSinceReferenceDate], 3, 0);
+    ASSERT_STR_EQ([[NSDate dateWithTimeInterval:3 sinceDate:d] description].UTF8String, "2001-01-01 00:00:03 +0000");
+    ASSERT_EQ([d compare:e], NSOrderedAscending);
+    ASSERT_EQ([e compare:d], NSOrderedDescending);
+    ASSERT_EQ([d compare:[NSDate dateWithTimeIntervalSinceReferenceDate:0]], NSOrderedSame);
+    NSDate *none = nil;
+    ASSERT_EQ([d compare:none], NSOrderedSame); /* as Foundation answers */
+    ASSERT_TRUE(isnan([d timeIntervalSinceDate:none]));
+    ASSERT_TRUE(![d isEqualToDate:e]);
+    NSDate *same = [NSDate dateWithTimeIntervalSinceReferenceDate:0];
+    ASSERT_TRUE([d isEqualToDate:same]);
+    ASSERT_TRUE([d isEqual:same]);
+    ASSERT_EQ([d hash], [same hash]);
+    ASSERT_TRUE(![d isEqual:@"2001-01-01"]);
+    ASSERT_TRUE(![d isEqual:nil]);
+    ASSERT_TRUE([d earlierDate:e] == d);
+    ASSERT_TRUE([e earlierDate:d] == d);
+    ASSERT_TRUE([d laterDate:e] == e);
+    ASSERT_TRUE([e laterDate:d] == e);
+    ASSERT_TRUE([d earlierDate:same] == d); /* equal: the receiver */
+    ASSERT_TRUE([d laterDate:same] == d);
+    ASSERT_TRUE([d copy] == d);
+    ASSERT_TRUE([[NSDate distantPast] compare:[NSDate distantFuture]] == NSOrderedAscending);
+
+    /* the clock */
+    NSDate *now = [NSDate date];
+    ASSERT_TRUE([now timeIntervalSince1970] > 1.7e9);
+    ASSERT_TRUE(fabs([[NSDate date] timeIntervalSinceDate:now]) < 5);
+    ASSERT_TRUE(fabs([[NSDate dateWithTimeIntervalSinceNow:5] timeIntervalSinceNow] - 5) < 0.5);
+    ASSERT_TRUE(fabs([[[NSDate alloc] init] timeIntervalSinceNow]) < 0.5);
+    ASSERT_TRUE([[NSDate dateWithTimeIntervalSince1970:100] timeIntervalSinceNow] < 0);
+}
+
+/* --- NSIndexPath --- */
+
+static void test_index_path(void) {
+    NSUInteger idx[] = { 1, 2, 3 };
+    NSIndexPath *p = [NSIndexPath indexPathWithIndexes:idx length:3];
+    ASSERT_EQ(p.length, 3);
+    ASSERT_EQ([p indexAtPosition:0], 1);
+    ASSERT_EQ([p indexAtPosition:1], 2);
+    ASSERT_EQ([p indexAtPosition:2], 3);
+    ASSERT_EQ([p indexAtPosition:5], NSNotFound);
+    NSUInteger out[4] = { 0 };
+    [p getIndexes:out range:NSMakeRange(1, 2)];
+    ASSERT_EQ(out[0], 2);
+    ASSERT_EQ(out[1], 3);
+
+    ASSERT_EQ([NSIndexPath indexPathWithIndex:7].length, 1);
+    ASSERT_EQ([[NSIndexPath indexPathWithIndex:7] indexAtPosition:0], 7);
+    ASSERT_EQ([NSIndexPath indexPathWithIndexes:idx length:0].length, 0);
+    ASSERT_EQ([[NSIndexPath alloc] init].length, 0);
+    ASSERT_EQ([[[NSIndexPath alloc] initWithIndex:4] indexAtPosition:0], 4);
+    ASSERT_EQ([[[NSIndexPath alloc] initWithIndexes:idx length:2] length], 2);
+
+    NSIndexPath *longer = [p indexPathByAddingIndex:9];
+    ASSERT_EQ(longer.length, 4);
+    ASSERT_EQ([longer indexAtPosition:3], 9);
+    ASSERT_EQ(p.length, 3); /* the path does not change */
+    NSIndexPath *shorter = [p indexPathByRemovingLastIndex];
+    ASSERT_EQ(shorter.length, 2);
+    ASSERT_EQ([shorter indexAtPosition:1], 2);
+    ASSERT_EQ([[NSIndexPath indexPathWithIndex:1] indexPathByRemovingLastIndex].length, 0);
+
+    /* as the descriptions of Foundation (the address varies) */
+    NSString *text = [p description];
+    ASSERT_TRUE([text hasPrefix:@"<NSIndexPath: 0x"]);
+    ASSERT_TRUE([text hasSuffix:@"> {length = 3, path = 1 - 2 - 3}"]);
+    ASSERT_TRUE([[[NSIndexPath indexPathWithIndex:7] description] hasSuffix:@"> {length = 1, path = 7}"]);
+    ASSERT_TRUE([[[NSIndexPath indexPathWithIndexes:idx length:0] description] hasSuffix:@"> {length = 0, path = }"]);
+
+    NSIndexPath *q = [NSIndexPath indexPathWithIndexes:(NSUInteger[]){ 1, 2, 4 } length:3];
+    NSIndexPath *prefix = [NSIndexPath indexPathWithIndexes:idx length:2];
+    ASSERT_EQ([p compare:q], NSOrderedAscending);
+    ASSERT_EQ([q compare:p], NSOrderedDescending);
+    ASSERT_EQ([p compare:[p copy]], NSOrderedSame);
+    ASSERT_EQ([prefix compare:p], NSOrderedAscending); /* a prefix is the smaller */
+    ASSERT_EQ([p compare:prefix], NSOrderedDescending);
+    ASSERT_EQ([[NSIndexPath indexPathWithIndex:2] compare:p], NSOrderedDescending); /* the first index decides */
+
+    NSIndexPath *same = [NSIndexPath indexPathWithIndexes:idx length:3];
+    ASSERT_TRUE([p isEqual:same]);
+    ASSERT_EQ([p hash], [same hash]);
+    ASSERT_TRUE(![p isEqual:prefix]);
+    ASSERT_TRUE(![p isEqual:q]);
+    ASSERT_TRUE(![p isEqual:@"1 - 2 - 3"]);
+    ASSERT_TRUE([p copy] == p);
+    NSDictionary *byPath = @{ p : @"found" };
+    ASSERT_TRUE([byPath[same] isEqualToString:@"found"]);
+}
+
+/* --- NSCountedSet --- */
+
+static void test_counted_set(void) {
+    NSCountedSet *cs = [NSCountedSet set];
+    [cs addObject:@"a"];
+    [cs addObject:@"b"];
+    [cs addObject:@"a"];
+    [cs addObject:@"a"];
+    ASSERT_EQ(cs.count, 2); /* the number of different objects */
+    ASSERT_EQ([cs countForObject:@"a"], 3);
+    ASSERT_EQ([cs countForObject:@"b"], 1);
+    ASSERT_EQ([cs countForObject:@"c"], 0);
+    [cs removeObject:@"a"];
+    ASSERT_EQ([cs countForObject:@"a"], 2);
+    ASSERT_EQ(cs.count, 2);
+    [cs removeObject:@"a"];
+    [cs removeObject:@"a"];
+    ASSERT_EQ([cs countForObject:@"a"], 0);
+    ASSERT_TRUE(![cs containsObject:@"a"]);
+    ASSERT_EQ(cs.count, 1);
+    [cs removeObject:@"never added"];
+    ASSERT_EQ(cs.count, 1);
+    ASSERT_DESC(cs, "{(\n    b\n)}"); /* the description of a set: no counts */
+    ASSERT_DESC([NSCountedSet set], "{(\n)}");
+
+    NSCountedSet *c2 = [[NSCountedSet alloc] initWithArray:@[ @1, @2, @1, @1, @3 ]];
+    ASSERT_EQ(c2.count, 3);
+    ASSERT_EQ([c2 countForObject:@1], 3);
+    ASSERT_EQ(c2.allObjects.count, 3);
+    NSCountedSet *twice = [NSCountedSet setWithArray:@[ @1, @1 ]];
+    ASSERT_TRUE([twice isKindOfClass:[NSCountedSet class]]);
+    ASSERT_EQ([twice countForObject:@1], 2);
+    ASSERT_EQ([[[NSCountedSet alloc] initWithCapacity:3] count], 0);
+    NSCountedSet *fromSet = [[NSCountedSet alloc] initWithSet:[NSSet setWithArray:@[ @1, @2 ]]];
+    ASSERT_EQ(fromSet.count, 2);
+    ASSERT_EQ([fromSet countForObject:@1], 1);
+
+    /* a copy is a counted set (a mutable one) with the counts, and independent */
+    NSCountedSet *c3 = [c2 copy];
+    ASSERT_TRUE([c3 isKindOfClass:[NSCountedSet class]]);
+    ASSERT_TRUE([c3 isKindOfClass:[NSMutableSet class]]);
+    ASSERT_EQ([c3 countForObject:@1], 3);
+    [c3 addObject:@1];
+    ASSERT_EQ([c2 countForObject:@1], 3);
+    ASSERT_EQ([c3 countForObject:@1], 4);
+    ASSERT_TRUE([[c2 mutableCopy] isKindOfClass:[NSCountedSet class]]);
+
+    /* equality: the counts count between counted sets only */
+    NSCountedSet *x = [NSCountedSet setWithArray:@[ @1, @1, @2 ]];
+    NSCountedSet *y = [NSCountedSet setWithArray:@[ @1, @2, @2 ]];
+    NSCountedSet *z = [NSCountedSet setWithArray:@[ @1, @2 ]];
+    ASSERT_TRUE(![x isEqual:y]);
+    ASSERT_TRUE(![x isEqual:z]);
+    ASSERT_TRUE([x isEqual:[NSCountedSet setWithArray:@[ @1, @1, @2 ]]]);
+    ASSERT_TRUE([x isEqual:[x copy]]);
+    ASSERT_TRUE([z isEqual:[NSSet setWithArray:@[ @1, @2 ]]]);
+    ASSERT_TRUE([[NSSet setWithArray:@[ @1, @2 ]] isEqual:z]);
+    ASSERT_EQ([x hash], 2);
+
+    /* the set operations count too */
+    NSCountedSet *u = [[NSCountedSet alloc] initWithSet:[NSSet setWithArray:@[ @1, @2 ]]];
+    [u addObject:@1];
+    [u unionSet:[NSSet setWithObject:@1]];
+    ASSERT_EQ([u countForObject:@1], 3);
+    [u minusSet:[NSSet setWithObject:@1]];
+    ASSERT_EQ([u countForObject:@1], 2);
+    [u intersectSet:[NSSet setWithObject:@1]];
+    ASSERT_TRUE([u containsObject:@1]); /* (what the count of 1 is afterwards differs: not pinned) */
+    ASSERT_TRUE(![u containsObject:@2]);
+    ASSERT_EQ(u.count, 1);
+    [u removeAllObjects];
+    ASSERT_EQ(u.count, 0);
+
+    int n = 0;
+    for (id o in c2) {
+        (void)o;
+        n++;
+    }
+    ASSERT_EQ(n, 3);
+    n = 0;
+    NSEnumerator *e = [c2 objectEnumerator];
+    while ([e nextObject]) n++;
+    ASSERT_EQ(n, 3);
+    ASSERT_TRUE([[c2 member:@1] isEqual:@1]);
+}
+
+static void test_set_additions(void) {
+    NSSet *s = [NSSet setWithArray:@[ @1, @2 ]];
+    ASSERT_TRUE([s member:@9] == nil);
+    ASSERT_TRUE([[s member:@2] isEqual:@2]);
+    ASSERT_EQ([s setByAddingObject:@3].count, 3);
+    ASSERT_EQ(s.count, 2);
+    ASSERT_TRUE([s isSubsetOfSet:[NSSet setWithArray:@[ @1, @2, @3 ]]]);
+    ASSERT_TRUE(![s isSubsetOfSet:[NSSet setWithObject:@1]]);
+    ASSERT_TRUE([s intersectsSet:[NSSet setWithObject:@2]]);
+    ASSERT_TRUE(![s intersectsSet:[NSSet setWithObject:@7]]);
+    ASSERT_EQ([NSSet setWithObject:@1].count, 1);
+    ASSERT_EQ([NSSet setWithSet:s].count, 2);
+    ASSERT_EQ([[NSSet alloc] initWithSet:s].count, 2);
+    NSMutableSet *m = [NSMutableSet setWithCapacity:3];
+    [m addObjectsFromArray:@[ @1, @2, @2, @3 ]];
+    ASSERT_EQ(m.count, 3);
+    [m unionSet:[NSSet setWithArray:@[ @3, @4 ]]];
+    ASSERT_EQ(m.count, 4);
+    [m minusSet:[NSSet setWithArray:@[ @1, @9 ]]];
+    ASSERT_EQ(m.count, 3);
+    ASSERT_TRUE(![m containsObject:@1]);
+    [m intersectSet:[NSSet setWithArray:@[ @2, @4, @5 ]]];
+    ASSERT_EQ(m.count, 2);
+    [m setSet:[NSSet setWithObject:@8]];
+    ASSERT_EQ(m.count, 1);
+    ASSERT_TRUE([m containsObject:@8]);
+    ASSERT_EQ([[NSMutableSet alloc] initWithCapacity:4].count, 0);
+}
+
+/* --- NSMutableOrderedSet --- */
+
+static void test_mutable_ordered_set(void) {
+    NSMutableOrderedSet *os = [NSMutableOrderedSet orderedSet];
+    [os addObject:@"a"];
+    [os addObject:@"b"];
+    [os addObject:@"a"]; /* a member is not added again */
+    ASSERT_EQ(os.count, 2);
+    [os insertObject:@"c" atIndex:0];
+    ASSERT_DESC(os, "{(\n    c,\n    a,\n    b\n)}");
+    [os insertObject:@"a" atIndex:0]; /* a member: nothing */
+    ASSERT_DESC(os, "{(\n    c,\n    a,\n    b\n)}");
+    [os replaceObjectAtIndex:1 withObject:@"b"]; /* a member at another index: nothing */
+    ASSERT_DESC(os, "{(\n    c,\n    a,\n    b\n)}");
+    [os setObject:@"z" atIndexedSubscript:0];
+    ASSERT_DESC(os, "{(\n    z,\n    a,\n    b\n)}");
+    [os addObjectsFromArray:@[ @"q", @"c", @"r" ]];
+    ASSERT_DESC(os, "{(\n    z,\n    a,\n    b,\n    q,\n    c,\n    r\n)}");
+    [os removeObject:@"q"];
+    [os removeObjectAtIndex:0];
+    ASSERT_DESC(os, "{(\n    a,\n    b,\n    c,\n    r\n)}");
+    [os exchangeObjectAtIndex:0 withObjectAtIndex:1];
+    ASSERT_DESC(os, "{(\n    b,\n    a,\n    c,\n    r\n)}");
+    [os moveObjectsAtIndexes:[NSIndexSet indexSetWithIndex:0] toIndex:2];
+    ASSERT_DESC(os, "{(\n    a,\n    c,\n    b,\n    r\n)}");
+    [os sortUsingComparator:^NSComparisonResult(id l, id r) { return [l compare:r]; }];
+    ASSERT_DESC(os, "{(\n    a,\n    b,\n    c,\n    r\n)}");
+    [os unionOrderedSet:[NSOrderedSet orderedSetWithArray:@[ @"b", @"w" ]]];
+    ASSERT_DESC(os, "{(\n    a,\n    b,\n    c,\n    r,\n    w\n)}");
+    [os intersectOrderedSet:[NSOrderedSet orderedSetWithArray:@[ @"w", @"b", @"x" ]]]; /* this set's order */
+    ASSERT_DESC(os, "{(\n    b,\n    w\n)}");
+    [os minusOrderedSet:[NSOrderedSet orderedSetWithArray:@[ @"w" ]]];
+    ASSERT_DESC(os, "{(\n    b\n)}");
+    [os removeAllObjects];
+    ASSERT_EQ(os.count, 0);
+    ASSERT_DESC(os, "{(\n)}");
+    ASSERT_DESC([NSOrderedSet orderedSet], "{(\n)}");
+
+    os = [NSMutableOrderedSet orderedSetWithArray:@[ @1, @2, @3, @4 ]];
+    [os removeObjectsInRange:NSMakeRange(1, 2)];
+    ASSERT_DESC(os, "{(\n    1,\n    4\n)}");
+    [os removeObjectsAtIndexes:[NSIndexSet indexSetWithIndex:0]];
+    ASSERT_DESC(os, "{(\n    4\n)}");
+    [os insertObjects:@[ @7, @8 ] atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, 2)]];
+    ASSERT_DESC(os, "{(\n    7,\n    8,\n    4\n)}");
+    id replacements[] = { @9, @7 };
+    [os replaceObjectsInRange:NSMakeRange(0, 1) withObjects:replacements count:2]; /* 7 comes back in its place */
+    ASSERT_DESC(os, "{(\n    9,\n    7,\n    8,\n    4\n)}");
+    [os insertObject:@8 atIndex:0];
+    ASSERT_DESC(os, "{(\n    9,\n    7,\n    8,\n    4\n)}");
+    ASSERT_EQ([NSMutableOrderedSet orderedSetWithCapacity:3].count, 0);
+    ASSERT_EQ([[NSMutableOrderedSet alloc] initWithCapacity:3].count, 0);
+}
+
+static void test_ordered_set_reading(void) {
+    NSOrderedSet *imm = [NSOrderedSet orderedSetWithArray:@[ @1, @2, @3 ]];
+    NSMutableOrderedSet *x = [NSMutableOrderedSet orderedSetWithArray:@[ @1, @2, @3 ]];
+    ASSERT_TRUE([[x copy] isKindOfClass:[NSOrderedSet class]]);
+    ASSERT_TRUE(![[x copy] isKindOfClass:[NSMutableOrderedSet class]]);
+    ASSERT_TRUE([x copy] != (id)x);
+    ASSERT_TRUE([[x mutableCopy] isKindOfClass:[NSMutableOrderedSet class]]);
+    ASSERT_TRUE([imm copy] == imm);
+    ASSERT_TRUE([[imm mutableCopy] isKindOfClass:[NSMutableOrderedSet class]]);
+    NSMutableOrderedSet *x2 = [x mutableCopy];
+    [x2 addObject:@4];
+    ASSERT_EQ(x.count, 3);
+    ASSERT_EQ(x2.count, 4);
+    ASSERT_TRUE([x isEqual:imm]);
+    ASSERT_TRUE([imm isEqual:x]);
+    ASSERT_EQ([x hash], [imm hash]);
+    ASSERT_TRUE(![x isEqual:x2]);
+
+    ASSERT_TRUE([[x firstObject] isEqual:@1]);
+    ASSERT_TRUE([[x lastObject] isEqual:@3]);
+    ASSERT_TRUE([x[1] isEqual:@2]);
+    ASSERT_EQ([x indexOfObject:@9], NSNotFound);
+    ASSERT_EQ([x indexOfObject:@3], 2);
+    ASSERT_EQ(x.set.count, 3);
+    ASSERT_TRUE([x.set isKindOfClass:[NSSet class]]);
+    ASSERT_TRUE([imm isSubsetOfOrderedSet:x2]);
+    ASSERT_TRUE(![x2 isSubsetOfOrderedSet:imm]);
+    ASSERT_TRUE([imm intersectsOrderedSet:x2]);
+    ASSERT_TRUE(![imm intersectsOrderedSet:[NSOrderedSet orderedSetWithObject:@7]]);
+    NSArray *picked = [x objectsAtIndexes:[NSIndexSet indexSetWithIndex:1]];
+    ASSERT_EQ(picked.count, 1);
+    ASSERT_TRUE([picked[0] isEqual:@2]);
+    NSIndexSet *big = [x indexesOfObjectsPassingTest:^BOOL(id o, NSUInteger i, BOOL *stop) {
+        (void)i;
+        (void)stop;
+        return [o intValue] > 1;
+    }];
+    ASSERT_EQ(big.count, 2);
+    NSArray *down = [x sortedArrayUsingComparator:^NSComparisonResult(id l, id r) {
+        int a = [l intValue], b = [r intValue];
+        return a < b ? NSOrderedDescending : a > b ? NSOrderedAscending : NSOrderedSame;
+    }];
+    ASSERT_TRUE([down[0] isEqual:@3]);
+    ASSERT_EQ([NSOrderedSet orderedSetWithObject:@1].count, 1);
+    ASSERT_EQ([NSOrderedSet orderedSetWithOrderedSet:x].count, 3);
+    ASSERT_EQ([[NSOrderedSet alloc] initWithOrderedSet:x].count, 3);
+
+    NSArray *forward = [x objectEnumerator].allObjects;
+    NSArray *backward = [x reverseObjectEnumerator].allObjects;
+    ASSERT_EQ(forward.count, 3);
+    ASSERT_TRUE([forward[0] isEqual:@1]);
+    ASSERT_TRUE([backward[0] isEqual:@3]);
+    ASSERT_TRUE([backward[2] isEqual:@1]);
+}
+
+/* --- NSCharacterSet --- */
+
+enum { SetCount = 13 };
+
+static NSArray *standard_sets(void) {
+    /* control, whitespace, whitespaceAndNewline, digit, letter, lowercase, uppercase, nonBase, alphanumeric,
+       punctuation, capitalized, symbol, newline */
+    return @[ [NSCharacterSet controlCharacterSet], [NSCharacterSet whitespaceCharacterSet],
+              [NSCharacterSet whitespaceAndNewlineCharacterSet], [NSCharacterSet decimalDigitCharacterSet],
+              [NSCharacterSet letterCharacterSet], [NSCharacterSet lowercaseLetterCharacterSet],
+              [NSCharacterSet uppercaseLetterCharacterSet], [NSCharacterSet nonBaseCharacterSet],
+              [NSCharacterSet alphanumericCharacterSet], [NSCharacterSet punctuationCharacterSet],
+              [NSCharacterSet capitalizedLetterCharacterSet], [NSCharacterSet symbolCharacterSet],
+              [NSCharacterSet newlineCharacterSet] ];
+}
+
+static int hex_nibble(char c) {
+    return c <= '9' ? c - '0' : c - 'A' + 10;
+}
+
+/* The members of each standard set among U+0000 ... U+00FF, as macOS has them: 32 bytes, bit (c % 8) of byte (c / 8) */
+static const char *const latin1_members[SetCount] = {
+    "FFFFFFFF000000000000000000000080FFFFFFFF002000000000000000000000", /* control */
+    "0002000001000000000000000000000000000000010000000000000000000000", /* whitespace */
+    "003E000001000000000000000000000020000000010000000000000000000000", /* whitespaceAndNewline */
+    "000000000000FF03000000000000000000000000000000000000000000000000", /* decimalDigit */
+    "0000000000000000FEFFFF07FEFFFF070000000000042004FFFF7FFFFFFF7FFF", /* letter */
+    "000000000000000000000000FEFFFF07000000000000200000000080FFFF7FFF", /* lowercase */
+    "0000000000000000FEFFFF07000000000000000000000000FFFF7F7F00000000", /* uppercase */
+    "0000000000000000000000000000000000000000000000000000000000000000", /* nonBase */
+    "000000000000FF03FEFFFF07FEFFFF070000000000042C76FFFF7FFFFFFF7FFF", /* alphanumeric */
+    "00000000EEF7008C010000B800000028000000008208C0880000000000000000", /* punctuation */
+    "0000000000000000000000000000000000000000000000000000000000000000", /* capitalized */
+    "00000000100800700000004001000050000000007CD313010000800000008000", /* symbol */
+    "003C000000000000000000000000000020000000000000000000000000000000", /* newline */
+};
+
+static void test_standard_sets_latin1(void) {
+    NSArray *sets = standard_sets();
+    ASSERT_EQ(sets.count, SetCount);
+    for (int s = 0; s < SetCount; s++) {
+        NSCharacterSet *set = sets[(NSUInteger)s];
+        for (int c = 0; c < 256; c++) {
+            int byte = hex_nibble(latin1_members[s][(c / 8) * 2]) * 16 + hex_nibble(latin1_members[s][(c / 8) * 2 + 1]);
+            int expected = (byte >> (c % 8)) & 1;
+            if ([set characterIsMember:(unichar)c] != expected || [set longCharacterIsMember:(UTF32Char)c] != expected) {
+                fprintf(stderr, "  set %d, U+%04X: expected %d\n", s, c, expected);
+                ASSERT_TRUE(0);
+            }
+        }
+    }
+}
+
+/* Samples beyond Latin-1: the code point, and a bit for each set in the order of standard_sets() which has it */
+static const struct { UTF32Char cp; unsigned mask; } beyond_latin1[] = {
+    { 0x100, 0x0150 }, { 0x101, 0x0130 }, { 0x131, 0x0130 }, { 0x1C5, 0x0550 }, { 0x1F2, 0x0550 }, { 0x391, 0x0150 },
+    { 0x3B1, 0x0130 }, { 0x3C2, 0x0130 }, { 0x41F, 0x0150 }, { 0x430, 0x0130 }, { 0x5D0, 0x0110 }, { 0x61F, 0x0200 },
+    { 0x660, 0x0108 }, { 0x6F0, 0x0108 }, { 0x903, 0x0190 }, { 0x966, 0x0108 }, { 0xE01, 0x0110 }, { 0x1F88, 0x0550 },
+    { 0x2003, 0x0006 }, { 0x200B, 0x0007 }, { 0x2013, 0x0200 }, { 0x2028, 0x1004 }, { 0x2030, 0x0200 }, { 0x20AC, 0x0800 },
+    { 0x2160, 0x0100 }, { 0x2460, 0x0100 }, { 0x2122, 0x0800 }, { 0x2190, 0x0800 }, { 0x2300, 0x0800 }, { 0x3000, 0x0006 },
+    { 0x3001, 0x0200 }, { 0x3042, 0x0110 }, { 0x30FB, 0x0200 }, { 0x4E2D, 0x0110 }, { 0xAC00, 0x0110 }, { 0xD7A4, 0x0000 },
+    { 0xFF10, 0x0108 }, { 0xFF21, 0x0150 }, { 0xFF41, 0x0130 }, { 0xFE0F, 0x0190 }, { 0x300, 0x0190 }, { 0x301, 0x0190 },
+    { 0x36F, 0x0190 }, { 0x1F600, 0x0800 }, { 0x10400, 0x0150 }, { 0x10428, 0x0130 }, { 0x1D7CE, 0x0108 },
+    { 0x1D400, 0x0150 }, { 0x1F100, 0x0100 }, { 0xE0100, 0x0190 }, { 0x20000, 0x0110 }, { 0xE0020, 0x0001 },
+    { 0x10FFFF, 0x0000 },
+};
+
+static void test_standard_sets_beyond_latin1(void) {
+    NSArray *sets = standard_sets();
+    for (size_t i = 0; i < sizeof(beyond_latin1) / sizeof(beyond_latin1[0]); i++) {
+        for (int s = 0; s < SetCount; s++) {
+            int expected = (beyond_latin1[i].mask >> s) & 1;
+            if ([sets[(NSUInteger)s] longCharacterIsMember:beyond_latin1[i].cp] != expected) {
+                fprintf(stderr, "  set %d, U+%04X: expected %d\n", s, beyond_latin1[i].cp, expected);
+                ASSERT_TRUE(0);
+            }
+            if (beyond_latin1[i].cp <= 0xFFFF && [sets[(NSUInteger)s] characterIsMember:(unichar)beyond_latin1[i].cp] != expected) {
+                fprintf(stderr, "  set %d, unichar U+%04X: expected %d\n", s, beyond_latin1[i].cp, expected);
+                ASSERT_TRUE(0);
+            }
+        }
+    }
+    /* a surrogate unit of a character beyond the BMP is no member (the sets hold code points) */
+    ASSERT_TRUE(![[NSCharacterSet symbolCharacterSet] characterIsMember:0xD83D]);
+    ASSERT_TRUE([[NSCharacterSet symbolCharacterSet] longCharacterIsMember:0x1F600]);
+    ASSERT_TRUE(![[NSCharacterSet symbolCharacterSet] longCharacterIsMember:0x110000]);
+}
+
+static void test_character_set_basics(void) {
+    NSCharacterSet *a = [NSCharacterSet characterSetWithCharactersInString:@"abc"];
+    ASSERT_TRUE([a characterIsMember:'a']);
+    ASSERT_TRUE([a characterIsMember:'c']);
+    ASSERT_TRUE(![a characterIsMember:'d']);
+    ASSERT_TRUE(![[NSCharacterSet characterSetWithCharactersInString:@""] characterIsMember:'a']);
+    ASSERT_TRUE([[NSCharacterSet characterSetWithCharactersInString:@"a\U0001F600"] longCharacterIsMember:0x1F600]);
+    ASSERT_TRUE([a copy] == a);
+    ASSERT_TRUE([[a mutableCopy] isKindOfClass:[NSMutableCharacterSet class]]);
+    ASSERT_TRUE([NSCharacterSet letterCharacterSet] == [NSCharacterSet letterCharacterSet]); /* shared */
+    ASSERT_TRUE([[[NSCharacterSet whitespaceCharacterSet] mutableCopy] isKindOfClass:[NSMutableCharacterSet class]]);
+
+    /* ranges */
+    NSCharacterSet *range = [NSCharacterSet characterSetWithRange:NSMakeRange('a', 3)];
+    ASSERT_TRUE([a isEqual:range]);
+    ASSERT_TRUE([range isEqual:[NSCharacterSet characterSetWithCharactersInString:@"cba"]]);
+    ASSERT_EQ([a hash], [range hash]);
+    ASSERT_TRUE(![a isEqual:[NSCharacterSet characterSetWithRange:NSMakeRange('a', 4)]]);
+    ASSERT_TRUE(![[NSCharacterSet characterSetWithRange:NSMakeRange(65, 0)] characterIsMember:65]);
+    NSCharacterSet *emoji = [NSCharacterSet characterSetWithRange:NSMakeRange(0x1F600, 3)];
+    ASSERT_TRUE([emoji longCharacterIsMember:0x1F601]);
+    ASSERT_TRUE(![emoji longCharacterIsMember:0x1F603]);
+    ASSERT_TRUE(![emoji characterIsMember:0xD83D]);
+    ASSERT_TRUE([a isEqual:[a mutableCopy]]); /* mutable or not */
+    ASSERT_EQ([a hash], [[a mutableCopy] hash]);
+
+    /* planes */
+    ASSERT_TRUE([a hasMemberInPlane:0]);
+    ASSERT_TRUE(![a hasMemberInPlane:1]);
+    ASSERT_TRUE([emoji hasMemberInPlane:1]);
+    ASSERT_TRUE(![emoji hasMemberInPlane:0]);
+    NSCharacterSet *inverted = [a invertedSet];
+    ASSERT_TRUE(![inverted characterIsMember:'a']);
+    ASSERT_TRUE([inverted characterIsMember:'d']);
+    ASSERT_TRUE([inverted hasMemberInPlane:0]);
+    ASSERT_TRUE([inverted hasMemberInPlane:1]);
+    ASSERT_TRUE([inverted hasMemberInPlane:16]);
+    ASSERT_TRUE([inverted longCharacterIsMember:0x10FFFF]);
+    ASSERT_TRUE([[inverted invertedSet] isEqual:a]);
+
+    /* supersets */
+    ASSERT_TRUE([[NSCharacterSet whitespaceAndNewlineCharacterSet] isSupersetOfSet:[NSCharacterSet whitespaceCharacterSet]]);
+    ASSERT_TRUE(![[NSCharacterSet whitespaceCharacterSet] isSupersetOfSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]);
+    ASSERT_TRUE([[NSCharacterSet letterCharacterSet] isSupersetOfSet:a]);
+    ASSERT_TRUE(![a isSupersetOfSet:[NSCharacterSet letterCharacterSet]]);
+    ASSERT_TRUE([a isSupersetOfSet:[NSCharacterSet characterSetWithCharactersInString:@""]]);
+    ASSERT_TRUE([a isSupersetOfSet:a]);
+}
+
+static void test_mutable_character_set(void) {
+    NSMutableCharacterSet *m = [[NSCharacterSet characterSetWithCharactersInString:@"abc"] mutableCopy];
+    ASSERT_TRUE([m isKindOfClass:[NSMutableCharacterSet class]]);
+    [m addCharactersInString:@"xyz"];
+    ASSERT_TRUE([m characterIsMember:'x']);
+    [m addCharactersInRange:NSMakeRange('0', 10)];
+    ASSERT_TRUE([m characterIsMember:'5']);
+    [m removeCharactersInString:@"b5"];
+    ASSERT_TRUE(![m characterIsMember:'b']);
+    ASSERT_TRUE(![m characterIsMember:'5']);
+    ASSERT_TRUE([m characterIsMember:'a']);
+    [m removeCharactersInRange:NSMakeRange('0', 3)];
+    ASSERT_TRUE(![m characterIsMember:'1']);
+    ASSERT_TRUE([m characterIsMember:'3']);
+    [m formUnionWithCharacterSet:[NSCharacterSet whitespaceCharacterSet]];
+    ASSERT_TRUE([m characterIsMember:' ']);
+    [m formIntersectionWithCharacterSet:[NSCharacterSet letterCharacterSet]];
+    ASSERT_TRUE(![m characterIsMember:' ']);
+    ASSERT_TRUE([m characterIsMember:'a']);
+    ASSERT_TRUE(![m characterIsMember:'3']);
+    [m invert];
+    ASSERT_TRUE(![m characterIsMember:'a']);
+    ASSERT_TRUE([m characterIsMember:'3']);
+    [m invert];
+    ASSERT_TRUE([m characterIsMember:'a']);
+
+    /* overlapping and touching ranges make one set */
+    NSMutableCharacterSet *r = [NSMutableCharacterSet characterSetWithRange:NSMakeRange(10, 10)];
+    ASSERT_TRUE([r isKindOfClass:[NSMutableCharacterSet class]]);
+    [r addCharactersInRange:NSMakeRange(15, 10)];
+    ASSERT_TRUE([r characterIsMember:24]);
+    ASSERT_TRUE(![r characterIsMember:25]);
+    ASSERT_TRUE(![r characterIsMember:9]);
+    [r addCharactersInRange:NSMakeRange(25, 5)]; /* touching */
+    ASSERT_TRUE([r characterIsMember:29]);
+    ASSERT_TRUE([r isEqual:[NSCharacterSet characterSetWithRange:NSMakeRange(10, 20)]]);
+    [r removeCharactersInRange:NSMakeRange(12, 3)]; /* a hole in the middle */
+    ASSERT_TRUE([r characterIsMember:11]);
+    ASSERT_TRUE(![r characterIsMember:12]);
+    ASSERT_TRUE(![r characterIsMember:14]);
+    ASSERT_TRUE([r characterIsMember:15]);
+    [r removeCharactersInRange:NSMakeRange(0, 0x110000)];
+    ASSERT_TRUE(![r characterIsMember:15]);
+    ASSERT_TRUE(![r hasMemberInPlane:0]);
+
+    ASSERT_TRUE([[NSMutableCharacterSet characterSetWithCharactersInString:@"q"] characterIsMember:'q']);
+    ASSERT_TRUE([[NSMutableCharacterSet whitespaceCharacterSet] isKindOfClass:[NSMutableCharacterSet class]]);
+    ASSERT_TRUE([[NSMutableCharacterSet whitespaceCharacterSet] characterIsMember:' ']);
+    ASSERT_TRUE(![[[NSMutableCharacterSet alloc] init] characterIsMember:'a']);
+
+    /* a mutable copy snapshot: the copy does not change with the set */
+    NSCharacterSet *snapshot = [m copy];
+    [m addCharactersInString:@"!"];
+    ASSERT_TRUE(![snapshot characterIsMember:'!']);
+    /* the shared sets do not change with the changes of a mutable copy of them */
+    NSMutableCharacterSet *letters = [[NSCharacterSet letterCharacterSet] mutableCopy];
+    [letters removeCharactersInString:@"a"];
+    ASSERT_TRUE([[NSCharacterSet letterCharacterSet] characterIsMember:'a']);
+}
+
+static void test_character_set_trimming(void) {
+    NSString *text = @"  hi\t\n";
+    ASSERT_STR_EQ([text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]].UTF8String, "hi\t\n");
+    ASSERT_STR_EQ([[@"\t hi \n" stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] UTF8String], "hi \n");
+    ASSERT_STR_EQ([text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].UTF8String, "hi");
+    ASSERT_STR_EQ([@"\u00A0hi\u3000" stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]].UTF8String, "hi");
+    ASSERT_STR_EQ([@"12ab34" stringByTrimmingCharactersInSet:[NSCharacterSet decimalDigitCharacterSet]].UTF8String, "ab");
+    /* the trimming looks at UTF-16 units: a character beyond the BMP is never trimmed, as on macOS */
+    ASSERT_STR_EQ([@"\U0001F600x\U0001F600" stringByTrimmingCharactersInSet:[NSCharacterSet symbolCharacterSet]].UTF8String,
+                  "\U0001F600x\U0001F600");
+    ASSERT_STR_EQ([@"+x+" stringByTrimmingCharactersInSet:[NSCharacterSet symbolCharacterSet]].UTF8String, "x");
+}
+
+/* --- NSMapTable --- */
+
+static void test_map_table_strong(void) {
+    NSMapTable *mt = [NSMapTable strongToStrongObjectsMapTable];
+    ASSERT_EQ(mt.count, 0);
+    [mt setObject:@"v1" forKey:@"k1"];
+    [mt setObject:@"v2" forKey:@"k2"];
+    ASSERT_EQ(mt.count, 2);
+    ASSERT_TRUE([[mt objectForKey:@"k1"] isEqual:@"v1"]);
+    ASSERT_TRUE([mt objectForKey:@"k3"] == nil);
+    [mt setObject:@"v1b" forKey:@"k1"];
+    ASSERT_TRUE([[mt objectForKey:@"k1"] isEqual:@"v1b"]);
+    ASSERT_EQ(mt.count, 2);
+    [mt removeObjectForKey:@"k1"];
+    ASSERT_EQ(mt.count, 1);
+    [mt removeObjectForKey:@"nokey"];
+    ASSERT_EQ(mt.count, 1);
+    [mt setObject:nil forKey:@"k2"]; /* a nil value is ignored; it does not remove */
+    ASSERT_EQ(mt.count, 1);
+    ASSERT_TRUE([[mt objectForKey:@"k2"] isEqual:@"v2"]);
+
+    NSMapTable *copy = [mt copy];
+    ASSERT_TRUE([copy isKindOfClass:[NSMapTable class]]);
+    ASSERT_TRUE(copy != mt);
+    ASSERT_EQ(copy.count, 1);
+    [mt removeAllObjects];
+    ASSERT_EQ(mt.count, 0);
+    ASSERT_EQ(copy.count, 1);
+    NSDictionary *dictionary = copy.dictionaryRepresentation;
+    ASSERT_TRUE([dictionary isKindOfClass:[NSDictionary class]]);
+    ASSERT_EQ(dictionary.count, 1);
+    ASSERT_TRUE([dictionary[@"k2"] isEqual:@"v2"]);
+    NSArray *keys = [copy keyEnumerator].allObjects;
+    NSArray *values = [copy objectEnumerator].allObjects;
+    ASSERT_EQ(keys.count, 1);
+    ASSERT_TRUE([keys[0] isEqual:@"k2"]);
+    ASSERT_TRUE([values[0] isEqual:@"v2"]);
+    int n = 0;
+    for (id key in copy) {
+        ASSERT_TRUE([key isEqual:@"k2"]); /* a loop gives the keys */
+        n++;
+    }
+    ASSERT_EQ(n, 1);
+    ASSERT_TRUE([[copy description] length] > 0);
+    ASSERT_TRUE([[NSMapTable mapTableWithKeyOptions:NSPointerFunctionsStrongMemory valueOptions:NSPointerFunctionsStrongMemory]
+                    isKindOfClass:[NSMapTable class]]);
+}
+
+static void test_map_table_personalities_and_copy_in(void) {
+    TTObject *k1 = [TTObject objectWithValue:1];
+    TTObject *k1b = [TTObject objectWithValue:1];
+    NSMapTable *byEquality = [NSMapTable strongToStrongObjectsMapTable];
+    [byEquality setObject:@"x" forKey:k1];
+    ASSERT_TRUE([byEquality objectForKey:k1b] != nil); /* isEqual: */
+    NSMapTable *byPointer = [NSMapTable mapTableWithKeyOptions:(NSPointerFunctionsObjectPointerPersonality | NSPointerFunctionsStrongMemory)
+                                                  valueOptions:NSPointerFunctionsStrongMemory];
+    [byPointer setObject:@"x" forKey:k1];
+    ASSERT_TRUE([byPointer objectForKey:k1b] == nil); /* the same object only */
+    ASSERT_TRUE([byPointer objectForKey:k1] != nil);
+
+    NSMapTable *copyIn = [NSMapTable mapTableWithKeyOptions:(NSPointerFunctionsStrongMemory | NSPointerFunctionsCopyIn)
+                                               valueOptions:NSPointerFunctionsStrongMemory];
+    NSMutableString *key = [NSMutableString stringWithString:@"key"];
+    [copyIn setObject:@"v" forKey:key];
+    [key appendString:@"2"];
+    ASSERT_TRUE([copyIn objectForKey:@"key"] != nil); /* the key was copied in */
+
+    /* a strong table holds its objects */
+    NSMapTable *strong = [NSMapTable strongToStrongObjectsMapTable];
+    @autoreleasepool {
+        [strong setObject:[TTObject objectWithValue:7] forKey:[TTObject objectWithValue:8]];
+    }
+    TTObject *probe = [strong objectForKey:[TTObject objectWithValue:8]];
+    ASSERT_TRUE(probe != nil);
+    ASSERT_EQ(probe.value, 7);
+}
+
+static void test_map_table_weak(void) {
+    NSMapTable *weakValues = [NSMapTable strongToWeakObjectsMapTable];
+    NSMapTable *weakKeys = [NSMapTable weakToStrongObjectsMapTable];
+    NSMapTable *weakBoth = [NSMapTable weakToWeakObjectsMapTable];
+    TTObject *keep = [TTObject objectWithValue:1];
+    [weakValues setObject:keep forKey:@"keep"];
+    [weakKeys setObject:@"vk" forKey:keep];
+    @autoreleasepool {
+        TTObject *gone = [TTObject objectWithValue:2];
+        [weakValues setObject:gone forKey:@"gone"];
+        [weakKeys setObject:@"v" forKey:gone];
+        [weakBoth setObject:keep forKey:gone];
+        ASSERT_TRUE([weakValues objectForKey:@"gone"] != nil);
+        ASSERT_TRUE([weakKeys objectForKey:gone] != nil);
+    }
+    /* what is gone is not found, and the enumerators skip it (Apple's count may lag behind; ours does not) */
+    ASSERT_TRUE([weakValues objectForKey:@"gone"] == nil);
+    ASSERT_TRUE([weakValues objectForKey:@"keep"] == keep);
+    ASSERT_EQ([weakValues keyEnumerator].allObjects.count, 1);
+    ASSERT_EQ([weakValues objectEnumerator].allObjects.count, 1);
+    ASSERT_EQ([weakKeys keyEnumerator].allObjects.count, 1);
+    ASSERT_EQ([weakKeys objectEnumerator].allObjects.count, 1);
+    ASSERT_TRUE([weakKeys objectForKey:keep] != nil);
+    ASSERT_EQ([weakBoth keyEnumerator].allObjects.count, 0);
+    ASSERT_TRUE([[weakKeys copy] isKindOfClass:[NSMapTable class]]);
+}
+
+/* --- NSPointerArray --- */
+
+static void test_pointer_array(void) {
+    NSPointerArray *pa = [NSPointerArray strongObjectsPointerArray];
+    ASSERT_EQ(pa.count, 0);
+    [pa addPointer:(__bridge void *)@"a"];
+    [pa addPointer:NULL];
+    [pa addPointer:(__bridge void *)@"c"];
+    ASSERT_EQ(pa.count, 3); /* NULLs count */
+    ASSERT_TRUE([pa pointerAtIndex:1] == NULL);
+    ASSERT_TRUE((__bridge id)[pa pointerAtIndex:0] != nil);
+    ASSERT_EQ(pa.allObjects.count, 2); /* and are not in allObjects */
+    ASSERT_TRUE([pa.allObjects[1] isEqual:@"c"]);
+    [pa compact];
+    ASSERT_EQ(pa.count, 2);
+    [pa insertPointer:(__bridge void *)@"b" atIndex:1];
+    ASSERT_TRUE([pa.allObjects[1] isEqual:@"b"]);
+    ASSERT_EQ(pa.count, 3);
+    [pa replacePointerAtIndex:0 withPointer:(__bridge void *)@"A"];
+    ASSERT_TRUE([pa.allObjects[0] isEqual:@"A"]);
+    [pa removePointerAtIndex:0];
+    ASSERT_EQ(pa.count, 2);
+    ASSERT_TRUE([pa.allObjects[0] isEqual:@"b"]);
+    pa.count = 4; /* grows with NULLs */
+    ASSERT_EQ(pa.count, 4);
+    ASSERT_TRUE([pa pointerAtIndex:3] == NULL);
+    ASSERT_EQ(pa.allObjects.count, 2);
+    int n = 0, nulls = 0;
+    for (id o in pa) { /* a loop gives the NULLs too, as nil */
+        n++;
+        if (!o) nulls++;
+    }
+    ASSERT_EQ(n, 4);
+    ASSERT_EQ(nulls, 2);
+    pa.count = 1;
+    ASSERT_EQ(pa.count, 1);
+    NSPointerArray *copy = [pa copy];
+    ASSERT_TRUE([copy isKindOfClass:[NSPointerArray class]]);
+    ASSERT_EQ(copy.count, 1);
+    [pa addPointer:(__bridge void *)@"z"];
+    ASSERT_EQ(copy.count, 1);
+    ASSERT_TRUE([[NSPointerArray pointerArrayWithOptions:NSPointerFunctionsStrongMemory] isKindOfClass:[NSPointerArray class]]);
+}
+
+static void test_pointer_array_weak_and_opaque(void) {
+    NSPointerArray *wa = [NSPointerArray weakObjectsPointerArray];
+    TTObject *keep = [TTObject objectWithValue:1];
+    @autoreleasepool {
+        TTObject *gone = [TTObject objectWithValue:2];
+        [wa addPointer:(__bridge void *)gone];
+        [wa addPointer:(__bridge void *)keep];
+        ASSERT_EQ(wa.allObjects.count, 2);
+    }
+    ASSERT_EQ(wa.count, 2); /* the place stays, as NULL */
+    ASSERT_TRUE([wa pointerAtIndex:0] == NULL);
+    ASSERT_TRUE([wa pointerAtIndex:1] == (__bridge void *)keep);
+    ASSERT_EQ(wa.allObjects.count, 1);
+    [wa addPointer:NULL]; /* (Apple's compact needs a NULL added first to notice the weak ones) */
+    [wa compact];
+    ASSERT_EQ(wa.count, 1);
+    ASSERT_TRUE([wa pointerAtIndex:0] == (__bridge void *)keep);
+
+    NSPointerArray *oa = [NSPointerArray pointerArrayWithOptions:(NSPointerFunctionsOpaqueMemory | NSPointerFunctionsOpaquePersonality)];
+    int x = 1, y = 2;
+    [oa addPointer:&x];
+    [oa addPointer:&y];
+    ASSERT_EQ(oa.count, 2);
+    ASSERT_EQ(*(int *)[oa pointerAtIndex:1], 2);
+    ASSERT_TRUE([oa pointerAtIndex:0] == &x);
+}
+
+/* --- NSHashTable options --- */
+
+static void test_hash_table_options(void) {
+    TTObject *k1 = [TTObject objectWithValue:1];
+    TTObject *k1b = [TTObject objectWithValue:1];
+    NSHashTable *byPointer = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
+    [byPointer addObject:k1];
+    ASSERT_TRUE(![byPointer containsObject:k1b]);
+    ASSERT_TRUE([byPointer containsObject:k1]);
+    NSHashTable *byEquality = [NSHashTable hashTableWithOptions:NSPointerFunctionsStrongMemory];
+    [byEquality addObject:k1];
+    ASSERT_TRUE([byEquality containsObject:k1b]);
+    ASSERT_TRUE([byEquality member:k1b] == k1);
+    ASSERT_TRUE([byEquality member:[TTObject objectWithValue:9]] == nil);
+    ASSERT_TRUE([byEquality anyObject] == k1);
+    ASSERT_EQ(byEquality.count, 1);
+    ASSERT_TRUE([byEquality.setRepresentation isKindOfClass:[NSSet class]]);
+    ASSERT_EQ(byEquality.setRepresentation.count, 1);
+    ASSERT_EQ([[NSHashTable alloc] initWithOptions:0 capacity:3].count, 0);
+    ASSERT_TRUE([[[NSHashTable alloc] init] anyObject] == nil);
+
+    NSHashTable *copy = [byEquality copy];
+    ASSERT_EQ(copy.count, 1);
+    [copy removeObject:k1];
+    ASSERT_EQ(byEquality.count, 1);
+    ASSERT_EQ(copy.count, 0);
+
+    NSHashTable *a = [NSHashTable hashTableWithOptions:NSPointerFunctionsStrongMemory];
+    NSHashTable *b = [NSHashTable hashTableWithOptions:NSPointerFunctionsStrongMemory];
+    [a addObject:@1];
+    [a addObject:@2];
+    [b addObject:@2];
+    [b addObject:@3];
+    ASSERT_TRUE([a intersectsHashTable:b]);
+    ASSERT_TRUE(![a isSubsetOfHashTable:b]);
+    ASSERT_TRUE(![a isEqualToHashTable:b]);
+    ASSERT_TRUE([a isEqualToHashTable:[a copy]]);
+    [a unionHashTable:b];
+    ASSERT_EQ(a.count, 3);
+    ASSERT_TRUE([b isSubsetOfHashTable:a]);
+    [a intersectHashTable:b];
+    ASSERT_EQ(a.count, 2);
+    ASSERT_TRUE(![a containsObject:@1]);
+    [a minusHashTable:b];
+    ASSERT_EQ(a.count, 0);
+    ASSERT_TRUE([[NSHashTable weakObjectsHashTable] isKindOfClass:[NSHashTable class]]);
+}
+
+/* --- Enumerators --- */
+
+static void test_collection_enumerators(void) {
+    NSArray *arr = @[ @1, @2, @3 ];
+    NSArray *forward = [arr objectEnumerator].allObjects;
+    NSArray *backward = [arr reverseObjectEnumerator].allObjects;
+    ASSERT_EQ(forward.count, 3);
+    ASSERT_TRUE([forward[0] isEqual:@1]);
+    ASSERT_TRUE([forward[2] isEqual:@3]);
+    ASSERT_TRUE([backward[0] isEqual:@3]);
+    ASSERT_TRUE([backward[2] isEqual:@1]);
+    NSEnumerator *e = [arr objectEnumerator];
+    ASSERT_TRUE([[e nextObject] isEqual:@1]);
+    ASSERT_TRUE([[e nextObject] isEqual:@2]);
+    ASSERT_TRUE([[e nextObject] isEqual:@3]);
+    ASSERT_TRUE([e nextObject] == nil);
+    ASSERT_TRUE([e nextObject] == nil);
+
+    ASSERT_EQ([[NSArray array] objectEnumerator].allObjects.count, 0);
+
+    NSDictionary *d = @{ @"a" : @1 };
+    ASSERT_TRUE([[d keyEnumerator].allObjects[0] isEqual:@"a"]);
+    ASSERT_TRUE([[d objectEnumerator].allObjects[0] isEqual:@1]);
+    ASSERT_TRUE([[d keyEnumerator] nextObject] != nil);
+    ASSERT_TRUE([[[NSSet setWithObject:@7] objectEnumerator] nextObject] != nil);
+    ASSERT_TRUE([[[NSSet setWithObject:@7] objectEnumerator].allObjects[0] isEqual:@7]);
+}
+
+void run_foundation_types_tests(void) {
+    RUN_TEST(test_data_description);
+    RUN_TEST(test_mutable_data_edits);
+    RUN_TEST(test_data_copies_and_equality);
+    RUN_TEST(test_data_sub_ranges);
+    RUN_TEST(test_date_description);
+    RUN_TEST(test_date_arithmetic_and_comparison);
+    RUN_TEST(test_index_path);
+    RUN_TEST(test_counted_set);
+    RUN_TEST(test_set_additions);
+    RUN_TEST(test_mutable_ordered_set);
+    RUN_TEST(test_ordered_set_reading);
+    RUN_TEST(test_standard_sets_latin1);
+    RUN_TEST(test_standard_sets_beyond_latin1);
+    RUN_TEST(test_character_set_basics);
+    RUN_TEST(test_mutable_character_set);
+    RUN_TEST(test_character_set_trimming);
+    RUN_TEST(test_map_table_strong);
+    RUN_TEST(test_map_table_personalities_and_copy_in);
+    RUN_TEST(test_map_table_weak);
+    RUN_TEST(test_pointer_array);
+    RUN_TEST(test_pointer_array_weak_and_opaque);
+    RUN_TEST(test_hash_table_options);
+    RUN_TEST(test_collection_enumerators);
+}

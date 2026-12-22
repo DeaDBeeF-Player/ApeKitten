@@ -10,8 +10,6 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-typedef double NSTimeInterval;
-
 NS_SWIFT_NAME(Timer)
 @interface NSTimer : NSObject
 

@@ -13,6 +13,7 @@ NS_ASSUME_NONNULL_BEGIN
 @class NSString;
 @class NSMutableArray;
 @class NSIndexSet;
+@class NSEnumerator<ObjectType>;
 
 @interface NSArray<__covariant ObjectType> : NSObject <NSFastEnumeration>
 
@@ -48,6 +49,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)enumerateObjectsUsingBlock:(void (^)(ObjectType obj, NSUInteger idx, BOOL *stop))block;
 - (NSString *)componentsJoinedByString:(NSString *)separator;
 - (BOOL)isEqualToArray:(NSArray<ObjectType> *)otherArray;
+/* The objects as they are at the call (the enumerators do not change when the array does) */
+- (NSEnumerator<ObjectType> *)objectEnumerator;
+- (NSEnumerator<ObjectType> *)reverseObjectEnumerator;
 - (NSMutableArray *)mutableCopy;
 
 @end

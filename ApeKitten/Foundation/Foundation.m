@@ -1028,7 +1028,7 @@ static NSString *_cr_case_mapped(NSString *self, int mode) {
 
 - (NSString *)stringByTrimmingCharactersInSet:(NSCharacterSet *)set {
     /* Characters are code points here; the set answers for unichars, so a character beyond the BMP is never a member
-       (whitespace sets have none). Without a set: ASCII white space. */
+       (as on macOS). Without a set: ASCII white space. */
     const char *s = [self UTF8String];
     if (!s) return @"";
     size_t start = 0;

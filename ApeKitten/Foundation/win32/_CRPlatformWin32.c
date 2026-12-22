@@ -111,6 +111,13 @@ void _CRPlatformTimerStop(unsigned long id) {
     if (!timer->firing) _cr_timer_free(timer);
 }
 
+double _CRPlatformUnixTime(void) {
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft); /* 100 ns steps since 1601-01-01 */
+    unsigned long long ticks = ((unsigned long long)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+    return ((double)ticks - 116444736000000000.0) / 1e7;
+}
+
 /* --- Files --- */
 
 FILE *_CRPlatformFopen(const char *path, const char *mode) {

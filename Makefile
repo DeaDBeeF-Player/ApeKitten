@@ -95,6 +95,8 @@ CORE_OBJS := \
 	$(BUILD_DIR)/NSKeyedArchiver.o \
 	$(BUILD_DIR)/NSFoundationNet.o \
 	$(BUILD_DIR)/NSExtra.o \
+	$(BUILD_DIR)/NSFoundationMore.o \
+	$(BUILD_DIR)/NSCharacterSet.o \
 	$(BUILD_DIR)/NSKeyValueObserving.o \
 	$(BUILD_DIR)/_CRPlatformPosix.o \
 	$(BUILD_DIR)/_CRUtf.o \
@@ -225,6 +227,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_dispatch.o \
 	$(BUILD_DIR)/test_foundation.o \
 	$(BUILD_DIR)/test_foundation_copy.o \
+	$(BUILD_DIR)/test_foundation_types.o \
 	$(TEST_APPKIT_OBJS) \
 	$(BUILD_DIR)/test_image_drawing.o \
 	$(BUILD_DIR)/test_affine_transform.o \
@@ -458,6 +461,12 @@ $(BUILD_DIR)/NSFoundationNet.o: ApeKitten/Foundation/NSFoundationNet.m | $(BUILD
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/NSExtra.o: ApeKitten/Foundation/NSExtra.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSFoundationMore.o: ApeKitten/Foundation/NSFoundationMore.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/NSCharacterSet.o: ApeKitten/Foundation/NSCharacterSet.m ApeKitten/Foundation/_CRCharSetTables.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/NSKeyValueObserving.o: ApeKitten/Foundation/NSKeyValueObserving.m | $(BUILD_DIR)

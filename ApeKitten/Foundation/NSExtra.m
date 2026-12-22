@@ -14,6 +14,11 @@
    (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
 #pragma clang diagnostic ignored "-Wobjc-designated-initializers"
 
+/* The enumerator over a snapshot, below */
+@interface NSEnumerator (CRSnapshotUse)
+- (instancetype)initWithSnapshot:(NSArray *)array;
+@end
+
 NSRunLoopMode const NSDefaultRunLoopMode = @"NSDefaultRunLoopMode";
 NSRunLoopMode const NSRunLoopCommonModes = @"NSRunLoopCommonModes";
 
@@ -29,6 +34,18 @@ NSRunLoopMode const NSRunLoopCommonModes = @"NSRunLoopCommonModes";
 
 @end
 
+/* "{(\n    a,\n    b\n)}": the descriptions of the objects, one to a line, indented (those of several lines too); the
+   description of a set and of an ordered set */
+static NSString *_cr_ordered_description(NSArray *objects) {
+    NSMutableString *text = [NSMutableString stringWithString:@"{(\n"];
+    for (NSUInteger i = 0; i < objects.count; i++) {
+        NSString *line = [[objects[i] description] stringByReplacingOccurrencesOfString:@"\n" withString:@"\n    "];
+        [text appendFormat:@"    %@%@\n", line, i + 1 < objects.count ? @"," : @""];
+    }
+    [text appendString:@")}"];
+    return text;
+}
+
 /* --- NSSet & NSMutableSet --- */
 
 @implementation NSSet {
@@ -42,6 +59,18 @@ NSRunLoopMode const NSRunLoopCommonModes = @"NSRunLoopCommonModes";
 
 + (instancetype)setWithArray:(NSArray *)array {
     return [[self alloc] initWithArray:array];
+}
+
++ (instancetype)setWithObject:(id)object {
+    return [[self alloc] initWithArray:object ? @[ object ] : @[]];
+}
+
++ (instancetype)setWithSet:(NSSet *)set {
+    return [[self alloc] initWithSet:set];
+}
+
+- (instancetype)initWithSet:(NSSet *)set {
+    return [self initWithArray:set ? set->_storage : @[]];
 }
 
 - (instancetype)init {
@@ -65,6 +94,40 @@ NSRunLoopMode const NSRunLoopCommonModes = @"NSRunLoopCommonModes";
 - (NSArray *)allObjects { return [_storage copy]; }
 - (BOOL)containsObject:(id)anObject { return anObject && [_storage containsObject:anObject]; }
 - (id)anyObject { return _storage.count > 0 ? _storage[0] : nil; }
+
+- (id)member:(id)object {
+    if (!object) return nil;
+    NSUInteger i = [_storage indexOfObject:object];
+    return i == NSNotFound ? nil : _storage[i];
+}
+
+- (NSString *)description {
+    return _cr_ordered_description(_storage);
+}
+
+- (NSEnumerator *)objectEnumerator {
+    return [[NSEnumerator alloc] initWithSnapshot:[NSArray arrayWithArray:_storage]];
+}
+
+- (NSSet *)setByAddingObject:(id)anObject {
+    NSMutableArray *all = [NSMutableArray arrayWithArray:_storage];
+    if (anObject) [all addObject:anObject];
+    return [NSSet setWithArray:all];
+}
+
+- (BOOL)isSubsetOfSet:(NSSet *)otherSet {
+    for (id object in _storage) {
+        if (![otherSet containsObject:object]) return NO;
+    }
+    return YES;
+}
+
+- (BOOL)intersectsSet:(NSSet *)otherSet {
+    for (id object in _storage) {
+        if ([otherSet containsObject:object]) return YES;
+    }
+    return NO;
+}
 
 - (BOOL)isEqualToSet:(NSSet *)other {
     if (self == other) return YES;
@@ -123,12 +186,186 @@ NSRunLoopMode const NSRunLoopCommonModes = @"NSRunLoopCommonModes";
     [_storage removeAllObjects];
 }
 
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+    (void)numItems;
+    return [self init];
+}
+
+- (void)addObjectsFromArray:(NSArray *)array {
+    for (id object in array) [self addObject:object];
+}
+
+- (void)unionSet:(NSSet *)otherSet {
+    for (id object in otherSet.allObjects) [self addObject:object];
+}
+
+/* (an NSCountedSet takes one off for each) */
+- (void)minusSet:(NSSet *)otherSet {
+    for (id object in otherSet.allObjects) [self removeObject:object];
+}
+
+- (void)intersectSet:(NSSet *)otherSet {
+    for (id object in self.allObjects) {
+        if (![otherSet containsObject:object]) {
+            while ([self containsObject:object]) [self removeObject:object];
+        }
+    }
+}
+
+- (void)setSet:(NSSet *)otherSet {
+    NSArray *objects = otherSet.allObjects; /* (the other set may be this one) */
+    [self removeAllObjects];
+    for (id object in objects) [self addObject:object];
+}
+
+@end
+
+/* --- NSCountedSet --- */
+
+@implementation NSCountedSet {
+    NSMutableArray *_counts; /* NSNumber for each object of _storage */
+}
+
+- (instancetype)initWithArray:(NSArray *)array {
+    self = [super initWithArray:@[]];
+    if (self) {
+        _counts = [NSMutableArray array];
+        for (id object in array) [self addObject:object];
+    }
+    return self;
+}
+
+- (NSUInteger)countForObject:(id)object {
+    NSUInteger i = object ? [_storage indexOfObject:object] : NSNotFound;
+    return i == NSNotFound ? 0 : [_counts[i] unsignedIntegerValue];
+}
+
+- (void)addObject:(id)object {
+    if (!object) return;
+    NSUInteger i = [_storage indexOfObject:object];
+    if (i == NSNotFound) {
+        [_storage addObject:object];
+        [_counts addObject:[NSNumber numberWithUnsignedInteger:1]];
+    } else {
+        _counts[i] = [NSNumber numberWithUnsignedInteger:[_counts[i] unsignedIntegerValue] + 1];
+    }
+}
+
+- (void)removeObject:(id)object {
+    NSUInteger i = object ? [_storage indexOfObject:object] : NSNotFound;
+    if (i == NSNotFound) return;
+    NSUInteger count = [_counts[i] unsignedIntegerValue];
+    if (count > 1) {
+        _counts[i] = [NSNumber numberWithUnsignedInteger:count - 1];
+    } else {
+        [_storage removeObjectAtIndex:i];
+        [_counts removeObjectAtIndex:i];
+    }
+}
+
+- (void)removeAllObjects {
+    [_storage removeAllObjects];
+    [_counts removeAllObjects];
+}
+
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[NSCountedSet class]]) return [super isEqual:object];
+    NSCountedSet *other = object;
+    if (_storage.count != other->_storage.count) return NO;
+    for (id member in _storage) {
+        if ([self countForObject:member] != [other countForObject:member]) return NO;
+    }
+    return YES;
+}
+
+/* A counted set is mutable: copy and mutableCopy are both an NSCountedSet with the same counts */
+- (id)copy {
+    NSCountedSet *set = [[NSCountedSet alloc] init];
+    set->_storage = [_storage mutableCopy];
+    set->_counts = [_counts mutableCopy];
+    return set;
+}
+
+- (id)mutableCopy {
+    return [self copy];
+}
+
 @end
 
 /* --- NSOrderedSet --- */
 
 @implementation NSOrderedSet {
+@protected
     NSMutableArray *_storage;
+}
+
++ (instancetype)orderedSet {
+    return [[self alloc] initWithArray:@[]];
+}
+
++ (instancetype)orderedSetWithObject:(id)object {
+    return [[self alloc] initWithArray:object ? @[ object ] : @[]];
+}
+
++ (instancetype)orderedSetWithOrderedSet:(NSOrderedSet *)set {
+    return [[self alloc] initWithOrderedSet:set];
+}
+
+- (instancetype)init {
+    return [self initWithArray:@[]];
+}
+
+- (instancetype)initWithOrderedSet:(NSOrderedSet *)set {
+    return [self initWithArray:set ? set->_storage : @[]];
+}
+
+- (id)firstObject { return _storage.firstObject; }
+- (id)lastObject { return _storage.lastObject; }
+- (NSSet *)set { return [NSSet setWithArray:_storage]; }
+- (id)objectAtIndexedSubscript:(NSUInteger)idx { return [_storage objectAtIndex:idx]; }
+
+- (NSArray *)objectsAtIndexes:(NSIndexSet *)indexes {
+    NSMutableArray *objects = [NSMutableArray array];
+    [indexes enumerateIndexesUsingBlock:^(NSUInteger idx, BOOL *stop) {
+        (void)stop;
+        if (idx < self->_storage.count) [objects addObject:self->_storage[idx]];
+    }];
+    return objects;
+}
+
+- (NSEnumerator *)objectEnumerator {
+    return [_storage objectEnumerator];
+}
+
+- (NSEnumerator *)reverseObjectEnumerator {
+    return [_storage reverseObjectEnumerator];
+}
+
+- (NSIndexSet *)indexesOfObjectsPassingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate {
+    return [_storage indexesOfObjectsPassingTest:predicate];
+}
+
+- (NSArray *)sortedArrayUsingComparator:(NSComparator)cmptr {
+    return [_storage sortedArrayUsingComparator:cmptr];
+}
+
+- (BOOL)isSubsetOfOrderedSet:(NSOrderedSet *)other {
+    for (id object in _storage) {
+        if (![other containsObject:object]) return NO;
+    }
+    return YES;
+}
+
+- (BOOL)intersectsOrderedSet:(NSOrderedSet *)other {
+    for (id object in _storage) {
+        if ([other containsObject:object]) return YES;
+    }
+    return NO;
+}
+
+- (NSString *)description {
+    return _cr_ordered_description(_storage);
 }
 
 + (instancetype)orderedSetWithArray:(NSArray *)array {
@@ -168,13 +405,134 @@ NSRunLoopMode const NSRunLoopCommonModes = @"NSRunLoopCommonModes";
 
 - (NSUInteger)hash { return _storage.count; }
 
-/* There is no mutable ordered set: the set is its own copy */
-- (id)copy { return self; }
+/* An immutable set is its own copy, of a mutable one the copy is an immutable snapshot */
+- (id)copy {
+    if (![self isKindOfClass:[NSMutableOrderedSet class]]) return self;
+    return [[NSOrderedSet alloc] initWithArray:_storage];
+}
+
+- (id)mutableCopy {
+    return [[NSMutableOrderedSet alloc] initWithArray:_storage];
+}
 
 - (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state
                                   objects:(id __unsafe_unretained [])buffer
                                     count:(NSUInteger)len {
     return [_storage countByEnumeratingWithState:state objects:buffer count:len];
+}
+
+@end
+
+/* --- NSMutableOrderedSet --- */
+
+@implementation NSMutableOrderedSet
+
++ (instancetype)orderedSetWithCapacity:(NSUInteger)numItems {
+    return [[self alloc] initWithCapacity:numItems];
+}
+
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+    (void)numItems;
+    return [self init];
+}
+
+- (void)addObject:(id)object {
+    if (object && ![_storage containsObject:object]) [_storage addObject:object];
+}
+
+- (void)addObjectsFromArray:(NSArray *)array {
+    for (id object in array) [self addObject:object];
+}
+
+- (void)insertObject:(id)object atIndex:(NSUInteger)idx {
+    if (!object || idx > _storage.count || [_storage containsObject:object]) return;
+    [_storage insertObject:object atIndex:idx];
+}
+
+- (void)insertObjects:(NSArray *)objects atIndexes:(NSIndexSet *)indexes {
+    __block NSUInteger n = 0;
+    [indexes enumerateIndexesUsingBlock:^(NSUInteger idx, BOOL *stop) {
+        if (n >= objects.count) {
+            *stop = YES;
+            return;
+        }
+        [self insertObject:objects[n++] atIndex:idx];
+    }];
+}
+
+- (void)removeObject:(id)object {
+    if (object) [_storage removeObject:object];
+}
+
+- (void)removeObjectAtIndex:(NSUInteger)idx {
+    if (idx < _storage.count) [_storage removeObjectAtIndex:idx];
+}
+
+- (void)removeObjectsAtIndexes:(NSIndexSet *)indexes {
+    [_storage removeObjectsAtIndexes:indexes];
+}
+
+- (void)removeObjectsInRange:(NSRange)range {
+    if (range.location >= _storage.count) return;
+    if (range.length > _storage.count - range.location) range.length = _storage.count - range.location;
+    [_storage removeObjectsAtIndexes:[NSIndexSet indexSetWithIndexesInRange:range]];
+}
+
+- (void)removeAllObjects {
+    [_storage removeAllObjects];
+}
+
+- (void)replaceObjectAtIndex:(NSUInteger)idx withObject:(id)object {
+    if (!object || idx >= _storage.count || [_storage containsObject:object]) return;
+    _storage[idx] = object;
+}
+
+- (void)replaceObjectsInRange:(NSRange)range withObjects:(const id *)objects count:(NSUInteger)count {
+    if (range.location > _storage.count) return;
+    [self removeObjectsInRange:range];
+    NSUInteger at = range.location;
+    for (NSUInteger i = 0; objects && i < count; i++) {
+        if (objects[i] && ![_storage containsObject:objects[i]]) [_storage insertObject:objects[i] atIndex:at++];
+    }
+}
+
+- (void)setObject:(id)obj atIndexedSubscript:(NSUInteger)idx {
+    if (idx == _storage.count) [self addObject:obj];
+    else [self replaceObjectAtIndex:idx withObject:obj];
+}
+
+- (void)exchangeObjectAtIndex:(NSUInteger)idx1 withObjectAtIndex:(NSUInteger)idx2 {
+    if (idx1 >= _storage.count || idx2 >= _storage.count || idx1 == idx2) return;
+    id first = _storage[idx1];
+    _storage[idx1] = _storage[idx2];
+    _storage[idx2] = first;
+}
+
+- (void)moveObjectsAtIndexes:(NSIndexSet *)indexes toIndex:(NSUInteger)idx {
+    NSArray *moved = [self objectsAtIndexes:indexes];
+    [_storage removeObjectsAtIndexes:indexes];
+    if (idx > _storage.count) idx = _storage.count;
+    for (id object in moved) [_storage insertObject:object atIndex:idx++];
+}
+
+- (void)sortUsingComparator:(NSComparator)cmptr {
+    NSArray *sorted = [_storage sortedArrayUsingComparator:cmptr];
+    [_storage removeAllObjects];
+    [_storage addObjectsFromArray:sorted];
+}
+
+- (void)unionOrderedSet:(NSOrderedSet *)other {
+    for (id object in [NSArray arrayWithArray:other->_storage]) [self addObject:object];
+}
+
+- (void)intersectOrderedSet:(NSOrderedSet *)other {
+    for (id object in [NSArray arrayWithArray:_storage]) {
+        if (![other containsObject:object]) [_storage removeObject:object];
+    }
+}
+
+- (void)minusOrderedSet:(NSOrderedSet *)other {
+    for (id object in [NSArray arrayWithArray:other->_storage]) [_storage removeObject:object];
 }
 
 @end
@@ -242,13 +600,35 @@ NSRunLoopMode const NSRunLoopCommonModes = @"NSRunLoopCommonModes";
 @implementation NSHashTable {
     NSMutableArray *_slots;
     BOOL _weak;
+    BOOL _pointerCompare; /* objects are the same when the pointers are, not by isEqual: */
+    BOOL _copyIn;
+    NSPointerFunctionsOptions _options;
     unsigned long _mutations; /* additions and removals by the program, not objects going away */
 }
 
 + (NSHashTable *)weakObjectsHashTable {
     NSHashTable *table = [[self alloc] init];
     table->_weak = YES;
+    table->_options = NSPointerFunctionsWeakMemory;
     return table;
+}
+
++ (NSHashTable *)hashTableWithOptions:(NSPointerFunctionsOptions)options {
+    return [[self alloc] initWithOptions:options capacity:0];
+}
+
+- (instancetype)initWithOptions:(NSPointerFunctionsOptions)options capacity:(NSUInteger)initialCapacity {
+    (void)initialCapacity;
+    self = [self init];
+    if (self) {
+        NSUInteger memory = options & 0xFF;
+        _options = options;
+        _weak = memory == NSPointerFunctionsZeroingWeakMemory || memory == NSPointerFunctionsWeakMemory ||
+                memory == NSPointerFunctionsOpaqueMemory;
+        _pointerCompare = (options & 0xFF00) != NSPointerFunctionsObjectPersonality;
+        _copyIn = (options & NSPointerFunctionsCopyIn) != 0;
+    }
+    return self;
 }
 
 - (instancetype)init {
@@ -273,7 +653,7 @@ NSRunLoopMode const NSRunLoopCommonModes = @"NSRunLoopCommonModes";
     for (NSUInteger i = 0; anObject && i < _slots.count; i++) {
         CRHashSlot *slot = _slots[i];
         id object = slot->_object;
-        if (object && [object isEqual:anObject]) {
+        if (object && (object == anObject || (!_pointerCompare && [object isEqual:anObject]))) {
             return i;
         }
     }
@@ -314,12 +694,64 @@ NSRunLoopMode const NSRunLoopCommonModes = @"NSRunLoopCommonModes";
     [self cr_compact];
     if ([self cr_indexOfObject:object] != NSNotFound) return;
     CRHashSlot *slot = [[CRHashSlot alloc] init];
+    if (_copyIn) object = [object copy];
     slot->_object = object;
     if (!_weak) {
         slot->_retained = object;
     }
     [_slots addObject:slot];
     _mutations++;
+}
+
+- (id)member:(id)object {
+    NSUInteger index = [self cr_indexOfObject:object];
+    return index == NSNotFound ? nil : ((CRHashSlot *)_slots[index])->_object;
+}
+
+- (id)anyObject {
+    return self.allObjects.firstObject;
+}
+
+- (NSSet *)setRepresentation {
+    return [NSSet setWithArray:self.allObjects];
+}
+
+- (void)unionHashTable:(NSHashTable *)other {
+    for (id object in other.allObjects) [self addObject:object];
+}
+
+- (void)intersectHashTable:(NSHashTable *)other {
+    for (id object in self.allObjects) {
+        if (![other containsObject:object]) [self removeObject:object];
+    }
+}
+
+- (void)minusHashTable:(NSHashTable *)other {
+    for (id object in other.allObjects) [self removeObject:object];
+}
+
+- (BOOL)isSubsetOfHashTable:(NSHashTable *)other {
+    for (id object in self.allObjects) {
+        if (![other containsObject:object]) return NO;
+    }
+    return YES;
+}
+
+- (BOOL)intersectsHashTable:(NSHashTable *)other {
+    for (id object in self.allObjects) {
+        if ([other containsObject:object]) return YES;
+    }
+    return NO;
+}
+
+- (BOOL)isEqualToHashTable:(NSHashTable *)other {
+    return [self isSubsetOfHashTable:other] && [other isSubsetOfHashTable:self];
+}
+
+- (id)copy {
+    NSHashTable *table = [[NSHashTable alloc] initWithOptions:_options & ~(NSUInteger)NSPointerFunctionsCopyIn capacity:0];
+    for (id object in self.allObjects) [table addObject:object];
+    return table;
 }
 
 - (void)removeObject:(id)object {

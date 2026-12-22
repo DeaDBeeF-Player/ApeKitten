@@ -14,37 +14,14 @@
    (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
 #pragma clang diagnostic ignored "-Wobjc-designated-initializers"
 
-/* --- NSCharacterSet --- */
-
-@implementation NSCharacterSet
-
-+ (NSCharacterSet *)whitespaceCharacterSet {
-    static NSCharacterSet *shared = nil;
-    if (!shared) {
-        shared = [[NSCharacterSet alloc] init];
-    }
-    return shared;
-}
-
-+ (NSCharacterSet *)whitespaceAndNewlineCharacterSet {
-    static NSCharacterSet *shared = nil;
-    if (!shared) {
-        shared = [[NSCharacterSet alloc] init];
-    }
-    return shared;
-}
-
-- (BOOL)characterIsMember:(unichar)aCharacter {
-    return (aCharacter == ' ' || aCharacter == '\t' || aCharacter == '\n' || aCharacter == '\r') ? YES : NO;
-}
-
-@end
-
-/* --- NSData --- */
+/* --- NSData (NSCharacterSet is in NSCharacterSet.m) --- */
 
 @implementation NSData {
+@protected
     void *_bytes;
     NSUInteger _length;
+    NSUInteger _capacity; /* bytes allocated, of NSMutableData */
+    BOOL _owns;           /* free the bytes in dealloc */
 }
 
 + (instancetype)data {
@@ -53,6 +30,18 @@
 
 + (instancetype)dataWithBytes:(const void *)bytes length:(NSUInteger)length {
     return [[self alloc] initWithBytes:bytes length:length];
+}
+
++ (instancetype)dataWithBytesNoCopy:(void *)bytes length:(NSUInteger)length {
+    return [[self alloc] initWithBytesNoCopy:bytes length:length freeWhenDone:YES];
+}
+
++ (instancetype)dataWithBytesNoCopy:(void *)bytes length:(NSUInteger)length freeWhenDone:(BOOL)b {
+    return [[self alloc] initWithBytesNoCopy:bytes length:length freeWhenDone:b];
+}
+
++ (instancetype)dataWithData:(NSData *)data {
+    return [[self alloc] initWithData:data];
 }
 
 + (instancetype)dataWithContentsOfFile:(NSString *)path {
@@ -125,17 +114,110 @@
         if (_bytes) {
             memcpy(_bytes, bytes, length);
             _length = length;
+            _capacity = length;
+            _owns = YES;
         }
     }
     return self;
 }
 
+- (instancetype)initWithBytesNoCopy:(void *)bytes length:(NSUInteger)length {
+    return [self initWithBytesNoCopy:bytes length:length freeWhenDone:YES];
+}
+
+- (instancetype)initWithBytesNoCopy:(void *)bytes length:(NSUInteger)length freeWhenDone:(BOOL)b {
+    self = [super init];
+    if (self && bytes && length > 0) {
+        _bytes = bytes;
+        _length = length;
+        _capacity = length;
+        _owns = b;
+    }
+    return self;
+}
+
+- (instancetype)initWithData:(NSData *)data {
+    return [self initWithBytes:data.bytes length:data.length];
+}
+
 - (void)dealloc {
-    free(_bytes);
+    if (_owns) free(_bytes);
 }
 
 - (const void *)bytes {
     return _bytes;
+}
+
+/* The range clamped to the data: location and length which are left, 0 behind the end */
+static NSRange _cr_data_clamp(NSRange range, NSUInteger length) {
+    if (range.location >= length) return NSMakeRange(length, 0);
+    if (range.length > length - range.location) range.length = length - range.location;
+    return range;
+}
+
+- (void)getBytes:(void *)buffer length:(NSUInteger)length {
+    [self getBytes:buffer range:NSMakeRange(0, length)];
+}
+
+- (void)getBytes:(void *)buffer range:(NSRange)range {
+    range = _cr_data_clamp(range, _length);
+    if (buffer && range.length > 0) memcpy(buffer, (const char *)_bytes + range.location, range.length);
+}
+
+- (NSData *)subdataWithRange:(NSRange)range {
+    range = _cr_data_clamp(range, _length);
+    return [NSData dataWithBytes:range.length ? (const char *)_bytes + range.location : NULL length:range.length];
+}
+
+- (NSRange)rangeOfData:(NSData *)dataToFind options:(NSDataSearchOptions)mask range:(NSRange)searchRange {
+    NSRange notFound = NSMakeRange(NSNotFound, 0);
+    NSUInteger n = dataToFind.length;
+    searchRange = _cr_data_clamp(searchRange, _length);
+    if (n == 0 || n > searchRange.length) return notFound;
+    const unsigned char *hay = (const unsigned char *)_bytes + searchRange.location;
+    const void *needle = dataToFind.bytes;
+    NSUInteger last = searchRange.length - n; /* the last start */
+    BOOL backwards = (mask & NSDataSearchBackwards) != 0;
+    if (mask & NSDataSearchAnchored) {
+        NSUInteger at = backwards ? last : 0;
+        return memcmp(hay + at, needle, n) == 0 ? NSMakeRange(searchRange.location + at, n) : notFound;
+    }
+    for (NSUInteger i = 0; i <= last; i++) {
+        NSUInteger at = backwards ? last - i : i;
+        if (memcmp(hay + at, needle, n) == 0) return NSMakeRange(searchRange.location + at, n);
+    }
+    return notFound;
+}
+
+- (NSString *)description {
+    static const char hex[] = "0123456789abcdef";
+    NSUInteger n = _length;
+    const unsigned char *b = (const unsigned char *)_bytes;
+    NSMutableData *text = [NSMutableData data];
+    char head[64];
+    int h = snprintf(head, sizeof head, "{length = %lu, bytes = 0x", (unsigned long)n);
+    [text appendBytes:head length:(NSUInteger)h];
+    if (n <= 24) {
+        for (NSUInteger i = 0; i < n; i++) {
+            char two[2] = { hex[b[i] >> 4], hex[b[i] & 15] };
+            [text appendBytes:two length:2];
+        }
+    } else {
+        /* the first 16 bytes and the last 8, in groups of 4 bytes */
+        for (NSUInteger i = 0; i < 24; i++) {
+            NSUInteger at = i < 16 ? i : n - 24 + i;
+            if (i == 16) [text appendBytes:"... " length:4];
+            char two[3] = { hex[b[at] >> 4], hex[b[at] & 15], ' ' };
+            [text appendBytes:two length:2];
+            if (i % 4 == 3) [text appendBytes:two + 2 length:1];
+        }
+    }
+    [text appendBytes:"}" length:1];
+    return [[NSString alloc] initWithBytes:text.bytes length:text.length encoding:NSUTF8StringEncoding];
+}
+
+- (id)mutableCopy {
+    return [[NSMutableData alloc] initWithBytes:_bytes length:_length];
 }
 
 - (NSUInteger)length {
@@ -163,9 +245,127 @@
     return (NSUInteger)h;
 }
 
-/* The data cannot change: it is its own copy */
+/* Data which cannot change is its own copy; the copy of mutable data is an immutable snapshot */
 - (id)copy {
+    if (![self isKindOfClass:[NSMutableData class]]) return self;
+    return [[NSData alloc] initWithBytes:_bytes length:_length];
+}
+
+@end
+
+/* --- NSMutableData --- */
+
+@implementation NSMutableData
+
+@dynamic length; /* the getter is NSData's, the setter is below */
+
++ (instancetype)dataWithCapacity:(NSUInteger)aNumItems {
+    return [[self alloc] initWithCapacity:aNumItems];
+}
+
++ (instancetype)dataWithLength:(NSUInteger)length {
+    return [[self alloc] initWithLength:length];
+}
+
+- (instancetype)initWithCapacity:(NSUInteger)capacity {
+    self = [super init];
+    if (self) [self cr_reserve:capacity];
     return self;
+}
+
+- (instancetype)initWithLength:(NSUInteger)length {
+    self = [super init];
+    if (self) [self setLength:length];
+    return self;
+}
+
+/* Room for at least `capacity` bytes (and always for 1, so mutableBytes is never NULL); grows by half to make
+   appending cheap */
+- (BOOL)cr_reserve:(NSUInteger)capacity {
+    if (capacity < 1) capacity = 1;
+    if (_bytes && _owns && capacity <= _capacity) return YES;
+    NSUInteger grown = capacity;
+    if (_bytes && capacity > _capacity && capacity < _capacity + _capacity / 2) grown = _capacity + _capacity / 2;
+    void *bytes = malloc(grown);
+    if (!bytes) return NO;
+    if (_length > 0) memcpy(bytes, _bytes, _length);
+    if (_owns) free(_bytes);
+    _bytes = bytes;
+    _capacity = grown;
+    _owns = YES;
+    return YES;
+}
+
+- (void *)mutableBytes {
+    [self cr_reserve:_length];
+    return _bytes;
+}
+
+- (void)setLength:(NSUInteger)length {
+    if (![self cr_reserve:length]) return;
+    if (length > _length) memset((char *)_bytes + _length, 0, length - _length);
+    _length = length;
+}
+
+- (void)increaseLengthBy:(NSUInteger)extraLength {
+    [self setLength:_length + extraLength];
+}
+
+- (void)appendBytes:(const void *)bytes length:(NSUInteger)length {
+    if (length == 0) return;
+    NSUInteger old = _length;
+    /* (the bytes may be our own: reserve first, copy from where they are after a move) */
+    const char *own = (const char *)_bytes;
+    BOOL ours = bytes && own && (const char *)bytes >= own && (const char *)bytes < own + _length;
+    NSUInteger offset = ours ? (NSUInteger)((const char *)bytes - own) : 0;
+    if (![self cr_reserve:old + length]) return;
+    memmove((char *)_bytes + old, ours ? (const char *)_bytes + offset : bytes, length);
+    _length = old + length;
+}
+
+- (void)appendData:(NSData *)other {
+    if (other) [self appendBytes:other.bytes length:other.length];
+}
+
+- (void)replaceBytesInRange:(NSRange)range withBytes:(const void *)replacementBytes length:(NSUInteger)replacementLength {
+    range = _cr_data_clamp(range, _length);
+    NSUInteger tail = _length - range.location - range.length;
+    NSUInteger total = range.location + replacementLength + tail;
+    if (replacementBytes && _bytes && (const char *)replacementBytes >= (const char *)_bytes &&
+        (const char *)replacementBytes < (const char *)_bytes + _length) {
+        /* from our own bytes: work on a copy */
+        void *copy = malloc(replacementLength ? replacementLength : 1);
+        if (!copy) return;
+        memcpy(copy, replacementBytes, replacementLength);
+        [self replaceBytesInRange:range withBytes:copy length:replacementLength];
+        free(copy);
+        return;
+    }
+    if (total > _length && ![self cr_reserve:total]) return;
+    if (replacementLength != range.length && tail > 0) {
+        memmove((char *)_bytes + range.location + replacementLength, (char *)_bytes + range.location + range.length, tail);
+    }
+    if (replacementLength > 0) {
+        if (replacementBytes) memcpy((char *)_bytes + range.location, replacementBytes, replacementLength);
+        else memset((char *)_bytes + range.location, 0, replacementLength);
+    }
+    _length = total;
+}
+
+- (void)replaceBytesInRange:(NSRange)range withBytes:(const void *)bytes {
+    [self replaceBytesInRange:range withBytes:bytes length:range.length];
+}
+
+- (void)resetBytesInRange:(NSRange)range {
+    range = _cr_data_clamp(range, _length);
+    if (range.length > 0) memset((char *)_bytes + range.location, 0, range.length);
+}
+
+- (void)setData:(NSData *)data {
+    NSUInteger n = data.length;
+    NSData *keep = data == self ? [data copy] : data;
+    [self setLength:0];
+    [self appendBytes:keep.bytes length:n];
 }
 
 @end

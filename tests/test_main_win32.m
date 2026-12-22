@@ -183,6 +183,7 @@ extern void run_msgsendsuper_tests(void);
 extern void run_dispatch_tests(void);
 extern void run_foundation_tests(void);
 extern void run_foundation_copy_tests(void);
+extern void run_foundation_types_tests(void);
 extern void run_win32_drawing_tests(void);
 extern void run_image_drawing_tests(void);
 extern void run_affine_transform_tests(void);
@@ -255,7 +256,7 @@ typedef struct {
 #define SUITE(name) { #name, run_##name##_tests }
 static const TestSuite g_suites[] = {
     SUITE(runtime), SUITE(runtime_thread), SUITE(ref_table), SUITE(utf), SUITE(string16), SUITE(utftext), SUITE(stringunicode), SUITE(attrstring), SUITE(arc), SUITE(msgsendsuper), SUITE(dispatch),
-    SUITE(foundation), SUITE(foundation_copy), SUITE(url_session), SUITE(win32_file), SUITE(recycle), SUITE(win32_drawing),
+    SUITE(foundation), SUITE(foundation_copy), SUITE(foundation_types), SUITE(url_session), SUITE(win32_file), SUITE(recycle), SUITE(win32_drawing),
     SUITE(image_drawing), SUITE(affine_transform), SUITE(bitmap_context), SUITE(pdfstroke), SUITE(win32_window), SUITE(key_events),
     SUITE(win32_control), SUITE(win32_container), SUITE(win32_tabs_text), SUITE(win32_popover),
     SUITE(win32_cell_editing), SUITE(view_order), SUITE(stack_layout), SUITE(table_layout), SUITE(outline_view), SUITE(selection_shape), SUITE(context_menu_outline), SUITE(table_dnd), SUITE(table_keys), SUITE(table_header), SUITE(field_selection), SUITE(win32_pictures),

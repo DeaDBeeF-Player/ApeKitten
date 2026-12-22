@@ -11,8 +11,8 @@
  *  - equal contents are equal, mutable or not, with the same hash;
  * and the constant strings with characters beyond ASCII (the compiler emits them as UTF-16 for this runtime).
  *
- * Not in this Foundation, so not here: NSMutableData, NSCountedSet, NSMutableOrderedSet, NSMutableCharacterSet, NSDate,
- * NSIndexPath.
+ * NSMutableData, NSCountedSet, NSMutableOrderedSet, NSMutableCharacterSet, NSDate and NSIndexPath are in
+ * test_foundation_types.m.
  */
 
 #import <Foundation/Foundation.h>

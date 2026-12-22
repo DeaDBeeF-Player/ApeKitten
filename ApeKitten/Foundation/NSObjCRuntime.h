@@ -193,6 +193,7 @@ typedef NS_OPTIONS(NSUInteger, NSEnumerationOptions) {
 };
 
 typedef unsigned short unichar;
+typedef double NSTimeInterval;
 typedef uint32_t uint32;
 
 typedef const void *CFTypeRef;

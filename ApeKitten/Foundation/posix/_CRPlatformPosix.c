@@ -40,6 +40,10 @@ void _CRPlatformTimerStop(unsigned long timer) {
     g_source_remove((guint)timer);
 }
 
+double _CRPlatformUnixTime(void) {
+    return (double)g_get_real_time() / 1e6;
+}
+
 FILE *_CRPlatformFopen(const char *path, const char *mode) {
     return fopen(path, mode);
 }

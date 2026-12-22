@@ -14,6 +14,11 @@
    (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
 #pragma clang diagnostic ignored "-Wobjc-designated-initializers"
 
+/* The enumerator over a snapshot (NSExtra.m) */
+@interface NSEnumerator (CRSnapshot)
+- (instancetype)initWithSnapshot:(NSArray *)array;
+@end
+
 #ifdef CR_RUNTIME_APPLE
 /* clang compiles the literals @[] and @{} with -fobjc-runtime=macosx to a load of these two globals (Apple's
  * Foundation defines them). They are set after the classes are registered (the constructor of the runtime has
@@ -449,6 +454,22 @@ typedef enum {
     return [ms copy];
 }
 
+- (NSEnumerator *)objectEnumerator {
+    NSMutableArray *snapshot = [NSMutableArray arrayWithCapacity:_count];
+    for (NSUInteger i = 0; i < _count; i++) {
+        [snapshot addObject:(__bridge id)_items[i]];
+    }
+    return [[NSEnumerator alloc] initWithSnapshot:snapshot];
+}
+
+- (NSEnumerator *)reverseObjectEnumerator {
+    NSMutableArray *snapshot = [NSMutableArray arrayWithCapacity:_count];
+    for (NSUInteger i = _count; i > 0; i--) {
+        [snapshot addObject:(__bridge id)_items[i - 1]];
+    }
+    return [[NSEnumerator alloc] initWithSnapshot:snapshot];
+}
+
 - (NSMutableArray *)mutableCopy {
     NSMutableArray *m = [NSMutableArray arrayWithCapacity:_count];
     for (NSUInteger i = 0; i < _count; i++) {
@@ -763,6 +784,14 @@ typedef enum {
         [arr addObject:(__bridge id)_values[i]];
     }
     return arr;
+}
+
+- (NSEnumerator *)keyEnumerator {
+    return [[NSEnumerator alloc] initWithSnapshot:[self allKeys]];
+}
+
+- (NSEnumerator *)objectEnumerator {
+    return [[NSEnumerator alloc] initWithSnapshot:[self allValues]];
 }
 
 - (NSMutableDictionary *)mutableCopy {

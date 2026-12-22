@@ -15,6 +15,9 @@
 #include <stddef.h>
 #include <stdio.h>
 
+/* The wall clock: seconds since 1970-01-01 00:00:00 UTC, with the fraction (NSDate) */
+extern double _CRPlatformUnixTime(void);
+
 /* --- Timers of the main loop --- */
 
 /* Called on the main thread every `milliseconds`; a zero return ends the timer */

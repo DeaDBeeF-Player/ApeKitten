@@ -13,7 +13,9 @@
 #import <Foundation/NSArray.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSIndexSet.h>
+#import <Foundation/NSIndexPath.h>
 #import <Foundation/NSData.h>
+#import <Foundation/NSDate.h>
 #import <Foundation/NSError.h>
 #import <Foundation/NSNotification.h>
 #import <Foundation/NSTimer.h>
@@ -22,4 +24,7 @@
 #import <Foundation/NSServices.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSExtra.h>
+#import <Foundation/NSPointerFunctions.h>
+#import <Foundation/NSMapTable.h>
+#import <Foundation/NSPointerArray.h>
 #import <Foundation/NSKeyValueObserving.h>
