@@ -46,6 +46,12 @@ void CGContextClipToRect(CGContextRef c, CGRect rect) {
     _cr_gfx_clip_rect(c, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
 }
 
+CGRect CGContextGetClipBoundingBox(CGContextRef c) {
+    double r[4];
+    if (!_cr_gfx_clip_bounds(c, r)) return CGRectZero;
+    return CGRectMake(r[0], r[1], r[2], r[3]);
+}
+
 void CGContextClipToMask(CGContextRef c, CGRect rect, CGImageRef mask) {
     _cr_gfx_clip_mask(c, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height, mask);
 }

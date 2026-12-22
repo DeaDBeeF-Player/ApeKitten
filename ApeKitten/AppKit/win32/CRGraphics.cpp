@@ -815,6 +815,33 @@ void _cr_gfx_clip_rect(struct CGContext *c, double x, double y, double w, double
     _cr_gfx_clip_path(c, 0);
 }
 
+int _cr_gfx_clip_bounds(struct CGContext *c, double out[4]) {
+    if (!c) return 0;
+    /* the clip is kept in device space; the visible bounds are the clip within the target */
+    set_identity(c->g);
+    Gdiplus::RectF dev;
+    if (c->g->GetVisibleClipBounds(&dev) != Gdiplus::Ok || !(dev.Width > 0) || !(dev.Height > 0)) return 0;
+    Mat back;
+    if (!invert(c->cur.ctm, &back)) return 0;
+    double xs[4], ys[4];
+    apply(back, dev.X, dev.Y, &xs[0], &ys[0]);
+    apply(back, dev.X + dev.Width, dev.Y, &xs[1], &ys[1]);
+    apply(back, dev.X, dev.Y + dev.Height, &xs[2], &ys[2]);
+    apply(back, dev.X + dev.Width, dev.Y + dev.Height, &xs[3], &ys[3]);
+    double x0 = xs[0], x1 = xs[0], y0 = ys[0], y1 = ys[0];
+    for (int i = 1; i < 4; i++) {
+        x0 = fmin(x0, xs[i]);
+        x1 = fmax(x1, xs[i]);
+        y0 = fmin(y0, ys[i]);
+        y1 = fmax(y1, ys[i]);
+    }
+    out[0] = x0;
+    out[1] = y0;
+    out[2] = x1 - x0;
+    out[3] = y1 - y0;
+    return 1;
+}
+
 void _cr_gfx_clip_mask(struct CGContext *c, double x, double y, double w, double h, struct CGImage *mask) {
     /* outside of a saved state nothing would end the mask */
     if (!c || !mask || c->sp <= 0 || !(w > 0) || !(h > 0)) return;

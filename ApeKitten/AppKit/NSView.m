@@ -791,6 +791,23 @@ BOOL _CRViewNeedsDraw(NSView *view, BOOL hasDraw, int width, int height) {
     return view && (hasDraw || rootLayer) && width > 0 && height > 0;
 }
 
+static NSRect _CRRectIntersection(NSRect a, NSRect b) {
+    CGFloat left = fmax(a.origin.x, b.origin.x), top = fmax(a.origin.y, b.origin.y);
+    CGFloat right = fmin(NSMaxX(a), NSMaxX(b)), bottom = fmin(NSMaxY(a), NSMaxY(b));
+    if (right <= left || bottom <= top) return NSZeroRect;
+    return NSMakeRect(left, top, right - left, bottom - top);
+}
+
+/* The part of the view which the paint needs, in the view's coordinates (the context has them now): the clip of the
+   context (what the toolkit exposed) and what shows of the view in its scroll view. A view like a table with
+   100,000 rows draws only the rows in it. */
+static NSRect _CRViewDirtyRect(NSView *view, CGContextRef c, int width, int height) {
+    NSRect dirty = NSMakeRect(0.0, 0.0, (CGFloat)width, (CGFloat)height);
+    dirty = _CRRectIntersection(dirty, NSRectFromCGRect(CGContextGetClipBoundingBox(c)));
+    if (view.enclosingScrollView) dirty = _CRRectIntersection(dirty, view.visibleRect);
+    return dirty;
+}
+
 void _CRViewDraw(NSView *view, BOOL hasDraw, CGContextRef c, int width, int height) {
     if (!view) return;
     CALayer *rootLayer = view.layer;
@@ -800,7 +817,7 @@ void _CRViewDraw(NSView *view, BOOL hasDraw, CGContextRef c, int width, int heig
     }
     if (hasDraw) {
         _CRGraphicsContextPush(c, (CGFloat)height, [view isFlipped]);
-        [view drawRect:NSMakeRect(0.0, 0.0, (CGFloat)width, (CGFloat)height)];
+        [view drawRect:_CRViewDirtyRect(view, c, width, height)];
         _CRGraphicsContextPop();
     }
 }

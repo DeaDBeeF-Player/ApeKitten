@@ -245,6 +245,14 @@ void CGContextClipToRect(CGContextRef c, CGRect rect) {
     cairo_clip(c);
 }
 
+CGRect CGContextGetClipBoundingBox(CGContextRef c) {
+    if (!c) return CGRectZero;
+    double x1, y1, x2, y2;
+    cairo_clip_extents(c, &x1, &y1, &x2, &y2);
+    if (!(x2 > x1) || !(y2 > y1)) return CGRectZero;
+    return CGRectMake(x1, y1, x2 - x1, y2 - y1);
+}
+
 void CGContextClipToMask(CGContextRef c, CGRect rect, CGImageRef mask) {
     if (!c || !mask) return;
     if (g_cgMaskCount < CR_CG_MAX_MASKS) {

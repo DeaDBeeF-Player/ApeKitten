@@ -43,6 +43,9 @@ extern int CGContextIsFlipped(CGContextRef c);
 /* Clipping & alpha masking */
 extern void CGContextClipToRect(CGContextRef c, CGRect rect);
 extern void CGContextClipToMask(CGContextRef c, CGRect rect, CGImageRef mask);
+/* The smallest rectangle in user space which holds the current clip; with no clip the area of the context's target.
+   CGRectZero for an empty clip or a NULL context. */
+extern CGRect CGContextGetClipBoundingBox(CGContextRef c);
 /* Intersect the clip with the current path (nonzero winding / even-odd), which is then consumed. An empty current
    path clips everything away. */
 extern void CGContextClip(CGContextRef c);

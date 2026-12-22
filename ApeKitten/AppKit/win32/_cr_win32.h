@@ -61,6 +61,8 @@ int _cr_gfx_is_flipped(struct CGContext *c);
 double _cr_gfx_pixel_scale(struct CGContext *c);
 
 void _cr_gfx_clip_rect(struct CGContext *c, double x, double y, double w, double h);
+/* The clip's bounds in user space as x, y, width, height; 0 for an empty clip */
+int _cr_gfx_clip_bounds(struct CGContext *c, double out[4]);
 void _cr_gfx_clip_mask(struct CGContext *c, double x, double y, double w, double h, struct CGImage *mask);
 void _cr_gfx_clip_path(struct CGContext *c, int even_odd);
 
