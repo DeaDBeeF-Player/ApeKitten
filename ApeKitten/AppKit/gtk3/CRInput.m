@@ -191,6 +191,15 @@ static NSPoint _cr_router_window_point(_CRInputRouter *r, double x, double y) {
     return NSMakePoint(x, (CGFloat)gtk_widget_get_allocated_height(r->toplevel) - y);
 }
 
+/* The view a press or a motion of the pointer is for: the view under the pointer, or a split view whose divider (with
+   its grab margin, which is on the panes and may be a scroll bar of one) is there. Not for a drop: there the view
+   under the pointer is the drop site. */
+static NSView *_cr_router_pointer_hit(_CRInputRouter *r, double x, double y, GtkWidget **deepest, BOOL dividers) {
+    NSView *hit = _cr_router_hit(r, x, y, deepest);
+    NSView *divider = hit && dividers ? _CRSplitViewDividerGrabbing(hit, _cr_router_window_point(r, x, y)) : nil;
+    return divider ? divider : hit;
+}
+
 /* For the drop site of the toplevel (gtk3/CRDnd.m) */
 NSView *_cr_input_view_at(GtkWidget *toplevel, double x, double y) {
     _CRInputRouter *r = _cr_router_for(toplevel);
@@ -295,13 +304,16 @@ static void _cr_router_pressed_cb(GtkGestureMultiPress *gesture, gint n_press, g
         return;
     }
     GtkWidget *d = NULL;
-    NSView *hit = _cr_router_hit(r, x, y, &d);
-    if (!hit || !_cr_router_view_in_front(_cr_router_event_widget(), d)) return;
+    NSView *hit = _cr_router_pointer_hit(r, x, y, &d, btn == GDK_BUTTON_PRIMARY);
+    /* a divider (a split view) takes the press from whatever lies on its grab margin: a native widget with a window of
+       its own too (the scroll bar of the pane, which is at the edge of it), so no view has to be in front of it */
+    BOOL onDivider = hit && [hit isKindOfClass:[NSSplitView class]];
+    if (!hit || (!onDivider && !_cr_router_view_in_front(_cr_router_event_widget(), d))) return;
 
     /* a primary click on a view (not on a native widget, which takes the focus by itself) makes it the first responder
        and puts the keyboard focus there; a secondary click which opens a context menu leaves the focus where it is, as
        GTK 4 and AppKit do */
-    NSView *focusView = _cr_router_view_chain(d, NO).firstObject;
+    NSView *focusView = onDivider ? nil : _cr_router_view_chain(d, NO).firstObject;
     if (win && btn == GDK_BUTTON_PRIMARY && focusView && _cr_view_widget_is_view([focusView _gtkWidget]) && win.firstResponder != focusView &&
         _CRViewAcceptsFocusByItself(focusView)) {
         [win makeFirstResponder:focusView];
@@ -409,7 +421,7 @@ static void _cr_router_motion_cb(GtkEventControllerMotion *ctrl, gdouble x, gdou
 
     NSUInteger cursorSerial = _CRCursorSetSerial;
     GtkWidget *d = NULL;
-    NSView *hit = _cr_router_hit(r, x, y, &d);
+    NSView *hit = _cr_router_pointer_hit(r, x, y, &d, YES);
     _cr_router_update_hover(r, d ? _cr_router_view_chain(d, YES) : [NSMutableArray array], point);
     if (hit) _CRViewMouseMoved(hit, point);
     /* the views may have changed the cursor they ask for, in mouseMoved: */

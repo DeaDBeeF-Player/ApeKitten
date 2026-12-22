@@ -10,6 +10,7 @@
 
 #import "_CRContainers.h"
 #import "_CRView.h"
+#import "_CREvents.h"
 #import <math.h>
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
@@ -428,12 +429,33 @@
     return _vertical ? p.x : p.y;
 }
 
-- (NSInteger)_dividerAtPoint:(NSPoint)p {
-    CGFloat along = [self _alongAxisForPoint:p];
+/* Where a divider can be grabbed, as in AppKit: the divider as it is drawn, and for a thin one two points more on either
+   side (probed on macOS: a thin divider drawn at {289, 0, 1, 300} has the effective rect {287, 0, 5, 300}; the thick
+   and the pane splitter styles have none more). The delegate may change it. */
+- (NSRect)_effectiveRectOfDividerAtIndex:(NSUInteger)i {
+    CGFloat s = (CGFloat)_dividerStarts[i].doubleValue;
     CGFloat t = self.dividerThickness;
+    NSRect bounds = self.bounds;
+    NSRect drawn = _vertical ? NSMakeRect(s, 0.0, t, bounds.size.height) : NSMakeRect(0.0, s, bounds.size.width, t);
+    NSRect effective = drawn;
+    if (_dividerStyle == NSSplitViewDividerStyleThin) {
+        effective = _vertical ? NSInsetRect(drawn, -2.0, 0.0) : NSInsetRect(drawn, 0.0, -2.0);
+    }
+    id del = _delegate;
+    if ([del respondsToSelector:@selector(splitView:effectiveRect:forDrawnRect:ofDividerAtIndex:)]) {
+        effective = [del splitView:self effectiveRect:effective forDrawnRect:drawn ofDividerAtIndex:(NSInteger)i];
+    }
+    return effective;
+}
+
+- (NSInteger)_dividerAtPoint:(NSPoint)p {
     for (NSUInteger i = 0; i < _dividerStarts.count; i++) {
-        CGFloat s = (CGFloat)_dividerStarts[i].doubleValue;
-        if (along >= s - 3.0 && along <= s + t + 3.0) return (NSInteger)i;
+        NSRect r = [self _effectiveRectOfDividerAtIndex:i];
+        /* (only along the axis: the point is on the view, or the view is clipped) */
+        CGFloat along = [self _alongAxisForPoint:p];
+        CGFloat lo = _vertical ? NSMinX(r) : NSMinY(r);
+        CGFloat hi = _vertical ? NSMaxX(r) : NSMaxY(r);
+        if (along >= lo && along < hi) return (NSInteger)i;
     }
     return -1;
 }
@@ -511,6 +533,10 @@
     return [self _dividerAtPoint:local] >= 0 ? self : hit;
 }
 
+- (BOOL)_dividerGrabsPoint:(NSPoint)point {
+    return [self _dividerAtPoint:point] >= 0;
+}
+
 - (void)mouseDown:(NSEvent *)event {
     NSPoint local = [self convertPoint:event.locationInWindow fromView:nil];
     NSInteger d = [self _dividerAtPoint:local];
@@ -518,6 +544,9 @@
         [super mouseDown:event];
         return;
     }
+    /* a new press starts afresh: the end of the one before may never have come (the pane under the pointer was hidden by a
+       collapse, a toolkit's grab went elsewhere), and what that drag collapsed must not hold on to the next one */
+    _dragCollapsedPane = nil;
     _dragDivider = d;
     _dragGrabOffset = [self _alongAxisForPoint:local] - (CGFloat)_dividerStarts[(NSUInteger)d].doubleValue;
 }
@@ -571,3 +600,16 @@
    itself keeps it. */
 
 @end
+
+/* A backend finds the view under the pointer from the widgets (the one with a native control, a table's own pane, a
+   scroll bar) and not always with -hitTest: from the top, which is where the split view takes the margin of its
+   dividers. So the margin is asked for again here, from the view the backend found outwards: the innermost split view
+   which has a divider (or the grab margin of one) under the point. */
+NSView *_CRSplitViewDividerGrabbing(NSView *view, NSPoint windowPoint) {
+    for (NSView *v = view; v; v = v.superview) {
+        if (![v isKindOfClass:[NSSplitView class]]) continue;
+        NSPoint local = [v convertPoint:windowPoint fromView:nil];
+        if ([(NSSplitView *)v _dividerGrabsPoint:local]) return v;
+    }
+    return nil;
+}

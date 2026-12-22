@@ -46,6 +46,11 @@ extern NSEvent *_CRNextEventMatchingMask(NSEventMask mask);
 extern NSEvent *_CRMakeKeyEvent(NSEventType type, CRKey key, unsigned keycode, NSEventModifierFlags flags);
 extern NSEvent *_CRMakeScrollEvent(double dx, double dy);
 
+/* The split view (innermost first) around `view` which has a divider, or the grab margin of one, at the point (window
+   coordinates, Y up): it is the view which gets the press, over the pane and whatever native widget (a scroll bar) the
+   toolkit found there. nil if there is none. (NSSplitView.m) */
+extern NSView *_CRSplitViewDividerGrabbing(NSView *view, NSPoint windowPoint);
+
 extern BOOL _CRViewMouseDown(NSView *view, unsigned button, int nPress, NSEventModifierFlags flags, NSPoint point);
 extern void _CRViewMouseUp(NSView *view, unsigned button, int nPress, NSEventModifierFlags flags, NSPoint point);
 extern void _CRViewMouseDragged(NSView *view, NSEventModifierFlags flags, NSPoint point, double dx, double dy);

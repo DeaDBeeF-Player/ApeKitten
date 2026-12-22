@@ -148,6 +148,12 @@ void _CRViewOtherPressDragged(NSEventModifierFlags flags, NSPoint point) {
    which does not hand it on to super), NO if it went through the whole chain: GTK 3 lets the native widgets have a
    press nobody took. */
 BOOL _CRViewMouseDown(NSView *view, unsigned btn, int nPress, NSEventModifierFlags flags, NSPoint point) {
+    if (btn == CRButtonPrimary) {
+        /* a backend which does not hit test from the top (GTK 4 gives the press to the view whose controller it
+           reached) still lets the divider of a split view take the press on its grab margin */
+        NSView *divider = _CRSplitViewDividerGrabbing(view, point);
+        if (divider) view = divider;
+    }
     NSEvent *ev = [[NSEvent alloc] init];
     _CRPressedButtonsMask |= _cr_button_bit(btn);
     ev.window = view.window;

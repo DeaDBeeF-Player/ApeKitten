@@ -119,6 +119,11 @@ static void _cr_press(_CRWin32Window *w, unsigned button, int px, int py) {
     }
     /* what a peer does with a press itself (a list selects the row) */
     double scale = _cr_win32_window_scale(w);
+    if ([hit isKindOfClass:[NSSplitView class]] && peer && _cr_win32_view_nsview(peer) != hit) {
+        /* the divider of a split view took the press from the pane under its grab margin: the peers of the pane (a list,
+           which would select the row there) are not told of it, only the ones from the split view outwards */
+        peer = _cr_pressed_peer(hit);
+    }
     for (_CRWin32View *v = peer; v; v = v->parent) {
         int x, y;
         _cr_win32_view_origin(v, &x, &y);

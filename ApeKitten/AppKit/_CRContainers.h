@@ -31,6 +31,8 @@
 - (void)_setSubview:(NSView *)view collapsed:(BOOL)collapsed;
 - (void)_setSubview:(NSView *)view collapseHandler:(void (^)(void))handler;
 - (void)_setSubview:(NSView *)view expandHandler:(void (^)(void))handler;
+/* Whether the point (in the split view's own coordinates) is on a divider or on the grab margin around it */
+- (BOOL)_dividerGrabsPoint:(NSPoint)point;
 @end
 
 /* --- What the peers report --- */
