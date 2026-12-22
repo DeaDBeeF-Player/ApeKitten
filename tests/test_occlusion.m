@@ -34,11 +34,6 @@ static void pump(unsigned int milliseconds) {
 
 #include "occlusion_ticker.h"
 
-/* what the Window menu sends: implemented by the window, not declared in its header */
-@interface NSWindow (CROccMiniaturize)
-- (void)performMiniaturize:(id)sender;
-@end
-
 typedef struct {
     NSWindow *window;
     CROccController *controller;
@@ -199,6 +194,66 @@ static void test_a_window_hidden_by_the_program_while_off_the_screen_comes_back_
     done(f);
 }
 
+/* A window which is off the screen is still ordered in (AppKit: isVisible stays YES on another space); the program's
+   orderOut: and close end that, also while the system keeps the window off the screen */
+static void test_ordering_out_or_closing_a_window_kept_off_the_screen_makes_it_invisible(void) {
+    OccFixture f = fixture();
+    show(f);
+    ASSERT_TRUE(f.window.isOnActiveSpace);
+    _CRWindowOnScreenChanged(f.window, NO);
+    pump(50);
+    ASSERT_TRUE(f.window.isVisible);
+    ASSERT_FALSE(f.window.isOnActiveSpace);
+    [f.window orderOut:nil];
+    pump(50);
+    ASSERT_FALSE(f.window.isVisible);
+    ASSERT_FALSE(f.window.isOnActiveSpace);
+    ASSERT_EQ(f.controller->disappeared, 1);
+    [f.window orderFront:nil];
+    pump(150);
+    ASSERT_TRUE(f.window.isVisible);
+    ASSERT_TRUE(f.window.isOnActiveSpace);
+    ASSERT_TRUE(seen(f.window));
+    _CRWindowOnScreenChanged(f.window, NO);
+    pump(50);
+    [f.window close];
+    pump(50);
+    ASSERT_FALSE(f.window.isVisible);
+    ASSERT_FALSE(seen(f.window));
+    done(f);
+}
+
+static void test_a_minimized_window_is_not_visible_and_not_on_the_active_space(void) {
+    OccFixture f = fixture();
+    show(f);
+    _CRWindowShowStateChanged(f.window, YES);
+    pump(50);
+    ASSERT_FALSE(f.window.isVisible);
+    ASSERT_FALSE(f.window.isOnActiveSpace);
+    _CRWindowOnScreenChanged(f.window, NO); /* (the window manager unmaps an iconified window too) */
+    pump(50);
+    ASSERT_FALSE(f.window.isVisible);
+    _CRWindowShowStateChanged(f.window, NO);
+    _CRWindowOnScreenChanged(f.window, YES);
+    pump(100);
+    ASSERT_TRUE(f.window.isVisible);
+    ASSERT_TRUE(f.window.isOnActiveSpace);
+    done(f);
+}
+
+/* The window actions of the Window menu and of the AppKit header are declared and implemented */
+static void test_the_window_menu_actions_are_declared(void) {
+    OccFixture f = fixture();
+    SEL actions[] = {@selector(performMiniaturize:), @selector(performZoom:), @selector(miniaturize:),
+                     @selector(deminiaturize:), @selector(zoom:), @selector(toggleFullScreen:), @selector(performClose:)};
+    for (size_t i = 0; i < sizeof(actions) / sizeof(actions[0]); i++) {
+        ASSERT_TRUE([f.window respondsToSelector:actions[i]]);
+    }
+    [f.window deminiaturize:nil]; /* not minimized: nothing happens, the window is not shown by it */
+    ASSERT_FALSE(f.window.isVisible);
+    done(f);
+}
+
 /* --- What the toolkit tells (an X server, and a window manager) --- */
 
 static BOOL on_x11(void) {
@@ -233,12 +288,19 @@ static void test_a_window_unmapped_by_the_display_is_not_seen_until_mapped_again
     xdo("windowunmap", xid);
     pump(700); /* (GTK 4 on X11 asks the display four times a second) */
     ASSERT_FALSE(seen(f.window));
+    /* as AppKit's window on another space: still ordered in, and tracked as shown (N260) */
+    ASSERT_TRUE(f.window.isVisible);
+    ASSERT_FALSE(f.window.isOnActiveSpace);
+    ASSERT_FALSE(f.window.isMiniaturized);
+    ASSERT_EQ(f.controller->disappeared, 0);
     int ticks, draws;
     measure(f, 300, &ticks, &draws);
     ASSERT_EQ(ticks, 0);
     ASSERT_EQ(draws, 0);
     xdo("windowmap", xid);
     pump(700);
+    ASSERT_TRUE(f.window.isVisible);
+    ASSERT_TRUE(f.window.isOnActiveSpace);
     ASSERT_TRUE(seen(f.window));
     measure(f, 300, &ticks, &draws);
     ASSERT_TRUE(ticks >= 5);
@@ -314,6 +376,9 @@ void run_occlusion_tests(void) {
     RUN_TEST(test_a_minimized_window_is_not_seen_and_its_views_disappear);
     RUN_TEST(test_a_window_kept_off_the_screen_is_still_visible_but_not_seen);
     RUN_TEST(test_a_window_hidden_by_the_program_while_off_the_screen_comes_back_seen_when_shown);
+    RUN_TEST(test_ordering_out_or_closing_a_window_kept_off_the_screen_makes_it_invisible);
+    RUN_TEST(test_a_minimized_window_is_not_visible_and_not_on_the_active_space);
+    RUN_TEST(test_the_window_menu_actions_are_declared);
     RUN_TEST(test_a_window_unmapped_by_the_display_is_not_seen_until_mapped_again);
     RUN_TEST(test_a_window_minimized_by_the_window_manager_is_not_seen_until_restored);
     RUN_TEST(test_a_window_on_another_workspace_is_not_seen_until_it_is_shown_again);

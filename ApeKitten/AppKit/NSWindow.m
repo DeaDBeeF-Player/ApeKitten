@@ -89,6 +89,7 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
     BOOL _miniaturized;          /* as the backend tells */
     BOOL _viewsShown;            /* what the view controllers were told of */
     BOOL _offScreen;             /* ordered in, but the system keeps it off the screen (another workspace, ...) */
+    BOOL _orderedIn;             /* the program ordered it in (-orderFront:...) and has not ordered it out or closed it */
     BOOL _changingShown;         /* this code shows or hides the window and settles that itself */
     NSWindowOcclusionState _occlusion; /* what the observers were told of last */
 }
@@ -578,13 +579,20 @@ static void _cr_view_backing_changed(NSView *view) {
     return _sheetParent;
 }
 
-/* As in AppKit, a minimized window is not visible */
+/* As in AppKit, a minimized window is not visible, a window which was ordered in is visible also while the system keeps
+   it off the screen (another workspace: AppKit's isVisible stays YES, -isOnActiveSpace tells). The toolkit may take its
+   own "shown" away then (GTK 3 does when the display unmaps the window from outside), the program's ordering decides. */
 - (BOOL)isVisible {
-    return (_peer && !_miniaturized && _crb_window_is_visible(_peer)) ? YES : NO;
+    if (!_peer || _miniaturized) return NO;
+    return (_crb_window_is_visible(_peer) || (_orderedIn && _offScreen)) ? YES : NO;
 }
 
 - (BOOL)isMiniaturized {
     return _miniaturized;
+}
+
+- (BOOL)isOnActiveSpace {
+    return [self isVisible] && !_offScreen;
 }
 
 /* --- What can be seen: the view controllers and the occlusion state --- */
@@ -834,6 +842,7 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
     if (_peer) {
         [self _saveAutosavedFrame];
         _CRAppearanceChange *change = [self _willSetViewsShown:NO];
+        _orderedIn = NO;
         _crb_window_hide(_peer);
         [self _didSetViewsShown:change];
     }
@@ -1065,6 +1074,7 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
         } else {
             _crb_window_present(_peer);
         }
+        _orderedIn = YES;
         [self _didSetViewsShown:change];
     }
 }
@@ -1119,7 +1129,7 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
         [_sheetParent endSheet:self returnCode:NSModalResponseStop];
         return;
     }
-    if (!_peer || !_crb_window_is_visible(_peer)) return;
+    if (!_peer || !(_crb_window_is_visible(_peer) || _orderedIn)) return;
     [self _endAllSheets];
     if (_countedOpen) {
         _countedOpen = NO;
@@ -1137,6 +1147,7 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
     if (_peer) {
         [self _saveAutosavedFrame];
         _CRAppearanceChange *change = [self _willSetViewsShown:NO];
+        _orderedIn = NO;
         _crb_window_hide(_peer);
         [self _didSetViewsShown:change];
     }
@@ -1174,14 +1185,27 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
 }
 
 /* The Window and View menu actions. Whether they happen is up to the window manager. */
-- (void)performMiniaturize:(id)sender {
+- (void)miniaturize:(id)sender {
     (void)sender;
     if (_peer) _crb_window_minimize(_peer);
 }
 
-- (void)performZoom:(id)sender {
+- (void)deminiaturize:(id)sender {
+    (void)sender;
+    if (_peer && _miniaturized) _crb_window_present(_peer); /* the toolkits restore a minimized window when presenting */
+}
+
+- (void)zoom:(id)sender {
     (void)sender;
     if (_peer) _crb_window_toggle_zoom(_peer);
+}
+
+- (void)performMiniaturize:(id)sender {
+    [self miniaturize:sender];
+}
+
+- (void)performZoom:(id)sender {
+    [self zoom:sender];
 }
 
 - (void)toggleFullScreen:(id)sender {

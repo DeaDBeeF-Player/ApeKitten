@@ -145,6 +145,17 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
 - (BOOL)makeFirstResponder:(nullable NSResponder *)responder;
 - (void)close;
 - (void)performClose:(nullable id)sender;
+/* What the Window menu sends. Whether the window really is minimized or zoomed is up to the window manager (the
+   window tells it with -isMiniaturized once it is). -deminiaturize: shows a minimized window again. */
+- (void)performMiniaturize:(nullable id)sender;
+- (void)performZoom:(nullable id)sender;
+- (void)miniaturize:(nullable id)sender;
+- (void)deminiaturize:(nullable id)sender;
+- (void)zoom:(nullable id)sender;
+- (void)toggleFullScreen:(nullable id)sender;
+/* YES for a window which is ordered in and not minimized, and which is on the screen the user looks at now: NO for a
+   window which the system keeps off the screen (another workspace). Such a window is still -isVisible. */
+@property (nonatomic, readonly, getter=isOnActiveSpace) BOOL onActiveSpace;
 - (void)setFrame:(NSRect)frameRect display:(BOOL)flag;
 - (void)setFrame:(NSRect)frameRect display:(BOOL)displayFlag animate:(BOOL)animateFlag;
 - (void)setContentSize:(NSSize)size;
