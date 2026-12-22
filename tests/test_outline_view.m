@@ -1028,11 +1028,17 @@ static void test_outline_source_list_is_drawn_as_on_macos(void) {
     ASSERT_TRUE(first1 - arrowLast <= 6);
     render_free(plain);
 
-    /* the selected row is a rounded rectangle 10 pt in from both edges of the outline, as many rows high as the row */
+    /* the selected row is a rounded rectangle 10 pt in from both edges of the outline, as many rows high as the row.
+       (N291: the window is made key, so that the pill has the accent colour whatever an earlier test left: on GTK 3
+       without a window manager the window was key only after some other tests, and the grey pill of a window which is
+       not key failed the checks of colour distance below. The edges are measured 10 px into the row, below the round
+       corners of 8 pt, where the pill's sides are straight: 4 px into the row the corner's curve covers only a part of
+       the pixel at each side, which counted as the pill with the accent colour and not with the grey one.) */
+    render_make_key(window);
     [outline selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
     pump();
     CRRender selected = render_view(outline);
-    int middle = 29 + 4; /* (above the images: nothing else is drawn at the sides) */
+    int middle = 29 + 10; /* (at the sides of the image and the text: nothing else is drawn there) */
     unsigned background = render_pixel(selected, 2, middle);
     ASSERT_TRUE(render_colour_distance(render_pixel(selected, 9, middle), background) < 30);
     ASSERT_TRUE(render_colour_distance(render_pixel(selected, 11, middle), background) > 40);
