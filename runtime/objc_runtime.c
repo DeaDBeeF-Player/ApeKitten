@@ -481,7 +481,9 @@ static IMP lookup_method_own_class(Class cls, const char *target) {
     for (struct objc_method_list *ml = class_method_lists(cls); ml != NULL; ml = ml->next) {
         for (int32_t i = 0; i < ml->count; i++) {
             SEL m_sel = ml->methods[i].sel;
-            if (m_sel && m_sel->name && strcmp(m_sel->name, target) == 0) {
+            /* (the first letter tells most names apart without a call of strcmp) */
+            if (m_sel && m_sel->name &&
+                (m_sel->name == target || (m_sel->name[0] == target[0] && strcmp(m_sel->name, target) == 0))) {
                 return ml->methods[i].imp;
             }
         }
@@ -507,7 +509,9 @@ static IMP lookup_method_in_class(Class cls, SEL sel) {
 
 /* Looking a method up compares names, class by class, so what was found is kept: a table per thread (no locks), direct
  * mapped by the class and the selector's name. The names of the selectors which are sent stay where they are for the
- * life of the program (the selectors themselves may be on a stack). Methods which were not found are not kept. */
+ * life of the program (the selectors themselves may be on a stack). That a method was not found is kept as well (a
+ * null IMP): -respondsToSelector: asks for methods which are not there all the time, and the answer is a walk through
+ * every method of the class and its superclasses. Every entry is outdated by a change of any method list. */
 #define METHOD_CACHE_SIZE 2048
 
 typedef struct {
@@ -531,12 +535,10 @@ static inline IMP lookup_method_cached(Class cls, SEL sel) {
         return e->imp;
     }
     IMP imp = lookup_method_in_class(cls, sel);
-    if (imp) {
-        e->cls = cls;
-        e->name = sel->name;
-        e->imp = imp;
-        e->generation = generation;
-    }
+    e->cls = cls;
+    e->name = sel->name;
+    e->imp = imp;
+    e->generation = generation;
     return imp;
 }
 
@@ -741,7 +743,7 @@ IMP objc_msg_lookup_super(struct objc_super *super, SEL sel) {
     if (!super || !super->receiver) {
         return NULL;
     }
-    IMP imp = lookup_method_in_class(super->super_class, sel);
+    IMP imp = lookup_method_cached(super->super_class, sel);
     return imp ? imp : (IMP)unimplemented_method;
 }
 
@@ -1003,11 +1005,11 @@ const char *class_getName(Class cls) {
 }
 
 BOOL class_respondsToSelector(Class cls, SEL sel) {
-    return lookup_method_in_class(cls, sel) != NULL ? YES : NO;
+    return cls && lookup_method_cached(cls, sel) != NULL ? YES : NO;
 }
 
 IMP class_getMethodImplementation(Class cls, SEL sel) {
-    return lookup_method_in_class(cls, sel);
+    return cls ? lookup_method_cached(cls, sel) : NULL;
 }
 
 const char *protocol_getName(Protocol *protocol) {

@@ -330,6 +330,61 @@ static void test_runtime_method_added_after_first_call(void) {
     ASSERT_EQ([[[TestBase alloc] init] compute:1], 1);
 }
 
+@interface TestSuperMid : TestBase
+@end
+
+@implementation TestSuperMid
+@end
+
+@interface TestSuperLeaf : TestSuperMid
+@end
+
+@implementation TestSuperLeaf
+
+- (NSInteger)compute:(NSInteger)x {
+    return [super compute:x] + 1000;
+}
+
+@end
+
+/* A message to super finds a method which was added to the superclass after the first send (the lookups of super
+   are cached too) */
+static void test_runtime_super_method_added_after_first_call(void) {
+    TestSuperLeaf *leaf = [[TestSuperLeaf alloc] init];
+    ASSERT_EQ([leaf compute:1], 1001);
+    ASSERT_EQ([leaf compute:1], 1001);
+    ASSERT_TRUE(class_addMethod([TestSuperMid class], @selector(compute:), (IMP)(void *)late_compute, "q@:q"));
+    ASSERT_EQ([leaf compute:1], 1101);
+    ASSERT_EQ([[[TestBase alloc] init] compute:1], 1);
+}
+
+static NSInteger late_answer(id self, SEL _cmd) {
+    (void)self; (void)_cmd;
+    return 42;
+}
+
+/* That a class has no method is cached as well, until a method is added */
+static void test_runtime_responds_after_method_added(void) {
+    Class base = objc_allocateClassPair([NSObject class], "TestLateResponder", 0);
+    objc_registerClassPair(base);
+    Class sub = objc_allocateClassPair(base, "TestLateResponderSub", 0);
+    objc_registerClassPair(sub);
+    SEL sel = sel_registerName("lateAnswer");
+    id object = [[sub alloc] init];
+    for (int i = 0; i < 2; i++) {
+        ASSERT_TRUE(![object respondsToSelector:sel]);
+        ASSERT_TRUE(!class_respondsToSelector(base, sel));
+        ASSERT_TRUE(class_getMethodImplementation(sub, sel) == NULL);
+    }
+    ASSERT_TRUE(class_addMethod(base, sel, (IMP)(void *)late_answer, "q16@0:8"));
+    ASSERT_TRUE([object respondsToSelector:sel]);
+    ASSERT_TRUE(class_respondsToSelector(base, sel));
+    ASSERT_TRUE(class_getMethodImplementation(sub, sel) == (IMP)(void *)late_answer);
+    ASSERT_EQ(((NSInteger (*)(id, SEL))(void *)class_getMethodImplementation(sub, sel))(object, sel), 42);
+    ASSERT_TRUE(!class_respondsToSelector(Nil, sel));
+    ASSERT_TRUE(class_getMethodImplementation(Nil, sel) == NULL);
+}
+
 /* The runtime: the number of objects which are entered by @synchronized now */
 extern size_t _objc_sync_entry_count(void);
 
@@ -417,6 +472,8 @@ static void test_runtime_swift_class_metadata(void) {
 #endif
 
 void run_runtime_tests(void) {
+    RUN_TEST(test_runtime_super_method_added_after_first_call);
+    RUN_TEST(test_runtime_responds_after_method_added);
     RUN_TEST(test_runtime_synchronized_entries_are_removed);
     RUN_TEST(test_runtime_synchronized_exit_without_enter);
     RUN_TEST(test_runtime_object_dispose_clears_weak_references);
