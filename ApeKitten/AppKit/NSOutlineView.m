@@ -113,6 +113,9 @@ static NSBezierPath *_CROutlineArrowShape(BOOL sourceList, BOOL expanded) {
         _model = [[CROutlineModel alloc] init];
         _model.source = self;
         _dropChildIndex = NSOutlineViewDropOnItemIndex;
+        /* APEKITTEN STUB: autoresizesOutlineColumn is kept (YES by default, as in AppKit) and has no effect: the
+           outline column is not resized when items expand or collapse */
+        _autoresizesOutlineColumn = YES;
     }
     return self;
 }

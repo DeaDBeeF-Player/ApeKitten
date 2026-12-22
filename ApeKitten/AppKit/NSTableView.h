@@ -236,6 +236,8 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
 #pragma clang diagnostic pop
 @property (nonatomic, weak) NSTableColumn *outlineTableColumn;
 @property (nonatomic, assign) CGFloat indentationPerLevel;
+/* APEKITTEN STUB: YES by default as in AppKit, kept, and without effect (the outline column is not resized when items
+   expand or collapse) */
 @property (nonatomic, assign) BOOL autoresizesOutlineColumn;
 
 - (void)expandItem:(nullable id)item;

@@ -76,6 +76,11 @@ and the three `controlText...` notifications reach its delegate; `control:textSh
 never called there. `tableView:willDisplayCell:forTableColumn:row:` gets the `NSTextFieldCell` of the text field which
 shows the value (nothing else of the cell machinery of `NSTableColumn` is used: `dataCell` is a plain `NSCell`).
 
+### `ApeKitten/AppKit/NSTableView.h`, `ApeKitten/AppKit/NSOutlineView.m`: `autoresizesOutlineColumn`
+
+`-[NSOutlineView autoresizesOutlineColumn]` is YES by default, as in AppKit, and keeps what it is set to; it has no
+effect: the outline column keeps its width when items expand or collapse, as AppKit does with the property NO.
+
 ## Drag and drop
 
 ### `ApeKitten/AppKit/NSPasteboard.h`, `ApeKitten/AppKit/NSDragging.m`: dragging image components
