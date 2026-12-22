@@ -276,6 +276,83 @@ typedef enum {
 
 @end
 
+/* --- The descriptions of collections --- */
+
+/* "    " `level` times */
+static void _cr_append_indent(NSMutableString *text, NSUInteger level) {
+    for (NSUInteger i = 0; i < level; i++) [text appendString:@"    "];
+}
+
+/* As Apple's Foundation writes a string in the description of a collection: as it is when it has only ASCII letters
+   and digits, else in quotes, with \" \\ \n \t \a \b \f \v escaped and every UTF-16 unit beyond ASCII as \Uxxxx (the
+   other control characters stay as they are) */
+static NSString *_cr_quoted_if_needed(NSString *string) {
+    NSUInteger length = string.length;
+    unichar *units = length ? (unichar *)malloc(length * sizeof(unichar)) : NULL;
+    if (length && !units) return string;
+    if (length) [string getCharacters:units range:NSMakeRange(0, length)];
+    BOOL plain = length > 0;
+    for (NSUInteger i = 0; i < length && plain; i++) {
+        unichar c = units[i];
+        plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+    }
+    if (plain) {
+        free(units);
+        return string;
+    }
+    NSMutableString *text = [NSMutableString stringWithString:@"\""];
+    char buf[8];
+    for (NSUInteger i = 0; i < length; i++) {
+        unichar c = units[i];
+        const char *escape = NULL;
+        switch (c) {
+            case '"':  escape = "\\\""; break;
+            case '\\': escape = "\\\\"; break;
+            case '\n': escape = "\\n"; break;
+            case '\t': escape = "\\t"; break;
+            case '\a': escape = "\\a"; break;
+            case '\b': escape = "\\b"; break;
+            case '\f': escape = "\\f"; break;
+            case '\v': escape = "\\v"; break;
+            default: break;
+        }
+        if (escape) {
+            [text appendString:[NSString stringWithUTF8String:escape]];
+        } else if (c >= 0x80) {
+            snprintf(buf, sizeof(buf), "\\U%04x", (unsigned)c);
+            [text appendString:[NSString stringWithUTF8String:buf]];
+        } else {
+            buf[0] = (char)c;
+            buf[1] = 0;
+            [text appendString:[NSString stringWithUTF8String:buf]];
+        }
+    }
+    [text appendString:@"\""];
+    free(units);
+    return text;
+}
+
+@interface NSObject (CRCollectionDescription)
+- (NSString *)_cr_descriptionInCollectionAtLevel:(NSUInteger)level;
+@end
+
+@implementation NSObject (CRCollectionDescription)
+
+/* The text of an object as an item (or a key) of a collection whose items are at `level`, as Apple's Foundation
+   writes it: an array or a dictionary as its description at that level, data as its description, every other object
+   as its description quoted when needed (a number like "-4" or "1.5" too, and a set, which is not laid out) */
+- (NSString *)_cr_descriptionInCollectionAtLevel:(NSUInteger)level {
+    if ([self isKindOfClass:[NSArray class]] || [self isKindOfClass:[NSDictionary class]]) {
+        return [(NSArray *)self descriptionWithLocale:nil indent:level];
+    }
+    NSString *description = [self description];
+    if (!description) return @"(null)";
+    if ([self isKindOfClass:[NSData class]]) return description;
+    return _cr_quoted_if_needed(description);
+}
+
+@end
+
 /* --- NSArray & NSMutableArray --- */
 
 @implementation NSArray {
@@ -526,6 +603,30 @@ typedef enum {
         }
     }
     return [ms copy];
+}
+
+/* "(\n    a,\n    b\n)" as Apple's: one item to a line, each indented one level more than the array */
+- (NSString *)descriptionWithLocale:(id)locale indent:(NSUInteger)level {
+    (void)locale;
+    NSMutableString *text = [NSMutableString string];
+    _cr_append_indent(text, level);
+    [text appendString:@"(\n"];
+    for (NSUInteger i = 0; i < _count; i++) {
+        _cr_append_indent(text, level + 1);
+        [text appendString:[(__bridge id)_items[i] _cr_descriptionInCollectionAtLevel:level + 1]];
+        [text appendString:i + 1 < _count ? @",\n" : @"\n"];
+    }
+    _cr_append_indent(text, level);
+    [text appendString:@")"];
+    return text;
+}
+
+- (NSString *)descriptionWithLocale:(id)locale {
+    return [self descriptionWithLocale:locale indent:0];
+}
+
+- (NSString *)description {
+    return [self descriptionWithLocale:nil indent:0];
 }
 
 - (NSEnumerator *)objectEnumerator {
@@ -882,6 +983,40 @@ typedef enum {
 - (id)copy {
     if (![self isKindOfClass:[NSMutableDictionary class]]) return self;
     return [NSDictionary dictionaryWithDictionary:self];
+}
+
+/* "{\n    key = value;\n}" as Apple's: one entry to a line, each indented one level more than the dictionary; the keys
+   in the order of compare: when they are all strings or all numbers, else in the order of the dictionary */
+- (NSString *)descriptionWithLocale:(id)locale indent:(NSUInteger)level {
+    (void)locale;
+    NSArray *keys = [self allKeys];
+    BOOL strings = YES, numbers = YES;
+    for (id key in keys) {
+        strings = strings && [key isKindOfClass:[NSString class]];
+        numbers = numbers && [key isKindOfClass:[NSNumber class]];
+    }
+    if (keys.count > 1 && (strings || numbers)) keys = [keys sortedArrayUsingSelector:@selector(compare:)];
+    NSMutableString *text = [NSMutableString string];
+    _cr_append_indent(text, level);
+    [text appendString:@"{\n"];
+    for (id key in keys) {
+        _cr_append_indent(text, level + 1);
+        [text appendString:[key _cr_descriptionInCollectionAtLevel:level + 1]];
+        [text appendString:@" = "];
+        [text appendString:[[self objectForKey:key] _cr_descriptionInCollectionAtLevel:level + 1]];
+        [text appendString:@";\n"];
+    }
+    _cr_append_indent(text, level);
+    [text appendString:@"}"];
+    return text;
+}
+
+- (NSString *)descriptionWithLocale:(id)locale {
+    return [self descriptionWithLocale:locale indent:0];
+}
+
+- (NSString *)description {
+    return [self descriptionWithLocale:nil indent:0];
 }
 
 - (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state

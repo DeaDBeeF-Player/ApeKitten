@@ -1183,7 +1183,68 @@ static void test_objects_lists(void) {
     ASSERT_TRUE([ms isKindOfClass:[NSMutableSet class]]);
 }
 
+/* --- Descriptions of arrays and dictionaries --- */
+
+static void test_array_description(void) {
+    ASSERT_DESC(@[], "(\n)");
+    ASSERT_DESC([NSMutableArray array], "(\n)");
+    /* the description of every item, in quotes unless it is only ASCII letters and digits ("-4" and "1.5" too) */
+    ASSERT_DESC((@[ @3, @1.5, @2, @YES, @(-4), @0.0, @(-0.5) ]),
+                "(\n    3,\n    \"1.5\",\n    2,\n    1,\n    \"-4\",\n    0,\n    \"-0.5\"\n)");
+    ASSERT_DESC((@[ @"a", @"a b", @"a_b", @"", @"A1", @"1a", @"\"q\"", @"x\ny", @"tab\tt", @"\u00e9", @"a\\b", @"\U0001F600", @"\r" ]),
+                "(\n    a,\n    \"a b\",\n    \"a_b\",\n    \"\",\n    A1,\n    1a,\n    \"\\\"q\\\"\",\n    \"x\\ny\",\n"
+                "    \"tab\\tt\",\n    \"\\U00e9\",\n    \"a\\\\b\",\n    \"\\Ud83d\\Ude00\",\n    \"\r\"\n)");
+    ASSERT_DESC((@[ @"-", @"0", @"007" ]), "(\n    \"-\",\n    0,\n    007\n)");
+    NSMutableArray *mutable = [NSMutableArray arrayWithObjects:@"p q", @1, nil];
+    ASSERT_DESC(mutable, "(\n    \"p q\",\n    1\n)");
+    /* arrays and dictionaries in it are laid out, one level further in; a set is written as a quoted string */
+    ASSERT_DESC((@[ @1, @[ @2, @[ @3 ] ], @{ @"k" : @"v", @"a b" : @[ @1 ] } ]),
+                "(\n    1,\n        (\n        2,\n                (\n            3\n        )\n    ),\n"
+                "        {\n        \"a b\" =         (\n            1\n        );\n        k = v;\n    }\n)");
+    ASSERT_DESC((@[ @[], @{} ]), "(\n        (\n    ),\n        {\n    }\n)");
+    ASSERT_DESC(@[ [NSSet setWithObject:@4] ], "(\n    \"{(\\n    4\\n)}\"\n)");
+    ASSERT_DESC(@[ [NSNull null] ], "(\n    \"<null>\"\n)");
+    /* data is not quoted */
+    ASSERT_DESC(@[ [NSData dataWithBytes:"ab" length:2] ], "(\n    {length = 2, bytes = 0x6162}\n)");
+    NSString *object = [@[ [TTObject objectWithValue:1] ] description];
+    ASSERT_TRUE([object hasPrefix:@"(\n    \"<TTObject: "]);
+    ASSERT_TRUE([object hasSuffix:@">\"\n)"]);
+    ASSERT_STR_EQ([[(@[ @1, @[ @2 ] ]) descriptionWithLocale:nil indent:1] UTF8String],
+                  "    (\n        1,\n                (\n            2\n        )\n    )");
+    ASSERT_STR_EQ([[@[ @1.5 ] descriptionWithLocale:nil] UTF8String], "(\n    \"1.5\"\n)");
+    NSString *formatted = [NSString stringWithFormat:@"x %@ y", (@[ @1, @"a b" ])];
+    ASSERT_STR_EQ([formatted UTF8String], "x (\n    1,\n    \"a b\"\n) y");
+    ASSERT_STR_EQ([[(@[ @[ @1, @2 ], @3 ]) componentsJoinedByString:@"|"] UTF8String], "(\n    1,\n    2\n)|3");
+}
+
+static void test_dictionary_description(void) {
+    ASSERT_DESC(@{}, "{\n}");
+    /* keys which are all strings are in the order of compare: */
+    ASSERT_DESC((@{ @"b" : @1, @"a" : @2, @"B" : @3, @"10" : @4, @"9" : @5 }),
+                "{\n    10 = 4;\n    9 = 5;\n    B = 3;\n    a = 2;\n    b = 1;\n}");
+    ASSERT_DESC((@{ @"a b" : @"c,d", @"x" : [NSNull null] }), "{\n    \"a b\" = \"c,d\";\n    x = \"<null>\";\n}");
+    ASSERT_DESC((@{ @2 : @"two", @1 : @"o n e" }), "{\n    1 = \"o n e\";\n    2 = two;\n}");
+    ASSERT_DESC((@{ @"d" : [NSData dataWithBytes:"ab" length:2], @"s" : [NSSet setWithObject:@1] }),
+                "{\n    d = {length = 2, bytes = 0x6162};\n    s = \"{(\\n    1\\n)}\";\n}");
+    ASSERT_STR_EQ([[@{ @"a" : @[ @1 ] } descriptionWithLocale:nil indent:2] UTF8String],
+                  "        {\n            a =             (\n                1\n            );\n        }");
+    NSMutableDictionary *mutable = [NSMutableDictionary dictionary];
+    mutable[@"k"] = @[ @"v w" ];
+    ASSERT_DESC(mutable, "{\n    k =     (\n        \"v w\"\n    );\n}");
+}
+
+static void test_set_description_quotes(void) {
+    ASSERT_DESC([NSSet setWithObject:@"a b"], "{(\n    \"a b\"\n)}");
+    ASSERT_DESC(([NSOrderedSet orderedSetWithObjects:@"a b", @"c", nil]), "{(\n    \"a b\",\n    c\n)}");
+    ASSERT_DESC(([NSOrderedSet orderedSetWithObjects:@[ @1 ], @{ @"a" : @1 }, nil]),
+                "{(\n        (\n        1\n    ),\n        {\n        a = 1;\n    }\n)}");
+    ASSERT_DESC([NSSet setWithObject:(@[ @1, @2 ])], "{(\n        (\n        1,\n        2\n    )\n)}");
+}
+
 void run_foundation_types_tests(void) {
+    RUN_TEST(test_array_description);
+    RUN_TEST(test_dictionary_description);
+    RUN_TEST(test_set_description_quotes);
     RUN_TEST(test_number_compare);
     RUN_TEST(test_number_equality);
     RUN_TEST(test_sort_with_selector);

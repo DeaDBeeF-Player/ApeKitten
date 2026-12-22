@@ -29,6 +29,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable ObjectType)objectForKey:(KeyType)aKey;
 - (nullable ObjectType)objectForKeyedSubscript:(KeyType)key;
 - (BOOL)isEqualToDictionary:(NSDictionary<KeyType, ObjectType> *)otherDictionary;
+/* "{\n    key = value;\n}" as Apple's, with the rules of the description of NSArray; the keys are sorted by compare:
+   when they are all strings or all numbers. The locale is not used. */
+- (NSString *)descriptionWithLocale:(nullable id)locale;
+- (NSString *)descriptionWithLocale:(nullable id)locale indent:(NSUInteger)level;
 /* The keys and the values as they are at the call (the enumerators do not change when the dictionary does) */
 - (NSEnumerator<KeyType> *)keyEnumerator;
 - (NSEnumerator<ObjectType> *)objectEnumerator;

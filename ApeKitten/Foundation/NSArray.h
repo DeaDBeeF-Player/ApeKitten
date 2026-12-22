@@ -51,6 +51,11 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSArray<ObjectType> *)arrayByAddingObject:(ObjectType)anObject;
 - (void)enumerateObjectsUsingBlock:(void (^)(ObjectType obj, NSUInteger idx, BOOL *stop))block;
 - (NSString *)componentsJoinedByString:(NSString *)separator;
+/* "(\n    1,\n    \"a b\"\n)" as Apple's: one item to a line, indented by four spaces a level; an array or a dictionary
+   in it is laid out the same way, other objects are written as their descriptions, in quotes (with escapes) unless
+   they are only ASCII letters and digits. The locale is not used. */
+- (NSString *)descriptionWithLocale:(nullable id)locale;
+- (NSString *)descriptionWithLocale:(nullable id)locale indent:(NSUInteger)level;
 - (BOOL)isEqualToArray:(NSArray<ObjectType> *)otherArray;
 /* The objects as they are at the call (the enumerators do not change when the array does) */
 - (NSEnumerator<ObjectType> *)objectEnumerator;

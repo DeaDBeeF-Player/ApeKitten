@@ -33,15 +33,24 @@ NSRunLoopMode const NSRunLoopCommonModes = @"NSRunLoopCommonModes";
     return shared;
 }
 
+/* (Apple's) */
+- (NSString *)description {
+    return @"<null>";
+}
+
 @end
 
-/* "{(\n    a,\n    b\n)}": the descriptions of the objects, one to a line, indented (those of several lines too); the
-   description of a set and of an ordered set */
+/* (NSCollections.m) */
+@interface NSObject (CRCollectionDescription)
+- (NSString *)_cr_descriptionInCollectionAtLevel:(NSUInteger)level;
+@end
+
+/* "{(\n    a,\n    b\n)}": the objects one to a line, written as in the description of an array; the description of a
+   set and of an ordered set */
 static NSString *_cr_ordered_description(NSArray *objects) {
     NSMutableString *text = [NSMutableString stringWithString:@"{(\n"];
     for (NSUInteger i = 0; i < objects.count; i++) {
-        NSString *line = [[objects[i] description] stringByReplacingOccurrencesOfString:@"\n" withString:@"\n    "];
-        [text appendFormat:@"    %@%@\n", line, i + 1 < objects.count ? @"," : @""];
+        [text appendFormat:@"    %@%@\n", [objects[i] _cr_descriptionInCollectionAtLevel:1], i + 1 < objects.count ? @"," : @""];
     }
     [text appendString:@")}"];
     return text;
