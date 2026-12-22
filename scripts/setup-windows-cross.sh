@@ -3,16 +3,41 @@
 # Licensed under the MIT license, see the LICENSE file in the root of this repository.
 
 # Installs what Makefile.windows needs to cross-compile on macOS or Linux, without Docker: the llvm-mingw toolchain
-# (clang for x86_64-w64-mingw32) and the MSYS2 ucrt64 packages of the libraries. Everything goes into one folder:
+# (clang for x86_64-w64-mingw32) and the MSYS2 ucrt64 packages of the libraries, and on macOS the Wine which runs the
+# tests (the x86_64 "Wine Devel" application of Gcenx/macOS_Wine_builds, WINE_VERSION below, checked against its
+# SHA-256; Rosetta runs it on Apple silicon), unpacked into wine-<version>/root, where Makefile.windows looks for it;
+# its prefix is made on the first test run.
+# On Linux the tests run with the installed wine. Everything goes into one folder, nothing is installed elsewhere:
 #
-#   scripts/setup-windows-cross.sh [folder]     (default: windows-cross in the repository)
+#   scripts/setup-windows-cross.sh [--no-wine] [folder]     (default folder: windows-cross in the repository)
 #
-# A folder which already has a part keeps it.
+# --no-wine: leave out the Wine (the installed one, or WINE=..., runs the tests). A folder which already has a part
+# keeps it.
 set -euo pipefail
 
 LLVM_MINGW_VERSION="20261202"
 MSYS2_URL="https://repo.msys2.org/mingw/ucrt64"
 PACKAGES=(libdispatch libblocksruntime-swift zlib cc-libs libgcc libstdc++ libwinpthread)
+# The version is part of the folder name, which Makefile.windows names too: change both together
+WINE_VERSION="11.23"
+WINE_URL="https://github.com/Gcenx/macOS_Wine_builds/releases/download/$WINE_VERSION/wine-devel-$WINE_VERSION-macos-x64.tar.xz"
+WINE_SHA256="65b8b5c9a3efce2c9048e3f1210d2e16800266fd641b4ed608a74332fad23a40"
+
+wine=1
+if [ "${1:-}" = "--no-wine" ]; then
+    wine=0
+    shift
+fi
+case "${1:-}" in
+    -h | --help)
+        sed -n '5,15p' "$0" | sed 's/^# \{0,1\}//'
+        exit 0
+        ;;
+    -*)
+        echo "unknown option: $1" >&2
+        exit 1
+        ;;
+esac
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 dir="${1:-$repo/windows-cross}"
@@ -47,4 +72,32 @@ if [ ! -f "$dir/sysroot/ucrt64/lib/libdispatch.dll.a" ]; then
     done
 fi
 
+wine_dir="$dir/wine-$WINE_VERSION"
+if [ "$wine" = 1 ] && [ "$(uname -s)" = Darwin ] && [ ! -d "$wine_dir/root" ]; then
+    mkdir -p "$wine_dir/download"
+    archive="$wine_dir/download/wine.tar.xz"
+    if [ ! -f "$archive" ]; then
+        curl -fL -o "$archive.part" "$WINE_URL"
+        mv "$archive.part" "$archive"
+    fi
+    sum="$(shasum -a 256 "$archive" | cut -d ' ' -f 1)"
+    if [ "$sum" != "$WINE_SHA256" ]; then
+        echo "the Wine archive $archive has the SHA-256 $sum, not $WINE_SHA256" >&2
+        rm -f "$archive"
+        exit 1
+    fi
+    # (unpacked beside root first: an interrupted run leaves no root that looks complete)
+    rm -rf "$wine_dir/root.part"
+    mkdir -p "$wine_dir/root.part"
+    tar -xf "$archive" -C "$wine_dir/root.part"
+    mv "$wine_dir/root.part" "$wine_dir/root"
+    # the empty home of the tests (Makefile.windows: WINE_HOME)
+    mkdir -p "$wine_dir/home"
+fi
+
 echo "Windows cross tools are in $dir"
+if [ -d "$wine_dir/root" ]; then
+    echo "The tests run with the Wine in $wine_dir"
+else
+    echo "The tests run with the installed wine (WINE=... and WINEPREFIX=... choose another one)"
+fi

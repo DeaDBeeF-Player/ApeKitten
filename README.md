@@ -16,7 +16,7 @@ The goal is the behaviour of AppKit itself: where the two differ, the behaviour 
 Cross-compiled on macOS or Linux, tested under Wine:
 
 ```sh
-scripts/setup-windows-cross.sh          # once: the toolchain and libraries, into windows-cross/
+scripts/setup-windows-cross.sh          # once: the toolchain, libraries and (macOS) Wine, into windows-cross/
 make -f Makefile.windows samples        # the examples, into build/windows/bin
 make -f Makefile.windows test           # build and run the tests under Wine
 ```

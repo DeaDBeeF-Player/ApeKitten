@@ -14,7 +14,7 @@ x86_64, clang from [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) (MinGW A
 Linux without Docker. Libraries come from [MSYS2](https://www.msys2.org) ucrt64 packages.
 
 ```sh
-scripts/setup-windows-cross.sh          # once: the toolchain and libraries, into windows-cross/
+scripts/setup-windows-cross.sh          # once: the toolchain, libraries and (macOS) Wine, into windows-cross/
 make -f Makefile.windows test           # build and run the tests under wine (WINE=... to choose it)
 make -f Makefile.windows test SUITE=win32_window,arc   # only these test suites
 make -f Makefile.windows test ONLY=outline,table_      # only the tests whose name contains one of these
@@ -92,7 +92,10 @@ unloaded and loaded again.
 
 A Wine unpacked into `windows-cross/wine-11.23/` (the macOS "Wine Devel" application under `root/`) is used when it is
 there, with the prefix `windows-cross/wine-11.23/prefix`; otherwise the installed `wine` and its usual prefix. `WINE`
-and `WINEPREFIX` override both. The setup script does not install either. Debugger, Mono and Gecko are switched off
+and `WINEPREFIX` override both. On macOS `scripts/setup-windows-cross.sh` installs that Wine (the pinned release of
+Gcenx/macOS_Wine_builds, checked against its SHA-256; `--no-wine` leaves it out), so a fresh checkout tests with the
+same Wine as everyone else; the prefix is made by the first test run. On Linux it installs none: the installed `wine`
+runs the tests. Debugger, Mono and Gecko are switched off
 (`WINEDLLOVERRIDES`).
 
 Paths under Wine: the tests run with this folder as the working directory, and the build tree (`build/windows`) is in
