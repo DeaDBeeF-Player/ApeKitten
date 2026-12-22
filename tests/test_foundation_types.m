@@ -12,6 +12,9 @@
  */
 
 #import <Foundation/Foundation.h>
+#import <float.h>
+#import <limits.h>
+#import <math.h>
 #import "test_harness.h"
 
 /* The same text of two descriptions? */
