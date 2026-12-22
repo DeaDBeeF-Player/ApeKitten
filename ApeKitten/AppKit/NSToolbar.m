@@ -85,7 +85,6 @@ static void _cr_toolbar_item_size(NSView *view, int *w, int *h) {
 @implementation _CRToolbarView {
     NSMutableArray<_CRToolbarSlot *> *_slots;
     int _barHeight;
-    int _narrowestWidth; /* of the bar with a layout that had room for its items (0: none yet) */
 }
 
 enum { kToolbarMargin = 6, kToolbarSpacing = 6, kToolbarVPad = 4, kToolbarMinHeight = 38 };
@@ -157,22 +156,7 @@ static int _cr_toolbar_gap(_CRToolbarSlot *a, _CRToolbarSlot *b) {
         used += widths[i];
     }
     /* Share the free width among the flexible items, a bounded one stops at its maximum */
-    /* The items of a preferences toolbar (pictures over labels) are centred, but in the narrowest window they were
-       laid out in: a Preferences window changes its width with each pane, and the toolbar must stay where it is
-       (the window keeps its top left) instead of moving by half of every change. */
-    int withPictures = 0, others = 0;
-    for (NSUInteger i = 0; i < n; i++) {
-        if (!_slots[i]->view) continue;
-        if (_slots[i]->withPicture) withPictures++;
-        else others++;
-    }
-    BOOL pictures = withPictures > 0 && others == 0;
-    int layoutW = W;
-    if (pictures && W >= used) {
-        if (_narrowestWidth <= 0 || W < _narrowestWidth) _narrowestWidth = W;
-        layoutW = _narrowestWidth;
-    }
-    int free_ = layoutW - used;
+    int free_ = W - used;
     BOOL grew = YES;
     while (free_ > 0 && grew) {
         grew = NO;

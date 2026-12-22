@@ -161,6 +161,14 @@ enum { kToolbarLabelHeight = 14, kToolbarLabelBottom = 5 };
         TRACKMOUSEEVENT track = { sizeof(track), TME_LEAVE, hwnd, 0 };
         hovered = TrackMouseEvent(&track) != 0;
         _cr_win32_native_redraw(self);
+    } else if (toolbarItem && message == WM_WINDOWPOSCHANGED && hovered) {
+        /* the items move when the window's width changes (they stay centred): the pointer may no longer be over this one */
+        POINT p;
+        RECT r;
+        if (GetCursorPos(&p) && GetWindowRect(hwnd, &r) && !PtInRect(&r, p)) {
+            hovered = NO;
+            _cr_win32_native_redraw(self);
+        }
     } else if (message == WM_MOUSELEAVE && hovered) {
         hovered = NO;
         _cr_win32_native_redraw(self);
