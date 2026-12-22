@@ -40,9 +40,11 @@ WCHAR *_cr_win32_wstring(NSString *string) {
 static LRESULT CALLBACK _cr_app_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
     if (message == WM_TIMER && wparam == CR_TIMER_IDLE) {
         KillTimer(hwnd, CR_TIMER_IDLE);
-        NSArray *blocks = [g_idleBlocks copy];
-        [g_idleBlocks removeAllObjects];
-        for (void (^block)(void) in blocks) block();
+        @autoreleasepool {
+            NSArray *blocks = [g_idleBlocks copy];
+            [g_idleBlocks removeAllObjects];
+            for (void (^block)(void) in blocks) block();
+        }
         return 0;
     }
     if (message == CR_WM_TERMINATE) {

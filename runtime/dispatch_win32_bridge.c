@@ -19,6 +19,9 @@
 extern HANDLE _dispatch_get_main_queue_handle_4CF(void);
 extern void _dispatch_main_queue_callback_4CF(void *msg);
 
+extern void *objc_autoreleasePoolPush(void);
+extern void objc_autoreleasePoolPop(void *token);
+
 #define CR_WM_MAIN_QUEUE (WM_APP + 1)
 
 static HWND g_window;
@@ -28,7 +31,9 @@ void (*_CRPlatformTranslateMessage)(const MSG *message);
 
 static LRESULT CALLBACK _cr_bridge_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
     if (message == CR_WM_MAIN_QUEUE) {
+        void *pool = objc_autoreleasePoolPush();
         _dispatch_main_queue_callback_4CF(NULL);
+        objc_autoreleasePoolPop(pool);
         return 0;
     }
     return DefWindowProcW(hwnd, message, wparam, lparam);
@@ -71,7 +76,9 @@ void _CRPlatformPumpMainLoop(unsigned int milliseconds) {
         while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
             if (_CRPlatformTranslateMessage) _CRPlatformTranslateMessage(&msg);
             else TranslateMessage(&msg);
+            void *pool = objc_autoreleasePoolPush();
             DispatchMessageW(&msg);
+            objc_autoreleasePoolPop(pool);
         }
         DWORD elapsed = GetTickCount() - start;
         if (elapsed >= milliseconds) {

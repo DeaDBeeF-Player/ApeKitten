@@ -24,9 +24,16 @@ typedef struct {
     void *context;
 } _CRTimerData;
 
+/* The runtime's autorelease pool (what a timer's callback autoreleases is released when it returns) */
+extern void *objc_autoreleasePoolPush(void);
+extern void objc_autoreleasePoolPop(void *token);
+
 static gboolean _cr_timer_fired(gpointer data) {
     _CRTimerData *timer = data;
-    return timer->callback(timer->context) ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
+    void *pool = objc_autoreleasePoolPush();
+    int again = timer->callback(timer->context);
+    objc_autoreleasePoolPop(pool);
+    return again ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
 }
 
 unsigned long _CRPlatformTimerStart(unsigned int milliseconds, _CRPlatformTimerCallback callback, void *context) {

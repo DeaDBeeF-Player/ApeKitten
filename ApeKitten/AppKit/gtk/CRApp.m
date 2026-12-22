@@ -219,10 +219,34 @@ static void _cr_signals_release(void) {
     g_termSigSource = g_intSigSource = 0;
 }
 
+/* The iterations of a loop inside of an autorelease pool each, as NSApplication's loop has (the GLib loop has none,
+   and everything a handler autoreleased stayed until the program ended). g_main_loop_run starts the loop (nothing else
+   marks it as running); its first iteration runs the iterations here, which end when the loop is quit. */
+static gboolean _cr_pooled_iterations_cb(gpointer user_data) {
+    GMainLoop *loop = user_data;
+    GMainContext *context = g_main_loop_get_context(loop);
+    while (g_main_loop_is_running(loop)) {
+        @autoreleasepool {
+            g_main_context_iteration(context, TRUE);
+        }
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static void _cr_main_loop_run_pooled(GMainLoop *loop) {
+    GMainContext *context = g_main_loop_get_context(loop);
+    GSource *source = g_idle_source_new();
+    g_source_set_priority(source, G_PRIORITY_HIGH);
+    g_source_set_callback(source, _cr_pooled_iterations_cb, loop, NULL);
+    g_source_attach(source, context);
+    g_source_unref(source);
+    g_main_loop_run(loop);
+}
+
 void _CRNestedLoopRun(GMainLoop *loop) {
     _cr_signals_retain();
     _CRNestedLoopRegister(loop);
-    g_main_loop_run(loop);
+    _cr_main_loop_run_pooled(loop);
     _CRNestedLoopUnregister(loop);
     _cr_signals_release();
 }
@@ -239,8 +263,10 @@ static gboolean _cr_unix_signal_terminate_cb(gpointer user_data) {
 }
 
 static gboolean _cr_idle_block_cb(gpointer user_data) {
-    void (^block)(void) = (__bridge_transfer void (^)(void))user_data;
-    block();
+    @autoreleasepool {
+        void (^block)(void) = (__bridge_transfer void (^)(void))user_data;
+        block();
+    }
     return G_SOURCE_REMOVE;
 }
 
@@ -270,7 +296,7 @@ void _crb_app_run(void) {
         g_mainLoop = g_main_loop_new(NULL, FALSE);
     }
     _cr_signals_retain();
-    g_main_loop_run(g_mainLoop);
+    _cr_main_loop_run_pooled(g_mainLoop);
     _cr_signals_release();
 }
 

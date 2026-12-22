@@ -19,6 +19,10 @@
 #include <sys/stat.h>
 #include "../_CRPlatform.h"
 
+/* The runtime's autorelease pool */
+extern void *objc_autoreleasePoolPush(void);
+extern void objc_autoreleasePoolPop(void *token);
+
 /* To be freed; NULL for NULL or a string which is not UTF-8 */
 static wchar_t *_cr_wide(const char *s) {
     if (!s) return NULL;
@@ -79,7 +83,11 @@ static void CALLBACK _cr_timer_fired(HWND hwnd, UINT message, UINT_PTR id, DWORD
     _CRTimerData *timer = _cr_timer_find(id);
     if (!timer || timer->firing) return; /* a nested loop in the callback does not fire it again */
     timer->firing = 1;
+    /* what the callback autoreleases is released when it returns, also when the timer fires in a loop of the system
+       (a menu, the sizing of a window) which has no pool */
+    void *pool = objc_autoreleasePoolPush();
     int again = timer->callback(timer->context);
+    objc_autoreleasePoolPop(pool);
     timer->firing = 0;
     if (!again && !timer->stopped) {
         KillTimer(NULL, timer->id);

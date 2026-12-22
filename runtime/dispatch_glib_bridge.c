@@ -18,6 +18,9 @@
 extern int _dispatch_get_main_queue_handle_4CF(void);
 extern void _dispatch_main_queue_callback_4CF(void *msg);
 
+extern void *objc_autoreleasePoolPush(void);
+extern void objc_autoreleasePoolPop(void *token);
+
 static int g_bridgeInstalled = 0;
 
 static gboolean _cr_dispatch_main_queue_fd_cb(gint fd, GIOCondition condition, gpointer data) {
@@ -27,7 +30,9 @@ static gboolean _cr_dispatch_main_queue_fd_cb(gint fd, GIOCondition condition, g
     while (read(fd, &val, sizeof(val)) > 0) {
         /* drain eventfd counter */
     }
+    void *pool = objc_autoreleasePoolPush();
     _dispatch_main_queue_callback_4CF(NULL);
+    objc_autoreleasePoolPop(pool);
     return G_SOURCE_CONTINUE;
 }
 

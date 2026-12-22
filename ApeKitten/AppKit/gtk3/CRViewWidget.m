@@ -65,9 +65,12 @@ static gboolean _cr_al_draw(GtkWidget *widget, cairo_t *cr) {
     int w = gtk_widget_get_allocated_width(widget);
     int h = gtk_widget_get_allocated_height(widget);
     if (_cr_view_paint_needed(widget, w, h)) {
-        cairo_save(cr);
-        _cr_view_paint(widget, cr, w, h);
-        cairo_restore(cr);
+        /* what the painting autoreleases goes when it is done (not when the program ends) */
+        @autoreleasepool {
+            cairo_save(cr);
+            _cr_view_paint(widget, cr, w, h);
+            cairo_restore(cr);
+        }
     }
     void *args[2] = { widget, cr };
     gtk_container_forall(GTK_CONTAINER(widget), _cr_al_draw_child, args);

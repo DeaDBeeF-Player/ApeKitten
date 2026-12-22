@@ -61,9 +61,21 @@ static BOOL _cr_native_key(_CRWin32Control *peer, WPARAM wparam, LPARAM lparam) 
 }
 
 static LRESULT CALLBACK _cr_native_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR id,
+                                        DWORD_PTR data);
+static LRESULT _cr_native_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
+
+/* A message which comes from a loop of the system (a menu, the sizing of a window) is not inside the pool of the
+   application's loop: what its handling autoreleases is released when it is handled */
+static LRESULT CALLBACK _cr_native_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR id,
                                         DWORD_PTR data) {
     (void)id;
     (void)data;
+    @autoreleasepool {
+        return _cr_native_proc_impl(hwnd, message, wparam, lparam);
+    }
+}
+
+static LRESULT _cr_native_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
     _CRWin32Control *peer = _cr_peer_of(hwnd); /* (a strong reference while the message is handled) */
     if (message == WM_NCDESTROY) {
         RemovePropW(hwnd, CR_PEER_PROPERTY);

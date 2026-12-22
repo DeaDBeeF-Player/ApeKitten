@@ -43,10 +43,13 @@ static void _cr_al_snapshot(GtkWidget *widget, GtkSnapshot *snapshot) {
     int w = gtk_widget_get_width(widget);
     int h = gtk_widget_get_height(widget);
     if (_cr_view_paint_needed(widget, w, h)) {
-        graphene_rect_t bounds = GRAPHENE_RECT_INIT(0, 0, (float)w, (float)h);
-        cairo_t *cr = gtk_snapshot_append_cairo(snapshot, &bounds);
-        _cr_view_paint(widget, cr, w, h);
-        cairo_destroy(cr);
+        /* what the painting autoreleases goes when it is done (not when the program ends) */
+        @autoreleasepool {
+            graphene_rect_t bounds = GRAPHENE_RECT_INIT(0, 0, (float)w, (float)h);
+            cairo_t *cr = gtk_snapshot_append_cairo(snapshot, &bounds);
+            _cr_view_paint(widget, cr, w, h);
+            cairo_destroy(cr);
+        }
     }
     for (GtkWidget *c = gtk_widget_get_first_child(widget); c; c = gtk_widget_get_next_sibling(c)) {
         gtk_widget_snapshot_child(widget, c, snapshot);

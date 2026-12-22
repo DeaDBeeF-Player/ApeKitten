@@ -271,7 +271,17 @@ static void _cr_window_dark_title(HWND hwnd) {
     DwmSetWindowAttribute(hwnd, CR_DWM_DARK_MODE, &dark, sizeof(dark));
 }
 
+static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
+
+/* A message which comes from a loop of the system (a menu, the sizing of a window) is not inside the pool of the
+   application's loop: what its handling autoreleases is released when it is handled */
 static LRESULT CALLBACK _cr_window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+    @autoreleasepool {
+        return _cr_window_proc_impl(hwnd, message, wparam, lparam);
+    }
+}
+
+static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
     if (message == WM_NCCREATE) {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)((CREATESTRUCTW *)lparam)->lpCreateParams);
     }
