@@ -161,7 +161,7 @@ static void test_tab_item_default_view_hit_and_rapid_switch(void) {
     NSInteger last = [tabs indexOfTabViewItem:tabs.selectedTabViewItem];
     NSView *hit = [tabs hitTest:[tabs convertPoint:NSMakePoint(200, 150) fromView:container]];
     ASSERT_TRUE(hit == contents[(NSUInteger)last]);
-    ASSERT_TRUE([hit isDescendantOf:tabs.selectedTabViewItem.view]);
+    ASSERT_TRUE(hit.superview == tabs.selectedTabViewItem.view);
 }
 
 static void test_tab_pages_and_geometry(void) {
