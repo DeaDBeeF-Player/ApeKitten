@@ -137,6 +137,55 @@ static void test_paint_clip_is_the_dirty_rect_of_a_view_which_is_not_flipped(voi
     check_clip_is_the_dirty_rect(NO);
 }
 
+/* A part of a view which is invalidated is the part which is painted again, not the whole view (GTK 3; the other
+   backends paint the whole view when a part of it is invalidated) */
+static void check_invalidated_part_is_what_paints(BOOL flipped) {
+#if !defined(CR_GTK) || CR_GTK != 3
+    SKIP_TEST("only GTK 3 invalidates a part of a widget");
+#else
+    [NSApplication sharedApplication];
+    CRDirtyView *view = [[CRDirtyView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    view->flippedView = flipped;
+    NSWindow *window = window_with(view, NSMakeSize(300, 200));
+    CGFloat height = view.bounds.size.height;
+    ASSERT_TRUE(height > 150);
+    pump();
+    view->draws = 0;
+    [view setNeedsDisplayInRect:NSMakeRect(40, 20, 50, 30)];
+    pump();
+    ASSERT_TRUE(view->draws >= 1);
+    /* the dirty rect is in the coordinates of the view, flipped or not: it is the part which was invalidated */
+    ASSERT_NEAR_RECT(view->lastDirty, NSMakeRect(40, 20, 50, 30));
+    /* several parts make one paint, which covers them */
+    view->draws = 0;
+    [view setNeedsDisplayInRect:NSMakeRect(10, 10, 20, 20)];
+    [view setNeedsDisplayInRect:NSMakeRect(10, 100, 20, 20)];
+    pump();
+    ASSERT_TRUE(view->draws >= 1);
+    ASSERT_TRUE(view->lastDirty.size.height > 30 && view->lastDirty.size.height < 150);
+    ASSERT_TRUE(view->lastDirty.size.width < 100);
+    /* a part outside of the view paints nothing */
+    view->draws = 0;
+    [view setNeedsDisplayInRect:NSMakeRect(1000, 1000, 10, 10)];
+    pump();
+    ASSERT_EQ(view->draws, 0);
+    /* the whole view still paints whole */
+    [view setNeedsDisplay:YES];
+    pump();
+    ASSERT_TRUE(view->draws >= 1);
+    ASSERT_NEAR_RECT(view->lastDirty, view.bounds);
+    [window close];
+#endif
+}
+
+static void test_paint_invalidated_part_of_a_flipped_view_is_what_paints(void) {
+    check_invalidated_part_is_what_paints(YES);
+}
+
+static void test_paint_invalidated_part_of_a_view_which_is_not_flipped_is_what_paints(void) {
+    check_invalidated_part_is_what_paints(NO);
+}
+
 /* A view in a scroll view gets what shows of it, wherever it is scrolled to */
 static void check_scrolled_view_gets_the_visible_part(BOOL flipped) {
     [NSApplication sharedApplication];
@@ -347,6 +396,8 @@ void run_paint_clip_tests(void) {
     [NSApplication sharedApplication];
     RUN_TEST(test_paint_clip_is_the_dirty_rect_of_a_flipped_view);
     RUN_TEST(test_paint_clip_is_the_dirty_rect_of_a_view_which_is_not_flipped);
+    RUN_TEST(test_paint_invalidated_part_of_a_flipped_view_is_what_paints);
+    RUN_TEST(test_paint_invalidated_part_of_a_view_which_is_not_flipped_is_what_paints);
     RUN_TEST(test_paint_scrolled_flipped_view_gets_the_visible_part);
     RUN_TEST(test_paint_scrolled_view_which_is_not_flipped_gets_the_visible_part);
     RUN_TEST(test_paint_table_draws_the_rows_which_show);

@@ -63,6 +63,9 @@ extern BOOL _crb_view_is_visible(CRViewPeer peer);
 /* --- Invalidating --- */
 
 extern void _crb_view_invalidate(CRViewPeer peer);
+/* Only this part of the view (in the widget's own space: the origin at the top left) is to be painted again. A backend
+   which cannot invalidate a part invalidates the whole view. */
+extern void _crb_view_invalidate_rect(CRViewPeer peer, double x, double y, double width, double height);
 
 /* --- Focus --- */
 

@@ -360,6 +360,12 @@ void _crb_view_invalidate(CRViewPeer peer) {
     if (v->hwnd) InvalidateRect(v->hwnd, NULL, TRUE); /* a native control is not painted with its window */
 }
 
+void _crb_view_invalidate_rect(CRViewPeer peer, double x, double y, double width, double height) {
+    /* the window is painted whole (the paint of the window clips to the part which Windows asks for) */
+    (void)x; (void)y; (void)width; (void)height;
+    _crb_view_invalidate(peer);
+}
+
 /* --- Focus --- */
 
 void _crb_view_grab_focus(CRViewPeer peer) {

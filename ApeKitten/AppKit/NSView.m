@@ -688,8 +688,24 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
 }
 
 - (void)setNeedsDisplayInRect:(NSRect)invalidRect {
-    (void)invalidRect;
-    [self setNeedsDisplay:YES];
+    if (!_peer) {
+        [self setNeedsDisplay:YES];
+        return;
+    }
+    /* only this part is painted again (where the backend can); what lies outside of the view is nothing to paint */
+    NSRect bounds = [self bounds];
+    CGFloat left = fmax(NSMinX(invalidRect), NSMinX(bounds));
+    CGFloat right = fmin(NSMaxX(invalidRect), NSMaxX(bounds));
+    CGFloat upper = fmax(NSMinY(invalidRect), NSMinY(bounds));
+    CGFloat lower = fmin(NSMaxY(invalidRect), NSMaxY(bounds));
+    if (right <= left || lower <= upper) {
+        return;
+    }
+    NSRect part = NSMakeRect (left, upper, right - left, lower - upper);
+    _needsDisplay = YES;
+    /* the widget's space has its origin at the top left */
+    CGFloat top = [self isFlipped] ? part.origin.y : bounds.size.height - NSMaxY(part);
+    _crb_view_invalidate_rect(_peer, part.origin.x, top, part.size.width, part.size.height);
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
