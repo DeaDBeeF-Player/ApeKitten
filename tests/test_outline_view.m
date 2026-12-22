@@ -625,6 +625,69 @@ static void test_outline_arrows_and_indentation_are_drawn(void) {
     [window close];
 }
 
+@interface NSOutlineView (ArrowProbe)
++ (NSUInteger)_arrowObjectsMade; /* the paths and the colours which the arrows made so far */
+@end
+
+/* Whether the arrow of a row is lighter than the row's background */
+static BOOL arrow_is_lighter_than_background(NSOutlineView *outline, NSWindow *window) {
+    CRRender render = render_view(outline);
+    NSRect cell = [outline frameOfCellAtColumn:0 row:0];
+    NSRect area = render_rect_of(outline, outline, NSMakeRect(0, cell.origin.y, cell.origin.x, cell.size.height));
+    double background = render_luminance(render_pixel(render, (int)area.origin.x, (int)area.origin.y));
+    double ink = render_luminance(render_strongest_ink(render, area));
+    render_free(render);
+    return ink > background;
+}
+
+/* The arrows are drawn with shapes and colours which are kept: painting again makes none, whatever the number of rows
+   (a path and a colour for each arrow of each paint was 1.1 us of the 7.5 ms of a paint), and a change of the
+   appearance still gives them the new colour */
+static void test_outline_arrows_keep_their_shapes_and_follow_the_appearance(void) {
+    render_prepare_colours();
+    CRTree *tree = [[CRTree alloc] initWithFolders:12 leaves:3];
+    tree->tableCells = YES;
+    NSWindow *window;
+    NSScrollView *scroll;
+    NSOutlineView *outline = make_outline(tree, &window, &scroll);
+    [outline expandItem:tree->roots[1]];
+    [outline expandItem:tree->roots[5]];
+    pump();
+    ASSERT_TRUE(!arrow_is_lighter_than_background(outline, window)); /* (dark on light) */
+    NSUInteger made = [NSOutlineView _arrowObjectsMade];
+    for (int paint = 0; paint < 5; paint++) {
+        [outline setNeedsDisplay:YES];
+        pump();
+        ASSERT_TRUE(!arrow_is_lighter_than_background(outline, window));
+    }
+    ASSERT_EQ([NSOutlineView _arrowObjectsMade], made); /* 5 paints of 14 arrows, none made */
+
+    NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    for (int i = 0; i < 100; i++) { /* (the theme follows a moment after it is set) */
+        CGFloat red, green, blue, alpha;
+        [NSColor.labelColor getRed:&red green:&green blue:&blue alpha:&alpha];
+        if (red > 0.5) break;
+        pump();
+    }
+    pump();
+    [outline setNeedsDisplay:YES];
+    pump();
+    ASSERT_TRUE(arrow_is_lighter_than_background(outline, window)); /* (light on dark) */
+    NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    for (int i = 0; i < 100; i++) {
+        CGFloat red, green, blue, alpha;
+        [NSColor.labelColor getRed:&red green:&green blue:&blue alpha:&alpha];
+        if (red < 0.5) break;
+        pump();
+    }
+    pump();
+    [outline setNeedsDisplay:YES];
+    pump();
+    ASSERT_TRUE(!arrow_is_lighter_than_background(outline, window));
+    NSApp.appearance = nil;
+    [window close];
+}
+
 static void test_outline_selected_rows_are_drawn(void) {
     render_prepare_colours(); /* (the colours of the selection are the theme's: light text on the accent colour) */
     CRTree *tree = [[CRTree alloc] initWithFolders:4 leaves:3];
@@ -1128,6 +1191,7 @@ void run_outline_view_tests(void) {
     RUN_TEST(test_outline_text_is_drawn_in_plain_cells);
     RUN_TEST(test_outline_text_is_drawn_in_cell_views_with_constraints);
     RUN_TEST(test_outline_arrows_and_indentation_are_drawn);
+    RUN_TEST(test_outline_arrows_keep_their_shapes_and_follow_the_appearance);
     RUN_TEST(test_outline_selected_rows_are_drawn);
     RUN_TEST(test_outline_group_rows_and_scrolled_rows_are_drawn);
     RUN_TEST(test_outline_source_list_geometry_is_appkits);

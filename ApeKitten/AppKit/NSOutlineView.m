@@ -45,6 +45,40 @@ static NSString *const CROutlineTextCellIdentifier = @"_CROutlineTextCell";
 @interface NSOutlineView () <CROutlineModelSource>
 @end
 
+/* The shapes of the arrows (8 pt wide), with the arrow's left edge and middle at the origin: a chevron of a source list,
+   pointing right or down, and the disclosure triangle; one path for each, made when first needed */
+static NSBezierPath *g_arrowShapes[2][2];
+static NSUInteger g_arrowShapesMade, g_arrowColorsMade;
+
+static NSBezierPath *_CROutlineArrowShape(BOOL sourceList, BOOL expanded) {
+    NSBezierPath *path = g_arrowShapes[sourceList ? 1 : 0][expanded ? 1 : 0];
+    if (path) return path;
+    path = [NSBezierPath bezierPath];
+    if (sourceList) {
+        if (expanded) {
+            [path moveToPoint:NSMakePoint(0, -2)];
+            [path lineToPoint:NSMakePoint(4, 2)];
+            [path lineToPoint:NSMakePoint(8, -2)];
+        } else {
+            [path moveToPoint:NSMakePoint(2, -4)];
+            [path lineToPoint:NSMakePoint(6, 0)];
+            [path lineToPoint:NSMakePoint(2, 4)];
+        }
+        path.lineWidth = 1.5;
+    } else if (expanded) {
+        [path moveToPoint:NSMakePoint(0, -2)];
+        [path lineToPoint:NSMakePoint(8, -2)];
+        [path lineToPoint:NSMakePoint(4, 3)];
+    } else {
+        [path moveToPoint:NSMakePoint(2, -4)];
+        [path lineToPoint:NSMakePoint(7, 0)];
+        [path lineToPoint:NSMakePoint(2, 4)];
+    }
+    g_arrowShapes[sourceList ? 1 : 0][expanded ? 1 : 0] = path;
+    g_arrowShapesMade++;
+    return path;
+}
+
 @implementation NSOutlineView {
     CROutlineModel *_model;
     id _leadItem;        /* the item most recently selected (selectedRow) */
@@ -57,6 +91,11 @@ static NSString *const CROutlineTextCellIdentifier = @"_CROutlineTextCell";
        with 40,000 of them costs more than the answers do) */
     __unsafe_unretained id _capDelegate, _capSource; /* only compared, never used */
     BOOL _capValid, _capHasCount, _capHasExpandable, _capHasGroup, _capHasHeight;
+    /* The colours of the arrows: the semantic colours are one long-lived object each which a change of the theme or of
+       the appearance updates in place, so the objects are kept, and the 60 % label colour made from one is made again
+       when its source has changed */
+    NSColor *_arrowLabel, *_arrowSelected, *_arrowDim;
+    CGFloat _arrowDimSource[4];
 }
 
 @dynamic delegate;
@@ -636,44 +675,50 @@ static int _cr_compare_rows(const void *a, const void *b) {
     /* (the shapes are 8 pt wide, in the middle of the outline cell) */
     CGFloat left = [self _arrowLeftOfNode:node] + (CR_OUTLINE_ARROW_WIDTH - 8.0) / 2.0;
     CGFloat middle = y + (node->height - self.intercellSpacing.height) / 2.0 + floor(self.intercellSpacing.height / 2.0);
-    NSBezierPath *path = [NSBezierPath bezierPath];
-    BOOL expanded = node->expanded;
-    if ([self _isSourceList]) {
-        /* a chevron, pointing right or down */
-        if (expanded) {
-            [path moveToPoint:NSMakePoint(left, middle - 2)];
-            [path lineToPoint:NSMakePoint(left + 4, middle + 2)];
-            [path lineToPoint:NSMakePoint(left + 8, middle - 2)];
-        } else {
-            [path moveToPoint:NSMakePoint(left + 2, middle - 4)];
-            [path lineToPoint:NSMakePoint(left + 6, middle)];
-            [path lineToPoint:NSMakePoint(left + 2, middle + 4)];
-        }
-        path.lineWidth = 1.5;
+    BOOL sourceList = [self _isSourceList];
+    NSBezierPath *path = _CROutlineArrowShape(sourceList, node->expanded);
+    /* (the shape is made once, with its left edge and middle at the origin, and drawn translated: the same numbers
+       which the points had when each arrow made its own path) */
+    NSGraphicsContext *context = [NSGraphicsContext currentContext];
+    CGContextRef cg = context.CGContext;
+    if (!cg) return;
+    CGContextSaveGState(cg);
+    CGContextTranslateCTM(cg, left, middle);
+    if (sourceList) {
         [color setStroke];
         [path stroke];
     } else {
-        /* the disclosure triangle */
-        if (expanded) {
-            [path moveToPoint:NSMakePoint(left, middle - 2)];
-            [path lineToPoint:NSMakePoint(left + 8, middle - 2)];
-            [path lineToPoint:NSMakePoint(left + 4, middle + 3)];
-        } else {
-            [path moveToPoint:NSMakePoint(left + 2, middle - 4)];
-            [path lineToPoint:NSMakePoint(left + 7, middle)];
-            [path lineToPoint:NSMakePoint(left + 2, middle + 4)];
-        }
         [color setFill];
         [path fill];
     }
+    CGContextRestoreGState(cg);
+}
+
+/* The arrow colour of a row: the semantic colours are looked up once, not for each arrow of each paint */
+- (NSColor *)_arrowColorSelectedAndEmphasized:(BOOL)selectedEmphasized {
+    if (selectedEmphasized) {
+        if (!_arrowSelected) _arrowSelected = [NSColor alternateSelectedControlTextColor];
+        return _arrowSelected;
+    }
+    if (!_arrowLabel) _arrowLabel = [NSColor labelColor];
+    CGFloat source[4];
+    [_arrowLabel getRed:&source[0] green:&source[1] blue:&source[2] alpha:&source[3]];
+    if (!_arrowDim || memcmp(source, _arrowDimSource, sizeof source) != 0) {
+        memcpy(_arrowDimSource, source, sizeof source);
+        _arrowDim = [_arrowLabel colorWithAlphaComponent:0.6];
+        g_arrowColorsMade++;
+    }
+    return _arrowDim;
 }
 
 - (void)_drawDecorationsOfRow:(NSInteger)row rect:(NSRect)rect selected:(BOOL)selected emphasized:(BOOL)emphasized {
     CROutlineNode *node = [_model nodeAtRow:row];
     if (!node || !node->expandable || node->group) return;
-    NSColor *arrow = selected && emphasized ? [NSColor alternateSelectedControlTextColor]
-                                             : [[NSColor labelColor] colorWithAlphaComponent:0.6];
-    [self _strokeArrowForNode:node atY:rect.origin.y color:arrow];
+    [self _strokeArrowForNode:node atY:rect.origin.y color:[self _arrowColorSelectedAndEmphasized:selected && emphasized]];
+}
+
++ (NSUInteger)_arrowObjectsMade {
+    return g_arrowShapesMade + g_arrowColorsMade;
 }
 
 /* --- Events --- */
