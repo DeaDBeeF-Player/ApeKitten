@@ -317,6 +317,40 @@ static void test_click_on_a_text_field_takes_the_focus(void) {
     [f.window orderOut:nil];
 }
 
+static GtkWidget *nth_toggle(GtkWidget *root, int n) {
+    GtkWidget *c = _cr_gtk_first_child(root);
+    for (int i = 0; c && i < n; i++) c = _cr_gtk_next_sibling(c);
+    return c;
+}
+
+/* On GTK 3 turning the other segments off sent "clicked" for them, which were taken as clicks: the handlers called
+   each other until the stack ended (a crash after a few clicks on a tab strip). One click = one action. */
+static void test_clicking_segments_sends_one_action_each_and_does_not_recurse(void) {
+    [NSApplication sharedApplication];
+    CFTarget *t = [[CFTarget alloc] init];
+    NSSegmentedControl *segs = [NSSegmentedControl segmentedControlWithLabels:@[ @"A", @"B", @"C" ]
+                                                                 trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                                       target:t action:@selector(act:)];
+    segs.selectedSegment = 0;
+    NSWindow *win = make_window(@[ segs ]);
+    GtkWidget *box = [segs _gtkWidget];
+    int order[] = { 1, 2, 1, 0, 2, 2, 0, 1, 0, 2 };
+    int clicks = 0;
+    for (size_t i = 0; i < sizeof order / sizeof order[0]; i++) {
+        g_signal_emit_by_name(nth_toggle(box, order[i]), "clicked");
+        clicks++;
+        pump(5);
+        ASSERT_EQ(segs.selectedSegment, order[i]);
+        ASSERT_EQ(t.actions, clicks);
+        int on = 0;
+        for (int k = 0; k < 3; k++) {
+            if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(nth_toggle(box, k)))) on++;
+        }
+        ASSERT_EQ(on, 1);
+    }
+    [win orderOut:nil];
+}
+
 void run_click_focus_tests(void) {
     RUN_TEST(test_click_on_a_plain_view_keeps_the_first_responder);
     RUN_TEST(test_click_on_a_plain_view_does_not_take_the_focus_from_nothing);
@@ -328,4 +362,5 @@ void run_click_focus_tests(void) {
     RUN_TEST(test_make_first_responder_still_focuses_a_button);
     RUN_TEST(test_a_button_subclass_which_accepts_the_first_responder_is_focusable);
     RUN_TEST(test_click_on_a_text_field_takes_the_focus);
+    RUN_TEST(test_clicking_segments_sends_one_action_each_and_does_not_recurse);
 }

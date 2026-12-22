@@ -51,7 +51,11 @@
     } else {
         _selectedSegment = index;
         if (_peer && self.trackingMode == NSSegmentSwitchTrackingSelectOne) {
+            /* GTK 3 sends "clicked" for the buttons which this turns on and off: they are our own doing, not clicks
+               (taken as clicks they called each other until the stack ended) */
+            _updatingFromCode = YES;
             _crb_segmented_keep_one(_peer, index);
+            _updatingFromCode = NO;
         }
     }
     [self sendAction:self.action to:self.target];
