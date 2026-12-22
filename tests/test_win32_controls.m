@@ -1006,6 +1006,75 @@ static void test_small_square_segmented_control_stays_square(void) {
     [window close];
 }
 
+/* The pixels in which two pictures of the same size differ */
+static int count_differences(CGImageRef a, CGImageRef b) {
+    int w = (int)CGImageGetWidth(a), h = (int)CGImageGetHeight(a), different = 0;
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) different += image_px(a, x, y) != image_px(b, x, y);
+    }
+    return different;
+}
+
+/* The pointer moves over a native control: it is put there first, so that the system does not report at once that it
+   left again */
+static void hover(HWND hwnd) {
+    RECT r;
+    GetWindowRect(hwnd, &r);
+    SetCursorPos((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+    SendMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM((r.right - r.left) / 2, (r.bottom - r.top) / 2));
+}
+
+/* An owner drawn button with a frame is lit while the pointer is over it, as the system's buttons beside it are, and
+   is darker still while it is pressed; it is as before once the pointer left. A button without a frame is not lit
+   (AppKit's borderless button is not). A segment and a color well are lit as well. */
+static void test_owner_drawn_buttons_are_lit_under_the_pointer(void) {
+    NSWindow *window = new_window(300, 120);
+    NSButton *round = [NSButton buttonWithTitle:@"" target:nil action:NULL];
+    round.bezelStyle = NSBezelStyleCircular;
+    place(window, round, 10, 75, 30, 30);
+    NSButton *flat = [NSButton buttonWithTitle:@"Flat" target:nil action:NULL];
+    flat.bordered = NO;
+    place(window, flat, 50, 75, 80, 28);
+    NSColorWell *well = [[NSColorWell alloc] initWithFrame:NSZeroRect];
+    place(window, well, 200, 75, 44, 24);
+    NSSegmentedControl *segments = five_segments(window, NSSegmentStyleRounded);
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    _CRWin32Control *segment = (_CRWin32Control *)peer_of(segments)->children[2];
+    NSArray<_CRWin32Control *> *peers = @[ (_CRWin32Control *)peer_of(round), (_CRWin32Control *)peer_of(flat), segment,
+                                           (_CRWin32Control *)peer_of(well) ];
+    for (NSUInteger i = 0; i < peers.count; i++) {
+        _CRWin32Control *p = peers[i];
+        ASSERT_TRUE(p->ownerDrawn);
+        CGImageRef (^face)(UINT) = ^CGImageRef(UINT state) {
+            return painted(p->width, p->height, 1, ^(CGContextRef c) {
+                [p paintFace:c width:p->width height:p->height state:state | ODS_NOFOCUSRECT];
+            });
+        };
+        CGImageRef plain = face(0), pressed = face(ODS_SELECTED);
+        hover(p->hwnd);
+        CGImageRef lit = face(0), litPressed = face(ODS_SELECTED);
+        SendMessageW(p->hwnd, WM_MOUSELEAVE, 0, 0);
+        CGImageRef left = face(0);
+        ASSERT_EQ(count_differences(left, plain), 0);
+        if (p == (_CRWin32Control *)peer_of(flat)) {
+            ASSERT_EQ(count_differences(lit, plain), 0);
+        } else {
+            ASSERT_TRUE(count_differences(lit, plain) > 20);
+            ASSERT_TRUE(count_differences(pressed, plain) > 20);
+            ASSERT_TRUE(count_differences(pressed, lit) > 20);
+            ASSERT_EQ(count_differences(litPressed, pressed), 0); /* pressed is pressed, under the pointer or not */
+        }
+        CGImageRelease(plain);
+        CGImageRelease(pressed);
+        CGImageRelease(lit);
+        CGImageRelease(litPressed);
+        CGImageRelease(left);
+        pump();
+    }
+    [window close];
+}
+
 /* The search field: rounded corners, a magnifier, the clear button only with text, the EDIT between them; 1x and 2x */
 static void test_search_field_is_rounded_with_magnifier_and_clear_button(void) {
     NSWindow *window = new_window(300, 100);
@@ -1136,6 +1205,7 @@ void run_win32_control_tests(void) {
     RUN_AND_DRAIN(test_rounded_segmented_control);
     RUN_AND_DRAIN(test_one_segment_is_rounded_on_both_sides);
     RUN_AND_DRAIN(test_small_square_segmented_control_stays_square);
+    RUN_AND_DRAIN(test_owner_drawn_buttons_are_lit_under_the_pointer);
     RUN_AND_DRAIN(test_search_field_is_rounded_with_magnifier_and_clear_button);
     RUN_AND_DRAIN(test_popup_in_a_smaller_container_keeps_its_border);
     RUN_AND_DRAIN(test_color_well);

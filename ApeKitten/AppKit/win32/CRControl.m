@@ -33,6 +33,9 @@ static CRViewPeer _cr_retain_peer(_CRWin32View *v, void *view) {
     return (CRViewPeer)CFBridgingRetain(v);
 }
 
+/* What the face of an owner drawn button gets over it, in the text colour: pressed, and under the pointer */
+static const double kPressedShade = 0.12, kHoverShade = 0.06;
+
 static void _cr_set_colour(CGContextRef c, CRThemeRGB rgb, double alpha) {
     CGContextSetRGBFillColor(c, rgb.r, rgb.g, rgb.b, alpha);
     CGContextSetRGBStrokeColor(c, rgb.r, rgb.g, rgb.b, alpha);
@@ -103,20 +106,44 @@ static void _cr_set_button_text(HWND hwnd, NSString *title) {
 
 /* --- Buttons --- */
 
-/* What the BUTTON peers share: a second click comes as a double click, which is a click like the first */
+/* What the BUTTON peers share: a second click comes as a double click, which is a click like the first. An owner drawn
+   one is lit while the pointer is over it, as the system's buttons beside it are (the system's draw that themselves). */
 @interface _CRWin32ButtonBase : _CRWin32Control {
 @public
     NSString *shownTitle; /* what the native control shows now when it is not the whole title (nil: the title) */
+    BOOL hovered;         /* the pointer is over the control (only where -tracksHover) */
 }
 - (void)click;
 - (NSString *)fullTitle;     /* the title; nil: the control does not show a title of its own */
 - (CGFloat)titleMargin;      /* what the native control keeps free around its title, in points */
+- (BOOL)tracksHover;         /* YES: the face shows whether the pointer is over it */
 @end
 
 @implementation _CRWin32ButtonBase
 - (void)click {}
 - (NSString *)fullTitle { return nil; }
 - (CGFloat)titleMargin { return 16; }
+- (BOOL)tracksHover { return ownerDrawn; }
+
+/* Lit under the pointer: from the first move over the control until the system says it left (or the control moved
+   away from under it: the items of a toolbar stay centred when the window's width changes) */
+- (void)trackHover:(UINT)message {
+    if (message == WM_MOUSEMOVE && !hovered && [self tracksHover]) {
+        TRACKMOUSEEVENT track = { sizeof(track), TME_LEAVE, hwnd, 0 };
+        hovered = TrackMouseEvent(&track) != 0;
+        if (hovered) _cr_win32_native_redraw(self);
+    } else if (message == WM_WINDOWPOSCHANGED && hovered) {
+        POINT p;
+        RECT r;
+        if (GetCursorPos(&p) && GetWindowRect(hwnd, &r) && !PtInRect(&r, p)) {
+            hovered = NO;
+            _cr_win32_native_redraw(self);
+        }
+    } else if (message == WM_MOUSELEAVE && hovered) {
+        hovered = NO;
+        _cr_win32_native_redraw(self);
+    }
+}
 
 /* The native BUTTON cuts a title which does not fit at the edge: it shows the beginning of the title and an ellipsis then,
    as AppKit's button does */
@@ -147,6 +174,7 @@ static void _cr_set_button_text(HWND hwnd, NSString *title) {
     if (code == BN_CLICKED && enabled) [self click];
 }
 - (BOOL)nativeMessage:(UINT)message wparam:(WPARAM)wparam lparam:(LPARAM)lparam result:(LRESULT *)result {
+    [self trackHover:message];
     if (message == WM_LBUTTONDBLCLK) {
         *result = DefSubclassProc(hwnd, WM_LBUTTONDOWN, wparam, lparam);
         return YES;
@@ -173,7 +201,7 @@ enum { kToolbarLabelHeight = 14, kToolbarLabelBottom = 5 };
     NSImage *image;
     BOOL circular, frameless, isDefault;
     /* a button of a toolbar: flat, lit under the pointer, a picture above the label */
-    BOOL toolbarItem, pictureAbove, selected, hovered;
+    BOOL toolbarItem, pictureAbove, selected;
     __unsafe_unretained NSToolbar *selects; /* a click selects the item `identifier` in it */
     NSString *identifier;
 }
@@ -188,25 +216,10 @@ enum { kToolbarLabelHeight = 14, kToolbarLabelBottom = 5 };
     if (toolbar && item) toolbar.selectedItemIdentifier = item;
 }
 
-/* A toolbar's button is lit while the pointer is over it */
-- (BOOL)nativeMessage:(UINT)message wparam:(WPARAM)wparam lparam:(LPARAM)lparam result:(LRESULT *)result {
-    if (toolbarItem && message == WM_MOUSEMOVE && !hovered) {
-        TRACKMOUSEEVENT track = { sizeof(track), TME_LEAVE, hwnd, 0 };
-        hovered = TrackMouseEvent(&track) != 0;
-        _cr_win32_native_redraw(self);
-    } else if (toolbarItem && message == WM_WINDOWPOSCHANGED && hovered) {
-        /* the items move when the window's width changes (they stay centred): the pointer may no longer be over this one */
-        POINT p;
-        RECT r;
-        if (GetCursorPos(&p) && GetWindowRect(hwnd, &r) && !PtInRect(&r, p)) {
-            hovered = NO;
-            _cr_win32_native_redraw(self);
-        }
-    } else if (message == WM_MOUSELEAVE && hovered) {
-        hovered = NO;
-        _cr_win32_native_redraw(self);
-    }
-    return [super nativeMessage:message wparam:wparam lparam:lparam result:result];
+/* A toolbar's button is lit while the pointer is over it, and so is an owner drawn button with a frame (one without
+   a frame stays as it is, as AppKit's borderless button does) */
+- (BOOL)tracksHover {
+    return toolbarItem || (ownerDrawn && !frameless);
 }
 
 /* As macOS draws the items of a preferences toolbar: the selected one is on a grey rounded background, its label and
@@ -336,9 +349,10 @@ enum { kToolbarLabelHeight = 14, kToolbarLabelBottom = 5 };
         CGContextSetLineWidth(c, 1);
         CGContextStrokePath(c);
     }
-    if (pressed) {
+    /* pressed: darker; under the pointer: a little darker (a button with no frame stays as it is then) */
+    if (pressed || (hovered && enabled && !frameless)) {
         _cr_rounded_path(c, face, circular ? (h - 1) / 2 : 4);
-        _cr_set_colour(c, theme->windowForeground, 0.12);
+        _cr_set_colour(c, theme->windowForeground, pressed ? kPressedShade : kHoverShade);
         CGContextFillPath(c);
     }
     if (image) {
@@ -855,9 +869,9 @@ static const CGFloat _CRWin32SegmentRadius = 6, _CRWin32SegmentFill = 0.078, _CR
     if (on) _cr_set_colour(c, theme->accentBackground, 1.0);
     else _cr_set_colour(c, theme->windowForeground, _CRWin32SegmentFill);
     CGContextFillPath(c);
-    if (state & ODS_SELECTED) {
+    if ((state & ODS_SELECTED) || (hovered && enabled)) {
         _cr_rounded_path(c, shape, radius);
-        _cr_set_colour(c, theme->windowForeground, 0.12);
+        _cr_set_colour(c, theme->windowForeground, (state & ODS_SELECTED) ? kPressedShade : kHoverShade);
         CGContextFillPath(c);
     }
     CGContextRestoreGState(c);
@@ -893,8 +907,8 @@ static const CGFloat _CRWin32SegmentRadius = 6, _CRWin32SegmentFill = 0.078, _CR
     CGRect face = CGRectMake(0.5, 0.5, w - 1, h - 1);
     _cr_set_colour(c, on ? theme->accentBackground : theme->viewBackground, 1.0);
     CGContextFillRect(c, face);
-    if (state & ODS_SELECTED) {
-        _cr_set_colour(c, theme->windowForeground, 0.12);
+    if ((state & ODS_SELECTED) || (hovered && enabled)) {
+        _cr_set_colour(c, theme->windowForeground, (state & ODS_SELECTED) ? kPressedShade : kHoverShade);
         CGContextFillRect(c, face);
     }
     _cr_set_colour(c, theme->windowForeground, 0.25);
@@ -1148,6 +1162,11 @@ void _crb_segment_set_enabled(CRViewPeer peer, NSInteger segment, BOOL enabled) 
     _cr_rounded_path(c, face, 4);
     _cr_set_colour(c, theme->viewBackground, 1.0);
     CGContextFillPath(c);
+    if ((state & ODS_SELECTED) || (hovered && enabled)) {
+        _cr_rounded_path(c, face, 4);
+        _cr_set_colour(c, theme->windowForeground, (state & ODS_SELECTED) ? kPressedShade : kHoverShade);
+        CGContextFillPath(c);
+    }
     _cr_rounded_path(c, face, 4);
     _cr_set_colour(c, theme->windowForeground, (state & ODS_SELECTED) ? 0.5 : 0.25);
     CGContextSetLineWidth(c, 1);
