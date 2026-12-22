@@ -169,10 +169,12 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
   frame it is given, is not cut at the top and bottom by a container of 20 pt).
 - Behind a native control its parent's back buffer is used as the background brush; the control is repainted when
   what is behind it changes. What a view paints over a native control is hidden by the control.
-- Native controls draw their own text (with GDI); check box titles do not wrap. They do not follow the dark
-  appearance fully. A label's text is GDI+, as all other drawn text.
-- The color well opens the system's color dialog, without alpha. An entry has undo but no redo. Owner drawn buttons
-  have no hover highlight.
+- Native controls draw their own text (with GDI). A check box title which does not fit breaks into lines
+  (`BS_MULTILINE`) where the frame holds them, else it ends with an ellipsis. They do not follow the dark appearance
+  fully. A label's text is GDI+, as all other drawn text.
+- The color well opens the system's color dialog, without alpha. An entry's undo and redo are those of every backend
+  (the window's undo manager, `NSTextField.m`); the `EDIT`'s own undo is not used. Owner drawn buttons with a frame,
+  segments and the color well are lit under the pointer, as the system's buttons are.
 
 ## Menus and toolbars
 
