@@ -119,6 +119,51 @@ static void test_tab_delegate_and_selection(void) {
     ASSERT_TRUE(tabs.selectedTabViewItem == nil && c.view.superview == nil);
 }
 
+/* An item has a view of its own before one is set (AppKit does that): code adds the page's content to it. With no view
+   such a content went nowhere, a click in the page reached the tab view itself. Pages are switched fast with a delegate. */
+static void test_tab_item_default_view_hit_and_rapid_switch(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = new_window(500, 400);
+    NSView *container = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 500, 400)];
+    window.contentView = container;
+    NSTabView *tabs = [[NSTabView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+    tabs.tabPosition = NSTabPositionNone;
+    tabs.tabViewBorderType = NSTabViewBorderTypeNone;
+    TTRecorder *d = [[TTRecorder alloc] init];
+    d->log = [NSMutableString string];
+    tabs.delegate = d;
+    [container addSubview:tabs];
+    NSMutableArray<NSView *> *contents = [NSMutableArray array];
+    for (int i = 0; i < 3; i++) {
+        NSTabViewItem *item = [[NSTabViewItem alloc] init];
+        item.label = [NSString stringWithFormat:@"T%d", i];
+        ASSERT_TRUE(item.view != nil);
+        NSView *content = [[NSView alloc] initWithFrame:NSZeroRect];
+        content.translatesAutoresizingMaskIntoConstraints = NO;
+        [item.view addSubview:content];
+        [item.view.leadingAnchor constraintEqualToAnchor:content.leadingAnchor].active = YES;
+        [item.view.trailingAnchor constraintEqualToAnchor:content.trailingAnchor].active = YES;
+        [item.view.topAnchor constraintEqualToAnchor:content.topAnchor].active = YES;
+        [item.view.bottomAnchor constraintEqualToAnchor:content.bottomAnchor].active = YES;
+        [contents addObject:content];
+        [tabs addTabViewItem:item];
+    }
+    [container layoutSubtreeIfNeeded];
+    pump();
+    for (int round = 0; round < 40; round++) {
+        NSInteger index = (round * 7) % 3;
+        [tabs selectTabViewItemAtIndex:index];
+        NSTabViewItem *selected = tabs.selectedTabViewItem;
+        ASSERT_EQ([tabs indexOfTabViewItem:selected], index);
+        if (round % 5 == 0) pump();
+    }
+    pump();
+    NSInteger last = [tabs indexOfTabViewItem:tabs.selectedTabViewItem];
+    NSView *hit = [tabs hitTest:[tabs convertPoint:NSMakePoint(200, 150) fromView:container]];
+    ASSERT_TRUE(hit == contents[(NSUInteger)last]);
+    ASSERT_TRUE([hit isDescendantOf:tabs.selectedTabViewItem.view]);
+}
+
 static void test_tab_pages_and_geometry(void) {
     [NSApplication sharedApplication];
     NSWindow *window = new_window(500, 400);
@@ -706,6 +751,7 @@ void run_tabs_text_tests(void) {
     RUN_TEST(test_picture_of_a_tab_with_text);
 #endif
     RUN_TEST(test_tab_delegate_and_selection);
+    RUN_TEST(test_tab_item_default_view_hit_and_rapid_switch);
     RUN_TEST(test_tab_pages_and_geometry);
     RUN_TEST(test_tab_item_at_point);
     RUN_TEST(test_tab_size_follows_page);

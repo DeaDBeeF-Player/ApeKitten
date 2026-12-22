@@ -38,6 +38,8 @@
     if (self) {
         _identifier = identifier;
         _label = @"";
+        /* As in AppKit, an item has a view of its own (a container for the page's content) until one is set */
+        _view = [[NSView alloc] initWithFrame:NSZeroRect];
     }
     return self;
 }
