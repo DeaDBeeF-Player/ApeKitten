@@ -594,9 +594,11 @@ static NSString *_cr_new_string(const char *bytes, size_t n) {
     return [self isEqualToString:(NSString *)object];
 }
 
+/* NO for nil and for an object which is not a string, as Apple's */
 - (BOOL)isEqualToString:(NSString *)aString {
     if (!aString) return NO;
     if (self == aString) return YES;
+    if (![aString isKindOfClass:[NSString class]]) return NO;
     return strcmp([self UTF8String], [aString UTF8String]) == 0;
 }
 

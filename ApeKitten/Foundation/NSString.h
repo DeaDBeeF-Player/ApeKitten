@@ -78,8 +78,12 @@ typedef NS_OPTIONS(NSUInteger, NSStringCompareOptions) {
 @property (readonly, copy) NSString *stringByDeletingLastPathComponent;
 @property (readonly, copy) NSString *stringByDeletingPathExtension;
 
+/* NO for nil and for an object which is not a string (as Apple's) */
 - (BOOL)isEqualToString:(NSString *)aString;
 - (unichar)characterAtIndex:(NSUInteger)index;
+/* As Apple's, the compare methods put a string after nil (NSOrderedDescending for nil). An object which is not a
+   string is an error: Apple's raises NSInvalidArgumentException (an unrecognized selector), this library ends the
+   program with an unrecognized selector message, the same as an exception nobody catches. */
 - (NSComparisonResult)compare:(NSString *)string;
 - (NSComparisonResult)compare:(NSString *)string options:(NSStringCompareOptions)mask;
 - (NSComparisonResult)caseInsensitiveCompare:(NSString *)string;

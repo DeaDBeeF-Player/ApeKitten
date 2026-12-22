@@ -1241,10 +1241,36 @@ static void test_set_description_quotes(void) {
     ASSERT_DESC([NSSet setWithObject:(@[ @1, @2 ])], "{(\n        (\n        1,\n        2\n    )\n)}");
 }
 
+/* --- NSString compare: and isEqualToString: with nil and with other objects --- */
+
+static NSString *no_string(void) {
+    return nil;
+}
+
+static void test_string_compare_with_nil_and_non_strings(void) {
+    NSString *none = no_string();
+    ASSERT_EQ([@"a" compare:none], NSOrderedDescending);
+    ASSERT_EQ([@"" compare:none], NSOrderedDescending);
+    ASSERT_EQ([@"a" compare:none options:NSCaseInsensitiveSearch], NSOrderedDescending);
+    ASSERT_EQ([@"a" caseInsensitiveCompare:none], NSOrderedDescending);
+    ASSERT_EQ([@"a" localizedCompare:none], NSOrderedDescending);
+    ASSERT_EQ([@"a" localizedCaseInsensitiveCompare:none], NSOrderedDescending);
+    ASSERT_EQ([@"a" localizedStandardCompare:none], NSOrderedDescending);
+    ASSERT_EQ([[NSMutableString stringWithString:@"a"] compare:none], NSOrderedDescending);
+    /* (compare: with an object which is not a string raises on Apple, an unrecognized selector; it is not tested) */
+    ASSERT_TRUE(![@"a" isEqualToString:none]);
+    ASSERT_TRUE(![@"1" isEqualToString:(NSString *)@1]);
+    ASSERT_TRUE(![@"<null>" isEqualToString:(NSString *)[NSNull null]]);
+    ASSERT_TRUE(![[NSMutableString stringWithString:@"1"] isEqualToString:(NSString *)@1]);
+    ASSERT_TRUE(![@"1" isEqual:@1]);
+    ASSERT_TRUE([@"1" isEqualToString:[NSMutableString stringWithString:@"1"]]);
+}
+
 void run_foundation_types_tests(void) {
     RUN_TEST(test_array_description);
     RUN_TEST(test_dictionary_description);
     RUN_TEST(test_set_description_quotes);
+    RUN_TEST(test_string_compare_with_nil_and_non_strings);
     RUN_TEST(test_number_compare);
     RUN_TEST(test_number_equality);
     RUN_TEST(test_sort_with_selector);
