@@ -1015,14 +1015,19 @@ static inline void _cr_gtk_test_real_move(GtkWidget *toplevel, double x, double 
     gdk_display_sync(gtk_widget_get_display(toplevel));
 }
 
-/* The primary button goes down or up where the pointer is (move it first with _cr_gtk_test_real_move) */
-static inline gboolean _cr_gtk_test_real_button(GtkWidget *toplevel, gboolean press) {
+/* A button (1 primary, 3 secondary) goes down or up where the pointer is (move it first with _cr_gtk_test_real_move) */
+static inline gboolean _cr_gtk_test_real_button_n(GtkWidget *toplevel, unsigned int button, gboolean press) {
     _CRXTestFakeButtonFn fake = (_CRXTestFakeButtonFn)_cr_gtk_test_xtest_symbol("XTestFakeButtonEvent");
     GdkDisplay *display = gtk_widget_get_display(toplevel);
     if (!fake) return FALSE;
-    fake(gdk_x11_display_get_xdisplay(display), GDK_BUTTON_PRIMARY, press ? 1 : 0, 0);
+    fake(gdk_x11_display_get_xdisplay(display), button, press ? 1 : 0, 0);
     gdk_display_sync(display);
     return TRUE;
+}
+
+/* The primary button goes down or up where the pointer is */
+static inline gboolean _cr_gtk_test_real_button(GtkWidget *toplevel, gboolean press) {
+    return _cr_gtk_test_real_button_n(toplevel, GDK_BUTTON_PRIMARY, press);
 }
 
 static inline gboolean _cr_gtk_test_real_escape(GtkWidget *toplevel) {

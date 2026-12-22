@@ -220,7 +220,22 @@ typedef struct {
     GMainLoop *loop;
     guint idle;
     gboolean done;
+    GdkEvent *repost; /* the press of the secondary button outside of the menu which dismissed it */
 } _CRContextMenuState;
+
+/* The grab of the menu consumes the press which dismisses it. AppKit hands the secondary button press on to what is
+   under the pointer (a right click on another row closes the menu and opens the menu of that row), so the press is
+   kept (the handler runs before the class handler, which dismisses the menu) and put back into the queue once the
+   menu is gone. A press of the primary button only dismisses, as in AppKit. */
+static gboolean _cr_context_menu_press_cb(GtkWidget *menu, GdkEvent *event, gpointer user_data) {
+    (void)menu;
+    _CRContextMenuState *st = user_data;
+    if (event->type != GDK_BUTTON_PRESS || event->button.button != GDK_BUTTON_SECONDARY || st->repost) return GDK_EVENT_PROPAGATE;
+    GtkWidget *target = gtk_get_event_widget(event);
+    if (!target || gtk_widget_get_ancestor(target, GTK_TYPE_MENU_SHELL)) return GDK_EVENT_PROPAGATE; /* inside a menu */
+    st->repost = gdk_event_copy(event);
+    return GDK_EVENT_PROPAGATE;
+}
 
 static gboolean _cr_context_menu_quit_idle(gpointer user_data) {
     _CRContextMenuState *st = user_data;
@@ -279,7 +294,8 @@ void _crb_menu_popup(NSMenu *menu, NSView *view, const NSPoint *where) {
         gdk_event_set_device(trigger, gdk_seat_get_pointer(gdk_display_get_default_seat(display)));
     }
 
-    _CRContextMenuState st = { g_main_loop_new(NULL, FALSE), 0, FALSE };
+    _CRContextMenuState st = { g_main_loop_new(NULL, FALSE), 0, FALSE, NULL };
+    g_signal_connect(gtkMenu, "button-press-event", G_CALLBACK(_cr_context_menu_press_cb), &st);
     g_signal_connect(gtkMenu, "deactivate", G_CALLBACK(_cr_context_menu_done_cb), &st);
     g_signal_connect(gtkMenu, "destroy", G_CALLBACK(_cr_context_menu_done_cb), &st);
 
@@ -304,6 +320,10 @@ void _crb_menu_popup(NSMenu *menu, NSView *view, const NSPoint *where) {
     g_object_unref(gtkMenu);
     g_object_unref(gmenu);
     g_object_unref(group);
+    if (st.repost) {
+        gdk_event_put(st.repost); /* the view under the pointer gets the press, as if the menu had not been there */
+        gdk_event_free(st.repost);
+    }
 }
 #endif /* CR_GTK == 3 */
 
