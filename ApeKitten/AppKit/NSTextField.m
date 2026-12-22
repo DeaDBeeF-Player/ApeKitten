@@ -88,7 +88,7 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     if (_drawn) {
         [self _drawnTextChanged];
     } else if (_peer && _isLabel) {
-        _crb_label_set_truncates(_peer, mode == NSLineBreakByTruncatingTail);
+        _crb_label_set_line_break_mode(_peer, mode);
     }
 }
 
@@ -478,6 +478,13 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
 /* The field draws its text in one font and colour: an attributed string gives it those of its beginning. A label
    whose string has runs of several fonts or colours draws them all (see the start of this file). */
 - (void)setAttributedStringValue:(NSAttributedString *)value {
+    /* a label whose text says how it breaks its line (truncating at the tail, say) does that */
+    if (_isLabel && value.length) {
+        NSParagraphStyle *style = [value attribute:NSParagraphStyleAttributeName atIndex:0 effectiveRange:NULL];
+        if (style && style.lineBreakMode >= NSLineBreakByClipping && style.lineBreakMode != self.lineBreakMode) {
+            self.lineBreakMode = style.lineBreakMode;
+        }
+    }
     if (_isLabel && _peer && _cr_has_several_runs(value)) {
         [self _setDrawnText:value];
         return;
@@ -520,7 +527,7 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     _crb_field_set_text(_peer, YES, _drawnText.string ?: @"");
     _drawnText = nil;
     if (_labelWraps) _crb_label_set_wrap(_peer);
-    _crb_label_set_truncates(_peer, self.lineBreakMode == NSLineBreakByTruncatingTail);
+    _crb_label_set_line_break_mode(_peer, self.lineBreakMode);
     _crb_field_set_alignment(_peer, YES, self.alignment);
     if (!self.enabled) _crb_control_set_enabled(_peer, NO);
     if (_onEmphasizedBackground) _crb_field_set_on_emphasized(_peer, YES);

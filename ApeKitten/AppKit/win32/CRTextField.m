@@ -41,6 +41,7 @@ int _crb_label_padding(void) {
     NSString *text;
     NSTextAlignment alignment;
     BOOL wraps;
+    NSUInteger lineBreakMode; /* what happens to a line which does not fit (NSLineBreakMode; clipping as in AppKit) */
 }
 @end
 
@@ -173,11 +174,49 @@ static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *stri
     _crb_text_release(layout);
 }
 
+/* The text of a line which is wider than `room`, with the beginning (mode head) or the middle (mode middle) of it left out
+   for an ellipsis: the most of the text which fits */
+- (NSString *)textTruncatedTo:(CGFloat)room mode:(NSUInteger)mode {
+    NSString *string = text ?: @"";
+    NSUInteger count = string.length;
+    NSUInteger low = 0, high = count; /* characters kept: `low` fits */
+    NSString * (^with)(NSUInteger) = ^NSString *(NSUInteger kept) {
+        if (mode == NSLineBreakByTruncatingHead) {
+            if (!kept) return @"\u2026";
+            NSUInteger start = [string rangeOfComposedCharacterSequenceAtIndex:count - kept].location;
+            return [@"\u2026" stringByAppendingString:[string substringFromIndex:start]];
+        }
+        NSUInteger front = (kept + 1) / 2, back = kept - front;
+        NSUInteger frontEnd = front ? NSMaxRange([string rangeOfComposedCharacterSequenceAtIndex:front - 1]) : 0;
+        NSUInteger backStart = back ? [string rangeOfComposedCharacterSequenceAtIndex:count - back].location : count;
+        return [NSString stringWithFormat:@"%@\u2026%@", [string substringToIndex:frontEnd],
+                                          [string substringFromIndex:backStart]];
+    };
+    while (low < high) {
+        NSUInteger middle = (low + high + 1) / 2;
+        if ([self sizeOfText:with(middle) context:NULL].width <= room) low = middle;
+        else high = middle - 1;
+    }
+    return with(low);
+}
+
 - (void)paintInContext:(CGContextRef)c {
     int room = width - 2 * CR_LABEL_PADDING;
     CGContextSaveGState(c);
     CGContextTranslateCTM(c, CR_LABEL_PADDING, 0);
-    _cr_paint_text(self, c, [self textWrappedTo:room], alignment, room, height);
+    NSString *shown = [self textWrappedTo:room];
+    CGFloat limit = room;
+    /* a line which does not fit: an ellipsis (GDI+ puts it at the tail), or it is cut at the edge as AppKit's label does */
+    if (!wraps && room > 0 && [self sizeOfText:shown context:NULL].width > room) {
+        BOOL oneLine = [shown rangeOfString:@"\n"].location == NSNotFound;
+        if (lineBreakMode == NSLineBreakByTruncatingHead || lineBreakMode == NSLineBreakByTruncatingMiddle) {
+            if (oneLine) shown = [self textTruncatedTo:room mode:lineBreakMode];
+        } else if (lineBreakMode != NSLineBreakByTruncatingTail) {
+            CGContextClipToRect(c, CGRectMake(0, 0, room, height));
+            limit = 0;
+        }
+    }
+    _cr_paint_text(self, c, shown, alignment, limit, height);
     CGContextRestoreGState(c);
 }
 
@@ -574,6 +613,7 @@ static _CRWin32Entry *_cr_entry(CRViewPeer peer) {
 CRViewPeer _crb_label_create(void) {
     _CRWin32Label *label = [[_CRWin32Label alloc] init];
     label->text = @"";
+    label->lineBreakMode = NSLineBreakByClipping;
     return (CRViewPeer)CFBridgingRetain(label);
 }
 
@@ -865,8 +905,11 @@ void _crb_label_set_wrap(CRViewPeer peer) {
     _cr_win32_control_changed(_cr_label(peer));
 }
 
-void _crb_label_set_truncates(CRViewPeer peer, BOOL truncates) {
-    (void)peer; (void)truncates; /* the label is always cut with an ellipsis at the width it has (_cr_paint_text) */
+void _crb_label_set_line_break_mode(CRViewPeer peer, NSUInteger mode) {
+    _CRWin32Label *label = _cr_label(peer);
+    if (label->lineBreakMode == mode) return;
+    label->lineBreakMode = mode;
+    _cr_win32_control_changed(label);
 }
 
 void _crb_field_set_alignment(CRViewPeer peer, BOOL isLabel, NSTextAlignment alignment) {

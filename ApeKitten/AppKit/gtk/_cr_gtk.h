@@ -797,6 +797,35 @@ static inline void _cr_gtk_label_set_wrap(GtkWidget *label, gboolean wrap, Pango
 #endif
 }
 
+/* Where Pango leaves out the text which does not fit for an NSLineBreakMode (the values of AppKit's enum: 3 head, 4 tail,
+   5 middle); the other modes cut it at the edge */
+static inline PangoEllipsizeMode _cr_ellipsize_for_line_break_mode(unsigned long mode) {
+    switch (mode) {
+    case 3: return PANGO_ELLIPSIZE_START;
+    case 4: return PANGO_ELLIPSIZE_END;
+    case 5: return PANGO_ELLIPSIZE_MIDDLE;
+    default: return PANGO_ELLIPSIZE_NONE;
+    }
+}
+
+/* The label inside a button (a text button's child; the label of a button with an icon is in its box), or NULL */
+static inline GtkWidget *_cr_gtk_button_label(GtkWidget *button) {
+    GtkWidget *child = _cr_gtk_get_child(button);
+    if (!child) return NULL;
+    if (GTK_IS_LABEL(child)) return child;
+    for (GtkWidget *c = _cr_gtk_first_child(child); c; c = _cr_gtk_next_sibling(c)) {
+        if (GTK_IS_LABEL(c)) return c;
+    }
+    return NULL;
+}
+
+/* The title of a button which does not fit ends with an ellipsis, as AppKit's does (the label is the button's child, which
+   the toolkit makes again each time the title is set) */
+static inline void _cr_gtk_button_ellipsize(GtkWidget *button) {
+    GtkWidget *label = _cr_gtk_button_label(button);
+    if (label) gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+}
+
 static inline GtkWidget *_cr_gtk_scrolled_new(void) {
 #if CR_GTK == 3
     return gtk_scrolled_window_new(NULL, NULL);

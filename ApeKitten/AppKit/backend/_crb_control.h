@@ -92,8 +92,10 @@ extern NSString *_crb_field_text(CRViewPeer peer, BOOL isLabel);
 /* YES if the text of an entry is not what it was (NO for a label) */
 extern BOOL _crb_field_set_text(CRViewPeer peer, BOOL isLabel, NSString *_Nullable text);
 extern void _crb_label_set_wrap(CRViewPeer peer);
-/* A text which is wider than the label ends with an ellipsis (the Win32 label always does when it is given a width) */
-extern void _crb_label_set_truncates(CRViewPeer peer, BOOL truncates);
+/* What the label does with a text which is wider than it (an NSLineBreakMode): TruncatingTail, TruncatingHead and
+   TruncatingMiddle leave out the end, the beginning or the middle of it and put an ellipsis there; the other modes cut it at
+   the edge (the mode of a label of AppKit is clipping). */
+extern void _crb_label_set_line_break_mode(CRViewPeer peer, NSUInteger mode);
 extern void _crb_field_set_alignment(CRViewPeer peer, BOOL isLabel, NSTextAlignment alignment);
 extern NSString *_Nullable _crb_field_placeholder(CRViewPeer peer);
 extern void _crb_field_set_placeholder(CRViewPeer peer, NSString *_Nullable placeholder);

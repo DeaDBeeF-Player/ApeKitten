@@ -104,12 +104,45 @@ static void _cr_set_button_text(HWND hwnd, NSString *title) {
 /* --- Buttons --- */
 
 /* What the BUTTON peers share: a second click comes as a double click, which is a click like the first */
-@interface _CRWin32ButtonBase : _CRWin32Control
+@interface _CRWin32ButtonBase : _CRWin32Control {
+@public
+    NSString *shownTitle; /* what the native control shows now when it is not the whole title (nil: the title) */
+}
 - (void)click;
+- (NSString *)fullTitle;     /* the title; nil: the control does not show a title of its own */
+- (CGFloat)titleMargin;      /* what the native control keeps free around its title, in points */
 @end
 
 @implementation _CRWin32ButtonBase
 - (void)click {}
+- (NSString *)fullTitle { return nil; }
+- (CGFloat)titleMargin { return 16; }
+
+/* The native BUTTON cuts a title which does not fit at the edge: it shows the beginning of the title and an ellipsis then,
+   as AppKit's button does */
+- (RECT)nativeRectForFrame:(RECT)frame scale:(double)scale {
+    NSString *title = ownerDrawn ? nil : [self fullTitle];
+    if (!title.length) return frame;
+    CGFloat room = (frame.right - frame.left) / scale - [self titleMargin];
+    NSString *shown = title;
+    if (room > 0 && _cr_win32_native_text_size(self, title).width > room) {
+        NSUInteger low = 0, high = title.length; /* characters kept: `low` fits */
+        while (low < high) {
+            NSUInteger middle = (low + high + 1) / 2;
+            NSUInteger end = NSMaxRange([title rangeOfComposedCharacterSequenceAtIndex:middle - 1]);
+            NSString *candidate = [[title substringToIndex:end] stringByAppendingString:@"\u2026"];
+            if (_cr_win32_native_text_size(self, candidate).width <= room) low = middle;
+            else high = middle - 1;
+        }
+        NSUInteger end = low ? NSMaxRange([title rangeOfComposedCharacterSequenceAtIndex:low - 1]) : 0;
+        shown = [[title substringToIndex:end] stringByAppendingString:@"\u2026"];
+    }
+    if (![shown isEqualToString:shownTitle ?: title]) {
+        shownTitle = [shown isEqualToString:title] ? nil : shown;
+        _cr_set_button_text(hwnd, shown);
+    }
+    return frame;
+}
 - (void)command:(unsigned)code {
     if (code == BN_CLICKED && enabled) [self click];
 }
@@ -228,9 +261,12 @@ enum { kToolbarLabelHeight = 14, kToolbarLabelBottom = 5 };
     DWORD type = ownerDrawn ? BS_OWNERDRAW : (isDefault ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON);
     SendMessageW(hwnd, BM_SETSTYLE, type, TRUE);
     _cr_set_button_text(hwnd, title);
+    shownTitle = nil;
     _cr_win32_native_redraw(self);
     _cr_win32_control_changed(self);
 }
+
+- (NSString *)fullTitle { return title; }
 
 - (void)measureVertical:(BOOL)vertical forSize:(int)forSize minimum:(int *)minimum natural:(int *)natural {
     (void)forSize;
@@ -331,6 +367,7 @@ enum { kToolbarLabelHeight = 14, kToolbarLabelBottom = 5 };
 @interface _CRWin32Check : _CRWin32ButtonBase {
 @public
     BOOL radio;
+    NSString *title;
     __unsafe_unretained _CRWin32Check *next;
 }
 @end
@@ -368,13 +405,15 @@ enum { kToolbarLabelHeight = 14, kToolbarLabelBottom = 5 };
 
 - (void)measureVertical:(BOOL)vertical forSize:(int)forSize minimum:(int *)minimum natural:(int *)natural {
     (void)forSize;
-    NSString *title = _cr_win32_window_text(hwnd);
-    NSSize text = _cr_win32_native_text_size(self, [title stringByReplacingOccurrencesOfString:@"&&" withString:@"&"]);
+    NSSize text = _cr_win32_native_text_size(self, title ?: @"");
     int h = (int)ceil(text.height) + 2;
     if (h < 20) h = 20;
     int w = 13 + (title.length ? 8 + (int)text.width : 0) + 2; /* the box, the gap, the title */
     *minimum = *natural = vertical ? h : w;
 }
+
+- (NSString *)fullTitle { return title; }
+- (CGFloat)titleMargin { return 13 + 8 + 2; } /* the box, the gap and the edge */
 
 - (int)baselineForNaturalHeight:(int)natural {
     double line, ascent;
@@ -466,6 +505,8 @@ void _crb_button_set_content(CRViewPeer peer, NSImage *image, NSString *title) {
 void _crb_check_set_title(CRViewPeer peer, NSString *title) {
     _CRWin32Check *b = _cr_check_peer(peer);
     if (!b) return;
+    b->title = [title copy];
+    b->shownTitle = nil;
     _cr_set_button_text(b->hwnd, title);
     _cr_win32_control_changed(b);
 }
@@ -898,9 +939,19 @@ static const CGFloat _CRWin32SegmentRadius = 6, _CRWin32SegmentFill = 0.078, _CR
         if (s->wanted <= 0) automatic++;
     }
     CGFloat spare = width > total && automatic ? (width - total) / automatic : 0;
+    /* In less room than the titles need the segments without a width of their own get narrower, in proportion, and
+       their titles end with an ellipsis (as AppKit's do) */
+    CGFloat shrink = 1;
+    if (width < total && automatic) {
+        CGFloat fixed = 0;
+        for (_CRWin32Segment *s in children) if (s->wanted > 0) fixed += s->wanted;
+        CGFloat wantedByAutomatic = total - fixed;
+        if (wantedByAutomatic > 0) shrink = MAX(width - fixed, automatic * 8.0) / wantedByAutomatic;
+        if (shrink > 1) shrink = 1;
+    }
     CGFloat at = 0;
     for (_CRWin32Segment *s in children) {
-        CGFloat w = [s naturalWidth] + (s->wanted <= 0 ? spare : 0);
+        CGFloat w = s->wanted > 0 ? [s naturalWidth] : [s naturalWidth] * shrink + spare;
         s->x = (int)(at + 0.5);
         s->width = (int)(at + w + 0.5) - s->x;
         s->y = 0;

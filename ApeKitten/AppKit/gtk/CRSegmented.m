@@ -54,6 +54,7 @@ void _crb_segmented_set_count(CRViewPeer peer, NSSegmentedControl *control, NSIn
     GtkWidget *firstGroup = NULL;
     for (NSInteger i = 0; i < count; i++) {
         GtkWidget *tb = gtk_toggle_button_new_with_label("");
+        _cr_gtk_button_ellipsize(tb);
         if (selectOne) {
             if (firstGroup) {
                 _cr_gtk_toggle_set_group(tb, firstGroup);
@@ -76,6 +77,7 @@ void _crb_segment_set_label(CRViewPeer peer, NSInteger segment, NSString *label)
     GtkWidget *c = _cr_segment_button(peer, segment);
     if (c && GTK_IS_BUTTON(c)) {
         gtk_button_set_label(GTK_BUTTON(c), label ? [label UTF8String] : "");
+        _cr_gtk_button_ellipsize(c);
     }
 }
 
@@ -142,6 +144,7 @@ BOOL _crb_segment_set_image(CRViewPeer peer, NSInteger segment, NSImage *image, 
     } else {
         /* no image: fall back to the label */
         gtk_button_set_label(GTK_BUTTON(b), [label UTF8String]);
+        _cr_gtk_button_ellipsize(b);
     }
     return YES;
 }

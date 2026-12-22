@@ -127,6 +127,7 @@ static void _cr_check_set_title(GtkWidget *cb, const char *cstr) {
 
 CRViewPeer _crb_button_create(void *view) {
     GtkWidget *btn = gtk_button_new_with_label("");
+    _cr_gtk_button_ellipsize(btn);
     g_signal_connect(btn, "clicked", G_CALLBACK(_cr_button_clicked_cb), view);
     return btn;
 }
@@ -155,6 +156,7 @@ void _crb_button_perform_click(CRViewPeer peer) {
 
 void _crb_button_set_label(CRViewPeer peer, NSString *label) {
     gtk_button_set_label(GTK_BUTTON(peer), [label UTF8String]);
+    _cr_gtk_button_ellipsize(peer);
 }
 
 /* GTK's "circular" style */
@@ -185,6 +187,7 @@ void _crb_button_set_content(CRViewPeer peer, NSImage *image, NSString *title) {
     else _cr_gtk_remove_class(peer, "cr-image-only");
     if (!icon) {
         gtk_button_set_label(GTK_BUTTON(peer), title ? [title UTF8String] : "");
+        _cr_gtk_button_ellipsize(peer);
         return;
     }
     if (title.length == 0) {
@@ -193,7 +196,9 @@ void _crb_button_set_content(CRViewPeer peer, NSImage *image, NSString *title) {
     }
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
     _cr_gtk_box_append(box, icon);
-    _cr_gtk_box_append(box, gtk_label_new([title UTF8String]));
+    GtkWidget *text = gtk_label_new([title UTF8String]);
+    gtk_label_set_ellipsize(GTK_LABEL(text), PANGO_ELLIPSIZE_END);
+    _cr_gtk_box_append(box, text);
     _cr_gtk_set_child(peer, box);
 }
 
@@ -304,6 +309,13 @@ static void _cr_combo_changed_cb(GtkComboBox *combo, gpointer user_data) {
 
 CRViewPeer _crb_popup_create(void *view) {
     GtkWidget *combo = gtk_combo_box_text_new();
+    /* a title which does not fit ends with an ellipsis (the renderer of the shown item; the list of the menu is not made
+       narrower than its items) */
+    GList *renderers = gtk_cell_layout_get_cells(GTK_CELL_LAYOUT(combo));
+    for (GList *r = renderers; r; r = r->next) {
+        if (GTK_IS_CELL_RENDERER_TEXT(r->data)) g_object_set(r->data, "ellipsize", PANGO_ELLIPSIZE_END, NULL);
+    }
+    g_list_free(renderers);
     g_signal_connect(combo, "changed", G_CALLBACK(_cr_combo_changed_cb), view);
     return combo;
 }

@@ -265,8 +265,8 @@ void _crb_label_set_wrap(CRViewPeer peer) {
     _cr_gtk_label_set_wrap(peer, TRUE, PANGO_WRAP_WORD); /* WORD is the default mode */
 }
 
-void _crb_label_set_truncates(CRViewPeer peer, BOOL truncates) {
-    gtk_label_set_ellipsize(GTK_LABEL(peer), truncates ? PANGO_ELLIPSIZE_END : PANGO_ELLIPSIZE_NONE);
+void _crb_label_set_line_break_mode(CRViewPeer peer, NSUInteger mode) {
+    gtk_label_set_ellipsize(GTK_LABEL(peer), _cr_ellipsize_for_line_break_mode(mode));
 }
 
 void _crb_field_set_alignment(CRViewPeer peer, BOOL isLabel, NSTextAlignment alignment) {
