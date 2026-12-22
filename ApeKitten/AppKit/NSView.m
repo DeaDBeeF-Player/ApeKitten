@@ -230,6 +230,18 @@ static void _cr_tell_will_move_to_window(NSView *view, NSWindow *newWindow) {
     return NO;
 }
 - (NSEdgeInsets)safeAreaInsets { return NSEdgeInsetsMake(0, 0, 0, 0); }
+
+/* As AppKit: any view can have a tool tip, which shows when the pointer rests over it (or over a view in it which has
+   none of its own) */
+- (void)setToolTip:(NSString *)toolTip {
+    _toolTip = [toolTip copy];
+    if (_peer) _crb_view_set_tooltip(_peer, _toolTip);
+}
+
+/* A new peer of the view (a control which changed its kind) shows the tool tip too */
+- (void)_applyToolTipToPeer {
+    if (_peer && _toolTip.length > 0) _crb_view_set_tooltip(_peer, _toolTip);
+}
 - (void)setHidden:(BOOL)hidden {
     if (_hidden == hidden) return;
     /* (the content of a popover has no superview: hiding it is not told of) */

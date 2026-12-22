@@ -220,6 +220,40 @@ static GtkWidget *find_scale_recursive(GtkWidget *w) {
     return NULL;
 }
 
+/* The tool tip text of a view's widget, "" for none */
+static NSString *widget_tool_tip(NSView *view) {
+#if CR_GTK == 3
+    gchar *text = gtk_widget_get_tooltip_text((GtkWidget *)[view _peer]);
+    NSString *result = text ? [NSString stringWithUTF8String:text] : @"";
+    g_free(text);
+#else
+    const char *text = gtk_widget_get_tooltip_text((GtkWidget *)[view _peer]); /* (GTK 4: not a copy) */
+    NSString *result = text ? [NSString stringWithUTF8String:text] : @"";
+#endif
+    return result;
+}
+
+/* As AppKit: any view can have a tool tip, also a control whose widget is replaced later */
+static void test_any_view_has_a_tool_tip(void) {
+    [NSApplication sharedApplication];
+    NSView *plainView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 50, 50)];
+    plainView.toolTip = @"plain";
+    ASSERT_TRUE([widget_tool_tip(plainView) isEqualToString:@"plain"]);
+    ASSERT_TRUE([plainView.toolTip isEqualToString:@"plain"]);
+    plainView.toolTip = nil;
+    ASSERT_TRUE([widget_tool_tip(plainView) isEqualToString:@""]);
+
+    NSTextField *label = [NSTextField labelWithString:@"label"];
+    label.toolTip = @"a label";
+    ASSERT_TRUE([widget_tool_tip(label) isEqualToString:@"a label"]);
+
+    NSButton *button = [NSButton buttonWithTitle:@"Button" target:nil action:NULL];
+    button.toolTip = @"a button";
+    ASSERT_TRUE([widget_tool_tip(button) isEqualToString:@"a button"]);
+    [button setButtonType:NSButtonTypeSwitch]; /* (a new widget) */
+    ASSERT_TRUE([widget_tool_tip(button) isEqualToString:@"a button"]);
+}
+
 static void test_nsapplication_singleton(void) {
     NSApplication *app1 = [NSApplication sharedApplication];
     NSApplication *app2 = [NSApplication sharedApplication];
@@ -4256,6 +4290,7 @@ static void test_button_type_change_in_a_table_cell(void) {
 void run_appkit_tests(void) {
     RUN_TEST(test_cassowary_priority_hierarchy);
     RUN_TEST(test_nsapplication_singleton);
+    RUN_TEST(test_any_view_has_a_tool_tip);
     RUN_TEST(test_nsalert_gtk_dialog_and_response);
     RUN_TEST(test_closing_last_window_ends_running_app);
     RUN_TEST(test_sigterm_ends_app_while_context_menu_is_open);

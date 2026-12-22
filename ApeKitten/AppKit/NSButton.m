@@ -245,6 +245,7 @@
     if (old) {
         _crb_view_replace_peer(old, _peer, (__bridge void *)self);
     }
+    [self _applyToolTipToPeer];
     [self _updateRadioGroup];
     if (focused) {
         [window makeFirstResponder:self];

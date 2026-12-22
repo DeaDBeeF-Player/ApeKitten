@@ -317,6 +317,7 @@ static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
                 _cr_win32_view_park_native(w->root);
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
                 w->hwnd = NULL;
+                w->tipControl = NULL; /* (destroyed with the window) */
                 w->root->window = nil;
                 w->nsWindow = NULL;
                 (void)CFBridgingRelease((__bridge void *)w); /* the reference of the peer */
@@ -497,6 +498,7 @@ void _crb_window_destroy(CRWindowPeer peer, void *window) {
     if (w->hwnd) {
         HWND hwnd = w->hwnd;
         w->hwnd = NULL;
+        w->tipControl = NULL; /* (destroyed with the window) */
         _cr_win32_drag_revoke(hwnd);
         DestroyWindow(hwnd);
     }

@@ -54,7 +54,9 @@
     BOOL scrolledContent; /* directly in the scrolled area of a scroll view */
     BOOL editsText;       /* it has the keys while it has the focus */
     NSString *cursorName; /* _crb_view_set_cursor */
+    NSString *toolTip;    /* _crb_view_set_tooltip, nil: none */
     HWND hwnd;            /* the native control, NULL for a view without a window */
+    HWND tipControl;      /* the tool tip of the native control, NULL: none (a view without a window has the window's) */
 }
 /* --- Hooks for peers of controls --- */
 
@@ -129,6 +131,11 @@
     NSMutableArray<NSView *> *hover; /* the views the pointer is over, innermost first */
     HCURSOR cursor;                  /* NULL: hidden */
     NSString *cursorName;            /* the CSS name of it, nil: the default one */
+    /* the tool tip of the views without a window of their own: one tool whose rectangle is that of the peer under the
+       pointer which has a tool tip (or one around it), with its text */
+    HWND tipControl;  /* NULL: not made yet */
+    NSString *tipText; /* nil: none shows */
+    RECT tipRect;      /* in pixels of the client area */
     /* full screen */
     BOOL fullScreen;
     LONG_PTR savedStyle;
@@ -204,6 +211,8 @@ NSPoint _cr_win32_input_window_point(_CRWin32Window *w, int px, int py);
 NSView *_cr_win32_input_view_at(_CRWin32Window *w, int px, int py, _CRWin32View *__strong *peer);
 /* A drag session takes the press which is going on: its view gets no release, as in AppKit */
 void _cr_win32_input_take_press(_CRWin32Window *w);
+/* The tool tip of a native control (a peer with an hwnd) follows the peer's toolTip */
+void _cr_win32_native_tip_changed(_CRWin32View *v);
 
 /* Mouse and key messages of a window; NO: the message is left to DefWindowProc */
 BOOL _cr_win32_input(_CRWin32Window *w, UINT message, WPARAM wparam, LPARAM lparam, LRESULT *result);

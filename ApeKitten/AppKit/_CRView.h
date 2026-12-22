@@ -53,6 +53,8 @@
                                             willBegin:(void (^)(NSDraggingSession *session))willBegin;
 - (void)_startDragForSession:(NSDraggingSession *)session source:(id<NSDraggingSource>)source
                        items:(NSArray<NSDraggingItem *> *)items event:(NSEvent *)event;
+/* Gives a new peer of the view the view's tool tip */
+- (void)_applyToolTipToPeer;
 @end
 
 /* The view's controller, which takes part in the chain of actions with a nil target */

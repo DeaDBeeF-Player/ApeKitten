@@ -12,6 +12,7 @@
 
 #import "_cr_win32_ui.h"
 #include <windowsx.h>
+#include <commctrl.h>
 
 /* A point of the client area (pixels) in the coordinates of the window: the content view's origin, y up */
 static NSPoint _cr_window_point(_CRWin32Window *w, int px, int py) {
@@ -199,6 +200,80 @@ static void _cr_update_hover(_CRWin32Window *w, NSView *hit, NSPoint point) {
     }
 }
 
+/* --- Tool tips --- */
+
+static WCHAR _cr_no_tip[1] = { 0 };
+
+/* owner: the window the tool tip goes with, NULL: none */
+static HWND _cr_tip_control_new(HWND owner) {
+    CR_ACTCTX_SCOPE;
+    return CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, 0, 0, 0, 0,
+                           owner, NULL, GetModuleHandleW(NULL), NULL);
+}
+
+void _cr_win32_native_tip_changed(_CRWin32View *v) {
+    if (v->tipControl) DestroyWindow(v->tipControl);
+    v->tipControl = NULL;
+    if (!v->hwnd || !v->toolTip.length) return;
+    v->tipControl = _cr_tip_control_new(NULL); /* (the control moves between windows) */
+    if (!v->tipControl) return;
+    WCHAR *text = _cr_win32_wstring(v->toolTip);
+    TTTOOLINFOW tool = { 0 };
+    tool.cbSize = TTTOOLINFOW_V2_SIZE;
+    tool.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+    tool.hwnd = v->hwnd;
+    tool.uId = (UINT_PTR)v->hwnd;
+    tool.lpszText = text;
+    SendMessageW(v->tipControl, TTM_ADDTOOLW, 0, (LPARAM)&tool); /* the text is copied */
+    free(text);
+}
+
+/* The window's tool tip is that of the peer under the pointer, or of the nearest one around it which has one (as
+   AppKit's views); its tool covers that peer, so that the tip shows again after a rest over another one */
+static void _cr_update_tip(_CRWin32Window *w, _CRWin32View *peer) {
+    _CRWin32View *owner = nil;
+    for (_CRWin32View *v = peer; v && !owner; v = v->parent) {
+        if (v->toolTip.length > 0) owner = v;
+    }
+    NSString *text = owner ? owner->toolTip : nil;
+    RECT rect = { 0, 0, 0, 0 };
+    if (owner) {
+        int ox = 0, oy = 0;
+        _cr_win32_view_origin(owner, &ox, &oy);
+        double scale = _cr_win32_window_scale(w);
+        rect.left = (LONG)(ox * scale + 0.5);
+        rect.top = (LONG)(oy * scale + 0.5);
+        rect.right = (LONG)((ox + owner->width) * scale + 0.5);
+        rect.bottom = (LONG)((oy + owner->height) * scale + 0.5);
+    }
+    if ((text == w->tipText || [text isEqualToString:w->tipText]) && EqualRect(&rect, &w->tipRect)) return;
+    if (!w->tipControl) {
+        if (!text || !w->hwnd) return;
+        w->tipControl = _cr_tip_control_new(w->hwnd); /* (destroyed with the window) */
+        if (!w->tipControl) return;
+        TTTOOLINFOW tool = { 0 };
+        tool.cbSize = TTTOOLINFOW_V2_SIZE;
+        tool.uFlags = TTF_SUBCLASS;
+        tool.hwnd = w->hwnd;
+        tool.uId = 1;
+        tool.lpszText = _cr_no_tip;
+        SendMessageW(w->tipControl, TTM_ADDTOOLW, 0, (LPARAM)&tool);
+    }
+    SendMessageW(w->tipControl, TTM_POP, 0, 0);
+    TTTOOLINFOW tool = { 0 };
+    tool.cbSize = TTTOOLINFOW_V2_SIZE;
+    tool.hwnd = w->hwnd;
+    tool.uId = 1;
+    tool.rect = rect;
+    SendMessageW(w->tipControl, TTM_NEWTOOLRECTW, 0, (LPARAM)&tool);
+    WCHAR *wide = text ? _cr_win32_wstring(text) : NULL;
+    tool.lpszText = wide ? wide : _cr_no_tip;
+    SendMessageW(w->tipControl, TTM_UPDATETIPTEXTW, 0, (LPARAM)&tool); /* (empty: none shows) */
+    free(wide);
+    w->tipText = [text copy];
+    w->tipRect = rect;
+}
+
 static void _cr_motion(_CRWin32Window *w, WPARAM wparam, int px, int py) {
     NSWindow *window = (__bridge NSWindow *)w->nsWindow;
     _cr_win32_window_layout_if_needed(w);
@@ -234,6 +309,7 @@ static void _cr_motion(_CRWin32Window *w, WPARAM wparam, int px, int py) {
     _CRWin32View *peer = nil;
     NSView *hit = _cr_view_at(w, px, py, &peer);
     _cr_update_hover(w, hit, point);
+    _cr_update_tip(w, peer);
     if (hit) _CRViewMouseMoved(hit, point);
     /* what a view set while the motion was handled, else what a peer asks for, else the cursor rects */
     const char *name = NULL;
@@ -399,6 +475,7 @@ BOOL _cr_win32_input(_CRWin32Window *w, UINT message, WPARAM wparam, LPARAM lpar
             w->trackingLeave = NO;
             if (!w->pressActive) {
                 _cr_update_hover(w, nil, NSZeroPoint);
+                _cr_update_tip(w, nil);
                 _cr_win32_window_set_cursor(w, nil);
             }
             return YES;

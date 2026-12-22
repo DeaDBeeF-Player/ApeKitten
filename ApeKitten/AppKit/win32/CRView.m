@@ -29,6 +29,7 @@
 
 - (void)dealloc {
     for (_CRWin32View *child in children) child->parent = nil;
+    if (tipControl) DestroyWindow(tipControl);
 }
 
 - (void)measureVertical:(BOOL)vertical forSize:(int)forSize minimum:(int *)minimum natural:(int *)natural {
@@ -433,6 +434,14 @@ void _crb_toolbar_set_expands(CRViewPeer peer, BOOL horizontally) {
    (NSToolbar.m): Windows has no look of its own for it */
 void _crb_toolbar_style_sidebar_toggle(CRViewPeer peer) {
     (void)peer;
+}
+
+/* A native control has a tool tip of its own (the pointer over it is its window's); a view without a window shows
+   it through the window's tool tip, which follows the pointer (CRInput.m) */
+void _crb_view_set_tooltip(CRViewPeer peer, NSString *toolTip) {
+    _CRWin32View *v = _cr_win32_view(peer);
+    v->toolTip = toolTip.length > 0 ? [toolTip copy] : nil;
+    if (v->hwnd) _cr_win32_native_tip_changed(v);
 }
 
 void _crb_view_set_cursor(CRViewPeer peer, const char *name) {

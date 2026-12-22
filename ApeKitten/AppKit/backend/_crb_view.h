@@ -59,6 +59,9 @@ extern void _crb_view_queue_place(CRViewPeer peer);
 extern void _crb_view_set_visible(CRViewPeer peer, BOOL visible);
 /* Visible itself and in everything it is in */
 extern BOOL _crb_view_is_visible(CRViewPeer peer);
+/* The text which shows when the pointer rests over the peer, nil or empty for none. Where the pointer is over a peer
+   without one, the text of the nearest peer around it which has one shows (as AppKit does with views). */
+extern void _crb_view_set_tooltip(CRViewPeer peer, NSString *toolTip);
 
 /* --- Invalidating --- */
 

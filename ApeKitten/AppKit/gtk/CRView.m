@@ -158,6 +158,11 @@ BOOL _crb_view_is_visible(CRViewPeer peer) {
     return gtk_widget_is_visible((GtkWidget *)peer) ? YES : NO;
 }
 
+/* (GTK shows the tool tip of the widget under the pointer, else of the nearest one around it which has one) */
+void _crb_view_set_tooltip(CRViewPeer peer, NSString *toolTip) {
+    gtk_widget_set_tooltip_text((GtkWidget *)peer, toolTip.length > 0 ? toolTip.UTF8String : NULL);
+}
+
 void _crb_view_invalidate(CRViewPeer peer) {
     gtk_widget_queue_draw((GtkWidget *)peer);
 }

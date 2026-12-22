@@ -460,6 +460,56 @@ static void test_mouse_motion_wheel_and_cursor(void) {
     ASSERT_DOUBLE_EQ(child->scrollX, -1, 0.01); /* to the right: negative */
 }
 
+/* The text of the window's tool tip, "" for none */
+static NSString *window_tip_text(_CRWin32Window *peer) {
+    if (!peer->tipControl) return @"";
+    WCHAR text[256] = { 0 };
+    TTTOOLINFOW tool = { 0 };
+    tool.cbSize = TTTOOLINFOW_V2_SIZE;
+    tool.hwnd = peer->hwnd;
+    tool.uId = 1;
+    tool.lpszText = text;
+    SendMessageW(peer->tipControl, TTM_GETTEXTW, 256, (LPARAM)&tool);
+    return [[NSString alloc] initWithCharacters:(const unichar *)text length:wcslen(text)];
+}
+
+/* As AppKit: any view has a tool tip; over a view without one the tip of the nearest view around it shows. A native
+   control has a tool tip of its own. */
+static void test_tool_tips(void) {
+    CRTestView *content, *child;
+    NSWindow *window = window_with_child(&content, &child);
+    _CRWin32Window *peer = _cr_win32_window_peer(window);
+    content.toolTip = @"outer";
+    child.toolTip = @"inner";
+    SendMessageW(peer->hwnd, WM_MOUSEMOVE, 0, at(window, 30, 20));
+    ASSERT_TRUE([window_tip_text(peer) isEqualToString:@"inner"]);
+    double scale = window.backingScaleFactor;
+    ASSERT_EQ(peer->tipRect.left, (LONG)(20 * scale + 0.5));
+    ASSERT_EQ(peer->tipRect.right - peer->tipRect.left, (LONG)(60 * scale + 0.5));
+    ASSERT_EQ(peer->tipRect.bottom - peer->tipRect.top, (LONG)(30 * scale + 0.5));
+    SendMessageW(peer->hwnd, WM_MOUSEMOVE, 0, at(window, 150, 60));
+    ASSERT_TRUE([window_tip_text(peer) isEqualToString:@"outer"]);
+    child.toolTip = nil;
+    SendMessageW(peer->hwnd, WM_MOUSEMOVE, 0, at(window, 30, 20));
+    ASSERT_TRUE([window_tip_text(peer) isEqualToString:@"outer"]);
+    content.toolTip = @"";
+    SendMessageW(peer->hwnd, WM_MOUSEMOVE, 0, at(window, 31, 20));
+    ASSERT_TRUE([window_tip_text(peer) isEqualToString:@""]);
+    ASSERT_TRUE(peer->tipText == nil);
+
+    NSButton *button = [NSButton buttonWithTitle:@"Button" target:nil action:NULL];
+    button.frame = NSMakeRect(100, 10, 80, 30);
+    [content addSubview:button];
+    _CRWin32View *buttonPeer = _cr_win32_view([button _peer]);
+    ASSERT_TRUE(buttonPeer->hwnd != NULL);
+    button.toolTip = @"press";
+    ASSERT_TRUE(buttonPeer->tipControl != NULL);
+    ASSERT_EQ(SendMessageW(buttonPeer->tipControl, TTM_GETTOOLCOUNT, 0, 0), 1);
+    button.toolTip = nil;
+    ASSERT_TRUE(buttonPeer->tipControl == NULL);
+    pump();
+}
+
 /* --- Keys and focus --- */
 
 static void test_keys(void) {
@@ -783,6 +833,7 @@ void run_win32_window_tests(void) {
     RUN_TEST(test_mouse_clicks_and_drags);
     RUN_TEST(test_mouse_tracking_loop);
     RUN_TEST(test_mouse_motion_wheel_and_cursor);
+    RUN_TEST(test_tool_tips);
     RUN_TEST(test_keys);
     RUN_TEST(test_menu_key_equivalent);
     RUN_TEST(test_focus_and_tab);

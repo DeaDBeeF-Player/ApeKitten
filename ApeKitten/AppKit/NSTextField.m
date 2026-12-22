@@ -587,6 +587,7 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
         _crb_view_register_drag_types(_peer, (__bridge void *)self, _registeredDraggedTypes);
     }
     if (old) _crb_view_replace_peer(old, _peer, (__bridge void *)self);
+    [self _applyToolTipToPeer];
 }
 
 /* The text, the font or the look of the drawn label changed: what it asks for and what it shows */
