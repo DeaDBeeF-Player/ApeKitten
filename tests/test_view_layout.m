@@ -261,6 +261,184 @@ static void test_custom_box_content(void) {
     [window close];
 }
 
+/* A bordered help or circular button hugs its size hard in both directions (AppKit's default for these bezels; an
+   explicit priority wins, and changing the bezel again does not undo it) */
+static void test_round_buttons_hug_their_size(void) {
+    NSLayoutConstraintOrientation across = NSLayoutConstraintOrientationHorizontal;
+    NSLayoutConstraintOrientation down = NSLayoutConstraintOrientationVertical;
+    NSButton *help = [[NSButton alloc] initWithFrame:NSZeroRect];
+    ASSERT_EQ([help contentHuggingPriorityForOrientation:across], 250);
+    help.bezelStyle = NSBezelStyleHelpButton;
+    help.title = @"";
+    ASSERT_EQ([help contentHuggingPriorityForOrientation:across], 750);
+    ASSERT_EQ([help contentHuggingPriorityForOrientation:down], 750);
+    help.bezelStyle = NSBezelStyleRounded;
+    ASSERT_EQ([help contentHuggingPriorityForOrientation:across], 250);
+    ASSERT_EQ([help contentHuggingPriorityForOrientation:down], 750);
+
+    NSButton *circle = [NSButton buttonWithTitle:@"" target:nil action:NULL];
+    circle.bezelStyle = NSBezelStyleCircular;
+    ASSERT_EQ([circle contentHuggingPriorityForOrientation:across], 750);
+    ASSERT_EQ([circle contentHuggingPriorityForOrientation:down], 750);
+
+    NSButton *loose = [[NSButton alloc] initWithFrame:NSZeroRect];
+    [loose setContentHuggingPriority:100 forOrientation:across];
+    loose.bezelStyle = NSBezelStyleHelpButton;
+    ASSERT_EQ([loose contentHuggingPriorityForOrientation:across], 100);
+    ASSERT_EQ([loose contentHuggingPriorityForOrientation:down], 750);
+    loose.bezelStyle = NSBezelStyleRounded;
+    loose.bezelStyle = NSBezelStyleHelpButton;
+    ASSERT_EQ([loose contentHuggingPriorityForOrientation:across], 100);
+}
+
+static NSButton *small_check(NSString *s) {
+    NSButton *check = [NSButton checkboxWithTitle:s target:nil action:NULL];
+    check.font = [NSFont systemFontOfSize:10];
+    return check;
+}
+
+/* A form of fixed labels and fields beside a list, which is pulled to the middle of the window only weakly, in a
+   window of 625 x 303 made 800 and 1000 wide. Below the fields a picker made with a frame fills a row which ends with
+   the help button: a menu of the given names and a button. `fits`: the names fit the row. */
+static void form_beside_a_list(NSArray<NSString *> *titles, BOOL fits) {
+    NSView *root = plain(625, 303);
+    NSTextField *nameLabel = label(@"Folder");
+    nameLabel.alignment = NSTextAlignmentRight;
+    NSTextField *name = field();
+    NSButton *first = small_check(@"Write next to the original files");
+    NSButton *second = small_check(@"Keep the folders");
+    NSButton *third = small_check(@"Copy what needs no change");
+    NSButton *fourth = small_check(@"Tag after copying");
+    NSTextField *pattern = field();
+    NSButton *help = [[NSButton alloc] initWithFrame:NSZeroRect];
+    help.bezelStyle = NSBezelStyleHelpButton;
+    help.title = @"";
+    NSView *row = plain(205, 22);
+    NSScrollView *list = [[NSScrollView alloc] initWithFrame:NSMakeRect(350, 52, 255, 233)];
+    list.borderType = NSBezelBorder;
+    NSButton *ok = button(@"OK");
+    for (NSView *view in @[ list, ok, nameLabel, name, first, second, third, fourth, pattern, help, row ]) {
+        view.translatesAutoresizingMaskIntoConstraints = NO;
+        [root addSubview:view];
+    }
+    NSLayoutConstraint *balance = [list.leadingAnchor constraintEqualToAnchor:root.centerXAnchor constant:10];
+    balance.priority = NSLayoutPriorityDefaultLow;
+    [NSLayoutConstraint activateConstraints:@[
+        [nameLabel.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:20],
+        [nameLabel.widthAnchor constraintEqualToConstant:110],
+        [nameLabel.firstBaselineAnchor constraintEqualToAnchor:name.firstBaselineAnchor],
+        [name.topAnchor constraintEqualToAnchor:root.topAnchor constant:18],
+        [name.leadingAnchor constraintEqualToAnchor:nameLabel.trailingAnchor constant:8],
+        [name.widthAnchor constraintGreaterThanOrEqualToConstant:200],
+        [first.topAnchor constraintEqualToAnchor:name.bottomAnchor constant:9],
+        [first.leadingAnchor constraintEqualToAnchor:name.leadingAnchor],
+        [first.trailingAnchor constraintEqualToAnchor:name.trailingAnchor],
+        [second.topAnchor constraintEqualToAnchor:first.bottomAnchor constant:7],
+        [second.leadingAnchor constraintEqualToAnchor:first.leadingAnchor],
+        [second.trailingAnchor constraintEqualToAnchor:first.trailingAnchor],
+        [third.topAnchor constraintEqualToAnchor:second.bottomAnchor constant:6],
+        [third.leadingAnchor constraintEqualToAnchor:second.leadingAnchor],
+        [third.trailingAnchor constraintEqualToAnchor:second.trailingAnchor],
+        [fourth.topAnchor constraintEqualToAnchor:third.bottomAnchor constant:6],
+        [fourth.leadingAnchor constraintEqualToAnchor:third.leadingAnchor constant:20],
+        [fourth.trailingAnchor constraintEqualToAnchor:third.trailingAnchor],
+        [pattern.topAnchor constraintEqualToAnchor:fourth.bottomAnchor constant:8],
+        [pattern.leadingAnchor constraintEqualToAnchor:name.leadingAnchor],
+        [pattern.trailingAnchor constraintEqualToAnchor:name.trailingAnchor],
+        [help.leadingAnchor constraintEqualToAnchor:pattern.trailingAnchor constant:4],
+        [help.centerYAnchor constraintEqualToAnchor:pattern.centerYAnchor],
+        [row.topAnchor constraintEqualToAnchor:pattern.bottomAnchor constant:3],
+        [row.leadingAnchor constraintEqualToAnchor:pattern.leadingAnchor],
+        [row.trailingAnchor constraintEqualToAnchor:help.trailingAnchor],
+        [row.heightAnchor constraintEqualToConstant:22],
+        [list.topAnchor constraintEqualToAnchor:root.topAnchor constant:18],
+        [list.leadingAnchor constraintEqualToAnchor:help.trailingAnchor constant:11],
+        [list.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-20],
+        [list.widthAnchor constraintGreaterThanOrEqualToConstant:220],
+        balance,
+        [ok.topAnchor constraintEqualToAnchor:list.bottomAnchor constant:11],
+        [ok.trailingAnchor constraintEqualToAnchor:list.trailingAnchor],
+        [ok.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-20],
+    ]];
+    /* (the views are in the window's content view itself, as a window controller makes them) */
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 625, 303)
+                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
+    window.contentView = root;
+    /* the picker is sized with the row it is put in; its menu hugs less than its place */
+    NSView *picker = plain(row.frame.size.width, row.frame.size.height);
+    picker.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    NSPopUpButton *names = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [names addItemsWithTitles:titles];
+    [names setContentHuggingPriority:249 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    NSButton *more = [NSButton buttonWithImage:[NSImage imageNamed:NSImageNameListViewTemplate] target:nil action:NULL];
+    more.bezelStyle = NSBezelStyleRegularSquare;
+    more.bordered = NO;
+    more.imagePosition = NSImageOnly;
+    for (NSView *view in @[ names, more ]) {
+        view.translatesAutoresizingMaskIntoConstraints = NO;
+        [picker addSubview:view];
+    }
+    [NSLayoutConstraint activateConstraints:@[
+        [names.leadingAnchor constraintEqualToAnchor:picker.leadingAnchor],
+        [names.centerYAnchor constraintEqualToAnchor:picker.centerYAnchor],
+        [names.heightAnchor constraintEqualToConstant:21],
+        [more.leadingAnchor constraintEqualToAnchor:names.trailingAnchor constant:8],
+        [more.trailingAnchor constraintEqualToAnchor:picker.trailingAnchor],
+        [more.centerYAnchor constraintEqualToAnchor:picker.centerYAnchor],
+        [more.heightAnchor constraintEqualToConstant:21],
+    ]];
+    [row addSubview:picker];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    CGFloat side = help.frame.size.height, formWidth = name.frame.size.width;
+    for (int i = 0; i < 3; i++) {
+        CGFloat width = i == 0 ? 625 : i == 1 ? 800 : 1000;
+        if (i > 0) {
+            [window setContentSize:NSMakeSize(width, 303)];
+            pump();
+        }
+        ASSERT_DOUBLE_EQ(name.frame.origin.x, 138, 1.0);
+        ASSERT_TRUE(name.frame.size.width >= 200 - 0.5);
+        ASSERT_DOUBLE_EQ(pattern.frame.size.width, name.frame.size.width, 1.0);
+        /* a circle: as wide as high, the same at every width */
+        ASSERT_DOUBLE_EQ(help.frame.size.width, side, 1.0);
+        ASSERT_DOUBLE_EQ(help.frame.size.height, side, 1.0);
+        ASSERT_DOUBLE_EQ(help.frame.origin.x, NSMaxX(pattern.frame) + 4, 1.0);
+        ASSERT_DOUBLE_EQ(row.frame.size.width, pattern.frame.size.width + 4 + side, 1.0);
+        ASSERT_DOUBLE_EQ(list.frame.origin.x, NSMaxX(help.frame) + 11, 1.0);
+        ASSERT_DOUBLE_EQ(NSMaxX(list.frame), root.frame.size.width - 20, 1.0);
+        /* the picker fills the row */
+        ASSERT_DOUBLE_EQ(picker.frame.size.width, row.frame.size.width, 1.0);
+        ASSERT_DOUBLE_EQ(NSMaxX(more.frame), picker.frame.size.width, 1.0);
+        ASSERT_DOUBLE_EQ(more.frame.origin.x - NSMaxX(names.frame), 8, 1.0);
+        if (fits) {
+            /* the form keeps its least width, the menu is as wide as its longest name */
+            ASSERT_DOUBLE_EQ(name.frame.size.width, 200, 1.0);
+            ASSERT_DOUBLE_EQ(name.frame.size.width, formWidth, 1.0);
+            ASSERT_TRUE(names.frame.size.width >= names.fittingSize.width - 1);
+        }
+    }
+    [window close];
+}
+
+/* The checkboxes which end with the fields and the help button after them hug harder than the pull to the middle, so
+   the form keeps its least width and the list takes all the room the window gets. (macOS 27: the field 200 wide at
+   every window width, the help button 24 x 24, the list 228 wide at 625 and 603 at 1000.) */
+static void test_form_beside_a_list_keeps_its_width(void) {
+    form_beside_a_list(@[ @"Short", @"A name" ], YES);
+}
+
+/* A menu wider than its row pushes the row and so the help button at its end: the button stays a circle, the fields
+   are made wider (macOS 27 makes the window 656 wide at once for the menu's 243 points, the field 239: its window
+   grows for any constraint above NSLayoutPriorityWindowSizeStayPut; ApeKitten's windows grow only for the least sizes
+   of the controls, so the menu is narrower until the window is made wider) */
+static void test_help_button_stays_round_when_its_row_is_pushed(void) {
+    form_beside_a_list(@[ @"A long name of a preset (12345)", @"Short" ], NO);
+}
+
 void run_view_layout_tests(void) {
     [NSApplication sharedApplication];
     RUN_TEST(test_frames_are_in_the_superviews_coordinates);
@@ -274,4 +452,7 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_split_view_is_flipped);
     RUN_TEST(test_scroll_view_content_size);
     RUN_TEST(test_custom_box_content);
+    RUN_TEST(test_round_buttons_hug_their_size);
+    RUN_TEST(test_form_beside_a_list_keeps_its_width);
+    RUN_TEST(test_help_button_stays_round_when_its_row_is_pushed);
 }

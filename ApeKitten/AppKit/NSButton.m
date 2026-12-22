@@ -18,6 +18,8 @@
     BOOL _isRadio;        /* a checkbox of the type NSButtonTypeRadio: exclusive with the radio buttons of its group */
     BOOL _radioGrouped;   /* it was put into the group of another radio button */
     BOOL _themeObserved;  /* a theme change builds the picture again */
+    BOOL _huggingSetH;    /* the program set the hugging priority: the bezel no longer changes it */
+    BOOL _huggingSetV;
     NSString *_title;
     NSImage *_image;
     NSControlStateValue _state;
@@ -41,9 +43,35 @@
     _crb_button_perform_click(_peer);
 }
 
+/* AppKit's default hugging (measured on macOS): a push button keeps its height (250 across, 750 down); a bordered help
+   or circular button keeps its size (750 both ways), so a constraint of low priority does not stretch the circle. A
+   priority the program set stays. */
+- (void)_applyDefaultHugging {
+    BOOL round = !_isCheckbox && _bordered &&
+                 (_bezelStyle == NSBezelStyleHelpButton || _bezelStyle == NSBezelStyleCircular);
+    if (!_huggingSetH) {
+        [super setContentHuggingPriority:round ? NSLayoutPriorityDefaultHigh : NSLayoutPriorityDefaultLow
+                          forOrientation:NSLayoutConstraintOrientationHorizontal];
+    }
+    if (!_huggingSetV) {
+        [super setContentHuggingPriority:(round || !_isCheckbox) ? NSLayoutPriorityDefaultHigh : NSLayoutPriorityDefaultLow
+                          forOrientation:NSLayoutConstraintOrientationVertical];
+    }
+}
+
+- (void)setContentHuggingPriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation {
+    if (orientation == NSLayoutConstraintOrientationHorizontal) {
+        _huggingSetH = YES;
+    } else {
+        _huggingSetV = YES;
+    }
+    [super setContentHuggingPriority:priority forOrientation:orientation];
+}
+
 /* The circular bezel is a round button (sized by the program's constraints) */
 - (void)setBezelStyle:(NSUInteger)bezelStyle {
     _bezelStyle = bezelStyle;
+    [self _applyDefaultHugging];
     if (!_peer) return;
     _crb_button_set_circular(_peer, bezelStyle == NSBezelStyleCircular || bezelStyle == NSBezelStyleHelpButton);
     if (bezelStyle == NSBezelStyleHelpButton) {
@@ -154,14 +182,14 @@
         _state = NSControlStateValueOff;
         _bordered = YES;
         /* AppKit's: a push button keeps its height */
-        [self setContentHuggingPriority:NSLayoutPriorityDefaultHigh
-                         forOrientation:NSLayoutConstraintOrientationVertical];
+        [self _applyDefaultHugging];
     }
     return self;
 }
 
 - (void)setBordered:(BOOL)bordered {
     _bordered = bordered;
+    [self _applyDefaultHugging];
     if (_peer && !_isCheckbox) {
         _crb_button_set_framed(_peer, bordered);
     }
@@ -185,9 +213,10 @@
     BOOL radio = (type == NSButtonTypeRadio);
     if ((type == NSButtonTypeSwitch || radio) && (!_isCheckbox || _isRadio != radio)) {
         _state = [self state]; /* what the old widget shows */
-        [self setContentHuggingPriority:NSLayoutPriorityDefaultLow
-                         forOrientation:NSLayoutConstraintOrientationVertical];
+        [super setContentHuggingPriority:NSLayoutPriorityDefaultLow
+                          forOrientation:NSLayoutConstraintOrientationVertical];
         _isCheckbox = YES;
+        [self _applyDefaultHugging];
         _isRadio = radio;
         _radioGrouped = NO;
         [self _replacePeer];
