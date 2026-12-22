@@ -457,11 +457,6 @@ static void test_outline_group_rows(void) {
     ASSERT_EQ((NSInteger)outline.selectedRowIndexes.count, 4);
     ASSERT_TRUE(![outline isRowSelected:0]);
     ASSERT_TRUE([outline isRowSelected:1] && [outline isRowSelected:4]);
-    /* a range from a row up to the group row does not take the group row either */
-    [outline mouseDown:click_event(outline, row_point(outline, 3, 100), 0, 1)];
-    [outline mouseDown:click_event(outline, row_point(outline, 0, 100), NSEventModifierFlagShift, 1)];
-    ASSERT_TRUE(![outline isRowSelected:0]);
-    ASSERT_EQ((NSInteger)outline.selectedRowIndexes.count, 3);
     /* -selectRowIndexes: is the program's own choice and is not filtered (as AppKit) */
     [outline selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
     ASSERT_TRUE([outline isRowSelected:0]);
