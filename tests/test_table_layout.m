@@ -462,8 +462,52 @@ static void test_views_added_later_hear_the_row_style(void) {
     [window close];
 }
 
+@interface MarkedRowView : NSTableRowView
+@end
+@implementation MarkedRowView
+@end
+
+/* A delegate which makes the row views of the even rows only */
+@interface SomeRowViewsOwner : LayoutOwner
+@end
+@implementation SomeRowViewsOwner
+- (NSTableRowView *)tableView:(NSTableView *)tableView rowViewForRow:(NSInteger)row {
+    return row % 2 == 0 ? [[MarkedRowView alloc] initWithFrame:NSZeroRect] : nil;
+}
+@end
+
+/* Where the delegate gives no row view (the table makes its own) or no cell view for some rows, every row still has
+   its own row view, and the cells are found by their column and row, as in AppKit */
+static void test_row_views_where_the_delegate_gives_none(void) {
+    SomeRowViewsOwner *owner = [[SomeRowViewsOwner alloc] init];
+    owner->rows = 5;
+    owner->make = ^NSView *(NSTableColumn *column, NSInteger row) {
+        if (row == 1 || (row == 3 && [column.identifier isEqual:@"0"])) return nil;
+        NSTableCellView *cell = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
+        cell.identifier = [NSString stringWithFormat:@"%@-%d", column.identifier, (int)row];
+        return cell;
+    };
+    NSTableView *table = table_of(owner, @[ @100, @100 ]);
+    NSWindow *window = show_table(table, 400, YES);
+    for (NSInteger row = 0; row < 5; row++) {
+        NSTableRowView *view = [table rowViewAtRow:row makeIfNecessary:NO];
+        ASSERT_TRUE(view != nil);
+        ASSERT_EQ([view isKindOfClass:[MarkedRowView class]], row % 2 == 0);
+        ASSERT_EQ([table rowForView:view], row);
+        ASSERT_DOUBLE_EQ([view convertRect:view.bounds toView:table].origin.y, [table rectOfRow:row].origin.y, 0.6);
+    }
+    ASSERT_TRUE([table viewAtColumn:0 row:1 makeIfNecessary:NO] == nil);
+    ASSERT_TRUE([table viewAtColumn:1 row:1 makeIfNecessary:NO] == nil);
+    ASSERT_TRUE([table viewAtColumn:0 row:3 makeIfNecessary:NO] == nil);
+    ASSERT_TRUE([[table viewAtColumn:1 row:3 makeIfNecessary:NO].identifier isEqual:@"1-3"]);
+    ASSERT_TRUE([[table viewAtColumn:0 row:4 makeIfNecessary:NO].identifier isEqual:@"0-4"]);
+    ASSERT_EQ([table columnForView:[table viewAtColumn:1 row:3 makeIfNecessary:NO]], 1);
+    [window close];
+}
+
 void run_table_layout_tests(void) {
     RUN_TEST(test_table_defaults);
+    RUN_TEST(test_row_views_where_the_delegate_gives_none);
     RUN_TEST(test_views_added_later_hear_the_row_style);
     RUN_TEST(test_cell_view_places_nothing);
     RUN_TEST(test_cell_view_autoresizing_masks);
