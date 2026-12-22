@@ -116,6 +116,7 @@
     HICON iconBig, iconSmall;        /* the window's own icons (WM_SETICON), NULL: the system's */
     BOOL modalBlocked, sheetBlocked; /* why it is disabled */
     BOOL layoutPosted, inLayout, layoutAgain;
+    BOOL painting, backReady; /* the back buffer: is being painted; shows the layout which goes to the screen now */
     int minWidth, minHeight;
     /* input */
     NSView *pressView; /* the view which got the mouse down which has not been released yet */

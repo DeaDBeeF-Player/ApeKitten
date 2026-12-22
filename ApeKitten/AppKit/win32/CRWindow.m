@@ -87,6 +87,8 @@ static void _cr_content_minimum(_CRWin32Window *w, int *width, int *height) {
 
 /* --- Layout and painting --- */
 
+static BOOL _cr_window_paint_back(_CRWin32Window *w);
+
 static void _cr_window_layout(_CRWin32Window *w) {
     if (!w->hwnd || w->inLayout) return;
     w->inLayout = YES;
@@ -119,10 +121,20 @@ static void _cr_window_layout(_CRWin32Window *w) {
         _cr_win32_view_layout(w->root);
     } while (w->layoutAgain && ++pass < 4);
     w->inLayout = NO;
+    /* While the pointer drags (the divider of a split view), the next motion is always waiting, and WM_PAINT comes only
+       when no input is: the child windows would move at once and leave their old pictures behind until the pointer
+       rests. So the window is painted here, the back buffer first: the time between the move of the children and the
+       pixels around them is then only that of a copy. */
+    BOOL now = w->pressActive && !w->painting && IsWindowVisible(w->hwnd);
+    if (now) w->backReady = _cr_window_paint_back(w);
     _cr_win32_view_sync_native(w->root, _cr_win32_window_scale(w), 0, 0, YES);
     HWND below = NULL;
     _cr_win32_view_stack_native(w->root, w->hwnd, &below);
     InvalidateRect(w->hwnd, NULL, FALSE);
+    if (!now) return;
+    if (w->backReady) _cr_win32_native_refresh(w, w->root);
+    RedrawWindow(w->hwnd, NULL, NULL, RDW_UPDATENOW | RDW_ALLCHILDREN);
+    w->backReady = NO;
 }
 
 void _cr_win32_window_schedule_layout(_CRWin32Window *w) {
@@ -140,12 +152,11 @@ void _cr_win32_window_layout_if_needed(_CRWin32Window *w) {
     _cr_window_layout(w);
 }
 
-static CGImageRef _cr_window_paint(_CRWin32Window *w) {
-    if (!w->hwnd) return NULL;
-    _cr_win32_window_layout_if_needed(w);
+/* Paints the views into the back buffer; the child windows are not touched */
+static BOOL _cr_window_paint_back(_CRWin32Window *w) {
     RECT client;
     GetClientRect(w->hwnd, &client);
-    if (client.right <= 0 || client.bottom <= 0) return NULL;
+    if (client.right <= 0 || client.bottom <= 0) return NO;
     if (!w->back || CGImageGetWidth(w->back) != (size_t)client.right ||
         CGImageGetHeight(w->back) != (size_t)client.bottom) {
         if (w->back) CGImageRelease(w->back);
@@ -154,7 +165,8 @@ static CGImageRef _cr_window_paint(_CRWin32Window *w) {
         w->back = back;
     }
     CGContextRef context = w->back ? _crb_image_context(w->back) : NULL;
-    if (!context) return NULL;
+    if (!context) return NO;
+    w->painting = YES;
     double scale = _cr_win32_window_scale(w);
     CGContextScaleCTM(context, scale, scale);
     CRThemeRGB background = _crb_theme()->windowBackground;
@@ -167,6 +179,15 @@ static CGImageRef _cr_window_paint(_CRWin32Window *w) {
         CGContextFillRect(context, CGRectMake(0, w->toolbar->height - 1, client.right / scale, 1));
     }
     CGContextRelease(context);
+    w->painting = NO;
+    return YES;
+}
+
+static CGImageRef _cr_window_paint(_CRWin32Window *w) {
+    if (!w->hwnd) return NULL;
+    if (w->backReady) return w->back;
+    _cr_win32_window_layout_if_needed(w);
+    if (!_cr_window_paint_back(w)) return NULL;
     _cr_win32_native_refresh(w, w->root);
     return w->back;
 }
@@ -374,7 +395,7 @@ static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
         }
         case WM_ERASEBKGND:
             /* a DC of another window: a native control paints its background with its parent's */
-            if (WindowFromDC((HDC)wparam) != hwnd) _cr_window_copy_back(w, (HDC)wparam);
+            if (w->backReady || WindowFromDC((HDC)wparam) != hwnd) _cr_window_copy_back(w, (HDC)wparam);
             return 1;
         case WM_PRINTCLIENT:
             _cr_window_copy_back(w, (HDC)wparam);
