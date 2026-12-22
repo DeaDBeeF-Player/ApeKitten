@@ -595,12 +595,26 @@ static void test_string_drawing(void) {
         ASSERT_TRUE(k.y1 - k.y0 > 6);
         CGContextRelease(c);
     }
+    /* as AppKit, without a paragraph style the text is wrapped, from the top of the rectangle, and cut off at its edges */
     CGContextRef c = white_context(100, 60);
     _CRGraphicsContextPush(c, 60, YES);
     [@"A line which is much too long for this" drawInRect:NSMakeRect(10, 10, 60, 24) withAttributes:attrs];
     _CRGraphicsContextPop();
     Ink k = ink(c, WHITE);
-    ASSERT_TRUE(k.x0 >= 10 && k.x1 < 70 && k.y0 >= 12 && k.y1 < 32); /* one line, centred, inside */
+    ASSERT_TRUE(k.x0 >= 10 && k.x1 < 70 && k.y0 >= 10 && k.y1 < 34);
+    ASSERT_TRUE(k.y1 - k.y0 > size.height); /* more than one line */
+    CGContextRelease(c);
+    /* a style which truncates the tail: one line, centred, inside */
+    NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
+    style.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSMutableDictionary *truncating = [attrs mutableCopy];
+    truncating[NSParagraphStyleAttributeName] = style;
+    c = white_context(100, 60);
+    _CRGraphicsContextPush(c, 60, YES);
+    [@"A line which is much too long for this" drawInRect:NSMakeRect(10, 10, 60, 24) withAttributes:truncating];
+    _CRGraphicsContextPop();
+    k = ink(c, WHITE);
+    ASSERT_TRUE(k.x0 >= 10 && k.x1 < 70 && k.y0 >= 12 && k.y1 < 32);
     CGContextRelease(c);
 }
 

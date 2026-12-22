@@ -822,6 +822,37 @@ static void test_textlayout_one_run_is_drawn_as_before(void) {
     ASSERT_EQ(differing, 0);
 }
 
+/* As AppKit: a string drawn in a rectangle without a paragraph style is wrapped at word boundaries (the default
+   paragraph style); one whose style truncates the tail stays on one line; one which fits is drawn as before */
+static void test_nsstring_in_a_rect_wraps_by_default(void) {
+    NSString *text = @"Wrapped words go on the next lines";
+    NSDictionary *plain = colour_attributes([NSColor redColor], NO);
+    TLView *wrapped = [[TLView alloc] initWithFrame:NSMakeRect(0, 0, 140, 120)];
+    wrapped.plain = text;
+    wrapped.attributes = plain;
+    wrapped.textRect = NSMakeRect(4, 4, 132, 112);
+    CRRender r = render_text(wrapped);
+    Spread lines = spread_of(r, is_red);
+    render_free(r);
+    ASSERT_TRUE(lines.count > 50);
+    ASSERT_TRUE(lines.maxY - lines.minY > 50); /* three lines or more of a 20 pt font */
+    ASSERT_TRUE(lines.maxX <= 4 + 132);
+
+    NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
+    style.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSMutableDictionary *truncating = [plain mutableCopy];
+    truncating[NSParagraphStyleAttributeName] = style;
+    TLView *one = [[TLView alloc] initWithFrame:NSMakeRect(0, 0, 140, 120)];
+    one.plain = text;
+    one.attributes = truncating;
+    one.textRect = NSMakeRect(4, 4, 132, 112);
+    r = render_text(one);
+    Spread line = spread_of(r, is_red);
+    render_free(r);
+    ASSERT_TRUE(line.count > 50);
+    ASSERT_TRUE(line.maxY - line.minY < 30);
+}
+
 static void test_textlayout_sizes(void) {
     NSAttributedString *both = red_and_blue();
     NSSize size = [both size];
@@ -983,6 +1014,7 @@ void run_textlayout_tests(void) {
     RUN_TEST(test_textlayout_draw_right_aligned_runs);
     RUN_TEST(test_textlayout_nsstring_draws_an_underline);
     RUN_TEST(test_textlayout_one_run_is_drawn_as_before);
+    RUN_TEST(test_nsstring_in_a_rect_wraps_by_default);
     RUN_TEST(test_textlayout_sizes);
     RUN_TEST(test_picture_of_tinted_cells);
 }

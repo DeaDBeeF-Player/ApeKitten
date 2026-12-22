@@ -190,6 +190,9 @@ static void _cr_paint_layer(CALayer *layer, CGContextRef cg, CGRect rect, int de
             id fg = tl.foregroundColor ? (__bridge id)tl.foregroundColor : nil;
             if ([fg isKindOfClass:[NSColor class]]) attrs[NSForegroundColorAttributeName] = fg;
             NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
+            /* (as a text layer which is not wrapped and has no truncation mode: one line, cut off at the edge; this
+               keeps the line in one piece, which wrapping, the default of a string drawn in a rectangle, would not) */
+            ps.lineBreakMode = NSLineBreakByClipping;
             if ([tl.alignmentMode isEqualToString:kCAAlignmentCenter]) ps.alignment = NSTextAlignmentCenter;
             else if ([tl.alignmentMode isEqualToString:kCAAlignmentRight]) ps.alignment = NSTextAlignmentRight;
             attrs[NSParagraphStyleAttributeName] = ps;

@@ -63,9 +63,24 @@ static void _cr_plain_draw_at_point(NSString *self, NSPoint point, NSDictionary 
     _crb_text_release(layout);
 }
 
+static void _cr_layout_draw_in_rect(NSAttributedString *self, NSRect rect);
+
+/* How text which is too wide for a rectangle goes in it: as AppKit, by the paragraph style, whose default wraps at word
+   boundaries */
+static NSUInteger _cr_attributes_rect_mode(NSDictionary *attrs) {
+    NSParagraphStyle *ps = attrs ? [attrs objectForKey:NSParagraphStyleAttributeName] : nil;
+    return ps ? ps.lineBreakMode : NSLineBreakByWordWrapping;
+}
+
 static void _cr_plain_draw_in_rect(NSString *self, NSRect rect, NSDictionary *attrs) {
     CGContextRef cg = [NSGraphicsContext currentContext].CGContext;
     if (!cg) return;
+    /* the backend truncates the end of what is too wide; text which is wrapped, clipped or truncated elsewhere is laid
+       out line by line (only when it does not fit: the text of one line looks the same either way) */
+    if (_cr_attributes_rect_mode(attrs) != NSLineBreakByTruncatingTail && _cr_plain_size(self, attrs).width > rect.size.width) {
+        _cr_layout_draw_in_rect([[NSAttributedString alloc] initWithString:self attributes:attrs], rect);
+        return;
+    }
 
     CRTextLayoutRef layout = _cr_create_text(cg, self, attrs, rect.size.width);
     CGFloat height = _crb_text_size(layout).height;
@@ -122,10 +137,10 @@ static _CRTextLayout *_cr_make_layout(NSAttributedString *self, CGFloat width, N
     return [[_CRTextLayout alloc] initWithAttributedString:self width:width lineBreakMode:mode maxLines:0];
 }
 
-/* A rectangle shows one line, truncated, unless the paragraph style says otherwise: as the text of one run is drawn */
+/* As AppKit, the paragraph style says how the text goes in a rectangle; without one it is wrapped at word boundaries */
 static NSUInteger _cr_rect_mode(NSAttributedString *self) {
     NSParagraphStyle *ps = _cr_first_paragraph_style(self);
-    return ps ? ps.lineBreakMode : NSLineBreakByTruncatingTail;
+    return ps ? ps.lineBreakMode : NSLineBreakByWordWrapping;
 }
 
 static void _cr_layout_draw_at_point(NSAttributedString *self, NSPoint point) {
