@@ -1189,11 +1189,15 @@ static inline void _cr_gtk_edit_delete_selection(GtkWidget *target) {
     }
 }
 
-/* Undo and redo: GTK 4's text widgets keep an undo history; GTK 3's do not (the program has no such actions then) */
+/* GTK 4's entries keep an undo history of their own, GTK 3's do not: a field's changes are undone with its window's
+   undo manager instead (NSTextField.m), so the entry's own is turned off */
+static inline void _cr_gtk_entry_disable_own_undo(GtkWidget *entry) {
 #if CR_GTK == 4
-static inline void _cr_gtk_edit_undo(GtkWidget *target) { gtk_widget_activate_action(target, "text.undo", NULL); }
-static inline void _cr_gtk_edit_redo(GtkWidget *target) { gtk_widget_activate_action(target, "text.redo", NULL); }
+    if (entry && GTK_IS_EDITABLE(entry)) gtk_editable_set_enable_undo(GTK_EDITABLE(entry), FALSE);
+#else
+    (void)entry;
 #endif
+}
 
 /* --- Drawing areas --- */
 

@@ -651,6 +651,19 @@ static void test_text_undo(void) {
     ASSERT_TRUE([view validateMenuItem:redo]);
     [view performSelector:@selector(redo:) withObject:nil];
     ASSERT_STR_EQ(view.string.UTF8String, "abc");
+    /* the keys: Control+Z undoes, Control+Shift+Z and Control+Y redo (AppKit's Command+Z, Command+Shift+Z) */
+    GtkWidget *win = [window _gtkWindowWidget];
+    ASSERT_TRUE(_cr_gtk_test_window_key(win, GDK_KEY_z, 52, GDK_CONTROL_MASK));
+    pump();
+    ASSERT_STR_EQ(view.string.UTF8String, "a");
+    ASSERT_TRUE(_cr_gtk_test_window_key(win, GDK_KEY_Z, 52, GDK_CONTROL_MASK | GDK_SHIFT_MASK));
+    pump();
+    ASSERT_STR_EQ(view.string.UTF8String, "abc");
+    ASSERT_TRUE(_cr_gtk_test_window_key(win, GDK_KEY_z, 52, GDK_CONTROL_MASK));
+    pump();
+    ASSERT_TRUE(_cr_gtk_test_window_key(win, GDK_KEY_y, 29, GDK_CONTROL_MASK));
+    pump();
+    ASSERT_STR_EQ(view.string.UTF8String, "abc");
     [window close];
 #endif
 }

@@ -458,8 +458,16 @@ static void _cr_paint_text(_CRWin32Control *peer, CGContextRef c, NSString *stri
 
 - (BOOL)nativeMessage:(UINT)message wparam:(WPARAM)wparam lparam:(LPARAM)lparam result:(LRESULT *)result {
     *result = 0;
-    /* what an EDIT of one line has no use for: it would beep */
-    if (message == WM_CHAR && (wparam == '\r' || wparam == '\n' || wparam == 0x1b || wparam == '\t' || wparam == 1)) {
+    /* what an EDIT of one line has no use for: it would beep. Control+Z (and Y) are the window's undo and redo, not
+       the EDIT's own undo of its last change (NSTextField.m) */
+    if (message == WM_CHAR && (wparam == '\r' || wparam == '\n' || wparam == 0x1b || wparam == '\t' || wparam == 1 ||
+                               wparam == 0x1a || wparam == 0x19)) {
+        return YES;
+    }
+    /* (the EDIT's context menu: Undo) */
+    if ((message == WM_UNDO || message == EM_UNDO) && [self field]) {
+        [NSApp sendAction:@selector(undo:) to:nil from:[self field]];
+        *result = TRUE;
         return YES;
     }
     if (message == WM_TIMER && wparam == CR_SEARCH_TIMER) {
@@ -985,6 +993,14 @@ void _crb_field_clear_selection(CRViewPeer peer) {
     if (e && e->edit) SendMessageW(e->edit, EM_SETSEL, (WPARAM)-1, 0); /* (-1: no selection, the caret stays) */
 }
 
+/* (an EDIT counts UTF-16 units, as the range does) */
+void _crb_field_set_selection(CRViewPeer peer, NSRange range) {
+    _CRWin32Entry *e = _cr_entry(peer);
+    if (!e || !e->edit) return;
+    SendMessageW(e->edit, EM_SETSEL, (WPARAM)range.location, (LPARAM)NSMaxRange(range));
+    SendMessageW(e->edit, EM_SCROLLCARET, 0, 0);
+}
+
 void _crb_field_set_look(CRViewPeer peer, BOOL plain, BOOL inert, BOOL idleCell) {
     _CRWin32Entry *e = _cr_entry(peer);
     if (!e) return;
@@ -1017,8 +1033,7 @@ BOOL _crb_edit_validate(CRViewPeer peer, SEL action) {
     if (strcmp(name, "copy:") == 0) return from != to;
     if (strcmp(name, "paste:") == 0) return editable && IsClipboardFormatAvailable(CF_UNICODETEXT);
     if (strcmp(name, "selectAll:") == 0) return GetWindowTextLengthW(e->hwnd) > 0;
-    if (strcmp(name, "undo:") == 0) return editable && SendMessageW(e->edit, EM_CANUNDO, 0, 0) != 0;
-    return NO; /* an EDIT has no redo */
+    return NO; /* (undo and redo: a field's changes are undone with its window's undo manager, NSTextField.m) */
 }
 
 void _crb_edit_perform(CRViewPeer peer, SEL action) {
@@ -1034,14 +1049,6 @@ void _crb_edit_perform(CRViewPeer peer, SEL action) {
     else if (strcmp(name, "paste:") == 0) SendMessageW(e->edit, WM_PASTE, 0, 0);
     else if (strcmp(name, "selectAll:") == 0) SendMessageW(e->edit, EM_SETSEL, 0, -1);
     else if (strcmp(name, "delete:") == 0) SendMessageW(e->edit, WM_CLEAR, 0, 0);
-    else if (strcmp(name, "undo:") == 0) SendMessageW(e->edit, EM_UNDO, 0, 0);
 }
-
-@implementation NSTextField (CRUndo)
-- (void)undo:(id)sender {
-    (void)sender;
-    _crb_edit_perform(_peer, @selector(undo:));
-}
-@end
 
 #endif /* _WIN32 */

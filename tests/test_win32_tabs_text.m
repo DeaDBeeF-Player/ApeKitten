@@ -534,6 +534,41 @@ static void test_plain_key_items_stay_out_of_text_inputs(void) {
     [window close];
 }
 
+/* Control+Z undoes the typing of a text view, Control+Shift+Z and Control+Y redo it, as AppKit's Command+Z and
+   Command+Shift+Z do */
+static void test_text_undo_and_redo_keys(void) {
+    NSWindow *window = new_window(300, 200);
+    NSScrollView *scroll = [NSTextView scrollableTextView];
+    scroll.frame = NSMakeRect(0, 0, 300, 200);
+    NSTextView *view = scroll.documentView;
+    view.allowsUndo = YES;
+    [window.contentView addSubview:scroll];
+    [window makeKeyAndOrderFront:nil];
+    view.string = @"a";
+    ASSERT_TRUE([window makeFirstResponder:view]);
+    view.selectedRange = NSMakeRange(1, 0);
+    pump();
+    HWND hwnd = hwnd_of(view);
+    PostMessageW(hwnd, WM_CHAR, 'b', 0);
+    pump();
+    ASSERT_STR_EQ(view.string.UTF8String, "ab");
+    hold_key(VK_CONTROL);
+    key(hwnd, 'Z');
+    ASSERT_STR_EQ(view.string.UTF8String, "a");
+    BYTE state[256] = { 0 };
+    state[VK_CONTROL] = state[VK_SHIFT] = 0x80;
+    SetKeyboardState(state);
+    key(hwnd, 'Z');
+    ASSERT_STR_EQ(view.string.UTF8String, "ab");
+    hold_key(VK_CONTROL);
+    key(hwnd, 'Z');
+    ASSERT_STR_EQ(view.string.UTF8String, "a");
+    key(hwnd, 'Y');
+    ASSERT_STR_EQ(view.string.UTF8String, "ab");
+    hold_key(0);
+    [window close];
+}
+
 static void test_text_find(void) {
     NSWindow *window = new_window(300, 200);
     NSScrollView *scroll = [NSTextView scrollableTextView];
@@ -616,6 +651,7 @@ void run_win32_tabs_text_tests(void) {
     RUN_TEST(test_text_scrolls_as_a_log);
     RUN_TEST(test_text_typing_and_menu);
     RUN_TEST(test_plain_key_items_stay_out_of_text_inputs);
+    RUN_TEST(test_text_undo_and_redo_keys);
     RUN_TEST(test_text_find);
     RUN_TEST(test_text_in_tab_page);
 }

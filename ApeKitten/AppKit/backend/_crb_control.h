@@ -130,6 +130,8 @@ extern void _crb_field_set_text_color(CRViewPeer peer, NSColor *_Nullable color)
 
 /* The text of the entry has no selection (the caret stays): a cell which is not edited any more shows no selected text */
 extern void _crb_field_clear_selection(CRViewPeer peer);
+/* Selects a range of the entry's text (UTF-16 units; length 0: the caret there), which is scrolled into view */
+extern void _crb_field_set_selection(CRViewPeer peer, NSRange range);
 
 /* --- The Edit menu's cut:, copy:, paste:, selectAll:, delete:, undo: and redo: on the text of a field or a text
    view --- */

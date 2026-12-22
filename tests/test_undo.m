@@ -12,12 +12,16 @@
  */
 #import <Cocoa/Cocoa.h>
 #ifdef _WIN32
+#import "../ApeKitten/AppKit/win32/_cr_win32_control.h"
 extern void _CRDispatchBridgeInstall(void);
 extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 #else
 #import "gtk_test_helpers.h"
+#include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
 #endif
 #import "test_harness.h"
+
+extern id _CRTargetForAction(SEL action, NSView *contextView);
 
 /* The application's start connects the main queue to the main loop; a pass is what runs when the code which is running
    has returned to the loop */
@@ -417,6 +421,7 @@ static void test_undo_responder_chain_leads_to_the_window(void) {
 @interface NSObject (UndoTestValidation)
 - (BOOL)validateMenuItem:(NSMenuItem *)menuItem;
 - (void)undo:(id)sender;
+- (void)redo:(id)sender;
 @end
 
 static void test_undo_edit_menu_items_say_what_they_do(void) {
@@ -443,6 +448,186 @@ static void test_undo_edit_menu_items_say_what_they_do(void) {
     ASSERT_STR_EQ(redo.title.UTF8String, "Redo Move");
 }
 
+/* --- The text of a field ---
+   As AppKit's field editor: the user's changes are steps of the window's undo manager, named "Typing"; characters
+   typed one after the other are one step; the Edit menu's undo: and redo: (and Control+Z, Control+Shift+Z, Control+Y)
+   go there through the responder chain of the field; an undo selects what it brought back and is told to the delegate
+   as a change; a new change ends what could be redone; the end of the edit and the program's text end it all. */
+
+@interface UndoFieldDelegate : NSObject <NSTextFieldDelegate>
+@property (nonatomic, assign) int changes;
+@end
+
+@implementation UndoFieldDelegate
+- (void)controlTextDidChange:(NSNotification *)note {
+    (void)note;
+    _changes++;
+}
+@end
+
+static NSTextField *edited_field(NSWindow **outWindow, NSString *text) {
+    [NSApplication sharedApplication];
+    start_app();
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 100)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
+    NSTextField *field = [NSTextField textFieldWithString:text];
+    field.frame = NSMakeRect(10, 40, 200, 24);
+    [window.contentView addSubview:field];
+    [window makeKeyAndOrderFront:nil];
+    pass();
+    [window makeFirstResponder:field];
+    pass();
+    *outWindow = window;
+    return field;
+}
+
+/* The user puts `text` in the place of `range` of the field's text (typing, pasting) */
+static void user_replaces(NSTextField *field, NSRange range, NSString *text) {
+#ifdef _WIN32
+    HWND edit = _cr_win32_view([field _peer])->hwnd;
+    WCHAR wide[64] = { 0 };
+    [text getCharacters:(unichar *)wide range:NSMakeRange(0, MIN(text.length, 63))];
+    SendMessageW(edit, EM_SETSEL, (WPARAM)range.location, (LPARAM)NSMaxRange(range));
+    SendMessageW(edit, EM_REPLACESEL, TRUE, (LPARAM)wide);
+#else
+    GtkEditable *editable = GTK_EDITABLE(_cr_gtk_edit_target([field _gtkWidget]));
+    if (range.length) gtk_editable_delete_text(editable, (int)range.location, (int)NSMaxRange(range));
+    int position = (int)range.location;
+    gtk_editable_insert_text(editable, text.UTF8String, -1, &position);
+#endif
+}
+
+static NSRange field_selection(NSTextField *field) {
+#ifdef _WIN32
+    DWORD from = 0, to = 0;
+    SendMessageW(_cr_win32_view([field _peer])->hwnd, EM_GETSEL, (WPARAM)&from, (LPARAM)&to);
+    return NSMakeRange(from, to - from);
+#else
+    GtkEditable *editable = GTK_EDITABLE(_cr_gtk_edit_target([field _gtkWidget]));
+    int start = 0, end = 0;
+    if (!gtk_editable_get_selection_bounds(editable, &start, &end)) start = end = gtk_editable_get_position(editable);
+    return NSMakeRange((NSUInteger)start, (NSUInteger)(end - start));
+#endif
+}
+
+/* Control+Z (redo: Control+Shift+Z, or Control+Y when `y`) pressed while the field has the keyboard */
+static void press_undo_key(NSWindow *window, NSTextField *field, BOOL redo, BOOL y) {
+#ifdef _WIN32
+    (void)window;
+    BYTE state[256] = { 0 };
+    state[VK_CONTROL] = 0x80;
+    if (redo && !y) state[VK_SHIFT] = 0x80;
+    SetKeyboardState(state);
+    HWND edit = _cr_win32_view([field _peer])->hwnd;
+    WPARAM key = y ? 'Y' : 'Z';
+    LPARAM lparam = 1 | ((LPARAM)MapVirtualKeyW((UINT)key, MAPVK_VK_TO_VSC) << 16);
+    PostMessageW(edit, WM_KEYDOWN, key, lparam);
+    PostMessageW(edit, WM_KEYUP, key, lparam | (LPARAM)0xC0000000);
+    pass();
+    memset(state, 0, sizeof(state));
+    SetKeyboardState(state);
+#else
+    (void)field;
+    guint keyval = y ? GDK_KEY_y : (redo ? GDK_KEY_Z : GDK_KEY_z);
+    ASSERT_TRUE(_cr_gtk_test_window_key([window _gtkWindowWidget], keyval, y ? 29 : 52,
+                                        GDK_CONTROL_MASK | (redo && !y ? GDK_SHIFT_MASK : 0)));
+    pass();
+#endif
+}
+
+static void test_undo_typing_in_a_field(void) {
+    NSWindow *window = nil;
+    NSTextField *field = edited_field(&window, @"hello");
+    UndoFieldDelegate *delegate = [[UndoFieldDelegate alloc] init];
+    field.delegate = delegate;
+    NSUndoManager *um = window.undoManager;
+    ASSERT_TRUE(!um.canUndo);
+    ASSERT_TRUE(_CRTargetForAction(@selector(undo:), field) == window);
+    ASSERT_TRUE(_CRTargetForAction(@selector(redo:), field) == window);
+
+    /* typed one after the other: one step */
+    user_replaces(field, NSMakeRange(5, 0), @" ");
+    pass();
+    user_replaces(field, NSMakeRange(6, 0), @"w");
+    pass();
+    user_replaces(field, NSMakeRange(7, 0), @"o");
+    pass();
+    ASSERT_STR_EQ(field.stringValue.UTF8String, "hello wo");
+    ASSERT_TRUE(um.canUndo);
+    ASSERT_STR_EQ(um.undoActionName.UTF8String, "Typing");
+    /* a paste over a selection: a step of its own */
+    user_replaces(field, NSMakeRange(0, 5), @"HELLO");
+    pass();
+    ASSERT_STR_EQ(field.stringValue.UTF8String, "HELLO wo");
+
+    int changes = delegate.changes;
+    [(id)window undo:nil];
+    ASSERT_STR_EQ(field.stringValue.UTF8String, "hello wo");
+    ASSERT_EQ(delegate.changes, changes + 1);
+    NSRange selected = field_selection(field); /* what came back */
+    ASSERT_EQ(selected.location, 0);
+    ASSERT_EQ(selected.length, 5);
+    [(id)window undo:nil];
+    ASSERT_STR_EQ(field.stringValue.UTF8String, "hello");
+    selected = field_selection(field);
+    ASSERT_EQ(selected.location, 5);
+    ASSERT_EQ(selected.length, 0);
+    ASSERT_TRUE(!um.canUndo);
+    ASSERT_TRUE(um.canRedo);
+    ASSERT_STR_EQ(um.redoActionName.UTF8String, "Typing");
+
+    [(id)window redo:nil];
+    ASSERT_STR_EQ(field.stringValue.UTF8String, "hello wo");
+    [(id)window redo:nil];
+    ASSERT_STR_EQ(field.stringValue.UTF8String, "HELLO wo");
+    ASSERT_TRUE(!um.canRedo);
+    [(id)window undo:nil];
+    ASSERT_STR_EQ(field.stringValue.UTF8String, "hello wo");
+
+    /* a new change ends what could be redone; the program's text ends all of it */
+    user_replaces(field, NSMakeRange(8, 0), @"r");
+    pass();
+    ASSERT_TRUE(!um.canRedo);
+    ASSERT_TRUE(um.canUndo);
+    field.stringValue = @"set";
+    ASSERT_TRUE(!um.canUndo && !um.canRedo);
+
+    /* the end of the edit ends it too (as AppKit's field editor does) */
+    user_replaces(field, NSMakeRange(3, 0), @"s");
+    pass();
+    ASSERT_TRUE(um.canUndo);
+    [window makeFirstResponder:nil];
+    pass();
+    ASSERT_TRUE(!um.canUndo);
+    field.delegate = nil;
+    [window close];
+    pass();
+}
+
+static void test_undo_keys_in_a_field(void) {
+    NSWindow *window = nil;
+    NSTextField *field = edited_field(&window, @"abc");
+    user_replaces(field, NSMakeRange(3, 0), @"d");
+    pass();
+    ASSERT_STR_EQ(field.stringValue.UTF8String, "abcd");
+    press_undo_key(window, field, NO, NO);
+    ASSERT_STR_EQ(field.stringValue.UTF8String, "abc");
+    press_undo_key(window, field, YES, NO);
+    ASSERT_STR_EQ(field.stringValue.UTF8String, "abcd");
+    press_undo_key(window, field, NO, NO);
+    ASSERT_STR_EQ(field.stringValue.UTF8String, "abc");
+    press_undo_key(window, field, YES, YES);
+    ASSERT_STR_EQ(field.stringValue.UTF8String, "abcd");
+    /* nothing left to redo: the key does nothing else (the field's own undo does not run either) */
+    press_undo_key(window, field, YES, YES);
+    ASSERT_STR_EQ(field.stringValue.UTF8String, "abcd");
+    [window close];
+    pass();
+}
+
 void run_undo_tests(void) {
     RUN_TEST(test_undo_registrations_of_one_pass_are_one_step);
     RUN_TEST(test_undo_redo_runs_a_group_as_one_step);
@@ -463,4 +648,6 @@ void run_undo_tests(void) {
     RUN_TEST(test_undo_window_made_before_the_delegate_keeps_its_manager);
     RUN_TEST(test_undo_responder_chain_leads_to_the_window);
     RUN_TEST(test_undo_edit_menu_items_say_what_they_do);
+    RUN_TEST(test_undo_typing_in_a_field);
+    RUN_TEST(test_undo_keys_in_a_field);
 }

@@ -402,6 +402,7 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     _endChecked = NO;
     _pendingMovement = 0;
     _focusText = [self stringValue];
+    [self _forgetTyping]; /* as AppKit's field editor: what was typed is not undone after the edit */
     [self _postTextNotification:NSControlTextDidEndEditingNotification
                        userInfo:@{ NSTextMovementUserInfoKey : @(movement) }
                delegateSelector:@selector(controlTextDidEndEditing:)];
@@ -501,6 +502,7 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
 }
 
 - (void)dealloc {
+    if (_typingTarget) [_typingUndoManager removeAllActionsWithTarget:_typingTarget];
     if (_themeObserved) [[NSNotificationCenter defaultCenter] removeObserver:self];
     if (_peer && !_drawn) {
         _crb_field_release(_peer, (__bridge void *)self);
@@ -793,6 +795,7 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
         _settingText = YES;
         BOOL changed = _crb_field_set_text(_peer, NO, text);
         _settingText = wasSetting;
+        if (changed) [self _forgetTyping]; /* (the program's text ends what the user could undo) */
         _focusText = [NSString stringWithUTF8String:[text UTF8String]]; /* what Escape puts back (no focus event may
                                                                           have come) */
         _lastText = _focusText;
@@ -842,10 +845,93 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
         [self _postTextNotification:NSControlTextDidBeginEditingNotification
                    delegateSelector:@selector(controlTextDidBeginEditing:)];
     }
-    _lastText = [self stringValue];
+    NSString *now = [self stringValue];
+    if (!_applyingUndo) [self _registerTypingFrom:_lastText ?: _focusText ?: @"" to:now];
+    _lastText = now;
     [self _postTextNotification:NSControlTextDidChangeNotification
                delegateSelector:@selector(controlTextDidChange:)];
     return YES;
+}
+
+/* --- Undo ---
+   As AppKit's field editor does, the user's changes of the text are registered with the undo manager of the field
+   (its window's, or the one its delegate gives): Edit > Undo and Redo (and their keys) undo and redo them, named
+   "Typing". Characters typed one after the other, and deleted one after the other, are one step; so are the changes
+   of one pass of the run loop (a paste over a selection). The steps go away when the edit ends or the program sets
+   the text. An undo puts the text back, selects what it brought back, and is told as a change of the user. */
+
+/* Where two texts differ: the length of what they have in common at the start and at the end (in UTF-16 units, not
+   splitting a surrogate pair) */
+static void _cr_text_difference(NSString *a, NSString *b, NSUInteger *prefix, NSUInteger *suffix) {
+    NSUInteger la = a.length, lb = b.length, p = 0, s = 0;
+    while (p < la && p < lb && [a characterAtIndex:p] == [b characterAtIndex:p]) p++;
+    if (p > 0 && (p < la || p < lb) && ([a characterAtIndex:p - 1] & 0xFC00) == 0xD800) p--;
+    while (s < la - p && s < lb - p && [a characterAtIndex:la - 1 - s] == [b characterAtIndex:lb - 1 - s]) s++;
+    if (s > 0 && (s < la - p || s < lb - p) && ([a characterAtIndex:la - s] & 0xFC00) == 0xDC00) s--;
+    *prefix = p;
+    *suffix = s;
+}
+
+- (void)_forgetTyping {
+    if (_typingTarget) [_typingUndoManager removeAllActionsWithTarget:_typingTarget];
+    _typingUndoManager = nil;
+    _typingEnd = NSNotFound;
+    _typingPass = NO;
+}
+
+- (void)_registerTypingFrom:(NSString *)before to:(NSString *)now {
+    if (_isLabel || !_editable || [before isEqualToString:now]) return;
+    NSUndoManager *um = self.undoManager;
+    if (!um || !um.isUndoRegistrationEnabled) return;
+    NSUInteger prefix, suffix;
+    _cr_text_difference(before, now, &prefix, &suffix);
+    NSUInteger removed = before.length - prefix - suffix, inserted = now.length - prefix - suffix;
+    BOOL typed = removed == 0 && inserted >= 1 && inserted <= 2, deleted = inserted == 0 && removed >= 1 && removed <= 2;
+    BOOL same = um == _typingUndoManager && _typingTarget;
+    BOOL goesOn = same && (_typingPass || (_typingEnd != NSNotFound &&
+                                           ((typed && prefix == _typingEnd) || (deleted && prefix + removed == _typingEnd))));
+    /* a character typed (also over a selection) or one deleted starts typing or goes on with it */
+    _typingEnd = (inserted >= 1 && inserted <= 2) ? prefix + inserted : deleted ? prefix : NSNotFound;
+    if (goesOn) return;
+    if (!_typingTarget) _typingTarget = [[NSObject alloc] init];
+    if (_typingUndoManager && _typingUndoManager != um) [_typingUndoManager removeAllActionsWithTarget:_typingTarget];
+    _typingUndoManager = um;
+    __weak NSTextField *weakSelf = self;
+    [um registerUndoWithTarget:_typingTarget handler:^(id target) {
+        (void)target;
+        [weakSelf _undoTypingTo:before];
+    }];
+    [um setActionName:@"Typing"];
+    _typingPass = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSTextField *field = weakSelf;
+        if (field) field->_typingPass = NO;
+    });
+}
+
+/* The text is put back (registering the opposite step) */
+- (void)_undoTypingTo:(NSString *)text {
+    if (!_peer || _isLabel) return;
+    NSString *now = [self stringValue];
+    NSUndoManager *um = _typingUndoManager ?: self.undoManager;
+    __weak NSTextField *weakSelf = self;
+    [um registerUndoWithTarget:_typingTarget handler:^(id target) {
+        (void)target;
+        [weakSelf _undoTypingTo:now];
+    }];
+    _typingEnd = NSNotFound;
+    _typingPass = NO;
+    NSUInteger prefix, suffix;
+    _cr_text_difference(now, text, &prefix, &suffix);
+    BOOL wasSetting = _settingText;
+    _settingText = YES;
+    _crb_field_set_text(_peer, NO, text);
+    _settingText = wasSetting;
+    _crb_field_set_selection(_peer, NSMakeRange(prefix, text.length - prefix - suffix));
+    /* (a search field has heard of the change from its peer already, and searches) */
+    _applyingUndo = YES;
+    [self _textChangedByUser];
+    _applyingUndo = NO;
 }
 
 /* Escape in a field which is not a cell, after the window offered cancelOperation: to the delegate. Measured on macOS:

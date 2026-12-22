@@ -65,6 +65,13 @@
     BOOL _valueSent;        /* a cell of a table without views gave its value to the data source in this edit */
     id _cellObject;        /* the value which a cell with a formatter stands for (-_setCellObjectValue:) */
     NSInteger _pendingMovement; /* what moves the user on when the edit ends (NSTextMovement), 0: nothing in particular */
+    /* The user's changes of the text are undone with the undo manager of the field (its window's), as the field
+       editor's are in AppKit (NSTextField.m, "Undo") */
+    id _typingTarget;                        /* the target of the field's registrations (made when first needed) */
+    __weak NSUndoManager *_typingUndoManager; /* where they are */
+    NSUInteger _typingEnd;                   /* where typing goes on in the step being built, NSNotFound: no typing */
+    BOOL _typingPass;                        /* a change of this pass of the run loop is registered already */
+    BOOL _applyingUndo;                      /* the text is changed by an undo or redo */
 }
 /* Escape in a field which is not a cell: the delegate's cancelOperation:/cancel: commands (a search field also puts its old
    text back). NO when nothing used the key up, then Escape goes on up the responder chain. */

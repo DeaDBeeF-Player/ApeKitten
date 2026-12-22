@@ -192,6 +192,7 @@ static void _cr_entry_connect_focus(GtkWidget *entry, void *field) {
 
 CRViewPeer _crb_field_create(void *field) {
     GtkWidget *entry = gtk_entry_new();
+    _cr_gtk_entry_disable_own_undo(entry);
     g_signal_connect(entry, "changed", G_CALLBACK(_cr_entry_changed_cb), field);
     g_signal_connect(entry, "activate", G_CALLBACK(_cr_entry_command_cb), field);
     g_signal_connect(entry, "activate", G_CALLBACK(_cr_entry_end_editing_cb), field);
@@ -225,6 +226,7 @@ static void _cr_search_activate_cb(GtkSearchEntry *entry, gpointer user_data) {
 
 CRViewPeer _crb_search_field_create(void *field) {
     GtkWidget *entry = gtk_search_entry_new();
+    _cr_gtk_entry_disable_own_undo(entry);
     g_signal_connect(entry, "changed", G_CALLBACK(_cr_search_changed_cb), field);
     g_signal_connect(entry, "search-changed", G_CALLBACK(_cr_search_delayed_cb), field);
     g_signal_connect(entry, "activate", G_CALLBACK(_cr_search_activate_cb), field);
@@ -439,6 +441,17 @@ void _crb_field_clear_selection(CRViewPeer peer) {
     gtk_editable_select_region(GTK_EDITABLE(peer), position, position);
 }
 
+/* (GTK counts characters, the range UTF-16 units) */
+void _crb_field_set_selection(CRViewPeer peer, NSRange range) {
+    if (!peer || !GTK_IS_EDITABLE(peer)) return;
+    const char *text = _cr_gtk_editable_get_text(peer);
+    NSString *string = text ? [NSString stringWithUTF8String:text] : @"";
+    NSUInteger start = MIN(range.location, string.length), end = MIN(NSMaxRange(range), string.length);
+    int from = (int)g_utf8_strlen([[string substringToIndex:start] UTF8String], -1);
+    int to = (int)g_utf8_strlen([[string substringToIndex:end] UTF8String], -1);
+    gtk_editable_select_region(GTK_EDITABLE(peer), from, to);
+}
+
 /* Return belongs to the view (the field of a cell of a table, the table): the window's default button does not get it */
 void _crb_view_set_keeps_return(CRViewPeer peer, BOOL keeps) {
     g_object_set_data(G_OBJECT(peer), "cr-keeps-return", keeps ? GINT_TO_POINTER(1) : NULL);
@@ -457,7 +470,8 @@ void _crb_field_release(CRViewPeer peer, void *field) {
    field or a text view (NSTextView uses the same two functions) --- */
 
 /* Whether the action is available now: cut and delete need a selection in a text which can be changed, copy a
-   selection, paste text on the clipboard, select all some text. Undo and redo have no state to ask for. */
+   selection, paste text on the clipboard, select all some text. Undo and redo are a text view's: a field's changes are
+   undone with the window's undo manager (NSTextField.m). */
 BOOL _crb_edit_validate(CRViewPeer peer, SEL action) {
     GtkWidget *target = _cr_gtk_edit_target(peer);
     if (!target) return NO;
@@ -471,7 +485,7 @@ BOOL _crb_edit_validate(CRViewPeer peer, SEL action) {
     if (GTK_IS_TEXT_VIEW(target) && (strcmp(name, "undo:") == 0 || strcmp(name, "redo:") == 0)) {
         return editable && _cr_text_view_can_undo(target, strcmp(name, "redo:") == 0);
     }
-    if (strcmp(name, "undo:") == 0 || strcmp(name, "redo:") == 0) return editable;
+    if (strcmp(name, "undo:") == 0 || strcmp(name, "redo:") == 0) return NO;
     return YES;
 }
 
@@ -487,16 +501,4 @@ void _crb_edit_perform(CRViewPeer peer, SEL action) {
     else if (GTK_IS_TEXT_VIEW(target) && (strcmp(name, "undo:") == 0 || strcmp(name, "redo:") == 0)) {
         _cr_text_view_undo(target, strcmp(name, "redo:") == 0);
     }
-#if CR_GTK == 4
-    else if (strcmp(name, "undo:") == 0) _cr_gtk_edit_undo(target);
-    else if (strcmp(name, "redo:") == 0) _cr_gtk_edit_redo(target);
-#endif
 }
-
-#if CR_GTK == 4
-/* GTK 4's entries can undo, GTK 3's cannot: only then does a field answer these */
-@implementation NSTextField (CRUndo)
-- (void)undo:(id)sender { (void)sender; _crb_edit_perform(_peer, @selector(undo:)); }
-- (void)redo:(id)sender { (void)sender; _crb_edit_perform(_peer, @selector(redo:)); }
-@end
-#endif

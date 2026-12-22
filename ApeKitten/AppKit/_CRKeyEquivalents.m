@@ -263,6 +263,18 @@ static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, CRViewPeer 
                           !(flags & (NSEventModifierFlagOption | NSEventModifierFlagCommand)) &&
                           (lower == 'x' || lower == 'c' || lower == 'v' || lower == 'a' || lower == 'z' ||
                            lower == 'y');
+        if (editing && editingKey && (lower == 'z' || lower == 'y')) {
+            /* Undo (Control+Z) and Redo (Control+Shift+Z, Control+Y) of the text: as the Edit menu's undo: and redo:
+               through the responder chain of the focused view, which for a field ends at its window's undo manager
+               (the menu need not have the items) */
+            BOOL redo = lower == 'y' || (flags & NSEventModifierFlagShift);
+            SEL action = redo ? @selector(redo:) : @selector(undo:);
+            NSView *view = _crb_focus_view(focus);
+            id target = view ? _CRTargetForAction(action, view) : nil;
+            if (!target) return NO;
+            [NSApp sendAction:action to:target from:nil];
+            return YES;
+        }
         if (editing && editingKey) return NO;
         return _CRPerformMenuKeyEquivalent(key, flags);
     }
