@@ -161,8 +161,8 @@ static void test_tab_item_default_view_hit_and_rapid_switch(void) {
     NSInteger last = [tabs indexOfTabViewItem:tabs.selectedTabViewItem];
     NSView *hit = [tabs hitTest:[tabs convertPoint:NSMakePoint(200, 150) fromView:container]];
     NSRect tf = tabs.frame, pf = tabs.selectedTabViewItem.view.frame, cf = contents[(NSUInteger)last].frame;
-    printf("DBG hit=%p content=%p page=%p last=%ld tabs=%g,%g,%g,%g page=%g,%g,%g,%g content=%g,%g,%g,%g\n", (void *)hit,
-           (void *)contents[(NSUInteger)last], (void *)tabs.selectedTabViewItem.view, (long)last, tf.origin.x,
+    printf("DBG hit=%p content=%p page=%p last=%ld tabs=%g,%g,%g,%g page=%g,%g,%g,%g content=%g,%g,%g,%g\n", (__bridge void *)hit,
+           (__bridge void *)contents[(NSUInteger)last], (__bridge void *)tabs.selectedTabViewItem.view, (long)last, tf.origin.x,
            tf.origin.y, tf.size.width, tf.size.height, pf.origin.x, pf.origin.y, pf.size.width, pf.size.height,
            cf.origin.x, cf.origin.y, cf.size.width, cf.size.height);
     ASSERT_TRUE(hit == contents[(NSUInteger)last]);
