@@ -12,6 +12,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 @class NSString;
+/* (NSComparisonResult is in NSObjCRuntime.h) */
 
 @interface NSValue : NSObject
 
@@ -56,6 +57,18 @@ NS_ASSUME_NONNULL_BEGIN
 @property (readonly) float floatValue;
 @property (readonly) double doubleValue;
 @property (readonly, copy) NSString *stringValue;
+
+/*
+ * Orders the numbers by value (macOS's order). Numbers of the integer kinds (and BOOL) are compared exactly, signed
+ * with unsigned too; when one of the two is a floating point number, both are compared as doubles (so 2^53+1 and 2^53.0
+ * are the same), where an unsigned long long is first taken as the signed one of the same bits (as Apple does). NaN is
+ * the same as NaN, and sorts after every negative number (also -0.0) and before 0.0 and every positive one.
+ * Apple raises NSInvalidArgumentException for nil or an object which is not a number; this library has no exceptions
+ * and answers NSOrderedSame.
+ */
+- (NSComparisonResult)compare:(nullable NSNumber *)otherNumber;
+/* compare: is NSOrderedSame (so NaN equals NaN, and 2^53+1 equals 2^53.0); NO for nil (Apple raises) */
+- (BOOL)isEqualToNumber:(nullable NSNumber *)number;
 
 @end
 

@@ -24,7 +24,10 @@ NS_ASSUME_NONNULL_BEGIN
 + (instancetype)array;
 + (instancetype)arrayWithObject:(ObjectType)anObject;
 + (instancetype)arrayWithObjects:(const ObjectType _Nonnull * _Nonnull)objects count:(NSUInteger)cnt;
+/* The objects up to the first nil (the list ends with nil, as Apple's) */
++ (instancetype)arrayWithObjects:(ObjectType)firstObj, ... NS_REQUIRES_NIL_TERMINATION;
 + (instancetype)arrayWithArray:(NSArray<ObjectType> *)array;
+- (instancetype)initWithObjects:(ObjectType)firstObj, ... NS_REQUIRES_NIL_TERMINATION;
 - (instancetype)initWithArray:(NSArray<ObjectType> *)array;
 - (instancetype)initWithArray:(NSArray<ObjectType> *)array copyItems:(BOOL)flag;
 
@@ -71,6 +74,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)replaceObjectAtIndex:(NSUInteger)index withObject:(ObjectType)anObject;
 - (void)setObject:(ObjectType)obj atIndexedSubscript:(NSUInteger)idx;
 - (void)sortUsingComparator:(NSComparator)cmptr;
+/* In place, as sortedArrayUsingSelector: (a stable sort by [a comparator:b]) */
+- (void)sortUsingSelector:(SEL)comparator;
 
 @end
 

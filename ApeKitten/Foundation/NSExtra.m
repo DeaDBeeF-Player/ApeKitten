@@ -4,6 +4,7 @@
  */
 
 #import <Foundation/Foundation.h>
+#import <stdarg.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,11 +47,36 @@ static NSString *_cr_ordered_description(NSArray *objects) {
     return text;
 }
 
+/* The objects of a nil terminated argument list (up to the first nil) */
+static NSArray *_cr_objects_of_list(id first, va_list args) {
+    NSMutableArray *list = [NSMutableArray array];
+    for (id obj = first; obj; obj = va_arg(args, id)) {
+        [list addObject:obj];
+    }
+    return list;
+}
+
 /* --- NSSet & NSMutableSet --- */
 
 @implementation NSSet {
 @protected
     NSMutableArray *_storage;
+}
+
++ (instancetype)setWithObjects:(id)firstObj, ... {
+    va_list args;
+    va_start(args, firstObj);
+    NSArray *list = _cr_objects_of_list(firstObj, args);
+    va_end(args);
+    return [[self alloc] initWithArray:list];
+}
+
+- (instancetype)initWithObjects:(id)firstObj, ... {
+    va_list args;
+    va_start(args, firstObj);
+    NSArray *list = _cr_objects_of_list(firstObj, args);
+    va_end(args);
+    return [self initWithArray:list];
 }
 
 + (instancetype)set {
@@ -298,6 +324,22 @@ static NSString *_cr_ordered_description(NSArray *objects) {
 @implementation NSOrderedSet {
 @protected
     NSMutableArray *_storage;
+}
+
++ (instancetype)orderedSetWithObjects:(id)firstObj, ... {
+    va_list args;
+    va_start(args, firstObj);
+    NSArray *list = _cr_objects_of_list(firstObj, args);
+    va_end(args);
+    return [[self alloc] initWithArray:list];
+}
+
+- (instancetype)initWithObjects:(id)firstObj, ... {
+    va_list args;
+    va_start(args, firstObj);
+    NSArray *list = _cr_objects_of_list(firstObj, args);
+    va_end(args);
+    return [self initWithArray:list];
 }
 
 + (instancetype)orderedSet {

@@ -142,6 +142,10 @@ static inline BOOL NSEqualRanges(NSRange a, NSRange b) {
 #define NS_REQUIRES_SUPER
 #endif
 
+#ifndef NS_REQUIRES_NIL_TERMINATION
+#define NS_REQUIRES_NIL_TERMINATION __attribute__((sentinel(0, 1)))
+#endif
+
 #ifndef NS_ASSUME_NONNULL_BEGIN
 #define NS_ASSUME_NONNULL_BEGIN _Pragma("clang assume_nonnull begin")
 #endif

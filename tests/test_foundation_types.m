@@ -1003,7 +1003,188 @@ static void test_collection_enumerators(void) {
     ASSERT_TRUE([[[NSSet setWithObject:@7] objectEnumerator].allObjects[0] isEqual:@7]);
 }
 
+/* compare: of two numbers, as -1, 0, 1 (NSComparisonResult), and that the other way round gives the opposite */
+static NSInteger cmp(NSNumber *a, NSNumber *b) {
+    NSInteger r = (NSInteger)[a compare:b];
+    if ((NSInteger)[b compare:a] != -r) {
+        fprintf(stderr, "  FAIL: %s compare: %s is %ld, the other way round is not the opposite\n",
+                [[a description] UTF8String], [[b description] UTF8String], (long)r);
+        g_current_test_failed = 1;
+    }
+    return r;
+}
+
+static void test_number_compare(void) {
+    ASSERT_EQ(cmp(@1, @2), -1);
+    ASSERT_EQ(cmp(@2, @1), 1);
+    ASSERT_EQ(cmp(@1, @1), 0);
+    ASSERT_EQ(cmp(@1.5, @1), 1);
+    ASSERT_EQ(cmp(@1, @1.0), 0);
+    ASSERT_EQ(cmp(@YES, @1), 0);
+    ASSERT_EQ(cmp(@YES, @2), -1);
+    ASSERT_EQ(cmp(@NO, @-1), 1);
+    ASSERT_EQ(cmp(@YES, @1.0), 0);
+    ASSERT_EQ(cmp(@(-1), @YES), -1);
+    ASSERT_EQ(cmp([NSNumber numberWithChar:5], [NSNumber numberWithUnsignedShort:5]), 0);
+    ASSERT_EQ(cmp(@0.0, @(-0.0)), 0);
+    ASSERT_EQ(cmp(@(0.1f), @(0.1)), 1); /* the float is widened: 0.100000001490116 */
+    ASSERT_EQ(cmp(@(0.1f), @(0.1f)), 0);
+
+    /* integers exactly, signed with unsigned */
+    ASSERT_EQ(cmp(@(ULLONG_MAX), @(-1LL)), 1);
+    ASSERT_EQ(cmp(@(ULLONG_MAX), @(LLONG_MAX)), 1);
+    ASSERT_EQ(cmp(@(9223372036854775808ULL), @(9223372036854775807LL)), 1);
+    ASSERT_EQ(cmp(@(5ULL), @5), 0);
+    ASSERT_EQ(cmp(@(5ULL), @(-5)), 1);
+    ASSERT_EQ(cmp(@(9007199254740993LL), @(9007199254740993ULL)), 0);
+    ASSERT_EQ(cmp(@(9007199254740993LL), @(9007199254740994LL)), -1);
+
+    /* with a floating point number both are doubles: 2^53+1 is 2^53 */
+    ASSERT_EQ(cmp(@(9007199254740993LL), @(9007199254740992.0)), 0);
+    ASSERT_EQ(cmp(@(9007199254740993LL), @(9007199254740994.0)), -1);
+    ASSERT_EQ(cmp(@(LLONG_MAX), @(9223372036854775808.0)), 0);
+    ASSERT_EQ(cmp(@(LLONG_MIN), @(-9223372036854775808.0)), 0);
+    /* an unsigned long long is taken as the signed one of the same bits (Apple's behaviour) */
+    ASSERT_EQ(cmp(@(ULLONG_MAX), @(-1.0)), 0);
+    ASSERT_EQ(cmp(@(ULLONG_MAX), @(0.5)), -1);
+    ASSERT_EQ(cmp(@(ULLONG_MAX), @(INFINITY)), -1);
+    ASSERT_EQ(cmp(@(1ULL << 63), @(1.0)), -1);
+    ASSERT_EQ(cmp(@(5ULL), @(4.5)), 1);
+
+    /* infinities */
+    ASSERT_EQ(cmp(@(INFINITY), @(-INFINITY)), 1);
+    ASSERT_EQ(cmp(@(INFINITY), @(DBL_MAX)), 1);
+    ASSERT_EQ(cmp(@(-INFINITY), @(LLONG_MIN)), -1);
+    ASSERT_EQ(cmp(@(INFINITY), @(LLONG_MAX)), 1);
+
+    /* NaN: the same as NaN; after the negative numbers (and -0.0), before 0.0 and the positive ones */
+    NSNumber *nan = @(NAN);
+    ASSERT_EQ(cmp(nan, @(NAN)), 0);
+    ASSERT_EQ(cmp(nan, @1), -1);
+    ASSERT_EQ(cmp(nan, @0), -1);
+    ASSERT_EQ(cmp(nan, @0.0), -1);
+    ASSERT_EQ(cmp(nan, @(-0.0)), 1);
+    ASSERT_EQ(cmp(nan, @(-1)), 1);
+    ASSERT_EQ(cmp(nan, @(-1e300)), 1);
+    ASSERT_EQ(cmp(nan, @(INFINITY)), -1);
+    ASSERT_EQ(cmp(nan, @(-INFINITY)), 1);
+    ASSERT_EQ(cmp(nan, @YES), -1);
+    ASSERT_EQ(cmp(nan, @(5ULL)), -1);
+    ASSERT_EQ(cmp(nan, @(ULLONG_MAX)), 1);
+    ASSERT_EQ(cmp(nan, @(LLONG_MIN)), 1);
+    ASSERT_EQ(cmp(nan, @(LLONG_MAX)), -1);
+}
+
+static void test_number_equality(void) {
+    ASSERT_TRUE([@1 isEqualToNumber:@1.0]);
+    ASSERT_TRUE(![@1 isEqualToNumber:@2]);
+    ASSERT_TRUE([@YES isEqualToNumber:@1]);
+    ASSERT_TRUE(![@(ULLONG_MAX) isEqualToNumber:@(-1LL)]);
+    ASSERT_TRUE([@(NAN) isEqualToNumber:@(NAN)]); /* Apple: NaN equals NaN */
+    ASSERT_TRUE([@(9007199254740993LL) isEqualToNumber:@(9007199254740992.0)]);
+    /* (isEqualToNumber:nil and compare:nil raise on Apple; the library answers NO and NSOrderedSame) */
+    ASSERT_TRUE([@1 isEqual:@1.0]);
+    ASSERT_TRUE(![@(ULLONG_MAX) isEqual:@(-1LL)]);
+    ASSERT_TRUE(![@1 isEqual:@"1"]);
+    ASSERT_TRUE(![@1 isEqual:nil]);
+    /* numbers which are equal have the same hash, so they are the same member of a set */
+    ASSERT_EQ([@1 hash], [@1.0 hash]);
+    ASSERT_EQ([@YES hash], [@1 hash]);
+    ASSERT_EQ([@0.0 hash], [@(-0.0) hash]);
+    ASSERT_EQ([@(NAN) hash], [@(NAN) hash]);
+    ASSERT_EQ([@(9007199254740993LL) hash], [@(9007199254740992.0) hash]);
+    NSSet *same = [NSSet setWithObjects:@1, @1.0, @YES, @2, nil];
+    ASSERT_EQ(same.count, 2);
+    NSSet *different = [NSSet setWithObjects:@(ULLONG_MAX), @(-1LL), nil];
+    ASSERT_EQ(different.count, 2);
+}
+
+static void test_sort_with_selector(void) {
+    NSArray *numbers = @[ @3, @1.5, @2, @YES, @(-4) ];
+    NSArray *sorted = [numbers sortedArrayUsingSelector:@selector(compare:)];
+    ASSERT_DESC(sorted, "(\n    \"-4\",\n    1,\n    \"1.5\",\n    2,\n    3\n)");
+    ASSERT_EQ(numbers.count, 5); /* the original is not changed */
+    ASSERT_TRUE([numbers[0] isEqual:@3]);
+
+    NSMutableArray *mutable = [numbers mutableCopy];
+    [mutable sortUsingSelector:@selector(compare:)];
+    ASSERT_TRUE([mutable isEqualToArray:sorted]);
+    ASSERT_EQ(mutable.count, 5);
+    [mutable removeAllObjects];
+    [mutable sortUsingSelector:@selector(compare:)];
+    ASSERT_EQ(mutable.count, 0);
+
+    /* a number which is equal keeps its place (stable) */
+    NSArray *ties = @[ @1.0, @1, @YES, @0 ];
+    NSArray *tiesSorted = [ties sortedArrayUsingSelector:@selector(compare:)];
+    ASSERT_TRUE(tiesSorted[0] == ties[3]);
+    ASSERT_TRUE(tiesSorted[1] == ties[0]);
+    ASSERT_TRUE(tiesSorted[2] == ties[1]);
+    ASSERT_TRUE(tiesSorted[3] == ties[2]);
+
+    NSArray *strings = @[ @"b", @"B", @"a", @"A", @"10", @"9" ];
+    NSArray *stringsSorted = [strings sortedArrayUsingSelector:@selector(compare:)];
+    ASSERT_DESC(stringsSorted, "(\n    10,\n    9,\n    A,\n    B,\n    a,\n    b\n)");
+    NSMutableArray *mutableStrings = [strings mutableCopy];
+    [mutableStrings sortUsingSelector:@selector(compare:)];
+    ASSERT_TRUE([mutableStrings isEqualToArray:stringsSorted]);
+    [mutableStrings sortUsingSelector:@selector(caseInsensitiveCompare:)];
+    ASSERT_TRUE([mutableStrings[0] isEqual:@"10"]);
+    ASSERT_TRUE([mutableStrings[1] isEqual:@"9"]);
+}
+
+static void test_objects_lists(void) {
+    NSArray *a = [NSArray arrayWithObjects:@1, @2, @3, nil];
+    ASSERT_DESC(a, "(\n    1,\n    2,\n    3\n)");
+    NSArray *upToNil = [NSArray arrayWithObjects:@1, nil, @3, nil];
+    ASSERT_EQ(upToNil.count, 1); /* the list ends at the first nil */
+    NSArray *xy = [[NSArray alloc] initWithObjects:@"x", @"y", nil];
+    ASSERT_EQ(xy.count, 2);
+    ASSERT_TRUE([xy[1] isEqual:@"y"]);
+    NSMutableArray *m = [NSMutableArray arrayWithObjects:@"p", @"q", nil];
+    [m addObject:@"r"];
+    ASSERT_EQ(m.count, 3);
+    NSMutableArray *m2 = [[NSMutableArray alloc] initWithObjects:@"p", nil];
+    [m2 addObject:@"r"];
+    ASSERT_EQ(m2.count, 2);
+
+    NSSet *s = [NSSet setWithObjects:@1, @1, @2, nil];
+    ASSERT_EQ(s.count, 2);
+    ASSERT_TRUE([s containsObject:@1] && [s containsObject:@2]);
+    NSSet *setUpToNil = [NSSet setWithObjects:@1, nil, @2, nil];
+    ASSERT_EQ(setUpToNil.count, 1);
+    NSSet *ab = [[NSSet alloc] initWithObjects:@"a", @"b", @"a", nil];
+    ASSERT_EQ(ab.count, 2);
+    NSMutableSet *ms = [NSMutableSet setWithObjects:@1, nil];
+    [ms addObject:@2];
+    ASSERT_EQ(ms.count, 2);
+    NSMutableSet *ms2 = [[NSMutableSet alloc] initWithObjects:@1, @2, nil];
+    ASSERT_EQ(ms2.count, 2);
+    NSCountedSet *cs = [NSCountedSet setWithObjects:@1, @1, @2, nil];
+    ASSERT_EQ(cs.count, 2);
+    ASSERT_EQ([cs countForObject:@1], 2);
+    ASSERT_EQ([cs countForObject:@2], 1);
+    NSCountedSet *cs2 = [[NSCountedSet alloc] initWithObjects:@1, @1, nil];
+    ASSERT_EQ([cs2 countForObject:@1], 2);
+
+    NSOrderedSet *os = [NSOrderedSet orderedSetWithObjects:@3, @1, @3, @2, nil];
+    ASSERT_DESC(os, "{(\n    3,\n    1,\n    2\n)}");
+    NSOrderedSet *osUpToNil = [NSOrderedSet orderedSetWithObjects:@1, nil, @2, nil];
+    ASSERT_EQ(osUpToNil.count, 1);
+    NSOrderedSet *abSet = [[NSOrderedSet alloc] initWithObjects:@"a", @"b", nil];
+    ASSERT_DESC(abSet, "{(\n    a,\n    b\n)}");
+    NSMutableOrderedSet *mos = [NSMutableOrderedSet orderedSetWithObjects:@1, nil];
+    [mos addObject:@2];
+    ASSERT_EQ(mos.count, 2);
+    ASSERT_TRUE([mos isKindOfClass:[NSMutableOrderedSet class]]);
+    ASSERT_TRUE([ms isKindOfClass:[NSMutableSet class]]);
+}
+
 void run_foundation_types_tests(void) {
+    RUN_TEST(test_number_compare);
+    RUN_TEST(test_number_equality);
+    RUN_TEST(test_sort_with_selector);
+    RUN_TEST(test_objects_lists);
     RUN_TEST(test_data_description);
     RUN_TEST(test_mutable_data_edits);
     RUN_TEST(test_data_copies_and_equality);

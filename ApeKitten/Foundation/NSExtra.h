@@ -55,8 +55,11 @@ extern NSRunLoopMode const NSRunLoopCommonModes NS_SWIFT_NAME(common);
 @property (readonly, copy) NSArray<ObjectType> *allObjects;
 + (instancetype)set;
 + (instancetype)setWithObject:(ObjectType)object;
+/* The objects up to the first nil (the list ends with nil); equal objects once (an NSCountedSet counts them) */
++ (instancetype)setWithObjects:(ObjectType)firstObj, ... NS_REQUIRES_NIL_TERMINATION;
 + (instancetype)setWithArray:(NSArray<ObjectType> *)array;
 + (instancetype)setWithSet:(NSSet<ObjectType> *)set;
+- (instancetype)initWithObjects:(ObjectType)firstObj, ... NS_REQUIRES_NIL_TERMINATION;
 - (instancetype)initWithArray:(NSArray<ObjectType> *)array;
 - (instancetype)initWithSet:(NSSet<ObjectType> *)set;
 - (BOOL)containsObject:(ObjectType)anObject;
@@ -105,7 +108,10 @@ extern NSRunLoopMode const NSRunLoopCommonModes NS_SWIFT_NAME(common);
 + (instancetype)orderedSet;
 + (instancetype)orderedSetWithObject:(ObjectType)object;
 + (instancetype)orderedSetWithArray:(NSArray<ObjectType> *)array;
+/* The objects up to the first nil, equal objects once */
++ (instancetype)orderedSetWithObjects:(ObjectType)firstObj, ... NS_REQUIRES_NIL_TERMINATION;
 + (instancetype)orderedSetWithOrderedSet:(NSOrderedSet<ObjectType> *)set;
+- (instancetype)initWithObjects:(ObjectType)firstObj, ... NS_REQUIRES_NIL_TERMINATION;
 - (instancetype)initWithArray:(NSArray<ObjectType> *)array;
 - (instancetype)initWithOrderedSet:(NSOrderedSet<ObjectType> *)set;
 - (BOOL)containsObject:(ObjectType)object;

@@ -6,6 +6,7 @@
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 #import <math.h>
+#import <stdarg.h>
 #import <stdio.h>
 #import <stdlib.h>
 #import <string.h>
@@ -208,18 +209,69 @@ typedef enum {
     return [self stringValue];
 }
 
-- (BOOL)isEqual:(id)object {
-    if (self == object) return YES;
-    if (!object || ![object isKindOfClass:[NSNumber class]]) return NO;
-    NSNumber *other = (NSNumber *)object;
-    if (_kind == _CRValDouble || other->_kind == _CRValDouble) {
-        return [self doubleValue] == [other doubleValue];
+/* The value as a double the way Apple's compare: takes it: an unsigned long long as the signed one of the same bits */
+- (double)_crComparedDouble {
+    switch (_kind) {
+        case _CRValBool:   return _u.b ? 1.0 : 0.0;
+        case _CRValInt64:  return (double)_u.i64;
+        case _CRValUInt64: return (double)(int64_t)_u.u64;
+        case _CRValDouble: return _u.d;
+        default:           return 0.0;
     }
-    return [self longLongValue] == [other longLongValue];
 }
 
+- (NSComparisonResult)compare:(NSNumber *)otherNumber {
+    if (![otherNumber isKindOfClass:[NSNumber class]]) return NSOrderedSame;
+    NSNumber *other = otherNumber;
+    if (_kind != _CRValDouble && other->_kind != _CRValDouble) {
+        BOOL aUnsigned = _kind == _CRValUInt64, bUnsigned = other->_kind == _CRValUInt64;
+        if (aUnsigned && bUnsigned) {
+            return _u.u64 < other->_u.u64 ? NSOrderedAscending : _u.u64 > other->_u.u64 ? NSOrderedDescending : NSOrderedSame;
+        }
+        if (aUnsigned) { /* the other is signed: a negative one is smaller */
+            int64_t b = [other longLongValue];
+            if (b < 0) return NSOrderedDescending;
+            return _u.u64 < (uint64_t)b ? NSOrderedAscending : _u.u64 > (uint64_t)b ? NSOrderedDescending : NSOrderedSame;
+        }
+        if (bUnsigned) {
+            int64_t a = [self longLongValue];
+            if (a < 0) return NSOrderedAscending;
+            return (uint64_t)a < other->_u.u64 ? NSOrderedAscending : (uint64_t)a > other->_u.u64 ? NSOrderedDescending : NSOrderedSame;
+        }
+        int64_t a = [self longLongValue], b = [other longLongValue];
+        return a < b ? NSOrderedAscending : a > b ? NSOrderedDescending : NSOrderedSame;
+    }
+    double a = [self _crComparedDouble], b = [other _crComparedDouble];
+    BOOL aNaN = isnan(a), bNaN = isnan(b);
+    if (aNaN || bNaN) {
+        if (aNaN && bNaN) return NSOrderedSame;
+        /* NaN is after the negative numbers (signbit, -0.0 too) and before the others */
+        double x = aNaN ? b : a;
+        NSComparisonResult nanIsGreater = signbit(x) ? NSOrderedDescending : NSOrderedAscending;
+        if (aNaN) return nanIsGreater;
+        return nanIsGreater == NSOrderedDescending ? NSOrderedAscending : NSOrderedDescending;
+    }
+    return a < b ? NSOrderedAscending : a > b ? NSOrderedDescending : NSOrderedSame;
+}
+
+- (BOOL)isEqualToNumber:(NSNumber *)number {
+    if (self == number) return YES;
+    if (![number isKindOfClass:[NSNumber class]]) return NO;
+    return [self compare:number] == NSOrderedSame;
+}
+
+- (BOOL)isEqual:(id)object {
+    return [self isEqualToNumber:object];
+}
+
+/* Numbers which are equal have the same hash: it is that of the value as the double which compare: uses */
 - (NSUInteger)hash {
-    return (NSUInteger)[self longLongValue] * 2654435761ULL;
+    double d = [self _crComparedDouble];
+    if (isnan(d)) return 0x7ff8;
+    if (d == 0.0) d = 0.0; /* -0.0 */
+    uint64_t bits;
+    memcpy(&bits, &d, sizeof(bits));
+    return (NSUInteger)(bits * 2654435761ULL);
 }
 
 @end
@@ -256,6 +308,28 @@ typedef enum {
         }
     }
     return arr;
+}
+
++ (instancetype)arrayWithObjects:(id)firstObj, ... {
+    NSMutableArray *list = [NSMutableArray array];
+    va_list args;
+    va_start(args, firstObj);
+    for (id obj = firstObj; obj; obj = va_arg(args, id)) {
+        [list addObject:obj];
+    }
+    va_end(args);
+    return [[self alloc] initWithArray:list];
+}
+
+- (instancetype)initWithObjects:(id)firstObj, ... {
+    NSMutableArray *list = [NSMutableArray array];
+    va_list args;
+    va_start(args, firstObj);
+    for (id obj = firstObj; obj; obj = va_arg(args, id)) {
+        [list addObject:obj];
+    }
+    va_end(args);
+    return [self initWithArray:list];
 }
 
 + (instancetype)arrayWithArray:(NSArray *)array {
@@ -544,6 +618,12 @@ typedef enum {
 
 - (void)sortUsingComparator:(NSComparator)cmptr {
     NSArray *sorted = [self sortedArrayUsingComparator:cmptr];
+    [self removeAllObjects];
+    [self addObjectsFromArray:sorted];
+}
+
+- (void)sortUsingSelector:(SEL)comparator {
+    NSArray *sorted = [self sortedArrayUsingSelector:comparator];
     [self removeAllObjects];
     [self addObjectsFromArray:sorted];
 }
