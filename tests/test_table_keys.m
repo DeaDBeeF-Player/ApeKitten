@@ -1317,7 +1317,42 @@ static void test_the_delegate_sets_the_formatter_of_a_cell_before_it_is_shown(vo
     [k.window close];
 }
 
+/* The shortcut of the menu's Select All (Control+A, chosen by the program) selects all rows of the table with the focus;
+   while a cell is edited it selects the text of the cell, and the rows stay as they are */
+static void test_select_all_of_the_menu_selects_the_rows_or_the_text_of_the_edited_cell(void) {
+    Keys k = keys_fixture(YES, YES);
+    NSMenu *previousMenu = NSApp.mainMenu;
+    NSMenu *mainMenu = [[NSMenu alloc] initWithTitle:@"Main"];
+    NSMenu *edit = [[NSMenu alloc] initWithTitle:@"Edit"];
+    NSMenuItem *item = [edit addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
+    item.keyEquivalentModifierMask = NSEventModifierFlagControl;
+    [mainMenu addItemWithTitle:@"Edit" action:NULL keyEquivalent:@""].submenu = edit;
+    NSApp.mainMenu = mainMenu;
+
+    k.table.allowsMultipleSelection = YES;
+    [k.window makeFirstResponder:k.table];
+    [k.table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+    ASSERT_TRUE(_CRPerformMenuKeyEquivalent('a', NSEventModifierFlagControl));
+    ASSERT_EQ(k.table.selectedRowIndexes.count, 3);
+
+    [k.table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+    [k.table editColumn:0 row:1 withEvent:nil select:NO];
+    pump();
+    ASSERT_TRUE(editing(k, 0, 1));
+    ASSERT_TRUE(_CRPerformMenuKeyEquivalent('a', NSEventModifierFlagControl));
+    ASSERT_EQ(k.table.selectedRowIndexes.count, 1);
+#ifndef _WIN32
+    gint start = 0, end = 0;
+    gtk_editable_get_selection_bounds(GTK_EDITABLE([field_at(k, 0, 1) _gtkWidget]), &start, &end);
+    ASSERT_EQ(end - start, 2); /* "a1" */
+#endif
+    ASSERT_TRUE(editing(k, 0, 1));
+    NSApp.mainMenu = previousMenu;
+    [k.window close];
+}
+
 void run_table_keys_tests(void) {
+    RUN_TEST(test_select_all_of_the_menu_selects_the_rows_or_the_text_of_the_edited_cell);
     RUN_TEST(test_tab_on_a_table_with_a_selected_row_edits_its_first_editable_cell);
     RUN_TEST(test_the_end_of_editing_tells_the_movement_which_ended_it);
     RUN_TEST(test_a_cell_with_views_sends_its_action_when_the_edit_ends_also_if_not_changed);
