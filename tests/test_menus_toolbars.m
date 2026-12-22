@@ -1,0 +1,625 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * Menus, toolbars and the popup button, as AppKit has them: the menu bar follows changes of the main menu, the delegate
+ * of a menu hears that it opens and closes, a toolbar's items can be inserted, removed and are validated, a pull-down
+ * list keeps its title. Suite "menustoolbars" (GTK, --suite=menustoolbars) and "menus_toolbars" (Windows).
+ */
+#import <Cocoa/Cocoa.h>
+#ifdef _WIN32
+#import "../ApeKitten/AppKit/win32/_cr_win32_ui.h"
+extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+#else
+#import "gtk_test_helpers.h"
+#import "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
+#endif
+#import "../ApeKitten/AppKit/_CRControls.h"
+#import "../ApeKitten/AppKit/_CRViewLayout.h"
+#import "test_harness.h"
+
+static void pump(int iterations) {
+#ifdef _WIN32
+    _CRPlatformPumpMainLoop(10 * (unsigned)iterations);
+#else
+    for (int i = 0; i < iterations; i++) {
+        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
+        g_usleep(2000);
+    }
+#endif
+}
+
+static NSWindow *show_window(NSView *content) {
+    [NSApplication sharedApplication];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 360, 200)
+                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    if (content) window.contentView = content;
+    [window makeKeyAndOrderFront:nil];
+    pump(20);
+    return window;
+}
+
+/* Runs the block from the event loop, later (with the toolkit's timer: a nested loop of a menu runs it) */
+#ifdef _WIN32
+static void (^g_later)(void);
+static void CALLBACK later_fired(HWND hwnd, UINT message, UINT_PTR timer, DWORD time) {
+    (void)hwnd; (void)message; (void)time;
+    KillTimer(NULL, timer);
+    void (^block)(void) = g_later;
+    g_later = nil;
+    if (block) block();
+}
+static void later(unsigned ms, void (^block)(void)) {
+    g_later = [block copy];
+    SetTimer(NULL, 0, ms, later_fired);
+}
+#else
+static gboolean later_fired(gpointer data) {
+    void (^block)(void) = (__bridge_transfer void (^)(void))data;
+    block();
+    return G_SOURCE_REMOVE;
+}
+static void later(unsigned ms, void (^block)(void)) {
+    g_timeout_add(ms, later_fired, (__bridge_retained void *)[block copy]);
+}
+#endif
+
+/* --- The menu bar --- */
+
+#ifndef _WIN32
+/* Every label of a GTK 3 bar, its menus included; every label of the model of a GTK 4 bar */
+#if CR_GTK == 3
+static void collect_labels(GtkWidget *w, NSMutableArray<NSString *> *out) {
+    if (GTK_IS_LABEL(w)) [out addObject:@(gtk_label_get_text(GTK_LABEL(w)))];
+    if (GTK_IS_MENU_ITEM(w)) {
+        GtkWidget *sub = gtk_menu_item_get_submenu(GTK_MENU_ITEM(w));
+        if (sub) collect_labels(sub, out);
+    }
+    for (GtkWidget *c = _cr_gtk_first_child(w); c; c = _cr_gtk_next_sibling(c)) collect_labels(c, out);
+}
+#else
+static void collect_model_labels(GMenuModel *model, NSMutableArray<NSString *> *out, NSMutableArray<NSString *> *accels) {
+    for (int i = 0; i < g_menu_model_get_n_items(model); i++) {
+        char *label = NULL, *accel = NULL;
+        if (g_menu_model_get_item_attribute(model, i, "label", "s", &label)) {
+            [out addObject:@(label)];
+            if (accels) {
+                [accels addObject:g_menu_model_get_item_attribute(model, i, "accel", "s", &accel) ? @(accel) : @""];
+            }
+        }
+        g_free(label);
+        g_free(accel);
+        GMenuModel *link = g_menu_model_get_item_link(model, i, "section");
+        if (link) {
+            collect_model_labels(link, out, accels);
+            g_object_unref(link);
+        }
+        link = g_menu_model_get_item_link(model, i, "submenu");
+        if (link) {
+            collect_model_labels(link, out, accels);
+            g_object_unref(link);
+        }
+    }
+}
+#endif
+
+static GtkWidget *bar_of(NSWindow *window) {
+    return _cr_gtk_test_find(_cr_window_peer_widget([window _windowPeer]), _CR_TEST_MENU_BAR);
+}
+#endif
+
+/* The titles of the bar of the window (without its menus) */
+static NSArray<NSString *> *bar_titles(NSWindow *window) {
+    NSMutableArray<NSString *> *titles = [NSMutableArray array];
+#ifdef _WIN32
+    HMENU bar = GetMenu(_cr_win32_window_hwnd(window));
+    for (int i = 0; bar && i < GetMenuItemCount(bar); i++) {
+        WCHAR text[256] = { 0 };
+        GetMenuStringW(bar, (UINT)i, text, 256, MF_BYPOSITION);
+        char utf8[768];
+        WideCharToMultiByte(CP_UTF8, 0, text, -1, utf8, sizeof(utf8), NULL, NULL);
+        [titles addObject:@(utf8)];
+    }
+#else
+    GtkWidget *bar = bar_of(window);
+    if (!bar) return titles;
+#if CR_GTK == 3
+    for (GtkWidget *item = _cr_gtk_first_child(bar); item; item = _cr_gtk_next_sibling(item)) {
+        GtkWidget *label = _cr_gtk_test_find_type(item, GTK_TYPE_LABEL);
+        if (label) [titles addObject:@(gtk_label_get_text(GTK_LABEL(label)))];
+    }
+#else
+    GMenuModel *model = gtk_popover_menu_bar_get_menu_model(GTK_POPOVER_MENU_BAR(bar));
+    /* the bar's model has the items in sections */
+    for (int s = 0; model && s < g_menu_model_get_n_items(model); s++) {
+        GMenuModel *section = g_menu_model_get_item_link(model, s, "section");
+        for (int i = 0; section && i < g_menu_model_get_n_items(section); i++) {
+            char *label = NULL;
+            if (g_menu_model_get_item_attribute(section, i, "label", "s", &label)) [titles addObject:@(label)];
+            g_free(label);
+        }
+        if (section) g_object_unref(section);
+    }
+#endif
+#endif
+    return titles;
+}
+
+/* The labels of the bar and of its menus (NO where they cannot be read: Windows fills a menu when it opens) */
+static BOOL bar_labels(NSWindow *window, NSMutableArray<NSString *> *labels, NSMutableArray<NSString *> *accels) {
+#ifdef _WIN32
+    (void)window; (void)labels; (void)accels;
+    return NO;
+#else
+    GtkWidget *bar = bar_of(window);
+    if (!bar) return NO;
+#if CR_GTK == 3
+    (void)accels;
+    collect_labels(bar, labels);
+#else
+    collect_model_labels(gtk_popover_menu_bar_get_menu_model(GTK_POPOVER_MENU_BAR(bar)), labels, accels);
+#endif
+    return YES;
+#endif
+}
+
+static BOOL same_strings(NSArray<NSString *> *a, NSArray<NSString *> *b) {
+    if (a.count != b.count) {
+        fprintf(stderr, "  %lu strings, want %lu\n", (unsigned long)a.count, (unsigned long)b.count);
+        return NO;
+    }
+    for (NSUInteger i = 0; i < a.count; i++) {
+        if (![a[i] isEqualToString:b[i]]) {
+            fprintf(stderr, "  string %lu: \"%s\", want \"%s\"\n", (unsigned long)i, a[i].UTF8String, b[i].UTF8String);
+            return NO;
+        }
+    }
+    return YES;
+}
+
+static NSMenuItem *add_submenu(NSMenu *menu, NSString *title, NSArray<NSString *> *items) {
+    NSMenuItem *top = [menu addItemWithTitle:title action:nil keyEquivalent:@""];
+    NSMenu *sub = [[NSMenu alloc] initWithTitle:title];
+    for (NSString *t in items) [sub addItemWithTitle:t action:@selector(terminate:) keyEquivalent:@""];
+    top.submenu = sub;
+    return top;
+}
+
+/* As in AppKit, the bar shows the main menu as it is now: a main menu set when the window is shown already, menus
+   added, removed or renamed, items added to a menu, a key equivalent changed */
+static void test_menu_bar_follows_the_main_menu(void) {
+    [NSApplication sharedApplication];
+    NSMenu *previous = NSApp.mainMenu;
+    NSApp.mainMenu = nil;
+    NSWindow *window = show_window(nil);
+    NSMenu *main = [[NSMenu alloc] initWithTitle:@"Main"];
+    NSMenuItem *file = add_submenu(main, @"File", @[ @"Open" ]);
+    NSApp.mainMenu = main;
+    pump(10);
+    NSArray<NSString *> *first = bar_titles(window);
+    NSMenuItem *extra = add_submenu(main, @"Extra", @[ @"Later" ]);
+    pump(10);
+    NSArray<NSString *> *added = bar_titles(window);
+    [main removeItem:extra];
+    pump(10);
+    NSArray<NSString *> *removed = bar_titles(window);
+    file.title = @"Document";
+    pump(10);
+    NSArray<NSString *> *renamed = bar_titles(window);
+    [file.submenu addItemWithTitle:@"Recent" action:@selector(terminate:) keyEquivalent:@""];
+    [file.submenu itemAtIndex:0].keyEquivalent = @"o";
+    pump(10);
+    NSMutableArray<NSString *> *labels = [NSMutableArray array], *accels = [NSMutableArray array];
+    BOOL readable = bar_labels(window, labels, accels);
+    NSApp.mainMenu = previous;
+    [window close];
+    pump(5);
+    ASSERT_TRUE(same_strings(first, @[ @"File" ]));
+    ASSERT_TRUE(same_strings(added, (@[ @"File", @"Extra" ])));
+    ASSERT_TRUE(same_strings(removed, @[ @"File" ]));
+    ASSERT_TRUE(same_strings(renamed, @[ @"Document" ]));
+    if (readable) {
+        ASSERT_TRUE([labels containsObject:@"Recent"]);
+        NSUInteger open = [labels indexOfObject:@"Open"];
+        ASSERT_TRUE(open != NSNotFound);
+        if (accels.count == labels.count) ASSERT_TRUE(accels[open].length > 0); /* GTK 4: the accelerator of the model */
+    }
+}
+
+/* --- What the delegate of a menu hears --- */
+
+@interface MTMenuDelegate : NSObject <NSMenuDelegate>
+@property (nonatomic, strong) NSMutableArray<NSString *> *log;
+@end
+
+@implementation MTMenuDelegate
+- (instancetype)init {
+    self = [super init];
+    if (self) _log = [NSMutableArray array];
+    return self;
+}
+- (void)menuNeedsUpdate:(NSMenu *)menu {
+    (void)menu;
+    [_log addObject:@"update"];
+}
+- (void)menuWillOpen:(NSMenu *)menu {
+    (void)menu;
+    [_log addObject:@"open"];
+}
+- (void)menuDidClose:(NSMenu *)menu {
+    (void)menu;
+    [_log addObject:@"close"];
+}
+@end
+
+/* Closes the context menu which is open on the view (as the user does: no item) */
+static void close_context_menu(NSView *view) {
+#ifdef _WIN32
+    (void)view;
+    EndMenu();
+#else
+    GtkWidget *menu = _cr_gtk_test_find([view _gtkWidget], _CR_TEST_CONTEXT_MENU);
+    if (menu) _cr_gtk_test_popover_popdown(menu);
+#endif
+}
+
+/* As in AppKit: the delegate is asked to update the menu (once), hears that it opens, then that it closed */
+static void test_menu_delegate_hears_a_context_menu_open_and_close(void) {
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 360, 200)];
+    NSWindow *window = show_window(content);
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Context"];
+    [menu addItemWithTitle:@"Item" action:@selector(terminate:) keyEquivalent:@""];
+    MTMenuDelegate *delegate = [[MTMenuDelegate alloc] init];
+    menu.delegate = delegate;
+    __block NSArray<NSString *> *whileOpen = nil;
+    later(150, ^{
+        whileOpen = [delegate.log copy];
+        close_context_menu(content);
+    });
+    [NSMenu popUpContextMenu:menu withEvent:(NSEvent * _Nonnull)nil forView:content];
+    pump(5);
+    [window close];
+    pump(5);
+    ASSERT_TRUE(same_strings(whileOpen, (@[ @"update", @"open" ])));
+    ASSERT_TRUE(same_strings(delegate.log, (@[ @"update", @"open", @"close" ])));
+}
+
+#if !defined(_WIN32) && CR_GTK == 4
+static GtkWidget *popover_menu_in(GtkWidget *w) {
+    if (GTK_IS_POPOVER_MENU(w)) return w;
+    for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) {
+        GtkWidget *found = popover_menu_in(c);
+        if (found) return found;
+    }
+    return NULL;
+}
+#endif
+
+#if !defined(_WIN32) && CR_GTK == 3
+static void quiet_log_cb(const gchar *domain, GLogLevelFlags level, const gchar *message, gpointer data) {
+    (void)domain; (void)level; (void)message; (void)data;
+}
+#endif
+
+/* The menus of the bar: the delegate hears that one opens and closes */
+static void test_menu_delegate_hears_a_bar_menu_open_and_close(void) {
+    [NSApplication sharedApplication];
+    NSMenu *previous = NSApp.mainMenu;
+    NSMenu *main = [[NSMenu alloc] initWithTitle:@"Main"];
+    NSMenuItem *file = add_submenu(main, @"File", @[ @"Open" ]);
+    add_submenu(main, @"Edit", @[ @"Copy" ]);
+    MTMenuDelegate *delegate = [[MTMenuDelegate alloc] init];
+    file.submenu.delegate = delegate;
+    NSApp.mainMenu = main;
+    NSWindow *window = show_window(nil);
+    pump(10);
+    [delegate.log removeAllObjects];
+    BOOL opened = NO;
+#ifdef _WIN32
+    HWND hwnd = _cr_win32_window_hwnd(window);
+    HMENU bar = GetMenu(hwnd);
+    HMENU sub = bar ? GetSubMenu(bar, 0) : NULL;
+    if (sub) {
+        SendMessageW(hwnd, WM_INITMENUPOPUP, (WPARAM)sub, 0);
+        SendMessageW(hwnd, WM_UNINITMENUPOPUP, (WPARAM)sub, 0);
+        opened = YES;
+    }
+#else
+    GtkWidget *bar = bar_of(window);
+#if CR_GTK == 3
+    GtkWidget *item = bar ? _cr_gtk_first_child(bar) : NULL;
+    if (item) {
+        guint quiet = g_log_set_handler("Gtk", (GLogLevelFlags)(G_LOG_LEVEL_WARNING | G_LOG_LEVEL_CRITICAL),
+                                        quiet_log_cb, NULL);
+        gtk_menu_shell_select_item(GTK_MENU_SHELL(bar), item);
+        pump(5);
+        gtk_menu_shell_deselect(GTK_MENU_SHELL(bar));
+        gtk_menu_shell_cancel(GTK_MENU_SHELL(bar)); /* (no grab of the bar is left to the next tests) */
+        pump(5);
+        g_log_remove_handler("Gtk", quiet);
+        opened = YES;
+    }
+#else
+    GtkWidget *item = bar ? gtk_widget_get_first_child(bar) : NULL;
+    GtkWidget *popover = item ? popover_menu_in(item) : NULL;
+    if (popover) {
+        gtk_popover_popup(GTK_POPOVER(popover));
+        pump(5);
+        gtk_popover_popdown(GTK_POPOVER(popover));
+        pump(5);
+        opened = YES;
+    }
+#endif
+#endif
+    NSApp.mainMenu = previous;
+    [window close];
+    pump(5);
+    ASSERT_TRUE(opened);
+    ASSERT_TRUE([delegate.log containsObject:@"open"]);
+    ASSERT_TRUE([delegate.log containsObject:@"close"]);
+    ASSERT_TRUE([delegate.log indexOfObject:@"open"] < [delegate.log indexOfObject:@"close"]);
+}
+
+/* --- Toolbar --- */
+
+@interface NSToolbarItem (MTTest)
+- (NSView *)_shownView;
+@end
+
+@interface MTValidator : NSObject <NSToolbarItemValidation>
+@property (nonatomic) BOOL allow;
+@property (nonatomic) int asked;
+@end
+
+@implementation MTValidator
+- (void)act:(id)sender {
+    (void)sender;
+}
+- (BOOL)validateToolbarItem:(NSToolbarItem *)item {
+    (void)item;
+    _asked++;
+    return _allow;
+}
+@end
+
+@interface MTToolbarDelegate : NSObject <NSToolbarDelegate>
+@property (nonatomic) int made;
+@property (nonatomic, strong) MTValidator *validator;
+@end
+
+@implementation MTToolbarDelegate
+- (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
+    (void)toolbar;
+    return @[ @"a", @"b", @"c" ];
+}
+- (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar {
+    (void)toolbar;
+    return @[ @"a", @"b", @"c", @"d" ];
+}
+- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar
+     itemForItemIdentifier:(NSToolbarItemIdentifier)identifier
+ willBeInsertedIntoToolbar:(BOOL)flag {
+    (void)toolbar; (void)flag;
+    _made++;
+    NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:identifier];
+    item.label = [identifier uppercaseString];
+    if ([identifier isEqualToString:@"a"]) {
+        item.target = _validator; /* asks validateToolbarItem: */
+        item.action = @selector(act:);
+    } else if ([identifier isEqualToString:@"c"]) {
+        item.action = @selector(nobodyDoesThis:); /* nobody in the responder chain: disabled */
+    } else {
+        item.target = self;
+        item.action = @selector(act:);
+    }
+    return item;
+}
+- (void)act:(id)sender {
+    (void)sender;
+}
+@end
+
+static NSArray<NSString *> *identifiers(NSToolbar *toolbar) {
+    NSMutableArray<NSString *> *ids = [NSMutableArray array];
+    for (NSToolbarItem *item in toolbar.items) [ids addObject:item.itemIdentifier];
+    return ids;
+}
+
+static NSToolbarItem *item_named(NSToolbar *toolbar, NSString *ident) {
+    for (NSToolbarItem *item in toolbar.items) {
+        if ([item.itemIdentifier isEqualToString:ident]) return item;
+    }
+    return nil;
+}
+
+/* As in AppKit: the items are made once; -removeItemAtIndex: and -insertItemWithItemIdentifier:atIndex: change what
+   the toolbar shows */
+static void test_toolbar_items_are_inserted_and_removed(void) {
+    MTToolbarDelegate *delegate = [[MTToolbarDelegate alloc] init];
+    delegate.validator = [[MTValidator alloc] init];
+    NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"mt-toolbar"];
+    toolbar.delegate = delegate;
+    toolbar.delegate = delegate; /* (the same delegate again: nothing is made again) */
+    NSWindow *window = show_window(nil);
+    window.toolbar = toolbar;
+    pump(10);
+    int madeFirst = delegate.made;
+    NSArray<NSString *> *first = identifiers(toolbar);
+    BOOL allShown = YES;
+    for (NSToolbarItem *item in toolbar.items) allShown = allShown && item.toolbar == toolbar && [item _shownView].window == window;
+    window.toolbar = toolbar; /* built again: the same items */
+    pump(5);
+    int madeRebuilt = delegate.made;
+    NSToolbarItem *b = item_named(toolbar, @"b");
+    [toolbar removeItemAtIndex:1];
+    pump(10);
+    NSArray<NSString *> *removed = identifiers(toolbar);
+    BOOL bGone = [b _shownView].window == nil && b.toolbar == nil;
+    BOOL othersShown = [item_named(toolbar, @"a") _shownView].window == window &&
+                       [item_named(toolbar, @"c") _shownView].window == window;
+    [toolbar insertItemWithItemIdentifier:@"d" atIndex:0];
+    pump(10);
+    NSArray<NSString *> *inserted = identifiers(toolbar);
+    BOOL dShown = [item_named(toolbar, @"d") _shownView].window == window;
+    int madeInserted = delegate.made;
+    [toolbar removeItemAtIndex:7]; /* out of range: nothing */
+    NSUInteger countAfterBadIndex = toolbar.items.count;
+    [window close];
+    pump(5);
+    ASSERT_EQ(madeFirst, 3);
+    ASSERT_TRUE(same_strings(first, (@[ @"a", @"b", @"c" ])));
+    ASSERT_TRUE(allShown);
+    ASSERT_EQ(madeRebuilt, 3);
+    ASSERT_TRUE(same_strings(removed, (@[ @"a", @"c" ])));
+    ASSERT_TRUE(bGone);
+    ASSERT_TRUE(othersShown);
+    ASSERT_TRUE(same_strings(inserted, (@[ @"d", @"a", @"c" ])));
+    ASSERT_TRUE(dShown);
+    ASSERT_EQ(madeInserted, 4);
+    ASSERT_EQ(countAfterBadIndex, 3);
+}
+
+/* As in AppKit: the items are validated when the toolbar is shown (and after events): validateToolbarItem: of the
+   target, else enabled when someone does the action; the button follows -enabled */
+static void test_toolbar_items_are_validated(void) {
+    MTToolbarDelegate *delegate = [[MTToolbarDelegate alloc] init];
+    MTValidator *validator = [[MTValidator alloc] init];
+    delegate.validator = validator;
+    NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"mt-validated"];
+    toolbar.delegate = delegate;
+    NSToolbarItem *plain = [[NSToolbarItem alloc] initWithItemIdentifier:@"x"];
+    BOOL enabledByDefault = plain.enabled && plain.autovalidates;
+    NSWindow *window = show_window(nil);
+    window.toolbar = toolbar;
+    pump(20);
+    NSToolbarItem *a = item_named(toolbar, @"a"), *b = item_named(toolbar, @"b"), *c = item_named(toolbar, @"c");
+    int asked = validator.asked;
+    BOOL aShown = a.enabled, bShown = b.enabled, cShown = c.enabled;
+    BOOL aButton = [(NSControl *)[a _shownView] isEnabled];
+    validator.allow = YES;
+    [toolbar validateVisibleItems];
+    BOOL aAllowed = a.enabled, aButtonAllowed = [(NSControl *)[a _shownView] isEnabled];
+    b.enabled = NO; /* set by the program: the button follows */
+    BOOL bButton = [(NSControl *)[b _shownView] isEnabled];
+    [window close];
+    pump(5);
+    ASSERT_TRUE(enabledByDefault);
+    ASSERT_TRUE(asked > 0);
+    ASSERT_TRUE(!aShown);
+    ASSERT_TRUE(!aButton);
+    ASSERT_TRUE(bShown);
+    ASSERT_TRUE(!cShown);
+    ASSERT_TRUE(aAllowed);
+    ASSERT_TRUE(aButtonAllowed);
+    ASSERT_TRUE(!bButton);
+}
+
+/* --- Popup button --- */
+
+@interface MTPopupTarget : NSObject
+@property (nonatomic) int actions;
+@end
+
+@implementation MTPopupTarget
+- (void)chose:(id)sender {
+    (void)sender;
+    _actions++;
+}
+@end
+
+/* The user picks the item of the list (the control sends what it sends for a choice) */
+static void user_chooses(NSPopUpButton *popup, NSInteger index) {
+    _crb_popup_select([popup _peer], index);
+#ifdef _WIN32
+    [popup _peerSelectionChanged]; /* (CBN_SELCHANGE, which a selection made by a call does not send) */
+#endif
+    pump(2);
+}
+
+/* As in AppKit: a pull-down list shows its title (the first item) whatever was chosen; a choice of another item sends
+   the action and is the selected item; -title and -setTitle: are the first item's */
+static void test_pull_down_list_keeps_its_title(void) {
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 360, 200)];
+    NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(20, 20, 160, 26) pullsDown:YES];
+    [content addSubview:popup];
+    MTPopupTarget *target = [[MTPopupTarget alloc] init];
+    popup.target = target;
+    popup.action = @selector(chose:);
+    [popup addItemsWithTitles:@[ @"Actions", @"One", @"Two" ]];
+    NSWindow *window = show_window(content);
+    NSString *title = popup.title;
+    NSInteger selectedFirst = popup.indexOfSelectedItem;
+    user_chooses(popup, 2);
+    int actionsAfterChoice = target.actions;
+    NSInteger chosen = popup.indexOfSelectedItem;
+    NSString *chosenTitle = popup.titleOfSelectedItem;
+    NSInteger shown = _crb_popup_selected([popup _peer]);
+    NSString *titleAfterChoice = popup.title;
+    user_chooses(popup, 0); /* the title is no choice */
+    int actionsAfterTitle = target.actions;
+    NSInteger shownAfterTitle = _crb_popup_selected([popup _peer]);
+    popup.title = @"Menu";
+    NSString *renamed = [popup itemAtIndex:0].title;
+    NSString *titleRenamed = popup.title;
+    NSInteger countRenamed = popup.numberOfItems;
+    [popup selectItemAtIndex:1];
+    NSInteger selectedByCode = popup.indexOfSelectedItem;
+    NSInteger shownByCode = _crb_popup_selected([popup _peer]);
+    int actionsByCode = target.actions;
+    [window close];
+    pump(5);
+    ASSERT_STR_EQ(title.UTF8String, "Actions");
+    ASSERT_EQ(selectedFirst, 0);
+    ASSERT_EQ(actionsAfterChoice, 1);
+    ASSERT_EQ(chosen, 2);
+    ASSERT_STR_EQ(chosenTitle.UTF8String, "Two");
+    ASSERT_EQ(shown, 0);
+    ASSERT_STR_EQ(titleAfterChoice.UTF8String, "Actions");
+    ASSERT_EQ(actionsAfterTitle, 1);
+    ASSERT_EQ(shownAfterTitle, 0);
+    ASSERT_STR_EQ(renamed.UTF8String, "Menu");
+    ASSERT_STR_EQ(titleRenamed.UTF8String, "Menu");
+    ASSERT_EQ(countRenamed, 3);
+    ASSERT_EQ(selectedByCode, 1);
+    ASSERT_EQ(shownByCode, 0);
+    ASSERT_EQ(actionsByCode, 1);
+}
+
+/* As in AppKit: the title of a popup list is the selected item's; -setTitle: selects the item with the title, adding
+   one if there is none */
+static void test_popup_list_title_is_the_selected_item(void) {
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 360, 200)];
+    NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(20, 20, 160, 26) pullsDown:NO];
+    [content addSubview:popup];
+    [popup addItemsWithTitles:@[ @"A", @"B" ]];
+    NSWindow *window = show_window(content);
+    NSString *first = popup.title;
+    popup.title = @"B";
+    NSInteger selectedB = popup.indexOfSelectedItem;
+    popup.title = @"C";
+    NSInteger count = popup.numberOfItems;
+    NSInteger selectedC = popup.indexOfSelectedItem;
+    NSString *titleC = popup.title;
+    [window close];
+    pump(5);
+    ASSERT_STR_EQ(first.UTF8String, "A");
+    ASSERT_EQ(selectedB, 1);
+    ASSERT_EQ(count, 3);
+    ASSERT_EQ(selectedC, 2);
+    ASSERT_STR_EQ(titleC.UTF8String, "C");
+}
+
+void run_menus_toolbars_tests(void) {
+    printf("=== Menus, toolbars, popup buttons ===\n");
+    RUN_TEST(test_menu_bar_follows_the_main_menu);
+    RUN_TEST(test_menu_delegate_hears_a_context_menu_open_and_close);
+    RUN_TEST(test_menu_delegate_hears_a_bar_menu_open_and_close);
+    RUN_TEST(test_toolbar_items_are_inserted_and_removed);
+    RUN_TEST(test_toolbar_items_are_validated);
+    RUN_TEST(test_pull_down_list_keeps_its_title);
+    RUN_TEST(test_popup_list_title_is_the_selected_item);
+}
