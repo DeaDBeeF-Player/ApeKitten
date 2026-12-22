@@ -83,10 +83,14 @@ BOOL _crb_scroll_view_viewport(CRViewPeer peer, NSRect *viewport) {
     return YES;
 }
 
+/* A smooth scroll (the wheel's animation, a touchpad) leaves the adjustments between two pixels, but the viewport puts
+   the content at whole pixels: at the value without its fraction. The offset is where the content is, else a view
+   placed at the top of what shows (a pinned title) would be placed a pixel lower than that top, with the content
+   showing above it. */
 BOOL _crb_scroll_view_offset(CRViewPeer peer, NSPoint *offset) {
     GtkScrolledWindow *sw = GTK_SCROLLED_WINDOW(peer);
-    offset->x = gtk_adjustment_get_value(gtk_scrolled_window_get_hadjustment(sw));
-    offset->y = gtk_adjustment_get_value(gtk_scrolled_window_get_vadjustment(sw));
+    offset->x = floor(gtk_adjustment_get_value(gtk_scrolled_window_get_hadjustment(sw)));
+    offset->y = floor(gtk_adjustment_get_value(gtk_scrolled_window_get_vadjustment(sw)));
     return YES;
 }
 

@@ -433,6 +433,30 @@ static void test_user_scroll_posts_bounds_and_live_scroll_notifications(void) {
     [f.window close];
 }
 
+/* A smooth scroll stops between two pixels: a view which the program puts at the top of what shows (a pinned title)
+   is at the top of what the scroll view shows, not a pixel lower with the document showing above it */
+static void test_view_at_the_top_of_what_shows_after_a_smooth_scroll(void) {
+    CRScrollFixture f = make_fixture();
+    NSView *pinned = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 280, 20)];
+    [f.document addSubview:pinned];
+    GtkWidget *viewport = gtk_widget_get_parent([f.document _gtkWidget]);
+    ASSERT_TRUE(viewport != NULL);
+    double values[3] = { 300.6, 512.5, 77.9 };
+    for (int i = 0; i < 3; i++) {
+        user_scroll_to(f.scroll, values[i]);
+        pump(50);
+        NSRect shown = f.scroll.documentVisibleRect;
+        /* the top of what shows is where the content is: at whole pixels */
+        ASSERT_DOUBLE_EQ(shown.origin.y, floor(values[i]), 0.01);
+        pinned.frame = NSMakeRect(0, shown.origin.y, 280, 20);
+        pump(100);
+        double x = -1, y = -1;
+        ASSERT_TRUE(_cr_gtk_translate_point([pinned _gtkWidget], viewport, 0, 0, &x, &y));
+        ASSERT_DOUBLE_EQ(y, 0.0, 0.01);
+    }
+    [f.window close];
+}
+
 #if CR_GTK == 3
 /* The wheel over the document moves the scroll view and tells the observers (GTK 3 delivers a real wheel event; the
    GTK 4 helper can only emit to the library's own controllers, not to the scrolled window's) */
@@ -465,6 +489,7 @@ void run_scroll_notifications_tests(void) {
     RUN_TEST(test_pinned_title_and_end_in_a_list_like_view);
 #if !defined(_WIN32) && !defined(__APPLE__)
     RUN_TEST(test_user_scroll_posts_bounds_and_live_scroll_notifications);
+    RUN_TEST(test_view_at_the_top_of_what_shows_after_a_smooth_scroll);
 #if CR_GTK == 3
     RUN_TEST(test_wheel_scroll_posts_bounds_change);
 #endif
