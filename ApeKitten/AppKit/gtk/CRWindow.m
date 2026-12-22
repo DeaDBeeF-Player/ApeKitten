@@ -602,10 +602,16 @@ static gboolean _cr_window_focus_settled_idle(gpointer data) {
 }
 #endif
 
+#if CR_GTK == 4
+static void _cr_window_x11_poll_start(GtkWidget *w);
+#endif
+
 static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
     (void)widget;
     NSWindow *win = (__bridge NSWindow *)user_data;
 #if CR_GTK == 4
+    _CRWindowOnScreenChanged(win, YES);
+    _cr_window_x11_poll_start(widget);
     _CRGtkWindow *s = _cr_state(win);
     if (s && !s->focusSettling) {
         s->focusSettling = YES;
@@ -625,6 +631,144 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
     }
     _CRWindowDidShow(win);
 }
+
+/* --- Minimized, and kept off the screen by the window manager ---
+   The window manager iconifies a window (the title bar button, a taskbar click), or unmaps it when its workspace goes
+   out of view. The toolkit's own "visible" stays on for both: they are told from here. A window which is covered by
+   others cannot be told on X11 (there is no occlusion state of a toplevel there). */
+
+#if CR_GTK == 3
+static gboolean _cr_window_state_event_cb(GtkWidget *widget, GdkEventWindowState *event, gpointer user_data) {
+    (void)widget;
+    NSWindow *win = (__bridge NSWindow *)user_data;
+    if (win && _cr_state(win) && (event->changed_mask & GDK_WINDOW_STATE_ICONIFIED)) {
+        _CRWindowShowStateChanged(win, (event->new_window_state & GDK_WINDOW_STATE_ICONIFIED) != 0);
+    }
+    return FALSE;
+}
+
+static gboolean _cr_window_map_event_cb(GtkWidget *widget, GdkEvent *event, gpointer user_data) {
+    (void)widget;
+    (void)event;
+    NSWindow *win = (__bridge NSWindow *)user_data;
+    if (win && _cr_state(win)) _CRWindowOnScreenChanged(win, YES);
+    return FALSE;
+}
+
+static gboolean _cr_window_unmap_event_cb(GtkWidget *widget, GdkEvent *event, gpointer user_data) {
+    (void)widget;
+    (void)event;
+    NSWindow *win = (__bridge NSWindow *)user_data;
+    if (win && _cr_state(win)) _CRWindowOnScreenChanged(win, NO);
+    return FALSE;
+}
+#else
+/* The state of the toplevel surface: minimized, and (where the system tells it) not to be seen: suspended */
+static void _cr_window_surface_state_cb(GObject *surface, GParamSpec *pspec, gpointer user_data) {
+    (void)pspec;
+    NSWindow *win = (__bridge NSWindow *)user_data;
+    if (!win || !_cr_state(win)) return;
+    GdkToplevelState state = gdk_toplevel_get_state(GDK_TOPLEVEL(surface));
+    _CRWindowShowStateChanged(win, (state & GDK_TOPLEVEL_STATE_MINIMIZED) != 0);
+#if GTK_CHECK_VERSION(4, 12, 0)
+    /* (the system which tells it, Wayland: the surface is not drawn for being hidden or on another workspace) */
+    BOOL suspended = (state & GDK_TOPLEVEL_STATE_SUSPENDED) != 0;
+    if (suspended != (g_object_get_data(surface, "cr-suspended") != NULL)) {
+        g_object_set_data(surface, "cr-suspended", suspended ? GINT_TO_POINTER(1) : NULL);
+        _CRWindowOnScreenChanged(win, !suspended);
+    }
+#endif
+}
+
+/* XWindowAttributes of Xlib (a stable ABI), without its header, whose macros (Bool, None, Status...) collide with ours */
+typedef struct {
+    int x, y, width, height, border_width, depth;
+    void *visual;
+    unsigned long root;
+    int windowClass, bit_gravity, win_gravity, backing_store;
+    unsigned long backing_planes, backing_pixel;
+    int save_under;
+    unsigned long colormap;
+    int map_installed, map_state;
+    long all_event_masks, your_event_masks, do_not_propagate_mask;
+    int override_redirect;
+    void *screen;
+    char reserved[64];
+} _CRXWindowAttributes;
+enum { _CRXIsViewable = 2 };
+
+/* GTK 4 on X11 hears of the window manager unmapping a window (another workspace) and does not tell: it is asked
+   of the X server while the window is shown */
+static gboolean _cr_window_x11_poll_cb(gpointer data) {
+    GtkWidget *w = GTK_WIDGET(data);
+    NSWindow *win = (__bridge NSWindow *)g_object_get_data(G_OBJECT(w), "cr-nswindow");
+    if (!win || !gtk_widget_get_mapped(w)) {
+        g_object_set_data(G_OBJECT(w), "cr-x11-poll", NULL);
+        return G_SOURCE_REMOVE;
+    }
+    _CRX11Window x;
+    int (*attributes)(void *, unsigned long, _CRXWindowAttributes *) = NULL;
+    *(void **)&attributes = dlsym(RTLD_DEFAULT, "XGetWindowAttributes");
+    _CRXWindowAttributes a;
+    memset(&a, 0, sizeof(a));
+    if (attributes && _cr_x11_window(w, &x) && x.xid && attributes(x.display, x.xid, &a)) {
+        /* Only a change after the window was seen on the display (the display maps it a little after GTK does): the
+           other sources, the surface, are not argued with */
+        int now = a.map_state == _CRXIsViewable ? 1 : 2;
+        int before = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "cr-x11-viewable")); /* 0: not seen yet */
+        if (before == 0) {
+            int misses = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "cr-x11-misses"));
+            if (now == 1) {
+                g_object_set_data(G_OBJECT(w), "cr-x11-viewable", GINT_TO_POINTER(1));
+            } else if (++misses >= 3) { /* not on the display for long: kept off it */
+                g_object_set_data(G_OBJECT(w), "cr-x11-viewable", GINT_TO_POINTER(2));
+                _CRWindowOnScreenChanged(win, NO);
+            }
+            g_object_set_data(G_OBJECT(w), "cr-x11-misses", GINT_TO_POINTER(misses));
+        } else if (before != now) {
+            g_object_set_data(G_OBJECT(w), "cr-x11-viewable", GINT_TO_POINTER(now));
+            _CRWindowOnScreenChanged(win, now == 1);
+        }
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+static void _cr_window_x11_poll_start(GtkWidget *w) {
+    g_object_set_data(G_OBJECT(w), "cr-x11-viewable", NULL); /* shown again: not seen on the display yet */
+    g_object_set_data(G_OBJECT(w), "cr-x11-misses", NULL);
+    if (g_object_get_data(G_OBJECT(w), "cr-x11-poll")) return;
+    if (strcmp(G_OBJECT_TYPE_NAME(gtk_widget_get_display(w)), "GdkX11Display") != 0) return;
+    g_object_set_data(G_OBJECT(w), "cr-x11-poll", GINT_TO_POINTER(1));
+    g_timeout_add_full(G_PRIORITY_DEFAULT, 250, _cr_window_x11_poll_cb, g_object_ref(w), g_object_unref);
+}
+
+/* The display unmaps (or maps) the surface of a window of another workspace, and the widget stays shown */
+static void _cr_window_surface_mapped_cb(GObject *surface, GParamSpec *pspec, gpointer user_data) {
+    (void)pspec;
+    NSWindow *win = (__bridge NSWindow *)user_data;
+    if (win && _cr_state(win)) _CRWindowOnScreenChanged(win, gdk_surface_get_mapped(GDK_SURFACE(surface)));
+}
+
+static void _cr_window_realize_cb(GtkWidget *widget, gpointer user_data) {
+    GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(widget));
+    if (surface && GDK_IS_TOPLEVEL(surface)) {
+        g_signal_connect(surface, "notify::state", G_CALLBACK(_cr_window_surface_state_cb), user_data);
+        g_signal_connect(surface, "notify::mapped", G_CALLBACK(_cr_window_surface_mapped_cb), user_data);
+    }
+}
+
+static void _cr_window_unrealize_cb(GtkWidget *widget, gpointer user_data) {
+    GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(widget));
+    if (surface) g_signal_handlers_disconnect_by_data(surface, user_data);
+}
+
+/* The toplevel is not shown any more (hidden, or unmapped by the window manager) or is again */
+static void _cr_window_unmap_cb(GtkWidget *widget, gpointer user_data) {
+    (void)widget;
+    NSWindow *win = (__bridge NSWindow *)user_data;
+    if (win && _cr_state(win)) _CRWindowOnScreenChanged(win, NO);
+}
+#endif
 
 /* --- Life --- */
 
@@ -678,6 +822,15 @@ CRWindowPeer _crb_window_create(void *window, NSSize contentSize, BOOL resizable
     g_signal_connect(w, "destroy", G_CALLBACK(_cr_window_destroy_cb), window);
     _cr_gtk_window_connect_close(w, _cr_window_close_request_cb, window);
     g_signal_connect(w, "map", G_CALLBACK(_cr_window_map_cb), window);
+#if CR_GTK == 3
+    g_signal_connect(w, "window-state-event", G_CALLBACK(_cr_window_state_event_cb), window);
+    g_signal_connect(w, "map-event", G_CALLBACK(_cr_window_map_event_cb), window);
+    g_signal_connect(w, "unmap-event", G_CALLBACK(_cr_window_unmap_event_cb), window);
+#else
+    g_signal_connect(w, "unmap", G_CALLBACK(_cr_window_unmap_cb), window);
+    g_signal_connect(w, "realize", G_CALLBACK(_cr_window_realize_cb), window);
+    g_signal_connect(w, "unrealize", G_CALLBACK(_cr_window_unrealize_cb), window);
+#endif
 
     s->rootBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     _cr_gtk_set_child(w, s->rootBox);

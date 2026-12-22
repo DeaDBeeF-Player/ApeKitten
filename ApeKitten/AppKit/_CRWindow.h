@@ -69,6 +69,9 @@ extern void _CRWindowDidShow(NSWindow *window);
 /* The window was shown, hidden, minimized or restored, by the program or by the system. A backend which cannot tell
    does not call it: what the program does itself is noticed without it. */
 extern void _CRWindowShowStateChanged(NSWindow *window, BOOL miniaturized);
+/* The system keeps a window which is ordered in off the screen (it is on another workspace, or unmapped by the window
+   manager), or shows it again: only its occlusion state changes. A backend which cannot tell does not call it. */
+extern void _CRWindowOnScreenChanged(NSWindow *window, BOOL onScreen);
 /* The keyboard focus moved to a widget (NULL: none): the first responder follows. Not to be called while
    _CRWindowIsChangingFirstResponder, when the shared code moves the focus itself. */
 extern void _CRWindowFocusChanged(NSWindow *window, CRViewPeer focus);

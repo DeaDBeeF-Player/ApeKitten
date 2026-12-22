@@ -88,6 +88,7 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
     BOOL _placementDone;         /* the window was shown once (its first place was chosen) */
     BOOL _miniaturized;          /* as the backend tells */
     BOOL _viewsShown;            /* what the view controllers were told of */
+    BOOL _offScreen;             /* ordered in, but the system keeps it off the screen (another workspace, ...) */
     BOOL _changingShown;         /* this code shows or hides the window and settles that itself */
     NSWindowOcclusionState _occlusion; /* what the observers were told of last */
 }
@@ -104,6 +105,7 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
 - (void)_applyWantedContentSize;
 - (void)_updateViewsShown;
 - (void)_placeBeforeFirstShow;
+- (void)_updateOcclusionState;
 @end
 
 /* The windows that exist, in the order they were made, not retained: -[NSApplication windows], and so that a change to
@@ -279,6 +281,17 @@ void _CRWindowShowStateChanged(NSWindow *win, BOOL miniaturized) {
     if (win->_deallocating) return;
     win->_miniaturized = miniaturized;
     if (!win->_changingShown) [win _updateViewsShown];
+}
+
+/* Like AppKit's windows on another space: the window stays visible and its views stay in place (no viewDidDisappear),
+   only the occlusion state tells that nothing of it can be seen */
+void _CRWindowOnScreenChanged(NSWindow *win, BOOL onScreen) {
+    if (win->_deallocating || win->_offScreen == !onScreen) return;
+    win->_offScreen = !onScreen;
+    __weak NSWindow *weakSelf = win;
+    _crb_app_perform_when_idle(^{
+        [weakSelf _updateOcclusionState];
+    });
 }
 
 /* The new first responder is not told twice:-makeFirstResponder: sets _changingFirstResponder while it moves the focus
@@ -602,7 +615,7 @@ static void _cr_view_backing_changed(NSView *view) {
 }
 
 - (void)_updateOcclusionState {
-    NSWindowOcclusionState state = _viewsShown ? NSWindowOcclusionStateVisible : 0;
+    NSWindowOcclusionState state = (_viewsShown && !_offScreen) ? NSWindowOcclusionStateVisible : 0;
     if (state == _occlusion) return;
     _occlusion = state;
     id delegate = self.delegate;
