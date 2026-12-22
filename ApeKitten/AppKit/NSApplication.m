@@ -195,6 +195,13 @@ static void _cr_terminate_now(NSApplication *app) {
 - (NSWindow *)keyWindow { return _CRActiveWindow(); }
 - (NSArray<NSWindow *> *)windows { return _CRAllWindows(); }
 - (NSWindow *)modalWindow { return _CRModalWindow(); }
+
+/* The window which carries the menu bar shows the new main menu at once, as in AppKit */
+- (void)setMainMenu:(NSMenu *)mainMenu {
+    if (_mainMenu == mainMenu) return;
+    _mainMenu = mainMenu;
+    _CRMenuBarsNeedRebuild();
+}
 - (NSAppearance *)effectiveAppearance { return [NSAppearance currentAppearance]; }
 
 static NSImage *g_iconImage = nil;

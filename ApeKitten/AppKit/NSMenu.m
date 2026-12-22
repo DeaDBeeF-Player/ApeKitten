@@ -27,6 +27,32 @@
 
 static int _crMenuRefreshDepth = 0;
 
+/* Whether a menu is the main menu or one of its submenus */
+static BOOL _cr_menu_in_tree(NSMenu *root, NSMenu *menu, int depth) {
+    if (!root || depth > 16) return NO;
+    if (root == menu) return YES;
+    for (NSMenuItem *item in root.itemArray) {
+        if (item.submenu && _cr_menu_in_tree(item.submenu, menu, depth + 1)) return YES;
+    }
+    return NO;
+}
+
+/* The menu bars are built from the main menu: one which changed in what they show (its items, their key equivalents,
+   submenus, the titles of the bar) is built again, once, from the main loop, as AppKit shows such a change at once.
+   The titles, states and enabling of the items in the menus are brought up to date when a menu opens, and a change
+   made while one opens (-menuNeedsUpdate:) is shown by that refresh where the platform can (see the backends). */
+static BOOL g_menuBarsRebuildDue;
+
+static void _cr_main_menu_changed(NSMenu *menu) {
+    if (!menu || _crMenuRefreshDepth > 0 || g_menuBarsRebuildDue) return;
+    if (!NSApp || !_cr_menu_in_tree(NSApp.mainMenu, menu, 0)) return;
+    g_menuBarsRebuildDue = YES;
+    _crb_app_perform_when_idle(^{
+        g_menuBarsRebuildDue = NO;
+        _CRMenuBarsNeedRebuild();
+    });
+}
+
 @implementation NSMenuItem
 
 + (NSMenuItem *)separatorItem {
@@ -60,6 +86,34 @@ static int _crMenuRefreshDepth = 0;
 }
 
 - (BOOL)isSeparatorItem { return _separatorItem; }
+
+- (void)setKeyEquivalent:(NSString *)keyEquivalent {
+    NSString *value = keyEquivalent ? [keyEquivalent copy] : @"";
+    if ([_keyEquivalent isEqualToString:value]) return;
+    _keyEquivalent = value;
+    _cr_main_menu_changed(_menu);
+}
+
+- (void)setKeyEquivalentModifierMask:(NSUInteger)mask {
+    if (_keyEquivalentModifierMask == mask) return;
+    _keyEquivalentModifierMask = mask;
+    _cr_main_menu_changed(_menu);
+}
+
+- (void)setSubmenu:(NSMenu *)submenu {
+    if (_submenu == submenu) return;
+    _submenu = submenu;
+    _cr_main_menu_changed(_menu);
+}
+
+/* The bar shows the titles of the main menu's items itself; those of the items in its menus are brought up to date
+   when a menu opens */
+- (void)setTitle:(NSString *)title {
+    NSString *value = title ? [title copy] : @"";
+    if ([_title isEqualToString:value]) return;
+    _title = value;
+    if (_menu && _menu == NSApp.mainMenu) _cr_main_menu_changed(_menu);
+}
 
 - (void)setHidden:(BOOL)hidden {
     if (_hidden == hidden) return;
@@ -180,6 +234,15 @@ static BOOL _cr_context_menu_location(NSEvent *event, NSView *view, NSPoint *at)
     if (!newItem) return;
     [_items addObject:newItem];
     newItem.menu = self;
+    _cr_main_menu_changed(self);
+}
+
+/* (the bar may show the title of a submenu, see _CRMenuSubmenuTitle) */
+- (void)setTitle:(NSString *)title {
+    NSString *value = title ? [title copy] : @"";
+    if ([_title isEqualToString:value]) return;
+    _title = value;
+    _cr_main_menu_changed(self);
 }
 
 - (NSMenuItem *)addItemWithTitle:(NSString *)string action:(SEL)selector keyEquivalent:(NSString *)charCode {
@@ -198,13 +261,15 @@ static BOOL _cr_context_menu_location(NSEvent *event, NSView *view, NSPoint *at)
     if (newItem && index >= 0 && (NSUInteger)index <= _items.count) {
         [_items insertObject:newItem atIndex:(NSUInteger)index];
         newItem.menu = self;
+        _cr_main_menu_changed(self);
     }
 }
 
 - (void)removeItem:(NSMenuItem *)item {
-    if (!item) return;
+    if (!item || ![_items containsObject:item]) return;
     [_items removeObject:item];
     if (item.menu == self) item.menu = nil;
+    _cr_main_menu_changed(self);
 }
 
 - (void)removeItemAtIndex:(NSInteger)index {
@@ -212,14 +277,17 @@ static BOOL _cr_context_menu_location(NSEvent *event, NSView *view, NSPoint *at)
         NSMenuItem *item = _items[(NSUInteger)index];
         [_items removeObjectAtIndex:(NSUInteger)index];
         if (item.menu == self) item.menu = nil;
+        _cr_main_menu_changed(self);
     }
 }
 
 - (void)removeAllItems {
+    if (!_items.count) return;
     for (NSMenuItem *item in _items) {
         if (item.menu == self) item.menu = nil;
     }
     [_items removeAllObjects];
+    _cr_main_menu_changed(self);
 }
 
 - (NSMenuItem *)itemWithTag:(NSInteger)tag {
