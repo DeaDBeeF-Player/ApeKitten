@@ -366,6 +366,22 @@ static void test_click_selects_then_second_click_edits_then_outside_click_ends(v
     [k.window close];
 }
 
+/* Every click records where a Shift range starts, also one made while the table selects one row only (as AppKit) */
+static void test_shift_anchor_is_recorded_without_multiple_selection(void) {
+    Keys k = keys_fixture(YES, YES);
+    k.table.allowsMultipleSelection = NO;
+    click_cell(k, 0, 0, 0);
+    click_cell(k, 0, 2, NSEventModifierFlagShift); /* (one row only: it selects row 2, which is the anchor then) */
+    ASSERT_EQ(k.table.selectedRowIndexes.count, 1);
+    ASSERT_TRUE([k.table isRowSelected:2]);
+    k.table.allowsMultipleSelection = YES;
+    click_cell(k, 0, 1, NSEventModifierFlagShift);
+    ASSERT_EQ(k.table.selectedRowIndexes.count, 2);
+    ASSERT_TRUE([k.table isRowSelected:1] && [k.table isRowSelected:2]);
+    ASSERT_EQ(k.table.editedRow, -1);
+    [k.window close];
+}
+
 static void test_modifier_clicks_select_rows_and_do_not_edit(void) {
     Keys k = keys_fixture(YES, YES);
     k.table.allowsMultipleSelection = YES;
@@ -1314,6 +1330,7 @@ void run_table_keys_tests(void) {
     RUN_TEST(test_divider_can_be_dragged_after_the_sidebar_collapsed_and_expanded);
     RUN_TEST(test_click_selects_then_second_click_edits_then_outside_click_ends);
     RUN_TEST(test_modifier_clicks_select_rows_and_do_not_edit);
+    RUN_TEST(test_shift_anchor_is_recorded_without_multiple_selection);
     RUN_TEST(test_press_on_a_field_selects_its_row_first_and_edits_in_the_selected_row);
     RUN_TEST(test_cells_of_a_selected_row_have_the_text_colour_of_the_selection_and_after_the_edit_the_look_of_their_row);
     RUN_TEST(test_selected_row_is_one_colour_at_the_left_edge_of_its_cells);
