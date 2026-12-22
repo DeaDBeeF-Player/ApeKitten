@@ -279,6 +279,8 @@ static void xdo(const char *verb, unsigned long xid) {
     if (system(command) != 0) fprintf(stderr, "  %s failed\n", command);
 }
 
+static BOOL window_manager_runs(void);
+
 static void test_a_window_unmapped_by_the_display_is_not_seen_until_mapped_again(void) {
     if (!on_x11()) SKIP_TEST("needs an X11 display and xdotool");
     OccFixture f = fixture();
@@ -288,17 +290,25 @@ static void test_a_window_unmapped_by_the_display_is_not_seen_until_mapped_again
     xdo("windowunmap", xid);
     pump(700); /* (GTK 4 on X11 asks the display four times a second) */
     ASSERT_FALSE(seen(f.window));
-    /* as AppKit's window on another space: still ordered in, and tracked as shown (N260) */
-    ASSERT_TRUE(f.window.isVisible);
     ASSERT_FALSE(f.window.isOnActiveSpace);
-    ASSERT_FALSE(f.window.isMiniaturized);
-    ASSERT_EQ(f.controller->disappeared, 0);
+    if (window_manager_runs()) {
+        /* as AppKit's window on another space: still ordered in, and tracked as shown (N260) */
+        ASSERT_TRUE(f.window.isVisible);
+        ASSERT_FALSE(f.window.isMiniaturized);
+        ASSERT_EQ(f.controller->disappeared, 0);
+    } else {
+        /* Without a window manager the toolkit takes the unmap for an iconify (nothing tells otherwise); the window
+           and what the view controllers were told agree with that */
+        ASSERT_EQ(f.window.isVisible, !f.window.isMiniaturized);
+        ASSERT_EQ(f.controller->disappeared, f.window.isMiniaturized ? 1 : 0);
+    }
     int ticks, draws;
     measure(f, 300, &ticks, &draws);
     ASSERT_EQ(ticks, 0);
     ASSERT_EQ(draws, 0);
     xdo("windowmap", xid);
     pump(700);
+    ASSERT_FALSE(f.window.isMiniaturized);
     ASSERT_TRUE(f.window.isVisible);
     ASSERT_TRUE(f.window.isOnActiveSpace);
     ASSERT_TRUE(seen(f.window));
