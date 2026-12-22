@@ -60,6 +60,9 @@ extern NSWindow *_CRActiveWindow(void);
 extern NSWindow *_CRSheetParent(NSWindow *sheetWindow);
 /* A toolbar was shown or hidden: the windows that have it update */
 extern void _CRWindowToolbarsChanged(void);
+/* An event was handled, a window became the key one or a toolbar was built: the items of the toolbars are validated
+   from the main loop, once (NSToolbar.m) */
+extern void _CRToolbarsNeedValidation(void);
 /* The main menu changed */
 extern void _CRMenuBarsNeedRebuild(void);
 

@@ -215,6 +215,7 @@ void _CRWindowKeyStateChanged(NSWindow *win, BOOL active) {
     if (active == win->_keyNotified) return; /* GTK notifies on every change of the property: tell only what changed */
     win->_keyNotified = active;
     if (active) g_lastKeyWindow = win;
+    _CRToolbarsNeedValidation(); /* the responder chain changed */
     NSNotification *note = [NSNotification notificationWithName:active ? NSWindowDidBecomeKeyNotification
                                                                        : NSWindowDidResignKeyNotification
                                                           object:win];

@@ -13,6 +13,7 @@
 #import "_CRViewLayout.h"
 #import "_CRWindow.h"
 #import "backend/_crb_toolbar.h"
+#import "backend/_crb_app.h"
 #import <objc/runtime.h>
 #import <stdlib.h>
 
@@ -24,6 +25,18 @@ NSToolbarItemIdentifier const NSToolbarSpaceItemIdentifier = @"NSToolbarSpaceIte
 NSToolbarItemIdentifier const NSToolbarFlexibleSpaceItemIdentifier = @"NSToolbarFlexibleSpaceItem";
 NSToolbarItemIdentifier const NSToolbarToggleSidebarItemIdentifier = @"NSToolbarToggleSidebarItem";
 
+@interface NSObject (CRToolbarValidation)
+- (BOOL)validateToolbarItem:(NSToolbarItem *)item;
+- (BOOL)validateUserInterfaceItem:(id)item;
+@end
+
+@interface NSToolbarItem () {
+@public
+    __weak NSControl *_builtButton; /* the button the toolbar made for an item without a view */
+}
+@property (nullable, readwrite, weak) NSToolbar *toolbar;
+@end
+
 @implementation NSToolbarItem
 
 - (instancetype)initWithItemIdentifier:(NSToolbarItemIdentifier)itemIdentifier {
@@ -31,8 +44,36 @@ NSToolbarItemIdentifier const NSToolbarToggleSidebarItemIdentifier = @"NSToolbar
     if (self) {
         _itemIdentifier = [itemIdentifier copy];
         _label = @"";
+        _enabled = YES;
+        _autovalidates = YES;
     }
     return self;
+}
+
+- (void)setEnabled:(BOOL)enabled {
+    _enabled = enabled;
+    NSControl *control = _builtButton;
+    if (!control && [_view isKindOfClass:[NSControl class]]) control = (NSControl *)_view;
+    if (control && control.enabled != enabled) control.enabled = enabled;
+}
+
+/* The view which shows the item: its own, or the button the toolbar made for it (nil before the toolbar is shown) */
+- (NSView *)_shownView {
+    return _view ?: _builtButton;
+}
+
+- (void)validate {
+    if (_view || !_action) return; /* AppKit leaves an item with a view of its own (or without an action) alone */
+    id target = _target ?: [NSApp targetForAction:_action];
+    BOOL enabled;
+    if ([target respondsToSelector:@selector(validateToolbarItem:)]) {
+        enabled = [target validateToolbarItem:self];
+    } else if ([target respondsToSelector:@selector(validateUserInterfaceItem:)]) {
+        enabled = [target validateUserInterfaceItem:self];
+    } else {
+        enabled = target != nil && [target respondsToSelector:_action];
+    }
+    if (enabled != _enabled) self.enabled = enabled;
 }
 
 @end
@@ -199,8 +240,109 @@ static int _cr_toolbar_gap(_CRToolbarSlot *a, _CRToolbarSlot *b) {
 - (void)_registerItemView:(NSView *)view forIdentifier:(NSToolbarItemIdentifier)identifier;
 @end
 
+/* After an event, a change of the key window or a toolbar shown, the toolbars of the windows are validated, once, from
+   the main loop: as AppKit does in -[NSWindow update] */
+static BOOL g_toolbarValidationDue;
+
+void _CRToolbarsNeedValidation(void) {
+    if (g_toolbarValidationDue) return;
+    g_toolbarValidationDue = YES;
+    _crb_app_perform_when_idle(^{
+        g_toolbarValidationDue = NO;
+        for (NSWindow *window in _CRAllWindows()) {
+            NSToolbar *toolbar = window.toolbar;
+            if (toolbar.visible && window.isVisible) [toolbar validateVisibleItems];
+        }
+    });
+}
+
 @implementation NSToolbar {
     NSMutableDictionary<NSString *, NSView *> *_itemViews; /* the views built for the items, by identifier */
+    NSMutableArray<NSToolbarItem *> *_items;               /* nil until the delegate was asked */
+}
+
+- (void)setDelegate:(id<NSToolbarDelegate>)delegate {
+    if (_delegate == delegate) return;
+    _delegate = delegate;
+    _items = nil; /* the new delegate names the items */
+}
+
+/* The item for an identifier: the delegate makes it; the spaces are the toolbar's own */
+- (NSToolbarItem *)_makeItemWithIdentifier:(NSToolbarItemIdentifier)ident {
+    NSToolbarItem *item = nil;
+    if (![ident isEqualToString:NSToolbarFlexibleSpaceItemIdentifier] &&
+        ![ident isEqualToString:NSToolbarSpaceItemIdentifier]) {
+        id<NSToolbarDelegate> del = _delegate;
+        if ([del respondsToSelector:@selector(toolbar:itemForItemIdentifier:willBeInsertedIntoToolbar:)]) {
+            item = [del toolbar:self itemForItemIdentifier:ident willBeInsertedIntoToolbar:YES];
+        }
+    }
+    /* (also the sidebar button, which the delegate does not make: the toolbar shows its own) */
+    if (!item && ([ident isEqualToString:NSToolbarFlexibleSpaceItemIdentifier] ||
+                  [ident isEqualToString:NSToolbarSpaceItemIdentifier] ||
+                  [ident isEqualToString:NSToolbarToggleSidebarItemIdentifier])) {
+        item = [[NSToolbarItem alloc] initWithItemIdentifier:ident];
+    }
+    item.toolbar = self;
+    return item;
+}
+
+/* The items, asked of the delegate the first time; nil without a delegate which names them (as in AppKit, it has to
+   name the allowed items too) */
+- (NSMutableArray<NSToolbarItem *> *)_loadedItems {
+    if (_items) return _items;
+    id<NSToolbarDelegate> del = _delegate;
+    if (!del || ![del respondsToSelector:@selector(toolbarDefaultItemIdentifiers:)] ||
+        ![del respondsToSelector:@selector(toolbarAllowedItemIdentifiers:)] ||
+        ![del respondsToSelector:@selector(toolbar:itemForItemIdentifier:willBeInsertedIntoToolbar:)]) {
+        return nil;
+    }
+    _items = [NSMutableArray array];
+    for (NSToolbarItemIdentifier ident in [del toolbarDefaultItemIdentifiers:self]) {
+        NSToolbarItem *item = [self _makeItemWithIdentifier:ident];
+        if (item) [_items addObject:item];
+    }
+    return _items;
+}
+
+- (NSArray<NSToolbarItem *> *)items {
+    return [[self _loadedItems] copy] ?: @[];
+}
+
+- (NSArray<NSToolbarItem *> *)visibleItems {
+    return _visible ? self.items : @[];
+}
+
+/* The windows which show the toolbar build it again */
+- (void)_itemsChanged {
+    for (NSWindow *window in _CRAllWindows()) {
+        if (window.toolbar == self) window.toolbar = self;
+    }
+}
+
+- (void)insertItemWithItemIdentifier:(NSToolbarItemIdentifier)itemIdentifier atIndex:(NSInteger)index {
+    NSMutableArray<NSToolbarItem *> *items = [self _loadedItems];
+    if (!items || !itemIdentifier || index < 0 || (NSUInteger)index > items.count) return;
+    NSToolbarItem *item = [self _makeItemWithIdentifier:itemIdentifier];
+    if (!item) return;
+    [items insertObject:item atIndex:(NSUInteger)index];
+    [self _itemsChanged];
+}
+
+- (void)removeItemAtIndex:(NSInteger)index {
+    NSMutableArray<NSToolbarItem *> *items = [self _loadedItems];
+    if (!items || index < 0 || (NSUInteger)index >= items.count) return;
+    NSToolbarItem *item = items[(NSUInteger)index];
+    [items removeObjectAtIndex:(NSUInteger)index];
+    [_itemViews removeObjectForKey:item.itemIdentifier];
+    item.toolbar = nil;
+    [self _itemsChanged];
+}
+
+- (void)validateVisibleItems {
+    for (NSToolbarItem *item in self.visibleItems) {
+        if (item.autovalidates) [item validate];
+    }
 }
 
 - (instancetype)initWithIdentifier:(NSString *)identifier {
@@ -241,10 +383,6 @@ static int _cr_toolbar_gap(_CRToolbarSlot *a, _CRToolbarSlot *b) {
     [self _updateSelection];
 }
 
-- (void)removeItemAtIndex:(NSInteger)index {
-    (void)index;
-}
-
 @end
 
 /* The picture of the sidebar button: a rounded rectangle with a divider and the left pane filled ("sidebar left"),
@@ -273,14 +411,10 @@ static NSImage *_cr_sidebar_glyph(void) {
 NSView *_CRToolbarCreateView(NSToolbar *toolbar, NSMutableArray *retainedItems) {
     if (!toolbar) return nil;
     id<NSToolbarDelegate> del = toolbar.delegate;
-    /* as in AppKit, the delegate has to name the allowed items too: without that the toolbar stays empty */
-    if (!del || ![del respondsToSelector:@selector(toolbarDefaultItemIdentifiers:)] ||
-        ![del respondsToSelector:@selector(toolbarAllowedItemIdentifiers:)] ||
-        ![del respondsToSelector:@selector(toolbar:itemForItemIdentifier:willBeInsertedIntoToolbar:)]) {
-        return nil;
-    }
-    NSArray<NSToolbarItemIdentifier> *ids = [del toolbarDefaultItemIdentifiers:toolbar];
-    if (!ids || ids.count == 0) return nil;
+    /* as in AppKit, the delegate has to name the allowed items too: without that the toolbar stays empty
+       (-_loadedItems); the items are made once, and built into a view each time the window builds its chrome */
+    NSArray<NSToolbarItem *> *items = toolbar.items;
+    if (items.count == 0) return nil;
 
     NSArray<NSToolbarItemIdentifier> *selectable = nil;
     if ([del respondsToSelector:@selector(toolbarSelectableItemIdentifiers:)]) {
@@ -288,8 +422,8 @@ NSView *_CRToolbarCreateView(NSToolbar *toolbar, NSMutableArray *retainedItems) 
     }
 
     _CRToolbarView *bar = [[_CRToolbarView alloc] initWithFrame:NSZeroRect];
-    for (NSUInteger i = 0; i < ids.count; i++) {
-        NSToolbarItemIdentifier ident = ids[i];
+    for (NSToolbarItem *cached in items) {
+        NSToolbarItemIdentifier ident = cached.itemIdentifier;
         if ([ident isEqualToString:NSToolbarFlexibleSpaceItemIdentifier]) {
             [bar addSpaceWidth:0 flexible:YES];
             continue;
@@ -298,7 +432,11 @@ NSView *_CRToolbarCreateView(NSToolbar *toolbar, NSMutableArray *retainedItems) 
             [bar addSpaceWidth:12 flexible:NO];
             continue;
         }
-        NSToolbarItem *item = [del toolbar:toolbar itemForItemIdentifier:ident willBeInsertedIntoToolbar:YES];
+        /* the toolbar's own sidebar button stands for an item which the delegate did not make */
+        NSToolbarItem *item = (object_getClass(cached) == [NSToolbarItem class] && !cached.view && !cached.action &&
+                               [ident isEqualToString:NSToolbarToggleSidebarItemIdentifier])
+                                  ? nil
+                                  : cached;
         if (!item && [ident isEqualToString:NSToolbarToggleSidebarItemIdentifier]) {
             /* The system's sidebar button: the delegate does not provide it. It sends toggleSidebar: down the
                responder chain, to the split view controller. A one-segment control of the same kind as the
@@ -339,11 +477,14 @@ NSView *_CRToolbarCreateView(NSToolbar *toolbar, NSMutableArray *retainedItems) 
             if (bw && selectable && [selectable containsObject:ident]) {
                 _crb_toolbar_button_selects(bw, toolbar, ident);
             }
+            button.enabled = item.enabled;
+            item->_builtButton = button;
             view = button;
         }
         [toolbar _registerItemView:view forIdentifier:ident];
         [bar addItemView:view minSize:item.minSize maxSize:item.maxSize withPicture:withPicture];
     }
     if (retainedItems) [retainedItems addObject:bar]; /* keeps the view alive with the window */
+    _CRToolbarsNeedValidation();
     return bar;
 }

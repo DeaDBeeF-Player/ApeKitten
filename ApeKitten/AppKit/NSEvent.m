@@ -4,6 +4,7 @@
  */
 
 #import "_CREvents.h"
+#import "_CRWindow.h"
 
 /* A handler added with +addLocalMonitorForEventsMatchingMask:handler: */
 @interface _CRLocalMonitor : NSObject {
@@ -29,6 +30,8 @@ NSEvent *_CRCurrentEvent(void) { return g_currentEvent; }
 NSEvent *_CRSetCurrentEvent(NSEvent *event) {
     NSEvent *previous = g_currentEvent;
     g_currentEvent = event;
+    /* (an event of the user may change what the toolbar items can do, as AppKit's -[NSWindow update] assumes) */
+    if (event && event.type != NSEventTypeMouseMoved) _CRToolbarsNeedValidation();
     return previous;
 }
 

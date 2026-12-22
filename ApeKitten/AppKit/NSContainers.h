@@ -62,6 +62,8 @@ extern NSToolbarItemIdentifier const NSToolbarSpaceItemIdentifier NS_SWIFT_NAME(
 extern NSToolbarItemIdentifier const NSToolbarFlexibleSpaceItemIdentifier NS_SWIFT_NAME(flexibleSpace);
 extern NSToolbarItemIdentifier const NSToolbarToggleSidebarItemIdentifier NS_SWIFT_NAME(toggleSidebar);
 
+@class NSToolbar;
+
 @interface NSToolbarItem : NSObject
 @property (readonly, copy) NSToolbarItemIdentifier itemIdentifier;
 @property (nonatomic, copy) NSString *label;
@@ -75,8 +77,20 @@ extern NSToolbarItemIdentifier const NSToolbarToggleSidebarItemIdentifier NS_SWI
 @property (nonatomic, assign) NSSize maxSize;
 @property (nonatomic, assign) NSInteger visibilityPriority;
 @property (nonatomic, assign, getter=isBordered) BOOL bordered;
+/* YES by default, as in AppKit; the button of the item follows it */
 @property (nonatomic, assign, getter=isEnabled) BOOL enabled;
+@property (nonatomic, assign) BOOL autovalidates;
+@property (nullable, readonly, weak) NSToolbar *toolbar;
 - (instancetype)initWithItemIdentifier:(NSToolbarItemIdentifier)itemIdentifier NS_DESIGNATED_INITIALIZER;
+/* As in AppKit, for an item without a view of its own: enabled if its target (or, without one, whoever in the
+   responder chain answers its action) says so in validateToolbarItem: (else validateUserInterfaceItem:), or else if
+   there is one which does the action. The toolbar validates its items when it is shown, when a window becomes the
+   key one and after each event (validateVisibleItems), the items which have autovalidates. */
+- (void)validate;
+@end
+
+@protocol NSToolbarItemValidation <NSObject>
+- (BOOL)validateToolbarItem:(NSToolbarItem *)item;
 @end
 
 @class NSToolbar;
@@ -102,8 +116,15 @@ extern NSToolbarItemIdentifier const NSToolbarToggleSidebarItemIdentifier NS_SWI
 @property (nonatomic, assign) BOOL showsBaselineSeparator;
 @property (nullable, nonatomic, copy) NSToolbarItemIdentifier selectedItemIdentifier;
 @property (nonatomic, assign, getter=isVisible) BOOL visible;
+/* The items, the spaces included, as in AppKit: those the delegate names in toolbarDefaultItemIdentifiers: when the
+   toolbar is first shown or asked, each made once by the delegate, and changed with -insertItemWithItemIdentifier:
+   atIndex: and -removeItemAtIndex:. All of them are shown (ApeKitten has no overflow menu). */
+@property (readonly, copy) NSArray<NSToolbarItem *> *items;
+@property (nullable, readonly, copy) NSArray<NSToolbarItem *> *visibleItems;
 - (instancetype)initWithIdentifier:(NSString *)identifier NS_DESIGNATED_INITIALIZER;
+- (void)insertItemWithItemIdentifier:(NSToolbarItemIdentifier)itemIdentifier atIndex:(NSInteger)index;
 - (void)removeItemAtIndex:(NSInteger)index;
+- (void)validateVisibleItems;
 @end
 
 NS_ASSUME_NONNULL_END
