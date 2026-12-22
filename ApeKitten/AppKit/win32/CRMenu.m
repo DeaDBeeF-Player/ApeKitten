@@ -185,19 +185,34 @@ static _CRWin32MenuPopup *_cr_menu_find(_CRWin32MenuPopup *popup, HMENU handle) 
     return nil;
 }
 
-void _cr_win32_menu_will_open(_CRWin32Window *w, HMENU handle) {
+static _CRWin32MenuPopup *_cr_menu_popup_of(_CRWin32Window *w, HMENU handle, _CRWin32Menu *__strong *menuOut) {
     _CRWin32Menu *m = g_popup;
     _CRWin32MenuPopup *popup = m ? _cr_menu_find(m->top, handle) : nil;
     if (!popup) {
         m = w->menuBar;
         popup = m ? _cr_menu_find(m->top, handle) : nil;
     }
+    if (menuOut) *menuOut = m;
+    return popup;
+}
+
+void _cr_win32_menu_will_open(_CRWin32Window *w, HMENU handle) {
+    _CRWin32Menu *m = nil;
+    _CRWin32MenuPopup *popup = _cr_menu_popup_of(w, handle, &m);
     if (!popup) return;
     _CRMenuRefreshBegin(nil);
     _cr_menu_forget(m, popup);
     while (GetMenuItemCount(handle) > 0) DeleteMenu(handle, 0, MF_BYPOSITION); /* destroys the submenus */
     _cr_menu_fill(m, popup);
     _CRMenuRefreshEnd();
+    /* (the delegate of a context menu itself hears of it from +popUpContextMenu:withEvent:forView:) */
+    if (!(m == g_popup && popup == m->top)) _CRMenuWillOpen(popup->menu);
+}
+
+void _cr_win32_menu_did_close(_CRWin32Window *w, HMENU handle) {
+    _CRWin32Menu *m = nil;
+    _CRWin32MenuPopup *popup = _cr_menu_popup_of(w, handle, &m);
+    if (popup && !(m == g_popup && popup == m->top)) _CRMenuDidClose(popup->menu);
 }
 
 BOOL _cr_win32_menu_command(_CRWin32Window *w, unsigned command) {

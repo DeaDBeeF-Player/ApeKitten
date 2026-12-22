@@ -27,6 +27,12 @@ extern NSString *_CRMenuSubmenuTitle(NSMenu *menu, NSMenuItem *item);
 extern void _CRMenuRefreshBegin(NSMenu *_Nullable menu);
 extern void _CRMenuRefreshEnd(void);
 
+/* A menu opens (after the delegate updated it) or closes, as the user sees it: its delegate hears menuWillOpen: or
+   menuDidClose:. The shared code tells of a context menu itself; a backend tells of the menus of the bar and of
+   submenus, where the toolkit says when they open. */
+extern void _CRMenuWillOpen(NSMenu *menu);
+extern void _CRMenuDidClose(NSMenu *menu);
+
 NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_CRMENUS_H */

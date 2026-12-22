@@ -128,10 +128,24 @@ static void _cr_main_menu_changed(NSMenu *menu) {
 
 /* --- What a backend builds a menu from --- */
 
+/* The menu whose delegate was asked already for the opening under way (+popUpContextMenu:withEvent:forView:) */
+static __unsafe_unretained NSMenu *g_menuUpdatedForOpening;
+
 static void _cr_menu_ask_delegate(NSMenu *menu) {
+    if (menu == g_menuUpdatedForOpening) return;
     if (menu.delegate && [menu.delegate respondsToSelector:@selector(menuNeedsUpdate:)]) {
         [menu.delegate menuNeedsUpdate:menu];
     }
+}
+
+void _CRMenuWillOpen(NSMenu *menu) {
+    id<NSMenuDelegate> delegate = menu.delegate;
+    if (delegate && [delegate respondsToSelector:@selector(menuWillOpen:)]) [delegate menuWillOpen:menu];
+}
+
+void _CRMenuDidClose(NSMenu *menu) {
+    id<NSMenuDelegate> delegate = menu.delegate;
+    if (delegate && [delegate respondsToSelector:@selector(menuDidClose:)]) [delegate menuDidClose:menu];
 }
 
 static void _cr_menu_notify_needs_update(NSMenu *menu) {
@@ -363,15 +377,20 @@ static BOOL _cr_context_menu_location(NSEvent *event, NSView *view, NSPoint *at)
     return -1;
 }
 
+/* As in AppKit, the delegate is asked to update the menu, then hears that it opens, and that it closed once the menu is
+   gone (the action of the chosen item has been sent then: this returns after it) */
 + (void)popUpContextMenu:(NSMenu *)menu withEvent:(NSEvent *)event forView:(NSView *)view {
     if (!menu || !view) return;
     NSPoint where;
-    if (_cr_context_menu_location(event, view, &where)) {
-        where = [view convertPoint:where fromView:nil];
-        _crb_menu_popup(menu, view, &where);
-    } else {
-        _crb_menu_popup(menu, view, NULL);
-    }
+    BOOL located = _cr_context_menu_location(event, view, &where);
+    if (located) where = [view convertPoint:where fromView:nil];
+    _cr_menu_ask_delegate(menu);
+    NSMenu *outer = g_menuUpdatedForOpening;
+    g_menuUpdatedForOpening = menu;
+    _CRMenuWillOpen(menu);
+    _crb_menu_popup(menu, view, located ? &where : NULL);
+    g_menuUpdatedForOpening = outer;
+    _CRMenuDidClose(menu);
 }
 
 @end

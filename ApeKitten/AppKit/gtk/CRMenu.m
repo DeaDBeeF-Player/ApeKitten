@@ -399,6 +399,35 @@ void _crb_menu_popup(NSMenu *menu, NSView *view, const NSPoint *where) {
 
 /* --- Menu bar --- */
 
+/* The submenu of the main menu which the index-th item of the bar opens: the bar has an item for each item of the main
+   menu which is shown (_CRMenuEnumerate), in order */
+static NSMenu *_cr_menubar_submenu_at(gpointer group, int index) {
+    void *rootPtr = g_object_get_data(G_OBJECT(group), "cr-root-menu");
+    if (!rootPtr || index < 0) return nil;
+    for (NSMenuItem *mi in ((__bridge NSMenu *)rootPtr).itemArray) {
+        if (mi.isHidden || mi.isSeparatorItem || _CRMenuItemUnavailable(mi)) continue;
+        if (index-- == 0) return mi.submenu;
+    }
+    return nil;
+}
+
+/* A menu of the bar opened (the GTK 3 item was selected, the GTK 4 popover shown) or closed: its delegate hears of
+   it (menuWillOpen:, menuDidClose:), once for each opening; the object remembers the menu which is open */
+static void _cr_menubar_menu_opened(GObject *object, gpointer group, int index) {
+    NSMenu *menu = _cr_menubar_submenu_at(group, index);
+    if (!menu || g_object_get_data(object, "cr-menu-open")) return;
+    g_object_set_data_full(object, "cr-menu-open", (void *)CFBridgingRetain(menu), _cr_cf_release_cb);
+    _CRMenuWillOpen(menu);
+}
+
+static void _cr_menubar_menu_closed(GObject *object) {
+    void *open = g_object_get_data(object, "cr-menu-open");
+    if (!open) return;
+    NSMenu *menu = (__bridge NSMenu *)open; /* (kept by this reference when the data lets go of it) */
+    g_object_set_data(object, "cr-menu-open", NULL);
+    _CRMenuDidClose(menu);
+}
+
 #if CR_GTK == 3
 /* The press reaches the menu bar's own event window before the bar opens a menu (the handler runs before the class
    handler of the signal); the bar is not a toplevel, so a capture gesture would never see it */
@@ -422,15 +451,63 @@ static void _cr_menubar_item_selected_cb(GtkMenuItem *item, gpointer user_data) 
     _cr_menu_refresh_group(user_data);
 }
 
+/* The menu of an item of the bar opens when the item is selected, and closes when it is not any more */
+static void _cr_menubar_item_opened_cb(GtkMenuItem *item, gpointer user_data) {
+    GtkWidget *bar = gtk_widget_get_parent(GTK_WIDGET(item));
+    if (!bar) return;
+    GList *children = gtk_container_get_children(GTK_CONTAINER(bar));
+    int index = g_list_index(children, item);
+    g_list_free(children);
+    _cr_menubar_menu_opened(G_OBJECT(item), user_data, index);
+}
+
+static void _cr_menubar_item_closed_cb(GtkMenuItem *item, gpointer user_data) {
+    (void)user_data;
+    _cr_menubar_menu_closed(G_OBJECT(item));
+}
+
 static void _cr_menubar_connect_item_cb(GtkWidget *widget, gpointer user_data) {
     if (GTK_IS_MENU_ITEM(widget)) {
         g_signal_connect(widget, "select", G_CALLBACK(_cr_menubar_item_selected_cb), user_data);
+        g_signal_connect_after(widget, "select", G_CALLBACK(_cr_menubar_item_opened_cb), user_data);
+        g_signal_connect(widget, "deselect", G_CALLBACK(_cr_menubar_item_closed_cb), user_data);
     }
 }
 #else
 static void _cr_menubar_pressed_cb(GtkGestureClick *gesture, gint n_press, gdouble x, gdouble y, gpointer user_data) {
     (void)gesture; (void)n_press; (void)x; (void)y;
     _cr_menu_refresh_group(user_data);
+}
+
+/* Each item of a GTK 4 bar has its menu in a popover of its own */
+static void _cr_menubar_popover_shown_cb(GtkWidget *popover, gpointer user_data) {
+    _cr_menubar_menu_opened(G_OBJECT(popover), user_data,
+                            GPOINTER_TO_INT(g_object_get_data(G_OBJECT(popover), "cr-bar-index")));
+}
+
+static void _cr_menubar_popover_hidden_cb(GtkWidget *popover, gpointer user_data) {
+    (void)user_data;
+    _cr_menubar_menu_closed(G_OBJECT(popover));
+}
+
+static GtkWidget *_cr_find_popover_menu(GtkWidget *widget) {
+    if (GTK_IS_POPOVER_MENU(widget)) return widget;
+    for (GtkWidget *c = gtk_widget_get_first_child(widget); c; c = gtk_widget_get_next_sibling(c)) {
+        GtkWidget *found = _cr_find_popover_menu(c);
+        if (found) return found;
+    }
+    return NULL;
+}
+
+static void _cr_menubar_connect_popovers(GtkWidget *bar, gpointer group) {
+    int index = 0;
+    for (GtkWidget *item = gtk_widget_get_first_child(bar); item; item = gtk_widget_get_next_sibling(item), index++) {
+        GtkWidget *popover = _cr_find_popover_menu(item);
+        if (!popover) continue;
+        g_object_set_data(G_OBJECT(popover), "cr-bar-index", GINT_TO_POINTER(index));
+        g_signal_connect(popover, "show", G_CALLBACK(_cr_menubar_popover_shown_cb), group);
+        g_signal_connect(popover, "hide", G_CALLBACK(_cr_menubar_popover_hidden_cb), group);
+    }
 }
 #endif
 
@@ -459,6 +536,7 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
     gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(press), GTK_PHASE_CAPTURE);
     g_signal_connect(press, "pressed", G_CALLBACK(_cr_menubar_pressed_cb), group);
     gtk_widget_add_controller(bar, GTK_EVENT_CONTROLLER(press));
+    _cr_menubar_connect_popovers(bar, group);
 #endif
     gtk_widget_set_hexpand(bar, TRUE);
     return bar;

@@ -215,6 +215,8 @@ id _cr_win32_menu_bar_create(NSMenu *menu);
 HMENU _cr_win32_menu_handle(id bar);
 /* WM_INITMENUPOPUP: the popup is filled again from its menu, so that it shows what the items are now */
 void _cr_win32_menu_will_open(_CRWin32Window *w, HMENU popup);
+/* WM_UNINITMENUPOPUP: the delegate of its menu hears that it closed (menuDidClose:) */
+void _cr_win32_menu_did_close(_CRWin32Window *w, HMENU popup);
 /* WM_COMMAND of a menu item of the menu bar; NO: not one */
 BOOL _cr_win32_menu_command(_CRWin32Window *w, unsigned command);
 
