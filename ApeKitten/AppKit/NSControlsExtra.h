@@ -16,7 +16,11 @@
 NS_ASSUME_NONNULL_BEGIN
 
 @interface NSPopUpButton : NSControl
+/* A pull-down list, as in AppKit: the button shows the first item (the title) whatever is chosen, a choice of another
+   item sends the action and is the selected item until the next one. The list the platform opens still has the first
+   item in it; choosing that one does nothing. */
 @property (nonatomic, assign) BOOL pullsDown;
+/* The first item's title in a pull-down list, the selected item's in a popup list (see -setTitle: in the .m) */
 @property (nonatomic, copy) NSString *title;
 @property (nullable, readonly, strong) NSMenuItem *selectedItem;
 @property (readonly) NSInteger indexOfSelectedItem;

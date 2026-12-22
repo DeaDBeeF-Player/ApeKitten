@@ -53,6 +53,7 @@
     _CRPopUpMenu *_itemsMenu;
     BOOL _syncingMenu;
     int _codeChangeDepth; /* > 0 while items or the selection are changed by the program */
+    NSInteger _pulledIndex; /* a pull-down list: the item chosen last, -1 none (the button shows item 0) */
 }
 
 - (NSMenu *)menu { return _itemsMenu; }
@@ -104,6 +105,27 @@
     _codeChangeDepth--;
     _titles = titles;
     _shownItems = items;
+    if (_pullsDown) [self _showPullDownTitle];
+}
+
+/* A pull-down list shows its first item, the title, on the button whatever was chosen */
+- (void)_showPullDownTitle {
+    if (!_peer || _titles.count == 0 || _crb_popup_selected(_peer) == 0) return;
+    _codeChangeDepth++;
+    _crb_popup_select(_peer, 0);
+    _codeChangeDepth--;
+}
+
+- (void)setPullsDown:(BOOL)pullsDown {
+    if (_pullsDown == pullsDown) return;
+    NSInteger selected = self.indexOfSelectedItem;
+    _pullsDown = pullsDown;
+    if (pullsDown) {
+        _pulledIndex = -1;
+        [self _showPullDownTitle];
+    } else if (selected >= 0) {
+        [self selectItemAtIndex:selected];
+    }
 }
 
 - (CRViewPeer)_createPeer {
@@ -113,6 +135,14 @@
 - (void)_peerSelectionChanged {
     /* AppKit sends the action only for a choice made by the user, not for changes made from code */
     if (_codeChangeDepth > 0) return;
+    if (_pullsDown) {
+        /* the item chosen is the selected item until the next choice; the button goes on showing the title (the first
+           item, which is no choice) */
+        NSInteger chosen = _peer ? _crb_popup_selected(_peer) : -1;
+        [self _showPullDownTitle];
+        if (chosen <= 0) return;
+        _pulledIndex = chosen;
+    }
     id target = self.target;
     SEL act = self.action;
     if (target && act) {
@@ -129,6 +159,7 @@
     self = [super initWithFrame:buttonFrame];
     if (self) {
         _pullsDown = flag;
+        _pulledIndex = -1;
         _titles = [NSMutableArray array];
         _shownItems = @[];
         _itemsMenu = [[_CRPopUpMenu alloc] initWithTitle:@""];
@@ -164,7 +195,32 @@
 
 - (NSInteger)indexOfSelectedItem {
     if (!_peer || _titles.count == 0) return -1;
+    if (_pullsDown) return _pulledIndex >= 0 && (NSUInteger)_pulledIndex < _titles.count ? _pulledIndex : 0;
     return _crb_popup_selected(_peer);
+}
+
+/* As in AppKit: the title of a pull-down list is its first item; that of a popup list the selected item's */
+- (NSString *)title {
+    if (_pullsDown) return _titles.count ? _titles[0] : @"";
+    return self.titleOfSelectedItem ?: @"";
+}
+
+/* As in AppKit: a pull-down list takes it as the title of its first item; a popup list selects the item which has the
+   title, after adding one if there is none */
+- (void)setTitle:(NSString *)title {
+    NSString *value = title ?: @"";
+    if (_pullsDown) {
+        NSMenuItem *first = [_itemsMenu itemAtIndex:0];
+        if (!first) {
+            [self addItemWithTitle:value];
+            return;
+        }
+        first.title = value;
+        [self _menuItemsChanged];
+        return;
+    }
+    if (![_titles containsObject:value]) [self addItemWithTitle:value];
+    [self selectItemWithTitle:value];
 }
 
 - (NSString *)titleOfSelectedItem {
@@ -192,6 +248,10 @@
 }
 
 - (void)selectItemAtIndex:(NSInteger)index {
+    if (_pullsDown) {
+        if (index >= -1 && index < (NSInteger)_titles.count) _pulledIndex = index;
+        return;
+    }
     if (_peer && index >= 0 && (NSUInteger)index < _titles.count) {
         _codeChangeDepth++;
         _crb_popup_select(_peer, index);
