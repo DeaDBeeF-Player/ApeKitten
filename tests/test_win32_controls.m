@@ -243,6 +243,63 @@ static void test_check_box_and_radio_buttons(void) {
     [window close];
 }
 
+/* A check box whose title is wider than the control breaks it into lines, as AppKit's does, where the frame holds
+   them (the native control's own breaking, its box beside the first line); in a frame of one line it shows the
+   beginning of the title and an ellipsis. Auto Layout makes a check box which is held narrower than its title as
+   high as its lines; it is never narrower than its widest word. */
+static void test_check_box_title_breaks_into_lines(void) {
+    NSWindow *window = new_window(320, 200);
+    NSString *title = @"Disable the option again after it was triggered";
+    NSButton *roomy = [NSButton checkboxWithTitle:title target:nil action:NULL];
+    place(window, roomy, 10, 130, 150, 66);
+    NSButton *low = [NSButton checkboxWithTitle:title target:nil action:NULL];
+    place(window, low, 10, 110, 150, 20);
+    NSButton *pinned = [NSButton checkboxWithTitle:title target:nil action:NULL];
+    pinned.translatesAutoresizingMaskIntoConstraints = NO;
+    [window.contentView addSubview:pinned];
+    [pinned.leadingAnchor constraintEqualToAnchor:window.contentView.leadingAnchor constant:10].active = YES;
+    [pinned.topAnchor constraintEqualToAnchor:window.contentView.topAnchor constant:110].active = YES;
+    [pinned.widthAnchor constraintEqualToConstant:150].active = YES;
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    pump();
+
+    WCHAR text[128];
+    GetWindowTextW(native_of(roomy), text, 128);
+    ASSERT_TRUE(wcscmp(text, L"Disable the option again after it was triggered") == 0);
+    LONG_PTR style = GetWindowLongPtrW(native_of(roomy), GWL_STYLE);
+    ASSERT_TRUE((style & BS_MULTILINE) != 0);
+    ASSERT_EQ(style & (BS_TOP | BS_BOTTOM), BS_TOP);
+    GetWindowTextW(native_of(low), text, 128);
+    size_t n = wcslen(text);
+    ASSERT_TRUE(n > 3 && n < 40 && text[n - 1] == 0x2026);
+    ASSERT_EQ(GetWindowLongPtrW(native_of(low), GWL_STYLE) & (BS_TOP | BS_BOTTOM), 0);
+
+    CRViewPeer peer = [roomy _peer];
+    ASSERT_TRUE(_crb_view_height_depends_on_width(peer));
+    int minW, natW, minH, natH, narrowMin, narrowH;
+    _crb_view_measure(peer, NO, -1, &minW, &natW);
+    _crb_view_measure(peer, YES, -1, &minH, &natH);
+    _crb_view_measure(peer, YES, 150, &narrowMin, &narrowH);
+    ASSERT_TRUE(natW > 200);
+    ASSERT_TRUE(minW > 23 && minW < 100); /* the box and "triggered" */
+    ASSERT_TRUE(natH >= 20 && natH < 30);
+    ASSERT_TRUE(narrowH >= 2 * natH - 8);
+
+    /* the layout: as wide as held, as high as its lines, the whole title shown */
+    ASSERT_DOUBLE_EQ(pinned.frame.size.width, 150, 0.5);
+    ASSERT_DOUBLE_EQ(pinned.frame.size.height, narrowH, 0.5);
+    GetWindowTextW(native_of(pinned), text, 128);
+    ASSERT_TRUE(wcscmp(text, L"Disable the option again after it was triggered") == 0);
+    /* a title which fits shows in one line, the box in the middle of it */
+    roomy.title = @"Short";
+    pump();
+    GetWindowTextW(native_of(roomy), text, 128);
+    ASSERT_TRUE(wcscmp(text, L"Short") == 0);
+    ASSERT_EQ(GetWindowLongPtrW(native_of(roomy), GWL_STYLE) & (BS_TOP | BS_BOTTOM), 0);
+    [window close];
+}
+
 /* setButtonType: changes the look and behaviour of a button, not the button: no action is sent */
 static void test_button_type_change_sends_no_action(void) {
     NSWindow *window = new_window(300, 100);
@@ -1192,6 +1249,7 @@ void run_win32_control_tests(void) {
     RUN_AND_DRAIN(test_push_button);
     RUN_AND_DRAIN(test_default_button_and_borderless);
     RUN_AND_DRAIN(test_check_box_and_radio_buttons);
+    RUN_AND_DRAIN(test_check_box_title_breaks_into_lines);
     RUN_AND_DRAIN(test_button_type_change_sends_no_action);
     RUN_AND_DRAIN(test_button_type_change_keeps_the_button_in_place);
     RUN_AND_DRAIN(test_popup_button);

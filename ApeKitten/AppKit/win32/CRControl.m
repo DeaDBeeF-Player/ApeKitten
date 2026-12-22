@@ -117,6 +117,7 @@ static void _cr_set_button_text(HWND hwnd, NSString *title) {
 - (NSString *)fullTitle;     /* the title; nil: the control does not show a title of its own */
 - (CGFloat)titleMargin;      /* what the native control keeps free around its title, in points */
 - (BOOL)tracksHover;         /* YES: the face shows whether the pointer is over it */
+- (NSString *)title:(NSString *)title shownInWidth:(CGFloat)room height:(CGFloat)tall;
 @end
 
 @implementation _CRWin32ButtonBase
@@ -151,6 +152,17 @@ static void _cr_set_button_text(HWND hwnd, NSString *title) {
     NSString *title = ownerDrawn ? nil : [self fullTitle];
     if (!title.length) return frame;
     CGFloat room = (frame.right - frame.left) / scale - [self titleMargin];
+    NSString *shown = [self title:title shownInWidth:room height:(frame.bottom - frame.top) / scale];
+    if (![shown isEqualToString:shownTitle ?: title]) {
+        shownTitle = [shown isEqualToString:title] ? nil : shown;
+        _cr_set_button_text(hwnd, shown);
+    }
+    return frame;
+}
+
+/* What the native control shows of the title in so much room: a line, cut with an ellipsis where it does not fit */
+- (NSString *)title:(NSString *)title shownInWidth:(CGFloat)room height:(CGFloat)tall {
+    (void)tall;
     NSString *shown = title;
     if (room > 0 && _cr_win32_native_text_size(self, title).width > room) {
         NSUInteger low = 0, high = title.length; /* characters kept: `low` fits */
@@ -164,11 +176,7 @@ static void _cr_set_button_text(HWND hwnd, NSString *title) {
         NSUInteger end = low ? NSMaxRange([title rangeOfComposedCharacterSequenceAtIndex:low - 1]) : 0;
         shown = [[title substringToIndex:end] stringByAppendingString:@"\u2026"];
     }
-    if (![shown isEqualToString:shownTitle ?: title]) {
-        shownTitle = [shown isEqualToString:title] ? nil : shown;
-        _cr_set_button_text(hwnd, shown);
-    }
-    return frame;
+    return shown;
 }
 - (void)command:(unsigned)code {
     if (code == BN_CLICKED && enabled) [self click];
@@ -417,13 +425,75 @@ enum { kToolbarLabelHeight = 14, kToolbarLabelBottom = 5 };
     if (view) [(__bridge NSButton *)view _peerClicked];
 }
 
+/* The size of the title broken into lines at the spaces, as the native control breaks it (DT_WORDBREAK), no wider
+   than `room` points except for a word which is wider by itself (in points) */
+- (NSSize)wrappedTitleSize:(CGFloat)room {
+    double scale = _cr_win32_peer_scale(self);
+    _cr_win32_native_apply_font(self, scale);
+    WCHAR *string = _cr_win32_wstring(title ?: @"");
+    HDC dc = GetDC(NULL);
+    HGDIOBJ old = SelectObject(dc, font ? (HGDIOBJ)font : GetStockObject(DEFAULT_GUI_FONT));
+    RECT r = { 0, 0, (LONG)floor(room * scale), 0 };
+    if (string) DrawTextW(dc, string, -1, &r, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+    SelectObject(dc, old);
+    ReleaseDC(NULL, dc);
+    free(string);
+    return NSMakeSize(ceil(r.right / scale), ceil(r.bottom / scale));
+}
+
+/* As AppKit's check box and radio button: the control wants its title in one line, and a title which is wider than
+   the room it is given breaks into lines at its spaces, the control as high as its lines. As on GTK (whose check
+   button has a wrapping label) its minimum width is that of its widest word. */
+- (BOOL)heightDependsOnWidth {
+    return title.length > 0;
+}
+
 - (void)measureVertical:(BOOL)vertical forSize:(int)forSize minimum:(int *)minimum natural:(int *)natural {
-    (void)forSize;
     NSSize text = _cr_win32_native_text_size(self, title ?: @"");
-    int h = (int)ceil(text.height) + 2;
-    if (h < 20) h = 20;
-    int w = 13 + (title.length ? 8 + (int)text.width : 0) + 2; /* the box, the gap, the title */
-    *minimum = *natural = vertical ? h : w;
+    int margin = (int)[self titleMargin]; /* the box, the gap, the edge */
+    if (vertical) {
+        if (title.length && forSize > 0 && forSize - margin < text.width) {
+            text.height = [self wrappedTitleSize:forSize - margin].height;
+        }
+        int h = (int)ceil(text.height) + 2;
+        if (h < 20) h = 20;
+        *minimum = *natural = h;
+        return;
+    }
+    if (!title.length) {
+        *minimum = *natural = 13 + 2;
+        return;
+    }
+    *natural = margin + (int)text.width;
+    CGFloat widest = 0;
+    for (NSString *word in [title componentsSeparatedByString:@" "]) {
+        CGFloat w = _cr_win32_native_text_size(self, word).width;
+        if (w > widest) widest = w;
+    }
+    *minimum = margin + (int)ceil(widest);
+    if (*minimum > *natural) *minimum = *natural;
+}
+
+/* In a frame which holds all of its lines the native control breaks the title (BS_MULTILINE), its box beside the
+   first line (BS_TOP); else it shows one line, cut with an ellipsis */
+- (NSString *)title:(NSString *)full shownInWidth:(CGFloat)room height:(CGFloat)tall {
+    NSSize line = _cr_win32_native_text_size(self, full);
+    BOOL lines = NO;
+    NSString *shown = nil;
+    if (room > 0 && line.width > room) {
+        NSSize wrapped = [self wrappedTitleSize:room];
+        if (wrapped.width <= room + 0.5 && wrapped.height + 2 <= tall + 0.5) {
+            lines = YES;
+            shown = full;
+        }
+    }
+    LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    LONG_PTR wanted = lines ? (style | BS_TOP) : (style & ~(LONG_PTR)BS_TOP);
+    if (wanted != style) {
+        SetWindowLongPtrW(hwnd, GWL_STYLE, wanted);
+        InvalidateRect(hwnd, NULL, TRUE);
+    }
+    return shown ?: [super title:full shownInWidth:room height:tall];
 }
 
 - (NSString *)fullTitle { return title; }
@@ -467,7 +537,8 @@ CRViewPeer _crb_check_create(void *view, BOOL radio) {
     _CRWin32Check *b = [[_CRWin32Check alloc] init];
     b->radio = radio;
     b->next = b;
-    _cr_win32_native_create(b, L"BUTTON", (radio ? BS_RADIOBUTTON : BS_CHECKBOX) | WS_TABSTOP, 0);
+    /* (a title which does not fit in one line is broken into lines where the frame holds them) */
+    _cr_win32_native_create(b, L"BUTTON", (radio ? BS_RADIOBUTTON : BS_CHECKBOX) | BS_MULTILINE | WS_TABSTOP, 0);
     return _cr_retain_peer(b, view);
 }
 
