@@ -1434,6 +1434,7 @@ static NSString *_cr_cell_value_string(id val) {
 - (NSArray<NSDraggingItem *> *)_dndItemsForRows:(NSIndexSet *)rows {
     NSMutableArray<NSDraggingItem *> *items = [NSMutableArray array];
     if (rows.count == 0 || ![self _dndHasWriters]) return items;
+    NSUInteger pictured = 0;
     for (NSUInteger r = rows.firstIndex; r != (NSUInteger)NSNotFound; r = [rows indexGreaterThanIndex:r]) {
         id<NSPasteboardWriting> w = [self _dndWriterForRow:(NSInteger)r];
         if (!w) continue;
@@ -1442,10 +1443,12 @@ static NSString *_cr_cell_value_string(id val) {
         NSImage *picture = nil;
         NSInteger index = (NSInteger)r - _liveFirst;
         NSRect shown = NSMakeRect(frame.origin.x, frame.origin.y, MIN(frame.size.width, 360.0), frame.size.height);
-        /* the pictures of the first rows only: a drag of a thousand rows shows as many as fit */
-        if (items.count < 24 && index >= 0 && index < (NSInteger)_live.count) {
+        /* the pictures of the first rows which are on the screen only: a drag of a thousand rows shows as many as fit
+           (the rows above the visible ones, selected too, have no view and no picture, and are not counted) */
+        if (pictured < 24 && index >= 0 && index < (NSInteger)_live.count) {
             NSView *rowView = _live[(NSUInteger)index]->view;
             picture = _CRViewSnapshotImage(rowView, NSMakeRect(0.0, 0.0, shown.size.width, rowView.bounds.size.height));
+            if (picture) pictured++;
         }
         [di setDraggingFrame:shown contents:picture];
         [items addObject:di];
