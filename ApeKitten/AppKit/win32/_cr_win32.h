@@ -107,7 +107,7 @@ void _cr_gfx_draw_gradient(struct CGContext *c, const double (*stops)[5], size_t
    (-pad, -pad). The image is changed. */
 void _cr_gfx_draw_blurred(struct CGContext *c, struct CGImage *shape, int pad, int box_radius, const double rgba[4]);
 /* For CRTextGDIPlus.cpp: the Gdiplus::Graphics of the context with the transform of its user space, until the end call.
-   NULL without a context. */
+   NULL without a context, and when nothing would be visible (a scale of 0): then there is no end call. */
 void *_cr_gfx_begin_text(struct CGContext *c);
 void _cr_gfx_end_text(struct CGContext *c);
 

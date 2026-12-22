@@ -8,6 +8,7 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import "../backend/_crb_bitmap.h"
 #import "../backend/_crb_drawing.h"
+#import "_cr_cg_gtk.h"
 #import <cairo.h>
 #include <math.h>
 #include <stdlib.h>
@@ -34,6 +35,7 @@ typedef struct {
     int hairline; /* the line width is 0: one device pixel */
     int interpolation; /* CGInterpolationQuality */
     int textFlags; /* CRContextText*: what the program asked of the smoothing of text */
+    int singular; /* the transform cannot be inverted (a scale of 0), see _cr_cg_transform */
 } _CRCGColors;
 
 typedef struct {
@@ -61,6 +63,11 @@ static _CRCGData *_cr_cg_data(CGContextRef c) {
         return NULL;
     }
     return d;
+}
+
+int _cr_cg_singular(CGContextRef c) {
+    _CRCGData *d = c ? cairo_get_user_data(c, &g_cgDataKey) : NULL;
+    return d && d->cur.singular;
 }
 
 /* Makes the colour for fill (stroke == 0) or stroke the current source, if one was set */
@@ -128,6 +135,10 @@ static void _cr_cg_fill(CGContextRef c, int preserve) {
 }
 
 static void _cr_cg_stroke(CGContextRef c) {
+    if (_cr_cg_singular(c)) {
+        cairo_new_path(c); /* the pen has no area */
+        return;
+    }
     cairo_pattern_t *source = _cr_cg_begin_paint(c);
     cairo_stroke(c);
     _cr_cg_end_paint(c, source);
@@ -182,38 +193,56 @@ void CGContextRestoreGState(CGContextRef c) {
     if (g_cgStateDepth > 0) g_cgStateDepth--;
 }
 
+/* Whether cairo takes the transform */
+static int _cr_invertible(CGAffineTransform t) {
+    double det = t.a * t.d - t.b * t.c;
+    return det != 0.0 && isfinite(det) && isfinite(t.tx) && isfinite(t.ty);
+}
+
+/* A transform which cannot be inverted would put the cairo context into an error state for good. It is only noted: the
+   state draws nothing and adds nothing to the path, until it is restored. */
+static void _cr_cg_transform(CGContextRef c, CGAffineTransform t) {
+    if (!c || _cr_cg_singular(c)) return;
+    cairo_matrix_t m, all;
+    cairo_matrix_init(&m, t.a, t.b, t.c, t.d, t.tx, t.ty);
+    cairo_get_matrix(c, &all);
+    cairo_matrix_multiply(&all, &m, &all);
+    CGAffineTransform product = { all.xx, all.yx, all.xy, all.yy, all.x0, all.y0 };
+    if (_cr_invertible(t) && _cr_invertible(product)) {
+        cairo_transform(c, &m);
+        return;
+    }
+    _CRCGData *d = _cr_cg_data(c);
+    if (d) d->cur.singular = 1;
+}
+
 void CGContextTranslateCTM(CGContextRef c, CGFloat tx, CGFloat ty) {
-    if (c) cairo_translate(c, tx, ty);
+    _cr_cg_transform(c, (CGAffineTransform){ 1.0, 0.0, 0.0, 1.0, tx, ty });
 }
 
 void CGContextScaleCTM(CGContextRef c, CGFloat sx, CGFloat sy) {
-    if (c) cairo_scale(c, sx, sy);
+    _cr_cg_transform(c, (CGAffineTransform){ sx, 0.0, 0.0, sy, 0.0, 0.0 });
 }
 
 void CGContextConcatCTM(CGContextRef c, CGAffineTransform t) {
-    if (!c) return;
-    double det = t.a * t.d - t.b * t.c;
-    if (det == 0.0 || !isfinite(det)) {
-        /* Cairo would put the context into an error state for good; nothing is visible under such a matrix */
-        cairo_new_path(c);
-        cairo_clip(c);
-        return;
-    }
-    cairo_matrix_t m;
-    cairo_matrix_init(&m, t.a, t.b, t.c, t.d, t.tx, t.ty);
-    cairo_transform(c, &m);
+    _cr_cg_transform(c, t);
 }
 
 CGAffineTransform _crb_get_ctm(CGContextRef c) {
     cairo_matrix_t m;
     cairo_matrix_init_identity(&m);
     if (c) cairo_get_matrix(c, &m);
+    if (_cr_cg_singular(c)) m.xx = m.yx = m.xy = m.yy = 0.0;
     CGAffineTransform t = { m.xx, m.yx, m.xy, m.yy, m.x0, m.y0 };
     return t;
 }
 
 void _crb_set_ctm(CGContextRef c, CGAffineTransform t) {
     if (!c) return;
+    int ok = _cr_invertible(t);
+    _CRCGData *d = _cr_cg_data(c);
+    if (d) d->cur.singular = !ok;
+    if (!ok) return;
     cairo_matrix_t m;
     cairo_matrix_init(&m, t.a, t.b, t.c, t.d, t.tx, t.ty);
     cairo_set_matrix(c, &m);
@@ -241,7 +270,8 @@ void CGContextEOClip(CGContextRef c) {
 
 void CGContextClipToRect(CGContextRef c, CGRect rect) {
     if (!c) return;
-    cairo_rectangle(c, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
+    if (_cr_cg_singular(c)) cairo_new_path(c); /* a rectangle without an area */
+    else cairo_rectangle(c, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
     cairo_clip(c);
 }
 
@@ -352,14 +382,14 @@ void CGContextSetLineDash(CGContextRef c, CGFloat phase, const CGFloat *lengths,
 }
 
 void CGContextFillRect(CGContextRef c, CGRect rect) {
-    if (!c) return;
+    if (!c || _cr_cg_singular(c)) return;
     cairo_rectangle(c, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
     _cr_cg_apply_color(c, 0);
     _cr_cg_fill(c, 0);
 }
 
 void CGContextStrokeRect(CGContextRef c, CGRect rect) {
-    if (!c) return;
+    if (!c || _cr_cg_singular(c)) return;
     cairo_rectangle(c, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
     _cr_cg_apply_color(c, 1);
     _cr_cg_prepare_stroke(c);
@@ -372,28 +402,29 @@ void CGContextBeginPath(CGContextRef c) {
 
 void CGContextAddCurveToPoint(CGContextRef c, CGFloat cp1x, CGFloat cp1y, CGFloat cp2x, CGFloat cp2y, CGFloat x,
                               CGFloat y) {
-    if (c) cairo_curve_to(c, cp1x, cp1y, cp2x, cp2y, x, y);
+    if (c && !_cr_cg_singular(c)) cairo_curve_to(c, cp1x, cp1y, cp2x, cp2y, x, y);
 }
 
 void CGContextClosePath(CGContextRef c) {
-    if (c) cairo_close_path(c);
+    if (c && !_cr_cg_singular(c)) cairo_close_path(c);
 }
 
 void CGContextMoveToPoint(CGContextRef c, CGFloat x, CGFloat y) {
-    if (c) cairo_move_to(c, x, y);
+    if (c && !_cr_cg_singular(c)) cairo_move_to(c, x, y);
 }
 
 void CGContextAddLineToPoint(CGContextRef c, CGFloat x, CGFloat y) {
-    if (c) cairo_line_to(c, x, y);
+    if (c && !_cr_cg_singular(c)) cairo_line_to(c, x, y);
 }
 
 void CGContextAddRect(CGContextRef c, CGRect rect) {
-    if (c) cairo_rectangle(c, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
+    if (!c || _cr_cg_singular(c)) return;
+    cairo_rectangle(c, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
 }
 
 void CGContextAddArc(CGContextRef c, CGFloat x, CGFloat y, CGFloat radius, CGFloat startAngle, CGFloat endAngle,
                      int clockwise) {
-    if (!c) return;
+    if (!c || _cr_cg_singular(c)) return;
     if (clockwise) cairo_arc_negative(c, x, y, radius, startAngle, endAngle);
     else cairo_arc(c, x, y, radius, startAngle, endAngle);
 }
@@ -456,7 +487,7 @@ void CGContextDrawImage(CGContextRef c, CGRect rect, CGImageRef image) {
 }
 
 void _crb_draw_image(CGContextRef c, CGRect rect, CGImageRef image, CGFloat alpha) {
-    if (!c || !image) return;
+    if (!c || !image || _cr_cg_singular(c)) return;
     double imgW = (double)cairo_image_surface_get_width(image);
     double imgH = (double)cairo_image_surface_get_height(image);
     if (imgW <= 0.0 || imgH <= 0.0 || rect.size.width <= 0.0 || rect.size.height <= 0.0) return;
@@ -538,7 +569,7 @@ void CGGradientRelease(CGGradientRef gradient) {
 
 void CGContextDrawLinearGradient(CGContextRef c, CGGradientRef gradient, CGPoint startPoint, CGPoint endPoint,
                                  CGGradientDrawingOptions options) {
-    if (!c || !gradient) return;
+    if (!c || !gradient || _cr_cg_singular(c)) return;
     cairo_pattern_t *pat = cairo_pattern_create_linear(startPoint.x, startPoint.y, endPoint.x, endPoint.y);
     /* cairo repeats the end colours outside of the line: a transparent stop there where that is not wanted */
     /* The end colours stay solid up to the ends of the line, also when the outer stops are inside of it */
@@ -621,7 +652,7 @@ static void _cr_blur_alpha_surface(cairo_surface_t *surf, int r) {
 
 void _crb_fill_blurred_rounded_rect(CGContextRef c, CGSize size, CGFloat cornerRadius, CGFloat blurRadius,
                                     const CGFloat rgba[4]) {
-    if (!c) return;
+    if (!c || _cr_cg_singular(c)) return;
     int boxR = (int)floor(sqrt(4.0 * blurRadius * blurRadius + 1.0) * 0.5);
     if (boxR < 1) boxR = 1;
     int pad = 3 * boxR + 2;

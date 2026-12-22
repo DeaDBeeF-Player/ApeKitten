@@ -149,10 +149,16 @@ void set_identity(Gdiplus::Graphics *g) {
     g->ResetTransform();
 }
 
-void set_transform(Gdiplus::Graphics *g, const Mat &m) {
+/* 0 for a transform which GDI+ refuses (one without an inverse, as of a scale of 0): it would draw with the previous one,
+   and nothing is visible under this one */
+int set_transform(Gdiplus::Graphics *g, const Mat &m) {
+    Mat inverse;
+    if (!invert(m, &inverse) || !isfinite(m.tx) || !isfinite(m.ty)) return 0;
     Gdiplus::Matrix matrix((Gdiplus::REAL)m.a, (Gdiplus::REAL)m.b, (Gdiplus::REAL)m.c, (Gdiplus::REAL)m.d,
                            (Gdiplus::REAL)m.tx, (Gdiplus::REAL)m.ty);
-    g->SetTransform(&matrix);
+    if (matrix.GetLastStatus() == Gdiplus::Ok && g->SetTransform(&matrix) == Gdiplus::Ok) return 1;
+    set_identity(g);
+    return 0;
 }
 
 void setup_graphics(Gdiplus::Graphics *g) {
@@ -343,10 +349,11 @@ void stroke_current(CGContext *c, const double rgba[4]) {
                         : s.join == 2 ? Gdiplus::LineJoinBevel : Gdiplus::LineJoinMiterClipped);
         pen.SetMiterLimit((Gdiplus::REAL)s.miter);
         if (s.ndash > 0) set_dashes(&pen, s, width);
-        set_transform(c->g, s.ctm);
-        c->g->DrawPath(&pen, &path);
-        set_identity(c->g);
-        painted(c);
+        if (set_transform(c->g, s.ctm)) {
+            c->g->DrawPath(&pen, &path);
+            set_identity(c->g);
+            painted(c);
+        }
     }
     free((void *)pts);
 }
@@ -408,7 +415,7 @@ void draw_bitmap(CGContext *c, CGImage *image, const Mat &m, double alpha) {
         return;
     }
     alpha *= c->cur.alpha;
-    set_transform(c->g, m);
+    if (!set_transform(c->g, m)) return;
     Gdiplus::ImageAttributes attributes;
     /* without it the edges of a scaled picture blend with transparency */
     attributes.SetWrapMode(Gdiplus::WrapModeTileFlipXY);
@@ -1064,8 +1071,7 @@ void _cr_gfx_draw_image(struct CGContext *c, double x, double y, double w, doubl
 }
 
 void *_cr_gfx_begin_text(struct CGContext *c) {
-    if (!c) return NULL;
-    set_transform(c->g, c->cur.ctm);
+    if (!c || !set_transform(c->g, c->cur.ctm)) return NULL;
     return c->g;
 }
 

@@ -253,12 +253,14 @@ static void test_cg_gradient_inner_stops_without_options(void) {
 
 #define HALF_RED 0x80800000u
 
-/* A 40x40 image of what `draw` paints; it is given the context */
+/* A 40x40 image of what `draw` paints; it is given the context. The block is copied here: in an optimized Windows build
+   a block made in a loop and only passed on to the handler keeps the numbers which it captured the first time. */
 static NSImage *drawn_image(void (^draw)(CGContextRef c, NSRect all)) {
+    void (^kept)(CGContextRef c, NSRect all) = [draw copy];
     return [NSImage imageWithSize:NSMakeSize(40, 40)
                           flipped:NO
                    drawingHandler:^BOOL(NSRect bounds) {
-        draw([NSGraphicsContext currentContext].CGContext, bounds);
+        kept([NSGraphicsContext currentContext].CGContext, bounds);
         return YES;
     }];
 }
@@ -404,6 +406,38 @@ static void test_context_alpha_text(void) {
     int solid = text_alpha(1.0), half = text_alpha(0.5);
     ASSERT_TRUE(solid > 200);
     ASSERT_TRUE(abs(half - solid / 2) <= 3);
+}
+
+/* Text, pictures and paths under a scale of 0, as in a view without a size: nothing, and all is drawn again afterwards */
+static void test_scale_of_zero_ends_with_the_state(void) {
+    NSImage *red = drawn_image(^(CGContextRef c, NSRect all) {
+        CGContextSetRGBFillColor(c, 1, 0, 0, 1);
+        CGContextFillRect(c, NSRectToCGRect(all));
+    });
+    for (int kind = 0; kind < 3; kind++) {
+        for (int restore = 0; restore < 2; restore++) {
+            NSImage *image = drawn_image(^(CGContextRef c, NSRect all) {
+                (void)c;
+                NSRect half = NSMakeRect(0, 0, 40, 20);
+                [NSGraphicsContext saveGraphicsState];
+                NSAffineTransform *transform = [NSAffineTransform transform];
+                [transform scaleXBy:0 yBy:kind == 2 ? 0 : 1];
+                [transform concat];
+                [@"WWW" drawAtPoint:NSZeroPoint withAttributes:@{ NSFontAttributeName: [NSFont systemFontOfSize:20] }];
+                [red drawInRect:all];
+                [[NSColor redColor] set];
+                [NSBezierPath strokeRect:NSMakeRect(5, 5, 30, 30)];
+                NSRectFill(all);
+                [NSGraphicsContext restoreGraphicsState];
+                if (!restore) return;
+                if (kind == 0) [red drawInRect:half];
+                [[NSColor redColor] set];
+                if (kind != 0) NSRectFill(half);
+            });
+            ASSERT_EQ(count_other_pixels(image, 0), restore ? 40 * 20 : 0);
+            ASSERT_EQ(image_pixel(image, 20, 30), restore ? RED : 0);
+        }
+    }
 }
 
 /* A layer's background and its blurred shadow, painted into a context with an alpha */
@@ -694,4 +728,5 @@ void run_image_drawing_tests(void) {
     RUN_TEST(test_context_alpha_nsimage);
     RUN_TEST(test_context_alpha_text);
     RUN_TEST(test_context_alpha_shadow);
+    RUN_TEST(test_scale_of_zero_ends_with_the_state);
 }

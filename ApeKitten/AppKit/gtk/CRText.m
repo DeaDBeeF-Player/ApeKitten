@@ -8,6 +8,7 @@
 #import "../backend/_crb_text.h"
 #import <pango/pangocairo.h>
 
+#import "_cr_cg_gtk.h"
 #import "_cr_gtk.h"
 #include <limits.h>
 #include <string.h>
@@ -208,7 +209,7 @@ CGFloat _crb_text_measure_run(NSString *family, CGFloat size, CRFontTraits trait
 
 void _crb_text_draw_run(CGContextRef context, CGFloat x, CGFloat baselineY, NSString *family, CGFloat size,
                         CRFontTraits traits, const CGFloat rgba[4], const char *utf8, size_t byteLength) {
-    if (!context || !utf8 || !byteLength) return;
+    if (!context || !utf8 || !byteLength || _cr_cg_singular(context)) return;
     CRTextLayoutRef layout = _cr_run_layout(context, family, size, traits, utf8, byteLength);
     if (!layout) return;
     cairo_set_source_rgba(context, rgba[0], rgba[1], rgba[2], rgba[3] * _crb_context_alpha(context));
@@ -230,7 +231,7 @@ NSInteger _crb_text_line_count(CRTextLayoutRef layout) {
 }
 
 void _crb_text_draw(CRTextLayoutRef layout, CGContextRef context, const CGFloat rgba[4]) {
-    if (!layout || !context) return;
+    if (!layout || !context || _cr_cg_singular(context)) return;
     cairo_set_source_rgba(context, rgba[0], rgba[1], rgba[2], rgba[3] * _crb_context_alpha(context));
     pango_cairo_show_layout(context, _cr_layout(layout));
     cairo_set_source_rgba(context, rgba[0], rgba[1], rgba[2], rgba[3]);

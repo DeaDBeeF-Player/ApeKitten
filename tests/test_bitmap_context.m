@@ -10,6 +10,7 @@
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
 #import "test_harness.h"
+#include <math.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -246,6 +247,93 @@ static void test_interpolation_is_part_of_the_state(void) {
     CGImageRelease(image);
 }
 
+/* The number of pixels which are not clear */
+static int painted_pixels(const uint32_t *pixels, int count) {
+    int painted = 0;
+    for (int i = 0; i < count; i++) {
+        painted += pixels[i] != 0;
+    }
+    return painted;
+}
+
+/* Nothing is drawn under a transform without an inverse, and everything is again after the state is restored */
+static void test_singular_transform_ends_with_the_state(void) {
+    const uint32_t source[4] = { RED, GREEN, BLUE, WHITE };
+    const CGFloat colours[8] = { 1, 0, 0, 1, 0, 0, 1, 1 };
+    CGRect all = CGRectMake(0, 0, 8, 8);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGGradientRef gradient = CGGradientCreateWithColorComponents(space, colours, NULL, 2);
+    CGColorSpaceRelease(space);
+    CGImageRef image = create_picture(source, 2, 2);
+    for (int transform = 0; transform < 6; transform++) {
+        for (int operation = 0; operation < 6; operation++) {
+            uint32_t pixels[8 * 8] = { 0 };
+            CGContextRef c = create_context(pixels, 8, 8, 32, PREMULTIPLIED);
+            CGContextSetRGBFillColor(c, 1, 0, 0, 1);
+            CGContextSetRGBStrokeColor(c, 1, 0, 0, 1);
+            CGContextSaveGState(c);
+            switch (transform) {
+            case 0: CGContextScaleCTM(c, 0, 1); break;
+            case 1: CGContextScaleCTM(c, 1, 0); break;
+            case 2: CGContextScaleCTM(c, 0, 0); break;
+            case 3: CGContextScaleCTM(c, NAN, 1); break;
+            case 4: CGContextConcatCTM(c, (CGAffineTransform){ 1, 1, 1, 1, 0, 0 }); break;
+            case 5:
+                CGContextScaleCTM(c, 1e-200, 1e-200);
+                CGContextScaleCTM(c, 1e-200, 1e-200);
+                break;
+            }
+            CGContextTranslateCTM(c, 1, 1);
+            switch (operation) {
+            case 0: CGContextFillRect(c, all); break;
+            case 1: CGContextStrokeRect(c, CGRectMake(2, 2, 4, 4)); break;
+            case 2: CGContextDrawImage(c, all, image); break;
+            case 3:
+                CGContextClipToRect(c, all);
+                CGContextScaleCTM(c, 2, 2);
+                CGContextFillRect(c, all);
+                break;
+            case 4:
+                CGContextAddRect(c, all);
+                CGContextAddArc(c, 4, 4, 3, 0, 6, 0);
+                CGContextDrawPath(c, kCGPathFillStroke);
+                break;
+            case 5:
+                CGContextDrawLinearGradient(c, gradient, CGPointMake(0, 0), CGPointMake(8, 0),
+                                            (CGGradientDrawingOptions)0);
+                break;
+            }
+            if (painted_pixels(pixels, 64) != 0) {
+                fprintf(stderr, "  transform %d, operation %d\n", transform, operation);
+            }
+            ASSERT_EQ(painted_pixels(pixels, 64), 0);
+            CGContextRestoreGState(c);
+            CGContextFillRect(c, CGRectMake(1, 1, 3, 2));
+            ASSERT_EQ(painted_pixels(pixels, 64), 6);
+            ASSERT_PIXEL(pixels[6 * 8 + 1], RED);
+            CGContextRelease(c);
+        }
+    }
+    CGImageRelease(image);
+    CGGradientRelease(gradient);
+}
+
+/* The points of a path are transformed when they are added: a path made before is there still */
+static void test_singular_transform_keeps_the_path(void) {
+    uint32_t pixels[8 * 8] = { 0 };
+    CGContextRef c = create_context(pixels, 8, 8, 32, PREMULTIPLIED);
+    CGContextSetRGBFillColor(c, 1, 0, 0, 1);
+    CGContextAddRect(c, CGRectMake(1, 1, 3, 2));
+    CGContextSaveGState(c);
+    CGContextScaleCTM(c, 0, 0);
+    CGContextAddRect(c, CGRectMake(0, 0, 8, 8));
+    CGContextRestoreGState(c);
+    CGContextFillPath(c);
+    ASSERT_EQ(painted_pixels(pixels, 64), 6);
+    ASSERT_PIXEL(pixels[6 * 8 + 1], RED);
+    CGContextRelease(c);
+}
+
 static void test_current_media_time_advances(void) {
     CFTimeInterval start = CACurrentMediaTime();
     usleep(50 * 1000);
@@ -287,5 +375,7 @@ void run_bitmap_context_tests(void) {
     RUN_TEST(test_interpolation_none_makes_blocks);
     RUN_TEST(test_interpolation_none_uneven_scale);
     RUN_TEST(test_interpolation_is_part_of_the_state);
+    RUN_TEST(test_singular_transform_ends_with_the_state);
+    RUN_TEST(test_singular_transform_keeps_the_path);
     RUN_TEST(test_current_media_time_advances);
 }
