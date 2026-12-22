@@ -2,14 +2,14 @@
 
 ## Project Overview
 
-**ApeKitten** is an experiment in compiling and running macOS Objective-C (ARC + Foundation + AppKit) applications natively on Linux, using a GTK-backed AppKit implementation (GTK 3.24 or newer by default, or GTK4 as a separate build, `make GTK=3|4`) and a Linux-compatible Foundation layer.
+**ApeKitten** is an experiment in compiling and running macOS Objective-C (ARC + Foundation + AppKit) applications natively on Linux and Windows, with an AppKit implementation on GTK (GTK 3.24 or newer by default, or GTK4 as a separate build, `make GTK=3|4`) or on Win32 (`Makefile.windows`), and a Foundation layer of its own.
 
 ## Repository Layout
 
 - `runtime/` — Objective-C runtime headers (`objc/`) and minimal runtime/ARC stubs
 - `ApeKitten/` — Cocoa-compatible framework umbrella (`-IApeKitten`):
-  - `ApeKitten/Foundation/` — Foundation headers and implementation/stubs (`#import <Foundation/Foundation.h>`)
-  - `ApeKitten/AppKit/` — AppKit headers and implementation/stubs (`#import <AppKit/AppKit.h>`); `gtk/` is the GTK3/GTK4 compatibility layer, `gtk3/` and `gtk4/` the per-backend files. Shared files call GTK only through `gtk/_cr_gtk.h` wrappers (see `docs/ARCHITECTURE.md`)
+  - `ApeKitten/Foundation/` — Foundation headers and implementation/stubs (`#import <Foundation/Foundation.h>`); what it needs from the operating system is in `_CRPlatform.h`, implemented by `posix/` and `win32/`
+  - `ApeKitten/AppKit/` — AppKit headers and implementation/stubs (`#import <AppKit/AppKit.h>`). The shared files include no toolkit header: they reach the toolkit only through the backend interface in `backend/` (`_crb_*.h`, `CRViewPeer.h`, `CRWindowPeer.h`), which each backend implements: `gtk/` for both GTK versions (with `gtk/_cr_gtk.h`, the wrappers of the GTK calls which differ between GTK3 and GTK4), `gtk3/` and `gtk4/` the files of one version, `win32/` the Windows backend (see `docs/ARCHITECTURE.md`)
   - `ApeKitten/PDF/` — parser and CoreGraphics replay of icon PDFs (plain C with zlib, no GTK), used by `NSImage`
 - `scripts/` — `bootstrap-ubuntu.sh`, `xvfb-wm.sh` (openbox on display `:98`), `test-hidpi.sh`
 - `examples/` — Minimal Objective-C test applications (starting with `examples/hello-alert/main.m`)
