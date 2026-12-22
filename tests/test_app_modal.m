@@ -287,7 +287,7 @@ static void test_center_before_showing(void) {
     pump();
 }
 
-/* --- Where a new window first appears (N186) --- */
+/* --- Where a new window first appears --- */
 
 /* The middle of the content of a window on the screen, Y up */
 static NSPoint content_middle(NSWindow *window, CGFloat width, CGFloat height) {

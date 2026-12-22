@@ -4,7 +4,7 @@
  */
 
 /*
- * Suite "textutf16" (N189c): text which has emoji, combining marks, Cyrillic and CR LF in it, where the indexes of an
+ * Suite "textutf16":text which has emoji, combining marks, Cyrillic and CR LF in it, where the indexes of an
  * NSString (UTF-16 units) meet a toolkit's text widget (GTK: code points; Windows: UTF-16 units with CR LF as one) and
  * the other places which cut or measure text: the selection of an NSTextView set and read back, a selection which
  * starts or ends between the two halves of an emoji, a position past the end, scrolling, find, the text storage with
@@ -457,7 +457,7 @@ static void test_textutf16_attributed_string_runs(void) {
     ASSERT_EQ(r.length, 3);
 }
 
-/* N189d: the runs of an attributed string over text of every kind (emoji, combining marks, CR LF, Cyrillic): ranges in
+/* The runs of an attributed string over text of every kind (emoji, combining marks, CR LF, Cyrillic): ranges in
    units, whole emoji as the text of a run, an attribute across a pair and across the boundary of two appended strings,
    merging of equal neighbours, the text of each run read back. (No byte range helper: the layout step takes the text of
    a run with substringWithRange:, which converts from units itself.) */

@@ -202,7 +202,7 @@ static void test_function_key_items_map_to_function_keys(void) {
     ASSERT_EQ(f, 0);
 }
 
-/* A key equivalent written as a literal with the private use character of a function key (N194): it maps like the one
+/* A key equivalent written as a literal with the private use character of a function key: it maps like the one
    made with "%C", and is the same string as the character of the event */
 static void test_literal_function_key_equivalents_map_to_function_keys(void) {
     id target = [MenuShortcutsTarget new];

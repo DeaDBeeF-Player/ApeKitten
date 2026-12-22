@@ -527,7 +527,7 @@ static void test_cells_of_a_selected_row_have_the_text_colour_of_the_selection_a
     [k.window close];
 }
 
-/* N204: the pixels of a selected row at the left edge of a cell (and of the table) are the colour of the selection like
+/* The pixels of a selected row at the left edge of a cell (and of the table) are the colour of the selection like
    the ones inside the cell, on every row line */
 static void test_selected_row_is_one_colour_at_the_left_edge_of_its_cells(void) {
     render_prepare_colours();
@@ -546,7 +546,7 @@ static void test_selected_row_is_one_colour_at_the_left_edge_of_its_cells(void) 
         for (int dx = -2; dx < 2; dx++) { /* (the text begins two pixels later) */
             for (int y = (int)cell.origin.y; y < (int)NSMaxY(cell); y++) {
                 /* (the lines between are those of the text, whose first column is anti-aliased white on the accent
-                   colour and so lighter than the row: that is the "lighter first column" of N204, not the selection) */
+                   colour and so lighter than the row: that is not the selection) */
                 if (y > (int)cell.origin.y && y < (int)NSMaxY(cell) - 2) continue;
                 unsigned p = render_pixel(r, (int)cell.origin.x + dx, y);
                 int d = render_colour_distance(p, inside);
@@ -605,7 +605,7 @@ static void test_divider_next_to_a_table_can_be_dragged(void) {
     [window close];
 }
 
-/* --- N262: the divider of a split view whose panes have content (the sidebar with its tree, the playlist) ---
+/* --- The divider of a split view whose panes have content (the sidebar with its tree, the playlist) ---
    The press comes the way the toolkit gives it (real events on GTK 3 and Windows), not by calling hitTest: and mouseDown:
    by hand: the pane under the grab margin of a divider is a native widget which takes the press itself (a scroll bar, a
    list), or a view which handles it (the playlist), and the divider has to win. */
@@ -865,7 +865,7 @@ static DividerRig divider_rig_with_sidebar(void) {
     return r;
 }
 
-/* N262: "after I collapsed and re-expanded the sidebar I can no longer resize it". Dragged far enough the sidebar
+/* "After I collapsed and re-expanded the sidebar I can no longer resize it". Dragged far enough the sidebar
    collapses (the pointer may go on, and bring it back); it comes back with the toolbar button too (the item's collapsed
    property); the divider is grabbed in all its margin then, and the sidebar has the width it had. */
 static void test_divider_can_be_dragged_after_the_sidebar_collapsed_and_expanded(void) {
@@ -996,7 +996,7 @@ static void test_option_click_expands_and_collapses_a_whole_subtree(void) {
     [window close];
 }
 
-/* --- What the program hears of an edit, as measured on macOS (N198a, N198b) --- */
+/* --- What the program hears of an edit, as measured on macOS --- */
 
 @interface KeysFormatter : NSFormatter
 @end

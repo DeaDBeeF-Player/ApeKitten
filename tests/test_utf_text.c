@@ -4,7 +4,7 @@
  */
 
 /*
- * Tests of the Unicode text functions of ApeKitten/Foundation/_CRUtfText.c (N189e): case mapping, case folding,
+ * Tests of the Unicode text functions of ApeKitten/Foundation/_CRUtfText.c: case mapping, case folding,
  * canonical decomposition, comparison, collation and search. Suite "utftext" (--suite=utftext). Plain C, no GTK: with
  * -DUTF_TEXT_STANDALONE this file has a main() of its own so that it can be built with AddressSanitizer and UBSan
  * (`make test-utf-text-asan`).

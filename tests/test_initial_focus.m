@@ -173,7 +173,7 @@ static void popover_field_takes_typed_text(BOOL menuClosing) {
 static void test_popover_field_takes_typed_text(void) { popover_field_takes_typed_text(NO); }
 static void test_popover_field_takes_typed_text_after_a_menu_closed(void) { popover_field_takes_typed_text(YES); }
 
-/* --- Return and Escape in a popover with a text field, and the first responder in it (N203) --- */
+/* --- Return and Escape in a popover with a text field, and the first responder in it --- */
 
 @interface IFTarget : NSObject
 @property (nonatomic) int okCount, cancelCount, fieldCount;
@@ -364,7 +364,7 @@ static void test_first_responder_follows_the_focus_into_a_popover(void) {
     [f.panel orderOut:nil];
 }
 
-/* --- Which window has the keys when windows are shown (N203: a log window which opens by itself at start) --- */
+/* --- Which window has the keys when windows are shown (a log window which opens by itself at start) --- */
 
 @interface NSWindow (IFKeys)
 - (BOOL)_anotherWindowHasTheKeys;

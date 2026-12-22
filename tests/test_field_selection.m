@@ -12,7 +12,7 @@
  * disabled field cannot be selected at all. The colours are drawn by GTK (the native EDIT of Windows keeps the
  * colours of the system, which the program cannot change, and hides its selection without the focus by itself).
  * The edit of a table's cell over a selected row keeps the text colour of the edit (dark on its own background) with
- * the selection collapsed, in an active window and an inactive one (N231).
+ * the selection collapsed, in an active window and an inactive one.
  * Suite "fieldselection" (--suite=fieldselection), also part of the Windows test program.
  */
 #import <Cocoa/Cocoa.h>
@@ -173,7 +173,7 @@ static void test_selection_ends_with_the_focus(void) {
 @end
 
 /* A search field is a text field too (the media library's, the playlist search): its selection ends with its focus
-   (a click in the playlist), and it ends editing then, after it began with the first change of its text (N217) */
+   (a click in the playlist), and it ends editing then, after it began with the first change of its text */
 static void test_search_field_selection_ends_with_the_focus(void) {
     render_prepare_colours();
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 260, 100) styleMask:NSWindowStyleMaskTitled
@@ -308,7 +308,7 @@ static void test_selection_colour_in_an_inactive_window(void) {
 
 #endif /* !_WIN32 */
 
-/* --- The editor of a cell over a selected row (N231) --- */
+/* --- The editor of a cell over a selected row --- */
 
 @interface EditorRows : NSObject <NSTableViewDataSource, NSTableViewDelegate>
 @end
@@ -522,7 +522,7 @@ static void test_cell_editor_text_after_the_window_loses_the_focus(void) {
 
 #endif
 
-/* --- The text of a cell which is edited in a narrow column (N251) ---
+/* --- The text of a cell which is edited in a narrow column ---
    A shortcut such as "Ctrl+Shift+K" fits a narrow column as a label, and was clipped once the cell was edited: the look
    of the edit took 4 points of border and padding at each side. The text of the edit has the room the label has. */
 

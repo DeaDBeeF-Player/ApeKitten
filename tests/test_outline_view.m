@@ -452,7 +452,7 @@ static void test_outline_group_rows(void) {
     ASSERT_EQ(outline.selectedRow, -1);
     [outline mouseDown:click_event(outline, row_point(outline, 2, 100), 0, 1)];
     ASSERT_EQ(outline.selectedRow, 2);
-    /* Select All skips the group row (N275: the root "All Music" of the media library) */
+    /* Select All skips the group row (the root of a library tree) */
     [outline selectAll:nil];
     ASSERT_EQ((NSInteger)outline.selectedRowIndexes.count, 4);
     ASSERT_TRUE(![outline isRowSelected:0]);
@@ -481,7 +481,7 @@ static void test_outline_reload_item_asks_again(void) {
     [window close];
 }
 
-/* --- Searching and clearing the search of a large tree (N248): the media library reloads the tree for every key --- */
+/* --- Searching and clearing the search of a large tree: the media library reloads the tree for every key --- */
 
 @interface CRCountingOutline : NSOutlineView {
 @public
@@ -902,7 +902,7 @@ static NSOutlineView *make_album_outline(CRAlbumTree *tree, NSWindow *__strong *
     return outline;
 }
 
-/* Select All asks the delegate which rows may be selected (shouldSelectItem:), as AppKit does (N275, probed on macOS:
+/* Select All asks the delegate which rows may be selected (shouldSelectItem:), as AppKit does (probed on macOS:
    the refused rows and the group row stay unselected); -selectRowIndexes: does not filter */
 static void test_outline_select_all_asks_the_delegate(void) {
     CRAlbumTree *tree = [[CRAlbumTree alloc] init];
@@ -1029,7 +1029,7 @@ static void test_outline_source_list_is_drawn_as_on_macos(void) {
     render_free(plain);
 
     /* the selected row is a rounded rectangle 10 pt in from both edges of the outline, as many rows high as the row.
-       (N291: the window is made key, so that the pill has the accent colour whatever an earlier test left: on GTK 3
+       (the window is made key, so that the pill has the accent colour whatever an earlier test left: on GTK 3
        without a window manager the window was key only after some other tests, and the grey pill of a window which is
        not key failed the checks of colour distance below. The edges are measured 10 px into the row, below the round
        corners of 8 pt, where the pill's sides are straight: 4 px into the row the corner's curve covers only a part of
@@ -1043,7 +1043,7 @@ static void test_outline_source_list_is_drawn_as_on_macos(void) {
     ASSERT_TRUE(render_colour_distance(render_pixel(selected, 9, middle), background) < 30);
     ASSERT_TRUE(render_colour_distance(render_pixel(selected, 11, middle), background) > 40);
     ASSERT_TRUE(render_colour_distance(render_pixel(selected, 272, middle), background) > 40);
-    /* (N187j: the last pixel column of the pill is 274, as the first is 10) */
+    /* (the last pixel column of the pill is 274, as the first is 10) */
     int lastColumn = -1;
     for (int x = 284; x > 200 && lastColumn < 0; x--) {
         if (render_colour_distance(render_pixel(selected, x, middle), background) > 40) lastColumn = x;

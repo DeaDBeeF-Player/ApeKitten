@@ -128,7 +128,7 @@ static void test_text_field_height_follows_its_font(void) {
     [window close];
 }
 
-/* --- a colour which a CSS transition would fade (N204) --- */
+/* --- a colour which a CSS transition would fade --- */
 
 /* GTK 3 fades the colours of a widget over ~200 ms after a change of its state (the focus, the checked and the
    insensitive state, the selected tab...). A reading of a colour right after such a change (a pixel test, and the

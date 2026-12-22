@@ -6,7 +6,7 @@
 /*
  * CRDnd.m (GTK 3): drag and drop. The GTK 4 counterpart is gtk4/CRViewDnd.m.
  *
- * Destination. A GTK 3 view widget has no GdkWindow, so it cannot be a drop site (plan apekitten-gtk3, 3(d)): every
+ * Destination. A GTK 3 view widget has no GdkWindow, so it cannot be a drop site: every
  * NSWindow's toplevel is one instead (gtk_drag_dest_set with motion tracking, installed with the input router), and
  * the views are found the way the router finds them for a click: the view under the pointer (-hitTest:), then its
  * superviews, until one has registered dragged types which the drag offers. A native widget which is a drop site

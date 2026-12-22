@@ -603,7 +603,7 @@ static void test_selected_table_row_has_the_accent_colour(void) {
 }
 
 /* The selected row has one colour from its first pixel column to its last, in a table of cells and in a table of cell
-   views (N204: on GTK 4 the first column was lighter), also at the edges of the table and in the cell's left part. */
+   views (on GTK 4 the first column was lighter once), also at the edges of the table and in the cell's left part. */
 static void check_selection_is_even(BOOL cellViews) {
     render_prepare_colours();
     NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];

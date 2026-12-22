@@ -928,7 +928,7 @@ static void test_clipping_hiding_and_moving(void) {
     [window close];
 }
 
-/* --- Rounded toolbar buttons and segmented controls, the search field, a popup in a container (N224, N225) --- */
+/* --- Rounded toolbar buttons and segmented controls, the search field, a popup in a container --- */
 
 @interface _CRWin32Control (SearchFrameTest)
 - (void)paintSearchFrame:(CGContextRef)c width:(CGFloat)w height:(CGFloat)h focused:(BOOL)focused;

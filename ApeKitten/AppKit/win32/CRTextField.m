@@ -142,7 +142,7 @@ BOOL _cr_win32_text_color(_CRWin32Control *peer, BOOL emphasized, CGFloat rgba[4
 
 /* The text colour of the native EDIT of a field (nil from here: the theme's text colour). The EDIT is always drawn
    on the colour of the theme's entries, whatever row a cell's field is in, so the emphasized colour of a selected row
-   (white) never applies to it: it would be white on white once the selection inside the edit is collapsed (N231). */
+   (white) never applies to it: it would be white on white once the selection inside the edit is collapsed. */
 BOOL _cr_win32_edit_text_color(_CRWin32Control *peer, CGFloat rgba[4]) {
     NSView *field = _cr_win32_view_nsview(peer);
     NSColor *color = [field isKindOfClass:[NSTextField class]] ? [(NSTextField *)field _explicitTextColor] : nil;

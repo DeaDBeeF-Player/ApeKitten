@@ -247,7 +247,7 @@ static void test_attributed_string_copy_and_equality(void) {
     ASSERT_TRUE(![snapshot isEqual:m]);
 }
 
-/* --- Constant strings with characters beyond ASCII (N194) --- */
+/* --- Constant strings with characters beyond ASCII --- */
 
 typedef struct {
     NSString *string;

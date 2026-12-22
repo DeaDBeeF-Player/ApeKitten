@@ -488,7 +488,7 @@ static void test_popover_escape_and_return(void) {
 }
 
 /* Return in a text field of the popover (the Rename Playlist popover): the default button has it, unless the field has an
-   action of its own (N203) */
+   action of its own */
 @interface CRPopoverFieldTarget : NSObject {
 @public
     int action;

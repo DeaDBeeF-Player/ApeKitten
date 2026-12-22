@@ -230,7 +230,7 @@ static void test_escape_in_a_field_being_edited_keeps_the_text_and_goes_up_the_c
 }
 
 /* A cell of a table being edited, in a window with a Cancel button (Escape as its key equivalent). As measured on
-   macOS with real keys (N218, N227, N233): cancelOperation: is offered to the delegate (the table's, for the cells it
+   macOS with real keys: cancelOperation: is offered to the delegate (the table's, for the cells it
    makes) first. VIEW BASED table: when it is not handled it goes up the responder chain to the table, which gives up the
    edit and takes the focus: the button is not pressed by that Escape, the next one presses it. CELL BASED table (no
    views): the cell editor does not take it, the window presses the Cancel button on every Escape and the edit stays. */
@@ -511,7 +511,7 @@ static void test_removing_the_view_with_the_focus_gives_the_focus_up(void) {
     [f.window orderOut:nil];
 }
 
-/* --- one keyDown: per press (N198e) --- */
+/* --- one keyDown: per press --- */
 
 /* a view that counts the Escape key presses it gets and hands them on, as an unhandled key is */
 @interface EKCountView : NSView

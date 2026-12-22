@@ -14,7 +14,7 @@
 #import <stdio.h>
 
 /* The characters of a key are one UTF-16 unit: a letter, or for a function key (arrows, Page Up, Delete...) a unit in
-   the private use area, 0xF700 and up. NSString counts UTF-16 units itself (since N189b), so an ordinary string made
+   the private use area, 0xF700 and up. NSString counts UTF-16 units itself, so an ordinary string made
    of that unit has length 1 as well; this string keeps the unit without a conversion, and reports the single unit AppKit
    does (for a program checking `characters.length == 1` and `characterAtIndex:0`). */
 @interface _CRKeyString : NSString {

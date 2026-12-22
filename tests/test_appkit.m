@@ -1729,7 +1729,7 @@ static void test_text_field_sends_text_notifications(void) {
     _cr_gtk_test_type_text([search _gtkWidget], "q");
     ASSERT_EQ(sd.changes, 1);
     ASSERT_EQ(sd.notifications, 1);
-    ASSERT_EQ(sd.begins, 1); /* (as in AppKit: the first change begins editing; the end comes with the loss of the focus, N217) */
+    ASSERT_EQ(sd.begins, 1); /* (as in AppKit: the first change begins editing; the end comes with the loss of the focus) */
     [[NSNotificationCenter defaultCenter] removeObserver:sd];
 }
 
@@ -2564,7 +2564,7 @@ static void test_context_menu_keeps_first_responder(void) {
 }
 
 #if CR_GTK == 3
-/* A view whose right click opens a context menu, and counts the clicks (N272) */
+/* A view whose right click opens a context menu, and counts the clicks */
 @interface TestMenuClickView : NSView
 @property (nonatomic, assign) int rightDowns;
 @property (nonatomic, assign) int opened;

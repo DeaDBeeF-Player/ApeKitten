@@ -221,7 +221,7 @@ static void test_shortcuts_with_russian_layout(void) {
 
 /* With Control held on a Cyrillic layout the key event is what the layout types, as on macOS: charactersIgnoringModifiers
    is the Cyrillic letter, characters the control character of the key's place, keyCode the physical key; the shortcut
-   of a menu item is still found by the Latin letter of that place (N198h) */
+   of a menu item is still found by the Latin letter of that place */
 static void test_russian_layout_control_key_event(void) {
     NSWindow *window = new_window();
     CRActionView *view = [[CRActionView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];

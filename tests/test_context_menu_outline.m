@@ -28,7 +28,7 @@ extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 #endif
 
 /* A pure flush of the redraw a call has queued (about 80 ms), before the picture of the table is read: no state
-   tells that the frame was drawn, so there is nothing to wait for (N242) */
+   tells that the frame was drawn, so there is nothing to wait for */
 static void pump(void) {
 #ifdef _WIN32
     _CRPlatformPumpMainLoop(80);

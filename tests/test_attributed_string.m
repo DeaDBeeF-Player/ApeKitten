@@ -4,7 +4,7 @@
  */
 
 /*
- * Suite attrstring (N192a): NSAttributedString and NSMutableAttributedString as in Apple's Foundation, cross-platform
+ * Suite attrstring:NSAttributedString and NSMutableAttributedString as in Apple's Foundation, cross-platform
  * Foundation code without a window: effective and longest effective ranges, the enumerations (order, options, the
  * pieces cut to the range), equality, copies, every edit (the attributes the new text gets), run merging, the live
  * mutableString, the extra attribute keys, NSParagraphStyle, strings of 10000 runs, and reading an immutable string

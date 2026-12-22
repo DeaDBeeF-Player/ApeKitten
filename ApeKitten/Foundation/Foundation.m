@@ -299,7 +299,7 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
     return result;
 }
 
-/* ---- The UTF-16 view of the UTF-8 storage (N189b) ----
+/* ---- The UTF-16 view of the UTF-8 storage ----
  *
  * Strings are stored as UTF-8 (NUL terminated, valid: the heap strings sanitize their input at creation, ill-formed
  * subparts become U+FFFD as in _CRUtf.h), but NSString's length, indices and ranges count UTF-16 code units like
@@ -616,7 +616,7 @@ static NSString *_cr_new_string(const char *bytes, size_t n) {
     return [self compare:string options:0];
 }
 
-/* Unicode aware comparison (N189e): see _CRUtf.h. The ASCII strings, the common case, take a byte loop (for them the
+/* Unicode aware comparison: see _CRUtf.h. The ASCII strings, the common case, take a byte loop (for them the
    canonical decomposition changes nothing, and the case folding is tolower). */
 static NSComparisonResult _cr_result(int r) {
     return r < 0 ? NSOrderedAscending : r > 0 ? NSOrderedDescending : NSOrderedSame;
@@ -998,7 +998,7 @@ static BOOL _cr_encoding_is_utf16(NSUInteger e) {
     return _cr_new_string(s, (size_t)(dot - s));
 }
 
-/* Full Unicode case mapping (N189e), see cr_utf8_case_map_alloc */
+/* Full Unicode case mapping, see cr_utf8_case_map_alloc */
 static NSString *_cr_case_mapped(NSString *self, int mode) {
     const char *s = [self UTF8String];
     if (!s) return @"";

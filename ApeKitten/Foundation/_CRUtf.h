@@ -136,7 +136,7 @@ int cr_utf8_substring_utf16_bytes(const CRUtfIndex *idx, const char *s, size_t n
 size_t cr_utf8_substring_utf16(const CRUtfIndex *idx, const char *s, size_t n, CRUtfCursor *cursor, size_t loc,
                                size_t len, char *out, size_t cap);
 
-/* ---- Unicode text: case mapping, folding, comparison, search (_CRUtfText.c, N189e) ----
+/* ---- Unicode text: case mapping, folding, comparison, search (_CRUtfText.c) ----
  *
  * Follows macOS (probed against Foundation of macOS 27; Unicode 17.0.0 data, see scripts/gen_unicode_data.py), not the
  * letter of the standards, where they differ. All text is UTF-8; ill-formed input is sanitized as above. No locale:

@@ -8,9 +8,9 @@
  * allocation of the subviews are in gtk/CRViewLayout.m (_cr_al_*_impl), the painting in gtk/CRView.m (_cr_view_*);
  * this file is the GObject type and the entry points of GTK 3 for them. The GTK 4 counterpart is gtk4/CRViewWidget.m.
  *
- * What differs from GTK 4 (measured in the plan apekitten-gtk3, experiments E1 and E2):
+ * What differs from GTK 4 (measured):
  *  - the widget has no GdkWindow, so GTK sends it no input events: input to views is the job of the toplevel's event
- *    router (plan item 6.1), not of this widget;
+ *    router (gtk3/CRInput.m), not of this widget;
  *  - a GTK 3 allocation is relative to the window of the parent, not to the parent widget: the children are placed by
  *    _cr_gtk_allocate_child, which adds the parent's own allocation origin;
  *  - the draw area is clipped to the allocation by GTK, and the cairo origin of draw is the top left of the widget:

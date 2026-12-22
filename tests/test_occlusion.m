@@ -292,7 +292,7 @@ static void test_a_window_unmapped_by_the_display_is_not_seen_until_mapped_again
     ASSERT_FALSE(seen(f.window));
     ASSERT_FALSE(f.window.isOnActiveSpace);
     if (window_manager_runs()) {
-        /* as AppKit's window on another space: still ordered in, and tracked as shown (N260) */
+        /* as AppKit's window on another space: still ordered in, and tracked as shown */
         ASSERT_TRUE(f.window.isVisible);
         ASSERT_FALSE(f.window.isMiniaturized);
         ASSERT_EQ(f.controller->disappeared, 0);

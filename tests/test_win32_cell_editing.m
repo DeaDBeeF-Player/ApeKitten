@@ -351,7 +351,7 @@ static void test_cell_edit_escape(void) {
     ASSERT_TRUE(!editor(f) && f.window.firstResponder == f.table);
     ASSERT_STR_EQ([field_at(f, 1, 1).stringValue UTF8String], "b1");
     ASSERT_TRUE(f.window.visible);
-    /* the second Escape has no edit to cancel: the window's Cancel button gets it (N218) */
+    /* the second Escape has no edit to cancel: the window's Cancel button gets it */
     key(f.hwnd, VK_ESCAPE);
     ASSERT_LOG(f, "begin, button");
     [f.window close];

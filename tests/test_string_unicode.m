@@ -4,7 +4,7 @@
  */
 
 /*
- * Suite stringunicode: the NSString methods on text beyond ASCII (N189e): lowercaseString, uppercaseString,
+ * Suite stringunicode: the NSString methods on text beyond ASCII:lowercaseString, uppercaseString,
  * capitalizedString and the localized variants, caseInsensitiveCompare:, compare:options:, localizedCompare:,
  * localizedCaseInsensitiveCompare:, localizedStandardCompare: and rangeOfString:options:. Every expected value was
  * printed by a probe program against Apple's Foundation on macOS 27 (this file also builds and passes there); the

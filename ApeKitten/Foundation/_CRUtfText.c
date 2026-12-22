@@ -4,7 +4,7 @@
  */
 
 /*
- * Unicode text operations on UTF-8 for NSString (N189e): case mapping, case folding, comparison, collation and search.
+ * Unicode text operations on UTF-8 for NSString: case mapping, case folding, comparison, collation and search.
  * Plain C99, no dependencies, no locale. The data is generated (_CRUtfData.c); the rules follow macOS, see _CRUtf.h.
  */
 

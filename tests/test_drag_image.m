@@ -338,7 +338,7 @@ static void test_table_rows_have_pictures_with_their_text(void) {
 }
 @end
 
-/* N284: all the rows selected and the table scrolled to the bottom: the rows above the visible ones have no picture
+/* All the rows selected and the table scrolled to the bottom: the rows above the visible ones have no picture
    and must not use up the pictures which the rows on the screen get */
 static void test_scrolled_table_with_all_rows_selected_has_pictures(void) {
     DIBigDS *ds = [DIBigDS new];
@@ -379,7 +379,7 @@ static void test_scrolled_table_with_all_rows_selected_has_pictures(void) {
     [window close];
 }
 
-/* --- Image components (N285) --- */
+/* --- Image components --- */
 
 @interface NSDraggingSession (CRTestSession)
 - (void)_crSetItems:(NSArray<NSDraggingItem *> *)items;

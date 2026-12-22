@@ -733,7 +733,7 @@ static int drop_first_accent_x(CRRender render, int y, unsigned accent) {
     return -1;
 }
 
-/* N187i: the drop mark between the items of an outline is as AppKit draws it: a ring (8 pt, a 2 pt stroke) and a 2 pt
+/* The drop mark between the items of an outline is as AppKit draws it: a ring (8 pt, a 2 pt stroke) and a 2 pt
    line from it to the right margin; the ring is further in for a deeper level */
 static void test_outline_drop_line_has_a_ring_at_its_start(void) {
     render_prepare_colours();
@@ -893,7 +893,7 @@ static void test_outline_drag_of_a_class_of_its_own_reaches_the_pasteboard(void)
                        items:(NSArray<NSDraggingItem *> *)items event:(NSEvent *)event;
 @end
 
-/* An outline which records when its drag starts (N285) */
+/* An outline which records when its drag starts */
 @interface DndRecordingOutline : NSOutlineView
 @property (nonatomic, strong) NSMutableArray<NSString *> *log;
 @end
@@ -908,7 +908,7 @@ static void test_outline_drag_of_a_class_of_its_own_reaches_the_pasteboard(void)
 
 /* The source hears of the session (willBegin) when the drag starts and before the picture is made, and what it sets
    as the pictures of the items there is what the picture is made of: the delegate of the outline can enumerate the
-   dragging items of the session and give some of them no picture (N285) */
+   dragging items of the session and give some of them no picture */
 static void test_outline_will_begin_runs_before_the_picture_is_made(void) {
     DndOutlineDS *ds = [DndOutlineDS new];
     DndRecordingOutline *ov = [[DndRecordingOutline alloc] initWithFrame:NSMakeRect(0, 0, 200, 220)];

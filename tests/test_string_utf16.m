@@ -4,7 +4,7 @@
  */
 
 /*
- * Suite string16: NSString counts UTF-16 code units like Apple's Foundation although it stores UTF-8 (N189b).
+ * Suite string16: NSString counts UTF-16 code units like Apple's Foundation although it stores UTF-8.
  * The expected values are those printed by a probe against Apple's Foundation (lengths, characters, ranges, scanner
  * locations); the places where this implementation differs on purpose (an unpaired surrogate becomes U+FFFD, since
  * UTF-8 cannot hold it) say so.

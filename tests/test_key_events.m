@@ -404,7 +404,7 @@ static NSMenu *ke_menu_with(NSString *equivalent, KEShortcutTarget *target) {
 
 /* Ctrl+A with a Cyrillic layout (the key at the place of A types ф, GDK_KEY_Cyrillic_ef): the event is what the layout
    types, as on macOS: charactersIgnoringModifiers is "ф", characters the control character 0x01, keyCode the physical
-   key (kVK_ANSI_A); the item whose key equivalent is "a" runs, not the view (N198h) */
+   key (kVK_ANSI_A); the item whose key equivalent is "a" runs, not the view */
 static void test_cyrillic_layout_control_key(void) {
     KEView *view = [[KEView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100)

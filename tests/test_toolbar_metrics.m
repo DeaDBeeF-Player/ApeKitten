@@ -105,7 +105,7 @@ static NSWindow *open_window(void) {
     return window;
 }
 
-/* N224, N225: the toolbar's buttons and the other segmented controls, the search field and the pop-up button of the
+/* The toolbar's buttons and the other segmented controls, the search field and the pop-up button of the
    media library's sidebar (21 pt in a 20 pt container), in one window; the picture test of both backends shows it */
 static NSImage *glyph_image(int kind) {
     NSImage *image = [NSImage imageWithSize:NSMakeSize(16, 16) flipped:NO drawingHandler:^BOOL(NSRect rect) {
@@ -175,7 +175,7 @@ static NSWindow *open_rounded_window(void) {
     return window;
 }
 
-/* N232: a custom view in a toolbar item (DeaDBeeF's seekbar: a control made 163 x 26 with no intrinsic size, holding
+/* A custom view in a toolbar item (DeaDBeeF's seekbar: a control made 163 x 26 with no intrinsic size, holding
    a 120 x 26 overlay centred by constraints). AppKit makes the item as high as the view; the toolbar used the toolkit's
    preferred height of the view (13 pt) and cut the overlay off at the top and bottom, on Windows and Linux. */
 @interface SeekLikeOverlay : NSView
@@ -303,7 +303,7 @@ static void test_items_are_48_high_and_55_wide_at_least_with_the_label_in_11_poi
     [window close];
 }
 
-/* N271: the items are centred in the window's current width, as AppKit has them, also after the window gets wider
+/* The items are centred in the window's current width, as AppKit has them, also after the window gets wider
    (a Preferences pane which is wider than the one before) or narrower */
 static void assert_items_centred(NSWindow *window) {
     _CRWin32Control *first = item_at(window, 0), *last = item_at(window, 7);
@@ -361,7 +361,7 @@ static void test_the_glyph_is_22_points_above_the_label_at_every_scale(void) {
     [window close];
 }
 
-/* N222: a Preferences window swaps its content view for each tab; the toolbar (its items and their native windows)
+/* A Preferences window swaps its content view for each tab; the toolbar (its items and their native windows)
    must not be made again each time, which made the whole window flash */
 static void test_swapping_the_content_view_keeps_the_toolbar_items(void) {
     NSWindow *window = open_window();
@@ -526,7 +526,7 @@ static void test_items_are_one_point_apart(void) {
     [window close];
 }
 
-/* N271: the items are centred in the window's current width, as AppKit has them, also after the window gets wider
+/* The items are centred in the window's current width, as AppKit has them, also after the window gets wider
    (a Preferences pane which is wider than the one before) or narrower */
 static void assert_items_centred(NSWindow *window, double *lastX) {
     GtkWidget *items[8];
@@ -557,7 +557,7 @@ static void test_toolbar_items_are_centred_in_the_window(void) {
     [window close];
 }
 
-/* N222: swapping the content view keeps the toolbar's items (the same widgets), the selection included */
+/* Swapping the content view keeps the toolbar's items (the same widgets), the selection included */
 static void test_swapping_the_content_view_keeps_the_toolbar_items(void) {
     NSWindow *window = open_window();
     GtkWidget *items[8];
