@@ -1156,3 +1156,46 @@ BOOL _crb_screen_info(CRWindowPeer peer, NSRect *frame, CGFloat *outScale) {
     *outScale = (CGFloat)scale;
     return YES;
 }
+
+/* The part of monitor i which windows may use, without the panels (logical coordinates of the display). GTK 3 asks the
+   window manager; GTK 4 has the call on X11 only. Where nothing tells, it is the whole monitor. */
+static void _cr_monitor_workarea(int i, GdkRectangle *rect) {
+    GdkDisplay *display = gdk_display_get_default();
+#if CR_GTK == 3
+    GdkMonitor *monitor = gdk_display_get_monitor(display, i);
+    if (monitor) gdk_monitor_get_workarea(monitor, rect);
+#else
+    static void (*workarea)(GdkMonitor *, GdkRectangle *);
+    static BOOL looked;
+    if (!looked) {
+        looked = YES;
+        *(void **)&workarea = dlsym(RTLD_DEFAULT, "gdk_x11_monitor_get_workarea");
+    }
+    if (!workarea || strcmp(G_OBJECT_TYPE_NAME(display), "GdkX11Display") != 0) return;
+    GdkMonitor *monitor = GDK_MONITOR(g_list_model_get_item(gdk_display_get_monitors(display), (guint)i));
+    if (!monitor) return;
+    GdkRectangle area = *rect;
+    workarea(monitor, &area);
+    if (area.width > 0 && area.height > 0) *rect = area;
+    g_object_unref(monitor);
+#endif
+}
+
+int _crb_screens(NSRect *frames, NSRect *visibleFrames, CGFloat *scales, int max) {
+    GdkRectangle primary;
+    if (!gdk_display_get_default() || !_cr_gtk_monitor_geometry(0, &primary, NULL)) return 0;
+    CGFloat top = primary.y + primary.height; /* Y up from the bottom of the primary monitor */
+    int count = 0;
+    for (int i = 0; i < _cr_gtk_monitor_count() && count < max; i++) {
+        GdkRectangle geo;
+        int scale = 1;
+        if (!_cr_gtk_monitor_geometry(i, &geo, &scale)) continue;
+        GdkRectangle area = geo;
+        _cr_monitor_workarea(i, &area);
+        frames[count] = NSMakeRect(geo.x, top - (geo.y + geo.height), geo.width, geo.height);
+        visibleFrames[count] = NSMakeRect(area.x, top - (area.y + area.height), area.width, area.height);
+        scales[count] = (CGFloat)scale;
+        count++;
+    }
+    return count;
+}

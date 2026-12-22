@@ -4,8 +4,8 @@
  */
 
 /*
- * -[NSApplication windows], the screen coordinates of windows, -[NSWindow center] and modal sessions
- * (-runModalForWindow:). Suite "appmodal" (--suite=appmodal), also part of the Windows test program.
+ * -[NSApplication windows], the screen coordinates of windows, their frame on the screen and NSScreen, -[NSWindow center]
+ * and modal sessions (-runModalForWindow:). Suite "appmodal" (--suite=appmodal), also part of the Windows test program.
  */
 #import <Cocoa/Cocoa.h>
 #import "test_harness.h"
@@ -260,6 +260,153 @@ static void test_screen_coordinates(void) {
     r = [window convertRectFromScreen:r];
     ASSERT_DOUBLE_EQ(r.origin.x, 5, 0.01);
     ASSERT_DOUBLE_EQ(r.origin.y, 6, 0.01);
+    [window close];
+    pump();
+}
+
+/* --- The frame on the screen, NSScreen --- */
+
+static void close_shown_windows(void);
+
+/* The frame's origin is the bottom left of the window on the screen, the origin of window coordinates, as in AppKit */
+static void test_frame_origin_is_on_the_screen(void) {
+    NSWindow *window = new_window(200, 100);
+    /* not shown yet: as large as asked for, no place yet */
+    ASSERT_DOUBLE_EQ(window.frame.size.width, 200, 0.5);
+    ASSERT_DOUBLE_EQ(window.frame.size.height, 100, 0.5);
+    ASSERT_DOUBLE_EQ(window.frame.origin.x, 0, 0.01);
+    ASSERT_DOUBLE_EQ(window.frame.origin.y, 0, 0.01);
+    [window center];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    if (screen_positions_known()) {
+        NSPoint origin = [window convertPointToScreen:NSZeroPoint];
+        NSPoint native = native_origin(window);
+        ASSERT_TRUE(origin.x > 0 && origin.y > 0);
+        ASSERT_DOUBLE_EQ(window.frame.origin.x, origin.x, 0.01);
+        ASSERT_DOUBLE_EQ(window.frame.origin.y, origin.y, 0.01);
+        ASSERT_DOUBLE_EQ(window.frame.origin.x, native.x, 1.0);
+        ASSERT_DOUBLE_EQ(window.frame.origin.y, native.y, 1.0);
+    }
+    [window close];
+    pump();
+}
+
+static void test_set_frame_origin_and_top_left_move_the_window(void) {
+    if (!screen_positions_known()) return;
+    NSWindow *window = show_window(200, 100);
+    [window setFrameOrigin:NSMakePoint(150, 200)];
+    pump();
+    NSRect frame = window.frame;
+    ASSERT_DOUBLE_EQ(frame.origin.x, 150, 1.0);
+    ASSERT_DOUBLE_EQ(frame.origin.y, 200, 1.0);
+    NSPoint native = native_origin(window);
+    ASSERT_DOUBLE_EQ(native.x, 150, 1.0);
+    ASSERT_DOUBLE_EQ(native.y, 200, 1.0);
+    [window setFrameTopLeftPoint:NSMakePoint(90, 500)];
+    pump();
+    frame = window.frame;
+    ASSERT_DOUBLE_EQ(NSMinX(frame), 90, 1.0);
+    ASSERT_DOUBLE_EQ(NSMaxY(frame), 500, 1.0);
+    [window close];
+    pump();
+}
+
+static void test_set_frame_moves_and_sizes_a_placed_window(void) {
+    /* sizes above 200 x 200: a GTK 3 window without a window manager is not made smaller than that here */
+    NSWindow *window = show_window(220, 210);
+    [window setFrame:NSMakeRect(120, 140, 300, 230) display:YES];
+    pump();
+    NSRect frame = window.frame;
+    ASSERT_DOUBLE_EQ(frame.size.width, 300, 1.0);
+    ASSERT_DOUBLE_EQ(frame.size.height, 230, 1.0);
+    if (screen_positions_known()) {
+        ASSERT_DOUBLE_EQ(frame.origin.x, 120, 1.0);
+        ASSERT_DOUBLE_EQ(frame.origin.y, 140, 1.0);
+        /* a new height with the top kept where it is, as a window which switches its pane asks for */
+        NSRect taller = NSMakeRect(frame.origin.x, NSMaxY(frame) - 240, 300, 240);
+        [window setFrame:taller display:YES];
+        pump();
+        ASSERT_DOUBLE_EQ(NSMaxY(window.frame), NSMaxY(frame), 1.0);
+        ASSERT_DOUBLE_EQ(window.frame.size.height, 240, 1.0);
+    }
+    [window close];
+    pump();
+}
+
+/* A window which has no place yet keeps the one it gets when it is first shown (in the middle): -setFrame: gives it
+   the size only, the program did not know where it would be */
+static void test_set_frame_before_the_first_show_keeps_the_first_place(void) {
+    close_shown_windows();
+    NSWindow *window = new_window(200, 100);
+    [window setFrame:NSMakeRect(0, 0, 300, 150) display:NO];
+    ASSERT_DOUBLE_EQ(window.frame.size.width, 300, 0.5);
+    ASSERT_DOUBLE_EQ(window.frame.size.height, 150, 0.5);
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    if (screen_positions_known()) {
+        NSRect screen = NSScreen.mainScreen.frame;
+        NSRect r = window.frame;
+        ASSERT_DOUBLE_EQ(NSMidX(r), NSMidX(screen), 10.0);
+        ASSERT_TRUE(NSMidY(r) > NSMidY(screen) - 1.0);
+    }
+    [window close];
+    pump();
+}
+
+/* The part of the primary monitor which windows may use, as the system says */
+static BOOL native_primary_work_area(NSRect *out) {
+#ifdef _WIN32
+    POINT origin = { 0, 0 };
+    MONITORINFO info = { .cbSize = sizeof(info) };
+    if (!GetMonitorInfoW(MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY), &info)) return NO;
+    double height = GetSystemMetrics(SM_CYSCREEN);
+    double scale = NSScreen.screens[0].backingScaleFactor;
+    *out = NSMakeRect(info.rcWork.left / scale, (height - info.rcWork.bottom) / scale,
+                      (info.rcWork.right - info.rcWork.left) / scale, (info.rcWork.bottom - info.rcWork.top) / scale);
+    return YES;
+#elif CR_GTK == 3
+    GdkMonitor *monitor = gdk_display_get_monitor(gdk_display_get_default(), 0);
+    if (!monitor) return NO;
+    GdkRectangle geo, work;
+    gdk_monitor_get_geometry(monitor, &geo);
+    gdk_monitor_get_workarea(monitor, &work);
+    *out = NSMakeRect(work.x, geo.y + geo.height - (work.y + work.height), work.width, work.height);
+    return YES;
+#else
+    (void)out;
+    return NO; /* GTK 4 has no portable call to compare with */
+#endif
+}
+
+static void test_screens_list_the_monitors_with_their_work_areas(void) {
+    NSArray<NSScreen *> *screens = NSScreen.screens;
+    ASSERT_TRUE(screens.count >= 1);
+    NSRect primary = screens[0].frame;
+    /* screen coordinates start at the bottom left of the primary monitor */
+    ASSERT_DOUBLE_EQ(primary.origin.x, 0, 0.01);
+    ASSERT_DOUBLE_EQ(primary.origin.y, 0, 0.01);
+    ASSERT_TRUE(primary.size.width > 0 && primary.size.height > 0);
+    for (NSScreen *screen in screens) {
+        NSRect frame = screen.frame, visible = screen.visibleFrame;
+        ASSERT_TRUE(visible.size.width > 0 && visible.size.height > 0);
+        ASSERT_TRUE(NSMinX(visible) >= NSMinX(frame) && NSMinY(visible) >= NSMinY(frame) &&
+                    NSMaxX(visible) <= NSMaxX(frame) && NSMaxY(visible) <= NSMaxY(frame));
+        ASSERT_TRUE(screen.backingScaleFactor >= 1.0);
+    }
+    NSRect native;
+    if (native_primary_work_area(&native)) {
+        NSRect visible = screens[0].visibleFrame;
+        ASSERT_DOUBLE_EQ(visible.origin.x, native.origin.x, 0.5);
+        ASSERT_DOUBLE_EQ(visible.origin.y, native.origin.y, 0.5);
+        ASSERT_DOUBLE_EQ(visible.size.width, native.size.width, 0.5);
+        ASSERT_DOUBLE_EQ(visible.size.height, native.size.height, 0.5);
+    }
+    /* the screen of a window on the primary monitor is that monitor, with its work area */
+    NSWindow *window = show_window(200, 100);
+    NSScreen *own = window.screen;
+    ASSERT_TRUE(NSEqualRects(own.frame, primary));
+    ASSERT_TRUE(NSEqualRects(own.visibleFrame, screens[0].visibleFrame));
     [window close];
     pump();
 }
@@ -526,6 +673,11 @@ void run_app_modal_tests(void) {
     RUN_TEST(test_windows_are_listed_in_creation_order);
     RUN_TEST(test_windows_forget_released_windows);
     RUN_TEST(test_screen_coordinates);
+    RUN_TEST(test_frame_origin_is_on_the_screen);
+    RUN_TEST(test_set_frame_origin_and_top_left_move_the_window);
+    RUN_TEST(test_set_frame_moves_and_sizes_a_placed_window);
+    RUN_TEST(test_set_frame_before_the_first_show_keeps_the_first_place);
+    RUN_TEST(test_screens_list_the_monitors_with_their_work_areas);
     RUN_TEST(test_center_before_showing);
     RUN_TEST(test_window_first_shown_over_the_main_window);
     RUN_TEST(test_window_with_a_chosen_place_is_not_moved);

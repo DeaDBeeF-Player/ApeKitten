@@ -951,4 +951,46 @@ BOOL _crb_screen_info(CRWindowPeer peer, NSRect *frame, CGFloat *outScale) {
     return YES;
 }
 
+typedef struct {
+    NSRect *frames, *visibleFrames;
+    CGFloat *scales;
+    int max, count;
+} _CRScreenList;
+
+/* A rectangle of the system (pixels, Y down from the top of the primary monitor) in points, Y up */
+static NSRect _cr_screen_rect(const RECT *r, double scale) {
+    return NSMakeRect(r->left / scale, (_cr_primary_height() - r->bottom) / scale, (r->right - r->left) / scale,
+                      (r->bottom - r->top) / scale);
+}
+
+static WINBOOL CALLBACK _cr_screens_cb(HMONITOR monitor, HDC dc, LPRECT rect, LPARAM data) {
+    (void)dc;
+    (void)rect;
+    _CRScreenList *list = (_CRScreenList *)data;
+    MONITORINFO info = { .cbSize = sizeof(info) };
+    if (list->count >= list->max || !GetMonitorInfoW(monitor, &info)) return TRUE;
+    UINT dpiX = 96, dpiY = 96;
+    if (FAILED(GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpiX, &dpiY)) || !dpiX) dpiX = 96;
+    double scale = dpiX / 96.0;
+    int at = list->count++;
+    if ((info.dwFlags & MONITORINFOF_PRIMARY) && at > 0) { /* the primary one first */
+        for (int i = at; i > 0; i--) {
+            list->frames[i] = list->frames[i - 1];
+            list->visibleFrames[i] = list->visibleFrames[i - 1];
+            list->scales[i] = list->scales[i - 1];
+        }
+        at = 0;
+    }
+    list->frames[at] = _cr_screen_rect(&info.rcMonitor, scale);
+    list->visibleFrames[at] = _cr_screen_rect(&info.rcWork, scale);
+    list->scales[at] = (CGFloat)scale;
+    return TRUE;
+}
+
+int _crb_screens(NSRect *frames, NSRect *visibleFrames, CGFloat *scales, int max) {
+    _CRScreenList list = { frames, visibleFrames, scales, max, 0 };
+    if (max <= 0 || !EnumDisplayMonitors(NULL, NULL, _cr_screens_cb, (LPARAM)&list)) return 0;
+    return list.count;
+}
+
 #endif /* _WIN32 */

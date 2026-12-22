@@ -156,8 +156,17 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
 /* YES for a window which is ordered in and not minimized, and which is on the screen the user looks at now: NO for a
    window which the system keeps off the screen (another workspace). Such a window is still -isVisible. */
 @property (nonatomic, readonly, getter=isOnActiveSpace) BOOL onActiveSpace;
+/* The frame is in screen coordinates, as in AppKit (points, Y up from the bottom left of the primary monitor): its
+   origin is the bottom left of the window, its size is that of the content with the menu bar and toolbar the window
+   shows itself (the title bar and the borders the system draws are not in it). The origin is zero where the platform
+   does not tell where windows are (Wayland) and for a window which is neither shown nor placed yet.
+   -setFrame:display: moves a window which has a place (it was shown, or placed with -center, -setFrameOrigin:,
+   -setFrameTopLeftPoint: or a saved frame); one which has none keeps the place it gets when first shown, and only takes
+   the size. Where the platform does not let a program place its windows (Wayland), nothing moves. */
 - (void)setFrame:(NSRect)frameRect display:(BOOL)flag;
 - (void)setFrame:(NSRect)frameRect display:(BOOL)displayFlag animate:(BOOL)animateFlag;
+- (void)setFrameOrigin:(NSPoint)point;
+- (void)setFrameTopLeftPoint:(NSPoint)point;
 - (void)setContentSize:(NSSize)size;
 - (void)sendEvent:(NSEvent *)event NS_SWIFT_NAME(sendEvent(_:));
 - (void)recalculateKeyViewLoop;

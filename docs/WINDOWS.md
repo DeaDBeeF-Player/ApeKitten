@@ -149,7 +149,8 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
   Tab moves it.
 - An alert is a task dialog (`TaskDialogIndirect`). An alert which is a sheet runs as a modal dialog over its window.
 - A sheet is an owned window over a disabled owner.
-- Dead keys and input methods are not supported in views yet. `NSScreen` knows the main screen only.
+- Dead keys and input methods are not supported in views yet. `NSScreen.screens` lists every monitor, the primary one
+  first, with its work area (without the task bar) as `visibleFrame`.
 - View controllers are told of their views appearing and disappearing, and windows of their occlusion state, when a
   window is shown, hidden or minimized. Whether other windows cover one is not known.
 

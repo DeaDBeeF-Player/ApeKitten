@@ -522,10 +522,54 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
     }
 }
 
+/* The origin is the bottom left of the window on the screen, which is the origin of window coordinates (the content
+   reaches the bottom of the window); see the header for what is not known */
 - (NSRect)frame {
     int w = 0, h = 0;
     if (_peer) _crb_window_size(_peer, &w, &h);
-    return NSMakeRect(0, 0, w > 0 ? (CGFloat)w : _minSize.width, h > 0 ? (CGFloat)h : _minSize.height);
+    NSPoint origin = [self _hasPlace] ? [self _screenOrigin] : NSZeroPoint;
+    /* a window which has no size yet (not shown: GTK 3 says 1 x 1) is as large as it is asked to be */
+    CGFloat width = w > 1 ? (CGFloat)w : (_wantedContentSize.width > 0.0 ? _wantedContentSize.width : _minSize.width);
+    CGFloat height = h > 1 ? (CGFloat)h
+                           : (_wantedContentSize.height > 0.0 ? _wantedContentSize.height + [self _chromeHeight]
+                                                              : _minSize.height);
+    return NSMakeRect(origin.x, origin.y, width, height);
+}
+
+/* The window was shown once, or the program placed it */
+- (BOOL)_hasPlace {
+    return _placementDone || _positionChosen;
+}
+
+/* The platform places the top left of the window with its title bar and borders (_crb_window_move_to), and tells where
+   that is: what lies between it and the top left of the frame, measured on the window as it is now (before a change of
+   its size). Zero where the platform does not tell. */
+- (NSPoint)_placementOffset {
+    int w = (int)_wantedContentSize.width, h = (int)(_wantedContentSize.height + [self _chromeHeight]);
+    NSPoint topLeft, now;
+    if (!_peer || !_crb_window_top_left(_peer, w, h, &topLeft) ||
+        !_crb_window_screen_origin(_peer, _contentView ? [_contentView _peer] : NULL, &now)) {
+        return NSZeroPoint;
+    }
+    return NSMakePoint(topLeft.x - now.x, topLeft.y - (now.y + self.frame.size.height));
+}
+
+/* Moves the window so that the bottom left of a frame of this height is at origin */
+- (void)_moveFrameToOrigin:(NSPoint)origin height:(CGFloat)height {
+    if (!_peer || _sheetParent) return;
+    NSPoint offset = [self _placementOffset];
+    _crb_window_move_to(_peer, NSMakePoint(origin.x + offset.x, origin.y + height + offset.y),
+                        (int)_wantedContentSize.width, (int)height);
+    _positionChosen = YES;
+}
+
+- (void)setFrameOrigin:(NSPoint)point {
+    [self _moveFrameToOrigin:point height:self.frame.size.height];
+}
+
+- (void)setFrameTopLeftPoint:(NSPoint)point {
+    CGFloat height = self.frame.size.height;
+    [self _moveFrameToOrigin:NSMakePoint(point.x, point.y - height) height:height];
 }
 
 /* The scale factor of this window: the one the test asked for, else the one the toolkit gives the window (that of its
@@ -851,11 +895,27 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
 
 - (void)setFrame:(NSRect)frameRect display:(BOOL)flag {
     (void)flag;
-    if (_peer && frameRect.size.width > 0 && frameRect.size.height > 0) {
-        /* A frame already includes the chrome (see frameRectForContentRect:) */
-        _wantedContentSize = NSMakeSize(frameRect.size.width, frameRect.size.height - [self _chromeHeight]);
-        _crb_window_set_size(_peer, (int)frameRect.size.width, (int)frameRect.size.height);
+    if (!_peer || frameRect.size.width <= 0 || frameRect.size.height <= 0) return;
+    /* the move is worked out on the window as it is now (see _placementOffset), before the new size; a window which
+       has no place yet only takes the size (see the header) */
+    BOOL move = [self _hasPlace] && !_sheetParent;
+    if (move) {
+        /* the top left is placed first: the window keeps it when it takes the new size */
+        NSPoint offset = [self _placementOffset];
+        _crb_window_move_to(_peer,
+                            NSMakePoint(frameRect.origin.x + offset.x,
+                                        frameRect.origin.y + frameRect.size.height + offset.y),
+                            (int)frameRect.size.width, (int)frameRect.size.height);
+        _positionChosen = YES;
     }
+    [self _setFrameSize:frameRect.size];
+}
+
+/* The size of the frame, which includes the chrome (see frameRectForContentRect:); the window stays where it is */
+- (void)_setFrameSize:(NSSize)size {
+    if (!_peer || size.width <= 0 || size.height <= 0) return;
+    _wantedContentSize = NSMakeSize(size.width, size.height - [self _chromeHeight]);
+    _crb_window_set_size(_peer, (int)size.width, (int)size.height);
 }
 
 - (void)setContentSize:(NSSize)size {
@@ -989,7 +1049,7 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
     double width = [saved[2] doubleValue], height = [saved[3] doubleValue];
     if (width <= 0.0 || height <= 0.0) return NO;
     if (_styleMask & NSWindowStyleMaskResizable) {
-        [self setFrame:NSMakeRect(0.0, 0.0, width, height) display:NO];
+        [self _setFrameSize:NSMakeSize(width, height)];
     }
     int w = (int)_wantedContentSize.width, h = (int)(_wantedContentSize.height + [self _chromeHeight]);
     _crb_window_move_to(_peer, topLeft, w, h);

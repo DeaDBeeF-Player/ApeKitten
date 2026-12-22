@@ -141,5 +141,9 @@ extern CGFloat _crb_window_scale(CRWindowPeer _Nonnull peer);
 /* The monitor the window is on: its frame (Y up, as above) and scale factor; the primary one for NULL or a window which
    is not shown yet. NO if there is no screen to ask about. */
 extern BOOL _crb_screen_info(CRWindowPeer _Nullable peer, NSRect *_Nonnull frame, CGFloat *_Nonnull scale);
+/* Every monitor, the primary one first, at most max of them: its frame, the part of it which windows may use (without
+   the panels and the task bar; the frame where the system does not tell) and its scale factor, all as above. The count
+   given; 0 if there is no screen to ask about. */
+extern int _crb_screens(NSRect *_Nonnull frames, NSRect *_Nonnull visibleFrames, CGFloat *_Nonnull scales, int max);
 
 #endif /* APEKITTEN_CRB_WINDOW_H */
