@@ -870,11 +870,21 @@ void _crb_window_set_icon(CRWindowPeer peer, CGImageRef image) {
 }
 
 void _crb_window_set_size(CRWindowPeer peer, int width, int height) {
-    _cr_gtk_window_set_size(_cr_peer(peer)->window, width, height);
+    GtkWidget *window = _cr_peer(peer)->window;
+    _cr_gtk_window_set_size(window, width, height);
+#if CR_GTK == 3
+    /* GTK 3 gives a window which cannot be resized the size its content asks for, not its default size, and a content
+       which asks for nothing (the views place themselves) makes that 200 x 200: such a window asks for its size */
+    if (!gtk_window_get_resizable(GTK_WINDOW(window))) gtk_widget_set_size_request(window, width, height);
+#endif
 }
 
 void _crb_window_set_min_size(CRWindowPeer peer, int width, int height) {
-    gtk_widget_set_size_request(_cr_peer(peer)->window, width, height);
+    GtkWidget *window = _cr_peer(peer)->window;
+#if CR_GTK == 3
+    if (!gtk_window_get_resizable(GTK_WINDOW(window))) return; /* (it asks for its size: see above) */
+#endif
+    gtk_widget_set_size_request(window, width, height);
 }
 
 void _crb_window_size(CRWindowPeer peer, int *width, int *height) {

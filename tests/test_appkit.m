@@ -254,6 +254,53 @@ static void test_any_view_has_a_tool_tip(void) {
     ASSERT_TRUE([widget_tool_tip(button) isEqualToString:@"a button"]);
 }
 
+/* A long check box title which wraps breaks between words only: the check box is never narrower than its longest word
+   (a word is not split over two lines) */
+static void test_check_box_title_wraps_between_words(void) {
+    [NSApplication sharedApplication];
+    NSButton *box = [NSButton checkboxWithTitle:@"Incomprehensibilities everywhere" target:nil action:NULL];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 80)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    [window.contentView addSubview:box]; /* (GTK 3 measures shown widgets only) */
+    [window makeKeyAndOrderFront:nil];
+    pump_events(20);
+    GtkWidget *w = (GtkWidget *)[box _peer];
+    int minimum = 0, natural = 0;
+#if CR_GTK == 3
+    gtk_widget_get_preferred_width(w, &minimum, &natural);
+#else
+    gtk_widget_measure(w, GTK_ORIENTATION_HORIZONTAL, -1, &minimum, &natural, NULL, NULL);
+#endif
+    NSSize word = [@"Incomprehensibilities" sizeWithAttributes:@{ NSFontAttributeName : box.font }];
+    [window close];
+    ASSERT_TRUE(natural >= minimum);
+    ASSERT_TRUE(minimum >= (int)word.width);
+}
+
+/* A small window keeps its size: the toolkit adds no minimum of its own (with the menu bar of the program or without) */
+static void test_small_window_keeps_its_size(void) {
+    [NSApplication sharedApplication];
+    for (int resizable = 0; resizable < 2; resizable++) {
+        NSWindowStyleMask mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable;
+        if (resizable) mask |= NSWindowStyleMaskResizable;
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 120, 70)
+                                                       styleMask:mask
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
+        window.title = @"A small window with a long title";
+        window.contentView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 120, 70)];
+        [window makeKeyAndOrderFront:nil];
+        pump_events(60);
+        ASSERT_EQ(_cr_gtk_width([window _gtkWindowWidget]), 120);
+        ASSERT_DOUBLE_EQ(window.contentView.frame.size.width, 120, 0.5);
+        ASSERT_DOUBLE_EQ(window.contentView.frame.size.height, 70, 0.5);
+        [window close];
+        pump_events(10);
+    }
+}
+
 static void test_nsapplication_singleton(void) {
     NSApplication *app1 = [NSApplication sharedApplication];
     NSApplication *app2 = [NSApplication sharedApplication];
@@ -4291,6 +4338,8 @@ void run_appkit_tests(void) {
     RUN_TEST(test_cassowary_priority_hierarchy);
     RUN_TEST(test_nsapplication_singleton);
     RUN_TEST(test_any_view_has_a_tool_tip);
+    RUN_TEST(test_check_box_title_wraps_between_words);
+    RUN_TEST(test_small_window_keeps_its_size);
     RUN_TEST(test_nsalert_gtk_dialog_and_response);
     RUN_TEST(test_closing_last_window_ends_running_app);
     RUN_TEST(test_sigterm_ends_app_while_context_menu_is_open);
