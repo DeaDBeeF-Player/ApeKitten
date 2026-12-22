@@ -166,6 +166,7 @@ extern void run_selection_shape_tests(void);
 extern void run_context_menu_outline_tests(void);
 extern void run_view_layout_tests(void);
 extern void run_scroll_notifications_tests(void);
+extern void run_occlusion_tests(void);
 extern void run_app_modal_tests(void);
 extern void run_click_focus_tests(void);
 extern void run_initial_focus_tests(void);
@@ -274,6 +275,7 @@ static const TestSuite g_suites[] = {
     { "contextmenuoutline", 0, run_context_menu_outline_tests },
     { "viewlayout", 0, run_view_layout_tests },
     { "scrollnotify", 0, run_scroll_notifications_tests },
+    { "occlusion", 0, run_occlusion_tests },
     { "appmodal", 0, run_app_modal_tests },
     { "clickfocus", 0, run_click_focus_tests },
     { "initialfocus", 0, run_initial_focus_tests },

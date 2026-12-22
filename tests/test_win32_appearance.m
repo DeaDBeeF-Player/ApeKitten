@@ -12,6 +12,7 @@
 #import "../ApeKitten/AppKit/win32/_cr_win32_control.h"
 #import "test_harness.h"
 #undef interface
+#include "occlusion_ticker.h"
 
 extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 
@@ -180,7 +181,50 @@ static void test_appearance_in_split_and_tab_views(void) {
     [window close];
 }
 
+/* A view which animates only while its window is seen (a visualization): its timer stops and it is not drawn while
+   the window is minimized or hidden, and goes on when the window is shown again */
+static void test_animating_view_stops_while_window_is_minimized_or_hidden(void) {
+    NSWindow *window = new_window();
+    CROccController *occ = [[CROccController alloc] init];
+    CROccView *view = [[CROccView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    occ.view = view;
+    window.contentViewController = occ;
+    [window orderFront:nil];
+    pump();
+    pump();
+    int t0 = occ->ticks, d0 = view->draws;
+    for (int i = 0; i < 6; i++) pump();
+    ASSERT_TRUE(occ->ticks - t0 >= 5);
+    ASSERT_TRUE(view->draws - d0 >= 3);
+
+    HWND hwnd = _cr_win32_window_hwnd(window);
+    ShowWindow(hwnd, SW_MINIMIZE);
+    pump();
+    t0 = occ->ticks;
+    d0 = view->draws;
+    for (int i = 0; i < 6; i++) pump();
+    ASSERT_EQ(occ->ticks, t0);
+    ASSERT_EQ(view->draws, d0);
+    ASSERT_EQ(occ->disappeared, 1);
+
+    ShowWindow(hwnd, SW_RESTORE);
+    pump();
+    t0 = occ->ticks;
+    for (int i = 0; i < 6; i++) pump();
+    ASSERT_TRUE(occ->ticks - t0 >= 5);
+
+    [window orderOut:nil];
+    pump();
+    t0 = occ->ticks;
+    d0 = view->draws;
+    for (int i = 0; i < 6; i++) pump();
+    ASSERT_EQ(occ->ticks, t0);
+    ASSERT_EQ(view->draws, d0);
+    [window close];
+}
+
 void run_win32_appearance_tests(void) {
+    RUN_TEST(test_animating_view_stops_while_window_is_minimized_or_hidden);
     RUN_TEST(test_appearance_of_window);
     RUN_TEST(test_appearance_of_views);
     RUN_TEST(test_appearance_in_split_and_tab_views);
