@@ -357,7 +357,10 @@ static void test_real_shift_key_flags(void) {
     NSWindow *window = make_window(view);
     [window makeFirstResponder:view];
     GtkWidget *top = [window _gtkWindowWidget];
-    if (!_cr_gtk_test_real_pointer_available(top)) SKIP_TEST("needs a real keyboard (GTK 3 on X11)");
+    if (!_cr_gtk_test_real_pointer_available(top)) {
+        [window orderOut:nil];
+        SKIP_TEST("needs a real keyboard (GTK 3 on X11)");
+    }
 #if CR_GTK == 3
     ASSERT_EQ((long long)(NSEvent.modifierFlags & NSEventModifierFlagShift), 0);
     _cr_gtk_test_real_move(top, 100, 100); /* without a window manager the keys go to the window under the pointer */

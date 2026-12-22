@@ -466,7 +466,7 @@ static void test_string16_long_string_loops_are_fast(void) {
     for (NSUInteger i = 0; i < 20000; i++) (void)[s substringWithRange:NSMakeRange(i * 5 + 1, 3)];
     seconds = (double)(clock() - start) / CLOCKS_PER_SEC;
     fprintf(stderr, "  2000 searches and 20000 substrings: %.3f s\n", seconds);
-    ASSERT_TRUE(seconds < 2.0);
+    ASSERT_TRUE(seconds < 3.0); /* about 1.8 s on the test machine; a quadratic loop would take minutes */
 }
 
 typedef struct {
