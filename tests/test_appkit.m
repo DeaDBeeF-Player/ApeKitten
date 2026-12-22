@@ -3758,12 +3758,65 @@ static void test_popover_delegate_and_state(void) {
     [f.window orderOut:nil];
 }
 
-#if CR_GTK == 3
 /* The popover window of the NSPopover */
 static GtkWidget *popover_widget(PopoverFixture f) {
     return _cr_gtk_test_find([f.view _gtkWidget], _CR_TEST_POPOVER);
 }
 
+#if CR_GTK == 4
+/* The colour dialog which is on screen, NULL if none is */
+static GtkWidget *shown_color_dialog(void) {
+    GtkWidget *found = NULL;
+    GListModel *tops = gtk_window_get_toplevels();
+    for (guint i = 0; i < g_list_model_get_n_items(tops); i++) {
+        GtkWidget *top = g_list_model_get_item(tops, i);
+        G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+        if (GTK_IS_COLOR_CHOOSER(top) && gtk_widget_get_mapped(top)) found = top;
+        G_GNUC_END_IGNORE_DEPRECATIONS
+        g_object_unref(top);
+    }
+    return found;
+}
+
+/* A colour well in a transient popover opens the colour dialog: the popover holds no grab meanwhile (it would use up the
+   first click in the dialog), its NSPopover stays shown, and it is back when the dialog is gone. One which the program
+   closes while the dialog is open stays closed. */
+static void test_popover_stays_shown_for_the_color_dialog(void) {
+    PopoverFixture f = popover_fixture(NSPopoverBehaviorTransient, NSRectEdgeMaxY);
+    NSColorWell *well = [[NSColorWell alloc] initWithFrame:NSMakeRect(10, 10, 44, 24)];
+    [f.content addSubview:well];
+    GtkWidget *pop = popover_widget(f);
+    ASSERT_TRUE(pop && _cr_gtk_test_mapped(pop));
+
+    for (int closes = 0; closes < 2; closes++) {
+        gtk_widget_activate([well _gtkWidget]);
+        PUMP_UNTIL(shown_color_dialog() != NULL);
+        ASSERT_TRUE(shown_color_dialog() != NULL);
+        PUMP_UNTIL(!_cr_gtk_test_mapped(pop));
+        ASSERT_TRUE(!_cr_gtk_test_mapped(pop));
+        ASSERT_TRUE(f.popover.shown);
+        ASSERT_STR_EQ([[f.delegate joined] UTF8String], "willShow,didShow");
+        if (closes) [f.popover close];
+        G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+        gtk_dialog_response(GTK_DIALOG(shown_color_dialog()), GTK_RESPONSE_CANCEL);
+        G_GNUC_END_IGNORE_DEPRECATIONS
+        PUMP_UNTIL(shown_color_dialog() == NULL);
+        if (!closes) {
+            PUMP_UNTIL(_cr_gtk_test_mapped(pop));
+            ASSERT_TRUE(_cr_gtk_test_mapped(pop));
+            ASSERT_TRUE(f.popover.shown);
+            ASSERT_STR_EQ([[f.delegate joined] UTF8String], "willShow,didShow");
+        } else {
+            pump_idle(150); /* negative: it must not come back, also not a moment later */
+            ASSERT_TRUE(!_cr_gtk_test_mapped(pop));
+            ASSERT_TRUE(!f.popover.shown);
+        }
+    }
+    [f.window orderOut:nil];
+}
+#endif
+
+#if CR_GTK == 3
 /* A press outside the popover (the bottom left corner of the view) */
 static void press_outside_popover(PopoverFixture f) {
     click_bottom_left_of(f.view);
@@ -4369,6 +4422,9 @@ void run_appkit_tests(void) {
     RUN_TEST(test_popover_shows_when_there_is_no_room);
     RUN_TEST(test_popover_keeps_grab_after_dropdown);
     RUN_TEST(test_popover_delegate_and_state);
+#if CR_GTK == 4
+    RUN_TEST(test_popover_stays_shown_for_the_color_dialog);
+#endif
 #if CR_GTK == 3
     RUN_TEST(test_popover_transient_closes_on_outside_click_and_escape);
     RUN_TEST(test_popover_edge_and_flip);
