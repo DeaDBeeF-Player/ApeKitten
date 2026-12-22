@@ -111,13 +111,13 @@ static void _cr_button_clicked_cb(GtkWidget *w, gpointer user_data) {
 
 /* In GTK4, gtk_check_button_set_label() uses a private non-wrapping label that gtk_check_button_get_child()
    does not expose. Install our own wrapping GtkLabel as the child so long checkbox titles wrap instead of
-   forcing their container wider. */
+   forcing their container wider. Lines break between words only, never inside of one. */
 static void _cr_check_set_title(GtkWidget *cb, const char *cstr) {
     if (!cb || !GTK_IS_CHECK_BUTTON(cb)) return;
     GtkWidget *child = _cr_gtk_get_child(cb);
     if (!child || !GTK_IS_LABEL(child)) {
         child = gtk_label_new(cstr ? cstr : "");
-        _cr_gtk_label_set_wrap(child, TRUE, PANGO_WRAP_WORD_CHAR);
+        _cr_gtk_label_set_wrap(child, TRUE, PANGO_WRAP_WORD);
         gtk_label_set_xalign(GTK_LABEL(child), 0.0f);
         _cr_gtk_set_child(cb, child);
     } else {
