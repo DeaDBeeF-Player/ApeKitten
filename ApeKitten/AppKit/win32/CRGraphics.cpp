@@ -402,7 +402,8 @@ void stroke_current(CGContext *c, const double rgba[4]) {
     if (!n) return;
     const State &s = c->cur;
     Mat inv;
-    if (!invert(s.ctm, &inv)) return;
+    /* GDI+ would draw a line of width 0 one pixel wide; CoreGraphics draws nothing */
+    if (!invert(s.ctm, &inv) || (!s.hairline && s.width == 0.0)) return;
     Gdiplus::PointF *pts = (Gdiplus::PointF *)malloc((size_t)n * sizeof(*pts));
     if (!pts) return;
     for (int i = 0; i < n; i++) {
@@ -712,7 +713,7 @@ struct CGContext *_cr_gfx_create(struct CGImage *target) {
     State &s = c->cur;
     s.source[3] = 1.0;
     s.alpha = 1.0;
-    s.width = 2.0; /* that of Cairo, as on Linux */
+    s.width = 1.0;
     s.miter = 10.0;
     s.ctm.a = s.ctm.d = 1.0;
     return c;
@@ -966,9 +967,13 @@ double _cr_gfx_alpha(struct CGContext *c) {
 }
 
 void _cr_gfx_set_line_width(struct CGContext *c, double width) {
-    if (!c) return;
-    c->cur.hairline = !(width > 0.0);
-    if (width > 0.0) c->cur.width = width;
+    if (!c || !(width >= 0.0) || !isfinite(width)) return; /* a negative width changes nothing */
+    c->cur.hairline = 0;
+    c->cur.width = width;
+}
+
+void _cr_gfx_set_hairline(struct CGContext *c) {
+    if (c) c->cur.hairline = 1;
 }
 
 void _cr_gfx_set_line_cap(struct CGContext *c, int cap) {

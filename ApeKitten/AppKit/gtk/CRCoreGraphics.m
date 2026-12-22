@@ -20,7 +20,8 @@ typedef struct {
     int hasFill, hasStroke;
     double fill[4], stroke[4];
     double alpha;
-    int hairline; /* the line width is 0: one device pixel */
+    double lineWidth; /* 1 at first, as in CoreGraphics (cairo has 2) */
+    int hairline; /* lines are one device pixel wide instead (_crb_set_hairline) */
     int interpolation; /* CGInterpolationQuality */
     int textFlags; /* CRContextText*: what the program asked of the smoothing of text */
     int singular; /* the transform cannot be inverted (a scale of 0), see _cr_cg_transform */
@@ -31,6 +32,7 @@ typedef struct {
     _CRCGColors cur;
     _CRCGColors *stack;
     int sp, cap;
+    double deviceScale; /* of _cr_cg_set_device_scale, or 0 */
 } _CRCGData;
 
 static const cairo_user_data_key_t g_cgDataKey;
@@ -51,6 +53,7 @@ static _CRCGData *_cr_cg_data(CGContextRef c) {
     d = calloc(1, sizeof(*d));
     if (!d) return NULL;
     d->cur.alpha = 1.0;
+    d->cur.lineWidth = 1.0;
     if (cairo_set_user_data(c, &g_cgDataKey, d, _cr_cg_data_free) != CAIRO_STATUS_SUCCESS) {
         free(d);
         return NULL;
@@ -355,14 +358,30 @@ void CGContextSetAlpha(CGContextRef c, CGFloat alpha) {
     if (d) d->cur.alpha = alpha < 0.0 ? 0.0 : (alpha > 1.0 ? 1.0 : alpha);
 }
 
-/* A line of width 0 is a hairline, the thinnest line of the device (AppKit and Core Graphics): one device pixel, which
-   is 1/scale points on a window at scale 2 (a line of 1 point stays 2 device pixels there, as on macOS). In user
-   units of the context: the device scale of the target and the matrix are taken out. cairo draws nothing for 0. */
+void _cr_cg_set_device_scale(CGContextRef c, double scale) {
+    _CRCGData *d = c ? _cr_cg_data(c) : NULL;
+    if (d) d->deviceScale = scale;
+}
+
+void _cr_cg_get_device_scale(CGContextRef c, double *sx, double *sy) {
+    *sx = *sy = 1.0;
+    _CRCGData *d = cairo_get_user_data(c, &g_cgDataKey);
+    if (d && d->deviceScale > 0.0) {
+        *sx = *sy = d->deviceScale;
+        return;
+    }
+    cairo_surface_t *target = cairo_get_target(c);
+    if (target) cairo_surface_get_device_scale(target, sx, sy);
+    if (!(*sx > 0.0)) *sx = 1.0;
+    if (!(*sy > 0.0)) *sy = 1.0;
+}
+
+/* A hairline is the thinnest line of the device: one device pixel, which is 1/scale points on a window at scale 2 (a line
+   of 1 point stays 2 device pixels there, as on macOS). In user units of the context: the device scale of the target and
+   the matrix are taken out. */
 static double _CRHairlineWidth(cairo_t *cr) {
-    double sx = 1.0, sy = 1.0;
-    cairo_surface_get_device_scale(cairo_get_target(cr), &sx, &sy);
-    if (sx <= 0.0) sx = 1.0;
-    if (sy <= 0.0) sy = 1.0;
+    double sx, sy;
+    _cr_cg_get_device_scale(cr, &sx, &sy);
     double ux = 1.0 / sx, uy = 0.0, vx = 0.0, vy = 1.0 / sy;
     cairo_device_to_user_distance(cr, &ux, &uy);
     cairo_device_to_user_distance(cr, &vx, &vy);
@@ -370,18 +389,23 @@ static double _CRHairlineWidth(cairo_t *cr) {
     return w > 0.0 ? w : 1.0;
 }
 
-/* The width of the next stroke: the width set, or a hairline when it is 0 (looked up at the stroke, the matrix may
-   have changed since it was set) */
+/* The width of the next stroke (a hairline is looked up at the stroke: the matrix may have changed since it was set).
+   cairo draws nothing for a width of 0, as CoreGraphics. */
 static void _cr_cg_prepare_stroke(CGContextRef c) {
-    _CRCGData *d = cairo_get_user_data(c, &g_cgDataKey);
-    if (d && d->cur.hairline) cairo_set_line_width(c, _CRHairlineWidth(c));
+    _CRCGData *d = _cr_cg_data(c);
+    if (d) cairo_set_line_width(c, d->cur.hairline ? _CRHairlineWidth(c) : d->cur.lineWidth);
 }
 
 void CGContextSetLineWidth(CGContextRef c, CGFloat width) {
-    if (!c) return;
-    _CRCGData *d = _cr_cg_data(c);
-    if (d) d->cur.hairline = width <= 0.0;
-    cairo_set_line_width(c, width > 0.0 ? width : _CRHairlineWidth(c));
+    _CRCGData *d = c && width >= 0.0 && isfinite(width) ? _cr_cg_data(c) : NULL;
+    if (!d) return; /* a negative width changes nothing */
+    d->cur.lineWidth = width;
+    d->cur.hairline = 0;
+}
+
+void _crb_set_hairline(CGContextRef c) {
+    _CRCGData *d = c ? _cr_cg_data(c) : NULL;
+    if (d) d->cur.hairline = 1;
 }
 
 void CGContextSetLineCap(CGContextRef c, CGLineCap cap) {
@@ -759,10 +783,9 @@ CGContextRef CGBitmapContextCreate(void *data, size_t width, size_t height, size
         cairo_destroy(c);
         return NULL;
     }
-    /* y points up, and the line width is that of CoreGraphics */
+    /* y points up */
     cairo_translate(c, 0.0, (double)height);
     cairo_scale(c, 1.0, -1.0);
-    cairo_set_line_width(c, 1.0);
     return c;
 }
 

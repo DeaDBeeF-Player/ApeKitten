@@ -9,6 +9,7 @@
  * The input controllers and the drag and drop of one version are in gtk3/ and gtk4/.
  */
 
+#import "_cr_cg_gtk.h"
 #import "_cr_internal_gtk.h"
 #import <objc/runtime.h>
 
@@ -288,7 +289,12 @@ gboolean _cr_view_paint_needed(GtkWidget *widget, int w, int h) {
 
 void _cr_view_paint(GtkWidget *widget, cairo_t *cr, int w, int h) {
     _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
-    _CRViewDraw(_cr_view_of_view_widget(widget), self->has_draw, cr, w, h);
+    NSView *view = _cr_view_of_view_widget(widget);
+#if CR_GTK == 4
+    NSWindow *window = view.window;
+    if (window) _cr_cg_set_device_scale(cr, window.backingScaleFactor);
+#endif
+    _CRViewDraw(view, self->has_draw, cr, w, h);
 }
 
 /* --- Points and widgets of a view, in GTK's terms --- */

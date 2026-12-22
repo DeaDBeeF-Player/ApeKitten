@@ -474,6 +474,38 @@ static void test_text_and_images_through_a_mask(void) {
     }
 }
 
+/* A context for AppKit drawing: Core Graphics starts with lines of 1 point, whatever a path was stroked with before;
+   the line width 0 of a path is one pixel at every scale */
+static void test_line_widths_of_a_drawing_context(void) {
+    for (int scale = 1; scale <= 2; scale++) {
+        for (int kind = 0; kind < 3; kind++) {
+            NSImage *image = drawn_image(^(CGContextRef c, NSRect all) {
+                (void)all;
+                CGContextScaleCTM(c, scale, scale);
+                [[NSColor redColor] set];
+                if (kind != 0) {
+                    NSBezierPath *path = [NSBezierPath bezierPath];
+                    CGFloat x = kind == 1 ? 5 + 0.5 / scale : 100;
+                    path.lineWidth = kind == 1 ? 0 : 6;
+                    [path moveToPoint:NSMakePoint(x, -5)];
+                    [path lineToPoint:NSMakePoint(x, 45)];
+                    [path stroke];
+                }
+                if (kind != 1) {
+                    CGContextSetRGBStrokeColor(c, 1, 0, 0, 1);
+                    CGContextMoveToPoint(c, 5.5, 0);
+                    CGContextAddLineToPoint(c, 5.5, 40);
+                    CGContextStrokePath(c);
+                }
+            });
+            int width = kind == 1 ? 1 : scale;
+            for (int x = 0; x < 40; x++) {
+                ASSERT_TRUE(pixel_near(image_pixel(image, x, 20), x >= 5 * scale && x < 5 * scale + width ? RED : 0, 2));
+            }
+        }
+    }
+}
+
 /* A layer's background and its blurred shadow, painted into a context with an alpha */
 static int layer_pixel_alpha(CGFloat alpha, int x) {
     CALayer *layer = [CALayer layer];
@@ -764,4 +796,5 @@ void run_image_drawing_tests(void) {
     RUN_TEST(test_context_alpha_shadow);
     RUN_TEST(test_scale_of_zero_ends_with_the_state);
     RUN_TEST(test_text_and_images_through_a_mask);
+    RUN_TEST(test_line_widths_of_a_drawing_context);
 }

@@ -7,6 +7,7 @@
    any control, buttons, popup buttons, sliders, the spinner, the box's separator and the image view. Text fields are in
    CRTextField.m. */
 
+#import "_cr_cg_gtk.h"
 #import "_cr_internal_gtk.h"
 #import <objc/runtime.h>
 
@@ -455,6 +456,10 @@ void _crb_box_replace_peer(CRViewPeer oldPeer, CRViewPeer newPeer, NSView *view,
 
 static void _cr_imageview_draw_func(GtkDrawingArea *area, cairo_t *cr, int viewW, int viewH, gpointer user_data) {
     (void)area;
+#if CR_GTK == 4
+    NSWindow *window = ((__bridge NSImageView *)user_data).window;
+    if (window) _cr_cg_set_device_scale(cr, window.backingScaleFactor);
+#endif
     [(__bridge NSImageView *)user_data _drawInContext:cr width:viewW height:viewH];
 }
 

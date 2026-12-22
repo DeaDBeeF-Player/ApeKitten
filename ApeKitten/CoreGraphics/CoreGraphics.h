@@ -73,6 +73,7 @@ extern void CGContextSetShouldSubpixelPositionFonts(CGContextRef c, bool shouldS
 extern void CGContextSetAllowsFontSubpixelPositioning(CGContextRef c, bool allowsFontSubpixelPositioning);
 extern void CGContextSetShouldSubpixelQuantizeFonts(CGContextRef c, bool shouldSubpixelQuantizeFonts);
 extern void CGContextSetAllowsFontSubpixelQuantization(CGContextRef c, bool allowsFontSubpixelQuantization);
+/* In user space, 1 at first. With 0 no line is drawn (0 is a line of one device pixel for NSBezierPath only). */
 extern void CGContextSetLineWidth(CGContextRef c, CGFloat width);
 extern void CGContextSetLineCap(CGContextRef c, CGLineCap cap);
 extern void CGContextSetLineJoin(CGContextRef c, CGLineJoin join);

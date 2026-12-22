@@ -6,6 +6,7 @@
 /* Pictures on GTK, the same for both versions: decoding with GdkPixbuf and the pixels of a CGImage (a cairo image
    surface), for backend/_crb_image.h; and the GtkImage widgets which show an NSImage in buttons, menus, ... */
 
+#import "_cr_cg_gtk.h"
 #import "_cr_internal_gtk.h"
 #import "../backend/_crb_image.h"
 #import <gdk-pixbuf/gdk-pixbuf.h>
@@ -79,9 +80,8 @@ double _crb_context_pixel_scale(CGContextRef c) {
     cairo_get_matrix(c, &m);
     double det = m.xx * m.yy - m.xy * m.yx;
     double s = sqrt(det < 0 ? -det : det);
-    double dsx = 1, dsy = 1;
-    cairo_surface_t *target = cairo_get_target(c);
-    if (target) cairo_surface_get_device_scale(target, &dsx, &dsy);
+    double dsx, dsy;
+    _cr_cg_get_device_scale(c, &dsx, &dsy);
     return s * (dsx > dsy ? dsx : dsy);
 }
 

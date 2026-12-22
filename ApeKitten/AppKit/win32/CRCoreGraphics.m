@@ -93,6 +93,7 @@ void CGContextSetAllowsFontSubpixelPositioning(CGContextRef c, bool value) { (vo
 void CGContextSetShouldSubpixelQuantizeFonts(CGContextRef c, bool value) { (void)c; (void)value; }
 void CGContextSetAllowsFontSubpixelQuantization(CGContextRef c, bool value) { (void)c; (void)value; }
 void CGContextSetLineWidth(CGContextRef c, CGFloat width) { _cr_gfx_set_line_width(c, width); }
+void _crb_set_hairline(CGContextRef c) { _cr_gfx_set_hairline(c); }
 void CGContextSetLineCap(CGContextRef c, CGLineCap cap) { _cr_gfx_set_line_cap(c, (int)cap); }
 void CGContextSetLineJoin(CGContextRef c, CGLineJoin join) { _cr_gfx_set_line_join(c, (int)join); }
 void CGContextSetMiterLimit(CGContextRef c, CGFloat limit) { _cr_gfx_set_miter_limit(c, limit); }
@@ -259,10 +260,9 @@ CGContextRef CGBitmapContextCreate(void *data, size_t width, size_t height, size
     CGContextRef c = _cr_gfx_create(image);
     _cr_image_release(image);
     if (!c) return NULL;
-    /* y points up, and the line width is that of CoreGraphics */
+    /* y points up */
     CGContextTranslateCTM(c, 0, (CGFloat)height);
     CGContextScaleCTM(c, 1, -1);
-    CGContextSetLineWidth(c, 1);
     return c;
 }
 

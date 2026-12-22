@@ -153,6 +153,34 @@ static void test_bitmap_context_line_width_is_one(void) {
     CGContextRelease(c);
 }
 
+/* The pixels across a line on whole pixels, at the scale of a screen: the line width is in points, 1 at first; there is
+   no line of width 0, and a negative width is ignored */
+static void test_line_widths_at_a_scale(void) {
+    const double widths[5] = { 1, 1, 0, 3, 3 };
+    for (int scale = 1; scale <= 2; scale++) {
+        for (int kind = 0; kind < 5; kind++) {
+            uint32_t pixels[16 * 2] = { 0 };
+            CGContextRef c = create_context(pixels, 16, 2, 64, PREMULTIPLIED);
+            CGContextScaleCTM(c, scale, scale);
+            CGContextSetRGBStrokeColor(c, 1, 0, 0, 1);
+            if (kind) {
+                CGContextSetLineWidth(c, widths[kind]);
+            }
+            if (kind == 4) {
+                CGContextSetLineWidth(c, -1);
+            }
+            CGContextMoveToPoint(c, 3.5, 0);
+            CGContextAddLineToPoint(c, 3.5, 2);
+            CGContextStrokePath(c);
+            for (int x = 0; x < 16; x++) {
+                int inside = fabs((x + 0.5) / scale - 3.5) < widths[kind] / 2;
+                ASSERT_PIXEL(pixels[16 + x], inside ? RED : 0);
+            }
+            CGContextRelease(c);
+        }
+    }
+}
+
 static void test_bitmap_context_image_is_a_copy(void) {
     uint32_t *pixels = calloc(4, 4);
     CGContextRef c = create_context(pixels, 2, 2, 8, SKIP_FIRST);
@@ -508,6 +536,7 @@ void run_bitmap_context_tests(void) {
     RUN_TEST(test_bitmap_context_without_data);
     RUN_TEST(test_bitmap_context_unsupported_arguments);
     RUN_TEST(test_bitmap_context_line_width_is_one);
+    RUN_TEST(test_line_widths_at_a_scale);
     RUN_TEST(test_bitmap_context_image_is_a_copy);
     RUN_TEST(test_bitmap_context_image_of_the_callers_pixels);
     RUN_TEST(test_interpolation_none_makes_blocks);

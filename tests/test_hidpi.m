@@ -723,9 +723,10 @@ static void test_a_line_of_width_0_is_one_device_pixel(void) {
     ASSERT_TRUE(clean);
     ASSERT_EQ(line_pixels(1.0, 5.5, 0.0, NO, &clean), 1);
     ASSERT_TRUE(clean);
-    ASSERT_EQ(line_pixels(2.0, 5.25, 0.0, YES, &clean), 1);
+    /* for NSBezierPath only: Core Graphics draws no line, as on macOS */
+    ASSERT_EQ(line_pixels(2.0, 5.25, 0.0, YES, &clean), 0);
     ASSERT_TRUE(clean);
-    ASSERT_EQ(line_pixels(1.0, 5.5, 0.0, YES, &clean), 1);
+    ASSERT_EQ(line_pixels(1.0, 5.5, 0.0, YES, &clean), 0);
     ASSERT_TRUE(clean);
 }
 
@@ -739,9 +740,90 @@ static void test_a_line_of_1_point_is_the_pixels_of_a_point(void) {
     ASSERT_EQ(line_pixels(1.0, 5.5, 1.0, YES, &clean), 1);
 }
 
+/* Vertical lines 10 points apart, each on whole device pixels */
+@interface CRLinesView : NSView
+@end
+@implementation CRLinesView
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    CGContextRef c = NSGraphicsContext.currentContext.CGContext;
+    [[NSColor redColor] setStroke];
+    CGContextSetRGBStrokeColor(c, 1, 0, 0, 1);
+    /* 0: the line width a context has at first; 1: one point; 2: 0 */
+    for (int i = 0; i < 3; i++) {
+        if (i) CGContextSetLineWidth(c, 2 - i);
+        CGContextMoveToPoint(c, 5.5 + 10 * i, 0);
+        CGContextAddLineToPoint(c, 5.5 + 10 * i, 20);
+        CGContextStrokePath(c);
+    }
+    CGContextSetLineWidth(c, 1);
+    /* 3: a path of 0, 4: one of 4 points, 5: Core Graphics again, still with its own width */
+    CGFloat half = 0.5 / self.window.backingScaleFactor;
+    for (int i = 3; i < 5; i++) {
+        NSBezierPath *path = [NSBezierPath bezierPath];
+        path.lineWidth = i == 3 ? 0 : 4;
+        [path moveToPoint:NSMakePoint(5 + 10 * i + (i == 3 ? half : 0), -5)];
+        [path lineToPoint:NSMakePoint(5 + 10 * i + (i == 3 ? half : 0), 25)];
+        [path stroke];
+    }
+    CGContextMoveToPoint(c, 55.5, 0);
+    CGContextAddLineToPoint(c, 55.5, 20);
+    CGContextStrokePath(c);
+}
+@end
+
+/* -drawRect: of a view in a window with the scale, on a surface with it */
+static void test_the_lines_of_a_view_have_the_pixels_of_macos(void) {
+    for (int scale = 1; scale <= 2; scale++) {
+        NSWindow *window = make_window();
+        NSView *view = [[CRLinesView alloc] initWithFrame:NSMakeRect(0, 0, 60, 20)];
+        window.contentView = view;
+        [window _setBackingScaleFactorOverride:scale];
+        [window setContentSize:NSMakeSize(60, 20)];
+        [window makeKeyAndOrderFront:nil];
+        pump(40);
+        GtkWidget *widget = [view _gtkWidget];
+        cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 60 * scale, 20 * scale);
+        cairo_surface_set_device_scale(surface, scale, scale);
+        cairo_t *cr = cairo_create(surface);
+#if CR_GTK == 3
+        gtk_widget_draw(widget, cr);
+#else
+        GdkPaintable *paintable = gtk_widget_paintable_new(widget);
+        GtkSnapshot *snapshot = gtk_snapshot_new();
+        gdk_paintable_snapshot(paintable, snapshot, gtk_widget_get_width(widget), gtk_widget_get_height(widget));
+        GskRenderNode *node = gtk_snapshot_free_to_node(snapshot);
+        if (node) {
+            gsk_render_node_draw(node, cr);
+            gsk_render_node_unref(node);
+        }
+        g_object_unref(paintable);
+#endif
+        cairo_destroy(cr);
+        cairo_surface_flush(surface);
+        int widths[6] = { 0 };
+        for (int x = 0; x < 60 * scale; x++) {
+            uint32_t p = surf_px(surface, x, 10 * scale);
+            if (p == RED) widths[x / (10 * scale)]++;
+            else if (p != 0) widths[x / (10 * scale)] += 100;
+        }
+        cairo_surface_destroy(surface);
+        [window close];
+        printf("  scale %d: default %d, 1 point %d, 0 %d; path of 0 %d, of 4 %d; default after it %d pixels\n", scale,
+               widths[0], widths[1], widths[2], widths[3], widths[4], widths[5]);
+        ASSERT_EQ(widths[0], scale);
+        ASSERT_EQ(widths[1], scale);
+        ASSERT_EQ(widths[2], 0);
+        ASSERT_EQ(widths[3], 1);
+        ASSERT_EQ(widths[4], 4 * scale);
+        ASSERT_EQ(widths[5], scale);
+    }
+}
+
 void run_hidpi_tests(void) {
     RUN_TEST(test_a_line_of_width_0_is_one_device_pixel);
     RUN_TEST(test_a_line_of_1_point_is_the_pixels_of_a_point);
+    RUN_TEST(test_the_lines_of_a_view_have_the_pixels_of_macos);
     RUN_TEST(test_text_is_measured_as_it_is_laid_out_at_the_device_scale);
 #if CR_GTK == 3
     RUN_TEST(test_the_drag_icon_of_a_1x_image_at_scale_1_is_the_image);

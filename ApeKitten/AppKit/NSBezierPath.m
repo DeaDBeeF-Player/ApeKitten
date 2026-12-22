@@ -232,11 +232,17 @@ void NSRectFill(NSRect rect) {
     if (!cg || _count == 0 || !_CRGetCurrentColor(YES, rgba)) {
         return;
     }
-    CGContextSetLineWidth(cg, _lineWidth); /* 0 is a hairline: one device pixel */
+    CGContextSaveGState(cg); /* the line attributes of the path are not left behind in the context */
+    if (_lineWidth > 0.0) {
+        CGContextSetLineWidth(cg, _lineWidth);
+    } else {
+        _crb_set_hairline(cg);
+    }
     CGContextSetLineJoin(cg, kCGLineJoinRound);
     CGContextSetLineCap(cg, kCGLineCapRound);
     [self _replayOn:cg];
     _crb_stroke_path(cg, rgba);
+    CGContextRestoreGState(cg);
 }
 
 - (void)fill {

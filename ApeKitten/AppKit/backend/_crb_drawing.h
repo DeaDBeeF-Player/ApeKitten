@@ -22,6 +22,10 @@ extern int _crb_context_text_flags(CGContextRef _Nullable c);
 extern void _crb_fill_path(CGContextRef _Nullable c, const CGFloat rgba[_Nonnull 4]);
 extern void _crb_stroke_path(CGContextRef _Nullable c, const CGFloat rgba[_Nonnull 4]);
 
+/* Lines are one device pixel wide, whatever the transform and the scale of the window, until CGContextSetLineWidth: the
+   line width 0 of NSBezierPath (with CoreGraphics' own width of 0 nothing is drawn). A part of the graphics state. */
+extern void _crb_set_hairline(CGContextRef _Nullable c);
+
 /* The whole current transform, in the backend's own device space: only for putting back what was read before */
 extern CGAffineTransform _crb_get_ctm(CGContextRef _Nullable c);
 extern void _crb_set_ctm(CGContextRef _Nullable c, CGAffineTransform ctm);

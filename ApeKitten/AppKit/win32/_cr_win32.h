@@ -80,6 +80,7 @@ struct CGImage *_cr_image_create_opaque(size_t width, size_t height);
 /* GDI+ leaves the alpha byte of an opaque image as it likes: 255 again, for whoever reads the pixels as ARGB */
 void _cr_image_fix_alpha(struct CGImage *image);
 void _cr_gfx_set_line_width(struct CGContext *c, double width);
+void _cr_gfx_set_hairline(struct CGContext *c);
 void _cr_gfx_set_line_cap(struct CGContext *c, int cap);   /* CGLineCap */
 void _cr_gfx_set_line_join(struct CGContext *c, int join); /* CGLineJoin */
 void _cr_gfx_set_miter_limit(struct CGContext *c, double limit);
