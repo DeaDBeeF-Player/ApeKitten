@@ -215,7 +215,227 @@ static void test_runtime_threads_read_while_registering(void) {
     g_receiver = nil;
 }
 
+/* --- Atomic properties --- */
+
+#define ATOMIC_VALUE_ALIVE 0x5a17e
+
+@interface TestAtomicValue : NSObject {
+@public
+    volatile int _alive;
+}
+@end
+
+@implementation TestAtomicValue
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _alive = ATOMIC_VALUE_ALIVE;
+    }
+    return self;
+}
+
+- (void)dealloc {
+    _alive = 0;
+}
+
+@end
+
+@interface TestAtomicHolder : NSObject
+@property (atomic, strong) TestAtomicValue *value;
+@property (atomic, copy) NSString *text;
+@end
+
+@implementation TestAtomicHolder
+@end
+
+#define ATOMIC_ITERATIONS 50000
+
+static TestAtomicHolder *g_holder;
+static int g_dead_values;
+static int g_bad_texts;
+
+/* Even threads replace the values, odd ones read them: what a getter returns lives until its pool is drained */
+static void *atomic_property_body(void *arg) {
+    intptr_t index = (intptr_t)arg;
+    wait_for_go();
+    for (int i = 0; i < ATOMIC_ITERATIONS; i++) {
+        @autoreleasepool {
+            if (index % 2 == 0) {
+                g_holder.value = [[TestAtomicValue alloc] init];
+                g_holder.text = [NSMutableString stringWithFormat:@"text %d", i];
+            } else {
+                TestAtomicValue *value = g_holder.value;
+                if (value && value->_alive != ATOMIC_VALUE_ALIVE) {
+                    __atomic_add_fetch(&g_dead_values, 1, __ATOMIC_RELAXED);
+                }
+                NSString *text = g_holder.text;
+                if (text && ![text hasPrefix:@"text "]) {
+                    __atomic_add_fetch(&g_bad_texts, 1, __ATOMIC_RELAXED);
+                }
+            }
+        }
+    }
+    return NULL;
+}
+
+static void test_runtime_threads_atomic_property(void) {
+    g_holder = [[TestAtomicHolder alloc] init];
+    g_holder.value = [[TestAtomicValue alloc] init];
+    g_dead_values = 0;
+    g_bad_texts = 0;
+    run_threads(atomic_property_body, NULL);
+    ASSERT_EQ(g_dead_values, 0);
+    ASSERT_EQ(g_bad_texts, 0);
+    ASSERT_EQ(g_holder.value->_alive, ATOMIC_VALUE_ALIVE);
+    g_holder = nil;
+}
+
+/* --- @synchronized --- */
+
+extern size_t _objc_sync_entry_count(void);
+
+#define SYNC_OBJECTS 4
+#define SYNC_ITERATIONS 20000
+
+static NSObject *g_sync_objects[SYNC_OBJECTS];
+static long g_sync_counters[SYNC_OBJECTS];
+
+static void *synchronized_body(void *arg) {
+    intptr_t index = (intptr_t)arg;
+    wait_for_go();
+    for (int i = 0; i < SYNC_ITERATIONS; i++) {
+        int k = (int)((index + i) % SYNC_OBJECTS);
+        @synchronized(g_sync_objects[k]) {
+            long value = g_sync_counters[k]; /* not atomic: only the lock keeps the counts right */
+            if (i % 64 == 0) {
+                @autoreleasepool {
+                    NSObject *own = [[NSObject alloc] init]; /* an entry which comes and goes meanwhile */
+                    @synchronized(own) {
+                        value++;
+                    }
+                    value--;
+                }
+            }
+            g_sync_counters[k] = value + 1;
+        }
+    }
+    return NULL;
+}
+
+static void test_runtime_threads_synchronized(void) {
+    size_t before = _objc_sync_entry_count();
+    for (int k = 0; k < SYNC_OBJECTS; k++) {
+        g_sync_objects[k] = [[NSObject alloc] init];
+        g_sync_counters[k] = 0;
+    }
+    run_threads(synchronized_body, NULL);
+    long total = 0;
+    for (int k = 0; k < SYNC_OBJECTS; k++) {
+        total += g_sync_counters[k];
+        g_sync_objects[k] = nil;
+    }
+    ASSERT_EQ(total, (long)THREADS * SYNC_ITERATIONS);
+    ASSERT_EQ(_objc_sync_entry_count(), before);
+}
+
+/* --- Selectors made at run time --- */
+
+#define SEL_NAMES 2000
+
+static SEL g_thread_sels[THREADS][SEL_NAMES];
+
+/* Every thread registers the same names, each in an order of its own */
+static void *sel_register_body(void *arg) {
+    intptr_t index = (intptr_t)arg;
+    wait_for_go();
+    char name[64];
+    for (int i = 0; i < SEL_NAMES; i++) {
+        int n = (int)((i * 7 + index * 131) % SEL_NAMES);
+        snprintf(name, sizeof(name), "threadSelector%d:", n);
+        g_thread_sels[index][n] = sel_registerName(name);
+    }
+    return NULL;
+}
+
+static void test_runtime_threads_sel_register(void) {
+    run_threads(sel_register_body, NULL);
+    for (int n = 0; n < SEL_NAMES; n++) {
+        ASSERT_TRUE(g_thread_sels[0][n] != NULL);
+        for (int t = 1; t < THREADS; t++) {
+            ASSERT_TRUE(g_thread_sels[t][n] == g_thread_sels[0][n]);
+        }
+        char name[64];
+        snprintf(name, sizeof(name), "threadSelector%d:", n);
+        ASSERT_STR_EQ(sel_getName(g_thread_sels[0][n]), name);
+    }
+}
+
+/* --- Key-value observing: the first observers of a class, on several threads at once --- */
+
+@interface TestKVOConcurrentTarget : NSObject
+@property (nonatomic, assign) NSInteger level;
+@end
+
+@implementation TestKVOConcurrentTarget
+@end
+
+@interface TestKVOConcurrentObserver : NSObject {
+@public
+    int _notifications;
+}
+@end
+
+@implementation TestKVOConcurrentObserver
+
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change
+                       context:(void *)context {
+    (void)keyPath; (void)object; (void)change; (void)context;
+    _notifications++;
+}
+
+@end
+
+#define KVO_TARGETS_PER_THREAD 20
+
+static Class g_kvo_classes[THREADS][KVO_TARGETS_PER_THREAD];
+static int g_kvo_notifications[THREADS];
+
+static void *kvo_body(void *arg) {
+    intptr_t index = (intptr_t)arg;
+    wait_for_go();
+    @autoreleasepool {
+        TestKVOConcurrentObserver *observer = [[TestKVOConcurrentObserver alloc] init];
+        for (int i = 0; i < KVO_TARGETS_PER_THREAD; i++) {
+            TestKVOConcurrentTarget *target = [[TestKVOConcurrentTarget alloc] init];
+            [target addObserver:observer forKeyPath:@"level" options:NSKeyValueObservingOptionNew context:NULL];
+            g_kvo_classes[index][i] = object_getClass(target);
+            target.level = i + 1;
+            [target removeObserver:observer forKeyPath:@"level"];
+        }
+        g_kvo_notifications[index] = observer->_notifications;
+    }
+    return NULL;
+}
+
+static void test_runtime_threads_kvo_class_creation(void) {
+    run_threads(kvo_body, NULL);
+    Class kvo = g_kvo_classes[0][0];
+    ASSERT_TRUE(kvo != [TestKVOConcurrentTarget class]);
+    ASSERT_TRUE(class_getSuperclass(kvo) == [TestKVOConcurrentTarget class]);
+    for (int t = 0; t < THREADS; t++) {
+        ASSERT_EQ(g_kvo_notifications[t], KVO_TARGETS_PER_THREAD);
+        for (int i = 0; i < KVO_TARGETS_PER_THREAD; i++) {
+            ASSERT_TRUE(g_kvo_classes[t][i] == kvo);
+        }
+    }
+}
+
 void run_runtime_thread_tests(void) {
+    RUN_TEST(test_runtime_threads_atomic_property);
+    RUN_TEST(test_runtime_threads_synchronized);
+    RUN_TEST(test_runtime_threads_sel_register);
+    RUN_TEST(test_runtime_threads_kvo_class_creation);
     RUN_TEST(test_runtime_threads_wait_for_initialize);
     RUN_TEST(test_runtime_threads_add_methods);
     RUN_TEST(test_runtime_threads_read_while_registering);

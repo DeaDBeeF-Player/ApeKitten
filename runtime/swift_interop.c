@@ -74,6 +74,9 @@ static size_t g_wrapper_count;
 static size_t g_wrapper_capacity;
 
 const void *swift_getObjCClassMetadata(Class cls) {
+    if (!cls) {
+        return NULL;
+    }
     ObjCClassWrapper *found = NULL;
     pthread_mutex_lock(&g_wrapper_lock);
     for (size_t i = 0; i < g_wrapper_count; i++) {
@@ -83,13 +86,22 @@ const void *swift_getObjCClassMetadata(Class cls) {
         }
     }
     if (!found) {
+        /* (out of memory ends the program, as everywhere else in the runtime) */
+        if (g_wrapper_count == g_wrapper_capacity) {
+            size_t capacity = g_wrapper_capacity ? g_wrapper_capacity * 2 : 64;
+            ObjCClassWrapper **wrappers = realloc(g_wrappers, capacity * sizeof(*g_wrappers));
+            if (!wrappers) {
+                abort();
+            }
+            g_wrappers = wrappers;
+            g_wrapper_capacity = capacity;
+        }
         found = calloc(1, sizeof(*found));
+        if (!found) {
+            abort();
+        }
         found->kind = kObjCClassWrapperKind;
         found->cls = cls;
-        if (g_wrapper_count == g_wrapper_capacity) {
-            g_wrapper_capacity = g_wrapper_capacity ? g_wrapper_capacity * 2 : 64;
-            g_wrappers = realloc(g_wrappers, g_wrapper_capacity * sizeof(*g_wrappers));
-        }
         g_wrappers[g_wrapper_count++] = found;
     }
     pthread_mutex_unlock(&g_wrapper_lock);

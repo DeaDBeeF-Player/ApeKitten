@@ -330,7 +330,100 @@ static void test_runtime_method_added_after_first_call(void) {
     ASSERT_EQ([[[TestBase alloc] init] compute:1], 1);
 }
 
+/* The runtime: the number of objects which are entered by @synchronized now */
+extern size_t _objc_sync_entry_count(void);
+
+/* The table of @synchronized holds the objects which are entered, not every object which ever was */
+static void test_runtime_synchronized_entries_are_removed(void) {
+    size_t before = _objc_sync_entry_count();
+    for (int i = 0; i < 1000; i++) {
+        NSObject *object = [[NSObject alloc] init];
+        @synchronized(object) {
+            ASSERT_EQ(_objc_sync_entry_count(), before + 1);
+        }
+    }
+    ASSERT_EQ(_objc_sync_entry_count(), before);
+
+    NSObject *a = [[NSObject alloc] init];
+    NSObject *b = [[NSObject alloc] init];
+    @synchronized(a) {
+        @synchronized(a) {
+            @synchronized(b) {
+                ASSERT_EQ(_objc_sync_entry_count(), before + 2);
+            }
+            ASSERT_EQ(_objc_sync_entry_count(), before + 1);
+        }
+        ASSERT_EQ(_objc_sync_entry_count(), before + 1); /* entered once more */
+    }
+    ASSERT_EQ(_objc_sync_entry_count(), before);
+}
+
+/* Leaving an object which was not entered is an error (OBJC_SYNC_NOT_OWNING_THREAD_ERROR) and changes nothing */
+static void test_runtime_synchronized_exit_without_enter(void) {
+    NSObject *object = [[NSObject alloc] init];
+    size_t before = _objc_sync_entry_count();
+    ASSERT_EQ(objc_sync_exit(object), -1);
+    ASSERT_EQ(_objc_sync_entry_count(), before);
+    ASSERT_EQ(objc_sync_enter(object), 0);
+    ASSERT_EQ(objc_sync_exit(object), 0);
+    ASSERT_EQ(objc_sync_exit(object), -1);
+    ASSERT_EQ(_objc_sync_entry_count(), before);
+}
+
+/* object_dispose of an object which is still referenced (not by objc_release) clears its weak references */
+static void test_runtime_object_dispose_clears_weak_references(void) {
+    /* the reference of class_createInstance is the test's own: ARC does not count it */
+    void *raw = (__bridge_retained void *)class_createInstance([TestBase class], 0);
+    __unsafe_unretained id object = (__bridge id)raw;
+    ASSERT_TRUE(object != nil);
+    __weak id weak = object;
+    ASSERT_TRUE(weak == object);
+    object_dispose(object);
+    ASSERT_TRUE(weak == nil);
+}
+
+/* Many selectors made at run time: one per name, whatever the order */
+static void test_runtime_sel_register_many(void) {
+    enum { COUNT = 5000 };
+    static SEL first[COUNT];
+    char name[64];
+    for (int i = 0; i < COUNT; i++) {
+        snprintf(name, sizeof(name), "manySelector%d:with:", i);
+        first[i] = sel_registerName(name);
+        ASSERT_TRUE(first[i] != NULL);
+        ASSERT_STR_EQ(sel_getName(first[i]), name);
+    }
+    for (int i = COUNT - 1; i >= 0; i--) {
+        snprintf(name, sizeof(name), "manySelector%d:with:", i);
+        ASSERT_TRUE(sel_registerName(name) == first[i]);
+        ASSERT_TRUE(i == 0 || first[i] != first[i - 1]);
+    }
+    ASSERT_TRUE(sel_isEqual(sel_registerName("compute:"), @selector(compute:)));
+}
+
+#ifndef _WIN32
+extern const void *swift_getObjCClassMetadata(Class cls);
+extern Class swift_getObjCClassFromMetadata(const void *metadata);
+
+/* The Swift metadata of a class: one per class, none for Nil */
+static void test_runtime_swift_class_metadata(void) {
+    ASSERT_TRUE(swift_getObjCClassMetadata(Nil) == NULL);
+    const void *metadata = swift_getObjCClassMetadata([TestBase class]);
+    ASSERT_TRUE(metadata != NULL);
+    ASSERT_TRUE(swift_getObjCClassMetadata([TestBase class]) == metadata);
+    ASSERT_TRUE(swift_getObjCClassMetadata([TestDerived class]) != metadata);
+    ASSERT_TRUE(swift_getObjCClassFromMetadata(metadata) == [TestBase class]);
+}
+#endif
+
 void run_runtime_tests(void) {
+    RUN_TEST(test_runtime_synchronized_entries_are_removed);
+    RUN_TEST(test_runtime_synchronized_exit_without_enter);
+    RUN_TEST(test_runtime_object_dispose_clears_weak_references);
+    RUN_TEST(test_runtime_sel_register_many);
+#ifndef _WIN32
+    RUN_TEST(test_runtime_swift_class_metadata);
+#endif
     RUN_TEST(test_runtime_method_added_after_first_call);
     RUN_TEST(test_runtime_sel_is_equal);
     RUN_TEST(test_runtime_nil_messaging);

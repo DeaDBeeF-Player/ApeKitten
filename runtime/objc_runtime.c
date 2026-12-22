@@ -5,6 +5,7 @@
 
 #include <objc/runtime.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -137,7 +138,8 @@ struct objc_init_struct {
  *   freed.
  * - +initialize has a lock and a condition of its own, used only until the class is initialized.
  *
- * The selectors made at run time and the reference counts have g_arc_lock.
+ * The reference counts and weak references have g_arc_lock, the selectors made at run time g_sel_lock, @synchronized
+ * g_sync_lock, and atomic properties spin locks by the address of the property (g_prop_spin).
  */
 static pthread_mutex_t g_runtime_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -895,6 +897,19 @@ id object_dispose(id obj) {
         return nil;
     }
     run_cxx_destruct(obj);
+    /* An object which objc_release deallocates is out of the table already. One which is disposed of while it lives
+       is taken out here (after its C++ destructors, as Apple's runtime clears the weak references): else its weak
+       references would keep pointing to the freed memory, and a new object at the same address would find this
+       entry instead of its own. */
+    pthread_mutex_lock(&g_arc_lock);
+    RefEntry *e = ref_table_find(obj);
+    if (e) {
+        e->state = 2; /* tombstone */
+        g_ref_count--;
+        g_ref_tombstones++;
+        weak_clear_locked(e);
+    }
+    pthread_mutex_unlock(&g_arc_lock);
     free(obj);
     return nil;
 }
@@ -916,40 +931,70 @@ BOOL sel_isEqual(SEL lhs, SEL rhs) {
 
 /* --- Dynamic selector interning --- */
 
+/* The selectors made at run time, one per name: an open addressing hash table by the name, with a lock of its own
+   (not the one of the reference counts). Entries are never removed. */
+static pthread_mutex_t g_sel_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct objc_selector **g_dyn_sels = NULL;
 static size_t g_dyn_sel_count = 0;
-static size_t g_dyn_sel_cap = 0;
+static size_t g_dyn_sel_cap = 0; /* a power of 2, at most half full */
+
+static size_t hash_name(const char *name) {
+    size_t h = (size_t)1469598103934665603ULL; /* FNV-1a */
+    for (const unsigned char *p = (const unsigned char *)name; *p; p++) {
+        h = (h ^ *p) * (size_t)1099511628211ULL;
+    }
+    return h;
+}
+
+static void dyn_sels_grow_locked(void) {
+    size_t new_cap = g_dyn_sel_cap ? g_dyn_sel_cap * 2 : 256;
+    struct objc_selector **table = (struct objc_selector **)calloc(new_cap, sizeof(struct objc_selector *));
+    if (!table) {
+        abort();
+    }
+    for (size_t i = 0; i < g_dyn_sel_cap; i++) {
+        struct objc_selector *sel = g_dyn_sels[i];
+        if (sel) {
+            size_t idx = hash_name(sel->name) & (new_cap - 1);
+            while (table[idx]) {
+                idx = (idx + 1) & (new_cap - 1);
+            }
+            table[idx] = sel;
+        }
+    }
+    free(g_dyn_sels);
+    g_dyn_sels = table;
+    g_dyn_sel_cap = new_cap;
+}
 
 SEL sel_registerName(const char *name) {
     if (!name) {
         return NULL;
     }
-    pthread_mutex_lock(&g_arc_lock);
-    for (size_t i = 0; i < g_dyn_sel_count; i++) {
-        if (strcmp(g_dyn_sels[i]->name, name) == 0) {
-            SEL found = g_dyn_sels[i];
-            pthread_mutex_unlock(&g_arc_lock);
+    size_t hash = hash_name(name);
+    pthread_mutex_lock(&g_sel_lock);
+    if ((g_dyn_sel_count + 1) * 2 > g_dyn_sel_cap) {
+        dyn_sels_grow_locked();
+    }
+    size_t idx = hash & (g_dyn_sel_cap - 1);
+    while (g_dyn_sels[idx]) { /* ends at an empty slot: there is always one */
+        if (strcmp(g_dyn_sels[idx]->name, name) == 0) {
+            SEL found = g_dyn_sels[idx];
+            pthread_mutex_unlock(&g_sel_lock);
             return found;
         }
-    }
-    if (g_dyn_sel_count == g_dyn_sel_cap) {
-        size_t new_cap = g_dyn_sel_cap ? g_dyn_sel_cap * 2 : 64;
-        struct objc_selector **next = (struct objc_selector **)realloc(
-            g_dyn_sels, new_cap * sizeof(struct objc_selector *));
-        if (!next) {
-            abort();
-        }
-        g_dyn_sels = next;
-        g_dyn_sel_cap = new_cap;
+        idx = (idx + 1) & (g_dyn_sel_cap - 1);
     }
     struct objc_selector *sel = (struct objc_selector *)malloc(sizeof(struct objc_selector));
-    if (!sel) {
+    char *copy = strdup(name);
+    if (!sel || !copy) {
         abort();
     }
-    sel->name = strdup(name);
+    sel->name = copy;
     sel->types = NULL;
-    g_dyn_sels[g_dyn_sel_count++] = sel;
-    pthread_mutex_unlock(&g_arc_lock);
+    g_dyn_sels[idx] = sel;
+    g_dyn_sel_count++;
+    pthread_mutex_unlock(&g_sel_lock);
     return sel;
 }
 
@@ -1006,65 +1051,7 @@ BOOL class_conformsToProtocol(Class cls, Protocol *protocol) {
 
 /* --- @synchronized (recursive per-object mutex table) --- */
 
-typedef struct {
-    id obj;
-    pthread_mutex_t mutex;
-} SyncEntry;
-
-static pthread_mutex_t g_sync_table_lock = PTHREAD_MUTEX_INITIALIZER;
-static SyncEntry **g_sync_entries = NULL;
-static size_t g_sync_count = 0;
-static size_t g_sync_cap = 0;
-
-static pthread_mutex_t *sync_mutex_for_object(id obj) {
-    pthread_mutex_lock(&g_sync_table_lock);
-    for (size_t i = 0; i < g_sync_count; i++) {
-        if (g_sync_entries[i]->obj == obj) {
-            pthread_mutex_t *m = &g_sync_entries[i]->mutex;
-            pthread_mutex_unlock(&g_sync_table_lock);
-            return m;
-        }
-    }
-    if (g_sync_count == g_sync_cap) {
-        size_t new_cap = g_sync_cap ? g_sync_cap * 2 : 32;
-        SyncEntry **next = (SyncEntry **)realloc(g_sync_entries, new_cap * sizeof(SyncEntry *));
-        if (!next) {
-            abort();
-        }
-        g_sync_entries = next;
-        g_sync_cap = new_cap;
-    }
-    SyncEntry *entry = (SyncEntry *)malloc(sizeof(SyncEntry));
-    if (!entry) {
-        abort();
-    }
-    entry->obj = obj;
-    pthread_mutexattr_t attr;
-    pthread_mutexattr_init(&attr);
-    pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
-    pthread_mutex_init(&entry->mutex, &attr);
-    pthread_mutexattr_destroy(&attr);
-    g_sync_entries[g_sync_count++] = entry;
-    pthread_mutex_t *m = &entry->mutex;
-    pthread_mutex_unlock(&g_sync_table_lock);
-    return m;
-}
-
-int objc_sync_enter(id obj) {
-    if (!obj) {
-        return 0;
-    }
-    pthread_mutex_t *m = sync_mutex_for_object(obj);
-    return pthread_mutex_lock(m);
-}
-
-int objc_sync_exit(id obj) {
-    if (!obj) {
-        return 0;
-    }
-    pthread_mutex_t *m = sync_mutex_for_object(obj);
-    return pthread_mutex_unlock(m);
-}
+#include "objc_sync_table.h"
 
 void objc_enumerationMutation(id obj) {
     fprintf(stderr, "[objc_runtime] collection <%s: %p> was mutated while being enumerated\n",
@@ -1334,17 +1321,67 @@ void objc_moveWeak(id *dst, id *src) {
 
 /* --- Property accessors --- */
 
+/* An atomic property is read and retained, or replaced, under a lock, so that a getter never retains a value which a
+ * setter on another thread has just released (and freed). The locks are spin locks chosen by the address of the
+ * property, like Apple's: what they guard is a few instructions and objc_retain, never code of the program (the old
+ * value is released after the lock is given back). */
+#define PROP_SPIN_COUNT 64
+
+static struct {
+    int locked;
+    char pad[64 - sizeof(int)]; /* one cache line each */
+} g_prop_spin[PROP_SPIN_COUNT];
+
+static int *prop_spin_for(id *slot) {
+    uintptr_t a = (uintptr_t)slot;
+    return &g_prop_spin[((a >> 3) ^ (a >> 9)) & (PROP_SPIN_COUNT - 1)].locked;
+}
+
+static void prop_spin_lock(int *lock) {
+    while (__atomic_exchange_n(lock, 1, __ATOMIC_ACQUIRE)) {
+        while (__atomic_load_n(lock, __ATOMIC_RELAXED)) {
+            sched_yield();
+        }
+    }
+}
+
+static void prop_spin_unlock(int *lock) {
+    __atomic_store_n(lock, 0, __ATOMIC_RELEASE);
+}
+
 id objc_getProperty(id self, SEL _cmd, ptrdiff_t offset, BOOL isAtomic) {
     (void)_cmd;
-    (void)isAtomic;
     if (!self) {
         return nil;
     }
-    id val = *(id *)((char *)self + offset);
-    return objc_autorelease(objc_retain(val));
+    id *slot = (id *)((char *)self + offset);
+    if (!isAtomic) {
+        return objc_autorelease(objc_retain(*slot));
+    }
+    int *lock = prop_spin_for(slot);
+    prop_spin_lock(lock);
+    id val = objc_retain(*slot);
+    prop_spin_unlock(lock);
+    return objc_autorelease(val);
 }
 
-static void set_property_copy(id self, id newValue, ptrdiff_t offset) {
+/* Stores the value, which the caller has retained, and releases the old one */
+static void set_property_value(id *slot, id value, BOOL atomic) {
+    id prev;
+    if (atomic) {
+        int *lock = prop_spin_for(slot);
+        prop_spin_lock(lock);
+        prev = *slot;
+        *slot = value;
+        prop_spin_unlock(lock);
+    } else {
+        prev = *slot;
+        *slot = value;
+    }
+    objc_release(prev);
+}
+
+static void set_property_copy(id self, id newValue, ptrdiff_t offset, BOOL atomic) {
     if (!self) {
         return;
     }
@@ -1359,26 +1396,24 @@ static void set_property_copy(id self, id newValue, ptrdiff_t offset) {
             value = objc_retain(value);
         }
     }
-    id *slot = (id *)((char *)self + offset);
-    id prev = *slot;
-    *slot = value;
-    objc_release(prev);
+    set_property_value((id *)((char *)self + offset), value, atomic);
 }
 
 void objc_setProperty_atomic_copy(id self, SEL _cmd, id newValue, ptrdiff_t offset) {
     (void)_cmd;
-    set_property_copy(self, newValue, offset);
+    set_property_copy(self, newValue, offset, YES);
 }
 
 void objc_setProperty_nonatomic_copy(id self, SEL _cmd, id newValue, ptrdiff_t offset) {
     (void)_cmd;
-    set_property_copy(self, newValue, offset);
+    set_property_copy(self, newValue, offset, NO);
 }
 
 void objc_setProperty_atomic(id self, SEL _cmd, id newValue, ptrdiff_t offset) {
     (void)_cmd;
     if (self) {
-        objc_storeStrong((id *)((char *)self + offset), newValue);
+        /* objc_retain of a stack block gives the heap copy, which is what is stored */
+        set_property_value((id *)((char *)self + offset), objc_retain(newValue), YES);
     }
 }
 

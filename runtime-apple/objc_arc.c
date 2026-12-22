@@ -166,63 +166,7 @@ void _objc_arc_untrack(id obj) {
 
 /* --- @synchronized (recursive per-object mutex table) --- */
 
-typedef struct {
-    id obj;
-    pthread_mutex_t mutex;
-} SyncEntry;
-
-static pthread_mutex_t g_sync_table_lock = PTHREAD_MUTEX_INITIALIZER;
-static SyncEntry **g_sync_entries = NULL;
-static size_t g_sync_count = 0;
-static size_t g_sync_cap = 0;
-
-static pthread_mutex_t *sync_mutex_for_object(id obj) {
-    pthread_mutex_lock(&g_sync_table_lock);
-    for (size_t i = 0; i < g_sync_count; i++) {
-        if (g_sync_entries[i]->obj == obj) {
-            pthread_mutex_t *m = &g_sync_entries[i]->mutex;
-            pthread_mutex_unlock(&g_sync_table_lock);
-            return m;
-        }
-    }
-    if (g_sync_count == g_sync_cap) {
-        size_t new_cap = g_sync_cap ? g_sync_cap * 2 : 32;
-        SyncEntry **next = (SyncEntry **)realloc(g_sync_entries, new_cap * sizeof(SyncEntry *));
-        if (!next) {
-            abort();
-        }
-        g_sync_entries = next;
-        g_sync_cap = new_cap;
-    }
-    SyncEntry *entry = (SyncEntry *)malloc(sizeof(SyncEntry));
-    if (!entry) {
-        abort();
-    }
-    entry->obj = obj;
-    pthread_mutexattr_t attr;
-    pthread_mutexattr_init(&attr);
-    pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
-    pthread_mutex_init(&entry->mutex, &attr);
-    pthread_mutexattr_destroy(&attr);
-    g_sync_entries[g_sync_count++] = entry;
-    pthread_mutex_t *m = &entry->mutex;
-    pthread_mutex_unlock(&g_sync_table_lock);
-    return m;
-}
-
-int objc_sync_enter(id obj) {
-    if (!obj) {
-        return 0;
-    }
-    return pthread_mutex_lock(sync_mutex_for_object(obj));
-}
-
-int objc_sync_exit(id obj) {
-    if (!obj) {
-        return 0;
-    }
-    return pthread_mutex_unlock(sync_mutex_for_object(obj));
-}
+#include "../runtime/objc_sync_table.h"
 
 /* --- ARC reference counting --- */
 
