@@ -43,8 +43,17 @@ static BOOL _cr_menu_in_tree(NSMenu *root, NSMenu *menu, int depth) {
    made while one opens (-menuNeedsUpdate:) is shown by that refresh where the platform can (see the backends). */
 static BOOL g_menuBarsRebuildDue;
 
+/* The menu whose delegate is asked to update it while something is built from it (_CRMenuEnumerate): what the delegate
+   changes in it is built right after, so it is no reason to build the bars again. A delegate which fills its menu anew
+   each time it is asked would have them built without end. */
+static __unsafe_unretained NSMenu *g_menuAskedForBuild;
+
+static BOOL _cr_menu_is_being_built(NSMenu *menu) {
+    return menu && g_menuAskedForBuild && _cr_menu_in_tree(g_menuAskedForBuild, menu, 0);
+}
+
 static void _cr_main_menu_changed(NSMenu *menu) {
-    if (!menu || _crMenuRefreshDepth > 0 || g_menuBarsRebuildDue) return;
+    if (!menu || _crMenuRefreshDepth > 0 || g_menuBarsRebuildDue || _cr_menu_is_being_built(menu)) return;
     if (!NSApp || !_cr_menu_in_tree(NSApp.mainMenu, menu, 0)) return;
     g_menuBarsRebuildDue = YES;
     _crb_app_perform_when_idle(^{
@@ -119,7 +128,7 @@ static void _cr_main_menu_changed(NSMenu *menu) {
     if (_hidden == hidden) return;
     _hidden = hidden;
     /* The menu bars are built from the menu, so they have to follow */
-    if (_crMenuRefreshDepth == 0) {
+    if (_crMenuRefreshDepth == 0 && !_cr_menu_is_being_built(_menu)) {
         _CRMenuBarsNeedRebuild();
     }
 }
@@ -159,7 +168,10 @@ static void _cr_menu_notify_needs_update(NSMenu *menu) {
 }
 
 void _CRMenuEnumerate(NSMenu *menu, void (^block)(NSMenuItem *item, BOOL startsGroup)) {
+    NSMenu *outer = g_menuAskedForBuild;
+    g_menuAskedForBuild = menu;
     _cr_menu_ask_delegate(menu);
+    g_menuAskedForBuild = outer;
     BOOL any = NO, separated = NO;
     for (NSMenuItem *item in menu.itemArray) {
         if (item.isHidden || _CRMenuItemUnavailable(item)) continue;

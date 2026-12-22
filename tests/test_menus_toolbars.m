@@ -256,6 +256,60 @@ static void test_menu_bar_follows_the_main_menu(void) {
 }
 @end
 
+/* A delegate which fills its menu again each time it is asked, as a list of files is. It stops after a while, for the
+   test to end when it is asked without end. */
+@interface MTRefillingDelegate : NSObject <NSMenuDelegate>
+@property (nonatomic) int asked;
+@end
+
+@implementation MTRefillingDelegate
+- (void)menuNeedsUpdate:(NSMenu *)menu {
+    if (++_asked > 50) return;
+    [menu removeAllItems];
+    [menu addItemWithTitle:@"First" action:@selector(terminate:) keyEquivalent:@""];
+    NSMenuItem *hidden = [menu addItemWithTitle:@"Hidden" action:@selector(terminate:) keyEquivalent:@""];
+    hidden.hidden = YES;
+    NSMenuItem *more = add_submenu(menu, @"More", @[ @"Second" ]);
+    [more.submenu itemAtIndex:0].keyEquivalent = @"s";
+}
+@end
+
+/* The delegate of a menu of the bar changes it while the bar is built from it: that is what the bar shows, it is not
+   built once more for it (and then without end). A change made later is still followed. */
+static void test_menu_filled_by_its_delegate_builds_the_bar_once(void) {
+    [NSApplication sharedApplication];
+    NSMenu *previous = NSApp.mainMenu;
+    NSMenu *main = [[NSMenu alloc] initWithTitle:@"Main"];
+    NSMenuItem *file = add_submenu(main, @"File", @[ @"Open" ]);
+    NSMenuItem *layouts = add_submenu(file.submenu, @"Layouts", @[]);
+    MTRefillingDelegate *delegate = [[MTRefillingDelegate alloc] init];
+    layouts.submenu.delegate = delegate;
+    NSApp.mainMenu = main;
+    NSWindow *window = show_window(nil);
+    pump(20);
+    int shown = delegate.asked;
+    pump(20);
+    int idle = delegate.asked;
+    NSMutableArray<NSString *> *labels = [NSMutableArray array];
+    BOOL readable = bar_labels(window, labels, nil);
+    add_submenu(main, @"Extra", @[ @"Later" ]);
+    pump(20);
+    int changed = delegate.asked;
+    NSArray<NSString *> *titles = bar_titles(window);
+    NSApp.mainMenu = previous;
+    [window close];
+    pump(5);
+    ASSERT_TRUE(shown < 10);
+    ASSERT_EQ(idle, shown);
+    ASSERT_TRUE(changed < 20);
+    ASSERT_TRUE(same_strings(titles, (@[ @"File", @"Extra" ])));
+    if (readable) {
+        ASSERT_TRUE([labels containsObject:@"First"]);
+        ASSERT_TRUE([labels containsObject:@"Second"]);
+        ASSERT_TRUE(![labels containsObject:@"Hidden"]);
+    }
+}
+
 /* Closes the context menu which is open on the view (as the user does: no item) */
 static void close_context_menu(NSView *view) {
 #ifdef _WIN32
@@ -616,6 +670,7 @@ static void test_popup_list_title_is_the_selected_item(void) {
 void run_menus_toolbars_tests(void) {
     printf("=== Menus, toolbars, popup buttons ===\n");
     RUN_TEST(test_menu_bar_follows_the_main_menu);
+    RUN_TEST(test_menu_filled_by_its_delegate_builds_the_bar_once);
     RUN_TEST(test_menu_delegate_hears_a_context_menu_open_and_close);
     RUN_TEST(test_menu_delegate_hears_a_bar_menu_open_and_close);
     RUN_TEST(test_toolbar_items_are_inserted_and_removed);
