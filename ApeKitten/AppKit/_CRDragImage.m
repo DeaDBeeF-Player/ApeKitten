@@ -114,29 +114,49 @@ NSImage *_CRViewSnapshotImage(NSView *view, NSRect rect) {
     }];
 }
 
-/* The items which have a picture and a frame, as many as fit, and the rectangle they take up together */
-static NSArray<NSDraggingItem *> *_cr_pictured_items(NSArray<NSDraggingItem *> *items, NSRect *bounds) {
-    NSMutableArray<NSDraggingItem *> *shown = [NSMutableArray array];
+/* A piece of the picture: an image and where it goes (in the coordinates of the view; the origin is the top left
+   corner for a flipped view, else the bottom left) */
+@interface _CRDragPiece : NSObject
+@property (nonatomic, strong) NSImage *image;
+@property (nonatomic, assign) NSRect frame;
+@end
+@implementation _CRDragPiece
+@end
+
+/* The pieces of the pictures of the items (their image components, which sit in the item's dragging frame with the
+   origin at its bottom left), as many as fit, and the rectangle they take up together. An item with no pieces (no
+   picture, or an empty array of components) takes no room. */
+static NSArray<_CRDragPiece *> *_cr_pictured_items(NSView *view, NSArray<NSDraggingItem *> *items, NSRect *bounds) {
+    BOOL flipped = view.isFlipped;
+    NSMutableArray<_CRDragPiece *> *shown = [NSMutableArray array];
     for (NSDraggingItem *item in items) {
-        if (![item.draggingContents isKindOfClass:[NSImage class]]) continue;
-        NSRect frame = item.draggingFrame;
-        if (frame.size.width <= 0 || frame.size.height <= 0) continue;
-        NSRect both = frame;
-        if (shown.count) {
-            CGFloat left = MIN(NSMinX(*bounds), NSMinX(frame)), bottom = MIN(NSMinY(*bounds), NSMinY(frame));
-            CGFloat right = MAX(NSMaxX(*bounds), NSMaxX(frame)), top = MAX(NSMaxY(*bounds), NSMaxY(frame));
-            both = NSMakeRect(left, bottom, right - left, top - bottom);
-            if (both.size.height > CR_DRAG_PICTURE_MAX_HEIGHT || both.size.width > CR_DRAG_PICTURE_MAX_WIDTH) continue;
+        NSRect itemFrame = item.draggingFrame;
+        for (NSDraggingImageComponent *component in item.imageComponents) {
+            if (![component.contents isKindOfClass:[NSImage class]]) continue;
+            NSRect cf = component.frame;
+            if (cf.size.width <= 0 || cf.size.height <= 0) continue;
+            CGFloat y = flipped ? itemFrame.origin.y + (itemFrame.size.height - NSMaxY(cf)) : itemFrame.origin.y + cf.origin.y;
+            NSRect frame = NSMakeRect(itemFrame.origin.x + cf.origin.x, y, cf.size.width, cf.size.height);
+            NSRect both = frame;
+            if (shown.count) {
+                CGFloat left = MIN(NSMinX(*bounds), NSMinX(frame)), bottom = MIN(NSMinY(*bounds), NSMinY(frame));
+                CGFloat right = MAX(NSMaxX(*bounds), NSMaxX(frame)), top = MAX(NSMaxY(*bounds), NSMaxY(frame));
+                both = NSMakeRect(left, bottom, right - left, top - bottom);
+                if (both.size.height > CR_DRAG_PICTURE_MAX_HEIGHT || both.size.width > CR_DRAG_PICTURE_MAX_WIDTH) continue;
+            }
+            *bounds = both;
+            _CRDragPiece *piece = [[_CRDragPiece alloc] init];
+            piece.image = component.contents;
+            piece.frame = frame;
+            [shown addObject:piece];
         }
-        *bounds = both;
-        [shown addObject:item];
     }
     return shown;
 }
 
 NSImage *_CRDragPicture(NSView *view, NSArray<NSDraggingItem *> *items, NSPoint *origin) {
     NSRect bounds = NSZeroRect;
-    NSArray<NSDraggingItem *> *shown = _cr_pictured_items(items, &bounds);
+    NSArray<_CRDragPiece *> *shown = _cr_pictured_items(view, items, &bounds);
     if (shown.count == 0) return nil;
     BOOL flipped = view.isFlipped;
     NSUInteger count = items.count;
@@ -147,10 +167,10 @@ NSImage *_CRDragPicture(NSView *view, NSArray<NSDraggingItem *> *items, NSPoint 
     }
     return [NSImage imageWithSize:size flipped:YES drawingHandler:^BOOL(NSRect target) {
         (void)target;
-        for (NSDraggingItem *item in shown) {
-            NSRect frame = item.draggingFrame;
+        for (_CRDragPiece *piece in shown) {
+            NSRect frame = piece.frame;
             CGFloat top = flipped ? frame.origin.y - bounds.origin.y : NSMaxY(bounds) - NSMaxY(frame);
-            [(NSImage *)item.draggingContents drawInRect:NSMakeRect(frame.origin.x - bounds.origin.x,
+            [piece.image drawInRect:NSMakeRect(frame.origin.x - bounds.origin.x,
                                                                     top + badge / 2, frame.size.width,
                                                                     frame.size.height)
                                                 fromRect:NSZeroRect

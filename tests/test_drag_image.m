@@ -379,7 +379,135 @@ static void test_scrolled_table_with_all_rows_selected_has_pictures(void) {
     [window close];
 }
 
+/* --- Image components (N285) --- */
+
+@interface NSDraggingSession (CRTestSession)
+- (void)_crSetItems:(NSArray<NSDraggingItem *> *)items;
+@end
+
+static NSDraggingImageComponent *component_of(NSImage *image, NSRect frame) {
+    NSDraggingImageComponent *c = [NSDraggingImageComponent draggingImageComponentWithKey:NSDraggingImageComponentLabelKey];
+    c.contents = image;
+    c.frame = frame;
+    return c;
+}
+
+static void test_image_components_are_placed_in_the_dragging_frame(void) {
+    DIFlippedView *view = [[DIFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    NSDraggingItem *item = [[NSDraggingItem alloc] initWithPasteboardWriter:@"x"];
+    item.draggingFrame = NSMakeRect(10, 20, 100, 40);
+    NSImage *red = solid(30, 10, [NSColor redColor]), *green = solid(30, 10, [NSColor greenColor]);
+    /* the frames of the components are in the frame of the item with the origin at its bottom left (y up) */
+    item.imageComponentsProvider = ^NSArray<NSDraggingImageComponent *> * {
+        return @[ component_of(red, NSMakeRect(5, 0, 30, 10)), component_of(green, NSMakeRect(60, 30, 30, 10)) ];
+    };
+    NSPoint origin = NSZeroPoint;
+    NSImage *picture = _CRDragPicture(view, @[ item ], &origin);
+    ASSERT_TRUE(picture != nil);
+    /* x from 15 to 100 (the right piece ends at 10 + 90), y from 20 (the top of the green) to 60 (the bottom of the red) */
+    ASSERT_EQ((int)picture.size.width, 85);
+    ASSERT_EQ((int)picture.size.height, 40);
+    ASSERT_EQ((int)origin.x, 15);
+    ASSERT_EQ((int)origin.y, 20);
+    DIPixels p = pixels_of(picture);
+    ASSERT_TRUE(p.pixels != NULL);
+    unsigned bottom_left = pixel_at(p, picture, 15, 35), top_right = pixel_at(p, picture, 70, 5);
+    ASSERT_TRUE(alpha_of(bottom_left) > 100 && red_of(bottom_left) > 100 && green_of(bottom_left) < 30);
+    ASSERT_TRUE(alpha_of(top_right) > 100 && green_of(top_right) > 100 && red_of(top_right) < 30);
+    ASSERT_EQ(alpha_of(pixel_at(p, picture, 45, 20)), 0); /* between the pieces: nothing */
+    ASSERT_EQ(alpha_of(pixel_at(p, picture, 70, 35)), 0);
+    free(p.pixels);
+}
+
+static void test_items_without_components_take_no_room(void) {
+    DIFlippedView *view = [[DIFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 300, 3000)];
+    NSMutableArray *items = [NSMutableArray array];
+    [items addObject:item_with(solid(40, 20, [NSColor redColor]), NSMakeRect(0, 0, 40, 20))];
+    for (int i = 1; i < 50; i++) {
+        NSDraggingItem *item = item_with(solid(40, 20, [NSColor redColor]), NSMakeRect(0, i * 20, 40, 20));
+        item.imageComponentsProvider = ^NSArray<NSDraggingImageComponent *> * { return @[]; };
+        [items addObject:item];
+    }
+    NSPoint origin = NSZeroPoint;
+    NSImage *picture = _CRDragPicture(view, items, &origin);
+    ASSERT_TRUE(picture != nil);
+    /* the first item only, with the count of all of them (the badge adds half of its size) */
+    ASSERT_EQ((int)picture.size.width, 49);
+    ASSERT_EQ((int)picture.size.height, 29);
+    ASSERT_EQ((int)origin.y, -9);
+    /* the pieces which come from the provider only: the picture of the item is not used any more */
+    NSDraggingItem *plain = item_with(solid(40, 20, [NSColor redColor]), NSMakeRect(0, 0, 40, 20));
+    plain.imageComponentsProvider = ^NSArray<NSDraggingImageComponent *> * { return nil; };
+    ASSERT_TRUE(_CRDragPicture(view, @[ plain ], &origin) == nil);
+}
+
+static void test_image_components_of_an_item(void) {
+    NSDraggingItem *item = [[NSDraggingItem alloc] initWithPasteboardWriter:@"x"];
+    ASSERT_TRUE(item.imageComponents == nil);
+    NSImage *image = solid(40, 20, [NSColor redColor]);
+    [item setDraggingFrame:NSMakeRect(3, 4, 40, 20) contents:image];
+    /* the contents are one component with the size of the frame */
+    ASSERT_EQ(item.imageComponents.count, 1);
+    NSDraggingImageComponent *c = item.imageComponents[0];
+    ASSERT_TRUE([c.key isEqualToString:NSDraggingImageComponentIconKey]);
+    ASSERT_TRUE(c.contents == image);
+    ASSERT_TRUE(NSEqualRects(c.frame, NSMakeRect(0, 0, 40, 20)));
+    /* a provider is asked each time and wins; the contents set again take its place */
+    __block int asked = 0;
+    item.imageComponentsProvider = ^NSArray<NSDraggingImageComponent *> * { asked++; return @[]; };
+    ASSERT_EQ(item.imageComponents.count, 0);
+    ASSERT_EQ(item.imageComponents.count, 0);
+    ASSERT_EQ(asked, 2);
+    [item setDraggingFrame:NSMakeRect(3, 4, 40, 20) contents:image];
+    ASSERT_TRUE(item.imageComponentsProvider == nil);
+    ASSERT_EQ(item.imageComponents.count, 1);
+    NSDraggingImageComponent *label = [[NSDraggingImageComponent alloc] initWithKey:NSDraggingImageComponentLabelKey];
+    ASSERT_TRUE([label.key isEqualToString:NSDraggingImageComponentLabelKey]);
+    ASSERT_TRUE(label.contents == nil);
+}
+
+static void test_enumerate_dragging_items(void) {
+    NSMutableArray *items = [NSMutableArray array];
+    for (NSString *s in @[ @"a", @"b", @"c", @"d" ]) {
+        NSDraggingItem *item = [[NSDraggingItem alloc] initWithPasteboardWriter:s];
+        [item setDraggingFrame:NSMakeRect(0, 0, 10, 10) contents:solid(10, 10, [NSColor redColor])];
+        [items addObject:item];
+    }
+    NSDraggingSession *session = [[NSDraggingSession alloc] init];
+    [session _crSetItems:items];
+    __block NSMutableArray *seen = [NSMutableArray array];
+    [session enumerateDraggingItemsWithOptions:0 forView:nil classes:@[ [NSString class] ] searchOptions:@{}
+                                    usingBlock:^(NSDraggingItem *item, NSInteger idx, BOOL *stop) {
+        (void)stop;
+        [seen addObject:[NSString stringWithFormat:@"%@%ld", item.item, (long)idx]];
+    }];
+    ASSERT_STR_EQ([[seen componentsJoinedByString:@","] UTF8String], "a0,b1,c2,d3");
+    /* a class which no writer is of: nothing */
+    seen = [NSMutableArray array];
+    [session enumerateDraggingItemsWithOptions:0 forView:nil classes:@[ [NSNumber class] ] searchOptions:@{}
+                                    usingBlock:^(NSDraggingItem *item, NSInteger idx, BOOL *stop) {
+        (void)item; (void)idx; (void)stop;
+        [seen addObject:@"x"];
+    }];
+    ASSERT_EQ(seen.count, 0);
+    /* stopped after two; the others lose their pictures with the option, the first two keep them */
+    [session enumerateDraggingItemsWithOptions:NSDraggingItemEnumerationClearNonenumeratedImages forView:nil
+                                       classes:@[ [NSString class] ] searchOptions:@{}
+                                    usingBlock:^(NSDraggingItem *item, NSInteger idx, BOOL *stop) {
+        (void)item;
+        if (idx == 1) *stop = YES;
+    }];
+    ASSERT_EQ([items[0] imageComponents].count, 1);
+    ASSERT_EQ([items[1] imageComponents].count, 1);
+    ASSERT_EQ([items[2] imageComponents].count, 0);
+    ASSERT_EQ([items[3] imageComponents].count, 0);
+}
+
 void run_drag_image_tests(void) {
+    RUN_TEST(test_image_components_are_placed_in_the_dragging_frame);
+    RUN_TEST(test_items_without_components_take_no_room);
+    RUN_TEST(test_image_components_of_an_item);
+    RUN_TEST(test_enumerate_dragging_items);
     RUN_TEST(test_scrolled_table_with_all_rows_selected_has_pictures);
     RUN_TEST(test_drag_picture_of_one_item);
     RUN_TEST(test_drag_picture_of_two_items_has_a_count);

@@ -1462,17 +1462,28 @@ static NSString *_cr_cell_value_string(id val) {
     if (rows.count == 0 || ![self _dndHasWriters]) return nil;
     NSArray<NSDraggingItem *> *items = [self _dndItemsForRows:rows];
     NSDraggingSession *session = nil;
+    /* the data source hears of the session before the picture of the drag is made, so that it can change the pictures
+       of the items (-imageComponentsProvider) */
+    void (^willBegin)(NSDraggingSession *) = ^(NSDraggingSession *s) {
+        [self _dndSession:s willBeginAtPoint:[NSEvent mouseLocation] rows:rows];
+    };
     if (items.count > 0) {
-        session = [self beginDraggingSessionWithItems:items event:(NSEvent * _Nonnull)_pressEvent source:self];
+        session = [self _beginDraggingSessionWithItems:items event:(NSEvent * _Nonnull)_pressEvent source:self
+                                             willBegin:willBegin];
     } else {
         /* the legacy way: the data source puts the rows on the drag pasteboard itself */
         session = [[NSDraggingSession alloc] init];
         [session.draggingPasteboard clearContents];
         if (![self _dndLegacyWriteRows:rows toPasteboard:session.draggingPasteboard]) return nil;
         session.draggingSource = self;
+        __weak NSDraggingSession *weakSession = session;
+        [session _crSetWillBegin:^{
+            NSDraggingSession *s = weakSession;
+            if (s) willBegin(s);
+        }];
         [self _startDragForSession:session source:self items:@[] event:_pressEvent];
     }
-    [self _dndSession:session willBeginAtPoint:[NSEvent mouseLocation] rows:rows];
+    [session _crRunWillBegin];
     return session;
 }
 

@@ -75,3 +75,15 @@ and the three `controlText...` notifications reach its delegate; `control:textSh
 `control:didFailToFormatString:`, `control:didFailToValidatePartialString:` and `control:textView:completions:...` are
 never called there. `tableView:willDisplayCell:forTableColumn:row:` gets the `NSTextFieldCell` of the text field which
 shows the value (nothing else of the cell machinery of `NSTableColumn` is used: `dataCell` is a plain `NSCell`).
+
+## Drag and drop
+
+### `ApeKitten/AppKit/NSPasteboard.h`, `ApeKitten/AppKit/NSDragging.m`: dragging image components
+
+`NSDraggingItem.imageComponentsProvider` / `imageComponents`, `NSDraggingImageComponent` and
+`-[NSDraggingSession enumerateDraggingItemsWithOptions:forView:classes:searchOptions:usingBlock:]` work as in AppKit:
+the provider is asked when the picture of the drag is made (after the source's `draggingSession:willBeginAtPoint:`, so
+the source can still change the pictures), the components sit in the item's dragging frame, and all the pieces are drawn
+as one picture. Not as in AppKit: the contents of a component must be an `NSImage` (a `CGImage` is not drawn);
+`searchOptions` and `forView:` of the enumeration are ignored; the writers are matched against `classes` by their own
+class (AppKit reads them back from the pasteboard as these classes); `NSDraggingItemEnumerationConcurrent` runs in order.

@@ -888,6 +888,62 @@ static void test_outline_drag_of_a_class_of_its_own_reaches_the_pasteboard(void)
     ASSERT_EQ(tds.acceptedRow, 2);
 }
 
+@interface NSView (CRTestDragStart)
+- (void)_startDragForSession:(NSDraggingSession *)session source:(id<NSDraggingSource>)source
+                       items:(NSArray<NSDraggingItem *> *)items event:(NSEvent *)event;
+@end
+
+/* An outline which records when its drag starts (N285) */
+@interface DndRecordingOutline : NSOutlineView
+@property (nonatomic, strong) NSMutableArray<NSString *> *log;
+@end
+@implementation DndRecordingOutline
+- (void)_startDragForSession:(NSDraggingSession *)session source:(id<NSDraggingSource>)source
+                       items:(NSArray<NSDraggingItem *> *)items event:(NSEvent *)event {
+    [self.log addObject:@"start"];
+    [super _startDragForSession:session source:source items:items event:event];
+    [self.log addObject:@"started"];
+}
+@end
+
+/* The source hears of the session (willBegin) when the drag starts and before the picture is made, and what it sets
+   as the pictures of the items there is what the picture is made of: the delegate of the outline can enumerate the
+   dragging items of the session and give some of them no picture (N285) */
+static void test_outline_will_begin_runs_before_the_picture_is_made(void) {
+    DndOutlineDS *ds = [DndOutlineDS new];
+    DndRecordingOutline *ov = [[DndRecordingOutline alloc] initWithFrame:NSMakeRect(0, 0, 200, 220)];
+    NSTableColumn *col = [[NSTableColumn alloc] initWithIdentifier:@"c"];
+    col.width = 180;
+    [ov addTableColumn:col];
+    ov.outlineTableColumn = col;
+    ov.dataSource = (id)ds;
+    [ov expandItem:ds.top[0]];
+    ov.log = ds.calls;
+    NSWindow *window = show_in_window(@[ ov ], 220);
+#ifdef _WIN32
+    _CRDragLoop system = _cr_win32_drag_loop;
+    _cr_win32_drag_loop = counting_drag_loop;
+#endif
+    NSMutableIndexSet *rows = [NSMutableIndexSet indexSetWithIndex:1];
+    [rows addIndex:2];
+    NSDraggingSession *session = [ov _dndBeginDragForRows:rows];
+#ifdef _WIN32
+    pump(40);
+    _cr_win32_drag_loop = system;
+#endif
+    ASSERT_TRUE(session != nil);
+    ASSERT_TRUE(strings_are(ds.calls, (@[ @"writer a1", @"writer a2", @"start", @"willBegin", @"started" ])));
+    /* the session knows its items: the enumeration finds both writers, in order */
+    __block NSMutableArray *names = [NSMutableArray array];
+    [session enumerateDraggingItemsWithOptions:0 forView:ov classes:@[ [NSString class] ] searchOptions:@{}
+                                    usingBlock:^(NSDraggingItem *item, NSInteger idx, BOOL *stop) {
+        (void)stop;
+        [names addObject:[NSString stringWithFormat:@"%@:%ld", item.item, (long)idx]];
+    }];
+    ASSERT_TRUE(strings_are(names, (@[ @"a1:0", @"a2:1" ])));
+    [window close];
+}
+
 /* A drop of a row of a table on an outline, and of an outline item on a table */
 static void test_outline_and_table_drop_each_other(void) {
     DndTableDS *tds = [DndTableDS new];
@@ -1138,6 +1194,7 @@ void run_table_dnd_tests(void) {
     RUN_TEST(test_outline_and_table_drop_each_other);
     RUN_TEST(test_outline_drag_of_a_class_of_its_own_reaches_the_pasteboard);
     RUN_TEST(test_table_drag_start_path);
+    RUN_TEST(test_outline_will_begin_runs_before_the_picture_is_made);
 #if !defined(_WIN32) && CR_GTK == 3
     RUN_TEST(test_gtk3_table_drag_reorders_rows_in_one_table);
     RUN_TEST(test_gtk3_table_drag_to_another_table_and_escape);

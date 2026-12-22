@@ -18,7 +18,10 @@ extern NSPasteboardType const NSPasteboardTypeFileURL;
 extern NSPasteboardName const NSPasteboardNameGeneral;
 extern NSPasteboardName const NSPasteboardNameDrag;
 
+typedef NSString *NSPasteboardReadingOptionKey NS_TYPED_ENUM;
+
 @class NSPasteboard;
+@class NSView;
 
 @protocol NSPasteboardWriting <NSObject>
 - (NSArray<NSPasteboardType> *)writableTypesForPasteboard:(NSPasteboard *)pasteboard;
@@ -68,9 +71,35 @@ typedef NS_OPTIONS(NSUInteger, NSDragOperation) {
 - (nullable id)draggingSource;
 @end
 
+typedef NSString *NSDraggingImageComponentKey NS_TYPED_ENUM;
+extern NSDraggingImageComponentKey const NSDraggingImageComponentIconKey;
+extern NSDraggingImageComponentKey const NSDraggingImageComponentLabelKey;
+
+/* One piece of the picture of a dragging item. The frame is in the coordinates of the item's draggingFrame (its origin
+   is the bottom left corner of that frame, y grows up, as in AppKit). APEKITTEN STUB: the contents are an NSImage; a
+   CGImage is not drawn. */
+@interface NSDraggingImageComponent : NSObject
+@property (nonatomic, copy) NSDraggingImageComponentKey key;
+@property (nonatomic, strong, nullable) id contents;
+@property (nonatomic, assign) NSRect frame;
++ (instancetype)draggingImageComponentWithKey:(NSDraggingImageComponentKey)key;
+- (instancetype)initWithKey:(NSDraggingImageComponentKey)key NS_DESIGNATED_INITIALIZER;
+@end
+
+typedef NS_OPTIONS(NSUInteger, NSDraggingItemEnumerationOptions) {
+    NSDraggingItemEnumerationConcurrent = NSEnumerationConcurrent,
+    NSDraggingItemEnumerationClearNonenumeratedImages = (1UL << 16),
+};
+
 @interface NSDraggingItem : NSObject
 @property (nonatomic, readonly, strong) id<NSPasteboardWriting> item;
 @property (nonatomic, assign) NSRect draggingFrame;
+/* The pieces of the picture, asked for when the picture is made (the drag has begun and the source's
+   -draggingSession:willBeginAtPoint: has run); set to a block which returns an empty array for an item without a
+   picture. Setting -setDraggingFrame:contents: replaces it. */
+@property (nonatomic, copy, nullable) NSArray<NSDraggingImageComponent *> * (^imageComponentsProvider)(void);
+/* What the provider returns now; for an item which has contents but no provider, one component of them. */
+@property (nonatomic, readonly, nullable) NSArray<NSDraggingImageComponent *> *imageComponents;
 /* The contents given to -setDraggingFrame:contents: (an NSImage: the drag image). ApeKitten extension. */
 @property (nonatomic, readonly, strong) id draggingContents;
 - (instancetype)initWithPasteboardWriter:(id<NSPasteboardWriting>)pasteboardWriter NS_DESIGNATED_INITIALIZER;
@@ -84,6 +113,15 @@ typedef NS_OPTIONS(NSUInteger, NSDragOperation) {
 @property (nonatomic, assign) NSInteger draggingFormation;
 @property (nonatomic, assign) BOOL animatesToStartingPositionsOnCancelOrFail;
 @property (nonatomic, weak) id draggingSource;
+/* Calls the block for the dragging items of the session whose pasteboard writer is of one of the classes (all items
+   when classes is empty), in order; *stop = YES ends it. With NSDraggingItemEnumerationClearNonenumeratedImages the
+   items which were not enumerated lose their picture. APEKITTEN STUB: searchOptions are ignored, the writers are
+   matched by their own class, and NSDraggingItemEnumerationConcurrent runs in order. */
+- (void)enumerateDraggingItemsWithOptions:(NSDraggingItemEnumerationOptions)enumOpts
+                                  forView:(nullable NSView *)view
+                                  classes:(NSArray<Class> *)classArray
+                            searchOptions:(NSDictionary<NSPasteboardReadingOptionKey, id> *)searchOptions
+                               usingBlock:(void (^)(NSDraggingItem *draggingItem, NSInteger idx, BOOL *stop))block;
 @end
 
 @protocol NSDraggingSource <NSObject>

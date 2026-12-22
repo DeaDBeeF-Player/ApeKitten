@@ -46,6 +46,11 @@
 - (CRViewPeer)_createPeer;
 - (void)_setSuperview:(NSView *)sv;
 - (void)_setWindow:(NSWindow *)win;
+/* -beginDraggingSessionWithItems:event:source: with a block which runs once before the picture of the drag is made */
+- (NSDraggingSession *)_beginDraggingSessionWithItems:(NSArray<NSDraggingItem *> *)items
+                                                event:(NSEvent *)event
+                                               source:(id<NSDraggingSource>)source
+                                            willBegin:(nullable void (^)(NSDraggingSession *session))willBegin;
 - (void)_startDragForSession:(NSDraggingSession *)session source:(id<NSDraggingSource>)source
                        items:(NSArray<NSDraggingItem *> *)items event:(NSEvent *)event;
 @end
@@ -130,6 +135,16 @@ extern BOOL _CRViewIsKeyViewCandidate(NSView *view);
 
 /* What the source of a drag allows for a context */
 extern NSDragOperation _CRDragSourceMask(id source, NSDraggingSession *session, NSDraggingContext context);
+
+/* What the session of a drag keeps for the view which begins it (NSDragging.m) */
+@interface NSDraggingSession (CRSession)
+/* The dragging items of the session (for -enumerateDraggingItems...) */
+- (void)_crSetItems:(NSArray<NSDraggingItem *> *)items;
+/* A block which runs once, when the drag has been set up and before its picture is made: where the source is told
+   that the session will begin, and can still change the pictures of the items */
+- (void)_crSetWillBegin:(void (^)(void))block;
+- (void)_crRunWillBegin;
+@end
 
 /* --- The picture of a drag (_CRDragImage.m) --- */
 

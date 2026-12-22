@@ -767,7 +767,19 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
 - (NSDraggingSession *)beginDraggingSessionWithItems:(NSArray<NSDraggingItem *> *)items
                                                event:(NSEvent *)event
                                               source:(id<NSDraggingSource>)source {
+    return [self _beginDraggingSessionWithItems:items event:event source:source willBegin:nil];
+}
+
+- (NSDraggingSession *)_beginDraggingSessionWithItems:(NSArray<NSDraggingItem *> *)items
+                                                event:(NSEvent *)event
+                                               source:(id<NSDraggingSource>)source
+                                            willBegin:(void (^)(NSDraggingSession *))willBegin {
     NSDraggingSession *session = [[NSDraggingSession alloc] init];
+    [session _crSetItems:items];
+    if (willBegin) {
+        __weak NSDraggingSession *weak = session;
+        [session _crSetWillBegin:^{ NSDraggingSession *s = weak; if (s) willBegin(s); }];
+    }
     if (event) {
         session.draggingLocation = event.locationInWindow;
     }
@@ -787,6 +799,8 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
 
 - (void)_startDragForSession:(NSDraggingSession *)session source:(id<NSDraggingSource>)source
                        items:(NSArray<NSDraggingItem *> *)items event:(NSEvent *)event {
+    /* the source hears that the session begins, and may still change the pictures, before the picture is made */
+    [session _crRunWillBegin];
     _crb_view_begin_drag(self, session, items, event, source);
 }
 
