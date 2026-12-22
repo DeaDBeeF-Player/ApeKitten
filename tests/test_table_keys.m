@@ -688,11 +688,16 @@ static GObject *split_capture_drag(DividerRig r) {
 #endif
 
 #ifdef _WIN32
-/* A mouse message at (x, y) of the split view, which fills the client area of the window (points; y from the top) */
+/* A mouse message at (x, y) of the split view, which fills the client area of the window (points; y from the top). It is
+   sent, not posted, and the loop does not run while the button is down (the mouse capture of a press made by messages
+   alone does not last a turn of the loop). */
 static void post_mouse(DividerRig r, UINT message, WPARAM wparam, double x, double y) {
     double scale = r.window.backingScaleFactor;
-    PostMessageW(_cr_win32_window_hwnd(r.window), message, wparam, MAKELPARAM((int)(x * scale), (int)(y * scale)));
+    SendMessageW(_cr_win32_window_hwnd(r.window), message, wparam, MAKELPARAM((int)(x * scale), (int)(y * scale)));
 }
+#define pointer_settle() ((void)0)
+#else
+#define pointer_settle() pump()
 #endif
 
 /* The pointer, over (x, y) of the split view (its coordinates, y from the top): the button goes down, moves, goes up */
@@ -721,7 +726,7 @@ static void pointer_down(DividerRig r, double x, double y) {
         _cr_gtk_test_press([r.right _gtkWidget], x - g_pointer_origin_x, y, GDK_BUTTON_PRIMARY, 1, 0);
     }
 #endif
-    pump();
+    pointer_settle();
 }
 
 static void pointer_move(DividerRig r, double x, double y) {
@@ -736,7 +741,7 @@ static void pointer_move(DividerRig r, double x, double y) {
         _cr_gtk_test_motion([r.right _gtkWidget], x - g_pointer_origin_x, y, GDK_BUTTON1_MASK);
     }
 #endif
-    pump();
+    pointer_settle();
 }
 
 static void pointer_up(DividerRig r, double x, double y) {
