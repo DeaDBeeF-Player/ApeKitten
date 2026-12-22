@@ -49,7 +49,7 @@ static void _cr_file_dialog_run(_CRFileDialogState *st, gpointer dialog) {
 static void _cr_file_chooser_response_cb(GtkNativeDialog *dialog, gint response, gpointer user_data) {
     _CRFileDialogState *st = (_CRFileDialogState *)user_data;
     if (response == GTK_RESPONSE_ACCEPT) {
-        if (st->isOpen && st->isMulti && !st->isFolder) {
+        if (st->isOpen && st->isMulti) { /* files or folders */
             GListStore *store = g_list_store_new(G_TYPE_FILE);
             GSList *files = gtk_file_chooser_get_files(GTK_FILE_CHOOSER(dialog));
             for (GSList *l = files; l; l = l->next) g_list_store_append(store, l->data);
@@ -73,7 +73,9 @@ static void _cr_file_dialog_done_cb(GObject *source, GAsyncResult *res, gpointer
     GError *err = NULL;
     st->finished = YES;
     if (st->isOpen) {
-        if (st->isFolder) {
+        if (st->isFolder && st->isMulti) {
+            st->multiFiles = gtk_file_dialog_select_multiple_folders_finish(dlg, res, &err);
+        } else if (st->isFolder) {
             st->singleFile = gtk_file_dialog_select_folder_finish(dlg, res, &err);
         } else if (st->isMulti) {
             st->multiFiles = gtk_file_dialog_open_multiple_finish(dlg, res, &err);
@@ -197,7 +199,8 @@ static GtkFileChooserNative *_cr_file_dialog_new(_CRFileDialogRequest *r, GtkWin
     GtkFileChooser *chooser = GTK_FILE_CHOOSER(dlg);
     gtk_native_dialog_set_modal(GTK_NATIVE_DIALOG(dlg), TRUE);
     if (r.save && r.name) gtk_file_chooser_set_current_name(chooser, [r.name UTF8String]);
-    if (r.multiple && !r.directories && !r.save) gtk_file_chooser_set_select_multiple(chooser, TRUE);
+    /* works for the folder action too: several folders can be picked, and get_files returns all of them */
+    if (r.multiple && !r.save) gtk_file_chooser_set_select_multiple(chooser, TRUE);
     gtk_file_chooser_set_create_folders(chooser, r.canCreateDirectories ? TRUE : FALSE);
     GFile *folder = _cr_file_dialog_start_folder(r);
     gtk_file_chooser_set_current_folder_file(chooser, folder, NULL);
@@ -264,6 +267,8 @@ NSDictionary *_cr_file_dialog_describe(NSSavePanel *panel) {
     GtkWidget *extra = gtk_file_chooser_get_extra_widget(chooser);
     if (extra && GTK_IS_LABEL(extra)) d[@"message"] = @(gtk_label_get_text(GTK_LABEL(extra)));
     d[@"createFolders"] = @(gtk_file_chooser_get_create_folders(chooser) ? YES : NO);
+    d[@"multiple"] = @(gtk_file_chooser_get_select_multiple(chooser) ? YES : NO);
+    d[@"folders"] = @(gtk_file_chooser_get_action(chooser) == GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER ? YES : NO);
 #endif
     NSMutableArray *patterns = [NSMutableArray array];
     if (filter) {
@@ -296,6 +301,8 @@ NSInteger _crb_panel_run_file_dialog(NSWindow *parentWindow, _CRFileDialogReques
     st.cancellable = g_cancellable_new();
     if (save) {
         gtk_file_dialog_save(dlg, parent, st.cancellable, _cr_file_dialog_done_cb, &st);
+    } else if (st.isFolder && st.isMulti) {
+        gtk_file_dialog_select_multiple_folders(dlg, parent, st.cancellable, _cr_file_dialog_done_cb, &st);
     } else if (st.isFolder) {
         gtk_file_dialog_select_folder(dlg, parent, st.cancellable, _cr_file_dialog_done_cb, &st);
     } else if (st.isMulti) {

@@ -502,7 +502,65 @@ static void test_a_save_panel_gives_its_name_and_title_to_the_dialog(void) {
     ASSERT_STR_EQ(str(d, @"folder").UTF8String, g_get_tmp_dir());
 }
 
+/* Several folders in one go (the media library settings of a player): the request says so for the dialog, and the
+   panel keeps all of them in -URLs, the first one in -URL */
+static void test_a_folder_panel_which_allows_several_asks_for_several_folders(void) {
+    [NSApplication sharedApplication];
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.canChooseFiles = NO;
+    panel.canChooseDirectories = YES;
+    panel.allowsMultipleSelection = YES;
+    _CRFileDialogRequest *r = [panel _cr_fileDialogRequest];
+    ASSERT_TRUE(r.directories && r.multiple);
+    panel.allowsMultipleSelection = NO;
+    r = [panel _cr_fileDialogRequest];
+    ASSERT_TRUE(r.directories && !r.multiple);
+    /* files and folders both allowed: a file dialog, as no dialog of the toolkits picks both */
+    panel.canChooseFiles = YES;
+    panel.allowsMultipleSelection = YES;
+    r = [panel _cr_fileDialogRequest];
+    ASSERT_TRUE(!r.directories && r.multiple);
+}
+
+static void test_the_chosen_folders_are_all_in_urls_and_the_first_is_the_url(void) {
+    [NSApplication sharedApplication];
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.canChooseFiles = NO;
+    panel.canChooseDirectories = YES;
+    panel.allowsMultipleSelection = YES;
+    [panel _cr_takeChosenPaths:@[@"/tmp/one", @"/tmp/two", @"/tmp/three"]];
+    ASSERT_EQ((int)panel.URLs.count, 3);
+    ASSERT_STR_EQ(panel.URL.path.UTF8String, "/tmp/one");
+    ASSERT_STR_EQ(panel.URLs[2].path.UTF8String, "/tmp/three");
+    [panel _cr_takeChosenPaths:@[@"/tmp/four"]];
+    ASSERT_EQ((int)panel.URLs.count, 1);
+    ASSERT_STR_EQ(panel.URL.path.UTF8String, "/tmp/four");
+}
+
 #if CR_GTK == 3
+static void test_the_gtk_3_folder_chooser_selects_several_folders_when_the_panel_allows(void) {
+    [NSApplication sharedApplication];
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.canChooseFiles = NO;
+    panel.canChooseDirectories = YES;
+    NSDictionary *d = _cr_file_dialog_describe(panel);
+    ASSERT_TRUE([d[@"folders"] boolValue]);
+    ASSERT_TRUE(![d[@"multiple"] boolValue]);
+    panel.allowsMultipleSelection = YES;
+    panel.prompt = @"Add";
+    panel.canCreateDirectories = YES;
+    d = _cr_file_dialog_describe(panel);
+    ASSERT_TRUE([d[@"folders"] boolValue]);
+    ASSERT_TRUE([d[@"multiple"] boolValue]);
+    ASSERT_STR_EQ(str(d, @"accept").UTF8String, "Add");
+    ASSERT_TRUE([d[@"createFolders"] boolValue]);
+    /* both allowed: a file chooser, several files */
+    panel.canChooseFiles = YES;
+    d = _cr_file_dialog_describe(panel);
+    ASSERT_TRUE(![d[@"folders"] boolValue]);
+    ASSERT_TRUE([d[@"multiple"] boolValue]);
+}
+
 static void test_creating_folders_is_for_a_save_panel_as_on_appkit(void) {
     [NSApplication sharedApplication];
     ASSERT_TRUE([_cr_file_dialog_describe([NSSavePanel savePanel])[@"createFolders"] boolValue]);
@@ -520,7 +578,10 @@ void run_panels_tests(void) {
     RUN_TEST(test_a_prompt_is_the_accept_label_with_its_underscores_kept);
     RUN_TEST(test_allowed_file_types_make_a_case_insensitive_filter);
     RUN_TEST(test_a_save_panel_gives_its_name_and_title_to_the_dialog);
+    RUN_TEST(test_a_folder_panel_which_allows_several_asks_for_several_folders);
+    RUN_TEST(test_the_chosen_folders_are_all_in_urls_and_the_first_is_the_url);
 #if CR_GTK == 3
+    RUN_TEST(test_the_gtk_3_folder_chooser_selects_several_folders_when_the_panel_allows);
     RUN_TEST(test_creating_folders_is_for_a_save_panel_as_on_appkit);
 #endif
     RUN_TEST(test_defaults_of_the_key_and_main_window_questions);

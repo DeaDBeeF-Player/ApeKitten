@@ -79,7 +79,20 @@ static void test_a_save_panel_asks_for_its_name_and_may_create_folders(void) {
     ASSERT_TRUE(![[NSOpenPanel openPanel] _cr_fileDialogRequest].canCreateDirectories);
 }
 
+static void test_the_chosen_folders_are_all_in_urls_and_the_first_is_the_url(void) {
+    [NSApplication sharedApplication];
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.canChooseFiles = NO;
+    panel.canChooseDirectories = YES;
+    panel.allowsMultipleSelection = YES;
+    [panel _cr_takeChosenPaths:@[@"C:/Music/one", @"C:/Music/two", @"C:/Music/three"]];
+    ASSERT_EQ((int)panel.URLs.count, 3);
+    ASSERT_TRUE(panel.URL != nil && [panel.URL isEqual:panel.URLs[0]]);
+    ASSERT_TRUE([panel.URLs[2] isEqual:[NSURL fileURLWithPath:@"C:/Music/three"]]);
+}
+
 void run_win32_panel_tests(void) {
+    RUN_TEST(test_the_chosen_folders_are_all_in_urls_and_the_first_is_the_url);
     RUN_TEST(test_a_folder_panel_asks_for_its_title_prompt_and_folder);
     RUN_TEST(test_a_panel_without_title_has_a_default_one);
     RUN_TEST(test_allowed_file_types_are_plain_lower_case_extensions);

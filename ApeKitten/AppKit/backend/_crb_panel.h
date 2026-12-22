@@ -21,9 +21,10 @@ NS_ASSUME_NONNULL_BEGIN
    folder and so on) and handed to the backend, which shows the dialog */
 @interface _CRFileDialogRequest : NSObject
 @property (nonatomic) BOOL save;
-/* open only: a folder is chosen, one at a time */
+/* open only: folders are chosen (no files: the panel has canChooseDirectories and not canChooseFiles; a panel which
+   can choose both shows a file dialog, as no toolkit's dialog picks files and folders together) */
 @property (nonatomic) BOOL directories;
-/* open only: any number of files */
+/* open only: any number of files, or of folders when directories is set */
 @property (nonatomic) BOOL multiple;
 /* the title of the dialog: never empty (the panel's title, else its message, else "Open"/"Save"/"Select Folder") */
 @property (nonatomic, copy) NSString *title;
@@ -44,6 +45,11 @@ NS_ASSUME_NONNULL_BEGIN
 /* The request of a panel as it is now (the shared code's; also the hook of the tests) */
 @interface NSSavePanel (_CRFileDialog)
 - (_CRFileDialogRequest *)_cr_fileDialogRequest;
+@end
+
+/* The answer of an open panel's dialog, as the panel keeps it (-URL, -URLs); also the hook of the tests */
+@interface NSOpenPanel (_CRFileDialog)
+- (void)_cr_takeChosenPaths:(NSArray<NSString *> *)paths;
 @end
 
 /* Shows the dialog which saves or opens (request) and returns when it has been answered, or when the application

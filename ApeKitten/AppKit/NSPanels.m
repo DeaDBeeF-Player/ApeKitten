@@ -157,19 +157,22 @@ static BOOL g_fileDialogOpen = NO;
     g_fileDialogOpen = YES;
     [NSApplication sharedApplication];
     _urls = [NSMutableArray array];
-    BOOL folder = _canChooseDirectories && !_canChooseFiles;
-    BOOL several = _allowsMultipleSelection && !folder;
     NSArray<NSString *> *paths = nil;
     NSModalResponse response = _crb_panel_run_file_dialog(parentWindow, [self _cr_fileDialogRequest], &paths);
     g_fileDialogOpen = NO;
     if (response == NSModalResponseOK) _cr_panel_remember(paths);
+    [self _cr_takeChosenPaths:paths];
+    return response;
+}
+
+/* -URLs are all the items chosen; -URL is the first of them (several or not, files or folders) */
+- (void)_cr_takeChosenPaths:(NSArray<NSString *> *)paths {
+    _urls = [NSMutableArray array];
     for (NSString *path in paths) {
         NSURL *u = [NSURL fileURLWithPath:path];
-        /* -URL is the file just chosen; of several it keeps what it has */
-        if (!several || !_url) _url = u;
+        if (!_urls.count) _url = u;
         [_urls addObject:u];
     }
-    return response;
 }
 
 - (NSModalResponse)runModal {
