@@ -50,7 +50,7 @@
 - (NSDraggingSession *)_beginDraggingSessionWithItems:(NSArray<NSDraggingItem *> *)items
                                                 event:(NSEvent *)event
                                                source:(id<NSDraggingSource>)source
-                                            willBegin:(nullable void (^)(NSDraggingSession *session))willBegin;
+                                            willBegin:(void (^)(NSDraggingSession *session))willBegin;
 - (void)_startDragForSession:(NSDraggingSession *)session source:(id<NSDraggingSource>)source
                        items:(NSArray<NSDraggingItem *> *)items event:(NSEvent *)event;
 @end
