@@ -143,7 +143,7 @@ ApeKitten/
                           clipboard's system calls, mocked by the tests), CRDrag.m (drag and drop), CRDragOLE.cpp
                           (its OLE objects); app.manifest and app.rc, linked
                           into every program; CRActCtx.m and app_dll.rc (the same manifest in libapekitten.dll,
-                          docs/WINDOWS.md)
+                          docs/WINDOWS.md); CRCxxRuntime.c (__cxa_pure_virtual for the C++ files, no C++ library)
 examples/                 hello-alert, sine-wave, image-loader, kitchen-sink
 tests/                    the suites (test_*.m, test_pdficon.c), gtk_test_helpers.h, gtk3_expected_failures.txt; for
                           Windows test_main_win32.m, test_win32_drawing.m, test_win32_window.m (windows, views, input,

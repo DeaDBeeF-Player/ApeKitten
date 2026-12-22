@@ -223,8 +223,10 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
 Classes of GDI+ and the COM file dialog are used from C++ files which offer a C interface (`ApeKitten/AppKit/win32/_cr_win32.h`). C++14
 without exceptions, RTTI and thread safe statics; no C++ library is linked. A build which collects `*.{c,m}` has to add
 these `*.cpp` files (`CRGraphics`, `CRTextGDIPlus`, `CRThemeSystem`, `CRShellDialogs`, `CRShellTrash`,
-`CRShellTrashSystem`) and link `gdiplus`, `gdi32`,
-`dwmapi`, `advapi32`, `ole32`, `uuid`, `user32`, `comctl32`, `comdlg32` and `shcore`.
+`CRShellTrashSystem`, `CRDragOLE`) and link `gdiplus`, `gdi32`,
+`dwmapi`, `advapi32`, `ole32`, `uuid`, `user32`, `comctl32`, `comdlg32` and `shcore`. The one function of a C++
+runtime which these files can need is `__cxa_pure_virtual` (the vtable of an abstract COM interface refers to it when
+its constructor is not inlined, as at `-O0`): `CRCxxRuntime.c` has it, so any optimization level links.
 
 ## What differs from Linux
 
