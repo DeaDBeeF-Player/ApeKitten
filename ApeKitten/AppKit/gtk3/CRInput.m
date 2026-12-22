@@ -248,6 +248,11 @@ void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget) {
     (void)view; (void)widget;
 }
 
+/* The router of the toplevel asks the split views itself (_cr_router_pointer_hit) */
+void _crb_split_view_grab_dividers(CRViewPeer peer, void *splitView) {
+    (void)peer; (void)splitView;
+}
+
 void _crb_cursor_apply(const char *name) {
     _CRInputRouter *r = g_cursorRouter;
     if (r) _cr_router_set_cursor(r, name);

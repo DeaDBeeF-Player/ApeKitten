@@ -41,6 +41,7 @@
     CGFloat _dragGrabOffset;
     _CRSplitPane *_dragCollapsedPane;           /* the pane that this drag collapsed: dragging back expands it */
     CGFloat _dragCollapsedStart;
+    CGFloat _dragStartSize;                     /* the size of the pane before the divider when the drag began */
     BOOL _restoredAutosave;
     NSInteger _pendingDividerIndex;             /* reported to the delegate with the next resize notification */
     NSArray<NSNumber *> *_lastSizes;            /* pane sizes at the last notification */
@@ -58,6 +59,7 @@
         _dividerStyle = NSSplitViewDividerStyleThick;
         if (_peer) {
             _crb_view_set_expands(_peer);
+            _crb_split_view_grab_dividers(_peer, (__bridge void *)self);
         }
     }
     return self;
@@ -489,6 +491,12 @@
         void (^handler)(void) = a->collapseHandler;
         _dragCollapsedPane = a;
         _dragCollapsedStart = start;
+        /* the drag has shrunk the pane on its way to the edge: it comes back with the width it had when the drag began,
+           not the narrowest it can be */
+        if (_dragStartSize > 0.0) {
+            b->size += a->size - _dragStartSize;
+            a->size = _dragStartSize;
+        }
         handler();
         return;
     }
@@ -548,6 +556,8 @@
        collapse, a toolkit's grab went elsewhere), and what that drag collapsed must not hold on to the next one */
     _dragCollapsedPane = nil;
     _dragDivider = d;
+    NSArray<_CRSplitPane *> *vis = [self _visiblePanes];
+    _dragStartSize = (NSUInteger)d < vis.count ? vis[(NSUInteger)d]->size : 0.0;
     _dragGrabOffset = [self _alongAxisForPoint:local] - (CGFloat)_dividerStarts[(NSUInteger)d].doubleValue;
 }
 

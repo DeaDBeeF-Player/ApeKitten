@@ -669,7 +669,22 @@ static DividerRig divider_rig(void) {
 }
 
 #if !defined(_WIN32) && CR_GTK == 4
-static double g_pointer_origin_x; /* x of the right pane in the split view when the press began */
+static double g_pointer_origin_x;  /* x of the right pane in the split view when the press began */
+static double g_pointer_down_x, g_pointer_down_y;
+static GObject *g_pointer_grab;    /* the capture gesture of the split view which took the press, else NULL */
+
+static void find_capture_drag_cb(GObject *c, gpointer data) {
+    if (GTK_IS_GESTURE_DRAG(c) && gtk_event_controller_get_propagation_phase(GTK_EVENT_CONTROLLER(c)) == GTK_PHASE_CAPTURE) {
+        *(GObject **)data = c;
+    }
+}
+
+/* The drag gesture the split view has in the capture phase (it decides whether a press is for a divider) */
+static GObject *split_capture_drag(DividerRig r) {
+    GObject *found = NULL;
+    _cr_gtk_test_foreach_controller([r.split _gtkWidget], find_capture_drag_cb, &found);
+    return found;
+}
 #endif
 
 #ifdef _WIN32
@@ -690,10 +705,21 @@ static void pointer_down(DividerRig r, double x, double y) {
     _cr_gtk_test_motion([r.split _gtkWidget], x, y, 0);
     _cr_gtk_test_press([r.split _gtkWidget], x, y, GDK_BUTTON_PRIMARY, 1, 0);
 #else
-    /* the signals of the pane at the pointer: the coordinates are those of its widget; the pane may move while the
-       pointer is down (a collapse), so the origin of the press is kept for the whole drag */
-    g_pointer_origin_x = NSMinX(r.right.frame);
-    _cr_gtk_test_press([r.right _gtkWidget], x - g_pointer_origin_x, y, GDK_BUTTON_PRIMARY, 1, 0);
+    /* GTK gives the press to the capture gesture of the split view first, which claims it when it is on a divider (the
+       gesture says so with its data); else it is for the pane at the pointer, the coordinates are those of its widget.
+       The pane may move while the pointer is down (a collapse), so the origin of the press is kept for the whole drag. */
+    g_pointer_down_x = x;
+    g_pointer_down_y = y;
+    g_pointer_grab = NULL;
+    GObject *capture = split_capture_drag(r);
+    if (capture) {
+        g_signal_emit_by_name(capture, "drag-begin", x, y);
+        if (g_object_get_data(capture, "cr-grabbing")) g_pointer_grab = capture;
+    }
+    if (!g_pointer_grab) {
+        g_pointer_origin_x = NSMinX(r.right.frame);
+        _cr_gtk_test_press([r.right _gtkWidget], x - g_pointer_origin_x, y, GDK_BUTTON_PRIMARY, 1, 0);
+    }
 #endif
     pump();
 }
@@ -704,7 +730,11 @@ static void pointer_move(DividerRig r, double x, double y) {
 #elif CR_GTK == 3
     _cr_gtk_test_motion([r.split _gtkWidget], x, y, GDK_BUTTON1_MASK);
 #else
-    _cr_gtk_test_motion([r.right _gtkWidget], x - g_pointer_origin_x, y, GDK_BUTTON1_MASK);
+    if (g_pointer_grab) {
+        g_signal_emit_by_name(g_pointer_grab, "drag-update", x - g_pointer_down_x, y - g_pointer_down_y);
+    } else {
+        _cr_gtk_test_motion([r.right _gtkWidget], x - g_pointer_origin_x, y, GDK_BUTTON1_MASK);
+    }
 #endif
     pump();
 }
@@ -715,7 +745,12 @@ static void pointer_up(DividerRig r, double x, double y) {
 #elif CR_GTK == 3
     _cr_gtk_test_release([r.split _gtkWidget], x, y, GDK_BUTTON_PRIMARY, 0);
 #else
-    _cr_gtk_test_release([r.right _gtkWidget], x - g_pointer_origin_x, y, GDK_BUTTON_PRIMARY, 0);
+    if (g_pointer_grab) {
+        g_signal_emit_by_name(g_pointer_grab, "drag-end", x - g_pointer_down_x, y - g_pointer_down_y);
+        g_pointer_grab = NULL;
+    } else {
+        _cr_gtk_test_release([r.right _gtkWidget], x - g_pointer_origin_x, y, GDK_BUTTON_PRIMARY, 0);
+    }
 #endif
     pump();
 }

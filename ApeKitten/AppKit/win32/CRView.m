@@ -428,6 +428,11 @@ void _crb_view_set_cursor(CRViewPeer peer, const char *name) {
     _cr_win32_view(peer)->cursorName = name ? [NSString stringWithUTF8String:name] : nil;
 }
 
+/* A press is hit tested from the content view (-[NSSplitView hitTest:] takes the margin of a divider): nothing to do */
+void _crb_split_view_grab_dividers(CRViewPeer peer, void *splitView) {
+    (void)peer; (void)splitView;
+}
+
 void _crb_split_view_show_pane(CRViewPeer pane, BOOL visible) {
     _CRWin32View *v = _cr_win32_view(pane);
     if (v->paneHidden == !visible) return;

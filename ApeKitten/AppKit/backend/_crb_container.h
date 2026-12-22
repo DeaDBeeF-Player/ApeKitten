@@ -48,6 +48,11 @@ extern void _CRScrollViewViewportChanged(NSView *view);
 /* Shows or hides the peer of a pane. Unlike _crb_view_set_visible this leaves no lasting mark: it is the split view's
    doing, not the program's. */
 extern void _crb_split_view_show_pane(CRViewPeer pane, BOOL visible);
+/* The peer of a split view: the dividers take presses on their grab margin, which lies on the panes. For a toolkit which
+   gives a press to the control under the pointer (GTK 4) and not to the view found by hit testing from the top. The
+   backend calls back with mouseDown:, mouseDragged: and mouseUp: of the split view (_CRViewMouseDown...) for such a
+   press; a toolkit which hit tests from the top has nothing to do. */
+extern void _crb_split_view_grab_dividers(CRViewPeer peer, void *splitView);
 /* The peer cuts off what it or its children draw outside of it */
 extern void _crb_view_set_clips(CRViewPeer peer);
 /* The shape of the pointer over the peer, a CSS cursor name; NULL for the default one */

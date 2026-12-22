@@ -10,6 +10,7 @@
  */
 
 #import "../gtk/_cr_internal_gtk.h"
+#import "../_CRContainers.h"
 
 /* The modifier keys held for the event a gesture is handling */
 NSEventModifierFlags _cr_gesture_modifiers(GtkGesture *gesture) {
@@ -218,6 +219,57 @@ static void _cr_view_key_released_cb(GtkEventControllerKey *ctrl, guint keyval, 
     static _CREventRing g_keyReleasedEvents;
     if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(ctrl), &g_keyReleasedEvents)) return;
     _CRViewKeyUp((__bridge NSView *)user_data, _CRKeyFromGdk(keyval), keycode, _CRModifierFlagsFromGdk(state));
+}
+
+/* --- The dividers of a split view ---
+   A press on the grab margin of a divider lies on a pane, which has controllers (and native widgets, a scroll bar) of its
+   own and would have it. So the split view has a drag gesture in the capture phase: it looks at the press first, takes it
+   (claims the sequence, which keeps the panes out) when it is on a divider, and gives the drag to the split view, which
+   does not move with the divider as a pane does (the offsets of a gesture are in the coordinates of its widget). */
+
+static void _cr_split_drag_begin_cb(GtkGestureDrag *gesture, double x, double y, gpointer user_data) {
+    NSView *split = (__bridge NSView *)user_data;
+    NSPoint point = [split _windowPointFromGtkX:x y:y];
+    if (![(NSSplitView *)split _dividerGrabsPoint:[split convertPoint:point fromView:nil]]) {
+        g_object_set_data(G_OBJECT(gesture), "cr-grabbing", GINT_TO_POINTER(0));
+        gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_DENIED);
+        return;
+    }
+    g_object_set_data(G_OBJECT(gesture), "cr-grabbing", GINT_TO_POINTER(1));
+    gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
+    split->_dragStartX = x;
+    split->_dragStartY = y;
+    split->_lastDragOffsetX = 0.0;
+    split->_lastDragOffsetY = 0.0;
+    _CRViewMouseDown(split, CRButtonPrimary, 1, _cr_gesture_modifiers(GTK_GESTURE(gesture)), point);
+}
+
+static void _cr_split_drag_update_cb(GtkGestureDrag *gesture, double offset_x, double offset_y, gpointer user_data) {
+    if (!GPOINTER_TO_INT(g_object_get_data(G_OBJECT(gesture), "cr-grabbing"))) return;
+    NSView *split = (__bridge NSView *)user_data;
+    double dx = offset_x - split->_lastDragOffsetX, dy = offset_y - split->_lastDragOffsetY;
+    split->_lastDragOffsetX = offset_x;
+    split->_lastDragOffsetY = offset_y;
+    _CRViewMouseDragged(split, _cr_gesture_modifiers(GTK_GESTURE(gesture)),
+                        [split _windowPointFromGtkX:split->_dragStartX + offset_x y:split->_dragStartY + offset_y], dx, dy);
+}
+
+static void _cr_split_drag_end_cb(GtkGestureDrag *gesture, double offset_x, double offset_y, gpointer user_data) {
+    if (!GPOINTER_TO_INT(g_object_get_data(G_OBJECT(gesture), "cr-grabbing"))) return;
+    g_object_set_data(G_OBJECT(gesture), "cr-grabbing", GINT_TO_POINTER(0));
+    NSView *split = (__bridge NSView *)user_data;
+    _CRViewMouseUp(split, CRButtonPrimary, 1, _cr_gesture_modifiers(GTK_GESTURE(gesture)),
+                   [split _windowPointFromGtkX:split->_dragStartX + offset_x y:split->_dragStartY + offset_y]);
+}
+
+void _crb_split_view_grab_dividers(CRViewPeer peer, void *splitView) {
+    GtkGesture *drag = gtk_gesture_drag_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(drag), GDK_BUTTON_PRIMARY);
+    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(drag), GTK_PHASE_CAPTURE);
+    g_signal_connect(drag, "drag-begin", G_CALLBACK(_cr_split_drag_begin_cb), splitView);
+    g_signal_connect(drag, "drag-update", G_CALLBACK(_cr_split_drag_update_cb), splitView);
+    g_signal_connect(drag, "drag-end", G_CALLBACK(_cr_split_drag_end_cb), splitView);
+    gtk_widget_add_controller((GtkWidget *)peer, GTK_EVENT_CONTROLLER(drag));
 }
 
 void _cr_view_install_input(GtkWidget *area, void *view) {
