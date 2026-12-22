@@ -6,6 +6,7 @@ ENV GSK_RENDERER=cairo
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     clang \
+    libclang-rt-dev \
     cmake \
     ninja-build \
     git \

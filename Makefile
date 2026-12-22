@@ -1109,8 +1109,9 @@ test-core: $(TEST_TARGET)
 	fi
 
 # The PDF icon parser suite (tests/test_pdficon.c, no GTK, no display) built with AddressSanitizer and UBSan, and
-# run: truncated, byte flipped and random inputs must neither crash nor leak. The sanitizer flags can be replaced
-# for a toolchain without the clang runtime; a gcc runtime was used in the container:
+# run: truncated, byte flipped and random inputs must neither crash nor leak. The sanitizer runtime of clang is a
+# package of its own on Ubuntu, libclang-rt-dev (in docker/Dockerfile and scripts/bootstrap-ubuntu.sh). The flags can
+# be replaced for a toolchain without it, for example with the gcc runtime:
 #   make test-pdf-asan ASAN_FLAGS="-fsanitize=address,undefined -fno-sanitize-link-runtime" \
 #     ASAN_LIBS="/usr/lib/aarch64-linux-gnu/libasan.so.8 /usr/lib/aarch64-linux-gnu/libubsan.so.1" \
 #     ASAN_PRELOAD=/usr/lib/aarch64-linux-gnu/libasan.so.8

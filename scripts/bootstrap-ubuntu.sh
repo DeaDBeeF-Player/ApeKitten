@@ -31,6 +31,12 @@ sudo apt-get install -y --no-install-recommends \
     make \
     pkg-config
 
+# The sanitizer runtime of clang, for make test-pdf-asan and the other *-asan targets: a package of its own in newer
+# Ubuntu releases (older ones have it in clang's dependencies)
+if apt-cache show libclang-rt-dev > /dev/null 2>&1; then
+    sudo apt-get install -y --no-install-recommends libclang-rt-dev
+fi
+
 if [ ! -f /usr/local/lib/libdispatch.so ] && [ ! -f /usr/local/lib/libdispatch.a ]; then
     echo "Building swift-corelibs-libdispatch (Apache-2.0) from source..."
     TMP_DIR="$(mktemp -d)"

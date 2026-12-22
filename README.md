@@ -79,7 +79,8 @@ No C++ runtime is needed: the few C++ files use no standard library. See [docs/W
    - `make test-hidpi` (also `make GTK=4 test-hidpi`) runs the sample apps at `GDK_SCALE=1` and `GDK_SCALE=2` on a
      private display with a window manager and checks that every window is exactly twice as big in device pixels at
      scale 2, that SIGTERM ends the apps with status 0, and then runs the suite `hidpi`; about 15 seconds.
-   - `make test-pdf-asan` builds the PDF parser suite with AddressSanitizer and UBSan (no GTK, no display) and runs it.
+   - `make test-pdf-asan` builds the PDF parser suite with AddressSanitizer and UBSan (no GTK, no display) and runs it
+     (it needs the sanitizer runtime of clang, `libclang-rt-dev` on Ubuntu).
    - `make syntax3` and `make syntax3-tests` compile-check the GTK-using files against GTK3 without building.
 
 ## Supported Features
