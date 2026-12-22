@@ -77,10 +77,44 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     BOOL _pressForwarded; /* the press which is going on was given to the table (see -mouseDown:) */
     BOOL _drawn;          /* a label with several runs: the peer is a plain view which draws _drawnText */
     BOOL _labelWraps;     /* a wrapping label (wrappingLabelWithString:) */
+    BOOL _themeObserved;  /* the widget's text colour is set again when the theme changes */
     NSAttributedString *_drawnText;
 }
 
 - (BOOL)_onEmphasizedBackground { return _onEmphasizedBackground; }
+
+- (NSColor *)_explicitTextColor {
+    NSColor *color = self.textColor;
+    return color == NSColor.labelColor || color == NSColor.controlTextColor || color == NSColor.textColor ? nil : color;
+}
+
+/* The colour of the text which the toolkit's widget shows: none (the theme's) for the default colours and, on an
+   emphasized row, for the label colours, which the row's style gives the selection's text colour; any other colour as
+   it is */
+- (NSColor *)_peerTextColor {
+    NSColor *color = [self _explicitTextColor];
+    if (_onEmphasizedBackground && (color == NSColor.secondaryLabelColor || color == NSColor.tertiaryLabelColor ||
+                                    color == NSColor.quaternaryLabelColor)) {
+        return nil;
+    }
+    return color;
+}
+
+- (void)_applyTextColor {
+    if (!_peer || _drawn) return;
+    NSColor *color = [self _peerTextColor];
+    _crb_field_set_text_color(_peer, color);
+    /* the semantic colours change with the theme, the widget holds what they were */
+    if (color && !_themeObserved) {
+        _themeObserved = YES;
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(_textColorThemeChanged)
+                                                     name:@"NSSystemColorsDidChangeNotification" object:nil];
+    }
+}
+
+- (void)_textColorThemeChanged {
+    [self _applyTextColor];
+}
 
 /* A label whose text does not fit ends with an ellipsis when it truncates at the tail */
 - (void)setLineBreakMode:(NSUInteger)mode {
@@ -96,6 +130,7 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     if (on == _onEmphasizedBackground) return;
     _onEmphasizedBackground = on;
     if (_peer && !_drawn) _crb_field_set_on_emphasized(_peer, on); /* (a field of a cell too, which is an entry) */
+    if ([self _explicitTextColor]) [self _applyTextColor];
     [self setNeedsDisplay:YES];
 }
 
@@ -143,6 +178,7 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
         [self _setDefaultHugging];
         _editable = NO;
         _selectable = NO;
+        _textColor = NSColor.labelColor; /* AppKit's for a label */
         if (_peer && stringValue) {
             _crb_field_set_text(_peer, YES, stringValue);
         }
@@ -163,6 +199,7 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
         _bezeled = YES; /* AppKit's default for a text field */
         _drawsBackground = YES; /* AppKit's default for a text field */
         _usesSingleLineMode = YES;
+        _textColor = NSColor.controlTextColor; /* AppKit's for a field */
         [self _setDefaultHugging];
     }
     return self;
@@ -464,6 +501,7 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
 }
 
 - (void)dealloc {
+    if (_themeObserved) [[NSNotificationCenter defaultCenter] removeObserver:self];
     if (_peer && !_drawn) {
         _crb_field_release(_peer, (__bridge void *)self);
     }
@@ -531,6 +569,7 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     _crb_field_set_alignment(_peer, YES, self.alignment);
     if (!self.enabled) _crb_control_set_enabled(_peer, NO);
     if (_onEmphasizedBackground) _crb_field_set_on_emphasized(_peer, YES);
+    [self _applyTextColor];
     [self _applyFont];
     [self _invalidateAutoLayout];
     [self setNeedsDisplay:YES];
@@ -892,9 +931,10 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
 - (void)setSelectable:(BOOL)selectable { _selectable = selectable; [self _updateEntryLook]; }
 - (void)setDrawsBackground:(BOOL)drawsBackground { _drawsBackground = drawsBackground; [self _updateEntryLook]; }
 
-/* (the Win32 backend reads it when it paints; the GTK ones do not show it yet) */
+/* (the Win32 backend reads it when it paints, the GTK ones give the widget the colour) */
 - (void)setTextColor:(NSColor *)textColor {
     _textColor = textColor;
+    [self _applyTextColor];
     [self setNeedsDisplay:YES];
 }
 

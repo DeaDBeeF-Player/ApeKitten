@@ -111,6 +111,9 @@ typedef NS_ENUM(int, CRTableDrop) {
 @interface NSTextField (CRRowStyle)
 - (BOOL)_onEmphasizedBackground;
 - (void)_setOnEmphasizedBackground:(BOOL)on;
+/* The text colour, nil where it is the default one (a label's or a control's text colour), which the toolkit shows in
+   its own colour for text */
+- (NSColor *)_explicitTextColor;
 @end
 
 @interface NSTableRowView () {

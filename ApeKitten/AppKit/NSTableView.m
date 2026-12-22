@@ -116,6 +116,19 @@ static void _cr_tell_background_style(NSView *view, NSBackgroundStyle style) {
     for (NSView *subview in [view.subviews copy]) _cr_tell_background_style(subview, style);
 }
 
+/* As measured on macOS: a view which goes into a row with a style (the row itself, a cell, any view in a cell) hears it
+   at once; a row with the normal style tells nothing */
+void _CRTableRowTellAddedView(NSView *superview, NSView *view) {
+    static Class rowClass;
+    if (!rowClass) rowClass = [NSTableRowView class];
+    for (NSView *v = superview; v; v = v->_superview) {
+        if (![v isKindOfClass:rowClass]) continue;
+        NSBackgroundStyle style = ((NSTableRowView *)v).interiorBackgroundStyle;
+        if (style != NSBackgroundStyleNormal) _cr_tell_background_style(view, style);
+        return;
+    }
+}
+
 /* A row: it places its cell views at their frames (which the table sets), and tells them the background style */
 @implementation NSTableRowView
 

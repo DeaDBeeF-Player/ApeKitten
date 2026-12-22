@@ -125,6 +125,10 @@ extern void _CRViewShownDidChangeLater(_CRAppearanceChange *change);
    first */
 extern void _CRViewDropFocus(NSWindow *window, NSView *view);
 
+/* A view went into `superview`: inside a row of a table whose background has a style (a selected row), the view and the
+   views in it hear the style, as in AppKit (NSTableView.m) */
+extern void _CRTableRowTellAddedView(NSView *superview, NSView *view);
+
 /* Whether a click or Tab gives the view the focus by itself */
 extern BOOL _CRViewAcceptsFocusByItself(NSView *view);
 /* Whether Tab stops at a plain view: its class says it accepts the first responder (an NSView does not unless a

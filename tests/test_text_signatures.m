@@ -331,8 +331,33 @@ static void test_every_stub_marker_is_listed_in_stubs_md(void) {
     ASSERT_TRUE(named >= 3);
 }
 
+/* A text field has a text colour from the start (macOS 27): a label NSColor.labelColor, a field, its subclasses and a
+   text field cell NSColor.controlTextColor; nil stays nil when the program sets it. The cell which a label makes when
+   asked for keeps the label's colour. */
+static void test_text_colour_defaults(void) {
+    ASSERT_TRUE([NSTextField labelWithString:@"a"].textColor == NSColor.labelColor);
+    ASSERT_TRUE([NSTextField wrappingLabelWithString:@"a"].textColor == NSColor.labelColor);
+    ASSERT_TRUE([NSTextField textFieldWithString:@"a"].textColor == NSColor.controlTextColor);
+    ASSERT_TRUE([[NSTextField alloc] initWithFrame:NSZeroRect].textColor == NSColor.controlTextColor);
+    ASSERT_TRUE([[NSSecureTextField alloc] initWithFrame:NSZeroRect].textColor == NSColor.controlTextColor);
+    ASSERT_TRUE([[NSSearchField alloc] initWithFrame:NSZeroRect].textColor == NSColor.controlTextColor);
+    ASSERT_TRUE([[NSTextFieldCell alloc] initTextCell:@"a"].textColor == NSColor.controlTextColor);
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSZeroRect];
+    field.textColor = nil;
+    ASSERT_TRUE(field.textColor == nil);
+    NSTextFieldCell *cell = [[NSTextFieldCell alloc] initTextCell:@"a"];
+    cell.textColor = nil;
+    ASSERT_TRUE(cell.textColor == nil);
+    NSTextField *label = [NSTextField labelWithString:@"a"];
+    NSColor *red = [NSColor redColor];
+    label.textColor = red;
+    (void)label.cell;
+    ASSERT_TRUE(label.textColor == red && [label.cell textColor] == red);
+}
+
 void run_text_signatures_tests(void) {
     start_app();
+    RUN_TEST(test_text_colour_defaults);
     RUN_TEST(test_text_view_is_a_text_is_a_view);
     RUN_TEST(test_text_forwards_to_the_text_view);
     RUN_TEST(test_a_text_which_is_not_a_text_view_keeps_what_it_is_given);

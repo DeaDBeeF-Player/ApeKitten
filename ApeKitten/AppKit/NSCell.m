@@ -218,6 +218,7 @@
     NSColor *_backgroundColor;
     BOOL _drawsBackground;
     NSColor *_textColor;
+    BOOL _textColorSet; /* (until it is set, the cell's colour is AppKit's default, controlTextColor) */
     NSString *_placeholderString;
 }
 
@@ -264,12 +265,18 @@
 
 - (NSColor *)textColor {
     NSTextField *field = [self _field];
-    return field ? field.textColor : _textColor;
+    if (field) return field.textColor;
+    return _textColorSet ? _textColor : NSColor.controlTextColor;
 }
 
 - (void)setTextColor:(NSColor *)textColor {
     NSTextField *field = [self _field];
-    if (field) field.textColor = textColor; else _textColor = textColor;
+    if (field) {
+        field.textColor = textColor;
+    } else {
+        _textColor = textColor;
+        _textColorSet = YES;
+    }
 }
 
 - (NSString *)placeholderString {
@@ -284,12 +291,13 @@
 
 - (void)_attachToControl:(NSControl *)control {
     NSColor *background = _backgroundColor, *color = _textColor;
+    BOOL colorSet = _textColorSet;
     NSString *placeholder = _placeholderString;
     [super _attachToControl:control];
     if (![control isKindOfClass:[NSTextField class]]) return;
     NSTextField *field = (NSTextField *)control;
     if (background) field.backgroundColor = background;
-    if (color) field.textColor = color;
+    if (colorSet) field.textColor = color; /* (a cell whose colour was never set leaves the field's) */
     if (placeholder) field.placeholderString = placeholder;
 }
 

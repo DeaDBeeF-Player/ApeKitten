@@ -415,8 +415,56 @@ static void test_initial_first_responder(void) {
     [window close];
 }
 
+/* A view which goes into a cell of a selected row later hears the row's background style when it is added, also deep
+   in a plain view and when it goes into the row view itself; it keeps the style when it leaves (measured on macOS 27) */
+static void test_views_added_later_hear_the_row_style(void) {
+    LayoutOwner *owner = [[LayoutOwner alloc] init];
+    owner->rows = 3;
+    owner->make = ^NSView *(NSTableColumn *column, NSInteger row) {
+        NSTableCellView *cell = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, 100, 17)];
+        NSTextField *text = [NSTextField labelWithString:@"x"];
+        [cell addSubview:text];
+        cell.textField = text;
+        return cell;
+    };
+    NSTableView *table = table_of(owner, @[ @200 ]);
+    NSWindow *window = show_table(table, 300, YES);
+    [table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+    pump();
+    NSTableRowView *row = [table rowViewAtRow:0 makeIfNecessary:NO];
+    NSTableCellView *cell = [table viewAtColumn:0 row:0 makeIfNecessary:NO];
+    ASSERT_TRUE(row != nil && cell != nil);
+    row.emphasized = YES;
+    ASSERT_EQ(row.interiorBackgroundStyle, NSBackgroundStyleEmphasized);
+    ASSERT_EQ(cell.backgroundStyle, NSBackgroundStyleEmphasized);
+
+    NSTextField *late = [NSTextField labelWithString:@"late"];
+    ASSERT_EQ(late.cell.backgroundStyle, NSBackgroundStyleNormal);
+    [cell addSubview:late];
+    ASSERT_EQ(late.cell.backgroundStyle, NSBackgroundStyleEmphasized);
+    NSView *box = [[NSView alloc] initWithFrame:NSZeroRect];
+    NSTextField *deep = [NSTextField labelWithString:@"deep"];
+    [box addSubview:deep];
+    [cell addSubview:box];
+    ASSERT_EQ(deep.cell.backgroundStyle, NSBackgroundStyleEmphasized);
+    NSTextField *inRow = [NSTextField labelWithString:@"row"];
+    [row addSubview:inRow];
+    ASSERT_EQ(inRow.cell.backgroundStyle, NSBackgroundStyleEmphasized);
+    [late removeFromSuperview];
+    ASSERT_EQ(late.cell.backgroundStyle, NSBackgroundStyleEmphasized);
+
+    /* a row which is not selected leaves the style of a view which goes into it as it is */
+    NSTableCellView *other = [table viewAtColumn:0 row:1 makeIfNecessary:NO];
+    NSTextField *plainLate = [NSTextField labelWithString:@"plain"];
+    plainLate.cell.backgroundStyle = NSBackgroundStyleEmphasized;
+    [other addSubview:plainLate];
+    ASSERT_EQ(plainLate.cell.backgroundStyle, NSBackgroundStyleEmphasized);
+    [window close];
+}
+
 void run_table_layout_tests(void) {
     RUN_TEST(test_table_defaults);
+    RUN_TEST(test_views_added_later_hear_the_row_style);
     RUN_TEST(test_cell_view_places_nothing);
     RUN_TEST(test_cell_view_autoresizing_masks);
     RUN_TEST(test_cell_view_constraints);

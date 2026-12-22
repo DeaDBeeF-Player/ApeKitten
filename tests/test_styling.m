@@ -305,6 +305,83 @@ static void test_app_appearance_switches_dark_and_light(void) {
     [win close];
 }
 
+/* The colour GTK draws the text of the widget in (of an entry, its text) */
+static void widget_text_rgba(GtkWidget *w, double rgba[4]) {
+    if (GTK_IS_EDITABLE(w)) w = _cr_gtk_editable_text_widget(w);
+    GdkRGBA c = { 0, 0, 0, 0 };
+#if CR_GTK == 4
+    gtk_widget_get_color(w, &c);
+#else
+    GtkStyleContext *sc = gtk_widget_get_style_context(w);
+    gtk_style_context_get_color(sc, gtk_style_context_get_state(sc), &c);
+#endif
+    rgba[0] = c.red, rgba[1] = c.green, rgba[2] = c.blue, rgba[3] = c.alpha;
+}
+
+/* The text colour of a label and of a field is the colour of the text of its widget; the default colours leave the
+   theme's; a disabled one is faded; a semantic colour follows the appearance */
+static void test_text_colour_of_labels_and_fields(void) {
+    [NSApplication sharedApplication];
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 120)];
+    NSTextField *label = [NSTextField labelWithString:@"label"];
+    NSTextField *field = [NSTextField textFieldWithString:@"field"];
+    NSTextField *plain = [NSTextField labelWithString:@"plain"];
+    NSTextField *grey = [NSTextField labelWithString:@"secondary"];
+    label.frame = NSMakeRect(10, 90, 100, 20);
+    field.frame = NSMakeRect(10, 60, 100, 24);
+    plain.frame = NSMakeRect(10, 30, 100, 20);
+    grey.frame = NSMakeRect(150, 30, 100, 20);
+    for (NSView *v in @[ label, field, plain, grey ]) [content addSubview:v];
+    NSWindow *win = show_window(content, 300, 120);
+    double before[4], theme[4], rgba[4];
+    widget_text_rgba([label _gtkWidget], before);
+    label.textColor = [NSColor colorWithSRGBRed:1 green:0 blue:0 alpha:1];
+    field.textColor = [NSColor colorWithSRGBRed:0 green:0 blue:1 alpha:1];
+    pump(20);
+    widget_text_rgba([label _gtkWidget], rgba);
+    ASSERT_DOUBLE_EQ(rgba[0], 1, 0.01);
+    ASSERT_DOUBLE_EQ(rgba[1], 0, 0.01);
+    ASSERT_DOUBLE_EQ(rgba[2], 0, 0.01);
+    widget_text_rgba([field _gtkWidget], rgba);
+    ASSERT_DOUBLE_EQ(rgba[0], 0, 0.01);
+    ASSERT_DOUBLE_EQ(rgba[2], 1, 0.01);
+    /* disabled: faded */
+    label.enabled = NO;
+    pump(20);
+    widget_text_rgba([label _gtkWidget], rgba);
+    ASSERT_DOUBLE_EQ(rgba[0], 1, 0.01);
+    ASSERT_DOUBLE_EQ(rgba[3], 0.5, 0.01);
+    label.enabled = YES;
+    /* the default colour again: the theme's, as before */
+    label.textColor = NSColor.labelColor;
+    pump(20);
+    widget_text_rgba([label _gtkWidget], rgba);
+    widget_text_rgba([plain _gtkWidget], theme);
+    for (int i = 0; i < 4; i++) {
+        ASSERT_DOUBLE_EQ(rgba[i], before[i], 0.01);
+        ASSERT_DOUBLE_EQ(theme[i], before[i], 0.01);
+    }
+    /* a semantic colour: its value, in the light and then the dark appearance */
+    grey.textColor = NSColor.secondaryLabelColor;
+    pump(20);
+    CGFloat r, g, b, a;
+    [NSColor.secondaryLabelColor getRed:&r green:&g blue:&b alpha:&a];
+    widget_text_rgba([grey _gtkWidget], rgba);
+    ASSERT_DOUBLE_EQ(rgba[0], r, 0.01);
+    ASSERT_DOUBLE_EQ(rgba[1], g, 0.01);
+    ASSERT_DOUBLE_EQ(rgba[2], b, 0.01);
+    double light = 0.299 * rgba[0] + 0.587 * rgba[1] + 0.114 * rgba[2];
+    NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    pump_until(^BOOL { return luminance(NSColor.windowBackgroundColor) < 0.5; });
+    pump(150); /* (the theme is applied a moment after GTK loaded it) */
+    widget_text_rgba([grey _gtkWidget], rgba);
+    double dark = 0.299 * rgba[0] + 0.587 * rgba[1] + 0.114 * rgba[2];
+    NSApp.appearance = nil;
+    pump_until(^BOOL { return luminance(NSColor.windowBackgroundColor) > 0.5; });
+    ASSERT_TRUE(light < 0.5 && dark > light);
+    [win close];
+}
+
 /* a window made while the dark appearance is on has the class from the start */
 static void test_window_made_in_dark_appearance_has_the_dark_class(void) {
     [NSApplication sharedApplication];
@@ -420,4 +497,5 @@ void run_styling_tests(void) {
     RUN_TEST(test_appearance_names);
     RUN_TEST(test_app_appearance_switches_dark_and_light);
     RUN_TEST(test_window_made_in_dark_appearance_has_the_dark_class);
+    RUN_TEST(test_text_colour_of_labels_and_fields);
 }

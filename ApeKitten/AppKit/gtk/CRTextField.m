@@ -360,6 +360,79 @@ void _crb_field_set_on_emphasized(CRViewPeer peer, BOOL on) {
     }
 }
 
+/* The colour as a CSS colour, its alpha times `fade` */
+static char *_cr_css_color(NSColor *color, double fade) {
+    CGFloat r = 0, g = 0, b = 0, a = 1;
+    [color getRed:&r green:&g blue:&b alpha:&a];
+    return g_strdup_printf("rgba(%d,%d,%d,%.3f)", (int)(r * 255 + 0.5), (int)(g * 255 + 0.5), (int)(b * 255 + 0.5),
+                           (double)a * fade);
+}
+
+/* The declarations of the colour: as it is, and faded like the theme's text when the widget is disabled */
+static char *_cr_color_rules(const char *selector, const char *disabledSelector, NSColor *color) {
+    char *value = _cr_css_color(color, 1.0), *faded = _cr_css_color(color, 0.5);
+    char *css = g_strdup_printf("%s { color: %s; } %s { color: %s; }", selector, value, disabledSelector, faded);
+    g_free(value);
+    g_free(faded);
+    return css;
+}
+
+#if CR_GTK == 3
+/* A style provider of the widget alone, above the application's style sheet (which gives a label on an emphasized row
+   the selection's colour: the field passes no colour there, see -[NSTextField _peerTextColor]) */
+void _crb_field_set_text_color(CRViewPeer peer, NSColor *color) {
+    if (!peer) return;
+    GtkStyleContext *sc = gtk_widget_get_style_context(peer);
+    GtkCssProvider *old = (GtkCssProvider *)g_object_get_data(G_OBJECT(peer), "cr-color-provider");
+    if (!old && !color) return;
+    if (old) {
+        gtk_style_context_remove_provider(sc, GTK_STYLE_PROVIDER(old));
+        g_object_set_data(G_OBJECT(peer), "cr-color-provider", NULL); /* releases the provider */
+    }
+    if (!color) return;
+    char *css = _cr_color_rules("label, entry", "label:disabled, entry:disabled", color);
+    GtkCssProvider *provider = gtk_css_provider_new();
+    _cr_gtk_css_load(provider, css);
+    g_free(css);
+    gtk_style_context_add_provider(sc, GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+    g_object_set_data_full(G_OBJECT(peer), "cr-color-provider", provider, g_object_unref);
+}
+#else
+/* GTK 4 deprecates the style providers of a single widget: each distinct colour is a rule of an application-wide style
+   sheet, chosen by a style class of its own which the widget carries (the text node of an entry too) */
+void _crb_field_set_text_color(CRViewPeer peer, NSColor *color) {
+    static GHashTable *classes; /* CSS colour -> class name, kept for the life of the program like the rules */
+    if (!peer) return;
+    const char *old = g_object_get_data(G_OBJECT(peer), "cr-color-class");
+    if (old) {
+        gtk_widget_remove_css_class(peer, old);
+        g_object_set_data(G_OBJECT(peer), "cr-color-class", NULL);
+    }
+    if (!color) return;
+    if (!classes) classes = g_hash_table_new(g_str_hash, g_str_equal);
+    char *value = _cr_css_color(color, 1.0);
+    char *name = g_hash_table_lookup(classes, value);
+    if (name) {
+        g_free(value);
+    } else {
+        name = g_strdup_printf("cr-color-%u", g_hash_table_size(classes));
+        char *selector = g_strdup_printf(".%s, .%s > text", name, name);
+        char *disabled = g_strdup_printf(".%s:disabled, .%s:disabled > text", name, name);
+        char *css = _cr_color_rules(selector, disabled, color);
+        g_free(selector);
+        g_free(disabled);
+        GtkCssProvider *provider = gtk_css_provider_new();
+        _cr_gtk_css_load(provider, css);
+        g_free(css);
+        _cr_gtk_css_install_screen(provider, GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+        g_object_unref(provider); /* the display holds it */
+        g_hash_table_insert(classes, value, name);
+    }
+    gtk_widget_add_css_class(peer, name);
+    g_object_set_data(G_OBJECT(peer), "cr-color-class", name);
+}
+#endif
+
 void _crb_field_clear_selection(CRViewPeer peer) {
     if (!peer || !GTK_IS_EDITABLE(peer)) return;
     int position = gtk_editable_get_position(GTK_EDITABLE(peer));

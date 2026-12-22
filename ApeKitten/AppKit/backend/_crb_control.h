@@ -124,6 +124,10 @@ extern void _crb_field_set_look(CRViewPeer peer, BOOL plain, BOOL inert, BOOL id
    asks the field when it paints (Windows) has nothing to do here. */
 extern void _crb_field_set_on_emphasized(CRViewPeer peer, BOOL on);
 
+/* The colour of the text of a label or an entry (nil: the theme's). Called again when the theme changes. The backend
+   which asks the field when it paints (Windows) has nothing to do here. */
+extern void _crb_field_set_text_color(CRViewPeer peer, NSColor *_Nullable color);
+
 /* The text of the entry has no selection (the caret stays): a cell which is not edited any more shows no selected text */
 extern void _crb_field_clear_selection(CRViewPeer peer);
 

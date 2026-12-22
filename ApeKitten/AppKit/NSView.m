@@ -260,6 +260,7 @@ static void _cr_tell_will_move_to_window(NSView *view, NSWindow *newWindow) {
         _crb_view_add_child(_peer, child);
     }
     [self _invalidateAutoLayout];
+    _CRTableRowTellAddedView(self, view);
     [self didAddSubview:view];
 }
 

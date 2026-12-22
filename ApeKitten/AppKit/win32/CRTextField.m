@@ -126,7 +126,7 @@ static CGFloat _cr_label_strength(NSColor *color) {
 
 BOOL _cr_win32_text_color(_CRWin32Control *peer, BOOL emphasized, CGFloat rgba[4]) {
     NSView *field = _cr_win32_view_nsview(peer);
-    NSColor *color = [field isKindOfClass:[NSTextField class]] ? ((NSTextField *)field).textColor : nil;
+    NSColor *color = [field isKindOfClass:[NSTextField class]] ? [(NSTextField *)field _explicitTextColor] : nil;
     if ([field isKindOfClass:[NSTextField class]] && [(NSTextField *)field _onEmphasizedBackground]) emphasized = YES;
     CGFloat strength = emphasized ? _cr_label_strength(color) : 0;
     if (strength > 0) {
@@ -145,7 +145,7 @@ BOOL _cr_win32_text_color(_CRWin32Control *peer, BOOL emphasized, CGFloat rgba[4
    (white) never applies to it: it would be white on white once the selection inside the edit is collapsed (N231). */
 BOOL _cr_win32_edit_text_color(_CRWin32Control *peer, CGFloat rgba[4]) {
     NSView *field = _cr_win32_view_nsview(peer);
-    NSColor *color = [field isKindOfClass:[NSTextField class]] ? ((NSTextField *)field).textColor : nil;
+    NSColor *color = [field isKindOfClass:[NSTextField class]] ? [(NSTextField *)field _explicitTextColor] : nil;
     if (!color) return NO;
     [color getRed:&rgba[0] green:&rgba[1] blue:&rgba[2] alpha:&rgba[3]];
     return YES;
@@ -972,6 +972,12 @@ void _crb_field_set_on_emphasized(CRViewPeer peer, BOOL on) {
     /* (the paint reads the field's state: -[NSTextField _onEmphasizedBackground]) */
     (void)peer;
     (void)on;
+}
+
+void _crb_field_set_text_color(CRViewPeer peer, NSColor *color) {
+    /* (the paint reads the field's colour: -[NSTextField _explicitTextColor], _cr_win32_text_color) */
+    (void)peer;
+    (void)color;
 }
 
 void _crb_field_clear_selection(CRViewPeer peer) {
