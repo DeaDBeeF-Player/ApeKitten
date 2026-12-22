@@ -82,8 +82,9 @@ Test targets:
   Makefile passes its path as `CR_TEST_EXPECTED_FAILURES`), relative to the directory `make` runs in; GTK4 has no list.
 - `make test-core`: runs only the backend independent suites (`runtime`, `arc`, `dispatch`, `foundation`,
   `metal`; `Summary: 31/31 tests passed`). `make GTK=4 test-core` works on GTK4, too (same five suites).
-- The test program takes `--suite=NAME[,NAME...]` (`runtime`, `arc`, `dispatch`, `foundation`, `appkit`, `metal`, or
-  `core` for the five backend independent ones); without it every suite built into the program runs. `--only=X[,Y...]`
+- The test program takes `--suite=NAME[,NAME...]` (`runtime`, `arc`, `dispatch`, `foundation`, `appkit`, `metal` and
+  the others of `g_suites` in `tests/test_main.m`, or `core` for the backend independent ones; an unknown option or a
+  list which matches no suite prints all names); without it every suite built into the program runs. `--only=X[,Y...]`
   runs only the tests whose name contains one of the substrings (with `--suite=`: those tests of those suites). A run
   limited this way says "scoped" in its summary line, and does not check for stale entries of the expectation list.
 

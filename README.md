@@ -4,7 +4,7 @@
 
 Compile and run macOS Objective-C (ARC + Foundation + AppKit) applications natively on Linux and Windows using a minimal custom Objective-C 2.0 runtime, `swift-corelibs-libdispatch`, and a Foundation/AppKit layer (`ApeKitten/`) with three backends built from the same sources:
 
-- **GTK3** (3.24 or newer, default, `make`) and **GTK4** (`make GTK=4`) on Linux, drawing with Cairo and Pango. GTK3 is the primary Linux backend; GTK4 stays supported and tested.
+- **GTK3** (3.24 or newer, default, `make`) and **GTK4** (4.12 or newer, `make GTK=4`) on Linux, drawing with Cairo and Pango. GTK3 is the primary Linux backend; GTK4 stays supported and tested.
 - **Win32** (no GTK) on Windows, drawing with GDI+ and using the system controls, cross-compiled with llvm-mingw; the runtime, Foundation and AppKit are one DLL, `libapekitten.dll`. It runs the sample apps and a large real-world application (the DeaDBeeF music player's `cocoaui` plugin), is tested under Wine, and has been tried by hand on Windows 11 (including 200% display scaling). [docs/WINDOWS.md](docs/WINDOWS.md) says how to build it and what works.
 
 > **Note:** This project was written by the Sonnet 5.5 and Gemini 4 Neon coding agents. There is no guarantee that it will work with any projects other than the ones it has been tested with.
@@ -25,7 +25,7 @@ No C++ runtime is needed: the few C++ files use no standard library. See [docs/W
 
 ## Quick Start (Ubuntu)
 
-1. **Install dependencies.** To build: `clang`, `make`, `pkg-config`, `libgtk-3-dev` (GTK 3.24 or newer, for the default GTK3 build), `libgtk-4-dev` (only for the GTK4 build), `zlib1g-dev` (Flate streams of PDF images), `libcurl4-openssl-dev`, `libblocksruntime-dev` and `swift-corelibs-libdispatch` (built from source into `/usr/local` by the script). To run the tests: `xvfb` and `gsettings-desktop-schemas` (the desktop's dark preference and accent colour, which GTK 3 programs follow only where these schemas are installed), plus `openbox`, `wmctrl`, `xdotool` and `x11-utils` for the tests under a window manager (`make test-wm`, `make test-hidpi`). `poppler-utils` (`pdftocairo`) is not needed to build or to run the tests: one PDF test compares with its output when it is installed and is skipped otherwise.
+1. **Install dependencies.** To build: `clang`, `make`, `pkg-config`, `libgtk-3-dev` (GTK 3.24 or newer, for the default GTK3 build), `libgtk-4-dev` (GTK 4.12 or newer, only for the GTK4 build), `zlib1g-dev` (Flate streams of PDF images), `libcurl4-openssl-dev`, `libblocksruntime-dev` and `swift-corelibs-libdispatch` (built from source into `/usr/local` by the script). To run the tests: `xvfb` and `gsettings-desktop-schemas` (the desktop's dark preference and accent colour, which GTK 3 programs follow only where these schemas are installed), plus `openbox`, `wmctrl`, `xdotool` and `x11-utils` for the tests under a window manager (`make test-wm`, `make test-hidpi`). `poppler-utils` (`pdftocairo`) is not needed to build or to run the tests: one PDF test compares with its output when it is installed and is skipped otherwise.
 
    ```sh
    ./scripts/bootstrap-ubuntu.sh
@@ -128,7 +128,7 @@ and [docs/WINDOWS.md](docs/WINDOWS.md).
 
 ### GTK3 differences
 
-GTK3 (3.24 or newer) is the baseline and the default backend. GTK4 is the other backend: the same AppKit API, built from the same sources, still supported and tested (`make GTK=4`). How the two differ:
+GTK3 (3.24 or newer) is the baseline and the default backend. GTK4 (4.12 or newer) is the other backend: the same AppKit API, built from the same sources, still supported and tested (`make GTK=4`). How the two differ:
 
 - GTK3: the menu bar uses `GtkMenuBar`, context menus use `GtkMenu` (no popover arrow); `NSPopover` stays a `GtkPopover` (with an arrow). File dialogs use `GtkFileChooserNative`, popup buttons a `GtkComboBoxText`. GTK4: `GtkPopoverMenuBar`/`GtkPopoverMenu`, `GtkFileDialog`, `GtkColorDialog`.
 - GTK3: views clip to their bounds.

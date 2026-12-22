@@ -321,6 +321,13 @@ static const TestSuite g_suites[] = {
 };
 #define SUITE_COUNT (sizeof(g_suites) / sizeof(g_suites[0]))
 
+/* The names --suite= takes: every suite of this build, and "core" */
+static void print_suite_names(FILE *out) {
+    fprintf(out, "suites: core");
+    for (size_t i = 0; i < SUITE_COUNT; i++) fprintf(out, " %s", g_suites[i].name);
+    fprintf(out, "\n");
+}
+
 /* Is suite `s` selected by the list "a,b,core"? A NULL list selects every suite. */
 static int suite_selected(const TestSuite *s, const char *list) {
     if (!list) {
@@ -400,7 +407,7 @@ int main(int argc, const char *argv[]) {
     }
 #endif
 
-    /* --suite=a,b (names: runtime arc dispatch foundation appkit metal; "core" = the backend independent ones) */
+    /* --suite=a,b (the names of g_suites; "core" = the backend independent ones) */
     const char *suites = NULL;
     for (int i = 1; i < argc; i++) {
         if (strncmp(argv[i], "--suite=", 8) == 0) {
@@ -408,7 +415,8 @@ int main(int argc, const char *argv[]) {
         } else if (strncmp(argv[i], "--only=", 7) == 0) {
             g_tests_only = argv[i] + 7;
         } else {
-            fprintf(stderr, "usage: %s [--only=substring,...] [--suite=core|runtime,arc,dispatch,foundation,appkit,image,menus,edit,dealloc,sigterm,tableheader,apigaps,pdf,utf,pdfcg,pdfstroke,nsimagepdf,metal]\n", argv[0]);
+            fprintf(stderr, "usage: %s [--suite=name,...] [--only=substring,...]\n", argv[0]);
+            print_suite_names(stderr);
             return 2;
         }
     }
@@ -418,6 +426,7 @@ int main(int argc, const char *argv[]) {
     }
     if (selected == 0) {
         fprintf(stderr, "no test suite matches '%s' in this build\n", suites);
+        print_suite_names(stderr);
         return 2;
     }
     atexit(fail_if_ended_early);
