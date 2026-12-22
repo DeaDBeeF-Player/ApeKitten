@@ -187,6 +187,7 @@ extern void run_text_smoothing_tests(void);
 extern void run_text_runs_tests(void);
 extern void run_textlayout_tests(void);
 extern void run_labelruns_tests(void);
+extern void run_truncation_tests(void);
 extern void run_fonttraits_tests(void);
 extern void run_textutf16_tests(void);
 extern void run_pasteboard_tests(void);
@@ -297,6 +298,7 @@ static const TestSuite g_suites[] = {
     { "text_runs", 0, run_text_runs_tests },
     { "textlayout", 0, run_textlayout_tests },
     { "labelruns", 0, run_labelruns_tests },
+    { "truncation", 0, run_truncation_tests },
     { "fonttraits", 0, run_fonttraits_tests },
     { "textutf16", 0, run_textutf16_tests },
     { "pasteboard", 0, run_pasteboard_tests },

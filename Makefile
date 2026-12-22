@@ -296,6 +296,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_text_runs.o \
 	$(BUILD_DIR)/test_text_layout.o \
 	$(BUILD_DIR)/test_label_runs.o \
+	$(BUILD_DIR)/test_truncation.o \
 	$(BUILD_DIR)/test_font_traits.o \
 	$(BUILD_DIR)/test_text_utf16.o \
 	$(BUILD_DIR)/test_pasteboard.o \
@@ -903,6 +904,9 @@ $(BUILD_DIR)/test_font_traits.o: tests/test_font_traits.m tests/test_harness.h t
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_label_runs.o: tests/test_label_runs.m tests/test_harness.h tests/gtk_test_helpers.h tests/render_view.h ApeKitten/AppKit/_CRTextLayout.h ApeKitten/AppKit/_CRViewLayout.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_truncation.o: tests/test_truncation.m tests/test_harness.h tests/gtk_test_helpers.h tests/render_view.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_text_utf16.o: tests/test_text_utf16.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
