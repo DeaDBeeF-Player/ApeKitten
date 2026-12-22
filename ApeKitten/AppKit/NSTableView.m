@@ -180,6 +180,16 @@ void _CRTableRowTellAddedView(NSView *superview, NSView *view) {
     return cells;
 }
 
+- (void)_removeCell:(NSView *)cell {
+    for (NSUInteger i = 0; i < _cells.count; i++) {
+        if (_cells[i] != cell) continue;
+        [_cells removeObjectAtIndex:i];
+        [_cellColumns removeObjectAtIndex:i];
+        [cell removeFromSuperview];
+        return;
+    }
+}
+
 - (id)viewAtColumn:(NSInteger)column {
     for (NSUInteger i = 0; i < _cells.count; i++) {
         if (_cellColumns[i].integerValue == column) return _cells[i];
@@ -756,20 +766,13 @@ void _CRTableRowTellAddedView(NSView *superview, NSView *view) {
     if (changed && pendingSel == nil && oldSel.count != wanted.count) [self _postSelectionChanged];
 }
 
+/* As AppKit: only the cells of these columns of these rows are made again (asked of the delegate, with the values the
+   data source has now); the other cells and the row views stay */
 - (void)reloadDataForRowIndexes:(NSIndexSet *)rowIndexes columnIndexes:(NSIndexSet *)columnIndexes {
-    (void)columnIndexes;
     [self _flushReload];
-    if (!_loaded) return;
-    /* the rows which show are made again with the values the data source has now */
-    BOOL any = NO;
-    for (_CRLiveRow *live in _live) {
-        if ([rowIndexes containsIndex:(NSUInteger)live->row]) { any = YES; break; }
-    }
-    if (any) {
-        _rowsStale = YES;
-        [self _recycleAllRows];
-        [self _scheduleUpdate];
-    }
+    if (!_loaded || rowIndexes.count == 0 || columnIndexes.count == 0) return;
+    if (_rowsStale || _updateScheduled) [self _updateRows];
+    [self _remakeCellsOfRows:rowIndexes columns:columnIndexes];
 }
 
 - (void)beginUpdates {
@@ -786,72 +789,65 @@ void _CRTableRowTellAddedView(NSView *superview, NSView *view) {
     [self _updateRows];
 }
 
-/* The rows came or went (the caller has moved the selection with them): the data source has the new count */
-- (void)_rowsChanged {
-    [self _flushReload];
-    if (!_loaded) return;
+/* The rows came, went or moved (map: the new row of an old one, -1 for one which went): the selection moves with
+   them, the rows which have views keep them, and the data source has the new count */
+- (void)_rowsChangedWithMap:(NSInteger (^)(NSInteger row))map {
     NSIndexSet *before = [_selected copy];
+    NSMutableIndexSet *moved = [NSMutableIndexSet indexSet];
+    for (NSUInteger i = _selected.firstIndex; i != (NSUInteger)NSNotFound; i = [_selected indexGreaterThanIndex:i]) {
+        NSInteger r = map((NSInteger)i);
+        if (r >= 0) [moved addIndex:(NSUInteger)r];
+    }
     NSInteger count = [_dataSource respondsToSelector:@selector(numberOfRowsInTableView:)]
         ? MAX([_dataSource numberOfRowsInTableView:self], 0) : 0;
     _rowCount = count;
-    [_selected removeIndexesInRange:NSMakeRange((NSUInteger)_rowCount, NSUIntegerMax - (NSUInteger)_rowCount)];
+    [moved removeIndexesInRange:NSMakeRange((NSUInteger)_rowCount, NSUIntegerMax - (NSUInteger)_rowCount)];
+    [_selected removeAllIndexes];
+    [_selected addIndexes:moved];
     _leadRow = -1;
     _anchorRow = -1;
     [self _rebuildListHeights];
-    [self _contentChanged];
+    [self _remapLiveRows:map];
     if (![before isEqualToIndexSet:_selected]) [self _postSelectionChanged];
 }
 
 - (void)insertRowsAtIndexes:(NSIndexSet *)indexes withAnimation:(NSUInteger)animationOptions {
     (void)animationOptions;
     if (indexes.count == 0) return;
-    /* one by one: each shifts the rows after it (the indexes are of the final table) */
     [self _flushReload];
-    NSMutableIndexSet *shifted = [NSMutableIndexSet indexSet];
-    for (NSUInteger i = _selected.firstIndex; i != (NSUInteger)NSNotFound; i = [_selected indexGreaterThanIndex:i]) {
-        NSUInteger at = i;
+    if (!_loaded) return;
+    /* one by one: each shifts the rows after it (the indexes are of the final table) */
+    [self _rowsChangedWithMap:^NSInteger(NSInteger row) {
+        NSInteger at = row;
         for (NSUInteger n = indexes.firstIndex; n != (NSUInteger)NSNotFound; n = [indexes indexGreaterThanIndex:n]) {
-            if (n <= at) at++;
+            if ((NSInteger)n <= at) at++;
         }
-        [shifted addIndex:at];
-    }
-    [_selected removeAllIndexes];
-    [_selected addIndexes:shifted];
-    [self _rowsChanged];
+        return at;
+    }];
 }
 
 - (void)removeRowsAtIndexes:(NSIndexSet *)indexes withAnimation:(NSUInteger)animationOptions {
     (void)animationOptions;
     if (indexes.count == 0) return;
     [self _flushReload];
-    NSMutableIndexSet *kept = [NSMutableIndexSet indexSet];
-    for (NSUInteger i = _selected.firstIndex; i != (NSUInteger)NSNotFound; i = [_selected indexGreaterThanIndex:i]) {
-        if ([indexes containsIndex:i]) continue;
-        NSUInteger below = [indexes countOfIndexesInRange:NSMakeRange(0, i)];
-        [kept addIndex:i - below];
-    }
-    [_selected removeAllIndexes];
-    [_selected addIndexes:kept];
-    [self _rowsChanged];
+    if (!_loaded) return;
+    [self _rowsChangedWithMap:^NSInteger(NSInteger row) {
+        if ([indexes containsIndex:(NSUInteger)row]) return -1;
+        return row - (NSInteger)[indexes countOfIndexesInRange:NSMakeRange(0, (NSUInteger)row)];
+    }];
 }
 
 - (void)moveRowAtIndex:(NSInteger)oldIndex toIndex:(NSInteger)newIndex {
     [self _flushReload];
     if (!_loaded || oldIndex == newIndex) return;
-    /* the selection moves with the row */
-    NSMutableIndexSet *moved = [NSMutableIndexSet indexSet];
-    for (NSUInteger i = _selected.firstIndex; i != (NSUInteger)NSNotFound; i = [_selected indexGreaterThanIndex:i]) {
-        NSInteger r = (NSInteger)i;
-        if (r == oldIndex) r = newIndex;
-        else {
-            if (r > oldIndex) r--;
-            if (r >= newIndex) r++;
-        }
-        [moved addIndex:(NSUInteger)r];
-    }
-    [_selected removeAllIndexes];
-    [_selected addIndexes:moved];
-    [self _rowsChanged];
+    /* the row view and the selection move with the row */
+    [self _rowsChangedWithMap:^NSInteger(NSInteger row) {
+        if (row == oldIndex) return newIndex;
+        NSInteger r = row;
+        if (r > oldIndex) r--;
+        if (r >= newIndex) r++;
+        return r;
+    }];
 }
 
 /* --- Selection (the plain list) --- */

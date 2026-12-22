@@ -127,6 +127,8 @@ typedef NS_ENUM(int, CRTableDrop) {
 - (void)_addCell:(NSView *)cell column:(NSUInteger)column;
 /* Takes every cell out of the row and returns them */
 - (NSArray<NSView *> *)_takeCells;
+/* Takes one cell out of the row */
+- (void)_removeCell:(NSView *)cell;
 @end
 
 /* --- The row model: the plain list is NSTableView's, NSOutlineView overrides these. Offsets are from the top of the
@@ -185,6 +187,10 @@ typedef NS_ENUM(int, CRTableDrop) {
 - (void)_scheduleUpdate;
 - (void)_updateRows;
 - (void)_recycleAllRows;
+/* Rows came, went or moved: the rows with views keep them (map: the new row of an old one, -1 for one which went) */
+- (void)_remapLiveRows:(NSInteger (^)(NSInteger row))map;
+/* The cells of these columns (nil: all) of these rows are made again */
+- (void)_remakeCellsOfRows:(NSIndexSet *)rows columns:(NSIndexSet *)columns;
 - (void)_syncSize;
 - (void)_updateEmphasis;
 - (BOOL)_isEmphasized;

@@ -505,9 +505,73 @@ static void test_row_views_where_the_delegate_gives_none(void) {
     [window close];
 }
 
+/* As AppKit: inserted, removed and moved rows leave the views of the other rows as they are (only new rows ask the
+   delegate), the selection moves with its rows, and a reload of some rows and columns makes only those cells again */
+static void test_row_changes_keep_the_views_of_the_other_rows(void) {
+    LayoutOwner *owner = [[LayoutOwner alloc] init];
+    owner->rows = 6;
+    __block int made = 0;
+    owner->make = ^NSView *(NSTableColumn *column, NSInteger row) {
+        made++;
+        return [[NSTableCellView alloc] initWithFrame:NSZeroRect];
+    };
+    NSTableView *table = table_of(owner, @[ @100, @100 ]);
+    NSWindow *window = show_table(table, 400, YES);
+    NSView *(^cell)(NSInteger, NSInteger) = ^NSView *(NSInteger column, NSInteger row) {
+        return [table viewAtColumn:column row:row makeIfNecessary:NO];
+    };
+    NSMutableArray<NSView *> *before = [NSMutableArray array];
+    for (NSInteger r = 0; r < 6; r++) {
+        ASSERT_TRUE(cell(0, r) != nil);
+        [before addObject:cell(0, r)];
+    }
+    [table selectRowIndexes:[NSIndexSet indexSetWithIndex:3] byExtendingSelection:NO];
+
+    int was = made;
+    owner->rows = 7;
+    [table insertRowsAtIndexes:[NSIndexSet indexSetWithIndex:2] withAnimation:NSTableViewAnimationEffectNone];
+    pump();
+    ASSERT_EQ(made - was, 2); /* the two cells of the new row */
+    ASSERT_TRUE(cell(0, 0) == before[0] && cell(0, 1) == before[1]);
+    ASSERT_TRUE(cell(0, 3) == before[2] && cell(0, 6) == before[5]);
+    ASSERT_TRUE(cell(0, 2) != nil && ![before containsObject:cell(0, 2)]);
+    ASSERT_EQ(table.selectedRow, 4);
+    ASSERT_DOUBLE_EQ([cell(0, 3) convertRect:cell(0, 3).bounds toView:table].origin.y,
+                     [table frameOfCellAtColumn:0 row:3].origin.y, 0.6);
+
+    was = made;
+    owner->rows = 6;
+    [table removeRowsAtIndexes:[NSIndexSet indexSetWithIndex:0] withAnimation:NSTableViewAnimationEffectNone];
+    pump();
+    ASSERT_EQ(made, was);
+    ASSERT_TRUE(cell(0, 0) == before[1] && cell(0, 2) == before[2] && cell(0, 5) == before[5]);
+    ASSERT_TRUE(cell(0, 6) == nil);
+    ASSERT_EQ(table.selectedRow, 3);
+    ASSERT_TRUE(before[0].superview == nil);
+
+    [table moveRowAtIndex:0 toIndex:3];
+    pump();
+    ASSERT_EQ(made, was);
+    ASSERT_TRUE(cell(0, 3) == before[1] && cell(0, 2) == before[3] && cell(0, 0) != before[1]);
+    ASSERT_EQ(table.selectedRow, 2);
+    ASSERT_DOUBLE_EQ([cell(0, 3) convertRect:cell(0, 3).bounds toView:table].origin.y,
+                     [table frameOfCellAtColumn:0 row:3].origin.y, 0.6);
+
+    NSView *keep = cell(1, 1);
+    NSView *old = cell(0, 1);
+    [table reloadDataForRowIndexes:[NSIndexSet indexSetWithIndex:1] columnIndexes:[NSIndexSet indexSetWithIndex:0]];
+    pump();
+    ASSERT_EQ(made - was, 1);
+    ASSERT_TRUE(cell(0, 1) != old && cell(0, 1) != nil);
+    ASSERT_TRUE(cell(1, 1) == keep);
+    ASSERT_TRUE(cell(0, 2) == before[3]);
+    [window close];
+}
+
 void run_table_layout_tests(void) {
     RUN_TEST(test_table_defaults);
     RUN_TEST(test_row_views_where_the_delegate_gives_none);
+    RUN_TEST(test_row_changes_keep_the_views_of_the_other_rows);
     RUN_TEST(test_views_added_later_hear_the_row_style);
     RUN_TEST(test_cell_view_places_nothing);
     RUN_TEST(test_cell_view_autoresizing_masks);

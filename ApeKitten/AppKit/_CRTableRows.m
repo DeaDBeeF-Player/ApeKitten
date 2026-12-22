@@ -478,6 +478,87 @@ static NSString *_cr_cell_value_string(id val) {
     [self _layoutNow];
 }
 
+/* Rows came, went or moved (the row model has the new rows already): as AppKit, the rows which have views keep them,
+   with their cells, at their new places; the views of the rows which went are taken away, and only rows which are new
+   ask the delegate for views. map gives the new row of an old one, -1 for one which went. */
+- (void)_remapLiveRows:(NSInteger (^)(NSInteger row))map {
+    if (_rowsStale || _live.count == 0) {
+        [self _contentChanged];
+        return;
+    }
+    NSInteger count = [self _modelRowCount];
+    NSMutableArray<_CRLiveRow *> *kept = [NSMutableArray array];
+    for (_CRLiveRow *live in _live) {
+        NSInteger row = map(live->row);
+        if (row < 0 || row >= count) {
+            [self _recycleLive:live];
+            continue;
+        }
+        live->row = row;
+        live->view->_row = row;
+        [kept addObject:live];
+    }
+    [kept sortUsingComparator:^NSComparisonResult(_CRLiveRow *a, _CRLiveRow *b) {
+        return a->row < b->row ? NSOrderedAscending : a->row > b->row ? NSOrderedDescending : NSOrderedSame;
+    }];
+    /* the rows which are new between those which stay get their views now: the rows with views are one run */
+    NSMutableArray<_CRLiveRow *> *run = [NSMutableArray array];
+    for (_CRLiveRow *live in kept) {
+        NSInteger next = run.count ? run.lastObject->row + 1 : live->row;
+        for (NSInteger row = next; row < live->row; row++) [run addObject:[self _makeLiveForRow:row attach:YES]];
+        [run addObject:live];
+    }
+    _live = run;
+    _liveFirst = run.count ? run[0]->row : 0;
+    if (run.count == 0) _rowsStale = YES;
+    CGFloat top = [self _rowsTop];
+    CGFloat width = self.frame.size.width;
+    for (_CRLiveRow *live in run) {
+        NSTableRowView *view = live->view;
+        view.frame = NSMakeRect(0, top + [self _modelOffsetOfRow:live->row], width, [self _modelHeightOfRow:live->row]);
+        view.selected = [self _modelRowSelected:live->row] && ![self _contextMenuHidesSelectionOfRow:live->row];
+        for (NSUInteger i = 0; i < view->_cells.count; i++) {
+            view->_cells[i].frame = [self _cellFrameForColumn:view->_cellColumns[i].unsignedIntegerValue row:live->row];
+        }
+        [self _applySelectionFontToRow:live];
+    }
+    if (_updatesDepth > 0) {
+        _updatesDirty = YES;
+    } else {
+        [self _syncSize];
+        [self setNeedsDisplay:YES];
+    }
+    [self _scheduleUpdate];
+}
+
+/* The cells of these columns (nil: all) of these rows which have views are made again with what the data source and
+   the delegate give now; the row views stay */
+- (void)_remakeCellsOfRows:(NSIndexSet *)rows columns:(NSIndexSet *)columns {
+    if (_rowsStale) return; /* (all of them are made again anyway) */
+    for (_CRLiveRow *live in _live) {
+        if (![rows containsIndex:(NSUInteger)live->row]) continue;
+        NSTableRowView *view = live->view;
+        NSUInteger total = MAX(_columns.count, (NSUInteger)1);
+        for (NSUInteger c = 0; c < total; c++) {
+            if (columns && ![columns containsIndex:c]) continue;
+            NSTableColumn *column = _columns.count ? _columns[c] : nil;
+            if (column.hidden) continue;
+            NSView *old = [view viewAtColumn:(NSInteger)c];
+            if (old) {
+                [view _removeCell:old];
+                [self _recycleCell:old];
+            }
+            NSView *cell = [self _makeCellViewForColumn:column row:live->row];
+            if (!cell) continue;
+            [self _styleCell:cell ofRow:live->row];
+            cell.frame = [self _cellFrameForColumn:c row:live->row];
+            [view _addCell:cell column:c];
+        }
+        [self _applySelectionFontToRow:live];
+    }
+    [self _layoutNow];
+}
+
 - (id)rowViewAtRow:(NSInteger)row makeIfNecessary:(BOOL)makeIfNecessary {
     [self _flushReload];
     if (_rowsStale || _updateScheduled) [self _updateRows];
