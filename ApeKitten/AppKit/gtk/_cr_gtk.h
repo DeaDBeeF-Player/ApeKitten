@@ -527,6 +527,18 @@ static inline GtkWidget *_cr_gtk_window_new(void) {
 #endif
 }
 
+#if CR_GTK == 3
+/* Asks for a dialog without the buttons to minimize and maximize it: minimized, it would leave its parent blocked by a
+   window which is not to be seen. A window manager may ignore this (openbox shows the buttons all the same). */
+static inline void _cr_gtk_dialog_realize_cb(GtkWidget *window, gpointer data) {
+    (void)data;
+    GdkWindow *gdkWindow = gtk_widget_get_window(window);
+    gdk_window_set_functions(gdkWindow, (GdkWMFunction)(GDK_FUNC_MOVE | GDK_FUNC_RESIZE | GDK_FUNC_CLOSE));
+    gdk_window_set_decorations(gdkWindow, (GdkWMDecoration)(GDK_DECOR_BORDER | GDK_DECOR_RESIZEH | GDK_DECOR_TITLE |
+                                                            GDK_DECOR_MENU));
+}
+#endif
+
 /* Tells the window manager that a window (not shown yet) is a dialog of the one it is transient for, so that it gets the
    place and the buttons of a dialog; or that it is a normal window again. The place is asked for once, when the window is
    shown: a window manager which arranges windows itself is free to choose another. GTK 4 has no such calls, there the
@@ -538,6 +550,14 @@ static inline void _cr_gtk_window_set_dialog(GtkWidget *window, gboolean dialog)
     /* GTK passes the hint on when it realizes the window, or while it is mapped, but not in between */
     GdkWindow *gdkWindow = gtk_widget_get_window(window);
     if (gdkWindow) gdk_window_set_type_hint(gdkWindow, hint);
+    g_signal_handlers_disconnect_by_func(window, (gpointer)_cr_gtk_dialog_realize_cb, NULL);
+    if (dialog) {
+        g_signal_connect(window, "realize", G_CALLBACK(_cr_gtk_dialog_realize_cb), NULL);
+        if (gdkWindow) _cr_gtk_dialog_realize_cb(window, NULL);
+    } else if (gdkWindow) {
+        gdk_window_set_functions(gdkWindow, GDK_FUNC_ALL);
+        gdk_window_set_decorations(gdkWindow, GDK_DECOR_ALL);
+    }
     gtk_window_set_position(GTK_WINDOW(window), dialog ? GTK_WIN_POS_CENTER_ON_PARENT : GTK_WIN_POS_NONE);
 #else
     (void)window; (void)dialog;

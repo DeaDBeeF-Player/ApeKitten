@@ -600,6 +600,9 @@ static void test_sheet_is_a_dialog_over_its_parent(void) {
 #if !defined(_WIN32) && CR_GTK == 3
     GdkWindow *native = gtk_widget_get_window([sheet _gtkWindowWidget]);
     ASSERT_EQ(gdk_window_get_type_hint(native), GDK_WINDOW_TYPE_HINT_DIALOG);
+    GdkWMDecoration decorations = GDK_DECOR_ALL;
+    ASSERT_TRUE(gdk_window_get_decorations(native, &decorations));
+    ASSERT_EQ(decorations & (GDK_DECOR_ALL | GDK_DECOR_MINIMIZE | GDK_DECOR_MAXIMIZE), 0);
 #endif
     [parent endSheet:sheet];
     pump();
