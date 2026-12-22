@@ -241,6 +241,141 @@ static void test_split_view_is_flipped(void) {
     [window close];
 }
 
+/* --- Frames which the program sets (the numbers are AppKit's: the frame is just the frame) --- */
+
+@interface CRFrameCountingView : NSView {
+@public
+    int sizes, origins;
+}
+@end
+@implementation CRFrameCountingView
+- (void)setFrameSize:(NSSize)size {
+    sizes++;
+    [super setFrameSize:size];
+}
+- (void)setFrameOrigin:(NSPoint)origin {
+    origins++;
+    [super setFrameOrigin:origin];
+}
+@end
+
+@interface CRFramePostCounter : NSObject {
+@public
+    int posts;
+}
+@end
+@implementation CRFramePostCounter
+- (void)changed:(NSNotification *)notification { posts++; }
+@end
+
+/* As AppKit: setFrame: sets the origin and the size with the methods a subclass overrides, and posts once */
+static void test_set_frame_goes_through_size_and_origin(void) {
+    [NSApplication sharedApplication];
+    CRFrameCountingView *view = [[CRFrameCountingView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+    CRFramePostCounter *counter = [[CRFramePostCounter alloc] init];
+    [NSNotificationCenter.defaultCenter addObserver:counter selector:@selector(changed:)
+                                               name:NSViewFrameDidChangeNotification object:view];
+    view.frame = NSMakeRect(5, 6, 20, 30);
+    ASSERT_EQ(view->sizes, 1);
+    ASSERT_EQ(view->origins, 1);
+    ASSERT_EQ(counter->posts, 1);
+    ASSERT_FRAME(view, 5, 6, 20, 30);
+    view.frame = NSMakeRect(5, 6, 40, 30);
+    ASSERT_EQ(view->sizes, 2);
+    ASSERT_EQ(view->origins, 1);
+    ASSERT_EQ(counter->posts, 2);
+    view.frame = view.frame;
+    ASSERT_EQ(view->sizes + view->origins, 3);
+    ASSERT_EQ(counter->posts, 2);
+    [NSNotificationCenter.defaultCenter removeObserver:counter];
+}
+
+static NSWindow *resizable_window(CGFloat w, CGFloat h) {
+    [NSApplication sharedApplication];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, w, h)
+                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
+    return window;
+}
+
+/* The bounds follow a new frame size at once */
+static void test_bounds_follow_the_frame_at_once(void) {
+    NSWindow *window = resizable_window(300, 200);
+    NSView *view = plain(100, 80);
+    [window.contentView addSubview:view];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    ASSERT_DOUBLE_EQ(view.bounds.size.width, 100, 0.5);
+    view.frameSize = NSMakeSize(150, 60);
+    ASSERT_DOUBLE_EQ(view.bounds.size.width, 150, 0.5);
+    ASSERT_DOUBLE_EQ(view.bounds.size.height, 60, 0.5);
+    view.frame = NSMakeRect(0, 0, 120, 70);
+    ASSERT_DOUBLE_EQ(view.bounds.size.width, 120, 0.5);
+    pump();
+    ASSERT_DOUBLE_EQ(view.bounds.size.width, 120, 0.5);
+    ASSERT_DOUBLE_EQ(view.bounds.size.height, 70, 0.5);
+    [window close];
+}
+
+/* A frame which the program sets in a superview which the window has resized is that frame: the autoresizing mask's
+   share of the resize is not applied a second time (also to a view added after the resize) */
+static void test_autoresizing_applies_once_to_a_set_frame(void) {
+    NSWindow *window = resizable_window(200, 100);
+    NSView *content = window.contentView;
+    NSView *wide = [[NSView alloc] initWithFrame:NSMakeRect(10, 10, 100, 30)];
+    wide.autoresizingMask = NSViewWidthSizable;
+    NSView *right = [[NSView alloc] initWithFrame:NSMakeRect(10, 50, 50, 20)];
+    right.autoresizingMask = NSViewMinXMargin;
+    [content addSubview:wide];
+    [content addSubview:right];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    [window setContentSize:NSMakeSize(300, 100)];
+    pump();
+    ASSERT_FRAME(wide, 10, 10, 200, 30);
+    ASSERT_FRAME(right, 110, 50, 50, 20);
+
+    right.frameOrigin = NSMakePoint(120, 50);
+    wide.frameSize = NSMakeSize(210, 30);
+    NSView *late = [[NSView alloc] initWithFrame:NSMakeRect(0, 80, 300, 10)];
+    late.autoresizingMask = NSViewWidthSizable;
+    [content addSubview:late];
+    ASSERT_FRAME(right, 120, 50, 50, 20);
+    pump();
+    ASSERT_FRAME(right, 120, 50, 50, 20);
+    ASSERT_FRAME(wide, 10, 10, 210, 30);
+    ASSERT_FRAME(late, 0, 80, 300, 10);
+    wide.frame = wide.frame;
+    pump();
+    ASSERT_FRAME(wide, 10, 10, 210, 30);
+
+    [window setContentSize:NSMakeSize(200, 100)];
+    pump();
+    ASSERT_FRAME(right, 20, 50, 50, 20);
+    ASSERT_FRAME(wide, 10, 10, 110, 30);
+    ASSERT_FRAME(late, 0, 80, 200, 10);
+    [window close];
+}
+
+/* A superview which does not autoresize its subviews leaves their frames as they are when it is resized */
+static void test_autoresizes_subviews_off(void) {
+    NSWindow *window = resizable_window(200, 100);
+    NSView *content = window.contentView;
+    content.autoresizesSubviews = NO;
+    NSView *wide = [[NSView alloc] initWithFrame:NSMakeRect(10, 10, 100, 30)];
+    wide.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
+    [content addSubview:wide];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    [window setContentSize:NSMakeSize(300, 150)];
+    pump();
+    ASSERT_FRAME(wide, 10, 10, 100, 30);
+    content.autoresizesSubviews = YES;
+    [window close];
+}
+
 static NSSplitViewItem *split_item(CGFloat width) {
     NSViewController *controller = [[NSViewController alloc] init];
     controller.view = plain(width, 100);
@@ -669,6 +804,10 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_stack_fill_proportionally);
     RUN_TEST(test_split_view_is_flipped);
     RUN_TEST(test_split_view_controller_replaces_its_items);
+    RUN_TEST(test_set_frame_goes_through_size_and_origin);
+    RUN_TEST(test_bounds_follow_the_frame_at_once);
+    RUN_TEST(test_autoresizing_applies_once_to_a_set_frame);
+    RUN_TEST(test_autoresizes_subviews_off);
     RUN_TEST(test_scroll_view_content_size);
     RUN_TEST(test_custom_box_content);
     RUN_TEST(test_round_buttons_hug_their_size);

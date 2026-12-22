@@ -395,7 +395,8 @@ static void _cr_ctx_emit_autoresizing(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd)
     if (f.size.width <= 0.0 && f.size.height <= 0.0) return;
 
     NSSize base = p->_designFrame.size;
-    NSUInteger m = v.autoresizingMask;
+    /* a superview which does not autoresize its subviews leaves their frames as they are (AppKit) */
+    NSUInteger m = p.autoresizesSubviews ? v.autoresizingMask : 0;
     f = [v alignmentRectForFrame:f];
 
     if (!nd->hasExplicitX) {
@@ -1117,6 +1118,7 @@ CR_BUILTIN_LAYOUT_INTRINSIC(NSBox)
 - (void)_noteAllocatedWidth:(int)w height:(int)h {
     /* a page of a tab view is placed by the toolkit's own tab widget: it is where the tab view says its content is */
     if ([_superview isKindOfClass:[NSTabView class]]) _frame.origin = [(NSTabView *)_superview contentRect].origin;
+    _sizeAheadOfPeer = NO;
     if ((int)_frame.size.width != w || (int)_frame.size.height != h) {
         NSRect old = _frame;
         _frame.size = NSMakeSize((CGFloat)w, (CGFloat)h);
@@ -1152,6 +1154,7 @@ CR_BUILTIN_LAYOUT_INTRINSIC(NSBox)
     CRViewPeer peer = [self _peer];
     if (peer) {
         _crb_view_place(peer, x, y, w, h);
+        _sizeAheadOfPeer = NO;
     }
 }
 
@@ -1198,7 +1201,10 @@ CR_BUILTIN_LAYOUT_INTRINSIC(NSBox)
         NSRect frame = [sub _designFrameAutoresizedBy:delta];
         NSRect old = sub->_frame;
         sub->_designFrame = frame;
-        sub->_frame = frame;
+        /* the frame: the design frame with its share of what the layout gives this view beyond its design size */
+        sub->_frame = [sub _designFrameAutoresizedBy:NSMakeSize(_frame.size.width - size.width,
+                                                                _frame.size.height - size.height)];
+        sub->_sizeAheadOfPeer = YES;
         [sub _autoresizeSubviewsFromSize:subOld];
         [sub _postFrameChangeFrom:old];
     }

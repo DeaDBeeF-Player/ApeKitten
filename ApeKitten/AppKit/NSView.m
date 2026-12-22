@@ -260,11 +260,15 @@ static void _cr_tell_will_move_to_window(NSView *view, NSWindow *newWindow) {
     if (view->_superview && view->_superview != self) {
         [view removeFromSuperview];
     }
+    BOOL fresh = view->_superview == nil && NSEqualRects(view->_frame, view->_designFrame);
     if (!_subviews) _subviews = [NSMutableArray array];
     if (![_subviews containsObject:view]) {
         [_subviews addObject:view];
     }
     [view _setSuperview:self];
+    /* the frame it has is the frame in this view as it is now, which the layout may have made larger or smaller than
+       its design size */
+    if (fresh) view->_designFrame = [view _designFrameForFrame:view->_designFrame];
 
     /* Only a plain peer hosts children; button, paned or box based views manage their own */
     CRViewPeer child = [view _peer];
@@ -636,33 +640,66 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
 
 - (NSRect)frame { return _frame; }
 - (void)_postFrameChangeFrom:(NSRect)old {
-    if (_postsFrameChangedNotifications && !NSEqualRects(old, _frame)) {
+    if (_framePostsHeld == 0 && _postsFrameChangedNotifications && !NSEqualRects(old, _frame)) {
         [NSNotificationCenter.defaultCenter postNotificationName:NSViewFrameDidChangeNotification object:self];
     }
 }
+/* As AppKit: setFrame: sets the origin with -setFrameOrigin: and the size with -setFrameSize: (where they change), so
+   that a subclass which overrides one of them hears of every change; the frame's notification is posted once */
 - (void)setFrame:(NSRect)frame {
     NSRect old = _frame;
-    NSSize oldSize = _designFrame.size;
-    _frame = frame;
-    _designFrame = frame;
-    [self _autoresizeSubviewsFromSize:oldSize];
-    [self _placeAgain];
+    _framePostsHeld++;
+    if (!NSEqualPoints(frame.origin, _frame.origin)) [self setFrameOrigin:frame.origin];
+    if (!NSEqualSizes(frame.size, _frame.size)) [self setFrameSize:frame.size];
+    _framePostsHeld--;
     [self _postFrameChangeFrom:old];
 }
+
+/* The design frame (the basis of the autoresizing mask, relative to the superview's design size) of a frame which the
+   program sets. The layout gives the superview of a view which its mask places a size of its own, and the view its
+   share of the difference to the superview's design size: that share is taken out here, else it would be applied a
+   second time (in AppKit the frame is just the frame). */
+- (NSRect)_designFrameForFrame:(NSRect)frame {
+    NSView *sv = _superview;
+    if (!sv || !self.translatesAutoresizingMaskIntoConstraints || !sv.autoresizesSubviews) return frame;
+    if ([sv isKindOfClass:[NSStackView class]] || [sv isKindOfClass:[NSGridView class]]) return frame;
+    if (!sv->_peer || _crb_view_has_custom_layout(sv->_peer)) return frame;
+    if (frame.size.width <= 0.0 && frame.size.height <= 0.0) return frame; /* (nothing places it) */
+    CGFloat dW = sv->_frame.size.width - sv->_designFrame.size.width;
+    CGFloat dH = sv->_frame.size.height - sv->_designFrame.size.height;
+    NSUInteger m = self.autoresizingMask;
+    int nx = ((m & NSViewMinXMargin) ? 1 : 0) + ((m & NSViewWidthSizable) ? 1 : 0) + ((m & NSViewMaxXMargin) ? 1 : 0);
+    if (nx > 0 && dW != 0.0) {
+        CGFloat share = dW / (CGFloat)nx;
+        if (m & NSViewMinXMargin) frame.origin.x -= share;
+        if (m & NSViewWidthSizable) frame.size.width -= share;
+    }
+    int ny = ((m & NSViewMinYMargin) ? 1 : 0) + ((m & NSViewHeightSizable) ? 1 : 0) + ((m & NSViewMaxYMargin) ? 1 : 0);
+    if (ny > 0 && dH != 0.0) {
+        CGFloat share = dH / (CGFloat)ny;
+        if (m & NSViewMinYMargin) frame.origin.y -= share;
+        if (m & NSViewHeightSizable) frame.size.height -= share;
+    }
+    return frame;
+}
+
 /* The one of the two which is not set stays as the program asked for it: _frame is what the layout made of it */
 - (void)setFrameSize:(NSSize)newSize {
     NSRect old = _frame;
     NSSize oldSize = _designFrame.size;
+    NSRect design = [self _designFrameForFrame:NSMakeRect(_frame.origin.x, _frame.origin.y, newSize.width, newSize.height)];
     _frame.size = newSize;
-    _designFrame.size = newSize;
+    _designFrame.size = design.size;
+    _sizeAheadOfPeer = YES;
     [self _autoresizeSubviewsFromSize:oldSize];
     [self _placeAgain];
     [self _postFrameChangeFrom:old];
 }
 - (void)setFrameOrigin:(NSPoint)newOrigin {
     NSRect old = _frame;
+    NSRect design = [self _designFrameForFrame:NSMakeRect(newOrigin.x, newOrigin.y, _frame.size.width, _frame.size.height)];
     _frame.origin = newOrigin;
-    _designFrame.origin = newOrigin;
+    _designFrame.origin = design.origin;
     [self _placeAgain];
     [self _postFrameChangeFrom:old];
 }
@@ -679,8 +716,9 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
     }
 }
 
+/* As AppKit, the bounds follow a new frame size at once, not only when the layout has given the widget that size */
 - (NSRect)bounds {
-    if (_peer) {
+    if (_peer && !_sizeAheadOfPeer) {
         int w = 0, h = 0;
         _crb_view_size(_peer, &w, &h);
         if (w > 1 || h > 1) {

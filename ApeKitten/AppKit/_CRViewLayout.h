@@ -74,11 +74,19 @@ typedef enum {
     int _solvedY;
     int _solvedW;
     int _solvedH;
-    /* The frame the app asked for; the basis for autoresizing masks. _frame is the allocated one. */
+    /* The frame the app asked for; the basis for autoresizing masks, relative to the superview's design frame. _frame
+       is the allocated one. */
     NSRect _designFrame;
+    /* The program (or an autoresizing mask) set the size since the widget was last given one: until then the bounds
+       are the frame's size, not the widget's */
+    BOOL _sizeAheadOfPeer;
+    /* setFrame: posts the frame's notification once, not the -setFrameOrigin: and -setFrameSize: it calls */
+    int _framePostsHeld;
 }
 /* Posts NSViewFrameDidChangeNotification when the frame is no longer the old one (NSView.m) */
 - (void)_postFrameChangeFrom:(NSRect)old;
+/* The design frame of a frame which the program gives the view in its superview as it is now (NSView.m) */
+- (NSRect)_designFrameForFrame:(NSRect)frame;
 /* The view's widget, NULL if it has none (NSView.m) */
 - (CRViewPeer)_peer;
 @end
