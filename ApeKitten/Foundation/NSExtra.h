@@ -13,6 +13,7 @@
 #import <Foundation/NSNumber.h>
 #import <Foundation/NSTimer.h>
 #import <Foundation/NSURL.h>
+#import <Foundation/NSData.h>
 #import <Foundation/NSPointerFunctions.h>
 
 NS_ASSUME_NONNULL_BEGIN
@@ -25,10 +26,6 @@ static const NSStringEncoding NSUnicodeStringEncoding = 10;
 static const NSStringEncoding NSUTF16StringEncoding = 10;
 static const NSStringEncoding NSUTF16BigEndianStringEncoding = 0x90000100;
 static const NSStringEncoding NSUTF16LittleEndianStringEncoding = 0x94000100;
-
-typedef NS_OPTIONS(NSUInteger, NSDataWritingOptions) {
-    NSDataWritingAtomic NS_SWIFT_NAME(atomic) = 1 << 0
-} NS_SWIFT_NAME(NSData.WritingOptions);
 
 typedef NS_OPTIONS(NSUInteger, NSDirectoryEnumerationOptions) {
     NSDirectoryEnumerationSkipsHiddenFiles = 1 << 2

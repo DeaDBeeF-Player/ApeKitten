@@ -19,6 +19,20 @@ typedef NS_OPTIONS(NSUInteger, NSDataSearchOptions) {
     NSDataSearchAnchored = 1UL << 1
 };
 
+/* Taken and ignored: a file is always read into memory */
+typedef NS_OPTIONS(NSUInteger, NSDataReadingOptions) {
+    NSDataReadingMappedIfSafe NS_SWIFT_NAME(mappedIfSafe) = 1UL << 0,
+    NSDataReadingUncached NS_SWIFT_NAME(uncached) = 1UL << 1,
+    NSDataReadingMappedAlways NS_SWIFT_NAME(alwaysMapped) = 1UL << 3,
+} NS_SWIFT_NAME(NSData.ReadingOptions);
+
+typedef NS_OPTIONS(NSUInteger, NSDataWritingOptions) {
+    /* into a new file next to it, which then replaces the file (a failure leaves the old file as it was) */
+    NSDataWritingAtomic NS_SWIFT_NAME(atomic) = 1UL << 0,
+    /* fail (NSFileWriteFileExistsError) when there is a file already; not together with NSDataWritingAtomic */
+    NSDataWritingWithoutOverwriting NS_SWIFT_NAME(withoutOverwriting) = 1UL << 1,
+} NS_SWIFT_NAME(NSData.WritingOptions);
+
 /*
  * Out of range (Apple raises NSRangeException): a range is clamped to the data; a range which starts behind the end
  * is empty (getBytes: copies nothing, subdataWithRange: returns empty data, and the edits of NSMutableData ignore it).
@@ -34,9 +48,15 @@ typedef NS_OPTIONS(NSUInteger, NSDataSearchOptions) {
 + (instancetype)dataWithBytesNoCopy:(void *)bytes length:(NSUInteger)length;
 + (instancetype)dataWithBytesNoCopy:(void *)bytes length:(NSUInteger)length freeWhenDone:(BOOL)b;
 + (instancetype)dataWithData:(NSData *)data;
+/* The errors of reading and writing files are those of macOS: an NSCocoaErrorDomain code (NSFileReadNoSuchFileError,
+   NSFileNoSuchFileError, NSFileWriteNoPermissionError, NSFileWriteOutOfSpaceError...) with the path
+   (NSFilePathErrorKey) and the errno value of the system (an NSPOSIXErrorDomain error, NSUnderlyingErrorKey). A URL
+   which is not a file URL is NSFileReadUnknownError (http addresses are not loaded) or
+   NSFileWriteUnsupportedSchemeError. */
 + (nullable instancetype)dataWithContentsOfFile:(NSString *)path;
++ (nullable instancetype)dataWithContentsOfFile:(NSString *)path options:(NSDataReadingOptions)readOptionsMask error:(NSError **)errorPtr;
 + (nullable instancetype)dataWithContentsOfURL:(NSURL *)url;
-+ (nullable instancetype)dataWithContentsOfURL:(NSURL *)url options:(NSUInteger)readOptionsMask error:(NSError **)errorPtr;
++ (nullable instancetype)dataWithContentsOfURL:(NSURL *)url options:(NSDataReadingOptions)readOptionsMask error:(NSError **)errorPtr;
 - (instancetype)initWithBytes:(nullable const void *)bytes length:(NSUInteger)length;
 - (instancetype)initWithBytesNoCopy:(void *)bytes length:(NSUInteger)length;
 - (instancetype)initWithBytesNoCopy:(void *)bytes length:(NSUInteger)length freeWhenDone:(BOOL)b;
@@ -49,8 +69,11 @@ typedef NS_OPTIONS(NSUInteger, NSDataSearchOptions) {
    are; with NSDataSearchAnchored only at the start (the end, backwards) of `searchRange`; {NSNotFound, 0} when not
    found, and for empty `dataToFind` */
 - (NSRange)rangeOfData:(NSData *)dataToFind options:(NSDataSearchOptions)mask range:(NSRange)searchRange;
+/* NO also when closing the file fails (what was buffered could not be written) */
 - (BOOL)writeToFile:(NSString *)path atomically:(BOOL)useAuxiliaryFile;
-- (BOOL)writeToURL:(NSURL *)url options:(NSUInteger)writeOptionsMask error:(NSError **)errorPtr;
+- (BOOL)writeToFile:(NSString *)path options:(NSDataWritingOptions)writeOptionsMask error:(NSError **)errorPtr;
+- (BOOL)writeToURL:(NSURL *)url atomically:(BOOL)atomically;
+- (BOOL)writeToURL:(NSURL *)url options:(NSDataWritingOptions)writeOptionsMask error:(NSError **)errorPtr;
 /* "{length = 5, bytes = 0x0102030405}"; from 25 bytes on the first 16 and the last 8: "{length = 25, bytes = 0x01080f16
    1d242b32 3940474e 555c636a ... 787f868d 949ba2a9 }" */
 - (NSString *)description;

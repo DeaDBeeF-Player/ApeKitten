@@ -5,6 +5,12 @@
 
 #import <Foundation/Foundation.h>
 #import "test_harness.h"
+#include <errno.h>
+#include <string.h>
+#include <sys/stat.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 @interface TestCodedTrack : NSObject <NSSecureCoding>
 @property (nonatomic, copy) NSString *title;
@@ -778,8 +784,9 @@ static void test_nsurl_appending_components(void) {
     ASSERT_URL(url, URL_ROOT "/nx/a/b%20c%23.txt", ROOT "/nx/a/b c#.txt");
     ASSERT_STR_EQ(url.lastPathComponent.UTF8String, "b c#.txt");
     ASSERT_STR_EQ(url.pathExtension.UTF8String, "txt");
-    ASSERT_URL([base URLByAppendingPathComponent:@"/100%20" isDirectory:NO], URL_ROOT "/nx/a/100%2520",
-               ROOT "/nx/a/100%20");
+    /* (the base ends with "/" and the component begins with one: both stay, as on macOS) */
+    ASSERT_URL([base URLByAppendingPathComponent:@"/100%20" isDirectory:NO], URL_ROOT "/nx/a//100%2520",
+               ROOT "/nx/a//100%20");
     ASSERT_URL([base URLByAppendingPathComponent:@"s" isDirectory:YES], URL_ROOT "/nx/a/s/", ROOT "/nx/a/s");
     ASSERT_URL([base URLByAppendingPathComponent:@""], URL_ROOT "/nx/a/", ROOT "/nx/a");
     ASSERT_URL([[NSURL fileURLWithPath:@ROOT "/"] URLByAppendingPathComponent:@"x"], URL_ROOT "/x", ROOT "/x");
@@ -862,6 +869,416 @@ static void test_nsurl_windows_paths(void) {
 #endif
 #undef ROOT
 #undef URL_ROOT
+
+/* The expected values below are those of Foundation on macOS 27 (probed with the same calls) */
+
+#define ASSERT_NIL(x) ASSERT_TRUE((x) == nil)
+
+/* The parts of a URL which is not a file URL: path, host, port, user, password, query, fragment */
+static void test_nsurl_parts_of_network_addresses(void) {
+    NSURL *u = [NSURL URLWithString:@"http://h.com/a%20b/c.txt?q=1#f"];
+    ASSERT_STR_EQ(u.path.UTF8String, "/a b/c.txt");
+    ASSERT_STR_EQ(u.host.UTF8String, "h.com");
+    ASSERT_NIL(u.port);
+    ASSERT_STR_EQ(u.query.UTF8String, "q=1");
+    ASSERT_STR_EQ(u.fragment.UTF8String, "f");
+    ASSERT_NIL(u.user);
+    ASSERT_NIL(u.password);
+
+    u = [NSURL URLWithString:@"http://user:pw@H.Com:8080/x"];
+    ASSERT_STR_EQ(u.host.UTF8String, "H.Com");
+    ASSERT_EQ(u.port.integerValue, 8080);
+    ASSERT_STR_EQ(u.user.UTF8String, "user");
+    ASSERT_STR_EQ(u.password.UTF8String, "pw");
+    ASSERT_STR_EQ(u.path.UTF8String, "/x");
+    u = [NSURL URLWithString:@"http://u:@h.com:0/x"];
+    ASSERT_STR_EQ(u.password.UTF8String, "");
+    ASSERT_TRUE(u.port != nil && u.port.integerValue == 0);
+    ASSERT_STR_EQ([NSURL URLWithString:@"http://@h.com/x"].user.UTF8String, "");
+    ASSERT_NIL([NSURL URLWithString:@"http://h.com:/a"].port);
+    ASSERT_NIL([NSURL URLWithString:@"http://h.com:12ab/x"]);
+
+    u = [NSURL URLWithString:@"http://[::1]:80/a"];
+    ASSERT_STR_EQ(u.host.UTF8String, "::1");
+    ASSERT_EQ(u.port.integerValue, 80);
+    ASSERT_STR_EQ([NSURL URLWithString:@"http://[fe80::1%25en0]:8/x"].host.UTF8String, "fe80::1%en0");
+    ASSERT_STR_EQ([NSURL URLWithString:@"https://h%41.com/a"].host.UTF8String, "hA.com");
+    ASSERT_NIL([NSURL URLWithString:@"http://h%ff.com/"].host);
+    ASSERT_NIL([NSURL URLWithString:@"http:///x"].host);
+
+    /* the path: empty without one, one trailing "/" less, all escapes decoded, nil when that is not UTF-8 */
+    u = [NSURL URLWithString:@"http://h.com"];
+    ASSERT_STR_EQ(u.path.UTF8String, "");
+    ASSERT_STR_EQ(u.lastPathComponent.UTF8String, "");
+    ASSERT_STR_EQ([NSURL URLWithString:@"http://h.com/"].path.UTF8String, "/");
+    ASSERT_STR_EQ([NSURL URLWithString:@"http://h.com/"].lastPathComponent.UTF8String, "/");
+    ASSERT_STR_EQ([NSURL URLWithString:@"http://h.com/a/"].path.UTF8String, "/a");
+    ASSERT_STR_EQ([NSURL URLWithString:@"http://h.com//a//b//"].path.UTF8String, "//a//b/");
+    ASSERT_STR_EQ([NSURL URLWithString:@"http://h.com//a//b//"].lastPathComponent.UTF8String, "b");
+    ASSERT_STR_EQ([NSURL URLWithString:@"ftp://h.com/a%2Fb"].path.UTF8String, "/a/b");
+    ASSERT_STR_EQ([NSURL URLWithString:@"x://h/%7e%2e"].path.UTF8String, "/~.");
+    ASSERT_STR_EQ([NSURL URLWithString:@"http://h.com/%E6%97%A5"].path.UTF8String, "/\u65e5");
+    ASSERT_NIL([NSURL URLWithString:@"http://h.com/%ff"].path);
+    ASSERT_NIL([NSURL URLWithString:@"http://h.com/%ff"].lastPathComponent);
+    ASSERT_STR_EQ([NSURL URLWithString:@"http://h.com/a.b/"].pathExtension.UTF8String, "b");
+    ASSERT_STR_EQ([NSURL URLWithString:@"http://h.com/a.tar.gz?x.y"].pathExtension.UTF8String, "gz");
+    ASSERT_STR_EQ([NSURL URLWithString:@"http://h.com/a;p?q"].path.UTF8String, "/a;p");
+    ASSERT_STR_EQ([NSURL URLWithString:@"scheme:/abs/path"].path.UTF8String, "/abs/path");
+    ASSERT_STR_EQ([NSURL URLWithString:@"//h.com/x"].host.UTF8String, "h.com");
+    ASSERT_STR_EQ([NSURL URLWithString:@"//h.com/x"].path.UTF8String, "/x");
+    ASSERT_STR_EQ([NSURL URLWithString:@"rel/path"].path.UTF8String, "rel/path");
+
+    /* the query and the fragment as they are written */
+    u = [NSURL URLWithString:@"http://h.com/a%20b?x=%20y&z#f%20g"];
+    ASSERT_STR_EQ(u.query.UTF8String, "x=%20y&z");
+    ASSERT_STR_EQ(u.fragment.UTF8String, "f%20g");
+    ASSERT_STR_EQ([NSURL URLWithString:@"http://h.com?q"].query.UTF8String, "q");
+    ASSERT_STR_EQ([NSURL URLWithString:@"http://h.com?q"].path.UTF8String, "");
+    ASSERT_STR_EQ([NSURL URLWithString:@"http://h.com#f"].fragment.UTF8String, "f");
+    ASSERT_NIL([NSURL URLWithString:@"http://h.com#f"].query);
+
+    /* no path of folders */
+    for (NSString *opaque in @[ @"mailto:a@b.c", @"tel:123", @"news:comp.lang", @"urn:isbn:0451450523", @"http:a/b" ]) {
+        u = [NSURL URLWithString:opaque];
+        ASSERT_TRUE(u != nil);
+        ASSERT_NIL(u.path);
+        ASSERT_NIL(u.host);
+        ASSERT_NIL(u.lastPathComponent);
+        ASSERT_NIL(u.pathExtension);
+        ASSERT_NIL([u URLByAppendingPathComponent:@"c" isDirectory:NO]);
+    }
+
+    /* file URLs: the host, and a path where "%2F" stays */
+    ASSERT_STR_EQ([NSURL URLWithString:@"file://localhost/tmp/a"].host.UTF8String, "localhost");
+    ASSERT_NIL([NSURL URLWithString:@"file:///tmp/a"].host);
+    ASSERT_NIL([NSURL fileURLWithPath:@"/tmp/x" isDirectory:NO].host);
+    ASSERT_NIL([NSURL fileURLWithPath:@"/tmp/x" isDirectory:NO].port);
+    ASSERT_NIL([NSURL fileURLWithPath:@"/tmp/x" isDirectory:NO].query);
+    ASSERT_NIL([NSURL fileURLWithPath:@"/tmp/x" isDirectory:NO].fragment);
+    ASSERT_STR_EQ([NSURL URLWithString:@"file:///tmp/a%2Fb"].lastPathComponent.UTF8String, "a%2Fb");
+    ASSERT_NIL([NSURL URLWithString:@"file:"].path);
+    ASSERT_NIL([NSURL URLWithString:@"file:a/b"].path);
+    ASSERT_STR_EQ([NSURL URLWithString:@"file:/"].path.UTF8String, "/");
+    ASSERT_STR_EQ([NSURL URLWithString:@"file:///"].path.UTF8String, "/");
+}
+
+/* Repeated separators in URLs: the path loses one trailing "/", the joins of URLByAppendingPathComponent: */
+static void test_nsurl_paths_with_repeated_separators(void) {
+    ASSERT_STR_EQ([NSURL URLWithString:@"file:///tmp//a//"].path.UTF8String, "/tmp//a/");
+    ASSERT_STR_EQ([NSURL URLWithString:@"file:///a///"].path.UTF8String, "/a//");
+    ASSERT_STR_EQ([NSURL URLWithString:@"file:///a///"].lastPathComponent.UTF8String, "a");
+
+#ifndef _WIN32
+    NSURL *f = [NSURL fileURLWithPath:@"/tmp//a//" isDirectory:YES];
+    ASSERT_STR_EQ(f.absoluteString.UTF8String, "file:///tmp//a//");
+    ASSERT_STR_EQ(f.path.UTF8String, "/tmp//a/");
+    f = [NSURL fileURLWithPath:@"/nx/a//"];
+    ASSERT_STR_EQ(f.absoluteString.UTF8String, "file:///nx/a//");
+    ASSERT_STR_EQ(f.path.UTF8String, "/nx/a/");
+    f = [NSURL fileURLWithPath:@"/tmp/a///" isDirectory:NO];
+    ASSERT_STR_EQ(f.absoluteString.UTF8String, "file:///tmp/a");
+    ASSERT_STR_EQ(f.path.UTF8String, "/tmp/a");
+    ASSERT_STR_EQ([NSURL fileURLWithPath:@"/nx//a//b" isDirectory:NO].absoluteString.UTF8String, "file:///nx//a//b");
+    ASSERT_STR_EQ([NSURL fileURLWithPath:@"//tmp" isDirectory:NO].absoluteString.UTF8String, "file:////tmp");
+
+    NSURL *base = [NSURL fileURLWithPath:@"/nx/a" isDirectory:YES];
+    ASSERT_STR_EQ([base URLByAppendingPathComponent:@"//b" isDirectory:NO].absoluteString.UTF8String, "file:///nx/a///b");
+    ASSERT_STR_EQ([base URLByAppendingPathComponent:@"b//" isDirectory:NO].absoluteString.UTF8String, "file:///nx/a/b");
+    ASSERT_STR_EQ([base URLByAppendingPathComponent:@"b/" isDirectory:YES].absoluteString.UTF8String, "file:///nx/a/b/");
+    ASSERT_STR_EQ([base URLByAppendingPathComponent:@"a//b" isDirectory:NO].absoluteString.UTF8String, "file:///nx/a/a//b");
+    ASSERT_STR_EQ([base URLByAppendingPathComponent:@"" isDirectory:NO].absoluteString.UTF8String, "file:///nx/a/");
+    NSURL *file = [NSURL fileURLWithPath:@"/nx/a" isDirectory:NO];
+    ASSERT_STR_EQ([file URLByAppendingPathComponent:@"/b" isDirectory:NO].absoluteString.UTF8String, "file:///nx/a/b");
+    ASSERT_STR_EQ([[NSURL fileURLWithPath:@"/"] URLByAppendingPathComponent:@"/x"].absoluteString.UTF8String, "file:////x");
+    ASSERT_STR_EQ([[NSURL fileURLWithPath:@"/"] URLByAppendingPathComponent:@"/x"].path.UTF8String, "//x");
+#endif
+    ASSERT_STR_EQ([[NSURL URLWithString:@"file:///tmp/"] URLByAppendingPathComponent:@"/b" isDirectory:NO]
+                      .absoluteString.UTF8String, "file:///tmp//b");
+
+    struct { const char *base, *component; int directory; const char *url, *path; } joins[] = {
+        { "http://h.com/a//", "b", -1, "http://h.com/a//b", "/a//b" },
+        { "http://h.com/a/", "/b", -1, "http://h.com/a//b", "/a//b" },
+        { "http://h.com/a/", "//b", -1, "http://h.com/a///b", "/a///b" },
+        { "http://h.com/a", "/b", -1, "http://h.com/a/b", "/a/b" },
+        { "http://h.com/a", "b/", -1, "http://h.com/a/b/", "/a/b" },
+        { "http://h.com/a", "b/", 0, "http://h.com/a/b/", "/a/b" },
+        { "http://h.com/a", "b//", 0, "http://h.com/a/b//", "/a/b/" },
+        { "http://h.com/a", "b", 1, "http://h.com/a/b/", "/a/b" },
+        { "http://h.com/a", "b/", 1, "http://h.com/a/b//", "/a/b/" },
+        { "http://h.com/a", "", -1, "http://h.com/a/", "/a" },
+        { "http://h.com/a/", "", 0, "http://h.com/a/", "/a" },
+        { "http://h.com/a", "", 1, "http://h.com/a//", "/a/" },
+        { "http://h.com/a", "/", -1, "http://h.com/a/", "/a" },
+        { "http://h.com", "b", -1, "http://h.com/b", "/b" },
+        { "http://h.com", "/b", -1, "http://h.com/b", "/b" },
+        { "http://h.com", "", -1, "http://h.com/", "/" },
+        { "http://h.com/", "b", -1, "http://h.com/b", "/b" },
+        { "http://h.com?q=1", "b", -1, "http://h.com/b?q=1", "/b" },
+        { "http://h.com/a", "b c?#", 0, "http://h.com/a/b%20c%3F%23", "/a/b c?#" },
+        { "scheme:/a", "b", -1, "scheme:/a/b", "/a/b" },
+        { "rel/a", "b", -1, "rel/a/b", "rel/a/b" },
+        { "//h.com", "b", -1, "//h.com/b", "/b" },
+    };
+    for (size_t i = 0; i < sizeof joins / sizeof joins[0]; i++) {
+        NSURL *b = [NSURL URLWithString:@(joins[i].base)];
+        NSString *c = @(joins[i].component);
+        NSURL *r = joins[i].directory < 0 ? [b URLByAppendingPathComponent:c]
+                                          : [b URLByAppendingPathComponent:c isDirectory:joins[i].directory == 1];
+        ASSERT_STR_EQ(r.absoluteString.UTF8String, joins[i].url);
+        ASSERT_STR_EQ(r.path.UTF8String, joins[i].path);
+    }
+}
+
+/* The path methods of NSString with repeated and trailing separators */
+static void test_nsstring_path_methods_with_repeated_separators(void) {
+    struct { const char *path, *last, *deletingLast, *extension, *deletingExtension, *appended; } paths[] = {
+        { "//", "/", "/", "", "/", "/x" },
+        { "///", "/", "/", "", "/", "/x" },
+        { "/a//b", "b", "/a", "", "/a/b", "/a/b/x" },
+        { "a//b", "b", "a", "", "a/b", "a/b/x" },
+        { "/a//b//", "b", "/a", "", "/a/b", "/a/b/x" },
+#ifndef _WIN32
+        { "//a", "a", "/", "", "/a", "/a/x" }, /* (on Windows "//" begins a network path and stays) */
+#else
+        { "//srv/sh//x.y/", "x.y", "//srv/sh", "y", "//srv/sh/x", "//srv/sh/x.y/x" },
+        { "C:\\a\\\\b", "b", "C:\\a", "", "C:\\a\\b", "C:\\a\\b/x" },
+#endif
+        { "a/", "a", "", "", "a", "a/x" },
+        { "a//", "a", "", "", "a", "a/x" },
+        { "/", "/", "/", "", "/", "/x" },
+        { "", "", "", "", "", "x" },
+        { "/a/b.c/", "b.c", "/a", "c", "/a/b", "/a/b.c/x" },
+        { "/a/.c", ".c", "/a", "", "/a/.c", "/a/.c/x" },
+        { "a.b.", "a.b.", "", "", "a.b.", "a.b./x" },
+        { "/a//b.c//", "b.c", "/a", "c", "/a/b", "/a/b.c/x" },
+        { "~/x", "x", "~", "", "~/x", "~/x/x" },
+        { "/a/./b/../c", "c", "/a/./b/..", "", "/a/./b/../c", "/a/./b/../c/x" },
+        { "..", "..", "", "", "..", "../x" },
+        { "/..", "..", "/", "", "/..", "/../x" },
+        { ".hidden", ".hidden", "", "", ".hidden", ".hidden/x" },
+        { "a/.b", ".b", "a", "", "a/.b", "a/.b/x" },
+    };
+    for (size_t i = 0; i < sizeof paths / sizeof paths[0]; i++) {
+        NSString *p = @(paths[i].path);
+        ASSERT_STR_EQ(p.lastPathComponent.UTF8String, paths[i].last);
+        ASSERT_STR_EQ(p.stringByDeletingLastPathComponent.UTF8String, paths[i].deletingLast);
+        ASSERT_STR_EQ(p.pathExtension.UTF8String, paths[i].extension);
+        ASSERT_STR_EQ(p.stringByDeletingPathExtension.UTF8String, paths[i].deletingExtension);
+        ASSERT_STR_EQ([p stringByAppendingPathComponent:@"x"].UTF8String, paths[i].appended);
+    }
+    ASSERT_STR_EQ([@"/a/" stringByAppendingPathComponent:@"/b/"].UTF8String, "/a/b");
+    ASSERT_STR_EQ([@"" stringByAppendingPathComponent:@"b"].UTF8String, "b");
+    ASSERT_STR_EQ([@"/" stringByAppendingPathComponent:@"b"].UTF8String, "/b");
+    ASSERT_STR_EQ([@"a//" stringByAppendingPathComponent:@"//b//c//"].UTF8String, "a/b/c");
+    ASSERT_STR_EQ([@"a" stringByAppendingPathComponent:@""].UTF8String, "a");
+    ASSERT_STR_EQ([@"/a/b/" stringByAppendingPathExtension:@"x"].UTF8String, "/a/b.x");
+    ASSERT_STR_EQ([@"/a//b//" stringByAppendingPathExtension:@"x"].UTF8String, "/a/b.x");
+    ASSERT_NIL([@"" stringByAppendingPathExtension:@"x"]);
+}
+
+/* NSString counts UTF-16 units (a character beyond the BMP is two) */
+static void test_nsstring_indexes_are_utf16_units(void) {
+    NSString *s = @"a\u00e9\U0001F600b";
+    ASSERT_EQ(s.length, 5);
+    ASSERT_EQ([s characterAtIndex:2], 0xd83d);
+    ASSERT_EQ([s characterAtIndex:3], 0xde00);
+    ASSERT_STR_EQ([s substringFromIndex:4].UTF8String, "b");
+    ASSERT_EQ([s rangeOfString:@"b"].location, 4);
+    ASSERT_EQ([s rangeOfString:@"b"].length, 1);
+    ASSERT_EQ([s rangeOfComposedCharacterSequenceAtIndex:3].location, 2);
+    ASSERT_EQ([s rangeOfComposedCharacterSequenceAtIndex:3].length, 2);
+}
+
+/* A folder of this test in the scratch folder, empty */
+static NSString *fresh_folder(NSString *name) {
+    NSString *folder = [@(cr_test_scratch_dir()) stringByAppendingPathComponent:name];
+    [[NSFileManager defaultManager] removeItemAtPath:folder error:NULL];
+    [[NSFileManager defaultManager] createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:NULL];
+    return folder;
+}
+
+static BOOL write_text(NSString *path, const char *text) {
+    return [[NSData dataWithBytes:text length:strlen(text)] writeToFile:path atomically:NO];
+}
+
+/* The error is a Cocoa error with this code, the path and the errno value underneath */
+#define ASSERT_FILE_ERROR(error, theCode, thePath, theErrno) do { \
+    NSError *_e = (error); \
+    ASSERT_TRUE(_e != nil); \
+    ASSERT_STR_EQ(_e.domain.UTF8String, "NSCocoaErrorDomain"); \
+    ASSERT_EQ(_e.code, (theCode)); \
+    ASSERT_STR_EQ([_e.userInfo[NSFilePathErrorKey] UTF8String], [(thePath) UTF8String]); \
+    NSError *_u = _e.userInfo[NSUnderlyingErrorKey]; \
+    ASSERT_STR_EQ(_u.domain.UTF8String, "NSPOSIXErrorDomain"); \
+    ASSERT_EQ(_u.code, (theErrno)); \
+} while (0)
+
+/* createDirectoryAtPath:, removeItemAtPath: and contentsOfDirectoryAtPath: succeed and fail as on macOS */
+static void test_file_manager_as_on_macos(void) {
+    NSFileManager *files = [NSFileManager defaultManager];
+    NSString *top = fresh_folder(@"file manager");
+    NSError *error = nil;
+    /* a directory which is there: an error, unless with the intermediate ones */
+    ASSERT_TRUE(![files createDirectoryAtPath:top withIntermediateDirectories:NO attributes:nil error:&error]);
+    ASSERT_FILE_ERROR(error, NSFileWriteFileExistsError, top, EEXIST);
+    error = nil;
+    ASSERT_TRUE([files createDirectoryAtPath:top withIntermediateDirectories:YES attributes:nil error:&error]);
+    ASSERT_NIL(error);
+    /* a file there: always an error */
+    NSString *file = [top stringByAppendingPathComponent:@"f"];
+    ASSERT_TRUE(write_text(file, "x"));
+    ASSERT_TRUE(![files createDirectoryAtPath:file withIntermediateDirectories:YES attributes:nil error:&error]);
+    ASSERT_FILE_ERROR(error, NSFileWriteFileExistsError, file, EEXIST);
+    ASSERT_TRUE(![files createDirectoryAtPath:file withIntermediateDirectories:NO attributes:nil error:&error]);
+    ASSERT_FILE_ERROR(error, NSFileWriteFileExistsError, file, EEXIST);
+    NSString *underFile = [file stringByAppendingPathComponent:@"sub"];
+    ASSERT_TRUE(![files createDirectoryAtPath:underFile withIntermediateDirectories:YES attributes:nil error:&error]);
+    ASSERT_FILE_ERROR(error, NSFileWriteUnknownError, underFile, ENOTDIR);
+    NSString *missingParent = [top stringByAppendingPathComponent:@"n/o"];
+    ASSERT_TRUE(![files createDirectoryAtPath:missingParent withIntermediateDirectories:NO attributes:nil error:&error]);
+    ASSERT_FILE_ERROR(error, NSFileNoSuchFileError, missingParent, ENOENT);
+    ASSERT_TRUE([files createDirectoryAtPath:[top stringByAppendingString:@"/d1//d2/"] withIntermediateDirectories:YES
+                                  attributes:nil error:NULL]);
+    BOOL isDirectory = NO;
+    ASSERT_TRUE([files fileExistsAtPath:[top stringByAppendingString:@"/d1/d2"] isDirectory:&isDirectory] && isDirectory);
+    ASSERT_TRUE(![files createDirectoryAtPath:@"" withIntermediateDirectories:YES attributes:nil error:&error]);
+    ASSERT_EQ(error.code, NSFileNoSuchFileError);
+
+    /* listing */
+    NSString *nope = [top stringByAppendingPathComponent:@"nope"];
+    ASSERT_NIL([files contentsOfDirectoryAtPath:nope error:&error]);
+    ASSERT_FILE_ERROR(error, NSFileReadNoSuchFileError, nope, ENOENT);
+    ASSERT_NIL([files contentsOfDirectoryAtPath:file error:&error]);
+    ASSERT_FILE_ERROR(error, NSFileReadUnknownError, file, ENOTDIR);
+
+    /* removing: what is not there, then the whole tree */
+    ASSERT_TRUE(![files removeItemAtPath:nope error:&error]);
+    ASSERT_FILE_ERROR(error, NSFileNoSuchFileError, nope, ENOENT);
+    ASSERT_TRUE(write_text([top stringByAppendingString:@"/d1/d2/deep.txt"], "deep"));
+    ASSERT_TRUE(![files removeItemAtPath:@"" error:&error]);
+    ASSERT_EQ(error.code, NSFileNoSuchFileError);
+    error = nil;
+    ASSERT_TRUE([files removeItemAtPath:top error:&error]);
+    ASSERT_NIL(error);
+    ASSERT_TRUE(![files fileExistsAtPath:top]);
+}
+
+#ifndef _WIN32
+/* Removing a directory removes a symbolic link in it, not what the link leads to */
+static void test_file_manager_removes_links_not_their_targets(void) {
+    NSFileManager *files = [NSFileManager defaultManager];
+    NSString *top = fresh_folder(@"links");
+    NSString *kept = fresh_folder(@"links kept");
+    NSString *keptFile = [kept stringByAppendingPathComponent:@"k.txt"];
+    ASSERT_TRUE(write_text(keptFile, "keep"));
+    ASSERT_EQ(symlink(kept.UTF8String, [top stringByAppendingPathComponent:@"to dir"].UTF8String), 0);
+    ASSERT_EQ(symlink(keptFile.UTF8String, [top stringByAppendingPathComponent:@"to file"].UTF8String), 0);
+    ASSERT_TRUE([files removeItemAtPath:top error:NULL]);
+    ASSERT_TRUE(![files fileExistsAtPath:top]);
+    ASSERT_TRUE([files fileExistsAtPath:keptFile]);
+    ASSERT_TRUE([files removeItemAtPath:kept error:NULL]);
+}
+#endif
+
+/* The errors of reading and writing files: those of macOS */
+static void test_data_file_errors_as_on_macos(void) {
+    NSString *top = fresh_folder(@"data errors");
+    NSError *error = nil;
+    NSString *missing = [top stringByAppendingPathComponent:@"missing/x"];
+    NSURL *missingURL = [NSURL fileURLWithPath:missing];
+    ASSERT_NIL([NSData dataWithContentsOfURL:missingURL options:0 error:&error]);
+    ASSERT_FILE_ERROR(error, NSFileReadNoSuchFileError, missingURL.path, ENOENT);
+    ASSERT_NIL([NSData dataWithContentsOfFile:missing options:0 error:&error]);
+    ASSERT_FILE_ERROR(error, NSFileReadNoSuchFileError, missing, ENOENT);
+    ASSERT_NIL([NSData dataWithContentsOfFile:top options:0 error:&error]);
+    ASSERT_FILE_ERROR(error, NSFileReadUnknownError, top, EISDIR);
+    ASSERT_NIL([NSData dataWithContentsOfURL:[NSURL URLWithString:@"mailto:a@b"] options:0 error:&error]);
+    ASSERT_EQ(error.code, NSFileReadUnknownError);
+    ASSERT_NIL([NSString stringWithContentsOfFile:missing encoding:NSUTF8StringEncoding error:&error]);
+    ASSERT_FILE_ERROR(error, NSFileReadNoSuchFileError, missing, ENOENT);
+
+    NSData *data = [NSData dataWithBytes:"abc" length:3];
+    ASSERT_TRUE(![data writeToURL:missingURL options:0 error:&error]);
+    ASSERT_FILE_ERROR(error, NSFileNoSuchFileError, missingURL.path, ENOENT);
+    ASSERT_TRUE(![data writeToFile:missing options:NSDataWritingAtomic error:&error]);
+    ASSERT_FILE_ERROR(error, NSFileNoSuchFileError, missing, ENOENT);
+    ASSERT_TRUE(![data writeToFile:top options:0 error:&error]);
+    ASSERT_FILE_ERROR(error, NSFileWriteUnknownError, top, EISDIR);
+    ASSERT_TRUE(![data writeToURL:[NSURL URLWithString:@"http://h.com/x"] options:0 error:&error]);
+    ASSERT_STR_EQ(error.domain.UTF8String, "NSCocoaErrorDomain");
+    ASSERT_EQ(error.code, NSFileWriteUnsupportedSchemeError);
+
+    /* without overwriting: a file which is there is an error */
+    NSString *file = [top stringByAppendingPathComponent:@"f.bin"];
+    ASSERT_TRUE([data writeToFile:file options:NSDataWritingWithoutOverwriting error:&error]);
+    ASSERT_TRUE(![data writeToFile:file options:NSDataWritingWithoutOverwriting error:&error]);
+    ASSERT_FILE_ERROR(error, NSFileWriteFileExistsError, file, EEXIST);
+    ASSERT_TRUE([[NSData dataWithContentsOfFile:file] isEqualToData:data]);
+
+    /* reading to the end of a file and an empty file */
+    ASSERT_TRUE([[NSData data] writeToFile:file atomically:YES]);
+    NSData *empty = [NSData dataWithContentsOfFile:file options:0 error:&error];
+    ASSERT_TRUE(empty != nil);
+    ASSERT_EQ(empty.length, 0);
+    ASSERT_TRUE([[NSFileManager defaultManager] removeItemAtPath:top error:NULL]);
+}
+
+/* An atomic write replaces the file in one step: the old one stays as it was until the new one is complete, and no
+   other file is left in the folder */
+static void test_data_atomic_write_replaces_the_file(void) {
+    NSString *top = fresh_folder(@"atomic");
+    NSString *file = [top stringByAppendingPathComponent:@"f.txt"];
+    ASSERT_TRUE(write_text(file, "old contents"));
+#ifndef _WIN32
+    ASSERT_EQ(chmod(file.UTF8String, 0600), 0);
+    FILE *reader = fopen(file.UTF8String, "rb"); /* holds the old file */
+    ASSERT_TRUE(reader != NULL);
+#endif
+    NSData *data = [NSData dataWithBytes:"new" length:3];
+    NSError *error = nil;
+    ASSERT_TRUE([data writeToFile:file options:NSDataWritingAtomic error:&error]);
+    ASSERT_NIL(error);
+    ASSERT_TRUE([[NSData dataWithContentsOfFile:file] isEqualToData:data]);
+#ifndef _WIN32
+    char old[32] = { 0 };
+    size_t n = fread(old, 1, sizeof old - 1, reader);
+    fclose(reader);
+    ASSERT_EQ(n, strlen("old contents")); /* (written in place, the old file would have been cut) */
+    struct stat st;
+    ASSERT_EQ(stat(file.UTF8String, &st), 0);
+    ASSERT_EQ(st.st_mode & 0777, 0600);
+#endif
+    ASSERT_TRUE([data writeToURL:[NSURL fileURLWithPath:[top stringByAppendingPathComponent:@"g.txt"]] atomically:YES]);
+    NSArray *names = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:top error:NULL];
+    ASSERT_EQ(names.count, 2);
+    ASSERT_TRUE([names containsObject:@"f.txt"] && [names containsObject:@"g.txt"]);
+    ASSERT_TRUE([[NSFileManager defaultManager] removeItemAtPath:top error:NULL]);
+}
+
+#ifdef __linux__
+/* A failure which shows only when the file is closed (the buffered bytes cannot be written) fails the write */
+static void test_data_write_fails_when_closing_fails(void) {
+    NSError *error = nil;
+    ASSERT_TRUE(![[NSData dataWithBytes:"abc" length:3] writeToFile:@"/dev/full" options:0 error:&error]);
+    ASSERT_FILE_ERROR(error, NSFileWriteOutOfSpaceError, @"/dev/full", ENOSPC);
+}
+#endif
+
+/* NSError keeps its user info; its description is that of macOS */
+static void test_error_user_info_and_description(void) {
+    NSError *mine = [NSError errorWithDomain:@"X" code:5 userInfo:@{ NSLocalizedDescriptionKey : @"Mine" }];
+    ASSERT_STR_EQ(mine.localizedDescription.UTF8String, "Mine");
+    ASSERT_STR_EQ([mine.userInfo[NSLocalizedDescriptionKey] UTF8String], "Mine");
+    NSError *plain = [NSError errorWithDomain:@"X" code:5 userInfo:nil];
+    ASSERT_TRUE(plain.userInfo != nil && plain.userInfo.count == 0);
+    ASSERT_STR_EQ(plain.localizedDescription.UTF8String, "The operation couldn\u2019t be completed. (X error 5.)");
+    NSError *posix = [NSError errorWithDomain:NSPOSIXErrorDomain code:ENOENT userInfo:nil];
+    NSString *expected = [NSString stringWithFormat:@"The operation couldn\u2019t be completed. %s", strerror(ENOENT)];
+    ASSERT_STR_EQ(posix.localizedDescription.UTF8String, expected.UTF8String);
+    ASSERT_STR_EQ(NSCocoaErrorDomain.UTF8String, "NSCocoaErrorDomain");
+    ASSERT_STR_EQ(NSUnderlyingErrorKey.UTF8String, "NSUnderlyingError");
+    ASSERT_STR_EQ(NSFilePathErrorKey.UTF8String, "NSFilePath");
+}
 
 /* copy and mutableCopy give a set of its own, equality, ranges, bulk add and remove, and shifting for inserted rows */
 static void test_index_set_copies_and_bulk_operations(void) {
@@ -949,6 +1366,20 @@ void run_foundation_tests(void) {
     RUN_TEST(test_nsurl_strings_are_parsed);
     RUN_TEST(test_nsurl_appending_components);
     RUN_TEST(test_nsurl_on_the_file_system);
+    RUN_TEST(test_nsurl_parts_of_network_addresses);
+    RUN_TEST(test_nsurl_paths_with_repeated_separators);
+    RUN_TEST(test_nsstring_path_methods_with_repeated_separators);
+    RUN_TEST(test_nsstring_indexes_are_utf16_units);
+    RUN_TEST(test_file_manager_as_on_macos);
+#ifndef _WIN32
+    RUN_TEST(test_file_manager_removes_links_not_their_targets);
+#endif
+    RUN_TEST(test_data_file_errors_as_on_macos);
+    RUN_TEST(test_data_atomic_write_replaces_the_file);
+#ifdef __linux__
+    RUN_TEST(test_data_write_fails_when_closing_fails);
+#endif
+    RUN_TEST(test_error_user_info_and_description);
     RUN_TEST(test_scratch_folder_is_absolute_and_of_this_run);
     RUN_TEST(test_nsobject_basics);
     RUN_TEST(test_nsstring_tiny_literals);

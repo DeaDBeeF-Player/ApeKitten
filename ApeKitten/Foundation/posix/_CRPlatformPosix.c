@@ -10,6 +10,7 @@
 #include <curl/curl.h>
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <glib.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -68,6 +69,41 @@ int _CRPlatformMakeDirectory(const char *path) {
 
 int _CRPlatformRemove(const char *path) {
     return remove(path) == 0 ? 0 : errno;
+}
+
+int _CRPlatformRemoveTree(const char *path) {
+    struct stat st;
+    if (lstat(path, &st) != 0) return errno;
+    if (!S_ISDIR(st.st_mode)) return unlink(path) == 0 ? 0 : errno; /* a symbolic link too */
+    DIR *dir = opendir(path);
+    if (!dir) return errno;
+    int result = 0;
+    struct dirent *ent;
+    while (result == 0 && (ent = readdir(dir)) != NULL) {
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+        char *child = g_build_filename(path, ent->d_name, NULL);
+        result = _CRPlatformRemoveTree(child);
+        g_free(child);
+    }
+    closedir(dir);
+    if (result != 0) return result;
+    return rmdir(path) == 0 ? 0 : errno;
+}
+
+FILE *_CRPlatformCreateFile(const char *path, int *error) {
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
+    FILE *fp = fd >= 0 ? fdopen(fd, "wb") : NULL;
+    if (!fp) {
+        *error = errno;
+        if (fd >= 0) close(fd);
+    }
+    return fp;
+}
+
+int _CRPlatformReplaceFile(const char *from, const char *to) {
+    struct stat st;
+    if (stat(to, &st) == 0 && S_ISREG(st.st_mode)) chmod(from, st.st_mode & 07777);
+    return rename(from, to) == 0 ? 0 : errno;
 }
 
 int _CRPlatformListDirectory(const char *path, void (*entry)(const char *name, void *context), void *context) {

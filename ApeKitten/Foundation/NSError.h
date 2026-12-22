@@ -8,19 +8,57 @@
 
 #import <Foundation/NSObject.h>
 #import <Foundation/NSString.h>
+#import <Foundation/NSDictionary.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
 typedef NSString *NSErrorDomain;
-extern NSString *const NSLocalizedDescriptionKey;
+typedef NSString *NSErrorUserInfoKey;
+
+extern NSErrorDomain const NSCocoaErrorDomain;
+extern NSErrorDomain const NSPOSIXErrorDomain;
+
+extern NSErrorUserInfoKey const NSLocalizedDescriptionKey;
+/* The error which caused this one: for a file error of NSCocoaErrorDomain, the NSPOSIXErrorDomain error of the system */
+extern NSErrorUserInfoKey const NSUnderlyingErrorKey;
+/* The path of the file which a file error is about */
+extern NSErrorUserInfoKey const NSFilePathErrorKey;
+
+/* The codes of NSCocoaErrorDomain errors about files, as in Apple's FoundationErrors.h */
+enum {
+    NSFileNoSuchFileError = 4,
+    NSFileReadUnknownError = 256,
+    NSFileReadNoPermissionError = 257,
+    NSFileReadInvalidFileNameError = 258,
+    NSFileReadCorruptFileError = 259,
+    NSFileReadNoSuchFileError = 260,
+    NSFileReadInapplicableStringEncodingError = 261,
+    NSFileReadUnsupportedSchemeError = 262,
+    NSFileReadTooLargeError = 263,
+    NSFileWriteUnknownError = 512,
+    NSFileWriteNoPermissionError = 513,
+    NSFileWriteInvalidFileNameError = 514,
+    NSFileWriteFileExistsError = 516,
+    NSFileWriteInapplicableStringEncodingError = 517,
+    NSFileWriteUnsupportedSchemeError = 518,
+    NSFileWriteOutOfSpaceError = 640,
+    NSFileWriteVolumeReadOnlyError = 642,
+};
 
 @interface NSError : NSObject
 
 @property (readonly, copy) NSString *domain;
 @property (readonly) NSInteger code;
+/* Never nil (an empty dictionary when the error was made without one) */
+@property (readonly, copy) NSDictionary<NSErrorUserInfoKey, id> *userInfo;
+/* The NSLocalizedDescriptionKey of the user info; otherwise, as on macOS, "The operation couldn’t be completed. " and
+   the text of the errno value for an NSPOSIXErrorDomain error (and for a Cocoa error with an underlying one), or
+   "The operation couldn’t be completed. (<domain> error <code>.)". Apple's own sentences for the Cocoa file errors
+   ("The file “x” couldn’t be opened because there is no such file.") are not made. */
 @property (readonly, copy) NSString *localizedDescription;
 
-+ (instancetype)errorWithDomain:(NSString *)domain code:(NSInteger)code userInfo:(nullable id)dict NS_SWIFT_UNAVAILABLE("");
++ (instancetype)errorWithDomain:(NSErrorDomain)domain code:(NSInteger)code userInfo:(nullable NSDictionary<NSErrorUserInfoKey, id> *)dict NS_SWIFT_UNAVAILABLE("");
+- (instancetype)initWithDomain:(NSErrorDomain)domain code:(NSInteger)code userInfo:(nullable NSDictionary<NSErrorUserInfoKey, id> *)dict;
 
 @end
 

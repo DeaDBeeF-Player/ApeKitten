@@ -17,6 +17,10 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/* The errors are those of macOS: an NSCocoaErrorDomain code (NSFileNoSuchFileError, NSFileWriteFileExistsError,
+   NSFileReadNoSuchFileError...) with the path (NSFilePathErrorKey) and the errno value of the system as an
+   NSPOSIXErrorDomain error (NSUnderlyingErrorKey). createDirectoryAtPath: fails for a directory which is there already
+   (NSFileWriteFileExistsError) unless createIntermediates is YES, and for a file there always. */
 NS_SWIFT_NAME(FileManager)
 @interface NSFileManager : NSObject
 + (NSFileManager *)defaultManager;
@@ -35,7 +39,9 @@ NS_SWIFT_NAME(FileManager)
                     includingPropertiesForKeys:(nullable NSArray *)keys
                                        options:(NSUInteger)mask
                                          error:(NSError **)error;
+/* A directory with all it holds; a symbolic link itself, not what it leads to */
 - (BOOL)removeItemAtPath:(NSString *)path error:(NSError **)error;
+- (BOOL)removeItemAtURL:(NSURL *)URL error:(NSError **)error;
 @end
 
 NS_SWIFT_NAME(Bundle)

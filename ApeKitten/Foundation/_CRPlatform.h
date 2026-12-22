@@ -36,6 +36,15 @@ extern int _CRPlatformStat(const char *path, int *isDirectory);
 extern int _CRPlatformMakeDirectory(const char *path);
 /* A file or an empty directory */
 extern int _CRPlatformRemove(const char *path);
+/* A file, or a directory and all it holds. A symbolic link (a junction on Windows) is removed itself, never what it
+   leads to. Stops at the first failure. */
+extern int _CRPlatformRemoveTree(const char *path);
+/* A new file, opened to write ("wb"); EEXIST when there is something at `path` already. NULL with the errno value in
+   *error when it cannot be made. */
+extern FILE *_CRPlatformCreateFile(const char *path, int *error);
+/* The file `from` takes the place of `to` in one step (both are in one directory): a file at `to` is replaced; on POSIX
+   `from` gets the permissions of the file it replaces */
+extern int _CRPlatformReplaceFile(const char *from, const char *to);
 /* Calls `entry` for every name in the directory, "." and ".." left out */
 extern int _CRPlatformListDirectory(const char *path, void (*entry)(const char *name, void *context), void *context);
 

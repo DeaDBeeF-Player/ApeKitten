@@ -32,6 +32,31 @@ static size_t _cr_path_last_start(const char *s, size_t len) {
     return len;
 }
 
+/* The path as Foundation's path methods return it: a run of separators is one (the first of the run), the trailing one
+   goes (the root stays); on Windows the "//" of a network path stays. A copy, to be freed; its length in *length. */
+static char *_cr_path_tidy(const char *s, size_t *length) {
+    size_t n = strlen(s), out = 0;
+    char *tidy = (char *)malloc(n + 1);
+    if (!tidy) return NULL;
+    size_t i = 0;
+#ifdef _WIN32
+    if (n > 2 && _cr_is_path_separator(s[0]) && _cr_is_path_separator(s[1]) && !_cr_is_path_separator(s[2])) {
+        tidy[out++] = s[0];
+        tidy[out++] = s[1];
+        i = 2;
+    }
+#endif
+    for (; i < n; i++) {
+        if (_cr_is_path_separator(s[i]) && out > 0 && _cr_is_path_separator(tidy[out - 1])) continue;
+        tidy[out++] = s[i];
+    }
+    tidy[out] = 0;
+    out = _cr_path_length(tidy);
+    tidy[out] = 0;
+    *length = out;
+    return tidy;
+}
+
 @implementation NSObject
 
 + (void)load {
@@ -848,12 +873,14 @@ static BOOL _cr_encoding_is_utf16(NSUInteger e) {
 }
 
 + (instancetype)stringWithContentsOfFile:(NSString *)path encoding:(NSUInteger)enc error:(NSError **)error {
-    NSData *d = [NSData dataWithContentsOfFile:path];
-    if (!d) {
-        if (error) *error = [NSError errorWithDomain:@"NSCocoaErrorDomain" code:260 userInfo:nil];
-        return nil;
+    NSData *d = [NSData dataWithContentsOfFile:path options:0 error:error];
+    if (!d) return nil;
+    NSString *s = [[self alloc] initWithData:d encoding:enc];
+    if (!s && error) {
+        *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadInapplicableStringEncodingError
+                                 userInfo:path ? @{ NSFilePathErrorKey : path } : nil];
     }
-    return [[self alloc] initWithData:d encoding:enc];
+    return s;
 }
 
 - (NSString *)stringByAppendingFormat:(NSString *)format, ... {
@@ -864,9 +891,20 @@ static BOOL _cr_encoding_is_utf16(NSUInteger e) {
     return [self stringByAppendingString:tail];
 }
 
+/* As on macOS: on the tidied path ("/a//b/" + "x" is "/a/b.x"); nil for an empty path or the root, which cannot have
+   an extension */
 - (NSString *)stringByAppendingPathExtension:(NSString *)str {
     if (!str || str.length == 0) return [self copy];
-    return [NSString stringWithFormat:@"%@.%@", self, str];
+    size_t length = 0;
+    char *tidy = _cr_path_tidy([self UTF8String], &length);
+    if (!tidy) return nil;
+    BOOL root = length == 0 || (length == 1 && _cr_is_path_separator(tidy[0]));
+#ifdef _WIN32
+    root = root || (length == 3 && tidy[1] == ':');
+#endif
+    NSString *res = root ? nil : [[NSString stringWithUTF8String:tidy] stringByAppendingFormat:@".%@", str];
+    free(tidy);
+    return res;
 }
 
 - (NSComparisonResult)caseInsensitiveCompare:(NSString *)string {
@@ -937,23 +975,31 @@ static BOOL _cr_encoding_is_utf16(NSUInteger e) {
     return res;
 }
 
+/* As on macOS, the result is tidied: one separator between the parts, a run of them is one, none at the end
+   ("a//" and "//b//c//" make "a/b/c") */
 - (NSString *)stringByAppendingPathComponent:(NSString *)str {
-    if (!str || str.length == 0) return [self copy];
-    const char *a = [self UTF8String];
-    const char *b = [str UTF8String];
-    size_t al = strlen(a);
-    while (al > 1 && _cr_is_path_separator(a[al - 1])) al--;
+    const char *b = str ? [str UTF8String] : "";
     while (_cr_is_path_separator(*b)) b++;
-    size_t bl = strlen(b);
-    if (al == 0) return [NSString stringWithUTF8String:b];
-    int needSlash = !_cr_is_path_separator(a[al - 1]);
+    size_t al = 0, bl = 0;
+    char *a = _cr_path_tidy([self UTF8String], &al);
+    char *tail = _cr_path_tidy(b, &bl);
+    if (!a || !tail) {
+        free(a);
+        free(tail);
+        return @"";
+    }
+    int needSlash = al > 0 && bl > 0 && !_cr_is_path_separator(a[al - 1]);
     char *buf = (char *)malloc(al + (size_t)needSlash + bl + 1);
-    if (!buf) return @"";
-    memcpy(buf, a, al);
-    if (needSlash) buf[al] = '/';
-    memcpy(buf + al + needSlash, b, bl + 1);
-    NSString *res = [NSString stringWithUTF8String:buf];
-    free(buf);
+    NSString *res = @"";
+    if (buf) {
+        memcpy(buf, a, al);
+        if (needSlash) buf[al] = '/';
+        memcpy(buf + al + needSlash, tail, bl + 1);
+        res = [NSString stringWithUTF8String:buf];
+        free(buf);
+    }
+    free(a);
+    free(tail);
     return res;
 }
 
@@ -978,24 +1024,43 @@ static BOOL _cr_encoding_is_utf16(NSUInteger e) {
     return [NSString stringWithUTF8String:dot + 1];
 }
 
+/* On the tidied path, as on macOS ("/a//b" gives "/a") */
 - (NSString *)stringByDeletingLastPathComponent {
-    const char *s = [self UTF8String];
-    size_t len = _cr_path_length(s);
+    size_t len = 0;
+    char *s = _cr_path_tidy([self UTF8String], &len);
+    if (!s) return @"";
     size_t start = _cr_path_last_start(s, len);
-    if (start == 0) return @"";
-    if (start == 1) return _cr_new_string(s, 1);
+    NSString *res;
+    if (start == 0) {
+        res = @"";
+    } else if (start == 1) {
+        res = _cr_new_string(s, 1);
 #ifdef _WIN32
-    /* "C:/" and not "C:", which is the current directory of the drive */
-    if (start == 3 && s[1] == ':') return _cr_new_string(s, 3);
+    } else if (start == 3 && s[1] == ':') {
+        res = _cr_new_string(s, 3); /* "C:/" and not "C:", which is the current directory of the drive */
 #endif
-    return _cr_new_string(s, start - 1);
+    } else {
+        res = _cr_new_string(s, start - 1);
+    }
+    free(s);
+    return res;
 }
 
+/* On the tidied path, as on macOS ("/a//b.c/" gives "/a/b"); the extension is that of pathExtension (a dot which
+   begins or ends the last component starts none) */
 - (NSString *)stringByDeletingPathExtension {
-    const char *s = [self UTF8String];
-    const char *dot = strrchr(s, '.');
-    if (!dot || (size_t)(dot - s) < _cr_path_last_start(s, strlen(s)) || dot == s) return [self copy];
-    return _cr_new_string(s, (size_t)(dot - s));
+    size_t len = 0;
+    char *s = _cr_path_tidy([self UTF8String], &len);
+    if (!s) return @"";
+    size_t start = _cr_path_last_start(s, len);
+    char *dot = NULL;
+    for (size_t i = start; i < len; i++) {
+        if (s[i] == '.') dot = s + i;
+    }
+    BOOL cut = dot && dot != s + start && dot != s + len - 1;
+    NSString *res = _cr_new_string(s, cut ? (size_t)(dot - s) : len);
+    free(s);
+    return res;
 }
 
 /* Full Unicode case mapping, see cr_utf8_case_map_alloc */

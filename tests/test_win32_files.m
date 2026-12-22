@@ -78,16 +78,60 @@ static void test_remove_errors(void) {
     HANDLE handle = CreateFileA(file.UTF8String, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
     ASSERT_TRUE(handle != INVALID_HANDLE_VALUE);
     int result = _CRPlatformRemove(file.UTF8String);
+    int treeResult = _CRPlatformRemoveTree(folder.UTF8String);
+    NSError *error = nil;
+    BOOL removed = [[NSFileManager defaultManager] removeItemAtPath:folder error:&error];
     CloseHandle(handle);
     ASSERT_EQ(result, EBUSY);
-
-    NSError *error = nil;
-    ASSERT_TRUE(![[NSFileManager defaultManager] removeItemAtPath:folder error:&error]);
-    ASSERT_STR_EQ(error.domain.UTF8String, "NSPOSIXErrorDomain");
-    ASSERT_EQ(error.code, ENOTEMPTY);
+    ASSERT_EQ(treeResult, EBUSY);
+    ASSERT_TRUE(!removed);
+    ASSERT_STR_EQ(error.domain.UTF8String, "NSCocoaErrorDomain");
+    ASSERT_EQ(error.code, NSFileWriteUnknownError);
+    ASSERT_EQ([error.userInfo[NSUnderlyingErrorKey] code], EBUSY);
+    ASSERT_TRUE(GetFileAttributesA(folder.UTF8String) != INVALID_FILE_ATTRIBUTES);
 
     ASSERT_EQ(_CRPlatformRemove(file.UTF8String), 0);
     ASSERT_EQ(_CRPlatformRemove(folder.UTF8String), 0);
+}
+
+/* A whole tree goes, a read-only file in it too; a junction in it is removed, not what it leads to; new files are
+   made only where there is nothing; a file replaces another */
+static void test_remove_tree_create_and_replace(void) {
+    NSString *folder = files_folder("tree");
+    NSString *kept = files_folder("tree-kept");
+    ASSERT_EQ(_CRPlatformMakeDirectory(in_folder(folder, "sub")), 0);
+    FILE *fp = _CRPlatformFopen(in_folder(folder, "sub/read-only"), "wb");
+    ASSERT_TRUE(fp != NULL);
+    fclose(fp);
+    ASSERT_TRUE(SetFileAttributesA(in_folder(folder, "sub/read-only"), FILE_ATTRIBUTE_READONLY));
+    /* (a directory symbolic link needs a privilege; a junction is what a program can make, through mklink /J) */
+    NSString *link = [[folder stringByAppendingString:@"/junction"] stringByReplacingOccurrencesOfString:@"/" withString:@"\\"];
+    NSString *target = [kept stringByReplacingOccurrencesOfString:@"/" withString:@"\\"];
+    NSString *junction = [NSString stringWithFormat:@"cmd /c mklink /J \"%@\" \"%@\" >NUL 2>NUL", link, target];
+    BOOL hasJunction = system(junction.UTF8String) == 0 &&
+                       GetFileAttributesA(in_folder(folder, "junction")) != INVALID_FILE_ATTRIBUTES;
+    ASSERT_EQ(_CRPlatformRemoveTree(folder.UTF8String), 0);
+    ASSERT_TRUE(GetFileAttributesA(folder.UTF8String) == INVALID_FILE_ATTRIBUTES);
+    ASSERT_TRUE(GetFileAttributesA(in_folder(kept, "file")) != INVALID_FILE_ATTRIBUTES);
+    if (!hasJunction) fprintf(stderr, "  (no junction could be made: that part was not tried)\n");
+    ASSERT_EQ(_CRPlatformRemoveTree(in_folder(kept, "none")), ENOENT);
+
+    int error = 0;
+    ASSERT_TRUE(_CRPlatformCreateFile(in_folder(kept, "file"), &error) == NULL);
+    ASSERT_EQ(error, EEXIST);
+    ASSERT_TRUE(_CRPlatformCreateFile(kept.UTF8String, &error) == NULL);
+    ASSERT_EQ(error, EEXIST);
+    ASSERT_TRUE(_CRPlatformCreateFile(in_folder(kept, "none/new"), &error) == NULL);
+    ASSERT_EQ(error, ENOENT);
+    fp = _CRPlatformCreateFile(in_folder(kept, "new"), &error);
+    ASSERT_TRUE(fp != NULL);
+    fputs("new", fp);
+    fclose(fp);
+    ASSERT_EQ(_CRPlatformReplaceFile(in_folder(kept, "new"), in_folder(kept, "file")), 0);
+    ASSERT_TRUE(GetFileAttributesA(in_folder(kept, "new")) == INVALID_FILE_ATTRIBUTES);
+    ASSERT_EQ(_CRPlatformMakeDirectory(in_folder(kept, "dir")), 0);
+    ASSERT_EQ(_CRPlatformReplaceFile(in_folder(kept, "file"), in_folder(kept, "dir")), EISDIR);
+    ASSERT_EQ(_CRPlatformRemoveTree(kept.UTF8String), 0);
 }
 
 static void test_list_directory_errors(void) {
@@ -137,6 +181,7 @@ void run_win32_file_tests(void) {
     RUN_TEST(test_stat_errors);
     RUN_TEST(test_make_directory_errors);
     RUN_TEST(test_remove_errors);
+    RUN_TEST(test_remove_tree_create_and_replace);
     RUN_TEST(test_list_directory_errors);
     RUN_TEST(test_access_errors);
 }

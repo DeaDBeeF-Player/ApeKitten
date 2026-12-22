@@ -4,11 +4,14 @@
  */
 
 #import <Foundation/Foundation.h>
+#import <errno.h>
 #import <pthread.h>
 #import <stdatomic.h>
 #import <stdlib.h>
 #import <string.h>
 #import "_CRPlatform.h"
+#import "_CRFileErrors.h"
+#import "_CRUtf.h"
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
    (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
@@ -44,67 +47,154 @@
     return [[self alloc] initWithData:data];
 }
 
-+ (instancetype)dataWithContentsOfFile:(NSString *)path {
-    if (!path) return nil;
-    FILE *fp = _CRPlatformFopen([path UTF8String], "rb");
-    if (!fp) return nil;
-    fseek(fp, 0, SEEK_END);
-    long sz = ftell(fp);
-    fseek(fp, 0, SEEK_SET);
-    if (sz < 0) { fclose(fp); return nil; }
-    void *buf = sz > 0 ? malloc((size_t)sz) : NULL;
-    if (sz > 0 && (!buf || fread(buf, 1, (size_t)sz, fp) != (size_t)sz)) {
-        free(buf);
-        fclose(fp);
-        return nil;
+/* The bytes of the file at `path` (read to its end, whatever size it says it has), or NULL with the errno value of the
+   failure in *error; *length is their number. To be freed. */
+static void *_cr_read_file(const char *path, size_t *length, int *error) {
+    int isDirectory = 0;
+    int result = _CRPlatformStat(path, &isDirectory);
+    if (result == 0 && isDirectory) result = EISDIR;
+    if (result != 0) {
+        *error = result;
+        return NULL;
+    }
+    errno = 0;
+    FILE *fp = _CRPlatformFopen(path, "rb");
+    if (!fp) {
+        *error = errno ? errno : EIO;
+        return NULL;
+    }
+    size_t capacity = 0, n = 0;
+    if (fseek(fp, 0, SEEK_END) == 0) {
+        long size = ftell(fp);
+        if (size > 0) capacity = (size_t)size;
+        fseek(fp, 0, SEEK_SET);
+    }
+    capacity += 1; /* (the end is where a read gives nothing) */
+    unsigned char *bytes = malloc(capacity);
+    while (bytes) {
+        n += fread(bytes + n, 1, capacity - n, fp);
+        if (n < capacity) break;
+        unsigned char *grown = realloc(bytes, capacity * 2);
+        if (!grown) {
+            free(bytes);
+            bytes = NULL;
+            break;
+        }
+        bytes = grown;
+        capacity *= 2;
+    }
+    if (!bytes) {
+        *error = ENOMEM;
+    } else if (ferror(fp)) {
+        *error = errno ? errno : EIO;
+        free(bytes);
+        bytes = NULL;
     }
     fclose(fp);
-    NSData *d = [self dataWithBytes:buf length:(NSUInteger)sz];
-    free(buf);
-    return d;
+    *length = n;
+    return bytes;
+}
+
++ (instancetype)dataWithContentsOfFile:(NSString *)path {
+    return [self dataWithContentsOfFile:path options:0 error:NULL];
+}
+
++ (instancetype)dataWithContentsOfFile:(NSString *)path options:(NSDataReadingOptions)readOptionsMask error:(NSError **)errorPtr {
+    (void)readOptionsMask;
+    int error = ENOENT;
+    size_t length = 0;
+    void *bytes = path ? _cr_read_file([path UTF8String], &length, &error) : NULL;
+    if (!bytes) {
+        if (errorPtr) *errorPtr = _CRFileError(error, NO, path);
+        return nil;
+    }
+    if (length == 0) {
+        free(bytes);
+        return [self data];
+    }
+    return [[self alloc] initWithBytesNoCopy:bytes length:length freeWhenDone:YES];
 }
 
 + (instancetype)dataWithContentsOfURL:(NSURL *)url {
     return [self dataWithContentsOfURL:url options:0 error:NULL];
 }
 
-+ (instancetype)dataWithContentsOfURL:(NSURL *)url options:(NSUInteger)readOptionsMask error:(NSError **)errorPtr {
-    (void)readOptionsMask;
-    if (!url || !url.path) {
-        if (errorPtr) *errorPtr = [NSError errorWithDomain:@"NSCocoaErrorDomain" code:260 userInfo:nil];
++ (instancetype)dataWithContentsOfURL:(NSURL *)url options:(NSDataReadingOptions)readOptionsMask error:(NSError **)errorPtr {
+    if (!url.isFileURL || !url.path) {
+        /* (macOS loads http addresses too; other schemes fail like this) */
+        if (errorPtr) *errorPtr = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadUnknownError userInfo:nil];
         return nil;
     }
-    NSData *d = [self dataWithContentsOfFile:url.path];
-    if (!d && errorPtr) {
-        *errorPtr = [NSError errorWithDomain:@"NSCocoaErrorDomain" code:260 userInfo:nil];
+    return [self dataWithContentsOfFile:url.path options:readOptionsMask error:errorPtr];
+}
+
+/* Writes the bytes and closes the file: 0, or the errno value of the first failure (also of the close, which writes what
+   was buffered) */
+static int _cr_write_and_close(FILE *fp, const void *bytes, NSUInteger length) {
+    int error = 0;
+    errno = 0;
+    if (length > 0 && fwrite(bytes, 1, length, fp) != length) error = errno ? errno : EIO;
+    errno = 0;
+    if (fclose(fp) != 0 && error == 0) error = errno ? errno : EIO;
+    return error;
+}
+
+/* 0, or the errno value of the failure */
+static int _cr_write_file(const char *path, const void *bytes, NSUInteger length, NSDataWritingOptions mask) {
+    int isDirectory = 0;
+    if (_CRPlatformStat(path, &isDirectory) == 0 && isDirectory) return EISDIR;
+    int error = 0;
+    if (mask & NSDataWritingWithoutOverwriting) {
+        FILE *fp = _CRPlatformCreateFile(path, &error);
+        return fp ? _cr_write_and_close(fp, bytes, length) : error;
     }
-    return d;
+    if (!(mask & NSDataWritingAtomic)) {
+        errno = 0;
+        FILE *fp = _CRPlatformFopen(path, "wb");
+        if (!fp) return errno ? errno : EIO;
+        return _cr_write_and_close(fp, bytes, length);
+    }
+    /* atomically: into a new file next to it, which then takes its place; a failure leaves the old file as it was */
+    static atomic_uint counter;
+    size_t size = strlen(path) + 32;
+    char *temporary = malloc(size);
+    if (!temporary) return ENOMEM;
+    FILE *fp = NULL;
+    for (int attempt = 0; attempt < 100 && !fp; attempt++) {
+        unsigned noise = (unsigned)(_CRPlatformUnixTime() * 1e6) ^ (atomic_fetch_add(&counter, 1) * 2654435761u);
+        snprintf(temporary, size, "%s.%08x~", path, noise);
+        fp = _CRPlatformCreateFile(temporary, &error);
+        if (!fp && error != EEXIST) break;
+    }
+    if (fp) {
+        error = _cr_write_and_close(fp, bytes, length);
+        if (error == 0) error = _CRPlatformReplaceFile(temporary, path);
+        if (error != 0) _CRPlatformRemove(temporary);
+    }
+    free(temporary);
+    return error;
 }
 
 - (BOOL)writeToFile:(NSString *)path atomically:(BOOL)useAuxiliaryFile {
-    (void)useAuxiliaryFile;
-    if (!path) return NO;
-    FILE *fp = _CRPlatformFopen([path UTF8String], "wb");
-    if (!fp) return NO;
-    BOOL ok = YES;
-    if (_length > 0 && _bytes) {
-        ok = (fwrite(_bytes, 1, _length, fp) == _length);
-    }
-    fclose(fp);
-    return ok;
+    return [self writeToFile:path options:useAuxiliaryFile ? NSDataWritingAtomic : 0 error:NULL];
 }
 
-- (BOOL)writeToURL:(NSURL *)url options:(NSUInteger)writeOptionsMask error:(NSError **)errorPtr {
-    (void)writeOptionsMask;
-    if (!url || !url.path) {
-        if (errorPtr) *errorPtr = [NSError errorWithDomain:@"NSCocoaErrorDomain" code:512 userInfo:nil];
+- (BOOL)writeToFile:(NSString *)path options:(NSDataWritingOptions)writeOptionsMask error:(NSError **)errorPtr {
+    int error = path ? _cr_write_file([path UTF8String], _bytes, _length, writeOptionsMask) : ENOENT;
+    if (error != 0 && errorPtr) *errorPtr = _CRFileError(error, YES, path);
+    return error == 0;
+}
+
+- (BOOL)writeToURL:(NSURL *)url atomically:(BOOL)atomically {
+    return [self writeToURL:url options:atomically ? NSDataWritingAtomic : 0 error:NULL];
+}
+
+- (BOOL)writeToURL:(NSURL *)url options:(NSDataWritingOptions)writeOptionsMask error:(NSError **)errorPtr {
+    if (!url.isFileURL || !url.path) {
+        if (errorPtr) *errorPtr = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnsupportedSchemeError userInfo:nil];
         return NO;
     }
-    BOOL ok = [self writeToFile:url.path atomically:YES];
-    if (!ok && errorPtr) {
-        *errorPtr = [NSError errorWithDomain:@"NSCocoaErrorDomain" code:512 userInfo:nil];
-    }
-    return ok;
+    return [self writeToFile:url.path options:writeOptionsMask error:errorPtr];
 }
 
 - (instancetype)initWithBytes:(const void *)bytes length:(NSUInteger)length {
@@ -372,25 +462,71 @@ static NSRange _cr_data_clamp(NSRange range, NSUInteger length) {
 
 /* --- NSError --- */
 
-NSString *const NSLocalizedDescriptionKey = @"NSLocalizedDescription";
+NSErrorDomain const NSCocoaErrorDomain = @"NSCocoaErrorDomain";
+NSErrorDomain const NSPOSIXErrorDomain = @"NSPOSIXErrorDomain";
+NSErrorUserInfoKey const NSLocalizedDescriptionKey = @"NSLocalizedDescription";
+NSErrorUserInfoKey const NSUnderlyingErrorKey = @"NSUnderlyingError";
+NSErrorUserInfoKey const NSFilePathErrorKey = @"NSFilePath";
 
 @implementation NSError
 
-+ (instancetype)errorWithDomain:(NSString *)domain code:(NSInteger)code userInfo:(id)dict {
-    (void)dict;
-    NSError *err = [[self alloc] init];
-    if (err) {
-        err->_domain = [domain copy];
-        err->_code = code;
++ (instancetype)errorWithDomain:(NSErrorDomain)domain code:(NSInteger)code userInfo:(NSDictionary *)dict {
+    return [[self alloc] initWithDomain:domain code:code userInfo:dict];
+}
+
+- (instancetype)initWithDomain:(NSErrorDomain)domain code:(NSInteger)code userInfo:(NSDictionary *)dict {
+    self = [super init];
+    if (self) {
+        _domain = [domain copy];
+        _code = code;
+        _userInfo = [dict isKindOfClass:[NSDictionary class]] ? [dict copy] : @{};
     }
-    return err;
+    return self;
 }
 
 - (NSString *)localizedDescription {
-    return [NSString stringWithFormat:@"%@ (%ld)", _domain ?: @"Error", (long)_code];
+    NSString *given = _userInfo[NSLocalizedDescriptionKey];
+    if ([given isKindOfClass:[NSString class]]) return given;
+    NSError *posix = self;
+    if (![_domain isEqualToString:NSPOSIXErrorDomain]) posix = _userInfo[NSUnderlyingErrorKey];
+    if ([posix isKindOfClass:[NSError class]] && [posix.domain isEqualToString:NSPOSIXErrorDomain] && posix.code > 0) {
+        return [NSString stringWithFormat:@"The operation couldn\u2019t be completed. %s", strerror((int)posix.code)];
+    }
+    return [NSString stringWithFormat:@"The operation couldn\u2019t be completed. (%@ error %ld.)", _domain ?: @"",
+                                      (long)_code];
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:@"Error Domain=%@ Code=%ld \"%@\"", _domain, (long)_code, self.localizedDescription];
 }
 
 @end
+
+/* The code of a Cocoa error for the failure `error` (an errno value) of reading or writing a file, as Foundation has
+   them on macOS */
+static NSInteger _cr_file_error_code(int error, BOOL writing) {
+    switch (error) {
+    case ENOENT: return writing ? NSFileNoSuchFileError : NSFileReadNoSuchFileError;
+    case EPERM:
+    case EACCES: return writing ? NSFileWriteNoPermissionError : NSFileReadNoPermissionError;
+    case ENAMETOOLONG: return writing ? NSFileWriteInvalidFileNameError : NSFileReadInvalidFileNameError;
+    case EEXIST: return writing ? NSFileWriteFileExistsError : NSFileReadUnknownError;
+    case EROFS: return writing ? NSFileWriteVolumeReadOnlyError : NSFileReadUnknownError;
+#ifdef EDQUOT
+    case EDQUOT:
+#endif
+    case ENOSPC: return writing ? NSFileWriteOutOfSpaceError : NSFileReadUnknownError;
+    case EFBIG: return writing ? NSFileWriteUnknownError : NSFileReadTooLargeError;
+    default: return writing ? NSFileWriteUnknownError : NSFileReadUnknownError;
+    }
+}
+
+NSError *_CRFileError(int error, BOOL writing, NSString *path) {
+    NSMutableDictionary *info = [NSMutableDictionary dictionary];
+    if (path) info[NSFilePathErrorKey] = path;
+    if (error > 0) info[NSUnderlyingErrorKey] = [NSError errorWithDomain:NSPOSIXErrorDomain code:error userInfo:nil];
+    return [NSError errorWithDomain:NSCocoaErrorDomain code:_cr_file_error_code(error, writing) userInfo:info];
+}
 
 /* --- NSURL --- */
 
@@ -432,6 +568,29 @@ static NSString *_cr_percent_decoded(const char *s, size_t length) {
         }
     }
     NSString *result = _cr_string(out, n);
+    free(out);
+    return result;
+}
+
+/* Every "%XX" replaced by its byte (but "%00", which a string cannot hold); nil when the bytes are not UTF-8, as
+   Foundation has it for the parts of a URL which is not a file URL */
+static NSString *_cr_percent_decoded_all(const char *s, size_t length) {
+    char *out = (char *)malloc(length + 1);
+    if (!out) return nil;
+    size_t n = 0;
+    for (size_t i = 0; i < length; i++) {
+        int byte = -1;
+        if (s[i] == '%' && i + 2 < length && _cr_hex(s[i + 1]) >= 0 && _cr_hex(s[i + 2]) >= 0) {
+            byte = _cr_hex(s[i + 1]) * 16 + _cr_hex(s[i + 2]);
+        }
+        if (byte > 0) {
+            out[n++] = (char)byte;
+            i += 2;
+        } else {
+            out[n++] = s[i];
+        }
+    }
+    NSString *result = cr_utf8_validate(out, n) ? _cr_string(out, n) : nil;
     free(out);
     return result;
 }
@@ -487,6 +646,72 @@ static _CRURLParts _cr_url_split(const char *s) {
     return parts;
 }
 
+/* Where the parts of the authority [from, to) are: "user:password@" "host" (an IPv6 address in brackets) ":port" */
+typedef struct {
+    int hasUser, hasPassword, hasPort;
+    size_t user, userEnd, password, passwordEnd, host, hostEnd, port, portEnd;
+} _CRAuthorityParts;
+
+static _CRAuthorityParts _cr_authority_split(const char *s, size_t from, size_t to) {
+    _CRAuthorityParts a;
+    memset(&a, 0, sizeof a);
+    size_t at = to;
+    for (size_t i = from; i < to; i++) {
+        if (s[i] == '@') at = i;
+    }
+    a.host = from;
+    if (at < to) {
+        a.hasUser = 1;
+        a.user = from;
+        a.userEnd = at;
+        for (size_t i = from; i < at; i++) {
+            if (s[i] == ':') {
+                a.userEnd = i;
+                a.hasPassword = 1;
+                a.password = i + 1;
+                a.passwordEnd = at;
+                break;
+            }
+        }
+        a.host = at + 1;
+    }
+    size_t i = a.host;
+    if (i < to && s[i] == '[') {
+        while (i < to && s[i] != ']') i++;
+        if (i < to) i++;
+    }
+    while (i < to && s[i] != ':') i++;
+    a.hostEnd = i;
+    if (i < to) {
+        a.hasPort = 1;
+        a.port = i + 1;
+        a.portEnd = to;
+    }
+    return a;
+}
+
+/* The authority of an absolute string, if it has one */
+static BOOL _cr_url_authority(const char *s, _CRAuthorityParts *authority) {
+    _CRURLParts parts = _cr_url_split(s);
+    if (!parts.hasAuthority) return NO;
+    *authority = _cr_authority_split(s, parts.authority, parts.authorityEnd);
+    return YES;
+}
+
+/* The path of a URL is that of its address without one trailing "/" (as on macOS: "/a//" is "/a/"), but "/" (and on
+   Windows "C:/") stays */
+static NSString *_cr_url_path_without_slash(NSString *path) {
+    const char *s = [path UTF8String];
+    size_t length = strlen(s);
+    if (length > 1 && s[length - 1] == '/') {
+#ifdef _WIN32
+        if (length == 3 && s[1] == ':') return path;
+#endif
+        return _cr_string(s, length - 1);
+    }
+    return path;
+}
+
 /* The path of a file URL with this host and this (decoded) path */
 static NSString *_cr_file_url_path(NSString *host, NSString *path) {
     BOOL local = host.length == 0 || [host caseInsensitiveCompare:@"localhost"] == NSOrderedSame;
@@ -504,20 +729,10 @@ static NSString *_cr_file_url_path(NSString *host, NSString *path) {
 #else
     (void)local;
 #endif
-    const char *s = [path UTF8String];
-    size_t length = strlen(s);
-    while (length > 1 && s[length - 1] == '/') {
-#ifdef _WIN32
-        if (length == 3 && s[1] == ':') break;
-#endif
-        length--;
-    }
-    return _cr_string(s, length);
+    return _cr_url_path_without_slash(path);
 }
 
-@implementation NSURL {
-    NSString *_urlPath; /* the decoded path of a URL which is not a file URL */
-}
+@implementation NSURL
 
 + (instancetype)URLWithString:(NSString *)URLString {
     return [[self alloc] initWithString:URLString];
@@ -557,20 +772,29 @@ static NSString *_cr_file_url_path(NSString *host, NSString *path) {
     _absoluteString = [NSString stringWithUTF8String:encoded];
 
     parts = _cr_url_split(encoded);
+    if (parts.hasAuthority) {
+        /* a port is digits (an empty one is none) */
+        _CRAuthorityParts authority = _cr_authority_split(encoded, parts.authority, parts.authorityEnd);
+        for (size_t i = authority.port; authority.hasPort && i < authority.portEnd; i++) {
+            if (encoded[i] < '0' || encoded[i] > '9') {
+                free(encoded);
+                return nil;
+            }
+        }
+    }
     if (parts.schemeLength) _scheme = _cr_string(encoded, parts.schemeLength);
     _fileURL = _scheme && [_scheme caseInsensitiveCompare:@"file"] == NSOrderedSame;
     size_t length = parts.pathEnd - parts.path;
-    NSString *path = _cr_percent_decoded(encoded + parts.path, length);
-    /* "scheme:something" has no path of folders and files */
+    /* "scheme:something" has no path of folders and files (its path is nil) */
     BOOL opaque = parts.schemeLength && !parts.hasAuthority && encoded[parts.path] != '/';
     if (_fileURL) {
+        NSString *path = _cr_percent_decoded(encoded + parts.path, length);
         NSString *host = _cr_percent_decoded(encoded + parts.authority, parts.authorityEnd - parts.authority);
         if (!opaque && (host.length > 0 || length > 0)) _path = _cr_file_url_path(host, path);
-    } else {
-        const char *s = opaque ? "" : [path UTF8String];
-        size_t n = strlen(s);
-        while (n > 1 && s[n - 1] == '/') n--;
-        _urlPath = _cr_string(s, n);
+    } else if (!opaque) {
+        /* all escapes are decoded ("%2F" too); a path which is not UTF-8 then is nil */
+        NSString *path = _cr_percent_decoded_all(encoded + parts.path, length);
+        _path = path ? _cr_url_path_without_slash(path) : nil;
     }
     free(encoded);
     return self;
@@ -588,7 +812,7 @@ static NSString *_cr_file_url_path(NSString *host, NSString *path) {
 
     char *absolute = _CRPlatformAbsolutePath([path UTF8String]);
     const char *s = absolute ? absolute : [path UTF8String];
-    size_t length = strlen(s);
+    size_t full = strlen(s), length = full;
     BOOL trailing = s[length - 1] == '/';
     while (length > 1 && s[length - 1] == '/') {
 #ifdef _WIN32
@@ -598,15 +822,24 @@ static NSString *_cr_file_url_path(NSString *host, NSString *path) {
     }
     _fileURL = YES;
     _scheme = @"file";
-    _path = _cr_string(s, length);
+    NSString *bare = _cr_string(s, length); /* without the trailing separators */
+    NSString *given = _cr_string(s, full);
     free(absolute);
 
     if (directory < 0) {
         int isDirectory = 0;
-        directory = trailing || (_CRPlatformStat([_path UTF8String], &isDirectory) == 0 && isDirectory);
+        directory = trailing || (_CRPlatformStat([bare UTF8String], &isDirectory) == 0 && isDirectory);
+    }
+    /* as on macOS, the separators at the end of a directory's path stay in the address ("/a//" is "file:///a//", its
+       path "/a/"); a file has none */
+    if (directory && trailing) {
+        length = full;
+        _path = _cr_url_path_without_slash(given);
+    } else {
+        _path = bare;
     }
 
-    const char *p = [_path UTF8String];
+    const char *p = [given UTF8String];
     char *url = (char *)malloc(sizeof("file:///") + 3 * length + 1);
     if (!url) return nil;
     char *out = url;
@@ -629,35 +862,87 @@ static NSString *_cr_file_url_path(NSString *host, NSString *path) {
 }
 
 - (NSString *)lastPathComponent {
-    return [(_fileURL ? _path : _urlPath) lastPathComponent];
+    return _path ? [_path lastPathComponent] : nil;
 }
 
 - (NSString *)pathExtension {
-    return [(_fileURL ? _path : _urlPath) pathExtension];
+    return _path ? [_path pathExtension] : nil;
 }
 
-/* `directory`: 1 and 0 as the caller says, -1 to look at the file system (file URLs) */
+- (NSString *)host {
+    _CRAuthorityParts a;
+    const char *s = [_absoluteString UTF8String];
+    if (!_cr_url_authority(s, &a)) return nil;
+    size_t from = a.host, to = a.hostEnd;
+    if (to > from + 1 && s[from] == '[' && s[to - 1] == ']') {
+        from++; /* an IPv6 address, without its brackets */
+        to--;
+    }
+    return to > from ? _cr_percent_decoded_all(s + from, to - from) : nil;
+}
+
+- (NSNumber *)port {
+    _CRAuthorityParts a;
+    const char *s = [_absoluteString UTF8String];
+    if (!_cr_url_authority(s, &a) || !a.hasPort || a.portEnd == a.port) return nil;
+    long long value = 0;
+    for (size_t i = a.port; i < a.portEnd && value < 0x7fffffff; i++) value = value * 10 + (s[i] - '0');
+    return @((NSInteger)value);
+}
+
+- (NSString *)user {
+    _CRAuthorityParts a;
+    const char *s = [_absoluteString UTF8String];
+    if (!_cr_url_authority(s, &a) || !a.hasUser) return nil;
+    return _cr_percent_decoded_all(s + a.user, a.userEnd - a.user);
+}
+
+- (NSString *)password {
+    _CRAuthorityParts a;
+    const char *s = [_absoluteString UTF8String];
+    if (!_cr_url_authority(s, &a) || !a.hasPassword) return nil;
+    return _cr_percent_decoded_all(s + a.password, a.passwordEnd - a.password);
+}
+
+/* What follows "?" up to the fragment, as it is written (not decoded) */
+- (NSString *)query {
+    const char *s = [_absoluteString UTF8String];
+    _CRURLParts parts = _cr_url_split(s);
+    if (s[parts.pathEnd] != '?') return nil;
+    const char *from = s + parts.pathEnd + 1;
+    return _cr_string(from, strcspn(from, "#"));
+}
+
+/* What follows the first "#", as it is written */
+- (NSString *)fragment {
+    const char *hash = strchr([_absoluteString UTF8String], '#');
+    return hash ? [NSString stringWithUTF8String:hash + 1] : nil;
+}
+
+/* `directory`: 1 and 0 as the caller says, -1 to look at the file system (file URLs). As on macOS the component joins
+   the path with one "/" when neither has one there, and as it is otherwise ("a/" and "/b" make "a//b"); isDirectory
+   YES adds a "/" (a file URL gets none when the component ends with one), NO takes the "/" at the end of the
+   component away in a file URL and keeps it in other URLs. A URL with no path of folders ("mailto:...") has none. */
 - (NSURL *)_URLByAppendingPathComponent:(NSString *)pathComponent directory:(int)directory {
-    if (!pathComponent) return nil;
+    if (!pathComponent || !_path) return nil;
 #ifdef _WIN32
     if (_fileURL) pathComponent = [pathComponent stringByReplacingOccurrencesOfString:@"\\" withString:@"/"];
 #endif
     const char *s = [_absoluteString UTF8String];
     const char *component = [pathComponent UTF8String];
-    while (*component == '/') component++;
+    size_t componentLength = strlen(component);
+    while (_fileURL && directory == 0 && componentLength > 0 && component[componentLength - 1] == '/') componentLength--;
     _CRURLParts parts = _cr_url_split(s);
 
     size_t end = parts.pathEnd;
-    while (end > parts.path && s[end - 1] == '/') end--;
-    char *url = (char *)malloc(strlen(s) + 3 * strlen(component) + 3);
+    char *url = (char *)malloc(strlen(s) + 3 * componentLength + 3);
     if (!url) return nil;
     memcpy(url, s, end);
     char *out = url + end;
-    if (parts.hasAuthority || parts.pathEnd > parts.path) *out++ = '/';
-    out = _cr_url_put_path(out, component, strlen(component));
     char *start = url + parts.path;
-    if (directory == 1 && out > start && out[-1] != '/') *out++ = '/';
-    while (directory == 0 && out > start + 1 && out[-1] == '/') out--;
+    if (!(out > start && out[-1] == '/') && component[0] != '/') *out++ = '/';
+    out = _cr_url_put_path(out, component, componentLength);
+    if (directory == 1 && !(_fileURL && out > start && out[-1] == '/')) *out++ = '/';
     BOOL hasSlash = out > start && out[-1] == '/';
     strcpy(out, s + parts.pathEnd); /* the query and the fragment */
     NSURL *result = [NSURL URLWithString:[NSString stringWithUTF8String:url]];

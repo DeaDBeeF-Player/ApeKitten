@@ -13,7 +13,9 @@
 #include <shlobj.h>
 #include <winhttp.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <io.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -227,6 +229,111 @@ int _CRPlatformRemove(const char *path) {
     if (!wpath) return EINVAL;
     if (!(isDirectory ? RemoveDirectoryW(wpath) : DeleteFileW(wpath))) result = _cr_errno(GetLastError(), wpath);
     free(wpath);
+    return result;
+}
+
+/* Removes one file or empty directory (`attributes` its attributes); a read-only file loses that attribute first, as
+   POSIX would remove it */
+static int _cr_remove_one(const wchar_t *wpath, DWORD attributes) {
+    BOOL directory = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    if (directory ? RemoveDirectoryW(wpath) : DeleteFileW(wpath)) return 0;
+    DWORD error = GetLastError();
+    if (error == ERROR_ACCESS_DENIED && (attributes & FILE_ATTRIBUTE_READONLY) &&
+        SetFileAttributesW(wpath, attributes & ~(DWORD)FILE_ATTRIBUTE_READONLY)) {
+        if (directory ? RemoveDirectoryW(wpath) : DeleteFileW(wpath)) return 0;
+        error = GetLastError();
+        SetFileAttributesW(wpath, attributes);
+    }
+    return _cr_errno(error, wpath);
+}
+
+static int _cr_remove_tree(const wchar_t *wpath) {
+    DWORD attributes = GetFileAttributesW(wpath);
+    if (attributes == INVALID_FILE_ATTRIBUTES) return _cr_errno(GetLastError(), wpath);
+    /* a symbolic link or a junction to a directory is removed itself, not what it leads to */
+    if ((attributes & FILE_ATTRIBUTE_DIRECTORY) && !(attributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        size_t length = wcslen(wpath);
+        wchar_t *pattern = malloc((length + 3) * sizeof(wchar_t));
+        if (!pattern) return ENOMEM;
+        memcpy(pattern, wpath, length * sizeof(wchar_t));
+        memcpy(pattern + length, L"/*", 3 * sizeof(wchar_t));
+        WIN32_FIND_DATAW data;
+        HANDLE find = FindFirstFileW(pattern, &data);
+        free(pattern);
+        int result = 0;
+        if (find != INVALID_HANDLE_VALUE) {
+            do {
+                if (wcscmp(data.cFileName, L".") == 0 || wcscmp(data.cFileName, L"..") == 0) continue;
+                size_t nameLength = wcslen(data.cFileName);
+                wchar_t *child = malloc((length + nameLength + 2) * sizeof(wchar_t));
+                if (!child) {
+                    result = ENOMEM;
+                    break;
+                }
+                memcpy(child, wpath, length * sizeof(wchar_t));
+                child[length] = L'/';
+                memcpy(child + length + 1, data.cFileName, (nameLength + 1) * sizeof(wchar_t));
+                result = _cr_remove_tree(child);
+                free(child);
+            } while (result == 0 && FindNextFileW(find, &data));
+            FindClose(find);
+        }
+        if (result != 0) return result;
+    }
+    return _cr_remove_one(wpath, attributes);
+}
+
+int _CRPlatformRemoveTree(const char *path) {
+    wchar_t *wpath = _cr_wide(path);
+    if (!wpath) return EINVAL;
+    int result = _cr_remove_tree(wpath);
+    free(wpath);
+    return result;
+}
+
+FILE *_CRPlatformCreateFile(const char *path, int *error) {
+    wchar_t *wpath = _cr_wide(path);
+    if (!wpath) {
+        *error = EINVAL;
+        return NULL;
+    }
+    HANDLE handle = CreateFileW(wpath, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, CREATE_NEW,
+                                FILE_ATTRIBUTE_NORMAL, NULL);
+    FILE *fp = NULL;
+    if (handle == INVALID_HANDLE_VALUE) {
+        DWORD code = GetLastError();
+        /* a directory there is "access denied" */
+        DWORD attributes = GetFileAttributesW(wpath);
+        *error = attributes != INVALID_FILE_ATTRIBUTES ? EEXIST : _cr_errno(code, wpath);
+    } else {
+        int fd = _open_osfhandle((intptr_t)handle, _O_WRONLY | _O_BINARY);
+        fp = fd >= 0 ? _fdopen(fd, "wb") : NULL;
+        if (!fp) {
+            *error = EIO;
+            if (fd >= 0) _close(fd);
+            else CloseHandle(handle);
+            DeleteFileW(wpath);
+        }
+    }
+    free(wpath);
+    return fp;
+}
+
+int _CRPlatformReplaceFile(const char *from, const char *to) {
+    wchar_t *wfrom = _cr_wide(from);
+    wchar_t *wto = _cr_wide(to);
+    int result = 0;
+    if (!wfrom || !wto) {
+        result = EINVAL;
+    } else if (!MoveFileExW(wfrom, wto, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DWORD error = GetLastError();
+        /* a directory at `to` refuses as "access denied" */
+        DWORD attributes = GetFileAttributesW(wto);
+        result = attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) ? EISDIR
+                                                                                                  : _cr_errno(error, wto);
+    }
+    free(wfrom);
+    free(wto);
     return result;
 }
 

@@ -12,6 +12,7 @@
 #import <stdlib.h>
 #import <string.h>
 #import "_CRPlatform.h"
+#import "_CRFileErrors.h"
 
 /* --- NSNotification & NSNotificationCenter --- */
 
@@ -257,51 +258,67 @@ static void _cr_collect_name(const char *name, void *context) {
 }
 
 - (NSArray<NSString *> *)contentsOfDirectoryAtPath:(NSString *)path error:(NSError **)error {
-    if (!path) return nil;
     NSMutableArray<NSString *> *res = [NSMutableArray array];
-    int err = _CRPlatformListDirectory([path UTF8String], _cr_collect_name, (__bridge void *)res);
+    int err = path.length > 0 ? _CRPlatformListDirectory([path UTF8String], _cr_collect_name, (__bridge void *)res)
+                              : ENOENT;
     if (err != 0) {
-        if (error) *error = [NSError errorWithDomain:@"NSPOSIXErrorDomain" code:err userInfo:nil];
+        if (error) *error = _CRFileError(err, NO, path);
         return nil;
     }
     return res;
 }
 
+/* 0, or the errno value of the failure */
+static int _cr_make_directory(const char *path, BOOL createIntermediates) {
+    if (!*path) return ENOENT;
+    if (!createIntermediates) return _CRPlatformMakeDirectory(path); /* EEXIST for a directory too */
+    int isDirectory = 0;
+    if (_CRPlatformStat(path, &isDirectory) == 0) return isDirectory ? 0 : EEXIST;
+    char *copy = strdup(path);
+    if (!copy) return ENOMEM;
+    /* the directories on the way (those which are there say EEXIST; a file on the way makes the last one fail) */
+    for (char *s = copy + 1; *s; s++) {
+        if (_cr_is_path_separator(*s)) {
+            char separator = *s;
+            *s = '\0';
+            _CRPlatformMakeDirectory(copy);
+            *s = separator;
+        }
+    }
+    int err = _CRPlatformMakeDirectory(copy);
+    /* (with a trailing separator the directory was made on the way) */
+    if (err == EEXIST && _CRPlatformStat(copy, &isDirectory) == 0 && isDirectory) err = 0;
+    free(copy);
+    return err;
+}
+
+/* As on macOS: a directory which is there already is an error (NSFileWriteFileExistsError) unless createIntermediates
+   is YES, a file there always is; the errors are those of _CRFileError */
 - (BOOL)createDirectoryAtPath:(NSString *)path
   withIntermediateDirectories:(BOOL)createIntermediates
                    attributes:(NSDictionary *)attributes
                         error:(NSError **)error {
     (void)attributes;
-    if (!path) return NO;
-    const char *p = [path UTF8String];
-    int err;
-    if (!createIntermediates) {
-        err = _CRPlatformMakeDirectory(p);
-    } else {
-        char *copy = strdup(p);
-        if (!copy) return NO;
-        for (char *s = copy + 1; *s; s++) {
-            if (_cr_is_path_separator(*s)) {
-                char separator = *s;
-                *s = '\0';
-                _CRPlatformMakeDirectory(copy);
-                *s = separator;
-            }
-        }
-        err = _CRPlatformMakeDirectory(copy);
-        free(copy);
-    }
-    if (err == 0 || err == EEXIST) return YES;
-    if (error) *error = [NSError errorWithDomain:@"NSPOSIXErrorDomain" code:err userInfo:nil];
+    int err = _cr_make_directory(path ? [path UTF8String] : "", createIntermediates);
+    if (err == 0) return YES;
+    if (error) *error = _CRFileError(err, YES, path);
     return NO;
 }
 
+/* A directory goes with all it holds; a symbolic link is removed itself, not what it leads to */
 - (BOOL)removeItemAtPath:(NSString *)path error:(NSError **)error {
-    if (!path) return NO;
-    int err = _CRPlatformRemove([path UTF8String]);
+    int err = path.length > 0 ? _CRPlatformRemoveTree([path UTF8String]) : ENOENT;
     if (err == 0) return YES;
-    if (error) *error = [NSError errorWithDomain:@"NSPOSIXErrorDomain" code:err userInfo:nil];
+    if (error) *error = _CRFileError(err, YES, path);
     return NO;
+}
+
+- (BOOL)removeItemAtURL:(NSURL *)URL error:(NSError **)error {
+    if (!URL.isFileURL) {
+        if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnsupportedSchemeError userInfo:nil];
+        return NO;
+    }
+    return [self removeItemAtPath:URL.path error:error];
 }
 
 - (BOOL)createDirectoryAtURL:(NSURL *)url
