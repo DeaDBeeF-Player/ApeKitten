@@ -156,7 +156,10 @@
 
     /* Which view takes the room which is left when priorities do not say, as AppKit's engine picks it: a view with no
        size of its own along the stack before one with; of the former the last in a row and the first in a column, of
-       the latter the first. Each asks for no size at all, a little harder than the one which gets the room. */
+       the latter the first. Each asks for no size at all, a little harder than the one which gets the room, and weaker
+       than any priority a program can give (1 is the least): AppKit's engine only picks among what the constraints
+       leave open, so a view whose compression resistance or a stack whose hugging is 1 still has its way (a slider
+       which resists and hugs at 1 beside a field of a fixed width fills the row, macOS 27). */
     BOOL allIntrinsic = YES;
     for (NSUInteger i = 0; i < n; i++) {
         uint32_t cW = 0, cH = 0;
@@ -164,7 +167,7 @@
         BOOL intrinsic = _cr_layout_ctx_intrinsic(ctx, vis[i], !horizontal, NULL);
         allIntrinsic = allIntrinsic && intrinsic;
         NSUInteger rank = !intrinsic && horizontal ? n - 1 - i : i;
-        double priority = (intrinsic ? 3.0 : 2.0) + 0.001 * (double)rank;
+        double priority = (intrinsic ? 0.6 : 0.5) + 0.0001 * (double)(rank < 999 ? rank : 999);
         uint32_t size[1] = { horizontal ? cW : cH };
         double one[1] = { 1.0 };
         _cr_layout_ctx_add_eq(ctx, size, one, 1, 0.0, 0, priority);

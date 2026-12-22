@@ -11,6 +11,7 @@
  */
 #import <Cocoa/Cocoa.h>
 #import "test_harness.h"
+#import <objc/runtime.h>
 #include <math.h>
 #ifdef _WIN32
 extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
@@ -439,6 +440,183 @@ static void test_help_button_stays_round_when_its_row_is_pushed(void) {
     form_beside_a_list(@[ @"A long name of a preset (12345)", @"Short" ], NO);
 }
 
+/* The size a built-in control asks for, as AppKit reports it: its natural size, or NSViewNoIntrinsicMetric along the
+   axis where it takes what it gets (macOS 27: OK button 42.5 x 24, slider -1 x 16, vertical slider 16 x -1, field
+   -1 x 24, bar -1 x 20, spinner 32 x 32, separator -1 x 1, empty image view 0 x 0, tab/scroll/split view -1 x -1;
+   also stepper 20 x 24, level indicator -1 x 16, switch 54 x 24, which ApeKitten does not have).
+   The natural sizes differ between toolkits: only which axes have one is compared. */
+static void test_controls_have_an_intrinsic_size(void) {
+    [NSApplication sharedApplication];
+    const CGFloat none = NSViewNoIntrinsicMetric;
+    NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [popup addItemWithTitle:@"Item one"];
+    NSSegmentedControl *segmented = [NSSegmentedControl segmentedControlWithLabels:@[ @"a", @"bb" ]
+                                                                      trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                                            target:nil
+                                                                            action:NULL];
+    NSProgressIndicator *spinner = [[NSProgressIndicator alloc] initWithFrame:NSZeroRect];
+    spinner.style = NSProgressIndicatorStyleSpinning;
+    NSArray<NSView *> *sized = @[
+        button(@"OK"), [NSButton checkboxWithTitle:@"Check" target:nil action:NULL],
+        [NSButton radioButtonWithTitle:@"Radio" target:nil action:NULL], popup, segmented,
+        [[NSColorWell alloc] initWithFrame:NSZeroRect], label(@"Hello"),
+        spinner
+    ];
+    NSSlider *slider = [[NSSlider alloc] initWithFrame:NSZeroRect];
+    NSSlider *upright = [[NSSlider alloc] initWithFrame:NSZeroRect];
+    upright.vertical = YES;
+    NSProgressIndicator *bar = [[NSProgressIndicator alloc] initWithFrame:NSZeroRect];
+    NSArray<NSView *> *across = @[ field(), [[NSSearchField alloc] initWithFrame:NSZeroRect], bar ];
+    NSButton *ok = button(@"OK");
+    /* (in a window: GTK 3 measures a widget which is not shown yet as empty) */
+    NSView *root = plain(400, 400);
+    CGFloat y = 10;
+    NSMutableArray<NSView *> *all = [NSMutableArray arrayWithArray:sized];
+    [all addObjectsFromArray:across];
+    [all addObject:slider];
+    [all addObject:ok];
+    for (NSView *view in all) {
+        view.frame = NSMakeRect(10, y, 100, 30);
+        y += 32;
+        [root addSubview:view];
+    }
+    upright.frame = NSMakeRect(300, 10, 30, 100);
+    [root addSubview:upright];
+    NSWindow *window = show(root, 400, 400);
+    NSSize okSize = ok.intrinsicContentSize, okFitting = ok.fittingSize;
+    NSSize sliderSize = slider.intrinsicContentSize, uprightSize = upright.intrinsicContentSize;
+    NSMutableArray<NSValue *> *sizes = [NSMutableArray array], *acrossSizes = [NSMutableArray array];
+    for (NSView *view in sized) [sizes addObject:[NSValue valueWithSize:view.intrinsicContentSize]];
+    for (NSView *view in across) [acrossSizes addObject:[NSValue valueWithSize:view.intrinsicContentSize]];
+    [window close];
+    for (NSUInteger i = 0; i < sized.count; i++) {
+        NSSize size = sizes[i].sizeValue;
+        if (!(size.width > 0 && size.height > 0)) {
+            fprintf(stderr, "  %s: %g x %g\n", class_getName(object_getClass(sized[i])), size.width, size.height);
+        }
+        ASSERT_TRUE(size.width > 0 && size.height > 0);
+    }
+    /* what layout gives a control is its natural size */
+    ASSERT_DOUBLE_EQ(ceil(okSize.width), okFitting.width, 1.0);
+    ASSERT_DOUBLE_EQ(ceil(okSize.height), okFitting.height, 1.0);
+    ASSERT_DOUBLE_EQ(sliderSize.width, none, 0);
+    ASSERT_TRUE(sliderSize.height > 0);
+    ASSERT_TRUE(uprightSize.width > 0);
+    ASSERT_DOUBLE_EQ(uprightSize.height, none, 0);
+    for (NSValue *value in acrossSizes) {
+        ASSERT_DOUBLE_EQ(value.sizeValue.width, none, 0);
+        ASSERT_TRUE(value.sizeValue.height > 0);
+    }
+    NSBox *separator = [[NSBox alloc] initWithFrame:NSZeroRect];
+    separator.boxType = NSBoxSeparator;
+    ASSERT_DOUBLE_EQ(separator.intrinsicContentSize.width, none, 0);
+    ASSERT_DOUBLE_EQ(separator.intrinsicContentSize.height, 1, 0);
+    NSImageView *image = [[NSImageView alloc] initWithFrame:NSZeroRect];
+    ASSERT_DOUBLE_EQ(image.intrinsicContentSize.width, 0, 0);
+    ASSERT_DOUBLE_EQ(image.intrinsicContentSize.height, 0, 0);
+    image.image = [[NSImage alloc] initWithSize:NSMakeSize(20, 10)];
+    ASSERT_DOUBLE_EQ(image.intrinsicContentSize.width, 20, 0);
+    ASSERT_DOUBLE_EQ(image.intrinsicContentSize.height, 10, 0);
+    NSArray<NSView *> *unsized = @[
+        [[NSTabView alloc] initWithFrame:NSZeroRect], [[NSScrollView alloc] initWithFrame:NSZeroRect],
+        [[NSSplitView alloc] initWithFrame:NSZeroRect], plain(10, 10), [[NSStackView alloc] initWithFrame:NSZeroRect]
+    ];
+    for (NSView *view in unsized) {
+        ASSERT_DOUBLE_EQ(view.intrinsicContentSize.width, none, 0);
+        ASSERT_DOUBLE_EQ(view.intrinsicContentSize.height, none, 0);
+    }
+}
+
+/* A view which a subclass gives a size of its own is placed at it, also a subclass of a built-in control */
+@interface CRTestSizedImageView : NSImageView
+@end
+@implementation CRTestSizedImageView
+- (NSSize)intrinsicContentSize { return NSMakeSize(32, 32); }
+@end
+
+static void test_subclass_intrinsic_size_places_the_view(void) {
+    CRTestSizedImageView *image = [[CRTestSizedImageView alloc] initWithFrame:NSZeroRect];
+    NSView *root = plain(300, 100);
+    image.translatesAutoresizingMaskIntoConstraints = NO;
+    [root addSubview:image];
+    [NSLayoutConstraint activateConstraints:@[
+        [image.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:10],
+        [image.topAnchor constraintEqualToAnchor:root.topAnchor constant:10],
+    ]];
+    NSWindow *window = show(root, 300, 100);
+    ASSERT_FRAME(image, 10, 58, 32, 32);
+    [window close];
+}
+
+/* What constraints make of containers inside containers, before they are in a window (macOS 27: a grid of a label
+   and a button in a view with margins of 10 is 68 x 44, that view in one with margins of 5 is 78 x 54) */
+static void test_fitting_size_of_nested_containers(void) {
+    [NSApplication sharedApplication];
+    NSGridView *grid = [NSGridView gridViewWithViews:@[ @[ label(@"A"), button(@"B") ] ]];
+    NSSize alone = grid.fittingSize;
+    ASSERT_TRUE(alone.width > 0 && alone.height > 0);
+    NSView *inner = plain(0, 0), *outer = plain(0, 0);
+    grid.translatesAutoresizingMaskIntoConstraints = NO;
+    inner.translatesAutoresizingMaskIntoConstraints = NO;
+    [inner addSubview:grid];
+    [outer addSubview:inner];
+    [NSLayoutConstraint activateConstraints:@[
+        [grid.leadingAnchor constraintEqualToAnchor:inner.leadingAnchor constant:10],
+        [grid.trailingAnchor constraintEqualToAnchor:inner.trailingAnchor constant:-10],
+        [grid.topAnchor constraintEqualToAnchor:inner.topAnchor constant:10],
+        [grid.bottomAnchor constraintEqualToAnchor:inner.bottomAnchor constant:-10],
+        [inner.leadingAnchor constraintEqualToAnchor:outer.leadingAnchor constant:5],
+        [inner.trailingAnchor constraintEqualToAnchor:outer.trailingAnchor constant:-5],
+        [inner.topAnchor constraintEqualToAnchor:outer.topAnchor constant:5],
+        [inner.bottomAnchor constraintEqualToAnchor:outer.bottomAnchor constant:-5],
+    ]];
+    ASSERT_DOUBLE_EQ(inner.fittingSize.width, alone.width + 20, 1.0);
+    ASSERT_DOUBLE_EQ(inner.fittingSize.height, alone.height + 20, 1.0);
+    ASSERT_DOUBLE_EQ(outer.fittingSize.width, alone.width + 30, 1.0);
+    ASSERT_DOUBLE_EQ(outer.fittingSize.height, alone.height + 30, 1.0);
+
+    /* a grid in a grid is as wide as its column with the other column and the spacing */
+    NSTextField *title = label(@"Outer");
+    NSGridView *inside = [NSGridView gridViewWithViews:@[ @[ label(@"Low"), [[NSSlider alloc] initWithFrame:NSZeroRect] ] ]];
+    NSSize insideSize = inside.fittingSize;
+    NSGridView *nest = [NSGridView gridViewWithViews:@[ @[ title, inside ] ]];
+    /* (the grid aligns the label's alignment rect, 4 points narrower than its frame; macOS rounds each part) */
+    CGFloat sum = title.fittingSize.width + nest.columnSpacing + insideSize.width;
+    ASSERT_TRUE(nest.fittingSize.width >= sum - 6 && nest.fittingSize.width <= sum + 1);
+    ASSERT_DOUBLE_EQ(nest.fittingSize.height, fmax(insideSize.height, title.fittingSize.height), 1.0);
+}
+
+/* A row of a two column grid with a slider which hugs and resists nothing and a field of a fixed width: the slider
+   gets what the filling column has left (macOS 27: 126 wide in a 400 window with margins of 20, a first column of 120) */
+static void test_grid_gives_the_slider_row_the_room(void) {
+    NSSlider *slider = [[NSSlider alloc] initWithFrame:NSZeroRect];
+    [slider setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [slider setContentCompressionResistancePriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    NSTextField *value = field();
+    value.translatesAutoresizingMaskIntoConstraints = NO;
+    [value.widthAnchor constraintEqualToConstant:100].active = YES;
+    NSStackView *row = [NSStackView stackViewWithViews:@[ slider, value ]];
+    row.spacing = 8;
+    row.alignment = NSLayoutAttributeFirstBaseline;
+    [row setHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    NSGridView *grid = [NSGridView gridViewWithNumberOfColumns:2 rows:0];
+    [grid columnAtIndex:0].width = 120;
+    [grid columnAtIndex:1].xPlacement = NSGridCellPlacementFill;
+    [grid addRowWithViews:@[ label(@"Volume:"), row ]];
+    NSView *root = plain(400, 100);
+    grid.translatesAutoresizingMaskIntoConstraints = NO;
+    [root addSubview:grid];
+    [NSLayoutConstraint activateConstraints:@[
+        [grid.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:20],
+        [grid.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-20],
+        [grid.topAnchor constraintEqualToAnchor:root.topAnchor constant:20],
+    ]];
+    NSWindow *window = show(root, 400, 100);
+    ASSERT_DOUBLE_EQ(value.frame.size.width, 100, 1.0);
+    ASSERT_DOUBLE_EQ(slider.frame.size.width, 400 - 40 - 120 - grid.columnSpacing - 8 - 100, 2.0);
+    [window close];
+}
+
 void run_view_layout_tests(void) {
     [NSApplication sharedApplication];
     RUN_TEST(test_frames_are_in_the_superviews_coordinates);
@@ -455,4 +633,8 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_round_buttons_hug_their_size);
     RUN_TEST(test_form_beside_a_list_keeps_its_width);
     RUN_TEST(test_help_button_stays_round_when_its_row_is_pushed);
+    RUN_TEST(test_controls_have_an_intrinsic_size);
+    RUN_TEST(test_subclass_intrinsic_size_places_the_view);
+    RUN_TEST(test_fitting_size_of_nested_containers);
+    RUN_TEST(test_grid_gives_the_slider_row_the_room);
 }

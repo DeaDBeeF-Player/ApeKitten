@@ -723,21 +723,38 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     return (int)(layout.lines[0].baseline + (above > 0.0 ? above : 0.0) + 0.5);
 }
 
-/* The size of the string as it is laid out: wrapped at the preferred maximum layout width of a wrapping label */
-- (NSSize)intrinsicContentSize {
-    if (!_drawn) return [super intrinsicContentSize];
+/* The size of the string of a drawn label as it is laid out: wrapped at the preferred maximum layout width of a wrapping
+   label */
+- (NSSize)_drawnIntrinsicSize {
     int minimum = 0, natural = 0;
     [self _drawnMinWidth:&minimum naturalWidth:&natural];
     return NSMakeSize(natural, [self _drawnHeightForWidth:natural]);
 }
 
+/* As AppKit: the size of the text, and no width for a field which can be edited (macOS 27: a label "Hello" 31 x 16, an
+   editable field -1 x 24, a bezeled field which cannot be edited 34.5 x 24) */
+- (NSSize)intrinsicContentSize {
+    if (_drawn) return [self _drawnIntrinsicSize];
+    return _CRWidgetIntrinsicSize(self, _editable, NO);
+}
+
+/* Layout measures the widget of a field or label itself (see _cr_ctx_measure_leaf), and lays a drawn label out at the
+   size of its text */
+- (NSSize)_layoutIntrinsicContentSize {
+    SEL sel = @selector(intrinsicContentSize);
+    if (class_getMethodImplementation(object_getClass(self), sel) != class_getMethodImplementation([NSTextField class], sel)) {
+        return [self intrinsicContentSize];
+    }
+    return _drawn ? [self _drawnIntrinsicSize] : NSMakeSize(NSViewNoIntrinsicMetric, NSViewNoIntrinsicMetric);
+}
+
 - (NSSize)fittingSize {
-    return _drawn ? [self intrinsicContentSize] : [super fittingSize];
+    return _drawn ? [self _drawnIntrinsicSize] : [super fittingSize];
 }
 
 /* The size request which the layout code makes of the view is the one of -_drawnMinWidth:naturalWidth:, not this size */
 - (NSSize)_sizeRequestIntrinsicContentSize {
-    return _drawn ? NSMakeSize(NSViewNoIntrinsicMetric, NSViewNoIntrinsicMetric) : [self intrinsicContentSize];
+    return _drawn ? NSMakeSize(NSViewNoIntrinsicMetric, NSViewNoIntrinsicMetric) : [self _layoutIntrinsicContentSize];
 }
 
 - (void)drawRect:(NSRect)dirtyRect {

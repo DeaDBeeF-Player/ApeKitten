@@ -72,7 +72,7 @@ void _CRViewDropFocus(NSWindow *window, NSView *view) {
         _peer = [self _createPeer];
         if (_peer) {
             _crb_view_adopt(_peer, (__bridge void *)self);
-            NSSize intrinsic = [self intrinsicContentSize];
+            NSSize intrinsic = [self _layoutIntrinsicContentSize];
             if (intrinsic.width > 0.0) {
                 _requestedWidth = (int)intrinsic.width;
             }

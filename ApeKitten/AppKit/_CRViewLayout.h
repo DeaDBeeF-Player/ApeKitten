@@ -91,6 +91,10 @@ typedef enum {
 /* The intrinsic size which -_syncSizeConstraints turns into the size request of the widget: -intrinsicContentSize, or
    no size for a view whose widget must be free to be narrower */
 - (NSSize)_sizeRequestIntrinsicContentSize;
+/* The intrinsic size which layout works with: -intrinsicContentSize, except for the built-in controls, whose size layout
+   asks of their widgets (they report AppKit's natural size from -intrinsicContentSize); a subclass of one which gives
+   its own -intrinsicContentSize is placed at that */
+- (NSSize)_layoutIntrinsicContentSize;
 - (void)_preferredAutoLayoutSizeWidth:(int *)outW height:(int *)outH;
 - (void)_addConstraint:(NSLayoutConstraint *)constraint;
 - (void)_removeConstraint:(NSLayoutConstraint *)constraint;
@@ -141,6 +145,13 @@ extern BOOL _CRViewLayoutDependsOnWidth(NSView *view, CRViewPeer peer);
 extern void _CRViewLayoutMeasure(NSView *view, CRViewPeer peer, BOOL vertical, int forSize, int *minimum, int *natural);
 /* The widget got its size: lays out the subviews */
 extern void _CRViewLayoutAllocate(NSView *view, CRViewPeer peer, int width, int height);
+
+/* The natural size of the view's widget, NSViewNoIntrinsicMetric along the axes named: what a built-in control reports
+   from -intrinsicContentSize (NSViewLayout.m) */
+extern NSSize _CRWidgetIntrinsicSize(NSView *view, BOOL noWidth, BOOL noHeight);
+/* What layout uses for a built-in control of the class `builtin` (-_layoutIntrinsicContentSize): no size, unless the
+   view's class gives an -intrinsicContentSize of its own */
+extern NSSize _CRBuiltinLayoutIntrinsicSize(NSView *view, Class builtin);
 
 /* --- Helpers for container subclasses (NSStackView, NSGridView) emitting Cassowary constraints --- */
 

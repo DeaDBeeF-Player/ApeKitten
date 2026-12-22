@@ -208,7 +208,7 @@ static void _cr_ctx_measure_leaf(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
     CRViewPeer peer = [v _peer];
     if (!peer) return;
 
-    NSSize intrinsic = [v intrinsicContentSize];
+    NSSize intrinsic = [v _layoutIntrinsicContentSize];
     BOOL hasW = (intrinsic.width != NSViewNoIntrinsicMetric && intrinsic.width >= 0.0);
     BOOL hasH = (intrinsic.height != NSViewNoIntrinsicMetric && intrinsic.height >= 0.0);
     int minW = hasW ? (int)ceil(intrinsic.width) : 0;
@@ -608,11 +608,13 @@ static void _cr_ctx_build(_CRLayoutSolveCtx *ctx, NSView *root, BOOL isMeasure) 
             (nd->inContainer || nd->hasExplicitX || nd->hasExplicitY)) {
             _cr_ctx_emit_frame_size(ctx, nd);
         }
+        /* (weaker than any priority a program can give, 1 the least, and than the sizes a stack view's views ask for,
+           see NSStackView.m) */
         _CRLayoutNode *pnd = &ctx->nodes[nd->parentIdx];
         cr_term_t tieL[2] = { { nd->vL, 1.0 }, { pnd->vL, -1.0 } };
         cr_term_t tieT[2] = { { nd->vT, 1.0 }, { pnd->vT, -1.0 } };
-        cr_add_constraint(ctx->solver, tieL, 2, 0.0, CR_EQ, 1.0, NULL);
-        cr_add_constraint(ctx->solver, tieT, 2, 0.0, CR_EQ, 1.0, NULL);
+        cr_add_constraint(ctx->solver, tieL, 2, 0.0, CR_EQ, 0.1, NULL);
+        cr_add_constraint(ctx->solver, tieT, 2, 0.0, CR_EQ, 0.1, NULL);
     }
 }
 
@@ -782,7 +784,7 @@ void _CRViewLayoutMeasure(NSView *view, CRViewPeer peer, BOOL vertical, int forS
     if (!_cr_peer_is_al_root(peer)) return;
 
     if (view->_subviews.count == 0 && view->_layoutConstraints.count == 0) {
-        NSSize intrinsic = [view intrinsicContentSize];
+        NSSize intrinsic = [view _layoutIntrinsicContentSize];
         if (!vertical && intrinsic.width > 0.0) {
             *minimum = *natural = (int)ceil(intrinsic.width);
         } else if (vertical && intrinsic.height > 0.0) {
@@ -849,14 +851,17 @@ void _CRViewLayoutAllocate(NSView *view, CRViewPeer peer, int width, int height)
     return NSMakeSize(NSViewNoIntrinsicMetric, NSViewNoIntrinsicMetric);
 }
 
+/* The size which the constraints of the view and of the views in it give, solved with the view as the root: also for a
+   view inside another one, which the toolkit's measure leaves to the outermost (as AppKit: a grid in a view with
+   margins in a view with margins, macOS 27) */
 - (NSSize)fittingSize {
     CRViewPeer peer = [self _peer];
     if (_crb_view_hosts_subviews(peer) && !_crb_view_has_custom_layout(peer) &&
         (_subviews.count > 0 || _layoutConstraints.count > 0)) {
         int minW = 0, natW = 0, minH = 0, natH = 0;
-        _crb_view_measure(peer, NO, -1, &minW, &natW);
-        _crb_view_measure(peer, YES, natW > 0 ? natW : -1, &minH, &natH);
-        return NSMakeSize((CGFloat)natW, (CGFloat)natH);
+        _cr_al_measure_tree(self, NO, -1, &minW, &natW);
+        _cr_al_measure_tree(self, YES, natW > 0 ? natW : -1, &minH, &natH);
+        return NSMakeSize((CGFloat)(natW > 0 ? natW : 0), (CGFloat)(natH > 0 ? natH : 0));
     }
     int w = 0, h = 0;
     [self _preferredAutoLayoutSizeWidth:&w height:&h];
@@ -897,6 +902,101 @@ void _CRViewLayoutAllocate(NSView *view, CRViewPeer peer, int width, int height)
 
 @end
 
+/* --- The intrinsic size of the built-in controls ---
+
+   AppKit reports a control's natural size from -intrinsicContentSize, and NSViewNoIntrinsicMetric along the axis where it
+   takes the size it gets (measured on macOS 27: a push button 42.5 x 24, a horizontal slider -1 x 16, a field -1 x 24, a
+   bar -1 x 20, a separator -1 x 1, an empty image view 0 x 0). The size is the natural size of the widget here. Layout
+   does not use it: it asks the widget itself, with its least and natural sizes (_cr_ctx_measure_leaf), unless a
+   subclass gives an -intrinsicContentSize of its own. */
+
+NSSize _CRWidgetIntrinsicSize(NSView *view, BOOL noWidth, BOOL noHeight) {
+    int minW = 0, minH = 0, natW = 0, natH = 0;
+    CRViewPeer peer = [view _peer];
+    if (peer) {
+        /* (as layout measures a widget: the width, then the height at that width) */
+        _crb_view_measure(peer, NO, -1, &minW, &natW);
+        if (natW < minW) natW = minW;
+        _crb_view_measure(peer, YES, natW > 0 ? natW : -1, &minH, &natH);
+    }
+    CGFloat w = natW > minW ? natW : minW, h = natH > minH ? natH : minH;
+    return NSMakeSize(noWidth ? NSViewNoIntrinsicMetric : w, noHeight ? NSViewNoIntrinsicMetric : h);
+}
+
+/* What layout uses for a built-in control of the class `builtin`: nothing (it measures the widget), unless the view's
+   class gives an -intrinsicContentSize of its own */
+NSSize _CRBuiltinLayoutIntrinsicSize(NSView *view, Class builtin) {
+    SEL sel = @selector(intrinsicContentSize);
+    if (class_getMethodImplementation(object_getClass(view), sel) != class_getMethodImplementation(builtin, sel)) {
+        return [view intrinsicContentSize];
+    }
+    return NSMakeSize(NSViewNoIntrinsicMetric, NSViewNoIntrinsicMetric);
+}
+
+#define CR_BUILTIN_LAYOUT_INTRINSIC(cls) \
+    - (NSSize)_layoutIntrinsicContentSize { return _CRBuiltinLayoutIntrinsicSize(self, [cls class]); }
+
+@implementation NSButton (CRIntrinsicSize)
+- (NSSize)intrinsicContentSize { return _CRWidgetIntrinsicSize(self, NO, NO); }
+CR_BUILTIN_LAYOUT_INTRINSIC(NSButton)
+@end
+
+@implementation NSPopUpButton (CRIntrinsicSize)
+- (NSSize)intrinsicContentSize { return _CRWidgetIntrinsicSize(self, NO, NO); }
+CR_BUILTIN_LAYOUT_INTRINSIC(NSPopUpButton)
+@end
+
+@implementation NSSegmentedControl (CRIntrinsicSize)
+- (NSSize)intrinsicContentSize { return _CRWidgetIntrinsicSize(self, NO, NO); }
+CR_BUILTIN_LAYOUT_INTRINSIC(NSSegmentedControl)
+@end
+
+@implementation NSColorWell (CRIntrinsicSize)
+- (NSSize)intrinsicContentSize { return _CRWidgetIntrinsicSize(self, NO, NO); }
+CR_BUILTIN_LAYOUT_INTRINSIC(NSColorWell)
+@end
+
+/* a slider has the size of its knob's track across, none along it */
+@implementation NSSlider (CRIntrinsicSize)
+- (NSSize)intrinsicContentSize {
+    BOOL vertical = self.isVertical;
+    return _CRWidgetIntrinsicSize(self, !vertical, vertical);
+}
+CR_BUILTIN_LAYOUT_INTRINSIC(NSSlider)
+@end
+
+/* a bar has a height, a spinner both sizes (32 x 32 as AppKit's where the widget asks for none, as layout gives it) */
+@implementation NSProgressIndicator (CRIntrinsicSize)
+- (NSSize)intrinsicContentSize {
+    BOOL bar = self.style == NSProgressIndicatorStyleBar;
+    NSSize size = _CRWidgetIntrinsicSize(self, bar, NO);
+    if (!bar && size.width <= 0) size.width = 32;
+    if (size.height <= 0) size.height = bar ? 20 : 32;
+    return size;
+}
+CR_BUILTIN_LAYOUT_INTRINSIC(NSProgressIndicator)
+@end
+
+/* the size of its picture, nothing without one */
+@implementation NSImageView (CRIntrinsicSize)
+- (NSSize)intrinsicContentSize {
+    NSImage *image = self.image;
+    return image ? image.size : NSZeroSize;
+}
+CR_BUILTIN_LAYOUT_INTRINSIC(NSImageView)
+@end
+
+/* a separator is a line one point thick (across a box wider than tall); the other boxes say nothing (AppKit's tell the
+   size of their title, which a box here does not show) */
+@implementation NSBox (CRIntrinsicSize)
+- (NSSize)intrinsicContentSize {
+    if (self.boxType != NSBoxSeparator) return NSMakeSize(NSViewNoIntrinsicMetric, NSViewNoIntrinsicMetric);
+    NSSize size = self.frame.size;
+    return size.height > size.width ? NSMakeSize(1, NSViewNoIntrinsicMetric) : NSMakeSize(NSViewNoIntrinsicMetric, 1);
+}
+CR_BUILTIN_LAYOUT_INTRINSIC(NSBox)
+@end
+
 /* The container behaviour (subviews, constraints, solver) lives on NSView itself, so any view can host
    subviews. */
 @implementation NSView (CRLayout)
@@ -932,6 +1032,10 @@ void _CRViewLayoutAllocate(NSView *view, CRViewPeer peer, int width, int height)
 }
 
 - (NSSize)_sizeRequestIntrinsicContentSize {
+    return [self _layoutIntrinsicContentSize];
+}
+
+- (NSSize)_layoutIntrinsicContentSize {
     return [self intrinsicContentSize];
 }
 
