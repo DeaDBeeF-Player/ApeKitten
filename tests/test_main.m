@@ -162,6 +162,7 @@ extern void run_view_order_tests(void);
 extern void run_stack_layout_tests(void);
 extern void run_table_layout_tests(void);
 extern void run_outline_view_tests(void);
+extern void run_paint_clip_tests(void);
 extern void run_selection_shape_tests(void);
 extern void run_context_menu_outline_tests(void);
 extern void run_view_layout_tests(void);
@@ -272,6 +273,7 @@ static const TestSuite g_suites[] = {
     { "stacklayout", 0, run_stack_layout_tests },
     { "tablelayout", 0, run_table_layout_tests },
     { "outlineview", 0, run_outline_view_tests },
+    { "paintclip", 0, run_paint_clip_tests },
     { "selectionshape", 0, run_selection_shape_tests },
     { "contextmenuoutline", 0, run_context_menu_outline_tests },
     { "viewlayout", 0, run_view_layout_tests },

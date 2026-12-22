@@ -269,6 +269,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_stack_layout.o \
 	$(BUILD_DIR)/test_table_layout.o \
 	$(BUILD_DIR)/test_outline_view.o \
+	$(BUILD_DIR)/test_paint_clip.o \
 	$(BUILD_DIR)/test_selection_shape.o \
 	$(BUILD_DIR)/test_context_menu_outline.o \
 	$(BUILD_DIR)/test_view_layout.o \
@@ -937,6 +938,9 @@ $(BUILD_DIR)/test_table_layout.o: tests/test_table_layout.m tests/test_harness.h
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_outline_view.o: tests/test_outline_view.m tests/test_harness.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_paint_clip.o: tests/test_paint_clip.m tests/test_harness.h tests/render_view.h ApeKitten/AppKit/backend/_crb_app.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_selection_shape.o: tests/test_selection_shape.m tests/test_harness.h tests/render_view.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)

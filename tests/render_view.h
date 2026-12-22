@@ -66,8 +66,9 @@ static inline void render_free(CRRender r) {
 
 #ifdef _WIN32
 
-/* A view and what is in it (the content of a scroll view as scrolled) */
-static inline CRRender render_view(NSView *view) {
+/* A view and what is in it (the content of a scroll view as scrolled); with `clip` (in pixels from the top left of the
+   view) only that part is exposed to the painting, as when the toolkit paints a part of the window */
+static inline CRRender render_view_clipped(NSView *view, BOOL hasClip, NSRect clip) {
     CRRender r = { 0, 0, NULL };
     _CRWin32View *peer = _cr_win32_view([view _peer]);
     if (!peer) return r;
@@ -86,6 +87,7 @@ static inline CRRender render_view(NSView *view) {
     CGContextTranslateCTM(context, 0, r.height);
     CGContextScaleCTM(context, 1, -1);
     CGContextTranslateCTM(context, -peer->x, -peer->y);
+    if (hasClip) CGContextClipToRect(context, CGRectMake(peer->x + clip.origin.x, peer->y + clip.origin.y, clip.size.width, clip.size.height));
     _cr_win32_view_paint(peer, context, NSMakeRect(peer->x, peer->y, r.width, r.height));
     CGContextRelease(context);
     for (size_t i = 0; i < (size_t)r.width * (size_t)r.height; i++) buffer[i] &= 0xffffff;
@@ -93,10 +95,14 @@ static inline CRRender render_view(NSView *view) {
     return r;
 }
 
+static inline CRRender render_view(NSView *view) {
+    return render_view_clipped(view, NO, NSZeroRect);
+}
+
 #else
 
 /* A widget (with its children) on white; for the tests which build the GTK widgets without a view of their own */
-static inline CRRender render_gtk_widget(GtkWidget *w) {
+static inline CRRender render_gtk_widget_clipped(GtkWidget *w, BOOL hasClip, NSRect clip) {
     CRRender r = { 0, 0, NULL };
     if (!w) return r;
     _cr_gtk_test_size(w, &r.width, &r.height);
@@ -105,6 +111,12 @@ static inline CRRender render_gtk_widget(GtkWidget *w) {
     cairo_t *cr = cairo_create(surface);
     cairo_set_source_rgb(cr, 1, 1, 1);
     cairo_paint(cr);
+    /* (GTK 4 records the widget's drawing first and only then draws it through the clip: the view's drawing never
+       sees it, a test of the clip is for GTK 3 and Windows) */
+    if (hasClip) {
+        cairo_rectangle(cr, clip.origin.x, clip.origin.y, clip.size.width, clip.size.height);
+        cairo_clip(cr);
+    }
 #if CR_GTK == 3
     gtk_widget_draw(w, cr);
 #else
@@ -132,8 +144,16 @@ static inline CRRender render_gtk_widget(GtkWidget *w) {
     return r;
 }
 
+static inline CRRender render_gtk_widget(GtkWidget *w) {
+    return render_gtk_widget_clipped(w, NO, NSZeroRect);
+}
+
+static inline CRRender render_view_clipped(NSView *view, BOOL hasClip, NSRect clip) {
+    return render_gtk_widget_clipped([view _gtkWidget], hasClip, clip);
+}
+
 static inline CRRender render_view(NSView *view) {
-    return render_gtk_widget([view _gtkWidget]);
+    return render_view_clipped(view, NO, NSZeroRect);
 }
 
 #endif
