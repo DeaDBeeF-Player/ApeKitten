@@ -96,11 +96,35 @@
     return [_items copy];
 }
 
+/* As AppKit: the items which are not in the new list are removed (their views leave the split view, their controllers
+   the children), and the new list is added in its order */
 - (void)setSplitViewItems:(NSArray<NSSplitViewItem *> *)splitViewItems {
-    [_items removeAllObjects];
+    for (NSSplitViewItem *item in [_items copy]) {
+        [self removeSplitViewItem:item];
+    }
     for (NSSplitViewItem *item in splitViewItems) {
         [self addSplitViewItem:item];
     }
+}
+
+- (void)removeSplitViewItem:(NSSplitViewItem *)splitViewItem {
+    if (!splitViewItem || ![_items containsObject:splitViewItem]) return;
+    NSViewController *controller = splitViewItem.viewController;
+    if (controller.isViewLoaded && controller.view.superview == _splitView) {
+        [_splitView _setSubview:controller.view collapseHandler:nil];
+        [_splitView _setSubview:controller.view expandHandler:nil];
+        [controller.view removeFromSuperview];
+    }
+    if (controller.parentViewController == self) [controller removeFromParentViewController];
+    [splitViewItem _attachToController:nil];
+    [_items removeObject:splitViewItem];
+}
+
+- (NSSplitViewItem *)splitViewItemForViewController:(NSViewController *)viewController {
+    for (NSSplitViewItem *item in _items) {
+        if (item.viewController == viewController) return item;
+    }
+    return nil;
 }
 
 - (void)addSplitViewItem:(NSSplitViewItem *)splitViewItem {

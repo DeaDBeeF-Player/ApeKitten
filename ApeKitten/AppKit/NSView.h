@@ -117,6 +117,8 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 - (void)setFrameOrigin:(NSPoint)newOrigin;
 - (nullable NSView *)hitTest:(NSPoint)point;
 - (void)didAddSubview:(NSView *)subview;
+/* Called before a subview is taken out of the view (removeFromSuperview, or when it moves to another view) */
+- (void)willRemoveSubview:(NSView *)subview;
 /* Called when the view (or one above it) was put into or taken out of a superview or a window; a view is in a window
    when the window's content view is that view or above it */
 - (void)viewWillMoveToWindow:(nullable NSWindow *)newWindow;

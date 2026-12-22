@@ -312,6 +312,7 @@ static void _cr_tell_will_move_to_window(NSView *view, NSWindow *newWindow) {
 - (void)removeFromSuperview {
     NSView *sv = _superview;
     if (!sv) return;
+    [sv willRemoveSubview:self];
     _CRAppearanceChange *change = _CRViewShownWillChange(self, NO);
     if (sv->_subviews) {
         [sv->_subviews removeObject:self];
@@ -336,6 +337,7 @@ static void _cr_tell_will_move_to_window(NSView *view, NSWindow *newWindow) {
 }
 
 - (void)didAddSubview:(NSView *)subview { (void)subview; }
+- (void)willRemoveSubview:(NSView *)subview { (void)subview; }
 
 - (NSView *)_deepestViewContainingPeer:(CRViewPeer)target {
     if (!target) return nil;

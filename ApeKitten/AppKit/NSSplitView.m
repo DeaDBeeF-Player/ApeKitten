@@ -143,6 +143,13 @@
     [self _addPaneForView:view atIndex:index < 0 ? 0 : (NSUInteger)index];
 }
 
+/* As AppKit: a subview which leaves the split view is no longer arranged (at once, so that it can come back in another
+   place) */
+- (void)willRemoveSubview:(NSView *)subview {
+    [super willRemoveSubview:subview];
+    [self removeArrangedSubview:subview];
+}
+
 - (void)removeArrangedSubview:(NSView *)view {
     _CRSplitPane *p = [self _paneForView:view];
     if (p) {

@@ -587,6 +587,8 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
 @property (nonatomic, strong) NSSplitView *splitView;
 @property (nonatomic, copy) NSArray<NSSplitViewItem *> *splitViewItems;
 - (void)addSplitViewItem:(NSSplitViewItem *)splitViewItem;
+- (void)removeSplitViewItem:(NSSplitViewItem *)splitViewItem;
+- (nullable NSSplitViewItem *)splitViewItemForViewController:(NSViewController *)viewController;
 /* Collapses or expands the first collapsible (sidebar) item */
 - (void)toggleSidebar:(nullable id)sender;
 @end

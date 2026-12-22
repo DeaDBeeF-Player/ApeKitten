@@ -241,6 +241,46 @@ static void test_split_view_is_flipped(void) {
     [window close];
 }
 
+static NSSplitViewItem *split_item(CGFloat width) {
+    NSViewController *controller = [[NSViewController alloc] init];
+    controller.view = plain(width, 100);
+    return [NSSplitViewItem splitViewItemWithViewController:controller];
+}
+
+/* As AppKit: a new list of items takes the views of the items which are left out out of the split view (and their
+   controllers out of the children), and the panes are the new list in its order */
+static void test_split_view_controller_replaces_its_items(void) {
+    NSSplitViewController *controller = [[NSSplitViewController alloc] init];
+    NSSplitViewItem *a = split_item(100), *b = split_item(100), *c = split_item(100);
+    controller.splitViewItems = @[ a, b, c ];
+    NSWindow *window = show(controller.view, 400, 100);
+    ASSERT_EQ(controller.splitView.arrangedSubviews.count, 3);
+    ASSERT_TRUE(b.viewController.parentViewController == controller);
+
+    controller.splitViewItems = @[ c, a ];
+    pump();
+    ASSERT_EQ(controller.splitViewItems.count, 2);
+    ASSERT_TRUE(b.viewController.view.superview == nil);
+    ASSERT_TRUE(b.viewController.parentViewController == nil);
+    ASSERT_EQ(controller.childViewControllers.count, 2);
+    ASSERT_EQ(controller.splitView.subviews.count, 2);
+    NSArray<NSView *> *arranged = controller.splitView.arrangedSubviews;
+    ASSERT_EQ(arranged.count, 2);
+    ASSERT_TRUE(arranged[0] == c.viewController.view && arranged[1] == a.viewController.view);
+    ASSERT_DOUBLE_EQ(c.viewController.view.frame.origin.x, 0, 0.5);
+    ASSERT_TRUE(a.viewController.view.frame.origin.x >= NSMaxX(c.viewController.view.frame));
+    ASSERT_DOUBLE_EQ(NSMaxX(a.viewController.view.frame), 400, 1.0);
+    ASSERT_TRUE([controller splitViewItemForViewController:a.viewController] == a);
+    ASSERT_TRUE([controller splitViewItemForViewController:b.viewController] == nil);
+
+    [controller removeSplitViewItem:c];
+    pump();
+    ASSERT_TRUE(c.viewController.view.superview == nil);
+    ASSERT_EQ(controller.splitView.arrangedSubviews.count, 1);
+    ASSERT_FRAME(a.viewController.view, 0, 0, 400, 100);
+    [window close];
+}
+
 static void test_scroll_view_content_size(void) {
     NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
     scroll.borderType = NSLineBorder;
@@ -628,6 +668,7 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_stack_equal_spacing_and_centering);
     RUN_TEST(test_stack_fill_proportionally);
     RUN_TEST(test_split_view_is_flipped);
+    RUN_TEST(test_split_view_controller_replaces_its_items);
     RUN_TEST(test_scroll_view_content_size);
     RUN_TEST(test_custom_box_content);
     RUN_TEST(test_round_buttons_hug_their_size);
