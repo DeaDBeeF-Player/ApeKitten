@@ -215,7 +215,9 @@ void _crb_text_draw_run(CGContextRef context, CGFloat x, CGFloat baselineY, NSSt
     cairo_set_source_rgba(context, rgba[0], rgba[1], rgba[2], rgba[3] * _crb_context_alpha(context));
     /* the origin of a line of Pango is on its baseline */
     cairo_move_to(context, x, baselineY);
+    _cr_cg_begin_mask(context);
     pango_cairo_show_layout_line(context, pango_layout_get_line_readonly(_cr_layout(layout), 0));
+    _cr_cg_end_mask(context);
     cairo_set_source_rgba(context, rgba[0], rgba[1], rgba[2], rgba[3]);
     _crb_text_release(layout);
 }
@@ -233,7 +235,9 @@ NSInteger _crb_text_line_count(CRTextLayoutRef layout) {
 void _crb_text_draw(CRTextLayoutRef layout, CGContextRef context, const CGFloat rgba[4]) {
     if (!layout || !context || _cr_cg_singular(context)) return;
     cairo_set_source_rgba(context, rgba[0], rgba[1], rgba[2], rgba[3] * _crb_context_alpha(context));
+    _cr_cg_begin_mask(context);
     pango_cairo_show_layout(context, _cr_layout(layout));
+    _cr_cg_end_mask(context);
     cairo_set_source_rgba(context, rgba[0], rgba[1], rgba[2], rgba[3]);
 }
 

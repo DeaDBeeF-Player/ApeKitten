@@ -49,6 +49,14 @@ struct Mat {
     double a, b, c, d, tx, ty;
 };
 
+/* The product of the masks of CGContextClipToMask as they lie on the target, one byte for each of its pixels (after the
+   struct) */
+struct Coverage {
+    LONG refs;
+    int w, h;
+    BYTE *at(int y) { return (BYTE *)(this + 1) + (size_t)y * (size_t)w; }
+};
+
 struct State {
     double fill[4], stroke[4];
     double source[4]; /* what a colour which was not set stands for: the last colour used, black at first */
@@ -63,24 +71,12 @@ struct State {
     int interpolation; /* CGInterpolationQuality */
     int text_flags;    /* CRContextText*: what the program asked of the smoothing of text */
     Mat ctm;
+    Coverage *mask; /* NULL without one; a reference of each state */
 };
 
 struct Saved {
     State state;
     Gdiplus::GraphicsState token;
-};
-
-/* A CGContextClipToMask: what follows is drawn into a layer of its own, which the restore of the state combines with
-   the mask and composites onto what was there */
-struct Mask {
-    Mask *next;
-    int depth;
-    CGImage *mask;
-    Mat to_user; /* device to the user space at the time of the clip */
-    double x, y, w, h;
-    CGImage *parent;
-    Gdiplus::Graphics *parent_g;
-    Gdiplus::GraphicsState token; /* of the layer's Graphics, right after it was set up */
 };
 
 } // namespace
@@ -92,7 +88,9 @@ struct CGContext {
     State cur;
     Saved *stack;
     int sp, cap;
-    Mask *masks;
+    /* during a painting operation under a mask (begin_paint): what `target` and `g` are otherwise */
+    CGImage *parent;
+    Gdiplus::Graphics *parent_g;
     /* the path, in device space */
     Gdiplus::PointF *pts;
     BYTE *types;
@@ -269,6 +267,80 @@ int usable_points(const CGContext *c) {
     return n >= 2 ? n : 0;
 }
 
+/* --- masks --- */
+
+void release_coverage(Coverage *mask) {
+    if (mask && --mask->refs == 0) free(mask);
+}
+
+/* The pixel bounds of the clip */
+int clip_bounds(CGContext *c, int *x0, int *y0, int *x1, int *y1) {
+    Gdiplus::RectF bounds;
+    set_identity(c->g);
+    if (c->g->IsClipEmpty() || c->g->GetVisibleClipBounds(&bounds) != Gdiplus::Ok) return 0;
+    double left = floor(bounds.X), top = floor(bounds.Y);
+    double right = ceil(bounds.X + bounds.Width), bottom = ceil(bounds.Y + bounds.Height);
+    *x0 = left > 0 ? (int)left : 0;
+    *y0 = top > 0 ? (int)top : 0;
+    *x1 = right < c->target->w ? (int)right : c->target->w;
+    *y1 = bottom < c->target->h ? (int)bottom : c->target->h;
+    return *x1 > *x0 && *y1 > *y0;
+}
+
+/* Every painting operation is between begin_paint and end_paint. GDI+ has no clip with an alpha: under a mask the
+   operation goes into a layer, which end_paint composites through the mask at once. So the target always has everything
+   which was drawn, whether a state is saved and restored or not. 0: there is nothing to paint, and no end_paint. */
+int begin_paint(CGContext *c) {
+    if (!c->cur.mask) return 1;
+    int x0, y0, x1, y1;
+    if (!clip_bounds(c, &x0, &y0, &x1, &y1)) return 0;
+    CGImage *layer = _cr_image_create((size_t)c->target->w, (size_t)c->target->h);
+    Gdiplus::Graphics *g = layer ? new Gdiplus::Graphics(layer->bmp) : NULL;
+    if (!g || g->GetLastStatus() != Gdiplus::Ok) {
+        delete g;
+        _cr_image_release(layer);
+        return 0;
+    }
+    flush(c);
+    setup_graphics(g);
+    Gdiplus::Region clip;
+    c->g->GetClip(&clip);
+    g->SetClip(&clip);
+    c->parent = c->target;
+    c->parent_g = c->g;
+    c->target = layer;
+    c->g = g;
+    return 1;
+}
+
+void end_paint(CGContext *c) {
+    if (c->parent) {
+        CGImage *layer = c->target, *parent = c->parent;
+        Coverage *mask = c->cur.mask;
+        flush(c);
+        int x0, y0, x1, y1;
+        if (clip_bounds(c, &x0, &y0, &x1, &y1)) {
+            for (int y = y0; y < y1; y++) {
+                const uint32_t *src = layer->px + (size_t)y * layer->row;
+                uint32_t *dst = parent->px + (size_t)y * parent->row;
+                const BYTE *coverage = mask->at(y);
+                for (int x = x0; x < x1; x++) {
+                    if (!(src[x] >> 24) || !coverage[x]) continue;
+                    uint32_t s = scale_pixel(src[x], coverage[x]);
+                    dst[x] = s + scale_pixel(dst[x], 255 - (s >> 24));
+                }
+            }
+        }
+        delete c->g;
+        _cr_image_release(layer);
+        c->target = parent;
+        c->g = c->parent_g;
+        c->parent = NULL;
+        c->parent_g = NULL;
+    }
+    painted(c);
+}
+
 /* --- painting --- */
 
 /* The colour of a fill or stroke: the one set, else the last one used. Without the global alpha, which the painting
@@ -290,9 +362,10 @@ void fill_current(CGContext *c, const double rgba[4], int even_odd) {
     if (!n) return;
     Gdiplus::GraphicsPath path(c->pts, c->types, n, even_odd ? Gdiplus::FillModeAlternate : Gdiplus::FillModeWinding);
     Gdiplus::SolidBrush brush(painted_color(c, rgba));
+    if (!begin_paint(c)) return;
     set_identity(c->g);
     c->g->FillPath(&brush, &path);
-    painted(c);
+    end_paint(c);
 }
 
 /* One device pixel in user units */
@@ -349,10 +422,12 @@ void stroke_current(CGContext *c, const double rgba[4]) {
                         : s.join == 2 ? Gdiplus::LineJoinBevel : Gdiplus::LineJoinMiterClipped);
         pen.SetMiterLimit((Gdiplus::REAL)s.miter);
         if (s.ndash > 0) set_dashes(&pen, s, width);
-        if (set_transform(c->g, s.ctm)) {
-            c->g->DrawPath(&pen, &path);
-            set_identity(c->g);
-            painted(c);
+        if (begin_paint(c)) {
+            if (set_transform(c->g, s.ctm)) {
+                c->g->DrawPath(&pen, &path);
+                set_identity(c->g);
+            }
+            end_paint(c);
         }
     }
     free((void *)pts);
@@ -415,7 +490,11 @@ void draw_bitmap(CGContext *c, CGImage *image, const Mat &m, double alpha) {
         return;
     }
     alpha *= c->cur.alpha;
-    if (!set_transform(c->g, m)) return;
+    if (!begin_paint(c)) return;
+    if (!set_transform(c->g, m)) {
+        end_paint(c);
+        return;
+    }
     Gdiplus::ImageAttributes attributes;
     /* without it the edges of a scaled picture blend with transparency */
     attributes.SetWrapMode(Gdiplus::WrapModeTileFlipXY);
@@ -438,54 +517,7 @@ void draw_bitmap(CGContext *c, CGImage *image, const Mat &m, double alpha) {
     c->g->DrawImage(&source, dst, 0, 0, (Gdiplus::REAL)image->w, (Gdiplus::REAL)image->h, Gdiplus::UnitPixel,
                     &attributes);
     set_identity(c->g);
-    painted(c);
-}
-
-/* The pixel bounds of the clip */
-int clip_bounds(CGContext *c, int *x0, int *y0, int *x1, int *y1) {
-    Gdiplus::RectF bounds;
-    set_identity(c->g);
-    if (c->g->IsClipEmpty() || c->g->GetVisibleClipBounds(&bounds) != Gdiplus::Ok) return 0;
-    double left = floor(bounds.X), top = floor(bounds.Y);
-    double right = ceil(bounds.X + bounds.Width), bottom = ceil(bounds.Y + bounds.Height);
-    *x0 = left > 0 ? (int)left : 0;
-    *y0 = top > 0 ? (int)top : 0;
-    *x1 = right < c->target->w ? (int)right : c->target->w;
-    *y1 = bottom < c->target->h ? (int)bottom : c->target->h;
-    return *x1 > *x0 && *y1 > *y0;
-}
-
-/* --- masks --- */
-
-void end_mask(CGContext *c) {
-    Mask *m = c->masks;
-    c->masks = m->next;
-    flush(c);
-    CGImage *layer = c->target;
-    delete c->g;
-    CGImage *parent = m->parent;
-    int mw = m->mask->w, mh = m->mask->h;
-    for (int y = 0; y < layer->h; y++) {
-        uint32_t *src = layer->px + (size_t)y * layer->w;
-        uint32_t *dst = parent->px + (size_t)y * parent->row;
-        for (int x = 0; x < layer->w; x++) {
-            if (!(src[x] >> 24)) continue;
-            double ux, uy;
-            apply(m->to_user, x + 0.5, y + 0.5, &ux, &uy);
-            /* the first row of the mask is at the far end of the rectangle */
-            double u = (ux - m->x) / m->w * mw, v = (m->y + m->h - uy) / m->h * mh;
-            if (u < 0 || v < 0 || u >= mw || v >= mh) continue;
-            unsigned coverage = m->mask->px[(size_t)(int)v * mw + (int)u] >> 24;
-            if (!coverage) continue;
-            uint32_t s = scale_pixel(src[x], coverage);
-            dst[x] = s + scale_pixel(dst[x], 255 - (s >> 24));
-        }
-    }
-    c->target = parent;
-    c->g = m->parent_g;
-    _cr_image_release(layer);
-    _cr_image_release(m->mask);
-    free(m);
+    end_paint(c);
 }
 
 } // namespace
@@ -693,10 +725,11 @@ struct CGContext *_cr_gfx_retain(struct CGContext *c) {
 
 void _cr_gfx_release(struct CGContext *c) {
     if (!c || InterlockedDecrement(&c->refs) > 0) return;
-    while (c->masks) end_mask(c);
     flush(c);
     delete c->g;
     _cr_image_release(c->target);
+    release_coverage(c->cur.mask);
+    for (int i = 0; i < c->sp; i++) release_coverage(c->stack[i].state.mask);
     free(c->stack);
     free((void *)c->pts);
     free(c->types);
@@ -719,13 +752,14 @@ void _cr_gfx_save(struct CGContext *c) {
         c->cap = n;
     }
     c->stack[c->sp].state = c->cur;
+    if (c->cur.mask) c->cur.mask->refs++;
     c->stack[c->sp].token = c->g->Save();
     c->sp++;
 }
 
 void _cr_gfx_restore(struct CGContext *c) {
     if (!c || c->sp <= 0) return;
-    while (c->masks && c->masks->depth >= c->sp) end_mask(c);
+    release_coverage(c->cur.mask);
     c->sp--;
     c->cur = c->stack[c->sp].state;
     c->g->Restore(c->stack[c->sp].token);
@@ -850,41 +884,55 @@ int _cr_gfx_clip_bounds(struct CGContext *c, double out[4]) {
 }
 
 void _cr_gfx_clip_mask(struct CGContext *c, double x, double y, double w, double h, struct CGImage *mask) {
-    /* outside of a saved state nothing would end the mask */
-    if (!c || !mask || c->sp <= 0 || !(w > 0) || !(h > 0)) return;
-    Mask *m = (Mask *)calloc(1, sizeof(*m));
-    if (!m) return;
-    if (!invert(c->cur.ctm, &m->to_user)) {
-        free(m);
+    if (!c || !mask) return;
+    clear_path(c); /* used up, as by the other clips */
+    Mat to_user;
+    if (!(w > 0) || !(h > 0) || !invert(c->cur.ctm, &to_user)) {
+        _cr_gfx_clip_path(c, 0); /* nothing is left */
         return;
     }
-    CGImage *layer = _cr_image_create((size_t)c->target->w, (size_t)c->target->h);
-    Gdiplus::Graphics *g = layer ? new Gdiplus::Graphics(layer->bmp) : NULL;
-    if (!g) {
-        _cr_image_release(layer);
-        free(m);
+    /* nothing is visible outside of the rectangle: the pixels it touches */
+    double left = INFINITY, top = INFINITY, right = -INFINITY, bottom = -INFINITY;
+    for (int i = 0; i < 4; i++) {
+        double dx, dy;
+        apply(c->cur.ctm, x + (i & 1 ? w : 0), y + (i & 2 ? h : 0), &dx, &dy);
+        left = fmin(left, dx);
+        right = fmax(right, dx);
+        top = fmin(top, dy);
+        bottom = fmax(bottom, dy);
+    }
+    left = fmax(floor(left + 1e-6), 0);
+    top = fmax(floor(top + 1e-6), 0);
+    right = fmin(ceil(right - 1e-6), c->target->w);
+    bottom = fmin(ceil(bottom - 1e-6), c->target->h);
+    if (!(right > left) || !(bottom > top)) {
+        _cr_gfx_clip_path(c, 0);
         return;
     }
-    flush(c);
-    setup_graphics(g);
-    /* the layer has the clip of its parent */
+    Coverage *all = (Coverage *)calloc(1, sizeof(*all) + (size_t)c->target->w * (size_t)c->target->h);
+    if (!all) return;
+    all->refs = 1;
+    all->w = c->target->w;
+    all->h = c->target->h;
+    GdiFlush();
+    for (int py = (int)top; py < (int)bottom; py++) {
+        BYTE *row = all->at(py);
+        const BYTE *before = c->cur.mask ? c->cur.mask->at(py) : NULL;
+        for (int px = (int)left; px < (int)right; px++) {
+            double ux, uy;
+            apply(to_user, px + 0.5, py + 0.5, &ux, &uy);
+            /* the first row of the mask is at the far end of the rectangle */
+            double u = (ux - x) / w * mask->w, v = (y + h - uy) / h * mask->h;
+            if (u < 0 || v < 0 || u >= mask->w || v >= mask->h) continue;
+            unsigned k = mask->opaque ? 255 : mask->px[(size_t)(int)v * mask->row + (size_t)(int)u] >> 24;
+            row[px] = (BYTE)(before ? (k * before[px] + 127) / 255 : k);
+        }
+    }
+    release_coverage(c->cur.mask);
+    c->cur.mask = all;
     set_identity(c->g);
-    Gdiplus::Region clip;
-    c->g->GetClip(&clip);
-    g->SetClip(&clip);
-    m->next = c->masks;
-    m->depth = c->sp;
-    m->mask = _cr_image_retain(mask);
-    m->x = x;
-    m->y = y;
-    m->w = w;
-    m->h = h;
-    m->parent = c->target;
-    m->parent_g = c->g;
-    c->masks = m;
-    c->target = layer;
-    c->g = g;
-    /* the tokens of the states saved before belong to the parent; states saved from here on to the layer */
+    c->g->SetClip(Gdiplus::RectF((Gdiplus::REAL)left, (Gdiplus::REAL)top, (Gdiplus::REAL)(right - left),
+                                 (Gdiplus::REAL)(bottom - top)), Gdiplus::CombineModeIntersect);
 }
 
 void _cr_gfx_set_color(struct CGContext *c, int stroke, const double rgba[4]) {
@@ -1071,14 +1119,16 @@ void _cr_gfx_draw_image(struct CGContext *c, double x, double y, double w, doubl
 }
 
 void *_cr_gfx_begin_text(struct CGContext *c) {
-    if (!c || !set_transform(c->g, c->cur.ctm)) return NULL;
-    return c->g;
+    if (!c || !begin_paint(c)) return NULL;
+    if (set_transform(c->g, c->cur.ctm)) return c->g;
+    end_paint(c);
+    return NULL;
 }
 
 void _cr_gfx_end_text(struct CGContext *c) {
     if (!c) return;
     set_identity(c->g);
-    painted(c);
+    end_paint(c);
 }
 
 void _cr_gfx_draw_gradient(struct CGContext *c, const double (*stops)[5], size_t count, double x0, double y0,

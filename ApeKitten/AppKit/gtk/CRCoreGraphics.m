@@ -13,18 +13,6 @@
 #include <math.h>
 #include <stdlib.h>
 
-typedef struct {
-    CGContextRef ctx;
-    int depth;
-    CGRect rect;
-    CGImageRef mask;
-} _CRCGMaskEntry;
-
-#define CR_CG_MAX_MASKS 16
-static __thread _CRCGMaskEntry g_cgMasks[CR_CG_MAX_MASKS];
-static __thread int g_cgMaskCount = 0;
-static __thread int g_cgStateDepth = 0;
-
 /* The graphics state which Cairo has no place for: separate fill and stroke colours and the global alpha. It lives
    on the cairo_t (user data) and is saved and restored with it. A colour counts only after it was set. The sources
    keep the colours as they were set: the global alpha is applied when something is painted. */
@@ -36,6 +24,7 @@ typedef struct {
     int interpolation; /* CGInterpolationQuality */
     int textFlags; /* CRContextText*: what the program asked of the smoothing of text */
     int singular; /* the transform cannot be inverted (a scale of 0), see _cr_cg_transform */
+    cairo_pattern_t *mask; /* the product of the masks of CGContextClipToMask, for the identity matrix, or NULL */
 } _CRCGColors;
 
 typedef struct {
@@ -48,6 +37,10 @@ static const cairo_user_data_key_t g_cgDataKey;
 
 static void _cr_cg_data_free(void *p) {
     _CRCGData *d = p;
+    if (d->cur.mask) cairo_pattern_destroy(d->cur.mask);
+    for (int i = 0; i < d->sp; i++) {
+        if (d->stack[i].mask) cairo_pattern_destroy(d->stack[i].mask);
+    }
     free(d->stack);
     free(d);
 }
@@ -128,10 +121,31 @@ static void _cr_cg_end_paint(CGContextRef c, cairo_pattern_t *source) {
     cairo_pattern_destroy(source);
 }
 
+/* cairo has no clip with an alpha: each painting operation under a mask goes into a group, which is painted through the
+   mask at once. So the target always has everything which was drawn, whether a state is saved and restored or not. */
+void _cr_cg_begin_mask(CGContextRef c) {
+    _CRCGData *d = cairo_get_user_data(c, &g_cgDataKey);
+    if (d && d->cur.mask) cairo_push_group(c);
+}
+
+void _cr_cg_end_mask(CGContextRef c) {
+    _CRCGData *d = cairo_get_user_data(c, &g_cgDataKey);
+    if (!d || !d->cur.mask) return;
+    cairo_pattern_t *group = cairo_pop_group(c);
+    cairo_save(c);
+    cairo_set_source(c, group);
+    cairo_identity_matrix(c);
+    cairo_mask(c, d->cur.mask);
+    cairo_restore(c);
+    cairo_pattern_destroy(group);
+}
+
 static void _cr_cg_fill(CGContextRef c, int preserve) {
+    _cr_cg_begin_mask(c);
     cairo_pattern_t *source = _cr_cg_begin_paint(c);
     if (preserve) cairo_fill_preserve(c); else cairo_fill(c);
     _cr_cg_end_paint(c, source);
+    _cr_cg_end_mask(c);
 }
 
 static void _cr_cg_stroke(CGContextRef c) {
@@ -139,14 +153,15 @@ static void _cr_cg_stroke(CGContextRef c) {
         cairo_new_path(c); /* the pen has no area */
         return;
     }
+    _cr_cg_begin_mask(c);
     cairo_pattern_t *source = _cr_cg_begin_paint(c);
     cairo_stroke(c);
     _cr_cg_end_paint(c, source);
+    _cr_cg_end_mask(c);
 }
 
 void CGContextSaveGState(CGContextRef c) {
     if (!c) return;
-    g_cgStateDepth++;
     cairo_save(c);
     _CRCGData *d = _cr_cg_data(c);
     if (d) {
@@ -158,39 +173,18 @@ void CGContextSaveGState(CGContextRef c) {
             d->cap = ncap;
         }
         d->stack[d->sp++] = d->cur;
+        if (d->cur.mask) cairo_pattern_reference(d->cur.mask);
     }
 }
 
 void CGContextRestoreGState(CGContextRef c) {
     if (!c) return;
-    {
-        _CRCGData *d = cairo_get_user_data(c, &g_cgDataKey);
-        if (d && d->sp > 0) d->cur = d->stack[--d->sp];
-    }
-    while (g_cgMaskCount > 0 &&
-           g_cgMasks[g_cgMaskCount - 1].ctx == c &&
-           g_cgMasks[g_cgMaskCount - 1].depth == g_cgStateDepth) {
-        _CRCGMaskEntry entry = g_cgMasks[--g_cgMaskCount];
-        cairo_pattern_t *groupPat = cairo_pop_group(c);
-        if (groupPat && entry.mask) {
-            double imgW = (double)cairo_image_surface_get_width(entry.mask);
-            double imgH = (double)cairo_image_surface_get_height(entry.mask);
-            if (imgW > 0.0 && imgH > 0.0 && entry.rect.size.width > 0.0 && entry.rect.size.height > 0.0) {
-                cairo_save(c);
-                cairo_set_source(c, groupPat);
-                cairo_translate(c, entry.rect.origin.x, entry.rect.origin.y + entry.rect.size.height);
-                cairo_scale(c, entry.rect.size.width / imgW, -entry.rect.size.height / imgH);
-                cairo_mask_surface(c, entry.mask, 0.0, 0.0);
-                cairo_restore(c);
-            }
-            cairo_surface_destroy(entry.mask);
-        }
-        if (groupPat) {
-            cairo_pattern_destroy(groupPat);
-        }
-    }
+    /* a restore without a save does nothing, as with CoreGraphics; for cairo it is an error for good */
+    _CRCGData *d = cairo_get_user_data(c, &g_cgDataKey);
+    if (!d || d->sp <= 0) return;
+    if (d->cur.mask) cairo_pattern_destroy(d->cur.mask);
+    d->cur = d->stack[--d->sp];
     cairo_restore(c);
-    if (g_cgStateDepth > 0) g_cgStateDepth--;
 }
 
 /* Whether cairo takes the transform */
@@ -285,14 +279,54 @@ CGRect CGContextGetClipBoundingBox(CGContextRef c) {
 
 void CGContextClipToMask(CGContextRef c, CGRect rect, CGImageRef mask) {
     if (!c || !mask) return;
-    if (g_cgMaskCount < CR_CG_MAX_MASKS) {
-        cairo_push_group(c);
-        _CRCGMaskEntry *e = &g_cgMasks[g_cgMaskCount++];
-        e->ctx = c;
-        e->depth = g_cgStateDepth;
-        e->rect = rect;
-        e->mask = cairo_surface_reference(mask);
+    _CRCGData *d = _cr_cg_data(c);
+    if (!d) return;
+    double w = cairo_image_surface_get_width(mask), h = cairo_image_surface_get_height(mask);
+    cairo_new_path(c); /* used up, as by the other clips */
+    if (d->cur.singular || !(w > 0.0) || !(h > 0.0) || !(rect.size.width > 0.0) || !(rect.size.height > 0.0)) {
+        cairo_clip(c); /* nothing is left */
+        return;
     }
+    cairo_save(c);
+    /* The mask as it lies on the target, with the masks before it multiplied in. The group has the size of the clip
+       and its matrix is relative to the one of the time of the pop. */
+    cairo_matrix_t user;
+    cairo_get_matrix(c, &user);
+    cairo_identity_matrix(c);
+    cairo_push_group_with_content(c, CAIRO_CONTENT_ALPHA);
+    cairo_set_operator(c, CAIRO_OPERATOR_OVER);
+    cairo_set_matrix(c, &user);
+    cairo_translate(c, rect.origin.x, rect.origin.y + rect.size.height);
+    cairo_scale(c, rect.size.width / w, -rect.size.height / h);
+    cairo_set_source_rgba(c, 0.0, 0.0, 0.0, 1.0);
+    cairo_mask_surface(c, mask, 0.0, 0.0);
+    if (d->cur.mask) {
+        cairo_identity_matrix(c);
+        cairo_set_operator(c, CAIRO_OPERATOR_DEST_IN);
+        cairo_set_source(c, d->cur.mask);
+        cairo_paint(c);
+    }
+    cairo_pattern_t *combined = cairo_pop_group(c);
+    cairo_restore(c);
+    if (d->cur.mask) cairo_pattern_destroy(d->cur.mask);
+    d->cur.mask = combined;
+    /* Nothing is visible outside of the rectangle. In whole pixels: a part of a pixel is in the mask already. */
+    double left = INFINITY, top = INFINITY, right = -INFINITY, bottom = -INFINITY;
+    for (int i = 0; i < 4; i++) {
+        double x = rect.origin.x + (i & 1 ? rect.size.width : 0.0);
+        double y = rect.origin.y + (i & 2 ? rect.size.height : 0.0);
+        cairo_user_to_device(c, &x, &y);
+        left = fmin(left, x);
+        right = fmax(right, x);
+        top = fmin(top, y);
+        bottom = fmax(bottom, y);
+    }
+    left = floor(left + 1e-6);
+    top = floor(top + 1e-6);
+    cairo_identity_matrix(c);
+    cairo_rectangle(c, left, top, ceil(right - 1e-6) - left, ceil(bottom - 1e-6) - top);
+    cairo_clip(c);
+    cairo_set_matrix(c, &user);
 }
 
 void CGContextSetRGBFillColor(CGContextRef c, CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha) {
@@ -511,7 +545,9 @@ void _crb_draw_image(CGContextRef c, CGRect rect, CGImageRef image, CGFloat alph
                                                       : quality == kCGInterpolationLow ? CAIRO_FILTER_BILINEAR
                                                                                        : CAIRO_FILTER_GOOD);
     }
+    _cr_cg_begin_mask(c);
     cairo_paint_with_alpha(c, alpha * _crb_context_alpha(c));
+    _cr_cg_end_mask(c);
     cairo_restore(c);
 }
 
@@ -588,7 +624,9 @@ void CGContextDrawLinearGradient(CGContextRef c, CGGradientRef gradient, CGPoint
     }
     cairo_save(c);
     cairo_set_source(c, pat);
+    _cr_cg_begin_mask(c);
     cairo_paint_with_alpha(c, _crb_context_alpha(c));
+    _cr_cg_end_mask(c);
     cairo_restore(c);
     cairo_pattern_destroy(pat);
 }
@@ -670,7 +708,9 @@ void _crb_fill_blurred_rounded_rect(CGContextRef c, CGSize size, CGFloat cornerR
         cairo_save(c);
         cairo_translate(c, -pad, -pad);
         cairo_set_source_rgba(c, rgba[0], rgba[1], rgba[2], rgba[3] * _crb_context_alpha(c));
+        _cr_cg_begin_mask(c);
         cairo_mask_surface(c, mask, 0.0, 0.0);
+        _cr_cg_end_mask(c);
         cairo_restore(c);
     }
     cairo_surface_destroy(mask);

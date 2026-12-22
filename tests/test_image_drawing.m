@@ -440,6 +440,40 @@ static void test_scale_of_zero_ends_with_the_state(void) {
     }
 }
 
+/* Text and pictures through a mask which no state ends: only the left half is drawn on */
+static void test_text_and_images_through_a_mask(void) {
+    NSImage *left = drawn_image(^(CGContextRef c, NSRect all) {
+        (void)all;
+        CGContextSetRGBFillColor(c, 0, 0, 0, 1);
+        CGContextFillRect(c, CGRectMake(0, 0, 20, 40));
+    });
+    NSImage *red = drawn_image(^(CGContextRef c, NSRect all) {
+        CGContextSetRGBFillColor(c, 1, 0, 0, 1);
+        CGContextFillRect(c, NSRectToCGRect(all));
+    });
+    for (int kind = 0; kind < 2; kind++) {
+        NSImage *image = drawn_image(^(CGContextRef c, NSRect all) {
+            CGContextClipToMask(c, NSRectToCGRect(all), [left CGImageForProposedRect:NULL context:nil hints:nil]);
+            if (kind) {
+                [red drawInRect:all];
+            } else {
+                [@"WWWWWW" drawAtPoint:NSMakePoint(0, 5) withAttributes:@{
+                    NSFontAttributeName: [NSFont boldSystemFontOfSize:20] }];
+            }
+        });
+        int inside = 0, outside = 0;
+        for (int y = 0; y < 40; y++) {
+            for (int x = 0; x < 40; x++) {
+                if (!image_pixel(image, x, y)) continue;
+                if (x < 20) inside++;
+                else outside++;
+            }
+        }
+        ASSERT_EQ(outside, 0);
+        ASSERT_TRUE(kind ? inside == 20 * 40 : inside > 50);
+    }
+}
+
 /* A layer's background and its blurred shadow, painted into a context with an alpha */
 static int layer_pixel_alpha(CGFloat alpha, int x) {
     CALayer *layer = [CALayer layer];
@@ -729,4 +763,5 @@ void run_image_drawing_tests(void) {
     RUN_TEST(test_context_alpha_text);
     RUN_TEST(test_context_alpha_shadow);
     RUN_TEST(test_scale_of_zero_ends_with_the_state);
+    RUN_TEST(test_text_and_images_through_a_mask);
 }

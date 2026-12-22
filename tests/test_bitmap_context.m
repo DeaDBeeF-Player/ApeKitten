@@ -334,6 +334,144 @@ static void test_singular_transform_keeps_the_path(void) {
     CGContextRelease(c);
 }
 
+/* 8 x 8 pixels, black with the alpha from the column on and clear before it */
+static CGImageRef create_mask(int column, double alpha) {
+    CGContextRef c = create_context(NULL, 8, 8, 0, PREMULTIPLIED);
+    fill(c, 0, 0, 0, alpha, CGRectMake(column, 0, 8 - column, 8));
+    CGImageRef image = CGBitmapContextCreateImage(c);
+    CGContextRelease(c);
+    return image;
+}
+
+/* No state is saved: the mask stays for the life of the context, and what is drawn is in the pixels at once */
+static void test_mask_without_a_saved_state(void) {
+    uint32_t pixels[8 * 8] = { 0 };
+    CGRect all = CGRectMake(0, 0, 8, 8);
+    CGImageRef mask = create_mask(4, 1);
+    CGContextRef c = create_context(pixels, 8, 8, 32, PREMULTIPLIED);
+    CGContextClipToMask(c, all, mask);
+    CGImageRelease(mask);
+    fill(c, 1, 0, 0, 1, all);
+    ASSERT_EQ(painted_pixels(pixels, 64), 32);
+    ASSERT_PIXEL(pixels[3], 0);
+    ASSERT_PIXEL(pixels[4], RED);
+    CGImageRef image = CGBitmapContextCreateImage(c);
+    fill(c, 0, 1, 0, 1, CGRectMake(0, 7, 8, 1));
+    ASSERT_PIXEL(pixels[3], 0);
+    ASSERT_PIXEL(pixels[4], GREEN);
+    CGContextRelease(c);
+    ASSERT_EQ(painted_pixels(pixels, 64), 32);
+    ASSERT_PIXEL(pixels[4], GREEN);
+
+    uint32_t copy[8 * 8] = { 0 };
+    c = create_context(copy, 8, 8, 32, PREMULTIPLIED);
+    CGContextDrawImage(c, all, image);
+    ASSERT_EQ(painted_pixels(copy, 64), 32);
+    ASSERT_PIXEL(copy[4], RED);
+    CGContextRelease(c);
+    CGImageRelease(image);
+}
+
+static void test_mask_ends_with_the_state(void) {
+    uint32_t pixels[8 * 8] = { 0 };
+    CGRect all = CGRectMake(0, 0, 8, 8);
+    CGImageRef right = create_mask(4, 1), narrow = create_mask(6, 1);
+    CGContextRef c = create_context(pixels, 8, 8, 32, PREMULTIPLIED);
+    CGContextSaveGState(c);
+    CGContextClipToMask(c, all, right);
+    CGContextSaveGState(c);
+    CGContextClipToMask(c, all, narrow);
+    fill(c, 1, 0, 0, 1, all);
+    ASSERT_EQ(painted_pixels(pixels, 64), 16);
+    CGContextRestoreGState(c);
+    fill(c, 0, 1, 0, 1, all);
+    ASSERT_EQ(painted_pixels(pixels, 64), 32);
+    CGContextRestoreGState(c);
+    fill(c, 0, 0, 1, 1, CGRectMake(0, 0, 8, 1));
+    ASSERT_EQ(painted_pixels(pixels, 64), 36);
+    ASSERT_PIXEL(pixels[7 * 8], BLUE);
+    ASSERT_PIXEL(pixels[7], GREEN);
+    CGContextRelease(c);
+    /* a context which is released with saved states and masks */
+    c = create_context(pixels, 8, 8, 32, PREMULTIPLIED);
+    CGContextClipToMask(c, all, right);
+    CGContextSaveGState(c);
+    CGContextClipToMask(c, all, narrow);
+    fill(c, 1, 0, 0, 1, all);
+    CGContextRelease(c);
+    ASSERT_PIXEL(pixels[7], RED);
+    ASSERT_PIXEL(pixels[5], GREEN);
+    CGImageRelease(right);
+    CGImageRelease(narrow);
+}
+
+static void test_many_masks(void) {
+    uint32_t pixels[8 * 8] = { 0 };
+    CGRect all = CGRectMake(0, 0, 8, 8);
+    CGImageRef right = create_mask(4, 1), narrow = create_mask(6, 1), half = create_mask(0, 0.5);
+    CGContextRef c = create_context(pixels, 8, 8, 32, PREMULTIPLIED);
+    for (int i = 0; i < 40; i++) {
+        CGContextSaveGState(c);
+        CGContextClipToMask(c, all, i < 39 ? right : narrow);
+    }
+    fill(c, 1, 0, 0, 1, all);
+    ASSERT_EQ(painted_pixels(pixels, 64), 16);
+    ASSERT_PIXEL(pixels[6], RED);
+    for (int i = 0; i < 40; i++) {
+        CGContextRestoreGState(c);
+    }
+    /* the alphas are multiplied */
+    CGContextClipToMask(c, all, half);
+    fill(c, 0, 0, 1, 1, CGRectMake(0, 0, 1, 8));
+    ASSERT_TRUE(abs((int)(pixels[0] >> 24) - 128) <= 2);
+    CGContextClipToMask(c, all, half);
+    fill(c, 0, 0, 1, 1, CGRectMake(1, 0, 1, 8));
+    ASSERT_TRUE(abs((int)(pixels[1] >> 24) - 64) <= 2);
+    CGContextRelease(c);
+    CGImageRelease(right);
+    CGImageRelease(narrow);
+    CGImageRelease(half);
+}
+
+/* The rectangle of the mask is a clip too, and the current path is used up */
+static void test_mask_rectangle(void) {
+    uint32_t pixels[8 * 8] = { 0 };
+    CGRect all = CGRectMake(0, 0, 8, 8);
+    CGImageRef full = create_mask(0, 1);
+    CGContextRef c = create_context(pixels, 8, 8, 32, PREMULTIPLIED);
+    CGContextSaveGState(c);
+    CGContextAddRect(c, all);
+    CGContextClipToMask(c, CGRectMake(2, 1, 3, 4), full);
+    CGRect box = CGContextGetClipBoundingBox(c);
+    ASSERT_DOUBLE_EQ(box.origin.x, 2, 1e-6);
+    ASSERT_DOUBLE_EQ(box.origin.y, 1, 1e-6);
+    ASSERT_DOUBLE_EQ(box.size.width, 3, 1e-6);
+    ASSERT_DOUBLE_EQ(box.size.height, 4, 1e-6);
+    CGContextFillPath(c);
+    ASSERT_EQ(painted_pixels(pixels, 64), 0);
+    fill(c, 1, 0, 0, 1, all);
+    ASSERT_EQ(painted_pixels(pixels, 64), 12);
+    ASSERT_PIXEL(pixels[6 * 8 + 2], RED);
+    CGContextRestoreGState(c);
+    memset(pixels, 0, sizeof(pixels));
+    for (int kind = 0; kind < 2; kind++) {
+        CGContextSaveGState(c);
+        if (kind) {
+            CGContextScaleCTM(c, 0, 0);
+        }
+        CGContextClipToMask(c, kind ? all : CGRectZero, full);
+        fill(c, 1, 0, 0, 1, all);
+        CGContextRestoreGState(c);
+    }
+    ASSERT_EQ(painted_pixels(pixels, 64), 0);
+    /* nothing to restore */
+    CGContextRestoreGState(c);
+    fill(c, 1, 0, 0, 1, all);
+    ASSERT_EQ(painted_pixels(pixels, 64), 64);
+    CGContextRelease(c);
+    CGImageRelease(full);
+}
+
 static void test_current_media_time_advances(void) {
     CFTimeInterval start = CACurrentMediaTime();
     usleep(50 * 1000);
@@ -377,5 +515,9 @@ void run_bitmap_context_tests(void) {
     RUN_TEST(test_interpolation_is_part_of_the_state);
     RUN_TEST(test_singular_transform_ends_with_the_state);
     RUN_TEST(test_singular_transform_keeps_the_path);
+    RUN_TEST(test_mask_without_a_saved_state);
+    RUN_TEST(test_mask_ends_with_the_state);
+    RUN_TEST(test_many_masks);
+    RUN_TEST(test_mask_rectangle);
     RUN_TEST(test_current_media_time_advances);
 }
