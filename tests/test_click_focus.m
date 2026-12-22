@@ -351,6 +351,44 @@ static void test_clicking_segments_sends_one_action_each_and_does_not_recurse(vo
     [win orderOut:nil];
 }
 
+/* The segments which the program turns on (and the others off, which GTK 3 sends "clicked" for) are not clicks: no
+   action; a momentary control pops the clicked segment out again and sends one action, as AppKit */
+static void test_segments_set_by_the_program_send_no_action(void) {
+    [NSApplication sharedApplication];
+    CFTarget *t = [[CFTarget alloc] init];
+    NSSegmentedControl *segs = [NSSegmentedControl segmentedControlWithLabels:@[ @"A", @"B", @"C" ]
+                                                                 trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                                       target:t action:@selector(act:)];
+    NSWindow *win = make_window(@[ segs ]);
+    GtkWidget *box = [segs _gtkWidget];
+    for (int i = 0; i < 6; i++) {
+        segs.selectedSegment = i % 3;
+        pump(5);
+        ASSERT_EQ(segs.selectedSegment, i % 3);
+        for (int k = 0; k < 3; k++) {
+            ASSERT_EQ(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(nth_toggle(box, k))) ? 1 : 0, k == i % 3);
+        }
+    }
+    ASSERT_EQ(t.actions, 0);
+    [win orderOut:nil];
+
+    NSSegmentedControl *momentary = [NSSegmentedControl segmentedControlWithLabels:@[ @"+", @"-" ]
+                                                                      trackingMode:NSSegmentSwitchTrackingMomentary
+                                                                            target:t action:@selector(act:)];
+    win = make_window(@[ momentary ]);
+    box = [momentary _gtkWidget];
+    g_signal_emit_by_name(nth_toggle(box, 1), "clicked");
+    pump(5);
+    ASSERT_EQ(t.actions, 1);
+    ASSERT_EQ(momentary.selectedSegment, 1);
+    ASSERT_TRUE(!gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(nth_toggle(box, 1))));
+    g_signal_emit_by_name(nth_toggle(box, 0), "clicked");
+    pump(5);
+    ASSERT_EQ(t.actions, 2);
+    ASSERT_EQ(momentary.selectedSegment, 0);
+    [win orderOut:nil];
+}
+
 /* NSSegmentDistributionFillEqually: the segments share the width the control is given (the strip of a tab view) */
 static void test_equal_segments_fill_the_width_of_the_control(void) {
     [NSApplication sharedApplication];
@@ -380,5 +418,6 @@ void run_click_focus_tests(void) {
     RUN_TEST(test_a_button_subclass_which_accepts_the_first_responder_is_focusable);
     RUN_TEST(test_click_on_a_text_field_takes_the_focus);
     RUN_TEST(test_clicking_segments_sends_one_action_each_and_does_not_recurse);
+    RUN_TEST(test_segments_set_by_the_program_send_no_action);
     RUN_TEST(test_equal_segments_fill_the_width_of_the_control);
 }
