@@ -783,6 +783,41 @@ static void test_outline_drop_line_has_a_ring_at_its_start(void) {
     [ov draggingExited:info_at(ov, NSMakePoint(5, 5))];
 }
 
+/* The drop mark of a plain table shows on every backend, over its rows and cells: a 2 pt line between two rows, and a
+   2 pt frame around the row a drop is on */
+static void test_table_drop_mark_is_drawn(void) {
+    render_prepare_colours();
+    DndTableDS *ds = [DndTableDS new];
+    NSTableView *t = make_table(ds, NSMakeRect(0, 0, 200, 200));
+    [t registerForDraggedTypes:@[ NSPasteboardTypeString ]];
+    NSWindow *window = show_in_window(@[ t ], 220);
+    pump(40);
+    unsigned accent = drop_accent_rgb();
+
+    [t draggingUpdated:info_at(t, table_point(t, 2, 0.05))];
+    ASSERT_TRUE(row_has(t, 2, "cr-drop-above"));
+    pump(10);
+    CRRender above = render_view(t);
+    NSRect row2 = [t rectOfRow:2];
+    int lineY = drop_line_row(above, 100, (int)row2.origin.y - 3, (int)row2.origin.y + 3, accent);
+    ASSERT_TRUE(lineY >= 0);
+    ASSERT_TRUE(drop_line_row(above, 40, lineY, lineY, accent) == lineY); /* across the row, also over the cell */
+    render_free(above);
+
+    [t draggingUpdated:info_at(t, table_point(t, 1, 0.5))];
+    ASSERT_TRUE(row_has(t, 1, "cr-drop-on"));
+    pump(10);
+    CRRender on = render_view(t);
+    NSRect row1 = [t rectOfRow:1];
+    int midX = (int)NSMidX(row1);
+    ASSERT_TRUE(drop_line_row(on, midX, (int)row1.origin.y, (int)row1.origin.y + 2, accent) >= 0);          /* top edge */
+    ASSERT_TRUE(drop_line_row(on, midX, (int)NSMaxY(row1) - 3, (int)NSMaxY(row1) - 1, accent) >= 0); /* bottom edge */
+    ASSERT_TRUE(render_colour_distance(render_pixel(on, midX, (int)NSMidY(row1)), accent) >= 60);    /* not filled */
+    render_free(on);
+    [t draggingExited:info_at(t, NSMakePoint(5, 5))];
+    [window close];
+}
+
 static void test_outline_retarget_accept_and_writers(void) {
     DndOutlineDS *ds = [DndOutlineDS new];
     ds.retarget = YES;
@@ -1198,6 +1233,7 @@ void run_table_dnd_tests(void) {
     RUN_TEST(test_table_drop_of_files_from_another_program);
     RUN_TEST(test_outline_drop_target_from_pointer_position);
     RUN_TEST(test_outline_drop_line_has_a_ring_at_its_start);
+    RUN_TEST(test_table_drop_mark_is_drawn);
     RUN_TEST(test_outline_retarget_accept_and_writers);
     RUN_TEST(test_outline_and_table_drop_each_other);
     RUN_TEST(test_outline_drag_of_a_class_of_its_own_reaches_the_pasteboard);
