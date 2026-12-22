@@ -92,7 +92,6 @@ typedef NS_ENUM(int, CRTableDrop) {
     NSInteger _dropRow;                      /* the target a drop proposes (retargeted by setDropRow:dropOperation:) */
     NSTableViewDropOperation _dropOperation;
     BOOL _dropValidated;
-    NSDragOperation _lastDropOp;
     NSInteger _hlRow;                        /* the row showing the drop feedback, and which one */
     CRTableDrop _hlKind;
 

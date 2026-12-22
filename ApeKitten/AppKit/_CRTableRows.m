@@ -1404,7 +1404,6 @@ static NSString *_cr_cell_value_string(id val) {
 - (void)_dndClear {
     [self _dndShowRow:-1 kind:CRTableDropNone];
     _dropValidated = NO;
-    _lastDropOp = NSDragOperationNone;
 }
 
 /* draggingEntered: and draggingUpdated:, and a drop that came without them: find the target, ask the data source */
@@ -1412,7 +1411,6 @@ static NSString *_cr_cell_value_string(id val) {
     NSInteger row;
     CGFloat f;
     _dropValidated = NO;
-    _lastDropOp = NSDragOperationNone;
     if (![self _dndHasDropMethods] || ![self _dndLocateWindowPoint:info.draggingLocation row:&row fraction:&f]) {
         [self _dndShowRow:-1 kind:CRTableDropNone];
         return NSDragOperationNone;
@@ -1420,7 +1418,6 @@ static NSString *_cr_cell_value_string(id val) {
     [self _autoscrollForPoint:[self convertPoint:info.draggingLocation fromView:nil]];
     [self _dndProposeForRow:row fraction:f];
     NSDragOperation op = [self _dndCallValidate:info];
-    _lastDropOp = op;
     if (op == NSDragOperationNone) {
         [self _dndShowRow:-1 kind:CRTableDropNone];
         return op;
