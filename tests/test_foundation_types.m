@@ -1456,6 +1456,30 @@ static void test_sort_descriptors(void) {
     ASSERT_TRUE([byName copy] == byName);
 }
 
+/* --- NSURL equality --- */
+
+static void test_url_equality_and_hash(void) {
+    NSURL *u = [NSURL URLWithString:@"http://a.com/x"];
+    NSURL *same = [NSURL URLWithString:@"http://a.com/x"];
+    ASSERT_TRUE([u isEqual:same]);
+    ASSERT_EQ([u hash], [same hash]);
+    ASSERT_TRUE(![u isEqual:[NSURL URLWithString:@"HTTP://A.com/x"]]); /* the text as it is, no normalization */
+    ASSERT_TRUE(![[NSURL URLWithString:@"http://a.com/%7E"] isEqual:[NSURL URLWithString:@"http://a.com/~"]]);
+    ASSERT_TRUE([[NSURL URLWithString:[NSMutableString stringWithString:@"http://a.com/x"]] isEqual:u]);
+    ASSERT_TRUE(![u isEqual:@"http://a.com/x"]);
+    ASSERT_TRUE(![u isEqual:nil]);
+    NSURL *f = [NSURL fileURLWithPath:@"/no-such-folder-for-a-test/a"];
+    ASSERT_TRUE([f isEqual:[NSURL fileURLWithPath:@"/no-such-folder-for-a-test/a"]]);
+    ASSERT_EQ([f hash], [[NSURL fileURLWithPath:@"/no-such-folder-for-a-test/a"] hash]);
+    ASSERT_TRUE(![f isEqual:[NSURL fileURLWithPath:@"/no-such-folder-for-a-test/a/"]]); /* a directory URL */
+    ASSERT_TRUE(![f isEqual:[NSURL fileURLWithPath:@"/no-such-folder-for-a-test/a" isDirectory:YES]]);
+    /* so URLs work as members of sets and keys of dictionaries */
+    ASSERT_EQ(([NSSet setWithObjects:u, same, [NSURL URLWithString:@"http://a.com/y"], nil].count), 2);
+    ASSERT_TRUE([[@{ u : @"v" } objectForKey:same] isEqual:@"v"]);
+    ASSERT_EQ([@[ f ] indexOfObject:[NSURL fileURLWithPath:@"/no-such-folder-for-a-test/a"]], 0);
+    ASSERT_TRUE([u copy] == u);
+}
+
 void run_foundation_types_tests(void) {
     RUN_TEST(test_array_description);
     RUN_TEST(test_dictionary_description);
@@ -1464,6 +1488,7 @@ void run_foundation_types_tests(void) {
     RUN_TEST(test_string_compare_with_nil_and_non_strings);
     RUN_TEST(test_key_value_coding);
     RUN_TEST(test_sort_descriptors);
+    RUN_TEST(test_url_equality_and_hash);
     RUN_TEST(test_number_compare);
     RUN_TEST(test_number_equality);
     RUN_TEST(test_sort_with_selector);
