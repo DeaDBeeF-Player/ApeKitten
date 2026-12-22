@@ -101,7 +101,7 @@ and [docs/WINDOWS.md](docs/WINDOWS.md).
 
 - **Objects and values:** `NSObject`, `NSNumber`, `NSValue`, `NSNull`, `NSError`, geometry types
 - **Strings:** `NSString` and `NSMutableString` (UTF-8 storage, with AppKit's UTF-16 lengths, indexes and ranges), `NSAttributedString` and `NSMutableAttributedString` (run based: font, colour, paragraph style, with the cross-platform text layout used to draw them), `NSMutableParagraphStyle`, `NSCharacterSet`, `NSScanner`
-- **Collections:** `NSArray`, `NSMutableArray`, `NSDictionary`, `NSMutableDictionary`, `NSSet`, `NSMutableSet`, `NSCountedSet`, `NSOrderedSet`, `NSMutableOrderedSet`, `NSIndexSet`, `NSMutableIndexSet`, `NSHashTable`, `NSMapTable`, `NSPointerArray`, `NSEnumerator`, `NSCache`, plus `NSMutableData`, `NSDate`, `NSIndexPath`, `NSCharacterSet` and `NSMutableCharacterSet` (`copy`, `mutableCopy`, `isEqual:` and `hash` as in Foundation)
+- **Collections:** `NSArray`, `NSMutableArray`, `NSDictionary`, `NSMutableDictionary`, `NSSet`, `NSMutableSet`, `NSCountedSet`, `NSOrderedSet`, `NSMutableOrderedSet`, `NSIndexSet`, `NSMutableIndexSet`, `NSHashTable`, `NSMapTable`, `NSPointerArray`, `NSEnumerator`, `NSCache`, plus `NSMutableData`, `NSDate`, `NSIndexPath`, `NSCharacterSet` and `NSMutableCharacterSet` (`copy`, `mutableCopy`, `isEqual:`, `hash` and the descriptions as in Foundation), `NSSortDescriptor` (`sortedArrayUsingDescriptors:`)
 - **Data, files and persistence:** `NSData`, `NSFileManager`, `NSBundle` (resources, localized strings), `NSUserDefaults` (saved as JSON), `NSKeyedArchiver`, `NSKeyedUnarchiver`, `NSJSONSerialization`
 - **Formatting:** `NSFormatter`, `NSNumberFormatter`
 - **Networking:** `NSURL`, `NSURLRequest`, `NSMutableURLRequest`, `NSURLSession`, data tasks, responses (`libcurl`)

@@ -6,12 +6,14 @@
 /*
  * Suite "foundationtypes" (GTK; "foundation_types" on Windows): NSMutableData, NSDate, NSIndexPath, NSCountedSet,
  * NSMutableOrderedSet, NSCharacterSet and NSMutableCharacterSet, NSMapTable, NSPointerArray, the options of NSHashTable
- * and the enumerators of the collections. Every expectation is what macOS Foundation answers (probed there; this file
- * uses only Foundation and builds against Apple's too: its tests pass on macOS), except what a comment says is the
- * behaviour of this library on its own (out of range arguments, where Apple raises).
+ * and the enumerators of the collections; the descriptions of arrays and dictionaries, the variadic constructors,
+ * key-value coding, NSSortDescriptor and the equality of NSURL. Every expectation is what macOS Foundation answers
+ * (probed there; this file uses only Foundation and builds against Apple's too: its tests pass on macOS), except what
+ * a comment says is the behaviour of this library on its own (out of range arguments, where Apple raises).
  */
 
 #import <Foundation/Foundation.h>
+#import <objc/runtime.h>
 #import <float.h>
 #import <limits.h>
 #import <math.h>
@@ -1293,12 +1295,175 @@ static void test_string_compare_with_nil_and_non_strings(void) {
     ASSERT_TRUE([@"1" isEqualToString:[NSMutableString stringWithString:@"1"]]);
 }
 
+/* --- Key-value coding --- */
+
+@interface TTPerson : NSObject
+@property (nonatomic, copy) NSString *name;
+@property (nonatomic, assign) int age;
+@property (nonatomic, strong) TTPerson *child;
+@end
+
+@implementation TTPerson
+- (NSString *)getComputed { return @"got"; }
+- (BOOL)isActive { return YES; }
+- (NSString *)_under { return @"underscored"; }
+- (unsigned char)small { return 200; }
+- (NSString *)description { return [NSString stringWithFormat:@"P %@", _name]; }
+@end
+
+/* Methods of several of the names valueForKey: looks for */
+@interface TTAccessors : NSObject
+@end
+
+@implementation TTAccessors
+- (NSString *)getValue { return @"get"; }
+- (NSString *)value { return @"plain"; }
+- (NSString *)isValue { return @"is"; }
+- (NSString *)_value { return @"underscore"; }
+- (NSString *)isOther { return @"is-other"; }
+- (NSString *)_other { return @"underscore-other"; }
+- (NSString *)_third { return @"underscore-third"; }
+@end
+
+static TTPerson *person(NSString *name, int age) {
+    TTPerson *p = [[TTPerson alloc] init];
+    p.name = name;
+    p.age = age;
+    return p;
+}
+
+static void test_key_value_coding(void) {
+    TTPerson *x = person(@"x", 7);
+    x.child = person(@"child", 1);
+    TTPerson *nameless = person(nil, 2);
+    ASSERT_TRUE([[x valueForKey:@"name"] isEqual:@"x"]);
+    ASSERT_TRUE([[x valueForKey:@"age"] isEqual:@7]);
+    ASSERT_TRUE([[x valueForKey:@"computed"] isEqual:@"got"]);
+    ASSERT_TRUE([[x valueForKey:@"active"] isEqual:@YES]);
+    ASSERT_TRUE([[x valueForKey:@"under"] isEqual:@"underscored"]);
+    ASSERT_TRUE([[x valueForKey:@"small"] isEqual:@200]);
+    ASSERT_TRUE([nameless valueForKey:@"name"] == nil);
+    ASSERT_TRUE([[x valueForKeyPath:@"child.name"] isEqual:@"child"]);
+    ASSERT_TRUE([x valueForKeyPath:@"child.child.name"] == nil);
+    ASSERT_TRUE([[x valueForKeyPath:@"name"] isEqual:@"x"]);
+
+    TTAccessors *accessors = [[TTAccessors alloc] init];
+    ASSERT_TRUE([[accessors valueForKey:@"value"] isEqual:@"get"]);
+    ASSERT_TRUE([[accessors valueForKey:@"other"] isEqual:@"is-other"]);
+    ASSERT_TRUE([[accessors valueForKey:@"third"] isEqual:@"underscore-third"]);
+
+    ASSERT_TRUE([[@5 valueForKey:@"intValue"] isEqual:@5]);
+    ASSERT_TRUE([[@"abc" valueForKey:@"length"] isEqual:@3]);
+    ASSERT_TRUE([[@"abc" valueForKey:@"uppercaseString"] isEqual:@"ABC"]);
+
+    /* a dictionary: the object of the key; "@count" is its own count */
+    NSDictionary *d = @{ @"a" : @1, @"n" : @{ @"b" : @2 } };
+    ASSERT_TRUE([[d valueForKey:@"a"] isEqual:@1]);
+    ASSERT_TRUE([d valueForKey:@"missing"] == nil);
+    ASSERT_TRUE([d valueForKey:@"count"] == nil);
+    ASSERT_TRUE([[d valueForKey:@"@count"] isEqual:@2]);
+    ASSERT_TRUE([[d valueForKeyPath:@"n.b"] isEqual:@2]);
+
+    /* an array: the values of its objects, NSNull for nil */
+    NSArray *people = @[ x, nameless ];
+    ASSERT_TRUE([[people valueForKey:@"name"] isEqual:(@[ @"x", [NSNull null] ])]);
+    ASSERT_TRUE([[people valueForKey:@"age"] isEqual:(@[ @7, @2 ])]);
+    ASSERT_TRUE([[people valueForKey:@"@count"] isEqual:@2]);
+    ASSERT_TRUE([[people valueForKeyPath:@"child.name"] isEqual:(@[ @"child", [NSNull null] ])]);
+    ASSERT_TRUE([[people valueForKeyPath:@"@count"] isEqual:@2]);
+    ASSERT_TRUE([[@[] valueForKey:@"name"] isEqual:@[]]);
+    NSArray *nested = @[ @[ x ], @[ nameless, x ] ];
+    ASSERT_TRUE([[nested valueForKey:@"name"] isEqual:(@[ @[ @"x" ], @[ [NSNull null], @"x" ] ])]);
+    ASSERT_TRUE([[people valueForKeyPath:@"name"] isKindOfClass:[NSArray class]]);
+
+    /* a set: a set of the values, nil left out */
+    NSSet *names = [[NSSet setWithObjects:x, nameless, nil] valueForKey:@"name"];
+    ASSERT_TRUE([names isEqual:[NSSet setWithObject:@"x"]]);
+    ASSERT_TRUE([[[NSSet setWithObjects:x, nameless, nil] valueForKey:@"@count"] isEqual:@2]);
+}
+
+/* --- NSSortDescriptor --- */
+
+static void test_sort_descriptors(void) {
+    TTPerson *a = person(@"a", 7), *none = person(nil, 2), *b = person(@"b", 7), *B = person(@"B", 1);
+    a.child = person(@"child", 0);
+    NSArray *people = @[ a, none, b, B ];
+    NSSortDescriptor *byName = [NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES];
+    ASSERT_STR_EQ([byName.key UTF8String], "name");
+    ASSERT_TRUE(byName.ascending);
+    ASSERT_TRUE(sel_isEqual(byName.selector, @selector(compare:)));
+    ASSERT_DESC(byName, "(name, ascending, NO, compare:)");
+    ASSERT_DESC([byName reversedSortDescriptor], "(name, descending, NO, compare:)");
+    ASSERT_DESC([NSSortDescriptor sortDescriptorWithKey:nil ascending:YES], "(, ascending, NO, compare:)");
+    ASSERT_DESC([NSSortDescriptor sortDescriptorWithKey:@"name" ascending:NO selector:@selector(localizedCompare:)],
+                "(name, descending, NO, localizedCompare:)");
+    ASSERT_TRUE(sel_isEqual([[NSSortDescriptor alloc] initWithKey:@"a" ascending:YES selector:NULL].selector, @selector(compare:)));
+
+    /* nil comes first */
+    ASSERT_DESC([people sortedArrayUsingDescriptors:@[ byName ]], "(\n    \"P (null)\",\n    \"P B\",\n    \"P a\",\n    \"P b\"\n)");
+    ASSERT_DESC([people sortedArrayUsingDescriptors:@[ [byName reversedSortDescriptor] ]],
+                "(\n    \"P b\",\n    \"P a\",\n    \"P B\",\n    \"P (null)\"\n)");
+    ASSERT_DESC(([people sortedArrayUsingDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"age" ascending:YES], byName ]]),
+                "(\n    \"P B\",\n    \"P (null)\",\n    \"P a\",\n    \"P b\"\n)");
+    /* stable: b and B are the same case insensitively and keep their order */
+    NSSortDescriptor *insensitive = [NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES selector:@selector(caseInsensitiveCompare:)];
+    ASSERT_DESC([people sortedArrayUsingDescriptors:@[ insensitive ]], "(\n    \"P (null)\",\n    \"P a\",\n    \"P b\",\n    \"P B\"\n)");
+    ASSERT_DESC([people sortedArrayUsingDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"child.name" ascending:YES] ]],
+                "(\n    \"P (null)\",\n    \"P b\",\n    \"P B\",\n    \"P a\"\n)");
+    ASSERT_DESC(([@[ @3, @1, @2 ] sortedArrayUsingDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:nil ascending:YES] ]]), "(\n    1,\n    2,\n    3\n)");
+    ASSERT_DESC(([@[ @3, @1, @2 ] sortedArrayUsingDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"self" ascending:NO] ]]), "(\n    3,\n    2,\n    1\n)");
+    ASSERT_DESC(([@[ @3, @1, @2 ] sortedArrayUsingDescriptors:@[]]), "(\n    3,\n    1,\n    2\n)");
+    /* NSNull is taken as nil */
+    ASSERT_DESC(([@[ @"b", [NSNull null], @"a" ] sortedArrayUsingDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"self" ascending:YES] ]]),
+                "(\n    \"<null>\",\n    a,\n    b\n)");
+    ASSERT_EQ(people.count, 4); /* the original is not changed */
+    ASSERT_TRUE(people[0] == a);
+
+    ASSERT_EQ([byName compareObject:a toObject:b], NSOrderedAscending);
+    ASSERT_EQ([byName compareObject:none toObject:b], NSOrderedAscending);
+    ASSERT_EQ([byName compareObject:b toObject:none], NSOrderedDescending);
+    ASSERT_EQ([byName compareObject:none toObject:none], NSOrderedSame);
+    ASSERT_EQ([[byName reversedSortDescriptor] compareObject:a toObject:none], NSOrderedAscending);
+
+    /* a comparator: not called for nil */
+    __block int nilCalls = 0;
+    NSSortDescriptor *byAge = [NSSortDescriptor sortDescriptorWithKey:@"age" ascending:NO comparator:^NSComparisonResult(id p, id q) {
+        if (!p || !q) nilCalls++;
+        return [p compare:q];
+    }];
+    ASSERT_TRUE(byAge.selector == NULL);
+    ASSERT_TRUE(!byAge.ascending);
+    ASSERT_DESC([people sortedArrayUsingDescriptors:@[ byAge ]], "(\n    \"P a\",\n    \"P b\",\n    \"P (null)\",\n    \"P B\"\n)");
+    NSSortDescriptor *byNameBlock = [NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES comparator:^NSComparisonResult(id p, id q) {
+        if (!p || !q) nilCalls++;
+        return [p compare:q];
+    }];
+    ASSERT_DESC([people sortedArrayUsingDescriptors:@[ byNameBlock ]], "(\n    \"P (null)\",\n    \"P B\",\n    \"P a\",\n    \"P b\"\n)");
+    ASSERT_EQ(nilCalls, 0);
+    ASSERT_TRUE([[byAge.reversedSortDescriptor description] hasPrefix:@"(age, ascending, NO, BLOCK(0x"]);
+    ASSERT_TRUE([[byAge description] hasPrefix:@"(age, descending, NO, BLOCK(0x"]);
+    ASSERT_EQ(byAge.comparator(@1, @2), NSOrderedAscending); /* the block as it is, not reversed */
+    ASSERT_TRUE(byName.comparator == nil);
+
+    NSMutableArray *mutable = [people mutableCopy];
+    [mutable sortUsingDescriptors:@[ byName ]];
+    ASSERT_DESC(mutable, "(\n    \"P (null)\",\n    \"P B\",\n    \"P a\",\n    \"P b\"\n)");
+
+    ASSERT_TRUE([byName isEqual:[NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES]]);
+    ASSERT_TRUE(![byName isEqual:[NSSortDescriptor sortDescriptorWithKey:@"name" ascending:NO]]);
+    ASSERT_TRUE(![byName isEqual:insensitive]);
+    ASSERT_TRUE(![byName isEqual:[NSSortDescriptor sortDescriptorWithKey:@"age" ascending:YES]]);
+    ASSERT_TRUE([byName copy] == byName);
+}
+
 void run_foundation_types_tests(void) {
     RUN_TEST(test_array_description);
     RUN_TEST(test_dictionary_description);
     RUN_TEST(test_set_description_quotes);
     RUN_TEST(test_dictionary_objects_and_keys);
     RUN_TEST(test_string_compare_with_nil_and_non_strings);
+    RUN_TEST(test_key_value_coding);
+    RUN_TEST(test_sort_descriptors);
     RUN_TEST(test_number_compare);
     RUN_TEST(test_number_equality);
     RUN_TEST(test_sort_with_selector);

@@ -826,6 +826,132 @@ static NSString *_cr_quoted_if_needed(NSString *string) {
 
 @end
 
+/* --- NSSortDescriptor --- */
+
+@implementation NSSortDescriptor {
+    NSString *_key;
+    BOOL _ascending;
+    SEL _selector;
+    NSComparator _comparator;
+}
+
++ (instancetype)sortDescriptorWithKey:(NSString *)key ascending:(BOOL)ascending {
+    return [[self alloc] initWithKey:key ascending:ascending selector:NULL];
+}
+
++ (instancetype)sortDescriptorWithKey:(NSString *)key ascending:(BOOL)ascending selector:(SEL)selector {
+    return [[self alloc] initWithKey:key ascending:ascending selector:selector];
+}
+
++ (instancetype)sortDescriptorWithKey:(NSString *)key ascending:(BOOL)ascending comparator:(NSComparator)cmptr {
+    return [[self alloc] initWithKey:key ascending:ascending comparator:cmptr];
+}
+
+- (instancetype)initWithKey:(NSString *)key ascending:(BOOL)ascending {
+    return [self initWithKey:key ascending:ascending selector:NULL];
+}
+
+- (instancetype)initWithKey:(NSString *)key ascending:(BOOL)ascending selector:(SEL)selector {
+    self = [super init];
+    if (self) {
+        _key = [key copy];
+        _ascending = ascending;
+        _selector = selector ? selector : @selector(compare:);
+    }
+    return self;
+}
+
+- (instancetype)initWithKey:(NSString *)key ascending:(BOOL)ascending comparator:(NSComparator)cmptr {
+    self = [super init];
+    if (self) {
+        _key = [key copy];
+        _ascending = ascending;
+        _comparator = [cmptr copy];
+    }
+    return self;
+}
+
+- (NSString *)key { return _key; }
+- (BOOL)ascending { return _ascending; }
+- (SEL)selector { return _comparator ? NULL : _selector; }
+
+- (NSComparator)comparator { return _comparator; }
+
+- (id)reversedSortDescriptor {
+    if (_comparator) return [[NSSortDescriptor alloc] initWithKey:_key ascending:!_ascending comparator:_comparator];
+    return [[NSSortDescriptor alloc] initWithKey:_key ascending:!_ascending selector:_selector];
+}
+
+- (NSComparisonResult)compareObject:(id)object1 toObject:(id)object2 {
+    id a = _key ? [object1 valueForKeyPath:_key] : object1;
+    id b = _key ? [object2 valueForKeyPath:_key] : object2;
+    if (a == [NSNull null]) a = nil;
+    if (b == [NSNull null]) b = nil;
+    NSComparisonResult r;
+    if (!a || !b) {
+        r = a == b ? NSOrderedSame : !a ? NSOrderedAscending : NSOrderedDescending;
+    } else if (_comparator) {
+        r = _comparator(a, b);
+    } else {
+        IMP imp = class_getMethodImplementation(object_getClass(a), _selector);
+        r = ((NSComparisonResult (*)(id, SEL, id))(void *)imp)(a, _selector, b);
+    }
+    /* any negative or positive result counts (callers often return a strcmp-style value) */
+    NSInteger v = (NSInteger)r;
+    r = v < 0 ? NSOrderedAscending : v > 0 ? NSOrderedDescending : NSOrderedSame;
+    if (!_ascending) r = (NSComparisonResult)-(NSInteger)r;
+    return r;
+}
+
+/* (immutable: the copy of NSObject, the object itself, is right) */
+
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[NSSortDescriptor class]]) return NO;
+    NSSortDescriptor *other = object;
+    return (_key == other->_key || [_key isEqualToString:other->_key]) && _ascending == other->_ascending &&
+        sel_isEqual(_selector, other->_selector) && _comparator == other->_comparator;
+}
+
+- (NSUInteger)hash {
+    return [_key hash] ^ (NSUInteger)_ascending;
+}
+
+/* "(key, ascending, NO, compare:)" as Apple's ("BLOCK(0x...)" for a comparator) */
+- (NSString *)description {
+    /* (not %p, which is written without "0x" on Windows) */
+    NSString *how = _comparator ? [NSString stringWithFormat:@"BLOCK(0x%llx)", (unsigned long long)(uintptr_t)(__bridge void *)_comparator]
+                                : [NSString stringWithUTF8String:sel_getName(_selector)];
+    return [NSString stringWithFormat:@"(%@, %@, NO, %@)", _key ?: @"", _ascending ? @"ascending" : @"descending", how];
+}
+
+@end
+
+@implementation NSArray (NSSortDescriptorSorting)
+
+- (NSArray *)sortedArrayUsingDescriptors:(NSArray<NSSortDescriptor *> *)sortDescriptors {
+    NSArray *descriptors = [sortDescriptors copy];
+    return [self sortedArrayUsingComparator:^NSComparisonResult(id obj1, id obj2) {
+        for (NSSortDescriptor *descriptor in descriptors) {
+            NSComparisonResult r = [descriptor compareObject:obj1 toObject:obj2];
+            if (r != NSOrderedSame) return r;
+        }
+        return NSOrderedSame;
+    }];
+}
+
+@end
+
+@implementation NSMutableArray (NSSortDescriptorSorting)
+
+- (void)sortUsingDescriptors:(NSArray<NSSortDescriptor *> *)sortDescriptors {
+    NSArray *sorted = [self sortedArrayUsingDescriptors:sortDescriptors];
+    [self removeAllObjects];
+    [self addObjectsFromArray:sorted];
+}
+
+@end
+
 /* --- NSDictionary & NSMutableDictionary --- */
 
 @implementation NSDictionary {

@@ -73,6 +73,12 @@ extern NSRunLoopMode const NSRunLoopCommonModes NS_SWIFT_NAME(common);
 - (BOOL)isEqualToSet:(NSSet<ObjectType> *)otherSet;
 @end
 
+/* Key-value coding (NSKeyValueObserving.m): a set of the values of the key of its objects, nil left out; a key which
+   starts with "@" is the key after it of the set itself ("@count") */
+@interface NSSet<ObjectType> (NSKeyValueCoding)
+- (id)valueForKey:(NSString *)key;
+@end
+
 @interface NSMutableSet<ObjectType> : NSSet<ObjectType>
 + (instancetype)setWithCapacity:(NSUInteger)numItems;
 - (instancetype)initWithCapacity:(NSUInteger)numItems;

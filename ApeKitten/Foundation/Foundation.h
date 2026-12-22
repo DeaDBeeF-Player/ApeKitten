@@ -28,3 +28,4 @@
 #import <Foundation/NSMapTable.h>
 #import <Foundation/NSPointerArray.h>
 #import <Foundation/NSKeyValueObserving.h>
+#import <Foundation/NSSortDescriptor.h>

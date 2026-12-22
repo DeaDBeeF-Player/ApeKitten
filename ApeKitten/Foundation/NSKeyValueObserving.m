@@ -102,24 +102,29 @@ static NSString *_cr_key_from_setter(SEL sel) {
     return key;
 }
 
+/* The selector `prefix` + the key (its first letter in upper case when `capitalize`), if the class has that method */
+static SEL _cr_accessor_if_any(Class cls, const char *prefix, const char *key, BOOL capitalize) {
+    size_t plen = strlen(prefix), klen = strlen(key);
+    char *buf = (char *)malloc(plen + klen + 1);
+    if (!buf) return NULL;
+    memcpy(buf, prefix, plen);
+    memcpy(buf + plen, key, klen + 1);
+    if (capitalize) buf[plen] = (char)toupper((unsigned char)buf[plen]);
+    SEL sel = sel_registerName(buf);
+    free(buf);
+    return class_respondsToSelector(cls, sel) ? sel : NULL;
+}
+
+/* The getter of the key in the order of Apple's valueForKey:: get<Key>, <key>, is<Key>, _<key> (the instance
+   variables, which Apple's looks at next, are not read) */
 static SEL _cr_getter_for_key(Class cls, NSString *key) {
     if (!cls || !key || key.length == 0) return NULL;
     const char *s = [key UTF8String];
-    SEL direct = sel_registerName(s);
-    if (class_respondsToSelector(cls, direct)) return direct;
-
-    size_t len = strlen(s);
-    char *buf = (char *)malloc(len + 3);
-    if (!buf) return NULL;
-    buf[0] = 'i';
-    buf[1] = 's';
-    buf[2] = (char)toupper((unsigned char)s[0]);
-    memcpy(buf + 3, s + 1, len - 1);
-    buf[len + 2] = '\0';
-    SEL isSel = sel_registerName(buf);
-    free(buf);
-    if (class_respondsToSelector(cls, isSel)) return isSel;
-    return NULL;
+    SEL sel = _cr_accessor_if_any(cls, "get", s, YES);
+    if (!sel) sel = _cr_accessor_if_any(cls, "", s, NO);
+    if (!sel) sel = _cr_accessor_if_any(cls, "is", s, YES);
+    if (!sel) sel = _cr_accessor_if_any(cls, "_", s, NO);
+    return sel;
 }
 
 /* --- KVC --- */
@@ -127,10 +132,10 @@ static SEL _cr_getter_for_key(Class cls, NSString *key) {
 @implementation NSObject (NSKeyValueCoding)
 
 - (id)valueForKey:(NSString *)key {
-    if (!key || key.length == 0) return nil;
+    if (!key) return nil;
     Class cls = object_getClass(self);
     SEL getter = _cr_getter_for_key(cls, key);
-    if (!getter) return nil;
+    if (!getter) return [self valueForUndefinedKey:key];
     IMP imp = class_getMethodImplementation(cls, getter);
     if (!imp) return nil;
     const char *enc = class_getMethodTypeEncoding(cls, getter);
@@ -143,6 +148,8 @@ static SEL _cr_getter_for_key(Class cls, NSString *key) {
         case 'B':
         case 'c':
             return @(((BOOL (*)(id, SEL))(void *)imp)(self, getter));
+        case 'C':
+            return [NSNumber numberWithUnsignedChar:((unsigned char (*)(id, SEL))(void *)imp)(self, getter)];
         case 'i':
         case 's':
             return @(((int (*)(id, SEL))(void *)imp)(self, getter));
@@ -210,15 +217,20 @@ static SEL _cr_getter_for_key(Class cls, NSString *key) {
     }
 }
 
+/* Apple's raises NSUnknownKeyException; this library has no exceptions, so the value is nil */
+- (id)valueForUndefinedKey:(NSString *)key {
+    (void)key;
+    return nil;
+}
+
+/* The value of the first key, then of the rest of the path for that value (so an array on the way gives the values
+   of all its objects) */
 - (id)valueForKeyPath:(NSString *)keyPath {
-    if (!keyPath || keyPath.length == 0) return nil;
-    NSArray<NSString *> *parts = [keyPath componentsSeparatedByString:@"."];
-    id cur = self;
-    for (NSString *part in parts) {
-        if (!cur) return nil;
-        cur = [cur valueForKey:part];
-    }
-    return cur;
+    if (!keyPath) return nil;
+    NSRange dot = [keyPath rangeOfString:@"."];
+    if (dot.location == NSNotFound) return [self valueForKey:keyPath];
+    id value = [self valueForKey:[keyPath substringToIndex:dot.location]];
+    return [value valueForKeyPath:[keyPath substringFromIndex:dot.location + 1]];
 }
 
 - (void)setValue:(id)value forKeyPath:(NSString *)keyPath {
@@ -234,6 +246,68 @@ static SEL _cr_getter_for_key(Class cls, NSString *key) {
         if (!cur) return;
     }
     [cur setValue:value forKey:parts[parts.count - 1]];
+}
+
+@end
+
+/* As Apple's: a key which starts with "@" is the key after it of the collection itself ("@count") */
+static BOOL _cr_is_collection_key(NSString *key) {
+    return key.length > 1 && [key characterAtIndex:0] == '@';
+}
+
+@implementation NSArray (NSKeyValueCoding)
+
+/* An array of the values of the key of every object, NSNull for nil */
+- (id)valueForKey:(NSString *)key {
+    if (_cr_is_collection_key(key)) return [super valueForKey:[key substringFromIndex:1]];
+    NSMutableArray *values = [NSMutableArray arrayWithCapacity:self.count];
+    for (id object in self) {
+        id value = [object valueForKey:key];
+        [values addObject:value ?: [NSNull null]];
+    }
+    return [NSArray arrayWithArray:values];
+}
+
+/* The values of the path of every object (NSNull for nil); of the collection operators only "@count" */
+- (id)valueForKeyPath:(NSString *)keyPath {
+    if (!keyPath) return nil;
+    if ([keyPath hasPrefix:@"@"]) {
+        NSRange dot = [keyPath rangeOfString:@"."];
+        NSString *op = dot.location == NSNotFound ? keyPath : [keyPath substringToIndex:dot.location];
+        if ([op isEqualToString:@"@count"]) return @(self.count);
+        return nil; /* (@sum, @avg, @max, @min and the @distinctUnionOf... operators are not implemented) */
+    }
+    NSMutableArray *values = [NSMutableArray arrayWithCapacity:self.count];
+    for (id object in self) {
+        id value = [object valueForKeyPath:keyPath];
+        [values addObject:value ?: [NSNull null]];
+    }
+    return [NSArray arrayWithArray:values];
+}
+
+@end
+
+@implementation NSDictionary (NSKeyValueCoding)
+
+/* The object of the key */
+- (id)valueForKey:(NSString *)key {
+    if (_cr_is_collection_key(key)) return [super valueForKey:[key substringFromIndex:1]];
+    return [self objectForKey:key];
+}
+
+@end
+
+@implementation NSSet (NSKeyValueCoding)
+
+/* A set of the values of the key of the objects (nil left out) */
+- (id)valueForKey:(NSString *)key {
+    if (_cr_is_collection_key(key)) return [super valueForKey:[key substringFromIndex:1]];
+    NSMutableArray *values = [NSMutableArray array];
+    for (id object in self) {
+        id value = [object valueForKey:key];
+        if (value) [values addObject:value];
+    }
+    return [NSSet setWithArray:values];
 }
 
 @end
