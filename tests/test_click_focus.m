@@ -351,6 +351,23 @@ static void test_clicking_segments_sends_one_action_each_and_does_not_recurse(vo
     [win orderOut:nil];
 }
 
+/* NSSegmentDistributionFillEqually: the segments share the width the control is given (the strip of a tab view) */
+static void test_equal_segments_fill_the_width_of_the_control(void) {
+    [NSApplication sharedApplication];
+    NSSegmentedControl *segs = [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(0, 0, 360, 24)];
+    segs.segmentDistribution = NSSegmentDistributionFillEqually;
+    segs.segmentCount = 3;
+    for (NSInteger i = 0; i < 3; i++) [segs setLabel:@"Tab" forSegment:i];
+    NSWindow *win = make_window(@[ segs ]);
+    pump(50);
+    GtkWidget *box = [segs _gtkWidget];
+    int w[3];
+    for (int k = 0; k < 3; k++) w[k] = gtk_widget_get_allocated_width(nth_toggle(box, k));
+    ASSERT_TRUE(w[0] + w[1] + w[2] >= 350);
+    ASSERT_TRUE(w[0] >= 115 && abs(w[0] - w[1]) <= 1 && abs(w[1] - w[2]) <= 1);
+    [win orderOut:nil];
+}
+
 void run_click_focus_tests(void) {
     RUN_TEST(test_click_on_a_plain_view_keeps_the_first_responder);
     RUN_TEST(test_click_on_a_plain_view_does_not_take_the_focus_from_nothing);
@@ -363,4 +380,5 @@ void run_click_focus_tests(void) {
     RUN_TEST(test_a_button_subclass_which_accepts_the_first_responder_is_focusable);
     RUN_TEST(test_click_on_a_text_field_takes_the_focus);
     RUN_TEST(test_clicking_segments_sends_one_action_each_and_does_not_recurse);
+    RUN_TEST(test_equal_segments_fill_the_width_of_the_control);
 }
