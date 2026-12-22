@@ -35,6 +35,13 @@ static NSWindow *show_window(NSView *content, CGFloat w, CGFloat h) {
     return win;
 }
 
+/* The application keeps a shown window until it is closed: a test's window is closed when its variable goes out of
+   scope, also when an assertion returns early */
+static void close_window_at_end(NSWindow *__strong *window) {
+    [*window close];
+}
+#define CLOSED_AT_END __attribute__((cleanup(close_window_at_end)))
+
 static BOOL bounds_in(NSView *v, NSView *ancestor, double *x, double *y, double *w, double *h) {
     return _cr_gtk_test_bounds([v _gtkWidget], [ancestor _gtkWidget], x, y, w, h);
 }
@@ -71,7 +78,7 @@ static void test_stack_places_a_frame_only_view_itself(void) {
     [stack addArrangedSubview:scroll];
     [stack addArrangedSubview:below];
     ASSERT_TRUE(!scroll.translatesAutoresizingMaskIntoConstraints);
-    NSWindow *win = show_window(content, 400, 400);
+    NSWindow *win CLOSED_AT_END = show_window(content, 400, 400);
     (void)win;
     double x, y, w, h, stackX, stackY, stackW, stackH;
     ASSERT_TRUE(bounds_in(stack, content, &stackX, &stackY, &stackW, &stackH));
@@ -93,7 +100,7 @@ static void test_stack_keeps_the_size_constraints_of_an_arranged_view(void) {
     [plain2.heightAnchor constraintEqualToConstant:30].active = YES;
     [stack addArrangedSubview:plain];
     [stack addArrangedSubview:plain2];
-    NSWindow *win = show_window(content, 400, 400);
+    NSWindow *win CLOSED_AT_END = show_window(content, 400, 400);
     (void)win;
     double x, y, w, h;
     ASSERT_TRUE(bounds_in(plain, stack, &x, &y, &w, &h));
@@ -119,7 +126,7 @@ static void test_frame_only_view_in_a_constraint_laid_out_superview_keeps_its_fr
     NSScrollView *topOnly = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 130, 50)];
     [host addSubview:topOnly];
     [topOnly.topAnchor constraintEqualToAnchor:host.topAnchor constant:230].active = YES;
-    NSWindow *win = show_window(content, 400, 400);
+    NSWindow *win CLOSED_AT_END = show_window(content, 400, 400);
     (void)win;
     double x, y, w, h;
     ASSERT_TRUE(bounds_in(plainScroll, host, &x, &y, &w, &h));
@@ -141,7 +148,7 @@ static void test_frame_only_scroll_view_still_takes_the_room_left_over_in_a_stac
     NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 240, 100)];
     [stack addArrangedSubview:head];
     [stack addArrangedSubview:scroll];
-    NSWindow *win = show_window(content, 400, 400);
+    NSWindow *win CLOSED_AT_END = show_window(content, 400, 400);
     (void)win;
     double x, y, w, h;
     ASSERT_TRUE(bounds_in(head, stack, &x, &y, &w, &h));
@@ -164,7 +171,7 @@ static void test_views_with_constraints_keep_them_in_a_stack(void) {
     NSButton *button = [NSButton buttonWithTitle:@"OK" target:nil action:nil];
     button.frame = NSMakeRect(0, 0, 300, 80);
     [stack addArrangedSubview:button];
-    NSWindow *win = show_window(content, 400, 400);
+    NSWindow *win CLOSED_AT_END = show_window(content, 400, 400);
     (void)win;
     double x, y, w, h;
     ASSERT_TRUE(bounds_in(scroll, stack, &x, &y, &w, &h));
@@ -195,7 +202,7 @@ static void test_set_constant_inside_a_nested_view_places_the_view_again(void) {
     top.active = YES;
     [inner.widthAnchor constraintEqualToConstant:50].active = YES;
     [inner.heightAnchor constraintEqualToConstant:40].active = YES;
-    NSWindow *win = show_window(content, 400, 300);
+    NSWindow *win CLOSED_AT_END = show_window(content, 400, 300);
     (void)win;
     double x, y, w, h;
     ASSERT_TRUE(bounds_in(inner, outer, &x, &y, &w, &h));
@@ -234,7 +241,7 @@ static void test_set_constant_of_a_size_inside_a_nested_view_resizes_the_view(vo
     NSLayoutConstraint *w50 = [inner.widthAnchor constraintEqualToConstant:50];
     w50.active = YES;
     [inner.heightAnchor constraintEqualToConstant:40].active = YES;
-    NSWindow *win = show_window(content, 400, 300);
+    NSWindow *win CLOSED_AT_END = show_window(content, 400, 300);
     (void)win;
     double x, y, w, h;
     ASSERT_TRUE(bounds_in(inner, mid, &x, &y, &w, &h));

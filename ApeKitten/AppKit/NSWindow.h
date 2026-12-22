@@ -94,6 +94,10 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
 @property (nonatomic, readonly) NSRect contentLayoutRect;
 @property (nullable, nonatomic, readonly, strong) NSWindow *attachedSheet;
 @property (nonatomic, assign, getter=isExcludedFromWindowsMenu) BOOL excludedFromWindowsMenu;
+/* YES for a window, NO for a panel, as in AppKit. The application keeps a window while it is ordered in (shown) and
+   lets go of it when it is ordered out or closed, also as in AppKit; the window then lives as long as the program has
+   references to it. ApeKitten does not send AppKit's extra release on -close for YES: under ARC the program's references
+   own the window (AppKit asks ARC programs to say NO for that reason), so the value changes nothing. */
 @property (nonatomic, assign, getter=isReleasedWhenClosed) BOOL releasedWhenClosed;
 @property (nonatomic, assign) BOOL hidesOnDeactivate;
 @property (nonatomic, assign) BOOL allowsToolTipsWhenApplicationIsInactive;

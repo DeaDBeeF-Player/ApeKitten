@@ -1093,7 +1093,10 @@ static void test_drag_and_drop_between_views(void) {
 
     /* GTK 4 starts a real drag for a session whatever the pointer does, and a drag which nobody ends keeps the pointer
        grab: the part below is GTK 3 only (test_view_events_and_dnd has the model part for both) */
-    if (!_cr_gtk_test_real_pointer_available(top)) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
+    if (!_cr_gtk_test_real_pointer_available(top)) {
+        [window orderOut:nil];
+        SKIP_TEST("needs a real pointer (GTK 3 on X11)");
+    }
 #if CR_GTK == 3
     /* a session which no button is held for puts its items on the drag pasteboard and starts no drag */
     NSDraggingItem *di = [[NSDraggingItem alloc] initWithPasteboardWriter:(id<NSPasteboardWriting>)@"pb-item"];
@@ -1497,7 +1500,7 @@ static void test_control_font_reaches_text(void) {
         ASSERT_DOUBLE_EQ(text_width_in_widget([late[i] _gtkWidget]), normal[i], 1.0);
     }
 
-    /* left open: closing the last window would end the test program */
+    [window orderOut:nil]; /* (not closed: closing the last window would end the test program) */
 }
 
 /* A row of vertical sliders, as an equalizer builds it: columns of label, slider and value in a horizontal
@@ -1570,7 +1573,7 @@ static void test_stack_view_stretches_vertical_slider_column(void) {
     ASSERT_TRUE(document.superview == clip);
     ASSERT_TRUE(clip.superview == scroll);
     ASSERT_TRUE(document.enclosingScrollView == scroll);
-    /* left open: closing the last window would end the test program */
+    [window orderOut:nil]; /* (not closed: closing the last window would end the test program) */
 }
 
 @interface NSView (CRTestWidget)
@@ -2237,6 +2240,7 @@ static void test_popover_keeps_grab_after_dropdown(void) {
     [popover close];
     PUMP_UNTIL(!popover.shown);
     PUMP_UNTIL(!pointer_grabbed());
+    [window orderOut:nil];
 }
 
 @interface TestPopupTarget : NSObject
@@ -4288,6 +4292,9 @@ int cr_test_hide_leftover_windows(char *report, size_t size) {
             used += (size_t)n;
         }
         count++;
+        /* ordered out, so that the application lets go of it (it keeps a window while it is ordered in) */
+        NSWindow *window = (__bridge NSWindow *)g_object_get_data(G_OBJECT(w), "cr-nswindow");
+        [window orderOut:nil];
         gtk_widget_set_visible(w, FALSE);
     }
     _cr_gtk_toplevels_free(toplevels);

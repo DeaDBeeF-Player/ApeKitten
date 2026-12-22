@@ -90,6 +90,7 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
     BOOL _viewsShown;            /* what the view controllers were told of */
     BOOL _offScreen;             /* ordered in, but the system keeps it off the screen (another workspace, ...) */
     BOOL _orderedIn;             /* the program ordered it in (-orderFront:...) and has not ordered it out or closed it */
+    NSWindow *_keptWhileOrderedIn; /* the window itself while it is ordered in: as in AppKit, the program need not */
     BOOL _changingShown;         /* this code shows or hides the window and settles that itself */
     NSWindowOcclusionState _occlusion; /* what the observers were told of last */
 }
@@ -107,6 +108,7 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
 - (void)_updateViewsShown;
 - (void)_placeBeforeFirstShow;
 - (void)_updateOcclusionState;
+- (void)_setOrderedIn:(BOOL)orderedIn;
 @end
 
 /* The windows that exist, in the order they were made, not retained: -[NSApplication windows], and so that a change to
@@ -201,6 +203,7 @@ void _CRMenuBarsNeedRebuild(void) {
 
 void _CRWindowPeerDestroyed(NSWindow *win) {
     win->_peer = NULL;
+    [win _setOrderedIn:NO];
     if (win->_countedOpen) {
         win->_countedOpen = NO;
         _CRAppWindowClosed();
@@ -334,6 +337,7 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
         [NSApplication sharedApplication];
         _toolbarItems = [NSMutableArray array];
         _styleMask = style;
+        _releasedWhenClosed = ![self isKindOfClass:[NSPanel class]]; /* AppKit's defaults (see the header) */
         _cr_window_registry_add(self);
         _peer = _crb_window_create((__bridge void *)self, contentRect.size,
                                    (style & NSWindowStyleMaskResizable) ? YES : NO);
@@ -635,6 +639,23 @@ static void _cr_view_backing_changed(NSView *view) {
     return _miniaturized;
 }
 
+/* As in AppKit, the application keeps a window which is ordered in: a program may show a window and drop its own
+   references. When the window is ordered out or closed it is let go of from the main loop, after the code which hides
+   it (which may be the window's own) is done with it. */
+- (void)_setOrderedIn:(BOOL)orderedIn {
+    _orderedIn = orderedIn;
+    if (orderedIn) {
+        _keptWhileOrderedIn = self;
+        return;
+    }
+    NSWindow *kept = _keptWhileOrderedIn;
+    if (!kept) return;
+    _keptWhileOrderedIn = nil;
+    _crb_app_perform_when_idle(^{
+        (void)kept;
+    });
+}
+
 - (BOOL)isOnActiveSpace {
     return [self isVisible] && !_offScreen;
 }
@@ -886,7 +907,7 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
     if (_peer) {
         [self _saveAutosavedFrame];
         _CRAppearanceChange *change = [self _willSetViewsShown:NO];
-        _orderedIn = NO;
+        [self _setOrderedIn:NO];
         _crb_window_hide(_peer);
         [self _didSetViewsShown:change];
     }
@@ -957,7 +978,7 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
 /* Takes the attached sheet off this window and hides it. Unlike -close, this posts no notification. */
 - (void)_detachSheet:(NSWindow *)sheetWindow {
     sheetWindow->_sheetParent = nil;
-    sheetWindow->_orderedIn = NO; /* the backend hides it */
+    [sheetWindow _setOrderedIn:NO]; /* the backend hides it */
     if (!sheetWindow->_peer) return;
     _crb_window_detach_sheet(sheetWindow->_peer);
     _crb_window_set_title(sheetWindow->_peer, sheetWindow->_title);
@@ -1135,7 +1156,7 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
         } else {
             _crb_window_present(_peer);
         }
-        _orderedIn = YES;
+        [self _setOrderedIn:YES];
         [self _didSetViewsShown:change];
     }
 }
@@ -1208,7 +1229,7 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
     if (_peer) {
         [self _saveAutosavedFrame];
         _CRAppearanceChange *change = [self _willSetViewsShown:NO];
-        _orderedIn = NO;
+        [self _setOrderedIn:NO];
         _crb_window_hide(_peer);
         [self _didSetViewsShown:change];
     }

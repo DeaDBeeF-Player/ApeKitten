@@ -5,10 +5,11 @@
 
 /* The test program on Windows (Makefile.windows) */
 
-#import <Foundation/Foundation.h>
+#import <Cocoa/Cocoa.h>
 #import "test_harness.h"
 #import "win32/test_layout.h"
 #import "../ApeKitten/AppKit/win32/_cr_win32.h"
+#import "../ApeKitten/AppKit/win32/_cr_win32_ui.h"
 #include <signal.h>
 #include <windows.h>
 
@@ -159,6 +160,10 @@ static WINBOOL CALLBACK collect_leftover_window(HWND window, LPARAM param) {
                      class_name, title);
     if (n > 0 && (size_t)n < state->size - state->used) state->used += (size_t)n;
     state->count++;
+    /* an NSWindow is ordered out, so that the application lets go of it (it keeps a window while it is ordered in) */
+    for (NSWindow *ns in NSApp.windows) {
+        if (_cr_win32_window_hwnd(ns) == window) [ns orderOut:nil];
+    }
     ShowWindow(window, SW_HIDE);
     return TRUE;
 }

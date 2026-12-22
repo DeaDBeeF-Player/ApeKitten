@@ -178,6 +178,13 @@ static NSWindow *show_in_window(NSArray<NSView *> *views, CGFloat width) {
     return window;
 }
 
+/* The application keeps a shown window until it is closed: a test's window is closed when its variable goes out of
+   scope, also when an assertion returns early */
+static void close_window_at_end(NSWindow *__strong *window) {
+    [*window close];
+}
+#define CLOSED_AT_END __attribute__((cleanup(close_window_at_end), unused))
+
 /* a point of row `row` of a table, `frac` of the row's height from its top (the table's coordinates, Y down) */
 static NSPoint table_point(NSTableView *t, NSInteger row, double frac) {
     NSRect r = [t frameOfCellAtColumn:0 row:row];
@@ -230,7 +237,7 @@ static void test_table_drop_target_from_pointer_position(void) {
     DndTableDS *ds = [DndTableDS new];
     NSTableView *t = make_table(ds, NSMakeRect(0, 0, 200, 200));
     [t registerForDraggedTypes:@[ NSPasteboardTypeString ]];
-    show_in_window(@[ t ], 220);
+    NSWindow *shown CLOSED_AT_END = show_in_window(@[ t ], 220);
     ASSERT_EQ(t.numberOfRows, 5);
 
     /* the middle of a row: on it; the top edge: above it; the lower edge: above the next one */
@@ -256,7 +263,7 @@ static void test_table_drop_feedback_follows_the_target(void) {
     DndTableDS *ds = [DndTableDS new];
     NSTableView *t = make_table(ds, NSMakeRect(0, 0, 200, 200));
     [t registerForDraggedTypes:@[ NSPasteboardTypeString ]];
-    show_in_window(@[ t ], 220);
+    NSWindow *shown CLOSED_AT_END = show_in_window(@[ t ], 220);
 
     [t draggingEntered:info_at(t, table_point(t, 1, 0.5))];
     ASSERT_TRUE(row_has(t, 1, "cr-drop-on"));
@@ -288,7 +295,7 @@ static void test_table_drop_retarget_and_accept_order(void) {
     ds.retarget = YES;
     NSTableView *t = make_table(ds, NSMakeRect(0, 0, 200, 200));
     [t registerForDraggedTypes:@[ NSPasteboardTypeString ]];
-    show_in_window(@[ t ], 220);
+    NSWindow *shown CLOSED_AT_END = show_in_window(@[ t ], 220);
 
     NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
     [pb clearContents];
@@ -328,7 +335,7 @@ static void test_table_drop_without_entered_validates_then_accepts(void) {
     DndTableDS *ds = [DndTableDS new];
     NSTableView *t = make_table(ds, NSMakeRect(0, 0, 200, 200));
     [t registerForDraggedTypes:@[ NSPasteboardTypeString ]];
-    show_in_window(@[ t ], 220);
+    NSWindow *shown CLOSED_AT_END = show_in_window(@[ t ], 220);
     NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
     [pb clearContents];
     [pb writeObjects:@[ @"1", @"2" ]];
@@ -364,7 +371,7 @@ static void test_table_drop_hidden_empty_and_not_a_site(void) {
        asks the registered types; GTK 4: no drop target is installed) */
     DndTableDS *plainDropDS = [DndTableDS new];
     NSTableView *notSite = make_table(plainDropDS, NSMakeRect(220, 0, 200, 200));
-    show_in_window(@[ empty, notSite ], 440);
+    NSWindow *shown CLOSED_AT_END = show_in_window(@[ empty, notSite ], 440);
     ASSERT_EQ(empty.numberOfRows, 0);
     ASSERT_EQ(notSite.registeredDraggedTypes.count, 0);
     NSDraggingSession *e = info_at(empty, NSMakePoint(20, 40));
@@ -383,7 +390,7 @@ static void test_table_drop_hidden_empty_and_not_a_site(void) {
     [noDrop addTableColumn:col];
     noDrop.dataSource = plain;
     [noDrop registerForDraggedTypes:@[ NSPasteboardTypeString ]];
-    show_in_window(@[ noDrop ], 220);
+    NSWindow *shownToo CLOSED_AT_END = show_in_window(@[ noDrop ], 220);
     ASSERT_EQ((long long)[noDrop draggingEntered:info_at(noDrop, table_point(noDrop, 1, 0.5))], (long long)NSDragOperationNone);
     ASSERT_TRUE(![noDrop performDragOperation:info_at(noDrop, table_point(noDrop, 1, 0.5))]);
 }
@@ -393,7 +400,7 @@ static void test_table_drop_hidden_empty_and_not_a_site(void) {
 static void test_table_drag_writers_and_legacy_writer(void) {
     DndTableDS *ds = [DndTableDS new];
     NSTableView *t = make_table(ds, NSMakeRect(0, 0, 200, 200));
-    show_in_window(@[ t ], 220);
+    NSWindow *shown CLOSED_AT_END = show_in_window(@[ t ], 220);
 
     /* one dragging item for each row, in order, with the frame of the row; the writer is asked once per row */
     NSMutableIndexSet *rows = [NSMutableIndexSet indexSetWithIndex:1];
@@ -429,7 +436,7 @@ static void test_table_drag_writers_and_legacy_writer(void) {
     col.width = 180;
     [lt addTableColumn:col];
     lt.dataSource = legacy;
-    show_in_window(@[ lt ], 220);
+    NSWindow *shownToo CLOSED_AT_END = show_in_window(@[ lt ], 220);
     ASSERT_EQ([lt _dndItemsForRows:[NSIndexSet indexSetWithIndex:1]].count, 0);
     NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
     [pb clearContents];
@@ -445,7 +452,7 @@ static void test_table_without_writers_starts_no_drag(void) {
     col.width = 180;
     [t addTableColumn:col];
     t.dataSource = plain;
-    show_in_window(@[ t ], 220);
+    NSWindow *shown CLOSED_AT_END = show_in_window(@[ t ], 220);
     NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
     [pb clearContents];
     [pb setString:@"untouched" forType:NSPasteboardTypeString];
@@ -462,7 +469,7 @@ static void test_table_drop_of_rows_from_another_table(void) {
     NSTableView *a = make_table(dsA, NSMakeRect(0, 0, 200, 200));
     NSTableView *b = make_table(dsB, NSMakeRect(220, 0, 200, 200));
     [b registerForDraggedTypes:@[ NSPasteboardTypeString ]];
-    show_in_window(@[ a, b ], 440);
+    NSWindow *shown CLOSED_AT_END = show_in_window(@[ a, b ], 440);
 
     NSMutableIndexSet *rows = [NSMutableIndexSet indexSetWithIndex:0];
     [rows addIndex:2];
@@ -486,7 +493,7 @@ static void test_table_drop_of_files_from_another_program(void) {
     ds.answer = NSDragOperationCopy;
     NSTableView *t = make_table(ds, NSMakeRect(0, 0, 200, 200));
     [t registerForDraggedTypes:@[ NSFilenamesPboardType, NSPasteboardTypeFileURL ]];
-    show_in_window(@[ t ], 220);
+    NSWindow *shown CLOSED_AT_END = show_in_window(@[ t ], 220);
     NSArray *paths = @[ @"/tmp/dnd one.mp3", @"/tmp/dnd-two.flac" ];
     NSPoint where = table_point(t, 1, 0.9);
     /* what the drop site puts on the pasteboard for a drop of files, then the calls it makes */
@@ -665,7 +672,7 @@ static void test_outline_drop_target_from_pointer_position(void) {
     DndOutlineDS *ds = [DndOutlineDS new];
     NSOutlineView *ov = make_outline(ds, NSMakeRect(0, 0, 200, 220));
     [ov registerForDraggedTypes:@[ NSPasteboardTypeString ]];
-    show_in_window(@[ ov ], 220);
+    NSWindow *shown CLOSED_AT_END = show_in_window(@[ ov ], 220);
     ASSERT_EQ(ov.numberOfRows, 7);
 
     ASSERT_EQ((long long)[ov draggingEntered:info_at(ov, table_point(ov, 0, 0.5))], (long long)NSDragOperationMove);
@@ -740,7 +747,7 @@ static void test_outline_drop_line_has_a_ring_at_its_start(void) {
     DndOutlineDS *ds = [DndOutlineDS new];
     NSOutlineView *ov = make_outline(ds, NSMakeRect(0, 0, 200, 220));
     [ov registerForDraggedTypes:@[ NSPasteboardTypeString ]];
-    show_in_window(@[ ov ], 220);
+    NSWindow *shown CLOSED_AT_END = show_in_window(@[ ov ], 220);
     pump(40);
     unsigned accent = drop_accent_rgb();
 
@@ -781,7 +788,7 @@ static void test_outline_retarget_accept_and_writers(void) {
     ds.retarget = YES;
     NSOutlineView *ov = make_outline(ds, NSMakeRect(0, 0, 200, 220));
     [ov registerForDraggedTypes:@[ NSPasteboardTypeString ]];
-    show_in_window(@[ ov ], 220);
+    NSWindow *shown CLOSED_AT_END = show_in_window(@[ ov ], 220);
 
     NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
     [pb clearContents];
@@ -862,7 +869,7 @@ static void test_outline_drag_of_a_class_of_its_own_reaches_the_pasteboard(void)
     DndTableDS *tds = [DndTableDS new];
     NSTableView *t = make_table(tds, NSMakeRect(220, 0, 200, 220));
     [t registerForDraggedTypes:@[ kBlobType ]];
-    show_in_window(@[ ov, t ], 440);
+    NSWindow *shown CLOSED_AT_END = show_in_window(@[ ov, t ], 440);
 
     NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
     [pb clearContents];
@@ -953,7 +960,7 @@ static void test_outline_and_table_drop_each_other(void) {
     NSOutlineView *ov = make_outline(ods, NSMakeRect(220, 0, 200, 220));
     [ov registerForDraggedTypes:@[ NSPasteboardTypeString ]];
     [t registerForDraggedTypes:@[ NSPasteboardTypeString ]];
-    show_in_window(@[ t, ov ], 440);
+    NSWindow *shown CLOSED_AT_END = show_in_window(@[ t, ov ], 440);
 
     NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
     [pb clearContents];

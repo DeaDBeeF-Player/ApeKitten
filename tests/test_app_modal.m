@@ -202,6 +202,56 @@ static void test_windows_forget_released_windows(void) {
     ASSERT_EQ(NSApp.windows.count, before);
 }
 
+/* As in AppKit, the application keeps a window while it is ordered in: a program may show one and let go of it. It
+   goes when it is closed or ordered out and the program has no reference left. */
+static void test_shown_window_is_kept_until_closed(void) {
+    __weak NSWindow *weak;
+    BOOL keptShown;
+    @autoreleasepool {
+        @autoreleasepool {
+            weak = show_window(100, 100);
+        }
+        pump();
+        keptShown = weak != nil && weak.isVisible && listed(weak);
+        [weak close];
+    }
+    pump();
+    ASSERT_TRUE(keptShown);
+    ASSERT_TRUE(weak == nil);
+    /* the same for a window which is ordered out */
+    @autoreleasepool {
+        @autoreleasepool {
+            weak = show_window(100, 100);
+        }
+        pump();
+        keptShown = weak != nil && weak.isVisible;
+        [weak orderOut:nil];
+    }
+    pump();
+    ASSERT_TRUE(keptShown);
+    ASSERT_TRUE(weak == nil);
+    /* a closed window which the program holds stays, and can be shown again */
+    NSWindow *held = show_window(100, 100);
+    [held close];
+    pump();
+    [held makeKeyAndOrderFront:nil];
+    pump();
+    ASSERT_TRUE(held.isVisible);
+    [held close];
+    pump();
+}
+
+/* AppKit's defaults; the value changes nothing (see NSWindow.h) */
+static void test_released_when_closed_defaults(void) {
+    NSWindow *window = new_window(50, 50);
+    NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 50, 50)
+                                                styleMask:NSWindowStyleMaskTitled
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:NO];
+    ASSERT_TRUE(window.releasedWhenClosed);
+    ASSERT_TRUE(!panel.releasedWhenClosed);
+}
+
 /* --- Screen coordinates --- */
 
 static BOOL screen_positions_known(void) {
@@ -672,6 +722,8 @@ void run_app_modal_tests(void) {
     }
     RUN_TEST(test_windows_are_listed_in_creation_order);
     RUN_TEST(test_windows_forget_released_windows);
+    RUN_TEST(test_shown_window_is_kept_until_closed);
+    RUN_TEST(test_released_when_closed_defaults);
     RUN_TEST(test_screen_coordinates);
     RUN_TEST(test_frame_origin_is_on_the_screen);
     RUN_TEST(test_set_frame_origin_and_top_left_move_the_window);

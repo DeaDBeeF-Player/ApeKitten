@@ -220,7 +220,7 @@ static void test_accent_colour_names(void) {
 
 static void test_accent_colour_is_the_selection_colour_of_the_theme(void) {
     [NSApplication sharedApplication];
-    show_window([NSView new], 100, 100); /* GTK is up */
+    [show_window([NSView new], 100, 100) close]; /* GTK is up */
     NSColor *accent = NSColor.controlAccentColor;
     CGFloat r, g, b, a;
     [accent getRed:&r green:&g blue:&b alpha:&a];
@@ -237,7 +237,7 @@ static void test_accent_colour_is_the_selection_colour_of_the_theme(void) {
 
 static void test_system_colours_have_a_light_and_a_dark_value(void) {
     [NSApplication sharedApplication];
-    show_window([NSView new], 100, 100);
+    [show_window([NSView new], 100, 100) close];
     NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
     double lightRed = luminance(NSColor.systemRedColor);
     double lightBlue = luminance(NSColor.systemBlueColor);

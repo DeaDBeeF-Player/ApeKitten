@@ -61,6 +61,7 @@ static void window_then_table(DeallocOrderDS *ds) {
             win.contentView = tv;
             [win makeKeyAndOrderFront:nil];
             pump(3);
+            [win close]; /* the application lets go of it (from the main loop) */
         }
         pump(2);
         /* the window's release dropped its reference; the table dies here, with its list box gone */
@@ -80,6 +81,8 @@ static void table_then_window(DeallocOrderDS *ds) {
             pump(3);
             win.contentView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
         }
+        pump(2);
+        [win close];
         pump(2);
         win = nil;
     }

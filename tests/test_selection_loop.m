@@ -129,10 +129,17 @@ static Fixture fixture(BOOL multiple) {
     return f;
 }
 
+/* The application keeps a shown window until it is closed: a test's window is closed when its fixture goes out of
+   scope, also when an assertion returns early */
+static void close_fixture_at_end(Fixture *f) {
+    [f->window close];
+}
+#define CLOSED_AT_END __attribute__((cleanup(close_fixture_at_end)))
+
 static NSIndexSet *rows(NSUInteger a) { return [NSIndexSet indexSetWithIndex:a]; }
 
 static void test_selecting_a_row_posts_one_notification_with_that_row_selected(void) {
-    Fixture f = fixture(NO);
+    Fixture f CLOSED_AT_END = fixture(NO);
     int before = f.lt.notifications;
     [f.table selectRowIndexes:rows(2) byExtendingSelection:NO];
     pump(10);
@@ -142,7 +149,7 @@ static void test_selecting_a_row_posts_one_notification_with_that_row_selected(v
 }
 
 static void test_changing_the_selection_never_announces_an_empty_selection_in_between(void) {
-    Fixture f = fixture(NO);
+    Fixture f CLOSED_AT_END = fixture(NO);
     [f.table selectRowIndexes:rows(1) byExtendingSelection:NO];
     [f.lt.seenRows removeAllObjects];
     int before = f.lt.notifications;
@@ -154,7 +161,7 @@ static void test_changing_the_selection_never_announces_an_empty_selection_in_be
 }
 
 static void test_selecting_the_selected_row_again_posts_nothing(void) {
-    Fixture f = fixture(NO);
+    Fixture f CLOSED_AT_END = fixture(NO);
     [f.table selectRowIndexes:rows(2) byExtendingSelection:NO];
     pump(10);
     int before = f.lt.notifications;
@@ -166,7 +173,7 @@ static void test_selecting_the_selected_row_again_posts_nothing(void) {
 }
 
 static void test_a_selection_of_several_rows_is_posted_once(void) {
-    Fixture f = fixture(YES);
+    Fixture f CLOSED_AT_END = fixture(YES);
     int before = f.lt.notifications;
     NSMutableIndexSet *set = [NSMutableIndexSet indexSetWithIndex:1];
     [set addIndex:3];
@@ -185,7 +192,7 @@ static void test_a_selection_of_several_rows_is_posted_once(void) {
 }
 
 static void test_an_empty_selection_is_posted_once_and_not_again(void) {
-    Fixture f = fixture(NO);
+    Fixture f CLOSED_AT_END = fixture(NO);
     [f.table selectRowIndexes:rows(1) byExtendingSelection:NO];
     int before = f.lt.notifications;
     [f.table selectRowIndexes:[NSIndexSet indexSet] byExtendingSelection:NO];
@@ -199,7 +206,7 @@ static void test_an_empty_selection_is_posted_once_and_not_again(void) {
    again, after a reload. This ran for ever (100% CPU), as every selection posted at least one more notification. */
 static void test_a_handler_that_makes_the_row_current_and_reselects_it_does_not_loop(void) {
     watchdog_arm();
-    Fixture f = fixture(NO);
+    Fixture f CLOSED_AT_END = fixture(NO);
     f.lt.playerMode = YES;
     [f.table selectRowIndexes:rows(1) byExtendingSelection:NO];
     pump(200);
@@ -211,7 +218,7 @@ static void test_a_handler_that_makes_the_row_current_and_reselects_it_does_not_
 
 static void test_the_reselection_of_the_current_row_without_a_reload_does_not_loop(void) {
     watchdog_arm();
-    Fixture f = fixture(NO);
+    Fixture f CLOSED_AT_END = fixture(NO);
     f.lt.playerMode = YES;
     [f.table selectRowIndexes:rows(2) byExtendingSelection:NO];
     for (int i = 0; i < 20; i++) {

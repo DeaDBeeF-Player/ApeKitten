@@ -158,6 +158,13 @@ static NSWindow *show_window(NSView *content, CGFloat w, CGFloat h) {
     return win;
 }
 
+/* The application keeps a shown window until it is closed: a test's window is closed when its variable goes out of
+   scope, also when an assertion returns early */
+static void close_window_at_end(NSWindow *__strong *window) {
+    [*window close];
+}
+#define CLOSED_AT_END __attribute__((cleanup(close_window_at_end)))
+
 /* A 200 x 100 box at the top left of a window, and a label which the caller adds */
 static NSBox *make_box(NSView *content, NSBoxType type) {
     NSBox *box = [[NSBox alloc] initWithFrame:NSZeroRect];
@@ -188,7 +195,7 @@ static void test_box_holds_subviews_added_to_it(void) {
     NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
     NSBox *box = make_box(content, NSBoxPrimary);
     NSTextField *label = pinned_label(box, 8);
-    NSWindow *win = show_window(content, 300, 200);
+    NSWindow *win CLOSED_AT_END = show_window(content, 300, 200);
     (void)win;
     ASSERT_TRUE(gtk_widget_get_parent([label _gtkWidget]) == [box _gtkWidget]);
     ASSERT_TRUE(gtk_widget_get_mapped([label _gtkWidget]));
@@ -208,7 +215,7 @@ static void test_box_content_view_fills_the_box_inset_by_the_margins(void) {
     NSView *cv = box.contentView;
     ASSERT_TRUE(cv != nil);
     ASSERT_TRUE(cv.superview == box);
-    NSWindow *win = show_window(content, 300, 200);
+    NSWindow *win CLOSED_AT_END = show_window(content, 300, 200);
     (void)win;
     double x, y, w, h;
     ASSERT_TRUE(bounds_in(cv, box, &x, &y, &w, &h));
@@ -229,7 +236,7 @@ static void test_box_content_view_holds_subviews(void) {
     NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
     NSBox *box = make_box(content, NSBoxPrimary);
     NSTextField *label = pinned_label(box.contentView, 3);
-    NSWindow *win = show_window(content, 300, 200);
+    NSWindow *win CLOSED_AT_END = show_window(content, 300, 200);
     (void)win;
     ASSERT_TRUE(gtk_widget_get_mapped([label _gtkWidget]));
     double x, y, w, h;
@@ -248,7 +255,7 @@ static void test_box_replaced_content_view(void) {
     ASSERT_TRUE(box.contentView == second);
     ASSERT_TRUE(first.superview == nil);
     ASSERT_TRUE(second.superview == box);
-    NSWindow *win = show_window(content, 300, 200);
+    NSWindow *win CLOSED_AT_END = show_window(content, 300, 200);
     (void)win;
     double x, y, w, h;
     ASSERT_TRUE(bounds_in(second, box, &x, &y, &w, &h));
@@ -286,7 +293,7 @@ static void test_box_separator_in_a_stack_view_spans_the_width(void) {
     [stack addArrangedSubview:line];
     [stack addArrangedSubview:below];
     [line.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active = YES;
-    NSWindow *win = show_window(stack, 300, 100);
+    NSWindow *win CLOSED_AT_END = show_window(stack, 300, 100);
     (void)win;
     ASSERT_TRUE(GTK_IS_SEPARATOR([line _gtkWidget]));
     ASSERT_TRUE(gtk_widget_get_mapped([line _gtkWidget]));
@@ -300,7 +307,7 @@ static void test_box_separator_in_a_stack_view_spans_the_width(void) {
 static void test_box_type_change_inside_a_view(void) {
     NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
     NSBox *box = make_box(content, NSBoxPrimary);
-    NSWindow *win = show_window(content, 300, 200);
+    NSWindow *win CLOSED_AT_END = show_window(content, 300, 200);
     (void)win;
     box.boxType = NSBoxSeparator;
     pump(30);
@@ -546,7 +553,7 @@ static void test_scroll_view_as_window_content_is_clipped_to_the_window(void) {
     sv.hasVerticalScroller = YES;
     NSStackView *doc = stack_of_labels(40, NO);
     sv.documentView = doc;
-    NSWindow *win = show_window(sv, 300, 200);
+    NSWindow *win CLOSED_AT_END = show_window(sv, 300, 200);
     double x, y, w, h;
     ASSERT_TRUE(_cr_gtk_test_bounds([sv _gtkWidget], _cr_gtk_toplevel([sv _gtkWidget]), &x, &y, &w, &h));
     ASSERT_TRUE(h <= 201);
@@ -571,7 +578,7 @@ static void test_scroll_view_pinned_to_the_window_is_clipped_to_it(void) {
     [doc.topAnchor constraintEqualToAnchor:sv.contentView.topAnchor].active = YES;
     [doc.leadingAnchor constraintEqualToAnchor:sv.contentView.leadingAnchor].active = YES;
     [doc.trailingAnchor constraintEqualToAnchor:sv.contentView.trailingAnchor].active = YES;
-    NSWindow *win = show_window(content, 300, 200);
+    NSWindow *win CLOSED_AT_END = show_window(content, 300, 200);
     double x, y, w, h;
     ASSERT_TRUE(bounds_in(sv, content, &x, &y, &w, &h));
     ASSERT_DOUBLE_EQ(h, 200, 1.0);
@@ -610,7 +617,7 @@ static void test_scrolling_posts_bounds_changed_notifications(void) {
     sv.documentView = doc;
     [doc.widthAnchor constraintEqualToConstant:280].active = YES;
     [doc.heightAnchor constraintEqualToConstant:2000].active = YES;
-    NSWindow *win = show_window(sv, 300, 200);
+    NSWindow *win CLOSED_AT_END = show_window(sv, 300, 200);
     (void)win;
     CRScrollCounter *counter = [[CRScrollCounter alloc] init];
     sv.contentView.postsBoundsChangedNotifications = YES;
@@ -643,7 +650,7 @@ static void test_scroll_view_with_a_height_in_a_stack_keeps_it(void) {
     [root addArrangedSubview:head];
     [root addArrangedSubview:sv];
     [root addArrangedSubview:tail];
-    NSWindow *win = show_window(root, 300, 300);
+    NSWindow *win CLOSED_AT_END = show_window(root, 300, 300);
     (void)win;
     double x, y, w, h, tx, ty, tw, th;
     ASSERT_TRUE(bounds_in(sv, root, &x, &y, &w, &h));
