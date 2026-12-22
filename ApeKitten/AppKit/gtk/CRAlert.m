@@ -165,6 +165,7 @@ NSModalResponse _crb_alert_run(_CRAlertSpec *spec, CRWindowPeer parent) {
     GtkWidget *parentGtk = _cr_window_peer_widget(parent);
     if (parentGtk && gtk_widget_get_visible(parentGtk)) {
         gtk_window_set_transient_for(GTK_WINDOW(dialog), GTK_WINDOW(parentGtk));
+        _cr_gtk_window_set_dialog(dialog, TRUE);
         /* over a sheet, the alert has to be in the sheet's group to block it */
         if (gtk_window_has_group(GTK_WINDOW(parentGtk))) {
             gtk_window_group_add_window(gtk_window_get_group(GTK_WINDOW(parentGtk)), GTK_WINDOW(dialog));

@@ -576,6 +576,58 @@ static void test_window_with_a_chosen_place_is_not_moved(void) {
     pump();
 }
 
+static BOOL is_over(NSWindow *sheet, NSWindow *parent) {
+    NSPoint p = content_middle(parent, parent.frame.size.width, parent.frame.size.height);
+    NSPoint s = content_middle(sheet, sheet.frame.size.width, sheet.frame.size.height);
+    BOOL ok = fabs(p.x - s.x) <= 12.0 && fabs(p.y - s.y) <= 40.0;
+    if (!ok) fprintf(stderr, "  sheet at %.0f,%.0f, parent at %.0f,%.0f\n", s.x, s.y, p.x, p.y);
+    return ok;
+}
+
+static void test_sheet_is_a_dialog_over_its_parent(void) {
+    if (!screen_positions_known()) return;
+    close_shown_windows();
+    NSWindow *parent = new_window(400, 300);
+    [parent setFrameOrigin:NSMakePoint(60, 80)]; /* not in the middle of the screen */
+    [parent makeKeyAndOrderFront:nil];
+    pump();
+    NSWindow *sheet = new_window(200, 100);
+    [parent beginSheet:sheet completionHandler:nil];
+    pump();
+#if defined(_WIN32) || CR_GTK == 3
+    ASSERT_TRUE(is_over(sheet, parent)); /* (with GTK 4 only a window manager places it) */
+#endif
+#if !defined(_WIN32) && CR_GTK == 3
+    GdkWindow *native = gtk_widget_get_window([sheet _gtkWindowWidget]);
+    ASSERT_EQ(gdk_window_get_type_hint(native), GDK_WINDOW_TYPE_HINT_DIALOG);
+#endif
+    [parent endSheet:sheet];
+    pump();
+#if !defined(_WIN32) && CR_GTK == 3
+    ASSERT_EQ(gdk_window_get_type_hint(native), GDK_WINDOW_TYPE_HINT_NORMAL);
+#endif
+
+    /* the same sheet again after its parent has moved */
+    [parent setFrameOrigin:NSMakePoint(260, 180)];
+    pump();
+    [parent beginSheet:sheet completionHandler:nil];
+    pump();
+#if defined(_WIN32) || CR_GTK == 3
+    ASSERT_TRUE(is_over(sheet, parent));
+#endif
+    [parent endSheet:sheet];
+
+    /* a window which the program centred on the screen before it became a sheet */
+    NSWindow *centred = new_window(200, 100);
+    [centred center];
+    [parent beginSheet:centred completionHandler:nil];
+    pump();
+    ASSERT_TRUE(is_over(centred, parent));
+    [parent endSheet:centred];
+    [parent close];
+    pump();
+}
+
 static void test_window_frame_autosave(void) {
     if (!screen_positions_known()) return;
     NSString *name = @"ApeKittenTestFrame";
@@ -872,6 +924,7 @@ void run_app_modal_tests(void) {
     RUN_TEST(test_center_before_showing);
     RUN_TEST(test_window_first_shown_over_the_main_window);
     RUN_TEST(test_window_with_a_chosen_place_is_not_moved);
+    RUN_TEST(test_sheet_is_a_dialog_over_its_parent);
     RUN_TEST(test_window_frame_autosave);
     RUN_TEST(test_run_modal_returns_the_code);
     RUN_TEST(test_stop_without_a_session_is_ignored);

@@ -1086,8 +1086,8 @@ CGFloat _crb_window_chrome_height(CRWindowPeer peer) {
 
 /* --- Sheets ---
    A sheet is modal to its parent only: the two get a GTK window group of their own, so the program's other windows stay
-   usable. Where it appears is the window manager's choice (GTK 4 cannot move a window); being modal and transient, it is
-   put over its parent. */
+   usable. The window manager is told that it is a modal dialog of its parent, to be put over it. Where it appears is the
+   window manager's choice in the end (a tiling one may have its own idea): it is never moved afterwards. */
 
 void _crb_window_attach_sheet(CRWindowPeer parent, CRWindowPeer sheetPeer) {
     _CRGtkWindow *s = _cr_peer(parent);
@@ -1101,7 +1101,14 @@ void _crb_window_attach_sheet(CRWindowPeer parent, CRWindowPeer sheetPeer) {
     gtk_window_group_add_window(gtk_window_get_group(GTK_WINDOW(s->window)), GTK_WINDOW(sheet));
     gtk_window_set_transient_for(GTK_WINDOW(sheet), GTK_WINDOW(s->window));
     gtk_window_set_modal(GTK_WINDOW(sheet), TRUE);
+    _cr_gtk_window_set_dialog(sheet, TRUE);
     gtk_window_set_title(GTK_WINDOW(sheet), ""); /* sheets show no title */
+    if (_cr_peer(sheetPeer)->placed) {
+        /* -center (or a frame) chose a place on the screen before the window became a sheet: over the parent instead */
+        int width = 0, height = 0;
+        gtk_window_get_default_size(GTK_WINDOW(sheet), &width, &height);
+        _crb_window_center_over(sheetPeer, parent, width, height);
+    }
 }
 
 void _crb_window_detach_sheet(CRWindowPeer sheetPeer) {
@@ -1109,6 +1116,7 @@ void _crb_window_detach_sheet(CRWindowPeer sheetPeer) {
     gtk_window_set_modal(GTK_WINDOW(sheet), FALSE);
     gtk_widget_set_visible(sheet, FALSE);
     gtk_window_set_transient_for(GTK_WINDOW(sheet), NULL);
+    _cr_gtk_window_set_dialog(sheet, FALSE);
     if (gtk_window_has_group(GTK_WINDOW(sheet))) {
         gtk_window_group_remove_window(gtk_window_get_group(GTK_WINDOW(sheet)), GTK_WINDOW(sheet));
     }

@@ -527,6 +527,23 @@ static inline GtkWidget *_cr_gtk_window_new(void) {
 #endif
 }
 
+/* Tells the window manager that a window (not shown yet) is a dialog of the one it is transient for, so that it gets the
+   place and the buttons of a dialog; or that it is a normal window again. The place is asked for once, when the window is
+   shown: a window manager which arranges windows itself is free to choose another. GTK 4 has no such calls, there the
+   modal hint of the window makes it a dialog on X11. */
+static inline void _cr_gtk_window_set_dialog(GtkWidget *window, gboolean dialog) {
+#if CR_GTK == 3
+    GdkWindowTypeHint hint = dialog ? GDK_WINDOW_TYPE_HINT_DIALOG : GDK_WINDOW_TYPE_HINT_NORMAL;
+    gtk_window_set_type_hint(GTK_WINDOW(window), hint);
+    /* GTK passes the hint on when it realizes the window, or while it is mapped, but not in between */
+    GdkWindow *gdkWindow = gtk_widget_get_window(window);
+    if (gdkWindow) gdk_window_set_type_hint(gdkWindow, hint);
+    gtk_window_set_position(GTK_WINDOW(window), dialog ? GTK_WIN_POS_CENTER_ON_PARENT : GTK_WIN_POS_NONE);
+#else
+    (void)window; (void)dialog;
+#endif
+}
+
 static inline void _cr_gtk_window_destroy(GtkWidget *window) {
 #if CR_GTK == 3
     gtk_widget_destroy(window);
