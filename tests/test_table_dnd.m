@@ -927,12 +927,13 @@ static void test_outline_will_begin_runs_before_the_picture_is_made(void) {
     NSMutableIndexSet *rows = [NSMutableIndexSet indexSetWithIndex:1];
     [rows addIndex:2];
     NSDraggingSession *session = [ov _dndBeginDragForRows:rows];
+    NSArray *calls = [ds.calls copy]; /* (a cancelled drag ends the session: the data source hears of that too) */
 #ifdef _WIN32
     pump(40);
     _cr_win32_drag_loop = system;
 #endif
     ASSERT_TRUE(session != nil);
-    ASSERT_TRUE(strings_are(ds.calls, (@[ @"writer a1", @"writer a2", @"start", @"willBegin", @"started" ])));
+    ASSERT_TRUE(strings_are(calls, (@[ @"writer a1", @"writer a2", @"start", @"willBegin", @"started" ])));
     /* the session knows its items: the enumeration finds both writers, in order */
     __block NSMutableArray *names = [NSMutableArray array];
     [session enumerateDraggingItemsWithOptions:0 forView:ov classes:@[ [NSString class] ] searchOptions:@{}
