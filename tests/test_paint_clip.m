@@ -7,7 +7,8 @@
  * What a paint hands to -drawRect: and what it leaves behind.
  *  - The dirty rect is the part of the view which the paint exposes (the clip of the toolkit) and which shows in its
  *    scroll view, in the view's own coordinates, flipped or not; not the whole view. A table with 50,000 rows draws
- *    the rows which show, not all of them.
+ *    the rows which show, not all of them. GTK 3 also paints the edges around what shows, which its scroll view keeps
+ *    for the next scroll; after a small scroll all of what shows is drawn (GTK 3 and GTK 4).
  *  - What a paint, a timer, an idle block or a block of the main queue autoreleases is released when it returns, and
  *    what a handler of the main loop autoreleases when the iteration of the loop ends (not when the program ends).
  * Suite "paintclip" (--suite=paintclip), also part of the Windows test program.
@@ -209,7 +210,13 @@ static void check_scrolled_view_gets_the_visible_part(BOOL flipped) {
     ASSERT_TRUE(visible.origin.y > 4000 && visible.origin.y < 6000);
     NSRect dirty = view->lastDirty;
     ASSERT_TRUE(dirty.size.height > 50);
+#if defined(CR_GTK) && CR_GTK == 3
+    /* GTK 3 paints a little more than what shows (around it, for the next scroll), not the whole view */
+    ASSERT_TRUE(dirty.origin.y >= visible.origin.y - 400 && NSMaxY(dirty) <= NSMaxY(visible) + 400);
+    ASSERT_TRUE(dirty.origin.y <= visible.origin.y + 1 && NSMaxY(dirty) >= NSMaxY(visible) - 1);
+#else
     ASSERT_TRUE(dirty.origin.y >= visible.origin.y - 1 && NSMaxY(dirty) <= NSMaxY(visible) + 1);
+#endif
     [window close];
 }
 
@@ -219,6 +226,98 @@ static void test_paint_scrolled_flipped_view_gets_the_visible_part(void) {
 
 static void test_paint_scrolled_view_which_is_not_flipped_gets_the_visible_part(void) {
     check_scrolled_view_gets_the_visible_part(NO);
+}
+
+/* A view which a scroll moves by less than what shows has all of what shows drawn afterwards, at the bottom (scrolled
+   down) and at the top (scrolled up): GTK 3 keeps what was drawn around what shows (its scroll view's cache) and
+   uses it when it scrolls, GTK 4 keeps what the view drew and moves it */
+static void check_small_scroll_shows_all(BOOL flipped) {
+    [NSApplication sharedApplication];
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 220, 120)];
+    scroll.hasVerticalScroller = YES;
+    CRDirtyView *view = [[CRDirtyView alloc] initWithFrame:NSMakeRect(0, 0, 200, 10000)];
+    view->flippedView = flipped;
+    view->fixedSize = NSMakeSize(200, 10000);
+    scroll.documentView = view;
+    NSWindow *window = window_with(scroll, NSMakeSize(220, 120));
+    CGFloat start = flipped ? 5000 : 10000 - 5000 - 120;
+    [view scrollPoint:NSMakePoint(0, start)];
+    pump();
+    [view setNeedsDisplay:YES];
+    pump();
+    CRRender r = render_view(scroll);
+    render_free(r);
+    /* down by 40 points (a turn of the wheel), then up by 80 */
+    CGFloat steps[2] = { 40, -80 };
+    for (int s = 0; s < 2; s++) {
+        NSRect shown = scroll.documentVisibleRect;
+        CGFloat y = shown.origin.y + (flipped ? steps[s] : -steps[s]);
+        [view scrollPoint:NSMakePoint(0, y)];
+        pump();
+        r = render_view(scroll);
+        ASSERT_TRUE(r.height > 100);
+        int height = (int)scroll.documentVisibleRect.size.height;
+        ASSERT_TRUE(height > 80 && height <= r.height);
+        /* the view fills what it draws with red: every row which shows is red (none is left empty) */
+        int empty = 0, firstEmpty = -1;
+        for (int row = 2; row < height - 2; row++) {
+            if (render_colour_distance(render_pixel(r, 40, row), 0xff0000) > 60) {
+                if (firstEmpty < 0) firstEmpty = row;
+                empty++;
+            }
+        }
+        if (empty) fprintf(stderr, "    step %d: %d rows of %d are not drawn, the first at %d\n", s, empty, height, firstEmpty);
+        ASSERT_EQ(empty, 0);
+        render_free(r);
+    }
+    [window close];
+}
+
+/* GTK 3: the scrolled window's viewport keeps a picture a little larger than what shows and paints the content into
+   its edges, outside of what shows: -drawRect: gets that part, not an empty rect (else that part stays empty and
+   shows so after the next turn of the wheel) */
+static void check_paint_outside_what_shows(BOOL flipped) {
+#if !defined(CR_GTK) || CR_GTK != 3
+    SKIP_TEST("only GTK 3 paints a view in a scroll view outside of what shows");
+#else
+    [NSApplication sharedApplication];
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 220, 120)];
+    scroll.hasVerticalScroller = YES;
+    CRDirtyView *view = [[CRDirtyView alloc] initWithFrame:NSMakeRect(0, 0, 200, 10000)];
+    view->flippedView = flipped;
+    view->fixedSize = NSMakeSize(200, 10000);
+    scroll.documentView = view;
+    NSWindow *window = window_with(scroll, NSMakeSize(220, 120));
+    [view scrollPoint:NSMakePoint(0, flipped ? 5000 : 10000 - 5000 - 120)];
+    pump();
+    NSRect visible = view.visibleRect;
+    ASSERT_TRUE(visible.size.height > 50 && visible.size.height < 200);
+    /* 40 pixels, 30 below what shows (from the top of the widget) */
+    CGFloat top = 5000 + visible.size.height + 30;
+    view->draws = 0;
+    view->lastDirty = NSZeroRect;
+    CRRender r = render_view_clipped(view, YES, NSMakeRect(0, top, 200, 40));
+    render_free(r);
+    ASSERT_TRUE(view->draws >= 1);
+    ASSERT_NEAR_RECT(view->lastDirty, NSMakeRect(0, flipped ? top : 10000 - top - 40, 200, 40));
+    [window close];
+#endif
+}
+
+static void test_paint_flipped_view_outside_of_what_shows(void) {
+    check_paint_outside_what_shows(YES);
+}
+
+static void test_paint_view_which_is_not_flipped_outside_of_what_shows(void) {
+    check_paint_outside_what_shows(NO);
+}
+
+static void test_paint_small_scroll_of_a_flipped_view_shows_all(void) {
+    check_small_scroll_shows_all(YES);
+}
+
+static void test_paint_small_scroll_of_a_view_which_is_not_flipped_shows_all(void) {
+    check_small_scroll_shows_all(NO);
 }
 
 /* A table draws the rows of the dirty rect, not all of its 50,000 */
@@ -296,8 +395,14 @@ static void test_paint_table_draws_the_rows_which_show(void) {
     r = render_view(scroll);
     render_free(r);
     NSRect visible = table.visibleRect;
-    NSInteger first = [table rowAtPoint:NSMakePoint(10, NSMinY(visible) + 1)];
-    NSInteger last = [table rowAtPoint:NSMakePoint(10, NSMaxY(visible) - 1)];
+#if defined(CR_GTK) && CR_GTK == 3
+    /* (GTK 3 also paints the edges around what shows, which its scroll view keeps for the next scroll) */
+    CGFloat edge = 150;
+#else
+    CGFloat edge = 0;
+#endif
+    NSInteger first = [table rowAtPoint:NSMakePoint(10, NSMinY(visible) + 1 - edge)];
+    NSInteger last = [table rowAtPoint:NSMakePoint(10, NSMaxY(visible) - 1 + edge)];
     ASSERT_TRUE(first > 20000);
     ASSERT_TRUE(table->rowsDrawn > 5);
     ASSERT_TRUE(table->rowsDrawn < 60);
@@ -400,6 +505,10 @@ void run_paint_clip_tests(void) {
     RUN_TEST(test_paint_invalidated_part_of_a_view_which_is_not_flipped_is_what_paints);
     RUN_TEST(test_paint_scrolled_flipped_view_gets_the_visible_part);
     RUN_TEST(test_paint_scrolled_view_which_is_not_flipped_gets_the_visible_part);
+    RUN_TEST(test_paint_flipped_view_outside_of_what_shows);
+    RUN_TEST(test_paint_view_which_is_not_flipped_outside_of_what_shows);
+    RUN_TEST(test_paint_small_scroll_of_a_flipped_view_shows_all);
+    RUN_TEST(test_paint_small_scroll_of_a_view_which_is_not_flipped_shows_all);
     RUN_TEST(test_paint_table_draws_the_rows_which_show);
     RUN_TEST(test_paint_autoreleased_objects_go_with_the_paint);
     RUN_TEST(test_paint_autoreleased_objects_go_with_the_idle_block);

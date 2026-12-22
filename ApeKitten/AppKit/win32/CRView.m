@@ -366,6 +366,11 @@ void _crb_view_invalidate_rect(CRViewPeer peer, double x, double y, double width
     _crb_view_invalidate(peer);
 }
 
+BOOL _crb_view_paint_keeps_hidden_parts(void) {
+    /* nothing is kept: a scroll paints what shows again */
+    return NO;
+}
+
 /* --- Focus --- */
 
 void _crb_view_grab_focus(CRViewPeer peer) {

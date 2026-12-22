@@ -67,6 +67,13 @@ extern void _crb_view_invalidate(CRViewPeer peer);
    which cannot invalidate a part invalidates the whole view. */
 extern void _crb_view_invalidate_rect(CRViewPeer peer, double x, double y, double width, double height);
 
+/* --- Painting --- */
+
+/* YES: the toolkit keeps what a view in a scroll view draws around the part which shows and moves it into sight when
+   the view scrolls, without painting it again (so all of the clip of a paint has to be drawn); NO: a paint of such a
+   view needs only the part which shows, the toolkit paints the view again when it scrolls */
+extern BOOL _crb_view_paint_keeps_hidden_parts(void);
+
 /* --- Focus --- */
 
 /* Gives the peer the keyboard focus, also when the user could not give it that */

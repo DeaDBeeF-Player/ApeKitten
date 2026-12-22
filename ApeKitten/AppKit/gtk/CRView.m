@@ -175,6 +175,18 @@ void _crb_view_invalidate_rect(CRViewPeer peer, double x, double y, double width
 #endif
 }
 
+BOOL _crb_view_paint_keeps_hidden_parts(void) {
+#if CR_GTK == 3
+    /* the viewport of a scrolled window keeps a picture of its child which is a little larger than what shows (GTK's
+       pixel cache) and paints into its edges what scrolls into sight next: the clip of such a paint lies outside of
+       what shows */
+    return YES;
+#else
+    /* GTK 4 records the whole widget; the scrolled window paints the content again when it scrolls (CRContainer.m) */
+    return NO;
+#endif
+}
+
 /* --- Points --- */
 
 BOOL _crb_view_translate_point(CRViewPeer from, CRViewPeer to, double x, double y, double *outX, double *outY) {

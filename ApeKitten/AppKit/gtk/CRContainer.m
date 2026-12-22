@@ -25,6 +25,13 @@ CRViewPeer _crb_scroll_view_create(void) {
 /* The user (or the program) scrolled: the clip view says so, as on AppKit (NSViewBoundsDidChangeNotification) */
 static void _cr_scroll_adjustment_changed(GtkAdjustment *adjustment, gpointer scrolledWindow) {
     (void)adjustment;
+#if CR_GTK == 4
+    /* GTK 4 keeps what the content drew and only moves it, but a view drew only the part which showed
+       (_crb_view_paint_keeps_hidden_parts): it paints again what shows now */
+    GtkWidget *viewport = gtk_scrolled_window_get_child(GTK_SCROLLED_WINDOW(scrolledWindow));
+    GtkWidget *content = viewport && GTK_IS_VIEWPORT(viewport) ? gtk_viewport_get_child(GTK_VIEWPORT(viewport)) : NULL;
+    if (content) gtk_widget_queue_draw(content);
+#endif
     void *view = g_object_get_data(G_OBJECT(scrolledWindow), "cr-nsview");
     if (view) {
         _CRScrollViewScrolled((__bridge NSView *)view);
