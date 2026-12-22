@@ -201,6 +201,8 @@ extern void _crb_segment_set_enabled(CRViewPeer peer, NSInteger segment, BOOL en
    separators between the segments) or square with a frame (NSSegmentStyleSmallSquare, the bar under a table). A
    toolkit whose segments are already drawn by its theme may ignore it. */
 extern void _crb_segmented_set_square(CRViewPeer peer, BOOL square);
+/* All segments of the same width, which fill the width of the control (NSSegmentDistributionFillEqually) */
+extern void _crb_segmented_set_equal(CRViewPeer peer, BOOL equal);
 
 /* --- Color well: a button showing a colour, which the user picks in a dialog. That calls
    -[NSColorWell _peerColorChanged] (changes made by the program may call it too). --- */

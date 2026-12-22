@@ -18,6 +18,7 @@
     NSInteger _segmentCount;
     NSInteger _selectedSegment;
     NSInteger _segmentStyle;
+    NSInteger _segmentDistribution;
     NSMutableArray<NSString *> *_labels;
     NSMutableArray<NSNumber *> *_widths;
     BOOL _updatingFromCode;
@@ -59,6 +60,12 @@
         }
     }
     [self sendAction:self.action to:self.target];
+}
+
+- (NSInteger)segmentDistribution { return _segmentDistribution; }
+- (void)setSegmentDistribution:(NSInteger)segmentDistribution {
+    _segmentDistribution = segmentDistribution;
+    if (_peer) _crb_segmented_set_equal(_peer, segmentDistribution == NSSegmentDistributionFillEqually);
 }
 
 /* Only the small square style (the bar under a table) is square; the others are rounded, as on macOS */

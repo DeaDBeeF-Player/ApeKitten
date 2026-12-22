@@ -64,6 +64,7 @@ void _crb_segmented_set_count(CRViewPeer peer, NSSegmentedControl *control, NSIn
         }
         g_object_set_data(G_OBJECT(tb), "cr-segment", GINT_TO_POINTER((int)i + 1));
         g_signal_connect(tb, "clicked", G_CALLBACK(_cr_segment_clicked_cb), (__bridge void *)control);
+        gtk_widget_set_hexpand(tb, gtk_box_get_homogeneous(GTK_BOX(box))); /* equal segments, see _crb_segmented_set_equal */
         _cr_gtk_box_append(box, tb);
     }
     _CRViewApplyFocusPolicy(control, box);
@@ -156,6 +157,16 @@ void _crb_segmented_refresh_images(CRViewPeer peer) {
         GtkWidget *img = _cr_image_widget_for_nsimage(image, 16);
         if (img) _cr_gtk_set_child(b, img);
     }
+}
+
+/* Equal segments: the buttons share the width (homogeneous box) and take what the control is given */
+void _crb_segmented_set_equal(CRViewPeer peer, BOOL equal) {
+    GtkWidget *box = (GtkWidget *)peer;
+    gtk_box_set_homogeneous(GTK_BOX(box), equal ? TRUE : FALSE);
+    for (GtkWidget *c = _cr_gtk_first_child(box); c; c = _cr_gtk_next_sibling(c)) {
+        gtk_widget_set_hexpand(c, equal ? TRUE : FALSE);
+    }
+    gtk_widget_set_hexpand(box, equal ? TRUE : FALSE);
 }
 
 /* GTK's "linked" buttons are rounded at the ends of the row and square inside; a square group only gets a class */

@@ -1088,6 +1088,12 @@ void _crb_segmented_refresh_images(CRViewPeer peer) {
     for (_CRWin32View *child in _cr_segmented(peer)->children) _cr_win32_native_redraw((_CRWin32Control *)child);
 }
 
+/* The segments here already share the width of the control */
+void _crb_segmented_set_equal(CRViewPeer peer, BOOL equal) {
+    (void)peer;
+    (void)equal;
+}
+
 void _crb_segmented_set_square(CRViewPeer peer, BOOL square) {
     _CRWin32Segmented *group = _cr_segmented(peer);
     if (group->square == square) return;
