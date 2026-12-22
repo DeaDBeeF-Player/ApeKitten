@@ -311,7 +311,9 @@ static void test_window_first_shown_over_the_main_window(void) {
     [main makeKeyAndOrderFront:nil];
     pump();
     NSWindow *other = show_window(200, 100);
-    NSPoint m = content_middle(main, 600, 400), o = content_middle(other, 200, 100);
+    /* (the toolkit may make a window larger than asked for: its real size is the one which is centred) */
+    NSPoint m = content_middle(main, main.frame.size.width, main.frame.size.height);
+    NSPoint o = content_middle(other, other.frame.size.width, other.frame.size.height);
     ASSERT_DOUBLE_EQ(o.x, m.x, 12.0);
     ASSERT_DOUBLE_EQ(o.y, m.y, 40.0);
     /* never moved afterwards: not by hiding and showing it, not by another window */
@@ -364,7 +366,7 @@ static void test_window_frame_autosave(void) {
     pump();
     NSPoint origin = [window convertPointToScreen:NSZeroPoint];
     ASSERT_DOUBLE_EQ(origin.x, 120.0, 12.0);
-    ASSERT_DOUBLE_EQ(origin.y + 100.0, screenHeight - 160.0, 45.0); /* the title bar is not in the content */
+    ASSERT_DOUBLE_EQ(origin.y + window.frame.size.height, screenHeight - 160.0, 45.0); /* (no title bar in the content) */
     /* hiding saves where it is now */
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:key];
     [window orderOut:nil];

@@ -226,8 +226,8 @@ BOOL _crb_window_screen_origin(CRWindowPeer peer, CRViewPeer content, NSPoint *o
     return YES;
 }
 
-/* The size a window which is not shown yet will have: what the program asked for, or the room its content needs if
-   that is more (the layout of the program's views can need more than it asked for) */
+/* The size a window which is not shown yet will have: what the program asked for (its default size), or the least room
+   its content needs if that is more (the layout of the program's views can need more than it asked for) */
 static void _cr_window_expected_size(GtkWidget *window, int *width, int *height) {
     if (gtk_widget_get_mapped(window)) {
         *width = _cr_gtk_width(window);
@@ -235,9 +235,9 @@ static void _cr_window_expected_size(GtkWidget *window, int *width, int *height)
         return;
     }
     int w = 0, h = 0;
-    _cr_gtk_measure(window, GTK_ORIENTATION_HORIZONTAL, -1, NULL, &w);
+    _cr_gtk_measure(window, GTK_ORIENTATION_HORIZONTAL, -1, &w, NULL);
     if (w < *width) w = *width;
-    _cr_gtk_measure(window, GTK_ORIENTATION_VERTICAL, w, NULL, &h);
+    _cr_gtk_measure(window, GTK_ORIENTATION_VERTICAL, w, &h, NULL);
     *width = w;
     if (h > *height) *height = h;
 }
