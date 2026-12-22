@@ -14,6 +14,8 @@
  *  - onto a view of the application which answers MOVE, as the playlist does: it must still be a move (the view's
  *    answer and the source mask with Move are what the view and the end of the session see), and with Alt held a copy;
  *  - cancelled with Escape: the source ends with no operation and the other program gets nothing;
+ *  - stopped before the source has the answer of the view, or over a view which refuses it: the view is told that the
+ *    drag left it;
  *  - text only: offered as text, with what the source allows outside of the application;
  *  - a source which allows nothing outside of the application: nothing is offered to the other program.
  * GTK 4 has no real pointer in the tests (a drag of GTK 4 is a grab): the content the drag offers is checked
@@ -81,7 +83,8 @@ static NSString *const kFirstURI = @"file:///tmp/ob%20one.mp3";
 /* A view of the application which takes the drag as the playlist does: the playlist data on the pasteboard, a move
    (a copy when Option is held), and what it saw in the drop */
 @interface OBDest : NSView
-@property (nonatomic, assign) int entered, updated, performed, ended;
+@property (nonatomic, assign) int entered, updated, exited, performed, ended;
+@property (nonatomic, assign) BOOL refuses; /* it answers no operation */
 @property (nonatomic, assign) NSDragOperation lastMask;
 @property (nonatomic, copy) NSString *playlistData;
 @property (nonatomic, assign) BOOL tabStyle; /* as a playlist tab: a copy, a move only when the mask is the generic one */
@@ -89,6 +92,7 @@ static NSString *const kFirstURI = @"file:///tmp/ob%20one.mp3";
 
 @implementation OBDest
 - (NSDragOperation)answerFor:(id<NSDraggingInfo>)sender {
+    if (_refuses) return NSDragOperationNone;
     if (_tabStyle) {
         return sender.draggingSourceOperationMask == NSDragOperationGeneric ? NSDragOperationGeneric : NSDragOperationCopy;
     }
@@ -103,6 +107,7 @@ static NSString *const kFirstURI = @"file:///tmp/ob%20one.mp3";
     _playlistData = d ? [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] : nil;
     return YES;
 }
+- (void)draggingExited:(id<NSDraggingInfo>)sender { (void)sender; _exited++; }
 - (void)draggingEnded:(id<NSDraggingInfo>)sender { (void)sender; _ended++; }
 @end
 
@@ -450,6 +455,78 @@ static void test_cancelled_drag_ends_with_no_operation(void) {
     ob_teardown(s);
 }
 
+static BOOL ob_icon_shown(void) {
+    GList *windows = gtk_window_list_toplevels();
+    BOOL shown = NO;
+    for (GList *l = windows; l && !shown; l = l->next) {
+        shown = gtk_window_get_type_hint(l->data) == GDK_WINDOW_TYPE_HINT_DND && gtk_widget_get_mapped(l->data);
+    }
+    g_list_free(windows);
+    return shown;
+}
+
+/* The drag stops where the pointer is: with Escape, or with the release of the button. Waits for the end of the session
+   and for the icon, which slides back after a cancel and is in the way of the next drag. */
+static void ob_stop(OBSetup *s, BOOL escape) {
+    if (escape) _cr_gtk_test_real_escape(s.top);
+    else _cr_gtk_test_real_button(s.top, FALSE);
+    pump_until(^BOOL { return s.source.ended > 0; });
+    if (escape) _cr_gtk_test_real_button(s.top, FALSE);
+    pump(10);
+    pump_until(^BOOL { return !ob_icon_shown(); });
+}
+
+/* A drag which stops right after the pointer came over the view, before the source has the view's answer: whatever the
+   view has heard of the drag, it hears that it is over (an exit, or the end of the drop). The main loop runs a few
+   events between the move and the stop, more every time, so that the stop falls between all the steps. */
+static void test_drag_stopped_before_the_answer_leaves_the_view(void) {
+    OBSetup *s = ob_setup();
+    if (!s) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
+    int entries = 0;
+    for (int round = 0; round < 12; round++) {
+        s.source.began = NO;
+        s.source.ended = 0;
+        s.dest.entered = s.dest.exited = s.dest.ended = 0;
+        ASSERT_TRUE(ob_begin_drag(s));
+        _cr_gtk_test_real_move(s.top, s.dx, s.dy);
+        for (int i = 0; i < round / 2; i++) g_main_context_iteration(NULL, FALSE);
+        ob_stop(s, round % 2 == 0);
+        ASSERT_EQ(s.source.ended, 1);
+        ASSERT_EQ(s.dest.exited + s.dest.ended, s.dest.entered);
+        entries += s.dest.entered;
+    }
+    ASSERT_TRUE(entries > 0);
+    ob_teardown(s);
+}
+
+/* A view which answers no operation has had draggingEntered: all the same, so it gets draggingExited: when the drag
+   is cancelled, when the button is released over it and when the pointer goes to another window */
+static void test_view_which_refuses_a_drag_is_left(void) {
+    OBSetup *s = ob_setup();
+    if (!s) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
+    s.dest.refuses = YES;
+    for (int how = 0; how < 3; how++) {
+        s.source.began = NO;
+        s.source.ended = 0;
+        s.dest.entered = s.dest.exited = s.dest.ended = 0;
+        ASSERT_TRUE(ob_begin_drag(s));
+        ob_move_over(s, s.dx, s.dy);
+        ASSERT_EQ(s.dest.entered, 1);
+        ASSERT_EQ(s.dest.exited, 0);
+        if (how == 2) {
+            ob_move_over(s, s.tx, s.ty);
+            ASSERT_EQ(s.dest.exited, 1);
+        }
+        ob_stop(s, how != 1);
+        ASSERT_EQ(s.source.ended, 1);
+        ASSERT_EQ((long long)s.source.endedOp, (long long)NSDragOperationNone);
+        ASSERT_EQ(s.dest.entered, 1);
+        ASSERT_EQ(s.dest.exited, 1);
+        ASSERT_EQ(s.dest.performed, 0);
+    }
+    ob_teardown(s);
+}
+
 /* Text only: offered as text with what the source allows outside of the application (copy), no URIs */
 static void test_text_is_offered_as_text(void) {
     OBSetup *s = ob_setup();
@@ -603,6 +680,8 @@ void run_outbound_drag_tests(void) {
     RUN_TEST(test_tab_style_drop_moves_with_shift);
     RUN_TEST(test_tab_style_drop_copies_with_alt);
     RUN_TEST(test_cancelled_drag_ends_with_no_operation);
+    RUN_TEST(test_drag_stopped_before_the_answer_leaves_the_view);
+    RUN_TEST(test_view_which_refuses_a_drag_is_left);
     RUN_TEST(test_text_is_offered_as_text);
     RUN_TEST(test_nothing_is_offered_when_the_source_allows_nothing_outside);
 #else

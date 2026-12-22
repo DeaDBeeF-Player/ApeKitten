@@ -328,7 +328,9 @@ static gboolean _cr_dnd_motion_cb(GtkWidget *widget, GdkDragContext *ctx, gint x
     site->lastAction = action;
     site->lastOp = view ? op : NSDragOperationNone;
     gdk_drag_status(ctx, action, time);
-    return action != 0;
+    /* TRUE for a view which refuses the drag as well (the status says so): GTK sends drag-leave only to a widget which
+       has answered TRUE, and the view has had draggingEntered:, so it must get draggingExited: */
+    return view != nil;
 }
 
 static gboolean _cr_dnd_leave_idle_cb(gpointer data) {
