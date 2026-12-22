@@ -21,9 +21,12 @@
 #import "render_view.h"
 #pragma clang diagnostic ignored "-Wunused-parameter"
 #ifdef _WIN32
+#include <windows.h>
 extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+extern HWND _cr_win32_window_hwnd(NSWindow *window);
 #else
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
+#import "gtk_test_helpers.h"
 #endif
 
 static void pump(void) {
@@ -602,6 +605,273 @@ static void test_divider_next_to_a_table_can_be_dragged(void) {
     [window close];
 }
 
+/* --- N262: the divider of a split view whose panes have content (the sidebar with its tree, the playlist) ---
+   The press comes the way the toolkit gives it (real events on GTK 3 and Windows), not by calling hitTest: and mouseDown:
+   by hand: the pane under the grab margin of a divider is a native widget which takes the press itself (a scroll bar, a
+   list), or a view which handles it (the playlist), and the divider has to win. */
+
+@interface ManyRows : NSObject <NSTableViewDataSource>
+@end
+@implementation ManyRows
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView { return 300; }
+- (id)tableView:(NSTableView *)tableView objectValueForTableColumn:(NSTableColumn *)col row:(NSInteger)row {
+    return [NSString stringWithFormat:@"row %ld", (long)row];
+}
+@end
+
+/* A pane which takes a press for itself and does not hand it on, as the playlist does */
+@interface TakesPresses : NSView
+@property (nonatomic, assign) int downs;
+@end
+@implementation TakesPresses
+- (BOOL)isFlipped { return YES; }
+- (void)mouseDown:(NSEvent *)event { self.downs++; }
+@end
+
+typedef struct {
+    NSWindow *window;
+    NSSplitView *split;
+    NSScrollView *scroll;
+    NSTableView *table;
+    TakesPresses *right;
+} DividerRig;
+
+/* A sidebar of 300 rows (so it scrolls, and has a scroll bar) and a pane which takes presses, a thin divider at x=200 */
+static DividerRig divider_rig(void) {
+    [NSApplication sharedApplication];
+    DividerRig r;
+    r.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 500, 240)
+                                           styleMask:NSWindowStyleMaskTitled
+                                             backing:NSBackingStoreBuffered
+                                               defer:NO];
+    r.split = [[NSSplitView alloc] initWithFrame:NSMakeRect(0, 0, 500, 240)];
+    r.split.vertical = YES;
+    r.split.dividerStyle = NSSplitViewDividerStyleThin;
+    static ManyRows *ds;
+    ds = [ManyRows new];
+    r.scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 200, 240)];
+    r.scroll.hasVerticalScroller = YES;
+    r.table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 200, 240)];
+    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"a"];
+    column.width = 180;
+    [r.table addTableColumn:column];
+    r.table.dataSource = ds;
+    r.scroll.documentView = r.table;
+    r.right = [[TakesPresses alloc] initWithFrame:NSMakeRect(0, 0, 300, 240)];
+    [r.split addSubview:r.scroll];
+    [r.split addSubview:r.right];
+    r.window.contentView = r.split;
+    [r.window makeKeyAndOrderFront:nil];
+    pump();
+    [r.split setPosition:200 ofDividerAtIndex:0];
+    pump();
+    return r;
+}
+
+#if !defined(_WIN32) && CR_GTK == 4
+static double g_pointer_origin_x; /* x of the right pane in the split view when the press began */
+#endif
+
+#ifdef _WIN32
+/* A mouse message at (x, y) of the split view, which fills the client area of the window (points; y from the top) */
+static void post_mouse(DividerRig r, UINT message, WPARAM wparam, double x, double y) {
+    double scale = r.window.backingScaleFactor;
+    PostMessageW(_cr_win32_window_hwnd(r.window), message, wparam, MAKELPARAM((int)(x * scale), (int)(y * scale)));
+}
+#endif
+
+/* The pointer, over (x, y) of the split view (its coordinates, y from the top): the button goes down, moves, goes up */
+static void pointer_down(DividerRig r, double x, double y) {
+#ifdef _WIN32
+    post_mouse(r, WM_MOUSEMOVE, 0, x, y);
+    post_mouse(r, WM_LBUTTONDOWN, MK_LBUTTON, x, y);
+#elif CR_GTK == 3
+    _cr_gtk_test_advance_time(1000); /* (not the second press of a double click) */
+    _cr_gtk_test_motion([r.split _gtkWidget], x, y, 0);
+    _cr_gtk_test_press([r.split _gtkWidget], x, y, GDK_BUTTON_PRIMARY, 1, 0);
+#else
+    /* the signals of the pane at the pointer: the coordinates are those of its widget; the pane may move while the
+       pointer is down (a collapse), so the origin of the press is kept for the whole drag */
+    g_pointer_origin_x = NSMinX(r.right.frame);
+    _cr_gtk_test_press([r.right _gtkWidget], x - g_pointer_origin_x, y, GDK_BUTTON_PRIMARY, 1, 0);
+#endif
+    pump();
+}
+
+static void pointer_move(DividerRig r, double x, double y) {
+#ifdef _WIN32
+    post_mouse(r, WM_MOUSEMOVE, MK_LBUTTON, x, y);
+#elif CR_GTK == 3
+    _cr_gtk_test_motion([r.split _gtkWidget], x, y, GDK_BUTTON1_MASK);
+#else
+    _cr_gtk_test_motion([r.right _gtkWidget], x - g_pointer_origin_x, y, GDK_BUTTON1_MASK);
+#endif
+    pump();
+}
+
+static void pointer_up(DividerRig r, double x, double y) {
+#ifdef _WIN32
+    post_mouse(r, WM_LBUTTONUP, 0, x, y);
+#elif CR_GTK == 3
+    _cr_gtk_test_release([r.split _gtkWidget], x, y, GDK_BUTTON_PRIMARY, 0);
+#else
+    _cr_gtk_test_release([r.right _gtkWidget], x - g_pointer_origin_x, y, GDK_BUTTON_PRIMARY, 0);
+#endif
+    pump();
+}
+
+/* Presses at x, drags by dx in steps and lets go */
+static void pointer_drag(DividerRig r, double x, double y, double dx) {
+    pointer_down(r, x, y);
+    for (int i = 1; i <= 4; i++) pointer_move(r, x + dx * i / 4.0, y);
+    pointer_up(r, x + dx, y);
+}
+
+static void test_divider_with_populated_panes_is_grabbed_across_its_whole_margin(void) {
+    DividerRig r = divider_rig();
+    ASSERT_DOUBLE_EQ(r.scroll.frame.size.width, 200.0, 1.0);
+    ASSERT_TRUE(r.table.numberOfRows == 300);
+    CGFloat edge = r.scroll.frame.size.width; /* the divider is the pixel after the sidebar */
+    /* the cursor rect of the divider and the area which takes its press are the one rect, as AppKit has it for a thin
+       divider: the divider and 2 points either side, so x = 198 to 202 here */
+    for (int off = -2; off <= 2; off++) {
+        [r.split setPosition:200 ofDividerAtIndex:0];
+        pump();
+        int downs = r.right.downs;
+        pointer_drag(r, edge + off, 120.0, 40.0);
+        if (fabs(r.scroll.frame.size.width - (edge + 40.0)) > 3.0) {
+            printf("  [divider] press at %+d from the divider: the sidebar is %.0f wide, expected %.0f\n", off,
+                   r.scroll.frame.size.width, edge + 40.0);
+        }
+        ASSERT_DOUBLE_EQ(r.scroll.frame.size.width, edge + 40.0, 3.0);
+        ASSERT_EQ(r.right.downs, downs);          /* the pane did not get the press */
+        ASSERT_EQ(r.table.selectedRow, -1);       /* the tree did not select a row, did not scroll */
+        ASSERT_DOUBLE_EQ(r.scroll.contentView.bounds.origin.y, 0.0, 0.5);
+    }
+    /* a pixel outside of it the panes keep their presses (a press in the rect of the scroll bar is its own) */
+    [r.split setPosition:200 ofDividerAtIndex:0];
+    pump();
+    int downs = r.right.downs;
+    pointer_drag(r, edge + 3.0, 120.0, 40.0);
+    ASSERT_EQ(r.right.downs, downs + 1);
+    ASSERT_DOUBLE_EQ(r.scroll.frame.size.width, edge, 1.0);
+    downs = r.right.downs;
+    pointer_drag(r, edge + 12.0, 120.0, 40.0);
+    ASSERT_EQ(r.right.downs, downs + 1);
+    ASSERT_DOUBLE_EQ(r.scroll.frame.size.width, edge, 1.0);
+    pointer_drag(r, edge - 12.0, 120.0, 40.0);
+    ASSERT_DOUBLE_EQ(r.scroll.frame.size.width, edge, 1.0);
+    [r.window close];
+}
+
+/* The same, and then over and over: dragging the divider with the press next to it leaves it grabbable */
+static void test_divider_with_populated_panes_can_be_dragged_again_and_again(void) {
+    DividerRig r = divider_rig();
+    CGFloat expected = 200.0;
+    for (int i = 0; i < 4; i++) {
+        /* from the sidebar's side, over its rows, then from the other side, over the pane which takes presses */
+        pointer_drag(r, r.scroll.frame.size.width - 2.0, 120.0, 30.0);
+        expected += 30.0;
+        ASSERT_DOUBLE_EQ(r.scroll.frame.size.width, expected, 3.0);
+        expected = r.scroll.frame.size.width;
+        pointer_drag(r, r.scroll.frame.size.width + 2.0, 120.0, -20.0);
+        expected -= 20.0;
+        ASSERT_DOUBLE_EQ(r.scroll.frame.size.width, expected, 3.0);
+        expected = r.scroll.frame.size.width;
+    }
+    ASSERT_EQ(r.right.downs, 0);
+    ASSERT_EQ(r.table.selectedRow, -1);
+    [r.window close];
+}
+
+/* The same panes under a split view controller with a sidebar item, the way the main window has them. The controller and
+   the item are kept here (a static, a test at a time). */
+static NSSplitViewController *g_rig_controller;
+static NSSplitViewItem *g_rig_sidebar;
+
+static DividerRig divider_rig_with_sidebar(void) {
+    [NSApplication sharedApplication];
+    DividerRig r;
+    r.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 500, 240)
+                                           styleMask:NSWindowStyleMaskTitled
+                                             backing:NSBackingStoreBuffered
+                                               defer:NO];
+    static ManyRows *ds;
+    ds = [ManyRows new];
+    r.scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 200, 240)];
+    r.scroll.hasVerticalScroller = YES;
+    r.table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 200, 240)];
+    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"a"];
+    column.width = 180;
+    [r.table addTableColumn:column];
+    r.table.dataSource = ds;
+    r.scroll.documentView = r.table;
+    r.right = [[TakesPresses alloc] initWithFrame:NSMakeRect(0, 0, 300, 240)];
+    NSViewController *leftVC = [[NSViewController alloc] init];
+    leftVC.view = r.scroll;
+    NSViewController *rightVC = [[NSViewController alloc] init];
+    rightVC.view = r.right;
+    g_rig_controller = [[NSSplitViewController alloc] init];
+    g_rig_sidebar = [NSSplitViewItem sidebarWithViewController:leftVC];
+    g_rig_sidebar.minimumThickness = 100.0;
+    [g_rig_controller addSplitViewItem:g_rig_sidebar];
+    [g_rig_controller addSplitViewItem:[NSSplitViewItem splitViewItemWithViewController:rightVC]];
+    r.split = g_rig_controller.splitView;
+    r.window.contentView = r.split;
+    [r.window makeKeyAndOrderFront:nil];
+    pump();
+    [r.split setPosition:200 ofDividerAtIndex:0];
+    pump();
+    return r;
+}
+
+/* N262: "after I collapsed and re-expanded the sidebar I can no longer resize it". Dragged far enough the sidebar
+   collapses (the pointer may go on, and bring it back); it comes back with the toolbar button too (the item's collapsed
+   property); the divider is grabbed in all its margin then, and the sidebar has the width it had. */
+static void test_divider_can_be_dragged_after_the_sidebar_collapsed_and_expanded(void) {
+    DividerRig r = divider_rig_with_sidebar();
+    ASSERT_DOUBLE_EQ(r.scroll.frame.size.width, 200.0, 1.0);
+    for (int round = 0; round < 3; round++) {
+        /* collapsed by the drag (the pointer goes on to the left edge) */
+        pointer_down(r, 200.0, 120.0);
+        for (int i = 1; i <= 8; i++) pointer_move(r, 200.0 - 25.0 * i, 120.0);
+        pointer_up(r, 0.0, 120.0);
+        ASSERT_TRUE(g_rig_sidebar.collapsed);
+        ASSERT_TRUE([r.split isSubviewCollapsed:r.scroll]);
+        /* and back (the button) */
+        g_rig_sidebar.collapsed = NO;
+        pump();
+        ASSERT_TRUE(![r.split isSubviewCollapsed:r.scroll]);
+        ASSERT_DOUBLE_EQ(r.scroll.frame.size.width, 200.0, 2.0);
+        /* the divider is where it was and is grabbed on either side of it, and moves both ways */
+        for (int off = -2; off <= 2; off += 2) {
+            CGFloat edge = r.scroll.frame.size.width;
+            pointer_drag(r, edge + off, 120.0, 30.0);
+            ASSERT_DOUBLE_EQ(r.scroll.frame.size.width, edge + 30.0, 3.0);
+            pointer_drag(r, r.scroll.frame.size.width + off, 120.0, -30.0);
+            ASSERT_DOUBLE_EQ(r.scroll.frame.size.width, edge, 3.0);
+        }
+        /* collapsed and brought back by the same drag: the pointer goes left past the edge and returns */
+        CGFloat edge = r.scroll.frame.size.width;
+        pointer_down(r, edge, 120.0);
+        for (int i = 1; i <= 8; i++) pointer_move(r, edge - 25.0 * i, 120.0);
+        ASSERT_TRUE(g_rig_sidebar.collapsed);
+        for (int i = 1; i <= 8; i++) pointer_move(r, 25.0 * i, 120.0);
+        pointer_up(r, 200.0, 120.0);
+        ASSERT_TRUE(!g_rig_sidebar.collapsed);
+        ASSERT_DOUBLE_EQ(r.scroll.frame.size.width, 200.0, 4.0);
+        pointer_drag(r, r.scroll.frame.size.width + 1.0, 120.0, 40.0);
+        ASSERT_DOUBLE_EQ(r.scroll.frame.size.width, 240.0, 4.0);
+        [r.split setPosition:200 ofDividerAtIndex:0];
+        pump();
+    }
+    ASSERT_EQ(r.right.downs, 0);
+    ASSERT_EQ(r.table.selectedRow, -1);
+    [r.window close];
+    g_rig_controller = nil;
+    g_rig_sidebar = nil;
+}
+
 /* --- Expanding and collapsing a whole subtree --- */
 
 /* A section "All" with two folders, each with two tracks (the arrays are the children of an item, the strings are leaves) */
@@ -999,6 +1269,9 @@ void run_table_keys_tests(void) {
     RUN_TEST(test_the_delegate_sets_the_formatter_of_a_cell_before_it_is_shown);
     RUN_TEST(test_option_click_expands_and_collapses_a_whole_subtree);
     RUN_TEST(test_divider_next_to_a_table_can_be_dragged);
+    RUN_TEST(test_divider_with_populated_panes_is_grabbed_across_its_whole_margin);
+    RUN_TEST(test_divider_with_populated_panes_can_be_dragged_again_and_again);
+    RUN_TEST(test_divider_can_be_dragged_after_the_sidebar_collapsed_and_expanded);
     RUN_TEST(test_click_selects_then_second_click_edits_then_outside_click_ends);
     RUN_TEST(test_modifier_clicks_select_rows_and_do_not_edit);
     RUN_TEST(test_press_on_a_field_selects_its_row_first_and_edits_in_the_selected_row);
