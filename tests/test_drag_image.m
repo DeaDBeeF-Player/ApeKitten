@@ -323,7 +323,64 @@ static void test_table_rows_have_pictures_with_their_text(void) {
     [window close];
 }
 
+/* A table of many rows which writes its rows as strings */
+@interface DIBigDS : NSObject <NSTableViewDataSource>
+@end
+@implementation DIBigDS
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tv { (void)tv; return 500; }
+- (id)tableView:(NSTableView *)tv objectValueForTableColumn:(NSTableColumn *)c row:(NSInteger)row {
+    (void)tv; (void)c;
+    return [NSString stringWithFormat:@"Row number %ld", (long)row];
+}
+- (id<NSPasteboardWriting>)tableView:(NSTableView *)tv pasteboardWriterForRow:(NSInteger)row {
+    (void)tv;
+    return [NSString stringWithFormat:@"row %ld", (long)row];
+}
+@end
+
+/* N284: all the rows selected and the table scrolled to the bottom: the rows above the visible ones have no picture
+   and must not use up the pictures which the rows on the screen get */
+static void test_scrolled_table_with_all_rows_selected_has_pictures(void) {
+    DIBigDS *ds = [DIBigDS new];
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    NSTableView *table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 280, 200)];
+    NSTableColumn *col = [[NSTableColumn alloc] initWithIdentifier:@"c"];
+    col.width = 260;
+    [table addTableColumn:col];
+    table.dataSource = ds;
+    table.allowsMultipleSelection = YES;
+    scroll.documentView = table;
+    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 320, 220)];
+    [root addSubview:scroll];
+    NSWindow *window = window_with(root);
+    [table scrollRowToVisible:499];
+    pump();
+    pump();
+
+    NSMutableIndexSet *rows = [NSMutableIndexSet indexSetWithIndexesInRange:NSMakeRange(0, 500)];
+    NSArray<NSDraggingItem *> *items = [table _dndItemsForRows:rows];
+    ASSERT_EQ(items.count, 500);
+    int pictured = 0;
+    for (NSDraggingItem *item in items) {
+        if ([item.draggingContents isKindOfClass:[NSImage class]]) pictured++;
+    }
+    ASSERT_TRUE(pictured > 0);
+    NSPoint origin = NSZeroPoint;
+    NSImage *together = _CRDragPicture(table, items, &origin);
+    ASSERT_TRUE(together != nil);
+    DIPixels p = pixels_of(together);
+    ASSERT_TRUE(p.pixels != NULL);
+    int inked = 0;
+    for (int i = 0; i < p.width * p.height; i++) {
+        if (alpha_of(p.pixels[i]) > 0) inked++;
+    }
+    ASSERT_TRUE(inked > 100);
+    free(p.pixels);
+    [window close];
+}
+
 void run_drag_image_tests(void) {
+    RUN_TEST(test_scrolled_table_with_all_rows_selected_has_pictures);
     RUN_TEST(test_drag_picture_of_one_item);
     RUN_TEST(test_drag_picture_of_two_items_has_a_count);
     RUN_TEST(test_drag_picture_is_capped);
