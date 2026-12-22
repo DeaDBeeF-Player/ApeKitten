@@ -341,12 +341,18 @@ static void test_window_with_a_chosen_place_is_not_moved(void) {
     pump();
     NSWindow *other = new_window(200, 100);
     [other center];
-    NSPoint chosen = [other convertPointToScreen:NSZeroPoint];
     [other makeKeyAndOrderFront:nil];
     pump();
-    NSPoint shown = [other convertPointToScreen:NSZeroPoint];
-    ASSERT_DOUBLE_EQ(shown.x, chosen.x, 1.0);
-    ASSERT_DOUBLE_EQ(shown.y, chosen.y, 1.0);
+    /* -center puts it above the middle of the screen (a third of the free room above it); over the main window it
+       would have the same middle as that (which is -center'ed too, but is higher) */
+    NSPoint m = content_middle(main, main.frame.size.width, main.frame.size.height);
+    NSPoint o = content_middle(other, other.frame.size.width, other.frame.size.height);
+    ASSERT_DOUBLE_EQ(o.x, m.x, 12.0);
+    ASSERT_TRUE(fabs(o.y - m.y) > 10.0);
+    NSRect screen = NSScreen.mainScreen.frame;
+    CGFloat room = screen.size.height - other.frame.size.height;
+    NSRect r = [other convertRectToScreen:NSMakeRect(0, 0, other.frame.size.width, other.frame.size.height)];
+    ASSERT_DOUBLE_EQ(NSMaxY(screen) - NSMaxY(r), room / 3.0, 45.0); /* (a title bar may be above the content) */
     [other close];
     [main close];
     pump();

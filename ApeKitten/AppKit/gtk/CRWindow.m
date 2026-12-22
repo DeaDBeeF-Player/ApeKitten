@@ -33,6 +33,12 @@ extern void _CRApplyThemeClass(GtkWidget *window);
     BOOL ownsSheetGroup;  /* this window made the GTK window group which keeps its sheet's modality to itself */
     BOOL placed;          /* -center chose a position which the window, not shown yet, takes when it is */
     int placedX, placedY, placedHeight; /* of its top left, Y down */
+    /* A centred window is centred again by the size it really gets when it is shown (its content may need more or
+       less than was known before): 1 over a point, 2 on the monitor's area */
+    int centreMode;
+    double centreX, centreY; /* mode 1: the point (Y down) */
+    GdkRectangle centreArea; /* the area it stays in */
+    int centreWidth, centreHeight; /* the size the position was worked out for */
 }
 @end
 
@@ -255,6 +261,52 @@ static void _cr_window_place(_CRGtkWindow *s, int x, int y, int height) {
     s->placedX = x;
     s->placedY = y;
     s->placedHeight = height;
+    s->centreMode = 0;
+}
+
+/* The top left of a window of this size which is centred as the window asked (centreMode) */
+static void _cr_window_centred_position(_CRGtkWindow *s, int width, int height, int *x, int *y) {
+    GdkRectangle area = s->centreArea;
+    if (s->centreMode == 1) {
+        *x = (int)(s->centreX - width / 2.0);
+        *y = (int)(s->centreY - height / 2.0);
+        if (*x + width > area.x + area.width) *x = area.x + area.width - width;
+        if (*y + height > area.y + area.height) *y = area.y + area.height - height;
+        if (*x < area.x) *x = area.x;
+        if (*y < area.y) *y = area.y;
+    } else {
+        *x = area.x + (area.width - width) / 2;
+        *y = area.y + (area.height > height ? (area.height - height) / 3 : 0);
+    }
+}
+
+static void _cr_window_release_cb(gpointer data) {
+    if (data) (void)(__bridge_transfer id)data;
+}
+
+/* The window has been shown and laid out: if it got another size than the position was worked out for, it is
+   centred again (once) */
+static gboolean _cr_window_recentre_idle(gpointer data) {
+    NSWindow *win = (__bridge NSWindow *)data;
+    _CRGtkWindow *s = _cr_state(win);
+    if (!s || !s->window || !s->centreMode) return G_SOURCE_REMOVE;
+    GtkWidget *window = s->window;
+    int mode = s->centreMode;
+    s->centreMode = 0;
+    int width = _cr_gtk_width(window), height = _cr_gtk_height(window);
+    if (mode == 0 || width <= 1 || height <= 1 || (width == s->centreWidth && height == s->centreHeight)) {
+        return G_SOURCE_REMOVE;
+    }
+    s->centreMode = mode;
+    int x, y;
+    _cr_window_centred_position(s, width, height, &x, &y);
+    s->centreMode = 0;
+#if CR_GTK == 3
+    gtk_window_move(GTK_WINDOW(window), x, y);
+#else
+    _cr_x11_move(window, x, y);
+#endif
+    return G_SOURCE_REMOVE;
 }
 
 void _crb_window_center(CRWindowPeer peer, int width, int height) {
@@ -275,9 +327,14 @@ void _crb_window_center(CRWindowPeer peer, int width, int height) {
     _CRX11Window x11;
     if (!_cr_x11_window(window, &x11)) return;
 #endif
-    int x = area.x + (area.width - width) / 2;
-    int y = area.y + (area.height > height ? (area.height - height) / 3 : 0);
+    s->centreArea = area;
+    s->centreMode = 2;
+    int x, y;
+    _cr_window_centred_position(s, width, height, &x, &y);
     _cr_window_place(s, x, y, height);
+    s->centreMode = 2;
+    s->centreWidth = width;
+    s->centreHeight = height;
 }
 
 /* Whether the program can place its windows here (not on Wayland) */
@@ -358,13 +415,16 @@ void _crb_window_center_over(CRWindowPeer peer, CRWindowPeer other, int width, i
                                                             gtk_widget_get_window(o->window));
     if (monitor) gdk_monitor_get_workarea(monitor, &area);
 #endif
-    int x = (int)ox + (ow - width) / 2;
-    int y = (int)oy + (oh - height) / 2;
-    if (x + width > area.x + area.width) x = area.x + area.width - width;
-    if (y + height > area.y + area.height) y = area.y + area.height - height;
-    if (x < area.x) x = area.x;
-    if (y < area.y) y = area.y;
+    s->centreArea = area;
+    s->centreMode = 1;
+    s->centreX = ox + ow / 2.0;
+    s->centreY = oy + oh / 2.0;
+    int x, y;
+    _cr_window_centred_position(s, width, height, &x, &y);
     _cr_window_place(s, x, y, height);
+    s->centreMode = 1;
+    s->centreWidth = width;
+    s->centreHeight = height;
 }
 
 #if CR_GTK == 4
@@ -558,6 +618,10 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
 #if CR_GTK == 4
         _cr_x11_move(placed->window, placed->placedX, placed->placedY);
 #endif
+        if (placed->centreMode) {
+            g_idle_add_full(G_PRIORITY_LOW, _cr_window_recentre_idle, (__bridge_retained void *)win,
+                            _cr_window_release_cb);
+        }
     }
     _CRWindowDidShow(win);
 }
