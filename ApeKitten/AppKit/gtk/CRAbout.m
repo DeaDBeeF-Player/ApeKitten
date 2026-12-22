@@ -83,8 +83,11 @@ void _crb_app_show_about_panel(NSDictionary *options) {
     gtk_widget_set_margin_start(header, 16);
     gtk_widget_set_margin_end(header, 16);
     gtk_widget_set_halign(header, GTK_ALIGN_CENTER);
-    if (g_get_prgname()) {
-        GtkWidget *icon = _cr_gtk_image_new_icon(g_get_prgname(), 64);
+    id iconImage = options[@"ApplicationIcon"];
+    GtkWidget *icon = [iconImage isKindOfClass:[NSImage class]] ? _cr_image_widget_for_nsimage(iconImage, 64) : NULL;
+    if (!icon && g_get_prgname()) icon = _cr_gtk_image_new_icon(g_get_prgname(), 64);
+    if (icon) {
+        gtk_widget_set_name(icon, "cr-about-icon");
         gtk_widget_set_margin_bottom(icon, 6);
         _cr_gtk_box_append(header, icon);
     }

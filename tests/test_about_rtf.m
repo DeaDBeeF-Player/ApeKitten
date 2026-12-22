@@ -458,11 +458,60 @@ static void test_the_gtk_about_panel_tags_the_runs_of_the_fonts(void) {
     _cr_gtk_window_destroy(window);
     pump();
 }
+
+/* The widget itself or the first one below it with this name */
+static GtkWidget *find_named(GtkWidget *w, const char *name) {
+    if (!w) return NULL;
+    if (strcmp(gtk_widget_get_name(w), name) == 0) return w;
+    for (GtkWidget *c = _cr_gtk_first_child(w); c; c = _cr_gtk_next_sibling(c)) {
+        GtkWidget *found = find_named(c, name);
+        if (found) return found;
+    }
+    return NULL;
+}
+
+/* Shows the About panel with these options; the storage type of its icon (-1: no icon), the panel closed again */
+static int about_icon_storage(NSDictionary *options) {
+    [[NSApplication sharedApplication] orderFrontStandardAboutPanelWithOptions:options];
+    pump();
+    GtkWidget *icon = NULL, *window = NULL;
+    GList *tops = _cr_gtk_toplevels();
+    for (GList *l = tops; l && !icon; l = l->next) {
+        icon = find_named(GTK_WIDGET(l->data), "cr-about-icon");
+        if (icon) window = GTK_WIDGET(l->data);
+    }
+    _cr_gtk_toplevels_free(tops);
+    int storage = icon && GTK_IS_IMAGE(icon) ? (int)gtk_image_get_storage_type(GTK_IMAGE(icon)) : -1;
+    if (window) _cr_gtk_window_destroy(window);
+    pump();
+    return storage;
+}
+
+/* As in AppKit, the icon of the About panel is the "ApplicationIcon" option, else the application's icon image, else
+   the icon of the program (by its name) */
+static void test_the_gtk_about_panel_shows_the_application_icon(void) {
+    NSImage *red = [NSImage imageWithSize:NSMakeSize(16, 16) flipped:NO drawingHandler:^BOOL(NSRect r) {
+        [[NSColor redColor] setFill];
+        NSRectFill(r);
+        return YES;
+    }];
+    NSImage *before = NSApp.applicationIconImage;
+    int fromOption = about_icon_storage(@{ @"ApplicationName" : @"Icon Test", @"ApplicationIcon" : red });
+    NSApp.applicationIconImage = red;
+    int fromApplication = about_icon_storage(@{ @"ApplicationName" : @"Icon Test" });
+    NSApp.applicationIconImage = before;
+    ASSERT_TRUE(fromOption != -1 && fromOption != GTK_IMAGE_ICON_NAME && fromOption != GTK_IMAGE_EMPTY);
+    ASSERT_EQ(fromApplication, fromOption);
+    if (!before && g_get_prgname()) {
+        ASSERT_EQ(about_icon_storage(@{ @"ApplicationName" : @"Icon Test" }), GTK_IMAGE_ICON_NAME);
+    }
+}
 #endif
 
 void run_about_rtf_tests(void) {
 #ifndef _WIN32
     RUN_TEST(test_the_gtk_about_panel_tags_the_runs_of_the_fonts);
+    RUN_TEST(test_the_gtk_about_panel_shows_the_application_icon);
 #endif
     RUN_TEST(test_the_credits_of_the_options);
     RUN_TEST(test_credits_rtf_of_the_bundle_comes_before_the_sections);

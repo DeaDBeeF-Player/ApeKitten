@@ -231,7 +231,14 @@ static NSAppearance *g_appAppearance = nil;
     [self orderFrontStandardAboutPanelWithOptions:@{}];
 }
 
+/* As in AppKit, the icon is the "ApplicationIcon" option, otherwise applicationIconImage (the backend shows the icon
+   of the program when neither is there) */
 - (void)orderFrontStandardAboutPanelWithOptions:(NSDictionary *)options {
+    if (!options[@"ApplicationIcon"] && g_iconImage) {
+        NSMutableDictionary *withIcon = options ? [options mutableCopy] : [NSMutableDictionary dictionary];
+        withIcon[@"ApplicationIcon"] = g_iconImage;
+        options = withIcon;
+    }
     _crb_app_show_about_panel(options);
 }
 

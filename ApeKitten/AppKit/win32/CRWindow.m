@@ -509,7 +509,7 @@ CRViewPeer _crb_window_retain_root_peer(CRWindowPeer peer) {
 /* --- Icon --- */
 
 /* An icon of the pixels of the image (ARGB, premultiplied), scaled to cx x cy; NULL if that fails */
-static HICON _cr_icon_of_image(CGImageRef image, int cx, int cy) {
+HICON _cr_win32_icon_of_image(CGImageRef image, int cx, int cy) {
     unsigned char *pixels;
     size_t stride;
     size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
@@ -554,8 +554,8 @@ void _crb_window_set_icon(CRWindowPeer peer, CGImageRef image) {
     UINT dpi = GetDpiForWindow(w->hwnd);
     if (!dpi) dpi = 96;
     int big = GetSystemMetricsForDpi(SM_CXICON, dpi), small = GetSystemMetricsForDpi(SM_CXSMICON, dpi);
-    HICON newBig = image ? _cr_icon_of_image(image, big, big) : _cr_icon_of_program(big, big);
-    HICON newSmall = image ? _cr_icon_of_image(image, small, small) : _cr_icon_of_program(small, small);
+    HICON newBig = image ? _cr_win32_icon_of_image(image, big, big) : _cr_icon_of_program(big, big);
+    HICON newSmall = image ? _cr_win32_icon_of_image(image, small, small) : _cr_icon_of_program(small, small);
     /* (the window no longer uses the old ones when WM_SETICON has returned) */
     SendMessageW(w->hwnd, WM_SETICON, ICON_BIG, (LPARAM)newBig);
     SendMessageW(w->hwnd, WM_SETICON, ICON_SMALL, (LPARAM)newSmall);

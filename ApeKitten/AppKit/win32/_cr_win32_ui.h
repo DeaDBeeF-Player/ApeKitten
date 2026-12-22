@@ -182,6 +182,8 @@ HWND _cr_win32_window_hwnd(NSWindow *window);
 _CRWin32Window *_cr_win32_window_peer(NSWindow *window);
 double _cr_win32_window_scale(_CRWin32Window *w);
 void _cr_win32_window_schedule_layout(_CRWin32Window *w);
+/* An icon of the pixels of the image, scaled to cx x cy (to be destroyed); NULL if that fails */
+HICON _cr_win32_icon_of_image(CGImageRef image, int cx, int cy);
 /* Lays the views out now, if that was asked for */
 void _cr_win32_window_layout_if_needed(_CRWin32Window *w);
 /* Lays out and paints the whole window into its back buffer, which is returned (not retained); NULL without a size */

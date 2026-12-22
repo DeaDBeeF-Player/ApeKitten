@@ -110,6 +110,36 @@ static void test_about_panel_shows_the_options(void) {
     ASSERT_TRUE(!IsWindow(panel));
 }
 
+/* Shows the panel with these options: is its icon shown (and has it one)? The panel closed again. */
+static BOOL shows_icon(NSDictionary *options) {
+    show(options);
+    HWND panel = find_panel(NULL);
+    HWND icon = panel ? GetDlgItem(panel, CRAboutIconID) : NULL;
+    BOOL shown = icon && IsWindowVisible(icon) && SendMessageW(icon, STM_GETICON, 0, 0) != 0;
+    close_panel();
+    _CRPlatformPumpMainLoop(50);
+    return shown;
+}
+
+/* As in AppKit, the icon of the panel is the "ApplicationIcon" option, else the application's icon image (the test
+   program's file has none of its own) */
+static void test_about_panel_shows_the_application_icon(void) {
+    NSImage *red = [NSImage imageWithSize:NSMakeSize(16, 16) flipped:NO drawingHandler:^BOOL(NSRect r) {
+        [[NSColor redColor] setFill];
+        NSRectFill(r);
+        return YES;
+    }];
+    NSImage *before = NSApp.applicationIconImage;
+    BOOL fromOption = shows_icon(@{ @"ApplicationName" : @"Icon", @"ApplicationIcon" : red });
+    NSApp.applicationIconImage = red;
+    BOOL fromApplication = shows_icon(@{ @"ApplicationName" : @"Icon" });
+    NSApp.applicationIconImage = before;
+    BOOL withoutIcon = shows_icon(@{ @"ApplicationName" : @"Icon" });
+    ASSERT_TRUE(fromOption);
+    ASSERT_TRUE(fromApplication);
+    if (!before) ASSERT_TRUE(!withoutIcon);
+}
+
 static void test_about_panel_without_options(void) {
     [[NSApplication sharedApplication] orderFrontStandardAboutPanel:nil];
     _CRPlatformPumpMainLoop(100);
@@ -213,6 +243,7 @@ static void test_about_panel_goes_with_its_owner(void) {
 void run_win32_about_tests(void) {
     RUN_TEST(test_about_panel_shows_the_options);
     RUN_TEST(test_about_panel_without_options);
+    RUN_TEST(test_about_panel_shows_the_application_icon);
     RUN_TEST(test_about_panel_shows_credits_rtf);
     RUN_TEST(test_about_panel_goes_with_its_owner);
 }

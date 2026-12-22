@@ -38,6 +38,7 @@ static struct {
     HICON image;
 } g_about;
 static NSAttributedString *g_credits;
+static NSImage *g_icon; /* the "ApplicationIcon" option; nil: the icon of the program's file */
 
 static COLORREF _cr_about_color(CRThemeRGB c) {
     return RGB((int)(c.r * 255 + 0.5), (int)(c.g * 255 + 0.5), (int)(c.b * 255 + 0.5));
@@ -139,14 +140,19 @@ static void _cr_about_layout(void) {
 
     int width = PX(CRAboutWidth), margin = PX(16), inner = width - 2 * margin, y = margin;
 
-    /* the icon of the program's file, if it has one */
+    /* the icon of the options, else that of the program's file, if it has one */
     if (g_about.image) DestroyIcon(g_about.image);
     g_about.image = NULL;
-    WCHAR program[MAX_PATH];
-    GetModuleFileNameW(NULL, program, MAX_PATH);
-    HICON image = NULL;
-    if (PrivateExtractIconsW(program, 0, PX(CRAboutIconSize), PX(CRAboutIconSize), &image, NULL, 1, 0) == 1) {
-        g_about.image = image;
+    CGImageRef picture = g_icon ? [g_icon CGImageForProposedRect:NULL context:nil hints:nil] : NULL;
+    if (picture) {
+        g_about.image = _cr_win32_icon_of_image(picture, PX(CRAboutIconSize), PX(CRAboutIconSize));
+    } else {
+        WCHAR program[MAX_PATH];
+        GetModuleFileNameW(NULL, program, MAX_PATH);
+        HICON image = NULL;
+        if (PrivateExtractIconsW(program, 0, PX(CRAboutIconSize), PX(CRAboutIconSize), &image, NULL, 1, 0) == 1) {
+            g_about.image = image;
+        }
     }
     ShowWindow(g_about.icon, g_about.image ? SW_SHOWNA : SW_HIDE);
     if (g_about.image) {
@@ -249,6 +255,7 @@ static LRESULT CALLBACK _cr_about_proc(HWND hwnd, UINT message, WPARAM wparam, L
             if (g_about.image) DestroyIcon(g_about.image);
             memset(&g_about, 0, sizeof(g_about));
             g_credits = nil;
+            g_icon = nil;
             return 0;
         default:
             break;
@@ -313,6 +320,8 @@ void _crb_app_show_about_panel(NSDictionary *options) {
     DwmSetWindowAttribute(g_about.window, CR_ABOUT_DARK_MODE, &dark, sizeof(dark));
     g_about.background = CreateSolidBrush(_cr_about_color(_crb_theme()->windowBackground));
 
+    id icon = options[@"ApplicationIcon"];
+    g_icon = [icon isKindOfClass:[NSImage class]] ? icon : nil;
     g_about.icon = _cr_about_child(L"STATIC", nil, SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, CRAboutIconID);
     DWORD label = SS_CENTER | SS_NOPREFIX;
     NSString *name = options[@"ApplicationName"] ?: _cr_about_program_name();
