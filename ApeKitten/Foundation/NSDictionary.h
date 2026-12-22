@@ -25,6 +25,10 @@ NS_ASSUME_NONNULL_BEGIN
                               forKeys:(const KeyType _Nonnull * _Nullable)keys
                                 count:(NSUInteger)cnt;
 + (instancetype)dictionaryWithDictionary:(NSDictionary<KeyType, ObjectType> *)dict;
+/* The pairs value, key up to the first nil value (the list ends with nil, as Apple's); a pair with a nil key ends the
+   list too (Apple's raises) */
++ (instancetype)dictionaryWithObjectsAndKeys:(id)firstObject, ... NS_REQUIRES_NIL_TERMINATION;
+- (instancetype)initWithObjectsAndKeys:(id)firstObject, ... NS_REQUIRES_NIL_TERMINATION;
 
 - (nullable ObjectType)objectForKey:(KeyType)aKey;
 - (nullable ObjectType)objectForKeyedSubscript:(KeyType)key;

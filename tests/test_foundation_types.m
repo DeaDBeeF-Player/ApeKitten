@@ -1241,6 +1241,33 @@ static void test_set_description_quotes(void) {
     ASSERT_DESC([NSSet setWithObject:(@[ @1, @2 ])], "{(\n        (\n        1,\n        2\n    )\n)}");
 }
 
+/* --- Variadic constructors --- */
+
+static void test_dictionary_objects_and_keys(void) {
+    NSMutableDictionary *m = [NSMutableDictionary dictionaryWithObjectsAndKeys:@1, @"a", @2, @"b", nil];
+    ASSERT_TRUE([m isKindOfClass:[NSMutableDictionary class]]);
+    m[@"c"] = @3;
+    ASSERT_EQ(m.count, 3);
+    ASSERT_TRUE([m[@"a"] isEqual:@1]);
+    ASSERT_TRUE([m[@"b"] isEqual:@2]);
+    NSDictionary *d = [NSDictionary dictionaryWithObjectsAndKeys:@"x", @"k", nil];
+    ASSERT_EQ(d.count, 1);
+    ASSERT_TRUE([d[@"k"] isEqual:@"x"]);
+    ASSERT_TRUE([[NSDictionary dictionaryWithObjectsAndKeys:@1, @"a", nil, @"b", nil] count] == 1); /* ends at the first nil value */
+    NSDictionary *i = [[NSDictionary alloc] initWithObjectsAndKeys:@1, @"a", @2, @"b", nil];
+    ASSERT_EQ(i.count, 2);
+    ASSERT_TRUE([i[@"b"] isEqual:@2]);
+    NSMutableDictionary *mi = [[NSMutableDictionary alloc] initWithObjectsAndKeys:@1, @"a", nil];
+    [mi setObject:@2 forKey:@"b"];
+    ASSERT_EQ(mi.count, 2);
+    ASSERT_DESC(([NSMutableDictionary dictionaryWithObjectsAndKeys:@1, @"a", @2, @"b", nil]), "{\n    a = 1;\n    b = 2;\n}");
+
+    NSMutableArray *a = [NSMutableArray arrayWithObjects:@1, @2, nil];
+    ASSERT_TRUE([a isKindOfClass:[NSMutableArray class]]);
+    [a addObject:@3];
+    ASSERT_DESC(a, "(\n    1,\n    2,\n    3\n)");
+}
+
 /* --- NSString compare: and isEqualToString: with nil and with other objects --- */
 
 static NSString *no_string(void) {
@@ -1270,6 +1297,7 @@ void run_foundation_types_tests(void) {
     RUN_TEST(test_array_description);
     RUN_TEST(test_dictionary_description);
     RUN_TEST(test_set_description_quotes);
+    RUN_TEST(test_dictionary_objects_and_keys);
     RUN_TEST(test_string_compare_with_nil_and_non_strings);
     RUN_TEST(test_number_compare);
     RUN_TEST(test_number_equality);

@@ -889,6 +889,35 @@ static NSString *_cr_quoted_if_needed(NSString *string) {
     return d;
 }
 
+/* The pairs value, key of the list up to the first nil value or key */
+- (void)_cr_putObjectsAndKeys:(id)firstObject list:(va_list)args {
+    for (id object = firstObject; object; object = va_arg(args, id)) {
+        id key = va_arg(args, id);
+        if (!key) break; /* (Apple's raises: the key of the pair is nil) */
+        [self _putObject:object forKey:key];
+    }
+}
+
++ (instancetype)dictionaryWithObjectsAndKeys:(id)firstObject, ... {
+    NSDictionary *d = [[self alloc] init];
+    va_list args;
+    va_start(args, firstObject);
+    [d _cr_putObjectsAndKeys:firstObject list:args];
+    va_end(args);
+    return d;
+}
+
+- (instancetype)initWithObjectsAndKeys:(id)firstObject, ... {
+    self = [self init];
+    if (self) {
+        va_list args;
+        va_start(args, firstObject);
+        [self _cr_putObjectsAndKeys:firstObject list:args];
+        va_end(args);
+    }
+    return self;
+}
+
 + (instancetype)dictionaryWithDictionary:(NSDictionary *)dict {
     NSDictionary *d = [[self alloc] init];
     if (!dict) return d;
