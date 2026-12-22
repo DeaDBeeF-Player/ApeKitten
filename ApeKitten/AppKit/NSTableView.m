@@ -935,8 +935,11 @@ static void _cr_tell_background_style(NSView *view, NSBackgroundStyle style) {
     if (!self.allowsMultipleSelection) return;
     NSInteger count = [self _modelRowCount];
     if (count > 0) {
-        [self selectRowIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, (NSUInteger)count)]
-          byExtendingSelection:NO];
+        /* like the user's selection, Select All goes through the delegate: the rows it refuses (shouldSelect...,
+           selectionIndexesForProposedSelection:) and the group rows stay unselected; -selectRowIndexes: does not
+           filter (as on AppKit) */
+        NSIndexSet *proposed = [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, (NSUInteger)count)];
+        [self _applySelectionRows:[self _delegateSelectionForProposed:proposed] extend:NO];
     }
 }
 

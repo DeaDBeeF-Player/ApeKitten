@@ -452,6 +452,19 @@ static void test_outline_group_rows(void) {
     ASSERT_EQ(outline.selectedRow, -1);
     [outline mouseDown:click_event(outline, row_point(outline, 2, 100), 0, 1)];
     ASSERT_EQ(outline.selectedRow, 2);
+    /* Select All skips the group row (N275: the root "All Music" of the media library) */
+    [outline selectAll:nil];
+    ASSERT_EQ((NSInteger)outline.selectedRowIndexes.count, 4);
+    ASSERT_TRUE(![outline isRowSelected:0]);
+    ASSERT_TRUE([outline isRowSelected:1] && [outline isRowSelected:4]);
+    /* a range from a row up to the group row does not take the group row either */
+    [outline mouseDown:click_event(outline, row_point(outline, 3, 100), 0, 1)];
+    [outline mouseDown:click_event(outline, row_point(outline, 0, 100), NSEventModifierFlagShift, 1)];
+    ASSERT_TRUE(![outline isRowSelected:0]);
+    ASSERT_EQ((NSInteger)outline.selectedRowIndexes.count, 3);
+    /* -selectRowIndexes: is the program's own choice and is not filtered (as AppKit) */
+    [outline selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+    ASSERT_TRUE([outline isRowSelected:0]);
     [window close];
 }
 
@@ -715,6 +728,7 @@ static void test_outline_group_rows_and_scrolled_rows_are_drawn(void) {
 @interface CRAlbumTree : NSObject <NSOutlineViewDataSource, NSOutlineViewDelegate>
 @property (nonatomic) CRAlbumItem *root;
 @property (nonatomic) NSImage *image;
+@property (nonatomic) CRAlbumItem *refused; /* the one item -shouldSelectItem: refuses */
 /* the cell views are taken from the queue of the outline view and given a title and an image, as programs do */
 @property (nonatomic) BOOL reuse;
 @end
@@ -724,7 +738,7 @@ static void test_outline_group_rows_and_scrolled_rows_are_drawn(void) {
 - (id)outlineView:(NSOutlineView *)o child:(NSInteger)n ofItem:(CRAlbumItem *)i { return i ? i.kids[(NSUInteger)n] : self.root; }
 - (BOOL)outlineView:(NSOutlineView *)o isItemExpandable:(CRAlbumItem *)i { return i.kids.count > 0; }
 - (BOOL)outlineView:(NSOutlineView *)o isGroupItem:(CRAlbumItem *)i { return i.group; }
-- (BOOL)outlineView:(NSOutlineView *)o shouldSelectItem:(CRAlbumItem *)i { return !i.group; }
+- (BOOL)outlineView:(NSOutlineView *)o shouldSelectItem:(CRAlbumItem *)i { return !i.group && i != self.refused; }
 - (NSView *)outlineView:(NSOutlineView *)o viewForTableColumn:(NSTableColumn *)column item:(CRAlbumItem *)item {
     NSTableCellView *view;
     if (self.reuse) {
@@ -828,6 +842,31 @@ static NSOutlineView *make_album_outline(CRAlbumTree *tree, NSWindow *__strong *
     *windowOut = window;
     *scrollOut = scroll;
     return outline;
+}
+
+/* Select All asks the delegate which rows may be selected (shouldSelectItem:), as AppKit does (N275, probed on macOS:
+   the refused rows and the group row stay unselected); -selectRowIndexes: does not filter */
+static void test_outline_select_all_asks_the_delegate(void) {
+    CRAlbumTree *tree = [[CRAlbumTree alloc] init];
+    NSWindow *window;
+    NSScrollView *scroll;
+    NSOutlineView *outline = make_album_outline(tree, &window, &scroll);
+    CRAlbumItem *second = album_item(@"Second", NO, NO);
+    [tree.root.kids addObject:second];
+    [outline reloadData];
+    [outline expandItem:tree.root expandChildren:YES];
+    ASSERT_EQ(outline.numberOfRows, 4); /* All Music, folder, track, Second */
+    [outline selectAll:nil];
+    ASSERT_EQ((NSInteger)outline.selectedRowIndexes.count, 3);
+    ASSERT_TRUE(![outline isRowSelected:0]);
+    tree.refused = second;
+    [outline selectAll:nil];
+    ASSERT_EQ((NSInteger)outline.selectedRowIndexes.count, 2);
+    ASSERT_TRUE(![outline isRowSelected:0] && ![outline isRowSelected:3]);
+    [outline selectRowIndexes:[NSIndexSet indexSetWithIndex:3] byExtendingSelection:NO];
+    ASSERT_TRUE([outline isRowSelected:3]);
+    tree.refused = nil;
+    [window close];
 }
 
 /* The numbers below are those of AppKit on macOS (a program with the same outline and cell views, measured with
@@ -1087,6 +1126,7 @@ void run_outline_view_tests(void) {
     RUN_TEST(test_outline_mouse_selection);
     RUN_TEST(test_outline_keys);
     RUN_TEST(test_outline_group_rows);
+    RUN_TEST(test_outline_select_all_asks_the_delegate);
     RUN_TEST(test_outline_reload_item_asks_again);
     RUN_TEST(test_outline_search_and_clear_cost_follows_the_items);
 #ifndef __APPLE__
