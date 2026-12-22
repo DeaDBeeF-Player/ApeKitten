@@ -453,6 +453,45 @@ static void test_table_selection_is_grey_without_focus(void) {
     [f.window close];
 }
 
+#ifndef _WIN32
+static int g_gtk_criticals;
+static void count_gtk_critical_cb(const gchar *domain, GLogLevelFlags level, const gchar *message, gpointer data) {
+    (void)domain; (void)level; (void)data;
+    fprintf(stderr, "Gtk critical: %s\n", message);
+    g_gtk_criticals++;
+}
+#endif
+
+/* The content view of the window is moved into a new view first, and that view becomes the content view afterwards:
+   the window does not take the table out of the new view again (GTK logged a gtk_box_remove critical), and the table is
+   shown in it */
+static void test_content_view_moved_into_the_new_content_view(void) {
+#ifndef _WIN32
+    g_gtk_criticals = 0;
+    guint handler = g_log_set_handler("Gtk", G_LOG_LEVEL_CRITICAL, count_gtk_critical_cb, NULL);
+#endif
+    render_prepare_colours();
+    HeaderFixture f = make_fixture(NO, 700, 1, (CGFloat[]){ 200 });
+    NSTableView *tv = f.table;
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 700, 240)];
+    tv.frame = NSMakeRect(0, 0, 700, 200);
+    [content addSubview:tv]; /* (still the content view of the window here) */
+    f.window.contentView = content;
+    pump_idle(60); /* (the first paint of the new content view: no state to wait for) */
+#ifndef _WIN32
+    g_log_remove_handler("Gtk", handler);
+    ASSERT_EQ(g_gtk_criticals, 0);
+#endif
+    ASSERT_TRUE(f.window.contentView == content);
+    ASSERT_TRUE(tv.superview == content);
+    render_make_key(f.window);
+    [tv selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+    [f.window makeFirstResponder:tv];
+    WAIT_FOR(chroma(selected_row_pixel(tv)) > 60);
+    ASSERT_TRUE(chroma(selected_row_pixel(tv)) > 60); /* drawn in the window: the selected row has the accent colour */
+    [f.window close];
+}
+
 /* --- text which does not fit --- */
 
 /* A cell text longer than its column ends with an ellipsis (three dots on the baseline) before the edge of the cell,
@@ -649,5 +688,6 @@ void run_table_header_tests(void) {
     RUN_TEST(test_table_header_of_an_outline_view_has_lines);
     RUN_TEST(test_header_click_reaches_the_delegate_and_a_drag_resizes);
     RUN_TEST(test_table_selection_is_grey_without_focus);
+    RUN_TEST(test_content_view_moved_into_the_new_content_view);
     RUN_TEST(test_long_cell_text_is_cut_with_an_ellipsis);
 }

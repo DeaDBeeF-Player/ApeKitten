@@ -986,6 +986,15 @@ static void _cr_remove_menu(_CRGtkWindow *s) {
     }
 }
 
+/* The content is taken out of the window only where it still is: a program can have moved the content view into
+   another view before it sets the new one (as the Windows backend, which checks the same) */
+static void _cr_remove_content(_CRGtkWindow *s) {
+    if (s->contentWidget) {
+        if (gtk_widget_get_parent(s->contentWidget) == s->rootBox) _cr_gtk_box_remove(s->rootBox, s->contentWidget);
+        s->contentWidget = NULL;
+    }
+}
+
 void _crb_window_set_menu(CRWindowPeer peer, NSMenu *menu) {
     _CRGtkWindow *s = _cr_peer(peer);
     if (!s->rootBox) return;
@@ -1005,10 +1014,7 @@ void _crb_window_set_chrome(CRWindowPeer peer, NSMenu *menu, NSToolbar *toolbar,
         _cr_gtk_box_remove(s->rootBox, s->toolbarWidget);
         s->toolbarWidget = NULL;
     }
-    if (s->contentWidget) {
-        _cr_gtk_box_remove(s->rootBox, s->contentWidget);
-        s->contentWidget = NULL;
-    }
+    _cr_remove_content(s);
 
     if (menu) {
         s->menuBarWidget = _CRMenuCreateMenuBarWidget(menu, s->window);
@@ -1040,10 +1046,7 @@ void _crb_window_set_content(CRWindowPeer peer, CRViewPeer content) {
     _CRGtkWindow *s = _cr_peer(peer);
     if (!s->rootBox) return;
     if (s->contentWidget == (GtkWidget *)content) return;
-    if (s->contentWidget) {
-        _cr_gtk_box_remove(s->rootBox, s->contentWidget);
-        s->contentWidget = NULL;
-    }
+    _cr_remove_content(s);
     s->contentWidget = (GtkWidget *)content;
     if (s->contentWidget) {
         gtk_widget_set_hexpand(s->contentWidget, TRUE);
