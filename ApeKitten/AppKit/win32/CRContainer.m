@@ -32,6 +32,7 @@
     _CRWin32View *viewport, *content;
     _CRWin32Scrollbar *vbar, *hbar;
     BOOL allowH, allowV, border;
+    BOOL fitW, fitH, atBottom; /* _crb_scroll_view_set_fit */
     double offsetX, offsetY;
 }
 - (void)scrollToX:(double)ox y:(double)oy;
@@ -96,9 +97,12 @@ static void _cr_set_bar(_CRWin32Scrollbar *bar, int size, int page, int position
     int cw = 0, ch = 0;
     CRViewPeer c = (__bridge CRViewPeer)content;
     BOOL itself = [content scrollsItselfWithScroller:allowV]; /* it is given the viewport */
-    if (content && allowH && !itself) _crb_view_measure(c, NO, -1, NULL, &cw);
-    if (content && allowV && !itself) {
-        _crb_view_measure(c, YES, allowH && cw > innerW ? cw : innerW, NULL, &ch);
+    /* (a document whose frame follows what shows asks for it when it is measured) */
+    viewport->width = innerW;
+    viewport->height = innerH;
+    if (content && (allowH || fitW) && !itself) _crb_view_measure(c, NO, -1, NULL, &cw);
+    if (content && (allowV || fitH) && !itself) {
+        _crb_view_measure(c, YES, fitW || (allowH && cw > innerW) ? cw : innerW, NULL, &ch);
     }
     BOOL needV = allowV && ch > innerH;
     int vw = innerW - (needV ? bar : 0);
@@ -108,17 +112,20 @@ static void _cr_set_bar(_CRWin32Scrollbar *bar, int size, int page, int position
         needV = YES;
         vw = innerW - bar;
     }
-    /* the height for the width the content gets */
-    if (content && allowV && needV) _crb_view_measure(c, YES, allowH && cw > vw ? cw : vw, NULL, &ch);
     if (vw < 0) vw = 0;
     if (vh < 0) vh = 0;
     viewport->x = b;
     viewport->y = b;
     viewport->width = vw;
     viewport->height = vh;
+    /* the height for the width the content gets */
+    if (content && fitW && !itself && (needV || needH)) _crb_view_measure(c, NO, -1, NULL, &cw);
+    if (content && !itself && ((allowV && needV) || (fitH && needH))) {
+        _crb_view_measure(c, YES, fitW || (allowH && cw > vw) ? cw : vw, NULL, &ch);
+    }
     if (content) {
-        content->width = allowH && cw > vw ? cw : vw;
-        content->height = allowV && ch > vh ? ch : vh;
+        content->width = fitW || (allowH && cw > vw) ? cw : vw;
+        content->height = fitH || (allowV && ch > vh) ? ch : vh;
     }
     vbar->visible = needV;
     vbar->x = b + vw;
@@ -143,7 +150,7 @@ static void _cr_set_bar(_CRWin32Scrollbar *bar, int size, int page, int position
     if (offsetY < 0) offsetY = 0;
     if (content) {
         content->x = -(int)(offsetX + 0.5);
-        content->y = -(int)(offsetY + 0.5);
+        content->y = fitH && atBottom && ch < viewport->height ? viewport->height - ch : -(int)(offsetY + 0.5);
         [content contentScrolled];
     }
     _cr_set_bar(vbar, ch, viewport->height, (int)(offsetY + 0.5));
@@ -260,6 +267,7 @@ void _crb_scroll_view_set_content(CRViewPeer peer, CRViewPeer content) {
     }
     _CRWin32View *v = content ? _cr_win32_view(content) : nil;
     s->content = v;
+    s->fitW = s->fitH = s->atBottom = NO;
     s->offsetX = 0;
     s->offsetY = 0;
     if (v) {
@@ -267,6 +275,15 @@ void _crb_scroll_view_set_content(CRViewPeer peer, CRViewPeer content) {
         v->scrolledContent = YES;
         _cr_adopt_part(s->viewport, v);
     }
+    _cr_win32_schedule_layout(s);
+}
+
+void _crb_scroll_view_set_fit(CRViewPeer peer, BOOL width, BOOL height, BOOL atBottom) {
+    _CRWin32Scroll *s = _cr_scroll(peer);
+    if (!s || !s->content || (s->fitW == width && s->fitH == height && s->atBottom == atBottom)) return;
+    s->fitW = width;
+    s->fitH = height;
+    s->atBottom = atBottom;
     _cr_win32_schedule_layout(s);
 }
 

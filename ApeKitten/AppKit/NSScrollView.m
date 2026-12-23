@@ -7,6 +7,8 @@
 
 #import "_CRContainers.h"
 #import "_CRTables.h"
+#import "_CRViewLayout.h"
+#import <math.h>
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
    (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
@@ -15,6 +17,7 @@
 @interface NSScrollView (CRClipView)
 - (NSRect)_clipFrame;
 - (void)_crScrollToOffset:(NSPoint)offset;
+- (void)_documentFollowsClip;
 @end
 
 /* A text view may scroll itself (backend/_crb_textview.h): it knows then what of it shows */
@@ -34,6 +37,8 @@ static BOOL _cr_visible_rect(NSScrollView *scroll, NSRect *visible) {
     if (!document || ![scroll _peer] || !_crb_scroll_view_offset([scroll _peer], &offset)) return NO;
     NSSize size = [scroll _clipFrame].size;
     CGFloat y = document.isFlipped ? offset.y : document.frame.size.height - offset.y - size.height;
+    /* (a document which is lower than what shows is at its bottom, or at its top in a clip view flipped by a subclass) */
+    if (y < 0.0 && !document.isFlipped && !scroll.contentView.isFlipped) y = 0.0;
     *visible = NSMakeRect(offset.x, y, size.width, size.height);
     return YES;
 }
@@ -56,6 +61,7 @@ NSString *const NSScrollViewDidEndLiveScrollNotification = @"NSScrollViewDidEndL
 void _CRScrollViewViewportChanged(NSView *view) {
     if (![view isKindOfClass:[NSScrollView class]]) return;
     [NSNotificationCenter.defaultCenter postNotificationName:NSViewFrameDidChangeNotification object:view];
+    [(NSScrollView *)view _documentFollowsClip];
 }
 
 @implementation NSClipView
@@ -91,6 +97,104 @@ void _CRScrollViewViewportChanged(NSView *view) {
     BOOL _programmaticScroll;   /* the program is scrolling: the user is not */
     BOOL _liveScrolling;        /* between WillStart and DidEnd of a live scroll */
     NSUInteger _liveScrollGeneration;
+    NSSize _clipSizeOfFrame;    /* what of us showed the document when it got its frame: its mask counts from there */
+    BOOL _fitsWidth, _fitsHeight; /* the document has a size of its own, it does not fill what shows */
+}
+
+/* --- The size of the document ---
+   In AppKit a document view is as large as its frame or its constraints say, also when that is less than what shows;
+   a table fills what shows. The toolkits' scrolled areas make their content fill what shows, so they are told of the
+   axes on which it does not. */
+
+/* A view whose size is its own: not a table, a text or a control, which fill what shows here */
+static BOOL _cr_document_has_own_size(NSView *document) {
+    return _crb_view_hosts_subviews([document _peer]) && ![document isKindOfClass:[NSTableView class]] &&
+           ![document isKindOfClass:[NSTextView class]];
+}
+
+/* Its frame says the size, not constraints (a stack or grid without a frame is as large as its views) */
+static BOOL _cr_document_has_frame(NSView *document) {
+    if (!document.translatesAutoresizingMaskIntoConstraints) return NO;
+    NSSize size = document->_designFrame.size;
+    return size.width > 0.0 || size.height > 0.0 ||
+           !([document isKindOfClass:[NSStackView class]] || [document isKindOfClass:[NSGridView class]]);
+}
+
+/* Constraints tie the size of the document to that of a view around it: size to size, or both of its edges */
+static BOOL _cr_document_is_tied(NSView *document, BOOL vertical) {
+    _CRAnchorKind size = vertical ? _CRAnchorHeight : _CRAnchorWidth;
+    BOOL start = NO, end = NO;
+    for (NSView *owner = document.superview; owner; owner = owner.superview) {
+        for (NSLayoutConstraint *c in owner->_layoutConstraints) {
+            NSView *first = c->_firstView, *second = c->_secondView;
+            if (!c->_active || !c->_hasSecond || (first != document && second != document)) continue;
+            _CRAnchorKind kind = first == document ? c->_firstKind : c->_secondKind;
+            _CRAnchorKind other = first == document ? c->_secondKind : c->_firstKind;
+            /* (the document is at least as large, not at most) */
+            if (kind == size && other == size && (first == document ? c->_relation : -c->_relation) >= 0) return YES;
+            if (kind == (vertical ? _CRAnchorTop : _CRAnchorLeading)) start = YES;
+            if (kind == (vertical ? _CRAnchorBottom : _CRAnchorTrailing)) end = YES;
+        }
+    }
+    return start && end;
+}
+
+/* Of a document with a frame: the axis is sizable and the document was as large as what showed, so it always is */
+- (BOOL)_documentFollowsClipVertical:(BOOL)vertical {
+    NSUInteger mask = _documentView.autoresizingMask;
+    NSSize size = _documentView->_designFrame.size;
+    if (vertical) {
+        return (mask & (NSViewHeightSizable | NSViewMinYMargin | NSViewMaxYMargin)) == NSViewHeightSizable &&
+               size.height == _clipSizeOfFrame.height;
+    }
+    return (mask & (NSViewWidthSizable | NSViewMinXMargin | NSViewMaxXMargin)) == NSViewWidthSizable &&
+           size.width == _clipSizeOfFrame.width;
+}
+
+- (void)_documentGotFrame {
+    _clipSizeOfFrame = [self _clipFrame].size;
+    [self _syncDocument];
+}
+
+- (void)_syncDocument {
+    NSView *document = _documentView;
+    if (!_peer || !document) return;
+    BOOL own = _cr_document_has_own_size(document);
+    _fitsWidth = _fitsHeight = own;
+    if (own && _cr_document_has_frame(document)) {
+        _fitsWidth = ![self _documentFollowsClipVertical:NO];
+        _fitsHeight = ![self _documentFollowsClipVertical:YES];
+    } else if (own) {
+        _fitsWidth = !_cr_document_is_tied(document, NO);
+        _fitsHeight = !_cr_document_is_tied(document, YES);
+    }
+    _crb_scroll_view_set_fit(_peer, _fitsWidth, _fitsHeight, !document.isFlipped && !_clipView.isFlipped);
+    if (own) [document _invalidateAutoLayout];
+}
+
+- (BOOL)_documentFitsVertical:(BOOL)vertical {
+    return vertical ? _fitsHeight : _fitsWidth;
+}
+
+- (BOOL)_documentSize:(CGFloat *)size vertical:(BOOL)vertical {
+    NSView *document = _documentView;
+    if (!document || !_cr_document_has_own_size(document) || !_cr_document_has_frame(document)) return NO;
+    NSSize s = [document _designFrameAutoresizedFrom:_clipSizeOfFrame to:[self _clipFrame].size].size;
+    if (vertical) *size = _fitsHeight ? s.height : 0.0;
+    else *size = _fitsWidth ? s.width : 0.0;
+    return YES;
+}
+
+/* What shows changed: a sizable document with a frame of another size changes with it. (From inside of the layout.) */
+- (void)_documentFollowsClip {
+    NSView *document = _documentView;
+    if (!document || !_cr_document_has_own_size(document) || !_cr_document_has_frame(document)) return;
+    NSUInteger mask = document.autoresizingMask;
+    if (!(_fitsWidth && (mask & NSViewWidthSizable)) && !(_fitsHeight && (mask & NSViewHeightSizable))) return;
+    __weak NSView *weak = document;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [weak _invalidateAutoLayout];
+    });
 }
 
 /* A live scroll ends when the user has not scrolled for a moment (the toolkits do not tell the end of a wheel turn) */
@@ -136,6 +240,8 @@ void _CRScrollViewViewportChanged(NSView *view) {
     [_clipView _setSuperview:self];
     if (_clipView && _clipView.documentView) {
         self.documentView = _clipView.documentView;
+    } else {
+        [self _syncDocument]; /* (it may be flipped) */
     }
 }
 - (NSView *)documentView { return _documentView; }
@@ -155,6 +261,7 @@ void _CRScrollViewViewportChanged(NSView *view) {
     if (_peer) {
         _crb_scroll_view_set_content(_peer, documentView ? [documentView _peer] : NULL);
     }
+    if (documentView) [self _documentGotFrame];
 }
 
 - (NSRect)documentVisibleRect {

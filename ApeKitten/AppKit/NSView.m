@@ -727,6 +727,7 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
     NSView *sv = _superview;
     if (!sv || !self.translatesAutoresizingMaskIntoConstraints || !sv.autoresizesSubviews) return frame;
     if ([sv isKindOfClass:[NSStackView class]] || [sv isKindOfClass:[NSGridView class]]) return frame;
+    if ([sv isKindOfClass:[NSScrollView class]]) return frame; /* (the mask of a document: NSScrollView.m) */
     if (!sv->_peer || _crb_view_has_custom_layout(sv->_peer)) return frame;
     if (frame.size.width <= 0.0 && frame.size.height <= 0.0) return frame; /* (nothing places it) */
     return _CRFrameAutoresized(frame, self.autoresizingMask, sv->_frame.size, sv->_designFrame.size);
@@ -762,6 +763,9 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
     _sizeAheadOfPeer = YES;
     [self _autoresizeSubviewsFromSize:oldSize];
     [self _placeAgain];
+    if ([_superview isKindOfClass:[NSScrollView class]] && [(NSScrollView *)_superview documentView] == self) {
+        [(NSScrollView *)_superview _documentGotFrame];
+    }
     [self _postFrameChangeFrom:old];
 }
 - (void)setFrameOrigin:(NSPoint)newOrigin {
@@ -772,6 +776,18 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
     _originAheadOfPeer = YES;
     [self _placeAgain];
     [self _postFrameChangeFrom:old];
+}
+
+- (void)setAutoresizingMask:(NSUInteger)mask {
+    if (_autoresizingMask == mask) return;
+    _autoresizingMask = mask;
+    [self _documentChanged];
+}
+
+- (void)setTranslatesAutoresizingMaskIntoConstraints:(BOOL)flag {
+    if (_translatesAutoresizingMaskIntoConstraints == flag) return;
+    _translatesAutoresizingMaskIntoConstraints = flag;
+    [self _documentChanged];
 }
 
 /* The program changed the frame: the superview's widget places it again */

@@ -28,6 +28,9 @@ extern void _crb_view_set_expands(CRViewPeer peer);
 extern CRViewPeer _crb_scroll_view_create(void);
 /* The one peer which is scrolled, NULL for none */
 extern void _crb_scroll_view_set_content(CRViewPeer peer, CRViewPeer _Nullable content);
+/* The content (the one which is set) has its natural size on an axis, also when more shows; else it fills what shows, as
+   new content does. atBottom: content which is lower than what shows is at the bottom, not at the top. */
+extern void _crb_scroll_view_set_fit(CRViewPeer peer, BOOL width, BOOL height, BOOL atBottom);
 /* A scroller which is allowed shows when the content does not fit */
 extern void _crb_scroll_view_set_scrollers(CRViewPeer peer, BOOL horizontal, BOOL vertical);
 /* A frame around the content, or none */

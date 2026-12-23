@@ -130,6 +130,20 @@ typedef enum {
 /* Allocates the subviews now, from the size the view has: for a view which adds subviews between two layout passes of
    the toolkit (the rows of a table), so that they do not wait for a pass which the toolkit may not make */
 - (void)_layoutNow;
+/* If the view is the document of a scroll view: what says its size changed, constraints or the mask */
+- (void)_documentChanged;
+@end
+
+/* The size of the document view (NSScrollView.m) */
+@interface NSScrollView (CRDocumentSize)
+/* What says the size of the document changed: finds out whether it fills what shows, and tells the peer */
+- (void)_syncDocument;
+/* The same after the program gave the document a frame */
+- (void)_documentGotFrame;
+/* The document has a size of its own on this axis; else it fills what shows, if that is more than it needs */
+- (BOOL)_documentFitsVertical:(BOOL)vertical;
+/* The size which the frame of the document says, 0 where it fills what shows; NO if constraints say the size */
+- (BOOL)_documentSize:(CGFloat *)size vertical:(BOOL)vertical;
 @end
 
 @interface NSTextField (CRLayout)

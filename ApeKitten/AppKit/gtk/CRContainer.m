@@ -60,7 +60,22 @@ void _crb_scroll_view_set_content(CRViewPeer peer, CRViewPeer content) {
         g_signal_connect(gtk_scrolled_window_get_hadjustment(sw), "changed", G_CALLBACK(_cr_scroll_page_changed), sw);
         g_signal_connect(gtk_scrolled_window_get_vadjustment(sw), "changed", G_CALLBACK(_cr_scroll_page_changed), sw);
     }
+    _crb_scroll_view_set_fit(peer, NO, NO, NO); /* the old content leaves as it came */
     _cr_gtk_set_child((GtkWidget *)peer, (GtkWidget *)content);
+}
+
+/* The viewport gives its child all of what shows; the child takes as much of it as its alignment says */
+void _crb_scroll_view_set_fit(CRViewPeer peer, BOOL width, BOOL height, BOOL atBottom) {
+#if CR_GTK == 4
+    GtkWidget *viewport = gtk_scrolled_window_get_child(GTK_SCROLLED_WINDOW(peer));
+    GtkWidget *content = viewport && GTK_IS_VIEWPORT(viewport) ? gtk_viewport_get_child(GTK_VIEWPORT(viewport)) : NULL;
+#else
+    GtkWidget *viewport = gtk_bin_get_child(GTK_BIN(peer));
+    GtkWidget *content = viewport && GTK_IS_VIEWPORT(viewport) ? gtk_bin_get_child(GTK_BIN(viewport)) : NULL;
+#endif
+    if (!content) return;
+    gtk_widget_set_halign(content, width ? GTK_ALIGN_START : GTK_ALIGN_FILL);
+    gtk_widget_set_valign(content, !height ? GTK_ALIGN_FILL : atBottom ? GTK_ALIGN_END : GTK_ALIGN_START);
 }
 
 void _crb_scroll_view_set_scrollers(CRViewPeer peer, BOOL horizontal, BOOL vertical) {

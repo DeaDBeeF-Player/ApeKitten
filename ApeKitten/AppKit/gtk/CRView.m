@@ -83,6 +83,11 @@ void _crb_view_remove_from_parent(CRViewPeer peer) {
     GtkWidget *widget = (GtkWidget *)peer;
     GtkWidget *parent = gtk_widget_get_parent(widget);
     if (parent) {
+        if (GTK_IS_VIEWPORT(parent)) {
+            /* the scroll view's (_crb_scroll_view_set_fit) */
+            gtk_widget_set_halign(widget, GTK_ALIGN_FILL);
+            gtk_widget_set_valign(widget, GTK_ALIGN_FILL);
+        }
         if (GTK_IS_BOX(parent)) {
             _cr_gtk_box_remove(parent, widget);
         } else {

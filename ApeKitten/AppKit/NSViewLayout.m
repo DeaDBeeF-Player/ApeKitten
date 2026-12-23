@@ -859,6 +859,19 @@ BOOL _CRViewLayoutDependsOnWidth(NSView *view, CRViewPeer peer) {
 void _CRViewLayoutMeasure(NSView *view, CRViewPeer peer, BOOL vertical, int forSize, int *minimum, int *natural) {
     *minimum = 0;
     *natural = 0;
+    BOOL fits = NO, scrolls = NO; /* of a document view: has its own size on this axis; can be scrolled along it */
+    if (_crb_view_is_scrolled_content(peer) && [view->_superview isKindOfClass:[NSScrollView class]]) {
+        NSScrollView *sv = (NSScrollView *)view->_superview;
+        CGFloat size = 0.0;
+        scrolls = vertical ? sv.hasVerticalScroller : sv.hasHorizontalScroller;
+        if ([sv _documentSize:&size vertical:vertical]) {
+            /* its frame says it (the scrolled area takes the minimum; one which cannot scroll must not push) */
+            *natural = (int)ceil(size);
+            *minimum = scrolls ? *natural : 0;
+            return;
+        }
+        fits = [sv _documentFitsVertical:vertical];
+    }
     if (_crb_view_has_custom_layout(peer)) return;
     if (!_cr_peer_is_al_root(peer)) return;
 
@@ -880,7 +893,9 @@ void _CRViewLayoutMeasure(NSView *view, CRViewPeer peer, BOOL vertical, int forS
     /* What a scroll view scrolls: without horizontal scrolling, report minimum as natural width so
        the scrolled area sizes the document to the visible width and wraps content instead of clipping. */
     if (_crb_view_is_scrolled_content(peer)) {
-        if (!vertical) {
+        if (fits && !vertical) {
+            if (scrolls) minSz = natSz;
+        } else if (!vertical) {
             NSScrollView *sv = view.enclosingScrollView;
             if (!sv || !sv.hasHorizontalScroller) {
                 natSz = minSz;
@@ -1178,12 +1193,22 @@ CR_BUILTIN_LAYOUT_INTRINSIC(NSBox)
         [_layoutConstraints addObject:constraint];
     }
     [self _invalidateAutoLayout];
+    [constraint->_firstView _documentChanged];
+    [constraint->_secondView _documentChanged];
 }
 
 - (void)_removeConstraint:(NSLayoutConstraint *)constraint {
     if (!constraint || !_layoutConstraints) return;
     [_layoutConstraints removeObject:constraint];
     [self _invalidateAutoLayout];
+    [constraint->_firstView _documentChanged];
+    [constraint->_secondView _documentChanged];
+}
+
+- (void)_documentChanged {
+    if ([_superview isKindOfClass:[NSScrollView class]] && [(NSScrollView *)_superview documentView] == self) {
+        [(NSScrollView *)_superview _syncDocument];
+    }
 }
 
 - (void)_emitContainerConstraintsIntoSolver:(void *)ctx {

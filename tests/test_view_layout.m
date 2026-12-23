@@ -957,6 +957,207 @@ static void test_scroll_view_content_size(void) {
     [window close];
 }
 
+@interface CRLayoutFlippedClip : NSClipView
+@end
+@implementation CRLayoutFlippedClip
+- (BOOL)isFlipped { return YES; }
+@end
+
+/* A scroll view of 300 x 200 at the bottom left of a view of 400 x 300 in a window; it gets its size before the document,
+   or (late) after it. tie: activates constraints, with the document in the scroll view. */
+static NSScrollView *scroll_of(NSView *document, BOOL late, BOOL flippedClip, void (^tie)(NSView *clip)) {
+    NSRect frame = NSMakeRect(0, 0, 300, 200);
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:late ? NSZeroRect : frame];
+    scroll.hasVerticalScroller = YES;
+    scroll.hasHorizontalScroller = YES;
+    scroll.autohidesScrollers = YES;
+    if (flippedClip) scroll.contentView = [[CRLayoutFlippedClip alloc] initWithFrame:scroll.bounds];
+#ifdef __APPLE__
+    scroll.scrollerStyle = NSScrollerStyleOverlay;
+#endif
+    scroll.documentView = document;
+    NSView *root = plain(400, 300);
+    [root addSubview:scroll];
+    if (tie) {
+        document.translatesAutoresizingMaskIntoConstraints = NO;
+        tie(scroll.contentView);
+    }
+    scroll.frame = frame;
+    show(root, 400, 300);
+    return scroll;
+}
+
+static NSView *document_of(BOOL flipped, CGFloat w, CGFloat h, NSUInteger mask) {
+    NSView *view = [[(flipped ? [CRLayoutFlipped class] : [NSView class]) alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
+    view.autoresizingMask = mask;
+    return view;
+}
+
+#define ASSERT_SIZE(view, w, h)                                                                                    \
+    do {                                                                                                           \
+        ASSERT_DOUBLE_EQ((view).frame.size.width, w, 1.0);                                                         \
+        ASSERT_DOUBLE_EQ((view).frame.size.height, h, 1.0);                                                        \
+        ASSERT_DOUBLE_EQ((view).bounds.size.width, w, 1.0);                                                        \
+        ASSERT_DOUBLE_EQ((view).bounds.size.height, h, 1.0);                                                       \
+    } while (0)
+
+/* A document view with only a frame keeps it, whatever the size of what shows (measured on macOS) */
+static void test_document_keeps_its_frame(void) {
+    for (int late = 0; late < 2; late++) {
+        /* a small one is at the bottom, a flipped one or one in a flipped clip view at the top */
+        NSView *document = document_of(NO, 100, 80, 0);
+        NSScrollView *scroll = scroll_of(document, late, NO, nil);
+        NSView *root = scroll.superview;
+        ASSERT_SIZE(document, 100, 80);
+        ASSERT_RECT([document convertRect:document.bounds toView:root], 0, 0, 100, 80);
+        ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, 0, 1.0);
+        ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.size.height, 200, 1.0);
+        ASSERT_TRUE([root hitTest:NSMakePoint(50, 40)] == document);
+        ASSERT_TRUE([root hitTest:NSMakePoint(50, 120)] != document);
+        ASSERT_TRUE([root hitTest:NSMakePoint(150, 40)] != document);
+        [document setFrameSize:NSMakeSize(150, 90)];
+        pump();
+        ASSERT_SIZE(document, 150, 90);
+        ASSERT_RECT([document convertRect:document.bounds toView:root], 0, 0, 150, 90);
+        [scroll.window close];
+
+        document = document_of(YES, 100, 80, 0);
+        scroll = scroll_of(document, late, NO, nil);
+        ASSERT_SIZE(document, 100, 80);
+        ASSERT_RECT([document convertRect:document.bounds toView:scroll.superview], 0, 120, 100, 80);
+        ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, 0, 1.0);
+        [scroll.window close];
+
+        document = document_of(NO, 100, 80, 0);
+        scroll = scroll_of(document, late, YES, nil);
+        ASSERT_SIZE(document, 100, 80);
+        ASSERT_RECT([document convertRect:document.bounds toView:scroll.superview], 0, 120, 100, 80);
+        ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, -120, 1.0);
+        [scroll.window close];
+
+        /* a large one can be scrolled to its end */
+        document = document_of(YES, 500, 400, 0);
+        scroll = scroll_of(document, late, NO, nil);
+        ASSERT_SIZE(document, 500, 400);
+        [document scrollPoint:NSMakePoint(60, 150)];
+        pump();
+        ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.x, 60, 1.0);
+        ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, 150, 1.0);
+        [document setFrameSize:NSMakeSize(150, 90)];
+        pump();
+        ASSERT_SIZE(document, 150, 90);
+        ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, 0, 1.0);
+        [scroll.window close];
+    }
+}
+
+/* A sizable one changes with the clip view, by as much */
+static void test_sizable_document_follows_the_clip_view(void) {
+    NSUInteger both = NSViewWidthSizable | NSViewHeightSizable;
+    NSView *document = document_of(YES, 300, 200, both);
+    NSScrollView *scroll = scroll_of(document, NO, NO, nil);
+    ASSERT_SIZE(document, 300, 200);
+    scroll.frame = NSMakeRect(0, 0, 360, 240);
+    pump();
+    ASSERT_SIZE(document, 360, 240);
+    scroll.frame = NSMakeRect(0, 0, 200, 100);
+    pump();
+    ASSERT_SIZE(document, 200, 100);
+    [scroll.window close];
+
+    document = document_of(YES, 100, 80, both);
+    scroll = scroll_of(document, NO, NO, nil);
+    ASSERT_SIZE(document, 100, 80);
+    scroll.frame = NSMakeRect(0, 0, 360, 240);
+    pump();
+    pump();
+    ASSERT_SIZE(document, 160, 120);
+    [scroll.window close];
+
+    /* a scroll view which gets its size later: the change counts from nothing */
+    document = document_of(YES, 100, 80, both);
+    scroll = scroll_of(document, YES, NO, nil);
+    pump();
+    ASSERT_SIZE(document, 100 + scroll.contentSize.width, 80 + scroll.contentSize.height);
+    [scroll.window close];
+    document = document_of(YES, 0, 0, both);
+    scroll = scroll_of(document, YES, NO, nil);
+    ASSERT_SIZE(document, 300, 200);
+    [scroll.window close];
+}
+
+/* Constraints: the document fills what shows only as far as they tie it to the clip view */
+static void test_document_has_the_size_of_its_constraints(void) {
+    for (int flipped = 0; flipped < 2; flipped++) {
+        NSView *document = document_of(flipped, 0, 0, 0);
+        NSScrollView *scroll = scroll_of(document, NO, NO, ^(NSView *clip) {
+            (void)clip;
+            [document.widthAnchor constraintEqualToConstant:120].active = YES;
+            [document.heightAnchor constraintEqualToConstant:90].active = YES;
+        });
+        ASSERT_SIZE(document, 120, 90);
+        ASSERT_RECT([document convertRect:document.bounds toView:scroll.superview], 0, flipped ? 110 : 0, 120, 90);
+        [scroll.window close];
+
+        document = document_of(flipped, 0, 0, 0);
+        __block NSLayoutConstraint *asHigh = nil;
+        scroll = scroll_of(document, YES, YES, ^(NSView *clip) {
+            [document.leadingAnchor constraintEqualToAnchor:clip.leadingAnchor].active = YES;
+            [document.trailingAnchor constraintEqualToAnchor:clip.trailingAnchor].active = YES;
+            [document.topAnchor constraintEqualToAnchor:clip.topAnchor].active = YES;
+            asHigh = [document.heightAnchor constraintEqualToAnchor:clip.heightAnchor];
+            NSLayoutConstraint *height = [document.heightAnchor constraintEqualToConstant:90];
+            height.priority = 750;
+            height.active = YES;
+        });
+        ASSERT_SIZE(document, 300, 90);
+        ASSERT_RECT([document convertRect:document.bounds toView:scroll.superview], 0, 110, 300, 90);
+        asHigh.active = YES;
+        pump();
+        ASSERT_SIZE(document, 300, 200);
+        asHigh.active = NO;
+        pump();
+        ASSERT_SIZE(document, 300, 90);
+        scroll.frame = NSMakeRect(0, 0, 360, 240);
+        pump();
+        ASSERT_SIZE(document, 360, 90);
+        [scroll.window close];
+
+        document = document_of(flipped, 0, 0, 0);
+        __block NSLayoutConstraint *height = nil;
+        scroll = scroll_of(document, YES, NO, ^(NSView *clip) {
+            [document.leadingAnchor constraintEqualToAnchor:clip.leadingAnchor].active = YES;
+            [document.topAnchor constraintEqualToAnchor:clip.topAnchor].active = YES;
+            [document.widthAnchor constraintGreaterThanOrEqualToAnchor:clip.widthAnchor].active = YES;
+            [document.heightAnchor constraintGreaterThanOrEqualToAnchor:clip.heightAnchor].active = YES;
+            [document.widthAnchor constraintGreaterThanOrEqualToConstant:120].active = YES;
+            height = [document.heightAnchor constraintGreaterThanOrEqualToConstant:90];
+            height.active = YES;
+        });
+        ASSERT_SIZE(document, 300, 200);
+        height.constant = 500;
+        pump();
+        ASSERT_DOUBLE_EQ(document.frame.size.height, 500, 1.0);
+        ASSERT_DOUBLE_EQ(document.frame.size.width, scroll.contentSize.width, 1.0);
+        [scroll.window close];
+    }
+}
+
+/* A table fills what shows, whatever its frame */
+static void test_table_document_fills_the_clip_view(void) {
+    NSTableView *table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 120, 50)];
+    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"a"];
+    column.width = 80;
+    [table addTableColumn:column];
+    table.headerView = nil;
+    NSScrollView *scroll = scroll_of(table, NO, NO, nil);
+    ASSERT_SIZE(table, 300, 200);
+    scroll.frame = NSMakeRect(0, 0, 360, 240);
+    pump();
+    ASSERT_SIZE(table, 360, 240);
+    [scroll.window close];
+}
+
 static void test_custom_box_content(void) {
     NSBox *box = [[NSBox alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
     box.boxType = NSBoxCustom;
@@ -1404,6 +1605,10 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_hidden_views_take_no_room_in_a_stack);
     RUN_TEST(test_autoresizes_subviews_off);
     RUN_TEST(test_scroll_view_content_size);
+    RUN_TEST(test_document_keeps_its_frame);
+    RUN_TEST(test_sizable_document_follows_the_clip_view);
+    RUN_TEST(test_document_has_the_size_of_its_constraints);
+    RUN_TEST(test_table_document_fills_the_clip_view);
     RUN_TEST(test_custom_box_content);
     RUN_TEST(test_round_buttons_hug_their_size);
     RUN_TEST(test_form_beside_a_list_keeps_its_width);
