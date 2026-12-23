@@ -72,6 +72,7 @@ struct State {
     int text_flags;    /* CRContextText*: what the program asked of the smoothing of text */
     Mat ctm;
     int orientation; /* 1 y points down, -1 up, 0 not set */
+    Mat base;        /* the transform when it was set */
     Coverage *mask; /* NULL without one; a reference of each state */
 };
 
@@ -506,13 +507,60 @@ void set_dashes(Gdiplus::Pen *pen, const State &s, double width) {
     pen->SetDashCap(s.cap == 1 ? Gdiplus::DashCapRound : Gdiplus::DashCapFlat);
 }
 
+/* Under a transform which cannot be inverted the round pen is a line (or a point, which draws nothing): each segment of the
+   path, which was made before, covers what the pen passes over. As with CoreGraphics without caps, joins and dashes. */
+void stroke_flat(CGContext *c, const double rgba[4], int n) {
+    const State &s = c->cur;
+    double first = hypot(s.ctm.a, s.ctm.b), second = hypot(s.ctm.c, s.ctm.d), longer = fmax(first, second);
+    double length = s.hairline ? 0.0 : hypot(first, second) * s.width / 2;
+    if (!(length > 0) || !isfinite(length)) return;
+    double px = (first > second ? s.ctm.a : s.ctm.c) / longer * length;
+    double py = (first > second ? s.ctm.b : s.ctm.d) / longer * length;
+    Gdiplus::GraphicsPath path(c->pts, c->types, n), covered(Gdiplus::FillModeWinding);
+    path.Flatten(NULL, 0.1f);
+    int count = path.GetPointCount();
+    Gdiplus::PointF *pts = (Gdiplus::PointF *)malloc((size_t)(count + 1) * sizeof(*pts));
+    BYTE *types = (BYTE *)malloc((size_t)count + 1);
+    if (pts && types && count > 0 && path.GetPathPoints(pts, count) == Gdiplus::Ok
+        && path.GetPathTypes(types, count) == Gdiplus::Ok) {
+        int start = 0;
+        for (int i = 0; i < count; i++) {
+            if ((types[i] & Gdiplus::PathPointTypePathTypeMask) == Gdiplus::PathPointTypeStart) start = i;
+            /* the segment to this point, and the one which closes the figure */
+            for (int closing = 0; closing < 2; closing++) {
+                if (closing ? !(types[i] & Gdiplus::PathPointTypeCloseSubpath) : i == start) continue;
+                Gdiplus::PointF p = pts[closing ? i : i - 1], q = pts[closing ? start : i];
+                /* all of them turn the same way, so that they add up where they overlap */
+                double turn = (q.X - p.X) * py - (q.Y - p.Y) * px;
+                if (turn == 0) continue;
+                Gdiplus::REAL x = (Gdiplus::REAL)(turn < 0 ? -px : px), y = (Gdiplus::REAL)(turn < 0 ? -py : py);
+                Gdiplus::PointF corners[4] = { Gdiplus::PointF(p.X - x, p.Y - y), Gdiplus::PointF(q.X - x, q.Y - y),
+                                               Gdiplus::PointF(q.X + x, q.Y + y), Gdiplus::PointF(p.X + x, p.Y + y) };
+                covered.AddPolygon(corners, 4);
+            }
+        }
+        Gdiplus::SolidBrush brush(painted_color(c, rgba));
+        if (covered.GetPointCount() > 0 && begin_paint(c)) {
+            set_identity(c->g);
+            c->g->FillPath(&brush, &covered);
+            end_paint(c);
+        }
+    }
+    free((void *)pts);
+    free(types);
+}
+
 void stroke_current(CGContext *c, const double rgba[4]) {
     int n = usable_points(c);
     if (!n) return;
     const State &s = c->cur;
     Mat inv;
+    if (!invert(s.ctm, &inv)) {
+        stroke_flat(c, rgba, n);
+        return;
+    }
     /* GDI+ would draw a line of width 0 one pixel wide; CoreGraphics draws nothing */
-    if (!invert(s.ctm, &inv) || (!s.hairline && s.width == 0.0)) return;
+    if (!s.hairline && s.width == 0.0) return;
     Gdiplus::PointF *pts = (Gdiplus::PointF *)malloc((size_t)n * sizeof(*pts));
     if (!pts) return;
     for (int i = 0; i < n; i++) {
@@ -864,6 +912,7 @@ struct CGContext *_cr_gfx_create(struct CGImage *target) {
     s.width = 1.0;
     s.miter = 10.0;
     s.ctm.a = s.ctm.d = 1.0;
+    s.base = s.ctm;
     return c;
 }
 
@@ -965,7 +1014,9 @@ int _cr_gfx_is_flipped(struct CGContext *c) {
 }
 
 void _cr_gfx_set_flipped(struct CGContext *c, int flipped) {
-    if (c) c->cur.orientation = flipped ? 1 : -1;
+    if (!c) return;
+    c->cur.orientation = flipped ? 1 : -1;
+    c->cur.base = c->cur.ctm;
 }
 
 double _cr_gfx_pixel_scale(struct CGContext *c) {
@@ -1017,7 +1068,8 @@ int _cr_gfx_clip_bounds(struct CGContext *c, double out[4]) {
     Gdiplus::RectF dev;
     if (c->g->GetVisibleClipBounds(&dev) != Gdiplus::Ok || !(dev.Width > 0) || !(dev.Height > 0)) return 0;
     Mat back;
-    if (!invert(c->cur.ctm, &back)) return 0;
+    /* without a way back to user space the box is in the space which the drawing started with, as in CoreGraphics */
+    if (!invert(c->cur.ctm, &back) && !invert(c->cur.base, &back)) return 0;
     double xs[4], ys[4];
     apply(back, dev.X, dev.Y, &xs[0], &ys[0]);
     apply(back, dev.X + dev.Width, dev.Y, &xs[1], &ys[1]);

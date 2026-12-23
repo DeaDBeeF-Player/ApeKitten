@@ -26,7 +26,9 @@ typedef struct {
     int interpolation; /* CGInterpolationQuality */
     int textFlags; /* CRContextText*: what the program asked of the smoothing of text */
     int singular; /* the transform cannot be inverted (a scale of 0), see _cr_cg_transform */
+    double flat[4]; /* a, b, c, d of that transform */
     int orientation; /* of _crb_set_flipped: 1 y points down, -1 up, 0 not set */
+    cairo_matrix_t base; /* the transform at that time */
     cairo_pattern_t *mask; /* the product of the masks of CGContextClipToMask, for the identity matrix, or NULL */
 } _CRCGColors;
 
@@ -56,6 +58,7 @@ static _CRCGData *_cr_cg_data(CGContextRef c) {
     if (!d) return NULL;
     d->cur.alpha = 1.0;
     d->cur.lineWidth = 1.0;
+    cairo_matrix_init_identity(&d->cur.base);
     if (cairo_set_user_data(c, &g_cgDataKey, d, _cr_cg_data_free) != CAIRO_STATUS_SUCCESS) {
         free(d);
         return NULL;
@@ -153,9 +156,58 @@ static void _cr_cg_fill(CGContextRef c, int preserve) {
     _cr_cg_end_mask(c);
 }
 
+/* Under a transform which cannot be inverted the round pen is a line (or a point, which draws nothing): each segment of the
+   path, which was made before, covers what the pen passes over. As with CoreGraphics without caps, joins and dashes. */
+static void _cr_cg_stroke_flat(CGContextRef c) {
+    _CRCGData *d = cairo_get_user_data(c, &g_cgDataKey);
+    const double *m = d->cur.flat;
+    double first = hypot(m[0], m[1]), second = hypot(m[2], m[3]), longer = first > second ? first : second;
+    double length = d->cur.hairline ? 0.0 : hypot(first, second) * d->cur.lineWidth / 2.0;
+    if (!(length > 0.0) || !isfinite(length)) {
+        cairo_new_path(c);
+        return;
+    }
+    const double *along = first > second ? m : m + 2;
+    double px = along[0] / longer * length, py = along[1] / longer * length;
+    cairo_matrix_t user;
+    cairo_get_matrix(c, &user);
+    cairo_identity_matrix(c);
+    cairo_path_t *path = cairo_copy_path_flat(c);
+    cairo_new_path(c);
+    double x = 0.0, y = 0.0, startX = 0.0, startY = 0.0;
+    for (int i = 0; path->status == CAIRO_STATUS_SUCCESS && i < path->num_data; i += path->data[i].header.length) {
+        const cairo_path_data_t *data = &path->data[i];
+        double toX = startX, toY = startY; /* a closed figure goes back to its start */
+        if (data->header.type != CAIRO_PATH_CLOSE_PATH) {
+            toX = data[1].point.x;
+            toY = data[1].point.y;
+        }
+        if (data->header.type == CAIRO_PATH_MOVE_TO) {
+            startX = toX;
+            startY = toY;
+        } else {
+            /* all of them turn the same way, so that they add up where they overlap */
+            double turn = (toX - x) * py - (toY - y) * px, side = turn < 0.0 ? -1.0 : 1.0;
+            if (turn != 0.0) {
+                cairo_move_to(c, x - px * side, y - py * side);
+                cairo_line_to(c, toX - px * side, toY - py * side);
+                cairo_line_to(c, toX + px * side, toY + py * side);
+                cairo_line_to(c, x + px * side, y + py * side);
+                cairo_close_path(c);
+            }
+        }
+        x = toX;
+        y = toY;
+    }
+    cairo_path_destroy(path);
+    cairo_set_matrix(c, &user);
+    cairo_set_fill_rule(c, CAIRO_FILL_RULE_WINDING);
+    _cr_cg_fill(c, 0);
+}
+
 static void _cr_cg_stroke(CGContextRef c) {
     if (_cr_cg_singular(c)) {
-        cairo_new_path(c); /* the pen has no area */
+        _cr_cg_stroke_flat(c);
         return;
     }
     _cr_cg_begin_mask(c);
@@ -198,10 +250,26 @@ static int _cr_invertible(CGAffineTransform t) {
     return det != 0.0 && isfinite(det) && isfinite(t.tx) && isfinite(t.ty);
 }
 
+/* Notes a transform which cannot be inverted */
+static void _cr_cg_set_flat(_CRCGData *d, double a, double b, double c, double e) {
+    d->cur.singular = 1;
+    d->cur.flat[0] = a;
+    d->cur.flat[1] = b;
+    d->cur.flat[2] = c;
+    d->cur.flat[3] = e;
+}
+
 /* A transform which cannot be inverted would put the cairo context into an error state for good. It is only noted: the
-   state draws nothing and adds nothing to the path, until it is restored. */
+   state draws nothing (but strokes of a path which was there before) and adds nothing to the path, until it is restored. */
 static void _cr_cg_transform(CGContextRef c, CGAffineTransform t) {
-    if (!c || _cr_cg_singular(c)) return;
+    if (!c) return;
+    if (_cr_cg_singular(c)) {
+        _CRCGData *flat = cairo_get_user_data(c, &g_cgDataKey);
+        const double *f = flat->cur.flat;
+        _cr_cg_set_flat(flat, f[0] * t.a + f[2] * t.b, f[1] * t.a + f[3] * t.b, f[0] * t.c + f[2] * t.d,
+                        f[1] * t.c + f[3] * t.d);
+        return;
+    }
     cairo_matrix_t m, all;
     cairo_matrix_init(&m, t.a, t.b, t.c, t.d, t.tx, t.ty);
     cairo_get_matrix(c, &all);
@@ -212,7 +280,7 @@ static void _cr_cg_transform(CGContextRef c, CGAffineTransform t) {
         return;
     }
     _CRCGData *d = _cr_cg_data(c);
-    if (d) d->cur.singular = 1;
+    if (d) _cr_cg_set_flat(d, product.a, product.b, product.c, product.d);
 }
 
 void CGContextTranslateCTM(CGContextRef c, CGFloat tx, CGFloat ty) {
@@ -240,8 +308,11 @@ void _crb_set_ctm(CGContextRef c, CGAffineTransform t) {
     if (!c) return;
     int ok = _cr_invertible(t);
     _CRCGData *d = _cr_cg_data(c);
-    if (d) d->cur.singular = !ok;
-    if (!ok) return;
+    if (d) d->cur.singular = 0;
+    if (!ok) {
+        if (d) _cr_cg_set_flat(d, t.a, t.b, t.c, t.d);
+        return;
+    }
     cairo_matrix_t m;
     cairo_matrix_init(&m, t.a, t.b, t.c, t.d, t.tx, t.ty);
     cairo_set_matrix(c, &m);
@@ -249,7 +320,9 @@ void _crb_set_ctm(CGContextRef c, CGAffineTransform t) {
 
 void _crb_set_flipped(CGContextRef c, BOOL flipped) {
     _CRCGData *d = c ? _cr_cg_data(c) : NULL;
-    if (d) d->cur.orientation = flipped ? 1 : -1;
+    if (!d) return;
+    d->cur.orientation = flipped ? 1 : -1;
+    cairo_get_matrix(c, &d->cur.base);
 }
 
 int CGContextIsFlipped(CGContextRef c) {
@@ -284,7 +357,17 @@ void CGContextClipToRect(CGContextRef c, CGRect rect) {
 CGRect CGContextGetClipBoundingBox(CGContextRef c) {
     if (!c) return CGRectZero;
     double x1, y1, x2, y2;
-    cairo_clip_extents(c, &x1, &y1, &x2, &y2);
+    if (_cr_cg_singular(c)) {
+        /* there is no way back to user space: the box is in the space which the drawing started with */
+        _CRCGData *d = cairo_get_user_data(c, &g_cgDataKey);
+        cairo_matrix_t user;
+        cairo_get_matrix(c, &user);
+        cairo_set_matrix(c, &d->cur.base);
+        cairo_clip_extents(c, &x1, &y1, &x2, &y2);
+        cairo_set_matrix(c, &user);
+    } else {
+        cairo_clip_extents(c, &x1, &y1, &x2, &y2);
+    }
     if (!(x2 > x1) || !(y2 > y1)) return CGRectZero;
     return CGRectMake(x1, y1, x2 - x1, y2 - y1);
 }

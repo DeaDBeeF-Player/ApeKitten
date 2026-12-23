@@ -47,7 +47,8 @@ extern int CGContextIsFlipped(CGContextRef c);
 extern void CGContextClipToRect(CGContextRef c, CGRect rect);
 extern void CGContextClipToMask(CGContextRef c, CGRect rect, CGImageRef mask);
 /* The smallest rectangle in user space which holds the current clip; with no clip the area of the context's target.
-   CGRectZero for an empty clip or a NULL context. */
+   CGRectZero for an empty clip or a NULL context. Under a transform which cannot be inverted (a scale of 0) it is in the
+   space which the drawing started with. */
 extern CGRect CGContextGetClipBoundingBox(CGContextRef c);
 /* Intersect the clip with the current path (nonzero winding / even-odd), which is then consumed. An empty current
    path clips everything away. */

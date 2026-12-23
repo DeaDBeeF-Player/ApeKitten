@@ -389,6 +389,69 @@ static void test_singular_transform_keeps_the_path(void) {
     CGContextRelease(c);
 }
 
+/* The clip box under a transform without an inverse is in the space of the bitmap */
+static void test_clip_box_under_a_singular_transform(void) {
+    for (int clipped = 0; clipped < 2; clipped++) {
+        for (int kind = 0; kind < 3; kind++) {
+            CGContextRef c = create_context(NULL, 20, 20, 0, PREMULTIPLIED);
+            CGContextTranslateCTM(c, 3, 4);
+            if (clipped) {
+                CGContextClipToRect(c, CGRectMake(2, 3, 10, 12));
+            } else {
+                CGContextScaleCTM(c, 2, 2);
+            }
+            CGContextScaleCTM(c, kind == 1, kind == 0);
+            CGContextTranslateCTM(c, 5, 5);
+            CGRect box = CGContextGetClipBoundingBox(c);
+            ASSERT_DOUBLE_EQ(box.origin.x, clipped ? 5 : 0, 1e-6);
+            ASSERT_DOUBLE_EQ(box.origin.y, clipped ? 7 : 0, 1e-6);
+            ASSERT_DOUBLE_EQ(box.size.width, clipped ? 10 : 20, 1e-6);
+            ASSERT_DOUBLE_EQ(box.size.height, clipped ? 12 : 20, 1e-6);
+            CGContextRelease(c);
+        }
+    }
+}
+
+/* A path which was there before a scale of 0 in one direction is stroked by a pen which is a line in the other one */
+static void test_stroke_with_a_flat_pen(void) {
+    for (int across = 0; across < 2; across++) {
+        for (int kind = 0; kind < 6; kind++) {
+            uint32_t pixels[20 * 20] = { 0 };
+            CGContextRef c = create_context(pixels, 20, 20, 80, PREMULTIPLIED);
+            CGContextSetRGBStrokeColor(c, 1, 0, 0, 1);
+            CGContextSetLineWidth(c, kind == 1 ? 3 : 1);
+            CGContextSetLineCap(c, kind == 2 ? kCGLineCapSquare : kCGLineCapButt);
+            if (kind == 3) {
+                CGContextAddRect(c, CGRectMake(4, 5, 12, 10));
+            } else if (across) {
+                CGContextMoveToPoint(c, 5.5, 4);
+                CGContextAddLineToPoint(c, 5.5, 16);
+            } else {
+                CGContextMoveToPoint(c, 4, 5.5);
+                CGContextAddLineToPoint(c, 16, 5.5);
+            }
+            /* 4: a point; 5: a line along the path */
+            BOOL alongX = kind == 5 ? !across : across != 0;
+            CGContextScaleCTM(c, kind != 4 && alongX, kind != 4 && !alongX);
+            if (kind == 1) {
+                CGContextScaleCTM(c, 1.0 / 3, 1.0 / 3);
+            }
+            CGContextStrokePath(c);
+            CGContextRelease(c);
+            int painted = 0;
+            for (int i = 0; i < 400; i++) {
+                painted += (int)(pixels[i] >> 24);
+            }
+            /* the two sides of the rectangle which the pen does not run along */
+            int length = kind > 3 ? 0 : (kind == 3 ? (across ? 20 : 24) : 12);
+            ASSERT_TRUE(abs(painted - length * 255) <= length);
+            if (kind < 3) {
+                ASSERT_PIXEL(across ? pixels[10 * 20 + 5] : pixels[14 * 20 + 10], RED);
+            }
+        }
+    }
+}
+
 /* 8 x 8 pixels, black with the alpha from the column on and clear before it */
 static CGImageRef create_mask(int column, double alpha) {
     CGContextRef c = create_context(NULL, 8, 8, 0, PREMULTIPLIED);
@@ -572,6 +635,8 @@ void run_bitmap_context_tests(void) {
     RUN_TEST(test_interpolation_is_part_of_the_state);
     RUN_TEST(test_singular_transform_ends_with_the_state);
     RUN_TEST(test_singular_transform_keeps_the_path);
+    RUN_TEST(test_clip_box_under_a_singular_transform);
+    RUN_TEST(test_stroke_with_a_flat_pen);
     RUN_TEST(test_mask_without_a_saved_state);
     RUN_TEST(test_mask_ends_with_the_state);
     RUN_TEST(test_many_masks);
