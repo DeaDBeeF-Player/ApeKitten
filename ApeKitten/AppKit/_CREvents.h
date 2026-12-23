@@ -69,9 +69,17 @@ extern void _CRViewClearOtherPress(void); /* the release did not reach the views
 /* The pointer moved while that button is held: the view gets a drag */
 extern void _CRViewOtherPressDragged(NSEventModifierFlags flags, NSPoint point);
 
+/* The pointer moved over the view (the innermost one there), no button down: the tracking areas around it are looked at,
+   and their owners get mouseEntered:, mouseExited: and mouseMoved: */
 extern void _CRViewMouseMoved(NSView *view, NSPoint point);
+/* The pointer came over the view, for a backend which knows it without a motion */
 extern void _CRViewMouseEntered(NSView *view, NSPoint point);
+/* The pointer left the view. Only the outermost view counts: a motion tells of the way from one view to another. */
 extern void _CRViewMouseExited(NSView *view);
+/* The pointer is over no view of the window any more */
+extern void _CRWindowPointerLeft(NSWindow *window);
+/* The pointer moved over the view: the split views around it show the cursor of a divider (NSSplitView.m) */
+extern void _CRSplitViewsPointerMoved(NSView *view, NSPoint windowPoint);
 /* dx, dy: positive is right and down */
 extern BOOL _CRViewScroll(NSView *view, double dx, double dy);
 extern BOOL _CRViewKeyDown(NSView *view, CRKey key, unsigned keycode, NSEventModifierFlags flags);
@@ -113,10 +121,27 @@ extern NSButton *_CRFindKeyButton(NSView *root, NSString *key);
 
 /* --- What the event code needs from the views and windows --- */
 
+@interface NSTrackingArea () {
+@public
+    BOOL _pointerInside; /* as the owner was told */
+}
+@end
+
 @interface NSView (CREvents)
 /* A copy of the view's tracking areas */
 - (NSArray<NSTrackingArea *> *)_crTrackingAreas;
+/* Those the pointer is in at this window point */
+- (NSArray<NSTrackingArea *> *)_crTrackingAreasAtWindowPoint:(NSPoint)point;
+/* Calls -updateTrackingAreas if the view has changed since the last time */
+- (void)_crUpdateTrackingAreas;
 @end
+
+/* The views which have tracking areas or may make them, the outer ones first */
+extern NSArray<NSView *> *_CRTrackingViews(void);
+/* The pointer, where it was last, is in this area of the view */
+extern BOOL _CRTrackingAreaHasPointer(NSView *view, NSTrackingArea *area);
+/* The outermost view around this one: views with another one are not on the same surface */
+extern NSView *_CRTrackingRoot(NSView *view);
 
 @interface NSWindow (CREvents)
 /* Calls -sendEvent:; YES if the event reached NSWindow's own implementation */

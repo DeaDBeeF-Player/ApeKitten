@@ -56,8 +56,9 @@ typedef NS_OPTIONS(NSUInteger, NSEventPhase) {
 } NS_SWIFT_NAME(NSEvent.Phase);
 
 @class NSWindow;
+@class NSTrackingArea;
 
-@interface NSEvent : NSObject
+@interface NSEvent: NSObject
 
 @property (nonatomic, assign) NSEventType type;
 @property (nonatomic, weak) NSWindow *window;
@@ -77,6 +78,8 @@ typedef NS_OPTIONS(NSUInteger, NSEventPhase) {
 @property (nonatomic, assign, getter=isDirectionInvertedFromDevice) BOOL directionInvertedFromDevice;
 @property (nonatomic, assign) NSEventPhase phase;
 @property (nonatomic, assign) NSEventPhase momentumPhase;
+/* The area which the pointer entered or left (mouseEntered:, mouseExited:), else nil */
+@property (nullable, nonatomic, strong) NSTrackingArea *trackingArea;
 
 @property (class, readonly) NSPoint mouseLocation;
 @property (class, readonly) NSUInteger pressedMouseButtons;

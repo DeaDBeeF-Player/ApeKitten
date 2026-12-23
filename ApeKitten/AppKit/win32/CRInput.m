@@ -178,28 +178,6 @@ static void _cr_press_lost(_CRWin32Window *w) {
     }
 }
 
-/* --- Motion --- */
-
-/* The views the pointer entered and left since the last motion */
-static void _cr_update_hover(_CRWin32Window *w, NSView *hit, NSPoint point) {
-    NSMutableArray<NSView *> *now = [NSMutableArray array];
-    NSWindow *window = (__bridge NSWindow *)w->nsWindow;
-    NSView *content = window.contentView;
-    for (NSView *v = hit; v; v = v->_superview) {
-        [now addObject:v];
-        if (v == content) break;
-    }
-    NSArray<NSView *> *before = w->hover;
-    w->hover = now;
-    for (NSView *v in before) {
-        if (![now containsObject:v]) _CRViewMouseExited(v);
-    }
-    for (NSUInteger i = now.count; i > 0; i--) { /* the outermost first */
-        NSView *v = now[i - 1];
-        if (![before containsObject:v]) _CRViewMouseEntered(v, point);
-    }
-}
-
 /* --- Tool tips --- */
 
 static WCHAR _cr_no_tip[1] = { 0 };
@@ -274,6 +252,8 @@ static void _cr_update_tip(_CRWin32Window *w, _CRWin32View *peer) {
     w->tipRect = rect;
 }
 
+/* --- Motion --- */
+
 static void _cr_motion(_CRWin32Window *w, WPARAM wparam, int px, int py) {
     NSWindow *window = (__bridge NSWindow *)w->nsWindow;
     _cr_win32_window_layout_if_needed(w);
@@ -308,9 +288,9 @@ static void _cr_motion(_CRWin32Window *w, WPARAM wparam, int px, int py) {
     NSUInteger serial = _CRCursorSetSerial;
     _CRWin32View *peer = nil;
     NSView *hit = _cr_view_at(w, px, py, &peer);
-    _cr_update_hover(w, hit, point);
     _cr_update_tip(w, peer);
     if (hit) _CRViewMouseMoved(hit, point);
+    else _CRWindowPointerLeft(window);
     /* what a view set while the motion was handled, else what a peer asks for, else the cursor rects */
     const char *name = NULL;
     if (serial != _CRCursorSetSerial) {
@@ -474,7 +454,7 @@ BOOL _cr_win32_input(_CRWin32Window *w, UINT message, WPARAM wparam, LPARAM lpar
         case WM_MOUSELEAVE:
             w->trackingLeave = NO;
             if (!w->pressActive) {
-                _cr_update_hover(w, nil, NSZeroPoint);
+                _CRWindowPointerLeft((__bridge NSWindow *)w->nsWindow);
                 _cr_update_tip(w, nil);
                 _cr_win32_window_set_cursor(w, nil);
             }

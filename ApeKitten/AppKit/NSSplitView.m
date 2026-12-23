@@ -639,23 +639,25 @@
     [self _saveAutosave];
 }
 
-- (void)mouseMoved:(NSEvent *)event {
-    [super mouseMoved:event];
-    [self _updateCursorForPoint:[self convertPoint:event.locationInWindow fromView:nil]];
-}
-
 - (void)_updateCursorForPoint:(NSPoint)p {
     if (!_peer) return;
     BOOL over = _dragDivider >= 0 || [self _dividerAtPoint:p] >= 0;
     _crb_view_set_cursor(_peer, over ? (_vertical ? "col-resize" : "row-resize") : NULL);
 }
 
-/* The dividers are dragged with the view's own mouse events (mouseDown:, mouseDragged:, mouseUp:, mouseMoved:),
-   which work on every backend. Dividers can be thinner than a finger and the panes cover the grab margin around
-   them: an event on a pane reaches the split view through the responder chain, a pane which handles the event
-   itself keeps it. */
+/* The dividers are dragged with the view's own mouse events (mouseDown:, mouseDragged:, mouseUp:), which work on every
+   backend. Dividers can be thinner than a finger and the panes cover the grab margin around them: an event on a pane
+   reaches the split view through the responder chain, a pane which handles the event itself keeps it. */
 
 @end
+
+/* (not from mouseMoved:, which a view gets only for a tracking area) */
+void _CRSplitViewsPointerMoved(NSView *view, NSPoint windowPoint) {
+    for (NSView *v = view; v; v = v.superview) {
+        if (![v isKindOfClass:[NSSplitView class]]) continue;
+        [(NSSplitView *)v _updateCursorForPoint:[v convertPoint:windowPoint fromView:nil]];
+    }
+}
 
 /* A backend finds the view under the pointer from the widgets (the one with a native control, a table's own pane, a
    scroll bar) and not always with -hitTest: from the top, which is where the split view takes the margin of its

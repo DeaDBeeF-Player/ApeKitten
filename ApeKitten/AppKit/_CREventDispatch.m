@@ -278,56 +278,107 @@ void _CRViewMouseDragged(NSView *view, NSEventModifierFlags flags, NSPoint point
     _CRViewMouseDraggedButton(view, CRButtonPrimary, flags, point, dx, dy);
 }
 
-/* The pointer moved over the view, no button down; also tells the owners of the view's tracking areas */
+/* --- Tracking areas ---
+   As in AppKit they are rects in the window and have nothing to do with which view a click there would hit: a view
+   behind another one has the pointer in its areas too. */
+
+static void _cr_tracking_crossed(NSTrackingArea *area, NSWindow *window, BOOL entered, NSPoint point) {
+    area->_pointerInside = entered;
+    id owner = area.owner;
+    if (!(area.options & NSTrackingMouseEnteredAndExited) || !window) return;
+    NSEvent *ev = [[NSEvent alloc] init];
+    ev.window = window;
+    ev.type = entered ? NSEventTypeMouseEntered : NSEventTypeMouseExited;
+    ev.locationInWindow = point;
+    ev.trackingArea = area;
+    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
+    if (entered) {
+        if ([owner respondsToSelector:@selector(mouseEntered:)]) [owner mouseEntered:ev];
+    } else {
+        if ([owner respondsToSelector:@selector(mouseExited:)]) [owner mouseExited:ev];
+    }
+    _CRSetCurrentEvent(prevEvent);
+}
+
+static __weak NSWindow *g_pointerWindow; /* the one _CRMouseLocation is in */
+
+BOOL _CRTrackingAreaHasPointer(NSView *view, NSTrackingArea *area) {
+    NSWindow *window = g_pointerWindow;
+    if (!window || view.window != window) return NO;
+    return [[view _crTrackingAreasAtWindowPoint:_CRMouseLocation] containsObject:area];
+}
+
+/* The pointer is over none of the views below root, or of the window, any more. (It may be over another window or popover
+   already, which was told first.) */
+static void _cr_tracking_left(NSView *root, NSWindow *window) {
+    for (NSView *view in _CRTrackingViews().reverseObjectEnumerator) {
+        if (root ? _CRTrackingRoot(view) != root : view.window != window) continue;
+        for (NSTrackingArea *area in [view _crTrackingAreas]) {
+            if (area->_pointerInside) _cr_tracking_crossed(area, view.window, NO, _CRMouseLocation);
+        }
+    }
+}
+
+/* The pointer is at the point of the window, over views below root. The areas it has left are told first, from the inner
+   views to the outer ones, then those it has entered, the other way round. */
+static void _cr_tracking_update(NSView *root, NSPoint point, NSEvent *moved) {
+    NSArray<NSView *> *views = _CRTrackingViews();
+    NSMutableArray<NSTrackingArea *> *inside = [NSMutableArray array];
+    for (NSView *view in views) {
+        if (_CRTrackingRoot(view) == root) [view _crUpdateTrackingAreas]; /* (where the pointer was until now) */
+    }
+    g_pointerWindow = root.window;
+    _CRMouseLocation = point;
+    for (NSView *view in views) {
+        if (_CRTrackingRoot(view) != root) continue;
+        [inside addObjectsFromArray:[view _crTrackingAreasAtWindowPoint:point]];
+    }
+    for (NSView *view in views.reverseObjectEnumerator) {
+        for (NSTrackingArea *area in [view _crTrackingAreas]) {
+            if (!area->_pointerInside || [inside containsObject:area]) continue;
+            _cr_tracking_crossed(area, view.window, NO, point);
+        }
+    }
+    for (NSTrackingArea *area in inside) {
+        if (!area->_pointerInside) _cr_tracking_crossed(area, root.window, YES, point);
+    }
+    if (!moved) return;
+    NSMutableArray *told = [NSMutableArray array];
+    for (NSTrackingArea *area in inside.reverseObjectEnumerator) {
+        id owner = area.owner;
+        if (!(area.options & NSTrackingMouseMoved) || !owner || [told containsObject:owner]) continue;
+        [told addObject:owner];
+        if ([owner respondsToSelector:@selector(mouseMoved:)]) [owner mouseMoved:moved];
+    }
+}
+
 void _CRViewMouseMoved(NSView *view, NSPoint point) {
     NSEvent *ev = [[NSEvent alloc] init];
     ev.window = view.window;
     ev.type = NSEventTypeMouseMoved;
     ev.locationInWindow = point;
-    _CRMouseLocation = ev.locationInWindow;
-    if (_cr_queue_if_tracking(ev)) return;
-    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
-    [view mouseMoved:ev];
-    for (NSTrackingArea *area in [view _crTrackingAreas]) {
-        if ((area.options & NSTrackingMouseMoved) && area.owner && area.owner != view &&
-            [area.owner respondsToSelector:@selector(mouseMoved:)]) {
-            [area.owner mouseMoved:ev];
-        }
+    if (_cr_queue_if_tracking(ev)) {
+        _CRMouseLocation = point;
+        return;
     }
+    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
+    _cr_tracking_update(_CRTrackingRoot(view), point, ev);
     _CRSetCurrentEvent(prevEvent);
+    _CRSplitViewsPointerMoved(view, point);
 }
 
 void _CRViewMouseEntered(NSView *view, NSPoint point) {
-    NSEvent *ev = [[NSEvent alloc] init];
-    ev.window = view.window;
-    ev.type = NSEventTypeMouseEntered;
-    ev.locationInWindow = point;
-    _CRMouseLocation = ev.locationInWindow;
-    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
-    [view mouseEntered:ev];
-    for (NSTrackingArea *area in [view _crTrackingAreas]) {
-        if ((area.options & NSTrackingMouseEnteredAndExited) && area.owner && area.owner != view &&
-            [area.owner respondsToSelector:@selector(mouseEntered:)]) {
-            [area.owner mouseEntered:ev];
-        }
-    }
-    _CRSetCurrentEvent(prevEvent);
+    _cr_tracking_update(_CRTrackingRoot(view), point, nil);
 }
 
 void _CRViewMouseExited(NSView *view) {
     _CRMouseLocation = NSMakePoint(-1e6, -1e6);
-    NSEvent *ev = [[NSEvent alloc] init];
-    ev.window = view.window;
-    ev.type = NSEventTypeMouseExited;
-    NSEvent *prevEvent = _CRSetCurrentEvent(ev);
-    [view mouseExited:ev];
-    for (NSTrackingArea *area in [view _crTrackingAreas]) {
-        if ((area.options & NSTrackingMouseEnteredAndExited) && area.owner && area.owner != view &&
-            [area.owner respondsToSelector:@selector(mouseExited:)]) {
-            [area.owner mouseExited:ev];
-        }
-    }
-    _CRSetCurrentEvent(prevEvent);
+    if (view && _CRTrackingRoot(view) == view) _cr_tracking_left(view, nil);
+}
+
+void _CRWindowPointerLeft(NSWindow *window) {
+    _CRMouseLocation = NSMakePoint(-1e6, -1e6);
+    if (window) _cr_tracking_left(nil, window);
 }
 
 /* The wheel: the toolkits report scrolling up as a negative delta; AppKit's scrollingDeltaY is positive for up (and

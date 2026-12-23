@@ -32,6 +32,11 @@
     /* The view controller whose view this is, for the responder chain of actions */
     __weak NSViewController *_owningController;
     NSMutableArray<NSTrackingArea *> *_trackingAreas;
+    BOOL _tracksPointer;   /* it is among the _CRTrackingViews */
+    BOOL _trackingUpdated; /* -updateTrackingAreas was called, for the state below */
+    NSRect _trackingStampFrame;
+    NSRect _trackingStampVisible;
+    __weak NSWindow *_trackingStampWindow;
     /* Cursor rects: the ones the view has now (_CRCursorRect, in the view's coordinates), and the state they were
        made for. They are made again, by calling -resetCursorRects, when they are invalidated or when the view's size
        or position, its window or whether it is hidden changed (checked when a pointer position asks for them). */

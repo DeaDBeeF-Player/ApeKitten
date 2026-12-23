@@ -127,8 +127,13 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 - (void)viewDidMoveToWindow;
 - (void)viewDidMoveToSuperview;
 - (BOOL)autoscroll:(NSEvent *)event NS_SWIFT_NAME(autoscroll(with:));
+/* The owner of a tracking area gets mouseEntered:, mouseExited: and mouseMoved: (as its options say) for the area's rect,
+   in the view's coordinates, or with NSTrackingInVisibleRect for all that shows of the view. As in AppKit a view without
+   a tracking area gets none of them. */
 - (void)addTrackingArea:(id)trackingArea;
 - (void)removeTrackingArea:(id)trackingArea;
+/* Called when the view has moved, has another size or shows another part of itself: the place to make the areas again */
+- (void)updateTrackingAreas;
 @property (readonly, copy) NSArray<NSTrackingArea *> *trackingAreas;
 /* Cursor rects: where in the view (its coordinates) the pointer has which cursor. A view says so in -resetCursorRects,
    which is called when it has none yet, and again when the view is invalidated (-[NSWindow invalidateCursorRectsForView:])

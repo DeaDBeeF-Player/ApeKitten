@@ -130,7 +130,6 @@
     int clickCount;
     DWORD clickTime;
     POINT clickPoint;
-    NSMutableArray<NSView *> *hover; /* the views the pointer is over, innermost first */
     HCURSOR cursor;                  /* NULL: hidden */
     NSString *cursorName;            /* the CSS name of it, nil: the default one */
     /* the tool tip of the views without a window of their own: one tool whose rectangle is that of the peer under the

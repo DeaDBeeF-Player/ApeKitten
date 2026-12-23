@@ -44,7 +44,15 @@ static void pump(void) {
 
 - (instancetype)initWithFrame:(NSRect)frame {
     self = [super initWithFrame:frame];
-    if (self) log = [NSMutableArray array];
+    if (self) {
+        log = [NSMutableArray array];
+        [self addTrackingArea:[[NSTrackingArea alloc]
+            initWithRect:NSZeroRect
+                 options:NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved | NSTrackingActiveAlways |
+                         NSTrackingInVisibleRect
+                   owner:self
+                userInfo:nil]];
+    }
     return self;
 }
 

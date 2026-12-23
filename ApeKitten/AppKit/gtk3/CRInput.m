@@ -37,7 +37,6 @@
     BOOL replayingScroll;         /* a scroll event which no view took is being given to the widgets */
     double dragX, dragY;          /* toplevel coordinates of the last drag event */
     double lastX, lastY;          /* of the last motion */
-    NSMutableArray<NSView *> *hover; /* the views the pointer is over, innermost first */
     char *cursorName;             /* the cursor now set on the toplevel's window, NULL for the default one */
 }
 @end
@@ -380,19 +379,6 @@ static gboolean _cr_router_button_release_event_cb(GtkWidget *widget, GdkEventBu
 
 /* --- Motion --- */
 
-/* The views the pointer entered and left since the last motion */
-static void _cr_router_update_hover(_CRInputRouter *r, NSMutableArray<NSView *> *now, NSPoint point) {
-    NSArray<NSView *> *before = r->hover;
-    for (NSView *v in before) {
-        if (![now containsObject:v]) _CRViewMouseExited(v);
-    }
-    for (NSUInteger i = now.count; i > 0; i--) { /* the outermost first */
-        NSView *v = now[i - 1];
-        if (![before containsObject:v]) _CRViewMouseEntered(v, point);
-    }
-    r->hover = now;
-}
-
 static void _cr_router_motion_cb(GtkEventControllerMotion *ctrl, gdouble x, gdouble y, gpointer data) {
     (void)ctrl;
     _CRInputRouter *r = _cr_router_of(data);
@@ -428,8 +414,8 @@ static void _cr_router_motion_cb(GtkEventControllerMotion *ctrl, gdouble x, gdou
     NSUInteger cursorSerial = _CRCursorSetSerial;
     GtkWidget *d = NULL;
     NSView *hit = _cr_router_pointer_hit(r, x, y, &d, YES);
-    _cr_router_update_hover(r, d ? _cr_router_view_chain(d, YES) : [NSMutableArray array], point);
     if (hit) _CRViewMouseMoved(hit, point);
+    else _CRWindowPointerLeft(r->window);
     /* the views may have changed the cursor they ask for, in mouseMoved: */
     const char *name = NULL;
     if (cursorSerial != _CRCursorSetSerial) {
@@ -450,7 +436,7 @@ static void _cr_router_leave_cb(GtkEventControllerMotion *ctrl, gpointer data) {
     BOOL inferior = ev && (ev->type == GDK_LEAVE_NOTIFY) && ev->crossing.detail == GDK_NOTIFY_INFERIOR;
     if (ev) gdk_event_free(ev);
     if (inferior || r->pressActive) return;
-    _cr_router_update_hover(r, [NSMutableArray array], NSZeroPoint);
+    _CRWindowPointerLeft(r->window);
     _cr_router_set_cursor(r, NULL);
     if (g_cursorRouter == r) g_cursorRouter = nil;
 }
@@ -612,7 +598,6 @@ void _cr_input_install_window(GtkWidget *toplevel, void *objc_window) {
     _CRInputRouter *r = [[_CRInputRouter alloc] init];
     r->window = (__bridge NSWindow *)objc_window;
     r->toplevel = toplevel;
-    r->hover = [NSMutableArray array];
     g_object_set_data_full(G_OBJECT(toplevel), "cr-input-router", (void *)CFBridgingRetain(r), _cr_router_release_cb);
     _cr_router_add_controllers(toplevel, objc_window, GTK_PHASE_CAPTURE);
 

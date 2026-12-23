@@ -29,6 +29,17 @@ static void pump(int iterations) {
 @end
 
 @implementation CursorView
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        [self addTrackingArea:[[NSTrackingArea alloc]
+            initWithRect:NSZeroRect
+                 options:NSTrackingMouseMoved | NSTrackingActiveAlways | NSTrackingInVisibleRect
+                   owner:self
+                userInfo:nil]];
+    }
+    return self;
+}
 - (BOOL)isFlipped { return YES; }
 - (void)resetCursorRects {
     _resetCount++;

@@ -3413,6 +3413,18 @@ static void test_key_window_follows_the_window_focus(void) {
 @end
 
 @implementation TestEventView
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        [self addTrackingArea:[[NSTrackingArea alloc]
+            initWithRect:NSZeroRect
+                 options:NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved | NSTrackingActiveAlways |
+                         NSTrackingInVisibleRect
+                   owner:self
+                userInfo:nil]];
+    }
+    return self;
+}
 - (void)mouseDown:(NSEvent *)event {
     _downs++;
     _lastClickCount = event.clickCount;

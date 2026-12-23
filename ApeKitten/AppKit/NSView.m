@@ -29,6 +29,32 @@
 @implementation _CRCursorRect
 @end
 
+/* The views which the pointer has to be followed for: those with tracking areas, and those which make them in
+   -updateTrackingAreas */
+@interface _CRTrackingView : NSObject {
+@public
+    __weak NSView *view;
+}
+@end
+@implementation _CRTrackingView
+@end
+
+static NSMutableArray<_CRTrackingView *> *g_trackingViews;
+
+static void _cr_tracking_view_add(NSView *view) {
+    if (view->_tracksPointer) return;
+    view->_tracksPointer = YES;
+    if (!g_trackingViews) g_trackingViews = [NSMutableArray array];
+    _CRTrackingView *entry = [[_CRTrackingView alloc] init];
+    entry->view = view;
+    [g_trackingViews addObject:entry];
+}
+
+static BOOL _cr_overrides_update_tracking_areas(NSView *view) {
+    return class_getMethodImplementation(object_getClass(view), @selector(updateTrackingAreas)) !=
+           class_getMethodImplementation([NSView class], @selector(updateTrackingAreas));
+}
+
 /* As in AppKit, when the first responder is in the view (or is it) the window becomes the first responder. The focus of
    the toolkit must not stay on a peer which is no longer in the window either: GTK 4 then delivers no key to the window
    at all (Escape in Preferences after a pane was switched away from its focused list). */
@@ -75,6 +101,7 @@ void _CRViewDropFocus(NSWindow *window, NSView *view) {
         _translatesAutoresizingMaskIntoConstraints = YES;
         _autoresizesSubviews = YES;
         _postsFrameChangedNotifications = YES;
+        if (_cr_overrides_update_tracking_areas(self)) _cr_tracking_view_add(self);
         _subviews = [NSMutableArray array];
 
         _peer = [self _createPeer];
@@ -499,17 +526,88 @@ static BOOL _cr_convert_between(NSView *from, BOOL fromFlipped, NSView *to, BOOL
     if (!_trackingAreas) _trackingAreas = [NSMutableArray array];
     if (![_trackingAreas containsObject:trackingArea]) {
         [_trackingAreas addObject:trackingArea];
+        _cr_tracking_view_add(self);
+        /* as in AppKit the first event of an area which is added under the pointer is that the pointer leaves it: a view
+           which replaces its area while the pointer is there is told of the end */
+        ((NSTrackingArea *)trackingArea)->_pointerInside = _CRTrackingAreaHasPointer(self, trackingArea);
     }
 }
 - (void)removeTrackingArea:(id)trackingArea {
-    if (trackingArea && _trackingAreas) {
+    if ([_trackingAreas containsObject:trackingArea]) {
+        ((NSTrackingArea *)trackingArea)->_pointerInside = NO;
         [_trackingAreas removeObject:trackingArea];
     }
+}
+- (void)updateTrackingAreas {}
+
+/* -updateTrackingAreas is called as the cursor rects are made again: when the pointer moves, if the place, the size or
+   what shows of the view is not what it was the last time */
+- (void)_crUpdateTrackingAreas {
+    if (!_cr_overrides_update_tracking_areas(self)) return;
+    NSRect visible = self.visibleRect;
+    NSWindow *window = self.window;
+    if (_trackingUpdated && NSEqualRects(_frame, _trackingStampFrame) && NSEqualRects(visible, _trackingStampVisible) &&
+        window == _trackingStampWindow) return;
+    _trackingUpdated = YES;
+    _trackingStampFrame = _frame;
+    _trackingStampVisible = visible;
+    _trackingStampWindow = window;
+    [self updateTrackingAreas];
+}
+
+/* In the rect or on its edges, except for the right and the lower one (as NSMouseInRect) */
+static BOOL _cr_mouse_in_rect(NSPoint p, NSRect r, BOOL flipped) {
+    if (p.x < NSMinX(r) || p.x >= NSMaxX(r)) return NO;
+    return flipped ? p.y >= NSMinY(r) && p.y < NSMaxY(r) : p.y > NSMinY(r) && p.y <= NSMaxY(r);
+}
+
+- (NSArray<NSTrackingArea *> *)_crTrackingAreasAtWindowPoint:(NSPoint)point {
+    if (_trackingAreas.count == 0 || self.isHiddenOrHasHiddenAncestor) return @[];
+    if (_peer && !_crb_view_is_visible(_peer)) return @[];
+    /* only what shows of the view: what the views around it cut off does not count */
+    for (NSView *v = self; v; v = v.superview) {
+        if ([v isKindOfClass:[_CRTableHeaderClipView class]]) continue; /* (as wide as the table) */
+        if (!_cr_mouse_in_rect([v convertPoint:point fromView:nil], v.bounds, v.isFlipped)) return @[];
+        if (v->_window) break; /* the content view */
+    }
+    NSPoint local = [self convertPoint:point fromView:nil];
+    NSMutableArray *areas = [NSMutableArray array];
+    for (NSTrackingArea *area in _trackingAreas) {
+        if ((area.options & NSTrackingInVisibleRect) || _cr_mouse_in_rect(local, area.rect, self.isFlipped)) {
+            [areas addObject:area];
+        }
+    }
+    return areas;
 }
 - (NSArray<NSTrackingArea *> *)_crTrackingAreas { return [_trackingAreas copy]; }
 
 - (NSArray<NSTrackingArea *> *)trackingAreas {
     return _trackingAreas ? [_trackingAreas copy] : @[];
+}
+
+/* The outermost view: the content view of the window, or a view which is shown outside of it (a toolbar, a popover) */
+NSView *_CRTrackingRoot(NSView *view) {
+    while (view && !view->_window && view->_superview) view = view->_superview;
+    return view;
+}
+
+NSArray<NSView *> *_CRTrackingViews(void) {
+    NSMutableArray<NSView *> *views = [NSMutableArray array];
+    NSMutableArray<NSNumber *> *depths = [NSMutableArray array];
+    for (NSUInteger i = g_trackingViews.count; i > 0; i--) {
+        NSView *view = g_trackingViews[i - 1]->view;
+        if (!view) {
+            [g_trackingViews removeObjectAtIndex:i - 1];
+            continue;
+        }
+        NSInteger depth = 0;
+        for (NSView *v = view->_superview; v; v = v->_superview) depth++;
+        NSUInteger at = 0;
+        while (at < views.count && depths[at].integerValue < depth) at++;
+        [views insertObject:view atIndex:at];
+        [depths insertObject:@(depth) atIndex:at];
+    }
+    return views;
 }
 
 /* --- Cursor rects --- */

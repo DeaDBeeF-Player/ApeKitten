@@ -35,6 +35,18 @@ static NSEvent *current_event(void) {
 @end
 
 @implementation CEView
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        [self addTrackingArea:[[NSTrackingArea alloc]
+            initWithRect:NSZeroRect
+                 options:NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved | NSTrackingActiveAlways |
+                         NSTrackingInVisibleRect
+                   owner:self
+                userInfo:nil]];
+    }
+    return self;
+}
 - (BOOL)acceptsFirstResponder { return YES; }
 - (void)record:(NSEvent *)event {
     self.argEvent = event;
@@ -78,7 +90,15 @@ static void test_current_event_is_nil_outside_handlers(void) {
 }
 
 static void test_current_event_is_the_event_of_each_handler(void) {
+    [NSApplication sharedApplication];
     CEView *view = [[CEView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    window.contentView = view; /* (the tracking areas are in a window) */
+    [window makeKeyAndOrderFront:nil];
+    pump(20);
     NSPoint p = NSMakePoint(20, 30);
 
     _CRViewMouseDown(view, 1, 1, 0, p);
@@ -97,6 +117,11 @@ static void test_current_event_is_the_event_of_each_handler(void) {
     ASSERT_TRUE(view.seenCurrent == view.argEvent);
     ASSERT_EQ(view.seenCurrent.type, NSEventTypeLeftMouseUp);
 
+    _CRViewMouseEntered(view, p);
+    ASSERT_TRUE(view.seenCurrent == view.argEvent);
+    ASSERT_EQ(view.seenCurrent.type, NSEventTypeMouseEntered);
+    ASSERT_TRUE(view.seenCurrent.trackingArea == view.trackingAreas[0]);
+
     _CRViewMouseMoved(view, p);
     ASSERT_TRUE(view.seenCurrent == view.argEvent);
     ASSERT_EQ(view.seenCurrent.type, NSEventTypeMouseMoved);
@@ -104,10 +129,6 @@ static void test_current_event_is_the_event_of_each_handler(void) {
     _CRViewMouseDragged(view, 0, p, 1, 1);
     ASSERT_TRUE(view.seenCurrent == view.argEvent);
     ASSERT_EQ(view.seenCurrent.type, NSEventTypeLeftMouseDragged);
-
-    _CRViewMouseEntered(view, p);
-    ASSERT_TRUE(view.seenCurrent == view.argEvent);
-    ASSERT_EQ(view.seenCurrent.type, NSEventTypeMouseEntered);
 
     _CRViewMouseExited(view);
     ASSERT_TRUE(view.seenCurrent == view.argEvent);
@@ -126,6 +147,7 @@ static void test_current_event_is_the_event_of_each_handler(void) {
     ASSERT_EQ(view.seenCurrent.type, NSEventTypeKeyUp);
 
     ASSERT_TRUE(current_event() == nil);
+    [window close];
 }
 
 /* A handler which dispatches another event (a tracking loop, a menu's own loop) sees its own event again after it */

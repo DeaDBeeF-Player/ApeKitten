@@ -5,7 +5,7 @@
 
 /* Small view classes (the visual effect view, the tracking area, the animation context); no toolkit header or type */
 
-#import <AppKit/AppKit.h>
+#import "_CREvents.h"
 #import <dispatch/dispatch.h>
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
