@@ -1862,6 +1862,49 @@ static void test_a_window_grows_for_constraints_above_500(void) {
     ASSERT_DOUBLE_EQ(window_width_with(field(), 120), 120, 1.0);
 }
 
+/* The width and height of the window's content as small as the window gets */
+static NSSize least_size(NSWindow *window) {
+    [window setContentSize:NSMakeSize(1, 1)];
+    pump();
+    return window.contentView.frame.size;
+}
+
+/* A window is no smaller than what is in the panes of a split view needs, along the panes and across; a collapsed pane
+   needs nothing */
+static void test_a_window_is_no_smaller_than_its_split_panes_need(void) {
+    NSSplitViewController *controller = [[NSSplitViewController alloc] init];
+    NSSplitViewItem *side = split_item(200), *body = split_item(200);
+    [side.viewController.view.widthAnchor constraintGreaterThanOrEqualToConstant:185].active = YES;
+    [side.viewController.view.heightAnchor constraintGreaterThanOrEqualToConstant:90].active = YES;
+    [body.viewController.view.widthAnchor constraintGreaterThanOrEqualToConstant:120].active = YES;
+    [body.viewController.view.heightAnchor constraintGreaterThanOrEqualToConstant:60].active = YES;
+    [controller addSplitViewItem:side];
+    [controller addSplitViewItem:body];
+    NSWindow *window = resizable_window(600, 300);
+    NSView *content = window.contentView, *view = controller.view;
+    view.translatesAutoresizingMaskIntoConstraints = NO;
+    [content addSubview:view];
+    [NSLayoutConstraint activateConstraints:@[
+        [view.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
+        [view.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
+        [view.topAnchor constraintEqualToAnchor:content.topAnchor],
+        [view.bottomAnchor constraintEqualToAnchor:content.bottomAnchor],
+    ]];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    NSSize both = least_size(window);
+    CGFloat sideWidth = side.viewController.view.frame.size.width, bodyWidth = body.viewController.view.frame.size.width;
+    side.collapsed = YES;
+    pump();
+    NSSize one = least_size(window);
+    [window close];
+    ASSERT_DOUBLE_EQ(both.width, 185 + 1 + 120, 1.0);
+    ASSERT_DOUBLE_EQ(both.height, 90, 1.0);
+    ASSERT_DOUBLE_EQ(sideWidth, 185, 1.0);
+    ASSERT_DOUBLE_EQ(bodyWidth, 120, 1.0);
+    ASSERT_DOUBLE_EQ(one.width, 120, 1.0);
+}
+
 /* The size a built-in control asks for, as AppKit reports it: its natural size, or NSViewNoIntrinsicMetric along the
    axis where it takes what it gets (macOS 27: OK button 42.5 x 24, slider -1 x 16, vertical slider 16 x -1, field
    -1 x 24, bar -1 x 20, spinner 32 x 32, separator -1 x 1, empty image view 0 x 0, tab/scroll/split view -1 x -1;
@@ -2380,6 +2423,7 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_form_beside_a_list_keeps_its_width);
     RUN_TEST(test_help_button_stays_round_when_its_row_is_pushed);
     RUN_TEST(test_a_window_grows_for_constraints_above_500);
+    RUN_TEST(test_a_window_is_no_smaller_than_its_split_panes_need);
     RUN_TEST(test_controls_have_an_intrinsic_size);
     RUN_TEST(test_subclass_intrinsic_size_places_the_view);
     RUN_TEST(test_fitting_size_of_nested_containers);

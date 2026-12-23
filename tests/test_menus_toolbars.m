@@ -1047,6 +1047,33 @@ static void test_toolbar_items_are_inserted_and_removed(void) {
     ASSERT_EQ(countAfterBadIndex, 3);
 }
 
+/* The window gets no narrower than the items of its toolbar need (AppKit puts what does not fit into a menu, which is
+   missing here) */
+static void test_a_window_is_no_narrower_than_its_toolbar(void) {
+    MTToolbarDelegate *delegate = [[MTToolbarDelegate alloc] init];
+    NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"mt-narrow"];
+    toolbar.delegate = delegate;
+    NSWindow *window = show_window(nil);
+    window.toolbar = toolbar;
+    pump(10);
+    [window setContentSize:NSMakeSize(20, 200)];
+    pump(20);
+    CGFloat width = window.contentView.frame.size.width, end = 0;
+    BOOL squeezed = NO;
+    for (NSToolbarItem *item in toolbar.items) {
+        NSRect f = [item _shownView].frame;
+        if (NSMaxX(f) > end) end = NSMaxX(f);
+        int least = 0;
+        _crb_view_measure([[item _shownView] _peer], NO, -1, &least, NULL);
+        if (f.size.width + 0.5 < least) squeezed = YES;
+    }
+    [window close];
+    pump(5);
+    ASSERT_TRUE(end > 60);
+    ASSERT_TRUE(end <= width);
+    ASSERT_TRUE(!squeezed);
+}
+
 /* As in AppKit: the items are validated when the toolbar is shown (and after events): validateToolbarItem: of the
    target, else enabled when someone does the action; the button follows -enabled */
 static void test_toolbar_items_are_validated(void) {
@@ -1284,6 +1311,7 @@ void run_menus_toolbars_tests(void) {
     RUN_TEST(test_disabled_item_with_a_submenu_is_insensitive);
 #endif
     RUN_TEST(test_toolbar_items_are_inserted_and_removed);
+    RUN_TEST(test_a_window_is_no_narrower_than_its_toolbar);
     RUN_TEST(test_toolbar_items_are_validated);
     RUN_TEST(test_pull_down_list_keeps_its_title);
     RUN_TEST(test_popup_list_title_is_the_selected_item);

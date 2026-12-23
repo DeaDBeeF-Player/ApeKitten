@@ -203,18 +203,32 @@ static int _cr_toolbar_gap(_CRToolbarSlot *a, _CRToolbarSlot *b) {
     return kToolbarSpacing;
 }
 
+/* The width the items need, with the spaces and margins */
+- (int)_leastWidth {
+    NSUInteger n = _slots.count;
+    if (n == 0) return 0;
+    int width = 2 * kToolbarMargin;
+    for (NSUInteger i = 0; i < n; i++) {
+        width += _slots[i]->baseWidth;
+        if (i + 1 < n) width += _cr_toolbar_gap(_slots[i], _slots[i + 1]);
+    }
+    return width;
+}
+
+/* The window is no narrower than the items need. In AppKit it can be: the items which do not fit go into a menu at the
+   end of the toolbar; there is none here, they would be cut off. */
+- (void)_measureOwnLayoutVertical:(BOOL)vertical minimum:(int *)minimum natural:(int *)natural {
+    *minimum = *natural = vertical ? 0 : [self _leastWidth];
+}
+
 - (void)_layoutSubviewsWidth:(int)W height:(int)H {
     NSUInteger n = _slots.count;
     if (n == 0) return;
     int *widths = calloc(n, sizeof(int));
     if (!widths) return;
 
-    int used = 2 * kToolbarMargin;
-    for (NSUInteger i = 0; i + 1 < n; i++) used += _cr_toolbar_gap(_slots[i], _slots[i + 1]);
-    for (NSUInteger i = 0; i < n; i++) {
-        widths[i] = _slots[i]->baseWidth;
-        used += widths[i];
-    }
+    int used = [self _leastWidth];
+    for (NSUInteger i = 0; i < n; i++) widths[i] = _slots[i]->baseWidth;
     /* Share the free width among the flexible items, a bounded one stops at its maximum */
     int free_ = W - used;
     BOOL grew = YES;

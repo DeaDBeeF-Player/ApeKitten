@@ -74,13 +74,20 @@ static SIZE _cr_outer_size(_CRWin32Window *w, int width, int height) {
     return size;
 }
 
-/* The smallest client area the content asks for, in points: its constraints', as GTK keeps to them */
+/* The smallest client area the content and the toolbar ask for, in points: the content's constraints', as GTK keeps to
+   them, and the width of the toolbar's items */
 static void _cr_content_minimum(_CRWin32Window *w, int *width, int *height) {
     *width = 0;
     *height = 0;
-    if (!w->content) return;
+    int bar = 0;
+    if (w->toolbar) _crb_view_measure((__bridge CRViewPeer)w->toolbar, NO, -1, &bar, NULL);
+    if (!w->content) {
+        *width = bar;
+        return;
+    }
     CRViewPeer content = (__bridge CRViewPeer)w->content;
     _crb_view_measure(content, NO, -1, width, NULL);
+    if (bar > *width) *width = bar;
     _crb_view_measure(content, YES, *width > 0 ? *width : -1, height, NULL);
     if (*height > 0) *height += (int)_crb_window_chrome_height((__bridge CRWindowPeer)w);
 }

@@ -317,6 +317,26 @@
     return m;
 }
 
+/* As in AppKit a split view, and so the window, is no smaller than what is in the panes allows (macOS 27: a window whose
+   sidebar needs 285 points stops at 285) */
+- (void)_measureOwnLayoutVertical:(BOOL)vertical minimum:(int *)minimum natural:(int *)natural {
+    BOOL along = vertical != _vertical;
+    CGFloat least = 0.0;
+    BOOL first = YES;
+    for (_CRSplitPane *p in _panes) {
+        if (p->collapsed || !p->view) continue;
+        if (along) {
+            least += [self _effectiveMinOfPane:p] + (first ? 0.0 : self.dividerThickness);
+        } else {
+            int across = 0;
+            if ([p->view _peer]) _crb_view_measure([p->view _peer], vertical, -1, &across, NULL);
+            if ((CGFloat)across > least) least = (CGFloat)across;
+        }
+        first = NO;
+    }
+    *minimum = *natural = (int)ceil(least);
+}
+
 /* Hands out delta (positive: grow, negative: shrink) to the panes, lowest holding priority first;
    panes with the same priority share it in proportion to their size. */
 - (void)_distribute:(CGFloat)delta {

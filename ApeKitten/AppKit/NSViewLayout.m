@@ -264,9 +264,13 @@ static void _cr_ctx_measure_leaf(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
         if ([label _drawnLabelWraps]) nd->isWrapping = YES;
     } else if (!hasW || !hasH) {
         if ([v isKindOfClass:[NSScrollView class]] ||
-            [v isKindOfClass:[NSSplitView class]] ||
             [v isKindOfClass:[NSImageView class]]) {
             /* Stretchy containers / image views have no intrinsic size */
+        } else if ([v isKindOfClass:[NSSplitView class]]) {
+            /* neither has a split view, but its panes need room */
+            int natural = 0;
+            if (!hasW) _cr_measure_widget(v, NO, &minW, &natural);
+            if (!hasH) _cr_measure_widget(v, YES, &minH, &natural);
         } else if ([v isKindOfClass:[NSBox class]]) {
             if (!hasW) { hasW = YES; minW = natW = 1; }
             if (!hasH) { hasH = YES; minH = natH = 2; }
