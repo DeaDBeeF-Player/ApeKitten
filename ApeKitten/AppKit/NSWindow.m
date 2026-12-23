@@ -19,6 +19,7 @@
 NSString *const NSWindowWillCloseNotification = @"NSWindowWillCloseNotification";
 NSString *const NSWindowDidBecomeKeyNotification = @"NSWindowDidBecomeKeyNotification";
 NSString *const NSWindowDidResignKeyNotification = @"NSWindowDidResignKeyNotification";
+NSString *const NSWindowDidResizeNotification = @"NSWindowDidResizeNotification";
 NSString *const NSWindowDidChangeBackingPropertiesNotification = @"NSWindowDidChangeBackingPropertiesNotification";
 NSString *const NSBackingPropertyOldScaleFactorKey = @"NSBackingPropertyOldScaleFactorKey";
 NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChangeOcclusionStateNotification";
@@ -78,6 +79,7 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
     NSSize _minSize;
     /* the content area the program asked for, or the user gave the window since; the menu bar and toolbar come on top */
     NSSize _wantedContentSize;
+    NSSize _toldFrameSize; /* the size of the frame which -windowDidResize: was sent for last */
     BOOL _changingChrome; /* the menu bar, the toolbar or the content is being replaced: the size in between is not kept */
     BOOL _chromeBuilt; /* the menu bar and the toolbar were made for the peer: a new content view needs no more */
     BOOL _countedOpen;
@@ -323,6 +325,19 @@ void _CRWindowResized(NSWindow *win, int width, int height) {
     if (width > 0 && contentHeight > 0.0) win->_wantedContentSize = NSMakeSize(width, contentHeight);
 }
 
+/* As in AppKit for every change of the size of the frame, whoever made it: also of a window which is not shown, and for
+   a toolbar which comes or goes. Not for the first show, unless the window gets another size than it was asked to have. */
+void _CRWindowFrameSizeChanged(NSWindow *win) {
+    if (win->_deallocating || win->_changingChrome || !win->_peer) return;
+    NSSize size = win.frame.size;
+    if (NSEqualSizes(size, win->_toldFrameSize)) return;
+    win->_toldFrameSize = size;
+    NSNotification *note = [NSNotification notificationWithName:NSWindowDidResizeNotification object:win];
+    id delegate = win.delegate;
+    if ([delegate respondsToSelector:@selector(windowDidResize:)]) [delegate windowDidResize:note];
+    [[NSNotificationCenter defaultCenter] postNotificationName:note.name object:win];
+}
+
 /* The new first responder is not told twice:-makeFirstResponder: sets _changingFirstResponder while it moves the focus
    itself. */
 void _CRWindowFocusChanged(NSWindow *win, CRViewPeer focus) {
@@ -376,6 +391,7 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
 
             _CRAutoLayoutContainerView *defaultContent = [[_CRAutoLayoutContainerView alloc] initWithFrame:contentRect];
             self.contentView = defaultContent;
+            _toldFrameSize = self.frame.size;
         }
     }
     return self;
@@ -426,6 +442,8 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
     if (!_peer || _wantedContentSize.width <= 0.0 || _wantedContentSize.height <= 0.0) return;
     _crb_window_set_size(_peer, (int)_wantedContentSize.width,
                          (int)(_wantedContentSize.height + [self _chromeHeight]));
+    /* (now where the toolkit has done it at once, else it tells when it has) */
+    if (_placementDone) _CRWindowFrameSizeChanged(self);
 }
 
 - (void)_rebuildChrome {
@@ -990,6 +1008,7 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
     if (!_peer || size.width <= 0 || size.height <= 0) return;
     _wantedContentSize = NSMakeSize(size.width, size.height - [self _chromeHeight]);
     _crb_window_set_size(_peer, (int)size.width, (int)size.height);
+    _CRWindowFrameSizeChanged(self);
 }
 
 - (void)setContentSize:(NSSize)size {
@@ -997,6 +1016,7 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
         _askedOrigin.y += _wantedContentSize.height - size.height; /* the top stays, as in AppKit */
         _wantedContentSize = size;
         [self _applyWantedContentSize];
+        _CRWindowFrameSizeChanged(self);
     }
 }
 
@@ -1241,6 +1261,7 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
         }
         _CRModalStateChanged(); /* a window shown during a modal session: blocked, unless it is the session's */
         _CRAppearanceChange *change = [self _willSetViewsShown:YES];
+        if (!_placementDone) _toldFrameSize = self.frame.size; /* (the menu bar has come since the last change) */
         [self _placeBeforeFirstShow];
         if (!activating) {
             BOOL floating = [self isKindOfClass:[NSPanel class]] && ((NSPanel *)self).floatingPanel;

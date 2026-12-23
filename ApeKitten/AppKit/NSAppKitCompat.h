@@ -446,6 +446,9 @@ extern NSString *const NSAppearanceNameVibrantDark;
 extern NSString *const NSWindowWillCloseNotification NS_SWIFT_NAME(NSWindow.willCloseNotification);
 extern NSString *const NSWindowDidBecomeKeyNotification NS_SWIFT_NAME(NSWindow.didBecomeKeyNotification);
 extern NSString *const NSWindowDidResignKeyNotification NS_SWIFT_NAME(NSWindow.didResignKeyNotification);
+/* The frame has another size, whoever changed it. On GTK a shown window tells of a size which the program sets a moment
+   after -setFrame:display:, when it has it. */
+extern NSString *const NSWindowDidResizeNotification NS_SWIFT_NAME(NSWindow.didResizeNotification);
 /* The window's scale factor changed (it moved to a monitor with another scale); the userInfo has the old factor
    (NSNumber) under NSBackingPropertyOldScaleFactorKey */
 extern NSString *const NSWindowDidChangeBackingPropertiesNotification NS_SWIFT_NAME(NSWindow.didChangeBackingPropertiesNotification);

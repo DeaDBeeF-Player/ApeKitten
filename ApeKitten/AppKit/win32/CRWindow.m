@@ -389,6 +389,7 @@ static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
                     _crb_window_size((__bridge CRWindowPeer)w, &width, &height);
                     _CRWindowResized(window, width, height);
                 }
+                if (window && w->hwnd) _CRWindowFrameSizeChanged(window);
             }
             break;
         case WM_WINDOWPOSCHANGED: {
@@ -511,7 +512,6 @@ CRWindowPeer _crb_window_create(void *window, NSSize contentSize, BOOL resizable
     }
     _CRWin32Window *w = [[_CRWin32Window alloc] init];
     w->nsWindow = window;
-    w->hover = [NSMutableArray array];
     w->cursor = _cr_cursor_of_name(nil);
     DWORD style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
     if (!resizable) style &= ~(DWORD)(WS_THICKFRAME | WS_MAXIMIZEBOX);

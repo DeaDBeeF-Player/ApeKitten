@@ -39,9 +39,8 @@ extern void _CRApplyThemeClass(GtkWidget *window);
     double centreX, centreY; /* mode 1: the point (Y down) */
     GdkRectangle centreArea; /* the area it stays in */
     int centreWidth, centreHeight; /* the size the position was worked out for */
-#if CR_GTK == 3
     int allocatedWidth, allocatedHeight; /* the window's last size: only another size is told to the shared code */
-#else
+#if CR_GTK == 4
     int wantedWidth, wantedHeight; /* the size without what GTK draws around it, not known before the window is realized */
 #endif
 }
@@ -686,6 +685,15 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
    window. The size of a window is always the one without them, that of the root box, as when the window manager draws
    them. GTK 3 adds them to the default size by itself, GTK 4 leaves only the shadow out of it. */
 
+/* After the layout, not from inside of it: the delegate may change views or the window */
+static void _cr_window_tell_size_later(NSWindow *win) {
+    __weak NSWindow *weak = win;
+    _crb_app_perform_when_idle(^{
+        NSWindow *strong = weak;
+        if (strong) _CRWindowFrameSizeChanged(strong);
+    });
+}
+
 #if CR_GTK == 3
 static void _cr_window_allocate_cb(GtkWidget *widget, GtkAllocation *windowAllocation, gpointer user_data) {
     (void)windowAllocation;
@@ -696,6 +704,7 @@ static void _cr_window_allocate_cb(GtkWidget *widget, GtkAllocation *windowAlloc
     if (width == s->allocatedWidth && height == s->allocatedHeight) return;
     s->allocatedWidth = width;
     s->allocatedHeight = height;
+    _cr_window_tell_size_later(win);
     if (!gtk_widget_get_mapped(widget) || gtk_window_is_maximized(GTK_WINDOW(widget)) ||
         _cr_gtk_window_is_fullscreen(widget)) {
         return;
@@ -860,9 +869,23 @@ static void _cr_window_surface_mapped_cb(GObject *surface, GParamSpec *pspec, gp
     if (win && _cr_state(win)) _CRWindowOnScreenChanged(win, gdk_surface_get_mapped(GDK_SURFACE(surface)));
 }
 
+/* GTK's own handler has given the widgets their sizes */
+static void _cr_window_surface_layout_cb(GdkSurface *surface, int width, int height, gpointer user_data) {
+    (void)surface; (void)width; (void)height;
+    NSWindow *win = (__bridge NSWindow *)user_data;
+    _CRGtkWindow *s = win ? _cr_state(win) : nil;
+    if (!s || !s->rootBox) return;
+    int w = _cr_gtk_width(s->rootBox), h = _cr_gtk_height(s->rootBox);
+    if (w == s->allocatedWidth && h == s->allocatedHeight) return;
+    s->allocatedWidth = w;
+    s->allocatedHeight = h;
+    _cr_window_tell_size_later(win);
+}
+
 static void _cr_window_realize_cb(GtkWidget *widget, gpointer user_data) {
     GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(widget));
     if (surface && GDK_IS_TOPLEVEL(surface)) {
+        g_signal_connect_after(surface, "layout", G_CALLBACK(_cr_window_surface_layout_cb), user_data);
         g_signal_connect(surface, "notify::state", G_CALLBACK(_cr_window_surface_state_cb), user_data);
         g_signal_connect(surface, "notify::mapped", G_CALLBACK(_cr_window_surface_mapped_cb), user_data);
     }
