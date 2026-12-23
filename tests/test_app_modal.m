@@ -1184,11 +1184,48 @@ static void test_menu_key_equivalents_in_a_modal_session(void) {
     pump();
 }
 
+/* As measured on macOS: NSApp.keyWindow is the window whose isKeyWindow is YES. While the program is not the active one
+   (here: no window manager gives a window the focus, or Windows has taken it away) no window is, and NSApp.keyWindow is
+   nil, also for a window which was shown with makeKeyAndOrderFront:. An action without a target still finds the window
+   shown last. */
+static BOOL key_window_is(NSWindow *key, NSArray<NSWindow *> *windows) {
+    if (NSApp.keyWindow != key) return NO;
+    for (NSWindow *window in windows) {
+        if (window.isKeyWindow != (window == key)) return NO;
+    }
+    return YES;
+}
+
+static void test_key_window_of_the_application_says_it_is_the_key_one(void) {
+    NSWindow *first = show_window(200, 100), *second = show_window(200, 100);
+    NSArray<NSWindow *> *both = @[ first, second ];
+    BOOL shown = key_window_is(second.isKeyWindow ? second : nil, both);
+    BOOL inactive = YES;
+#ifdef _WIN32
+    HWND hwnd = _cr_win32_window_hwnd(second);
+    SendMessageW(hwnd, WM_ACTIVATE, WA_INACTIVE, 0);
+    inactive = key_window_is(nil, both);
+#endif
+    id target = [NSApp targetForAction:@selector(modalTestAction:)];
+#ifdef _WIN32
+    SendMessageW(hwnd, WM_ACTIVATE, WA_ACTIVE, 0);
+    shown = shown && key_window_is(second, both);
+#endif
+    id wanted = second.contentView;
+    [second close];
+    [first close];
+    pump();
+    ASSERT_TRUE(shown);
+    ASSERT_TRUE(inactive);
+    ASSERT_TRUE(target == wanted);
+}
+
 void run_app_modal_tests(void) {
     printf("=== Window list, screen coordinates, modal sessions ===\n");
     @autoreleasepool {
         [NSApplication sharedApplication];
     }
+    RUN_TEST(test_key_window_of_the_application_says_it_is_the_key_one);
     RUN_TEST(test_windows_are_listed_in_creation_order);
     RUN_TEST(test_windows_forget_released_windows);
     RUN_TEST(test_shown_window_is_kept_until_closed);

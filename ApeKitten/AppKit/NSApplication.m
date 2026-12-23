@@ -192,7 +192,8 @@ static void _cr_terminate_now(NSApplication *app) {
     while ([window _crAttachedParent]) window = [window _crAttachedParent];
     return window;
 }
-- (NSWindow *)keyWindow { return _CRActiveWindow(); }
+/* As on macOS: the window whose -isKeyWindow is YES, nil while the program is not the active one */
+- (NSWindow *)keyWindow { return _CRKeyWindow(); }
 - (NSArray<NSWindow *> *)windows { return _CRAllWindows(); }
 - (NSWindow *)modalWindow { return _CRModalWindow(); }
 

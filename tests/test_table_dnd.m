@@ -1184,6 +1184,7 @@ static void test_gtk3_outline_drag_and_table_row_onto_outline(void) {
     ASSERT_TRUE(_cr_gtk_test_real_button(top, TRUE));
     point_at(top, t, 3, 0.9);
     point_at(top, ov, 2, 0.5);
+    pump_until(^BOOL { return called(tds, @"willBegin"); }); /* (the first drag of a program begins later) */
     point_at(top, ov, 4, 0.5);
     pump_until(^BOOL { return [ods.seenItem isEqualToString:@"B"]; });
     ASSERT_STR_EQ([ods.seenItem UTF8String], "B");

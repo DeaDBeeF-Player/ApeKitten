@@ -54,6 +54,8 @@ extern NSArray<NSWindow *> *_CRAllWindows(void);
 /* A modal session began or ended, or a window was shown: blocks the windows which are to take no input */
 extern void _CRModalStateChanged(void);
 
+/* The window which has the keyboard (-isKeyWindow), nil while the program is not the active one */
+extern NSWindow *_CRKeyWindow(void);
 /* The window actions go to: the key one, or else the last one shown, or else the main window */
 extern NSWindow *_CRActiveWindow(void);
 /* The window which has this one as a sheet (attached or waiting), or nil */

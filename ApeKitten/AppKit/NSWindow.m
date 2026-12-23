@@ -181,11 +181,15 @@ void _CRWindowToolbarsChanged(void) {
     }
 }
 
-NSWindow *_CRActiveWindow(void) {
+NSWindow *_CRKeyWindow(void) {
     for (int i = 0; i < g_windowCount; i++) {
         if ([g_windows[i] isKeyWindow]) return g_windows[i];
     }
-    return g_lastKeyWindow ?: g_menuWindow;
+    return nil;
+}
+
+NSWindow *_CRActiveWindow(void) {
+    return _CRKeyWindow() ?: (g_lastKeyWindow ?: g_menuWindow);
 }
 
 /* The window which has this one as a sheet, attached or waiting: for -[NSApp endSheet:], which names no parent */

@@ -23,11 +23,20 @@
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
 #endif
 
+#ifndef _WIN32
+static inline gboolean render_theme_wait_over(gpointer over) {
+    *(gboolean *)over = TRUE;
+    return G_SOURCE_REMOVE;
+}
+#endif
+
 /* Brings the program up and puts it in the state the tests of colours expect, so that such a test does not depend on
    an earlier suite for that: NSApp exists (without it NSApp.appearance and NSApp.mainMenu go nowhere, and on GTK
    there is no GtkSettings yet) and, on GTK, the theme is GTK's own Adwaita, which has a dark variant (the machine's
    setting may name a theme that is not installed, the Docker image says Yaru, and the colours are then others). The
-   appearance is the system's again. */
+   appearance is the system's again. The library takes over the colours of another theme a moment after the setting
+   has changed (120 ms), so the first test which changes it waits for that: otherwise the colours change in the middle
+   of the test, between the colour it asked for and the drawing it looks at. */
 static inline void render_prepare_colours(void) {
     [NSApplication sharedApplication];
     NSApp.appearance = nil;
@@ -35,7 +44,13 @@ static inline void render_prepare_colours(void) {
     GtkSettings *settings = gtk_settings_get_default();
     gchar *name = NULL;
     g_object_get(settings, "gtk-theme-name", &name, NULL);
-    if (!name || strcmp(name, "Adwaita") != 0) g_object_set(settings, "gtk-theme-name", "Adwaita", NULL);
+    if (!name || strcmp(name, "Adwaita") != 0) {
+        g_object_set(settings, "gtk-theme-name", "Adwaita", NULL);
+        /* a timer set after the library's own, and longer: that one has run when this one does */
+        gboolean over = FALSE;
+        g_timeout_add(200, render_theme_wait_over, &over);
+        while (!over) g_main_context_iteration(NULL, TRUE);
+    }
     g_free(name);
 #endif
 }
