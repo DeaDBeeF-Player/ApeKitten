@@ -45,6 +45,7 @@ typedef struct {
     BOOL hasExplicitH;
     BOOL inContainer;
     BOOL visible;
+    BOOL inHidden; // hidden, or in a view which is
     cr_var_t vBase; // first text baseline, made on demand; 0 when there is none
 } _CRLayoutNode;
 
@@ -203,6 +204,17 @@ static BOOL _cr_has_no_intrinsic_height(NSView *v) {
     return [v isKindOfClass:[NSSlider class]] && [(NSSlider *)v isVertical];
 }
 
+/* The sizes the widget asks for. The toolkits measure nothing for a widget which does not show, so for a hidden view
+   these are the sizes it had when it was hidden. */
+static void _cr_measure_widget(NSView *v, BOOL vertical, int *minimum, int *natural) {
+    if (v->_hidden) {
+        *minimum = vertical ? v->_hiddenMinH : v->_hiddenMinW;
+        *natural = vertical ? v->_hiddenNatH : v->_hiddenNatW;
+        return;
+    }
+    _crb_view_measure([v _peer], vertical, -1, minimum, natural);
+}
+
 static void _cr_ctx_measure_leaf(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
     NSView *v = nd->view;
     CRViewPeer peer = [v _peer];
@@ -237,8 +249,8 @@ static void _cr_ctx_measure_leaf(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
             if (!hasH) { hasH = YES; minH = natH = 32; }
         } else if ([v isKindOfClass:[NSSlider class]]) {
             int gMinW = 0, gNatW = 0, gMinH = 0, gNatH = 0;
-            _crb_view_measure(peer, NO, -1, &gMinW, &gNatW);
-            _crb_view_measure(peer, YES, -1, &gMinH, &gNatH);
+            _cr_measure_widget(v, NO, &gMinW, &gNatW);
+            _cr_measure_widget(v, YES, &gMinH, &gNatH);
             if ([(NSSlider *)v isVertical]) {
                 if (!hasW) { hasW = YES; minW = gMinW; natW = gNatW > gMinW ? gNatW : gMinW; }
                 if (!hasH) { minH = gMinH; natH = 0; }
@@ -250,14 +262,14 @@ static void _cr_ctx_measure_leaf(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
             /* NSTabView enforces its tab pages' minimum size, but stretches freely to fill
                available space (never hugging against sibling buttons/controls). */
             int gMinW = 0, gNatW = 0, gMinH = 0, gNatH = 0;
-            _crb_view_measure(peer, NO, -1, &gMinW, &gNatW);
-            _crb_view_measure(peer, YES, -1, &gMinH, &gNatH);
+            _cr_measure_widget(v, NO, &gMinW, &gNatW);
+            _cr_measure_widget(v, YES, &gMinH, &gNatH);
             if (!hasW) { minW = gMinW; natW = 0; }
             if (!hasH) { minH = gMinH; natH = 0; }
         } else if (!_crb_view_hosts_subviews(peer)) {
             int gMinW = 0, gNatW = 0, gMinH = 0, gNatH = 0;
-            _crb_view_measure(peer, NO, -1, &gMinW, &gNatW);
-            _crb_view_measure(peer, YES, -1, &gMinH, &gNatH);
+            _cr_measure_widget(v, NO, &gMinW, &gNatW);
+            _cr_measure_widget(v, YES, &gMinH, &gNatH);
             if (!hasW) {
                 hasW = (gNatW > 0 || gMinW > 0);
                 minW = gMinW;
@@ -721,17 +733,92 @@ static void _cr_al_measure_tree(NSView *root, BOOL vertical, int for_size, int *
     _cr_ctx_free(&ctx);
 }
 
+/* As in AppKit a hidden view has the frame which its constraints or its mask give it, and so have the views in it. Their
+   widgets are left alone: the toolkit places none which does not show. */
+static void _cr_al_note_hidden_frame(NSView *view, NSView *parent) {
+    if (!view->_hasSolvedLayout) return;
+    NSRect old = view->_frame;
+    int y = view->_solvedY;
+    if (!parent.isFlipped) y = (int)parent->_frame.size.height - view->_solvedY - view->_solvedH;
+    view->_frame = NSMakeRect((CGFloat)view->_solvedX, (CGFloat)y, (CGFloat)view->_solvedW, (CGFloat)view->_solvedH);
+    view->_sizeAheadOfPeer = YES;
+    [view _postFrameChangeFrom:old];
+    CRViewPeer peer = [view _peer];
+    if (!_crb_view_hosts_subviews(peer) || _crb_view_has_custom_layout(peer)) return;
+    for (NSView *sub in [view->_subviews copy]) {
+        _cr_al_note_hidden_frame(sub, view);
+    }
+}
+
 static void _cr_al_allocate_solved_children(NSView *parent) {
     if (!parent || !parent->_subviews) return;
     BOOL flipped = parent.isFlipped;
     for (NSView *sub in parent->_subviews) {
-        if (sub->_hidden) continue;
+        if (sub->_hidden) {
+            _cr_al_note_hidden_frame(sub, parent);
+            continue;
+        }
         if (sub->_hasSolvedLayout) {
             NSRect old = sub->_frame;
             [sub _placeInParentX:sub->_solvedX y:sub->_solvedY width:sub->_solvedW height:sub->_solvedH];
             /* the widget is placed from the top left; the frame is in the superview's coordinates */
             if (!flipped) sub->_frame.origin.y = parent->_frame.size.height - sub->_solvedY - sub->_solvedH;
             [sub _postFrameChangeFrom:old];
+        }
+    }
+}
+
+/* Adds the sizes which the hidden views have of their own to a system which is solved without them (a hidden control
+   makes no room for itself). Returns NO if there is none. */
+static BOOL _cr_ctx_measure_hidden(_CRLayoutSolveCtx *ctx) {
+    BOOL any = NO;
+    for (int i = 1; i < ctx->count; i++) {
+        _CRLayoutNode *nd = &ctx->nodes[i];
+        if (nd->visible || !nd->isLeaf || (nd->hasExplicitW && nd->hasExplicitH)) continue;
+        NSSize design = nd->view->_designFrame.size;
+        if (!_cr_node_is_al_managed(nd) && (design.width > 0.0 || design.height > 0.0)) continue; /* its frame says it */
+        _cr_ctx_measure_leaf(ctx, nd);
+        any = YES;
+    }
+    return any;
+}
+
+/* Stores the solved frames, relative to the superview, on the views: on every one, or on those which are hidden and
+   those in them */
+static void _cr_ctx_store_frames(_CRLayoutSolveCtx *ctx, BOOL hiddenOnly) {
+    for (int i = 1; i < ctx->count; i++) {
+        _CRLayoutNode *nd = &ctx->nodes[i];
+        _CRLayoutNode *pnd = &ctx->nodes[nd->parentIdx];
+        nd->inHidden = !nd->visible || pnd->inHidden;
+        if (hiddenOnly && !nd->inHidden) continue;
+        NSView *v = nd->view;
+        /* from the alignment rects to the frames */
+        NSEdgeInsets insets = v.alignmentRectInsets;
+        NSEdgeInsets parentInsets = nd->parentIdx > 0 ? pnd->view.alignmentRectInsets : NSEdgeInsetsMake(0, 0, 0, 0);
+        double px = cr_var_value(ctx->solver, pnd->vL) - parentInsets.left;
+        double py = cr_var_value(ctx->solver, pnd->vT) - parentInsets.top;
+        double x = cr_var_value(ctx->solver, nd->vL) - insets.left - px;
+        /* a view which nothing places, not even a frame, stays at the origin */
+        if (!_cr_node_is_al_managed(nd) && v->_designFrame.size.width <= 0.0 && v->_designFrame.size.height <= 0.0) {
+            x += insets.left;
+        }
+        double y = cr_var_value(ctx->solver, nd->vT) - insets.top - py;
+        double w = cr_var_value(ctx->solver, nd->vW) + insets.left + insets.right;
+        double h = cr_var_value(ctx->solver, nd->vH) + insets.top + insets.bottom;
+
+        v->_solvedX = (int)floor(x + 0.5);
+        v->_solvedY = (int)floor(y + 0.5);
+        v->_solvedW = (int)floor(w + 0.5);
+        v->_solvedH = (int)floor(h + 0.5);
+        if (v->_solvedW < 1) v->_solvedW = 1;
+        if (v->_solvedH < 1) v->_solvedH = 1;
+        v->_hasSolvedLayout = YES;
+
+        if (getenv("APEKITTEN_DEBUG_LAYOUT")) {
+            fprintf(stderr, "[cassowary] %s -> (%d,%d %dx%d) parent=%s\n",
+                    class_getName(object_getClass(v)),
+                    v->_solvedX, v->_solvedY, v->_solvedW, v->_solvedH,
+                    class_getName(object_getClass(pnd->view)));
         }
     }
 }
@@ -753,40 +840,8 @@ static void _cr_al_allocate_tree(NSView *root, int W, int H) {
 
     _cr_ctx_update_wrapping_leaves(&ctx);
 
-    /* Store parent-relative solved frames on every node in the tree */
-    for (int i = 1; i < ctx.count; i++) {
-        _CRLayoutNode *nd = &ctx.nodes[i];
-        _CRLayoutNode *pnd = &ctx.nodes[nd->parentIdx];
-        NSView *v = nd->view;
-        /* from the alignment rects to the frames */
-        NSEdgeInsets insets = v.alignmentRectInsets;
-        NSEdgeInsets parentInsets = nd->parentIdx > 0 ? pnd->view.alignmentRectInsets : NSEdgeInsetsMake(0, 0, 0, 0);
-        double px = cr_var_value(ctx.solver, pnd->vL) - parentInsets.left;
-        double py = cr_var_value(ctx.solver, pnd->vT) - parentInsets.top;
-        double x = cr_var_value(ctx.solver, nd->vL) - insets.left - px;
-        /* a view which nothing places, not even a frame, stays at the origin */
-        if (!_cr_node_is_al_managed(nd) && v->_designFrame.size.width <= 0.0 && v->_designFrame.size.height <= 0.0) {
-            x += insets.left;
-        }
-        double y = cr_var_value(ctx.solver, nd->vT) - insets.top - py;
-        double w = cr_var_value(ctx.solver, nd->vW) + insets.left + insets.right;
-        double h = cr_var_value(ctx.solver, nd->vH) + insets.top + insets.bottom;
-
-        v->_solvedX = (int)floor(x + 0.5);
-        v->_solvedY = (int)floor(y + 0.5);
-        v->_solvedW = (int)floor(w + 0.5);
-        v->_solvedH = (int)floor(h + 0.5);
-        if (v->_solvedW < 1) v->_solvedW = 1;
-        if (v->_solvedH < 1) v->_solvedH = 1;
-        v->_hasSolvedLayout = YES;
-
-        if (getenv("APEKITTEN_DEBUG_LAYOUT")) {
-            fprintf(stderr, "[cassowary] %s -> (%d,%d %dx%d) parent=%s\n",
-                    class_getName(object_getClass(v)),
-                    v->_solvedX, v->_solvedY, v->_solvedW, v->_solvedH,
-                    class_getName(object_getClass(pnd->view)));
-        }
-    }
+    _cr_ctx_store_frames(&ctx, NO);
+    if (_cr_ctx_measure_hidden(&ctx)) _cr_ctx_store_frames(&ctx, YES);
 
     _cr_ctx_free(&ctx);
 

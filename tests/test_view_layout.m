@@ -687,6 +687,99 @@ static void test_moved_view_keeps_its_frame(void) {
     [window close];
 }
 
+/* A hidden view has the frame which its constraints or its mask give it, and so have the views in it (the frames are
+   those of macOS). It does not show, and is not hit. */
+static void test_hidden_views_have_their_frame(void) {
+    NSWindow *window = resizable_window(400, 200);
+    NSView *content = window.contentView;
+    NSView *hidden = plain(0, 0), *inner = plain(0, 0), *text = label(@"Hidden label"), *seen = label(@"Hidden label");
+    for (NSView *view in @[ hidden, inner, text, seen ]) view.translatesAutoresizingMaskIntoConstraints = NO;
+    NSView *framed = [[NSView alloc] initWithFrame:NSMakeRect(300, 10, 40, 40)];
+    framed.autoresizingMask = NSViewMinXMargin;
+    hidden.hidden = text.hidden = framed.hidden = YES;
+    [hidden addSubview:inner];
+    for (NSView *view in @[ hidden, text, seen, framed ]) [content addSubview:view];
+    [NSLayoutConstraint activateConstraints:@[
+        [hidden.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20],
+        [hidden.topAnchor constraintEqualToAnchor:content.topAnchor constant:10],
+        [hidden.widthAnchor constraintEqualToConstant:60],
+        [hidden.heightAnchor constraintEqualToConstant:30],
+        [inner.leadingAnchor constraintEqualToAnchor:hidden.leadingAnchor constant:5],
+        [inner.trailingAnchor constraintEqualToAnchor:hidden.trailingAnchor constant:-5],
+        [inner.topAnchor constraintEqualToAnchor:hidden.topAnchor constant:4],
+        [inner.heightAnchor constraintEqualToConstant:10],
+        [text.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-10],
+        [text.topAnchor constraintEqualToAnchor:content.topAnchor constant:10],
+        [seen.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-10],
+        [seen.topAnchor constraintEqualToAnchor:content.topAnchor constant:60],
+    ]];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    ASSERT_FRAME(hidden, 20, 160, 60, 30);
+    ASSERT_DOUBLE_EQ(hidden.bounds.size.width, 60, 0.5);
+    ASSERT_FRAME(inner, 5, 16, 50, 10);
+    ASSERT_FRAME(framed, 300, 10, 40, 40);
+    /* a control has its own size, as the same one which shows (nearly: a toolkit may measure a widget a little
+       differently before it is in a window) */
+    NSRect like = seen.frame;
+    ASSERT_TRUE(like.size.width > 20);
+    ASSERT_DOUBLE_EQ(text.frame.origin.x, like.origin.x, 3.0);
+    ASSERT_DOUBLE_EQ(text.frame.origin.y, like.origin.y + 50, 3.0);
+    ASSERT_DOUBLE_EQ(NSMaxX(text.frame), NSMaxX(like), 1.0);
+    ASSERT_DOUBLE_EQ(text.frame.size.height, like.size.height, 3.0);
+    ASSERT_TRUE([content hitTest:NSMakePoint(30, 170)] == content);
+
+    [window setContentSize:NSMakeSize(500, 260)];
+    pump();
+    ASSERT_FRAME(hidden, 20, 220, 60, 30);
+    ASSERT_FRAME(framed, 400, 10, 40, 40);
+
+    /* shown it is there, hidden again it stays there */
+    hidden.hidden = text.hidden = NO;
+    pump();
+    ASSERT_FRAME(hidden, 20, 220, 60, 30);
+    ASSERT_TRUE([content hitTest:NSMakePoint(30, 240)] == inner);
+    like = seen.frame;
+    ASSERT_FRAME(text, like.origin.x, like.origin.y + 50, like.size.width, like.size.height);
+    hidden.hidden = text.hidden = YES;
+    pump();
+    ASSERT_FRAME(hidden, 20, 220, 60, 30);
+    ASSERT_FRAME(text, like.origin.x, like.origin.y + 50, like.size.width, like.size.height);
+    [window close];
+}
+
+/* A stack view leaves a hidden view out: it takes no room between the others, nor in the size of the stack */
+static void test_hidden_views_take_no_room_in_a_stack(void) {
+    NSView *root = plain(400, 200);
+    NSView *one = plain(0, 0), *two = plain(0, 0), *three = plain(0, 0);
+    NSStackView *stack = stack_of(@[ one, two, three ], NO, NSStackViewDistributionFill);
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [root addSubview:stack];
+    for (NSView *view in @[ one, two, three ]) {
+        view.translatesAutoresizingMaskIntoConstraints = NO;
+        [view.widthAnchor constraintEqualToConstant:30].active = YES;
+        [view.heightAnchor constraintEqualToConstant:20].active = YES;
+    }
+    two.hidden = YES;
+    [stack.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:20].active = YES;
+    [stack.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-10].active = YES;
+    NSWindow *window = show(root, 400, 200);
+    ASSERT_FRAME(stack, 20, 10, 68, 20);
+    ASSERT_FRAME(one, 0, 0, 30, 20);
+    ASSERT_FRAME(two, 0, 0, 30, 20);
+    ASSERT_FRAME(three, 38, 0, 30, 20);
+    two.hidden = NO;
+    pump();
+    ASSERT_FRAME(stack, 20, 10, 106, 20);
+    ASSERT_FRAME(two, 38, 0, 30, 20);
+    ASSERT_FRAME(three, 76, 0, 30, 20);
+    two.hidden = YES;
+    pump();
+    ASSERT_FRAME(stack, 20, 10, 68, 20);
+    ASSERT_FRAME(three, 38, 0, 30, 20);
+    [window close];
+}
+
 /* A superview which does not autoresize its subviews leaves their frames as they are when it is resized */
 static void test_autoresizes_subviews_off(void) {
     NSWindow *window = resizable_window(200, 100);
@@ -1197,6 +1290,8 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_autoresizing_applies_once_to_a_set_frame);
     RUN_TEST(test_masks_share_the_change_in_proportion);
     RUN_TEST(test_moved_view_keeps_its_frame);
+    RUN_TEST(test_hidden_views_have_their_frame);
+    RUN_TEST(test_hidden_views_take_no_room_in_a_stack);
     RUN_TEST(test_autoresizes_subviews_off);
     RUN_TEST(test_scroll_view_content_size);
     RUN_TEST(test_custom_box_content);

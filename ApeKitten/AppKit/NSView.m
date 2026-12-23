@@ -255,6 +255,12 @@ static void _cr_tell_will_move_to_window(NSView *view, NSWindow *newWindow) {
     /* (the content of a popover has no superview: hiding it is not told of) */
     BOOL shown = !hidden && (_superview ? _CRViewIsShown(_superview) : [_window _crViewsAreShown]);
     _CRAppearanceChange *change = _CRViewShownWillChange(self, shown);
+    if (hidden && _peer && !_crb_view_hosts_subviews(_peer)) {
+        /* (GTK 3 shows a new widget only once it is in another one) */
+        if (!_crb_view_parent(_peer)) _crb_view_set_visible(_peer, YES);
+        _crb_view_measure(_peer, NO, -1, &_hiddenMinW, &_hiddenNatW);
+        _crb_view_measure(_peer, YES, -1, &_hiddenMinH, &_hiddenNatH);
+    }
     _hidden = hidden;
     if (_peer) {
         _crb_view_set_visible(_peer, hidden ? NO : YES);

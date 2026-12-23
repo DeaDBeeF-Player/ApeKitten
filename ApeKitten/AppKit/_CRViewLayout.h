@@ -82,6 +82,8 @@ typedef enum {
     BOOL _sizeAheadOfPeer;
     /* setFrame: posts the frame's notification once, not the -setFrameOrigin: and -setFrameSize: it calls */
     int _framePostsHeld;
+    /* What the widget asked for when the view was hidden: a widget which does not show is measured as nothing */
+    int _hiddenMinW, _hiddenNatW, _hiddenMinH, _hiddenNatH;
 }
 /* Posts NSViewFrameDidChangeNotification when the frame is no longer the old one (NSView.m) */
 - (void)_postFrameChangeFrom:(NSRect)old;
