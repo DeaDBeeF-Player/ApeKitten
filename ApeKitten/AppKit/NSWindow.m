@@ -947,6 +947,10 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
     return (_peer && _crb_window_is_active(_peer)) ? YES : NO;
 }
 
+- (BOOL)isMainWindow {
+    return NSApp.mainWindow == self;
+}
+
 /* Shown and not minimized. (Whether other windows cover all of it is not known.) */
 - (NSWindowOcclusionState)occlusionState {
     return _occlusion;

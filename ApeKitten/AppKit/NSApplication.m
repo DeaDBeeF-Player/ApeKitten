@@ -187,8 +187,9 @@ static void _cr_terminate_now(NSApplication *app) {
     }
 }
 
+/* The key window, or the window which a key popover belongs to; as on macOS nil while the program is not the active one */
 - (NSWindow *)mainWindow {
-    NSWindow *window = _CRActiveWindow();
+    NSWindow *window = _CRKeyWindow();
     while ([window _crAttachedParent]) window = [window _crAttachedParent];
     return window;
 }

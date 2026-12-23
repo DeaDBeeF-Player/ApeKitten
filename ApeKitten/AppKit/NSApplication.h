@@ -52,6 +52,7 @@ typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
 @property (nullable, nonatomic, strong) NSMenu *servicesMenu;
 @property (nullable, nonatomic, strong) NSMenu *helpMenu;
 @property (nonatomic, readonly, getter=isActive) BOOL active;
+/* Both are nil while the program is not the active one, as in AppKit */
 @property (nullable, nonatomic, readonly, strong) NSWindow *mainWindow;
 @property (nullable, nonatomic, readonly, strong) NSWindow *keyWindow;
 @property (nonatomic, readonly, copy) NSArray<NSWindow *> *windows;

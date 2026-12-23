@@ -1583,14 +1583,14 @@ static void test_menu_key_equivalents_in_a_modal_session(void) {
     pump();
 }
 
-/* As measured on macOS: NSApp.keyWindow is the window whose isKeyWindow is YES. While the program is not the active one
-   (here: no window manager gives a window the focus, or Windows has taken it away) no window is, and NSApp.keyWindow is
-   nil, also for a window which was shown with makeKeyAndOrderFront:. An action without a target still finds the window
-   shown last. */
+/* As measured on macOS: NSApp.keyWindow is the window whose isKeyWindow is YES, NSApp.mainWindow the one whose
+   isMainWindow is. While the program is not the active one (here: no window manager gives a window the focus, or Windows
+   has taken it away) no window is, and both are nil, also for a window which was shown with makeKeyAndOrderFront:. An
+   action without a target still finds the window shown last. */
 static BOOL key_window_is(NSWindow *key, NSArray<NSWindow *> *windows) {
-    if (NSApp.keyWindow != key) return NO;
+    if (NSApp.keyWindow != key || NSApp.mainWindow != key) return NO;
     for (NSWindow *window in windows) {
-        if (window.isKeyWindow != (window == key)) return NO;
+        if (window.isKeyWindow != (window == key) || window.isMainWindow != (window == key)) return NO;
     }
     return YES;
 }

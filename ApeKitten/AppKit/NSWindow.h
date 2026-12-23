@@ -78,6 +78,7 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
 @property (nonatomic, assign, getter=isVisible) BOOL visible;
 @property (nonatomic, readonly, getter=isMiniaturized) BOOL miniaturized;
 @property (nonatomic, readonly, getter=isKeyWindow) BOOL keyWindow;
+@property (nonatomic, readonly, getter=isMainWindow) BOOL mainWindow;
 @property (nonatomic, weak) NSView *initialFirstResponder;
 @property (nonatomic, assign) NSWindowTabbingMode tabbingMode;
 @property (nonatomic, readonly) NSWindowOcclusionState occlusionState;

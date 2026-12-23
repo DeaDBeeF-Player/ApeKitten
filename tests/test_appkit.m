@@ -3358,11 +3358,13 @@ static void test_key_window_follows_the_window_focus(void) {
     _cr_gtk_test_window_focus_change(WIN_WIDGET(w2), FALSE);
     PUMP_UNTIL(!w1.isKeyWindow && !w2.isKeyWindow);
     ASSERT_TRUE(!w1.isKeyWindow && !w2.isKeyWindow);
+    ASSERT_TRUE(NSApp.mainWindow == nil && !w1.isMainWindow && !w2.isMainWindow); /* the program is not active */
     d1.becomes = d1.resigns = d1.notes = d2.becomes = d2.resigns = 0;
 
     _cr_gtk_test_window_focus_change(WIN_WIDGET(w1), TRUE);
     ASSERT_TRUE(w1.isKeyWindow && !w2.isKeyWindow);
     ASSERT_TRUE(NSApp.keyWindow == w1);
+    ASSERT_TRUE(NSApp.mainWindow == w1 && w1.isMainWindow && !w2.isMainWindow);
     ASSERT_EQ(d1.becomes, 1);
     ASSERT_EQ(d1.notes, 1);
     _cr_gtk_test_window_focus_change(WIN_WIDGET(w1), TRUE); /* nothing changed */

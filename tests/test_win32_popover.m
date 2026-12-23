@@ -207,7 +207,7 @@ static void test_popover_window(void) {
        the view stays the main one */
     ASSERT_TRUE(GetActiveWindow() == hwnd);
     ASSERT_TRUE(f.content.window.firstResponder == f.content);
-    ASSERT_TRUE(NSApp.mainWindow == f.window);
+    ASSERT_TRUE(NSApp.mainWindow == f.window && f.window.isMainWindow && !f.content.window.isMainWindow);
     /* typing */
     [f.content.window makeFirstResponder:field];
     key(GetFocus(), 'A');
