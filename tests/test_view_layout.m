@@ -1279,7 +1279,7 @@ static void test_custom_box_content(void) {
     [window close];
 }
 
-#define ASSERT_RECT(rect, fx, fy, fw, fh, slack)                                                                   \
+#define ASSERT_RECT_NEAR(rect, fx, fy, fw, fh, slack)                                                              \
     do {                                                                                                           \
         NSRect r_ = (rect);                                                                                        \
         ASSERT_DOUBLE_EQ(r_.origin.x, fx, slack);                                                                  \
@@ -1305,31 +1305,31 @@ static void test_box_title_positions(void) {
     for (int i = 0; i < 2; i++) {
         box.titlePosition = above[i];
         pump();
-        ASSERT_RECT(box.titleRect, 7, 100 - h, w, h, 0.01);
-        ASSERT_RECT(box.borderRect, 0, 0, 200, 102 - h, 0.01);
+        ASSERT_RECT_NEAR(box.titleRect, 7, 100 - h, w, h, 0.01);
+        ASSERT_RECT_NEAR(box.borderRect, 0, 0, 200, 102 - h, 0.01);
         ASSERT_FRAME(content, 5, 5, 190, 92 - h);
     }
     box.titlePosition = NSBelowTop;
     pump();
-    ASSERT_RECT(box.titleRect, 7, 102 - h, w, h, 0.01);
-    ASSERT_RECT(box.borderRect, 0, 0, 200, 100, 0.01);
+    ASSERT_RECT_NEAR(box.titleRect, 7, 102 - h, w, h, 0.01);
+    ASSERT_RECT_NEAR(box.borderRect, 0, 0, 200, 100, 0.01);
     ASSERT_FRAME(content, 5, 5, 190, 99 - h);
     box.titlePosition = NSAboveBottom;
     pump();
-    ASSERT_RECT(box.titleRect, 7, -2, w, h, 0.01);
-    ASSERT_RECT(box.borderRect, 0, 0, 200, 100, 0.01);
+    ASSERT_RECT_NEAR(box.titleRect, 7, -2, w, h, 0.01);
+    ASSERT_RECT_NEAR(box.borderRect, 0, 0, 200, 100, 0.01);
     ASSERT_FRAME(content, 5, h - 4, 190, 99 - h);
     NSTitlePosition below[] = { NSAtBottom, NSBelowBottom };
     for (int i = 0; i < 2; i++) {
         box.titlePosition = below[i];
         pump();
-        ASSERT_RECT(box.titleRect, 7, 0, w, h, 0.01);
-        ASSERT_RECT(box.borderRect, 0, h - 2, 200, 102 - h, 0.01);
+        ASSERT_RECT_NEAR(box.titleRect, 7, 0, w, h, 0.01);
+        ASSERT_RECT_NEAR(box.borderRect, 0, h - 2, 200, 102 - h, 0.01);
         ASSERT_FRAME(content, 5, h + 3, 190, 92 - h);
     }
     box.titlePosition = NSNoTitle;
     pump();
-    ASSERT_RECT(box.titleRect, 0, 0, 0, 0, 0);
+    ASSERT_RECT_NEAR(box.titleRect, 0, 0, 0, 0, 0);
     ASSERT_FRAME(content, 5, 5, 190, 90);
 
     /* a larger font and margins */
@@ -1350,13 +1350,13 @@ static void test_box_title_of_other_types(void) {
     box.title = @"Custom";
     box.titlePosition = NSAtBottom;
     ASSERT_STR_EQ(box.title.UTF8String, "Custom");
-    ASSERT_RECT(box.titleRect, 0, 0, 0, 0, 0);
-    ASSERT_RECT(box.borderRect, 0, 0, 200, 100, 0);
+    ASSERT_RECT_NEAR(box.titleRect, 0, 0, 0, 0, 0);
+    ASSERT_RECT_NEAR(box.borderRect, 0, 0, 200, 100, 0);
     ASSERT_DOUBLE_EQ(box.intrinsicContentSize.width, NSViewNoIntrinsicMetric, 0);
     NSBox *line = [[NSBox alloc] initWithFrame:NSMakeRect(0, 0, 200, 5)];
     line.boxType = NSBoxSeparator;
     ASSERT_STR_EQ(line.title.UTF8String, "Title");
-    ASSERT_RECT(line.titleRect, 0, 0, 0, 0, 0);
+    ASSERT_RECT_NEAR(line.titleRect, 0, 0, 0, 0, 0);
     ASSERT_DOUBLE_EQ(line.intrinsicContentSize.height, 1, 0);
 }
 
@@ -1411,9 +1411,9 @@ static void test_box_size_to_fit(void) {
         [box.contentView addSubview:a];
         [box.contentView addSubview:b];
         [box sizeToFit];
-        ASSERT_RECT(box.frame, 17, 19, 93, 61 + h, 0.6);
-        ASSERT_RECT(a.frame, 0, 0, 60, 30, 0.6);
-        ASSERT_RECT(b.frame, 13, 11, 70, 40, 0.6);
+        ASSERT_RECT_NEAR(box.frame, 17, 19, 93, 61 + h, 0.6);
+        ASSERT_RECT_NEAR(a.frame, 0, 0, 60, 30, 0.6);
+        ASSERT_RECT_NEAR(b.frame, 13, 11, 70, 40, 0.6);
     }
     NSBox *box = [[NSBox alloc] initWithFrame:NSMakeRect(10, 10, 200, 100)];
     box.title = @"A title which is wider than the content";
