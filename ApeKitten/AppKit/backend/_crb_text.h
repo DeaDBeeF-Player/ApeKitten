@@ -76,6 +76,11 @@ extern void _crb_text_draw_run(CGContextRef context, CGFloat x, CGFloat baseline
 /* The names of the installed font families */
 extern NSArray<NSString *> *_crb_font_families(void);
 
+/* Whether the system has the family: it is installed, it is one of the generic names ("Sans", "Serif", "Monospace"), or
+   the system resolves the name on purpose (an alias of fontconfig, a font substitute of Windows). NO for a name which
+   would only get the replacement that any unknown name gets. */
+extern BOOL _crb_font_family_exists(NSString *family);
+
 NS_ASSUME_NONNULL_END
 
 #endif /* APEKITTEN_CRB_TEXT_H */

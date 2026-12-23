@@ -9,6 +9,7 @@
 #import "backend/_crb_text.h"
 #import "backend/_crb_theme.h"
 #import <dispatch/dispatch.h>
+#include <pthread.h>
 
 NSFontTextStyle const NSFontTextStyleTitle1 = @"NSFontTextStyleTitle1";
 NSFontTextStyle const NSFontTextStyleTitle3 = @"NSFontTextStyleTitle3";
@@ -120,10 +121,32 @@ CRFontTraits _CRFontTraits(NSFont *font) {
     return font ? font->_traits : CRFontTraitsRegular;
 }
 
+/* The family is not looked up: one which does not exist is drawn with the replacement of the system */
 NSFont *_CRFontWithFamilyTraits(NSString *family, CGFloat size, NSUInteger traits) {
-    NSFont *f = [NSFont fontWithName:family ?: @"" size:size];
+    NSFont *f = [[NSFont alloc] init];
+    if (family.length > 0) f->_fontName = [family copy];
+    else f->_isSystemFont = YES;
+    f->_pointSize = size > 0.0 ? size : [NSFont systemFontSize];
     f->_traits = (CRFontTraits)traits;
     return f;
+}
+
+/* Whether fontWithName: has a font for the name. The names found are kept (a view may ask in every drawing); a name
+   which was not found is looked up again, its font may be installed meanwhile. */
+static BOOL _cr_font_name_exists(NSString *name) {
+    static NSMutableSet<NSString *> *found;
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&lock);
+    BOOL known = [found containsObject:name];
+    pthread_mutex_unlock(&lock);
+    if (known) return YES;
+    /* (the name of the system font is always good, also when the theme names a font which is not installed) */
+    if (![name isEqualToString:_CRSystemFontFamily()] && !_crb_font_family_exists(name)) return NO;
+    pthread_mutex_lock(&lock);
+    if (!found) found = [[NSMutableSet alloc] init];
+    [found addObject:[name copy]];
+    pthread_mutex_unlock(&lock);
+    return YES;
 }
 
 /* The same family (the system font stays the system font) and size, with other traits */
@@ -202,9 +225,7 @@ static NSFont *_cr_font_with_traits(NSFont *font, CRFontTraits traits) {
 }
 
 + (NSFont *)monospacedSystemFontOfSize:(CGFloat)fontSize weight:(CGFloat)weight {
-    NSFont *f = [self fontWithName:@"Monospace" size:fontSize];
-    f->_traits = _cr_traits_for_weight(weight);
-    return f;
+    return _CRFontWithFamilyTraits(@"Monospace", fontSize, _cr_traits_for_weight(weight));
 }
 
 + (NSFont *)monospacedDigitSystemFontOfSize:(CGFloat)fontSize weight:(CGFloat)weight {
@@ -232,16 +253,9 @@ static NSFont *_cr_font_with_traits(NSFont *font, CRFontTraits traits) {
 }
 
 + (NSFont *)fontWithName:(NSString *)fontName size:(CGFloat)fontSize {
-    NSFont *f = [[NSFont alloc] init];
-    if (fontName && fontName.length > 0) {
-        f->_fontName = [fontName copy];
-        f->_isSystemFont = NO;
-    } else {
-        f->_isSystemFont = YES;
-    }
-    f->_pointSize = fontSize > 0.0 ? fontSize : [self systemFontSize];
-    f->_traits = CRFontTraitsRegular;
-    return f;
+    /* nil for a font which does not exist, as in AppKit */
+    if (fontName.length == 0 || !_cr_font_name_exists(fontName)) return nil;
+    return _CRFontWithFamilyTraits(fontName, fontSize, CRFontTraitsRegular);
 }
 
 + (NSFont *)preferredFontForTextStyle:(NSString *)style options:(NSDictionary *)options {

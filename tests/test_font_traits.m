@@ -11,7 +11,7 @@
  * the fonts differ between the backends. The slant is measured on the pixels of a bitmap context (y axis down): the
  * stem of a row of capital I leans to the right, so the centre of the ink of its top quarter is right of that of its
  * bottom quarter, which for an upright font it is not. On Windows GDI+ has regular and bold only: medium is regular,
- * semibold is bold, and a family without an italic face is drawn sheared.
+ * semibold is bold, and a family without an italic face is drawn sheared. Also which names fontWithName: takes.
  * CR_TEST_SHOTS (a folder): N213-fonttraits-<backend>.png, four lines (regular, bold, italic, bold italic), enlarged.
  */
 #import <Cocoa/Cocoa.h>
@@ -26,6 +26,8 @@
 #ifdef _WIN32
 #import "win32/test_png.h"
 extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+#else
+#include <dlfcn.h>
 #endif
 
 #define ASSERT_NSEQ(a, b) ASSERT_TRUE([(a) isEqualToString:(b)])
@@ -216,6 +218,69 @@ static void test_font_traits_weights(void) {
     ASSERT_TRUE([m convertFont:semibold toHaveTrait:NSBoldFontMask] == semibold);
     NSFont *mono = [NSFont monospacedSystemFontOfSize:12 weight:NSFontWeightBold];
     ASSERT_TRUE(mono.isBold);
+}
+
+/* --- fontWithName: and fonts which do not exist --- */
+
+static void test_font_name_unknown_is_nil(void) {
+    ASSERT_TRUE([NSFont fontWithName:@"NoSuchFontAnywhere" size:12] == nil);
+    ASSERT_TRUE([NSFont fontWithName:@"No Such Font Anywhere, With A Name Longer Than Any Face" size:12] == nil);
+    ASSERT_TRUE([NSFont fontWithName:@"" size:12] == nil);
+    /* asked again */
+    ASSERT_TRUE([NSFont fontWithName:@"NoSuchFontAnywhere" size:14] == nil);
+}
+
+static void test_font_name_known_is_found(void) {
+    /* the generic names */
+    for (NSString *name in @[ @"Sans", @"Sans-Serif", @"Serif", @"Monospace", @"monospace", @"serif" ]) {
+        NSFont *font = [NSFont fontWithName:name size:12];
+        ASSERT_TRUE(font != nil);
+        ASSERT_NSEQ(font.fontName, name);
+        ASSERT_DOUBLE_EQ(font.pointSize, 12, 0.001);
+    }
+    /* the name of the system font, and each installed family, in any case */
+    ASSERT_TRUE([NSFont fontWithName:family() size:12] != nil);
+    for (NSString *name in [[NSFontManager sharedFontManager] availableFontFamilies]) {
+        ASSERT_TRUE([NSFont fontWithName:name size:12] != nil);
+        ASSERT_TRUE([NSFont fontWithName:name.lowercaseString size:12] != nil);
+    }
+    ASSERT_TRUE([NSFont monospacedSystemFontOfSize:12 weight:NSFontWeightRegular] != nil);
+}
+
+/* A name which the system resolves on purpose is a font, one which only gets the common replacement is not */
+static void test_font_name_alias_of_the_system_is_found(void) {
+#ifdef _WIN32
+    ASSERT_TRUE([NSFont fontWithName:@"MS Shell Dlg" size:12] != nil);
+#else
+    ASSERT_TRUE([NSFont fontWithName:@"mono" size:12] != nil);
+    void *lib = dlopen("libfontconfig.so.1", RTLD_LAZY);
+    ASSERT_TRUE(lib != NULL);
+    void *(*current)(void) = NULL;
+    int (*load)(void *, const unsigned char *, int) = NULL;
+    *(void **)&current = dlsym(lib, "FcConfigGetCurrent");
+    *(void **)&load = dlsym(lib, "FcConfigParseAndLoadFromMemory");
+    ASSERT_TRUE(current && load);
+    ASSERT_TRUE([NSFont fontWithName:@"CR Test Same" size:12] == nil);
+    ASSERT_TRUE([NSFont fontWithName:@"CR Test Prefer" size:12] == nil);
+    NSString *installed = nil;
+    for (NSString *name in [[NSFontManager sharedFontManager] availableFontFamilies]) {
+        if (![@[ @"Sans", @"Serif", @"Monospace", @"System-ui" ] containsObject:name]) installed = name;
+    }
+    ASSERT_TRUE(installed != nil);
+    NSString *xml = [NSString stringWithFormat:
+        @"<?xml version=\"1.0\"?><!DOCTYPE fontconfig SYSTEM \"urn:fontconfig:fonts.dtd\"><fontconfig>"
+         "<alias binding=\"same\"><family>CR Test Same</family><accept><family>%@</family></accept></alias>"
+         "<alias><family>CR Test Prefer</family><prefer><family>%@</family></prefer></alias>"
+         "<alias><family>CR Test Class</family><default><family>sans-serif</family></default></alias>"
+         "<alias binding=\"same\"><family>CR Test Gone</family><accept><family>CR Not Installed</family></accept></alias>"
+         "</fontconfig>", installed, installed];
+    ASSERT_TRUE(load(current(), (const unsigned char *)xml.UTF8String, 1));
+    ASSERT_TRUE([NSFont fontWithName:@"CR Test Same" size:12] != nil);
+    ASSERT_TRUE([NSFont fontWithName:@"CR Test Prefer" size:12] != nil);
+    /* only said to be a sans serif font, and an alias of a font which is not there either */
+    ASSERT_TRUE([NSFont fontWithName:@"CR Test Class" size:12] == nil);
+    ASSERT_TRUE([NSFont fontWithName:@"CR Test Gone" size:12] == nil);
+#endif
 }
 
 static void test_font_traits_fonts_differ_per_trait(void) {
@@ -582,6 +647,9 @@ void run_fonttraits_tests(void) {
     RUN_TEST(test_font_traits_manager_converts_italic_and_bold);
     RUN_TEST(test_font_traits_descriptor_round_trip);
     RUN_TEST(test_font_traits_weights);
+    RUN_TEST(test_font_name_unknown_is_nil);
+    RUN_TEST(test_font_name_known_is_found);
+    RUN_TEST(test_font_name_alias_of_the_system_is_found);
     RUN_TEST(test_font_traits_fonts_differ_per_trait);
     RUN_TEST(test_font_traits_existing_bold_is_unchanged);
     RUN_TEST(test_font_traits_metrics_are_sane);

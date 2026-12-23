@@ -61,6 +61,10 @@ static void _cr_add_family(const char *name, void *data) {
     if (family) [(__bridge NSMutableArray *)data addObject:family];
 }
 
+BOOL _crb_font_family_exists(NSString *family) {
+    return _cr_gp_font_family_exists([family UTF8String]) != 0;
+}
+
 NSArray<NSString *> *_crb_font_families(void) {
     NSMutableArray<NSString *> *out = [NSMutableArray array];
     _cr_gp_font_families(_cr_add_family, (__bridge void *)out);

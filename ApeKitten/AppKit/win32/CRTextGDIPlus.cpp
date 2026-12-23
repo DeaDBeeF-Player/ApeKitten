@@ -159,10 +159,9 @@ bool has_italic_face(const wchar_t *face) {
     return has;
 }
 
-/* The generic names the shared code uses, and those of macOS, stand for faces of this system. GDI+ takes outline fonts
-   only: a face it has not gives way to the generic sans serif one. */
-Gdiplus::Font *create_font(const char *name, float size, int traits) {
-    wchar_t face[256] = L"";
+/* The generic names the shared code uses, and those of macOS, stand for faces of this system: false for another name */
+bool generic_face(const char *name, wchar_t face[256]) {
+    face[0] = 0;
     if (!name || !*name || !_stricmp(name, "Sans") || !_stricmp(name, "Sans-Serif")) {
         NONCLIENTMETRICSW metrics;
         metrics.cbSize = sizeof(metrics);
@@ -174,7 +173,41 @@ Gdiplus::Font *create_font(const char *name, float size, int traits) {
         wcscpy(face, available(L"Consolas") ? L"Consolas" : L"Courier New");
     } else if (!_stricmp(name, "Serif")) {
         wcscpy(face, L"Times New Roman");
-    } else if (!MultiByteToWideChar(CP_UTF8, 0, name, -1, face, 256)) {
+    } else {
+        return false;
+    }
+    return true;
+}
+
+int CALLBACK any_face_found(const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD type, LPARAM param) {
+    (void)lf;
+    (void)tm;
+    (void)type;
+    *(bool *)param = true;
+    return 0;
+}
+
+/* Whether GDI has the face: also a bitmap font, and a name which the font substitutes of the registry map to another
+   face ("MS Shell Dlg", "Helv") */
+bool gdi_has_face(const wchar_t *face) {
+    if (wcslen(face) >= LF_FACESIZE) return false;
+    bool has = false;
+    HDC dc = GetDC(NULL);
+    if (dc) {
+        LOGFONTW wanted;
+        memset(&wanted, 0, sizeof(wanted));
+        wanted.lfCharSet = DEFAULT_CHARSET;
+        wcscpy(wanted.lfFaceName, face);
+        EnumFontFamiliesExW(dc, &wanted, any_face_found, (LPARAM)&has, 0);
+        ReleaseDC(NULL, dc);
+    }
+    return has;
+}
+
+/* GDI+ takes outline fonts only: a face it has not gives way to the generic sans serif one */
+Gdiplus::Font *create_font(const char *name, float size, int traits) {
+    wchar_t face[256];
+    if (!generic_face(name, face) && !MultiByteToWideChar(CP_UTF8, 0, name, -1, face, 256)) {
         face[0] = 0;
     }
     int style = (traits & TRAIT_BOLD ? Gdiplus::FontStyleBold : 0) | (traits & TRAIT_ITALIC ? Gdiplus::FontStyleItalic : 0);
@@ -589,6 +622,14 @@ int compare_faces(const void *a, const void *b) {
 }
 
 } // namespace
+
+int _cr_gp_font_family_exists(const char *family) {
+    wchar_t face[256];
+    if (!family || !*family) return 0;
+    if (generic_face(family, face)) return 1;
+    if (!MultiByteToWideChar(CP_UTF8, 0, family, -1, face, 256)) return 0;
+    return (ensure_gdiplus() && available(face)) || gdi_has_face(face);
+}
 
 void _cr_gp_font_families(void (*add)(const char *name, void *data), void *data) {
     if (!ensure_gdiplus()) return;

@@ -10,6 +10,8 @@
 
 #import "_cr_cg_gtk.h"
 #import "_cr_gtk.h"
+#include <dispatch/dispatch.h>
+#include <dlfcn.h>
 #include <limits.h>
 #include <string.h>
 
@@ -243,6 +245,105 @@ void _crb_text_draw(CRTextLayoutRef layout, CGContextRef context, const CGFloat 
 
 void _crb_text_release(CRTextLayoutRef layout) {
     if (layout) g_object_unref(_cr_layout(layout));
+}
+
+/* --- Whether a family exists --- */
+
+/* Fontconfig compares family names without regard to case and blanks */
+static BOOL _cr_same_family(const char *a, const char *b) {
+    for (;;) {
+        while (*a == ' ') a++;
+        while (*b == ' ') b++;
+        if (g_ascii_tolower(*a) != g_ascii_tolower(*b)) return NO;
+        if (!*a) return YES;
+        a++;
+        b++;
+    }
+}
+
+static BOOL _cr_family_installed(PangoFontFamily **families, int count, const char *name) {
+    for (int i = 0; i < count; i++) {
+        const char *family = pango_font_family_get_name(families[i]);
+        if (family && _cr_same_family(family, name)) return YES;
+    }
+    return NO;
+}
+
+static BOOL _cr_family_generic(const char *name) {
+    static const char *const generic[] = { "sans-serif", "sans", "serif", "monospace", "mono", "cursive", "fantasy",
+                                           "system-ui", "emoji", "math" };
+    for (size_t i = 0; i < sizeof(generic) / sizeof(generic[0]); i++) {
+        if (_cr_same_family(generic[i], name)) return YES;
+    }
+    return NO;
+}
+
+/* The few functions of fontconfig used here. Pango has loaded the library, but its headers and its name for the linker
+   are not there wherever GTK is, so they are looked up. */
+typedef struct {
+    int type;
+    union { const char *string; double number; } u;
+} CRFcValue;                                /* FcValue */
+enum { CRFcTypeString = 3, CRFcWeak = 0 };  /* FcTypeString, FcValueBindingWeak */
+typedef struct {
+    void *(*create)(void);
+    int (*addString)(void *pattern, const char *object, const unsigned char *string);
+    int (*substitute)(void *config, void *pattern, int kind);
+    int (*get)(const void *pattern, const char *object, int index, CRFcValue *value, int *binding);
+    void (*destroy)(void *pattern);
+} CRFontconfig;
+
+static const CRFontconfig *_cr_fontconfig(void) {
+    static CRFontconfig fc;
+    static BOOL found;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        void *lib = dlopen("libfontconfig.so.1", RTLD_LAZY);
+        if (!lib) return;
+        *(void **)&fc.create = dlsym(lib, "FcPatternCreate");
+        *(void **)&fc.addString = dlsym(lib, "FcPatternAddString");
+        *(void **)&fc.substitute = dlsym(lib, "FcConfigSubstitute");
+        *(void **)&fc.get = dlsym(lib, "FcPatternGetWithBinding");
+        *(void **)&fc.destroy = dlsym(lib, "FcPatternDestroy");
+        found = fc.create && fc.addString && fc.substitute && fc.get && fc.destroy;
+    });
+    return found ? &fc : NULL;
+}
+
+/* A family which is not installed exists all the same when the configuration of fontconfig has an alias for it. Every
+   name, also an unknown one, gets families to fall back to: those are bound weakly and come after the name. An alias
+   made on purpose is bound as strongly as the name ("Helvetica" is Nimbus Sans or Liberation Sans, "mono" is
+   monospace), or, for the <prefer> of a user's own configuration, comes before the name. */
+static BOOL _cr_family_aliased(PangoFontFamily **families, int count, const char *name) {
+    const CRFontconfig *fc = _cr_fontconfig();
+    if (!fc) return YES; /* (not to be told: the replacement is better than no font) */
+    void *pattern = fc->create();
+    if (!pattern) return YES;
+    fc->addString(pattern, "family", (const unsigned char *)name);
+    fc->substitute(NULL, pattern, 0 /* FcMatchPattern */);
+    BOOL aliased = NO, before = YES;
+    CRFcValue value;
+    int binding = CRFcWeak;
+    for (int i = 0; !aliased && fc->get(pattern, "family", i, &value, &binding) == 0 /* FcResultMatch */; i++) {
+        if (value.type != CRFcTypeString || !value.u.string) continue;
+        if (_cr_same_family(value.u.string, name)) before = NO;
+        if (!before && binding == CRFcWeak) continue;
+        aliased = _cr_family_generic(value.u.string) || _cr_family_installed(families, count, value.u.string);
+    }
+    fc->destroy(pattern);
+    return aliased;
+}
+
+BOOL _crb_font_family_exists(NSString *family) {
+    const char *name = [family UTF8String];
+    PangoFontMap *fm = pango_cairo_font_map_get_default();
+    if (!name || !*name || !fm) return NO;
+    PangoFontFamily **families = NULL;
+    int count = 0;
+    pango_font_map_list_families(fm, &families, &count);
+    BOOL exists = _cr_family_installed(families, count, name) || _cr_family_aliased(families, count, name);
+    g_free(families);
+    return exists;
 }
 
 NSArray<NSString *> *_crb_font_families(void) {

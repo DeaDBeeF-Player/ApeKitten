@@ -132,6 +132,7 @@ double _cr_gp_run_measure(const char *family, double size, int traits, const cha
 void _cr_gp_run_draw(struct CGContext *c, double x, double baseline_y, const char *family, double size, int traits,
                      const double rgba[4], const char *utf8, size_t byte_len);
 void _cr_gp_font_families(void (*add)(const char *name, void *data), void *data);
+int _cr_gp_font_family_exists(const char *family);
 
 /* How text is smoothed: the system's setting (SPI_GETFONTSMOOTHING, SPI_GETFONTSMOOTHINGTYPE and its contrast), read
    again when the system says it changed; or the one a test chose */
