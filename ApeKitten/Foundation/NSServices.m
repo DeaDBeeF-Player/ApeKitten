@@ -13,6 +13,7 @@
 #import <stdio.h>
 #import <stdlib.h>
 #import <string.h>
+#import <unistd.h>
 #import "_CRPlatform.h"
 #import "_CRFileErrors.h"
 
@@ -673,7 +674,111 @@ static NSArray<NSString *> *_cr_resource_directories(NSBundle *bundle) {
 
 @end
 
-/* --- NSUserDefaults --- */
+/* --- NSUserDefaults ---
+   The values are in a JSON file. As on macOS a program does not have to say when they are saved: a change is written
+   half a second later, together with those which followed it, and what is left when the program ends is written then.
+
+   Several processes (and several objects of one suite) may use a file. An object remembers what was changed through it,
+   not the whole state: to save, it takes the file's lock, reads the file, puts its changes in and replaces the file. So
+   processes do not undo each other's changes, but for the same key, where the last one to save wins; and an object
+   finds out what others saved when it saves itself, or with -synchronize. The file is replaced in one step: it is the
+   old one or the new one, whole, when the program or the computer fails meanwhile or the disk is full. A save which
+   fails is tried again with the next change and at the end of the program.
+
+   Any thread may use an object. g_defaultsLock is for what is in memory and is held for moments only; g_defaultsFileLock
+   is for one save at a time, and is taken first. */
+
+#define DEFAULTS_SAVE_DELAY_MS 500
+#define DEFAULTS_LOCK_WAIT_MS 1000 /* then it saves without the lock: a process which hangs does not stop this one */
+
+static pthread_mutex_t g_defaultsLock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_defaultsFileLock = PTHREAD_MUTEX_INITIALIZER;
+static NSMutableArray<NSUserDefaults *> *g_unsavedDefaults; /* those with changes which are not in the file */
+static BOOL g_defaultsSaveScheduled;
+
+/* Writes the data to the disk in place of the file (NSFoundationNet.m): 0 or an errno value */
+extern int _CRDataReplaceFile(NSData *data, NSString *path);
+
+/* An immutable copy of a value which a file can hold (strings, finite numbers, arrays and dictionaries of them), with all
+   that is in it: the program may go on changing its own. nil for anything else. */
+static id _cr_defaults_copy(id value) {
+    if ([value isKindOfClass:[NSString class]]) return [value copy];
+    if ([value isKindOfClass:[NSNumber class]]) return isfinite([value doubleValue]) ? value : nil;
+    if ([value isKindOfClass:[NSArray class]]) {
+        NSMutableArray *items = [NSMutableArray array];
+        for (id item in value) {
+            id copy = _cr_defaults_copy(item);
+            if (!copy) return nil;
+            [items addObject:copy];
+        }
+        return [items copy];
+    }
+    if ([value isKindOfClass:[NSDictionary class]]) {
+        NSMutableDictionary *items = [NSMutableDictionary dictionary];
+        for (id key in value) {
+            id copy = [key isKindOfClass:[NSString class]] ? _cr_defaults_copy([value objectForKey:key]) : nil;
+            if (!copy) return nil;
+            [items setObject:copy forKey:key];
+        }
+        return [items copy];
+    }
+    return nil;
+}
+
+@interface NSUserDefaults (CRSaving)
+- (BOOL)_crSave;
+@end
+
+/* Saves every object which has changes */
+static void _cr_defaults_save_all(void) {
+    pthread_mutex_lock(&g_defaultsLock);
+    NSArray<NSUserDefaults *> *unsaved = [g_unsavedDefaults copy];
+    pthread_mutex_unlock(&g_defaultsLock);
+    for (NSUserDefaults *defaults in unsaved) [defaults _crSave];
+}
+
+/* The end of the application (NSApplication.m): while its threads still run */
+void _CRUserDefaultsSaveAll(void) {
+    @autoreleasepool {
+        _cr_defaults_save_all();
+    }
+}
+
+static void _cr_defaults_save_at_exit(void) {
+#ifdef _WIN32
+    /* A library is told of the end after the other threads were stopped, wherever they were: a lock which one of them had
+       is never released */
+    pthread_mutex_t *locks[] = { &g_defaultsFileLock, &g_defaultsLock };
+    for (int i = 0; i < 2; i++) {
+        for (int attempt = 0; pthread_mutex_trylock(locks[i]) != 0; attempt++) {
+            if (attempt == 50) return;
+            usleep(10000);
+        }
+        pthread_mutex_unlock(locks[i]);
+    }
+#endif
+    _CRUserDefaultsSaveAll();
+}
+
+/* The object has a change to save; g_defaultsLock is held */
+static void _cr_defaults_changed(NSUserDefaults *defaults) {
+    static BOOL registered;
+    if (!registered) {
+        registered = YES;
+        g_unsavedDefaults = [NSMutableArray array];
+        atexit(_cr_defaults_save_at_exit);
+    }
+    if (![g_unsavedDefaults containsObject:defaults]) [g_unsavedDefaults addObject:defaults];
+    if (g_defaultsSaveScheduled) return;
+    g_defaultsSaveScheduled = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, DEFAULTS_SAVE_DELAY_MS * (int64_t)NSEC_PER_MSEC),
+                   dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        pthread_mutex_lock(&g_defaultsLock);
+        g_defaultsSaveScheduled = NO; /* a change from now on is for the next save */
+        pthread_mutex_unlock(&g_defaultsLock);
+        _CRUserDefaultsSaveAll();
+    });
+}
 
 static NSString *_cr_user_defaults_path(NSString *suite) {
     char *config = _CRPlatformConfigDirectory();
@@ -685,7 +790,9 @@ static NSString *_cr_user_defaults_path(NSString *suite) {
 }
 
 @implementation NSUserDefaults {
-    NSMutableDictionary *_store;
+    NSDictionary *_saved;            /* what the file held when it was last read or written */
+    NSMutableDictionary *_changes;   /* what is to be put into the file; NSNull for a key to take out */
+    NSMutableDictionary *_unsavable; /* values which a file cannot hold: kept until the program ends */
     NSMutableDictionary *_registered;
     NSString *_filePath;
 }
@@ -706,48 +813,40 @@ static NSString *_cr_user_defaults_path(NSString *suite) {
 - (instancetype)initWithSuiteName:(NSString *)suitename {
     self = [super init];
     if (self) {
-        _store = [NSMutableDictionary dictionary];
+        _changes = [NSMutableDictionary dictionary];
+        _unsavable = [NSMutableDictionary dictionary];
         _registered = [NSMutableDictionary dictionary];
         _filePath = _cr_user_defaults_path(suitename);
-        [self _loadFromDisk];
+        BOOL failed = NO;
+        _saved = [self _crReadFile:&failed] ?: @{};
     }
     return self;
 }
 
-- (void)_loadFromDisk {
-    if (!_filePath) return;
-    FILE *fp = _CRPlatformFopen([_filePath UTF8String], "rb");
-    if (!fp) return;
-    fseek(fp, 0, SEEK_END);
-    long sz = ftell(fp);
-    fseek(fp, 0, SEEK_SET);
-    if (sz > 0 && sz < 16 * 1024 * 1024) {
-        void *buf = malloc((size_t)sz);
-        if (buf) {
-            size_t nread = fread(buf, 1, (size_t)sz, fp);
-            if (nread == (size_t)sz) {
-                NSData *data = [NSData dataWithBytes:buf length:nread];
-                id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-                if ([parsed isKindOfClass:[NSDictionary class]]) {
-                    NSDictionary *dict = (NSDictionary *)parsed;
-                    for (id k in [dict allKeys]) {
-                        id v = [dict objectForKey:k];
-                        if (v) [_store setObject:v forKey:k];
-                    }
-                }
-            }
-            free(buf);
-        }
-    }
-    fclose(fp);
+/* What is in the file; nil when there is no file or it holds something else, or when it cannot be read now (`failed`) */
+- (NSDictionary *)_crReadFile:(BOOL *)failed {
+    NSError *error = nil;
+    NSData *data = [NSData dataWithContentsOfFile:_filePath options:0 error:&error];
+    *failed = !data && error.code != NSFileReadNoSuchFileError;
+    id parsed = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+    return [parsed isKindOfClass:[NSDictionary class]] ? parsed : nil;
 }
 
 - (void)registerDefaults:(NSDictionary *)registrationDictionary {
     if (!registrationDictionary) return;
+    pthread_mutex_lock(&g_defaultsLock);
+    NSMutableDictionary *registered = [_registered mutableCopy];
+    pthread_mutex_unlock(&g_defaultsLock);
     for (id k in [registrationDictionary allKeys]) {
         id v = [registrationDictionary objectForKey:k];
-        if (v) [_registered setObject:v forKey:k];
+        if (v) [registered setObject:v forKey:k];
     }
+    pthread_mutex_lock(&g_defaultsLock);
+    /* (released without the lock: the values of the program may do anything when they go) */
+    __attribute__((objc_precise_lifetime)) NSMutableDictionary *before = _registered;
+    _registered = registered;
+    pthread_mutex_unlock(&g_defaultsLock);
+    (void)before;
 }
 
 /* Set by the AppKit part, when it is linked: whether the desktop's theme is dark. (A hook and not a weak symbol, which
@@ -756,9 +855,11 @@ BOOL (*_CRThemeIsDarkHook)(void);
 
 - (id)objectForKey:(NSString *)defaultName {
     if (!defaultName) return nil;
-    id v = [_store objectForKey:defaultName];
-    if (v != nil) return v;
-    v = [_registered objectForKey:defaultName];
+    pthread_mutex_lock(&g_defaultsLock);
+    id v = [_unsavable objectForKey:defaultName];
+    if (!v) v = [_changes objectForKey:defaultName] ?: [_saved objectForKey:defaultName];
+    if (!v || v == [NSNull null]) v = [_registered objectForKey:defaultName];
+    pthread_mutex_unlock(&g_defaultsLock);
     if (v != nil) return v;
     /* The system's setting that programs read to find out whether the dark appearance is on */
     if ([defaultName isEqualToString:@"AppleInterfaceStyle"] && _CRThemeIsDarkHook && _CRThemeIsDarkHook()) return @"Dark";
@@ -767,16 +868,28 @@ BOOL (*_CRThemeIsDarkHook)(void);
 
 - (void)setObject:(id)value forKey:(NSString *)defaultName {
     if (!defaultName) return;
-    if (value == nil) {
-        [_store removeObjectForKey:defaultName];
-    } else {
-        [_store setObject:value forKey:defaultName];
+    id copy = _cr_defaults_copy(value);
+    if (value && !copy) {
+        /* (AppKit's Foundation raises for a value which is not of a property list, and can save dates and data) */
+        fprintf(stderr, "NSUserDefaults: the value for %s cannot be saved, it is kept until the program ends\n",
+                defaultName.UTF8String);
     }
+    pthread_mutex_lock(&g_defaultsLock);
+    /* (released without the lock, as above) */
+    __attribute__((objc_precise_lifetime)) id before = [_unsavable objectForKey:defaultName];
+    if (value && !copy) {
+        [_unsavable setObject:value forKey:defaultName];
+    } else if (before) {
+        [_unsavable removeObjectForKey:defaultName];
+    }
+    [_changes setObject:copy ?: [NSNull null] forKey:defaultName];
+    _cr_defaults_changed(self);
+    pthread_mutex_unlock(&g_defaultsLock);
+    (void)before;
 }
 
 - (void)removeObjectForKey:(NSString *)defaultName {
-    if (!defaultName) return;
-    [_store removeObjectForKey:defaultName];
+    [self setObject:nil forKey:defaultName];
 }
 
 - (NSString *)stringForKey:(NSString *)defaultName {
@@ -829,20 +942,68 @@ BOOL (*_CRThemeIsDarkHook)(void);
     [self setObject:@(value) forKey:defaultName];
 }
 
+/* Saves the changes now, and sees those which others saved */
 - (BOOL)synchronize {
-    if (!_filePath) return NO;
-    NSString *dir = [_filePath stringByDeletingLastPathComponent];
-    [[NSFileManager defaultManager] createDirectoryAtPath:dir
+    return [self _crSave];
+}
+
+/* The values of `file` with the changes put in */
+static NSDictionary *_cr_defaults_merge(NSDictionary *file, NSDictionary *changes) {
+    NSMutableDictionary *merged = [file mutableCopy];
+    for (NSString *key in changes) {
+        id value = [changes objectForKey:key];
+        if (value == [NSNull null]) [merged removeObjectForKey:key];
+        else [merged setObject:value forKey:key];
+    }
+    return merged;
+}
+
+/* Replaces the file. Another program may have it open for a moment, which refuses that on Windows. */
+static BOOL _cr_defaults_write(NSDictionary *values, NSString *path) {
+    NSData *data = [NSJSONSerialization dataWithJSONObject:values options:0 error:NULL];
+    if (!data) return NO;
+    int error = _CRDataReplaceFile(data, path);
+    for (int attempt = 0; (error == EACCES || error == EPERM || error == EBUSY) && attempt < 5; attempt++) {
+        usleep(20000);
+        error = _CRDataReplaceFile(data, path);
+    }
+    if (error != 0) fprintf(stderr, "NSUserDefaults: cannot write %s: %s\n", path.UTF8String, strerror(error));
+    return error == 0;
+}
+
+- (BOOL)_crSave {
+    pthread_mutex_lock(&g_defaultsFileLock);
+    pthread_mutex_lock(&g_defaultsLock);
+    NSDictionary *changes = [_changes copy];
+    NSDictionary *values = _saved;
+    pthread_mutex_unlock(&g_defaultsLock);
+
+    [[NSFileManager defaultManager] createDirectoryAtPath:[_filePath stringByDeletingLastPathComponent]
                               withIntermediateDirectories:YES
                                                attributes:nil
                                                     error:NULL];
-    NSData *data = [NSJSONSerialization dataWithJSONObject:_store options:0 error:NULL];
-    if (!data) return NO;
-    FILE *fp = _CRPlatformFopen([_filePath UTF8String], "wb");
-    if (!fp) return NO;
-    size_t written = fwrite(data.bytes, 1, data.length, fp);
-    fclose(fp);
-    return written == data.length;
+    void *lock = _CRPlatformLockFile([_filePath stringByAppendingString:@".lock"].UTF8String, DEFAULTS_LOCK_WAIT_MS);
+    BOOL failed = NO;
+    NSDictionary *file = [self _crReadFile:&failed];
+    BOOL ok = !failed; /* (a file which is there and cannot be read is not replaced: it would lose what others saved) */
+    if (ok) {
+        /* a file which is gone or holds something else is made again, from what was in it */
+        values = _cr_defaults_merge(file ?: values, changes);
+        if (!file || ![values isEqual:file]) ok = _cr_defaults_write(values, _filePath);
+    }
+    _CRPlatformUnlockFile(lock);
+
+    if (ok) {
+        pthread_mutex_lock(&g_defaultsLock);
+        _saved = values;
+        for (NSString *key in changes) { /* but for those which changed again meanwhile */
+            if ([_changes objectForKey:key] == [changes objectForKey:key]) [_changes removeObjectForKey:key];
+        }
+        if (_changes.count == 0) [g_unsavedDefaults removeObject:self];
+        pthread_mutex_unlock(&g_defaultsLock);
+    }
+    pthread_mutex_unlock(&g_defaultsFileLock);
+    return ok;
 }
 
 @end
@@ -887,6 +1048,28 @@ static void _cr_json_append_escaped(NSMutableString *out, NSString *s) {
     [out appendString:@"\""];
 }
 
+/* The decimal point of the C library, which writes and reads numbers in the locale of the program ("0,5" in many); JSON
+   has "." always */
+static void _cr_decimal_point(char point[16]) {
+    char half[16];
+    snprintf(half, sizeof(half), "%.1f", 0.5);
+    size_t length = strlen(half);
+    snprintf(point, 16, "%.*s", length > 2 ? (int)(length - 2) : 0, half + 1);
+}
+
+/* NO for a number which JSON cannot hold (infinite, or none) */
+static BOOL _cr_json_append_number(NSMutableString *out, NSNumber *number) {
+    if (!isfinite([number doubleValue])) return NO;
+    char point[16];
+    _cr_decimal_point(point);
+    NSString *text = [number stringValue];
+    if (strcmp(point, ".") != 0) {
+        text = [text stringByReplacingOccurrencesOfString:[NSString stringWithUTF8String:point] withString:@"."];
+    }
+    [out appendString:text];
+    return YES;
+}
+
 static BOOL _cr_json_write_val(NSMutableString *out, id obj) {
     if (!obj) {
         [out appendString:@"null"];
@@ -897,8 +1080,7 @@ static BOOL _cr_json_write_val(NSMutableString *out, id obj) {
         return YES;
     }
     if ([obj isKindOfClass:[NSNumber class]]) {
-        [out appendString:[(NSNumber *)obj stringValue]];
-        return YES;
+        return _cr_json_append_number(out, (NSNumber *)obj);
     }
     if ([obj isKindOfClass:[NSArray class]]) {
         NSArray *arr = (NSArray *)obj;
@@ -1064,17 +1246,29 @@ static id _cr_jp_parse_value(_CRJsonParser *jp) {
         return nil;
     }
     if (c == '-' || isdigit((unsigned char)c)) {
-        const char *start = jp->s + jp->pos;
-        char *endp = NULL;
-        double d = strtod(start, &endp);
-        if (endp == start) return nil;
+        /* a copy with the decimal point which strtod expects */
+        char point[16], number[512];
+        _cr_decimal_point(point);
+        size_t length = 0, end = jp->pos;
         int isFloat = 0;
-        for (const char *q = start; q < endp; q++) {
-            if (*q == '.' || *q == 'e' || *q == 'E') { isFloat = 1; break; }
+        for (; end < jp->len && length + sizeof(point) < sizeof(number); end++) {
+            char q = jp->s[end];
+            if (q == '.') {
+                length += (size_t)snprintf(number + length, sizeof(number) - length, "%s", point);
+            } else if (isdigit((unsigned char)q) || q == '-' || q == '+' || q == 'e' || q == 'E') {
+                number[length++] = q;
+            } else {
+                break;
+            }
+            if (q == '.' || q == 'e' || q == 'E') isFloat = 1;
         }
-        jp->pos = (size_t)(endp - jp->s);
+        number[length] = '\0';
+        char *numberEnd = NULL;
+        double d = strtod(number, &numberEnd);
+        if (numberEnd != number + length) return nil;
+        jp->pos = end;
         if (isFloat) return [NSNumber numberWithDouble:d];
-        return [NSNumber numberWithLongLong:strtoll(start, NULL, 10)];
+        return [NSNumber numberWithLongLong:strtoll(number, NULL, 10)];
     }
     return nil;
 }

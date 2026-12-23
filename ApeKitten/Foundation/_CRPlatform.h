@@ -46,6 +46,13 @@ extern FILE *_CRPlatformCreateFile(const char *path, int *error);
    `from` gets the permissions of the file it replaces, on Windows its read-only attribute. A symbolic link at `to` is
    replaced itself; what it leads to stays, and has no say in the permissions. */
 extern int _CRPlatformReplaceFile(const char *from, const char *to);
+/* What was written to the file is on the disk, not only in the memory of the system, when this returns */
+extern int _CRPlatformSyncFile(FILE *fp);
+/* Keeps other processes (and other callers in this one) which use the same `path` out until _CRPlatformUnlockFile. The
+   file is made for the lock and holds nothing. NULL when it cannot be made, or somebody else has it for longer than
+   `milliseconds`. A lock ends with its process, however that ends. */
+extern void *_CRPlatformLockFile(const char *path, unsigned int milliseconds);
+extern void _CRPlatformUnlockFile(void *lock);
 /* Calls `entry` for every name in the directory, "." and ".." left out */
 extern int _CRPlatformListDirectory(const char *path, void (*entry)(const char *name, void *context), void *context);
 

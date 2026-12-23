@@ -255,6 +255,7 @@ extern void run_win32_workspace_tests(void);
 extern void run_win32_sidebar_tests(void);
 extern void run_win32_combo_box_tests(void);
 extern void run_win32_toolbar_tests(void);
+extern int run_defaults_scenario(const char *number);
 
 const char *g_tests_only = NULL; /* --only=a,b, see test_harness.h */
 
@@ -296,6 +297,12 @@ static void print_suite_names(FILE *out) {
 int main(int argc, char **argv) {
     /* every line at once, so that the output of a crash is complete */
     setvbuf(stdout, NULL, _IONBF, 0);
+    /* tests/test_foundation.m: one of several processes which save user defaults */
+    if (argc > 1 && strncmp(argv[1], "--defaults-scenario=", 20) == 0) {
+        @autoreleasepool {
+            return run_defaults_scenario(argv[1] + 20);
+        }
+    }
     /* --suite=a,b runs the named suites only, --only=a,b the tests whose name contains one of the substrings */
     const char *suites = NULL;
     for (int i = 1; i < argc; i++) {
@@ -330,6 +337,10 @@ int main(int argc, char **argv) {
         return 2;
     }
     guard_against_crashes();
+    /* user defaults are saved by themselves: those of the tests go with the scratch folder, and none are found */
+    char config[MAX_PATH + 96];
+    snprintf(config, sizeof(config), "%s/config", cr_test_scratch_dir());
+    _putenv_s("XDG_CONFIG_HOME", config);
     /* the pixels the tests look at do not depend on the font smoothing of the machine (tests/test_text_smoothing.m) */
     _cr_win32_text_smoothing_override(CR_TEXT_SMOOTH_GRAY);
     cr_test_use_us_layout(); /* whatever the computer's keyboard layout is */

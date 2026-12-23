@@ -47,6 +47,9 @@ extern NSWindow *_CRModalWindow(void);
 extern void _CRTimersEnterModalMode(void);
 extern void _CRTimersLeaveModalMode(void);
 
+/* Writes what was changed in the user defaults and is not in their files yet (Foundation, NSServices.m) */
+extern void _CRUserDefaultsSaveAll(void);
+
 /* --- Windows --- */
 
 /* Those which exist, in the order they were made */

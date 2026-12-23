@@ -654,7 +654,44 @@ static void test_notifications_changed_during_a_post(void) {
     a->_action = nil;
 }
 
-#define SHARED_KINDS 11
+#define DEFAULTS_CHANGES 300
+static NSUserDefaults *g_shared_defaults;
+
+static void *defaults_body(void *arg) {
+    intptr_t index = (intptr_t)arg;
+    wait_for_go();
+    for (int i = 0; i < DEFAULTS_CHANGES; i++) {
+        @autoreleasepool {
+            NSString *own = [NSString stringWithFormat:@"thread%d-%d", (int)index, i % 10];
+            [g_shared_defaults setObject:@[ @(i), @"text" ] forKey:own];
+            [g_shared_defaults setInteger:i forKey:@"shared"];
+            if ([[g_shared_defaults arrayForKey:own][0] intValue] != i) __atomic_add_fetch(&g_wrong, 1, __ATOMIC_RELAXED);
+            (void)[g_shared_defaults integerForKey:@"shared"];
+            if (i % 100 == 50) [g_shared_defaults synchronize];
+            if (i % 10 == 9) [g_shared_defaults removeObjectForKey:own];
+        }
+    }
+    return NULL;
+}
+
+static void test_runtime_threads_user_defaults(void) {
+    g_shared_defaults = [[NSUserDefaults alloc] initWithSuiteName:@"threads"];
+    g_wrong = 0;
+    run_threads(defaults_body, NULL);
+    ASSERT_EQ(g_wrong, 0);
+    ASSERT_TRUE([g_shared_defaults synchronize]);
+    g_shared_defaults = nil;
+    NSUserDefaults *again = [[NSUserDefaults alloc] initWithSuiteName:@"threads"];
+    for (int t = 0; t < THREADS; t++) {
+        for (int k = 0; k < 9; k++) {
+            NSString *key = [NSString stringWithFormat:@"thread%d-%d", t, k];
+            ASSERT_EQ([[again arrayForKey:key][0] intValue], DEFAULTS_CHANGES - 10 + k);
+        }
+        ASSERT_TRUE([again objectForKey:[NSString stringWithFormat:@"thread%d-9", t]] == nil);
+    }
+}
+
+#define SHARED_KINDS 36
 #define DIRECTORIES_PER_THREAD 4
 static void *g_first_used[THREADS][SHARED_KINDS];
 
@@ -750,6 +787,7 @@ void run_runtime_thread_tests(void) {
     RUN_TEST(test_runtime_threads_resource_directories);
     RUN_TEST(test_runtime_threads_notifications);
     RUN_TEST(test_notifications_changed_during_a_post);
+    RUN_TEST(test_runtime_threads_user_defaults);
     RUN_TEST(test_runtime_threads_atomic_property);
     RUN_TEST(test_runtime_threads_synchronized);
     RUN_TEST(test_runtime_threads_sel_register);

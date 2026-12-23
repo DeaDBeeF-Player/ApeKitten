@@ -136,6 +136,7 @@ NSWindow *_CRModalWindow(void) {
     if (g_hasUI) {
         _crb_app_run();
     }
+    _CRUserDefaultsSaveAll(); /* the program is about to end: what it changed is on the disk before it does */
     g_inRun = NO;
 }
 

@@ -204,6 +204,7 @@ extern int run_styling_scenario(const char *name);
 extern void run_hidpi_tests(void);
 extern int run_hidpi_scenario(void);
 extern int run_sigterm_scenario(const char *name);
+extern int run_defaults_scenario(const char *number);
 extern void run_image_drawing_tests(void);
 extern void run_affine_transform_tests(void);
 extern void run_bitmap_context_tests(void);
@@ -375,6 +376,12 @@ int main(int argc, const char *argv[]) {
        there is no desktop session; this is the setting it recommends then. One which the caller gave is kept. */
     setenv("GTK_A11Y", "none", 0);
 #endif
+    /* tests/test_foundation.m: one of several processes which save user defaults */
+    if (argc > 1 && strncmp(argv[1], "--defaults-scenario=", 20) == 0) {
+        @autoreleasepool {
+            return run_defaults_scenario(argv[1] + 20);
+        }
+    }
     /* the cases of tests/test_sigterm.m, each in a process of its own */
     if (argc > 1 && strncmp(argv[1], "--sigterm-scenario=", 19) == 0) {
         @autoreleasepool {
@@ -445,6 +452,10 @@ int main(int argc, const char *argv[]) {
         return 2;
     }
     atexit(fail_if_ended_early);
+    /* user defaults are saved by themselves: those of the tests go with the scratch folder, and none are found */
+    char config[1100];
+    snprintf(config, sizeof(config), "%s/config", cr_test_scratch_dir());
+    setenv("XDG_CONFIG_HOME", config, 1);
 
 #ifdef CR_TEST_EXPECTED_FAILURES
     if (load_expected_failures(CR_TEST_EXPECTED_FAILURES) != 0) {

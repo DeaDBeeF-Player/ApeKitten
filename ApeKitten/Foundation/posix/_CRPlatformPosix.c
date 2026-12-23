@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include "../_CRPlatform.h"
@@ -113,6 +114,40 @@ int _CRPlatformReplaceFile(const char *from, const char *to) {
         }
     }
     return rename(from, to) == 0 ? 0 : errno;
+}
+
+int _CRPlatformSyncFile(FILE *fp) {
+    if (fflush(fp) != 0) return errno;
+    /* (EINVAL: a file system which has no such thing) */
+    return fsync(fileno(fp)) == 0 || errno == EINVAL ? 0 : errno;
+}
+
+/* The lock is the open descriptor. The file stays: removing it would let two processes lock two files of one name. */
+void *_CRPlatformLockFile(const char *path, unsigned int milliseconds) {
+    int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0666);
+    if (fd < 0) return NULL;
+    int *lock = malloc(sizeof(*lock));
+    gint64 end = g_get_monotonic_time() + (gint64)milliseconds * 1000;
+    while (lock && flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        if ((errno != EWOULDBLOCK && errno != EINTR) || g_get_monotonic_time() >= end) {
+            free(lock);
+            lock = NULL;
+        } else {
+            g_usleep(5000);
+        }
+    }
+    if (!lock) {
+        close(fd);
+        return NULL;
+    }
+    *lock = fd;
+    return lock;
+}
+
+void _CRPlatformUnlockFile(void *lock) {
+    if (!lock) return;
+    close(*(int *)lock);
+    free(lock);
 }
 
 int _CRPlatformListDirectory(const char *path, void (*entry)(const char *name, void *context), void *context) {

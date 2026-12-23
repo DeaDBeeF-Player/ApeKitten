@@ -130,24 +130,25 @@ static void *_cr_read_file(const char *path, size_t *length, int *error) {
 }
 
 /* Writes the bytes and closes the file: 0, or the errno value of the first failure (also of the close, which writes what
-   was buffered) */
-static int _cr_write_and_close(FILE *fp, const void *bytes, NSUInteger length) {
+   was buffered); `sync`: not before they are on the disk */
+static int _cr_write_and_close(FILE *fp, const void *bytes, NSUInteger length, BOOL sync) {
     int error = 0;
     errno = 0;
     if (length > 0 && fwrite(bytes, 1, length, fp) != length) error = errno ? errno : EIO;
+    if (sync && error == 0) error = _CRPlatformSyncFile(fp);
     errno = 0;
     if (fclose(fp) != 0 && error == 0) error = errno ? errno : EIO;
     return error;
 }
 
 /* 0, or the errno value of the failure */
-static int _cr_write_file(const char *path, const void *bytes, NSUInteger length, NSDataWritingOptions mask) {
+static int _cr_write_file(const char *path, const void *bytes, NSUInteger length, NSDataWritingOptions mask, BOOL sync) {
     int isDirectory = 0;
     if (_CRPlatformStat(path, &isDirectory) == 0 && isDirectory) return EISDIR;
     int error = 0;
     if (mask & NSDataWritingWithoutOverwriting) {
         FILE *fp = _CRPlatformCreateFile(path, &error);
-        return fp ? _cr_write_and_close(fp, bytes, length) : error;
+        return fp ? _cr_write_and_close(fp, bytes, length, sync) : error;
     }
     if (!(mask & NSDataWritingAtomic)) {
         errno = 0;
@@ -159,7 +160,7 @@ static int _cr_write_file(const char *path, const void *bytes, NSUInteger length
             if ((error == ENOENT || error == EINVAL) && _CRPlatformStat(path, NULL) == ENOTDIR) error = ENOTDIR;
             return error;
         }
-        return _cr_write_and_close(fp, bytes, length);
+        return _cr_write_and_close(fp, bytes, length, sync);
     }
     /* atomically: into a new file next to it, which then takes its place; a failure leaves the old file as it was */
     static atomic_uint counter;
@@ -174,7 +175,7 @@ static int _cr_write_file(const char *path, const void *bytes, NSUInteger length
         if (!fp && error != EEXIST) break;
     }
     if (fp) {
-        error = _cr_write_and_close(fp, bytes, length);
+        error = _cr_write_and_close(fp, bytes, length, sync);
         if (error == 0) error = _CRPlatformReplaceFile(temporary, path);
         if (error != 0) _CRPlatformRemove(temporary);
     }
@@ -187,9 +188,15 @@ static int _cr_write_file(const char *path, const void *bytes, NSUInteger length
 }
 
 - (BOOL)writeToFile:(NSString *)path options:(NSDataWritingOptions)writeOptionsMask error:(NSError **)errorPtr {
-    int error = path.length > 0 ? _cr_write_file([path UTF8String], _bytes, _length, writeOptionsMask) : ENOENT;
+    int error = path.length > 0 ? _cr_write_file([path UTF8String], _bytes, _length, writeOptionsMask, NO) : ENOENT;
     if (error != 0 && errorPtr) *errorPtr = _CRFileError(error, YES, path);
     return error == 0;
+}
+
+/* Atomically, and the new file is on the disk before it takes the place of the old one: a computer which stops in the
+   middle has one of the two, not an empty file. 0, or the errno value of the failure. */
+int _CRDataReplaceFile(NSData *data, NSString *path) {
+    return _cr_write_file([path UTF8String], data->_bytes, data->_length, NSDataWritingAtomic, YES);
 }
 
 - (BOOL)writeToURL:(NSURL *)url atomically:(BOOL)atomically {

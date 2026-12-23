@@ -7,14 +7,18 @@
 #import <objc/runtime.h>
 #import "test_harness.h"
 #include <errno.h>
+#include <locale.h>
 #include <math.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #ifdef _WIN32
 #include <io.h> /* chmod */
+#include <process.h>
 #else
-#include <unistd.h>
+#include <sys/wait.h>
 #endif
 
 @interface TestCodedTrack : NSObject <NSSecureCoding>
@@ -544,6 +548,189 @@ static void test_user_defaults_persistence(void) {
     [ud2 removeObjectForKey:@"strKey"];
     ASSERT_TRUE([ud2 stringForKey:@"strKey"] == nil);
     [ud2 synchronize];
+}
+
+static NSUserDefaults *defaults_of(NSString *suite) {
+    return [[NSUserDefaults alloc] initWithSuiteName:suite];
+}
+
+static NSString *defaults_file(NSString *suite) {
+    return [NSString stringWithFormat:@"%s/config/apekitten/%@.json", cr_test_scratch_dir(), suite];
+}
+
+/* Nobody calls -synchronize: the changes are on the disk soon, those which come together at once */
+static void test_user_defaults_save_by_themselves(void) {
+    NSString *suite = @"saves-by-itself";
+    double start = [NSDate date].timeIntervalSince1970;
+    @autoreleasepool { /* (the object may go before its changes are saved) */
+        NSUserDefaults *defaults = defaults_of(suite);
+        for (int i = 0; i < 200; i++) [defaults setInteger:i forKey:[NSString stringWithFormat:@"key%d", i % 20]];
+    }
+    BOOL early = [[NSFileManager defaultManager] fileExistsAtPath:defaults_file(suite)];
+    if ([NSDate date].timeIntervalSince1970 - start < 0.4) ASSERT_TRUE(!early);
+    NSInteger last = 0;
+    for (int i = 0; i < 100 && last != 199; i++) {
+        usleep(50000);
+        last = [defaults_of(suite) integerForKey:@"key19"];
+    }
+    ASSERT_EQ(last, 199);
+    ASSERT_EQ([defaults_of(suite) integerForKey:@"key0"], 180);
+}
+
+/* Two objects (as two programs would) with changes of their own: neither undoes the other's */
+static void test_user_defaults_keep_the_changes_of_others(void) {
+    NSString *suite = @"two-objects";
+    NSUserDefaults *a = defaults_of(suite);
+    [a setObject:@"old" forKey:@"both"];
+    [a setObject:@"old" forKey:@"removed"];
+    ASSERT_TRUE([a synchronize]);
+    NSUserDefaults *b = defaults_of(suite);
+    [a setObject:@"a" forKey:@"fromA"];
+    [b setObject:@"b" forKey:@"fromB"];
+    [b removeObjectForKey:@"removed"];
+    [b setObject:@"b" forKey:@"both"];
+    ASSERT_TRUE([b synchronize]);
+    ASSERT_STR_EQ([a stringForKey:@"both"].UTF8String, "old");
+    ASSERT_TRUE([a synchronize]);
+    ASSERT_STR_EQ([a stringForKey:@"both"].UTF8String, "b"); /* sees what the other saved */
+    ASSERT_TRUE([a objectForKey:@"removed"] == nil);
+    NSUserDefaults *c = defaults_of(suite);
+    ASSERT_STR_EQ([c stringForKey:@"fromA"].UTF8String, "a");
+    ASSERT_STR_EQ([c stringForKey:@"fromB"].UTF8String, "b");
+    ASSERT_STR_EQ([c stringForKey:@"both"].UTF8String, "b");
+    ASSERT_TRUE([c objectForKey:@"removed"] == nil);
+}
+
+/* A value belongs to the defaults once it is set, and one which cannot be saved does not keep the others from it */
+static void test_user_defaults_values(void) {
+    NSString *suite = @"values";
+    NSUserDefaults *defaults = defaults_of(suite);
+    NSMutableArray *array = [NSMutableArray arrayWithObject:@1.5];
+    [defaults setObject:array forKey:@"array"];
+    [array addObject:@2];
+    ASSERT_EQ([defaults arrayForKey:@"array"].count, 1);
+    [defaults setObject:@"saved before" forKey:@"date"];
+    ASSERT_TRUE([defaults synchronize]);
+    NSDate *date = [NSDate date];
+    [defaults setObject:date forKey:@"date"];
+    [defaults setDouble:NAN forKey:@"nan"];
+    [defaults setObject:@{ @"list" : @[ @"x", @{ @"y" : @YES } ] } forKey:@"nested"];
+    ASSERT_TRUE([defaults synchronize]);
+    ASSERT_TRUE([defaults objectForKey:@"date"] == date);
+    NSUserDefaults *again = defaults_of(suite);
+    ASSERT_TRUE([again objectForKey:@"date"] == nil);
+    ASSERT_TRUE([again objectForKey:@"nan"] == nil);
+    ASSERT_DOUBLE_EQ([[again arrayForKey:@"array"][0] doubleValue], 1.5, 0.0);
+    ASSERT_TRUE([[again dictionaryForKey:@"nested"] isEqual:@{ @"list" : @[ @"x", @{ @"y" : @YES } ] }]);
+}
+
+/* A file which holds something else is made again; a place where none can be written keeps the changes for later */
+static void test_user_defaults_files_which_fail(void) {
+    NSString *suite = @"broken";
+    NSUserDefaults *defaults = defaults_of(suite);
+    [defaults setObject:@"kept" forKey:@"before"];
+    ASSERT_TRUE([defaults synchronize]);
+    NSString *path = defaults_file(suite);
+    ASSERT_TRUE([[@"{\"before\":\"ke" dataUsingEncoding:NSUTF8StringEncoding] writeToFile:path atomically:NO]);
+    ASSERT_TRUE([defaults_of(suite) objectForKey:@"before"] == nil);
+    [defaults setObject:@"new" forKey:@"after"];
+    ASSERT_TRUE([defaults synchronize]);
+    ASSERT_STR_EQ([defaults_of(suite) stringForKey:@"before"].UTF8String, "kept");
+    ASSERT_STR_EQ([defaults_of(suite) stringForKey:@"after"].UTF8String, "new");
+
+    NSFileManager *files = [NSFileManager defaultManager];
+    ASSERT_TRUE([files removeItemAtPath:path error:NULL]);
+    ASSERT_TRUE([files createDirectoryAtPath:path withIntermediateDirectories:YES attributes:nil error:NULL]);
+    [defaults setObject:@"later" forKey:@"after"];
+    ASSERT_TRUE(![defaults synchronize]);
+    ASSERT_STR_EQ([defaults stringForKey:@"after"].UTF8String, "later");
+    ASSERT_TRUE([files removeItemAtPath:path error:NULL]);
+    ASSERT_TRUE([defaults synchronize]);
+    ASSERT_STR_EQ([defaults_of(suite) stringForKey:@"after"].UTF8String, "later");
+    ASSERT_STR_EQ([defaults_of(suite) stringForKey:@"before"].UTF8String, "kept");
+}
+
+#define DEFAULTS_PROCESSES 3
+#define DEFAULTS_KEYS 20
+
+/* A process of its own: saves its keys one at a time, then ends with a change it did not save */
+int run_defaults_scenario(const char *number) {
+    NSUserDefaults *defaults = defaults_of(@"processes");
+    for (int i = 0; i < DEFAULTS_KEYS; i++) {
+        [defaults setInteger:i + 1 forKey:[NSString stringWithFormat:@"p%s-%d", number, i]];
+        if (![defaults synchronize]) return 1;
+    }
+    [defaults setInteger:1 forKey:[NSString stringWithFormat:@"p%s-end", number]];
+    return 0;
+}
+
+extern char *_CRPlatformExecutablePath(void);
+
+/* Several processes save at the same time, and end without saving their last change: every value is there */
+static void test_user_defaults_of_several_processes(void) {
+    char *program = _CRPlatformExecutablePath();
+    ASSERT_TRUE(program != NULL);
+    intptr_t processes[DEFAULTS_PROCESSES];
+    for (int i = 0; i < DEFAULTS_PROCESSES; i++) {
+        char argument[64];
+        snprintf(argument, sizeof(argument), "--defaults-scenario=%d", i);
+#ifdef _WIN32
+        processes[i] = _spawnl(_P_NOWAIT, program, "tests", argument, NULL);
+#else
+        processes[i] = fork();
+        if (processes[i] == 0) {
+            execl(program, program, argument, (char *)NULL);
+            _exit(127);
+        }
+#endif
+    }
+    int failed = 0;
+    for (int i = 0; i < DEFAULTS_PROCESSES; i++) {
+        int status = -1;
+#ifdef _WIN32
+        if (processes[i] == -1 || _cwait(&status, processes[i], 0) == -1) status = -1;
+#else
+        if (processes[i] < 0 || waitpid((pid_t)processes[i], &status, 0) < 0) status = -1;
+#endif
+        if (status != 0) failed++;
+    }
+    free(program);
+    ASSERT_EQ(failed, 0);
+    NSUserDefaults *defaults = defaults_of(@"processes");
+    int missing = 0;
+    for (int p = 0; p < DEFAULTS_PROCESSES; p++) {
+        for (int i = 0; i < DEFAULTS_KEYS; i++) {
+            if ([defaults integerForKey:[NSString stringWithFormat:@"p%d-%d", p, i]] != i + 1) missing++;
+        }
+    }
+    ASSERT_EQ(missing, 0);
+    for (int p = 0; p < DEFAULTS_PROCESSES; p++) {
+        NSString *key = [NSString stringWithFormat:@"p%d-end", p];
+        ASSERT_EQ([defaults integerForKey:key], 1);
+    }
+}
+
+/* JSON has a decimal point, whatever the locale of the program writes (GTK sets the one of the user) */
+static void test_json_numbers_in_a_locale_with_a_decimal_comma(void) {
+    char before[128];
+    snprintf(before, sizeof(before), "%s", setlocale(LC_NUMERIC, NULL));
+    const char *names[] = { "de_DE.UTF-8", "de_DE.utf8", "de_DE", "ru_RU.UTF-8", "fr_FR.UTF-8", "de-DE", "German_Germany" };
+    const char *found = NULL;
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]) && !found; i++) found = setlocale(LC_NUMERIC, names[i]);
+    char half[16];
+    snprintf(half, sizeof(half), "%.1f", 0.5);
+    if (!found || strcmp(half, "0,5") != 0) {
+        setlocale(LC_NUMERIC, before);
+        SKIP_TEST("no locale with a decimal comma on this system");
+    }
+    NSData *data = [NSJSONSerialization dataWithJSONObject:@[ @0.5, @-1.25e-30, @7 ] options:0 error:NULL];
+    NSArray *read = [NSJSONSerialization JSONObjectWithData:[@"[0.5,-1.25e-30,7]" dataUsingEncoding:NSUTF8StringEncoding]
+                                                    options:0
+                                                      error:NULL];
+    setlocale(LC_NUMERIC, before);
+    ASSERT_STR_EQ([[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding].UTF8String, "[0.5,-1.25e-30,7]");
+    ASSERT_EQ(read.count, 3);
+    ASSERT_TRUE([read[0] doubleValue] == 0.5 && [read[1] doubleValue] == -1.25e-30 && [read[2] integerValue] == 7);
 }
 
 static void test_foundation_extras_and_geometry(void) {
@@ -1754,6 +1941,12 @@ void run_foundation_tests(void) {
     RUN_TEST(test_keyed_archiver_roundtrip);
     RUN_TEST(test_keyed_archiver_secure_class_check);
     RUN_TEST(test_user_defaults_persistence);
+    RUN_TEST(test_user_defaults_save_by_themselves);
+    RUN_TEST(test_user_defaults_keep_the_changes_of_others);
+    RUN_TEST(test_user_defaults_values);
+    RUN_TEST(test_user_defaults_files_which_fail);
+    RUN_TEST(test_user_defaults_of_several_processes);
+    RUN_TEST(test_json_numbers_in_a_locale_with_a_decimal_comma);
     RUN_TEST(test_foundation_extras_and_geometry);
     RUN_TEST(test_nshashtable_fast_enumeration);
     RUN_TEST(test_nshashtable_holds_its_objects_weakly);

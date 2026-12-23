@@ -63,6 +63,11 @@ NS_SWIFT_NAME(Bundle)
 
 #define NSLocalizedString(key, comment) [[NSBundle mainBundle] localizedStringForKey:(key) value:@"" table:nil]
 
+/* The values are kept in "apekitten/<suite name>.json" ("defaults.json" for the standard ones, which all programs share)
+   in the user's configuration directory. As on macOS a change is saved by itself: shortly after it, and when the program
+   ends (-[NSApplication run] returns, main returns or exit() is called; not after a crash or _exit()). Any thread may use
+   an object. A value is copied when it is set. Saved are strings, numbers, and arrays and dictionaries of them; any other
+   value is kept until the program ends (macOS saves dates and data too, and raises for the rest). */
 NS_SWIFT_NAME(UserDefaults)
 @interface NSUserDefaults : NSObject
 @property (class, readonly, strong) NSUserDefaults *standardUserDefaults;
@@ -82,6 +87,8 @@ NS_SWIFT_NAME(UserDefaults)
 - (void)setFloat:(float)value forKey:(NSString *)defaultName NS_SWIFT_NAME(set(_:forKey:));
 - (double)doubleForKey:(NSString *)defaultName;
 - (void)setDouble:(double)value forKey:(NSString *)defaultName NS_SWIFT_NAME(set(_:forKey:));
+/* Saves now, and reads what others saved meanwhile; NO when the file cannot be written (the changes stay, and are tried
+   again with the next one). There is no need to call it at the end of a program. */
 - (BOOL)synchronize;
 @end
 

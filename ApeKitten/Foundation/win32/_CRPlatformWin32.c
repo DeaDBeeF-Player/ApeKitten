@@ -351,6 +351,34 @@ int _CRPlatformReplaceFile(const char *from, const char *to) {
     return result;
 }
 
+int _CRPlatformSyncFile(FILE *fp) {
+    if (fflush(fp) != 0) return errno ? errno : EIO;
+    return _commit(_fileno(fp)) == 0 ? 0 : EIO;
+}
+
+/* The lock is a file which nobody else can open, and which is gone when it is closed */
+void *_CRPlatformLockFile(const char *path, unsigned int milliseconds) {
+    wchar_t *wpath = _cr_wide(path);
+    if (!wpath) return NULL;
+    ULONGLONG end = GetTickCount64() + milliseconds;
+    HANDLE handle;
+    for (;;) {
+        handle = CreateFileW(wpath, GENERIC_WRITE, 0, NULL, OPEN_ALWAYS,
+                             FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+        if (handle != INVALID_HANDLE_VALUE) break;
+        /* (access denied: another one is just closing it) */
+        DWORD error = GetLastError();
+        if ((error != ERROR_SHARING_VIOLATION && error != ERROR_ACCESS_DENIED) || GetTickCount64() >= end) break;
+        Sleep(5);
+    }
+    free(wpath);
+    return handle == INVALID_HANDLE_VALUE ? NULL : handle;
+}
+
+void _CRPlatformUnlockFile(void *lock) {
+    if (lock) CloseHandle(lock);
+}
+
 int _CRPlatformListDirectory(const char *path, void (*entry)(const char *name, void *context), void *context) {
     size_t length = strlen(path);
     if (length == 0) return ENOENT; /* the pattern would be that of the root */
