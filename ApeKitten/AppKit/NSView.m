@@ -382,7 +382,13 @@ static void _cr_tell_will_move_to_window(NSView *view, NSWindow *newWindow) {
 - (BOOL)_getLocalPoint:(NSPoint *)out fromSuperviewPoint:(NSPoint)point {
     if (_hidden) return NO;
     NSPoint local;
-    if (_peer) {
+    NSView *above = self.superview;
+    if (_peer && above != _superview) {
+        /* the document of a scroll view: its superview is the clip view, not the scroll view whose peer holds it */
+        if (!_crb_view_is_visible(_peer)) return NO;
+        local = [self convertPoint:point fromView:above];
+        if (!NSPointInRect(local, self.bounds)) return NO;
+    } else if (_peer) {
         if (!_crb_view_is_visible(_peer)) return NO;
         CRViewPeer svPeer = _superview ? [_superview _peer] : NULL;
         if (svPeer) {
@@ -561,7 +567,14 @@ static void _cr_tell_will_move_to_window(NSView *view, NSWindow *newWindow) {
 
 /* The peer that defines a space and whether that space has Y pointing down; nil is the window's content */
 static BOOL _cr_space(NSView *view, NSView *context, CRViewPeer *peer, BOOL *flipped) {
-    if (view) {
+    NSView *above = [view isKindOfClass:[NSClipView class]] ? view->_superview : nil;
+    if ([above isKindOfClass:[NSScrollView class]] && [(NSScrollView *)above contentView] == view &&
+        [(NSScrollView *)above documentView]) {
+        /* a clip view has no widget of its own: its space is that of the document */
+        NSView *document = [(NSScrollView *)above documentView];
+        *peer = [document _peer];
+        *flipped = [document isFlipped] || [view isFlipped];
+    } else if (view) {
         *peer = [view _peer];
         *flipped = [view isFlipped];
     } else {

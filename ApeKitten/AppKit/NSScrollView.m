@@ -219,7 +219,8 @@ void _CRScrollViewViewportChanged(NSView *view) {
 - (NSView *)hitTest:(NSPoint)point {
     NSView *hit = [super hitTest:point];
     if (hit == self && _documentView) {
-        NSPoint local = [self convertPoint:point fromView:self.superview];
+        /* (in the coordinates of the document's superview, the clip view) */
+        NSPoint local = [_documentView.superview convertPoint:point fromView:self.superview];
         NSView *docHit = [_documentView hitTest:local];
         if (docHit) return docHit;
     }

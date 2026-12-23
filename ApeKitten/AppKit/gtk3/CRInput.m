@@ -163,8 +163,9 @@ static NSView *_cr_router_hit(_CRInputRouter *r, double x, double y, GtkWidget *
     NSView *c = _cr_router_view_chain(d, YES).firstObject;
     if (!c) c = chain.lastObject;
     if (!c) return nil;
-    /* hitTest: takes the point in the superview of the view (its own space, if it has none) */
-    NSView *sv = c->_superview;
+    /* hitTest: takes the point in the superview of the view (its own space, if it has none, or is the document of a
+       scroll view: the clip view above it has the space of the document) */
+    NSView *sv = c.superview == c->_superview ? c->_superview : nil;
     GtkWidget *svw = sv ? [sv _gtkWidget] : NULL;
     GtkWidget *cw = [c _gtkWidget];
     int gx, gy;
