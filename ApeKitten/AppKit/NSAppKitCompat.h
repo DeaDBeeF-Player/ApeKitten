@@ -713,6 +713,14 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
 + (NSColorSpace *)deviceRGBColorSpace;
 @end
 
+@class NSBezierPath;
+
+/* The first colour goes on before the start of a gradient, the last one after its end */
+typedef NS_OPTIONS(NSUInteger, NSGradientDrawingOptions) {
+    NSGradientDrawsBeforeStartingLocation = 1 << 0,
+    NSGradientDrawsAfterEndingLocation = 1 << 1
+};
+
 @interface NSGradient : NSObject
 - (nullable instancetype)initWithStartingColor:(NSColor *)startingColor endingColor:(NSColor *)endingColor;
 /* evenly spaced from 0 to 1 */
@@ -731,6 +739,20 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
 - (NSColor *)interpolatedColorAtLocation:(CGFloat)location;
 /* angle: in degrees, counterclockwise from the x axis in the coordinates of the current context */
 - (void)drawInRect:(NSRect)rect angle:(CGFloat)angle;
+/* Inside of the path, which has the two end colours at its first and last points in the direction of the angle */
+- (void)drawInBezierPath:(NSBezierPath *)path angle:(CGFloat)angle;
+/* These two are limited by the clip of the context only */
+- (void)drawFromPoint:(NSPoint)startingPoint
+              toPoint:(NSPoint)endingPoint
+              options:(NSGradientDrawingOptions)options;
+- (void)drawFromCenter:(NSPoint)startCenter
+                radius:(CGFloat)startRadius
+              toCenter:(NSPoint)endCenter
+                radius:(CGFloat)endRadius
+               options:(NSGradientDrawingOptions)options;
+/* Circles around a point, up to the farthest corner. The point is 0, 0 in the centre and -1 or 1 at the edges. */
+- (void)drawInRect:(NSRect)rect relativeCenterPosition:(NSPoint)relativeCenterPosition;
+- (void)drawInBezierPath:(NSBezierPath *)path relativeCenterPosition:(NSPoint)relativeCenterPosition;
 @end
 
 /* x' = m11*x + m21*y + tX, y' = m12*x + m22*y + tY */

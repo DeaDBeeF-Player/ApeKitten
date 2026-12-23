@@ -115,6 +115,9 @@ extern void CGGradientRelease(CGGradientRef gradient);
 /* Paints the clip area along the line from startPoint to endPoint */
 extern void CGContextDrawLinearGradient(CGContextRef c, CGGradientRef gradient, CGPoint startPoint, CGPoint endPoint,
                                         CGGradientDrawingOptions options);
+/* Paints the circles from the one at startCenter to the one at endCenter, later ones over earlier ones */
+extern void CGContextDrawRadialGradient(CGContextRef c, CGGradientRef gradient, CGPoint startCenter, CGFloat startRadius,
+                                        CGPoint endCenter, CGFloat endRadius, CGGradientDrawingOptions options);
 
 /* ApeKitten extension: a bitmap context of its own with ARGB32 pixels, premultiplied alpha, native endian, cleared
    to transparent, y pointing down, one device pixel per user unit (CGBitmapContextCreate is the CoreGraphics one) */

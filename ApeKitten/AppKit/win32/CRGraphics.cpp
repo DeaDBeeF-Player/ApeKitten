@@ -1746,22 +1746,56 @@ void _cr_gfx_end_text(struct CGContext *c) {
     end_paint(c);
 }
 
-void _cr_gfx_draw_gradient(struct CGContext *c, const double (*stops)[5], size_t count, double x0, double y0,
-                           double x1, double y1, int extend_before, int extend_after) {
+/* The place of a point along a linear gradient: 0 at (x0, y0), 1 at (x1, y1). 0 when there is no colour at the point. */
+static int linear_place(const double line[6], double x, double y, int before, int after, double *t) {
+    double dx = line[3] - line[0], dy = line[4] - line[1], length2 = dx * dx + dy * dy;
+    if (length2 > 0) {
+        *t = ((x - line[0]) * dx + (y - line[1]) * dy) / length2;
+    } else {
+        *t = x < line[0] ? -1 : 2; /* as CoreGraphics: the two ends are side by side */
+    }
+    return (*t >= 0 || before) && (*t <= 1 || after);
+}
+
+/* The same for a radial one, whose circles go from (x0, y0, r0) to (x1, y1, r1): of the circles through the point the one
+   which is the furthest along the gradient */
+static int radial_place(const double circles[6], double x, double y, int before, int after, double *t) {
+    double dx = circles[3] - circles[0], dy = circles[4] - circles[1], r0 = circles[2], dr = circles[5] - r0;
+    double px = x - circles[0], py = y - circles[1];
+    /* |p - t d| = r0 + t dr, that is a t^2 - 2 b t + c = 0 */
+    double size = dx * dx + dy * dy + dr * dr;
+    double a = dx * dx + dy * dy - dr * dr, b = px * dx + py * dy + r0 * dr, c = px * px + py * py - r0 * r0;
+    double roots[2];
+    int count = 0;
+    if (!(size > 0)) return 0;
+    if (fabs(a) <= 1e-9 * size) {
+        if (b != 0) roots[count++] = c / (2 * b);
+    } else if (b * b - a * c >= 0) {
+        double root = sqrt(b * b - a * c) / fabs(a);
+        roots[count++] = b / a + root;
+        roots[count++] = b / a - root;
+    }
+    for (int i = 0; i < count; i++) {
+        *t = roots[i];
+        if (r0 + *t * dr >= 0 && (*t >= 0 || before) && (*t <= 1 || after)) return 1;
+    }
+    return 0;
+}
+
+void _cr_gfx_draw_gradient(struct CGContext *c, const double (*stops)[5], size_t count, int radial,
+                           const double ends[6], int extend_before, int extend_after) {
     if (!c || !stops || !count) return;
     int left, top, right, bottom;
     Mat inv;
-    double dx = x1 - x0, dy = y1 - y0, length2 = dx * dx + dy * dy;
-    if (!(length2 > 0) || !invert(c->cur.ctm, &inv) || !clip_bounds(c, &left, &top, &right, &bottom)) return;
+    if (!invert(c->cur.ctm, &inv) || !clip_bounds(c, &left, &top, &right, &bottom)) return;
     CGImage *image = _cr_image_create((size_t)(right - left), (size_t)(bottom - top));
     if (!image) return;
     for (int y = 0; y < image->h; y++) {
         uint32_t *row = image->px + (size_t)y * image->w;
         for (int x = 0; x < image->w; x++) {
-            double ux, uy;
+            double ux, uy, t;
             apply(inv, left + x + 0.5, top + y + 0.5, &ux, &uy);
-            double t = ((ux - x0) * dx + (uy - y0) * dy) / length2;
-            if ((t < 0 && !extend_before) || (t > 1 && !extend_after)) continue;
+            if (!(radial ? radial_place : linear_place)(ends, ux, uy, extend_before, extend_after, &t)) continue;
             /* between the last stop at or before t and the next one; the end colours go on beyond them */
             size_t i = 0;
             while (i < count && stops[i][0] <= t) i++;

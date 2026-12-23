@@ -4,10 +4,15 @@
  */
 
 #import <AppKit/NSAppKitCompat.h>
+#import <AppKit/NSBezierPath.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <math.h>
 #include <stdarg.h>
 #include <stdlib.h>
+
+static BOOL is_empty(NSRect rect) {
+    return !(rect.size.width > 0 && rect.size.height > 0);
+}
 
 @implementation NSGradient {
     NSArray<NSColor *> *_colors;    /* at least two, ordered by location */
@@ -140,6 +145,88 @@
                                 kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
     CGContextRestoreGState(cg);
     CGGradientRelease(gradient);
+}
+
+- (void)drawInBezierPath:(NSBezierPath *)path angle:(CGFloat)angle {
+    CGContextRef cg = [NSGraphicsContext currentContext].CGContext;
+    if (!cg || is_empty(path.bounds)) return;
+    /* the ends are where the path itself begins and ends in the direction of the angle, not its bounds */
+    NSAffineTransform *turn = [NSAffineTransform transform];
+    [turn rotateByDegrees:-angle];
+    NSRect extent = [path _pathTransformedBy:turn].bounds;
+    double rad = angle * 3.14159265358979323846 / 180.0, from = NSMinX(extent), to = NSMaxX(extent);
+    CGContextSaveGState(cg);
+    [path setClip];
+    [self drawFromPoint:NSMakePoint(cos(rad) * from, sin(rad) * from)
+                toPoint:NSMakePoint(cos(rad) * to, sin(rad) * to)
+                options:NSGradientDrawsBeforeStartingLocation | NSGradientDrawsAfterEndingLocation];
+    CGContextRestoreGState(cg);
+}
+
+- (void)drawFromPoint:(NSPoint)startingPoint toPoint:(NSPoint)endingPoint options:(NSGradientDrawingOptions)options {
+    CGContextRef cg = [NSGraphicsContext currentContext].CGContext;
+    if (!cg) return;
+    CGGradientRef gradient = [self _createCGGradient];
+    CGContextDrawLinearGradient(cg, gradient, NSPointToCGPoint(startingPoint), NSPointToCGPoint(endingPoint),
+                                (CGGradientDrawingOptions)(options & 3));
+    CGGradientRelease(gradient);
+}
+
+- (void)drawFromCenter:(NSPoint)startCenter
+                radius:(CGFloat)startRadius
+              toCenter:(NSPoint)endCenter
+                radius:(CGFloat)endRadius
+               options:(NSGradientDrawingOptions)options {
+    CGContextRef cg = [NSGraphicsContext currentContext].CGContext;
+    if (!cg) return;
+    double radius = fabs(startRadius);
+    if (NSEqualPoints(startCenter, endCenter) && radius == fabs(endRadius)) {
+        /* CoreGraphics draws nothing for a single circle, AppKit the start inside of it and the end around it */
+        CGContextSaveGState(cg);
+        for (int end = 0; end < 2; end++) {
+            if (!(options & (end ? NSGradientDrawsAfterEndingLocation : NSGradientDrawsBeforeStartingLocation))) continue;
+            CGFloat rgba[4];
+            [[self interpolatedColorAtLocation:end] getComponents:rgba];
+            CGContextSetRGBFillColor(cg, rgba[0], rgba[1], rgba[2], rgba[3]);
+            CGContextBeginPath(cg);
+            if (end) {
+                CGContextAddRect(cg, CGContextGetClipBoundingBox(cg));
+                CGContextMoveToPoint(cg, startCenter.x + radius, startCenter.y);
+            }
+            CGContextAddArc(cg, startCenter.x, startCenter.y, radius, 0, 2 * 3.14159265358979323846, 0);
+            CGContextEOFillPath(cg);
+        }
+        CGContextRestoreGState(cg);
+        return;
+    }
+    CGGradientRef gradient = [self _createCGGradient];
+    CGContextDrawRadialGradient(cg, gradient, NSPointToCGPoint(startCenter), radius, NSPointToCGPoint(endCenter),
+                                fabs(endRadius), (CGGradientDrawingOptions)(options & 3));
+    CGGradientRelease(gradient);
+}
+
+- (void)drawInRect:(NSRect)rect relativeCenterPosition:(NSPoint)position {
+    CGContextRef cg = [NSGraphicsContext currentContext].CGContext;
+    if (!cg || is_empty(rect)) return;
+    double halfWidth = rect.size.width * 0.5, halfHeight = rect.size.height * 0.5;
+    NSPoint centre = NSMakePoint(NSMidX(rect) + position.x * halfWidth, NSMidY(rect) + position.y * halfHeight);
+    CGContextSaveGState(cg);
+    CGContextClipToRect(cg, NSRectToCGRect(rect));
+    [self drawFromCenter:centre
+                  radius:0
+                toCenter:centre
+                  radius:hypot((1 + fabs(position.x)) * halfWidth, (1 + fabs(position.y)) * halfHeight)
+                 options:NSGradientDrawsAfterEndingLocation];
+    CGContextRestoreGState(cg);
+}
+
+- (void)drawInBezierPath:(NSBezierPath *)path relativeCenterPosition:(NSPoint)position {
+    CGContextRef cg = [NSGraphicsContext currentContext].CGContext;
+    if (!cg || is_empty(path.bounds)) return;
+    CGContextSaveGState(cg);
+    [path setClip];
+    [self drawInRect:path.bounds relativeCenterPosition:position];
+    CGContextRestoreGState(cg);
 }
 
 @end

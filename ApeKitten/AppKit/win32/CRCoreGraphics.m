@@ -229,8 +229,18 @@ void CGGradientRelease(CGGradientRef gradient) {
 void CGContextDrawLinearGradient(CGContextRef c, CGGradientRef gradient, CGPoint startPoint, CGPoint endPoint,
                                  CGGradientDrawingOptions options) {
     if (!c || !gradient) return;
-    _cr_gfx_draw_gradient(c, (const double (*)[5])gradient->stops, gradient->count, startPoint.x, startPoint.y,
-                          endPoint.x, endPoint.y, (options & kCGGradientDrawsBeforeStartLocation) != 0,
+    const double ends[6] = { startPoint.x, startPoint.y, 0, endPoint.x, endPoint.y, 0 };
+    _cr_gfx_draw_gradient(c, (const double (*)[5])gradient->stops, gradient->count, 0, ends,
+                          (options & kCGGradientDrawsBeforeStartLocation) != 0,
+                          (options & kCGGradientDrawsAfterEndLocation) != 0);
+}
+
+void CGContextDrawRadialGradient(CGContextRef c, CGGradientRef gradient, CGPoint startCenter, CGFloat startRadius,
+                                 CGPoint endCenter, CGFloat endRadius, CGGradientDrawingOptions options) {
+    if (!c || !gradient) return;
+    const double ends[6] = { startCenter.x, startCenter.y, fabs(startRadius), endCenter.x, endCenter.y, fabs(endRadius) };
+    _cr_gfx_draw_gradient(c, (const double (*)[5])gradient->stops, gradient->count, 1, ends,
+                          (options & kCGGradientDrawsBeforeStartLocation) != 0,
                           (options & kCGGradientDrawsAfterEndLocation) != 0);
 }
 

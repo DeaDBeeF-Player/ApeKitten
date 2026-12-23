@@ -315,6 +315,185 @@ static void test_gradient_stops_outside_and_unsorted(void) {
     CGGradientRelease(gradient); /* (the image was drawn when it was asked for pixels) */
 }
 
+static NSImage *gradient_drawing(void (^draw)(NSGradient *g)) {
+    return [NSImage imageWithSize:NSMakeSize(100, 50) flipped:NO drawingHandler:^BOOL(NSRect bounds) {
+        (void)bounds;
+        draw([[NSGradient alloc] initWithColors:three_colours()]);
+        return YES;
+    }];
+}
+
+/* Whether every ninth pixel of the row (from the top) is one of the twelve; says which one is not. The tolerance is that
+   of macOS, which draws the circles in steps of up to a third of a pixel. */
+static int gradient_row(NSImage *img, int y, const uint32_t expected[12], const char *what, int number) {
+    int good = 1;
+    for (int i = 0; i < 12; i++) {
+        uint32_t pixel = image_pixel(img, i * 9, y);
+        if (pixel_near(pixel, expected[i], what[0] == 'c' ? 16 : 6)) continue;
+        fprintf(stderr, "  %s %d: pixel %d,%d is %08X, expected %08X\n", what, number, i * 9, y, pixel, expected[i]);
+        good = 0;
+    }
+    return good;
+}
+
+static void test_gradient_in_a_path(void) {
+    static const uint32_t rows[2][12] = {
+        { 0, 0, 0, 0xFFC23E00, 0xFF6F9000, 0xFF25DA00, 0xFF00DA25, 0xFF00906F, 0xFF003EC1, 0, 0, 0 },
+        { 0, 0, 0, 0xFFA95700, 0xFF679800, 0xFF1DE200, 0xFF00DA25, 0xFF009867, 0xFF004EB1, 0, 0, 0 },
+    };
+    for (int i = 0; i < 2; i++) {
+        NSImage *img = gradient_drawing(^(NSGradient *g) {
+            [g drawInBezierPath:[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(20, 10, 60, 30)] angle:i * 45];
+            [g drawInBezierPath:[NSBezierPath bezierPath] angle:0]; /* nothing */
+        });
+        ASSERT_TRUE(gradient_row(img, 24, rows[i], "angle", i * 45));
+        ASSERT_EQ(image_pixel(img, 22, 12), 0); /* a corner of the bounds */
+        ASSERT_EQ(image_pixel(img, 77, 37), 0);
+    }
+
+    /* the bounds are those of the path, not of its control points */
+    NSBezierPath *path = [NSBezierPath bezierPath];
+    ASSERT_TRUE(NSEqualRects(path.bounds, NSZeroRect));
+    [path moveToPoint:NSMakePoint(10, 10)];
+    [path curveToPoint:NSMakePoint(50, 10) controlPoint1:NSMakePoint(10, 50) controlPoint2:NSMakePoint(50, 50)];
+    ASSERT_DOUBLE_EQ(path.bounds.origin.x, 10, 0.001);
+    ASSERT_DOUBLE_EQ(path.bounds.origin.y, 10, 0.001);
+    ASSERT_DOUBLE_EQ(path.bounds.size.width, 40, 0.001);
+    ASSERT_DOUBLE_EQ(path.bounds.size.height, 30, 0.001);
+}
+
+static void test_gradient_between_points(void) {
+#define FIRST 0xFFFF0000u
+#define LAST 0xFF0000FFu
+    for (int options = 0; options < 4; options++) {
+        uint32_t before = options & 1 ? FIRST : 0, after = options & 2 ? LAST : 0;
+        const uint32_t line[12] = { before, before, before, 0xFFC23E00, 0xFF6F9000, 0xFF25DA00, 0xFF00DA25, 0xFF00906F,
+                                    0xFF003EC1, after, after, after };
+        const uint32_t point[12] = { before, before, before, before, before, before, after, after, after, after, after,
+                                     after };
+        NSImage *img = gradient_drawing(^(NSGradient *g) {
+            [g drawFromPoint:NSMakePoint(20, 25) toPoint:NSMakePoint(80, 25) options:(NSGradientDrawingOptions)options];
+        });
+        ASSERT_TRUE(gradient_row(img, 24, line, "line", options));
+        img = gradient_drawing(^(NSGradient *g) {
+            [g drawFromPoint:NSMakePoint(50, 25) toPoint:NSMakePoint(50, 25) options:(NSGradientDrawingOptions)options];
+        });
+        ASSERT_TRUE(gradient_row(img, 24, point, "point", options));
+    }
+}
+
+/* B: the first colour with the option to draw before the start, A: the last one with that to draw after the end */
+#define B 1u
+#define A 2u
+static void test_gradient_between_circles(void) {
+    static const struct {
+        CGFloat x0, y0, r0, x1, y1, r1;
+        uint32_t middle[12], upper[12]; /* rows 24 and 9 from the top */
+    } cases[] = {
+        /* 0: from a point */
+        { 50, 25, 0, 50, 25, 20,
+          { A, A, A, A, 0xFF00A25E, 0xFF916F00, 0xFF906E00, 0xFF00A15D, A, A, A, A },
+          { A, A, A, A, A, 0xFF005EA2, 0xFF005DA1, A, A, A, A, A } },
+        /* 1: a ring */
+        { 50, 25, 10, 50, 25, 20,
+          { A, A, A, A, 0xFF5BA400, B, B, 0xFF5BA400, A, A, A, A },
+          { A, A, A, A, A, 0xFF00C836, 0xFF00C836, A, A, A, A, A } },
+        /* 2: inwards */
+        { 50, 25, 20, 50, 25, 0,
+          { B, B, B, B, 0xFF5DA100, 0xFF006F91, 0xFF006F91, 0xFF5EA200, B, B, B, B },
+          { B, B, B, B, B, 0xFFA15D00, 0xFFA15D00, B, B, B, B, B } },
+        /* 3: a point which is not in the centre */
+        { 40, 25, 0, 50, 25, 20,
+          { A, A, A, A, 0xFF4CB200, 0xFFA25E00, 0xFF09F700, 0xFF006F91, A, A, A, A },
+          { A, A, A, A, A, 0xFF006E90, 0xFF004CB2, A, A, A, A, A } },
+        /* 4: a cylinder, whose end shows the circles of before it */
+        { 30, 25, 10, 70, 25, 10,
+          { B, B, B, 0xFFA15E00, 0xFF32CD00, 0xFF00B748, 0xFF0048B7, 0, 0, A, A, A },
+          { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 } },
+        /* 5: the same circle twice */
+        { 50, 25, 10, 50, 25, 10,
+          { A, A, A, A, A, B, B, A, A, A, A, A },
+          { A, A, A, A, A, A, A, A, A, A, A, A } },
+        /* 6: a cone which gets smaller */
+        { 20, 25, 15, 80, 25, 5,
+          { B, 0xFFDB2400, 0xFF9A6600, 0xFF58A700, 0xFF17E800, 0xFF00D52B, 0xFF00936C, 0xFF0052AE, 0xFF0010EE, 0, A, A },
+          { B, B, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 } },
+        /* 7: circles which touch at one side */
+        { 30, 25, 10, 50, 25, 30,
+          { 0, 0, 0, B, B, 0xFFB74800, 0xFF48B700, 0xFF00CD32, 0xFF005EA0, A, A, A },
+          { 0, 0, 0, 0xFF05F900, 0xFF758B00, 0xFF3DC200, 0xFF00EE10, 0xFF008B75, 0xFF0026D8, A, A, A } },
+    };
+    int good = 1;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        for (int options = 0; options < 4; options++) {
+            uint32_t rows[2][12];
+            for (int k = 0; k < 24; k++) {
+                uint32_t e = k < 12 ? cases[i].middle[k] : cases[i].upper[k - 12];
+                rows[k / 12][k % 12] = e == B ? (options & 1 ? FIRST : 0) : e == A ? (options & 2 ? LAST : 0) : e;
+            }
+            if (i == 4) { /* the inside of the end circle is under what comes after it */
+                rows[0][7] = options & 2 ? LAST : 0xFF00CD31;
+                rows[0][8] = options & 2 ? LAST : 0xFF005FA1;
+            }
+            if (i == 6) rows[0][9] = options & 2 ? LAST : 0xFF0024DB;
+            NSImage *img = gradient_drawing(^(NSGradient *g) {
+                [g drawFromCenter:NSMakePoint(cases[i].x0, cases[i].y0)
+                           radius:cases[i].r0
+                         toCenter:NSMakePoint(cases[i].x1, cases[i].y1)
+                           radius:cases[i].r1
+                          options:(NSGradientDrawingOptions)options];
+            });
+            good &= gradient_row(img, 24, rows[0], "circles, middle", (int)i * 10 + options);
+            good &= gradient_row(img, 9, rows[1], "circles, upper", (int)i * 10 + options);
+        }
+    }
+    ASSERT_TRUE(good);
+}
+#undef A
+#undef B
+#undef FIRST
+#undef LAST
+
+static void test_gradient_around_a_relative_centre(void) {
+    static const struct {
+        NSPoint centre;
+        uint32_t rect[2][12], oval[12]; /* rows 24 and 39 from the top, and 24 in an oval */
+    } cases[] = {
+        { { 0, 0 },
+          { { 0, 0, 0xFF009669, 0xFF00FA06, 0xFF699500, 0xFFCD3200, 0xFFCD3200, 0xFF699500, 0xFF00FA06, 0xFF009669, 0, 0 },
+            { 0, 0, 0xFF00748A, 0xFF00CD32, 0xFF1CE400, 0xFF53AC00, 0xFF53AC00, 0xFF1CE400, 0xFF00CD32, 0xFF00748A, 0, 0 } },
+          { 0, 0, 0, 0xFF00AC53, 0xFF32CD00, 0xFFB74800, 0xFFB74800, 0xFF32CD00, 0xFF00AC53, 0, 0, 0 } },
+        { { 1, 1 },
+          { { 0, 0, 0xFF005AA6, 0xFF008B75, 0xFF00BB44, 0xFF00E719, 0xFF18E600, 0xFF43BB00, 0xFF6A9600, 0xFF857A00, 0, 0 },
+            { 0, 0, 0xFF0038C6, 0xFF00649A, 0xFF00966A, 0xFF00BB44, 0xFF00E11E, 0xFF08F700, 0xFF23DB00, 0xFF33CB00, 0, 0 } },
+          { 0, 0, 0, 0xFF005FA0, 0xFF00A05F, 0xFF00E21D, 0xFF1EE200, 0xFF59A700, 0xFF867900, 0, 0, 0 } },
+        { { 2, 0 },
+          { { 0, 0, 0xFF002BD5, 0xFF004FB0, 0xFF007787, 0xFF009C64, 0xFF00C03E, 0xFF00E816, 0xFF0FF100, 0xFF33CD00, 0, 0 },
+            { 0, 0, 0xFF0026D8, 0xFF004BB4, 0xFF00748C, 0xFF009867, 0xFF00BC43, 0xFF00E11F, 0xFF06F900, 0xFF2AD400, 0, 0 } },
+          { 0, 0, 0, 0xFF0034CC, 0xFF00659B, 0xFF00956A, 0xFF00C639, 0xFF00FD03, 0xFF2ED100, 0, 0, 0 } },
+        { { 0, -0.5 },
+          { { 0, 0, 0xFF00A957, 0xFF04FB00, 0xFF4EB100, 0xFF887800, 0xFF877700, 0xFF4EB000, 0xFF05FB00, 0xFF00A957, 0, 0 },
+            { 0, 0, 0xFF00B945, 0xFF14EA00, 0xFF709000, 0xFFC13E00, 0xFFC13E00, 0xFF6F9000, 0xFF14EA00, 0xFF00B945, 0, 0 } },
+          { 0, 0, 0, 0xFF00B748, 0xFF27D800, 0xFF7F7F00, 0xFF808000, 0xFF27D800, 0xFF00B748, 0, 0, 0 } },
+    };
+    for (int i = 0; i < 4; i++) {
+        NSPoint centre = cases[i].centre;
+        NSImage *img = gradient_drawing(^(NSGradient *g) {
+            [g drawInRect:NSMakeRect(10, 5, 80, 40) relativeCenterPosition:centre];
+        });
+        ASSERT_TRUE(gradient_row(img, 24, cases[i].rect[0], "relative centre, middle", i));
+        ASSERT_TRUE(gradient_row(img, 39, cases[i].rect[1], "relative centre, lower", i));
+        ASSERT_EQ(image_pixel(img, 50, 3), 0);
+        ASSERT_EQ(image_pixel(img, 50, 46), 0);
+        img = gradient_drawing(^(NSGradient *g) {
+            [g drawInBezierPath:[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(20, 10, 60, 30)]
+                relativeCenterPosition:centre];
+        });
+        ASSERT_TRUE(gradient_row(img, 24, cases[i].oval, "relative centre, oval", i));
+        ASSERT_EQ(image_pixel(img, 22, 12), 0);
+    }
+}
+
 /* CGContextDrawLinearGradient without the options: the outer stops are inside of the line */
 static void test_cg_gradient_inner_stops_without_options(void) {
     NSImage *img = [NSImage imageWithSize:NSMakeSize(100, 50)
@@ -1620,6 +1799,10 @@ void run_image_drawing_tests(void) {
     RUN_TEST(test_gradient_angle_geometry);
     RUN_TEST(test_gradient_stops);
     RUN_TEST(test_gradient_stops_outside_and_unsorted);
+    RUN_TEST(test_gradient_in_a_path);
+    RUN_TEST(test_gradient_between_points);
+    RUN_TEST(test_gradient_between_circles);
+    RUN_TEST(test_gradient_around_a_relative_centre);
     RUN_TEST(test_cg_gradient_inner_stops_without_options);
     RUN_TEST(test_context_alpha_colours);
     RUN_TEST(test_context_alpha_state);

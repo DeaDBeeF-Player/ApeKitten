@@ -29,6 +29,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)lineToPoint:(NSPoint)point;
 - (void)curveToPoint:(NSPoint)endPoint controlPoint1:(NSPoint)controlPoint1 controlPoint2:(NSPoint)controlPoint2;
 - (void)appendBezierPathWithRect:(NSRect)rect NS_SWIFT_NAME(appendRect(_:));
+/* The smallest rectangle around the path, without the control points of its curves; NSZeroRect for an empty one */
+@property (nonatomic, readonly) NSRect bounds;
 - (void)setClip;
 - (void)stroke;
 - (void)fill;

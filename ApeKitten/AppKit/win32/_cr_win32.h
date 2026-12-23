@@ -111,9 +111,10 @@ void _cr_gfx_draw_image(struct CGContext *c, double x, double y, double w, doubl
 /* _crb_composite_image; the rectangles are x, y, width, height */
 void _cr_gfx_composite_image(struct CGContext *c, const double rect[4], const double whole[4], struct CGImage *image,
                              int upright, int operation, double alpha);
-/* count stops of location, red, green, blue, alpha; extend_before / after: paint beyond the ends */
-void _cr_gfx_draw_gradient(struct CGContext *c, const double (*stops)[5], size_t count, double x0, double y0,
-                           double x1, double y1, int extend_before, int extend_after);
+/* count stops of location, red, green, blue, alpha. ends: x, y and the radius (without a meaning when it is not radial) of
+   the start, then of the end. extend_before / after: paint beyond the ends */
+void _cr_gfx_draw_gradient(struct CGContext *c, const double (*stops)[5], size_t count, int radial,
+                           const double ends[6], int extend_before, int extend_after);
 /* The alpha of `shape` (drawn pad units in from its top left) blurred, painted in the colour with its top left at
    (-pad, -pad). The image is changed. */
 void _cr_gfx_draw_blurred(struct CGContext *c, struct CGImage *shape, int pad, int box_radius, const double rgba[4]);

@@ -890,25 +890,21 @@ void CGGradientRelease(CGGradientRef gradient) {
     free(gradient);
 }
 
-void CGContextDrawLinearGradient(CGContextRef c, CGGradientRef gradient, CGPoint startPoint, CGPoint endPoint,
-                                 CGGradientDrawingOptions options) {
-    if (!c || !gradient || _cr_cg_singular(c)) return;
-    cairo_pattern_t *pat = cairo_pattern_create_linear(startPoint.x, startPoint.y, endPoint.x, endPoint.y);
+/* Paints with the pattern, whose part from `start` to 1 has the gradient, and releases it */
+static void _cr_cg_paint_gradient(CGContextRef c, CGGradientRef gradient, cairo_pattern_t *pat, double start,
+                                  CGGradientDrawingOptions options) {
     /* cairo repeats the end colours outside of the line: a transparent stop there where that is not wanted */
-    /* The end colours stay solid up to the ends of the line, also when the outer stops are inside of it */
+    /* The end colours stay solid up to the ends of the line, also when the outer stops are inside of it (a pattern which is
+       not extended has no colour before its first stop) */
     const double *first = gradient->stops[0], *last = gradient->stops[gradient->count - 1];
-    if (!(options & kCGGradientDrawsBeforeStartLocation)) {
-        cairo_pattern_add_color_stop_rgba(pat, 0.0, 0, 0, 0, 0);
-        cairo_pattern_add_color_stop_rgba(pat, 0.0, first[1], first[2], first[3], first[4]);
-    }
+    if (!(options & kCGGradientDrawsBeforeStartLocation)) cairo_pattern_add_color_stop_rgba(pat, 0.0, 0, 0, 0, 0);
+    cairo_pattern_add_color_stop_rgba(pat, 0.0, first[1], first[2], first[3], first[4]);
     for (size_t i = 0; i < gradient->count; i++) {
         const double *s = gradient->stops[i];
-        cairo_pattern_add_color_stop_rgba(pat, s[0], s[1], s[2], s[3], s[4]);
+        cairo_pattern_add_color_stop_rgba(pat, start + s[0] * (1.0 - start), s[1], s[2], s[3], s[4]);
     }
-    if (!(options & kCGGradientDrawsAfterEndLocation)) {
-        cairo_pattern_add_color_stop_rgba(pat, 1.0, last[1], last[2], last[3], last[4]);
-        cairo_pattern_add_color_stop_rgba(pat, 1.0, 0, 0, 0, 0);
-    }
+    cairo_pattern_add_color_stop_rgba(pat, 1.0, last[1], last[2], last[3], last[4]);
+    if (!(options & kCGGradientDrawsAfterEndLocation)) cairo_pattern_add_color_stop_rgba(pat, 1.0, 0, 0, 0, 0);
     cairo_save(c);
     cairo_set_source(c, pat);
     _cr_cg_begin_mask(c);
@@ -916,6 +912,51 @@ void CGContextDrawLinearGradient(CGContextRef c, CGGradientRef gradient, CGPoint
     _cr_cg_end_mask(c);
     cairo_restore(c);
     cairo_pattern_destroy(pat);
+}
+
+void CGContextDrawLinearGradient(CGContextRef c, CGGradientRef gradient, CGPoint startPoint, CGPoint endPoint,
+                                 CGGradientDrawingOptions options) {
+    if (!c || !gradient || _cr_cg_singular(c)) return;
+    if (startPoint.x != endPoint.x || startPoint.y != endPoint.y) {
+        cairo_pattern_t *pat = cairo_pattern_create_linear(startPoint.x, startPoint.y, endPoint.x, endPoint.y);
+        _cr_cg_paint_gradient(c, gradient, pat, 0.0, options);
+        return;
+    }
+    /* as CoreGraphics: what is before and after the ends of a line without a length is side by side */
+    double step[2][5] = { { 0 }, { 0 } };
+    if (options & kCGGradientDrawsBeforeStartLocation) memcpy(step[0], gradient->stops[0], sizeof(step[0]));
+    if (options & kCGGradientDrawsAfterEndLocation) memcpy(step[1], gradient->stops[gradient->count - 1], sizeof(step[1]));
+    step[0][0] = step[1][0] = 0.5;
+    struct CGGradient sides = { 2, step };
+    _cr_cg_paint_gradient(c, &sides, cairo_pattern_create_linear(startPoint.x - 0.5, 0, startPoint.x + 0.5, 0), 0.0,
+                          kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
+}
+
+void CGContextDrawRadialGradient(CGContextRef c, CGGradientRef gradient, CGPoint startCenter, CGFloat startRadius,
+                                 CGPoint endCenter, CGFloat endRadius, CGGradientDrawingOptions options) {
+    if (!c || !gradient || _cr_cg_singular(c)) return;
+    double x = startCenter.x, y = startCenter.y, r = fabs(startRadius);
+    double dx = endCenter.x - x, dy = endCenter.y - y, dr = fabs(endRadius) - r;
+    if (dx == 0 && dy == 0 && dr == 0) return;
+    int before = (options & kCGGradientDrawsBeforeStartLocation) != 0;
+    int after = (options & kCGGradientDrawsAfterEndLocation) != 0;
+    double back = 0; /* how far the circles of the pattern begin before the start, in lengths of the gradient */
+    if (before && !after) {
+        /* cairo draws beyond both ends or none. Beyond the start only: the circles begin there already, where they have
+           shrunk to a point or where all of the clip is behind them. */
+        double left, top, right, bottom;
+        cairo_clip_extents(c, &left, &top, &right, &bottom);
+        double reach = hypot(fmax(fabs(left - x), fabs(right - x)), fmax(fabs(top - y), fabs(bottom - y))) + r;
+        double length = hypot(dx, dy), speed = fabs(length - fabs(dr));
+        /* (limited so that the gradient itself keeps enough of cairo's 16 bit fractions) */
+        back = fmin(reach / fmax(speed, 0.01 * length), 30000.0);
+        if (dr > 0) back = fmin(back, r / dr);
+    }
+    cairo_pattern_t *pat = cairo_pattern_create_radial(x - back * dx, y - back * dy, fmax(r - back * dr, 0.0), x + dx, y + dy,
+                                                       r + dr);
+    cairo_pattern_set_extend(pat, after ? CAIRO_EXTEND_PAD : CAIRO_EXTEND_NONE);
+    if (!after) options = kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation; /* (the pattern ends) */
+    _cr_cg_paint_gradient(c, gradient, pat, back / (back + 1.0), options);
 }
 
 /* --- Blurred shadows: a blurred A8 mask of the shape, painted with the colour --- */

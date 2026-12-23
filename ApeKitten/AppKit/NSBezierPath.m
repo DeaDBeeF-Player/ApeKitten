@@ -186,6 +186,45 @@ void NSRectFill(NSRect rect) {
     [self lineToPoint:NSMakePoint(rect.origin.x, rect.origin.y)];
 }
 
+static void _cr_include(double range[2], double value) {
+    range[0] = fmin(range[0], value);
+    range[1] = fmax(range[1], value);
+}
+
+/* The turning points of a curve in one direction */
+static void _cr_include_curve(double range[2], double p0, double p1, double p2, double p3) {
+    /* a t^2 + 2 b t + c, a third of the derivative */
+    double a = p3 - 3 * p2 + 3 * p1 - p0, b = p2 - 2 * p1 + p0, c = p1 - p0, at[2] = { -1, -1 };
+    if (fabs(a) < 1e-12) {
+        if (b != 0) at[0] = -c / (2 * b);
+    } else if (b * b >= a * c) {
+        double root = sqrt(b * b - a * c);
+        at[0] = (-b + root) / a;
+        at[1] = (-b - root) / a;
+    }
+    for (int i = 0; i < 2; i++) {
+        double t = at[i], u = 1 - t;
+        if (t > 0 && t < 1) _cr_include(range, u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3);
+    }
+}
+
+- (NSRect)bounds {
+    if (_count == 0) return NSZeroRect;
+    double x[2] = { INFINITY, -INFINITY }, y[2] = { INFINITY, -INFINITY };
+    for (size_t i = 0; i < _count; i++) {
+        const _CRPathOp *op = &_ops[i];
+        _cr_include(x, op->x);
+        _cr_include(y, op->y);
+        if (op->type != _CRPathOpCurveTo) continue;
+        double fromX = i ? _ops[i - 1].x : op->x1, fromY = i ? _ops[i - 1].y : op->y1;
+        _cr_include(x, fromX);
+        _cr_include(y, fromY);
+        _cr_include_curve(x, fromX, op->x1, op->x2, op->x);
+        _cr_include_curve(y, fromY, op->y1, op->y2, op->y);
+    }
+    return NSMakeRect(x[0], y[0], x[1] - x[0], y[1] - y[0]);
+}
+
 - (void)transformUsingAffineTransform:(NSAffineTransform *)transform {
     for (size_t i = 0; i < _count; i++) {
         NSPoint p = [transform transformPoint:NSMakePoint(_ops[i].x, _ops[i].y)];
