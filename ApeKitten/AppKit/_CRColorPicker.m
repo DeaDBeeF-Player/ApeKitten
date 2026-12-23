@@ -23,6 +23,7 @@
 #define AREA_H 180
 #define HUE_W 20
 #define BAR_H 18
+#define BAR_MARGIN 6 /* the handle of a bar reaches 5.5 beyond its ends, with the outline */
 #define CHECK 5     /* the squares of the checkerboard */
 
 /* The keys, by their codes on a Mac keyboard, as NSEvent has them */
@@ -589,9 +590,9 @@ static NSRect _cr_swatch(NSRect r, int row, int column) {
     /* in the order of the Tab key */
     _tabs = [self addPart:[_CRColorTabs class] margin:0];
     _square = [self addPart:[_CRColorSquare class] margin:8];
-    _hueBar = [self addPart:[_CRColorHueBar class] margin:5];
+    _hueBar = [self addPart:[_CRColorHueBar class] margin:BAR_MARGIN];
     _swatches = [self addPart:[_CRColorSwatches class] margin:4];
-    _opacityBar = [self addPart:[_CRColorOpacityBar class] margin:5];
+    _opacityBar = [self addPart:[_CRColorOpacityBar class] margin:BAR_MARGIN];
     _opacityField = [self addFieldAligned:NSTextAlignmentRight];
     _eyedropper = [self addPart:[_CRColorEyedropper class] margin:4];
     _oldAndNew = [self addPart:[_CRColorOldAndNew class] margin:0];

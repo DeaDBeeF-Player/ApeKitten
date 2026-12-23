@@ -616,6 +616,58 @@ static void test_the_square_shows_the_hue_and_the_marker(void) {
     close_panel();
 }
 
+/* How much darker than the paper beside it a pixel is, 0...100: the outline of a handle, if it is there */
+static int darker(CRRender r, double x, double y) {
+    int paper = (int)(render_pixel(r, 3, 40) & 255), here = (int)(render_pixel(r, (int)x, (int)y) & 255);
+    return (paper - here) * 100 / paper;
+}
+
+/* At the ends of its range a handle reaches out of what its part shows: nothing of its outline is cut off there. The
+   outline of a bar's handle ends in the middle of the pixel which is looked at, that of the ring at its far edge. */
+static void test_the_handles_are_whole_at_the_ends(void) {
+    _CRColorPickerView *picker = open_panel(rgba(255, 0, 0, 1), YES);
+    NSRect hue = render_rect_of(picker, picker.hueBar, [picker innerRectOfPart:picker.hueBar]);
+    NSRect opacity = render_rect_of(picker, picker.opacityBar, [picker innerRectOfPart:picker.opacityBar]);
+    NSRect square = render_rect_of(picker, picker.square, [picker innerRectOfPart:picker.square]);
+    /* the bars are where the other controls are: the edges of the tabs, of the square and of the fields */
+    ASSERT_DOUBLE_EQ(NSMinX(opacity), 12, 0);
+    ASSERT_DOUBLE_EQ(NSMaxX(hue), 282, 0);
+    ASSERT_DOUBLE_EQ(NSMinY(hue), NSMinY(square), 0);
+    ASSERT_DOUBLE_EQ(NSMaxY(hue), NSMaxY(square), 0);
+    for (int end = 0; end < 2; end++) {
+        click(picker, picker.square, 0.5, 0.5);
+        click(picker, picker.hueBar, 0.5, end);
+        click(picker, picker.opacityBar, end, 0.5);
+        ASSERT_DOUBLE_EQ(picker.hsb.h, end * 360, 0);
+        ASSERT_DOUBLE_EQ([NSColorPanel sharedColorPanel].color.alphaComponent, end, 0);
+        /* the part of the handle which is beyond the end is the part's for the mouse too */
+        ASSERT_TRUE([picker hitTest:place_in(picker, picker.hueBar, 0.5, end ? 1.02 : -0.02)] == picker.hueBar);
+        ASSERT_TRUE([picker hitTest:place_in(picker, picker.opacityBar, end ? 1.02 : -0.02, 0.5)] == picker.opacityBar);
+        pump(40);
+        CRRender r = render_view(picker);
+        int atHue = darker(r, NSMidX(hue), end ? NSMaxY(hue) + 5 : NSMinY(hue) - 6);
+        int atOpacity = darker(r, end ? NSMaxX(opacity) + 5 : NSMinX(opacity) - 6, NSMidY(opacity));
+        render_free(r);
+        fprintf(stderr, "  end %d: outline of the hue %d%%, of the opacity %d%%\n", end, atHue, atOpacity);
+        ASSERT_TRUE(atHue > 20);
+        ASSERT_TRUE(atOpacity > 20);
+    }
+    click(picker, picker.hueBar, 0.5, 0.5); /* (at the ends its handle meets the ring in the corner) */
+    for (int corner = 0; corner < 4; corner++) {
+        int right = corner & 1, bottom = corner >> 1;
+        click(picker, picker.square, right, bottom);
+        pump(40);
+        CRRender r = render_view(picker);
+        int atX = darker(r, right ? NSMaxX(square) + 7 : NSMinX(square) - 8, bottom ? NSMaxY(square) - 1 : NSMinY(square));
+        int atY = darker(r, right ? NSMaxX(square) - 1 : NSMinX(square), bottom ? NSMaxY(square) + 7 : NSMinY(square) - 8);
+        render_free(r);
+        fprintf(stderr, "  corner %d: outline of the ring %d%%, %d%%\n", corner, atX, atY);
+        ASSERT_TRUE(atX > 40);
+        ASSERT_TRUE(atY > 40);
+    }
+    close_panel();
+}
+
 /* --- The eyedropper --- */
 
 /* The colour of a place of the tests' screen */
@@ -1175,6 +1227,25 @@ static CRRender picture_of(NSWindow *window) {
 #endif
 }
 
+/* Writes a picture of the window with the pixels of the screen: also at another scale than 1 */
+static void write_picture(NSWindow *window, NSString *name) {
+    const char *folder = getenv("CR_TEST_SHOTS");
+    if (!folder) return;
+    CRRender r = { 0, 0, NULL };
+#ifndef _WIN32
+    CGFloat scale = window.backingScaleFactor;
+    if (scale != 1 && user_arrives()) {
+        NSRect f = window.frame;
+        double top = [NSScreen mainScreen].frame.size.height - NSMaxY(f);
+        r = screen_part((int)(f.origin.x * scale), (int)(top * scale), (int)(f.size.width * scale), (int)(f.size.height * scale));
+        g_user.close(g_user.display);
+    }
+#endif
+    if (!r.pixels) r = picture_of(window);
+    write_png(r, [NSString stringWithFormat:@"%s/colorpanel-%s-%@.png", folder, BACKEND, name]);
+    render_free(r);
+}
+
 /* A disabled well shows its colour half transparent, as AppKit's, also when it changes while it is shown */
 static void test_a_disabled_well_is_dimmed(void) {
     close_panel();
@@ -1212,8 +1283,7 @@ static void test_a_disabled_well_is_dimmed(void) {
 }
 
 static void test_pictures(void) {
-    const char *folder = getenv("CR_TEST_SHOTS");
-    if (!folder) SKIP_TEST("CR_TEST_SHOTS is not set");
+    if (!getenv("CR_TEST_SHOTS")) SKIP_TEST("CR_TEST_SHOTS is not set");
     for (int dark = 0; dark < 2; dark++) {
         for (int alpha = 1; alpha >= 0; alpha--) {
             for (int tab = 0; tab < 2; tab++) {
@@ -1230,12 +1300,16 @@ static void test_pictures(void) {
                 [NSApp sendAction:picker.numberMenu.action to:picker.numberMenu.target from:picker.numberMenu];
                 [picker resetFocus];
                 pump(300);
-                CRRender r = picture_of(picker.window);
-                write_png(r, [NSString stringWithFormat:@"%s/colorpanel-%s-%s-%s-%s.png", folder, BACKEND,
-                                                        dark ? "dark" : "light", tab ? "basic" : "picker",
-                                                        alpha ? "alpha" : "opaque"]);
-                ASSERT_TRUE(r.width == 294);
-                render_free(r);
+                write_picture(picker.window, [NSString stringWithFormat:@"%s-%s-%s", dark ? "dark" : "light",
+                                                                        tab ? "basic" : "picker", alpha ? "alpha" : "opaque"]);
+                if (dark || !alpha || tab) continue;
+                for (int end = 0; end < 2; end++) { /* the handles at the ends of the bars, the ring in a corner */
+                    click(picker, picker.square, end, end);
+                    click(picker, picker.hueBar, 0.5, !end);
+                    click(picker, picker.opacityBar, end, 0.5);
+                    pump(100);
+                    write_picture(picker.window, end ? @"handles-right" : @"handles-left");
+                }
             }
         }
     }
@@ -1265,6 +1339,7 @@ void run_color_panel_tests(void) {
     RUN_TEST(test_a_disabled_well_is_dimmed);
     RUN_TEST(test_the_panel_outlives_the_window_of_the_well);
     RUN_TEST(test_the_square_shows_the_hue_and_the_marker);
+    RUN_TEST(test_the_handles_are_whole_at_the_ends);
     RUN_TEST(test_eyedropper_takes_a_pixel_of_the_screen);
 #ifndef _WIN32
     RUN_TEST(test_eyedropper_of_the_desktop_portal);
