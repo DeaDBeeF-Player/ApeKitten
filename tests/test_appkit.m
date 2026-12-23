@@ -4424,10 +4424,14 @@ static void test_button_type_change_keeps_the_button_in_place(void) {
     ASSERT_EQ(target->actions, 1);
     ASSERT_TRUE(target->sender == button);
 
-    /* a disabled and hidden button stays so */
+    /* a disabled and hidden button stays so when its picture replaces the widget once more */
     button.enabled = NO;
     button.hidden = YES;
-    [button setButtonType:NSButtonTypeRadio];
+    NSImage *picture = [[NSImage alloc] initWithSize:NSMakeSize(16, 16)];
+    [picture lockFocus];
+    [picture unlockFocus];
+    button.image = picture;
+    ASSERT_TRUE([button _gtkWidget] != widget);
     PUMP_UNTIL(({
         GtkWidget *replaced = [button _gtkWidget];
         gtk_widget_get_parent(replaced) == [content _gtkWidget] && !gtk_widget_get_sensitive(replaced) &&

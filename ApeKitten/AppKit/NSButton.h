@@ -29,10 +29,11 @@ typedef NS_ENUM(NSUInteger, NSButtonType) {
 
 @property (nonatomic, copy) NSString *title;
 /* On a check box or radio button the image takes the place of the mark, and the alternate image shows while the button
-   is on. Both are nil while it shows the mark (AppKit gives the pictures of the mark). A push button shows only the
-   image. */
+   is on. While it shows the mark they are pictures of the mark, off and on (in the style of this library, not of the
+   system's control). A push button shows only the image. */
 @property (nullable, nonatomic, strong) NSImage *image;
 @property (nullable, nonatomic, strong) NSImage *alternateImage;
+/* A click changes it, also that of a push button (which does not show it) */
 @property (nonatomic, assign) NSControlStateValue state;
 @property (nonatomic, copy) NSString *keyEquivalent;
 @property (nonatomic, assign) NSUInteger keyEquivalentModifierMask;
@@ -48,6 +49,8 @@ typedef NS_ENUM(NSUInteger, NSButtonType) {
 + (instancetype)buttonWithTitle:(NSString *)title image:(NSImage *)image target:(nullable id)target action:(SEL _Nullable)action;
 + (instancetype)checkboxWithTitle:(NSString *)title target:(nullable id)target action:(SEL _Nullable)action NS_SWIFT_NAME(init(checkboxWithTitle:target:action:));
 + (instancetype)radioButtonWithTitle:(NSString *)title target:(nullable id)target action:(SEL _Nullable)action NS_SWIFT_NAME(init(radioButtonWithTitle:target:action:));
+/* Makes a check box or a radio button of a push button. Neither of them becomes the other or a push button again: it keeps
+   its look, as in AppKit. */
 - (void)setButtonType:(NSButtonType)type;
 
 @end

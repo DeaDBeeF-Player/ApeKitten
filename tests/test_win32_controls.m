@@ -355,11 +355,15 @@ static void test_button_type_change_keeps_the_button_in_place(void) {
     ASSERT_EQ(target->actions, 1);
     ASSERT_TRUE(target->sender == button);
 
-    /* a disabled and hidden button stays so */
+    /* a disabled and hidden button stays so when its picture replaces the control once more */
     button.enabled = NO;
     button.hidden = YES;
-    [button setButtonType:NSButtonTypeRadio];
+    NSImage *picture = [[NSImage alloc] initWithSize:NSMakeSize(16, 16)];
+    [picture lockFocus];
+    [picture unlockFocus];
+    button.image = picture;
     pump();
+    ASSERT_TRUE(native_of(button) != hwnd);
     ASSERT_TRUE(peer_of(button)->parent == parent);
     ASSERT_TRUE(!IsWindowEnabled(native_of(button)));
     ASSERT_TRUE((GetWindowLongPtrW(native_of(button), GWL_STYLE) & WS_VISIBLE) == 0);

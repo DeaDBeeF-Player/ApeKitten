@@ -33,8 +33,9 @@
 @implementation NSButton
 
 - (void)_peerClicked {
-    /* (a radio button with a picture too: on macOS it is not exclusive, and a click switches it off) */
-    if (_showsPicture) self.state = _state == NSControlStateValueOff ? NSControlStateValueOn : NSControlStateValueOff;
+    /* A push button changes its state too, as on macOS. (A radio button with a picture is not exclusive there, and a click
+       switches it off; one which shows its mark has its state in the peer) */
+    if (!_isCheckbox || _showsPicture) self.state = _state == NSControlStateValueOff ? NSControlStateValueOn : NSControlStateValueOff;
     id target = self.target;
     SEL action = self.action;
     if (!target && action) {
@@ -218,25 +219,24 @@
     return _crb_button_create((__bridge void *)self);
 }
 
-/* A check box or radio button which gets a push type looks and is clicked as before on macOS (each click changes the
-   state, also of a push button there); it differs in that a picture of the program no longer follows the state, and
-   that a radio button is no longer exclusive. NSButtonTypeToggle keeps both. */
+/* Only a push button becomes a check box or a radio button: on macOS one of these keeps its mark when it gets the type of
+   the other, and with it all it does (a check box stays out of the group of the radio buttons, a radio button stays in
+   it). One which gets a push type looks and is clicked as before; it differs in that a picture of the program no longer
+   follows the state, and that a radio button is no longer exclusive. NSButtonTypeToggle keeps both, and the types of
+   check boxes and radio buttons bring both back. */
 - (void)setButtonType:(NSButtonType)type {
-    BOOL radio = (type == NSButtonTypeRadio);
-    if (type == NSButtonTypeSwitch || radio) {
-        if (_isCheckbox && _isRadio == radio && !_pushes) return;
-        _state = [self state]; /* what the old widget shows */
+    BOOL marked = type == NSButtonTypeSwitch || type == NSButtonTypeRadio;
+    if (marked && !_isCheckbox) {
         [super setContentHuggingPriority:NSLayoutPriorityDefaultLow
                           forOrientation:NSLayoutConstraintOrientationVertical];
         _isCheckbox = YES;
-        _pushes = NO;
         [self _applyDefaultHugging];
-        _isRadio = radio;
+        _isRadio = type == NSButtonTypeRadio;
         _showsPicture = _image || _alternateImage;
         [self _replacePeer];
         return;
     }
-    BOOL pushes = type != NSButtonTypeToggle;
+    BOOL pushes = !marked && type != NSButtonTypeToggle;
     if (!_isCheckbox || _pushes == pushes) return;
     _state = [self state];
     _pushes = pushes;
@@ -352,13 +352,55 @@
     }
 }
 
-- (NSImage *)image { return _image; }
+/* The picture of the mark of a check box or radio button, for a program which asks for it: the peer draws its own. One
+   object for all buttons, as in AppKit. */
+static NSImage *_cr_mark_image(BOOL radio, BOOL on) {
+    static NSImage *marks[4];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        for (int i = 0; i < 4; i++) {
+            BOOL round = i >= 2, filled = i % 2;
+            marks[i] = [NSImage imageWithSize:NSMakeSize(18, 18) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+                (void)rect;
+                NSRect box = NSMakeRect(2.5, 2.5, 13, 13);
+                NSBezierPath *path = round ? [NSBezierPath bezierPathWithOvalInRect:box]
+                                           : [NSBezierPath bezierPathWithRoundedRect:box xRadius:3 yRadius:3];
+                if (!filled) {
+                    [[NSColor secondaryLabelColor] setStroke];
+                    [path stroke];
+                    return YES;
+                }
+                [[NSColor controlAccentColor] setFill];
+                [path fill];
+                [[NSColor whiteColor] set];
+                if (round) {
+                    [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(6.5, 6.5, 5, 5)] fill];
+                } else {
+                    NSBezierPath *tick = [NSBezierPath bezierPath];
+                    tick.lineWidth = 2;
+                    [tick moveToPoint:NSMakePoint(5.5, 9)];
+                    [tick lineToPoint:NSMakePoint(8, 6.5)];
+                    [tick lineToPoint:NSMakePoint(12.5, 12)];
+                    [tick stroke];
+                }
+                return YES;
+            }];
+        }
+    });
+    return marks[(radio ? 2 : 0) + (on ? 1 : 0)];
+}
+
+- (NSImage *)image {
+    return _isCheckbox && !_showsPicture ? _cr_mark_image(_isRadio, NO) : _image;
+}
 - (void)setImage:(NSImage *)image {
     _image = image;
     [self _imagesChanged];
 }
 
-- (NSImage *)alternateImage { return _alternateImage; }
+- (NSImage *)alternateImage {
+    return _isCheckbox && !_showsPicture ? _cr_mark_image(_isRadio, YES) : _alternateImage;
+}
 - (void)setAlternateImage:(NSImage *)alternateImage {
     _alternateImage = alternateImage;
     if (_isCheckbox) [self _imagesChanged];
