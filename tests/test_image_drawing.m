@@ -56,6 +56,41 @@ static int count_other_pixels(NSImage *image, uint32_t color) {
     return bad;
 }
 
+/* (NSImage.m, _CRImageCache.m) */
+extern void _CRImageTint(CGImageRef image, NSColor *color);
+extern void _CRRetintTemplateImages(void);
+
+/* A template image is freed with its last reference: the list of the images to paint again in another theme does not
+   keep it, and still paints the ones which are there */
+static void test_template_images_are_freed(void) {
+    __weak NSImage *drawn = nil;
+    __weak NSImage *marked = nil; /* (__weak is for one variable, not for all of a declaration) */
+    NSImage *kept = [[NSImage alloc] initWithSize:NSMakeSize(4, 4)];
+    @autoreleasepool {
+        NSImage *first = [[NSImage alloc] initWithSize:NSMakeSize(4, 4)];
+        first.template = YES;
+        [first lockFocus];
+        [NSBezierPath fillRect:NSMakeRect(0, 0, 4, 4)];
+        [first unlockFocus];
+        NSImage *second = [[NSImage alloc] initWithSize:NSMakeSize(4, 4)];
+        second.template = YES;
+        drawn = first;
+        marked = second;
+        [kept lockFocus];
+        [[NSColor redColor] setFill];
+        [NSBezierPath fillRect:NSMakeRect(0, 0, 4, 4)];
+        [kept unlockFocus];
+        kept.template = YES;
+    }
+    ASSERT_TRUE(drawn == nil);
+    ASSERT_TRUE(marked == nil);
+    CGImageRef bitmap = [kept CGImageForProposedRect:NULL context:nil hints:nil];
+    _CRImageTint(bitmap, [NSColor redColor]);
+    ASSERT_EQ(count_other_pixels(kept, RED), 0);
+    _CRRetintTemplateImages();
+    ASSERT_TRUE(count_other_pixels(kept, RED) > 0);
+}
+
 static void test_drawing_handler_image_fill_covers_the_rect(void) {
     for (int flipped = 0; flipped < 2; flipped++) {
         __block NSRect seen = NSZeroRect;
@@ -857,6 +892,7 @@ void run_image_drawing_tests(void) {
     RUN_TEST(test_text_layer_nsfont);
     RUN_TEST(test_text_layer_keeps_its_font);
     RUN_TEST(test_font_manager_keeps_family_and_size);
+    RUN_TEST(test_template_images_are_freed);
     RUN_TEST(test_drawing_handler_image_fill_covers_the_rect);
     RUN_TEST(test_drawing_handler_image_orientation);
     RUN_TEST(test_lock_focus_image_fill_covers_the_rect);

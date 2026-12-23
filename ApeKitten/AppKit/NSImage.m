@@ -359,16 +359,18 @@ CGImageRef _CRImageCopySurface(NSImage *image, int pixelWidth, int pixelHeight, 
     CGContextRestoreGState(cg);
 }
 
-/* Template pictures that were tinted with the label colour, repainted when the theme changes */
-static NSMutableArray<NSImage *> *g_tintedImages;
+/* Template pictures that were tinted with the label colour, repainted when the theme changes. The registry does not keep
+   them alive. */
+static NSHashTable<NSImage *> *g_tintedImages;
 
 static void _cr_register_tinted(NSImage *img) {
     if (!img) return;
     pthread_mutex_lock(&g_imageLock);
-    if (!g_tintedImages) g_tintedImages = [NSMutableArray array];
-    if (![g_tintedImages containsObject:img]) {
-        [g_tintedImages addObject:img];
+    if (!g_tintedImages) {
+        g_tintedImages = [NSHashTable hashTableWithOptions:NSPointerFunctionsWeakMemory |
+                                                           NSPointerFunctionsObjectPointerPersonality];
     }
+    [g_tintedImages addObject:img];
     pthread_mutex_unlock(&g_imageLock);
 }
 
@@ -387,7 +389,7 @@ static void _cr_register_tinted(NSImage *img) {
 void _CRRetintTemplateImages(void) {
     NSColor *label = [NSColor labelColor];
     pthread_mutex_lock(&g_imageLock);
-    NSArray<NSImage *> *images = [g_tintedImages copy];
+    NSArray<NSImage *> *images = g_tintedImages.allObjects;
     pthread_mutex_unlock(&g_imageLock);
     for (NSImage *img in images) {
         _CRImageTint(img->_surface, label);
