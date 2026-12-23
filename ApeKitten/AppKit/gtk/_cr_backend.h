@@ -90,7 +90,7 @@ extern void _cr_layout_end(void);
 extern void _cr_layout_queued(GtkWidget *widget);
 /* Whether the widget paints anything of its own (a drawRect: or a layer) at this size */
 extern gboolean _cr_view_paint_needed(GtkWidget *widget, int width, int height);
-/* Paints the layer tree, then drawRect:, into cr, which has its origin at the top left of the widget */
+/* Paints the layer tree and drawRect: (under the sublayers) into cr, which has its origin at the top left of the widget */
 extern void _cr_view_paint(GtkWidget *widget, cairo_t *cr, int width, int height);
 
 #endif /* APEKITTEN_CR_BACKEND_H */

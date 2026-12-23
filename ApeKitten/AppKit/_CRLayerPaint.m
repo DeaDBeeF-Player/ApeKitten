@@ -185,16 +185,18 @@ static BOOL _cr_layer_is_one_piece(CALayer *layer) {
 }
 
 /* Paints a layer and its sublayers with an opacity (that of the layer): shadow (blurred when shadowRadius > 0),
-   background, contents, delegate drawLayer:inContext: / drawInContext:, text, sublayers, and border.
+   background, contents, delegate drawLayer:inContext: / drawInContext:, text, what the view draws (content, for the
+   root layer of a view), sublayers, and border.
    A sublayer's frame is in its parent's coordinates; the space of the context is the layer tree's (y up for a view
    that is not flipped, set up by the caller). */
-static void _cr_paint_layer(CALayer *layer, CGContextRef cg, CGRect rect, int depth, double alpha) {
+static void _cr_paint_layer(CALayer *layer, CGContextRef cg, CGRect rect, int depth, double alpha,
+                            void (^content)(void)) {
     if (!layer || layer.hidden || alpha <= 0.0 || depth > 32) return;
     double w = rect.size.width, h = rect.size.height;
     if (w <= 0 || h <= 0) return;
-    if (alpha < 1.0 && !_cr_layer_is_one_piece(layer)) {
+    if (alpha < 1.0 && (content || !_cr_layer_is_one_piece(layer))) {
         _crb_begin_group(cg);
-        _cr_paint_layer(layer, cg, rect, depth, 1.0);
+        _cr_paint_layer(layer, cg, rect, depth, 1.0, content);
         _crb_end_group(cg, alpha);
         return;
     }
@@ -253,11 +255,12 @@ static void _cr_paint_layer(CALayer *layer, CGContextRef cg, CGRect rect, int de
         _CRGraphicsContextPop();
     }
     if ([layer isKindOfClass:[CATextLayer class]]) _cr_paint_layer_text((CATextLayer *)layer, cg, w, h);
+    if (content) content();
     if (depth > 0 && [layer.delegate respondsToSelector:@selector(layoutSublayersOfLayer:)]) {
         [layer.delegate layoutSublayersOfLayer:layer];
     }
     for (CALayer *sub in layer.sublayers) {
-        _cr_paint_layer(sub, cg, sub.frame, depth + 1, sub.opacity);
+        _cr_paint_layer(sub, cg, sub.frame, depth + 1, sub.opacity, nil);
     }
     CGContextRestoreGState(cg);
 
@@ -297,21 +300,27 @@ void _CRViewPaintLayerTreeAndContent(NSView *view, CALayer *root, CGContextRef c
     if ([del respondsToSelector:@selector(layoutSublayersOfLayer:)]) {
         [del layoutSublayersOfLayer:root];
     }
-    /* what the view draws is faded together with its layer */
-    double opacity = root.opacity;
-    BOOL group = content && opacity > 0.0 && opacity < 1.0;
-    if (group) _crb_begin_group(cg);
     CGContextSaveGState(cg);
-    BOOL flipped = CGContextIsFlipped(cg) != 0;
-    if (![view isFlipped]) {
+    BOOL flipped = CGContextIsFlipped(cg) != 0, turned = ![view isFlipped];
+    if (turned) {
         CGContextTranslateCTM(cg, 0, h);
         CGContextScaleCTM(cg, 1, -1);
-        flipped = !flipped;
     }
-    _crb_set_flipped(cg, flipped);
-    _cr_paint_layer(root, cg, CGRectMake(0, 0, w, h), 0, group ? 1.0 : opacity);
+    _crb_set_flipped(cg, turned ? !flipped : flipped);
+    /* the view draws in the space the context came with */
+    void (^drawing)(void) = !content ? nil : ^{
+        _cr_layer_painting = wasPainting;
+        CGContextSaveGState(cg);
+        if (turned) {
+            CGContextTranslateCTM(cg, 0, h);
+            CGContextScaleCTM(cg, 1, -1);
+        }
+        _crb_set_flipped(cg, flipped);
+        content();
+        CGContextRestoreGState(cg);
+        _cr_layer_painting = YES;
+    };
+    _cr_paint_layer(root, cg, CGRectMake(0, 0, w, h), 0, root.opacity, drawing);
     CGContextRestoreGState(cg);
     _cr_layer_painting = wasPainting;
-    if (content && opacity > 0.0) content();
-    if (group) _crb_end_group(cg, opacity);
 }

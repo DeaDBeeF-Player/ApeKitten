@@ -1322,6 +1322,34 @@ static void test_layer_opacity_fades_what_the_view_draws(void) {
     ASSERT_EQ(calls, 2);
 }
 
+/* What the view draws lies over the background and under the sublayers and the border, and masksToBounds clips it */
+static void test_layer_order_of_what_the_view_draws(void) {
+    CALayer *root = solid_layer(CGRectZero, rgb(0, 0, 1), 1);
+    root.borderWidth = 4;
+    root.borderColor = (__bridge CGColorRef)rgb(0, 0, 0);
+    [root addSublayer:solid_layer(CGRectMake(10, 10, 20, 10), rgb(0, 1, 0), 1)];
+    void (^content)(void) = ^{
+        CGContextRef c = [NSGraphicsContext currentContext].CGContext;
+        CGContextSetRGBFillColor(c, 1, 0, 0, 1);
+        CGContextFillRect(c, CGRectMake(0, 0, 20, 40));
+        CGContextFillRect(c, CGRectMake(0, 0, 40, 10));
+    };
+    /* (the context of a picture has y running up, the layers are turned against it: they run down here) */
+    NSImage *image = layer_image(root, 40, 40, content);
+    ASSERT_NEAR_PIXEL(image, 15, 25, RED);
+    ASSERT_NEAR_PIXEL(image, 30, 33, RED);
+    ASSERT_NEAR_PIXEL(image, 35, 7, 0xFF0000FFu);
+    ASSERT_NEAR_PIXEL(image, 15, 15, 0xFF00FF00u);
+    ASSERT_NEAR_PIXEL(image, 25, 15, 0xFF00FF00u);
+    ASSERT_NEAR_PIXEL(image, 1, 20, 0xFF000000u);
+    root.borderWidth = 0;
+    root.cornerRadius = 20;
+    root.masksToBounds = YES;
+    image = layer_image(root, 40, 40, content);
+    ASSERT_EQ(image_pixel(image, 1, 1), 0);
+    ASSERT_NEAR_PIXEL(image, 10, 20, RED);
+}
+
 /* The soft edges of a clip, a mask and the alpha of the context count once for a group */
 static void test_layer_opacity_under_a_clip(void) {
     CGContextRef m = CGBitmapContextCreateARGB32(40, 40);
@@ -1851,6 +1879,7 @@ void run_image_drawing_tests(void) {
     RUN_TEST(test_context_alpha_shadow);
     RUN_TEST(test_layer_opacity_fades_sublayers_as_one_picture);
     RUN_TEST(test_layer_opacity_fades_what_the_view_draws);
+    RUN_TEST(test_layer_order_of_what_the_view_draws);
     RUN_TEST(test_layer_opacity_under_a_clip);
     RUN_TEST(test_layers_are_upright_in_a_view_which_is_not_flipped);
     RUN_TEST(test_scale_of_zero_ends_with_the_state);

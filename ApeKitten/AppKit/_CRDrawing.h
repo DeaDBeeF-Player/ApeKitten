@@ -32,8 +32,9 @@ extern void _CRSetCurrentColor(BOOL stroke, const CGFloat rgba[_Nonnull 4]);
 
 /* Paints the layer tree of a view, whose size is width x height, into c (y axis pointing down) */
 extern void _CRViewPaintLayerTree(NSView *view, CALayer *root, CGContextRef c, int width, int height);
-/* The same with what the view draws itself on top of the layers, faded with them by the opacity of the root layer (content
-   is not called for an opacity of 0) */
+/* The same with what the view draws itself: it lies over the background of the root layer and under its sublayers and its
+   border, is clipped with them by masksToBounds and faded with them by the opacity of the root layer (content is not called
+   if that is hidden or its opacity 0) */
 extern void _CRViewPaintLayerTreeAndContent(NSView *view, CALayer *root, CGContextRef c, int width, int height,
                                             void (^_Nullable content)(void));
 

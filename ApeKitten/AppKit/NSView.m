@@ -1095,7 +1095,7 @@ void _CRViewDraw(NSView *view, BOOL hasDraw, CGContextRef c, int width, int heig
         _CRGraphicsContextPop();
     };
     CALayer *rootLayer = view.layer;
-    /* the layer tree first, what drawRect: draws goes on top of it */
+    /* what drawRect: draws is a part of the layer: over its background, under its sublayers */
     if (rootLayer) _CRViewPaintLayerTreeAndContent(view, rootLayer, c, width, height, draw);
     else if (draw) draw();
 }

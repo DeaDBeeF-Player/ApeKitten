@@ -189,8 +189,8 @@ extern NSPoint _CRDragPictureHotspot(NSView *view, NSEvent *event, NSPoint origi
 
 /* Whether the view paints anything of its own (a drawRect: or a layer) at this size */
 extern BOOL _CRViewNeedsDraw(NSView *view, BOOL hasDraw, int width, int height);
-/* Paints the layer tree, then drawRect:, into c, which has its origin at the top left of the view, y pointing down.
-   The subviews come after, painted by whoever walks the tree. */
+/* Paints the layer tree and drawRect: (under the sublayers) into c, which has its origin at the top left of the view, y
+   pointing down. The subviews come after, painted by whoever walks the tree. */
 extern void _CRViewDraw(NSView *view, BOOL hasDraw, CGContextRef c, int width, int height);
 
 #endif /* APEKITTEN_CRVIEW_H */
