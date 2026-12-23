@@ -80,9 +80,21 @@ typedef struct {
     unsigned char *body; /* NULL when empty */
     size_t length;
     long status;
-    char *headers; /* the lines "Name: value\r\n" of the answer (after the redirects), UTF-8 */
-    char *url;     /* the address which answered, after the redirects */
+    char *headers; /* the lines "Name: value\r\n" of the answer, UTF-8 */
 } _CRHTTPResponse;
+
+/* What to ask. The caller has checked the method and the headers. */
+typedef struct {
+    const char *url;     /* http or https */
+    const char *method;
+    const char *headers; /* lines "Name: value\r\n", each name once; without Content-Length */
+    const void *body;    /* sent when it is not empty; without one every method but GET and HEAD says it has length 0 */
+    size_t bodyLength;
+    double timeout; /* it gives up when nothing comes or goes for so many seconds (more than 0, at most 1000000) */
+} _CRHTTPRequest;
+
+/* The connections and the cookies of requests which follow each other (redirects). One thread at a time. */
+typedef struct _CRHTTPClient _CRHTTPClient;
 
 /* The errors, with the values of NSURLError (NSURLSession.h) */
 enum {
@@ -96,17 +108,18 @@ enum {
     _CR_URL_ERROR_CONNECTION_LOST = -1005,
     _CR_URL_ERROR_TOO_MANY_REDIRECTS = -1007,
     _CR_URL_ERROR_BAD_SERVER_RESPONSE = -1011,
+    _CR_URL_ERROR_TOO_LARGE = -1103,
     _CR_URL_ERROR_SECURE_CONNECTION = -1200,
     _CR_URL_ERROR_UNTRUSTED_CERTIFICATE = -1202,
 };
 
-#define _CR_HTTP_MAX_REDIRECTS 20
-
-/* Fetches an http or https URL, following redirects; blocks, call it from a thread of its own. It gives up when nothing
-   arrives for `timeout` seconds (more than 0, at most 1000000), however long the whole transfer takes. `cancelled` is
-   asked while the transfer runs. Returns 0 and the answer in *response, whatever its status, or one of the errors
-   above (*response is then empty). */
-extern long _CRPlatformHTTPGet(const char *url, double timeout, int (*cancelled)(void *context), void *context,
-                               _CRHTTPResponse *response);
+/* `cookies`: 0 to neither keep nor send cookies. NULL when it could not be made. */
+extern _CRHTTPClient *_CRPlatformHTTPOpen(int cookies);
+extern void _CRPlatformHTTPClose(_CRHTTPClient *client);
+/* Sends one request and reads the answer; a redirect is an answer as any other, it is not followed. Blocks, call it
+   from a thread of its own; `cancelled` is asked while the transfer runs. Returns 0 and the answer in *response,
+   whatever its status, or one of the errors above (*response is then empty). */
+extern long _CRPlatformHTTPSend(_CRHTTPClient *client, const _CRHTTPRequest *request, int (*cancelled)(void *context),
+                                void *context, _CRHTTPResponse *response);
 
 #endif /* APEKITTEN_FOUNDATION_CRPLATFORM_H */

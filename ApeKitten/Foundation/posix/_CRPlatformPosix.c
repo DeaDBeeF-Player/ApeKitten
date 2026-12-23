@@ -16,6 +16,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include "../_CRPlatform.h"
@@ -229,7 +230,7 @@ static void _cr_curl_init(void) {
     curl_global_init(CURL_GLOBAL_DEFAULT);
 }
 
-/* The header lines of the last answer: a status line starts them anew (redirects) */
+/* The header lines of the answer: a status line starts them anew ("100 Continue" comes before the answer) */
 static size_t _cr_curl_header(char *line, size_t size, size_t nmemb, void *userp) {
     size_t total = size * nmemb;
     _CRTransfer *t = userp;
@@ -265,19 +266,86 @@ static long _cr_url_error(CURLcode result) {
     }
 }
 
-long _CRPlatformHTTPGet(const char *url, double timeout, int (*cancelled)(void *context), void *context,
-                        _CRHTTPResponse *response) {
-    memset(response, 0, sizeof(*response));
+struct _CRHTTPClient {
+    CURL *curl;
+    int cookies;
+};
+
+_CRHTTPClient *_CRPlatformHTTPOpen(int cookies) {
     pthread_once(&g_curl_once, _cr_curl_init);
-    CURL *curl = curl_easy_init();
-    if (!curl) return _CR_URL_ERROR_UNKNOWN;
-    _CRTransfer t = { .cancelled = cancelled, .context = context, .timeout = timeout,
+    _CRHTTPClient *client = calloc(1, sizeof(*client));
+    if (!client) return NULL;
+    client->cookies = cookies;
+    client->curl = curl_easy_init();
+    if (!client->curl) {
+        free(client);
+        return NULL;
+    }
+    return client;
+}
+
+void _CRPlatformHTTPClose(_CRHTTPClient *client) {
+    if (!client) return;
+    curl_easy_cleanup(client->curl);
+    free(client);
+}
+
+/* The "Name: value" lines as libcurl's list, which has its own way to say that a value is empty ("Name;") and that a
+   header which libcurl would add is not wanted ("Name:"). To be freed with curl_slist_free_all; 0 without memory. */
+static int _cr_curl_headers(const char *lines, struct curl_slist **list) {
+    int hasType = 0, hasExpect = 0;
+    *list = NULL;
+    while (lines && *lines) {
+        size_t length = strcspn(lines, "\r\n");
+        char *line = strndup(lines, length);
+        char *colon = line ? strchr(line, ':') : NULL;
+        if (colon && colon[1 + strspn(colon + 1, " \t")] == 0) strcpy(colon, ";");
+        struct curl_slist *longer = line ? curl_slist_append(*list, line) : NULL;
+        free(line);
+        if (!longer) return 0;
+        *list = longer;
+        hasType |= strncasecmp(lines, "Content-Type:", 13) == 0;
+        hasExpect |= strncasecmp(lines, "Expect:", 7) == 0;
+        lines += length;
+        lines += strspn(lines, "\r\n");
+    }
+    const char *const unwanted[] = { hasType ? NULL : "Content-Type:", hasExpect ? NULL : "Expect:" };
+    for (int i = 0; i < 2; i++) {
+        struct curl_slist *longer = unwanted[i] ? curl_slist_append(*list, unwanted[i]) : *list;
+        if (!longer) return 0;
+        *list = longer;
+    }
+    return 1;
+}
+
+long _CRPlatformHTTPSend(_CRHTTPClient *client, const _CRHTTPRequest *request, int (*cancelled)(void *context),
+                         void *context, _CRHTTPResponse *response) {
+    memset(response, 0, sizeof(*response));
+    CURL *curl = client->curl;
+    curl_easy_reset(curl); /* the options of the last request; the connections and the cookies stay */
+    struct curl_slist *headers = NULL;
+    if (!_cr_curl_headers(request->headers, &headers)) {
+        curl_slist_free_all(headers);
+        return _CR_URL_ERROR_UNKNOWN;
+    }
+    _CRTransfer t = { .cancelled = cancelled, .context = context, .timeout = request->timeout,
                       .lastData = g_get_monotonic_time() };
-    curl_easy_setopt(curl, CURLOPT_URL, url);
-    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(curl, CURLOPT_URL, request->url);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    if (client->cookies) curl_easy_setopt(curl, CURLOPT_COOKIEFILE, ""); /* keeps them in memory, reads no file */
+    if (strcmp(request->method, "HEAD") == 0) {
+        curl_easy_setopt(curl, CURLOPT_NOBODY, 1L);
+    } else if (strcmp(request->method, "GET") == 0) {
+        curl_easy_setopt(curl, CURLOPT_HTTPGET, 1L);
+    } else {
+        curl_easy_setopt(curl, CURLOPT_POST, 1L);
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, request->bodyLength ? request->body : "");
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)request->bodyLength);
+        curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, request->method);
+    }
     /* no limit for the whole transfer: _cr_curl_progress watches for the data. libcurl's own limit for connecting
        (300 s) must not be the shorter one. No signals: this runs on a thread. */
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, (long)(timeout * 1000) + 1);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, (long)(request->timeout * 1000) + 1);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "ApeKitten-NSURLSession/1.0");
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, _cr_curl_write);
@@ -285,21 +353,17 @@ long _CRPlatformHTTPGet(const char *url, double timeout, int (*cancelled)(void *
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, _cr_curl_progress);
     curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &t);
-    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, (long)_CR_HTTP_MAX_REDIRECTS);
     curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, _cr_curl_header);
     curl_easy_setopt(curl, CURLOPT_HEADERDATA, &t);
     CURLcode result = curl_easy_perform(curl);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, NULL);
+    curl_slist_free_all(headers);
     if (result != CURLE_OK) {
-        curl_easy_cleanup(curl);
         free(t.data);
         free(t.headers);
         return t.timedOut ? _CR_URL_ERROR_TIMED_OUT : _cr_url_error(result);
     }
-    char *effective = NULL;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response->status);
-    curl_easy_getinfo(curl, CURLINFO_EFFECTIVE_URL, &effective);
-    response->url = effective ? strdup(effective) : NULL;
-    curl_easy_cleanup(curl);
     response->headers = t.headers;
     response->body = t.data;
     response->length = t.length;

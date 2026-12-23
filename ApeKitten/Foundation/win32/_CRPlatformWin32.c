@@ -431,7 +431,7 @@ char _CRPlatformPathListSeparator(void) {
     return ';';
 }
 
-/* --- HTTP (WinHTTP, synchronous; redirects are followed by default) --- */
+/* --- HTTP (WinHTTP, synchronous) --- */
 
 static long _cr_url_error(DWORD error) {
     switch (error) {
@@ -467,32 +467,61 @@ static wchar_t *_cr_header(HINTERNET request, DWORD query) {
     return value;
 }
 
-/* The address which answered, after the redirects; to be freed */
-static char *_cr_effective_url(HINTERNET request) {
-    DWORD size = 0;
-    WinHttpQueryOption(request, WINHTTP_OPTION_URL, NULL, &size);
-    if (size == 0) return NULL;
-    wchar_t *url = calloc(1, size + sizeof(wchar_t));
-    char *result = NULL;
-    if (url && WinHttpQueryOption(request, WINHTTP_OPTION_URL, url, &size)) {
-        int n = WideCharToMultiByte(CP_UTF8, 0, url, -1, NULL, 0, NULL, NULL);
-        result = n > 0 ? malloc((size_t)n) : NULL;
-        if (result) WideCharToMultiByte(CP_UTF8, 0, url, -1, result, n, NULL, NULL);
+struct _CRHTTPClient {
+    HINTERNET session; /* has the cookies */
+    int cookies;
+};
+
+_CRHTTPClient *_CRPlatformHTTPOpen(int cookies) {
+    _CRHTTPClient *client = calloc(1, sizeof(*client));
+    if (!client) return NULL;
+    client->cookies = cookies;
+    client->session = WinHttpOpen(L"ApeKitten-NSURLSession/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                                  WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!client->session) {
+        free(client);
+        return NULL;
     }
-    free(url);
-    return result;
+    return client;
 }
 
-long _CRPlatformHTTPGet(const char *url, double timeout, int (*cancelled)(void *context), void *context,
-                        _CRHTTPResponse *response) {
+void _CRPlatformHTTPClose(_CRHTTPClient *client) {
+    if (!client) return;
+    WinHttpCloseHandle(client->session);
+    free(client);
+}
+
+/* Adds the "Name: value" lines to the request, instead of what WinHTTP has for the same name */
+static BOOL _cr_add_headers(HINTERNET request, const char *lines) {
+    wchar_t *all = _cr_wide(lines ? lines : "");
+    if (!all) return FALSE;
+    BOOL added = TRUE;
+    for (wchar_t *line = all; *line && added;) {
+        wchar_t *end = line + wcscspn(line, L"\r\n");
+        wchar_t *next = end + wcsspn(end, L"\r\n");
+        *end = 0;
+        const wchar_t *colon = wcschr(line, L':');
+        /* (to replace a header with an empty one is to remove it) */
+        BOOL empty = colon && colon[1 + wcsspn(colon + 1, L" \t")] == 0;
+        added = WinHttpAddRequestHeaders(request, line, (DWORD)-1,
+                                         WINHTTP_ADDREQ_FLAG_ADD | (empty ? 0 : WINHTTP_ADDREQ_FLAG_REPLACE));
+        line = next;
+    }
+    free(all);
+    return added;
+}
+
+long _CRPlatformHTTPSend(_CRHTTPClient *client, const _CRHTTPRequest *ask, int (*cancelled)(void *context),
+                         void *context, _CRHTTPResponse *response) {
     memset(response, 0, sizeof(*response));
     long error = 0;
-    HINTERNET session = NULL, connection = NULL, request = NULL;
+    HINTERNET connection = NULL, request = NULL;
     unsigned char *body = NULL;
     size_t used = 0, capacity = 0;
-    wchar_t *host = NULL, *object = NULL, *headers = NULL, *contentLength = NULL;
+    wchar_t *host = NULL, *object = NULL, *headers = NULL, *contentLength = NULL, *method = NULL;
 
-    wchar_t *wurl = _cr_wide(url);
+    if (ask->bodyLength > 0xffffffffu) return _CR_URL_ERROR_TOO_LARGE;
+    wchar_t *wurl = _cr_wide(ask->url);
     if (!wurl) return _CR_URL_ERROR_BAD_URL;
     URL_COMPONENTS parts;
     memset(&parts, 0, sizeof(parts));
@@ -506,42 +535,41 @@ long _CRPlatformHTTPGet(const char *url, double timeout, int (*cancelled)(void *
     }
 
     host = calloc((size_t)parts.dwHostNameLength + 1, sizeof(wchar_t));
-    /* the path and the query, which follow each other in the URL; "/" without a path. The fragment stays here. */
-    size_t tail = (size_t)parts.dwUrlPathLength + parts.dwExtraInfoLength;
+    /* the path and the query, which follow the host; "/" without a path. The fragment stays here. (Not from `parts`:
+       wine loses a query which has no path before it.) */
+    const wchar_t *from = wcsstr(wurl, L"://");
+    from = from ? from + 3 + wcscspn(from + 3, L"/?#") : L"";
+    size_t tail = wcscspn(from, L"#");
     object = calloc(tail + 2, sizeof(wchar_t));
-    if (!host || !object) {
+    method = _cr_wide(ask->method);
+    if (!host || !object || !method) {
         error = _CR_URL_ERROR_UNKNOWN;
         goto done;
     }
     memcpy(host, parts.lpszHostName, parts.dwHostNameLength * sizeof(wchar_t));
-    size_t slash = parts.dwUrlPathLength ? 0 : 1;
+    size_t slash = from[0] == L'/' ? 0 : 1;
     if (slash) object[0] = L'/';
-    if (tail) {
-        const wchar_t *from = parts.dwUrlPathLength ? parts.lpszUrlPath : parts.lpszExtraInfo;
-        memcpy(object + slash, from, tail * sizeof(wchar_t));
-    }
-    wchar_t *fragment = wcschr(object, L'#');
-    if (fragment) *fragment = 0;
+    memcpy(object + slash, from, tail * sizeof(wchar_t));
 
-    session = WinHttpOpen(L"ApeKitten-NSURLSession/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
-                          WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!session) goto failed;
+    connection = WinHttpConnect(client->session, host, parts.nPort, 0);
+    if (!connection) goto failed;
+    request = WinHttpOpenRequest(connection, method, object, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                 parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0);
+    if (!request) goto failed;
     /* resolve, connect, send, receive: each of them for one wait, not for the whole transfer. Connecting is left to the
        limit of TCP (0, about 21 s) unless the timeout is shorter: with a limit of its own wine reports a refused
        connection only when that is over. */
-    int milliseconds = timeout > 0.001 ? (int)(timeout * 1000) : 1;
-    WinHttpSetTimeouts(session, milliseconds, milliseconds < 21000 ? milliseconds : 0, milliseconds, milliseconds);
+    int milliseconds = ask->timeout > 0.001 ? (int)(ask->timeout * 1000) : 1;
+    WinHttpSetTimeouts(request, milliseconds, milliseconds < 21000 ? milliseconds : 0, milliseconds, milliseconds);
     /* the whole head of the answer has a limit of its own (90 s) */
     DWORD headLimit = (DWORD)milliseconds;
-    WinHttpSetOption(session, WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, &headLimit, sizeof(headLimit));
-    connection = WinHttpConnect(session, host, parts.nPort, 0);
-    if (!connection) goto failed;
-    request = WinHttpOpenRequest(connection, L"GET", object, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
-                                 parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0);
-    if (!request) goto failed;
-    DWORD redirects = _CR_HTTP_MAX_REDIRECTS;
-    WinHttpSetOption(request, WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS, &redirects, sizeof(redirects));
-    if (!WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0)
+    WinHttpSetOption(request, WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, &headLimit, sizeof(headLimit));
+    DWORD disabled = WINHTTP_DISABLE_REDIRECTS | (client->cookies ? 0 : WINHTTP_DISABLE_COOKIES);
+    if (!WinHttpSetOption(request, WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof(disabled))) goto failed;
+    if (!_cr_add_headers(request, ask->headers)) goto failed;
+    DWORD length = (DWORD)ask->bodyLength;
+    if (!WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+                            length ? (void *)ask->body : WINHTTP_NO_REQUEST_DATA, length, length, 0)
         || !WinHttpReceiveResponse(request, NULL)) {
         goto failed;
     }
@@ -576,7 +604,8 @@ long _CRPlatformHTTPGet(const char *url, double timeout, int (*cancelled)(void *
     }
     /* a connection which is closed too early ends the data without an error */
     contentLength = _cr_header(request, WINHTTP_QUERY_CONTENT_LENGTH);
-    if (contentLength && status != 204 && status != 304 && used < _wcstoui64(contentLength, NULL, 10)) {
+    if (contentLength && status != 204 && status != 304 && wcscmp(method, L"HEAD") != 0
+        && used < _wcstoui64(contentLength, NULL, 10)) {
         error = _CR_URL_ERROR_CONNECTION_LOST;
         goto done;
     }
@@ -586,7 +615,6 @@ long _CRPlatformHTTPGet(const char *url, double timeout, int (*cancelled)(void *
         response->headers = n > 0 ? malloc((size_t)n) : NULL;
         if (response->headers) WideCharToMultiByte(CP_UTF8, 0, headers, -1, response->headers, n, NULL, NULL);
     }
-    response->url = _cr_effective_url(request);
     response->status = (long)status;
     response->body = body;
     response->length = used;
@@ -601,10 +629,10 @@ done:
     free(object);
     free(headers);
     free(contentLength);
+    free(method);
     free(wurl);
     if (request) WinHttpCloseHandle(request);
     if (connection) WinHttpCloseHandle(connection);
-    if (session) WinHttpCloseHandle(session);
     return error;
 }
 

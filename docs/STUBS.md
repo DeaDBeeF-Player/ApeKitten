@@ -92,3 +92,23 @@ the source can still change the pictures), the components sit in the item's drag
 as one picture. Not as in AppKit: the contents of a component must be an `NSImage` (a `CGImage` is not drawn);
 `searchOptions` and `forView:` of the enumeration are ignored; the writers are matched against `classes` by their own
 class (AppKit reads them back from the pasteboard as these classes); `NSDraggingItemEnumerationConcurrent` runs in order.
+
+## Foundation
+
+The test does not look at `ApeKitten/Foundation/`: keep this part in step by hand.
+
+### `ApeKitten/Foundation/NSURLRequest.h`, `ApeKitten/Foundation/NSFoundationNet.m`: `NSURLRequest`
+
+- Works, on Linux and Windows: `URL`, `HTTPMethod`, `HTTPBody`, the header fields (set, add, remove, all of them),
+  `timeoutInterval`, `HTTPShouldHandleCookies`, `copy`, `mutableCopy`, `isEqual:`. Redirects treat the method, the body
+  and the headers as macOS does.
+- Works in part: `cachePolicy`. Nothing is cached, so every policy asks the server, except
+  `NSURLRequestReturnCacheDataDontLoad`, which fails. Cookies live as long as a task: those of a redirect are sent to
+  the next address, but not by the next task (there is no `NSHTTPCookieStorage`).
+- Stored only: `mainDocumentURL`, `networkServiceType`, `allowsCellularAccess`, `allowsExpensiveNetworkAccess`,
+  `allowsConstrainedNetworkAccess`, `assumesHTTP3Capable`, `attribution`, `HTTPShouldUsePipelining`.
+- Not as on macOS: a HEAD request is sent without its body; a nil `HTTPMethod` means GET; the names of known response
+  headers are not spelled anew; no `Accept-Language` and `Accept-Encoding` are sent, and a compressed answer is not
+  unpacked.
+- Not declared at all: `HTTPBodyStream` (there is no `NSInputStream`), `requiresDNSSECValidation` (it could not be kept),
+  `allowsPersistentDNS`, `allowsUltraConstrainedNetworkAccess`, `cookiePartitionIdentifier`, `NSSecureCoding`.

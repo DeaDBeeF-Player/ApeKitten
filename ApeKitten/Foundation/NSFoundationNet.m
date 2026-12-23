@@ -977,7 +977,194 @@ static NSString *_cr_file_url_path(NSString *host, NSString *path) {
 
 @end
 
-/* --- NSURLResponse / NSURLSessionDataTask / NSURLSession (the transport is _CRPlatformHTTPGet) --- */
+/* The name as it is spelled in the fields of a head, whatever its case; nil if it is not there */
+static NSString *_cr_field_name(NSDictionary *fields, NSString *name) {
+    for (NSString *other in fields) {
+        if ([other caseInsensitiveCompare:name] == NSOrderedSame) return other;
+    }
+    return nil;
+}
+
+/* The fields of a head: a lookup ignores the case of the name, the keys are spelled as they came (as on macOS) */
+@interface _CRHeaderFields : NSDictionary
+@end
+
+@implementation _CRHeaderFields
+
+- (id)objectForKey:(id)aKey {
+    id value = [super objectForKey:aKey];
+    if (value || ![aKey isKindOfClass:[NSString class]]) return value;
+    return [super objectForKey:_cr_field_name(self, aKey)];
+}
+
+@end
+
+/* --- NSURLRequest --- */
+
+/* NSURLRequest has the setters as well, for NSMutableURLRequest, which declares them */
+@interface NSURLRequest () {
+    NSMutableDictionary<NSString *, NSString *> *_fields; /* nil until there is one */
+}
+@property (nullable, readwrite, copy) NSURL *URL;
+@property (readwrite) NSURLRequestCachePolicy cachePolicy;
+@property (readwrite) NSTimeInterval timeoutInterval;
+@property (nullable, readwrite, copy) NSString *HTTPMethod;
+@property (nullable, readwrite, copy) NSDictionary<NSString *, NSString *> *allHTTPHeaderFields;
+@property (nullable, readwrite, copy) NSData *HTTPBody;
+@property (readwrite) BOOL HTTPShouldHandleCookies;
+@property (nullable, readwrite, copy) NSURL *mainDocumentURL;
+@property (readwrite) NSURLRequestNetworkServiceType networkServiceType;
+@property (readwrite) BOOL allowsCellularAccess;
+@property (readwrite) BOOL allowsExpensiveNetworkAccess;
+@property (readwrite) BOOL allowsConstrainedNetworkAccess;
+@property (readwrite) BOOL assumesHTTP3Capable;
+@property (readwrite) NSURLRequestAttribution attribution;
+@property (readwrite) BOOL HTTPShouldUsePipelining;
+- (void)_setValue:(NSString *)value forField:(NSString *)field;
+@end
+
+@implementation NSURLRequest {
+    NSString *_method;
+}
+
+/* APEKITTEN STUB: mainDocumentURL, networkServiceType, the allows...Access flags, assumesHTTP3Capable, attribution and
+   HTTPShouldUsePipelining are stored only */
+
++ (instancetype)requestWithURL:(NSURL *)URL {
+    return [[self alloc] initWithURL:URL];
+}
+
++ (instancetype)requestWithURL:(NSURL *)URL
+                   cachePolicy:(NSURLRequestCachePolicy)cachePolicy
+               timeoutInterval:(NSTimeInterval)timeoutInterval {
+    return [[self alloc] initWithURL:URL cachePolicy:cachePolicy timeoutInterval:timeoutInterval];
+}
+
+- (instancetype)init {
+    NSURL *none = nil;
+    return [self initWithURL:none];
+}
+
+- (instancetype)initWithURL:(NSURL *)URL {
+    return [self initWithURL:URL cachePolicy:NSURLRequestUseProtocolCachePolicy timeoutInterval:60];
+}
+
+- (instancetype)initWithURL:(NSURL *)URL
+                cachePolicy:(NSURLRequestCachePolicy)cachePolicy
+            timeoutInterval:(NSTimeInterval)timeoutInterval {
+    self = [super init];
+    if (self) {
+        _URL = [URL copy];
+        _cachePolicy = cachePolicy;
+        _timeoutInterval = timeoutInterval;
+        _method = @"GET";
+        _HTTPShouldHandleCookies = YES;
+        _allowsCellularAccess = YES;
+        _allowsExpensiveNetworkAccess = YES;
+        _allowsConstrainedNetworkAccess = YES;
+    }
+    return self;
+}
+
+/* A request of the class with everything this one has */
+- (id)_copyAsClass:(Class)class {
+    NSURLRequest *r = [[class alloc] initWithURL:self.URL cachePolicy:self.cachePolicy timeoutInterval:self.timeoutInterval];
+    r->_method = _method;
+    r->_fields = [_fields mutableCopy];
+    r.HTTPBody = self.HTTPBody;
+    r.HTTPShouldHandleCookies = self.HTTPShouldHandleCookies;
+    r.mainDocumentURL = self.mainDocumentURL;
+    r.networkServiceType = self.networkServiceType;
+    r.allowsCellularAccess = self.allowsCellularAccess;
+    r.allowsExpensiveNetworkAccess = self.allowsExpensiveNetworkAccess;
+    r.allowsConstrainedNetworkAccess = self.allowsConstrainedNetworkAccess;
+    r.assumesHTTP3Capable = self.assumesHTTP3Capable;
+    r.attribution = self.attribution;
+    r.HTTPShouldUsePipelining = self.HTTPShouldUsePipelining;
+    return r;
+}
+
+- (id)copy {
+    if (![self isKindOfClass:[NSMutableURLRequest class]]) return self;
+    return [self _copyAsClass:[NSURLRequest class]];
+}
+
+- (id)mutableCopy {
+    return [self _copyAsClass:[NSMutableURLRequest class]];
+}
+
+- (NSString *)HTTPMethod {
+    return _method;
+}
+
+/* As on macOS these methods are known in any case, others stay as they are written */
+- (void)setHTTPMethod:(NSString *)method {
+    NSString *upper = [method uppercaseString];
+    BOOL known = [@[ @"GET", @"HEAD", @"POST", @"PUT", @"DELETE", @"OPTIONS", @"CONNECT" ] containsObject:upper ?: @""];
+    _method = method.length == 0 ? @"GET" : known ? upper : [method copy];
+}
+
+- (NSDictionary<NSString *, NSString *> *)allHTTPHeaderFields {
+    return _fields ? [_CRHeaderFields dictionaryWithDictionary:_fields] : nil;
+}
+
+/* (it adds, as Apple's does) */
+- (void)setAllHTTPHeaderFields:(NSDictionary<NSString *, NSString *> *)fields {
+    for (NSString *name in fields) [self _setValue:fields[name] forField:name];
+}
+
+- (NSString *)valueForHTTPHeaderField:(NSString *)field {
+    NSString *name = field ? _cr_field_name(_fields, field) : nil;
+    return name ? _fields[name] : nil;
+}
+
+- (void)_setValue:(NSString *)value forField:(NSString *)field {
+    /* a line break would end the header and begin another one */
+    if (!field || (value && strpbrk([value UTF8String], "\r\n"))) return;
+    NSString *old = _cr_field_name(_fields, field);
+    if (old) [_fields removeObjectForKey:old];
+    if (!value) return;
+    if (!_fields) _fields = [NSMutableDictionary dictionary];
+    _fields[field] = value;
+}
+
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[NSURLRequest class]]) return NO;
+    NSURLRequest *r = object;
+    NSDictionary *mine = self.allHTTPHeaderFields, *others = r.allHTTPHeaderFields;
+    return (self.URL == r.URL || [self.URL isEqual:r.URL])
+        && (self.mainDocumentURL == r.mainDocumentURL || [self.mainDocumentURL isEqual:r.mainDocumentURL])
+        && [_method isEqualToString:r->_method] && self.cachePolicy == r.cachePolicy
+        && self.HTTPShouldHandleCookies == r.HTTPShouldHandleCookies
+        && self.allowsCellularAccess == r.allowsCellularAccess
+        && mine.count == others.count && (mine.count == 0 || [mine isEqual:others]);
+}
+
+- (NSUInteger)hash {
+    return [self.URL hash];
+}
+
+@end
+
+@implementation NSMutableURLRequest
+
+@dynamic URL, cachePolicy, timeoutInterval, HTTPMethod, allHTTPHeaderFields, HTTPBody, HTTPShouldHandleCookies;
+@dynamic mainDocumentURL, networkServiceType, allowsCellularAccess, allowsExpensiveNetworkAccess;
+@dynamic allowsConstrainedNetworkAccess, assumesHTTP3Capable, attribution, HTTPShouldUsePipelining;
+
+- (void)setValue:(NSString *)value forHTTPHeaderField:(NSString *)field {
+    [self _setValue:value forField:field];
+}
+
+- (void)addValue:(NSString *)value forHTTPHeaderField:(NSString *)field {
+    NSString *old = [self valueForHTTPHeaderField:field];
+    if (value) [self _setValue:old ? [NSString stringWithFormat:@"%@,%@", old, value] : value forField:field];
+}
+
+@end
+
+/* --- NSURLResponse / NSURLSessionDataTask / NSURLSession (the transport is _CRPlatformHTTPSend) --- */
 
 @interface NSURLResponse ()
 @property (readwrite, copy) NSString *MIMEType;
@@ -992,23 +1179,6 @@ static NSString *_cr_file_url_path(NSString *host, NSString *path) {
         _URL = url;
     }
     return self;
-}
-
-@end
-
-/* The fields of a head: a lookup ignores the case of the name, the keys are spelled as they came (as on macOS) */
-@interface _CRHeaderFields : NSDictionary
-@end
-
-@implementation _CRHeaderFields
-
-- (id)objectForKey:(id)aKey {
-    id value = [super objectForKey:aKey];
-    if (value || ![aKey isKindOfClass:[NSString class]]) return value;
-    for (NSString *name in self) {
-        if ([name caseInsensitiveCompare:aKey] == NSOrderedSame) return [super objectForKey:name];
-    }
-    return nil;
 }
 
 @end
@@ -1053,14 +1223,9 @@ static NSDictionary *_cr_header_fields(const char *lines) {
             free(name);
             free(value);
             if (key && text) {
-                for (NSString *other in [fields allKeys]) {
-                    if ([other caseInsensitiveCompare:key] == NSOrderedSame) {
-                        key = other;
-                        text = [NSString stringWithFormat:@"%@, %@", fields[other], text];
-                        break;
-                    }
-                }
-                fields[key] = text;
+                NSString *other = _cr_field_name(fields, key);
+                if (other) text = [NSString stringWithFormat:@"%@, %@", fields[other], text];
+                fields[other ?: key] = text;
             }
         }
         lines += length;
@@ -1085,14 +1250,13 @@ static int _cr_transfer_cancelled(void *context) {
 
 @interface NSURLSessionDataTask () {
 @public
-    NSURL *_url;
-    NSTimeInterval _timeout;
+    NSURLRequest *_request;
     _CRSessionCompletion _completion; /* for whoever sets _completed, who calls it: once */
     atomic_int _resumed;
     atomic_int _cancelled;
     atomic_int _completed;
 }
-- (instancetype)_initWithURL:(NSURL *)url completion:(_CRSessionCompletion)completion;
+- (instancetype)_initWithRequest:(NSURLRequest *)request completion:(_CRSessionCompletion)completion;
 - (void)_completeWithData:(NSData *)data response:(NSURLResponse *)response error:(NSError *)error;
 @end
 
@@ -1101,45 +1265,216 @@ static NSError *_cr_url_error_with_code(NSInteger code) {
 }
 
 static void _cr_load_file(NSURLSessionDataTask *task) {
-    NSData *data = [NSData dataWithContentsOfFile:task->_url.path];
+    NSURL *url = task->_request.URL;
+    NSData *data = [NSData dataWithContentsOfFile:url.path];
     if (data) {
-        [task _completeWithData:data response:[[NSURLResponse alloc] _initWithURL:task->_url] error:nil];
+        [task _completeWithData:data response:[[NSURLResponse alloc] _initWithURL:url] error:nil];
     } else {
         [task _completeWithData:nil response:nil error:_cr_url_error_with_code(NSURLErrorFileDoesNotExist)];
     }
 }
 
-static void _cr_load_http(NSURLSessionDataTask *task) {
-    _CRHTTPResponse answer;
-    double timeout = task->_timeout > 0 && task->_timeout < 1e6 ? task->_timeout : 1e6; /* 0 is no limit, as on macOS */
-    long result = _CRPlatformHTTPGet([task->_url.absoluteString UTF8String], timeout, _cr_transfer_cancelled,
-                                     &task->_cancelled, &answer);
-    if (result != 0) {
-        [task _completeWithData:nil response:nil error:_cr_url_error_with_code((NSInteger)result)];
-        return;
+/* The names of methods and headers: letters, digits and these marks (RFC 9110) */
+static BOOL _cr_is_token(NSString *string) {
+    const char *s = [string UTF8String];
+    for (size_t i = 0; s[i]; i++) {
+        if (!_cr_url_allows(s[i], "!#$%&'*+-.^_`|~")) return NO;
     }
-    NSURL *url = answer.url ? [NSURL URLWithString:[NSString stringWithUTF8String:answer.url]] : nil;
-    NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] _initWithURL:url ?: task->_url];
-    response->_statusCode = (NSInteger)answer.status;
-    response->_allHeaderFields = _cr_header_fields(answer.headers);
-    response.MIMEType = _cr_mime_type(response->_allHeaderFields);
+    return s[0] != 0;
+}
+
+/* The header lines of a request as they are sent, with what is added to those of the program */
+static NSString *_cr_header_lines(NSURLRequest *request) {
+    NSMutableString *lines = [NSMutableString string];
+    NSDictionary *fields = request.allHTTPHeaderFields;
+    for (NSString *name in fields) {
+        /* the length is that of the body, whatever the program says */
+        if (!_cr_is_token(name) || [name caseInsensitiveCompare:@"Content-Length"] == NSOrderedSame
+            || [name caseInsensitiveCompare:@"Transfer-Encoding"] == NSOrderedSame) continue;
+        [lines appendFormat:@"%@: %@\r\n", name, fields[name]];
+    }
+    if (!fields[@"Accept"]) [lines appendString:@"Accept: */*\r\n"];
+    if (request.HTTPBody.length && [request.HTTPMethod isEqualToString:@"POST"] && !fields[@"Content-Type"]) {
+        [lines appendString:@"Content-Type: application/x-www-form-urlencoded\r\n"];
+    }
+    if (request.cachePolicy == NSURLRequestReloadIgnoringLocalAndRemoteCacheData && !fields[@"Cache-Control"]) {
+        [lines appendString:@"Cache-Control: no-cache\r\n"];
+    }
+    return lines;
+}
+
+/* A path without its "." and ".." parts (RFC 3986, 5.2.4), in place */
+static void _cr_remove_dot_segments(char *path) {
+    char *out = path;
+    for (const char *in = path; *in;) {
+        size_t n = 1 + strcspn(in + 1, "/"); /* "/part" */
+        BOOL last = in[n] == 0;
+        if (n == 2 && in[1] == '.') {
+            if (last) *out++ = '/';
+        } else if (n == 3 && in[1] == '.' && in[2] == '.') {
+            while (out > path && *--out != '/') {}
+            if (last) *out++ = '/';
+        } else {
+            memmove(out, in, n);
+            out += n;
+        }
+        in += n;
+    }
+    *out = 0;
+}
+
+/* The URL which a Location header means, seen from the URL which was asked (RFC 3986, 5.2). As on macOS the fragment
+   stays when the new address has none. */
+static NSURL *_cr_redirect_url(NSURL *from, NSString *location) {
+    const char *base = [from.absoluteString UTF8String], *to = [location UTF8String];
+    _CRURLParts b = _cr_url_split(base), t = _cr_url_split(to);
+    char *url = (char *)malloc(2 * strlen(base) + strlen(to) + 3);
+    if (!url) return nil;
+    /* what comes from the base in front: nothing, "http:" or "http://host" */
+    size_t length = t.schemeLength ? 0 : t.hasAuthority ? b.schemeLength + 1 : b.path;
+    memcpy(url, base, length);
+    if (t.schemeLength || t.hasAuthority) {
+        strcpy(url + length, to);
+    } else {
+        char *path = url + length;
+        size_t pathLength = t.pathEnd;
+        if (pathLength == 0) { /* only a query or a fragment */
+            size_t end = b.pathEnd + (to[0] == '?' ? 0 : strcspn(base + b.pathEnd, "#"));
+            memcpy(path, base + b.path, end - b.path);
+            path[end - b.path] = 0;
+        } else {
+            size_t folder = 0;
+            if (to[0] != '/') {
+                folder = b.pathEnd - b.path;
+                while (folder > 0 && base[b.path + folder - 1] != '/') folder--;
+                memcpy(path, base + b.path, folder);
+                if (folder == 0) path[folder++] = '/';
+            }
+            memcpy(path + folder, to, pathLength);
+            path[folder + pathLength] = 0;
+            _cr_remove_dot_segments(path);
+        }
+        strcat(path, to + pathLength);
+    }
+    const char *fragment = strchr(base, '#');
+    if (fragment && !strchr(url, '#')) strcat(url, fragment);
+    NSURL *result = [NSURL URLWithString:[NSString stringWithUTF8String:url]];
+    free(url);
+    return result;
+}
+
+/* Where the answer sends the request; nil when it is the last one */
+static NSString *_cr_redirect_location(NSHTTPURLResponse *response) {
+    switch (response->_statusCode) {
+    case 301: case 302: case 303: case 307: case 308: break;
+    default: return nil;
+    }
+    NSString *location = [response valueForHTTPHeaderField:@"Location"];
+    return location.length ? location : nil;
+}
+
+/* What is left of the request for the next address, as on macOS */
+static void _cr_redirect(NSMutableURLRequest *request, NSInteger status, NSURL *url) {
+    NSString *method = request.HTTPMethod;
+    BOOL toGet = status == 303 || ((status == 301 || status == 302) && [method isEqualToString:@"POST"]);
+    if (toGet && ![method isEqualToString:@"GET"]) {
+        request.HTTPMethod = @"GET";
+        request.HTTPBody = nil;
+        [request setValue:nil forHTTPHeaderField:@"Content-Type"];
+    }
+    [request setValue:nil forHTTPHeaderField:@"Authorization"];
+    [request setValue:nil forHTTPHeaderField:@"Proxy-Authorization"];
+    request.URL = url;
+}
+
+/* One request and its answer; 0 or the code of the error */
+static NSInteger _cr_exchange(_CRHTTPClient *client, NSURLRequest *request, NSURLSessionDataTask *task,
+                              NSHTTPURLResponse **response, NSData **data) {
+    NSTimeInterval timeout = request.timeoutInterval;
+    /* (precise: they live until the end of the function, as the pointers into them are used) */
+    __attribute__((objc_precise_lifetime)) NSData *body = request.HTTPBody;
+    __attribute__((objc_precise_lifetime)) NSString *lines = _cr_header_lines(request);
+    BOOL head = [request.HTTPMethod isEqualToString:@"HEAD"]; /* has no body */
+    _CRHTTPRequest ask = {
+        .url = [request.URL.absoluteString UTF8String],
+        .method = [request.HTTPMethod UTF8String],
+        .headers = [lines UTF8String],
+        .body = head ? NULL : body.bytes,
+        .bodyLength = head ? 0 : body.length,
+        .timeout = timeout > 0 && timeout < 1e6 ? timeout : 1e6, /* 0 is no limit, as on macOS */
+    };
+    _CRHTTPResponse answer;
+    long result = _CRPlatformHTTPSend(client, &ask, _cr_transfer_cancelled, &task->_cancelled, &answer);
+    if (result != 0) return (NSInteger)result;
+    NSHTTPURLResponse *r = [[NSHTTPURLResponse alloc] _initWithURL:request.URL];
+    r->_statusCode = (NSInteger)answer.status;
+    r->_allHeaderFields = _cr_header_fields(answer.headers);
+    r.MIMEType = _cr_mime_type(r->_allHeaderFields);
+    *response = r;
     /* an empty body is empty data, not none */
-    NSData *data = answer.length ? [NSData dataWithBytes:answer.body length:answer.length] : [NSData data];
+    *data = answer.length ? [NSData dataWithBytes:answer.body length:answer.length] : [NSData data];
     free(answer.body);
     free(answer.headers);
-    free(answer.url);
-    [task _completeWithData:data response:response error:nil];
+    return 0;
+}
+
+static BOOL _cr_is_http(NSURL *url) {
+    NSString *scheme = [url.scheme lowercaseString];
+    return [scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"];
+}
+
+/* Sends the request, and again for each redirect (20 at most); 0 or the code of the error */
+static NSInteger _cr_follow(_CRHTTPClient *client, NSURLSessionDataTask *task, NSHTTPURLResponse **response,
+                            NSData **data) {
+    NSMutableURLRequest *request = [task->_request mutableCopy];
+    for (int redirects = 0;; redirects++) {
+        NSInteger error = _cr_exchange(client, request, task, response, data);
+        if (error) return error;
+        NSString *location = _cr_redirect_location(*response);
+        if (!location) return 0;
+        if (redirects == 20) return NSURLErrorHTTPTooManyRedirects;
+        if (atomic_load(&task->_cancelled)) return NSURLErrorCancelled;
+        NSURL *url = _cr_redirect_url(request.URL, location);
+        if (url.isFileURL) return NSURLErrorNoPermissionsToReadFile;
+        if (!_cr_is_http(url)) return NSURLErrorUnsupportedURL;
+        _cr_redirect(request, (*response)->_statusCode, url);
+    }
+}
+
+static void _cr_load_http(NSURLSessionDataTask *task) {
+    NSURLRequest *request = task->_request;
+    NSHTTPURLResponse *response = nil;
+    NSData *data = nil;
+    NSInteger error = 0;
+    if (!_cr_is_token(request.HTTPMethod)) {
+        error = NSURLErrorBadURL;
+    } else if ([request.HTTPMethod isEqualToString:@"GET"] && request.HTTPBody.length) {
+        error = NSURLErrorDataLengthExceedsMaximum; /* as on macOS: a GET has no body */
+    } else if (request.cachePolicy == NSURLRequestReturnCacheDataDontLoad) {
+        error = NSURLErrorResourceUnavailable; /* nothing is in the cache */
+    } else {
+        /* a Cookie header of the program's own goes instead of the cookies which are handled here */
+        BOOL cookies = request.HTTPShouldHandleCookies && ![request valueForHTTPHeaderField:@"Cookie"];
+        _CRHTTPClient *client = _CRPlatformHTTPOpen(cookies);
+        error = client ? _cr_follow(client, task, &response, &data) : NSURLErrorUnknown;
+        _CRPlatformHTTPClose(client);
+    }
+    if (error) {
+        [task _completeWithData:nil response:nil error:_cr_url_error_with_code(error)];
+    } else {
+        [task _completeWithData:data response:response error:nil];
+    }
 }
 
 static void *_cr_session_worker(void *arg) {
     @autoreleasepool {
         NSURLSessionDataTask *task = (__bridge_transfer NSURLSessionDataTask *)arg;
-        NSString *scheme = [task->_url.scheme lowercaseString];
+        NSURL *url = task->_request.URL;
         if (atomic_load(&task->_cancelled)) {
             [task _completeWithData:nil response:nil error:_cr_url_error_with_code(NSURLErrorCancelled)];
-        } else if (task->_url.isFileURL) {
+        } else if (url.isFileURL) {
             _cr_load_file(task);
-        } else if ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"]) {
+        } else if (_cr_is_http(url)) {
             _cr_load_http(task);
         } else {
             [task _completeWithData:nil response:nil error:_cr_url_error_with_code(NSURLErrorUnsupportedURL)];
@@ -1174,11 +1509,10 @@ static void _cr_start_thread(void *(*function)(void *), NSURLSessionDataTask *ta
 
 @implementation NSURLSessionDataTask
 
-- (instancetype)_initWithURL:(NSURL *)url completion:(_CRSessionCompletion)completion {
+- (instancetype)_initWithRequest:(NSURLRequest *)request completion:(_CRSessionCompletion)completion {
     self = [super init];
     if (self) {
-        _url = url;
-        _timeout = 60;
+        _request = [request copy];
         _completion = [completion copy];
         atomic_init(&_resumed, 0);
         atomic_init(&_cancelled, 0);
@@ -1218,14 +1552,12 @@ static void _cr_start_thread(void *(*function)(void *), NSURLSessionDataTask *ta
 
 - (NSURLSessionDataTask *)dataTaskWithURL:(NSURL *)url
                         completionHandler:(void (^)(NSData *data, NSURLResponse *response, NSError *error))completionHandler {
-    return [[NSURLSessionDataTask alloc] _initWithURL:url completion:completionHandler];
+    return [self dataTaskWithRequest:[NSURLRequest requestWithURL:url] completionHandler:completionHandler];
 }
 
 - (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request
                             completionHandler:(void (^)(NSData *data, NSURLResponse *response, NSError *error))completionHandler {
-    NSURLSessionDataTask *task = [self dataTaskWithURL:request.URL completionHandler:completionHandler];
-    task->_timeout = request.timeoutInterval;
-    return task;
+    return [[NSURLSessionDataTask alloc] _initWithRequest:request completion:completionHandler];
 }
 
 @end

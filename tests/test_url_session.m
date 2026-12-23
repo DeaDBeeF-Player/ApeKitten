@@ -87,8 +87,27 @@ static unsigned char large_byte(size_t i) {
     return (unsigned char)(i * 31 + i / 4096);
 }
 
-static void answer(TestSocket client, const char *path) {
-    if (strcmp(path, "/ok?q=1&r=2") == 0) {
+/* `request` is the whole request, head and body */
+static void answer(TestSocket client, const char *path, const char *request, size_t length) {
+    if (strcmp(path, "/echo") == 0) {
+        reply(client, "200 OK", "", request, length);
+    } else if (strcmp(path, "/head") == 0) {
+        /* the answer to a HEAD: the length of a body which does not come */
+        const char *head = "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nX-Head: yes\r\nConnection: close\r\n\r\n";
+        send_all(client, head, strlen(head));
+    } else if (strncmp(path, "/to-echo/", 9) == 0) {
+        /* /to-echo/STATUS redirects to /echo */
+        char status[32];
+        snprintf(status, sizeof(status), "%d Moved", atoi(path + 9));
+        reply(client, status, "Location: /echo\r\nSet-Cookie: k=v; Path=/\r\n", "moved", 5);
+    } else if (strncmp(path, "/a/b/to?", 8) == 0) {
+        /* /a/b/to?LOCATION */
+        char location[256];
+        snprintf(location, sizeof(location), "Location: %s\r\n", path + 8);
+        reply(client, "302 Found", location, "", 0);
+    } else if (strcmp(path, "/no-location") == 0) {
+        reply(client, "302 Found", "", "stay", 4);
+    } else if (strcmp(path, "/ok?q=1&r=2") == 0) {
         reply(client, "200 OK", "", "query", 5);
     } else if (strcmp(path, "/ok") == 0) {
         reply(client, "200 OK", "Content-Type: Text/Plain; charset=utf-8\r\nX-Test: yes\r\nX-Twice: a\r\nX-Twice: b\r\n",
@@ -144,27 +163,41 @@ static void answer(TestSocket client, const char *path) {
             send_all(client, &"0123456789"[i], 1);
         }
     } else {
-        reply(client, "400 Bad Request", "", "", 0);
+        reply(client, "400 Bad Request", "", path, strlen(path));
     }
+}
+
+/* The length of the whole request once its head is there, else 0 */
+static size_t request_length(const char *request) {
+    const char *end = strstr(request, "\r\n\r\n");
+    if (!end) return 0;
+    size_t length = (size_t)(end + 4 - request);
+    for (const char *line = request; line < end; line = strstr(line, "\r\n") + 2) {
+        if (strncasecmp(line, "Content-Length:", 15) == 0) return length + (size_t)strtoul(line + 15, NULL, 10);
+    }
+    return length;
 }
 
 static void *serve_one(void *arg) {
     TestSocket client = (TestSocket)(intptr_t)arg;
-    char request[2048];
-    int used = 0;
-    request[0] = 0;
-    for (int i = 0; i < 250 && !strstr(request, "\r\n\r\n") && used < (int)sizeof(request) - 1; i++) {
-        if (!readable(client)) continue;
-        int n = (int)recv(client, request + used, (int)sizeof(request) - 1 - used, 0);
+    size_t capacity = LARGE_LENGTH + 65536, used = 0;
+    char *request = calloc(1, capacity);
+    for (int i = 0; request && i < 5000 && (!request_length(request) || used < request_length(request)); i++) {
+        if (!readable(client)) {
+            if (i > 250) break;
+            continue;
+        }
+        int n = (int)recv(client, request + used, (int)(capacity - 1 - used), 0);
         if (n <= 0) break;
-        used += n;
+        used += (size_t)n;
         request[used] = 0;
     }
     char path[256];
-    if (sscanf(request, "GET %255s", path) == 1) {
+    if (request && sscanf(request, "%*s %255s", path) == 1) {
         atomic_fetch_add(&g_server.requests, 1);
-        answer(client, path);
+        answer(client, path, request, used);
     }
+    free(request);
     close_socket(client);
     atomic_fetch_sub(&g_server.connections, 1);
     return NULL;
@@ -333,7 +366,7 @@ static void test_url_success(void) {
     ASSERT_HTTP(fetch_path(@"/ok#part"), 200, "hello");
     ASSERT_HTTP(fetch_path(@"/ok?q=1&r=2#part"), 200, "query");
     /* a query without a path */
-    ASSERT_HTTP(fetch_path(@"?q"), 400, "");
+    ASSERT_HTTP(fetch_path(@"?q"), 400, "/?q");
 }
 
 /* The names of the fields have no case, for valueForHTTPHeaderField: and in the dictionary */
@@ -385,11 +418,6 @@ static void test_url_redirects(void) {
 }
 
 static void test_url_redirects_303_308(void) {
-#ifdef _WIN32
-    if (GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version")) {
-        SKIP_TEST("the WinHTTP of wine does not follow 303 and 308");
-    }
-#endif
     ASSERT_HTTP(fetch_path(@"/see-other"), 200, "hello");
     ASSERT_HTTP(fetch_path(@"/permanent"), 200, "hello");
 }
@@ -501,6 +529,337 @@ static void test_url_timeout(void) {
     ASSERT_HTTP(fetch_request(request), 200, "0123456789");
 }
 
+/* --- What a request says --- */
+
+static NSMutableURLRequest *make_request(NSString *path, NSString *method, NSString *body) {
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:address(path)]];
+    request.HTTPMethod = method;
+    if (body) request.HTTPBody = [body dataUsingEncoding:NSUTF8StringEncoding];
+    return request;
+}
+
+/* What the server got, as text; nil when the request failed */
+static NSString *echo_of(NSURLRequest *request) {
+    TestFetch *fetch = fetch_request(request);
+    if (fetch.error || ((NSHTTPURLResponse *)fetch.response).statusCode != 200) return nil;
+    return [[NSString alloc] initWithData:fetch.data encoding:NSUTF8StringEncoding];
+}
+
+/* The value of a header in the text of a request (NULL: it is not there); the header is there `count` times */
+static const char *sent_header(NSString *echo, NSString *name, int *count) {
+    NSString *value = nil;
+    *count = 0;
+    NSString *head = [[echo componentsSeparatedByString:@"\r\n\r\n"] firstObject];
+    for (NSString *line in [head componentsSeparatedByString:@"\r\n"]) {
+        NSRange colon = [line rangeOfString:@":"];
+        if (colon.location == NSNotFound) continue;
+        if ([[line substringToIndex:colon.location] caseInsensitiveCompare:name] != NSOrderedSame) continue;
+        (*count)++;
+        value = [[line substringFromIndex:colon.location + 1]
+            stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    }
+    return [value UTF8String];
+}
+
+#define ASSERT_SENT(echo, name, value) do { \
+    int _n = 0; \
+    const char *_v = sent_header((echo), (name), &_n); \
+    ASSERT_EQ(_n, 1); \
+    ASSERT_STR_EQ(_v, (value)); \
+} while (0)
+
+#define ASSERT_NOT_SENT(echo, name) do { \
+    int _n = 0; \
+    sent_header((echo), (name), &_n); \
+    ASSERT_EQ(_n, 0); \
+} while (0)
+
+#define ASSERT_FIRST_LINE(echo, method) do { \
+    NSString *_line = [(method) stringByAppendingString:@" /echo HTTP/1.1\r\n"]; \
+    ASSERT_TRUE([(echo) hasPrefix:_line]); \
+} while (0)
+
+#define ASSERT_BODY(echo, text) do { \
+    NSArray *_parts = [(echo) componentsSeparatedByString:@"\r\n\r\n"]; \
+    ASSERT_EQ(_parts.count, 2); \
+    ASSERT_STR_EQ([_parts[1] UTF8String], (text)); \
+} while (0)
+
+static void test_url_request_properties(void) {
+    NSURL *url = [NSURL URLWithString:@"http://127.0.0.1/a"];
+    NSURLRequest *plain = [NSURLRequest requestWithURL:url];
+    ASSERT_STR_EQ([plain.HTTPMethod UTF8String], "GET");
+    ASSERT_TRUE(plain.allHTTPHeaderFields == nil);
+    ASSERT_TRUE(plain.HTTPBody == nil);
+    ASSERT_EQ(plain.cachePolicy, NSURLRequestUseProtocolCachePolicy);
+    ASSERT_TRUE(plain.timeoutInterval == 60);
+    ASSERT_TRUE(plain.HTTPShouldHandleCookies);
+    ASSERT_TRUE(plain.allowsCellularAccess && plain.allowsExpensiveNetworkAccess && plain.allowsConstrainedNetworkAccess);
+    ASSERT_TRUE(!plain.HTTPShouldUsePipelining && !plain.assumesHTTP3Capable);
+    ASSERT_TRUE(plain.mainDocumentURL == nil);
+    NSURLRequest *full = [NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:5];
+    ASSERT_EQ(full.cachePolicy, NSURLRequestReloadIgnoringLocalCacheData);
+    ASSERT_TRUE(full.timeoutInterval == 5);
+
+    NSMutableURLRequest *m = [[NSMutableURLRequest alloc] init];
+    ASSERT_TRUE(m.URL == nil);
+    m.URL = url;
+    ASSERT_TRUE([m.URL isEqual:url]);
+    /* the usual methods in upper case */
+    NSString *const methods[][2] = { { @"post", @"POST" }, { @"PoSt", @"POST" }, { @"delete", @"DELETE" }, { @"put", @"PUT" },
+                                     { @"head", @"HEAD" }, { @"patch", @"patch" }, { @"Foo", @"Foo" }, { @"get", @"GET" } };
+    for (int i = 0; i < 8; i++) {
+        m.HTTPMethod = methods[i][0];
+        ASSERT_STR_EQ([m.HTTPMethod UTF8String], [methods[i][1] UTF8String]);
+    }
+
+    /* the names of the fields have no case */
+    [m setValue:@"1" forHTTPHeaderField:@"x-one"];
+    [m setValue:@"2" forHTTPHeaderField:@"X-ONE"];
+    ASSERT_EQ(m.allHTTPHeaderFields.count, 1);
+    [m addValue:@"3" forHTTPHeaderField:@"X-One"];
+    ASSERT_STR_EQ([[m valueForHTTPHeaderField:@"x-ONE"] UTF8String], "2,3");
+    ASSERT_STR_EQ([m.allHTTPHeaderFields[@"x-oNe"] UTF8String], "2,3");
+    [m addValue:@"new" forHTTPHeaderField:@"X-New"];
+    ASSERT_STR_EQ([[m valueForHTTPHeaderField:@"X-New"] UTF8String], "new");
+    ASSERT_TRUE([m valueForHTTPHeaderField:@"X-None"] == nil);
+    /* a line break is refused */
+    [m setValue:@"4\r\nX-Two: 2" forHTTPHeaderField:@"X-One"];
+    [m addValue:@"4\nX-Two: 2" forHTTPHeaderField:@"X-One"];
+    ASSERT_STR_EQ([[m valueForHTTPHeaderField:@"X-One"] UTF8String], "2,3");
+    /* the setter of all of them adds */
+    m.allHTTPHeaderFields = @{ @"x-new" : @"newer", @"X-Other" : @"o" };
+    ASSERT_EQ(m.allHTTPHeaderFields.count, 3);
+    ASSERT_STR_EQ([[m valueForHTTPHeaderField:@"X-New"] UTF8String], "newer");
+    m.allHTTPHeaderFields = nil;
+    ASSERT_EQ(m.allHTTPHeaderFields.count, 3);
+    [m setValue:nil forHTTPHeaderField:@"X-OTHER"];
+    [m setValue:nil forHTTPHeaderField:@"X-None"];
+    ASSERT_EQ(m.allHTTPHeaderFields.count, 2);
+
+    /* the body is a copy */
+    NSMutableData *data = [NSMutableData dataWithBytes:"abc" length:3];
+    m.HTTPBody = data;
+    [data setLength:1];
+    ASSERT_EQ(m.HTTPBody.length, 3);
+}
+
+static void test_url_request_copies(void) {
+    NSMutableURLRequest *m = make_request(@"/echo", @"POST", @"hi");
+    [m setValue:@"1" forHTTPHeaderField:@"X-A"];
+    m.timeoutInterval = 7;
+    m.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+    m.HTTPShouldHandleCookies = NO;
+    m.networkServiceType = NSURLNetworkServiceTypeBackground;
+    NSURLRequest *copy = [m copy];
+    NSMutableURLRequest *other = [copy mutableCopy];
+    ASSERT_TRUE([other isKindOfClass:[NSMutableURLRequest class]]);
+    ASSERT_TRUE([copy isEqual:m] && [other isEqual:m]);
+    ASSERT_EQ([copy hash], [m hash]);
+    for (NSURLRequest *r in @[ copy, other ]) {
+        ASSERT_STR_EQ([r.HTTPMethod UTF8String], "POST");
+        ASSERT_TRUE(data_is(r.HTTPBody, "hi"));
+        ASSERT_STR_EQ([[r valueForHTTPHeaderField:@"x-a"] UTF8String], "1");
+        ASSERT_TRUE(r.timeoutInterval == 7);
+        ASSERT_EQ(r.cachePolicy, NSURLRequestReloadIgnoringLocalCacheData);
+        ASSERT_TRUE(!r.HTTPShouldHandleCookies);
+        ASSERT_EQ(r.networkServiceType, NSURLNetworkServiceTypeBackground);
+    }
+    /* they do not change with each other */
+    [other setValue:@"2" forHTTPHeaderField:@"X-A"];
+    ASSERT_STR_EQ([[m valueForHTTPHeaderField:@"X-A"] UTF8String], "1");
+    ASSERT_TRUE(![other isEqual:m]);
+    [m setValue:@"3" forHTTPHeaderField:@"X-A"];
+    ASSERT_STR_EQ([[copy valueForHTTPHeaderField:@"X-A"] UTF8String], "1");
+
+    /* the body and the timeout do not count for equality; the method, the policy and the cookies do */
+    other = [copy mutableCopy];
+    other.HTTPBody = nil;
+    other.timeoutInterval = 8;
+    ASSERT_TRUE([other isEqual:copy]);
+    other.HTTPMethod = @"PUT";
+    ASSERT_TRUE(![other isEqual:copy]);
+    other = [copy mutableCopy];
+    other.cachePolicy = NSURLRequestUseProtocolCachePolicy;
+    ASSERT_TRUE(![other isEqual:copy]);
+    other = [copy mutableCopy];
+    other.HTTPShouldHandleCookies = YES;
+    ASSERT_TRUE(![other isEqual:copy]);
+
+    /* a task has the request as it was when it was made */
+    m = make_request(@"/echo", @"POST", @"before");
+    TestFetch *fetch = fetch_create_request(m);
+    m.HTTPBody = [NSData dataWithBytes:"after" length:5];
+    m.URL = [NSURL URLWithString:address(@"/missing")];
+    [fetch.task resume];
+    fetch_wait(fetch, 20000);
+    ASSERT_EQ(((NSHTTPURLResponse *)fetch.response).statusCode, 200);
+    ASSERT_TRUE(fetch.data.length > 6 && memcmp((const char *)fetch.data.bytes + fetch.data.length - 6, "before", 6) == 0);
+}
+
+static void test_url_methods_and_bodies(void) {
+    NSString *echo = echo_of(make_request(@"/echo", @"GET", nil));
+    ASSERT_FIRST_LINE(echo, @"GET");
+    ASSERT_NOT_SENT(echo, @"Content-Length");
+    ASSERT_NOT_SENT(echo, @"Content-Type");
+    ASSERT_SENT(echo, @"Accept", "*/*");
+
+    echo = echo_of(make_request(@"/echo", @"POST", @"a=1&b=2"));
+    ASSERT_FIRST_LINE(echo, @"POST");
+    ASSERT_SENT(echo, @"Content-Length", "7");
+    ASSERT_SENT(echo, @"Content-Type", "application/x-www-form-urlencoded");
+    ASSERT_BODY(echo, "a=1&b=2");
+
+    NSString *const others[] = { @"PUT", @"DELETE", @"patch", @"FOO" };
+    for (int i = 0; i < 4; i++) {
+        echo = echo_of(make_request(@"/echo", others[i], @"hi"));
+        ASSERT_FIRST_LINE(echo, others[i]);
+        ASSERT_SENT(echo, @"Content-Length", "2");
+        ASSERT_NOT_SENT(echo, @"Content-Type"); /* only a POST has a type which nobody gave */
+        ASSERT_BODY(echo, "hi");
+    }
+    NSString *const empty[] = { @"POST", @"PUT" };
+    for (int i = 0; i < 2; i++) {
+        echo = echo_of(make_request(@"/echo", empty[i], nil));
+        ASSERT_FIRST_LINE(echo, empty[i]);
+        ASSERT_SENT(echo, @"Content-Length", "0");
+        ASSERT_NOT_SENT(echo, @"Content-Type");
+        ASSERT_BODY(echo, "");
+    }
+    ASSERT_FIRST_LINE(echo_of(make_request(@"/echo", @"DELETE", nil)), @"DELETE");
+
+    TestFetch *fetch = fetch_request(make_request(@"/head", @"HEAD", nil));
+    ASSERT_HTTP(fetch, 200, "");
+    ASSERT_STR_EQ([[(NSHTTPURLResponse *)fetch.response valueForHTTPHeaderField:@"X-Head"] UTF8String], "yes");
+    ASSERT_STR_EQ([[(NSHTTPURLResponse *)fetch.response valueForHTTPHeaderField:@"Content-Length"] UTF8String], "100");
+
+    /* a GET has no body */
+    int before = atomic_load(&g_server.requests);
+    ASSERT_FAILED(fetch_request(make_request(@"/echo", @"GET", @"hi")), NSURLErrorDataLengthExceedsMaximum);
+    ASSERT_EQ(atomic_load(&g_server.requests), before);
+}
+
+static void test_url_large_upload(void) {
+    NSMutableData *body = [NSMutableData dataWithLength:LARGE_LENGTH];
+    unsigned char *bytes = body.mutableBytes;
+    for (size_t i = 0; i < LARGE_LENGTH; i++) bytes[i] = large_byte(i);
+    NSMutableURLRequest *request = make_request(@"/echo", @"POST", nil);
+    request.HTTPBody = body;
+    TestFetch *fetch = fetch_request(request);
+    ASSERT_EQ(fetch.error.code, 0);
+    ASSERT_TRUE(fetch.data.length > LARGE_LENGTH);
+    ASSERT_TRUE(memcmp((const char *)fetch.data.bytes + fetch.data.length - LARGE_LENGTH, body.bytes, LARGE_LENGTH) == 0);
+}
+
+static void test_url_request_headers(void) {
+    NSMutableURLRequest *request = make_request(@"/echo", @"POST", @"{}");
+    [request setValue:@"application/json" forHTTPHeaderField:@"content-type"];
+    [request setValue:@"tester/1" forHTTPHeaderField:@"User-Agent"];
+    [request setValue:@"text/x" forHTTPHeaderField:@"Accept"];
+    [request setValue:@"example.org" forHTTPHeaderField:@"Host"];
+    [request setValue:@"99" forHTTPHeaderField:@"Content-Length"]; /* the length is that of the body */
+    [request setValue:@"Bearer x:y" forHTTPHeaderField:@"Authorization"];
+    [request setValue:@"" forHTTPHeaderField:@"X-Empty"];
+    [request addValue:@"1" forHTTPHeaderField:@"X-List"];
+    [request addValue:@"2" forHTTPHeaderField:@"x-list"];
+    NSString *echo = echo_of(request);
+    ASSERT_SENT(echo, @"Content-Type", "application/json");
+    ASSERT_SENT(echo, @"User-Agent", "tester/1");
+    ASSERT_SENT(echo, @"Accept", "text/x");
+    ASSERT_SENT(echo, @"Host", "example.org");
+    ASSERT_SENT(echo, @"Content-Length", "2");
+    ASSERT_SENT(echo, @"Authorization", "Bearer x:y");
+    ASSERT_SENT(echo, @"X-Empty", "");
+    ASSERT_SENT(echo, @"X-List", "1,2");
+    ASSERT_BODY(echo, "{}");
+}
+
+/* 303, and 301 and 302 for a POST, make a GET without the body and its type; else the method and the body stay */
+static void test_url_redirected_methods(void) {
+    NSString *const methods[] = { @"POST", @"PUT", @"DELETE" };
+    const int statuses[] = { 301, 302, 303, 307, 308 };
+    for (int m = 0; m < 3; m++) {
+        for (int s = 0; s < 5; s++) {
+            NSString *path = [NSString stringWithFormat:@"/to-echo/%d", statuses[s]];
+            NSMutableURLRequest *request = make_request(path, methods[m], @"hi");
+            [request setValue:@"text/x" forHTTPHeaderField:@"Content-Type"];
+            [request setValue:@"secret" forHTTPHeaderField:@"Authorization"];
+            [request setValue:@"1" forHTTPHeaderField:@"X-Mine"];
+            NSString *echo = echo_of(request);
+            BOOL toGet = statuses[s] == 303 || (m == 0 && statuses[s] < 303);
+            ASSERT_FIRST_LINE(echo, toGet ? @"GET" : methods[m]);
+            ASSERT_BODY(echo, toGet ? "" : "hi");
+            if (toGet) {
+                ASSERT_NOT_SENT(echo, @"Content-Type");
+                ASSERT_NOT_SENT(echo, @"Content-Length");
+            } else {
+                ASSERT_SENT(echo, @"Content-Type", "text/x");
+                ASSERT_SENT(echo, @"Content-Length", "2");
+            }
+            ASSERT_SENT(echo, @"X-Mine", "1");
+            ASSERT_NOT_SENT(echo, @"Authorization"); /* for the first address only */
+        }
+    }
+    TestFetch *fetch = fetch_request(make_request(@"/to-echo/302", @"HEAD", nil));
+    ASSERT_HTTP(fetch, 200, "");
+    ASSERT_FIRST_LINE(echo_of(make_request(@"/to-echo/303", @"HEAD", nil)), @"GET");
+}
+
+static void test_url_redirect_addresses(void) {
+    /* seen from /a/b/to */
+    static const char *const cases[][2] = {
+        { "/x", "/x" }, { "x", "/a/b/x" }, { "../x/", "/a/x/" }, { "../../x", "/x" }, { "./x/./y", "/a/b/x/y" },
+        { "..", "/a/" }, { "x?y=../z", "/a/b/x?y=../z" },
+        { "?z=1", "/a/b/z=1" }, /* to /a/b/to?z=1, which redirects again */
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        TestFetch *fetch = fetch_path([NSString stringWithFormat:@"/a/b/to?%s", cases[i][0]]);
+        ASSERT_HTTP(fetch, 400, cases[i][1]);
+        ASSERT_STR_EQ([fetch.response.URL.absoluteString UTF8String],
+                      [address([NSString stringWithUTF8String:cases[i][1]]) UTF8String]);
+    }
+    NSString *same = [NSString stringWithFormat:@"/a/b/to?//127.0.0.1:%d/ok", g_server.port];
+    ASSERT_HTTP(fetch_path(same), 200, "hello");
+    NSString *absolute = [NSString stringWithFormat:@"/a/b/to?http://127.0.0.1:%d/ok", g_server.port];
+    ASSERT_HTTP(fetch_path(absolute), 200, "hello");
+    /* the fragment stays */
+    TestFetch *fetch = fetch_path(@"/a/b/to?/ok#part");
+    ASSERT_HTTP(fetch, 200, "hello");
+    ASSERT_STR_EQ([fetch.response.URL.absoluteString UTF8String], [address(@"/ok#part") UTF8String]);
+    /* statuses without a new address are answers */
+    ASSERT_HTTP(fetch_path(@"/no-location"), 302, "stay");
+    ASSERT_HTTP(fetch_path(@"/to-echo/300"), 300, "moved");
+    /* a redirect leads to no file and to no other protocol */
+    ASSERT_FAILED(fetch_path(@"/a/b/to?file:///etc/hosts"), NSURLErrorNoPermissionsToReadFile);
+    ASSERT_FAILED(fetch_path(@"/a/b/to?gopher://127.0.0.1/"), NSURLErrorUnsupportedURL);
+}
+
+static void test_url_cookies(void) {
+    ASSERT_SENT(echo_of(make_request(@"/to-echo/302", @"GET", nil)), @"Cookie", "k=v");
+    NSMutableURLRequest *request = make_request(@"/to-echo/302", @"GET", nil);
+    request.HTTPShouldHandleCookies = NO;
+    ASSERT_NOT_SENT(echo_of(request), @"Cookie");
+    /* a header of the program's own goes first */
+    request = make_request(@"/to-echo/302", @"GET", nil);
+    [request setValue:@"mine=1" forHTTPHeaderField:@"Cookie"];
+    ASSERT_SENT(echo_of(request), @"Cookie", "mine=1");
+}
+
+static void test_url_cache_policy(void) {
+    NSMutableURLRequest *request = make_request(@"/echo", @"GET", nil);
+    ASSERT_NOT_SENT(echo_of(request), @"Cache-Control");
+    request.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+    ASSERT_NOT_SENT(echo_of(request), @"Cache-Control");
+    request.cachePolicy = NSURLRequestReloadIgnoringLocalAndRemoteCacheData;
+    ASSERT_SENT(echo_of(request), @"Cache-Control", "no-cache");
+    /* only from the cache, where it is not */
+    request = make_request(@"/never-asked", @"GET", nil);
+    request.cachePolicy = NSURLRequestReturnCacheDataDontLoad;
+    int before = atomic_load(&g_server.requests);
+    ASSERT_FAILED(fetch_request(request), NSURLErrorResourceUnavailable);
+    ASSERT_EQ(atomic_load(&g_server.requests), before);
+}
+
 static void test_url_file(void) {
     NSString *path = [NSString stringWithFormat:@"%s/url session.txt", cr_test_scratch_dir()];
     ASSERT_TRUE([[NSData dataWithBytes:"from a file" length:11] writeToFile:path atomically:YES]);
@@ -551,6 +910,15 @@ void run_url_session_tests(void) {
     RUN_TEST(test_url_resume_twice_and_late_cancel);
     RUN_TEST(test_url_request);
     RUN_TEST(test_url_timeout);
+    RUN_TEST(test_url_request_properties);
+    RUN_TEST(test_url_request_copies);
+    RUN_TEST(test_url_methods_and_bodies);
+    RUN_TEST(test_url_large_upload);
+    RUN_TEST(test_url_request_headers);
+    RUN_TEST(test_url_redirected_methods);
+    RUN_TEST(test_url_redirect_addresses);
+    RUN_TEST(test_url_cookies);
+    RUN_TEST(test_url_cache_policy);
     RUN_TEST(test_url_file);
     server_stop();
 #ifdef _WIN32

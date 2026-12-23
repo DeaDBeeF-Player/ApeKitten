@@ -10,10 +10,9 @@
 #import <Foundation/NSData.h>
 #import <Foundation/NSError.h>
 #import <Foundation/NSURL.h>
+#import <Foundation/NSURLRequest.h>
 
 NS_ASSUME_NONNULL_BEGIN
-
-@class NSURLRequest;
 
 /* The errors of a task, in NSURLErrorDomain (Apple: NSURLError.h) */
 extern NSString *const NSURLErrorDomain;
@@ -27,8 +26,11 @@ enum {
     NSURLErrorCannotConnectToHost = -1004,
     NSURLErrorNetworkConnectionLost = -1005,
     NSURLErrorHTTPTooManyRedirects = -1007,
+    NSURLErrorResourceUnavailable = -1008,
     NSURLErrorBadServerResponse = -1011,
     NSURLErrorFileDoesNotExist = -1100,
+    NSURLErrorNoPermissionsToReadFile = -1102,
+    NSURLErrorDataLengthExceedsMaximum = -1103,
     NSURLErrorSecureConnectionFailed = -1200,
     NSURLErrorServerCertificateUntrusted = -1202,
 };
@@ -52,6 +54,9 @@ NS_SWIFT_NAME(URLSession)
 
 - (NSURLSessionDataTask *)dataTaskWithURL:(NSURL *)url
                         completionHandler:(void (^)(NSData *data, NSURLResponse *response, NSError *error))completionHandler;
+/* The request is copied: what is changed in it afterwards has no effect on the task. Redirects are followed (20 at
+   most) as on macOS: the method and the body stay, but 303, and 301 and 302 for a POST, make it a GET; the
+   Authorization header is sent to the first address only. */
 - (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request
                             completionHandler:(void (^)(NSData *data, NSURLResponse *response, NSError *error))completionHandler;
 

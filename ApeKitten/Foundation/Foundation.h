@@ -20,6 +20,7 @@
 #import <Foundation/NSNotification.h>
 #import <Foundation/NSTimer.h>
 #import <Foundation/NSURL.h>
+#import <Foundation/NSURLRequest.h>
 #import <Foundation/NSURLSession.h>
 #import <Foundation/NSServices.h>
 #import <Foundation/NSKeyedArchiver.h>
