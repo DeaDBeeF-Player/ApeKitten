@@ -439,6 +439,33 @@ static void test_a_bitmap_in_use_survives_its_eviction(void) {
     cairo_surface_destroy(held);
 }
 
+static void bitmap_destroyed(void *flag) {
+    *(BOOL *)flag = YES;
+}
+
+/* The bitmap CGImageForProposedRect: returned lives as long as the autorelease pool, though the image is asked for
+   another size meanwhile (by another thread, for example) and the cache has dropped it; it is freed then */
+static void test_a_returned_bitmap_lives_as_long_as_the_pool(void) {
+    static cairo_user_data_key_t key;
+    static BOOL gone;
+    gone = NO;
+    NSImage *img = [[NSImage alloc] initWithData:make_pdf(10, 10, "0 g 1 1 8 8 re f")];
+    ASSERT_TRUE(img != nil);
+    BOOL goneInPool = YES;
+    @autoreleasepool {
+        NSRect small = NSMakeRect(0, 0, 10, 10), large = NSMakeRect(0, 0, 30, 30);
+        cairo_surface_t *first = (cairo_surface_t *)[img CGImageForProposedRect:&small context:nil hints:nil];
+        ASSERT_TRUE(first != NULL);
+        cairo_surface_set_user_data(first, &key, &gone, bitmap_destroyed);
+        _CRImageCacheReset();
+        ASSERT_TRUE([img CGImageForProposedRect:&large context:nil hints:nil] != (CGImageRef)first);
+        goneInPool = gone;
+        if (!goneInPool) ASSERT_TRUE(surf_opaque_count(first) > 0);
+    }
+    ASSERT_TRUE(!goneInPool);
+    ASSERT_TRUE(gone);
+}
+
 static void test_parsed_icon_is_shared_and_freed_with_the_last_image(void) {
     NEED_IMAGES();
     NSData *data = make_pdf(10, 10, "0 g 1 1 8 8 re f");
@@ -823,6 +850,7 @@ void run_nsimagepdf_tests(void) {
     RUN_TEST(test_cache_stays_bounded_when_the_size_changes_continuously);
     RUN_TEST(test_lru_keeps_the_recently_used_entry);
     RUN_TEST(test_a_bitmap_in_use_survives_its_eviction);
+    RUN_TEST(test_a_returned_bitmap_lives_as_long_as_the_pool);
     RUN_TEST(test_parsed_icon_is_shared_and_freed_with_the_last_image);
     RUN_TEST(test_creating_and_destroying_images_does_not_leak);
     RUN_TEST(test_template_tinted_red_draws_red_with_the_pdf_alpha);

@@ -117,6 +117,32 @@ static double _cr_default_image_scale(void) {
     return scale >= 1.0 ? scale : 1.0;
 }
 
+/* Holds a bitmap until the current autorelease pool ends */
+@interface _CRHeldBitmap : NSObject {
+    CGImageRef _bitmap;
+}
+@end
+
+@implementation _CRHeldBitmap
+
+- (void)dealloc {
+    CGImageRelease(_bitmap);
+}
+
+- (instancetype)_initWithBitmap:(CGImageRef)bitmap {
+    self = [super init];
+    if (self) _bitmap = bitmap;
+    return self;
+}
+
++ (CGImageRef)bitmapInPool:(CGImageRef)bitmap {
+    if (!bitmap) return NULL;
+    __autoreleasing _CRHeldBitmap *held = [[self alloc] _initWithBitmap:bitmap]; /* takes the reference */
+    return held->_bitmap;
+}
+
+@end
+
 @implementation NSImage
 
 /* An image whose bitmap has `size` pixels, whatever the scale of the screen: for the pictures AppKit draws itself on
@@ -488,7 +514,8 @@ static NSImage *_cr_cache_image(NSString *name, NSImage *image) {
     if (!_pdf && !_handler) return _surface;
     /* The bitmap of a PDF image: at the size of the proposed rectangle times 2 when there is one, else at twice the
        size in points, as the 2x PNGs of the old path were. An image drawn by a handler: times the scale of the screen
-       (at least 1). The image keeps the last one it returned alive. */
+       (at least 1). The image keeps the last one it returned alive, and each lives at least as long as the current
+       autorelease pool, as in AppKit: another size, asked for meanwhile, does not free it. */
     int w = 0, h = 0;
     double scale = _pdf ? CR_PDF_MIN_SCALE : _cr_default_image_scale();
     if (proposedDestRect && proposedDestRect->size.width > 0 && proposedDestRect->size.height > 0) {
@@ -498,10 +525,10 @@ static NSImage *_cr_cache_image(NSString *name, NSImage *image) {
     CGImageRef bitmap = [self _copySurfaceForPixelWidth:w height:h tint:nil];
     pthread_mutex_lock(&g_imageLock);
     CGImageRef previous = _pdfHeld;
-    _pdfHeld = bitmap;
+    _pdfHeld = CGImageRetain(bitmap);
     pthread_mutex_unlock(&g_imageLock);
     if (previous) CGImageRelease(previous);
-    return bitmap;
+    return [_CRHeldBitmap bitmapInPool:bitmap];
 }
 
 + (NSImage *)imageWithSize:(NSSize)size
