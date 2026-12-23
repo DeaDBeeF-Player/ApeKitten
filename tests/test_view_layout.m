@@ -1905,6 +1905,63 @@ static void test_a_window_is_no_smaller_than_its_split_panes_need(void) {
     ASSERT_DOUBLE_EQ(one.width, 120, 1.0);
 }
 
+/* What a small window did to the panes is gone when it is large again: the pane which holds its size has it back, and
+   panes which share the room have their proportion, in a split view which was squeezed to nothing too */
+static void test_split_panes_come_back_after_a_small_window(void) {
+    NSSplitView *outer = [[NSSplitView alloc] initWithFrame:NSZeroRect];
+    NSSplitView *inner = [[NSSplitView alloc] initWithFrame:NSZeroRect];
+    for (NSSplitView *split in @[ outer, inner ]) {
+        split.vertical = YES;
+        split.dividerStyle = NSSplitViewDividerStyleThin;
+        split.translatesAutoresizingMaskIntoConstraints = NO;
+    }
+    NSView *held = plain(100, 100), *rest = plain(100, 100), *left = plain(100, 100), *right = plain(100, 100);
+    [outer addArrangedSubview:held];
+    [outer addArrangedSubview:rest];
+    [inner addArrangedSubview:left];
+    [inner addArrangedSubview:right];
+    [outer setHoldingPriority:NSLayoutPriorityDefaultLow + 1 forSubviewAtIndex:0];
+    NSWindow *window = resizable_window(701, 200);
+    [rest addSubview:inner];
+    [window.contentView addSubview:outer];
+    for (NSSplitView *split in @[ outer, inner ]) {
+        NSView *around = split.superview;
+        [NSLayoutConstraint activateConstraints:@[
+            [split.leadingAnchor constraintEqualToAnchor:around.leadingAnchor],
+            [split.trailingAnchor constraintEqualToAnchor:around.trailingAnchor],
+            [split.topAnchor constraintEqualToAnchor:around.topAnchor],
+            [split.bottomAnchor constraintEqualToAnchor:around.bottomAnchor],
+        ]];
+    }
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    [outer setPosition:300 ofDividerAtIndex:0];
+    pump();
+    [inner setPosition:100 ofDividerAtIndex:0];
+    pump();
+    CGFloat before[] = { held.frame.size.width, left.frame.size.width, right.frame.size.width };
+    [window setContentSize:NSMakeSize(200, 200)];
+    pump();
+    CGFloat squeezed = held.frame.size.width;
+    [window setContentSize:NSMakeSize(701, 200)];
+    pump();
+    CGFloat after[] = { held.frame.size.width, left.frame.size.width, right.frame.size.width };
+    /* a divider which is placed while the window is small counts from then on */
+    [window setContentSize:NSMakeSize(401, 200)];
+    pump();
+    [outer setPosition:150 ofDividerAtIndex:0];
+    pump();
+    [window setContentSize:NSMakeSize(701, 200)];
+    pump();
+    CGFloat placed = held.frame.size.width;
+    [window close];
+    ASSERT_DOUBLE_EQ(before[0], 300, 1.0);
+    ASSERT_DOUBLE_EQ(before[1], 100, 1.0);
+    ASSERT_TRUE(squeezed <= 200);
+    for (int i = 0; i < 3; i++) ASSERT_DOUBLE_EQ(after[i], before[i], 1.0);
+    ASSERT_DOUBLE_EQ(placed, 150, 1.0);
+}
+
 /* The size a built-in control asks for, as AppKit reports it: its natural size, or NSViewNoIntrinsicMetric along the
    axis where it takes what it gets (macOS 27: OK button 42.5 x 24, slider -1 x 16, vertical slider 16 x -1, field
    -1 x 24, bar -1 x 20, spinner 32 x 32, separator -1 x 1, empty image view 0 x 0, tab/scroll/split view -1 x -1;
@@ -2424,6 +2481,7 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_help_button_stays_round_when_its_row_is_pushed);
     RUN_TEST(test_a_window_grows_for_constraints_above_500);
     RUN_TEST(test_a_window_is_no_smaller_than_its_split_panes_need);
+    RUN_TEST(test_split_panes_come_back_after_a_small_window);
     RUN_TEST(test_controls_have_an_intrinsic_size);
     RUN_TEST(test_subclass_intrinsic_size_places_the_view);
     RUN_TEST(test_fitting_size_of_nested_containers);

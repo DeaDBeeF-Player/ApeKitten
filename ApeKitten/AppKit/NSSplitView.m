@@ -21,6 +21,8 @@
 @public
     __weak NSView *view;
     CGFloat size;            /* along the split axis; negative until decided */
+    CGFloat chosenSize;      /* what it had when a divider was last placed: resizing the split view starts from it */
+    CGFloat laidOutSize;     /* the size from the last layout: another one now was given to the pane since */
     float holdingPriority;   /* the lowest priority gives up or takes space first */
     CGFloat minSize;         /* 0: none */
     CGFloat maxSize;         /* 0: none */
@@ -111,6 +113,7 @@
     NSRect f = view.frame;
     CGFloat along = _vertical ? f.size.width : f.size.height;
     p->size = along > 1.0 ? along : -1.0;
+    p->laidOutSize = -1.0;
     if (index > _panes.count) index = _panes.count;
     [_panes insertObject:p atIndex:index];
     [self _relayout];
@@ -358,6 +361,7 @@
             j++;
         }
         CGFloat used = 0.0;
+        BOOL stopped = NO; /* a pane is at its limit: the others of the group take its share */
         for (NSUInteger k = i; k < j; k++) {
             _CRSplitPane *p = cands[k];
             CGFloat share = groupSum > 0.0 ? p->size / groupSum : 1.0 / (CGFloat)(j - i);
@@ -365,13 +369,27 @@
             CGFloat lo = [self _effectiveMinOfPane:p];
             CGFloat hi = p->maxSize > 0.0 ? p->maxSize : 1e9;
             if (hi < lo) hi = lo;
+            if (want < lo || want > hi) stopped = YES;
             if (want < lo) want = lo;
             if (want > hi) want = hi;
             used += want - p->size;
             p->size = want;
         }
         delta -= used;
-        i = j;
+        if (!stopped || fabs((double)used) < 0.1) i = j;
+    }
+}
+
+/* As AppKit (measured on macOS): what a resize did to the panes is not kept. A pane which a small window squeezed has its
+   size again when there is room, and panes which share the room have their proportion, also after a size of nothing. */
+- (void)_startFromChosenSizes {
+    BOOL given = NO;
+    for (_CRSplitPane *p in _panes) {
+        if (p->size != p->laidOutSize) given = YES;
+    }
+    for (_CRSplitPane *p in _panes) {
+        if (given) p->chosenSize = p->size;
+        else p->size = p->chosenSize;
     }
 }
 
@@ -420,6 +438,7 @@
         }
     }
 
+    [self _startFromChosenSizes];
     CGFloat sum = 0.0;
     for (_CRSplitPane *p in _panes) {
         if (!p->collapsed) sum += p->size;
@@ -427,6 +446,7 @@
     if (fabs((double)(available - sum)) > 0.5) {
         [self _distribute:available - sum];
     }
+    for (_CRSplitPane *p in _panes) p->laidOutSize = p->size;
 
     CGFloat pos = 0.0;
     BOOL first = YES;
