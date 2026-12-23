@@ -181,6 +181,7 @@ CORE_OBJS := \
 	$(BUILD_DIR)/NSWorkspace.o \
 	$(BUILD_DIR)/CRPasteboard.o \
 	$(BUILD_DIR)/CRPanels.o \
+	$(BUILD_DIR)/CREyedropper.o \
 	$(BUILD_DIR)/CRWorkspace.o \
 	$(BUILD_DIR)/CRTrashSystem.o \
 	$(BUILD_DIR)/NSTableView.o \
@@ -740,6 +741,9 @@ $(BUILD_DIR)/CRPasteboard.o: ApeKitten/AppKit/gtk/CRPasteboard.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/CRPanels.o: ApeKitten/AppKit/gtk/CRPanels.m | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/CREyedropper.o: ApeKitten/AppKit/gtk/CREyedropper.m ApeKitten/AppKit/gtk/_cr_x11.h ApeKitten/AppKit/_CREyedropper.h ApeKitten/AppKit/backend/_crb_panel.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/CRWorkspace.o: ApeKitten/AppKit/gtk/CRWorkspace.m | $(BUILD_DIR)

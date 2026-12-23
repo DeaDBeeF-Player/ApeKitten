@@ -112,7 +112,8 @@ ApeKitten/
                           _crb_workspace.h (open an address, show files in the file manager, move files to the trash)
     gtk/                  _cr_gtk.h (GTK3/GTK4 wrappers), _cr_backend.h (the per-backend interface), _cr_internal_gtk.h
                           (what the GTK files declare to each other and to the tests), CRPasteboard.m, CRPanels.m (the
-                          file dialogs), CRWorkspace.m (opening addresses, the file manager over D-Bus, the
+                          file dialogs), CREyedropper.m (the eyedropper: X11 through the functions of _cr_x11.h, the
+                          desktop portal on Wayland), CRWorkspace.m (opening addresses, the file manager over D-Bus, the
                           trash), CRTrashSystem.m (the system calls of the trash, mocked by the tests), CREvents.m and
                           _cr_events_gtk.h (the GTK side of the events, the same for both versions), CRViewLayout.m
                           (the GTK side of the layout, also for both), CRView.m (the GTK side of the views: the peer,
@@ -202,6 +203,7 @@ Other differences:
 - Menu bars and context menus use `GtkMenuBar`/`GtkMenu` on GTK3 (no popover arrow), `GtkPopoverMenuBar`/`GtkPopoverMenu` on GTK4; `NSPopover` is a `GtkPopover` on both.
 - File dialogs are `GtkFileChooserNative` on GTK3, `GtkFileDialog` on GTK4.
 - A color well in a popover opens the colour panel, a window of its own. On GTK4 the popover, which holds the input grab, is out of the way until the panel is closed; on GTK3 it stays.
+- The eyedropper of the colour panel is the same on both: on X11 a window over all screens with a copy of them, on a connection to the X server of its own; on Wayland (also under XWayland) the desktop portal's `PickColor`, with the desktop's own magnifier. Where the portal cannot pick colours the button is not there.
 - A GTK3 event controller made with `gtk_*_controller_new (widget)` is owned by the caller: `_cr_gtk.h` keeps them in an array on the widget.
 - The style sheet has GTK3 node names and properties under `#if CR_GTK == 3`.
 - Windows which must not take the keys (a non-activating `NSPanel`, a window with `-canBecomeKeyWindow` NO, shown by `-orderFront:`, `-orderFrontRegardless` or `-makeKeyAndOrderFront:`) go through `_crb_window_present_inactive`: GTK3 clears "focus on map" and sets "keep above" for a floating panel, and `-canBecomeKeyWindow` NO also clears "accept focus" for good; GTK4 has neither, so on X11 the window's user time is set to 0 before it maps (the hint window managers use) and nothing is possible on Wayland, where the compositor decides. A floating panel is made transient for the window which has the keys, so that it stays over it (GTK4 cannot set "keep above"). `-ignoresMouseEvents` is stored only (no input region).

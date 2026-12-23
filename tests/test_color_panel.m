@@ -23,10 +23,15 @@
 #ifdef _WIN32
 extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 #define BACKEND "win"
-#elif CR_GTK == 4
+#else
+#import "../ApeKitten/AppKit/gtk/_cr_x11.h"
+#include <dlfcn.h>
+#include <stddef.h>
+#if CR_GTK == 4
 #define BACKEND "gtk4"
 #else
 #define BACKEND "gtk3"
+#endif
 #endif
 
 static const _CRColorHSB kNoHue = { 0, 0, 0 };
@@ -734,6 +739,361 @@ static void test_eyedropper_takes_a_pixel_of_the_screen(void) {
     close_panel();
     _cr_win32_eyedropper_test_shot = NULL;
 }
+#else
+
+/* A connection to the X server besides GTK's, which moves the pointer and presses keys (XTEST) */
+static struct {
+    void *display;
+    int (*motion)(void *, int, int, int, unsigned long);
+    int (*button)(void *, unsigned, int, unsigned long);
+    int (*key)(void *, unsigned, int, unsigned long);
+    unsigned char (*keycode)(void *, unsigned long);
+    int (*sync)(void *, int);
+    int (*close)(void *);
+} g_user;
+
+static BOOL user_arrives(void) {
+    if (strcmp(G_OBJECT_TYPE_NAME(gdk_display_get_default()), "GdkX11Display") != 0) return NO;
+    void *x = dlopen("libX11.so.6", RTLD_LAZY), *test = dlopen("libXtst.so.6", RTLD_LAZY);
+    if (!x || !test) return NO;
+    void *(*open)(const char *) = (void *(*)(const char *))dlsym(x, "XOpenDisplay");
+    *(void **)&g_user.keycode = dlsym(x, "XKeysymToKeycode");
+    *(void **)&g_user.sync = dlsym(x, "XSync");
+    *(void **)&g_user.close = dlsym(x, "XCloseDisplay");
+    *(void **)&g_user.motion = dlsym(test, "XTestFakeMotionEvent");
+    *(void **)&g_user.button = dlsym(test, "XTestFakeButtonEvent");
+    *(void **)&g_user.key = dlsym(test, "XTestFakeKeyEvent");
+    g_user.display = open(gdk_display_get_name(gdk_display_get_default()));
+    return g_user.display != NULL && g_user.motion && g_user.button && g_user.key;
+}
+
+static void user_points(int x, int y) {
+    g_user.motion(g_user.display, -1, x, y, 0);
+    g_user.sync(g_user.display, 0);
+    pump(60);
+}
+
+static void user_clicks(unsigned button) {
+    g_user.button(g_user.display, button, 1, 0);
+    g_user.button(g_user.display, button, 0, 0);
+    g_user.sync(g_user.display, 0);
+    pump(100);
+}
+
+static void user_presses_escape(void) {
+    unsigned code = g_user.keycode(g_user.display, _CRXKeyEscape);
+    g_user.key(g_user.display, code, 1, 0);
+    g_user.key(g_user.display, code, 0, 0);
+    g_user.sync(g_user.display, 0);
+    pump(100);
+}
+
+/* What is on the screen */
+static CRRender screen_part(int left, int top, int width, int height) {
+    void *x = dlopen("libX11.so.6", RTLD_LAZY);
+    _CRXImage *(*get)(void *, _CRXID, int, int, unsigned, unsigned, unsigned long, int) =
+        (_CRXImage *(*)(void *, _CRXID, int, int, unsigned, unsigned, unsigned long, int))dlsym(x, "XGetImage");
+    _CRXID (*root)(void *) = (_CRXID (*)(void *))dlsym(x, "XDefaultRootWindow");
+    _CRXImage *image = get(g_user.display, root(g_user.display), left, top, (unsigned)width, (unsigned)height, ~0UL, _CRXZPixmap);
+    CRRender r = { width, height, calloc((size_t)width * (size_t)height, 4) };
+    for (int y = 0; image && y < height; y++) {
+        const unsigned *row = (const unsigned *)(void *)(image->data + y * image->bytes_per_line);
+        for (int i = 0; i < width; i++) r.pixels[y * width + i] = row[i] & 0xffffff;
+    }
+    if (image) image->f.destroy_image(image);
+    return r;
+}
+
+static void test_eyedropper_takes_a_pixel_of_the_screen(void) {
+    render_prepare_colours();
+    if (!user_arrives()) SKIP_TEST("no X server with XTEST");
+    CGFloat scale = [NSScreen mainScreen].backingScaleFactor;
+    /* a window with two colours to pick from */
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200)
+                                                   styleMask:NSWindowStyleMaskBorderless
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    NSBox *left = [[NSBox alloc] initWithFrame:NSMakeRect(0, 0, 150, 200)];
+    NSBox *right = [[NSBox alloc] initWithFrame:NSMakeRect(150, 0, 150, 200)];
+    left.boxType = right.boxType = NSBoxCustom;
+    left.borderWidth = right.borderWidth = 0;
+    left.fillColor = rgba(10, 200, 30, 1);
+    right.fillColor = rgba(222, 120, 40, 1);
+    [window.contentView addSubview:left];
+    [window.contentView addSubview:right];
+    [window orderFront:nil];
+    pump(200);
+    _CRColorPickerView *picker = open_panel(rgba(53, 132, 228, 0.5), YES);
+    NSColorPanel *panel = [NSColorPanel sharedColorPanel];
+    [panel setFrameOrigin:NSMakePoint(320, 0)];
+    pump(200);
+    ASSERT_TRUE(!picker.eyedropper.hidden);
+    /* where the colours are: found on the screen, whatever a window manager did with the window */
+    int gx = -1, gy = -1, ox = -1;
+    NSSize size = [NSScreen mainScreen].frame.size;
+    CRRender all = screen_part(0, 0, (int)(size.width * scale), (int)(size.height * scale));
+    for (int y = 0; y < all.height && gx < 0; y += 4) {
+        for (int x = 0; x < all.width && gx < 0; x += 4) {
+            if (render_pixel(all, x, y) != 0x0AC81E) continue;
+            gx = x + (int)(20 * scale);
+            gy = y + (int)(16 * scale); /* (the panel may cover the lower part) */
+        }
+    }
+    for (int x = gx; gx >= 0 && x < all.width && ox < 0; x++) {
+        if (render_pixel(all, x, gy) == 0xDE7828) ox = x;
+    }
+    const char *folder = getenv("CR_TEST_SHOTS");
+    if (folder) write_png(all, [NSString stringWithFormat:@"%s/colorpanel-%s-screen.png", folder, BACKEND]);
+    render_free(all);
+    ASSERT_TRUE(gx > 0 && ox > gx);
+
+    user_points(gx, gy);
+    click(picker, picker.eyedropper, 0.5, 0.5);
+    pump(100);
+    user_points(ox - 2, gy);
+    int half = (int)(100 * scale);
+    CRRender lens = screen_part(ox - 2 - half < 0 ? 0 : ox - 2 - half, gy - half < 0 ? 0 : gy - half, 2 * half, 2 * half);
+    int middle = ox - 2 - half < 0 ? ox - 2 : half, row = gy - half < 0 ? gy : half;
+    ASSERT_EQ(render_pixel(lens, middle, row), 0x0AC81E);
+    /* four pixels to the right are the other colour, four cells of the lens */
+    ASSERT_EQ(render_pixel(lens, middle + (int)(4 * 11 * scale) + 1, row + 1), 0xDE7828);
+    ASSERT_EQ(render_pixel(lens, middle - (int)(3 * 11 * scale) + 1, row + 1), 0x0AC81E);
+    if (folder) write_png(lens, [NSString stringWithFormat:@"%s/colorpanel-%s-eyedropper.png", folder, BACKEND]);
+    render_free(lens);
+    user_points(ox + 10, gy);
+    user_clicks(1);
+    ASSERT_COLOR(panel.color, 222, 120, 40, 0.5);
+    ASSERT_EQ(g_target->count, 1);
+    ASSERT_TRUE(panel.visible);
+
+    /* Escape cancels only the eyedropper, and a click works again after it */
+    click(picker, picker.eyedropper, 0.5, 0.5);
+    pump(100);
+    user_points(gx, gy);
+    user_presses_escape();
+    ASSERT_TRUE(panel.visible);
+    ASSERT_EQ(g_target->count, 1);
+    user_clicks(1);
+    ASSERT_EQ(g_target->count, 1);
+    click(picker, picker.eyedropper, 0.5, 0.5);
+    pump(100);
+    user_clicks(1);
+    ASSERT_COLOR(panel.color, 10, 200, 30, 0.5);
+    ASSERT_EQ(g_target->count, 2);
+
+    /* it goes with the panel */
+    click(picker, picker.eyedropper, 0.5, 0.5);
+    pump(50);
+    [panel close];
+    user_clicks(1);
+    ASSERT_EQ(g_target->count, 2);
+    close_panel();
+    [window close];
+    g_user.close(g_user.display);
+    g_user.display = NULL;
+}
+
+/* --- The desktop portal, as a service of the test on a bus of its own --- */
+
+extern GDBusConnection *_cr_gtk_eyedropper_test_bus;
+extern void _cr_gtk_eyedropper_reset(void);
+
+static const char *kPortal =
+    "<node><interface name='org.freedesktop.portal.Screenshot'>"
+    "<method name='PickColor'><arg type='s' direction='in'/><arg type='a{sv}' direction='in'/>"
+    "<arg type='o' direction='out'/></method>"
+    "<property name='version' type='u' access='read'/></interface></node>";
+static const char *kRequest = "<node><interface name='org.freedesktop.portal.Request'><method name='Close'/></interface></node>";
+
+static struct {
+    GDBusConnection *bus;
+    guint version, response;
+    BOOL ownPath;  /* the request has a path the program does not expect, as with old portals */
+    BOOL silent;   /* the user has not picked yet */
+    int picks, closes;
+} g_service;
+
+static void request_call(GDBusConnection *bus, const gchar *sender, const gchar *path, const gchar *interface,
+                         const gchar *method, GVariant *parameters, GDBusMethodInvocation *invocation, gpointer data) {
+    (void)bus; (void)sender; (void)path; (void)interface; (void)method; (void)parameters; (void)data;
+    g_service.closes++;
+    g_dbus_method_invocation_return_value(invocation, NULL);
+}
+
+static void portal_call(GDBusConnection *bus, const gchar *sender, const gchar *path, const gchar *interface,
+                        const gchar *method, GVariant *parameters, GDBusMethodInvocation *invocation, gpointer data) {
+    (void)path; (void)interface; (void)method; (void)data;
+    static const GDBusInterfaceVTable vtable = { request_call, NULL, NULL, { 0 } };
+    static int number;
+    GVariant *options = g_variant_get_child_value(parameters, 1);
+    const gchar *token = "";
+    g_variant_lookup(options, "handle_token", "&s", &token);
+    gchar *name = g_strdelimit(g_strdup(sender + 1), ".", '_');
+    gchar *handle = g_service.ownPath ? g_strdup_printf("/org/freedesktop/portal/desktop/request/%d", ++number)
+                                      : g_strdup_printf("/org/freedesktop/portal/desktop/request/%s/%s", name, token);
+    g_service.picks++;
+    GDBusNodeInfo *info = g_dbus_node_info_new_for_xml(kRequest, NULL);
+    g_dbus_connection_register_object(bus, handle, info->interfaces[0], &vtable, NULL, NULL, NULL);
+    g_dbus_node_info_unref(info);
+    g_dbus_method_invocation_return_value(invocation, g_variant_new("(o)", handle));
+    if (g_service.ownPath) pump(50); /* the program has the answer before the signal */
+    if (!g_service.silent) {
+        GVariantBuilder results;
+        g_variant_builder_init(&results, G_VARIANT_TYPE_VARDICT);
+        if (g_service.response == 0) g_variant_builder_add(&results, "{sv}", "color", g_variant_new("(ddd)", 1.0, 0.2, 0.6));
+        g_dbus_connection_emit_signal(bus, sender, handle, "org.freedesktop.portal.Request", "Response",
+                                      g_variant_new("(ua{sv})", g_service.response, &results), NULL);
+    }
+    g_free(handle);
+    g_free(name);
+    g_variant_unref(options);
+}
+
+static GVariant *portal_property(GDBusConnection *bus, const gchar *sender, const gchar *path, const gchar *interface,
+                                 const gchar *property, GError **error, gpointer data) {
+    (void)bus; (void)sender; (void)path; (void)interface; (void)property; (void)error; (void)data;
+    return g_variant_new_uint32(g_service.version);
+}
+
+static GDBusConnection *connect_to(const char *address) {
+    return g_dbus_connection_new_for_address_sync(address, G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
+                                                  G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION, NULL, NULL, NULL);
+}
+
+static void test_eyedropper_of_the_desktop_portal(void) {
+    gchar *daemon = g_find_program_in_path("dbus-daemon");
+    if (!daemon) SKIP_TEST("no dbus-daemon");
+    g_free(daemon);
+    render_prepare_colours();
+    gchar *oldWayland = g_strdup(g_getenv("WAYLAND_DISPLAY"));
+    /* (not GTestDBus: it takes DISPLAY from the environment, which the programs started by later tests need) */
+    GSubprocess *own = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE, NULL, "dbus-daemon", "--session", "--nofork",
+                                        "--print-address", NULL);
+    ASSERT_TRUE(own != NULL);
+    GDataInputStream *output = g_data_input_stream_new(g_subprocess_get_stdout_pipe(own));
+    gchar *address = g_data_input_stream_read_line(output, NULL, NULL, NULL);
+    memset(&g_service, 0, sizeof(g_service));
+    g_service.bus = address ? connect_to(address) : NULL;
+    _cr_gtk_eyedropper_test_bus = address ? connect_to(address) : NULL;
+    g_free(address);
+    if (!g_service.bus || !_cr_gtk_eyedropper_test_bus) g_subprocess_force_exit(own);
+    ASSERT_TRUE(g_service.bus && _cr_gtk_eyedropper_test_bus);
+    g_setenv("WAYLAND_DISPLAY", "no-such-display", TRUE);
+
+    /* no portal at all: no button */
+    _cr_gtk_eyedropper_reset();
+    _CRColorPickerView *picker = open_panel(rgba(53, 132, 228, 0.5), YES);
+    pump(200);
+    ASSERT_TRUE(picker.eyedropper.hidden);
+
+    static const GDBusInterfaceVTable vtable = { portal_call, portal_property, NULL, { 0 } };
+    GDBusNodeInfo *info = g_dbus_node_info_new_for_xml(kPortal, NULL);
+    g_dbus_connection_register_object(g_service.bus, "/org/freedesktop/portal/desktop", info->interfaces[0], &vtable, NULL,
+                                      NULL, NULL);
+    g_dbus_node_info_unref(info);
+    GVariant *named = g_dbus_connection_call_sync(g_service.bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                                  "org.freedesktop.DBus", "RequestName",
+                                                  g_variant_new("(su)", "org.freedesktop.portal.Desktop", 0), NULL,
+                                                  G_DBUS_CALL_FLAGS_NONE, 2000, NULL, NULL);
+    ASSERT_TRUE(named != NULL);
+    g_variant_unref(named);
+
+    /* one which cannot pick colours */
+    g_service.version = 1;
+    _cr_gtk_eyedropper_reset();
+    picker = open_panel(rgba(53, 132, 228, 0.5), YES);
+    pump(200);
+    ASSERT_TRUE(picker.eyedropper.hidden);
+
+    /* the button comes when the answer is there */
+    g_service.version = 2;
+    _cr_gtk_eyedropper_reset();
+    picker = open_panel(rgba(53, 132, 228, 0.5), YES);
+    NSColorPanel *panel = [NSColorPanel sharedColorPanel];
+    pump(200);
+    ASSERT_TRUE(!picker.eyedropper.hidden);
+    for (int ownPath = 0; ownPath < 2; ownPath++) {
+        g_service.ownPath = ownPath != 0;
+        panel.color = rgba(53, 132, 228, 0.5);
+        click(picker, picker.eyedropper, 0.5, 0.5);
+        pump(200);
+        ASSERT_EQ(g_service.picks, ownPath + 1);
+        ASSERT_COLOR(panel.color, 255, 51, 153, 0.5);
+        ASSERT_EQ(g_target->count, ownPath + 1);
+    }
+    g_service.ownPath = NO;
+
+    /* cancelled by the user */
+    g_service.response = 1;
+    click(picker, picker.eyedropper, 0.5, 0.5);
+    pump(200);
+    ASSERT_EQ(g_service.picks, 3);
+    ASSERT_EQ(g_target->count, 2);
+
+    /* the panel is closed meanwhile: so is the request */
+    g_service.silent = YES;
+    click(picker, picker.eyedropper, 0.5, 0.5);
+    pump(100);
+    ASSERT_EQ(g_service.picks, 4);
+    ASSERT_EQ(g_service.closes, 0);
+    [panel close];
+    pump(200);
+    ASSERT_EQ(g_service.closes, 1);
+    close_panel();
+
+    _cr_gtk_eyedropper_reset();
+    if (oldWayland) g_setenv("WAYLAND_DISPLAY", oldWayland, TRUE);
+    else g_unsetenv("WAYLAND_DISPLAY");
+    g_dbus_connection_close_sync(g_service.bus, NULL, NULL);
+    g_dbus_connection_close_sync(_cr_gtk_eyedropper_test_bus, NULL, NULL);
+    g_object_unref(g_service.bus);
+    g_clear_object(&_cr_gtk_eyedropper_test_bus);
+    g_subprocess_force_exit(own);
+    g_subprocess_wait(own, NULL, NULL);
+    g_object_unref(output);
+    g_object_unref(own);
+    g_free(oldWayland);
+}
+
+/* The structures of _cr_x11.h are those of Xlib */
+#if __has_include(<X11/Xutil.h>)
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+
+#define SAME(mine, field, theirs, name) \
+    _Static_assert(offsetof(mine, field) == offsetof(theirs, name) && \
+                   sizeof(((mine *)0)->field) == sizeof(((theirs *)0)->name), #theirs "." #name)
+SAME(_CRXImage, data, XImage, data);
+SAME(_CRXImage, byte_order, XImage, byte_order);
+SAME(_CRXImage, bytes_per_line, XImage, bytes_per_line);
+SAME(_CRXImage, bits_per_pixel, XImage, bits_per_pixel);
+SAME(_CRXImage, red_mask, XImage, red_mask);
+SAME(_CRXImage, blue_mask, XImage, blue_mask);
+SAME(_CRXImage, f.destroy_image, XImage, f.destroy_image);
+_Static_assert(sizeof(_CRXImage) == sizeof(XImage), "XImage");
+SAME(_CRXSetWindowAttributes, background_pixmap, XSetWindowAttributes, background_pixmap);
+SAME(_CRXSetWindowAttributes, event_mask, XSetWindowAttributes, event_mask);
+SAME(_CRXSetWindowAttributes, override_redirect, XSetWindowAttributes, override_redirect);
+SAME(_CRXSetWindowAttributes, cursor, XSetWindowAttributes, cursor);
+_Static_assert(sizeof(_CRXSetWindowAttributes) == sizeof(XSetWindowAttributes), "XSetWindowAttributes");
+_Static_assert(sizeof(_CRXColor) == sizeof(XColor), "XColor");
+SAME(_CRXInputEvent, x_root, XMotionEvent, x_root);
+SAME(_CRXInputEvent, x_root, XButtonEvent, x_root);
+SAME(_CRXInputEvent, code, XButtonEvent, button);
+SAME(_CRXInputEvent, code, XKeyEvent, keycode);
+SAME(_CRXExposeEvent, x, XExposeEvent, x);
+SAME(_CRXExposeEvent, height, XExposeEvent, height);
+_Static_assert(sizeof(_CRXEvent) == sizeof(XEvent), "XEvent");
+_Static_assert(_CRXKeyPress == KeyPress && _CRXButtonPress == ButtonPress && _CRXButtonRelease == ButtonRelease &&
+               _CRXMotionNotify == MotionNotify && _CRXExpose == Expose, "event types");
+_Static_assert(_CRXKeyPressMask == KeyPressMask && _CRXButtonPressMask == ButtonPressMask &&
+               _CRXButtonReleaseMask == ButtonReleaseMask && _CRXPointerMotionMask == PointerMotionMask &&
+               _CRXExposureMask == ExposureMask, "event masks");
+_Static_assert(_CRXCWBackPixmap == CWBackPixmap && _CRXCWOverrideRedirect == CWOverrideRedirect &&
+               _CRXCWEventMask == CWEventMask && _CRXCWCursor == CWCursor, "attribute masks");
+_Static_assert(_CRXZPixmap == ZPixmap && _CRXInputOutput == InputOutput && _CRXGrabModeAsync == GrabModeAsync &&
+               _CRXGrabSuccess == GrabSuccess, "constants");
+#endif
 #endif
 
 /* --- Pictures --- */
@@ -815,7 +1175,9 @@ static void test_pictures(void) {
         for (int alpha = 1; alpha >= 0; alpha--) {
             for (int tab = 0; tab < 2; tab++) {
                 _CRColorPickerView *picker = open_panel(rgba(222, 120, 40, 1), alpha);
+                [picker.window orderOut:nil]; /* (as the user has it: the theme is there before the panel) */
                 NSApp.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+                [picker.window orderFront:nil];
                 picker.selectedTab = tab;
                 pump(50);
                 if (tab) click(picker, picker.swatches, 5.5 / 9, 3.5 / 6);
@@ -859,8 +1221,9 @@ void run_color_panel_tests(void) {
     RUN_TEST(test_wells_share_the_panel);
     RUN_TEST(test_the_panel_outlives_the_window_of_the_well);
     RUN_TEST(test_the_square_shows_the_hue_and_the_marker);
-#ifdef _WIN32
     RUN_TEST(test_eyedropper_takes_a_pixel_of_the_screen);
+#ifndef _WIN32
+    RUN_TEST(test_eyedropper_of_the_desktop_portal);
 #endif
     RUN_TEST(test_pictures);
 }
