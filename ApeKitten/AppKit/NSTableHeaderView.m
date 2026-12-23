@@ -49,6 +49,11 @@ NSString *_CRHeaderTitleToFit(NSString *title, NSDictionary *attributes, CGFloat
     return self;
 }
 
+/* As in AppKit a header has a height of its own only when no frame is given; the frame says it else */
+- (instancetype)init {
+    return [self initWithFrame:NSMakeRect(0, 0, 0, CR_TABLE_HEADER_HEIGHT)];
+}
+
 /* The right edge of the shown column's header cell: half the space between columns after its cells */
 - (CGFloat)_rightOfColumn:(NSUInteger)i {
     NSTableView *table = _tableView;

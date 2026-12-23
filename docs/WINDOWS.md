@@ -204,9 +204,11 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
 
 - The rows of a table are views painted into the window's back buffer, so a cell can be any view. The header is a
   view too, in a clip view of its own at the top of the scroll view.
-- Cells cannot be edited, and there is no source list look.
+- Cells with an editable text field are edited in place, and a source list has its look: both are in the shared code, as
+  the rest of a table is.
 - A scroll view moves its content under a viewport and has the system's scroll bars, which take room of their own.
-  The wheel scrolls three lines a notch.
+  The wheel scrolls three lines a notch. The vertical one begins below the header of a table; the header's strip is
+  painted on over it.
 
 ## Panels and pasteboard
 

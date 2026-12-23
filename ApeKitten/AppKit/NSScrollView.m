@@ -138,8 +138,13 @@ void _CRScrollViewViewportChanged(NSView *view) {
 
 - (void)scrollToPoint:(NSPoint)newOrigin { (void)newOrigin; }
 
+/* (a header which got another height has it at once; this view has it with the next -tile of the scroll view) */
 - (void)_layoutSubviewsWidth:(int)W height:(int)H {
-    for (NSView *view in [_subviews copy]) [view _allocateInParentX:0 y:0 width:W height:H];
+    (void)H;
+    for (NSView *view in [_subviews copy]) {
+        int height = (int)view->_frame.size.height;
+        if (height > 0) [view _allocateInParentX:0 y:0 width:W height:height];
+    }
 }
 
 @end
@@ -188,6 +193,7 @@ void _CRScrollViewViewportChanged(NSView *view) {
     NSView *_documentView;
     NSClipView *_clipView;
     _CRTableHolderView *_holder; /* nil: the peer of the document itself is scrolled */
+    int _headerHeight;          /* the room for the header of the table, 0 without one */
     BOOL _programmaticScroll;   /* the program is scrolling: the user is not */
     BOOL _liveScrolling;        /* between WillStart and DidEnd of a live scroll */
     NSUInteger _liveScrollGeneration;
@@ -359,6 +365,7 @@ static BOOL _cr_document_is_tied(NSView *document, BOOL vertical) {
     if (documentView) {
         [documentView _setSuperview:self];
     }
+    [self _takeHeaderHeight];
     if (_peer && ![self _holdTable]) {
         _crb_scroll_view_set_content(_peer, documentView ? [documentView _peer] : NULL);
     }
@@ -374,6 +381,7 @@ static BOOL _cr_document_is_tied(NSView *document, BOOL vertical) {
     else if (_peer) _crb_scroll_view_set_content(_peer, NULL);
     _documentView = nil;
     _clipView.documentView = nil;
+    [self _takeHeaderHeight];
 }
 
 - (NSArray<NSView *> *)_viewsBelow {
@@ -389,8 +397,17 @@ static BOOL _cr_document_is_tied(NSView *document, BOOL vertical) {
     return [_documentView isKindOfClass:[NSTableView class]] ? [(NSTableView *)_documentView headerView] : nil;
 }
 
-- (CGFloat)_tableHeaderHeight {
-    return [self _tableHeader] ? CR_TABLE_HEADER_HEIGHT : 0.0;
+- (CGFloat)_tableHeaderHeight { return _headerHeight; }
+
+- (int)_heightOfHeaderNow {
+    NSTableHeaderView *header = [self _tableHeader];
+    return header ? MAX((int)rint(header.frame.size.height), 0) : 0;
+}
+
+/* The room for the header is as high as the header is now, and the vertical scroller begins below it */
+- (void)_takeHeaderHeight {
+    _headerHeight = [self _heightOfHeaderNow];
+    if (_peer) _crb_scroll_view_set_scroller_inset(_peer, _headerHeight);
 }
 
 - (BOOL)_holdsTable:(NSView *)view {
@@ -442,7 +459,7 @@ static BOOL _cr_document_is_tied(NSView *document, BOOL vertical) {
     }
     if (header && header.superview != _holder->_headerClip) [_holder->_headerClip addSubview:header];
     _holder->_headerClip.documentView = header;
-    _crb_view_set_visible([_holder->_headerClip _peer], header != nil);
+    _crb_view_set_visible([_holder->_headerClip _peer], _headerHeight > 0);
     /* the toolkit would scroll to the top of the table, which leaves its first row under the header */
     _crb_scroll_view_set_scrolls_to_focus(_peer, header == nil);
     _crb_view_queue_layout([_holder _peer]);
@@ -466,8 +483,27 @@ static BOOL _cr_document_is_tied(NSView *document, BOOL vertical) {
     [holder->_subviews removeAllObjects];
 }
 
+/* As in AppKit the table stays where it is scrolled to: a header lies over what showed at the top (also over the first
+   row, unless the rows leave room for it). A table which was not laid out yet begins below its header. */
 - (void)_tableHeaderChanged {
-    [self _holdTable];
+    NSRect shown, viewport;
+    BOOL keep = _peer && _crb_scroll_view_viewport(_peer, &viewport) && _cr_visible_rect(self, &shown);
+    BOOL was = _programmaticScroll;
+    _programmaticScroll = YES;
+    [self _takeHeaderHeight];
+    if ([self _holdTable] && keep) {
+        NSSize size = NSMakeSize(_documentView.frame.size.width,
+                                 _documentView.intrinsicContentSize.height + _headerHeight);
+        _crb_scroll_view_expect_content_size(_peer, size, viewport.size,
+                                             NSMakePoint(shown.origin.x, shown.origin.y + _headerHeight));
+    }
+    _programmaticScroll = was;
+}
+
+- (void)tile {
+    if (_headerHeight == [self _heightOfHeaderNow]) return;
+    [self _tableHeaderChanged];
+    [(NSTableView *)_documentView _heightsChanged]; /* (how much is left for the rows) */
 }
 
 /* The table was scrolled: the header stays at the top of what shows. At once, for the points which a program converts

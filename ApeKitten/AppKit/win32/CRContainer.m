@@ -34,6 +34,7 @@
     BOOL allowH, allowV;
     BOOL fitW, fitH, atBottom; /* _crb_scroll_view_set_fit */
     int border; /* the width of the frame: 0, 1 (a line) or 2 (a groove) */
+    int barInset; /* how far below the top the vertical scrollbar begins */
     double offsetX, offsetY;
 }
 - (void)scrollToX:(double)ox y:(double)oy;
@@ -126,11 +127,12 @@ static void _cr_set_bar(_CRWin32Scrollbar *bar, int size, int page, int position
         content->width = fitW || (allowH && cw > vw) ? cw : vw;
         content->height = fitH || (allowV && ch > vh) ? ch : vh;
     }
+    int inset = barInset < vh ? barInset : vh;
     vbar->visible = needV;
     vbar->x = b + vw;
-    vbar->y = b;
+    vbar->y = b + inset;
     vbar->width = bar;
-    vbar->height = vh;
+    vbar->height = vh - inset;
     hbar->visible = needH;
     hbar->x = b;
     hbar->y = b + vh;
@@ -217,8 +219,17 @@ static void _cr_set_bar(_CRWin32Scrollbar *bar, int size, int page, int position
 }
 
 - (void)paintInContext:(CGContextRef)c {
-    if (!border) return;
     const CRTheme *theme = _crb_theme();
+    if (barInset > 0 && vbar->visible) {
+        /* the corner beside the header of a table, over the scrollbar: the strip and the line under it go on (as
+           NSTableHeaderView draws them) */
+        CRThemeRGB strip = theme->viewBackground, line = theme->viewForeground;
+        CGContextSetRGBFillColor(c, strip.r, strip.g, strip.b, 1);
+        CGContextFillRect(c, CGRectMake(vbar->x, border, vbar->width, barInset));
+        CGContextSetRGBFillColor(c, line.r, line.g, line.b, 0.16);
+        CGContextFillRect(c, CGRectMake(vbar->x, border + barInset - 1, vbar->width, 1));
+    }
+    if (!border) return;
     CRThemeRGB fg = theme->windowForeground;
     int groove = border > 1 ? 1 : 0; /* a light line inside of the dark one at the top left, outside at the bottom right */
     CGContextSetLineWidth(c, 1);
@@ -329,6 +340,22 @@ BOOL _crb_scroll_view_offset(CRViewPeer peer, NSPoint *offset) {
 
 void _crb_scroll_view_scroll_to(CRViewPeer peer, NSPoint offset) {
     [_cr_scroll(peer) scrollToX:offset.x y:offset.y];
+}
+
+void _crb_scroll_view_expect_content_size(CRViewPeer peer, NSSize size, NSSize shown, NSPoint offset) {
+    _CRWin32Scroll *s = _cr_scroll(peer);
+    if (!s || !s->content) return;
+    s->content->width = (int)MAX(size.width, shown.width);
+    s->content->height = (int)MAX(size.height, shown.height);
+    [s scrollToX:offset.x y:offset.y];
+    _cr_win32_schedule_layout(s);
+}
+
+void _crb_scroll_view_set_scroller_inset(CRViewPeer peer, int top) {
+    _CRWin32Scroll *s = _cr_scroll(peer);
+    if (!s || s->barInset == top) return;
+    s->barInset = top;
+    _cr_win32_schedule_layout(s);
 }
 
 #endif /* _WIN32 */

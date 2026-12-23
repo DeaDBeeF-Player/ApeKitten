@@ -258,7 +258,7 @@ void _CRTableRowTellAddedView(NSView *superview, NSView *view) {
     self = [super initWithFrame:frameRect];
     if (self) {
         _columns = [NSMutableArray array];
-        _headerView = [[NSTableHeaderView alloc] initWithFrame:NSZeroRect];
+        _headerView = [[NSTableHeaderView alloc] init];
         _headerView.tableView = self; /* (it shows when the table is in a scroll view, which places it) */
         _anchorRow = -1;
         _leadRow = -1;

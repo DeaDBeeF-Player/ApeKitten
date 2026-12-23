@@ -14,6 +14,9 @@
 /* the delegate methods take what AppKit gives them */
 #pragma clang diagnostic ignored "-Wunused-parameter"
 #ifdef _WIN32
+#import "../ApeKitten/AppKit/_CRView.h"
+#import "../ApeKitten/AppKit/win32/_cr_win32_ui.h"
+#import "../ApeKitten/AppKit/win32/_cr_win32_control.h"
 extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 #elif !defined(__APPLE__)
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
@@ -625,9 +628,9 @@ static void test_row_changes_keep_the_views_of_the_other_rows(void) {
     pump();
     ASSERT_EQ(made, was);
     ASSERT_TRUE(cell(0, 0) == before[1] && cell(0, 2) == before[2] && cell(0, 5) == before[5]);
-    ASSERT_TRUE(cell(0, 6) == nil);
+    ASSERT_EQ(table.numberOfRows, 6);
     ASSERT_EQ(table.selectedRow, 3);
-    ASSERT_TRUE(before[0].superview == nil);
+    ASSERT_TRUE(before[0].window == nil); /* (AppKit may keep it in the view of the row which went) */
 
     [table moveRowAtIndex:0 toIndex:3];
     pump();
@@ -682,13 +685,12 @@ static NSInteger row_below_top(NSTableView *table, CGFloat below) {
     return [table rowAtPoint:[table convertPoint:inWindow fromView:nil]];
 }
 
-/* What shows of the table begins this far below its top (GTK 4 moves the widgets with the next frame) */
+/* What shows of the table begins this far below its top */
 #define ASSERT_SHOWS_FROM(table, start)                                                                            \
     do {                                                                                                           \
         ASSERT_DOUBLE_EQ(table.enclosingScrollView.documentVisibleRect.origin.y, start, 0.6);                      \
         ASSERT_DOUBLE_EQ(table.enclosingScrollView.contentView.documentVisibleRect.origin.y, start, 0.6);          \
         ASSERT_DOUBLE_EQ(table.visibleRect.origin.y, start, 0.6);                                                  \
-        pump();                                                                                                    \
         ASSERT_DOUBLE_EQ([table convertPoint:NSZeroPoint toView:table.enclosingScrollView].y, -(start), 0.6);      \
     } while (0)
 
@@ -701,10 +703,7 @@ static void check_row_places(BOOL header) {
 
     /* the table's own coordinates know nothing of the header, scrolled or not */
     for (int scrolled = 0; scrolled < 2; scrolled++) {
-        if (scrolled) {
-            [table scrollRowToVisible:50];
-            pump();
-        }
+        if (scrolled) [table scrollRowToVisible:50];
         ASSERT_DOUBLE_EQ(table.frame.origin.y, 0, 0);
         ASSERT_DOUBLE_EQ(table.frame.size.height, 2000, 0.6);
         ASSERT_DOUBLE_EQ([table rectOfRow:0].origin.y, 0, 0);
@@ -762,10 +761,7 @@ static void test_header_is_in_a_clip_view_of_its_own(void) {
     NSScrollView *scroll = table.enclosingScrollView;
     NSTableHeaderView *header = table.headerView;
     for (int scrolled = 0; scrolled < 2; scrolled++) {
-        if (scrolled) {
-            [table scrollPoint:NSMakePoint(0, 300)];
-            pump();
-        }
+        if (scrolled) [table scrollPoint:NSMakePoint(0, 300)];
         NSView *clip = header.superview;
         ASSERT_TRUE([clip isKindOfClass:[NSClipView class]] && clip != scroll.contentView);
         ASSERT_TRUE(clip.superview == scroll && table.superview == scroll.contentView);
@@ -811,6 +807,123 @@ static void test_header_set_and_taken_away_later(void) {
     [window close];
 }
 
+/* A table stays where it is scrolled to when it gets a header, another one or none: the header lies over what showed at
+   the top. Rows which leave room for the header are all below it. */
+static void test_header_set_later_keeps_the_place(void) {
+    LayoutOwner *owner = [[LayoutOwner alloc] init];
+    NSWindow *window = nil;
+    NSTableView *table = table_of_hundred(owner, NO, &window);
+    const CGFloat starts[] = { 0, 500, 1760 };
+    for (int i = 0; i < 3; i++) {
+        table.headerView = nil;
+        pump();
+        [table scrollPoint:NSMakePoint(0, starts[i])];
+        ASSERT_SHOWS_FROM(table, starts[i]);
+        for (int k = 0; k < 2; k++) { /* the first header, and a higher one in its place */
+            table.headerView = [[NSTableHeaderView alloc] initWithFrame:NSMakeRect(0, 0, 320, k ? 40 : 28)];
+            ASSERT_DOUBLE_EQ(table.enclosingScrollView.documentVisibleRect.origin.y, starts[i], 0.6);
+            pump();
+            ASSERT_SHOWS_FROM(table, starts[i]);
+            ASSERT_EQ(row_below_top(table, 5), -2);
+            ASSERT_EQ(row_below_top(table, 45), (NSInteger)((starts[i] + 45) / 20));
+        }
+        table.headerView = nil;
+        ASSERT_DOUBLE_EQ(table.enclosingScrollView.documentVisibleRect.origin.y, starts[i], 0.6);
+        pump();
+        ASSERT_SHOWS_FROM(table, starts[i]);
+    }
+    [window close];
+
+    owner->rows = 3;
+    table = table_of(owner, @[ @100, @100 ]);
+    table.style = NSTableViewStylePlain;
+    table.headerView = nil;
+    window = show_table(table, 320, YES);
+    ASSERT_SHOWS_FROM(table, 0);
+    table.headerView = [[NSTableHeaderView alloc] init];
+    ASSERT_DOUBLE_EQ(table.enclosingScrollView.documentVisibleRect.origin.y, -28, 0.6);
+    pump();
+    ASSERT_SHOWS_FROM(table, -28);
+    ASSERT_EQ(row_below_top(table, 5), -2);
+    ASSERT_EQ(row_below_top(table, 33), 0);
+    [window close];
+}
+
+/* Where the vertical scroller of a scroll view is, from its top left; NSZeroRect when it does not show */
+static NSRect scroller_place(NSScrollView *scroll) {
+#ifdef __APPLE__
+    return scroll.verticalScroller.frame;
+#elif defined(_WIN32)
+    for (_CRWin32View *part in _cr_win32_view([scroll _peer])->children) {
+        if (!part->visible || part->height <= part->width || ![part isKindOfClass:[_CRWin32Control class]]) continue;
+        return NSMakeRect(part->x, part->y, part->width, part->height);
+    }
+    return NSZeroRect;
+#else
+    GtkWidget *peer = (GtkWidget *)[scroll _peer];
+    GtkWidget *bar = gtk_scrolled_window_get_vscrollbar(GTK_SCROLLED_WINDOW(peer));
+    GdkRectangle r;
+    if (!gtk_widget_get_visible(bar) || !_cr_gtk_bounds(bar, peer, &r)) return NSZeroRect;
+    double x, y; /* (GTK 4 counts from inside of the border) */
+    _cr_gtk_origin(peer, &x, &y);
+    return NSMakeRect(r.x - x, r.y - y, r.width, r.height);
+#endif
+}
+
+/* The header is as high as its frame says, and the vertical scroller is below it, not beside it */
+static void test_header_height_and_the_scroller_below_it(void) {
+    ASSERT_DOUBLE_EQ([[NSTableHeaderView alloc] init].frame.size.height, 28, 0);
+    ASSERT_DOUBLE_EQ([[NSTableView alloc] init].headerView.frame.size.height, 28, 0);
+    for (int border = 0; border < 2; border++) {
+        const CGFloat heights[] = { 28, 17, 40, 0 };
+        for (int i = 0; i < 4; i++) {
+            LayoutOwner *owner = [[LayoutOwner alloc] init];
+            owner->rows = 100;
+            CGFloat h = heights[i];
+            NSTableView *table = table_of(owner, @[ @100, @100 ]);
+            table.style = NSTableViewStylePlain;
+            table.intercellSpacing = NSMakeSize(17, 0);
+            table.rowHeight = 20;
+            if (i > 0) table.headerView = h ? [[NSTableHeaderView alloc] initWithFrame:NSMakeRect(0, 0, 10, h)] : nil;
+            /* (away from the round corners of the window, which macOS keeps scrollers out of) */
+            NSWindow *window = new_window(400, 300);
+            NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(40, 30, 320, 240)];
+            scroll.hasVerticalScroller = YES;
+            scroll.borderType = border ? NSLineBorder : NSNoBorder;
+            scroll.documentView = table;
+            [window.contentView addSubview:scroll];
+            [window makeKeyAndOrderFront:nil];
+            pump();
+            ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, -h, 0.6);
+            ASSERT_DOUBLE_EQ([table convertPoint:NSZeroPoint toView:scroll].y, border + h, 0.6);
+            NSRect bar = scroller_place(scroll);
+            ASSERT_DOUBLE_EQ(bar.origin.y, border + h, 0.6);
+            ASSERT_DOUBLE_EQ(bar.size.height, 240 - 2 * border - h, 0.6);
+            if (h) {
+                NSTableHeaderView *header = table.headerView;
+                ASSERT_DOUBLE_EQ(header.superview.frame.size.height, h, 0);
+                ASSERT_DOUBLE_EQ(header.frame.size.height, h, 0);
+                ASSERT_DOUBLE_EQ([header convertRect:header.bounds toView:scroll].origin.y, border, 0.6);
+                /* another height counts when the scroll view places its parts again */
+                [table scrollPoint:NSMakePoint(0, 300)];
+                [header setFrameSize:NSMakeSize(header.frame.size.width, 50)];
+                ASSERT_DOUBLE_EQ(header.superview.frame.size.height, h, 0);
+                [scroll tile];
+                pump();
+                ASSERT_DOUBLE_EQ(header.superview.frame.size.height, 50, 0);
+                ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, 300, 0.6);
+                ASSERT_DOUBLE_EQ(scroller_place(scroll).origin.y, border + 50, 0.6);
+                /* no header: the scroller has all the height */
+                table.headerView = nil;
+                pump();
+                ASSERT_DOUBLE_EQ(scroller_place(scroll).origin.y, border, 0.6);
+                ASSERT_DOUBLE_EQ(scroller_place(scroll).size.height, 240 - 2 * border, 0.6);
+            }
+            [window close];
+        }
+    }
+}
+
 /* Outside of a scroll view a table has a header which nothing shows; in one again the header shows again */
 static void test_table_moves_out_of_its_scroll_view(void) {
     LayoutOwner *owner = [[LayoutOwner alloc] init];
@@ -847,6 +960,8 @@ void run_table_layout_tests(void) {
     RUN_TEST(test_rows_of_a_table_without_a_header);
     RUN_TEST(test_header_is_in_a_clip_view_of_its_own);
     RUN_TEST(test_header_set_and_taken_away_later);
+    RUN_TEST(test_header_set_later_keeps_the_place);
+    RUN_TEST(test_header_height_and_the_scroller_below_it);
     RUN_TEST(test_table_moves_out_of_its_scroll_view);
     RUN_TEST(test_table_defaults);
     RUN_TEST(test_row_views_where_the_delegate_gives_none);

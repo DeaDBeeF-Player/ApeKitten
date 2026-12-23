@@ -143,6 +143,25 @@ void _crb_scroll_view_scroll_to(CRViewPeer peer, NSPoint offset) {
     gtk_adjustment_set_value(gtk_scrolled_window_get_vadjustment(sw), offset.y);
 }
 
+static void _cr_adjustment_expect(GtkAdjustment *adjustment, double size, double page, double value) {
+    double upper = fmax(size, page);
+    gtk_adjustment_configure(adjustment, fmin(fmax(value, 0.0), upper - page), 0.0, upper,
+                             gtk_adjustment_get_step_increment(adjustment),
+                             gtk_adjustment_get_page_increment(adjustment), page);
+}
+
+/* (the viewport gives the adjustments the same sizes when it is laid out, and keeps the value; until then the one which
+   GTK 3 makes for new content says that one pixel shows) */
+void _crb_scroll_view_expect_content_size(CRViewPeer peer, NSSize size, NSSize shown, NSPoint offset) {
+    GtkScrolledWindow *sw = GTK_SCROLLED_WINDOW(peer);
+    _cr_adjustment_expect(gtk_scrolled_window_get_hadjustment(sw), size.width, shown.width, offset.x);
+    _cr_adjustment_expect(gtk_scrolled_window_get_vadjustment(sw), size.height, shown.height, offset.y);
+}
+
+void _crb_scroll_view_set_scroller_inset(CRViewPeer peer, int top) {
+    gtk_widget_set_margin_top(gtk_scrolled_window_get_vscrollbar(GTK_SCROLLED_WINDOW(peer)), top);
+}
+
 /* --- Split view --- */
 
 void _crb_split_view_show_pane(CRViewPeer pane, BOOL visible) {

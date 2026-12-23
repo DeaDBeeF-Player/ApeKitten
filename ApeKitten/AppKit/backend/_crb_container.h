@@ -44,6 +44,12 @@ extern BOOL _crb_scroll_view_viewport(CRViewPeer peer, NSRect *viewport);
 extern BOOL _crb_scroll_view_offset(CRViewPeer peer, NSPoint *offset);
 /* Scrolls the content; an offset beyond it is limited to it */
 extern void _crb_scroll_view_scroll_to(CRViewPeer peer, NSPoint offset);
+/* The content which is set will have this size with the next layout, and so much of it will show; it is scrolled to an
+   offset which counts on that */
+extern void _crb_scroll_view_expect_content_size(CRViewPeer peer, NSSize size, NSSize shown, NSPoint offset);
+/* The vertical scroller begins so far below the top of what shows, below the header of a table; what it scrolls stays the
+   same. A backend whose scroller has room of its own fills what is above it as the header is drawn. */
+extern void _crb_scroll_view_set_scroller_inset(CRViewPeer peer, int top);
 /* For the backend: the content has been scrolled (NSScrollView.m) */
 extern void _CRScrollViewScrolled(NSView *view);
 /* The size of what shows changed (backends which report the viewport from their scrollers) */

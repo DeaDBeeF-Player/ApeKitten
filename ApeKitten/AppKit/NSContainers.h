@@ -32,6 +32,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) BOOL drawsBackground;
 @property (nonatomic, readonly) NSRect documentVisibleRect;
 - (void)reflectScrolledClipView:(NSClipView *)cView;
+/* Makes the room for the header of a table as high as the header is now. (The scroll view does not call it when it lays
+   out its parts: the toolkit does that.) */
+- (void)tile;
 @end
 
 /* The user scrolls (wheel, scroll bar, keys): the first change posts WillStartLiveScroll, every change DidLiveScroll,

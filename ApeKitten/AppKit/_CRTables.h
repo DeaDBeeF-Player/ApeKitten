@@ -27,7 +27,7 @@
 
 /* How far the pointer goes before a press becomes a drag */
 #define CR_TABLE_DRAG_DISTANCE 6.0
-/* The height of the header */
+/* The height of a header which was made without a frame */
 #define CR_TABLE_HEADER_HEIGHT 28.0
 
 /* What a drop looks like while it is proposed */

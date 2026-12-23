@@ -38,10 +38,13 @@ ApeKitten/
                           panels, the workspace, over backend/_crb_pasteboard.h, _crb_panel.h and _crb_workspace.h; no
                           toolkit header or type
     _CRAppKitInternal.h   all the internal headers of the shared code at once; no toolkit header or type
-    NSTableView.m NSOutlineView.m
-                          tables and outlines: columns, data source and delegate, rows and cell views, selection, editing,
-                          expansion state, drop targets, over a list peer which asks for its rows (_CRTables.h); no
-                          toolkit header or type
+    NSTableView.m _CRTableRows.m NSTableHeaderView.m NSOutlineView.m _CROutlineModel.m
+                          tables and outlines, made of ordinary views without a peer of their own (_CRTables.h):
+                          columns, geometry and the plain list; the views of the rows which show, selection, mouse, keys,
+                          editing, drag and drop; the header, which draws the titles and resizes and moves columns; the
+                          outline and its tree of items. The scroll view keeps the header over the top of what shows, in
+                          a clip view of its own, and its vertical scroller begins below it (NSScrollView.m); no toolkit
+                          header or type
     NSControl.m NSCell.m NSButton.m NSSlider.m NSTextField.m NSProgressIndicator.m NSImageView.m NSBox.m
                           controls: state, target/action and behaviour (NSTextField.m also the secure and search
                           fields and the combo box), over a peer per control kind (_CRControls.h); no toolkit
@@ -106,8 +109,7 @@ ApeKitten/
                           Edit menu's actions on text, table cells), _crb_image.h (decode pictures, reach their pixels),
                           _crb_menu.h (show a context menu), _crb_toolbar.h (the looks of the toolbar's widgets),
                           _crb_container.h (scroll view, what the split view asks of peers, tab view), _crb_popover.h
-                          (the popup of a popover), _crb_textview.h (the multi line text widget), _crb_table.h (the list of
-                          a table or outline: header, rows, selection, places, drop marks, and the cell view's peer),
+                          (the popup of a popover), _crb_textview.h (the multi line text widget),
                           _crb_pasteboard.h (the system's clipboard), _crb_panel.h (the file dialogs, the eyedropper),
                           _crb_workspace.h (open an address, show files in the file manager, move files to the trash)
     gtk/                  _cr_gtk.h (GTK3/GTK4 wrappers), _cr_backend.h (the per-backend interface), _cr_internal_gtk.h
@@ -126,8 +128,7 @@ ApeKitten/
                           from the menu model, the menu bar, context menus), CRToolbar.m (style classes and pictures of
                           the toolbar's widgets), CRContainer.m (GtkScrolledWindow, GtkNotebook, the split view's panes),
                           CRSegmented.m (linked toggle buttons, the color button), CRTextView.m (GtkTextView; undo and
-                          redo on GTK4), CRPopover.m (GtkPopover), CRTable.m (the header strip and GtkListBox of a table or
-                          outline), CRDebug.m (the widget tree dump)
+                          redo on GTK4), CRPopover.m (GtkPopover), CRDebug.m (the widget tree dump)
     gtk3/                 CRViewWidget.m, CRInput.m (input router), CRDnd.m (drag and drop); compiled for GTK=3
     gtk4/                 CRViewWidget.m, CRViewInput.m (per-view event controllers), CRViewDnd.m (drag and drop);
                           compiled for GTK=4
@@ -140,7 +141,7 @@ ApeKitten/
                           clipping, their background, fonts, messages), CRControl.m (buttons, popup, slider,
                           segmented, color well, spinner, separator, image view), CRTextField.m (labels and entries),
                           with _cr_win32_control.h; CRMenu.m (menu bar, context menus), CRContainer.m (scroll view),
-                          CRTable.m (rows of views, header), CRPanels.m (file panels), CREyedropper.m,
+                          CRPanels.m (file panels), CREyedropper.m,
                           CRShellDialogs.cpp (IFileDialog); CRWorkspace.m (opening, showing in Explorer),
                           CRShellOpenSystem.c (their system calls, mocked by the tests), CRShellTrash.cpp (the Recycle
                           Bin, IFileOperation), CRShellTrashSystem.cpp (its system calls, mocked by the tests);
