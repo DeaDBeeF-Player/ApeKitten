@@ -5,6 +5,7 @@
 
 #import <Foundation/Foundation.h>
 #import "test_harness.h"
+#include <string.h>
 #include <time.h>
 
 static int g_dealloc_count = 0;
@@ -167,7 +168,121 @@ static void test_arc_weak_cost_does_not_grow_with_count(void) {
     ASSERT_TRUE((double)(clock() - start) / CLOCKS_PER_SEC < 5);
 }
 
+typedef NSInteger (^NumberBlock)(void);
+
+/* The runtime's functions under other names, which ARC does not forbid to call */
+extern void *arc_test_retain(void *obj) __asm__("objc_retain");
+extern void arc_test_release(void *obj) __asm__("objc_release");
+extern void arc_test_store_strong(void **location, void *obj) __asm__("objc_storeStrong");
+
+/* The compiler uses the result of objc_retain and its argument as the same pointer: for a block on the stack too, which
+   has to stay there */
+static void test_arc_retain_returns_its_argument_for_a_stack_block(void) {
+    NSInteger number = g_dealloc_count;
+    __unsafe_unretained NumberBlock block = ^NSInteger(void) { return number; };
+    void *pointer;
+    memcpy(&pointer, &block, sizeof pointer);
+    ASSERT_TRUE(arc_test_retain(pointer) == pointer);
+    arc_test_release(pointer);
+    void *stored = NULL;
+    arc_test_store_strong(&stored, pointer);
+    ASSERT_TRUE(stored == pointer);
+    arc_test_store_strong(&stored, NULL);
+    ASSERT_TRUE(stored == NULL);
+    ASSERT_EQ(block(), number);
+}
+
+static NSMutableArray *g_kept_blocks;
+
+static void __attribute__((noinline)) keep_block(NumberBlock block) {
+    [g_kept_blocks addObject:[block copy]];
+}
+
+/* Passes its block on inside another one, without a copy of its own. It is meant to be inlined: the fault showed only
+   when the compiler saw the caller's loop and the retain of the captured block together. */
+static inline __attribute__((always_inline)) void keep_wrapped(NumberBlock inner) {
+    keep_block(^NSInteger(void) { return inner(); });
+}
+
+static void test_arc_blocks_of_a_loop_passed_on_in_a_block(void) {
+    g_dealloc_count = 0;
+    @autoreleasepool {
+        g_kept_blocks = [NSMutableArray new];
+        for (NSInteger i = 0; i < 5; i++) {
+            for (NSInteger j = 0; j < 2; j++) {
+                TrackedObject *object = [[TrackedObject alloc] init];
+                object.tag = 100;
+                keep_wrapped(^NSInteger(void) { return object.tag + i * 10 + j; });
+            }
+        }
+        ASSERT_EQ(g_kept_blocks.count, 10);
+        ASSERT_EQ(g_dealloc_count, 0);
+        for (NSInteger n = 0; n < 10; n++) {
+            NumberBlock block = g_kept_blocks[n];
+            ASSERT_EQ(block(), 100 + n / 2 * 10 + n % 2);
+        }
+        g_kept_blocks = nil;
+    }
+    /* the blocks are gone, with what they captured */
+    ASSERT_EQ(g_dealloc_count, 10);
+}
+
+/* The same with numbers only, which the compiler does not have to release after each round */
+static void test_arc_blocks_of_a_loop_with_numbers(void) {
+    @autoreleasepool {
+        g_kept_blocks = [NSMutableArray new];
+        for (NSInteger i = 0; i < 5; i++) {
+            for (NSInteger j = 0; j < 2; j++) {
+                keep_wrapped(^NSInteger(void) { return i * 10 + j; });
+            }
+        }
+        ASSERT_EQ(g_kept_blocks.count, 10);
+        for (NSInteger n = 0; n < 10; n++) {
+            NumberBlock block = g_kept_blocks[n];
+            ASSERT_EQ(block(), n / 2 * 10 + n % 2);
+        }
+        g_kept_blocks = nil;
+    }
+}
+
+@interface BlockProperties : NSObject
+@property (copy) NumberBlock atomicCopy;
+@property (nonatomic, copy) NumberBlock nonatomicCopy;
+@property (nonatomic, strong) id object;
+@end
+
+@implementation BlockProperties
+@end
+
+static void __attribute__((noinline)) fill_block_properties(BlockProperties *properties, NSInteger number) {
+    TrackedObject *object = [[TrackedObject alloc] init];
+    object.tag = number;
+    properties.atomicCopy = ^NSInteger(void) { return object.tag + 1; };
+    properties.nonatomicCopy = ^NSInteger(void) { return object.tag + 2; };
+    properties.object = ^NSInteger(void) { return object.tag + 3; };
+}
+
+/* A property keeps the block when the function which made it has returned */
+static void test_arc_block_properties_keep_a_heap_copy(void) {
+    g_dealloc_count = 0;
+    @autoreleasepool {
+        BlockProperties *properties = [BlockProperties new];
+        fill_block_properties(properties, 10);
+        BlockProperties *others = [BlockProperties new];
+        fill_block_properties(others, 20); /* uses the same part of the stack */
+        ASSERT_EQ(properties.atomicCopy(), 11);
+        ASSERT_EQ(properties.nonatomicCopy(), 12);
+        ASSERT_EQ(((NumberBlock)properties.object)(), 13);
+        ASSERT_EQ(g_dealloc_count, 0);
+    }
+    ASSERT_EQ(g_dealloc_count, 2);
+}
+
 void run_arc_tests(void) {
+    RUN_TEST(test_arc_retain_returns_its_argument_for_a_stack_block);
+    RUN_TEST(test_arc_blocks_of_a_loop_passed_on_in_a_block);
+    RUN_TEST(test_arc_blocks_of_a_loop_with_numbers);
+    RUN_TEST(test_arc_block_properties_keep_a_heap_copy);
     RUN_TEST(test_arc_weak_many_references_to_one_object);
     RUN_TEST(test_arc_weak_cost_does_not_grow_with_count);
     RUN_TEST(test_arc_scope_dealloc);

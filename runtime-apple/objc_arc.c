@@ -200,12 +200,15 @@ static BOOL is_swift_native_object(id obj) {
     return NO;
 }
 
+/* Always returns `obj` itself, and so does not copy a stack block: the compiler relies on it. It uses the result and the
+   argument as the same pointer, so with a heap copy as the result it writes the next block of a loop into that copy.
+   Where a block has to outlive its scope, the compiler calls objc_retainBlock. */
 id objc_retain(id obj) {
-    if (!obj) {
+    if (!obj || is_stack_block(obj)) {
         return obj;
     }
-    if (is_malloc_block(obj) || is_stack_block(obj)) {
-        return (id)_Block_copy((const void *)obj);
+    if (is_malloc_block(obj)) {
+        return (id)_Block_copy((const void *)obj); /* counts one more reference, the pointer is the same */
     }
     pthread_mutex_lock(&g_arc_lock);
     RefEntry *e = ref_table_find(obj);
@@ -270,9 +273,8 @@ void objc_storeStrong(id *location, id obj) {
     if (prev == obj) {
         return;
     }
-    /* objc_retain of a stack block gives the heap copy: that is what has to be stored */
-    obj = objc_retain(obj);
-    *location = obj;
+    /* A stack block is stored as it is (a block parameter in unoptimized code): it is neither retained nor released */
+    *location = objc_retain(obj);
     objc_release(prev);
 }
 
@@ -488,20 +490,18 @@ void objc_setProperty(id self, SEL _cmd, ptrdiff_t offset, id newValue, BOOL ato
     }
     id *slot = (id *)((char *)self + offset);
     id value = newValue;
-    if (shouldCopy && newValue) {
-        if (_objc_is_block(newValue)) {
-            /* objc_retain copies a stack block to the heap and returns the copy */
-            value = objc_retain(newValue);
-        } else {
-            static SEL copy_sel, mutable_copy_sel;
-            if (!copy_sel) {
-                copy_sel = sel_registerName("copy");
-                mutable_copy_sel = sel_registerName("mutableCopy");
-            }
-            SEL sel = shouldCopy == 2 ? mutable_copy_sel : copy_sel;
-            IMP imp = _objc_find_method_imp(newValue->isa, sel);
-            value = imp ? imp(newValue, sel) : objc_retain(newValue);
+    if (_objc_is_block(newValue)) {
+        /* a property outlives the scope of a stack block: the heap copy is stored, also when it only retains */
+        value = objc_retainBlock(newValue);
+    } else if (shouldCopy && newValue) {
+        static SEL copy_sel, mutable_copy_sel;
+        if (!copy_sel) {
+            copy_sel = sel_registerName("copy");
+            mutable_copy_sel = sel_registerName("mutableCopy");
         }
+        SEL sel = shouldCopy == 2 ? mutable_copy_sel : copy_sel;
+        IMP imp = _objc_find_method_imp(newValue->isa, sel);
+        value = imp ? imp(newValue, sel) : objc_retain(newValue);
     } else {
         value = objc_retain(newValue);
     }

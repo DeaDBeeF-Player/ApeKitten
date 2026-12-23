@@ -1070,12 +1070,15 @@ id objc_retainBlock(id obj) {
     return (id)_Block_copy((const void *)obj);
 }
 
+/* Always returns `obj` itself, and so does not copy a stack block: the compiler relies on it. It uses the result and the
+   argument as the same pointer, so with a heap copy as the result it writes the next block of a loop into that copy.
+   Where a block has to outlive its scope, the compiler calls objc_retainBlock. */
 id objc_retain(id obj) {
-    if (!obj || is_tagged_pointer(obj)) {
+    if (!obj || is_tagged_pointer(obj) || is_stack_block(obj)) {
         return obj;
     }
-    if (is_malloc_block(obj) || is_stack_block(obj)) {
-        return (id)_Block_copy((const void *)obj);
+    if (is_malloc_block(obj)) {
+        return (id)_Block_copy((const void *)obj); /* counts one more reference, the pointer is the same */
     }
     pthread_mutex_lock(&g_arc_lock);
     RefEntry *e = ref_table_find(obj);
@@ -1128,10 +1131,8 @@ void objc_storeStrong(id *location, id obj) {
     if (prev == obj) {
         return;
     }
-    /* objc_retain of a stack block gives the heap copy: that is what has to be stored (storing the stack block kept
-       the copy's reference for ever, and the objects the block captured with it) */
-    obj = objc_retain(obj);
-    *location = obj;
+    /* A stack block is stored as it is (a block parameter in unoptimized code): it is neither retained nor released */
+    *location = objc_retain(obj);
     objc_release(prev);
 }
 
@@ -1383,6 +1384,11 @@ static void set_property_value(id *slot, id value, BOOL atomic) {
     objc_release(prev);
 }
 
+/* A property outlives the scope of a stack block: the heap copy is stored, also when the property only retains */
+static id retain_for_property(id value) {
+    return is_stack_block(value) ? objc_retainBlock(value) : objc_retain(value);
+}
+
 static void set_property_copy(id self, id newValue, ptrdiff_t offset, BOOL atomic) {
     if (!self) {
         return;
@@ -1394,8 +1400,8 @@ static void set_property_copy(id self, id newValue, ptrdiff_t offset, BOOL atomi
         if (copy_imp) {
             value = copy_imp(newValue, &copy_sel);
         } else {
-            // Blocks have no registered "copy" method; objc_retain copies stack blocks to the heap and returns the copy.
-            value = objc_retain(value);
+            /* blocks have no registered "copy" method */
+            value = retain_for_property(value);
         }
     }
     set_property_value((id *)((char *)self + offset), value, atomic);
@@ -1414,15 +1420,14 @@ void objc_setProperty_nonatomic_copy(id self, SEL _cmd, id newValue, ptrdiff_t o
 void objc_setProperty_atomic(id self, SEL _cmd, id newValue, ptrdiff_t offset) {
     (void)_cmd;
     if (self) {
-        /* objc_retain of a stack block gives the heap copy, which is what is stored */
-        set_property_value((id *)((char *)self + offset), objc_retain(newValue), YES);
+        set_property_value((id *)((char *)self + offset), retain_for_property(newValue), YES);
     }
 }
 
 void objc_setProperty_nonatomic(id self, SEL _cmd, id newValue, ptrdiff_t offset) {
     (void)_cmd;
     if (self) {
-        objc_storeStrong((id *)((char *)self + offset), newValue);
+        set_property_value((id *)((char *)self + offset), retain_for_property(newValue), NO);
     }
 }
 

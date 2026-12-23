@@ -253,14 +253,12 @@ static void test_cg_gradient_inner_stops_without_options(void) {
 
 #define HALF_RED 0x80800000u
 
-/* A 40x40 image of what `draw` paints; it is given the context. The block is copied here: in an optimized Windows build
-   a block made in a loop and only passed on to the handler keeps the numbers which it captured the first time. */
+/* A 40x40 image of what `draw` paints; it is given the context */
 static NSImage *drawn_image(void (^draw)(CGContextRef c, NSRect all)) {
-    void (^kept)(CGContextRef c, NSRect all) = [draw copy];
     return [NSImage imageWithSize:NSMakeSize(40, 40)
                           flipped:NO
                    drawingHandler:^BOOL(NSRect bounds) {
-        kept([NSGraphicsContext currentContext].CGContext, bounds);
+        draw([NSGraphicsContext currentContext].CGContext, bounds);
         return YES;
     }];
 }
