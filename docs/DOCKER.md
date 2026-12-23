@@ -18,6 +18,8 @@ Use `docker/dev.sh` to keep a single `apekitten-dev` container running in the ba
 ./docker/dev.sh down                # stop and remove container
 ```
 
+The container is started with `docker run --init`: an init process is its PID 1 and reaps finished processes, which `sleep` would leave as `<defunct>` (Xvfb, dbus, programs started in the background). A container made before that, or by hand without `--init`, gets it when it is made again (`./docker/dev.sh rebuild`).
+
 ## Regression Test Suite
 
 Run all unit tests (`tests/`) and the `hello-alert` smoke test inside the persistent `aarch64` container (auto-starts it if not running):

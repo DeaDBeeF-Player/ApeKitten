@@ -26,7 +26,8 @@ ensure_running() {
     elif [ "$state" = "false" ]; then
         docker start "$CONTAINER_NAME" >/dev/null
     else
-        docker run -d \
+        # --init: an init process as PID 1, which reaps finished processes (sleep does not, they stay as <defunct>)
+        docker run -d --init \
             --name "$CONTAINER_NAME" \
             --platform "$PLATFORM" \
             -v "$REPO_ROOT:/work" \
