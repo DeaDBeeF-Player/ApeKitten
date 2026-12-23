@@ -201,7 +201,6 @@ static void test_the_square_has_the_keyboard_when_the_panel_opens(void) {
                                                        defer:NO];
     NSColorWell *well = [[NSColorWell alloc] initWithFrame:NSMakeRect(20, 20, 44, 24)];
     [window.contentView addSubview:well];
-    BOOL isNew = ![NSColorPanel sharedColorPanelExists]; /* (another suite of the same process may have shown it) */
     [window center];
     [window makeKeyAndOrderFront:nil];
     pump(100);
@@ -209,11 +208,6 @@ static void test_the_square_has_the_keyboard_when_the_panel_opens(void) {
         [well activate:YES];
         pump(300);
         NSColorPanel *panel = [NSColorPanel sharedColorPanel];
-        if (isNew) {
-            /* it opens over the window of the well, not at the origin it was made with (the corner of the screen) */
-            ASSERT_DOUBLE_EQ(NSMidX(panel.frame), NSMidX(window.frame), 12.0);
-            ASSERT_DOUBLE_EQ(NSMidY(panel.frame), NSMidY(window.frame), 40.0);
-        }
         ASSERT_TRUE(panel.firstResponder == [panel _crPicker].square);
 #ifndef _WIN32
         ASSERT_TRUE(gtk_window_get_focus(GTK_WINDOW([panel _gtkWindowWidget])) == [[panel _crPicker].square _gtkWidget]);
@@ -565,6 +559,120 @@ static void test_wells_share_the_panel(void) {
     click(picker, picker.square, 0, 0);
     ASSERT_COLOR(second.color, 0, 255, 0, 1);
     close_panel();
+    [window close];
+    pump(20);
+}
+
+/* --- Where the panel opens --- */
+
+static void test_the_place_beside_a_rectangle(void) {
+    NSRect area = NSMakeRect(0, 40, 1000, 760);
+    NSSize size = NSMakeSize(300, 400);
+#define ASSERT_PLACE(X, Y, W, H, LEFT, TOP) do { \
+        NSPoint p_ = _CRColorPanelPlace(NSMakeRect(X, Y, W, H), size, area); \
+        ASSERT_DOUBLE_EQ(p_.x, LEFT, 0); \
+        ASSERT_DOUBLE_EQ(p_.y, TOP, 0); \
+    } while (0)
+    ASSERT_PLACE(300, 500, 100, 100, 412, 600); /* on the right, the tops in line */
+    ASSERT_PLACE(700, 500, 100, 100, 388, 600); /* no room: on the left */
+    ASSERT_PLACE(300, 60, 100, 100, 412, 440);  /* not below the bottom of the area */
+    ASSERT_PLACE(300, 750, 100, 100, 412, 800); /* nor above its top */
+    ASSERT_PLACE(200, 600, 600, 100, 200, 588); /* wide: below */
+    ASSERT_PLACE(200, 100, 600, 100, 200, 612); /* wide and low: above */
+    ASSERT_PLACE(100, 50, 850, 700, 100, 800);  /* no room anywhere: at least on the screen */
+#undef ASSERT_PLACE
+}
+
+/* The whole panel on the screen, with its title bar and borders */
+static NSRect panel_on_screen(void) {
+    NSWindow *panel = [NSColorPanel sharedColorPanel];
+    NSRect frame = panel.frame;
+    NSPoint offset = [panel _placementOffset];
+    return NSMakeRect(frame.origin.x + offset.x, frame.origin.y, frame.size.width - 2 * offset.x, frame.size.height + offset.y);
+}
+
+static void print_place(const char *what, NSRect r, NSRect panel) {
+    fprintf(stderr, "  place: %s %g...%g, %g...%g, panel %g...%g, %g...%g\n", what, NSMinX(r), NSMaxX(r), NSMinY(r), NSMaxY(r),
+            NSMinX(panel), NSMaxX(panel), NSMinY(panel), NSMaxY(panel));
+}
+
+static void test_the_panel_opens_beside_the_well(void) {
+    close_panel();
+    render_prepare_colours();
+    NSColorPanel *panel = [NSColorPanel sharedColorPanel];
+    ASSERT_TRUE(![panel _placeWasChosen]); /* (no other test may have placed it before) */
+    NSRect area = [NSScreen mainScreen].visibleFrame;
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(NSMinX(area) + 100, NSMidY(area), 200, 100)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    NSColorWell *well = [[NSColorWell alloc] initWithFrame:NSMakeRect(20, 60, 44, 24)];
+    NSColorWell *other = [[NSColorWell alloc] initWithFrame:NSMakeRect(20, 20, 44, 24)];
+    [window.contentView addSubview:well];
+    [window.contentView addSubview:other];
+    [window makeKeyAndOrderFront:nil];
+    pump(200);
+    for (int right = 0; right < 2; right++) {
+        if (right) [window setFrameOrigin:NSMakePoint(NSMaxX(area) - 210, NSMidY(area))];
+        pump(200);
+        [well activate:YES];
+        pump(400);
+        NSRect at = [window convertRectToScreen:[well convertRect:well.bounds toView:nil]], whole = panel_on_screen();
+        print_place("well", at, whole);
+        if (right) ASSERT_TRUE(NSMaxX(whole) <= NSMinX(at) && NSMaxX(whole) > NSMinX(at) - 40);
+        else ASSERT_TRUE(NSMinX(whole) >= NSMaxX(at) && NSMinX(whole) < NSMaxX(at) + 40);
+        ASSERT_TRUE(NSContainsRect(area, whole));
+        [panel close];
+        pump(50);
+    }
+
+    /* in a popover: beside all of it */
+    NSPopover *popover = [NSPopover new];
+    popover.contentViewController = [NSViewController new];
+    popover.contentViewController.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 120, 60)];
+    popover.contentSize = NSMakeSize(120, 60);
+    NSColorWell *inside = [[NSColorWell alloc] initWithFrame:NSMakeRect(10, 10, 44, 24)];
+    [popover.contentViewController.view addSubview:inside];
+    [window setFrameOrigin:NSMakePoint(NSMinX(area) + 100, NSMidY(area))];
+    pump(200);
+    [popover showRelativeToRect:NSMakeRect(80, 40, 40, 20) ofView:window.contentView preferredEdge:NSRectEdgeMaxY];
+    pump(500);
+    NSRect bubble;
+    ASSERT_TRUE(_crb_view_popover_frame([inside _peer], &bubble));
+    ASSERT_TRUE(bubble.size.width >= 120 && bubble.size.height >= 60);
+    [inside activate:YES];
+    pump(400);
+    NSRect whole = panel_on_screen();
+    print_place("popover", bubble, whole);
+    ASSERT_TRUE(NSMinX(whole) >= NSMaxX(bubble) && NSMinX(whole) < NSMaxX(bubble) + 40);
+    ASSERT_TRUE(NSContainsRect(area, whole));
+    [popover close];
+    [panel close];
+    pump(50);
+
+    /* the user moves it (nothing the program knows of): it stays there, for another well and when it is opened again */
+    [well activate:YES];
+    pump(500);
+    NSRect first = panel_on_screen();
+    NSPoint to = NSMakePoint(NSMaxX(area) - 400, NSMaxY(area) - 30);
+    ASSERT_TRUE(fabs(first.origin.x - to.x) > 50);
+    _crb_window_move_to([panel _windowPeer], to, (int)first.size.width, (int)first.size.height);
+    pump(300);
+    NSPoint moved = panel_on_screen().origin;
+    ASSERT_DOUBLE_EQ(moved.x, to.x, 2);
+    [other activate:YES];
+    pump(100);
+    ASSERT_DOUBLE_EQ(panel_on_screen().origin.x, moved.x, 1);
+    ASSERT_DOUBLE_EQ(panel_on_screen().origin.y, moved.y, 1);
+    for (int time = 0; time < 2; time++) {
+        [panel close];
+        pump(100);
+        [well activate:YES];
+        pump(500);
+        ASSERT_DOUBLE_EQ(panel_on_screen().origin.x, moved.x, 1);
+        ASSERT_DOUBLE_EQ(panel_on_screen().origin.y, moved.y, 1);
+    }
+    [panel close];
     [window close];
     pump(20);
 }
@@ -1360,6 +1468,8 @@ void run_color_panel_tests(void) {
     RUN_TEST(test_tab_goes_through_all_parts);
     RUN_TEST(test_escape_closes_the_panel_and_keeps_the_color);
     RUN_TEST(test_wells_share_the_panel);
+    RUN_TEST(test_the_place_beside_a_rectangle);
+    RUN_TEST(test_the_panel_opens_beside_the_well);
     RUN_TEST(test_a_disabled_well_is_dimmed);
     RUN_TEST(test_the_panel_outlives_the_window_of_the_well);
     RUN_TEST(test_the_square_shows_the_hue_and_the_marker);

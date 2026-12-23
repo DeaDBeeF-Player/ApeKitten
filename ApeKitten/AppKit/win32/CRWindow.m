@@ -880,6 +880,20 @@ BOOL _crb_window_screen_origin(CRWindowPeer peer, CRViewPeer content, NSPoint *o
     return YES;
 }
 
+/* A popover is a window of its own, which the views in it have as theirs */
+BOOL _crb_view_popover_frame(CRViewPeer view, NSRect *frame) {
+    _CRWin32Window *w = _cr_win32_view_window(_cr_win32_view(view));
+    RECT r;
+    if (!w || !w->hwnd || !w->nsWindow || ![(__bridge NSWindow *)w->nsWindow _crAttachedParent] ||
+        !IsWindowVisible(w->hwnd) || !GetWindowRect(w->hwnd, &r)) {
+        return NO;
+    }
+    double scale = _cr_win32_window_scale(w);
+    *frame = NSMakeRect(r.left / scale, (_cr_primary_height() - r.bottom) / scale, (r.right - r.left) / scale,
+                        (r.bottom - r.top) / scale);
+    return YES;
+}
+
 void _crb_window_center(CRWindowPeer peer, int width, int height) {
     (void)width;
     (void)height; /* the window has its size already */

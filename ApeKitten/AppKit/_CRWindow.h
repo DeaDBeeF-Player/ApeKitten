@@ -113,6 +113,13 @@ extern void _CRWindowGrabFocus(NSWindow *window, CRViewPeer peer);
 - (BOOL)_getPointerLocation:(NSPoint *)point;
 /* The cursor of the topmost cursor rect of the views at a window point (the content view's origin, Y up), or nil */
 - (NSCursor *)_cursorRectCursorAtPoint:(NSPoint)point;
+/* Called before the window is shown each time: gives it its first place, later it does nothing */
+- (void)_placeBeforeFirstShow;
+/* The program or a saved frame gave the window its place (what the user does later is not known here) */
+- (BOOL)_placeWasChosen;
+/* What lies between the top left of the frame and that of the whole window, with its title bar and borders; zero where
+   the platform does not tell, or not before the window is shown */
+- (NSPoint)_placementOffset;
 /* Saves the frame under the -frameAutosaveName, if there is one and the window is shown */
 - (void)_saveAutosavedFrame;
 @end

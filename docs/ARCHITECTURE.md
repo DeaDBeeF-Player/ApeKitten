@@ -202,7 +202,7 @@ Other differences:
 - Views clip to their bounds on GTK3 (no overflow drawing).
 - Menu bars and context menus use `GtkMenuBar`/`GtkMenu` on GTK3 (no popover arrow), `GtkPopoverMenuBar`/`GtkPopoverMenu` on GTK4; `NSPopover` is a `GtkPopover` on both.
 - File dialogs are `GtkFileChooserNative` on GTK3, `GtkFileDialog` on GTK4.
-- A color well in a popover opens the colour panel, a window of its own. On GTK4 the popover, which holds the input grab, is out of the way until the panel is closed; on GTK3 it stays.
+- A color well in a popover opens the colour panel, a window of its own. On GTK4 the popover, which holds the input grab, is out of the way until the panel is closed; on GTK3 it stays. The panel opens beside the popover, or beside the well (on X11; on Wayland the compositor chooses the place), and once the user has moved it, where it was left.
 - The eyedropper of the colour panel is the same on both: on X11 a window over all screens with a copy of them, on a connection to the X server of its own; on Wayland (also under XWayland) the desktop portal's `PickColor`, with the desktop's own magnifier. Where the portal cannot pick colours the button is not there.
 - A GTK3 event controller made with `gtk_*_controller_new (widget)` is owned by the caller: `_cr_gtk.h` keeps them in an array on the widget.
 - The style sheet has GTK3 node names and properties under `#if CR_GTK == 3`.

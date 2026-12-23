@@ -12,6 +12,9 @@
 
 @class _CRColorPickerView;
 
+/* The top left (Y up) of a window of this size which is to be beside a rectangle and in the area of a screen */
+extern NSPoint _CRColorPanelPlace(NSRect beside, NSSize size, NSRect area);
+
 @interface NSColorPanel (CRInternal)
 /* The view with everything in it, made when it is first asked for */
 - (_CRColorPickerView *)_crPicker;

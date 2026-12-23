@@ -122,6 +122,10 @@ extern BOOL _crb_window_top_left(CRWindowPeer _Nonnull peer, int width, int heig
    platform does not let a program place its windows. */
 extern void _crb_window_move_to(CRWindowPeer _Nonnull peer, NSPoint topLeft, int width, int height);
 
+/* The popover which the view is in, all of it, as it is on the screen; NO if it is in none, the popover is not shown or
+   the platform does not tell */
+extern BOOL _crb_view_popover_frame(CRViewPeer _Nonnull view, NSRect *_Nonnull frame);
+
 /* --- Keyboard focus (of a view: _crb_view_grab_focus) --- */
 
 /* No widget of the window has the focus afterwards */

@@ -14,6 +14,7 @@
 #import "_CRColorPanel.h"
 #import "_CRWindow.h"
 #import "backend/_crb_panel.h"
+#include <math.h>
 
 #pragma clang diagnostic ignored "-Wobjc-designated-initializers"
 
@@ -26,6 +27,12 @@
     __weak NSColorWell *_well;
     BOOL _tellingWell;
     BOOL _eyedropping;
+    __weak NSWindow *_opensOver; /* only while it is opened */
+    NSPoint _place; /* where it is opened now, if _placeSize is not zero */
+    NSSize _placeSize;
+    NSTimer *_placeTimer;
+    BOOL _placeKnown, _movedByUser;
+    NSPoint _openedAt, _topLeft; /* the top left of the whole window: when it was opened, and where the user left it */
 }
 
 static NSColorPanel *g_panel;
@@ -40,7 +47,7 @@ static NSColorPanel *g_panel;
                                                       defer:NO];
         g_panel.title = @"Color";
         g_panel.worksWhenModal = YES;
-        g_panel.crCentersWhenFirstShown = YES; /* over the window it is opened from: it is made without a place */
+        g_panel.crCentersWhenFirstShown = YES; /* without a color well (else see -_placeBeforeFirstShow) */
         g_panel->_continuous = YES;
         g_panel->_showsAlpha = YES;
         g_panel->_color = [NSColor whiteColor];
@@ -94,11 +101,108 @@ static NSColorPanel *g_panel;
             _crb_window_set_owner([self _windowPeer], [owner _windowPeer]);
         }
         [picker resetFocus]; /* before it is shown: else GTK 4 gives the focus to the first field, which selects its text */
+        _opensOver = owner;
+        _placeSize = NSZeroSize;
         [super makeKeyAndOrderFront:nil];
+        _opensOver = nil;
+        if (_placeSize.width > 0) [self openAt:_place size:_placeSize];
+        [self noteOpened];
         [picker resetFocus];
         return;
     }
     [super makeKeyAndOrderFront:nil];
+}
+
+/* --- Where it opens ---
+   Beside the popover with the well, or beside the well, so that it covers neither. A place which the program gave it, or
+   to which the user has moved it since the program was started, stays, as in AppKit, which always opens it where it was.
+   Where the system does not let a program place its windows (Wayland) nothing of this has an effect. */
+
+- (void)_placeBeforeFirstShow {
+    [super _placeBeforeFirstShow];
+    NSColorWell *well = _well;
+    NSWindow *over = _opensOver;
+    CRWindowPeer peer = [self _windowPeer];
+    if (!over || !peer || [self _placeWasChosen] || self.frameAutosaveName.length > 0) return;
+    NSSize size = [_CRColorPickerView sizeWithAlpha:_showsAlpha];
+    NSRect frames[16], visible[16];
+    CGFloat scales[16];
+    int count = _crb_screens(frames, visible, scales, 16);
+    if (count <= 0) return;
+    if (_movedByUser) {
+        for (int i = 0; i < count; i++) {
+            if (!NSPointInRect(NSMakePoint(_topLeft.x + size.width / 2, _topLeft.y - 10), visible[i])) continue;
+            [self openAt:_topLeft size:size];
+            return;
+        }
+    }
+    if (!well || over == self || ![over _windowPeer]) return;
+    NSRect beside;
+    if (![well _peer] || !_crb_view_popover_frame([well _peer], &beside)) {
+        beside = [well.window convertRectToScreen:[well convertRect:well.bounds toView:nil]];
+    }
+    /* first to the monitor of the other window: its scale can be another one */
+    _crb_window_center_over(peer, [over _windowPeer], (int)size.width, (int)size.height);
+    NSPoint offset = [self _placementOffset];
+    size.width -= 2 * offset.x;
+    size.height += (offset.y > 0 ? offset.y : 40) - offset.x; /* (X11 does not tell the title bar before) */
+    int screen = 0;
+    for (int i = 0; i < count; i++) {
+        if (NSPointInRect(NSMakePoint(NSMidX(beside), NSMidY(beside)), frames[i])) screen = i;
+    }
+    [self openAt:_CRColorPanelPlace(beside, size, visible[screen]) size:size];
+}
+
+/* Now, and again when it is shown: a window manager may put a small window which belongs to another one where it likes */
+- (void)openAt:(NSPoint)topLeft size:(NSSize)size {
+    _place = topLeft;
+    _placeSize = size;
+    _crb_window_move_to([self _windowPeer], topLeft, (int)size.width, (int)size.height);
+}
+
+/* On the right if there is room for it, else on the left, below or above */
+NSPoint _CRColorPanelPlace(NSRect beside, NSSize size, NSRect area) {
+    const CGFloat gap = 12;
+    NSPoint p = NSMakePoint(NSMaxX(beside) + gap, NSMaxY(beside));
+    if (p.x + size.width > NSMaxX(area)) p.x = NSMinX(beside) - gap - size.width;
+    if (p.x < NSMinX(area)) {
+        p = NSMakePoint(NSMinX(beside), NSMinY(beside) - gap);
+        if (p.y - size.height < NSMinY(area)) p.y = NSMaxY(beside) + gap + size.height;
+    }
+    p.x = fmax(fmin(p.x, NSMaxX(area) - size.width), NSMinX(area));
+    p.y = fmin(fmax(p.y, NSMinY(area) + size.height), NSMaxY(area));
+    return p;
+}
+
+- (BOOL)getTopLeft:(NSPoint *)topLeft {
+    NSSize size = [_CRColorPickerView sizeWithAlpha:_showsAlpha];
+    return [self _windowPeer] && _crb_window_top_left([self _windowPeer], (int)size.width, (int)size.height, topLeft);
+}
+
+/* Where the window came to be, a moment later: a window manager has a say in it. From there the user moves it. */
+- (void)noteOpened {
+    _placeKnown = NO;
+    [_placeTimer invalidate];
+    __weak NSColorPanel *weakSelf = self;
+    _placeTimer = [NSTimer timerWithTimeInterval:0.3 repeats:NO block:^(NSTimer *timer) {
+        (void)timer;
+        NSColorPanel *panel = weakSelf;
+        if (panel) panel->_placeKnown = panel.visible && [panel getTopLeft:&panel->_openedAt];
+    }];
+    [[NSRunLoop currentRunLoop] addTimer:_placeTimer forMode:NSRunLoopCommonModes];
+}
+
+/* Before it is hidden */
+- (void)noteMoved {
+    [_placeTimer invalidate];
+    _placeTimer = nil;
+    NSPoint now;
+    if (_placeKnown && self.visible && [self getTopLeft:&now] &&
+        (fabs(now.x - _openedAt.x) > 1 || fabs(now.y - _openedAt.y) > 1)) {
+        _movedByUser = YES;
+        _topLeft = now;
+    }
+    _placeKnown = NO;
 }
 
 - (void)orderFront:(id)sender {
@@ -118,6 +222,7 @@ static NSColorPanel *g_panel;
 
 - (void)hidden {
     if (_eyedropping) _crb_eyedropper_cancel();
+    [self noteMoved];
     _well = nil;
 }
 

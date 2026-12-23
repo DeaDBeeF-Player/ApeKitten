@@ -109,7 +109,6 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
 - (CGFloat)_chromeHeight;
 - (void)_applyWantedContentSize;
 - (void)_updateViewsShown;
-- (void)_placeBeforeFirstShow;
 - (void)_updateOcclusionState;
 - (void)_setOrderedIn:(BOOL)orderedIn;
 @end
@@ -571,6 +570,8 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
 - (BOOL)_hasPlace {
     return _placementDone || _positionChosen;
 }
+
+- (BOOL)_placeWasChosen { return _positionChosen; }
 
 /* The platform places the top left of the window with its title bar and borders (_crb_window_move_to), and tells where
    that is: what lies between it and the top left of the frame, measured on the window as it is now (before a change of

@@ -190,6 +190,33 @@ static void _cr_x11_move(GtkWidget *window, int left, int top) {
     x.move(x.display, x.xid, (int)((left - tx) * scale), (int)((top - ty) * scale));
     x.flush(x.display);
 }
+
+/* How far the window is inside the title bar and borders which a window manager has put around it, in points: a move
+   places those. (0 with the title bar GTK draws itself.) */
+static void _cr_x11_frame_extents(GtkWidget *window, double *left, double *top) {
+    *left = *top = 0;
+    _CRX11Window x;
+    if (!_cr_x11_window(window, &x) || !x.xid) return;
+    unsigned long (*atom)(void *, const char *, int);
+    int (*property)(void *, unsigned long, unsigned long, long, long, int, unsigned long, unsigned long *, int *,
+                    unsigned long *, unsigned long *, unsigned char **);
+    int (*release)(void *);
+    *(void **)&atom = dlsym(RTLD_DEFAULT, "XInternAtom");
+    *(void **)&property = dlsym(RTLD_DEFAULT, "XGetWindowProperty");
+    *(void **)&release = dlsym(RTLD_DEFAULT, "XFree");
+    if (!atom || !property || !release) return;
+    unsigned long type = 0, count = 0, rest = 0;
+    int format = 0;
+    unsigned char *data = NULL;
+    if (property(x.display, x.xid, atom(x.display, "_NET_FRAME_EXTENTS", 0), 0, 4, 0, 0, &type, &format, &count, &rest,
+                 &data) == 0 && data && format == 32 && count == 4) {
+        const long *extents = (const long *)(const void *)data; /* left, right, top, bottom */
+        int scale = gtk_widget_get_scale_factor(window);
+        *left = (double)extents[0] / scale;
+        *top = (double)extents[2] / scale;
+    }
+    if (data) release(data);
+}
 #endif
 
 /* The top left of the window's surface on the screen and, in it, the origin of window coordinates; Y down */
@@ -234,6 +261,19 @@ BOOL _crb_window_screen_origin(CRWindowPeer peer, CRViewPeer content, NSPoint *o
         return NO;
     }
     *origin = NSMakePoint(x, primary.y + primary.height - y);
+    return YES;
+}
+
+/* A popover has a window (GTK 3) or a surface (GTK 4) of its own, as a window has */
+BOOL _crb_view_popover_frame(CRViewPeer view, NSRect *frame) {
+    GtkWidget *popover = gtk_widget_get_ancestor((GtkWidget *)view, GTK_TYPE_POPOVER);
+    GdkRectangle primary;
+    double x, y;
+    if (!popover || !gtk_widget_get_mapped(popover) || !_cr_gtk_monitor_geometry(0, &primary, NULL) ||
+        !_cr_window_position(popover, NULL, &x, &y)) {
+        return NO;
+    }
+    *frame = NSMakeRect(x, primary.y + primary.height - y, _cr_gtk_width(popover), _cr_gtk_height(popover));
     return YES;
 }
 
@@ -370,10 +410,11 @@ static BOOL _cr_window_top_left_down(_CRGtkWindow *s, int width, int height, dou
     *y = iy;
     return YES;
 #else
-    double bx, by;
+    double bx, by, left, top;
     if (!_cr_window_position(window, NULL, &bx, &by)) return NO;
-    *x = bx;
-    *y = by - _cr_gtk_height(window);
+    _cr_x11_frame_extents(window, &left, &top);
+    *x = bx - left;
+    *y = by - _cr_gtk_height(window) - top;
     return YES;
 #endif
 }
