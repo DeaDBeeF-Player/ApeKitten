@@ -92,6 +92,8 @@ typedef NS_OPTIONS(NSUInteger, NSStringCompareOptions) {
 - (NSComparisonResult)localizedStandardCompare:(NSString *)string;
 - (BOOL)hasPrefix:(NSString *)str;
 - (BOOL)hasSuffix:(NSString *)str;
+/* As -rangeOfString: finds it: NO for an empty string */
+- (BOOL)containsString:(NSString *)str;
 - (NSRange)rangeOfString:(NSString *)searchString;
 - (NSRange)rangeOfString:(NSString *)searchString options:(NSStringCompareOptions)mask;
 - (NSString *)substringFromIndex:(NSUInteger)from;

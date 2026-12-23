@@ -320,6 +320,14 @@ static BOOL not_found(NSRange r) {
     return r.location == NSNotFound;
 }
 
+static void test_stringunicode_contains_string(void) {
+    ASSERT_TRUE([@"Hello World" containsString:@"o W"]);
+    ASSERT_TRUE(![@"Hello World" containsString:@"world"]);
+    ASSERT_TRUE(![@"Hello" containsString:@"Hello World"]);
+    ASSERT_TRUE(![@"Hello" containsString:@""] && ![@"" containsString:@""]);
+    ASSERT_TRUE([@"caf\u00e9" containsString:@"e\u0301"]);
+}
+
 static void test_stringunicode_range_of_string_options(void) {
     NSString *hello = @"Hello World";
     ASSERT_TRUE(not_found([hello rangeOfString:@"world"]));
@@ -405,6 +413,7 @@ void run_stringunicode_tests(void) {
     RUN_TEST(test_stringunicode_compare_orders_and_options);
     RUN_TEST(test_stringunicode_localized_compares);
     RUN_TEST(test_stringunicode_sorting_of_file_and_item_names);
+    RUN_TEST(test_stringunicode_contains_string);
     RUN_TEST(test_stringunicode_range_of_string_options);
     RUN_TEST(test_stringunicode_long_strings_and_sorting_speed);
 }

@@ -985,6 +985,10 @@ static NSComparisonResult _cr_compare_options(NSString *a, NSString *b, unsigned
     return [self rangeOfString:searchString options:0];
 }
 
+- (BOOL)containsString:(NSString *)str {
+    return [self rangeOfString:str].location != (NSUInteger)NSNotFound;
+}
+
 /* Searches with the Unicode rules of cr_utf8_search (case insensitive, canonical equivalence, ...) */
 - (NSRange)rangeOfString:(NSString *)searchString options:(NSStringCompareOptions)mask {
     unsigned options = (unsigned)(mask & (NSCaseInsensitiveSearch | NSLiteralSearch | NSBackwardsSearch | NSAnchoredSearch | NSDiacriticInsensitiveSearch));
