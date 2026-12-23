@@ -94,6 +94,26 @@ static void _cr_main_menu_changed(NSMenu *menu) {
     return self;
 }
 
+/* As in AppKit: an item of no menu, with a copy of the submenu */
+- (id)copy {
+    NSMenuItem *copy = [[[self class] alloc] init];
+    copy->_separatorItem = _separatorItem;
+    copy->_title = _title;
+    copy->_toolTip = _toolTip;
+    copy->_target = _target;
+    copy->_action = _action;
+    copy->_keyEquivalent = _keyEquivalent;
+    copy->_keyEquivalentModifierMask = _keyEquivalentModifierMask;
+    copy->_tag = _tag;
+    copy->_state = _state;
+    copy->_enabled = _enabled;
+    copy->_hidden = _hidden;
+    copy->_image = [_image copy];
+    copy->_submenu = [_submenu copy];
+    copy->_representedObject = _representedObject;
+    return copy;
+}
+
 - (BOOL)isSeparatorItem { return _separatorItem; }
 
 - (void)setKeyEquivalent:(NSString *)keyEquivalent {
@@ -243,6 +263,16 @@ static BOOL _cr_context_menu_location(NSEvent *event, NSView *view, NSPoint *at)
         _items = [NSMutableArray array];
     }
     return self;
+}
+
+/* As in AppKit: with copies of the items and of their submenus; the delegate is the same, the font is not copied */
+- (id)copy {
+    NSMenu *copy = [[[self class] alloc] initWithTitle:_title];
+    copy->_toolTip = _toolTip;
+    copy->_delegate = _delegate;
+    copy->_autoenablesItems = _autoenablesItems;
+    for (NSMenuItem *item in _items) [copy addItem:[item copy]];
+    return copy;
 }
 
 - (NSArray<NSMenuItem *> *)itemArray {

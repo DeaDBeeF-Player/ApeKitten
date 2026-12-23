@@ -50,6 +50,24 @@ NSToolbarItemIdentifier const NSToolbarToggleSidebarItemIdentifier = @"NSToolbar
     return self;
 }
 
+/* As in AppKit: an item of no toolbar, enabled. AppKit gives it a copy of the view, made by archiving; views have no
+   archives here, and one view cannot be in two items: the copy of an item with a view has none. */
+- (id)copy {
+    NSToolbarItem *copy = [[[self class] alloc] initWithItemIdentifier:_itemIdentifier];
+    copy->_label = _label;
+    copy->_paletteLabel = _paletteLabel;
+    copy->_toolTip = _toolTip;
+    copy->_image = _image;
+    copy->_target = _target;
+    copy->_action = _action;
+    copy->_minSize = _minSize;
+    copy->_maxSize = _maxSize;
+    copy->_visibilityPriority = _visibilityPriority;
+    copy->_bordered = _bordered;
+    copy->_autovalidates = _autovalidates;
+    return copy;
+}
+
 - (void)setEnabled:(BOOL)enabled {
     _enabled = enabled;
     NSControl *control = _builtButton;

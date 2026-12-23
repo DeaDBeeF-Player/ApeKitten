@@ -51,6 +51,19 @@ static CGFloat g_defaultLineWidth = 1.0;
     free(_ops);
 }
 
+/* A path of its own: more points and another line width of one leave the other alone */
+- (id)copy {
+    NSBezierPath *copy = [[[self class] alloc] init];
+    copy->_lineWidth = _lineWidth;
+    if (_count > 0) {
+        copy->_ops = (_CRPathOp *)malloc(_count * sizeof(_CRPathOp));
+        if (!copy->_ops) return copy;
+        memcpy(copy->_ops, _ops, _count * sizeof(_CRPathOp));
+        copy->_count = copy->_capacity = _count;
+    }
+    return copy;
+}
+
 + (NSBezierPath *)bezierPath {
     return [[self alloc] init];
 }

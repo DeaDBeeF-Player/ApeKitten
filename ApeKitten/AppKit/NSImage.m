@@ -249,6 +249,25 @@ static double _cr_default_image_scale(void) {
     }
 }
 
+/* An image of its own with the same picture: drawing into one, its size and its template flag leave the other alone.
+   The parsed PDF is shared, a handler too (with bitmaps of its own in the cache). */
+- (id)copy {
+    NSImage *copy = [[[self class] alloc] init];
+    copy->_size = _size;
+    copy->_template = _template;
+    if (_pdf) copy->_pdf = _CRPDFBoxRetainAgain(_pdf);
+    if (_handler) {
+        copy->_handler = _handler;
+        copy->_handlerFlipped = _handlerFlipped;
+        copy->_handlerIdent = _CRImageCacheNewIdent();
+    }
+    if (_surface) {
+        copy->_surface = _CRImageCreateCopy(_surface);
+        if (_template) _cr_register_tinted(copy);
+    }
+    return copy;
+}
+
 /* The bitmap of a PDF image at a pixel size (<= 0: twice the size in points), tinted for a template image; with a
    reference of its own. The bitmap of an image drawn by a handler: the handler draws again at that pixel size (<= 0:
    the size in points times the scale of the screen). Any other image: its surface, whatever the size. */

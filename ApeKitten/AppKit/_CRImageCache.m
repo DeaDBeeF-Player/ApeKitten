@@ -64,6 +64,20 @@ CGImageRef _CRImageCreateBlank(int width, int height) {
     return image;
 }
 
+CGImageRef _CRImageCreateCopy(CGImageRef image) {
+    unsigned char *from = NULL, *to = NULL;
+    size_t fromStride = 0, toStride = 0;
+    if (!image || !_crb_image_lock_pixels(image, &from, &fromStride)) return NULL;
+    size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
+    CGImageRef copy = _CRImageCreateBlank((int)width, (int)height);
+    if (copy && _crb_image_lock_pixels(copy, &to, &toStride)) {
+        for (size_t y = 0; y < height; y++) memcpy(to + y * toStride, from + y * fromStride, width * 4);
+        _crb_image_unlock_pixels(copy, YES);
+    }
+    _crb_image_unlock_pixels(image, NO);
+    return copy;
+}
+
 static uint64_t _cr_hash_bytes(const unsigned char *bytes, size_t length) {
     uint64_t h = 1469598103934665603ull;
     for (size_t i = 0; i < length; i++) {
@@ -101,6 +115,14 @@ static CRPDFBox *_cr_box_retain_locked(const unsigned char *bytes, size_t length
 CRPDFBox *_CRPDFBoxRetain(const unsigned char *bytes, size_t length) {
     pthread_mutex_lock(&g_cacheLock);
     CRPDFBox *box = _cr_box_retain_locked(bytes, length);
+    pthread_mutex_unlock(&g_cacheLock);
+    return box;
+}
+
+CRPDFBox *_CRPDFBoxRetainAgain(CRPDFBox *box) {
+    if (!box) return NULL;
+    pthread_mutex_lock(&g_cacheLock);
+    box->refs++;
     pthread_mutex_unlock(&g_cacheLock);
     return box;
 }

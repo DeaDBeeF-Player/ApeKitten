@@ -5,10 +5,12 @@
 
 #import <AppKit/AppKit.h>
 #import <stdlib.h>
+#import <string.h>
 
 @implementation NSBitmapImageRep {
     NSInteger _w;
     NSInteger _h;
+    size_t _length;
     unsigned char *_data;
 }
 
@@ -28,9 +30,23 @@
         _w = width > 0 ? width : 1;
         _h = height > 0 ? height : 1;
         NSInteger stride = rBytes > 0 ? rBytes : (_w * (spp > 0 ? spp : 4));
-        _data = (unsigned char *)calloc((size_t)(stride * _h), 1);
+        _length = (size_t)(stride * _h);
+        _data = (unsigned char *)calloc(_length, 1);
     }
     return self;
+}
+
+/* With pixels of its own */
+- (id)copy {
+    NSBitmapImageRep *copy = [[[self class] alloc] init];
+    copy->_w = _w;
+    copy->_h = _h;
+    copy->_data = _data ? (unsigned char *)malloc(_length) : NULL;
+    if (copy->_data) {
+        memcpy(copy->_data, _data, _length);
+        copy->_length = _length;
+    }
+    return copy;
 }
 
 - (void)dealloc {

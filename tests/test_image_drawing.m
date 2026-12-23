@@ -885,7 +885,70 @@ static void test_drawing_into_images_on_several_threads(void) {
     ASSERT_EQ(bad, 0);
 }
 
+/* What is drawn into the copy of an image, or added to the copy of a path, is not in the original */
+static void test_copies_of_images_and_paths(void) {
+    NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(8, 8)];
+    [image lockFocus];
+    [NSColor.redColor setFill];
+    [NSBezierPath fillRect:NSMakeRect(0, 0, 8, 8)];
+    [image unlockFocus];
+    NSImage *copy = [image copy];
+    ASSERT_TRUE(copy != image);
+    ASSERT_TRUE(copy.size.width == 8 && copy.size.height == 8);
+    ASSERT_EQ(image_pixel_width(copy), image_pixel_width(image));
+    ASSERT_EQ(count_other_pixels(copy, RED), 0);
+    [copy lockFocus];
+    [NSColor.blueColor setFill];
+    [NSBezierPath fillRect:NSMakeRect(0, 0, 8, 8)];
+    [copy unlockFocus];
+    copy.template = YES;
+    copy.size = NSMakeSize(4, 4);
+    ASSERT_EQ(count_other_pixels(image, RED), 0);
+    ASSERT_TRUE(!image.isTemplate && image.size.width == 8);
+
+    NSImage *drawn = [NSImage imageWithSize:NSMakeSize(6, 6) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+        [NSColor.redColor setFill];
+        [NSBezierPath fillRect:rect];
+        return YES;
+    }];
+    NSImage *drawnCopy = [drawn copy];
+    ASSERT_TRUE(drawnCopy != drawn);
+    ASSERT_TRUE(image_pixel_width(drawnCopy) > 0);
+    ASSERT_EQ(count_other_pixels(drawnCopy, RED), 0);
+
+    NSBezierPath *path = [NSBezierPath bezierPathWithRect:NSMakeRect(0, 0, 4, 8)];
+    path.lineWidth = 3;
+    NSBezierPath *longer = [path copy];
+    ASSERT_TRUE(longer != path && longer.lineWidth == 3);
+    longer.lineWidth = 5;
+    [longer appendBezierPathWithRect:NSMakeRect(4, 0, 4, 8)];
+    ASSERT_TRUE(path.lineWidth == 3);
+    int other[2];
+    for (int i = 0; i < 2; i++) {
+        NSImage *target = [[NSImage alloc] initWithSize:NSMakeSize(8, 8)];
+        [target lockFocus];
+        [NSColor.redColor setFill];
+        [i == 0 ? path : longer fill];
+        [target unlockFocus];
+        other[i] = count_other_pixels(target, RED);
+    }
+    ASSERT_EQ(other[0], image_pixel_width(image) * image_pixel_height(image) / 2);
+    ASSERT_EQ(other[1], 0);
+
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:3 pixelsHigh:2
+                                                                 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES
+                                                                      isPlanar:NO colorSpaceName:@"NSDeviceRGBColorSpace"
+                                                                   bytesPerRow:16 bitsPerPixel:32];
+    rep.bitmapData[31] = 77;
+    NSBitmapImageRep *repCopy = [rep copy];
+    ASSERT_TRUE(repCopy.bitmapData != rep.bitmapData);
+    ASSERT_EQ(repCopy.pixelsWide, 3);
+    ASSERT_EQ(repCopy.pixelsHigh, 2);
+    ASSERT_EQ(repCopy.bitmapData[31], 77);
+}
+
 void run_image_drawing_tests(void) {
+    RUN_TEST(test_copies_of_images_and_paths);
     RUN_TEST(test_drawing_into_images_on_several_threads);
     RUN_TEST(test_graphics_context_is_per_thread);
     RUN_TEST(test_text_layer_font_name);

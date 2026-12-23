@@ -40,6 +40,35 @@
     return [view isKindOfClass:[NSControl class]] ? (NSControl *)view : nil;
 }
 
+/* A cell of no control, with what this one says now (the settings of its control, if it has one), as in AppKit */
+- (id)copy {
+    NSCell *copy = [[[self class] alloc] init];
+    copy->_backgroundStyle = _backgroundStyle;
+    copy->_scrollable = _scrollable;
+    copy->_wraps = _wraps;
+    copy->_sendsActionOnEndEditing = _sendsActionOnEndEditing;
+    copy->_truncatesLastVisibleLine = _truncatesLastVisibleLine;
+    copy->_font = self.font;
+    copy->_formatter = self.formatter;
+    copy->_usesSingleLineMode = self.usesSingleLineMode;
+    copy->_enabled = self.enabled;
+    copy->_hasEnabled = YES;
+    copy->_editable = self.editable;
+    copy->_selectable = self.selectable;
+    copy->_alignment = self.alignment;
+    copy->_lineBreakMode = self.lineBreakMode;
+    copy->_controlSize = self.controlSize;
+    if ([self _control]) {
+        copy->_stringValue = [self.stringValue copy];
+        id object = self.objectValue;
+        copy->_objectValue = [object isKindOfClass:[NSString class]] ? nil : object;
+    } else {
+        copy->_stringValue = _stringValue;
+        copy->_objectValue = _objectValue;
+    }
+    return copy;
+}
+
 - (void)_attachToControl:(NSControl *)control {
     if (!control) return;
     /* what the cell was given before it had a control is the control's from now on */
@@ -191,6 +220,14 @@
 
 @synthesize tag = _tag;
 
+- (id)copy {
+    NSActionCell *copy = [super copy];
+    copy->_target = self.target;
+    copy->_action = self.action;
+    copy->_tag = _tag;
+    return copy;
+}
+
 /* APEKITTEN STUB: the target and action of the control of the cell, else its own */
 - (id)target {
     NSControl *control = [self _control];
@@ -235,6 +272,17 @@
         [self setStringValue:string ?: @""];
     }
     return self;
+}
+
+- (id)copy {
+    NSTextFieldCell *copy = [super copy];
+    copy->_backgroundColor = self.backgroundColor;
+    copy->_drawsBackground = self.drawsBackground;
+    if (_textColorSet || [self _field]) copy.textColor = self.textColor;
+    copy->_placeholderString = [self.placeholderString copy];
+    copy->_placeholderAttributedString = [_placeholderAttributedString copy];
+    copy->_bezelStyle = _bezelStyle;
+    return copy;
 }
 
 /* The text field settings of the cell are the field's (a cell of no field keeps its own) */
@@ -309,4 +357,11 @@
 @end
 
 @implementation NSSearchFieldCell
+
+- (id)copy {
+    NSSearchFieldCell *copy = [super copy];
+    copy->_cancelButtonCell = [_cancelButtonCell copy];
+    return copy;
+}
+
 @end

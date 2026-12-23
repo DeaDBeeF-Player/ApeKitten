@@ -15,6 +15,13 @@ NSString *const kCIInputRadiusKey = @"inputRadius";
 @end
 
 @implementation _CRCIGaussianBlurFilter
+
+- (id)copy {
+    _CRCIGaussianBlurFilter *copy = [super copy];
+    copy.radius = _radius;
+    return copy;
+}
+
 @end
 
 @implementation CIFilter
@@ -29,6 +36,13 @@ NSString *const kCIInputRadiusKey = @"inputRadius";
     _CRCIGaussianBlurFilter *f = [[_CRCIGaussianBlurFilter alloc] init];
     f.name = @"CIGaussianBlur";
     return f;
+}
+
+- (id)copy {
+    CIFilter *copy = [[[self class] alloc] init];
+    copy.name = _name;
+    copy.inputImage = _inputImage;
+    return copy;
 }
 
 - (CIImage *)outputImage {

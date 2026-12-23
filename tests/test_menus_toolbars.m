@@ -9,6 +9,7 @@
  * list keeps its title. Suite "menustoolbars" (GTK, --suite=menustoolbars) and "menus_toolbars" (Windows).
  */
 #import <Cocoa/Cocoa.h>
+#import <objc/runtime.h>
 #ifdef _WIN32
 #import "../ApeKitten/AppKit/win32/_cr_win32_ui.h"
 extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
@@ -1001,8 +1002,96 @@ static void test_popup_list_title_is_the_selected_item(void) {
     ASSERT_STR_EQ(titleC.UTF8String, "C");
 }
 
+/* A copied menu has copies of the items and submenus, and leaves the original as it was */
+static void test_menu_copy(void) {
+    NSObject *target = [[NSObject alloc] init];
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"menu"];
+    menu.autoenablesItems = NO;
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@"one" action:@selector(hash) keyEquivalent:@"k"];
+    item.target = target;
+    item.tag = 7;
+    item.state = NSControlStateValueOn;
+    item.representedObject = target;
+    item.enabled = NO;
+    item.keyEquivalentModifierMask = NSEventModifierFlagOption;
+    [menu addItem:item];
+    [menu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem *parent = [[NSMenuItem alloc] initWithTitle:@"more" action:NULL keyEquivalent:@""];
+    NSMenu *submenu = [[NSMenu alloc] initWithTitle:@"sub"];
+    [submenu addItem:[[NSMenuItem alloc] initWithTitle:@"inner" action:NULL keyEquivalent:@""]];
+    parent.submenu = submenu;
+    [menu addItem:parent];
+
+    NSMenuItem *alone = [item copy];
+    ASSERT_TRUE(alone != item && alone.menu == nil);
+
+    NSMenu *copy = [menu copy];
+    ASSERT_TRUE(copy != menu);
+    ASSERT_STR_EQ(copy.title.UTF8String, "menu");
+    ASSERT_TRUE(!copy.autoenablesItems);
+    ASSERT_EQ(copy.numberOfItems, 3);
+    ASSERT_EQ(menu.numberOfItems, 3);
+    NSMenuItem *first = [copy itemAtIndex:0];
+    ASSERT_TRUE(first != item && first.menu == copy && item.menu == menu);
+    ASSERT_STR_EQ(first.title.UTF8String, "one");
+    ASSERT_STR_EQ(first.keyEquivalent.UTF8String, "k");
+    ASSERT_EQ(first.keyEquivalentModifierMask, NSEventModifierFlagOption);
+    ASSERT_TRUE(first.target == target && sel_isEqual(first.action, @selector(hash)) && first.representedObject == target);
+    ASSERT_EQ(first.tag, 7);
+    ASSERT_EQ(first.state, NSControlStateValueOn);
+    ASSERT_TRUE(!first.isEnabled);
+    ASSERT_TRUE([copy itemAtIndex:1].isSeparatorItem);
+    NSMenu *inner = [copy itemAtIndex:2].submenu;
+    ASSERT_TRUE(inner != nil && inner != submenu);
+    ASSERT_EQ(inner.numberOfItems, 1);
+    first.title = @"changed";
+    ASSERT_STR_EQ(item.title.UTF8String, "one");
+}
+
+/* The copy of a cell belongs to no control and keeps what the control had; that of a toolbar item is in no toolbar */
+static void test_cell_and_toolbar_item_copy(void) {
+    NSObject *target = [[NSObject alloc] init];
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 90, 20)];
+    field.stringValue = @"field";
+    NSColor *red = NSColor.redColor;
+    field.textColor = red;
+    field.placeholderString = @"hint";
+    field.target = target;
+    field.action = @selector(hash);
+    field.enabled = NO;
+    NSTextFieldCell *copy = [(NSTextFieldCell *)field.cell copy];
+    ASSERT_TRUE(copy != field.cell && copy.controlView == nil);
+    ASSERT_STR_EQ(copy.stringValue.UTF8String, "field");
+    ASSERT_STR_EQ(copy.placeholderString.UTF8String, "hint");
+    ASSERT_TRUE(copy.textColor == red);
+    ASSERT_TRUE(copy.target == target && sel_isEqual(copy.action, @selector(hash)) && !copy.isEnabled);
+    copy.stringValue = @"other";
+    ASSERT_STR_EQ(field.stringValue.UTF8String, "field");
+
+    NSSearchFieldCell *search = [[NSSearchFieldCell alloc] initTextCell:@"find"];
+    search.cancelButtonCell = [[NSActionCell alloc] init];
+    NSSearchFieldCell *searchCopy = [search copy];
+    ASSERT_STR_EQ(searchCopy.stringValue.UTF8String, "find");
+    ASSERT_TRUE(searchCopy.cancelButtonCell != nil && searchCopy.cancelButtonCell != search.cancelButtonCell);
+
+    NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:@"id"];
+    item.label = @"label";
+    item.toolTip = @"tip";
+    item.target = target;
+    item.visibilityPriority = 3;
+    NSToolbarItem *itemCopy = [item copy];
+    ASSERT_TRUE(itemCopy != item && itemCopy.toolbar == nil && itemCopy.target == target);
+    ASSERT_STR_EQ(itemCopy.itemIdentifier.UTF8String, "id");
+    ASSERT_STR_EQ(itemCopy.toolTip.UTF8String, "tip");
+    ASSERT_EQ(itemCopy.visibilityPriority, 3);
+    itemCopy.label = @"changed";
+    ASSERT_STR_EQ(item.label.UTF8String, "label");
+}
+
 void run_menus_toolbars_tests(void) {
     printf("=== Menus, toolbars, popup buttons ===\n");
+    RUN_TEST(test_menu_copy);
+    RUN_TEST(test_cell_and_toolbar_item_copy);
     RUN_TEST(test_menu_bar_follows_the_main_menu);
     RUN_TEST(test_menu_filled_by_its_delegate_builds_the_bar_once);
     RUN_TEST(test_menu_delegate_hears_a_context_menu_open_and_close);

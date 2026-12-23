@@ -4,6 +4,7 @@
  */
 
 #import <Cocoa/Cocoa.h>
+#import <CoreImage/CIFilterBuiltins.h>
 #import <Metal/Metal.h>
 #import <simd/simd.h>
 #import <AppKit/gtk/_cr_gtk.h>
@@ -137,9 +138,50 @@ static void test_quartzcore_and_metal_view(void) {
     pump_metal_events(5);
 }
 
+/* The copies of the descriptors and of a filter have values and attachments of their own */
+static void test_descriptor_copies(void) {
+    MTLTextureDescriptor *texture = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Unorm
+                                                                                       width:512
+                                                                                      height:2
+                                                                                   mipmapped:NO];
+    MTLTextureDescriptor *textureCopy = [texture copy];
+    textureCopy.width = 7;
+    ASSERT_EQ((int)texture.width, 512);
+    ASSERT_EQ((int)textureCopy.height, 2);
+    ASSERT_EQ((int)textureCopy.pixelFormat, (int)MTLPixelFormatR16Unorm);
+
+    MTLRenderPipelineDescriptor *pipeline = [[MTLRenderPipelineDescriptor alloc] init];
+    pipeline.label = @"one";
+    pipeline.colorAttachments[1].pixelFormat = MTLPixelFormatBGRA8Unorm;
+    pipeline.colorAttachments[1].blendingEnabled = YES;
+    MTLRenderPipelineDescriptor *pipelineCopy = [pipeline copy];
+    ASSERT_STR_EQ(pipelineCopy.label.UTF8String, "one");
+    ASSERT_EQ((int)pipelineCopy.colorAttachments[1].pixelFormat, (int)MTLPixelFormatBGRA8Unorm);
+    pipelineCopy.colorAttachments[1].blendingEnabled = NO;
+    ASSERT_TRUE(pipeline.colorAttachments[1].isBlendingEnabled);
+
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+    pass.colorAttachments[0].clearColor = MTLClearColorMake(0.5, 0.0, 0.0, 1.0);
+    MTLRenderPassDescriptor *passCopy = [pass copy];
+    ASSERT_EQ((int)passCopy.colorAttachments[0].loadAction, (int)MTLLoadActionClear);
+    ASSERT_TRUE(passCopy.colorAttachments[0].clearColor.red == 0.5);
+    passCopy.colorAttachments[0].loadAction = MTLLoadActionLoad;
+    ASSERT_EQ((int)pass.colorAttachments[0].loadAction, (int)MTLLoadActionClear);
+
+    CIFilter<CIGaussianBlur> *blur = [CIFilter gaussianBlurFilter];
+    blur.radius = 3;
+    CIFilter<CIGaussianBlur> *blurCopy = [blur copy];
+    ASSERT_TRUE(blurCopy.radius == 3);
+    ASSERT_STR_EQ(blurCopy.name.UTF8String, "CIGaussianBlur");
+    blurCopy.radius = 9;
+    ASSERT_TRUE(blur.radius == 3);
+}
+
 void run_metal_tests(void) {
     printf("=== Metal / QuartzCore / simd Tests ===\n");
     RUN_TEST(test_simd_types);
     RUN_TEST(test_metal_unavailable_and_descriptors);
+    RUN_TEST(test_descriptor_copies);
     RUN_TEST(test_quartzcore_and_metal_view);
 }

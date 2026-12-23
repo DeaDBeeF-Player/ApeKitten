@@ -332,7 +332,36 @@ static void test_non_ascii_constant_strings(void) {
     ASSERT_TRUE([@"\uF728" isEqual:@"\uF728"]);
 }
 
+/* The copy of a number formatter and of a scanner is another object with the same settings, which changes on its own */
+static void test_formatter_and_scanner_copy(void) {
+    NSNumberFormatter *formatter = [[NSNumberFormatter alloc] init];
+    formatter.numberStyle = NSNumberFormatterDecimalStyle;
+    formatter.maximumFractionDigits = 4;
+    formatter.minimum = @2;
+    NSNumberFormatter *copy = [formatter copy];
+    ASSERT_TRUE(copy != formatter);
+    ASSERT_STR_EQ([copy stringFromNumber:@1.23456].UTF8String, "1.2346");
+    ASSERT_TRUE([copy.minimum isEqual:@2]);
+    copy.maximumFractionDigits = 1;
+    ASSERT_EQ(formatter.maximumFractionDigits, 4);
+    ASSERT_STR_EQ([copy stringFromNumber:@1.23456].UTF8String, "1.2");
+
+    NSScanner *scanner = [NSScanner scannerWithString:@"\u00E912 34"];
+    scanner.scanLocation = 1;
+    int value = 0;
+    ASSERT_TRUE([scanner scanInt:&value]);
+    ASSERT_EQ(value, 12);
+    NSScanner *other = [scanner copy];
+    ASSERT_TRUE(other != scanner);
+    ASSERT_EQ(other.scanLocation, 3);
+    ASSERT_TRUE([other scanInt:&value]);
+    ASSERT_EQ(value, 34);
+    ASSERT_TRUE(other.isAtEnd);
+    ASSERT_EQ(scanner.scanLocation, 3);
+}
+
 void run_foundation_copy_tests(void) {
+    RUN_TEST(test_formatter_and_scanner_copy);
     RUN_TEST(test_array_copy_and_equality);
     RUN_TEST(test_dictionary_copy_and_equality);
     RUN_TEST(test_set_copy_and_equality);

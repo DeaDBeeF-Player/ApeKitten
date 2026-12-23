@@ -32,6 +32,8 @@ typedef struct CRPDFBox {
 /* A box for the bytes of a PDF with one more reference, parsing them when no image has them yet; NULL if they are no
    PDF */
 extern CRPDFBox *_CRPDFBoxRetain(const unsigned char *bytes, size_t length);
+/* One more reference to a box the caller has already */
+extern CRPDFBox *_CRPDFBoxRetainAgain(CRPDFBox *box);
 extern void _CRPDFBoxRelease(CRPDFBox *box);
 /* The name of a new image drawn by a handler in the cache */
 extern uint32_t _CRImageCacheNewIdent(void);
@@ -48,6 +50,8 @@ extern CGImageRef _CRHandlerBitmapCopy(uint32_t ident, BOOL (^handler)(NSRect ds
 extern void _CRImageTint(CGImageRef image, NSColor *color);
 /* A new transparent picture of the size in pixels (CGImageRelease), NULL when it cannot be made */
 extern CGImageRef _CRImageCreateBlank(int width, int height);
+/* A new picture with the same pixels (CGImageRelease), NULL when it cannot be made */
+extern CGImageRef _CRImageCreateCopy(CGImageRef image);
 
 /* --- NSImage --- */
 

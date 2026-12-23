@@ -930,6 +930,22 @@ static NSArray *_cr_objects_of_list(id first, va_list args) {
     return self;
 }
 
+- (id)copy {
+    NSNumberFormatter *copy = [[[self class] alloc] init];
+    copy->_numberStyle = _numberStyle;
+    copy->_formatterBehavior = _formatterBehavior;
+    copy->_allowsFloats = _allowsFloats;
+    copy->_usesGroupingSeparator = _usesGroupingSeparator;
+    copy->_localizesFormat = _localizesFormat;
+    copy->_alwaysShowsDecimalSeparator = _alwaysShowsDecimalSeparator;
+    copy->_minimumIntegerDigits = _minimumIntegerDigits;
+    copy->_maximumIntegerDigits = _maximumIntegerDigits;
+    copy->_maximumFractionDigits = _maximumFractionDigits;
+    copy->_minimum = _minimum;
+    copy->_maximum = _maximum;
+    return copy;
+}
+
 - (NSNumber *)numberFromString:(NSString *)string {
     if (!string || string.length == 0) return nil;
     const char *s = [string UTF8String];
@@ -1026,6 +1042,13 @@ static NSArray *_cr_objects_of_list(id first, va_list args) {
 - (void)dealloc {
     free(_bytes);
     if (_indexBuilt) cr_utf_index_free(&_index);
+}
+
+/* A scanner of the same string which goes on from the same place on its own */
+- (id)copy {
+    NSScanner *copy = [[[self class] alloc] initWithString:_string];
+    copy.scanLocation = _u16Loc;
+    return copy;
 }
 
 - (NSString *)string { return _string; }
