@@ -188,6 +188,25 @@ static void test_nsstring_operations_and_format(void) {
     ASSERT_STR_EQ([ms UTF8String], "foo_9");
 }
 
+/* %p is written as on macOS on every platform: "0x", lower case digits, "0x0" for NULL (the expected values are those of
+   macOS 27) */
+static void test_nsstring_format_of_pointers(void) {
+    void *p = (void *)(uintptr_t)0xABCDEF12u;
+    ASSERT_STR_EQ(([NSString stringWithFormat:@"[%p] [%p]", p, NULL].UTF8String), "[0xabcdef12] [0x0]");
+    ASSERT_STR_EQ(([NSString stringWithFormat:@"[%20p] [%-20p] [%5p] [%020p]", p, p, p, p].UTF8String),
+                  "[          0xabcdef12] [0xabcdef12          ] [0xabcdef12] [0x0000000000abcdef12]");
+    ASSERT_STR_EQ(([NSString stringWithFormat:@"[%8p] [%-8p] [%08p]", NULL, NULL, NULL].UTF8String),
+                  "[     0x0] [0x0     ] [0x000000]");
+    ASSERT_STR_EQ(([NSString stringWithFormat:@"%p %d %@", p, 7, @"x"].UTF8String), "0xabcdef12 7 x");
+
+    NSObject *object = [[TestNotifObserver alloc] init];
+    char expected[64];
+    snprintf(expected, sizeof(expected), "<TestNotifObserver: 0x%llx>",
+             (unsigned long long)(uintptr_t)(__bridge void *)object);
+    ASSERT_STR_EQ(object.description.UTF8String, expected);
+    ASSERT_STR_EQ(([NSString stringWithFormat:@"%@", object].UTF8String), expected);
+}
+
 static void test_sort_comparator_magnitude_and_stability(void) {
     /* Comparators that return strcmp-style values of any magnitude, not only -1/0/1. */
     NSArray *words = @[ @"pear", @"Apple", @"zebra", @"banana", @"apple", @"Zebra", @"cherry" ];
@@ -1436,6 +1455,7 @@ void run_foundation_tests(void) {
     RUN_TEST(test_nsstring_constant_literals);
     RUN_TEST(test_nsstring_heap_strings);
     RUN_TEST(test_nsstring_operations_and_format);
+    RUN_TEST(test_nsstring_format_of_pointers);
     RUN_TEST(test_nsmutablestring_constructors_are_mutable);
     RUN_TEST(test_collections_and_indexset);
     RUN_TEST(test_sort_comparator_magnitude_and_stability);

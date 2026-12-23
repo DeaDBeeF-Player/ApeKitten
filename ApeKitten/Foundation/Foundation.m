@@ -191,9 +191,7 @@ static char *_cr_path_tidy(const char *s, size_t *length) {
 }
 
 - (NSString *)description {
-    char buf[128];
-    snprintf(buf, sizeof(buf), "<%s: %p>", class_getName(object_getClass(self)), (__bridge void *)self);
-    return [NSString stringWithUTF8String:buf];
+    return [NSString stringWithFormat:@"<%s: %p>", class_getName(object_getClass(self)), (__bridge void *)self];
 }
 
 @end
@@ -219,6 +217,36 @@ static void _cr_sb_append(_CRStrBuf *sb, const char *s, size_t n) {
     memcpy(sb->buf + sb->len, s, n);
     sb->len += n;
     sb->buf[sb->len] = '\0';
+}
+
+/* A pointer as "%p" writes it on macOS: "0x" and lower case digits, NULL is "0x0". (The printf of the C library differs:
+   MSVCRT's has upper case digits without "0x", glibc's writes "(nil)".) `spec` is the whole specifier, for its flags,
+   width and precision. */
+static void _cr_sb_append_pointer(_CRStrBuf *sb, const char *spec, const void *pointer) {
+    BOOL left = NO, zeros = NO;
+    const char *p = spec + 1;
+    for (; *p && strchr("-+ #0", *p); p++) {
+        left = left || *p == '-';
+        zeros = zeros || *p == '0';
+    }
+    size_t width = 0, precision = 0;
+    if (isdigit((unsigned char)*p)) width = strtoul(p, (char **)&p, 10);
+    if (*p == '.') precision = strtoul(p + 1, NULL, 10);
+
+    char digits[24];
+    size_t count = (size_t)snprintf(digits, sizeof(digits), "%llx", (unsigned long long)(uintptr_t)pointer);
+    size_t zeroCount = precision > count ? precision - count : 0;
+    size_t used = 2 + zeroCount + count;
+    size_t padding = width > used ? width - used : 0;
+    if (zeros && !left) {
+        zeroCount += padding;
+        padding = 0;
+    }
+    for (size_t i = 0; i < padding && !left; i++) _cr_sb_append(sb, " ", 1);
+    _cr_sb_append(sb, "0x", 2);
+    for (size_t i = 0; i < zeroCount; i++) _cr_sb_append(sb, "0", 1);
+    _cr_sb_append(sb, digits, count);
+    for (size_t i = 0; i < padding && left; i++) _cr_sb_append(sb, " ", 1);
 }
 
 static NSString *_cr_format_string(NSString *format, va_list ap) {
@@ -322,7 +350,8 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
         } else if (conv == 'f' || conv == 'F' || conv == 'e' || conv == 'E' || conv == 'g' || conv == 'G') {
             written = snprintf(tmp, sizeof(tmp), spec, va_arg(ap, double));
         } else if (conv == 'p') {
-            written = snprintf(tmp, sizeof(tmp), spec, va_arg(ap, void *));
+            _cr_sb_append_pointer(&sb, spec, va_arg(ap, void *));
+            continue;
         }
         if (written > 0) {
             _cr_sb_append(&sb, tmp, (size_t)written);

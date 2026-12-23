@@ -1056,8 +1056,9 @@ BOOL class_conformsToProtocol(Class cls, Protocol *protocol) {
 #include "objc_sync_table.h"
 
 void objc_enumerationMutation(id obj) {
-    fprintf(stderr, "[objc_runtime] collection <%s: %p> was mutated while being enumerated\n",
-            obj ? class_getName(get_object_class(obj)) : "(null)", (void *)obj);
+    /* (not %p, which is written without "0x" on Windows) */
+    fprintf(stderr, "[objc_runtime] collection <%s: 0x%llx> was mutated while being enumerated\n",
+            obj ? class_getName(get_object_class(obj)) : "(null)", (unsigned long long)(uintptr_t)obj);
     abort();
 }
 
