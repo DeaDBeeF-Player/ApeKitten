@@ -113,6 +113,8 @@
 /* The text of a field with a formatter which is a cell: what it shows (the formatter's string for the value) and what
    it starts an edit with (its editing string) */
 - (void)_setCellObjectValue:(id)value;
+/* Editing ends without telling anyone, the text stays */
+- (void)_forgetEditing;
 /* The text is put back as it was when the field got the focus, and editing ends without telling anyone */
 - (void)_revertEditing;
 @end

@@ -29,6 +29,7 @@ static void pump(void) {
     BOOL logCommands;       /* the commands of the field editor which the delegate is offered go to the log */
     BOOL logShouldBegin;    /* control:textShouldBeginEditing: of a plain field goes to the log ("shouldBegin <editor text>") */
     BOOL beginVeto;         /* ... and says no */
+    BOOL endVeto;           /* control:textShouldEndEditing: of a plain field says no */
     NSString *handles;      /* the command the delegate handles (and tells so), nil: none */
     BOOL abortsOnCancel;    /* what a delegate which handles cancelOperation: for a table does: gives up the edit */
     BOOL noCommandMethod;   /* the delegate has no control:textView:doCommandBySelector: at all */
@@ -118,7 +119,7 @@ static void pump(void) {
 /* (only a plain field is logged: the cells of the tests do not have an identifier) */
 - (BOOL)control:(NSControl *)control textShouldEndEditing:(NSText *)editor {
     if (control.identifier) [log addObject:@"should"];
-    return YES;
+    return !(control.identifier && endVeto);
 }
 
 - (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)command {
@@ -1118,6 +1119,42 @@ static void test_search_field_end_of_edit_and_return(void) {
     [f.window close];
 }
 
+/* Measured on macOS: a field which is taken out of the window (or whose parent is) ends its edit with movement 0; when
+   the delegate does not agree the field goes too, without the end */
+static void test_field_removed_while_edited_ends_the_edit(void) {
+    FieldFixture f = make_fields();
+    field_focus(f, f.a);
+    [f.a removeFromSuperview];
+    pump();
+    ASSERT_FIELD_LOG(f, "end A 0");
+    ASSERT_TRUE(f.window.firstResponder != f.a);
+
+    field_focus(f, f.search);
+    field_type(f.search, L"x");
+    [f.search removeFromSuperview];
+    for (int i = 0; i < 6; i++) pump();
+    ASSERT_FIELD_LOG(f, "begin, should, end S 0, action S");
+
+    field_focus(f, f.b);
+    field_type(f.b, L"x");
+    NSView *content = f.window.contentView;
+    f.window.contentView = [[NSView alloc] initWithFrame:content.frame];
+    pump();
+    ASSERT_FIELD_LOG(f, "begin, should, end B 0");
+    [f.window close];
+
+    f = make_fields();
+    field_focus(f, f.a);
+    field_type(f.a, L"x");
+    f.owner->endVeto = YES;
+    [f.a removeFromSuperview];
+    pump();
+    ASSERT_FIELD_LOG(f, "begin, should");
+    ASSERT_TRUE(f.window.firstResponder != f.a);
+    f.owner->endVeto = NO;
+    [f.window close];
+}
+
 void run_win32_cell_editing_tests(void) {
     [NSApplication sharedApplication];
     RUN_TEST(test_cell_edit_start_and_return);
@@ -1155,6 +1192,7 @@ void run_win32_cell_editing_tests(void) {
     RUN_TEST(test_field_should_begin_editing_before_the_first_change_and_refusal);
     RUN_TEST(test_field_not_editable_has_no_edit);
     RUN_TEST(test_search_field_end_of_edit_and_return);
+    RUN_TEST(test_field_removed_while_edited_ends_the_edit);
 }
 
 #endif /* _WIN32 */

@@ -10,6 +10,7 @@
  */
 
 #import "_CRView.h"
+#import "_CRControls.h"
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #import <math.h>
@@ -35,7 +36,14 @@ void _CRViewDropFocus(NSWindow *window, NSView *view) {
     if (!window || !view) return;
     NSResponder *fr = window.firstResponder;
     for (NSResponder *r = fr; [r isKindOfClass:[NSView class]]; r = [(NSView *)r superview]) {
-        if (r == view) { [window makeFirstResponder:nil]; break; }
+        if (r != view) continue;
+        if (![window makeFirstResponder:nil] && [fr isKindOfClass:[NSTextField class]] && ![(NSTextField *)fr _cellTable]) {
+            /* the delegate of a field keeps the edit going: the field goes anyway, without the end of its edit (measured
+               on macOS) */
+            [(NSTextField *)fr _forgetEditing];
+            [window makeFirstResponder:nil];
+        }
+        break;
     }
     CRViewPeer peer = [view _peer];
     if (peer) _crb_view_drop_focus(peer);

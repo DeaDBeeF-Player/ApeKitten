@@ -18,6 +18,7 @@
  *  - a field which is not editable has no edit to end;
  *  - a search field also sends the search which was not sent when the edit ends (a changed text), and Return sends the
  *    action once, twice when the text was changed.
+ *  - taking the field (or the view around it) out of the window ends the edit with movement 0.
  * Suite "fieldediting" (--suite=fieldediting). The same on Windows: test_win32_cell_editing.m.
  */
 #import <Cocoa/Cocoa.h>
@@ -379,6 +380,63 @@ static void test_return_in_a_search_field_sends_one_action_or_two(void) {
     [f.window orderOut:nil];
 }
 
+/* Measured on macOS: a field which is taken out of the window (or whose parent is) while it is edited ends its edit with
+   movement 0, the window is the first responder. When the delegate does not agree the field goes too, without the end. */
+static void test_removing_a_field_which_is_edited_ends_its_edit(void) {
+    FEFixture f = fixture();
+    focus(f, f.a);
+    [f.a removeFromSuperview];
+    ASSERT_FE_LOG(f, "end A 0"); /* unchanged, told at once */
+    pump(30);
+    ASSERT_FE_LOG(f, "end A 0");
+    ASSERT_TRUE(f.window.firstResponder != f.a);
+
+    focus(f, f.b);
+    type(f.b, "x");
+    [f.b removeFromSuperview];
+    pump(30);
+    ASSERT_FE_LOG(f, "begin, should, end B 0");
+    ASSERT_STR_EQ([f.b.stringValue UTF8String], "oldx");
+
+    focus(f, f.search);
+    type((NSTextField *)f.search, "x");
+    [f.search removeFromSuperview];
+    pump(300);
+    ASSERT_FE_LOG(f, "begin, should, end S 0, action S");
+    [f.window orderOut:nil];
+
+    /* the parent goes, by itself and as the content view of the window */
+    for (int content = 0; content < 2; content++) {
+        f = fixture();
+        NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 50)];
+        NSTextField *inner = make_field(@"I", NSMakeRect(10, 10, 200, 24), f.owner, [NSTextField class]);
+        [box addSubview:inner];
+        [f.window.contentView addSubview:box];
+        pump(20);
+        focus(f, inner);
+        type(inner, "x");
+        if (content) f.window.contentView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+        else [box removeFromSuperview];
+        pump(30);
+        ASSERT_FE_LOG(f, "begin, should, end I 0");
+        [f.window orderOut:nil];
+    }
+}
+
+static void test_removing_a_field_whose_delegate_keeps_the_edit_tells_no_end(void) {
+    FEFixture f = fixture();
+    focus(f, f.a);
+    type(f.a, "x");
+    f.owner.vetoes = YES;
+    [f.a removeFromSuperview];
+    pump(30);
+    ASSERT_FE_LOG(f, "begin, should");
+    ASSERT_TRUE(f.window.firstResponder != f.a);
+    ASSERT_STR_EQ([f.a.stringValue UTF8String], "oldx");
+    f.owner.vetoes = NO;
+    [f.window orderOut:nil];
+}
+
 void run_field_editing_tests(void) {
     RUN_TEST(test_a_focused_field_which_is_left_unchanged_ends_its_edit);
     RUN_TEST(test_a_changed_field_asks_the_delegate_and_ends_with_movement_0);
@@ -392,4 +450,6 @@ void run_field_editing_tests(void) {
     RUN_TEST(test_a_field_which_is_not_editable_has_no_edit);
     RUN_TEST(test_a_search_field_sends_the_search_when_its_edit_ends);
     RUN_TEST(test_return_in_a_search_field_sends_one_action_or_two);
+    RUN_TEST(test_removing_a_field_which_is_edited_ends_its_edit);
+    RUN_TEST(test_removing_a_field_whose_delegate_keeps_the_edit_tells_no_end);
 }

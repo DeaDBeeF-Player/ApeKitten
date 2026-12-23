@@ -492,6 +492,15 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     return [table _cellField:self key:kind];
 }
 
+- (void)_forgetEditing {
+    _textEditingBegun = NO;
+    _sessionOpen = NO;
+    _endChecked = NO;
+    _pendingMovement = 0;
+    _focusText = [self stringValue];
+    [self _forgetTyping];
+}
+
 - (void)_revertEditing {
     if (_textEditingBegun && _focusText) [self setStringValue:_focusText];
     _textEditingBegun = NO; /* AppKit tells of no end of an edit which was cancelled */
