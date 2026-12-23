@@ -1145,8 +1145,38 @@ typedef struct {
 } AutoreleaseStack;
 
 static _Thread_local AutoreleaseStack tls_pool = { NULL, 0, 0 };
+static pthread_key_t g_pool_key; /* only for its destructor, which runs when a thread with a buffer ends */
+static pthread_once_t g_pool_key_once = PTHREAD_ONCE_INIT;
+
+/* The thread ends: what was autoreleased outside of a pool is released, as Apple's runtime does, and the buffer goes.
+ * An object released here may autorelease others: the loop takes them, too. */
+static void pool_thread_ended(void *unused) {
+    (void)unused;
+#ifndef _WIN32
+    while (tls_pool.count > 0) {
+        id obj = tls_pool.items[--tls_pool.count];
+        if (obj) {
+            objc_release(obj);
+        }
+    }
+#endif
+    /* On Windows the end of a thread which pthread_create did not start (a dispatch worker) is announced under the
+     * loader lock, where no code of the program may run: such objects stay, only the buffer goes. */
+    free(tls_pool.items);
+    tls_pool = (AutoreleaseStack){ NULL, 0, 0 };
+}
+
+static void pool_create_key(void) {
+    if (pthread_key_create(&g_pool_key, pool_thread_ended) != 0) {
+        abort();
+    }
+}
 
 static void pool_push_item(id item) {
+    if (!tls_pool.items) {
+        pthread_once(&g_pool_key_once, pool_create_key);
+        pthread_setspecific(g_pool_key, &g_pool_key); /* any value but NULL */
+    }
     if (tls_pool.count == tls_pool.cap) {
         size_t new_cap = tls_pool.cap ? tls_pool.cap * 2 : 128;
         id *next = (id *)realloc(tls_pool.items, new_cap * sizeof(id));

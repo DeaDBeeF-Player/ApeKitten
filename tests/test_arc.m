@@ -5,6 +5,7 @@
 
 #import <Foundation/Foundation.h>
 #import "test_harness.h"
+#include <pthread.h>
 #include <string.h>
 #include <time.h>
 
@@ -278,7 +279,49 @@ static void test_arc_block_properties_keep_a_heap_copy(void) {
     ASSERT_EQ(g_dealloc_count, 2);
 }
 
+#ifndef _WIN32
+@interface TrackedParent : TrackedObject
+@end
+
+@implementation TrackedParent
+
+/* Autoreleases another object while the thread's own are released */
+- (void)dealloc {
+    (void)[TrackedObject trackedWithTag:2];
+}
+
+@end
+
+static void *autorelease_without_a_pool(void *unused) {
+    (void)unused;
+    (void)[TrackedParent trackedWithTag:1];
+    TrackedParent *__autoreleasing parent = [[TrackedParent alloc] init];
+    parent.tag = 3;
+    @autoreleasepool { /* a pool of its own takes nothing from outside of it */
+        (void)[TrackedObject trackedWithTag:4];
+    }
+    return NULL;
+}
+#endif
+
+/* A thread which ends releases what was autoreleased outside of a pool */
+static void test_arc_thread_end_releases_its_autoreleased_objects(void) {
+#ifdef _WIN32
+    SKIP_TEST("the objects stay on Windows: the end of a thread may come under the loader lock");
+#else
+    g_dealloc_count = 0;
+    for (int i = 0; i < 20; i++) {
+        pthread_t thread;
+        ASSERT_EQ(pthread_create(&thread, NULL, autorelease_without_a_pool, NULL), 0);
+        pthread_join(thread, NULL);
+    }
+    /* (+trackedWithTag: makes a TrackedObject whatever the class) */
+    ASSERT_EQ(g_dealloc_count, 20 * 4);
+#endif
+}
+
 void run_arc_tests(void) {
+    RUN_TEST(test_arc_thread_end_releases_its_autoreleased_objects);
     RUN_TEST(test_arc_retain_returns_its_argument_for_a_stack_block);
     RUN_TEST(test_arc_blocks_of_a_loop_passed_on_in_a_block);
     RUN_TEST(test_arc_blocks_of_a_loop_with_numbers);
