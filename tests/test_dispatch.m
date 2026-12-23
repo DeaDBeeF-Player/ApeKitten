@@ -309,7 +309,7 @@ static void test_timer_added_more_than_once(void) {
     ASSERT_EQ(once, 1);
     [repeating invalidate];
 
-    /* added too late for its first time: that one is at once, the next ones have the whole interval */
+    /* added too late for its first time: that one is at once, the next ones are on its schedule */
     ASSERT_EQ(late, 0);
     start = [NSDate date];
     [[NSRunLoop currentRunLoop] addTimer:lateTimer forMode:NSDefaultRunLoopMode];

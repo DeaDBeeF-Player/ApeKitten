@@ -10,6 +10,10 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+@class NSDate;
+
+/* A timer retains its target (and the user info, and the block) until it is invalid: until -invalidate, or until it has
+   fired if it does not repeat */
 NS_SWIFT_NAME(Timer)
 @interface NSTimer : NSObject
 
@@ -25,7 +29,8 @@ NS_SWIFT_NAME(Timer)
                                     repeats:(BOOL)repeats
                                       block:(void (^)(NSTimer *timer))block;
 /* These do not fire before they are added to the run loop (-[NSRunLoop addTimer:forMode:]); the interval counts from
-   here, so one which is added too late for its first time fires at once */
+   here, so one which is added too late for its first time fires at once. One which is added only for AppKit's
+   NSModalPanelRunLoopMode fires only in a modal session. */
 + (NSTimer *)timerWithTimeInterval:(NSTimeInterval)ti
                             target:(id)aTarget
                           selector:(SEL)aSelector
@@ -34,6 +39,22 @@ NS_SWIFT_NAME(Timer)
 + (NSTimer *)timerWithTimeInterval:(NSTimeInterval)interval
                            repeats:(BOOL)repeats
                              block:(void (^)(NSTimer *timer))block;
+/* These too wait for the run loop */
+- (instancetype)initWithFireDate:(NSDate *)date
+                        interval:(NSTimeInterval)ti
+                          target:(id)t
+                        selector:(SEL)s
+                        userInfo:(nullable id)ui
+                         repeats:(BOOL)rep;
+- (instancetype)initWithFireDate:(NSDate *)date
+                        interval:(NSTimeInterval)interval
+                         repeats:(BOOL)repeats
+                           block:(void (^)(NSTimer *timer))block NS_SWIFT_NAME(init(fire:interval:repeats:block:));
+
+/* When the timer is due next; settable, also while it is scheduled */
+@property (copy) NSDate *fireDate;
+/* 0 for a timer which does not repeat */
+@property (readonly) NSTimeInterval timeInterval;
 
 - (void)fire;
 - (void)invalidate;

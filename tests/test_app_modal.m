@@ -1191,6 +1191,235 @@ static void test_timer_fire(void) {
     [repeating invalidate];
 }
 
+static int g_timer_targets;
+
+@interface CRTimerTestTarget : NSObject {
+@public
+    int fired;
+    void (^onFire)(NSTimer *);
+}
+@end
+
+@implementation CRTimerTestTarget
+- (instancetype)init {
+    self = [super init];
+    if (self) g_timer_targets++;
+    return self;
+}
+- (void)dealloc { g_timer_targets--; }
+- (void)tick:(NSTimer *)timer {
+    fired++;
+    if (onFire) onFire(timer);
+}
+@end
+
+/* Runs the main loop until the condition holds, or 5 seconds */
+static BOOL pump_until(BOOL (^done)(void)) {
+    NSDate *start = [NSDate date];
+    while (!done()) {
+        if (-start.timeIntervalSinceNow > 5) return NO;
+        @autoreleasepool {
+            pump();
+        }
+    }
+    return YES;
+}
+
+/* As on macOS a timer retains its target, the user info and the block until it is invalidated, or has fired if it does
+   not repeat; whether it is in the run loop or not */
+static void test_timer_retains_its_target_while_valid(void) {
+    ASSERT_EQ(g_timer_targets, 0);
+    NSTimer *once, *repeating, *waiting, *block;
+    __weak CRTimerTestTarget *weakTarget = nil;
+    @autoreleasepool {
+        CRTimerTestTarget *target = [[CRTimerTestTarget alloc] init];
+        weakTarget = target;
+        repeating = [NSTimer scheduledTimerWithTimeInterval:0.02 target:target selector:@selector(tick:)
+                                                   userInfo:[[CRTimerTestTarget alloc] init] repeats:YES];
+    }
+    ASSERT_EQ(g_timer_targets, 2);
+    BOOL firedTwice = pump_until(^BOOL {
+        CRTimerTestTarget *target = weakTarget;
+        return target && target->fired >= 2;
+    });
+    ASSERT_TRUE(firedTwice);
+    @autoreleasepool {
+        [repeating invalidate];
+    }
+    ASSERT_EQ(g_timer_targets, 0);
+
+    @autoreleasepool {
+        once = [NSTimer scheduledTimerWithTimeInterval:0.02 target:[[CRTimerTestTarget alloc] init] selector:@selector(tick:)
+                                              userInfo:[[CRTimerTestTarget alloc] init] repeats:NO];
+    }
+    ASSERT_EQ(g_timer_targets, 2);
+    ASSERT_TRUE(pump_until(^BOOL { return !once.valid; }));
+    ASSERT_EQ(g_timer_targets, 0);
+
+    @autoreleasepool {
+        waiting = [NSTimer timerWithTimeInterval:0.02 target:[[CRTimerTestTarget alloc] init] selector:@selector(tick:)
+                                        userInfo:nil repeats:NO];
+        CRTimerTestTarget *captured = [[CRTimerTestTarget alloc] init];
+        block = [NSTimer scheduledTimerWithTimeInterval:0.02 repeats:NO block:^(NSTimer *t) {
+            (void)t;
+            captured->fired++;
+        }];
+    }
+    ASSERT_EQ(g_timer_targets, 2);
+    ASSERT_TRUE(pump_until(^BOOL { return !block.valid; }));
+    ASSERT_EQ(g_timer_targets, 1);
+    @autoreleasepool {
+        [waiting invalidate];
+    }
+    ASSERT_EQ(g_timer_targets, 0);
+
+    /* a timer which nobody else holds: its target invalidates it, both go */
+    @autoreleasepool {
+        CRTimerTestTarget *target = [[CRTimerTestTarget alloc] init];
+        target->onFire = ^(NSTimer *t) { [t invalidate]; };
+        [NSTimer scheduledTimerWithTimeInterval:0.02 target:target selector:@selector(tick:) userInfo:nil repeats:YES];
+    }
+    ASSERT_EQ(g_timer_targets, 1);
+    ASSERT_TRUE(pump_until(^BOOL { return g_timer_targets == 0; }));
+}
+
+/* (the values are those of macOS 27) */
+static void test_timer_fire_date_and_interval(void) {
+    CRTimerTestTarget *target = [[CRTimerTestTarget alloc] init];
+    NSRunLoop *loop = [NSRunLoop currentRunLoop];
+    NSTimer *once = [NSTimer timerWithTimeInterval:3 target:target selector:@selector(tick:) userInfo:nil repeats:NO];
+    ASSERT_DOUBLE_EQ(once.timeInterval, 0, 0);
+    ASSERT_DOUBLE_EQ(once.fireDate.timeIntervalSinceNow, 3, 1);
+    ASSERT_DOUBLE_EQ([NSTimer timerWithTimeInterval:3 target:target selector:@selector(tick:) userInfo:nil repeats:YES].timeInterval,
+                     3, 0);
+    ASSERT_DOUBLE_EQ([NSTimer timerWithTimeInterval:0 repeats:YES block:^(NSTimer *t) { (void)t; }].timeInterval, 0.0001, 0);
+
+    /* a date which has passed: at once, then after the interval */
+    NSTimer *timer = [[NSTimer alloc] initWithFireDate:[NSDate dateWithTimeIntervalSinceNow:-100]
+                                              interval:60
+                                                target:target
+                                              selector:@selector(tick:)
+                                              userInfo:@"info"
+                                               repeats:YES];
+    ASSERT_DOUBLE_EQ(timer.fireDate.timeIntervalSinceNow, -100, 1);
+    ASSERT_TRUE([timer.userInfo isEqual:@"info"]);
+    pump();
+    ASSERT_EQ(target->fired, 0); /* not in the run loop yet */
+    [loop addTimer:timer forMode:NSDefaultRunLoopMode];
+    ASSERT_TRUE(pump_until(^BOOL { return target->fired > 0; }));
+    pump();
+    ASSERT_EQ(target->fired, 1);
+    ASSERT_DOUBLE_EQ(timer.fireDate.timeIntervalSinceNow, 60, 6);
+
+    /* -fire leaves the date alone */
+    NSTimeInterval before = timer.fireDate.timeIntervalSinceReferenceDate;
+    [timer fire];
+    ASSERT_EQ(target->fired, 2);
+    ASSERT_DOUBLE_EQ(timer.fireDate.timeIntervalSinceReferenceDate, before, 0.001);
+
+    /* the date can be set while the timer waits, to an earlier one and to one which never comes */
+    timer.fireDate = [NSDate distantPast];
+    ASSERT_TRUE(pump_until(^BOOL { return target->fired > 2; }));
+    ASSERT_EQ(target->fired, 3);
+    timer.fireDate = [NSDate dateWithTimeIntervalSinceNow:0.05];
+    timer.fireDate = [NSDate distantFuture];
+    for (int i = 0; i < 4; i++) pump();
+    ASSERT_EQ(target->fired, 3);
+    ASSERT_TRUE(timer.valid);
+
+    /* in the call the date is the one which has come; one which is set there counts */
+    __block NSTimeInterval inside = 0;
+    target->onFire = ^(NSTimer *t) {
+        inside = t.fireDate.timeIntervalSinceReferenceDate;
+        t.fireDate = [NSDate dateWithTimeIntervalSinceNow:1000];
+    };
+    NSDate *soon = [NSDate dateWithTimeIntervalSinceNow:0.05];
+    timer.fireDate = soon;
+    ASSERT_TRUE(pump_until(^BOOL { return target->fired > 3; }));
+    ASSERT_DOUBLE_EQ(inside, soon.timeIntervalSinceReferenceDate, 0.001);
+    ASSERT_DOUBLE_EQ(timer.fireDate.timeIntervalSinceNow, 1000, 10);
+
+    /* an invalid timer has the reference date, whatever is set */
+    [timer invalidate];
+    timer.fireDate = [NSDate dateWithTimeIntervalSinceNow:1];
+    ASSERT_DOUBLE_EQ(timer.fireDate.timeIntervalSinceReferenceDate, 0, 0);
+    ASSERT_DOUBLE_EQ(timer.timeInterval, 60, 0);
+
+    /* a timer which does not repeat has ended after its call, also when that sets a date */
+    target->fired = 0;
+    [loop addTimer:once forMode:NSDefaultRunLoopMode];
+    once.fireDate = [NSDate dateWithTimeIntervalSinceNow:0.02];
+    ASSERT_TRUE(pump_until(^BOOL { return target->fired > 0; }));
+    ASSERT_TRUE(!once.valid);
+    target->onFire = nil;
+
+    __block int calls = 0;
+    NSTimer *block = [[NSTimer alloc] initWithFireDate:[NSDate dateWithTimeIntervalSinceNow:0.02]
+                                              interval:5
+                                               repeats:NO
+                                                 block:^(NSTimer *t) {
+        (void)t;
+        calls++;
+    }];
+    ASSERT_DOUBLE_EQ(block.timeInterval, 0, 0);
+    [loop addTimer:block forMode:NSRunLoopCommonModes];
+    ASSERT_TRUE(pump_until(^BOOL { return calls > 0; }));
+    ASSERT_TRUE(!block.valid);
+}
+
+/* As in AppKit, a timer which was added only for the modal panel mode does not fire outside of a session: one which is
+   overdue fires once when a session begins, and it is quiet again after the session */
+static void test_modal_mode_timers_wait_for_a_session(void) {
+    NSWindow *window = new_window(200, 100);
+    CRTimerTestTarget *once = [[CRTimerTestTarget alloc] init], *repeating = [[CRTimerTestTarget alloc] init];
+    CRTimerTestTarget *slow = [[CRTimerTestTarget alloc] init];
+    NSTimer *onceTimer = [NSTimer timerWithTimeInterval:0.02 target:once selector:@selector(tick:) userInfo:nil repeats:NO];
+    NSTimer *repeatingTimer = [NSTimer timerWithTimeInterval:0.02 target:repeating selector:@selector(tick:) userInfo:nil
+                                                     repeats:YES];
+    NSTimer *slowTimer = [NSTimer timerWithTimeInterval:1000 target:slow selector:@selector(tick:) userInfo:nil repeats:YES];
+    slowTimer.fireDate = [NSDate dateWithTimeIntervalSinceNow:0.02];
+    for (NSTimer *timer in @[ onceTimer, repeatingTimer, slowTimer ]) {
+        [[NSRunLoop currentRunLoop] addTimer:timer forMode:NSModalPanelRunLoopMode];
+    }
+    for (int i = 0; i < 3; i++) pump();
+    ASSERT_EQ(once->fired, 0);
+    ASSERT_EQ(repeating->fired, 0);
+    ASSERT_EQ(slow->fired, 0);
+    ASSERT_TRUE(onceTimer.valid);
+    __block int onceInside = -1, repeatingInside = -1, slowInside = -1;
+    run_modal(window, ^{
+        onceInside = once->fired;
+        repeatingInside = repeating->fired;
+        slowInside = slow->fired;
+        [NSApp stopModal];
+    });
+    int afterSession = repeating->fired;
+    for (int i = 0; i < 3; i++) pump();
+    ASSERT_EQ(onceInside, 1);
+    ASSERT_TRUE(!onceTimer.valid);
+    ASSERT_TRUE(repeatingInside > 1);
+    ASSERT_EQ(slowInside, 1);
+    ASSERT_EQ(repeating->fired, afterSession);
+
+    /* added for the default mode too, it goes on at once */
+    [[NSRunLoop currentRunLoop] addTimer:repeatingTimer forMode:NSDefaultRunLoopMode];
+    ASSERT_TRUE(pump_until(^BOOL { return repeating->fired > afterSession + 1; }));
+
+    /* one which waits for a session can be invalidated */
+    [repeatingTimer invalidate];
+    [slowTimer invalidate];
+    CRTimerTestTarget *never = [[CRTimerTestTarget alloc] init];
+    NSTimer *neverTimer = [NSTimer timerWithTimeInterval:0.02 target:never selector:@selector(tick:) userInfo:nil repeats:YES];
+    [[NSRunLoop currentRunLoop] addTimer:neverTimer forMode:NSModalPanelRunLoopMode];
+    pump();
+    [neverTimer invalidate];
+    run_modal(window, ^{ [NSApp stopModal]; });
+    pump();
+    ASSERT_EQ(never->fired, 0);
+    [window close];
+    pump();
+}
+
 /* As in AppKit, in a modal session a key equivalent of the main menu runs only an item which acts on the modal window
    (its target, or whoever answers it, is in that window) or whose target works when modal */
 static void test_menu_key_equivalents_in_a_modal_session(void) {
@@ -1307,6 +1536,9 @@ void run_app_modal_tests(void) {
     RUN_TEST(test_modal_sessions_nest);
     RUN_TEST(test_default_mode_timers_wait_for_the_end_of_a_session);
     RUN_TEST(test_timer_fire);
+    RUN_TEST(test_timer_retains_its_target_while_valid);
+    RUN_TEST(test_timer_fire_date_and_interval);
+    RUN_TEST(test_modal_mode_timers_wait_for_a_session);
     RUN_TEST(test_menu_key_equivalents_in_a_modal_session);
     RUN_TEST(test_escape_in_an_alert);
 }
