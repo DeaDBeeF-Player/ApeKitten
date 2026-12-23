@@ -12,8 +12,8 @@
 
 /* An NSCocoaErrorDomain error for the failure `error` (an errno value, 0 for none) of reading (`writing` NO) or
    writing a file (making, moving and removing count as writing): its code is the NSFileRead...Error or
-   NSFileWrite...Error which macOS gives for that errno value, and its user info has `path` (NSFilePathErrorKey) and the
-   NSPOSIXErrorDomain error of `error` (NSUnderlyingErrorKey). */
+   NSFileWrite...Error which macOS gives for that errno value, and its user info has `path` (NSFilePathErrorKey), its
+   file URL (NSURLErrorKey) and the NSPOSIXErrorDomain error of `error` (NSUnderlyingErrorKey). */
 extern NSError *_CRFileError(int error, BOOL writing, NSString *path);
 
 #endif /* APEKITTEN_FOUNDATION_CRFILEERRORS_H */

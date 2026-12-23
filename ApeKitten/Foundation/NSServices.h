@@ -18,9 +18,10 @@
 NS_ASSUME_NONNULL_BEGIN
 
 /* The errors are those of macOS: an NSCocoaErrorDomain code (NSFileNoSuchFileError, NSFileWriteFileExistsError,
-   NSFileReadNoSuchFileError...) with the path (NSFilePathErrorKey) and the errno value of the system as an
-   NSPOSIXErrorDomain error (NSUnderlyingErrorKey). createDirectoryAtPath: fails for a directory which is there already
-   (NSFileWriteFileExistsError) unless createIntermediates is YES, and for a file there always. */
+   NSFileReadNoSuchFileError...) with the path (NSFilePathErrorKey), its file URL (NSURLErrorKey) and the errno
+   value of the system as an NSPOSIXErrorDomain error (NSUnderlyingErrorKey). createDirectoryAtPath: fails for a
+   directory which is there already (NSFileWriteFileExistsError) unless createIntermediates is YES, and
+   for a file there always. */
 NS_SWIFT_NAME(FileManager)
 @interface NSFileManager : NSObject
 @property (class, readonly, strong) NSFileManager *defaultManager;

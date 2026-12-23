@@ -19,9 +19,13 @@
 NS_ASSUME_NONNULL_BEGIN
 
 typedef NSUInteger NSStringEncoding;
+/* The encodings NSString converts; with any other, as with a text which the encoding does not have, the data and the
+   string are nil. Bytes beyond ASCII are read as Latin-1 also with NSASCIIStringEncoding, as on macOS. */
+static const NSStringEncoding NSASCIIStringEncoding = 1;
 static const NSStringEncoding NSUTF8StringEncoding = 4;
-/* NSString converts UTF-8 (the others act as UTF-8) and the UTF-16 encodings: NSUnicodeStringEncoding writes a byte
-   order mark and little endian, and reads by the mark (little endian without one) */
+static const NSStringEncoding NSISOLatin1StringEncoding = 5;
+/* NSUnicodeStringEncoding writes a byte order mark and little endian, and reads by the mark (little endian without
+   one) */
 static const NSStringEncoding NSUnicodeStringEncoding = 10;
 static const NSStringEncoding NSUTF16StringEncoding = 10;
 static const NSStringEncoding NSUTF16BigEndianStringEncoding = 0x90000100;

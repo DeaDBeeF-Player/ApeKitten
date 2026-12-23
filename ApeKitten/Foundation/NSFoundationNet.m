@@ -122,7 +122,8 @@ static void *_cr_read_file(const char *path, size_t *length, int *error) {
 + (instancetype)dataWithContentsOfURL:(NSURL *)url options:(NSDataReadingOptions)readOptionsMask error:(NSError **)errorPtr {
     if (!url.isFileURL || !url.path) {
         /* (macOS loads http addresses too; other schemes fail like this) */
-        if (errorPtr) *errorPtr = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadUnknownError userInfo:nil];
+        if (errorPtr) *errorPtr = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadUnknownError
+                                                  userInfo:url ? @{ NSURLErrorKey : url } : nil];
         return nil;
     }
     return [self dataWithContentsOfFile:url.path options:readOptionsMask error:errorPtr];
@@ -197,7 +198,8 @@ static int _cr_write_file(const char *path, const void *bytes, NSUInteger length
 
 - (BOOL)writeToURL:(NSURL *)url options:(NSDataWritingOptions)writeOptionsMask error:(NSError **)errorPtr {
     if (!url.isFileURL || !url.path) {
-        if (errorPtr) *errorPtr = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnsupportedSchemeError userInfo:nil];
+        if (errorPtr) *errorPtr = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnsupportedSchemeError
+                                                  userInfo:url ? @{ NSURLErrorKey : url } : nil];
         return NO;
     }
     return [self writeToFile:url.path options:writeOptionsMask error:errorPtr];
@@ -475,6 +477,7 @@ NSErrorDomain const NSPOSIXErrorDomain = @"NSPOSIXErrorDomain";
 NSErrorUserInfoKey const NSLocalizedDescriptionKey = @"NSLocalizedDescription";
 NSErrorUserInfoKey const NSUnderlyingErrorKey = @"NSUnderlyingError";
 NSErrorUserInfoKey const NSFilePathErrorKey = @"NSFilePath";
+NSErrorUserInfoKey const NSURLErrorKey = @"NSURL";
 NSErrorUserInfoKey const NSStringEncodingErrorKey = @"NSStringEncoding";
 
 @implementation NSError
@@ -538,7 +541,12 @@ static NSInteger _cr_file_error_code(int error, BOOL writing) {
 
 NSError *_CRFileError(int error, BOOL writing, NSString *path) {
     NSMutableDictionary *info = [NSMutableDictionary dictionary];
-    if (path) info[NSFilePathErrorKey] = path;
+    if (path) {
+        info[NSFilePathErrorKey] = path;
+        /* (as on macOS, without a slash at the end for a directory; nil only when there is none for the path) */
+        NSURL *url = [NSURL fileURLWithPath:path isDirectory:NO];
+        if (url) info[NSURLErrorKey] = url;
+    }
     if (error > 0) info[NSUnderlyingErrorKey] = [NSError errorWithDomain:NSPOSIXErrorDomain code:error userInfo:nil];
     return [NSError errorWithDomain:NSCocoaErrorDomain code:_cr_file_error_code(error, writing) userInfo:info];
 }

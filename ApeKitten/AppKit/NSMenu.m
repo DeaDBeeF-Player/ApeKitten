@@ -278,7 +278,7 @@ static BOOL _cr_context_menu_location(NSEvent *event, NSView *view, NSPoint *at)
 /* As in AppKit: with copies of the items and of their submenus; the delegate is the same, the font is not copied */
 - (id)copyWithZone:(NSZone *)zone {
     (void)zone;
-    NSMenu*copy = [[[self class] alloc] initWithTitle:_title];
+    NSMenu *copy =[[[self class] alloc] initWithTitle:_title];
     copy->_toolTip = _toolTip;
     copy->_delegate = _delegate;
     copy->_autoenablesItems = _autoenablesItems;

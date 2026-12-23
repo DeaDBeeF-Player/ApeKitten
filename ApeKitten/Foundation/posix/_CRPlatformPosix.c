@@ -103,7 +103,15 @@ FILE *_CRPlatformCreateFile(const char *path, int *error) {
 
 int _CRPlatformReplaceFile(const char *from, const char *to) {
     struct stat st;
-    if (stat(to, &st) == 0 && S_ISREG(st.st_mode)) chmod(from, st.st_mode & 07777);
+    if (lstat(to, &st) == 0) {
+        if (S_ISREG(st.st_mode)) {
+            chmod(from, st.st_mode & 07777);
+        } else if (S_ISLNK(st.st_mode) && stat(from, &st) == 0) {
+            /* As on macOS, the link is replaced, not what it leads to, and the new file has the permissions of the link,
+               0777 less the umask: those of a new file (0666 less the umask) and to execute for who can read. */
+            chmod(from, (st.st_mode & 0777) | ((st.st_mode & 0444) >> 2));
+        }
+    }
     return rename(from, to) == 0 ? 0 : errno;
 }
 

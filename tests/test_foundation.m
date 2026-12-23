@@ -1259,6 +1259,7 @@ static void test_nsstring_path_methods_with_repeated_separators(void) {
         { "/a//b//", "b", "/a", "", "/a/b", "/a/b/x" },
 #ifndef _WIN32
         { "//a", "a", "/", "", "/a", "/a/x" }, /* (on Windows "//" begins a network path and stays) */
+        { "//srv.name", "srv.name", "/", "name", "/srv", "/srv.name/x" },
 #else
         { "//srv/sh//x.y/", "x.y", "//srv/sh", "y", "//srv/sh/x", "//srv/sh/x.y/x" },
         { "C:\\a\\\\b", "b", "C:\\a", "", "C:\\a\\b", "C:\\a\\b/x" },
@@ -1266,6 +1267,10 @@ static void test_nsstring_path_methods_with_repeated_separators(void) {
         { "//a", "a", "//a", "", "//a", "//a/x" },
         { "\\\\a\\", "a", "\\\\a", "", "\\\\a", "\\\\a/x" },
         { "//a/b", "b", "//a", "", "//a/b", "//a/b/x" },
+        /* the name of a server is not one with an extension */
+        { "//srv.name", "srv.name", "//srv.name", "", "//srv.name", "//srv.name/x" },
+        { "\\\\srv.name\\", "srv.name", "\\\\srv.name", "", "\\\\srv.name", "\\\\srv.name/x" },
+        { "//srv.name/b.c", "b.c", "//srv.name", "c", "//srv.name/b", "//srv.name/b.c/x" },
 #endif
         { "a/", "a", "", "", "a", "a/x" },
         { "a//", "a", "", "", "a", "a/x" },
@@ -1332,6 +1337,8 @@ static BOOL write_text(NSString *path, const char *text) {
     ASSERT_STR_EQ(_e.domain.UTF8String, "NSCocoaErrorDomain"); \
     ASSERT_EQ(_e.code, (theCode)); \
     ASSERT_STR_EQ([_e.userInfo[NSFilePathErrorKey] UTF8String], [(thePath) UTF8String]); \
+    NSURL *_url = [(thePath) length] ? [NSURL fileURLWithPath:(thePath) isDirectory:NO] : nil; \
+    ASSERT_TRUE(_e.userInfo[NSURLErrorKey] == _url || [_e.userInfo[NSURLErrorKey] isEqual:_url]); \
     NSError *_u = _e.userInfo[NSUnderlyingErrorKey]; \
     ASSERT_STR_EQ(_u.domain.UTF8String, "NSPOSIXErrorDomain"); \
     ASSERT_EQ(_u.code, (theErrno)); \
@@ -1421,6 +1428,8 @@ static void test_data_file_errors_as_on_macos(void) {
     ASSERT_FILE_ERROR(error, NSFileReadUnknownError, top, EISDIR);
     ASSERT_NIL([NSData dataWithContentsOfURL:[NSURL URLWithString:@"mailto:a@b"] options:0 error:&error]);
     ASSERT_EQ(error.code, NSFileReadUnknownError);
+    ASSERT_STR_EQ([error.userInfo[NSURLErrorKey] absoluteString].UTF8String, "mailto:a@b");
+    ASSERT_EQ(error.userInfo.count, 1);
     ASSERT_NIL([NSString stringWithContentsOfFile:missing encoding:NSUTF8StringEncoding error:&error]);
     ASSERT_FILE_ERROR(error, NSFileReadNoSuchFileError, missing, ENOENT);
 
@@ -1434,6 +1443,8 @@ static void test_data_file_errors_as_on_macos(void) {
     ASSERT_TRUE(![data writeToURL:[NSURL URLWithString:@"http://h.com/x"] options:0 error:&error]);
     ASSERT_STR_EQ(error.domain.UTF8String, "NSCocoaErrorDomain");
     ASSERT_EQ(error.code, NSFileWriteUnsupportedSchemeError);
+    ASSERT_STR_EQ([error.userInfo[NSURLErrorKey] absoluteString].UTF8String, "http://h.com/x");
+    ASSERT_EQ(error.userInfo.count, 1);
 
     /* without overwriting: a file which is there is an error */
     NSString *file = [top stringByAppendingPathComponent:@"f.bin"];
@@ -1482,6 +1493,42 @@ static void test_data_atomic_write_replaces_the_file(void) {
     ASSERT_TRUE([[NSFileManager defaultManager] removeItemAtPath:top error:NULL]);
 }
 
+#ifndef _WIN32
+/* An atomic write to a symbolic link replaces the link: what it leads to keeps its contents and permissions, and the new
+   file has those of the link (0777 less the umask), as on macOS. A plain write goes through the link. */
+static void test_data_atomic_write_replaces_a_symbolic_link(void) {
+    NSString *top = fresh_folder(@"atomic link");
+    NSString *target = [top stringByAppendingPathComponent:@"target"];
+    NSString *link = [top stringByAppendingPathComponent:@"link"];
+    NSData *data = [NSData dataWithBytes:"new" length:3];
+    struct stat st;
+    ASSERT_TRUE(write_text(target, "old"));
+    ASSERT_EQ(chmod(target.UTF8String, 0600), 0);
+    ASSERT_EQ(symlink("target", link.UTF8String), 0);
+    ASSERT_TRUE([data writeToFile:link options:0 error:NULL]);
+    ASSERT_DATA([NSData dataWithContentsOfFile:target], "new", 3);
+    ASSERT_TRUE(lstat(link.UTF8String, &st) == 0 && S_ISLNK(st.st_mode));
+
+    ASSERT_TRUE(write_text(target, "old"));
+    mode_t mask = umask(022);
+    ASSERT_TRUE([data writeToFile:link options:NSDataWritingAtomic error:NULL]);
+    umask(mask);
+    ASSERT_TRUE(lstat(link.UTF8String, &st) == 0 && S_ISREG(st.st_mode));
+    ASSERT_EQ(st.st_mode & 07777, 0755);
+    ASSERT_DATA([NSData dataWithContentsOfFile:link], "new", 3);
+    ASSERT_DATA([NSData dataWithContentsOfFile:target], "old", 3);
+    ASSERT_TRUE(stat(target.UTF8String, &st) == 0 && (st.st_mode & 07777) == 0600);
+
+    /* a link to nothing: replaced too */
+    NSString *dangling = [top stringByAppendingPathComponent:@"dangling"];
+    ASSERT_EQ(symlink("nothing", dangling.UTF8String), 0);
+    ASSERT_TRUE([data writeToFile:dangling options:NSDataWritingAtomic error:NULL]);
+    ASSERT_TRUE(lstat(dangling.UTF8String, &st) == 0 && S_ISREG(st.st_mode));
+    ASSERT_EQ([[NSFileManager defaultManager] contentsOfDirectoryAtPath:top error:NULL].count, 3);
+    ASSERT_TRUE([[NSFileManager defaultManager] removeItemAtPath:top error:NULL]);
+}
+#endif
+
 /* -[NSString writeToFile:atomically:encoding:error:]: the bytes, the replaced file, its permissions and the errors, as on
    macOS */
 static void test_string_is_written_to_a_file(void) {
@@ -1512,6 +1559,16 @@ static void test_string_is_written_to_a_file(void) {
         ASSERT_TRUE([@"" writeToFile:file atomically:atomically encoding:NSUTF8StringEncoding error:NULL]);
         ASSERT_DATA([NSData dataWithContentsOfFile:file], "", 0);
 
+        ASSERT_TRUE([@"a\u00e9" writeToFile:file atomically:atomically encoding:NSISOLatin1StringEncoding error:NULL]);
+        ASSERT_DATA([NSData dataWithContentsOfFile:file], "a\xe9", 2);
+        ASSERT_STR_EQ([NSString stringWithContentsOfFile:file encoding:NSISOLatin1StringEncoding error:NULL].UTF8String, "a\u00e9");
+        ASSERT_NIL([NSString stringWithContentsOfFile:file encoding:9999 error:&error]);
+        ASSERT_EQ(error.code, NSFileReadInapplicableStringEncodingError);
+        ASSERT_EQ([error.userInfo[NSStringEncodingErrorKey] integerValue], 9999);
+        ASSERT_STR_EQ([error.userInfo[NSFilePathErrorKey] UTF8String], file.UTF8String);
+        ASSERT_TRUE([@"ab" writeToFile:file atomically:atomically encoding:NSASCIIStringEncoding error:NULL]);
+        ASSERT_DATA([NSData dataWithContentsOfFile:file], "ab", 2);
+
         /* the errors; the file there stays as it was */
         ASSERT_TRUE([@"keep" writeToFile:file atomically:atomically encoding:NSUTF8StringEncoding error:NULL]);
         ASSERT_TRUE(![@"\u00e9" writeToFile:file atomically:atomically encoding:1 /* ASCII */ error:&error]);
@@ -1520,6 +1577,7 @@ static void test_string_is_written_to_a_file(void) {
         ASSERT_EQ([error.userInfo[NSStringEncodingErrorKey] integerValue], 1);
         ASSERT_STR_EQ([error.userInfo[NSFilePathErrorKey] UTF8String], file.UTF8String);
         ASSERT_NIL(error.userInfo[NSUnderlyingErrorKey]);
+        ASSERT_NIL(error.userInfo[NSURLErrorKey]);
         ASSERT_TRUE(![@"x" writeToFile:file atomically:atomically encoding:9999 error:NULL]);
         ASSERT_DATA([NSData dataWithContentsOfFile:file], "keep", 4);
         NSString *missing = [top stringByAppendingPathComponent:@"no/x"];
@@ -1668,6 +1726,9 @@ void run_foundation_tests(void) {
 #endif
     RUN_TEST(test_data_file_errors_as_on_macos);
     RUN_TEST(test_data_atomic_write_replaces_the_file);
+#ifndef _WIN32
+    RUN_TEST(test_data_atomic_write_replaces_a_symbolic_link);
+#endif
     RUN_TEST(test_string_is_written_to_a_file);
 #ifdef __linux__
     RUN_TEST(test_data_write_fails_when_closing_fails);

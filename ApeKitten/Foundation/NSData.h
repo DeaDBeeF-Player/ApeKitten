@@ -53,9 +53,9 @@ typedef NS_OPTIONS(NSUInteger, NSDataWritingOptions) {
 + (instancetype)dataWithData:(NSData *)data;
 /* The errors of reading and writing files are those of macOS: an NSCocoaErrorDomain code (NSFileReadNoSuchFileError,
    NSFileNoSuchFileError, NSFileWriteNoPermissionError, NSFileWriteOutOfSpaceError...) with the path
-   (NSFilePathErrorKey) and the errno value of the system (an NSPOSIXErrorDomain error, NSUnderlyingErrorKey). A URL
-   which is not a file URL is NSFileReadUnknownError (http addresses are not loaded) or
-   NSFileWriteUnsupportedSchemeError. */
+   (NSFilePathErrorKey), its file URL (NSURLErrorKey) and the errno value of the system (an NSPOSIXErrorDomain error,
+   NSUnderlyingErrorKey). A URL which is not a file URL is NSFileReadUnknownError (http addresses are not loaded) or
+   NSFileWriteUnsupportedSchemeError, with the URL. */
 + (nullable instancetype)dataWithContentsOfFile:(NSString *)path;
 + (nullable instancetype)dataWithContentsOfFile:(NSString *)path options:(NSDataReadingOptions)readOptionsMask error:(NSError **)errorPtr;
 + (nullable instancetype)dataWithContentsOfURL:(NSURL *)url;

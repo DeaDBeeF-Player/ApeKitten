@@ -1088,13 +1088,32 @@ static BOOL _cr_is_combining(unichar c) {
     return res;
 }
 
-/* UTF-16 flavours of NSStringEncoding (the values of Apple's constants) */
+/* The encodings besides UTF-8 (the values of Apple's constants) */
+#define CR_ENC_ASCII 1u
+#define CR_ENC_LATIN1 5u
 #define CR_ENC_UNICODE 10u
 #define CR_ENC_UTF16BE 0x90000100u
 #define CR_ENC_UTF16LE 0x94000100u
 
 static BOOL _cr_encoding_is_utf16(NSUInteger e) {
     return e == CR_ENC_UNICODE || e == CR_ENC_UTF16BE || e == CR_ENC_UTF16LE;
+}
+
+/* UTF-8 in ASCII or Latin-1, one byte for a character, into `out` (at least `n` bytes; NULL: only counted): how many
+   bytes, or (size_t)-1 when the encoding does not have one of the characters */
+static size_t _cr_single_byte(const char *s, size_t n, NSUInteger encoding, unsigned char *out) {
+    size_t count = 0;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c >= 0x80) {
+            /* U+0080 to U+00FF are C2 or C3 and one more byte */
+            if (encoding == CR_ENC_ASCII || (c != 0xC2 && c != 0xC3) || i + 1 >= n) return (size_t)-1;
+            c = (unsigned char)(((c & 0x03) << 6) | ((unsigned char)s[++i] & 0x3F));
+        }
+        if (out) out[count] = c;
+        count++;
+    }
+    return count;
 }
 
 - (instancetype)initWithBytes:(const void *)bytes length:(NSUInteger)len encoding:(NSUInteger)encoding {
@@ -1124,6 +1143,16 @@ static BOOL _cr_encoding_is_utf16(NSUInteger e) {
         free(u);
         return res;
     }
+    if (encoding == CR_ENC_ASCII || encoding == CR_ENC_LATIN1) {
+        /* (as Foundation reads them, a byte beyond ASCII is the character of Latin-1 in both) */
+        uint16_t *u = (uint16_t *)malloc(rawLen * sizeof(uint16_t));
+        if (!u) return nil;
+        for (size_t i = 0; i < rawLen; i++) u[i] = raw[i];
+        NSString *res = [self initWithCharacters:(const unichar *)u length:rawLen];
+        free(u);
+        return res;
+    }
+    if (encoding != NSUTF8StringEncoding) return nil;
     /* A byte order mark at the start is not part of the text; the bytes are sanitized by the initializer */
     if (rawLen >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF) {
         raw += 3;
@@ -1141,7 +1170,7 @@ static BOOL _cr_encoding_is_utf16(NSUInteger e) {
 - (NSData *)dataUsingEncoding:(NSUInteger)encoding {
     _CRStrData d;
     _cr_fill(self, &d, NO);
-    NSData *res;
+    NSData *res = nil; /* (an encoding which is not known, or one which cannot hold the text) */
     if (_cr_encoding_is_utf16(encoding)) {
         size_t units = cr_utf8_to_utf16(d.s, d.n, NULL, 0);
         uint16_t *u = (uint16_t *)malloc((units + 1) * sizeof(uint16_t));
@@ -1166,7 +1195,12 @@ static BOOL _cr_encoding_is_utf16(NSUInteger e) {
         res = [NSData dataWithBytes:out length:bom + units * 2];
         free(u);
         free(out);
-    } else {
+    } else if (encoding == CR_ENC_ASCII || encoding == CR_ENC_LATIN1) {
+        unsigned char *out = (unsigned char *)malloc(d.n + 1);
+        size_t n = out ? _cr_single_byte(d.s, d.n, encoding, out) : (size_t)-1;
+        if (n != (size_t)-1) res = [NSData dataWithBytes:out length:n];
+        free(out);
+    } else if (encoding == NSUTF8StringEncoding) {
         res = [NSData dataWithBytes:d.s length:d.n];
     }
     _cr_data_release(&d);
@@ -1179,16 +1213,14 @@ static BOOL _cr_encoding_is_utf16(NSUInteger e) {
     NSString *s = [[self alloc] initWithData:d encoding:enc];
     if (!s && error) {
         *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadInapplicableStringEncodingError
-                                 userInfo:path ? @{ NSFilePathErrorKey : path } : nil];
+                                 userInfo:@{ NSFilePathErrorKey : path, NSStringEncodingErrorKey : @(enc) }];
     }
     return s;
 }
 
 /* The file and its errors are those of -[NSData writeToFile:options:error:] */
 - (BOOL)writeToFile:(NSString *)path atomically:(BOOL)useAuxiliaryFile encoding:(NSUInteger)enc error:(NSError **)error {
-    /* (dataUsingEncoding: writes UTF-8 for an encoding it does not know: here that would be a file in another encoding
-       than the one asked for) */
-    NSData *data = enc == NSUTF8StringEncoding || _cr_encoding_is_utf16(enc) ? [self dataUsingEncoding:enc] : nil;
+    NSData *data = [self dataUsingEncoding:enc];
     if (!data) {
         if (error) {
             NSMutableDictionary *info = [NSMutableDictionary dictionary];
@@ -1237,10 +1269,19 @@ static BOOL _cr_encoding_is_utf16(NSUInteger e) {
     return _cr_result(cr_utf8_collate(x, strlen(x), y, strlen(y), CR_UTF_COLLATE_NUMERIC));
 }
 
+/* 0 for an encoding which is not known or cannot hold the text, as on macOS */
 - (NSUInteger)lengthOfBytesUsingEncoding:(NSUInteger)enc {
     _CRStrData d;
     _cr_fill(self, &d, NO);
-    NSUInteger res = _cr_encoding_is_utf16(enc) ? (NSUInteger)d.u16 * 2 : (NSUInteger)d.n;
+    NSUInteger res = 0;
+    if (_cr_encoding_is_utf16(enc)) {
+        res = (NSUInteger)d.u16 * 2;
+    } else if (enc == NSUTF8StringEncoding) {
+        res = (NSUInteger)d.n;
+    } else if (enc == CR_ENC_ASCII || enc == CR_ENC_LATIN1) {
+        size_t n = _cr_single_byte(d.s, d.n, enc, NULL);
+        res = n == (size_t)-1 ? 0 : (NSUInteger)n;
+    }
     _cr_data_release(&d);
     return res;
 }
@@ -1335,7 +1376,21 @@ static BOOL _cr_encoding_is_utf16(NSUInteger e) {
     return _cr_new_string(s + start, len - start);
 }
 
+/* Whether the path is a network server alone ("//server.name"), a root on Windows: its name has no extension.
+   `start`: where the last part begins */
+static BOOL _cr_path_is_server(const char *s, size_t start) {
+#ifdef _WIN32
+    return start == 2 && _cr_is_path_separator(s[0]) && _cr_is_path_separator(s[1]);
+#else
+    (void)s;
+    (void)start;
+    return NO;
+#endif
+}
+
 - (NSString *)pathExtension {
+    const char *path = [self UTF8String];
+    if (_cr_path_is_server(path, _cr_path_last_start(path, _cr_path_length(path)))) return @"";
     NSString *last = [self lastPathComponent];
     const char *s = [last UTF8String];
     const char *dot = strrchr(s, '.');
@@ -1378,7 +1433,7 @@ static BOOL _cr_encoding_is_utf16(NSUInteger e) {
     for (size_t i = start; i < len; i++) {
         if (s[i] == '.') dot = s + i;
     }
-    BOOL cut = dot && dot != s + start && dot != s + len - 1;
+    BOOL cut = dot && dot != s + start && dot != s + len - 1 && !_cr_path_is_server(s, start);
     NSString *res = _cr_new_string(s, cut ? (size_t)(dot - s) : len);
     free(s);
     return res;

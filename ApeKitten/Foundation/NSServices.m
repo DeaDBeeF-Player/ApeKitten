@@ -519,7 +519,8 @@ static int _cr_make_directory(const char *path, BOOL createIntermediates) {
 
 - (BOOL)removeItemAtURL:(NSURL *)URL error:(NSError **)error {
     if (!URL.isFileURL) {
-        if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnsupportedSchemeError userInfo:nil];
+        if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnsupportedSchemeError
+                                            userInfo:URL ? @{ NSURLErrorKey : URL } : nil];
         return NO;
     }
     return [self removeItemAtPath:URL.path error:error];

@@ -357,6 +357,35 @@ static void test_string16_encodings(void) {
     ASSERT_EQ(s.length, 2);
 }
 
+/* ASCII and Latin-1 are one byte for a character; an encoding which does not have the text, or is not known, gives nil
+   (values from Apple's Foundation) */
+static void test_string16_single_byte_and_unknown_encodings(void) {
+    ASSERT_EQ(NSASCIIStringEncoding, 1);
+    ASSERT_EQ(NSISOLatin1StringEncoding, 5);
+    NSString *text = @("a\xc3\xa9\xc3\xbf\xc2\x80"); /* U+00E9, U+00FF, U+0080 */
+    NSData *data = [text dataUsingEncoding:NSISOLatin1StringEncoding];
+    ASSERT_TRUE([data isEqualToData:[NSData dataWithBytes:"a\xe9\xff\x80" length:4]]);
+    ASSERT_TRUE([[[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding] isEqualToString:text]);
+    ASSERT_TRUE([[[NSString alloc] initWithData:data encoding:NSASCIIStringEncoding] isEqualToString:text]);
+    ASSERT_TRUE([[@"ab" dataUsingEncoding:NSASCIIStringEncoding] isEqualToData:[NSData dataWithBytes:"ab" length:2]]);
+    ASSERT_TRUE([@"a\u00e9" dataUsingEncoding:NSASCIIStringEncoding] == nil);
+    ASSERT_TRUE([@"\u0100" dataUsingEncoding:NSISOLatin1StringEncoding] == nil);
+    ASSERT_TRUE([MIXED dataUsingEncoding:NSISOLatin1StringEncoding] == nil);
+    for (int i = 0; i < 2; i++) {
+        NSData *empty = [@"" dataUsingEncoding:i ? NSASCIIStringEncoding : NSISOLatin1StringEncoding];
+        ASSERT_TRUE(empty != nil && empty.length == 0);
+    }
+    ASSERT_TRUE([@"a" dataUsingEncoding:999] == nil);
+    ASSERT_TRUE([@"" dataUsingEncoding:999] == nil);
+    ASSERT_TRUE([[NSString alloc] initWithBytes:"a" length:1 encoding:999] == nil);
+
+    ASSERT_EQ([@"a\u00e9" lengthOfBytesUsingEncoding:NSASCIIStringEncoding], 0);
+    ASSERT_EQ([@"ab" lengthOfBytesUsingEncoding:NSASCIIStringEncoding], 2);
+    ASSERT_EQ([@"a\u00e9" lengthOfBytesUsingEncoding:NSISOLatin1StringEncoding], 2);
+    ASSERT_EQ([@"a\u00e9" lengthOfBytesUsingEncoding:NSUTF8StringEncoding], 3);
+    ASSERT_EQ([@"a\u00e9" lengthOfBytesUsingEncoding:999], 0);
+}
+
 static void test_string16_other_operations(void) {
     /* trimming works on characters, whatever their width */
     NSString *t = [@" \t\u00E9x \n" stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -525,6 +554,7 @@ void run_string16_tests(void) {
     RUN_TEST(test_string16_invalid_utf8_is_sanitized);
     RUN_TEST(test_string16_compare_hash_equal);
     RUN_TEST(test_string16_encodings);
+    RUN_TEST(test_string16_single_byte_and_unknown_encodings);
     RUN_TEST(test_string16_other_operations);
     RUN_TEST(test_string16_json_and_file_urls_keep_characters);
     RUN_TEST(test_string16_constants_and_copies);
