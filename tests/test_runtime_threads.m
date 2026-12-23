@@ -4,9 +4,9 @@
  */
 
 /* The runtime while it changes: +initialize, class registration and class_addMethod against other threads which send
-   messages and look classes up */
+   messages and look classes up; the shared objects of the library, first used by several threads */
 
-#import <Foundation/Foundation.h>
+#import <AppKit/AppKit.h>
 #include <objc/runtime.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -431,7 +431,80 @@ static void test_runtime_threads_kvo_class_creation(void) {
     }
 }
 
+/* --- The shared objects of the library, first used by several threads at once --- */
+
+#define SHARED_KINDS 3
+#define DIRECTORIES_PER_THREAD 4
+static void *g_first_used[THREADS][SHARED_KINDS];
+
+static NSString *resource_directory(int thread, int index) {
+    return [NSString stringWithFormat:@"%s/resources-%d-%d", cr_test_scratch_dir(), thread, index];
+}
+
+static NSString *resource_name(int thread, int index) {
+    return [NSString stringWithFormat:@"thread-resource-%d-%d", thread, index];
+}
+
+static void *first_use_body(void *arg) {
+    intptr_t index = (intptr_t)arg;
+    wait_for_go();
+    @autoreleasepool {
+        g_first_used[index][0] = (__bridge void *)[NSUserDefaults standardUserDefaults];
+        g_first_used[index][1] = (__bridge void *)[NSNotificationCenter defaultCenter];
+        g_first_used[index][2] = (__bridge void *)[NSAnimationContext currentContext];
+    }
+    return NULL;
+}
+
+/* (the first of this program: the suite has it before the tests which use these objects, but a suite which ran before
+   may have made them already) */
+static void test_runtime_threads_first_use_of_shared_objects(void) {
+    run_threads(first_use_body, NULL);
+    for (int kind = 0; kind < SHARED_KINDS; kind++) {
+        ASSERT_TRUE(g_first_used[0][kind] != NULL);
+        for (int t = 1; t < THREADS; t++) {
+            ASSERT_TRUE(g_first_used[t][kind] == g_first_used[0][kind]);
+        }
+    }
+}
+
+static void *resource_body(void *arg) {
+    int thread = (int)(intptr_t)arg;
+    wait_for_go();
+    @autoreleasepool {
+        for (int i = 0; i < DIRECTORIES_PER_THREAD; i++) {
+            [NSBundle addResourceDirectory:resource_directory(thread, i)];
+            (void)[[NSBundle mainBundle] pathForResource:@"no-such-resource" ofType:@"txt"];
+        }
+    }
+    return NULL;
+}
+
+/* Every directory which the threads add is searched afterwards */
+static void test_runtime_threads_resource_directories(void) {
+    for (int t = 0; t < THREADS; t++) {
+        for (int i = 0; i < DIRECTORIES_PER_THREAD; i++) {
+            NSString *directory = resource_directory(t, i);
+            ASSERT_TRUE([[NSFileManager defaultManager] createDirectoryAtPath:directory
+                                                 withIntermediateDirectories:YES
+                                                                  attributes:nil
+                                                                       error:NULL]);
+            NSString *file = [NSString stringWithFormat:@"%@/%@.txt", directory, resource_name(t, i)];
+            ASSERT_TRUE([[NSData dataWithBytes:"x" length:1] writeToFile:file atomically:NO]);
+        }
+    }
+    run_threads(resource_body, NULL);
+    for (int t = 0; t < THREADS; t++) {
+        for (int i = 0; i < DIRECTORIES_PER_THREAD; i++) {
+            ASSERT_TRUE([[NSBundle mainBundle] pathForResource:resource_name(t, i) ofType:@"txt"] != nil);
+            [[NSFileManager defaultManager] removeItemAtPath:resource_directory(t, i) error:NULL];
+        }
+    }
+}
+
 void run_runtime_thread_tests(void) {
+    RUN_TEST(test_runtime_threads_first_use_of_shared_objects);
+    RUN_TEST(test_runtime_threads_resource_directories);
     RUN_TEST(test_runtime_threads_atomic_property);
     RUN_TEST(test_runtime_threads_synchronized);
     RUN_TEST(test_runtime_threads_sel_register);

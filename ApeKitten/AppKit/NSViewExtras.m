@@ -6,6 +6,7 @@
 /* Small view classes (the visual effect view, the tracking area, the animation context); no toolkit header or type */
 
 #import <AppKit/AppKit.h>
+#import <dispatch/dispatch.h>
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
    (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
@@ -41,7 +42,10 @@ NSString *const NSViewBoundsDidChangeNotification = @"NSViewBoundsDidChangeNotif
 
 + (NSAnimationContext *)currentContext {
     static NSAnimationContext *shared = nil;
-    if (!shared) shared = [[self alloc] init];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        shared = [[NSAnimationContext alloc] init];
+    });
     return shared;
 }
 

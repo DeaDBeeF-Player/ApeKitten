@@ -8,6 +8,7 @@
 #import <dispatch/dispatch.h>
 #import <ctype.h>
 #import <errno.h>
+#import <pthread.h>
 #import <stdio.h>
 #import <stdlib.h>
 #import <string.h>
@@ -53,9 +54,10 @@
 
 + (NSNotificationCenter *)defaultCenter {
     static NSNotificationCenter *shared = nil;
-    if (!shared) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
         shared = [[NSNotificationCenter alloc] init];
-    }
+    });
     return shared;
 }
 
@@ -470,7 +472,9 @@ static int _cr_make_directory(const char *path, BOOL createIntermediates) {
     return [NSURL fileURLWithPath:[self resourcePath]];
 }
 
+/* Added by the program; any thread may add one while others load their pictures */
 static NSMutableArray<NSString *> *g_resourceDirectories;
+static pthread_mutex_t g_resourceLock = PTHREAD_MUTEX_INITIALIZER;
 
 /* The directories to look in, in order: from the environment, added by the program, the program's own */
 static NSArray<NSString *> *_cr_resource_directories(NSBundle *bundle) {
@@ -482,15 +486,19 @@ static NSArray<NSString *> *_cr_resource_directories(NSBundle *bundle) {
             if (d.length > 0) [dirs addObject:d];
         }
     }
+    pthread_mutex_lock(&g_resourceLock);
     if (g_resourceDirectories) [dirs addObjectsFromArray:g_resourceDirectories];
+    pthread_mutex_unlock(&g_resourceLock);
     [dirs addObject:[bundle resourcePath]];
     return dirs;
 }
 
 + (void)addResourceDirectory:(NSString *)path {
     if (!path || path.length == 0) return;
+    pthread_mutex_lock(&g_resourceLock);
     if (!g_resourceDirectories) g_resourceDirectories = [NSMutableArray array];
     if (![g_resourceDirectories containsObject:path]) [g_resourceDirectories addObject:path];
+    pthread_mutex_unlock(&g_resourceLock);
 }
 
 - (NSString *)pathForResource:(NSString *)name ofType:(NSString *)ext {
@@ -540,7 +548,10 @@ static NSString *_cr_user_defaults_path(NSString *suite) {
 
 + (NSUserDefaults *)standardUserDefaults {
     static NSUserDefaults *shared = nil;
-    if (!shared) shared = [[NSUserDefaults alloc] initWithSuiteName:nil];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        shared = [[NSUserDefaults alloc] initWithSuiteName:nil];
+    });
     return shared;
 }
 
