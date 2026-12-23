@@ -251,13 +251,51 @@ void _CRViewApplyFocusPolicy(NSView *view, GtkWidget *widget) {
 #endif
 }
 
+/* GTK scrolls a viewport to the widget in it which gets the focus: a table, which is higher than what shows, to its top.
+   In AppKit a view which becomes the first responder is not scrolled to, so the viewports around the widget leave their
+   place alone while it gets the focus (Tab, which GTK handles itself, still scrolls to the next control). */
+static void _cr_grab_focus_without_scrolling(GtkWidget *widget) {
+#if CR_GTK == 4
+    GSList *viewports = NULL;
+    for (GtkWidget *w = gtk_widget_get_parent(widget); w; w = gtk_widget_get_parent(w)) {
+        if (!GTK_IS_VIEWPORT(w) || !gtk_viewport_get_scroll_to_focus(GTK_VIEWPORT(w))) continue;
+        viewports = g_slist_prepend(viewports, g_object_ref(w));
+        gtk_viewport_set_scroll_to_focus(GTK_VIEWPORT(w), FALSE);
+    }
+    gtk_widget_grab_focus(widget);
+    for (GSList *l = viewports; l; l = l->next) gtk_viewport_set_scroll_to_focus(GTK_VIEWPORT(l->data), TRUE);
+    g_slist_free_full(viewports, g_object_unref);
+#else
+    GSList *saved = NULL; /* container, its horizontal and its vertical adjustment, and so on */
+    for (GtkWidget *w = gtk_widget_get_parent(widget); w; w = gtk_widget_get_parent(w)) {
+        GtkAdjustment *h = gtk_container_get_focus_hadjustment(GTK_CONTAINER(w));
+        GtkAdjustment *v = gtk_container_get_focus_vadjustment(GTK_CONTAINER(w));
+        if (!h && !v) continue;
+        saved = g_slist_prepend(saved, v ? g_object_ref(v) : NULL);
+        saved = g_slist_prepend(saved, h ? g_object_ref(h) : NULL);
+        saved = g_slist_prepend(saved, g_object_ref(w));
+        gtk_container_set_focus_hadjustment(GTK_CONTAINER(w), NULL);
+        gtk_container_set_focus_vadjustment(GTK_CONTAINER(w), NULL);
+    }
+    gtk_widget_grab_focus(widget);
+    for (GSList *l = saved; l; l = l->next->next->next) {
+        gtk_container_set_focus_hadjustment(GTK_CONTAINER(l->data), l->next->data);
+        gtk_container_set_focus_vadjustment(GTK_CONTAINER(l->data), l->next->next->data);
+    }
+    for (GSList *l = saved; l; l = l->next) {
+        if (l->data) g_object_unref(l->data);
+    }
+    g_slist_free(saved);
+#endif
+}
+
 /* The program makes a view the first responder: a widget which is not focusable for the user takes the focus anyway */
 void _crb_view_grab_focus(CRViewPeer peer) {
     GtkWidget *widget = (GtkWidget *)peer;
     int mode = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(widget), "cr-no-focus"));
     if (mode == 2) _cr_set_subtree_focusable(widget, TRUE);
     else if (mode == 1) _cr_gtk_set_focusable(widget, TRUE);
-    gtk_widget_grab_focus(widget);
+    _cr_grab_focus_without_scrolling(widget);
     if (mode == 2) _cr_set_subtree_focusable(widget, FALSE);
     else if (mode == 1) _cr_gtk_set_focusable(widget, FALSE);
 }

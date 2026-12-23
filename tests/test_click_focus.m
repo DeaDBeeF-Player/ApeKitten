@@ -317,6 +317,91 @@ static void test_click_on_a_text_field_takes_the_focus(void) {
     [f.window orderOut:nil];
 }
 
+/* --- tables --- */
+
+@interface CFRows : NSObject <NSTableViewDataSource>
+@end
+@implementation CFRows
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView { (void)tableView; return 100; }
+- (id)tableView:(NSTableView *)tableView objectValueForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    (void)tableView; (void)column;
+    return [NSString stringWithFormat:@"row %d", (int)row];
+}
+@end
+
+/* A table which is made the first responder has the keyboard focus of GTK too: Return goes to it, not to the field which
+   had the focus. It stays scrolled where it is, its selection stays, and its window does not become the key one. */
+static void test_a_table_made_the_first_responder_has_the_gtk_focus(void) {
+    [NSApplication sharedApplication];
+    CFTarget *target = [CFTarget new];
+    CFRows *rows = [CFRows new];
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 260, 200, 24)];
+    field.target = target;
+    field.action = @selector(act:);
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(10, 10, 300, 200)];
+    NSTableView *table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"c"];
+    column.editable = NO;
+    [table addTableColumn:column];
+    table.dataSource = rows;
+    scroll.documentView = table;
+    NSWindow *window = make_window(@[ field, scroll ]);
+    GtkWidget *top = top_of(field);
+    _cr_gtk_test_window_focus_change(top, TRUE);
+    [table selectRowIndexes:[NSIndexSet indexSetWithIndex:2] byExtendingSelection:NO];
+    [table scrollRowToVisible:60];
+    pump(60);
+    CGFloat y = scroll.documentVisibleRect.origin.y;
+    ASSERT_TRUE(y > 100);
+
+    for (int selected = 1; selected >= 0; selected--) {
+        if (!selected) [table deselectAll:nil];
+        ASSERT_TRUE([window makeFirstResponder:field]);
+        pump(20);
+        ASSERT_TRUE(gtk_focus_in(field));
+        target.actions = 0;
+        int before = 0;
+#if CR_GTK == 3 /* (the test keys of GTK 4 do not reach the bindings of an entry) */
+        _cr_gtk_test_window_key(top, GDK_KEY_Return, 36, 0);
+        pump(20);
+        ASSERT_EQ(target.actions, 1);
+        before = 1;
+#endif
+        ASSERT_TRUE([window makeFirstResponder:table]);
+        pump(20);
+        ASSERT_TRUE(window.firstResponder == table);
+        ASSERT_TRUE(gtk_focus_in(table));
+        ASSERT_TRUE(!gtk_focus_in(field));
+        ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, y, 0.5);
+        _cr_gtk_test_window_key(top, GDK_KEY_Return, 36, 0);
+        pump(20);
+        ASSERT_EQ(target.actions, before);
+        ASSERT_TRUE(window.firstResponder == table);
+        ASSERT_EQ(table.selectedRow, selected ? 2 : -1);
+        ASSERT_TRUE(fabs(scroll.documentVisibleRect.origin.y - y) < 0.5);
+    }
+
+    /* in a window which is not the key one */
+    ASSERT_TRUE([window makeFirstResponder:field]);
+    NSView *otherView = [[CFFocusView alloc] initWithFrame:NSMakeRect(10, 10, 100, 100)];
+    NSWindow *other = make_window(@[ otherView ]);
+    _cr_gtk_test_window_focus_change(top, FALSE);
+    _cr_gtk_test_window_focus_change(top_of(otherView), TRUE);
+    pump(20);
+    NSWindow *key = NSApp.keyWindow;
+    ASSERT_TRUE(key != window);
+    ASSERT_TRUE([window makeFirstResponder:table]);
+    pump(60);
+    ASSERT_TRUE(NSApp.keyWindow == key);
+    ASSERT_TRUE(!window.isKeyWindow);
+    ASSERT_TRUE(window.firstResponder == table);
+    ASSERT_TRUE(gtk_focus_in(table));
+    ASSERT_TRUE(fabs(scroll.documentVisibleRect.origin.y - y) < 0.5);
+    ASSERT_EQ(table.selectedRow, -1);
+    [other orderOut:nil];
+    [window orderOut:nil];
+}
+
 static GtkWidget *nth_toggle(GtkWidget *root, int n) {
     GtkWidget *c = _cr_gtk_first_child(root);
     for (int i = 0; c && i < n; i++) c = _cr_gtk_next_sibling(c);
@@ -417,6 +502,7 @@ void run_click_focus_tests(void) {
     RUN_TEST(test_make_first_responder_still_focuses_a_button);
     RUN_TEST(test_a_button_subclass_which_accepts_the_first_responder_is_focusable);
     RUN_TEST(test_click_on_a_text_field_takes_the_focus);
+    RUN_TEST(test_a_table_made_the_first_responder_has_the_gtk_focus);
     RUN_TEST(test_clicking_segments_sends_one_action_each_and_does_not_recurse);
     RUN_TEST(test_segments_set_by_the_program_send_no_action);
     RUN_TEST(test_equal_segments_fill_the_width_of_the_control);
