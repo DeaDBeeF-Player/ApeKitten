@@ -93,6 +93,100 @@ static void test_frames_are_in_the_superviews_coordinates(void) {
     [window close];
 }
 
+@interface CRLayoutFlipped : NSView
+@end
+@implementation CRLayoutFlipped
+- (BOOL)isFlipped { return YES; }
+@end
+
+/* Four views 20 x 40 at y = 20, side by side: without a mask, with a flexible margin at the least y, at the greatest y,
+   and with a flexible height */
+static NSArray<NSView *> *masked_views(NSView *parent) {
+    const NSAutoresizingMaskOptions masks[] = { NSViewNotSizable, NSViewMinYMargin, NSViewMaxYMargin, NSViewHeightSizable };
+    NSMutableArray<NSView *> *views = [NSMutableArray array];
+    for (int i = 0; i < 4; i++) {
+        NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(10 + i * 40, 20, 20, 40)];
+        view.autoresizingMask = masks[i];
+        [parent addSubview:view];
+        [views addObject:view];
+    }
+    return views;
+}
+
+/* What the frame says and where the view is must agree: `px`, `py` is the origin of the parent's space in the window,
+   the bottom left of the parent or, if it is flipped, its top left */
+#define ASSERT_PLACE(view, px, py)                                                                                 \
+    do {                                                                                                           \
+        NSRect said = (view).frame, real = [(view) convertRect:(view).bounds toView:nil];                          \
+        CGFloat bottom = (view).superview.isFlipped ? (py) - NSMaxY(said) : (py) + said.origin.y;                  \
+        ASSERT_DOUBLE_EQ(real.origin.x, (px) + said.origin.x, 1.0);                                                \
+        ASSERT_DOUBLE_EQ(real.origin.y, bottom, 1.0);                                                              \
+        ASSERT_DOUBLE_EQ(real.size.width, said.size.width, 1.0);                                                   \
+        ASSERT_DOUBLE_EQ(real.size.height, said.size.height, 1.0);                                                 \
+    } while (0)
+
+/* A superview which grows from 200 to 300: the masks speak of the superview's own y, which goes up in one which is not
+   flipped and down in a flipped one, and the views are where their frames say (the frames are those of macOS) */
+static void test_masks_follow_the_superviews_direction(void) {
+    NSView *root = plain(400, 320);
+    NSView *up = [[NSView alloc] initWithFrame:NSMakeRect(0, 10, 180, 200)];
+    NSView *down = [[CRLayoutFlipped alloc] initWithFrame:NSMakeRect(200, 10, 180, 200)];
+    NSArray<NSView *> *inUp = masked_views(up), *inDown = masked_views(down);
+    [root addSubview:up];
+    [root addSubview:down];
+    NSWindow *window = show(root, 400, 320);
+    for (int i = 0; i < 4; i++) {
+        ASSERT_FRAME(inUp[i], 10 + i * 40, 20, 20, 40);
+        ASSERT_PLACE(inUp[i], 0, 10);
+        ASSERT_FRAME(inDown[i], 10 + i * 40, 20, 20, 40);
+        ASSERT_PLACE(inDown[i], 200, 210);
+    }
+    up.frame = NSMakeRect(0, 10, 180, 300);
+    down.frame = NSMakeRect(200, 10, 180, 300);
+    pump();
+    const CGFloat y[] = { 20, 120, 20, 20 }, height[] = { 40, 40, 40, 140 };
+    for (int i = 0; i < 4; i++) {
+        ASSERT_FRAME(inUp[i], 10 + i * 40, y[i], 20, height[i]);
+        ASSERT_PLACE(inUp[i], 0, 10);
+        ASSERT_FRAME(inDown[i], 10 + i * 40, y[i], 20, height[i]);
+        ASSERT_PLACE(inDown[i], 200, 310);
+    }
+    [window close];
+}
+
+/* A flipped view in one which is not, and the other way round: the points of a hit test are in the superview's
+   coordinates, and a view is hit where its frame says and not at the mirrored place */
+static void test_hit_test_follows_the_direction(void) {
+    NSView *root = plain(400, 200);
+    NSView *up = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 200)];
+    NSView *down = [[CRLayoutFlipped alloc] initWithFrame:NSMakeRect(200, 0, 100, 200)];
+    NSView *low = [[NSView alloc] initWithFrame:NSMakeRect(10, 20, 50, 40)];
+    NSView *high = [[NSView alloc] initWithFrame:NSMakeRect(10, 20, 50, 40)];
+    NSView *inner = [[CRLayoutFlipped alloc] initWithFrame:NSMakeRect(5, 0, 20, 10)];
+    [up addSubview:low];
+    [low addSubview:inner];
+    [down addSubview:high];
+    [root addSubview:up];
+    [root addSubview:down];
+    NSWindow *window = show(root, 400, 200);
+    ASSERT_TRUE([root hitTest:NSMakePoint(50, 40)] == low);
+    ASSERT_TRUE([root hitTest:NSMakePoint(50, 160)] == up);
+    ASSERT_TRUE([root hitTest:NSMakePoint(20, 25)] == inner);  /* at the bottom of low */
+    ASSERT_TRUE([root hitTest:NSMakePoint(20, 55)] == low);
+    ASSERT_TRUE([root hitTest:NSMakePoint(250, 160)] == high); /* 40 from the top */
+    ASSERT_TRUE([root hitTest:NSMakePoint(250, 40)] == down);
+    ASSERT_TRUE([down hitTest:NSMakePoint(250, 160)] == high); /* (in root's coordinates as well) */
+    /* the same places by conversion */
+    NSPoint p = [high convertPoint:NSMakePoint(0, 0) toView:down];
+    ASSERT_DOUBLE_EQ(p.y, 60, 1.0); /* the bottom left of a view which is not flipped */
+    p = [high convertPoint:NSMakePoint(0, 0) toView:low];
+    ASSERT_DOUBLE_EQ(p.x, 200, 1.0);
+    ASSERT_DOUBLE_EQ(p.y, 120, 1.0);
+    p = [inner convertPoint:NSMakePoint(0, 0) toView:root];
+    ASSERT_DOUBLE_EQ(p.y, 30, 1.0); /* the top left of a flipped one */
+    [window close];
+}
+
 /* A label's frame reaches two points beyond the rect which layout aligns, on each side */
 static void test_labels_have_alignment_insets(void) {
     NSTextField *text = label(@"abc");
@@ -795,6 +889,8 @@ static void test_grid_gives_the_slider_row_the_room(void) {
 void run_view_layout_tests(void) {
     [NSApplication sharedApplication];
     RUN_TEST(test_frames_are_in_the_superviews_coordinates);
+    RUN_TEST(test_masks_follow_the_superviews_direction);
+    RUN_TEST(test_hit_test_follows_the_direction);
     RUN_TEST(test_labels_have_alignment_insets);
     RUN_TEST(test_default_hugging);
     RUN_TEST(test_stack_discards_frames);
