@@ -300,6 +300,12 @@ void _crb_scroll_view_set_scrollers(CRViewPeer peer, BOOL horizontal, BOOL verti
     _cr_win32_schedule_layout(s);
 }
 
+/* (nothing here scrolls to the focus) */
+void _crb_scroll_view_set_scrolls_to_focus(CRViewPeer peer, BOOL scrolls) {
+    (void)peer;
+    (void)scrolls;
+}
+
 void _crb_scroll_view_set_border(CRViewPeer peer, int width) {
     _CRWin32Scroll *s = _cr_scroll(peer);
     if (!s) return;

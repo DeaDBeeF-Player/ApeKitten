@@ -387,8 +387,9 @@ static void test_table_selection(void) {
     ASSERT_EQ(table.numberOfRows, 4);
     ASSERT_EQ(table.selectedRow, -1);
 
-    /* the header is a view of the table, over its first rows: titles over the cells, 28 points tall */
-    ASSERT_TRUE(table.headerView != nil && table.headerView.superview == table);
+    /* the header is in a clip view of its own above the first row: titles over the cells, 28 points tall */
+    ASSERT_TRUE(table.headerView != nil && [table.headerView.superview isKindOfClass:[NSClipView class]]);
+    ASSERT_TRUE(table.headerView.superview != scroll.contentView && table.headerView.superview.superview == scroll);
     ASSERT_EQ((int)table.headerView.frame.size.height, 28);
     ASSERT_EQ((int)table.headerView.frame.size.width, 300);
 
@@ -778,6 +779,11 @@ static void test_table_background_styles(void) {
     [window close];
 }
 
+/* Where the top of the table is in the window, from its top: below the header (28 points) when it is not scrolled */
+static int table_top(NSTableView *table) {
+    return (int)peer_frame(peer_of(table)).origin.y;
+}
+
 static void test_scrolling(void) {
     CRTableOwner *owner = [[CRTableOwner alloc] init];
     owner->rows = 40;
@@ -795,7 +801,7 @@ static void test_scrolling(void) {
         }
     }
     ASSERT_TRUE(bar != NULL);
-    ASSERT_EQ(list->y, 0);
+    ASSERT_EQ(table_top(table), 28);
     ASSERT_TRUE(list->height > 160);
     ASSERT_TRUE(list->width < 300);
     /* the wheel: three lines a notch */
@@ -803,26 +809,26 @@ static void test_scrolling(void) {
     ClientToScreen(hwnd, &p);
     PostMessageW(hwnd, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), MAKELPARAM(p.x, p.y));
     pump();
-    ASSERT_EQ(list->y, -54);
-    ASSERT_EQ((int)table.headerView.frame.origin.y, 54); /* the header stays at the top of what shows */
+    ASSERT_EQ(table_top(table), 28 - 54);
+    ASSERT_EQ((int)peer_frame(peer_of(table.headerView)).origin.y, 0); /* the header stays at the top of what shows */
     PostMessageW(hwnd, WM_VSCROLL, SB_LINEDOWN, (LPARAM)bar);
     pump();
-    ASSERT_EQ(list->y, -72);
+    ASSERT_EQ(table_top(table), 28 - 72);
     PostMessageW(hwnd, WM_VSCROLL, SB_PAGEUP, (LPARAM)bar);
     pump();
-    ASSERT_EQ(list->y, 0);
+    ASSERT_EQ(table_top(table), 28);
     PostMessageW(hwnd, WM_VSCROLL, SB_BOTTOM, (LPARAM)bar);
     pump();
-    ASSERT_EQ(list->y, 160 - list->height);
+    ASSERT_EQ(table_top(table), 160 - list->height);
     SCROLLINFO info = { sizeof(info), SIF_POS, 0, 0, 0, 0, 0 };
     GetScrollInfo(bar, SB_CTL, &info);
-    ASSERT_EQ(info.nPos, -list->y);
+    ASSERT_EQ(info.nPos, 28 - table_top(table));
 
     [table scrollRowToVisible:0];
-    ASSERT_EQ(list->y, 0);
+    ASSERT_EQ(table_top(table), 28);
     [table scrollRowToVisible:30];
     NSRect r = [table rectOfRow:30];
-    ASSERT_EQ((int)(r.origin.y + r.size.height) + list->y, 160);
+    ASSERT_EQ((int)(r.origin.y + r.size.height) + table_top(table), 160);
     /* a click after scrolling finds the row which is there */
     NSPoint at = row_middle(table, 29);
     click_at(hwnd, at.x, at.y);
@@ -832,7 +838,7 @@ static void test_scrolling(void) {
     owner->rows = 2;
     [table reloadData];
     pump();
-    ASSERT_EQ(list->y, 0);
+    ASSERT_EQ(table_top(table), 28);
     ASSERT_TRUE(!IsWindowVisible(bar));
     ASSERT_EQ(list->width, 300);
     [window close];

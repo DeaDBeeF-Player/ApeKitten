@@ -84,6 +84,25 @@ void _crb_scroll_view_set_scrollers(CRViewPeer peer, BOOL horizontal, BOOL verti
                                    vertical ? GTK_POLICY_AUTOMATIC : GTK_POLICY_NEVER);
 }
 
+/* (the scrolled window makes a new viewport for new content, or connects the old one to its adjustments again) */
+void _crb_scroll_view_set_scrolls_to_focus(CRViewPeer peer, BOOL scrolls) {
+    GtkScrolledWindow *sw = GTK_SCROLLED_WINDOW(peer);
+#if CR_GTK == 4
+    GtkWidget *viewport = gtk_scrolled_window_get_child(sw);
+    if (viewport && GTK_IS_VIEWPORT(viewport)) {
+        gtk_viewport_set_scroll_to_focus(GTK_VIEWPORT(viewport), scrolls ? TRUE : FALSE);
+    }
+#else
+    GtkWidget *viewport = gtk_bin_get_child(GTK_BIN(sw));
+    if (viewport && GTK_IS_VIEWPORT(viewport)) {
+        gtk_container_set_focus_hadjustment(GTK_CONTAINER(viewport),
+                                            scrolls ? gtk_scrolled_window_get_hadjustment(sw) : NULL);
+        gtk_container_set_focus_vadjustment(GTK_CONTAINER(viewport),
+                                            scrolls ? gtk_scrolled_window_get_vadjustment(sw) : NULL);
+    }
+#endif
+}
+
 void _crb_scroll_view_set_border(CRViewPeer peer, int width) {
     GtkWidget *sw = peer;
     _cr_gtk_scrolled_set_frame(sw, width > 0 ? TRUE : FALSE);

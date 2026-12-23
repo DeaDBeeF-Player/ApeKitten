@@ -195,12 +195,13 @@ typedef NS_ENUM(int, CRTableDrop) {
 - (void)_updateEmphasis;
 - (BOOL)_isEmphasized;
 - (void)_refreshSelectionOfRows;
-- (void)_positionHeader;
+/* How much of the top of what shows is under the header (0: none, or the table is not in a scroll view) */
+- (CGFloat)_headerCover;
 - (NSSize)_idealSize;
 - (BOOL)_hasViewDelegate;
 - (BOOL)_cellBased;
 - (BOOL)_modelRowCanDragOnPress:(NSInteger)row;
-- (CGFloat)_rowsTop;     /* the header and the margin above the first row */
+- (CGFloat)_rowsTop;     /* the margin above the first row */
 - (CGFloat)_rowsBottom;  /* the margin below the last */
 - (NSRect)_frameOfRow:(NSInteger)row;
 - (NSRect)_visibleRect;

@@ -568,7 +568,206 @@ static void test_row_changes_keep_the_views_of_the_other_rows(void) {
     [window close];
 }
 
+/* --- The header and the coordinates of the rows ---
+   The header is not in the table: the coordinates of the table begin at its first row, the header lies over the top of
+   what shows, and the table can be scrolled until its top is just below it. */
+
+/* 100 rows of 20 points, a header of 28 or none, in a scroll view of 320 x 240 */
+static NSTableView *table_of_hundred(LayoutOwner *owner, BOOL header, NSWindow **window) {
+    owner->rows = 100;
+    NSTableView *table = table_of(owner, @[ @100, @100 ]);
+    table.style = NSTableViewStylePlain;
+    table.intercellSpacing = NSMakeSize(17, 0);
+    table.rowHeight = 20;
+    if (!header) table.headerView = nil;
+    *window = show_table(table, 320, YES);
+    [table reloadData];
+    pump();
+    return table;
+}
+
+static BOOL is_in(NSView *view, NSView *other) {
+    while (view && view != other) view = view.superview;
+    return view != nil;
+}
+
+/* The row whose view is at a point this far below the top of the scroll view, by the window's points; -2: the header is */
+static NSInteger row_below_top(NSTableView *table, CGFloat below) {
+    NSScrollView *scroll = table.enclosingScrollView;
+    NSPoint inWindow = [scroll convertPoint:NSMakePoint(60, below) toView:nil];
+    if (fabs(inWindow.y - (240 - below)) > 0.6) return -3;
+    NSView *hit = [scroll hitTest:[scroll.superview convertPoint:inWindow fromView:nil]];
+    if ([hit isKindOfClass:[NSTableHeaderView class]]) return hit == table.headerView ? -2 : -3;
+    if (!is_in(hit, table)) return -3;
+    return [table rowAtPoint:[table convertPoint:inWindow fromView:nil]];
+}
+
+/* What shows of the table begins this far below its top (GTK 4 moves the widgets with the next frame) */
+#define ASSERT_SHOWS_FROM(table, start)                                                                            \
+    do {                                                                                                           \
+        ASSERT_DOUBLE_EQ(table.enclosingScrollView.documentVisibleRect.origin.y, start, 0.6);                      \
+        ASSERT_DOUBLE_EQ(table.enclosingScrollView.contentView.documentVisibleRect.origin.y, start, 0.6);          \
+        ASSERT_DOUBLE_EQ(table.visibleRect.origin.y, start, 0.6);                                                  \
+        pump();                                                                                                    \
+        ASSERT_DOUBLE_EQ([table convertPoint:NSZeroPoint toView:table.enclosingScrollView].y, -(start), 0.6);      \
+    } while (0)
+
+static void check_row_places(BOOL header) {
+    LayoutOwner *owner = [[LayoutOwner alloc] init];
+    NSWindow *window = nil;
+    NSTableView *table = table_of_hundred(owner, header, &window);
+    NSScrollView *scroll = table.enclosingScrollView;
+    CGFloat top = header ? 28 : 0, from = -top;
+
+    /* the table's own coordinates know nothing of the header, scrolled or not */
+    for (int scrolled = 0; scrolled < 2; scrolled++) {
+        if (scrolled) {
+            [table scrollRowToVisible:50];
+            pump();
+        }
+        ASSERT_DOUBLE_EQ(table.frame.origin.y, 0, 0);
+        ASSERT_DOUBLE_EQ(table.frame.size.height, 2000, 0.6);
+        ASSERT_DOUBLE_EQ([table rectOfRow:0].origin.y, 0, 0);
+        ASSERT_DOUBLE_EQ([table rectOfRow:3].origin.y, 60, 0);
+        ASSERT_DOUBLE_EQ([table frameOfCellAtColumn:1 row:3].origin.y, 60, 0);
+        ASSERT_EQ([table rowAtPoint:NSMakePoint(5, 0)], 0);
+        ASSERT_EQ([table rowAtPoint:NSMakePoint(5, 28)], 1);
+        ASSERT_EQ([table rowAtPoint:NSMakePoint(5, -10)], -1);
+        ASSERT_DOUBLE_EQ(scroll.contentView.frame.origin.y, 0, 0);
+        ASSERT_DOUBLE_EQ(scroll.contentView.frame.size.height, 240, 0);
+        ASSERT_DOUBLE_EQ(scroll.contentSize.height, 240, 0);
+        ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.size.height, 240, 0);
+        /* row 50 is at the bottom (macOS 27 leaves 16 points below it, for the round corner of the window) */
+        if (scrolled) {
+            from = scroll.documentVisibleRect.origin.y;
+            ASSERT_TRUE(from >= 779.4 && from <= 796.6);
+        }
+        ASSERT_SHOWS_FROM(table, from);
+        ASSERT_EQ(row_below_top(table, 5), header ? -2 : (NSInteger)((from + 5) / 20));
+        ASSERT_EQ(row_below_top(table, 21), header ? -2 : (NSInteger)((from + 21) / 20));
+        ASSERT_EQ(row_below_top(table, 41), (NSInteger)((from + 41) / 20));
+        ASSERT_EQ(row_below_top(table, 150), (NSInteger)((from + 150) / 20));
+    }
+
+    /* a row which shows stays; one above comes out from under the header; the first one with all above it */
+    [table scrollRowToVisible:44];
+    ASSERT_SHOWS_FROM(table, from);
+    [table scrollRowToVisible:10];
+    ASSERT_SHOWS_FROM(table, 200 - top);
+    [table scrollRowToVisible:0];
+    ASSERT_SHOWS_FROM(table, -top);
+    /* a point goes to the top of the clip view, which is under the header; there is nothing beyond the header's room */
+    [table scrollPoint:NSMakePoint(0, 300)];
+    ASSERT_SHOWS_FROM(table, 300);
+    [table scrollPoint:NSMakePoint(0, 0)];
+    ASSERT_SHOWS_FROM(table, 0);
+    [table scrollPoint:NSMakePoint(0, -100)];
+    ASSERT_SHOWS_FROM(table, -top);
+    [scroll.contentView scrollToPoint:NSMakePoint(0, 100)];
+    ASSERT_SHOWS_FROM(table, 100);
+    [table scrollPoint:NSMakePoint(0, 5000)];
+    ASSERT_SHOWS_FROM(table, 1760);
+    [table scrollRectToVisible:NSMakeRect(0, 200, 10, 20)];
+    ASSERT_SHOWS_FROM(table, 200 - top);
+    [window close];
+}
+
+static void test_rows_of_a_table_with_a_header(void) { check_row_places(YES); }
+static void test_rows_of_a_table_without_a_header(void) { check_row_places(NO); }
+
+static void test_header_is_in_a_clip_view_of_its_own(void) {
+    LayoutOwner *owner = [[LayoutOwner alloc] init];
+    NSWindow *window = nil;
+    NSTableView *table = table_of_hundred(owner, YES, &window);
+    NSScrollView *scroll = table.enclosingScrollView;
+    NSTableHeaderView *header = table.headerView;
+    for (int scrolled = 0; scrolled < 2; scrolled++) {
+        if (scrolled) {
+            [table scrollPoint:NSMakePoint(0, 300)];
+            pump();
+        }
+        NSView *clip = header.superview;
+        ASSERT_TRUE([clip isKindOfClass:[NSClipView class]] && clip != scroll.contentView);
+        ASSERT_TRUE(clip.superview == scroll && table.superview == scroll.contentView);
+        ASSERT_TRUE(![table.subviews containsObject:header] && !is_in(header, table));
+        ASSERT_TRUE(header.enclosingScrollView != scroll);
+        ASSERT_TRUE(header.window == window);
+        ASSERT_DOUBLE_EQ(clip.frame.origin.y, 0, 0);
+        ASSERT_DOUBLE_EQ(clip.frame.size.height, 28, 0);
+        ASSERT_DOUBLE_EQ(header.frame.origin.y, 0, 0);
+        ASSERT_DOUBLE_EQ(header.frame.size.height, 28, 0);
+        ASSERT_DOUBLE_EQ(header.frame.size.width, table.frame.size.width, 0.6);
+        NSRect r = [header convertRect:header.bounds toView:nil];
+        ASSERT_DOUBLE_EQ(r.origin.x, 0, 0.6);
+        ASSERT_DOUBLE_EQ(r.origin.y, 212, 0.6);
+        ASSERT_DOUBLE_EQ(r.size.height, 28, 0.6);
+    }
+    [window close];
+}
+
+/* The rows move up when the header goes; a new one shows, and the table keeps the focus */
+static void test_header_set_and_taken_away_later(void) {
+    LayoutOwner *owner = [[LayoutOwner alloc] init];
+    NSWindow *window = nil;
+    NSTableView *table = table_of_hundred(owner, NO, &window);
+    [window makeFirstResponder:table];
+    ASSERT_EQ(row_below_top(table, 5), 0);
+    NSTableHeaderView *header = [[NSTableHeaderView alloc] initWithFrame:NSMakeRect(0, 0, 320, 28)];
+    table.headerView = header;
+    pump();
+    ASSERT_TRUE(header.superview != nil);
+    ASSERT_TRUE(window.firstResponder == table);
+    [table scrollRowToVisible:0];
+    ASSERT_SHOWS_FROM(table, -28);
+    ASSERT_EQ(row_below_top(table, 5), -2);
+    ASSERT_EQ(row_below_top(table, 40), 0);
+    table.headerView = nil;
+    pump();
+    ASSERT_TRUE(!is_in(header, table.enclosingScrollView));
+    ASSERT_TRUE(window.firstResponder == table);
+    ASSERT_SHOWS_FROM(table, 0);
+    ASSERT_EQ(row_below_top(table, 5), 0);
+    ASSERT_DOUBLE_EQ(table.frame.size.height, 2000, 0.6);
+    [window close];
+}
+
+/* Outside of a scroll view a table has a header which nothing shows; in one again the header shows again */
+static void test_table_moves_out_of_its_scroll_view(void) {
+    LayoutOwner *owner = [[LayoutOwner alloc] init];
+    NSWindow *window = nil;
+    NSTableView *table = table_of_hundred(owner, YES, &window);
+    NSTableHeaderView *header = table.headerView;
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 320, 240)];
+    window.contentView = content;
+    table.frame = NSMakeRect(0, 0, 320, 240);
+    [content addSubview:table];
+    pump();
+    ASSERT_TRUE(table.headerView == header && !is_in(header, content));
+    ASSERT_TRUE(table.superview == content);
+    ASSERT_DOUBLE_EQ([table rectOfRow:0].origin.y, 0, 0);
+
+    NSScrollView *second = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 320, 240)];
+    window.contentView = second;
+    second.documentView = table;
+    pump();
+    ASSERT_TRUE(header.superview.superview == second);
+    ASSERT_EQ(row_below_top(table, 5), -2);
+    ASSERT_EQ(row_below_top(table, 40), 0);
+
+    /* another document in its place */
+    second.documentView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    pump();
+    ASSERT_TRUE(!is_in(header, second));
+    ASSERT_DOUBLE_EQ(second.documentVisibleRect.origin.x, 0, 0);
+    [window close];
+}
+
 void run_table_layout_tests(void) {
+    RUN_TEST(test_rows_of_a_table_with_a_header);
+    RUN_TEST(test_rows_of_a_table_without_a_header);
+    RUN_TEST(test_header_is_in_a_clip_view_of_its_own);
+    RUN_TEST(test_header_set_and_taken_away_later);
+    RUN_TEST(test_table_moves_out_of_its_scroll_view);
     RUN_TEST(test_table_defaults);
     RUN_TEST(test_row_views_where_the_delegate_gives_none);
     RUN_TEST(test_row_changes_keep_the_views_of_the_other_rows);

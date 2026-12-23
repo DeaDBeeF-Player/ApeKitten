@@ -18,6 +18,8 @@
 - (NSRect)_clipFrame;
 - (void)_crScrollToOffset:(NSPoint)offset;
 - (void)_documentFollowsClip;
+- (void)_placeTableHeader;
+- (NSPoint)_tableScrollOffset;
 @end
 
 /* A text view may scroll itself (backend/_crb_textview.h): it knows then what of it shows */
@@ -36,6 +38,7 @@ static BOOL _cr_visible_rect(NSScrollView *scroll, NSRect *visible) {
     NSPoint offset;
     if (!document || ![scroll _peer] || !_crb_scroll_view_offset([scroll _peer], &offset)) return NO;
     NSSize size = [scroll _clipFrame].size;
+    offset.y -= [scroll _tableHeaderHeight]; /* (the scrolled area begins with the room for the header) */
     CGFloat y = document.isFlipped ? offset.y : document.frame.size.height - offset.y - size.height;
     /* (a document which is lower than what shows is at its bottom, or at its top in a clip view flipped by a subclass) */
     if (y < 0.0 && !document.isFlipped && !scroll.contentView.isFlipped) y = 0.0;
@@ -45,6 +48,7 @@ static BOOL _cr_visible_rect(NSScrollView *scroll, NSRect *visible) {
 
 void _CRScrollViewScrolled(NSView *view) {
     if (![view isKindOfClass:[NSScrollView class]]) return;
+    [(NSScrollView *)view _placeTableHeader];
     NSClipView *clip = [(NSScrollView *)view contentView];
     if (clip.postsBoundsChangedNotifications) {
         [NSNotificationCenter.defaultCenter postNotificationName:NSViewBoundsDidChangeNotification object:clip];
@@ -91,9 +95,89 @@ void _CRScrollViewViewportChanged(NSView *view) {
 }
 @end
 
+/* --- The header of a table ---
+   As in AppKit the header is not in the table, whose coordinates begin at its first row: it is in a clip view of its
+   own, which lies over the top of what shows of the table, and the table can be scrolled until its top is just below
+   it. The peer of a scroll view scrolls one peer. That is the table's when it has no header; else it is the one of a
+   holder, a view which no program sees, with room for the header above the table. The header clip view is in it too and
+   goes to the top of what shows with every scroll. The table's superview is that of any document. */
+
+@implementation _CRTableHeaderClipView
+
+- (BOOL)isFlipped { return YES; }
+
+/* In the scroll view, over its clip view (whose coordinates count from the bottom in a subclass which is not flipped) */
+- (NSRect)frame {
+    if (![_superview isKindOfClass:[NSScrollView class]]) return [super frame];
+    NSScrollView *scroll = (NSScrollView *)_superview;
+    NSRect r = [scroll _clipFrame];
+    CGFloat height = [scroll _tableHeaderHeight];
+    if (!scroll.isFlipped) r.origin.y = NSMaxY(r) - height;
+    r.size.height = height;
+    return r;
+}
+
+/* The header scrolls sideways with the table */
+- (NSRect)bounds {
+    NSSize size = self.frame.size;
+    CGFloat x = [_superview isKindOfClass:[NSScrollView class]] ? [(NSScrollView *)_superview _tableScrollOffset].x : 0.0;
+    return NSMakeRect(x, 0, size.width, size.height);
+}
+
+- (NSRect)documentVisibleRect { return self.bounds; }
+
+- (void)scrollToPoint:(NSPoint)newOrigin { (void)newOrigin; }
+
+- (void)_layoutSubviewsWidth:(int)W height:(int)H {
+    for (NSView *view in [_subviews copy]) [view _allocateInParentX:0 y:0 width:W height:H];
+}
+
+@end
+
+@interface _CRTableHolderView : NSView {
+@public
+    __weak NSScrollView *_scroll;
+    NSTableView *_table;
+    _CRTableHeaderClipView *_headerClip;
+}
+@end
+
+@implementation _CRTableHolderView
+
+- (BOOL)isFlipped { return YES; }
+
+- (void)_measureOwnLayoutVertical:(BOOL)vertical minimum:(int *)minimum natural:(int *)natural {
+    *minimum = 0;
+    *natural = 0;
+    if (![_table _peer]) return;
+    _crb_view_measure([_table _peer], vertical, -1, minimum, natural);
+    if (!vertical) return;
+    int header = (int)[_scroll _tableHeaderHeight];
+    *minimum += header;
+    *natural += header;
+}
+
+- (void)_placeHeaderClipWidth:(int)W {
+    CGFloat height = [_scroll _tableHeaderHeight];
+    if (height <= 0.0) return;
+    [_headerClip _placeInParentX:0 y:(int)[_scroll _tableScrollOffset].y width:W height:(int)height];
+}
+
+- (void)_layoutSubviewsWidth:(int)W height:(int)H {
+    int header = (int)[_scroll _tableHeaderHeight];
+    NSRect old = _table->_frame;
+    [_table _placeInParentX:0 y:header width:W height:H - header];
+    _table->_frame.origin = NSZeroPoint; /* (its place in the clip view, not in this one) */
+    [_table _postFrameChangeFrom:old];
+    [self _placeHeaderClipWidth:W];
+}
+
+@end
+
 @implementation NSScrollView {
     NSView *_documentView;
     NSClipView *_clipView;
+    _CRTableHolderView *_holder; /* nil: the peer of the document itself is scrolled */
     BOOL _programmaticScroll;   /* the program is scrolling: the user is not */
     BOOL _liveScrolling;        /* between WillStart and DidEnd of a live scroll */
     NSUInteger _liveScrollGeneration;
@@ -249,19 +333,130 @@ static BOOL _cr_document_is_tied(NSView *document, BOOL vertical) {
 /* The document view is not among the subviews: the focus of a control in it goes to that control, not to us */
 - (NSView *)_deepestViewContainingPeer:(CRViewPeer)target {
     NSView *found = [_documentView _deepestViewContainingPeer:target];
+    if (!found && _holder) found = [_holder->_headerClip _deepestViewContainingPeer:target];
     return found ?: [super _deepestViewContainingPeer:target];
 }
 
 - (void)setDocumentView:(NSView *)documentView {
+    if (documentView != _documentView) {
+        [self _releaseTable];
+        NSView *other = documentView ? documentView->_superview : nil;
+        if ([other isKindOfClass:[NSScrollView class]] && [(NSScrollView *)other _holdsTable:documentView]) {
+            [(NSScrollView *)other _releaseTable];
+        }
+    }
     _documentView = documentView;
     _clipView.documentView = documentView;
     if (documentView) {
         [documentView _setSuperview:self];
     }
-    if (_peer) {
+    if (_peer && ![self _holdTable]) {
         _crb_scroll_view_set_content(_peer, documentView ? [documentView _peer] : NULL);
     }
     if (documentView) [self _documentGotFrame];
+}
+
+/* The document leaves for another superview, or none */
+- (void)willRemoveSubview:(NSView *)subview {
+    [super willRemoveSubview:subview];
+    if ([self _holdsTable:subview]) [self _releaseTable];
+}
+
+- (NSTableHeaderView *)_tableHeader {
+    return [_documentView isKindOfClass:[NSTableView class]] ? [(NSTableView *)_documentView headerView] : nil;
+}
+
+- (CGFloat)_tableHeaderHeight {
+    return [self _tableHeader] ? CR_TABLE_HEADER_HEIGHT : 0.0;
+}
+
+- (BOOL)_holdsTable:(NSView *)view {
+    return _holder && _holder->_table == view;
+}
+
+/* How far the scrolled area is scrolled */
+- (NSPoint)_tableScrollOffset {
+    NSPoint offset;
+    return _peer && _crb_scroll_view_offset(_peer, &offset) ? offset : NSZeroPoint;
+}
+
+/* Puts a table which has a header into a holder; NO: the document needs none. (A table whose header goes stays in its
+   holder: it would lose the focus on the way out.) */
+- (BOOL)_holdTable {
+    if (!_peer || (!_holder && ![self _tableHeader])) return NO;
+    if (!_holder) {
+        NSTableView *table = (NSTableView *)_documentView;
+        CRViewPeer peer = [table _peer];
+        if (!peer) return NO;
+        NSWindow *window = table.window;
+        NSResponder *first = window.firstResponder;
+        _holder = [[_CRTableHolderView alloc] initWithFrame:NSZeroRect];
+        _holder->_scroll = self;
+        _holder->_table = table;
+        _holder->_headerClip = [[_CRTableHeaderClipView alloc] initWithFrame:NSZeroRect];
+        [_holder->_headerClip _setSuperview:self];
+        /* (so that their peers leave the holder's when it goes) */
+        [_holder->_subviews addObject:table];
+        [_holder->_subviews addObject:_holder->_headerClip];
+        if (_crb_view_is_scrolled_content(peer)) _crb_scroll_view_set_content(_peer, NULL);
+        if (_crb_view_parent(peer)) _crb_view_remove_from_parent(peer);
+        _crb_view_add_child([_holder _peer], peer);
+        _crb_view_add_child([_holder _peer], [_holder->_headerClip _peer]);
+        _crb_scroll_view_set_content(_peer, [_holder _peer]);
+        /* a header which is set in a table with the focus: the table's peer was in no window for a moment */
+        NSView *focused = [first isKindOfClass:[NSView class]] ? (NSView *)first : nil;
+        while (focused && focused != table) focused = focused.superview;
+        if (focused) {
+            if (first != window.firstResponder) [window makeFirstResponder:first];
+            /* (also when it still is: the toolkit may move the focus on later, from the peer which went) */
+            CRViewPeer focus = [(NSView *)first _peer];
+            if (focus) _crb_view_grab_focus(focus);
+        }
+    }
+    NSTableHeaderView *header = [self _tableHeader];
+    for (NSView *old in _holder->_headerClip.subviews) {
+        if (old != header) [old removeFromSuperview];
+    }
+    if (header && header.superview != _holder->_headerClip) [_holder->_headerClip addSubview:header];
+    _holder->_headerClip.documentView = header;
+    _crb_view_set_visible([_holder->_headerClip _peer], header != nil);
+    /* the toolkit would scroll to the top of the table, which leaves its first row under the header */
+    _crb_scroll_view_set_scrolls_to_focus(_peer, header == nil);
+    _crb_view_queue_layout([_holder _peer]);
+    return YES;
+}
+
+/* The table is no longer the document (or its header not in this scroll view) */
+- (void)_releaseTable {
+    if (!_holder) return;
+    _CRTableHolderView *holder = _holder;
+    _holder = nil;
+    if (_peer) {
+        _crb_scroll_view_set_scrolls_to_focus(_peer, YES);
+        _crb_scroll_view_set_content(_peer, NULL);
+    }
+    for (NSView *view in holder->_headerClip.subviews) [view removeFromSuperview];
+    [holder->_headerClip _setSuperview:nil];
+    for (NSView *view in holder->_subviews) {
+        if ([view _peer] && _crb_view_parent([view _peer]) == [holder _peer]) _crb_view_remove_from_parent([view _peer]);
+    }
+    [holder->_subviews removeAllObjects];
+}
+
+- (void)_tableHeaderChanged {
+    [self _holdTable];
+}
+
+/* The table was scrolled: the header stays at the top of what shows. At once, for the points which a program converts
+   now, and with the layout, for a toolkit which places it only there. */
+- (void)_placeTableHeader {
+    if (!_holder) return;
+    int w = 0, h = 0;
+    _crb_view_size([_holder _peer], &w, &h);
+    if (w > 1 && h > 1) [_holder _placeHeaderClipWidth:w];
+    _crb_view_queue_place([_holder _peer]);
+    /* (the backend has the scrolled peer painted again, which is the holder) */
+    if (!_crb_view_paint_keeps_hidden_parts()) [_holder->_table setNeedsDisplay:YES];
 }
 
 - (NSRect)documentVisibleRect {
@@ -280,6 +475,7 @@ static BOOL _cr_document_is_tied(NSView *document, BOOL vertical) {
 /* The point of the document, from its top left, which goes to the top left of what shows */
 - (void)_crScrollToOffset:(NSPoint)offset {
     if (!_peer || !_documentView) return;
+    offset.y += [self _tableHeaderHeight];
     BOOL was = _programmaticScroll;
     _programmaticScroll = YES; /* (the backend tells of the change at once, from inside) */
     _crb_scroll_view_scroll_to(_peer, offset);
@@ -333,6 +529,11 @@ static int _cr_border_width(NSUInteger type) {
 
 - (NSView *)hitTest:(NSPoint)point {
     NSView *hit = [super hitTest:point];
+    if (hit == self && [self _tableHeaderHeight] > 0.0 && _holder) {
+        /* the header lies over the table */
+        NSView *headerHit = [_holder->_headerClip hitTest:[self convertPoint:point fromView:self.superview]];
+        if (headerHit) return headerHit;
+    }
     if (hit == self && _documentView) {
         /* (in the coordinates of the document's superview, the clip view) */
         NSPoint local = [_documentView.superview convertPoint:point fromView:self.superview];

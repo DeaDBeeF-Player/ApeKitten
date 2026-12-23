@@ -259,8 +259,7 @@ void _CRTableRowTellAddedView(NSView *superview, NSView *view) {
     if (self) {
         _columns = [NSMutableArray array];
         _headerView = [[NSTableHeaderView alloc] initWithFrame:NSZeroRect];
-        _headerView.tableView = self;
-        [self addSubview:_headerView];
+        _headerView.tableView = self; /* (it shows when the table is in a scroll view, which places it) */
         _anchorRow = -1;
         _leadRow = -1;
         _selected = [NSMutableIndexSet indexSet];
@@ -564,11 +563,15 @@ void _CRTableRowTellAddedView(NSView *superview, NSView *view) {
     if (_headerView == headerView) return;
     [_headerView removeFromSuperview];
     _headerView = headerView;
-    if (_headerView) {
-        _headerView.tableView = self;
-        [self addSubview:_headerView];
-    }
-    [self _heightsChanged]; /* the margin above the rows */
+    _headerView.tableView = self;
+    NSScrollView *scroll = self.enclosingScrollView;
+    if (scroll.documentView == self) [scroll _tableHeaderChanged];
+    [self _heightsChanged]; /* the margin above the rows, and how much of the scroll view is left for them */
+}
+
+/* As in AppKit all that shows, with the part above the first row which is under the header */
+- (NSRect)visibleRect {
+    return _headerView && self.enclosingScrollView.documentView == self ? [self _visibleRect] : [super visibleRect];
 }
 
 - (void)_rebuildHeader {

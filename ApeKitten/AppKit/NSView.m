@@ -218,11 +218,13 @@ static void _cr_tell_will_move_to_window(NSView *view, NSWindow *newWindow) {
 }
 
 - (NSScrollView *)enclosingScrollView {
-    NSView *cur = _superview;
+    NSView *below = self, *cur = _superview;
     while (cur) {
-        if ([cur isKindOfClass:[NSScrollView class]]) {
+        /* (as in AppKit the header of a table is not in the scroll view which shows it: it does not scroll) */
+        if ([cur isKindOfClass:[NSScrollView class]] && ![below isKindOfClass:[_CRTableHeaderClipView class]]) {
             return (NSScrollView *)cur;
         }
+        below = cur;
         cur = cur->_superview;
     }
     return nil;
@@ -604,7 +606,8 @@ static BOOL _cr_convert_between(NSView *from, BOOL fromFlipped, NSView *to, BOOL
     NSPoint origin = shown.origin;
     if (target.origin.x < shown.origin.x) origin.x = target.origin.x;
     else if (NSMaxX(target) > NSMaxX(shown)) origin.x = fmin(target.origin.x, NSMaxX(target) - shown.size.width);
-    if (target.origin.y < shown.origin.y) origin.y = target.origin.y;
+    CGFloat header = [scroll _tableHeaderHeight]; /* what is under the header of a table is not visible */
+    if (target.origin.y < shown.origin.y + header) origin.y = target.origin.y - header;
     else if (NSMaxY(target) > NSMaxY(shown)) origin.y = fmin(target.origin.y, NSMaxY(target) - shown.size.height);
     if (origin.x == shown.origin.x && origin.y == shown.origin.y) return NO;
     [document scrollPoint:origin];

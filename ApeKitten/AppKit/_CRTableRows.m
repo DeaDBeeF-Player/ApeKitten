@@ -78,7 +78,12 @@ static NSString *_cr_cell_value_string(id val) {
 - (CGFloat)_rowsTop {
     CGFloat left, right, vertical;
     [self _getMarginsLeft:&left right:&right vertical:&vertical];
-    return vertical + (_headerView ? CR_TABLE_HEADER_HEIGHT : 0.0);
+    return vertical;
+}
+
+- (CGFloat)_headerCover {
+    NSScrollView *scroll = self.enclosingScrollView;
+    return scroll.documentView == self ? [scroll _tableHeaderHeight] : 0.0;
 }
 
 - (CGFloat)_rowsBottom {
@@ -102,7 +107,8 @@ static NSString *_cr_cell_value_string(id val) {
     NSScrollView *scroll = self.enclosingScrollView;
     NSSize clip = scroll ? scroll.contentSize : self.frame.size;
     CGFloat width = MAX(clip.width, [self _columnsWidth]);
-    CGFloat height = MAX([self _rowsTop] + [self _modelTotalHeight] + [self _rowsBottom], scroll ? clip.height : 0.0);
+    CGFloat height = MAX([self _rowsTop] + [self _modelTotalHeight] + [self _rowsBottom],
+                         scroll ? clip.height - [self _headerCover] : 0.0);
     return NSMakeSize(width, height);
 }
 
@@ -126,15 +132,7 @@ static NSString *_cr_cell_value_string(id val) {
     NSSize size = [self _idealSize];
     if (!NSEqualSizes(size, self.frame.size)) [self setFrameSize:size];
     [self invalidateIntrinsicContentSize];
-    [self _positionHeader];
     _syncing = NO;
-}
-
-- (void)_positionHeader {
-    if (!_headerView) return;
-    NSRect visible = [self _visibleRect];
-    NSRect frame = NSMakeRect(0, MAX(visible.origin.y, 0.0), self.frame.size.width, CR_TABLE_HEADER_HEIGHT);
-    if (!NSEqualRects(_headerView.frame, frame)) _headerView.frame = frame;
 }
 
 /* The rows are other: the size, the rows with views, the picture */
@@ -399,10 +397,7 @@ static NSString *_cr_cell_value_string(id val) {
     rowView.frame = NSMakeRect(0, y, self.frame.size.width, [self _modelHeightOfRow:row]);
     rowView.selected = [self _modelRowSelected:row] && ![self _contextMenuHidesSelectionOfRow:row];
     rowView.emphasized = _emphasizedNow;
-    if (attach) {
-        if (_headerView) [self addSubview:rowView positioned:NSWindowBelow relativeTo:_headerView];
-        else [self addSubview:rowView];
-    }
+    if (attach) [self addSubview:rowView];
     NSUInteger columns = MAX(_columns.count, (NSUInteger)1);
     for (NSUInteger i = 0; i < columns; i++) {
         NSTableColumn *column = _columns.count ? _columns[i] : nil;
@@ -474,7 +469,6 @@ static NSString *_cr_cell_value_string(id val) {
     for (NSInteger row = _liveFirst + (NSInteger)_live.count; row < end; row++) {
         [_live addObject:[self _makeLiveForRow:row attach:YES]];
     }
-    [self _positionHeader];
     [self _layoutNow];
 }
 
@@ -623,15 +617,15 @@ static NSString *_cr_cell_value_string(id val) {
     NSRect rowFrame = [self _frameOfRow:row];
     NSRect visible = [self _visibleRect];
     CGFloat y = visible.origin.y;
-    CGFloat headerHeight = _headerView ? CR_TABLE_HEADER_HEIGHT : 0.0;
-    if (rowFrame.origin.y < y + headerHeight) {
-        y = rowFrame.origin.y - [self _rowsTop]; /* (a row is not left under the header) */
+    CGFloat header = [self _headerCover];
+    if (rowFrame.origin.y < y + header) {
+        y = rowFrame.origin.y - [self _rowsTop] - header; /* (a row is not left under the header) */
     } else if (NSMaxY(rowFrame) > NSMaxY(visible)) {
         y = NSMaxY(rowFrame) - visible.size.height;
     } else {
         return;
     }
-    [self scrollPoint:NSMakePoint(visible.origin.x, MAX(y, 0.0))];
+    [self scrollPoint:NSMakePoint(visible.origin.x, MAX(y, -header))];
 }
 
 /* --- Selection --- */
@@ -724,7 +718,6 @@ static NSString *_cr_cell_value_string(id val) {
 - (void)_scrolled:(NSNotification *)notification {
     (void)notification;
     [self _updateRows];
-    [self _positionHeader];
 }
 
 - (void)_scrollViewResized:(NSNotification *)notification {
@@ -781,7 +774,6 @@ static NSString *_cr_cell_value_string(id val) {
         frame.size.width = newSize.width;
         live->view.frame = frame;
     }
-    [self _positionHeader];
     [self setNeedsDisplay:YES];
 }
 
@@ -1020,9 +1012,6 @@ static NSString *_cr_cell_value_string(id val) {
 - (NSView *)hitTest:(NSPoint)point {
     NSView *hit = [super hitTest:point];
     if (!hit || hit == self) return hit;
-    for (NSView *up = hit; _headerView && up; up = up.superview) {
-        if (up == _headerView) return hit;
-    }
     for (NSView *view = hit; view && view != self; view = view.superview) {
         if (![view isKindOfClass:[NSControl class]] || [view isKindOfClass:[NSImageView class]]) continue;
         if ([view isKindOfClass:[NSTextField class]]) {
@@ -1169,17 +1158,17 @@ static NSString *_cr_cell_value_string(id val) {
 - (void)_scrollByPages:(CGFloat)pages {
     NSRect visible = [self _visibleRect];
     CGFloat y = visible.origin.y + pages * visible.size.height;
-    y = MAX(0.0, MIN(y, self.frame.size.height - visible.size.height));
+    y = MAX(-[self _headerCover], MIN(y, self.frame.size.height - visible.size.height));
     [self scrollPoint:NSMakePoint(visible.origin.x, y)];
 }
 
 - (void)_autoscrollForPoint:(NSPoint)point {
     NSRect visible = [self _visibleRect];
-    CGFloat edge = 24.0;
-    if (point.y < visible.origin.y + edge) {
-        [self scrollPoint:NSMakePoint(visible.origin.x, MAX(visible.origin.y - 12.0, 0.0))];
+    CGFloat edge = 24.0, header = [self _headerCover]; /* (a drag over the header is not over the table) */
+    if (point.y < visible.origin.y + header + edge) {
+        [self scrollPoint:NSMakePoint(visible.origin.x, MAX(visible.origin.y - 12.0, -header))];
     } else if (point.y > NSMaxY(visible) - edge) {
-        [self scrollPoint:NSMakePoint(visible.origin.x, MIN(visible.origin.y + 12.0, MAX(self.frame.size.height - visible.size.height, 0.0)))];
+        [self scrollPoint:NSMakePoint(visible.origin.x, MIN(visible.origin.y + 12.0, MAX(self.frame.size.height - visible.size.height, -header)))];
     }
 }
 
@@ -1308,10 +1297,10 @@ static NSString *_cr_cell_value_string(id val) {
             if ([self _moveLeadByRows:1 extend:shift]) return;
             break;
         case kTableKeyHome:
-            [self scrollPoint:NSMakePoint(0, 0)];
+            [self scrollPoint:NSMakePoint(0, -[self _headerCover])];
             return;
         case kTableKeyEnd:
-            [self scrollPoint:NSMakePoint(0, MAX(self.frame.size.height - [self _visibleRect].size.height, 0.0))];
+            [self scrollPoint:NSMakePoint(0, MAX(self.frame.size.height - [self _visibleRect].size.height, -[self _headerCover]))];
             return;
         case kTablePageUp:
             [self _scrollByPages:-0.9];

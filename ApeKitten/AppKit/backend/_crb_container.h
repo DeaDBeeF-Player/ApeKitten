@@ -33,6 +33,9 @@ extern void _crb_scroll_view_set_content(CRViewPeer peer, CRViewPeer _Nullable c
 extern void _crb_scroll_view_set_fit(CRViewPeer peer, BOOL width, BOOL height, BOOL atBottom);
 /* A scroller which is allowed shows when the content does not fit */
 extern void _crb_scroll_view_set_scrollers(CRViewPeer peer, BOOL horizontal, BOOL vertical);
+/* Whether the toolkit scrolls to what gets the keyboard focus in the content (NO: the program does). For a toolkit which
+   does that; new content starts with YES. */
+extern void _crb_scroll_view_set_scrolls_to_focus(CRViewPeer peer, BOOL scrolls);
 /* A frame around the content, so many points wide: 0 none, 1 a line, 2 a groove */
 extern void _crb_scroll_view_set_border(CRViewPeer peer, int width);
 /* The part of the scroll view where its content shows, from the top left; NO when it is not known */

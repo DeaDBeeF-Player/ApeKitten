@@ -130,7 +130,10 @@ static HeaderFixture make_fixture(BOOL cellViews, CGFloat windowWidth, int count
                                            styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
                                              backing:NSBackingStoreBuffered
                                                defer:NO];
-    f.window.contentView = f.table;
+    /* (a table outside of a scroll view shows no header; in one which has no size yet the columns fill the width) */
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    scroll.documentView = f.table;
+    f.window.contentView = scroll;
     [f.window makeKeyAndOrderFront:nil];
     pump_idle(250); /* (the first paint and the layout of the new window: the tests read what they show, no single state tells) */
     return f;
@@ -139,12 +142,11 @@ static HeaderFixture make_fixture(BOOL cellViews, CGFloat windowWidth, int count
 /* Every visible column has its cells at the x and the width the table says; the header is above the first row; a
    hidden column has no cells. Returns the number of the columns that were compared, or -1 for a mismatch (printed) */
 static int compare_header_to_cells(NSTableView *tv, NSArray<NSTableColumn *> *columns) {
-    NSTableHeaderView *header = tv.headerView;
-    if (!header) return -1;
+    if (!tv.headerView) return -1;
+    NSRect header = [tv convertRect:tv.headerView.bounds fromView:tv.headerView];
     NSRect first = [tv frameOfCellAtColumn:0 row:0];
-    if (header.frame.origin.y + header.frame.size.height > first.origin.y + 0.5 && !columns[0].hidden) {
-        fprintf(stderr, "    header %.1f..%.1f over the first row at %.1f\n", header.frame.origin.y,
-                header.frame.origin.y + header.frame.size.height, first.origin.y);
+    if (NSMaxY(header) > first.origin.y + 0.5 && !columns[0].hidden) {
+        fprintf(stderr, "    header %.1f..%.1f over the first row at %.1f\n", NSMinY(header), NSMaxY(header), first.origin.y);
         return -1;
     }
     int compared = 0;
@@ -244,11 +246,10 @@ static void test_table_header_follows_the_cells_of_a_table_of_cell_views(void) {
    from the strip's background (taken from the same row in the empty right part of the title) */
 static BOOL has_line_after(NSTableView *tv, int n) {
     NSRect cell = [tv frameOfCellAtColumn:n row:0];
-    CRRender r = render_view(tv);
+    CRRender r = render_view(tv.headerView); /* (whose x is that of the table) */
     if (r.width <= 0) return NO;
-    NSRect header = tv.headerView.frame;
     int right = (int)(cell.origin.x + cell.size.width);
-    int top = (int)header.origin.y + 2, bottom = (int)(header.origin.y + header.size.height) - 2;
+    int top = 2, bottom = r.height - 2;
     BOOL found = NO;
     int reach = (int)tv.intercellSpacing.width + 1; /* the line is in the space between the cells of two columns */
     for (int cx = right - 3; cx <= right + reach && !found; cx++) {
@@ -360,7 +361,9 @@ static void test_table_header_of_an_outline_view_has_lines(void) {
                                                 styleMask:NSWindowStyleMaskTitled
                                                   backing:NSBackingStoreBuffered
                                                     defer:NO];
-    win.contentView = ov;
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 700, 240)];
+    scroll.documentView = ov;
+    win.contentView = scroll;
     [win makeKeyAndOrderFront:nil];
     WAIT_FOR(ov.headerView != nil && has_line_after(ov, 0));
     ASSERT_TRUE(ov.headerView != nil);
@@ -372,8 +375,7 @@ static void test_table_header_of_an_outline_view_has_lines(void) {
 /* --- the header and the mouse --- */
 
 static NSPoint header_point(NSTableView *tv, CGFloat x) {
-    NSRect header = tv.headerView.frame;
-    return [tv convertPoint:NSMakePoint(x, header.origin.y + header.size.height / 2.0) toView:nil];
+    return [tv.headerView convertPoint:NSMakePoint(x, tv.headerView.bounds.size.height / 2.0) toView:nil];
 }
 
 static void test_header_click_reaches_the_delegate_and_a_drag_resizes(void) {
@@ -473,6 +475,9 @@ static void test_content_view_moved_into_the_new_content_view(void) {
     render_prepare_colours();
     HeaderFixture f = make_fixture(NO, 700, 1, (CGFloat[]){ 200 });
     NSTableView *tv = f.table;
+    [tv removeFromSuperview]; /* (out of the scroll view of the fixture) */
+    f.window.contentView = tv;
+    pump_idle(60); /* (the first paint of the new content view: no state to wait for) */
     NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 700, 240)];
     tv.frame = NSMakeRect(0, 0, 700, 200);
     [content addSubview:tv]; /* (still the content view of the window here) */

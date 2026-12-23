@@ -10,6 +10,7 @@
  */
 
 #import "_CRViewLayout.h"
+#import "_CRView.h"
 #define CR_CASSOWARY_IMPLEMENTATION
 #import "CRCassowary.h"
 #import "backend/_crb_view.h"
@@ -856,11 +857,19 @@ BOOL _CRViewLayoutDependsOnWidth(NSView *view, CRViewPeer peer) {
     return view->_subviews.count > 0 || view->_layoutConstraints.count > 0;
 }
 
+/* The table of a scroll view which shows the table's header: scrolled content too, though not directly in the area */
+static BOOL _cr_is_held_table(NSView *view) {
+    NSView *sv = view->_superview;
+    return [sv isKindOfClass:[NSScrollView class]] && [(NSScrollView *)sv _holdsTable:view];
+}
+
 void _CRViewLayoutMeasure(NSView *view, CRViewPeer peer, BOOL vertical, int forSize, int *minimum, int *natural) {
     *minimum = 0;
     *natural = 0;
     BOOL fits = NO, scrolls = NO; /* of a document view: has its own size on this axis; can be scrolled along it */
-    if (_crb_view_is_scrolled_content(peer) && [view->_superview isKindOfClass:[NSScrollView class]]) {
+    BOOL document = _crb_view_is_scrolled_content(peer);
+    if ((document || _cr_is_held_table(view)) && [view->_superview isKindOfClass:[NSScrollView class]]) {
+        document = YES;
         NSScrollView *sv = (NSScrollView *)view->_superview;
         CGFloat size = 0.0;
         scrolls = vertical ? sv.hasVerticalScroller : sv.hasHorizontalScroller;
@@ -872,7 +881,10 @@ void _CRViewLayoutMeasure(NSView *view, CRViewPeer peer, BOOL vertical, int forS
         }
         fits = [sv _documentFitsVertical:vertical];
     }
-    if (_crb_view_has_custom_layout(peer)) return;
+    if (_crb_view_has_custom_layout(peer)) {
+        [view _measureOwnLayoutVertical:vertical minimum:minimum natural:natural];
+        return;
+    }
     if (!_cr_peer_is_al_root(peer)) return;
 
     if (view->_subviews.count == 0 && view->_layoutConstraints.count == 0) {
@@ -892,7 +904,7 @@ void _CRViewLayoutMeasure(NSView *view, CRViewPeer peer, BOOL vertical, int forS
 
     /* What a scroll view scrolls: without horizontal scrolling, report minimum as natural width so
        the scrolled area sizes the document to the visible width and wraps content instead of clipping. */
-    if (_crb_view_is_scrolled_content(peer)) {
+    if (document) {
         if (fits && !vertical) {
             if (scrolls) minSz = natSz;
         } else if (!vertical) {
@@ -1309,6 +1321,12 @@ CR_BUILTIN_LAYOUT_INTRINSIC(NSImageView)
 
 - (void)_layoutSubviewsWidth:(int)W height:(int)H {
     _cr_al_allocate_tree(self, W, H);
+}
+
+- (void)_measureOwnLayoutVertical:(BOOL)vertical minimum:(int *)minimum natural:(int *)natural {
+    (void)vertical;
+    *minimum = 0;
+    *natural = 0;
 }
 
 @end

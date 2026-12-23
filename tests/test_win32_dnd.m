@@ -848,10 +848,10 @@ static void test_drag_autoscroll(void) {
     for (int i = 0; i < 6; i++) {
         Sleep(60);
         effect = DROPEFFECT_COPY;
-        IDropTarget_DragOver(target, MK_LBUTTON, screen_at(hwnd, 50, 5), &effect);
+        IDropTarget_DragOver(target, MK_LBUTTON, screen_at(hwnd, 50, 33), &effect);
     }
     _cr_win32_view_origin(_cr_win32_view([table _peer]), &x, &after);
-    ASSERT_TRUE(after >= before); /* and back at the top edge */
+    ASSERT_TRUE(after >= before); /* and back at the top edge, just below the header */
     IDropTarget_DragLeave(target);
     _cr_ole_data_release(object);
     [window close];

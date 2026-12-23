@@ -65,6 +65,17 @@
 - (void)_crScrollPoint:(NSPoint)point inView:(NSView *)view;
 /* The scroll position changed for another reason than the program: the user scrolled (live scroll notifications) */
 - (void)_crUserScrolled;
+/* The height of the header which lies over the top of the document, a table (0: there is none). The document can be
+   scrolled so far that its top is just below the header, so what shows then starts above the document. */
+- (CGFloat)_tableHeaderHeight;
+/* The table which is the document got another header, or none */
+- (void)_tableHeaderChanged;
+/* The document is a table with a header: its peer is not directly in the scrolled area */
+- (BOOL)_holdsTable:(NSView *)view;
+@end
+
+/* What the header of a table is in, over the top of what shows of the table (NSScrollView.m) */
+@interface _CRTableHeaderClipView : NSClipView
 @end
 
 @interface NSView (CRController)
