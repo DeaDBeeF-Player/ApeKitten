@@ -453,6 +453,62 @@ static void test_autoresizing_applies_once_to_a_set_frame(void) {
     [window close];
 }
 
+/* The parts of an axis which may change keep their proportion when the superview grows from 100 x 100 to 200 x 200:
+   resized by the program, and by the layout of a window */
+static void test_masks_share_the_change_in_proportion(void) {
+    const NSUInteger left = NSViewMinXMargin, right = NSViewMaxXMargin, width = NSViewWidthSizable;
+    const NSUInteger low = NSViewMinYMargin, high = NSViewMaxYMargin, height = NSViewHeightSizable;
+    const struct { NSUInteger mask; NSRect frame, grown; } cases[] = {
+        { left | right, { { 10, 20 }, { 30, 40 } }, { { 24, 20 }, { 30, 40 } } },
+        { left | width, { { 10, 20 }, { 30, 40 } }, { { 35, 20 }, { 105, 40 } } },
+        { width | right, { { 10, 20 }, { 30, 40 } }, { { 10, 20 }, { 63, 40 } } },
+        { left | width | right, { { 10, 20 }, { 30, 40 } }, { { 20, 20 }, { 60, 40 } } },
+        { low | high, { { 10, 20 }, { 30, 40 } }, { { 10, 53 }, { 30, 40 } } },
+        { height | low | width, { { 10, 20 }, { 30, 40 } }, { { 10, 53 }, { 130, 107 } } },
+        /* a view which fills the superview: its margins take the same, or stay 0 if it takes the change itself */
+        { left | right, { { 0, 0 }, { 100, 100 } }, { { 50, 0 }, { 100, 100 } } },
+        { left | width | right, { { 0, 0 }, { 100, 100 } }, { { 0, 0 }, { 200, 100 } } },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        NSRect want = cases[i].grown;
+        NSView *parent = plain(100, 100), *view = [[NSView alloc] initWithFrame:cases[i].frame];
+        view.autoresizingMask = cases[i].mask;
+        [parent addSubview:view];
+        parent.frameSize = NSMakeSize(200, 200);
+        ASSERT_FRAME(view, want.origin.x, want.origin.y, want.size.width, want.size.height);
+        parent.frameSize = NSMakeSize(100, 100);
+        ASSERT_FRAME(view, cases[i].frame.origin.x, cases[i].frame.origin.y, cases[i].frame.size.width,
+                     cases[i].frame.size.height);
+
+        NSWindow *window = resizable_window(300, 300);
+        NSView *placed = plain(100, 100);
+        placed.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        view = [[NSView alloc] initWithFrame:cases[i].frame];
+        view.autoresizingMask = cases[i].mask;
+        [placed addSubview:view];
+        [window.contentView addSubview:placed];
+        [window makeKeyAndOrderFront:nil];
+        pump();
+        [window setContentSize:NSMakeSize(400, 400)];
+        pump();
+        ASSERT_FRAME(placed, 0, 0, 200, 200);
+        ASSERT_FRAME(view, want.origin.x, want.origin.y, want.size.width, want.size.height);
+        [window close];
+    }
+
+    /* a margin which shares the change does not become negative, one which takes all of it does */
+    NSView *parent = plain(100, 100);
+    NSView *both = [[NSView alloc] initWithFrame:NSMakeRect(10, 20, 30, 40)];
+    NSView *one = [[NSView alloc] initWithFrame:NSMakeRect(10, 20, 30, 40)];
+    both.autoresizingMask = left | right;
+    one.autoresizingMask = left;
+    [parent addSubview:both];
+    [parent addSubview:one];
+    parent.frameSize = NSMakeSize(20, 100);
+    ASSERT_FRAME(both, 0, 20, 30, 40);
+    ASSERT_FRAME(one, -70, 20, 30, 40);
+}
+
 /* A superview which does not autoresize its subviews leaves their frames as they are when it is resized */
 static void test_autoresizes_subviews_off(void) {
     NSWindow *window = resizable_window(200, 100);
@@ -951,6 +1007,7 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_set_frame_goes_through_size_and_origin);
     RUN_TEST(test_bounds_follow_the_frame_at_once);
     RUN_TEST(test_autoresizing_applies_once_to_a_set_frame);
+    RUN_TEST(test_masks_share_the_change_in_proportion);
     RUN_TEST(test_autoresizes_subviews_off);
     RUN_TEST(test_scroll_view_content_size);
     RUN_TEST(test_custom_box_content);

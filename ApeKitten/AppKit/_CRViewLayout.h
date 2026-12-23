@@ -111,7 +111,7 @@ typedef enum {
 - (void)_layoutSubviewsWidth:(int)W height:(int)H;
 - (void)_noteAllocatedWidth:(int)W height:(int)H;
 - (NSRect)_autoresizedFrameForParentWidth:(int)W height:(int)H;
-- (NSRect)_designFrameAutoresizedBy:(NSSize)delta;
+- (NSRect)_designFrameAutoresizedFrom:(NSSize)from to:(NSSize)to;
 /* The design size changed from oldSize: the design frames of the subviews follow their autoresizing masks, so that
    they stay the right basis for the layout (NSView.autoresizesSubviews) */
 - (void)_autoresizeSubviewsFromSize:(NSSize)oldSize;
@@ -141,6 +141,9 @@ typedef enum {
 /* The baseline of the first line from the top of the frame, -1 if there is no text */
 - (int)_drawnBaselineForWidth:(int)frameWidth height:(int)frameHeight;
 @end
+
+/* The frame of a view with this autoresizing mask when its superview's size changes (NSViewLayout.m) */
+extern NSRect _CRFrameAutoresized(NSRect frame, NSUInteger mask, NSSize from, NSSize to);
 
 /* Takes the constraints which refer to a view out of `container` and its ancestors (the view is leaving them) */
 extern void _CRViewRemoveConstraintsToView(NSView *container, NSView *view);

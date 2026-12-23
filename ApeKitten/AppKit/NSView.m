@@ -686,22 +686,7 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
     if ([sv isKindOfClass:[NSStackView class]] || [sv isKindOfClass:[NSGridView class]]) return frame;
     if (!sv->_peer || _crb_view_has_custom_layout(sv->_peer)) return frame;
     if (frame.size.width <= 0.0 && frame.size.height <= 0.0) return frame; /* (nothing places it) */
-    CGFloat dW = sv->_frame.size.width - sv->_designFrame.size.width;
-    CGFloat dH = sv->_frame.size.height - sv->_designFrame.size.height;
-    NSUInteger m = self.autoresizingMask;
-    int nx = ((m & NSViewMinXMargin) ? 1 : 0) + ((m & NSViewWidthSizable) ? 1 : 0) + ((m & NSViewMaxXMargin) ? 1 : 0);
-    if (nx > 0 && dW != 0.0) {
-        CGFloat share = dW / (CGFloat)nx;
-        if (m & NSViewMinXMargin) frame.origin.x -= share;
-        if (m & NSViewWidthSizable) frame.size.width -= share;
-    }
-    int ny = ((m & NSViewMinYMargin) ? 1 : 0) + ((m & NSViewHeightSizable) ? 1 : 0) + ((m & NSViewMaxYMargin) ? 1 : 0);
-    if (ny > 0 && dH != 0.0) {
-        CGFloat share = dH / (CGFloat)ny;
-        if (m & NSViewMinYMargin) frame.origin.y -= share;
-        if (m & NSViewHeightSizable) frame.size.height -= share;
-    }
-    return frame;
+    return _CRFrameAutoresized(frame, self.autoresizingMask, sv->_frame.size, sv->_designFrame.size);
 }
 
 /* The one of the two which is not set stays as the program asked for it: _frame is what the layout made of it */

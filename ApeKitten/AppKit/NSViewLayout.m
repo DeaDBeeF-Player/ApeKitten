@@ -386,6 +386,35 @@ static BOOL _cr_anchor_is_x(_CRAnchorKind kind) {
            kind == _CRAnchorCenterX || kind == _CRAnchorWidth;
 }
 
+/* Of one axis: the shares of the margin before the view and of its size in a change of the superview's size. As measured
+   on macOS the parts which may change keep their proportion, so each takes as much of the change as it has of what they
+   are together; they take the same if that is nothing (a view which fills its superview, with margins which may grow). */
+static void _cr_autoresizing_axis_shares(BOOL minMargin, BOOL sizable, BOOL maxMargin, CGFloat superSize, CGFloat origin,
+                                         CGFloat size, CGFloat *originShare, CGFloat *sizeShare) {
+    int parts = (minMargin ? 1 : 0) + (sizable ? 1 : 0) + (maxMargin ? 1 : 0);
+    CGFloat total = (minMargin ? origin : 0.0) + (sizable ? size : 0.0) + (maxMargin ? superSize - origin - size : 0.0);
+    BOOL nothing = fabs(total) < 0.001;
+    *originShare = !minMargin ? 0.0 : nothing ? 1.0 / parts : origin / total;
+    *sizeShare = !sizable ? 0.0 : nothing ? 1.0 / parts : size / total;
+}
+
+/* The shares of a view's x, y, width and height in a change of its superview's size, as its autoresizing mask says */
+static NSRect _cr_autoresizing_shares(NSRect f, NSUInteger m, NSSize superSize) {
+    NSRect k;
+    _cr_autoresizing_axis_shares((m & NSViewMinXMargin) != 0, (m & NSViewWidthSizable) != 0, (m & NSViewMaxXMargin) != 0,
+                                 superSize.width, f.origin.x, f.size.width, &k.origin.x, &k.size.width);
+    _cr_autoresizing_axis_shares((m & NSViewMinYMargin) != 0, (m & NSViewHeightSizable) != 0, (m & NSViewMaxYMargin) != 0,
+                                 superSize.height, f.origin.y, f.size.height, &k.origin.y, &k.size.height);
+    return k;
+}
+
+NSRect _CRFrameAutoresized(NSRect f, NSUInteger mask, NSSize from, NSSize to) {
+    NSRect k = _cr_autoresizing_shares(f, mask, from);
+    CGFloat dW = to.width - from.width, dH = to.height - from.height;
+    return NSMakeRect(f.origin.x + k.origin.x * dW, f.origin.y + k.origin.y * dH,
+                      f.size.width + k.size.width * dW, f.size.height + k.size.height * dH);
+}
+
 static void _cr_ctx_emit_autoresizing(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
     if (nd->parentIdx < 0) return;
     _CRLayoutNode *pnd = &ctx->nodes[nd->parentIdx];
@@ -397,13 +426,11 @@ static void _cr_ctx_emit_autoresizing(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd)
     NSSize base = p->_designFrame.size;
     /* a superview which does not autoresize its subviews leaves their frames as they are (AppKit) */
     NSUInteger m = p.autoresizesSubviews ? v.autoresizingMask : 0;
+    NSRect shares = _cr_autoresizing_shares(f, m, base);
+    double kMinX = shares.origin.x, kW = shares.size.width, kMinY = shares.origin.y, kH = shares.size.height;
     f = [v alignmentRectForFrame:f];
 
     if (!nd->hasExplicitX) {
-        int nx = ((m & NSViewMinXMargin) ? 1 : 0) + ((m & NSViewWidthSizable) ? 1 : 0) + ((m & NSViewMaxXMargin) ? 1 : 0);
-        double kMinX = (nx > 0 && (m & NSViewMinXMargin)) ? (1.0 / (double)nx) : 0.0;
-        double kW    = (nx > 0 && (m & NSViewWidthSizable)) ? (1.0 / (double)nx) : 0.0;
-
         /* v.L - p.L - kMinX * p.W == f.x - kMinX * base.w */
         cr_term_t tL[3] = { { nd->vL, 1.0 }, { pnd->vL, -1.0 }, { pnd->vW, -kMinX } };
         cr_add_constraint(ctx->solver, tL, kMinX != 0.0 ? 3 : 2,
@@ -416,10 +443,6 @@ static void _cr_ctx_emit_autoresizing(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd)
     }
 
     if (!nd->hasExplicitY) {
-        int ny = ((m & NSViewMinYMargin) ? 1 : 0) + ((m & NSViewHeightSizable) ? 1 : 0) + ((m & NSViewMaxYMargin) ? 1 : 0);
-        double kMinY = (ny > 0 && (m & NSViewMinYMargin)) ? (1.0 / (double)ny) : 0.0;
-        double kH    = (ny > 0 && (m & NSViewHeightSizable)) ? (1.0 / (double)ny) : 0.0;
-
         /* v.H - kH * p.H == f.h - kH * base.h */
         cr_term_t tH[2] = { { nd->vH, 1.0 }, { pnd->vH, -kH } };
         cr_add_constraint(ctx->solver, tH, kH != 0.0 ? 2 : 1,
@@ -1161,29 +1184,14 @@ CR_BUILTIN_LAYOUT_INTRINSIC(NSBox)
 /* The frame a child would have in this view if only its autoresizing mask applied, in the parent's
    (non-flipped, origin at the bottom left) coordinates. */
 - (NSRect)_autoresizedFrameForParentWidth:(int)W height:(int)H {
-    NSSize base = _superview ? _superview->_designFrame.size : NSMakeSize((CGFloat)W, (CGFloat)H);
-    return [self _designFrameAutoresizedBy:NSMakeSize((CGFloat)W - base.width, (CGFloat)H - base.height)];
+    NSSize size = NSMakeSize((CGFloat)W, (CGFloat)H);
+    return [self _designFrameAutoresizedFrom:_superview ? _superview->_designFrame.size : size to:size];
 }
 
-/* The design frame after the superview's size has changed by this much, as the autoresizing mask says */
-- (NSRect)_designFrameAutoresizedBy:(NSSize)delta {
-    NSRect f = _designFrame;
-    CGFloat dW = delta.width;
-    CGFloat dH = delta.height;
-    NSUInteger m = self.autoresizingMask;
-
-    int nx =((m & NSViewMinXMargin) ? 1 : 0) + ((m & NSViewWidthSizable) ? 1 : 0) + ((m & NSViewMaxXMargin) ? 1 : 0);
-    if (nx > 0) {
-        CGFloat share = dW / (CGFloat)nx;
-        if (m & NSViewMinXMargin) f.origin.x += share;
-        if (m & NSViewWidthSizable) f.size.width += share;
-    }
-    int ny = ((m & NSViewMinYMargin) ? 1 : 0) + ((m & NSViewHeightSizable) ? 1 : 0) + ((m & NSViewMaxYMargin) ? 1 : 0);
-    if (ny > 0) {
-        CGFloat share = dH / (CGFloat)ny;
-        if (m & NSViewMinYMargin) f.origin.y += share;
-        if (m & NSViewHeightSizable) f.size.height += share;
-    }
+/* The design frame, one in a superview of the size `from`, when the superview gets the size `to`, as the autoresizing
+   mask says */
+- (NSRect)_designFrameAutoresizedFrom:(NSSize)from to:(NSSize)to {
+    NSRect f = _CRFrameAutoresized(_designFrame, self.autoresizingMask, from, to);
     if (f.size.width < 0.0) f.size.width = 0.0;
     if (f.size.height < 0.0) f.size.height = 0.0;
     return f;
@@ -1194,16 +1202,18 @@ CR_BUILTIN_LAYOUT_INTRINSIC(NSBox)
     if (!self.autoresizesSubviews || NSEqualSizes(oldSize, size)) return;
     /* a stack or grid places its views itself */
     if ([self isKindOfClass:[NSStackView class]] || [self isKindOfClass:[NSGridView class]]) return;
-    NSSize delta = NSMakeSize(size.width - oldSize.width, size.height - oldSize.height);
     for (NSView *sub in _subviews) {
         if (!sub.translatesAutoresizingMaskIntoConstraints || sub.autoresizingMask == 0) continue;
         NSSize subOld = sub->_designFrame.size;
-        NSRect frame = [sub _designFrameAutoresizedBy:delta];
+        NSRect frame = [sub _designFrameAutoresizedFrom:oldSize to:size];
+        /* (AppKit: a margin which shares the change does not become negative, one which takes all of it does) */
+        NSUInteger m = sub.autoresizingMask;
+        if ((m & NSViewMinXMargin) && (m & (NSViewWidthSizable | NSViewMaxXMargin))) frame.origin.x = MAX(frame.origin.x, 0.0);
+        if ((m & NSViewMinYMargin) && (m & (NSViewHeightSizable | NSViewMaxYMargin))) frame.origin.y = MAX(frame.origin.y, 0.0);
         NSRect old = sub->_frame;
         sub->_designFrame = frame;
         /* the frame: the design frame with its share of what the layout gives this view beyond its design size */
-        sub->_frame = [sub _designFrameAutoresizedBy:NSMakeSize(_frame.size.width - size.width,
-                                                                _frame.size.height - size.height)];
+        sub->_frame = [sub _designFrameAutoresizedFrom:size to:_frame.size];
         sub->_sizeAheadOfPeer = YES;
         [sub _autoresizeSubviewsFromSize:subOld];
         [sub _postFrameChangeFrom:old];
