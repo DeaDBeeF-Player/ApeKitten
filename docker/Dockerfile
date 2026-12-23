@@ -25,7 +25,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     x11-utils \
     make \
     pkg-config \
+    locales \
     && rm -rf /var/lib/apt/lists/*
+
+# A locale with a decimal comma, for the tests of reading and writing numbers. Programs still start in the locale "C".
+RUN localedef -i de_DE -f UTF-8 de_DE.UTF-8
 
 # Build Apache-2.0 swift-corelibs-libdispatch from source
 RUN git clone --depth 1 https://github.com/swiftlang/swift-corelibs-libdispatch.git /tmp/libdispatch \
