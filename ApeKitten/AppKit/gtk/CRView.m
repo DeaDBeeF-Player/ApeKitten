@@ -195,8 +195,15 @@ BOOL _crb_view_paint_keeps_hidden_parts(void) {
 
 /* --- Points --- */
 
+/* (from the corner of a view, as _crb_view_size counts: the whole widget) */
 BOOL _crb_view_translate_point(CRViewPeer from, CRViewPeer to, double x, double y, double *outX, double *outY) {
-    return _cr_gtk_translate_point((GtkWidget *)from, (GtkWidget *)to, x, y, outX, outY) ? YES : NO;
+    double fromX, fromY, toX, toY;
+    _cr_gtk_origin((GtkWidget *)from, &fromX, &fromY);
+    if (!_cr_gtk_translate_point((GtkWidget *)from, (GtkWidget *)to, fromX + x, fromY + y, outX, outY)) return NO;
+    _cr_gtk_origin((GtkWidget *)to, &toX, &toY);
+    *outX -= toX;
+    *outY -= toY;
+    return YES;
 }
 
 BOOL _crb_view_contains(CRViewPeer peer, CRViewPeer other) {
@@ -355,8 +362,12 @@ void _cr_view_paint(GtkWidget *widget, cairo_t *cr, int w, int h) {
 
 /* A point in this view's space, in the GTK space of this view's widget */
 - (NSPoint)_gtkPointFromViewPoint:(NSPoint)p {
-    if ([self isFlipped] || !_peer) return p;
-    return NSMakePoint(p.x, (CGFloat)_cr_gtk_height(_peer) - p.y);
+    if (!_peer) return p;
+    int width = 0, height = 0;
+    double x, y;
+    _crb_view_size(_peer, &width, &height);
+    _cr_gtk_origin(_peer, &x, &y);
+    return NSMakePoint(x + p.x, y + ([self isFlipped] ? p.y : (CGFloat)height - p.y));
 }
 
 @end

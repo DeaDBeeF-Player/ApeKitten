@@ -198,7 +198,8 @@ void _crb_tab_view_insets(CRViewPeer peer, CGFloat content[4], CGFloat alignment
     x = pa.x - na.x;
     y = pa.y - na.y;
 #else
-    if (!_cr_gtk_translate_point(page, widget, 0, 0, &x, &y)) return;
+    /* (from the corner of the view, outside the border of the notebook) */
+    if (!_crb_view_translate_point(page, widget, 0, 0, &x, &y)) return;
 #endif
     /* and the page, as it was given its size */
     int pageWidth = _cr_gtk_width(page), pageHeight = _cr_gtk_height(page);
@@ -215,11 +216,15 @@ void _crb_tab_view_insets(CRViewPeer peer, CGFloat content[4], CGFloat alignment
     (void)alignment;
 }
 
-/* The tab under the point, in the notebook's coordinates: the strip along the side of the tabs, between the middles
-   of the gaps of the labels */
+/* The tab under the point, from the corner of the view: the strip along the side of the tabs, between the middles of
+   the gaps of the labels */
 NSInteger _crb_tab_view_item_at(CRViewPeer peer, double x, double y) {
     GtkNotebook *notebook = GTK_NOTEBOOK(peer);
     GtkWidget *widget = GTK_WIDGET(peer);
+    double left, top;
+    _cr_gtk_origin(widget, &left, &top); /* the places of the labels are in the notebook's own coordinates */
+    x += left;
+    y += top;
     if (!gtk_notebook_get_show_tabs(notebook)) return -1;
     GtkPositionType side = gtk_notebook_get_tab_pos(notebook);
     BOOL horizontal = side == GTK_POS_TOP || side == GTK_POS_BOTTOM;

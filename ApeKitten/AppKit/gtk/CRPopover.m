@@ -522,7 +522,11 @@ void _crb_popover_set_side(CRPopoverPeer peer, CRPopoverSide side) {
 
 void _crb_popover_point_at(CRPopoverPeer peer, int x, int y, int width, int height) {
     _CRGtkPopover *p = _cr_popover_of(peer);
-    GdkRectangle rect = { x, y, width, height };
+    /* (the rect is counted from the corner of the view) */
+    GtkWidget *anchor = _cr_gtk_popover_relative_to(p->popover);
+    double left = 0, top = 0;
+    if (anchor) _cr_gtk_origin(anchor, &left, &top);
+    GdkRectangle rect = { (int)left + x, (int)top + y, width, height };
     gtk_popover_set_pointing_to(GTK_POPOVER(p->popover), &rect);
     p->pointingRect = rect;
 #if CR_GTK == 3

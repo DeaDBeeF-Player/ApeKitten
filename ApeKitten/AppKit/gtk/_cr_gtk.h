@@ -390,6 +390,22 @@ static inline gboolean _cr_gtk_bounds(GtkWidget *w, GtkWidget *target, GdkRectan
 #endif
 }
 
+/* Where the whole widget begins in its own coordinates: on GTK 4 these start inside the CSS padding and border of the
+   widget, which are a part of the view (the result is 0 or negative then); on GTK 3 at the corner of the widget. */
+static inline void _cr_gtk_origin(GtkWidget *w, double *x, double *y) {
+    *x = 0;
+    *y = 0;
+#if CR_GTK == 4
+    graphene_rect_t b;
+    if (gtk_widget_compute_bounds(w, w, &b)) {
+        *x = b.origin.x;
+        *y = b.origin.y;
+    }
+#else
+    (void)w;
+#endif
+}
+
 /* --- CSS --- */
 
 static inline void _cr_gtk_add_class(GtkWidget *w, const char *name) {
