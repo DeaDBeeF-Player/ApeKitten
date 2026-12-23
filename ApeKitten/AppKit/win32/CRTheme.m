@@ -67,6 +67,7 @@ void _crb_set_appearance(int dark) {
     if (g_appearanceOverride == dark) return;
     g_appearanceOverride = dark;
     _CRWin32ThemeChanged();
+    _cr_win32_windows_theme_changed();
 }
 
 #endif /* _WIN32 */

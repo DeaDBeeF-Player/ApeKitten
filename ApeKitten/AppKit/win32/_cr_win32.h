@@ -202,6 +202,9 @@ void _cr_system_theme(_CRSystemTheme *theme, int appearance);
    WM_DWMCOLORIZATIONCOLORCHANGED): reloads the theme and tells the shared code and the program */
 void _CRWin32ThemeChanged(void);
 
+/* (CRWindow.m) Repaints every window and gives its title bar the light or dark look of the theme */
+void _cr_win32_windows_theme_changed(void);
+
 #ifdef __cplusplus
 }
 #endif

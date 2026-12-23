@@ -303,6 +303,16 @@ static void _cr_window_dark_title(HWND hwnd) {
     DwmSetWindowAttribute(hwnd, CR_DWM_DARK_MODE, &dark, sizeof(dark));
 }
 
+/* After a change of the appearance the program asked for: the system tells the windows only of its own changes */
+void _cr_win32_windows_theme_changed(void) {
+    for (NSWindow *window in _CRAllWindows()) {
+        HWND hwnd = _cr_win32_window_hwnd(window);
+        if (!hwnd) continue;
+        _cr_window_dark_title(hwnd);
+        InvalidateRect(hwnd, NULL, FALSE);
+    }
+}
+
 static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
 
 /* A message which comes from a loop of the system (a menu, the sizing of a window) is not inside the pool of the

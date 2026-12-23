@@ -338,6 +338,31 @@ static void test_smallest_size_with_a_menu_bar(void) {
     ASSERT_TRUE(last.right <= outer.right);
 }
 
+/* NSApp.appearance repaints what a program draws itself too, in both directions */
+static void test_appearance_repaints_the_windows(void) {
+    NSWindow *window = new_window(200, 100);
+    CRTestView *content = new_view(NSMakeRect(0, 0, 200, 100), [NSColor windowBackgroundColor]);
+    window.contentView = content;
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    int draws[4];
+    CGFloat brightness[3];
+    draws[0] = content->draws;
+    NSString *names[] = { NSAppearanceNameDarkAqua, NSAppearanceNameAqua, nil };
+    for (int i = 0; i < 3; i++) {
+        NSApp.appearance = names[i] ? [NSAppearance appearanceNamed:names[i]] : nil;
+        pump();
+        draws[i + 1] = content->draws;
+        CGFloat green, blue, alpha;
+        [[NSColor windowBackgroundColor] getRed:&brightness[i] green:&green blue:&blue alpha:&alpha];
+    }
+    [window close];
+    ASSERT_TRUE(draws[1] > draws[0]);
+    ASSERT_TRUE(draws[2] > draws[1]);
+    ASSERT_TRUE(draws[3] > draws[2]);
+    ASSERT_TRUE(brightness[0] < 0.5 && brightness[1] > 0.5);
+}
+
 /* --- Hit testing --- */
 
 static void test_hit_testing(void) {
@@ -898,6 +923,7 @@ void run_win32_window_tests(void) {
     RUN_TEST(test_layout_constraints);
     RUN_TEST(test_smallest_size_with_a_line_of_text);
     RUN_TEST(test_smallest_size_with_a_menu_bar);
+    RUN_TEST(test_appearance_repaints_the_windows);
     RUN_TEST(test_hit_testing);
     RUN_TEST(test_draw_rect_into_the_back_buffer);
     RUN_TEST(test_draw_rect_shows_a_pixel_buffer);
