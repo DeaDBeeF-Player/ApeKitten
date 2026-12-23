@@ -1080,15 +1080,19 @@ CR_BUILTIN_LAYOUT_INTRINSIC(NSProgressIndicator)
 CR_BUILTIN_LAYOUT_INTRINSIC(NSImageView)
 @end
 
-/* a separator is a line one point thick (across a box wider than tall); the other boxes say nothing (AppKit's tell the
-   size of their title, which a box here does not show) */
+/* a separator is a line one point thick (across a box wider than tall); the other boxes tell the size of the title they
+   show */
 @implementation NSBox (CRIntrinsicSize)
 - (NSSize)intrinsicContentSize {
-    if (self.boxType != NSBoxSeparator) return NSMakeSize(NSViewNoIntrinsicMetric, NSViewNoIntrinsicMetric);
+    if (self.boxType != NSBoxSeparator) return [self _titleIntrinsicSize];
     NSSize size = self.frame.size;
     return size.height > size.width ? NSMakeSize(1, NSViewNoIntrinsicMetric) : NSMakeSize(NSViewNoIntrinsicMetric, 1);
 }
-CR_BUILTIN_LAYOUT_INTRINSIC(NSBox)
+- (NSSize)_layoutIntrinsicContentSize {
+    NSSize own = _CRBuiltinLayoutIntrinsicSize(self, [NSBox class]);
+    BOOL none = own.width == NSViewNoIntrinsicMetric && own.height == NSViewNoIntrinsicMetric;
+    return none ? [self _emptySize] : own;
+}
 @end
 
 /* The container behaviour (subviews, constraints, solver) lives on NSView itself, so any view can host

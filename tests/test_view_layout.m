@@ -1279,6 +1279,149 @@ static void test_custom_box_content(void) {
     [window close];
 }
 
+#define ASSERT_RECT(rect, fx, fy, fw, fh, slack)                                                                   \
+    do {                                                                                                           \
+        NSRect r_ = (rect);                                                                                        \
+        ASSERT_DOUBLE_EQ(r_.origin.x, fx, slack);                                                                  \
+        ASSERT_DOUBLE_EQ(r_.origin.y, fy, slack);                                                                  \
+        ASSERT_DOUBLE_EQ(r_.size.width, fw, slack);                                                                \
+        ASSERT_DOUBLE_EQ(r_.size.height, fh, slack);                                                               \
+    } while (0)
+
+/* A box made by the program has the title "Title" at its top; the border and the content view leave room for it. The
+   height of the title's line is that of the font, so the numbers are given by it: `h` is 14 on macOS. */
+static void test_box_title_positions(void) {
+    NSBox *box = [[NSBox alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    ASSERT_STR_EQ(box.title.UTF8String, "Title");
+    ASSERT_EQ(box.titlePosition, NSAtTop);
+    ASSERT_DOUBLE_EQ(box.titleFont.pointSize, 11, 0);
+    NSView *content = box.contentView;
+    NSWindow *window = show(box, 200, 100);
+    NSRect title = box.titleRect;
+    CGFloat h = title.size.height, w = title.size.width;
+    ASSERT_DOUBLE_EQ(h, 14, 2.0);
+    ASSERT_TRUE(w > 20 && w < 45);
+    NSTitlePosition above[] = { NSAboveTop, NSAtTop };
+    for (int i = 0; i < 2; i++) {
+        box.titlePosition = above[i];
+        pump();
+        ASSERT_RECT(box.titleRect, 7, 100 - h, w, h, 0.01);
+        ASSERT_RECT(box.borderRect, 0, 0, 200, 102 - h, 0.01);
+        ASSERT_FRAME(content, 5, 5, 190, 92 - h);
+    }
+    box.titlePosition = NSBelowTop;
+    pump();
+    ASSERT_RECT(box.titleRect, 7, 102 - h, w, h, 0.01);
+    ASSERT_RECT(box.borderRect, 0, 0, 200, 100, 0.01);
+    ASSERT_FRAME(content, 5, 5, 190, 99 - h);
+    box.titlePosition = NSAboveBottom;
+    pump();
+    ASSERT_RECT(box.titleRect, 7, -2, w, h, 0.01);
+    ASSERT_RECT(box.borderRect, 0, 0, 200, 100, 0.01);
+    ASSERT_FRAME(content, 5, h - 4, 190, 99 - h);
+    NSTitlePosition below[] = { NSAtBottom, NSBelowBottom };
+    for (int i = 0; i < 2; i++) {
+        box.titlePosition = below[i];
+        pump();
+        ASSERT_RECT(box.titleRect, 7, 0, w, h, 0.01);
+        ASSERT_RECT(box.borderRect, 0, h - 2, 200, 102 - h, 0.01);
+        ASSERT_FRAME(content, 5, h + 3, 190, 92 - h);
+    }
+    box.titlePosition = NSNoTitle;
+    pump();
+    ASSERT_RECT(box.titleRect, 0, 0, 0, 0, 0);
+    ASSERT_FRAME(content, 5, 5, 190, 90);
+
+    /* a larger font and margins */
+    box.titlePosition = NSAtTop;
+    box.titleFont = [NSFont systemFontOfSize:20];
+    box.contentViewMargins = NSMakeSize(12, 8);
+    pump();
+    h = box.titleRect.size.height;
+    ASSERT_DOUBLE_EQ(h, 24, 3.0);
+    ASSERT_FRAME(content, 12, 8, 176, 100 - 16 - (h - 2));
+    [window close];
+}
+
+/* A custom box keeps its title to itself, and a separator has none to show */
+static void test_box_title_of_other_types(void) {
+    NSBox *box = [[NSBox alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    box.boxType = NSBoxCustom;
+    box.title = @"Custom";
+    box.titlePosition = NSAtBottom;
+    ASSERT_STR_EQ(box.title.UTF8String, "Custom");
+    ASSERT_RECT(box.titleRect, 0, 0, 0, 0, 0);
+    ASSERT_RECT(box.borderRect, 0, 0, 200, 100, 0);
+    ASSERT_DOUBLE_EQ(box.intrinsicContentSize.width, NSViewNoIntrinsicMetric, 0);
+    NSBox *line = [[NSBox alloc] initWithFrame:NSMakeRect(0, 0, 200, 5)];
+    line.boxType = NSBoxSeparator;
+    ASSERT_STR_EQ(line.title.UTF8String, "Title");
+    ASSERT_RECT(line.titleRect, 0, 0, 0, 0, 0);
+    ASSERT_DOUBLE_EQ(line.intrinsicContentSize.height, 1, 0);
+}
+
+/* Layout makes a box as large as its content and no narrower than its title */
+static void test_box_title_in_layout(void) {
+    NSView *root = plain(400, 300);
+    NSBox *small = [[NSBox alloc] initWithFrame:NSZeroRect], *narrow = [[NSBox alloc] initWithFrame:NSZeroRect];
+    narrow.title = @"A title which is wider than the content";
+    for (NSBox *box in @[ small, narrow ]) {
+        NSView *inner = plain(0, 0);
+        box.translatesAutoresizingMaskIntoConstraints = inner.translatesAutoresizingMaskIntoConstraints = NO;
+        [box.contentView addSubview:inner];
+        [root addSubview:box];
+        [NSLayoutConstraint activateConstraints:@[
+            [inner.widthAnchor constraintGreaterThanOrEqualToConstant:60],
+            [inner.heightAnchor constraintEqualToConstant:30],
+            [inner.leadingAnchor constraintEqualToAnchor:box.contentView.leadingAnchor],
+            [inner.trailingAnchor constraintEqualToAnchor:box.contentView.trailingAnchor],
+            [inner.topAnchor constraintEqualToAnchor:box.contentView.topAnchor],
+            [inner.bottomAnchor constraintEqualToAnchor:box.contentView.bottomAnchor],
+            [box.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        ]];
+    }
+    [small.topAnchor constraintEqualToAnchor:root.topAnchor].active = YES;
+    [narrow.topAnchor constraintEqualToAnchor:small.bottomAnchor].active = YES;
+    NSWindow *window = show(root, 400, 300);
+    CGFloat h = small.titleRect.size.height;
+    NSSize own = small.intrinsicContentSize, wide = narrow.intrinsicContentSize;
+    ASSERT_DOUBLE_EQ(own.width, 7 + small.titleRect.size.width, 1.0);
+    ASSERT_DOUBLE_EQ(own.height, h, 0.01);
+    ASSERT_TRUE(wide.width > 120);
+    ASSERT_DOUBLE_EQ(small.frame.size.width, 70, 1.0);
+    ASSERT_DOUBLE_EQ(small.frame.size.height, 38 + h, 1.0);
+    ASSERT_DOUBLE_EQ(narrow.frame.size.width, wide.width, 1.0);
+    ASSERT_DOUBLE_EQ(narrow.frame.size.height, 38 + h, 1.0);
+    /* with nothing in it: the title and the margins */
+    NSBox *empty = [[NSBox alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    ASSERT_DOUBLE_EQ(empty.fittingSize.width, own.width, 1.0);
+    ASSERT_DOUBLE_EQ(empty.fittingSize.height, h + 8, 1.0);
+    [window close];
+}
+
+/* The box goes around the frames of what is in it, which stays where it is on the screen */
+static void test_box_size_to_fit(void) {
+    NSTitlePosition positions[] = { NSNoTitle, NSAtTop, NSAtBottom };
+    for (int i = 0; i < 3; i++) {
+        NSBox *box = [[NSBox alloc] initWithFrame:NSMakeRect(10, 10, 200, 100)];
+        box.titlePosition = positions[i];
+        CGFloat h = positions[i] == NSNoTitle ? 0 : box.titleRect.size.height - 2;
+        NSView *a = [[NSView alloc] initWithFrame:NSMakeRect(7, 9, 60, 30)];
+        NSView *b = [[NSView alloc] initWithFrame:NSMakeRect(20, 20, 70, 40)];
+        [box.contentView addSubview:a];
+        [box.contentView addSubview:b];
+        [box sizeToFit];
+        ASSERT_RECT(box.frame, 17, 19, 93, 61 + h, 0.6);
+        ASSERT_RECT(a.frame, 0, 0, 60, 30, 0.6);
+        ASSERT_RECT(b.frame, 13, 11, 70, 40, 0.6);
+    }
+    NSBox *box = [[NSBox alloc] initWithFrame:NSMakeRect(10, 10, 200, 100)];
+    box.title = @"A title which is wider than the content";
+    [box.contentView addSubview:plain(60, 30)];
+    [box sizeToFit];
+    ASSERT_DOUBLE_EQ(box.frame.size.width, box.titleRect.size.width + 20, 1.0);
+}
+
 /* A bordered help or circular button hugs its size hard in both directions (AppKit's default for these bezels; an
    explicit priority wins, and changing the bezel again does not undo it) */
 static void test_round_buttons_hug_their_size(void) {
@@ -1817,6 +1960,10 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_table_document_fills_the_clip_view);
     RUN_TEST(test_scroll_view_groove_border);
     RUN_TEST(test_custom_box_content);
+    RUN_TEST(test_box_title_positions);
+    RUN_TEST(test_box_title_of_other_types);
+    RUN_TEST(test_box_title_in_layout);
+    RUN_TEST(test_box_size_to_fit);
     RUN_TEST(test_round_buttons_hug_their_size);
     RUN_TEST(test_form_beside_a_list_keeps_its_width);
     RUN_TEST(test_help_button_stays_round_when_its_row_is_pushed);

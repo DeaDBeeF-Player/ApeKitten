@@ -184,6 +184,12 @@ extern NSSize _CRWidgetIntrinsicSize(NSView *view, BOOL noWidth, BOOL noHeight);
    view's class gives an -intrinsicContentSize of its own */
 extern NSSize _CRBuiltinLayoutIntrinsicSize(NSView *view, Class builtin);
 
+/* The sizes of a box (NSBox.m), NSViewNoIntrinsicMetric both ways when it shows no title */
+@interface NSBox (CRTitle)
+- (NSSize)_titleIntrinsicSize; /* what it tells of itself: the title alone */
+- (NSSize)_emptySize;          /* the title with the margins around an empty content view */
+@end
+
 /* --- Helpers for container subclasses (NSStackView, NSGridView) emitting Cassowary constraints --- */
 
 typedef struct _CRLayoutSolveCtx _CRLayoutSolveCtx;

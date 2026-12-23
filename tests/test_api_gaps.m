@@ -165,10 +165,11 @@ static void close_window_at_end(NSWindow *__strong *window) {
 }
 #define CLOSED_AT_END __attribute__((cleanup(close_window_at_end)))
 
-/* A 200 x 100 box at the top left of a window, and a label which the caller adds */
+/* A 200 x 100 box without a title at the top left of a window, and a label which the caller adds */
 static NSBox *make_box(NSView *content, NSBoxType type) {
     NSBox *box = [[NSBox alloc] initWithFrame:NSZeroRect];
     box.boxType = type;
+    box.titlePosition = NSNoTitle;
     box.translatesAutoresizingMaskIntoConstraints = NO;
     [content addSubview:box];
     [box.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:10].active = YES;
@@ -722,10 +723,32 @@ static void test_box_custom_without_fill_leaves_the_inside_clear(void) {
 
 static void test_box_primary_draws_a_panel_with_a_border(void) {
     NSBox *box = [[NSBox alloc] initWithFrame:NSZeroRect];
+    box.titlePosition = NSNoTitle;
     NSImage *img = render_box(box, 60, 40);
     ASSERT_TRUE((image_pixel(img, 30, 20) >> 24) != 0);  /* the panel is not clear */
     ASSERT_TRUE((image_pixel(img, 30, 0) >> 24) != 0);   /* the border on the top edge */
     ASSERT_EQ(image_pixel(img, 0, 0), 0);                /* the corner is rounded */
+}
+
+/* The title is above the border, which is below it, and drawn with the font of the box */
+static void test_box_draws_its_title_above_the_border(void) {
+    NSBox *box = [[NSBox alloc] initWithFrame:NSZeroRect];
+    box.title = @"MMMM";
+    NSImage *img = render_box(box, 100, 60);
+    NSRect title = box.titleRect;
+    int line = (int)title.size.height - 2, inked = 0; /* (the picture's rows go down) */
+    for (int y = 0; y < line; y++) {
+        for (int x = 0; x < 100; x++) {
+            if ((image_pixel(img, x, y) >> 24) == 0) continue;
+            ASSERT_TRUE(x >= title.origin.x && x <= NSMaxX(title));
+            inked++;
+        }
+    }
+    ASSERT_TRUE(inked > 40);
+    ASSERT_TRUE((image_pixel(img, 90, line) >> 24) != 0); /* the border */
+    box.title = @"";
+    img = render_box(box, 100, 60);
+    for (int x = 0; x < 100; x++) ASSERT_EQ(image_pixel(img, x, line / 2), 0);
 }
 
 /* --- types as loose as Apple's (__kindof, __covariant) --- */
@@ -774,6 +797,7 @@ void run_api_gaps_tests(void) {
     RUN_TEST(test_box_custom_corner_radius_rounds_the_corners);
     RUN_TEST(test_box_custom_without_fill_leaves_the_inside_clear);
     RUN_TEST(test_box_primary_draws_a_panel_with_a_border);
+    RUN_TEST(test_box_draws_its_title_above_the_border);
     RUN_TEST(test_radio_button_is_a_radio_widget);
     RUN_TEST(test_radio_buttons_of_a_superview_are_exclusive);
     RUN_TEST(test_radio_button_click_on_the_selected_one_keeps_it);
