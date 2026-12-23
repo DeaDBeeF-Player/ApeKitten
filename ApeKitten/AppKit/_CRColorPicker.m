@@ -24,6 +24,8 @@
 #define HUE_W 20
 #define BAR_H 18
 #define BAR_MARGIN 6 /* the handle of a bar reaches 5.5 beyond its ends, with the outline */
+#define LABEL_W 10  /* a letter before a field, and what is between them */
+#define LABEL_GAP 3
 #define CHECK 5     /* the squares of the checkerboard */
 
 /* The keys, by their codes on a Mac keyboard, as NSEvent has them */
@@ -45,6 +47,7 @@ enum { KEY_RETURN = 0x24, KEY_SPACE = 0x31, KEY_ENTER = 0x4C, KEY_LEFT = 0x7B, K
     NSTextField *_opacityField, *_hexField;
     NSArray<NSTextField *> *_numberFields;
     NSPopUpButton *_numberMenu;
+    NSRect _hexLabel; /* the place of the "#" before the field */
 }
 - (_CRColorRGB)rgb;
 - (void)userSetHSB:(_CRColorHSB)hsb dragging:(BOOL)dragging;
@@ -645,25 +648,28 @@ static void _cr_put(NSView *part, double x, double y, double w, double h) {
     }
     _cr_put(_oldAndNew, x, y, 104, ROW);
     x += 104 + ROW_GAP;
+    _hexLabel = NSMakeRect(x, y, LABEL_W, ROW);
+    x += LABEL_W + LABEL_GAP;
     _cr_put(_hexField, x, y, WIDTH - MARGIN - x, ROW);
     y += ROW + GAP;
     _cr_put(_numberMenu, MARGIN, y, 66, ROW);
     for (int i = 0; i < 3; i++) {
-        NSRect label = [self labelOfNumber:i];
-        _cr_put(_numberFields[(NSUInteger)i], NSMaxX(label) + 3, y, 60 - label.size.width - 3, ROW);
+        _cr_put(_numberFields[(NSUInteger)i], NSMaxX([self labelOfNumber:i]) + LABEL_GAP, y, 60 - LABEL_W - LABEL_GAP, ROW);
     }
+    [self setNeedsDisplay:YES]; /* the labels */
 }
 
 /* The place of the letter before a number field */
 - (NSRect)labelOfNumber:(int)index {
     double y = [_CRColorPickerView sizeWithAlpha:_showsAlpha].height - MARGIN - ROW;
-    return NSMakeRect(MARGIN + 66 + ROW_GAP + index * (60 + ROW_GAP), y, 10, ROW);
+    return NSMakeRect(MARGIN + 66 + ROW_GAP + index * (60 + ROW_GAP), y, LABEL_W, ROW);
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
     NSArray<NSString *> *letters = [self showsHSB] ? @[ @"H", @"S", @"B" ] : @[ @"R", @"G", @"B" ];
     for (int i = 0; i < 3; i++) _cr_text_in(letters[(NSUInteger)i], [self labelOfNumber:i], [NSColor secondaryLabelColor], 12);
+    _cr_text_in(@"#", _hexLabel, [NSColor secondaryLabelColor], 12);
 }
 
 - (void)setShowsAlpha:(BOOL)showsAlpha {
@@ -724,7 +730,7 @@ static void _cr_show(NSTextField *field, NSString *text) {
 - (void)refresh {
     _refreshing = YES;
     _CRColorRGB rgb = [self rgb];
-    _cr_show(_hexField, _CRColorHexString(rgb));
+    _cr_show(_hexField, [_CRColorHexString(rgb) substringFromIndex:1]); /* the "#" is a label before the field */
     _cr_show(_opacityField, [NSString stringWithFormat:@"%d%%", (int)lround(_alpha * 100)]);
     int numbers[3] = { rgb.r, rgb.g, rgb.b };
     if ([self showsHSB]) {

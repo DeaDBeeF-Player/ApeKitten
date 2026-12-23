@@ -297,7 +297,7 @@ static void test_a_drag_sends_every_step_and_once_more_at_the_end(void) {
     /* the hue */
     click(picker, picker.hueBar, 0.5, 1.0 / 3);
     ASSERT_COLOR(panel.color, 0, 255, 0, 1);
-    ASSERT_STR_EQ(picker.hexField.stringValue.UTF8String, "#00FF00");
+    ASSERT_STR_EQ(picker.hexField.stringValue.UTF8String, "00FF00");
     /* nothing changed: nothing is sent */
     int before = g_target->count;
     click(picker, picker.square, 1, 0);
@@ -353,7 +353,7 @@ static void test_the_opacity_row_is_there_only_with_shows_alpha(void) {
     ASSERT_DOUBLE_EQ(with.height - without.height, 36, 0);
     /* eight digits are no colour then */
     enter(picker, picker.hexField, @"#11223344", YES);
-    ASSERT_STR_EQ(picker.hexField.stringValue.UTF8String, "#3584E4");
+    ASSERT_STR_EQ(picker.hexField.stringValue.UTF8String, "3584E4");
     close_panel();
 }
 
@@ -362,14 +362,17 @@ static void test_fields_take_colors_and_refuse_nonsense(void) {
     NSColorPanel *panel = [NSColorPanel sharedColorPanel];
     enter(picker, picker.hexField, @"fa0", YES);
     ASSERT_COLOR(panel.color, 255, 170, 0, 1);
-    ASSERT_STR_EQ(picker.hexField.stringValue.UTF8String, "#FFAA00");
+    ASSERT_STR_EQ(picker.hexField.stringValue.UTF8String, "FFAA00");
+    ASSERT_EQ(g_target->count, 1);
+    enter(picker, picker.hexField, @" #ffaa00", YES); /* the same colour: only the "#" goes */
+    ASSERT_STR_EQ(picker.hexField.stringValue.UTF8String, "FFAA00");
     ASSERT_EQ(g_target->count, 1);
     enter(picker, picker.hexField, @"#10203080", NO); /* the focus leaves the field */
     ASSERT_COLOR(panel.color, 16, 32, 48, 128 / 255.0);
     ASSERT_EQ(g_target->count, 2);
     for (NSString *bad in @[ @"nonsense", @"", @"#12" ]) {
         enter(picker, picker.hexField, bad, YES);
-        ASSERT_STR_EQ(picker.hexField.stringValue.UTF8String, "#102030");
+        ASSERT_STR_EQ(picker.hexField.stringValue.UTF8String, "102030");
     }
     enter(picker, picker.numberFields[1], @"x", NO);
     ASSERT_STR_EQ(picker.numberFields[1].stringValue.UTF8String, "32");
@@ -419,7 +422,7 @@ static void test_basic_colors_tab(void) {
     ASSERT_COLOR([NSColorPanel sharedColorPanel].color, 0x24, 0x9C, 0xF2, 0.5);
     ASSERT_EQ(g_target->count, 1);
     _CRViewKeyDown(picker.swatches, CRKeyRight, 0, 0);
-    ASSERT_STR_EQ(picker.hexField.stringValue.UTF8String, _CRColorHexString(_CRBasicColor(3, 6)).UTF8String);
+    ASSERT_STR_EQ(picker.hexField.stringValue.UTF8String, _CRColorHexString(_CRBasicColor(3, 6)).UTF8String + 1);
     click(picker, picker.tabs, 0.25, 0.5);
     ASSERT_EQ(picker.selectedTab, 0);
     close_panel();
@@ -496,7 +499,7 @@ static void test_escape_closes_the_panel_and_keeps_the_color(void) {
     ASSERT_TRUE(!panel.visible);
     ASSERT_COLOR(panel.color, 128, 0, 0, 1);
     ASSERT_EQ(g_target->count, sent);
-    ASSERT_STR_EQ(picker.hexField.stringValue.UTF8String, "#800000");
+    ASSERT_STR_EQ(picker.hexField.stringValue.UTF8String, "800000");
     close_panel();
 }
 
@@ -613,6 +616,27 @@ static void test_the_square_shows_the_hue_and_the_marker(void) {
     ASSERT_TRUE(render_colour_distance(render_pixel(r, x + 126, y + 90), 0xFFFFFF) < 60);
     ASSERT_TRUE(render_colour_distance(render_pixel(r, x + 120, y + 90), 0x804040) < 20);
     render_free(r);
+    close_panel();
+}
+
+/* The "#" is a label before the field, as the letters are before the numbers; the field gives up the room for it */
+static void test_the_hash_is_a_label_before_the_hex_field(void) {
+    _CRColorPickerView *picker = open_panel(rgba(255, 255, 255, 1), YES);
+    for (int shown = 1; shown >= 0; shown--) {
+        picker.showsEyedropper = shown;
+        pump(60);
+        CRRender r = render_view(picker);
+        NSRect field = render_rect_of(picker, picker.hexField, picker.hexField.bounds);
+        NSRect number = render_rect_of(picker, picker.numberFields[0], picker.numberFields[0].bounds);
+        NSRect before = NSMakeRect(field.origin.x - 14, field.origin.y, 12, field.size.height);
+        int ink = render_ink(r, before);
+        int letter = render_ink(r, NSMakeRect(number.origin.x - 14, number.origin.y, 12, number.size.height));
+        render_free(r);
+        fprintf(stderr, "  ink of the # %d, of the R %d, field %g wide\n", ink, letter, field.size.width);
+        ASSERT_TRUE(ink > 5 && letter > 5);
+        ASSERT_DOUBLE_EQ(NSMaxX(field), 282, 0);
+        ASSERT_TRUE(field.size.width >= 100);
+    }
     close_panel();
 }
 
@@ -1340,6 +1364,7 @@ void run_color_panel_tests(void) {
     RUN_TEST(test_the_panel_outlives_the_window_of_the_well);
     RUN_TEST(test_the_square_shows_the_hue_and_the_marker);
     RUN_TEST(test_the_handles_are_whole_at_the_ends);
+    RUN_TEST(test_the_hash_is_a_label_before_the_hex_field);
     RUN_TEST(test_eyedropper_takes_a_pixel_of_the_screen);
 #ifndef _WIN32
     RUN_TEST(test_eyedropper_of_the_desktop_portal);

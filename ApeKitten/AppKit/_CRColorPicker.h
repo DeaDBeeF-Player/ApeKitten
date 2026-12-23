@@ -44,7 +44,7 @@
 /* The parts, for the code of the picker and for the tests. x and y are 0...1 in what a part shows. */
 @interface _CRColorPickerView (CRParts)
 @property (nonatomic, readonly) NSView *tabs, *square, *hueBar, *swatches, *opacityBar, *eyedropper, *oldAndNew;
-@property (nonatomic, readonly) NSTextField *opacityField, *hexField;
+@property (nonatomic, readonly) NSTextField *opacityField, *hexField; /* the hex digits without the "#" */
 @property (nonatomic, readonly) NSArray<NSTextField *> *numberFields;
 @property (nonatomic, readonly) NSPopUpButton *numberMenu;
 @property (nonatomic, readonly) _CRColorHSB hsb;
