@@ -687,6 +687,71 @@ static void test_bar_menu_shows_the_items_of_its_delegate_when_it_opens(void) {
 }
 #endif
 
+#if !defined(_WIN32) && CR_GTK == 4
+/* A disabled item with a submenu cannot be used, as in AppKit; an enabled one opens its submenu and does nothing else.
+   In a menu of the bar the state is the one the item has when the menu opens; the items of the bar itself open their
+   menus whatever their state is. */
+static void test_disabled_item_with_a_submenu_is_insensitive(void) {
+    [NSApplication sharedApplication];
+    MTMenuTarget *target = [[MTMenuTarget alloc] init];
+    NSMenu *previous = NSApp.mainMenu;
+    NSMenu *main = [[NSMenu alloc] initWithTitle:@"Main"];
+    NSMenuItem *file = add_submenu(main, @"File", @[ @"Open" ]);
+    file.enabled = NO;
+    NSMenuItem *recent = add_submenu(file.submenu, @"Recent", @[ @"Song" ]);
+    recent.enabled = NO;
+    NSApp.mainMenu = main;
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 360, 200)];
+    NSWindow *window = show_window(content);
+
+    GtkWidget *bar = bar_of(window);
+    GtkWidget *opened = bar ? open_bar_menu(bar, 0) : NULL;
+    BOOL barOpens = opened && bar_menu_is_open(bar, opened) && gtk_widget_is_sensitive(gtk_widget_get_first_child(bar));
+    GtkWidget *entry = opened ? bar_entry(bar, "Recent") : NULL;
+    BOOL barDisabled = entry && !gtk_widget_get_sensitive(entry);
+    if (opened) close_bar_menu(bar, opened);
+    recent.enabled = YES;
+    opened = bar ? open_bar_menu(bar, 0) : NULL;
+    BOOL barEnabled = entry && bar_entry(bar, "Recent") == entry && gtk_widget_get_sensitive(entry);
+    if (opened) close_bar_menu(bar, opened);
+
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Context"];
+    add_submenu(menu, @"Grey", @[ @"Never" ]).enabled = NO;
+    NSMenuItem *usable = add_submenu(menu, @"Usable", @[]);
+    add_item(usable.submenu, @"Inner", target, YES);
+    __block BOOL greyDisabled = NO, usableEnabled = NO, submenuOpens = NO, staysOpen = NO;
+    later(150, ^{
+        GtkWidget *shown = _cr_gtk_test_find([content _gtkWidget], _CR_TEST_CONTEXT_MENU);
+        GtkWidget *page = shown ? _cr_gtk_test_menu_main_page(shown) : NULL;
+        GtkWidget *grey = _cr_gtk_test_menu_entry(page, "Grey");
+        GtkWidget *button = _cr_gtk_test_menu_entry(page, "Usable");
+        greyDisabled = grey && !gtk_widget_get_sensitive(grey);
+        usableEnabled = button && gtk_widget_get_sensitive(button);
+        if (button) {
+            g_signal_emit_by_name(button, "clicked");
+            GtkWidget *visible = gtk_stack_get_visible_child(GTK_STACK(_cr_gtk_test_menu_stack(shown)));
+            submenuOpens = visible && visible == _cr_gtk_test_menu_submenu_page(shown, button);
+            staysOpen = gtk_widget_get_mapped(shown);
+            choose_bar_entry(_cr_gtk_test_menu_entry(visible, "Inner"));
+        }
+        close_context_menu(content);
+    });
+    [NSMenu popUpContextMenu:menu withEvent:(NSEvent * _Nonnull)nil forView:content];
+    pump(5);
+    NSApp.mainMenu = previous;
+    [window close];
+    pump(5);
+    ASSERT_TRUE(barOpens);
+    ASSERT_TRUE(barDisabled);
+    ASSERT_TRUE(barEnabled);
+    ASSERT_TRUE(greyDisabled);
+    ASSERT_TRUE(usableEnabled);
+    ASSERT_TRUE(submenuOpens);
+    ASSERT_TRUE(staysOpen);
+    ASSERT_TRUE(same_strings(target.chosen, @[ @"Inner" ]));
+}
+#endif
+
 /* --- Toolbar --- */
 
 @interface NSToolbarItem (MTTest)
@@ -947,6 +1012,9 @@ void run_menus_toolbars_tests(void) {
     RUN_TEST(test_menu_delegate_hears_a_bar_menu_open_and_close);
 #ifndef _WIN32
     RUN_TEST(test_bar_menu_shows_the_items_of_its_delegate_when_it_opens);
+#endif
+#if !defined(_WIN32) && CR_GTK == 4
+    RUN_TEST(test_disabled_item_with_a_submenu_is_insensitive);
 #endif
     RUN_TEST(test_toolbar_items_are_inserted_and_removed);
     RUN_TEST(test_toolbar_items_are_validated);

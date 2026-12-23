@@ -61,9 +61,9 @@ typedef struct {
     GMenu *section;       /* the section that holds the entry (referenced) */
     guint position;
     char *title;          /* as the item (or its submenu) has it */
-    _CRMenuNode *submenu; /* of an item which opens a submenu; the rest is NULL then, but for the label */
-    char *submenuLabel;   /* the title made unique */
-    GSimpleAction *action;
+    _CRMenuNode *submenu; /* of an item which opens a submenu */
+    char *submenuLabel;   /* its title made unique */
+    GSimpleAction *action; /* what the item does; of one with a submenu only its enabled state (GTK 4) or NULL */
     char *actName;
     char *fullAction;
     char *accel;
@@ -170,6 +170,16 @@ static NSString *_cr_unique_submenu_title(NSString *title, NSMutableSet<NSString
 #endif
 }
 
+/* A name for the action of an entry: the kind and a number. A number is not used again in the group, so an entry never
+   gets the action of one which has gone. */
+static char *_cr_menu_next_name(GSimpleActionGroup *group, const char *kind) {
+    char *counter = g_strdup_printf("cr-next-%s", kind);
+    int number = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(group), counter));
+    g_object_set_data(G_OBJECT(group), counter, GINT_TO_POINTER(number + 1));
+    g_free(counter);
+    return g_strdup_printf("%s%d", kind, number);
+}
+
 /* Puts the items of a menu, with its submenus, into an empty node. updated: the delegates have been asked already.
    Both versions draw the top-level items of a menu bar from the label of the submenu entries of the model, and an empty
    label is an empty title in the bar (_CRMenuSubmenuTitle names every one). */
@@ -194,13 +204,26 @@ static void _cr_menu_node_fill(_CRMenuNode *node, NSMenu *menu, GSimpleActionGro
             entry.submenu = _cr_menu_node_new();
             _cr_menu_node_fill(entry.submenu, item.submenu, group, submenuTitles, updated);
             char *label = _cr_menu_model_label(entry.submenuLabel);
-            g_menu_append_submenu(section, label, G_MENU_MODEL(entry.submenu->gmenu));
+            GMenuItem *mi = g_menu_item_new_submenu(label, G_MENU_MODEL(entry.submenu->gmenu));
             g_free(label);
+#if CR_GTK == 4
+            /* an action which does nothing, for its enabled state: GTK 4 draws the item of a disabled one grey and does
+               not open its submenu (GTK 3 has no such thing, and no version has it for the items of the bar) */
+            BOOL inBar = node == g_object_get_data(G_OBJECT(group), "cr-root-node") && !_cr_menu_context_view(group);
+            if (!inBar) {
+                entry.actName = _cr_menu_next_name(group, "submenu");
+                entry.fullAction = g_strdup_printf("%s.%s", _cr_menu_action_prefix(group), entry.actName);
+                entry.action = g_simple_action_new(entry.actName, NULL);
+                g_simple_action_set_enabled(entry.action, item.isEnabled ? TRUE : FALSE);
+                g_action_map_add_action(G_ACTION_MAP(group), G_ACTION(entry.action));
+                g_object_unref(entry.action); /* the group keeps it */
+                g_menu_item_set_action_and_target_value(mi, entry.fullAction, NULL);
+            }
+#endif
+            g_menu_append_item(section, mi);
+            g_object_unref(mi);
         } else {
-            /* a number is not used again in the group, so an entry never gets the action of one which has gone */
-            int number = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(group), "cr-next-item"));
-            g_object_set_data(G_OBJECT(group), "cr-next-item", GINT_TO_POINTER(number + 1));
-            entry.actName = g_strdup_printf("item%d", number);
+            entry.actName = _cr_menu_next_name(group, "item");
             entry.fullAction = g_strdup_printf("%s.%s", _cr_menu_action_prefix(group), entry.actName);
             _CRMenuItemValidate(item, _cr_menu_context_view(group));
             entry.checked = (item.state != NSControlStateValueOff);
@@ -320,6 +343,7 @@ static void _cr_menu_node_refresh(_CRMenuNode *node, NSMenu *menu, GSimpleAction
             (void)CFBridgingRelease(e->item);
             e->item = (void *)CFBridgingRetain(item);
         }
+        if (e->submenu && e->action) g_simple_action_set_enabled(e->action, item.isEnabled ? TRUE : FALSE);
         if (!e->submenu) _cr_menu_entry_refresh(e, item, group);
         else if (item.submenu) _cr_menu_node_refresh(e->submenu, item.submenu, group, root);
     }
