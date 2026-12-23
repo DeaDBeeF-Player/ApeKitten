@@ -325,8 +325,11 @@ static void _cr_tell_will_move_to_window(NSView *view, NSWindow *newWindow) {
         _crb_view_set_visible(_peer, hidden ? NO : YES);
     }
     [self _invalidateAutoLayout];
+    [_superview _subviewHiddenDidChange:self];
     _CRViewShownDidChange(change, NO);
 }
+
+- (void)_subviewHiddenDidChange:(NSView *)view { (void)view; }
 
 - (void)addSubview:(NSView *)view {
     if (!view || view == self) return;

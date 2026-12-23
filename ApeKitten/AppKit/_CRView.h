@@ -52,6 +52,8 @@
 - (void)_setSuperview:(NSView *)sv;
 /* The subview went to this index among the subviews (-addSubview:positioned:relativeTo:) */
 - (void)_restackSubview:(NSView *)view atIndex:(NSUInteger)index;
+/* The subview was hidden or shown */
+- (void)_subviewHiddenDidChange:(NSView *)view;
 - (void)_setWindow:(NSWindow *)win;
 /* The views directly below this one: the subviews, and in a scroll view its clip views and its document, which are not
    among them */

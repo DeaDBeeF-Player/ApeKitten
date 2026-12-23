@@ -27,6 +27,7 @@
     CGFloat minSize;         /* 0: none */
     CGFloat maxSize;         /* 0: none */
     BOOL collapsed;
+    BOOL isItem;             /* the pane of an item of an NSSplitViewController */
     void (^collapseHandler)(void); /* set when dragging the pane's divider far enough collapses it */
     void (^expandHandler)(void);   /* the reverse, while the same drag goes on */
 }
@@ -34,6 +35,12 @@
 
 @implementation _CRSplitPane
 @end
+
+/* As AppKit (measured on macOS): a hidden view counts as collapsed, the other panes take its room, and it has its size
+   again when it is shown. The view of a controller's item keeps its room: there the item is what collapses. */
+static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
+    return p->collapsed || (!p->isItem && p->view.isHidden);
+}
 
 @implementation NSSplitView {
     BOOL _vertical;
@@ -217,7 +224,11 @@
 
 - (BOOL)isSubviewCollapsed:(NSView *)subview {
     _CRSplitPane *p = [self _paneForView:subview];
-    return p ? p->collapsed : NO;
+    return p ? _cr_pane_collapsed(p) : NO;
+}
+
+- (void)_subviewHiddenDidChange:(NSView *)view {
+    if ([self _paneForView:view]) [self _relayout];
 }
 
 - (void)_configureSubview:(NSView *)view
@@ -227,6 +238,7 @@
                 collapsed:(BOOL)collapsed {
     _CRSplitPane *p = [self _paneForView:view];
     if (!p) return;
+    p->isItem = YES;
     p->holdingPriority = holding;
     p->minSize = minThickness > 0.0 ? minThickness : 0.0;
     p->maxSize = maxThickness > 0.0 ? maxThickness : 0.0;
@@ -327,7 +339,7 @@
     CGFloat least = 0.0;
     BOOL first = YES;
     for (_CRSplitPane *p in _panes) {
-        if (p->collapsed || !p->view) continue;
+        if (!p->view || _cr_pane_collapsed(p)) continue;
         if (along) {
             least += [self _effectiveMinOfPane:p] + (first ? 0.0 : self.dividerThickness);
         } else {
@@ -345,7 +357,7 @@
 - (void)_distribute:(CGFloat)delta {
     NSMutableArray<_CRSplitPane *> *cands = [NSMutableArray array];
     for (_CRSplitPane *p in _panes) {
-        if (!p->collapsed) {
+        if (!_cr_pane_collapsed(p)) {
             NSUInteger at = cands.count;
             while (at > 0 && cands[at - 1]->holdingPriority > p->holdingPriority) at--;
             [cands insertObject:p atIndex:at]; /* insertion sort: stable, ascending priority */
@@ -398,11 +410,11 @@
 - (void)_raiseToMinimumsWithin:(CGFloat)available {
     CGFloat needed = 0.0;
     for (_CRSplitPane *p in _panes) {
-        if (!p->collapsed) needed += [self _effectiveMinOfPane:p];
+        if (!_cr_pane_collapsed(p)) needed += [self _effectiveMinOfPane:p];
     }
     if (needed > available) return;
     for (_CRSplitPane *p in _panes) {
-        if (p->collapsed) continue;
+        if (_cr_pane_collapsed(p)) continue;
         CGFloat least = [self _effectiveMinOfPane:p];
         if (p->size < least) p->size = least;
     }
@@ -434,7 +446,7 @@
 
     NSUInteger visible = 0;
     for (_CRSplitPane *p in _panes) {
-        if (!p->collapsed) visible++;
+        if (!_cr_pane_collapsed(p)) visible++;
     }
     CGFloat available = total - (visible > 1 ? (CGFloat)(visible - 1) * t : 0.0);
     if (available < 0.0) available = 0.0;
@@ -443,13 +455,13 @@
     CGFloat decided = 0.0;
     NSUInteger undecided = 0;
     for (_CRSplitPane *p in _panes) {
-        if (p->collapsed) continue;
+        if (_cr_pane_collapsed(p)) continue;
         if (p->size < 0.0) undecided++; else decided += p->size;
     }
     if (undecided > 0) {
         CGFloat share = (available - decided) > 0.0 ? (available - decided) / (CGFloat)undecided : 0.0;
         for (_CRSplitPane *p in _panes) {
-            if (!p->collapsed && p->size < 0.0) p->size = share;
+            if (!_cr_pane_collapsed(p) && p->size < 0.0) p->size = share;
         }
     }
 
@@ -457,7 +469,7 @@
     [self _raiseToMinimumsWithin:available];
     CGFloat sum = 0.0;
     for (_CRSplitPane *p in _panes) {
-        if (!p->collapsed) sum += p->size;
+        if (!_cr_pane_collapsed(p)) sum += p->size;
     }
     if (fabs((double)(available - sum)) > 0.5) {
         [self _distribute:available - sum];
@@ -469,7 +481,7 @@
     NSUInteger shown = 0;
     for (_CRSplitPane *p in _panes) {
         CRViewPeer w = [p->view _peer];
-        if (p->collapsed) {
+        if (_cr_pane_collapsed(p)) {
             if (w) _crb_split_view_show_pane(w, NO);
             continue;
         }
@@ -567,7 +579,7 @@
 - (NSArray<_CRSplitPane *> *)_visiblePanes {
     NSMutableArray<_CRSplitPane *> *vis = [NSMutableArray array];
     for (_CRSplitPane *p in _panes) {
-        if (!p->collapsed) [vis addObject:p];
+        if (!_cr_pane_collapsed(p)) [vis addObject:p];
     }
     return vis;
 }

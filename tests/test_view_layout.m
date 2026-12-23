@@ -1202,6 +1202,126 @@ static void test_split_view_insert_moves_an_arranged_view(void) {
     }
 }
 
+/* A split view with vertical dividers of one point which fills a window of 602 x 100; the first pane holds its size */
+static NSWindow *window_of_split(NSSplitView *split) {
+    NSWindow *window = resizable_window(602, 100);
+    NSView *content = window.contentView;
+    split.vertical = YES;
+    split.dividerStyle = NSSplitViewDividerStyleThin;
+    split.translatesAutoresizingMaskIntoConstraints = NO;
+    [content addSubview:split];
+    [NSLayoutConstraint activateConstraints:@[
+        [split.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
+        [split.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
+        [split.topAnchor constraintEqualToAnchor:content.topAnchor],
+        [split.bottomAnchor constraintEqualToAnchor:content.bottomAnchor],
+    ]];
+    [split setHoldingPriority:NSLayoutPriorityDefaultLow + 1 forSubviewAtIndex:0];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    return window;
+}
+
+#define ASSERT_PANE(view, start_, width_) do { \
+    ASSERT_DOUBLE_EQ((view).frame.origin.x, (start_), 1.0); \
+    ASSERT_DOUBLE_EQ((view).frame.size.width, (width_), 1.0); \
+} while (0)
+
+/* A hidden pane is a collapsed one: the others take its room and that of its divider, and it has its size again when it
+   is shown, with its share of what the window gained (the numbers are those of macOS 27) */
+static void test_split_view_hidden_pane_gives_its_room(void) {
+    NSSplitView *split = [[NSSplitView alloc] initWithFrame:NSMakeRect(0, 0, 602, 100)];
+    split.vertical = YES;
+    NSView *a = plain(100, 100), *b = plain(200, 100), *c = plain(300, 100);
+    for (NSView *view in @[ a, b, c ]) [split addArrangedSubview:view];
+    NSWindow *window = window_of_split(split);
+    ASSERT_TRUE(panes_are(split, @[ a, b, c ], (CGFloat[]){ 100, 200, 300 }));
+
+    b.hidden = YES;
+    ASSERT_TRUE([split isSubviewCollapsed:b]);
+    pump();
+    ASSERT_PANE(a, 0, 100);
+    ASSERT_PANE(c, 102, 500);
+    ASSERT_EQ(split.arrangedSubviews.count, 3);
+    b.hidden = NO;
+    ASSERT_TRUE(![split isSubviewCollapsed:b]);
+    pump();
+    ASSERT_TRUE(panes_are(split, @[ a, b, c ], (CGFloat[]){ 100, 200, 300 }));
+
+    b.hidden = YES;
+    pump();
+    [window setContentSize:NSMakeSize(802, 100)];
+    pump();
+    ASSERT_PANE(a, 0, 100);
+    ASSERT_PANE(c, 102, 700);
+    b.hidden = NO;
+    pump();
+    ASSERT_TRUE(panes_are(split, @[ a, b, c ], (CGFloat[]){ 100, 280, 420 }));
+    [window setContentSize:NSMakeSize(602, 100)];
+    pump();
+    ASSERT_TRUE(panes_are(split, @[ a, b, c ], (CGFloat[]){ 100, 200, 300 }));
+
+    a.hidden = YES; /* the first one: no divider is before the next */
+    pump();
+    ASSERT_PANE(b, 0, 240);
+    ASSERT_PANE(c, 241, 361);
+    a.hidden = NO;
+    c.hidden = YES;
+    pump();
+    ASSERT_PANE(a, 0, 100);
+    ASSERT_PANE(b, 101, 501);
+    for (NSView *view in @[ a, b, c ]) view.hidden = YES;
+    pump();
+    for (NSView *view in @[ a, b, c ]) view.hidden = NO;
+    pump();
+    ASSERT_TRUE(panes_are(split, @[ a, b, c ], (CGFloat[]){ 100, 200, 300 }));
+
+    /* what a hidden pane needs does not keep the window large */
+    [b.widthAnchor constraintGreaterThanOrEqualToConstant:185].active = YES;
+    [c.widthAnchor constraintGreaterThanOrEqualToConstant:120].active = YES;
+    b.hidden = YES;
+    [window setContentSize:NSMakeSize(1, 100)];
+    pump();
+    ASSERT_TRUE(split.frame.size.width < 185);
+    [window close];
+}
+
+/* The view of a controller's item keeps its room when it is hidden, as on macOS: there the item is what collapses */
+static void test_split_view_hidden_view_of_an_item_keeps_its_room(void) {
+    NSSplitViewController *controller = [[NSSplitViewController alloc] init];
+    NSViewController *sidebar = [[NSViewController alloc] init];
+    sidebar.view = plain(200, 100);
+    NSSplitViewItem *side = [NSSplitViewItem sidebarWithViewController:sidebar], *body = split_item(401);
+    controller.splitViewItems = @[ side, body ];
+    NSWindow *window = show(controller.view, 602, 100);
+    NSSplitView *split = controller.splitView;
+    NSView *left = sidebar.view, *right = body.viewController.view;
+    [split setPosition:200 ofDividerAtIndex:0];
+    pump();
+    /* (in the split view: AppKit puts each view into one of its own) */
+    NSRect before = [right convertRect:right.bounds toView:split];
+    left.hidden = YES;
+    pump();
+    NSRect hidden = [right convertRect:right.bounds toView:split];
+    BOOL collapsed = side.isCollapsed;
+    left.hidden = NO;
+    side.collapsed = YES;
+    pump();
+    NSRect alone = [right convertRect:right.bounds toView:split];
+    side.collapsed = NO;
+    pump();
+    NSRect after = [right convertRect:right.bounds toView:split];
+    [window close];
+    ASSERT_DOUBLE_EQ(before.origin.x, 201, 1.0);
+    ASSERT_DOUBLE_EQ(hidden.origin.x, 201, 1.0);
+    ASSERT_DOUBLE_EQ(hidden.size.width, 401, 1.0);
+    ASSERT_TRUE(!collapsed);
+    ASSERT_DOUBLE_EQ(alone.origin.x, 0, 1.0);
+    ASSERT_DOUBLE_EQ(alone.size.width, 602, 1.0);
+    ASSERT_DOUBLE_EQ(after.origin.x, 201, 1.0);
+    ASSERT_DOUBLE_EQ(after.size.width, 401, 1.0);
+}
+
 /* As AppKit: a new list of items takes the views of the items which are left out out of the split view (and their
    controllers out of the children), and the panes are the new list in its order */
 static void test_split_view_controller_replaces_its_items(void) {
@@ -2479,6 +2599,8 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_split_view_panes_follow_the_order_of_the_subviews);
     RUN_TEST(test_split_view_arranged_panes_keep_their_order);
     RUN_TEST(test_split_view_insert_moves_an_arranged_view);
+    RUN_TEST(test_split_view_hidden_pane_gives_its_room);
+    RUN_TEST(test_split_view_hidden_view_of_an_item_keeps_its_room);
     RUN_TEST(test_split_view_controller_replaces_its_items);
     RUN_TEST(test_set_frame_goes_through_size_and_origin);
     RUN_TEST(test_bounds_follow_the_frame_at_once);
