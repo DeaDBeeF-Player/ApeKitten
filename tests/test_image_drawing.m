@@ -57,6 +57,44 @@ static int count_other_pixels(NSImage *image, uint32_t color) {
     return bad;
 }
 
+/* A square with a smaller one in it which goes round the same way: a hole only by the even-odd rule. The rule of one
+   path does not stay behind for the next. */
+static void test_winding_rule_of_a_path(void) {
+    ASSERT_EQ(NSBezierPath.defaultWindingRule, NSWindingRuleNonZero);
+    ASSERT_EQ([NSBezierPath bezierPath].windingRule, NSWindingRuleNonZero);
+    for (int i = 0; i < 8; i++) {
+        BOOL evenOdd = i & 1, clip = i & 2, before = i & 4;
+        NSImage *image = [NSImage imageWithSize:NSMakeSize(30, 30) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+            NSBezierPath *path = [NSBezierPath bezierPathWithRect:NSMakeRect(2, 2, 26, 26)];
+            [path appendBezierPathWithRect:NSMakeRect(10, 10, 10, 10)];
+            [[NSColor clearColor] setFill];
+            path.windingRule = NSWindingRuleEvenOdd;
+            if (before) [path fill];
+            path.windingRule = evenOdd ? NSWindingRuleEvenOdd : NSWindingRuleNonZero;
+            [[NSColor redColor] setFill];
+            if (clip) {
+                [path setClip];
+                [NSBezierPath fillRect:rect];
+            } else {
+                [path fill];
+            }
+            return YES;
+        }];
+        ASSERT_EQ(image_pixel(image, 5, 15), RED);
+        ASSERT_EQ(image_pixel(image, 15, 15), evenOdd ? 0 : RED);
+        ASSERT_EQ(image_pixel(image, 0, 15), 0);
+    }
+    NSBezierPath *path = [NSBezierPath bezierPath];
+    path.windingRule = NSWindingRuleEvenOdd;
+    ASSERT_EQ(((NSBezierPath *)[path copy]).windingRule, NSWindingRuleEvenOdd);
+    ASSERT_EQ([[NSAffineTransform transform] transformBezierPath:path].windingRule, NSWindingRuleEvenOdd);
+    NSBezierPath.defaultWindingRule = NSWindingRuleEvenOdd;
+    NSWindingRule later = [NSBezierPath bezierPathWithRect:NSMakeRect(0, 0, 1, 1)].windingRule;
+    NSBezierPath.defaultWindingRule = NSWindingRuleNonZero;
+    ASSERT_EQ(later, NSWindingRuleEvenOdd);
+    ASSERT_EQ(path.windingRule, NSWindingRuleEvenOdd);
+}
+
 /* (NSImage.m, _CRImageCache.m) */
 extern void _CRImageTint(CGImageRef image, NSColor *color);
 extern void _CRRetintTemplateImages(void);
@@ -1782,6 +1820,7 @@ static void test_copies_of_images_and_paths(void) {
 }
 
 void run_image_drawing_tests(void) {
+    RUN_TEST(test_winding_rule_of_a_path);
     RUN_TEST(test_copies_of_images_and_paths);
     RUN_TEST(test_drawing_into_images_on_several_threads);
     RUN_TEST(test_graphics_context_is_per_thread);

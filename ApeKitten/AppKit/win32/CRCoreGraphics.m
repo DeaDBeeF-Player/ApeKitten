@@ -148,8 +148,9 @@ void CGContextDrawPath(CGContextRef c, CGPathDrawingMode mode) {
     _cr_gfx_draw_path(c, fill, mode == kCGPathEOFill || mode == kCGPathEOFillStroke, stroke);
 }
 
-void _crb_fill_path(CGContextRef c, const CGFloat rgba[4]) { _cr_gfx_paint_path(c, 0, rgba); }
-void _crb_stroke_path(CGContextRef c, const CGFloat rgba[4]) { _cr_gfx_paint_path(c, 1, rgba); }
+void _crb_fill_path(CGContextRef c, const CGFloat rgba[4]) { _cr_gfx_paint_path(c, 0, 0, rgba); }
+void _crb_eofill_path(CGContextRef c, const CGFloat rgba[4]) { _cr_gfx_paint_path(c, 1, 0, rgba); }
+void _crb_stroke_path(CGContextRef c, const CGFloat rgba[4]) { _cr_gfx_paint_path(c, 0, 1, rgba); }
 
 void CGContextDrawImage(CGContextRef c, CGRect rect, CGImageRef image) {
     _cr_gfx_draw_image(c, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height, image, 0, 1.0);

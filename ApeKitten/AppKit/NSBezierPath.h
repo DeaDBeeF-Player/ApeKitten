@@ -12,10 +12,18 @@ NS_ASSUME_NONNULL_BEGIN
 
 @class NSAffineTransform;
 
+typedef NS_ENUM(NSUInteger, NSWindingRule) {
+    NSWindingRuleNonZero = 0,
+    NSWindingRuleEvenOdd = 1
+} NS_SWIFT_NAME(NSBezierPath.WindingRule);
+
 @interface NSBezierPath : NSObject
 
 @property (nonatomic, assign) CGFloat lineWidth;
 @property (class, nonatomic, assign) CGFloat defaultLineWidth;
+/* What is inside of the path for -fill and -setClip; the default is for paths which are made later */
+@property (nonatomic, assign) NSWindingRule windingRule;
+@property (class, nonatomic, assign) NSWindingRule defaultWindingRule;
 
 + (NSBezierPath *)bezierPath;
 + (NSBezierPath *)bezierPathWithRect:(NSRect)rect;

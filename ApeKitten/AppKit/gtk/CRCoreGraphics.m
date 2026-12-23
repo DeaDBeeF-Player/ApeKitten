@@ -640,6 +640,13 @@ void _crb_fill_path(CGContextRef c, const CGFloat rgba[4]) {
     _cr_cg_fill(c, 0);
 }
 
+void _crb_eofill_path(CGContextRef c, const CGFloat rgba[4]) {
+    if (!c) return;
+    cairo_set_fill_rule(c, CAIRO_FILL_RULE_EVEN_ODD);
+    _crb_fill_path(c, rgba);
+    cairo_set_fill_rule(c, CAIRO_FILL_RULE_WINDING);
+}
+
 void _crb_stroke_path(CGContextRef c, const CGFloat rgba[4]) {
     if (!c) return;
     cairo_set_source_rgba(c, rgba[0], rgba[1], rgba[2], rgba[3]);

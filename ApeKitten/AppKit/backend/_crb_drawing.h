@@ -16,10 +16,11 @@
 /* The CRContextText* flags of the graphics state of the context (0: text is smoothed as the system says) */
 extern int _crb_context_text_flags(CGContextRef _Nullable c);
 
-/* Fill (nonzero winding) or stroke the current path, which is then consumed, with a colour of its own (red, green,
-   blue, alpha): the fill and stroke colours and the global alpha of the graphics state have no part in it.
-   As with the CG* functions, nothing happens for a NULL context (or picture). */
+/* Fill (by the nonzero winding or the even-odd rule) or stroke the current path, which is then consumed, with a colour of
+   its own (red, green, blue, alpha): the fill and stroke colours and the global alpha of the graphics state have no part
+   in it. As with the CG* functions, nothing happens for a NULL context (or picture). */
 extern void _crb_fill_path(CGContextRef _Nullable c, const CGFloat rgba[_Nonnull 4]);
+extern void _crb_eofill_path(CGContextRef _Nullable c, const CGFloat rgba[_Nonnull 4]);
 extern void _crb_stroke_path(CGContextRef _Nullable c, const CGFloat rgba[_Nonnull 4]);
 
 /* Lines are one device pixel wide, whatever the transform and the scale of the window, until CGContextSetLineWidth: the

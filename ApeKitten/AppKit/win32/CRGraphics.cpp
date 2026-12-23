@@ -1617,11 +1617,11 @@ void _cr_gfx_draw_path(struct CGContext *c, int fill, int even_odd, int stroke) 
     clear_path(c);
 }
 
-void _cr_gfx_paint_path(struct CGContext *c, int stroke, const double rgba[4]) {
+void _cr_gfx_paint_path(struct CGContext *c, int even_odd, int stroke, const double rgba[4]) {
     if (!c) return;
     memcpy(c->cur.source, rgba, sizeof(c->cur.source));
     if (stroke) stroke_current(c, rgba);
-    else fill_current(c, rgba, 0);
+    else fill_current(c, rgba, even_odd);
     clear_path(c);
 }
 

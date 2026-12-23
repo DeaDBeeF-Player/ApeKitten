@@ -29,6 +29,7 @@ typedef struct {
 } _CRPathOp;
 
 static CGFloat g_defaultLineWidth = 1.0;
+static NSWindingRule g_defaultWindingRule = NSWindingRuleNonZero;
 
 @implementation NSBezierPath {
     _CRPathOp *_ops;
@@ -38,11 +39,14 @@ static CGFloat g_defaultLineWidth = 1.0;
 
 + (CGFloat)defaultLineWidth { return g_defaultLineWidth; }
 + (void)setDefaultLineWidth:(CGFloat)lineWidth { g_defaultLineWidth = lineWidth; }
++ (NSWindingRule)defaultWindingRule { return g_defaultWindingRule; }
++ (void)setDefaultWindingRule:(NSWindingRule)windingRule { g_defaultWindingRule = windingRule; }
 
 - (instancetype)init {
     self = [super init];
     if (self) {
         _lineWidth = g_defaultLineWidth;
+        _windingRule = g_defaultWindingRule;
     }
     return self;
 }
@@ -55,6 +59,7 @@ static CGFloat g_defaultLineWidth = 1.0;
 - (id)copy {
     NSBezierPath *copy = [[[self class] alloc] init];
     copy->_lineWidth = _lineWidth;
+    copy->_windingRule = _windingRule;
     if (_count > 0) {
         copy->_ops = (_CRPathOp *)malloc(_count * sizeof(_CRPathOp));
         if (!copy->_ops) return copy;
@@ -244,6 +249,7 @@ static void _cr_include_curve(double range[2], double p0, double p1, double p2, 
 - (NSBezierPath *)_pathTransformedBy:(NSAffineTransform *)transform {
     NSBezierPath *path = [NSBezierPath bezierPath];
     path.lineWidth = _lineWidth;
+    path.windingRule = _windingRule;
     if (_count) {
         path->_ops = (_CRPathOp *)malloc(_count * sizeof(_CRPathOp));
         if (path->_ops) {
@@ -275,7 +281,8 @@ static void _cr_include_curve(double range[2], double p0, double p1, double p2, 
     CGContextRef cg = [NSGraphicsContext currentContext].CGContext;
     if (!cg || _count == 0) return;
     [self _replayOn:cg];
-    CGContextClip(cg);
+    if (_windingRule == NSWindingRuleEvenOdd) CGContextEOClip(cg);
+    else CGContextClip(cg);
 }
 
 - (void)stroke {
@@ -304,7 +311,8 @@ static void _cr_include_curve(double range[2], double p0, double p1, double p2, 
         return;
     }
     [self _replayOn:cg];
-    _crb_fill_path(cg, rgba);
+    if (_windingRule == NSWindingRuleEvenOdd) _crb_eofill_path(cg, rgba);
+    else _crb_fill_path(cg, rgba);
 }
 
 @end
