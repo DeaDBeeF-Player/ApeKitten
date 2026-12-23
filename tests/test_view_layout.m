@@ -1202,6 +1202,54 @@ static void test_split_view_insert_moves_an_arranged_view(void) {
     }
 }
 
+static BOOL priorities_are(NSSplitView *split, NSArray<NSNumber *> *expected) {
+    BOOL same = split.arrangedSubviews.count == expected.count;
+    for (NSUInteger i = 0; i < split.arrangedSubviews.count; i++) {
+        CGFloat got = [split holdingPriorityForSubviewAtIndex:(NSInteger)i];
+        if (i >= expected.count || got != expected[i].doubleValue) {
+            fprintf(stderr, "    priority %d is %g\n", (int)i, got);
+            same = NO;
+        }
+    }
+    return same;
+}
+
+/* The holding priorities belong to the places: a pane which replaces another one has its priority, and a new pane before
+   others leaves theirs to the places (all as on macOS 27) */
+static void test_split_view_holding_priorities_stay_with_the_places(void) {
+    for (int all = 0; all < 2; all++) {
+        NSSplitView *split = [[NSSplitView alloc] initWithFrame:NSMakeRect(0, 0, 602, 100)];
+        split.vertical = YES;
+        split.arrangesAllSubviews = all;
+        for (int i = 0; i < 3; i++) [split addArrangedSubview:plain(100, 100)];
+        for (int i = 0; i < 3; i++) [split setHoldingPriority:251 + i forSubviewAtIndex:i];
+        [split.arrangedSubviews[1] removeFromSuperview];
+        ASSERT_TRUE(priorities_are(split, @[ @251, @252 ]));
+        [split insertArrangedSubview:plain(200, 100) atIndex:1];
+        ASSERT_TRUE(priorities_are(split, @[ @251, @252, @253 ]));
+        [split insertArrangedSubview:plain(50, 100) atIndex:0];
+        ASSERT_TRUE(priorities_are(split, @[ @251, @252, @253, @250 ]));
+        [split removeArrangedSubview:split.arrangedSubviews[0]];
+        ASSERT_TRUE(priorities_are(split, @[ @251, @252, @253 ]));
+        while (split.arrangedSubviews.count) [split.arrangedSubviews[0] removeFromSuperview];
+        [split setHoldingPriority:270 forSubviewAtIndex:0]; /* no such pane */
+        for (int i = 0; i < 3; i++) [split addArrangedSubview:plain(100, 100)];
+        ASSERT_TRUE(priorities_are(split, @[ @251, @252, @253 ]));
+    }
+
+    /* those of a controller's items go with the items */
+    NSSplitViewController *controller = [[NSSplitViewController alloc] init];
+    NSArray<NSSplitViewItem *> *items = @[ split_item(100), split_item(100), split_item(100) ];
+    for (int i = 0; i < 3; i++) items[(NSUInteger)i].holdingPriority = 251 + i;
+    controller.splitViewItems = items;
+    (void)controller.view; /* (AppKit has the panes only then) */
+    ASSERT_TRUE(priorities_are(controller.splitView, @[ @251, @252, @253 ]));
+    [controller removeSplitViewItem:items[0]];
+    ASSERT_TRUE(priorities_are(controller.splitView, @[ @252, @253 ]));
+    [controller addSplitViewItem:items[0]];
+    ASSERT_TRUE(priorities_are(controller.splitView, @[ @252, @253, @251 ]));
+}
+
 /* A split view with vertical dividers of one point which fills a window of 602 x 100; the first pane holds its size */
 static NSWindow *window_of_split(NSSplitView *split) {
     NSWindow *window = resizable_window(602, 100);
@@ -1283,6 +1331,23 @@ static void test_split_view_hidden_pane_gives_its_room(void) {
     [window setContentSize:NSMakeSize(1, 100)];
     pump();
     ASSERT_TRUE(split.frame.size.width < 185);
+    [window close];
+}
+
+/* The pane which came for the one which held its size holds its own */
+static void test_split_view_new_pane_holds_its_size(void) {
+    NSSplitView *split = [[NSSplitView alloc] initWithFrame:NSMakeRect(0, 0, 602, 100)];
+    split.vertical = YES;
+    for (int i = 0; i < 2; i++) [split addArrangedSubview:plain(i ? 401 : 200, 100)];
+    NSWindow *window = window_of_split(split);
+    [split.arrangedSubviews[0] removeFromSuperview];
+    [split insertArrangedSubview:plain(200, 100) atIndex:0];
+    pump();
+    [split setPosition:200 ofDividerAtIndex:0];
+    pump();
+    [window setContentSize:NSMakeSize(802, 100)];
+    pump();
+    ASSERT_TRUE(panes_are(split, split.arrangedSubviews, (CGFloat[]){ 200, 601 }));
     [window close];
 }
 
@@ -2599,6 +2664,8 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_split_view_panes_follow_the_order_of_the_subviews);
     RUN_TEST(test_split_view_arranged_panes_keep_their_order);
     RUN_TEST(test_split_view_insert_moves_an_arranged_view);
+    RUN_TEST(test_split_view_holding_priorities_stay_with_the_places);
+    RUN_TEST(test_split_view_new_pane_holds_its_size);
     RUN_TEST(test_split_view_hidden_pane_gives_its_room);
     RUN_TEST(test_split_view_hidden_view_of_an_item_keeps_its_room);
     RUN_TEST(test_split_view_controller_replaces_its_items);

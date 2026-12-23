@@ -23,7 +23,6 @@
     CGFloat size;            /* along the split axis; negative until decided */
     CGFloat chosenSize;      /* what it had when a divider was last placed: resizing the split view starts from it */
     CGFloat laidOutSize;     /* the size from the last layout: another one now was given to the pane since */
-    float holdingPriority;   /* the lowest priority gives up or takes space first */
     CGFloat minSize;         /* 0: none */
     CGFloat maxSize;         /* 0: none */
     BOOL collapsed;
@@ -45,6 +44,10 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
 @implementation NSSplitView {
     BOOL _vertical;
     NSMutableArray<_CRSplitPane *> *_panes;
+    /* Of the first, the second ... pane; the lowest priority gives up or takes space first. As AppKit (measured on
+       macOS) they belong to the places and not to the views: they stay when panes come, go or move, also those of
+       places which have no pane at the moment. A place without one has the default. */
+    NSMutableArray<NSNumber *> *_holdingPriorities;
     NSMutableArray<NSNumber *> *_dividerStarts; /* start of each visible divider along the axis, from the last layout */
     NSInteger _dragDivider;                     /* -1 when no divider is being dragged */
     CGFloat _dragGrabOffset;
@@ -61,6 +64,7 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
     if (self) {
         _vertical = NO; /* AppKit's default: the divider is a horizontal line, panes are stacked */
         _panes = [NSMutableArray array];
+        _holdingPriorities = [NSMutableArray array];
         _dividerStarts = [NSMutableArray array];
         _dragDivider = -1;
         _pendingDividerIndex = -1;
@@ -115,7 +119,6 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
     if (!view || [self _paneForView:view]) return;
     _CRSplitPane *p = [[_CRSplitPane alloc] init];
     p->view = view;
-    p->holdingPriority = 250.0f;
     /* A pane that has a frame size starts with it; the rest share what is left */
     NSRect f = view.frame;
     CGFloat along = _vertical ? f.size.width : f.size.height;
@@ -173,9 +176,6 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
    new order put them; the holding priorities stay with the places (setHoldingPriority:forSubviewAtIndex:). */
 - (void)_orderPanes:(NSMutableArray<_CRSplitPane *> *)ordered {
     if (ordered.count != _panes.count || [ordered isEqualToArray:_panes]) return;
-    NSMutableArray<NSNumber *> *priorities = [NSMutableArray array];
-    for (_CRSplitPane *p in _panes) [priorities addObject:@(p->holdingPriority)];
-    for (NSUInteger i = 0; i < ordered.count; i++) ordered[i]->holdingPriority = priorities[i].floatValue;
     _panes = ordered;
     [self _relayout];
 }
@@ -212,14 +212,15 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
 }
 
 - (void)setHoldingPriority:(NSLayoutPriority)priority forSubviewAtIndex:(NSInteger)subviewIndex {
-    if (subviewIndex >= 0 && (NSUInteger)subviewIndex < _panes.count) {
-        _panes[(NSUInteger)subviewIndex]->holdingPriority = priority;
-    }
+    if (subviewIndex < 0 || (NSUInteger)subviewIndex >= _panes.count) return;
+    while (_holdingPriorities.count <= (NSUInteger)subviewIndex) [_holdingPriorities addObject:@(NSLayoutPriorityDefaultLow)];
+    _holdingPriorities[(NSUInteger)subviewIndex] = @(priority);
 }
 
 - (NSLayoutPriority)holdingPriorityForSubviewAtIndex:(NSInteger)subviewIndex {
     if (subviewIndex < 0 || (NSUInteger)subviewIndex >= _panes.count) return NSLayoutPriorityDefaultLow;
-    return _panes[(NSUInteger)subviewIndex]->holdingPriority;
+    if ((NSUInteger)subviewIndex >= _holdingPriorities.count) return NSLayoutPriorityDefaultLow;
+    return _holdingPriorities[(NSUInteger)subviewIndex].floatValue;
 }
 
 - (BOOL)isSubviewCollapsed:(NSView *)subview {
@@ -239,7 +240,7 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
     _CRSplitPane *p = [self _paneForView:view];
     if (!p) return;
     p->isItem = YES;
-    p->holdingPriority = holding;
+    [self setHoldingPriority:holding forSubviewAtIndex:(NSInteger)[_panes indexOfObject:p]];
     p->minSize = minThickness > 0.0 ? minThickness : 0.0;
     p->maxSize = maxThickness > 0.0 ? maxThickness : 0.0;
     _CRAppearanceChange *change = [self _willSetPane:p collapsed:collapsed];
@@ -356,19 +357,22 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
    panes with the same priority share it in proportion to their size. */
 - (void)_distribute:(CGFloat)delta {
     NSMutableArray<_CRSplitPane *> *cands = [NSMutableArray array];
-    for (_CRSplitPane *p in _panes) {
-        if (!_cr_pane_collapsed(p)) {
+    NSMutableArray<NSNumber *> *priorities = [NSMutableArray array]; /* theirs */
+    for (NSUInteger k = 0; k < _panes.count; k++) {
+        if (!_cr_pane_collapsed(_panes[k])) {
+            float priority = [self holdingPriorityForSubviewAtIndex:(NSInteger)k];
             NSUInteger at = cands.count;
-            while (at > 0 && cands[at - 1]->holdingPriority > p->holdingPriority) at--;
-            [cands insertObject:p atIndex:at]; /* insertion sort: stable, ascending priority */
+            while (at > 0 && priorities[at - 1].floatValue > priority) at--;
+            [cands insertObject:_panes[k] atIndex:at]; /* insertion sort: stable, ascending priority */
+            [priorities insertObject:@(priority) atIndex:at];
         }
     }
     NSUInteger i = 0;
     while (i < cands.count && fabs((double)delta) > 0.5) {
-        float prio = cands[i]->holdingPriority;
+        float prio = priorities[i].floatValue;
         NSUInteger j = i;
         CGFloat groupSum = 0.0;
-        while (j < cands.count && cands[j]->holdingPriority == prio) {
+        while (j < cands.count && priorities[j].floatValue == prio) {
             groupSum += cands[j]->size;
             j++;
         }

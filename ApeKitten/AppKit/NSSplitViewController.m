@@ -118,6 +118,8 @@
     if (controller.parentViewController == self) [controller removeFromParentViewController];
     [splitViewItem _attachToController:nil];
     [_items removeObject:splitViewItem];
+    /* the split view keeps the holding priorities of its places: those of the items go with the items */
+    for (NSSplitViewItem *item in _items) [self _applyItem:item];
 }
 
 - (NSSplitViewItem *)splitViewItemForViewController:(NSViewController *)viewController {
