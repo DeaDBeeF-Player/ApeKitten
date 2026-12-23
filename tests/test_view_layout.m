@@ -1001,6 +1001,49 @@ static void test_split_view_arranged_panes_keep_their_order(void) {
     [window close];
 }
 
+/* A view which is arranged already moves to the index, which counts without it; its size goes with it, the holding
+   priorities stay with the places. The order of the subviews follows only while all of them are arranged. */
+static void test_split_view_insert_moves_an_arranged_view(void) {
+    for (int all = 0; all < 2; all++) {
+        NSSplitView *split = [[NSSplitView alloc] initWithFrame:NSZeroRect];
+        split.vertical = YES;
+        split.dividerStyle = NSSplitViewDividerStyleThin;
+        split.arrangesAllSubviews = all;
+        NSView *a = plain(100, 100), *b = plain(200, 100), *c = plain(300, 100);
+        for (NSView *view in @[ a, b, c ]) [split addArrangedSubview:view];
+        for (int i = 0; i < 3; i++) [split setHoldingPriority:251 + i forSubviewAtIndex:i];
+        NSWindow *window = show(split, 602, 100);
+        NSArray<NSView *> *added = @[ a, b, c ];
+
+        [split insertArrangedSubview:c atIndex:0];
+        [split adjustSubviews];
+        pump();
+        ASSERT_TRUE(panes_are(split, @[ c, a, b ], (CGFloat[]){ 300, 100, 200 }));
+        ASSERT_TRUE([split.subviews isEqualToArray:all ? split.arrangedSubviews : added]);
+        [split insertArrangedSubview:c atIndex:1];
+        [split adjustSubviews];
+        pump();
+        ASSERT_TRUE(panes_are(split, @[ a, c, b ], (CGFloat[]){ 100, 300, 200 }));
+        [split insertArrangedSubview:c atIndex:1]; /* where it is */
+        ASSERT_TRUE([split.arrangedSubviews isEqualToArray:@[ a, c, b ]]);
+        [split insertArrangedSubview:a atIndex:3];
+        [split adjustSubviews];
+        pump();
+        ASSERT_TRUE(panes_are(split, @[ c, b, a ], (CGFloat[]){ 300, 200, 100 }));
+        [split addArrangedSubview:c]; /* to the end */
+        ASSERT_TRUE([split.arrangedSubviews isEqualToArray:@[ b, a, c ]]);
+        ASSERT_TRUE([split.subviews isEqualToArray:all ? split.arrangedSubviews : added]);
+        for (int i = 0; i < 3; i++) ASSERT_DOUBLE_EQ([split holdingPriorityForSubviewAtIndex:i], 251 + i, 0);
+        /* a new view: a move after it keeps its place */
+        NSView *n = plain(50, 100);
+        [split insertArrangedSubview:n atIndex:0];
+        ASSERT_TRUE(split.subviews[all ? 0 : 3] == n);
+        [split insertArrangedSubview:c atIndex:1];
+        ASSERT_TRUE([split.arrangedSubviews isEqualToArray:@[ n, c, b, a ]]);
+        [window close];
+    }
+}
+
 /* As AppKit: a new list of items takes the views of the items which are left out out of the split view (and their
    controllers out of the children), and the panes are the new list in its order */
 static void test_split_view_controller_replaces_its_items(void) {
@@ -2114,6 +2157,7 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_split_view_is_flipped);
     RUN_TEST(test_split_view_panes_follow_the_order_of_the_subviews);
     RUN_TEST(test_split_view_arranged_panes_keep_their_order);
+    RUN_TEST(test_split_view_insert_moves_an_arranged_view);
     RUN_TEST(test_split_view_controller_replaces_its_items);
     RUN_TEST(test_set_frame_goes_through_size_and_origin);
     RUN_TEST(test_bounds_follow_the_frame_at_once);
