@@ -209,6 +209,62 @@ static void test_clip_view_scrolls_in_its_own_coordinates(void) {
     }
 }
 
+/* A view in a document is at once where the program has scrolled it, before anything is laid out: points, rects and hits,
+   also through two scroll views, one in the other (the numbers are those of macOS) */
+static void test_places_follow_a_scroll_at_once(void) {
+    [NSApplication sharedApplication];
+    for (int nested = 0; nested < 2; nested++) {
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 300)
+                                                       styleMask:NSWindowStyleMaskTitled
+                                                         backing:NSBackingStoreBuffered defer:NO];
+        window.releasedWhenClosed = NO;
+        NSView *root = window.contentView;
+        NSScrollView *outer = nil;
+        if (nested) {
+            outer = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 300, 300)];
+            outer.documentView = [[CRNotifyFlipped alloc] initWithFrame:NSMakeRect(0, 0, 250, 900)];
+            [root addSubview:outer];
+        }
+        NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(20, 50, 200, 200)];
+        scroll.hasVerticalScroller = YES;
+        scroll.hasHorizontalScroller = YES;
+        CRNotifyFlipped *document = [[CRNotifyFlipped alloc] initWithFrame:NSMakeRect(0, 0, 600, 2000)];
+        NSView *first = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 600, 1000)];
+        NSView *second = [[NSView alloc] initWithFrame:NSMakeRect(0, 1000, 600, 1000)];
+        [document addSubview:first];
+        [document addSubview:second];
+        scroll.documentView = document;
+        [nested ? (NSView *)outer.documentView : root addSubview:scroll];
+        [window makeKeyAndOrderFront:nil];
+        pump(200);
+        /* the top left corner of the inner scroll view, in the window */
+        CGFloat top = 250;
+        ASSERT_TRUE(NSEqualPoints([document convertPoint:NSZeroPoint toView:nil], NSMakePoint(20, top)));
+        NSPoint inside = NSMakePoint(60, top - 100);
+        ASSERT_TRUE([root hitTest:inside] == first);
+
+        [document scrollPoint:NSMakePoint(30, 1200)];
+        ASSERT_TRUE(NSEqualPoints([document convertPoint:NSMakePoint(30, 1200) toView:nil], NSMakePoint(20, top)));
+        ASSERT_TRUE(NSEqualPoints([document convertPoint:NSMakePoint(20, top) fromView:nil], NSMakePoint(30, 1200)));
+        ASSERT_TRUE(NSEqualRects([second convertRect:NSMakeRect(30, 700, 10, 100) toView:scroll],
+                                 NSMakeRect(0, 0, 10, 100)));
+        ASSERT_TRUE(NSEqualRects([second convertRect:NSMakeRect(0, 0, 10, 10) toView:first],
+                                 NSMakeRect(0, -1000, 10, 10)));
+        ASSERT_TRUE([root hitTest:inside] == second);
+        if (nested) {
+            [outer.documentView scrollPoint:NSMakePoint(0, 40)];
+            top += 40;
+            ASSERT_TRUE(NSEqualPoints([document convertPoint:NSMakePoint(30, 1200) toView:nil], NSMakePoint(20, top)));
+            ASSERT_TRUE(NSEqualPoints([document convertPoint:NSMakePoint(30, 1200) toView:outer], NSMakePoint(20, 300 - top)));
+        }
+        /* and it stays there when all is laid out */
+        pump(100);
+        ASSERT_TRUE(NSEqualPoints([document convertPoint:NSMakePoint(30, 1200) toView:nil], NSMakePoint(20, top)));
+        ASSERT_TRUE([root hitTest:inside] == second);
+        [window close];
+    }
+}
+
 /* The origin of the bounds of a clip view is how far the document is scrolled, in the coordinates of the clip view, and
    what is converted through it does not count that twice (the numbers are those of macOS) */
 static void test_clip_view_bounds_have_the_scroll_offset(void) {
@@ -240,7 +296,6 @@ static void test_clip_view_bounds_have_the_scroll_offset(void) {
         ASSERT_TRUE(NSEqualRects(clip.bounds, NSMakeRect(0, y, w, 100)));
         ASSERT_TRUE(NSEqualRects(scroll.documentVisibleRect, NSMakeRect(0, 60, w, 100)));
         ASSERT_TRUE(NSEqualRects(clip.visibleRect, clip.bounds));
-        pump(100); /* (GTK 4 moves the document with the next layout) */
         ASSERT_DOUBLE_EQ(document.visibleRect.origin.y, 60.0, 0.01);
         ASSERT_DOUBLE_EQ(document.visibleRect.size.height, 100.0, 0.01);
         ASSERT_TRUE(NSEqualRects([clip convertRect:clip.bounds toView:root], NSMakeRect(10, 20, w, 100)));
@@ -843,6 +898,7 @@ void run_scroll_notifications_tests(void) {
     RUN_TEST(test_scroll_to_first_and_last_position);
     RUN_TEST(test_clip_view_scrolls_in_its_own_coordinates);
     RUN_TEST(test_clip_view_bounds_have_the_scroll_offset);
+    RUN_TEST(test_places_follow_a_scroll_at_once);
 #ifndef __APPLE__
     RUN_TEST(test_tracking_areas_count_for_their_rect);
     RUN_TEST(test_tracking_areas_in_a_scroll_view);

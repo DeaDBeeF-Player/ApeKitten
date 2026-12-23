@@ -524,7 +524,6 @@ static void test_resize_cursor_is_over_the_lines_of_the_header(void) {
               scroll.documentVisibleRect.origin.x > 149));
     ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.x, 150.0, 1.0);
     NSPoint shown = [scroll convertPoint:NSMakePoint(line + 60.0 - 150.0, 10) toView:nil];
-    WAIT_FOR([f.window _cursorRectCursorAtPoint:shown] != nil); /* (GTK 4 moves the header with the next layout) */
     ASSERT_TRUE([f.window _cursorRectCursorAtPoint:shown] == [NSCursor resizeLeftRightCursor]);
     shown = [scroll convertPoint:NSMakePoint(line + 60.0 - 130.0, 10) toView:nil];
     ASSERT_TRUE([f.window _cursorRectCursorAtPoint:shown] == nil);

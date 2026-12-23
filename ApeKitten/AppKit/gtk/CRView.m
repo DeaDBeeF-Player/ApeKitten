@@ -201,6 +201,29 @@ BOOL _crb_view_paint_keeps_hidden_parts(void) {
 
 /* --- Points --- */
 
+#if CR_GTK == 4
+/* How far the adjustment is ahead of the content, whose corner is at `place` in the viewport. (Content which does not
+   scroll is where its alignment puts it.) */
+static double _cr_adjustment_ahead(GtkAdjustment *adjustment, double place) {
+    double range = gtk_adjustment_get_upper(adjustment) - gtk_adjustment_get_page_size(adjustment);
+    return range > 0.0 ? -floor(gtk_adjustment_get_value(adjustment)) - place : 0.0;
+}
+
+/* GTK 4 moves what is scrolled with the next layout, but a view is at once where the program has scrolled it: how far
+   the widget has still to go, in all the scrolled areas it is in. (GTK 3 moves it at once.) */
+static void _cr_scroll_ahead(GtkWidget *widget, double *x, double *y) {
+    *x = 0.0;
+    *y = 0.0;
+    for (GtkWidget *w = widget, *parent; (parent = gtk_widget_get_parent(w)); w = parent) {
+        graphene_rect_t bounds;
+        if (!GTK_IS_VIEWPORT(parent) || !gtk_widget_compute_bounds(w, parent, &bounds)) continue;
+        GtkScrollable *viewport = GTK_SCROLLABLE(parent);
+        *x += _cr_adjustment_ahead(gtk_scrollable_get_hadjustment(viewport), bounds.origin.x);
+        *y += _cr_adjustment_ahead(gtk_scrollable_get_vadjustment(viewport), bounds.origin.y);
+    }
+}
+#endif
+
 /* (from the corner of a view, as _crb_view_size counts: the whole widget) */
 BOOL _crb_view_translate_point(CRViewPeer from, CRViewPeer to, double x, double y, double *outX, double *outY) {
     double fromX, fromY, toX, toY;
@@ -209,6 +232,13 @@ BOOL _crb_view_translate_point(CRViewPeer from, CRViewPeer to, double x, double 
     _cr_gtk_origin((GtkWidget *)to, &toX, &toY);
     *outX -= toX;
     *outY -= toY;
+#if CR_GTK == 4
+    /* (areas which both are in cancel out) */
+    _cr_scroll_ahead((GtkWidget *)from, &fromX, &fromY);
+    _cr_scroll_ahead((GtkWidget *)to, &toX, &toY);
+    *outX += fromX - toX;
+    *outY += fromY - toY;
+#endif
     return YES;
 }
 
