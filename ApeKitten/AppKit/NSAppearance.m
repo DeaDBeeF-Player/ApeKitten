@@ -5,6 +5,7 @@
 
 #import <AppKit/AppKit.h>
 #import "backend/_crb_theme.h"
+#import <pthread.h>
 
 NSString *const NSAppearanceNameAqua = @"NSAppearanceNameAqua";
 NSString *const NSAppearanceNameDarkAqua = @"NSAppearanceNameDarkAqua";
@@ -17,14 +18,17 @@ NSString *const NSAppearanceNameVibrantDark = @"NSAppearanceNameVibrantDark";
 
 + (NSAppearance *)appearanceNamed:(NSString *)name {
     static NSMutableDictionary<NSString *, NSAppearance *> *cache = nil;
-    if (!cache) cache = [NSMutableDictionary dictionary];
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER; /* (threads which draw ask for appearances too) */
     NSString *key = name ?: NSAppearanceNameAqua;
+    pthread_mutex_lock(&lock);
+    if (!cache) cache = [NSMutableDictionary dictionary];
     NSAppearance *a = cache[key];
     if (!a) {
         a = [[self alloc] init];
         a->_name = [key copy];
         cache[key] = a;
     }
+    pthread_mutex_unlock(&lock);
     return a;
 }
 

@@ -715,7 +715,14 @@ static id shared_object(int kind) {
     case 7: return [NSURLSession sharedSession];
     case 8: return [MPRemoteCommandCenter sharedCommandCenter];
     case 9: return [MPNowPlayingInfoCenter defaultCenter];
-    default: return [NSWorkspace sharedWorkspace];
+    case 10: return [NSWorkspace sharedWorkspace];
+    case 11: return [NSCursor arrowCursor];
+    case 12: return [NSCursor openHandCursor];
+    case 13: return [NSCursor resizeLeftRightCursor];
+    case 14: return [NSCursor pointingHandCursor];
+    case 15: return [NSCursor IBeamCursor];
+    /* (many names, so that the table of them grows meanwhile) */
+    default: return [NSAppearance appearanceNamed:[NSString stringWithFormat:@"TestAppearance%d", kind]];
     }
 }
 

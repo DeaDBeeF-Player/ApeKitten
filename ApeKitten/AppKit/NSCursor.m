@@ -6,6 +6,7 @@
 /* NSCursor: the cursors, by their CSS names, and which one the pointer shows. No toolkit header or type. */
 
 #import "_CRWindow.h"
+#import <pthread.h>
 
 /* The cursor state. -set is the one way a program says what the pointer looks like: the cursor and a serial which the
    input code of the backend compares around a motion event (a view which set a cursor in mouseMoved: wins over the
@@ -20,9 +21,12 @@ static BOOL g_cursorHiddenUntilMove;
     NSString *_name;
 }
 
-/* The cursors by their CSS name: one object each */
+/* The cursors by their CSS name: one object each, whatever thread asks first. (The cursor state above is the main
+   thread's: it goes to a window at once.) */
 + (instancetype)_cursorWithName:(NSString *)name {
     static NSMutableDictionary<NSString *, NSCursor *> *cursors;
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&lock);
     if (!cursors) cursors = [NSMutableDictionary dictionary];
     NSCursor *c = cursors[name];
     if (!c) {
@@ -30,6 +34,7 @@ static BOOL g_cursorHiddenUntilMove;
         c->_name = name;
         cursors[name] = c;
     }
+    pthread_mutex_unlock(&lock);
     return c;
 }
 
