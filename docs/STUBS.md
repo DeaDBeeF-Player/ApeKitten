@@ -107,6 +107,12 @@ class (AppKit reads them back from the pasteboard as these classes); `NSDragging
 
 The test does not look at `ApeKitten/Foundation/`: keep this part in step by hand.
 
+### `ApeKitten/Foundation/NSServices.h`, `ApeKitten/Foundation/NSServices.m`: `NSBundle`
+
+- `objectForInfoDictionaryKey:` always returns nil: a program is a plain executable here, without an `Info.plist`. That
+  is also what macOS answers for a key which is not there, so a caller which has a default for it works.
+- Not declared at all: `infoDictionary`, `localizedInfoDictionary`, `bundleIdentifier`.
+
 ### `ApeKitten/Foundation/NSURLRequest.h`, `ApeKitten/Foundation/NSFoundationNet.m`: `NSURLRequest`
 
 - Works, on Linux and Windows: `URL`, `HTTPMethod`, `HTTPBody`, the header fields (set, add, remove, all of them),

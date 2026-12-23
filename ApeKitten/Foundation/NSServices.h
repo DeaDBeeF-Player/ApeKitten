@@ -52,6 +52,7 @@ NS_SWIFT_NAME(Bundle)
 @property (nullable, readonly, copy) NSURL *resourceURL;
 - (nullable NSString *)pathForResource:(nullable NSString *)name ofType:(nullable NSString *)ext NS_SWIFT_NAME(path(forResource:ofType:));
 - (nullable NSURL *)URLForResource:(nullable NSString *)name withExtension:(nullable NSString *)ext NS_SWIFT_NAME(url(forResource:withExtension:));
+/* APEKITTEN STUB: always nil, a program has no Info.plist here */
 - (nullable id)objectForInfoDictionaryKey:(NSString *)key NS_SWIFT_NAME(object(forInfoDictionaryKey:));
 /* Directories searched for resources, after the directory of the program. A program has no bundle on Linux, so it
    says where its installed resources are; $APEKITTEN_RESOURCE_PATH (colon separated) adds more, for development. */

@@ -516,6 +516,7 @@ static NSArray<NSString *> *_cr_resource_directories(NSBundle *bundle) {
     return p ? [NSURL fileURLWithPath:p] : nil;
 }
 
+/* APEKITTEN STUB: always nil (docs/STUBS.md) */
 - (id)objectForInfoDictionaryKey:(NSString *)key {
     (void)key;
     return nil;
