@@ -12,8 +12,23 @@
 #ifndef APEKITTEN_FOUNDATION_CRPLATFORM_H
 #define APEKITTEN_FOUNDATION_CRPLATFORM_H
 
+#include <stdarg.h>
 #include <stddef.h>
 #include <stdio.h>
+
+/* --- Numbers as text ---
+   strtod, vsnprintf and snprintf with the number format of the locale "C" (a decimal point), whatever locale the program
+   has set: Foundation reads and writes numbers so on macOS. They leave the locale of the program alone, and any thread
+   may call them at any time. */
+
+extern double _CRPlatformStrtod(const char *text, char **end);
+extern int _CRPlatformVsnprintf(char *buffer, size_t size, const char *format, va_list ap);
+extern int _CRPlatformSnprintf(char *buffer, size_t size, const char *format, ...) __attribute__((format(printf, 3, 4)));
+/* For one long double (%Lf and the like): on Windows the one of this compiler (80 bits) is not the one of the C library
+   (64 bits) */
+extern int _CRPlatformVsnprintfLongDouble(char *buffer, size_t size, const char *format, va_list ap);
+
+/* --- Time --- */
 
 /* The wall clock: seconds since 1970-01-01 00:00:00 UTC, with the fraction (NSDate) */
 extern double _CRPlatformUnixTime(void);

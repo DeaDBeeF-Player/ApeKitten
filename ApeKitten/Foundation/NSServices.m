@@ -1052,25 +1052,10 @@ static void _cr_json_append_escaped(NSMutableString *out, NSString *s) {
     [out appendString:@"\""];
 }
 
-/* The decimal point of the C library, which writes and reads numbers in the locale of the program ("0,5" in many); JSON
-   has "." always */
-static void _cr_decimal_point(char point[16]) {
-    char half[16];
-    snprintf(half, sizeof(half), "%.1f", 0.5);
-    size_t length = strlen(half);
-    snprintf(point, 16, "%.*s", length > 2 ? (int)(length - 2) : 0, half + 1);
-}
-
 /* NO for a number which JSON cannot hold (infinite, or none) */
 static BOOL _cr_json_append_number(NSMutableString *out, NSNumber *number) {
     if (!isfinite([number doubleValue])) return NO;
-    char point[16];
-    _cr_decimal_point(point);
-    NSString *text = [number stringValue];
-    if (strcmp(point, ".") != 0) {
-        text = [text stringByReplacingOccurrencesOfString:[NSString stringWithUTF8String:point] withString:@"."];
-    }
-    [out appendString:text];
+    [out appendString:[number stringValue]];
     return YES;
 }
 
@@ -1250,25 +1235,18 @@ static id _cr_jp_parse_value(_CRJsonParser *jp) {
         return nil;
     }
     if (c == '-' || isdigit((unsigned char)c)) {
-        /* a copy with the decimal point which strtod expects */
-        char point[16], number[512];
-        _cr_decimal_point(point);
+        char number[512];
         size_t length = 0, end = jp->pos;
         int isFloat = 0;
-        for (; end < jp->len && length + sizeof(point) < sizeof(number); end++) {
+        for (; end < jp->len && length + 1 < sizeof(number); end++) {
             char q = jp->s[end];
-            if (q == '.') {
-                length += (size_t)snprintf(number + length, sizeof(number) - length, "%s", point);
-            } else if (isdigit((unsigned char)q) || q == '-' || q == '+' || q == 'e' || q == 'E') {
-                number[length++] = q;
-            } else {
-                break;
-            }
+            if (!isdigit((unsigned char)q) && q != '.' && q != '-' && q != '+' && q != 'e' && q != 'E') break;
+            number[length++] = q;
             if (q == '.' || q == 'e' || q == 'E') isFloat = 1;
         }
         number[length] = '\0';
         char *numberEnd = NULL;
-        double d = strtod(number, &numberEnd);
+        double d = _CRPlatformStrtod(number, &numberEnd);
         if (numberEnd != number + length) return nil;
         jp->pos = end;
         if (isFloat) return [NSNumber numberWithDouble:d];

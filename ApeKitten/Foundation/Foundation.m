@@ -280,13 +280,6 @@ static void _cr_sb_append_pointer(_CRStrBuf *sb, const _CRFormatSpec *spec, cons
 
 typedef int (*_CRPrintFunction)(char *buffer, size_t size, const char *format, va_list ap);
 
-/* On Windows a long double of this compiler (80 bits) is not the one of the C library (64 bits); MinGW has a printf for it */
-#ifdef _WIN32
-#define _cr_vsnprintf_long_double __mingw_vsnprintf
-#else
-#define _cr_vsnprintf_long_double vsnprintf
-#endif
-
 /* Appends what the C library's printf writes, however long it is */
 static void _cr_sb_append_printf(_CRStrBuf *sb, _CRPrintFunction print, const char *format, ...) {
     char fixed[256];
@@ -589,12 +582,12 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
                 long double value = va_arg(ap, long double);
                 if (!isfinite(value)) spec.zeros = NO; /* "  inf", in every C library */
                 _cr_number_format(numberFormat, &spec, "L", conv);
-                _cr_sb_append_printf(&sb, _cr_vsnprintf_long_double, numberFormat, spec.width, spec.precision, value);
+                _cr_sb_append_printf(&sb, _CRPlatformVsnprintfLongDouble, numberFormat, spec.width, spec.precision, value);
             } else {
                 double value = va_arg(ap, double);
                 if (!isfinite(value)) spec.zeros = NO;
                 _cr_number_format(numberFormat, &spec, "", conv);
-                _cr_sb_append_printf(&sb, vsnprintf, numberFormat, spec.width, spec.precision, value);
+                _cr_sb_append_printf(&sb, _CRPlatformVsnprintf, numberFormat, spec.width, spec.precision, value);
             }
             break;
         case 'p':
@@ -1461,8 +1454,8 @@ static NSString *_cr_case_mapped(NSString *self, int mode) {
 
 - (int)intValue { return atoi([self UTF8String]); }
 - (NSInteger)integerValue { return (NSInteger)strtoll([self UTF8String], NULL, 10); }
-- (double)doubleValue { return strtod([self UTF8String], NULL); }
-- (float)floatValue { return (float)strtod([self UTF8String], NULL); }
+- (double)doubleValue { return _CRPlatformStrtod([self UTF8String], NULL); }
+- (float)floatValue { return (float)_CRPlatformStrtod([self UTF8String], NULL); }
 - (BOOL)boolValue {
     const char *s = [self UTF8String];
     while (*s == ' ' || *s == '\t') s++;

@@ -6,6 +6,7 @@
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 #import "test_harness.h"
+#include "comma_locale.h"
 #include <errno.h>
 #include <locale.h>
 #include <math.h>
@@ -710,25 +711,84 @@ static void test_user_defaults_of_several_processes(void) {
     }
 }
 
+/* Foundation reads numbers with a decimal point, whatever locale the program has set for the C library */
+static void test_reading_numbers_in_a_locale_with_a_decimal_comma(void) {
+    char before[128];
+    if (!cr_test_set_comma_locale(before)) SKIP_TEST(CR_TEST_NO_COMMA_LOCALE);
+    double point = [@"0.5" doubleValue], comma = [@"0,5" doubleValue], small = [@"-1.25e-3" doubleValue];
+    float single = [@" 2.5x" floatValue];
+
+    NSScanner *scanner = [NSScanner scannerWithString:@"0.5 0,5"];
+    double scanned[2] = { -1, -1 };
+    BOOL first = [scanner scanDouble:&scanned[0]];
+    NSUInteger firstEnd = scanner.scanLocation;
+    BOOL second = [scanner scanDouble:&scanned[1]];
+    NSUInteger secondEnd = scanner.scanLocation; /* the comma is not a part of the number */
+    float scannedFloat = -1;
+    BOOL third = [[NSScanner scannerWithString:@"1.5"] scanFloat:&scannedFloat];
+
+    NSNumberFormatter *formatter = [[NSNumberFormatter alloc] init];
+    NSNumber *formatterPoint = [formatter numberFromString:@"0.5"];
+    NSNumber *formatterComma = [formatter numberFromString:@"0,5"];
+    BOOL kept = cr_test_c_library_writes_a_comma();
+    setlocale(LC_NUMERIC, before);
+
+    ASSERT_TRUE(point == 0.5);
+    ASSERT_TRUE(comma == 0);
+    ASSERT_TRUE(small == -1.25e-3);
+    ASSERT_TRUE(single == 2.5f);
+    ASSERT_TRUE(first && scanned[0] == 0.5);
+    ASSERT_EQ(firstEnd, 3);
+    ASSERT_TRUE(second && scanned[1] == 0);
+    ASSERT_EQ(secondEnd, 5);
+    ASSERT_TRUE(third && scannedFloat == 1.5f);
+    ASSERT_TRUE(formatterPoint != nil && formatterPoint.doubleValue == 0.5);
+    ASSERT_TRUE(formatterComma == nil);
+    ASSERT_TRUE(kept); /* the locale of the program is as it was */
+}
+
+/* It writes them so too */
+static void test_writing_numbers_in_a_locale_with_a_decimal_comma(void) {
+    char before[128];
+    if (!cr_test_set_comma_locale(before)) SKIP_TEST(CR_TEST_NO_COMMA_LOCALE);
+    NSString *formatted = [NSString stringWithFormat:@"%g %.2f %8.1f|%-6.1f|%e %@", 0.5, 1234.5, -0.5, 2.5, 1.5, @(0.25)];
+    NSString *longDouble = [NSString stringWithFormat:@"%.3Lf %6.1Lf", 0.125L, 2.5L];
+    NSString *longText = [NSString stringWithFormat:@"%.300f", 0.5]; /* more than the buffer on the stack holds */
+    NSMutableString *appended = [NSMutableString string];
+    [appended appendFormat:@"%.1f", 0.5];
+    NSString *value = [@(-0.25) stringValue];
+#ifndef __APPLE__
+    /* (macOS gives nil for a number with a fraction in such a locale) */
+    NSNumberFormatter *formatter = [[NSNumberFormatter alloc] init];
+    formatter.numberStyle = NSNumberFormatterDecimalStyle;
+    NSString *decimal = [formatter stringFromNumber:@(0.5)];
+#endif
+    BOOL kept = cr_test_c_library_writes_a_comma();
+    setlocale(LC_NUMERIC, before);
+
+    ASSERT_STR_EQ(formatted.UTF8String, "0.5 1234.50     -0.5|2.5   |1.500000e+00 0.25");
+    ASSERT_STR_EQ(longDouble.UTF8String, "0.125    2.5");
+    ASSERT_EQ(longText.length, 302);
+    ASSERT_TRUE([longText hasPrefix:@"0.5000"]);
+    ASSERT_STR_EQ(appended.UTF8String, "0.5");
+    ASSERT_STR_EQ(value.UTF8String, "-0.25");
+#ifndef __APPLE__
+    ASSERT_STR_EQ(decimal.UTF8String, "0.5");
+#endif
+    ASSERT_TRUE(kept);
+}
+
 /* JSON has a decimal point, whatever the locale of the program writes (GTK sets the one of the user) */
 static void test_json_numbers_in_a_locale_with_a_decimal_comma(void) {
     char before[128];
-    snprintf(before, sizeof(before), "%s", setlocale(LC_NUMERIC, NULL));
-    const char *names[] = { "de_DE.UTF-8", "de_DE.utf8", "de_DE", "ru_RU.UTF-8", "fr_FR.UTF-8", "de-DE", "German_Germany" };
-    const char *found = NULL;
-    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]) && !found; i++) found = setlocale(LC_NUMERIC, names[i]);
-    char half[16];
-    snprintf(half, sizeof(half), "%.1f", 0.5);
-    if (!found || strcmp(half, "0,5") != 0) {
-        setlocale(LC_NUMERIC, before);
-        SKIP_TEST("no locale with a decimal comma on this system");
-    }
+    if (!cr_test_set_comma_locale(before)) SKIP_TEST(CR_TEST_NO_COMMA_LOCALE);
     NSData *data = [NSJSONSerialization dataWithJSONObject:@[ @0.5, @-1.25e-30, @7 ] options:0 error:NULL];
     NSArray *read = [NSJSONSerialization JSONObjectWithData:[@"[0.5,-1.25e-30,7]" dataUsingEncoding:NSUTF8StringEncoding]
                                                     options:0
                                                       error:NULL];
     setlocale(LC_NUMERIC, before);
-    ASSERT_STR_EQ([[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding].UTF8String, "[0.5,-1.25e-30,7]");
+    NSString *written = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    ASSERT_STR_EQ(written.UTF8String, "[0.5,-1.25e-30,7]");
     ASSERT_EQ(read.count, 3);
     ASSERT_TRUE([read[0] doubleValue] == 0.5 && [read[1] doubleValue] == -1.25e-30 && [read[2] integerValue] == 7);
 }
@@ -1946,6 +2006,8 @@ void run_foundation_tests(void) {
     RUN_TEST(test_user_defaults_values);
     RUN_TEST(test_user_defaults_files_which_fail);
     RUN_TEST(test_user_defaults_of_several_processes);
+    RUN_TEST(test_reading_numbers_in_a_locale_with_a_decimal_comma);
+    RUN_TEST(test_writing_numbers_in_a_locale_with_a_decimal_comma);
     RUN_TEST(test_json_numbers_in_a_locale_with_a_decimal_comma);
     RUN_TEST(test_foundation_extras_and_geometry);
     RUN_TEST(test_nshashtable_fast_enumeration);

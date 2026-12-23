@@ -18,6 +18,7 @@ extern void _CRDispatchBridgeInstall(void);
 #import "gtk_test_helpers.h"
 #endif
 #import "test_harness.h"
+#include "comma_locale.h"
 
 /* The application's start (the toolkit is initialised) */
 static void start_app(void) {
@@ -266,6 +267,20 @@ static void test_the_delegate_of_willdisplaycell_is_given_the_text_field_cell(vo
     ASSERT_TRUE([asControl respondsToSelector:@selector(control:textShouldEndEditing:)]);
 }
 
+/* The number of a field is its text: written and read with a decimal point, whatever locale the program has set */
+static void test_the_number_of_a_text_field_in_a_locale_with_a_decimal_comma(void) {
+    start_app();
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 100, 24)];
+    char before[128];
+    if (!cr_test_set_comma_locale(before)) SKIP_TEST(CR_TEST_NO_COMMA_LOCALE);
+    field.doubleValue = 0.25;
+    NSString *text = field.stringValue;
+    double value = field.doubleValue;
+    setlocale(LC_NUMERIC, before);
+    ASSERT_STR_EQ(text.UTF8String, "0.25");
+    ASSERT_TRUE(value == 0.25);
+}
+
 /* --- STUBS.md and the markers --- */
 
 static NSString *read_text(NSString *path) {
@@ -366,5 +381,6 @@ void run_text_signatures_tests(void) {
     RUN_TEST(test_a_cell_set_on_a_field_gives_it_its_settings);
     RUN_TEST(test_a_cell_without_a_control_keeps_its_own_settings);
     RUN_TEST(test_the_delegate_of_willdisplaycell_is_given_the_text_field_cell);
+    RUN_TEST(test_the_number_of_a_text_field_in_a_locale_with_a_decimal_comma);
     RUN_TEST(test_every_stub_marker_is_listed_in_stubs_md);
 }

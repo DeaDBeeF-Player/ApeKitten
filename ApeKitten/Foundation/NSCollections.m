@@ -10,6 +10,7 @@
 #import <stdio.h>
 #import <stdlib.h>
 #import <string.h>
+#import "_CRPlatform.h"
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
    (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
@@ -206,7 +207,7 @@ typedef enum {
         case _CRValBool:   return _u.b ? @"1" : @"0";
         case _CRValInt64:  snprintf(buf, sizeof(buf), "%lld", (long long)_u.i64); return [NSString stringWithUTF8String:buf];
         case _CRValUInt64: snprintf(buf, sizeof(buf), "%llu", (unsigned long long)_u.u64); return [NSString stringWithUTF8String:buf];
-        case _CRValDouble: snprintf(buf, sizeof(buf), "%.15g", _u.d); return [NSString stringWithUTF8String:buf];
+        case _CRValDouble: _CRPlatformSnprintf(buf, sizeof(buf), "%.15g", _u.d); return [NSString stringWithUTF8String:buf];
         default:           return @"0";
     }
 }

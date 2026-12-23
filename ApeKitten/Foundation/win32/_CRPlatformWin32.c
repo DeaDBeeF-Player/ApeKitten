@@ -15,6 +15,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <io.h>
+#include <locale.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,6 +47,49 @@ static char *_cr_utf8_path(const wchar_t *w) {
         if (*p == '\\') *p = '/';
     }
     return s;
+}
+
+/* --- Numbers as text --- */
+
+static _locale_t _cr_number_locale(void) {
+    static _locale_t volatile shared;
+    _locale_t locale = shared;
+    if (locale) return locale;
+    locale = _create_locale(LC_ALL, "C");
+    _locale_t other = InterlockedCompareExchangePointer((void *volatile *)&shared, locale, NULL);
+    if (!other) return locale;
+    _free_locale(locale); /* another thread was faster */
+    return other;
+}
+
+double _CRPlatformStrtod(const char *text, char **end) {
+    return _strtod_l(text, end, _cr_number_locale());
+}
+
+/* What vsnprintf does, with a locale: it returns the whole length of a text that does not fit, and a number half way
+   between two is rounded to the even one. (_vsnprintf_l does neither.) */
+int _CRPlatformVsnprintf(char *buffer, size_t size, const char *format, va_list ap) {
+    return __stdio_common_vsprintf(_CRT_INTERNAL_PRINTF_STANDARD_SNPRINTF_BEHAVIOR | _CRT_INTERNAL_PRINTF_STANDARD_ROUNDING,
+                                   buffer, size, format, _cr_number_locale(), ap);
+}
+
+/* MinGW's printf knows the long double of the compiler, but takes no locale: its decimal point is replaced */
+int _CRPlatformVsnprintfLongDouble(char *buffer, size_t size, const char *format, va_list ap) {
+    int length = __mingw_vsnprintf(buffer, size, format, ap);
+    const char *point = localeconv()->decimal_point;
+    if (length > 0 && size > 0 && point[0] != '.' && point[0] && !point[1]) {
+        char *found = strchr(buffer, point[0]);
+        if (found) *found = '.';
+    }
+    return length;
+}
+
+int _CRPlatformSnprintf(char *buffer, size_t size, const char *format, ...) {
+    va_list ap;
+    va_start(ap, format);
+    int length = _CRPlatformVsnprintf(buffer, size, format, ap);
+    va_end(ap);
+    return length;
 }
 
 /* --- Timers: thread timers, delivered by the message loop of the thread which made them --- */

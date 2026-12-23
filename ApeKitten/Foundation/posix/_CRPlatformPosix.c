@@ -7,11 +7,15 @@
 
 #ifndef _WIN32
 
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE /* strtod_l */
+#endif
 #include <curl/curl.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <glib.h>
+#include <locale.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -21,6 +25,42 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "../_CRPlatform.h"
+
+static pthread_once_t g_number_locale_once = PTHREAD_ONCE_INIT;
+static locale_t g_number_locale;
+
+static void _cr_number_locale_init(void) {
+    g_number_locale = newlocale(LC_ALL_MASK, "C", (locale_t)0);
+}
+
+static locale_t _cr_number_locale(void) {
+    pthread_once(&g_number_locale_once, _cr_number_locale_init);
+    return g_number_locale;
+}
+
+double _CRPlatformStrtod(const char *text, char **end) {
+    return strtod_l(text, end, _cr_number_locale());
+}
+
+/* The C library has no vsnprintf for a locale; uselocale changes the one of this thread only */
+int _CRPlatformVsnprintf(char *buffer, size_t size, const char *format, va_list ap) {
+    locale_t before = uselocale(_cr_number_locale());
+    int length = vsnprintf(buffer, size, format, ap);
+    uselocale(before);
+    return length;
+}
+
+int _CRPlatformVsnprintfLongDouble(char *buffer, size_t size, const char *format, va_list ap) {
+    return _CRPlatformVsnprintf(buffer, size, format, ap);
+}
+
+int _CRPlatformSnprintf(char *buffer, size_t size, const char *format, ...) {
+    va_list ap;
+    va_start(ap, format);
+    int length = _CRPlatformVsnprintf(buffer, size, format, ap);
+    va_end(ap);
+    return length;
+}
 
 typedef struct {
     _CRPlatformTimerCallback callback;

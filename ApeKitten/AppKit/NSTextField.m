@@ -1023,9 +1023,7 @@ static void _cr_text_difference(NSString *a, NSString *b, NSUInteger *prefix, NS
         [self setStringValue:[formatter stringForObjectValue:@(doubleValue)]];
         return;
     }
-    char buf[64];
-    snprintf(buf, sizeof(buf), "%g", doubleValue);
-    [self setStringValue:[NSString stringWithUTF8String:buf]];
+    [self setStringValue:[NSString stringWithFormat:@"%g", doubleValue]];
 }
 
 - (NSString *)placeholderString {

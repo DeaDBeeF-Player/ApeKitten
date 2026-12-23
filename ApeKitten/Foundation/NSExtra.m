@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#import "_CRPlatform.h"
 #import "_CRUtf.h"
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
@@ -986,7 +987,7 @@ static NSArray *_cr_objects_of_list(id first, va_list args) {
     if (!string || string.length == 0) return nil;
     const char *s = [string UTF8String];
     char *end = NULL;
-    double val = strtod(s, &end);
+    double val = _CRPlatformStrtod(s, &end);
     if (end == s) return nil;
     while (*end && isspace((unsigned char)*end)) end++;
     if (*end != '\0') return nil;
@@ -1006,7 +1007,7 @@ static NSArray *_cr_objects_of_list(id first, va_list args) {
     NSUInteger digits = _allowsFloats ? (_maximumFractionDigits > 0 ? _maximumFractionDigits : 3) : 0;
     if (digits > 15) digits = 15;
     char buf[96];
-    snprintf(buf, sizeof(buf), "%.*f", (int)digits, [number doubleValue]);
+    _CRPlatformSnprintf(buf, sizeof(buf), "%.*f", (int)digits, [number doubleValue]);
     char *dot = strchr(buf, '.');
     if (dot) {
         char *end = buf + strlen(buf);
@@ -1151,7 +1152,7 @@ static NSArray *_cr_objects_of_list(id first, va_list args) {
     [self _skipWhitespace];
     if (_byteLoc >= _n) return NO;
     char *end = NULL;
-    double v = strtod(_bytes + _byteLoc, &end);
+    double v = _CRPlatformStrtod(_bytes + _byteLoc, &end);
     if (end == _bytes + _byteLoc) return NO;
     [self _advanceTo:(size_t)(end - _bytes)];
     if (result) *result = v;
