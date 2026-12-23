@@ -346,6 +346,11 @@ static void _cr_grab_focus_without_scrolling(GtkWidget *widget) {
 void _crb_view_grab_focus(CRViewPeer peer) {
     GtkWidget *widget = (GtkWidget *)peer;
     int mode = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(widget), "cr-no-focus"));
+#if CR_GTK == 4
+    /* As in AppKit the text of a field which gets the focus is selected. The text widget of an entry does that, but a
+       search entry hands the focus to it without selecting (unlike its Tab), so it is asked directly. */
+    if (GTK_IS_SEARCH_ENTRY(widget)) widget = _cr_gtk_editable_text_widget(widget);
+#endif
     if (mode == 2) _cr_set_subtree_focusable(widget, TRUE);
     else if (mode == 1) _cr_gtk_set_focusable(widget, TRUE);
     _cr_grab_focus_without_scrolling(widget);

@@ -212,6 +212,59 @@ static void test_search_field_selection_ends_with_the_focus(void) {
     [window close];
 }
 
+/* The program gives a field with a text the focus: the whole text is selected, so that typing replaces it (a search
+   window which is shown again with the last search). The same for a search field and an ordinary one, in a window which
+   is closed and shown again too. */
+static void test_field_which_gets_the_focus_selects_its_text(void) {
+    render_prepare_colours();
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 260, 100) styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 260, 100)];
+    window.contentView = content;
+    NSSearchField *search = [[NSSearchField alloc] initWithFrame:NSMakeRect(10, 60, 200, 24)];
+    search.stringValue = @"search text";
+    NSTextField *field = [NSTextField textFieldWithString:@"a field"];
+    field.frame = NSMakeRect(10, 20, 140, 24);
+    [content addSubview:search];
+    [content addSubview:field];
+    render_make_key(window);
+    pump_idle(100);
+    NSTextField *fields[] = { search, field };
+    for (int i = 0; i < 4; i++) {
+        NSTextField *f = fields[i % 2], *left = fields[(i + 1) % 2];
+        ASSERT_TRUE([window makeFirstResponder:f]);
+        pump_until(^BOOL {
+            return toolkit_focus_in(f) && selection_of(f).length == f.stringValue.length && selection_of(left).length == 0;
+        });
+        ASSERT_TRUE(toolkit_focus_in(f));
+        ASSERT_EQ(selection_of(f).location, 0);
+        ASSERT_EQ(selection_of(f).length, f.stringValue.length);
+        ASSERT_EQ(selection_of(left).length, 0);
+    }
+    for (int i = 0; i < 2; i++) {
+        NSTextField *f = fields[i];
+        [window orderOut:nil];
+        pump_idle(50);
+        f.stringValue = @"another text";
+        [window makeFirstResponder:f];
+        [window makeKeyAndOrderFront:nil];
+        pump_until(^BOOL { return toolkit_focus_in(f) && selection_of(f).length == f.stringValue.length; });
+        ASSERT_TRUE(toolkit_focus_in(f));
+        ASSERT_EQ(selection_of(f).length, f.stringValue.length);
+    }
+#ifndef _WIN32
+    /* Tab between them */
+    GtkWidget *toplevel = [window _gtkWindowWidget];
+    [window makeFirstResponder:field];
+    gtk_widget_child_focus(toplevel, GTK_DIR_TAB_BACKWARD);
+    pump_until(^BOOL { return toolkit_focus_in(search) && selection_of(search).length == search.stringValue.length; });
+    ASSERT_TRUE(toolkit_focus_in(search));
+    ASSERT_EQ(selection_of(search).length, search.stringValue.length);
+#endif
+    [window close];
+}
+
 #ifndef _WIN32
 
 /* The colour of the selection: the most common colour in the field's rectangle (the text is long enough to fill it) */
@@ -612,6 +665,7 @@ void run_field_selection_tests(void) {
 #endif
     RUN_TEST(test_selection_ends_with_the_focus);
     RUN_TEST(test_search_field_selection_ends_with_the_focus);
+    RUN_TEST(test_field_which_gets_the_focus_selects_its_text);
 #ifndef _WIN32
     RUN_TEST(test_selection_colour_in_an_active_window);
     RUN_TEST(test_selection_colour_in_an_inactive_window);
