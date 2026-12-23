@@ -14,6 +14,12 @@ NS_ASSUME_NONNULL_BEGIN
 @class NSColor, NSFont;
 @protocol NSTextDelegate;
 
+/* The characters of the two Enter keys in an NSEvent and in a key equivalent, same values as AppKit's NSText.h */
+enum {
+    NSEnterCharacter          = 0x0003, /* the one of the keypad */
+    NSCarriageReturnCharacter = 0x000d
+};
+
 /*
  * APEKITTEN STUB: NSText is the abstract superclass of NSTextView, as in AppKit, here for the signatures only.
  * An NSText which is not an NSTextView keeps what it is given (string, font, colours, flags) and shows nothing;
