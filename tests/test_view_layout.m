@@ -911,6 +911,96 @@ static NSSplitViewItem *split_item(CGFloat width) {
     return [NSSplitViewItem splitViewItemWithViewController:controller];
 }
 
+/* Where the panes are along a split view with vertical dividers of one point: start and size, in their order */
+static BOOL panes_are(NSSplitView *split, NSArray<NSView *> *views, const CGFloat *sizes) {
+    NSArray<NSView *> *arranged = split.arrangedSubviews;
+    if (arranged.count != views.count) return NO;
+    CGFloat at = 0;
+    BOOL same = YES;
+    for (NSUInteger i = 0; i < views.count; i++) {
+        NSRect f = views[i].frame;
+        CGFloat start = split.isVertical ? f.origin.x : f.origin.y, size = split.isVertical ? f.size.width : f.size.height;
+        if (arranged[i] != views[i] || fabs(start - at) > 1.0 || fabs(size - sizes[i]) > 1.0) {
+            fprintf(stderr, "    pane %d: at %g, size %g, expected %g, %g\n", (int)i, start, size, at, sizes[i]);
+            same = NO;
+        }
+        at += sizes[i] + split.dividerThickness;
+    }
+    return same;
+}
+
+/* -addSubview:positioned:relativeTo: changes the order of the panes, as on macOS: a pane takes its size with it (the
+   dividers follow), the holding priorities stay with the places. (macOS places the panes with the next
+   -adjustSubviews.) */
+static void test_split_view_panes_follow_the_order_of_the_subviews(void) {
+    for (int vertical = 0; vertical < 2; vertical++) {
+        NSSplitView *split = [[NSSplitView alloc] initWithFrame:NSZeroRect];
+        split.vertical = vertical;
+        split.dividerStyle = NSSplitViewDividerStyleThin;
+        NSView *a = plain(100, 100), *b = plain(200, 200), *c = plain(300, 300);
+        for (NSView *view in @[ a, b, c ]) [split addSubview:view];
+        for (int i = 0; i < 3; i++) [split setHoldingPriority:251 + i forSubviewAtIndex:i];
+        NSWindow *window = show(split, 602, 602);
+        ASSERT_TRUE(panes_are(split, @[ a, b, c ], (CGFloat[]){ 100, 200, 300 }));
+
+        [split addSubview:c positioned:NSWindowBelow relativeTo:a];
+        [split adjustSubviews];
+        pump();
+        ASSERT_TRUE(panes_are(split, @[ c, a, b ], (CGFloat[]){ 300, 100, 200 }));
+        for (int i = 0; i < 3; i++) ASSERT_DOUBLE_EQ([split holdingPriorityForSubviewAtIndex:i], 251 + i, 0);
+        [split addSubview:a positioned:NSWindowAbove relativeTo:nil];
+        [split adjustSubviews];
+        pump();
+        ASSERT_TRUE(panes_are(split, @[ c, b, a ], (CGFloat[]){ 300, 200, 100 }));
+        [split setPosition:120 ofDividerAtIndex:0];
+        [split adjustSubviews];
+        pump();
+        ASSERT_DOUBLE_EQ(vertical ? c.frame.size.width : c.frame.size.height, 120, 1.0);
+        /* a new view goes between the others */
+        NSView *n = plain(50, 50);
+        [split addSubview:n positioned:NSWindowBelow relativeTo:b];
+        ASSERT_EQ([split.arrangedSubviews indexOfObject:n], 1);
+        [window close];
+    }
+}
+
+/* Panes which the program arranges itself stay, whatever the order of the subviews; those of a controller are its items */
+static void test_split_view_arranged_panes_keep_their_order(void) {
+    NSSplitView *split = [[NSSplitView alloc] initWithFrame:NSZeroRect];
+    split.vertical = YES;
+    split.dividerStyle = NSSplitViewDividerStyleThin;
+    split.arrangesAllSubviews = NO;
+    NSView *a = plain(100, 100), *b = plain(200, 100), *c = plain(300, 100);
+    for (NSView *view in @[ a, b, c ]) [split addArrangedSubview:view];
+    NSWindow *window = show(split, 602, 100);
+    [split addSubview:c positioned:NSWindowBelow relativeTo:a];
+    [split adjustSubviews];
+    pump();
+    ASSERT_TRUE(split.subviews[0] == c);
+    ASSERT_TRUE(panes_are(split, @[ a, b, c ], (CGFloat[]){ 100, 200, 300 }));
+    [window close];
+
+    NSSplitViewController *controller = [[NSSplitViewController alloc] init];
+    NSSplitViewItem *first = split_item(100), *second = split_item(200);
+    controller.splitViewItems = @[ first, second ];
+    split = controller.splitView;
+    ASSERT_TRUE(!split.arrangesAllSubviews);
+    window = show(controller.view, 301, 100);
+    NSArray<NSView *> *panes = split.arrangedSubviews;
+    [split setPosition:100 ofDividerAtIndex:0];
+    pump();
+    [split addSubview:second.viewController.view positioned:NSWindowBelow relativeTo:nil];
+    pump();
+    ASSERT_TRUE([split.arrangedSubviews isEqualToArray:panes]);
+    ASSERT_TRUE(controller.splitViewItems[0] == first && controller.splitViewItems[1] == second);
+    ASSERT_DOUBLE_EQ(panes[0].frame.size.width, 100, 1.0);
+    ASSERT_DOUBLE_EQ(panes[1].frame.origin.x, 101, 1.0);
+    /* a subview which is not an item's is no pane */
+    [split addSubview:plain(50, 50)];
+    ASSERT_EQ(split.arrangedSubviews.count, 2);
+    [window close];
+}
+
 /* As AppKit: a new list of items takes the views of the items which are left out out of the split view (and their
    controllers out of the children), and the panes are the new list in its order */
 static void test_split_view_controller_replaces_its_items(void) {
@@ -1687,6 +1777,8 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_stack_equal_spacing_and_centering);
     RUN_TEST(test_stack_fill_proportionally);
     RUN_TEST(test_split_view_is_flipped);
+    RUN_TEST(test_split_view_panes_follow_the_order_of_the_subviews);
+    RUN_TEST(test_split_view_arranged_panes_keep_their_order);
     RUN_TEST(test_split_view_controller_replaces_its_items);
     RUN_TEST(test_set_frame_goes_through_size_and_origin);
     RUN_TEST(test_bounds_follow_the_frame_at_once);

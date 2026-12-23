@@ -45,6 +45,8 @@
 /* The peer of a new view; subclasses which are controls make their own */
 - (CRViewPeer)_createPeer;
 - (void)_setSuperview:(NSView *)sv;
+/* The subview went to this index among the subviews (-addSubview:positioned:relativeTo:) */
+- (void)_restackSubview:(NSView *)view atIndex:(NSUInteger)index;
 - (void)_setWindow:(NSWindow *)win;
 /* -beginDraggingSessionWithItems:event:source: with a block which runs once before the picture of the drag is made */
 - (NSDraggingSession *)_beginDraggingSessionWithItems:(NSArray<NSDraggingItem *> *)items

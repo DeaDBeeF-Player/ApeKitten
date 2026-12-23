@@ -134,7 +134,9 @@
     if (splitViewItem.viewController) {
         [self addChildViewController:splitViewItem.viewController];
         if (splitViewItem.viewController.view) {
-            [_splitView addSubview:splitViewItem.viewController.view];
+            /* As AppKit: the panes are the items, in their order, whatever the order of the subviews is */
+            _splitView.arrangesAllSubviews = NO;
+            [_splitView addArrangedSubview:splitViewItem.viewController.view];
             [self _applyItem:splitViewItem];
         }
     }

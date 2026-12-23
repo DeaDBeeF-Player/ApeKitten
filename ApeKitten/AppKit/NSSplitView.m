@@ -143,6 +143,25 @@
     [self _addPaneForView:view atIndex:index < 0 ? 0 : (NSUInteger)index];
 }
 
+/* As AppKit (measured on macOS): while all subviews are arranged, their order is that of the panes. A pane which moves
+   takes its size with it, so the dividers go where the sizes in the new order put them; the holding priorities stay with
+   the places (setHoldingPriority:forSubviewAtIndex:). */
+- (void)_restackSubview:(NSView *)view atIndex:(NSUInteger)index {
+    [super _restackSubview:view atIndex:index];
+    if (!_arrangesAllSubviews || ![self _paneForView:view]) return;
+    NSMutableArray<_CRSplitPane *> *ordered = [NSMutableArray array];
+    for (NSView *sub in self.subviews) {
+        _CRSplitPane *p = [self _paneForView:sub];
+        if (p) [ordered addObject:p];
+    }
+    if (ordered.count != _panes.count || [ordered isEqualToArray:_panes]) return;
+    NSMutableArray<NSNumber *> *priorities = [NSMutableArray array];
+    for (_CRSplitPane *p in _panes) [priorities addObject:@(p->holdingPriority)];
+    for (NSUInteger i = 0; i < ordered.count; i++) ordered[i]->holdingPriority = priorities[i].floatValue;
+    _panes = ordered;
+    [self _relayout];
+}
+
 /* As AppKit: a subview which leaves the split view is no longer arranged (at once, so that it can come back in another
    place) */
 - (void)willRemoveSubview:(NSView *)subview {
