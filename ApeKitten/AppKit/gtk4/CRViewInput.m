@@ -11,6 +11,7 @@
 
 #import "../gtk/_cr_internal_gtk.h"
 #import "../_CRContainers.h"
+#import "../_CRTables.h"
 
 /* The modifier keys held for the event a gesture is handling */
 NSEventModifierFlags _cr_gesture_modifiers(GtkGesture *gesture) {
@@ -40,11 +41,36 @@ static BOOL _cr_event_already_handled(GtkEventController *ctrl, _CREventRing *ri
 
 static _CREventRing g_pressedEvents;
 
+/* The entry of a table cell has no controllers of its views (it is a native widget), so a press on it comes to the view
+   around it. When the table lets the field at (x, y) of the widget have the click (its row is selected already, or it is
+   being edited) the press, its drag and its release are the field's, which starts the edit; else nil. */
+static NSTextField *_cr_cell_field_for_press(GtkWidget *widget, double x, double y) {
+    for (GtkWidget *w = gtk_widget_pick(widget, x, y, GTK_PICK_DEFAULT); w && w != widget; w = gtk_widget_get_parent(w)) {
+        NSView *view = (__bridge NSView *)g_object_get_data(G_OBJECT(w), "cr-nsview");
+        if (!view) continue; /* a part of a native widget */
+        if (![view isKindOfClass:[NSTextField class]]) return nil;
+        NSTextField *field = (NSTextField *)view;
+        return field.editable && field.enabled && [[field _cellTable] _fieldTakesClick:field] ? field : nil;
+    }
+    return nil;
+}
+
+static __weak NSTextField *g_pressedCellField; /* the field which has the primary press, until the next one */
+
 static void _cr_view_pressed_cb(GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data) {
     if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_pressedEvents)) return;
     NSView *view = (__bridge NSView *)user_data;
     guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
     if (btn == 0) btn = GDK_BUTTON_PRIMARY; /* the signal emitted without an event (the tests): the primary button */
+    if (btn == GDK_BUTTON_PRIMARY) {
+        NSTextField *field = _cr_cell_field_for_press(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture)), x, y);
+        g_pressedCellField = field;
+        if (field) {
+            _CRViewMouseDown(field, btn, n_press, _cr_gesture_modifiers(GTK_GESTURE(gesture)),
+                             [view _windowPointFromGtkX:x y:y]);
+            return;
+        }
+    }
     /* a primary click on a view which accepts the first responder makes it the first responder (the view which is hit
        only: AppKit does not look at its superviews); a click on any other view leaves the focus where it is */
     if (btn == GDK_BUTTON_PRIMARY && view.window && view.window.firstResponder != view && _CRViewAcceptsFocusByItself(view)) {
@@ -81,7 +107,8 @@ static void _cr_view_released_cb(GtkGestureClick *gesture, int n_press, double x
     NSView *view = (__bridge NSView *)user_data;
     guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
     if (btn == 0) btn = GDK_BUTTON_PRIMARY;
-    _CRViewMouseUp(view, btn, n_press, _cr_gesture_modifiers(GTK_GESTURE(gesture)),
+    NSView *field = btn == GDK_BUTTON_PRIMARY ? g_pressedCellField : nil;
+    _CRViewMouseUp(field ?: view, btn, n_press, _cr_gesture_modifiers(GTK_GESTURE(gesture)),
                    [view _windowPointFromGtkX:x y:y]);
 }
 
@@ -105,7 +132,9 @@ static void _cr_view_drag_update_cb(GtkGestureDrag *gesture, double offset_x, do
     double dy = offset_y - view->_lastDragOffsetY;
     view->_lastDragOffsetX = offset_x;
     view->_lastDragOffsetY = offset_y;
-    _CRViewMouseDragged(view, _cr_gesture_modifiers(GTK_GESTURE(gesture)), [view _windowPointFromGtkX:curX y:curY], dx, dy);
+    NSView *field = g_pressedCellField;
+    _CRViewMouseDragged(field ?: view, _cr_gesture_modifiers(GTK_GESTURE(gesture)),
+                        [view _windowPointFromGtkX:curX y:curY], dx, dy);
 }
 
 /* The click gesture can give up on a press that turns into a drag, and then never reports the release.

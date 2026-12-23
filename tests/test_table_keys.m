@@ -463,6 +463,54 @@ static void test_press_on_a_field_selects_its_row_first_and_edits_in_the_selecte
     [k.window close];
 }
 
+#ifndef _WIN32
+/* A click of the pointer in the middle of a cell, given to the widget which the toolkit finds there */
+static void pointer_click_cell(Keys k, NSInteger column, NSInteger row, int nPress) {
+    NSRect cell = [k.table frameOfCellAtColumn:column row:row];
+    GtkWidget *widget = [k.table _gtkWidget];
+    double x = NSMidX(cell), y = NSMidY(cell);
+#if CR_GTK == 3
+    if (nPress == 1) _cr_gtk_test_advance_time(1000); /* (not the second press of a double click) */
+#else
+    /* the press goes to the innermost view widget around the picked one: a native widget has no controllers of a view */
+    GtkWidget *picked = gtk_widget_pick(widget, x, y, GTK_PICK_DEFAULT);
+    while (picked && !_cr_view_widget_is_view(picked)) picked = gtk_widget_get_parent(picked);
+    ASSERT_TRUE(picked != NULL);
+    graphene_point_t in = GRAPHENE_POINT_INIT((float)x, (float)y), out;
+    ASSERT_TRUE(gtk_widget_compute_point(widget, picked, &in, &out));
+    widget = picked;
+    x = out.x;
+    y = out.y;
+#endif
+    _cr_gtk_test_press(widget, x, y, GDK_BUTTON_PRIMARY, nPress, 0);
+    _cr_gtk_test_release(widget, x, y, GDK_BUTTON_PRIMARY, 0);
+    pump();
+}
+
+static void test_pointer_click_on_a_cell_of_the_selected_row_edits_it(void) {
+    Keys k = keys_fixture(NO, YES);
+    /* the first click selects the row, the next one on the editable cell edits it */
+    pointer_click_cell(k, 1, 1, 1);
+    ASSERT_EQ(k.table.selectedRow, 1);
+    ASSERT_EQ(k.table.editedRow, -1);
+    pointer_click_cell(k, 1, 1, 1);
+    ASSERT_TRUE(editing(k, 1, 1));
+    /* a click on another row ends the edit and selects that row */
+    pointer_click_cell(k, 0, 2, 1);
+    ASSERT_EQ(k.table.editedRow, -1);
+    ASSERT_EQ(k.table.selectedRow, 2);
+    /* the cell which cannot be edited is not, in the selected row too */
+    pointer_click_cell(k, 0, 2, 1);
+    ASSERT_EQ(k.table.editedRow, -1);
+    ASSERT_EQ(k.table.selectedRow, 2);
+    /* a double click on a row which is not selected: the first press selects, the second edits */
+    pointer_click_cell(k, 1, 0, 1);
+    pointer_click_cell(k, 1, 0, 2);
+    ASSERT_TRUE(editing(k, 1, 0));
+    [k.window close];
+}
+#endif
+
 /* The colour of the text of a cell: the pixel of its text which is the furthest from the background of the cell */
 static double cell_text_luminance(Keys k, CRRender render, NSInteger column, NSInteger row) {
     NSRect cell = render_rect_of(k.table, k.table, [k.table frameOfCellAtColumn:column row:row]);
@@ -1367,6 +1415,9 @@ void run_table_keys_tests(void) {
     RUN_TEST(test_modifier_clicks_select_rows_and_do_not_edit);
     RUN_TEST(test_shift_anchor_is_recorded_without_multiple_selection);
     RUN_TEST(test_press_on_a_field_selects_its_row_first_and_edits_in_the_selected_row);
+#ifndef _WIN32
+    RUN_TEST(test_pointer_click_on_a_cell_of_the_selected_row_edits_it);
+#endif
     RUN_TEST(test_cells_of_a_selected_row_have_the_text_colour_of_the_selection_and_after_the_edit_the_look_of_their_row);
     RUN_TEST(test_selected_row_is_one_colour_at_the_left_edge_of_its_cells);
     RUN_TEST(test_return_on_a_selected_row_edits_it_and_return_commits);
