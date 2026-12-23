@@ -273,6 +273,59 @@ static void check_small_scroll_shows_all(BOOL flipped) {
     [window close];
 }
 
+/* The scroll view gets larger, in each direction alone and in both, while its content keeps its size: the part of the
+   content which shows now and did not before is drawn too */
+static void check_enlarged_scroll_view_shows_all(BOOL flipped, NSSize size) {
+    [NSApplication sharedApplication];
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 220, 120)];
+    scroll.hasVerticalScroller = YES;
+    scroll.hasHorizontalScroller = YES;
+    CRDirtyView *view = [[CRDirtyView alloc] initWithFrame:NSMakeRect(0, 0, 2000, 10000)];
+    view->flippedView = flipped;
+    view->fixedSize = NSMakeSize(2000, 10000);
+    scroll.documentView = view;
+    NSWindow *window = window_with(scroll, NSMakeSize(220, 120));
+    [view scrollPoint:NSMakePoint(500, 5000)];
+    pump();
+    CRRender r = render_view(scroll);
+    render_free(r);
+    [window setContentSize:size];
+    pump();
+    NSSize shown = scroll.documentVisibleRect.size;
+    r = render_view(scroll);
+    int empty = 0, firstX = -1, firstY = -1;
+    /* (GTK's scrollers lie over the right and the lower edge) */
+    for (int y = 2; y < (int)shown.height - 20; y += 3) {
+        for (int x = 2; x < (int)shown.width - 20; x += 3) {
+            if (render_colour_distance(render_pixel(r, x, y), 0xff0000) <= 60) continue;
+            if (!empty++) {
+                firstX = x;
+                firstY = y;
+            }
+        }
+    }
+    render_free(r);
+    [window close];
+    if (empty) {
+        fprintf(stderr, "    %g x %g shown: %d points are not drawn, the first at %d, %d\n", shown.width, shown.height,
+                empty, firstX, firstY);
+    }
+    ASSERT_TRUE(shown.width > size.width - 40 && shown.height > size.height - 40);
+    ASSERT_EQ(empty, 0);
+}
+
+static void test_paint_enlarged_scroll_view_shows_all_of_a_flipped_view(void) {
+    check_enlarged_scroll_view_shows_all(YES, NSMakeSize(420, 120));
+    check_enlarged_scroll_view_shows_all(YES, NSMakeSize(220, 320));
+    check_enlarged_scroll_view_shows_all(YES, NSMakeSize(420, 320));
+}
+
+static void test_paint_enlarged_scroll_view_shows_all_of_a_view_which_is_not_flipped(void) {
+    check_enlarged_scroll_view_shows_all(NO, NSMakeSize(420, 120));
+    check_enlarged_scroll_view_shows_all(NO, NSMakeSize(220, 320));
+    check_enlarged_scroll_view_shows_all(NO, NSMakeSize(420, 320));
+}
+
 /* GTK 3: the scrolled window's viewport keeps a picture a little larger than what shows and paints the content into
    its edges, outside of what shows: -drawRect: gets that part, not an empty rect (else that part stays empty and
    shows so after the next turn of the wheel) */
@@ -509,6 +562,8 @@ void run_paint_clip_tests(void) {
     RUN_TEST(test_paint_view_which_is_not_flipped_outside_of_what_shows);
     RUN_TEST(test_paint_small_scroll_of_a_flipped_view_shows_all);
     RUN_TEST(test_paint_small_scroll_of_a_view_which_is_not_flipped_shows_all);
+    RUN_TEST(test_paint_enlarged_scroll_view_shows_all_of_a_flipped_view);
+    RUN_TEST(test_paint_enlarged_scroll_view_shows_all_of_a_view_which_is_not_flipped);
     RUN_TEST(test_paint_table_draws_the_rows_which_show);
     RUN_TEST(test_paint_autoreleased_objects_go_with_the_paint);
     RUN_TEST(test_paint_autoreleased_objects_go_with_the_idle_block);

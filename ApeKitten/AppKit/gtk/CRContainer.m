@@ -22,16 +22,23 @@ CRViewPeer _crb_scroll_view_create(void) {
     return sw;
 }
 
+/* Another part of the content shows: it was scrolled, or what shows got another size. GTK 4 keeps what the content drew
+   and only moves it, or shows more of it, but a view drew only the part which showed
+   (_crb_view_paint_keeps_hidden_parts): it paints again what shows now. */
+static void _cr_scroll_content_shows_other_part(GtkScrolledWindow *sw) {
+#if CR_GTK == 4
+    GtkWidget *viewport = gtk_scrolled_window_get_child(sw);
+    GtkWidget *content = viewport && GTK_IS_VIEWPORT(viewport) ? gtk_viewport_get_child(GTK_VIEWPORT(viewport)) : NULL;
+    if (content) gtk_widget_queue_draw(content);
+#else
+    (void)sw;
+#endif
+}
+
 /* The user (or the program) scrolled: the clip view says so, as on AppKit (NSViewBoundsDidChangeNotification) */
 static void _cr_scroll_adjustment_changed(GtkAdjustment *adjustment, gpointer scrolledWindow) {
     (void)adjustment;
-#if CR_GTK == 4
-    /* GTK 4 keeps what the content drew and only moves it, but a view drew only the part which showed
-       (_crb_view_paint_keeps_hidden_parts): it paints again what shows now */
-    GtkWidget *viewport = gtk_scrolled_window_get_child(GTK_SCROLLED_WINDOW(scrolledWindow));
-    GtkWidget *content = viewport && GTK_IS_VIEWPORT(viewport) ? gtk_viewport_get_child(GTK_VIEWPORT(viewport)) : NULL;
-    if (content) gtk_widget_queue_draw(content);
-#endif
+    _cr_scroll_content_shows_other_part(GTK_SCROLLED_WINDOW(scrolledWindow));
     void *view = g_object_get_data(G_OBJECT(scrolledWindow), "cr-nsview");
     if (view) {
         _CRScrollViewScrolled((__bridge NSView *)view);
@@ -44,6 +51,7 @@ static void _cr_scroll_page_changed(GtkAdjustment *adjustment, gpointer scrolled
     double known = (double)GPOINTER_TO_INT(g_object_get_data(G_OBJECT(adjustment), "cr-page"));
     if ((int)page == (int)known) return;
     g_object_set_data(G_OBJECT(adjustment), "cr-page", GINT_TO_POINTER((int)page));
+    _cr_scroll_content_shows_other_part(GTK_SCROLLED_WINDOW(scrolledWindow));
     void *view = g_object_get_data(G_OBJECT(scrolledWindow), "cr-nsview");
     if (!view) return;
     /* (it changes only while GTK allocates the scrolled window, which need not be inside of a view of ours) */
