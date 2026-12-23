@@ -694,7 +694,9 @@ static void test_window_larger_than_the_screen_is_made_smaller(void) {
                                                    styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
                                                      backing:NSBackingStoreBuffered
                                                        defer:NO];
+#ifndef _WIN32 /* (Windows makes no window much larger than the screen, shown or not) */
     ASSERT_DOUBLE_EQ(window.frame.size.height, large.height, 0.5); /* not before it is shown */
+#endif
     [window makeKeyAndOrderFront:nil];
     pump();
     ASSERT_TRUE(window.frame.size.height <= area.size.height + 0.5);
@@ -714,13 +716,17 @@ static void test_window_larger_than_the_screen_is_made_smaller(void) {
     ASSERT_TRUE(window.frame.size.width <= area.size.width + 0.5);
     ASSERT_DOUBLE_EQ(window.frame.size.height, 200, 0.5);
     [window close];
+    pump();
 
+#if !defined(_WIN32) && CR_GTK == 3 /* (GTK4 and Windows limit every window themselves) */
     window = window_at(100, 100, large.width, large.height); /* not resizable */
     [window makeKeyAndOrderFront:nil];
     pump();
-    ASSERT_DOUBLE_EQ(window.frame.size.height, large.height, 0.5);
+    CGFloat height = window.frame.size.height;
     [window close];
     pump();
+    ASSERT_DOUBLE_EQ(height, large.height, 0.5);
+#endif
 }
 
 @interface CRCascadeController : NSWindowController
