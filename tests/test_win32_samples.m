@@ -412,6 +412,27 @@ static HWND child_with_text(HWND parent, const WCHAR *className, const WCHAR *te
     return FindWindowExW(parent, NULL, className, text);
 }
 
+/* Opens the color panel with the button and waits for its window; NULL: there is none */
+static HWND open_color_panel(Sample *s) {
+    PostMessageW(child_with_text(s->window, L"BUTTON", L"Choose Color..."), BM_CLICK, 0, 0);
+    for (int i = 0; i < 100; i++) {
+        Sleep(100);
+        HWND panel = FindWindowExW(NULL, NULL, L"ApeKittenWindow", L"Color");
+        DWORD process = 0;
+        if (panel) GetWindowThreadProcessId(panel, &process);
+        if (process != s->process.dwProcessId || !IsWindowVisible(panel)) continue;
+        Sleep(700); /* until it is painted */
+        return panel;
+    }
+    return NULL;
+}
+
+static void close_color_panel(HWND panel) {
+    PostMessageW(panel, WM_CLOSE, 0, 0);
+    for (int i = 0; i < 50 && IsWindowVisible(panel); i++) Sleep(100);
+    Sleep(700);
+}
+
 /* Pixels in which two pictures of one window differ */
 static int picture_difference(CGImageRef a, CGImageRef b) {
     if (!a || !b || CGImageGetWidth(a) != CGImageGetWidth(b) || CGImageGetHeight(a) != CGImageGetHeight(b)) return -1;
@@ -456,17 +477,24 @@ static void test_kitchen_sink(void) {
             Sleep(700);
         }
 
-        /* the color panel: accepting it changes the status line */
-        PostMessageW(child_with_text(s.window, L"BUTTON", L"Choose Color..."), BM_CLICK, 0, 0);
-        colors = sample_window(&s, L"#32770");
+        /* the color panel: opening it changes the status line, and a color picked in it does so again */
+        colors = open_color_panel(&s);
         if (colors) {
-            Sleep(700);
             CGImageRelease(sample_picture_again(&s, L"capture-4.dll", "kitchen-sink-colors"));
-            PostMessageW(colors, WM_COMMAND, IDOK, 0);
-            Sleep(700);
-            CGImageRef third = sample_picture_again(&s, L"capture-5.dll", "kitchen-sink-picked");
-            colorChange = picture_difference(second, third);
-            CGImageRelease(third);
+            close_color_panel(colors); /* (it would be the window on top in the picture) */
+            CGImageRef opened = sample_picture_again(&s, L"capture-5.dll", "kitchen-sink-opened");
+            colors = open_color_panel(&s);
+            if (colors) {
+                /* in the square of saturation and brightness */
+                PostMessageW(colors, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(150, 140));
+                PostMessageW(colors, WM_LBUTTONUP, 0, MAKELPARAM(150, 140));
+                Sleep(700);
+                close_color_panel(colors);
+                CGImageRef picked = sample_picture_again(&s, L"capture-6.dll", "kitchen-sink-picked");
+                colorChange = picture_difference(opened, picked);
+                CGImageRelease(picked);
+            }
+            CGImageRelease(opened);
         }
         CGImageRelease(first);
         CGImageRelease(second);
