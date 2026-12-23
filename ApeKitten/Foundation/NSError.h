@@ -23,6 +23,8 @@ extern NSErrorUserInfoKey const NSLocalizedDescriptionKey;
 extern NSErrorUserInfoKey const NSUnderlyingErrorKey;
 /* The path of the file which a file error is about */
 extern NSErrorUserInfoKey const NSFilePathErrorKey;
+/* The encoding (an NSNumber) which a string could not be written in */
+extern NSErrorUserInfoKey const NSStringEncodingErrorKey;
 
 /* The codes of NSCocoaErrorDomain errors about files, as in Apple's FoundationErrors.h */
 enum {

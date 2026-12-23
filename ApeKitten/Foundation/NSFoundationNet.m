@@ -151,7 +151,13 @@ static int _cr_write_file(const char *path, const void *bytes, NSUInteger length
     if (!(mask & NSDataWritingAtomic)) {
         errno = 0;
         FILE *fp = _CRPlatformFopen(path, "wb");
-        if (!fp) return errno ? errno : EIO;
+        if (!fp) {
+            error = errno ? errno : EIO;
+            /* (the C library of Windows says ENOENT or EINVAL for a path which goes through a file, the platform layer
+               tells it apart) */
+            if ((error == ENOENT || error == EINVAL) && _CRPlatformStat(path, NULL) == ENOTDIR) error = ENOTDIR;
+            return error;
+        }
         return _cr_write_and_close(fp, bytes, length);
     }
     /* atomically: into a new file next to it, which then takes its place; a failure leaves the old file as it was */
@@ -180,7 +186,7 @@ static int _cr_write_file(const char *path, const void *bytes, NSUInteger length
 }
 
 - (BOOL)writeToFile:(NSString *)path options:(NSDataWritingOptions)writeOptionsMask error:(NSError **)errorPtr {
-    int error = path ? _cr_write_file([path UTF8String], _bytes, _length, writeOptionsMask) : ENOENT;
+    int error = path.length > 0 ? _cr_write_file([path UTF8String], _bytes, _length, writeOptionsMask) : ENOENT;
     if (error != 0 && errorPtr) *errorPtr = _CRFileError(error, YES, path);
     return error == 0;
 }
@@ -467,6 +473,7 @@ NSErrorDomain const NSPOSIXErrorDomain = @"NSPOSIXErrorDomain";
 NSErrorUserInfoKey const NSLocalizedDescriptionKey = @"NSLocalizedDescription";
 NSErrorUserInfoKey const NSUnderlyingErrorKey = @"NSUnderlyingError";
 NSErrorUserInfoKey const NSFilePathErrorKey = @"NSFilePath";
+NSErrorUserInfoKey const NSStringEncodingErrorKey = @"NSStringEncoding";
 
 @implementation NSError
 

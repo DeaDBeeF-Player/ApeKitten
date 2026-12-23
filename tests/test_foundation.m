@@ -9,7 +9,9 @@
 #include <errno.h>
 #include <string.h>
 #include <sys/stat.h>
-#ifndef _WIN32
+#ifdef _WIN32
+#include <io.h> /* chmod */
+#else
 #include <unistd.h>
 #endif
 
@@ -1110,6 +1112,10 @@ static void test_nsstring_path_methods_with_repeated_separators(void) {
 #else
         { "//srv/sh//x.y/", "x.y", "//srv/sh", "y", "//srv/sh/x", "//srv/sh/x.y/x" },
         { "C:\\a\\\\b", "b", "C:\\a", "", "C:\\a\\b", "C:\\a\\b/x" },
+        /* nothing is above a server: not "/", the root of the current drive (no reference: not on macOS) */
+        { "//a", "a", "//a", "", "//a", "//a/x" },
+        { "\\\\a\\", "a", "\\\\a", "", "\\\\a", "\\\\a/x" },
+        { "//a/b", "b", "//a", "", "//a/b", "//a/b/x" },
 #endif
         { "a/", "a", "", "", "a", "a/x" },
         { "a//", "a", "", "", "a", "a/x" },
@@ -1180,6 +1186,9 @@ static BOOL write_text(NSString *path, const char *text) {
     ASSERT_STR_EQ(_u.domain.UTF8String, "NSPOSIXErrorDomain"); \
     ASSERT_EQ(_u.code, (theErrno)); \
 } while (0)
+
+/* The data is these bytes */
+#define ASSERT_DATA(data, bytes, count) ASSERT_TRUE([(data) isEqualToData:[NSData dataWithBytes:(bytes) length:(count)]])
 
 /* createDirectoryAtPath:, removeItemAtPath: and contentsOfDirectoryAtPath: succeed and fail as on macOS */
 static void test_file_manager_as_on_macos(void) {
@@ -1323,6 +1332,71 @@ static void test_data_atomic_write_replaces_the_file(void) {
     ASSERT_TRUE([[NSFileManager defaultManager] removeItemAtPath:top error:NULL]);
 }
 
+/* -[NSString writeToFile:atomically:encoding:error:]: the bytes, the replaced file, its permissions and the errors, as on
+   macOS */
+static void test_string_is_written_to_a_file(void) {
+    NSFileManager *files = [NSFileManager defaultManager];
+    NSString *top = fresh_folder(@"string files");
+    for (int atomically = 0; atomically < 2; atomically++) {
+        NSString *file = [top stringByAppendingPathComponent:atomically ? @"atomic" : @"plain \u00e9"];
+        NSError *error = nil;
+        ASSERT_TRUE([@"a\u00e9\U0001F600" writeToFile:file atomically:atomically encoding:NSUTF8StringEncoding error:&error]);
+        ASSERT_NIL(error);
+        ASSERT_DATA([NSData dataWithContentsOfFile:file], "a\xc3\xa9\xf0\x9f\x98\x80", 7);
+#ifndef _WIN32
+        ASSERT_EQ(chmod(file.UTF8String, 0600), 0);
+#endif
+        ASSERT_TRUE([@"2" writeToFile:file atomically:atomically encoding:NSUTF8StringEncoding error:NULL]);
+        ASSERT_DATA([NSData dataWithContentsOfFile:file], "2", 1);
+        struct stat st;
+#ifndef _WIN32
+        ASSERT_EQ(stat(file.UTF8String, &st), 0);
+        ASSERT_EQ(st.st_mode & 07777, 0600);
+#endif
+        ASSERT_TRUE([@"a\u00e9" writeToFile:file atomically:atomically encoding:NSUTF16StringEncoding error:NULL]);
+        ASSERT_DATA([NSData dataWithContentsOfFile:file], "\xff\xfe" "a\0\xe9\0", 6);
+        ASSERT_TRUE([@"a\u00e9" writeToFile:file atomically:atomically encoding:NSUTF16LittleEndianStringEncoding error:NULL]);
+        ASSERT_DATA([NSData dataWithContentsOfFile:file], "a\0\xe9\0", 4);
+        ASSERT_TRUE([@"a\u00e9" writeToFile:file atomically:atomically encoding:NSUTF16BigEndianStringEncoding error:NULL]);
+        ASSERT_DATA([NSData dataWithContentsOfFile:file], "\0a\0\xe9", 4);
+        ASSERT_TRUE([@"" writeToFile:file atomically:atomically encoding:NSUTF8StringEncoding error:NULL]);
+        ASSERT_DATA([NSData dataWithContentsOfFile:file], "", 0);
+
+        /* the errors; the file there stays as it was */
+        ASSERT_TRUE([@"keep" writeToFile:file atomically:atomically encoding:NSUTF8StringEncoding error:NULL]);
+        ASSERT_TRUE(![@"\u00e9" writeToFile:file atomically:atomically encoding:1 /* ASCII */ error:&error]);
+        ASSERT_STR_EQ(error.domain.UTF8String, "NSCocoaErrorDomain");
+        ASSERT_EQ(error.code, NSFileWriteInapplicableStringEncodingError);
+        ASSERT_EQ([error.userInfo[NSStringEncodingErrorKey] integerValue], 1);
+        ASSERT_STR_EQ([error.userInfo[NSFilePathErrorKey] UTF8String], file.UTF8String);
+        ASSERT_NIL(error.userInfo[NSUnderlyingErrorKey]);
+        ASSERT_TRUE(![@"x" writeToFile:file atomically:atomically encoding:9999 error:NULL]);
+        ASSERT_DATA([NSData dataWithContentsOfFile:file], "keep", 4);
+        NSString *missing = [top stringByAppendingPathComponent:@"no/x"];
+        ASSERT_TRUE(![@"x" writeToFile:missing atomically:atomically encoding:NSUTF8StringEncoding error:&error]);
+        ASSERT_FILE_ERROR(error, NSFileNoSuchFileError, missing, ENOENT);
+        ASSERT_TRUE(![@"x" writeToFile:top atomically:atomically encoding:NSUTF8StringEncoding error:&error]);
+        ASSERT_FILE_ERROR(error, NSFileWriteUnknownError, top, EISDIR);
+        NSString *underFile = [file stringByAppendingPathComponent:@"x"];
+        ASSERT_TRUE(![@"x" writeToFile:underFile atomically:atomically encoding:NSUTF8StringEncoding error:&error]);
+        ASSERT_FILE_ERROR(error, NSFileWriteUnknownError, underFile, ENOTDIR);
+        ASSERT_TRUE(![@"x" writeToFile:@"" atomically:atomically encoding:NSUTF8StringEncoding error:&error]);
+        ASSERT_FILE_ERROR(error, NSFileNoSuchFileError, @"", ENOENT);
+
+        /* a read-only file is replaced when it is written atomically, and stays read-only */
+        if (atomically) {
+            ASSERT_EQ(chmod(file.UTF8String, 0444), 0);
+            ASSERT_TRUE([@"over" writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:NULL]);
+            ASSERT_DATA([NSData dataWithContentsOfFile:file], "over", 4);
+            ASSERT_EQ(stat(file.UTF8String, &st), 0);
+            ASSERT_EQ(st.st_mode & 0222, 0);
+            ASSERT_EQ(chmod(file.UTF8String, 0644), 0);
+        }
+    }
+    ASSERT_EQ([files contentsOfDirectoryAtPath:top error:NULL].count, 2); /* (no temporary file is left) */
+    ASSERT_TRUE([files removeItemAtPath:top error:NULL]);
+}
+
 #ifdef __linux__
 /* A failure which shows only when the file is closed (the buffered bytes cannot be written) fails the write */
 static void test_data_write_fails_when_closing_fails(void) {
@@ -1444,6 +1518,7 @@ void run_foundation_tests(void) {
 #endif
     RUN_TEST(test_data_file_errors_as_on_macos);
     RUN_TEST(test_data_atomic_write_replaces_the_file);
+    RUN_TEST(test_string_is_written_to_a_file);
 #ifdef __linux__
     RUN_TEST(test_data_write_fails_when_closing_fails);
 #endif

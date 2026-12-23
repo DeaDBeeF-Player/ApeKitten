@@ -104,6 +104,11 @@ typedef NS_OPTIONS(NSUInteger, NSStringCompareOptions) {
 - (NSString *)stringByTrimmingCharactersInSet:(NSCharacterSet *)set;
 - (NSString *)stringByReplacingOccurrencesOfString:(NSString *)target withString:(NSString *)replacement;
 - (NSArray *)componentsSeparatedByString:(NSString *)separator NS_SWIFT_NAME(components(separatedBy:));
+/* Atomically: into a new file in the same folder, which then takes the place of the one at `path` (and gets its
+   permissions); a failure leaves the old file as it was. The errors are those of macOS (NSCocoaErrorDomain, with the
+   path and the errno value underneath). UTF-8 and the UTF-16 encodings can be written, any other is
+   NSFileWriteInapplicableStringEncodingError. */
+- (BOOL)writeToFile:(NSString *)path atomically:(BOOL)useAuxiliaryFile encoding:(NSUInteger)enc error:(NSError **)error;
 - (nullable NSData *)dataUsingEncoding:(NSUInteger)encoding NS_SWIFT_NAME(data(using:));
 - (NSUInteger)lengthOfBytesUsingEncoding:(NSUInteger)enc NS_SWIFT_NAME(lengthOfBytes(using:));
 

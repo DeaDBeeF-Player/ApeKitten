@@ -922,6 +922,24 @@ static BOOL _cr_encoding_is_utf16(NSUInteger e) {
     return s;
 }
 
+/* The file and its errors are those of -[NSData writeToFile:options:error:] */
+- (BOOL)writeToFile:(NSString *)path atomically:(BOOL)useAuxiliaryFile encoding:(NSUInteger)enc error:(NSError **)error {
+    /* (dataUsingEncoding: writes UTF-8 for an encoding it does not know: here that would be a file in another encoding
+       than the one asked for) */
+    NSData *data = enc == NSUTF8StringEncoding || _cr_encoding_is_utf16(enc) ? [self dataUsingEncoding:enc] : nil;
+    if (!data) {
+        if (error) {
+            NSMutableDictionary *info = [NSMutableDictionary dictionary];
+            info[NSStringEncodingErrorKey] = @(enc);
+            if (path) info[NSFilePathErrorKey] = path;
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteInapplicableStringEncodingError
+                                     userInfo:info];
+        }
+        return NO;
+    }
+    return [data writeToFile:path options:useAuxiliaryFile ? NSDataWritingAtomic : 0 error:error];
+}
+
 - (NSString *)stringByAppendingFormat:(NSString *)format, ... {
     va_list ap;
     va_start(ap, format);
@@ -1077,6 +1095,8 @@ static BOOL _cr_encoding_is_utf16(NSUInteger e) {
 #ifdef _WIN32
     } else if (start == 3 && s[1] == ':') {
         res = _cr_new_string(s, 3); /* "C:/" and not "C:", which is the current directory of the drive */
+    } else if (start == 2 && _cr_is_path_separator(s[0])) {
+        res = _cr_new_string(s, len); /* "//server" is a root: nothing is above it, "/" is the root of the drive */
 #endif
     } else {
         res = _cr_new_string(s, start - 1);

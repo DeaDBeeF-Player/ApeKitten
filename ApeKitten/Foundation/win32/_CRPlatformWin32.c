@@ -329,8 +329,22 @@ int _CRPlatformReplaceFile(const char *from, const char *to) {
         DWORD error = GetLastError();
         /* a directory at `to` refuses as "access denied" */
         DWORD attributes = GetFileAttributesW(wto);
-        result = attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) ? EISDIR
-                                                                                                  : _cr_errno(error, wto);
+        BOOL there = attributes != INVALID_FILE_ATTRIBUTES;
+        if (there && (attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            result = EISDIR;
+        } else if (there && (attributes & FILE_ATTRIBUTE_READONLY) && error == ERROR_ACCESS_DENIED &&
+                   SetFileAttributesW(wto, attributes & ~(DWORD)FILE_ATTRIBUTE_READONLY)) {
+            /* a read-only file is replaced, as by rename() of POSIX, and the new one is read-only too */
+            if (MoveFileExW(wfrom, wto, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+                DWORD fresh = GetFileAttributesW(wto);
+                if (fresh != INVALID_FILE_ATTRIBUTES) SetFileAttributesW(wto, fresh | FILE_ATTRIBUTE_READONLY);
+            } else {
+                result = _cr_errno(GetLastError(), wto);
+                SetFileAttributesW(wto, attributes);
+            }
+        } else {
+            result = _cr_errno(error, wto);
+        }
     }
     free(wfrom);
     free(wto);

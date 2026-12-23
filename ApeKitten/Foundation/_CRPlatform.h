@@ -43,7 +43,7 @@ extern int _CRPlatformRemoveTree(const char *path);
    *error when it cannot be made. */
 extern FILE *_CRPlatformCreateFile(const char *path, int *error);
 /* The file `from` takes the place of `to` in one step (both are in one directory): a file at `to` is replaced; on POSIX
-   `from` gets the permissions of the file it replaces */
+   `from` gets the permissions of the file it replaces, on Windows its read-only attribute */
 extern int _CRPlatformReplaceFile(const char *from, const char *to);
 /* Calls `entry` for every name in the directory, "." and ".." left out */
 extern int _CRPlatformListDirectory(const char *path, void (*entry)(const char *name, void *context), void *context);
