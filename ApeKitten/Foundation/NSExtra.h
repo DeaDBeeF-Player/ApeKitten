@@ -281,12 +281,15 @@ NS_SWIFT_NAME(RunLoop)
 
 @interface NSURLRequest : NSObject
 @property (nullable, readonly, strong) NSURL *URL;
+/* 60 s without data, unless a request says otherwise */
+@property (readonly) NSTimeInterval timeoutInterval;
 @property (nullable, readonly, copy) NSString *HTTPMethod;
 + (instancetype)requestWithURL:(NSURL *)URL;
 - (instancetype)initWithURL:(NSURL *)URL;
 @end
 
 @interface NSMutableURLRequest : NSURLRequest
+@property NSTimeInterval timeoutInterval;
 @property (nonatomic, copy) NSString *HTTPMethod;
 @end
 

@@ -102,10 +102,11 @@ enum {
 
 #define _CR_HTTP_MAX_REDIRECTS 20
 
-/* Fetches an http or https URL, following redirects, with a timeout of 30 seconds; blocks, call it from a thread of
-   its own. `cancelled` is asked while the transfer runs. Returns 0 and the answer in *response, whatever its status,
-   or one of the errors above (*response is then empty). */
-extern long _CRPlatformHTTPGet(const char *url, int (*cancelled)(void *context), void *context,
+/* Fetches an http or https URL, following redirects; blocks, call it from a thread of its own. It gives up when nothing
+   arrives for `timeout` seconds (more than 0, at most 1000000), however long the whole transfer takes. `cancelled` is
+   asked while the transfer runs. Returns 0 and the answer in *response, whatever its status, or one of the errors
+   above (*response is then empty). */
+extern long _CRPlatformHTTPGet(const char *url, double timeout, int (*cancelled)(void *context), void *context,
                                _CRHTTPResponse *response);
 
 #endif /* APEKITTEN_FOUNDATION_CRPLATFORM_H */

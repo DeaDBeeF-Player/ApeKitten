@@ -183,6 +183,10 @@ typedef struct {
     size_t headersLength;
     int (*cancelled)(void *context);
     void *context;
+    double timeout;  /* seconds without data after which it is given up */
+    gint64 lastData; /* when something came or went (g_get_monotonic_time) */
+    curl_off_t received, sent;
+    int timedOut;
 } _CRTransfer;
 
 static size_t _cr_curl_write(void *contents, size_t size, size_t nmemb, void *userp) {
@@ -201,14 +205,22 @@ static size_t _cr_curl_write(void *contents, size_t size, size_t nmemb, void *us
     return total;
 }
 
+/* libcurl calls it while it waits too, about once a second (so a timeout is noticed up to a second late) */
 static int _cr_curl_progress(void *clientp, curl_off_t dltotal, curl_off_t dlnow, curl_off_t ultotal,
                              curl_off_t ulnow) {
     (void)dltotal;
-    (void)dlnow;
     (void)ultotal;
-    (void)ulnow;
     _CRTransfer *t = clientp;
-    return t->cancelled(t->context) ? 1 : 0;
+    gint64 now = g_get_monotonic_time();
+    if (dlnow != t->received || ulnow != t->sent) {
+        t->received = dlnow;
+        t->sent = ulnow;
+        t->lastData = now;
+    }
+    if (t->cancelled(t->context)) return 1;
+    if ((double)(now - t->lastData) < t->timeout * 1e6) return 0;
+    t->timedOut = 1;
+    return 1;
 }
 
 static pthread_once_t g_curl_once = PTHREAD_ONCE_INIT;
@@ -221,6 +233,7 @@ static void _cr_curl_init(void) {
 static size_t _cr_curl_header(char *line, size_t size, size_t nmemb, void *userp) {
     size_t total = size * nmemb;
     _CRTransfer *t = userp;
+    t->lastData = g_get_monotonic_time();
     if (total >= 5 && memcmp(line, "HTTP/", 5) == 0) t->headersLength = 0;
     char *headers = realloc(t->headers, t->headersLength + total + 1);
     if (!headers) return 0;
@@ -252,15 +265,20 @@ static long _cr_url_error(CURLcode result) {
     }
 }
 
-long _CRPlatformHTTPGet(const char *url, int (*cancelled)(void *context), void *context, _CRHTTPResponse *response) {
+long _CRPlatformHTTPGet(const char *url, double timeout, int (*cancelled)(void *context), void *context,
+                        _CRHTTPResponse *response) {
     memset(response, 0, sizeof(*response));
     pthread_once(&g_curl_once, _cr_curl_init);
     CURL *curl = curl_easy_init();
     if (!curl) return _CR_URL_ERROR_UNKNOWN;
-    _CRTransfer t = { .cancelled = cancelled, .context = context };
+    _CRTransfer t = { .cancelled = cancelled, .context = context, .timeout = timeout,
+                      .lastData = g_get_monotonic_time() };
     curl_easy_setopt(curl, CURLOPT_URL, url);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
+    /* no limit for the whole transfer: _cr_curl_progress watches for the data. libcurl's own limit for connecting
+       (300 s) must not be the shorter one. No signals: this runs on a thread. */
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, (long)(timeout * 1000) + 1);
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "ApeKitten-NSURLSession/1.0");
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, _cr_curl_write);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &t);
@@ -275,7 +293,7 @@ long _CRPlatformHTTPGet(const char *url, int (*cancelled)(void *context), void *
         curl_easy_cleanup(curl);
         free(t.data);
         free(t.headers);
-        return _cr_url_error(result);
+        return t.timedOut ? _CR_URL_ERROR_TIMED_OUT : _cr_url_error(result);
     }
     char *effective = NULL;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response->status);

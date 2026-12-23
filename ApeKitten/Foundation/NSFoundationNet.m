@@ -1069,6 +1069,7 @@ static int _cr_transfer_cancelled(void *context) {
 @interface NSURLSessionDataTask () {
 @public
     NSURL *_url;
+    NSTimeInterval _timeout;
     _CRSessionCompletion _completion; /* for whoever sets _completed, who calls it: once */
     atomic_int _resumed;
     atomic_int _cancelled;
@@ -1093,7 +1094,8 @@ static void _cr_load_file(NSURLSessionDataTask *task) {
 
 static void _cr_load_http(NSURLSessionDataTask *task) {
     _CRHTTPResponse answer;
-    long result = _CRPlatformHTTPGet([task->_url.absoluteString UTF8String], _cr_transfer_cancelled,
+    double timeout = task->_timeout > 0 && task->_timeout < 1e6 ? task->_timeout : 1e6; /* 0 is no limit, as on macOS */
+    long result = _CRPlatformHTTPGet([task->_url.absoluteString UTF8String], timeout, _cr_transfer_cancelled,
                                      &task->_cancelled, &answer);
     if (result != 0) {
         [task _completeWithData:nil response:nil error:_cr_url_error_with_code((NSInteger)result)];
@@ -1159,6 +1161,7 @@ static void _cr_start_thread(void *(*function)(void *), NSURLSessionDataTask *ta
     self = [super init];
     if (self) {
         _url = url;
+        _timeout = 60;
         _completion = [completion copy];
         atomic_init(&_resumed, 0);
         atomic_init(&_cancelled, 0);
@@ -1203,7 +1206,9 @@ static void _cr_start_thread(void *(*function)(void *), NSURLSessionDataTask *ta
 
 - (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request
                             completionHandler:(void (^)(NSData *data, NSURLResponse *response, NSError *error))completionHandler {
-    return [self dataTaskWithURL:request.URL completionHandler:completionHandler];
+    NSURLSessionDataTask *task = [self dataTaskWithURL:request.URL completionHandler:completionHandler];
+    task->_timeout = request.timeoutInterval;
+    return task;
 }
 
 @end

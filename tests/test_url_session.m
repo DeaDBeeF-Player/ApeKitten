@@ -133,6 +133,14 @@ static void answer(TestSocket client, const char *path) {
         const char *head = "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nhalf";
         send_all(client, head, strlen(head));
         stall(client);
+    } else if (strcmp(path, "/slow") == 0) {
+        /* a byte every 400 ms: 4 seconds in all */
+        const char *head = "HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n";
+        send_all(client, head, strlen(head));
+        for (int i = 0; i < 10; i++) {
+            usleep(400000);
+            send_all(client, "0123456789" + i, 1);
+        }
     } else {
         reply(client, "400 Bad Request", "", "", 0);
     }
@@ -240,6 +248,18 @@ static TestFetch *fetch_create(NSURL *url) {
     return fetch;
 }
 
+static TestFetch *fetch_create_request(NSURLRequest *request) {
+    TestFetch *fetch = [[TestFetch alloc] init];
+    fetch.task = [[NSURLSession sharedSession] dataTaskWithRequest:request
+                                                 completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        fetch.data = data;
+        fetch.response = response;
+        fetch.error = error;
+        atomic_fetch_add(&fetch->calls, 1);
+    }];
+    return fetch;
+}
+
 /* Waits at most `ms` for the completion handler */
 static int fetch_wait(TestFetch *fetch, int ms) {
     /* (a refused connection takes a few seconds on Windows) */
@@ -253,6 +273,13 @@ static NSString *address(NSString *path) {
 
 static TestFetch *fetch_url(NSString *string) {
     TestFetch *fetch = fetch_create([NSURL URLWithString:string]);
+    [fetch.task resume];
+    fetch_wait(fetch, 40000);
+    return fetch;
+}
+
+static TestFetch *fetch_request(NSURLRequest *request) {
+    TestFetch *fetch = fetch_create_request(request);
     [fetch.task resume];
     fetch_wait(fetch, 40000);
     return fetch;
@@ -433,6 +460,26 @@ static void test_url_request(void) {
     ASSERT_EQ(atomic_load(&status), 200);
 }
 
+/* The timeout is for the time without data, not for the whole transfer */
+static void test_url_timeout(void) {
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:address(@"/silent")]];
+    ASSERT_TRUE(request.timeoutInterval == 60);
+    NSString *const paths[] = { @"/silent", @"/half" };
+    for (int i = 0; i < 2; i++) {
+        request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:address(paths[i])]];
+        request.timeoutInterval = 1.5;
+        NSDate *start = [NSDate date];
+        TestFetch *fetch = fetch_request(request);
+        NSTimeInterval seconds = -[start timeIntervalSinceNow];
+        ASSERT_FAILED(fetch, NSURLErrorTimedOut);
+        ASSERT_TRUE(seconds > 1.4);
+        ASSERT_TRUE(seconds < 6); /* (the server is silent for 10 seconds) */
+    }
+    request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:address(@"/slow")]];
+    request.timeoutInterval = 1.5;
+    ASSERT_HTTP(fetch_request(request), 200, "0123456789");
+}
+
 static void test_url_file(void) {
     NSString *path = [NSString stringWithFormat:@"%s/url session.txt", cr_test_scratch_dir()];
     ASSERT_TRUE([[NSData dataWithBytes:"from a file" length:11] writeToFile:path atomically:YES]);
@@ -481,6 +528,7 @@ void run_url_session_tests(void) {
     RUN_TEST(test_url_cancel_before_resume);
     RUN_TEST(test_url_resume_twice_and_late_cancel);
     RUN_TEST(test_url_request);
+    RUN_TEST(test_url_timeout);
     RUN_TEST(test_url_file);
     server_stop();
 #ifdef _WIN32

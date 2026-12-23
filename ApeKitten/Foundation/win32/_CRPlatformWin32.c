@@ -479,7 +479,8 @@ static char *_cr_effective_url(HINTERNET request) {
     return result;
 }
 
-long _CRPlatformHTTPGet(const char *url, int (*cancelled)(void *context), void *context, _CRHTTPResponse *response) {
+long _CRPlatformHTTPGet(const char *url, double timeout, int (*cancelled)(void *context), void *context,
+                        _CRHTTPResponse *response) {
     memset(response, 0, sizeof(*response));
     long error = 0;
     HINTERNET session = NULL, connection = NULL, request = NULL;
@@ -521,9 +522,14 @@ long _CRPlatformHTTPGet(const char *url, int (*cancelled)(void *context), void *
     session = WinHttpOpen(L"ApeKitten-NSURLSession/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
                           WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session) goto failed;
-    /* resolve, connect, send, receive. Connecting is left to the limit of TCP (0): with a limit of its own wine reports
-       a refused connection only when that is over. */
-    WinHttpSetTimeouts(session, 30000, 0, 30000, 30000);
+    /* resolve, connect, send, receive: each of them for one wait, not for the whole transfer. Connecting is left to the
+       limit of TCP (0, about 21 s) unless the timeout is shorter: with a limit of its own wine reports a refused
+       connection only when that is over. */
+    int milliseconds = timeout > 0.001 ? (int)(timeout * 1000) : 1;
+    WinHttpSetTimeouts(session, milliseconds, milliseconds < 21000 ? milliseconds : 0, milliseconds, milliseconds);
+    /* the whole head of the answer has a limit of its own (90 s) */
+    DWORD headLimit = (DWORD)milliseconds;
+    WinHttpSetOption(session, WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, &headLimit, sizeof(headLimit));
     connection = WinHttpConnect(session, host, parts.nPort, 0);
     if (!connection) goto failed;
     request = WinHttpOpenRequest(connection, L"GET", object, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,

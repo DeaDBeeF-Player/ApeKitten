@@ -1192,6 +1192,7 @@ static NSArray *_cr_objects_of_list(id first, va_list args) {
 @protected
     NSURL *_URL;
     NSString *_HTTPMethod;
+    NSTimeInterval _timeoutInterval;
 }
 
 + (instancetype)requestWithURL:(NSURL *)URL {
@@ -1203,17 +1204,23 @@ static NSArray *_cr_objects_of_list(id first, va_list args) {
     if (self) {
         _URL = URL;
         _HTTPMethod = @"GET";
+        _timeoutInterval = 60;
     }
     return self;
 }
 
 - (NSURL *)URL { return _URL; }
+- (NSTimeInterval)timeoutInterval { return _timeoutInterval; }
 - (NSString *)HTTPMethod { return _HTTPMethod; }
 
 @end
 
 @implementation NSMutableURLRequest
-@dynamic HTTPMethod;
+@dynamic HTTPMethod, timeoutInterval;
+
+- (void)setTimeoutInterval:(NSTimeInterval)timeoutInterval {
+    _timeoutInterval = timeoutInterval;
+}
 
 - (void)setHTTPMethod:(NSString *)HTTPMethod {
     _HTTPMethod = HTTPMethod ? [HTTPMethod copy] : @"GET";
