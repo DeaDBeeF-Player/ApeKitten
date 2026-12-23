@@ -1570,6 +1570,98 @@ static void test_grid_default_spacing(void) {
     [window close];
 }
 
+/* Where the last view of the first row starts in a grid 300 wide */
+static CGFloat last_column_start(NSArray<NSArray<NSView *> *> *rows, CGFloat firstWidth) {
+    NSGridView *grid = [NSGridView gridViewWithViews:rows];
+    if (firstWidth > 0) [grid columnAtIndex:0].width = firstWidth;
+    NSWindow *window = show_grid(grid, 300, 0);
+    CGFloat x = rows[0].lastObject.frame.origin.x;
+    [window close];
+    return x;
+}
+
+/* A grid wider than its views: the column with the fewest views takes the room, the first of those which have the same
+   number, but not one without views or with a width of its own */
+static void test_grid_shares_the_extra_width(void) {
+    NSView *none = [NSGridCell emptyContentView];
+#ifndef __APPLE__ /* (with the same number AppKit takes any column or row, mostly the first) */
+    ASSERT_DOUBLE_EQ(last_column_start(@[ @[ sized(40, 20), sized(30, 20) ] ], 0), 270, 1.0);
+    ASSERT_DOUBLE_EQ(last_column_start(@[ @[ sized(40, 20), none, sized(30, 20) ] ], 0), 270, 1.0);
+#endif
+    ASSERT_DOUBLE_EQ(last_column_start(@[ @[ sized(40, 20), sized(30, 20) ], @[ sized(50, 20), none ] ], 0), 56, 1.0);
+    ASSERT_DOUBLE_EQ(last_column_start(@[ @[ sized(40, 20), sized(30, 20) ], @[ none, sized(50, 20) ] ], 0), 250, 1.0);
+    ASSERT_DOUBLE_EQ(last_column_start(@[ @[ none, sized(40, 20) ] ], 0), 6, 1.0);
+    ASSERT_DOUBLE_EQ(last_column_start(@[ @[ sized(40, 20), sized(30, 20) ] ], 100), 106, 1.0);
+
+    /* a column which its views fill takes it if they do not hug a width */
+    NSView *loose = sized(0, 20), *first = sized(40, 20);
+    NSGridView *grid = [NSGridView gridViewWithViews:@[ @[ first, loose ] ]];
+    [grid columnAtIndex:1].xPlacement = NSGridCellPlacementFill;
+    NSWindow *window = show_grid(grid, 300, 0);
+    ASSERT_IN_GRID(grid, first, 0, 0, 40, 20);
+    ASSERT_IN_GRID(grid, loose, 46, 0, 254, 20);
+    [window close];
+
+    /* a stack hugs its views in a column wider than them, at the place which its cell gives it */
+    NSStackView *left = stack_of(@[ sized(40, 20), sized(40, 20) ], NO, NSStackViewDistributionGravityAreas);
+    NSStackView *middle = stack_of(@[ sized(40, 20), sized(40, 20) ], NO, NSStackViewDistributionGravityAreas);
+    NSStackView *right = stack_of(@[ sized(40, 20), sized(40, 20) ], NO, NSStackViewDistributionGravityAreas);
+    grid = [NSGridView
+        gridViewWithViews:@[ @[ sized(20, 20), sized(200, 20) ], @[ none, left ], @[ none, middle ], @[ none, right ] ]];
+    [grid cellForView:middle].xPlacement = NSGridCellPlacementCenter;
+    [grid cellForView:right].xPlacement = NSGridCellPlacementTrailing;
+    window = show_grid(grid, 0, 0);
+    ASSERT_IN_GRID(grid, left, 26, 26, 88, 20);
+    ASSERT_IN_GRID(grid, middle, 82, 52, 88, 20);
+    ASSERT_IN_GRID(grid, right, 138, 78, 88, 20);
+    [window close];
+}
+
+/* The same for the rows of a grid higher than its views */
+static void test_grid_shares_the_extra_height(void) {
+    NSView *a, *b;
+    NSGridView *grid;
+    NSWindow *window;
+#ifndef __APPLE__
+    a = sized(40, 20);
+    b = sized(50, 20);
+    NSView *c = sized(60, 20);
+    grid = [NSGridView gridViewWithViews:@[ @[ a ], @[ b ], @[ c ] ]];
+    grid.yPlacement = NSGridCellPlacementTop;
+    window = show_grid(grid, 0, 200);
+    ASSERT_IN_GRID(grid, a, 0, 0, 40, 20);
+    ASSERT_IN_GRID(grid, b, 0, 154, 50, 20);
+    ASSERT_IN_GRID(grid, c, 0, 180, 60, 20);
+    [window close];
+#endif
+
+    a = sized(40, 20);
+    b = sized(50, 20);
+    grid = [NSGridView gridViewWithViews:@[ @[ a, sized(30, 20) ], @[ b, [NSGridCell emptyContentView] ] ]];
+    grid.yPlacement = NSGridCellPlacementTop;
+    window = show_grid(grid, 0, 100);
+    ASSERT_IN_GRID(grid, a, 0, 0, 40, 20);
+    ASSERT_IN_GRID(grid, b, 0, 26, 50, 20);
+    [window close];
+
+    a = sized(40, 20);
+    grid = [NSGridView gridViewWithViews:@[ @[ a ] ]];
+    grid.xPlacement = NSGridCellPlacementCenter;
+    grid.yPlacement = NSGridCellPlacementCenter;
+    window = show_grid(grid, 300, 200);
+    ASSERT_IN_GRID(grid, a, 130, 90, 40, 20);
+    [window close];
+
+    /* views on one baseline stay at the top of a row which grows */
+    NSTextField *one = label(@"One"), *two = label(@"Two");
+    grid = [NSGridView gridViewWithViews:@[ @[ one, two ], @[ sized(10, 20), sized(10, 20) ] ]];
+    grid.rowAlignment = NSGridRowAlignmentFirstBaseline;
+    window = show_grid(grid, 0, 200);
+    ASSERT_DOUBLE_EQ(NSMaxY(one.frame), 200, 1.0);
+    ASSERT_DOUBLE_EQ(NSMaxY(two.frame), 200, 1.0);
+    [window close];
+}
+
 void run_view_layout_tests(void) {
     [NSApplication sharedApplication];
     RUN_TEST(test_frames_are_in_the_superviews_coordinates);
@@ -1618,4 +1710,6 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_fitting_size_of_nested_containers);
     RUN_TEST(test_grid_gives_the_slider_row_the_room);
     RUN_TEST(test_grid_default_spacing);
+    RUN_TEST(test_grid_shares_the_extra_width);
+    RUN_TEST(test_grid_shares_the_extra_height);
 }

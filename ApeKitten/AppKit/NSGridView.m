@@ -307,6 +307,29 @@
     [self _invalidateAutoLayout];
 }
 
+/* How a grid shares the room beyond the sizes of its views, as AppKit's own constraints do ('GridView.column_sizing',
+   'GridView.row_sizing' and 'empty_size' in -constraints on macOS): every cell pulls the edge of its column and row
+   to its view with a priority of 249, so the column or row with the fewest cells grows, one whose views fill it grows if
+   they hug less than that, and one without views stays empty. When that leaves a choice AppKit takes any, mostly the
+   first; here it is always the first, by constraints weaker than any priority a program can give.
+   The pull is 199 here: it must be weaker than a stack view's hold on its views, 250 in AppKit and 200 in NSStackView.m,
+   or a stack in a wide column would be stretched instead of placed. */
+#define GRID_CELL_PULL 199.0
+
+/* The size of column or row number `index` of those which are shown, from `start` to `end` */
+static void grid_track_size(_CRLayoutSolveCtx *ctx, uint32_t start, uint32_t end, double explicitSize, BOOL empty,
+                            int index) {
+    uint32_t vs[2] = { end, start }; double cs[2] = { 1.0, -1.0 };
+    _cr_layout_ctx_add_eq(ctx, vs, cs, 2, 0.0, 1, 1000.0);
+    if (explicitSize > 0.0) {
+        _cr_layout_ctx_add_eq(ctx, vs, cs, 2, -explicitSize, 0, 995.0);
+    } else if (empty) {
+        _cr_layout_ctx_add_eq(ctx, vs, cs, 2, 0.0, 0, 995.0);
+    } else {
+        _cr_layout_ctx_add_eq(ctx, vs, cs, 2, 0.0, 0, 0.3 + 0.0001 * (double)(index < 9 ? index : 9));
+    }
+}
+
 - (void)_emitContainerConstraintsIntoSolver:(void *)rawCtx {
     _CRLayoutSolveCtx *ctx = (_CRLayoutSolveCtx *)rawCtx;
     uint32_t gL = 0, gT = 0, gW = 0, gH = 0;
@@ -335,6 +358,25 @@
     uint32_t *rowT = (uint32_t *)malloc((size_t)visRows * sizeof(uint32_t));
     uint32_t *rowB = (uint32_t *)malloc((size_t)visRows * sizeof(uint32_t));
 
+    /* The columns and rows with a view in them */
+    NSView *empty = [NSGridCell emptyContentView];
+    BOOL *colUsed = (BOOL *)calloc((size_t)_colCount, sizeof(BOOL));
+    BOOL *rowUsed = (BOOL *)calloc((size_t)_rowCount, sizeof(BOOL));
+    for (int r = 0; r < _rowCount; r++) {
+        if (rowMap[r] < 0) continue;
+        NSArray<NSGridCell *> *cells = _rows[(NSUInteger)r]->_cells;
+        for (int c = 0; c < (int)cells.count; c++) {
+            NSGridCell *cell = cells[(NSUInteger)c];
+            NSView *v = cell.contentView;
+            if (cell->_mergedIntoPrevious || !v || v == empty || v.isHidden) continue;
+            for (int k = c; k < c + MAX(cell->_colSpan, 1) && k < _colCount; k++) {
+                if (colMap[k] < 0) continue;
+                colUsed[k] = YES;
+                rowUsed[r] = YES;
+            }
+        }
+    }
+
     /* Column guide variables and spacing */
     double prevTrailPad = 0.0;
     int vc = 0;
@@ -347,15 +389,7 @@
         colL[vc] = _cr_layout_ctx_new_var(ctx);
         colR[vc] = _cr_layout_ctx_new_var(ctx);
 
-        /* colR >= colL */
-        uint32_t vge[2] = { colR[vc], colL[vc] }; double cge[2] = { 1.0, -1.0 };
-        _cr_layout_ctx_add_eq(ctx, vge, cge, 2, 0.0, 1, 1000.0);
-        /* Soft collapse for empty columns */
-        _cr_layout_ctx_add_eq(ctx, vge, cge, 2, 0.0, 0, 10.0);
-
-        if (col && col.width > 0.0) {
-            _cr_layout_ctx_add_eq(ctx, vge, cge, 2, -(double)col.width, 0, 995.0);
-        }
+        grid_track_size(ctx, colL[vc], colR[vc], col ? (double)col.width : 0.0, !colUsed[c], vc);
         if (vc == 0) {
             uint32_t vs[2] = { colL[0], gL }; double cs[2] = { 1.0, -1.0 };
             _cr_layout_ctx_add_eq(ctx, vs, cs, 2, -leadPad, 0, 1000.0);
@@ -383,10 +417,7 @@
         rowT[vr] = _cr_layout_ctx_new_var(ctx);
         rowB[vr] = _cr_layout_ctx_new_var(ctx);
 
-        uint32_t vge[2] = { rowB[vr], rowT[vr] }; double cge[2] = { 1.0, -1.0 };
-        _cr_layout_ctx_add_eq(ctx, vge, cge, 2, 0.0, 1, 1000.0);
-        _cr_layout_ctx_add_eq(ctx, vge, cge, 2, 0.0, 0, 10.0);
-
+        grid_track_size(ctx, rowT[vr], rowB[vr], 0.0, !rowUsed[r], vr);
         if (vr == 0) {
             uint32_t vs[2] = { rowT[0], gT }; double cs[2] = { 1.0, -1.0 };
             _cr_layout_ctx_add_eq(ctx, vs, cs, 2, -topPad, 0, 1000.0);
@@ -398,14 +429,11 @@
         vr++;
     }
     {
-        /* Rows pack from the top and never exceed grid bottom; when the grid is given extra
-           vertical space (e.g. inside a viewport), extra space stays below the last row. */
         uint32_t vs[3] = { rowB[visRows - 1], gT, gH }; double cs[3] = { 1.0, -1.0, -1.0 };
-        _cr_layout_ctx_add_eq(ctx, vs, cs, 3, prevBotPad, -1, 1000.0);
+        _cr_layout_ctx_add_eq(ctx, vs, cs, 3, prevBotPad, 0, 1000.0);
     }
 
     /* Cell placement constraints */
-    NSView *empty = [NSGridCell emptyContentView];
     for (int r = 0; r < _rowCount; r++) {
         int ri = rowMap[r];
         if (ri < 0) continue;
@@ -437,12 +465,14 @@
             if (!vL) continue;
 
             int ciStart = -1, ciEnd = -1;
+            BOOL pullsX = NO; /* (not on a column of a given width) */
             int span = cell->_colSpan > 0 ? cell->_colSpan : 1;
             for (int k = 0; k < span && (int)c + k < _colCount; k++) {
                 int mapped = colMap[(int)c + k];
                 if (mapped >= 0) {
                     if (ciStart < 0) ciStart = mapped;
                     ciEnd = mapped;
+                    if (_cols[(NSUInteger)c + (NSUInteger)k].width <= 0.0) pullsX = YES;
                 }
             }
             if (ciStart < 0) continue;
@@ -482,14 +512,27 @@
                 /* Leading / None */
                 _cr_layout_ctx_add_eq(ctx, vMinX, cMinX, 2, 0.0, 0, 990.0);
             }
+            /* (the edge at which the view is needs no pull) */
+            if (pullsX && (xp == NSGridCellPlacementTrailing || xp == NSGridCellPlacementCenter)) {
+                _cr_layout_ctx_add_eq(ctx, vMinX, cMinX, 2, 0.0, 0, GRID_CELL_PULL);
+            }
+            if (pullsX && xp != NSGridCellPlacementTrailing && xp != NSGridCellPlacementFill) {
+                _cr_layout_ctx_add_eq(ctx, vMaxX, cMaxX, 3, 0.0, 0, GRID_CELL_PULL);
+            }
 
             /* Baseline row alignment takes precedence over the grid's yPlacement, not over the cell's own */
             if (baselines > 1 && cell.yPlacement == NSGridCellPlacementInherited) {
                 uint32_t baseline = _cr_layout_ctx_baseline_var(ctx, v);
                 if (baseline) {
-                    if (!rowBaseline) rowBaseline = _cr_layout_ctx_new_var(ctx);
+                    if (!rowBaseline) {
+                        rowBaseline = _cr_layout_ctx_new_var(ctx);
+                        /* the first view keeps the row's views at its top, as in AppKit */
+                        _cr_layout_ctx_add_eq(ctx, vMinY, cMinY, 2, 0.0, 0, 650.0);
+                    }
                     uint32_t vBaseline[2] = { baseline, rowBaseline }; double cBaseline[2] = { 1.0, -1.0 };
                     _cr_layout_ctx_add_eq(ctx, vBaseline, cBaseline, 2, 0.0, 0, 990.0);
+                    _cr_layout_ctx_add_eq(ctx, vMinY, cMinY, 2, 0.0, 0, GRID_CELL_PULL);
+                    _cr_layout_ctx_add_eq(ctx, vMaxY, cMaxY, 3, 0.0, 0, GRID_CELL_PULL);
                     continue;
                 }
             }
@@ -511,11 +554,19 @@
                 uint32_t vCY[4] = { vT, vH, rT, rB }; double cCY[4] = { 1.0, 0.5, -0.5, -0.5 };
                 _cr_layout_ctx_add_eq(ctx, vCY, cCY, 4, 0.0, 0, 990.0);
             }
+            if (yp != NSGridCellPlacementTop && yp != NSGridCellPlacementFill) {
+                _cr_layout_ctx_add_eq(ctx, vMinY, cMinY, 2, 0.0, 0, GRID_CELL_PULL);
+            }
+            if (yp != NSGridCellPlacementBottom && yp != NSGridCellPlacementFill) {
+                _cr_layout_ctx_add_eq(ctx, vMaxY, cMaxY, 3, 0.0, 0, GRID_CELL_PULL);
+            }
         }
     }
 
     free(colMap);
     free(rowMap);
+    free(colUsed);
+    free(rowUsed);
     free(colL);
     free(colR);
     free(rowT);
