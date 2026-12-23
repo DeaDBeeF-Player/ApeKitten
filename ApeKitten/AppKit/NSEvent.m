@@ -42,12 +42,11 @@ NSEvent *_CRSetCurrentEvent(NSEvent *event) {
     return self;
 }
 /* The pointer on the screen, Y up from the bottom of the primary monitor. Where the toolkit cannot tell where the
-   pointer is (GTK 4 outside of its windows), it is the last position a view saw (in window coordinates), or far off
-   after the pointer left. */
+   pointer is (GTK 4, Wayland), it is the last position a view saw, or far off after the pointer left. */
 + (NSPoint)mouseLocation {
     NSPoint point;
     if (_crb_pointer_on_screen(&point)) return point;
-    return _CRMouseLocation;
+    return _CRLastPointerOnScreen();
 }
 + (NSUInteger)pressedMouseButtons {
     return _CRPressedButtonsMask | _crb_pressed_mouse_buttons();

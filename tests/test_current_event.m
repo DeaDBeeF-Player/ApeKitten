@@ -316,6 +316,48 @@ static void test_context_menu_without_event_opens_at_the_current_event(void) {
     pump(5);
 }
 
+#if CR_GTK == 4
+/* GTK 4 does not tell where the pointer is on the screen: +mouseLocation is where the last event of a view was, on the
+   screen, so the window of the event gets its own point back from it (a view which looks whether the pointer is over a
+   part of it) */
+static void test_mouse_location_is_the_last_event_on_the_screen(void) {
+    CEView *view = [[CEView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    NSWindow *win = make_window(view, NSMakeRect(0, 0, 300, 200));
+    CEView *otherView = [[CEView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    NSWindow *other = make_window(otherView, NSMakeRect(0, 0, 300, 200));
+    [win setFrameOrigin:NSMakePoint(210, 170)];
+    [other setFrameOrigin:NSMakePoint(420, 330)];
+    pump(40);
+    NSPoint origin = [win convertPointToScreen:NSZeroPoint];
+    ASSERT_DOUBLE_EQ(origin.x, 210, 2);
+    ASSERT_DOUBLE_EQ(origin.y, 170, 2);
+
+#define ASSERT_POINTER_AT(window, px, py) do {                                             \
+        NSPoint at = [(window) convertPointFromScreen:[NSEvent mouseLocation]];            \
+        ASSERT_DOUBLE_EQ(at.x, (px), 0.01);                                                \
+        ASSERT_DOUBLE_EQ(at.y, (py), 0.01);                                                \
+    } while (0)
+    _CRViewMouseEntered(view, NSMakePoint(20, 30));
+    ASSERT_POINTER_AT(win, 20, 30);
+    _CRViewMouseMoved(view, NSMakePoint(25, 35));
+    ASSERT_POINTER_AT(win, 25, 35);
+    _CRViewMouseDown(otherView, 1, 1, 0, NSMakePoint(40, 50)); /* (no motion over that window before) */
+    ASSERT_POINTER_AT(other, 40, 50);
+    _CRViewMouseDragged(otherView, 0, NSMakePoint(-15, 60), -55, 10);
+    ASSERT_POINTER_AT(other, -15, 60);
+    _CRViewMouseUp(otherView, 1, 1, 0, NSMakePoint(-15, 60));
+    ASSERT_POINTER_AT(other, -15, 60);
+#undef ASSERT_POINTER_AT
+
+    _CRViewMouseMoved(view, NSMakePoint(25, 35));
+    _CRWindowPointerLeft(win);
+    ASSERT_TRUE(!NSPointInRect([NSEvent mouseLocation], NSMakeRect(-10000, -10000, 20000, 20000)));
+    [other close];
+    [win close];
+    pump(5);
+}
+#endif
+
 #if CR_GTK == 3
 /* --- The pointer (GTK 3: the pointer of the X server can be moved) --- */
 
@@ -396,6 +438,9 @@ void run_current_event_tests(void) {
     RUN_TEST(test_current_event_is_the_event_in_send_event);
     RUN_TEST(test_current_event_through_the_input_of_the_backend);
     RUN_TEST(test_context_menu_without_event_opens_at_the_current_event);
+#if CR_GTK == 4
+    RUN_TEST(test_mouse_location_is_the_last_event_on_the_screen);
+#endif
 #if CR_GTK == 3
     RUN_TEST(test_mouse_location_is_the_pointer_on_the_screen);
     RUN_TEST(test_window_mouse_location_follows_the_pointer);

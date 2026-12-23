@@ -1059,10 +1059,12 @@ static inline gboolean _cr_gtk_pointer_in_toplevel(GtkWidget *toplevel, double *
 }
 
 /* The pointer on the screen (root coordinates, Y down, the top left of the screen is the origin). GTK 4 does not tell a
-   client where the pointer is on the screen (Wayland has no such thing), so there it is FALSE. */
+   client where the pointer is on the screen (Wayland has no such thing, GTK 3 gives the place in the window there), so
+   there it is FALSE. */
 static inline gboolean _cr_gtk_pointer_on_screen(double *x, double *y) {
 #if CR_GTK == 3
     GdkDisplay *display = gdk_display_get_default();
+    if (display && strcmp(G_OBJECT_TYPE_NAME(display), "GdkWaylandDisplay") == 0) return FALSE;
     GdkSeat *seat = display ? gdk_display_get_default_seat(display) : NULL;
     GdkDevice *pointer = seat ? gdk_seat_get_pointer(seat) : NULL;
     if (!pointer) return FALSE;

@@ -144,6 +144,18 @@ void _CRViewOtherPressDragged(NSEventModifierFlags flags, NSPoint point) {
     _CRViewMouseDraggedButton(g_otherPressView, g_otherPressButton, flags, point, dx, dy);
 }
 
+static __weak NSWindow *g_pointerWindow; /* the one _CRMouseLocation is in */
+
+static void _cr_pointer_at(NSWindow *window, NSPoint point) {
+    g_pointerWindow = window;
+    _CRMouseLocation = point;
+}
+
+NSPoint _CRLastPointerOnScreen(void) {
+    NSWindow *window = g_pointerWindow;
+    return window ? [window convertPointToScreen:_CRMouseLocation] : _CRMouseLocation;
+}
+
 /* A button went down on a view (point: window coordinates, Y up). YES if some responder took the press (a mouseDown:
    which does not hand it on to super), NO if it went through the whole chain: GTK 3 lets the native widgets have a
    press nobody took. */
@@ -161,7 +173,7 @@ BOOL _CRViewMouseDown(NSView *view, unsigned btn, int nPress, NSEventModifierFla
     ev.buttonNumber = _cr_button_number(btn);
     ev.modifierFlags = flags;
     ev.locationInWindow = point;
-    _CRMouseLocation = ev.locationInWindow;
+    _cr_pointer_at(ev.window, point);
     if (getenv("APEKITTEN_DEBUG_EVENTS")) {
         fprintf(stderr, "[events] press button %u clicks %d modifiers 0x%lx on %s at %.0f,%.0f%s\n", btn, nPress,
                 (unsigned long)ev.modifierFlags,
@@ -203,7 +215,7 @@ void _CRViewForwardedSecondaryDown(NSView *view, int nPress, NSEventModifierFlag
     ev.buttonNumber = _cr_button_number(CRButtonSecondary);
     ev.modifierFlags = flags;
     ev.locationInWindow = point;
-    _CRMouseLocation = ev.locationInWindow;
+    _cr_pointer_at(ev.window, point);
     NSEvent *prevEvent = _CRSetCurrentEvent(ev);
     [view rightMouseDown:ev];
     _CRSetCurrentEvent(prevEvent);
@@ -228,7 +240,7 @@ void _CRViewMouseUp(NSView *view, unsigned btn, int nPress, NSEventModifierFlags
     ev.buttonNumber = _cr_button_number(btn);
     ev.modifierFlags = flags;
     ev.locationInWindow = point;
-    _CRMouseLocation = ev.locationInWindow;
+    _cr_pointer_at(ev.window, point);
     if (btn == CRButtonSecondary) {
         ev.type = NSEventTypeRightMouseUp;
         if (g_otherPressButton == btn) _CRViewClearOtherPress();
@@ -257,7 +269,7 @@ void _CRViewPrimaryDragEnded(NSView *view, NSPoint point) {
     ev.window = view.window;
     ev.type = NSEventTypeLeftMouseUp;
     ev.locationInWindow = point;
-    _CRMouseLocation = ev.locationInWindow;
+    _cr_pointer_at(ev.window, point);
     _cr_queue_if_tracking(ev);
 }
 
@@ -272,7 +284,7 @@ void _CRViewMouseDraggedButton(NSView *view, unsigned btn, NSEventModifierFlags 
     ev.buttonNumber = _cr_button_number(btn);
     ev.modifierFlags = flags;
     ev.locationInWindow = point;
-    _CRMouseLocation = ev.locationInWindow;
+    _cr_pointer_at(ev.window, point);
     ev.deltaX = dx;
     ev.deltaY = dy;
     if (btn == CRButtonPrimary) {
@@ -311,8 +323,6 @@ static void _cr_tracking_crossed(NSTrackingArea *area, NSWindow *window, BOOL en
     _CRSetCurrentEvent(prevEvent);
 }
 
-static __weak NSWindow *g_pointerWindow; /* the one _CRMouseLocation is in */
-
 BOOL _CRTrackingAreaHasPointer(NSView *view, NSTrackingArea *area) {
     NSWindow *window = g_pointerWindow;
     if (!window || view.window != window) return NO;
@@ -338,8 +348,7 @@ static void _cr_tracking_update(NSView *root, NSPoint point, NSEvent *moved) {
     for (NSView *view in views) {
         if (_CRTrackingRoot(view) == root) [view _crUpdateTrackingAreas]; /* (where the pointer was until now) */
     }
-    g_pointerWindow = root.window;
-    _CRMouseLocation = point;
+    _cr_pointer_at(root.window, point);
     for (NSView *view in views) {
         if (_CRTrackingRoot(view) != root) continue;
         [inside addObjectsFromArray:[view _crTrackingAreasAtWindowPoint:point]];
@@ -369,7 +378,7 @@ void _CRViewMouseMoved(NSView *view, NSPoint point) {
     ev.type = NSEventTypeMouseMoved;
     ev.locationInWindow = point;
     if (_cr_queue_if_tracking(ev)) {
-        _CRMouseLocation = point;
+        _cr_pointer_at(ev.window, point);
         return;
     }
     NSEvent *prevEvent = _CRSetCurrentEvent(ev);

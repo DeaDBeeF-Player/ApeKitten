@@ -23,6 +23,8 @@ extern NSEvent *_CRSetCurrentEvent(NSEvent *event); /* returns the previous one 
 
 /* Last pointer position in window coordinates (updated by the dispatch functions; offscreen when left) */
 extern NSPoint _CRMouseLocation;
+/* The same on the screen: -convertPointFromScreen: of the window it was in gives it back */
+extern NSPoint _CRLastPointerOnScreen(void);
 /* The buttons held, kept from the presses and releases the views get (+[NSEvent pressedMouseButtons]) */
 extern NSUInteger _CRPressedButtonsMask;
 
