@@ -22,7 +22,7 @@ static const NSTimeInterval NSTimeIntervalSince1970 = 978307200.0;
  * Instances are immutable, so `copy` is the object itself. `compare:nil` gives NSOrderedSame and `timeIntervalSinceDate:nil`
  * NaN, as Foundation does.
  */
-@interface NSDate : NSObject
+@interface NSDate : NSObject <NSCopying>
 
 @property (readonly) NSTimeInterval timeIntervalSinceReferenceDate;
 @property (readonly) NSTimeInterval timeIntervalSinceNow;

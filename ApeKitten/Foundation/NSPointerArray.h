@@ -19,7 +19,7 @@ NS_ASSUME_NONNULL_BEGIN
  * removes the NULLs; unlike Apple's, compact does that for the NULLs of weak entries too). Out of range indexes do
  * nothing (Apple raises): pointerAtIndex: gives NULL, the edits are ignored.
  */
-@interface NSPointerArray : NSObject <NSFastEnumeration>
+@interface NSPointerArray : NSObject <NSCopying, NSFastEnumeration>
 
 - (instancetype)initWithOptions:(NSPointerFunctionsOptions)options;
 + (NSPointerArray *)pointerArrayWithOptions:(NSPointerFunctionsOptions)options;
@@ -37,8 +37,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)replacePointerAtIndex:(NSUInteger)index withPointer:(nullable void *)item;
 - (void)compact;
 
-/* An array with the same options and entries (for objects only, as Apple's) */
-- (id)copy;
+/* An array with the same options and entries (for objects only, as Apple's); what copy gives */
+- (id)copyWithZone:(nullable NSZone *)zone;
 
 @end
 

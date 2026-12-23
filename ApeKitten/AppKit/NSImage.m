@@ -252,7 +252,8 @@ static double _cr_default_image_scale(void) {
 
 /* An image of its own with the same picture: drawing into one, its size and its template flag leave the other alone.
    The parsed PDF is shared, a handler too (with bitmaps of its own in the cache). */
-- (id)copy {
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     NSImage *copy = [[[self class] alloc] init];
     copy->_size = _size;
     copy->_template = _template;

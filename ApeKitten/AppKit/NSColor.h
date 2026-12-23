@@ -10,7 +10,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-@interface NSColor : NSObject
+@interface NSColor : NSObject <NSCopying>
 
 @property (readonly) CGFloat redComponent;
 @property (readonly) CGFloat greenComponent;

@@ -12,6 +12,12 @@ UTType *const UTTypeFolder = nil;
 
 @implementation UTType
 
+/* Immutable: its own copy */
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
+    return self;
+}
+
 + (UTType *)typeWithIdentifier:(NSString *)identifier {
     UTType *t = [[UTType alloc] init];
     t->_identifier = identifier ? [identifier copy] : @"";

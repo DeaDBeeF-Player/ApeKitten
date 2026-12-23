@@ -47,7 +47,7 @@ enum {
     NSFileWriteVolumeReadOnlyError = 642,
 };
 
-@interface NSError : NSObject
+@interface NSError : NSObject <NSCopying>
 
 @property (readonly, copy) NSString *domain;
 @property (readonly) NSInteger code;

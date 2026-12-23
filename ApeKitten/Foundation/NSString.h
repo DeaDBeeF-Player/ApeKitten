@@ -43,7 +43,7 @@ typedef NS_OPTIONS(NSUInteger, NSStringCompareOptions) {
  * _CRUtf.h (what is not done: Turkish/Lithuanian case rules, reordering of combining marks, the full collation of
  * the localized orders; the non-localized caseInsensitiveCompare: does not fold characters beyond the BMP, as on macOS).
  */
-@interface NSString : NSObject
+@interface NSString : NSObject <NSCopying, NSMutableCopying>
 
 + (instancetype)string;
 + (instancetype)stringWithCharacters:(const unichar *)characters length:(NSUInteger)length;

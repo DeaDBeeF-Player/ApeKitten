@@ -23,6 +23,19 @@ typedef struct {
                                     count:(NSUInteger)len;
 @end
 
+/* There are no zones: the argument is always ignored */
+typedef struct _NSZone NSZone;
+
+/* What -copy and -mutableCopy of NSObject call: a class whose objects can be copied implements copyWithZone: (and
+   mutableCopyWithZone:, when it has a mutable kind), an immutable one returns the object itself */
+@protocol NSCopying
+- (id)copyWithZone:(nullable NSZone *)zone;
+@end
+
+@protocol NSMutableCopying
+- (id)mutableCopyWithZone:(nullable NSZone *)zone;
+@end
+
 NS_SWIFT_NAME(NSObjectProtocol)
 @protocol NSObject
 - (BOOL)isEqual:(nullable id)object;
@@ -47,14 +60,21 @@ NS_ROOT_CLASS
 + (void)load;
 + (void)initialize;
 + (instancetype)alloc NS_SWIFT_UNAVAILABLE("use object initializers instead");
++ (instancetype)allocWithZone:(nullable NSZone *)zone NS_SWIFT_UNAVAILABLE("use object initializers instead");
 + (instancetype)new NS_SWIFT_UNAVAILABLE("use object initializers instead");
 + (null_unspecified Class)class NS_SWIFT_UNAVAILABLE("use 'self' instead");
 + (BOOL)isSubclassOfClass:(Class)aClass;
 + (BOOL)conformsToProtocol:(Protocol *)aProtocol;
 - (instancetype)init NS_DESIGNATED_INITIALIZER;
 - (void)dealloc NS_SWIFT_UNAVAILABLE("use 'deinit' to define a de-initializer");
+/* The object of copyWithZone: and mutableCopyWithZone:. An object which has none (a view, a layer, a plain NSObject)
+   cannot be copied: Apple's raises NSInvalidArgumentException (an unrecognized selector), this library ends the program
+   with an unrecognized selector message, the same as an exception nobody catches. */
 - (id)copy;
 - (id)mutableCopy;
+/* A class is its own copy, so it can be the key of a dictionary */
++ (id)copyWithZone:(nullable NSZone *)zone NS_SWIFT_UNAVAILABLE("");
++ (id)mutableCopyWithZone:(nullable NSZone *)zone NS_SWIFT_UNAVAILABLE("");
 
 @end
 

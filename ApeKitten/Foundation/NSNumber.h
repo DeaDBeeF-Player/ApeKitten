@@ -14,7 +14,7 @@ NS_ASSUME_NONNULL_BEGIN
 @class NSString;
 /* (NSComparisonResult is in NSObjCRuntime.h) */
 
-@interface NSValue : NSObject
+@interface NSValue : NSObject <NSCopying>
 
 + (NSValue *)valueWithPointer:(nullable const void *)pointer;
 + (NSValue *)valueWithRange:(NSRange)range;

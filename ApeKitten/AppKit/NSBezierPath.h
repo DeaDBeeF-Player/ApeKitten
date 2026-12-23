@@ -17,7 +17,7 @@ typedef NS_ENUM(NSUInteger, NSWindingRule) {
     NSWindingRuleEvenOdd = 1
 } NS_SWIFT_NAME(NSBezierPath.WindingRule);
 
-@interface NSBezierPath : NSObject
+@interface NSBezierPath : NSObject <NSCopying>
 
 @property (nonatomic, assign) CGFloat lineWidth;
 @property (class, nonatomic, assign) CGFloat defaultLineWidth;

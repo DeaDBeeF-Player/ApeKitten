@@ -36,8 +36,11 @@ typedef NS_OPTIONS(NSUInteger, NSDataWritingOptions) {
 /*
  * Out of range (Apple raises NSRangeException): a range is clamped to the data; a range which starts behind the end
  * is empty (getBytes: copies nothing, subdataWithRange: returns empty data, and the edits of NSMutableData ignore it).
+ *
+ * copy gives an immutable copy of the same bytes (the object itself for an NSData which is not mutable), mutableCopy an
+ * NSMutableData with a copy of the bytes.
  */
-@interface NSData : NSObject
+@interface NSData : NSObject <NSCopying, NSMutableCopying>
 
 @property (readonly) const void *bytes;
 @property (readonly) NSUInteger length;
@@ -77,10 +80,6 @@ typedef NS_OPTIONS(NSUInteger, NSDataWritingOptions) {
 /* "{length = 5, bytes = 0x0102030405}"; from 25 bytes on the first 16 and the last 8: "{length = 25, bytes = 0x01080f16
    1d242b32 3940474e 555c636a ... 787f868d 949ba2a9 }" */
 - (NSString *)description;
-/* An immutable copy of the same bytes (the object itself for an NSData which is not mutable) */
-- (id)copy;
-/* An NSMutableData with a copy of the bytes */
-- (id)mutableCopy;
 
 @end
 

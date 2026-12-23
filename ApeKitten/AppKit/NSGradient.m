@@ -51,6 +51,12 @@ static BOOL is_empty(NSRect rect) {
     return self;
 }
 
+/* Immutable: its own copy */
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
+    return self;
+}
+
 - (instancetype)initWithColors:(NSArray<NSColor *> *)colorArray {
     return [self initWithColors:colorArray atLocations:NULL colorSpace:[NSColorSpace sRGBColorSpace]];
 }

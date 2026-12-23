@@ -23,7 +23,7 @@ typedef uint32_t UTF32Char;
  * sets, bitmap representations, and the sets from files. Instances are immutable, so `copy` is the object itself; the
  * sets of the class methods are shared (macOS answers the same object too).
  */
-@interface NSCharacterSet : NSObject
+@interface NSCharacterSet : NSObject <NSCopying, NSMutableCopying>
 
 @property (class, readonly, copy) NSCharacterSet *controlCharacterSet NS_SWIFT_NAME(controlCharacters);
 /* Zs and tab; not the line breaks */
@@ -53,10 +53,6 @@ typedef uint32_t UTF32Char;
 - (BOOL)hasMemberInPlane:(uint8_t)thePlane;
 - (BOOL)isSupersetOfSet:(NSCharacterSet *)theOtherSet;
 @property (readonly, copy) NSCharacterSet *invertedSet;
-/* The set itself when it is not mutable, else an immutable copy */
-- (id)copy;
-/* An NSMutableCharacterSet with the same members */
-- (id)mutableCopy;
 
 @end
 

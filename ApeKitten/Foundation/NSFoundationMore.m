@@ -136,7 +136,10 @@ static NSTimeInterval _cr_now(void) {
 }
 
 /* Immutable: its own copy */
-- (id)copy { return self; }
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
+    return self;
+}
 
 /* The date of a day number (Julian day number, the day which starts at noon UTC of that number; Gregorian from
    2299161 = 1582-10-15, Julian before, as Foundation prints it), after Richards' algorithm */
@@ -265,7 +268,10 @@ static void _cr_civil_from_jdn(int64_t j, int64_t *year, int *month, int *day) {
 }
 
 /* Immutable: its own copy */
-- (id)copy { return self; }
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
+    return self;
+}
 
 /* "<NSIndexPath: 0x600000a8c0c0> {length = 3, path = 1 - 2 - 3}" */
 - (NSString *)description {
@@ -501,7 +507,8 @@ static NSUInteger _cr_enumerate_snapshot(NSArray *(^make)(void), NSFastEnumerati
     return dictionary;
 }
 
-- (id)copy {
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     NSMapTable *table = [[NSMapTable alloc] initWithKeyOptions:_keyOptions valueOptions:_valueOptions capacity:_keys.count];
     for (NSUInteger i = 0; i < _keys.count; i++) {
         id key = (__bridge id)_cr_slot_pointer(_keys[i]);
@@ -514,8 +521,8 @@ static NSUInteger _cr_enumerate_snapshot(NSArray *(^make)(void), NSFastEnumerati
     return table;
 }
 
-- (id)mutableCopy {
-    return [self copy];
+- (id)mutableCopyWithZone:(NSZone *)zone {
+    return [self copyWithZone:zone];
 }
 
 - (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state
@@ -623,14 +630,11 @@ static NSUInteger _cr_enumerate_snapshot(NSArray *(^make)(void), NSFastEnumerati
     _mutations++;
 }
 
-- (id)copy {
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     NSPointerArray *array = [[NSPointerArray alloc] initWithOptions:_options & ~(NSUInteger)NSPointerFunctionsCopyIn];
     for (CRPtrSlot *slot in _slots) [array addPointer:_cr_slot_pointer(slot)];
     return array;
-}
-
-- (id)mutableCopy {
-    return [self copy];
 }
 
 /* Every entry, NULL ones too (as nil) */

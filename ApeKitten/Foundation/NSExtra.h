@@ -36,7 +36,7 @@ typedef NSString *NSRunLoopMode NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(RunLoop.M
 extern NSRunLoopMode const NSDefaultRunLoopMode NS_SWIFT_NAME(default);
 extern NSRunLoopMode const NSRunLoopCommonModes NS_SWIFT_NAME(common);
 
-@interface NSNull : NSObject
+@interface NSNull : NSObject <NSCopying>
 + (NSNull *)null;
 @end
 
@@ -47,7 +47,7 @@ extern NSRunLoopMode const NSRunLoopCommonModes NS_SWIFT_NAME(common);
 - (nullable ObjectType)nextObject;
 @end
 
-@interface NSSet<__covariant ObjectType> : NSObject <NSFastEnumeration>
+@interface NSSet<__covariant ObjectType> : NSObject <NSCopying, NSMutableCopying, NSFastEnumeration>
 @property (readonly) NSUInteger count;
 @property (readonly, copy) NSArray<ObjectType> *allObjects;
 + (instancetype)set;
@@ -102,7 +102,8 @@ extern NSRunLoopMode const NSRunLoopCommonModes NS_SWIFT_NAME(common);
 - (NSUInteger)countForObject:(ObjectType)object;
 @end
 
-@interface NSOrderedSet<__covariant ObjectType> : NSObject <NSFastEnumeration>
+/* copy gives the set itself for an immutable one; the copy of a mutable one is an immutable snapshot */
+@interface NSOrderedSet<__covariant ObjectType> : NSObject <NSCopying, NSMutableCopying, NSFastEnumeration>
 @property (readonly) NSUInteger count;
 @property (readonly, copy) NSArray<ObjectType> *array;
 @property (nullable, nonatomic, readonly) ObjectType firstObject;
@@ -131,9 +132,6 @@ extern NSRunLoopMode const NSRunLoopCommonModes NS_SWIFT_NAME(common);
 - (BOOL)intersectsOrderedSet:(NSOrderedSet<ObjectType> *)other;
 /* "{(\n    a,\n    b\n)}" (the objects as their descriptions, one per line) */
 - (NSString *)description;
-/* The set itself for an immutable one; the copy of a mutable one is an immutable snapshot */
-- (id)copy;
-- (id)mutableCopy;
 @end
 
 /*
@@ -179,7 +177,7 @@ typedef NSUInteger NSHashTableOptions;
    else strong; ObjectPointerPersonality and the other personalities but ObjectPersonality compare by pointer;
    CopyIn puts in a copy. Unlike Apple's, `count` does not count the objects which are already gone. The order is
    the order of insertion. */
-@interface NSHashTable<ObjectType> : NSObject <NSFastEnumeration>
+@interface NSHashTable<ObjectType> : NSObject <NSCopying, NSFastEnumeration>
 @property (readonly) NSUInteger count;
 @property (readonly, copy) NSArray<ObjectType> *allObjects;
 @property (nullable, nonatomic, readonly) ObjectType anyObject;
@@ -200,8 +198,9 @@ typedef NSUInteger NSHashTableOptions;
 - (BOOL)isSubsetOfHashTable:(NSHashTable<ObjectType> *)other;
 - (BOOL)intersectsHashTable:(NSHashTable<ObjectType> *)other;
 - (BOOL)isEqualToHashTable:(NSHashTable<ObjectType> *)other;
-/* A table with the same options and objects */
-- (id)copy;
+/* A table with the same options and objects; what copy and mutableCopy give */
+- (id)copyWithZone:(nullable NSZone *)zone;
+- (id)mutableCopyWithZone:(nullable NSZone *)zone;
 @end
 
 @interface NSCache<KeyType, ObjectType> : NSObject
@@ -216,7 +215,7 @@ typedef NSUInteger NSHashTableOptions;
 @end
 
 NS_SWIFT_NAME(Formatter)
-@interface NSFormatter : NSObject
+@interface NSFormatter : NSObject <NSCopying>
 - (nullable NSString *)stringForObjectValue:(nullable id)obj;
 - (nullable NSString *)editingStringForObjectValue:(id)obj;
 - (BOOL)getObjectValue:(id _Nullable * _Nullable)obj forString:(NSString *)string errorDescription:(NSString * _Nullable * _Nullable)error;
@@ -250,7 +249,7 @@ NS_SWIFT_NAME(NumberFormatter)
 @end
 
 NS_SWIFT_NAME(Scanner)
-@interface NSScanner : NSObject
+@interface NSScanner : NSObject <NSCopying>
 @property (readonly, copy) NSString *string;
 @property (nonatomic, assign) NSUInteger scanLocation;
 @property (readonly, getter=isAtEnd) BOOL atEnd;

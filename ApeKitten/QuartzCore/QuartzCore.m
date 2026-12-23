@@ -243,7 +243,8 @@ CR_LAYER_SETTER(float, Opacity, _opacity)
 }
 
 - (void)setString:(id)string {
-    _string = [string copy];
+    /* (as in AppKit, an object which is no string and cannot be copied is taken too) */
+    _string = [string conformsToProtocol:@protocol(NSCopying)] ? [string copy] : string;
     [self _invalidate];
 }
 

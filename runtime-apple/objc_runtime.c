@@ -688,11 +688,12 @@ static void unimplemented_method_stret(void *result, id self, SEL _cmd) {
 
 static IMP lookup_slow(id self, Class cls, SEL sel) {
     if (_objc_is_block(self)) {
-        static SEL copy_sel;
-        if (!copy_sel) {
+        static SEL copy_sel, copy_with_zone_sel;
+        if (!copy_with_zone_sel) {
             copy_sel = sel_intern("copy", 0);
+            copy_with_zone_sel = sel_intern("copyWithZone:", 0);
         }
-        return sel == copy_sel ? (IMP)(void *)_objc_block_copy_imp : (IMP)(void *)unimplemented_method;
+        return sel == copy_sel || sel == copy_with_zone_sel ? (IMP)(void *)_objc_block_copy_imp : (IMP)(void *)unimplemented_method;
     }
     class_rw_t *rw = rw_of(cls);
     if (!rw) {

@@ -706,7 +706,8 @@ IMP objc_runtime_lookup(id self, SEL sel) {
     if (!self) {
         return NULL;
     }
-    if (is_any_block(self) && sel && sel->name && strcmp(sel->name, "copy") == 0) {
+    if (is_any_block(self) && sel && sel->name &&
+        (strcmp(sel->name, "copy") == 0 || strcmp(sel->name, "copyWithZone:") == 0)) {
         return (IMP)(void *)_cr_block_copy_imp;
     }
     Class cls = get_object_class(self);

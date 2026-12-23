@@ -8,7 +8,7 @@
 
 #import <Foundation/Foundation.h>
 
-@interface UTType : NSObject
+@interface UTType : NSObject <NSCopying>
 @property (readonly, copy) NSString *identifier;
 @property (readonly, copy) NSString *preferredFilenameExtension;
 + (UTType *)typeWithIdentifier:(NSString *)identifier;

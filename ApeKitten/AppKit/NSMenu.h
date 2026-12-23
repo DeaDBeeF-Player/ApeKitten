@@ -22,7 +22,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)menuDidClose:(NSMenu *)menu;
 @end
 
-@interface NSMenuItem : NSObject
+@interface NSMenuItem : NSObject <NSCopying>
 
 @property (nonatomic, copy) NSString *title;
 @property (nullable, nonatomic, copy) NSString *toolTip;
@@ -45,7 +45,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
-@interface NSMenu : NSObject
+@interface NSMenu : NSObject <NSCopying>
 
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, copy) NSString *toolTip;

@@ -34,6 +34,12 @@
     return n;
 }
 
+/* Immutable: its own copy */
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
+    return self;
+}
+
 @end
 
 /* (the ivars are public: a post looks at every entry, and the properties' accessors cost more than the comparison) */
@@ -1441,13 +1447,15 @@ NSString *const NSShadowAttributeName = @"NSShadow";
 }
 
 /* always a new object: the properties are settable here also on the immutable class */
-- (id)copy {
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     NSParagraphStyle *c = [[NSParagraphStyle alloc] init];
     [c _crCopyFrom:self];
     return c;
 }
 
-- (id)mutableCopy {
+- (id)mutableCopyWithZone:(NSZone *)zone {
+    (void)zone;
     NSMutableParagraphStyle *c = [[NSMutableParagraphStyle alloc] init];
     [c _crCopyFrom:self];
     return c;
@@ -1856,11 +1864,13 @@ static NSRange _cr_clamp_range(NSRange range, NSUInteger len) {
 }
 
 /* An immutable one is its own copy; of a mutable one a snapshot */
-- (id)copy {
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     return _mstr ? [[NSAttributedString alloc] initWithAttributedString:self] : self;
 }
 
-- (id)mutableCopy {
+- (id)mutableCopyWithZone:(NSZone *)zone {
+    (void)zone;
     return [[NSMutableAttributedString alloc] initWithAttributedString:self];
 }
 

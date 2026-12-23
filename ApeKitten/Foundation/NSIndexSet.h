@@ -10,7 +10,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-@interface NSIndexSet : NSObject
+@interface NSIndexSet : NSObject <NSCopying, NSMutableCopying>
 
 @property (readonly) NSUInteger count;
 @property (readonly) NSUInteger firstIndex;

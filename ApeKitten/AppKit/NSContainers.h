@@ -66,7 +66,7 @@ extern NSToolbarItemIdentifier const NSToolbarToggleSidebarItemIdentifier NS_SWI
 
 @class NSToolbar;
 
-@interface NSToolbarItem : NSObject
+@interface NSToolbarItem : NSObject <NSCopying>
 @property (readonly, copy) NSToolbarItemIdentifier itemIdentifier;
 @property (nonatomic, copy) NSString *label;
 @property (nonatomic, copy) NSString *paletteLabel;

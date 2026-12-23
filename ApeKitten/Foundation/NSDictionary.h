@@ -14,7 +14,7 @@ NS_ASSUME_NONNULL_BEGIN
 @class NSMutableDictionary;
 @class NSEnumerator<ObjectType>;
 
-@interface NSDictionary<__covariant KeyType, __covariant ObjectType> : NSObject <NSFastEnumeration>
+@interface NSDictionary<__covariant KeyType, __covariant ObjectType> : NSObject <NSCopying, NSMutableCopying, NSFastEnumeration>
 
 @property (readonly) NSUInteger count;
 @property (readonly, copy) NSArray<KeyType> *allKeys;
@@ -40,7 +40,6 @@ NS_ASSUME_NONNULL_BEGIN
 /* The keys and the values as they are at the call (the enumerators do not change when the dictionary does) */
 - (NSEnumerator<KeyType> *)keyEnumerator;
 - (NSEnumerator<ObjectType> *)objectEnumerator;
-- (NSMutableDictionary *)mutableCopy;
 
 @end
 

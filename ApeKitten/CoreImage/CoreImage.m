@@ -8,6 +8,10 @@
 NSString *const kCIInputRadiusKey = @"inputRadius";
 
 @implementation CIImage
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
+    return self;
+}
 @end
 
 @interface _CRCIGaussianBlurFilter : CIFilter <CIGaussianBlur>
@@ -16,8 +20,8 @@ NSString *const kCIInputRadiusKey = @"inputRadius";
 
 @implementation _CRCIGaussianBlurFilter
 
-- (id)copy {
-    _CRCIGaussianBlurFilter *copy = [super copy];
+- (id)copyWithZone:(NSZone *)zone {
+    _CRCIGaussianBlurFilter *copy = [super copyWithZone:zone];
     copy.radius = _radius;
     return copy;
 }
@@ -38,7 +42,8 @@ NSString *const kCIInputRadiusKey = @"inputRadius";
     return f;
 }
 
-- (id)copy {
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     CIFilter *copy = [[[self class] alloc] init];
     copy.name = _name;
     copy.inputImage = _inputImage;

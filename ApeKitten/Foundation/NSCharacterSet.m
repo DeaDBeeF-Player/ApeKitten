@@ -320,12 +320,14 @@ static const uint32_t cr_set_newline[] = { 0xA, 0xD, 0x85, 0x85, 0x2028, 0x2029 
 }
 
 /* A set which cannot change is its own copy, of a mutable set the copy is an immutable snapshot */
-- (id)copy {
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     if (![self isKindOfClass:[NSMutableCharacterSet class]]) return self;
     return [[NSCharacterSet alloc] initCRWithRanges:&_set];
 }
 
-- (id)mutableCopy {
+- (id)mutableCopyWithZone:(NSZone *)zone {
+    (void)zone;
     return [[NSMutableCharacterSet alloc] initCRWithRanges:&_set];
 }
 

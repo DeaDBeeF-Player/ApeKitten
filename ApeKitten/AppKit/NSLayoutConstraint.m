@@ -108,6 +108,12 @@ void _CRViewRemoveConstraintsToView(NSView *container, NSView *view) {
 
 @implementation NSLayoutAnchor
 
+/* Immutable: its own copy */
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
+    return self;
+}
+
 - (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutAnchor *)anchor {
     return [self constraintEqualToAnchor:anchor constant:0.0];
 }

@@ -10,10 +10,10 @@
 
 extern NSString *const kCIInputRadiusKey;
 
-@interface CIImage : NSObject
+@interface CIImage : NSObject <NSCopying>
 @end
 
-@interface CIFilter : NSObject
+@interface CIFilter : NSObject <NSCopying>
 @property (nonatomic, copy) NSString *name;
 @property (nonatomic, strong) CIImage *inputImage;
 @property (readonly, strong) CIImage *outputImage;

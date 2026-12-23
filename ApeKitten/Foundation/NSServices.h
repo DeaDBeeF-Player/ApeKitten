@@ -188,7 +188,7 @@ typedef NS_OPTIONS(NSUInteger, NSAttributedStringEnumerationOptions) {
 /* Properties are readwrite on NSParagraphStyle too (Apple: readonly there): code written for AppKit only sets them
    on an NSMutableParagraphStyle, so the superset compiles the same. copy gives an immutable copy, mutableCopy a
    mutable one; isEqual: compares every property. */
-@interface NSParagraphStyle : NSObject
+@interface NSParagraphStyle : NSObject <NSCopying, NSMutableCopying>
 @property (nonatomic, assign) NSTextAlignment alignment;
 @property (nonatomic, assign) NSUInteger lineBreakMode;
 @property (nonatomic, assign) CGFloat lineSpacing;
@@ -219,7 +219,7 @@ typedef NS_OPTIONS(NSUInteger, NSAttributedStringEnumerationOptions) {
  * starts behind the end is ignored; attributesAtIndex: at or after the end returns an empty dictionary and the
  * effective range {NSNotFound, 0} (for the empty string at 0: {0, 0}); the other query methods do the same.
  */
-@interface NSAttributedString : NSObject
+@interface NSAttributedString : NSObject <NSCopying, NSMutableCopying>
 @property (readonly, copy) NSString *string;
 /* Not Apple's: the attributes of the first character, or those given to a string which is empty */
 @property (readonly, copy) NSDictionary *attributes;

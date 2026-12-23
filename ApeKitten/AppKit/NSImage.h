@@ -13,7 +13,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @class NSGraphicsContext;
 
-@interface NSImage : NSObject
+@interface NSImage : NSObject <NSCopying>
 
 @property (nonatomic, assign) NSSize size;
 @property (nonatomic, assign, getter=isTemplate) BOOL template;

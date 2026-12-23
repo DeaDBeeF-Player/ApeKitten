@@ -33,6 +33,12 @@ NSString *_CRSystemFontFamily(void) {
     CRFontTraits _traits;
 }
 
+/* Immutable: its own copy */
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
+    return self;
+}
+
 + (NSFontDescriptor *)descriptorWithFamily:(NSString *)family size:(CGFloat)size traits:(CRFontTraits)traits {
     NSFontDescriptor *d = [[NSFontDescriptor alloc] init];
     d->_family = [family copy];
@@ -115,6 +121,12 @@ static CRFontTraits _cr_traits_for_weight(CGFloat weight) {
     NSString *_fontName;
     BOOL _isSystemFont;
     CRFontTraits _traits;
+}
+
+/* Immutable: its own copy */
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
+    return self;
 }
 
 CRFontTraits _CRFontTraits(NSFont *font) {

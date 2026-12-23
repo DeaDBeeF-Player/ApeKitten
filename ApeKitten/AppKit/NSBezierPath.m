@@ -56,7 +56,8 @@ static NSWindingRule g_defaultWindingRule = NSWindingRuleNonZero;
 }
 
 /* A path of its own: more points and another line width of one leave the other alone */
-- (id)copy {
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     NSBezierPath *copy = [[[self class] alloc] init];
     copy->_lineWidth = _lineWidth;
     copy->_windingRule = _windingRule;

@@ -43,7 +43,8 @@ id<MTLDevice> MTLCreateSystemDefaultDevice(void) {
     return desc;
 }
 
-- (id)copy {
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     MTLTextureDescriptor *copy = [[[self class] alloc] init];
     copy->_textureType = _textureType;
     copy->_pixelFormat = _pixelFormat;
@@ -78,7 +79,8 @@ id<MTLDevice> MTLCreateSystemDefaultDevice(void) {
     return self;
 }
 
-- (id)copy {
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     MTLRenderPipelineColorAttachmentDescriptor *copy = [[[self class] alloc] init];
     copy->_pixelFormat = _pixelFormat;
     copy->_blendingEnabled = _blendingEnabled;
@@ -151,7 +153,8 @@ id<MTLDevice> MTLCreateSystemDefaultDevice(void) {
 }
 
 /* With attachments of its own */
-- (id)copy {
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     MTLRenderPipelineDescriptor *copy = [[[self class] alloc] init];
     copy->_label = [_label copy];
     copy->_vertexFunction = _vertexFunction;
@@ -186,7 +189,8 @@ id<MTLDevice> MTLCreateSystemDefaultDevice(void) {
     return self;
 }
 
-- (id)copy {
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     MTLRenderPassAttachmentDescriptor *copy = [[[self class] alloc] init];
     copy->_texture = _texture;
     copy->_loadAction = _loadAction;
@@ -206,8 +210,8 @@ id<MTLDevice> MTLCreateSystemDefaultDevice(void) {
     return self;
 }
 
-- (id)copy {
-    MTLRenderPassColorAttachmentDescriptor *copy = [super copy];
+- (id)copyWithZone:(NSZone *)zone {
+    MTLRenderPassColorAttachmentDescriptor *copy = [super copyWithZone:zone];
     copy->_clearColor = _clearColor;
     return copy;
 }
@@ -273,7 +277,8 @@ id<MTLDevice> MTLCreateSystemDefaultDevice(void) {
 }
 
 /* With attachments of its own (of the same textures) */
-- (id)copy {
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     MTLRenderPassDescriptor *copy = [[[self class] alloc] init];
     for (NSUInteger i = 0; i < CR_MTL_MAX_COLOR_ATTACHMENTS; i++) {
         copy->_colorAttachments[i] = [_colorAttachments[i] copy];

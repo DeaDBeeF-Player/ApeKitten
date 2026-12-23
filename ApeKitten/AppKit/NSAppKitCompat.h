@@ -724,7 +724,7 @@ typedef NS_OPTIONS(NSUInteger, NSGradientDrawingOptions) {
     NSGradientDrawsAfterEndingLocation = 1 << 1
 };
 
-@interface NSGradient : NSObject
+@interface NSGradient : NSObject <NSCopying>
 - (nullable instancetype)initWithStartingColor:(NSColor *)startingColor endingColor:(NSColor *)endingColor;
 /* evenly spaced from 0 to 1 */
 - (nullable instancetype)initWithColors:(NSArray<NSColor *> *)colorArray;
@@ -766,7 +766,7 @@ typedef struct {
 
 @class NSBezierPath;
 
-@interface NSAffineTransform : NSObject
+@interface NSAffineTransform : NSObject <NSCopying>
 + (NSAffineTransform *)transform;
 - (instancetype)init NS_DESIGNATED_INITIALIZER;
 - (instancetype)initWithTransform:(NSAffineTransform *)transform NS_DESIGNATED_INITIALIZER;
@@ -795,7 +795,7 @@ typedef struct {
 - (void)set;
 @end
 
-@interface NSBitmapImageRep : NSObject
+@interface NSBitmapImageRep : NSObject <NSCopying>
 @property (readonly) NSInteger pixelsWide;
 @property (readonly) NSInteger pixelsHigh;
 @property (nullable, readonly) unsigned char *bitmapData;
@@ -819,7 +819,7 @@ typedef struct {
 @property (nonatomic, assign) NSVisualEffectState state;
 @end
 
-@interface NSTrackingArea : NSObject
+@interface NSTrackingArea : NSObject <NSCopying>
 @property (readonly) NSRect rect;
 @property (readonly) NSTrackingAreaOptions options;
 @property (readonly, weak) id owner;

@@ -41,7 +41,8 @@
 }
 
 /* A cell of no control, with what this one says now (the settings of its control, if it has one), as in AppKit */
-- (id)copy {
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     NSCell *copy = [[[self class] alloc] init];
     copy->_backgroundStyle = _backgroundStyle;
     copy->_scrollable = _scrollable;
@@ -220,8 +221,8 @@
 
 @synthesize tag = _tag;
 
-- (id)copy {
-    NSActionCell *copy = [super copy];
+- (id)copyWithZone:(NSZone *)zone {
+    NSActionCell *copy = [super copyWithZone:zone];
     copy->_target = self.target;
     copy->_action = self.action;
     copy->_tag = _tag;
@@ -274,8 +275,8 @@
     return self;
 }
 
-- (id)copy {
-    NSTextFieldCell *copy = [super copy];
+- (id)copyWithZone:(NSZone *)zone {
+    NSTextFieldCell *copy = [super copyWithZone:zone];
     copy->_backgroundColor = self.backgroundColor;
     copy->_drawsBackground = self.drawsBackground;
     if (_textColorSet || [self _field]) copy.textColor = self.textColor;
@@ -358,8 +359,8 @@
 
 @implementation NSSearchFieldCell
 
-- (id)copy {
-    NSSearchFieldCell *copy = [super copy];
+- (id)copyWithZone:(NSZone *)zone {
+    NSSearchFieldCell *copy = [super copyWithZone:zone];
     copy->_cancelButtonCell = [_cancelButtonCell copy];
     return copy;
 }

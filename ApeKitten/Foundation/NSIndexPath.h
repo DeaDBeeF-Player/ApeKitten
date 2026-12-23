@@ -14,7 +14,7 @@ NS_ASSUME_NONNULL_BEGIN
  * A path of indexes, for example of an item in a tree: {1, 2, 3}. Immutable, so `copy` is the object itself. Two paths
  * are equal when they have the same indexes. Not Apple's: equal paths are not the same object.
  */
-@interface NSIndexPath : NSObject
+@interface NSIndexPath : NSObject <NSCopying>
 
 @property (readonly) NSUInteger length;
 

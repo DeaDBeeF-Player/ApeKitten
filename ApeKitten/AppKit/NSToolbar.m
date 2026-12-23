@@ -52,7 +52,8 @@ NSToolbarItemIdentifier const NSToolbarToggleSidebarItemIdentifier = @"NSToolbar
 
 /* As in AppKit: an item of no toolbar, enabled. AppKit gives it a copy of the view, made by archiving; views have no
    archives here, and one view cannot be in two items: the copy of an item with a view has none. */
-- (id)copy {
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     NSToolbarItem *copy = [[[self class] alloc] initWithItemIdentifier:_itemIdentifier];
     copy->_label = _label;
     copy->_paletteLabel = _paletteLabel;

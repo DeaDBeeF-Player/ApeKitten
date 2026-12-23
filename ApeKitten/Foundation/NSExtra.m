@@ -36,6 +36,11 @@ NSRunLoopMode const NSRunLoopCommonModes = @"NSRunLoopCommonModes";
     return shared;
 }
 
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
+    return self;
+}
+
 /* (Apple's) */
 - (NSString *)description {
     return @"<null>";
@@ -198,12 +203,14 @@ static NSArray *_cr_objects_of_list(id first, va_list args) {
 - (NSUInteger)hash { return _storage.count; }
 
 /* An immutable set is its own copy, of a mutable one the copy is an immutable snapshot */
-- (id)copy {
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     if (![self isKindOfClass:[NSMutableSet class]]) return self;
     return [NSSet setWithArray:_storage];
 }
 
-- (id)mutableCopy {
+- (id)mutableCopyWithZone:(NSZone *)zone {
+    (void)zone;
     return [NSMutableSet setWithArray:_storage];
 }
 
@@ -330,15 +337,16 @@ static NSArray *_cr_objects_of_list(id first, va_list args) {
 }
 
 /* A counted set is mutable: copy and mutableCopy are both an NSCountedSet with the same counts */
-- (id)copy {
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     NSCountedSet *set = [[NSCountedSet alloc] init];
     set->_storage = [_storage mutableCopy];
     set->_counts = [_counts mutableCopy];
     return set;
 }
 
-- (id)mutableCopy {
-    return [self copy];
+- (id)mutableCopyWithZone:(NSZone *)zone {
+    return [self copyWithZone:zone];
 }
 
 @end
@@ -472,12 +480,14 @@ static NSArray *_cr_objects_of_list(id first, va_list args) {
 - (NSUInteger)hash { return _storage.count; }
 
 /* An immutable set is its own copy, of a mutable one the copy is an immutable snapshot */
-- (id)copy {
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     if (![self isKindOfClass:[NSMutableOrderedSet class]]) return self;
     return [[NSOrderedSet alloc] initWithArray:_storage];
 }
 
-- (id)mutableCopy {
+- (id)mutableCopyWithZone:(NSZone *)zone {
+    (void)zone;
     return [[NSMutableOrderedSet alloc] initWithArray:_storage];
 }
 
@@ -814,10 +824,15 @@ static NSArray *_cr_objects_of_list(id first, va_list args) {
     return [self isSubsetOfHashTable:other] && [other isSubsetOfHashTable:self];
 }
 
-- (id)copy {
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     NSHashTable *table = [[NSHashTable alloc] initWithOptions:_options & ~(NSUInteger)NSPointerFunctionsCopyIn capacity:0];
     for (id object in self.allObjects) [table addObject:object];
     return table;
+}
+
+- (id)mutableCopyWithZone:(NSZone *)zone {
+    return [self copyWithZone:zone];
 }
 
 - (void)removeObject:(id)object {
@@ -918,6 +933,12 @@ static NSArray *_cr_objects_of_list(id first, va_list args) {
 
 @implementation NSFormatter
 
+/* A formatter of its own (a subclass copies its settings) */
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
+    return [[[self class] alloc] init];
+}
+
 - (NSString *)stringForObjectValue:(id)obj {
     return obj ? [obj description] : @"";
 }
@@ -945,8 +966,8 @@ static NSArray *_cr_objects_of_list(id first, va_list args) {
     return self;
 }
 
-- (id)copy {
-    NSNumberFormatter *copy = [[[self class] alloc] init];
+- (id)copyWithZone:(NSZone *)zone {
+    NSNumberFormatter *copy = [super copyWithZone:zone];
     copy->_numberStyle = _numberStyle;
     copy->_formatterBehavior = _formatterBehavior;
     copy->_allowsFloats = _allowsFloats;
@@ -1060,7 +1081,8 @@ static NSArray *_cr_objects_of_list(id first, va_list args) {
 }
 
 /* A scanner of the same string which goes on from the same place on its own */
-- (id)copy {
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     NSScanner *copy = [[[self class] alloc] initWithString:_string];
     copy.scanLocation = _u16Loc;
     return copy;

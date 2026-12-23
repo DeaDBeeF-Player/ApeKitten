@@ -27,7 +27,7 @@ typedef NSUInteger NSMapTableOptions;
  * are fine as long as nothing is added or removed). Unlike Apple's, `count` does not count the entries whose object is
  * already gone. The order of the enumerators is the order of insertion (Apple's is by hash).
  */
-@interface NSMapTable<KeyType, ObjectType> : NSObject <NSFastEnumeration>
+@interface NSMapTable<KeyType, ObjectType> : NSObject <NSCopying, NSFastEnumeration>
 
 - (instancetype)initWithKeyOptions:(NSPointerFunctionsOptions)keyOptions valueOptions:(NSPointerFunctionsOptions)valueOptions capacity:(NSUInteger)initialCapacity;
 + (NSMapTable<KeyType, ObjectType> *)mapTableWithKeyOptions:(NSPointerFunctionsOptions)keyOptions valueOptions:(NSPointerFunctionsOptions)valueOptions;
@@ -49,9 +49,9 @@ typedef NSUInteger NSMapTableOptions;
 /* A dictionary with the entries (the keys are copied, so they must be NSCopying) */
 - (NSDictionary<KeyType, ObjectType> *)dictionaryRepresentation;
 
-/* A map table with the same options and entries; for copy and mutableCopy alike */
-- (id)copy;
-- (id)mutableCopy;
+/* A map table with the same options and entries; what copy and mutableCopy give */
+- (id)copyWithZone:(nullable NSZone *)zone;
+- (id)mutableCopyWithZone:(nullable NSZone *)zone;
 
 @end
 

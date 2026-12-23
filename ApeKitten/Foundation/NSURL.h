@@ -18,7 +18,7 @@ NS_ASSUME_NONNULL_BEGIN
    of folders ("mailto:a@b") or one which is not UTF-8 when decoded; `host`, `user` and `password` are decoded, an IPv6
    host without its brackets, nil when empty; `port` is nil when the address has none (a port which is not digits makes
    URLWithString: nil); `query` and `fragment` are as written, not decoded. */
-@interface NSURL : NSObject
+@interface NSURL : NSObject <NSCopying>
 
 @property (nullable, readonly, copy) NSString *absoluteString;
 @property (nullable, readonly, copy) NSString *scheme;

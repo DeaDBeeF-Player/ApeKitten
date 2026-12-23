@@ -21,7 +21,7 @@ NS_ASSUME_NONNULL_BEGIN
  * same. Immutable: a copy is the same object. One made with a selector can be archived; an archive with one made with a
  * comparator fails.
  */
-@interface NSSortDescriptor : NSObject <NSSecureCoding>
+@interface NSSortDescriptor : NSObject <NSCopying, NSSecureCoding>
 
 + (instancetype)sortDescriptorWithKey:(nullable NSString *)key ascending:(BOOL)ascending;
 + (instancetype)sortDescriptorWithKey:(nullable NSString *)key ascending:(BOOL)ascending selector:(nullable SEL)selector;

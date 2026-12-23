@@ -12,7 +12,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-@interface NSNotification : NSObject
+@interface NSNotification : NSObject <NSCopying>
 
 @property (readonly, copy) NSString *name;
 @property (nullable, readonly, strong) id object;

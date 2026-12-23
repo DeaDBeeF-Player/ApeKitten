@@ -279,7 +279,7 @@ typedef void (^MTLCommandBufferHandler)(id<MTLCommandBuffer> commandBuffer);
                                                              error:(NSError **)error;
 @end
 
-@interface MTLTextureDescriptor : NSObject
+@interface MTLTextureDescriptor : NSObject <NSCopying>
 @property (nonatomic, assign) MTLTextureType textureType;
 @property (nonatomic, assign) MTLPixelFormat pixelFormat;
 @property (nonatomic, assign) NSUInteger width;
@@ -295,7 +295,7 @@ typedef void (^MTLCommandBufferHandler)(id<MTLCommandBuffer> commandBuffer);
                                                    mipmapped:(BOOL)mipmapped;
 @end
 
-@interface MTLRenderPipelineColorAttachmentDescriptor : NSObject
+@interface MTLRenderPipelineColorAttachmentDescriptor : NSObject <NSCopying>
 @property (nonatomic, assign) MTLPixelFormat pixelFormat;
 @property (nonatomic, assign, getter=isBlendingEnabled) BOOL blendingEnabled;
 @property (nonatomic, assign) MTLBlendFactor sourceRGBBlendFactor;
@@ -312,7 +312,7 @@ typedef void (^MTLCommandBufferHandler)(id<MTLCommandBuffer> commandBuffer);
 - (void)setObject:(MTLRenderPipelineColorAttachmentDescriptor *)attachment atIndexedSubscript:(NSUInteger)attachmentIndex;
 @end
 
-@interface MTLRenderPipelineDescriptor : NSObject
+@interface MTLRenderPipelineDescriptor : NSObject <NSCopying>
 @property (nonatomic, copy) NSString *label;
 @property (nonatomic, strong) id<MTLFunction> vertexFunction;
 @property (nonatomic, strong) id<MTLFunction> fragmentFunction;
@@ -321,7 +321,7 @@ typedef void (^MTLCommandBufferHandler)(id<MTLCommandBuffer> commandBuffer);
 - (void)reset;
 @end
 
-@interface MTLRenderPassAttachmentDescriptor : NSObject
+@interface MTLRenderPassAttachmentDescriptor : NSObject <NSCopying>
 @property (nonatomic, strong) id<MTLTexture> texture;
 @property (nonatomic, assign) MTLLoadAction loadAction;
 @property (nonatomic, assign) MTLStoreAction storeAction;
@@ -336,7 +336,7 @@ typedef void (^MTLCommandBufferHandler)(id<MTLCommandBuffer> commandBuffer);
 - (void)setObject:(MTLRenderPassColorAttachmentDescriptor *)attachment atIndexedSubscript:(NSUInteger)attachmentIndex;
 @end
 
-@interface MTLRenderPassDescriptor : NSObject
+@interface MTLRenderPassDescriptor : NSObject <NSCopying>
 @property (nonatomic, readonly) MTLRenderPassColorAttachmentDescriptorArray *colorAttachments;
 + (MTLRenderPassDescriptor *)renderPassDescriptor;
 @end

@@ -28,7 +28,7 @@ typedef NS_ENUM(NSInteger, NSBackgroundStyle) {
  * data cell of a table column) keeps them itself. What no control has (wraps, scrollable, backgroundStyle,
  * truncatesLastVisibleLine, sendsActionOnEndEditing) the cell keeps. See docs/STUBS.md.
  */
-@interface NSCell : NSObject
+@interface NSCell : NSObject <NSCopying>
 /* The control which has the cell, nil: none */
 @property (nullable, nonatomic, weak) NSView *controlView;
 @property (nonatomic, assign) NSBackgroundStyle backgroundStyle;

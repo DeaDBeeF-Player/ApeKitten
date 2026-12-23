@@ -36,6 +36,11 @@ NSEvent *_CRSetCurrentEvent(NSEvent *event) {
 }
 
 @implementation NSEvent
+/* Immutable: its own copy */
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
+    return self;
+}
 /* The pointer on the screen, Y up from the bottom of the primary monitor. Where the toolkit cannot tell where the
    pointer is (GTK 4 outside of its windows), it is the last position a view saw (in window coordinates), or far off
    after the pointer left. */

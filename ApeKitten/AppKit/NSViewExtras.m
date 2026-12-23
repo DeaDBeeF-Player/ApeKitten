@@ -36,6 +36,12 @@ NSString *const NSViewBoundsDidChangeNotification = @"NSViewBoundsDidChangeNotif
     return self;
 }
 
+/* As in AppKit: another area of no view */
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
+    return [[[self class] alloc] initWithRect:_rect options:_options owner:_owner userInfo:_userInfo];
+}
+
 @end
 
 @implementation NSAnimationContext

@@ -49,7 +49,7 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 + (void)deactivateConstraints:(NSArray<NSLayoutConstraint *> *)constraints;
 @end
 
-@interface NSLayoutAnchor : NSObject
+@interface NSLayoutAnchor : NSObject <NSCopying>
 - (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutAnchor *)anchor NS_SWIFT_NAME(constraint(equalTo:));
 - (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutAnchor *)anchor constant:(CGFloat)c NS_SWIFT_NAME(constraint(equalTo:constant:));
 - (NSLayoutConstraint *)constraintGreaterThanOrEqualToAnchor:(NSLayoutAnchor *)anchor NS_SWIFT_NAME(constraint(greaterThanOrEqualTo:));

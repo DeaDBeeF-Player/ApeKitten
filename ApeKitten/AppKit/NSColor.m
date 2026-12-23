@@ -257,6 +257,12 @@ static NSColor *_cr_named(BOOL dark, int lr, int lg, int lb, int dr, int dg, int
     return _kind == _CRColorSRGB ? self : [self _crWithKind:_CRColorSRGB];
 }
 
+/* Its own copy: a program cannot change it, and the copy of a semantic colour follows the theme as well */
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
+    return self;
+}
+
 /* As in AppKit, which keeps the components as floats: equal when they are the same floats, in a colour of the same
    kind (a grey is not equal to the same grey in RGB); a semantic colour is equal to itself only. Not as in AppKit: the
    semantic colours which are one object here (labelColor, textColor and controlTextColor, for example) are equal. */

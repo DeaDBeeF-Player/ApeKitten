@@ -46,7 +46,7 @@ typedef NS_ENUM(NSUInteger, NSURLRequestAttribution) {
 
 /* A copy of a request is immutable, a mutableCopy is an NSMutableURLRequest. As on macOS, -isEqual: does not look at the
    body and the timeout. */
-@interface NSURLRequest : NSObject
+@interface NSURLRequest : NSObject <NSCopying, NSMutableCopying>
 
 + (instancetype)requestWithURL:(NSURL *)URL;
 + (instancetype)requestWithURL:(NSURL *)URL

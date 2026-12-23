@@ -312,7 +312,8 @@ static NSRange _cr_data_clamp(NSRange range, NSUInteger length) {
     return [[NSString alloc] initWithBytes:text.bytes length:text.length encoding:NSUTF8StringEncoding];
 }
 
-- (id)mutableCopy {
+- (id)mutableCopyWithZone:(NSZone *)zone {
+    (void)zone;
     return [[NSMutableData alloc] initWithBytes:_bytes length:_length];
 }
 
@@ -342,7 +343,8 @@ static NSRange _cr_data_clamp(NSRange range, NSUInteger length) {
 }
 
 /* Data which cannot change is its own copy; the copy of mutable data is an immutable snapshot */
-- (id)copy {
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     if (![self isKindOfClass:[NSMutableData class]]) return self;
     return [[NSData alloc] initWithBytes:_bytes length:_length];
 }
@@ -488,6 +490,12 @@ NSErrorUserInfoKey const NSStringEncodingErrorKey = @"NSStringEncoding";
         _code = code;
         _userInfo = [dict isKindOfClass:[NSDictionary class]] ? [dict copy] : @{};
     }
+    return self;
+}
+
+/* Immutable: its own copy */
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     return self;
 }
 
@@ -740,6 +748,12 @@ static NSString *_cr_file_url_path(NSString *host, NSString *path) {
 }
 
 @implementation NSURL
+
+/* Immutable: its own copy */
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
+    return self;
+}
 
 + (instancetype)URLWithString:(NSString *)URLString {
     return [[self alloc] initWithString:URLString];
@@ -1091,12 +1105,14 @@ static NSString *_cr_field_name(NSDictionary *fields, NSString *name) {
     return r;
 }
 
-- (id)copy {
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     if (![self isKindOfClass:[NSMutableURLRequest class]]) return self;
     return [self _copyAsClass:[NSURLRequest class]];
 }
 
-- (id)mutableCopy {
+- (id)mutableCopyWithZone:(NSZone *)zone {
+    (void)zone;
     return [self _copyAsClass:[NSMutableURLRequest class]];
 }
 
@@ -1185,6 +1201,12 @@ static NSString *_cr_field_name(NSDictionary *fields, NSString *name) {
     if (self) {
         _URL = url;
     }
+    return self;
+}
+
+/* Immutable: its own copy, that of a program's subclass or of HTTP too */
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     return self;
 }
 
@@ -1528,6 +1550,12 @@ static void _cr_start_thread(void *(*function)(void *), NSURLSessionDataTask *ta
     return self;
 }
 
+/* As on macOS, the copy of a task is the task */
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
+    return self;
+}
+
 - (void)_completeWithData:(NSData *)data response:(NSURLResponse *)response error:(NSError *)error {
     if (atomic_exchange(&_completed, 1)) return;
     _CRSessionCompletion completion = _completion;
@@ -1556,6 +1584,12 @@ static void _cr_start_thread(void *(*function)(void *), NSURLSessionDataTask *ta
         shared = [[NSURLSession alloc] init];
     });
     return shared;
+}
+
+/* As on macOS, the copy of a session is the session */
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
+    return self;
 }
 
 - (NSURLSessionDataTask *)dataTaskWithURL:(NSURL *)url

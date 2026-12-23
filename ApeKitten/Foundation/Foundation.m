@@ -73,6 +73,11 @@ static char *_cr_path_tidy(const char *s, size_t *length) {
     return class_createInstance(self, 0);
 }
 
++ (instancetype)allocWithZone:(NSZone *)zone {
+    (void)zone;
+    return [self alloc];
+}
+
 + (instancetype)new {
     return [[self alloc] init];
 }
@@ -145,12 +150,23 @@ static char *_cr_path_tidy(const char *s, size_t *length) {
     return class_conformsToProtocol(object_getClass(self), aProtocol);
 }
 
+/* (an object without the method ends the program in the runtime, see NSObject.h) */
 - (id)copy {
-    return self;
+    return [(id<NSCopying>)self copyWithZone:nil];
 }
 
 - (id)mutableCopy {
-    return [self copy];
+    return [(id<NSMutableCopying>)self mutableCopyWithZone:nil];
+}
+
++ (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
+    return self;
+}
+
++ (id)mutableCopyWithZone:(NSZone *)zone {
+    (void)zone;
+    return self;
 }
 
 - (BOOL)respondsToSelector:(SEL)aSelector {
@@ -822,7 +838,14 @@ static NSString *_cr_new_string(const char *bytes, size_t n) {
     return [self stringWithUTF8String:string ? [string UTF8String] : ""];
 }
 
-- (id)mutableCopy {
+/* Immutable: its own copy (NSMutableString has another) */
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
+    return self;
+}
+
+- (id)mutableCopyWithZone:(NSZone *)zone {
+    (void)zone;
     return [NSMutableString stringWithUTF8String:[self UTF8String]];
 }
 
@@ -1657,7 +1680,8 @@ static NSString *_cr_case_mapped(NSString *self, int mode) {
     [self appendString:keep];
 }
 
-- (id)copy {
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     return [NSString stringWithUTF8String:[self UTF8String]];
 }
 
@@ -1745,10 +1769,6 @@ static void _cr_const_fill(_CRConstInfo *c, _CRStrData *d, BOOL need) {
     return (NSUInteger)_cr_const_info((__bridge const void *)self, _data, 0, NO)->u16;
 }
 
-- (id)copy {
-    return self;
-}
-
 @end
 #else
 /* Matches Clang -fobjc-runtime=gnustep-2.0 constant string struct layout:
@@ -1793,10 +1813,6 @@ static void _cr_const_fill(_CRConstInfo *c, _CRStrData *d, BOOL need) {
     return (NSUInteger)[self _crInfo]->u16;
 }
 
-- (id)copy {
-    return self;
-}
-
 @end
 
 /* Matches Clang -fobjc-runtime=gnustep-2.0 small ASCII string tagged pointers (tag 4):
@@ -1827,10 +1843,6 @@ static void _cr_const_fill(_CRConstInfo *c, _CRStrData *d, BOOL need) {
     }
     buf[len] = '\0';
     return buf;
-}
-
-- (id)copy {
-    return self;
 }
 
 @end

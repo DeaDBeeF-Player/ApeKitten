@@ -37,7 +37,8 @@
 }
 
 /* With pixels of its own */
-- (id)copy {
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     NSBitmapImageRep *copy = [[[self class] alloc] init];
     copy->_w = _w;
     copy->_h = _h;

@@ -104,6 +104,12 @@ typedef enum {
 - (NSSize)sizeValue { return _u.size; }
 - (NSRect)rectValue { return _u.rect; }
 
+/* Immutable: its own copy, a number too */
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
+    return self;
+}
+
 @end
 
 @implementation NSNumber
@@ -646,7 +652,8 @@ static NSString *_cr_quoted_if_needed(NSString *string) {
     return [[NSEnumerator alloc] initWithSnapshot:snapshot];
 }
 
-- (NSMutableArray *)mutableCopy {
+- (id)mutableCopyWithZone:(NSZone *)zone {
+    (void)zone;
     NSMutableArray *m = [NSMutableArray arrayWithCapacity:_count];
     for (NSUInteger i = 0; i < _count; i++) {
         [m addObject:(__bridge id)_items[i]];
@@ -655,7 +662,8 @@ static NSString *_cr_quoted_if_needed(NSString *string) {
 }
 
 /* As in Foundation: an immutable array is its own copy, of a mutable one the copy is an immutable snapshot */
-- (id)copy {
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     if (![self isKindOfClass:[NSMutableArray class]]) return self;
     return [NSArray arrayWithArray:self];
 }
@@ -875,6 +883,12 @@ static NSString *_cr_quoted_if_needed(NSString *string) {
         _ascending = ascending;
         _comparator = [cmptr copy];
     }
+    return self;
+}
+
+/* Immutable: its own copy */
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     return self;
 }
 
@@ -1165,12 +1179,14 @@ static NSString *_cr_quoted_if_needed(NSString *string) {
     return [[NSEnumerator alloc] initWithSnapshot:[self allValues]];
 }
 
-- (NSMutableDictionary *)mutableCopy {
+- (id)mutableCopyWithZone:(NSZone *)zone {
+    (void)zone;
     return [NSMutableDictionary dictionaryWithDictionary:self];
 }
 
 /* As in Foundation: an immutable dictionary is its own copy, of a mutable one the copy is an immutable snapshot */
-- (id)copy {
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     if (![self isKindOfClass:[NSMutableDictionary class]]) return self;
     return [NSDictionary dictionaryWithDictionary:self];
 }
@@ -1394,7 +1410,8 @@ static NSUInteger index_lower_bound(const NSUInteger *indices, NSUInteger count,
 }
 
 /* A copy which does not change when this set does: this set itself if it cannot change */
-- (id)copy {
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     if ([self class] == [NSIndexSet class]) return self;
     NSIndexSet *copy = [[NSIndexSet alloc] init];
     if (_count > 0) {
@@ -1406,7 +1423,8 @@ static NSUInteger index_lower_bound(const NSUInteger *indices, NSUInteger count,
     return copy;
 }
 
-- (id)mutableCopy {
+- (id)mutableCopyWithZone:(NSZone *)zone {
+    (void)zone;
     NSMutableIndexSet *copy = [[NSMutableIndexSet alloc] init];
     [copy addIndexes:self];
     return copy;

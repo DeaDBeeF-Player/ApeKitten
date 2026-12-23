@@ -15,7 +15,7 @@ NS_ASSUME_NONNULL_BEGIN
 @class NSIndexSet;
 @class NSEnumerator<ObjectType>;
 
-@interface NSArray<__covariant ObjectType> : NSObject <NSFastEnumeration>
+@interface NSArray<__covariant ObjectType> : NSObject <NSCopying, NSMutableCopying, NSFastEnumeration>
 
 @property (readonly) NSUInteger count;
 @property (nullable, readonly) ObjectType firstObject;
@@ -60,7 +60,6 @@ NS_ASSUME_NONNULL_BEGIN
 /* The objects as they are at the call (the enumerators do not change when the array does) */
 - (NSEnumerator<ObjectType> *)objectEnumerator;
 - (NSEnumerator<ObjectType> *)reverseObjectEnumerator;
-- (NSMutableArray *)mutableCopy;
 
 @end
 

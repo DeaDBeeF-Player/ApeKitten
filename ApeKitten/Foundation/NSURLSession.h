@@ -36,19 +36,19 @@ enum {
 };
 
 NS_SWIFT_NAME(URLResponse)
-@interface NSURLResponse : NSObject
+@interface NSURLResponse : NSObject <NSCopying>
 @property (nullable, readonly, strong) NSURL *URL;
 @property (nullable, readonly, copy) NSString *MIMEType;
 @end
 
 NS_SWIFT_NAME(URLSessionDataTask)
-@interface NSURLSessionDataTask : NSObject
+@interface NSURLSessionDataTask : NSObject <NSCopying>
 - (void)resume;
 - (void)cancel;
 @end
 
 NS_SWIFT_NAME(URLSession)
-@interface NSURLSession : NSObject
+@interface NSURLSession : NSObject <NSCopying>
 
 @property (class, readonly, strong) NSURLSession *sharedSession;
 

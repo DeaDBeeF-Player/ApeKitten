@@ -47,7 +47,8 @@ static NSAffineTransformStruct combine(NSAffineTransformStruct first, NSAffineTr
     return self;
 }
 
-- (id)copy {
+- (id)copyWithZone:(NSZone *)zone {
+    (void)zone;
     return [[NSAffineTransform alloc] initWithTransform:self];
 }
 

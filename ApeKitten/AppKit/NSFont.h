@@ -20,7 +20,7 @@ enum {
 
 /* What a font is made of: a family (nil: the system font), a size and traits. fontAttributes and the other keys of
    AppKit's descriptors are not there. */
-@interface NSFontDescriptor : NSObject
+@interface NSFontDescriptor : NSObject <NSCopying>
 
 @property (readonly) NSFontDescriptorSymbolicTraits symbolicTraits;
 @property (readonly) CGFloat pointSize;
@@ -37,7 +37,7 @@ enum {
 /* Fonts are the family, the size and the traits: regular, bold, italic and the weights between (medium, semibold; the
    Windows backend has regular and bold only). fontName is the family, also for an italic or bold font (not the
    PostScript name of the face, as on macOS). */
-@interface NSFont : NSObject
+@interface NSFont : NSObject <NSCopying>
 
 @property (readonly, copy) NSString *fontName;
 @property (nullable, readonly, copy) NSString *familyName;
