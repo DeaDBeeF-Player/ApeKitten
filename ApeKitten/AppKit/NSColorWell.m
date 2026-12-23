@@ -15,9 +15,6 @@
 
 @implementation NSColorWell {
     NSColor *_color;
-#ifndef _WIN32
-    BOOL _settingColor;
-#endif
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -35,14 +32,8 @@
 - (void)_showColor:(NSColor *)color {
     _color = color;
     if (_peer && color) {
-#ifndef _WIN32
-        _settingColor = YES;
-#endif
         _crb_color_well_set_color(_peer, color.redComponent, color.greenComponent, color.blueComponent,
                                   color.alphaComponent);
-#ifndef _WIN32
-        _settingColor = NO;
-#endif
     }
 }
 
@@ -50,17 +41,6 @@
     [self _showColor:color];
     if ([NSColorPanel sharedColorPanelExists]) [[NSColorPanel sharedColorPanel] _crWellColorChanged:self];
 }
-
-#ifndef _WIN32
-/* (GTK still has a dialog of its own behind its color button) */
-- (void)_peerColorChanged {
-    if (_settingColor || !_peer) return;
-    CGFloat r, g, b, a;
-    if (!_crb_color_well_color(_peer, &r, &g, &b, &a)) return;
-    _color = [NSColor colorWithRed:r green:g blue:b alpha:a];
-    if (self.action) [NSApp sendAction:self.action to:self.target from:self];
-}
-#endif
 
 - (void)_peerClicked {
     [self activate:YES];

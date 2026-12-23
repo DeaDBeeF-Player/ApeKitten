@@ -43,7 +43,6 @@
 
 @interface NSColorWell (CRPeerEvents)
 - (void)_peerClicked;
-- (void)_peerColorChanged;
 @end
 
 @interface NSPopover (CRPeerEvents)

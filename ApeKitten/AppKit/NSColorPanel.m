@@ -82,16 +82,6 @@ static NSColorPanel *g_panel;
 
 /* Shown with the keys, also by -orderFront:, for Escape and the fields. The colour it opens with is the old one. */
 - (void)_crShow {
-#ifndef _WIN32
-    /* (GTK still shows its own dialog) */
-    __weak NSColorPanel *panel = self;
-    _crb_panel_show_color_dialog(_color.redComponent, _color.greenComponent, _color.blueComponent, _color.alphaComponent,
-                                 _showsAlpha, ^(double red, double green, double blue, double alpha) {
-        panel.color = [NSColor colorWithRed:red green:green blue:blue alpha:alpha];
-        if (panel.target && panel.action) [NSApp sendAction:panel.action to:panel.target from:panel];
-    });
-    return;
-#endif
     _CRColorPickerView *picker = [self _crPicker];
     __weak _CRColorPickerView *weakPicker = picker;
     picker.showsEyedropper = _crb_eyedropper_available(^{ weakPicker.showsEyedropper = YES; });

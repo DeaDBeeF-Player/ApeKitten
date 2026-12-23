@@ -130,11 +130,11 @@ and [docs/WINDOWS.md](docs/WINDOWS.md).
 
 GTK3 (3.24 or newer) is the baseline and the default backend. GTK4 (4.12 or newer) is the other backend: the same AppKit API, built from the same sources, still supported and tested (`make GTK=4`). How the two differ:
 
-- GTK3: the menu bar uses `GtkMenuBar`, context menus use `GtkMenu` (no popover arrow); `NSPopover` stays a `GtkPopover` (with an arrow). File dialogs use `GtkFileChooserNative`, popup buttons a `GtkComboBoxText`. GTK4: `GtkPopoverMenuBar`/`GtkPopoverMenu`, `GtkFileDialog`, `GtkColorDialog`.
+- GTK3: the menu bar uses `GtkMenuBar`, context menus use `GtkMenu` (no popover arrow); `NSPopover` stays a `GtkPopover` (with an arrow). File dialogs use `GtkFileChooserNative`, popup buttons a `GtkComboBoxText`. GTK4: `GtkPopoverMenuBar`/`GtkPopoverMenu`, `GtkFileDialog`.
 - GTK3: views clip to their bounds.
 - GTK3: mouse and keyboard input of custom views goes through one input router on each top-level window, instead of the per-view GTK controllers of GTK4.
 - The look follows the GTK theme; the style sheet has GTK3 specific rules.
-- GTK3: the file dialogs are `GtkFileChooserNative` (the desktop's own dialog through the portal where there is one) and the colour dialog is a `GtkColorChooserDialog`. `tests/gtk3_expected_failures.txt` lists the tests which wait for a missing part on GTK3; it is empty now. GTK4 has no such list.
+- GTK3: the file dialogs are `GtkFileChooserNative` (the desktop's own dialog through the portal where there is one). The colour panel is the library's own window on both. `tests/gtk3_expected_failures.txt` lists the tests which wait for a missing part on GTK3; it is empty now. GTK4 has no such list.
 
 ### Graphics
 

@@ -15,6 +15,7 @@
 
 #import "_cr_internal_gtk.h"
 #import "../_CRContainers.h"
+#import "../_CRWindow.h"
 
 /* What a CRPopoverPeer points to */
 @interface _CRGtkPopover : NSObject {
@@ -28,7 +29,8 @@
     BOOL fitPending;           /* GTK 3: where the popover ended up has not been looked at since it was shown */
     BOOL modal;                /* GTK 3: asked for; in effect only while the positioning view is mapped */
     GtkWidget *previousFocus;  /* GTK 4: the widget with the window's focus before the popover took it (weak) */
-    GtkWidget *colorDialog;    /* GTK 4: the open colour dialog the popover is out of the way of (only compared) */
+    GtkWidget *colorPanel;     /* GTK 4: the window of the open colour panel which the popover is out of the way of
+                                  (only compared) */
 }
 @end
 
@@ -306,17 +308,19 @@ static gboolean _cr_nested_popover_unmap_hook(GSignalInvocationHint *hint, guint
     return TRUE; /* keep the hook */
 }
 
-/* A colour dialog opened from a popover (a colour well in it). AppKit keeps a transient popover open while the colour
- * panel is used. On GTK 4 the popover with autohide keeps its input grab: the first click in the dialog would only close
- * the popover, and the popover is drawn above the dialog. So the popover is out of the way while the dialog is open,
- * without a close (the NSPopover stays shown, the delegate hears nothing), and is back when the dialog is gone. GTK 3
- * needs none of this: its popover gives up the grab when the window loses the focus, and the dialog is above it. */
+/* The colour panel opened from a popover (a colour well in it). AppKit keeps a transient popover open while the colour
+ * panel is used. On GTK 4 the popover with autohide keeps its input grab: the first click in the panel would only close
+ * the popover, and the popover is drawn above the panel. So the popover is out of the way while the panel is open,
+ * without a close (the NSPopover stays shown, the delegate hears nothing), and is back when the panel is gone. GTK 3
+ * needs none of this: its popover gives up the grab when the window loses the focus, and the panel is above it. */
 static GPtrArray *_cr_popover_widgets; /* the GtkPopovers of all NSPopovers */
 
-static BOOL _cr_is_color_dialog(gpointer object) {
-G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-    return GTK_IS_WINDOW(object) && GTK_IS_COLOR_CHOOSER(object);
-G_GNUC_END_IGNORE_DEPRECATIONS
+static BOOL _cr_is_color_panel(gpointer object) {
+    if (!GTK_IS_WINDOW(object)) return NO;
+    for (NSWindow *window in _CRAllWindows()) {
+        if ([window _crLeavesPopoversOpen] && [window _gtkWindowWidget] == object) return YES;
+    }
+    return NO;
 }
 
 static _CRGtkPopover *_cr_popover_of_widget(GtkWidget *popover) {
@@ -326,27 +330,27 @@ static _CRGtkPopover *_cr_popover_of_widget(GtkWidget *popover) {
 static gboolean _cr_popover_return_idle(gpointer data) {
     NSArray *kept = (__bridge_transfer NSArray *)data;
     _CRGtkPopover *p = kept[0];
-    /* closed, shown again, or out of the way of another dialog in the meantime */
-    if (!p->popover || p->colorDialog || !p->owner.isShown || gtk_widget_get_mapped(p->popover)) return G_SOURCE_REMOVE;
+    /* closed, shown again, or out of the way of the panel again in the meantime */
+    if (!p->popover || p->colorPanel || !p->owner.isShown || gtk_widget_get_mapped(p->popover)) return G_SOURCE_REMOVE;
     if (!gtk_widget_get_mapped(gtk_widget_get_parent(p->popover))) {
-        _cr_popover_did_close(p); /* its window went away while the dialog was open */
+        _cr_popover_did_close(p); /* its window went away while the panel was open */
         return G_SOURCE_REMOVE;
     }
     _cr_popover_gtk_popup(p);
     return G_SOURCE_REMOVE;
 }
 
-static gboolean _cr_color_dialog_map_hook(GSignalInvocationHint *hint, guint n_values, const GValue *values, gpointer data) {
+static gboolean _cr_color_panel_map_hook(GSignalInvocationHint *hint, guint n_values, const GValue *values, gpointer data) {
     (void)hint; (void)n_values; (void)data;
     GObject *object = g_value_get_object(&values[0]);
-    if (!_cr_is_color_dialog(object)) return TRUE;
+    if (!_cr_is_color_panel(object)) return TRUE;
     GtkWindow *parent = gtk_window_get_transient_for(GTK_WINDOW(object));
     for (guint i = 0; i < _cr_popover_widgets->len; i++) {
         GtkWidget *popover = g_ptr_array_index(_cr_popover_widgets, i);
         _CRGtkPopover *p = _cr_popover_of_widget(popover);
         if (!p || !gtk_widget_get_mapped(popover) || !gtk_popover_get_autohide(GTK_POPOVER(popover))) continue;
         if (parent && gtk_widget_get_root(popover) != GTK_ROOT(parent)) continue;
-        p->colorDialog = GTK_WIDGET(object);
+        p->colorPanel = GTK_WIDGET(object);
         g_signal_handlers_block_matched(popover, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (void *)_cr_popover_closed_cb, NULL);
         gtk_popover_popdown(GTK_POPOVER(popover));
         g_signal_handlers_unblock_matched(popover, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (void *)_cr_popover_closed_cb, NULL);
@@ -354,14 +358,14 @@ static gboolean _cr_color_dialog_map_hook(GSignalInvocationHint *hint, guint n_v
     return TRUE; /* keep the hook */
 }
 
-static gboolean _cr_color_dialog_unmap_hook(GSignalInvocationHint *hint, guint n_values, const GValue *values, gpointer data) {
+static gboolean _cr_color_panel_unmap_hook(GSignalInvocationHint *hint, guint n_values, const GValue *values, gpointer data) {
     (void)hint; (void)n_values; (void)data;
     GObject *object = g_value_get_object(&values[0]);
-    if (!_cr_is_color_dialog(object)) return TRUE;
+    if (!GTK_IS_WINDOW(object)) return TRUE;
     for (guint i = 0; i < _cr_popover_widgets->len; i++) {
         _CRGtkPopover *p = _cr_popover_of_widget(g_ptr_array_index(_cr_popover_widgets, i));
-        if (!p || p->colorDialog != GTK_WIDGET(object)) continue;
-        p->colorDialog = NULL;
+        if (!p || p->colorPanel != GTK_WIDGET(object)) continue;
+        p->colorPanel = NULL;
         NSPopover *owner = p->owner;
         g_idle_add(_cr_popover_return_idle, (__bridge_retained void *)@[ p, owner ]);
     }
@@ -375,8 +379,8 @@ static void _cr_watch_popovers(void) {
         _cr_popover_widgets = g_ptr_array_new();
         guint unmap = g_signal_lookup("unmap", GTK_TYPE_WIDGET);
         hook = g_signal_add_emission_hook(unmap, 0, _cr_nested_popover_unmap_hook, NULL, NULL);
-        g_signal_add_emission_hook(unmap, 0, _cr_color_dialog_unmap_hook, NULL, NULL);
-        g_signal_add_emission_hook(g_signal_lookup("map", GTK_TYPE_WIDGET), 0, _cr_color_dialog_map_hook, NULL, NULL);
+        g_signal_add_emission_hook(unmap, 0, _cr_color_panel_unmap_hook, NULL, NULL);
+        g_signal_add_emission_hook(g_signal_lookup("map", GTK_TYPE_WIDGET), 0, _cr_color_panel_map_hook, NULL, NULL);
     }
 }
 #endif
@@ -463,7 +467,7 @@ void _crb_popover_destroy(CRPopoverPeer peer) {
         g_object_remove_weak_pointer(G_OBJECT(p->previousFocus), (gpointer *)&p->previousFocus);
         p->previousFocus = NULL;
     }
-    p->colorDialog = NULL;
+    p->colorPanel = NULL;
     if (popover) g_ptr_array_remove_fast(_cr_popover_widgets, popover);
 #endif
     if (!popover) return;
@@ -538,14 +542,14 @@ void _crb_popover_popup(CRPopoverPeer peer) {
     _CRGtkPopover *p = _cr_popover_of(peer);
     p->retriedAtCentre = NO;
     p->retryPending = NO;
-    p->colorDialog = NULL;
+    p->colorPanel = NULL;
     _cr_popover_gtk_popup(p);
 }
 
 void _crb_popover_popdown(CRPopoverPeer peer) {
     _CRGtkPopover *p = _cr_popover_of(peer);
     p->retryPending = NO;
-    p->colorDialog = NULL;
+    p->colorPanel = NULL;
     if (!p->popover) return;
 #if CR_GTK == 3
     /* closed by the app: at once, no fade out (one which is still fading when the popover is shown again would

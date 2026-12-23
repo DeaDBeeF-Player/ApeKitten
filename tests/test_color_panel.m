@@ -29,12 +29,6 @@ extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 #define BACKEND "gtk3"
 #endif
 
-#if defined(_WIN32)
-#define HAS_WINDOW 1
-#else
-#define HAS_WINDOW 0
-#endif
-
 static const _CRColorHSB kNoHue = { 0, 0, 0 };
 
 /* --- The numbers --- */
@@ -191,6 +185,33 @@ static void close_panel(void) {
     panel.showsAlpha = YES;
     panel.continuous = YES;
     pump(20);
+}
+
+/* The first of the suite: the window of the panel is new then. The toolkit must not have its own idea of the focus. */
+static void test_the_square_has_the_keyboard_when_the_panel_opens(void) {
+    render_prepare_colours();
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    NSColorWell *well = [[NSColorWell alloc] initWithFrame:NSMakeRect(20, 20, 44, 24)];
+    [window.contentView addSubview:well];
+    [window makeKeyAndOrderFront:nil];
+    pump(100);
+    for (int time = 0; time < 2; time++) {
+        [well activate:YES];
+        pump(300);
+        NSColorPanel *panel = [NSColorPanel sharedColorPanel];
+        ASSERT_TRUE(panel.firstResponder == [panel _crPicker].square);
+#ifndef _WIN32
+        ASSERT_TRUE(gtk_window_get_focus(GTK_WINDOW([panel _gtkWindowWidget])) == [[panel _crPicker].square _gtkWidget]);
+        /* a field which had the focus for a moment would still show its text selected */
+        ASSERT_TRUE(!gtk_editable_get_selection_bounds(GTK_EDITABLE([[panel _crPicker].opacityField _gtkWidget]), NULL, NULL));
+#endif
+        [panel close];
+        pump(50);
+    }
+    [window close];
 }
 
 /* A place in a part (0...1 of what it shows), in window coordinates */
@@ -818,13 +839,13 @@ static void test_pictures(void) {
 }
 
 void run_color_panel_tests(void) {
+    RUN_TEST(test_the_square_has_the_keyboard_when_the_panel_opens);
     RUN_TEST(test_rgb_and_hsb_convert_both_ways);
     RUN_TEST(test_a_grey_keeps_the_hue_from_before);
     RUN_TEST(test_hex_parser);
     RUN_TEST(test_number_parser);
     RUN_TEST(test_basic_colors);
     RUN_TEST(test_the_lens_magnifies_the_place_of_the_pointer);
-    if (!HAS_WINDOW) return; /* (GTK shows its own dialog) */
     RUN_TEST(test_a_drag_sends_every_step_and_once_more_at_the_end);
     RUN_TEST(test_a_drag_sends_only_its_end_when_not_continuous);
     RUN_TEST(test_the_hue_marker_stays_when_the_color_turns_black);

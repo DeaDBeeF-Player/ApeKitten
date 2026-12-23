@@ -108,11 +108,11 @@ ApeKitten/
                           _crb_container.h (scroll view, what the split view asks of peers, tab view), _crb_popover.h
                           (the popup of a popover), _crb_textview.h (the multi line text widget), _crb_table.h (the list of
                           a table or outline: header, rows, selection, places, drop marks, and the cell view's peer),
-                          _crb_pasteboard.h (the system's clipboard), _crb_panel.h (the file and colour dialogs),
+                          _crb_pasteboard.h (the system's clipboard), _crb_panel.h (the file dialogs, the eyedropper),
                           _crb_workspace.h (open an address, show files in the file manager, move files to the trash)
     gtk/                  _cr_gtk.h (GTK3/GTK4 wrappers), _cr_backend.h (the per-backend interface), _cr_internal_gtk.h
                           (what the GTK files declare to each other and to the tests), CRPasteboard.m, CRPanels.m (the
-                          file and colour dialogs), CRWorkspace.m (opening addresses, the file manager over D-Bus, the
+                          file dialogs), CRWorkspace.m (opening addresses, the file manager over D-Bus, the
                           trash), CRTrashSystem.m (the system calls of the trash, mocked by the tests), CREvents.m and
                           _cr_events_gtk.h (the GTK side of the events, the same for both versions), CRViewLayout.m
                           (the GTK side of the layout, also for both), CRView.m (the GTK side of the views: the peer,
@@ -200,12 +200,13 @@ Other differences:
 
 - Views clip to their bounds on GTK3 (no overflow drawing).
 - Menu bars and context menus use `GtkMenuBar`/`GtkMenu` on GTK3 (no popover arrow), `GtkPopoverMenuBar`/`GtkPopoverMenu` on GTK4; `NSPopover` is a `GtkPopover` on both.
-- File dialogs are `GtkFileChooserNative` on GTK3, `GtkFileDialog` on GTK4; the colour panel `GtkColorChooserDialog` / `GtkColorDialog`.
+- File dialogs are `GtkFileChooserNative` on GTK3, `GtkFileDialog` on GTK4.
+- A color well in a popover opens the colour panel, a window of its own. On GTK4 the popover, which holds the input grab, is out of the way until the panel is closed; on GTK3 it stays.
 - A GTK3 event controller made with `gtk_*_controller_new (widget)` is owned by the caller: `_cr_gtk.h` keeps them in an array on the widget.
 - The style sheet has GTK3 node names and properties under `#if CR_GTK == 3`.
 - Windows which must not take the keys (a non-activating `NSPanel`, a window with `-canBecomeKeyWindow` NO, shown by `-orderFront:`, `-orderFrontRegardless` or `-makeKeyAndOrderFront:`) go through `_crb_window_present_inactive`: GTK3 clears "focus on map" and sets "keep above" for a floating panel, and `-canBecomeKeyWindow` NO also clears "accept focus" for good; GTK4 has neither, so on X11 the window's user time is set to 0 before it maps (the hint window managers use) and nothing is possible on Wayland, where the compositor decides. A floating panel is made transient for the window which has the keys, so that it stays over it (GTK4 cannot set "keep above"). `-ignoresMouseEvents` is stored only (no input region).
 
-State of GTK3: runs the sample apps and larger real-world applications, and passes the same test suites as GTK4 (`tests/gtk3_expected_failures.txt`, the list of tests which still wait for a missing part, is empty). The file and colour dialogs are a first version. `make GTK=3 syntax3` compile-checks the GTK-using files against GTK3 without building.
+State of GTK3: runs the sample apps and larger real-world applications, and passes the same test suites as GTK4 (`tests/gtk3_expected_failures.txt`, the list of tests which still wait for a missing part, is empty). The file dialogs are a first version. `make GTK=3 syntax3` compile-checks the GTK-using files against GTK3 without building.
 
 ## Examples and Tests
 

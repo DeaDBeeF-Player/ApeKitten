@@ -184,60 +184,59 @@ void _crb_segment_set_enabled(CRViewPeer peer, NSInteger segment, BOOL enabled) 
     }
 }
 
-/* --- Color well (GTK4 GtkColorDialogButton) --- */
+/* --- Color well (a button with the colour in it, as GTK's own color button, whose dialog is not used) --- */
 
-#if CR_GTK == 4
-/* Fires when the user picks a colour in the dialog (and also for set_rgba, which -setColor: filters out). */
-static void _cr_color_well_rgba_cb(GObject *button, GParamSpec *pspec, gpointer user_data) {
-    (void)pspec;
-    (void)button;
-    [(__bridge NSColorWell *)user_data _peerColorChanged];
+#define CR_WELL_COLOR "cr-well-color" /* on the drawing area: a GdkRGBA */
+
+static void _cr_color_well_draw(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer data) {
+    (void)data;
+    const GdkRGBA *color = g_object_get_data(G_OBJECT(area), CR_WELL_COLOR);
+    const double radius = 2, check = 4;
+    if (!color || width < 2 * radius || height < 2 * radius) return;
+    cairo_save(cr);
+    cairo_new_path(cr);
+    cairo_arc(cr, width - radius, radius, radius, -G_PI_2, 0);
+    cairo_arc(cr, width - radius, height - radius, radius, 0, G_PI_2);
+    cairo_arc(cr, radius, height - radius, radius, G_PI_2, G_PI);
+    cairo_arc(cr, radius, radius, radius, G_PI, 3 * G_PI_2);
+    cairo_close_path(cr);
+    cairo_clip(cr);
+    if (color->alpha < 1) { /* what is seen through it */
+        cairo_set_source_rgb(cr, 1, 1, 1);
+        cairo_paint(cr);
+        cairo_set_source_rgb(cr, 0.733, 0.733, 0.733);
+        for (int row = 0; row * check < height; row++) {
+            for (int column = row % 2; column * check < width; column += 2) {
+                cairo_rectangle(cr, column * check, row * check, check, check);
+            }
+        }
+        cairo_fill(cr);
+    }
+    cairo_set_source_rgba(cr, color->red, color->green, color->blue, color->alpha);
+    cairo_paint(cr);
+    cairo_restore(cr);
 }
-#else
-/* GTK 3: a GtkColorButton, which opens a GtkColorChooserDialog. "color-set" comes only for a colour
-   picked by the user, not for gtk_color_chooser_set_rgba. */
-static void _cr_color_well_color_set_cb(GtkColorButton *button, gpointer user_data) {
+
+static void _cr_color_well_clicked_cb(GtkWidget *button, gpointer user_data) {
     (void)button;
-    [(__bridge NSColorWell *)user_data _peerColorChanged];
+    [(__bridge NSColorWell *)user_data _peerClicked];
 }
-#endif
 
 CRViewPeer _crb_color_well_create(void *well) {
-#if CR_GTK == 4
-    GtkColorDialog *dlg = gtk_color_dialog_new();
-    gtk_color_dialog_set_with_alpha(dlg, TRUE);
-    GtkWidget *button = gtk_color_dialog_button_new(dlg);
-    g_signal_connect(button, "notify::rgba", G_CALLBACK(_cr_color_well_rgba_cb), well);
+    GtkWidget *button = gtk_button_new(), *area = gtk_drawing_area_new();
+    _cr_gtk_add_class(button, "color"); /* (themes give it the narrow border of a color button) */
+    gtk_widget_set_size_request(area, 30, 16);
+    _cr_gtk_drawing_area_set_draw(area, _cr_color_well_draw, NULL);
+    _cr_gtk_set_child(button, area);
+    g_signal_connect(button, "clicked", G_CALLBACK(_cr_color_well_clicked_cb), well);
     return button;
-#else
-    GtkWidget *button = gtk_color_button_new();
-    gtk_color_chooser_set_use_alpha(GTK_COLOR_CHOOSER(button), TRUE);
-    g_signal_connect(button, "color-set", G_CALLBACK(_cr_color_well_color_set_cb), well);
-    return button;
-#endif
 }
 
 void _crb_color_well_set_color(CRViewPeer peer, CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha) {
-    GdkRGBA rgba = { (float)red, (float)green, (float)blue, (float)alpha };
-#if CR_GTK == 4
-    gtk_color_dialog_button_set_rgba(GTK_COLOR_DIALOG_BUTTON(peer), &rgba);
-#else
-    gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(peer), &rgba);
-#endif
-}
-
-BOOL _crb_color_well_color(CRViewPeer peer, CGFloat *red, CGFloat *green, CGFloat *blue, CGFloat *alpha) {
-#if CR_GTK == 4
-    const GdkRGBA *rgba = gtk_color_dialog_button_get_rgba(GTK_COLOR_DIALOG_BUTTON(peer));
-#else
-    GdkRGBA picked;
-    gtk_color_chooser_get_rgba(GTK_COLOR_CHOOSER(peer), &picked);
-    const GdkRGBA *rgba = &picked;
-#endif
-    if (!rgba) return NO;
-    *red = rgba->red;
-    *green = rgba->green;
-    *blue = rgba->blue;
-    *alpha = rgba->alpha;
-    return YES;
+    GtkWidget *area = _cr_gtk_first_child((GtkWidget *)peer);
+    if (!area) return;
+    GdkRGBA *rgba = g_new(GdkRGBA, 1);
+    *rgba = (GdkRGBA){ (float)red, (float)green, (float)blue, (float)alpha };
+    g_object_set_data_full(G_OBJECT(area), CR_WELL_COLOR, rgba, g_free);
+    gtk_widget_queue_draw(area);
 }

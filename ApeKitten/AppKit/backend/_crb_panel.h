@@ -61,12 +61,7 @@ NS_ASSUME_NONNULL_BEGIN
 extern NSInteger _crb_panel_run_file_dialog(NSWindow *_Nullable parent, _CRFileDialogRequest *request,
                                             NSArray<NSString *> *_Nullable *_Nonnull paths);
 
-/* Shows the colour dialog, starting with the colour given (components 0...1). chosen is called once if a colour is
-   accepted, during the call or later from the event loop, and not at all otherwise. */
-extern void _crb_panel_show_color_dialog(double red, double green, double blue, double alpha, BOOL showsAlpha,
-                                         void (^chosen)(double red, double green, double blue, double alpha));
-
-/* The eyedropper: the user picks the colour of a place on the screen. YES if the system lets a program do that. When
+/* The eyedropper of the colour panel: the user picks the colour of a place on the screen. YES if the system lets a program do that. When
    the answer is not known yet it is NO, and later is called from the event loop when it turns out to be YES. */
 extern BOOL _crb_eyedropper_available(void (^_Nullable later)(void));
 /* Starts it, for the window which gets the keys back afterwards. done is called once: with the colour, or with NO when

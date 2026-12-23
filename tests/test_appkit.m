@@ -14,6 +14,8 @@
 #include <sys/wait.h>
 #include "../ApeKitten/AppKit/CRCassowary.h"
 #import "../ApeKitten/AppKit/_CRViewLayout.h"
+#import "../ApeKitten/AppKit/_CRColorPicker.h"
+#import "../ApeKitten/AppKit/_CRColorPanel.h"
 
 static void pump_events(int iterations) {
     for (int i = 0; i < iterations; i++) {
@@ -1731,7 +1733,7 @@ static void test_stack_view_stretches_vertical_slider_column(void) {
 }
 @end
 
-/* A colour chosen in the GTK dialog (GTK4: GtkColorDialogButton rgba change) updates color and sends the action. */
+/* The button of the well opens the colour panel for it; a colour chosen there updates color and sends the action. */
 static void test_color_well_reports_picked_color(void) {
     NSColorWell *cw = [[NSColorWell alloc] initWithFrame:NSZeroRect];
     CRColorWellProbe *probe = [CRColorWellProbe new];
@@ -1739,14 +1741,18 @@ static void test_color_well_reports_picked_color(void) {
     cw.action = @selector(wellChanged:);
     cw.color = [NSColor blueColor];
     ASSERT_EQ(probe.count, 0); /* a programmatic change sends nothing */
-    GdkRGBA picked = { 1.0f, 0.5f, 0.0f, 1.0f };
-    _cr_gtk_test_color_well_pick([cw _gtkWidget], &picked);
+    g_signal_emit_by_name([cw _gtkWidget], "clicked");
+    NSColorPanel *panel = [NSColorPanel sharedColorPanel];
+    ASSERT_TRUE(panel.visible && cw.active);
+    [[panel _crPicker] takeColorFromScreen:(_CRColorRGB){ 255, 51, 0 }];
     ASSERT_EQ(probe.count, 1);
     ASSERT_TRUE(probe.sender == cw);
     ASSERT_DOUBLE_EQ(cw.color.redComponent, 1.0, 1e-6);
-    ASSERT_DOUBLE_EQ(cw.color.greenComponent, 0.5, 1e-6);
+    ASSERT_DOUBLE_EQ(cw.color.greenComponent, 0.2, 1e-6);
     ASSERT_DOUBLE_EQ(cw.color.blueComponent, 0.0, 1e-6);
-    ASSERT_DOUBLE_EQ(probe.seenGreen, 0.5, 1e-6);
+    ASSERT_DOUBLE_EQ(probe.seenGreen, 0.2, 1e-6);
+    [panel close];
+    ASSERT_TRUE(!cw.active);
 }
 
 static void test_search_field_and_image_button(void) {
@@ -3764,24 +3770,10 @@ static GtkWidget *popover_widget(PopoverFixture f) {
 }
 
 #if CR_GTK == 4
-/* The colour dialog which is on screen, NULL if none is */
-static GtkWidget *shown_color_dialog(void) {
-    GtkWidget *found = NULL;
-    GListModel *tops = gtk_window_get_toplevels();
-    for (guint i = 0; i < g_list_model_get_n_items(tops); i++) {
-        GtkWidget *top = g_list_model_get_item(tops, i);
-        G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-        if (GTK_IS_COLOR_CHOOSER(top) && gtk_widget_get_mapped(top)) found = top;
-        G_GNUC_END_IGNORE_DEPRECATIONS
-        g_object_unref(top);
-    }
-    return found;
-}
-
-/* A colour well in a transient popover opens the colour dialog: the popover holds no grab meanwhile (it would use up the
-   first click in the dialog), its NSPopover stays shown, and it is back when the dialog is gone. One which the program
-   closes while the dialog is open stays closed. */
-static void test_popover_stays_shown_for_the_color_dialog(void) {
+/* A colour well in a transient popover opens the colour panel: the popover holds no grab meanwhile (it would use up the
+   first click in the panel), its NSPopover stays shown, and it is back when the panel is gone. One which the program
+   closes while the panel is open stays closed. */
+static void test_popover_stays_shown_for_the_color_panel(void) {
     PopoverFixture f = popover_fixture(NSPopoverBehaviorTransient, NSRectEdgeMaxY);
     NSColorWell *well = [[NSColorWell alloc] initWithFrame:NSMakeRect(10, 10, 44, 24)];
     [f.content addSubview:well];
@@ -3790,17 +3782,15 @@ static void test_popover_stays_shown_for_the_color_dialog(void) {
 
     for (int closes = 0; closes < 2; closes++) {
         gtk_widget_activate([well _gtkWidget]);
-        PUMP_UNTIL(shown_color_dialog() != NULL);
-        ASSERT_TRUE(shown_color_dialog() != NULL);
+        NSColorPanel *panel = [NSColorPanel sharedColorPanel];
+        PUMP_UNTIL(panel.visible);
+        ASSERT_TRUE(panel.visible && well.active);
         PUMP_UNTIL(!_cr_gtk_test_mapped(pop));
         ASSERT_TRUE(!_cr_gtk_test_mapped(pop));
         ASSERT_TRUE(f.popover.shown);
         ASSERT_STR_EQ([[f.delegate joined] UTF8String], "willShow,didShow");
         if (closes) [f.popover close];
-        G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-        gtk_dialog_response(GTK_DIALOG(shown_color_dialog()), GTK_RESPONSE_CANCEL);
-        G_GNUC_END_IGNORE_DEPRECATIONS
-        PUMP_UNTIL(shown_color_dialog() == NULL);
+        [panel close];
         if (!closes) {
             PUMP_UNTIL(_cr_gtk_test_mapped(pop));
             ASSERT_TRUE(_cr_gtk_test_mapped(pop));
@@ -4423,7 +4413,7 @@ void run_appkit_tests(void) {
     RUN_TEST(test_popover_keeps_grab_after_dropdown);
     RUN_TEST(test_popover_delegate_and_state);
 #if CR_GTK == 4
-    RUN_TEST(test_popover_stays_shown_for_the_color_dialog);
+    RUN_TEST(test_popover_stays_shown_for_the_color_panel);
 #endif
 #if CR_GTK == 3
     RUN_TEST(test_popover_transient_closes_on_outside_click_and_escape);

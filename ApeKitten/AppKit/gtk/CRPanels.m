@@ -3,8 +3,8 @@
  * Licensed under the MIT license, see the LICENSE file in the root of this repository.
  */
 
-/* The GTK side of the panels (NSPanels.m, backend/_crb_panel.h): GtkFileDialog and GtkColorDialog on GTK 4,
-   GtkFileChooserNative and GtkColorChooserDialog on GTK 3 */
+/* The GTK side of the panels (NSPanels.m, backend/_crb_panel.h): GtkFileDialog on GTK 4,
+   GtkFileChooserNative on GTK 3 */
 
 #import "_cr_internal_gtk.h"
 #import "../backend/_crb_panel.h"
@@ -334,57 +334,7 @@ NSInteger _crb_panel_run_file_dialog(NSWindow *parentWindow, _CRFileDialogReques
     return st.response;
 }
 
-/* --- The colour dialog --- */
-
-typedef void (^_CRColorChosen)(double red, double green, double blue, double alpha);
-
-#if CR_GTK == 3
-/* GTK 3: a GtkColorChooserDialog, shown at once; the answer comes with "response" */
-static void _cr_color_dialog_response_cb(GtkDialog *dialog, gint response, gpointer user_data) {
-    _CRColorChosen chosen = (__bridge _CRColorChosen)user_data;
-    if (response == GTK_RESPONSE_OK) {
-        GdkRGBA rgba;
-        gtk_color_chooser_get_rgba(GTK_COLOR_CHOOSER(dialog), &rgba);
-        chosen(rgba.red, rgba.green, rgba.blue, rgba.alpha);
-    }
-    gtk_widget_destroy(GTK_WIDGET(dialog));
-}
-
-/* Lets go of the block of a dialog which is gone */
-static void _cr_color_dialog_release(gpointer user_data, GClosure *closure) {
-    (void)closure;
-    _CRColorChosen chosen = (__bridge_transfer _CRColorChosen)user_data;
-    (void)chosen;
-}
-#else
-static void _cr_color_dialog_chosen_cb(GObject *src, GAsyncResult *res, gpointer user_data) {
-    _CRColorChosen chosen = (__bridge_transfer _CRColorChosen)user_data;
-    GdkRGBA *rgba = gtk_color_dialog_choose_rgba_finish(GTK_COLOR_DIALOG(src), res, NULL);
-    if (rgba) {
-        chosen(rgba->red, rgba->green, rgba->blue, rgba->alpha);
-        gdk_rgba_free(rgba);
-    }
-}
-#endif
-
-void _crb_panel_show_color_dialog(double red, double green, double blue, double alpha, BOOL showsAlpha,
-                                  void (^chosen)(double red, double green, double blue, double alpha)) {
-    GdkRGBA initial = { (float)red, (float)green, (float)blue, (float)alpha };
-#if CR_GTK == 4
-    GtkColorDialog *dlg = gtk_color_dialog_new();
-    gtk_color_dialog_set_with_alpha(dlg, showsAlpha ? TRUE : FALSE);
-    gtk_color_dialog_choose_rgba(dlg, NULL, &initial, NULL, _cr_color_dialog_chosen_cb,
-                                 (__bridge_retained void *)[chosen copy]);
-    g_object_unref(dlg);
-#else
-    GtkWidget *dlg = gtk_color_chooser_dialog_new(NULL, NULL);
-    gtk_color_chooser_set_use_alpha(GTK_COLOR_CHOOSER(dlg), showsAlpha ? TRUE : FALSE);
-    gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(dlg), &initial);
-    g_signal_connect_data(dlg, "response", G_CALLBACK(_cr_color_dialog_response_cb),
-                          (__bridge_retained void *)[chosen copy], _cr_color_dialog_release, (GConnectFlags)0);
-    gtk_window_present(GTK_WINDOW(dlg));
-#endif
-}
+/* --- The eyedropper of the colour panel --- */
 
 /* There is no eyedropper here yet */
 BOOL _crb_eyedropper_available(void (^later)(void)) {

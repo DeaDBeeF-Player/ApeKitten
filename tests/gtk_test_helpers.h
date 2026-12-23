@@ -312,17 +312,6 @@ static inline void _cr_gtk_test_activate(GtkWidget *entry) {
     g_signal_emit_by_name(entry, "activate");
 }
 
-/* The user picks a colour in the dialog of a colour well: the widget changes its colour and says so as it does for
-   the user (GTK 4: notify::rgba comes from the change; GTK 3: color-set comes only from the user, so it is sent). */
-static inline void _cr_gtk_test_color_well_pick(GtkWidget *well, const GdkRGBA *rgba) {
-#if CR_GTK == 3
-    gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(well), rgba);
-    g_signal_emit_by_name(well, "color-set");
-#else
-    gtk_color_dialog_button_set_rgba(GTK_COLOR_DIALOG_BUTTON(well), rgba);
-#endif
-}
-
 /* --- Windows (a window is passed as its widget) --- */
 
 /* The window manager gives the window the keyboard focus (in) or takes it away: GTK 3 gets the GDK_FOCUS_CHANGE which

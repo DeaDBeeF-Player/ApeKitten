@@ -210,12 +210,11 @@ extern void _crb_segmented_set_square(CRViewPeer peer, BOOL square);
 /* All segments of the same width, which fill the width of the control (NSSegmentDistributionFillEqually) */
 extern void _crb_segmented_set_equal(CRViewPeer peer, BOOL equal);
 
-/* --- Color well: a button showing a colour. A click calls -[NSColorWell _peerClicked], which opens the colour panel.
-   (The button of GTK has a dialog of its own: it calls -_peerColorChanged when a colour was chosen.) --- */
+/* --- Color well: a button showing a colour. A click calls -[NSColorWell _peerClicked], which opens the colour
+   panel. --- */
 
 extern CRViewPeer _crb_color_well_create(void *well);
 extern void _crb_color_well_set_color(CRViewPeer peer, CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha);
-extern BOOL _crb_color_well_color(CRViewPeer peer, CGFloat *red, CGFloat *green, CGFloat *blue, CGFloat *alpha);
 
 /* --- Image view: paints with -[NSImageView _drawInContext:width:height:]; a secondary click reaches the view --- */
 
