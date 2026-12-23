@@ -296,7 +296,9 @@ NS_SWIFT_NAME(RunLoop)
 NS_SWIFT_NAME(HTTPURLResponse)
 @interface NSHTTPURLResponse : NSURLResponse
 @property (readonly) NSInteger statusCode;
+/* Looking up a field ignores the case of its name, here and in valueForHTTPHeaderField: */
 @property (readonly, copy) NSDictionary *allHeaderFields;
+- (nullable NSString *)valueForHTTPHeaderField:(NSString *)field;
 @end
 
 NS_ASSUME_NONNULL_END

@@ -996,6 +996,23 @@ static NSString *_cr_file_url_path(NSString *host, NSString *path) {
 
 @end
 
+/* The fields of a head: a lookup ignores the case of the name, the keys are spelled as they came (as on macOS) */
+@interface _CRHeaderFields : NSDictionary
+@end
+
+@implementation _CRHeaderFields
+
+- (id)objectForKey:(id)aKey {
+    id value = [super objectForKey:aKey];
+    if (value || ![aKey isKindOfClass:[NSString class]]) return value;
+    for (NSString *name in self) {
+        if ([name caseInsensitiveCompare:aKey] == NSOrderedSame) return [super objectForKey:name];
+    }
+    return nil;
+}
+
+@end
+
 @interface NSHTTPURLResponse () {
 @public
     NSInteger _statusCode;
@@ -1011,6 +1028,10 @@ static NSString *_cr_file_url_path(NSString *host, NSString *path) {
 
 - (NSDictionary *)allHeaderFields {
     return _allHeaderFields;
+}
+
+- (NSString *)valueForHTTPHeaderField:(NSString *)field {
+    return [_allHeaderFields objectForKey:field];
 }
 
 @end
@@ -1045,18 +1066,14 @@ static NSDictionary *_cr_header_fields(const char *lines) {
         lines += length;
         lines += strspn(lines, "\r\n");
     }
-    return fields;
+    return [_CRHeaderFields dictionaryWithDictionary:fields];
 }
 
-/* The type of a Content-Type value, without its parameters; nil without one */
+/* The type of the Content-Type value, without its parameters; nil without one */
 static NSString *_cr_mime_type(NSDictionary *fields) {
-    for (NSString *name in [fields allKeys]) {
-        if ([name caseInsensitiveCompare:@"Content-Type"] != NSOrderedSame) continue;
-        NSString *type = [[fields[name] componentsSeparatedByString:@";"] firstObject];
-        type = [type stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-        return type.length ? [type lowercaseString] : nil;
-    }
-    return nil;
+    NSString *type = [[fields[@"Content-Type"] componentsSeparatedByString:@";"] firstObject];
+    type = [type stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    return type.length ? [type lowercaseString] : nil;
 }
 
 typedef void (^_CRSessionCompletion)(NSData *data, NSURLResponse *response, NSError *error);

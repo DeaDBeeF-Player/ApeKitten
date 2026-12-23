@@ -93,6 +93,8 @@ static void answer(TestSocket client, const char *path) {
     } else if (strcmp(path, "/ok") == 0) {
         reply(client, "200 OK", "Content-Type: Text/Plain; charset=utf-8\r\nX-Test: yes\r\nX-Twice: a\r\nX-Twice: b\r\n",
               "hello", 5);
+    } else if (strcmp(path, "/lower") == 0) {
+        reply(client, "200 OK", "content-type: text/plain\r\nx-lower: Value\r\nX-Twice: a\r\nx-twice: b\r\n", "", 0);
     } else if (strcmp(path, "/empty") == 0) {
         reply(client, "200 OK", "", "", 0);
     } else if (strcmp(path, "/no-content") == 0) {
@@ -334,6 +336,25 @@ static void test_url_success(void) {
     ASSERT_HTTP(fetch_path(@"?q"), 400, "");
 }
 
+/* The names of the fields have no case, for valueForHTTPHeaderField: and in the dictionary */
+static void test_url_header_lookup(void) {
+    NSHTTPURLResponse *response = (NSHTTPURLResponse *)fetch_path(@"/lower").response;
+    ASSERT_STR_EQ([response.MIMEType UTF8String], "text/plain");
+    NSString *const names[] = { @"x-lower", @"X-Lower", @"X-LOWER" };
+    for (int i = 0; i < 3; i++) {
+        ASSERT_STR_EQ([[response valueForHTTPHeaderField:names[i]] UTF8String], "Value");
+        ASSERT_STR_EQ([response.allHeaderFields[names[i]] UTF8String], "Value");
+        ASSERT_STR_EQ([[[response.allHeaderFields copy] objectForKey:names[i]] UTF8String], "Value");
+    }
+    ASSERT_STR_EQ([[response valueForHTTPHeaderField:@"Content-Type"] UTF8String], "text/plain");
+    ASSERT_STR_EQ([[response valueForHTTPHeaderField:@"X-TWICE"] UTF8String], "a, b");
+    ASSERT_TRUE([response valueForHTTPHeaderField:@"X-None"] == nil);
+    ASSERT_TRUE(response.allHeaderFields[@"X-None"] == nil);
+    int lower = 0;
+    for (NSString *name in response.allHeaderFields) lower += [name isEqualToString:@"x-lower"];
+    ASSERT_EQ(lower, 1); /* the name as the server wrote it */
+}
+
 static void test_url_empty_body(void) {
     ASSERT_HTTP(fetch_path(@"/empty"), 200, "");
     ASSERT_HTTP(fetch_path(@"/no-content"), 204, "");
@@ -516,6 +537,7 @@ void run_url_session_tests(void) {
         return;
     }
     RUN_TEST(test_url_success);
+    RUN_TEST(test_url_header_lookup);
     RUN_TEST(test_url_empty_body);
     RUN_TEST(test_url_large_body);
     RUN_TEST(test_url_redirects);
