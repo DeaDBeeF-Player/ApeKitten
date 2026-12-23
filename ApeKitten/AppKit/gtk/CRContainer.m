@@ -45,7 +45,11 @@ static void _cr_scroll_page_changed(GtkAdjustment *adjustment, gpointer scrolled
     if ((int)page == (int)known) return;
     g_object_set_data(G_OBJECT(adjustment), "cr-page", GINT_TO_POINTER((int)page));
     void *view = g_object_get_data(G_OBJECT(scrolledWindow), "cr-nsview");
-    if (view) _CRScrollViewViewportChanged((__bridge NSView *)view);
+    if (!view) return;
+    /* (it changes only while GTK allocates the scrolled window, which need not be inside of a view of ours) */
+    _cr_layout_begin();
+    _CRScrollViewViewportChanged((__bridge NSView *)view);
+    _cr_layout_end();
 }
 
 void _crb_scroll_view_set_content(CRViewPeer peer, CRViewPeer content) {

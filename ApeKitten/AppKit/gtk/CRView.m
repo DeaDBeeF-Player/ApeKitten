@@ -154,6 +154,7 @@ void _crb_view_size(CRViewPeer peer, int *width, int *height) {
 
 void _crb_view_queue_place(CRViewPeer peer) {
     gtk_widget_queue_allocate((GtkWidget *)peer);
+    _cr_layout_queued((GtkWidget *)peer);
 }
 
 void _crb_view_set_visible(CRViewPeer peer, BOOL visible) {

@@ -59,6 +59,7 @@ BOOL _crb_view_height_depends_on_width(CRViewPeer peer) {
 
 void _crb_view_set_size_request(CRViewPeer peer, int width, int height) {
     gtk_widget_set_size_request((GtkWidget *)peer, width, height);
+    _cr_layout_queued((GtkWidget *)peer);
 }
 
 void _crb_view_place(CRViewPeer peer, int x, int y, int width, int height) {
@@ -71,8 +72,54 @@ void _crb_view_place(CRViewPeer peer, int x, int y, int width, int height) {
     _cr_gtk_allocate_child((GtkWidget *)peer, x, y, width, height);
 }
 
+/* --- Layout requests which GTK would lose ---
+   GTK notes a queued resize or allocation in the widget and in every widget around it, and stops at the first one which
+   has the note already: the rest of the way was told before. A request which comes from inside of a layout breaks that:
+   the widgets around drop their notes when their own allocation ends, while the widget keeps its note if it was placed
+   before in the same pass. From then on GTK ignores every request at that widget and below it, until something else
+   allocates it: the rows of a table kept the width which the scroll view had a step earlier in the drag of a divider.
+   So the widgets of a request from inside of a layout are marked, and the next request from outside which meets a mark
+   tells all the widgets around it once more. (Not at the end of the layout itself: a view which queues something in every
+   layout would then never come to rest.) */
+
+static int g_layoutDepth;
+
+void _cr_layout_begin(void) { g_layoutDepth++; }
+void _cr_layout_end(void) { g_layoutDepth--; }
+
+static GQuark _cr_layout_mark(void) {
+    static GQuark quark;
+    if (!quark) quark = g_quark_from_static_string("cr-queued-in-layout");
+    return quark;
+}
+
+void _cr_layout_queued(GtkWidget *widget) {
+    GQuark mark = _cr_layout_mark();
+    if (g_layoutDepth > 0) {
+        for (GtkWidget *w = widget; w; w = gtk_widget_get_parent(w)) {
+            g_object_set_qdata(G_OBJECT(w), mark, GINT_TO_POINTER(1));
+        }
+        return;
+    }
+    BOOL marked = NO;
+    for (GtkWidget *w = widget; w; w = gtk_widget_get_parent(w)) {
+        if (!g_object_get_qdata(G_OBJECT(w), mark)) continue;
+        g_object_set_qdata(G_OBJECT(w), mark, NULL);
+        marked = YES;
+    }
+    if (!marked) return;
+    for (GtkWidget *w = gtk_widget_get_parent(widget); w; w = gtk_widget_get_parent(w)) {
+#if CR_GTK == 3
+        gtk_widget_queue_resize_no_redraw(w);
+#else
+        gtk_widget_queue_resize(w);
+#endif
+    }
+}
+
 void _crb_view_queue_layout(CRViewPeer peer) {
     gtk_widget_queue_resize((GtkWidget *)peer);
+    _cr_layout_queued((GtkWidget *)peer);
 }
 
 /* --- The view widget's entry points --- */
@@ -98,6 +145,8 @@ void _cr_al_allocate_impl(GtkWidget *widget, int width, int height) {
     _CRAutoLayoutGtkWidget *self = (_CRAutoLayoutGtkWidget *)widget;
     if (self->objc_container && width > 0 && height > 0) {
         NSView *view = (__bridge NSView *)self->objc_container;
+        _cr_layout_begin();
         _CRViewLayoutAllocate(view, widget, width, height);
+        _cr_layout_end();
     }
 }

@@ -83,6 +83,11 @@ extern GtkSizeRequestMode _cr_al_get_request_mode_impl(GtkWidget *widget);
 extern void _cr_al_measure_impl(GtkWidget *widget, GtkOrientation orientation, int for_size, int *minimum, int *natural);
 /* The widget got its size: lays out the subviews (which the backend then does not have to know about) */
 extern void _cr_al_allocate_impl(GtkWidget *widget, int width, int height);
+/* Around code which GTK runs while it allocates widgets */
+extern void _cr_layout_begin(void);
+extern void _cr_layout_end(void);
+/* After gtk_widget_queue_resize or gtk_widget_queue_allocate for a view, which GTK may ignore (gtk/CRViewLayout.m) */
+extern void _cr_layout_queued(GtkWidget *widget);
 /* Whether the widget paints anything of its own (a drawRect: or a layer) at this size */
 extern gboolean _cr_view_paint_needed(GtkWidget *widget, int width, int height);
 /* Paints the layer tree, then drawRect:, into cr, which has its origin at the top left of the widget */

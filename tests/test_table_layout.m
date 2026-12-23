@@ -33,6 +33,20 @@ static void pump(void) {
 #endif
 }
 
+/* What the main loop has to do now, and one frame */
+static void turn(void) {
+#ifdef _WIN32
+    _CRPlatformPumpMainLoop(5);
+#elif defined(__APPLE__)
+    [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+#else
+    for (int i = 0; i < 10; i++) {
+        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
+        g_usleep(2000);
+    }
+#endif
+}
+
 typedef NSView *(^CellMaker)(NSTableColumn *column, NSInteger row);
 
 @interface LayoutOwner : NSObject <NSTableViewDataSource, NSTableViewDelegate> {
@@ -266,6 +280,72 @@ static void test_columns_follow_the_width(void) {
     ASSERT_EQ(table.tableColumns[1].width, 151);
     [window close];
 }
+
+/* The cells, and what constraints place in them, follow every step of a divider, the last one too */
+static void check_cells_follow_a_divider(BOOL header) {
+    LayoutOwner *owner = [[LayoutOwner alloc] init];
+    owner->rows = 30;
+    owner->make = ^NSView *(NSTableColumn *column, NSInteger row) {
+        NSTableCellView *cell = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
+        NSTextField *text = [NSTextField labelWithString:@"a long text which does not fit in any of the widths used here at all"];
+        text.lineBreakMode = NSLineBreakByTruncatingTail;
+        text.translatesAutoresizingMaskIntoConstraints = NO;
+        [cell addSubview:text];
+        cell.textField = text;
+        [NSLayoutConstraint activateConstraints:@[
+            [text.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor],
+            [text.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor],
+            [text.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
+        ]];
+        return cell;
+    };
+    NSTableView *table = table_of(owner, @[ @100 ]);
+    if (!header) table.headerView = nil;
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    scroll.hasVerticalScroller = YES;
+    scroll.hasHorizontalScroller = YES;
+    scroll.autohidesScrollers = YES;
+    scroll.documentView = table;
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    NSView *pane = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 240)];
+    [pane addSubview:scroll];
+    [NSLayoutConstraint activateConstraints:@[
+        [scroll.topAnchor constraintEqualToAnchor:pane.topAnchor constant:20],
+        [scroll.leadingAnchor constraintEqualToAnchor:pane.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:pane.trailingAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:pane.bottomAnchor],
+        [scroll.widthAnchor constraintGreaterThanOrEqualToConstant:200],
+    ]];
+    NSSplitView *split = [[NSSplitView alloc] initWithFrame:NSMakeRect(0, 0, 600, 240)];
+    split.vertical = YES;
+    split.dividerStyle = NSSplitViewDividerStyleThin;
+    [split addArrangedSubview:pane];
+    [split addArrangedSubview:[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 240)]];
+    NSWindow *window = new_window(600, 240);
+    window.contentView = split;
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    const CGFloat stops[] = { 400, 300, 390, 250, 260, 200, 350, 340, 200 };
+    CGFloat position = 300;
+    for (size_t i = 0; i < sizeof(stops) / sizeof(stops[0]); i++) {
+        /* as a drag does it: some steps in one turn of the main loop, some in turns of their own */
+        for (int n = 0; position != stops[i]; n++) {
+            position += position < stops[i] ? 5 : -5;
+            [split setPosition:position ofDividerAtIndex:0];
+            if (n % 3 != 0) turn();
+        }
+        pump();
+        CGFloat width = table.tableColumns[0].width;
+        ASSERT_DOUBLE_EQ(width, scroll.contentSize.width - 32, 0.6);
+        NSTableCellView *cell = [table viewAtColumn:0 row:1 makeIfNecessary:NO];
+        ASSERT_TRUE(cell != nil);
+        ASSERT_DOUBLE_EQ(cell.textField.frame.size.width, width, 4.5); /* (AppKit's label is wider than its text) */
+    }
+    [window close];
+}
+
+static void test_cells_follow_a_divider(void) { check_cells_follow_a_divider(NO); }
+static void test_cells_under_a_header_follow_a_divider(void) { check_cells_follow_a_divider(YES); }
 
 /* Columns which leave room in a scroll view that already had a size keep their widths */
 static void test_columns_with_room_to_spare(void) {
@@ -777,6 +857,8 @@ void run_table_layout_tests(void) {
     RUN_TEST(test_cell_view_constraints);
     RUN_TEST(test_custom_row_heights);
     RUN_TEST(test_columns_follow_the_width);
+    RUN_TEST(test_cells_follow_a_divider);
+    RUN_TEST(test_cells_under_a_header_follow_a_divider);
     RUN_TEST(test_columns_with_room_to_spare);
     RUN_TEST(test_uniform_column_autoresizing);
     RUN_TEST(test_single_column_that_fits_does_not_scroll);
