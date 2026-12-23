@@ -642,6 +642,87 @@ static void test_shift_tab_runs_its_item(void) {
     shortcuts_end();
 }
 
+/* A Cyrillic layout: an item with a letter of the layout runs with Control, with Alt and alone, in both cases, as in
+   AppKit; with Command AppKit only looks for the Latin letter of the place of the key. That one is found with Control
+   too, after the letter of the layout. */
+static void test_letters_of_other_scripts_run_their_items(void) {
+    KEView *view = shortcuts_begin();
+#ifdef _WIN32
+    cr_test_use_russian_layout();
+#endif
+#define PRESS_EF(flags) PRESS('A', ((flags) & SHIFT) ? GDK_KEY_Cyrillic_EF : GDK_KEY_Cyrillic_ef, 38, flags)
+    int small[6], capital[4], command[2], both, latin, punctuation[2], inField;
+    set_shortcuts(@"ф", CTRL, @"ф", ALT);
+    small[0] = PRESS_EF(CTRL);
+    small[1] = PRESS_EF(ALT);
+    small[2] = PRESS_EF(CTRL | SHIFT);
+    set_shortcuts(@"ф", 0, @"ф", CTRL | SHIFT);
+    small[3] = PRESS_EF(0);
+    small[4] = PRESS_EF(CTRL | SHIFT);
+    small[5] = PRESS_EF(CTRL);
+    set_shortcuts(@"Ф", CTRL, @"Ф", ALT | SHIFT);
+    capital[0] = PRESS_EF(CTRL | SHIFT);
+    capital[1] = PRESS_EF(ALT | SHIFT);
+    capital[2] = PRESS_EF(CTRL);
+    capital[3] = PRESS_EF(ALT);
+    set_shortcuts(@"ф", SUPER, nil, 0);
+    command[0] = PRESS_EF(SUPER);
+    set_shortcuts(@"a", SUPER, nil, 0);
+    command[1] = PRESS_EF(SUPER);
+    set_shortcuts(@"a", CTRL, nil, 0);
+    latin = PRESS_EF(CTRL);
+    set_shortcuts(@"a", CTRL, @"ф", CTRL);
+    both = PRESS_EF(CTRL);
+    NSString *bothRan = g_shortcutTarget->last;
+    /* the key of the comma types б: with Shift it is not the comma alone */
+    set_shortcuts(@",", CTRL, nil, 0);
+#define PRESS_BE(flags) PRESS(VK_OEM_COMMA, ((flags) & SHIFT) ? GDK_KEY_Cyrillic_BE : GDK_KEY_Cyrillic_be, 59, flags)
+    punctuation[0] = PRESS_BE(CTRL);
+    punctuation[1] = PRESS_BE(CTRL | SHIFT);
+    /* Select All of a text field is not taken away */
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 10, 120, 24)];
+    [view addSubview:field];
+    pump();
+    [g_shortcutWindow makeFirstResponder:field];
+    pump();
+    set_shortcuts(@"ф", CTRL, @"ф", 0);
+    inField = PRESS_EF(CTRL) + PRESS_EF(0);
+#ifdef _WIN32
+    cr_test_use_us_layout();
+#endif
+    shortcuts_end();
+    ASSERT_EQ(small[0], 1);
+    ASSERT_EQ(small[1], 1);
+    ASSERT_EQ(small[2], 0);
+    ASSERT_EQ(small[3], 1);
+    ASSERT_EQ(small[4], 1);
+    ASSERT_EQ(small[5], 0);
+    ASSERT_EQ(capital[0], 1);
+    ASSERT_EQ(capital[1], 1);
+    ASSERT_EQ(capital[2], 0);
+    ASSERT_EQ(capital[3], 0);
+    ASSERT_EQ(command[0], 0);
+    ASSERT_EQ(command[1], 1);
+    ASSERT_EQ(latin, 1);
+    ASSERT_EQ(both, 1);
+    ASSERT_STR_EQ(bothRan.UTF8String, "second");
+    ASSERT_EQ(punctuation[0], 1);
+    ASSERT_EQ(punctuation[1], 0);
+    ASSERT_EQ(inField, 0);
+}
+
+#ifndef _WIN32
+static void test_greek_letters_run_their_items(void) {
+    shortcuts_begin();
+    set_shortcuts(@"α", CTRL, @"Α", CTRL);
+    ASSERT_EQ(PRESS('A', GDK_KEY_Greek_alpha, 38, CTRL), 1);
+    ASSERT_STR_EQ(g_shortcutTarget->last.UTF8String, "first");
+    ASSERT_EQ(PRESS('A', GDK_KEY_Greek_ALPHA, 38, CTRL | SHIFT), 1);
+    ASSERT_STR_EQ(g_shortcutTarget->last.UTF8String, "second");
+    shortcuts_end();
+}
+#endif
+
 /* The keys above F12, up to F35 (Windows has key codes up to F24): the event, and the item which names them */
 static void test_function_keys_above_f12(void) {
     /* the codes a Mac has: F13 to F20 */
@@ -705,5 +786,9 @@ void run_key_events_tests(void) {
     RUN_TEST(test_shifted_symbols_run_with_and_without_shift_in_the_mask);
     RUN_TEST(test_shifted_symbol_stays_with_a_text_field);
     RUN_TEST(test_shift_tab_runs_its_item);
+    RUN_TEST(test_letters_of_other_scripts_run_their_items);
+#ifndef _WIN32
+    RUN_TEST(test_greek_letters_run_their_items);
+#endif
     RUN_TEST(test_function_keys_above_f12);
 }

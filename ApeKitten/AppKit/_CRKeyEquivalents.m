@@ -182,7 +182,15 @@ static BOOL _cr_perform_menu_key(CRKey typed, CRKey key, NSEventModifierFlags fl
     /* (as in AppKit an item may name Shift+Tab by either character: _CRMenuItemKey has one key for both) */
     if (key == CRKeyBackTab) typed = key = CRKeyTab;
     /* (the key by its place is the one without Shift: a comma there with Shift held is not the comma alone) */
-    NSMenuItem *item = key == typed ? _cr_find_typed_key_item(main, key, want) : _cr_find_key_item(main, key, want);
+    NSMenuItem *item = nil;
+    if (key == typed) {
+        item = _cr_find_typed_key_item(main, key, want);
+    } else {
+        /* A layout of another script: an item with its letter (ф) comes first. As in AppKit not with Command, which
+           makes such a layout type the Latin letters. */
+        if (!(want & NSEventModifierFlagCommand)) item = _cr_find_typed_key_item(main, typed, want);
+        if (!item) item = _cr_find_key_item(main, key, want);
+    }
     /* A Mac menu's Delete item has the Delete key (Backspace) for its key equivalent; on a keyboard with a Delete key
        of its own, that one deletes too, unless an item has it */
     if (!item && key == CRKeyDelete) item = _cr_find_key_item(main, CRKeyBackspace, want);

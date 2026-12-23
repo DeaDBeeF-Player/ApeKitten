@@ -183,8 +183,9 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
   area: setting it keeps the size of the client area.
 - Modifiers are not mapped: Control is Ctrl, Command is the Windows key, and key equivalents are matched literally (a
   program that wants Ctrl+W gives its item the Control mask; the menus show Ctrl+ and Win+). Key equivalents go through the dispatch which Linux uses too (no accelerator table); the menus
-  show them. With Control held, a layout of another script (Cyrillic, Greek) gives the Latin key, as on macOS; typing
-  is the layout's.
+  show them. With Control held, a layout of another script (Cyrillic, Greek) gives the item with its own letter, else
+  the one with the Latin key of that place; with the Windows key only the latter, as Command does on macOS. Typing is
+  the layout's.
 - Hide minimizes the program's windows (the taskbar restores them), Hide Others those of other programs, and Bring All
   to Front raises the program's. Undo and Redo go to the window's undo manager when no view answers them.
 - There is no Dock: `applicationDockMenu:` and `applicationShouldHandleReopen:hasVisibleWindows:` are never sent.
