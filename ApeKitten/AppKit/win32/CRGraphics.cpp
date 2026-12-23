@@ -609,6 +609,30 @@ void draw_bitmap(CGContext *c, CGImage *image, const Mat &m, double alpha, int m
         draw_nearest(c, image, m, alpha, margin);
         return;
     }
+    if (m.b == 0.0 && m.c == 0.0 && (m.a < 0.0 || m.d < 0.0)) {
+        /* GDI+ would move a mirrored picture by a pixel: one with its pixels the other way around is drawn */
+        CGImage *turned = _cr_image_create((size_t)image->w, (size_t)image->h);
+        if (!turned) return;
+        turned->opaque = image->opaque;
+        for (int y = 0; y < image->h; y++) {
+            const uint32_t *src = image->px + (size_t)(m.d < 0.0 ? image->h - 1 - y : y) * image->row;
+            uint32_t *dst = turned->px + (size_t)y * turned->row;
+            for (int x = 0; x < image->w; x++) dst[x] = src[m.a < 0.0 ? image->w - 1 - x : x];
+        }
+        Mat place = m;
+        if (m.a < 0.0) {
+            place.a = -m.a;
+            place.tx += m.a * image->w;
+        }
+        if (m.d < 0.0) {
+            place.d = -m.d;
+            place.ty += m.d * image->h;
+        }
+        draw_bitmap(c, turned, place, alpha, margin);
+        flush(c);
+        _cr_image_release(turned);
+        return;
+    }
     alpha *= c->cur.alpha;
     if (!begin_paint(c)) return;
     if (!set_transform(c->g, m)) {
@@ -1228,11 +1252,11 @@ void _cr_gfx_paint_path(struct CGContext *c, int stroke, const double rgba[4]) {
 }
 
 /* The transform from the pixels of an image which is drawn in the rectangle to the device */
-static Mat image_matrix(CGContext *c, double x, double y, double w, double h, const CGImage *image) {
+static Mat image_matrix(CGContext *c, double x, double y, double w, double h, const CGImage *image, int upright) {
     Mat m = c->cur.ctm;
-    /* upright either way: the first row of the image is at the end of the rectangle which is the top one before any
-       transform of the program */
-    int down = _cr_gfx_is_flipped(c);
+    /* the first row of the image is at the greatest y; upright: at the end of the rectangle which is the top one before
+       any transform of the program */
+    int down = upright && _cr_gfx_is_flipped(c);
     double ox = x, oy = down ? y : y + h;
     double sx = w / image->w, sy = down ? h / image->h : -h / image->h;
     m.tx += m.a * ox + m.c * oy;
@@ -1242,8 +1266,9 @@ static Mat image_matrix(CGContext *c, double x, double y, double w, double h, co
     m.c *= sy;
     m.d *= sy;
     /* a picture at its own size goes pixel for pixel */
-    if (fabs(m.a - 1) < 1e-6 && fabs(m.d - 1) < 1e-6 && fabs(m.b) < 1e-6 && fabs(m.c) < 1e-6) {
-        m.a = m.d = 1;
+    if (fabs(fabs(m.a) - 1) < 1e-6 && fabs(fabs(m.d) - 1) < 1e-6 && fabs(m.b) < 1e-6 && fabs(m.c) < 1e-6) {
+        m.a = m.a < 0 ? -1 : 1;
+        m.d = m.d < 0 ? -1 : 1;
         m.b = m.c = 0;
         m.tx = floor(m.tx + 0.5);
         m.ty = floor(m.ty + 0.5);
@@ -1252,13 +1277,13 @@ static Mat image_matrix(CGContext *c, double x, double y, double w, double h, co
 }
 
 void _cr_gfx_draw_image(struct CGContext *c, double x, double y, double w, double h, struct CGImage *image,
-                        double alpha) {
+                        int upright, double alpha) {
     if (!c || !image || !(w > 0) || !(h > 0) || image == c->target) return;
-    draw_bitmap(c, image, image_matrix(c, x, y, w, h, image), alpha);
+    draw_bitmap(c, image, image_matrix(c, x, y, w, h, image, upright), alpha);
 }
 
 void _cr_gfx_composite_image(struct CGContext *c, const double rect[4], const double whole[4], struct CGImage *image,
-                             int operation, double alpha) {
+                             int upright, int operation, double alpha) {
     if (!c || !image || image == c->target || !(rect[2] > 0) || !(rect[3] > 0) || !(whole[2] > 0) || !(whole[3] > 0)) {
         return;
     }
@@ -1289,7 +1314,7 @@ void _cr_gfx_composite_image(struct CGContext *c, const double rect[4], const do
     CGImage *shape = _cr_image_create((size_t)(x1 - x0), (size_t)(y1 - y0));
     CGContext *layer = _cr_gfx_create(picture);
     if (layer && shape) {
-        Mat m = image_matrix(c, whole[0], whole[1], whole[2], whole[3], image);
+        Mat m = image_matrix(c, whole[0], whole[1], whole[2], whole[3], image, upright);
         m.tx -= x0;
         m.ty -= y0;
         layer->cur.interpolation = c->cur.interpolation;

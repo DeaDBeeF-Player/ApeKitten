@@ -5,6 +5,7 @@
 
 #import "_CRControls.h"
 #import "_CRImage.h"
+#import "backend/_crb_drawing.h"
 
 /* The initializers here do not follow Apple's chain of designated initializers which the headers declare
    (NS_DESIGNATED_INITIALIZER as in Apple's headers); they behave as they always did. */
@@ -110,7 +111,7 @@
        stretched from its pixels to drawW x drawH points */
     CGImageRef bitmap = [img _copySurfaceForDestination:NSMakeSize(drawW, drawH) context:c];
     if (bitmap) {
-        CGContextDrawImage(c, CGRectMake(0.0, 0.0, drawW, drawH), bitmap);
+        _crb_draw_image(c, CGRectMake(0.0, 0.0, drawW, drawH), bitmap, 1.0);
         CGImageRelease(bitmap);
     }
     CGContextRestoreGState(c);

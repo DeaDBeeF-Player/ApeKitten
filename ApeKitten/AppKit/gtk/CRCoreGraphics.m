@@ -549,17 +549,14 @@ void CGContextDrawPath(CGContextRef c, CGPathDrawingMode mode) {
     }
 }
 
-void CGContextDrawImage(CGContextRef c, CGRect rect, CGImageRef image) {
-    _crb_draw_image(c, rect, image, 1.0);
-}
-
-/* Makes the image, which lies at rect, the source; the transform is that of its pixels afterwards. NO: nothing to draw. */
-static BOOL _cr_cg_set_image_source(CGContextRef c, CGRect rect, CGImageRef image) {
+/* Makes the image, which lies at rect, the source; the transform is that of its pixels afterwards. NO: nothing to draw.
+   The first row of the image is at the greatest y, unless it shall be upright and y points down. */
+static BOOL _cr_cg_set_image_source(CGContextRef c, CGRect rect, CGImageRef image, BOOL upright) {
     double imgW = (double)cairo_image_surface_get_width(image);
     double imgH = (double)cairo_image_surface_get_height(image);
     if (imgW <= 0.0 || imgH <= 0.0 || rect.size.width <= 0.0 || rect.size.height <= 0.0) return NO;
-    if (CGContextIsFlipped(c)) {
-        /* A flipped context (Y down): the image is already upright when drawn top-down, as NSImage does it */
+    if (upright && CGContextIsFlipped(c)) {
+        /* A flipped context (Y down): the image is upright when drawn top-down */
         cairo_translate(c, rect.origin.x, rect.origin.y);
         cairo_scale(c, rect.size.width / imgW, rect.size.height / imgH);
     } else {
@@ -577,15 +574,23 @@ static BOOL _cr_cg_set_image_source(CGContextRef c, CGRect rect, CGImageRef imag
     return YES;
 }
 
-void _crb_draw_image(CGContextRef c, CGRect rect, CGImageRef image, CGFloat alpha) {
+static void _cr_cg_draw_image(CGContextRef c, CGRect rect, CGImageRef image, BOOL upright, CGFloat alpha) {
     if (!c || !image || _cr_cg_singular(c)) return;
     cairo_save(c);
-    if (_cr_cg_set_image_source(c, rect, image)) {
+    if (_cr_cg_set_image_source(c, rect, image, upright)) {
         _cr_cg_begin_mask(c);
         cairo_paint_with_alpha(c, alpha * _crb_context_alpha(c));
         _cr_cg_end_mask(c);
     }
     cairo_restore(c);
+}
+
+void CGContextDrawImage(CGContextRef c, CGRect rect, CGImageRef image) {
+    _cr_cg_draw_image(c, rect, image, NO, 1.0);
+}
+
+void _crb_draw_image(CGContextRef c, CGRect rect, CGImageRef image, CGFloat alpha) {
+    _cr_cg_draw_image(c, rect, image, YES, alpha);
 }
 
 static cairo_operator_t _cr_cairo_operator(NSUInteger operation) {
@@ -622,8 +627,8 @@ static cairo_operator_t _cr_cairo_operator(NSUInteger operation) {
     }
 }
 
-void _crb_composite_image(CGContextRef c, CGRect rect, CGRect whole, CGImageRef image, NSUInteger operation,
-                          CGFloat alpha) {
+void _crb_composite_image(CGContextRef c, CGRect rect, CGRect whole, CGImageRef image, BOOL upright,
+                          NSUInteger operation, CGFloat alpha) {
     if (!c || !image || _cr_cg_singular(c) || !(rect.size.width > 0.0) || !(rect.size.height > 0.0)) return;
     _CRCGData *d = cairo_get_user_data(c, &g_cgDataKey);
     cairo_pattern_t *mask = d ? d->cur.mask : NULL;
@@ -636,7 +641,7 @@ void _crb_composite_image(CGContextRef c, CGRect rect, CGRect whole, CGImageRef 
         cairo_push_group(c);
         cairo_reset_clip(c);
     }
-    BOOL drawn = _cr_cg_set_image_source(c, whole, image);
+    BOOL drawn = _cr_cg_set_image_source(c, whole, image, upright);
     /* the edges are those of the clip: the picture itself does not fade out there */
     if (drawn) cairo_pattern_set_extend(cairo_get_source(c), CAIRO_EXTEND_PAD);
     cairo_pattern_t *source;

@@ -18,6 +18,7 @@
 #import "../_CRImage.h"
 #import "../backend/_crb_theme.h"
 #import "../backend/_crb_text.h"
+#import "../backend/_crb_drawing.h"
 #import "../backend/_crb_image.h"
 #import "../backend/_crb_toolbar.h"
 #include <commdlg.h>
@@ -77,7 +78,7 @@ static NSSize _cr_image_points(NSImage *image, CGFloat maxHeight) {
 static void _cr_draw_image(CGContextRef c, NSImage *image, CGRect r) {
     CGImageRef bitmap = [image _copySurfaceForDestination:r.size context:c];
     if (!bitmap) return;
-    CGContextDrawImage(c, r, bitmap);
+    _crb_draw_image(c, r, bitmap, 1.0);
     CGImageRelease(bitmap);
 }
 
@@ -89,9 +90,9 @@ static void _cr_draw_tinted_image(CGContextRef c, NSImage *image, CGRect r, CRTh
     CGImageRef tinted = _CRImageCreateBlank((int)width, (int)height);
     CGContextRef into = tinted ? _crb_image_context(tinted) : NULL;
     if (into) {
-        CGContextDrawImage(into, CGRectMake(0, 0, width, height), bitmap);
+        _crb_draw_image(into, CGRectMake(0, 0, width, height), bitmap, 1.0);
         _CRImageTint(tinted, [NSColor colorWithSRGBRed:colour.r green:colour.g blue:colour.b alpha:1.0]);
-        CGContextDrawImage(c, r, tinted);
+        _crb_draw_image(c, r, tinted, 1.0);
     }
     CGImageRelease(tinted);
     CGImageRelease(bitmap);

@@ -27,8 +27,8 @@ extern void _crb_stroke_path(CGContextRef _Nullable c, const CGFloat rgba[_Nonnu
 extern void _crb_set_hairline(CGContextRef _Nullable c);
 
 /* Says which way y points in the space which the drawing starts with: down (flipped) or up. A part of the graphics state.
-   Text and pictures are drawn upright in that space, and turn and mirror with every transform after that, as in AppKit.
-   CGContextIsFlipped answers it; without this call it goes by the sign of the y scale at the time. */
+   Text and the pictures of _crb_draw_image are drawn upright in that space, and turn and mirror with every transform after
+   that, as in AppKit. CGContextIsFlipped answers it; without this call it goes by the sign of the y scale at the time. */
 extern void _crb_set_flipped(CGContextRef _Nullable c, BOOL flipped);
 
 /* The whole current transform, in the backend's own device space: only for putting back what was read before */
@@ -38,14 +38,15 @@ extern void _crb_set_ctm(CGContextRef _Nullable c, CGAffineTransform ctm);
 /* The alpha of CGContextSetAlpha, which every backend applies to all it paints, text included */
 extern CGFloat _crb_context_alpha(CGContextRef _Nullable c);
 
-/* CGContextDrawImage with the opacity of the picture, multiplied with the context's alpha */
+/* Draws the picture upright, also where y points down (CGContextDrawImage draws upside down there), with an opacity which
+   is multiplied with the context's alpha: what controls, layers and image views show */
 extern void _crb_draw_image(CGContextRef _Nullable c, CGRect rect, CGImageRef _Nullable image, CGFloat alpha);
 
 /* Combines the part of the picture within `rect` with what is there, by an NSCompositingOperation; the whole picture would
-   lie at `whole`. Nothing changes outside of `rect`, whatever the operation. `alpha` as for _crb_draw_image; the current
-   path stays. */
+   lie at `whole`, `upright` as by _crb_draw_image or else as by CGContextDrawImage. Nothing changes outside of `rect`,
+   whatever the operation. `alpha` as for _crb_draw_image; the current path stays. */
 extern void _crb_composite_image(CGContextRef _Nullable c, CGRect rect, CGRect whole, CGImageRef _Nullable image,
-                                 NSUInteger operation, CGFloat alpha);
+                                 BOOL upright, NSUInteger operation, CGFloat alpha);
 
 /* The blurred silhouette of the rounded rectangle from (0, 0) to size (a shadow) */
 extern void _crb_fill_blurred_rounded_rect(CGContextRef _Nullable c, CGSize size, CGFloat cornerRadius,

@@ -109,8 +109,8 @@ void _CRGraphicsContextPush(CGContextRef c, CGFloat height, BOOL flipped) {
     _cr_push(c, height, flipped, NO);
 }
 
-void _CRGraphicsContextPushOwned(CGContextRef c, CGFloat height) {
-    if (!_cr_push(c, height, NO, YES) && c) CGContextRelease(c);
+void _CRGraphicsContextPushOwned(CGContextRef c, CGFloat height, BOOL flipped) {
+    if (!_cr_push(c, height, flipped, YES) && c) CGContextRelease(c);
 }
 
 void _CRGraphicsContextPop(void) {

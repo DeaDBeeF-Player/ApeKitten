@@ -11,6 +11,7 @@
 
 #import "_cr_win32_control.h"
 #import "../backend/_crb_theme.h"
+#import "../backend/_crb_drawing.h"
 #import "../backend/_crb_image.h"
 
 #define CR_PEER_PROPERTY L"ApeKittenPeer"
@@ -392,8 +393,8 @@ BOOL _cr_win32_control_message(_CRWin32Window *w, UINT message, WPARAM wparam, L
             RECT r;
             GetWindowRect(hwnd, &r);
             MapWindowPoints(NULL, w->hwnd, (POINT *)&r, 2);
-            CGContextDrawImage(c, CGRectMake(-r.left, -r.top, CGImageGetWidth(w->back), CGImageGetHeight(w->back)),
-                               w->back);
+            _crb_draw_image(c, CGRectMake(-r.left, -r.top, CGImageGetWidth(w->back), CGImageGetHeight(w->back)),
+                            w->back, 1.0);
         }
         double scale = fontScale > 0 ? fontScale : 1.0;
         CGContextScaleCTM(c, scale, scale);

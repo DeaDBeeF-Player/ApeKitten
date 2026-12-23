@@ -369,12 +369,12 @@ static void test_draw_rect_shows_a_pixel_buffer(void) {
         [view setNeedsDisplay:YES];
         CGImageRef image = _cr_win32_window_render(window);
         ASSERT_TRUE(image != NULL);
-        /* upright either way, with sharp edges between the quadrants */
-        ASSERT_EQ(window_px(image, window, 21, 49), 0xFFFF0000);
-        ASSERT_EQ(window_px(image, window, 59, 31), 0xFFFF0000);
-        ASSERT_EQ(window_px(image, window, 61, 49), 0xFF00FF00);
-        ASSERT_EQ(window_px(image, window, 59, 29), 0xFF0000FF);
-        ASSERT_EQ(window_px(image, window, 61, 29), 0xFF000000);
+        /* upside down in a flipped view, with sharp edges between the quadrants */
+        ASSERT_EQ(window_px(image, window, 21, flipped ? 11 : 49), 0xFFFF0000);
+        ASSERT_EQ(window_px(image, window, 59, flipped ? 29 : 31), 0xFFFF0000);
+        ASSERT_EQ(window_px(image, window, 61, flipped ? 11 : 49), 0xFF00FF00);
+        ASSERT_EQ(window_px(image, window, 59, flipped ? 31 : 29), 0xFF0000FF);
+        ASSERT_EQ(window_px(image, window, 61, flipped ? 31 : 29), 0xFF000000);
         ASSERT_EQ(window_px(image, window, 101, 29), 0xFFFFFFFF);
     }
 }

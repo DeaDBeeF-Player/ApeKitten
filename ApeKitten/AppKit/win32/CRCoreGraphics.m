@@ -150,18 +150,18 @@ void _crb_fill_path(CGContextRef c, const CGFloat rgba[4]) { _cr_gfx_paint_path(
 void _crb_stroke_path(CGContextRef c, const CGFloat rgba[4]) { _cr_gfx_paint_path(c, 1, rgba); }
 
 void CGContextDrawImage(CGContextRef c, CGRect rect, CGImageRef image) {
-    _crb_draw_image(c, rect, image, 1.0);
+    _cr_gfx_draw_image(c, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height, image, 0, 1.0);
 }
 
 void _crb_draw_image(CGContextRef c, CGRect rect, CGImageRef image, CGFloat alpha) {
-    _cr_gfx_draw_image(c, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height, image, alpha);
+    _cr_gfx_draw_image(c, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height, image, 1, alpha);
 }
 
-void _crb_composite_image(CGContextRef c, CGRect rect, CGRect whole, CGImageRef image, NSUInteger operation,
-                          CGFloat alpha) {
+void _crb_composite_image(CGContextRef c, CGRect rect, CGRect whole, CGImageRef image, BOOL upright,
+                          NSUInteger operation, CGFloat alpha) {
     const double part[4] = { rect.origin.x, rect.origin.y, rect.size.width, rect.size.height };
     const double all[4] = { whole.origin.x, whole.origin.y, whole.size.width, whole.size.height };
-    _cr_gfx_composite_image(c, part, all, image, (int)operation, alpha);
+    _cr_gfx_composite_image(c, part, all, image, upright, (int)operation, alpha);
 }
 
 /* --- Gradients --- */

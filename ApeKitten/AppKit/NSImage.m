@@ -316,6 +316,12 @@ CGImageRef _CRImageCopySurface(NSImage *image, int pixelWidth, int pixelHeight, 
 /* Drawing into the image: the program draws in the points of the image, the bitmap has the pixels of the scale it was
    made at (a 2x bitmap for an image of 16 points on a 2x screen), so the drawing is sharp and the size stays in points */
 - (void)lockFocus {
+    [self lockFocusFlipped:NO];
+}
+
+/* Flipped: y points down in the image. A picture of CGContextDrawImage is upside down in it then, as in a flipped view;
+   text and -drawInRect: stay upright. */
+- (void)lockFocusFlipped:(BOOL)flipped {
     if (!_surface && _size.width > 0 && _size.height > 0) {
         double scale = _cr_default_image_scale();
         int w = (int)(_size.width * scale + 1e-6), h = (int)(_size.height * scale + 1e-6);
@@ -327,13 +333,8 @@ CGImageRef _CRImageCopySurface(NSImage *image, int pixelWidth, int pixelHeight, 
             CGContextScaleCTM(c, (double)CGImageGetWidth(_surface) / _size.width,
                               (double)CGImageGetHeight(_surface) / _size.height);
         }
-        _CRGraphicsContextPushOwned(c, _size.height);
+        _CRGraphicsContextPushOwned(c, _size.height, flipped);
     }
-}
-
-- (void)lockFocusFlipped:(BOOL)flipped {
-    (void)flipped;
-    [self lockFocus];
 }
 
 - (void)unlockFocus {
@@ -350,8 +351,9 @@ CGImageRef _CRImageCopySurface(NSImage *image, int pixelWidth, int pixelHeight, 
     (void)imageRep;
 }
 
+/* Upright, also in a flipped view: the only one of these methods beside the one which is asked to respect that */
 - (void)drawInRect:(NSRect)rect {
-    [self drawInRect:rect fromRect:NSZeroRect operation:2 fraction:1.0];
+    [self _drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0 upright:YES];
 }
 
 - (void)drawAtPoint:(NSPoint)point
@@ -371,15 +373,25 @@ CGImageRef _CRImageCopySurface(NSImage *image, int pixelWidth, int pixelHeight, 
           fraction:(CGFloat)delta
     respectFlipped:(BOOL)respectContextIsFlipped
              hints:(NSDictionary *)hints {
-    (void)respectContextIsFlipped;
     (void)hints;
-    [self drawInRect:dstSpacePortionRect fromRect:srcSpacePortionRect operation:op fraction:delta];
+    [self _drawInRect:dstSpacePortionRect fromRect:srcSpacePortionRect operation:op fraction:delta
+              upright:respectContextIsFlipped];
 }
 
 - (void)drawInRect:(NSRect)dstSpacePortionRect
           fromRect:(NSRect)srcSpacePortionRect
          operation:(NSUInteger)op
           fraction:(CGFloat)delta {
+    [self _drawInRect:dstSpacePortionRect fromRect:srcSpacePortionRect operation:op fraction:delta upright:NO];
+}
+
+/* The top of the picture is at the greatest y of the rectangle (upside down in a flipped view), as in AppKit; upright: at
+   the top in a flipped view too */
+- (void)_drawInRect:(NSRect)dstSpacePortionRect
+           fromRect:(NSRect)srcSpacePortionRect
+          operation:(NSUInteger)op
+           fraction:(CGFloat)delta
+            upright:(BOOL)upright {
     if (!_surface && !_pdf && !_handler) return;
     NSGraphicsContext *ctx = [NSGraphicsContext currentContext];
     if (!ctx) return;
@@ -391,9 +403,9 @@ CGImageRef _CRImageCopySurface(NSImage *image, int pixelWidth, int pixelHeight, 
     if (!(into.size.width > 0) || !(into.size.height > 0) || !(from.size.width > 0) || !(from.size.height > 0)) return;
 
     /* The part of the image which the source rectangle covers: what is outside of the image changes nothing, whatever
-       the operation. y goes up in the source rectangle; the picture is upright in a flipped view too. */
+       the operation. y goes up in the source rectangle. */
     CGFloat scaleX = into.size.width / from.size.width, scaleY = into.size.height / from.size.height;
-    BOOL down = CGContextIsFlipped(cg) != 0;
+    BOOL down = upright && CGContextIsFlipped(cg);
     NSRect whole = NSMakeRect(into.origin.x - from.origin.x * scaleX,
                               down ? into.origin.y + (NSMaxY(from) - _size.height) * scaleY
                                    : into.origin.y - from.origin.y * scaleY,
@@ -414,8 +426,13 @@ CGImageRef _CRImageCopySurface(NSImage *image, int pixelWidth, int pixelHeight, 
     if (!bitmap) return;
     CGContextSaveGState(cg);
     CGContextSetAlpha(cg, delta); /* in place of the context's alpha, as in AppKit */
-    if (all && op == NSCompositingOperationSourceOver) CGContextDrawImage(cg, into, bitmap);
-    else _crb_composite_image(cg, into, whole, bitmap, op, 1.0);
+    if (!all || op != NSCompositingOperationSourceOver) {
+        _crb_composite_image(cg, into, whole, bitmap, upright, op, 1.0);
+    } else if (upright) {
+        _crb_draw_image(cg, into, bitmap, 1.0);
+    } else {
+        CGContextDrawImage(cg, into, bitmap);
+    }
     CGContextRestoreGState(cg);
     CGImageRelease(bitmap);
 }

@@ -38,8 +38,9 @@ extern void CGContextScaleCTM(CGContextRef c, CGFloat sx, CGFloat sy);
 extern void CGContextConcatCTM(CGContextRef c, CGAffineTransform transform);
 /* ApeKitten extension: nonzero if the space which the drawing starts with has y pointing down, as in a flipped view; zero
    if y points up. In a view, an image and a context of CGBitmapContextCreate the transforms made since do not matter; in
-   any other context it is the sign of the y scale. CGContextDrawImage and pdficon_cg_draw use it to draw upright (in a
-   flipped view too, where CGContextDrawImage of CoreGraphics draws upside down). */
+   any other context it is the sign of the y scale. pdficon_cg_draw and -[NSImage drawInRect:] use it to draw upright.
+   CGContextDrawImage does not: as in CoreGraphics the first row of the image is at the end of the rectangle with the
+   greatest y, so the image is upside down where y points down (a flipped view, CGBitmapContextCreateARGB32). */
 extern int CGContextIsFlipped(CGContextRef c);
 
 /* Clipping & alpha masking */

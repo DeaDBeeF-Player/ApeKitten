@@ -342,18 +342,18 @@ static void test_cg_draw_image(void) {
     CGContextDrawImage(c, CGRectMake(0, 0, 10, 10), image);
     CGContextDrawImage(c, CGRectMake(20, 0, 30, 30), image);
     _crb_draw_image(c, CGRectMake(60, 0, 10, 10), image, 0.5);
-    /* upright in a space with y up as well */
+    /* the first row is at the greatest y: upside down so far, and upright in a space with y up */
     CGContextTranslateCTM(c, 0, 40);
     CGContextScaleCTM(c, 1, -1);
     CGContextDrawImage(c, CGRectMake(80, 20, 10, 10), image);
     CGImageRelease(image);
-    ASSERT_PIXEL(c, 0, 0, RED, 0);
-    ASSERT_PIXEL(c, 9, 9, BLUE, 0);
+    ASSERT_PIXEL(c, 0, 0, BLUE, 0);
+    ASSERT_PIXEL(c, 9, 9, RED, 0);
     ASSERT_PIXEL(c, 10, 0, WHITE, 0);
-    ASSERT_PIXEL(c, 35, 3, RED, 1);
-    ASSERT_PIXEL(c, 35, 26, BLUE, 1);
-    ASSERT_PIXEL(c, 21, 1, RED, 1); /* the edges do not fade */
-    ASSERT_PIXEL(c, 65, 2, 0xFFFF7F7Fu, 3);
+    ASSERT_PIXEL(c, 35, 3, BLUE, 1);
+    ASSERT_PIXEL(c, 35, 26, RED, 1);
+    ASSERT_PIXEL(c, 21, 1, BLUE, 1); /* the edges do not fade */
+    ASSERT_PIXEL(c, 65, 2, 0xFFFF7F7Fu, 3); /* upright, as the controls draw */
     ASSERT_PIXEL(c, 85, 12, RED, 0);
     ASSERT_PIXEL(c, 85, 18, BLUE, 0);
     CGContextRelease(c);

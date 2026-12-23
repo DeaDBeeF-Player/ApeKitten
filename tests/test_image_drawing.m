@@ -718,6 +718,16 @@ static void test_image_source_rectangles(void) {
                      respectFlipped:YES hints:nil];
             });
             ASSERT_TRUE(shows_quarters(upright, cases[i].upright, cases[i].what));
+            /* flipped, without respecting that: upside down */
+            NSImage *turned = drawn_over(GREY, YES, ^(CGContextRef c) {
+                (void)c;
+                [picture drawInRect:NSMakeRect(4, 2, 16, 16) fromRect:from operation:(NSUInteger)op fraction:1];
+            });
+            for (int y = 0; y < 24; y++) {
+                for (int x = 0; x < 24; x++) {
+                    ASSERT_EQ(image_pixel(turned, x, y), image_pixel(plain, x, 23 - y));
+                }
+            }
         }
     }
     /* the source rectangle is in points, whatever the pixels are */
@@ -751,6 +761,85 @@ static void test_image_source_rectangles(void) {
         [picture drawInRect:NSMakeRect(4, 4, 0, 8) fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1];
         [picture drawInRect:NSMakeRect(12, 12, -8, -8) fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1];
     }), (QuarteredBox){ 0, 0, 0, 0, 0, 0 }, "no destination"));
+}
+
+/* Which way up a picture is in a space whose y points down: only -drawInRect: and the method which is asked to respect it
+   draw upright */
+static void test_images_in_flipped_contexts(void) {
+    NSImage *picture = quartered_image(RED, GREEN, BLUE, WHITE);
+    CGImageRef bitmap = CGImageRetain([picture CGImageForProposedRect:NULL context:nil hints:nil]);
+    NSRect all = NSMakeRect(0, 0, 24, 24);
+    for (int focus = 0; focus < 2; focus++) { /* in the handler of an image, and between lockFocusFlipped: and unlockFocus */
+        for (int flipped = 0; flipped < 2; flipped++) {
+            for (int kind = 0; kind < 7; kind++) {
+                void (^draw)(CGContextRef c) = ^(CGContextRef c) {
+                    CGContextSetInterpolationQuality(c, kCGInterpolationNone);
+                    switch (kind) {
+                        case 0: [picture drawInRect:all]; break;
+                        case 1:
+                            [picture drawInRect:all fromRect:NSZeroRect operation:NSCompositingOperationSourceOver
+                                       fraction:1 respectFlipped:YES hints:nil];
+                            break;
+                        case 2:
+                            [picture drawInRect:all fromRect:NSZeroRect operation:NSCompositingOperationSourceOver
+                                       fraction:1 respectFlipped:NO hints:nil];
+                            break;
+                        case 3:
+                            [picture drawInRect:all fromRect:NSZeroRect operation:NSCompositingOperationSourceOver
+                                       fraction:1];
+                            break;
+                        case 4:
+                            CGContextScaleCTM(c, 3, 3);
+                            [picture drawAtPoint:NSZeroPoint fromRect:NSZeroRect operation:NSCompositingOperationCopy
+                                        fraction:1];
+                            break;
+                        case 5: CGContextDrawImage(c, NSRectToCGRect(all), bitmap); break;
+                        default: /* the lower half of the space */
+                            [[NSColor redColor] setFill];
+                            NSRectFill(NSMakeRect(0, 0, 24, 12));
+                            break;
+                    }
+                };
+                NSImage *image;
+                if (focus) {
+                    image = [[NSImage alloc] initWithSize:NSMakeSize(24, 24)];
+                    [image lockFocusFlipped:flipped];
+                    draw([NSGraphicsContext currentContext].CGContext);
+                    [image unlockFocus];
+                } else {
+                    image = drawn_over(WHITE, flipped, draw);
+                }
+                uint32_t top = image_pixel(image, 2, 2), bottom = image_pixel(image, 2, 21);
+                if (kind == 6) {
+                    ASSERT_EQ(top == RED, flipped);
+                    ASSERT_EQ(bottom == RED, !flipped);
+                    continue;
+                }
+                BOOL upright = !flipped || kind < 2;
+                if (top != (upright ? RED : BLUE) || bottom != (upright ? BLUE : RED)) {
+                    fprintf(stderr, "  kind %d, flipped %d, focus %d: %08x over %08x\n", kind, flipped, focus,
+                            (unsigned)top, (unsigned)bottom);
+                    g_current_test_failed = 1;
+                }
+            }
+        }
+    }
+    CGImageRelease(bitmap);
+
+    /* a mask in a flipped space is upside down as well: an image which was turned before is upright */
+    NSImage *upper = quartered_image(RED, RED, 0, 0);
+    NSImage *turned = [[NSImage alloc] initWithSize:NSMakeSize(8, 8)];
+    [turned lockFocusFlipped:YES];
+    [upper drawInRect:NSMakeRect(0, 0, 8, 8) fromRect:NSMakeRect(0, 0, 8, 8) operation:NSCompositingOperationCopy
+             fraction:1 respectFlipped:NO hints:nil];
+    [turned unlockFocus];
+    NSImage *masked = drawn_over(WHITE, YES, ^(CGContextRef c) {
+        CGContextClipToMask(c, NSRectToCGRect(all), [turned CGImageForProposedRect:NULL context:nil hints:nil]);
+        CGContextSetRGBFillColor(c, 0, 0, 1, 1);
+        CGContextFillRect(c, NSRectToCGRect(all));
+    });
+    ASSERT_EQ(image_pixel(masked, 12, 2), BLUE);
+    ASSERT_EQ(image_pixel(masked, 12, 21), WHITE);
 }
 
 static void test_image_operations(void) {
@@ -1224,6 +1313,7 @@ void run_image_drawing_tests(void) {
     RUN_TEST(test_line_widths_of_a_drawing_context);
     RUN_TEST(test_text_and_images_turn_with_the_transform);
     RUN_TEST(test_image_source_rectangles);
+    RUN_TEST(test_images_in_flipped_contexts);
     RUN_TEST(test_image_operations);
     RUN_TEST(test_image_copy_fraction_edges_and_mask);
 }
