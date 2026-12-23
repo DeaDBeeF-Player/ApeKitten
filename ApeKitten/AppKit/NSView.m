@@ -281,6 +281,7 @@ static void _cr_tell_will_move_to_window(NSView *view, NSWindow *newWindow) {
     }
     [view _setSuperview:self];
     if (arrives) [view _takeFrameIntoSuperview];
+    view->_originAheadOfPeer = YES;
 
     /* Only a plain peer hosts children; button, paned or box based views manage their own */
     CRViewPeer child = [view _peer];
@@ -379,6 +380,65 @@ static void _cr_tell_will_move_to_window(NSView *view, NSWindow *newWindow) {
     return nil;
 }
 
+/* --- Places ---
+   Where a view is, is what its widget says: the toolkit scrolls and places some widgets itself. A frame which the program
+   has set counts at once, though, as in AppKit, where it is all there is; the widget follows with the next layout. So the
+   way between two views goes over the widgets, except for the steps from a view to its superview at which the frame of
+   one of them is ahead of its widget. */
+
+/* The size which the bounds have, for a view with a widget */
+static NSSize _cr_own_size(NSView *view) {
+    if (view->_peer && !view->_sizeAheadOfPeer) {
+        int w = 0, h = 0;
+        _crb_view_size(view->_peer, &w, &h);
+        if (w > 1 || h > 1) return NSMakeSize((CGFloat)w, (CGFloat)h);
+    }
+    return view->_frame.size;
+}
+
+/* The place of the view in its superview is that of its frame, not (yet) that of its widget */
+static BOOL _cr_place_is_ahead(NSView *view) {
+    NSView *sv = view->_superview;
+    if (!sv || !view->_peer || !sv->_peer) return NO;
+    if (!view->_originAheadOfPeer && !view->_sizeAheadOfPeer && !sv->_sizeAheadOfPeer) return NO;
+    /* (only where the layout places the widget by the frame) */
+    return _crb_view_hosts_subviews(sv->_peer) && !_crb_view_has_custom_layout(sv->_peer) &&
+           _crb_view_parent(view->_peer) == sv->_peer;
+}
+
+/* Takes a point of the view, counted from its top left, up over the steps at which the frames are ahead. Afterwards
+   `view` is the view the point is in, which is `top` or one below it whose place in `top` the widgets know. */
+static BOOL _cr_lift_point(NSView *__strong *view, NSView *top, double *x, double *y) {
+    for (NSView *v = *view; v && v != top; v = v->_superview) {
+        if (!_cr_place_is_ahead(v)) continue;
+        if (v != *view && !_crb_view_translate_point((*view)->_peer, v->_peer, *x, *y, x, y)) return NO;
+        NSView *sv = v->_superview;
+        NSRect f = v->_frame;
+        *x += f.origin.x;
+        *y += sv.isFlipped ? f.origin.y : _cr_own_size(sv).height - NSMaxY(f);
+        *view = sv;
+    }
+    return YES;
+}
+
+static BOOL _cr_is_in(NSView *view, NSView *other) {
+    while (view && view != other) view = view->_superview;
+    return view != nil;
+}
+
+/* The point of one view with a widget in the coordinates of another one; NO if they are not in the same window */
+static BOOL _cr_convert_between(NSView *from, BOOL fromFlipped, NSView *to, BOOL toFlipped, NSPoint *point) {
+    /* (single precision, as GTK 4 takes points) */
+    double y = fromFlipped ? (double)(float)point->y : (double)((float)_cr_own_size(from).height - (float)point->y);
+    double x = point->x, toX = 0, toY = 0;
+    NSView *common = from, *fromTop = from, *toTop = to;
+    while (common && !_cr_is_in(to, common)) common = common->_superview;
+    if (!_cr_lift_point(&fromTop, common, &x, &y) || !_cr_lift_point(&toTop, common, &toX, &toY)) return NO;
+    if (fromTop != toTop && !_crb_view_translate_point(fromTop->_peer, toTop->_peer, x, y, &x, &y)) return NO;
+    *point = NSMakePoint(x - toX, toFlipped ? y - toY : _cr_own_size(to).height - (y - toY));
+    return YES;
+}
+
 /* --- Hit testing --- */
 
 /* A point given in the coordinates of the superview (the window's, for the content view) in the coordinates of this
@@ -394,21 +454,9 @@ static void _cr_tell_will_move_to_window(NSView *view, NSWindow *newWindow) {
         if (!NSPointInRect(local, self.bounds)) return NO;
     } else if (_peer) {
         if (!_crb_view_is_visible(_peer)) return NO;
-        CRViewPeer svPeer = _superview ? [_superview _peer] : NULL;
-        if (svPeer) {
-            BOOL svFlipped = [_superview isFlipped];
-            BOOL selfFlipped = [self isFlipped];
-            int svW = 0, svH = 0, w = 0, h = 0;
-            _crb_view_size(svPeer, &svW, &svH);
-            /* the single precision arithmetic of the point GTK 4 takes is kept: the wrapper casts to float itself */
-            double inY = svFlipped ? (double)(float)point.y : (double)((float)svH - (float)point.y);
-            double outX, outY;
-            if (!_crb_view_translate_point(svPeer, _peer, point.x, inY, &outX, &outY)) return NO;
-            _crb_view_size(_peer, &w, &h);
-            local = NSMakePoint(outX, selfFlipped ? outY : (CGFloat)h - outY);
-        } else {
-            local = point;
-        }
+        local = point;
+        if (_superview && [_superview _peer] &&
+            !_cr_convert_between(_superview, [_superview isFlipped], self, [self isFlipped], &local)) return NO;
         if (!NSPointInRect(local, self.bounds)) return NO;
     } else {
         /* no widget: by the frame, whose y runs as that of the superview does */
@@ -569,40 +617,29 @@ static void _cr_tell_will_move_to_window(NSView *view, NSWindow *newWindow) {
 /* --- Coordinate spaces ---
    A view's own space has its origin at the bottom left, or at the top left if the view is flipped. The window
    space (a nil view) is the content area with the origin at the bottom left. A peer's space is always top left.
-   Conversions go through the peers: _crb_view_translate_point maps between two peers of the same window. */
+   Conversions go through the peers and the frames which are ahead of them (_cr_convert_between). */
 
-/* The peer that defines a space and whether that space has Y pointing down; nil is the window's content */
-static BOOL _cr_space(NSView *view, NSView *context, CRViewPeer *peer, BOOL *flipped) {
+/* The view with a peer that defines a space and whether that space has Y pointing down; nil is the window's content */
+static BOOL _cr_space(NSView *view, NSView *context, NSView *__strong *place, BOOL *flipped) {
     NSView *above = [view isKindOfClass:[NSClipView class]] ? view->_superview : nil;
     if ([above isKindOfClass:[NSScrollView class]] && [(NSScrollView *)above contentView] == view &&
         [(NSScrollView *)above documentView]) {
         /* a clip view has no widget of its own: its space is that of the document */
-        NSView *document = [(NSScrollView *)above documentView];
-        *peer = [document _peer];
-        *flipped = [document isFlipped] || [view isFlipped];
-    } else if (view) {
-        *peer = [view _peer];
-        *flipped = [view isFlipped];
+        *place = [(NSScrollView *)above documentView];
+        *flipped = [*place isFlipped] || [view isFlipped];
     } else {
-        NSView *content = context.window.contentView;
-        *peer = content ? [content _peer] : NULL;
-        *flipped = NO;
+        *place = view ?: context.window.contentView;
+        *flipped = [view isFlipped];
     }
-    return *peer != NULL;
+    return *place && (*place)->_peer;
 }
 
 static NSPoint _cr_convert_point(NSView *from, NSView *to, NSPoint p) {
-    CRViewPeer fw = NULL, tw = NULL;
-    BOOL ff = NO, tf = NO;
-    NSView *context = from ? from : to;
-    if (!_cr_space(from, context, &fw, &ff) || !_cr_space(to, context, &tw, &tf)) return p;
-    int width = 0, fh = 0, th = 0;
-    _crb_view_size(fw, &width, &fh);
-    double inY = ff ? (double)(float)p.y : (double)((float)fh - (float)p.y); /* single precision as before */
-    double outX, outY;
-    if (!_crb_view_translate_point(fw, tw, p.x, inY, &outX, &outY)) return p;
-    _crb_view_size(tw, &width, &th);
-    return NSMakePoint(outX, tf ? outY : (CGFloat)th - outY);
+    NSView *fromPlace = nil, *toPlace = nil, *context = from ? from : to;
+    BOOL fromFlipped = NO, toFlipped = NO;
+    if (!_cr_space(from, context, &fromPlace, &fromFlipped) || !_cr_space(to, context, &toPlace, &toFlipped)) return p;
+    NSPoint converted = p;
+    return _cr_convert_between(fromPlace, fromFlipped, toPlace, toFlipped, &converted) ? converted : p;
 }
 
 static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
@@ -732,6 +769,7 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
     NSRect design = [self _designFrameForFrame:NSMakeRect(newOrigin.x, newOrigin.y, _frame.size.width, _frame.size.height)];
     _frame.origin = newOrigin;
     _designFrame.origin = design.origin;
+    _originAheadOfPeer = YES;
     [self _placeAgain];
     [self _postFrameChangeFrom:old];
 }
@@ -750,14 +788,8 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
 
 /* As AppKit, the bounds follow a new frame size at once, not only when the layout has given the widget that size */
 - (NSRect)bounds {
-    if (_peer && !_sizeAheadOfPeer) {
-        int w = 0, h = 0;
-        _crb_view_size(_peer, &w, &h);
-        if (w > 1 || h > 1) {
-            return NSMakeRect(0.0, 0.0, (CGFloat)w, (CGFloat)h);
-        }
-    }
-    return NSMakeRect(0.0, 0.0, _frame.size.width, _frame.size.height);
+    NSSize size = _cr_own_size(self);
+    return NSMakeRect(0.0, 0.0, size.width, size.height);
 }
 
 - (void)layout {}

@@ -187,6 +187,114 @@ static void test_hit_test_follows_the_direction(void) {
     [window close];
 }
 
+#define ASSERT_RECT(r, rx, ry, rw, rh)                                                                             \
+    do {                                                                                                           \
+        NSRect got = (r);                                                                                          \
+        ASSERT_DOUBLE_EQ(got.origin.x, rx, 1.0);                                                                   \
+        ASSERT_DOUBLE_EQ(got.origin.y, ry, 1.0);                                                                   \
+        ASSERT_DOUBLE_EQ(got.size.width, rw, 1.0);                                                                 \
+        ASSERT_DOUBLE_EQ(got.size.height, rh, 1.0);                                                                \
+    } while (0)
+
+/* A frame which was set counts at once for the conversions and hit tests of the view, of the views in it and of the
+   others, before any layout, also between it and a view which constraints place (every number measured on macOS) */
+static void test_conversions_follow_a_set_frame_at_once(void) {
+    for (int flipped = 0; flipped < 2; flipped++) {
+        NSView *root = [[(flipped ? [CRLayoutFlipped class] : [NSView class]) alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+        NSView *a = [[NSView alloc] initWithFrame:NSMakeRect(10, 20, 100, 80)];
+        NSView *fixed = [[NSView alloc] initWithFrame:NSMakeRect(5, 10, 30, 20)];
+        NSView *sized = [[NSView alloc] initWithFrame:NSMakeRect(40, 40, 50, 30)];
+        sized.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
+        NSView *deep = [[CRLayoutFlipped alloc] initWithFrame:NSMakeRect(2, 3, 10, 10)];
+        [sized addSubview:deep];
+        [a addSubview:fixed];
+        [a addSubview:sized];
+        NSView *b = [[NSView alloc] initWithFrame:NSMakeRect(200, 20, 100, 80)];
+        NSView *held = plain(0, 0);
+        held.translatesAutoresizingMaskIntoConstraints = NO;
+        [root addSubview:a];
+        [root addSubview:b];
+        [root addSubview:held];
+        [NSLayoutConstraint activateConstraints:@[
+            [held.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:115],
+            [held.topAnchor constraintEqualToAnchor:root.topAnchor constant:flipped ? 20 : 200],
+            [held.widthAnchor constraintEqualToConstant:20],
+            [held.heightAnchor constraintEqualToConstant:20]
+        ]];
+        /* before the first layout */
+        ASSERT_RECT([a convertRect:a.bounds toView:root], 10, 20, 100, 80);
+        ASSERT_RECT([a convertRect:a.bounds toView:b], -190, 0, 100, 80);
+        NSWindow *window = show(root, 400, 300);
+
+        a.frame = NSMakeRect(50, 100, 140, 120);
+        ASSERT_RECT([a convertRect:a.bounds toView:root], 50, 100, 140, 120);
+        ASSERT_RECT([a convertRect:a.bounds toView:nil], 50, flipped ? 80 : 100, 140, 120);
+        ASSERT_RECT([a convertRect:a.bounds toView:b], -150, flipped ? -120 : 80, 140, 120);
+        ASSERT_RECT([a convertRect:NSMakeRect(0, 0, 10, 10) fromView:b], 150, flipped ? 120 : -80, 10, 10);
+        ASSERT_RECT([fixed convertRect:fixed.bounds toView:nil], 55, flipped ? 90 : 110, 30, 20);
+        ASSERT_RECT([sized convertRect:sized.bounds toView:nil], 90, flipped ? 160 : 180, 90, 30);
+        ASSERT_RECT([deep convertRect:deep.bounds toView:b], -108, flipped ? -37 : 163, 10, 10);
+        ASSERT_RECT([deep convertRect:NSMakeRect(0, 0, 10, 10) fromView:b], 108, flipped ? -37 : 163, 10, 10);
+        ASSERT_RECT([held convertRect:held.bounds toView:a], 65, flipped ? 180 : -20, 20, 20);
+        ASSERT_TRUE([root hitTest:NSMakePoint(15, 25)] == root); /* where it was */
+        ASSERT_TRUE([root hitTest:NSMakePoint(60, 115)] == (flipped ? a : fixed));
+        ASSERT_TRUE([root hitTest:NSMakePoint(100, 175)] == (flipped ? sized : a));
+        ASSERT_TRUE([root hitTest:NSMakePoint(93, 164)] == (flipped ? deep : a));
+        ASSERT_TRUE([root hitTest:NSMakePoint(180, 210)] == (flipped ? root : a));
+
+        [a setFrameOrigin:NSMakePoint(0, 0)];
+        ASSERT_RECT([a convertRect:a.bounds toView:b], -200, -20, 140, 120);
+        ASSERT_RECT([fixed convertRect:fixed.bounds toView:nil], 5, flipped ? 190 : 10, 30, 20);
+        pump();
+        ASSERT_RECT([a convertRect:a.bounds toView:b], -200, -20, 140, 120);
+        ASSERT_RECT([fixed convertRect:fixed.bounds toView:nil], 5, flipped ? 190 : 10, 30, 20);
+        ASSERT_RECT([held convertRect:held.bounds toView:b], -85, 60, 20, 20);
+
+        NSView *late = [[NSView alloc] initWithFrame:NSMakeRect(30, 30, 40, 40)];
+        [b addSubview:late];
+        ASSERT_RECT([late convertRect:late.bounds toView:a], 230, 50, 40, 40);
+        ASSERT_TRUE([b hitTest:NSMakePoint(240, 60)] == late);
+
+        /* the superview gets another height: the frames in it stay */
+        [root setFrameSize:NSMakeSize(500, 400)];
+        ASSERT_RECT([a convertRect:a.bounds toView:root], 0, 0, 140, 120);
+        ASSERT_RECT([fixed convertRect:fixed.bounds toView:root], 5, flipped ? 90 : 10, 30, 20);
+        [window close];
+    }
+}
+
+/* The same in and around a scroll view which is scrolled */
+static void test_conversions_in_a_scroll_view_follow_a_set_frame(void) {
+    NSView *root = plain(400, 300);
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(20, 100, 200, 150)];
+    scroll.hasVerticalScroller = YES;
+    NSView *document = [[CRLayoutFlipped alloc] initWithFrame:NSZeroRect];
+    document.translatesAutoresizingMaskIntoConstraints = NO;
+    NSView *inner = [[NSView alloc] initWithFrame:NSMakeRect(10, 20, 50, 40)];
+    [document addSubview:inner];
+    scroll.documentView = document;
+    [root addSubview:scroll];
+    [NSLayoutConstraint activateConstraints:@[
+        [document.widthAnchor constraintEqualToConstant:180],
+        [document.heightAnchor constraintEqualToConstant:600]
+    ]];
+    NSWindow *window = show(root, 400, 300);
+    [document scrollPoint:NSMakePoint(0, 100)];
+    pump();
+    inner.frame = NSMakeRect(30, 140, 60, 40); /* 40 below the top of what shows */
+    ASSERT_RECT([inner convertRect:inner.bounds toView:document], 30, 140, 60, 40);
+    ASSERT_RECT([inner convertRect:inner.bounds toView:root], 50, 250 - 40 - 40, 60, 40);
+    ASSERT_TRUE([root hitTest:NSMakePoint(60, 190)] == inner);
+    ASSERT_TRUE([root hitTest:NSMakePoint(35, 190)] == document);
+    [scroll setFrameOrigin:NSMakePoint(120, 50)];
+    ASSERT_RECT([inner convertRect:inner.bounds toView:root], 150, 200 - 40 - 40, 60, 40);
+    ASSERT_TRUE([root hitTest:NSMakePoint(160, 140)] == inner);
+    pump();
+    ASSERT_RECT([inner convertRect:inner.bounds toView:root], 150, 200 - 40 - 40, 60, 40);
+    ASSERT_TRUE([root hitTest:NSMakePoint(160, 140)] == inner);
+    [window close];
+}
+
 /* The y of these controls runs down, as on macOS: their origin is their top left corner. The frame stays that of the
    superview, and a hit test and the conversions find the control where the frame says, in a superview of either
    direction. Returns NO after a message about what is wrong. */
@@ -1266,6 +1374,8 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_frames_are_in_the_superviews_coordinates);
     RUN_TEST(test_masks_follow_the_superviews_direction);
     RUN_TEST(test_hit_test_follows_the_direction);
+    RUN_TEST(test_conversions_follow_a_set_frame_at_once);
+    RUN_TEST(test_conversions_in_a_scroll_view_follow_a_set_frame);
     RUN_TEST(test_buttons_run_down);
     RUN_TEST(test_popup_buttons_run_down);
     RUN_TEST(test_text_fields_run_down);

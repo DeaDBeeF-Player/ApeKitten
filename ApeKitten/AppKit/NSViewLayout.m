@@ -1231,8 +1231,11 @@ CR_BUILTIN_LAYOUT_INTRINSIC(NSBox)
     _frame = NSMakeRect((CGFloat)x, (CGFloat)y, (CGFloat)w, (CGFloat)h);
     CRViewPeer peer = [self _peer];
     if (peer) {
-        _crb_view_place(peer, x, y, w, h);
+        /* (before the views in this one are placed: what they convert goes by the widget, the y of the frame may still
+           be counted from the top) */
         _sizeAheadOfPeer = NO;
+        _originAheadOfPeer = NO;
+        _crb_view_place(peer, x, y, w, h);
     }
 }
 

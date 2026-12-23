@@ -80,6 +80,8 @@ typedef enum {
     /* The program (or an autoresizing mask) set the size since the widget was last given one: until then the bounds
        are the frame's size, not the widget's */
     BOOL _sizeAheadOfPeer;
+    /* The same for its origin, and for a view which has just been added: the widget was not placed there yet */
+    BOOL _originAheadOfPeer;
     /* setFrame: posts the frame's notification once, not the -setFrameOrigin: and -setFrameSize: it calls */
     int _framePostsHeld;
     /* What the widget asked for when the view was hidden: a widget which does not show is measured as nothing */
