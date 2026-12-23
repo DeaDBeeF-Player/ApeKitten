@@ -1851,6 +1851,25 @@ static void test_grid_default_spacing(void) {
     [window close];
 }
 
+/* A view lower than its row is at the top of the row, unless the grid or the cell says otherwise */
+static void test_grid_places_views_at_the_top(void) {
+    NSView *low = sized(40, 20), *high = sized(60, 30), *centred = sized(20, 10);
+    NSGridView *grid = [NSGridView gridViewWithViews:@[ @[ low, high, centred ] ]];
+    ASSERT_EQ(grid.yPlacement, NSGridCellPlacementTop);
+    [grid cellForView:centred].yPlacement = NSGridCellPlacementCenter;
+    NSWindow *window = show_grid(grid, 0, 0);
+    ASSERT_IN_GRID(grid, low, 0, 0, 40, 20);
+    ASSERT_IN_GRID(grid, high, 46, 0, 60, 30);
+    ASSERT_IN_GRID(grid, centred, 112, 10, 20, 10);
+    grid.yPlacement = NSGridCellPlacementCenter;
+    pump();
+    ASSERT_IN_GRID(grid, low, 0, 5, 40, 20);
+    grid.yPlacement = NSGridCellPlacementBottom;
+    pump();
+    ASSERT_IN_GRID(grid, low, 0, 10, 40, 20);
+    [window close];
+}
+
 /* Where the last view of the first row starts in a grid 300 wide */
 static CGFloat last_column_start(NSArray<NSArray<NSView *> *> *rows, CGFloat firstWidth) {
     NSGridView *grid = [NSGridView gridViewWithViews:rows];
@@ -1999,6 +2018,7 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_fitting_size_of_nested_containers);
     RUN_TEST(test_grid_gives_the_slider_row_the_room);
     RUN_TEST(test_grid_default_spacing);
+    RUN_TEST(test_grid_places_views_at_the_top);
     RUN_TEST(test_grid_shares_the_extra_width);
     RUN_TEST(test_grid_shares_the_extra_height);
 }

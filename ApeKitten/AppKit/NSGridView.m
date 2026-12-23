@@ -168,7 +168,7 @@
         _rowSpacing = 6;
         _columnSpacing = 6;
         _xPlacement = NSGridCellPlacementLeading;
-        _yPlacement = NSGridCellPlacementCenter;
+        _yPlacement = NSGridCellPlacementTop;
     }
     return self;
 }
@@ -542,19 +542,19 @@ static void grid_track_size(_CRLayoutSolveCtx *ctx, uint32_t start, uint32_t end
             if (yp == NSGridCellPlacementInherited) {
                 yp = (NSGridCellPlacement)_yPlacement;
             }
-            if (yp == NSGridCellPlacementTop) {
-                _cr_layout_ctx_add_eq(ctx, vMinY, cMinY, 2, 0.0, 0, 990.0);
-            } else if (yp == NSGridCellPlacementBottom) {
+            if (yp == NSGridCellPlacementBottom) {
                 _cr_layout_ctx_add_eq(ctx, vMaxY, cMaxY, 3, 0.0, 0, 990.0);
             } else if (yp == NSGridCellPlacementFill) {
                 _cr_layout_ctx_add_eq(ctx, vMinY, cMinY, 2, 0.0, 0, 990.0);
                 _cr_layout_ctx_add_eq(ctx, vMaxY, cMaxY, 3, 0.0, 0, 990.0);
-            } else {
-                /* Center (default) */
+            } else if (yp == NSGridCellPlacementCenter) {
                 uint32_t vCY[4] = { vT, vH, rT, rB }; double cCY[4] = { 1.0, 0.5, -0.5, -0.5 };
                 _cr_layout_ctx_add_eq(ctx, vCY, cCY, 4, 0.0, 0, 990.0);
+            } else {
+                /* Top (default) / None */
+                _cr_layout_ctx_add_eq(ctx, vMinY, cMinY, 2, 0.0, 0, 990.0);
             }
-            if (yp != NSGridCellPlacementTop && yp != NSGridCellPlacementFill) {
+            if (yp == NSGridCellPlacementBottom || yp == NSGridCellPlacementCenter) {
                 _cr_layout_ctx_add_eq(ctx, vMinY, cMinY, 2, 0.0, 0, GRID_CELL_PULL);
             }
             if (yp != NSGridCellPlacementBottom && yp != NSGridCellPlacementFill) {
