@@ -1263,7 +1263,7 @@ static NSImage *layer_image(CALayer *root, int width, int height, void (^content
     NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(width, height)];
     [image lockFocus];
     _CRViewPaintLayerTreeAndContent((NSView *_Nonnull)nil, root, [NSGraphicsContext currentContext].CGContext, width,
-                                    height, content);
+                                    height, root.opacity, content);
     [image unlockFocus];
     return image;
 }

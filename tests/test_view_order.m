@@ -6,7 +6,8 @@
 /*
  * The order of sibling views (-addSubview:positioned:relativeTo:) in subviews, hit testing, the widgets and, on
  * Windows, what is painted and the native windows; and frames set by the program (-setFrame:, -setFrameSize:,
- * -setFrameOrigin:): the view is placed again and its subviews follow their autoresizing masks.
+ * -setFrameOrigin:): the view is placed again and its subviews follow their autoresizing masks. And how the layer of a
+ * view shows with what the view draws and with its subviews.
  * Suite "vieworder" (--suite=vieworder), also part of the Windows test program.
  */
 #import <Cocoa/Cocoa.h>
@@ -18,6 +19,8 @@ extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 #else
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
 #endif
+#import <QuartzCore/QuartzCore.h>
+#import "render_view.h"
 
 static void pump(void) {
 #ifdef _WIN32
@@ -645,6 +648,137 @@ static void test_is_descendant_of(void) {
     [window close];
 }
 
+/* --- The layer of a view with what the view draws and its subviews: the colours are those of Core Animation --- */
+
+/* The colour of the view's window content at a point from its top left */
+static BOOL shows(NSView *content, int x, int y, unsigned colour) {
+    CRRender r = render_view(content);
+    unsigned p = render_pixel(r, x, y);
+    render_free(r);
+    if (render_colour_distance(p, colour) <= 6) return YES;
+    fprintf(stderr, "  at %d,%d: %06x, expected %06x\n", x, y, p, colour);
+    return NO;
+}
+
+#define ASSERT_SHOWS(content, x, y, colour) ASSERT_TRUE(shows((content), (x), (y), (colour)))
+
+static CALayer *solid_layer(CGFloat x, CGFloat y, CGFloat w, CGFloat h, NSColor *colour) {
+    CALayer *layer = [CALayer layer];
+    layer.frame = CGRectMake(x, y, w, h);
+    layer.backgroundColor = colour.CGColor;
+    return layer;
+}
+
+@interface CROrderFlippedView : CROrderView
+@end
+@implementation CROrderFlippedView
+- (BOOL)isFlipped { return YES; }
+- (void)drawRect:(NSRect)dirtyRect {
+    [fill setFill];
+    [NSBezierPath fillRect:NSMakeRect(0, 0, 60, 30)]; /* the upper half */
+}
+@end
+
+static void test_sublayers_lie_over_what_the_view_draws(void) {
+    CROrderView *content = view_at(0, 0, 200, 100, [NSColor whiteColor]);
+    CROrderView *up = view_at(20, 20, 60, 60, [NSColor redColor]);
+    CROrderFlippedView *down = [[CROrderFlippedView alloc] initWithFrame:NSMakeRect(100, 20, 60, 60)];
+    down->fill = [NSColor redColor];
+    for (NSView *view in @[ up, down ]) {
+        view.wantsLayer = YES;
+        view.layer.backgroundColor = [NSColor blueColor].CGColor;
+        [view.layer addSublayer:solid_layer(20, 10, 20, 30, [NSColor greenColor])];
+        [content addSubview:view];
+    }
+    CROrderView *over = view_at(25, 15, 10, 10, [NSColor blackColor]);
+    [up addSubview:over];
+    NSWindow *window = show_window(content);
+    ASSERT_SHOWS(content, 25, 25, 0xFF0000);
+    ASSERT_SHOWS(content, 42, 65, 0x00FF00); /* (10 to 40 from below) */
+    ASSERT_SHOWS(content, 42, 35, 0xFF0000);
+    ASSERT_SHOWS(content, 50, 60, 0x000000); /* a subview is over the sublayers */
+    ASSERT_SHOWS(content, 105, 45, 0xFF0000);
+    ASSERT_SHOWS(content, 105, 55, 0x0000FF);
+    ASSERT_SHOWS(content, 130, 35, 0x00FF00); /* (10 to 40 from above) */
+    ASSERT_SHOWS(content, 130, 55, 0x00FF00);
+    ASSERT_SHOWS(content, 130, 65, 0x0000FF);
+    [window close];
+}
+
+static void test_layer_opacity_fades_the_subviews(void) {
+    CROrderView *content = view_at(0, 0, 200, 100, [NSColor whiteColor]);
+    CROrderView *box = view_at(20, 20, 160, 60, [NSColor redColor]);
+    CROrderView *sub = view_at(10, 10, 20, 40, [NSColor greenColor]);
+    NSButton *button = [NSButton buttonWithTitle:@"Button" target:nil action:NULL];
+    button.frame = NSMakeRect(60, 10, 80, 30);
+    [box addSubview:sub];
+    [box addSubview:button];
+    [content addSubview:box];
+    box.wantsLayer = YES;
+    box.layer.opacity = 0.5f; /* before the window shows */
+    NSWindow *window = show_window(content);
+    ASSERT_SHOWS(content, 25, 50, 0xFF8080);
+    ASSERT_SHOWS(content, 40, 50, 0x80FF80);
+    sub.wantsLayer = YES;
+    sub.layer.opacity = 0.5f;
+    pump();
+    ASSERT_SHOWS(content, 40, 50, 0xBFBF80);
+    box.layer.opacity = 1;
+    pump();
+    ASSERT_SHOWS(content, 25, 50, 0xFF0000);
+    ASSERT_SHOWS(content, 40, 50, 0x808000);
+    /* nothing shows, but the views are not hidden */
+    box.layer.opacity = 0;
+    pump();
+    ASSERT_SHOWS(content, 25, 50, 0xFFFFFF);
+    ASSERT_SHOWS(content, 40, 50, 0xFFFFFF);
+    ASSERT_SHOWS(content, 120, 55, 0xFFFFFF);
+    ASSERT_TRUE(!box.hidden && [content hitTest:NSMakePoint(40, 50)] == sub);
+#ifdef _WIN32
+    ASSERT_TRUE(!IsWindowVisible(_cr_win32_view([button _peer])->hwnd));
+#endif
+    /* another layer has an opacity of its own, and no layer none */
+    box.layer = solid_layer(0, 0, 160, 60, [NSColor blueColor]);
+    pump();
+    ASSERT_SHOWS(content, 25, 50, 0xFF0000);
+#ifdef _WIN32
+    ASSERT_TRUE(IsWindowVisible(_cr_win32_view([button _peer])->hwnd));
+#endif
+    box.layer.opacity = 0.5f;
+    box.layer = nil;
+    pump();
+    ASSERT_SHOWS(content, 25, 50, 0xFF0000);
+    [window close];
+}
+
+#ifndef _WIN32
+/* A control is a widget of the toolkit, and gets another one when it changes its kind */
+static void test_layer_opacity_of_a_control(void) {
+    CROrderView *content = view_at(0, 0, 200, 100, [NSColor whiteColor]);
+    NSButton *button = [NSButton buttonWithTitle:@"Button" target:nil action:NULL];
+    button.frame = NSMakeRect(20, 30, 120, 40);
+    button.wantsLayer = YES;
+    button.layer.opacity = 0;
+    [content addSubview:button];
+    NSWindow *window = show_window(content);
+    NSRect area = NSMakeRect(20, 30, 120, 40);
+    CRRender r = render_view(content);
+    int ink = render_ink(r, area);
+    render_free(r);
+    ASSERT_EQ(ink, 0);
+    [button setButtonType:NSButtonTypeSwitch];
+    pump();
+    ASSERT_DOUBLE_EQ(_cr_gtk_test_opacity([button _gtkWidget]), 0, 0.001);
+    button.layer.opacity = 1;
+    pump();
+    r = render_view(content);
+    ink = render_ink(r, area);
+    render_free(r);
+    ASSERT_TRUE(ink > 20);
+    [window close];
+}
+#endif
+
 void run_view_order_tests(void) {
     [NSApplication sharedApplication];
     RUN_TEST(test_views_are_told_of_their_window_and_superview);
@@ -665,4 +799,9 @@ void run_view_order_tests(void) {
     RUN_TEST(test_set_frame_size_autoresizes_the_subviews);
     RUN_TEST(test_no_autoresizing_without_autoresizes_subviews);
     RUN_TEST(test_set_frame_size_of_a_content_view_without_a_window);
+    RUN_TEST(test_sublayers_lie_over_what_the_view_draws);
+    RUN_TEST(test_layer_opacity_fades_the_subviews);
+#ifndef _WIN32
+    RUN_TEST(test_layer_opacity_of_a_control);
+#endif
 }

@@ -64,6 +64,7 @@ static void _cr_al_draw_child(GtkWidget *child, gpointer data) {
 static gboolean _cr_al_draw(GtkWidget *widget, cairo_t *cr) {
     int w = gtk_widget_get_allocated_width(widget);
     int h = gtk_widget_get_allocated_height(widget);
+    if (gtk_widget_get_opacity(widget) <= 0.0) return FALSE; /* (GTK would paint it all and then show nothing of it) */
     if (_cr_view_paint_needed(widget, w, h)) {
         /* what the painting autoreleases goes when it is done (not when the program ends) */
         @autoreleasepool {

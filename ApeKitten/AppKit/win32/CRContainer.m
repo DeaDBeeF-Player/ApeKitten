@@ -168,8 +168,7 @@ static void _cr_set_bar(_CRWin32Scrollbar *bar, int size, int page, int position
     if (w && w->hwnd) {
         int left = 0, top = 0;
         if (parent) _cr_win32_view_origin(parent, &left, &top);
-        _cr_win32_view_sync_native(self, _cr_win32_window_scale(w), left, top,
-                                   !parent || _crb_view_is_visible((__bridge CRViewPeer)parent));
+        _cr_win32_view_sync_native(self, _cr_win32_window_scale(w), left, top, !parent || _cr_win32_view_shows(parent));
         InvalidateRect(w->hwnd, NULL, FALSE);
     }
     if (view) _CRScrollViewScrolled((__bridge NSView *)view);

@@ -59,6 +59,9 @@ extern void _crb_view_queue_place(CRViewPeer peer);
 extern void _crb_view_set_visible(CRViewPeer peer, BOOL visible);
 /* Visible itself and in everything it is in */
 extern BOOL _crb_view_is_visible(CRViewPeer peer);
+/* The peer and all that is in it are painted as one picture with this opacity (1 at first). At 0 nothing of it shows, but it
+   keeps its place and its input. A backend may leave native controls which paint themselves opaque in between. */
+extern void _crb_view_set_opacity(CRViewPeer peer, CGFloat opacity);
 /* The text which shows when the pointer rests over the peer, nil or empty for none. Where the pointer is over a peer
    without one, the text of the nearest peer around it which has one shows (as AppKit does with views). */
 extern void _crb_view_set_tooltip(CRViewPeer peer, NSString *toolTip);

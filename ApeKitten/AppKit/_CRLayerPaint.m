@@ -279,10 +279,10 @@ static void _cr_paint_layer(CALayer *layer, CGContextRef cg, CGRect rect, int de
 }
 
 void _CRViewPaintLayerTree(NSView *view, CALayer *root, CGContextRef cg, int w, int h) {
-    _CRViewPaintLayerTreeAndContent(view, root, cg, w, h, nil);
+    _CRViewPaintLayerTreeAndContent(view, root, cg, w, h, root.opacity, nil);
 }
 
-void _CRViewPaintLayerTreeAndContent(NSView *view, CALayer *root, CGContextRef cg, int w, int h,
+void _CRViewPaintLayerTreeAndContent(NSView *view, CALayer *root, CGContextRef cg, int w, int h, CGFloat opacity,
                                      void (^content)(void)) {
     if (getenv("APEKITTEN_DEBUG_LAYERS")) {
         fprintf(stderr, "layer paint %s %dx%d sublayers=%lu\n", class_getName(object_getClass(view)), w, h,
@@ -320,7 +320,7 @@ void _CRViewPaintLayerTreeAndContent(NSView *view, CALayer *root, CGContextRef c
         CGContextRestoreGState(cg);
         _cr_layer_painting = YES;
     };
-    _cr_paint_layer(root, cg, CGRectMake(0, 0, w, h), 0, root.opacity, drawing);
+    _cr_paint_layer(root, cg, CGRectMake(0, 0, w, h), 0, opacity, drawing);
     CGContextRestoreGState(cg);
     _cr_layer_painting = wasPainting;
 }

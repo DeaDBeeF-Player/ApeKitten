@@ -56,6 +56,7 @@ BOOL _cr_layer_painting = NO;
 - (void)setNeedsDisplay:(BOOL)flag;
 @optional
 - (CGFloat)_backingScale;
+- (void)_layerOpacityChanged;
 @end
 
 @implementation CALayer {
@@ -116,7 +117,18 @@ CR_LAYER_SETTER(CGSize, ShadowOffset, _shadowOffset)
 CR_LAYER_SETTER(CGFloat, CornerRadius, _cornerRadius)
 CR_LAYER_SETTER(BOOL, MasksToBounds, _masksToBounds)
 CR_LAYER_SETTER(BOOL, Hidden, _hidden)
-CR_LAYER_SETTER(float, Opacity, _opacity)
+
+/* The view of a root layer is faded with its subviews, which the view has to pass on (also while it is painting) */
+- (void)_opacityChanged {
+    id<_CRLayerHost> host = _hostView;
+    if ([host respondsToSelector:@selector(_layerOpacityChanged)]) [host _layerOpacityChanged];
+    [self _invalidate];
+}
+
+- (void)setOpacity:(float)opacity {
+    _opacity = opacity;
+    [self _opacityChanged];
+}
 
 - (CGColorRef)backgroundColor { return (__bridge CGColorRef)_backgroundColorObject; }
 - (void)setBackgroundColor:(CGColorRef)color { _backgroundColorObject = (__bridge id)color; [self _invalidate]; }

@@ -13,6 +13,7 @@
 #import <objc/runtime.h>
 #import "../backend/_crb_container.h"
 #import "../backend/_crb_control.h"
+#import "../backend/_crb_drawing.h"
 
 @implementation _CRWin32View
 
@@ -22,6 +23,7 @@
         children = [NSMutableArray array];
         requestWidth = -1;
         requestHeight = -1;
+        opacity = 1;
         visible = YES;
     }
     return self;
@@ -169,7 +171,7 @@ _CRWin32View *_cr_win32_view_at(_CRWin32View *v, double px, double py) {
 }
 
 void _cr_win32_view_paint(_CRWin32View *v, CGContextRef context, NSRect visible) {
-    if (!v->visible || v->paneHidden || v->width <= 0 || v->height <= 0) return;
+    if (!v->visible || v->paneHidden || v->opacity <= 0 || v->width <= 0 || v->height <= 0) return;
     /* what of the peer can show: rows which are scrolled away are not painted */
     double left = MAX(visible.origin.x, v->x), top = MAX(visible.origin.y, v->y);
     double right = MIN(visible.origin.x + visible.size.width, v->x + v->width);
@@ -179,9 +181,12 @@ void _cr_win32_view_paint(_CRWin32View *v, CGContextRef context, NSRect visible)
     CGContextSaveGState(context);
     CGContextTranslateCTM(context, v->x, v->y);
     CGContextClipToRect(context, CGRectMake(0, 0, v->width, v->height));
+    double opacity = v->opacity; /* (painting can change it, for the next time) */
+    if (opacity < 1) _crb_begin_group(context);
     [v paintInContext:context];
     for (_CRWin32View *child in [v->children copy]) _cr_win32_view_paint(child, context, part);
     [v paintOverChildrenInContext:context];
+    if (opacity < 1) _crb_end_group(context, opacity);
     CGContextRestoreGState(context);
 }
 
@@ -197,7 +202,7 @@ void _cr_win32_view_layout(_CRWin32View *v) {
 
 void _cr_win32_view_sync_native(_CRWin32View *v, double scale, int originX, int originY, BOOL shown) {
     int x = originX + v->x, y = originY + v->y;
-    shown = shown && v->visible && !v->paneHidden;
+    shown = shown && v->visible && !v->paneHidden && v->opacity > 0;
     [v syncNativeAtScale:scale x:x y:y shown:shown];
     for (_CRWin32View *child in v->children) _cr_win32_view_sync_native(child, scale, x, y, shown);
 }
@@ -352,6 +357,24 @@ BOOL _crb_view_is_visible(CRViewPeer peer) {
         if (!v->visible || v->paneHidden) return NO;
     }
     return YES;
+}
+
+BOOL _cr_win32_view_shows(_CRWin32View *v) {
+    for (; v; v = v->parent) {
+        if (!v->visible || v->paneHidden || v->opacity <= 0) return NO;
+    }
+    return YES;
+}
+
+/* A native control is a window of its own, which the system draws over the painting: it cannot be faded with the views
+   around it, and shows as long as they are not faded to nothing */
+void _crb_view_set_opacity(CRViewPeer peer, CGFloat opacity) {
+    _CRWin32View *v = _cr_win32_view(peer);
+    if (v->opacity == opacity) return;
+    BOOL showed = v->opacity > 0;
+    v->opacity = opacity;
+    if (showed != (opacity > 0)) _cr_win32_schedule_layout(v);
+    _crb_view_invalidate(peer);
 }
 
 void _crb_view_invalidate(CRViewPeer peer) {

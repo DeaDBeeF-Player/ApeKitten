@@ -969,6 +969,7 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
             _layer.frame = _frame;
             _layer.bounds = [self bounds];
             [_layer _setHostView:self];
+            [self _layerOpacityChanged];
         }
     }
 }
@@ -980,7 +981,13 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
 - (void)setLayer:(CALayer *)layer {
     _layer = layer;
     [_layer _setHostView:self];
+    [self _layerOpacityChanged];
     [self setNeedsDisplay:YES];
+}
+
+/* The layer fades the view with all that is in it: that is the peer's to do (also for a new peer of the view) */
+- (void)_layerOpacityChanged {
+    if (_peer) _crb_view_set_opacity(_peer, _CRViewLayerOpacity(self));
 }
 
 - (CALayer *)makeBackingLayer {
@@ -1063,7 +1070,12 @@ NSDragOperation _CRDragSourceMask(id source, NSDraggingSession *session, NSDragg
 
 BOOL _CRViewNeedsDraw(NSView *view, BOOL hasDraw, int width, int height) {
     CALayer *rootLayer = view ? view.layer : nil;
-    return view && (hasDraw || rootLayer) && width > 0 && height > 0;
+    return view && (hasDraw || rootLayer) && width > 0 && height > 0 && _CRViewLayerOpacity(view) > 0.0;
+}
+
+CGFloat _CRViewLayerOpacity(NSView *view) {
+    CALayer *layer = view.layer;
+    return layer ? fmin(fmax(layer.opacity, 0.0), 1.0) : 1.0;
 }
 
 static NSRect _CRRectIntersection(NSRect a, NSRect b) {
@@ -1096,7 +1108,7 @@ void _CRViewDraw(NSView *view, BOOL hasDraw, CGContextRef c, int width, int heig
     };
     CALayer *rootLayer = view.layer;
     /* what drawRect: draws is a part of the layer: over its background, under its sublayers */
-    if (rootLayer) _CRViewPaintLayerTreeAndContent(view, rootLayer, c, width, height, draw);
+    if (rootLayer) _CRViewPaintLayerTreeAndContent(view, rootLayer, c, width, height, 1.0, draw);
     else if (draw) draw();
 }
 

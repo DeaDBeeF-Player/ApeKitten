@@ -45,6 +45,7 @@
     __unsafe_unretained _CRWin32Window *window; /* set for the root only */
     int x, y, width, height;
     int requestWidth, requestHeight; /* _crb_view_set_size_request, -1: none */
+    double opacity; /* _crb_view_set_opacity, 1 at first */
     BOOL visible;
     BOOL paneHidden; /* a pane of a split view which is not shown */
     BOOL hostsSubviews;
@@ -163,6 +164,8 @@ _CRWin32View *_cr_win32_view_at(_CRWin32View *v, double px, double py);
 void _cr_win32_view_paint(_CRWin32View *v, CGContextRef context, NSRect visible);
 /* Has the views place their subviews, from v down */
 void _cr_win32_view_layout(_CRWin32View *v);
+/* Whether the native controls in v can show: v is visible and not faded to nothing, and so is all that it is in */
+BOOL _cr_win32_view_shows(_CRWin32View *v);
 /* Puts the child windows where their peers are */
 void _cr_win32_view_sync_native(_CRWin32View *v, double scale, int originX, int originY, BOOL visible);
 void _cr_win32_view_collect_tab_stops(_CRWin32View *v, NSMutableArray<_CRWin32View *> *out);

@@ -188,11 +188,13 @@ static gboolean _cr_tab_view_repaint_tick(GtkWidget *widget, GdkFrameClock *cloc
     (void)clock; (void)userData;
     int frame = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(widget), "cr-tab-repaint-frame"));
     g_object_set_data(G_OBJECT(widget), "cr-tab-repaint-frame", GINT_TO_POINTER(frame + 1));
+    void *owner = g_object_get_data(G_OBJECT(widget), "cr-tab-owner");
+    double opacity = owner ? _CRViewLayerOpacity((__bridge NSView *)owner) : 1.0;
     if (frame < 2) {
-        gtk_widget_set_opacity(widget, 0.99);
+        gtk_widget_set_opacity(widget, 0.99 * opacity);
         return G_SOURCE_CONTINUE;
     }
-    gtk_widget_set_opacity(widget, 1.0);
+    gtk_widget_set_opacity(widget, opacity);
     g_object_set_data(G_OBJECT(widget), "cr-tab-repaint-tick", GUINT_TO_POINTER(0));
     return G_SOURCE_REMOVE;
 }
