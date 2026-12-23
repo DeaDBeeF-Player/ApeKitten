@@ -109,6 +109,12 @@ static inline BOOL NSEqualRects(NSRect a, NSRect b) {
     return NSEqualPoints(a.origin, b.origin) && NSEqualSizes(a.size, b.size);
 }
 
+/* Is `b` inside `a` (the edges may touch)? Never when one of them is empty: a width or height of 0 or less */
+static inline BOOL NSContainsRect(NSRect a, NSRect b) {
+    if (a.size.width <= 0 || a.size.height <= 0 || b.size.width <= 0 || b.size.height <= 0) return NO;
+    return !(NSMinX(b) < NSMinX(a) || NSMinY(b) < NSMinY(a) || NSMaxX(b) > NSMaxX(a) || NSMaxY(b) > NSMaxY(a));
+}
+
 static inline CGRect NSRectToCGRect(NSRect r) { return r; }
 static inline NSRect NSRectFromCGRect(CGRect r) { return r; }
 static inline CGPoint NSPointToCGPoint(NSPoint p) { return p; }

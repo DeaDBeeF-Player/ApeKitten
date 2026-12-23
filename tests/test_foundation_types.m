@@ -7,9 +7,10 @@
  * Suite "foundationtypes" (GTK; "foundation_types" on Windows): NSMutableData, NSDate, NSIndexPath, NSCountedSet,
  * NSMutableOrderedSet, NSCharacterSet and NSMutableCharacterSet, NSMapTable, NSPointerArray, the options of NSHashTable
  * and the enumerators of the collections; the descriptions of arrays and dictionaries, the variadic constructors,
- * key-value coding, NSSortDescriptor and the equality of NSURL. Every expectation is what macOS Foundation answers
- * (probed there; this file uses only Foundation and builds against Apple's too: its tests pass on macOS), except what
- * a comment says is the behaviour of this library on its own (out of range arguments, where Apple raises).
+ * key-value coding, NSSortDescriptor, the equality of NSURL and NSContainsRect. Every expectation is what macOS
+ * Foundation answers (probed there; this file uses only Foundation and builds against Apple's too: its tests pass on
+ * macOS), except what a comment says is the behaviour of this library on its own (out of range arguments, where Apple
+ * raises).
  */
 
 #import <Foundation/Foundation.h>
@@ -1480,7 +1481,31 @@ static void test_url_equality_and_hash(void) {
     ASSERT_TRUE([u copy] == u);
 }
 
+/* --- NSRect --- */
+
+static void test_contains_rect(void) {
+    NSRect a = NSMakeRect(0, 0, 10, 10);
+    ASSERT_TRUE(NSContainsRect(a, NSMakeRect(2, 2, 3, 3)));
+    ASSERT_TRUE(NSContainsRect(a, a));
+    ASSERT_TRUE(NSContainsRect(a, NSMakeRect(5, 5, 5, 5))); /* the edges touch */
+    ASSERT_TRUE(!NSContainsRect(a, NSMakeRect(5, 5, 6, 5)));
+    ASSERT_TRUE(!NSContainsRect(a, NSMakeRect(5, 5, 5, 6)));
+    ASSERT_TRUE(!NSContainsRect(a, NSMakeRect(-1, 2, 3, 3)));
+    ASSERT_TRUE(!NSContainsRect(a, NSMakeRect(2, -1, 3, 3)));
+    ASSERT_TRUE(!NSContainsRect(a, NSMakeRect(20, 20, 1, 1)));
+    ASSERT_TRUE(!NSContainsRect(NSMakeRect(2, 2, 3, 3), a));
+    /* an empty rectangle is in none, and holds none */
+    ASSERT_TRUE(!NSContainsRect(a, NSMakeRect(5, 5, 0, 0)));
+    ASSERT_TRUE(!NSContainsRect(a, NSMakeRect(5, 5, 0, 2)));
+    ASSERT_TRUE(!NSContainsRect(a, NSMakeRect(5, 5, 2, 0)));
+    ASSERT_TRUE(!NSContainsRect(NSZeroRect, NSZeroRect));
+    ASSERT_TRUE(!NSContainsRect(NSMakeRect(5, 5, 0, 5), NSMakeRect(5, 5, 0, 2)));
+    ASSERT_TRUE(!NSContainsRect(a, NSMakeRect(8, 8, -3, -3)));
+    ASSERT_TRUE(!NSContainsRect(NSMakeRect(10, 10, -10, -10), NSMakeRect(2, 2, 3, 3)));
+}
+
 void run_foundation_types_tests(void) {
+    RUN_TEST(test_contains_rect);
     RUN_TEST(test_array_description);
     RUN_TEST(test_dictionary_description);
     RUN_TEST(test_set_description_quotes);
