@@ -48,7 +48,8 @@ BOOL _CRMenuItemKey(NSMenuItem *item, CRKey *outKey, NSEventModifierFlags *outFl
         case '\r': key = CRKeyReturn; break;
         case 3: key = CRKeyKeypadEnter; break; /* NSEnterCharacter */
         case '\033': key = CRKeyEscape; break;
-        case '\t': key = CRKeyTab; break;
+        case '\t':
+        case 0x19: key = CRKeyTab; break; /* NSBackTabCharacter: what Shift+Tab types */
         case 0x08: /* NSBackspaceCharacter */
         case 0x7f: key = CRKeyBackspace; break;
         case 0xF700: key = CRKeyUp; break;
@@ -178,6 +179,8 @@ static BOOL _cr_perform_menu_key(CRKey typed, CRKey key, NSEventModifierFlags fl
     if (!main) return NO;
     NSEventModifierFlags want = flags & (NSEventModifierFlagControl | NSEventModifierFlagOption |
                                          NSEventModifierFlagShift | NSEventModifierFlagCommand);
+    /* (as in AppKit an item may name Shift+Tab by either character: _CRMenuItemKey has one key for both) */
+    if (key == CRKeyBackTab) typed = key = CRKeyTab;
     /* (the key by its place is the one without Shift: a comma there with Shift held is not the comma alone) */
     NSMenuItem *item = key == typed ? _cr_find_typed_key_item(main, key, want) : _cr_find_key_item(main, key, want);
     /* A Mac menu's Delete item has the Delete key (Backspace) for its key equivalent; on a keyboard with a Delete key
