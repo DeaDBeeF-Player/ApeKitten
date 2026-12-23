@@ -1333,6 +1333,20 @@ static TTPerson *person(NSString *name, int age) {
     return p;
 }
 
+/* Getters of a short: only the low 16 bits of what the function leaves in the register are the value */
+static unsigned int short_getter(id self, SEL _cmd) {
+    (void)self; (void)_cmd;
+    return 0x7A5AFFFEu;
+}
+
+static void test_key_value_coding_of_shorts(void) {
+    class_addMethod([TTPerson class], sel_registerName("signedShort"), (IMP)(void *)short_getter, "s16@0:8");
+    class_addMethod([TTPerson class], sel_registerName("unsignedShort"), (IMP)(void *)short_getter, "S16@0:8");
+    TTPerson *x = person(@"x", 7);
+    ASSERT_EQ([[x valueForKey:@"signedShort"] longLongValue], -2);
+    ASSERT_EQ([[x valueForKey:@"unsignedShort"] longLongValue], 65534);
+}
+
 static void test_key_value_coding(void) {
     TTPerson *x = person(@"x", 7);
     x.child = person(@"child", 1);
@@ -1512,6 +1526,7 @@ void run_foundation_types_tests(void) {
     RUN_TEST(test_dictionary_objects_and_keys);
     RUN_TEST(test_string_compare_with_nil_and_non_strings);
     RUN_TEST(test_key_value_coding);
+    RUN_TEST(test_key_value_coding_of_shorts);
     RUN_TEST(test_sort_descriptors);
     RUN_TEST(test_url_equality_and_hash);
     RUN_TEST(test_number_compare);

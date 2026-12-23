@@ -150,11 +150,14 @@ static SEL _cr_getter_for_key(Class cls, NSString *key) {
             return @(((BOOL (*)(id, SEL))(void *)imp)(self, getter));
         case 'C':
             return [NSNumber numberWithUnsignedChar:((unsigned char (*)(id, SEL))(void *)imp)(self, getter)];
-        case 'i':
+        /* the bits of the register above a short are not defined: read as an int they would be a part of the value */
         case 's':
+            return @(((short (*)(id, SEL))(void *)imp)(self, getter));
+        case 'S':
+            return @((NSUInteger)((unsigned short (*)(id, SEL))(void *)imp)(self, getter));
+        case 'i':
             return @(((int (*)(id, SEL))(void *)imp)(self, getter));
         case 'I':
-        case 'S':
             return @((NSUInteger)((unsigned int (*)(id, SEL))(void *)imp)(self, getter));
         case 'q':
         case 'l':
