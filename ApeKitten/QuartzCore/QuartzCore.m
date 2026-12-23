@@ -116,9 +116,8 @@ CR_LAYER_SETTER(float, ShadowOpacity, _shadowOpacity)
 CR_LAYER_SETTER(CGSize, ShadowOffset, _shadowOffset)
 CR_LAYER_SETTER(CGFloat, CornerRadius, _cornerRadius)
 CR_LAYER_SETTER(BOOL, MasksToBounds, _masksToBounds)
-CR_LAYER_SETTER(BOOL, Hidden, _hidden)
 
-/* The view of a root layer is faded with its subviews, which the view has to pass on (also while it is painting) */
+/* The view of a root layer is faded and hidden with its subviews, which the view has to pass on (also while it is painting) */
 - (void)_opacityChanged {
     id<_CRLayerHost> host = _hostView;
     if ([host respondsToSelector:@selector(_layerOpacityChanged)]) [host _layerOpacityChanged];
@@ -127,6 +126,11 @@ CR_LAYER_SETTER(BOOL, Hidden, _hidden)
 
 - (void)setOpacity:(float)opacity {
     _opacity = opacity;
+    [self _opacityChanged];
+}
+
+- (void)setHidden:(BOOL)hidden {
+    _hidden = hidden;
     [self _opacityChanged];
 }
 

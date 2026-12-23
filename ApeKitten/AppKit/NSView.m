@@ -1075,7 +1075,8 @@ BOOL _CRViewNeedsDraw(NSView *view, BOOL hasDraw, int width, int height) {
 
 CGFloat _CRViewLayerOpacity(NSView *view) {
     CALayer *layer = view.layer;
-    return layer ? fmin(fmax(layer.opacity, 0.0), 1.0) : 1.0;
+    if (!layer) return 1.0;
+    return layer.hidden ? 0.0 : fmin(fmax(layer.opacity, 0.0), 1.0);
 }
 
 static NSRect _CRRectIntersection(NSRect a, NSRect b) {

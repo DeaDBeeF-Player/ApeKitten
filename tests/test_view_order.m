@@ -751,6 +751,39 @@ static void test_layer_opacity_fades_the_subviews(void) {
     [window close];
 }
 
+/* A hidden root layer hides what the view draws and the subviews. The view itself is not hidden, it is hit. */
+static void test_hidden_layer_hides_the_view_and_its_subviews(void) {
+    CROrderView *content = view_at(0, 0, 200, 100, [NSColor whiteColor]);
+    CROrderView *box = view_at(20, 20, 160, 60, [NSColor redColor]);
+    CROrderView *sub = view_at(10, 10, 20, 40, [NSColor greenColor]);
+    [box addSubview:sub];
+    [content addSubview:box];
+    box.wantsLayer = YES;
+    box.layer.hidden = YES;
+    NSWindow *window = show_window(content);
+    ASSERT_SHOWS(content, 25, 50, 0xFFFFFF);
+    ASSERT_SHOWS(content, 40, 50, 0xFFFFFF);
+    ASSERT_TRUE(!box.hidden && [content hitTest:NSMakePoint(40, 50)] == sub);
+    ASSERT_SIZE(box.frame.size, 160, 60);
+    box.layer.hidden = NO;
+    pump();
+    ASSERT_SHOWS(content, 25, 50, 0xFF0000);
+    ASSERT_SHOWS(content, 40, 50, 0x00FF00);
+    box.layer.hidden = YES;
+    pump();
+    ASSERT_SHOWS(content, 25, 50, 0xFFFFFF);
+    ASSERT_SHOWS(content, 40, 50, 0xFFFFFF);
+    /* a layer which was let go has no say any more */
+    CALayer *old = box.layer;
+    box.layer = [CALayer layer];
+    old.hidden = NO;
+    old.hidden = YES;
+    pump();
+    ASSERT_SHOWS(content, 25, 50, 0xFF0000);
+    ASSERT_SHOWS(content, 40, 50, 0x00FF00);
+    [window close];
+}
+
 #ifndef _WIN32
 /* A control is a widget of the toolkit, and gets another one when it changes its kind */
 static void test_layer_opacity_of_a_control(void) {
@@ -801,6 +834,7 @@ void run_view_order_tests(void) {
     RUN_TEST(test_set_frame_size_of_a_content_view_without_a_window);
     RUN_TEST(test_sublayers_lie_over_what_the_view_draws);
     RUN_TEST(test_layer_opacity_fades_the_subviews);
+    RUN_TEST(test_hidden_layer_hides_the_view_and_its_subviews);
 #ifndef _WIN32
     RUN_TEST(test_layer_opacity_of_a_control);
 #endif

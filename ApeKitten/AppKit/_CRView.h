@@ -65,7 +65,7 @@
                        items:(NSArray<NSDraggingItem *> *)items event:(NSEvent *)event;
 /* Gives a new peer of the view the view's tool tip */
 - (void)_applyToolTipToPeer;
-/* The opacity of the view's layer changed, or the view has a new peer */
+/* The opacity of the view's layer changed, the layer was hidden or shown, or the view has a new peer */
 - (void)_layerOpacityChanged;
 @end
 
@@ -191,7 +191,8 @@ extern NSPoint _CRDragPictureHotspot(NSView *view, NSEvent *event, NSPoint origi
 
 /* Whether the view paints anything of its own (a drawRect: or a layer) at this size */
 extern BOOL _CRViewNeedsDraw(NSView *view, BOOL hasDraw, int width, int height);
-/* How much the view's layer lets show of the view and all that is in it, 0 to 1; 1 without a layer */
+/* How much the view's layer lets show of the view and all that is in it, 0 (also for a hidden layer) to 1; 1 without a
+   layer */
 extern CGFloat _CRViewLayerOpacity(NSView *view);
 /* Paints the layer tree and drawRect: (under the sublayers) into c, which has its origin at the top left of the view, y
    pointing down. The subviews come after, painted by whoever walks the tree; that one also fades the view with them. */
