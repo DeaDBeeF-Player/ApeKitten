@@ -33,8 +33,8 @@ extern void _crb_scroll_view_set_content(CRViewPeer peer, CRViewPeer _Nullable c
 extern void _crb_scroll_view_set_fit(CRViewPeer peer, BOOL width, BOOL height, BOOL atBottom);
 /* A scroller which is allowed shows when the content does not fit */
 extern void _crb_scroll_view_set_scrollers(CRViewPeer peer, BOOL horizontal, BOOL vertical);
-/* A frame around the content, or none */
-extern void _crb_scroll_view_set_border(CRViewPeer peer, BOOL border);
+/* A frame around the content, so many points wide: 0 none, 1 a line, 2 a groove */
+extern void _crb_scroll_view_set_border(CRViewPeer peer, int width);
 /* The part of the scroll view where its content shows, from the top left; NO when it is not known */
 extern BOOL _crb_scroll_view_viewport(CRViewPeer peer, NSRect *viewport);
 /* How far the content is scrolled, from the top left; NO when it is not known */

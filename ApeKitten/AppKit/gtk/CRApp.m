@@ -64,6 +64,7 @@ static void _cr_install_default_style(void) {
         "button.cr-borderless.cr-image-only { padding-left: 0; padding-right: 0; min-width: 0; border-left-width: 0;"
         " border-right-width: 0; }\n"
         "entry.search { border-radius: 9999px; }\n"
+        "scrolledwindow.cr-groove { border: 2px groove alpha(@theme_text_color, 0.25); }\n" /* (NSGrooveBorder) */
         "button.cr-alert-button { min-height: 28px; border-radius: 9999px; }\n"
         "checkbutton, radiobutton { min-height: 18px; padding-top: 0; padding-bottom: 0; }\n"
         "checkbutton > check, radiobutton > radio { min-height: 14px; min-width: 14px; }\n"

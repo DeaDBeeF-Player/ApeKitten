@@ -31,8 +31,9 @@
 @public
     _CRWin32View *viewport, *content;
     _CRWin32Scrollbar *vbar, *hbar;
-    BOOL allowH, allowV, border;
+    BOOL allowH, allowV;
     BOOL fitW, fitH, atBottom; /* _crb_scroll_view_set_fit */
+    int border; /* the width of the frame: 0, 1 (a line) or 2 (a groove) */
     double offsetX, offsetY;
 }
 - (void)scrollToX:(double)ox y:(double)oy;
@@ -79,10 +80,8 @@ static void _cr_set_bar(_CRWin32Scrollbar *bar, int size, int page, int position
     /* a direction which does not scroll asks for what the content needs, as GTK does */
     if (content && !(vertical ? allowV : allowH)) {
         _crb_view_measure((__bridge CRViewPeer)content, vertical, -1, &min, &nat);
-        if (border) {
-            min += 2;
-            nat += 2;
-        }
+        min += 2 * border;
+        nat += 2 * border;
     }
     *minimum = min;
     *natural = nat;
@@ -90,7 +89,7 @@ static void _cr_set_bar(_CRWin32Scrollbar *bar, int size, int page, int position
 
 - (void)layoutNativeChildren {
     if (view) _CRViewLayoutAllocate((__bridge NSView *)view, (__bridge CRViewPeer)self, width, height);
-    int b = border ? 1 : 0, bar = _cr_bar_size(self);
+    int b = border, bar = _cr_bar_size(self);
     int innerW = width - 2 * b, innerH = height - 2 * b;
     if (innerW < 0) innerW = 0;
     if (innerH < 0) innerH = 0;
@@ -219,10 +218,16 @@ static void _cr_set_bar(_CRWin32Scrollbar *bar, int size, int page, int position
 
 - (void)paintInContext:(CGContextRef)c {
     if (!border) return;
-    CRThemeRGB fg = _crb_theme()->windowForeground;
-    CGContextSetRGBStrokeColor(c, fg.r, fg.g, fg.b, 0.25);
+    const CRTheme *theme = _crb_theme();
+    CRThemeRGB fg = theme->windowForeground;
+    int groove = border > 1 ? 1 : 0; /* a light line inside of the dark one at the top left, outside at the bottom right */
     CGContextSetLineWidth(c, 1);
-    CGContextStrokeRect(c, CGRectMake(0.5, 0.5, width - 1, height - 1));
+    if (groove) {
+        CGContextSetRGBStrokeColor(c, 1, 1, 1, theme->dark ? 0.1 : 0.8);
+        CGContextStrokeRect(c, CGRectMake(1.5, 1.5, width - 2, height - 2));
+    }
+    CGContextSetRGBStrokeColor(c, fg.r, fg.g, fg.b, 0.25);
+    CGContextStrokeRect(c, CGRectMake(0.5, 0.5, width - 1 - groove, height - 1 - groove));
 }
 
 @end
@@ -295,10 +300,10 @@ void _crb_scroll_view_set_scrollers(CRViewPeer peer, BOOL horizontal, BOOL verti
     _cr_win32_schedule_layout(s);
 }
 
-void _crb_scroll_view_set_border(CRViewPeer peer, BOOL border) {
+void _crb_scroll_view_set_border(CRViewPeer peer, int width) {
     _CRWin32Scroll *s = _cr_scroll(peer);
     if (!s) return;
-    s->border = border;
+    s->border = width;
     _cr_win32_schedule_layout(s);
 }
 

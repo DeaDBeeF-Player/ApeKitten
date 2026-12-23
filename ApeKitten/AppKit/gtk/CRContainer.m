@@ -84,8 +84,12 @@ void _crb_scroll_view_set_scrollers(CRViewPeer peer, BOOL horizontal, BOOL verti
                                    vertical ? GTK_POLICY_AUTOMATIC : GTK_POLICY_NEVER);
 }
 
-void _crb_scroll_view_set_border(CRViewPeer peer, BOOL border) {
-    _cr_gtk_scrolled_set_frame((GtkWidget *)peer, border ? TRUE : FALSE);
+void _crb_scroll_view_set_border(CRViewPeer peer, int width) {
+    GtkWidget *sw = peer;
+    _cr_gtk_scrolled_set_frame(sw, width > 0 ? TRUE : FALSE);
+    if (width > 1) _cr_gtk_add_class(sw, "cr-groove");
+    else _cr_gtk_remove_class(sw, "cr-groove");
+    g_object_set_data(G_OBJECT(sw), "cr-border", GINT_TO_POINTER(width));
 }
 
 /* (GTK's scrollers lie over the content: what shows is the view without its border) */
@@ -94,7 +98,8 @@ BOOL _crb_scroll_view_viewport(CRViewPeer peer, NSRect *viewport) {
     double w = gtk_adjustment_get_page_size(gtk_scrolled_window_get_hadjustment(sw));
     double h = gtk_adjustment_get_page_size(gtk_scrolled_window_get_vadjustment(sw));
     if (w < 1.0 || h < 1.0) return NO; /* not allocated yet: the frame says */
-    *viewport = NSMakeRect(0, 0, floor(w), floor(h));
+    int border = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(sw), "cr-border"));
+    *viewport = NSMakeRect(border, border, floor(w), floor(h));
     return YES;
 }
 

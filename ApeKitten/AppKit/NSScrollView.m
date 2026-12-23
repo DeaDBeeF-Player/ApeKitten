@@ -290,6 +290,11 @@ static BOOL _cr_document_is_tied(NSView *document, BOOL vertical) {
     return [self _clipFrame].size;
 }
 
+/* A groove is a dark and a light line, the other borders are one line */
+static int _cr_border_width(NSUInteger type) {
+    return type == NSNoBorder ? 0 : type == NSGrooveBorder ? 2 : 1;
+}
+
 /* In the scroll view's coordinates, from the bottom left */
 - (NSRect)_clipFrame {
     NSSize size = self.bounds.size;
@@ -298,7 +303,7 @@ static BOOL _cr_document_is_tied(NSView *document, BOOL vertical) {
         r.origin.y = size.height - r.origin.y - r.size.height;
         return r;
     }
-    CGFloat border = _borderType != 0 ? 1.0 : 0.0;
+    CGFloat border = _cr_border_width(_borderType);
     return NSMakeRect(border, border, fmax(size.width - 2 * border, 0), fmax(size.height - 2 * border, 0));
 }
 
@@ -319,7 +324,7 @@ static BOOL _cr_document_is_tied(NSView *document, BOOL vertical) {
     _borderType = borderType;
     if ([_documentView isKindOfClass:[NSTableView class]]) [(NSTableView *)_documentView _heightsChanged]; /* its margins */
     if (_peer) {
-        _crb_scroll_view_set_border(_peer, borderType != 0);
+        _crb_scroll_view_set_border(_peer, _cr_border_width(borderType));
     }
 }
 

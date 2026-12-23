@@ -1248,6 +1248,28 @@ static void test_table_document_fills_the_clip_view(void) {
     [scroll.window close];
 }
 
+/* A groove is two points wide, the other borders are one */
+static void test_scroll_view_groove_border(void) {
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    scroll.borderType = NSGrooveBorder;
+    ASSERT_DOUBLE_EQ(scroll.contentView.frame.size.width, 196, 0);
+    scroll.documentView = plain(100, 50);
+    NSWindow *window = show(scroll, 200, 100);
+    NSRect clip = scroll.contentView.frame;
+    ASSERT_DOUBLE_EQ(clip.origin.x, 2, 0);
+    ASSERT_DOUBLE_EQ(clip.origin.y, 2, 0);
+    ASSERT_DOUBLE_EQ(clip.size.width, 196, 0);
+    ASSERT_DOUBLE_EQ(clip.size.height, 96, 0);
+    scroll.borderType = NSBezelBorder;
+    pump();
+    clip = scroll.contentView.frame;
+    ASSERT_DOUBLE_EQ(clip.origin.x, 1, 0);
+    ASSERT_DOUBLE_EQ(clip.origin.y, 1, 0);
+    ASSERT_DOUBLE_EQ(clip.size.width, 198, 0);
+    ASSERT_DOUBLE_EQ(clip.size.height, 98, 0);
+    [window close];
+}
+
 static void test_custom_box_content(void) {
     NSBox *box = [[NSBox alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
     box.boxType = NSBoxCustom;
@@ -1793,6 +1815,7 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_sizable_document_follows_the_clip_view);
     RUN_TEST(test_document_has_the_size_of_its_constraints);
     RUN_TEST(test_table_document_fills_the_clip_view);
+    RUN_TEST(test_scroll_view_groove_border);
     RUN_TEST(test_custom_box_content);
     RUN_TEST(test_round_buttons_hug_their_size);
     RUN_TEST(test_form_beside_a_list_keeps_its_width);
