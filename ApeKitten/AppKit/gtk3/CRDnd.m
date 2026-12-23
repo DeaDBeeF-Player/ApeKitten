@@ -315,10 +315,10 @@ static gboolean _cr_dnd_motion_cb(GtkWidget *widget, GdkDragContext *ctx, gint x
     } else if (view) {
         if ([view respondsToSelector:@selector(draggingUpdated:)]) {
             op = [(id<NSDraggingDestination>)view draggingUpdated:(id<NSDraggingInfo>)_cr_dnd_info(site, x, y, ctx)];
-        } else if ([view respondsToSelector:@selector(draggingEntered:)]) {
-            op = site->lastOp; /* the answer to the entry stays, a refusal too */
         } else {
-            op = NSDragOperationCopy;
+            /* the answer to the entry stays, a refusal too; a view without -draggingEntered: refuses, as NSView's own
+               does in AppKit */
+            op = site->lastOp;
         }
     }
     GdkDragAction offeredActions = gdk_drag_context_get_actions(ctx);

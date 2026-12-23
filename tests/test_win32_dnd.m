@@ -386,6 +386,47 @@ static void test_drop_files(void) {
     [window close];
 }
 
+@interface CRPerformOnlyView : NSView {
+@public
+    int performed;
+}
+@end
+@implementation CRPerformOnlyView
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    (void)sender;
+    performed++;
+    return YES;
+}
+@end
+
+/* A view with neither draggingEntered: nor draggingUpdated: takes no drag, as measured on macOS (NSView's own
+   draggingEntered: answers "no operation") */
+static void test_view_without_an_answer_takes_no_drag(void) {
+    NSWindow *window = new_window(200, 100);
+    CRPerformOnlyView *view = [[CRPerformOnlyView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    [window.contentView addSubview:view];
+    [view registerForDraggedTypes:@[ NSFilenamesPboardType ]];
+    pump();
+    HWND hwnd = _cr_win32_window_hwnd(window);
+    IDropTarget *target = target_of(hwnd);
+    ASSERT_TRUE(target != NULL);
+    NSData *files = drop_files(@[ @"C:\\no such folder\\one.mp3" ]);
+    _CRClipData data = { CF_HDROP, files.bytes, files.length };
+    IDataObject *object = _cr_ole_data_create(&data, 1);
+    DWORD effect = DROPEFFECT_COPY;
+    IDropTarget_DragEnter(target, object, MK_LBUTTON, screen_at(hwnd, 40, 30), &effect);
+    ASSERT_EQ(effect, DROPEFFECT_NONE);
+    effect = DROPEFFECT_COPY;
+    IDropTarget_DragOver(target, MK_LBUTTON, screen_at(hwnd, 50, 30), &effect);
+    ASSERT_EQ(effect, DROPEFFECT_NONE);
+    effect = DROPEFFECT_COPY;
+    IDropTarget_Drop(target, object, 0, screen_at(hwnd, 50, 30), &effect);
+    ASSERT_EQ(effect, DROPEFFECT_NONE);
+    ASSERT_EQ(view->performed, 0);
+    _cr_ole_data_release(object);
+    [window close];
+}
+
 /* --- Drags of this program --- */
 
 /* What the loop of the test does in the place of DoDragDrop */
@@ -865,6 +906,7 @@ void run_win32_dnd_tests(void) {
     RUN_TEST(test_pasteboard_of_another_program);
     RUN_TEST(test_pasteboard_private);
     RUN_TEST(test_drop_files);
+    RUN_TEST(test_view_without_an_answer_takes_no_drag);
     RUN_TEST(test_drag_session);
     RUN_TEST(test_table_drag);
     RUN_TEST(test_outline_drag_to_a_view_of_blobs);

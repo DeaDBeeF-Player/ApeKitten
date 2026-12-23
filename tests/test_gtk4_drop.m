@@ -282,7 +282,41 @@ static void test_gtk4_drop_respects_the_last_answer(void) {
 #endif
 }
 
+#if CR_GTK == 4
+@interface DropUpdatedOnlyView : DropRecorderView
+@end
+@implementation DropUpdatedOnlyView
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
+    (void)sender;
+    return NSDragOperationCopy;
+}
+@end
+#endif
+
+/* A view with neither draggingEntered: nor draggingUpdated: takes no drag, as measured on macOS (NSView's own
+   draggingEntered: answers "no operation"); one with only draggingUpdated: is asked with it at once */
+static void test_gtk4_view_without_an_answer_takes_no_drag(void) {
+#if CR_GTK == 3
+    SKIP_TEST("GTK 4 only (the GTK 3 drop: test_view_without_an_answer_takes_no_drag)");
+#else
+    [NSApplication sharedApplication];
+    const char *paths[] = { "/tmp/a.mp3" };
+    DropRecorderView *view = [[DropRecorderView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    [view registerForDraggedTypes:@[ NSFilenamesPboardType ]];
+    ASSERT_EQ((long long)drag_signal(view, "enter"), 0);
+    ASSERT_EQ((long long)drag_signal(view, "motion"), 0);
+    ASSERT_TRUE(!drop_files(view, paths, 1));
+    ASSERT_EQ(view.calls.count, 0);
+
+    DropUpdatedOnlyView *updated = [[DropUpdatedOnlyView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    [updated registerForDraggedTypes:@[ NSFilenamesPboardType ]];
+    ASSERT_EQ((long long)drag_signal(updated, "enter"), (long long)GDK_ACTION_COPY);
+    ASSERT_TRUE(drop_files(updated, paths, 1));
+#endif
+}
+
 void run_gtk4_drop_tests(void) {
+    RUN_TEST(test_gtk4_view_without_an_answer_takes_no_drag);
     RUN_TEST(test_gtk4_drop_respects_the_last_answer);
     RUN_TEST(test_gtk4_external_file_drop_gives_all_the_files);
     RUN_TEST(test_gtk4_external_file_drop_replaces_the_previous_data);

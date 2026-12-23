@@ -87,6 +87,7 @@ static NSString *const kFirstURI = @"file:///tmp/ob%20one.mp3";
 @property (nonatomic, assign) int entered, updated, exited, performed, ended;
 @property (nonatomic, assign) BOOL refuses; /* it answers no operation */
 @property (nonatomic, assign) BOOL enteredOnly; /* it has no draggingUpdated: */
+@property (nonatomic, assign) BOOL performOnly; /* it has neither draggingEntered: nor draggingUpdated: */
 @property (nonatomic, assign) NSDragOperation lastMask;
 @property (nonatomic, copy) NSString *listData;
 @property (nonatomic, assign) BOOL tabStyle; /* as a tab which takes rows: a copy, a move only when the mask is the generic one */
@@ -94,7 +95,8 @@ static NSString *const kFirstURI = @"file:///tmp/ob%20one.mp3";
 
 @implementation OBDest
 - (BOOL)respondsToSelector:(SEL)selector {
-    if (_enteredOnly && sel_isEqual(selector, @selector(draggingUpdated:))) return NO;
+    if ((_enteredOnly || _performOnly) && sel_isEqual(selector, @selector(draggingUpdated:))) return NO;
+    if (_performOnly && sel_isEqual(selector, @selector(draggingEntered:))) return NO;
     return [super respondsToSelector:selector];
 }
 - (NSDragOperation)answerFor:(id<NSDraggingInfo>)sender {
@@ -540,6 +542,22 @@ static void test_refusal_on_entry_stays_without_dragging_updated(void) {
     ob_teardown(s);
 }
 
+/* A view with neither draggingEntered: nor draggingUpdated: takes no drag, at the first motion and later, as measured on
+   macOS (NSView's own draggingEntered: answers "no operation") */
+static void test_view_without_an_answer_takes_no_drag(void) {
+    OBSetup *s = ob_setup();
+    if (!s) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
+    s.dest.performOnly = YES;
+    ASSERT_TRUE(ob_begin_drag(s));
+    ob_move_over(s, s.dx, s.dy);
+    ob_move_over(s, s.dx + 10, s.dy + 10);
+    ob_stop(s, NO);
+    ASSERT_EQ(s.dest.performed, 0);
+    ASSERT_EQ(s.dest.exited, 1);
+    ASSERT_EQ((long long)s.source.endedOp, (long long)NSDragOperationNone);
+    ob_teardown(s);
+}
+
 static GdkDragContext *g_ob_context;
 static gboolean ob_context_hook(GSignalInvocationHint *hint, guint n, const GValue *values, gpointer data) {
     (void)hint; (void)data;
@@ -731,6 +749,7 @@ void run_outbound_drag_tests(void) {
     RUN_TEST(test_drag_stopped_before_the_answer_leaves_the_view);
     RUN_TEST(test_view_which_refuses_a_drag_is_left);
     RUN_TEST(test_refusal_on_entry_stays_without_dragging_updated);
+    RUN_TEST(test_view_without_an_answer_takes_no_drag);
     RUN_TEST(test_drop_after_a_refusal_is_not_performed);
     RUN_TEST(test_text_is_offered_as_text);
     RUN_TEST(test_nothing_is_offered_when_the_source_allows_nothing_outside);

@@ -139,6 +139,16 @@ static BOOL _cr_drop_window_blocked(NSView *view) {
     return window && ([window _isBlockedByModal] || window.attachedSheet);
 }
 
+/* Asks the view with -draggingUpdated: (the answer is g_lastDropAction then); NO if it has none */
+static BOOL _cr_drop_ask_updated(GtkDropTarget *target, NSView *view, double x, double y, BOOL copy) {
+    if (![view respondsToSelector:@selector(draggingUpdated:)]) return NO;
+    NSDraggingSession *info = [[NSDraggingSession alloc] init];
+    info.draggingLocation = [view _windowPointFromGtkX:x y:y];
+    info.draggingSourceOperationMask = copy ? NSDragOperationCopy : _cr_drop_full_mask(target);
+    _cr_drop_answer(target, [(id<NSDraggingDestination>)view draggingUpdated:(id<NSDraggingInfo>)info], copy);
+    return YES;
+}
+
 static GdkDragAction _cr_drop_enter_cb(GtkDropTarget *target, double x, double y, gpointer user_data) {
     NSView *view = (__bridge NSView *)user_data;
     if (_cr_drop_window_blocked(view)) return (GdkDragAction)0;
@@ -153,20 +163,17 @@ static GdkDragAction _cr_drop_enter_cb(GtkDropTarget *target, double x, double y
         NSDragOperation op = [(id<NSDraggingDestination>)view draggingEntered:(id<NSDraggingInfo>)info];
         return _cr_drop_answer(target, op, copy);
     }
-    return GDK_ACTION_COPY;
+    /* a view which only has -draggingUpdated: answers with that; one with neither refuses, as NSView's own
+       -draggingEntered: does in AppKit */
+    return _cr_drop_ask_updated(target, view, x, y, copy) ? g_lastDropAction
+                                                         : _cr_drop_answer(target, NSDragOperationNone, copy);
 }
 
 static GdkDragAction _cr_drop_motion_cb(GtkDropTarget *target, double x, double y, gpointer user_data) {
     NSView *view = (__bridge NSView *)user_data;
     if (_cr_drop_window_blocked(view)) return (GdkDragAction)0;
     BOOL copy = _cr_drop_is_copy(target) || _cr_drop_is_external(target);
-    if ([view respondsToSelector:@selector(draggingUpdated:)]) {
-        NSDraggingSession *info = [[NSDraggingSession alloc] init];
-        info.draggingLocation = [view _windowPointFromGtkX:x y:y];
-        info.draggingSourceOperationMask = copy ? NSDragOperationCopy : _cr_drop_full_mask(target);
-        NSDragOperation op = [(id<NSDraggingDestination>)view draggingUpdated:(id<NSDraggingInfo>)info];
-        return _cr_drop_answer(target, op, copy);
-    }
+    if (_cr_drop_ask_updated(target, view, x, y, copy)) return g_lastDropAction;
     /* the answer to the entry stays */
     if (_cr_drop_refused(target)) return (GdkDragAction)0;
     return GDK_ACTION_COPY;
