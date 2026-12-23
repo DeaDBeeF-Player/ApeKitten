@@ -27,8 +27,9 @@
  * - Widths of runs are measured by the backend one run at a time and add up: the kerning between the last glyph of a run
  *   and the first one of the next is not applied (the font is another one, or the colour at least). The kern attribute
  *   adds its value after every character of its run (and takes the pair kerning of that run away).
- * - Alignment: left, right and center within the width (or, unbounded, within the widest line); justified and natural
- *   are left aligned (but see the initializer for text layers). There is no right to left text.
+ * - Alignment: left, right and center within the width (or, unbounded, within the widest line); natural is left aligned.
+ *   Justified lines have the spaces between their words widened, all but the last line of a paragraph, which is left
+ *   aligned like a line without a space. There is no right to left text.
  */
 #ifndef APEKITTEN_CRTEXTLAYOUT_H
 #define APEKITTEN_CRTEXTLAYOUT_H
@@ -82,8 +83,7 @@ extern const NSUInteger _CRTextLayoutParagraphLineBreakMode;
 /* The text of a text layer. Every paragraph is a line of its own, or several when it is wrapped at word boundaries: as many
    as go into the height as a whole, but at least one. What is too wide for a line, and what is left of a paragraph for its
    last line, is cut by the mode (clipping or one of the truncating ones). The alignment is that of all paragraphs, whose
-   styles have no part in it; justified lines, all but the last one of a paragraph, have their spaces widened. A clipped
-   line which is centred or right aligned goes over the left edge too. */
+   styles have no part in it. A clipped line which is centred or right aligned goes over the left edge too. */
 - (instancetype)initWithAttributedString:(NSAttributedString *)string
                                     size:(NSSize)size
                                  wrapped:(BOOL)wrapped

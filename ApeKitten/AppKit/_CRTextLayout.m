@@ -90,6 +90,7 @@ static const CGFloat kFitEpsilon = 0.001;
     NSParagraphStyle *_paragraph;
     CGFloat _leftEdge, _rightEdge; /* the box of the line; _rightEdge is INFINITY when there is no width */
     CGFloat _alignment;            /* 0 left, 0.5 centre, 1 right */
+    BOOL _justified;               /* (the last line of a paragraph stays as it is) */
     BOOL _lastOfParagraph;
 }
 @end
@@ -481,6 +482,7 @@ static CGFloat measure_string(_CRTLStyle *st, NSString *s) {
     line->_rightEdge = rightEdge;
     NSTextAlignment alignment = _isLayer ? _layerAlignment : paragraph ? paragraph.alignment : NSTextAlignmentLeft;
     line->_alignment = alignment == NSTextAlignmentCenter ? 0.5 : alignment == NSTextAlignmentRight ? 1.0 : 0.0;
+    line->_justified = alignment == NSTextAlignmentJustified && !isinf(rightEdge);
     return line;
 }
 
@@ -690,10 +692,8 @@ static CGFloat measure_string(_CRTLStyle *st, NSString *s) {
 
 /* The vertical and horizontal places of the lines, and the size */
 - (void)finish {
-    if (_isLayer && _layerAlignment == NSTextAlignmentJustified && _width > 0) {
-        for (_CRTextLayoutLine *line in _lines) {
-            if (!line->_lastOfParagraph) [self justifyLine:line];
-        }
+    for (_CRTextLayoutLine *line in _lines) {
+        if (line->_justified && !line->_lastOfParagraph) [self justifyLine:line];
     }
     CGFloat contentRight = 0;
     for (_CRTextLayoutLine *line in _lines) contentRight = MAX(contentRight, line->_leftEdge + line.width);

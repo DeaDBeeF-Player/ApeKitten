@@ -414,6 +414,48 @@ static void test_textlayout_alignment(void) {
     ASSERT_DOUBLE_EQ(l.lines[0].x + l.lines[0].width, l.lines[1].width, kEps);
 }
 
+/* The lines of a wrapped paragraph are as wide as their box, the last one is not (measured on macOS) */
+static void test_textlayout_justified_paragraph_style(void) {
+    NSString *text = @"The quick brown fox jumps over the lazy dog and runs\naway";
+    for (int indents = 0; indents < 2; indents++) {
+        _CRTextLayout *lines[2];
+        for (int i = 0; i < 2; i++) {
+            lines[i] = layout_of(with_paragraph(text, ^(NSMutableParagraphStyle *p) {
+                p.alignment = i ? NSTextAlignmentJustified : NSTextAlignmentLeft;
+                if (!indents) return;
+                p.firstLineHeadIndent = 30;
+                p.headIndent = 15;
+                p.tailIndent = -10;
+            }), 150, NSLineBreakByWordWrapping, 0);
+        }
+        NSUInteger count = lines[1].lines.count;
+        ASSERT_EQ(count, lines[0].lines.count);
+        ASSERT_TRUE(count >= 4);
+        for (NSUInteger i = 0; i < count; i++) {
+            _CRTextLayoutLine *left = lines[0].lines[i], *line = lines[1].lines[i];
+            ASSERT_NSEQ(line_text(line), line_text(left));
+            ASSERT_DOUBLE_EQ(line.x, left.x, kEps);
+            if (i + 2 < count) {
+                ASSERT_DOUBLE_EQ(line.x + line.width, indents ? 140 : 150, kEps);
+            } else {
+                ASSERT_DOUBLE_EQ(line.width, left.width, kEps);
+            }
+        }
+    }
+    /* without a width there is nothing to fill */
+    _CRTextLayout *l = layout_of(with_paragraph(@"One two\nthree four five", ^(NSMutableParagraphStyle *p) {
+        p.alignment = NSTextAlignmentJustified;
+    }), 0, NSLineBreakByWordWrapping, 0);
+    ASSERT_DOUBLE_EQ(l.lines[0].x, 0, kEps);
+    ASSERT_TRUE(l.lines[0].width < l.lines[1].width);
+}
+
+static void test_textlayout_justified_string_measures_the_width(void) {
+    NSAttributedString *s = with_paragraph(kLong, ^(NSMutableParagraphStyle *p) { p.alignment = NSTextAlignmentJustified; });
+    NSRect box = [s boundingRectWithSize:NSMakeSize(150, 0) options:NSStringDrawingUsesLineFragmentOrigin];
+    ASSERT_DOUBLE_EQ(box.size.width, 150, 1.0);
+}
+
 static void test_textlayout_spacing(void) {
     NSAttributedString *s = with_paragraph(@"one\ntwo\nthree", ^(NSMutableParagraphStyle *p) { p.paragraphSpacing = 10; p.lineSpacing = 3; });
     _CRTextLayout *l = layout_of(s, 0, NSLineBreakByWordWrapping, 0);
@@ -1088,6 +1130,8 @@ void run_textlayout_tests(void) {
     RUN_TEST(test_textlayout_emoji_is_not_split);
     RUN_TEST(test_textlayout_emoji_sequences_are_not_split);
     RUN_TEST(test_textlayout_alignment);
+    RUN_TEST(test_textlayout_justified_paragraph_style);
+    RUN_TEST(test_textlayout_justified_string_measures_the_width);
     RUN_TEST(test_textlayout_spacing);
     RUN_TEST(test_textlayout_indents);
     RUN_TEST(test_textlayout_line_height);
