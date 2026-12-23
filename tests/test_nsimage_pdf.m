@@ -695,7 +695,7 @@ static void test_button_with_a_pdf_icon_shows_pixels(void) {
     NSButton *button = [NSButton buttonWithImage:img target:nil action:NULL];
     button.frame = NSMakeRect(20, 20, 80, 40);
     [content addSubview:button];
-    NSWindow *win = show_window(content, 200, 100, @"PDF4 Button");
+    NSWindow *win = show_window(content, 200, 100, @"PDF Button");
     GtkWidget *gimage = _cr_gtk_test_find_type([button _gtkWidget], GTK_TYPE_IMAGE);
     ASSERT_TRUE(gimage != NULL);
     cairo_surface_t *s = render_widget(gimage);
@@ -713,7 +713,7 @@ static void test_image_view_with_a_pdf_shows_pixels_and_does_not_rerender_when_i
     NSImageView *iv = [[NSImageView alloc] initWithFrame:NSMakeRect(10, 10, 60, 60)];
     iv.image = img;
     [content addSubview:iv];
-    NSWindow *win = show_window(content, 200, 120, @"PDF4 ImageView");
+    NSWindow *win = show_window(content, 200, 120, @"PDF ImageView");
     GtkWidget *area = [iv _gtkWidget];
     cairo_surface_t *s = render_widget(area);
     ASSERT_TRUE(s != NULL);
@@ -757,7 +757,7 @@ static void test_image_view_releases_its_pdf_when_it_goes_away(void) {
             NSButton *b = [NSButton buttonWithImage:img target:nil action:NULL];
             [content addSubview:iv];
             [content addSubview:b];
-            NSWindow *win = show_window(content, 100, 100, @"PDF4 Release");
+            NSWindow *win = show_window(content, 100, 100, @"PDF Release");
             [win close];
             pump(5);
         }
@@ -793,17 +793,17 @@ static void test_toolbar_item_with_a_pdf_icon_shows_pixels(void) {
     NEED_IMAGES();
     PdfToolbarDelegate *delegate = [[PdfToolbarDelegate alloc] init];
     delegate.image = [[NSImage alloc] initWithContentsOfFile:icon_path(5)];
-    NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"PDF4Toolbar"];
+    NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"PDFToolbar"];
     toolbar.delegate = delegate;
     NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200)
                                                 styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
                                                   backing:NSBackingStoreBuffered
                                                     defer:NO];
-    win.title = @"PDF4 Toolbar";
+    win.title = @"PDF Toolbar";
     win.toolbar = toolbar;
     [win makeKeyAndOrderFront:nil];
     pump(40);
-    GtkWidget *top = _cr_gtk_test_find_window_titled("PDF4 Toolbar");
+    GtkWidget *top = _cr_gtk_test_find_window_titled("PDF Toolbar");
     ASSERT_TRUE(top != NULL);
     GtkWidget *gimage = _cr_gtk_test_find_type(top, GTK_TYPE_IMAGE);
     ASSERT_TRUE(gimage != NULL);
@@ -824,7 +824,7 @@ static void test_widgets_with_a_blank_icon_show_nothing(void) {
     NSImageView *iv = [[NSImageView alloc] initWithFrame:NSMakeRect(110, 10, 60, 60)];
     iv.image = blank;
     [content addSubview:iv];
-    NSWindow *win = show_window(content, 200, 100, @"PDF4 Blank");
+    NSWindow *win = show_window(content, 200, 100, @"PDF Blank");
     GtkWidget *gimage = _cr_gtk_test_find_type([button _gtkWidget], GTK_TYPE_IMAGE);
     if (gimage) {   /* a widget is made for it (it is a valid image); it draws nothing */
         cairo_surface_t *s = render_widget(gimage);

@@ -73,12 +73,12 @@ Test targets:
 - `make GTK=4 test`: builds `build/gtk4/apekitten-tests` and runs all tests; all of them pass (about 330 tests; the harness prints `Summary: N/N tests passed`).
 - `make test` (GTK3, the default): builds `build/gtk3/apekitten-tests` and runs all suites, the widget tests of `tests/test_appkit.m`
   included. It needs a display (`DISPLAY=:99`, or it runs under `xvfb-run -a`) and exits 0 when no test fails. Tests
-  which cannot pass on GTK3 yet are listed in `tests/gtk3_expected_failures.txt`, one line each: the test name, the item
-  of phase 6 of the GTK3 plan that fixes it, a short reason. The summary then reads, for example,
+  which cannot pass on GTK3 yet are listed in `tests/gtk3_expected_failures.txt`, one line each: the test name and
+  a short reason. The summary then reads, for example,
   `Summary: 59/63 tests passed` and `Passed: 59, failed: 0, expected failures: 4, skipped: 4`. A listed test which
   fails prints `[XFAIL]` and is not counted as failed; a listed test which passes prints `[XPASS]` and counts as failed
   (delete its line), and so does a line which names no test (`[STALE]`). A test which is skipped on GTK3 (`SKIP_TEST`,
-  listed as `[SKIP]`) names its plan item in the message and is not in the list. The list is read on GTK3 only (the
+  listed as `[SKIP]`) gives its reason in the message and is not in the list. The list is read on GTK3 only (the
   Makefile passes its path as `CR_TEST_EXPECTED_FAILURES`), relative to the directory `make` runs in; GTK4 has no list.
 - `make test-core`: runs only the backend independent suites (`runtime`, `arc`, `dispatch`, `foundation`,
   `metal`; `Summary: 31/31 tests passed`). `make GTK=4 test-core` works on GTK4, too (same five suites).
@@ -275,7 +275,7 @@ With the application's sources present at `/tmp/app` inside `apekitten-dev` (set
 2. If adding a brand-new `tests/test_foo.m` file:
    - Add `$(BUILD_DIR)/test_foo.o` to `TEST_OBJS` in `Makefile` (add `$(GTK_CFLAGS)` rule if it includes GTK/AppKit internals).
    - Declare `extern void run_foo_tests(void);` and call it in `tests/test_main.m`.
-3. For tests that exercise GTK windows/dialogs or `NSAlert`, run them via `./docker/test.sh` (which wraps execution in `xvfb-run -a`). They run on both backends: do not call GTK directly in `tests/test_appkit.m`, add or use a wrapper in `tests/gtk_test_helpers.h`. If the test cannot pass on GTK3 yet, add its name, the reason and the GTK3 plan item to `tests/gtk3_expected_failures.txt`, or use `SKIP_TEST(reason)` when the test makes no sense on GTK3 at all.
+3. For tests that exercise GTK windows/dialogs or `NSAlert`, run them via `./docker/test.sh` (which wraps execution in `xvfb-run -a`). They run on both backends: do not call GTK directly in `tests/test_appkit.m`, add or use a wrapper in `tests/gtk_test_helpers.h`. If the test cannot pass on GTK3 yet, add its name and the reason to `tests/gtk3_expected_failures.txt`, or use `SKIP_TEST(reason)` when the test makes no sense on GTK3 at all.
 
 ---
 

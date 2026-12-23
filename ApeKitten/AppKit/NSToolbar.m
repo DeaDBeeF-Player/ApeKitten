@@ -126,8 +126,8 @@ NSToolbarItemIdentifier const NSToolbarToggleSidebarItemIdentifier = @"NSToolbar
 
 /* The size an item view asks for. A custom view which asks for no height (no intrinsic height, no height constraint)
    keeps the height of its frame, as in AppKit, where the toolbar item is as high as the view was made; the toolkit's
-   preferred height of such a view is the little its own drawing needs (the seekbar of DeaDBeeF: 13 pt for a 26 pt
-   view), and the subviews of a view that is shorter than they are are cut off. */
+   preferred height of such a view is the little its own drawing needs (13 pt for a slider of a program's own in a
+   26 pt view), and the subviews of a view that is shorter than they are are cut off. */
 static void _cr_toolbar_item_size(NSView *view, int *w, int *h) {
     [view _preferredAutoLayoutSizeWidth:w height:h];
     int reqW = 0, reqH = 0;

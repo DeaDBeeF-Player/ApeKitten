@@ -28,7 +28,7 @@ extern int cr_test_expects_failure(const char *name);
    makes it in here, and removes what it makes. CR_TEST_FILES, when set, names the folder instead (not removed). */
 extern const char *cr_test_scratch_dir(void);
 
-/* The test cannot run on this backend (a feature which a later plan item adds): it counts as neither run nor failed
+/* The test cannot run on this backend (a feature which it does not have, for example): it counts as neither run nor failed
    and the summary names how many were skipped. Use it at the top of the test, for example through
    CR_GTK_TEST_SKIP_ON_GTK3 (gtk_test_helpers.h). */
 #define SKIP_TEST(reason) do { \

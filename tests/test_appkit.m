@@ -802,7 +802,7 @@ static void test_pasteboard_menus_fonts_and_containers(void) {
 }
 @end
 
-static void test_milestone5_tables_controls_and_panels(void) {
+static void test_tables_controls_and_panels(void) {
     [NSApplication sharedApplication];
 
     /* NSTableView */
@@ -3010,7 +3010,7 @@ static void test_key_down_consumed_or_left_to_gtk(void) {
     [window orderOut:nil];
 }
 
-/* --- The first responder and the GTK focus (plan item 6.4) --- */
+/* --- The first responder and the GTK focus --- */
 
 static NSMutableArray<NSString *> *g_focus_log;
 
@@ -4501,7 +4501,7 @@ void run_appkit_tests(void) {
     RUN_TEST(test_window_stack_slider_and_cairo_draw);
     RUN_TEST(test_autolayout_url_session_and_imageview);
     RUN_TEST(test_pasteboard_menus_fonts_and_containers);
-    RUN_TEST(test_milestone5_tables_controls_and_panels);
+    RUN_TEST(test_tables_controls_and_panels);
     RUN_TEST(test_table_reload_keeps_selection);
     RUN_TEST(test_window_menubar_and_toolbar);
     RUN_TEST(test_view_events_and_dnd);

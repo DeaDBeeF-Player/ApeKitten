@@ -57,10 +57,10 @@ int cr_test_hide_leftover_windows(char *report, size_t size) {
 }
 #endif
 
-/* The expectation list (GTK3 only): one test per line, "name  item  reason", '#' starts a comment. The item is the
-   plan item (6.x) that makes the test pass. A listed test which fails is an expected failure; one which passes is
-   reported and counted as a failure, so the list cannot go stale. The Makefile defines CR_TEST_EXPECTED_FAILURES
-   (the path, relative to the directory `make` runs in) on GTK3 and not on GTK4. */
+/* The expectation list (GTK3 only): one test per line, "name  reason", '#' starts a comment. A listed test
+   which fails is an expected failure; one which passes is reported and counted as a failure, so the list cannot go
+   stale. The Makefile defines CR_TEST_EXPECTED_FAILURES (the path, relative to the directory `make` runs in) on GTK3
+   and not on GTK4. */
 #define MAX_EXPECTED 128
 static struct {
     char name[96];
@@ -91,7 +91,7 @@ static int load_expected_failures(const char *path) {
     int lineNo = 0, errors = 0;
     while (fgets(line, sizeof(line), f)) {
         lineNo++;
-        char name[96], item[32];
+        char name[96], reason[2]; /* (of the reason only that there is one matters) */
         const char *p = line;
         while (*p == ' ' || *p == '\t') {
             p++;
@@ -99,8 +99,8 @@ static int load_expected_failures(const char *path) {
         if (*p == '#' || *p == '\n' || *p == 0) {
             continue;
         }
-        if (sscanf(p, "%95s %31s", name, item) != 2 || strncmp(item, "6.", 2) != 0 || strncmp(name, "test_", 5) != 0) {
-            fprintf(stderr, "%s:%d: expected 'test_name 6.x reason'\n", path, lineNo);
+        if (sscanf(p, "%95s %1s", name, reason) != 2 || strncmp(name, "test_", 5) != 0) {
+            fprintf(stderr, "%s:%d: expected 'test_name reason'\n", path, lineNo);
             errors++;
             continue;
         }

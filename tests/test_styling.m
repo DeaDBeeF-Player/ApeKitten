@@ -95,7 +95,7 @@ static void test_default_style_makes_controls_the_size_of_appkits(void) {
     [win close];
 }
 
-/* --- the height of a text field follows its font (E6: the preferred height of a GTK 3 entry looked as if it did not) --- */
+/* --- the height of a text field follows its font (the preferred height of a GTK 3 entry looked as if it did not) --- */
 
 static void test_text_field_height_follows_its_font(void) {
     [NSApplication sharedApplication];

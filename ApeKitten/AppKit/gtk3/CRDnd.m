@@ -24,7 +24,7 @@
  * alone when Shift or Command is held, else what the drag offers) and the source object of a drag of this process.
  *
  * Source. -beginDraggingSessionWithItems:event:source: starts gtk_drag_begin_with_coordinates on the toplevel from the
- * motion event the router is handling (E5). The items stay on the drag pasteboard, which a destination of the same
+ * motion event the router is handling. The items stay on the drag pasteboard, which a destination of the same
  * process reads (the marker target). Other programs are offered what the pasteboard writers of the items carry: the
  * file URLs as text/uri-list and the text as text/plain, UTF8_STRING (drag-data-get). GTK cannot restrict the action
  * for one destination, so a drag which carries file URLs offers COPY and nothing else, to every destination: a file

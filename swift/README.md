@@ -181,8 +181,8 @@ other `NSString` property, such as `NSTextField.stringValue`, is an `NSString`),
 a `typedef NSUInteger` with loose constants instead of `NS_ENUM`/`NS_OPTIONS` (only `NSJSONReadingOptions`, which has no
 constants; listed in `build/swift-headers-report.txt`) are not enums, the parameters which ApeKitten declares as `NSInteger`
 or `id` where Apple has an enum or a class are not (`addSubview(_:positioned:relativeTo:)`), the members ApeKitten does
-not declare or declares with another selector are missing or optional, and `id` returns are still unusable (see
-`docs/plans/swift-id-returns.md`; the sample uses none). The window is 24 points higher than on macOS (480x224 for a
+not declare or declares with another selector are missing or optional, and `id` returns are still unusable (the
+sample uses none). The window is 24 points higher than on macOS (480x224 for a
 480x200 content request).
 
 ## Not done, does not work

@@ -1,7 +1,6 @@
 # Tests of the appkit suite which are expected to fail on the GTK3 backend (read on GTK3 only).
-# Format, one test per line: <test name> <plan item> <one-line reason>. '#' starts a comment.
-# The plan item is the phase 6 item of docs/plans/apekitten-gtk3.md which makes the test pass: delete the line then.
-# More than one item is written as 6.1,6.5 (no space). A listed test which fails is an "expected failure"; a listed test
-# which passes is an "unexpected pass" and counts as a failure, so a fixed test cannot stay on the list.
+# Format, one test per line: <test name> <one-line reason>. '#' starts a comment. The reason is required.
+# A listed test which fails is an "expected failure"; a listed test which passes is an "unexpected pass" and counts as a
+# failure, so a fixed test cannot stay on the list: delete its line.
 #
-# Tests which are skipped on GTK3 (SKIP_TEST, not listed here) name their plan item in the skip message.
+# Tests which are skipped on GTK3 (SKIP_TEST, not listed here) give their reason in the skip message.

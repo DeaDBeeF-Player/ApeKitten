@@ -210,8 +210,8 @@ SINE_OBJS := $(CORE_OBJS) $(BUILD_DIR)/sine_main.o
 IMAGE_OBJS := $(CORE_OBJS) $(BUILD_DIR)/image_main.o
 KITCHEN_OBJS := $(CORE_OBJS) $(BUILD_DIR)/kitchen_main.o
 
-# The widget tests (tests/test_appkit.m) build and run on both backends. On GTK3 the tests which wait for a later
-# plan item (phase 6) are listed in tests/gtk3_expected_failures.txt, which the test program reads on GTK3 only.
+# The widget tests (tests/test_appkit.m) build and run on both backends. The tests which
+# cannot pass on GTK3 yet are listed in tests/gtk3_expected_failures.txt, which the test program reads on GTK3 only.
 TEST_APPKIT := 1
 TEST_APPKIT_OBJS := $(BUILD_DIR)/test_appkit.o
 ifeq ($(GTK),3)

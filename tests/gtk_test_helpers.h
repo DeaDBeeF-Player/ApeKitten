@@ -24,12 +24,12 @@
 #include <AppKit/gtk/_cr_gtk.h>
 #include "test_harness.h"
 
-/* A test which cannot run on GTK 3 yet: the item is the plan item which makes it run. Place it first
-   in the test. GTK 4 does nothing. */
+/* A test which cannot run on GTK 3: `why` is the reason, a string literal. Place it first in the test. GTK 4 does
+   nothing. */
 #if CR_GTK == 3
-#define CR_GTK_TEST_SKIP_ON_GTK3(item, why) SKIP_TEST("skipped on GTK3: " why " (plan item " item ")")
+#define CR_GTK_TEST_SKIP_ON_GTK3(why) SKIP_TEST("skipped on GTK3: " why)
 #else
-#define CR_GTK_TEST_SKIP_ON_GTK3(item, why) do { } while (0)
+#define CR_GTK_TEST_SKIP_ON_GTK3(why) do { } while (0)
 #endif
 
 /* --- Kinds of widgets the tests look for --- */
