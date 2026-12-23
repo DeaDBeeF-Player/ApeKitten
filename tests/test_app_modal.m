@@ -659,6 +659,118 @@ static void test_window_frame_autosave(void) {
     pump();
 }
 
+/* --- The size the user gives a window --- */
+
+/* As if the user dragged the edge of the window (the size is the client area's) */
+static void user_resizes(NSWindow *window, int width, int height) {
+#ifdef _WIN32
+    HWND hwnd = _cr_win32_window_hwnd(window);
+    RECT outer, client;
+    GetWindowRect(hwnd, &outer);
+    GetClientRect(hwnd, &client);
+    int w = (int)(width * window.backingScaleFactor + 0.5) + (outer.right - outer.left) - client.right;
+    int h = (int)(height * window.backingScaleFactor + 0.5) + (outer.bottom - outer.top) - client.bottom;
+    SetWindowPos(hwnd, NULL, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+#else
+    _cr_gtk_window_set_size([window _gtkWindowWidget], width, height);
+#endif
+    pump();
+}
+
+static NSWindow *show_resizable_window(int width, int height) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, width, height)
+                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
+    window.minSize = NSMakeSize(200, 100);
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    return window;
+}
+
+#define ASSERT_WINDOW_SIZE(window, w, h)                          \
+    do {                                                          \
+        ASSERT_DOUBLE_EQ((window).frame.size.width, (w), 1.0);    \
+        ASSERT_DOUBLE_EQ((window).frame.size.height, (h), 1.0);   \
+    } while (0)
+
+static void test_window_keeps_the_users_size(void) {
+    close_shown_windows();
+    NSWindow *window = show_resizable_window(480, 270);
+    CGFloat chrome = window.frame.size.height - 270.0; /* a menu bar inside the window */
+    user_resizes(window, 640, 400);
+    ASSERT_WINDOW_SIZE(window, 640.0, 400.0);
+
+    /* brought to the front while it is shown */
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    ASSERT_WINDOW_SIZE(window, 640.0, 400.0);
+
+    /* closed, or ordered out, and shown again */
+    [window close];
+    pump();
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    ASSERT_WINDOW_SIZE(window, 640.0, 400.0);
+    [window orderOut:nil];
+    pump();
+    [window orderFront:nil];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    ASSERT_WINDOW_SIZE(window, 640.0, 400.0);
+
+    /* another content view */
+    window.contentView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    pump();
+    ASSERT_WINDOW_SIZE(window, 640.0, 400.0);
+
+    /* a size which the program chooses still counts, shown or not */
+    [window setContentSize:NSMakeSize(500, 300)];
+    pump();
+    ASSERT_WINDOW_SIZE(window, 500.0, 300.0 + chrome);
+    user_resizes(window, 640, 400);
+    [window close];
+    pump();
+    [window setContentSize:NSMakeSize(500, 300)];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    ASSERT_WINDOW_SIZE(window, 500.0, 300.0 + chrome);
+    [window setContentSize:NSMakeSize(520, 320)];
+    [window makeKeyAndOrderFront:nil]; /* before the toolkit has done it */
+    pump();
+    ASSERT_WINDOW_SIZE(window, 520.0, 320.0 + chrome);
+    [window close];
+    pump();
+}
+
+/* The toolbar takes its height from the window as before, on top of the content the user made room for */
+static void test_window_with_a_toolbar_keeps_the_users_size(void) {
+    close_shown_windows();
+    NSWindow *window = show_resizable_window(480, 270);
+    NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"UserSizeTest"];
+    window.toolbar = toolbar;
+    pump();
+    user_resizes(window, 640, 400);
+    ASSERT_WINDOW_SIZE(window, 640.0, 400.0);
+    CGFloat content = window.contentView.frame.size.height;
+    toolbar.visible = NO;
+    pump();
+    ASSERT_DOUBLE_EQ(window.contentView.frame.size.height, content, 1.0);
+    ASSERT_DOUBLE_EQ(window.frame.size.width, 640.0, 1.0);
+    toolbar.visible = YES;
+    pump();
+    ASSERT_WINDOW_SIZE(window, 640.0, 400.0);
+    [window close];
+    pump();
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    ASSERT_WINDOW_SIZE(window, 640.0, 400.0);
+    ASSERT_DOUBLE_EQ(window.contentView.frame.size.height, content, 1.0);
+    [window close];
+    pump();
+}
+
 /* --- Modal sessions --- */
 
 static void test_run_modal_returns_the_code(void) {
@@ -929,6 +1041,8 @@ void run_app_modal_tests(void) {
     RUN_TEST(test_window_with_a_chosen_place_is_not_moved);
     RUN_TEST(test_sheet_is_a_dialog_over_its_parent);
     RUN_TEST(test_window_frame_autosave);
+    RUN_TEST(test_window_keeps_the_users_size);
+    RUN_TEST(test_window_with_a_toolbar_keeps_the_users_size);
     RUN_TEST(test_run_modal_returns_the_code);
     RUN_TEST(test_stop_without_a_session_is_ignored);
     RUN_TEST(test_modal_session_blocks_the_other_windows);

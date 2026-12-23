@@ -68,7 +68,9 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
     NSMutableArray *_toolbarItems;
     __weak NSResponder *_firstResponderView;
     NSSize _minSize;
-    NSSize _wantedContentSize; /* the content area the program asked for; the menu bar and toolbar come on top */
+    /* the content area the program asked for, or the user gave the window since; the menu bar and toolbar come on top */
+    NSSize _wantedContentSize;
+    BOOL _changingChrome; /* the menu bar, the toolbar or the content is being replaced: the size in between is not kept */
     BOOL _chromeBuilt; /* the menu bar and the toolbar were made for the peer: a new content view needs no more */
     BOOL _countedOpen;
     BOOL _deallocating;    /* -dealloc runs: not to be handed out any more */
@@ -299,6 +301,16 @@ void _CRWindowOnScreenChanged(NSWindow *win, BOOL onScreen) {
     });
 }
 
+/* The size becomes the one the window keeps: what is applied again when the window is shown or gets another menu bar,
+   toolbar or content. A window which cannot be resized keeps the size the program gave it. */
+void _CRWindowResized(NSWindow *win, int width, int height) {
+    if (win->_deallocating || win->_changingChrome || !win->_peer || !(win.styleMask & NSWindowStyleMaskResizable)) {
+        return;
+    }
+    CGFloat contentHeight = height - [win _chromeHeight];
+    if (width > 0 && contentHeight > 0.0) win->_wantedContentSize = NSMakeSize(width, contentHeight);
+}
+
 /* The new first responder is not told twice:-makeFirstResponder: sets _changingFirstResponder while it moves the focus
    itself. */
 void _CRWindowFocusChanged(NSWindow *win, CRViewPeer focus) {
@@ -410,8 +422,10 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
     NSResponder *keepResponder = _firstResponderView;
     BOOL wasChanging = _changingFirstResponder;
     _changingFirstResponder = YES;
+    _changingChrome = YES;
     _crb_window_set_chrome(_peer, [self _menuBarMenu], _toolbar, _toolbarItems,
                            _contentView ? [_contentView _peer] : NULL);
+    _changingChrome = NO;
     _chromeBuilt = YES;
     [self _applyWantedContentSize];
     _changingFirstResponder = wasChanging;
@@ -460,7 +474,9 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
 
 - (void)_applyToolbarVisibility {
     if (_peer && _toolbar) {
+        _changingChrome = YES;
         _crb_window_set_toolbar_visible(_peer, _toolbar.visible);
+        _changingChrome = NO;
         [self _applyWantedContentSize];
     }
 }
@@ -501,7 +517,9 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
         NSResponder *keepResponder = _firstResponderView;
         BOOL wasChanging = _changingFirstResponder;
         _changingFirstResponder = YES;
+        _changingChrome = YES;
         _crb_window_set_content(_peer, _contentView ? [_contentView _peer] : NULL);
+        _changingChrome = NO;
         [self _applyWantedContentSize];
         _changingFirstResponder = wasChanging;
         if (keepResponder) {

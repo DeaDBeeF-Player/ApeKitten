@@ -39,6 +39,9 @@ extern void _CRApplyThemeClass(GtkWidget *window);
     double centreX, centreY; /* mode 1: the point (Y down) */
     GdkRectangle centreArea; /* the area it stays in */
     int centreWidth, centreHeight; /* the size the position was worked out for */
+#if CR_GTK == 3
+    int allocatedWidth, allocatedHeight; /* the window's last allocation: only another size is told to the shared code */
+#endif
 }
 @end
 
@@ -632,6 +635,35 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
     _CRWindowDidShow(win);
 }
 
+/* --- The size the window has ---
+   Told to the shared code, which would give the window its earlier size back when it is shown again. GTK 4 keeps the
+   default size of a shown window at its real one (not that of a maximized or full screen window); on GTK 3 it is the
+   allocation. */
+
+#if CR_GTK == 3
+static void _cr_window_allocate_cb(GtkWidget *widget, GtkAllocation *allocation, gpointer user_data) {
+    NSWindow *win = (__bridge NSWindow *)user_data;
+    _CRGtkWindow *s = win ? _cr_state(win) : nil;
+    if (!s || (allocation->width == s->allocatedWidth && allocation->height == s->allocatedHeight)) return;
+    s->allocatedWidth = allocation->width;
+    s->allocatedHeight = allocation->height;
+    if (!gtk_widget_get_mapped(widget) || gtk_window_is_maximized(GTK_WINDOW(widget)) ||
+        _cr_gtk_window_is_fullscreen(widget)) {
+        return;
+    }
+    _CRWindowResized(win, allocation->width, allocation->height);
+}
+#else
+static void _cr_window_default_size_cb(GObject *object, GParamSpec *pspec, gpointer user_data) {
+    (void)pspec;
+    NSWindow *win = (__bridge NSWindow *)user_data;
+    if (!win || !_cr_state(win) || !gtk_widget_get_mapped(GTK_WIDGET(object))) return;
+    int width = 0, height = 0;
+    gtk_window_get_default_size(GTK_WINDOW(object), &width, &height);
+    _CRWindowResized(win, width, height);
+}
+#endif
+
 /* --- Minimized, and kept off the screen by the window manager ---
    The window manager iconifies a window (the title bar button, a taskbar click), or unmaps it when its workspace goes
    out of view. The toolkit's own "visible" stays on for both: they are told from here. A window which is covered by
@@ -826,7 +858,10 @@ CRWindowPeer _crb_window_create(void *window, NSSize contentSize, BOOL resizable
     g_signal_connect(w, "window-state-event", G_CALLBACK(_cr_window_state_event_cb), window);
     g_signal_connect(w, "map-event", G_CALLBACK(_cr_window_map_event_cb), window);
     g_signal_connect(w, "unmap-event", G_CALLBACK(_cr_window_unmap_event_cb), window);
+    g_signal_connect(w, "size-allocate", G_CALLBACK(_cr_window_allocate_cb), window);
 #else
+    g_signal_connect(w, "notify::default-width", G_CALLBACK(_cr_window_default_size_cb), window);
+    g_signal_connect(w, "notify::default-height", G_CALLBACK(_cr_window_default_size_cb), window);
     g_signal_connect(w, "unmap", G_CALLBACK(_cr_window_unmap_cb), window);
     g_signal_connect(w, "realize", G_CALLBACK(_cr_window_realize_cb), window);
     g_signal_connect(w, "unrealize", G_CALLBACK(_cr_window_unrealize_cb), window);

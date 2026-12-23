@@ -80,6 +80,9 @@ extern void _CRWindowShowStateChanged(NSWindow *window, BOOL miniaturized);
 /* The system keeps a window which is ordered in off the screen (it is on another workspace, or unmapped by the window
    manager), or shows it again: only its occlusion state changes. A backend which cannot tell does not call it. */
 extern void _CRWindowOnScreenChanged(NSWindow *window, BOOL onScreen);
+/* A shown window has another size (with the chrome): the user dragged its edge, the content needed more room, or the
+   program asked for it. Not called for a size which is not the window's own: maximized, full screen, minimized. */
+extern void _CRWindowResized(NSWindow *window, int width, int height);
 /* The keyboard focus moved to a widget (NULL: none): the first responder follows. Not to be called while
    _CRWindowIsChangingFirstResponder, when the shared code moves the focus itself. */
 extern void _CRWindowFocusChanged(NSWindow *window, CRViewPeer focus);

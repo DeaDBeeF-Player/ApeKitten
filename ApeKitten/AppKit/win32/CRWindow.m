@@ -362,6 +362,12 @@ static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
                     w->layoutPosted = NO;
                     _cr_window_layout(w);
                 }
+                if (window && w->hwnd && IsWindowVisible(hwnd) && !IsZoomed(hwnd) && !IsIconic(hwnd) &&
+                    !w->fullScreen) {
+                    int width, height;
+                    _crb_window_size((__bridge CRWindowPeer)w, &width, &height);
+                    _CRWindowResized(window, width, height);
+                }
             }
             break;
         case WM_WINDOWPOSCHANGED: {
