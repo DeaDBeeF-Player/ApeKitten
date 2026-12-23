@@ -11,6 +11,7 @@
 #import <Cocoa/Cocoa.h>
 #ifdef _WIN32
 #import "../ApeKitten/AppKit/win32/_cr_win32_ui.h"
+#import "win32/test_layout.h"
 #else
 #import "gtk_test_helpers.h"
 #import "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
@@ -455,6 +456,231 @@ static void test_cyrillic_layout_control_key(void) {
 
 #endif
 
+/* --- Which menu item a key runs ---
+   A window with a focused view and a main menu; the keys go through the input of the backend. */
+
+#define ALT NSEventModifierFlagOption
+#define SUPER NSEventModifierFlagCommand
+
+@interface KEMenuTarget : NSObject {
+@public
+    int performed;
+    NSString *last; /* the title of the item which ran last */
+}
+@end
+@implementation KEMenuTarget
+- (void)perform:(id)sender {
+    performed++;
+    last = [(NSMenuItem *)sender title];
+}
+@end
+
+static NSWindow *g_shortcutWindow;
+static NSMenu *g_shortcutSavedMenu;
+static KEMenuTarget *g_shortcutTarget;
+
+static KEView *shortcuts_begin(void) {
+    g_shortcutSavedMenu = NSApp.mainMenu;
+    g_shortcutTarget = [[KEMenuTarget alloc] init];
+    g_shortcutWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    KEView *view = [[KEView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    g_shortcutWindow.contentView = view;
+    [g_shortcutWindow makeKeyAndOrderFront:nil];
+    pump();
+    [g_shortcutWindow makeFirstResponder:view];
+    return view;
+}
+
+static void shortcuts_end(void) {
+    NSApp.mainMenu = g_shortcutSavedMenu;
+    [g_shortcutWindow close];
+    pump();
+    g_shortcutWindow = nil;
+    g_shortcutSavedMenu = nil;
+    g_shortcutTarget = nil;
+}
+
+/* A main menu with one item, or two (the second one with no key if `second` is nil), named "first" and "second" */
+static void set_shortcuts(NSString *first, NSEventModifierFlags firstMask, NSString *second,
+                          NSEventModifierFlags secondMask) {
+    NSMenu *main = [[NSMenu alloc] initWithTitle:@"main"];
+    NSMenuItem *top = [[NSMenuItem alloc] initWithTitle:@"File" action:NULL keyEquivalent:@""];
+    NSMenu *file = [[NSMenu alloc] initWithTitle:@"File"];
+    for (int i = 0; i < 2; i++) {
+        NSString *equivalent = i ? second : first;
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:i ? @"second" : @"first"
+                                                      action:@selector(perform:)
+                                               keyEquivalent:equivalent ?: @""];
+        item.keyEquivalentModifierMask = i ? secondMask : firstMask;
+        item.target = g_shortcutTarget;
+        [file addItem:item];
+    }
+    top.submenu = file;
+    [main addItem:top];
+    NSApp.mainMenu = main;
+    g_shortcutTarget->performed = 0;
+    g_shortcutTarget->last = nil;
+}
+
+static NSString *function_key_string(unichar c) {
+    return [NSString stringWithCharacters:&c length:1];
+}
+
+/* A key as each backend gets it: the virtual key of Windows, the key value (with Shift applied) and hardware key code of
+   GDK. The number of items which it ran. */
+#ifdef _WIN32
+#define PRESS(virtualKey, keyval, keycode, flags) press_shortcut(virtualKey, flags)
+static int press_shortcut(UINT virtualKey, NSEventModifierFlags flags) {
+    BYTE state[256] = { 0 };
+    if (flags & SHIFT) state[VK_SHIFT] = 0x80;
+    if (flags & CTRL) state[VK_CONTROL] = 0x80;
+    if (flags & ALT) state[VK_MENU] = 0x80;
+    if (flags & SUPER) state[VK_LWIN] = 0x80;
+    int before = g_shortcutTarget->performed;
+    SetKeyboardState(state);
+    HWND focus = GetFocus();
+    HWND hwnd = _cr_win32_window_hwnd(g_shortcutWindow);
+    if (!focus || !IsChild(hwnd, focus)) focus = hwnd;
+    PostMessageW(focus, WM_KEYDOWN, virtualKey, key_lparam(virtualKey, NO));
+    pump();
+    memset(state, 0, sizeof(state));
+    SetKeyboardState(state);
+    return g_shortcutTarget->performed - before;
+}
+#else
+#define PRESS(virtualKey, keyval, keycode, flags) press_shortcut(keyval, keycode, flags)
+static int press_shortcut(guint keyval, guint keycode, NSEventModifierFlags flags) {
+    int before = g_shortcutTarget->performed;
+    _cr_gtk_test_window_key([g_shortcutWindow _gtkWindowWidget], keyval, keycode, _CRGdkStateFromModifierFlags(flags));
+    pump();
+    return g_shortcutTarget->performed - before;
+}
+#endif
+
+#define PRESS_SLASH(flags) PRESS(VK_OEM_2, ((flags) & SHIFT) ? GDK_KEY_question : GDK_KEY_slash, 61, flags)
+#define PRESS_COMMA(flags) PRESS(VK_OEM_COMMA, ((flags) & SHIFT) ? GDK_KEY_less : GDK_KEY_comma, 59, flags)
+#define PRESS_A(flags) PRESS('A', ((flags) & SHIFT) ? GDK_KEY_A : GDK_KEY_a, 38, flags)
+#define PRESS_TAB(flags) PRESS(VK_TAB, ((flags) & SHIFT) ? GDK_KEY_ISO_Left_Tab : GDK_KEY_Tab, 23, flags)
+
+/* "?" is typed with Shift: the item has it with or without Shift in its mask, as in AppKit (asked with key events of
+   the system for "?", "!", ">" and "+"). Letters and keys which are the same with Shift are told apart by it. */
+static void test_shifted_symbols_run_with_and_without_shift_in_the_mask(void) {
+    shortcuts_begin();
+    set_shortcuts(@"?", CTRL, nil, 0);
+    ASSERT_EQ(PRESS_SLASH(CTRL | SHIFT), 1);
+    ASSERT_EQ(PRESS_SLASH(CTRL), 0);
+    ASSERT_EQ(PRESS_SLASH(CTRL | SHIFT | ALT), 0);
+    set_shortcuts(@"?", CTRL | SHIFT, nil, 0);
+    ASSERT_EQ(PRESS_SLASH(CTRL | SHIFT), 1);
+    ASSERT_EQ(PRESS_SLASH(CTRL), 0);
+    set_shortcuts(@"!", CTRL, nil, 0);
+    ASSERT_EQ(PRESS('1', GDK_KEY_exclam, 10, CTRL | SHIFT), 1);
+    set_shortcuts(@"+", CTRL, nil, 0);
+    ASSERT_EQ(PRESS(VK_OEM_PLUS, GDK_KEY_plus, 21, CTRL | SHIFT), 1);
+    ASSERT_EQ(PRESS(VK_OEM_PLUS, GDK_KEY_equal, 21, CTRL), 0);
+    set_shortcuts(@"?", 0, nil, 0);
+    ASSERT_EQ(PRESS_SLASH(SHIFT), 1);
+
+    /* one item runs, and the one which names Shift goes first, wherever it is */
+    set_shortcuts(@"?", CTRL, @"?", CTRL | SHIFT);
+    ASSERT_EQ(PRESS_SLASH(CTRL | SHIFT), 1);
+    ASSERT_STR_EQ(g_shortcutTarget->last.UTF8String, "second");
+
+    /* what Shift does not change, or changes to another character */
+    set_shortcuts(@",", CTRL, @"a", CTRL);
+    ASSERT_EQ(PRESS_COMMA(CTRL | SHIFT), 0);
+    ASSERT_EQ(PRESS_COMMA(CTRL), 1);
+    ASSERT_EQ(PRESS_A(CTRL | SHIFT), 0);
+    ASSERT_EQ(PRESS_A(CTRL), 1);
+#ifndef _WIN32
+    /* (Shift with Caps Lock types the small letter) */
+    ASSERT_EQ(PRESS('A', GDK_KEY_a, 38, CTRL | SHIFT), 0);
+#endif
+    set_shortcuts(@" ", CTRL, function_key_string(NSF5FunctionKey), CTRL);
+    ASSERT_EQ(PRESS(VK_SPACE, GDK_KEY_space, 65, CTRL | SHIFT), 0);
+    ASSERT_EQ(PRESS(VK_F5, GDK_KEY_F5, 71, CTRL | SHIFT), 0);
+    ASSERT_EQ(PRESS(VK_F5, GDK_KEY_F5, 71, CTRL), 1);
+    shortcuts_end();
+}
+
+/* A text field keeps the "?" which is typed into it */
+static void test_shifted_symbol_stays_with_a_text_field(void) {
+    KEView *view = shortcuts_begin();
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 10, 120, 24)];
+    [view addSubview:field];
+    pump();
+    ASSERT_TRUE([g_shortcutWindow makeFirstResponder:field]);
+    pump();
+    set_shortcuts(@"?", 0, nil, 0);
+    ASSERT_EQ(PRESS_SLASH(SHIFT), 0);
+    set_shortcuts(@"?", CTRL, nil, 0);
+    ASSERT_EQ(PRESS_SLASH(CTRL | SHIFT), 1);
+    shortcuts_end();
+}
+
+/* Shift+Tab is a key of its own (NSBackTabCharacter) in the event; the item may name either character, with Shift */
+static void test_shift_tab_runs_its_item(void) {
+    shortcuts_begin();
+    set_shortcuts(@"\x19", CTRL | SHIFT, nil, 0);
+    ASSERT_EQ(PRESS_TAB(CTRL | SHIFT), 1);
+    ASSERT_EQ(PRESS_TAB(CTRL), 0);
+    set_shortcuts(@"\t", CTRL | SHIFT, nil, 0);
+    ASSERT_EQ(PRESS_TAB(CTRL | SHIFT), 1);
+    ASSERT_EQ(PRESS_TAB(CTRL), 0);
+    set_shortcuts(@"\t", CTRL, @"\x19", CTRL | SHIFT);
+    ASSERT_EQ(PRESS_TAB(CTRL), 1);
+    ASSERT_STR_EQ(g_shortcutTarget->last.UTF8String, "first");
+    ASSERT_EQ(PRESS_TAB(CTRL | SHIFT), 1);
+    ASSERT_STR_EQ(g_shortcutTarget->last.UTF8String, "second");
+    /* without Control, Alt or Super the key moves the focus */
+    set_shortcuts(@"\t", 0, @"\x19", SHIFT);
+    ASSERT_EQ(PRESS_TAB(SHIFT), 0);
+    ASSERT_EQ(PRESS_TAB(0), 0);
+    shortcuts_end();
+}
+
+/* The keys above F12, up to F35 (Windows has key codes up to F24): the event, and the item which names them */
+static void test_function_keys_above_f12(void) {
+    /* the codes a Mac has: F13 to F20 */
+    static const unsigned short codes[] = { 0x69, 0x6B, 0x71, 0x6A, 0x40, 0x4F, 0x50, 0x5A };
+    for (int i = 12; i < 35; i++) {
+        NSEvent *e = _CRMakeKeyEvent(NSEventTypeKeyDown, CRKeyF1 + i, 0, 0);
+        ASSERT_TRUE(check_string(e.characters, (unichar)(NSF1FunctionKey + i)));
+        ASSERT_TRUE(check_string(e.charactersIgnoringModifiers, (unichar)(NSF1FunctionKey + i)));
+        ASSERT_EQ(e.modifierFlags, FN);
+        ASSERT_EQ(e.keyCode, i < 20 ? codes[i - 12] : 0xFFFF);
+    }
+    shortcuts_begin();
+#ifdef _WIN32
+    int last = 24;
+#else
+    int last = 35;
+#endif
+    for (int n = 13; n <= last; n++) {
+        NSString *equivalent = function_key_string((unichar)(NSF1FunctionKey + n - 1));
+        set_shortcuts(equivalent, 0, equivalent, CTRL | SHIFT);
+        ASSERT_EQ(PRESS(VK_F1 + n - 1, GDK_KEY_F1 + n - 1, 0, 0), 1);
+        ASSERT_STR_EQ(g_shortcutTarget->last.UTF8String, "first");
+        ASSERT_EQ(PRESS(VK_F1 + n - 1, GDK_KEY_F1 + n - 1, 0, CTRL | SHIFT), 1);
+        ASSERT_STR_EQ(g_shortcutTarget->last.UTF8String, "second");
+        ASSERT_EQ(PRESS(VK_F1 + n - 1, GDK_KEY_F1 + n - 1, 0, CTRL), 0);
+        ASSERT_EQ(PRESS(VK_F12, GDK_KEY_F12, 96, 0), 0);
+    }
+    shortcuts_end();
+}
+
+/* NSText.h's names of the two Enter keys */
+static void test_enter_character_constants(void) {
+    ASSERT_EQ(NSEnterCharacter, 0x0003);
+    ASSERT_EQ(NSCarriageReturnCharacter, 0x000d);
+    ASSERT_TRUE(check_string(_CRMakeKeyEvent(NSEventTypeKeyDown, CRKeyKeypadEnter, 0, 0).characters, NSEnterCharacter));
+    ASSERT_TRUE(check_string(_CRMakeKeyEvent(NSEventTypeKeyDown, CRKeyReturn, 0, 0).characters,
+                             NSCarriageReturnCharacter));
+}
+
 void run_key_events_tests(void) {
     [NSApplication sharedApplication];
     RUN_TEST(test_editing_keys);
@@ -475,4 +701,9 @@ void run_key_events_tests(void) {
 #ifndef _WIN32
     RUN_TEST(test_cyrillic_layout_control_key);
 #endif
+    RUN_TEST(test_enter_character_constants);
+    RUN_TEST(test_shifted_symbols_run_with_and_without_shift_in_the_mask);
+    RUN_TEST(test_shifted_symbol_stays_with_a_text_field);
+    RUN_TEST(test_shift_tab_runs_its_item);
+    RUN_TEST(test_function_keys_above_f12);
 }
