@@ -137,8 +137,13 @@ typedef NS_ENUM(NSUInteger, NSTabViewBorderType) {
 @property (nonatomic, assign, getter=isAutomaticTextCompletionEnabled) BOOL automaticTextCompletionEnabled;
 @end
 
+/* A click makes the well the active one: the shared NSColorPanel opens and changes its colour, until the panel is closed
+   or another well is clicked. The action is sent as that of the panel (see there), also with continuous NO. */
 @interface NSColorWell : NSControl
 @property (nonatomic, strong) NSColor *color;
+@property (readonly, getter=isActive) BOOL active;
+- (void)activate:(BOOL)exclusive;
+- (void)deactivate;
 @end
 
 @class NSGridColumn;

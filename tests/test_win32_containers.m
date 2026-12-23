@@ -971,30 +971,6 @@ static void test_open_panel(void) {
     ASSERT_TRUE([panel.URL.path.lastPathComponent isEqualToString:@"chosen-by-test.txt"]);
 }
 
-@interface CRColorTarget : NSObject {
-@public
-    int picks;
-}
-@end
-@implementation CRColorTarget
-- (void)picked:(id)sender { picks++; }
-@end
-
-static void test_color_panel(void) {
-    CRColorTarget *target = [[CRColorTarget alloc] init];
-    NSColorPanel *panel = [NSColorPanel sharedColorPanel];
-    panel.target = target;
-    panel.action = @selector(picked:);
-    panel.color = [NSColor colorWithRed:1 green:0 blue:0 alpha:0.5];
-    expect_dialog(L""); /* accepted as it is (the text goes into a number field, which keeps its own) */
-    g_dialogText = NULL;
-    [panel orderFront:nil];
-    ASSERT_EQ(g_dialogsSeen, 0); /* shown from the message loop */
-    _CRPlatformPumpMainLoop(900);
-    ASSERT_EQ(g_dialogsSeen, 1);
-    ASSERT_EQ(target->picks, 0);
-}
-
 @interface CRFrameObserver : NSObject {
 @public
     int changes;
@@ -1097,7 +1073,6 @@ void run_win32_container_tests(void) {
     RUN_TEST(test_scrolling);
     RUN_TEST(test_containers_picture);
     RUN_TEST(test_open_panel);
-    RUN_TEST(test_color_panel);
 }
 
 #endif /* _WIN32 */

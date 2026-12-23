@@ -937,6 +937,11 @@ void _crb_window_present(CRWindowPeer peer) {
     gtk_window_present(GTK_WINDOW(window));
 }
 
+/* (GTK lets go of the owner by itself when that one is destroyed) */
+void _crb_window_set_owner(CRWindowPeer peer, CRWindowPeer owner) {
+    gtk_window_set_transient_for(GTK_WINDOW(_cr_peer(peer)->window), owner ? GTK_WINDOW(_cr_peer(owner)->window) : NULL);
+}
+
 /* A window shown without taking the keys (a non-activating panel, a window which cannot be the key one): the window
    manager is told not to focus it when it maps. GTK 3 has the hint ("focus on map": a user time of 0); GTK 4 dropped it
    from the API but the X11 backend still has the user time, which is looked up in the library GTK has loaded. No

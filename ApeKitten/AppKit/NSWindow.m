@@ -387,6 +387,8 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
 - (CRWindowPeer)_windowPeer { return _peer; }
 - (BOOL)_isBlockedByModal { return _blockedByModal; }
 - (NSWindow *)_crAttachedParent { return nil; }
+- (BOOL)_crKeepsApplicationOpen { return YES; }
+- (BOOL)_crLeavesPopoversOpen { return NO; }
 
 /* The main menu belongs to the program's first window. The other windows (Preferences, dialogs) have none:
    a menu bar on each of them is not what a Mac program looks like. */
@@ -1162,7 +1164,7 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
         if (activating) g_lastKeyWindow = self;
         _crb_window_set_accepts_key(_peer, [self canBecomeKeyWindow]);
         [self _rebuildChrome];
-        if (!_countedOpen) {
+        if (!_countedOpen && [self _crKeepsApplicationOpen]) {
             _countedOpen = YES;
             _CRAppWindowOpened();
         }

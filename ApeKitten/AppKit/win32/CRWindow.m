@@ -512,9 +512,31 @@ CRWindowPeer _crb_window_create(void *window, NSSize contentSize, BOOL resizable
     return peer;
 }
 
+/* A window with an owner is not in the task bar and cannot be minimized by itself */
+void _crb_window_set_owner(CRWindowPeer peer, CRWindowPeer ownerPeer) {
+    _CRWin32Window *w = _cr_peer(peer);
+    HWND owner = ownerPeer ? _cr_peer(ownerPeer)->hwnd : NULL;
+    if (!w->hwnd) return;
+    w->outlivesOwner = owner != NULL;
+    SetWindowLongPtrW(w->hwnd, GWLP_HWNDPARENT, (LONG_PTR)owner);
+    LONG_PTR style = GetWindowLongPtrW(w->hwnd, GWL_STYLE);
+    SetWindowLongPtrW(w->hwnd, GWL_STYLE, owner ? style & ~(LONG_PTR)WS_MINIMIZEBOX : style | WS_MINIMIZEBOX);
+}
+
+/* The system destroys the windows which a window owns along with it: not those which are to outlive it */
+static void _cr_window_free_owned(HWND owner) {
+    for (NSWindow *other in _CRAllWindows()) {
+        _CRWin32Window *o = [other _windowPeer] ? _cr_peer([other _windowPeer]) : nil;
+        if (o && o->outlivesOwner && o->hwnd && GetWindow(o->hwnd, GW_OWNER) == owner) {
+            _crb_window_set_owner((__bridge CRWindowPeer)o, NULL);
+        }
+    }
+}
+
 void _crb_window_destroy(CRWindowPeer peer, void *window) {
     (void)window;
     _CRWin32Window *w = (_CRWin32Window *)CFBridgingRelease(peer);
+    if (w->hwnd) _cr_window_free_owned(w->hwnd);
     w->nsWindow = NULL;
     w->destroying = YES;
     _cr_win32_view_park_native(w->root); /* the controls keep their state */

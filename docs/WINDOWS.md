@@ -210,8 +210,9 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
 ## Panels and pasteboard
 
 - The open and save panels are `IFileDialog`; the paths they return have forward slashes.
-- The color panel is `ChooseColorW`, without alpha. It is modal and opens from the message loop, after the code which
-  orders it front has returned.
+- The color panel is the library's own window (`NSColorPanel.m`, `_CRColorPicker.m`). It is owned by the window of the
+  color well it was opened from, so it stays above that one, and it takes the keys, but it is not modal. A transient
+  popover stays open while the panel is used.
 - The general pasteboard is the system's clipboard. A format of the library's own holds all items and types, between
   programs which use it; other programs get the text (`CF_UNICODETEXT`) and the files of file URLs (`CF_HDROP`), and
   theirs are read the same way. Pictures and rich text are not exchanged. Named pasteboards stay in the program.

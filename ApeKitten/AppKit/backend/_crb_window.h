@@ -61,6 +61,9 @@ extern void _crb_window_present_inactive(CRWindowPeer _Nonnull peer, BOOL floati
 extern void _crb_window_set_accepts_key(CRWindowPeer _Nonnull peer, BOOL accepts);
 extern void _crb_window_hide(CRWindowPeer _Nonnull peer);
 extern BOOL _crb_window_is_visible(CRWindowPeer _Nonnull peer);
+/* The window stays above the owner (NULL: no owner any more) and is minimized with it; it outlives the owner. For a
+   window which is not shown. */
+extern void _crb_window_set_owner(CRWindowPeer _Nonnull peer, CRWindowPeer _Nullable owner);
 /* The window is the active one of the desktop */
 extern BOOL _crb_window_is_active(CRWindowPeer _Nonnull peer);
 extern void _crb_window_minimize(CRWindowPeer _Nonnull peer);

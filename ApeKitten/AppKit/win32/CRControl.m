@@ -21,7 +21,6 @@
 #import "../backend/_crb_drawing.h"
 #import "../backend/_crb_image.h"
 #import "../backend/_crb_toolbar.h"
-#include <commdlg.h>
 #include <math.h>
 
 static _CRWin32Control *_cr_control(CRViewPeer peer) {
@@ -1194,7 +1193,7 @@ void _crb_segment_set_enabled(CRViewPeer peer, NSInteger segment, BOOL enabled) 
     _cr_segment_apply_enabled(s);
 }
 
-/* --- Color well: a button showing the colour, which the system's dialog changes --- */
+/* --- Color well: a button showing the colour --- */
 
 @interface _CRWin32ColorWell : _CRWin32ButtonBase {
 @public
@@ -1205,22 +1204,7 @@ void _crb_segment_set_enabled(CRViewPeer peer, NSInteger segment, BOOL enabled) 
 @implementation _CRWin32ColorWell
 
 - (void)click {
-    static COLORREF custom[16];
-    NSColorWell *well = view ? (__bridge NSColorWell *)view : nil; /* kept while the dialog is open */
-    CHOOSECOLORW choose = { 0 };
-    choose.lStructSize = sizeof(choose);
-    choose.hwndOwner = GetAncestor(hwnd, GA_ROOT);
-    if (!IsWindowVisible(choose.hwndOwner)) choose.hwndOwner = NULL;
-    choose.rgbResult = RGB((int)(r * 255 + 0.5), (int)(g * 255 + 0.5), (int)(b * 255 + 0.5));
-    choose.lpCustColors = custom;
-    choose.Flags = CC_RGBINIT | CC_FULLOPEN;
-    CR_ACTCTX_SCOPE;
-    if (!ChooseColorW(&choose)) return;
-    r = GetRValue(choose.rgbResult) / 255.0;
-    g = GetGValue(choose.rgbResult) / 255.0;
-    b = GetBValue(choose.rgbResult) / 255.0;
-    _cr_win32_native_redraw(self);
-    [well _peerColorChanged];
+    if (view) [(__bridge NSColorWell *)view _peerClicked];
 }
 
 - (void)measureVertical:(BOOL)vertical forSize:(int)forSize minimum:(int *)minimum natural:(int *)natural {
@@ -1264,15 +1248,6 @@ void _crb_color_well_set_color(CRViewPeer peer, CGFloat red, CGFloat green, CGFl
     w->b = blue;
     w->a = alpha;
     _cr_win32_native_redraw(w);
-}
-
-BOOL _crb_color_well_color(CRViewPeer peer, CGFloat *red, CGFloat *green, CGFloat *blue, CGFloat *alpha) {
-    _CRWin32ColorWell *w = (_CRWin32ColorWell *)_cr_win32_view(peer);
-    *red = w->r;
-    *green = w->g;
-    *blue = w->b;
-    *alpha = w->a;
-    return YES;
 }
 
 /* --- Spinner: an arc which turns while it runs, nothing otherwise --- */

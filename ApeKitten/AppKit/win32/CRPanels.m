@@ -4,15 +4,13 @@
  */
 
 /*
- * The system's dialogs for the shared panels (backend/_crb_panel.h): the file dialog (CRShellDialogs.cpp) and the color
- * dialog.
+ * The system's file dialog (CRShellDialogs.cpp) for the shared panels (backend/_crb_panel.h).
  */
 #ifdef _WIN32
 
 #import "_cr_win32_ui.h"
 #import "../backend/_crb_app.h"
 #import "../backend/_crb_panel.h"
-#include <commdlg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
@@ -92,36 +90,6 @@ NSInteger _crb_panel_run_file_dialog(NSWindow *parent, _CRFileDialogRequest *req
     free(widePatterns);
     if (!wasTerminating && _CRApplicationIsTerminating()) return NSModalResponseCancel;
     return chosen && paths.count ? NSModalResponseOK : NSModalResponseCancel;
-}
-
-/* --- Color --- */
-
-/* Shown from the message loop, as the other systems answer later too. The dialog has no alpha: the one given stays. */
-void _crb_panel_show_color_dialog(double red, double green, double blue, double alpha, BOOL showsAlpha,
-                                  void (^chosen)(double red, double green, double blue, double alpha)) {
-    (void)showsAlpha;
-    static BOOL asked;
-    if (asked) return;
-    asked = YES;
-    void (^answer)(double, double, double, double) = [chosen copy];
-    _crb_app_perform_when_idle(^{
-        static COLORREF custom[16];
-        CHOOSECOLORW choose = { 0 };
-        choose.lStructSize = sizeof(choose);
-        choose.hwndOwner = _cr_owner(nil);
-        choose.rgbResult = RGB((int)(red * 255 + 0.5), (int)(green * 255 + 0.5), (int)(blue * 255 + 0.5));
-        choose.lpCustColors = custom;
-        choose.Flags = CC_RGBINIT | CC_FULLOPEN;
-        g_dialogOpen = YES;
-        CR_ACTCTX_SCOPE;
-        WINBOOL ok = ChooseColorW(&choose);
-        g_dialogOpen = NO;
-        asked = NO;
-        if (ok && !_CRApplicationIsTerminating()) {
-            answer(GetRValue(choose.rgbResult) / 255.0, GetGValue(choose.rgbResult) / 255.0,
-                   GetBValue(choose.rgbResult) / 255.0, alpha);
-        }
-    });
 }
 
 #endif /* _WIN32 */

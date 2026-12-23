@@ -1,0 +1,706 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * The colour panel: its numbers (RGB and HSB, the hex notation, what may be typed), what it sends during a drag, the
+ * opacity row, the fields, the keyboard, Escape, the old colour and the color wells. On all backends.
+ * Suite "color_panel" ("colorpanel" on GTK). With CR_TEST_SHOTS (a folder) pictures of the window are written there.
+ */
+#import <Cocoa/Cocoa.h>
+#import "render_view.h"
+#import "test_harness.h"
+#import "../ApeKitten/AppKit/_CRColorModel.h"
+#import "../ApeKitten/AppKit/_CRColorPicker.h"
+#import "../ApeKitten/AppKit/_CRColorPanel.h"
+#import "../ApeKitten/AppKit/_CREvents.h"
+#import "../ApeKitten/AppKit/_CRWindow.h"
+#import "../ApeKitten/AppKit/_CRContainers.h"
+#import <objc/runtime.h>
+#include <zlib.h>
+#ifdef _WIN32
+extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
+#define BACKEND "win"
+#elif CR_GTK == 4
+#define BACKEND "gtk4"
+#else
+#define BACKEND "gtk3"
+#endif
+
+#if defined(_WIN32)
+#define HAS_WINDOW 1
+#else
+#define HAS_WINDOW 0
+#endif
+
+static const _CRColorHSB kNoHue = { 0, 0, 0 };
+
+/* --- The numbers --- */
+
+static void test_rgb_and_hsb_convert_both_ways(void) {
+    static const struct {
+        _CRColorRGB rgb;
+        double h, s, b;
+    } known[] = {
+        { { 255, 0, 0 }, 0, 1, 1 },      { { 0, 255, 0 }, 120, 1, 1 },        { { 0, 0, 255 }, 240, 1, 1 },
+        { { 255, 255, 0 }, 60, 1, 1 },   { { 128, 0, 128 }, 300, 1, 0.502 },  { { 53, 132, 228 }, 212.9, 0.768, 0.894 },
+        { { 46, 194, 126 }, 152.4, 0.763, 0.761 },
+    };
+    for (size_t i = 0; i < sizeof(known) / sizeof(known[0]); i++) {
+        _CRColorHSB hsb = _CRColorHSBFromRGB(known[i].rgb, kNoHue);
+        ASSERT_DOUBLE_EQ(hsb.h, known[i].h, 0.1);
+        ASSERT_DOUBLE_EQ(hsb.s, known[i].s, 0.001);
+        ASSERT_DOUBLE_EQ(hsb.b, known[i].b, 0.001);
+    }
+    int wrong = 0;
+    for (int r = 0; r < 256; r += 5) {
+        for (int g = 0; g < 256; g += 5) {
+            for (int b = 0; b < 256; b += 5) {
+                _CRColorRGB back = _CRColorRGBFromHSB(_CRColorHSBFromRGB((_CRColorRGB){ r, g, b }, kNoHue));
+                if (back.r != r || back.g != g || back.b != b) wrong++;
+            }
+        }
+    }
+    ASSERT_EQ(wrong, 0);
+    /* both ends of the hue are red */
+    _CRColorRGB red = _CRColorRGBFromHSB((_CRColorHSB){ 360, 1, 1 });
+    ASSERT_TRUE(red.r == 255 && red.g == 0 && red.b == 0);
+}
+
+static void test_a_grey_keeps_the_hue_from_before(void) {
+    _CRColorHSB before = { 212, 0.5, 0.5 };
+    ASSERT_DOUBLE_EQ(_CRColorHSBFromRGB((_CRColorRGB){ 0, 0, 0 }, before).h, 212, 0);
+    ASSERT_DOUBLE_EQ(_CRColorHSBFromRGB((_CRColorRGB){ 90, 90, 90 }, before).h, 212, 0);
+    ASSERT_DOUBLE_EQ(_CRColorHSBFromRGB((_CRColorRGB){ 0, 90, 0 }, before).h, 120, 0);
+}
+
+static BOOL hex_is(NSString *text, BOOL alpha, int r, int g, int b, int a) {
+    _CRColorRGB rgb = { -1, -1, -1 };
+    int got = -2;
+    return _CRColorParseHex(text, alpha, &rgb, &got) && rgb.r == r && rgb.g == g && rgb.b == b && got == a;
+}
+
+static void test_hex_parser(void) {
+    ASSERT_TRUE(hex_is(@"#3584E4", YES, 0x35, 0x84, 0xE4, -1));
+    ASSERT_TRUE(hex_is(@"3584e4", NO, 0x35, 0x84, 0xE4, -1));
+    ASSERT_TRUE(hex_is(@"  #fA0 ", NO, 0xFF, 0xAA, 0x00, -1));
+    ASSERT_TRUE(hex_is(@"#3584E480", YES, 0x35, 0x84, 0xE4, 0x80));
+    _CRColorRGB rgb;
+    int alpha;
+    ASSERT_TRUE(!_CRColorParseHex(@"#3584E480", NO, &rgb, &alpha));
+    for (NSString *bad in @[ @"", @"#", @"#12", @"#1234", @"#12345", @"#1234567", @"#123456789", @"#GGGGGG", @"##12345",
+                             @"red", @"12 34 56", @"#35é4E4", @"0x3584" ]) {
+        ASSERT_TRUE(!_CRColorParseHex(bad, YES, &rgb, &alpha));
+    }
+    ASSERT_STR_EQ(_CRColorHexString((_CRColorRGB){ 0x0A, 0, 0xFF }).UTF8String, "#0A00FF");
+}
+
+static void test_number_parser(void) {
+    double v = -1;
+    ASSERT_TRUE(_CRColorParseNumber(@" 132 ", 255, NO, &v));
+    ASSERT_DOUBLE_EQ(v, 132, 0);
+    ASSERT_TRUE(_CRColorParseNumber(@"80%", 100, YES, &v));
+    ASSERT_DOUBLE_EQ(v, 80, 0);
+    ASSERT_TRUE(_CRColorParseNumber(@"12,5 %", 100, YES, &v));
+    ASSERT_DOUBLE_EQ(v, 12.5, 1e-9);
+    ASSERT_TRUE(_CRColorParseNumber(@"999", 255, NO, &v));
+    ASSERT_DOUBLE_EQ(v, 255, 0);
+    ASSERT_TRUE(_CRColorParseNumber(@"-4", 255, NO, &v));
+    ASSERT_DOUBLE_EQ(v, 0, 0);
+    for (NSString *bad in @[ @"", @"-", @".", @"abc", @"12a", @"1 2", @"1.2.3", @"80%", @"nan", @"1e2" ]) {
+        ASSERT_TRUE(!_CRColorParseNumber(bad, 255, NO, &v));
+    }
+}
+
+static void test_basic_colors(void) {
+    _CRColorRGB white = _CRBasicColor(0, 0), black = _CRBasicColor(0, 8), blue = _CRBasicColor(3, 5);
+    ASSERT_TRUE(white.r == 255 && white.g == 255 && white.b == 255);
+    ASSERT_TRUE(black.r == 0 && black.g == 0 && black.b == 0);
+    ASSERT_STR_EQ(_CRColorHexString(blue).UTF8String, "#249CF2");
+}
+
+/* --- The window --- */
+
+@interface CRColorPanelTarget : NSObject {
+@public
+    int count, whileDragging, afterRelease;
+    NSColor *last;
+}
+@end
+
+@implementation CRColorPanelTarget
+- (void)picked:(id)sender {
+    count++;
+    NSEventType type = NSApp.currentEvent.type;
+    if (type == NSEventTypeLeftMouseDown || type == NSEventTypeLeftMouseDragged) whileDragging++;
+    if (type == NSEventTypeLeftMouseUp) afterRelease++;
+    last = [sender color];
+}
+@end
+
+static void pump(int ms) {
+#ifdef _WIN32
+    _CRPlatformPumpMainLoop((unsigned)ms);
+#else
+    for (int i = 0; i < ms; i++) {
+        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
+        g_usleep(1000);
+    }
+#endif
+}
+
+static CRColorPanelTarget *g_target;
+
+static NSColor *rgba(int r, int g, int b, double a) {
+    return [NSColor colorWithSRGBRed:r / 255.0 green:g / 255.0 blue:b / 255.0 alpha:a];
+}
+
+/* The panel, open, with a colour and a target of its own */
+static _CRColorPickerView *open_panel(NSColor *color, BOOL showsAlpha) {
+    render_prepare_colours();
+    NSColorPanel *panel = [NSColorPanel sharedColorPanel];
+    [panel close];
+    g_target = [CRColorPanelTarget new];
+    panel.target = g_target;
+    panel.action = @selector(picked:);
+    panel.continuous = YES;
+    panel.showsAlpha = showsAlpha;
+    panel.color = color;
+    [panel orderFront:nil];
+#ifndef _WIN32
+    _cr_gtk_test_window_focus_change([panel _gtkWindowWidget], TRUE);
+#endif
+    pump(60);
+    _CRColorPickerView *picker = [panel _crPicker];
+    picker.selectedTab = 0;
+    [picker.numberMenu selectItemAtIndex:0];
+    [NSApp sendAction:picker.numberMenu.action to:picker.numberMenu.target from:picker.numberMenu];
+    pump(20);
+    return picker;
+}
+
+static void close_panel(void) {
+    NSColorPanel *panel = [NSColorPanel sharedColorPanel];
+    [panel close];
+    panel.target = nil;
+    panel.action = NULL;
+    panel.showsAlpha = YES;
+    panel.continuous = YES;
+    pump(20);
+}
+
+/* A place in a part (0...1 of what it shows), in window coordinates */
+static NSPoint place_in(_CRColorPickerView *picker, NSView *part, double x, double y) {
+    NSRect r = [picker innerRectOfPart:part];
+    return [part convertPoint:NSMakePoint(r.origin.x + x * r.size.width, r.origin.y + y * r.size.height) toView:nil];
+}
+
+static void press(_CRColorPickerView *picker, NSView *part, double x, double y) {
+    _CRViewMouseDown(part, CRButtonPrimary, 1, 0, place_in(picker, part, x, y));
+}
+
+static void drag(_CRColorPickerView *picker, NSView *part, double x, double y) {
+    _CRViewMouseDragged(part, 0, place_in(picker, part, x, y), 1, 1);
+}
+
+static void lift(_CRColorPickerView *picker, NSView *part, double x, double y) {
+    _CRViewMouseUp(part, CRButtonPrimary, 1, 0, place_in(picker, part, x, y));
+}
+
+static void click(_CRColorPickerView *picker, NSView *part, double x, double y) {
+    press(picker, part, x, y);
+    lift(picker, part, x, y);
+}
+
+/* As the user does it: the text is typed over what is there, then Return, or the focus goes elsewhere */
+static void enter(_CRColorPickerView *picker, NSTextField *field, NSString *text, BOOL withReturn) {
+    [picker.window makeFirstResponder:field];
+    pump(20);
+#ifdef _WIN32
+    HWND hwnd = _cr_win32_view([field _peer])->hwnd;
+    SendMessageW(hwnd, EM_SETSEL, 0, -1);
+    WCHAR wide[64];
+    MultiByteToWideChar(CP_UTF8, 0, text.UTF8String, -1, wide, 64);
+    SendMessageW(hwnd, EM_REPLACESEL, TRUE, (LPARAM)wide);
+    if (withReturn) PostMessageW(hwnd, WM_KEYDOWN, VK_RETURN, 1 | ((LPARAM)MapVirtualKeyW(VK_RETURN, MAPVK_VK_TO_VSC) << 16));
+#else
+    GtkWidget *entry = [field _gtkWidget];
+    gtk_editable_delete_text(GTK_EDITABLE(entry), 0, -1);
+    _cr_gtk_test_type_text(entry, text.UTF8String);
+    if (withReturn) _cr_gtk_test_activate(entry);
+#endif
+    pump(20);
+    if (!withReturn) [picker.window makeFirstResponder:picker.square];
+    pump(20);
+}
+
+#define ASSERT_COLOR(color, R, G, B, A) do { \
+    NSColor *c_ = (color); \
+    ASSERT_EQ((int)lround(c_.redComponent * 255), R); \
+    ASSERT_EQ((int)lround(c_.greenComponent * 255), G); \
+    ASSERT_EQ((int)lround(c_.blueComponent * 255), B); \
+    ASSERT_DOUBLE_EQ(c_.alphaComponent, A, 0.003); \
+} while (0)
+
+static void test_a_drag_sends_every_step_and_once_more_at_the_end(void) {
+    _CRColorPickerView *picker = open_panel(rgba(255, 0, 0, 1), YES);
+    NSColorPanel *panel = [NSColorPanel sharedColorPanel];
+    ASSERT_EQ(g_target->count, 0);
+    press(picker, picker.square, 0.5, 0.5);
+    ASSERT_EQ(g_target->count, 1);
+    ASSERT_COLOR(panel.color, 128, 64, 64, 1);
+    drag(picker, picker.square, 0.75, 0.25);
+    drag(picker, picker.square, 1.5, -3); /* outside: the nearest place */
+    ASSERT_EQ(g_target->count, 3);
+    ASSERT_EQ(g_target->whileDragging, 3);
+    ASSERT_COLOR(g_target->last, 255, 0, 0, 1);
+    lift(picker, picker.square, 1, 0);
+    ASSERT_EQ(g_target->count, 4);
+    ASSERT_EQ(g_target->afterRelease, 1);
+    /* the hue */
+    click(picker, picker.hueBar, 0.5, 1.0 / 3);
+    ASSERT_COLOR(panel.color, 0, 255, 0, 1);
+    ASSERT_STR_EQ(picker.hexField.stringValue.UTF8String, "#00FF00");
+    /* nothing changed: nothing is sent */
+    int before = g_target->count;
+    click(picker, picker.square, 1, 0);
+    ASSERT_EQ(g_target->count, before);
+    close_panel();
+}
+
+static void test_a_drag_sends_only_its_end_when_not_continuous(void) {
+    _CRColorPickerView *picker = open_panel(rgba(255, 0, 0, 1), YES);
+    NSColorPanel *panel = [NSColorPanel sharedColorPanel];
+    panel.continuous = NO;
+    press(picker, picker.square, 0.5, 0.5);
+    drag(picker, picker.square, 0.6, 0.5);
+    drag(picker, picker.square, 0.5, 0);
+    ASSERT_EQ(g_target->count, 0);
+    ASSERT_COLOR(panel.color, 255, 128, 128, 1); /* the panel has it already */
+    lift(picker, picker.square, 0.5, 0);
+    ASSERT_EQ(g_target->count, 1);
+    ASSERT_COLOR(g_target->last, 255, 128, 128, 1);
+    close_panel();
+}
+
+static void test_the_hue_marker_stays_when_the_color_turns_black(void) {
+    _CRColorPickerView *picker = open_panel(rgba(0, 0, 255, 1), YES);
+    click(picker, picker.square, 0, 1);
+    ASSERT_COLOR([NSColorPanel sharedColorPanel].color, 0, 0, 0, 1);
+    ASSERT_DOUBLE_EQ(picker.hsb.h, 240, 0.01);
+    enter(picker, picker.hexField, @"#808080", YES);
+    ASSERT_DOUBLE_EQ(picker.hsb.h, 240, 0.01);
+    click(picker, picker.square, 1, 0);
+    ASSERT_COLOR([NSColorPanel sharedColorPanel].color, 0, 0, 255, 1);
+    close_panel();
+}
+
+static void test_the_opacity_row_is_there_only_with_shows_alpha(void) {
+    _CRColorPickerView *picker = open_panel(rgba(53, 132, 228, 0.8), YES);
+    NSColorPanel *panel = [NSColorPanel sharedColorPanel];
+    ASSERT_TRUE(!picker.opacityBar.hidden && !picker.opacityField.hidden);
+    ASSERT_STR_EQ(picker.opacityField.stringValue.UTF8String, "80%");
+    NSSize with = panel.contentView.frame.size;
+    ASSERT_DOUBLE_EQ(with.width, 294, 0);
+    click(picker, picker.opacityBar, 0.25, 0.5);
+    ASSERT_COLOR(panel.color, 53, 132, 228, 0.25);
+    enter(picker, picker.opacityField, @"60", YES);
+    ASSERT_COLOR(panel.color, 53, 132, 228, 0.6);
+    ASSERT_STR_EQ(picker.opacityField.stringValue.UTF8String, "60%");
+
+    panel.showsAlpha = NO;
+    pump(80);
+    ASSERT_TRUE(picker.opacityBar.hidden && picker.opacityField.hidden);
+    NSSize without = panel.contentView.frame.size;
+    ASSERT_DOUBLE_EQ(without.width, 294, 0);
+    ASSERT_DOUBLE_EQ(with.height - without.height, 36, 0);
+    /* eight digits are no colour then */
+    enter(picker, picker.hexField, @"#11223344", YES);
+    ASSERT_STR_EQ(picker.hexField.stringValue.UTF8String, "#3584E4");
+    close_panel();
+}
+
+static void test_fields_take_colors_and_refuse_nonsense(void) {
+    _CRColorPickerView *picker = open_panel(rgba(53, 132, 228, 1), YES);
+    NSColorPanel *panel = [NSColorPanel sharedColorPanel];
+    enter(picker, picker.hexField, @"fa0", YES);
+    ASSERT_COLOR(panel.color, 255, 170, 0, 1);
+    ASSERT_STR_EQ(picker.hexField.stringValue.UTF8String, "#FFAA00");
+    ASSERT_EQ(g_target->count, 1);
+    enter(picker, picker.hexField, @"#10203080", NO); /* the focus leaves the field */
+    ASSERT_COLOR(panel.color, 16, 32, 48, 128 / 255.0);
+    ASSERT_EQ(g_target->count, 2);
+    for (NSString *bad in @[ @"nonsense", @"", @"#12" ]) {
+        enter(picker, picker.hexField, bad, YES);
+        ASSERT_STR_EQ(picker.hexField.stringValue.UTF8String, "#102030");
+    }
+    enter(picker, picker.numberFields[1], @"x", NO);
+    ASSERT_STR_EQ(picker.numberFields[1].stringValue.UTF8String, "32");
+    ASSERT_EQ(g_target->count, 2);
+    enter(picker, picker.numberFields[0], @"300", YES); /* the greatest one there is */
+    ASSERT_COLOR(panel.color, 255, 32, 48, 128 / 255.0);
+    ASSERT_STR_EQ(picker.numberFields[0].stringValue.UTF8String, "255");
+
+    [picker.numberMenu selectItemAtIndex:1];
+    [NSApp sendAction:picker.numberMenu.action to:picker.numberMenu.target from:picker.numberMenu];
+    ASSERT_STR_EQ(picker.numberFields[0].stringValue.UTF8String, "356");
+    ASSERT_STR_EQ(picker.numberFields[1].stringValue.UTF8String, "87");
+    ASSERT_STR_EQ(picker.numberFields[2].stringValue.UTF8String, "100");
+    ASSERT_EQ(g_target->count, 3); /* the menu changes no colour */
+    enter(picker, picker.numberFields[0], @"120", YES);
+    enter(picker, picker.numberFields[1], @"100", YES);
+    ASSERT_COLOR(panel.color, 0, 255, 0, 128 / 255.0);
+    close_panel();
+}
+
+static void test_the_old_color_comes_back_with_its_opacity(void) {
+    NSColor *old = [NSColor colorWithSRGBRed:0.1234 green:0.5 blue:0.75 alpha:0.4];
+    _CRColorPickerView *picker = open_panel(old, YES);
+    NSColorPanel *panel = [NSColorPanel sharedColorPanel];
+    click(picker, picker.square, 0.9, 0.1);
+    click(picker, picker.opacityBar, 1, 0.5);
+    ASSERT_DOUBLE_EQ(panel.color.alphaComponent, 1, 0);
+    int before = g_target->count;
+    click(picker, picker.oldAndNew, 0.75, 0.5); /* the new one: nothing */
+    ASSERT_EQ(g_target->count, before);
+    click(picker, picker.oldAndNew, 0.25, 0.5);
+    ASSERT_EQ(g_target->count, before + 1);
+    ASSERT_DOUBLE_EQ(panel.color.redComponent, 0.1234, 1e-9);
+    ASSERT_DOUBLE_EQ(panel.color.alphaComponent, 0.4, 1e-9);
+    close_panel();
+}
+
+static void test_basic_colors_tab(void) {
+    _CRColorPickerView *picker = open_panel(rgba(53, 132, 228, 0.5), YES);
+    ASSERT_TRUE(picker.swatches.hidden && !picker.square.hidden && !picker.hueBar.hidden);
+    click(picker, picker.tabs, 0.75, 0.5);
+    ASSERT_EQ(picker.selectedTab, 1);
+    ASSERT_TRUE(!picker.swatches.hidden && picker.square.hidden && picker.hueBar.hidden);
+    ASSERT_EQ(g_target->count, 0);
+    pump(30);
+    click(picker, picker.swatches, 5.5 / 9, 3.5 / 6);
+    ASSERT_COLOR([NSColorPanel sharedColorPanel].color, 0x24, 0x9C, 0xF2, 0.5);
+    ASSERT_EQ(g_target->count, 1);
+    _CRViewKeyDown(picker.swatches, CRKeyRight, 0, 0);
+    ASSERT_STR_EQ(picker.hexField.stringValue.UTF8String, _CRColorHexString(_CRBasicColor(3, 6)).UTF8String);
+    click(picker, picker.tabs, 0.25, 0.5);
+    ASSERT_EQ(picker.selectedTab, 0);
+    close_panel();
+}
+
+static void test_arrow_keys_move_the_markers(void) {
+    _CRColorPickerView *picker = open_panel(rgba(255, 0, 0, 1), YES);
+    ASSERT_TRUE(picker.window.firstResponder == picker.square);
+    _CRViewKeyDown(picker.square, CRKeyLeft, 0, 0);
+    ASSERT_DOUBLE_EQ(picker.hsb.s, 0.99, 1e-9);
+    _CRViewKeyDown(picker.square, CRKeyLeft, 0, NSEventModifierFlagShift);
+    ASSERT_DOUBLE_EQ(picker.hsb.s, 0.89, 1e-9);
+    _CRViewKeyDown(picker.square, CRKeyDown, 0, NSEventModifierFlagShift);
+    ASSERT_DOUBLE_EQ(picker.hsb.b, 0.9, 1e-9);
+    _CRViewKeyDown(picker.hueBar, CRKeyDown, 0, 0);
+    ASSERT_DOUBLE_EQ(picker.hsb.h, 1, 1e-9);
+    _CRViewKeyDown(picker.hueBar, CRKeyUp, 0, NSEventModifierFlagShift);
+    ASSERT_DOUBLE_EQ(picker.hsb.h, 0, 1e-9);
+    _CRViewKeyDown(picker.opacityBar, CRKeyLeft, 0, NSEventModifierFlagShift);
+    ASSERT_DOUBLE_EQ([NSColorPanel sharedColorPanel].color.alphaComponent, 0.9, 1e-9);
+    ASSERT_EQ(g_target->whileDragging, 0);
+    close_panel();
+}
+
+/* Tab goes through all the parts, in the order in which they are read, and round again */
+static void test_tab_goes_through_all_parts(void) {
+    _CRColorPickerView *picker = open_panel(rgba(255, 0, 0, 1), YES);
+    NSMutableArray *order = [NSMutableArray arrayWithObjects:picker.square, picker.hueBar, picker.opacityBar, picker.opacityField, nil];
+    if (!picker.eyedropper.hidden) [order addObject:picker.eyedropper];
+    [order addObjectsFromArray:@[ picker.oldAndNew, picker.hexField, picker.numberMenu ]];
+    [order addObjectsFromArray:picker.numberFields];
+    [order addObject:picker.tabs];
+    [order addObject:picker.square];
+    for (NSUInteger i = 0; i < order.count; i++) {
+        if (picker.window.firstResponder != order[i]) {
+            fprintf(stderr, "stop %d is a %s\n", (int)i, class_getName(object_getClass(picker.window.firstResponder)));
+        }
+        ASSERT_TRUE(picker.window.firstResponder == order[i]);
+        [picker.window selectNextKeyView:nil];
+        pump(20);
+    }
+    close_panel();
+}
+
+static void send_escape(NSView *view) {
+    _CRWindowKeyPressed(view.window, [view _peer], CRKeyEscape, 0, 0);
+    pump(30);
+}
+
+static void test_escape_closes_the_panel_and_keeps_the_color(void) {
+    _CRColorPickerView *picker = open_panel(rgba(255, 0, 0, 1), YES);
+    NSColorPanel *panel = [NSColorPanel sharedColorPanel];
+    click(picker, picker.square, 1, 0.5);
+    int sent = g_target->count;
+    ASSERT_TRUE(panel.visible);
+    send_escape(picker.square);
+    ASSERT_TRUE(!panel.visible);
+    ASSERT_COLOR(panel.color, 128, 0, 0, 1);
+    ASSERT_EQ(g_target->count, sent);
+
+    /* also in a field, whose text is dropped when it was not entered */
+    [panel orderFront:nil];
+    pump(60);
+    ASSERT_TRUE(panel.visible);
+    [panel makeFirstResponder:picker.hexField];
+    pump(20);
+#ifdef _WIN32
+    SendMessageW(_cr_win32_view([picker.hexField _peer])->hwnd, EM_REPLACESEL, TRUE, (LPARAM)L"12");
+#else
+    _cr_gtk_test_type_text([picker.hexField _gtkWidget], "12");
+#endif
+    pump(20);
+    send_escape(picker.hexField);
+    ASSERT_TRUE(!panel.visible);
+    ASSERT_COLOR(panel.color, 128, 0, 0, 1);
+    ASSERT_EQ(g_target->count, sent);
+    ASSERT_STR_EQ(picker.hexField.stringValue.UTF8String, "#800000");
+    close_panel();
+}
+
+/* --- The color wells --- */
+
+static void test_wells_share_the_panel(void) {
+    close_panel();
+    render_prepare_colours();
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 80)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    NSColorWell *first = [[NSColorWell alloc] initWithFrame:NSMakeRect(10, 20, 44, 24)];
+    NSColorWell *second = [[NSColorWell alloc] initWithFrame:NSMakeRect(80, 20, 44, 24)];
+    CRColorPanelTarget *one = [CRColorPanelTarget new], *two = [CRColorPanelTarget new];
+    first.target = one;
+    second.target = two;
+    first.action = second.action = @selector(picked:);
+    first.color = rgba(255, 0, 0, 1);
+    second.color = rgba(0, 0, 255, 0.5);
+    [window.contentView addSubview:first];
+    [window.contentView addSubview:second];
+    [window makeKeyAndOrderFront:nil];
+    pump(40);
+    NSColorPanel *panel = [NSColorPanel sharedColorPanel];
+    [first _peerClicked];
+    pump(40);
+    ASSERT_TRUE(panel.visible && first.active && !second.active);
+    ASSERT_COLOR(panel.color, 255, 0, 0, 1);
+    _CRColorPickerView *picker = [panel _crPicker];
+    press(picker, picker.square, 1, 0.5);
+    ASSERT_EQ(one->count, 1);
+    ASSERT_COLOR(first.color, 128, 0, 0, 1);
+    first.continuous = NO;
+    drag(picker, picker.square, 1, 0.25);
+    ASSERT_EQ(one->count, 1);
+    ASSERT_COLOR(first.color, 191, 0, 0, 1); /* the well shows it already */
+    lift(picker, picker.square, 1, 0.25);
+    ASSERT_EQ(one->count, 2);
+
+    [second _peerClicked];
+    pump(40);
+    ASSERT_TRUE(!first.active && second.active);
+    ASSERT_COLOR(panel.color, 0, 0, 255, 0.5);
+    click(picker, picker.square, 1, 0.5);
+    ASSERT_COLOR(second.color, 0, 0, 128, 0.5);
+    ASSERT_COLOR(first.color, 191, 0, 0, 1);
+    ASSERT_EQ(one->count, 2);
+    click(picker, picker.oldAndNew, 0.25, 0.5); /* the one the second well had */
+    ASSERT_COLOR(second.color, 0, 0, 255, 0.5);
+
+    second.color = rgba(0, 255, 0, 1); /* by the program: the panel follows, nothing is sent */
+    int sent = two->count;
+    ASSERT_COLOR(panel.color, 0, 255, 0, 1);
+    ASSERT_EQ(two->count, sent);
+
+    [panel close];
+    pump(20);
+    ASSERT_TRUE(!second.active);
+    /* a panel which the program opens has no well */
+    [panel orderFront:nil];
+    pump(20);
+    click(picker, picker.square, 0, 0);
+    ASSERT_COLOR(second.color, 0, 255, 0, 1);
+    close_panel();
+    [window close];
+    pump(20);
+}
+
+/* The panel belongs to the window of the well, and is there again after that one is gone */
+static void test_the_panel_outlives_the_window_of_the_well(void) {
+    close_panel();
+    NSColorPanel *panel = [NSColorPanel sharedColorPanel];
+    @autoreleasepool {
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 80)
+                                                       styleMask:NSWindowStyleMaskTitled
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
+        NSColorWell *well = [[NSColorWell alloc] initWithFrame:NSMakeRect(10, 20, 44, 24)];
+        [window.contentView addSubview:well];
+        [window makeKeyAndOrderFront:nil];
+        pump(40);
+        [well _peerClicked];
+        pump(40);
+        ASSERT_TRUE(panel.visible);
+        [window close];
+    }
+    pump(40);
+    ASSERT_TRUE(panel.visible);
+    ASSERT_TRUE([panel _windowPeer] != NULL);
+    close_panel();
+    [panel orderFront:nil];
+    pump(40);
+    ASSERT_TRUE(panel.visible);
+    close_panel();
+}
+
+/* --- What is drawn --- */
+
+static void test_the_square_shows_the_hue_and_the_marker(void) {
+    _CRColorPickerView *picker = open_panel(rgba(255, 0, 0, 1), YES);
+    click(picker, picker.square, 0.5, 0.5);
+    pump(40);
+    CRRender r = render_view(picker);
+    ASSERT_EQ(r.width, 294);
+    NSRect square = render_rect_of(picker, picker.square, [picker innerRectOfPart:picker.square]);
+    int x = (int)square.origin.x, y = (int)square.origin.y;
+    ASSERT_EQ(x, 12);
+    ASSERT_EQ(y, 48);
+    ASSERT_TRUE(render_colour_distance(render_pixel(r, x + 236, y + 3), 0xFF0000) < 30);
+    ASSERT_TRUE(render_colour_distance(render_pixel(r, x + 3, y + 3), 0xFFFFFF) < 30);
+    ASSERT_TRUE(render_colour_distance(render_pixel(r, x + 120, y + 176), 0x000000) < 30);
+    /* the white ring, and the colour itself in the middle of it */
+    ASSERT_TRUE(render_colour_distance(render_pixel(r, x + 126, y + 90), 0xFFFFFF) < 60);
+    ASSERT_TRUE(render_colour_distance(render_pixel(r, x + 120, y + 90), 0x804040) < 20);
+    render_free(r);
+    close_panel();
+}
+
+/* --- Pictures --- */
+
+static unsigned char *chunk(unsigned char *out, const char *type, const unsigned char *data, size_t length) {
+    for (int i = 0; i < 4; i++) *out++ = (unsigned char)(length >> (24 - 8 * i));
+    memcpy(out, type, 4);
+    if (length) memcpy(out + 4, data, length);
+    uLong crc = crc32(crc32(0, NULL, 0), out, (uInt)(length + 4));
+    out += 4 + length;
+    for (int i = 0; i < 4; i++) *out++ = (unsigned char)(crc >> (24 - 8 * i));
+    return out;
+}
+
+static void write_png(CRRender r, NSString *path) {
+    size_t row = (size_t)r.width * 3 + 1, size = row * (size_t)r.height;
+    unsigned char *raw = calloc(size, 1);
+    for (int y = 0; y < r.height; y++) {
+        for (int x = 0; x < r.width; x++) {
+            unsigned p = render_pixel(r, x, y);
+            unsigned char *out = raw + (size_t)y * row + 1 + x * 3;
+            out[0] = (unsigned char)(p >> 16);
+            out[1] = (unsigned char)(p >> 8);
+            out[2] = (unsigned char)p;
+        }
+    }
+    uLongf packed = compressBound((uLong)size);
+    unsigned char *data = malloc(packed), *png = malloc(packed + 100);
+    compress(data, &packed, raw, (uLong)size);
+    memcpy(png, "\x89PNG\r\n\x1a\n", 8);
+    unsigned char head[13] = { 0, 0, (unsigned char)(r.width >> 8), (unsigned char)r.width, 0, 0,
+                               (unsigned char)(r.height >> 8), (unsigned char)r.height, 8, 2, 0, 0, 0 };
+    unsigned char *end = chunk(png + 8, "IHDR", head, 13);
+    end = chunk(end, "IDAT", data, packed);
+    end = chunk(end, "IEND", NULL, 0);
+    FILE *file = fopen(path.UTF8String, "wb");
+    if (file) {
+        fwrite(png, 1, (size_t)(end - png), file);
+        fclose(file);
+    }
+    free(raw);
+    free(data);
+    free(png);
+}
+
+/* The window as it is on the screen where that can be read (Windows), else what is in it */
+static CRRender picture_of(NSWindow *window) {
+#ifdef _WIN32
+    CRRender r = { 0, 0, NULL };
+    HWND hwnd = _cr_win32_window_hwnd(window);
+    RECT client;
+    GetClientRect(hwnd, &client);
+    r.width = client.right;
+    r.height = client.bottom;
+    r.pixels = calloc((size_t)r.width * (size_t)r.height, 4);
+    BITMAPINFO info = { .bmiHeader = { .biSize = sizeof(BITMAPINFOHEADER), .biWidth = r.width, .biHeight = -r.height,
+                                       .biPlanes = 1, .biBitCount = 32, .biCompression = BI_RGB } };
+    void *bits = NULL;
+    HDC dc = GetDC(hwnd), memory = CreateCompatibleDC(dc);
+    HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, NULL, 0);
+    HGDIOBJ old = SelectObject(memory, bitmap);
+    BitBlt(memory, 0, 0, r.width, r.height, dc, 0, 0, SRCCOPY);
+    GdiFlush();
+    memcpy(r.pixels, bits, (size_t)r.width * (size_t)r.height * 4);
+    SelectObject(memory, old);
+    DeleteObject(bitmap);
+    DeleteDC(memory);
+    ReleaseDC(hwnd, dc);
+    return r;
+#else
+    return render_view(window.contentView);
+#endif
+}
+
+static void test_pictures(void) {
+    const char *folder = getenv("CR_TEST_SHOTS");
+    if (!folder) SKIP_TEST("CR_TEST_SHOTS is not set");
+    for (int dark = 0; dark < 2; dark++) {
+        for (int alpha = 1; alpha >= 0; alpha--) {
+            for (int tab = 0; tab < 2; tab++) {
+                _CRColorPickerView *picker = open_panel(rgba(222, 120, 40, 1), alpha);
+                NSApp.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+                picker.selectedTab = tab;
+                pump(50);
+                if (tab) click(picker, picker.swatches, 5.5 / 9, 3.5 / 6);
+                else enter(picker, picker.hexField, @"#3584E4", NO);
+                if (alpha && !tab) enter(picker, picker.opacityField, @"80", NO);
+                if (dark) [picker.numberMenu selectItemAtIndex:1];
+                [NSApp sendAction:picker.numberMenu.action to:picker.numberMenu.target from:picker.numberMenu];
+                [picker resetFocus];
+                pump(300);
+                CRRender r = picture_of(picker.window);
+                write_png(r, [NSString stringWithFormat:@"%s/colorpanel-%s-%s-%s-%s.png", folder, BACKEND,
+                                                        dark ? "dark" : "light", tab ? "basic" : "picker",
+                                                        alpha ? "alpha" : "opaque"]);
+                ASSERT_TRUE(r.width == 294);
+                render_free(r);
+            }
+        }
+    }
+    NSApp.appearance = nil;
+    close_panel();
+}
+
+void run_color_panel_tests(void) {
+    RUN_TEST(test_rgb_and_hsb_convert_both_ways);
+    RUN_TEST(test_a_grey_keeps_the_hue_from_before);
+    RUN_TEST(test_hex_parser);
+    RUN_TEST(test_number_parser);
+    RUN_TEST(test_basic_colors);
+    if (!HAS_WINDOW) return; /* (GTK shows its own dialog) */
+    RUN_TEST(test_a_drag_sends_every_step_and_once_more_at_the_end);
+    RUN_TEST(test_a_drag_sends_only_its_end_when_not_continuous);
+    RUN_TEST(test_the_hue_marker_stays_when_the_color_turns_black);
+    RUN_TEST(test_the_opacity_row_is_there_only_with_shows_alpha);
+    RUN_TEST(test_fields_take_colors_and_refuse_nonsense);
+    RUN_TEST(test_the_old_color_comes_back_with_its_opacity);
+    RUN_TEST(test_basic_colors_tab);
+    RUN_TEST(test_arrow_keys_move_the_markers);
+    RUN_TEST(test_tab_goes_through_all_parts);
+    RUN_TEST(test_escape_closes_the_panel_and_keeps_the_color);
+    RUN_TEST(test_wells_share_the_panel);
+    RUN_TEST(test_the_panel_outlives_the_window_of_the_well);
+    RUN_TEST(test_the_square_shows_the_hue_and_the_marker);
+    RUN_TEST(test_pictures);
+}

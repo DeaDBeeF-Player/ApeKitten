@@ -96,6 +96,11 @@ extern void _CRWindowGrabFocus(NSWindow *window, CRViewPeer peer);
 /* The window this one is a part of (that of a popover's positioning view), or nil: it takes input when that one does,
    and that one stays the main window */
 - (NSWindow *)_crAttachedParent;
+/* NO: the application may end when its last window is closed although this one is still open. YES for all but the
+   colour panel. */
+- (BOOL)_crKeepsApplicationOpen;
+/* YES: a transient popover stays open while this window is used. NO for all but the colour panel. */
+- (BOOL)_crLeavesPopoversOpen;
 /* Tests: this window reports the scale (0: the real one) as if its monitor had it, and tells its views and observers
    of the change as when it moves to another monitor */
 - (void)_setBackingScaleFactorOverride:(CGFloat)scale;

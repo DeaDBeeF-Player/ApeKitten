@@ -174,6 +174,9 @@ CORE_OBJS := \
 	$(BUILD_DIR)/NSPasteboard.o \
 	$(BUILD_DIR)/NSDragging.o \
 	$(BUILD_DIR)/NSPanels.o \
+	$(BUILD_DIR)/NSColorPanel.o \
+	$(BUILD_DIR)/_CRColorModel.o \
+	$(BUILD_DIR)/_CRColorPicker.o \
 	$(BUILD_DIR)/NSWorkspace.o \
 	$(BUILD_DIR)/CRPasteboard.o \
 	$(BUILD_DIR)/CRPanels.o \
@@ -289,6 +292,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_field_editing.o \
 	$(BUILD_DIR)/test_text_signatures.o \
 	$(BUILD_DIR)/test_panels.o \
+	$(BUILD_DIR)/test_color_panel.o \
 	$(BUILD_DIR)/test_selection_loop.o \
 	$(BUILD_DIR)/test_styling.o \
 	$(BUILD_DIR)/test_table_attributed.o \
@@ -716,6 +720,15 @@ $(BUILD_DIR)/NSDragging.o: ApeKitten/AppKit/NSDragging.m | $(BUILD_DIR)
 $(BUILD_DIR)/NSPanels.o: ApeKitten/AppKit/NSPanels.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/NSColorPanel.o: ApeKitten/AppKit/NSColorPanel.m ApeKitten/AppKit/_CRColorPanel.h ApeKitten/AppKit/_CRColorPicker.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/_CRColorModel.o: ApeKitten/AppKit/_CRColorModel.m ApeKitten/AppKit/_CRColorModel.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/_CRColorPicker.o: ApeKitten/AppKit/_CRColorPicker.m ApeKitten/AppKit/_CRColorPicker.h ApeKitten/AppKit/_CRColorModel.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
 $(BUILD_DIR)/NSWorkspace.o: ApeKitten/AppKit/NSWorkspace.m | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
@@ -997,6 +1010,9 @@ $(BUILD_DIR)/test_field_editing.o: tests/test_field_editing.m tests/test_harness
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_panels.o: tests/test_panels.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_color_panel.o: tests/test_color_panel.m tests/test_harness.h tests/gtk_test_helpers.h tests/render_view.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h ApeKitten/AppKit/_CRColorModel.h ApeKitten/AppKit/_CRColorPicker.h ApeKitten/AppKit/_CRColorPanel.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_selection_loop.o: tests/test_selection_loop.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)

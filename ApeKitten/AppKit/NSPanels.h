@@ -97,11 +97,17 @@ extern NSString *const NSPopoverDidCloseNotification;
 - (void)close;
 @end
 
+/* One window for the whole program, not modal. The action is sent for every change; during a drag for every step of it,
+   with the mouse event as -[NSApplication currentEvent], and once more when the button is released (its event is
+   NSEventTypeLeftMouseUp). With continuous NO only that last one is sent. A program which saves the colour should do it
+   once at the end. */
 @interface NSColorPanel : NSPanel
 @property (nonatomic, strong) NSColor *color;
 @property (nonatomic, weak) id target;
 @property (nullable, nonatomic, assign) SEL action;
-@property (nonatomic, assign) BOOL showsAlpha;
+@property (nonatomic, assign) BOOL showsAlpha; /* YES at first */
+@property (nonatomic, assign, getter=isContinuous) BOOL continuous; /* YES at first */
+@property (class, readonly) BOOL sharedColorPanelExists;
 + (NSColorPanel *)sharedColorPanel;
 - (void)orderFront:(nullable id)sender;
 @end

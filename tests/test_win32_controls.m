@@ -678,19 +678,7 @@ static void test_segmented_control(void) {
     [window close];
 }
 
-static void answer_colour_dialog(void) {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-        HWND dialog = NULL;
-        while ((dialog = FindWindowExW(NULL, dialog, L"#32770", NULL))) {
-            DWORD process = 0;
-            GetWindowThreadProcessId(dialog, &process);
-            if (process == GetCurrentProcessId() && IsWindowVisible(dialog)) break;
-        }
-        if (dialog) PostMessageW(dialog, WM_COMMAND, IDOK, 0);
-        else answer_colour_dialog();
-    });
-}
-
+/* A click opens the colour panel for the well (the panel itself: test_color_panel.m) */
 static void test_color_well(void) {
     NSWindow *window = new_window(200, 100);
     CRActionTarget *target = [[CRActionTarget alloc] init];
@@ -702,12 +690,14 @@ static void test_color_well(void) {
     [window makeKeyAndOrderFront:nil];
     pump();
     ASSERT_EQ(target->actions, 0);
-    answer_colour_dialog();
     click_native(native_of(well));
-    for (int i = 0; i < 100 && !target->actions; i++) pump();
-    ASSERT_EQ(target->actions, 1);
-    ASSERT_DOUBLE_EQ(well.color.redComponent, 1, 0.02);
-    ASSERT_DOUBLE_EQ(well.color.greenComponent, 0, 0.02);
+    NSColorPanel *panel = [NSColorPanel sharedColorPanel];
+    ASSERT_TRUE(panel.visible && well.active);
+    ASSERT_DOUBLE_EQ(panel.color.redComponent, 1, 0);
+    ASSERT_DOUBLE_EQ(panel.color.greenComponent, 0, 0);
+    ASSERT_EQ(target->actions, 0);
+    [panel close];
+    ASSERT_TRUE(!well.active);
     [window close];
 }
 

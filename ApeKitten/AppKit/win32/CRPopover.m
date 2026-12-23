@@ -199,6 +199,9 @@ static void _cr_popover_pressed(HWND hwnd) {
     WCHAR name[32] = { 0 };
     GetClassNameW(hwnd, name, 31);
     if (wcscmp(name, L"#32768") == 0 || wcscmp(name, L"ComboLBox") == 0) return;
+    for (NSWindow *window in _CRAllWindows()) {
+        if ([window _crLeavesPopoversOpen] && _cr_win32_window_hwnd(window) == GetAncestor(hwnd, GA_ROOT)) return;
+    }
     /* the latest first: a popover in a popover goes before the one around it */
     NSArray<_CRWin32Popover *> *up = [g_up copy];
     for (NSUInteger i = up.count; i > 0; i--) {

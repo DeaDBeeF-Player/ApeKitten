@@ -201,37 +201,3 @@ static BOOL g_fileDialogOpen = NO;
 }
 
 @end
-
-/* --- NSColorPanel --- */
-
-@implementation NSColorPanel
-
-+ (NSColorPanel *)sharedColorPanel {
-    static NSColorPanel *shared = nil;
-    if (!shared) {
-        shared = [[NSColorPanel alloc] initWithContentRect:NSMakeRect(0, 0, 240, 240)
-                                                 styleMask:NSWindowStyleMaskTitled
-                                                   backing:NSBackingStoreBuffered
-                                                     defer:NO];
-        shared.color = [NSColor whiteColor];
-        shared.showsAlpha = YES;
-    }
-    return shared;
-}
-
-- (void)orderFront:(id)sender {
-    (void)sender;
-    _crb_panel_show_color_dialog(_color ? _color.redComponent : 1.0, _color ? _color.greenComponent : 1.0,
-                                 _color ? _color.blueComponent : 1.0, _color ? _color.alphaComponent : 1.0,
-                                 _showsAlpha, ^(double red, double green, double blue, double alpha) {
-        self.color = [NSColor colorWithRed:red green:green blue:blue alpha:alpha];
-        id target = self.target;
-        SEL act = self.action;
-        if (target && act) {
-            IMP imp = class_getMethodImplementation(object_getClass(target), act);
-            if (imp) ((void (*)(id, SEL, id))(void *)imp)(target, act, self);
-        }
-    });
-}
-
-@end

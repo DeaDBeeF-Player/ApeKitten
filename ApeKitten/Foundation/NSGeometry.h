@@ -115,6 +115,29 @@ static inline BOOL NSContainsRect(NSRect a, NSRect b) {
     return !(NSMinX(b) < NSMinX(a) || NSMinY(b) < NSMinY(a) || NSMaxX(b) > NSMaxX(a) || NSMaxY(b) > NSMaxY(a));
 }
 
+static inline NSRect NSOffsetRect(NSRect r, CGFloat dX, CGFloat dY) {
+    return NSMakeRect(r.origin.x + dX, r.origin.y + dY, r.size.width, r.size.height);
+}
+
+static inline BOOL NSIsEmptyRect(NSRect r) { return !(r.size.width > 0 && r.size.height > 0); }
+
+/* The part which both have, all zeros when there is none */
+static inline NSRect NSIntersectionRect(NSRect a, NSRect b) {
+    CGFloat x0 = NSMinX(a) > NSMinX(b) ? NSMinX(a) : NSMinX(b), x1 = NSMaxX(a) < NSMaxX(b) ? NSMaxX(a) : NSMaxX(b);
+    CGFloat y0 = NSMinY(a) > NSMinY(b) ? NSMinY(a) : NSMinY(b), y1 = NSMaxY(a) < NSMaxY(b) ? NSMaxY(a) : NSMaxY(b);
+    if (NSIsEmptyRect(a) || NSIsEmptyRect(b) || x1 <= x0 || y1 <= y0) return NSMakeRect(0, 0, 0, 0);
+    return NSMakeRect(x0, y0, x1 - x0, y1 - y0);
+}
+
+/* The smallest rectangle around both, an empty one does not count */
+static inline NSRect NSUnionRect(NSRect a, NSRect b) {
+    if (NSIsEmptyRect(a)) return NSIsEmptyRect(b) ? NSMakeRect(0, 0, 0, 0) : b;
+    if (NSIsEmptyRect(b)) return a;
+    CGFloat x0 = NSMinX(a) < NSMinX(b) ? NSMinX(a) : NSMinX(b), x1 = NSMaxX(a) > NSMaxX(b) ? NSMaxX(a) : NSMaxX(b);
+    CGFloat y0 = NSMinY(a) < NSMinY(b) ? NSMinY(a) : NSMinY(b), y1 = NSMaxY(a) > NSMaxY(b) ? NSMaxY(a) : NSMaxY(b);
+    return NSMakeRect(x0, y0, x1 - x0, y1 - y0);
+}
+
 static inline CGRect NSRectToCGRect(NSRect r) { return r; }
 static inline NSRect NSRectFromCGRect(CGRect r) { return r; }
 static inline CGPoint NSPointToCGPoint(NSPoint p) { return p; }

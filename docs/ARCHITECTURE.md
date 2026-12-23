@@ -82,6 +82,10 @@ ApeKitten/
     _CRLayerPaint.m       drawing: graphics state, colours (the semantic ones made from the theme), paths, gradients,
                           transforms, fonts, strings and layer painting, through CG* and _crb_ functions (_CRDrawing.h);
                           no toolkit header or type
+    NSColorPanel.m _CRColorPicker.m _CRColorModel.m
+                          the colour panel: the window and the colour wells it works for (_CRColorPanel.h), what is in it,
+                          made of views which draw themselves, and its numbers (RGB, HSB, hex, the basic colours); no
+                          toolkit header or type
     _CRAboutCredits.m     the credits of the About panel, which the panels of the backends share, and the reader of
                           Credits.rtf; no toolkit header or type
     backend/              what shared code and a toolkit say to each other without toolkit types:
@@ -135,7 +139,7 @@ ApeKitten/
                           clipping, their background, fonts, messages), CRControl.m (buttons, popup, slider,
                           segmented, color well, spinner, separator, image view), CRTextField.m (labels and entries),
                           with _cr_win32_control.h; CRMenu.m (menu bar, context menus), CRContainer.m (scroll view),
-                          CRTable.m (rows of views, header), CRPanels.m (file and color panels),
+                          CRTable.m (rows of views, header), CRPanels.m (file panels),
                           CRShellDialogs.cpp (IFileDialog); CRWorkspace.m (opening, showing in Explorer),
                           CRShellOpenSystem.c (their system calls, mocked by the tests), CRShellTrash.cpp (the Recycle
                           Bin, IFileOperation), CRShellTrashSystem.cpp (its system calls, mocked by the tests);
