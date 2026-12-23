@@ -57,6 +57,19 @@ struct Coverage {
     BYTE *at(int y) { return (BYTE *)(this + 1) + (size_t)y * (size_t)w; }
 };
 
+/* The pixels of the target which clips made from paths cover in part: their index and how much, 1 to 254 (after the
+   struct). The clip of the GDI+ context lets all of such a pixel through; begin_paint and end_paint see to the rest. */
+struct EdgePixel {
+    uint32_t at;
+    uint32_t coverage;
+};
+
+struct Edges {
+    LONG refs;
+    size_t count;
+    EdgePixel *pixels() { return (EdgePixel *)(this + 1); }
+};
+
 struct State {
     double fill[4], stroke[4];
     double source[4]; /* what a colour which was not set stands for: the last colour used, black at first */
@@ -74,6 +87,7 @@ struct State {
     int orientation; /* 1 y points down, -1 up, 0 not set */
     Mat base;        /* the transform when it was set */
     Coverage *mask; /* NULL without one; a reference of each state */
+    Edges *edges;   /* the same */
 };
 
 struct Saved {
@@ -93,6 +107,7 @@ struct CGContext {
     /* during a painting operation under a mask (begin_paint): what `target` and `g` are otherwise */
     CGImage *parent;
     Gdiplus::Graphics *parent_g;
+    uint32_t *behind; /* the pixels of the edges before the operation */
     /* the path, in device space */
     Gdiplus::PointF *pts;
     BYTE *types;
@@ -383,6 +398,36 @@ void release_coverage(Coverage *mask) {
     if (mask && --mask->refs == 0) free(mask);
 }
 
+void release_edges(Edges *edges) {
+    if (edges && --edges->refs == 0) free(edges);
+}
+
+/* Keeps the pixels at the edges of the clip as they are before an operation */
+void keep_edges(CGContext *c) {
+    Edges *edges = c->cur.edges;
+    if (!edges) return;
+    c->behind = (uint32_t *)malloc(edges->count * sizeof(uint32_t));
+    if (!c->behind) return;
+    flush(c);
+    const EdgePixel *p = edges->pixels();
+    for (size_t i = 0; i < edges->count; i++) c->behind[i] = c->target->px[p[i].at];
+}
+
+/* Mixes what was there with what the operation made of it. For every operation this is what a clip with an alpha does. */
+void blend_edges(CGContext *c) {
+    if (!c->behind) return;
+    flush(c);
+    Edges *edges = c->cur.edges;
+    const EdgePixel *p = edges->pixels();
+    for (size_t i = 0; i < edges->count; i++) {
+        uint32_t *pixel = c->target->px + p[i].at, before = c->behind[i];
+        if (*pixel == before) continue;
+        *pixel = add_pixels(scale_pixel(*pixel, p[i].coverage), scale_pixel(before, 255 - p[i].coverage));
+    }
+    free(c->behind);
+    c->behind = NULL;
+}
+
 /* The pixel bounds of the clip */
 int clip_bounds(CGContext *c, int *x0, int *y0, int *x1, int *y1) {
     Gdiplus::RectF bounds;
@@ -401,7 +446,10 @@ int clip_bounds(CGContext *c, int *x0, int *y0, int *x1, int *y1) {
    operation goes into a layer, which end_paint composites through the mask at once. So the target always has everything
    which was drawn, whether a state is saved and restored or not. 0: there is nothing to paint, and no end_paint. */
 int begin_paint(CGContext *c) {
-    if (!c->cur.mask) return 1;
+    if (!c->cur.mask) {
+        keep_edges(c);
+        return 1;
+    }
     int x0, y0, x1, y1;
     if (!clip_bounds(c, &x0, &y0, &x1, &y1)) return 0;
     CGImage *layer = _cr_image_create((size_t)c->target->w, (size_t)c->target->h);
@@ -412,6 +460,7 @@ int begin_paint(CGContext *c) {
         return 0;
     }
     flush(c);
+    keep_edges(c);
     setup_graphics(g);
     Gdiplus::Region clip;
     c->g->GetClip(&clip);
@@ -448,6 +497,7 @@ void end_paint(CGContext *c) {
         c->parent = NULL;
         c->parent_g = NULL;
     }
+    blend_edges(c);
     painted(c);
 }
 
@@ -505,6 +555,71 @@ void set_dashes(Gdiplus::Pen *pen, const State &s, double width) {
     if (offset < 0) offset += total;
     pen->SetDashOffset((Gdiplus::REAL)offset);
     pen->SetDashCap(s.cap == 1 ? Gdiplus::DashCapRound : Gdiplus::DashCapFlat);
+}
+
+/* GDI+ has no square caps for dashes: a path with a figure for each dash, whose ends get the caps of the line. NULL when
+   there would be too many. */
+Gdiplus::GraphicsPath *dashed_path(const State &s, Gdiplus::GraphicsPath *path) {
+    path->Flatten(NULL, (Gdiplus::REAL)(hairline_width(s.ctm) * 0.1));
+    int count = path->GetPointCount(), left = 100000; /* dashes */
+    double total = 0;
+    for (int i = 0; i < s.ndash; i++) total += s.dash[i];
+    Gdiplus::PointF *pts = (Gdiplus::PointF *)malloc((size_t)(count + 1) * sizeof(*pts));
+    BYTE *types = (BYTE *)malloc((size_t)count + 1);
+    Gdiplus::GraphicsPath *dashes = new Gdiplus::GraphicsPath();
+    int ok = pts && types && count > 0 && total > 0 && path->GetPathPoints(pts, count) == Gdiplus::Ok
+             && path->GetPathTypes(types, count) == Gdiplus::Ok;
+    double least = hairline_width(s.ctm) * 1e-3; /* a dash without a length still has caps, and so a direction */
+    int start = 0, index = 0, on = 1;
+    double rest = 0;
+    for (int i = 0; ok && i < count; i++) {
+        if ((types[i] & Gdiplus::PathPointTypePathTypeMask) == Gdiplus::PathPointTypeStart) {
+            start = i;
+            /* each figure begins with the phase; an odd pattern is repeated, so that dashes and gaps alternate */
+            double phase = fmod(s.dash_phase, total * (s.ndash & 1 ? 2 : 1));
+            if (phase < 0) phase += total * (s.ndash & 1 ? 2 : 1);
+            index = 0;
+            on = 1;
+            while (phase >= s.dash[index] && phase > 0) {
+                phase -= s.dash[index];
+                index = (index + 1) % s.ndash;
+                on = !on;
+            }
+            rest = s.dash[index] - phase;
+            dashes->StartFigure();
+        }
+        for (int closing = 0; ok && closing < 2; closing++) {
+            if (closing ? !(types[i] & Gdiplus::PathPointTypeCloseSubpath) : i == start) continue;
+            Gdiplus::PointF p = pts[closing ? i : i - 1], q = pts[closing ? start : i];
+            double length = hypot(q.X - p.X, q.Y - p.Y), at = 0;
+            if (!(length > 0)) continue;
+            double dx = (q.X - p.X) / length, dy = (q.Y - p.Y) / length;
+            while (at < length) {
+                double to = at + rest < length ? at + rest : length;
+                double shown = to - at < least && rest < least ? at + least : to;
+                if (on) {
+                    dashes->AddLine((Gdiplus::REAL)(p.X + dx * at), (Gdiplus::REAL)(p.Y + dy * at),
+                                    (Gdiplus::REAL)(p.X + dx * shown), (Gdiplus::REAL)(p.Y + dy * shown));
+                }
+                rest -= to - at;
+                at = to;
+                if (rest > 0) break; /* it goes on in the next segment */
+                if (on) dashes->StartFigure();
+                index = (index + 1) % s.ndash;
+                on = !on;
+                rest = s.dash[index];
+                if (--left < 0) {
+                    ok = 0;
+                    break;
+                }
+            }
+        }
+    }
+    free((void *)pts);
+    free(types);
+    if (ok) return dashes;
+    delete dashes;
+    return NULL;
 }
 
 /* Under a transform which cannot be inverted the round pen is a line (or a point, which draws nothing): each segment of the
@@ -579,14 +694,16 @@ void stroke_current(CGContext *c, const double rgba[4]) {
         pen.SetLineJoin(s.join == 1 ? Gdiplus::LineJoinRound
                         : s.join == 2 ? Gdiplus::LineJoinBevel : Gdiplus::LineJoinMiterClipped);
         pen.SetMiterLimit((Gdiplus::REAL)s.miter);
-        if (s.ndash > 0) set_dashes(&pen, s, width);
+        Gdiplus::GraphicsPath *dashes = s.ndash > 0 && s.cap == 2 ? dashed_path(s, &path) : NULL;
+        if (s.ndash > 0 && !dashes) set_dashes(&pen, s, width);
         if (begin_paint(c)) {
             if (set_transform(c->g, s.ctm)) {
-                c->g->DrawPath(&pen, &path);
+                c->g->DrawPath(&pen, dashes ? dashes : &path);
                 set_identity(c->g);
             }
             end_paint(c);
         }
+        delete dashes;
     }
     free((void *)pts);
 }
@@ -927,7 +1044,11 @@ void _cr_gfx_release(struct CGContext *c) {
     delete c->g;
     _cr_image_release(c->target);
     release_coverage(c->cur.mask);
-    for (int i = 0; i < c->sp; i++) release_coverage(c->stack[i].state.mask);
+    release_edges(c->cur.edges);
+    for (int i = 0; i < c->sp; i++) {
+        release_coverage(c->stack[i].state.mask);
+        release_edges(c->stack[i].state.edges);
+    }
     free(c->stack);
     free((void *)c->pts);
     free(c->types);
@@ -951,6 +1072,7 @@ void _cr_gfx_save(struct CGContext *c) {
     }
     c->stack[c->sp].state = c->cur;
     if (c->cur.mask) c->cur.mask->refs++;
+    if (c->cur.edges) c->cur.edges->refs++;
     c->stack[c->sp].token = c->g->Save();
     c->sp++;
 }
@@ -958,6 +1080,7 @@ void _cr_gfx_save(struct CGContext *c) {
 void _cr_gfx_restore(struct CGContext *c) {
     if (!c || c->sp <= 0) return;
     release_coverage(c->cur.mask);
+    release_edges(c->cur.edges);
     c->sp--;
     c->cur = c->stack[c->sp].state;
     c->g->Restore(c->stack[c->sp].token);
@@ -1025,6 +1148,134 @@ double _cr_gfx_pixel_scale(struct CGContext *c) {
     return sqrt(fabs(m.a * m.d - m.b * m.c));
 }
 
+/* Whether the path has only horizontal and vertical lines between whole pixels: such a clip has no partial pixels */
+static int on_pixels(const CGContext *c, int n) {
+    int start = 0;
+    for (int i = 0; i < n; i++) {
+        int type = c->types[i] & Gdiplus::PathPointTypePathTypeMask;
+        if (type == Gdiplus::PathPointTypeBezier) return 0;
+        if (type == Gdiplus::PathPointTypeStart) start = i;
+        const Gdiplus::PointF &p = c->pts[i], &before = c->pts[i > start ? i - 1 : i], &first = c->pts[start];
+        if (fabs(p.X - floor(p.X + 0.5)) > 1e-3 || fabs(p.Y - floor(p.Y + 0.5)) > 1e-3) return 0;
+        if (fabs(p.X - before.X) > 1e-3 && fabs(p.Y - before.Y) > 1e-3) return 0;
+        /* a figure is closed by a line to its start */
+        int last = i + 1 == n || (c->types[i + 1] & Gdiplus::PathPointTypePathTypeMask) == Gdiplus::PathPointTypeStart;
+        if (last && fabs(p.X - first.X) > 1e-3 && fabs(p.Y - first.Y) > 1e-3) return 0;
+    }
+    return 1;
+}
+
+/* A region of GDI+ takes a pixel or leaves it. This one takes each pixel which the path touches, and the ones it covers in
+   part go to the edges of the state. 0 when that is not possible. */
+static int clip_smoothly(CGContext *c, const Gdiplus::GraphicsPath &path) {
+    int x0, y0, x1, y1;
+    Gdiplus::RectF bounds;
+    if (!clip_bounds(c, &x0, &y0, &x1, &y1) || path.GetBounds(&bounds) != Gdiplus::Ok) return 0;
+    double left = floor(bounds.X), top = floor(bounds.Y);
+    double right = ceil((double)bounds.X + bounds.Width), bottom = ceil((double)bounds.Y + bounds.Height);
+    if (left > x0) x0 = (int)fmin(left, x1);
+    if (top > y0) y0 = (int)fmin(top, y1);
+    if (right < x1) x1 = (int)fmax(right, x0);
+    if (bottom < y1) y1 = (int)fmax(bottom, y0);
+    if (x1 <= x0 || y1 <= y0) return 0;
+    int w = x1 - x0, h = y1 - y0;
+    CGImage *shape = _cr_image_create((size_t)w, (size_t)h);
+    if (!shape) return 0;
+    {
+        Gdiplus::Graphics g(shape->bmp);
+        setup_graphics(&g);
+        g.TranslateTransform((Gdiplus::REAL)-x0, (Gdiplus::REAL)-y0);
+        Gdiplus::SolidBrush white(Gdiplus::Color(255, 255, 255, 255));
+        g.FillPath(&white, &path);
+        g.Flush(Gdiplus::FlushIntentionSync);
+    }
+    /* count, then fill in: the runs of touched pixels and the partial ones */
+    size_t partial = 0, runs = 0;
+    for (int y = 0; y < h; y++) {
+        const uint32_t *row = shape->px + (size_t)y * shape->row;
+        unsigned before = 0;
+        for (int x = 0; x < w; x++) {
+            unsigned k = row[x] >> 24;
+            partial += k > 0 && k < 255;
+            runs += k && !before;
+            before = k;
+        }
+    }
+    Edges *old = c->cur.edges;
+    size_t room = partial + (old ? old->count : 0);
+    RGNDATA *data = runs ? (RGNDATA *)calloc(1, sizeof(RGNDATAHEADER) + runs * sizeof(RECT)) : NULL;
+    Edges *edges = room ? (Edges *)malloc(sizeof(Edges) + room * sizeof(EdgePixel)) : NULL;
+    int ok = data && (edges || !room);
+    if (ok) {
+        RECT *rects = (RECT *)data->Buffer;
+        DWORD count = 0;
+        for (int y = 0; y < h; y++) {
+            const uint32_t *row = shape->px + (size_t)y * shape->row;
+            DWORD first = count;
+            for (int x = 0; x < w; x++) {
+                if (!(row[x] >> 24)) continue;
+                int from = x;
+                while (x < w && row[x] >> 24) x++;
+                SetRect(&rects[count++], x0 + from, y0 + y, x0 + x, y0 + y + 1);
+            }
+            /* a row with the same single run as the one above makes it higher */
+            if (count == first + 1 && first > 0) {
+                RECT *above = &rects[first - 1], *here = &rects[first];
+                if (above->left == here->left && above->right == here->right && above->bottom == here->top
+                    && (first == 1 || rects[first - 2].top != above->top)) {
+                    above->bottom = here->bottom;
+                    count--;
+                }
+            }
+        }
+        data->rdh.dwSize = sizeof(data->rdh);
+        data->rdh.iType = RDH_RECTANGLES;
+        data->rdh.nCount = count;
+        data->rdh.nRgnSize = count * (DWORD)sizeof(RECT);
+        SetRect(&data->rdh.rcBound, x0, y0, x1, y1);
+        HRGN region = ExtCreateRegion(NULL, (DWORD)sizeof(RGNDATAHEADER) + data->rdh.nRgnSize, data);
+        ok = region && c->g->SetClip(region, Gdiplus::CombineModeIntersect) == Gdiplus::Ok;
+        if (region) DeleteObject(region);
+    }
+    if (ok) {
+        size_t count = 0;
+        EdgePixel *out = edges ? edges->pixels() : NULL;
+        /* the edges of the clip before, as far as they are in the new one */
+        for (size_t i = 0; old && i < old->count; i++) {
+            EdgePixel p = old->pixels()[i];
+            int x = (int)(p.at % c->target->row) - x0, y = (int)(p.at / c->target->row) - y0;
+            if (x < 0 || y < 0 || x >= w || y >= h) continue;
+            uint32_t *there = shape->px + (size_t)y * shape->row + x;
+            p.coverage = (p.coverage * (*there >> 24) + 127) / 255;
+            if (*there >> 24) out[count++] = p;
+            *there = 0; /* done */
+        }
+        for (int y = 0; y < h; y++) {
+            const uint32_t *row = shape->px + (size_t)y * shape->row;
+            for (int x = 0; x < w; x++) {
+                unsigned k = row[x] >> 24;
+                if (!k || k == 255) continue;
+                out[count].at = (uint32_t)((size_t)(y0 + y) * c->target->row + (size_t)(x0 + x));
+                out[count++].coverage = k;
+            }
+        }
+        if (count) {
+            edges->refs = 1;
+            edges->count = count;
+        } else {
+            free(edges);
+            edges = NULL;
+        }
+        release_edges(old);
+        c->cur.edges = edges;
+    } else {
+        free(edges);
+    }
+    free(data);
+    _cr_image_release(shape);
+    return ok;
+}
+
 void _cr_gfx_clip_path(struct CGContext *c, int even_odd) {
     if (!c) return;
     set_identity(c->g);
@@ -1032,7 +1283,7 @@ void _cr_gfx_clip_path(struct CGContext *c, int even_odd) {
     if (n) {
         Gdiplus::GraphicsPath path(c->pts, c->types, n,
                                    even_odd ? Gdiplus::FillModeAlternate : Gdiplus::FillModeWinding);
-        c->g->SetClip(&path, Gdiplus::CombineModeIntersect);
+        if (on_pixels(c, n) || !clip_smoothly(c, path)) c->g->SetClip(&path, Gdiplus::CombineModeIntersect);
     } else {
         Gdiplus::Region nothing;
         nothing.MakeEmpty();
@@ -1387,6 +1638,7 @@ void _cr_gfx_composite_image(struct CGContext *c, const double rect[4], const do
             g.Flush(Gdiplus::FlushIntentionSync);
         }
         flush(c);
+        keep_edges(c);
         uint32_t opaque = c->target->opaque ? 0xFF000000u : 0;
         for (int y = y0; y < y1; y++) {
             const uint32_t *src = picture->px + (size_t)(y - y0) * picture->row;
@@ -1403,6 +1655,7 @@ void _cr_gfx_composite_image(struct CGContext *c, const double rect[4], const do
                 dst[x] = result | opaque;
             }
         }
+        blend_edges(c);
     }
     _cr_gfx_release(layer);
     _cr_image_release(shape);

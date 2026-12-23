@@ -130,8 +130,11 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
   which follow the system by themselves. The GDI+ of Wine ignores the hint and draws every text in grey, so the
   tests (`tests/test_text_smoothing.m`) check on Wine the mode that was asked for (`_cr_win32_text_last_drawn`) and the
   pixels only where the GDI+ draws them differently.
-- Clips made from a path are not antialiased (GDI+), so the edges of rounded clips are harder than on Linux.
-- Dashes with square caps are drawn with flat ones (GDI+ has no square dash cap).
+- A region of GDI+ takes a pixel or leaves it. For a clip made from a path the region has every pixel which the path
+  touches, and the state has a list of those it covers in part: they are kept before each drawing operation and mixed
+  with the result after it. So an edge costs its own pixels only, and text under such a clip keeps ClearType. The
+  rectangle of `CGContextClipToRect` with a fraction of a pixel is not smoothed.
+- GDI+ has no square caps for dashes: a line with them is cut into its dashes first.
 - The system colours have no dark variant, so the dark colours are fixed; the accent colour is that of the window
   manager. A window has to call `_CRWin32ThemeChanged()` when the system says its settings changed.
 - There is no hit testing inside text; a caret position is the width of the prefix

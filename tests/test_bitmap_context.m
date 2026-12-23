@@ -452,6 +452,131 @@ static void test_stroke_with_a_flat_pen(void) {
     }
 }
 
+/* What is drawn under a clip made from a path has the smooth edge which a fill of the path has */
+static void test_clip_path_has_a_smooth_edge(void) {
+    uint32_t red[1] = { RED };
+    CGImageRef image = create_picture(red, 1, 1);
+    for (int kind = 0; kind < 5; kind++) {
+        uint32_t filled[20 * 20] = { 0 }, clipped[20 * 20] = { 0 };
+        for (int clip = 0; clip < 2; clip++) {
+            CGContextRef c = create_context(clip ? clipped : filled, 20, 20, 80, PREMULTIPLIED);
+            CGRect all = CGRectMake(0, 0, 20, 20);
+            fill(c, 0, 0, 1, 1, all);
+            CGContextSetRGBFillColor(c, 1, 0, 0, 1);
+            CGContextSetRGBStrokeColor(c, 1, 0, 0, 1);
+            CGContextSaveGState(c);
+            CGContextAddArc(c, 9.5, 9.5, 7.5, 0, 2 * M_PI, 0);
+            if (!clip) {
+                CGContextFillPath(c);
+            } else {
+                CGContextClip(c);
+                switch (kind) {
+                case 0: CGContextFillRect(c, all); break;
+                case 1:
+                    CGContextSetInterpolationQuality(c, kCGInterpolationNone);
+                    CGContextDrawImage(c, all, image);
+                    break;
+                case 2:
+                    CGContextSetLineWidth(c, 30);
+                    CGContextMoveToPoint(c, 0, 10);
+                    CGContextAddLineToPoint(c, 20, 10);
+                    CGContextStrokePath(c);
+                    break;
+                case 3:
+                    /* a clip which is drawn through twice, with nothing the second time */
+                    CGContextFillRect(c, all);
+                    CGContextFillRect(c, CGRectMake(0, 0, 0, 0));
+                    break;
+                case 4:
+                    /* another clip inside of the state, which ends */
+                    CGContextSaveGState(c);
+                    CGContextAddArc(c, 9.5, 9.5, 3, 0, 2 * M_PI, 0);
+                    CGContextClip(c);
+                    CGContextRestoreGState(c);
+                    CGContextFillRect(c, all);
+                    break;
+                }
+            }
+            CGContextRestoreGState(c);
+            fill(c, 0, 1, 0, 1, CGRectMake(0, 19, 20, 1)); /* not clipped any more */
+            CGContextRelease(c);
+        }
+        int partial = 0;
+        for (int i = 0; i < 400; i++) {
+            unsigned r = (filled[i] >> 16) & 255;
+            partial += r > 20 && r < 235;
+            for (int shift = 0; shift < 32; shift += 8) {
+                int off = abs((int)((filled[i] >> shift) & 255) - (int)((clipped[i] >> shift) & 255));
+                if (off > 6) {
+                    fprintf(stderr, "  way %d, pixel %d, %d: %08x, filled %08x\n", kind, i % 20, i / 20,
+                            (unsigned)clipped[i], (unsigned)filled[i]);
+                    g_current_test_failed = 1;
+                }
+            }
+        }
+        ASSERT_TRUE(partial > 16);
+        ASSERT_PIXEL(clipped[0], GREEN);
+    }
+    CGImageRelease(image);
+}
+
+/* Each dash has the caps of the line; the columns are those of CoreGraphics */
+static void test_dashes_with_square_caps(void) {
+    static const struct {
+        CGFloat on, off, phase, to;
+        const char *row;
+    } lines[] = {
+        { 6, 10, 0, 50, "........##########......##########......##########.........." },
+        { 6, 10, 7, 50, ".................##########......##########................." },
+        { 6, 10, 15, 50, ".........##########......##########......##########........." },
+        { 6, 10, 3, 50, "........#######......##########......##########............." },
+        { 6, 10, 0, 41, "........##########......##########.........................." },
+        { 6, 10, 0, 25, "........##########.........................................." },
+        { 0, 10, 0, 45, "........####......####......####......####.................." },
+        { 6, 4, 0, 49, "........########################################............" },
+        { 6, 3, 0, 50, "........############################################........" },
+    };
+    for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
+        uint32_t pixels[60 * 20] = { 0 };
+        CGContextRef c = create_context(pixels, 60, 20, 240, PREMULTIPLIED);
+        CGContextSetRGBStrokeColor(c, 1, 0, 0, 1);
+        CGContextSetLineWidth(c, 4);
+        CGContextSetLineCap(c, kCGLineCapSquare);
+        const CGFloat dash[2] = { lines[i].on, lines[i].off };
+        CGContextSetLineDash(c, lines[i].phase, dash, 2);
+        CGContextMoveToPoint(c, 10, 10);
+        CGContextAddLineToPoint(c, lines[i].to, 10);
+        CGContextStrokePath(c);
+        CGContextRelease(c);
+        char row[61] = { 0 };
+        for (int x = 0; x < 60; x++) {
+            row[x] = pixels[10 * 60 + x] >> 24 > 127 ? '#' : '.';
+        }
+        ASSERT_STR_EQ(row, lines[i].row);
+        ASSERT_EQ(pixels[7 * 60 + 12], 0);
+        ASSERT_EQ(pixels[12 * 60 + 58], 0);
+    }
+    /* around a closed figure, with a dash which goes around a corner */
+    uint32_t pixels[60 * 20] = { 0 };
+    CGContextRef c = create_context(pixels, 60, 20, 240, PREMULTIPLIED);
+    CGContextSetRGBStrokeColor(c, 1, 0, 0, 1);
+    CGContextSetLineWidth(c, 4);
+    CGContextSetLineCap(c, kCGLineCapSquare);
+    const CGFloat dash[2] = { 6, 10 };
+    CGContextSetLineDash(c, 0, dash, 2);
+    CGContextAddRect(c, CGRectMake(5, 5, 40, 10));
+    CGContextStrokePath(c);
+    CGContextRelease(c);
+    ASSERT_PIXEL(pixels[13 * 60 + 3], RED);
+    ASSERT_PIXEL(pixels[13 * 60 + 12], RED);
+    ASSERT_PIXEL(pixels[13 * 60 + 14], 0);
+    ASSERT_PIXEL(pixels[10 * 60 + 44], 0);
+    ASSERT_PIXEL(pixels[7 * 60 + 44], RED);
+    ASSERT_PIXEL(pixels[5 * 60 + 40], RED);
+    ASSERT_PIXEL(pixels[5 * 60 + 37], 0);
+    ASSERT_PIXEL(pixels[10 * 60 + 4], RED);
+}
+
 /* 8 x 8 pixels, black with the alpha from the column on and clear before it */
 static CGImageRef create_mask(int column, double alpha) {
     CGContextRef c = create_context(NULL, 8, 8, 0, PREMULTIPLIED);
@@ -637,6 +762,8 @@ void run_bitmap_context_tests(void) {
     RUN_TEST(test_singular_transform_keeps_the_path);
     RUN_TEST(test_clip_box_under_a_singular_transform);
     RUN_TEST(test_stroke_with_a_flat_pen);
+    RUN_TEST(test_clip_path_has_a_smooth_edge);
+    RUN_TEST(test_dashes_with_square_caps);
     RUN_TEST(test_mask_without_a_saved_state);
     RUN_TEST(test_mask_ends_with_the_state);
     RUN_TEST(test_many_masks);
