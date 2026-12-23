@@ -177,6 +177,93 @@ static void press_key(NSWindow *window) {
 #endif
 }
 
+/* --- Escape in an alert --- */
+
+/* The window of the alert which is open: a dialog of the toolkit, or a sheet; NULL if there is none */
+static void *open_alert(void) {
+#ifdef _WIN32
+    return _cr_win32_alert_window();
+#else
+    GtkWidget *found = NULL;
+    GList *toplevels = _cr_gtk_toplevels();
+    for (GList *l = toplevels; l && !found; l = l->next) {
+        if (g_object_get_data(G_OBJECT(l->data), "apekitten-alert-primary") && gtk_widget_get_visible(l->data)) {
+            found = l->data;
+        }
+    }
+    _cr_gtk_toplevels_free(toplevels);
+    return found;
+#endif
+}
+
+static void press_escape_in_alert(void) {
+    void *alert = open_alert();
+    if (!alert) return;
+#ifdef _WIN32
+    /* a task dialog takes Escape as its close button; the key itself does nothing in the task dialog of Wine */
+    PostMessageW(alert, WM_CLOSE, 0, 0);
+#elif CR_GTK == 3
+    GdkEvent *event = gdk_event_new(GDK_KEY_PRESS);
+    event->key.window = g_object_ref(gtk_widget_get_window(alert));
+    event->key.keyval = GDK_KEY_Escape;
+    event->key.send_event = TRUE;
+    gdk_event_set_device(event, gdk_seat_get_keyboard(gdk_display_get_default_seat(gdk_display_get_default())));
+    gdk_event_put(event);
+    gdk_event_free(event);
+#else
+    unsigned long (*xid)(GdkSurface *) =
+        (unsigned long (*)(GdkSurface *))dlsym(RTLD_DEFAULT, "gdk_x11_surface_get_xid");
+    char command[128];
+    snprintf(command, sizeof(command), "xdotool windowfocus --sync %lu key Escape",
+             xid(gtk_native_get_surface(GTK_NATIVE(alert))));
+    if (system(command) != 0) fprintf(stderr, "  xdotool failed\n");
+#endif
+}
+
+static void press_first_button_of_alert(void) {
+    void *alert = open_alert();
+    if (!alert) return;
+#ifdef _WIN32
+    PostMessageW(alert, WM_USER + 102 /* TDM_CLICK_BUTTON */, 100, 0);
+#else
+    g_signal_emit_by_name(gtk_window_get_default_widget(GTK_WINDOW(alert)), "clicked");
+#endif
+}
+
+/* As measured on macOS: only a button "Cancel" answers Escape, the one button of an alert does not */
+static void test_escape_in_an_alert(void) {
+    if (!can_press_keys()) return;
+    [NSApplication sharedApplication];
+    NSArray<NSArray<NSString *> *> *sets = @[ @[], @[ @"OK" ], @[ @"Yes", @"No" ], @[ @"Cancel" ], @[ @"OK", @"Cancel" ] ];
+    const NSModalResponse answers[] = { 0, 0, 0, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn };
+    NSWindow *parent = show_window(300, 220);
+    for (NSUInteger i = 0; i < sets.count; i++) {
+        for (int sheet = 0; sheet < 2; sheet++) {
+            NSAlert *alert = [[NSAlert alloc] init];
+            alert.messageText = @"Escape";
+            for (NSString *title in sets[i]) [alert addButtonWithTitle:title];
+            __block BOOL stayed = NO;
+            __block NSModalResponse code = 0;
+            after(0.3, ^{ press_escape_in_alert(); });
+            after(0.9, ^{
+                stayed = open_alert() != NULL;
+                press_first_button_of_alert();
+            });
+            if (sheet) {
+                [alert beginSheetModalForWindow:parent completionHandler:^(NSModalResponse response) { code = response; }];
+                for (int turn = 0; turn < 40 && (!code || turn < 20); turn++) pump();
+            } else {
+                code = [alert runModal];
+                for (int turn = 0; turn < 20; turn++) pump(); /* the second timer */
+            }
+            ASSERT_EQ(stayed, answers[i] == 0);
+            ASSERT_EQ(code, answers[i] ? answers[i] : NSAlertFirstButtonReturn);
+        }
+    }
+    [parent close];
+    pump();
+}
+
 /* --- The window list --- */
 
 static BOOL listed(NSWindow *window) {
@@ -1129,4 +1216,5 @@ void run_app_modal_tests(void) {
     RUN_TEST(test_default_mode_timers_wait_for_the_end_of_a_session);
     RUN_TEST(test_timer_fire);
     RUN_TEST(test_menu_key_equivalents_in_a_modal_session);
+    RUN_TEST(test_escape_in_an_alert);
 }

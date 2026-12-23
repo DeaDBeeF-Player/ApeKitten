@@ -40,18 +40,19 @@
     return nil;
 }
 
-/* Escape presses "Cancel", or the only button; other choices are not made for the user */
+/* Escape presses "Cancel" and nothing else, also not the only button (measured on macOS, with -runModal and as a sheet) */
 - (NSModalResponse)_escapeResponse {
     for (NSUInteger i = 0; i < _buttonTitles.count; i++) {
         if ([_buttonTitles[i] isEqualToString:@"Cancel"]) return NSAlertFirstButtonReturn + (NSInteger)i;
     }
-    return _buttonTitles.count <= 1 ? NSAlertFirstButtonReturn : 0;
+    return 0;
 }
 
-/* The window manager's close cannot be ignored: Cancel, or else the last button */
+/* The window manager's close cannot be ignored: Cancel, or else the last button (an alert without buttons shows OK) */
 - (NSModalResponse)_closeResponse {
     NSModalResponse resp = [self _escapeResponse];
-    return resp ? resp : NSAlertFirstButtonReturn + (NSInteger)_buttonTitles.count - 1;
+    if (resp) return resp;
+    return NSAlertFirstButtonReturn + (_buttonTitles.count > 1 ? (NSInteger)_buttonTitles.count - 1 : 0);
 }
 
 - (_CRAlertSpec *)_spec {
