@@ -280,6 +280,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_selection_shape.o \
 	$(BUILD_DIR)/test_context_menu_outline.o \
 	$(BUILD_DIR)/test_view_layout.o \
+	$(BUILD_DIR)/test_progress_indicator.o \
 	$(BUILD_DIR)/test_scroll_notifications.o \
 	$(BUILD_DIR)/test_occlusion.o \
 	$(BUILD_DIR)/test_app_modal.o \
@@ -982,6 +983,9 @@ $(BUILD_DIR)/test_context_menu_outline.o: tests/test_context_menu_outline.m test
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_view_layout.o: tests/test_view_layout.m tests/test_harness.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_progress_indicator.o: tests/test_progress_indicator.m tests/test_harness.h tests/render_view.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_scroll_notifications.o: tests/test_scroll_notifications.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/gtk/_cr_internal_gtk.h | $(BUILD_DIR)

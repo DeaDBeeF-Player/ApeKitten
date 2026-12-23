@@ -713,6 +713,7 @@ static void test_separator_spinner_and_image_view(void) {
     line.boxType = NSBoxSeparator;
     place(window, line, 0, 80, 200, 2);
     NSProgressIndicator *spinner = [[NSProgressIndicator alloc] initWithFrame:NSZeroRect];
+    spinner.style = NSProgressIndicatorStyleSpinning;
     spinner.displayedWhenStopped = NO;
     place(window, spinner, 20, 20, 32, 32);
     NSImageView *view = [[NSImageView alloc] initWithFrame:NSZeroRect];

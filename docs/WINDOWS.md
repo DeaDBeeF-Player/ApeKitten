@@ -167,11 +167,12 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
 
 ## Controls
 
-- Push buttons, check boxes, radio buttons, entries, popups and sliders are the system's controls (`BUTTON`, `EDIT`,
-  `COMBOBOX`, trackbar). They are moved, resized and clipped after layout, and wait in a hidden window while their
+- Push buttons, check boxes, radio buttons, entries, popups, sliders and progress bars are the system's controls
+  (`BUTTON`, `EDIT`, `COMBOBOX`, trackbar, `PROGRESS_CLASS`). They are moved, resized and clipped after layout, and wait in a hidden window while their
   view is in no window, keeping their state.
 - Buttons with an image, round or without a border, the segments of a segmented control and the color well are owner
-  drawn `BUTTON`s. Labels, separators, the spinner and image views are painted into the back buffer.
+  drawn `BUTTON`s. Labels, separators, the spinner (also as a ring which shows a value) and image views are painted
+  into the back buffer.
 - The segments of a segmented control are drawn as macOS draws it: rounded (6 pt) at the ends of the row, a fill of the
   text colour at 8 %, thin separators between the segments; only `NSSegmentStyleSmallSquare` keeps a square frame.
   Push buttons and pop-up buttons with a title keep the square look of the system's controls.

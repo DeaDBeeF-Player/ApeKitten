@@ -4,12 +4,14 @@
  */
 
 /* The peers of the controls on GTK (backend/_crb_control.h), the same for both versions: the font and sensitivity of
-   any control, buttons, popup buttons, sliders, the spinner, the box's separator and the image view. Text fields are in
+   any control, buttons, popup buttons, sliders, the progress indicator, the box's separator and the image view. Text fields are in
    CRTextField.m. */
 
 #import "_cr_cg_gtk.h"
 #import "_cr_internal_gtk.h"
+#import "../backend/_crb_theme.h"
 #import <objc/runtime.h>
+#include <math.h>
 
 /* --- Any control --- */
 
@@ -431,33 +433,147 @@ double _crb_slider_value(CRViewPeer peer) {
     return gtk_range_get_value(GTK_RANGE(peer));
 }
 
-/* --- Spinner --- */
+/* --- Progress indicator --- */
 
-/* GTK 4 turns the whole spinner with a CSS transform, and with it every point which is converted from or to it: the peer
-   is a box around the spinner, which stands still */
-CRViewPeer _crb_spinner_create(void) {
-    GtkWidget *peer = gtk_spinner_new();
-#if CR_GTK == 4
-    GtkWidget *spinner = peer;
-    gtk_widget_set_hexpand(spinner, TRUE);
-    gtk_widget_set_vexpand(spinner, TRUE);
-    peer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-    gtk_box_append(GTK_BOX(peer), spinner);
-    /* (what is in the box expands, not the box in what it is in) */
-    gtk_widget_set_hexpand(peer, FALSE);
-    gtk_widget_set_vexpand(peer, FALSE);
-#endif
-    gtk_widget_set_size_request(peer, 32, 32);
-    return peer;
+/* The peer is a box around the widget of the look, which is made when it is first needed: a GtkProgressBar, a GtkSpinner
+   or a drawing area for the ring, which GTK has no widget for. (GTK 4 turns the whole spinner with a CSS transform, and
+   with it every point which is converted from or to it: the box stands still.) */
+typedef struct {
+    GtkWidget *peer;
+    GtkWidget *bar, *spinner, *ring; /* NULL: not made yet */
+    CRProgressLook look;
+    double fraction; /* what is painted */
+    BOOL shown, running;
+    guint pulse; /* the timer which moves the block of the busy bar */
+} _CRProgress;
+
+enum { kPulseInterval = 100 }; /* ms; GTK moves the block evenly from one pulse to the next */
+
+static gboolean _cr_progress_pulse(gpointer data) {
+    gtk_progress_bar_pulse(GTK_PROGRESS_BAR(((_CRProgress *)data)->bar));
+    return G_SOURCE_CONTINUE;
 }
 
-void _crb_spinner_set_running(CRViewPeer peer, BOOL running) {
-    GtkWidget *spinner = peer;
-#if CR_GTK == 4
-    spinner = gtk_widget_get_first_child(spinner);
-#endif
-    if (running) gtk_spinner_start(GTK_SPINNER(spinner));
-    else gtk_spinner_stop(GTK_SPINNER(spinner));
+/* The block moves only while the bar can be seen */
+static void _cr_progress_sync_pulse(_CRProgress *p) {
+    BOOL wanted = p->look == CRProgressLookBusyBar && p->running && p->shown && gtk_widget_get_mapped(p->peer);
+    if (wanted == (p->pulse != 0)) return;
+    if (wanted) {
+        _cr_progress_pulse(p);
+        p->pulse = g_timeout_add(kPulseInterval, _cr_progress_pulse, p);
+    } else {
+        g_source_remove(p->pulse);
+        p->pulse = 0;
+        /* (also ends GTK's own animation, which would go on without pulses) */
+        gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(p->bar), 0);
+    }
+}
+
+static void _cr_progress_mapped_cb(GtkWidget *peer, gpointer data) {
+    (void)peer;
+    _cr_progress_sync_pulse(data);
+}
+
+static void _cr_progress_free(gpointer data) {
+    _CRProgress *p = data;
+    if (p->pulse) g_source_remove(p->pulse);
+    g_free(p);
+}
+
+static void _cr_ring_draw(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer data) {
+    (void)area;
+    const _CRProgress *p = data;
+    const CRTheme *theme = _crb_theme();
+    double side = MIN(width, height), line = MAX(side / 8, 2), radius = (side - line) / 2;
+    if (radius <= 0) return;
+    cairo_set_line_width(cr, line);
+    cairo_arc(cr, width / 2.0, height / 2.0, radius, 0, 2 * G_PI);
+    cairo_set_source_rgba(cr, theme->windowForeground.r, theme->windowForeground.g, theme->windowForeground.b, 0.15);
+    cairo_stroke(cr);
+    if (p->fraction <= 0) return;
+    cairo_arc(cr, width / 2.0, height / 2.0, radius, -G_PI_2, -G_PI_2 + 2 * G_PI * p->fraction);
+    cairo_set_source_rgb(cr, theme->accentBackground.r, theme->accentBackground.g, theme->accentBackground.b);
+    cairo_stroke(cr);
+}
+
+static GtkWidget *_cr_progress_widget(_CRProgress *p, CRProgressLook look) {
+    GtkWidget **place = look == CRProgressLookSpinner ? &p->spinner : look == CRProgressLookRing ? &p->ring : &p->bar;
+    if (*place) return *place;
+    GtkWidget *w;
+    if (look == CRProgressLookSpinner) {
+        w = gtk_spinner_new();
+    } else if (look == CRProgressLookRing) {
+        w = gtk_drawing_area_new();
+        _cr_gtk_drawing_area_set_draw(w, _cr_ring_draw, p);
+    } else {
+        w = gtk_progress_bar_new();
+        gtk_widget_set_valign(w, GTK_ALIGN_CENTER); /* (as thick as the theme draws it) */
+    }
+    gtk_widget_set_hexpand(w, TRUE);
+    gtk_widget_set_vexpand(w, TRUE);
+    _cr_gtk_box_append(p->peer, w);
+    *place = w;
+    return w;
+}
+
+CRViewPeer _crb_progress_create(void) {
+    _CRProgress *p = g_new0(_CRProgress, 1);
+    p->peer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    p->look = CRProgressLookBar;
+    p->shown = YES;
+    _cr_gtk_add_class(p->peer, "cr-progress");
+    _cr_progress_widget(p, p->look);
+    /* (what is in the box expands, not the box in what it is in) */
+    gtk_widget_set_hexpand(p->peer, FALSE);
+    gtk_widget_set_vexpand(p->peer, FALSE);
+    g_object_set_data_full(G_OBJECT(p->peer), "cr-progress", p, _cr_progress_free);
+    g_signal_connect(p->peer, "map", G_CALLBACK(_cr_progress_mapped_cb), p);
+    g_signal_connect(p->peer, "unmap", G_CALLBACK(_cr_progress_mapped_cb), p);
+    return p->peer;
+}
+
+/* Whether another fraction is another picture: a long job sets the value far more often than the bar grows by a pixel */
+static BOOL _cr_progress_moves(const _CRProgress *p, double part) {
+    if (part == p->fraction) return NO;
+    if (part <= 0 || part >= 1) return YES;
+    int width, height;
+    _crb_view_size(p->peer, &width, &height);
+    int length = p->look == CRProgressLookRing ? 4 * MIN(width, height) : width;
+    if (length <= 1) return YES; /* (it has no place yet) */
+    length *= gtk_widget_get_scale_factor(p->peer);
+    return lround(part * length) != lround(p->fraction * length);
+}
+
+void _crb_progress_update(CRViewPeer peer, CRProgressLook look, double fraction, BOOL shown, BOOL running) {
+    _CRProgress *p = g_object_get_data(G_OBJECT(peer), "cr-progress");
+    BOOL changed = look != p->look;
+    BOOL moved = changed || _cr_progress_moves(p, fraction);
+    if (!moved && shown == p->shown && running == p->running) return;
+    GtkWidget *widget = _cr_progress_widget(p, look);
+    p->look = look;
+    p->shown = shown;
+    p->running = running;
+    if (moved) p->fraction = fraction;
+    GtkWidget *all[] = { p->bar, p->spinner, p->ring };
+    for (int i = 0; i < 3; i++) {
+        if (all[i]) _cr_gtk_set_visible(all[i], all[i] == widget && shown);
+    }
+    _cr_progress_sync_pulse(p);
+    if (p->spinner) {
+        if (look == CRProgressLookSpinner && running) gtk_spinner_start(GTK_SPINNER(p->spinner));
+        else gtk_spinner_stop(GTK_SPINNER(p->spinner));
+    }
+    if (look == CRProgressLookBar && moved) gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(widget), fraction);
+    if (look == CRProgressLookBusyBar && changed && !p->pulse) gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(widget), 0);
+    if (look == CRProgressLookRing && moved) gtk_widget_queue_draw(widget);
+}
+
+BOOL _crb_progress_animates(CRViewPeer peer) {
+    _CRProgress *p = g_object_get_data(G_OBJECT(peer), "cr-progress");
+    if (p->pulse) return YES;
+    gboolean spins = FALSE;
+    if (p->spinner) g_object_get(p->spinner, CR_GTK == 3 ? "active" : "spinning", &spins, NULL);
+    return spins && gtk_widget_get_mapped(p->spinner);
 }
 
 /* --- Box --- */

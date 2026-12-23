@@ -4,9 +4,9 @@
  */
 
 /*
- * The peers of the controls on Windows (backend/_crb_control.h): buttons, popup buttons, sliders, segmented controls
- * and color wells are native controls; the spinner, the box's separator and the image view paint themselves. Text
- * fields are in CRTextField.m, the plumbing of the native controls in CRNative.m.
+ * The peers of the controls on Windows (backend/_crb_control.h): buttons, popup buttons, sliders, segmented controls,
+ * color wells and progress bars are native controls; the spinner, the box's separator and the image view paint
+ * themselves. Text fields are in CRTextField.m, the plumbing of the native controls in CRNative.m.
  *
  * A push button with a title is the system's. One with a picture, a round one, one without a frame, a segment and a
  * color well are owner drawn BUTTONs: they keep the keyboard and the notifications of a button.
@@ -1272,56 +1272,69 @@ void _crb_color_well_set_color(CRViewPeer peer, CGFloat red, CGFloat green, CGFl
     _cr_win32_native_redraw(w);
 }
 
-/* --- Spinner: an arc which turns while it runs, nothing otherwise --- */
+/* --- Progress indicator: a bar is the system's control; the spinner (an arc which turns while it runs) and the ring are
+   painted here --- */
 
-@class _CRWin32Spinner;
-static __unsafe_unretained _CRWin32Spinner *g_spinners; /* those which run */
+#define CR_PROGRESS_STEPS 10000
+#define CR_PROGRESS_BAR_HEIGHT 15 /* the usual height of a progress bar on Windows, in points */
 
-@interface _CRWin32Spinner : _CRWin32Control {
+@class _CRWin32Progress;
+static __unsafe_unretained _CRWin32Progress *g_spinners; /* those with a timer */
+
+@interface _CRWin32Progress : _CRWin32Control {
 @public
+    CRProgressLook look;
+    double fraction;
+    BOOL shown, running;
+    BOOL marquee; /* the block of the native bar moves */
     UINT_PTR timer;
     int phase;
-    __unsafe_unretained _CRWin32Spinner *nextRunning;
+    __unsafe_unretained _CRWin32Progress *nextRunning;
 }
+- (void)stopTimer;
 @end
 
+/* The timer of a spinner ends when it is not to be seen: the paint which shows it again starts it */
 static void CALLBACK _cr_spinner_tick(HWND hwnd, UINT message, UINT_PTR timer, DWORD time) {
     (void)hwnd;
     (void)message;
     (void)time;
-    for (_CRWin32Spinner *s = g_spinners; s; s = s->nextRunning) {
+    for (_CRWin32Progress *s = g_spinners; s; s = s->nextRunning) {
         if (s->timer != timer) continue;
-        s->phase = (s->phase + 1) % 24;
         _CRWin32Window *w = _cr_win32_view_window(s);
-        if (w && w->hwnd && s->visible) InvalidateRect(w->hwnd, NULL, FALSE);
+        if (!w || !w->hwnd || !IsWindowVisible(w->hwnd) || IsIconic(w->hwnd) || !_cr_win32_view_shows(s)) {
+            [s stopTimer];
+            return;
+        }
+        s->phase = (s->phase + 1) % 24;
+        InvalidateRect(w->hwnd, NULL, FALSE);
         return;
     }
     KillTimer(NULL, timer);
 }
 
-@implementation _CRWin32Spinner
+@implementation _CRWin32Progress
 
 - (void)dealloc {
-    [self stop];
+    [self stopTimer];
 }
 
-- (void)start {
+- (void)startTimer {
     if (timer) return;
     timer = SetTimer(NULL, 0, 40, _cr_spinner_tick);
     if (!timer) return;
     nextRunning = g_spinners;
     g_spinners = self;
-    _cr_win32_control_changed(self);
 }
 
-- (void)stop {
+- (void)stopTimer {
     if (!timer) return;
     KillTimer(NULL, timer);
     timer = 0;
     if (g_spinners == self) {
         g_spinners = nextRunning;
     } else {
-        for (_CRWin32Spinner *s = g_spinners; s; s = s->nextRunning) {
+        for (_CRWin32Progress *s = g_spinners; s; s = s->nextRunning) {
             if (s->nextRunning == self) {
                 s->nextRunning = nextRunning;
                 break;
@@ -1329,7 +1342,75 @@ static void CALLBACK _cr_spinner_tick(HWND hwnd, UINT message, UINT_PTR timer, D
         }
     }
     nextRunning = nil;
-    _cr_win32_control_changed(self);
+}
+
+- (BOOL)isBar {
+    return look == CRProgressLookBar || look == CRProgressLookBusyBar;
+}
+
+- (int)position {
+    return look == CRProgressLookBar ? (int)lround(fraction * CR_PROGRESS_STEPS) : 0;
+}
+
+/* Whether another fraction is another picture: a long job sets the value far more often than the bar grows by a pixel, and
+   the bar paints itself for each position */
+- (BOOL)movesTo:(double)part {
+    if (part == fraction) return NO;
+    if (part <= 0 || part >= 1) return YES;
+    double length = 360;
+    if (look != CRProgressLookRing) {
+        RECT r;
+        length = hwnd && GetClientRect(hwnd, &r) ? r.right : 0;
+        if (length <= 1) return YES; /* (it has no place yet) */
+    }
+    return lround(part * length) != lround(fraction * length);
+}
+
+/* The block of the native bar moves only while the bar can be seen */
+- (void)syncMarquee {
+    if (!hwnd) return;
+    LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    BOOL wanted = look == CRProgressLookBusyBar && running && (style & WS_VISIBLE) != 0;
+    if (wanted == marquee) return;
+    marquee = wanted;
+    if (wanted) {
+        SetWindowLongPtrW(hwnd, GWL_STYLE, style | PBS_MARQUEE);
+        SendMessageW(hwnd, PBM_SETMARQUEE, TRUE, 30);
+    } else {
+        SendMessageW(hwnd, PBM_SETMARQUEE, FALSE, 0);
+        SetWindowLongPtrW(hwnd, GWL_STYLE, style & ~(LONG_PTR)PBS_MARQUEE);
+        SendMessageW(hwnd, PBM_SETPOS, (WPARAM)[self position], 0);
+    }
+    _cr_win32_native_redraw(self);
+}
+
+- (void)syncNativeAtScale:(double)scale x:(int)px y:(int)py shown:(BOOL)visibleNow {
+    [super syncNativeAtScale:scale x:px y:py shown:visibleNow];
+    [self syncMarquee];
+}
+
+- (void)parkNative {
+    [super parkNative];
+    [self syncMarquee];
+}
+
+/* In the middle of the frame, which has AppKit's height */
+- (RECT)nativeRectForFrame:(RECT)frame scale:(double)scale {
+    int tall = (int)(CR_PROGRESS_BAR_HEIGHT * scale + 0.5), room = frame.bottom - frame.top;
+    if (room > tall) {
+        frame.top += (room - tall) / 2;
+        frame.bottom = frame.top + tall;
+    }
+    return frame;
+}
+
+/* The pointer is the window's, as over a view which paints itself */
+- (BOOL)nativeMessage:(UINT)message wparam:(WPARAM)wparam lparam:(LPARAM)lparam result:(LRESULT *)result {
+    (void)wparam;
+    (void)lparam;
+    if (message != WM_NCHITTEST) return NO;
+    *result = HTTRANSPARENT;
+    return YES;
 }
 
 - (BOOL)isTabStop {
@@ -1337,40 +1418,65 @@ static void CALLBACK _cr_spinner_tick(HWND hwnd, UINT message, UINT_PTR timer, D
 }
 
 - (void)measureVertical:(BOOL)vertical forSize:(int)forSize minimum:(int *)minimum natural:(int *)natural {
-    (void)vertical;
     (void)forSize;
-    *minimum = *natural = 32;
+    *minimum = *natural = ![self isBar] ? 32 : vertical ? 20 : 0;
 }
 
 - (void)paintInContext:(CGContextRef)c {
-    if (!timer) return;
+    if (!shown || [self isBar]) return;
+    if (look == CRProgressLookSpinner && running) [self startTimer];
     CGFloat side = width < height ? width : height;
     CGFloat line = side / 10 < 2 ? 2 : side / 10;
     CGFloat radius = side / 2 - line;
     if (radius <= 0) return;
-    double start = phase * M_PI / 12;
+    double start = look == CRProgressLookRing ? -M_PI_2 : phase * M_PI / 12;
+    double length = look == CRProgressLookRing ? fraction * 2 * M_PI : M_PI_2;
     CGContextSetLineWidth(c, line);
-    CGContextSetLineCap(c, kCGLineCapRound);
+    CGContextSetLineCap(c, look == CRProgressLookRing ? kCGLineCapButt : kCGLineCapRound);
     _cr_set_colour(c, _crb_theme()->windowForeground, 0.15);
     CGContextBeginPath(c);
     CGContextAddArc(c, width / 2.0, height / 2.0, radius, 0, 2 * M_PI, 0);
     CGContextStrokePath(c);
+    if (length <= 0) return;
     _cr_set_colour(c, _crb_theme()->accentBackground, 1.0);
     CGContextBeginPath(c);
-    CGContextAddArc(c, width / 2.0, height / 2.0, radius, start, start + M_PI_2, 0);
+    CGContextAddArc(c, width / 2.0, height / 2.0, radius, start, start + length, 0);
     CGContextStrokePath(c);
 }
 
 @end
 
-CRViewPeer _crb_spinner_create(void) {
-    return _cr_retain_peer([[_CRWin32Spinner alloc] init], NULL);
+CRViewPeer _crb_progress_create(void) {
+    _CRWin32Progress *p = [[_CRWin32Progress alloc] init];
+    p->shown = YES;
+    _cr_win32_native_create(p, PROGRESS_CLASSW, PBS_SMOOTH, 0);
+    SendMessageW(p->hwnd, PBM_SETRANGE32, 0, CR_PROGRESS_STEPS);
+    return _cr_retain_peer(p, NULL);
 }
 
-void _crb_spinner_set_running(CRViewPeer peer, BOOL running) {
-    _CRWin32Spinner *s = (_CRWin32Spinner *)_cr_win32_view(peer);
-    if (running) [s start];
-    else [s stop];
+void _crb_progress_update(CRViewPeer peer, CRProgressLook look, double fraction, BOOL shown, BOOL running) {
+    _CRWin32Progress *p = (_CRWin32Progress *)_cr_win32_view(peer);
+    BOOL changed = look != p->look || shown != p->shown || running != p->running;
+    BOOL moved = changed || [p movesTo:fraction];
+    int before = [p position];
+    if (moved) p->fraction = fraction;
+    p->look = look;
+    p->shown = shown;
+    p->running = running;
+    p->inert = !shown || ![p isBar];
+    if ([p position] != before) SendMessageW(p->hwnd, PBM_SETPOS, (WPARAM)[p position], 0);
+    if (changed) {
+        if (look != CRProgressLookSpinner || !running) [p stopTimer]; /* (the paint starts it) */
+        [p syncMarquee];
+        _cr_win32_control_changed(p);
+    } else if (moved && look == CRProgressLookRing) {
+        _crb_view_invalidate(peer);
+    }
+}
+
+BOOL _crb_progress_animates(CRViewPeer peer) {
+    _CRWin32Progress *p = (_CRWin32Progress *)_cr_win32_view(peer);
+    return p->marquee || p->timer != 0;
 }
 
 /* --- Box: a separator line --- */

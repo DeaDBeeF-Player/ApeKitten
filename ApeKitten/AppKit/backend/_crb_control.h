@@ -168,11 +168,23 @@ extern void _crb_combo_box_select(CRViewPeer peer, NSInteger index);
 /* How many items the list shows before it scrolls */
 extern void _crb_combo_box_set_visible_items(CRViewPeer peer, NSInteger count);
 
-/* --- Spinner --- */
+/* --- Progress indicator: one peer for all of its looks --- */
 
-/* Paints nothing until it runs, and nothing after it stopped */
-extern CRViewPeer _crb_spinner_create(void);
-extern void _crb_spinner_set_running(CRViewPeer peer, BOOL running);
+typedef NS_ENUM(NSInteger, CRProgressLook) {
+    CRProgressLookBar,     /* a bar filled up to the fraction */
+    CRProgressLookBusyBar, /* a bar in which a block moves while it runs; empty while it does not */
+    CRProgressLookSpinner, /* turns while it runs, stands still while it does not */
+    CRProgressLookRing     /* a ring filled up to the fraction, clockwise from the top */
+};
+
+/* An empty bar */
+extern CRViewPeer _crb_progress_create(void);
+/* All of the state at once, as often as the program likes: what is not visibly another state paints nothing.
+   fraction: 0 to 1, for the looks which have one. shown: NO: the peer keeps its place and paints nothing. running: the
+   backend animates only as long as the peer itself can be seen (it knows of hidden views; the caller of the window). */
+extern void _crb_progress_update(CRViewPeer peer, CRProgressLook look, double fraction, BOOL shown, BOOL running);
+/* Tests: whether something moves in it now */
+extern BOOL _crb_progress_animates(CRViewPeer peer);
 
 /* --- Box --- */
 

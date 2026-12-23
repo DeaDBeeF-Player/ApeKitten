@@ -122,8 +122,8 @@ ApeKitten/
                           the focus policy of widgets, painting entry points, also for both); CRCoreGraphics.m (CG* on Cairo), CRText.m (text
                           with Pango), CRTheme.m (the GTK theme), CRWindow.m (GtkWindow and its chrome), CRApp.m
                           (GTK start, default style, the GLib main loop, signals), CRAlert.m, CRAbout.m (the About
-                          panel), CRControl.m (the peers of controls: font, buttons, slider, spinner, separator, image
-                          view), CRTextField.m (labels, entries, search entries, table cell editing, edit actions),
+                          panel), CRControl.m (the peers of controls: font, buttons, slider, progress indicator,
+                          separator, image view), CRTextField.m (labels, entries, search entries, table cell editing, edit actions),
                           CRImage.m (decoding with GdkPixbuf, pixels, GtkImage widgets of an NSImage), CRMenu.m (GMenu
                           from the menu model, the menu bar, context menus), CRToolbar.m (style classes and pictures of
                           the toolbar's widgets), CRContainer.m (GtkScrolledWindow, GtkNotebook, the split view's panes),
@@ -139,7 +139,7 @@ ApeKitten/
                           CRView.m (windowless views), CRInput.m, CREvents.m, CRAlert.m (task dialog), with the
                           internal header _cr_win32_ui.h; the controls: CRNative.m (native child windows: hosting,
                           clipping, their background, fonts, messages), CRControl.m (buttons, popup, slider,
-                          segmented, color well, spinner, separator, image view), CRTextField.m (labels and entries),
+                          segmented, color well, progress indicator, separator, image view), CRTextField.m (labels and entries),
                           with _cr_win32_control.h; CRMenu.m (menu bar, context menus), CRContainer.m (scroll view),
                           CRPanels.m (file panels), CREyedropper.m,
                           CRShellDialogs.cpp (IFileDialog); CRWorkspace.m (opening, showing in Explorer),

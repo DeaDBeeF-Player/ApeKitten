@@ -275,8 +275,10 @@ static void _cr_ctx_measure_leaf(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
             if (!hasW) { hasW = YES; minW = natW = 1; }
             if (!hasH) { hasH = YES; minH = natH = 2; }
         } else if ([v isKindOfClass:[NSProgressIndicator class]]) {
-            if (!hasW) { hasW = YES; minW = natW = 32; }
-            if (!hasH) { hasH = YES; minH = natH = 32; }
+            /* AppKit's sizes, whatever the widget asks for (a bar has no width of its own) */
+            NSSize size = [(NSProgressIndicator *)v intrinsicContentSize];
+            if (!hasW && size.width > 0) { hasW = YES; minW = natW = (int)size.width; }
+            if (!hasH && size.height > 0) { hasH = YES; minH = natH = (int)size.height; }
         } else if ([v isKindOfClass:[NSSlider class]]) {
             int gMinW = 0, gNatW = 0, gMinH = 0, gNatH = 0;
             _cr_measure_widget(v, NO, &gMinW, &gNatW);
@@ -1122,15 +1124,14 @@ CR_BUILTIN_LAYOUT_INTRINSIC(NSColorWell)
 CR_BUILTIN_LAYOUT_INTRINSIC(NSSlider)
 @end
 
-/* a bar has a height, AppKit's (the widget is a spinner for it too), a spinner both sizes (32 x 32 as AppKit's where the
-   widget asks for none, as layout gives it) */
+/* a bar has a height, a spinner both sizes: AppKit's (measured on macOS 27), as layout gives them */
 @implementation NSProgressIndicator (CRIntrinsicSize)
 - (NSSize)intrinsicContentSize {
-    if (self.style == NSProgressIndicatorStyleBar) return NSMakeSize(NSViewNoIntrinsicMetric, 20);
-    NSSize size = _CRWidgetIntrinsicSize(self, NO, NO);
-    if (size.width <= 0) size.width = 32;
-    if (size.height <= 0) size.height = 32;
-    return size;
+    NSUInteger size = self.controlSize;
+    BOOL small = size == NSControlSizeSmall, mini = size == NSControlSizeMini;
+    if (self.style == NSProgressIndicatorStyleBar) return NSMakeSize(NSViewNoIntrinsicMetric, small || mini ? 12 : 20);
+    CGFloat side = mini ? 10 : small ? 16 : 32;
+    return NSMakeSize(side, side);
 }
 CR_BUILTIN_LAYOUT_INTRINSIC(NSProgressIndicator)
 @end

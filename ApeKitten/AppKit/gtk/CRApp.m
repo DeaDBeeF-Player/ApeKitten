@@ -73,6 +73,11 @@ static void _cr_install_default_style(void) {
         "button.cr-alert-button { min-height: 28px; border-radius: 9999px; }\n"
         "checkbutton, radiobutton { min-height: 18px; padding-top: 0; padding-bottom: 0; }\n"
         "checkbutton > check, radiobutton > radio { min-height: 14px; min-width: 14px; }\n"
+        /* (an indicator is as narrow as its frame; themes hide a spinner which stands still, AppKit shows it) */
+        "box.cr-progress progressbar > trough, box.cr-progress progressbar > trough > progress,"
+        " box.cr-progress > spinner { min-width: 0; }\n"
+        "box.cr-progress > spinner { min-height: 0; }\n"
+        "box.cr-progress > spinner:not(:checked) { opacity: 1; }\n"
         ".cr-toolbar-item { font-size: 11px; min-height: 0; }\n" /* (AppKit's toolbar label: 11 pt) */
         "notebook > stack { padding-top: 4px; padding-bottom: 4px; }\n"
         "entry.cr-plain-field { border: none; box-shadow: none; outline: none; background: none; padding: 0; min-height: 0;"
