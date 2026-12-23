@@ -13,6 +13,9 @@
 #import "test_harness.h"
 #import <objc/runtime.h>
 #include <math.h>
+#ifndef __APPLE__
+#import "../ApeKitten/AppKit/_CRView.h"
+#endif
 #ifdef _WIN32
 extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 #elif !defined(__APPLE__)
@@ -379,9 +382,50 @@ static void test_progress_indicators_run_down(void) {
     bar.style = NSProgressIndicatorStyleBar;
     NSProgressIndicator *spinner = [[NSProgressIndicator alloc] initWithFrame:NSZeroRect];
     spinner.style = NSProgressIndicatorStyleSpinning;
-    /* (the widget of a stopped one is placed only if it shows; one which turns has no fixed corner on GTK 4) */
-    bar.displayedWhenStopped = spinner.displayedWhenStopped = YES;
     ASSERT_TRUE(runs_down(bar, spinner));
+}
+
+/* A stopped one which is not displayed then has its place all the same, but is not hit; one which turns keeps its corners
+   (the points are looked at over a part of a turn). Neither shows a hidden view. */
+static void test_progress_indicators_keep_their_place(void) {
+    [NSApplication sharedApplication];
+    NSView *root = plain(200, 100);
+    NSProgressIndicator *spinner = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(30, 20, 32, 32)];
+    spinner.style = NSProgressIndicatorStyleSpinning;
+    ASSERT_TRUE(spinner.displayedWhenStopped);
+    spinner.displayedWhenStopped = NO;
+    [root addSubview:spinner];
+    NSWindow *window = show(root, 200, 100);
+    NSPoint middle = NSMakePoint(46, 36);
+    for (int run = 0; run < 3; run++) {
+        if (run == 1) [spinner startAnimation:nil];
+        if (run == 2) [spinner stopAnimation:nil];
+        for (int i = 0; i < 4; i++) {
+            pump();
+            NSPoint p = [spinner convertPoint:NSMakePoint(3, 5) toView:root];
+            NSPoint q = [spinner convertPoint:NSMakePoint(33, 47) fromView:root];
+            if (fabs(p.x - 33) > 0.5 || fabs(p.y - 47) > 0.5 || fabs(q.x - 3) > 0.5 || fabs(q.y - 5) > 0.5) {
+                fprintf(stderr, "  run %d: %g %g, back %g %g\n", run, p.x, p.y, q.x, q.y);
+            }
+            ASSERT_DOUBLE_EQ(p.x, 33, 0.5);
+            ASSERT_DOUBLE_EQ(p.y, 47, 0.5);
+            ASSERT_DOUBLE_EQ(q.x, 3, 0.5);
+            ASSERT_DOUBLE_EQ(q.y, 5, 0.5);
+            ASSERT_TRUE([root hitTest:middle] == (run == 1 ? spinner : root));
+        }
+        ASSERT_TRUE(!spinner.hidden);
+    }
+    spinner.displayedWhenStopped = YES;
+    ASSERT_TRUE([root hitTest:middle] == spinner);
+    spinner.hidden = YES;
+    [spinner startAnimation:nil];
+    pump();
+    ASSERT_TRUE(spinner.hidden && [root hitTest:middle] == root);
+#ifndef __APPLE__
+    ASSERT_TRUE(!_crb_view_is_visible([spinner _peer]));
+#endif
+    [spinner stopAnimation:nil];
+    [window close];
 }
 
 /* The other views do not */
@@ -2143,6 +2187,7 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_sliders_run_down);
     RUN_TEST(test_segmented_controls_run_down);
     RUN_TEST(test_progress_indicators_run_down);
+    RUN_TEST(test_progress_indicators_keep_their_place);
     RUN_TEST(test_other_views_run_up);
 #ifndef __APPLE__
     RUN_TEST(test_hit_test_of_views_without_a_widget);

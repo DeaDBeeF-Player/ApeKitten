@@ -1076,13 +1076,14 @@ CR_BUILTIN_LAYOUT_INTRINSIC(NSColorWell)
 CR_BUILTIN_LAYOUT_INTRINSIC(NSSlider)
 @end
 
-/* a bar has a height, a spinner both sizes (32 x 32 as AppKit's where the widget asks for none, as layout gives it) */
+/* a bar has a height, AppKit's (the widget is a spinner for it too), a spinner both sizes (32 x 32 as AppKit's where the
+   widget asks for none, as layout gives it) */
 @implementation NSProgressIndicator (CRIntrinsicSize)
 - (NSSize)intrinsicContentSize {
-    BOOL bar = self.style == NSProgressIndicatorStyleBar;
-    NSSize size = _CRWidgetIntrinsicSize(self, bar, NO);
-    if (!bar && size.width <= 0) size.width = 32;
-    if (size.height <= 0) size.height = bar ? 20 : 32;
+    if (self.style == NSProgressIndicatorStyleBar) return NSMakeSize(NSViewNoIntrinsicMetric, 20);
+    NSSize size = _CRWidgetIntrinsicSize(self, NO, NO);
+    if (size.width <= 0) size.width = 32;
+    if (size.height <= 0) size.height = 32;
     return size;
 }
 CR_BUILTIN_LAYOUT_INTRINSIC(NSProgressIndicator)

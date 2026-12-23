@@ -1364,13 +1364,7 @@ static void CALLBACK _cr_spinner_tick(HWND hwnd, UINT message, UINT_PTR timer, D
 @end
 
 CRViewPeer _crb_spinner_create(void) {
-    _CRWin32Spinner *s = [[_CRWin32Spinner alloc] init];
-    s->visible = NO;
-    return _cr_retain_peer(s, NULL);
-}
-
-void _crb_spinner_set_visible(CRViewPeer peer, BOOL visible) {
-    _crb_view_set_visible(peer, visible);
+    return _cr_retain_peer([[_CRWin32Spinner alloc] init], NULL);
 }
 
 void _crb_spinner_set_running(CRViewPeer peer, BOOL running) {

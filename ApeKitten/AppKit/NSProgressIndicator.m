@@ -14,6 +14,7 @@
 - (instancetype)initWithFrame:(NSRect)frameRect {
     self = [super initWithFrame:frameRect];
     if (self) {
+        _displayedWhenStopped = YES;
         [self setContentHuggingPriority:NSLayoutPriorityDefaultHigh
                          forOrientation:NSLayoutConstraintOrientationVertical];
     }
@@ -31,31 +32,22 @@
     if (outH) *outH = 32;
 }
 
-- (void)setDisplayedWhenStopped:(BOOL)displayedWhenStopped {
-    _displayedWhenStopped = displayedWhenStopped;
-    if (_peer && !_animating) {
-        _crb_spinner_set_visible(_peer, displayedWhenStopped);
-    }
+/* As in AppKit an indicator which is stopped and not displayed then is not hidden: it has its place, but the pointer
+   goes through it. (The peer paints nothing while it is stopped.) */
+- (NSView *)hitTest:(NSPoint)point {
+    return _animating || _displayedWhenStopped ? [super hitTest:point] : nil;
 }
 
 - (void)startAnimation:(id)sender {
     (void)sender;
     _animating = YES;
-    if (_peer) {
-        _crb_spinner_set_visible(_peer, YES);
-        _crb_spinner_set_running(_peer, YES);
-    }
+    if (_peer) _crb_spinner_set_running(_peer, YES);
 }
 
 - (void)stopAnimation:(id)sender {
     (void)sender;
     _animating = NO;
-    if (_peer) {
-        _crb_spinner_set_running(_peer, NO);
-        if (!_displayedWhenStopped) {
-            _crb_spinner_set_visible(_peer, NO);
-        }
-    }
+    if (_peer) _crb_spinner_set_running(_peer, NO);
 }
 
 @end

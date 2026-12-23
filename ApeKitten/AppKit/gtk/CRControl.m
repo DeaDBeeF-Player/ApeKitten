@@ -433,20 +433,31 @@ double _crb_slider_value(CRViewPeer peer) {
 
 /* --- Spinner --- */
 
+/* GTK 4 turns the whole spinner with a CSS transform, and with it every point which is converted from or to it: the peer
+   is a box around the spinner, which stands still */
 CRViewPeer _crb_spinner_create(void) {
-    GtkWidget *spinner = gtk_spinner_new();
-    gtk_widget_set_size_request(spinner, 32, 32);
-    gtk_widget_set_visible(spinner, FALSE);
-    return spinner;
-}
-
-void _crb_spinner_set_visible(CRViewPeer peer, BOOL visible) {
-    gtk_widget_set_visible(peer, visible ? TRUE : FALSE);
+    GtkWidget *peer = gtk_spinner_new();
+#if CR_GTK == 4
+    GtkWidget *spinner = peer;
+    gtk_widget_set_hexpand(spinner, TRUE);
+    gtk_widget_set_vexpand(spinner, TRUE);
+    peer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_box_append(GTK_BOX(peer), spinner);
+    /* (what is in the box expands, not the box in what it is in) */
+    gtk_widget_set_hexpand(peer, FALSE);
+    gtk_widget_set_vexpand(peer, FALSE);
+#endif
+    gtk_widget_set_size_request(peer, 32, 32);
+    return peer;
 }
 
 void _crb_spinner_set_running(CRViewPeer peer, BOOL running) {
-    if (running) gtk_spinner_start(GTK_SPINNER(peer));
-    else gtk_spinner_stop(GTK_SPINNER(peer));
+    GtkWidget *spinner = peer;
+#if CR_GTK == 4
+    spinner = gtk_widget_get_first_child(spinner);
+#endif
+    if (running) gtk_spinner_start(GTK_SPINNER(spinner));
+    else gtk_spinner_stop(GTK_SPINNER(spinner));
 }
 
 /* --- Box --- */

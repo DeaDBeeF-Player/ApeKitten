@@ -170,8 +170,8 @@ extern void _crb_combo_box_set_visible_items(CRViewPeer peer, NSInteger count);
 
 /* --- Spinner --- */
 
-extern CRViewPeer _crb_spinner_create(void); /* hidden */
-extern void _crb_spinner_set_visible(CRViewPeer peer, BOOL visible);
+/* Paints nothing until it runs, and nothing after it stopped */
+extern CRViewPeer _crb_spinner_create(void);
 extern void _crb_spinner_set_running(CRViewPeer peer, BOOL running);
 
 /* --- Box --- */
