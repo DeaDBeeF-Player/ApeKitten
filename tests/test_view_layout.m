@@ -1962,6 +1962,33 @@ static void test_split_panes_come_back_after_a_small_window(void) {
     ASSERT_DOUBLE_EQ(placed, 150, 1.0);
 }
 
+/* A pane which is smaller than what its content needs, here because the need came later, gets what it needs */
+static void test_a_split_pane_grows_to_what_it_needs(void) {
+    NSSplitView *split = [[NSSplitView alloc] initWithFrame:NSMakeRect(0, 0, 601, 200)];
+    split.vertical = YES;
+    split.dividerStyle = NSSplitViewDividerStyleThin;
+    split.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    NSView *side = plain(100, 100), *body = plain(100, 100);
+    [split addArrangedSubview:side];
+    [split addArrangedSubview:body];
+    [split setHoldingPriority:NSLayoutPriorityDefaultLow + 1 forSubviewAtIndex:0];
+    NSWindow *window = resizable_window(601, 200);
+    [window.contentView addSubview:split];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    [split setPosition:60 ofDividerAtIndex:0];
+    pump();
+    CGFloat before = side.frame.size.width;
+    [side.widthAnchor constraintGreaterThanOrEqualToConstant:185].active = YES;
+    [split adjustSubviews];
+    pump();
+    CGFloat sideWidth = side.frame.size.width, bodyWidth = body.frame.size.width;
+    [window close];
+    ASSERT_DOUBLE_EQ(before, 60, 1.0);
+    ASSERT_DOUBLE_EQ(sideWidth, 185, 1.0);
+    ASSERT_DOUBLE_EQ(bodyWidth, 601 - 1 - 185, 1.0);
+}
+
 /* The size a built-in control asks for, as AppKit reports it: its natural size, or NSViewNoIntrinsicMetric along the
    axis where it takes what it gets (macOS 27: OK button 42.5 x 24, slider -1 x 16, vertical slider 16 x -1, field
    -1 x 24, bar -1 x 20, spinner 32 x 32, separator -1 x 1, empty image view 0 x 0, tab/scroll/split view -1 x -1;
@@ -2482,6 +2509,7 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_a_window_grows_for_constraints_above_500);
     RUN_TEST(test_a_window_is_no_smaller_than_its_split_panes_need);
     RUN_TEST(test_split_panes_come_back_after_a_small_window);
+    RUN_TEST(test_a_split_pane_grows_to_what_it_needs);
     RUN_TEST(test_controls_have_an_intrinsic_size);
     RUN_TEST(test_subclass_intrinsic_size_places_the_view);
     RUN_TEST(test_fitting_size_of_nested_containers);

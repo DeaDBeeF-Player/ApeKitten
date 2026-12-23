@@ -393,6 +393,21 @@
     }
 }
 
+/* A pane is no smaller than its content needs, whatever its size was before (a saved one, or content which came later),
+   as long as there is room for what all panes need */
+- (void)_raiseToMinimumsWithin:(CGFloat)available {
+    CGFloat needed = 0.0;
+    for (_CRSplitPane *p in _panes) {
+        if (!p->collapsed) needed += [self _effectiveMinOfPane:p];
+    }
+    if (needed > available) return;
+    for (_CRSplitPane *p in _panes) {
+        if (p->collapsed) continue;
+        CGFloat least = [self _effectiveMinOfPane:p];
+        if (p->size < least) p->size = least;
+    }
+}
+
 - (void)_notifyDidResizeWithDividerIndex:(NSInteger)index {
     id del = _delegate;
     if (![del respondsToSelector:@selector(splitViewDidResizeSubviews:)]) return;
@@ -439,6 +454,7 @@
     }
 
     [self _startFromChosenSizes];
+    [self _raiseToMinimumsWithin:available];
     CGFloat sum = 0.0;
     for (_CRSplitPane *p in _panes) {
         if (!p->collapsed) sum += p->size;
