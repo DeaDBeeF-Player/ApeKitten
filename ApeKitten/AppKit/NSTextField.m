@@ -829,31 +829,37 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     [[NSNotificationCenter defaultCenter] postNotificationName:name object:self];
 }
 
+/* Measured on macOS: before the text changes the delegate is asked control:textShouldBeginEditing: (with the field editor
+   holding the text as it was); NO keeps the text as it was, and the next change asks again. Then come
+   NSControlTextDidBeginEditing and the first NSControlTextDidChange. */
+- (BOOL)_mayBeginEditing {
+    id delegate = self.delegate;
+    if (![delegate respondsToSelector:@selector(control:textShouldBeginEditing:)]) return YES;
+    NSTextView *editor = [self _fieldEditorForDelegate];
+    editor.string = _lastText ?: _focusText ?: @"";
+    return [delegate control:self textShouldBeginEditing:editor];
+}
+
+- (void)_beginTextEditing {
+    _textEditingBegun = YES;
+    [self _postTextNotification:NSControlTextDidBeginEditingNotification
+               delegateSelector:@selector(controlTextDidBeginEditing:)];
+}
+
 /* The first edit begins editing (NSControlTextDidBeginEditing), each edit changes the text */
 - (BOOL)_textChangedByUser {
     if (_settingText || _isLabel) return YES;
     _endChecked = NO; /* the text is another: the delegate has to agree to the end of the edit again */
     if (!_textEditingBegun) {
-        /* Measured on macOS: before the text changes the delegate is asked control:textShouldBeginEditing: (with the
-           field editor holding the text as it was); NO keeps the text as it was, and the next change asks again. Then
-           come NSControlTextDidBeginEditing and the first NSControlTextDidChange. */
-        id delegate = self.delegate;
-        if ([delegate respondsToSelector:@selector(control:textShouldBeginEditing:)]) {
-            NSString *now = [self stringValue];
+        if (![self _mayBeginEditing]) {
             NSString *before = _lastText ?: _focusText ?: @"";
-            NSTextView *editor = [self _fieldEditorForDelegate];
-            editor.string = before;
-            if (![delegate control:self textShouldBeginEditing:editor]) {
-                BOOL wasSetting = _settingText;
-                _settingText = YES;
-                if (![now isEqualToString:before]) _crb_field_set_text(_peer, NO, before);
-                _settingText = wasSetting;
-                return NO;
-            }
+            BOOL wasSetting = _settingText;
+            _settingText = YES;
+            if (![[self stringValue] isEqualToString:before]) _crb_field_set_text(_peer, NO, before);
+            _settingText = wasSetting;
+            return NO;
         }
-        _textEditingBegun = YES;
-        [self _postTextNotification:NSControlTextDidBeginEditingNotification
-                   delegateSelector:@selector(controlTextDidBeginEditing:)];
+        [self _beginTextEditing];
     }
     NSString *now = [self stringValue];
     if (!_applyingUndo) [self _registerTypingFrom:_lastText ?: _focusText ?: @"" to:now];
@@ -885,6 +891,12 @@ static void _cr_text_difference(NSString *a, NSString *b, NSUInteger *prefix, NS
 - (void)_forgetTyping {
     if (_typingTarget) [_typingUndoManager removeAllActionsWithTarget:_typingTarget];
     _typingUndoManager = nil;
+    _typingEnd = NSNotFound;
+    _typingPass = NO;
+}
+
+/* The next change of the text starts a step of its own */
+- (void)_endTypingStep {
     _typingEnd = NSNotFound;
     _typingPass = NO;
 }
@@ -946,13 +958,12 @@ static void _cr_text_difference(NSString *a, NSString *b, NSUInteger *prefix, NS
 
 /* Escape in a field which is not a cell, after the window offered cancelOperation: to the delegate. Measured on macOS:
    the field editor sends cancelOperation: and then cancel: to the delegate (-control:textView:doCommandBySelector:), the
-   text stays, nothing ends and no action goes out; what the delegate does not handle goes on up the responder chain. A
-   search field puts its old text back. YES: used up. */
+   text stays, nothing ends and no action goes out; what the delegate does not handle goes on up the responder chain. YES:
+   used up. (A search field with a text has cleared it before this: -_cancelSearchEditing.) */
 - (BOOL)_cancelUserEditing {
     if (_isLabel || !_editable) return NO;
     /* (cancelOperation: was offered to the delegate by the window before the key came here) */
-    if ([self _delegateDoesCommand:NSSelectorFromString(@"cancel:")]) return YES;
-    return [self _cancelSearchEditing];
+    return [self _delegateDoesCommand:NSSelectorFromString(@"cancel:")];
 }
 
 - (BOOL)_cancelSearchEditing {
@@ -1170,11 +1181,25 @@ static void _cr_text_difference(NSString *a, NSString *b, NSUInteger *prefix, NS
     [self _sendSearchAction];
 }
 
-/* Escape puts the text of the beginning of the edit back (nothing ends) */
+/* Escape clears the text (measured on macOS): the edit begins if it did not yet, the action goes out, the change is told
+   and the action goes out again; the edit goes on. When the delegate refuses the beginning the text is cleared too, with
+   one action and no change told. */
 - (BOOL)_cancelSearchEditing {
-    if (!_textEditingBegun) return NO;
-    if (_focusText) [self setStringValue:_focusText];
-    _textEditingBegun = NO;
+    if (!self.editable || !_peer || ![self stringValue].length) return NO;
+    if (!_textEditingBegun && [self _mayBeginEditing]) [self _beginTextEditing];
+    _searchPending = NO; /* (the toolkit's delayed search comes at once for an empty text) */
+    _settingText = YES;
+    _crb_field_set_text(_peer, NO, @"");
+    _settingText = NO;
+    [self _sendSearchAction];
+    if (_textEditingBegun) {
+        [self _endTypingStep]; /* (the undo of the clearing is a step of its own) */
+        [self _textChangedByUser];
+        [self _endTypingStep];
+        [self _sendSearchAction];
+    } else {
+        _lastText = @"";
+    }
     return YES;
 }
 

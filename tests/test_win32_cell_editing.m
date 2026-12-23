@@ -30,6 +30,7 @@ static void pump(void) {
     BOOL logShouldBegin;    /* control:textShouldBeginEditing: of a plain field goes to the log ("shouldBegin <editor text>") */
     BOOL beginVeto;         /* ... and says no */
     BOOL endVeto;           /* control:textShouldEndEditing: of a plain field says no */
+    BOOL logChanges;        /* controlTextDidChange: goes to the log ("change '<text>'") */
     NSString *handles;      /* the command the delegate handles (and tells so), nil: none */
     BOOL abortsOnCancel;    /* what a delegate which handles cancelOperation: for a table does: gives up the edit */
     BOOL noCommandMethod;   /* the delegate has no control:textView:doCommandBySelector: at all */
@@ -120,6 +121,10 @@ static void pump(void) {
 - (BOOL)control:(NSControl *)control textShouldEndEditing:(NSText *)editor {
     if (control.identifier) [log addObject:@"should"];
     return !(control.identifier && endVeto);
+}
+
+- (void)controlTextDidChange:(NSNotification *)note {
+    if (logChanges) [log addObject:[NSString stringWithFormat:@"change '%@'", [note.object stringValue]]];
 }
 
 - (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)command {
@@ -1155,6 +1160,38 @@ static void test_field_removed_while_edited_ends_the_edit(void) {
     [f.window close];
 }
 
+/* Measured on macOS: Escape in a search field with a text clears it: cancelOperation: for the delegate, the edit begins,
+   the action, the change, the action again. An empty field does not use the key. */
+static void test_search_field_escape_clears_the_text(void) {
+    FieldFixture f = make_fields();
+    f.owner->logCommands = f.owner->logChanges = YES;
+    f.search.stringValue = @"old";
+    field_focus(f, f.search);
+    key(native_of(f.search), VK_ESCAPE);
+    for (int i = 0; i < 6; i++) pump(); /* (the delayed search sends nothing more) */
+    ASSERT_FIELD_LOG(f, "cmd cancelOperation:, begin, action S, change '', action S");
+    ASSERT_STR_EQ([f.search.stringValue UTF8String], "");
+    ASSERT_TRUE(f.window.firstResponder == f.search);
+    /* empty: the key goes on */
+    [f.owner->log removeAllObjects];
+    key(native_of(f.search), VK_ESCAPE);
+    ASSERT_FIELD_LOG(f, "cmd cancelOperation:, cmd cancel:");
+    /* typed in the same edit; undone */
+    [f.owner->log removeAllObjects];
+    field_type(f.search, L"x");
+    key(native_of(f.search), VK_ESCAPE);
+    ASSERT_FIELD_LOG(f, "change 'x', cmd cancelOperation:, action S, change '', action S");
+    [f.window.undoManager undo];
+    ASSERT_STR_EQ([f.search.stringValue UTF8String], "x");
+    /* the delegate takes the key */
+    f.owner->handles = @"cancelOperation:";
+    [f.owner->log removeAllObjects];
+    key(native_of(f.search), VK_ESCAPE);
+    ASSERT_FIELD_LOG(f, "cmd cancelOperation:");
+    ASSERT_STR_EQ([f.search.stringValue UTF8String], "x");
+    [f.window close];
+}
+
 void run_win32_cell_editing_tests(void) {
     [NSApplication sharedApplication];
     RUN_TEST(test_cell_edit_start_and_return);
@@ -1193,6 +1230,7 @@ void run_win32_cell_editing_tests(void) {
     RUN_TEST(test_field_not_editable_has_no_edit);
     RUN_TEST(test_search_field_end_of_edit_and_return);
     RUN_TEST(test_field_removed_while_edited_ends_the_edit);
+    RUN_TEST(test_search_field_escape_clears_the_text);
 }
 
 #endif /* _WIN32 */

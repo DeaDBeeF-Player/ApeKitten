@@ -221,6 +221,7 @@ NSButton *_CRFindKeyButton(NSView *root, NSString *key) {
 
 @interface NSTextField (CREscape)
 - (BOOL)_cancelUserEditing;
+- (BOOL)_cancelSearchEditing;
 - (BOOL)_delegateDoesCommand:(SEL)command;
 - (NSTableView *)_cellTable;
 @end
@@ -363,6 +364,11 @@ static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, CRViewPeer 
     if ([focusView isKindOfClass:[NSTextField class]] && [(NSTextField *)focusView isEditable] &&
         [(NSTextField *)focusView _delegateDoesCommand:key == CRKeyEscape ? @selector(cancelOperation:)
                                                                           : @selector(insertNewline:)]) {
+        return YES;
+    }
+    /* a search field with a text clears it, before the Cancel button has the key (measured on macOS) */
+    if (key == CRKeyEscape && [focusView isKindOfClass:[NSSearchField class]] &&
+        [(NSTextField *)focusView _cancelSearchEditing]) {
         return YES;
     }
     if (button && button.enabled) {

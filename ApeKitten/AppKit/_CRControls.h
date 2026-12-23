@@ -73,8 +73,8 @@
     BOOL _typingPass;                        /* a change of this pass of the run loop is registered already */
     BOOL _applyingUndo;                      /* the text is changed by an undo or redo */
 }
-/* Escape in a field which is not a cell: the delegate's cancelOperation:/cancel: commands (a search field also puts its old
-   text back). NO when nothing used the key up, then Escape goes on up the responder chain. */
+/* Escape in a field which is not a cell and has no use for the key itself: the delegate's cancel: command. NO when nothing
+   used the key up, then Escape goes on up the responder chain. */
 - (BOOL)_cancelUserEditing;
 - (void)_sendFieldAction;
 - (void)_peerFocused;
@@ -85,6 +85,9 @@
 /* The delegate is asked whether the edit may end (isValidObject, textShouldEndEditing: only when the user changed the
    text); NO keeps the edit going. Asked once per edit. */
 - (BOOL)_mayEndEditing;
+/* Whether the delegate lets the first change of an edit happen (textShouldBeginEditing:), and what tells that it did */
+- (BOOL)_mayBeginEditing;
+- (void)_beginTextEditing;
 /* What moves the user on when the edit ends next (NSTextMovement), as the key of a cell says */
 - (void)_setPendingMovement:(NSInteger)movement;
 /* The field is told that the first responder changes away from it (NSWindow) */
@@ -103,7 +106,8 @@
 - (BOOL)_plainFieldTab:(NSInteger)kind;
 /* The action a field which is not a cell sends when an edit ends other than by Return (see NSTextField.m) */
 - (void)_actionAfterEndOfEdit;
-/* A search field's Escape: the old text back (YES when there was a change to undo) */
+/* A search field's own use of Escape: a text is cleared (YES), an empty field does not use the key. Comes after the
+   delegate's cancelOperation: and before the window's Cancel button. */
 - (BOOL)_cancelSearchEditing;
 /* A command of the field editor (insertNewline:, cancelOperation:, insertTab:, insertBacktab:) is offered to the
    delegate, -control:textView:doCommandBySelector: (with an editor object holding the text): YES when it handled it */
@@ -113,6 +117,8 @@
 /* The text of a field with a formatter which is a cell: what it shows (the formatter's string for the value) and what
    it starts an edit with (its editing string) */
 - (void)_setCellObjectValue:(id)value;
+/* The next change of the text is an undo step of its own, not a part of the typing before it */
+- (void)_endTypingStep;
 /* Editing ends without telling anyone, the text stays */
 - (void)_forgetEditing;
 /* The text is put back as it was when the field got the focus, and editing ends without telling anyone */

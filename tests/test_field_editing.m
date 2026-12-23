@@ -17,7 +17,8 @@
  *  - making another application active, ordering the window out and closing it do not end the edit;
  *  - a field which is not editable has no edit to end;
  *  - a search field also sends the search which was not sent when the edit ends (a changed text), and Return sends the
- *    action once, twice when the text was changed.
+ *    action once, twice when the text was changed; Escape clears a text (the action goes out twice), and is not used by an
+ *    empty search field;
  *  - taking the field (or the view around it) out of the window ends the edit with movement 0.
  * Suite "fieldediting" (--suite=fieldediting). The same on Windows: test_win32_cell_editing.m.
  */
@@ -36,6 +37,8 @@ static void pump(int iterations) {
 @interface FEOwner : NSObject <NSTextFieldDelegate>
 @property (nonatomic, strong) NSMutableArray<NSString *> *log;
 @property (nonatomic) BOOL logsCommands;
+@property (nonatomic) BOOL handlesCommands;   /* the delegate answers YES to every command */
+@property (nonatomic) BOOL logsChanges;       /* controlTextDidChange: is logged ("change '<text>'") */
 @property (nonatomic) BOOL vetoes;
 @property (nonatomic) BOOL logsShouldBegin;   /* control:textShouldBeginEditing: is logged ("shouldBegin <text of the editor>") */
 @property (nonatomic) BOOL beginVetoes;       /* ... and says no */
@@ -61,7 +64,10 @@ static void pump(int iterations) {
 }
 - (BOOL)control:(NSControl *)c textView:(NSTextView *)tv doCommandBySelector:(SEL)command {
     if (self.logsCommands) [self.log addObject:[NSString stringWithFormat:@"cmd %@", NSStringFromSelector(command)]];
-    return NO;
+    return self.handlesCommands;
+}
+- (void)controlTextDidChange:(NSNotification *)n {
+    if (self.logsChanges) [self.log addObject:[NSString stringWithFormat:@"change '%@'", [n.object stringValue]]];
 }
 @end
 
@@ -437,6 +443,92 @@ static void test_removing_a_field_whose_delegate_keeps_the_edit_tells_no_end(voi
     [f.window orderOut:nil];
 }
 
+/* Measured on macOS: Escape in a search field with a text clears it. The delegate has cancelOperation: first; then the edit
+   begins if it did not yet, the action goes out, the change is told, and the action goes out again. */
+static void test_escape_clears_a_search_field_and_sends_the_action_twice(void) {
+    FEFixture f = fixture();
+    f.owner.logsCommands = YES;
+    f.owner.logsChanges = YES;
+    f.search.stringValue = @"old";
+    focus(f, f.search);
+    press_key(f, GDK_KEY_Escape, 9);
+    ASSERT_FE_LOG(f, "cmd cancelOperation:, begin, action S, change '', action S");
+    ASSERT_STR_EQ([f.search.stringValue UTF8String], "");
+    ASSERT_TRUE(f.window.firstResponder == f.search);
+    pump(300); /* (the delayed search of the toolkit sends nothing more) */
+    ASSERT_FE_LOG(f, "cmd cancelOperation:, begin, action S, change '', action S");
+
+    /* a text which was typed, in the same edit */
+    [f.owner.log removeAllObjects];
+    type((NSTextField *)f.search, "x");
+    press_key(f, GDK_KEY_Escape, 9);
+    ASSERT_FE_LOG(f, "change 'x', cmd cancelOperation:, action S, change '', action S");
+    ASSERT_STR_EQ([f.search.stringValue UTF8String], "");
+
+    /* the end comes with the focus, with no search left to send */
+    [f.owner.log removeAllObjects];
+    [f.window makeFirstResponder:f.a];
+    pump(300);
+    ASSERT_FE_LOG(f, "should, end S 0");
+    [f.window orderOut:nil];
+}
+
+static void test_escape_in_a_search_field_can_be_undone(void) {
+    FEFixture f = fixture();
+    focus(f, f.search);
+    type((NSTextField *)f.search, "x");
+    press_key(f, GDK_KEY_Escape, 9);
+    ASSERT_STR_EQ([f.search.stringValue UTF8String], "");
+    ASSERT_TRUE(f.window.undoManager.canUndo);
+    [f.window.undoManager undo];
+    ASSERT_STR_EQ([f.search.stringValue UTF8String], "x");
+    [f.window orderOut:nil];
+}
+
+/* An empty search field does not use Escape: it goes on to the Cancel button; with a text the field has it first */
+static void test_escape_in_an_empty_search_field_goes_on(void) {
+    FEFixture f = fixture();
+    f.owner.logsCommands = YES;
+    focus(f, f.search);
+    press_key(f, GDK_KEY_Escape, 9);
+    ASSERT_FE_LOG(f, "cmd cancelOperation:, cmd cancel:");
+    f.owner.logsCommands = NO;
+    NSButton *cancel = [NSButton buttonWithTitle:@"Cancel" target:f.owner action:@selector(act:)];
+    cancel.identifier = @"Cancel";
+    cancel.keyEquivalent = @"\033";
+    cancel.frame = NSMakeRect(10, 20, 100, 30);
+    [f.window.contentView addSubview:cancel];
+    f.search.stringValue = @"old";
+    [f.owner.log removeAllObjects];
+    press_key(f, GDK_KEY_Escape, 9);
+    ASSERT_FE_LOG(f, "begin, action S, action S");
+    [f.owner.log removeAllObjects];
+    press_key(f, GDK_KEY_Escape, 9);
+    pump(400); /* (GTK 4 activates a button after a timeout) */
+    ASSERT_FE_LOG(f, "action Cancel");
+    [f.window orderOut:nil];
+}
+
+static void test_escape_in_a_search_field_and_the_answers_of_the_delegate(void) {
+    FEFixture f = fixture();
+    f.owner.logsCommands = YES;
+    f.owner.logsChanges = YES;
+    f.search.stringValue = @"old";
+    focus(f, f.search);
+    f.owner.handlesCommands = YES;
+    press_key(f, GDK_KEY_Escape, 9);
+    ASSERT_FE_LOG(f, "cmd cancelOperation:"); /* it is the delegate's: the text stays */
+    ASSERT_STR_EQ([f.search.stringValue UTF8String], "old");
+    f.owner.handlesCommands = NO;
+    /* a refused beginning of the edit does not keep the text: one action, no change told (as on macOS) */
+    f.owner.logsShouldBegin = f.owner.beginVetoes = YES;
+    [f.owner.log removeAllObjects];
+    press_key(f, GDK_KEY_Escape, 9);
+    ASSERT_FE_LOG(f, "cmd cancelOperation:, shouldBegin old, action S");
+    ASSERT_STR_EQ([f.search.stringValue UTF8String], "");
+    [f.window orderOut:nil];
+}
+
 void run_field_editing_tests(void) {
     RUN_TEST(test_a_focused_field_which_is_left_unchanged_ends_its_edit);
     RUN_TEST(test_a_changed_field_asks_the_delegate_and_ends_with_movement_0);
@@ -452,4 +544,8 @@ void run_field_editing_tests(void) {
     RUN_TEST(test_return_in_a_search_field_sends_one_action_or_two);
     RUN_TEST(test_removing_a_field_which_is_edited_ends_its_edit);
     RUN_TEST(test_removing_a_field_whose_delegate_keeps_the_edit_tells_no_end);
+    RUN_TEST(test_escape_clears_a_search_field_and_sends_the_action_twice);
+    RUN_TEST(test_escape_in_a_search_field_can_be_undone);
+    RUN_TEST(test_escape_in_an_empty_search_field_goes_on);
+    RUN_TEST(test_escape_in_a_search_field_and_the_answers_of_the_delegate);
 }
