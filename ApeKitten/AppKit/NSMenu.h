@@ -62,7 +62,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)removeItem:(NSMenuItem *)item NS_SWIFT_NAME(removeItem(_:));
 - (void)removeItemAtIndex:(NSInteger)index;
 - (void)removeAllItems;
-- (NSInteger)numberOfItems;
+@property (readonly) NSInteger numberOfItems;
 - (nullable NSMenuItem *)itemAtIndex:(NSInteger)index;
 - (nullable NSMenuItem *)itemWithTag:(NSInteger)tag;
 - (nullable NSMenuItem *)itemWithTitle:(NSString *)title;

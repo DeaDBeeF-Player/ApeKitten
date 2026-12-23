@@ -65,10 +65,10 @@ typedef NS_OPTIONS(NSUInteger, NSDragOperation) {
 };
 
 @protocol NSDraggingInfo <NSObject>
-- (NSPasteboard *)draggingPasteboard;
-- (NSPoint)draggingLocation;
-- (NSDragOperation)draggingSourceOperationMask;
-- (nullable id)draggingSource;
+@property (readonly, strong) NSPasteboard *draggingPasteboard;
+@property (readonly) NSPoint draggingLocation;
+@property (readonly) NSDragOperation draggingSourceOperationMask;
+@property (nullable, readonly, weak) id draggingSource;
 @end
 
 typedef NSString *NSDraggingImageComponentKey NS_TYPED_ENUM;
@@ -151,7 +151,7 @@ sourceOperationMaskForDraggingContext:(NSDraggingContext)context;
 @property (nullable, readonly, copy) NSArray *pasteboardItems;
 @property (readonly) NSInteger changeCount;
 
-+(NSPasteboard *)generalPasteboard;
+@property (class, readonly, strong) NSPasteboard *generalPasteboard;
 + (NSPasteboard *)pasteboardWithName:(NSPasteboardName)name;
 
 - (NSInteger)clearContents;

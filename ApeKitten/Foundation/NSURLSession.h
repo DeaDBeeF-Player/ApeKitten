@@ -50,7 +50,7 @@ NS_SWIFT_NAME(URLSessionDataTask)
 NS_SWIFT_NAME(URLSession)
 @interface NSURLSession : NSObject
 
-+ (NSURLSession *)sharedSession;
+@property (class, readonly, strong) NSURLSession *sharedSession;
 
 - (NSURLSessionDataTask *)dataTaskWithURL:(NSURL *)url
                         completionHandler:(void (^)(NSData *data, NSURLResponse *response, NSError *error))completionHandler;

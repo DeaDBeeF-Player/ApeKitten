@@ -23,7 +23,7 @@ NS_ASSUME_NONNULL_BEGIN
    (NSFileWriteFileExistsError) unless createIntermediates is YES, and for a file there always. */
 NS_SWIFT_NAME(FileManager)
 @interface NSFileManager : NSObject
-+ (NSFileManager *)defaultManager;
+@property (class, readonly, strong) NSFileManager *defaultManager;
 - (BOOL)fileExistsAtPath:(NSString *)path;
 - (BOOL)fileExistsAtPath:(NSString *)path isDirectory:(nullable BOOL *)isDirectory;
 - (nullable NSArray<NSString *> *)contentsOfDirectoryAtPath:(NSString *)path error:(NSError **)error;
@@ -46,7 +46,7 @@ NS_SWIFT_NAME(FileManager)
 
 NS_SWIFT_NAME(Bundle)
 @interface NSBundle : NSObject
-+ (NSBundle *)mainBundle;
+@property (class, readonly, strong) NSBundle *mainBundle;
 @property (readonly, copy) NSString *bundlePath;
 @property (nullable, readonly, copy) NSString *resourcePath;
 @property (nullable, readonly, copy) NSURL *resourceURL;
@@ -64,7 +64,7 @@ NS_SWIFT_NAME(Bundle)
 
 NS_SWIFT_NAME(UserDefaults)
 @interface NSUserDefaults : NSObject
-+ (NSUserDefaults *)standardUserDefaults;
+@property (class, readonly, strong) NSUserDefaults *standardUserDefaults;
 - (nullable instancetype)initWithSuiteName:(nullable NSString *)suitename NS_DESIGNATED_INITIALIZER;
 - (void)registerDefaults:(NSDictionary *)registrationDictionary NS_SWIFT_NAME(register(defaults:));
 - (nullable id)objectForKey:(NSString *)defaultName;
@@ -199,7 +199,7 @@ typedef NS_OPTIONS(NSUInteger, NSAttributedStringEnumerationOptions) {
 @property (nonatomic, assign) CGFloat lineHeightMultiple;
 @property (nonatomic, assign) CGFloat minimumLineHeight;
 @property (nonatomic, assign) CGFloat maximumLineHeight;
-+ (NSParagraphStyle *)defaultParagraphStyle;
+@property (class, readonly, copy) NSParagraphStyle *defaultParagraphStyle;
 @end
 
 @interface NSMutableParagraphStyle : NSParagraphStyle

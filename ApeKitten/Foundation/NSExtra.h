@@ -274,8 +274,8 @@ NS_SWIFT_NAME(Scanner)
 
 NS_SWIFT_NAME(RunLoop)
 @interface NSRunLoop : NSObject
-+ (NSRunLoop *)mainRunLoop;
-+ (null_unspecified NSRunLoop *)currentRunLoop;
+@property (class, readonly, strong) NSRunLoop *mainRunLoop;
+@property (class, null_unspecified, readonly, strong) NSRunLoop *currentRunLoop;
 - (void)addTimer:(NSTimer *)timer forMode:(NSRunLoopMode)mode;
 @end
 

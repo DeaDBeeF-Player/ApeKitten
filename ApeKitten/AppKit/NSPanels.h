@@ -108,12 +108,12 @@ extern NSString *const NSPopoverDidCloseNotification;
 @property (nonatomic, assign) BOOL showsAlpha; /* YES at first */
 @property (nonatomic, assign, getter=isContinuous) BOOL continuous; /* YES at first */
 @property (class, readonly) BOOL sharedColorPanelExists;
-+ (NSColorPanel *)sharedColorPanel;
+@property (class, readonly, strong) NSColorPanel *sharedColorPanel;
 - (void)orderFront:(nullable id)sender;
 @end
 
 @interface NSWorkspace : NSObject
-+ (NSWorkspace *)sharedWorkspace;
+@property (class, readonly, strong) NSWorkspace *sharedWorkspace;
 - (BOOL)openURL:(NSURL *)url;
 - (NSImage *)iconForFileType:(NSString *)fileType;
 - (void)activateFileViewerSelectingURLs:(NSArray<NSURL *> *)fileURLs;

@@ -60,9 +60,9 @@ enum {
 + (NSFont *)titleBarFontOfSize:(CGFloat)fontSize;
 + (nullable NSFont *)fontWithName:(NSString *)fontName size:(CGFloat)fontSize;
 + (NSFont *)preferredFontForTextStyle:(NSString *)style options:(NSDictionary *)options;
-+ (CGFloat)systemFontSize;
-+ (CGFloat)smallSystemFontSize;
-+ (CGFloat)labelFontSize NS_SWIFT_NAME(labelFontSize());
+@property (class, readonly) CGFloat systemFontSize;
+@property (class, readonly) CGFloat smallSystemFontSize;
+@property (class, readonly) CGFloat labelFontSize NS_SWIFT_NAME(labelFontSize);
 + (CGFloat)systemFontSizeForControlSize:(NSUInteger)controlSize;
 
 @end
@@ -76,14 +76,14 @@ typedef NS_OPTIONS(NSUInteger, NSFontTraitMask) {
 
 @interface NSFontManager : NSObject
 
-+ (NSFontManager *)sharedFontManager;
+@property (class, readonly, strong) NSFontManager *sharedFontManager;
 - (NSFont *)convertFont:(NSFont *)fontObj toHaveTrait:(NSFontTraitMask)trait;
 - (NSFont *)convertFont:(NSFont *)fontObj toNotHaveTrait:(NSFontTraitMask)trait;
 /* NSBoldFontMask or NSUnboldFontMask, and NSItalicFontMask or NSUnitalicFontMask */
 - (NSFontTraitMask)traitsOfFont:(NSFont *)fontObj;
 /* 5 regular, 6 medium, 8 semibold, 9 bold (the scale of AppKit: 0 to 15) */
 - (NSInteger)weightOfFont:(NSFont *)fontObj;
-- (NSArray<NSString *> *)availableFontFamilies;
+@property (readonly, copy) NSArray<NSString *> *availableFontFamilies;
 
 @end
 

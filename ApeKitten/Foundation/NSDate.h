@@ -28,9 +28,8 @@ static const NSTimeInterval NSTimeIntervalSince1970 = 978307200.0;
 @property (readonly) NSTimeInterval timeIntervalSinceNow;
 @property (readonly) NSTimeInterval timeIntervalSince1970;
 
-/* (Apple declares these two as class properties) */
-+ (NSDate *)distantFuture; /* 4001-01-01 00:00:00 +0000 */
-+ (NSDate *)distantPast;   /* 0001-01-01 00:00:00 +0000 */
+@property (class, readonly, copy) NSDate *distantFuture; /* 4001-01-01 00:00:00 +0000 */
+@property (class, readonly, copy) NSDate *distantPast;   /* 0001-01-01 00:00:00 +0000 */
 
 + (instancetype)date;
 + (instancetype)dateWithTimeIntervalSinceNow:(NSTimeInterval)secs;

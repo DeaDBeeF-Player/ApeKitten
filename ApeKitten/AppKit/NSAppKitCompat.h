@@ -668,34 +668,34 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
 @property (readonly) NSRect frame;
 @property (readonly) NSRect visibleFrame;
 @property (readonly) CGFloat backingScaleFactor;
-+ (nullable NSScreen *)mainScreen;
-+ (NSArray<NSScreen *> *)screens;
+@property (class, nullable, readonly, strong) NSScreen *mainScreen;
+@property (class, readonly, copy) NSArray<NSScreen *> *screens;
 @end
 
 /* The standard cursors are shared objects (the same one every time). -set shows the cursor for the window the pointer is
    over; the cursor rects of the views (NSView) decide what the pointer looks like when no view has said so with -set
    while handling the motion. */
 @interface NSCursor : NSObject
-+ (NSCursor *)arrowCursor;
-+ (NSCursor *)IBeamCursor;
-+ (NSCursor *)IBeamCursorForVerticalLayout;
-+ (NSCursor *)crosshairCursor;
-+ (NSCursor *)closedHandCursor;
-+ (NSCursor *)openHandCursor;
-+ (NSCursor *)pointingHandCursor;
-+ (NSCursor *)resizeLeftCursor;
-+ (NSCursor *)resizeRightCursor;
-+ (NSCursor *)resizeLeftRightCursor;
-+ (NSCursor *)resizeUpCursor;
-+ (NSCursor *)resizeDownCursor;
-+ (NSCursor *)resizeUpDownCursor;
-+ (NSCursor *)disappearingItemCursor;
-+ (NSCursor *)operationNotAllowedCursor;
-+ (NSCursor *)dragLinkCursor;
-+ (NSCursor *)dragCopyCursor;
-+ (NSCursor *)contextualMenuCursor;
+@property (class, readonly, strong) NSCursor *arrowCursor;
+@property (class, readonly, strong) NSCursor *IBeamCursor;
+@property (class, readonly, strong) NSCursor *IBeamCursorForVerticalLayout;
+@property (class, readonly, strong) NSCursor *crosshairCursor;
+@property (class, readonly, strong) NSCursor *closedHandCursor;
+@property (class, readonly, strong) NSCursor *openHandCursor;
+@property (class, readonly, strong) NSCursor *pointingHandCursor;
+@property (class, readonly, strong) NSCursor *resizeLeftCursor;
+@property (class, readonly, strong) NSCursor *resizeRightCursor;
+@property (class, readonly, strong) NSCursor *resizeLeftRightCursor;
+@property (class, readonly, strong) NSCursor *resizeUpCursor;
+@property (class, readonly, strong) NSCursor *resizeDownCursor;
+@property (class, readonly, strong) NSCursor *resizeUpDownCursor;
+@property (class, readonly, strong) NSCursor *disappearingItemCursor;
+@property (class, readonly, strong) NSCursor *operationNotAllowedCursor;
+@property (class, readonly, strong) NSCursor *dragLinkCursor;
+@property (class, readonly, strong) NSCursor *dragCopyCursor;
+@property (class, readonly, strong) NSCursor *contextualMenuCursor;
 /* The cursor which was set last (the arrow before any was) */
-+ (NSCursor *)currentCursor;
+@property (class, readonly, strong) NSCursor *currentCursor;
 /* The pointer is not drawn while hidden (calls nest), or until it moves */
 + (void)hide;
 + (void)unhide;
@@ -708,9 +708,9 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
 @end
 
 @interface NSColorSpace : NSObject
-+ (NSColorSpace *)sRGBColorSpace;
-+ (NSColorSpace *)genericRGBColorSpace;
-+ (NSColorSpace *)deviceRGBColorSpace;
+@property (class, readonly, strong) NSColorSpace *sRGBColorSpace;
+@property (class, readonly, strong) NSColorSpace *genericRGBColorSpace;
+@property (class, readonly, strong) NSColorSpace *deviceRGBColorSpace;
 @end
 
 @class NSBezierPath;
@@ -831,7 +831,7 @@ typedef struct {
 @property (nonatomic, assign) NSTimeInterval duration;
 @property (nonatomic, assign) BOOL allowsImplicitAnimation;
 @property (nullable, nonatomic, strong) id timingFunction;
-+ (NSAnimationContext *)currentContext;
+@property (class, readonly, strong) NSAnimationContext *currentContext;
 + (void)runAnimationGroup:(void (^)(NSAnimationContext *context))changes
         completionHandler:(nullable void (^)(void))completionHandler;
 @end
@@ -839,7 +839,7 @@ typedef struct {
 @interface NSAppearance : NSObject
 @property (readonly, copy) NSString *name;
 + (nullable NSAppearance *)appearanceNamed:(NSString *)name;
-+ (NSAppearance *)currentAppearance;
+@property (null_unspecified, class, readonly, strong) NSAppearance *currentAppearance;
 /* The first of the names which is the same kind (light or dark) as the receiver, nil if there is none */
 - (nullable NSString *)bestMatchFromAppearancesWithNames:(NSArray<NSString *> *)appearances NS_SWIFT_NAME(bestMatch(from:));
 @end

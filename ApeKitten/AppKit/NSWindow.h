@@ -137,9 +137,9 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
 /* Subclasses answer NO to keep the keyboard focus where it is: the window is then shown without taking the keys (also
    by -makeKeyAndOrderFront:) and is never the key window. The default is YES for every window (AppKit says NO for a
    borderless one). */
-- (BOOL)canBecomeKeyWindow;
+@property (readonly) BOOL canBecomeKeyWindow NS_SWIFT_NAME(canBecomeKey);
 /* NO for a panel (AppKit's NSPanel does not carry the menu bar either) */
-- (BOOL)canBecomeMainWindow;
+@property (readonly) BOOL canBecomeMainWindow NS_SWIFT_NAME(canBecomeMain);
 - (void)orderOut:(nullable id)sender;
 /* Cursor rects (see NSView): the view makes its rects again the next time the pointer position needs them. A window
    with disabled cursor rects uses none. */
@@ -147,9 +147,9 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
 - (void)resetCursorRects;
 - (void)disableCursorRects;
 - (void)enableCursorRects;
-- (BOOL)areCursorRectsEnabled;
+@property (readonly) BOOL areCursorRectsEnabled;
 /* The pointer in window coordinates, wherever the pointer is (also when no event told the window) */
-- (NSPoint)mouseLocationOutsideOfEventStream;
+@property (readonly) NSPoint mouseLocationOutsideOfEventStream;
 - (NSPoint)convertPointFromScreen:(NSPoint)point;
 - (NSPoint)convertPointToScreen:(NSPoint)point;
 - (NSRect)convertRectFromScreen:(NSRect)rect NS_SWIFT_NAME(convertFromScreen(_:));

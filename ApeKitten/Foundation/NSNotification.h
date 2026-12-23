@@ -26,7 +26,7 @@ NS_ASSUME_NONNULL_BEGIN
 NS_SWIFT_NAME(NotificationCenter)
 @interface NSNotificationCenter : NSObject
 
-+ (NSNotificationCenter *)defaultCenter;
+@property (class, readonly, strong) NSNotificationCenter *defaultCenter;
 
 - (void)addObserver:(id)observer selector:(SEL)aSelector name:(nullable NSString *)aName object:(nullable id)anObject;
 - (void)removeObserver:(id)observer;

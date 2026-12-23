@@ -78,3 +78,8 @@ On a Mac, `swiftc swift/examples/sine-wave/main.swift` builds the same sample ag
 gnustep runtime, `String`/`NSString` bridging beyond `NSWindow.title`, the metadata offsets that are fixed to the
 Swift version, and no coverage by `make test-all` (it needs the Swift toolchain). The full list is in
 [swift/README.md](../swift/README.md).
+
+A `CGContext` or `CGImage` cannot be used from Swift on Linux. The importer knows `CGContextRef` and `CGImageRef` by their
+names and makes them classes with reference counting (an attribute such as `swift_wrapper` does not change that), but
+they point to a `cairo_t` and a `cairo_surface_t`: the first `objc_retain` of a context crashes. For that reason the
+CoreGraphics functions have no Swift method names. Draw with `NSBezierPath`, `NSColor`, `NSImage` and `NSString`.

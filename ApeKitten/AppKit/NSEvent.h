@@ -78,8 +78,8 @@ typedef NS_OPTIONS(NSUInteger, NSEventPhase) {
 @property (nonatomic, assign) NSEventPhase phase;
 @property (nonatomic, assign) NSEventPhase momentumPhase;
 
-+ (NSPoint)mouseLocation;
-+ (NSUInteger)pressedMouseButtons;
+@property (class, readonly) NSPoint mouseLocation;
+@property (class, readonly) NSUInteger pressedMouseButtons;
 + (nullable id)addLocalMonitorForEventsMatchingMask:(NSEventMask)mask handler:(NSEvent *(^)(NSEvent *event))block;
 + (void)removeMonitor:(id)eventMonitor;
 
