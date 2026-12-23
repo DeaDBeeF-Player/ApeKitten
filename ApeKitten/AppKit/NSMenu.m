@@ -40,7 +40,7 @@ static BOOL _cr_menu_in_tree(NSMenu *root, NSMenu *menu, int depth) {
 /* The menu bars are built from the main menu: one which changed in what they show (its items, their key equivalents,
    submenus, the titles of the bar) is built again, once, from the main loop, as AppKit shows such a change at once.
    The titles, states and enabling of the items in the menus are brought up to date when a menu opens, and a change
-   made while one opens (-menuNeedsUpdate:) is shown by that refresh where the platform can (see the backends). */
+   made while one opens (-menuNeedsUpdate:) is shown by that refresh, which changes the menus of the bar in place. */
 static BOOL g_menuBarsRebuildDue;
 
 /* The menu whose delegate is asked to update it while something is built from it (_CRMenuEnumerate): what the delegate
@@ -172,6 +172,10 @@ void _CRMenuEnumerate(NSMenu *menu, void (^block)(NSMenuItem *item, BOOL startsG
     g_menuAskedForBuild = menu;
     _cr_menu_ask_delegate(menu);
     g_menuAskedForBuild = outer;
+    _CRMenuEnumerateUpdated(menu, block);
+}
+
+void _CRMenuEnumerateUpdated(NSMenu *menu, void (^block)(NSMenuItem *item, BOOL startsGroup)) {
     BOOL any = NO, separated = NO;
     for (NSMenuItem *item in menu.itemArray) {
         if (item.isHidden || _CRMenuItemUnavailable(item)) continue;

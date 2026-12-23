@@ -513,6 +513,180 @@ static void test_menu_delegate_hears_a_bar_menu_open_and_close(void) {
     ASSERT_TRUE([delegate.log indexOfObject:@"open"] < [delegate.log indexOfObject:@"close"]);
 }
 
+#ifndef _WIN32
+/* The delegate of two menus of the bar: it fills the list anew from the names, and hides or shows the item of the
+   other menu */
+@interface MTListDelegate : NSObject <NSMenuDelegate>
+@property (nonatomic, strong) MTMenuTarget *target;
+@property (nonatomic, copy) NSArray<NSString *> *names;
+@property (nonatomic, strong) NSMenu *list;
+@property (nonatomic, strong) NSMenuItem *optional;
+@property (nonatomic) BOOL offered;
+@property (nonatomic) int asked;
+@end
+
+@implementation MTListDelegate
+- (void)menuNeedsUpdate:(NSMenu *)menu {
+    _asked++;
+    if (menu != _list) {
+        _optional.hidden = !_offered;
+        return;
+    }
+    [menu removeAllItems];
+    for (NSString *name in _names) add_item(menu, name, _target, YES);
+    [menu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem *more = add_submenu(menu, @"More", @[]);
+    for (NSString *name in _names) add_item(more.submenu, [@"More " stringByAppendingString:name], _target, YES);
+    NSMenuItem *deep = add_submenu(more.submenu, @"Deep", @[]);
+    for (NSString *name in _names) add_item(deep.submenu, [@"Deep " stringByAppendingString:name], _target, YES);
+}
+@end
+
+/* Opens the menu of an item of the bar without a press, as the keyboard does, and closes it */
+static GtkWidget *open_bar_menu(GtkWidget *bar, int index) {
+    GtkWidget *item = _cr_gtk_first_child(bar);
+    while (item && index-- > 0) item = _cr_gtk_next_sibling(item);
+    if (!item) return NULL;
+#if CR_GTK == 3
+    gtk_menu_shell_select_item(GTK_MENU_SHELL(bar), item);
+#else
+    item = popover_menu_in(item);
+    if (item) gtk_popover_popup(GTK_POPOVER(item));
+#endif
+    pump(5);
+    return item;
+}
+
+static BOOL bar_menu_is_open(GtkWidget *bar, GtkWidget *opened) {
+#if CR_GTK == 3
+    return gtk_menu_shell_get_selected_item(GTK_MENU_SHELL(bar)) == opened;
+#else
+    (void)bar;
+    return gtk_widget_get_mapped(opened);
+#endif
+}
+
+static void close_bar_menu(GtkWidget *bar, GtkWidget *opened) {
+#if CR_GTK == 3
+    (void)opened;
+    gtk_menu_shell_deselect(GTK_MENU_SHELL(bar));
+    gtk_menu_shell_cancel(GTK_MENU_SHELL(bar));
+#else
+    (void)bar;
+    gtk_popover_popdown(GTK_POPOVER(opened));
+#endif
+    pump(5);
+}
+
+/* The item with exactly this title in the menus of the bar, as the toolkit shows it, or NULL */
+static GtkWidget *bar_entry(GtkWidget *w, const char *title) {
+#if CR_GTK == 3
+    if (GTK_IS_MENU_ITEM(w)) {
+        if (g_strcmp0(gtk_menu_item_get_label(GTK_MENU_ITEM(w)), title) == 0) return w;
+        GtkWidget *sub = gtk_menu_item_get_submenu(GTK_MENU_ITEM(w));
+        GtkWidget *found = sub ? bar_entry(sub, title) : NULL;
+        if (found) return found;
+    }
+#else
+    if (g_strcmp0(G_OBJECT_TYPE_NAME(w), "GtkModelButton") == 0) {
+        char *text = NULL;
+        g_object_get(w, "text", &text, NULL);
+        BOOL same = g_strcmp0(text, title) == 0;
+        g_free(text);
+        if (same) return w;
+    }
+#endif
+    for (GtkWidget *c = _cr_gtk_first_child(w); c; c = _cr_gtk_next_sibling(c)) {
+        GtkWidget *found = bar_entry(c, title);
+        if (found) return found;
+    }
+    return NULL;
+}
+
+static void choose_bar_entry(GtkWidget *entry) {
+    if (!entry) return;
+#if CR_GTK == 3
+    gtk_menu_item_activate(GTK_MENU_ITEM(entry));
+#else
+    g_signal_emit_by_name(entry, "clicked"); /* (closes the menu too) */
+#endif
+}
+
+/* As in AppKit, a menu of the bar shows the items its delegate gave it when it opens: added, removed, hidden and shown
+   ones. The menu stays open, the bar is not built again and the delegate is not asked without end. */
+static void test_bar_menu_shows_the_items_of_its_delegate_when_it_opens(void) {
+    [NSApplication sharedApplication];
+    MTListDelegate *delegate = [[MTListDelegate alloc] init];
+    delegate.target = [[MTMenuTarget alloc] init];
+    delegate.names = @[ @"One" ];
+    NSMenu *previous = NSApp.mainMenu;
+    NSMenu *main = [[NSMenu alloc] initWithTitle:@"Main"];
+    NSMenuItem *view = add_submenu(main, @"View", @[ @"Zoom" ]);
+    delegate.list = add_submenu(view.submenu, @"List", @[]).submenu;
+    delegate.list.delegate = delegate;
+    NSMenuItem *windowItem = add_submenu(main, @"Window", @[ @"Front" ]);
+    delegate.optional = add_item(windowItem.submenu, @"Optional", delegate.target, YES);
+    add_item(windowItem.submenu, @"Last", delegate.target, YES);
+    windowItem.submenu.delegate = delegate;
+    NSApp.mainMenu = main;
+    NSWindow *window = show_window(nil);
+    pump(20);
+    GtkWidget *bar = bar_of(window);
+#if CR_GTK == 3
+    guint quiet = g_log_set_handler("Gtk", (GLogLevelFlags)(G_LOG_LEVEL_WARNING | G_LOG_LEVEL_CRITICAL), quiet_log_cb, NULL);
+#endif
+    BOOL built = bar && bar_entry(bar, "One") && !bar_entry(bar, "Two") && !bar_entry(bar, "Optional");
+    BOOL added = NO, addedStaysOpen = NO, kept = NO, removed = NO, shown = NO, hidden = NO, idle = NO, barKept = NO;
+    if (built) {
+        delegate.names = @[ @"One", @"Two" ];
+        GtkWidget *opened = open_bar_menu(bar, 0);
+        added = bar_entry(bar, "One") && bar_entry(bar, "Two") && bar_entry(bar, "More Two");
+        int asked = delegate.asked;
+        pump(20);
+        idle = delegate.asked == asked;
+        addedStaysOpen = opened && bar_menu_is_open(bar, opened);
+        choose_bar_entry(bar_entry(bar, "Two"));
+        choose_bar_entry(bar_entry(bar, "Deep Two"));
+        close_bar_menu(bar, opened);
+
+        /* filled anew with the same: the items on the screen stay */
+        GtkWidget *two = bar_entry(bar, "Two");
+        close_bar_menu(bar, open_bar_menu(bar, 0));
+        kept = two && bar_entry(bar, "Two") == two;
+        choose_bar_entry(bar_entry(bar, "One"));
+
+        delegate.names = @[ @"Two" ];
+        delegate.offered = YES;
+        opened = open_bar_menu(bar, 1);
+        shown = bar_entry(bar, "Optional") && bar_entry(bar, "Last") && bar_menu_is_open(bar, opened);
+        choose_bar_entry(bar_entry(bar, "Optional"));
+        close_bar_menu(bar, opened);
+        removed = !bar_entry(bar, "One") && !bar_entry(bar, "More One") && !bar_entry(bar, "Deep One") && bar_entry(bar, "Two");
+        delegate.offered = NO;
+        close_bar_menu(bar, open_bar_menu(bar, 1));
+        hidden = !bar_entry(bar, "Optional") && bar_entry(bar, "Last");
+        pump(20);
+        barKept = bar_of(window) == bar;
+    }
+#if CR_GTK == 3
+    g_log_remove_handler("Gtk", quiet);
+#endif
+    NSApp.mainMenu = previous;
+    [window close];
+    pump(5);
+    ASSERT_TRUE(built);
+    ASSERT_TRUE(added);
+    ASSERT_TRUE(idle);
+    ASSERT_TRUE(addedStaysOpen);
+    ASSERT_TRUE(kept);
+    ASSERT_TRUE(shown);
+    ASSERT_TRUE(removed);
+    ASSERT_TRUE(hidden);
+    ASSERT_TRUE(barKept);
+    ASSERT_TRUE(same_strings(delegate.target.chosen, (@[ @"Two", @"Deep Two", @"One", @"Optional" ])));
+}
+#endif
+
 /* --- Toolbar --- */
 
 @interface NSToolbarItem (MTTest)
@@ -771,6 +945,9 @@ void run_menus_toolbars_tests(void) {
     RUN_TEST(test_context_menu_states_are_not_those_of_the_bar);
 #endif
     RUN_TEST(test_menu_delegate_hears_a_bar_menu_open_and_close);
+#ifndef _WIN32
+    RUN_TEST(test_bar_menu_shows_the_items_of_its_delegate_when_it_opens);
+#endif
     RUN_TEST(test_toolbar_items_are_inserted_and_removed);
     RUN_TEST(test_toolbar_items_are_validated);
     RUN_TEST(test_pull_down_list_keeps_its_title);

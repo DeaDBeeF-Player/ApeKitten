@@ -19,6 +19,8 @@ NS_ASSUME_NONNULL_BEGIN
    every item which is neither hidden nor unavailable, in order. The separators are not passed on: startsGroup is YES for
    the first item after one, when items came before it. Submenus are not walked, the backend calls this for them. */
 extern void _CRMenuEnumerate(NSMenu *menu, void (^block)(NSMenuItem *item, BOOL startsGroup));
+/* The same without asking the delegate, for a backend which brings a menu up to date (_CRMenuRefreshBegin has asked) */
+extern void _CRMenuEnumerateUpdated(NSMenu *menu, void (^block)(NSMenuItem *item, BOOL startsGroup));
 /* The label of an item of menu which opens a submenu */
 extern NSString *_CRMenuSubmenuTitle(NSMenu *menu, NSMenuItem *item);
 

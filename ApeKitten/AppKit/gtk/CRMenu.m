@@ -28,10 +28,21 @@ static const char *_cr_menu_action_prefix(GSimpleActionGroup *group) {
     return _cr_menu_context_view(group) ? CR_CONTEXT_ACTIONS : CR_BAR_ACTIONS;
 }
 
+static void _cr_cf_release_cb(gpointer data) {
+    (void)CFBridgingRelease(data);
+}
+
+/* The item an action stands for, kept by the action */
+static void _cr_menu_action_set_item(GSimpleAction *action, NSMenuItem *item) {
+    g_object_set_data_full(G_OBJECT(action), "cr-item", (void *)CFBridgingRetain(item), _cr_cf_release_cb);
+}
+
 static void _cr_menu_action_activate_cb(GSimpleAction *action, GVariant *param, gpointer user_data) {
-    (void)param;
+    (void)param; (void)user_data;
     GSimpleActionGroup *group = g_object_get_data(G_OBJECT(action), "cr-group");
-    _CRMenuItemPerform((__bridge NSMenuItem *)user_data, _cr_menu_context_view(group));
+    /* (a strong reference: the action can run a modal session, in which the menus are brought up to date) */
+    NSMenuItem *item = (__bridge NSMenuItem *)g_object_get_data(G_OBJECT(action), "cr-item");
+    if (item) _CRMenuItemPerform(item, _cr_menu_context_view(group));
 }
 
 /* The accelerator GTK shows for an item's key equivalent (_CRMenuItemKey), NULL if it has none */
@@ -41,22 +52,29 @@ static char *_cr_item_accel_name(NSMenuItem *item) {
     return gtk_accelerator_name(_CRGdkKeyvalFromKey(key), _CRGdkStateFromModifierFlags(flags));
 }
 
+typedef struct _CRMenuNode _CRMenuNode;
+
 /* What was put into the GMenu for an item, to bring it up to date before a menu is shown */
 typedef struct {
-    void *item;      /* NSMenuItem, retained */
-    GMenu *section;  /* the section that holds the entry (referenced by the group) */
+    void *item;           /* NSMenuItem, retained */
+    BOOL startsGroup;     /* the first item of a section after another one */
+    GMenu *section;       /* the section that holds the entry (referenced) */
     guint position;
+    char *title;          /* as the item (or its submenu) has it */
+    _CRMenuNode *submenu; /* of an item which opens a submenu; the rest is NULL then, but for the label */
+    char *submenuLabel;   /* the title made unique */
     GSimpleAction *action;
     char *actName;
     char *fullAction;
-    char *title;
     char *accel;
     BOOL checked;
 } _CRMenuEntry;
 
-static void _cr_cf_release_cb(gpointer data) {
-    (void)CFBridgingRelease(data);
-}
+/* A menu as it was built: the model GTK shows, which follows when it is changed, and what is in it */
+struct _CRMenuNode {
+    GMenu *gmenu;
+    GArray *entries;
+};
 
 static GSimpleAction *_cr_menu_make_action(GSimpleActionGroup *group, const char *actName, NSMenuItem *item, BOOL checked) {
     /* A stateful boolean action with TRUE draws a checkmark in GtkPopoverMenu; a stateless action draws no
@@ -66,7 +84,8 @@ static GSimpleAction *_cr_menu_make_action(GSimpleActionGroup *group, const char
         : g_simple_action_new(actName, NULL);
     g_simple_action_set_enabled(act, item.isEnabled ? TRUE : FALSE);
     g_object_set_data(G_OBJECT(act), "cr-group", group); /* the group owns the action */
-    g_signal_connect(act, "activate", G_CALLBACK(_cr_menu_action_activate_cb), (__bridge void *)item);
+    _cr_menu_action_set_item(act, item);
+    g_signal_connect(act, "activate", G_CALLBACK(_cr_menu_action_activate_cb), NULL);
     g_action_map_add_action(G_ACTION_MAP(group), G_ACTION(act));
     g_object_unref(act); /* the group keeps it */
     return act;
@@ -96,58 +115,41 @@ static void _cr_menu_put_item(GMenu *section, gint position, const char *title, 
     g_object_unref(mi);
 }
 
-static void _cr_menu_entries_free(gpointer data) {
-    GArray *entries = data;
-    for (guint i = 0; i < entries->len; i++) {
-        _CRMenuEntry *e = &g_array_index(entries, _CRMenuEntry, i);
+static _CRMenuNode *_cr_menu_node_new(void) {
+    _CRMenuNode *node = g_new0(_CRMenuNode, 1);
+    node->gmenu = g_menu_new();
+    node->entries = g_array_new(FALSE, TRUE, sizeof(_CRMenuEntry));
+    return node;
+}
+
+static void _cr_menu_node_free(_CRMenuNode *node, GSimpleActionGroup *group);
+
+/* Forgets the entries of a node; their actions leave the group (NULL: the group itself goes away) */
+static void _cr_menu_node_clear(_CRMenuNode *node, GSimpleActionGroup *group) {
+    for (guint i = 0; i < node->entries->len; i++) {
+        _CRMenuEntry *e = &g_array_index(node->entries, _CRMenuEntry, i);
+        if (e->submenu) _cr_menu_node_free(e->submenu, group);
+        if (group && e->actName) g_action_map_remove_action(G_ACTION_MAP(group), e->actName);
         (void)CFBridgingRelease(e->item);
         g_object_unref(e->section);
+        g_free(e->title);
+        g_free(e->submenuLabel);
         g_free(e->actName);
         g_free(e->fullAction);
-        g_free(e->title);
         g_free(e->accel);
     }
-    g_array_free(entries, TRUE);
+    g_array_set_size(node->entries, 0);
 }
 
-static GArray *_cr_menu_entries(GSimpleActionGroup *group) {
-    GArray *entries = g_object_get_data(G_OBJECT(group), "cr-entries");
-    if (!entries) {
-        entries = g_array_new(FALSE, TRUE, sizeof(_CRMenuEntry));
-        g_object_set_data_full(G_OBJECT(group), "cr-entries", entries, _cr_menu_entries_free);
-    }
-    return entries;
+static void _cr_menu_node_free(_CRMenuNode *node, GSimpleActionGroup *group) {
+    _cr_menu_node_clear(node, group);
+    g_array_free(node->entries, TRUE);
+    g_object_unref(node->gmenu);
+    g_free(node);
 }
 
-/* Validates every item again: delegate updates, enabled state, checkmarks and titles follow what the targets say now */
-static void _cr_menu_refresh_group(GSimpleActionGroup *group) {
-    g_object_ref(group);
-    void *rootPtr = g_object_get_data(G_OBJECT(group), "cr-root-menu");
-    _CRMenuRefreshBegin((__bridge NSMenu *)rootPtr);
-    GArray *entries = g_object_get_data(G_OBJECT(group), "cr-entries");
-    if (entries) {
-        for (guint i = 0; i < entries->len; i++) {
-            _CRMenuEntry *e = &g_array_index(entries, _CRMenuEntry, i);
-            NSMenuItem *item = (__bridge NSMenuItem *)e->item;
-            _CRMenuItemValidate(item, _cr_menu_context_view(group));
-            BOOL checked = (item.state != NSControlStateValueOff);
-            if (checked != e->checked) {
-                e->action = _cr_menu_make_action(group, e->actName, item, checked);
-                e->checked = checked;
-            } else {
-                g_simple_action_set_enabled(e->action, item.isEnabled ? TRUE : FALSE);
-            }
-            const char *title = [item.title UTF8String];
-            if (title && g_strcmp0(title, e->title) != 0) {
-                g_menu_remove(e->section, e->position);
-                _cr_menu_put_item(e->section, (gint)e->position, title, e->fullAction, e->accel);
-                g_free(e->title);
-                e->title = g_strdup(title);
-            }
-        }
-    }
-    _CRMenuRefreshEnd();
-    g_object_unref(group);
+static void _cr_menu_root_node_free_cb(gpointer data) {
+    _cr_menu_node_free(data, NULL);
 }
 
 /* GtkPopoverMenu keeps every submenu of a popover as a page of one GtkStack, named by the submenu's label, and
@@ -168,48 +170,171 @@ static NSString *_cr_unique_submenu_title(NSString *title, NSMutableSet<NSString
 #endif
 }
 
-/* Both versions draw the top-level items of a menu bar from the label of the submenu entries of the model, and an empty
+/* Puts the items of a menu, with its submenus, into an empty node. updated: the delegates have been asked already.
+   Both versions draw the top-level items of a menu bar from the label of the submenu entries of the model, and an empty
    label is an empty title in the bar (_CRMenuSubmenuTitle names every one). */
-static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *counter,
-                              NSMutableSet<NSString *> *submenuTitles) {
-    GMenu *gmenu = g_menu_new();
+static void _cr_menu_node_fill(_CRMenuNode *node, NSMenu *menu, GSimpleActionGroup *group,
+                               NSMutableSet<NSString *> *submenuTitles, BOOL updated) {
     __block GMenu *section = g_menu_new();
-    _CRMenuEnumerate(menu, ^(NSMenuItem *item, BOOL startsGroup) {
+    void (^add)(NSMenuItem *, BOOL) = ^(NSMenuItem *item, BOOL startsGroup) {
         if (startsGroup) {
-            g_menu_append_section(gmenu, NULL, G_MENU_MODEL(section));
+            g_menu_append_section(node->gmenu, NULL, G_MENU_MODEL(section));
             g_object_unref(section);
             section = g_menu_new();
         }
+        _CRMenuEntry entry = { 0 };
+        entry.item = (void *)CFBridgingRetain(item);
+        entry.startsGroup = startsGroup;
         if (item.submenu) {
+            NSString *title = _CRMenuSubmenuTitle(menu, item);
             /* reserved before the submenu's own items, so the outer of two equal labels stays as it is */
-            NSString *title = _cr_unique_submenu_title(_CRMenuSubmenuTitle(menu, item), submenuTitles);
-            GMenu *sub = _cr_build_gmenu(item.submenu, group, counter, submenuTitles);
-            char *label = _cr_menu_model_label([title UTF8String]);
-            g_menu_append_submenu(section, label, G_MENU_MODEL(sub));
+            NSString *unique = _cr_unique_submenu_title(title, submenuTitles);
+            entry.title = g_strdup([title UTF8String]);
+            entry.submenuLabel = g_strdup([unique UTF8String]);
+            entry.submenu = _cr_menu_node_new();
+            _cr_menu_node_fill(entry.submenu, item.submenu, group, submenuTitles, updated);
+            char *label = _cr_menu_model_label(entry.submenuLabel);
+            g_menu_append_submenu(section, label, G_MENU_MODEL(entry.submenu->gmenu));
             g_free(label);
-            g_object_unref(sub);
         } else {
-            char actName[32], fullAct[48];
-            int idx = (*counter)++;
-            snprintf(actName, sizeof(actName), "item%d", idx);
-            snprintf(fullAct, sizeof(fullAct), "%s.%s", _cr_menu_action_prefix(group), actName);
+            /* a number is not used again in the group, so an entry never gets the action of one which has gone */
+            int number = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(group), "cr-next-item"));
+            g_object_set_data(G_OBJECT(group), "cr-next-item", GINT_TO_POINTER(number + 1));
+            entry.actName = g_strdup_printf("item%d", number);
+            entry.fullAction = g_strdup_printf("%s.%s", _cr_menu_action_prefix(group), entry.actName);
             _CRMenuItemValidate(item, _cr_menu_context_view(group));
-            BOOL checked = (item.state != NSControlStateValueOff);
-            GSimpleAction *act = _cr_menu_make_action(group, actName, item, checked);
-            char *accel = _cr_item_accel_name(item);
-            _cr_menu_put_item(section, -1, [item.title UTF8String], fullAct, accel);
-            _CRMenuEntry entry = { (void *)CFBridgingRetain(item), g_object_ref(section),
-                                   (guint)g_menu_model_get_n_items(G_MENU_MODEL(section)) - 1, act,
-                                   g_strdup(actName), g_strdup(fullAct), g_strdup([item.title UTF8String]),
-                                   accel, checked };
-            g_array_append_val(_cr_menu_entries(group), entry);
+            entry.checked = (item.state != NSControlStateValueOff);
+            entry.action = _cr_menu_make_action(group, entry.actName, item, entry.checked);
+            entry.title = g_strdup([item.title UTF8String]);
+            entry.accel = _cr_item_accel_name(item);
+            _cr_menu_put_item(section, -1, entry.title, entry.fullAction, entry.accel);
         }
-    });
+        entry.section = g_object_ref(section);
+        entry.position = (guint)g_menu_model_get_n_items(G_MENU_MODEL(section)) - 1;
+        g_array_append_val(node->entries, entry);
+    };
+    if (updated) _CRMenuEnumerateUpdated(menu, add);
+    else _CRMenuEnumerate(menu, add);
     if (g_menu_model_get_n_items(G_MENU_MODEL(section)) > 0) {
-        g_menu_append_section(gmenu, NULL, G_MENU_MODEL(section));
+        g_menu_append_section(node->gmenu, NULL, G_MENU_MODEL(section));
     }
     g_object_unref(section);
-    return gmenu;
+}
+
+/* The model of a menu, with its actions in the group, which keeps what was built; the caller does not own it */
+static GMenuModel *_cr_menu_build(NSMenu *menu, GSimpleActionGroup *group) {
+    _CRMenuNode *root = _cr_menu_node_new();
+    g_object_set_data_full(G_OBJECT(group), "cr-root-node", root, _cr_menu_root_node_free_cb);
+    _cr_menu_node_fill(root, menu, group, [NSMutableSet setWithCapacity:8], NO);
+    return G_MENU_MODEL(root->gmenu);
+}
+
+/* --- Bringing the menus up to date --- */
+
+static void _cr_menu_collect_submenu_labels(_CRMenuNode *node, NSMutableSet<NSString *> *labels) {
+    for (guint i = 0; i < node->entries->len; i++) {
+        _CRMenuEntry *e = &g_array_index(node->entries, _CRMenuEntry, i);
+        if (!e->submenu) continue;
+        [labels addObject:@(e->submenuLabel)];
+        _cr_menu_collect_submenu_labels(e->submenu, labels);
+    }
+}
+
+/* Whether the entries of a node can stand for these items: as many, in the same groups, with the same submenus and key
+   equivalents. They need not be the same objects: a delegate which fills its menu anew makes others each time. */
+static BOOL _cr_menu_node_fits(_CRMenuNode *node, NSMenu *menu, NSArray<NSMenuItem *> *items, NSIndexSet *groupStarts) {
+    if (items.count != node->entries->len) return NO;
+    for (guint i = 0; i < node->entries->len; i++) {
+        _CRMenuEntry *e = &g_array_index(node->entries, _CRMenuEntry, i);
+        NSMenuItem *item = items[i];
+        if (e->startsGroup != [groupStarts containsIndex:i] || (e->submenu != NULL) != (item.submenu != nil)) return NO;
+        if (e->submenu) {
+            if (g_strcmp0(e->title, [_CRMenuSubmenuTitle(menu, item) UTF8String]) != 0) return NO;
+        } else {
+            char *accel = _cr_item_accel_name(item);
+            BOOL same = g_strcmp0(accel, e->accel) == 0;
+            g_free(accel);
+            if (!same) return NO;
+        }
+    }
+    return YES;
+}
+
+static void _cr_menu_entry_refresh(_CRMenuEntry *e, NSMenuItem *item, GSimpleActionGroup *group) {
+    _CRMenuItemValidate(item, _cr_menu_context_view(group));
+    BOOL checked = (item.state != NSControlStateValueOff);
+    if (checked != e->checked) {
+        e->action = _cr_menu_make_action(group, e->actName, item, checked);
+        e->checked = checked;
+    } else {
+        _cr_menu_action_set_item(e->action, item);
+        g_simple_action_set_enabled(e->action, item.isEnabled ? TRUE : FALSE);
+    }
+    const char *title = [item.title UTF8String];
+    if (title && g_strcmp0(title, e->title) != 0) {
+        g_menu_remove(e->section, e->position);
+        _cr_menu_put_item(e->section, (gint)e->position, title, e->fullAction, e->accel);
+        g_free(e->title);
+        e->title = g_strdup(title);
+    }
+}
+
+/* Takes the items out of the model, those of the submenus first: GTK 4 has the pages of all submenus in one stack and
+   removes the page of a submenu item when the item goes, but not those of the submenus in it */
+static void _cr_menu_node_empty_model(_CRMenuNode *node) {
+    for (guint i = 0; i < node->entries->len; i++) {
+        _CRMenuNode *submenu = g_array_index(node->entries, _CRMenuEntry, i).submenu;
+        if (submenu) _cr_menu_node_empty_model(submenu);
+    }
+    g_menu_remove_all(node->gmenu);
+}
+
+/* Brings what was built from a menu up to date. Only a menu which has other items than before is filled again, in
+   place: GTK follows the model, and a menu which is open stays open. The items of the bar itself (root) stay as they
+   are, one of them is just being opened. */
+static void _cr_menu_node_refresh(_CRMenuNode *node, NSMenu *menu, GSimpleActionGroup *group, _CRMenuNode *root) {
+    NSMutableArray<NSMenuItem *> *items = [NSMutableArray array];
+    if (node == root) {
+        for (guint i = 0; i < node->entries->len; i++) {
+            [items addObject:(__bridge NSMenuItem *)g_array_index(node->entries, _CRMenuEntry, i).item];
+        }
+    } else {
+        NSMutableIndexSet *groupStarts = [NSMutableIndexSet indexSet];
+        _CRMenuEnumerateUpdated(menu, ^(NSMenuItem *item, BOOL startsGroup) {
+            if (startsGroup) [groupStarts addIndex:items.count];
+            [items addObject:item];
+        });
+        if (!_cr_menu_node_fits(node, menu, items, groupStarts)) {
+            _cr_menu_node_empty_model(node);
+            _cr_menu_node_clear(node, group);
+            NSMutableSet<NSString *> *labels = [NSMutableSet set];
+            _cr_menu_collect_submenu_labels(root, labels);
+            _cr_menu_node_fill(node, menu, group, labels, YES);
+            return;
+        }
+    }
+    for (guint i = 0; i < node->entries->len; i++) {
+        _CRMenuEntry *e = &g_array_index(node->entries, _CRMenuEntry, i);
+        NSMenuItem *item = items[i];
+        if (e->item != (__bridge void *)item) {
+            (void)CFBridgingRelease(e->item);
+            e->item = (void *)CFBridgingRetain(item);
+        }
+        if (!e->submenu) _cr_menu_entry_refresh(e, item, group);
+        else if (item.submenu) _cr_menu_node_refresh(e->submenu, item.submenu, group, root);
+    }
+}
+
+/* Asks the delegates and validates every item again: the menus have the items, titles, check marks and enabled states
+   which the program gives them now */
+static void _cr_menu_refresh_group(GSimpleActionGroup *group) {
+    g_object_ref(group);
+    NSMenu *menu = (__bridge NSMenu *)g_object_get_data(G_OBJECT(group), "cr-root-menu");
+    _CRMenuNode *root = g_object_get_data(G_OBJECT(group), "cr-root-node");
+    _CRMenuRefreshBegin(menu);
+    if (menu && root) _cr_menu_node_refresh(root, menu, group, root);
+    _CRMenuRefreshEnd();
+    g_object_unref(group);
 }
 
 NSString *_crb_menu_program_name(void) {
@@ -278,15 +403,13 @@ void _crb_menu_popup(NSMenu *menu, NSView *view, const NSPoint *where) {
 
     GSimpleActionGroup *group = g_simple_action_group_new();
     g_object_set_data_full(G_OBJECT(group), "cr-context-view", (void *)CFBridgingRetain(view), _cr_cf_release_cb);
-    int counter = 0;
-    GMenu *gmenu = _cr_build_gmenu(menu, group, &counter, [NSMutableSet setWithCapacity:8]);
-    if (g_menu_model_get_n_items(G_MENU_MODEL(gmenu)) == 0) {
-        g_object_unref(gmenu);
+    GMenuModel *model = _cr_menu_build(menu, group);
+    if (g_menu_model_get_n_items(model) == 0) {
         g_object_unref(group);
         return;
     }
 
-    GtkWidget *gtkMenu = gtk_menu_new_from_model(G_MENU_MODEL(gmenu));
+    GtkWidget *gtkMenu = gtk_menu_new_from_model(model);
     g_object_ref_sink(gtkMenu);
     gtk_widget_insert_action_group(gtkMenu, CR_CONTEXT_ACTIONS, G_ACTION_GROUP(group));
     gtk_menu_attach_to_widget(GTK_MENU(gtkMenu), parent, NULL);
@@ -328,7 +451,6 @@ void _crb_menu_popup(NSMenu *menu, NSView *view, const NSPoint *where) {
     gtk_menu_popdown(GTK_MENU(gtkMenu)); /* ended by termination: the menu is still up and holds the grab */
     gtk_widget_destroy(gtkMenu);         /* detaches it too */
     g_object_unref(gtkMenu);
-    g_object_unref(gmenu);
     g_object_unref(group);
     if (st.repost) {
         gdk_event_put(st.repost); /* the view under the pointer gets the press, as if the menu had not been there */
@@ -367,10 +489,7 @@ void _crb_menu_popup(NSMenu *menu, NSView *view, const NSPoint *where) {
 
     GSimpleActionGroup *group = g_simple_action_group_new();
     g_object_set_data_full(G_OBJECT(group), "cr-context-view", (void *)CFBridgingRetain(view), _cr_cf_release_cb);
-    int counter = 0;
-    GMenu *gmenu = _cr_build_gmenu(menu, group, &counter, [NSMutableSet setWithCapacity:8]);
-
-    GtkWidget *popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(gmenu));
+    GtkWidget *popover = gtk_popover_menu_new_from_model(_cr_menu_build(menu, group));
     gtk_popover_set_has_arrow(GTK_POPOVER(popover), FALSE);
     gtk_widget_set_halign(popover, GTK_ALIGN_START);
     gtk_widget_insert_action_group(popover, CR_CONTEXT_ACTIONS, G_ACTION_GROUP(group));
@@ -402,7 +521,6 @@ void _crb_menu_popup(NSMenu *menu, NSView *view, const NSPoint *where) {
     g_main_loop_unref(st.loop);
 
     g_idle_add(_cr_popover_cleanup_idle, popover);
-    g_object_unref(gmenu);
     g_object_unref(group);
 }
 #endif /* CR_GTK == 4 */
@@ -487,10 +605,15 @@ static void _cr_menubar_connect_item_cb(GtkWidget *widget, gpointer user_data) {
 static void _cr_menubar_pressed_cb(GtkGestureClick *gesture, gint n_press, gdouble x, gdouble y, gpointer user_data) {
     (void)gesture; (void)n_press; (void)x; (void)y;
     _cr_menu_refresh_group(user_data);
+    g_object_set_data(G_OBJECT(user_data), "cr-last-press-ms", GUINT_TO_POINTER((guint)(g_get_monotonic_time() / 1000)));
 }
 
-/* Each item of a GTK 4 bar has its menu in a popover of its own */
+/* Each item of a GTK 4 bar has its menu in a popover of its own. A menu is also opened without a press: from the
+   keyboard, and when the pointer or the arrow keys move along the bar. The press that opens one (the same event, so a
+   moment before) has brought it up to date already, so it is not done twice. */
 static void _cr_menubar_popover_shown_cb(GtkWidget *popover, gpointer user_data) {
+    guint pressed = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(user_data), "cr-last-press-ms"));
+    if (!pressed || (guint)(g_get_monotonic_time() / 1000) - pressed > 100) _cr_menu_refresh_group(user_data);
     _cr_menubar_menu_opened(G_OBJECT(popover), user_data,
                             GPOINTER_TO_INT(g_object_get_data(G_OBJECT(popover), "cr-bar-index")));
 }
@@ -525,17 +648,14 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
     if (!menu || !actionTargetWidget) return NULL;
     GSimpleActionGroup *group = g_simple_action_group_new();
     g_object_set_data_full(G_OBJECT(group), "cr-root-menu", (void *)CFBridgingRetain(menu), _cr_cf_release_cb);
-    int counter = 0;
-    GMenu *gmenu = _cr_build_gmenu(menu, group, &counter, [NSMutableSet setWithCapacity:8]);
+    GMenuModel *model = _cr_menu_build(menu, group);
     gtk_widget_insert_action_group(actionTargetWidget, CR_BAR_ACTIONS, G_ACTION_GROUP(group));
 #if CR_GTK == 3
-    GtkWidget *bar = gtk_menu_bar_new_from_model(G_MENU_MODEL(gmenu));
+    GtkWidget *bar = gtk_menu_bar_new_from_model(model);
 #else
-    GtkWidget *bar = gtk_popover_menu_bar_new_from_model(G_MENU_MODEL(gmenu));
+    GtkWidget *bar = gtk_popover_menu_bar_new_from_model(model);
 #endif
-    g_object_unref(gmenu);
-    /* the items are validated again when the bar is pressed, before a menu opens (the other menus then open on
-       hover with what was validated at that press) */
+    /* the menus are brought up to date when the bar is pressed, before a menu opens, and when one opens otherwise */
     g_object_set_data_full(G_OBJECT(bar), "cr-group", group, g_object_unref);
 #if CR_GTK == 3
     gtk_widget_add_events(bar, GDK_BUTTON_PRESS_MASK);
