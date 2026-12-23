@@ -25,6 +25,7 @@ typedef struct {
     int interpolation; /* CGInterpolationQuality */
     int textFlags; /* CRContextText*: what the program asked of the smoothing of text */
     int singular; /* the transform cannot be inverted (a scale of 0), see _cr_cg_transform */
+    int orientation; /* of _crb_set_flipped: 1 y points down, -1 up, 0 not set */
     cairo_pattern_t *mask; /* the product of the masks of CGContextClipToMask, for the identity matrix, or NULL */
 } _CRCGColors;
 
@@ -245,8 +246,15 @@ void _crb_set_ctm(CGContextRef c, CGAffineTransform t) {
     cairo_set_matrix(c, &m);
 }
 
+void _crb_set_flipped(CGContextRef c, BOOL flipped) {
+    _CRCGData *d = c ? _cr_cg_data(c) : NULL;
+    if (d) d->cur.orientation = flipped ? 1 : -1;
+}
+
 int CGContextIsFlipped(CGContextRef c) {
     if (!c) return 0;
+    _CRCGData *d = cairo_get_user_data(c, &g_cgDataKey);
+    if (d && d->cur.orientation) return d->cur.orientation > 0;
     cairo_matrix_t m;
     cairo_get_matrix(c, &m);
     return m.yy > 0.0;
@@ -551,9 +559,7 @@ void _crb_draw_image(CGContextRef c, CGRect rect, CGImageRef image, CGFloat alph
     if (imgW <= 0.0 || imgH <= 0.0 || rect.size.width <= 0.0 || rect.size.height <= 0.0) return;
 
     cairo_save(c);
-    cairo_matrix_t m;
-    cairo_get_matrix(c, &m);
-    if (m.yy > 0.0) {
+    if (CGContextIsFlipped(c)) {
         /* A flipped context (Y down): the image is already upright when drawn top-down, as NSImage does it */
         cairo_translate(c, rect.origin.x, rect.origin.y);
         cairo_scale(c, rect.size.width / imgW, rect.size.height / imgH);
@@ -786,6 +792,7 @@ CGContextRef CGBitmapContextCreate(void *data, size_t width, size_t height, size
     /* y points up */
     cairo_translate(c, 0.0, (double)height);
     cairo_scale(c, 1.0, -1.0);
+    _crb_set_flipped(c, NO);
     return c;
 }
 

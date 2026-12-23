@@ -90,11 +90,12 @@ bool needs_slant(const Gdiplus::Font *font, int traits) {
     return font && (traits & TRAIT_ITALIC) && !(font->GetStyle() & Gdiplus::FontStyleItalic);
 }
 
-/* Whether the transform of the context skews or rotates: DrawString of Wine's GDI+ draws the text upright under that */
+/* Whether the transform of the context skews, rotates or mirrors: DrawString of Wine's GDI+ draws the text upright under
+   that */
 bool skewed(struct CGContext *c) {
     double m[6];
     _cr_gfx_get_ctm(c, m);
-    return fabs(m[1]) > 1e-9 || fabs(m[2]) > 1e-9;
+    return fabs(m[1]) > 1e-9 || fabs(m[2]) > 1e-9 || m[0] < 0.0 || m[3] < 0.0;
 }
 
 /* Draws the text as outlines filled under the transform of the graphics, and sheared by `k` about the baseline at y

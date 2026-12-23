@@ -506,6 +506,84 @@ static void test_line_widths_of_a_drawing_context(void) {
     }
 }
 
+/* Text and pictures are upright in the space of the view or image, flipped or not, and turn and mirror with the
+   transforms made after that. The letter is an L, with most of its ink in the lower left; the picture has only its upper
+   left quarter. */
+static void test_text_and_images_turn_with_the_transform(void) {
+    static const NSAffineTransformStruct transforms[] = {
+        { 1, 0, 0, 1, 0, 0 },  { 0, 1, -1, 0, 0, 0 }, { -1, 0, 0, -1, 0, 0 }, { 0, -1, 1, 0, 0, 0 },
+        { -1, 0, 0, 1, 0, 0 }, { 1, 0, 0, -1, 0, 0 },
+    };
+    NSImage *quarter = drawn_image(^(CGContextRef c, NSRect all) {
+        (void)all;
+        CGContextSetRGBFillColor(c, 1, 0, 0, 1);
+        CGContextFillRect(c, CGRectMake(0, 20, 20, 20));
+    });
+    NSDictionary *attributes = @{ NSFontAttributeName: [NSFont boldSystemFontOfSize:24] };
+    NSSize size = [@"L" sizeWithAttributes:attributes];
+    for (int kind = 0; kind < 3; kind++) {
+        for (int flipped = 0; flipped < 2; flipped++) {
+            /* the last one: mirrored up and down twice, one in the other */
+            for (int i = 0; i < 7; i++) {
+                NSImage *image = [NSImage imageWithSize:NSMakeSize(60, 60)
+                                                flipped:flipped
+                                         drawingHandler:^BOOL(NSRect bounds) {
+                    (void)bounds;
+                    NSAffineTransform *centre = [NSAffineTransform transform];
+                    [centre translateXBy:30 yBy:30];
+                    [centre concat];
+                    for (int n = i < 6 ? 1 : 2; n > 0; n--) {
+                        NSAffineTransform *transform = [NSAffineTransform transform];
+                        transform.transformStruct = transforms[i < 6 ? i : 5];
+                        [transform concat];
+                    }
+                    if (kind == 0) {
+                        [@"L" drawAtPoint:NSMakePoint(-size.width / 2, -size.height / 2) withAttributes:attributes];
+                    } else if (kind == 1) {
+                        [@"L" drawInRect:NSMakeRect(-size.width / 2, -size.height / 2, size.width + 1, size.height)
+                            withAttributes:attributes];
+                    } else {
+                        [quarter drawInRect:NSMakeRect(-20, -20, 40, 40)];
+                    }
+                    return YES;
+                }];
+                int left = 60, right = -1, top = 60, bottom = -1;
+                for (int y = 0; y < 60; y++) {
+                    for (int x = 0; x < 60; x++) {
+                        if ((image_pixel(image, x, y) >> 24) < 100) continue;
+                        if (x < left) left = x;
+                        if (x > right) right = x;
+                        if (y < top) top = y;
+                        if (y > bottom) bottom = y;
+                    }
+                }
+                ASSERT_TRUE(right > left && bottom > top);
+                /* where the ink is: for the letter within its box, for the picture within the image */
+                double middleX = kind < 2 ? (left + right) / 2.0 : 29.5, middleY = kind < 2 ? (top + bottom) / 2.0 : 29.5;
+                double toRight = 0, toBottom = 0;
+                for (int y = top; y <= bottom; y++) {
+                    for (int x = left; x <= right; x++) {
+                        double alpha = image_pixel(image, x, y) >> 24;
+                        toRight += alpha * (x - middleX);
+                        toBottom += alpha * (y - middleY);
+                    }
+                }
+                /* the corner with the ink, as a direction in the space of the drawing, and where it goes */
+                NSAffineTransformStruct t = i < 6 ? transforms[i] : transforms[0];
+                double x = -1, y = (kind < 2) == (flipped != 0) ? 1 : -1;
+                double wantRight = t.m11 * x + t.m21 * y, wantDown = t.m12 * x + t.m22 * y;
+                if (!flipped) wantDown = -wantDown;
+                if ((toRight > 0) != (wantRight > 0) || (toBottom > 0) != (wantDown > 0)) {
+                    fprintf(stderr, "  kind %d, flipped %d, transform %d: ink to the %s %s, expected %s %s\n", kind, flipped, i,
+                            toBottom > 0 ? "bottom" : "top", toRight > 0 ? "right" : "left",
+                            wantDown > 0 ? "bottom" : "top", wantRight > 0 ? "right" : "left");
+                    g_current_test_failed = 1;
+                }
+            }
+        }
+    }
+}
+
 /* A layer's background and its blurred shadow, painted into a context with an alpha */
 static int layer_pixel_alpha(CGFloat alpha, int x) {
     CALayer *layer = [CALayer layer];
@@ -797,4 +875,5 @@ void run_image_drawing_tests(void) {
     RUN_TEST(test_scale_of_zero_ends_with_the_state);
     RUN_TEST(test_text_and_images_through_a_mask);
     RUN_TEST(test_line_widths_of_a_drawing_context);
+    RUN_TEST(test_text_and_images_turn_with_the_transform);
 }

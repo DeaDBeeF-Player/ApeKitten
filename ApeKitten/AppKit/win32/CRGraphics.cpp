@@ -71,6 +71,7 @@ struct State {
     int interpolation; /* CGInterpolationQuality */
     int text_flags;    /* CRContextText*: what the program asked of the smoothing of text */
     Mat ctm;
+    int orientation; /* 1 y points down, -1 up, 0 not set */
     Coverage *mask; /* NULL without one; a reference of each state */
 };
 
@@ -812,7 +813,12 @@ void _cr_gfx_set_ctm(struct CGContext *c, const double t[6]) {
 }
 
 int _cr_gfx_is_flipped(struct CGContext *c) {
-    return c && c->cur.ctm.d > 0.0;
+    if (!c) return 0;
+    return c->cur.orientation ? c->cur.orientation > 0 : c->cur.ctm.d > 0.0;
+}
+
+void _cr_gfx_set_flipped(struct CGContext *c, int flipped) {
+    if (c) c->cur.orientation = flipped ? 1 : -1;
 }
 
 double _cr_gfx_pixel_scale(struct CGContext *c) {
@@ -1102,8 +1108,9 @@ void _cr_gfx_draw_image(struct CGContext *c, double x, double y, double w, doubl
                         double alpha) {
     if (!c || !image || !(w > 0) || !(h > 0)) return;
     Mat m = c->cur.ctm;
-    /* upright either way: the first row of the image is at the top of the rectangle on the device */
-    int down = m.d > 0.0;
+    /* upright either way: the first row of the image is at the end of the rectangle which is the top one before any
+       transform of the program */
+    int down = _cr_gfx_is_flipped(c);
     double ox = x, oy = down ? y : y + h;
     double sx = w / image->w, sy = down ? h / image->h : -h / image->h;
     m.tx += m.a * ox + m.c * oy;

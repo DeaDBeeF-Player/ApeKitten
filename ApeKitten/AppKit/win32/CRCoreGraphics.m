@@ -20,6 +20,7 @@ void CGContextSaveGState(CGContextRef c) { _cr_gfx_save(c); }
 void CGContextRestoreGState(CGContextRef c) { _cr_gfx_restore(c); }
 void CGContextTranslateCTM(CGContextRef c, CGFloat tx, CGFloat ty) { _cr_gfx_translate(c, tx, ty); }
 void CGContextScaleCTM(CGContextRef c, CGFloat sx, CGFloat sy) { _cr_gfx_scale(c, sx, sy); }
+void _crb_set_flipped(CGContextRef c, BOOL flipped) { _cr_gfx_set_flipped(c, flipped ? 1 : 0); }
 int CGContextIsFlipped(CGContextRef c) { return _cr_gfx_is_flipped(c); }
 
 void CGContextConcatCTM(CGContextRef c, CGAffineTransform t) {
@@ -263,6 +264,7 @@ CGContextRef CGBitmapContextCreate(void *data, size_t width, size_t height, size
     /* y points up */
     CGContextTranslateCTM(c, 0, (CGFloat)height);
     CGContextScaleCTM(c, 1, -1);
+    _crb_set_flipped(c, NO);
     return c;
 }
 

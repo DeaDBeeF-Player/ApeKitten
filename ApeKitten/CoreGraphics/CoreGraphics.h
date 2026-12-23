@@ -36,8 +36,10 @@ extern void CGContextTranslateCTM(CGContextRef c, CGFloat tx, CGFloat ty);
 extern void CGContextScaleCTM(CGContextRef c, CGFloat sx, CGFloat sy);
 /* The transform applies to user coordinates first, then the current matrix */
 extern void CGContextConcatCTM(CGContextRef c, CGAffineTransform transform);
-/* ApeKitten extension: nonzero if the user space has y pointing down (the device orientation), as in a flipped
-   view; zero if y points up. CGContextDrawImage and pdficon_cg_draw use it to draw upright. */
+/* ApeKitten extension: nonzero if the space which the drawing starts with has y pointing down, as in a flipped view; zero
+   if y points up. In a view, an image and a context of CGBitmapContextCreate the transforms made since do not matter; in
+   any other context it is the sign of the y scale. CGContextDrawImage and pdficon_cg_draw use it to draw upright (in a
+   flipped view too, where CGContextDrawImage of CoreGraphics draws upside down). */
 extern int CGContextIsFlipped(CGContextRef c);
 
 /* Clipping & alpha masking */

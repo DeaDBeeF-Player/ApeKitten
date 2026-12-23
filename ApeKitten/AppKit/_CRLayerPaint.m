@@ -245,6 +245,7 @@ void _CRViewPaintLayerTree(NSView *view, CALayer *root, CGContextRef cg, int w, 
         CGContextTranslateCTM(cg, 0, h);
         CGContextScaleCTM(cg, 1, -1);
     }
+    _crb_set_flipped(cg, YES);
     _cr_paint_layer(root, cg, CGRectMake(0, 0, w, h), 0);
     CGContextRestoreGState(cg);
     _cr_layer_painting = wasPainting;

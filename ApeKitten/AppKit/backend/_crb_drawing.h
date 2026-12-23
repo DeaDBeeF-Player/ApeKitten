@@ -26,6 +26,11 @@ extern void _crb_stroke_path(CGContextRef _Nullable c, const CGFloat rgba[_Nonnu
    line width 0 of NSBezierPath (with CoreGraphics' own width of 0 nothing is drawn). A part of the graphics state. */
 extern void _crb_set_hairline(CGContextRef _Nullable c);
 
+/* Says which way y points in the space which the drawing starts with: down (flipped) or up. A part of the graphics state.
+   Text and pictures are drawn upright in that space, and turn and mirror with every transform after that, as in AppKit.
+   CGContextIsFlipped answers it; without this call it goes by the sign of the y scale at the time. */
+extern void _crb_set_flipped(CGContextRef _Nullable c, BOOL flipped);
+
 /* The whole current transform, in the backend's own device space: only for putting back what was read before */
 extern CGAffineTransform _crb_get_ctm(CGContextRef _Nullable c);
 extern void _crb_set_ctm(CGContextRef _Nullable c, CGAffineTransform ctm);

@@ -57,6 +57,8 @@ void _cr_gfx_scale(struct CGContext *c, double sx, double sy);
 void _cr_gfx_concat(struct CGContext *c, const double m[6]);
 void _cr_gfx_get_ctm(struct CGContext *c, double m[6]);
 void _cr_gfx_set_ctm(struct CGContext *c, const double m[6]);
+/* Which way y points (_crb_set_flipped); not set: by the sign of the y scale */
+void _cr_gfx_set_flipped(struct CGContext *c, int flipped);
 int _cr_gfx_is_flipped(struct CGContext *c);
 double _cr_gfx_pixel_scale(struct CGContext *c);
 

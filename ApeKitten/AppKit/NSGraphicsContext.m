@@ -86,12 +86,13 @@ static BOOL _cr_push(CGContextRef c, CGFloat height, BOOL flipped, BOOL ownsCG) 
     if (stack->depth >= CR_MAX_CONTEXT_DEPTH) return NO;
     CGContextSaveGState(c);
     /* The backend's contexts have (0, 0) at the top left, which is what a flipped view expects. Any other view
-       gets the Y axis flipped so (0, 0) is bottom-left like macOS AppKit. Text and image drawing look at
-       the matrix to see which way Y points. */
+       gets the Y axis flipped so (0, 0) is bottom-left like macOS AppKit. Text and image drawing have to know
+       which way Y points. */
     if (!flipped) {
         CGContextTranslateCTM(c, 0.0, height);
         CGContextScaleCTM(c, 1.0, -1.0);
     }
+    _crb_set_flipped(c, flipped);
 
     NSGraphicsContext *ctx = [[NSGraphicsContext alloc] init];
     ctx->_cg = c;

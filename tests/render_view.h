@@ -15,6 +15,7 @@
 #import <Cocoa/Cocoa.h>
 #include <stdlib.h>
 #ifdef _WIN32
+#import "../ApeKitten/AppKit/backend/_crb_drawing.h"
 #import "../ApeKitten/AppKit/win32/_cr_win32_control.h"
 #undef interface
 #else
@@ -86,6 +87,7 @@ static inline CRRender render_view_clipped(NSView *view, BOOL hasClip, NSRect cl
     /* the peers paint with the origin at the top left */
     CGContextTranslateCTM(context, 0, r.height);
     CGContextScaleCTM(context, 1, -1);
+    _crb_set_flipped(context, YES);
     CGContextTranslateCTM(context, -peer->x, -peer->y);
     if (hasClip) CGContextClipToRect(context, CGRectMake(peer->x + clip.origin.x, peer->y + clip.origin.y, clip.size.width, clip.size.height));
     _cr_win32_view_paint(peer, context, NSMakeRect(peer->x, peer->y, r.width, r.height));

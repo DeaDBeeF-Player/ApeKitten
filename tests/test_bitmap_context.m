@@ -254,6 +254,33 @@ static void test_interpolation_none_uneven_scale(void) {
     CGImageRelease(image);
 }
 
+/* A picture turns and mirrors with the transforms: the first row is at the upper end of the rectangle in user space */
+static void test_images_turn_with_the_transform(void) {
+    const uint32_t source[4] = { RED, GREEN, BLUE, WHITE };
+    const CGAffineTransform transforms[7] = {
+        { 1, 0, 0, 1, 0, 0 },  { 0, 1, -1, 0, 0, 0 }, { -1, 0, 0, -1, 0, 0 }, { 0, -1, 1, 0, 0, 0 },
+        { -1, 0, 0, 1, 0, 0 }, { 1, 0, 0, -1, 0, 0 }, { 0, 1, 1, 0, 0, 0 },
+    };
+    CGImageRef image = create_picture(source, 2, 2);
+    for (int i = 0; i < 7; i++) {
+        uint32_t pixels[8 * 8] = { 0 };
+        CGAffineTransform t = transforms[i];
+        CGContextRef c = create_context(pixels, 8, 8, 32, PREMULTIPLIED);
+        CGContextTranslateCTM(c, 4, 4);
+        CGContextConcatCTM(c, t);
+        CGContextSetInterpolationQuality(c, kCGInterpolationNone);
+        CGContextDrawImage(c, CGRectMake(-4, -4, 8, 8), image);
+        for (int quarter = 0; quarter < 4; quarter++) {
+            /* a quarter of the picture, as a direction from the centre, y up */
+            double x = quarter & 1 ? 1 : -1, y = quarter & 2 ? -1 : 1;
+            double right = t.a * x + t.c * y, up = t.b * x + t.d * y;
+            ASSERT_PIXEL(pixels[(up > 0 ? 2 : 5) * 8 + (right > 0 ? 5 : 2)], source[quarter]);
+        }
+        CGContextRelease(c);
+    }
+    CGImageRelease(image);
+}
+
 static void test_interpolation_is_part_of_the_state(void) {
     const uint32_t source[2] = { BLACK, WHITE };
     CGImageRef image = create_picture(source, 2, 1);
@@ -541,6 +568,7 @@ void run_bitmap_context_tests(void) {
     RUN_TEST(test_bitmap_context_image_of_the_callers_pixels);
     RUN_TEST(test_interpolation_none_makes_blocks);
     RUN_TEST(test_interpolation_none_uneven_scale);
+    RUN_TEST(test_images_turn_with_the_transform);
     RUN_TEST(test_interpolation_is_part_of_the_state);
     RUN_TEST(test_singular_transform_ends_with_the_state);
     RUN_TEST(test_singular_transform_keeps_the_path);
