@@ -169,6 +169,7 @@
         _columnSpacing = 6;
         _xPlacement = NSGridCellPlacementLeading;
         _yPlacement = NSGridCellPlacementTop;
+        _rowAlignment = NSGridRowAlignmentNone;
     }
     return self;
 }
@@ -358,7 +359,8 @@ static void grid_track_size(_CRLayoutSolveCtx *ctx, uint32_t start, uint32_t end
     uint32_t *rowT = (uint32_t *)malloc((size_t)visRows * sizeof(uint32_t));
     uint32_t *rowB = (uint32_t *)malloc((size_t)visRows * sizeof(uint32_t));
 
-    /* The columns and rows with a view in them */
+    /* The columns and rows with a view in them, hidden or not: as in AppKit a hidden view keeps its room, only a hidden
+       row or column gives it up */
     NSView *empty = [NSGridCell emptyContentView];
     BOOL *colUsed = (BOOL *)calloc((size_t)_colCount, sizeof(BOOL));
     BOOL *rowUsed = (BOOL *)calloc((size_t)_rowCount, sizeof(BOOL));
@@ -368,7 +370,7 @@ static void grid_track_size(_CRLayoutSolveCtx *ctx, uint32_t start, uint32_t end
         for (int c = 0; c < (int)cells.count; c++) {
             NSGridCell *cell = cells[(NSUInteger)c];
             NSView *v = cell.contentView;
-            if (cell->_mergedIntoPrevious || !v || v == empty || v.isHidden) continue;
+            if (cell->_mergedIntoPrevious || !v || v == empty) continue;
             for (int k = c; k < c + MAX(cell->_colSpan, 1) && k < _colCount; k++) {
                 if (colMap[k] < 0) continue;
                 colUsed[k] = YES;
@@ -447,7 +449,7 @@ static void grid_track_size(_CRLayoutSolveCtx *ctx, uint32_t start, uint32_t end
         if (alignment == NSGridRowAlignmentFirstBaseline) {
             for (NSGridCell *cell in row->_cells) {
                 NSView *v = cell.contentView;
-                if (cell->_mergedIntoPrevious || !v || v == empty || v.isHidden) continue;
+                if (cell->_mergedIntoPrevious || !v || v == empty) continue;
                 if (cell.yPlacement == NSGridCellPlacementInherited && _cr_layout_ctx_baseline_var(ctx, v)) {
                     baselines++;
                 }
@@ -458,7 +460,7 @@ static void grid_track_size(_CRLayoutSolveCtx *ctx, uint32_t start, uint32_t end
             NSGridCell *cell = row->_cells[c];
             if (cell->_mergedIntoPrevious) continue;
             NSView *v = cell.contentView;
-            if (!v || v == empty || v.isHidden) continue;
+            if (!v || v == empty) continue;
 
             uint32_t vL = 0, vT = 0, vW = 0, vH = 0;
             _cr_layout_ctx_get_vars(ctx, v, &vL, &vT, &vW, &vH);

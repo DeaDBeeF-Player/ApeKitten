@@ -1870,6 +1870,47 @@ static void test_grid_places_views_at_the_top(void) {
     [window close];
 }
 
+/* A hidden view keeps its room in a grid, whatever gives it its size; a hidden row gives its up */
+static void test_grid_keeps_the_room_of_hidden_views(void) {
+    ASSERT_EQ([[NSGridView alloc] initWithFrame:NSZeroRect].rowAlignment, NSGridRowAlignmentNone);
+    NSView *a = sized(40, 20), *b = sized(60, 50), *c = sized(80, 30), *d = sized(50, 20);
+    NSGridView *grid = [NSGridView gridViewWithViews:@[ @[ a, b ], @[ c, d ] ]];
+    ASSERT_EQ(grid.rowAlignment, NSGridRowAlignmentNone);
+    b.hidden = c.hidden = YES;
+    NSWindow *window = show_grid(grid, 0, 0);
+    ASSERT_DOUBLE_EQ(grid.frame.size.width, 146, 1.0);
+    ASSERT_DOUBLE_EQ(grid.frame.size.height, 86, 1.0);
+    ASSERT_IN_GRID(grid, a, 0, 0, 40, 20);
+    ASSERT_IN_GRID(grid, d, 86, 56, 50, 20);
+    a.hidden = YES;
+    pump();
+    ASSERT_DOUBLE_EQ(grid.frame.size.height, 86, 1.0);
+    ASSERT_IN_GRID(grid, d, 86, 56, 50, 20);
+    [grid rowAtIndex:0].hidden = YES;
+    pump();
+    ASSERT_DOUBLE_EQ(grid.frame.size.width, 136, 1.0);
+    ASSERT_DOUBLE_EQ(grid.frame.size.height, 30, 1.0);
+    ASSERT_IN_GRID(grid, d, 86, 0, 50, 20);
+    [window close];
+
+    /* controls with a size of their own, the views of the first row on one baseline */
+    NSView *first = label(@"A long label"), *second = button(@"A button"), *last = label(@"Last");
+    grid = [NSGridView gridViewWithViews:@[ @[ first, second, last ], @[ sized(10, 10), sized(10, 10), sized(10, 10) ] ]];
+    [grid rowAtIndex:0].rowAlignment = NSGridRowAlignmentFirstBaseline;
+    window = show_grid(grid, 0, 0);
+    NSRect all = grid.frame, at = last.frame;
+    first.hidden = second.hidden = YES;
+    pump();
+    ASSERT_DOUBLE_EQ(grid.frame.size.width, all.size.width, 1.0);
+    ASSERT_DOUBLE_EQ(grid.frame.size.height, all.size.height, 1.0);
+    ASSERT_DOUBLE_EQ(last.frame.origin.x, at.origin.x, 1.0);
+    first.hidden = second.hidden = NO;
+    pump();
+    ASSERT_DOUBLE_EQ(grid.frame.size.width, all.size.width, 1.0);
+    ASSERT_FRAME(last, at.origin.x, at.origin.y, at.size.width, at.size.height);
+    [window close];
+}
+
 /* Where the last view of the first row starts in a grid 300 wide */
 static CGFloat last_column_start(NSArray<NSArray<NSView *> *> *rows, CGFloat firstWidth) {
     NSGridView *grid = [NSGridView gridViewWithViews:rows];
@@ -2019,6 +2060,7 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_grid_gives_the_slider_row_the_room);
     RUN_TEST(test_grid_default_spacing);
     RUN_TEST(test_grid_places_views_at_the_top);
+    RUN_TEST(test_grid_keeps_the_room_of_hidden_views);
     RUN_TEST(test_grid_shares_the_extra_width);
     RUN_TEST(test_grid_shares_the_extra_height);
 }
