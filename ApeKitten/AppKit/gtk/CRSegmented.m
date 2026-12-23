@@ -201,6 +201,7 @@ static void _cr_color_well_draw(GtkDrawingArea *area, cairo_t *cr, int width, in
     cairo_arc(cr, radius, radius, radius, G_PI, 3 * G_PI_2);
     cairo_close_path(cr);
     cairo_clip(cr);
+    cairo_push_group(cr);
     if (color->alpha < 1) { /* what is seen through it */
         cairo_set_source_rgb(cr, 1, 1, 1);
         cairo_paint(cr);
@@ -214,7 +215,16 @@ static void _cr_color_well_draw(GtkDrawingArea *area, cairo_t *cr, int width, in
     }
     cairo_set_source_rgba(cr, color->red, color->green, color->blue, color->alpha);
     cairo_paint(cr);
+    cairo_pop_group_to_source(cr);
+    cairo_paint_with_alpha(cr, gtk_widget_is_sensitive(GTK_WIDGET(area)) ? 1.0 : 0.5); /* disabled: as AppKit's */
     cairo_restore(cr);
+}
+
+/* Enabled or disabled: GTK does not know that the drawing depends on it */
+static void _cr_color_well_state_cb(GtkWidget *area, GtkStateFlags before, gpointer user_data) {
+    (void)before;
+    (void)user_data;
+    gtk_widget_queue_draw(area);
 }
 
 static void _cr_color_well_clicked_cb(GtkWidget *button, gpointer user_data) {
@@ -227,6 +237,7 @@ CRViewPeer _crb_color_well_create(void *well) {
     _cr_gtk_add_class(button, "color"); /* (themes give it the narrow border of a color button) */
     gtk_widget_set_size_request(area, 30, 16);
     _cr_gtk_drawing_area_set_draw(area, _cr_color_well_draw, NULL);
+    g_signal_connect(area, "state-flags-changed", G_CALLBACK(_cr_color_well_state_cb), NULL);
     _cr_gtk_set_child(button, area);
     g_signal_connect(button, "clicked", G_CALLBACK(_cr_color_well_clicked_cb), well);
     return button;

@@ -1175,6 +1175,42 @@ static CRRender picture_of(NSWindow *window) {
 #endif
 }
 
+/* A disabled well shows its colour half transparent, as AppKit's, also when it changes while it is shown */
+static void test_a_disabled_well_is_dimmed(void) {
+    close_panel();
+    render_prepare_colours();
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 80)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    NSColorWell *opaque = [[NSColorWell alloc] initWithFrame:NSMakeRect(10, 20, 60, 30)];
+    NSColorWell *half = [[NSColorWell alloc] initWithFrame:NSMakeRect(100, 20, 60, 30)];
+    opaque.color = rgba(0, 0, 0, 1);
+    half.color = rgba(255, 0, 0, 0.5);
+    [window.contentView addSubview:opaque];
+    [window.contentView addSubview:half];
+    [window makeKeyAndOrderFront:nil];
+    pump(100);
+    unsigned black[3], red[3]; /* enabled, disabled, enabled again */
+    for (int i = 0; i < 3; i++) {
+        opaque.enabled = half.enabled = i != 1;
+        pump(300); /* (themes fade between the states) */
+        CRRender r = picture_of(window);
+        black[i] = render_pixel(r, 40, r.height - 35) & 0xffffff;
+        red[i] = render_pixel(r, 130, r.height - 35) & 0xffffff;
+        const char *folder = getenv("CR_TEST_SHOTS");
+        if (folder) write_png(r, [NSString stringWithFormat:@"%s/colorwell-%s-%d.png", folder, BACKEND, i]);
+        render_free(r);
+    }
+    [window close];
+    pump(20);
+    ASSERT_EQ(black[0], 0);
+    ASSERT_TRUE((black[1] & 0xff) > 90 && (black[1] & 0xff) < 150);
+    ASSERT_EQ(black[2], black[0]);
+    ASSERT_TRUE(((red[1] >> 8) & 0xff) > ((red[0] >> 8) & 0xff) + 20);
+    ASSERT_EQ(red[2], red[0]);
+}
+
 static void test_pictures(void) {
     const char *folder = getenv("CR_TEST_SHOTS");
     if (!folder) SKIP_TEST("CR_TEST_SHOTS is not set");
@@ -1226,6 +1262,7 @@ void run_color_panel_tests(void) {
     RUN_TEST(test_tab_goes_through_all_parts);
     RUN_TEST(test_escape_closes_the_panel_and_keeps_the_color);
     RUN_TEST(test_wells_share_the_panel);
+    RUN_TEST(test_a_disabled_well_is_dimmed);
     RUN_TEST(test_the_panel_outlives_the_window_of_the_well);
     RUN_TEST(test_the_square_shows_the_hue_and_the_marker);
     RUN_TEST(test_eyedropper_takes_a_pixel_of_the_screen);
