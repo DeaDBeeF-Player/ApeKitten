@@ -51,6 +51,9 @@ struct CGImage *_cr_gfx_target(struct CGContext *c);
 
 void _cr_gfx_save(struct CGContext *c);
 void _cr_gfx_restore(struct CGContext *c);
+/* _crb_begin_group and _crb_end_group */
+void _cr_gfx_begin_group(struct CGContext *c);
+void _cr_gfx_end_group(struct CGContext *c, double alpha);
 void _cr_gfx_translate(struct CGContext *c, double tx, double ty);
 void _cr_gfx_scale(struct CGContext *c, double sx, double sy);
 /* m is a, b, c, d, tx, ty as in CGAffineTransform */

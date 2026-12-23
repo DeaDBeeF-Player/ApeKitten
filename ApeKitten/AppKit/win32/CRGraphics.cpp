@@ -95,6 +95,14 @@ struct Saved {
     Gdiplus::GraphicsState token;
 };
 
+/* What a context draws into outside of a group (_cr_gfx_begin_group); target is NULL if there was no memory for one */
+struct Group {
+    Group *outer;
+    CGImage *target;
+    Gdiplus::Graphics *g;
+    int sp; /* states below it are not restored inside of the group */
+};
+
 } // namespace
 
 struct CGContext {
@@ -104,6 +112,7 @@ struct CGContext {
     State cur;
     Saved *stack;
     int sp, cap;
+    Group *group; /* the innermost one */
     /* during a painting operation under a mask (begin_paint): what `target` and `g` are otherwise */
     CGImage *parent;
     Gdiplus::Graphics *parent_g;
@@ -1040,6 +1049,7 @@ struct CGContext *_cr_gfx_retain(struct CGContext *c) {
 
 void _cr_gfx_release(struct CGContext *c) {
     if (!c || InterlockedDecrement(&c->refs) > 0) return;
+    while (c->group) _cr_gfx_end_group(c, 1.0);
     flush(c);
     delete c->g;
     _cr_image_release(c->target);
@@ -1078,12 +1088,73 @@ void _cr_gfx_save(struct CGContext *c) {
 }
 
 void _cr_gfx_restore(struct CGContext *c) {
-    if (!c || c->sp <= 0) return;
+    if (!c || c->sp <= (c->group ? c->group->sp : 0)) return;
     release_coverage(c->cur.mask);
     release_edges(c->cur.edges);
     c->sp--;
     c->cur = c->stack[c->sp].state;
     c->g->Restore(c->stack[c->sp].token);
+}
+
+/* The group is drawn into an image as big as the target, so that the transform stays. The clip is only there to save time:
+   its soft edges and the mask count when the group is painted. */
+void _cr_gfx_begin_group(struct CGContext *c) {
+    if (!c) return;
+    Group *group = (Group *)calloc(1, sizeof(*group));
+    if (!group) return;
+    int depth = c->sp;
+    _cr_gfx_save(c);
+    if (c->sp == depth) {
+        free(group);
+        return;
+    }
+    group->sp = c->sp;
+    group->outer = c->group;
+    c->group = group;
+    CGImage *layer = _cr_image_create((size_t)c->target->w, (size_t)c->target->h);
+    Gdiplus::Graphics *g = layer ? new Gdiplus::Graphics(layer->bmp) : NULL;
+    if (!g || g->GetLastStatus() != Gdiplus::Ok) {
+        delete g;
+        _cr_image_release(layer);
+        return;
+    }
+    flush(c);
+    setup_graphics(g);
+    Gdiplus::Region clip;
+    set_identity(c->g);
+    c->g->GetClip(&clip);
+    g->SetClip(&clip);
+    group->target = c->target;
+    group->g = c->g;
+    c->target = layer;
+    c->g = g;
+    release_coverage(c->cur.mask);
+    release_edges(c->cur.edges);
+    c->cur.mask = NULL;
+    c->cur.edges = NULL;
+    c->cur.alpha = 1.0;
+}
+
+void _cr_gfx_end_group(struct CGContext *c, double alpha) {
+    Group *group = c ? c->group : NULL;
+    if (!group) return;
+    while (c->sp > group->sp) _cr_gfx_restore(c);
+    CGImage *layer = NULL;
+    if (group->target) {
+        flush(c);
+        layer = c->target;
+        delete c->g;
+        c->target = group->target;
+        c->g = group->g;
+    }
+    c->group = group->outer;
+    free(group);
+    _cr_gfx_restore(c);
+    if (!layer) return;
+    Mat place = {1, 0, 0, 1, 0, 0};
+    draw_bitmap(c, layer, place, alpha);
+    flush(c);
+    _cr_image_release(layer);
 }
 
 void _cr_gfx_translate(struct CGContext *c, double tx, double ty) {

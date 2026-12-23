@@ -32,10 +32,17 @@ typedef struct {
     cairo_pattern_t *mask; /* the product of the masks of CGContextClipToMask, for the identity matrix, or NULL */
 } _CRCGColors;
 
+/* An open group of _crb_begin_group: states below sp are not restored inside of it */
+typedef struct _CRCGGroup {
+    struct _CRCGGroup *outer;
+    int sp;
+} _CRCGGroup;
+
 typedef struct {
     _CRCGColors cur;
     _CRCGColors *stack;
     int sp, cap;
+    _CRCGGroup *group; /* the innermost one */
     double deviceScale; /* of _cr_cg_set_device_scale, or 0 */
 } _CRCGData;
 
@@ -46,6 +53,11 @@ static void _cr_cg_data_free(void *p) {
     if (d->cur.mask) cairo_pattern_destroy(d->cur.mask);
     for (int i = 0; i < d->sp; i++) {
         if (d->stack[i].mask) cairo_pattern_destroy(d->stack[i].mask);
+    }
+    while (d->group) {
+        _CRCGGroup *outer = d->group->outer;
+        free(d->group);
+        d->group = outer;
     }
     free(d->stack);
     free(d);
@@ -238,10 +250,50 @@ void CGContextRestoreGState(CGContextRef c) {
     if (!c) return;
     /* a restore without a save does nothing, as with CoreGraphics; for cairo it is an error for good */
     _CRCGData *d = cairo_get_user_data(c, &g_cgDataKey);
-    if (!d || d->sp <= 0) return;
+    if (!d || d->sp <= (d->group ? d->group->sp : 0)) return;
     if (d->cur.mask) cairo_pattern_destroy(d->cur.mask);
     d->cur = d->stack[--d->sp];
     cairo_restore(c);
+}
+
+/* The clip and the mask count once, when the group is painted: inside of it they would do so again at soft edges */
+void _crb_begin_group(CGContextRef c) {
+    _CRCGData *d = c ? _cr_cg_data(c) : NULL;
+    _CRCGGroup *group = d ? calloc(1, sizeof(*group)) : NULL;
+    if (!group) return;
+    int depth = d->sp;
+    CGContextSaveGState(c);
+    if (d->sp == depth) {
+        cairo_restore(c);
+        free(group);
+        return;
+    }
+    group->sp = d->sp;
+    group->outer = d->group;
+    d->group = group;
+    cairo_push_group(c);
+    cairo_reset_clip(c);
+    if (d->cur.mask) cairo_pattern_destroy(d->cur.mask);
+    d->cur.mask = NULL;
+    d->cur.alpha = 1.0;
+}
+
+void _crb_end_group(CGContextRef c, CGFloat alpha) {
+    _CRCGData *d = c ? cairo_get_user_data(c, &g_cgDataKey) : NULL;
+    _CRCGGroup *group = d ? d->group : NULL;
+    if (!group) return;
+    while (d->sp > group->sp) CGContextRestoreGState(c);
+    cairo_pattern_t *picture = cairo_pop_group(c);
+    d->group = group->outer;
+    free(group);
+    CGContextRestoreGState(c);
+    cairo_save(c);
+    cairo_set_source(c, picture);
+    _cr_cg_begin_mask(c);
+    cairo_paint_with_alpha(c, alpha * _crb_context_alpha(c));
+    _cr_cg_end_mask(c);
+    cairo_restore(c);
+    cairo_pattern_destroy(picture);
 }
 
 /* Whether cairo takes the transform */

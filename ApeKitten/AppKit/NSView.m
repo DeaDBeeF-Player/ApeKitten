@@ -918,16 +918,15 @@ static NSRect _CRViewDirtyRect(NSView *view, CGContextRef c, int width, int heig
 
 void _CRViewDraw(NSView *view, BOOL hasDraw, CGContextRef c, int width, int height) {
     if (!view) return;
-    CALayer *rootLayer = view.layer;
-    if (rootLayer) {
-        /* the layer tree first, what drawRect: draws goes on top of it */
-        _CRViewPaintLayerTree(view, rootLayer, c, width, height);
-    }
-    if (hasDraw) {
+    void (^draw)(void) = !hasDraw ? nil : ^{
         _CRGraphicsContextPush(c, (CGFloat)height, [view isFlipped]);
         [view drawRect:_CRViewDirtyRect(view, c, width, height)];
         _CRGraphicsContextPop();
-    }
+    };
+    CALayer *rootLayer = view.layer;
+    /* the layer tree first, what drawRect: draws goes on top of it */
+    if (rootLayer) _CRViewPaintLayerTreeAndContent(view, rootLayer, c, width, height, draw);
+    else if (draw) draw();
 }
 
 /* --- Which views take the keyboard focus by themselves ---

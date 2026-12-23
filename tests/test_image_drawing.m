@@ -978,6 +978,110 @@ static void test_context_alpha_shadow(void) {
     ASSERT_TRUE(abs(layer_pixel_alpha(0.5, 50) - 128) <= 3);
 }
 
+/* --- The opacity of layers: the colours are those of Core Animation --- */
+
+static CALayer *solid_layer(CGRect frame, NSColor *colour, float opacity) {
+    CALayer *layer = [CALayer layer];
+    layer.frame = frame;
+    layer.backgroundColor = (__bridge CGColorRef)colour;
+    layer.opacity = opacity;
+    return layer;
+}
+
+static NSImage *layer_image(CALayer *root, int width, int height, void (^content)(void)) {
+    NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(width, height)];
+    [image lockFocus];
+    _CRViewPaintLayerTreeAndContent((NSView *_Nonnull)nil, root, [NSGraphicsContext currentContext].CGContext, width,
+                                    height, content);
+    [image unlockFocus];
+    return image;
+}
+
+static void test_layer_opacity_fades_sublayers_as_one_picture(void) {
+    CALayer *root = [CALayer layer];
+    CALayer *group = solid_layer(CGRectMake(0, 0, 40, 20), rgb(1, 0, 0), 0.5f);
+    [group addSublayer:solid_layer(CGRectMake(10, 0, 20, 20), rgb(0, 1, 0), 1)];
+    [group addSublayer:solid_layer(CGRectMake(20, 0, 20, 20), rgb(0, 0, 1), 0.5f)];
+    [root addSublayer:group];
+    NSImage *image = layer_image(root, 60, 20, nil);
+    ASSERT_NEAR_PIXEL(image, 5, 10, 0x80800000u);
+    ASSERT_NEAR_PIXEL(image, 15, 10, 0x80008000u);
+    ASSERT_NEAR_PIXEL(image, 25, 10, 0x80004040u);
+    ASSERT_NEAR_PIXEL(image, 35, 10, 0x80400040u);
+    ASSERT_EQ(image_pixel(image, 50, 10), 0);
+    group.opacity = 0;
+    ASSERT_EQ(count_other_pixels(layer_image(root, 60, 20, nil), 0), 0);
+
+    /* the shadow and the border of the layer itself */
+    root = [CALayer layer];
+    CALayer *box = solid_layer(CGRectMake(10, 10, 20, 20), rgb(1, 0, 0), 0.5f);
+    box.shadowOpacity = 1;
+    box.shadowRadius = 0;
+    box.shadowOffset = CGSizeMake(10, 0);
+    box.borderWidth = 4;
+    box.borderColor = (__bridge CGColorRef)rgb(0, 0, 1);
+    [root addSublayer:box];
+    image = layer_image(root, 60, 40, nil);
+    ASSERT_NEAR_PIXEL(image, 20, 20, 0x80800000u);
+    ASSERT_NEAR_PIXEL(image, 35, 20, 0x80000000u);
+    ASSERT_NEAR_PIXEL(image, 11, 20, 0x80000080u);
+    ASSERT_NEAR_PIXEL(image, 29, 20, 0x80000080u);
+}
+
+static void test_layer_opacity_fades_what_the_view_draws(void) {
+    CALayer *root = solid_layer(CGRectZero, rgb(1, 0, 0), 0.5f);
+    __block int calls = 0;
+    void (^content)(void) = ^{
+        calls++;
+        CGContextRef c = [NSGraphicsContext currentContext].CGContext;
+        if (root.opacity < 1) CGContextRestoreGState(c); /* one too many ends nothing outside of the group */
+        CGContextSetRGBFillColor(c, 0, 1, 0, 1);
+        CGContextFillRect(c, CGRectMake(20, 0, 20, 20));
+    };
+    NSImage *image = layer_image(root, 40, 20, content);
+    ASSERT_NEAR_PIXEL(image, 10, 10, 0x80800000u);
+    ASSERT_NEAR_PIXEL(image, 30, 10, 0x80008000u);
+    root.opacity = 1;
+    image = layer_image(root, 40, 20, content);
+    ASSERT_NEAR_PIXEL(image, 10, 10, RED);
+    ASSERT_NEAR_PIXEL(image, 30, 10, 0xFF00FF00u);
+    ASSERT_EQ(calls, 2);
+    root.opacity = 0;
+    ASSERT_EQ(count_other_pixels(layer_image(root, 40, 20, content), 0), 0);
+    ASSERT_EQ(calls, 2);
+}
+
+/* The soft edges of a clip, a mask and the alpha of the context count once for a group */
+static void test_layer_opacity_under_a_clip(void) {
+    CGContextRef m = CGBitmapContextCreateARGB32(40, 40);
+    CGContextSetRGBFillColor(m, 0, 0, 0, 0.5);
+    CGContextFillRect(m, CGRectMake(0, 0, 40, 40));
+    CGImageRef mask = CGBitmapContextCreateImage(m);
+    CGContextRelease(m);
+    CALayer *root = [CALayer layer];
+    root.opacity = 0.5f;
+    [root addSublayer:solid_layer(CGRectMake(0, 0, 40, 40), rgb(1, 0, 0), 1)];
+    for (int masked = 0; masked < 2; masked++) {
+        NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(40, 40)];
+        [image lockFocus];
+        CGContextRef c = [NSGraphicsContext currentContext].CGContext;
+        CGContextSetAlpha(c, 0.5);
+        if (masked) CGContextClipToMask(c, CGRectMake(0, 0, 40, 40), mask);
+        CGContextMoveToPoint(c, 0, 0); /* the diagonal covers half of its pixels */
+        CGContextAddLineToPoint(c, 40, 0);
+        CGContextAddLineToPoint(c, 40, 40);
+        CGContextClosePath(c);
+        CGContextClip(c);
+        _CRViewPaintLayerTree((NSView *_Nonnull)nil, root, c, 40, 40);
+        [image unlockFocus];
+        int inside = (int)(image_pixel(image, 35, 20) >> 24), edge = (int)(image_pixel(image, 20, 19) >> 24);
+        ASSERT_TRUE(abs(inside - (masked ? 32 : 64)) <= 2);
+        ASSERT_TRUE(abs(edge - inside / 2) <= 4);
+        ASSERT_EQ(image_pixel(image, 5, 5), 0);
+    }
+    CGImageRelease(mask);
+}
+
 /* CATextLayer's font. A layer is compared with a string drawn with the font which is expected. */
 
 static NSString *const layer_text = @"iiiiiiii WWW";
@@ -1308,6 +1412,9 @@ void run_image_drawing_tests(void) {
     RUN_TEST(test_context_alpha_nsimage);
     RUN_TEST(test_context_alpha_text);
     RUN_TEST(test_context_alpha_shadow);
+    RUN_TEST(test_layer_opacity_fades_sublayers_as_one_picture);
+    RUN_TEST(test_layer_opacity_fades_what_the_view_draws);
+    RUN_TEST(test_layer_opacity_under_a_clip);
     RUN_TEST(test_scale_of_zero_ends_with_the_state);
     RUN_TEST(test_text_and_images_through_a_mask);
     RUN_TEST(test_line_widths_of_a_drawing_context);

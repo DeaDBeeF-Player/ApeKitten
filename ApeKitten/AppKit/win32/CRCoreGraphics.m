@@ -18,6 +18,8 @@
 
 void CGContextSaveGState(CGContextRef c) { _cr_gfx_save(c); }
 void CGContextRestoreGState(CGContextRef c) { _cr_gfx_restore(c); }
+void _crb_begin_group(CGContextRef c) { _cr_gfx_begin_group(c); }
+void _crb_end_group(CGContextRef c, CGFloat alpha) { _cr_gfx_end_group(c, alpha); }
 void CGContextTranslateCTM(CGContextRef c, CGFloat tx, CGFloat ty) { _cr_gfx_translate(c, tx, ty); }
 void CGContextScaleCTM(CGContextRef c, CGFloat sx, CGFloat sy) { _cr_gfx_scale(c, sx, sy); }
 void _crb_set_flipped(CGContextRef c, BOOL flipped) { _cr_gfx_set_flipped(c, flipped ? 1 : 0); }

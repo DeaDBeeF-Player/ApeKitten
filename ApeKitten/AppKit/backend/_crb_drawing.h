@@ -38,6 +38,12 @@ extern void _crb_set_ctm(CGContextRef _Nullable c, CGAffineTransform ctm);
 /* The alpha of CGContextSetAlpha, which every backend applies to all it paints, text included */
 extern CGFloat _crb_context_alpha(CGContextRef _Nullable c);
 
+/* What is drawn between the two calls is one picture, which the end call paints with the opacity (multiplied with the
+   context's alpha, which is 1 inside of the group): what overlaps in it does not show through. The graphics state is saved
+   by the first call and restored by the second. Groups nest. */
+extern void _crb_begin_group(CGContextRef _Nullable c);
+extern void _crb_end_group(CGContextRef _Nullable c, CGFloat alpha);
+
 /* Draws the picture upright, also where y points down (CGContextDrawImage draws upside down there), with an opacity which
    is multiplied with the context's alpha: what controls, layers and image views show */
 extern void _crb_draw_image(CGContextRef _Nullable c, CGRect rect, CGImageRef _Nullable image, CGFloat alpha);

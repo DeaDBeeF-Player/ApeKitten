@@ -32,6 +32,10 @@ extern void _CRSetCurrentColor(BOOL stroke, const CGFloat rgba[_Nonnull 4]);
 
 /* Paints the layer tree of a view, whose size is width x height, into c (y axis pointing down) */
 extern void _CRViewPaintLayerTree(NSView *view, CALayer *root, CGContextRef c, int width, int height);
+/* The same with what the view draws itself on top of the layers, faded with them by the opacity of the root layer (content
+   is not called for an opacity of 0) */
+extern void _CRViewPaintLayerTreeAndContent(NSView *view, CALayer *root, CGContextRef c, int width, int height,
+                                            void (^_Nullable content)(void));
 
 extern NSString *_CRSystemFontFamily(void);
 /* A font of a family (nil: the system's) with the traits of backend/_crb_text.h (CRFontTraits: bold, italic, medium,
