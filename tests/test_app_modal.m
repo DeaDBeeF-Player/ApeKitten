@@ -405,11 +405,84 @@ static void test_set_frame_moves_and_sizes_a_placed_window(void) {
     pump();
 }
 
-/* A window which has no place yet keeps the one it gets when it is first shown (in the middle): -setFrame: gives it
-   the size only, the program did not know where it would be */
-static void test_set_frame_before_the_first_show_keeps_the_first_place(void) {
+static NSWindow *window_at(CGFloat x, CGFloat y, CGFloat width, CGFloat height) {
+    return [[NSWindow alloc] initWithContentRect:NSMakeRect(x, y, width, height)
+                                       styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                                         backing:NSBackingStoreBuffered
+                                           defer:NO];
+}
+
+/* The origin given to a new window is where it opens (all measured on macOS: also next to a main window, after
+   -setFrame:display:, and with the top kept by -setContentSize:). A title bar which the window manager adds may move
+   the content down by its height. */
+static void test_window_opens_at_its_origin(void) {
+    close_shown_windows();
+    NSWindow *main = show_window(600, 400);
+    NSWindow *window = window_at(130, 160, 300, 220);
+    ASSERT_DOUBLE_EQ(window.frame.origin.x, 130, 0.01);
+    ASSERT_DOUBLE_EQ(window.frame.origin.y, 160, 0.01);
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    if (screen_positions_known()) {
+        ASSERT_DOUBLE_EQ(native_origin(window).x, 130, 12.0);
+        ASSERT_DOUBLE_EQ(native_origin(window).y, 160, 40.0);
+        /* shown again it is where it was */
+        NSPoint before = native_origin(window);
+        [window orderOut:nil];
+        pump();
+        [window makeKeyAndOrderFront:nil];
+        pump();
+        ASSERT_DOUBLE_EQ(native_origin(window).x, before.x, 1.0);
+        ASSERT_DOUBLE_EQ(native_origin(window).y, before.y, 40.0);
+    }
+    [window close];
+
+    window = window_at(10, 20, 300, 220);
+    [window setFrame:NSMakeRect(210, 120, 320, 240) display:NO];
+    ASSERT_TRUE(NSEqualRects(window.frame, NSMakeRect(210, 120, 320, 240)));
+    [window setContentSize:NSMakeSize(320, 230)];
+    ASSERT_DOUBLE_EQ(window.frame.origin.y, 130, 0.01);
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    if (screen_positions_known()) {
+        ASSERT_DOUBLE_EQ(native_origin(window).x, 210, 12.0);
+        ASSERT_DOUBLE_EQ(native_origin(window).y, 130, 40.0);
+    }
+    [window close];
+    [main close];
+    pump();
+}
+
+/* As on macOS, a window with a title bar never opens where it cannot be reached */
+static void test_window_opens_inside_the_screen(void) {
+    if (!screen_positions_known()) return;
+    close_shown_windows();
+    NSRect area = NSScreen.screens[0].visibleFrame;
+    const NSPoint asked[] = { { 100, -150 }, { 100, NSMaxY(area) - 40 }, { -200, 200 }, { NSMaxX(area) - 40, 200 },
+                              { 9000, 9000 }, { -9000, -9000 } };
+    for (size_t i = 0; i < sizeof(asked) / sizeof(asked[0]); i++) {
+        NSWindow *window = window_at(asked[i].x, asked[i].y, 300, 220);
+        [window makeKeyAndOrderFront:nil];
+        pump();
+        NSRect r = { native_origin(window), window.frame.size };
+        ASSERT_TRUE(NSMinX(r) >= NSMinX(area) - 1.0 && NSMaxX(r) <= NSMaxX(area) + 12.0);
+        ASSERT_TRUE(NSMaxY(r) <= NSMaxY(area) + 1.0 && NSMinY(r) >= NSMinY(area) - 40.0);
+        [window close];
+    }
+    /* one which is too high has its top on the screen */
+    NSWindow *window = window_at(100, 100, 300, area.size.height + 200);
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    ASSERT_TRUE(native_origin(window).y + window.frame.size.height <= NSMaxY(area) + 1.0);
+    [window close];
+    pump();
+}
+
+/* A window which asks to be centred is, with the size it has by then: -setFrame: does not place it */
+static void test_set_frame_before_the_first_show_of_a_centred_window(void) {
     close_shown_windows();
     NSWindow *window = new_window(200, 100);
+    window.crCentersWhenFirstShown = YES;
     [window setFrame:NSMakeRect(0, 0, 300, 150) display:NO];
     ASSERT_DOUBLE_EQ(window.frame.size.width, 300, 0.5);
     ASSERT_DOUBLE_EQ(window.frame.size.height, 150, 0.5);
@@ -528,7 +601,10 @@ static void test_window_first_shown_over_the_main_window(void) {
     [main center];
     [main makeKeyAndOrderFront:nil];
     pump();
-    NSWindow *other = show_window(200, 100);
+    NSWindow *other = new_window(200, 100);
+    other.crCentersWhenFirstShown = YES;
+    [other makeKeyAndOrderFront:nil];
+    pump();
     /* (the toolkit may make a window larger than asked for: its real size is the one which is centred) */
     NSPoint m = content_middle(main, main.frame.size.width, main.frame.size.height);
     NSPoint o = content_middle(other, other.frame.size.width, other.frame.size.height);
@@ -1034,7 +1110,9 @@ void run_app_modal_tests(void) {
     RUN_TEST(test_frame_origin_is_on_the_screen);
     RUN_TEST(test_set_frame_origin_and_top_left_move_the_window);
     RUN_TEST(test_set_frame_moves_and_sizes_a_placed_window);
-    RUN_TEST(test_set_frame_before_the_first_show_keeps_the_first_place);
+    RUN_TEST(test_window_opens_at_its_origin);
+    RUN_TEST(test_window_opens_inside_the_screen);
+    RUN_TEST(test_set_frame_before_the_first_show_of_a_centred_window);
     RUN_TEST(test_screens_list_the_monitors_with_their_work_areas);
     RUN_TEST(test_center_before_showing);
     RUN_TEST(test_window_first_shown_over_the_main_window);

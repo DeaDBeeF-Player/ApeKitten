@@ -88,6 +88,7 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
     __weak NSWindow *_sheetParent; /* set while this window is attached to another one as its sheet */
     BOOL _positionChosen;        /* -center or a saved frame placed the window: it is not placed when first shown */
     BOOL _placementDone;         /* the window was shown once (its first place was chosen) */
+    NSPoint _askedOrigin;        /* the bottom left the program gave with the size, for the first show */
     BOOL _miniaturized;          /* as the backend tells */
     BOOL _viewsShown;            /* what the view controllers were told of */
     BOOL _offScreen;             /* ordered in, but the system keeps it off the screen (another workspace, ...) */
@@ -350,6 +351,7 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
         [NSApplication sharedApplication];
         _toolbarItems = [NSMutableArray array];
         _styleMask = style;
+        _askedOrigin = contentRect.origin;
         _releasedWhenClosed = ![self isKindOfClass:[NSPanel class]]; /* AppKit's defaults (see the header) */
         _cr_window_registry_add(self);
         _peer = _crb_window_create((__bridge void *)self, contentRect.size,
@@ -552,7 +554,7 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
 - (NSRect)frame {
     int w = 0, h = 0;
     if (_peer) _crb_window_size(_peer, &w, &h);
-    NSPoint origin = [self _hasPlace] ? [self _screenOrigin] : NSZeroPoint;
+    NSPoint origin = [self _hasPlace] ? [self _screenOrigin] : _askedOrigin;
     /* a window which has no size yet (not shown: GTK 3 says 1 x 1) is as large as it is asked to be */
     CGFloat width = w > 1 ? (CGFloat)w : (_wantedContentSize.width > 0.0 ? _wantedContentSize.width : _minSize.width);
     CGFloat height = h > 1 ? (CGFloat)h
@@ -939,8 +941,9 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
     (void)flag;
     if (!_peer || frameRect.size.width <= 0 || frameRect.size.height <= 0) return;
     /* the move is worked out on the window as it is now (see _placementOffset), before the new size; a window which
-       has no place yet only takes the size (see the header) */
+       has no place yet is put there when it is first shown (see the header) */
     BOOL move = [self _hasPlace] && !_sheetParent;
+    if (!move) _askedOrigin = frameRect.origin;
     if (move) {
         /* the top left is placed first: the window keeps it when it takes the new size */
         NSPoint offset = [self _placementOffset];
@@ -962,6 +965,7 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
 
 - (void)setContentSize:(NSSize)size {
     if (_peer && size.width > 0 && size.height > 0) {
+        _askedOrigin.y += _wantedContentSize.height - size.height; /* the top stays, as in AppKit */
         _wantedContentSize = size;
         [self _applyWantedContentSize];
     }
@@ -1075,8 +1079,10 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
 }
 
 /* --- Where a window first appears ---
-   A window which the program has not placed (-center, a saved frame) is put where AppKit puts one: in the middle of
-   the main window, or of the screen if there is no other window. Once shown it is never moved by this code again. */
+   A saved frame, or what the program chose with -center, -setFrameOrigin: and the like; else, as in AppKit, the origin
+   the window was made with (-initWithContentRect:..., -setFrame:display:). A window with -crCentersWhenFirstShown is put
+   in the middle of the main window instead, or of the screen if there is no other window. Once shown it is never moved
+   by this code again. */
 
 - (NSString *)_savedFrameKey:(NSString *)name {
     return name.length > 0 ? [@"NSWindow Frame " stringByAppendingString:name] : nil;
@@ -1117,20 +1123,56 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
     if (self.frameAutosaveName.length > 0) [self saveFrameUsingName:self.frameAutosaveName];
 }
 
-/* Windows without a title bar (popups, overlays) are not placed */
+/* Whether the window can be the one another is put over */
 - (BOOL)_canAnchor:(NSWindow *)candidate {
     return candidate && candidate != self && candidate->_peer && !candidate->_sheetParent &&
            !candidate->_miniaturized && [candidate isVisible];
 }
 
+/* The asked origin, moved so that the window with its title bar is inside the part of the screen which windows may use:
+   the screen it overlaps most, or the primary one. A window which is too high has its top there. */
+- (NSPoint)_reachableOriginForSize:(NSSize)size {
+    NSRect frames[16], visible[16];
+    CGFloat scales[16];
+    int count = _crb_screens(frames, visible, scales, 16);
+    NSPoint offset = [self _placementOffset]; /* (the title bar and the left border, where they are known by now) */
+    NSRect outer = NSMakeRect(_askedOrigin.x + offset.x, _askedOrigin.y, size.width - 2 * offset.x,
+                              size.height + offset.y);
+    int best = 0;
+    CGFloat most = 0.0;
+    for (int i = 0; i < count; i++) {
+        NSRect common = NSIntersectionRect(outer, frames[i]);
+        CGFloat area = common.size.width * common.size.height;
+        if (area > most) {
+            most = area;
+            best = i;
+        }
+    }
+    if (count > 0) {
+        NSRect area = visible[best];
+        outer.origin.x = MAX(MIN(outer.origin.x, NSMaxX(area) - outer.size.width), NSMinX(area));
+        outer.origin.y = MIN(MAX(outer.origin.y, NSMinY(area)), NSMaxY(area) - outer.size.height);
+    }
+    return NSMakePoint(outer.origin.x - offset.x, outer.origin.y);
+}
+
 - (void)_placeBeforeFirstShow {
     if (_placementDone || !_peer) return;
-    _placementDone = YES;
-    if (_sheetParent || !(_styleMask & NSWindowStyleMaskTitled)) return;
-    if (!_positionChosen && self.frameAutosaveName.length > 0) [self setFrameUsingName:self.frameAutosaveName];
-    if (_positionChosen) return;
-    NSWindow *anchor = [self _canAnchor:g_menuWindow] ? g_menuWindow : ([self _canAnchor:g_lastKeyWindow] ? g_lastKeyWindow : nil);
+    BOOL titled = (_styleMask & NSWindowStyleMaskTitled) != 0;
+    if (!_sheetParent && titled && !_positionChosen && self.frameAutosaveName.length > 0) {
+        [self setFrameUsingName:self.frameAutosaveName];
+    }
+    BOOL place = !_sheetParent && !_positionChosen;
     int w = (int)_wantedContentSize.width, h = (int)(_wantedContentSize.height + [self _chromeHeight]);
+    BOOL centre = titled && self.crCentersWhenFirstShown;
+    if (place && !centre) {
+        /* as in AppKit, a window without a title bar (a popup, an overlay) is not kept on the screen */
+        NSPoint origin = titled ? [self _reachableOriginForSize:NSMakeSize(w, h)] : _askedOrigin;
+        [self _moveFrameToOrigin:origin height:h];
+    }
+    _placementDone = YES;
+    if (!place || !centre) return;
+    NSWindow *anchor = [self _canAnchor:g_menuWindow] ? g_menuWindow : ([self _canAnchor:g_lastKeyWindow] ? g_lastKeyWindow : nil);
     if (anchor) {
         _crb_window_center_over(_peer, anchor->_peer, w, h);
     } else {

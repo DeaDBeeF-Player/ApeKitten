@@ -201,12 +201,19 @@ static void test_the_square_has_the_keyboard_when_the_panel_opens(void) {
                                                        defer:NO];
     NSColorWell *well = [[NSColorWell alloc] initWithFrame:NSMakeRect(20, 20, 44, 24)];
     [window.contentView addSubview:well];
+    BOOL isNew = ![NSColorPanel sharedColorPanelExists]; /* (another suite of the same process may have shown it) */
+    [window center];
     [window makeKeyAndOrderFront:nil];
     pump(100);
     for (int time = 0; time < 2; time++) {
         [well activate:YES];
         pump(300);
         NSColorPanel *panel = [NSColorPanel sharedColorPanel];
+        if (isNew) {
+            /* it opens over the window of the well, not at the origin it was made with (the corner of the screen) */
+            ASSERT_DOUBLE_EQ(NSMidX(panel.frame), NSMidX(window.frame), 12.0);
+            ASSERT_DOUBLE_EQ(NSMidY(panel.frame), NSMidY(window.frame), 40.0);
+        }
         ASSERT_TRUE(panel.firstResponder == [panel _crPicker].square);
 #ifndef _WIN32
         ASSERT_TRUE(gtk_window_get_focus(GTK_WINDOW([panel _gtkWindowWidget])) == [[panel _crPicker].square _gtkWidget]);

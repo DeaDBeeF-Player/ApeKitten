@@ -109,6 +109,15 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
 @property (nonatomic, assign) BOOL titlebarAppearsTransparent;
 @property (nonatomic, assign, getter=isMovableByWindowBackground) BOOL movableByWindowBackground;
 
+/* Not in AppKit: a window with a title bar which nothing has placed (no saved frame, no -center, -setFrameOrigin: and
+   the like) first opens in the middle of the main window, or of the screen when there is no other window, whatever
+   origin it was made with. For programs whose windows carry an origin which says nothing about the place they want. */
+@property (nonatomic, assign) BOOL crCentersWhenFirstShown;
+
+/* As in AppKit, the window first opens with the bottom left of its content at the origin, unless a saved frame, -center,
+   -setFrameOrigin: or the like places it; one with a title bar is moved to where all of it can be reached. X11 places
+   a window with its title bar, whose height is not known before: the content is lower by it. Where the platform does
+   not let a program place its windows (Wayland), the system chooses the place. */
 - (instancetype)initWithContentRect:(NSRect)contentRect
                           styleMask:(NSWindowStyleMask)style
                             backing:(NSBackingStoreType)backingStoreType
@@ -162,11 +171,11 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
 @property (nonatomic, readonly, getter=isOnActiveSpace) BOOL onActiveSpace;
 /* The frame is in screen coordinates, as in AppKit (points, Y up from the bottom left of the primary monitor): its
    origin is the bottom left of the window, its size is that of the content with the menu bar and toolbar the window
-   shows itself (the title bar and the borders the system draws are not in it). The origin is zero where the platform
-   does not tell where windows are (Wayland) and for a window which is neither shown nor placed yet.
+   shows itself (the title bar and the borders the system draws are not in it). The origin of a shown window is zero
+   where the platform does not tell where windows are (Wayland).
    -setFrame:display: moves a window which has a place (it was shown, or placed with -center, -setFrameOrigin:,
-   -setFrameTopLeftPoint: or a saved frame); one which has none keeps the place it gets when first shown, and only takes
-   the size. Where the platform does not let a program place its windows (Wayland), nothing moves. */
+   -setFrameTopLeftPoint: or a saved frame); for one which has none the origin replaces that of -initWithContentRect:.
+   Where the platform does not let a program place its windows (Wayland), nothing moves. */
 - (void)setFrame:(NSRect)frameRect display:(BOOL)flag;
 - (void)setFrame:(NSRect)frameRect display:(BOOL)displayFlag animate:(BOOL)animateFlag;
 - (void)setFrameOrigin:(NSPoint)point;

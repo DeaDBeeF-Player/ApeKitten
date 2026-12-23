@@ -40,6 +40,7 @@ static NSColorPanel *g_panel;
                                                       defer:NO];
         g_panel.title = @"Color";
         g_panel.worksWhenModal = YES;
+        g_panel.crCentersWhenFirstShown = YES; /* over the window it is opened from: it is made without a place */
         g_panel->_continuous = YES;
         g_panel->_showsAlpha = YES;
         g_panel->_color = [NSColor whiteColor];
