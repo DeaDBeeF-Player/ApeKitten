@@ -1082,6 +1082,61 @@ static void test_layer_opacity_under_a_clip(void) {
     CGImageRelease(mask);
 }
 
+/* The number of pixels with ink (alpha of 0x80 or more) in the rows [from, to) from the top */
+static int ink_in_rows(CGImageRef picture, int from, int to) {
+    cairo_surface_t *s = (cairo_surface_t *)picture;
+    cairo_surface_flush(s);
+    int count = 0;
+    for (int y = from; y < to; y++) {
+        const uint32_t *row = (const uint32_t *)(const void *)(cairo_image_surface_get_data(s) +
+                                                               (size_t)y * (size_t)cairo_image_surface_get_stride(s));
+        for (int x = 0; x < cairo_image_surface_get_width(s); x++) count += row[x] >= 0x80000000u;
+    }
+    return count;
+}
+
+/* The layers of a view which is not flipped, as a window paints them: the context has y pointing down. Pictures, text and
+   what a delegate draws are upright. */
+@interface LayerDrawer : NSObject <CALayerDelegate>
+@end
+
+@implementation LayerDrawer
+- (void)drawLayer:(CALayer *)layer inContext:(void *)ctx {
+    (void)layer;
+    (void)ctx;
+    [@"_" drawAtPoint:NSMakePoint(0, 0) withAttributes:@{ NSFontAttributeName: [NSFont systemFontOfSize:30],
+                                                          NSForegroundColorAttributeName: rgb(1, 0, 0) }];
+}
+@end
+
+static void test_layers_are_upright_in_a_view_which_is_not_flipped(void) {
+    LayerDrawer *drawer = [[LayerDrawer alloc] init];
+    for (int kind = 0; kind < 3; kind++) {
+        CALayer *layer = kind == 1 ? [CATextLayer layer] : [CALayer layer];
+        if (kind == 0) {
+            NSImage *lower = [[NSImage alloc] initWithSize:NSMakeSize(40, 40)];
+            [lower lockFocus];
+            [rgb(1, 0, 0) setFill];
+            NSRectFill(NSMakeRect(0, 0, 40, 10));
+            [lower unlockFocus];
+            layer.contents = lower;
+        } else if (kind == 1) {
+            ((CATextLayer *)layer).string = @"_";
+            ((CATextLayer *)layer).fontSize = 30;
+            ((CATextLayer *)layer).foregroundColor = (__bridge CGColorRef)rgb(1, 0, 0);
+        } else {
+            layer.delegate = drawer;
+        }
+        CGContextRef c = CGBitmapContextCreateARGB32(40, 40);
+        _CRViewPaintLayerTree((NSView *_Nonnull)nil, layer, c, 40, 40);
+        CGImageRef picture = CGBitmapContextCreateImage(c);
+        ASSERT_EQ(ink_in_rows(picture, 0, 20), 0);
+        ASSERT_TRUE(ink_in_rows(picture, 20, 40) > 10);
+        CGImageRelease(picture);
+        CGContextRelease(c);
+    }
+}
+
 /* CATextLayer's font. A layer is compared with a string drawn with the font which is expected. */
 
 static NSString *const layer_text = @"iiiiiiii WWW";
@@ -1415,6 +1470,7 @@ void run_image_drawing_tests(void) {
     RUN_TEST(test_layer_opacity_fades_sublayers_as_one_picture);
     RUN_TEST(test_layer_opacity_fades_what_the_view_draws);
     RUN_TEST(test_layer_opacity_under_a_clip);
+    RUN_TEST(test_layers_are_upright_in_a_view_which_is_not_flipped);
     RUN_TEST(test_scale_of_zero_ends_with_the_state);
     RUN_TEST(test_text_and_images_through_a_mask);
     RUN_TEST(test_line_widths_of_a_drawing_context);

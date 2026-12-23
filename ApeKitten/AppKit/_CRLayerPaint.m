@@ -195,7 +195,10 @@ static void _cr_paint_layer(CALayer *layer, CGContextRef cg, CGRect rect, int de
         }
     }
     if (_cr_layer_has_custom_drawing(layer)) {
+        /* (the space of the layer as it is, which way ever y points) */
+        BOOL flipped = CGContextIsFlipped(cg) != 0;
         _CRGraphicsContextPush(cg, (CGFloat)h, YES);
+        _crb_set_flipped(cg, flipped);
         [layer drawInContext:cg];
         _CRGraphicsContextPop();
     }
@@ -269,11 +272,13 @@ void _CRViewPaintLayerTreeAndContent(NSView *view, CALayer *root, CGContextRef c
     BOOL group = content && opacity > 0.0 && opacity < 1.0;
     if (group) _crb_begin_group(cg);
     CGContextSaveGState(cg);
+    BOOL flipped = CGContextIsFlipped(cg) != 0;
     if (![view isFlipped]) {
         CGContextTranslateCTM(cg, 0, h);
         CGContextScaleCTM(cg, 1, -1);
+        flipped = !flipped;
     }
-    _crb_set_flipped(cg, YES);
+    _crb_set_flipped(cg, flipped);
     _cr_paint_layer(root, cg, CGRectMake(0, 0, w, h), 0, group ? 1.0 : opacity);
     CGContextRestoreGState(cg);
     _cr_layer_painting = wasPainting;
