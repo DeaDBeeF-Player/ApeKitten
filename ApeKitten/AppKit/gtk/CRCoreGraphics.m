@@ -13,6 +13,7 @@
 #import <cairo.h>
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 /* The graphics state which Cairo has no place for: separate fill and stroke colours and the global alpha. It lives
    on the cairo_t (user data) and is saved and restored with it. A colour counts only after it was set. The sources
@@ -145,7 +146,9 @@ static void _cr_cg_end_paint(CGContextRef c, cairo_pattern_t *source) {
    mask at once. So the target always has everything which was drawn, whether a state is saved and restored or not. */
 void _cr_cg_begin_mask(CGContextRef c) {
     _CRCGData *d = cairo_get_user_data(c, &g_cgDataKey);
-    if (d && d->cur.mask) cairo_push_group(c);
+    if (!d || !d->cur.mask) return;
+    cairo_push_group(c);
+    cairo_reset_clip(c); /* (its soft edges count once, when the group is painted) */
 }
 
 void _cr_cg_end_mask(CGContextRef c) {

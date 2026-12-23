@@ -11,6 +11,7 @@
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
 #import "../ApeKitten/AppKit/_CRDrawing.h"
+#import "../ApeKitten/AppKit/_CRTextLayout.h"
 #import "test_harness.h"
 #include <cairo.h>
 #include <dispatch/dispatch.h>
@@ -1128,14 +1129,15 @@ static void test_layer_opacity_under_a_clip(void) {
         _CRViewPaintLayerTree((NSView *_Nonnull)nil, root, c, 40, 40);
         [image unlockFocus];
         int inside = (int)(image_pixel(image, 35, 20) >> 24), edge = (int)(image_pixel(image, 20, 19) >> 24);
-        ASSERT_TRUE(abs(inside - (masked ? 32 : 64)) <= 2);
-        ASSERT_TRUE(abs(edge - inside / 2) <= 4);
+        ASSERT_DOUBLE_EQ(inside, masked ? 32 : 64, 2);
+        /* once, not squared; Wine's GDI+ covers 3 of 8 parts of such a pixel */
+        ASSERT_DOUBLE_EQ((double)edge / inside, 0.45, 0.12);
         ASSERT_EQ(image_pixel(image, 5, 5), 0);
     }
     CGImageRelease(mask);
 }
 
-/* The number of pixels with ink (alpha of 0x80 or more) in the rows [from, to) from the top */
+/* The number of pixels with ink (alpha of 0x40 or more) in the rows [from, to) from the top */
 static int ink_in_rows(CGImageRef picture, int from, int to) {
     cairo_surface_t *s = (cairo_surface_t *)picture;
     cairo_surface_flush(s);
@@ -1143,7 +1145,7 @@ static int ink_in_rows(CGImageRef picture, int from, int to) {
     for (int y = from; y < to; y++) {
         const uint32_t *row = (const uint32_t *)(const void *)(cairo_image_surface_get_data(s) +
                                                                (size_t)y * (size_t)cairo_image_surface_get_stride(s));
-        for (int x = 0; x < cairo_image_surface_get_width(s); x++) count += row[x] >= 0x80000000u;
+        for (int x = 0; x < cairo_image_surface_get_width(s); x++) count += row[x] >= 0x40000000u;
     }
     return count;
 }
@@ -1157,7 +1159,7 @@ static int ink_in_rows(CGImageRef picture, int from, int to) {
 - (void)drawLayer:(CALayer *)layer inContext:(void *)ctx {
     (void)layer;
     (void)ctx;
-    [@"_" drawAtPoint:NSMakePoint(0, 0) withAttributes:@{ NSFontAttributeName: [NSFont systemFontOfSize:30],
+    [@"L" drawAtPoint:NSMakePoint(0, 0) withAttributes:@{ NSFontAttributeName: [NSFont systemFontOfSize:30],
                                                           NSForegroundColorAttributeName: rgb(1, 0, 0) }];
 }
 @end
@@ -1174,7 +1176,7 @@ static void test_layers_are_upright_in_a_view_which_is_not_flipped(void) {
             [lower unlockFocus];
             layer.contents = lower;
         } else if (kind == 1) {
-            ((CATextLayer *)layer).string = @"_";
+            ((CATextLayer *)layer).string = @"L";
             ((CATextLayer *)layer).fontSize = 30;
             ((CATextLayer *)layer).foregroundColor = (__bridge CGColorRef)rgb(1, 0, 0);
         } else {
@@ -1183,8 +1185,16 @@ static void test_layers_are_upright_in_a_view_which_is_not_flipped(void) {
         CGContextRef c = CGBitmapContextCreateARGB32(40, 40);
         _CRViewPaintLayerTree((NSView *_Nonnull)nil, layer, c, 40, 40);
         CGImageRef picture = CGBitmapContextCreateImage(c);
-        ASSERT_EQ(ink_in_rows(picture, 0, 20), 0);
-        ASSERT_TRUE(ink_in_rows(picture, 20, 40) > 10);
+        if (kind == 0) {
+            ASSERT_EQ(ink_in_rows(picture, 0, 29), 0);
+            ASSERT_TRUE(ink_in_rows(picture, 30, 40) > 300);
+        } else { /* the foot of the L is at the end of its rows */
+            int first = 0, last = 39;
+            while (first < 40 && !ink_in_rows(picture, first, first + 1)) first++;
+            while (last > first && !ink_in_rows(picture, last, last + 1)) last--;
+            ASSERT_TRUE(last - first > 15);
+            ASSERT_TRUE(ink_in_rows(picture, last - 2, last + 1) > 2 * ink_in_rows(picture, first, first + 3));
+        }
         CGImageRelease(picture);
         CGContextRelease(c);
     }
@@ -1211,10 +1221,12 @@ static NSImage *string_image(NSFont *font) {
     return [NSImage imageWithSize:NSMakeSize(240, 40)
                           flipped:YES
                    drawingHandler:^BOOL(NSRect bounds) {
-        /* a single line is at the top of a rectangle which is much higher, as it is in a text layer */
-        [layer_text drawInRect:NSMakeRect(0, 0, bounds.size.width, 200) withAttributes:@{
+        (void)bounds;
+        NSAttributedString *string = [[NSAttributedString alloc] initWithString:layer_text attributes:@{
             NSFontAttributeName: font,
             NSForegroundColorAttributeName: [NSColor redColor] }];
+        [[[_CRTextLayout alloc] initWithAttributedString:string width:0 lineBreakMode:NSLineBreakByClipping maxLines:0]
+            drawAtPoint:NSZeroPoint inContext:[NSGraphicsContext currentContext].CGContext];
         return YES;
     }];
 }
