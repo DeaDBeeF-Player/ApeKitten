@@ -669,32 +669,35 @@ int cr_utf8_collate(const char *a, size_t an, const char *b, size_t bn, unsigned
 
 /* ---- search ---- */
 
-/* Does the needle keys match at haystack character i; on success *end is the index after the match */
-static int match_at(const uint32_t *cps, size_t nh, size_t i, const Seq *need, unsigned opts, size_t *end) {
+/* Do the needle keys match at the haystack character which starts at byte i; on success *end is the byte after the match */
+static int match_at(const char *h, size_t hn, size_t i, const Seq *need, unsigned opts, size_t *end) {
     size_t j = i, k = 0;
+    uint32_t cp;
     while (k < need->n) {
-        if (j >= nh) return 0;
+        if (j >= hn) return 0;
         uint32_t kb[32];
-        size_t kn = key_expand(cps[j], opts, kb);
+        size_t len = cr_utf8_decode(h + j, hn - j, &cp);
+        size_t kn = key_expand(cp, opts, kb);
         if (kn == 0) {
             /* a mark which is dropped (diacritic insensitive): it cannot start a match */
             if (k == 0) return 0;
-            j++;
+            j += len;
             continue;
         }
         for (size_t t = 0; t < kn; t++) {
             if (k >= need->n || kb[t] != need->v[k]) return 0;
             k++;
         }
-        j++;
+        j += len;
     }
     if (!(opts & CR_UTF_COMPARE_LITERAL)) {
         uint32_t kb[32];
-        while (j < nh) {
+        while (j < hn) {
+            size_t len = cr_utf8_decode(h + j, hn - j, &cp);
             if (opts & CR_UTF_COMPARE_DIACRITIC_INSENSITIVE) {
-                if (key_expand(cps[j], opts, kb) != 0) break;
-                j++;
-            } else if (cr_unicode_class(cps[j]) & CR_UTF_CLASS_MARK) {
+                if (key_expand(cp, opts, kb) != 0) break;
+                j += len;
+            } else if (cr_unicode_class(cp) & CR_UTF_CLASS_MARK) {
                 return 0; /* the match would end inside a composed character sequence */
             } else {
                 break;
@@ -708,25 +711,32 @@ static int match_at(const uint32_t *cps, size_t nh, size_t i, const Seq *need, u
 int cr_utf8_search(const char *h, size_t hn, const char *t, size_t tn, unsigned options, size_t *byte_start,
                    size_t *byte_len) {
     Seq need = {NULL, 0, 0, 0};
-    size_t *boff = NULL, nh = 0;
-    uint32_t *cps = NULL;
+    size_t *boff = NULL, start = 0, end = 0;
     int found = 0;
     if (!build_keys(t, tn, options, &need) || need.n == 0) goto done;
-    cps = decode_all(h, hn, &nh, &boff);
-    if (!cps) goto done;
-    for (size_t step = 0; step < nh && !found; step++) {
-        size_t i = (options & CR_UTF_COMPARE_BACKWARDS) ? nh - 1 - step : step;
-        size_t end;
-        if ((options & CR_UTF_COMPARE_ANCHORED) && !(options & CR_UTF_COMPARE_BACKWARDS) && i != 0) break;
-        if (!match_at(cps, nh, i, &need, options, &end)) continue;
-        if ((options & CR_UTF_COMPARE_ANCHORED) && (options & CR_UTF_COMPARE_BACKWARDS) && end != nh) continue;
-        *byte_start = boff[i];
-        *byte_len = boff[end] - boff[i];
-        found = 1;
+    if (options & CR_UTF_COMPARE_BACKWARDS) {
+        /* where the characters start is known from the front only (ill-formed bytes) */
+        size_t count = 0;
+        uint32_t *cps = decode_all(h, hn, &count, &boff);
+        if (!cps) goto done;
+        free(cps);
+        while (count > 0 && !found) {
+            start = boff[--count];
+            found = match_at(h, hn, start, &need, options, &end) && (!(options & CR_UTF_COMPARE_ANCHORED) || end == hn);
+        }
+    } else {
+        /* reads no further than the match: the text may be long and the match near its start */
+        while (start < hn && !(found = match_at(h, hn, start, &need, options, &end))) {
+            if (options & CR_UTF_COMPARE_ANCHORED) break;
+            start += cr_utf8_decode(h + start, hn - start, NULL);
+        }
+    }
+    if (found) {
+        *byte_start = start;
+        *byte_len = end - start;
     }
 done:
     free(need.v);
-    free(cps);
     free(boff);
     return found;
 }

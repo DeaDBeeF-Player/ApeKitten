@@ -703,6 +703,54 @@ static void test_utftext_random_texts_properties(void) {
     }
 }
 
+/* The first and the last match are those which trying every character of the text gives, also between ill-formed bytes */
+static void test_utftext_search_finds_the_first_and_the_last_match(void) {
+    static const char *const parts[] = {"a", "A", "e", "\u00E9", "\u00C9", "\u0301", "s", "\u00DF", "\u65E5", "\U0001F600", "\xFF", "\xE6\x97",
+                                        "\x80", "\uFFFD"};
+    int matches = 0;
+    for (int it = 0; it < 20000; it++) {
+        char text[64], needle[16];
+        size_t hn = 0, tn = 0;
+        for (uint32_t k = rnd() % 13; k > 0; k--) {
+            const char *p = parts[rnd() % (sizeof(parts) / sizeof(parts[0]))];
+            memcpy(text + hn, p, strlen(p));
+            hn += strlen(p);
+        }
+        for (uint32_t k = 1 + rnd() % 2; k > 0; k--) {
+            const char *p = parts[rnd() % (sizeof(parts) / sizeof(parts[0]))];
+            memcpy(needle + tn, p, strlen(p));
+            tn += strlen(p);
+        }
+        char *h = (char *)malloc(hn ? hn : 1); /* exactly sized, see above */
+        memcpy(h, text, hn);
+        static const unsigned kinds[] = {0, CR_UTF_COMPARE_CASE_INSENSITIVE, CR_UTF_COMPARE_LITERAL, CR_UTF_COMPARE_DIACRITIC_INSENSITIVE,
+                                         CR_UTF_COMPARE_CASE_INSENSITIVE | CR_UTF_COMPARE_DIACRITIC_INSENSITIVE};
+        for (size_t o = 0; o < sizeof(kinds) / sizeof(kinds[0]); o++) {
+            size_t first = hn, first_len = 0, last = hn, last_len = 0, at_end = hn, at_end_len = 0;
+            for (size_t i = 0; i < hn; i += cr_utf8_decode(h + i, hn - i, NULL)) {
+                size_t s = 0, l = 0;
+                if (!cr_utf8_search(h + i, hn - i, needle, tn, kinds[o] | CR_UTF_COMPARE_ANCHORED, &s, &l)) continue;
+                ASSERT_EQ(s, 0);
+                if (first == hn) first = i, first_len = l;
+                last = i, last_len = l;
+                if (i + l == hn) at_end = i, at_end_len = l;
+                matches++;
+            }
+            size_t s = hn, l = 0;
+            ASSERT_EQ(cr_utf8_search(h, hn, needle, tn, kinds[o], &s, &l), first != hn);
+            ASSERT_TRUE(s == first && l == first_len);
+            s = hn, l = 0;
+            ASSERT_EQ(cr_utf8_search(h, hn, needle, tn, kinds[o] | CR_UTF_COMPARE_BACKWARDS, &s, &l), last != hn);
+            ASSERT_TRUE(s == last && l == last_len);
+            s = hn, l = 0;
+            ASSERT_EQ(cr_utf8_search(h, hn, needle, tn, kinds[o] | CR_UTF_COMPARE_BACKWARDS | CR_UTF_COMPARE_ANCHORED, &s, &l), at_end != hn);
+            ASSERT_TRUE(s == at_end && l == at_end_len);
+        }
+        free(h);
+    }
+    ASSERT_TRUE(matches > 10000);
+}
+
 void run_utftext_tests(void) {
     RUN_TEST(test_utftext_case_mapping_probed_words);
     RUN_TEST(test_utftext_capitalized_word_boundaries);
@@ -715,6 +763,7 @@ void run_utftext_tests(void) {
     RUN_TEST(test_utftext_compare_orders);
     RUN_TEST(test_utftext_search_probed);
     RUN_TEST(test_utftext_random_texts_properties);
+    RUN_TEST(test_utftext_search_finds_the_first_and_the_last_match);
 }
 
 #ifdef UTF_TEXT_STANDALONE
