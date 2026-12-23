@@ -132,6 +132,17 @@ CRKey _crb_shortcut_key(CRKey key, unsigned keycode, NSEventModifierFlags flags)
     return virtualKey ? _cr_win32_shortcut_key(key, virtualKey, flags) : key;
 }
 
+CRKey _crb_key_without_shift(CRKey key, unsigned keycode) {
+    UINT virtualKey = MapVirtualKeyW(keycode & 0xff, MAPVK_VSC_TO_VK);
+    if (!virtualKey || !_cr_layout_key(virtualKey)) return key;
+    BYTE state[256] = { 0 };
+    WCHAR text[4] = { 0 };
+    int n = _cr_win32_layout_translate
+        ? _cr_win32_layout_translate(virtualKey, keycode & 0xff, state, text, 4)
+        : ToUnicodeEx(virtualKey, keycode & 0xff, state, text, 4, 4, GetKeyboardLayout(0));
+    return n == 1 && text[0] > ' ' ? text[0] : key; /* (not a dead key) */
+}
+
 /* The hardware key code here is the scan code with the extended bit already (CRInput.m) */
 unsigned _crb_scan_code(unsigned keycode) {
     return keycode;

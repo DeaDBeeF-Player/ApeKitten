@@ -43,6 +43,9 @@ extern unsigned _crb_scan_code(unsigned keycode);
    backend gives it) when the layout types another script (Cyrillic, Greek, Hebrew, ...), else `key` itself. The event
    keeps the key the layout typed. */
 extern CRKey _crb_shortcut_key(CRKey key, unsigned keycode, NSEventModifierFlags flags);
+/* What the hardware key which typed `key` with Shift types without it ("/" for "?" on a US keyboard); `key` itself if
+   that is not known */
+extern CRKey _crb_key_without_shift(CRKey key, unsigned keycode);
 
 /* --- The widget with the keyboard focus ---
    `focus` is what the backend gave to _CRWindowKeyPressed, NULL if no widget has the focus. */

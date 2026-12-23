@@ -175,8 +175,8 @@ static BOOL _cr_item_works_in_modal_session(NSMenuItem *item) {
 }
 
 /* `typed` is the key of the layout, `key` the one to look for shortcuts (_crb_shortcut_key): the same, unless the layout
-   types another script. NO: the window handles the key itself. */
-static BOOL _cr_perform_menu_key(CRKey typed, CRKey key, NSEventModifierFlags flags) {
+   types another script. keycode: of the hardware, 0 if not known. NO: the window handles the key itself. */
+static BOOL _cr_perform_menu_key(CRKey typed, CRKey key, unsigned keycode, NSEventModifierFlags flags) {
     NSMenu *main = NSApp.mainMenu;
     if (!main) return NO;
     NSEventModifierFlags want = flags & (NSEventModifierFlagControl | NSEventModifierFlagOption |
@@ -196,6 +196,12 @@ static BOOL _cr_perform_menu_key(CRKey typed, CRKey key, NSEventModifierFlags fl
     /* A Mac menu's Delete item has the Delete key (Backspace) for its key equivalent; on a keyboard with a Delete key
        of its own, that one deletes too, unless an item has it */
     if (!item && key == CRKeyDelete) item = _cr_find_key_item(main, CRKeyBackspace, want);
+    /* As in AppKit "/" with Control and Shift is the key which types "?" then, when no item has the "?" */
+    NSEventModifierFlags others = want & ~NSEventModifierFlagShift;
+    if (!item && keycode && others && others != want && _cr_key_is_symbol(typed)) {
+        CRKey plain = _crb_key_without_shift(typed, keycode);
+        if (plain != typed && _cr_key_is_symbol(plain)) item = _cr_find_key_item(main, plain, want);
+    }
     if (!item) return NO;
     if (!_cr_item_works_in_modal_session(item)) return NO;
     _CRMenuItemValidate(item, nil);
@@ -205,7 +211,7 @@ static BOOL _cr_perform_menu_key(CRKey typed, CRKey key, NSEventModifierFlags fl
 }
 
 BOOL _CRPerformMenuKeyEquivalent(CRKey key, NSEventModifierFlags flags) {
-    return _cr_perform_menu_key(key, key, flags);
+    return _cr_perform_menu_key(key, key, 0, flags);
 }
 
 /* --- Keys of a window --- */
@@ -340,7 +346,7 @@ static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, CRViewPeer 
             return YES;
         }
         if (editing && editingKey) return NO;
-        return _cr_perform_menu_key(typed, key, flags);
+        return _cr_perform_menu_key(typed, key, keycode, flags);
     }
     /* A key with no Control, Alt or Super runs the main menu item whose key equivalent is that bare key (the program
        set the mask to 0, as the menus of a media player with single key shortcuts do), as in AppKit, before the view sees the key. Not

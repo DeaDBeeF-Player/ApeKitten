@@ -606,6 +606,30 @@ static void test_shifted_symbols_run_with_and_without_shift_in_the_mask(void) {
     shortcuts_end();
 }
 
+/* The item may name the key without Shift and Shift in its mask, as measured with key events of the system: "/" with
+   Control and Shift is the key which types "?". An item with the "?" goes first, and only one item runs. */
+static void test_shifted_symbols_run_the_item_with_the_plain_key_and_shift(void) {
+    shortcuts_begin();
+    set_shortcuts(@"/", CTRL | SHIFT, nil, 0);
+    ASSERT_EQ(PRESS_SLASH(CTRL | SHIFT), 1);
+    ASSERT_EQ(PRESS_SLASH(CTRL), 0);
+    ASSERT_EQ(PRESS_SLASH(CTRL | SHIFT | ALT), 0);
+    set_shortcuts(@"1", SUPER | SHIFT, nil, 0);
+    ASSERT_EQ(PRESS('1', GDK_KEY_exclam, 10, SUPER | SHIFT), 1);
+    set_shortcuts(@"/", CTRL, nil, 0);
+    ASSERT_EQ(PRESS_SLASH(CTRL | SHIFT), 0);
+    set_shortcuts(@"/", CTRL | SHIFT, @"?", CTRL);
+    ASSERT_EQ(PRESS_SLASH(CTRL | SHIFT), 1);
+    ASSERT_STR_EQ(g_shortcutTarget->last.UTF8String, "second");
+    set_shortcuts(@"/", CTRL | SHIFT, @"?", CTRL | SHIFT);
+    ASSERT_EQ(PRESS_SLASH(CTRL | SHIFT), 1);
+    ASSERT_STR_EQ(g_shortcutTarget->last.UTF8String, "second");
+    /* without Control, Alt or Super the character is typed */
+    set_shortcuts(@"/", SHIFT, nil, 0);
+    ASSERT_EQ(PRESS_SLASH(SHIFT), 0);
+    shortcuts_end();
+}
+
 /* A text field keeps the "?" which is typed into it */
 static void test_shifted_symbol_stays_with_a_text_field(void) {
     KEView *view = shortcuts_begin();
@@ -784,6 +808,7 @@ void run_key_events_tests(void) {
 #endif
     RUN_TEST(test_enter_character_constants);
     RUN_TEST(test_shifted_symbols_run_with_and_without_shift_in_the_mask);
+    RUN_TEST(test_shifted_symbols_run_the_item_with_the_plain_key_and_shift);
     RUN_TEST(test_shifted_symbol_stays_with_a_text_field);
     RUN_TEST(test_shift_tab_runs_its_item);
     RUN_TEST(test_letters_of_other_scripts_run_their_items);

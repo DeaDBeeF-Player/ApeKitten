@@ -81,6 +81,29 @@ CRKey _crb_shortcut_key(CRKey key, unsigned keycode, NSEventModifierFlags flags)
     return (CRKey)c;
 }
 
+CRKey _crb_key_without_shift(CRKey key, unsigned keycode) {
+    GdkDisplay *display = gdk_display_get_default();
+    guint keyval = _CRGdkKeyvalFromKey(key), *keyvals = NULL;
+    GdkKeymapKey *keys = NULL;
+    gint count = 0;
+#if CR_GTK == 3
+    if (!gdk_keymap_get_entries_for_keycode(gdk_keymap_get_for_display(display), keycode, &keys, &keyvals, &count)) return key;
+#else
+    if (!gdk_display_map_keycode(display, keycode, &keys, &keyvals, &count)) return key;
+#endif
+    /* level 0 is the key alone, 1 with Shift; the group (the layout) is the one which has the character */
+    CRKey plain = key;
+    for (gint i = 0; i < count && plain == key; i++) {
+        if (keys[i].level != 1 || keyvals[i] != keyval) continue;
+        for (gint j = 0; j < count; j++) {
+            if (keys[j].group == keys[i].group && keys[j].level == 0) plain = _CRKeyFromGdk(keyvals[j]) ?: key;
+        }
+    }
+    g_free(keys);
+    g_free(keyvals);
+    return plain;
+}
+
 CRKey _CRKeyFromGdk(guint keyval) {
     for (size_t i = 0; i < G_N_ELEMENTS(g_namedKeys); i++) {
         if (g_namedKeys[i].keyval == keyval) return g_namedKeys[i].key;
