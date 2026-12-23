@@ -230,6 +230,28 @@ static void test_font_name_unknown_is_nil(void) {
     ASSERT_TRUE([NSFont fontWithName:@"NoSuchFontAnywhere" size:14] == nil);
 }
 
+/* The same for descriptors (measured on macOS) */
+static void test_font_descriptor_unknown_is_nil(void) {
+    NSFontDescriptor *unknown = [NSFontDescriptor fontDescriptorWithName:@"NoSuchFontAnywhere" size:12];
+    ASSERT_TRUE(unknown != nil);
+    ASSERT_TRUE([NSFont fontWithDescriptor:unknown size:12] == nil);
+    ASSERT_TRUE([NSFont fontWithDescriptor:unknown size:0] == nil);
+    ASSERT_TRUE([NSFont fontWithDescriptor:[unknown fontDescriptorWithSize:9] size:0] == nil);
+    ASSERT_TRUE([NSFont fontWithDescriptor:[unknown fontDescriptorWithSymbolicTraits:NSFontDescriptorTraitBold]
+                                      size:12] == nil);
+    ASSERT_TRUE([NSFont fontWithDescriptor:[NSFontDescriptor fontDescriptorWithName:@"" size:12] size:12] == nil);
+    NSFontDescriptor *serif = [NSFont fontWithName:@"Serif" size:12].fontDescriptor;
+    ASSERT_TRUE([NSFont fontWithDescriptor:serif size:0] != nil);
+    ASSERT_TRUE([NSFont fontWithDescriptor:[serif fontDescriptorWithFamily:@"NoSuchFamily"] size:12] == nil);
+    /* a descriptor of the system font which gets an unknown family still is the system font */
+    NSFont *plain = [NSFont systemFontOfSize:12];
+    NSFont *fallback = [NSFont fontWithDescriptor:[plain.fontDescriptor fontDescriptorWithFamily:@"NoSuchFamily"] size:0];
+    ASSERT_TRUE([fallback isEqual:plain]);
+    /* the descriptor of a font always makes that font */
+    NSFont *mono = [NSFont monospacedSystemFontOfSize:12 weight:NSFontWeightRegular];
+    ASSERT_TRUE([[NSFont fontWithDescriptor:mono.fontDescriptor size:0] isEqual:mono]);
+}
+
 static void test_font_name_known_is_found(void) {
     /* the generic names */
     for (NSString *name in @[ @"Sans", @"Sans-Serif", @"Serif", @"Monospace", @"monospace", @"serif" ]) {
@@ -648,6 +670,7 @@ void run_fonttraits_tests(void) {
     RUN_TEST(test_font_traits_descriptor_round_trip);
     RUN_TEST(test_font_traits_weights);
     RUN_TEST(test_font_name_unknown_is_nil);
+    RUN_TEST(test_font_descriptor_unknown_is_nil);
     RUN_TEST(test_font_name_known_is_found);
     RUN_TEST(test_font_name_alias_of_the_system_is_found);
     RUN_TEST(test_font_traits_fonts_differ_per_trait);

@@ -46,6 +46,7 @@ enum {
 @property (readonly, getter=isItalic) BOOL italic;
 @property (readonly) NSFontDescriptor *fontDescriptor;
 
+/* nil when there is no font of the descriptor's family (like fontWithName:size:) */
 + (nullable NSFont *)fontWithDescriptor:(NSFontDescriptor *)fontDescriptor size:(CGFloat)fontSize;
 
 + (NSFont *)systemFontOfSize:(CGFloat)fontSize;

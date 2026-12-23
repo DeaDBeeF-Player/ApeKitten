@@ -28,9 +28,12 @@ NSString *_CRSystemFontFamily(void) {
 @end
 
 @implementation NSFontDescriptor {
+@public
     NSString *_family; /* nil: the system font */
     CGFloat _size;
     CRFontTraits _traits;
+    BOOL _ofFont;   /* the family is that of a font which was made: it is not looked up again */
+    BOOL _ofSystem; /* another family was asked for than that of the system font, which stands in for it when it is missing */
 }
 
 /* Immutable: its own copy */
@@ -48,7 +51,15 @@ NSString *_CRSystemFontFamily(void) {
 }
 
 + (NSFontDescriptor *)fontDescriptorWithName:(NSString *)fontName size:(CGFloat)size {
-    return [self descriptorWithFamily:fontName.length ? fontName : nil size:size traits:0];
+    return [self descriptorWithFamily:fontName ?: @"" size:size traits:0];
+}
+
+/* The same family with another size or other traits */
+- (NSFontDescriptor *)descriptorWithSize:(CGFloat)size traits:(CRFontTraits)traits {
+    NSFontDescriptor *d = [NSFontDescriptor descriptorWithFamily:_family size:size traits:traits];
+    d->_ofFont = _ofFont;
+    d->_ofSystem = _ofSystem;
+    return d;
 }
 
 - (CRFontTraits)crTraits {
@@ -82,15 +93,18 @@ NSString *_CRSystemFontFamily(void) {
     if (wantBold && !(_traits & CRFontTraitBold)) t = CRFontTraitBold;
     else if (!wantBold && (_traits & CRFontTraitBold)) t = 0;
     if (symbolicTraits & NSFontDescriptorTraitItalic) t |= CRFontTraitItalic;
-    return [NSFontDescriptor descriptorWithFamily:_family size:_size traits:t];
+    return [self descriptorWithSize:_size traits:t];
 }
 
 - (NSFontDescriptor *)fontDescriptorWithSize:(CGFloat)newPointSize {
-    return [NSFontDescriptor descriptorWithFamily:_family size:newPointSize traits:_traits];
+    return [self descriptorWithSize:newPointSize traits:_traits];
 }
 
 - (NSFontDescriptor *)fontDescriptorWithFamily:(NSString *)newFamily {
-    return [NSFontDescriptor descriptorWithFamily:newFamily.length ? newFamily : nil size:_size traits:_traits];
+    NSFontDescriptor *d = [NSFontDescriptor descriptorWithFamily:newFamily.length ? newFamily : nil size:_size
+                                                          traits:_traits];
+    d->_ofSystem = !_family || _ofSystem;
+    return d;
 }
 
 - (BOOL)isEqual:(id)other {
@@ -176,13 +190,23 @@ static NSFont *_cr_font_with_traits(NSFont *font, CRFontTraits traits) {
 }
 
 - (NSFontDescriptor *)fontDescriptor {
-    return [NSFontDescriptor descriptorWithFamily:_isSystemFont ? nil : _fontName size:_pointSize traits:_traits];
+    NSFontDescriptor *d = [NSFontDescriptor descriptorWithFamily:_isSystemFont ? nil : _fontName size:_pointSize
+                                                          traits:_traits];
+    d->_ofFont = YES;
+    return d;
 }
 
 + (NSFont *)fontWithDescriptor:(NSFontDescriptor *)fontDescriptor size:(CGFloat)fontSize {
     if (!fontDescriptor) return nil;
     CGFloat size = fontSize > 0.0 ? fontSize : fontDescriptor.pointSize;
-    return _CRFontWithFamilyTraits(fontDescriptor.familyOrNil, size, fontDescriptor.crTraits);
+    NSString *family = fontDescriptor.familyOrNil;
+    /* nil for a font which does not exist, as in AppKit; a descriptor of the system font which got the family has the
+       system font to fall back on there */
+    if (family && !fontDescriptor->_ofFont && (family.length == 0 || !_cr_font_name_exists(family))) {
+        if (!fontDescriptor->_ofSystem) return nil;
+        family = nil;
+    }
+    return _CRFontWithFamilyTraits(family, size, fontDescriptor.crTraits);
 }
 
 - (BOOL)isEqual:(id)other {
