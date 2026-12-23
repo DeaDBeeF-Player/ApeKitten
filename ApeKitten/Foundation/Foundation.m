@@ -6,7 +6,11 @@
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 #import <ctype.h>
+#import <limits.h>
+#import <math.h>
 #import <stdarg.h>
+#import <stddef.h>
+#import <stdint.h>
 #import <stdio.h>
 #import <stdlib.h>
 #import <string.h>
@@ -219,43 +223,196 @@ static void _cr_sb_append(_CRStrBuf *sb, const char *s, size_t n) {
     sb->buf[sb->len] = '\0';
 }
 
-/* A pointer as "%p" writes it on macOS: "0x" and lower case digits, NULL is "0x0". (The printf of the C library differs:
-   MSVCRT's has upper case digits without "0x", glibc's writes "(nil)".) `spec` is the whole specifier, for its flags,
-   width and precision. */
-static void _cr_sb_append_pointer(_CRStrBuf *sb, const char *spec, const void *pointer) {
-    BOOL left = NO, zeros = NO;
-    const char *p = spec + 1;
-    for (; *p && strchr("-+ #0", *p); p++) {
-        left = left || *p == '-';
-        zeros = zeros || *p == '0';
+static void _cr_sb_append_repeated(_CRStrBuf *sb, char c, size_t count) {
+    char part[64];
+    memset(part, c, sizeof(part));
+    while (count > 0) {
+        size_t n = count < sizeof(part) ? count : sizeof(part);
+        _cr_sb_append(sb, part, n);
+        count -= n;
     }
-    size_t width = 0, precision = 0;
-    if (isdigit((unsigned char)*p)) width = strtoul(p, (char **)&p, 10);
-    if (*p == '.') precision = strtoul(p + 1, NULL, 10);
+}
 
+/* One conversion: what stands between the "%" and its letter */
+typedef struct {
+    BOOL left, plus, space, alternate, zeros; /* the flags "-+ #0" */
+    int width;                                /* 0: none */
+    int precision;                            /* negative: none */
+    BOOL negativeWidth, negativePrecision;    /* the argument for "*" was negative */
+    BOOL bareDot;                             /* a "." without a number (the precision is 0) */
+} _CRFormatSpec;
+
+/* A pointer as "%p" writes it on macOS: "0x" and lower case digits, NULL is "0x0". (The printf of the C library differs:
+   MSVCRT's has upper case digits without "0x", glibc's writes "(nil)".) */
+static void _cr_sb_append_pointer(_CRStrBuf *sb, const _CRFormatSpec *spec, const void *pointer) {
     char digits[24];
     size_t count = (size_t)snprintf(digits, sizeof(digits), "%llx", (unsigned long long)(uintptr_t)pointer);
+    size_t precision = spec->precision > 0 ? (size_t)spec->precision : 0;
     size_t zeroCount = precision > count ? precision - count : 0;
     size_t used = 2 + zeroCount + count;
-    size_t padding = width > used ? width - used : 0;
-    if (zeros && !left) {
+    size_t padding = (size_t)spec->width > used ? (size_t)spec->width - used : 0;
+    if (spec->zeros && !spec->left) {
         zeroCount += padding;
         padding = 0;
     }
-    for (size_t i = 0; i < padding && !left; i++) _cr_sb_append(sb, " ", 1);
+    if (!spec->left) _cr_sb_append_repeated(sb, ' ', padding);
     _cr_sb_append(sb, "0x", 2);
-    for (size_t i = 0; i < zeroCount; i++) _cr_sb_append(sb, "0", 1);
+    _cr_sb_append_repeated(sb, '0', zeroCount);
     _cr_sb_append(sb, digits, count);
-    for (size_t i = 0; i < padding && left; i++) _cr_sb_append(sb, " ", 1);
+    if (spec->left) _cr_sb_append_repeated(sb, ' ', padding);
 }
 
+typedef int (*_CRPrintFunction)(char *buffer, size_t size, const char *format, va_list ap);
+
+/* On Windows a long double of this compiler (80 bits) is not the one of the C library (64 bits); MinGW has a printf for it */
+#ifdef _WIN32
+#define _cr_vsnprintf_long_double __mingw_vsnprintf
+#else
+#define _cr_vsnprintf_long_double vsnprintf
+#endif
+
+/* Appends what the C library's printf writes, however long it is */
+static void _cr_sb_append_printf(_CRStrBuf *sb, _CRPrintFunction print, const char *format, ...) {
+    char fixed[256];
+    va_list ap;
+    va_start(ap, format);
+    int length = print(fixed, sizeof(fixed), format, ap);
+    va_end(ap);
+    if (length < 0) return;
+    if ((size_t)length < sizeof(fixed)) {
+        _cr_sb_append(sb, fixed, (size_t)length);
+        return;
+    }
+    char *text = (char *)malloc((size_t)length + 1);
+    if (!text) return;
+    va_start(ap, format);
+    int written = print(text, (size_t)length + 1, format, ap);
+    va_end(ap);
+    if (written == length) _cr_sb_append(sb, text, (size_t)length);
+    free(text);
+}
+
+/* The format of one number for the C library, which gets the width and the precision (negative: none) as arguments */
+static void _cr_number_format(char out[16], const _CRFormatSpec *spec, const char *length, char conv) {
+    char *o = out;
+    *o++ = '%';
+    if (spec->left) *o++ = '-';
+    if (spec->plus) *o++ = '+';
+    if (spec->space) *o++ = ' ';
+    if (spec->alternate) *o++ = '#';
+    if (spec->zeros) *o++ = '0';
+    *o++ = '*';
+    *o++ = '.';
+    *o++ = '*';
+    while (*length) *o++ = *length++;
+    *o++ = conv;
+    *o = '\0';
+}
+
+/* The text of %s and %S, padded with spaces to the width (in UTF-16 units, as the length of a string) */
+static void _cr_sb_append_padded(_CRStrBuf *sb, const _CRFormatSpec *spec, const char *text, size_t n) {
+    size_t width = spec->negativeWidth ? 0 : (size_t)spec->width;
+    size_t used = width ? cr_utf8_utf16_len(text, n) : 0;
+    size_t padding = width > used ? width - used : 0;
+    if (!spec->left) _cr_sb_append_repeated(sb, ' ', padding);
+    _cr_sb_append(sb, text, n);
+    if (spec->left) _cr_sb_append_repeated(sb, ' ', padding);
+}
+
+/* %s: UTF-8. The precision counts bytes, and no more than that are read; a character which it would cut is left out. */
+static void _cr_sb_append_c_string(_CRStrBuf *sb, const _CRFormatSpec *spec, const char *s) {
+    if (!s) {
+        _cr_sb_append(sb, "(null)", 6);
+        return;
+    }
+    size_t n = 0;
+    if (spec->precision < 0 || spec->bareDot) {
+        n = strlen(s);
+    } else {
+        size_t limit = (size_t)spec->precision;
+        while (n < limit && s[n]) n++;
+        if (n == limit) {
+            size_t lead = n;
+            while (lead > 0 && n - lead < 3 && ((unsigned char)s[lead - 1] & 0xC0) == 0x80) lead--;
+            if (lead > 0) {
+                unsigned char c = (unsigned char)s[lead - 1];
+                size_t needed = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+                if (needed > n - lead + 1) n = lead - 1;
+            }
+        }
+    }
+    _cr_sb_append_padded(sb, spec, s, n);
+}
+
+/* %S: UTF-16, the precision counts units */
+static void _cr_sb_append_utf16_string(_CRStrBuf *sb, const _CRFormatSpec *spec, const unichar *s) {
+    if (!s) {
+        _cr_sb_append(sb, "(null)", 6);
+        return;
+    }
+    size_t n = 0;
+    if (!spec->negativePrecision) {
+        size_t limit = spec->precision < 0 || spec->bareDot ? SIZE_MAX : (size_t)spec->precision;
+        while (n < limit && s[n]) n++;
+    }
+    size_t size = n * 3; /* a unit is at most three bytes */
+    char *text = (char *)malloc(size + 1);
+    if (!text) return;
+    size = cr_utf16_to_utf8(s, n, text, size + 1);
+    _cr_sb_append_padded(sb, spec, text, size);
+    free(text);
+}
+
+static size_t _cr_encode_utf8(uint32_t c, char out[4]) {
+    if (c < 0x80) {
+        out[0] = (char)c;
+        return 1;
+    }
+    if (c < 0x800) {
+        out[0] = (char)(0xC0 | (c >> 6));
+        out[1] = (char)(0x80 | (c & 0x3F));
+        return 2;
+    }
+    if (c < 0x10000) {
+        out[0] = (char)(0xE0 | (c >> 12));
+        out[1] = (char)(0x80 | ((c >> 6) & 0x3F));
+        out[2] = (char)(0x80 | (c & 0x3F));
+        return 3;
+    }
+    out[0] = (char)(0xF0 | (c >> 18));
+    out[1] = (char)(0x80 | ((c >> 12) & 0x3F));
+    out[2] = (char)(0x80 | ((c >> 6) & 0x3F));
+    out[3] = (char)(0x80 | (c & 0x3F));
+    return 4;
+}
+
+/* The number at *text, which moves behind it; a huge one is capped, so that it does not overflow */
+static int _cr_format_number(const char **text) {
+    int number = 0;
+    for (; isdigit((unsigned char)**text); (*text)++) {
+        if (number < 100000000) number = number * 10 + (**text - '0');
+    }
+    return number;
+}
+
+/* As Apple's stringWithFormat:, also where that differs from the printf of C (checked against macOS 27):
+   - %@ ignores the width and the precision (a "*" takes its argument);
+   - %s and %S: a negative width for "*" pads nothing, the 0 flag pads with spaces, a "." without a number is no
+     precision, "(null)" for NULL is neither padded nor cut; %S with a negative precision for "*" is empty;
+   - %C ignores the width; two in a row can be the halves of one character. Half a character alone becomes U+FFFD, and
+     U+0000 adds nothing (see the storage of strings below);
+   - what is no conversion is written without its "%", and takes no argument; an unfinished one at the end is left out;
+   - %n writes nothing, not to its argument either.
+   Not supported: positional arguments ("%2$d"). */
 static NSString *_cr_format_string(NSString *format, va_list ap) {
     if (!format) return @"";
     const char *fmt = [format UTF8String];
     if (!fmt) return @"";
 
     _CRStrBuf sb = { NULL, 0, 0 };
-    _cr_sb_append(&sb, "", 0);
+    /* the first half of a character which %C wrote (as U+FFFD), and the length of the text after it */
+    uint32_t highSurrogate = 0;
+    size_t highSurrogateEnd = 0;
 
     const char *p = fmt;
     while (*p) {
@@ -271,90 +428,168 @@ static NSString *_cr_format_string(NSString *format, va_list ap) {
             p++;
             continue;
         }
-        /* Parse flags, width, precision, length */
-        while (*p && strchr("-+ #0", *p)) p++;
-        while (*p && isdigit((unsigned char)*p)) p++;
+        _CRFormatSpec spec = { .precision = -1 };
+        for (; *p && strchr("-+ #0", *p); p++) {
+            if (*p == '-') spec.left = YES;
+            else if (*p == '+') spec.plus = YES;
+            else if (*p == ' ') spec.space = YES;
+            else if (*p == '#') spec.alternate = YES;
+            else spec.zeros = YES;
+        }
+        if (*p == '*') {
+            p++;
+            spec.width = va_arg(ap, int);
+            if (spec.width < 0) {
+                spec.negativeWidth = YES;
+                spec.left = YES;
+                spec.width = spec.width == INT_MIN ? INT_MAX : -spec.width;
+            }
+        } else {
+            spec.width = _cr_format_number(&p);
+        }
         if (*p == '.') {
             p++;
-            while (*p && isdigit((unsigned char)*p)) p++;
+            if (*p == '*') {
+                p++;
+                spec.precision = va_arg(ap, int);
+                if (spec.precision < 0) {
+                    spec.negativePrecision = YES;
+                    spec.precision = -1;
+                }
+            } else {
+                spec.bareDot = !isdigit((unsigned char)*p);
+                spec.precision = _cr_format_number(&p);
+            }
         }
-        int lCount = 0;
-        int isZ = 0;
-        if (*p == 'l') {
-            lCount++; p++;
-            if (*p == 'l') { lCount++; p++; }
-        } else if (*p == 'z') {
-            isZ = 1; p++;
-        } else if (*p == 'h') {
+        /* the size of the argument: 'H' for hh, 'q' for ll, q, j and L (which is a long double for %f), or the letter */
+        char size = 0;
+        if (*p == 'h' || *p == 'l') {
+            size = *p++;
+            if (*p == size) {
+                size = size == 'h' ? 'H' : 'q';
+                p++;
+            }
+        } else if (*p == 'z' || *p == 't') {
+            size = *p++;
+        } else if (*p == 'q' || *p == 'j' || *p == 'L') {
+            size = 'q';
             p++;
-            if (*p == 'h') p++;
         }
+        BOOL longDouble = p[-1] == 'L';
 
         char conv = *p;
         if (!conv) break;
         p++;
+        if (conv == 'D' || conv == 'U' || conv == 'O') {
+            size = 'l';
+            conv = (char)tolower(conv);
+        }
 
-        if (conv == '@') {
+        /* with a precision the 0 flag does not count for integers (the C library of Wine does not know that) */
+        if (spec.precision >= 0 && strchr("diuxXo", conv)) spec.zeros = NO;
+
+        char numberFormat[16];
+        switch (conv) {
+        case '@': {
             id obj = va_arg(ap, id);
-            const char *desc = obj ? [[obj description] UTF8String] : "(null)";
-            _cr_sb_append(&sb, desc, strlen(desc));
-            continue;
+            __attribute__((objc_precise_lifetime)) NSString *description = [obj description];
+            const char *text = description.UTF8String;
+            if (!text) text = "(null)";
+            _cr_sb_append(&sb, text, strlen(text));
+            break;
         }
-
-        char spec[64];
-        size_t slen = (size_t)(p - specStart);
-        if (slen >= sizeof(spec)) slen = sizeof(spec) - 1;
-        memcpy(spec, specStart, slen);
-        spec[slen] = '\0';
-
-        char tmp[256];
-        int written = 0;
-        if (conv == 's') {
-            const char *s = va_arg(ap, const char *);
-            if (!s) s = "(null)";
-            _cr_sb_append(&sb, s, strlen(s));
-            continue;
-        } else if (conv == 'C') {
-            /* %C is one UTF-16 code unit (a unichar); an unpaired surrogate becomes U+FFFD, U+0000 adds nothing */
-            unsigned c = (unsigned)va_arg(ap, int) & 0xFFFF;
-            if (c >= 0xD800 && c <= 0xDFFF) c = 0xFFFD;
-            char enc[3];
-            size_t n = 0;
-            if (c == 0) {
-                n = 0;
-            } else if (c < 0x80) {
-                enc[n++] = (char)c;
-            } else if (c < 0x800) {
-                enc[n++] = (char)(0xC0 | (c >> 6));
-                enc[n++] = (char)(0x80 | (c & 0x3F));
-            } else {
-                enc[n++] = (char)(0xE0 | (c >> 12));
-                enc[n++] = (char)(0x80 | ((c >> 6) & 0x3F));
-                enc[n++] = (char)(0x80 | (c & 0x3F));
+        case 's':
+            _cr_sb_append_c_string(&sb, &spec, va_arg(ap, const char *));
+            break;
+        case 'S':
+            _cr_sb_append_utf16_string(&sb, &spec, va_arg(ap, const unichar *));
+            break;
+        case 'C': {
+            uint32_t c = (uint32_t)va_arg(ap, int) & 0xFFFF;
+            char text[4];
+            if (c >= 0xDC00 && c <= 0xDFFF && highSurrogate && sb.len == highSurrogateEnd) {
+                sb.len -= 3; /* the U+FFFD of the first half */
+                c = 0x10000 + ((highSurrogate - 0xD800) << 10) + (c - 0xDC00);
+                highSurrogate = 0;
+                _cr_sb_append(&sb, text, _cr_encode_utf8(c, text));
+            } else if (c >= 0xD800 && c <= 0xDFFF) {
+                _cr_sb_append(&sb, text, _cr_encode_utf8(0xFFFD, text));
+                highSurrogate = c < 0xDC00 ? c : 0;
+                highSurrogateEnd = sb.len;
+            } else if (c) {
+                _cr_sb_append(&sb, text, _cr_encode_utf8(c, text));
             }
-            _cr_sb_append(&sb, enc, n);
-            continue;
-        } else if (conv == 'c') {
-            int c = va_arg(ap, int);
-            written = snprintf(tmp, sizeof(tmp), spec, c);
-        } else if (conv == 'd' || conv == 'i') {
-            if (isZ) written = snprintf(tmp, sizeof(tmp), spec, va_arg(ap, ssize_t));
-            else if (lCount == 2) written = snprintf(tmp, sizeof(tmp), spec, va_arg(ap, long long));
-            else if (lCount == 1) written = snprintf(tmp, sizeof(tmp), spec, va_arg(ap, long));
-            else written = snprintf(tmp, sizeof(tmp), spec, va_arg(ap, int));
-        } else if (conv == 'u' || conv == 'x' || conv == 'X' || conv == 'o') {
-            if (isZ) written = snprintf(tmp, sizeof(tmp), spec, va_arg(ap, size_t));
-            else if (lCount == 2) written = snprintf(tmp, sizeof(tmp), spec, va_arg(ap, unsigned long long));
-            else if (lCount == 1) written = snprintf(tmp, sizeof(tmp), spec, va_arg(ap, unsigned long));
-            else written = snprintf(tmp, sizeof(tmp), spec, va_arg(ap, unsigned int));
-        } else if (conv == 'f' || conv == 'F' || conv == 'e' || conv == 'E' || conv == 'g' || conv == 'G') {
-            written = snprintf(tmp, sizeof(tmp), spec, va_arg(ap, double));
-        } else if (conv == 'p') {
-            _cr_sb_append_pointer(&sb, spec, va_arg(ap, void *));
-            continue;
+            break;
         }
-        if (written > 0) {
-            _cr_sb_append(&sb, tmp, (size_t)written);
+        case 'c': {
+            /* the characters 0 to 255 */
+            uint32_t c = (uint32_t)va_arg(ap, int) & (size == 'l' ? 0xFFFF : 0xFF);
+            char text[4];
+            size_t padding = spec.width > 1 ? (size_t)spec.width - 1 : 0;
+            if (!spec.left) _cr_sb_append_repeated(&sb, spec.zeros ? '0' : ' ', padding);
+            if (c) _cr_sb_append(&sb, text, _cr_encode_utf8(c, text));
+            if (spec.left) _cr_sb_append_repeated(&sb, ' ', padding);
+            break;
+        }
+        case 'd':
+        case 'i': {
+            long long value;
+            if (size == 'q') value = va_arg(ap, long long);
+            else if (size == 'l') value = va_arg(ap, long);
+            else if (size == 'z') value = va_arg(ap, ssize_t);
+            else if (size == 't') value = va_arg(ap, ptrdiff_t);
+            else value = va_arg(ap, int);
+            if (size == 'h') value = (short)value;
+            else if (size == 'H') value = (signed char)value;
+            _cr_number_format(numberFormat, &spec, "ll", conv);
+            _cr_sb_append_printf(&sb, vsnprintf, numberFormat, spec.width, spec.precision, value);
+            break;
+        }
+        case 'u':
+        case 'x':
+        case 'X':
+        case 'o': {
+            unsigned long long value;
+            if (size == 'q') value = va_arg(ap, unsigned long long);
+            else if (size == 'l') value = va_arg(ap, unsigned long);
+            else if (size == 'z') value = va_arg(ap, size_t);
+            else if (size == 't') value = (size_t)va_arg(ap, ptrdiff_t);
+            else value = va_arg(ap, unsigned int);
+            if (size == 'h') value = (unsigned short)value;
+            else if (size == 'H') value = (unsigned char)value;
+            _cr_number_format(numberFormat, &spec, "ll", conv);
+            _cr_sb_append_printf(&sb, vsnprintf, numberFormat, spec.width, spec.precision, value);
+            break;
+        }
+        case 'f':
+        case 'F':
+        case 'e':
+        case 'E':
+        case 'g':
+        case 'G':
+        case 'a':
+        case 'A':
+            if (longDouble) {
+                long double value = va_arg(ap, long double);
+                if (!isfinite(value)) spec.zeros = NO; /* "  inf", in every C library */
+                _cr_number_format(numberFormat, &spec, "L", conv);
+                _cr_sb_append_printf(&sb, _cr_vsnprintf_long_double, numberFormat, spec.width, spec.precision, value);
+            } else {
+                double value = va_arg(ap, double);
+                if (!isfinite(value)) spec.zeros = NO;
+                _cr_number_format(numberFormat, &spec, "", conv);
+                _cr_sb_append_printf(&sb, vsnprintf, numberFormat, spec.width, spec.precision, value);
+            }
+            break;
+        case 'p':
+            _cr_sb_append_pointer(&sb, &spec, va_arg(ap, void *));
+            break;
+        case 'n':
+            (void)va_arg(ap, void *);
+            break;
+        default:
+            _cr_sb_append(&sb, specStart + 1, (size_t)(p - specStart - 1));
+            break;
         }
     }
 

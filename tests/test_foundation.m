@@ -7,6 +7,8 @@
 #import <objc/runtime.h>
 #import "test_harness.h"
 #include <errno.h>
+#include <math.h>
+#include <stddef.h>
 #include <string.h>
 #include <sys/stat.h>
 #ifdef _WIN32
@@ -207,6 +209,154 @@ static void test_nsstring_format_of_pointers(void) {
              (unsigned long long)(uintptr_t)(__bridge void *)object);
     ASSERT_STR_EQ(object.description.UTF8String, expected);
     ASSERT_STR_EQ(([NSString stringWithFormat:@"%@", object].UTF8String), expected);
+}
+
+#define ASSERT_FORMAT(expected, ...) ASSERT_STR_EQ(([NSString stringWithFormat:__VA_ARGS__].UTF8String), expected)
+
+/* (the expected values of this and the next tests are those of macOS 27, but for %s: UTF-8 here, the system's encoding
+   there) */
+static void test_nsstring_format_wide_numbers(void) {
+    char spaces[301], zeros[301], expected[340];
+    memset(spaces, ' ', 300);
+    memset(zeros, '0', 300);
+    spaces[300] = zeros[300] = '\0';
+
+    snprintf(expected, sizeof(expected), "%s7|8", spaces + 1);
+    ASSERT_FORMAT(expected, @"%300d|%d", 7, 8);
+    ASSERT_FORMAT(expected, @"%*d|%d", 300, 7, 8);
+    snprintf(expected, sizeof(expected), "7%s|8", spaces + 1);
+    ASSERT_FORMAT(expected, @"%-300d|%d", 7, 8);
+    snprintf(expected, sizeof(expected), "%s7|8", zeros + 1);
+    ASSERT_FORMAT(expected, @"%0300d|%d", 7, 8);
+    ASSERT_FORMAT(expected, @"%.300d|%d", 7, 8);
+    snprintf(expected, sizeof(expected), "0.5%s|8", zeros + 1);
+    ASSERT_FORMAT(expected, @"%.300f|%d", 0.5, 8);
+    snprintf(expected, sizeof(expected), "%s1.50|8", spaces + 4);
+    ASSERT_FORMAT(expected, @"%300.2Lf|%d", 1.5L, 8);
+    snprintf(expected, sizeof(expected), "%sx|8", spaces + 1);
+    ASSERT_FORMAT(expected, @"%300c|%d", 'x', 8);
+    ASSERT_FORMAT(expected, @"%300s|%d", "x", 8);
+    snprintf(expected, sizeof(expected), "%s0x12|8", spaces + 4);
+    ASSERT_FORMAT(expected, @"%300p|%d", (void *)(uintptr_t)0x12, 8);
+
+    /* around the size of a buffer of 256 bytes */
+    for (int width = 254; width <= 258; width++) {
+        snprintf(expected, sizeof(expected), "%s7|8", spaces + 301 - width);
+        ASSERT_FORMAT(expected, @"%*d|%d", width, 7, 8);
+    }
+
+    /* 10^300 has 301 digits */
+    NSString *large = [NSString stringWithFormat:@"%f|%d", 1e300, 8];
+    ASSERT_EQ(large.length, 310);
+    ASSERT_TRUE([large hasPrefix:@"1000000000000000"]);
+    ASSERT_TRUE([large hasSuffix:@".000000|8"]);
+    large = [NSString stringWithFormat:@"%Lf|%d", 1e300L, 8];
+    ASSERT_EQ(large.length, 310);
+    ASSERT_TRUE([large hasSuffix:@".000000|8"]);
+
+    /* a specifier which is long itself */
+    ASSERT_FORMAT("00007|8", @"%00000000000000000000000000000000000000000000000000000000000000000000000000005d|%d", 7, 8);
+
+    NSMutableString *appended = [NSMutableString stringWithString:@"s:"];
+    [appended appendFormat:@"%.*s,%*d", 2, "abc", 4, 7];
+    ASSERT_STR_EQ(appended.UTF8String, "s:ab,   7");
+}
+
+static void test_nsstring_format_of_strings(void) {
+    static const char notTerminated[3] = { 'x', 'y', 'z' };
+    ASSERT_FORMAT("ab|8", @"%.2s|%d", "abcdef", 8);
+    ASSERT_FORMAT("|8", @"%.0s|%d", "abcdef", 8);
+    ASSERT_FORMAT("abcdef|8", @"%.s|%d", "abcdef", 8);
+    ASSERT_FORMAT("xyz|8", @"%.3s|%d", notTerminated, 8);
+    ASSERT_FORMAT("       abc|abc       |       abc|", @"%10s|%-10s|%010s|", "abc", "abc", "abc");
+    ASSERT_FORMAT("        ab|ab        |", @"%10.2s|%-10.2s|", "abc", "abc");
+    ASSERT_FORMAT("abcdefg|abcdefg|", @"%5s|%-5s|", "abcdefg", "abcdefg");
+    ASSERT_FORMAT("(null)|(null)|(null)|8", @"%s|%10s|%.2s|%d", NULL, NULL, NULL, 8);
+    ASSERT_FORMAT("abc|8", @"%hs|%d", "abc", 8);
+    /* UTF-8: the width counts characters, the precision bytes, and a character is not cut */
+    ASSERT_FORMAT("   \u00e9x|", @"%5s|", "\u00e9x");
+    ASSERT_FORMAT("|\u00e9|\u00e9x|", @"%.1s|%.2s|%.3s|", "\u00e9x", "\u00e9x", "\u00e9x");
+    ASSERT_FORMAT("|\u20ac|\u20ac", @"%.2s|%.3s|%.5s", "\u20ac\u20ac", "\u20ac\u20ac", "\u20ac\u20ac");
+    ASSERT_FORMAT("|\U0001F600", @"%.3s|%.4s", "\U0001F600", "\U0001F600");
+
+    /* %@ has neither width nor precision */
+    ASSERT_FORMAT("abc|abc|abc|8", @"%6@|%-6@|%.2@|%d", @"abc", @"abc", @"abc", 8);
+    ASSERT_FORMAT("(null)|42|8", @"%.3@|%5@|%d", nil, @42, 8);
+
+    static const unichar wide[] = { 'a', 0xe9, 0x20ac, 0xd83d, 0xde00, 'z', 0 };
+    static const unichar wideNotTerminated[] = { 'x', 'y', 'z' };
+    ASSERT_FORMAT("a\u00e9\u20ac\U0001F600z|8", @"%S|%d", wide, 8);
+    ASSERT_FORMAT("a\u00e9\u20ac\U0001F600z|8", @"%hS|%d", wide, 8);
+    ASSERT_FORMAT("a\u00e9|a\u00e9\u20ac\U0001F600|", @"%.2S|%.5S|", wide, wide);
+    ASSERT_FORMAT("xyz|8", @"%.3S|%d", wideNotTerminated, 8);
+    ASSERT_FORMAT("    a\u00e9\u20ac\U0001F600z|a\u00e9        |", @"%10S|%-10.2S|", wide, wide);
+    ASSERT_FORMAT("(null)|(null)|8", @"%S|%10S|%d", NULL, NULL, 8);
+
+    ASSERT_FORMAT("x|    x|x    |0000x|x    |8", @"%c|%5c|%-5c|%05c|%-05c|%d", 'x', 'x', 'x', 'x', 'x', 8);
+    ASSERT_FORMAT("\u00e9||8", @"%c|%c|%d", 0xe9, 0, 8);
+    ASSERT_FORMAT("\u20ac|\u20ac|\u20ac|8", @"%C|%5C|%-5C|%d", 0x20ac, 0x20ac, 0x20ac, 8);
+    ASSERT_FORMAT("\U0001F600|\U0001F600\U0001F600|", @"%C%C|%C%C%C%C|", 0xd83d, 0xde00, 0xd83d, 0xde00, 0xd83d, 0xde00);
+    /* (macOS has the halves in the string; here a half alone cannot be stored) */
+    ASSERT_FORMAT("\ufffd-\ufffd\ufffdx", @"%C-%C%C%C", 0xd83d, 0xde00, 0xd83d, 'x');
+}
+
+static void test_nsstring_format_width_and_precision_arguments(void) {
+    ASSERT_FORMAT("   42|42   |42   |8", @"%*d|%*d|%-*d|%d", 5, 42, -5, 42, -5, 42, 8);
+    ASSERT_FORMAT("00042|42   |8", @"%0*d|%0*d|%d", 5, 42, -5, 42, 8);
+    ASSERT_FORMAT("00042|42|8", @"%.*d|%.*d|%d", 5, 42, -5, 42, 8);
+    ASSERT_FORMAT("      3.14|3.141590|3.14      |8", @"%*.*f|%.*f|%-*.*f|%d", 10, 2, 3.14159, -2, 3.14159, 10, 2, 3.14159, 8);
+    ASSERT_FORMAT("   x|      0x12|0x000012|8", @"%*c|%*p|%.*p|%d", 4, 'x', 10, (void *)(uintptr_t)0x12, 6,
+                  (void *)(uintptr_t)0x12, 8);
+    ASSERT_FORMAT("ab|abcdef||8", @"%.*s|%.*s|%.*s|%d", 2, "abcdef", -2, "abcdef", 0, "abcdef", 8);
+    ASSERT_FORMAT("   abc|abc   |    ab|8", @"%*s|%-*s|%*.*s|%d", 6, "abc", 6, "abc", 6, 2, "abc", 8);
+    /* a negative width pads no strings */
+    ASSERT_FORMAT("abc|abc|8", @"%*s|%-*s|%d", -6, "abc", -6, "abc", 8);
+    static const unichar wide[] = { 'a', 0xe9, 0x20ac, 'z', 0 };
+    ASSERT_FORMAT("    a\u00e9\u20acz|a\u00e9\u20acz|a\u00e9||8", @"%*S|%*S|%.*S|%.*S|%d", 8, wide, -8, wide, 2, wide, -1, wide, 8);
+    ASSERT_FORMAT("abc|abc|abc|8", @"%*@|%.*@|%*.*@|%d", 6, @"abc", 2, @"abc", -6, 2, @"abc", 8);
+    ASSERT_FORMAT("x|8", @"%*C|%d", 5, 'x', 8);
+}
+
+static void test_nsstring_format_of_numbers(void) {
+    ASSERT_FORMAT("   42|42   |00042|+42| 42|42   |+0042|8", @"%5d|%-5d|%05d|%+d|% d|%-05d|%+05d|%d", 42, 42, 42, 42, 42, 42,
+                  42, 8);
+    ASSERT_FORMAT("-0042|042|     042|042     |     042||   42|8", @"%05d|%.3d|%8.3d|%-8.3d|%08.3d|%.0d|%5.d|%d", -42, 42, 42,
+                  42, 42, 0, 42, 8);
+    ASSERT_FORMAT("ff|FF|0xff|0XFF|010|000000ff|0x000000ff|-3|4000000000|10", @"%x|%X|%#x|%#X|%#o|%08x|%#010x|%i|%u|%o", 255,
+                  255, 255, 255, 8, 255, 255, -3, 4000000000u, 8);
+    ASSERT_FORMAT("-5|-6000000000|5|6000000000|ff|ABCDEF0123|10", @"%ld|%lld|%lu|%llu|%lx|%llX|%lo", -5L, -6000000000LL, 5UL,
+                  6000000000ULL, 255UL, 0xABCDEF0123ULL, 8UL);
+    ASSERT_FORMAT("77|-77|ff|   77|77   |", @"%zu|%zd|%zx|%5zu|%-5zu|", (size_t)77, (ptrdiff_t)-77, (size_t)255, (size_t)77,
+                  (size_t)77);
+    ASSERT_FORMAT("4464|44|4464|44|2345|23", @"%hd|%hhd|%hu|%hhu|%hx|%hhx", 70000, 300, 70000, 300, 0x12345, 0x123);
+    ASSERT_FORMAT("-6000000000|6000000000|-9|9|-6000000000|6000000000|8", @"%jd|%ju|%td|%tu|%qd|%qu|%d", -6000000000LL,
+                  6000000000ULL, (ptrdiff_t)-9, (ptrdiff_t)9, -6000000000LL, 6000000000ULL, 8);
+    ASSERT_FORMAT("-5|5|10|8", @"%D|%U|%O|%d", -5L, 5UL, 8UL, 8);
+
+    ASSERT_FORMAT("1.500000|1.5|  1.2|1.50    |-0001.50|+1.5| 1.5|2.", @"%f|%lg|%5.1f|%-8.2f|%08.2f|%+.1f|% .1f|%#.0f", 1.5, 1.5,
+                  1.25, 1.5, -1.5, 1.5, 1.5, 2.0);
+    ASSERT_FORMAT("1.500000e+00|1.500000E+00|1e+10|1E-10|8", @"%e|%E|%g|%G|%d", 1.5, 1.5, 1e10, 1e-10, 8);
+    ASSERT_FORMAT("inf| -inf|  inf|INF|8", @"%f|%5f|%05f|%F|%d", INFINITY, -INFINITY, INFINITY, INFINITY, 8);
+    ASSERT_FORMAT("1.500000|2.250|      3.50|1.500000e+03|0.5|8", @"%Lf|%.3Lf|%10.2Lf|%Le|%Lg|%d", 1.5L, 2.25L, 3.5L, 1500.0L,
+                  0.5L, 8);
+    /* (how the digits are written is up to the C library) */
+    ASSERT_TRUE([[NSString stringWithFormat:@"%a|%A|%La|%d", 1.5, 1.5, 1.5L, 8] hasSuffix:@"|8"]);
+}
+
+/* What is no conversion takes no argument */
+static void test_nsstring_format_of_other_text(void) {
+    int untouched = 5;
+    ASSERT_FORMAT("100%|5%|-5%|8", @"100%%|%5%|%-5%|%d", 8);
+    ASSERT_FORMAT("abck|8", @"abc%k|%d", 8);
+    ASSERT_FORMAT("abc5!x|8", @"abc%5!x|%d", 8);
+    ASSERT_FORMAT("m|8", @"%m|%d", 8);
+    ASSERT_FORMAT("abc", @"abc%");
+    ASSERT_FORMAT("abc", @"abc%5");
+    ASSERT_FORMAT("abc", @"abc%-5.3l");
+    ASSERT_FORMAT("|8", @"%n|%d", &untouched, 8);
+    ASSERT_EQ(untouched, 5);
+    ASSERT_FORMAT("1 x\u20ac 2", @"%d %s\u20ac %d", 1, "x", 2);
+    ASSERT_FORMAT("", @"");
 }
 
 static void test_sort_comparator_magnitude_and_stability(void) {
@@ -1531,6 +1681,11 @@ void run_foundation_tests(void) {
     RUN_TEST(test_nsstring_heap_strings);
     RUN_TEST(test_nsstring_operations_and_format);
     RUN_TEST(test_nsstring_format_of_pointers);
+    RUN_TEST(test_nsstring_format_wide_numbers);
+    RUN_TEST(test_nsstring_format_of_strings);
+    RUN_TEST(test_nsstring_format_width_and_precision_arguments);
+    RUN_TEST(test_nsstring_format_of_numbers);
+    RUN_TEST(test_nsstring_format_of_other_text);
     RUN_TEST(test_nsmutablestring_constructors_are_mutable);
     RUN_TEST(test_collections_and_indexset);
     RUN_TEST(test_sort_comparator_magnitude_and_stability);
