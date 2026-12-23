@@ -58,7 +58,7 @@ typedef NS_OPTIONS(NSUInteger, NSEventPhase) {
 @class NSWindow;
 @class NSTrackingArea;
 
-@interface NSEvent: NSObject
+@interface NSEvent : NSObject
 
 @property (nonatomic, assign) NSEventType type;
 @property (nonatomic, weak) NSWindow *window;

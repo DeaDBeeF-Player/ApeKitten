@@ -101,6 +101,7 @@ void _CRViewDropFocus(NSWindow *window, NSView *view) {
         _translatesAutoresizingMaskIntoConstraints = YES;
         _autoresizesSubviews = YES;
         _postsFrameChangedNotifications = YES;
+        _postsBoundsChangedNotifications = YES;
         if (_cr_overrides_update_tracking_areas(self)) _cr_tracking_view_add(self);
         _subviews = [NSMutableArray array];
 

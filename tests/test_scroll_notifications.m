@@ -7,7 +7,8 @@
  * What views which follow a scroll view or another view are told: NSViewBoundsDidChangeNotification of the clip view
  * (a header which follows the scroll, a pinned title, rows which show only when scrolled to), live scroll
  * notifications of the scroll view, NSViewFrameDidChangeNotification (an image which is drawn again when its view got
- * another size), and the positions which Home and End scroll to. Suite "scrollnotify" (--suite=scrollnotify), also part
+ * another size), the owners of tracking areas and the delegate of a window with another size, and the positions which
+ * Home and End scroll to. Suite "scrollnotify" (--suite=scrollnotify), also part
  * of the Windows test program. Scrolling by the user is simulated on GTK only (the adjustments of the scrolled window).
  */
 #import <Cocoa/Cocoa.h>
@@ -18,6 +19,9 @@ extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 #elif !defined(__APPLE__)
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
 #include "gtk_test_helpers.h"
+#endif
+#ifndef __APPLE__
+#import "../ApeKitten/AppKit/_CREvents.h"
 #endif
 
 #define ASSERT_FALSE(cond) ASSERT_TRUE(!(cond))
@@ -203,6 +207,309 @@ static void test_clip_view_scrolls_in_its_own_coordinates(void) {
         }
         [window close];
     }
+}
+
+/* The origin of the bounds of a clip view is how far the document is scrolled, in the coordinates of the clip view, and
+   what is converted through it does not count that twice (the numbers are those of macOS) */
+static void test_clip_view_bounds_have_the_scroll_offset(void) {
+    [NSApplication sharedApplication];
+    for (int k = 0; k < 4; k++) {
+        BOOL flippedDocument = (k & 1) != 0, flippedClip = (k & 2) != 0;
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 200)
+                                                       styleMask:NSWindowStyleMaskTitled
+                                                         backing:NSBackingStoreBuffered defer:NO];
+        window.releasedWhenClosed = NO;
+        NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(10, 20, 100, 100)];
+        scroll.hasVerticalScroller = YES;
+        if (flippedClip) scroll.contentView = [[CRNotifyFlippedClip alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+        NSRect frame = NSMakeRect(0, 0, 60, 500);
+        NSView *document = flippedDocument ? [[CRNotifyFlipped alloc] initWithFrame:frame]
+                                           : [[NSView alloc] initWithFrame:frame];
+        scroll.documentView = document;
+        NSView *root = window.contentView;
+        [root addSubview:scroll];
+        [window makeKeyAndOrderFront:nil];
+        pump(200);
+        NSClipView *clip = scroll.contentView;
+        ASSERT_TRUE(clip.postsBoundsChangedNotifications);
+        [document scrollPoint:NSMakePoint(0, 60)];
+        BOOL fromTop = flippedClip && !flippedDocument;
+        CGFloat y = fromTop ? 340 : 60;
+        CGFloat w = scroll.contentSize.width; /* (the scroller may take a part of the width) */
+        ASSERT_DOUBLE_EQ(scroll.contentSize.height, 100.0, 0.01);
+        ASSERT_TRUE(NSEqualRects(clip.bounds, NSMakeRect(0, y, w, 100)));
+        ASSERT_TRUE(NSEqualRects(scroll.documentVisibleRect, NSMakeRect(0, 60, w, 100)));
+        ASSERT_TRUE(NSEqualRects(clip.visibleRect, clip.bounds));
+        pump(100); /* (GTK 4 moves the document with the next layout) */
+        ASSERT_DOUBLE_EQ(document.visibleRect.origin.y, 60.0, 0.01);
+        ASSERT_DOUBLE_EQ(document.visibleRect.size.height, 100.0, 0.01);
+        ASSERT_TRUE(NSEqualRects([clip convertRect:clip.bounds toView:root], NSMakeRect(10, 20, w, 100)));
+        ASSERT_TRUE(NSEqualRects([clip convertRect:clip.bounds toView:document], NSMakeRect(0, 60, w, 100)));
+        ASSERT_TRUE([root hitTest:NSMakePoint(50, 60)] == document);
+
+        [clip setBoundsOrigin:NSMakePoint(0, 90)];
+        ASSERT_DOUBLE_EQ(clip.bounds.origin.y, 90.0, 0.5);
+        ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, fromTop ? 310 : 90, 0.5);
+        [window close];
+    }
+    /* a clip view without a document, or without a scroll view */
+    NSScrollView *empty = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    ASSERT_TRUE(NSEqualPoints(empty.contentView.bounds.origin, NSZeroPoint));
+    NSClipView *loose = [[NSClipView alloc] initWithFrame:NSMakeRect(5, 5, 50, 40)];
+    ASSERT_TRUE(NSEqualRects(loose.bounds, NSMakeRect(0, 0, 50, 40)));
+}
+
+#ifndef __APPLE__
+/* --- Tracking areas --- */
+
+@interface CRTrackedView : NSView {
+@public
+    NSMutableArray<NSString *> *log;
+    NSString *name;
+    BOOL makesItsAreas;
+    int updates;
+}
+@end
+@implementation CRTrackedView
+- (void)mouseMoved:(NSEvent *)event { (void)event; [log addObject:[NSString stringWithFormat:@"%@ moved", name]]; }
+- (void)mouseEntered:(NSEvent *)event {
+    [log addObject:[NSString stringWithFormat:@"%@ in %@", name, event.trackingArea.userInfo[@"name"]]];
+}
+- (void)mouseExited:(NSEvent *)event {
+    [log addObject:[NSString stringWithFormat:@"%@ out %@", name, event.trackingArea.userInfo[@"name"]]];
+}
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    updates++;
+    if (!makesItsAreas) return;
+    for (NSTrackingArea *area in self.trackingAreas) [self removeTrackingArea:area];
+    [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:self.bounds
+                                                       options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways
+                                                         owner:self userInfo:@{ @"name" : @"bounds" }]];
+}
+@end
+
+static CRTrackedView *tracked_view(NSString *name, NSRect frame, NSView *superview, NSMutableArray *log) {
+    CRTrackedView *view = [[CRTrackedView alloc] initWithFrame:frame];
+    view->name = name;
+    view->log = log;
+    [superview addSubview:view];
+    return view;
+}
+
+static NSTrackingArea *track(NSView *view, NSString *name, NSRect rect, NSTrackingAreaOptions options) {
+    NSTrackingArea *area = [[NSTrackingArea alloc] initWithRect:rect options:options | NSTrackingActiveAlways
+                                                          owner:view userInfo:@{ @"name" : name }];
+    [view addTrackingArea:area];
+    return area;
+}
+
+/* What the views were told of the pointer going to a point of the window, as the backends tell it */
+static const char *told_at(NSWindow *window, NSMutableArray *log, double x, double y) {
+    [log removeAllObjects];
+    NSPoint point = NSMakePoint(x, y);
+    _CRViewMouseMoved([window.contentView hitTest:point], point);
+    return [[log componentsJoinedByString:@", "] UTF8String];
+}
+
+static NSWindow *tracking_window(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    return window;
+}
+
+static void test_tracking_areas_count_for_their_rect(void) {
+    NSWindow *window = tracking_window();
+    NSView *root = window.contentView;
+    NSMutableArray *log = [NSMutableArray array];
+    const NSTrackingAreaOptions both = NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved;
+    CRTrackedView *a = tracked_view(@"a", NSMakeRect(0, 0, 200, 200), root, log);
+    CRTrackedView *sub = tracked_view(@"sub", NSMakeRect(50, 50, 50, 50), a, log);
+    tracked_view(@"plain", NSMakeRect(200, 200, 100, 100), root, log);
+    NSTrackingArea *part = track(a, @"part", NSMakeRect(20, 20, 60, 60), both);
+    track(a, @"beyond", NSMakeRect(150, 150, 100, 20), NSTrackingMouseEnteredAndExited);
+    track(sub, @"all", NSZeroRect, both | NSTrackingInVisibleRect);
+    [window makeKeyAndOrderFront:nil];
+    pump(200);
+
+    ASSERT_STR_EQ(told_at(window, log, 5, 5), "");
+    ASSERT_STR_EQ(told_at(window, log, 25, 25), "a in part, a moved");
+    ASSERT_STR_EQ(told_at(window, log, 30, 25), "a moved");
+    /* the area of a view goes on under its subview */
+    ASSERT_STR_EQ(told_at(window, log, 60, 60), "sub in all, sub moved, a moved");
+    ASSERT_STR_EQ(told_at(window, log, 90, 60), "a out part, sub moved");
+    ASSERT_STR_EQ(told_at(window, log, 10, 60), "sub out all");
+    ASSERT_STR_EQ(told_at(window, log, 79, 30), "a in part, a moved");
+    ASSERT_STR_EQ(told_at(window, log, 80, 30), "a out part");
+    /* only as far as the view goes; without NSTrackingMouseMoved there is no mouseMoved: */
+    ASSERT_STR_EQ(told_at(window, log, 190, 160), "a in beyond");
+    ASSERT_STR_EQ(told_at(window, log, 230, 160), "a out beyond");
+    /* a view without an area is told nothing */
+    ASSERT_STR_EQ(told_at(window, log, 250, 250), "");
+
+    /* hidden, and shown again */
+    told_at(window, log, 60, 60);
+    sub.hidden = YES;
+    ASSERT_STR_EQ(told_at(window, log, 61, 60), "sub out all, a moved");
+    sub.hidden = NO;
+    pump(100);
+    ASSERT_STR_EQ(told_at(window, log, 62, 60), "sub in all, sub moved, a moved");
+    [a removeTrackingArea:part];
+    ASSERT_STR_EQ(told_at(window, log, 63, 60), "sub moved");
+    [log removeAllObjects];
+    _CRWindowPointerLeft(window);
+    ASSERT_STR_EQ([[log componentsJoinedByString:@", "] UTF8String], "sub out all");
+    [window close];
+}
+
+/* What is scrolled away is not under the pointer */
+static void test_tracking_areas_in_a_scroll_view(void) {
+    NSWindow *window = tracking_window();
+    NSMutableArray *log = [NSMutableArray array];
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(200, 0, 100, 100)];
+    scroll.hasVerticalScroller = YES;
+    CRTrackedView *document = [[CRTrackedView alloc] initWithFrame:NSMakeRect(0, 0, 60, 400)];
+    document->name = @"d";
+    document->log = log;
+    scroll.documentView = document;
+    [window.contentView addSubview:scroll];
+    track(document, @"low", NSMakeRect(0, 0, 100, 200), NSTrackingMouseEnteredAndExited);
+    track(document, @"high", NSMakeRect(0, 200, 100, 200), NSTrackingMouseEnteredAndExited);
+    track(document, @"shown", NSMakeRect(3, 3, 3, 3), NSTrackingMouseEnteredAndExited | NSTrackingInVisibleRect);
+    [window makeKeyAndOrderFront:nil];
+    pump(200);
+    [document scrollPoint:NSZeroPoint];
+    pump(100);
+    ASSERT_STR_EQ(told_at(window, log, 250, 150), "");
+    ASSERT_STR_EQ(told_at(window, log, 250, 50), "d in low, d in shown");
+    [document scrollPoint:NSMakePoint(0, 300)];
+    pump(100);
+    ASSERT_STR_EQ(told_at(window, log, 250, 51), "d out low, d in high");
+    ASSERT_STR_EQ(told_at(window, log, 250, 150), "d out high, d out shown");
+    [window close];
+}
+
+/* A view which makes its areas in -updateTrackingAreas: asked again when it has changed, not with every motion */
+static void test_tracking_areas_are_updated_with_the_view(void) {
+    NSWindow *window = tracking_window();
+    NSMutableArray *log = [NSMutableArray array];
+    CRTrackedView *view = tracked_view(@"v", NSMakeRect(0, 0, 100, 100), window.contentView, log);
+    view->makesItsAreas = YES;
+    [window makeKeyAndOrderFront:nil];
+    pump(200);
+    ASSERT_STR_EQ(told_at(window, log, 150, 50), "");
+    int updates = view->updates;
+    ASSERT_TRUE(updates >= 1);
+    ASSERT_STR_EQ(told_at(window, log, 50, 50), "v in bounds");
+    ASSERT_EQ(view->updates, updates);
+    ASSERT_STR_EQ(told_at(window, log, 250, 50), "v out bounds");
+    view.frame = NSMakeRect(0, 0, 200, 100);
+    pump(100);
+    ASSERT_STR_EQ(told_at(window, log, 150, 50), "v in bounds");
+    ASSERT_TRUE(view->updates > updates);
+    /* the area is replaced under the pointer: no second mouseEntered:, and mouseExited: is not lost */
+    [view updateTrackingAreas];
+    ASSERT_STR_EQ(told_at(window, log, 151, 50), "");
+    [view updateTrackingAreas];
+    ASSERT_STR_EQ(told_at(window, log, 250, 50), "v out bounds");
+    [view updateTrackingAreas];
+    ASSERT_STR_EQ(told_at(window, log, 251, 50), "");
+    [window close];
+}
+#endif
+
+/* --- The size of a window --- */
+
+@interface CRResizeDelegate : NSObject <NSWindowDelegate> {
+@public
+    NSMutableArray<NSString *> *log;
+    NSSize content;
+    BOOL grows;
+}
+@end
+@implementation CRResizeDelegate
+- (instancetype)init {
+    self = [super init];
+    log = [NSMutableArray array];
+    return self;
+}
+- (void)windowDidResize:(NSNotification *)notification {
+    NSWindow *window = notification.object;
+    [log addObject:@"delegate"];
+    content = window.contentView.frame.size;
+    if (grows) {
+        grows = NO;
+        [window setContentSize:NSMakeSize(content.width + 20, content.height)];
+    }
+}
+- (void)observed:(NSNotification *)notification { (void)notification; [log addObject:@"observer"]; }
+@end
+
+/* The delegate, then the observers, once for every change of the size, with the views in their places; not for a move
+   and not for the size the window has */
+static void test_window_tells_of_its_size(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 300, 200)
+                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                                                     backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    CRResizeDelegate *d = [[CRResizeDelegate alloc] init];
+    window.delegate = d;
+    [NSNotificationCenter.defaultCenter addObserver:d selector:@selector(observed:)
+                                               name:NSWindowDidResizeNotification object:window];
+#define TOLD [[d->log componentsJoinedByString:@", "] UTF8String]
+    [window setContentSize:NSMakeSize(310, 210)]; /* not shown yet */
+    ASSERT_STR_EQ(TOLD, "delegate, observer");
+    [d->log removeAllObjects];
+    [window makeKeyAndOrderFront:nil];
+    pump(300);
+    ASSERT_STR_EQ(TOLD, "");
+
+    [window setContentSize:NSMakeSize(420, 260)];
+    pump(300);
+    ASSERT_STR_EQ(TOLD, "delegate, observer");
+    ASSERT_DOUBLE_EQ(d->content.width, 420.0, 0.5);
+    ASSERT_DOUBLE_EQ(d->content.height, 260.0, 0.5);
+    [d->log removeAllObjects];
+    [window setContentSize:NSMakeSize(420, 260)];
+    [window setFrameOrigin:NSMakePoint(120, 130)];
+    pump(300);
+    ASSERT_STR_EQ(TOLD, "");
+
+    NSRect frame = window.frame;
+    frame.size.width = 380;
+    [window setFrame:frame display:YES];
+    pump(300);
+    ASSERT_STR_EQ(TOLD, "delegate, observer");
+    ASSERT_DOUBLE_EQ(d->content.width, 380.0, 0.5);
+
+    /* the delegate changes the size again */
+    [d->log removeAllObjects];
+    d->grows = YES;
+    [window setContentSize:NSMakeSize(400, 260)];
+    pump(400);
+    ASSERT_EQ((int)d->log.count, 4);
+    ASSERT_DOUBLE_EQ(window.contentView.frame.size.width, 420.0, 0.5);
+
+#if !defined(_WIN32) && !defined(__APPLE__)
+    /* the user drags the edge */
+    [d->log removeAllObjects];
+#if CR_GTK == 3
+    gtk_window_resize(GTK_WINDOW([window _gtkWindowWidget]), 450, 300);
+#else
+    gtk_window_set_default_size(GTK_WINDOW([window _gtkWindowWidget]), 450, 300);
+#endif
+    pump(300);
+    ASSERT_STR_EQ(TOLD, "delegate, observer");
+    ASSERT_DOUBLE_EQ(d->content.width, 450.0, 0.5);
+#endif
+#undef TOLD
+    [NSNotificationCenter.defaultCenter removeObserver:d];
+    window.delegate = nil;
+    [window close];
 }
 
 /* scrollRectToVisible: moves the least, and tells whether it did */
@@ -535,6 +842,13 @@ void run_scroll_notifications_tests(void) {
     RUN_TEST(test_programmatic_scroll_posts_bounds_changes_only);
     RUN_TEST(test_scroll_to_first_and_last_position);
     RUN_TEST(test_clip_view_scrolls_in_its_own_coordinates);
+    RUN_TEST(test_clip_view_bounds_have_the_scroll_offset);
+#ifndef __APPLE__
+    RUN_TEST(test_tracking_areas_count_for_their_rect);
+    RUN_TEST(test_tracking_areas_in_a_scroll_view);
+    RUN_TEST(test_tracking_areas_are_updated_with_the_view);
+#endif
+    RUN_TEST(test_window_tells_of_its_size);
     RUN_TEST(test_scroll_rect_to_visible);
     RUN_TEST(test_header_follows_the_scroll);
     RUN_TEST(test_frame_change_notifications);

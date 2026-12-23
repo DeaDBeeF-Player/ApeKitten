@@ -835,6 +835,11 @@ static void test_divider_with_populated_panes_is_grabbed_across_its_whole_margin
     DividerRig r = divider_rig();
     ASSERT_DOUBLE_EQ(r.scroll.frame.size.width, 200.0, 1.0);
     ASSERT_TRUE(r.table.numberOfRows == 300);
+    /* (scrolled away from both ends, so that a press which the scroll bar gets moves it) */
+    [r.table scrollPoint:NSMakePoint(0, 1000)];
+    pump();
+    CGFloat scrolled = r.scroll.contentView.bounds.origin.y;
+    ASSERT_DOUBLE_EQ(scrolled, 1000.0, 0.5);
     CGFloat edge = r.scroll.frame.size.width; /* the divider is the pixel after the sidebar */
     /* the cursor rect of the divider and the area which takes its press are the one rect, as AppKit has it for a thin
        divider: the divider and 2 points either side, so x = 198 to 202 here */
@@ -850,7 +855,7 @@ static void test_divider_with_populated_panes_is_grabbed_across_its_whole_margin
         ASSERT_DOUBLE_EQ(r.scroll.frame.size.width, edge + 40.0, 3.0);
         ASSERT_EQ(r.right.downs, downs);          /* the pane did not get the press */
         ASSERT_EQ(r.table.selectedRow, -1);       /* the tree did not select a row, did not scroll */
-        ASSERT_DOUBLE_EQ(r.scroll.contentView.bounds.origin.y, 0.0, 0.5);
+        ASSERT_DOUBLE_EQ(r.scroll.contentView.bounds.origin.y, scrolled, 0.5);
     }
     /* a pixel outside of it the panes keep their presses (a press in the rect of the scroll bar is its own) */
     [r.split setPosition:200 ofDividerAtIndex:0];

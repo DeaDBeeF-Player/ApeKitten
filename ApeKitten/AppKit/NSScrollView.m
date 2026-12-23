@@ -73,10 +73,20 @@ void _CRScrollViewViewportChanged(NSView *view) {
 - (NSRect)frame {
     return [_superview isKindOfClass:[NSScrollView class]] ? [(NSScrollView *)_superview _clipFrame] : [super frame];
 }
+/* As in AppKit the origin is how far the document is scrolled: the clip view has the coordinates of its document (see
+   _cr_space in NSView.m), counted from the top when one of them is flipped */
 - (NSRect)bounds {
     NSSize size = self.frame.size;
-    return NSMakeRect(0, 0, size.width, size.height);
+    NSRect visible;
+    if (![_superview isKindOfClass:[NSScrollView class]] || !_cr_visible_rect((NSScrollView *)_superview, &visible)) {
+        return NSMakeRect(0, 0, size.width, size.height);
+    }
+    NSView *document = [(NSScrollView *)_superview documentView];
+    if (self.isFlipped && !document.isFlipped) visible.origin.y = document.frame.size.height - NSMaxY(visible);
+    return NSMakeRect(visible.origin.x, visible.origin.y, size.width, size.height);
 }
+/* (kept to the document, as -scrollToPoint: is here) */
+- (void)setBoundsOrigin:(NSPoint)newOrigin { [self scrollToPoint:newOrigin]; }
 - (NSRect)documentVisibleRect {
     NSRect visible;
     if ([_superview isKindOfClass:[NSScrollView class]] && _cr_visible_rect((NSScrollView *)_superview, &visible)) {
