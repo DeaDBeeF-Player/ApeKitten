@@ -269,6 +269,75 @@ static void test_layout_constraints(void) {
     ASSERT_TRUE(window.frame.size.width >= 316);
 }
 
+/* The smallest size the user can give the window, in pixels with its borders */
+static POINT smallest_size(NSWindow *window) {
+    MINMAXINFO info;
+    memset(&info, 0, sizeof(info));
+    SendMessageW(_cr_win32_window_hwnd(window), WM_GETMINMAXINFO, 0, (LPARAM)&info);
+    return info.ptMinTrackSize;
+}
+
+/* A line of text across the window (a status bar): one which ends with an ellipsis where the room does lets the window
+   become small, one which is cut off does not */
+static void test_smallest_size_with_a_line_of_text(void) {
+    NSWindow *window = new_window(600, 100);
+    NSTextField *label = [NSTextField labelWithString:@"A long line of text which says what the program is doing now"];
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    NSView *content = window.contentView;
+    [content addSubview:label];
+    [NSLayoutConstraint activateConstraints:@[
+        [label.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:8],
+        [label.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-8],
+        [label.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-2],
+    ]];
+    pump();
+    double scale = window.backingScaleFactor;
+    ASSERT_TRUE(smallest_size(window).x > 200 * scale);
+    NSLineBreakMode modes[] = { NSLineBreakByTruncatingTail, NSLineBreakByTruncatingHead, NSLineBreakByTruncatingMiddle };
+    for (int i = 0; i < 3; i++) {
+        label.lineBreakMode = modes[i];
+        pump();
+        ASSERT_TRUE(smallest_size(window).x < 100 * scale);
+    }
+    [window setContentSize:NSMakeSize(250, 100)];
+    pump();
+    ASSERT_DOUBLE_EQ(window.frame.size.width, 250, 1);
+    ASSERT_DOUBLE_EQ([label alignmentRectForFrame:label.frame].size.width, 234, 1);
+}
+
+/* The window does not become so narrow that its menu bar needs a second line */
+static void test_smallest_size_with_a_menu_bar(void) {
+    NSWindow *window = new_window(600, 100);
+    NSMenu *main = [[NSMenu alloc] initWithTitle:@"main"];
+    for (NSString *title in @[ @"File", @"Edit", @"View", @"Playback", @"Window", @"Help" ]) {
+        NSMenuItem *top = [[NSMenuItem alloc] initWithTitle:title action:NULL keyEquivalent:@""];
+        top.submenu = [[NSMenu alloc] initWithTitle:title];
+        [top.submenu addItem:[[NSMenuItem alloc] initWithTitle:@"Do" action:NULL keyEquivalent:@""]];
+        [main addItem:top];
+    }
+    NSApp.mainMenu = main;
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    HWND hwnd = _cr_win32_window_hwnd(window);
+    HMENU bar = GetMenu(hwnd);
+    int items = bar ? GetMenuItemCount(bar) : 0;
+    POINT smallest = smallest_size(window);
+    [window setContentSize:NSMakeSize(60, 100)];
+    pump();
+    RECT outer, first = { 0, 0, 0, 0 }, last = { 0, 0, 0, 0 };
+    GetWindowRect(hwnd, &outer);
+    if (items) {
+        GetMenuItemRect(hwnd, bar, 0, &first);
+        GetMenuItemRect(hwnd, bar, (UINT)items - 1, &last);
+    }
+    NSApp.mainMenu = nil;
+    [window close];
+    ASSERT_EQ(items, 6);
+    ASSERT_EQ(outer.right - outer.left, smallest.x);
+    ASSERT_EQ(first.top, last.top);
+    ASSERT_TRUE(last.right <= outer.right);
+}
+
 /* --- Hit testing --- */
 
 static void test_hit_testing(void) {
@@ -827,6 +896,8 @@ void run_win32_window_tests(void) {
     RUN_TEST(test_window_destroyed_with_its_owner);
     RUN_TEST(test_layout_frames_and_autoresizing);
     RUN_TEST(test_layout_constraints);
+    RUN_TEST(test_smallest_size_with_a_line_of_text);
+    RUN_TEST(test_smallest_size_with_a_menu_bar);
     RUN_TEST(test_hit_testing);
     RUN_TEST(test_draw_rect_into_the_back_buffer);
     RUN_TEST(test_draw_rect_shows_a_pixel_buffer);

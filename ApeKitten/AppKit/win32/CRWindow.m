@@ -85,6 +85,17 @@ static void _cr_content_minimum(_CRWin32Window *w, int *width, int *height) {
     if (*height > 0) *height += (int)_crb_window_chrome_height((__bridge CRWindowPeer)w);
 }
 
+/* The width of the menu bar in one line, in pixels; 0 without one */
+static int _cr_menu_bar_width(HWND hwnd) {
+    HMENU bar = GetMenu(hwnd);
+    int items = bar ? GetMenuItemCount(bar) : 0, width = 0;
+    for (int i = 0; i < items; i++) {
+        RECT r;
+        if (GetMenuItemRect(hwnd, bar, (UINT)i, &r)) width += r.right - r.left;
+    }
+    return width;
+}
+
 /* --- Layout and painting --- */
 
 static BOOL _cr_window_paint_back(_CRWin32Window *w);
@@ -383,9 +394,12 @@ static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
             if (w->root) _cr_content_minimum(w, &minW, &minH);
             if (w->minWidth > minW) minW = w->minWidth;
             if (w->minHeight > minH) minH = w->minHeight;
-            if ((minW > 0 || minH > 0) && w->hwnd) {
-                SIZE outer = _cr_outer_size(w, _cr_pixels(w, minW), _cr_pixels(w, minH));
-                if (minW > 0) info->ptMinTrackSize.x = outer.cx;
+            /* as on GTK, the menu bar keeps to one line */
+            int bar = w->hwnd ? _cr_menu_bar_width(hwnd) : 0;
+            if ((minW > 0 || minH > 0 || bar > 0) && w->hwnd) {
+                int across = _cr_pixels(w, minW);
+                SIZE outer = _cr_outer_size(w, bar > across ? bar : across, _cr_pixels(w, minH));
+                if (minW > 0 || bar > 0) info->ptMinTrackSize.x = outer.cx;
                 if (minH > 0) info->ptMinTrackSize.y = outer.cy;
             }
             return 0;

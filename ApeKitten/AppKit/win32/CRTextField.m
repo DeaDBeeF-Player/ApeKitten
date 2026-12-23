@@ -96,7 +96,15 @@ int _crb_label_padding(void) {
     }
     NSSize size = [self sizeOfText:text ?: @"" context:NULL];
     *minimum = *natural = (int)ceil(size.width) + padding;
-    if (!wraps) return;
+    if (!wraps) {
+        /* a line which ends with an ellipsis where the room does needs room only for that */
+        if (lineBreakMode == NSLineBreakByTruncatingHead || lineBreakMode == NSLineBreakByTruncatingTail ||
+            lineBreakMode == NSLineBreakByTruncatingMiddle) {
+            int dots = (int)ceil([self sizeOfText:@"\u2026" context:NULL].width) + padding;
+            if (dots < *minimum) *minimum = dots;
+        }
+        return;
+    }
     CGFloat widest = 0;
     for (NSString *word in [text componentsSeparatedByString:@" "]) {
         CGFloat w = [self sizeOfText:word context:NULL].width;
