@@ -180,6 +180,7 @@ extern void run_escape_key_tests(void);
 extern void run_cell_keys_tests(void);
 extern void run_field_editing_tests(void);
 extern void run_text_signatures_tests(void);
+extern void run_copying_tests(void);
 extern void run_panels_tests(void);
 extern void run_color_panel_tests(void);
 extern void run_selection_loop_tests(void);
@@ -296,6 +297,7 @@ static const TestSuite g_suites[] = {
     { "cellkeys", 0, run_cell_keys_tests },
     { "fieldediting", 0, run_field_editing_tests },
     { "textsignatures", 0, run_text_signatures_tests },
+    { "copying", 0, run_copying_tests },
     { "panels", 0, run_panels_tests },
     { "colorpanel", 0, run_color_panel_tests },
     { "selectionloop", 0, run_selection_loop_tests },

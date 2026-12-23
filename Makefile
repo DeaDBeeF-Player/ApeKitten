@@ -294,6 +294,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_cell_keys.o \
 	$(BUILD_DIR)/test_field_editing.o \
 	$(BUILD_DIR)/test_text_signatures.o \
+	$(BUILD_DIR)/test_copying.o \
 	$(BUILD_DIR)/test_panels.o \
 	$(BUILD_DIR)/test_color_panel.o \
 	$(BUILD_DIR)/test_selection_loop.o \
@@ -1062,6 +1063,9 @@ $(BUILD_DIR)/test_edit_actions.o: tests/test_edit_actions.m tests/test_harness.h
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_text_signatures.o: tests/test_text_signatures.m tests/test_harness.h tests/gtk_test_helpers.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_copying.o: tests/test_copying.m tests/test_harness.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_undo.o: tests/test_undo.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h | $(BUILD_DIR)

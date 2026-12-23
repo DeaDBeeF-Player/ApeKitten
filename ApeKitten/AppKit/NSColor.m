@@ -10,6 +10,7 @@
 #import <dispatch/dispatch.h>
 #import <math.h>
 #import <pthread.h>
+#import <string.h>
 
 BOOL _CRThemeIsDark(void) {
     return _crb_theme()->dark;
@@ -32,6 +33,21 @@ static NSColor *_cr_rgb(CRThemeRGB c) {
     return [NSColor colorWithRed:c.r green:c.g blue:c.b alpha:1.0];
 }
 
+/* What kind of colour it is. All are drawn alike, but only colours of one kind are equal, as in AppKit. */
+typedef enum {
+    _CRColorSRGB,
+    _CRColorDevice, /* colorWithDeviceRed: */
+    _CRColorGray,   /* colorWithWhite: and the named colours which AppKit has in its grey colour space */
+    _CRColorDynamic /* a semantic colour: its components change with the theme, so it is equal to itself only */
+} _CRColorKind;
+
+@interface NSColor () {
+    CGFloat _r, _g, _b, _a;
+    _CRColorKind _kind;
+}
+- (NSColor *)_crWithKind:(_CRColorKind)kind;
+@end
+
 /* Any thread may be the first to ask for a colour. The lock is not held while one is computed: the theme which that
    reads may be loaded then, and loading refreshes the colours. */
 static pthread_mutex_t g_dynLock = PTHREAD_MUTEX_INITIALIZER;
@@ -44,7 +60,7 @@ static NSColor *_cr_dyn(SEL sel, NSColor *(^compute)(void)) {
     NSColor *c = g_dynColors[key];
     pthread_mutex_unlock(&g_dynLock);
     if (c) return c;
-    NSColor *fresh = compute();
+    NSColor *fresh = [compute() _crWithKind:_CRColorDynamic];
     pthread_mutex_lock(&g_dynLock);
     if (!g_dynColors) {
         g_dynColors = [NSMutableDictionary dictionary];
@@ -68,8 +84,13 @@ void _CRColorsRefresh(void) {
     [NSColor _crRefreshDynamic];
 }
 
-@implementation NSColor {
-    CGFloat _r, _g, _b, _a;
+@implementation NSColor
+
+/* A new colour with the same components */
+- (NSColor *)_crWithKind:(_CRColorKind)kind {
+    NSColor *c = [NSColor colorWithRed:_r green:_g blue:_b alpha:_a];
+    c->_kind = kind;
+    return c;
 }
 
 + (NSColor *)colorWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha {
@@ -88,7 +109,9 @@ void _CRColorsRefresh(void) {
 }
 
 + (NSColor *)colorWithDeviceRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha {
-    return [self colorWithRed:red green:green blue:blue alpha:alpha];
+    NSColor *c = [self colorWithRed:red green:green blue:blue alpha:alpha];
+    c->_kind = _CRColorDevice;
+    return c;
 }
 
 + (NSColor *)colorWithColorSpace:(id)space components:(const CGFloat *)components count:(NSInteger)numberOfComponents {
@@ -127,7 +150,9 @@ void _CRColorsRefresh(void) {
 }
 
 + (NSColor *)colorWithWhite:(CGFloat)white alpha:(CGFloat)alpha {
-    return [self colorWithRed:white green:white blue:white alpha:alpha];
+    NSColor *c = [self colorWithRed:white green:white blue:white alpha:alpha];
+    c->_kind = _CRColorGray;
+    return c;
 }
 
 + (NSArray<NSColor *> *)controlAlternatingRowBackgroundColors {
@@ -139,12 +164,12 @@ void _CRColorsRefresh(void) {
     return [self controlAlternatingRowBackgroundColors];
 }
 
-+ (NSColor *)blackColor { return [self colorWithRed:0.0 green:0.0 blue:0.0 alpha:1.0]; }
-+ (NSColor *)whiteColor { return [self colorWithRed:1.0 green:1.0 blue:1.0 alpha:1.0]; }
-+ (NSColor *)clearColor { return [self colorWithRed:0.0 green:0.0 blue:0.0 alpha:0.0]; }
-+ (NSColor *)grayColor { return [self colorWithRed:0.5 green:0.5 blue:0.5 alpha:1.0]; }
-+ (NSColor *)lightGrayColor { return [self colorWithRed:0.67 green:0.67 blue:0.67 alpha:1.0]; }
-+ (NSColor *)darkGrayColor { return [self colorWithRed:0.33 green:0.33 blue:0.33 alpha:1.0]; }
++ (NSColor *)blackColor { return [self colorWithWhite:0.0 alpha:1.0]; }
++ (NSColor *)whiteColor { return [self colorWithWhite:1.0 alpha:1.0]; }
++ (NSColor *)clearColor { return [self colorWithWhite:0.0 alpha:0.0]; }
++ (NSColor *)grayColor { return [self colorWithWhite:0.5 alpha:1.0]; }
++ (NSColor *)lightGrayColor { return [self colorWithWhite:0.67 alpha:1.0]; }
++ (NSColor *)darkGrayColor { return [self colorWithWhite:0.33 alpha:1.0]; }
 + (NSColor *)redColor { return [self colorWithRed:1.0 green:0.0 blue:0.0 alpha:1.0]; }
 + (NSColor *)greenColor { return [self colorWithRed:0.0 green:1.0 blue:0.0 alpha:1.0]; }
 + (NSColor *)blueColor { return [self colorWithRed:0.0 green:0.0 blue:1.0 alpha:1.0]; }
@@ -221,12 +246,39 @@ static NSColor *_cr_named(BOOL dark, int lr, int lg, int lb, int dr, int dg, int
 + (NSColor *)controlAccentColor { return [self selectedContentBackgroundColor]; }
 
 - (NSColor *)colorWithAlphaComponent:(CGFloat)alpha {
-    return [NSColor colorWithRed:_r green:_g blue:_b alpha:alpha];
+    NSColor *c = [NSColor colorWithRed:_r green:_g blue:_b alpha:alpha];
+    c->_kind = _kind == _CRColorDynamic ? _CRColorSRGB : _kind;
+    return c;
 }
 
+/* The one colour space is sRGB. A semantic colour gives the colour it has now, which does not change any more. */
 - (NSColor *)colorUsingColorSpace:(id)space {
     (void)space;
-    return self;
+    return _kind == _CRColorSRGB ? self : [self _crWithKind:_CRColorSRGB];
+}
+
+/* As in AppKit, which keeps the components as floats: equal when they are the same floats, in a colour of the same
+   kind (a grey is not equal to the same grey in RGB); a semantic colour is equal to itself only. Not as in AppKit: the
+   semantic colours which are one object here (labelColor, textColor and controlTextColor, for example) are equal. */
+- (BOOL)isEqual:(id)object {
+    if (object == self) return YES;
+    if (![object isKindOfClass:[NSColor class]]) return NO;
+    NSColor *o = object;
+    return _kind != _CRColorDynamic && _kind == o->_kind && (float)_r == (float)o->_r && (float)_g == (float)o->_g &&
+        (float)_b == (float)o->_b && (float)_a == (float)o->_a;
+}
+
+- (NSUInteger)hash {
+    if (_kind == _CRColorDynamic) return [super hash];
+    float parts[4] = { (float)_r, (float)_g, (float)_b, (float)_a };
+    uint64_t h = 1469598103934665603ULL; /* FNV-1a */
+    for (int i = 0; i < 4; i++) {
+        float part = parts[i] == 0.0f ? 0.0f : parts[i]; /* -0.0 is 0.0 */
+        uint32_t bits;
+        memcpy(&bits, &part, sizeof(bits));
+        h = (h ^ bits) * 1099511628211ULL;
+    }
+    return (NSUInteger)h;
 }
 
 - (NSColor *)shadowWithLevel:(CGFloat)val {
