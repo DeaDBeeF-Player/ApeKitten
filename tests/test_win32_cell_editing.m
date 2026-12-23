@@ -1192,8 +1192,45 @@ static void test_search_field_escape_clears_the_text(void) {
     [f.window close];
 }
 
+/* Measured on macOS: a panel with a close button closes on Escape whatever has the focus (a search field with a text clears
+   it first); a field which is told to become the first responder takes the focus from the view which has it, also when the
+   window is shown again. */
+static void test_find_panel_escape_and_focus(void) {
+    FieldFixture f = make_fields();
+    [f.window close];
+    NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200)
+                                                styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                                                  backing:NSBackingStoreBuffered defer:NO];
+    panel.releasedWhenClosed = NO;
+    panel.contentView = f.window.contentView;
+    for (int round = 0; round < 3; round++) {
+        panel.isVisible = YES;
+        [panel makeKeyWindow];
+        f.search.stringValue = @"";
+        ASSERT_TRUE([f.search becomeFirstResponder]);
+        pump();
+        ASSERT_TRUE(panel.firstResponder == f.search);
+        ASSERT_TRUE(GetFocus() == native_of(f.search));
+        field_type(f.search, L"x");
+        key(native_of(f.search), VK_ESCAPE);
+        ASSERT_STR_EQ([f.search.stringValue UTF8String], "");
+        ASSERT_TRUE(panel.visible);
+        if (round < 2) {
+            key(native_of(f.search), VK_ESCAPE);
+        } else {
+            [panel makeFirstResponder:f.a];
+            pump();
+            key(native_of(f.a), VK_ESCAPE);
+        }
+        ASSERT_TRUE(!panel.visible);
+        [panel makeFirstResponder:f.a]; /* the focus is elsewhere when it is shown again */
+        pump();
+    }
+}
+
 void run_win32_cell_editing_tests(void) {
     [NSApplication sharedApplication];
+    RUN_TEST(test_find_panel_escape_and_focus);
     RUN_TEST(test_cell_edit_start_and_return);
     RUN_TEST(test_cell_edit_field_becomes_first_responder);
     RUN_TEST(test_cell_edit_escape);

@@ -282,8 +282,12 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     [self _updateEntryLook];
 }
 
-/* A field which is a cell is text until it is edited */
+/* A field which is a cell is text until it is edited. A program which calls this itself, and not through
+   -makeFirstResponder:, gets the focus into the field, as on macOS (there the field starts its field editor, which becomes
+   the first responder; other kinds of views do not do so). */
 - (BOOL)becomeFirstResponder {
+    NSWindow *window = self.window;
+    if (window && !_isLabel && _editable && window.firstResponder != self) return [window makeFirstResponder:self];
     if (!_isLabel && !_cellFocused && [self _cellTable]) {
         _cellFocused = YES;
         [self _updateEntryLook];

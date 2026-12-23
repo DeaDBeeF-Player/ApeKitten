@@ -118,6 +118,42 @@ static void test_find_window_shape_takes_typed_text(void) {
     }
 }
 
+/* the same when the list had the focus as the window was closed: a field which is told to become the first responder takes
+   the focus from the view which has it, and its text is selected (as on macOS) */
+static void test_find_window_shown_again_takes_typed_text(void) {
+    IFFixture f = search_panel();
+    for (int round = 0; round < 3; round++) {
+        f.panel.isVisible = YES;
+        [f.panel makeKeyWindow];
+        f.field.stringValue = @"";
+        ASSERT_TRUE([f.field becomeFirstResponder]);
+        pump(60);
+        check_takes_typed_text(f);
+        ASSERT_TRUE([f.panel makeFirstResponder:f.table]);
+        pump(20);
+        ASSERT_TRUE(_cr_gtk_focus_within([f.table _gtkWidget]));
+        [f.panel close];
+        pump(20);
+    }
+    /* in the window while it is shown, with a text: it is selected, so that the typed text replaces it */
+    [f.panel makeKeyAndOrderFront:nil];
+    [f.panel makeFirstResponder:f.table];
+    pump(60);
+    f.field.stringValue = @"old";
+    ASSERT_TRUE([f.field becomeFirstResponder]);
+    pump(20);
+    ASSERT_TRUE(f.panel.firstResponder == f.field);
+#if CR_GTK == 3 /* (the search entry of GTK 4 takes the focus without selecting its text) */
+    GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(_cr_gtk_toplevel([f.panel.contentView _gtkWidget])));
+    int from = 0, to = 0;
+    ASSERT_TRUE(focus && GTK_IS_EDITABLE(focus));
+    gtk_editable_get_selection_bounds(GTK_EDITABLE(focus), &from, &to);
+    ASSERT_EQ(from, 0);
+    ASSERT_EQ(to, 3);
+#endif
+    [f.panel orderOut:nil];
+}
+
 /* the same, with the window made the same way and the field made the first responder by the window */
 static void test_make_first_responder_before_show_takes_typed_text(void) {
     IFFixture f = search_panel();
@@ -335,7 +371,81 @@ static void test_popover_escape_in_a_field_closes_it(void) {
     pump(60);
     ASSERT_TRUE(!p.popover.shown);
     ASSERT_EQ(p.target.okCount, 0);
+    ASSERT_TRUE(f.panel.visible); /* the key was the popover's, not the panel's */
     [f.panel orderOut:nil];
+}
+
+/* Measured on macOS: a panel with a close button closes on Escape, whatever has the focus; a search field with a text
+   clears it first. A window which is no panel, a panel without a close button and one shown as a sheet stay; so does one
+   whose delegate does not let it close. */
+@interface IFStayDelegate : NSObject <NSWindowDelegate>
+@end
+@implementation IFStayDelegate
+- (BOOL)windowShouldClose:(NSWindow *)window { (void)window; return NO; }
+@end
+
+static void test_escape_closes_a_panel(void) {
+    IFFixture f = search_panel();
+    [f.panel makeKeyAndOrderFront:nil];
+    pump(60);
+    [f.panel makeFirstResponder:f.field];
+    pump(20);
+    type_text(f.panel, "abc");
+    press_key(f.panel, GDK_KEY_Escape);
+    ASSERT_STR_EQ([f.field.stringValue UTF8String], "");
+    ASSERT_TRUE(f.panel.visible);
+    press_key(f.panel, GDK_KEY_Escape);
+    ASSERT_TRUE(!f.panel.visible);
+
+    [f.panel makeKeyAndOrderFront:nil];
+    [f.panel makeFirstResponder:f.table];
+    pump(60);
+    press_key(f.panel, GDK_KEY_Escape);
+    ASSERT_TRUE(!f.panel.visible);
+
+    IFStayDelegate *delegate = [IFStayDelegate new];
+    f.panel.delegate = delegate;
+    [f.panel makeKeyAndOrderFront:nil];
+    [f.panel makeFirstResponder:f.field];
+    pump(60);
+    press_key(f.panel, GDK_KEY_Escape);
+    ASSERT_TRUE(f.panel.visible);
+    f.panel.delegate = nil;
+    [f.panel orderOut:nil];
+}
+
+static void test_escape_leaves_other_windows_open(void) {
+    [NSApplication sharedApplication];
+    for (int kind = 0; kind < 3; kind++) { /* a window, a panel without a close button, a panel as a sheet */
+        NSWindowStyleMask mask = NSWindowStyleMaskTitled | (kind == 1 ? 0 : NSWindowStyleMaskClosable);
+        NSWindow *window = [[kind == 0 ? [NSWindow class] : [NSPanel class] alloc]
+            initWithContentRect:NSMakeRect(0, 0, 300, 100) styleMask:mask backing:NSBackingStoreBuffered defer:NO];
+        window.releasedWhenClosed = NO;
+        NSSearchField *field = [[NSSearchField alloc] initWithFrame:NSMakeRect(10, 40, 200, 24)];
+        [window.contentView addSubview:field];
+        NSWindow *parent = nil;
+        if (kind == 2) {
+            parent = search_panel().panel;
+            [parent makeKeyAndOrderFront:nil];
+            pump(60);
+            [parent beginSheet:window completionHandler:nil];
+        } else {
+            [window makeKeyAndOrderFront:nil];
+        }
+        pump(60);
+        [window makeFirstResponder:field];
+        pump(20);
+        press_key(window, GDK_KEY_Escape);
+        ASSERT_TRUE(window.visible);
+        if (parent) {
+            ASSERT_TRUE(parent.attachedSheet == window);
+            [parent endSheet:window];
+            [parent orderOut:nil];
+        } else {
+            [window orderOut:nil];
+        }
+        pump(20);
+    }
 }
 
 static void test_first_responder_follows_the_focus_into_a_popover(void) {
@@ -424,5 +534,8 @@ void run_initial_focus_tests(void) {
     RUN_TEST(test_initial_first_responder_takes_typed_text);
     RUN_TEST(test_first_key_view_takes_typed_text);
     RUN_TEST(test_find_window_shape_takes_typed_text);
+    RUN_TEST(test_find_window_shown_again_takes_typed_text);
+    RUN_TEST(test_escape_closes_a_panel);
+    RUN_TEST(test_escape_leaves_other_windows_open);
     RUN_TEST(test_make_first_responder_before_show_takes_typed_text);
 }

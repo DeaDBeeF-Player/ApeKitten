@@ -24,6 +24,13 @@ static NSModalResponse _cr_run_modal_panel(NSModalResponse (^run)(void)) {
 /* --- NSPanel, NSSavePanel, NSOpenPanel --- */
 
 @implementation NSPanel
+
+/* Escape which nobody in the window had a use for closes a panel, as its close button would (measured on macOS: whatever
+   has the focus; not without a close button, and not a sheet). The panel comes before its window controller. */
+- (void)cancel:(id)sender {
+    if ((self.styleMask & NSWindowStyleMaskClosable) && !self.sheetParent) [self performClose:sender];
+}
+
 @end
 
 @implementation _CRFileDialogRequest
