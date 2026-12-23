@@ -822,7 +822,7 @@ static inline void _cr_gtk_test_popover_popdown(GtkWidget *popover) {
 
 #if CR_GTK == 3
 /* The items of a GtkMenu made from a GMenuModel carry no action name a program can read (they are not GtkActionable),
-   so "cr.itemN" is the N-th item without a submenu, separators left out, counted depth first as the menu builder does */
+   so "crmenu.itemN" is the N-th item without a submenu, separators left out, counted depth first as the menu builder does */
 static inline GtkWidget *_cr_gtk_test_menu_nth_action_item(GtkWidget *menu, int *index) {
     GtkWidget *found = NULL;
     GList *items = gtk_container_get_children(GTK_CONTAINER(menu));
@@ -842,8 +842,8 @@ static inline GtkWidget *_cr_gtk_test_menu_nth_action_item(GtkWidget *menu, int 
 
 /* The item of a GtkMenu (or of a submenu below it) which runs this action, or NULL */
 static inline GtkWidget *_cr_gtk_test_menu_item_for_action(GtkWidget *menu, const char *action) {
-    if (!g_str_has_prefix(action, "cr.item")) return NULL;
-    int index = atoi(action + strlen("cr.item"));
+    if (!g_str_has_prefix(action, "crmenu.item")) return NULL;
+    int index = atoi(action + strlen("crmenu.item"));
     return _cr_gtk_test_menu_nth_action_item(menu, &index);
 }
 #endif

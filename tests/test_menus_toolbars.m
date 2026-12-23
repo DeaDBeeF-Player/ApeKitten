@@ -342,6 +342,101 @@ static void test_menu_delegate_hears_a_context_menu_open_and_close(void) {
     ASSERT_TRUE(same_strings(delegate.log, (@[ @"update", @"open", @"close" ])));
 }
 
+#ifndef _WIN32
+@interface MTMenuTarget : NSObject
+@property (nonatomic, strong) NSMutableArray<NSString *> *chosen;
+@end
+
+@implementation MTMenuTarget
+- (instancetype)init {
+    self = [super init];
+    if (self) _chosen = [NSMutableArray array];
+    return self;
+}
+- (void)choose:(NSMenuItem *)sender {
+    [_chosen addObject:sender.title];
+}
+@end
+
+static NSMenuItem *add_item(NSMenu *menu, NSString *title, MTMenuTarget *target, BOOL enabled) {
+    NSMenuItem *item = [menu addItemWithTitle:title action:@selector(choose:) keyEquivalent:@""];
+    item.target = target;
+    item.enabled = enabled;
+    return item;
+}
+
+/* The items of a context menu look as they are in a window with a menu bar whose items have other states: disabled,
+   enabled, checked. The chosen item is the one of the context menu. */
+static void test_context_menu_states_are_not_those_of_the_bar(void) {
+    [NSApplication sharedApplication];
+    MTMenuTarget *target = [[MTMenuTarget alloc] init];
+    NSMenu *previous = NSApp.mainMenu;
+    NSMenu *main = [[NSMenu alloc] initWithTitle:@"Main"];
+    NSMenuItem *file = add_submenu(main, @"File", @[]);
+    add_item(file.submenu, @"Bar 1", target, YES);
+    add_item(file.submenu, @"Bar 2", target, NO);
+    add_item(file.submenu, @"Bar 3", target, YES).state = NSControlStateValueOn;
+    NSApp.mainMenu = main;
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 360, 200)];
+    NSWindow *window = show_window(content);
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Context"];
+    add_item(menu, @"Disabled", target, NO);
+    NSMenuItem *checkedItem = add_item(menu, @"Checked", target, YES);
+    checkedItem.state = NSControlStateValueOn;
+    checkedItem.keyEquivalent = @"k";
+    checkedItem.keyEquivalentModifierMask = NSEventModifierFlagControl;
+    add_item(menu, @"Plain", target, YES);
+    __block BOOL found = NO, disabledLooksDisabled = NO, checkedEnabled = NO, plainEnabled = NO;
+    __block BOOL checkShown = YES, plainUnchecked = YES, accelShown = YES;
+    later(150, ^{
+        GtkWidget *shown = _cr_gtk_test_find([content _gtkWidget], _CR_TEST_CONTEXT_MENU);
+        GtkWidget *page = shown ? _cr_gtk_test_menu_main_page(shown) : NULL;
+        GtkWidget *disabled = _cr_gtk_test_menu_entry(page, "Disabled");
+        GtkWidget *checked = _cr_gtk_test_menu_entry(page, "Checked");
+        GtkWidget *plain = _cr_gtk_test_menu_entry(page, "Plain");
+        found = disabled && checked && plain;
+        if (found) {
+            disabledLooksDisabled = !gtk_widget_get_sensitive(disabled);
+            checkedEnabled = gtk_widget_get_sensitive(checked);
+            plainEnabled = gtk_widget_get_sensitive(plain);
+#if CR_GTK == 3
+            checkShown = GTK_IS_CHECK_MENU_ITEM(checked) && gtk_check_menu_item_get_active(GTK_CHECK_MENU_ITEM(checked));
+            plainUnchecked = !GTK_IS_CHECK_MENU_ITEM(plain) || !gtk_check_menu_item_get_active(GTK_CHECK_MENU_ITEM(plain));
+            guint key = 0;
+            GdkModifierType mods = 0;
+            GtkWidget *label = gtk_bin_get_child(GTK_BIN(checked));
+            if (GTK_IS_ACCEL_LABEL(label)) gtk_accel_label_get_accel(GTK_ACCEL_LABEL(label), &key, &mods);
+            accelShown = key == GDK_KEY_k && mods == GDK_CONTROL_MASK;
+#else
+            gboolean active = FALSE, plainActive = FALSE;
+            char *accel = NULL;
+            g_object_get(checked, "active", &active, "accel", &accel, NULL);
+            g_object_get(plain, "active", &plainActive, NULL);
+            checkShown = active;
+            plainUnchecked = !plainActive;
+            accelShown = accel && accel[0];
+            g_free(accel);
+#endif
+            _cr_gtk_test_menu_activate(shown, "crmenu.item1");
+        }
+        close_context_menu(content);
+    });
+    [NSMenu popUpContextMenu:menu withEvent:(NSEvent * _Nonnull)nil forView:content];
+    pump(5);
+    NSApp.mainMenu = previous;
+    [window close];
+    pump(5);
+    ASSERT_TRUE(found);
+    ASSERT_TRUE(disabledLooksDisabled);
+    ASSERT_TRUE(checkedEnabled);
+    ASSERT_TRUE(plainEnabled);
+    ASSERT_TRUE(checkShown);
+    ASSERT_TRUE(plainUnchecked);
+    ASSERT_TRUE(accelShown);
+    ASSERT_TRUE(same_strings(target.chosen, @[ @"Checked" ]));
+}
+#endif
+
 #if !defined(_WIN32) && CR_GTK == 4
 static GtkWidget *popover_menu_in(GtkWidget *w) {
     if (GTK_IS_POPOVER_MENU(w)) return w;
@@ -672,6 +767,9 @@ void run_menus_toolbars_tests(void) {
     RUN_TEST(test_menu_bar_follows_the_main_menu);
     RUN_TEST(test_menu_filled_by_its_delegate_builds_the_bar_once);
     RUN_TEST(test_menu_delegate_hears_a_context_menu_open_and_close);
+#ifndef _WIN32
+    RUN_TEST(test_context_menu_states_are_not_those_of_the_bar);
+#endif
     RUN_TEST(test_menu_delegate_hears_a_bar_menu_open_and_close);
     RUN_TEST(test_toolbar_items_are_inserted_and_removed);
     RUN_TEST(test_toolbar_items_are_validated);

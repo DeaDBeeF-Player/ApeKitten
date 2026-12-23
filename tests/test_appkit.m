@@ -2561,7 +2561,7 @@ static BOOL g_context_item_chosen;
 static gboolean choose_first_context_item(gpointer user_data) {
     GtkWidget *popover = _cr_gtk_test_find((GtkWidget *)user_data, _CR_TEST_CONTEXT_MENU);
     if (!popover || !_cr_gtk_test_mapped(popover)) return G_SOURCE_CONTINUE;
-    _cr_gtk_test_menu_activate(popover, "cr.item0");
+    _cr_gtk_test_menu_activate(popover, "crmenu.item0");
     _cr_gtk_test_popover_popdown(popover);
     g_context_item_chosen = YES;
     return G_SOURCE_REMOVE;
@@ -2901,7 +2901,7 @@ static gboolean choose_in_state_menu(gpointer user_data) {
     if (label && GTK_IS_ACCEL_LABEL(label)) gtk_accel_label_get_accel(GTK_ACCEL_LABEL(label), &key, &mods);
     probe->accelShown = key == GDK_KEY_k && mods == GDK_CONTROL_MASK;
 #endif
-    _cr_gtk_test_menu_activate(menu, "cr.item1");
+    _cr_gtk_test_menu_activate(menu, "crmenu.item1");
     _cr_gtk_test_popover_popdown(menu);
     return G_SOURCE_REMOVE;
 }
@@ -2926,7 +2926,7 @@ static void test_context_menu_state_validation_and_return_after_action(void) {
     on.keyEquivalentModifierMask = NSEventModifierFlagControl;
     on.target = target;
     on.state = NSControlStateValueOn;
-    /* the separator is not an action: the second item is "cr.item1" */
+    /* the separator is not an action: the second item is "crmenu.item1" */
 
     MenuStateProbe probe = { [view _gtkWidget], NO, NO, NO, NO, NO, NO };
     g_timeout_add(20, choose_in_state_menu, &probe);

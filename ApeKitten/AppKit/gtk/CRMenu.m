@@ -18,6 +18,16 @@ static NSView *_cr_menu_context_view(GSimpleActionGroup *group) {
     return group ? (__bridge NSView *)g_object_get_data(G_OBJECT(group), "cr-context-view") : nil;
 }
 
+/* The name under which the actions of a menu are put into its widget. A context menu has one of its own: the widget it
+   opens on is below the window which has the actions of the menu bar, and GTK 3 gives an item the state of the action
+   of that name further up when the menu is attached, so a disabled item looked enabled. */
+#define CR_BAR_ACTIONS "cr"
+#define CR_CONTEXT_ACTIONS "crmenu"
+
+static const char *_cr_menu_action_prefix(GSimpleActionGroup *group) {
+    return _cr_menu_context_view(group) ? CR_CONTEXT_ACTIONS : CR_BAR_ACTIONS;
+}
+
 static void _cr_menu_action_activate_cb(GSimpleAction *action, GVariant *param, gpointer user_data) {
     (void)param;
     GSimpleActionGroup *group = g_object_get_data(G_OBJECT(action), "cr-group");
@@ -182,7 +192,7 @@ static GMenu *_cr_build_gmenu(NSMenu *menu, GSimpleActionGroup *group, int *coun
             char actName[32], fullAct[48];
             int idx = (*counter)++;
             snprintf(actName, sizeof(actName), "item%d", idx);
-            snprintf(fullAct, sizeof(fullAct), "cr.%s", actName);
+            snprintf(fullAct, sizeof(fullAct), "%s.%s", _cr_menu_action_prefix(group), actName);
             _CRMenuItemValidate(item, _cr_menu_context_view(group));
             BOOL checked = (item.state != NSControlStateValueOff);
             GSimpleAction *act = _cr_menu_make_action(group, actName, item, checked);
@@ -209,7 +219,7 @@ NSString *_crb_menu_program_name(void) {
 
 #if CR_GTK == 3
 /* GTK 3 context menu: a GtkMenu built from the same GMenuModel as the GTK 4 popover (so validation, check marks,
-   accelerator labels, separators, submenus and the "cr" actions are the same code), shown at the event or under the
+   accelerator labels, separators, submenus and the actions are the same code), shown at the event or under the
    view, and run in a nested loop until it is dismissed. A GtkMenu holds a grab, not the keyboard focus, so the first
    responder and the GTK focus do not move, and it has no arrow (a GtkPopover cannot lose it).
    Order inside GTK 3.24 (gtk_menu_shell_activate_item): "deactivate" and "selection-done" come first, the item's
@@ -278,7 +288,7 @@ void _crb_menu_popup(NSMenu *menu, NSView *view, const NSPoint *where) {
 
     GtkWidget *gtkMenu = gtk_menu_new_from_model(G_MENU_MODEL(gmenu));
     g_object_ref_sink(gtkMenu);
-    gtk_widget_insert_action_group(gtkMenu, "cr", G_ACTION_GROUP(group));
+    gtk_widget_insert_action_group(gtkMenu, CR_CONTEXT_ACTIONS, G_ACTION_GROUP(group));
     gtk_menu_attach_to_widget(GTK_MENU(gtkMenu), parent, NULL);
 
     /* the event which opens the menu decides the device and the time; outside an event handler (a timer, a
@@ -363,7 +373,7 @@ void _crb_menu_popup(NSMenu *menu, NSView *view, const NSPoint *where) {
     GtkWidget *popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(gmenu));
     gtk_popover_set_has_arrow(GTK_POPOVER(popover), FALSE);
     gtk_widget_set_halign(popover, GTK_ALIGN_START);
-    gtk_widget_insert_action_group(popover, "cr", G_ACTION_GROUP(group));
+    gtk_widget_insert_action_group(popover, CR_CONTEXT_ACTIONS, G_ACTION_GROUP(group));
     gtk_widget_set_parent(popover, parent);
 
     if (where) {
@@ -517,7 +527,7 @@ GtkWidget *_CRMenuCreateMenuBarWidget(NSMenu *menu, GtkWidget *actionTargetWidge
     g_object_set_data_full(G_OBJECT(group), "cr-root-menu", (void *)CFBridgingRetain(menu), _cr_cf_release_cb);
     int counter = 0;
     GMenu *gmenu = _cr_build_gmenu(menu, group, &counter, [NSMutableSet setWithCapacity:8]);
-    gtk_widget_insert_action_group(actionTargetWidget, "cr", G_ACTION_GROUP(group));
+    gtk_widget_insert_action_group(actionTargetWidget, CR_BAR_ACTIONS, G_ACTION_GROUP(group));
 #if CR_GTK == 3
     GtkWidget *bar = gtk_menu_bar_new_from_model(G_MENU_MODEL(gmenu));
 #else
