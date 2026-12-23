@@ -48,6 +48,9 @@
 /* The subview went to this index among the subviews (-addSubview:positioned:relativeTo:) */
 - (void)_restackSubview:(NSView *)view atIndex:(NSUInteger)index;
 - (void)_setWindow:(NSWindow *)win;
+/* The views directly below this one: the subviews, and in a scroll view its clip views and its document, which are not
+   among them */
+- (NSArray<NSView *> *)_viewsBelow;
 /* -beginDraggingSessionWithItems:event:source: with a block which runs once before the picture of the drag is made */
 - (NSDraggingSession *)_beginDraggingSessionWithItems:(NSArray<NSDraggingItem *> *)items
                                                 event:(NSEvent *)event

@@ -320,7 +320,9 @@ static BOOL _cr_document_is_tied(NSView *document, BOOL vertical) {
 
 - (NSClipView *)contentView { return _clipView; }
 - (void)setContentView:(NSClipView *)contentView {
+    NSClipView *old = _clipView;
     _clipView = contentView;
+    if (old && old != contentView && old->_superview == self) [old _setSuperview:nil];
     [_clipView _setSuperview:self];
     if (_clipView && _clipView.documentView) {
         self.documentView = _clipView.documentView;
@@ -339,11 +341,8 @@ static BOOL _cr_document_is_tied(NSView *document, BOOL vertical) {
 
 - (void)setDocumentView:(NSView *)documentView {
     if (documentView != _documentView) {
-        [self _releaseTable];
-        NSView *other = documentView ? documentView->_superview : nil;
-        if ([other isKindOfClass:[NSScrollView class]] && [(NSScrollView *)other _holdsTable:documentView]) {
-            [(NSScrollView *)other _releaseTable];
-        }
+        if (_documentView && _documentView->_superview == self) [_documentView removeFromSuperview];
+        [documentView removeFromSuperview]; /* it may be in another view */
     }
     _documentView = documentView;
     _clipView.documentView = documentView;
@@ -356,10 +355,24 @@ static BOOL _cr_document_is_tied(NSView *document, BOOL vertical) {
     if (documentView) [self _documentGotFrame];
 }
 
-/* The document leaves for another superview, or none */
+/* The document leaves for another superview, or none: as in AppKit the scroll view has no document then */
 - (void)willRemoveSubview:(NSView *)subview {
     [super willRemoveSubview:subview];
-    if ([self _holdsTable:subview]) [self _releaseTable];
+    if (subview != _documentView) return;
+    _CRViewDropFocus(self.window, subview); /* (while its peer is still in the window) */
+    if (_holder) [self _releaseTable];
+    else if (_peer) _crb_scroll_view_set_content(_peer, NULL);
+    _documentView = nil;
+    _clipView.documentView = nil;
+}
+
+- (NSArray<NSView *> *)_viewsBelow {
+    NSMutableArray<NSView *> *views = [NSMutableArray array];
+    if (_clipView) [views addObject:_clipView];
+    if (_documentView) [views addObject:_documentView];
+    if (_holder) [views addObject:_holder->_headerClip];
+    [views addObjectsFromArray:[super _viewsBelow]];
+    return views;
 }
 
 - (NSTableHeaderView *)_tableHeader {

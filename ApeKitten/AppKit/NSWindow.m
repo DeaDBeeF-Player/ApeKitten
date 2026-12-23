@@ -36,6 +36,10 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
 - (instancetype)initWithRootPeer:(CRViewPeer)rootPeer window:(NSWindow *)window;
 @end
 
+@interface NSWindow (CRContentView)
+- (void)_contentViewLeaves:(NSView *)view;
+@end
+
 @implementation _CRWindowFrameView
 - (CRViewPeer)_createPeer { return NULL; }
 - (instancetype)initWithRootPeer:(CRViewPeer)rootPeer window:(NSWindow *)window {
@@ -45,6 +49,10 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
         _window = window;
     }
     return self;
+}
+- (void)willRemoveSubview:(NSView *)subview {
+    [super willRemoveSubview:subview];
+    [_window _contentViewLeaves:subview];
 }
 @end
 
@@ -515,6 +523,7 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
     }
     _contentView = contentView;
     if (_contentView) {
+        [_contentView removeFromSuperview]; /* it may be in another view, or be the content of another window */
         [_contentView _setSuperview:_frameView]; /* first: it tells controllers of the view appearing */
         [_contentView _setWindow:self];
     }
@@ -543,6 +552,21 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
         return;
     }
     [self _rebuildChrome];
+}
+
+/* The content view is taken out by -removeFromSuperview, or goes into another view or window: as in AppKit the window has
+   none then. What is told of the move follows from the frame view, which the view is still in. */
+- (void)_contentViewLeaves:(NSView *)view {
+    if (view != _contentView) return;
+    _CRViewDropFocus(self, view); /* (while its peer is still in the window) */
+    _contentView = nil;
+    view->_window = nil;
+    if (!_peer) return;
+    BOOL wasChanging = _changingChrome;
+    _changingChrome = YES;
+    _crb_window_set_content(_peer, NULL);
+    _changingChrome = wasChanging;
+    [self _applyWantedContentSize];
 }
 
 - (void)setContentViewController:(NSViewController *)contentViewController {

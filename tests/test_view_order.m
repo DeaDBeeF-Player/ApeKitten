@@ -453,9 +453,205 @@ static void test_views_are_told_of_their_window_and_superview(void) {
     [window close];
 }
 
+static CRMoveView *told_view(void) {
+    CRMoveView *view = [[CRMoveView alloc] initWithFrame:NSMakeRect(0, 0, 60, 40)];
+    view->log = [NSMutableArray array];
+    return view;
+}
+
+/* The view was told these since the last time */
+static BOOL was_told(CRMoveView *view, NSArray<NSString *> *calls) {
+    BOOL same = strings_equal(view->log, calls);
+    if (!same) fprintf(stderr, "  told: %s\n", [[view->log componentsJoinedByString:@" "] UTF8String]);
+    [view->log removeAllObjects];
+    return same;
+}
+
+static NSWindow *plain_window(void) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
+    return window;
+}
+
+#ifndef _WIN32
+static int g_criticals;
+static void count_critical(const gchar *domain, GLogLevelFlags level, const gchar *message, gpointer data) {
+    (void)level; (void)data;
+    fprintf(stderr, "  %s critical: %s\n", domain, message);
+    g_criticals++;
+}
+#endif
+
+/* The content view of a window comes out of where it was before: a view, a scroll view or another window; and a content
+   view which goes elsewhere leaves its window without one (measured on macOS) */
+static void test_content_view_leaves_where_it_was(void) {
+#ifndef _WIN32
+    g_criticals = 0;
+    guint handler = g_log_set_handler("Gtk", G_LOG_LEVEL_CRITICAL, count_critical, NULL);
+#endif
+    NSWindow *a = plain_window(), *b = plain_window();
+    [a orderFront:nil];
+    [b orderFront:nil];
+    pump();
+    CRMoveView *outer = told_view(), *view = told_view(), *inner = told_view();
+    [outer addSubview:view];
+    [view addSubview:inner];
+    [a.contentView addSubview:outer];
+    [view->log removeAllObjects];
+
+    b.contentView = view; /* out of a view in the other window */
+    pump();
+    ASSERT_EQ(outer.subviews.count, 0);
+    ASSERT_TRUE(b.contentView == view && view.window == b && inner.window == b && outer.window == a);
+    ASSERT_TRUE(was_told(view, @[ @"will-nil", @"did-no-superview", @"did-nil", @"will-window", @"did-superview",
+                                  @"did-window" ]));
+
+    a.contentView = view; /* from window to window */
+    pump();
+    ASSERT_TRUE(b.contentView == nil);
+    ASSERT_TRUE(a.contentView == view && view.window == a && inner.window == a);
+
+    CRMoveView *host = told_view();
+    b.contentView = host;
+    [host addSubview:view]; /* into a view */
+    pump();
+    ASSERT_TRUE(a.contentView == nil);
+    ASSERT_TRUE(view.superview == host && view.window == b);
+
+    b.contentView = view; /* out of the old content of the same window */
+    pump();
+    ASSERT_EQ(host.subviews.count, 0);
+    ASSERT_TRUE(b.contentView == view && view.window == b && host.window == nil);
+
+    [view->log removeAllObjects];
+    [inner->log removeAllObjects];
+    [view removeFromSuperview];
+    pump();
+    ASSERT_TRUE(b.contentView == nil && view.window == nil && view.superview == nil);
+    ASSERT_TRUE(was_told(view, @[ @"will-nil", @"did-no-superview", @"did-nil" ]));
+    ASSERT_TRUE(was_told(inner, @[ @"will-nil", @"did-nil" ]));
+
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 100, 60)];
+    scroll.documentView = view;
+    b.contentView = view; /* out of a scroll view */
+    pump();
+    ASSERT_TRUE(scroll.documentView == nil && view.window == b);
+    [a close];
+    [b close];
+    pump();
+#ifndef _WIN32
+    g_log_remove_handler("Gtk", handler);
+    ASSERT_EQ(g_criticals, 0);
+#endif
+}
+
+/* The document of a scroll view, the views in it, the clip view and the header of a table are told of the window which
+   the scroll view comes into or leaves */
+static void test_documents_are_told_of_their_window(void) {
+    NSWindow *window = plain_window();
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 100, 60)];
+    CRMoveView *document = told_view(), *inner = told_view(), *next = told_view();
+    [document addSubview:inner];
+    [inner->log removeAllObjects];
+    [document->log removeAllObjects];
+    scroll.documentView = document;
+    ASSERT_TRUE(was_told(document, @[ @"did-superview" ]));
+
+    [window.contentView addSubview:scroll];
+    ASSERT_TRUE(was_told(document, @[ @"will-window", @"did-window" ]));
+    ASSERT_TRUE(document->windowAtWill == nil);
+    ASSERT_TRUE(was_told(inner, @[ @"will-window", @"did-window" ]));
+
+    scroll.documentView = next; /* the old one leaves */
+    ASSERT_TRUE(document.superview == nil && document.window == nil);
+    ASSERT_TRUE(was_told(document, @[ @"will-nil", @"did-no-superview", @"did-nil" ]));
+    ASSERT_TRUE(was_told(inner, @[ @"will-nil", @"did-nil" ]));
+    ASSERT_TRUE(next.window == window);
+    [next->log removeAllObjects];
+
+    [scroll removeFromSuperview];
+    ASSERT_TRUE(was_told(next, @[ @"will-nil", @"did-nil" ]));
+    [next removeFromSuperview];
+    ASSERT_TRUE(scroll.documentView == nil && next.superview == nil);
+
+    /* a document which is a subview elsewhere comes out of there */
+    [window.contentView addSubview:document];
+    scroll.documentView = document;
+    ASSERT_EQ(window.contentView.subviews.count, 0);
+    ASSERT_TRUE(document.window == nil && scroll.documentView == document);
+
+    /* the header of a table */
+    NSTableView *table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 100, 60)];
+    CRMoveView *inHeader = told_view(), *inTable = told_view();
+    [table.headerView addSubview:inHeader];
+    [table addSubview:inTable];
+    scroll.documentView = table;
+    [inHeader->log removeAllObjects];
+    [inTable->log removeAllObjects];
+    [window.contentView addSubview:scroll];
+    ASSERT_TRUE(was_told(inHeader, @[ @"will-window", @"did-window" ]));
+    ASSERT_TRUE(was_told(inTable, @[ @"will-window", @"did-window" ]));
+    [scroll removeFromSuperview];
+    ASSERT_TRUE(was_told(inHeader, @[ @"will-nil", @"did-nil" ]));
+    ASSERT_TRUE(was_told(inTable, @[ @"will-nil", @"did-nil" ]));
+    [window close];
+}
+
+/* The same for the views in the other containers; of a tab view only the page which shows is in the window */
+static void test_views_in_containers_are_told_of_their_window(void) {
+    NSWindow *window = plain_window();
+    CRMoveView *view = told_view(), *hiddenPage = told_view();
+    NSSplitView *split = [[NSSplitView alloc] initWithFrame:NSMakeRect(0, 0, 100, 60)];
+    NSStackView *stack = [[NSStackView alloc] initWithFrame:NSMakeRect(0, 0, 100, 60)];
+    NSBox *box = [[NSBox alloc] initWithFrame:NSMakeRect(0, 0, 100, 60)];
+    NSTabView *tabs = [[NSTabView alloc] initWithFrame:NSMakeRect(0, 0, 100, 60)];
+    for (NSView *container in @[ split, stack, box, tabs ]) {
+        if (container == split) [split addArrangedSubview:view];
+        else if (container == stack) [stack addArrangedSubview:view];
+        else if (container == box) box.contentView = view;
+        else {
+            NSTabViewItem *first = [[NSTabViewItem alloc] initWithIdentifier:@"1"];
+            NSTabViewItem *second = [[NSTabViewItem alloc] initWithIdentifier:@"2"];
+            first.view = view;
+            second.view = hiddenPage;
+            [tabs addTabViewItem:first];
+            [tabs addTabViewItem:second];
+        }
+        [view->log removeAllObjects];
+        [window.contentView addSubview:container];
+        ASSERT_TRUE(was_told(view, @[ @"will-window", @"did-window" ]));
+        [container removeFromSuperview];
+        ASSERT_TRUE(was_told(view, @[ @"will-nil", @"did-nil" ]));
+    }
+    ASSERT_EQ(hiddenPage->log.count, 0);
+    [window close];
+}
+
+static void test_is_descendant_of(void) {
+    NSWindow *window = plain_window();
+    NSView *outer = told_view(), *document = told_view(), *inner = told_view();
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 100, 60)];
+    [outer addSubview:scroll];
+    [document addSubview:inner];
+    scroll.documentView = document;
+    window.contentView = outer;
+    ASSERT_TRUE([outer isDescendantOf:outer]);
+    ASSERT_TRUE([inner isDescendantOf:document] && [inner isDescendantOf:scroll.contentView]);
+    ASSERT_TRUE([inner isDescendantOf:scroll] && [inner isDescendantOf:outer] && [inner isDescendantOf:outer.superview]);
+    ASSERT_TRUE(![outer isDescendantOf:inner] && ![document isDescendantOf:inner]);
+    [window close];
+}
+
 void run_view_order_tests(void) {
     [NSApplication sharedApplication];
     RUN_TEST(test_views_are_told_of_their_window_and_superview);
+    RUN_TEST(test_content_view_leaves_where_it_was);
+    RUN_TEST(test_documents_are_told_of_their_window);
+    RUN_TEST(test_views_in_containers_are_told_of_their_window);
+    RUN_TEST(test_is_descendant_of);
     RUN_TEST(test_positioned_order_of_new_and_of_added_subviews);
     RUN_TEST(test_positioned_order_from_another_superview);
     RUN_TEST(test_positioned_order_in_hit_testing);

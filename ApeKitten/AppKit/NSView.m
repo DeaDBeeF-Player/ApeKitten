@@ -129,6 +129,16 @@ void _CRViewDropFocus(NSWindow *window, NSView *view) {
     }
     return sv;
 }
+
+- (BOOL)isDescendantOf:(NSView *)view {
+    for (NSView *cur = self; cur; cur = cur.superview) {
+        if (cur == view) return YES;
+    }
+    return NO;
+}
+
+- (NSArray<NSView *> *)_viewsBelow { return _subviews ? [_subviews copy] : @[]; }
+
 /* The window of a view by the windows which the views above it were given (a view is in a window when the window's
    content view is that view or above it) */
 static NSWindow *_cr_window_by_superviews(NSView *view) {
@@ -141,7 +151,7 @@ static NSWindow *_cr_window_by_superviews(NSView *view) {
 /* -viewDidMoveToWindow of the view and of every view below it */
 static void _cr_tell_moved_to_window(NSView *view) {
     [view viewDidMoveToWindow];
-    for (NSView *sub in [view->_subviews copy]) {
+    for (NSView *sub in [view _viewsBelow]) {
         _cr_tell_moved_to_window(sub);
     }
 }
@@ -153,7 +163,7 @@ static void _cr_tell_moved_to_window(NSView *view) {
 /* -viewWillMoveToWindow: of the view and of every view below it */
 static void _cr_tell_will_move_to_window(NSView *view, NSWindow *newWindow) {
     [view viewWillMoveToWindow:newWindow];
-    for (NSView *sub in [view->_subviews copy]) {
+    for (NSView *sub in [view _viewsBelow]) {
         _cr_tell_will_move_to_window(sub, newWindow);
     }
 }

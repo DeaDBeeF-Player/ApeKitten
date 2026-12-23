@@ -109,6 +109,8 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 - (void)addSubview:(NSView *)view;
 - (void)addSubview:(NSView *)view positioned:(NSInteger)place relativeTo:(nullable NSView *)otherView;
 - (void)removeFromSuperview;
+/* YES also for the view itself; the document of a scroll view is in its clip view and in the scroll view */
+- (BOOL)isDescendantOf:(NSView *)view NS_SWIFT_NAME(isDescendant(of:));
 - (void)setNeedsDisplay:(BOOL)flag;
 - (void)setNeedsDisplayInRect:(NSRect)invalidRect NS_SWIFT_NAME(setNeedsDisplay(_:));
 - (void)layout;
