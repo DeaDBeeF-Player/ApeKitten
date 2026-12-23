@@ -22,6 +22,7 @@
  * (_CRDragContentProvider): the formats, the file list and the string it gives, the actions.
  */
 #import <Cocoa/Cocoa.h>
+#import <objc/runtime.h>
 #import "gtk_test_helpers.h"
 #import "test_harness.h"
 #include "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
@@ -85,12 +86,17 @@ static NSString *const kFirstURI = @"file:///tmp/ob%20one.mp3";
 @interface OBDest : NSView
 @property (nonatomic, assign) int entered, updated, exited, performed, ended;
 @property (nonatomic, assign) BOOL refuses; /* it answers no operation */
+@property (nonatomic, assign) BOOL enteredOnly; /* it has no draggingUpdated: */
 @property (nonatomic, assign) NSDragOperation lastMask;
 @property (nonatomic, copy) NSString *playlistData;
 @property (nonatomic, assign) BOOL tabStyle; /* as a playlist tab: a copy, a move only when the mask is the generic one */
 @end
 
 @implementation OBDest
+- (BOOL)respondsToSelector:(SEL)selector {
+    if (_enteredOnly && sel_isEqual(selector, @selector(draggingUpdated:))) return NO;
+    return [super respondsToSelector:selector];
+}
 - (NSDragOperation)answerFor:(id<NSDraggingInfo>)sender {
     if (_refuses) return NSDragOperationNone;
     if (_tabStyle) {
@@ -527,6 +533,60 @@ static void test_view_which_refuses_a_drag_is_left(void) {
     ob_teardown(s);
 }
 
+/* A view without draggingUpdated: answered "no operation" when the drag entered it: that stays its answer while the
+   pointer moves over it, so the release of the button is no drop */
+static void test_refusal_on_entry_stays_without_dragging_updated(void) {
+    OBSetup *s = ob_setup();
+    if (!s) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
+    s.dest.refuses = YES;
+    s.dest.enteredOnly = YES;
+    ASSERT_TRUE(ob_begin_drag(s));
+    ob_move_over(s, s.dx, s.dy);
+    ob_move_over(s, s.dx + 10, s.dy + 10);
+    ob_stop(s, NO);
+    ASSERT_EQ(s.dest.entered, 1);
+    ASSERT_EQ(s.dest.updated, 0);
+    ASSERT_EQ(s.dest.performed, 0);
+    ASSERT_EQ(s.dest.exited, 1);
+    ASSERT_EQ((long long)s.source.endedOp, (long long)NSDragOperationNone);
+    ob_teardown(s);
+}
+
+static GdkDragContext *g_ob_context;
+static gboolean ob_context_hook(GSignalInvocationHint *hint, guint n, const GValue *values, gpointer data) {
+    (void)hint; (void)data;
+    if (n > 1) g_ob_context = g_value_get_object(&values[1]);
+    return TRUE;
+}
+
+/* A drop which comes although the last answer of the view was "no operation" (the source had not seen the answer, or
+   does not care) is not performed: the view is left, and the drag ends with no operation */
+static void test_drop_after_a_refusal_is_not_performed(void) {
+    OBSetup *s = ob_setup();
+    if (!s) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
+    guint signal = g_signal_lookup("drag-motion", GTK_TYPE_WIDGET);
+    g_ob_context = NULL;
+    gulong hook = g_signal_add_emission_hook(signal, 0, ob_context_hook, NULL, NULL);
+    ASSERT_TRUE(ob_begin_drag(s));
+    ob_move_over(s, s.dx, s.dy);
+    s.dest.refuses = YES; /* it took the drag at first */
+    ob_move_over(s, s.dx + 10, s.dy + 10);
+    g_signal_remove_emission_hook(signal, hook);
+    ASSERT_TRUE(g_ob_context != NULL);
+    gboolean handled = FALSE;
+    g_signal_emit_by_name(s.top, "drag-drop", g_ob_context, s.dx + 10, s.dy + 10, (guint)GDK_CURRENT_TIME, &handled);
+    g_ob_context = NULL;
+    pump(20);
+    ob_stop(s, NO);
+    ASSERT_TRUE(handled);
+    ASSERT_EQ(s.dest.entered, 1);
+    ASSERT_EQ(s.dest.performed, 0);
+    ASSERT_EQ(s.dest.exited, 1);
+    ASSERT_EQ(s.source.ended, 1);
+    ASSERT_EQ((long long)s.source.endedOp, (long long)NSDragOperationNone);
+    ob_teardown(s);
+}
+
 /* Text only: offered as text with what the source allows outside of the application (copy), no URIs */
 static void test_text_is_offered_as_text(void) {
     OBSetup *s = ob_setup();
@@ -682,6 +742,8 @@ void run_outbound_drag_tests(void) {
     RUN_TEST(test_cancelled_drag_ends_with_no_operation);
     RUN_TEST(test_drag_stopped_before_the_answer_leaves_the_view);
     RUN_TEST(test_view_which_refuses_a_drag_is_left);
+    RUN_TEST(test_refusal_on_entry_stays_without_dragging_updated);
+    RUN_TEST(test_drop_after_a_refusal_is_not_performed);
     RUN_TEST(test_text_is_offered_as_text);
     RUN_TEST(test_nothing_is_offered_when_the_source_allows_nothing_outside);
 #else

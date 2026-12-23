@@ -109,6 +109,16 @@ static NSDragOperation _cr_drop_full_mask(GtkDropTarget *target) {
     return NSDragOperationCopy | NSDragOperationMove;
 }
 
+/* Whether the last answer of the view of this target was "no operation" (kept with the target: the targets of nested
+   views are all asked) */
+static void _cr_drop_set_refused(GtkDropTarget *target, BOOL refused) {
+    g_object_set_data(G_OBJECT(target), "cr-refused", GINT_TO_POINTER(refused ? 1 : 0));
+}
+
+static BOOL _cr_drop_refused(GtkDropTarget *target) {
+    return g_object_get_data(G_OBJECT(target), "cr-refused") != NULL;
+}
+
 /* The action to answer: what the view said, but a restricted drag offers COPY only and is answered with it (the
    operation the view said is kept for the mask the next calls give, and for the end of the drag) */
 static GdkDragAction _cr_drop_answer(GtkDropTarget *target, NSDragOperation op, BOOL copy) {
@@ -118,6 +128,7 @@ static GdkDragAction _cr_drop_answer(GtkDropTarget *target, NSDragOperation op, 
     } else {
         g_lastDropAction = (op != NSDragOperationNone && copy) ? GDK_ACTION_COPY : _cr_drag_op_to_gdk(op);
     }
+    _cr_drop_set_refused(target, op == NSDragOperationNone);
     return g_lastDropAction;
 }
 
@@ -133,6 +144,7 @@ static GdkDragAction _cr_drop_enter_cb(GtkDropTarget *target, double x, double y
     if (_cr_drop_window_blocked(view)) return (GdkDragAction)0;
     _cr_drop_declare_external_types(target);
     g_lastDropOp = NSDragOperationNone;
+    _cr_drop_set_refused(target, NO);
     BOOL copy = _cr_drop_is_copy(target) || _cr_drop_is_external(target);
     if ([view respondsToSelector:@selector(draggingEntered:)]) {
         NSDraggingSession *info = [[NSDraggingSession alloc] init];
@@ -155,6 +167,8 @@ static GdkDragAction _cr_drop_motion_cb(GtkDropTarget *target, double x, double 
         NSDragOperation op = [(id<NSDraggingDestination>)view draggingUpdated:(id<NSDraggingInfo>)info];
         return _cr_drop_answer(target, op, copy);
     }
+    /* the answer to the entry stays */
+    if (_cr_drop_refused(target)) return (GdkDragAction)0;
     return GDK_ACTION_COPY;
 }
 
@@ -170,6 +184,11 @@ static void _cr_drop_leave_cb(GtkDropTarget *target, gpointer user_data) {
 static gboolean _cr_drop_drop_cb(GtkDropTarget *target, const GValue *value, double x, double y, gpointer user_data) {
     NSView *view = (__bridge NSView *)user_data;
     if (_cr_drop_window_blocked(view)) return FALSE;
+    /* the last answer of the view was "no operation": no drop, whatever the source makes of the answer */
+    if (_cr_drop_refused(target)) {
+        _cr_drop_leave_cb(target, user_data); /* (GTK sends no "leave" once it has begun the drop) */
+        return FALSE;
+    }
     NSPasteboard *pb = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
     BOOL external = _cr_drop_is_external(target);
     GdkDrop *currentDrop = target ? gtk_drop_target_get_current_drop(target) : NULL;

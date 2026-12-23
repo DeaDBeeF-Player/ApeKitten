@@ -315,8 +315,10 @@ static gboolean _cr_dnd_motion_cb(GtkWidget *widget, GdkDragContext *ctx, gint x
     } else if (view) {
         if ([view respondsToSelector:@selector(draggingUpdated:)]) {
             op = [(id<NSDraggingDestination>)view draggingUpdated:(id<NSDraggingInfo>)_cr_dnd_info(site, x, y, ctx)];
+        } else if ([view respondsToSelector:@selector(draggingEntered:)]) {
+            op = site->lastOp; /* the answer to the entry stays, a refusal too */
         } else {
-            op = site->lastAction ? _cr_dnd_ops_from_actions(site->lastAction) : NSDragOperationCopy;
+            op = NSDragOperationCopy;
         }
     }
     GdkDragAction offeredActions = gdk_drag_context_get_actions(ctx);
@@ -367,6 +369,13 @@ static gboolean _cr_dnd_drop_cb(GtkWidget *widget, GdkDragContext *ctx, gint x, 
     }
     if (site->context != ctx) _cr_dnd_begin_tracking(site, ctx);
     if (_cr_dnd_window_blocked(site)) {
+        _cr_dnd_send_exited(site);
+        _cr_dnd_finish(site, ctx, NO, time);
+        return TRUE;
+    }
+    if (site->target && site->lastOp == NSDragOperationNone) {
+        /* the last answer of the view was "no operation": a source which drops all the same (it had not seen the answer
+           yet, or does not care) gets no drop */
         _cr_dnd_send_exited(site);
         _cr_dnd_finish(site, ctx, NO, time);
         return TRUE;

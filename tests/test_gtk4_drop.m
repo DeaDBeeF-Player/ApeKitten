@@ -219,7 +219,71 @@ static void test_gtk4_blocked_window_takes_no_drop(void) {
 #endif
 }
 
+#if CR_GTK == 4
+@interface DropAnswerView : DropRecorderView
+@property (nonatomic, assign) NSDragOperation answer;
+@end
+@implementation DropAnswerView
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+    (void)sender;
+    return _answer;
+}
+@end
+
+@interface DropUpdatedAnswerView : DropAnswerView
+@end
+@implementation DropUpdatedAnswerView
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
+    (void)sender;
+    return self.answer;
+}
+@end
+
+static GdkDragAction drag_signal(NSView *view, const char *name) {
+    GdkDragAction action = (GdkDragAction)0;
+    g_signal_emit_by_name(drop_target_of(view), name, 5.0, 5.0, &action);
+    return action;
+}
+#endif
+
+/* The last answer of the view counts: after "no operation" a drop is not performed, and without draggingUpdated: the
+   answer to draggingEntered: stays while the pointer moves. Another view's refusal does not matter. */
+static void test_gtk4_drop_respects_the_last_answer(void) {
+#if CR_GTK == 3
+    SKIP_TEST("GTK 4 only (the GTK 3 drop: test_drop_after_a_refusal_is_not_performed)");
+#else
+    [NSApplication sharedApplication];
+    const char *paths[] = { "/tmp/a.mp3" };
+    DropAnswerView *entered = [[DropAnswerView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    [entered registerForDraggedTypes:@[ NSFilenamesPboardType ]];
+    ASSERT_EQ((long long)drag_signal(entered, "enter"), 0);
+    ASSERT_EQ((long long)drag_signal(entered, "motion"), 0);
+    ASSERT_TRUE(!drop_files(entered, paths, 1));
+    ASSERT_EQ(entered.calls.count, 0);
+
+    DropUpdatedAnswerView *updated = [[DropUpdatedAnswerView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    [updated registerForDraggedTypes:@[ NSFilenamesPboardType ]];
+    updated.answer = NSDragOperationCopy;
+    ASSERT_EQ((long long)drag_signal(updated, "enter"), (long long)GDK_ACTION_COPY);
+    ASSERT_EQ((long long)drag_signal(entered, "enter"), 0);
+    ASSERT_TRUE(drop_files(updated, paths, 1));
+    [updated.calls removeAllObjects];
+    ASSERT_EQ((long long)drag_signal(updated, "enter"), (long long)GDK_ACTION_COPY);
+    updated.answer = NSDragOperationNone;
+    ASSERT_EQ((long long)drag_signal(updated, "motion"), 0);
+    ASSERT_TRUE(!drop_files(updated, paths, 1));
+    ASSERT_EQ(updated.calls.count, 0);
+
+    /* the next drag starts anew */
+    entered.answer = NSDragOperationCopy;
+    ASSERT_EQ((long long)drag_signal(entered, "enter"), (long long)GDK_ACTION_COPY);
+    ASSERT_EQ((long long)drag_signal(entered, "motion"), (long long)GDK_ACTION_COPY);
+    ASSERT_TRUE(drop_files(entered, paths, 1));
+#endif
+}
+
 void run_gtk4_drop_tests(void) {
+    RUN_TEST(test_gtk4_drop_respects_the_last_answer);
     RUN_TEST(test_gtk4_external_file_drop_gives_all_the_files);
     RUN_TEST(test_gtk4_external_file_drop_replaces_the_previous_data);
     RUN_TEST(test_gtk4_drop_stops_when_prepare_says_no);
