@@ -480,9 +480,10 @@ static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
             InvalidateRect(hwnd, NULL, FALSE);
             break;
         case WM_QUERYENDSESSION:
-            return TRUE;
+            return _cr_win32_session_may_end(hwnd, ((DWORD)lparam & ENDSESSION_CRITICAL) != 0);
         case WM_ENDSESSION:
-            if (wparam) _cr_win32_session_ends(); /* (0: the end was cancelled, the program goes on) */
+            if (wparam) _cr_win32_session_ends();
+            else _cr_win32_session_recheck_refusal(); /* (the end was cancelled, the program goes on) */
             return 0;
         case WM_SETCURSOR:
             if ((HWND)wparam == hwnd && LOWORD(lparam) == HTCLIENT) {

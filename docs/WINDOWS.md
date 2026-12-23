@@ -159,6 +159,11 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
   first, with its work area (without the task bar) as `visibleFrame`.
 - View controllers are told of their views appearing and disappearing, and windows of their occlusion state, when a
   window is shown, hidden or minimized. Whether other windows cover one is not known.
+- When the user's session is about to end (`WM_QUERYENDSESSION`), a delegate which has
+  `applicationReasonToRefuseSessionEnd:` (an extension) can refuse with a text, which Windows shows on its own screen
+  (`ShutdownBlockReasonCreate`); the user can end the session there all the same. The delegate is asked again twice a
+  second, and the text goes away as soon as it has no reason any more. An end which
+  cannot be refused (`ENDSESSION_CRITICAL`) does not ask. Without the method the session may end.
 - At the end of the user's session (`WM_ENDSESSION`) the application terminates before the message is answered, since
   Windows may end the process right after it: a delegate which answers `NSTerminateLater` has 4 seconds for its reply.
   `applicationWillTerminate:` is sent in any case, also after `NSTerminateCancel` (the session ends all the same), and

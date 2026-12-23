@@ -10,6 +10,7 @@
  */
 #ifdef _WIN32
 
+#import "../ApeKitten/AppKit/win32/_cr_win32_ui.h"
 #import <Cocoa/Cocoa.h>
 #import "test_harness.h"
 #include <process.h>
@@ -22,10 +23,32 @@
 @public
     NSString *_scenario;
     NSWindow *_window, *_second;
+    int _asked;
 }
 @end
 
+/* In the place of the system's calls: the window's text is a property of it, which the test reads from outside */
+#define REASON_PROPERTY L"ApeKittenTestReason"
+
+static void note_block_reason(HWND hwnd, const WCHAR *reason) {
+    if (reason) SetPropW(hwnd, REASON_PROPERTY, (HANDLE)(UINT_PTR)(wcslen(reason) + 1));
+    else RemovePropW(hwnd, REASON_PROPERTY);
+}
+
 @implementation SessionDelegate
+
+/* "busy": a job which does not end; "busy-short": it is done after the first question */
+- (NSString *)applicationReasonToRefuseSessionEnd:(NSApplication *)sender {
+    (void)sender;
+    if ([_scenario isEqualToString:@"busy"]) return @"Work";
+    if ([_scenario isEqualToString:@"busy-long"]) {
+        NSMutableString *text = [NSMutableString string];
+        for (int i = 0; i < 100; i++) [text appendString:@"0123456789"];
+        return text;
+    }
+    if ([_scenario isEqualToString:@"busy-short"]) return _asked++ < 2 ? @"Work" : nil; /* (each window asks) */
+    return nil;
+}
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
@@ -46,7 +69,7 @@
 
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
     (void)sender;
-    if ([_scenario isEqualToString:@"cancel"]) return NSTerminateCancel;
+    if ([_scenario isEqualToString:@"cancel"] || [_scenario hasPrefix:@"busy"]) return NSTerminateCancel;
     if ([_scenario isEqualToString:@"never"]) return NSTerminateLater;
     if ([_scenario hasPrefix:@"alert"]) {
         NSAlert *alert = [[NSAlert alloc] init];
@@ -78,6 +101,7 @@ int run_session_scenario(const char *name) {
     SessionDelegate *delegate = [[SessionDelegate alloc] init];
     delegate->_scenario = @(name);
     [NSApplication sharedApplication].delegate = delegate;
+    _cr_win32_set_block_reason = note_block_reason;
     [NSApp run];
     return 0;
 }
@@ -105,6 +129,9 @@ static WINBOOL CALLBACK session_window(HWND hwnd, LPARAM lparam) {
 
 typedef struct {
     int windows;        /* found, at least the two of the application */
+    int refused;        /* windows which answered the first WM_QUERYENDSESSION with FALSE (cancelFirst) */
+    int reason, later;  /* the lengths of the reason of the first window after it, and 1.5 seconds later; 0: none */
+    BOOL critical;      /* every window agreed to an end which cannot be refused */
     BOOL agreed;        /* every window answered WM_QUERYENDSESSION with TRUE */
     BOOL answered;      /* and WM_ENDSESSION in time */
     BOOL survived;      /* a cancelled end: the program was there half a second later, and nothing was told to it */
@@ -134,6 +161,36 @@ static void session_send(SessionWindows *found, UINT message, WPARAM wparam, BOO
         if (!sent && IsWindow(found->windows[i])) *all = NO;
         if (message == WM_QUERYENDSESSION && !result) *all = NO;
     }
+}
+
+static int session_reason(HWND hwnd) {
+    int length = (int)(UINT_PTR)GetPropW(hwnd, REASON_PROPERTY);
+    return length ? length - 1 : 0;
+}
+
+/* A program which refuses: what the windows answer and show, and that it is there and was not told of an end */
+static void session_refuse(SessionWindows *found, HANDLE process, SessionResult *r) {
+    DWORD_PTR result = 0;
+    r->critical = YES;
+    for (int i = 0; i < found->count; i++) {
+        if (!SendMessageTimeoutW(found->windows[i], WM_QUERYENDSESSION, 0, (LPARAM)(ENDSESSION_LOGOFF | ENDSESSION_CRITICAL),
+                                 SMTO_NORMAL, 10000, &result) || !result) {
+            r->critical = NO;
+        }
+    }
+    if (session_reason(found->windows[0])) r->critical = NO;
+    for (int i = 0; i < found->count; i++) {
+        if (SendMessageTimeoutW(found->windows[i], WM_QUERYENDSESSION, 0, (LPARAM)ENDSESSION_LOGOFF, SMTO_NORMAL, 10000,
+                                &result) && !result) {
+            r->refused++;
+        }
+    }
+    r->reason = session_reason(found->windows[0]);
+    Sleep(1500);
+    r->later = session_reason(found->windows[0]);
+    BOOL all;
+    session_send(found, WM_ENDSESSION, FALSE, &all);
+    r->survived = all && WaitForSingleObject(process, 0) == WAIT_TIMEOUT && session_defaults()[@"ended"] == nil;
 }
 
 static SessionResult session_run(const char *scenario, BOOL cancelFirst, BOOL endAtOnce) {
@@ -168,7 +225,9 @@ static SessionResult session_run(const char *scenario, BOOL cancelFirst, BOOL en
         if (!alert.count) r.windows = 0;
     }
     Sleep(300);
-    if (cancelFirst) {
+    if (strncmp(scenario, "busy", 4) == 0) {
+        session_refuse(&found, process.hProcess, &r);
+    } else if (cancelFirst) {
         BOOL all;
         session_send(&found, WM_QUERYENDSESSION, 0, &all);
         session_send(&found, WM_ENDSESSION, FALSE, &all);
@@ -253,12 +312,48 @@ static void test_session_end_which_is_cancelled(void) {
     ASSERT_SAVED(r);
 }
 
+/* The delegate has a reason: every window refuses and shows it, an end which cannot be refused is not, and the user can
+   force the end, at which everything is saved as at any other */
+static void test_session_end_is_refused_with_a_reason(void) {
+    SessionResult r = session_run("busy", NO, YES);
+    ASSERT_TRUE(r.windows >= 2);
+    ASSERT_TRUE(r.critical);
+    ASSERT_EQ(r.refused, r.windows);
+    ASSERT_EQ(r.reason, 4);
+    ASSERT_EQ(r.later, 4);
+    ASSERT_TRUE(r.survived);
+    ASSERT_TRUE(!r.agreed); /* (asked again) */
+    ASSERT_TRUE(r.answered);
+    ASSERT_EQ(r.ended, 1);
+    ASSERT_EQ(r.width, 260);
+    ASSERT_EQ(r.height, 170);
+}
+
+/* The reason goes away when the delegate has none any more, and the session may end then */
+static void test_session_end_reason_goes_away_with_the_work(void) {
+    SessionResult r = session_run("busy-short", NO, YES);
+    ASSERT_EQ(r.refused, 2);
+    ASSERT_EQ(r.reason, 4);
+    ASSERT_EQ(r.later, 0);
+    ASSERT_TRUE(r.survived);
+    ASSERT_SAVED(r);
+}
+
+/* The system takes no more than MAX_STR_BLOCKREASON characters, with the end of the string */
+static void test_session_end_reason_is_cut_to_what_the_system_takes(void) {
+    SessionResult r = session_run("busy-long", NO, YES);
+    ASSERT_EQ(r.reason, MAX_STR_BLOCKREASON - 1);
+}
+
 void run_win32_session_tests(void) {
     RUN_TEST(test_session_end_is_saved_before_the_answer);
     RUN_TEST(test_session_end_waits_for_the_later_reply);
     RUN_TEST(test_session_end_ends_the_program);
     RUN_TEST(test_session_end_without_an_answer);
     RUN_TEST(test_session_end_which_is_cancelled);
+    RUN_TEST(test_session_end_is_refused_with_a_reason);
+    RUN_TEST(test_session_end_reason_goes_away_with_the_work);
+    RUN_TEST(test_session_end_reason_is_cut_to_what_the_system_takes);
 }
 
 #endif /* _WIN32 */

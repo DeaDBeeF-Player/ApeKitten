@@ -77,6 +77,14 @@ BOOL _CRApplicationTerminateSignal(void) {
     return YES;
 }
 
+NSString *_CRApplicationSessionRefusal(void) {
+    /* (a program which ends already, with the delegate's consent, does not hold the session) */
+    if (g_sessionEnds || g_terminateDone || _CRApplicationAwaitsTerminateReply()) return nil;
+    id<NSApplicationDelegate> del = NSApp.delegate;
+    if (![del respondsToSelector:@selector(applicationReasonToRefuseSessionEnd:)]) return nil;
+    return [del applicationReasonToRefuseSessionEnd:NSApp];
+}
+
 BOOL _CRApplicationSessionEnds(void) {
     return g_sessionEnds;
 }

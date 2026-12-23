@@ -21,6 +21,7 @@ extern void (*_CRPlatformTranslateMessage)(const MSG *message);
 
 #define CR_WM_TERMINATE (WM_APP + 32)
 #define CR_TIMER_IDLE 1
+#define CR_TIMER_REFUSAL 2
 
 static HWND g_appWindow; /* message only */
 static BOOL g_running, g_stop;
@@ -44,6 +45,12 @@ static LRESULT CALLBACK _cr_app_proc(HWND hwnd, UINT message, WPARAM wparam, LPA
             NSArray *blocks = [g_idleBlocks copy];
             [g_idleBlocks removeAllObjects];
             for (void (^block)(void) in blocks) block();
+        }
+        return 0;
+    }
+    if (message == WM_TIMER && wparam == CR_TIMER_REFUSAL) {
+        @autoreleasepool {
+            _cr_win32_session_recheck_refusal();
         }
         return 0;
     }
@@ -145,6 +152,48 @@ void _crb_app_stop(void) {
     if (g_appWindow) PostMessageW(g_appWindow, WM_NULL, 0, 0); /* wakes the loop */
 }
 
+static void _cr_set_block_reason(HWND hwnd, const WCHAR *reason) {
+    if (reason) ShutdownBlockReasonCreate(hwnd, reason);
+    else ShutdownBlockReasonDestroy(hwnd);
+}
+
+void (*_cr_win32_set_block_reason)(HWND hwnd, const WCHAR *reason) = _cr_set_block_reason;
+
+/* The windows which have a reason, and how often the delegate is asked whether it still has one */
+static NSMutableArray<NSValue *> *g_refusing;
+#define CR_REFUSAL_CHECK_MS 500
+
+BOOL _cr_win32_session_may_end(HWND hwnd, BOOL critical) {
+    @autoreleasepool {
+        NSString *reason = critical ? nil : _CRApplicationSessionRefusal();
+        if (!reason) return YES;
+        WCHAR *text = _cr_win32_wstring(reason);
+        if (text && wcslen(text) >= MAX_STR_BLOCKREASON) text[MAX_STR_BLOCKREASON - 1] = 0;
+        _cr_win32_set_block_reason(hwnd, text ?: L"");
+        free(text);
+        if (!g_refusing) g_refusing = [NSMutableArray array];
+        NSValue *window = [NSValue valueWithPointer:hwnd];
+        if (![g_refusing containsObject:window]) [g_refusing addObject:window];
+        SetTimer(g_appWindow, CR_TIMER_REFUSAL, CR_REFUSAL_CHECK_MS, NULL);
+    }
+    return NO;
+}
+
+static void _cr_take_reasons_away(void) {
+    if (!g_refusing.count) return;
+    KillTimer(g_appWindow, CR_TIMER_REFUSAL);
+    for (NSValue *window in g_refusing) {
+        if (IsWindow((HWND)window.pointerValue)) _cr_win32_set_block_reason((HWND)window.pointerValue, NULL);
+    }
+    [g_refusing removeAllObjects];
+}
+
+/* (a reason is there as long as it holds, as the system's documentation asks for, and not only until the end is cancelled:
+   the message for that may come before the user has read it) */
+void _cr_win32_session_recheck_refusal(void) {
+    if (g_refusing.count && !_CRApplicationSessionRefusal()) _cr_take_reasons_away();
+}
+
 /* Windows may end the process as soon as the message is answered, before the loop of -run returns: whatever is to be saved
    has to be saved before. It waits about 5 seconds for the answer. */
 #define CR_SESSION_END_WAIT_MS 4000
@@ -155,6 +204,7 @@ void _cr_win32_session_ends(void) {
     ending = YES;
     @autoreleasepool {
         ULONGLONG deadline = GetTickCount64() + CR_SESSION_END_WAIT_MS;
+        _cr_take_reasons_away(); /* (the user ended it all the same: there is nothing to refuse any more) */
         _CRApplicationSessionWillEnd();
         while (_CRApplicationAwaitsTerminateReply()) {
             ULONGLONG now = GetTickCount64();

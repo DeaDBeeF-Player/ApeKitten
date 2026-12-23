@@ -267,8 +267,16 @@ WCHAR *_cr_win32_wstring(NSString *string);
 /* While a loop waits for the user: the console's Ctrl+C ends the program */
 void _cr_win32_signals_retain(void);
 void _cr_win32_signals_release(void);
+/* WM_QUERYENDSESSION of a window: NO if the delegate refuses; the window then has its reason, which the system shows,
+   until the delegate has none any more. critical: the program has no say. */
+BOOL _cr_win32_session_may_end(HWND hwnd, BOOL critical);
 /* WM_ENDSESSION: ends the application and returns when it has saved what it wants to keep */
 void _cr_win32_session_ends(void);
+/* Takes the reasons away if the delegate has none any more; done twice a second while there is one */
+void _cr_win32_session_recheck_refusal(void);
+/* ShutdownBlockReasonCreate, or ShutdownBlockReasonDestroy for NULL; the tests put their own in its place (Wine has only
+   stubs of them) */
+extern void (*_cr_win32_set_block_reason)(HWND hwnd, const WCHAR *reason);
 /* The system's settings have changed: reload the theme once the messages have been handled */
 void _cr_win32_theme_changed_soon(void);
 

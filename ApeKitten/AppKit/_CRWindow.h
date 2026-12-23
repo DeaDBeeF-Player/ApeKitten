@@ -29,6 +29,8 @@ extern BOOL _CRApplicationHasUI(void);
 /* The system asks the program to end (for the backend's signal handling): NO if it is ending already, the system's
    default action is then to be taken */
 extern BOOL _CRApplicationTerminateSignal(void);
+/* The system asks whether the user's session may end: nil if it may, else what the delegate gives as the reason */
+extern NSString *_CRApplicationSessionRefusal(void);
 /* The user's session ends, and the system ends the program with it as soon as the backend says it is ready. In this order:
    - WillEnd asks the delegate as -terminate: does; from then on no alert or modal session is shown, as nobody can answer
      it (_CRApplicationSessionEnds)

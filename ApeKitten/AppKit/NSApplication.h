@@ -42,6 +42,11 @@ typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
 /* The files the program is started with (Windows), before applicationDidFinishLaunching:; openFiles: when both */
 - (BOOL)application:(NSApplication *)sender openFile:(NSString *)filename;
 - (void)application:(NSApplication *)sender openFiles:(NSArray<NSString *> *)filenames;
+/* ApeKitten extension, Windows only. The user's session is about to end, and nothing can be asked now: a text refuses that,
+   and the system shows it to the user as the reason ("... is preventing shutdown"), who can end the session all the same.
+   nil: the session may end. Asked again while the system shows the reason, which goes away with the first nil. (On macOS
+   the program is asked with applicationShouldTerminate: then, and can ask the user itself.) */
+- (nullable NSString *)applicationReasonToRefuseSessionEnd:(NSApplication *)sender;
 @end
 
 @interface NSApplication : NSObject
