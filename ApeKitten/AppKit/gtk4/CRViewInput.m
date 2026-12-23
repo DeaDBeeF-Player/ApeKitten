@@ -102,10 +102,12 @@ void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget) {
 }
 
 /* A native control: in the capture phase, before the widget's own gestures (a GtkScale moves on a secondary click, a
-   text shows its menu). A click the view has no answer to is left to the widget, and then to the views around it. */
+   text shows its menu). A click the view has no answer to is left to the widget, and then to the views around it; but a
+   GtkScale would keep it, so the view of a slider gets it all the same and hands it on to its superview. */
 static void _cr_control_secondary_pressed_cb(GtkGestureClick *gesture, int n_press, double x, double y,
                                              gpointer user_data) {
-    if (!_CRViewAnswersSecondaryClick((__bridge NSView *)user_data)) {
+    GtkWidget *widget = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
+    if (!GTK_IS_SCALE(widget) && !_CRViewAnswersSecondaryClick((__bridge NSView *)user_data)) {
         gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_DENIED);
         return;
     }

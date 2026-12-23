@@ -14,6 +14,7 @@
 #import "../ApeKitten/AppKit/win32/_cr_win32_ui.h"
 extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 #else
+#include <dlfcn.h>
 #import "gtk_test_helpers.h"
 #import "../ApeKitten/AppKit/gtk/_cr_internal_gtk.h"
 #endif
@@ -1118,6 +1119,80 @@ static void test_native_controls_show_their_context_menu(void) {
 }
 
 #if !defined(_WIN32) && CR_GTK == 4
+/* A real secondary click at a place of the control's widget (a fraction of its width), which goes through all the
+   widgets around it as the user's does: the X server is asked for it (xdotool) */
+static BOOL real_secondary_click(NSView *control, double fraction) {
+    unsigned long (*xid)(GdkSurface *) = (unsigned long (*)(GdkSurface *))dlsym(RTLD_DEFAULT, "gdk_x11_surface_get_xid");
+    GtkWidget *w = [control _gtkWidget];
+    GtkNative *native = gtk_widget_get_native(w);
+    graphene_point_t in = GRAPHENE_POINT_INIT((float)(gtk_widget_get_width(w) * fraction), gtk_widget_get_height(w) / 2.0f);
+    graphene_point_t out;
+    double dx = 0, dy = 0;
+    if (!xid || !gtk_widget_compute_point(w, GTK_WIDGET(native), &in, &out)) return NO;
+    gtk_native_get_surface_transform(native, &dx, &dy);
+    char command[160];
+    snprintf(command, sizeof(command), "xdotool mousemove --window %lu %d %d", xid(gtk_native_get_surface(native)),
+             (int)(out.x + dx), (int)(out.y + dy));
+    if (system(command) != 0) return NO;
+    pump(30);
+    if (system("xdotool click 3") != 0) return NO;
+    pump(60);
+    return YES;
+}
+
+/* A slider and a button without a menu leave a secondary click to the view they are in, wherever it hits them, and do
+   nothing themselves; with a menu they show it */
+static void test_real_secondary_click_on_a_control_without_a_menu_reaches_the_view_around_it(void) {
+    [NSApplication sharedApplication];
+    if (strcmp(G_OBJECT_TYPE_NAME(gdk_display_get_default()), "GdkX11Display") != 0 ||
+        system("command -v xdotool >/dev/null") != 0) {
+        SKIP_TEST("needs an X11 display and xdotool");
+    }
+    MTSecondaryClickView *content = [[MTSecondaryClickView alloc] initWithFrame:NSMakeRect(0, 0, 360, 200)];
+    NSSlider *slider = [NSSlider sliderWithValue:50 minValue:0 maxValue:100 target:nil action:NULL];
+    slider.frame = NSMakeRect(60, 60, 200, 24);
+    NSButton *button = [NSButton buttonWithTitle:@"Button" target:nil action:NULL];
+    button.frame = NSMakeRect(60, 110, 100, 30);
+    [content addSubview:slider];
+    [content addSubview:button];
+    NSWindow *window = show_window(content);
+    BOOL sent = real_secondary_click(button, 0.5);
+    int ofButton = content.clicks;
+    sent = real_secondary_click(slider, 0.2) && sent; /* the trough */
+    int ofTrough = content.clicks - ofButton;
+    double afterTrough = slider.doubleValue;
+    slider.doubleValue = 50;
+    sent = real_secondary_click(slider, 0.5) && sent; /* the knob */
+    int ofKnob = content.clicks - ofButton - ofTrough;
+    double afterKnob = slider.doubleValue;
+
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Context"];
+    [menu addItemWithTitle:@"Item" action:@selector(terminate:) keyEquivalent:@""];
+    MTMenuDelegate *delegate = [[MTMenuDelegate alloc] init];
+    menu.delegate = delegate;
+    slider.menu = menu;
+    slider.doubleValue = 50;
+    int before = content.clicks;
+    later(700, ^{ close_context_menu(slider); });
+    sent = real_secondary_click(slider, 0.2) && sent;
+    pump(400);
+    int withMenu = content.clicks - before;
+    double afterMenu = slider.doubleValue;
+    [window close];
+    pump(5);
+    fprintf(stderr, "    clicks: button %d, trough %d (value %g), knob %d (value %g), with a menu %d (value %g)\n",
+            ofButton, ofTrough, afterTrough, ofKnob, afterKnob, withMenu, afterMenu);
+    ASSERT_TRUE(sent);
+    ASSERT_EQ(ofButton, 1);
+    ASSERT_EQ(ofTrough, 1);
+    ASSERT_DOUBLE_EQ(afterTrough, 50, 1e-9);
+    ASSERT_EQ(ofKnob, 1);
+    ASSERT_DOUBLE_EQ(afterKnob, 50, 1e-9);
+    ASSERT_TRUE(same_strings(delegate.log, @[ @"update", @"open", @"close" ]));
+    ASSERT_EQ(withMenu, 0);
+    ASSERT_DOUBLE_EQ(afterMenu, 50, 1e-9);
+}
+
 /* The menu of a native control has the keys while it is open, and the control's tooltip does not come up over it; the
    tooltip is back afterwards, each time */
 static void test_menu_of_a_native_control_has_the_keys_and_no_tooltip_over_it(void) {
@@ -1471,6 +1546,7 @@ void run_menus_toolbars_tests(void) {
 #endif
     RUN_TEST(test_native_controls_show_their_context_menu);
 #if !defined(_WIN32) && CR_GTK == 4
+    RUN_TEST(test_real_secondary_click_on_a_control_without_a_menu_reaches_the_view_around_it);
     RUN_TEST(test_menu_of_a_native_control_has_the_keys_and_no_tooltip_over_it);
 #endif
     RUN_TEST(test_toolbar_items_are_inserted_and_removed);
