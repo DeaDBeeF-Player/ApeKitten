@@ -1,0 +1,293 @@
+/*
+ * Copyright (C) 2026 Oleksiy Yakovenko
+ * Licensed under the MIT license, see the LICENSE file in the root of this repository.
+ */
+
+/*
+ * The geometry of controls which are native widgets, the same on GTK 3 and GTK 4. On GTK 4 the coordinates of a widget
+ * start inside its CSS padding and border, and a size request leaves those out, while a view is the whole widget:
+ *  - the bounds of a control converted to its superview are its frame, a popover and a point land on the right place;
+ *  - the text of an editable cell is on the line of the text of the other cells of the row, while edited too;
+ *  - -hitTest: of a table with a header, in a scroll view in a tab view, finds the field at a point;
+ *  - the segments of a segmented control are as wide as they were set.
+ * Suite "controlgeometry" (--suite=controlgeometry).
+ */
+#import <Cocoa/Cocoa.h>
+#import <objc/runtime.h>
+#import "render_view.h"
+#import "test_harness.h"
+
+/* Runs the main loop for a fixed time: the layout and the first frames of a new window */
+static void pump_idle(int ms) {
+    for (int i = 0; i < ms; i++) {
+        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
+        g_usleep(1000);
+    }
+}
+
+static NSWindow *open_window(CGFloat width, CGFloat height) {
+    [NSApplication sharedApplication];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, width, height)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
+    return window;
+}
+
+/* --- Conversion --- */
+
+static NSArray<NSView *> *make_controls(NSView *content) {
+    NSSlider *slider = [[NSSlider alloc] initWithFrame:NSMakeRect(20, 20, 200, 24)];
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(20, 60, 200, 24)];
+    NSButton *button = [NSButton buttonWithTitle:@"Button" target:nil action:NULL];
+    button.frame = NSMakeRect(20, 100, 120, 28);
+    NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(20, 140, 160, 26) pullsDown:NO];
+    [popup addItemsWithTitles:@[ @"One", @"Two" ]];
+    NSTextField *label = [NSTextField labelWithString:@"Label"];
+    label.frame = NSMakeRect(20, 180, 120, 18);
+    NSSearchField *search = [[NSSearchField alloc] initWithFrame:NSMakeRect(20, 210, 160, 24)];
+    NSArray<NSView *> *controls = @[ slider, field, button, popup, label, search ];
+    for (NSView *view in controls) [content addSubview:view];
+    return controls;
+}
+
+static void test_the_bounds_of_a_control_convert_to_its_frame(void) {
+    NSWindow *window = open_window(300, 260);
+    NSArray<NSView *> *controls = make_controls(window.contentView);
+    [window makeKeyAndOrderFront:nil];
+    pump_idle(100);
+    int wrong = 0;
+    for (NSView *view in controls) {
+        NSRect frame = view.frame, up = [view convertRect:view.bounds toView:view.superview];
+        NSRect down = [view convertRect:frame fromView:view.superview], bounds = view.bounds;
+        if (fabs(up.origin.x - frame.origin.x) > 0.5 || fabs(up.origin.y - frame.origin.y) > 0.5 ||
+            fabs(up.size.width - frame.size.width) > 0.5 || fabs(up.size.height - frame.size.height) > 0.5 ||
+            fabs(down.origin.x - bounds.origin.x) > 0.5 || fabs(down.origin.y - bounds.origin.y) > 0.5) {
+            fprintf(stderr, "    %s: frame %g %g %g %g, converted %g %g %g %g\n", class_getName([view class]),
+                    frame.origin.x, frame.origin.y, frame.size.width, frame.size.height,
+                    up.origin.x, up.origin.y, up.size.width, up.size.height);
+            wrong++;
+        }
+    }
+    ASSERT_EQ(wrong, 0);
+    [window close];
+}
+
+/* What a popover on a control points at is that part of the control, wherever the widget's own coordinates start */
+static void test_a_popover_points_at_the_rect_of_a_control(void) {
+    NSWindow *window = open_window(300, 260);
+    NSArray<NSView *> *controls = make_controls(window.contentView);
+    [window makeKeyAndOrderFront:nil];
+    pump_idle(100);
+    int wrong = 0;
+    for (NSView *view in controls) {
+        NSPopover *popover = [NSPopover new];
+        NSViewController *controller = [NSViewController new];
+        controller.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 60, 30)];
+        popover.contentViewController = controller;
+        [popover showRelativeToRect:NSZeroRect ofView:view preferredEdge:NSRectEdgeMaxY];
+        pump_idle(20);
+#if CR_GTK == 4
+        /* the last child of the widget (a pop-up button has a popover of its own before it) */
+        GtkWidget *widget = gtk_widget_get_last_child([view _gtkWidget]);
+        ASSERT_TRUE(widget && GTK_IS_POPOVER(widget));
+#else
+        GtkWidget *widget = _cr_gtk_test_find([view _gtkWidget], _CR_TEST_POPOVER);
+#endif
+        GdkRectangle rect = { 0, 0, 0, 0 };
+        double x = 0, y = 0;
+        ASSERT_TRUE(widget != NULL);
+        ASSERT_TRUE(_cr_gtk_test_popover_pointing_to(widget, &rect));
+        ASSERT_TRUE(_cr_gtk_translate_point([view _gtkWidget], [window.contentView _gtkWidget], rect.x, rect.y, &x, &y));
+        CGFloat top = window.contentView.bounds.size.height - NSMaxY(view.frame);
+        if (fabs(x - view.frame.origin.x) > 0.5 || fabs(y - top) > 0.5) {
+            fprintf(stderr, "    %s: points at %g %g, the view is at %g %g\n", class_getName([view class]), x, y,
+                    view.frame.origin.x, top);
+            wrong++;
+        }
+        [popover close];
+        pump_idle(20);
+    }
+    ASSERT_EQ(wrong, 0);
+    [window close];
+}
+
+/* --- Tables --- */
+
+@interface ControlGeometryRows : NSObject <NSTableViewDataSource, NSTableViewDelegate>
+@end
+
+@implementation ControlGeometryRows
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView {
+    return 6;
+}
+- (id)tableView:(NSTableView *)tableView objectValueForTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row {
+    return @"Hxgp";
+}
+- (void)tableView:(NSTableView *)tableView setObjectValue:(id)object forTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row {
+}
+@end
+
+static ControlGeometryRows *g_rows;
+
+/* A table of names and values (the values can be edited), with a header, in a scroll view in a tab view */
+static NSWindow *open_table(CGFloat fontSize, NSTableView **outTable) {
+    g_rows = [ControlGeometryRows new];
+    NSWindow *window = open_window(440, 260);
+    NSTableView *table = [NSTableView new];
+    table.intercellSpacing = NSMakeSize(3, 2);
+    table.rowHeight = fontSize + 4;
+    for (int i = 0; i < 2; i++) {
+        NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:i ? @"value" : @"name"];
+        column.title = column.identifier;
+        column.width = i ? 220 : 120;
+        column.editable = i == 1;
+        [column.dataCell setFont:[NSFont systemFontOfSize:fontSize]];
+        [table addTableColumn:column];
+    }
+    NSScrollView *scroll = [NSScrollView new];
+    scroll.hasVerticalScroller = YES;
+    scroll.borderType = NSNoBorder;
+    scroll.documentView = table;
+    table.delegate = g_rows;
+    table.dataSource = g_rows;
+    NSTabView *tabs = [[NSTabView alloc] initWithFrame:NSMakeRect(10, 10, 420, 240)];
+    NSTabViewItem *item = [[NSTabViewItem alloc] initWithIdentifier:@"one"];
+    item.label = @"One";
+    item.view = scroll;
+    [tabs addTabViewItem:item];
+    [window.contentView addSubview:tabs];
+    [window makeKeyAndOrderFront:nil];
+    pump_idle(200);
+    *outTable = table;
+    return window;
+}
+
+/* The first and the last row of pixels with ink in a cell */
+static void ink_rows(CRRender r, NSRect rect, int *first, int *last) {
+    *first = *last = -1;
+    for (int y = (int)rect.origin.y; y < (int)NSMaxY(rect); y++) {
+        if (render_ink(r, NSMakeRect(rect.origin.x, y, rect.size.width, 1)) == 0) continue;
+        if (*first < 0) *first = y;
+        *last = y;
+    }
+}
+
+static void check_lines(CGFloat fontSize) {
+    render_prepare_colours();
+    NSTableView *table = nil;
+    NSWindow *window = open_table(fontSize, &table);
+    for (int editing = 0; editing < 2; editing++) {
+        if (editing) {
+            [table selectRowIndexes:[NSIndexSet indexSetWithIndex:2] byExtendingSelection:NO];
+            [table editColumn:1 row:2 withEvent:nil select:NO];
+            pump_idle(100);
+            ASSERT_EQ(table.editedRow, 2);
+        }
+        CRRender r = render_view(table);
+        ASSERT_TRUE(r.pixels != NULL);
+        /* (inside the frame of the edit, and only the first letters: the caret is at one end) */
+        NSRect name = NSInsetRect([table frameOfCellAtColumn:0 row:2], 3, 1);
+        NSRect value = NSInsetRect([table frameOfCellAtColumn:1 row:2], 3, 1);
+        name.size.width = value.size.width = 12;
+        int nameTop, nameBottom, valueTop, valueBottom;
+        ink_rows(r, name, &nameTop, &nameBottom);
+        ink_rows(r, value, &valueTop, &valueBottom);
+        render_free(r);
+        printf("    font %g, editing %d: name %d..%d, value %d..%d\n", fontSize, editing, nameTop, nameBottom, valueTop,
+               valueBottom);
+        ASSERT_TRUE(nameTop >= 0);
+        ASSERT_EQ(valueTop, nameTop);
+        ASSERT_EQ(valueBottom, nameBottom);
+    }
+    [window close];
+}
+
+static void test_the_text_of_an_editable_cell_is_on_the_line_of_the_others(void) {
+    check_lines(13);
+}
+
+static void test_the_small_text_of_an_editable_cell_is_on_the_line_of_the_others(void) {
+    check_lines(11);
+}
+
+static void test_hit_test_finds_the_field_of_a_table_with_a_header_in_a_tab_view(void) {
+    NSTableView *table = nil;
+    NSWindow *window = open_table(13, &table);
+    int wrong = 0;
+    for (NSInteger row = 0; row < 6; row++) {
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)row] byExtendingSelection:NO];
+        NSView *field = [table viewAtColumn:1 row:row makeIfNecessary:NO];
+        ASSERT_TRUE([field isKindOfClass:[NSTextField class]]);
+        NSRect cell = [table frameOfCellAtColumn:1 row:row];
+        NSPoint middle = NSMakePoint(NSMidX(cell), NSMidY(cell));
+        NSView *root = window.contentView;
+        NSView *direct = [table hitTest:[table convertPoint:middle toView:table.superview]];
+        /* (as for the location of an event, which is in the window's coordinates) */
+        NSPoint inWindow = [table convertPoint:middle toView:nil];
+        ASSERT_TRUE([table hitTest:[table.superview convertPoint:inWindow fromView:nil]] == direct);
+        NSView *fromTop =[root hitTest:[table convertPoint:middle toView:root.superview]];
+        NSPoint inField = [field convertPoint:middle fromView:table];
+        if (direct != field || fromTop != field || !NSPointInRect(inField, field.bounds)) {
+            fprintf(stderr, "    row %ld: hit %s, from the content view %s, point in the field %g %g of %g x %g\n", (long)row,
+                    direct ? class_getName([direct class]) : "nil", fromTop ? class_getName([fromTop class]) : "nil",
+                    inField.x, inField.y, field.bounds.size.width, field.bounds.size.height);
+            wrong++;
+        }
+    }
+    ASSERT_EQ(wrong, 0);
+    [window close];
+}
+
+/* --- Segments --- */
+
+static NSSegmentedControl *add_segments(NSView *content, CGFloat y, NSInteger count, BOOL pictures) {
+    NSSegmentedControl *control = [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(10, y, 24 * count, 24)];
+    control.segmentStyle = NSSegmentStyleRounded;
+    control.trackingMode = NSSegmentSwitchTrackingMomentary;
+    control.segmentCount = count;
+    for (NSInteger i = 0; i < count; i++) {
+        if (pictures) {
+            NSImage *image = [NSImage imageWithSize:NSMakeSize(16, 16) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+                [[NSColor blackColor] setFill];
+                [NSBezierPath fillRect:NSInsetRect(rect, 3, 3)];
+                return YES;
+            }];
+            image.template = YES;
+            [control setImage:image forSegment:i];
+        }
+        [control setWidth:24 forSegment:i];
+    }
+    [content addSubview:control];
+    return control;
+}
+
+static void test_segments_are_as_wide_as_they_were_set(void) {
+    NSWindow *window = open_window(300, 120);
+    NSSegmentedControl *five = add_segments(window.contentView, 80, 5, YES);
+    NSSegmentedControl *one = add_segments(window.contentView, 40, 1, YES);
+    NSSegmentedControl *empty = add_segments(window.contentView, 10, 2, NO);
+    [window makeKeyAndOrderFront:nil];
+    pump_idle(100);
+    printf("    five %g, one %g, two without pictures %g\n", five.intrinsicContentSize.width, one.intrinsicContentSize.width,
+           empty.intrinsicContentSize.width);
+    ASSERT_DOUBLE_EQ(five.intrinsicContentSize.width, 120, 0.5);
+    ASSERT_DOUBLE_EQ(one.intrinsicContentSize.width, 24, 0.5);
+    ASSERT_DOUBLE_EQ(empty.intrinsicContentSize.width, 48, 0.5);
+    /* 0 is the width of the content again */
+    for (NSInteger i = 0; i < 5; i++) [five setWidth:0 forSegment:i];
+    pump_idle(20);
+    ASSERT_TRUE(five.intrinsicContentSize.width >= 5 * 16);
+    ASSERT_TRUE(five.intrinsicContentSize.width < 120 + 5);
+    [window close];
+}
+
+void run_control_geometry_tests(void) {
+    RUN_TEST(test_the_bounds_of_a_control_convert_to_its_frame);
+    RUN_TEST(test_a_popover_points_at_the_rect_of_a_control);
+    RUN_TEST(test_the_text_of_an_editable_cell_is_on_the_line_of_the_others);
+    RUN_TEST(test_the_small_text_of_an_editable_cell_is_on_the_line_of_the_others);
+    RUN_TEST(test_hit_test_finds_the_field_of_a_table_with_a_header_in_a_tab_view);
+    RUN_TEST(test_segments_are_as_wide_as_they_were_set);
+}
