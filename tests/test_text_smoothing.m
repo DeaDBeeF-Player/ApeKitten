@@ -11,7 +11,7 @@
  * colour (R = G = B on a neutral background), LCD smoothing has colour fringes. The setting is chosen through what a
  * program of the system has: on Windows the test hook of the backend (a test of its own changes the system's setting
  * in the session, SystemParametersInfo), on GTK the properties of GtkSettings (the xft settings).
- * CR_TEST_SHOTS (a folder): N171-text-smoothing-<backend>.png, the same text in the three modes, enlarged, is written
+ * CR_TEST_SHOTS (a folder): text-smoothing-modes-<backend>.png, the same text in the three modes, enlarged, is written
  * there.
  */
 #import <Cocoa/Cocoa.h>
@@ -448,7 +448,7 @@ static void test_picture_of_text_smoothing(void) {
     }
     NSString *path;
 #ifdef _WIN32
-    path = [NSString stringWithFormat:@"%s/N171-text-smoothing-windows.png", folder];
+    path = [NSString stringWithFormat:@"%s/text-smoothing-modes-windows.png", folder];
     for (size_t i = 0; i < (size_t)outW * (size_t)outH; i++) out[i] |= 0xff000000u;
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
     CGContextRef cg = CGBitmapContextCreate(out, (size_t)outW, (size_t)outH, 8, (size_t)outW * 4, space,
@@ -464,7 +464,7 @@ static void test_picture_of_text_smoothing(void) {
     CGImageRelease(image);
     CGContextRelease(cg);
 #else
-    path = [NSString stringWithFormat:@"%s/N171-text-smoothing-gtk%d.png", folder, CR_GTK];
+    path = [NSString stringWithFormat:@"%s/text-smoothing-modes-gtk%d.png", folder, CR_GTK];
     cairo_surface_t *s = cairo_image_surface_create_for_data((unsigned char *)out, CAIRO_FORMAT_RGB24, outW, outH,
                                                               outW * 4);
     cairo_surface_write_to_png(s, path.UTF8String);

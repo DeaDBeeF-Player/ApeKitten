@@ -1043,7 +1043,7 @@ static void test_picture_of_tinted_cells(void) {
     }
     render_free(r);
 #ifdef _WIN32
-    NSString *path = [NSString stringWithFormat:@"%s/N192d-tinted-cells-windows.png", folder];
+    NSString *path = [NSString stringWithFormat:@"%s/textlayout-tinted-cells-windows.png", folder];
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
     CGContextRef big = CGBitmapContextCreate(out, (size_t)w, (size_t)h, 8, (size_t)w * 4, space,
                                              kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
@@ -1058,7 +1058,7 @@ static void test_picture_of_tinted_cells(void) {
     CGImageRelease(image);
     CGContextRelease(big);
 #else
-    NSString *path = [NSString stringWithFormat:@"%s/N192d-tinted-cells-gtk%d.png", folder, CR_GTK];
+    NSString *path = [NSString stringWithFormat:@"%s/textlayout-tinted-cells-gtk%d.png", folder, CR_GTK];
     cairo_surface_t *s = cairo_image_surface_create_for_data((unsigned char *)out, CAIRO_FORMAT_RGB24, w, h, w * 4);
     cairo_surface_write_to_png(s, path.UTF8String);
     cairo_surface_destroy(s);

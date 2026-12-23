@@ -9,7 +9,7 @@
  * layout of attributed strings uses. The relations are asserted, not the metrics of one font: the fonts differ between
  * the backends. The drawing is checked on the pixels of a bitmap context (y axis down, as the contract of the
  * backend says): the glyphs of a letter without a descender end exactly at the baseline.
- * CR_TEST_SHOTS (a folder): N192b-text-runs-<backend>.png, runs of two sizes, a colour and a bold one on one baseline,
+ * CR_TEST_SHOTS (a folder): text-runs-on-one-baseline-<backend>.png, runs of two sizes, a colour and a bold one on one baseline,
  * enlarged, is written there.
  */
 #import <Cocoa/Cocoa.h>
@@ -394,7 +394,7 @@ static void test_picture_of_text_runs(void) {
         }
     }
 #ifdef _WIN32
-    NSString *path = [NSString stringWithFormat:@"%s/N192b-text-runs-windows.png", folder];
+    NSString *path = [NSString stringWithFormat:@"%s/text-runs-on-one-baseline-windows.png", folder];
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
     CGContextRef big = CGBitmapContextCreate(out, CanvasW * Zoom, CanvasH * Zoom, 8, CanvasW * Zoom * 4, space,
                                              kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
@@ -409,7 +409,7 @@ static void test_picture_of_text_runs(void) {
     CGImageRelease(image);
     CGContextRelease(big);
 #else
-    NSString *path = [NSString stringWithFormat:@"%s/N192b-text-runs-gtk%d.png", folder, CR_GTK];
+    NSString *path = [NSString stringWithFormat:@"%s/text-runs-on-one-baseline-gtk%d.png", folder, CR_GTK];
     cairo_surface_t *s = cairo_image_surface_create_for_data((unsigned char *)out, CAIRO_FORMAT_RGB24, CanvasW * Zoom,
                                                               CanvasH * Zoom, CanvasW * Zoom * 4);
     cairo_surface_write_to_png(s, path.UTF8String);

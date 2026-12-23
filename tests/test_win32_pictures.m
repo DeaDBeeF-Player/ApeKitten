@@ -158,7 +158,7 @@ static void test_picture_of_a_library_tree(void) {
     [window makeFirstResponder:outline];
     [outline selectRowIndexes:[NSIndexSet indexSetWithIndex:3] byExtendingSelection:NO];
     pump();
-    write_picture(window, [NSString stringWithFormat:@"%s/N181-library-tree.png", folder].UTF8String);
+    write_picture(window, [NSString stringWithFormat:@"%s/source-list-tree.png", folder].UTF8String);
     [window close];
 }
 
@@ -216,7 +216,7 @@ static void test_picture_of_a_table_with_a_cell_being_edited(void) {
     [table selectRowIndexes:[NSIndexSet indexSetWithIndex:2] byExtendingSelection:NO];
     [table editColumn:1 row:2 withEvent:nil select:YES];
     pump();
-    write_picture(window, [NSString stringWithFormat:@"%s/N179-table-editing.png", folder].UTF8String);
+    write_picture(window, [NSString stringWithFormat:@"%s/table-cell-editing.png", folder].UTF8String);
     [window close];
 }
 

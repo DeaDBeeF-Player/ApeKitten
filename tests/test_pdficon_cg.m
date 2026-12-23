@@ -13,7 +13,7 @@
  * This file may use Cairo to read the pixels of a CGImageRef (a cairo_surface_t) and to write PNG files.
  *
  * Environment: PDFICON_IMAGES_DIR (the 17 PDFs, default: tests/data/pdficon/icons);
- * PDFCG_SHEET_DIR (a directory: the test writes pdf3-contact-sheet.png and pdf3-vs-pdftocairo.png there).
+ * PDFCG_SHEET_DIR (a directory: the test writes pdficon-contact-sheet.png and pdficon-vs-pdftocairo.png there).
  */
 #import <CoreGraphics/CoreGraphics.h>
 #import <cairo.h>
@@ -876,7 +876,7 @@ static void test_pdfcg_compare_with_pdftocairo_when_available(void) {
             worst);
     if (sc) {
         char path[1300];
-        snprintf(path, sizeof(path), "%s/pdf3-vs-pdftocairo.png", sheet);
+        snprintf(path, sizeof(path), "%s/pdficon-vs-pdftocairo.png", sheet);
         cairo_surface_write_to_png(sheetS, path);
         cairo_destroy(sc);
         cairo_surface_destroy(sheetS);
@@ -889,7 +889,7 @@ static void test_pdfcg_compare_with_pdftocairo_when_available(void) {
     ASSERT_TRUE(worst < 4.0);
 }
 
-/* Writes pdf3-contact-sheet.png into PDFCG_SHEET_DIR (does nothing without it): the 17 icons at 64 px in template
+/* Writes pdficon-contact-sheet.png into PDFCG_SHEET_DIR (does nothing without it): the 17 icons at 64 px in template
    mode (black) and in colour mode on grey, then at 32 and 16 px (template), the sizes of the toolbar */
 static void test_pdfcg_contact_sheet_is_written_on_request(void) {
     const char *dir = getenv("PDFCG_SHEET_DIR");
@@ -923,7 +923,7 @@ static void test_pdfcg_contact_sheet_is_written_on_request(void) {
         pdficon_free(ic);
     }
     char path[1300];
-    snprintf(path, sizeof(path), "%s/pdf3-contact-sheet.png", dir);
+    snprintf(path, sizeof(path), "%s/pdficon-contact-sheet.png", dir);
     ASSERT_EQ(cairo_surface_write_to_png(s, path), CAIRO_STATUS_SUCCESS);
     cairo_destroy(c);
     cairo_surface_destroy(s);

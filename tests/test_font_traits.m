@@ -12,7 +12,7 @@
  * stem of a row of capital I leans to the right, so the centre of the ink of its top quarter is right of that of its
  * bottom quarter, which for an upright font it is not. On Windows GDI+ has regular and bold only: medium is regular,
  * semibold is bold, and a family without an italic face is drawn sheared. Also which names fontWithName: takes.
- * CR_TEST_SHOTS (a folder): N213-fonttraits-<backend>.png, four lines (regular, bold, italic, bold italic), enlarged.
+ * CR_TEST_SHOTS (a folder): fonttraits-styles-<backend>.png, four lines (regular, bold, italic, bold italic), enlarged.
  */
 #import <Cocoa/Cocoa.h>
 #import "test_harness.h"
@@ -618,7 +618,7 @@ static void test_font_traits_picture(void) {
         }
     }
 #ifdef _WIN32
-    NSString *path = [NSString stringWithFormat:@"%s/N213-fonttraits-windows.png", folder];
+    NSString *path = [NSString stringWithFormat:@"%s/fonttraits-styles-windows.png", folder];
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
     CGContextRef big = CGBitmapContextCreate(out, W * Zoom, H * Zoom, 8, W * Zoom * 4, space,
                                              kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
@@ -633,7 +633,7 @@ static void test_font_traits_picture(void) {
     CGImageRelease(image);
     CGContextRelease(big);
 #else
-    NSString *path = [NSString stringWithFormat:@"%s/N213-fonttraits-gtk%d.png", folder, CR_GTK];
+    NSString *path = [NSString stringWithFormat:@"%s/fonttraits-styles-gtk%d.png", folder, CR_GTK];
     cairo_surface_t *s = cairo_image_surface_create_for_data((unsigned char *)out, CAIRO_FORMAT_RGB24, W * Zoom, H * Zoom,
                                                               W * Zoom * 4);
     cairo_surface_write_to_png(s, path.UTF8String);

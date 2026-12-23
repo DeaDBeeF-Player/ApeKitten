@@ -362,7 +362,7 @@ static void test_text_field_with_a_bigger_font_keeps_its_text_inside(void) {
 }
 #endif
 
-/* CR_TEST_SHOTS (a folder): N191-<backend>-popover-grown.png, the Rename Playlist popover after its label got longer,
+/* CR_TEST_SHOTS (a folder): popoverfit-grown-<backend>.png, the Rename Playlist popover after its label got longer,
    is written there (the window of the popover on Windows, the content on GTK) */
 static void test_picture_of_the_grown_popover(void) {
     const char *folder = getenv("CR_TEST_SHOTS");
@@ -402,7 +402,7 @@ static void test_picture_of_the_grown_popover(void) {
     }
     NSData *data = png_data(image);
     CGImageRelease(image);
-    NSString *path = [NSString stringWithFormat:@"%s/N191-windows-popover-grown.png", folder];
+    NSString *path = [NSString stringWithFormat:@"%s/popoverfit-grown-windows.png", folder];
     FILE *file = fopen(path.UTF8String, "wb");
     if (file) {
         fwrite(data.bytes, 1, data.length, file);
@@ -411,7 +411,7 @@ static void test_picture_of_the_grown_popover(void) {
 #else
     CRRender r = render_view(c.root);
     ASSERT_TRUE(r.pixels != NULL);
-    write_render(r, [[NSString stringWithFormat:@"%s/N191-gtk%d-popover-grown.png", folder, CR_GTK] UTF8String]);
+    write_render(r, [[NSString stringWithFormat:@"%s/popoverfit-grown-gtk%d.png", folder, CR_GTK] UTF8String]);
     render_free(r);
 #endif
     [popover close];

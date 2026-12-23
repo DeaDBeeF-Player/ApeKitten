@@ -449,7 +449,7 @@ static void test_view_editor_text_over_a_selected_row(void) {
     check_editor_over_selected_row(YES);
 }
 
-/* CR_TEST_SHOTS (a folder): N231-editor-<win|gtk3|gtk4>.png, the table with the edited cell over the selected row (the
+/* CR_TEST_SHOTS (a folder): fieldselection-cell-editor-<win|gtk3|gtk4>.png, the table with the edited cell over the selected row (the
    selection in the editor collapsed), for looking at; on Windows a picture of the window, with the native EDIT in it */
 static void test_picture_of_the_editor(void) {
     const char *folder = getenv("CR_TEST_SHOTS");
@@ -483,7 +483,7 @@ static void test_picture_of_the_editor(void) {
         uint32_t *row = (uint32_t *)(void *)(out + (size_t)y * stride);
         for (int x = 0; x < width; x++) row[x] = ((uint32_t *)pixels)[y * width + x] | 0xFF000000u;
     }
-    [png_data(image) writeToFile:[NSString stringWithFormat:@"%s/N231-editor-win.png", folder] atomically:YES];
+    [png_data(image) writeToFile:[NSString stringWithFormat:@"%s/fieldselection-cell-editor-win.png", folder] atomically:YES];
     CGImageRelease(image);
     SelectObject(memory, old);
     DeleteObject(bitmap);
@@ -493,7 +493,7 @@ static void test_picture_of_the_editor(void) {
     ASSERT_TRUE(r.pixels != NULL);
     cairo_surface_t *s = cairo_image_surface_create_for_data((unsigned char *)r.pixels, CAIRO_FORMAT_RGB24, r.width,
                                                              r.height, r.width * 4);
-    cairo_surface_write_to_png(s, [[NSString stringWithFormat:@"%s/N231-editor-gtk%d.png", folder, CR_GTK] UTF8String]);
+    cairo_surface_write_to_png(s, [[NSString stringWithFormat:@"%s/fieldselection-cell-editor-gtk%d.png", folder, CR_GTK] UTF8String]);
     cairo_surface_destroy(s);
     render_free(r);
 #endif
