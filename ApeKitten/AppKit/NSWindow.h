@@ -116,9 +116,10 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
 @property (nonatomic, assign) BOOL crCentersWhenFirstShown;
 
 /* As in AppKit, the window first opens with the bottom left of its content at the origin, unless a saved frame, -center,
-   -setFrameOrigin: or the like places it; one with a title bar is moved to where all of it can be reached. X11 places
-   a window with its title bar, whose height is not known before: the content is lower by it. Where the platform does
-   not let a program place its windows (Wayland), the system chooses the place. */
+   -setFrameOrigin: or the like places it; one with a title bar is moved to where all of it can be reached, and made as
+   small as the screen if it is larger and resizable, also later. Known limit: X11 places a window with its title bar,
+   whose height is not known before the window is shown, so the content is lower than the origin by it. Where the platform
+   does not let a program place its windows (Wayland), the system chooses the place. */
 - (instancetype)initWithContentRect:(NSRect)contentRect
                           styleMask:(NSWindowStyleMask)style
                             backing:(NSBackingStoreType)backingStoreType

@@ -683,6 +683,46 @@ static void test_window_opens_inside_the_screen(void) {
     pump();
 }
 
+/* As measured on macOS: a resizable window with a title bar which is larger than the screen is made as small as the part
+   of it which windows may use, when it is shown and when it is given a size later; one which is not resizable keeps its
+   size. Without a screen position (Wayland) the sizes are the same. */
+static void test_window_larger_than_the_screen_is_made_smaller(void) {
+    close_shown_windows();
+    NSRect area = NSScreen.screens[0].visibleFrame;
+    const NSSize large = NSMakeSize(300, area.size.height + 200);
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, large.width, large.height)
+                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    ASSERT_DOUBLE_EQ(window.frame.size.height, large.height, 0.5); /* not before it is shown */
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    ASSERT_TRUE(window.frame.size.height <= area.size.height + 0.5);
+    ASSERT_TRUE(window.frame.size.height >= area.size.height - 60.0);
+    ASSERT_DOUBLE_EQ(window.frame.size.width, 300, 0.5);
+
+    [window setContentSize:NSMakeSize(280, 200)];
+    pump();
+    ASSERT_DOUBLE_EQ(window.frame.size.height, 200, 0.5);
+    [window setContentSize:NSMakeSize(280, large.height)];
+    pump();
+    ASSERT_TRUE(window.frame.size.height <= area.size.height + 0.5);
+    ASSERT_TRUE(window.frame.size.height >= area.size.height - 60.0);
+    [window setFrame:NSMakeRect(50, 50, 300, 200) display:YES];
+    [window setFrame:NSMakeRect(50, 50, area.size.width + 200, 200) display:YES];
+    pump();
+    ASSERT_TRUE(window.frame.size.width <= area.size.width + 0.5);
+    ASSERT_DOUBLE_EQ(window.frame.size.height, 200, 0.5);
+    [window close];
+
+    window = window_at(100, 100, large.width, large.height); /* not resizable */
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    ASSERT_DOUBLE_EQ(window.frame.size.height, large.height, 0.5);
+    [window close];
+    pump();
+}
+
 /* A window which asks to be centred is, with the size it has by then: -setFrame: does not place it */
 static void test_set_frame_before_the_first_show_of_a_centred_window(void) {
     close_shown_windows();
@@ -1635,6 +1675,7 @@ void run_app_modal_tests(void) {
     RUN_TEST(test_set_frame_moves_and_sizes_a_placed_window);
     RUN_TEST(test_window_opens_at_its_origin);
     RUN_TEST(test_window_opens_inside_the_screen);
+    RUN_TEST(test_window_larger_than_the_screen_is_made_smaller);
     RUN_TEST(test_set_frame_before_the_first_show_of_a_centred_window);
     RUN_TEST(test_screens_list_the_monitors_with_their_work_areas);
     RUN_TEST(test_center_before_showing);

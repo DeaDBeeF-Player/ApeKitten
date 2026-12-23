@@ -991,6 +991,7 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
 - (void)setFrame:(NSRect)frameRect display:(BOOL)flag {
     (void)flag;
     if (!_peer || frameRect.size.width <= 0 || frameRect.size.height <= 0) return;
+    if (_placementDone) frameRect = [self _frameLimitedToScreen:frameRect]; /* (else when it is first shown) */
     /* the move is worked out on the window as it is now (see _placementOffset), before the new size; a window which
        has no place yet is put there when it is first shown (see the header) */
     BOOL move = [self _hasPlace] && !_sheetParent;
@@ -1017,6 +1018,16 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
 
 - (void)setContentSize:(NSSize)size {
     if (_peer && size.width > 0 && size.height > 0) {
+        if (_placementDone) {
+            NSRect frame = self.frame;
+            CGFloat height = size.height + [self _chromeHeight];
+            NSRect wanted = NSMakeRect(frame.origin.x, NSMaxY(frame) - height, size.width, height);
+            NSRect limited = [self _frameLimitedToScreen:wanted];
+            if (!NSEqualSizes(limited.size, wanted.size)) {
+                [self setFrame:limited display:YES];
+                return;
+            }
+        }
         _askedOrigin.y += _wantedContentSize.height - size.height; /* the top stays, as in AppKit */
         _wantedContentSize = size;
         [self _applyWantedContentSize];
@@ -1182,27 +1193,55 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
            !candidate->_miniaturized && [candidate isVisible];
 }
 
-/* The asked origin, moved so that the window with its title bar is inside the part of the screen which windows may use:
-   the screen it overlaps most, or the primary one. A window which is too high has its top there. */
-- (NSPoint)_reachableOriginForSize:(NSSize)size {
+/* The part of a screen which windows may use: the screen the rectangle overlaps most, or the primary one; NO without one */
+static BOOL _cr_usable_area(NSRect rect, NSRect *area) {
     NSRect frames[16], visible[16];
     CGFloat scales[16];
     int count = _crb_screens(frames, visible, scales, 16);
-    NSPoint offset = [self _placementOffset]; /* (the title bar and the left border, where they are known by now) */
-    NSRect outer = NSMakeRect(_askedOrigin.x + offset.x, _askedOrigin.y, size.width - 2 * offset.x,
-                              size.height + offset.y);
+    if (count <= 0) return NO;
     int best = 0;
     CGFloat most = 0.0;
     for (int i = 0; i < count; i++) {
-        NSRect common = NSIntersectionRect(outer, frames[i]);
-        CGFloat area = common.size.width * common.size.height;
-        if (area > most) {
-            most = area;
+        NSRect common = NSIntersectionRect(rect, frames[i]);
+        CGFloat size = common.size.width * common.size.height;
+        if (size > most) {
+            most = size;
             best = i;
         }
     }
-    if (count > 0) {
-        NSRect area = visible[best];
+    *area = visible[best];
+    return YES;
+}
+
+/* As in AppKit, a resizable window with a title bar is made as small as the screen when it is larger, and fills it then
+   in that direction. The height of the title bar counts where it is known (on X11 only once the window is shown). */
+- (NSRect)_frameLimitedToScreen:(NSRect)frame {
+    const NSWindowStyleMask limited = NSWindowStyleMaskTitled | NSWindowStyleMaskResizable;
+    NSRect area;
+    if (!_peer || _sheetParent || (_styleMask & limited) != limited || _crb_window_is_fullscreen(_peer) ||
+        !_cr_usable_area(frame, &area)) {
+        return frame;
+    }
+    CGFloat height = area.size.height - MAX([self _placementOffset].y, 0.0);
+    if (frame.size.width > area.size.width) {
+        frame.origin.x = area.origin.x;
+        frame.size.width = area.size.width;
+    }
+    if (frame.size.height > height) {
+        frame.origin.y = area.origin.y;
+        frame.size.height = height;
+    }
+    return frame;
+}
+
+/* The asked origin, moved so that the window with its title bar is inside the part of the screen which windows may use.
+   A window which is too high has its top there. */
+- (NSPoint)_reachableOriginForSize:(NSSize)size {
+    NSPoint offset = [self _placementOffset]; /* (the title bar and the left border, where they are known by now) */
+    NSRect outer = NSMakeRect(_askedOrigin.x + offset.x, _askedOrigin.y, size.width - 2 * offset.x,
+                              size.height + offset.y);
+    NSRect area;
+    if (_cr_usable_area(outer, &area)) {
         outer.origin.x = MAX(MIN(outer.origin.x, NSMaxX(area) - outer.size.width), NSMinX(area));
         outer.origin.y = MIN(MAX(outer.origin.y, NSMinY(area)), NSMaxY(area) - outer.size.height);
     }
@@ -1214,6 +1253,11 @@ static void _cr_invalidate_cursor_rects_in(NSView *view) {
     BOOL titled = (_styleMask & NSWindowStyleMaskTitled) != 0;
     if (!_sheetParent && titled && !_positionChosen && self.frameAutosaveName.length > 0) {
         [self setFrameUsingName:self.frameAutosaveName];
+    }
+    NSRect frame = self.frame, limited = [self _frameLimitedToScreen:frame];
+    if (!NSEqualSizes(frame.size, limited.size)) {
+        [self _setFrameSize:limited.size];
+        if (_positionChosen) [self _moveFrameToOrigin:limited.origin height:limited.size.height];
     }
     BOOL place = !_sheetParent && !_positionChosen;
     int w = (int)_wantedContentSize.width, h = (int)(_wantedContentSize.height + [self _chromeHeight]);
