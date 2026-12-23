@@ -62,6 +62,12 @@ void _crb_view_set_size_request(CRViewPeer peer, int width, int height) {
 }
 
 void _crb_view_place(CRViewPeer peer, int x, int y, int width, int height) {
+#if CR_GTK == 4
+    /* GtkText centres its line with the ascent and the descent of the font, which it reads only when it is measured:
+       in a field with a frame (the cell of a table) which nothing has measured the text would be at the top. (GTK
+       keeps the result until the field changes.) */
+    if (GTK_IS_EDITABLE(peer)) _cr_gtk_measure((GtkWidget *)peer, GTK_ORIENTATION_VERTICAL, -1, NULL, NULL);
+#endif
     _cr_gtk_allocate_child((GtkWidget *)peer, x, y, width, height);
 }
 
