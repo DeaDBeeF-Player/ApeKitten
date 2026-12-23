@@ -313,9 +313,9 @@
    to its view with a priority of 249, so the column or row with the fewest cells grows, one whose views fill it grows if
    they hug less than that, and one without views stays empty. When that leaves a choice AppKit takes any, mostly the
    first; here it is always the first, by constraints weaker than any priority a program can give.
-   The pull is 199 here: it must be weaker than a stack view's hold on its views, 250 in AppKit and 200 in NSStackView.m,
-   or a stack in a wide column would be stretched instead of placed. */
-#define GRID_CELL_PULL 199.0
+   It is a little more here, so that a view which hugs its size with exactly 249 is stretched, which AppKit does too.
+   (Weaker than a stack view's hold on its views, 250, so a stack in a wide column is placed, not stretched.) */
+#define GRID_CELL_PULL 249.5
 
 /* The size of column or row number `index` of those which are shown, from `start` to `end` */
 static void grid_track_size(_CRLayoutSolveCtx *ctx, uint32_t start, uint32_t end, double explicitSize, BOOL empty,

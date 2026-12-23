@@ -8,16 +8,23 @@
  *
  * The defaults are AppKit's: views are centred across the stack, packed at its start (gravity areas) 8 points apart,
  * and keep their own size. A view which has no size of its own along an axis (a separator, a slider, a scroll view, a
- * plain view) takes what is left. For that the priorities are, strongest first: the content hugging of the views (250);
- * the stack's pull of its end to its last view and, across, of its views to its edges (200, a little more for a stack
- * inside a stack, so that a row in a column stays as small as its views).
+ * plain view) takes what is left. For that the stack pulls its end to its last view and, across, its views to its edges,
+ * with its hugging priority (250), the same as the content hugging of most views: a view which hugs less is stretched.
+ * Where the pulls and the hugging weigh the same, much weaker constraints decide as AppKit's engine mostly does: a view
+ * keeps its size, and of a stack in a stack along the same axis the inner one gets the room.
  */
 
 #import "_CRViewLayout.h"
 #import "CRCassowary.h"
 
-#define CR_STACK_PRIORITY 200
-#define CR_STACK_PRIORITY_NESTED_MAX 240
+#define CR_STACK_PRIORITY 250
+/* What decides between equals; all weaker than any priority a program can give (1 is the least). Strongest first: the
+   views' own sizes; the end of a stack to its last view, the outer stack's before that of one inside; and the sizes of
+   the stacks which can leave room at their end or around their views, so that the first of them gets it. */
+#define CR_TIE_VIEW 0.6
+#define CR_TIE_SIZELESS 0.5
+#define CR_TIE_END 0.45
+#define CR_TIE_STACK 0.4
 
 @implementation NSStackView {
     NSUserInterfaceLayoutOrientation _orientation;
@@ -120,6 +127,14 @@
     [self setContentHuggingPriority:huggingPriority forOrientation:orientation];
 }
 
+/* Whether an arranged view is a stack which can be longer along this one than its views: room at its end, or around them
+   when they lie across */
+- (BOOL)_leavesRoomInside:(NSView *)view {
+    if (![view isKindOfClass:[NSStackView class]]) return NO;
+    NSStackView *inner = (NSStackView *)view;
+    return inner.orientation != _orientation || inner.distribution == NSStackViewDistributionGravityAreas;
+}
+
 - (void)_emitContainerConstraintsIntoSolver:(void *)rawCtx {
     _CRLayoutSolveCtx *ctx = (_CRLayoutSolveCtx *)rawCtx;
     uint32_t sL = 0, sT = 0, sW = 0, sH = 0;
@@ -167,10 +182,14 @@
         BOOL intrinsic = _cr_layout_ctx_intrinsic(ctx, vis[i], !horizontal, NULL);
         allIntrinsic = allIntrinsic && intrinsic;
         NSUInteger rank = !intrinsic && horizontal ? n - 1 - i : i;
-        double priority = (intrinsic ? 0.6 : 0.5) + 0.0001 * (double)(rank < 999 ? rank : 999);
+        double tie = !intrinsic ? CR_TIE_SIZELESS : [self _leavesRoomInside:vis[i]] ? CR_TIE_STACK : CR_TIE_VIEW;
+        double priority = tie + 0.0001 * (double)(rank < 400 ? rank : 400);
         uint32_t size[1] = { horizontal ? cW : cH };
         double one[1] = { 1.0 };
         _cr_layout_ctx_add_eq(ctx, size, one, 1, 0.0, 0, priority);
+        /* across, all keep their size */
+        size[0] = horizontal ? cH : cW;
+        _cr_layout_ctx_add_eq(ctx, size, one, 1, 0.0, 0, CR_TIE_VIEW);
     }
     /* Equal spacing and centering give the room to the gaps; with a view which has no size of its own that one takes
        it instead */
@@ -184,9 +203,9 @@
 
     int depth = 0;
     for (NSView *up = self.superview; up; up = up.superview) depth += [up isKindOfClass:[NSStackView class]];
-    double stackPri = MIN(CR_STACK_PRIORITY + depth, CR_STACK_PRIORITY_NESTED_MAX);
-    double endPri = MIN(stackPri, (double)(horizontal ? _huggingH : _huggingV));
-    double crossPri = MIN(stackPri, (double)(horizontal ? _huggingV : _huggingH));
+    double tieEnd = CR_TIE_END - 0.0001 * (double)MIN(depth, 90);
+    double endPri = MIN(CR_STACK_PRIORITY, (double)(horizontal ? _huggingH : _huggingV));
+    double crossPri = MIN(CR_STACK_PRIORITY, (double)(horizontal ? _huggingV : _huggingH));
 
     uint32_t firstL = 0, firstT = 0, firstW = 0, firstH = 0;
     _cr_layout_ctx_get_vars(ctx, vis[0], &firstL, &firstT, &firstW, &firstH);
@@ -232,6 +251,7 @@
                 if (gravityAreas) {
                     _cr_layout_ctx_add_eq(ctx, vs, cs, 4, inR, -1, CR_REQUIRED);
                     _cr_layout_ctx_add_eq(ctx, vs, cs, 4, inR, 0, endPri);
+                    _cr_layout_ctx_add_eq(ctx, vs, cs, 4, inR, 0, tieEnd);
                 } else {
                     _cr_layout_ctx_add_eq(ctx, vs, cs, 4, inR, 0, CR_REQUIRED);
                 }
@@ -247,8 +267,8 @@
             _cr_layout_ctx_add_eq(ctx, vTop, cTop, 2, -inT, 1, CR_REQUIRED);
             _cr_layout_ctx_add_eq(ctx, vBot, cBot, 4, inB, -1, CR_REQUIRED);
 
-            /* The stack hugs its views, so a view with no height of its own (a plain view, a vertical slider)
-               fills it. Weaker than the default content hugging: views with a height keep it. */
+            /* The stack hugs its views, so a view with no height of its own (a plain view, a vertical slider), or one
+               which hugs its height less, fills it */
             _cr_layout_ctx_add_eq(ctx, vTop, cTop, 2, -inT, 0, crossPri);
             _cr_layout_ctx_add_eq(ctx, vBot, cBot, 4, inB, 0, crossPri);
 
@@ -275,6 +295,7 @@
                 if (gravityAreas) {
                     _cr_layout_ctx_add_eq(ctx, vs, cs, 4, inB, -1, CR_REQUIRED);
                     _cr_layout_ctx_add_eq(ctx, vs, cs, 4, inB, 0, endPri);
+                    _cr_layout_ctx_add_eq(ctx, vs, cs, 4, inB, 0, tieEnd);
                 } else {
                     _cr_layout_ctx_add_eq(ctx, vs, cs, 4, inB, 0, CR_REQUIRED);
                 }

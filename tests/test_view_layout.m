@@ -1813,7 +1813,7 @@ static NSView *sized(CGFloat w, CGFloat h) {
 }
 
 /* The grid in a window, from the top left of it; `w` and `h`: as large as the window's content, or its own size (0) */
-static NSWindow *show_grid(NSGridView *grid, CGFloat w, CGFloat h) {
+static NSWindow *show_grid(NSView *grid, CGFloat w, CGFloat h) {
     NSView *root = plain(0, 0);
     grid.translatesAutoresizingMaskIntoConstraints = NO;
     [root addSubview:grid];
@@ -1909,6 +1909,90 @@ static void test_grid_keeps_the_room_of_hidden_views(void) {
     ASSERT_DOUBLE_EQ(grid.frame.size.width, all.size.width, 1.0);
     ASSERT_FRAME(last, at.origin.x, at.origin.y, at.size.width, at.size.height);
     [window close];
+}
+
+/* A view with a size of its own which it hugs with one priority */
+@interface CROwnSizeView : NSView {
+@public
+    NSSize own;
+}
+@end
+@implementation CROwnSizeView
+- (NSSize)intrinsicContentSize { return own; }
+@end
+
+static NSView *hugging(CGFloat w, CGFloat h, float priority) {
+    CROwnSizeView *view = [[CROwnSizeView alloc] initWithFrame:NSZeroRect];
+    view->own = NSMakeSize(w, h);
+    [view setContentHuggingPriority:priority forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [view setContentHuggingPriority:priority forOrientation:NSLayoutConstraintOrientationVertical];
+    return view;
+}
+
+/* A grid stretches a view which hugs its size with less than 250, a stack view too */
+static void test_views_which_hug_less_are_stretched(void) {
+    const float priorities[] = { 100, 199, 200, 230, 248, 249, 250, 251 };
+    for (int i = 0; i < 8; i++) {
+        BOOL stretched = priorities[i] < 250;
+        NSView *view = hugging(40, 20, priorities[i]);
+        NSGridView *grid = [NSGridView gridViewWithViews:@[ @[ view ], @[ sized(150, 60) ] ]];
+        NSWindow *window = show_grid(grid, 0, 0);
+        ASSERT_IN_GRID(grid, view, 0, 0, stretched ? 150 : 40, 20);
+        [window close];
+
+        NSView *a = hugging(40, 20, priorities[i]), *b = hugging(60, 30, priorities[i]);
+        window = show(stack_of(@[ a, b ], NO, NSStackViewDistributionGravityAreas), 300, 200);
+        if (stretched) {
+            ASSERT_FRAME(a, 0, 0, 232, 200);
+            ASSERT_FRAME(b, 240, 0, 60, 200);
+        } else {
+            ASSERT_FRAME(a, 0, 90, 40, 20);
+            ASSERT_FRAME(b, 48, 85, 60, 30);
+        }
+        [window close];
+    }
+    /* the one which hugs less */
+    NSView *a = hugging(40, 20, 251), *b = hugging(60, 30, 240);
+    NSWindow *window = show(stack_of(@[ a, b ], NO, NSStackViewDistributionGravityAreas), 300, 200);
+    ASSERT_FRAME(a, 0, 90, 40, 20);
+    ASSERT_FRAME(b, 48, 0, 252, 200);
+    [window close];
+}
+
+/* Where the first and the second view of a stack are along it (start, size) when constraints make it 300 x 100 */
+static BOOL stack_places(NSStackView *stack, CGFloat start0, CGFloat size0, CGFloat start1, CGFloat size1) {
+    NSWindow *window = show_grid(stack, 300, 100);
+    NSRect one = stack.arrangedSubviews[0].frame, two = stack.arrangedSubviews[1].frame;
+    BOOL same = fabs(one.origin.x - start0) <= 1.0 && fabs(one.size.width - size0) <= 1.0 &&
+                fabs(two.origin.x - start1) <= 1.0 && fabs(two.size.width - size1) <= 1.0;
+    if (!same) {
+        fprintf(stderr, "    at %g, size %g, and at %g, size %g\n", one.origin.x, one.size.width, two.origin.x,
+                two.size.width);
+    }
+    [window close];
+    return same;
+}
+
+/* Stacks in a stack: along the same axis the room is at the end of the inner one, the first if there are two; across,
+   the inner one is as large as its views */
+static void test_stack_in_a_stack_takes_the_room(void) {
+    const NSStackViewDistribution gravity = NSStackViewDistributionGravityAreas, fill = NSStackViewDistributionFill;
+#define PAIR(vertical, distribution) stack_of(@[ hugging(40, 20, 250), hugging(60, 20, 250) ], vertical, distribution)
+    for (int i = 0; i < 2; i++) {
+        NSStackViewDistribution outer = i ? fill : gravity;
+        ASSERT_TRUE(stack_places(stack_of(@[ PAIR(NO, gravity), hugging(80, 20, 250) ], NO, outer), 0, 212, 220, 80));
+        ASSERT_TRUE(stack_places(stack_of(@[ hugging(80, 20, 250), PAIR(NO, gravity) ], NO, outer), 0, 80, 88, 212));
+        ASSERT_TRUE(stack_places(stack_of(@[ PAIR(NO, gravity), PAIR(NO, gravity) ], NO, outer), 0, 184, 192, 108));
+        NSStackView *column = stack_of(@[ hugging(40, 20, 250) ], YES, gravity);
+        ASSERT_TRUE(stack_places(stack_of(@[ column, hugging(80, 20, 250) ], NO, outer), 0, 212, 220, 80));
+    }
+    /* a filling one has no room at its end */
+    ASSERT_TRUE(stack_places(stack_of(@[ PAIR(NO, fill), hugging(80, 20, 250) ], NO, gravity), 0, 108, 116, 80));
+    ASSERT_TRUE(stack_places(stack_of(@[ hugging(80, 20, 250), PAIR(NO, fill) ], NO, fill), 0, 184, 192, 108));
+    /* a row in a column, a column of two views in a row */
+    ASSERT_TRUE(stack_places(stack_of(@[ PAIR(NO, gravity), hugging(80, 20, 250) ], YES, gravity), 96, 108, 110, 80));
+    ASSERT_TRUE(stack_places(stack_of(@[ PAIR(YES, gravity), hugging(80, 20, 250) ], NO, gravity), 0, 60, 68, 80));
+#undef PAIR
 }
 
 /* Where the last view of the first row starts in a grid 300 wide */
@@ -2061,6 +2145,8 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_grid_default_spacing);
     RUN_TEST(test_grid_places_views_at_the_top);
     RUN_TEST(test_grid_keeps_the_room_of_hidden_views);
+    RUN_TEST(test_views_which_hug_less_are_stretched);
+    RUN_TEST(test_stack_in_a_stack_takes_the_room);
     RUN_TEST(test_grid_shares_the_extra_width);
     RUN_TEST(test_grid_shares_the_extra_height);
 }
