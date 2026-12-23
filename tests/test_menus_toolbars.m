@@ -1000,6 +1000,165 @@ static NSToolbarItem *item_named(NSToolbar *toolbar, NSString *ident) {
     return nil;
 }
 
+/* --- The context menu of a native control --- */
+
+/* A toolbar with one item, whose view is the control */
+@interface MTControlToolbarDelegate : NSObject <NSToolbarDelegate>
+@property (nonatomic, strong) NSView *control;
+@end
+
+@implementation MTControlToolbarDelegate
+- (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
+    (void)toolbar;
+    return @[ @"control" ];
+}
+- (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar {
+    return [self toolbarDefaultItemIdentifiers:toolbar];
+}
+- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar
+     itemForItemIdentifier:(NSToolbarItemIdentifier)identifier
+ willBeInsertedIntoToolbar:(BOOL)flag {
+    (void)toolbar; (void)flag;
+    NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:identifier];
+    item.view = _control;
+    return item;
+}
+@end
+
+/* A view which counts the secondary clicks that come to it */
+@interface MTSecondaryClickView : NSView
+@property (nonatomic) int clicks;
+@end
+
+@implementation MTSecondaryClickView
+- (void)rightMouseDown:(NSEvent *)event {
+    (void)event;
+    _clicks++;
+}
+@end
+
+/* A secondary click on the native widget of the control, a third of its width from the left */
+static void secondary_click(NSView *control) {
+#ifdef _WIN32
+    HWND hwnd = _cr_win32_view([control _peer])->hwnd;
+    RECT r;
+    GetClientRect(hwnd, &r);
+    LPARAM at = MAKELPARAM(r.right / 3, r.bottom / 2);
+    SendMessageW(hwnd, WM_RBUTTONDOWN, MK_RBUTTON, at);
+    SendMessageW(_cr_win32_window_hwnd(control.window), WM_RBUTTONUP, 0, 0);
+#else
+    GtkWidget *w = [control _gtkWidget];
+    double x = _cr_gtk_width(w) / 3, y = _cr_gtk_height(w) / 2;
+    _cr_gtk_test_press(w, x, y, GDK_BUTTON_SECONDARY, 1, 0);
+    _cr_gtk_test_release(w, x, y, GDK_BUTTON_SECONDARY, 0);
+#endif
+}
+
+/* What the delegate of the control's menu hears while the control is clicked and the menu is closed again */
+static NSArray<NSString *> *menu_log_of_click(NSView *control) {
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Context"];
+    [menu addItemWithTitle:@"Item" action:@selector(terminate:) keyEquivalent:@""];
+    MTMenuDelegate *delegate = [[MTMenuDelegate alloc] init];
+    menu.delegate = delegate;
+    control.menu = menu;
+    later(150, ^{ close_context_menu(control); });
+    secondary_click(control);
+    pump(100); /* (the timer, if no menu ran it) */
+    control.menu = nil;
+    return [delegate.log copy];
+}
+
+/* As in AppKit: a control shows its menu for a secondary click as any view does, also in a toolbar; the click changes
+   nothing in the control. One without a menu hands the click on to the view it is in, but for a text field, which has
+   a menu of its own. */
+static void test_native_controls_show_their_context_menu(void) {
+    NSArray<NSString *> *expected = @[ @"update", @"open", @"close" ];
+    MTSecondaryClickView *content = [[MTSecondaryClickView alloc] initWithFrame:NSMakeRect(0, 0, 360, 200)];
+    NSSlider *slider = [NSSlider sliderWithValue:80 minValue:0 maxValue:100 target:nil action:NULL];
+    slider.frame = NSMakeRect(10, 10, 150, 24);
+    NSButton *button = [NSButton buttonWithTitle:@"Button" target:nil action:NULL];
+    button.frame = NSMakeRect(10, 60, 100, 30);
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 110, 150, 26)];
+    for (NSView *v in @[ slider, button, field ]) [content addSubview:v];
+    MTControlToolbarDelegate *delegate = [[MTControlToolbarDelegate alloc] init];
+    NSSlider *inToolbar = [NSSlider sliderWithValue:80 minValue:0 maxValue:100 target:nil action:NULL];
+    [inToolbar.widthAnchor constraintEqualToConstant:96].active = YES;
+    delegate.control = inToolbar;
+    NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"mt-control"];
+    toolbar.delegate = delegate;
+    NSWindow *window = show_window(content);
+    window.toolbar = toolbar;
+    pump(20);
+
+    NSArray<NSString *> *ofToolbar = menu_log_of_click(inToolbar);
+    NSArray<NSString *> *ofSlider = menu_log_of_click(slider);
+    NSArray<NSString *> *ofButton = menu_log_of_click(button);
+    NSArray<NSString *> *ofField = menu_log_of_click(field);
+    int clicksWithMenus = content.clicks;
+#if defined(_WIN32) || CR_GTK == 3 /* (GTK 4: the test's press is for the control alone, it does not go on) */
+    secondary_click(slider);
+    secondary_click(button);
+#endif
+    int clicksWithout = content.clicks;
+    double value = slider.doubleValue, toolbarValue = inToolbar.doubleValue;
+    [window close];
+    pump(5);
+    ASSERT_TRUE(same_strings(ofToolbar, expected));
+    ASSERT_TRUE(same_strings(ofSlider, expected));
+    ASSERT_TRUE(same_strings(ofButton, expected));
+    ASSERT_TRUE(same_strings(ofField, expected));
+    ASSERT_EQ(clicksWithMenus, 0);
+#if defined(_WIN32) || CR_GTK == 3
+    ASSERT_EQ(clicksWithout, 2);
+#else
+    (void)clicksWithout;
+#endif
+    ASSERT_DOUBLE_EQ(value, 80, 1e-9);
+    ASSERT_DOUBLE_EQ(toolbarValue, 80, 1e-9);
+}
+
+#if !defined(_WIN32) && CR_GTK == 4
+/* The menu of a native control has the keys while it is open, and the control's tooltip does not come up over it; the
+   tooltip is back afterwards, each time */
+static void test_menu_of_a_native_control_has_the_keys_and_no_tooltip_over_it(void) {
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 360, 200)];
+    NSSlider *slider = [NSSlider sliderWithValue:80 minValue:0 maxValue:100 target:nil action:NULL];
+    slider.frame = NSMakeRect(10, 10, 150, 24);
+    slider.toolTip = @"Tip";
+    [content addSubview:slider];
+    NSWindow *window = show_window(content);
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Context"];
+    [menu addItemWithTitle:@"Item" action:@selector(terminate:) keyEquivalent:@""];
+    slider.menu = menu;
+    GtkWidget *widget = [slider _gtkWidget];
+    __block int opened = 0, withKeys = 0, tipsWhileOpen = 0;
+    int tipsAfter = 0, textsAfter = 0;
+    for (int i = 0; i < 4; i++) {
+        later(150, ^{
+            GtkWidget *shown = _cr_gtk_test_find(widget, _CR_TEST_CONTEXT_MENU);
+            GtkWidget *focus = gtk_root_get_focus(gtk_widget_get_root(widget));
+            if (shown) opened++;
+            /* (inside the slider the menu has GTK's focus too, but the keys do not come to it) */
+            if (shown && gtk_widget_get_parent(shown) != widget && focus && gtk_widget_is_ancestor(focus, shown)) withKeys++;
+            if (gtk_widget_get_has_tooltip(widget)) tipsWhileOpen++;
+            close_context_menu(slider);
+        });
+        secondary_click(slider);
+        pump(20);
+        if (gtk_widget_get_has_tooltip(widget)) tipsAfter++;
+        const char *text = gtk_widget_get_tooltip_text(widget);
+        if (text && strcmp(text, "Tip") == 0) textsAfter++;
+    }
+    [window close];
+    pump(5);
+    ASSERT_EQ(opened, 4);
+    ASSERT_EQ(withKeys, 4);
+    ASSERT_EQ(tipsWhileOpen, 0);
+    ASSERT_EQ(tipsAfter, 4);
+    ASSERT_EQ(textsAfter, 4);
+}
+#endif
+
 /* As in AppKit: the items are made once; -removeItemAtIndex: and -insertItemWithItemIdentifier:atIndex: change what
    the toolbar shows */
 static void test_toolbar_items_are_inserted_and_removed(void) {
@@ -1309,6 +1468,10 @@ void run_menus_toolbars_tests(void) {
 #endif
 #if !defined(_WIN32) && CR_GTK == 4
     RUN_TEST(test_disabled_item_with_a_submenu_is_insensitive);
+#endif
+    RUN_TEST(test_native_controls_show_their_context_menu);
+#if !defined(_WIN32) && CR_GTK == 4
+    RUN_TEST(test_menu_of_a_native_control_has_the_keys_and_no_tooltip_over_it);
 #endif
     RUN_TEST(test_toolbar_items_are_inserted_and_removed);
     RUN_TEST(test_a_window_is_no_narrower_than_its_toolbar);

@@ -59,6 +59,9 @@ extern void _CRViewMouseDraggedButton(NSView *view, unsigned button, NSEventModi
                                       double dx, double dy);
 /* A secondary click on a widget which belongs to the view but has no view of its own */
 extern void _CRViewForwardedSecondaryDown(NSView *view, int nPress, NSEventModifierFlags flags, NSPoint point);
+/* Whether the view itself has an answer to a secondary click: a menu, or a method of its own for it. A native text widget
+   shows its own menu (cut, copy, paste) when the view has none. */
+extern BOOL _CRViewAnswersSecondaryClick(NSView *view);
 /* The primary button is up and the toolkit reports no release for it: a tracking loop still gets its mouse up */
 extern void _CRViewPrimaryDragEnded(NSView *view, NSPoint point);
 

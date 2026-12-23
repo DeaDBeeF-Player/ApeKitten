@@ -14,7 +14,8 @@
  *   1. asks the window (-sendEvent:) about a press, as the GTK 4 window controller does;
  *   2. looks at the widget under the pointer: a native control with a window of its own (button, entry, scale,
  *      scrollbar, notebook tab) keeps the event, it is not taken from GTK (claiming a sequence suppresses the
- *      widget's own handling, not claiming leaves it alone);
+ *      widget's own handling, not claiming leaves it alone); only a secondary click goes to the view of the control,
+ *      which may have a context menu;
  *   3. finds the NSView under the pointer (the deepest widget, the view widget around it, -[NSView hitTest:]) and gives
  *      the event to it through the same _CRView* functions the GTK 4 callbacks use (_CREvents.h);
  *   4. claims the GTK sequence only if a responder took the event (a mouseDown: which does not hand it on to super),
@@ -248,6 +249,11 @@ void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget) {
     (void)view; (void)widget;
 }
 
+/* The router gives the view of a native control its secondary clicks (_cr_router_secondary_view) */
+void _cr_control_install_menu_click(GtkWidget *widget, void *view) {
+    (void)widget; (void)view;
+}
+
 /* The router of the toplevel asks the split views itself (_cr_router_pointer_hit) */
 void _crb_split_view_grab_dividers(CRViewPeer peer, void *splitView) {
     (void)peer; (void)splitView;
@@ -294,6 +300,16 @@ static BOOL _cr_router_point_in_toplevel(_CRInputRouter *r, GtkEventController *
     return YES;
 }
 
+/* The view which gets a secondary click on a native control: the one of the control, which shows its menu or hands the click
+   on to its superview, as in AppKit. nil for a scroll bar, and for a text widget whose view has no answer of its own:
+   the widget shows its menu (cut, copy, paste). */
+static NSView *_cr_router_secondary_view(GtkWidget *e) {
+    if (!e || GTK_IS_SCROLLBAR(e)) return nil;
+    NSView *view = _cr_router_view_chain(e, NO).firstObject;
+    if ((GTK_IS_ENTRY(e) || GTK_IS_TEXT_VIEW(e)) && !_CRViewAnswersSecondaryClick(view)) return nil;
+    return view;
+}
+
 static void _cr_router_pressed_cb(GtkGestureMultiPress *gesture, gint n_press, gdouble x, gdouble y, gpointer data) {
     _CRInputRouter *r = _cr_router_of(data);
     if (!r) return;
@@ -313,7 +329,12 @@ static void _cr_router_pressed_cb(GtkGestureMultiPress *gesture, gint n_press, g
     /* a divider (a split view) takes the press from whatever lies on its grab margin: a native widget with a window of
        its own too (the scroll bar of the pane, which is at the edge of it), so no view has to be in front of it */
     BOOL onDivider = hit && [hit isKindOfClass:[NSSplitView class]];
-    if (!hit || (!onDivider && !_cr_router_view_in_front(_cr_router_event_widget(), d))) return;
+    GtkWidget *e = _cr_router_event_widget();
+    if (!onDivider && !_cr_router_view_in_front(e, d)) {
+        /* a native control: a secondary click is for its view all the same */
+        hit = btn == GDK_BUTTON_SECONDARY ? _cr_router_secondary_view(e) : nil;
+    }
+    if (!hit) return;
 
     /* a primary click on a view (not on a native widget, which takes the focus by itself) makes it the first responder
        and puts the keyboard focus there; a secondary click which opens a context menu leaves the focus where it is, as

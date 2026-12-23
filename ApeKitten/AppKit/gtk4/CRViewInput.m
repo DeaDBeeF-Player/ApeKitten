@@ -101,6 +101,22 @@ void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget) {
     gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(click));
 }
 
+/* A native control: in the capture phase, before the widget's own gestures (a GtkScale moves on a secondary click, a
+   text shows its menu). A click the view has no answer to is left to the widget, and then to the views around it. */
+static void _cr_control_secondary_pressed_cb(GtkGestureClick *gesture, int n_press, double x, double y,
+                                             gpointer user_data) {
+    if (!_CRViewAnswersSecondaryClick((__bridge NSView *)user_data)) {
+        gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_DENIED);
+        return;
+    }
+    _cr_forwarded_secondary_pressed_cb(gesture, n_press, x, y, user_data);
+}
+
+void _cr_control_install_menu_click(GtkWidget *widget, void *view) {
+    GtkGesture *click = _cr_gtk_add_click(widget, GDK_BUTTON_SECONDARY, GTK_PHASE_CAPTURE);
+    g_signal_connect(click, "pressed", G_CALLBACK(_cr_control_secondary_pressed_cb), view);
+}
+
 static void _cr_view_released_cb(GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data) {
     static _CREventRing g_releasedEvents;
     if (_cr_event_already_handled(GTK_EVENT_CONTROLLER(gesture), &g_releasedEvents)) return;

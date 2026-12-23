@@ -209,6 +209,17 @@ void _CRViewForwardedSecondaryDown(NSView *view, int nPress, NSEventModifierFlag
     _CRSetCurrentEvent(prevEvent);
 }
 
+static BOOL _cr_view_overrides(NSView *view, SEL selector) {
+    return class_getMethodImplementation(object_getClass(view), selector) !=
+           class_getMethodImplementation([NSView class], selector);
+}
+
+BOOL _CRViewAnswersSecondaryClick(NSView *view) {
+    if (!view || [view isKindOfClass:[NSPopUpButton class]]) return NO; /* (its menu is the list it opens) */
+    return view.menu != nil || _cr_view_overrides(view, @selector(menuForEvent:)) ||
+           _cr_view_overrides(view, @selector(rightMouseDown:));
+}
+
 void _CRViewMouseUp(NSView *view, unsigned btn, int nPress, NSEventModifierFlags flags, NSPoint point) {
     NSEvent *ev = [[NSEvent alloc] init];
     _CRPressedButtonsMask &= ~_cr_button_bit(btn);

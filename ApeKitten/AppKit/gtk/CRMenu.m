@@ -585,14 +585,23 @@ void _crb_menu_popup(NSMenu *menu, NSView *view, const NSPoint *where) {
     gtk_popover_set_has_arrow(GTK_POPOVER(popover), FALSE);
     gtk_widget_set_halign(popover, GTK_ALIGN_START);
     gtk_widget_insert_action_group(popover, CR_CONTEXT_ACTIONS, G_ACTION_GROUP(group));
+    /* a menu inside a native control (a slider) does not get the keys: it goes next to the control */
+    GtkWidget *own = parent;
+    if (_cr_widget_is_native_control(own) && gtk_widget_get_parent(own)) parent = gtk_widget_get_parent(own);
     gtk_widget_set_parent(popover, parent);
 
     if (where) {
-        /* the popover is a child of the view's widget: give it the point in that widget's space */
+        /* the point in the space of the widget the popover is a child of */
         NSPoint at = [view _gtkPointFromViewPoint:*where];
-        GdkRectangle rect = { (int)at.x, (int)at.y, 1, 1 };
+        double ax = at.x, ay = at.y;
+        if (parent != own) _cr_gtk_translate_point(own, parent, at.x, at.y, &ax, &ay);
+        GdkRectangle rect = { (int)ax, (int)ay, 1, 1 };
         gtk_popover_set_pointing_to(GTK_POPOVER(popover), &rect);
     }
+
+    /* the tooltip of the view would come up over the menu: the pointer rests on the view, as far as GTK knows */
+    GtkWidget *tipped = gtk_widget_get_has_tooltip(own) ? g_object_ref(own) : NULL;
+    if (tipped) gtk_widget_set_has_tooltip(tipped, FALSE);
 
     /* Run modally until the menu closes, matching AppKit (callers may show a temporary highlight
        around popUpContextMenu: and tear it down once this call returns). */
@@ -604,6 +613,11 @@ void _crb_menu_popup(NSMenu *menu, NSView *view, const NSPoint *where) {
 
     gtk_popover_popup(GTK_POPOVER(popover));
     if (!st.closed) _CRNestedLoopRun(st.loop);
+    if (tipped) {
+        /* (the menu's action may have taken the text away; the text is GTK's own, not a copy) */
+        gtk_widget_set_has_tooltip(tipped, gtk_widget_get_tooltip_text(tipped) != NULL);
+        g_object_unref(tipped);
+    }
 
     if (g_signal_handler_is_connected(popover, pageId)) {
         g_signal_handler_disconnect(popover, pageId);

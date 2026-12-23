@@ -89,6 +89,14 @@ extern cairo_surface_t *_cr_dnd_icon_copy(cairo_surface_t *icon, double hotX, do
    to the view's -rightMouseDown: */
 extern void _CRViewForwardSecondaryClicks(NSView *view, GtkWidget *widget);
 
+/* Is the widget of a view a native control (a slider, a button, a text field)? A view widget, an image view and a
+   container of views see the clicks themselves (gtk/CRView.m). */
+extern gboolean _cr_widget_is_native_control(GtkWidget *widget);
+
+/* The widget of a native control gives the view the secondary clicks it has an answer to, its context menu
+   (gtk4/CRViewInput.m, gtk3/CRInput.m) */
+extern void _cr_control_install_menu_click(GtkWidget *widget, void *view);
+
 /* Debugging aid, see docs/DEBUGGING.md (gtk/CRDebug.m) */
 extern void CRDebugDumpWidgetTrees(void);
 

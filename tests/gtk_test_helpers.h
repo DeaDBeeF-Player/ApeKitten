@@ -38,7 +38,7 @@ typedef enum {
     _CR_TEST_LIST_BOX,      /* the list of a table */
     _CR_TEST_ENTRY,         /* a text entry */
     _CR_TEST_POPOVER,       /* the popover of an NSPopover (GTK 4: also a menu popover) */
-    _CR_TEST_CONTEXT_MENU,  /* a context menu: GTK 4 the popover menu in the view, GTK 3 the GtkMenu attached to the view */
+    _CR_TEST_CONTEXT_MENU,  /* a context menu: GTK 4 the popover menu of the view, GTK 3 the GtkMenu attached to the view */
     _CR_TEST_MENU_BAR       /* the menu bar of a window */
 } _CRGtkTestKind;
 
@@ -127,6 +127,16 @@ static inline GtkWidget *_cr_gtk_test_find(GtkWidget *w, _CRGtkTestKind kind) {
         /* a GtkMenu is a toplevel of its own, attached to the widget it was opened on */
         GList *menus = w ? gtk_menu_get_for_attach_widget(w) : NULL;
         return menus ? GTK_WIDGET(menus->data) : NULL;
+    }
+#else
+    if (kind == _CR_TEST_CONTEXT_MENU) {
+        /* in the view, or next to it: the menu of a native control is a child of the widget the control is in */
+        GtkWidget *found = _cr_gtk_test_find_type(w, GTK_TYPE_POPOVER_MENU);
+        for (GtkWidget *c = w && !found ? gtk_widget_get_next_sibling(w) : NULL; c && !found;
+             c = gtk_widget_get_next_sibling(c)) {
+            if (GTK_IS_POPOVER_MENU(c)) found = c;
+        }
+        return found;
     }
 #endif
     return _cr_gtk_test_find_type(w, _cr_gtk_test_kind_type(kind));
