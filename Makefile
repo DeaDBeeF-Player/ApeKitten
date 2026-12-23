@@ -177,6 +177,7 @@ CORE_OBJS := \
 	$(BUILD_DIR)/NSColorPanel.o \
 	$(BUILD_DIR)/_CRColorModel.o \
 	$(BUILD_DIR)/_CRColorPicker.o \
+	$(BUILD_DIR)/_CREyedropper.o \
 	$(BUILD_DIR)/NSWorkspace.o \
 	$(BUILD_DIR)/CRPasteboard.o \
 	$(BUILD_DIR)/CRPanels.o \
@@ -727,6 +728,9 @@ $(BUILD_DIR)/_CRColorModel.o: ApeKitten/AppKit/_CRColorModel.m ApeKitten/AppKit/
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/_CRColorPicker.o: ApeKitten/AppKit/_CRColorPicker.m ApeKitten/AppKit/_CRColorPicker.h ApeKitten/AppKit/_CRColorModel.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/_CREyedropper.o: ApeKitten/AppKit/_CREyedropper.m ApeKitten/AppKit/_CREyedropper.h ApeKitten/AppKit/_CRColorModel.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/NSWorkspace.o: ApeKitten/AppKit/NSWorkspace.m | $(BUILD_DIR)

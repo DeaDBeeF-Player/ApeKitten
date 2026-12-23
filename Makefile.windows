@@ -68,7 +68,7 @@ CORE_OBJS := $(addprefix $(BUILD_DIR)/,$(RUNTIME_OBJS) $(FOUNDATION_OBJS))
 # The Win32 backend of AppKit
 BACKEND_OBJS := CRCoreGraphics.o CRImage.o CRText.o CRTheme.o CRGraphics.o CRTextGDIPlus.o CRThemeSystem.o \
 	CRApp.o CRWindow.o CRInput.o CREvents.o CRView.o CRNative.o CRControl.o CRTextField.o CRAlert.o CRMenu.o \
-	CRContainer.o CRPopover.o CRTabView.o CRTextView.o CRPanels.o CRAbout.o CRShellDialogs.o CRShellTrash.o CRShellTrashSystem.o CRWorkspace.o \
+	CRContainer.o CRPopover.o CRTabView.o CRTextView.o CRPanels.o CREyedropper.o CRAbout.o CRShellDialogs.o CRShellTrash.o CRShellTrashSystem.o CRWorkspace.o \
 	CRPasteboard.o CRClipboardSystem.o CRDrag.o CRDragOLE.o CRActCtx.o CRShellOpenSystem.o CRCxxRuntime.o
 # The shared AppKit code and what it takes along
 SHARED_OBJS := $(patsubst %.m,%.o,$(notdir $(wildcard ApeKitten/AppKit/*.m))) QuartzCore.o Metal.o MediaPlayer.o \

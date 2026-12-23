@@ -385,3 +385,17 @@ void _crb_panel_show_color_dialog(double red, double green, double blue, double 
     gtk_window_present(GTK_WINDOW(dlg));
 #endif
 }
+
+/* There is no eyedropper here yet */
+BOOL _crb_eyedropper_available(void (^later)(void)) {
+    (void)later;
+    return NO;
+}
+
+void _crb_eyedropper_start(CRWindowPeer owner, void (^done)(BOOL picked, _CRColorRGB rgb)) {
+    (void)owner;
+    done(NO, (_CRColorRGB){ 0, 0, 0 });
+}
+
+void _crb_eyedropper_cancel(void) {
+}

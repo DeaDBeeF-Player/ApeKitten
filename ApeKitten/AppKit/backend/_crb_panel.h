@@ -12,6 +12,8 @@
 
 #import <Foundation/Foundation.h>
 #import <AppKit/NSPanels.h>
+#import "CRWindowPeer.h"
+#import "../_CRColorModel.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -63,6 +65,15 @@ extern NSInteger _crb_panel_run_file_dialog(NSWindow *_Nullable parent, _CRFileD
    accepted, during the call or later from the event loop, and not at all otherwise. */
 extern void _crb_panel_show_color_dialog(double red, double green, double blue, double alpha, BOOL showsAlpha,
                                          void (^chosen)(double red, double green, double blue, double alpha));
+
+/* The eyedropper: the user picks the colour of a place on the screen. YES if the system lets a program do that. When
+   the answer is not known yet it is NO, and later is called from the event loop when it turns out to be YES. */
+extern BOOL _crb_eyedropper_available(void (^_Nullable later)(void));
+/* Starts it, for the window which gets the keys back afterwards. done is called once: with the colour, or with NO when
+   the user cancelled it (Escape, another program) or it was not possible. */
+extern void _crb_eyedropper_start(CRWindowPeer owner, void (^done)(BOOL picked, _CRColorRGB rgb));
+/* Ends it, if it is going on (done is called with NO) */
+extern void _crb_eyedropper_cancel(void);
 
 NS_ASSUME_NONNULL_END
 

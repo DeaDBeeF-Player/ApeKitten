@@ -199,8 +199,12 @@ static void _cr_popover_pressed(HWND hwnd) {
     WCHAR name[32] = { 0 };
     GetClassNameW(hwnd, name, 31);
     if (wcscmp(name, L"#32768") == 0 || wcscmp(name, L"ComboLBox") == 0) return;
+    /* the colour panel, or its eyedropper */
     for (NSWindow *window in _CRAllWindows()) {
-        if ([window _crLeavesPopoversOpen] && _cr_win32_window_hwnd(window) == GetAncestor(hwnd, GA_ROOT)) return;
+        if (![window _crLeavesPopoversOpen]) continue;
+        for (HWND h = GetAncestor(hwnd, GA_ROOT); h; h = GetWindow(h, GW_OWNER)) {
+            if (h == _cr_win32_window_hwnd(window)) return;
+        }
     }
     /* the latest first: a popover in a popover goes before the one around it */
     NSArray<_CRWin32Popover *> *up = [g_up copy];

@@ -456,6 +456,17 @@ static NSRect _cr_swatch(NSRect r, int row, int column) {
 
 @implementation _CRColorEyedropper
 
+/* As a button: when it is released over it */
+- (void)mouseUp:(NSEvent *)event {
+    [super mouseUp:event];
+    if (NSPointInRect([self convertPoint:event.locationInWindow fromView:nil], self.bounds)) [self activated];
+}
+
+- (BOOL)activated {
+    [picker.owner _pickerStartsEyedropper:picker];
+    return YES;
+}
+
 - (void)drawRect:(NSRect)dirtyRect {
     (void)dirtyRect;
     CGContextRef c = _cr_context();
@@ -751,6 +762,8 @@ static void _cr_show(NSTextField *field, NSString *text) {
     _hsb = _CRColorHSBFromRGB(rgb, _hsb);
     [self userChangedWhileDragging:NO];
 }
+
+- (void)takeColorFromScreen:(_CRColorRGB)rgb { [self userSetRGB:rgb]; }
 
 - (void)userSetAlpha:(double)alpha dragging:(BOOL)dragging {
     if (alpha == _alpha) return;

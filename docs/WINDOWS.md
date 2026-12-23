@@ -213,6 +213,9 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
 - The color panel is the library's own window (`NSColorPanel.m`, `_CRColorPicker.m`). It is owned by the window of the
   color well it was opened from, so it stays above that one, and it takes the keys, but it is not modal. A transient
   popover stays open while the panel is used.
+- The eyedropper of the color panel is a topmost window over all screens with a copy of what was on them, over which the
+  lens moves (`win32/CREyedropper.m`, `_CREyedropper.m`). Its places are pixels, and the lens has the scale of the monitor
+  it is on. A right click, Escape and the loss of the activation cancel it.
 - The general pasteboard is the system's clipboard. A format of the library's own holds all items and types, between
   programs which use it; other programs get the text (`CF_UNICODETEXT`) and the files of file URLs (`CF_HDROP`), and
   theirs are read the same way. Pictures and rich text are not exchanged. Named pasteboards stay in the program.

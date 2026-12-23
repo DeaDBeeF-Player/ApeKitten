@@ -25,6 +25,7 @@
     NSColor *_color;
     __weak NSColorWell *_well;
     BOOL _tellingWell;
+    BOOL _eyedropping;
 }
 
 static NSColorPanel *g_panel;
@@ -92,6 +93,8 @@ static NSColorPanel *g_panel;
     return;
 #endif
     _CRColorPickerView *picker = [self _crPicker];
+    __weak _CRColorPickerView *weakPicker = picker;
+    picker.showsEyedropper = _crb_eyedropper_available(^{ weakPicker.showsEyedropper = YES; });
     if (!self.visible) {
         [picker keepOldColor];
         NSWindow *owner = _well.window ?: _CRActiveWindow();
@@ -118,12 +121,17 @@ static NSColorPanel *g_panel;
 }
 
 - (void)orderOut:(id)sender {
-    _well = nil;
+    [self hidden];
     [super orderOut:sender];
 }
 
-- (void)close {
+- (void)hidden {
+    if (_eyedropping) _crb_eyedropper_cancel();
     _well = nil;
+}
+
+- (void)close {
+    [self hidden];
     [super close];
 }
 
@@ -156,6 +164,17 @@ static NSColorPanel *g_panel;
 - (void)_pickerEscapePressed:(_CRColorPickerView *)picker {
     (void)picker;
     [self cancelOperation:nil];
+}
+
+/* The colour goes to the well which was the panel's when the eyedropper was started, if it still is */
+- (void)_pickerStartsEyedropper:(_CRColorPickerView *)picker {
+    if (_eyedropping || ![self _windowPeer]) return;
+    NSColorWell *well = _well;
+    _eyedropping = YES;
+    _crb_eyedropper_start([self _windowPeer], ^(BOOL picked, _CRColorRGB rgb) {
+        self->_eyedropping = NO; /* (there is one panel, for as long as the program runs) */
+        if (picked && self.visible && self->_well == well) [picker takeColorFromScreen:rgb];
+    });
 }
 
 /* --- The color well --- */

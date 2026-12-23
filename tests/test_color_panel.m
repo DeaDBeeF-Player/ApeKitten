@@ -14,6 +14,7 @@
 #import "../ApeKitten/AppKit/_CRColorModel.h"
 #import "../ApeKitten/AppKit/_CRColorPicker.h"
 #import "../ApeKitten/AppKit/_CRColorPanel.h"
+#import "../ApeKitten/AppKit/_CREyedropper.h"
 #import "../ApeKitten/AppKit/_CREvents.h"
 #import "../ApeKitten/AppKit/_CRWindow.h"
 #import "../ApeKitten/AppKit/_CRContainers.h"
@@ -157,6 +158,8 @@ static NSColor *rgba(int r, int g, int b, double a) {
 }
 
 /* The panel, open, with a colour and a target of its own */
+static void write_png(CRRender r, NSString *path);
+
 static _CRColorPickerView *open_panel(NSColor *color, BOOL showsAlpha) {
     render_prepare_colours();
     NSColorPanel *panel = [NSColorPanel sharedColorPanel];
@@ -580,6 +583,138 @@ static void test_the_square_shows_the_hue_and_the_marker(void) {
     close_panel();
 }
 
+/* --- The eyedropper --- */
+
+/* The colour of a place of the tests' screen */
+static uint32_t shot_pixel(int x, int y) {
+    return (uint32_t)(((x * 5) & 255) << 16 | ((y * 7) & 255) << 8 | ((x / 16 + y / 16) & 1 ? 0xC0 : 0x40));
+}
+
+static void fill_shot(uint32_t *pixels, int width, int height) {
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) pixels[(size_t)y * (size_t)width + (size_t)x] = shot_pixel(x, y);
+    }
+}
+
+static _CREyedropperPicture *new_picture(int width, int height) {
+    uint32_t *pixels = malloc((size_t)width * (size_t)height * 4);
+    fill_shot(pixels, width, height);
+    return [[_CREyedropperPicture alloc] initWithPixels:pixels width:width height:height];
+}
+
+static unsigned picture_pixel(_CREyedropperPicture *p, int x, int y) {
+    return p.pixels[y * p.width + x] & 0xffffff;
+}
+
+static int same_as_shot(_CREyedropperPicture *p) {
+    int other = 0;
+    for (int y = 0; y < p.height; y++) {
+        for (int x = 0; x < p.width; x++) other += picture_pixel(p, x, y) != shot_pixel(x, y);
+    }
+    return other;
+}
+
+static void test_the_lens_magnifies_the_place_of_the_pointer(void) {
+    for (int scale = 1; scale <= 2; scale++) {
+        _CREyedropperPicture *p = new_picture(700, 600);
+        NSRect screen = NSMakeRect(0, 0, 700, 600);
+        ASSERT_EQ(same_as_shot(p), 0);
+        NSRect first = [p moveLensToX:300 y:280 scale:scale screen:screen];
+        ASSERT_TRUE(NSPointInRect(NSMakePoint(300, 280), first) && first.size.width >= 121 * scale);
+        int cell = 11 * scale;
+        for (int dy = -4; dy <= 4; dy += 2) {
+            for (int dx = -2; dx <= 2; dx++) {
+                /* (the right and lower part of a cell: the lines between them are at its left and top) */
+                int x = 300 + dx * cell + cell / 4, y = 280 + dy * cell + cell / 4;
+                ASSERT_TRUE(render_colour_distance(picture_pixel(p, x, y), shot_pixel(300 + dx, 280 + dy)) < 4);
+            }
+        }
+        /* moved: nothing of it is left behind */
+        NSRect second = [p moveLensToX:330 y:290 scale:scale screen:screen];
+        ASSERT_TRUE(NSContainsRect(second, first));
+        [p moveLensToX:-5000 y:-5000 scale:scale screen:screen];
+        ASSERT_EQ(same_as_shot(p), 0);
+        /* over an edge: the value is on the other side of the lens, dark with white text */
+        [p moveLensToX:350 y:595 scale:scale screen:screen];
+        ASSERT_EQ(picture_pixel(p, 350, 595 - (int)(82 * scale) - 8 * scale), 0x1b1b1b);
+        [p moveLensToX:350 y:300 scale:scale screen:screen];
+        ASSERT_EQ(picture_pixel(p, 350, 300 + (int)(82 * scale) + 8 * scale), 0x1b1b1b);
+        _CRColorRGB rgb = [p colorAtX:350 y:300];
+        ASSERT_EQ((unsigned)(rgb.r << 16 | rgb.g << 8 | rgb.b), shot_pixel(350, 300));
+    }
+}
+
+#ifdef _WIN32
+extern void (*_cr_win32_eyedropper_test_shot)(uint32_t *pixels, int width, int height);
+extern HWND _cr_win32_eyedropper_window(void);
+
+static void test_eyedropper_takes_a_pixel_of_the_screen(void) {
+    _cr_win32_eyedropper_test_shot = fill_shot;
+    _CRColorPickerView *picker = open_panel(rgba(53, 132, 228, 0.5), YES);
+    NSColorPanel *panel = [NSColorPanel sharedColorPanel];
+    ASSERT_TRUE(!picker.eyedropper.hidden);
+    click(picker, picker.eyedropper, 0.5, 0.5);
+    HWND hwnd = _cr_win32_eyedropper_window();
+    ASSERT_TRUE(hwnd != NULL && IsWindowVisible(hwnd));
+    RECT r;
+    GetWindowRect(hwnd, &r);
+    ASSERT_EQ(r.right - r.left, GetSystemMetrics(SM_CXVIRTUALSCREEN));
+    pump(50);
+    PostMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(200, 150));
+    pump(50);
+    const char *folder = getenv("CR_TEST_SHOTS");
+    if (folder) {
+        CRRender lens = { 400, 300, calloc(400 * 300, 4) };
+        HDC dc = GetDC(hwnd);
+        for (int y = 0; y < 300; y++) {
+            for (int x = 0; x < 400; x++) {
+                COLORREF c = GetPixel(dc, x, y);
+                lens.pixels[y * 400 + x] = (unsigned)(GetRValue(c) << 16 | GetGValue(c) << 8 | GetBValue(c));
+            }
+        }
+        ReleaseDC(hwnd, dc);
+        write_png(lens, [NSString stringWithFormat:@"%s/colorpanel-win-eyedropper.png", folder]);
+        render_free(lens);
+    }
+    PostMessageW(hwnd, WM_LBUTTONUP, 0, MAKELPARAM(200, 150)); /* the end of an earlier press: nothing */
+    pump(20);
+    ASSERT_TRUE(_cr_win32_eyedropper_window() == hwnd);
+    PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(210, 150));
+    PostMessageW(hwnd, WM_LBUTTONUP, 0, MAKELPARAM(210, 151));
+    pump(50);
+    ASSERT_TRUE(_cr_win32_eyedropper_window() == NULL && !IsWindow(hwnd));
+    unsigned expected = shot_pixel(210, 151);
+    ASSERT_COLOR(panel.color, (int)(expected >> 16), (int)((expected >> 8) & 255), (int)(expected & 255), 0.5);
+    ASSERT_EQ(g_target->count, 1);
+    ASSERT_TRUE(panel.visible);
+
+    /* Escape cancels only the eyedropper */
+    click(picker, picker.eyedropper, 0.5, 0.5);
+    hwnd = _cr_win32_eyedropper_window();
+    ASSERT_TRUE(hwnd != NULL);
+    PostMessageW(hwnd, WM_KEYDOWN, VK_ESCAPE, 1);
+    pump(50);
+    ASSERT_TRUE(!IsWindow(hwnd));
+    ASSERT_TRUE(panel.visible);
+    ASSERT_EQ(g_target->count, 1);
+
+    /* it goes with the panel, and with the activation */
+    click(picker, picker.eyedropper, 0.5, 0.5);
+    hwnd = _cr_win32_eyedropper_window();
+    [panel close];
+    ASSERT_TRUE(hwnd != NULL && !IsWindow(hwnd));
+    [panel orderFront:nil];
+    pump(50);
+    click(picker, picker.eyedropper, 0.5, 0.5);
+    hwnd = _cr_win32_eyedropper_window();
+    SendMessageW(hwnd, WM_ACTIVATE, WA_INACTIVE, 0);
+    ASSERT_TRUE(hwnd != NULL && !IsWindow(hwnd));
+    ASSERT_EQ(g_target->count, 1);
+    close_panel();
+    _cr_win32_eyedropper_test_shot = NULL;
+}
+#endif
+
 /* --- Pictures --- */
 
 static unsigned char *chunk(unsigned char *out, const char *type, const unsigned char *data, size_t length) {
@@ -688,6 +823,7 @@ void run_color_panel_tests(void) {
     RUN_TEST(test_hex_parser);
     RUN_TEST(test_number_parser);
     RUN_TEST(test_basic_colors);
+    RUN_TEST(test_the_lens_magnifies_the_place_of_the_pointer);
     if (!HAS_WINDOW) return; /* (GTK shows its own dialog) */
     RUN_TEST(test_a_drag_sends_every_step_and_once_more_at_the_end);
     RUN_TEST(test_a_drag_sends_only_its_end_when_not_continuous);
@@ -702,5 +838,8 @@ void run_color_panel_tests(void) {
     RUN_TEST(test_wells_share_the_panel);
     RUN_TEST(test_the_panel_outlives_the_window_of_the_well);
     RUN_TEST(test_the_square_shows_the_hue_and_the_marker);
+#ifdef _WIN32
+    RUN_TEST(test_eyedropper_takes_a_pixel_of_the_screen);
+#endif
     RUN_TEST(test_pictures);
 }

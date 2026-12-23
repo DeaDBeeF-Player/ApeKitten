@@ -20,6 +20,8 @@
 - (void)_picker:(_CRColorPickerView *)picker changedWhileDragging:(BOOL)dragging;
 /* Escape in one of the fields */
 - (void)_pickerEscapePressed:(_CRColorPickerView *)picker;
+/* The button of the eyedropper: the colour comes with -takeColorFromScreen: */
+- (void)_pickerStartsEyedropper:(_CRColorPickerView *)picker;
 @end
 
 @interface _CRColorPickerView : NSView <NSTextFieldDelegate>
@@ -31,6 +33,8 @@
 /* The button of the eyedropper */
 @property (nonatomic, assign) BOOL showsEyedropper;
 + (NSSize)sizeWithAlpha:(BOOL)showsAlpha;
+/* The user picked it with the eyedropper: the owner is told, the opacity stays */
+- (void)takeColorFromScreen:(_CRColorRGB)rgb;
 /* The colour as it is now becomes the old one, which a click brings back */
 - (void)keepOldColor;
 /* Puts the focus where it is when the panel opens, and what was typed and not entered is gone */
