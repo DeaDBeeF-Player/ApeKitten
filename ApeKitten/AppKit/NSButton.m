@@ -298,6 +298,7 @@
     } else {
         _crb_button_set_label(_peer, (_bezelStyle == NSBezelStyleHelpButton && shown.length == 0) ? @"?" : shown);
     }
+    [self _widgetSizeChanged];
 }
 
 /* The picture of a check box or radio button: the alternate one when it is on, if there is one. Room is left where there
@@ -327,6 +328,7 @@
     } else {
         [self _updateImageContent];
     }
+    [self _widgetSizeChanged];
     /* the picture widget holds a copy of the pixels: a theme change builds it again */
     if ((_image || _alternateImage) && _peer && !_themeObserved) {
         _themeObserved = YES;

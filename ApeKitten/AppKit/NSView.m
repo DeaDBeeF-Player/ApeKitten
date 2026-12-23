@@ -290,6 +290,25 @@ static void _cr_tell_will_move_to_window(NSView *view, NSWindow *newWindow) {
 - (void)_applyToolTipToPeer {
     if (_peer && _toolTip.length > 0) _crb_view_set_tooltip(_peer, _toolTip);
 }
+
+/* The size which the widget asks for, for the time it does not show */
+- (void)_noteWidgetSize {
+    _crb_view_measure(_peer, NO, -1, &_hiddenMinW, &_hiddenNatW);
+    BOOL wraps = _hiddenWidth > 0 && _crb_view_height_depends_on_width(_peer);
+    _crb_view_measure(_peer, YES, wraps ? MAX(_hiddenWidth, _hiddenMinW) : -1, &_hiddenMinH, &_hiddenNatH);
+    int height = 0;
+    _hiddenBaseline = -1;
+    _crb_view_measure_baseline(_peer, &height, &_hiddenBaseline);
+}
+
+- (void)_widgetSizeChanged {
+    if (!_hidden || !_peer || _crb_view_hosts_subviews(_peer)) return;
+    _crb_view_set_visible(_peer, YES);
+    [self _noteWidgetSize];
+    _crb_view_set_visible(_peer, NO);
+    [self _invalidateAutoLayout];
+}
+
 - (void)setHidden:(BOOL)hidden {
     if (_hidden == hidden) return;
     /* (the content of a popover has no superview: hiding it is not told of) */
@@ -298,8 +317,8 @@ static void _cr_tell_will_move_to_window(NSView *view, NSWindow *newWindow) {
     if (hidden && _peer && !_crb_view_hosts_subviews(_peer)) {
         /* (GTK 3 shows a new widget only once it is in another one) */
         if (!_crb_view_parent(_peer)) _crb_view_set_visible(_peer, YES);
-        _crb_view_measure(_peer, NO, -1, &_hiddenMinW, &_hiddenNatW);
-        _crb_view_measure(_peer, YES, -1, &_hiddenMinH, &_hiddenNatH);
+        _hiddenWidth = _hasSolvedLayout ? _solvedW : 0;
+        [self _noteWidgetSize];
     }
     _hidden = hidden;
     if (_peer) {

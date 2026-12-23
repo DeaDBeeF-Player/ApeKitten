@@ -70,6 +70,7 @@ static NSMutableDictionary<NSString *, id> *CRCellClasses; /* +setCellClass: of 
 - (void)setFont:(NSFont *)font {
     _font = font;
     [self _applyFont];
+    [self _widgetSizeChanged];
 }
 
 - (float)floatValue { return (float)self.doubleValue; }

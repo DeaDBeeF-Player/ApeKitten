@@ -135,6 +135,10 @@
     return inner.orientation != _orientation || inner.distribution == NSStackViewDistributionGravityAreas;
 }
 
+- (BOOL)_leavesOutHiddenView:(NSView *)view {
+    return _detachesHiddenViews && [_arrangedSubviews containsObject:view];
+}
+
 - (void)_emitContainerConstraintsIntoSolver:(void *)rawCtx {
     _CRLayoutSolveCtx *ctx = (_CRLayoutSolveCtx *)rawCtx;
     uint32_t sL = 0, sT = 0, sW = 0, sH = 0;

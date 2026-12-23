@@ -288,6 +288,12 @@
     return nil;
 }
 
+/* (a hidden view keeps its place, one in a hidden row or column has none) */
+- (BOOL)_leavesOutHiddenView:(NSView *)view {
+    NSGridCell *cell = [self cellForView:view];
+    return cell && ([self rowAtIndex:cell->_rowIndex].isHidden || [self columnAtIndex:cell->_colIndex].isHidden);
+}
+
 - (void)setXPlacement:(NSInteger)xPlacement {
     _xPlacement = xPlacement;
     [self _invalidateAutoLayout];

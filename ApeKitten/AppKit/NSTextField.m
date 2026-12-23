@@ -820,6 +820,7 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
         /* (resizing the widget itself, so that every container above it places its views again) */
         if (changed && [self _staticTextWidth] >= 0) _crb_view_queue_layout(_peer);
     }
+    [self _widgetSizeChanged];
 }
 
 - (void)_postTextNotification:(NSString *)name delegateSelector:(SEL)selector {

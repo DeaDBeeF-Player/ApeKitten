@@ -90,6 +90,7 @@
         _crb_segmented_set_count(_peer, self, _segmentCount,
                                  self.trackingMode == NSSegmentSwitchTrackingSelectOne);
     }
+    [self _widgetSizeChanged];
 }
 
 - (void)setLabel:(NSString *)label forSegment:(NSInteger)segment {
@@ -98,6 +99,7 @@
     if (_peer) {
         _crb_segment_set_label(_peer, segment, label);
     }
+    [self _widgetSizeChanged];
 }
 
 - (NSString *)labelForSegment:(NSInteger)segment {
@@ -154,6 +156,7 @@
     if (_peer) {
         _crb_segment_set_width(_peer, segment, width);
     }
+    [self _widgetSizeChanged];
 }
 
 - (CGFloat)widthForSegment:(NSInteger)segment {
@@ -181,6 +184,7 @@
     /* without an image the segment shows its label */
     NSString *label = (segment >= 0 && (NSUInteger)segment < _labels.count) ? _labels[(NSUInteger)segment] : @"";
     if (!_crb_segment_set_image(_peer, segment, image, label)) return;
+    [self _widgetSizeChanged];
     /* the pictures are built again after a theme change (a widget holds a copy of the pixels) */
     if (image && !_observesTheme) {
         _observesTheme = YES;

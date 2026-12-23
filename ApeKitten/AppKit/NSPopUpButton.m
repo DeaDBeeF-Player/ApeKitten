@@ -106,6 +106,7 @@
     _titles = titles;
     _shownItems = items;
     if (_pullsDown) [self _showPullDownTitle];
+    [self _widgetSizeChanged];
 }
 
 /* A pull-down list shows its first item, the title, on the button whatever was chosen */

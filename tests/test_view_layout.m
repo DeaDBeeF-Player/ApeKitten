@@ -900,6 +900,120 @@ static void test_hidden_views_have_their_frame(void) {
     [window close];
 }
 
+/* `middle` between two labels, the last one beside and below it; the window is as large as they need */
+static NSWindow *window_around(NSView *middle, NSView *last) {
+    NSWindow *window = resizable_window(60, 60);
+    NSView *content = window.contentView, *first = label(@"A");
+    for (NSView *view in @[ first, middle, last ]) {
+        view.translatesAutoresizingMaskIntoConstraints = NO;
+        [content addSubview:view];
+    }
+    [NSLayoutConstraint activateConstraints:@[
+        [first.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:10],
+        [first.topAnchor constraintEqualToAnchor:content.topAnchor constant:10],
+        [middle.leadingAnchor constraintEqualToAnchor:first.trailingAnchor constant:10],
+        [middle.topAnchor constraintEqualToAnchor:first.topAnchor],
+        [last.leadingAnchor constraintEqualToAnchor:middle.trailingAnchor constant:10],
+        [last.topAnchor constraintEqualToAnchor:middle.bottomAnchor constant:5],
+        [content.trailingAnchor constraintGreaterThanOrEqualToAnchor:last.trailingAnchor constant:10],
+        [content.bottomAnchor constraintGreaterThanOrEqualToAnchor:last.bottomAnchor constant:10],
+    ]];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    return window;
+}
+
+/* A hidden view which is not in a stack view keeps its room: its neighbours stay, and its window needs the same size */
+static void test_hidden_views_keep_their_room(void) {
+    NSTextField *wraps = [NSTextField wrappingLabelWithString:@"several words which wrap at a small width"];
+    [wraps.widthAnchor constraintEqualToConstant:80].active = YES;
+    NSView *box = plain(0, 0), *inner = label(@"Inner text");
+    inner.translatesAutoresizingMaskIntoConstraints = NO;
+    [box addSubview:inner];
+    [NSLayoutConstraint activateConstraints:@[
+        [inner.leadingAnchor constraintEqualToAnchor:box.leadingAnchor constant:5],
+        [inner.trailingAnchor constraintEqualToAnchor:box.trailingAnchor constant:-5],
+        [inner.topAnchor constraintEqualToAnchor:box.topAnchor constant:5],
+        [inner.bottomAnchor constraintEqualToAnchor:box.bottomAnchor constant:-5],
+    ]];
+    NSView *stack = stack_of(@[ label(@"One"), label(@"Two") ], NO, NSStackViewDistributionFill);
+    for (NSView *middle in @[ label(@"Some text"), button(@"A button"), wraps, box, stack ]) {
+        NSView *last = label(@"B");
+        NSWindow *window = window_around(middle, last);
+        NSRect frame = middle.frame, at = last.frame;
+        NSSize fits = window.contentView.fittingSize;
+        ASSERT_TRUE(at.origin.x > 40);
+        middle.hidden = YES;
+        pump();
+        ASSERT_FRAME(middle, frame.origin.x, frame.origin.y, frame.size.width, frame.size.height);
+        ASSERT_FRAME(last, at.origin.x, at.origin.y, at.size.width, at.size.height);
+        ASSERT_DOUBLE_EQ(window.contentView.fittingSize.width, fits.width, 1.0);
+        ASSERT_DOUBLE_EQ(window.contentView.fittingSize.height, fits.height, 1.0);
+        middle.hidden = NO;
+        pump();
+        ASSERT_FRAME(last, at.origin.x, at.origin.y, at.size.width, at.size.height);
+        [window close];
+    }
+}
+
+/* The room of a hidden control follows what changes its size, as if it showed */
+static void test_the_room_of_a_hidden_control_follows_its_content(void) {
+    NSTextField *text = label(@"Text");
+    NSButton *push = button(@"Push");
+    NSTextField *wraps = [NSTextField wrappingLabelWithString:@"Short"];
+    [wraps.widthAnchor constraintEqualToConstant:80].active = YES;
+    NSArray<NSView *> *views = @[ text, push, wraps ];
+    for (NSUInteger i = 0; i < views.count; i++) {
+        NSView *middle = views[i], *last = label(@"B");
+        NSWindow *window = window_around(middle, last);
+        /* (room enough: the window need not grow) */
+        [window setContentSize:NSMakeSize(500, 200)];
+        pump();
+        CGFloat x = last.frame.origin.x, height = middle.frame.size.height;
+        middle.hidden = YES;
+        pump();
+        if (i == 0) text.stringValue = @"A much longer text than before";
+        if (i == 1) push.title = @"A much longer title than before";
+        if (i == 2) wraps.stringValue = @"Several words which wrap at a small width";
+        pump();
+        if (i < 2) ASSERT_TRUE(last.frame.origin.x > x + 60);
+        else ASSERT_TRUE(middle.frame.size.height > height + 10);
+        /* shown it is no larger */
+        NSRect frame = middle.frame, at = last.frame;
+        middle.hidden = NO;
+        pump();
+        ASSERT_DOUBLE_EQ(middle.frame.size.width, frame.size.width, 1.0);
+        ASSERT_DOUBLE_EQ(middle.frame.size.height, frame.size.height, 1.0);
+        ASSERT_DOUBLE_EQ(last.frame.origin.x, at.origin.x, 1.0);
+        [window close];
+    }
+}
+
+/* What is in a hidden view of a stack view takes no room either; in a stack which does not detach them, all keep it, and
+   so does a hidden view which is in a view of the stack */
+static void test_the_stack_says_whether_hidden_views_keep_their_room(void) {
+    for (int detaches = 0; detaches < 2; detaches++) {
+        NSView *box = plain(0, 0), *inner = label(@"Inner text"), *last = label(@"Last");
+        inner.translatesAutoresizingMaskIntoConstraints = NO;
+        [box addSubview:inner];
+        [NSLayoutConstraint activateConstraints:@[
+            [inner.leadingAnchor constraintEqualToAnchor:box.leadingAnchor],
+            [inner.trailingAnchor constraintEqualToAnchor:box.trailingAnchor],
+            [inner.topAnchor constraintEqualToAnchor:box.topAnchor],
+            [inner.bottomAnchor constraintEqualToAnchor:box.bottomAnchor],
+        ]];
+        NSStackView *stack = stack_of(@[ box, last ], NO, NSStackViewDistributionFill);
+        stack.detachesHiddenViews = detaches;
+        CGFloat both = stack.fittingSize.width;
+        inner.hidden = YES;
+        ASSERT_DOUBLE_EQ(stack.fittingSize.width, both, 3.0);
+        inner.hidden = NO;
+        box.hidden = YES;
+        if (detaches) ASSERT_TRUE(stack.fittingSize.width < both - 20);
+        else ASSERT_DOUBLE_EQ(stack.fittingSize.width, both, 3.0);
+    }
+}
+
 /* A stack view leaves a hidden view out: it takes no room between the others, nor in the size of the stack */
 static void test_hidden_views_take_no_room_in_a_stack(void) {
     NSView *root = plain(400, 200);
@@ -2210,6 +2324,9 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_masks_share_the_change_in_proportion);
     RUN_TEST(test_moved_view_keeps_its_frame);
     RUN_TEST(test_hidden_views_have_their_frame);
+    RUN_TEST(test_hidden_views_keep_their_room);
+    RUN_TEST(test_the_room_of_a_hidden_control_follows_its_content);
+    RUN_TEST(test_the_stack_says_whether_hidden_views_keep_their_room);
     RUN_TEST(test_hidden_views_take_no_room_in_a_stack);
     RUN_TEST(test_autoresizes_subviews_off);
     RUN_TEST(test_scroll_view_content_size);

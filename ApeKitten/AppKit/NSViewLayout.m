@@ -46,8 +46,7 @@ typedef struct {
     BOOL hasExplicitH;
     BOOL inContainer;
     BOOL visible;
-    BOOL keepsRoom; // hidden in a grid view, which leaves its place empty
-    BOOL inHidden; // hidden, or in a view which is
+    BOOL leftOut; // hidden in a stack view (or a hidden row of a grid), or in such a view: it takes no room
     cr_var_t vBase; // first text baseline, made on demand; 0 when there is none
 } _CRLayoutNode;
 
@@ -113,7 +112,7 @@ int _cr_layout_ctx_add_eq(_CRLayoutSolveCtx *ctx,
    one. A container takes the baseline of its first subview that has one. */
 uint32_t _cr_layout_ctx_baseline_var(_CRLayoutSolveCtx *ctx, NSView *view) {
     int idx = _cr_layout_ctx_find(ctx, view);
-    if (idx < 0 || (!ctx->nodes[idx].visible && !ctx->nodes[idx].keepsRoom)) return 0;
+    if (idx < 0 || ctx->nodes[idx].leftOut) return 0;
     _CRLayoutNode *nd = &ctx->nodes[idx];
     if (nd->vBase) return nd->vBase;
 
@@ -126,6 +125,9 @@ uint32_t _cr_layout_ctx_baseline_var(_CRLayoutSolveCtx *ctx, NSView *view) {
         [label _drawnMinWidth:&minW naturalWidth:&natW];
         natH = [label _drawnHeightForWidth:natW];
         natBase = [label _drawnBaselineForWidth:natW height:natH];
+    } else if (view->_hidden && nd->isLeaf) {
+        natH = view->_hiddenNatH;
+        natBase = natH > 0 ? view->_hiddenBaseline : -1;
     } else if (peer) {
         _crb_view_measure_baseline(peer, &natH, &natBase);
     }
@@ -150,6 +152,16 @@ uint32_t _cr_layout_ctx_baseline_var(_CRLayoutSolveCtx *ctx, NSView *view) {
     return nd->vBase;
 }
 
+/* As in AppKit a hidden view keeps its room, and its constraints go on working, but for one which a stack view arranges
+   and one in a hidden row or column of a grid: those are taken out of the layout, with all that is in them */
+static BOOL _cr_leaves_out(NSView *view) {
+    if (!view->_hidden) return NO;
+    NSView *superview = view->_superview;
+    if ([superview isKindOfClass:[NSStackView class]]) return [(NSStackView *)superview _leavesOutHiddenView:view];
+    if ([superview isKindOfClass:[NSGridView class]]) return [(NSGridView *)superview _leavesOutHiddenView:view];
+    return NO;
+}
+
 static int _cr_ctx_add_node(_CRLayoutSolveCtx *ctx, NSView *view, int parentIdx, BOOL inContainer) {
     if (ctx->count == ctx->cap) {
         int ncap = ctx->cap ? ctx->cap * 2 : 32;
@@ -169,7 +181,7 @@ static int _cr_ctx_add_node(_CRLayoutSolveCtx *ctx, NSView *view, int parentIdx,
     nd->vH = cr_var_new(ctx->solver);
     nd->inContainer = inContainer;
     nd->visible = !view->_hidden;
-    nd->keepsRoom = view->_hidden && parentIdx >= 0 && [view->_superview isKindOfClass:[NSGridView class]];
+    nd->leftOut = parentIdx >= 0 && (ctx->nodes[parentIdx].leftOut || _cr_leaves_out(view));
 
     /* Dimensions are always >= 0 */
     cr_term_t tw = { nd->vW, 1.0 };
@@ -208,7 +220,7 @@ static BOOL _cr_has_no_intrinsic_height(NSView *v) {
 }
 
 /* The sizes the widget asks for. The toolkits measure nothing for a widget which does not show, so for a hidden view
-   these are the sizes it had when it was hidden. */
+   these are the sizes which were noted (-_widgetSizeChanged). */
 static void _cr_measure_widget(NSView *v, BOOL vertical, int *minimum, int *natural) {
     if (v->_hidden) {
         *minimum = vertical ? v->_hiddenMinH : v->_hiddenMinW;
@@ -505,10 +517,10 @@ static void _cr_ctx_emit_frame_size(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
 static void _cr_ctx_update_wrapping_leaves(_CRLayoutSolveCtx *ctx) {
     for (int i = 0; i < ctx->count; i++) {
         _CRLayoutNode *nd = &ctx->nodes[i];
-        if (!nd->isWrapping || (!nd->visible && !nd->keepsRoom)) continue;
+        if (!nd->isWrapping || nd->leftOut) continue;
         CRViewPeer peer = [nd->view _peer];
         if (!peer) continue;
-        /* (the toolkits measure nothing for a hidden widget) */
+        /* (the toolkits measure nothing for a hidden widget: see _cr_note_hidden_sizes) */
         BOOL drawn = [nd->view isKindOfClass:[NSTextField class]] && [(NSTextField *)nd->view _isDrawnLabel];
         if (!nd->visible && !drawn) continue;
 
@@ -570,7 +582,7 @@ static void _cr_ctx_build(_CRLayoutSolveCtx *ctx, NSView *root, BOOL isMeasure) 
 
     /* 1. Leaf intrinsic sizes (hugging + compression resistance) */
     for (int i = 0; i < ctx->count; i++) {
-        if (ctx->nodes[i].isLeaf && (ctx->nodes[i].visible || ctx->nodes[i].keepsRoom)) {
+        if (ctx->nodes[i].isLeaf && !ctx->nodes[i].leftOut) {
             _cr_ctx_measure_leaf(ctx, &ctx->nodes[i]);
         }
     }
@@ -685,7 +697,7 @@ static void _cr_al_measure_tree(NSView *root, BOOL vertical, int for_size, int *
         double minW = cr_var_value(ctx.solver, rootW);
         for (int i = 1; i < ctx.count; i++) {
             _CRLayoutNode *nd = &ctx.nodes[i];
-            if (!nd->visible || !_cr_node_is_al_managed(nd)) continue;
+            if (nd->leftOut || !_cr_node_is_al_managed(nd)) continue;
             double r = cr_var_value(ctx.solver, nd->vL) + cr_var_value(ctx.solver, nd->vW);
             if (r > minW) minW = r;
         }
@@ -695,7 +707,7 @@ static void _cr_al_measure_tree(NSView *root, BOOL vertical, int for_size, int *
         double natW = cr_var_value(ctx.solver, rootW);
         for (int i = 1; i < ctx.count; i++) {
             _CRLayoutNode *nd = &ctx.nodes[i];
-            if (!nd->visible || !_cr_node_is_al_managed(nd)) continue;
+            if (nd->leftOut || !_cr_node_is_al_managed(nd)) continue;
             double r = cr_var_value(ctx.solver, nd->vL) + cr_var_value(ctx.solver, nd->vW);
             if (r > natW) natW = r;
         }
@@ -716,7 +728,7 @@ static void _cr_al_measure_tree(NSView *root, BOOL vertical, int for_size, int *
         double natH = cr_var_value(ctx.solver, rootH);
         for (int i = 1; i < ctx.count; i++) {
             _CRLayoutNode *nd = &ctx.nodes[i];
-            if (!nd->visible || !_cr_node_is_al_managed(nd)) continue;
+            if (nd->leftOut || !_cr_node_is_al_managed(nd)) continue;
             double b = cr_var_value(ctx.solver, nd->vT) + cr_var_value(ctx.solver, nd->vH);
             if (b > natH) natH = b;
         }
@@ -726,7 +738,7 @@ static void _cr_al_measure_tree(NSView *root, BOOL vertical, int for_size, int *
         double minH = cr_var_value(ctx.solver, rootH);
         for (int i = 1; i < ctx.count; i++) {
             _CRLayoutNode *nd = &ctx.nodes[i];
-            if (!nd->visible || !_cr_node_is_al_managed(nd)) continue;
+            if (nd->leftOut || !_cr_node_is_al_managed(nd)) continue;
             double b = cr_var_value(ctx.solver, nd->vT) + cr_var_value(ctx.solver, nd->vH);
             if (b > minH) minH = b;
         }
@@ -774,13 +786,13 @@ static void _cr_al_allocate_solved_children(NSView *parent) {
     }
 }
 
-/* Adds the sizes which the hidden views have of their own to a system which is solved without them (a hidden control
-   makes no room for itself, except in a grid view). Returns NO if there is none. */
-static BOOL _cr_ctx_measure_hidden(_CRLayoutSolveCtx *ctx) {
+/* Adds the sizes which the views left out of the layout have of their own to a system which is solved without them.
+   Returns NO if there is none. */
+static BOOL _cr_ctx_measure_left_out(_CRLayoutSolveCtx *ctx) {
     BOOL any = NO;
     for (int i = 1; i < ctx->count; i++) {
         _CRLayoutNode *nd = &ctx->nodes[i];
-        if (nd->visible || nd->keepsRoom || !nd->isLeaf || (nd->hasExplicitW && nd->hasExplicitH)) continue;
+        if (!nd->leftOut || !nd->isLeaf || (nd->hasExplicitW && nd->hasExplicitH)) continue;
         NSSize design = nd->view->_designFrame.size;
         if (!_cr_node_is_al_managed(nd) && (design.width > 0.0 || design.height > 0.0)) continue; /* its frame says it */
         _cr_ctx_measure_leaf(ctx, nd);
@@ -789,14 +801,28 @@ static BOOL _cr_ctx_measure_hidden(_CRLayoutSolveCtx *ctx) {
     return any;
 }
 
-/* Stores the solved frames, relative to the superview, on the views: on every one, or on those which are hidden and
-   those in them */
-static void _cr_ctx_store_frames(_CRLayoutSolveCtx *ctx, BOOL hiddenOnly) {
+/* The size of a hidden view is noted again when it was noted before the view had a place (a toolkit may measure a widget
+   differently then), and that of one which wraps its text when it gets another width than it was noted at: after this
+   pass, for the widget has to show to be measured */
+static void _cr_note_hidden_sizes(_CRLayoutSolveCtx *ctx) {
+    for (int i = 1; i < ctx->count; i++) {
+        _CRLayoutNode *nd = &ctx->nodes[i];
+        NSView *view = nd->view;
+        if (!nd->isLeaf || nd->visible || nd->leftOut) continue;
+        if (view->_hiddenWidth > 0 && (!nd->isWrapping || view->_solvedW == view->_hiddenWidth)) continue;
+        view->_hiddenWidth = view->_solvedW;
+        __weak NSView *noted = view;
+        dispatch_async(dispatch_get_main_queue(), ^{ [noted _widgetSizeChanged]; });
+    }
+}
+
+/* Stores the solved frames, relative to the superview, on the views: on every one, or on those which are left out of
+   the layout */
+static void _cr_ctx_store_frames(_CRLayoutSolveCtx *ctx, BOOL leftOutOnly) {
     for (int i = 1; i < ctx->count; i++) {
         _CRLayoutNode *nd = &ctx->nodes[i];
         _CRLayoutNode *pnd = &ctx->nodes[nd->parentIdx];
-        nd->inHidden = !nd->visible || pnd->inHidden;
-        if (hiddenOnly && !nd->inHidden) continue;
+        if (leftOutOnly && !nd->leftOut) continue;
         NSView *v = nd->view;
         /* from the alignment rects to the frames */
         NSEdgeInsets insets = v.alignmentRectInsets;
@@ -847,7 +873,8 @@ static void _cr_al_allocate_tree(NSView *root, int W, int H) {
     _cr_ctx_update_wrapping_leaves(&ctx);
 
     _cr_ctx_store_frames(&ctx, NO);
-    if (_cr_ctx_measure_hidden(&ctx)) _cr_ctx_store_frames(&ctx, YES);
+    if (_cr_ctx_measure_left_out(&ctx)) _cr_ctx_store_frames(&ctx, YES);
+    _cr_note_hidden_sizes(&ctx);
 
     _cr_ctx_free(&ctx);
 

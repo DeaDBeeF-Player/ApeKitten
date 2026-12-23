@@ -84,9 +84,14 @@ typedef enum {
     BOOL _originAheadOfPeer;
     /* setFrame: posts the frame's notification once, not the -setFrameOrigin: and -setFrameSize: it calls */
     int _framePostsHeld;
-    /* What the widget asked for when the view was hidden: a widget which does not show is measured as nothing */
+    /* What the widget of a hidden view asks for: a widget which does not show is measured as nothing, so this is noted
+       when the view is hidden, and when something changes the size after that. The heights are those at _hiddenWidth
+       (0: at the natural width) if they depend on the width; the baseline is that of the natural height, -1 for none. */
     int _hiddenMinW, _hiddenNatW, _hiddenMinH, _hiddenNatH;
+    int _hiddenWidth, _hiddenBaseline;
 }
+/* Something changed the size which the view's widget asks for: a hidden view has it noted again (NSView.m) */
+- (void)_widgetSizeChanged;
 /* Posts NSViewFrameDidChangeNotification when the frame is no longer the old one (NSView.m) */
 - (void)_postFrameChangeFrom:(NSRect)old;
 /* The design frame of a frame which the program gives the view in its superview as it is now (NSView.m) */
@@ -134,6 +139,14 @@ typedef enum {
 - (void)_measureOwnLayoutVertical:(BOOL)vertical minimum:(int *)minimum natural:(int *)natural;
 /* If the view is the document of a scroll view: what says its size changed, constraints or the mask */
 - (void)_documentChanged;
+@end
+
+/* Whether the container leaves a hidden view in it out of the layout: it takes no room, and nor does what is in it */
+@interface NSStackView (CRLeftOut)
+- (BOOL)_leavesOutHiddenView:(NSView *)view;
+@end
+@interface NSGridView (CRLeftOut)
+- (BOOL)_leavesOutHiddenView:(NSView *)view;
 @end
 
 /* The size of the document view (NSScrollView.m) */
