@@ -48,7 +48,10 @@ NSString *const MPNowPlayingInfoPropertyMediaType = @"MPNowPlayingInfoPropertyMe
 
 + (MPRemoteCommandCenter *)sharedCommandCenter {
     static MPRemoteCommandCenter *shared = nil;
-    if (!shared) shared = [[self alloc] init];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        shared = [[MPRemoteCommandCenter alloc] init];
+    });
     return shared;
 }
 
@@ -85,7 +88,10 @@ NSString *const MPNowPlayingInfoPropertyMediaType = @"MPNowPlayingInfoPropertyMe
 
 + (MPNowPlayingInfoCenter *)defaultCenter {
     static MPNowPlayingInfoCenter *shared = nil;
-    if (!shared) shared = [[self alloc] init];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        shared = [[MPNowPlayingInfoCenter alloc] init];
+    });
     return shared;
 }
 

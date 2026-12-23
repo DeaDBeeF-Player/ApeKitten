@@ -29,7 +29,10 @@ NSRunLoopMode const NSRunLoopCommonModes = @"NSRunLoopCommonModes";
 
 + (NSNull *)null {
     static NSNull *shared = nil;
-    if (!shared) shared = [[NSNull alloc] init];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        shared = [[NSNull alloc] init];
+    });
     return shared;
 }
 
@@ -1206,7 +1209,10 @@ static NSArray *_cr_objects_of_list(id first, va_list args) {
 
 + (NSRunLoop *)mainRunLoop {
     static NSRunLoop *shared = nil;
-    if (!shared) shared = [[NSRunLoop alloc] init];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        shared = [[NSRunLoop alloc] init];
+    });
     return shared;
 }
 

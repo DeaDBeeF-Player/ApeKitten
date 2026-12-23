@@ -1551,9 +1551,10 @@ static void _cr_start_thread(void *(*function)(void *), NSURLSessionDataTask *ta
 
 + (NSURLSession *)sharedSession {
     static NSURLSession *shared = nil;
-    if (!shared) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
         shared = [[NSURLSession alloc] init];
-    }
+    });
     return shared;
 }
 

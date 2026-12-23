@@ -27,7 +27,10 @@ NSString *NSFileTypeForHFSTypeCode(uint32_t hfsFileTypeCode) {
 
 + (NSWorkspace *)sharedWorkspace {
     static NSWorkspace *shared = nil;
-    if (!shared) shared = [[NSWorkspace alloc] init];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        shared = [[NSWorkspace alloc] init];
+    });
     return shared;
 }
 

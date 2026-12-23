@@ -7,6 +7,7 @@
    messages and look classes up; the shared objects of the library, first used by several threads */
 
 #import <AppKit/AppKit.h>
+#import <MediaPlayer/MediaPlayer.h>
 #include <objc/runtime.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -433,7 +434,114 @@ static void test_runtime_threads_kvo_class_creation(void) {
 
 /* --- The shared objects of the library, first used by several threads at once --- */
 
-#define SHARED_KINDS 3
+/* An object which removes an observer when it goes */
+@interface TestKVOCleaningValue : NSObject {
+@public
+    TestKVOConcurrentTarget *_target;
+    TestKVOConcurrentObserver *_observer;
+}
+@end
+
+static int g_cleaning_values_gone;
+
+@implementation TestKVOCleaningValue
+- (void)dealloc {
+    [_target removeObserver:_observer forKeyPath:@"level"];
+    g_cleaning_values_gone++;
+}
+@end
+
+@interface TestKVOValueHolder : NSObject {
+@public
+    id _value;
+}
+@end
+
+@implementation TestKVOValueHolder
+- (id)value { return _value; }
+@end
+
+/* An observer which is removed in the middle of a change can hold the last reference to the old value: what the old value
+   does when it is deallocated must not wait for the lock of the observers */
+static void test_runtime_threads_kvo_old_value_removes_an_observer(void) {
+    TestKVOConcurrentObserver *observer = [[TestKVOConcurrentObserver alloc] init];
+    TestKVOConcurrentTarget *target = [[TestKVOConcurrentTarget alloc] init];
+    TestKVOValueHolder *holder = [[TestKVOValueHolder alloc] init];
+    g_cleaning_values_gone = 0;
+    @autoreleasepool {
+        [target addObserver:observer forKeyPath:@"level" options:NSKeyValueObservingOptionNew context:NULL];
+        TestKVOCleaningValue *value = [[TestKVOCleaningValue alloc] init];
+        value->_target = target;
+        value->_observer = observer;
+        holder->_value = value;
+        [holder addObserver:observer forKeyPath:@"value" options:NSKeyValueObservingOptionOld context:NULL];
+    }
+    @autoreleasepool {
+        [holder willChangeValueForKey:@"value"];
+        holder->_value = nil;
+    }
+    ASSERT_EQ(g_cleaning_values_gone, 0);
+    @autoreleasepool {
+        [holder removeObserver:observer forKeyPath:@"value"];
+        [holder didChangeValueForKey:@"value"];
+    }
+    ASSERT_EQ(g_cleaning_values_gone, 1);
+    ASSERT_EQ(observer->_notifications, 0);
+    target.level = 1;
+    ASSERT_EQ(observer->_notifications, 0);
+}
+
+/* Several threads change the observed key of one object: how the old values pair up is open, but they stay alive */
+@interface TestKVOSharedTarget : NSObject
+@property (atomic, strong) NSObject *value;
+@end
+
+@implementation TestKVOSharedTarget
+@end
+
+@interface TestKVOOldValueObserver : NSObject {
+@public
+    int _notifications;
+    int _bad;
+}
+@end
+
+@implementation TestKVOOldValueObserver
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change
+                       context:(void *)context {
+    (void)keyPath; (void)object; (void)context;
+    id old = change[NSKeyValueChangeOldKey];
+    if (old && old != [NSNull null] && ![old isKindOfClass:[NSArray class]]) __atomic_add_fetch(&_bad, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&_notifications, 1, __ATOMIC_RELAXED);
+}
+@end
+
+#define KVO_SHARED_CHANGES 300
+static TestKVOSharedTarget *g_kvo_shared_target;
+
+static void *kvo_shared_body(void *arg) {
+    (void)arg;
+    wait_for_go();
+    for (int i = 0; i < KVO_SHARED_CHANGES; i++) {
+        @autoreleasepool {
+            g_kvo_shared_target.value = [NSMutableArray arrayWithObject:@(i)];
+        }
+    }
+    return NULL;
+}
+
+static void test_runtime_threads_kvo_old_values(void) {
+    TestKVOOldValueObserver *observer = [[TestKVOOldValueObserver alloc] init];
+    g_kvo_shared_target = [[TestKVOSharedTarget alloc] init];
+    [g_kvo_shared_target addObserver:observer forKeyPath:@"value" options:NSKeyValueObservingOptionOld context:NULL];
+    run_threads(kvo_shared_body, NULL);
+    [g_kvo_shared_target removeObserver:observer forKeyPath:@"value"];
+    g_kvo_shared_target = nil;
+    ASSERT_EQ(observer->_notifications, THREADS * KVO_SHARED_CHANGES);
+    ASSERT_EQ(observer->_bad, 0);
+}
+
+#define SHARED_KINDS 11
 #define DIRECTORIES_PER_THREAD 4
 static void *g_first_used[THREADS][SHARED_KINDS];
 
@@ -445,13 +553,35 @@ static NSString *resource_name(int thread, int index) {
     return [NSString stringWithFormat:@"thread-resource-%d-%d", thread, index];
 }
 
+static id shared_object(int kind) {
+    switch (kind) {
+    case 0: return [NSUserDefaults standardUserDefaults];
+    case 1: return [NSNotificationCenter defaultCenter];
+    case 2: return [NSAnimationContext currentContext];
+    case 3: return [NSNull null];
+    case 4: return [NSDate distantPast];
+    case 5: return [NSDate distantFuture];
+    case 6: return [NSRunLoop mainRunLoop];
+    case 7: return [NSURLSession sharedSession];
+    case 8: return [MPRemoteCommandCenter sharedCommandCenter];
+    case 9: return [MPNowPlayingInfoCenter defaultCenter];
+    default: return [NSWorkspace sharedWorkspace];
+    }
+}
+
+static int g_ready_for_kind[SHARED_KINDS];
+
 static void *first_use_body(void *arg) {
     intptr_t index = (intptr_t)arg;
     wait_for_go();
     @autoreleasepool {
-        g_first_used[index][0] = (__bridge void *)[NSUserDefaults standardUserDefaults];
-        g_first_used[index][1] = (__bridge void *)[NSNotificationCenter defaultCenter];
-        g_first_used[index][2] = (__bridge void *)[NSAnimationContext currentContext];
+        for (int kind = 0; kind < SHARED_KINDS; kind++) {
+            /* all threads ask for each object at the same moment */
+            __atomic_add_fetch(&g_ready_for_kind[kind], 1, __ATOMIC_ACQ_REL);
+            while (__atomic_load_n(&g_ready_for_kind[kind], __ATOMIC_ACQUIRE) < THREADS) {
+            }
+            g_first_used[index][kind] = (__bridge void *)shared_object(kind);
+        }
     }
     return NULL;
 }
@@ -509,6 +639,8 @@ void run_runtime_thread_tests(void) {
     RUN_TEST(test_runtime_threads_synchronized);
     RUN_TEST(test_runtime_threads_sel_register);
     RUN_TEST(test_runtime_threads_kvo_class_creation);
+    RUN_TEST(test_runtime_threads_kvo_old_value_removes_an_observer);
+    RUN_TEST(test_runtime_threads_kvo_old_values);
     RUN_TEST(test_runtime_threads_wait_for_initialize);
     RUN_TEST(test_runtime_threads_add_methods);
     RUN_TEST(test_runtime_threads_read_while_registering);

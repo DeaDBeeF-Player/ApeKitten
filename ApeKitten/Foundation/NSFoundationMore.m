@@ -53,13 +53,19 @@ static NSTimeInterval _cr_now(void) {
 
 + (NSDate *)distantFuture {
     static NSDate *shared = nil;
-    if (!shared) shared = [[NSDate alloc] initWithTimeIntervalSinceReferenceDate:63113904000.0];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        shared = [[NSDate alloc] initWithTimeIntervalSinceReferenceDate:63113904000.0];
+    });
     return shared;
 }
 
 + (NSDate *)distantPast {
     static NSDate *shared = nil;
-    if (!shared) shared = [[NSDate alloc] initWithTimeIntervalSinceReferenceDate:-63114076800.0];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        shared = [[NSDate alloc] initWithTimeIntervalSinceReferenceDate:-63114076800.0];
+    });
     return shared;
 }
 

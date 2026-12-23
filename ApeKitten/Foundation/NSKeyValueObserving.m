@@ -325,7 +325,8 @@ static pthread_mutex_t g_kvo_lock = PTHREAD_MUTEX_INITIALIZER;
 @property (nonatomic, copy) NSString *key;
 @property (nonatomic, assign) NSKeyValueObservingOptions options;
 @property (nonatomic, assign) void *context;
-@property (nonatomic, strong) id pendingOldValue;
+/* (atomic: it is used outside of the lock, by every thread which changes the key) */
+@property (atomic, strong) id pendingOldValue;
 @end
 
 @implementation _CRKVOEntry
@@ -571,6 +572,9 @@ static void _cr_kvo_swizzle_object_for_key(NSObject *target, NSString *key) {
         return;
     }
 
+    /* released after the lock is given up: the old value which it may hold can be the last reference to an object which
+       removes observers when it is deallocated */
+    __attribute__((objc_precise_lifetime)) _CRKVOEntry *removed = nil;
     pthread_mutex_lock(&g_kvo_lock);
     for (NSInteger i = (NSInteger)g_kvoEntries.count - 1; i >= 0; i--) {
         _CRKVOEntry *e = g_kvoEntries[(NSUInteger)i];
@@ -578,11 +582,13 @@ static void _cr_kvo_swizzle_object_for_key(NSObject *target, NSString *key) {
             e.observer == observer &&
             [e.key isEqualToString:keyPath] &&
             (!matchContext || e.context == context)) {
+            removed = e;
             [g_kvoEntries removeObjectAtIndex:(NSUInteger)i];
             break;
         }
     }
     pthread_mutex_unlock(&g_kvo_lock);
+    (void)removed;
 }
 
 - (void)removeObserver:(NSObject *)observer forKeyPath:(NSString *)keyPath {
@@ -620,7 +626,7 @@ static void _cr_kvo_swizzle_object_for_key(NSObject *target, NSString *key) {
             [change setObject:@(NSKeyValueChangeSetting) forKey:NSKeyValueChangeKindKey];
             [change setObject:@(YES) forKey:NSKeyValueChangeNotificationIsPriorKey];
             if (e.options & NSKeyValueObservingOptionOld) {
-                [change setObject:e.pendingOldValue forKey:NSKeyValueChangeOldKey];
+                [change setObject:(oldVal ? oldVal : [NSNull null]) forKey:NSKeyValueChangeOldKey];
             }
             [e.observer observeValueForKeyPath:key ofObject:self change:change context:e.context];
         }
@@ -644,8 +650,9 @@ static void _cr_kvo_swizzle_object_for_key(NSObject *target, NSString *key) {
     for (_CRKVOEntry *e in matching) {
         NSMutableDictionary *change = [NSMutableDictionary dictionary];
         [change setObject:@(NSKeyValueChangeSetting) forKey:NSKeyValueChangeKindKey];
-        if ((e.options & NSKeyValueObservingOptionOld) && e.pendingOldValue) {
-            [change setObject:e.pendingOldValue forKey:NSKeyValueChangeOldKey];
+        id pendingOldValue = (e.options & NSKeyValueObservingOptionOld) ? e.pendingOldValue : nil;
+        if (pendingOldValue) {
+            [change setObject:pendingOldValue forKey:NSKeyValueChangeOldKey];
             e.pendingOldValue = nil;
         }
         if (e.options & NSKeyValueObservingOptionNew) {
