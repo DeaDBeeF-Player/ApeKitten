@@ -41,6 +41,9 @@ extern void _crb_button_perform_click(CRViewPeer _Nullable peer);
 extern void _crb_button_set_label(CRViewPeer peer, NSString *label);
 extern void _crb_button_set_circular(CRViewPeer peer, BOOL circular);
 extern void _crb_button_set_framed(CRViewPeer peer, BOOL framed);
+/* The push button stands for a check box or radio button whose mark is a picture: no frame, the content from the
+   leading edge, no higher than a check box if the picture is not */
+extern void _crb_button_set_picture_mark(CRViewPeer peer);
 /* The button Return presses looks it */
 extern void _crb_button_set_default(CRViewPeer peer, BOOL isDefault);
 /* The picture, with the title next to it when there is one; no picture: the title alone */
@@ -53,6 +56,9 @@ extern BOOL _crb_check_is_on(CRViewPeer peer);
 extern void _crb_check_set_on(CRViewPeer peer, BOOL radio, BOOL on, BOOL notify);
 /* The radio button joins the exclusive group of `leader`; NULL: it leaves its group */
 extern void _crb_radio_join(CRViewPeer peer, CRViewPeer _Nullable leader);
+/* Each click on this radio button, which is in no group with others, changes its state and is reported, also the one
+   which switches it off */
+extern void _crb_radio_set_toggles(CRViewPeer peer);
 
 /* --- Popup button: a list of titles of which one is shown. The user's choice calls
    -[NSPopUpButton _peerSelectionChanged] (changes made by the program may call it too, the button tells them apart).

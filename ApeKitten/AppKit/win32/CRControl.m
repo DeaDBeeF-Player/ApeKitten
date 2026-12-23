@@ -208,6 +208,7 @@ enum { kToolbarLabelHeight = 14, kToolbarLabelBottom = 5 };
     NSString *title;
     NSImage *image;
     BOOL circular, frameless, isDefault;
+    BOOL pictureMark; /* it stands for a check box or radio button whose mark is the picture */
     /* a button of a toolbar: flat, lit under the pointer, a picture above the label */
     BOOL toolbarItem, pictureAbove, selected;
     __unsafe_unretained NSToolbar *selects; /* a click selects the item `identifier` in it */
@@ -223,6 +224,10 @@ enum { kToolbarLabelHeight = 14, kToolbarLabelBottom = 5 };
     if (view) [(__bridge NSButton *)view _peerClicked];
     if (toolbar && item) toolbar.selectedItemIdentifier = item;
 }
+
+/* (Return is not a click of a check box) */
+- (BOOL)nativeKey:(WPARAM)key { return pictureMark ? NO : [super nativeKey:key]; }
+- (BOOL)keepsKeyEscape:(BOOL)escape { return pictureMark ? NO : [super keepsKeyEscape:escape]; }
 
 /* A toolbar's button is lit while the pointer is over it, and so is an owner drawn button with a frame (one without
    a frame stays as it is, as AppKit's borderless button does) */
@@ -317,6 +322,10 @@ enum { kToolbarLabelHeight = 14, kToolbarLabelBottom = 5 };
         w = (int)text.width + 10;
         if (w < h) w = h;
         h = w;
+    } else if (image && pictureMark) {
+        NSSize picture = image.size;
+        h = (int)ceil(fmax(line + 2, fmax(picture.height, 20))); /* (20: a check box) */
+        w = (int)ceil(picture.width) + (title.length ? 6 + (int)text.width + 2 : 0);
     } else if (image) {
         NSSize picture = _cr_image_points(image, 32);
         if (h < (int)ceil(picture.height) + 8) h = (int)ceil(picture.height) + 8;
@@ -358,16 +367,16 @@ enum { kToolbarLabelHeight = 14, kToolbarLabelBottom = 5 };
         CGContextStrokePath(c);
     }
     /* pressed: darker; under the pointer: a little darker (a button with no frame stays as it is then) */
-    if (pressed || (hovered && enabled && !frameless)) {
+    if ((pressed && !pictureMark) || (hovered && enabled && !frameless)) {
         _cr_rounded_path(c, face, circular ? (h - 1) / 2 : 4);
         _cr_set_colour(c, theme->windowForeground, pressed ? kPressedShade : kHoverShade);
         CGContextFillPath(c);
     }
     if (image) {
-        NSSize picture = _cr_image_points(image, h - 6);
+        NSSize picture = _cr_image_points(image, pictureMark ? h : h - 6);
         CGFloat textWidth = title.length ? _cr_win32_native_text_size(self, title).width + 2 : 0;
         CGFloat total = picture.width + (textWidth > 0 ? 6 + textWidth : 0);
-        CGFloat left = floor((w - total) / 2);
+        CGFloat left = pictureMark ? 0 : floor((w - total) / 2);
         _cr_draw_image(c, image, CGRectMake(left, floor((h - picture.height) / 2), picture.width, picture.height));
         if (textWidth > 0) {
             _cr_draw_title(self, c, title, CGRectMake(left + picture.width + 6, 0, textWidth, h), text);
@@ -389,6 +398,7 @@ enum { kToolbarLabelHeight = 14, kToolbarLabelBottom = 5 };
 @interface _CRWin32Check : _CRWin32ButtonBase {
 @public
     BOOL radio;
+    BOOL toggles; /* a radio button which a click switches off too */
     NSString *title;
     __unsafe_unretained _CRWin32Check *next;
 }
@@ -421,7 +431,7 @@ enum { kToolbarLabelHeight = 14, kToolbarLabelBottom = 5 };
 }
 
 - (void)click {
-    [self setOn:radio ? YES : ![self isOn]];
+    [self setOn:radio && !toggles ? YES : ![self isOn]];
     if (view) [(__bridge NSButton *)view _peerClicked];
 }
 
@@ -572,6 +582,13 @@ void _crb_button_set_framed(CRViewPeer peer, BOOL framed) {
     [b restyle];
 }
 
+void _crb_button_set_picture_mark(CRViewPeer peer) {
+    _CRWin32Button *b = _cr_button_peer(peer);
+    if (!b) return;
+    b->pictureMark = b->frameless = YES;
+    [b restyle];
+}
+
 void _crb_button_set_default(CRViewPeer peer, BOOL isDefault) {
     _CRWin32Button *b = _cr_button_peer(peer);
     if (!b || b->isDefault == isDefault) return;
@@ -618,6 +635,11 @@ void _crb_radio_join(CRViewPeer peer, CRViewPeer leader) {
     other->next = b;
     /* one is on: the group's, if it has one */
     if ([b isOn]) [b setOn:YES];
+}
+
+void _crb_radio_set_toggles(CRViewPeer peer) {
+    _CRWin32Check *b = _cr_check_peer(peer);
+    if (b) b->toggles = YES;
 }
 
 /* --- The looks of a toolbar's buttons (backend/_crb_toolbar.h) --- */

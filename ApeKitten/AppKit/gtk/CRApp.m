@@ -63,6 +63,9 @@ static void _cr_install_default_style(void) {
            the ones of the layout */
         "button.cr-borderless.cr-image-only { padding-left: 0; padding-right: 0; min-width: 0; border-left-width: 0;"
         " border-right-width: 0; }\n"
+        /* (a check box or radio button with a picture for its mark: no higher than one with the usual mark) */
+        "button.cr-picture-mark { padding: 0; border-width: 0; min-width: 0; min-height: 18px; background: none;"
+        " box-shadow: none; }\n"
         "entry.search { border-radius: 9999px; }\n"
         "scrolledwindow.cr-groove { border: 2px groove alpha(@theme_text_color, 0.25); }\n" /* (NSGrooveBorder) */
         "button.cr-alert-button { min-height: 28px; border-radius: 9999px; }\n"

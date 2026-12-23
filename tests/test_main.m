@@ -137,6 +137,7 @@ extern void run_menus_toolbars_tests(void);
 extern void run_search_index_tests(void);
 extern void run_toolbarmetrics_tests(void);
 extern void run_control_geometry_tests(void);
+extern void run_button_types_tests(void);
 extern void run_edit_action_tests(void);
 extern void run_undo_tests(void);
 extern void run_dealloc_order_tests(void);
@@ -290,6 +291,7 @@ static const TestSuite g_suites[] = {
     { "toolbarselect", 0, run_toolbar_select_tests },
     { "toolbarmetrics", 0, run_toolbarmetrics_tests },
     { "controlgeometry", 0, run_control_geometry_tests },
+    { "buttontypes", 0, run_button_types_tests },
     { "escapekey", 0, run_escape_key_tests },
     { "cellkeys", 0, run_cell_keys_tests },
     { "fieldediting", 0, run_field_editing_tests },

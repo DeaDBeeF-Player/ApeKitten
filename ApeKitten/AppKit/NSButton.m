@@ -22,6 +22,10 @@
     BOOL _huggingSetV;
     NSString *_title;
     NSImage *_image;
+    NSImage *_alternateImage;
+    BOOL _showsPicture;   /* a check box or radio button with a picture of the program: its peer is a push button without a
+                             frame which shows the picture and the title, and the button keeps the state itself */
+    BOOL _pushes;         /* it got a push type: the picture does not follow the state, a radio button is not exclusive */
     NSControlStateValue _state;
 }
 @end
@@ -29,6 +33,8 @@
 @implementation NSButton
 
 - (void)_peerClicked {
+    /* (a radio button with a picture too: on macOS it is not exclusive, and a click switches it off) */
+    if (_showsPicture) self.state = _state == NSControlStateValueOff ? NSControlStateValueOn : NSControlStateValueOff;
     id target = self.target;
     SEL action = self.action;
     if (!target && action) {
@@ -128,12 +134,13 @@
    others off (AppKit). The peers do that with a group (_crb_radio_join); the group follows the superview, the action
    and the target, which are known only after the button is made. */
 - (void)_updateRadioGroup {
-    if (!_isRadio || !_peer) return;
+    if (!_isRadio || !_peer || _showsPicture || _pushes) return;
     NSButton *leader = nil;
     if (_superview && self.action) {
         for (NSView *o in _superview->_subviews) {
             if (o == self || ![o isKindOfClass:[NSButton class]]) continue;
             NSButton *b = (NSButton *)o;
+            if (b->_showsPicture || b->_pushes) continue;
             if (b->_isRadio && b->_peer && sel_isEqual(b.action, self.action) && b.target == self.target) {
                 leader = b;
                 break;
@@ -205,22 +212,37 @@
 - (BOOL)isFlipped { return YES; }
 
 - (CRViewPeer)_createPeer {
-    if (_isCheckbox) {
+    if (_isCheckbox && !_showsPicture) {
         return _crb_check_create((__bridge void *)self, _isRadio);
     }
     return _crb_button_create((__bridge void *)self);
 }
 
+/* A check box or radio button which gets a push type looks and is clicked as before on macOS (each click changes the
+   state, also of a push button there); it differs in that a picture of the program no longer follows the state, and
+   that a radio button is no longer exclusive. NSButtonTypeToggle keeps both. */
 - (void)setButtonType:(NSButtonType)type {
     BOOL radio = (type == NSButtonTypeRadio);
-    if ((type == NSButtonTypeSwitch || radio) && (!_isCheckbox || _isRadio != radio)) {
+    if (type == NSButtonTypeSwitch || radio) {
+        if (_isCheckbox && _isRadio == radio && !_pushes) return;
         _state = [self state]; /* what the old widget shows */
         [super setContentHuggingPriority:NSLayoutPriorityDefaultLow
                           forOrientation:NSLayoutConstraintOrientationVertical];
         _isCheckbox = YES;
+        _pushes = NO;
         [self _applyDefaultHugging];
         _isRadio = radio;
-        _radioGrouped = NO;
+        _showsPicture = _image || _alternateImage;
+        [self _replacePeer];
+        return;
+    }
+    BOOL pushes = type != NSButtonTypeToggle;
+    if (!_isCheckbox || _pushes == pushes) return;
+    _state = [self state];
+    _pushes = pushes;
+    if (_showsPicture) {
+        [self _updateImageContent];
+    } else if (_isRadio) {
         [self _replacePeer];
     }
 }
@@ -232,10 +254,17 @@
     CRViewPeer old = _peer;
     _peer = [self _createPeer];
     _crb_view_adopt(_peer, (__bridge void *)self);
-    if (_title) {
-        _crb_check_set_title(_peer, _title);
+    _radioGrouped = NO; /* (the old peer was) */
+    if (_showsPicture) {
+        _crb_button_set_picture_mark(_peer);
+        [self _updateImageContent];
+    } else {
+        if (_title) {
+            _crb_check_set_title(_peer, _title);
+        }
+        if (_isRadio && _pushes) _crb_radio_set_toggles(_peer);
+        _crb_check_set_on(_peer, _isRadio, _state == NSControlStateValueOn, NO);
     }
-    _crb_check_set_on(_peer, _isRadio, _state == NSControlStateValueOn, NO);
     _crb_control_set_enabled(_peer, self.isEnabled);
     [self _applyFont];
     if (_hidden) {
@@ -261,23 +290,52 @@
     _title = [title copy];
     NSString *shown = _title ?: @"";
     if (!_peer) return;
-    if (_isCheckbox) {
+    if (_isCheckbox && !_showsPicture) {
         _crb_check_set_title(_peer, shown);
-    } else if (_image) {
+    } else if (_image || _showsPicture) {
         [self _updateImageContent];
     } else {
         _crb_button_set_label(_peer, (_bezelStyle == NSBezelStyleHelpButton && shown.length == 0) ? @"?" : shown);
     }
 }
 
+/* The picture of a check box or radio button: the alternate one when it is on, if there is one. Room is left where there
+   is only a picture for the other state. */
+- (NSImage *)_pictureForState {
+    if (_alternateImage && _state == NSControlStateValueOn && !_pushes) return _alternateImage;
+    if (_image) return _image;
+    NSImage *room = [[NSImage alloc] initWithSize:_alternateImage.size];
+    [room lockFocus];
+    [room unlockFocus];
+    return room;
+}
+
 /* A push button with a picture shows it, with the title next to it when there is one */
 - (void)_updateImageContent {
-    if (!_peer || _isCheckbox) return;
-    _crb_button_set_content(_peer, _image, _title);
+    if (!_peer || (_isCheckbox && !_showsPicture)) return;
+    _crb_button_set_content(_peer, _showsPicture ? [self _pictureForState] : _image, _title);
+}
+
+/* The pictures of a check box or radio button take the place of its mark, and the mark comes back without them */
+- (void)_imagesChanged {
+    BOOL shows = _isCheckbox && (_image || _alternateImage);
+    if (_peer && shows != _showsPicture) {
+        _state = [self state];
+        _showsPicture = shows;
+        [self _replacePeer];
+    } else {
+        [self _updateImageContent];
+    }
+    /* the picture widget holds a copy of the pixels: a theme change builds it again */
+    if ((_image || _alternateImage) && _peer && !_themeObserved) {
+        _themeObserved = YES;
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(_themeChanged)
+                                                     name:@"NSSystemColorsDidChangeNotification" object:nil];
+    }
 }
 
 - (NSControlStateValue)state {
-    if (_peer && _isCheckbox) {
+    if (_peer && _isCheckbox && !_showsPicture) {
         return _crb_check_is_on(_peer)
             ? NSControlStateValueOn : NSControlStateValueOff;
     }
@@ -285,8 +343,11 @@
 }
 
 - (void)setState:(NSControlStateValue)state {
+    BOOL changed = state != _state;
     _state = state;
-    if (_peer && _isCheckbox) {
+    if (_showsPicture) {
+        if (changed && _alternateImage && !_pushes) [self _updateImageContent];
+    } else if (_peer && _isCheckbox) {
         _crb_check_set_on(_peer, _isRadio, state == NSControlStateValueOn, NO);
     }
 }
@@ -294,17 +355,17 @@
 - (NSImage *)image { return _image; }
 - (void)setImage:(NSImage *)image {
     _image = image;
-    [self _updateImageContent];
-    /* the picture widget holds a copy of the pixels: a theme change builds it again */
-    if (image && _peer && !_themeObserved) {
-        _themeObserved = YES;
-        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(_themeChanged)
-                                                     name:@"NSSystemColorsDidChangeNotification" object:nil];
-    }
+    [self _imagesChanged];
+}
+
+- (NSImage *)alternateImage { return _alternateImage; }
+- (void)setAlternateImage:(NSImage *)alternateImage {
+    _alternateImage = alternateImage;
+    if (_isCheckbox) [self _imagesChanged];
 }
 
 - (void)_themeChanged {
-    if (_image) [self _updateImageContent];
+    if (_image || _alternateImage) [self _updateImageContent];
 }
 
 - (void)dealloc {

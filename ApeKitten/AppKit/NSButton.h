@@ -28,7 +28,11 @@ typedef NS_ENUM(NSUInteger, NSButtonType) {
 @interface NSButton : NSControl
 
 @property (nonatomic, copy) NSString *title;
+/* On a check box or radio button the image takes the place of the mark, and the alternate image shows while the button
+   is on. Both are nil while it shows the mark (AppKit gives the pictures of the mark). A push button shows only the
+   image. */
 @property (nullable, nonatomic, strong) NSImage *image;
+@property (nullable, nonatomic, strong) NSImage *alternateImage;
 @property (nonatomic, assign) NSControlStateValue state;
 @property (nonatomic, copy) NSString *keyEquivalent;
 @property (nonatomic, assign) NSUInteger keyEquivalentModifierMask;

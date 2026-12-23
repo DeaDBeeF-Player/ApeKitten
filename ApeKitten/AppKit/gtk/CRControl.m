@@ -144,14 +144,12 @@ CRViewPeer _crb_check_create(void *view, BOOL radio) {
 void _crb_button_perform_click(CRViewPeer peer) {
     GtkWidget *w = peer;
     if (!w || !gtk_widget_is_sensitive(w)) return;
-#if CR_GTK == 3
-    /* GTK 3 activates a button with a 250 ms timeout (to show it pressed), and returns at once: AppKit's click has
+    /* GTK activates a button with a 250 ms timeout (to show it pressed), and returns at once: AppKit's click has
        been performed when performClick: returns */
     if (GTK_IS_BUTTON(w)) {
-        gtk_button_clicked(GTK_BUTTON(w));
+        g_signal_emit_by_name(w, "clicked");
         return;
     }
-#endif
     gtk_widget_activate(w);
 }
 
@@ -175,6 +173,11 @@ void _crb_button_set_framed(CRViewPeer peer, BOOL framed) {
     _cr_gtk_button_set_framed(peer, framed ? TRUE : FALSE);
     if (framed) _cr_gtk_remove_class(peer, "cr-borderless");
     else _cr_gtk_add_class(peer, "cr-borderless");
+}
+
+void _crb_button_set_picture_mark(CRViewPeer peer) {
+    _crb_button_set_framed(peer, NO);
+    _cr_gtk_add_class(peer, "cr-picture-mark");
 }
 
 void _crb_button_set_default(CRViewPeer peer, BOOL isDefault) {
@@ -217,6 +220,7 @@ void _crb_check_set_on(CRViewPeer peer, BOOL radio, BOOL on, BOOL notify) {
     }
     if (radio) _cr_gtk_radio_set_active(peer, on);
     else _cr_gtk_check_set_active(peer, on);
+    g_object_set_data(G_OBJECT(peer), "cr-was-on", GINT_TO_POINTER(on ? 1 : 0));
     if (!notify) {
         g_signal_handlers_unblock_matched(peer, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (gpointer)_cr_button_clicked_cb, NULL);
     }
@@ -227,6 +231,28 @@ void _crb_radio_join(CRViewPeer peer, CRViewPeer leader) {
     g_signal_handlers_block_matched(peer, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (gpointer)_cr_button_clicked_cb, NULL);
     _cr_gtk_radio_join(peer, leader);
     g_signal_handlers_unblock_matched(peer, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (gpointer)_cr_button_clicked_cb, NULL);
+}
+
+#if CR_GTK == 3
+/* (after GTK's own handling of the click, which leaves a radio button on that is on) */
+static void _cr_radio_toggles_clicked_cb(GtkWidget *w, gpointer user_data) {
+    BOOL on = _cr_gtk_check_get_active(w);
+    BOOL again = on && g_object_get_data(G_OBJECT(w), "cr-was-on");
+    g_object_set_data(G_OBJECT(w), "cr-was-on", GINT_TO_POINTER(on && !again ? 1 : 0));
+    if (!again) return;
+    _cr_gtk_radio_set_active(w, FALSE);
+    [(__bridge NSButton *)user_data _peerClicked];
+}
+#endif
+
+void _crb_radio_set_toggles(CRViewPeer peer) {
+#if CR_GTK == 3
+    void *view = g_object_get_data(G_OBJECT(peer), "cr-nsview");
+    g_signal_connect(peer, "clicked", G_CALLBACK(_cr_radio_toggles_clicked_cb), view);
+#else
+    /* a check button which is in no group does that (and has the square look: GTK 4 draws a round one only in a group) */
+    g_object_set_data(G_OBJECT(peer), "cr-is-radio", NULL);
+#endif
 }
 
 /* --- Popup button: a GtkDropDown on GTK 4; on GTK 3 a GtkComboBoxText (its list is a GtkMenu, opened by click or keys,
