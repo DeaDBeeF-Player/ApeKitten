@@ -206,8 +206,16 @@ CGGradientRef CGGradientCreateWithColorComponents(CGColorSpaceRef space, const C
     }
     g->count = count;
     for (size_t i = 0; i < count; i++) {
-        g->stops[i][0] = locations ? locations[i] : (count > 1 ? (double)i / (double)(count - 1) : 0.0);
-        for (int k = 0; k < 4; k++) g->stops[i][k + 1] = components[i * 4 + k];
+        double location = locations ? locations[i] : (count > 1 ? (double)i / (double)(count - 1) : 0.0);
+        if (!(location >= 0 && location <= 1)) {
+            CGGradientRelease(g);
+            return NULL;
+        }
+        /* ordered by location, equal ones as they come */
+        size_t at = i;
+        for (; at > 0 && g->stops[at - 1][0] > location; at--) memcpy(g->stops[at], g->stops[at - 1], sizeof(*g->stops));
+        g->stops[at][0] = location;
+        for (int k = 0; k < 4; k++) g->stops[at][k + 1] = components[i * 4 + k];
     }
     return g;
 }

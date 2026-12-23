@@ -92,6 +92,35 @@
     return [_colors[next - 1] blendedColorWithFraction:(location - from) / (to - from) ofColor:_colors[next]];
 }
 
+/* What is drawn is the part of the gradient from 0 to 1, with the colours which stops outside of it give its ends; those
+   go on where the drawing goes beyond the ends. To be released; NULL without memory. */
+- (CGGradientRef)_createCGGradient {
+    NSUInteger count = _colors.count, used = 0;
+    CGFloat *stops = calloc(count + 2, 5 * sizeof(*stops)); /* four components each, then the locations */
+    if (!stops) return NULL;
+    CGFloat *locations = stops + (count + 2) * 4;
+    for (NSUInteger i = 0; i < count; i++) {
+        double location = _locations[i].doubleValue;
+        if (!(location >= 0 && location <= 1)) continue;
+        if (used == 0 && location > 0) {
+            [[self interpolatedColorAtLocation:0] getComponents:stops];
+            used++;
+        }
+        [_colors[i] getComponents:stops + used * 4];
+        locations[used++] = location;
+    }
+    if (used == 0) [[self interpolatedColorAtLocation:0] getComponents:stops + 4 * used++];
+    if (locations[used - 1] < 1) {
+        [[self interpolatedColorAtLocation:1] getComponents:stops + used * 4];
+        locations[used++] = 1;
+    }
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGGradientRef gradient = CGGradientCreateWithColorComponents(space, stops, locations, used);
+    CGColorSpaceRelease(space);
+    free(stops);
+    return gradient;
+}
+
 - (void)drawInRect:(NSRect)rect angle:(CGFloat)angle {
     CGContextRef cg = [NSGraphicsContext currentContext].CGContext;
     if (!cg) return;
@@ -104,18 +133,7 @@
     double dx = cos(rad) * half;
     double dy = sin(rad) * half;
 
-    NSUInteger count = _colors.count;
-    CGFloat *stops = calloc(count, 5 * sizeof(*stops)); /* four components each, then the locations */
-    if (!stops) return;
-    CGFloat *locations = stops + count * 4;
-    for (NSUInteger i = 0; i < count; i++) {
-        [_colors[i] getComponents:stops + i * 4];
-        locations[i] = _locations[i].doubleValue;
-    }
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGGradientRef gradient = CGGradientCreateWithColorComponents(space, stops, locations, count);
-    CGColorSpaceRelease(space);
-    free(stops);
+    CGGradientRef gradient = [self _createCGGradient];
     CGContextSaveGState(cg);
     CGContextClipToRect(cg, NSRectToCGRect(rect));
     CGContextDrawLinearGradient(cg, gradient, CGPointMake(cx - dx, cy - dy), CGPointMake(cx + dx, cy + dy),

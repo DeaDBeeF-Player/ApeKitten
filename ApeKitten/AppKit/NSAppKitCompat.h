@@ -719,7 +719,8 @@ typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
 - (nullable instancetype)initWithColors:(NSArray<NSColor *> *)colorArray;
 /* pairs of a colour and its location (a CGFloat), then nil */
 - (nullable instancetype)initWithColorsAndLocations:(NSColor *)firstColor, ... __attribute__((sentinel));
-/* locations: one for each colour, or NULL for evenly spaced ones. There are only RGB colour spaces. */
+/* locations: one for each colour, or NULL for evenly spaced ones. They may be in any order and outside of 0 to 1, which
+   is the part that is drawn. There are only RGB colour spaces. */
 - (nullable instancetype)initWithColors:(NSArray<NSColor *> *)colorArray
                             atLocations:(nullable const CGFloat *)locations
                              colorSpace:(NSColorSpace *)colorSpace;

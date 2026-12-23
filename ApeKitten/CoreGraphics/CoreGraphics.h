@@ -108,7 +108,7 @@ typedef enum {
     kCGGradientDrawsBeforeStartLocation = 1,
     kCGGradientDrawsAfterEndLocation = 2
 } CGGradientDrawingOptions;
-/* locations == NULL: evenly spaced from 0 to 1 */
+/* locations == NULL: evenly spaced from 0 to 1. They may be in any order; NULL when one of them is not from 0 to 1. */
 extern CGGradientRef CGGradientCreateWithColorComponents(CGColorSpaceRef space, const CGFloat *components,
                                                          const CGFloat *locations, size_t count);
 extern void CGGradientRelease(CGGradientRef gradient);

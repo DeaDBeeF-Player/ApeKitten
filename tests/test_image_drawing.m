@@ -261,6 +261,59 @@ static void test_gradient_stops(void) {
     ASSERT_DOUBLE_EQ([g interpolatedColorAtLocation:0.5].redComponent, 0, 0.001);
 }
 
+/* Locations outside of 0 to 1, in any order, and several at one place */
+static void test_gradient_stops_outside_and_unsorted(void) {
+    static const struct {
+        CGFloat locations[3];
+        uint32_t row[10]; /* every 11th pixel */
+    } cases[] = {
+        { { -0.5, 0.5, 1.5 }, { 0xFF7E8100, 0xFF639C00, 0xFF47B900, 0xFF2AD400, 0xFF0FF000, 0xFF00F00F, 0xFF00D42B,
+                                0xFF00B847, 0xFF009C62, 0xFF00817F } },
+        { { 2, 0.5, -1 }, { 0xFF00AB54, 0xFF00BD42, 0xFF00D030, 0xFF00E21C, 0xFF00F50A, 0xFF0AF500, 0xFF1CE200,
+                            0xFF2FD000, 0xFF42BD00, 0xFF54AB00 } },
+        { { 0, 0.5, 0.5 }, { 0xFFFD0200, 0xFFC53A00, 0xFF8E7200, 0xFF55A900, 0xFF1EE100, 0xFF0000FF, 0xFF0000FF,
+                             0xFF0000FF, 0xFF0000FF, 0xFF0000FF } },
+        { { 2, 3, 4 }, { RED, RED, RED, RED, RED, RED, RED, RED, RED, RED } },
+        { { -3, -2, -1 }, { 0xFF0000FF, 0xFF0000FF, 0xFF0000FF, 0xFF0000FF, 0xFF0000FF, 0xFF0000FF, 0xFF0000FF,
+                            0xFF0000FF, 0xFF0000FF, 0xFF0000FF } },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        NSGradient *g = [[NSGradient alloc] initWithColors:three_colours() atLocations:cases[i].locations
+                                                colorSpace:[NSColorSpace sRGBColorSpace]];
+        NSImage *img = gradient_image(g, NSMakeRect(0, 0, 100, 50), 0, NO);
+        for (int k = 0; k < 10; k++) ASSERT_NEAR_PIXEL(img, k * 11, 25, cases[i].row[k]);
+    }
+
+    /* the stops keep their locations, and what is outside of 0 to 1 can be asked for */
+    NSGradient *g = [[NSGradient alloc] initWithColorsAndLocations:rgb(1, 0, 0), 1.5, rgb(0, 0, 1), -0.5, nil];
+    CGFloat location = 0;
+    [g getColor:NULL location:&location atIndex:0];
+    ASSERT_DOUBLE_EQ(location, -0.5, 0.001);
+    ASSERT_DOUBLE_EQ([g interpolatedColorAtLocation:1.25].redComponent, 0.875, 0.001);
+
+    /* CoreGraphics orders the locations too, but takes none outside of 0 to 1 */
+    const CGFloat colours[12] = { 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1 };
+    const CGFloat outside[3] = { -0.5, 0.5, 1 }, above[3] = { 0, 0.5, 1.01 }, unsorted[3] = { 0.8, 0.2, 0.5 };
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    ASSERT_TRUE(CGGradientCreateWithColorComponents(space, colours, outside, 3) == NULL);
+    ASSERT_TRUE(CGGradientCreateWithColorComponents(space, colours, above, 3) == NULL);
+    CGGradientRef gradient = CGGradientCreateWithColorComponents(space, colours, unsorted, 3);
+    CGColorSpaceRelease(space);
+    ASSERT_TRUE(gradient != NULL);
+    NSImage *img = [NSImage imageWithSize:NSMakeSize(100, 50) flipped:NO drawingHandler:^BOOL(NSRect bounds) {
+        (void)bounds;
+        CGContextDrawLinearGradient([NSGraphicsContext currentContext].CGContext, gradient, CGPointMake(0, 0),
+                                    CGPointMake(100, 0), (CGGradientDrawingOptions)3);
+        return YES;
+    }];
+    ASSERT_NEAR_PIXEL(img, 10, 25, 0xFF00FF00u);
+    ASSERT_NEAR_PIXEL(img, 35, 25, 0xFF007D82u);
+    ASSERT_NEAR_PIXEL(img, 50, 25, 0xFF0400FBu);
+    ASSERT_NEAR_PIXEL(img, 65, 25, 0xFF84007Bu);
+    ASSERT_NEAR_PIXEL(img, 90, 25, RED);
+    CGGradientRelease(gradient); /* (the image was drawn when it was asked for pixels) */
+}
+
 /* CGContextDrawLinearGradient without the options: the outer stops are inside of the line */
 static void test_cg_gradient_inner_stops_without_options(void) {
     NSImage *img = [NSImage imageWithSize:NSMakeSize(100, 50)
@@ -1554,6 +1607,7 @@ void run_image_drawing_tests(void) {
     RUN_TEST(test_gradient_middle_stops);
     RUN_TEST(test_gradient_angle_geometry);
     RUN_TEST(test_gradient_stops);
+    RUN_TEST(test_gradient_stops_outside_and_unsorted);
     RUN_TEST(test_cg_gradient_inner_stops_without_options);
     RUN_TEST(test_context_alpha_colours);
     RUN_TEST(test_context_alpha_state);
