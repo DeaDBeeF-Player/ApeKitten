@@ -1013,6 +1013,56 @@ void _crb_window_set_icon(CRWindowPeer peer, CGImageRef image) {
     (void)image;
 }
 
+#if CR_GTK == 3
+/* A window which cannot be resized and has a new size, with a window manager: when an answer to an earlier change (the
+   move which comes with the size) arrives first, GTK 3 may keep the old size, also as the least and the largest one,
+   and not ask for the new one any more. So the size is looked at a few times, and asked for again if the window has
+   another one. */
+typedef struct {
+    GtkWidget *window, *box;
+    int checks;
+} _CRSizeCheck;
+
+static void _cr_size_check_free(gpointer data) {
+    _CRSizeCheck *check = data;
+    g_object_unref(check->window);
+    g_object_unref(check->box);
+    g_free(check);
+}
+
+static int _cr_length_missing(int length, int least, int natural) {
+    return length < least ? least - length : length > natural ? natural - length : 0;
+}
+
+static gboolean _cr_size_check_cb(gpointer data) {
+    _CRSizeCheck *check = data;
+    GdkWindow *gdk = gtk_widget_get_window(check->window);
+    if (!gdk || !gtk_widget_get_mapped(check->window) || gtk_window_get_resizable(GTK_WINDOW(check->window)) ||
+        (gdk_window_get_state(gdk) & (GDK_WINDOW_STATE_FULLSCREEN | GDK_WINDOW_STATE_MAXIMIZED))) {
+        return G_SOURCE_REMOVE;
+    }
+    GtkRequisition least, natural;
+    gtk_widget_get_preferred_size(check->box, &least, &natural);
+    int dw = _cr_length_missing(_cr_gtk_width(check->box), least.width, natural.width);
+    int dh = _cr_length_missing(_cr_gtk_height(check->box), least.height, natural.height);
+    if (dw || dh) {
+        /* (through GTK, not to the window manager directly: that has the old size as the least and the largest one) */
+        _cr_gtk_window_set_size(check->window, _cr_gtk_width(check->box) + dw, _cr_gtk_height(check->box) + dh);
+        gtk_widget_queue_resize(check->window);
+    }
+    return --check->checks > 0 ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
+}
+
+static void _cr_window_check_size_later(_CRGtkWindow *s) {
+    if (!gtk_widget_get_mapped(s->window)) return;
+    _CRSizeCheck *check = g_new0(_CRSizeCheck, 1);
+    check->window = g_object_ref(s->window);
+    check->box = g_object_ref(s->rootBox);
+    check->checks = 5;
+    g_timeout_add_full(G_PRIORITY_DEFAULT, 50, _cr_size_check_cb, check, _cr_size_check_free);
+}
+#endif
+
 void _crb_window_set_size(CRWindowPeer peer, int width, int height) {
     _CRGtkWindow *s = _cr_peer(peer);
 #if CR_GTK == 3
@@ -1021,7 +1071,10 @@ void _crb_window_set_size(CRWindowPeer peer, int width, int height) {
     /* GTK 3 gives a window which cannot be resized the size its content asks for, not its default size, and a content
        which asks for nothing (the views place themselves) makes that 200 x 200: the root box asks for the size (the
        size request of the window itself would count GTK's own title bar and shadow) */
-    if (!gtk_window_get_resizable(GTK_WINDOW(window))) gtk_widget_set_size_request(s->rootBox, width, height);
+    if (!gtk_window_get_resizable(GTK_WINDOW(window))) {
+        gtk_widget_set_size_request(s->rootBox, width, height);
+        _cr_window_check_size_later(s);
+    }
 #else
     s->wantedWidth = width;
     s->wantedHeight = height;

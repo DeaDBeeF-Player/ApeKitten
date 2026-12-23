@@ -567,6 +567,43 @@ static void test_window_tells_of_its_size(void) {
     [window close];
 }
 
+/* A window which the user cannot resize takes the size of each page it shows, also of a shorter one, with its top in
+   place, as a preferences window does. Run it with a window manager too (make test-wm): GTK 3 did not ask for the
+   shorter size there. Without one (GTK 3) the window is given its old size back, as such a window manager would. */
+static void test_fixed_window_shrinks_to_a_shorter_page(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 320, 300)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    [window makeKeyAndOrderFront:nil];
+    pump(300);
+    const CGFloat heights[] = { 500, 330, 331, 250, 510, 220 };
+    CGFloat got[6], gotAgain = 220;
+    for (int i = 0; i < 6; i++) {
+        NSView *page = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 320, heights[i])];
+        NSRect old = window.frame, frame = [window frameRectForContentRect:page.frame];
+        frame.origin.x = old.origin.x;
+        frame.origin.y = NSMaxY(old) - frame.size.height;
+        window.contentView = page;
+        [window setFrame:frame display:YES animate:YES];
+        pump(500);
+        got[i] = window.contentView.frame.size.height;
+    }
+#if !defined(_WIN32) && CR_GTK == 3
+    [window setContentSize:NSMakeSize(320, 400)];
+    pump(500);
+    [window setContentSize:NSMakeSize(320, 220)];
+    pump(20);
+    gdk_window_resize(gtk_widget_get_window([window _gtkWindowWidget]), 320, 400);
+    pump(500);
+    gotAgain = window.contentView.frame.size.height;
+#endif
+    [window close];
+    for (int i = 0; i < 6; i++) ASSERT_DOUBLE_EQ(got[i], heights[i], 0.5);
+    ASSERT_DOUBLE_EQ(gotAgain, 220, 0.5);
+}
+
 /* scrollRectToVisible: moves the least, and tells whether it did */
 static void test_scroll_rect_to_visible(void) {
     CRScrollFixture f = make_fixture();
@@ -905,6 +942,7 @@ void run_scroll_notifications_tests(void) {
     RUN_TEST(test_tracking_areas_are_updated_with_the_view);
 #endif
     RUN_TEST(test_window_tells_of_its_size);
+    RUN_TEST(test_fixed_window_shrinks_to_a_shorter_page);
     RUN_TEST(test_scroll_rect_to_visible);
     RUN_TEST(test_header_follows_the_scroll);
     RUN_TEST(test_frame_change_notifications);
