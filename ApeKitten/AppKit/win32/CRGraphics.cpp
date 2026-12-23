@@ -193,6 +193,114 @@ uint32_t scale_pixel(uint32_t p, unsigned k) {
     return (a << 24) | (r << 16) | (g << 8) | b;
 }
 
+uint32_t add_pixels(uint32_t p, uint32_t q) {
+    uint32_t sum = 0;
+    for (int shift = 0; shift < 32; shift += 8) {
+        unsigned k = ((p >> shift) & 255) + ((q >> shift) & 255);
+        sum |= (k > 255 ? 255u : k) << shift;
+    }
+    return sum;
+}
+
+/* --- NSCompositingOperation, by its numbers --- */
+
+double luminosity(const double k[3]) {
+    return 0.3 * k[0] + 0.59 * k[1] + 0.11 * k[2];
+}
+
+double smallest(const double k[3]) { return fmin(k[0], fmin(k[1], k[2])); }
+double largest(const double k[3]) { return fmax(k[0], fmax(k[1], k[2])); }
+
+/* The colour with another luminosity, brought back into the range */
+void set_luminosity(double k[3], double wanted) {
+    double d = wanted - luminosity(k);
+    for (int i = 0; i < 3; i++) k[i] += d;
+    double low = smallest(k), high = largest(k);
+    for (int i = 0; i < 3; i++) {
+        if (low < 0) k[i] = wanted + (k[i] - wanted) * wanted / (wanted - low);
+        if (high > 1) k[i] = wanted + (k[i] - wanted) * (1 - wanted) / (high - wanted);
+    }
+}
+
+void set_saturation(double k[3], double wanted) {
+    double low = smallest(k), range = largest(k) - low;
+    for (int i = 0; i < 3; i++) k[i] = range > 0 ? (k[i] - low) * wanted / range : 0;
+}
+
+/* One channel of the blend modes 14 to 24: the colour s of the picture over the colour d */
+double blend_channel(double s, double d, int operation) {
+    switch (operation) {
+    case 14: return s * d;
+    case 15: return s + d - s * d;
+    case 16: return d <= 0.5 ? 2 * s * d : 1 - 2 * (1 - s) * (1 - d);
+    case 17: return fmin(s, d);
+    case 18: return fmax(s, d);
+    case 19: return d <= 0 ? 0 : (s >= 1 ? 1 : fmin(1, d / (1 - s)));
+    case 20: return d >= 1 ? 1 : (s <= 0 ? 0 : 1 - fmin(1, (1 - d) / s));
+    case 21: return d * (d + 2 * s * (1 - d)); /* without a square root, as CoreGraphics */
+    case 22: return s <= 0.5 ? 2 * s * d : 1 - 2 * (1 - s) * (1 - d);
+    case 23: return fabs(s - d);
+    default: return s + d - 2 * s * d;
+    }
+}
+
+/* The blend modes, 14 (multiply) to 28 (luminosity) */
+uint32_t blend_pixel(uint32_t src, uint32_t dst, int operation) {
+    double sa = (src >> 24) / 255.0, da = (dst >> 24) / 255.0;
+    if (sa <= 0) return dst;
+    if (da <= 0) return src;
+    double s[3], d[3], both[3];
+    for (int i = 0; i < 3; i++) {
+        s[i] = fmin(1, ((src >> (16 - 8 * i)) & 255) / 255.0 / sa);
+        d[i] = fmin(1, ((dst >> (16 - 8 * i)) & 255) / 255.0 / da);
+        both[i] = operation < 25 ? blend_channel(s[i], d[i], operation) : (operation == 28 ? d[i] : s[i]);
+    }
+    if (operation == 25) {
+        set_saturation(both, largest(d) - smallest(d));
+    } else if (operation == 26) {
+        memcpy(both, d, sizeof(both));
+        set_saturation(both, largest(s) - smallest(s));
+    }
+    if (operation >= 25) set_luminosity(both, luminosity(operation == 28 ? s : d));
+    uint32_t result = (uint32_t)to_byte(sa + da - sa * da) << 24;
+    for (int i = 0; i < 3; i++) {
+        double k = s[i] * sa * (1 - da) + d[i] * da * (1 - sa) + both[i] * sa * da;
+        result |= (uint32_t)to_byte(k) << (16 - 8 * i);
+    }
+    return result;
+}
+
+/* Both pixels are premultiplied */
+uint32_t composite_pixel(uint32_t src, uint32_t dst, int operation) {
+    unsigned sa = src >> 24, da = dst >> 24, s = 255, d = 255 - sa;
+    switch (operation) {
+    case 0: return 0;                                /* clear */
+    case 1: return src;                              /* copy */
+    case 3: s = da; d = 0; break;                    /* source in */
+    case 4: s = 255 - da; d = 0; break;              /* source out */
+    case 5: s = da; break;                           /* source atop */
+    case 6: s = 255 - da; d = 255; break;            /* destination over */
+    case 7: s = 0; d = sa; break;                    /* destination in */
+    case 8: s = 0; break;                            /* destination out */
+    case 9: s = 255 - da; d = sa; break;             /* destination atop */
+    case 10: s = 255 - da; break;                    /* xor */
+    case 13: return add_pixels(src, dst);            /* plus lighter */
+    case 11: {                                       /* plus darker: what both lack of white is added */
+        int alpha = (int)(sa + da > 255 ? 255 : sa + da);
+        uint32_t result = (uint32_t)alpha << 24;
+        for (int shift = 0; shift < 24; shift += 8) {
+            int k = alpha - (int)(sa - ((src >> shift) & 255)) - (int)(da - ((dst >> shift) & 255));
+            if (k > 0) result |= (uint32_t)k << shift;
+        }
+        return result;
+    }
+    default:
+        if (operation >= 14 && operation <= 28) return blend_pixel(src, dst, operation);
+        break;                                       /* source over, highlight */
+    }
+    return add_pixels(scale_pixel(src, s), scale_pixel(dst, d));
+}
+
 /* --- the path --- */
 
 int reserve_points(CGContext *c, int more) {
@@ -455,14 +563,22 @@ int covered(double scale, double offset, int size, int target, int *first) {
     return hi > lo ? (int)(hi - lo) : 0;
 }
 
-void draw_bitmap(CGContext *c, CGImage *image, const Mat &m, double alpha);
+void draw_bitmap(CGContext *c, CGImage *image, const Mat &m, double alpha, int margin = 0);
 
 /* Without interpolation GDI+ picks other pixels than CoreGraphics does: the scaled picture is made here, and drawn
    pixel for pixel */
-void draw_nearest(CGContext *c, CGImage *image, const Mat &m, double alpha) {
+void draw_nearest(CGContext *c, CGImage *image, const Mat &m, double alpha, int margin) {
     int left, top;
     int w = covered(m.a, m.tx, image->w, c->target->w, &left);
     int h = covered(m.d, m.ty, image->h, c->target->h, &top);
+    if (margin) { /* the pixels which the edges only touch too */
+        int right = left + w < c->target->w ? left + w + 1 : left + w;
+        int bottom = top + h < c->target->h ? top + h + 1 : top + h;
+        if (left > 0) left--;
+        if (top > 0) top--;
+        w = right - left;
+        h = bottom - top;
+    }
     if (!w || !h) return;
     CGImage *scaled = _cr_image_create((size_t)w, (size_t)h);
     int *xs = (int *)malloc((size_t)(w + h) * sizeof(*xs));
@@ -483,12 +599,14 @@ void draw_nearest(CGContext *c, CGImage *image, const Mat &m, double alpha) {
     _cr_image_release(scaled);
 }
 
-/* Draws the image with its pixels mapped to the device by m, its opacity multiplied with the global alpha */
-void draw_bitmap(CGContext *c, CGImage *image, const Mat &m, double alpha) {
+/* Draws the image with its pixels mapped to the device by m, its opacity multiplied with the global alpha. With a margin
+   the picture goes on (mirrored) for a few device pixels beyond its edges, so that these are not soft: the caller cuts it
+   off. */
+void draw_bitmap(CGContext *c, CGImage *image, const Mat &m, double alpha, int margin) {
     if (!image || !(alpha * c->cur.alpha > 0.0)) return;
     int exact = m.a == 1.0 && m.d == 1.0 && m.b == 0.0 && m.c == 0.0 && m.tx == floor(m.tx) && m.ty == floor(m.ty);
     if (!exact && c->cur.interpolation == 1 && m.b == 0.0 && m.c == 0.0 && m.a != 0.0 && m.d != 0.0) {
-        draw_nearest(c, image, m, alpha);
+        draw_nearest(c, image, m, alpha, margin);
         return;
     }
     alpha *= c->cur.alpha;
@@ -512,12 +630,17 @@ void draw_bitmap(CGContext *c, CGImage *image, const Mat &m, double alpha) {
     c->g->SetInterpolationMode(exact || quality == 1   ? Gdiplus::InterpolationModeNearestNeighbor
                                : quality == 2          ? Gdiplus::InterpolationModeBilinear
                                                        : Gdiplus::InterpolationModeHighQualityBilinear);
-    Gdiplus::RectF dst(0, 0, (Gdiplus::REAL)image->w, (Gdiplus::REAL)image->h);
+    double across = 0, down = 0;
+    if (margin) {
+        across = ceil(2 / hypot(m.a, m.b));
+        down = ceil(2 / hypot(m.c, m.d));
+    }
+    Gdiplus::RectF dst((Gdiplus::REAL)-across, (Gdiplus::REAL)-down, (Gdiplus::REAL)(image->w + 2 * across),
+                       (Gdiplus::REAL)(image->h + 2 * down));
     /* a bitmap of its own over the same pixels: other threads may draw this image now, and a GDI+ object is busy for
        all but one of them */
     Gdiplus::Bitmap source(image->w, image->h, (INT)image->row * 4, PixelFormat32bppPARGB, (BYTE *)image->px);
-    c->g->DrawImage(&source, dst, 0, 0, (Gdiplus::REAL)image->w, (Gdiplus::REAL)image->h, Gdiplus::UnitPixel,
-                    &attributes);
+    c->g->DrawImage(&source, dst, dst.X, dst.Y, dst.Width, dst.Height, Gdiplus::UnitPixel, &attributes);
     set_identity(c->g);
     end_paint(c);
 }
@@ -1104,9 +1227,8 @@ void _cr_gfx_paint_path(struct CGContext *c, int stroke, const double rgba[4]) {
     clear_path(c);
 }
 
-void _cr_gfx_draw_image(struct CGContext *c, double x, double y, double w, double h, struct CGImage *image,
-                        double alpha) {
-    if (!c || !image || !(w > 0) || !(h > 0)) return;
+/* The transform from the pixels of an image which is drawn in the rectangle to the device */
+static Mat image_matrix(CGContext *c, double x, double y, double w, double h, const CGImage *image) {
     Mat m = c->cur.ctm;
     /* upright either way: the first row of the image is at the end of the rectangle which is the top one before any
        transform of the program */
@@ -1126,8 +1248,88 @@ void _cr_gfx_draw_image(struct CGContext *c, double x, double y, double w, doubl
         m.tx = floor(m.tx + 0.5);
         m.ty = floor(m.ty + 0.5);
     }
-    if (image == c->target) return;
-    draw_bitmap(c, image, m, alpha);
+    return m;
+}
+
+void _cr_gfx_draw_image(struct CGContext *c, double x, double y, double w, double h, struct CGImage *image,
+                        double alpha) {
+    if (!c || !image || !(w > 0) || !(h > 0) || image == c->target) return;
+    draw_bitmap(c, image, image_matrix(c, x, y, w, h, image), alpha);
+}
+
+void _cr_gfx_composite_image(struct CGContext *c, const double rect[4], const double whole[4], struct CGImage *image,
+                             int operation, double alpha) {
+    if (!c || !image || image == c->target || !(rect[2] > 0) || !(rect[3] > 0) || !(whole[2] > 0) || !(whole[3] > 0)) {
+        return;
+    }
+    Mat inverse;
+    int x0, y0, x1, y1;
+    if (!invert(c->cur.ctm, &inverse) || !clip_bounds(c, &x0, &y0, &x1, &y1)) return;
+    /* the rectangle on the device, and the pixels it touches */
+    Gdiplus::PointF corners[4];
+    double left = INFINITY, top = INFINITY, right = -INFINITY, bottom = -INFINITY;
+    for (int i = 0; i < 4; i++) {
+        double x, y;
+        apply(c->cur.ctm, rect[0] + (i == 1 || i == 2 ? rect[2] : 0), rect[1] + (i > 1 ? rect[3] : 0), &x, &y);
+        corners[i] = Gdiplus::PointF((Gdiplus::REAL)x, (Gdiplus::REAL)y);
+        left = fmin(left, x);
+        right = fmax(right, x);
+        top = fmin(top, y);
+        bottom = fmax(bottom, y);
+    }
+    if (left > x0) x0 = (int)fmin(floor(left), x1);
+    if (top > y0) y0 = (int)fmin(floor(top), y1);
+    if (right < x1) x1 = (int)fmax(ceil(right), x0);
+    if (bottom < y1) y1 = (int)fmax(ceil(bottom), y0);
+    if (x1 <= x0 || y1 <= y0) return;
+
+    /* the picture with its opacity on a layer, and on another one how much of each pixel the rectangle and the clip
+       leave to it */
+    CGImage *picture = _cr_image_create((size_t)(x1 - x0), (size_t)(y1 - y0));
+    CGImage *shape = _cr_image_create((size_t)(x1 - x0), (size_t)(y1 - y0));
+    CGContext *layer = _cr_gfx_create(picture);
+    if (layer && shape) {
+        Mat m = image_matrix(c, whole[0], whole[1], whole[2], whole[3], image);
+        m.tx -= x0;
+        m.ty -= y0;
+        layer->cur.interpolation = c->cur.interpolation;
+        layer->cur.alpha = c->cur.alpha;
+        draw_bitmap(layer, image, m, alpha, 1);
+        flush(layer);
+        {
+            Gdiplus::Graphics g(shape->bmp);
+            setup_graphics(&g);
+            Gdiplus::Region clip;
+            set_identity(c->g);
+            c->g->GetClip(&clip);
+            clip.Translate((Gdiplus::REAL)-x0, (Gdiplus::REAL)-y0);
+            g.SetClip(&clip);
+            g.TranslateTransform((Gdiplus::REAL)-x0, (Gdiplus::REAL)-y0);
+            Gdiplus::SolidBrush white(Gdiplus::Color(255, 255, 255, 255));
+            g.FillPolygon(&white, corners, 4);
+            g.Flush(Gdiplus::FlushIntentionSync);
+        }
+        flush(c);
+        uint32_t opaque = c->target->opaque ? 0xFF000000u : 0;
+        for (int y = y0; y < y1; y++) {
+            const uint32_t *src = picture->px + (size_t)(y - y0) * picture->row;
+            const uint32_t *part = shape->px + (size_t)(y - y0) * shape->row;
+            const BYTE *mask = c->cur.mask ? c->cur.mask->at(y) : NULL;
+            uint32_t *dst = c->target->px + (size_t)y * c->target->row;
+            for (int x = x0; x < x1; x++) {
+                unsigned k = part[x - x0] >> 24;
+                if (mask) k = (k * mask[x] + 127) / 255;
+                if (!k) continue;
+                uint32_t there = dst[x] | opaque;
+                uint32_t result = composite_pixel(src[x - x0], there, operation);
+                if (k < 255) result = add_pixels(scale_pixel(result, k), scale_pixel(there, 255 - k));
+                dst[x] = result | opaque;
+            }
+        }
+    }
+    _cr_gfx_release(layer);
+    _cr_image_release(shape);
+    _cr_image_release(picture);
 }
 
 void *_cr_gfx_begin_text(struct CGContext *c) {

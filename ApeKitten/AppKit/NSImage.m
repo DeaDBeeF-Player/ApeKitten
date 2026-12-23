@@ -7,6 +7,7 @@
    (backend/_crb_image.h). */
 
 #import "_CRImage.h"
+#import "backend/_crb_drawing.h"
 #import <math.h>
 #import <pthread.h>
 #import <string.h>
@@ -357,7 +358,8 @@ CGImageRef _CRImageCopySurface(NSImage *image, int pixelWidth, int pixelHeight, 
            fromRect:(NSRect)fromRect
           operation:(NSUInteger)op
            fraction:(CGFloat)delta {
-    [self drawInRect:NSMakeRect(point.x, point.y, _size.width, _size.height)
+    NSSize size = fromRect.size.width == 0 || fromRect.size.height == 0 ? _size : fromRect.size;
+    [self drawInRect:NSMakeRect(point.x, point.y, size.width, size.height)
             fromRect:fromRect
            operation:op
             fraction:delta];
@@ -378,30 +380,44 @@ CGImageRef _CRImageCopySurface(NSImage *image, int pixelWidth, int pixelHeight, 
           fromRect:(NSRect)srcSpacePortionRect
          operation:(NSUInteger)op
           fraction:(CGFloat)delta {
-    (void)srcSpacePortionRect;
-    (void)op;
     if (!_surface && !_pdf && !_handler) return;
     NSGraphicsContext *ctx = [NSGraphicsContext currentContext];
     if (!ctx) return;
     CGContextRef cg = ctx.CGContext;
     if (!cg) return;
-    if (_pdf || _handler) {
-        /* drawn from the vectors (or by the handler) at the pixel size of the destination (an icon without geometry
-           draws nothing) */
-        if (dstSpacePortionRect.size.width <= 0 || dstSpacePortionRect.size.height <= 0) return;
-        CGImageRef bitmap = [self _copySurfaceForDestination:dstSpacePortionRect.size context:cg];
-        if (!bitmap) return;
-        CGContextSaveGState(cg);
-        CGContextSetAlpha(cg, delta); /* in place of the context's alpha, as in AppKit */
-        CGContextDrawImage(cg, dstSpacePortionRect, bitmap);
-        CGContextRestoreGState(cg);
-        CGImageRelease(bitmap);
-        return;
+    NSRect into = dstSpacePortionRect, from = srcSpacePortionRect;
+    /* the size of an empty source rectangle is that of the image; its origin counts */
+    if (from.size.width == 0 || from.size.height == 0) from.size = _size;
+    if (!(into.size.width > 0) || !(into.size.height > 0) || !(from.size.width > 0) || !(from.size.height > 0)) return;
+
+    /* The part of the image which the source rectangle covers: what is outside of the image changes nothing, whatever
+       the operation. y goes up in the source rectangle; the picture is upright in a flipped view too. */
+    CGFloat scaleX = into.size.width / from.size.width, scaleY = into.size.height / from.size.height;
+    BOOL down = CGContextIsFlipped(cg) != 0;
+    NSRect whole = NSMakeRect(into.origin.x - from.origin.x * scaleX,
+                              down ? into.origin.y + (NSMaxY(from) - _size.height) * scaleY
+                                   : into.origin.y - from.origin.y * scaleY,
+                              _size.width * scaleX, _size.height * scaleY);
+    BOOL all = from.origin.x == 0 && from.origin.y == 0 && NSEqualSizes(from.size, _size);
+    if (all) {
+        whole = into; /* without rounding */
+    } else {
+        CGFloat left = MAX(NSMinX(into), NSMinX(whole)), right = MIN(NSMaxX(into), NSMaxX(whole));
+        CGFloat low = MAX(NSMinY(into), NSMinY(whole)), high = MIN(NSMaxY(into), NSMaxY(whole));
+        if (!(right > left) || !(high > low)) return;
+        into = NSMakeRect(left, low, right - left, high - low);
     }
+
+    /* A PDF or an image of a handler is drawn at the pixel size of the destination (an icon without geometry draws
+       nothing) */
+    CGImageRef bitmap = [self _copySurfaceForDestination:whole.size context:cg];
+    if (!bitmap) return;
     CGContextSaveGState(cg);
-    CGContextSetAlpha(cg, delta);
-    CGContextDrawImage(cg, dstSpacePortionRect, _surface);
+    CGContextSetAlpha(cg, delta); /* in place of the context's alpha, as in AppKit */
+    if (all && op == NSCompositingOperationSourceOver) CGContextDrawImage(cg, into, bitmap);
+    else _crb_composite_image(cg, into, whole, bitmap, op, 1.0);
     CGContextRestoreGState(cg);
+    CGImageRelease(bitmap);
 }
 
 /* Template pictures that were tinted with the label colour, repainted when the theme changes. The registry does not keep

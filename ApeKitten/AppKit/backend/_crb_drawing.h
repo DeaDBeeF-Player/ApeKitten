@@ -41,6 +41,12 @@ extern CGFloat _crb_context_alpha(CGContextRef _Nullable c);
 /* CGContextDrawImage with the opacity of the picture, multiplied with the context's alpha */
 extern void _crb_draw_image(CGContextRef _Nullable c, CGRect rect, CGImageRef _Nullable image, CGFloat alpha);
 
+/* Combines the part of the picture within `rect` with what is there, by an NSCompositingOperation; the whole picture would
+   lie at `whole`. Nothing changes outside of `rect`, whatever the operation. `alpha` as for _crb_draw_image; the current
+   path stays. */
+extern void _crb_composite_image(CGContextRef _Nullable c, CGRect rect, CGRect whole, CGImageRef _Nullable image,
+                                 NSUInteger operation, CGFloat alpha);
+
 /* The blurred silhouette of the rounded rectangle from (0, 0) to size (a shadow) */
 extern void _crb_fill_blurred_rounded_rect(CGContextRef _Nullable c, CGSize size, CGFloat cornerRadius,
                                            CGFloat blurRadius, const CGFloat rgba[_Nonnull 4]);

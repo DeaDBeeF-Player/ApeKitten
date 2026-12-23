@@ -6,6 +6,7 @@
 /* CoreGraphics on Cairo, and the painting of _crb_drawing.h; the same for both GTK versions */
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import <AppKit/AppKit.h>
 #import "../backend/_crb_bitmap.h"
 #import "../backend/_crb_drawing.h"
 #import "_cr_cg_gtk.h"
@@ -552,13 +553,11 @@ void CGContextDrawImage(CGContextRef c, CGRect rect, CGImageRef image) {
     _crb_draw_image(c, rect, image, 1.0);
 }
 
-void _crb_draw_image(CGContextRef c, CGRect rect, CGImageRef image, CGFloat alpha) {
-    if (!c || !image || _cr_cg_singular(c)) return;
+/* Makes the image, which lies at rect, the source; the transform is that of its pixels afterwards. NO: nothing to draw. */
+static BOOL _cr_cg_set_image_source(CGContextRef c, CGRect rect, CGImageRef image) {
     double imgW = (double)cairo_image_surface_get_width(image);
     double imgH = (double)cairo_image_surface_get_height(image);
-    if (imgW <= 0.0 || imgH <= 0.0 || rect.size.width <= 0.0 || rect.size.height <= 0.0) return;
-
-    cairo_save(c);
+    if (imgW <= 0.0 || imgH <= 0.0 || rect.size.width <= 0.0 || rect.size.height <= 0.0) return NO;
     if (CGContextIsFlipped(c)) {
         /* A flipped context (Y down): the image is already upright when drawn top-down, as NSImage does it */
         cairo_translate(c, rect.origin.x, rect.origin.y);
@@ -575,10 +574,117 @@ void _crb_draw_image(CGContextRef c, CGRect rect, CGImageRef image, CGFloat alph
                                                       : quality == kCGInterpolationLow ? CAIRO_FILTER_BILINEAR
                                                                                        : CAIRO_FILTER_GOOD);
     }
-    _cr_cg_begin_mask(c);
-    cairo_paint_with_alpha(c, alpha * _crb_context_alpha(c));
-    _cr_cg_end_mask(c);
+    return YES;
+}
+
+void _crb_draw_image(CGContextRef c, CGRect rect, CGImageRef image, CGFloat alpha) {
+    if (!c || !image || _cr_cg_singular(c)) return;
+    cairo_save(c);
+    if (_cr_cg_set_image_source(c, rect, image)) {
+        _cr_cg_begin_mask(c);
+        cairo_paint_with_alpha(c, alpha * _crb_context_alpha(c));
+        _cr_cg_end_mask(c);
+    }
     cairo_restore(c);
+}
+
+static cairo_operator_t _cr_cairo_operator(NSUInteger operation) {
+    switch (operation) {
+        case NSCompositingOperationClear: return CAIRO_OPERATOR_CLEAR;
+        case NSCompositingOperationCopy: return CAIRO_OPERATOR_SOURCE;
+        case NSCompositingOperationSourceIn: return CAIRO_OPERATOR_IN;
+        case NSCompositingOperationSourceOut: return CAIRO_OPERATOR_OUT;
+        case NSCompositingOperationSourceAtop: return CAIRO_OPERATOR_ATOP;
+        case NSCompositingOperationDestinationOver: return CAIRO_OPERATOR_DEST_OVER;
+        case NSCompositingOperationDestinationIn: return CAIRO_OPERATOR_DEST_IN;
+        case NSCompositingOperationDestinationOut: return CAIRO_OPERATOR_DEST_OUT;
+        case NSCompositingOperationDestinationAtop: return CAIRO_OPERATOR_DEST_ATOP;
+        case NSCompositingOperationXOR: return CAIRO_OPERATOR_XOR;
+        case NSCompositingOperationPlusLighter: return CAIRO_OPERATOR_ADD;
+        /* APEKITTEN STUB: cairo has no "plus darker"; multiplying darkens too, less */
+        case NSCompositingOperationPlusDarker:
+        case NSCompositingOperationMultiply: return CAIRO_OPERATOR_MULTIPLY;
+        case NSCompositingOperationScreen: return CAIRO_OPERATOR_SCREEN;
+        case NSCompositingOperationOverlay: return CAIRO_OPERATOR_OVERLAY;
+        case NSCompositingOperationDarken: return CAIRO_OPERATOR_DARKEN;
+        case NSCompositingOperationLighten: return CAIRO_OPERATOR_LIGHTEN;
+        case NSCompositingOperationColorDodge: return CAIRO_OPERATOR_COLOR_DODGE;
+        case NSCompositingOperationColorBurn: return CAIRO_OPERATOR_COLOR_BURN;
+        case NSCompositingOperationSoftLight: return CAIRO_OPERATOR_SOFT_LIGHT;
+        case NSCompositingOperationHardLight: return CAIRO_OPERATOR_HARD_LIGHT;
+        case NSCompositingOperationDifference: return CAIRO_OPERATOR_DIFFERENCE;
+        case NSCompositingOperationExclusion: return CAIRO_OPERATOR_EXCLUSION;
+        case NSCompositingOperationHue: return CAIRO_OPERATOR_HSL_HUE;
+        case NSCompositingOperationSaturation: return CAIRO_OPERATOR_HSL_SATURATION;
+        case NSCompositingOperationColor: return CAIRO_OPERATOR_HSL_COLOR;
+        case NSCompositingOperationLuminosity: return CAIRO_OPERATOR_HSL_LUMINOSITY;
+        default: return CAIRO_OPERATOR_OVER;
+    }
+}
+
+void _crb_composite_image(CGContextRef c, CGRect rect, CGRect whole, CGImageRef image, NSUInteger operation,
+                          CGFloat alpha) {
+    if (!c || !image || _cr_cg_singular(c) || !(rect.size.width > 0.0) || !(rect.size.height > 0.0)) return;
+    _CRCGData *d = cairo_get_user_data(c, &g_cgDataKey);
+    cairo_pattern_t *mask = d ? d->cur.mask : NULL;
+    alpha *= _crb_context_alpha(c);
+    cairo_path_t *path = cairo_copy_path(c); /* the clip below uses the path of the context */
+    cairo_save(c);
+    /* The picture with its opacity, as the source. The groups have no clip, or its soft edges would count twice. */
+    cairo_save(c);
+    if (alpha < 1.0) {
+        cairo_push_group(c);
+        cairo_reset_clip(c);
+    }
+    BOOL drawn = _cr_cg_set_image_source(c, whole, image);
+    /* the edges are those of the clip: the picture itself does not fade out there */
+    if (drawn) cairo_pattern_set_extend(cairo_get_source(c), CAIRO_EXTEND_PAD);
+    cairo_pattern_t *source;
+    cairo_matrix_t place;
+    if (alpha < 1.0) {
+        if (drawn) cairo_paint_with_alpha(c, alpha);
+        source = cairo_pop_group(c);
+        cairo_get_matrix(c, &place);
+    } else {
+        source = cairo_pattern_reference(cairo_get_source(c));
+        cairo_get_matrix(c, &place);
+    }
+    cairo_restore(c);
+    if (drawn) {
+        cairo_matrix_t user;
+        cairo_get_matrix(c, &user);
+        if (mask) {
+            /* the result is made in a copy of what is there, and then replaces it as far as the mask lets it */
+            cairo_surface_t *there = cairo_get_group_target(c);
+            cairo_push_group(c);
+            cairo_reset_clip(c);
+            cairo_identity_matrix(c);
+            cairo_set_operator(c, CAIRO_OPERATOR_SOURCE);
+            cairo_set_source_surface(c, there, 0.0, 0.0);
+            cairo_paint(c);
+            cairo_set_matrix(c, &user);
+        }
+        cairo_new_path(c);
+        cairo_rectangle(c, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
+        cairo_clip(c);
+        cairo_set_matrix(c, &place);
+        cairo_set_source(c, source);
+        cairo_set_operator(c, _cr_cairo_operator(operation));
+        cairo_paint(c);
+        if (mask) {
+            cairo_pattern_t *result = cairo_pop_group(c);
+            cairo_set_source(c, result);
+            cairo_identity_matrix(c);
+            cairo_set_operator(c, CAIRO_OPERATOR_SOURCE);
+            cairo_mask(c, mask);
+            cairo_pattern_destroy(result);
+        }
+    }
+    cairo_pattern_destroy(source);
+    cairo_restore(c);
+    cairo_new_path(c);
+    if (path->status == CAIRO_STATUS_SUCCESS && path->num_data > 0) cairo_append_path(c, path);
+    cairo_path_destroy(path);
 }
 
 /* --- Gradients --- */

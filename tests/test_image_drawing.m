@@ -617,6 +617,256 @@ static void test_text_and_images_turn_with_the_transform(void) {
     }
 }
 
+/* Source rectangles and operations of -[NSImage drawInRect:fromRect:operation:fraction:]. The expected pixels are those
+   of macOS. */
+
+#define GREEN 0xFF00FF00u
+#define BLUE 0xFF0000FFu
+#define WHITE 0xFFFFFFFFu
+#define GREY 0xFF808080u
+
+/* 8 x 8 pixels and points in quarters, the first row on top */
+static NSImage *quartered_image(uint32_t topLeft, uint32_t topRight, uint32_t bottomLeft, uint32_t bottomRight) {
+    uint32_t pixels[64];
+    for (int y = 0; y < 8; y++) {
+        for (int x = 0; x < 8; x++) {
+            pixels[y * 8 + x] = y < 4 ? (x < 4 ? topLeft : topRight) : (x < 4 ? bottomLeft : bottomRight);
+        }
+    }
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef context = CGBitmapContextCreate(pixels, 8, 8, 8, 32, space,
+                                                 (uint32_t)kCGImageAlphaPremultipliedFirst
+                                                     | (uint32_t)kCGBitmapByteOrder32Little);
+    CGColorSpaceRelease(space);
+    CGImageRef picture = CGBitmapContextCreateImage(context);
+    NSImage *image = [[NSImage alloc] initWithCGImage:picture size:NSMakeSize(8, 8)];
+    CGImageRelease(picture);
+    CGContextRelease(context);
+    return image;
+}
+
+/* 24 x 24, filled with the background before `draw` */
+static NSImage *drawn_over(uint32_t background, BOOL flipped, void (^draw)(CGContextRef c)) {
+    return [NSImage imageWithSize:NSMakeSize(24, 24)
+                          flipped:flipped
+                   drawingHandler:^BOOL(NSRect bounds) {
+        CGContextRef c = [NSGraphicsContext currentContext].CGContext;
+        CGFloat alpha = (background >> 24) / 255.0;
+        CGContextSetRGBFillColor(c, ((background >> 16) & 255) / 255.0 / alpha, ((background >> 8) & 255) / 255.0 / alpha,
+                                 (background & 255) / 255.0 / alpha, alpha);
+        CGContextFillRect(c, NSRectToCGRect(bounds));
+        CGContextSetInterpolationQuality(c, kCGInterpolationNone);
+        draw(c);
+        return YES;
+    }];
+}
+
+/* The picture covers left..right, top..bottom (counted from the top of the image), its quarters meet at the middle;
+   everything else is grey */
+typedef struct {
+    int left, top, right, bottom, middleX, middleY;
+} QuarteredBox;
+
+static int shows_quarters(NSImage *image, QuarteredBox box, const char *what) {
+    for (int y = 0; y < 24; y++) {
+        for (int x = 0; x < 24; x++) {
+            uint32_t want = GREY;
+            if (x >= box.left && x < box.right && y >= box.top && y < box.bottom) {
+                want = y < box.middleY ? (x < box.middleX ? RED : GREEN) : (x < box.middleX ? BLUE : WHITE);
+            }
+            if (!pixel_near(image_pixel(image, x, y), want, 1)) {
+                fprintf(stderr, "  %s: pixel %d, %d is %08x, expected %08x\n", what, x, y,
+                        (unsigned)image_pixel(image, x, y), (unsigned)want);
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+static void test_image_source_rectangles(void) {
+    static const struct {
+        const char *what;
+        NSRect from;
+        QuarteredBox box;     /* in a context which is not flipped */
+        QuarteredBox upright; /* flipped, respecting that */
+    } cases[] = {
+        { "zero", { { 0, 0 }, { 0, 0 } }, { 4, 6, 20, 22, 12, 14 }, { 4, 2, 20, 18, 12, 10 } },
+        { "no width", { { 0, 0 }, { 0, 4 } }, { 4, 6, 20, 22, 12, 14 }, { 4, 2, 20, 18, 12, 10 } },
+        { "empty, not at the origin", { { 2, 2 }, { 0, 0 } }, { 4, 10, 16, 22, 8, 18 }, { 4, 6, 16, 18, 8, 14 } },
+        { "left half", { { 0, 0 }, { 4, 8 } }, { 4, 6, 20, 22, 20, 14 }, { 4, 2, 20, 18, 20, 10 } },
+        { "bottom half", { { 0, 0 }, { 8, 4 } }, { 4, 6, 20, 22, 12, 6 }, { 4, 2, 20, 18, 12, 2 } },
+        { "inside", { { 2, 2 }, { 4, 4 } }, { 4, 6, 20, 22, 12, 14 }, { 4, 2, 20, 18, 12, 10 } },
+        { "out at the top right", { { 4, 4 }, { 8, 8 } }, { 4, 14, 12, 22, 4, 22 }, { 4, 10, 12, 18, 4, 18 } },
+        { "out at the bottom left", { { -4, -4 }, { 8, 8 } }, { 12, 6, 20, 14, 20, 6 }, { 12, 2, 20, 10, 20, 2 } },
+        { "larger", { { -4, -4 }, { 16, 16 } }, { 8, 10, 16, 18, 12, 14 }, { 8, 6, 16, 14, 12, 10 } },
+        { "outside", { { 20, 20 }, { 4, 4 } }, { 0, 0, 0, 0, 0, 0 }, { 0, 0, 0, 0, 0, 0 } },
+        { "negative", { { 8, 8 }, { -4, -4 } }, { 0, 0, 0, 0, 0, 0 }, { 0, 0, 0, 0, 0, 0 } },
+    };
+    NSImage *picture = quartered_image(RED, GREEN, BLUE, WHITE);
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        NSRect from = cases[i].from;
+        for (NSUInteger op = NSCompositingOperationCopy; op <= NSCompositingOperationSourceOver; op++) {
+            NSImage *plain = drawn_over(GREY, NO, ^(CGContextRef c) {
+                (void)c;
+                [picture drawInRect:NSMakeRect(4, 2, 16, 16) fromRect:from operation:(NSUInteger)op fraction:1];
+            });
+            ASSERT_TRUE(shows_quarters(plain, cases[i].box, cases[i].what));
+            NSImage *upright = drawn_over(GREY, YES, ^(CGContextRef c) {
+                (void)c;
+                [picture drawInRect:NSMakeRect(4, 2, 16, 16) fromRect:from operation:(NSUInteger)op fraction:1
+                     respectFlipped:YES hints:nil];
+            });
+            ASSERT_TRUE(shows_quarters(upright, cases[i].upright, cases[i].what));
+        }
+    }
+    /* the source rectangle is in points, whatever the pixels are */
+    NSImage *large = quartered_image(RED, GREEN, BLUE, WHITE);
+    large.size = NSMakeSize(16, 16);
+    ASSERT_TRUE(shows_quarters(drawn_over(GREY, NO, ^(CGContextRef c) {
+        (void)c;
+        [large drawInRect:NSMakeRect(4, 2, 16, 16) fromRect:NSMakeRect(0, 0, 8, 8) operation:NSCompositingOperationCopy
+                 fraction:1];
+    }), (QuarteredBox){ 4, 6, 20, 22, 20, 6 }, "in points"));
+    /* at a point: as big as the source rectangle */
+    ASSERT_TRUE(shows_quarters(drawn_over(GREY, NO, ^(CGContextRef c) {
+        (void)c;
+        [picture drawAtPoint:NSMakePoint(4, 2) fromRect:NSMakeRect(2, 2, 4, 4) operation:NSCompositingOperationCopy
+                    fraction:1];
+    }), (QuarteredBox){ 4, 18, 8, 22, 6, 20 }, "at a point"));
+    /* an image which is drawn again for the destination */
+    NSImage *handler = [NSImage imageWithSize:NSMakeSize(8, 8) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+        CGContextSetInterpolationQuality(NSGraphicsContext.currentContext.CGContext, kCGInterpolationNone);
+        [picture drawInRect:rect];
+        return YES;
+    }];
+    ASSERT_TRUE(shows_quarters(drawn_over(GREY, NO, ^(CGContextRef c) {
+        (void)c;
+        [handler drawInRect:NSMakeRect(4, 2, 16, 16) fromRect:NSMakeRect(4, 4, 8, 8)
+                  operation:NSCompositingOperationCopy fraction:1];
+    }), (QuarteredBox){ 4, 14, 12, 22, 4, 22 }, "handler"));
+    /* nothing for an empty or negative destination */
+    ASSERT_TRUE(shows_quarters(drawn_over(GREY, NO, ^(CGContextRef c) {
+        (void)c;
+        [picture drawInRect:NSMakeRect(4, 4, 0, 8) fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1];
+        [picture drawInRect:NSMakeRect(12, 12, -8, -8) fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1];
+    }), (QuarteredBox){ 0, 0, 0, 0, 0, 0 }, "no destination"));
+}
+
+static void test_image_operations(void) {
+    /* red, half transparent blue and white, on opaque grey and on half transparent green */
+    static const uint32_t expected[29][6] = {
+        { 0, 0, 0, 0, 0, 0 },
+        { 0xffff0000, 0x80000080, 0xffffffff, 0xffff0000, 0x80000080, 0xffffffff },
+        { 0xffff0000, 0xff4040c0, 0xffffffff, 0xffff0000, 0xc0004080, 0xffffffff },
+        { 0xffff0000, 0x80000080, 0xffffffff, 0x80800000, 0x40000040, 0x80808080 },
+        { 0x00000000, 0x00000000, 0x00000000, 0x7f7f0000, 0x40000040, 0x7f7f7f7f },
+        { 0xffff0000, 0xff4040c0, 0xffffffff, 0x80800000, 0x80004040, 0x80808080 },
+        { 0xff808080, 0xff808080, 0xff808080, 0xff7f8000, 0xc0008040, 0xff7fff7f },
+        { 0xff808080, 0x80404040, 0xff808080, 0x80008000, 0x40004000, 0x80008000 },
+        { 0x00000000, 0x7f404040, 0x00000000, 0x00000000, 0x40004000, 0x00000000 },
+        { 0xff808080, 0x80404040, 0xff808080, 0xff7f8000, 0x80004040, 0xff7fff7f },
+        { 0x00000000, 0x7f404040, 0x00000000, 0x7f7f0000, 0x7f004040, 0x7f7f7f7f },
+        { 0xff800000, 0xff000080, 0xff808080, 0xff7f0000, 0xff007f7f, 0xff7fff7f },
+        { 0xffff0000, 0xff4040c0, 0xffffffff, 0xffff0000, 0xc0004080, 0xffffffff },
+        { 0xffff8080, 0xff8080ff, 0xffffffff, 0xffff8000, 0xff008080, 0xffffffff },
+        { 0xff800000, 0xff404080, 0xff808080, 0xff7f0000, 0xbf004040, 0xff7fff7f },
+        { 0xffff8080, 0xff8080c0, 0xffffffff, 0xffff8000, 0xc0008080, 0xffffffff },
+        { 0xffff0101, 0xff4040c0, 0xffffffff, 0xff7f8000, 0xc0008040, 0xff7fff7f },
+        { 0xff800000, 0xff404080, 0xff808080, 0xff7f0000, 0xc0004040, 0xff7fff7f },
+        { 0xffff8080, 0xff8080c0, 0xffffffff, 0xffff8000, 0xc0008080, 0xffffffff },
+        { 0xffff8080, 0xff8080ff, 0xffffffff, 0xff7f8000, 0xc0008040, 0xff7fff7f },
+        { 0xff800000, 0xff000080, 0xff808080, 0xff7f8000, 0xc0008040, 0xff7fff7f },
+        { 0xffc04040, 0xff6060a0, 0xffc0c0c0, 0xff7f8000, 0xc0008040, 0xff7fff7f },
+        { 0xffff0000, 0xff4040c0, 0xffffffff, 0xffff0000, 0xc0004080, 0xffffffff },
+        { 0xff7f8080, 0xff80807f, 0xff7f7f7f, 0xffff8000, 0xc0008080, 0xffff7fff },
+        { 0xff7f8080, 0xff80807f, 0xff7f7f7f, 0xffff8000, 0xc0008080, 0xffff7fff },
+        { 0xff808080, 0xff808080, 0xff808080, 0xffff3535, 0xc0236380, 0xffcbcbcb },
+        { 0xff808080, 0xff808080, 0xff808080, 0xff7f8000, 0xc0008040, 0xffcbcbcb },
+        { 0xffff4949, 0xff7878c0, 0xff808080, 0xffff3535, 0xc0236380, 0xffcbcbcb },
+        { 0xff4d4d4d, 0xff4e4e4e, 0xffffffff, 0xff7f4200, 0xc0004c40, 0xff01ff01 },
+    };
+    static const uint32_t backgrounds[2] = { GREY, 0x80008000u };
+    NSImage *picture = quartered_image(RED, 0, 0x80000080u, WHITE);
+    for (int op = 0; op < 29; op++) {
+#ifndef _WIN32
+        if (op == NSCompositingOperationPlusDarker) continue; /* cairo has none */
+#endif
+        for (int b = 0; b < 2; b++) {
+            NSImage *image = drawn_over(backgrounds[b], NO, ^(CGContextRef c) {
+                (void)c;
+                [picture drawInRect:NSMakeRect(8, 8, 8, 8) fromRect:NSZeroRect operation:(NSUInteger)op fraction:1];
+            });
+            /* where the picture is transparent */
+            BOOL clears = op == 0 || op == 1 || op == 3 || op == 4 || op == 7 || op == 9;
+            const uint32_t want[5] = { expected[op][b * 3], expected[op][b * 3 + 1], expected[op][b * 3 + 2],
+                                       clears ? 0 : backgrounds[b], backgrounds[b] };
+            static const int at[5][2] = { { 9, 9 }, { 9, 14 }, { 14, 14 }, { 14, 9 }, { 2, 2 } };
+            for (int i = 0; i < 5; i++) {
+                /* a colour dodge or burn with a half transparent picture is less on the others than on macOS */
+                if (i == 1 && b == 0 && (op == 19 || op == 20)) continue;
+                /* the luminosity of white makes any colour white; macOS leaves this green as it is */
+                if (i == 2 && b == 1 && op == NSCompositingOperationLuminosity) continue;
+                int tolerance = op == NSCompositingOperationSoftLight ? 13 : (op < 14 ? 1 : 3);
+                uint32_t pixel = image_pixel(image, at[i][0], at[i][1]);
+                if (!pixel_near(pixel, want[i], tolerance)) {
+                    fprintf(stderr, "  operation %d, background %08x, sample %d: %08x, expected %08x\n", op,
+                            (unsigned)backgrounds[b], i, (unsigned)pixel, (unsigned)want[i]);
+                    g_current_test_failed = 1;
+                }
+            }
+        }
+    }
+}
+
+static void test_image_copy_fraction_edges_and_mask(void) {
+    NSImage *picture = quartered_image(RED, GREEN, BLUE, WHITE);
+    /* the fraction is that of the picture, and in place of the context's alpha */
+    NSImage *image = drawn_over(GREY, NO, ^(CGContextRef c) {
+        CGContextSetAlpha(c, 0.25);
+        [picture drawInRect:NSMakeRect(8, 8, 8, 8) fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:0.5];
+    });
+    ASSERT_NEAR_PIXEL(image, 9, 9, 0x80800000u);
+    ASSERT_NEAR_PIXEL(image, 2, 2, GREY);
+    /* between two pixels: half of the change */
+    image = drawn_over(GREY, NO, ^(CGContextRef c) {
+        (void)c;
+        [picture drawInRect:NSMakeRect(4.5, 4, 8, 8) fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1];
+    });
+    ASSERT_NEAR_PIXEL(image, 3, 14, GREY);
+    ASSERT_NEAR_PIXEL(image, 4, 14, 0xffbf4040u);
+    ASSERT_NEAR_PIXEL(image, 5, 14, RED);
+    ASSERT_NEAR_PIXEL(image, 12, 14, 0xff40bf40u);
+    ASSERT_NEAR_PIXEL(image, 13, 14, GREY);
+    /* a clip and a mask hold for every operation, and the path of the context stays */
+    CGContextRef m = CGBitmapContextCreateARGB32(24, 24);
+    CGContextSetRGBFillColor(m, 0, 0, 0, 1);
+    CGContextFillRect(m, CGRectMake(12, 0, 12, 24));
+    CGImageRef mask = CGBitmapContextCreateImage(m);
+    CGContextRelease(m);
+    for (NSUInteger op = NSCompositingOperationClear; op <= NSCompositingOperationXOR; op++) {
+        uint32_t inside = 0;
+        for (int masked = 0; masked < 2; masked++) {
+            image = drawn_over(0x80008000u, NO, ^(CGContextRef c) {
+                CGContextSaveGState(c);
+                if (masked) CGContextClipToMask(c, CGRectMake(0, 0, 24, 24), mask);
+                else CGContextClipToRect(c, CGRectMake(12, 0, 12, 24));
+                CGContextAddRect(c, CGRectMake(20, 20, 4, 4));
+                [picture drawInRect:NSMakeRect(4, 2, 16, 16) fromRect:NSZeroRect operation:op fraction:1];
+                CGContextSetRGBFillColor(c, 1, 0, 0, 1);
+                CGContextFillPath(c);
+                CGContextRestoreGState(c);
+            });
+            ASSERT_NEAR_PIXEL(image, 11, 18, 0x80008000u);
+            ASSERT_NEAR_PIXEL(image, 22, 12, 0x80008000u);
+            ASSERT_NEAR_PIXEL(image, 22, 2, RED);
+            if (masked) ASSERT_NEAR_PIXEL(image, 14, 18, inside);
+            inside = image_pixel(image, 14, 18);
+        }
+    }
+    CGImageRelease(mask);
+}
+
 /* A layer's background and its blurred shadow, painted into a context with an alpha */
 static int layer_pixel_alpha(CGFloat alpha, int x) {
     CALayer *layer = [CALayer layer];
@@ -973,4 +1223,7 @@ void run_image_drawing_tests(void) {
     RUN_TEST(test_text_and_images_through_a_mask);
     RUN_TEST(test_line_widths_of_a_drawing_context);
     RUN_TEST(test_text_and_images_turn_with_the_transform);
+    RUN_TEST(test_image_source_rectangles);
+    RUN_TEST(test_image_operations);
+    RUN_TEST(test_image_copy_fraction_edges_and_mask);
 }

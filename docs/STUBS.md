@@ -81,6 +81,16 @@ shows the value (nothing else of the cell machinery of `NSTableColumn` is used: 
 `-[NSOutlineView autoresizesOutlineColumn]` is YES by default, as in AppKit, and keeps what it is set to; it has no
 effect: the outline column keeps its width when items expand or collapse, as AppKit does with the property NO.
 
+## Drawing
+
+### `ApeKitten/AppKit/NSAppKitCompat.h`, `gtk/CRCoreGraphics.m`: `NSCompositingOperationPlusDarker`
+
+`-[NSImage drawInRect:fromRect:operation:fraction:]` knows every `NSCompositingOperation`. With GTK
+`NSCompositingOperationPlusDarker` is `NSCompositingOperationMultiply`, which darkens less: Cairo has no such operator. On
+Windows it is what AppKit draws. Not quite as in AppKit: `NSCompositingOperationColorDodge` and
+`NSCompositingOperationColorBurn` with a half transparent picture change the background less, and with GTK
+`NSCompositingOperationSoftLight` is a little darker.
+
 ## Drag and drop
 
 ### `ApeKitten/AppKit/NSPasteboard.h`, `ApeKitten/AppKit/NSDragging.m`: dragging image components

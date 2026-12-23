@@ -103,6 +103,9 @@ void _cr_gfx_paint_path(struct CGContext *c, int stroke, const double rgba[4]);
 
 void _cr_gfx_draw_image(struct CGContext *c, double x, double y, double w, double h, struct CGImage *image,
                         double alpha);
+/* _crb_composite_image; the rectangles are x, y, width, height */
+void _cr_gfx_composite_image(struct CGContext *c, const double rect[4], const double whole[4], struct CGImage *image,
+                             int operation, double alpha);
 /* count stops of location, red, green, blue, alpha; extend_before / after: paint beyond the ends */
 void _cr_gfx_draw_gradient(struct CGContext *c, const double (*stops)[5], size_t count, double x0, double y0,
                            double x1, double y1, int extend_before, int extend_after);

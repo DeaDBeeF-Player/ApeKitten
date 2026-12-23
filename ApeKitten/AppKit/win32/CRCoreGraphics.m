@@ -157,6 +157,13 @@ void _crb_draw_image(CGContextRef c, CGRect rect, CGImageRef image, CGFloat alph
     _cr_gfx_draw_image(c, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height, image, alpha);
 }
 
+void _crb_composite_image(CGContextRef c, CGRect rect, CGRect whole, CGImageRef image, NSUInteger operation,
+                          CGFloat alpha) {
+    const double part[4] = { rect.origin.x, rect.origin.y, rect.size.width, rect.size.height };
+    const double all[4] = { whole.origin.x, whole.origin.y, whole.size.width, whole.size.height };
+    _cr_gfx_composite_image(c, part, all, image, (int)operation, alpha);
+}
+
 /* --- Gradients --- */
 
 struct CGColorSpace {
