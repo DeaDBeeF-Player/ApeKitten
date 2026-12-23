@@ -180,8 +180,29 @@ void _CRMenuDidClose(NSMenu *menu) {
 
 /* The context menu which is open, until its delegate heard that it closed */
 static NSMenu *g_openContextMenu;
+/* Its submenus which are open, the outer ones first */
+static NSArray<NSMenu *> *g_openSubmenus;
+
+void _CRContextSubmenusAreOpen(NSArray<NSMenu *> *chain) {
+    if (!g_openContextMenu) return; /* what the toolkit takes down after the menu closed */
+    NSArray<NSMenu *> *open = g_openSubmenus;
+    NSUInteger same = 0;
+    while (same < open.count && same < chain.count && open[same] == chain[same]) same++;
+    g_openSubmenus = [chain copy];
+    for (NSUInteger i = open.count; i > same; i--) _CRMenuDidClose(open[i - 1]);
+    for (NSUInteger i = same; i < chain.count; i++) _CRMenuWillOpen(chain[i]);
+}
+
+void _CRContextSubmenuClosed(NSMenu *submenu) {
+    for (NSUInteger i = 0; i < g_openSubmenus.count; i++) {
+        if (g_openSubmenus[i] != submenu) continue;
+        _CRContextSubmenusAreOpen([g_openSubmenus subarrayWithRange:NSMakeRange(0, i)]);
+        return;
+    }
+}
 
 void _CRContextMenuDidClose(void) {
+    _CRContextSubmenusAreOpen(@[]);
     NSMenu *menu = g_openContextMenu;
     g_openContextMenu = nil;
     if (menu) _CRMenuDidClose(menu);
@@ -445,12 +466,15 @@ static BOOL _cr_context_menu_location(NSEvent *event, NSView *view, NSPoint *at)
     NSMenu *outer = g_menuUpdatedForOpening;
     g_menuUpdatedForOpening = menu;
     NSMenu *outerOpen = g_openContextMenu;
+    NSArray<NSMenu *> *outerSubmenus = g_openSubmenus;
     g_openContextMenu = menu;
+    g_openSubmenus = nil;
     _CRMenuWillOpen(menu);
     _crb_menu_popup(menu, view, located ? &where : NULL);
     g_menuUpdatedForOpening = outer;
     _CRContextMenuDidClose();
     g_openContextMenu = outerOpen;
+    g_openSubmenus = outerSubmenus;
 }
 
 @end

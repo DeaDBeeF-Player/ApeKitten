@@ -420,6 +420,44 @@ static GdkRectangle _cr_widget_rect_in_window(GtkWidget *widget, int x, int y, i
     return r;
 }
 
+/* A submenu is a GtkMenu of its own, which is shown and hidden */
+static void _cr_context_submenu_shown_cb(GtkWidget *submenu, gpointer user_data) {
+    (void)user_data;
+    NSMutableArray<NSMenu *> *chain = [NSMutableArray array];
+    for (GtkWidget *w = submenu; w && GTK_IS_MENU(w);) {
+        void *menu = g_object_get_data(G_OBJECT(w), "cr-submenu");
+        if (!menu) break; /* the context menu itself */
+        [chain insertObject:(__bridge NSMenu *)menu atIndex:0];
+        GtkWidget *item = gtk_menu_get_attach_widget(GTK_MENU(w));
+        w = item ? gtk_widget_get_parent(item) : NULL;
+    }
+    _CRContextSubmenusAreOpen(chain);
+}
+
+static void _cr_context_submenu_hidden_cb(GtkWidget *submenu, gpointer user_data) {
+    (void)user_data;
+    void *menu = g_object_get_data(G_OBJECT(submenu), "cr-submenu");
+    if (menu) _CRContextSubmenuClosed((__bridge NSMenu *)menu);
+}
+
+/* The items of a GtkMenu made from the model of a node are those of the node, in order, with separators between them */
+static void _cr_context_menu_connect_submenus(GtkWidget *gtkMenu, _CRMenuNode *node) {
+    GList *children = gtk_container_get_children(GTK_CONTAINER(gtkMenu));
+    guint index = 0;
+    for (GList *l = children; l && index < node->entries->len; l = l->next) {
+        if (GTK_IS_SEPARATOR_MENU_ITEM(l->data)) continue;
+        _CRMenuEntry *e = &g_array_index(node->entries, _CRMenuEntry, index++);
+        GtkWidget *submenu = e->submenu ? gtk_menu_item_get_submenu(GTK_MENU_ITEM(l->data)) : NULL;
+        if (!submenu) continue;
+        g_object_set_data_full(G_OBJECT(submenu), "cr-submenu",
+                               (void *)CFBridgingRetain(((__bridge NSMenuItem *)e->item).submenu), _cr_cf_release_cb);
+        g_signal_connect(submenu, "show", G_CALLBACK(_cr_context_submenu_shown_cb), NULL);
+        g_signal_connect(submenu, "hide", G_CALLBACK(_cr_context_submenu_hidden_cb), NULL);
+        _cr_context_menu_connect_submenus(submenu, e->submenu);
+    }
+    g_list_free(children);
+}
+
 void _crb_menu_popup(NSMenu *menu, NSView *view, const NSPoint *where) {
     GtkWidget *parent = [view _peer];
     GdkWindow *window = parent ? gtk_widget_get_window(parent) : NULL;
@@ -437,6 +475,7 @@ void _crb_menu_popup(NSMenu *menu, NSView *view, const NSPoint *where) {
     g_object_ref_sink(gtkMenu);
     gtk_widget_insert_action_group(gtkMenu, CR_CONTEXT_ACTIONS, G_ACTION_GROUP(group));
     gtk_menu_attach_to_widget(GTK_MENU(gtkMenu), parent, NULL);
+    _cr_context_menu_connect_submenus(gtkMenu, g_object_get_data(G_OBJECT(group), "cr-root-node"));
 
     /* the event which opens the menu decides the device and the time; outside an event handler (a timer, a
        programmatic call) GTK would warn about a missing trigger event, so a press of the pointer is made up */
@@ -498,6 +537,35 @@ static void _cr_context_menu_closed_cb(GtkPopover *popover, gpointer user_data) 
     }
 }
 
+/* The submenus which lead to the page of this name, the outer ones first; NO if the node has no such page */
+static BOOL _cr_menu_node_path(_CRMenuNode *node, const char *page, NSMutableArray<NSMenu *> *path) {
+    for (guint i = 0; i < node->entries->len; i++) {
+        _CRMenuEntry *e = &g_array_index(node->entries, _CRMenuEntry, i);
+        NSMenu *submenu = e->submenu ? ((__bridge NSMenuItem *)e->item).submenu : nil;
+        if (!submenu) continue;
+        char *label = _cr_menu_model_label(e->submenuLabel); /* what GTK names the page */
+        BOOL found = strcmp(label, page) == 0;
+        g_free(label);
+        [path addObject:submenu];
+        if (found || _cr_menu_node_path(e->submenu, page, path)) return YES;
+        [path removeLastObject];
+    }
+    return NO;
+}
+
+/* The popover shows one menu at a time: the page of a submenu takes the place of the menu it is in ("main": the context
+   menu itself), which stays open for the delegates */
+static void _cr_context_menu_page_cb(GObject *popover, GParamSpec *pspec, gpointer user_data) {
+    (void)pspec;
+    char *page = NULL;
+    g_object_get(popover, "visible-submenu", &page, NULL);
+    _CRMenuNode *root = g_object_get_data(G_OBJECT(user_data), "cr-root-node");
+    NSMutableArray<NSMenu *> *path = [NSMutableArray array];
+    if (page && root) _cr_menu_node_path(root, page, path);
+    g_free(page);
+    _CRContextSubmenusAreOpen(path);
+}
+
 static gboolean _cr_popover_cleanup_idle(gpointer user_data) {
     GtkWidget *popover = GTK_WIDGET(user_data);
     if (gtk_widget_get_parent(popover) != NULL) {
@@ -532,10 +600,14 @@ void _crb_menu_popup(NSMenu *menu, NSView *view, const NSPoint *where) {
     _CRContextMenuState st = { g_main_loop_new(NULL, FALSE), NO };
     gulong closedId = g_signal_connect(popover, "closed", G_CALLBACK(_cr_context_menu_closed_cb), &st);
     gulong destroyId = g_signal_connect(popover, "destroy", G_CALLBACK(_cr_context_menu_closed_cb), &st);
+    gulong pageId = g_signal_connect(popover, "notify::visible-submenu", G_CALLBACK(_cr_context_menu_page_cb), group);
 
     gtk_popover_popup(GTK_POPOVER(popover));
     if (!st.closed) _CRNestedLoopRun(st.loop);
 
+    if (g_signal_handler_is_connected(popover, pageId)) {
+        g_signal_handler_disconnect(popover, pageId);
+    }
     if (g_signal_handler_is_connected(popover, closedId)) {
         g_signal_handler_disconnect(popover, closedId);
     }

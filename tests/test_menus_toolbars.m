@@ -396,6 +396,95 @@ static void test_context_menu_closes_before_the_action(void) {
 }
 
 #ifndef _WIN32
+/* One delegate for several menus: what each of them does, with its title */
+@interface MTSubmenuDelegate : NSObject <NSMenuDelegate>
+@property (nonatomic, strong) NSMutableArray<NSString *> *log;
+@end
+
+@implementation MTSubmenuDelegate
+- (instancetype)init {
+    self = [super init];
+    if (self) _log = [NSMutableArray array];
+    return self;
+}
+- (void)menuWillOpen:(NSMenu *)menu { [_log addObject:[@"open " stringByAppendingString:menu.title]]; }
+- (void)menuDidClose:(NSMenu *)menu { [_log addObject:[@"close " stringByAppendingString:menu.title]]; }
+- (void)chosen:(id)sender { (void)sender; [_log addObject:@"action"]; }
+@end
+
+/* The entry of a page of the menu which is open on the view; the submenu page it opens */
+static GtkWidget *submenu_page(GtkWidget *menu, GtkWidget *page, const char *title) {
+    GtkWidget *entry = page ? _cr_gtk_test_menu_entry(page, title) : NULL;
+    return entry ? _cr_gtk_test_menu_submenu_page(menu, entry) : NULL;
+}
+
+/* The pointer goes to an entry with a submenu, which opens (GTK 3: after a moment), or the entry is clicked */
+static void open_submenu_entry(GtkWidget *page, const char *title) {
+    GtkWidget *entry = page ? _cr_gtk_test_menu_entry(page, title) : NULL;
+    if (!entry) return;
+#if CR_GTK == 3
+    gtk_menu_shell_select_item(GTK_MENU_SHELL(page), entry);
+#else
+    g_signal_emit_by_name(entry, "clicked");
+#endif
+}
+
+/* As in AppKit: the delegate of a submenu of a context menu hears that it opens and that it closed, also when only the
+   submenu closes; all of them have closed before the action of the chosen item is sent */
+static void test_submenus_of_a_context_menu_tell_their_delegates(void) {
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 360, 200)];
+    NSWindow *window = show_window(content);
+    MTSubmenuDelegate *delegate = [[MTSubmenuDelegate alloc] init];
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Context"];
+    [menu addItemWithTitle:@"Plain" action:@selector(terminate:) keyEquivalent:@""];
+    [menu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem *outer = add_submenu(menu, @"Outer_1", @[ @"Leaf" ]);
+    NSMenuItem *inner = add_submenu(outer.submenu, @"Inner", @[]);
+    [inner.submenu addItemWithTitle:@"Item" action:@selector(chosen:) keyEquivalent:@""].target = delegate;
+    menu.delegate = outer.submenu.delegate = inner.submenu.delegate = delegate;
+    __block GtkWidget *shown = NULL, *outerPage = NULL;
+    __block NSArray<NSString *> *left = nil, *whileOpen = nil;
+    later(150, ^{
+        shown = _cr_gtk_test_find([content _gtkWidget], _CR_TEST_CONTEXT_MENU);
+        GtkWidget *page = shown ? _cr_gtk_test_menu_main_page(shown) : NULL;
+        outerPage = submenu_page(shown, page, "Outer");
+        open_submenu_entry(page, "Outer");
+        later(500, ^{
+            /* back to the context menu */
+#if CR_GTK == 3
+            open_submenu_entry(page, "Plain");
+#else
+            open_submenu_entry(outerPage, "Outer"); /* the title of the page */
+#endif
+            left = [delegate.log copy];
+            [delegate.log removeAllObjects];
+            open_submenu_entry(page, "Outer");
+            later(500, ^{
+                GtkWidget *innerPage = submenu_page(shown, outerPage, "Inner");
+                open_submenu_entry(outerPage, "Inner");
+                later(500, ^{
+                    whileOpen = [delegate.log copy];
+                    GtkWidget *entry = innerPage ? _cr_gtk_test_menu_entry(innerPage, "Item") : NULL;
+#if CR_GTK == 3
+                    if (entry) gtk_menu_shell_activate_item(GTK_MENU_SHELL(innerPage), entry, TRUE);
+#else
+                    if (entry) g_signal_emit_by_name(entry, "clicked");
+#endif
+                    close_context_menu(content); /* (if there was no such item) */
+                });
+            });
+        });
+    });
+    [NSMenu popUpContextMenu:menu withEvent:(NSEvent * _Nonnull)nil forView:content];
+    pump(5);
+    [window close];
+    pump(5);
+    ASSERT_TRUE(same_strings(left, (@[ @"open Context", @"open Outer_1", @"close Outer_1" ])));
+    ASSERT_TRUE(same_strings(whileOpen, (@[ @"open Outer_1", @"open Inner" ])));
+    ASSERT_TRUE(same_strings(delegate.log, (@[ @"open Outer_1", @"open Inner", @"close Inner", @"close Outer_1",
+                                               @"close Context", @"action" ])));
+}
+
 @interface MTMenuTarget : NSObject
 @property (nonatomic, strong) NSMutableArray<NSString *> *chosen;
 @end
@@ -1184,6 +1273,7 @@ void run_menus_toolbars_tests(void) {
     RUN_TEST(test_context_menu_closes_before_the_action);
     RUN_TEST(test_bar_menu_closes_before_the_action);
 #ifndef _WIN32
+    RUN_TEST(test_submenus_of_a_context_menu_tell_their_delegates);
     RUN_TEST(test_context_menu_states_are_not_those_of_the_bar);
 #endif
     RUN_TEST(test_menu_delegate_hears_a_bar_menu_open_and_close);
