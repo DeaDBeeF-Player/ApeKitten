@@ -853,6 +853,97 @@ static void test_nsstring_in_a_rect_wraps_by_default(void) {
     ASSERT_TRUE(line.maxY - line.minY < 30);
 }
 
+/* --- The text of layers: what goes where is that of Core Animation --- */
+
+static _CRTextLayout *layer_layout(NSAttributedString *s, NSSize size, BOOL wrapped, NSUInteger cut, NSTextAlignment align) {
+    return [[_CRTextLayout alloc] initWithAttributedString:s size:size wrapped:wrapped cutMode:cut alignment:align];
+}
+
+/* Wrapped text has as many lines as go into the height as a whole; the last one has the rest, cut by the mode */
+static void test_layer_text_wraps_and_cuts_the_last_line(void) {
+    NSAttributedString *s = string_of(kLong);
+    CGFloat line = layout_of(s, 0, NSLineBreakByWordWrapping, 0).size.height;
+    _CRTextLayout *all = layer_layout(s, NSMakeSize(120, 1000), YES, NSLineBreakByClipping, NSTextAlignmentLeft);
+    ASSERT_TRUE(all.lines.count > 3);
+    const NSUInteger cuts[] = { NSLineBreakByClipping, NSLineBreakByTruncatingHead, NSLineBreakByTruncatingMiddle,
+                                NSLineBreakByTruncatingTail };
+    for (int i = 0; i < 4; i++) {
+        ASSERT_EQ(layer_layout(s, NSMakeSize(120, line * 0.6), YES, cuts[i], NSTextAlignmentLeft).lines.count, 1);
+        ASSERT_EQ(layer_layout(s, NSMakeSize(120, line * 2 - 1), YES, cuts[i], NSTextAlignmentLeft).lines.count, 1);
+        _CRTextLayout *two = layer_layout(s, NSMakeSize(120, line * 2.5), YES, cuts[i], NSTextAlignmentLeft);
+        ASSERT_EQ(two.lines.count, 2);
+        ASSERT_NSEQ(line_text(two.lines[0]), line_text(all.lines[0]));
+        ASSERT_EQ(NSMaxRange(two.lines[1].range), kLong.length);
+        ASSERT_EQ(two.lines[1].truncated, i > 0);
+        if (i == 0) ASSERT_TRUE(two.lines[1].width > 120);
+        else ASSERT_TRUE(two.lines[1].width <= 120 + kEps);
+        if (i == 1) ASSERT_TRUE([line_text(two.lines[1]) hasPrefix:@"\u2026"]);
+        if (i == 1 || i == 2) ASSERT_TRUE([line_text(two.lines[1]) hasSuffix:@"y"]);
+        if (i == 3) ASSERT_TRUE([line_text(two.lines[1]) hasSuffix:@"\u2026"]);
+    }
+}
+
+/* Every paragraph has its line; what follows a cut paragraph is shown as far as the height goes */
+static void test_layer_text_paragraphs(void) {
+    NSAttributedString *s = string_of(@"One\nTwo is longer than that and longer\nThree\nFour");
+    CGFloat line = layout_of(string_of(@"One"), 0, NSLineBreakByWordWrapping, 0).size.height;
+    for (int wrapped = 0; wrapped < 2; wrapped++) {
+        _CRTextLayout *l = layer_layout(s, NSMakeSize(120, line * 2.5), wrapped, NSLineBreakByTruncatingTail,
+                                        NSTextAlignmentLeft);
+        ASSERT_EQ(l.lines.count, 3);
+        ASSERT_NSEQ(line_text(l.lines[0]), @"One");
+        ASSERT_TRUE(l.lines[1].truncated);
+        ASSERT_NSEQ(line_text(l.lines[2]), @"Three");
+    }
+}
+
+/* A clipped line lies over both edges of the layer when it is centred, over the left one when it is right aligned */
+static void test_layer_text_alignment_of_clipped_lines(void) {
+    NSAttributedString *s = with_paragraph(kLong, ^(NSMutableParagraphStyle *style) {
+        style.alignment = NSTextAlignmentRight;
+        style.firstLineHeadIndent = 20;
+        style.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    });
+    const NSTextAlignment aligns[] = { NSTextAlignmentLeft, NSTextAlignmentCenter, NSTextAlignmentRight,
+                                       NSTextAlignmentJustified };
+    const CGFloat part[] = { 0, 0.5, 1, 0 };
+    for (int i = 0; i < 4; i++) {
+        _CRTextLayout *l = layer_layout(s, NSMakeSize(120, 20), NO, NSLineBreakByClipping, aligns[i]);
+        ASSERT_EQ(l.lines.count, 1);
+        ASSERT_NSEQ(line_text(l.lines[0]), kLong);
+        ASSERT_DOUBLE_EQ(l.lines[0].x, (120 - l.lines[0].width) * part[i], kEps);
+    }
+}
+
+static void test_layer_text_justified(void) {
+    NSMutableAttributedString *s = string_of(@"The quick brown fox jumps over\nthe lazy dog and  runs away from home");
+    [s addAttribute:NSForegroundColorAttributeName value:[NSColor redColor] range:NSMakeRange(6, 8)];
+    _CRTextLayout *left = layer_layout(s, NSMakeSize(130, 1000), YES, NSLineBreakByClipping, NSTextAlignmentLeft);
+    _CRTextLayout *l = layer_layout(s, NSMakeSize(130, 1000), YES, NSLineBreakByClipping, NSTextAlignmentJustified);
+    ASSERT_EQ(l.lines.count, left.lines.count);
+    ASSERT_TRUE(l.lines.count >= 4);
+    int justified = 0;
+    for (NSUInteger i = 0; i < l.lines.count; i++) {
+        _CRTextLayoutLine *line = l.lines[i];
+        ASSERT_NSEQ(line_text(line), line_text(left.lines[i]));
+        ASSERT_DOUBLE_EQ(line.x, 0, kEps);
+        NSUInteger end = NSMaxRange(line.range);
+        BOOL last = end == s.length || [s.string characterAtIndex:end] == '\n';
+        if (last || [line_text(line) rangeOfString:@" "].location == NSNotFound) {
+            ASSERT_DOUBLE_EQ(line.width, left.lines[i].width, kEps);
+            continue;
+        }
+        ASSERT_DOUBLE_EQ(line.width, 130, kEps);
+        CGFloat x = 0;
+        for (_CRTextLayoutRun *run in line.runs) {
+            ASSERT_DOUBLE_EQ(run.x, x, kEps);
+            x += run.width;
+        }
+        justified++;
+    }
+    ASSERT_TRUE(justified >= 2);
+}
+
 static void test_textlayout_sizes(void) {
     NSAttributedString *both = red_and_blue();
     NSSize size = [both size];
@@ -1015,6 +1106,10 @@ void run_textlayout_tests(void) {
     RUN_TEST(test_textlayout_nsstring_draws_an_underline);
     RUN_TEST(test_textlayout_one_run_is_drawn_as_before);
     RUN_TEST(test_nsstring_in_a_rect_wraps_by_default);
+    RUN_TEST(test_layer_text_wraps_and_cuts_the_last_line);
+    RUN_TEST(test_layer_text_paragraphs);
+    RUN_TEST(test_layer_text_alignment_of_clipped_lines);
+    RUN_TEST(test_layer_text_justified);
     RUN_TEST(test_textlayout_sizes);
     RUN_TEST(test_picture_of_tinted_cells);
 }

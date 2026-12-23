@@ -4,6 +4,7 @@
  */
 
 #import <QuartzCore/QuartzCore.h>
+#import <AppKit/NSColor.h>
 #include <time.h>
 
 CATextLayerAlignmentMode const kCAAlignmentNatural = @"natural";
@@ -11,6 +12,11 @@ CATextLayerAlignmentMode const kCAAlignmentLeft = @"left";
 CATextLayerAlignmentMode const kCAAlignmentRight = @"right";
 CATextLayerAlignmentMode const kCAAlignmentCenter = @"center";
 CATextLayerAlignmentMode const kCAAlignmentJustified = @"justified";
+
+CATextLayerTruncationMode const kCATruncationNone = @"none";
+CATextLayerTruncationMode const kCATruncationStart = @"start";
+CATextLayerTruncationMode const kCATruncationEnd = @"end";
+CATextLayerTruncationMode const kCATruncationMiddle = @"middle";
 
 CALayerContentsGravity const kCAGravityCenter = @"center";
 CALayerContentsGravity const kCAGravityTop = @"top";
@@ -227,8 +233,11 @@ CR_LAYER_SETTER(float, Opacity, _opacity)
 - (instancetype)init {
     self = [super init];
     if (self) {
+        _fontObject = @"Helvetica";
         _fontSize = 36.0;
+        _foregroundColorObject = [NSColor whiteColor];
         _alignmentMode = kCAAlignmentNatural;
+        _truncationMode = kCATruncationNone;
     }
     return self;
 }
@@ -263,6 +272,16 @@ CR_LAYER_SETTER(float, Opacity, _opacity)
 
 - (void)setAlignmentMode:(CATextLayerAlignmentMode)alignmentMode {
     _alignmentMode = [alignmentMode copy];
+    [self _invalidate];
+}
+
+- (void)setTruncationMode:(CATextLayerTruncationMode)truncationMode {
+    _truncationMode = [truncationMode copy];
+    [self _invalidate];
+}
+
+- (void)setWrapped:(BOOL)wrapped {
+    _wrapped = wrapped;
     [self _invalidate];
 }
 

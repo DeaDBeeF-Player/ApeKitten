@@ -13,6 +13,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #import "_CRDrawing.h"
+#import "_CRTextLayout.h"
 #import "backend/_crb_drawing.h"
 #import "backend/_crb_text.h"
 #import <math.h>
@@ -85,20 +86,21 @@ static CGRect _cr_contents_rect(double w, double h, double imgW, double imgH,
     return CGRectMake(x, y, imgW, imgH);
 }
 
+static NSString *const kTextLayerFamily = @"Helvetica";
+
 /* The font of a text layer: its family and weight from `font` (an NSFont or a font name), its size from `fontSize`.
    A name may end in a style, as PostScript names do ("Courier-Bold"): the bold ones are bold, and the rest of the name
    is the family; the italic and oblique ones are italic. */
 static NSFont *_cr_text_layer_font(CATextLayer *layer) {
     id object = (__bridge id)layer.font;
-    NSString *family = nil;
+    NSString *family = kTextLayerFamily;
     BOOL bold = NO, italic = NO;
-    CGFloat size = layer.fontSize;
+    CGFloat size = layer.fontSize > 0 ? layer.fontSize : 36.0;
     if ([object isKindOfClass:[NSFont class]]) {
         NSFont *font = object;
         family = font.fontName;
         bold = font.isBold;
         italic = font.isItalic;
-        if (size <= 0) size = font.pointSize;
     } else if ([object isKindOfClass:[NSString class]]) {
         family = object;
         NSArray<NSString *> *parts = [family componentsSeparatedByString:@"-"];
@@ -113,8 +115,56 @@ static NSFont *_cr_text_layer_font(CATextLayer *layer) {
             family = [family substringToIndex:family.length - parts.lastObject.length - 1];
         }
     }
-    return _CRFontWithFamilyTraits(family, size > 0 ? size : 13.0,
-                                   (bold ? CRFontTraitBold : 0) | (italic ? CRFontTraitItalic : 0));
+    return _CRFontWithFamilyTraits(family, size, (bold ? CRFontTraitBold : 0) | (italic ? CRFontTraitItalic : 0));
+}
+
+/* The text of a text layer with all of its attributes; nil without one */
+static NSAttributedString *_cr_text_layer_string(CATextLayer *layer) {
+    id string = layer.string;
+    if ([string isKindOfClass:[NSString class]]) {
+        return [[NSAttributedString alloc] initWithString:string attributes:@{
+            NSFontAttributeName: _cr_text_layer_font(layer),
+            NSForegroundColorAttributeName: (__bridge id)layer.foregroundColor ?: [NSColor blackColor] }];
+    }
+    if (![string isKindOfClass:[NSAttributedString class]]) return nil;
+    NSMutableAttributedString *text = [[NSMutableAttributedString alloc] initWithAttributedString:string];
+    [string enumerateAttributesInRange:NSMakeRange(0, text.length)
+                               options:0
+                            usingBlock:^(NSDictionary<NSString *, id> *attrs, NSRange range, BOOL *stop) {
+        (void)stop;
+        if (!attrs[NSFontAttributeName]) {
+            [text addAttribute:NSFontAttributeName value:_CRFontWithFamilyTraits(kTextLayerFamily, 12.0, 0) range:range];
+        }
+        if (!attrs[NSForegroundColorAttributeName]) {
+            [text addAttribute:NSForegroundColorAttributeName value:[NSColor blackColor] range:range];
+        }
+    }];
+    return text;
+}
+
+/* The text from the top of the layer, whose bounds are w x h, down */
+static void _cr_paint_layer_text(CATextLayer *layer, CGContextRef cg, CGFloat w, CGFloat h) {
+    NSAttributedString *text = _cr_text_layer_string(layer);
+    if (text.length == 0) return;
+    NSString *align = layer.alignmentMode, *cut = layer.truncationMode;
+    NSTextAlignment alignment = [align isEqualToString:kCAAlignmentCenter]      ? NSTextAlignmentCenter
+                                : [align isEqualToString:kCAAlignmentRight]     ? NSTextAlignmentRight
+                                : [align isEqualToString:kCAAlignmentJustified] ? NSTextAlignmentJustified
+                                                                                : NSTextAlignmentLeft;
+    NSUInteger mode = [cut isEqualToString:kCATruncationStart]    ? NSLineBreakByTruncatingHead
+                      : [cut isEqualToString:kCATruncationMiddle] ? NSLineBreakByTruncatingMiddle
+                      : [cut isEqualToString:kCATruncationEnd]    ? NSLineBreakByTruncatingTail
+                                                                  : NSLineBreakByClipping;
+    _CRTextLayout *layout = [[_CRTextLayout alloc] initWithAttributedString:text size:NSMakeSize(w, h)
+                                                                    wrapped:layer.wrapped cutMode:mode alignment:alignment];
+    CGContextSaveGState(cg);
+    CGContextClipToRect(cg, CGRectMake(0, 0, w, h));
+    if (!CGContextIsFlipped(cg)) {
+        CGContextTranslateCTM(cg, 0, h);
+        CGContextScaleCTM(cg, 1, -1);
+    }
+    [layout drawAtPoint:NSZeroPoint inContext:cg];
+    CGContextRestoreGState(cg);
 }
 
 /* Whether the layer draws by itself, with drawInContext: or its delegate */
@@ -202,27 +252,7 @@ static void _cr_paint_layer(CALayer *layer, CGContextRef cg, CGRect rect, int de
         [layer drawInContext:cg];
         _CRGraphicsContextPop();
     }
-    if ([layer isKindOfClass:[CATextLayer class]]) {
-        CATextLayer *tl = (CATextLayer *)layer;
-        id str = tl.string;
-        NSString *text = [str isKindOfClass:[NSString class]] ? str : ([str respondsToSelector:@selector(string)] ? [str string] : nil);
-        if (text.length > 0) {
-            NSMutableDictionary *attrs = [NSMutableDictionary dictionary];
-            attrs[NSFontAttributeName] = _cr_text_layer_font(tl);
-            id fg = tl.foregroundColor ? (__bridge id)tl.foregroundColor : nil;
-            if ([fg isKindOfClass:[NSColor class]]) attrs[NSForegroundColorAttributeName] = fg;
-            NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
-            /* (as a text layer which is not wrapped and has no truncation mode: one line, cut off at the edge; this
-               keeps the line in one piece, which wrapping, the default of a string drawn in a rectangle, would not) */
-            ps.lineBreakMode = NSLineBreakByClipping;
-            if ([tl.alignmentMode isEqualToString:kCAAlignmentCenter]) ps.alignment = NSTextAlignmentCenter;
-            else if ([tl.alignmentMode isEqualToString:kCAAlignmentRight]) ps.alignment = NSTextAlignmentRight;
-            attrs[NSParagraphStyleAttributeName] = ps;
-            _CRGraphicsContextPush(cg, (CGFloat)h, YES);
-            [text drawInRect:NSMakeRect(0, 0, w, h) withAttributes:attrs];
-            _CRGraphicsContextPop();
-        }
-    }
+    if ([layer isKindOfClass:[CATextLayer class]]) _cr_paint_layer_text((CATextLayer *)layer, cg, w, h);
     if (depth > 0 && [layer.delegate respondsToSelector:@selector(layoutSublayersOfLayer:)]) {
         [layer.delegate layoutSublayersOfLayer:layer];
     }

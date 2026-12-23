@@ -1158,7 +1158,8 @@ static NSImage *string_image(NSFont *font) {
     return [NSImage imageWithSize:NSMakeSize(240, 40)
                           flipped:YES
                    drawingHandler:^BOOL(NSRect bounds) {
-        [layer_text drawInRect:bounds withAttributes:@{
+        /* a single line is at the top of a rectangle which is much higher, as it is in a text layer */
+        [layer_text drawInRect:NSMakeRect(0, 0, bounds.size.width, 200) withAttributes:@{
             NSFontAttributeName: font,
             NSForegroundColorAttributeName: [NSColor redColor] }];
         return YES;
@@ -1196,7 +1197,98 @@ static void test_text_layer_nsfont(void) {
     ASSERT_TRUE(!same_pixels(bold, mono));
     ASSERT_TRUE(same_pixels(text_layer_image([NSFont boldSystemFontOfSize:9], 18),
                             string_image([NSFont boldSystemFontOfSize:18])));
-    ASSERT_TRUE(same_pixels(text_layer_image(nil, 18), string_image([NSFont systemFontOfSize:18])));
+    /* without a font it is Helvetica, without a size 36 */
+    ASSERT_TRUE(same_pixels(text_layer_image(nil, 18), string_image([NSFont fontWithName:@"Helvetica" size:18])));
+    ASSERT_TRUE(same_pixels(text_layer_image([NSFont fontWithName:@"Monospace" size:9], 0),
+                            string_image([NSFont fontWithName:@"Monospace" size:36])));
+}
+
+/* A text layer of the size as a view which is not flipped shows it (to be released) */
+static CGImageRef text_layer_picture(CATextLayer *layer, int width, int height) {
+    CGContextRef c = CGBitmapContextCreateARGB32((size_t)width, (size_t)height);
+    _CRViewPaintLayerTree((NSView *_Nonnull)nil, layer, c, width, height);
+    CGImageRef picture = CGBitmapContextCreateImage(c);
+    CGContextRelease(c);
+    return picture;
+}
+
+/* The colour of the pixel with the most ink; 0 without any */
+static uint32_t text_layer_colour(CATextLayer *layer) {
+    CGImageRef picture = text_layer_picture(layer, 60, 60);
+    cairo_surface_t *s = (cairo_surface_t *)picture;
+    cairo_surface_flush(s);
+    uint32_t most = 0;
+    for (int y = 0; y < 60; y++) {
+        const uint32_t *row = (const uint32_t *)(const void *)(cairo_image_surface_get_data(s) +
+                                                               (size_t)y * (size_t)cairo_image_surface_get_stride(s));
+        for (int x = 0; x < 60; x++) {
+            if (row[x] >> 24 > most >> 24) most = row[x];
+        }
+    }
+    CGImageRelease(picture);
+    return most;
+}
+
+static void test_text_layer_defaults_and_attributes(void) {
+    CATextLayer *layer = [CATextLayer layer];
+    ASSERT_DOUBLE_EQ(layer.fontSize, 36, 0);
+    ASSERT_TRUE(!layer.wrapped);
+    ASSERT_TRUE([layer.alignmentMode isEqualToString:kCAAlignmentNatural]);
+    ASSERT_TRUE([layer.truncationMode isEqualToString:kCATruncationNone]);
+    layer.string = @"\u2588"; /* a full block, solid ink in any font */
+    ASSERT_EQ(text_layer_colour(layer), 0xFFFFFFFFu);
+    layer.foregroundColor = NULL;
+    ASSERT_EQ(text_layer_colour(layer), 0xFF000000u);
+    layer.foregroundColor = (__bridge CGColorRef)rgb(0, 1, 0);
+    ASSERT_EQ(text_layer_colour(layer), 0xFF00FF00u);
+
+    /* the attributes of the string win over the layer, also the ones which are not there */
+    layer.string = [[NSAttributedString alloc] initWithString:@"\u2588"];
+    ASSERT_EQ(text_layer_colour(layer), 0xFF000000u);
+    layer.string = [[NSAttributedString alloc] initWithString:@"\u2588"
+                                                   attributes:@{ NSForegroundColorAttributeName: rgb(1, 0, 0) }];
+    ASSERT_EQ(text_layer_colour(layer), RED);
+    CGImageRef small = text_layer_picture(layer, 60, 60);
+    layer.string = [[NSAttributedString alloc] initWithString:@"\u2588" attributes:@{
+        NSForegroundColorAttributeName: rgb(1, 0, 0), NSFontAttributeName: [NSFont systemFontOfSize:36] }];
+    CGImageRef big = text_layer_picture(layer, 60, 60);
+    ASSERT_TRUE(ink_in_rows(small, 0, 60) > 20); /* 12 points */
+    ASSERT_TRUE(ink_in_rows(big, 0, 60) > 5 * ink_in_rows(small, 0, 60));
+    CGImageRelease(small);
+    CGImageRelease(big);
+}
+
+/* The alignment of the layer counts, not that of a paragraph style; the text starts at the top and is cut at the edges */
+static void test_text_layer_alignment(void) {
+    NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
+    style.alignment = NSTextAlignmentRight;
+    NSDictionary *attributes = @{ NSFontAttributeName: [NSFont systemFontOfSize:20],
+                                  NSForegroundColorAttributeName: rgb(1, 0, 0), NSParagraphStyleAttributeName: style };
+    NSArray<NSString *> *modes = @[ kCAAlignmentNatural, kCAAlignmentLeft, kCAAlignmentCenter, kCAAlignmentRight,
+                                    kCAAlignmentJustified ];
+    for (NSString *mode in modes) {
+        CATextLayer *layer = [CATextLayer layer];
+        layer.string = [[NSAttributedString alloc] initWithString:@"\u2588" attributes:attributes];
+        layer.alignmentMode = mode;
+        CGImageRef picture = text_layer_picture(layer, 120, 100);
+        cairo_surface_t *s = (cairo_surface_t *)picture;
+        cairo_surface_flush(s);
+        int left = 120, right = -1;
+        for (int y = 0; y < 100; y++) {
+            const uint32_t *row = (const uint32_t *)(const void *)(cairo_image_surface_get_data(s) +
+                                                                   (size_t)y * (size_t)cairo_image_surface_get_stride(s));
+            for (int x = 0; x < 120; x++) {
+                if (row[x] < 0x80000000u) continue;
+                if (x < left) left = x;
+                if (x > right) right = x;
+            }
+        }
+        if (mode == kCAAlignmentCenter) ASSERT_TRUE(abs(left - (119 - right)) <= 2);
+        else if (mode == kCAAlignmentRight) ASSERT_TRUE(right >= 118 && left > 80);
+        else ASSERT_TRUE(left <= 1 && right < 40);
+        ASSERT_EQ(ink_in_rows(picture, 45, 100), 0);
+        CGImageRelease(picture);
+    }
 }
 
 static void test_text_layer_keeps_its_font(void) {
@@ -1451,6 +1543,8 @@ void run_image_drawing_tests(void) {
     RUN_TEST(test_graphics_context_is_per_thread);
     RUN_TEST(test_text_layer_font_name);
     RUN_TEST(test_text_layer_nsfont);
+    RUN_TEST(test_text_layer_defaults_and_attributes);
+    RUN_TEST(test_text_layer_alignment);
     RUN_TEST(test_text_layer_keeps_its_font);
     RUN_TEST(test_font_manager_keeps_family_and_size);
     RUN_TEST(test_template_images_are_freed);

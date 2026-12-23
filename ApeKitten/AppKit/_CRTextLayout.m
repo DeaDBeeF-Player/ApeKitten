@@ -198,6 +198,12 @@ static NSInteger largest_true(NSInteger count, BOOL (^pred)(NSInteger)) {
     NSUInteger _maxLines;
     BOOL _stopped;
     BOOL _clip; /* a paragraph is clipped: the drawing is clipped to the width */
+    NSUInteger _lastLineMode; /* how the last line is cut when text follows */
+    /* The text of a layer: the alignment instead of that of the paragraph styles, the height for whole lines, and the
+       height of the lines so far */
+    BOOL _isLayer;
+    NSTextAlignment _layerAlignment;
+    CGFloat _layerHeight, _usedHeight;
     NSMutableArray<_CRTextLayoutLine *> *_lines;
     NSSize _size;
 }
@@ -216,10 +222,33 @@ static NSInteger largest_true(NSInteger count, BOOL (^pred)(NSInteger)) {
                                 maxLines:(NSUInteger)maxLines {
     self = [super init];
     if (!self) return nil;
-    _attr = string ?: [[NSAttributedString alloc] initWithString:@""];
     _width = width > 0 && width < 1e8 ? width : 0;
     _mode = lineBreakMode;
     _maxLines = maxLines;
+    _lastLineMode = NSLineBreakByTruncatingTail;
+    [self layOut:string];
+    return self;
+}
+
+- (instancetype)initWithAttributedString:(NSAttributedString *)string
+                                    size:(NSSize)size
+                                 wrapped:(BOOL)wrapped
+                                 cutMode:(NSUInteger)cutMode
+                               alignment:(NSTextAlignment)alignment {
+    self = [super init];
+    if (!self) return nil;
+    _width = size.width > 0 && size.width < 1e8 ? size.width : 0;
+    _mode = wrapped ? NSLineBreakByWordWrapping : cutMode;
+    _lastLineMode = cutMode;
+    _isLayer = YES;
+    _layerAlignment = alignment;
+    _layerHeight = size.height;
+    [self layOut:string];
+    return self;
+}
+
+- (void)layOut:(NSAttributedString *)string {
+    _attr = string ?: [[NSAttributedString alloc] initWithString:@""];
     _lines = [NSMutableArray array];
     _length = _attr.length;
     _chars = malloc((_length + 1) * sizeof(unichar));
@@ -235,7 +264,6 @@ static NSInteger largest_true(NSInteger count, BOOL (^pred)(NSInteger)) {
     [self buildStyles];
     [self layoutParagraphs];
     [self finish];
-    return self;
 }
 
 /* --- Styles --- */
@@ -270,7 +298,7 @@ static NSInteger largest_true(NSInteger count, BOOL (^pred)(NSInteger)) {
     st->baselineOffset = [offset isKindOfClass:[NSNumber class]] ? [offset doubleValue] : 0.0;
     id kern = [attrs objectForKey:NSKernAttributeName];
     st->kern = [kern isKindOfClass:[NSNumber class]] ? [kern doubleValue] : 0.0;
-    st->paragraph = [attrs objectForKey:NSParagraphStyleAttributeName];
+    st->paragraph = _isLayer ? nil : [attrs objectForKey:NSParagraphStyleAttributeName];
     CGFloat a = 0, d = 0, l = 0;
     _crb_font_metrics(st->family, st->size, st->traits, &a, &d, &l);
     st->ascent = ceil(a);
@@ -451,7 +479,7 @@ static CGFloat measure_string(_CRTLStyle *st, NSString *s) {
     line->_paragraph = paragraph;
     line->_leftEdge = leftEdge;
     line->_rightEdge = rightEdge;
-    NSTextAlignment alignment = paragraph ? paragraph.alignment : NSTextAlignmentLeft;
+    NSTextAlignment alignment = _isLayer ? _layerAlignment : paragraph ? paragraph.alignment : NSTextAlignmentLeft;
     line->_alignment = alignment == NSTextAlignmentCenter ? 0.5 : alignment == NSTextAlignmentRight ? 1.0 : 0.0;
     return line;
 }
@@ -579,6 +607,11 @@ static CGFloat measure_string(_CRTLStyle *st, NSString *s) {
         if (leftEdge < 0) leftEdge = 0;
         CGFloat avail = isinf(rightEdge) ? INFINITY : MAX(0, rightEdge - leftEdge);
         BOOL lastAllowed = _maxLines && _lines.count + 1 == _maxLines;
+        if (_isLayer && wrap) {
+            _CRTLStyle *st = _styles[[self styleIndexAt:start]];
+            lastAllowed = _usedHeight + 2 * (st->ascent + st->descent + st->leading) > _layerHeight;
+        }
+        BOOL clipLast = wrap && lastAllowed && _lastLineMode == NSLineBreakByClipping;
         _CRTextLayoutLine *line;
         if (mode == NSLineBreakByClipping) _clip = YES;
         /* (wrapping finds out whether the rest fits by itself, without measuring all of it first) */
@@ -586,13 +619,13 @@ static CGFloat measure_string(_CRTLStyle *st, NSString *s) {
         if (!whole && !(wrap && !lastAllowed)) {
             whole = [self widthFrom:start to:[self trimmedEndFrom:start to:pe]] <= avail + kFitEpsilon;
         }
-        if (whole || (!wrap && mode == NSLineBreakByClipping)) {
+        if (whole || clipLast || (!wrap && mode == NSLineBreakByClipping)) {
             line = [self plainLineFrom:start to:pe trimmed:NO paragraph:para leftEdge:leftEdge rightEdge:rightEdge
                             styleIndex:styleIndex];
             start = pe;
         } else if (!wrap || lastAllowed) {
             line = [self truncatedLineFrom:start to:pe avail:avail
-                                      mode:wrap ? NSLineBreakByTruncatingTail : mode
+                                      mode:wrap ? _lastLineMode : mode
                                  paragraph:para leftEdge:leftEdge rightEdge:rightEdge];
             start = pe;
         } else {
@@ -603,6 +636,7 @@ static CGFloat measure_string(_CRTLStyle *st, NSString *s) {
             start = end;
         }
         line->_lastOfParagraph = start >= pe;
+        _usedHeight += line->_ascent + line->_descent + line->_leading;
         [_lines addObject:line];
         first = NO;
     } while (start < pe);
@@ -616,13 +650,51 @@ static CGFloat measure_string(_CRTLStyle *st, NSString *s) {
         NSUInteger next = pe;
         if (pe < _length) next = (_chars[pe] == '\r' && pe + 1 < _length && _chars[pe + 1] == '\n') ? pe + 2 : pe + 1;
         [self layoutParagraphFrom:i to:pe];
-        if (_stopped || next >= _length) break;
+        if (_stopped || next >= _length || (_isLayer && _usedHeight >= _layerHeight)) break;
         i = next;
     }
 }
 
+/* Whether the spaces between two words end before the unit at i */
+- (BOOL)gapEndsAt:(NSUInteger)i {
+    return i > 0 && is_space(_chars[i - 1]) && (i >= _length || !is_space(_chars[i]));
+}
+
+/* Widens the spaces between the words so that the line is as wide as its box: a run for every word with its spaces */
+- (void)justifyLine:(_CRTextLayoutLine *)line {
+    NSMutableArray<_CRTextLayoutRun *> *words = [NSMutableArray array];
+    NSUInteger gaps = 0;
+    for (_CRTextLayoutRun *run in line.runs) {
+        NSUInteger from = run.range.location, end = NSMaxRange(run.range);
+        for (NSUInteger i = from + 1; i <= end; i++) {
+            BOOL gap = [self gapEndsAt:i];
+            if (i < end && !gap) continue;
+            [self appendRunsFrom:from to:i into:words];
+            gaps += gap;
+            from = i;
+        }
+    }
+    CGFloat width = 0;
+    for (_CRTextLayoutRun *word in words) width += word.width;
+    CGFloat slack = line->_rightEdge - line->_leftEdge - width;
+    if (gaps == 0 || !(slack > 0)) return;
+    CGFloat x = 0;
+    for (_CRTextLayoutRun *word in words) {
+        word.x = x;
+        if ([self gapEndsAt:NSMaxRange(word.range)]) word.width += slack / (CGFloat)gaps;
+        x += word.width;
+    }
+    line.runs = words;
+    line.width = x;
+}
+
 /* The vertical and horizontal places of the lines, and the size */
 - (void)finish {
+    if (_isLayer && _layerAlignment == NSTextAlignmentJustified && _width > 0) {
+        for (_CRTextLayoutLine *line in _lines) {
+            if (!line->_lastOfParagraph) [self justifyLine:line];
+        }
+    }
     CGFloat contentRight = 0;
     for (_CRTextLayoutLine *line in _lines) contentRight = MAX(contentRight, line->_leftEdge + line.width);
     CGFloat y = 0, maxRight = 0;
@@ -641,7 +713,7 @@ static CGFloat measure_string(_CRTLStyle *st, NSString *s) {
         line.baseline = y + line->_ascent + (height - natural);
         CGFloat right = isinf(line->_rightEdge) ? contentRight : line->_rightEdge;
         CGFloat x = line->_leftEdge + (right - line->_leftEdge - line.width) * line->_alignment;
-        line.x = MAX(x, line->_leftEdge);
+        line.x = _isLayer ? x : MAX(x, line->_leftEdge);
         maxRight = MAX(maxRight, line.x + line.width);
         y += height;
         if (i + 1 < _lines.count) y += line->_lastOfParagraph ? (para ? para.paragraphSpacing : 0) : (para ? para.lineSpacing : 0);
