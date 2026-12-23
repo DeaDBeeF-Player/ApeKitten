@@ -268,15 +268,13 @@ static void _cr_tell_will_move_to_window(NSView *view, NSWindow *newWindow) {
     if (view->_superview && view->_superview != self) {
         [view removeFromSuperview];
     }
-    BOOL fresh = view->_superview == nil && NSEqualRects(view->_frame, view->_designFrame);
+    BOOL arrives = view->_superview == nil;
     if (!_subviews) _subviews = [NSMutableArray array];
     if (![_subviews containsObject:view]) {
         [_subviews addObject:view];
     }
     [view _setSuperview:self];
-    /* the frame it has is the frame in this view as it is now, which the layout may have made larger or smaller than
-       its design size */
-    if (fresh) view->_designFrame = [view _designFrameForFrame:view->_designFrame];
+    if (arrives) [view _takeFrameIntoSuperview];
 
     /* Only a plain peer hosts children; button, paned or box based views manage their own */
     CRViewPeer child = [view _peer];
@@ -687,6 +685,26 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
     if (!sv->_peer || _crb_view_has_custom_layout(sv->_peer)) return frame;
     if (frame.size.width <= 0.0 && frame.size.height <= 0.0) return frame; /* (nothing places it) */
     return _CRFrameAutoresized(frame, self.autoresizingMask, sv->_frame.size, sv->_designFrame.size);
+}
+
+/* The view was added to its superview. As in AppKit the frame it has (in the superview it came from its autoresizing mask
+   may have made it another one than the program gave it) is its frame in this superview as it is now, which the layout
+   may have made larger or smaller than its design size. */
+- (void)_takeFrameIntoSuperview {
+    /* a view which constraints, a stack or a split view place, or which never had a frame of its own: what the layout
+       made of it is not what the program asked for */
+    NSView *sv = _superview;
+    if (!sv || !self.translatesAutoresizingMaskIntoConstraints) return;
+    if ([sv isKindOfClass:[NSStackView class]] || [sv isKindOfClass:[NSGridView class]]) return;
+    if (!sv->_peer || _crb_view_has_custom_layout(sv->_peer)) return;
+    if (_designFrame.size.width <= 0.0 && _designFrame.size.height <= 0.0) return;
+    NSSize oldSize = _designFrame.size;
+    _designFrame = [self _designFrameForFrame:_frame];
+    if (NSEqualSizes(oldSize, _designFrame.size)) return;
+    /* the views in it keep their frames as well: their design frames are relative to this one */
+    for (NSView *sub in _subviews) {
+        if (sub.autoresizingMask != 0) [sub _takeFrameIntoSuperview];
+    }
 }
 
 /* The one of the two which is not set stays as the program asked for it: _frame is what the layout made of it */

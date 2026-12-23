@@ -509,6 +509,51 @@ static void test_masks_share_the_change_in_proportion(void) {
     ASSERT_FRAME(one, -70, 20, 30, 40);
 }
 
+/* A view which goes from one superview to another keeps the frame it has at that time, not the one it had before its old
+   superview was resized; what is in it keeps its frame as well */
+static void test_moved_view_keeps_its_frame(void) {
+    NSWindow *window = resizable_window(200, 200);
+    NSView *content = window.contentView;
+    NSView *other = plain(250, 80);
+    [content addSubview:other];
+    NSView *wide = [[NSView alloc] initWithFrame:NSMakeRect(10, 100, 100, 30)];
+    wide.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
+    NSView *inner = [[NSView alloc] initWithFrame:NSMakeRect(5, 5, 50, 10)];
+    inner.autoresizingMask = NSViewWidthSizable;
+    [wide addSubview:inner];
+    [content addSubview:wide];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    [window setContentSize:NSMakeSize(300, 220)];
+    pump();
+    ASSERT_FRAME(wide, 10, 120, 200, 30);
+    ASSERT_FRAME(inner, 5, 5, 150, 10);
+
+    /* into a superview which was not resized, by -addSubview: alone */
+    [other addSubview:wide];
+    ASSERT_FRAME(wide, 10, 120, 200, 30);
+    pump();
+    ASSERT_FRAME(wide, 10, 120, 200, 30);
+    ASSERT_FRAME(inner, 5, 5, 150, 10);
+    other.frameSize = NSMakeSize(280, 90);
+    pump();
+    ASSERT_FRAME(wide, 10, 130, 230, 30);
+    ASSERT_FRAME(inner, 5, 5, 180, 10);
+
+    /* and back into the one which the window resized */
+    [wide removeFromSuperview];
+    ASSERT_FRAME(wide, 10, 130, 230, 30);
+    [content addSubview:wide];
+    pump();
+    ASSERT_FRAME(wide, 10, 130, 230, 30);
+    ASSERT_FRAME(inner, 5, 5, 180, 10);
+    [window setContentSize:NSMakeSize(200, 200)];
+    pump();
+    ASSERT_FRAME(wide, 10, 110, 130, 30);
+    ASSERT_FRAME(inner, 5, 5, 80, 10);
+    [window close];
+}
+
 /* A superview which does not autoresize its subviews leaves their frames as they are when it is resized */
 static void test_autoresizes_subviews_off(void) {
     NSWindow *window = resizable_window(200, 100);
@@ -1008,6 +1053,7 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_bounds_follow_the_frame_at_once);
     RUN_TEST(test_autoresizing_applies_once_to_a_set_frame);
     RUN_TEST(test_masks_share_the_change_in_proportion);
+    RUN_TEST(test_moved_view_keeps_its_frame);
     RUN_TEST(test_autoresizes_subviews_off);
     RUN_TEST(test_scroll_view_content_size);
     RUN_TEST(test_custom_box_content);

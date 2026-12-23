@@ -17,7 +17,8 @@ static void _cr_seg_release_image(gpointer p) { if (p) (void)CFBridgingRelease(p
    segment turns the others off itself. Used with _cr_gtk_foreach_child; `keep` is the segment which stays on. */
 static void _cr_segment_deactivate_cb(GtkWidget *button, gpointer keep) {
     if (button != keep && GTK_IS_TOGGLE_BUTTON(button) && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(button))) {
-        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(button), FALSE); /* sends "toggled", not "clicked" */
+        /* sends "clicked" as well as "toggled": -[NSSegmentedControl _segmentClicked:] ignores it */
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(button), FALSE);
     }
 }
 #endif

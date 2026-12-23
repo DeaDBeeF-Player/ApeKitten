@@ -87,6 +87,8 @@ typedef enum {
 - (void)_postFrameChangeFrom:(NSRect)old;
 /* The design frame of a frame which the program gives the view in its superview as it is now (NSView.m) */
 - (NSRect)_designFrameForFrame:(NSRect)frame;
+/* The view was added to its superview with the frame it has: makes the design frame which gives that (NSView.m) */
+- (void)_takeFrameIntoSuperview;
 /* The view's widget, NULL if it has none (NSView.m) */
 - (CRViewPeer)_peer;
 @end
