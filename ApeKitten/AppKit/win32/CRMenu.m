@@ -100,7 +100,7 @@ static NSString *_cr_menu_accelerator(NSMenuItem *item) {
         case CRKeyPageDown: name = @"PgDn"; break;
         case ' ': name = @"Space"; break;
         default:
-            if (key >= CRKeyF1 && key <= CRKeyF1 + 11) {
+            if (key >= CRKeyF1 && key <= CRKeyF35) {
                 name = [NSString stringWithFormat:@"F%d", (int)(key - CRKeyF1) + 1];
             } else {
                 name = item.keyEquivalent.uppercaseString;

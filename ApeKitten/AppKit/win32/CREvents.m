@@ -58,7 +58,7 @@ CRKey _cr_win32_named_key(WPARAM virtualKey, LPARAM lparam) {
     if (virtualKey >= VK_NUMPAD0 && virtualKey <= VK_NUMPAD9) {
         return CRKeyAlternate | (CRKey)('0' + (virtualKey - VK_NUMPAD0));
     }
-    if (virtualKey >= VK_F1 && virtualKey <= VK_F12) return CRKeyF1 + (CRKey)(virtualKey - VK_F1);
+    if (virtualKey >= VK_F1 && virtualKey <= VK_F24) return CRKeyF1 + (CRKey)(virtualKey - VK_F1);
     return CRKeyNone;
 }
 

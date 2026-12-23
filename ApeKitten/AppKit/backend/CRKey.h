@@ -51,8 +51,10 @@ enum {
     CRKeyCapsLock,
     CRKeyShiftLock,
 
-    CRKeyF1, /* F2 to F12 follow */
-    CRKeyF12 = CRKeyF1 + 11
+    CRKeyF1, /* F2 to F35 follow */
+    CRKeyF12 = CRKeyF1 + 11,
+    CRKeyF24 = CRKeyF1 + 23, /* the last one with a Windows key code */
+    CRKeyF35 = CRKeyF1 + 34
 };
 
 /* The code point of the character the key types, 0 for a named key */

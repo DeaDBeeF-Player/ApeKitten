@@ -63,7 +63,7 @@ BOOL _CRMenuItemKey(NSMenuItem *item, CRKey *outKey, NSEventModifierFlags *outFl
         case 0xF72C: key = CRKeyPageUp; break;
         case 0xF72D: key = CRKeyPageDown; break;
         default:
-            if (ch >= 0xF704 && ch <= 0xF70F) { key = CRKeyF1 + (ch - 0xF704); break; }
+            if (ch >= NSF1FunctionKey && ch <= NSF35FunctionKey) { key = CRKeyF1 + (ch - NSF1FunctionKey); break; }
             if (_crb_char_is_upper(ch)) { m |= NSEventModifierFlagShift; ch = (unichar)_crb_char_to_lower(ch); }
             key = ch;
             break;

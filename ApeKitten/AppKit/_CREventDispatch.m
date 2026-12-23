@@ -407,9 +407,10 @@ static unsigned short _cr_keypad_key_code(CRKey key) {
 
 /* `keycode` is the hardware key code the backend got. A key with no counterpart on a Mac gives 0xFFFF (0 is A). */
 static unsigned short _cr_mac_key_code(CRKey key, unsigned keycode) {
-    static const unsigned char functionKeys[12] = { 0x7A, 0x78, 0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6D,
-                                                    0x67, 0x6F };
-    if (key >= CRKeyF1 && key <= CRKeyF12) return functionKeys[key - CRKeyF1];
+    /* (F20 is the last one of a Mac keyboard) */
+    static const unsigned char functionKeys[20] = { 0x7A, 0x78, 0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6D,
+                                                    0x67, 0x6F, 0x69, 0x6B, 0x71, 0x6A, 0x40, 0x4F, 0x50, 0x5A };
+    if (key >= CRKeyF1 && key <= CRKeyF35) return key - CRKeyF1 < 20 ? functionKeys[key - CRKeyF1] : 0xFFFF;
     unsigned scan = _crb_scan_code(keycode);
     switch (key) {
         case CRKeyReturn: return 0x24;
@@ -457,7 +458,7 @@ static NSEventModifierFlags _cr_key_kind_flags(CRKey key) {
             return NSEventModifierFlagNumericPad;
         default: break;
     }
-    if (key >= CRKeyF1 && key <= CRKeyF12) return NSEventModifierFlagFunction;
+    if (key >= CRKeyF1 && key <= CRKeyF35) return NSEventModifierFlagFunction;
     return _cr_keypad_key_code(key) ? NSEventModifierFlagNumericPad : 0;
 }
 
@@ -518,7 +519,7 @@ NSEvent *_CRMakeKeyEvent(NSEventType type, CRKey key, unsigned keycode, NSEventM
     case CRKeyPageUp: special = 0xF72C; break;
     case CRKeyPageDown: special = 0xF72D; break;
     default:
-        if (key >= CRKeyF1 && key <= CRKeyF12) special = (unichar)(0xF704 + (key - CRKeyF1));
+        if (key >= CRKeyF1 && key <= CRKeyF35) special = (unichar)(0xF704 + (key - CRKeyF1));
         break;
     }
     if (special) {

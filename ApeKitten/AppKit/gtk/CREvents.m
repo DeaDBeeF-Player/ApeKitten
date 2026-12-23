@@ -85,7 +85,7 @@ CRKey _CRKeyFromGdk(guint keyval) {
     for (size_t i = 0; i < G_N_ELEMENTS(g_namedKeys); i++) {
         if (g_namedKeys[i].keyval == keyval) return g_namedKeys[i].key;
     }
-    if (keyval >= GDK_KEY_F1 && keyval <= GDK_KEY_F12) return CRKeyF1 + (keyval - GDK_KEY_F1);
+    if (keyval >= GDK_KEY_F1 && keyval <= GDK_KEY_F35) return CRKeyF1 + (keyval - GDK_KEY_F1);
     guint32 c = gdk_keyval_to_unicode(keyval);
     if (!c) return CRKeyNone;
     /* a key value which is not the one of its character (the keypad) stays apart */
@@ -96,7 +96,7 @@ guint _CRGdkKeyvalFromKey(CRKey key) {
     for (size_t i = 0; i < G_N_ELEMENTS(g_namedKeys); i++) {
         if (g_namedKeys[i].key == key) return g_namedKeys[i].keyval;
     }
-    if (key >= CRKeyF1 && key <= CRKeyF12) return GDK_KEY_F1 + (key - CRKeyF1);
+    if (key >= CRKeyF1 && key <= CRKeyF35) return GDK_KEY_F1 + (key - CRKeyF1);
     return CRKeyUnicode(key) ? gdk_unicode_to_keyval(CRKeyUnicode(key)) : GDK_KEY_VoidSymbol;
 }
 
