@@ -40,7 +40,9 @@ extern void _CRApplyThemeClass(GtkWidget *window);
     GdkRectangle centreArea; /* the area it stays in */
     int centreWidth, centreHeight; /* the size the position was worked out for */
 #if CR_GTK == 3
-    int allocatedWidth, allocatedHeight; /* the window's last allocation: only another size is told to the shared code */
+    int allocatedWidth, allocatedHeight; /* the window's last size: only another size is told to the shared code */
+#else
+    int wantedWidth, wantedHeight; /* the size without what GTK draws around it, not known before the window is realized */
 #endif
 }
 @end
@@ -237,16 +239,16 @@ BOOL _crb_window_screen_origin(CRWindowPeer peer, CRViewPeer content, NSPoint *o
 
 /* The size a window which is not shown yet will have: what the program asked for (its default size), or the least room
    its content needs if that is more (the layout of the program's views can need more than it asked for) */
-static void _cr_window_expected_size(GtkWidget *window, int *width, int *height) {
-    if (gtk_widget_get_mapped(window)) {
-        *width = _cr_gtk_width(window);
-        *height = _cr_gtk_height(window);
+static void _cr_window_expected_size(_CRGtkWindow *s, int *width, int *height) {
+    if (gtk_widget_get_mapped(s->window)) {
+        *width = _cr_gtk_width(s->rootBox);
+        *height = _cr_gtk_height(s->rootBox);
         return;
     }
     int w = 0, h = 0;
-    _cr_gtk_measure(window, GTK_ORIENTATION_HORIZONTAL, -1, &w, NULL);
+    _cr_gtk_measure(s->rootBox, GTK_ORIENTATION_HORIZONTAL, -1, &w, NULL);
     if (w < *width) w = *width;
-    _cr_gtk_measure(window, GTK_ORIENTATION_VERTICAL, w, &h, NULL);
+    _cr_gtk_measure(s->rootBox, GTK_ORIENTATION_VERTICAL, w, &h, NULL);
     *width = w;
     if (h > *height) *height = h;
 }
@@ -296,7 +298,7 @@ static gboolean _cr_window_recentre_idle(gpointer data) {
     GtkWidget *window = s->window;
     int mode = s->centreMode;
     s->centreMode = 0;
-    int width = _cr_gtk_width(window), height = _cr_gtk_height(window);
+    int width = _cr_gtk_width(s->rootBox), height = _cr_gtk_height(s->rootBox);
     if (mode == 0 || width <= 1 || height <= 1 || (width == s->centreWidth && height == s->centreHeight)) {
         return G_SOURCE_REMOVE;
     }
@@ -316,7 +318,7 @@ void _crb_window_center(CRWindowPeer peer, int width, int height) {
     _CRGtkWindow *s = _cr_peer(peer);
     GtkWidget *window = s->window;
     if (!window) return;
-    _cr_window_expected_size(window, &width, &height);
+    _cr_window_expected_size(s, &width, &height);
     GdkRectangle area;
     if (!_cr_gtk_widget_monitor(window, &area, NULL)) return;
 #if CR_GTK == 3
@@ -406,7 +408,7 @@ void _crb_window_center_over(CRWindowPeer peer, CRWindowPeer other, int width, i
         _crb_window_center(peer, width, height);
         return;
     }
-    _cr_window_expected_size(s->window, &width, &height);
+    _cr_window_expected_size(s, &width, &height);
     int ow = _cr_gtk_width(o->window), oh = _cr_gtk_height(o->window);
     GdkRectangle area;
     if (!_cr_gtk_widget_monitor(o->window, &area, NULL)) {
@@ -638,29 +640,65 @@ static void _cr_window_map_cb(GtkWidget *widget, gpointer user_data) {
 /* --- The size the window has ---
    Told to the shared code, which would give the window its earlier size back when it is shown again. GTK 4 keeps the
    default size of a shown window at its real one (not that of a maximized or full screen window); on GTK 3 it is the
-   allocation. */
+   allocation.
+   Where nobody else does it (most Wayland compositors), GTK draws the title bar and the shadow itself, inside its
+   window. The size of a window is always the one without them, that of the root box, as when the window manager draws
+   them. GTK 3 adds them to the default size by itself, GTK 4 leaves only the shadow out of it. */
 
 #if CR_GTK == 3
-static void _cr_window_allocate_cb(GtkWidget *widget, GtkAllocation *allocation, gpointer user_data) {
+static void _cr_window_allocate_cb(GtkWidget *widget, GtkAllocation *windowAllocation, gpointer user_data) {
+    (void)windowAllocation;
     NSWindow *win = (__bridge NSWindow *)user_data;
     _CRGtkWindow *s = win ? _cr_state(win) : nil;
-    if (!s || (allocation->width == s->allocatedWidth && allocation->height == s->allocatedHeight)) return;
-    s->allocatedWidth = allocation->width;
-    s->allocatedHeight = allocation->height;
+    if (!s || !s->rootBox) return;
+    int width = _cr_gtk_width(s->rootBox), height = _cr_gtk_height(s->rootBox); /* allocated before this runs */
+    if (width == s->allocatedWidth && height == s->allocatedHeight) return;
+    s->allocatedWidth = width;
+    s->allocatedHeight = height;
     if (!gtk_widget_get_mapped(widget) || gtk_window_is_maximized(GTK_WINDOW(widget)) ||
         _cr_gtk_window_is_fullscreen(widget)) {
         return;
     }
-    _CRWindowResized(win, allocation->width, allocation->height);
+    _CRWindowResized(win, width, height);
 }
 #else
+/* The room of what GTK draws around the content inside the default size: its title bar, and the border it draws instead
+   of a shadow without a compositor. 0 without them, and before the window is realized, when GTK decides about them. */
+static void _cr_window_decoration(_CRGtkWindow *s, int *width, int *height) {
+    *width = *height = 0;
+    if (!gtk_widget_get_realized(s->window)) return;
+    int whole = 0, content = 0;
+    _cr_gtk_measure(s->window, GTK_ORIENTATION_VERTICAL, -1, &whole, NULL);
+    _cr_gtk_measure(s->rootBox, GTK_ORIENTATION_VERTICAL, -1, &content, NULL);
+    if (whole > content) *height = whole - content;
+    /* not measured: a title bar can need more width than the content */
+    GtkBorder border, padding;
+    G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+    GtkStyleContext *style = gtk_widget_get_style_context(s->window);
+    gtk_style_context_get_border(style, &border);
+    gtk_style_context_get_padding(style, &padding);
+    G_GNUC_END_IGNORE_DEPRECATIONS
+    *width = border.left + border.right + padding.left + padding.right;
+}
+
+static void _cr_window_apply_wanted_size(_CRGtkWindow *s) {
+    int width, height;
+    _cr_window_decoration(s, &width, &height);
+    _cr_gtk_window_set_size(s->window, s->wantedWidth + width, s->wantedHeight + height);
+}
+
 static void _cr_window_default_size_cb(GObject *object, GParamSpec *pspec, gpointer user_data) {
     (void)pspec;
     NSWindow *win = (__bridge NSWindow *)user_data;
-    if (!win || !_cr_state(win) || !gtk_widget_get_mapped(GTK_WIDGET(object))) return;
+    _CRGtkWindow *s = win ? _cr_state(win) : nil;
+    if (!s || !s->rootBox || !gtk_widget_get_mapped(GTK_WIDGET(object))) return;
     int width = 0, height = 0;
     gtk_window_get_default_size(GTK_WINDOW(object), &width, &height);
-    _CRWindowResized(win, width, height);
+    int aroundWidth, aroundHeight;
+    _cr_window_decoration(s, &aroundWidth, &aroundHeight);
+    s->wantedWidth = width - aroundWidth;
+    s->wantedHeight = height - aroundHeight;
+    _CRWindowResized(win, s->wantedWidth, s->wantedHeight);
 }
 #endif
 
@@ -787,6 +825,9 @@ static void _cr_window_realize_cb(GtkWidget *widget, gpointer user_data) {
         g_signal_connect(surface, "notify::state", G_CALLBACK(_cr_window_surface_state_cb), user_data);
         g_signal_connect(surface, "notify::mapped", G_CALLBACK(_cr_window_surface_mapped_cb), user_data);
     }
+    /* now there is a title bar of GTK's own or not: the window gets room for it before it is shown */
+    _CRGtkWindow *s = _cr_state((__bridge NSWindow *)user_data);
+    if (s && s->rootBox && s->wantedWidth > 0 && s->wantedHeight > 0) _cr_window_apply_wanted_size(s);
 }
 
 static void _cr_window_unrealize_cb(GtkWidget *widget, gpointer user_data) {
@@ -821,6 +862,10 @@ CRWindowPeer _crb_window_create(void *window, NSSize contentSize, BOOL resizable
     _CRGtkWindow *s = [[_CRGtkWindow alloc] init];
     s->window = w;
     gtk_window_set_default_size(GTK_WINDOW(w), (gint)contentSize.width, (gint)contentSize.height);
+#if CR_GTK == 4
+    s->wantedWidth = (int)contentSize.width;
+    s->wantedHeight = (int)contentSize.height;
+#endif
     gtk_window_set_resizable(GTK_WINDOW(w), resizable ? TRUE : FALSE);
     g_object_set_data(G_OBJECT(w), "cr-nswindow", window);
     g_signal_connect(w, "notify::is-active", G_CALLBACK(_cr_window_active_cb), window);
@@ -905,26 +950,32 @@ void _crb_window_set_icon(CRWindowPeer peer, CGImageRef image) {
 }
 
 void _crb_window_set_size(CRWindowPeer peer, int width, int height) {
-    GtkWidget *window = _cr_peer(peer)->window;
-    _cr_gtk_window_set_size(window, width, height);
+    _CRGtkWindow *s = _cr_peer(peer);
 #if CR_GTK == 3
+    GtkWidget *window = s->window;
+    _cr_gtk_window_set_size(window, width, height);
     /* GTK 3 gives a window which cannot be resized the size its content asks for, not its default size, and a content
-       which asks for nothing (the views place themselves) makes that 200 x 200: such a window asks for its size */
-    if (!gtk_window_get_resizable(GTK_WINDOW(window))) gtk_widget_set_size_request(window, width, height);
+       which asks for nothing (the views place themselves) makes that 200 x 200: the root box asks for the size (the
+       size request of the window itself would count GTK's own title bar and shadow) */
+    if (!gtk_window_get_resizable(GTK_WINDOW(window))) gtk_widget_set_size_request(s->rootBox, width, height);
+#else
+    s->wantedWidth = width;
+    s->wantedHeight = height;
+    _cr_window_apply_wanted_size(s);
 #endif
 }
 
 void _crb_window_set_min_size(CRWindowPeer peer, int width, int height) {
-    GtkWidget *window = _cr_peer(peer)->window;
+    _CRGtkWindow *s = _cr_peer(peer);
 #if CR_GTK == 3
-    if (!gtk_window_get_resizable(GTK_WINDOW(window))) return; /* (it asks for its size: see above) */
+    if (!gtk_window_get_resizable(GTK_WINDOW(s->window))) return; /* (it asks for its size: see above) */
 #endif
-    gtk_widget_set_size_request(window, width, height);
+    gtk_widget_set_size_request(s->rootBox, width, height);
 }
 
 void _crb_window_size(CRWindowPeer peer, int *width, int *height) {
-    *width = _cr_gtk_width(_cr_peer(peer)->window);
-    *height = _cr_gtk_height(_cr_peer(peer)->window);
+    *width = _cr_gtk_width(_cr_peer(peer)->rootBox);
+    *height = _cr_gtk_height(_cr_peer(peer)->rootBox);
 }
 
 /* --- Show, hide, state --- */

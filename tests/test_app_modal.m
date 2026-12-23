@@ -907,6 +907,58 @@ static void test_window_keeps_the_users_size(void) {
     pump();
 }
 
+#ifndef _WIN32
+#define ASSERT_CONTENT_SIZE(window, w, h)                                    \
+    do {                                                                     \
+        ASSERT_DOUBLE_EQ((window).contentView.frame.size.width, (w), 0.5);   \
+        ASSERT_DOUBLE_EQ((window).contentView.frame.size.height, (h), 0.5);  \
+    } while (0)
+
+/* A title bar which GTK draws inside its window (as on most Wayland compositors) takes nothing from the content, and
+   the frame does not count it: a frame which is saved and set again would make the window grow */
+static void test_title_bar_of_the_toolkit_is_not_part_of_the_size(void) {
+    close_shown_windows();
+    for (int resizable = 0; resizable < 2; resizable++) {
+        NSWindowStyleMask mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable;
+        if (resizable) mask |= NSWindowStyleMaskResizable;
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 200)
+                                                       styleMask:mask
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
+        window.releasedWhenClosed = NO;
+        window.contentView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 400, 200)];
+        GtkWidget *gtkWindow = [window _gtkWindowWidget], *bar = gtk_header_bar_new();
+        gtk_widget_set_visible(bar, TRUE);
+        gtk_window_set_titlebar(GTK_WINDOW(gtkWindow), bar);
+        [window makeKeyAndOrderFront:nil];
+        pump();
+        ASSERT_TRUE(_cr_gtk_height(bar) > 10); /* there is one */
+        ASSERT_CONTENT_SIZE(window, 400, 200);
+        ASSERT_DOUBLE_EQ(window.frame.size.width, 400.0, 0.5);
+
+        [window setContentSize:NSMakeSize(460, 260)];
+        pump();
+        ASSERT_CONTENT_SIZE(window, 460, 260);
+        [window setFrame:window.frame display:YES];
+        pump();
+        ASSERT_CONTENT_SIZE(window, 460, 260);
+        [window orderOut:nil];
+        pump();
+        [window makeKeyAndOrderFront:nil];
+        pump();
+        ASSERT_CONTENT_SIZE(window, 460, 260);
+
+        if (resizable) {
+            window.minSize = NSMakeSize(500, 300);
+            pump();
+            ASSERT_WINDOW_SIZE(window, 500.0, 300.0);
+        }
+        [window close];
+        pump();
+    }
+}
+#endif
+
 /* The toolbar takes its height from the window as before, on top of the content the user made room for */
 static void test_window_with_a_toolbar_keeps_the_users_size(void) {
     close_shown_windows();
@@ -1244,6 +1296,9 @@ void run_app_modal_tests(void) {
     RUN_TEST(test_sheet_is_a_dialog_over_its_parent);
     RUN_TEST(test_window_frame_autosave);
     RUN_TEST(test_window_keeps_the_users_size);
+#ifndef _WIN32
+    RUN_TEST(test_title_bar_of_the_toolkit_is_not_part_of_the_size);
+#endif
     RUN_TEST(test_window_with_a_toolbar_keeps_the_users_size);
     RUN_TEST(test_run_modal_returns_the_code);
     RUN_TEST(test_stop_without_a_session_is_ignored);

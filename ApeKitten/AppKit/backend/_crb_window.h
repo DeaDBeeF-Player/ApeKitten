@@ -43,7 +43,8 @@ extern void _crb_window_set_title(CRWindowPeer _Nonnull peer, NSString *_Nullabl
 /* The icon of the window (NSApplication's applicationIconImage), also for a new window; NULL: the icon of the program's
    file, or the toolkit's own. Not every toolkit has window icons: the GTK backends leave them to the icon theme. */
 extern void _crb_window_set_icon(CRWindowPeer _Nonnull peer, CGImageRef _Nullable image);
-/* The size the window is to have, shown or not */
+/* The size the window is to have, shown or not. All three without a title bar and shadow, also where the toolkit draws
+   them inside its window. */
 extern void _crb_window_set_size(CRWindowPeer _Nonnull peer, int width, int height);
 extern void _crb_window_set_min_size(CRWindowPeer _Nonnull peer, int width, int height);
 /* The size it has; 0 before it has one */
