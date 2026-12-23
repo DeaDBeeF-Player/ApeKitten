@@ -405,8 +405,10 @@ static void _cr_tell_will_move_to_window(NSView *view, NSWindow *newWindow) {
         }
         if (!NSPointInRect(local, self.bounds)) return NO;
     } else {
+        /* no widget: by the frame, whose y runs as that of the superview does */
         if (!NSPointInRect(point, _frame)) return NO;
         local = NSMakePoint(point.x - _frame.origin.x, point.y - _frame.origin.y);
+        if (_superview && [_superview isFlipped] != [self isFlipped]) local.y = _frame.size.height - local.y;
     }
     *out = local;
     return YES;

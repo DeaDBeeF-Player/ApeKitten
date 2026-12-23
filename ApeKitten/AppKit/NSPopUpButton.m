@@ -128,6 +128,8 @@
     }
 }
 
+- (BOOL)isFlipped { return YES; }
+
 - (CRViewPeer)_createPeer {
     return _crb_popup_create((__bridge void *)self);
 }

@@ -202,6 +202,8 @@
     }
 }
 
+- (BOOL)isFlipped { return YES; }
+
 - (CRViewPeer)_createPeer {
     if (_isCheckbox) {
         return _crb_check_create((__bridge void *)self, _isRadio);

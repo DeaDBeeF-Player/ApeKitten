@@ -187,6 +187,139 @@ static void test_hit_test_follows_the_direction(void) {
     [window close];
 }
 
+/* The y of these controls runs down, as on macOS: their origin is their top left corner. The frame stays that of the
+   superview, and a hit test and the conversions find the control where the frame says, in a superview of either
+   direction. Returns NO after a message about what is wrong. */
+static BOOL runs_down(NSView *inUp, NSView *inDown) {
+    [NSApplication sharedApplication];
+    NSView *root = plain(400, 200);
+    NSView *up = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
+    NSView *down = [[CRLayoutFlipped alloc] initWithFrame:NSMakeRect(200, 0, 200, 200)];
+    inUp.frame = NSMakeRect(20, 30, 120, 40);
+    inDown.frame = NSMakeRect(20, 30, 120, 40);
+    [up addSubview:inUp];
+    [down addSubview:inDown];
+    [root addSubview:up];
+    [root addSubview:down];
+    NSWindow *window = show(root, 400, 200);
+    NSView *views[] = { inUp, inDown };
+    BOOL right = YES;
+    for (int i = 0; i < 2; i++) {
+        NSView *view = views[i], *parent = view.superview;
+        CGFloat top = i == 0 ? 70 : 170; /* of the frame, in the window, from below */
+        NSPoint origin = [view convertPoint:NSZeroPoint toView:nil];
+        NSPoint low = [view convertPoint:NSMakePoint(5, 30) toView:nil];
+        NSPoint back = [view convertPoint:NSMakePoint(200 * i + 30, top - 10) fromView:nil];
+        NSRect frame = [view convertRect:view.bounds toView:parent];
+        BOOL good = view.isFlipped && fabs(origin.x - (200 * i + 20)) < 1 && fabs(origin.y - top) < 1 &&
+                    fabs(low.y - (top - 30)) < 1 && fabs(back.x - 10) < 1 && fabs(back.y - 10) < 1 &&
+                    fabs(frame.origin.y - 30) < 1 && fabs(frame.size.height - 40) < 1 && view.frame.origin.y == 30;
+        NSView *hit = [root hitTest:NSMakePoint(200 * i + 80, top - 5)];
+        NSView *above = [root hitTest:NSMakePoint(200 * i + 80, top + 5)];
+        NSView *below = [root hitTest:NSMakePoint(200 * i + 80, top - 45)];
+        for (NSView *v = hit; v && hit != view; v = v.superview) {
+            if (v == view) hit = view; /* (a view of the control's own) */
+        }
+        good = good && hit == view && above == parent && below == parent;
+        if (!good) {
+            fprintf(stderr, "    %s in a view which is %sflipped: flipped %d, origin %g %g, low %g, back %g %g, frame y %g, hit %s\n",
+                    class_getName([view class]), i ? "" : "not ", view.isFlipped, origin.x, origin.y, low.y, back.x, back.y,
+                    frame.origin.y, hit ? class_getName([hit class]) : "none");
+            right = NO;
+        }
+    }
+    [window close];
+    return right;
+}
+
+static void test_buttons_run_down(void) {
+    ASSERT_TRUE(runs_down(button(@"One"), button(@"Two")));
+    ASSERT_TRUE(runs_down([NSButton checkboxWithTitle:@"One" target:nil action:NULL],
+                          [NSButton checkboxWithTitle:@"Two" target:nil action:NULL]));
+}
+
+static void test_popup_buttons_run_down(void) {
+    ASSERT_TRUE(runs_down([[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO],
+                          [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:YES]));
+}
+
+static void test_text_fields_run_down(void) {
+    ASSERT_TRUE(runs_down(field(), field()));
+    ASSERT_TRUE(runs_down(label(@"One"), label(@"Two")));
+    ASSERT_TRUE(runs_down([[NSSearchField alloc] initWithFrame:NSZeroRect], [[NSSearchField alloc] initWithFrame:NSZeroRect]));
+    ASSERT_TRUE(runs_down([[NSSecureTextField alloc] initWithFrame:NSZeroRect], [[NSComboBox alloc] initWithFrame:NSZeroRect]));
+}
+
+static void test_sliders_run_down(void) {
+    ASSERT_TRUE(runs_down([[NSSlider alloc] initWithFrame:NSZeroRect], [[NSSlider alloc] initWithFrame:NSZeroRect]));
+}
+
+static NSSegmentedControl *segments(void) {
+    NSSegmentedControl *control = [[NSSegmentedControl alloc] initWithFrame:NSZeroRect];
+    control.segmentCount = 2;
+    [control setLabel:@"One" forSegment:0];
+    [control setLabel:@"Two" forSegment:1];
+    return control;
+}
+
+static void test_segmented_controls_run_down(void) {
+    ASSERT_TRUE(runs_down(segments(), segments()));
+}
+
+static void test_progress_indicators_run_down(void) {
+    NSProgressIndicator *bar = [[NSProgressIndicator alloc] initWithFrame:NSZeroRect];
+    bar.style = NSProgressIndicatorStyleBar;
+    NSProgressIndicator *spinner = [[NSProgressIndicator alloc] initWithFrame:NSZeroRect];
+    spinner.style = NSProgressIndicatorStyleSpinning;
+    /* (the widget of a stopped one is placed only if it shows; one which turns has no fixed corner on GTK 4) */
+    bar.displayedWhenStopped = spinner.displayedWhenStopped = YES;
+    ASSERT_TRUE(runs_down(bar, spinner));
+}
+
+/* The other views do not */
+static void test_other_views_run_up(void) {
+    NSArray<NSView *> *views = @[
+        plain(10, 10), [[NSControl alloc] initWithFrame:NSZeroRect], [[NSImageView alloc] initWithFrame:NSZeroRect],
+        [[NSColorWell alloc] initWithFrame:NSZeroRect], [[NSBox alloc] initWithFrame:NSZeroRect],
+        [[NSStackView alloc] initWithFrame:NSZeroRect], [[NSGridView alloc] initWithFrame:NSZeroRect],
+        [[NSTableCellView alloc] initWithFrame:NSZeroRect],
+    ];
+    for (NSView *view in views) {
+        if (view.isFlipped) fprintf(stderr, "    %s is flipped\n", class_getName([view class]));
+        ASSERT_TRUE(!view.isFlipped);
+    }
+}
+
+#ifndef __APPLE__
+/* Views without a widget: a hit test goes by their frames, and turns the point where the direction changes */
+@interface CRLayoutBare : NSView
+@end
+@implementation CRLayoutBare
+- (void *)_createPeer { return NULL; }
+@end
+@interface CRLayoutBareFlipped : CRLayoutBare
+@end
+@implementation CRLayoutBareFlipped
+- (BOOL)isFlipped { return YES; }
+@end
+
+static void test_hit_test_of_views_without_a_widget(void) {
+    [NSApplication sharedApplication];
+    NSView *up = [[CRLayoutBare alloc] initWithFrame:NSMakeRect(0, 0, 100, 200)];
+    NSView *down = [[CRLayoutBareFlipped alloc] initWithFrame:NSMakeRect(10, 20, 80, 100)];
+    NSView *high = [[CRLayoutBare alloc] initWithFrame:NSMakeRect(5, 10, 30, 20)];
+    NSView *corner = [[CRLayoutBareFlipped alloc] initWithFrame:NSMakeRect(0, 0, 5, 5)];
+    [high addSubview:corner];
+    [down addSubview:high];
+    [up addSubview:down];
+    ASSERT_TRUE([up hitTest:NSMakePoint(30, 100)] == high); /* 20 below the top of down, which is at 120 */
+    ASSERT_TRUE([up hitTest:NSMakePoint(30, 40)] == down);
+    ASSERT_TRUE([up hitTest:NSMakePoint(17, 92)] == corner); /* at the bottom left of high */
+    ASSERT_TRUE([up hitTest:NSMakePoint(17, 108)] == high);
+    ASSERT_TRUE([up hitTest:NSMakePoint(30, 150)] == up);
+}
+#endif
+
 /* A label's frame reaches two points beyond the rect which layout aligns, on each side */
 static void test_labels_have_alignment_insets(void) {
     NSTextField *text = label(@"abc");
@@ -1040,6 +1173,16 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_frames_are_in_the_superviews_coordinates);
     RUN_TEST(test_masks_follow_the_superviews_direction);
     RUN_TEST(test_hit_test_follows_the_direction);
+    RUN_TEST(test_buttons_run_down);
+    RUN_TEST(test_popup_buttons_run_down);
+    RUN_TEST(test_text_fields_run_down);
+    RUN_TEST(test_sliders_run_down);
+    RUN_TEST(test_segmented_controls_run_down);
+    RUN_TEST(test_progress_indicators_run_down);
+    RUN_TEST(test_other_views_run_up);
+#ifndef __APPLE__
+    RUN_TEST(test_hit_test_of_views_without_a_widget);
+#endif
     RUN_TEST(test_labels_have_alignment_insets);
     RUN_TEST(test_default_hugging);
     RUN_TEST(test_stack_discards_frames);

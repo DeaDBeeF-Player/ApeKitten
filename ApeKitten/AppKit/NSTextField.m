@@ -205,6 +205,8 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
     return self;
 }
 
+- (BOOL)isFlipped { return YES; }
+
 - (CRViewPeer)_createPeer {
     if (_isLabel && _drawn) {
         return _crb_view_create((__bridge void *)self, YES, NO);

@@ -20,6 +20,8 @@
     return self;
 }
 
+- (BOOL)isFlipped { return YES; }
+
 - (CRViewPeer)_createPeer {
     return _crb_spinner_create();
 }

@@ -31,6 +31,8 @@
     return s;
 }
 
+- (BOOL)isFlipped { return YES; }
+
 - (CRViewPeer)_createPeer {
     return _crb_slider_create((__bridge void *)self);
 }
