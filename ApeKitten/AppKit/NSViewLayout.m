@@ -20,6 +20,17 @@
 #import <string.h>
 #import <math.h>
 
+/* AppKit holds the size of a window at this priority (NSLayoutPriorityWindowSizeStayPut): what is stronger, such as the
+   resistance of a control against being compressed (750), makes the window larger, and what is not gives way (a
+   constraint of the same priority too) */
+#define CR_WINDOW_SIZE_PRIORITY 500.5
+
+/* The priority of the least size the toolkit gives a control, for its resistance against being compressed: AppKit has
+   no such size, so a control which gives way to the size of the window gives way with it too */
+static double _cr_minimum_priority(double resistance) {
+    return resistance >= CR_WINDOW_SIZE_PRIORITY ? 900.0 : resistance;
+}
+
 /* A view which is laid out as the root of its tree: not in a view's widget whose solver includes it */
 static BOOL _cr_peer_is_al_root(CRViewPeer peer) {
     if (!peer) return NO;
@@ -345,12 +356,15 @@ static void _cr_ctx_measure_leaf(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
     if (crV >= CR_REQUIRED) crV = 999.0;
     if (hugV >= CR_REQUIRED) hugV = 999.0;
 
+    double minPriW = _cr_minimum_priority(crH);
+    /* a width which only the toolkit gives the view does not make a window larger */
+    if (_cr_has_no_intrinsic_width(v) && crH >= CR_WINDOW_SIZE_PRIORITY) crH = CR_WINDOW_SIZE_PRIORITY - 1.0;
+
     cr_term_t tw = { nd->vW, 1.0 };
     cr_term_t th = { nd->vH, 1.0 };
 
     if (minW > 0) {
-        double minPri = (crH >= 250.0) ? 900.0 : crH;
-        cr_add_constraint(ctx->solver, &tw, 1, -(double)minW, CR_GE, minPri, NULL);
+        cr_add_constraint(ctx->solver, &tw, 1, -(double)minW, CR_GE, minPriW, NULL);
     }
     if (hasW && natW > 0) {
         cr_add_constraint(ctx->solver, &tw, 1, -(double)natW, CR_GE, crH, NULL);
@@ -358,8 +372,7 @@ static void _cr_ctx_measure_leaf(_CRLayoutSolveCtx *ctx, _CRLayoutNode *nd) {
     }
 
     if (minH > 0) {
-        double minPri = (crV >= 250.0) ? 900.0 : crV;
-        cr_add_constraint(ctx->solver, &th, 1, -(double)minH, CR_GE, minPri, &nd->cMinH);
+        cr_add_constraint(ctx->solver, &th, 1, -(double)minH, CR_GE, _cr_minimum_priority(crV), &nd->cMinH);
     }
     if (hasH && natH > 0) {
         cr_add_constraint(ctx->solver, &th, 1, -(double)natH, CR_GE, crV, &nd->cCrH);
@@ -550,8 +563,7 @@ static void _cr_ctx_update_wrapping_leaves(_CRLayoutSolveCtx *ctx) {
 
         cr_term_t th = { nd->vH, 1.0 };
         if (minH2 > 0) {
-            double minPri = (crV >= 250.0) ? 900.0 : crV;
-            cr_add_constraint(ctx->solver, &th, 1, -(double)minH2, CR_GE, minPri, &nd->cMinH);
+            cr_add_constraint(ctx->solver, &th, 1, -(double)minH2, CR_GE, _cr_minimum_priority(crV), &nd->cMinH);
         }
         if (h2 > 0) {
             cr_add_constraint(ctx->solver, &th, 1, -(double)h2, CR_GE, crV, &nd->cCrH);
@@ -682,7 +694,8 @@ static BOOL _cr_node_is_al_managed(const _CRLayoutNode *nd) {
            nd->hasExplicitX || nd->hasExplicitY;
 }
 
-static void _cr_al_measure_tree(NSView *root, BOOL vertical, int for_size, int *outMin, int *outNat) {
+/* The least size is where the constraints stop a pull to nothing of the priority `pull` */
+static void _cr_al_measure_tree(NSView *root, BOOL vertical, int for_size, double pull, int *outMin, int *outNat) {
     _CRLayoutSolveCtx ctx;
     _cr_ctx_build(&ctx, root, YES);
 
@@ -693,7 +706,7 @@ static void _cr_al_measure_tree(NSView *root, BOOL vertical, int for_size, int *
 
     if (!vertical) {
         cr_cons_t cMin = 0;
-        cr_add_constraint(ctx.solver, &tw, 1, 0.0, CR_EQ, 850.0, &cMin);
+        cr_add_constraint(ctx.solver, &tw, 1, 0.0, CR_EQ, pull, &cMin);
         double minW = cr_var_value(ctx.solver, rootW);
         for (int i = 1; i < ctx.count; i++) {
             _CRLayoutNode *nd = &ctx.nodes[i];
@@ -734,7 +747,7 @@ static void _cr_al_measure_tree(NSView *root, BOOL vertical, int for_size, int *
         }
 
         cr_remove_constraint(ctx.solver, cNatH);
-        cr_add_constraint(ctx.solver, &th, 1, 0.0, CR_EQ, 850.0, NULL);
+        cr_add_constraint(ctx.solver, &th, 1, 0.0, CR_EQ, pull, NULL);
         double minH = cr_var_value(ctx.solver, rootH);
         for (int i = 1; i < ctx.count; i++) {
             _CRLayoutNode *nd = &ctx.nodes[i];
@@ -930,7 +943,9 @@ void _CRViewLayoutMeasure(NSView *view, CRViewPeer peer, BOOL vertical, int forS
     }
 
     int minSz = 0, natSz = 0;
-    _cr_al_measure_tree(view, vertical, forSize, &minSz, &natSz);
+    /* (what is scrolled has no window to make larger: text gives way to the width of the scrolled area) */
+    double pull = document ? 850.0 : CR_WINDOW_SIZE_PRIORITY;
+    _cr_al_measure_tree(view, vertical, forSize, pull, &minSz, &natSz);
     if (minSz < 0) minSz = 0;
     if (natSz < minSz) natSz = minSz;
 
@@ -997,8 +1012,8 @@ void _CRViewLayoutAllocate(NSView *view, CRViewPeer peer, int width, int height)
     if (_crb_view_hosts_subviews(peer) && !_crb_view_has_custom_layout(peer) &&
         (_subviews.count > 0 || _layoutConstraints.count > 0)) {
         int minW = 0, natW = 0, minH = 0, natH = 0;
-        _cr_al_measure_tree(self, NO, -1, &minW, &natW);
-        _cr_al_measure_tree(self, YES, natW > 0 ? natW : -1, &minH, &natH);
+        _cr_al_measure_tree(self, NO, -1, CR_WINDOW_SIZE_PRIORITY, &minW, &natW);
+        _cr_al_measure_tree(self, YES, natW > 0 ? natW : -1, CR_WINDOW_SIZE_PRIORITY, &minH, &natH);
         return NSMakeSize((CGFloat)(natW > 0 ? natW : 0), (CGFloat)(natH > 0 ? natH : 0));
     }
     int w = 0, h = 0;

@@ -1074,6 +1074,44 @@ static void test_window_frame_autosave(void) {
     pump();
 }
 
+/* A saved size which is less than the content needs now: the window opens as large as the content needs, at its place */
+static void test_saved_frame_smaller_than_the_content(void) {
+    if (!screen_positions_known()) return;
+    NSString *name = @"ApeKittenTestSmallFrame";
+    NSString *key = @"NSWindow Frame ApeKittenTestSmallFrame";
+    CGFloat screenHeight = NSScreen.mainScreen.frame.size.height;
+    [[NSUserDefaults standardUserDefaults] setObject:@[ @120, @(screenHeight - 160.0), @90, @30 ] forKey:key];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 500, 300)
+                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
+    NSView *content = window.contentView, *view = [[NSView alloc] initWithFrame:NSZeroRect];
+    view.translatesAutoresizingMaskIntoConstraints = NO;
+    [content addSubview:view];
+    [NSLayoutConstraint activateConstraints:@[
+        [view.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
+        [view.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
+        [view.topAnchor constraintEqualToAnchor:content.topAnchor],
+        [view.bottomAnchor constraintEqualToAnchor:content.bottomAnchor],
+        [view.widthAnchor constraintGreaterThanOrEqualToConstant:320],
+        [view.heightAnchor constraintGreaterThanOrEqualToConstant:150],
+    ]];
+    window.frameAutosaveName = name;
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    NSSize size = window.contentView.frame.size, inner = view.frame.size;
+    CGFloat x = [window convertPointToScreen:NSZeroPoint].x;
+    [window close];
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:key];
+    pump();
+    ASSERT_DOUBLE_EQ(size.width, 320.0, 1.0);
+    ASSERT_DOUBLE_EQ(size.height, 150.0, 1.0);
+    ASSERT_DOUBLE_EQ(inner.width, 320.0, 1.0);
+    ASSERT_DOUBLE_EQ(inner.height, 150.0, 1.0);
+    ASSERT_DOUBLE_EQ(x, 120.0, 12.0);
+}
+
 /* --- The size the user gives a window --- */
 
 /* As if the user dragged the edge of the window (the size is the client area's) */
@@ -1779,6 +1817,7 @@ void run_app_modal_tests(void) {
     RUN_TEST(test_window_with_a_chosen_place_is_not_moved);
     RUN_TEST(test_sheet_is_a_dialog_over_its_parent);
     RUN_TEST(test_window_frame_autosave);
+    RUN_TEST(test_saved_frame_smaller_than_the_content);
     RUN_TEST(test_window_keeps_the_users_size);
 #ifndef _WIN32
     RUN_TEST(test_title_bar_of_the_toolkit_is_not_part_of_the_size);

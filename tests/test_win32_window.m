@@ -285,8 +285,9 @@ static POINT smallest_size(NSWindow *window) {
     return info.ptMinTrackSize;
 }
 
-/* A line of text across the window (a status bar): one which ends with an ellipsis where the room does lets the window
-   become small, one which is cut off does not */
+/* A line of text across the window (a status bar) holds the window at its width, also when it would end with an ellipsis
+   (macOS 27: a window of 300 gets 530 wide for such a text of 514); one which resists less than
+   NSLayoutPriorityWindowSizeStayPut lets the window become small */
 static void test_smallest_size_with_a_line_of_text(void) {
     NSWindow *window = new_window(600, 100);
     NSTextField *label = [NSTextField labelWithString:@"A long line of text which says what the program is doing now"];
@@ -304,6 +305,12 @@ static void test_smallest_size_with_a_line_of_text(void) {
     NSLineBreakMode modes[] = { NSLineBreakByTruncatingTail, NSLineBreakByTruncatingHead, NSLineBreakByTruncatingMiddle };
     for (int i = 0; i < 3; i++) {
         label.lineBreakMode = modes[i];
+        [label setContentCompressionResistancePriority:NSLayoutPriorityDefaultHigh
+                                        forOrientation:NSLayoutConstraintOrientationHorizontal];
+        pump();
+        ASSERT_TRUE(smallest_size(window).x > 200 * scale);
+        [label setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                        forOrientation:NSLayoutConstraintOrientationHorizontal];
         pump();
         ASSERT_TRUE(smallest_size(window).x < 100 * scale);
     }

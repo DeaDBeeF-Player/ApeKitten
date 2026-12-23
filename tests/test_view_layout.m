@@ -1820,11 +1820,46 @@ static void test_form_beside_a_list_keeps_its_width(void) {
 }
 
 /* A menu wider than its row pushes the row and so the help button at its end: the button stays a circle, the fields
-   are made wider (macOS 27 makes the window 656 wide at once for the menu's 243 points, the field 239: its window
-   grows for any constraint above NSLayoutPriorityWindowSizeStayPut; ApeKitten's windows grow only for the least sizes
-   of the controls, so the menu is narrower until the window is made wider) */
+   are made wider (macOS 27 makes the window 656 wide at once for the menu's 243 points, the field 239) */
 static void test_help_button_stays_round_when_its_row_is_pushed(void) {
     form_beside_a_list(@[ @"A long name of a preset (12345)", @"Short" ], NO);
+}
+
+/* The width a window of `width` gets with `view` from edge to edge in it */
+static CGFloat window_width_with(NSView *view, CGFloat width) {
+    NSWindow *window = resizable_window(width, 100);
+    NSView *content = window.contentView;
+    view.translatesAutoresizingMaskIntoConstraints = NO;
+    [content addSubview:view];
+    [NSLayoutConstraint activateConstraints:@[
+        [view.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
+        [view.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
+        [view.topAnchor constraintEqualToAnchor:content.topAnchor],
+    ]];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    CGFloat got = content.frame.size.width;
+    [window close];
+    return got;
+}
+
+/* A window is held at its size with NSLayoutPriorityWindowSizeStayPut (500): what is stronger makes it larger, a
+   constraint as well as the size of a control. A field has no width of its own. */
+static void test_a_window_grows_for_constraints_above_500(void) {
+    const float priorities[] = { 250, 499, 500, 501, 750, 1000 };
+    for (int i = 0; i < 6; i++) {
+        NSView *view = plain(0, 0);
+        NSLayoutConstraint *width = [view.widthAnchor constraintEqualToConstant:300];
+        width.priority = priorities[i];
+        width.active = YES;
+        ASSERT_DOUBLE_EQ(window_width_with(view, 200), i < 3 ? 200 : 300, 1.0);
+        NSButton *push = button(@"A button with quite a long title, longer than the window is wide");
+        [push setContentCompressionResistancePriority:priorities[i] forOrientation:NSLayoutConstraintOrientationHorizontal];
+        CGFloat got = window_width_with(push, 200);
+        if (i < 3) ASSERT_DOUBLE_EQ(got, 200, 1.0);
+        else ASSERT_TRUE(got > 250);
+    }
+    ASSERT_DOUBLE_EQ(window_width_with(field(), 120), 120, 1.0);
 }
 
 /* The size a built-in control asks for, as AppKit reports it: its natural size, or NSViewNoIntrinsicMetric along the
@@ -2344,6 +2379,7 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_round_buttons_hug_their_size);
     RUN_TEST(test_form_beside_a_list_keeps_its_width);
     RUN_TEST(test_help_button_stays_round_when_its_row_is_pushed);
+    RUN_TEST(test_a_window_grows_for_constraints_above_500);
     RUN_TEST(test_controls_have_an_intrinsic_size);
     RUN_TEST(test_subclass_intrinsic_size_places_the_view);
     RUN_TEST(test_fitting_size_of_nested_containers);

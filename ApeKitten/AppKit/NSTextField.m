@@ -200,6 +200,7 @@ static BOOL _cr_has_several_runs(NSAttributedString *string) {
         _drawsBackground = YES; /* AppKit's default for a text field */
         _usesSingleLineMode = YES;
         _textColor = NSColor.controlTextColor; /* AppKit's for a field */
+        if (_peer) _crb_field_set_width(_peer, CRFieldWidthShrinkable); /* (AppKit's has no least width) */
         [self _setDefaultHugging];
     }
     return self;
@@ -991,7 +992,7 @@ static void _cr_text_difference(NSString *a, NSString *b, NSUInteger *prefix, NS
         if (w > 0) {
             _crb_field_set_width(_peer, CRFieldWidthAsAsked);
         } else if (w == -1) {
-            _crb_field_set_width(_peer, CRFieldWidthDefault);
+            _crb_field_set_width(_peer, CRFieldWidthShrinkable);
         }
     }
 }
