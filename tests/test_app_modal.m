@@ -723,6 +723,94 @@ static void test_window_larger_than_the_screen_is_made_smaller(void) {
     pump();
 }
 
+@interface CRCascadeController : NSWindowController
+@property (nonatomic, assign) NSPoint origin;
+@property (nonatomic, assign) BOOL centred;
+@property (nonatomic, copy) NSString *name;
+@end
+@implementation CRCascadeController
+- (void)loadWindow {
+    NSWindow *window = window_at(self.origin.x, self.origin.y, 300, 200);
+    window.releasedWhenClosed = NO;
+    window.crCentersWhenFirstShown = self.centred;
+    if (self.name) window.frameAutosaveName = self.name;
+    self.window = window;
+}
+@end
+
+static CRCascadeController *cascade_controller(CGFloat x, CGFloat y) {
+    CRCascadeController *controller = [[CRCascadeController alloc] init];
+    controller.origin = NSMakePoint(x, y);
+    return controller;
+}
+
+/* The top left of the window of the controller, first shown now */
+static NSPoint shown_top_left(CRCascadeController *controller) {
+    [controller showWindow:nil];
+    pump();
+    NSRect frame = controller.window.frame;
+    return NSMakePoint(NSMinX(frame), NSMaxY(frame));
+}
+
+/* As measured on macOS: the windows which the controllers load are shown a step of 29 points down and to the right of
+   each other, wherever they were made; not when the controller says NO. Shown again a window stays. A window with a saved
+   frame and one which asks to be centred are left alone (this is not AppKit's). */
+static void test_window_controllers_cascade_their_windows(void) {
+    ASSERT_TRUE([[NSWindowController alloc] initWithWindow:nil].shouldCascadeWindows);
+    ASSERT_TRUE([[NSWindowController alloc] init].shouldCascadeWindows);
+    if (!screen_positions_known()) return;
+    close_shown_windows();
+    CRCascadeController *first = cascade_controller(100, 300), *second = cascade_controller(260, 340);
+    CRCascadeController *third = cascade_controller(100, 300), *own = cascade_controller(150, 310);
+    NSPoint a = shown_top_left(first), b = shown_top_left(second);
+    own.shouldCascadeWindows = NO;
+    NSPoint o = shown_top_left(own);
+    CRCascadeController *centred = cascade_controller(100, 300);
+    centred.centred = YES;
+    NSPoint c = shown_top_left(centred);
+    CRCascadeController *saved = cascade_controller(100, 300);
+    saved.name = @"CRCascadeTest";
+    NSString *key = @"NSWindow Frame CRCascadeTest";
+    [NSUserDefaults.standardUserDefaults setObject:@[ @222, @444, @300, @200 ] forKey:key];
+    NSPoint s = shown_top_left(saved);
+    NSPoint d = shown_top_left(third);
+    [second close];
+    NSPoint again = shown_top_left(second);
+    for (CRCascadeController *controller in @[ first, second, third, own, centred, saved ]) [controller close];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
+    pump();
+    ASSERT_DOUBLE_EQ(b.x - a.x, 29, 1.0);
+    ASSERT_DOUBLE_EQ(a.y - b.y, 29, 1.0);
+    ASSERT_DOUBLE_EQ(o.x, 150, 12.0);
+    ASSERT_DOUBLE_EQ(o.y, 510, 40.0);
+    ASSERT_TRUE(fabs(c.x - b.x - 29) > 2.0 || fabs(b.y - c.y - 29) > 2.0);
+    ASSERT_DOUBLE_EQ(s.x, 222, 12.0);
+    ASSERT_DOUBLE_EQ(s.y, 444, 40.0);
+    ASSERT_DOUBLE_EQ(d.x - b.x, 29, 1.0);
+    ASSERT_DOUBLE_EQ(b.y - d.y, 29, 1.0);
+    ASSERT_DOUBLE_EQ(again.x, b.x, 1.0);
+    ASSERT_DOUBLE_EQ(again.y, b.y, 40.0);
+}
+
+/* As measured on macOS: the zero point does not move the window; the other edge follows when there is no more room */
+static void test_cascade_top_left_from_point(void) {
+    if (!screen_positions_known()) return;
+    NSRect area = NSScreen.screens[0].visibleFrame;
+    NSWindow *window = window_at(100, 300, 300, 200);
+    NSPoint next = [window cascadeTopLeftFromPoint:NSZeroPoint];
+    ASSERT_TRUE(NSEqualPoints(window.frame.origin, NSMakePoint(100, 300)));
+    ASSERT_TRUE(NSEqualPoints(next, NSMakePoint(129, 471)));
+    next = [window cascadeTopLeftFromPoint:next];
+    ASSERT_DOUBLE_EQ(window.frame.origin.x, 129, 1.0);
+    ASSERT_DOUBLE_EQ(NSMaxY(window.frame), 471, 1.0);
+    ASSERT_TRUE(NSEqualPoints(next, NSMakePoint(158, 442)));
+    next = [window cascadeTopLeftFromPoint:NSMakePoint(NSMaxX(area) - 100, 471)];
+    ASSERT_DOUBLE_EQ(window.frame.origin.x, NSMinX(area) + 14, 1.0);
+    next = [window cascadeTopLeftFromPoint:NSMakePoint(158, NSMinY(area) + 100)];
+    ASSERT_TRUE(NSMaxY(window.frame) > NSMaxY(area) - 80 && NSMaxY(window.frame) <= NSMaxY(area));
+    ASSERT_DOUBLE_EQ(next.x, 187, 1.0);
+}
+
 /* A window which asks to be centred is, with the size it has by then: -setFrame: does not place it */
 static void test_set_frame_before_the_first_show_of_a_centred_window(void) {
     close_shown_windows();
@@ -1676,6 +1764,8 @@ void run_app_modal_tests(void) {
     RUN_TEST(test_window_opens_at_its_origin);
     RUN_TEST(test_window_opens_inside_the_screen);
     RUN_TEST(test_window_larger_than_the_screen_is_made_smaller);
+    RUN_TEST(test_window_controllers_cascade_their_windows);
+    RUN_TEST(test_cascade_top_left_from_point);
     RUN_TEST(test_set_frame_before_the_first_show_of_a_centred_window);
     RUN_TEST(test_screens_list_the_monitors_with_their_work_areas);
     RUN_TEST(test_center_before_showing);

@@ -13,6 +13,7 @@
 
 @implementation NSWindowController {
     BOOL _loadingWindow;
+    BOOL _cascadesOnShow; /* -loadWindow made the window, and it was not shown by -showWindow: yet */
 }
 @synthesize window = _window;
 
@@ -23,6 +24,7 @@
         [self loadWindow];
         _loadingWindow = NO;
         if (_window != nil) {
+            _cascadesOnShow = YES;
             [self windowDidLoad];
         }
     }
@@ -39,11 +41,16 @@
     window.windowController = self;
 }
 
+- (instancetype)init {
+    return [self initWithWindow:nil];
+}
+
 - (instancetype)initWithWindow:(NSWindow *)window {
     self = [super init];
     if (self) {
         _window = window;
         window.windowController = self;
+        _shouldCascadeWindows = YES;
     }
     return self;
 }
@@ -65,7 +72,10 @@
 
 - (void)showWindow:(id)sender {
     /* Through the accessor, so a window built by loadWindow is loaded on first use */
-    [[self window] makeKeyAndOrderFront:sender];
+    NSWindow *window = [self window];
+    if (_cascadesOnShow && self.shouldCascadeWindows) [window _cascadeBeforeFirstShow];
+    _cascadesOnShow = NO;
+    [window makeKeyAndOrderFront:sender];
 }
 
 - (void)close {

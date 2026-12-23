@@ -42,6 +42,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nullable, nonatomic, strong) NSWindow *window;
 @property (nullable, nonatomic, strong) NSViewController *contentViewController;
 @property (nonatomic, copy) NSString *windowFrameAutosaveName;
+/* YES at first, as in AppKit: a window which -loadWindow made is first shown by -showWindow: a step down and to the right
+   of the one before it. Not one with a saved frame (AppKit moves that too), and not one with -crCentersWhenFirstShown. */
 @property (nonatomic, assign) BOOL shouldCascadeWindows;
 @property (nonatomic, readonly, getter=isWindowLoaded) BOOL windowLoaded;
 

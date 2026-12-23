@@ -125,6 +125,9 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
                             backing:(NSBackingStoreType)backingStoreType
                               defer:(BOOL)flag NS_DESIGNATED_INITIALIZER;
 - (void)center;
+/* Moves the top left of the window to the point (zero: leaves it where it is) and returns the point for the next window,
+   which keeps the title bars of both in sight */
+- (NSPoint)cascadeTopLeftFromPoint:(NSPoint)topLeftPoint NS_SWIFT_NAME(cascadeTopLeft(from:));
 /* The frame saved under a name (user defaults "NSWindow Frame <name>"): the position, and the size of a resizable
    window. A window with a -frameAutosaveName takes its saved frame when it is first shown, and saves it when it is
    hidden, closed and when the program ends. */

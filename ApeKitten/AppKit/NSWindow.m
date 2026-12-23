@@ -1248,6 +1248,34 @@ static BOOL _cr_usable_area(NSRect rect, NSRect *area) {
     return NSMakePoint(outer.origin.x - offset.x, outer.origin.y);
 }
 
+/* As in AppKit: the zero point leaves the window where it is; a window which would reach over the right or the lower edge
+   of the screen starts at its left or upper edge again (all measured on macOS) */
+- (NSPoint)cascadeTopLeftFromPoint:(NSPoint)topLeftPoint {
+    const CGFloat step = 29.0, margin = 14.0;
+    NSSize size = self.frame.size;
+    NSPoint at = NSMakePoint(self.frame.origin.x, NSMaxY(self.frame));
+    if (!NSEqualPoints(topLeftPoint, NSZeroPoint)) {
+        at = topLeftPoint;
+        NSRect area;
+        if (_cr_usable_area(NSMakeRect(at.x, at.y - size.height, size.width, size.height), &area)) {
+            if (at.x + size.width > NSMaxX(area)) at.x = NSMinX(area) + margin;
+            if (at.y - size.height < NSMinY(area)) at.y = NSMaxY(area) - [self _placementOffset].y - margin;
+        }
+        [self setFrameTopLeftPoint:at];
+    }
+    return NSMakePoint(at.x + step, at.y - step);
+}
+
+- (void)_cascadeBeforeFirstShow {
+    static NSPoint next; /* where the next window goes; zero: the first one stays where it is */
+    if (_placementDone || !_peer || _sheetParent || self.crCentersWhenFirstShown ||
+        !(_styleMask & NSWindowStyleMaskTitled)) {
+        return;
+    }
+    if (self.frameAutosaveName.length > 0 && [self setFrameUsingName:self.frameAutosaveName]) return;
+    next = [self cascadeTopLeftFromPoint:next];
+}
+
 - (void)_placeBeforeFirstShow {
     if (_placementDone || !_peer) return;
     BOOL titled = (_styleMask & NSWindowStyleMaskTitled) != 0;

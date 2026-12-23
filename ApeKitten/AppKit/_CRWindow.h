@@ -118,6 +118,9 @@ extern void _CRWindowGrabFocus(NSWindow *window, CRViewPeer peer);
 - (NSCursor *)_cursorRectCursorAtPoint:(NSPoint)point;
 /* Called before the window is shown each time: gives it its first place, later it does nothing */
 - (void)_placeBeforeFirstShow;
+/* For NSWindowController: places a window which was not shown yet a step down and to the right of the one before it. Not
+   one which is centred or has a saved frame. */
+- (void)_cascadeBeforeFirstShow;
 /* The program or a saved frame gave the window its place (what the user does later is not known here) */
 - (BOOL)_placeWasChosen;
 /* What lies between the top left of the frame and that of the whole window, with its title bar and borders; zero where
