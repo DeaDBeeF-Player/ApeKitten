@@ -142,6 +142,8 @@ extern void run_edit_action_tests(void);
 extern void run_undo_tests(void);
 extern void run_dealloc_order_tests(void);
 extern void run_sigterm_tests(void);
+extern void run_locale_tests(void);
+extern int run_locale_scenario(const char *name);
 extern void run_current_event_tests(void);
 extern void run_cursor_tests(void);
 extern void run_gtk4_menu_tests(void);
@@ -260,6 +262,7 @@ static const TestSuite g_suites[] = {
     { "undo", 0, run_undo_tests },
     { "dealloc", 0, run_dealloc_order_tests },
     { "sigterm", 0, run_sigterm_tests },
+    { "locale", 0, run_locale_tests },
     { "currentevent", 0, run_current_event_tests },
     { "cursors", 0, run_cursor_tests },
     { "gtk4menu", 0, run_gtk4_menu_tests },
@@ -386,6 +389,12 @@ int main(int argc, const char *argv[]) {
     if (argc > 1 && strncmp(argv[1], "--sigterm-scenario=", 19) == 0) {
         @autoreleasepool {
             return run_sigterm_scenario(argv[1] + 19);
+        }
+    }
+    /* the cases of tests/test_locale.m, each in a process of its own */
+    if (argc > 1 && strncmp(argv[1], "--locale-scenario=", 18) == 0) {
+        @autoreleasepool {
+            return run_locale_scenario(argv[1] + 18);
         }
     }
     /* tests/test_hidpi.m: a window under GDK_SCALE, in a process of its own */

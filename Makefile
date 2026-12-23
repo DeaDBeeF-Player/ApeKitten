@@ -256,6 +256,7 @@ TEST_OBJS := \
 	$(BUILD_DIR)/test_nsimage_pdf.o \
 	$(BUILD_DIR)/test_blocks.o \
 	$(BUILD_DIR)/test_sigterm.o \
+	$(BUILD_DIR)/test_locale.o \
 	$(BUILD_DIR)/test_current_event.o \
 	$(BUILD_DIR)/test_cursors.o \
 	$(BUILD_DIR)/test_gtk4_menu.o \
@@ -873,6 +874,9 @@ $(BUILD_DIR)/test_dealloc_order.o: tests/test_dealloc_order.m tests/test_harness
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_sigterm.o: tests/test_sigterm.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)
+	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
+
+$(BUILD_DIR)/test_locale.o: tests/test_locale.m tests/test_harness.h ApeKitten/AppKit/gtk/_cr_gtk.h | $(BUILD_DIR)
 	$(CC) $(OBJCFLAGS) $(GTK_CFLAGS) -Itests -c $< -o $@
 
 $(BUILD_DIR)/test_current_event.o: tests/test_current_event.m tests/test_harness.h tests/gtk_test_helpers.h ApeKitten/AppKit/gtk/_cr_gtk.h ApeKitten/AppKit/_CRAppKitInternal.h | $(BUILD_DIR)

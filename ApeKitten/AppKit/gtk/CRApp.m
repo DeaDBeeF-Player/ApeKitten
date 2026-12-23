@@ -10,8 +10,10 @@
 
 #import "_cr_internal_gtk.h"
 #import <glib-unix.h>
+#import <locale.h>
 #import <signal.h>
 #import <stdlib.h>
+#import <string.h>
 
 extern void _CRDispatchBridgeInstall(void);
 
@@ -146,6 +148,22 @@ static void _cr_add_program_icon_path(void) {
     g_free(exe);
 }
 
+/* AppKit leaves the locale of the C library to the program. GTK sets the user's one in every category when it starts,
+   also over a number format "C" which the program had chosen for its files: it then wrote "0,5" and read "0.5" as 0.
+   So GTK is told not to. But GTK needs the user's locale (the language of its texts, file names, input methods, the
+   order of names), and a program written for AppKit often never calls setlocale: then it is set here, except for the
+   numbers, which such a program reads and writes with a decimal point on macOS. */
+static void _cr_init_locale(void) {
+    static BOOL done = NO; /* (GTK warns when it is told after a start, also after one which failed) */
+    if (done || _cr_gtk_is_initialized()) return;
+    done = YES;
+    gtk_disable_setlocale();
+    const char *current = setlocale(LC_ALL, NULL);
+    if (current && strcmp(current, "C") != 0) return; /* the program's choice */
+    setlocale(LC_ALL, "");
+    setlocale(LC_NUMERIC, "C");
+}
+
 static BOOL g_gtkInitialized = NO;
 static GMainLoop *g_mainLoop = NULL;
 
@@ -164,6 +182,7 @@ BOOL _crb_app_init(void) {
                 g_free(exe);
             }
         }
+        _cr_init_locale();
         /* GTK 3 reads the command line (only the program name is known here); GTK 4 ignores it */
         char *gtkArgv0 = (char *)(g_get_prgname() ?: "apekitten");
         char *gtkArgv[] = { gtkArgv0, NULL };
