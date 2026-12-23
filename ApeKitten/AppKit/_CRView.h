@@ -86,6 +86,8 @@
 @interface NSView (CRCursorRects)
 /* The cursor of the topmost cursor rect at a point in the superview's coordinates (as -hitTest:), or nil */
 - (NSCursor *)_cursorAtPoint:(NSPoint)point;
+/* That point in the view's own coordinates; NO if the view is hidden or the point is not inside it */
+- (BOOL)_getLocalPoint:(NSPoint *)out fromSuperviewPoint:(NSPoint)point;
 @end
 
 @interface NSView (CRBacking)

@@ -175,7 +175,7 @@ static NSString *_cr_cell_value_string(id val) {
 - (void)_columnLayoutChanged {
     [self _syncSize];
     [self _reframeCells];
-    [_headerView setNeedsDisplay:YES];
+    [self _rebuildHeader];
     [self setNeedsDisplay:YES];
 }
 

@@ -574,7 +574,9 @@ void _CRTableRowTellAddedView(NSView *superview, NSView *view) {
     return _headerView && self.enclosingScrollView.documentView == self ? [self _visibleRect] : [super visibleRect];
 }
 
+/* The columns or their titles changed: the header is drawn again, and the places where it resizes are others */
 - (void)_rebuildHeader {
+    if (_headerView) _headerView->_cursorRectsValid = NO;
     [_headerView setNeedsDisplay:YES];
 }
 

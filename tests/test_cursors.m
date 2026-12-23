@@ -303,6 +303,34 @@ static void test_cursor_rects_follow_a_resize_a_move_and_the_window(void) {
     pump(5);
 }
 
+static void test_cursor_rects_in_a_scroll_view_count_where_they_show(void) {
+    NSView *root;
+    NSWindow *win = make_window(&root);
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(50, 50, 200, 100)];
+    CursorView *document = [[CursorView alloc] initWithFrame:NSMakeRect(0, 0, 150, 600)];
+    document.rectList = @[ entry(NSMakeRect(0, 20, 100, 30), [NSCursor resizeLeftRightCursor]),
+                           entry(NSMakeRect(0, 120, 100, 30), [NSCursor crosshairCursor]) ];
+    CursorView *inner = [[CursorView alloc] initWithFrame:NSMakeRect(0, 60, 50, 20)];
+    inner.rectList = @[ entry(NSMakeRect(0, 0, 50, 20), [NSCursor IBeamCursor]) ];
+    [document addSubview:inner];
+    scroll.documentView = document;
+    [root addSubview:scroll];
+    show(win);
+
+    ASSERT_STR_EQ(rect_cursor_at(win, document, 50, 30), "ew-resize");
+    ASSERT_STR_EQ(rect_cursor_at(win, document, 50, 10), "-");
+    ASSERT_STR_EQ(rect_cursor_at(win, inner, 20, 10), "text");
+    ASSERT_STR_EQ(rect_cursor_at(win, document, 50, 130), "-"); /* below what shows */
+
+    [document scrollPoint:NSMakePoint(0, 100)];
+    pump(20);
+    ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, 100.0, 1.0);
+    ASSERT_STR_EQ(rect_cursor_at(win, document, 50, 130), "crosshair");
+    ASSERT_STR_EQ(rect_cursor_at(win, document, 50, 30), "-");  /* above it now */
+    [win close];
+    pump(5);
+}
+
 static void test_disabled_cursor_rects_of_a_window_are_not_used(void) {
     NSView *root;
     NSWindow *win = make_window(&root);
@@ -472,6 +500,7 @@ void run_cursor_tests(void) {
     RUN_TEST(test_discard_and_remove_cursor_rects);
     RUN_TEST(test_cursor_rects_are_made_when_asked_for_and_again_when_invalidated);
     RUN_TEST(test_cursor_rects_follow_a_resize_a_move_and_the_window);
+    RUN_TEST(test_cursor_rects_in_a_scroll_view_count_where_they_show);
     RUN_TEST(test_disabled_cursor_rects_of_a_window_are_not_used);
     RUN_TEST(test_pointer_over_a_cursor_rect_changes_the_cursor);
     RUN_TEST(test_set_in_mouse_moved_wins_over_the_rects_and_set_applies_at_once);

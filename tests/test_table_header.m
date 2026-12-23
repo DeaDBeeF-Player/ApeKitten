@@ -14,6 +14,7 @@
  */
 #import <Cocoa/Cocoa.h>
 #import "render_view.h"
+#import "../ApeKitten/AppKit/_CRWindow.h"
 #import "test_harness.h"
 #ifdef _WIN32
 extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
@@ -67,10 +68,11 @@ static BOOL g_editable_cells; /* make_fixture: the text fields of the cell views
 @property (nonatomic, assign) BOOL cellViews;
 @property (nonatomic, assign) BOOL editableCells; /* the text of a cell view is a text field which can be edited */
 @property (nonatomic, strong) NSTableColumn *clicked;
+@property (nonatomic, assign) NSInteger rows; /* 0: 3 */
 @end
 
 @implementation TableHeaderDS
-- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView { return 3; }
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView { return self.rows ?: 3; }
 - (id)tableView:(NSTableView *)tableView objectValueForTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row {
     return [NSString stringWithFormat:@"%@ %ld", tableColumn.identifier, (long)row];
 }
@@ -417,6 +419,118 @@ static void test_header_click_reaches_the_delegate_and_a_drag_resizes(void) {
     [f.window close];
 }
 
+/* Where the picture of the table has the text of the cell at (column, row): the x of its first ink, looked for from `x` */
+static int text_x(NSTableView *tv, CGFloat x, NSInteger row) {
+    CRRender r = render_view(tv);
+    NSRect frame = [tv rectOfRow:row];
+    int ink = render_first_ink_x(r, NSMakeRect(x, frame.origin.y + 2.0, r.width - x - 20.0, frame.size.height - 4.0));
+    render_free(r);
+    return ink;
+}
+
+/* The rows follow a column which is being resized while the button is still down, not only with the next change of
+   something in the table */
+static void check_rows_follow_a_drag_which_goes_on(BOOL cellViews, BOOL scrollsSideways) {
+    HeaderFixture f = make_fixture(cellViews, 400, 2, (CGFloat[]){ 120, 200 });
+    NSTableView *tv = f.table;
+    NSTableHeaderView *header = tv.headerView;
+    for (NSTableColumn *column in f.columns) column.resizingMask = NSTableColumnUserResizingMask;
+    NSScrollView *scroll = tv.enclosingScrollView;
+    scroll.hasHorizontalScroller = scrollsSideways;
+    scroll.autohidesScrollers = YES;
+    f.ds.rows = 30;
+    [tv reloadData];
+    /* the scroll view is placed by constraints and what shows of the table changes its size, which the table hears of
+       from inside of the layout, as in a window which was just opened or resized */
+    NSView *pane = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 400, 240)];
+    f.window.contentView = pane;
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    [pane addSubview:scroll];
+    [NSLayoutConstraint activateConstraints:@[
+        [scroll.topAnchor constraintEqualToAnchor:pane.topAnchor constant:20],
+        [scroll.bottomAnchor constraintEqualToAnchor:pane.bottomAnchor constant:-20],
+        [scroll.leadingAnchor constraintEqualToAnchor:pane.leadingAnchor constant:10],
+        [scroll.trailingAnchor constraintEqualToAnchor:pane.trailingAnchor constant:-10],
+    ]];
+    pump_idle(100); /* (a flush: the first layout in the new place) */
+    [f.window setContentSize:NSMakeSize(460, 240)];
+    WAIT_FOR(scroll.contentSize.width > 420);
+    pump_idle(100); /* (a flush of the changes: the text is where it was) */
+
+    NSRect cell = [tv frameOfCellAtColumn:1 row:1];
+    int offset = text_x(tv, cell.origin.x - 4.0, 1) - (int)cell.origin.x;
+    ASSERT_TRUE(offset >= -1 && offset < 30);
+
+    CGFloat spacing = tv.intercellSpacing.width;
+    CGFloat edge = cell.origin.x - spacing + ceil(spacing / 2.0);
+    NSEvent *event = [[NSEvent alloc] init];
+    event.type = NSEventTypeLeftMouseDown;
+    event.window = f.window;
+    event.clickCount = 1;
+    event.locationInWindow = header_point(tv, edge);
+    [header mouseDown:event];
+    event.type = NSEventTypeLeftMouseDragged;
+    for (int step = 1; step <= 4; step++) {
+        event.locationInWindow = header_point(tv, edge + 15.0 * step);
+        [header mouseDragged:event];
+        ASSERT_DOUBLE_EQ(f.columns[0].width, 120.0 + 15.0 * step, 0.5);
+        ASSERT_TRUE([NSCursor currentCursor] == [NSCursor resizeLeftRightCursor]);
+        CGFloat x = cell.origin.x + 15.0 * step;
+        ASSERT_DOUBLE_EQ([tv frameOfCellAtColumn:1 row:1].origin.x, x, 0.5);
+        WAIT_FOR(abs(text_x(tv, cell.origin.x - 4.0, 1) - (int)x - offset) <= 1);
+        ASSERT_DOUBLE_EQ(text_x(tv, cell.origin.x - 4.0, 1), x + offset, 1.0);
+    }
+    event.type = NSEventTypeLeftMouseUp;
+    [header mouseUp:event];
+    [f.window close];
+}
+
+static void test_rows_follow_a_column_while_it_is_dragged(void) {
+    for (int i = 0; i < 4; i++) check_rows_follow_a_drag_which_goes_on((i & 1) != 0, (i & 2) != 0);
+}
+
+/* The name of the cursor over the header at x (its coordinates), "-" for the default one */
+static const char *header_cursor(NSTableView *tv, CGFloat x) {
+    NSCursor *cursor = [tv.window _cursorRectCursorAtPoint:header_point(tv, x)];
+    return cursor ? [cursor _cursorName] : "-";
+}
+
+static void test_resize_cursor_is_over_the_lines_of_the_header(void) {
+    HeaderFixture f = make_fixture(NO, 400, 3, (CGFloat[]){ 100, 120, 500 });
+    NSTableView *tv = f.table;
+    NSScrollView *scroll = tv.enclosingScrollView;
+    for (NSTableColumn *column in f.columns) column.resizingMask = NSTableColumnUserResizingMask;
+    scroll.hasHorizontalScroller = YES;
+    f.columns[2].width = 500;
+    WAIT_FOR(tv.frame.size.width > 700);
+    CGFloat half = ceil(tv.intercellSpacing.width / 2.0);
+    CGFloat line = NSMaxX([tv frameOfCellAtColumn:0 row:0]) + half;
+    ASSERT_STR_EQ(header_cursor(tv, line), "ew-resize");
+    ASSERT_STR_EQ(header_cursor(tv, line - 3.0), "ew-resize");
+    ASSERT_STR_EQ(header_cursor(tv, line + 3.0), "ew-resize");
+    ASSERT_STR_EQ(header_cursor(tv, line - 20.0), "-");
+    ASSERT_STR_EQ(header_cursor(tv, line + 20.0), "-");
+    /* over the rows there is none */
+    NSPoint below = [tv convertPoint:NSMakePoint(line, NSMidY([tv rectOfRow:0])) toView:nil];
+    ASSERT_TRUE([f.window _cursorRectCursorAtPoint:below] == nil);
+
+    /* a resized column takes its place along */
+    f.columns[0].width = 160;
+    ASSERT_STR_EQ(header_cursor(tv, line), "-");
+    ASSERT_STR_EQ(header_cursor(tv, line + 60.0), "ew-resize");
+
+    /* and so does a table which is scrolled sideways */
+    WAIT_FOR(([tv scrollPoint:NSMakePoint(150, -tv.headerView.frame.size.height)], /* (the new width may not be laid out yet) */
+              scroll.documentVisibleRect.origin.x > 149));
+    ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.x, 150.0, 1.0);
+    NSPoint shown = [scroll convertPoint:NSMakePoint(line + 60.0 - 150.0, 10) toView:nil];
+    WAIT_FOR([f.window _cursorRectCursorAtPoint:shown] != nil); /* (GTK 4 moves the header with the next layout) */
+    ASSERT_TRUE([f.window _cursorRectCursorAtPoint:shown] == [NSCursor resizeLeftRightCursor]);
+    shown = [scroll convertPoint:NSMakePoint(line + 60.0 - 130.0, 10) toView:nil];
+    ASSERT_TRUE([f.window _cursorRectCursorAtPoint:shown] == nil);
+    [f.window close];
+}
+
 /* --- the selection --- */
 
 /* A pixel of the selected row, right of its text */
@@ -692,6 +806,8 @@ void run_table_header_tests(void) {
     RUN_TEST(test_table_header_of_one_column_has_no_line);
     RUN_TEST(test_table_header_of_an_outline_view_has_lines);
     RUN_TEST(test_header_click_reaches_the_delegate_and_a_drag_resizes);
+    RUN_TEST(test_rows_follow_a_column_while_it_is_dragged);
+    RUN_TEST(test_resize_cursor_is_over_the_lines_of_the_header);
     RUN_TEST(test_table_selection_is_grey_without_focus);
     RUN_TEST(test_content_view_moved_into_the_new_content_view);
     RUN_TEST(test_long_cell_text_is_cut_with_an_ellipsis);

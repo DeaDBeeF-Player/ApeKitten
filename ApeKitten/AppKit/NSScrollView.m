@@ -543,4 +543,22 @@ static int _cr_border_width(NSUInteger type) {
     return hit;
 }
 
+/* The document and the header of a table are not among the subviews (as for -hitTest:): their cursor rects count where
+   they show, the header's first */
+- (NSCursor *)_cursorAtPoint:(NSPoint)point {
+    NSPoint local;
+    if (![self _getLocalPoint:&local fromSuperviewPoint:point]) return nil;
+    if (_documentView && NSPointInRect(local, [self _clipFrame])) {
+        if (_holder && [self _tableHeaderHeight] > 0.0) {
+            NSView *header = _holder->_headerClip;
+            NSPoint inHeader;
+            if ([header _getLocalPoint:&inHeader fromSuperviewPoint:local]) return [header _cursorAtPoint:local];
+        }
+        NSPoint inClip = [_documentView.superview convertPoint:local fromView:self];
+        NSCursor *cursor = [_documentView _cursorAtPoint:inClip];
+        if (cursor) return cursor;
+    }
+    return [super _cursorAtPoint:point];
+}
+
 @end

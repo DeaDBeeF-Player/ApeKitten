@@ -149,6 +149,8 @@ NSString *_CRHeaderTitleToFit(NSString *title, NSDictionary *attributes, CGFloat
     if (!table || _dragColumn < 0) return;
     NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
     if (_resizing) {
+        /* also where the pointer is ahead of the line, whose cursor rect follows only now, or the column is at a limit */
+        [[NSCursor resizeLeftRightCursor] set];
         NSTableColumn *column = table->_columns[(NSUInteger)_dragColumn];
         CGFloat before = column.width;
         column.width = _startWidth + (point.x - _pressX);
