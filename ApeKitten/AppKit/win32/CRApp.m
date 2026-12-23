@@ -145,6 +145,36 @@ void _crb_app_stop(void) {
     if (g_appWindow) PostMessageW(g_appWindow, WM_NULL, 0, 0); /* wakes the loop */
 }
 
+/* Windows may end the process as soon as the message is answered, before the loop of -run returns: whatever is to be saved
+   has to be saved before. It waits about 5 seconds for the answer. */
+#define CR_SESSION_END_WAIT_MS 4000
+
+void _cr_win32_session_ends(void) {
+    static BOOL ending; /* (each window gets the message) */
+    if (ending) return;
+    ending = YES;
+    @autoreleasepool {
+        ULONGLONG deadline = GetTickCount64() + CR_SESSION_END_WAIT_MS;
+        _CRApplicationSessionWillEnd();
+        while (_CRApplicationAwaitsTerminateReply()) {
+            ULONGLONG now = GetTickCount64();
+            if (now >= deadline) break;
+            MsgWaitForMultipleObjectsEx(0, NULL, (DWORD)(deadline - now), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            MSG msg;
+            if (!PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) continue;
+            if (msg.message == WM_QUIT) {
+                PostQuitMessage((int)msg.wParam);
+                break;
+            }
+            @autoreleasepool {
+                _cr_win32_translate_message(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        _CRApplicationSessionDidEnd();
+    }
+}
+
 void _crb_wait_for_event(void) {
     _cr_app_handle_message();
 }

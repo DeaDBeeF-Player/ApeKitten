@@ -23,7 +23,9 @@ static BOOL g_hasUI = NO;             /* there is a display */
 static int g_openWindowCount = 0;
 static BOOL g_inRun = NO;             /* inside -[NSApplication run], including the launch callbacks */
 static BOOL g_terminateAsked = NO;    /* the delegate was asked and did not say "cancel" */
+static BOOL g_terminateAsking = NO;   /* inside -applicationShouldTerminate: */
 static BOOL g_terminateDone = NO;     /* the delegate was told that the application will terminate */
+static BOOL g_sessionEnds = NO;       /* the system ends the program, whatever the delegate says */
 
 void _CRAppWindowOpened(void) {
     g_openWindowCount++;
@@ -73,6 +75,19 @@ BOOL _CRApplicationTerminateSignal(void) {
         _crb_app_stop();
     }
     return YES;
+}
+
+BOOL _CRApplicationSessionEnds(void) {
+    return g_sessionEnds;
+}
+
+void _CRApplicationSessionWillEnd(void) {
+    g_sessionEnds = YES;
+    _CRApplicationTerminateSignal();
+}
+
+BOOL _CRApplicationAwaitsTerminateReply(void) {
+    return g_terminateAsked && !g_terminateAsking && !g_terminateDone;
 }
 
 /* One -runModalForWindow: which has not returned yet */
@@ -158,6 +173,11 @@ static void _cr_terminate_now(NSApplication *app) {
     }
 }
 
+void _CRApplicationSessionDidEnd(void) {
+    if (NSApp) _cr_terminate_now(NSApp);
+    _CRUserDefaultsSaveAll();
+}
+
 - (BOOL)isRunning {
     return _crb_app_is_running();
 }
@@ -170,7 +190,9 @@ static void _cr_terminate_now(NSApplication *app) {
     id<NSApplicationDelegate> del = self.delegate;
     NSApplicationTerminateReply reply = NSTerminateNow;
     if (del && [del respondsToSelector:@selector(applicationShouldTerminate:)]) {
+        g_terminateAsking = YES;
         reply = [del applicationShouldTerminate:self];
+        g_terminateAsking = NO;
     }
     if (reply == NSTerminateCancel) {
         g_terminateAsked = NO;
@@ -267,7 +289,7 @@ static NSAppearance *g_appAppearance = nil;
 
 /* A loop inside the one which runs, until the session is stopped or the program ends */
 - (NSInteger)runModalForWindow:(NSWindow *)window {
-    if (!window || !g_hasUI) return NSModalResponseAbort;
+    if (!window || !g_hasUI || g_sessionEnds) return NSModalResponseAbort;
     _CRModalSession *session = [[_CRModalSession alloc] init];
     session->window = window;
     session->code = NSModalResponseContinue;

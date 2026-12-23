@@ -159,6 +159,11 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
   first, with its work area (without the task bar) as `visibleFrame`.
 - View controllers are told of their views appearing and disappearing, and windows of their occlusion state, when a
   window is shown, hidden or minimized. Whether other windows cover one is not known.
+- At the end of the user's session (`WM_ENDSESSION`) the application terminates before the message is answered, since
+  Windows may end the process right after it: a delegate which answers `NSTerminateLater` has 4 seconds for its reply.
+  `applicationWillTerminate:` is sent in any case, also after `NSTerminateCancel` (the session ends all the same), and
+  the user defaults are on the disk then. A program has to save what it wants to keep there, not after `-run` returns.
+  Alerts, file panels and modal sessions are not shown any more: they return as if nobody had answered.
 
 ## Controls
 

@@ -267,6 +267,8 @@ WCHAR *_cr_win32_wstring(NSString *string);
 /* While a loop waits for the user: the console's Ctrl+C ends the program */
 void _cr_win32_signals_retain(void);
 void _cr_win32_signals_release(void);
+/* WM_ENDSESSION: ends the application and returns when it has saved what it wants to keep */
+void _cr_win32_session_ends(void);
 /* The system's settings have changed: reload the theme once the messages have been handled */
 void _cr_win32_theme_changed_soon(void);
 

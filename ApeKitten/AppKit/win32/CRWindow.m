@@ -482,7 +482,7 @@ static LRESULT _cr_window_proc_impl(HWND hwnd, UINT message, WPARAM wparam, LPAR
         case WM_QUERYENDSESSION:
             return TRUE;
         case WM_ENDSESSION:
-            if (wparam) _CRApplicationTerminateSignal();
+            if (wparam) _cr_win32_session_ends(); /* (0: the end was cancelled, the program goes on) */
             return 0;
         case WM_SETCURSOR:
             if ((HWND)wparam == hwnd && LOWORD(lparam) == HTCLIENT) {

@@ -156,6 +156,7 @@ tests/                    the suites (test_*.m, test_pdficon.c), gtk_test_helper
                           alerts), test_win32_controls.m, test_win32_containers.m (menus, toolbar, tables,
                           scrolling, panels), test_win32_dnd.m (pasteboard, drag and drop, with
                           win32/clipboard_mock.c), test_win32_samples.m (runs the built samples),
+                          test_win32_session.m (the end of the user's session),
                           win32/cairo.h (pixel access for shared
                           tests), win32/test_png.h and win32/capture_window.c (screenshots); test_win32_dll.m with
                           win32/dll_host.c and win32/dll_plugin.m (libapekitten.dll in a host with a plugin)

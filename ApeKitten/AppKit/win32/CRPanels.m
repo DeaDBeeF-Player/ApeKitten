@@ -63,7 +63,7 @@ NSInteger _crb_panel_run_file_dialog(NSWindow *parent, _CRFileDialogRequest *req
                                      NSArray<NSString *> **outPaths) {
     NSMutableArray<NSString *> *paths = [NSMutableArray array];
     *outPaths = paths;
-    if (g_dialogOpen) return NSModalResponseCancel;
+    if (g_dialogOpen || _CRApplicationSessionEnds()) return NSModalResponseCancel;
     BOOL save = request.save;
     /* The shell's dialog has no line for the message: it is the title when there is no other. The start folder is
        the shell's own (the last one used by this application) unless the panel gave one or one was used before. */
