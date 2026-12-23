@@ -14,6 +14,7 @@
 
 @interface NSScrollView (CRClipView)
 - (NSRect)_clipFrame;
+- (void)_crScrollToOffset:(NSPoint)offset;
 @end
 
 /* A text view may scroll itself (backend/_crb_textview.h): it knows then what of it shows */
@@ -74,9 +75,13 @@ void _CRScrollViewViewportChanged(NSView *view) {
     return self.bounds;
 }
 - (void)scrollToPoint:(NSPoint)newOrigin {
-    if ([_superview isKindOfClass:[NSScrollView class]]) {
-        [[(NSScrollView *)_superview documentView] scrollPoint:newOrigin];
-    }
+    if (![_superview isKindOfClass:[NSScrollView class]]) return;
+    NSScrollView *scroll = (NSScrollView *)_superview;
+    NSView *document = scroll.documentView;
+    /* In our coordinates. A plain clip view has those of its document; one which is flipped by a subclass counts from the
+       top of a document which is not (that needs no height: the document may not be laid out yet) */
+    if (self.isFlipped && document && !document.isFlipped) [scroll _crScrollToOffset:newOrigin];
+    else [document scrollPoint:newOrigin];
 }
 @end
 
@@ -162,6 +167,12 @@ void _CRScrollViewViewportChanged(NSView *view) {
     NSPoint offset = [view convertPoint:point toView:_documentView];
     /* the point goes to the top left of what shows of a flipped document, to the bottom left of another */
     if (!_documentView.isFlipped) offset.y = _documentView.frame.size.height - offset.y - [self _clipFrame].size.height;
+    [self _crScrollToOffset:offset];
+}
+
+/* The point of the document, from its top left, which goes to the top left of what shows */
+- (void)_crScrollToOffset:(NSPoint)offset {
+    if (!_peer || !_documentView) return;
     BOOL was = _programmaticScroll;
     _programmaticScroll = YES; /* (the backend tells of the change at once, from inside) */
     _crb_scroll_view_scroll_to(_peer, offset);

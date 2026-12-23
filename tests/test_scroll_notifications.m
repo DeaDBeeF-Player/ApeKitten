@@ -153,6 +153,58 @@ static void test_scroll_to_first_and_last_position(void) {
     [f.window close];
 }
 
+@interface CRNotifyFlippedClip : NSClipView
+@end
+@implementation CRNotifyFlippedClip
+- (BOOL)isFlipped { return YES; }
+@end
+
+/* The point of -[NSClipView scrollToPoint:] is in the clip view's coordinates: it counts from the top of the document in
+   a clip view which is flipped, also when the document is not; in a plain one it is a point of the document (the numbers
+   are those of macOS) */
+static void test_clip_view_scrolls_in_its_own_coordinates(void) {
+    [NSApplication sharedApplication];
+    for (int k = 0; k < 4; k++) {
+        BOOL flippedDocument = (k & 1) != 0, flippedClip = (k & 2) != 0;
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 80)
+                                                       styleMask:NSWindowStyleMaskTitled
+                                                         backing:NSBackingStoreBuffered defer:NO];
+        window.releasedWhenClosed = NO;
+        NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 200, 80)];
+        scroll.hasVerticalScroller = YES;
+        if (flippedClip) scroll.contentView = [[CRNotifyFlippedClip alloc] initWithFrame:NSMakeRect(0, 0, 200, 80)];
+        NSView *document = flippedDocument ? [[CRNotifyFlipped alloc] initWithFrame:NSMakeRect(0, 0, 150, 300)]
+                                           : [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 150, 300)];
+        document.translatesAutoresizingMaskIntoConstraints = NO;
+        scroll.documentView = document;
+        [document.widthAnchor constraintEqualToConstant:150].active = YES;
+        NSLayoutConstraint *height = [document.heightAnchor constraintEqualToConstant:300];
+        height.active = YES;
+        [window.contentView addSubview:scroll];
+        [window makeKeyAndOrderFront:nil];
+        pump(200);
+        CGFloat shown = scroll.contentSize.height;
+        BOOL fromTop = flippedClip && !flippedDocument;
+
+        [document scrollPoint:NSMakePoint(0, 100)]; /* the document's own coordinates, whatever the clip view's are */
+        ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, 100.0, 0.5);
+        [scroll.contentView scrollToPoint:NSZeroPoint];
+        ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, fromTop ? 300 - shown : 0, 0.5);
+        [scroll.contentView scrollToPoint:NSMakePoint(0, 50)];
+        ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, fromTop ? 300 - shown - 50 : 50, 0.5);
+
+        /* a form which is filled again and scrolled to its top before it is laid out */
+        if (flippedClip) {
+            height.constant = 500;
+            [scroll.contentView scrollToPoint:NSZeroPoint];
+            pump(100);
+            ASSERT_DOUBLE_EQ(document.frame.size.height, 500.0, 0.5);
+            ASSERT_DOUBLE_EQ(scroll.documentVisibleRect.origin.y, fromTop ? 500 - shown : 0, 0.5);
+        }
+        [window close];
+    }
+}
+
 /* scrollRectToVisible: moves the least, and tells whether it did */
 static void test_scroll_rect_to_visible(void) {
     CRScrollFixture f = make_fixture();
@@ -482,6 +534,7 @@ void run_scroll_notifications_tests(void) {
     [NSApplication sharedApplication];
     RUN_TEST(test_programmatic_scroll_posts_bounds_changes_only);
     RUN_TEST(test_scroll_to_first_and_last_position);
+    RUN_TEST(test_clip_view_scrolls_in_its_own_coordinates);
     RUN_TEST(test_scroll_rect_to_visible);
     RUN_TEST(test_header_follows_the_scroll);
     RUN_TEST(test_frame_change_notifications);
