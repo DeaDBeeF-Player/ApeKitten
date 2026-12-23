@@ -161,6 +161,16 @@ static char *_cr_path_tidy(const char *s, size_t *length) {
     if (!imp) {
         return nil;
     }
+    /* What a method without an object result (void, a number) leaves in the register is no object: ARC would retain it,
+       here and in the caller. A method whose types are not known is taken for one which returns an object. */
+    const char *type = class_getMethodTypeEncoding(object_getClass(self), aSelector);
+    while (type && *type && strchr("rnNoORVA", *type)) {
+        type++;
+    }
+    if (type && *type && *type != '@' && *type != '#') {
+        ((void (*)(id, SEL, id))(void *)imp)(self, aSelector, object);
+        return nil;
+    }
     typedef id (*PerformFn)(id, SEL, id);
     return ((PerformFn)(void *)imp)(self, aSelector, object);
 }

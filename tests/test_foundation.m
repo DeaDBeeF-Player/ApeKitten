@@ -4,6 +4,7 @@
  */
 
 #import <Foundation/Foundation.h>
+#import <objc/runtime.h>
 #import "test_harness.h"
 #include <errno.h>
 #include <string.h>
@@ -80,6 +81,54 @@ static void test_nsobject_basics(void) {
     ASSERT_TRUE(![a isEqual:b]);
     ASSERT_TRUE([a class] == [NSObject class]);
 }
+
+@interface PerformTarget : NSObject
+@property (nonatomic, strong) id last;
+@end
+@implementation PerformTarget
+- (id)takeObject:(id)object {
+    self.last = object;
+    return object;
+}
+- (Class)takeClass:(id)object {
+    self.last = object;
+    return [NSString class];
+}
++ (id)takeForClass:(id)object { return object; }
+@end
+
+/* What a void method or one which returns a number may leave in the register of the result: here the argument */
+static void *leave_argument(id self, SEL _cmd, id object) {
+    (void)_cmd;
+    ((PerformTarget *)self).last = object;
+    return (__bridge void *)object;
+}
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks" /* selectors made at run time */
+/* performSelector: returns the object of a method which returns one, and nil for any other: the leftover in the
+   register is not retained */
+static void test_perform_selector_result(void) {
+    Class cls = [PerformTarget class];
+    ASSERT_TRUE(class_addMethod(cls, sel_registerName("leaveVoid:"), (IMP)(void *)leave_argument, "v24@0:8@16"));
+    ASSERT_TRUE(class_addMethod(cls, sel_registerName("leaveOneway:"), (IMP)(void *)leave_argument, "Vv24@0:8@16"));
+    ASSERT_TRUE(class_addMethod(cls, sel_registerName("leaveInteger:"), (IMP)(void *)leave_argument, "q24@0:8@16"));
+    ASSERT_TRUE(class_addMethod(cls, sel_registerName("leaveUnknown:"), (IMP)(void *)leave_argument, NULL));
+    PerformTarget *target = [[PerformTarget alloc] init];
+    const char *const without[] = { "leaveVoid:", "leaveOneway:", "leaveInteger:" };
+    for (int i = 0; i < 3; i++) {
+        NSObject *argument = [[NSObject alloc] init];
+        id result = [target performSelector:sel_registerName(without[i]) withObject:argument];
+        ASSERT_TRUE(target.last == argument); /* it was called */
+        ASSERT_TRUE(result == nil);
+    }
+    NSObject *argument = [[NSObject alloc] init];
+    ASSERT_TRUE([target performSelector:@selector(takeObject:) withObject:argument] == argument);
+    ASSERT_TRUE([target performSelector:@selector(takeClass:) withObject:argument] == (id)[NSString class]);
+    ASSERT_TRUE([target performSelector:sel_registerName("leaveUnknown:") withObject:argument] == argument);
+    ASSERT_TRUE([(id)cls performSelector:@selector(takeForClass:) withObject:argument] == argument);
+}
+#pragma clang diagnostic pop
 
 static void test_nsstring_tiny_literals(void) {
     NSString *empty = @"";
@@ -1382,6 +1431,7 @@ void run_foundation_tests(void) {
     RUN_TEST(test_error_user_info_and_description);
     RUN_TEST(test_scratch_folder_is_absolute_and_of_this_run);
     RUN_TEST(test_nsobject_basics);
+    RUN_TEST(test_perform_selector_result);
     RUN_TEST(test_nsstring_tiny_literals);
     RUN_TEST(test_nsstring_constant_literals);
     RUN_TEST(test_nsstring_heap_strings);
