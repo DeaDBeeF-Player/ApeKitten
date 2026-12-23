@@ -130,7 +130,23 @@ static NSMenuItem *_cr_find_key_item(NSMenu *menu, CRKey key, NSEventModifierFla
     return nil;
 }
 
-/* The window handles the key itself when this gives NO */
+/* The key types a symbol or a digit, not a letter: with Shift held it is another character than without */
+static BOOL _cr_key_is_symbol(CRKey key) {
+    uint32_t c = CRKeyUnicode(key);
+    if (c <= ' ' || c > 0xffff || (key & CRKeyAlternate)) return NO;
+    return ![[NSCharacterSet letterCharacterSet] characterIsMember:(unichar)c];
+}
+
+/* The item for the key which the layout typed. "?" needs Shift on most layouts, and as in AppKit the item has it with
+   or without Shift in its mask; one which names Shift goes first. */
+static NSMenuItem *_cr_find_typed_key_item(NSMenu *menu, CRKey key, NSEventModifierFlags flags) {
+    NSMenuItem *item = _cr_find_key_item(menu, key, flags);
+    if (!item && (flags & NSEventModifierFlagShift) && _cr_key_is_symbol(key)) {
+        item = _cr_find_key_item(menu, key, flags & ~NSEventModifierFlagShift);
+    }
+    return item;
+}
+
 /* As in AppKit, a modal session leaves only the items which act on the modal window: those whose target (or, without
    one, whoever in the responder chain answers) is that window, its sheet, a view or controller in it or its delegate,
    or says that it works when modal (-worksWhenModal). The application's own items (Quit, Preferences, ...) wait. */
@@ -155,12 +171,15 @@ static BOOL _cr_item_works_in_modal_session(NSMenuItem *item) {
     return NO;
 }
 
-BOOL _CRPerformMenuKeyEquivalent(CRKey key, NSEventModifierFlags flags) {
+/* `typed` is the key of the layout, `key` the one to look for shortcuts (_crb_shortcut_key): the same, unless the layout
+   types another script. NO: the window handles the key itself. */
+static BOOL _cr_perform_menu_key(CRKey typed, CRKey key, NSEventModifierFlags flags) {
     NSMenu *main = NSApp.mainMenu;
     if (!main) return NO;
     NSEventModifierFlags want = flags & (NSEventModifierFlagControl | NSEventModifierFlagOption |
                                          NSEventModifierFlagShift | NSEventModifierFlagCommand);
-    NSMenuItem *item = _cr_find_key_item(main, key, want);
+    /* (the key by its place is the one without Shift: a comma there with Shift held is not the comma alone) */
+    NSMenuItem *item = key == typed ? _cr_find_typed_key_item(main, key, want) : _cr_find_key_item(main, key, want);
     /* A Mac menu's Delete item has the Delete key (Backspace) for its key equivalent; on a keyboard with a Delete key
        of its own, that one deletes too, unless an item has it */
     if (!item && key == CRKeyDelete) item = _cr_find_key_item(main, CRKeyBackspace, want);
@@ -170,6 +189,10 @@ BOOL _CRPerformMenuKeyEquivalent(CRKey key, NSEventModifierFlags flags) {
     if (!item.isEnabled) return NO;
     _CRMenuItemPerform(item, nil);
     return YES;
+}
+
+BOOL _CRPerformMenuKeyEquivalent(CRKey key, NSEventModifierFlags flags) {
+    return _cr_perform_menu_key(key, key, flags);
 }
 
 /* --- Keys of a window --- */
@@ -283,6 +306,7 @@ static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, CRViewPeer 
            text view that has the focus: they do their own cut, copy, paste, select all and undo. */
         BOOL editing = _crb_focus_is_editing_text(focus);
         /* (a layout of another script is looked at by the Latin letter of the place of the key) */
+        CRKey typed = key;
         key = _crb_shortcut_key(key, keycode, flags);
         CRKey lower = _crb_key_to_lower(key);
         BOOL editingKey = (flags & NSEventModifierFlagControl) &&
@@ -302,7 +326,7 @@ static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, CRViewPeer 
             return YES;
         }
         if (editing && editingKey) return NO;
-        return _CRPerformMenuKeyEquivalent(key, flags);
+        return _cr_perform_menu_key(typed, key, flags);
     }
     /* A key with no Control, Alt or Super runs the main menu item whose key equivalent is that bare key (the program
        set the mask to 0, as the menus of a media player with single key shortcuts do), as in AppKit, before the view sees the key. Not
