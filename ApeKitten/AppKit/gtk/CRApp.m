@@ -90,7 +90,9 @@ static void _cr_install_default_style(void) {
         ".cr-toolbar-item.cr-with-icon { background: none; border-color: transparent; box-shadow: none; padding: 0 6px; border-width: 0;"
         " min-width: 43px; min-height: 48px;" /* (the content box: 6 + 43 + 6) */
         " border-radius: 8px; transition: none; }\n" /* (AppKit's item: 48 pt high, at least 55 wide, 6 pt beside its label) */
-        "box.cr-segmented > button { padding-left: 2px; padding-right: 2px; }\n"
+        /* (GTK 4 gives every button with only a picture the class "image-button", which themes make 24 px wide inside
+           its padding and border: a segment is as wide as it is set, see _crb_segment_set_width) */
+        "box.cr-segmented > button { padding-left: 2px; padding-right: 2px; min-width: 16px; }\n"
         "button.cr-circular { padding: 0; min-width: 0; min-height: 0; border-radius: 9999px; border: none; box-shadow: none;"
         " background-image: none; background-color: alpha(currentColor, 0.12); }\n"
         "button.cr-circular:hover { background-color: alpha(currentColor, 0.2); }\n"
