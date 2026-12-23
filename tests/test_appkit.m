@@ -2363,6 +2363,7 @@ static void test_popover_keeps_grab_after_dropdown(void) {
        grab of the seat's pointer, so the same is seen by a click outside: it must still close the popover once the
        menu is gone (the menu must also have released its own pointer grab) */
 #if CR_GTK == 4
+    pump_idle(50); /* (the grab of the list is still seen for a moment) */
     PUMP_UNTIL(pointer_grabbed());
 #else
     PUMP_UNTIL(!pointer_grabbed());
@@ -3804,6 +3805,114 @@ static void test_popover_stays_shown_for_the_color_panel(void) {
     }
     [f.window orderOut:nil];
 }
+
+/* The window goes away while its popover is out of the way of the colour panel: nothing is left to come back to, so
+   the popover is closed when the panel is gone, and its delegate hears of it */
+static void test_popover_closes_when_its_window_went_away_behind_the_color_panel(void) {
+    PopoverFixture f = popover_fixture(NSPopoverBehaviorTransient, NSRectEdgeMaxY);
+    NSColorWell *well = [[NSColorWell alloc] initWithFrame:NSMakeRect(10, 10, 44, 24)];
+    [f.content addSubview:well];
+    GtkWidget *pop = popover_widget(f);
+    ASSERT_TRUE(pop && _cr_gtk_test_mapped(pop));
+    gtk_widget_activate([well _gtkWidget]);
+    NSColorPanel *panel = [NSColorPanel sharedColorPanel];
+    PUMP_UNTIL(panel.visible && !_cr_gtk_test_mapped(pop));
+    [f.window orderOut:nil];
+    ASSERT_TRUE(f.popover.shown);
+    [panel close];
+    PUMP_UNTIL(!f.popover.shown);
+    ASSERT_STR_EQ([[f.delegate joined] UTF8String], "willShow,didShow,willClose,didClose");
+    ASSERT_TRUE(!_cr_gtk_test_mapped(pop));
+}
+
+static int g_popover_criticals;
+static void count_popover_critical_cb(const gchar *domain, GLogLevelFlags level, const gchar *message, gpointer data) {
+    (void)level; (void)data;
+    fprintf(stderr, "  %s critical: %s\n", domain, message);
+    g_popover_criticals++;
+}
+
+/* A transient popover with nothing in it to focus, in a window where nothing has the focus: GtkPopover itself logs a
+   critical every time such a popover is shown */
+static void test_popover_with_nothing_to_focus_logs_no_critical(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = sheet_test_window();
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    window.contentView = view;
+    [window makeKeyAndOrderFront:nil];
+    PUMP_UNTIL(widget_laid_out([view _gtkWidget]));
+    gtk_window_set_focus(GTK_WINDOW(WIN_WIDGET(window)), NULL);
+    ASSERT_TRUE(gtk_window_get_focus(GTK_WINDOW(WIN_WIDGET(window))) == NULL);
+
+    NSViewController *controller = [NSViewController new];
+    controller.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 120, 60)];
+    NSPopover *popover = [NSPopover new];
+    popover.contentViewController = controller;
+    popover.behavior = NSPopoverBehaviorTransient;
+    g_popover_criticals = 0;
+    guint handler = g_log_set_handler("Gtk", G_LOG_LEVEL_CRITICAL, count_popover_critical_cb, NULL);
+    [popover showRelativeToRect:NSMakeRect(140, 60, 20, 20) ofView:view preferredEdge:NSRectEdgeMaxY];
+    BOOL mapped = pump_until_timeout(^BOOL { return _cr_gtk_test_mapped([controller.view _gtkWidget]); }, 15000);
+    pump_idle(50);
+    g_log_remove_handler("Gtk", handler);
+    [popover close];
+    PUMP_UNTIL(!popover.shown);
+    [window orderOut:nil];
+    ASSERT_TRUE(mapped);
+    ASSERT_EQ(g_popover_criticals, 0);
+}
+
+/* A popover which takes its input grab again after the list of a dropdown in it has closed (it is shown again for that)
+   leaves the focus on the view which the program gave it to; one which the program closes at the same moment stays
+   closed */
+static void test_popover_taking_the_grab_again_keeps_the_focus_and_stays_closed(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = sheet_test_window();
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    window.contentView = view;
+    [window makeKeyAndOrderFront:nil];
+    PUMP_UNTIL(widget_laid_out([view _gtkWidget]));
+    NSViewController *controller = [NSViewController new];
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 170, 130)];
+    NSTextField *field = [NSTextField textFieldWithString:@"first"], *second = [NSTextField textFieldWithString:@"second"];
+    field.frame = NSMakeRect(5, 90, 150, 24);
+    second.frame = NSMakeRect(5, 50, 150, 24);
+    NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(5, 5, 150, 30)];
+    [popup addItemsWithTitles:@[ @"one", @"two" ]];
+    [content addSubview:field];
+    [content addSubview:second];
+    [content addSubview:popup];
+    controller.view = content;
+    NSPopover *popover = [NSPopover new];
+    popover.contentViewController = controller;
+    popover.behavior = NSPopoverBehaviorTransient;
+    [popover showRelativeToRect:NSZeroRect ofView:view preferredEdge:NSRectEdgeMaxY];
+    PUMP_UNTIL(popover.shown && pointer_grabbed());
+    GtkWidget *dropdown = [popup _gtkWidget];
+    PUMP_UNTIL(_cr_gtk_focus_within([field _gtkWidget])); /* the first view takes the focus */
+
+    for (NSTextField *focused in @[ field, second ]) {
+        _cr_gtk_test_popup_open(dropdown);
+        PUMP_UNTIL(_cr_gtk_test_popup_showing(dropdown));
+        _cr_gtk_test_popup_close(dropdown);
+        [window makeFirstResponder:focused]; /* as the action of the chosen item may do */
+        ASSERT_TRUE(_cr_gtk_focus_within([focused _gtkWidget]));
+        pump_idle(50); /* (the grab of the list is still seen for a moment) */
+        PUMP_UNTIL(pointer_grabbed());
+        ASSERT_TRUE(popover.shown);
+        ASSERT_TRUE(_cr_gtk_focus_within([focused _gtkWidget]));
+    }
+
+    _cr_gtk_test_popup_open(dropdown);
+    PUMP_UNTIL(_cr_gtk_test_popup_showing(dropdown));
+    _cr_gtk_test_popup_close(dropdown);
+    [popover close];
+    pump_idle(150); /* negative: it must not come back, also not a moment later */
+    ASSERT_TRUE(!popover.shown);
+    ASSERT_TRUE(!_cr_gtk_test_mapped(content._gtkWidget));
+    PUMP_UNTIL(!pointer_grabbed());
+    [window orderOut:nil];
+}
 #endif
 
 #if CR_GTK == 3
@@ -4414,6 +4523,9 @@ void run_appkit_tests(void) {
     RUN_TEST(test_popover_delegate_and_state);
 #if CR_GTK == 4
     RUN_TEST(test_popover_stays_shown_for_the_color_panel);
+    RUN_TEST(test_popover_closes_when_its_window_went_away_behind_the_color_panel);
+    RUN_TEST(test_popover_with_nothing_to_focus_logs_no_critical);
+    RUN_TEST(test_popover_taking_the_grab_again_keeps_the_focus_and_stays_closed);
 #endif
 #if CR_GTK == 3
     RUN_TEST(test_popover_transient_closes_on_outside_click_and_escape);

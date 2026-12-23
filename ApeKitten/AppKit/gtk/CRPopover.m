@@ -183,7 +183,8 @@ static void _cr_popover_did_close(_CRGtkPopover *p) {
 #if CR_GTK == 4
     _cr_popover_restore_focus(p);
     BOOL selfClosed = pop.isShown && !p->retriedAtCentre && (g_get_monotonic_time() - p->shownAt) < CR_POPOVER_SELF_CLOSE_US
-        && (p->pointingRect.width > 1 || p->pointingRect.height > 1);
+        && (p->pointingRect.width > 1 || p->pointingRect.height > 1)
+        && p->popover && gtk_widget_get_mapped(gtk_widget_get_parent(p->popover)); /* (its window did not go away) */
     if (selfClosed) {
         [pop _peerSetShown:NO];
         p->retriedAtCentre = YES;
