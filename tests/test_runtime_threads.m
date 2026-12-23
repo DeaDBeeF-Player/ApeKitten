@@ -654,6 +654,62 @@ static void test_notifications_changed_during_a_post(void) {
     a->_action = nil;
 }
 
+/* As on macOS (probed): the post which runs does not call it any more, nor when it is added again */
+static void test_notifications_removed_during_a_post(void) {
+    NSNotificationCenter *center = [[NSNotificationCenter alloc] init];
+    NSMutableString *log = [NSMutableString string];
+    NSMutableArray<TestNoteNesting *> *observers = [NSMutableArray array];
+    for (NSString *name in @[ @"a", @"b", @"c", @"d" ]) {
+        TestNoteNesting *observer = [[TestNoteNesting alloc] init];
+        observer->_log = log;
+        observer->_name = name;
+        [observers addObject:observer];
+        [center addObserver:observer selector:@selector(noted:) name:@"N" object:nil];
+    }
+    TestNoteNesting *a = observers[0], *b = observers[1], *c = observers[2];
+    __block int once = 0;
+    a->_action = ^{
+        if (once++) return;
+        [center removeObserver:b];
+        [center removeObserver:c name:@"N" object:nil];
+        [center addObserver:c selector:@selector(noted:) name:@"N" object:nil];
+    };
+    [center postNotificationName:@"N" object:nil];
+    ASSERT_STR_EQ(log.UTF8String, "ad");
+    [log setString:@""];
+    [center postNotificationName:@"N" object:nil];
+    ASSERT_STR_EQ(log.UTF8String, "adc");
+    a->_action = nil;
+}
+
+/* As on macOS (probed): the posts of others, or of nobody, are not those of the object which is gone */
+static void test_notifications_of_an_object_which_is_gone(void) {
+    NSNotificationCenter *center = [[NSNotificationCenter alloc] init];
+    TestNoteNesting *observer = [[TestNoteNesting alloc] init];
+    NSMutableString *log = [NSMutableString string];
+    observer->_log = log;
+    observer->_name = @"o";
+    @autoreleasepool {
+        NSObject *object = [[NSObject alloc] init];
+        [center addObserver:observer selector:@selector(noted:) name:@"N" object:object];
+        [center postNotificationName:@"N" object:nil];
+        [center postNotificationName:@"N" object:center];
+        ASSERT_STR_EQ(log.UTF8String, "");
+        [center postNotificationName:@"N" object:object];
+        ASSERT_STR_EQ(log.UTF8String, "o");
+    }
+    [center postNotificationName:@"N" object:nil];
+    [center postNotificationName:@"N" object:center];
+    ASSERT_STR_EQ(log.UTF8String, "o");
+    /* one for every object still gets them */
+    [center addObserver:observer selector:@selector(noted:) name:@"N" object:nil];
+    [center postNotificationName:@"N" object:center];
+    ASSERT_STR_EQ(log.UTF8String, "oo");
+    [center removeObserver:observer];
+    [center postNotificationName:@"N" object:nil];
+    ASSERT_STR_EQ(log.UTF8String, "oo");
+}
+
 #define DEFAULTS_CHANGES 300
 static NSUserDefaults *g_shared_defaults;
 
@@ -794,6 +850,8 @@ void run_runtime_thread_tests(void) {
     RUN_TEST(test_runtime_threads_resource_directories);
     RUN_TEST(test_runtime_threads_notifications);
     RUN_TEST(test_notifications_changed_during_a_post);
+    RUN_TEST(test_notifications_removed_during_a_post);
+    RUN_TEST(test_notifications_of_an_object_which_is_gone);
     RUN_TEST(test_runtime_threads_user_defaults);
     RUN_TEST(test_runtime_threads_atomic_property);
     RUN_TEST(test_runtime_threads_synchronized);

@@ -50,7 +50,8 @@
     SEL _selector;
     NSString *_name;
     __weak id _object;
-    BOOL _leaves; /* to be taken out of the list (the lock of the centre is held) */
+    BOOL _ofObject; /* for the posts of one object: of none, once that is gone */
+    BOOL _leaves;   /* it was removed, also for the posts which run (atomic: they read it without the lock) */
 }
 @end
 
@@ -60,7 +61,8 @@
 /* Any thread may add and remove observers and post. The lock is held only while the list itself is read or changed: the
    observers are called, and the weak references looked at (which may turn out to be the last to keep an object, whose
    -dealloc removes it from here), without it, on a copy of the list. What a post reads of an entry does not change once
-   it is in the list. */
+   it is in the list, but for _leaves. As on macOS (probed) an observer which is removed during a post is not called by it any
+   more, and one which is added is not called yet, also when it was removed and is added again. */
 @implementation NSNotificationCenter {
     NSMutableArray<_CRObserverEntry *> *_entries;
     NSArray<_CRObserverEntry *> *_snapshot; /* the copy, kept until the list changes: most posts follow another one */
@@ -104,6 +106,7 @@
     e->_selector = aSelector;
     e->_name = [aName copy];
     e->_object = anObject;
+    e->_ofObject = anObject != nil;
     pthread_mutex_lock(&_lock);
     [_entries addObject:e];
     _snapshot = nil;
@@ -129,7 +132,7 @@
     }
     if (!leaving) return;
     pthread_mutex_lock(&_lock);
-    for (_CRObserverEntry *e in leaving) e->_leaves = YES;
+    for (_CRObserverEntry *e in leaving) __atomic_store_n(&e->_leaves, YES, __ATOMIC_RELEASE);
     NSMutableArray<_CRObserverEntry *> *staying = [NSMutableArray arrayWithCapacity:_entries.count];
     for (_CRObserverEntry *e in _entries) {
         if (!e->_leaves) [staying addObject:e];
@@ -149,13 +152,14 @@
     NSMutableArray<_CRObserverEntry *> *matching = nil;
     for (_CRObserverEntry *e in [self _crSnapshot]) {
         if (e->_name && e->_name != aName && ![e->_name isEqualToString:aName]) continue;
-        if (e->_object && e->_object != anObject) continue;
+        if (e->_ofObject && (!anObject || e->_object != anObject)) continue;
         if (!matching) matching = [NSMutableArray array];
         [matching addObject:e];
     }
     if (!matching) return;
     NSNotification *notif = [NSNotification notificationWithName:aName object:anObject userInfo:aUserInfo];
     for (_CRObserverEntry *e in matching) {
+        if (__atomic_load_n(&e->_leaves, __ATOMIC_ACQUIRE)) continue;
         id obs = e->_observer;
         if (!obs) continue;
         IMP imp = class_getMethodImplementation(object_getClass(obs), e->_selector);
