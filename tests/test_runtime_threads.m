@@ -541,6 +541,119 @@ static void test_runtime_threads_kvo_old_values(void) {
     ASSERT_EQ(observer->_bad, 0);
 }
 
+/* --- The notification centre and the user defaults, used by several threads --- */
+
+#define NOTE_POSTS 2000
+static NSNotificationCenter *g_note_center;
+static int g_note_count;       /* what the observer which stays was told */
+static int g_note_guest_count; /* and those which come and go */
+static int g_wrong;            /* what the threads found wrong */
+
+@interface TestNoteObserver : NSObject {
+@public
+    BOOL _guest;
+    int _own;
+}
+@end
+
+@implementation TestNoteObserver
+- (void)noted:(NSNotification *)notification {
+    (void)notification;
+    __atomic_add_fetch(_guest ? &g_note_guest_count : &g_note_count, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&_own, 1, __ATOMIC_RELAXED);
+}
+- (void)dealloc {
+    if (_guest) [g_note_center removeObserver:self];
+}
+@end
+
+/* The even threads post; the odd ones add an observer, post to it, and remove it or let it go */
+static void *note_body(void *arg) {
+    intptr_t index = (intptr_t)arg;
+    wait_for_go();
+    for (int i = 0; i < NOTE_POSTS; i++) {
+        @autoreleasepool {
+            if (index % 2 == 0) {
+                [g_note_center postNotificationName:@"Shared" object:nil];
+                continue;
+            }
+            TestNoteObserver *guest = [[TestNoteObserver alloc] init];
+            guest->_guest = YES;
+            [g_note_center addObserver:guest selector:@selector(noted:) name:@"Shared" object:nil];
+            [g_note_center addObserver:guest selector:@selector(noted:) name:@"Own" object:guest];
+            [g_note_center postNotificationName:@"Own" object:guest];
+            if (__atomic_load_n(&guest->_own, __ATOMIC_RELAXED) == 0) __atomic_add_fetch(&g_wrong, 1, __ATOMIC_RELAXED);
+            if (i % 2) [g_note_center removeObserver:guest];
+        }
+    }
+    return NULL;
+}
+
+static void test_runtime_threads_notifications(void) {
+    g_note_center = [[NSNotificationCenter alloc] init];
+    TestNoteObserver *stays = [[TestNoteObserver alloc] init];
+    [g_note_center addObserver:stays selector:@selector(noted:) name:@"Shared" object:nil];
+    g_note_count = g_note_guest_count = g_wrong = 0;
+    run_threads(note_body, NULL);
+    ASSERT_EQ(g_wrong, 0); /* an observer was not told of the post which followed its addition */
+    ASSERT_EQ(g_note_count, THREADS / 2 * NOTE_POSTS); /* none is lost, none comes twice */
+    ASSERT_TRUE(g_note_guest_count >= THREADS / 2 * NOTE_POSTS);
+    /* nobody is left but the one which stays */
+    g_note_guest_count = 0;
+    [g_note_center postNotificationName:@"Shared" object:nil];
+    ASSERT_EQ(g_note_count, THREADS / 2 * NOTE_POSTS + 1);
+    ASSERT_EQ(g_note_guest_count, 0);
+    [g_note_center removeObserver:stays];
+}
+
+/* An observer may add, remove and post from inside of a post. The order is that of the additions; one added meanwhile
+   waits for the next post. */
+@interface TestNoteNesting : NSObject {
+@public
+    NSMutableString *_log;
+    NSString *_name;
+    void (^_action)(void);
+}
+@end
+
+@implementation TestNoteNesting
+- (void)noted:(NSNotification *)notification {
+    (void)notification;
+    [_log appendString:_name];
+    if (_action) _action();
+}
+@end
+
+static void test_notifications_changed_during_a_post(void) {
+    NSNotificationCenter *center = [[NSNotificationCenter alloc] init];
+    NSMutableString *log = [NSMutableString string];
+    NSMutableArray<TestNoteNesting *> *observers = [NSMutableArray array];
+    for (NSString *name in @[ @"a", @"b", @"c", @"x" ]) {
+        TestNoteNesting *observer = [[TestNoteNesting alloc] init];
+        observer->_log = log;
+        observer->_name = name;
+        [observers addObject:observer];
+        if (observers.count < 4) [center addObserver:observer selector:@selector(noted:) name:@"N" object:nil];
+    }
+    TestNoteNesting *a = observers[0], *c = observers[2], *x = observers[3];
+    [center addObserver:x selector:@selector(noted:) name:@"Inner" object:nil];
+    __block int once = 0;
+    __unsafe_unretained TestNoteNesting *weakA = a;
+    a->_action = ^{
+        if (once++) return;
+        [center addObserver:x selector:@selector(noted:) name:@"N" object:nil];
+        [center postNotificationName:@"Inner" object:nil];
+        [center removeObserver:weakA];
+    };
+    [center postNotificationName:@"N" object:nil];
+    ASSERT_STR_EQ(log.UTF8String, "axbc");
+    [log setString:@""];
+    [center removeObserver:c];
+    [center postNotificationName:@"N" object:nil];
+    ASSERT_STR_EQ(log.UTF8String, "bx");
+    a->_action = nil;
+}
+
 #define SHARED_KINDS 11
 #define DIRECTORIES_PER_THREAD 4
 static void *g_first_used[THREADS][SHARED_KINDS];
@@ -635,6 +748,8 @@ static void test_runtime_threads_resource_directories(void) {
 void run_runtime_thread_tests(void) {
     RUN_TEST(test_runtime_threads_first_use_of_shared_objects);
     RUN_TEST(test_runtime_threads_resource_directories);
+    RUN_TEST(test_runtime_threads_notifications);
+    RUN_TEST(test_notifications_changed_during_a_post);
     RUN_TEST(test_runtime_threads_atomic_property);
     RUN_TEST(test_runtime_threads_synchronized);
     RUN_TEST(test_runtime_threads_sel_register);

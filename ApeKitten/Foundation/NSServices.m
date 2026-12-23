@@ -49,14 +49,21 @@
     SEL _selector;
     NSString *_name;
     __weak id _object;
+    BOOL _leaves; /* to be taken out of the list (the lock of the centre is held) */
 }
 @end
 
 @implementation _CRObserverEntry
 @end
 
+/* Any thread may add and remove observers and post. The lock is held only while the list itself is read or changed: the
+   observers are called, and the weak references looked at (which may turn out to be the last to keep an object, whose
+   -dealloc removes it from here), without it, on a copy of the list. What a post reads of an entry does not change once
+   it is in the list. */
 @implementation NSNotificationCenter {
     NSMutableArray<_CRObserverEntry *> *_entries;
+    NSArray<_CRObserverEntry *> *_snapshot; /* the copy, kept until the list changes: most posts follow another one */
+    pthread_mutex_t _lock;
 }
 
 + (NSNotificationCenter *)defaultCenter {
@@ -72,8 +79,21 @@
     self = [super init];
     if (self) {
         _entries = [NSMutableArray array];
+        pthread_mutex_init(&_lock, NULL);
     }
     return self;
+}
+
+- (void)dealloc {
+    pthread_mutex_destroy(&_lock);
+}
+
+- (NSArray<_CRObserverEntry *> *)_crSnapshot {
+    pthread_mutex_lock(&_lock);
+    if (!_snapshot) _snapshot = [_entries copy];
+    NSArray<_CRObserverEntry *> *snapshot = _snapshot;
+    pthread_mutex_unlock(&_lock);
+    return snapshot;
 }
 
 - (void)addObserver:(id)observer selector:(SEL)aSelector name:(NSString *)aName object:(id)anObject {
@@ -83,7 +103,10 @@
     e->_selector = aSelector;
     e->_name = [aName copy];
     e->_object = anObject;
+    pthread_mutex_lock(&_lock);
     [_entries addObject:e];
+    _snapshot = nil;
+    pthread_mutex_unlock(&_lock);
 }
 
 - (void)removeObserver:(id)observer {
@@ -92,15 +115,27 @@
 
 - (void)removeObserver:(id)observer name:(NSString *)aName object:(id)anObject {
     if (!observer) return;
-    for (NSInteger i = (NSInteger)_entries.count - 1; i >= 0; i--) {
-        _CRObserverEntry *e = _entries[(NSUInteger)i];
+    /* those of the observer, and of observers which are gone */
+    NSMutableArray<_CRObserverEntry *> *leaving = nil;
+    for (_CRObserverEntry *e in [self _crSnapshot]) {
         id obs = e->_observer;
         if (obs == nil || (obs == observer &&
             (!aName || [aName isEqualToString:e->_name]) &&
             (!anObject || anObject == e->_object))) {
-            [_entries removeObjectAtIndex:(NSUInteger)i];
+            if (!leaving) leaving = [NSMutableArray array];
+            [leaving addObject:e];
         }
     }
+    if (!leaving) return;
+    pthread_mutex_lock(&_lock);
+    for (_CRObserverEntry *e in leaving) e->_leaves = YES;
+    NSMutableArray<_CRObserverEntry *> *staying = [NSMutableArray arrayWithCapacity:_entries.count];
+    for (_CRObserverEntry *e in _entries) {
+        if (!e->_leaves) [staying addObject:e];
+    }
+    _entries = staying;
+    _snapshot = nil;
+    pthread_mutex_unlock(&_lock);
 }
 
 - (void)postNotificationName:(NSString *)aName object:(id)anObject {
@@ -111,7 +146,7 @@
     /* Most notifications (the expansion of every item of an outline, for one) have no observer: find those which have
        before anything is made for them. The observers are called from a snapshot: they may add and remove observers. */
     NSMutableArray<_CRObserverEntry *> *matching = nil;
-    for (_CRObserverEntry *e in _entries) {
+    for (_CRObserverEntry *e in [self _crSnapshot]) {
         if (e->_name && e->_name != aName && ![e->_name isEqualToString:aName]) continue;
         if (e->_object && e->_object != anObject) continue;
         if (!matching) matching = [NSMutableArray array];
