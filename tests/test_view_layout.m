@@ -886,6 +886,54 @@ static void test_grid_gives_the_slider_row_the_room(void) {
     [window close];
 }
 
+/* A view which constraints give a size */
+static NSView *sized(CGFloat w, CGFloat h) {
+    NSView *view = plain(0, 0);
+    view.translatesAutoresizingMaskIntoConstraints = NO;
+    if (w > 0) [view.widthAnchor constraintEqualToConstant:w].active = YES;
+    [view.heightAnchor constraintEqualToConstant:h].active = YES;
+    return view;
+}
+
+/* The grid in a window, from the top left of it; `w` and `h`: as large as the window's content, or its own size (0) */
+static NSWindow *show_grid(NSGridView *grid, CGFloat w, CGFloat h) {
+    NSView *root = plain(0, 0);
+    grid.translatesAutoresizingMaskIntoConstraints = NO;
+    [root addSubview:grid];
+    [grid.leadingAnchor constraintEqualToAnchor:root.leadingAnchor].active = YES;
+    [grid.topAnchor constraintEqualToAnchor:root.topAnchor].active = YES;
+    if (w > 0) [grid.trailingAnchor constraintEqualToAnchor:root.trailingAnchor].active = YES;
+    if (h > 0) [grid.bottomAnchor constraintEqualToAnchor:root.bottomAnchor].active = YES;
+    return show(root, w > 0 ? w : 400, h > 0 ? h : 300);
+}
+
+/* Where a view of a grid is, from the grid's top left */
+#define ASSERT_IN_GRID(grid, view, fx, ftop, fw, fh)                                                               \
+    do {                                                                                                           \
+        NSRect got = [(view) convertRect:(view).bounds toView:nil];                                                \
+        NSRect all = [(grid) convertRect:(grid).bounds toView:nil];                                                \
+        ASSERT_DOUBLE_EQ(got.origin.x - all.origin.x, fx, 1.0);                                                    \
+        ASSERT_DOUBLE_EQ(NSMaxY(all) - NSMaxY(got), ftop, 1.0);                                                    \
+        ASSERT_DOUBLE_EQ(got.size.width, fw, 1.0);                                                                 \
+        ASSERT_DOUBLE_EQ(got.size.height, fh, 1.0);                                                                \
+    } while (0)
+
+/* A grid which the program tells nothing puts 6 points between its columns and between its rows */
+static void test_grid_default_spacing(void) {
+    ASSERT_DOUBLE_EQ([[NSGridView alloc] initWithFrame:NSZeroRect].rowSpacing, 6, 0.01);
+    ASSERT_DOUBLE_EQ([NSGridView gridViewWithNumberOfColumns:2 rows:2].columnSpacing, 6, 0.01);
+    NSView *a = sized(40, 20), *b = sized(60, 20), *c = sized(80, 40), *d = sized(50, 40);
+    NSGridView *grid = [NSGridView gridViewWithViews:@[ @[ a, b ], @[ c, d ] ]];
+    NSWindow *window = show_grid(grid, 0, 0);
+    ASSERT_DOUBLE_EQ(grid.frame.size.width, 146, 1.0);
+    ASSERT_DOUBLE_EQ(grid.frame.size.height, 66, 1.0);
+    ASSERT_IN_GRID(grid, a, 0, 0, 40, 20);
+    ASSERT_IN_GRID(grid, b, 86, 0, 60, 20);
+    ASSERT_IN_GRID(grid, c, 0, 26, 80, 40);
+    ASSERT_IN_GRID(grid, d, 86, 26, 50, 40);
+    [window close];
+}
+
 void run_view_layout_tests(void) {
     [NSApplication sharedApplication];
     RUN_TEST(test_frames_are_in_the_superviews_coordinates);
@@ -913,4 +961,5 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_subclass_intrinsic_size_places_the_view);
     RUN_TEST(test_fitting_size_of_nested_containers);
     RUN_TEST(test_grid_gives_the_slider_row_the_room);
+    RUN_TEST(test_grid_default_spacing);
 }

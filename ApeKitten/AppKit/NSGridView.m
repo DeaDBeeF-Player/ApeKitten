@@ -164,6 +164,9 @@
     if (self) {
         _rows = [NSMutableArray array];
         _cols = [NSMutableArray array];
+        /* AppKit's defaults */
+        _rowSpacing = 6;
+        _columnSpacing = 6;
         _xPlacement = NSGridCellPlacementLeading;
         _yPlacement = NSGridCellPlacementCenter;
     }
