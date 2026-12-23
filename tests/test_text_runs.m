@@ -9,7 +9,7 @@
  * layout of attributed strings uses. The relations are asserted, not the metrics of one font: the fonts differ between
  * the backends. The drawing is checked on the pixels of a bitmap context (y axis down, as the contract of the
  * backend says): the glyphs of a letter without a descender end exactly at the baseline.
- * CR_TEST_SHOTS (a folder): text-runs-on-one-baseline-<backend>.png, runs of two sizes, a colour and a bold one on one baseline,
+ * CR_TEST_SHOTS (a folder): text-runs-on-one-baseline-<backend>.png, runs of two sizes, a colour and a bold one,
  * enlarged, is written there.
  */
 #import <Cocoa/Cocoa.h>

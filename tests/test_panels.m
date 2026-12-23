@@ -33,7 +33,7 @@ static void pump(int iterations) {
 /* a view which counts the keys it gets */
 @interface PNKeyView : NSView
 @property (nonatomic) int keys, escapes;
-@property (nonatomic, weak) NSWindow *closesOnEscape; /* a playlist like view which hides the panel on Escape */
+@property (nonatomic, weak) NSWindow *closesOnEscape; /* a list like view which hides the panel on Escape */
 @end
 @implementation PNKeyView
 - (BOOL)acceptsFirstResponder { return YES; }
@@ -332,7 +332,7 @@ static void test_escape_with_no_view_using_it_goes_to_the_controller_of_the_pane
     done(f);
 }
 
-/* the playlist like view of the main window closes the panel (which is not the key one) on Escape */
+/* the list like view of the main window closes the panel (which is not the key one) on Escape */
 static void test_escape_in_the_main_window_closes_a_panel_which_is_not_key(void) {
     PNFixture f = fixture();
     f.mainView.closesOnEscape = f.panel;
@@ -369,7 +369,7 @@ static void test_with_a_window_manager_the_panel_does_not_take_the_focus(void) {
     press(f.main, GDK_KEY_space, 65);
     ASSERT_EQ(f.mainView.keys, 1);
     ASSERT_EQ(f.panelView.keys, 0);
-    /* a click on the main window (the playlist) and Escape and Space still act in the main window */
+    /* a click on the main window (the list) and Escape and Space still act in the main window */
     [f.panel orderOut:nil];
     for (int i = 0; i < 20; i++) pump(20);
     ASSERT_TRUE(f.main.isKeyWindow);
@@ -492,18 +492,18 @@ static void test_a_save_panel_gives_its_name_and_title_to_the_dialog(void) {
     NSDictionary *d = _cr_file_dialog_describe(panel);
     ASSERT_STR_EQ(str(d, @"title").UTF8String, "Save");
     ASSERT_STR_EQ(str(d, @"accept").UTF8String, "_Save");
-    panel.title = @"Export Playlist";
+    panel.title = @"Export List";
     panel.prompt = @"Export";
     panel.nameFieldStringValue = @"list.m3u";
     panel.directoryURL = [NSURL fileURLWithPath:@(g_get_tmp_dir())];
     d = _cr_file_dialog_describe(panel);
-    ASSERT_STR_EQ(str(d, @"title").UTF8String, "Export Playlist");
+    ASSERT_STR_EQ(str(d, @"title").UTF8String, "Export List");
     ASSERT_STR_EQ(str(d, @"accept").UTF8String, "Export");
     ASSERT_STR_EQ(str(d, @"name").UTF8String, "list.m3u");
     ASSERT_STR_EQ(str(d, @"folder").UTF8String, g_get_tmp_dir());
 }
 
-/* Several folders in one go (the media library settings of a player): the request says so for the dialog, and the
+/* Several folders in one go (the folders which a program watches, say): the request says so for the dialog, and the
    panel keeps all of them in -URLs, the first one in -URL */
 static void test_a_folder_panel_which_allows_several_asks_for_several_folders(void) {
     [NSApplication sharedApplication];

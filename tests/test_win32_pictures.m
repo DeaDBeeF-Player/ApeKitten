@@ -5,7 +5,7 @@
 
 /*
  * Pictures of the tables and the outline of the Win32 backend, for looking at (they check nothing): a source list in the
- * style of a library tree (the section, the folders, the tracks with a picture, expanded by an Option-click on the
+ * style of a sidebar with music (the section, the folders, the tracks with a picture, expanded by an Option-click on the
  * section, a selected row, text which is cut with an ellipsis), a table with a header, and a table with a cell which
  * is being edited. Without CR_TEST_SHOTS (a folder) the tests are skipped. Suite "win32_pictures".
  */
@@ -56,7 +56,7 @@ static void write_picture(NSWindow *window, const char *path) {
     CGContextRelease(shot);
 }
 
-/* --- A library tree --- */
+/* --- A source list with a tree --- */
 
 @interface PicNode : NSObject {
 @public
@@ -115,7 +115,7 @@ static PicNode *node(NSString *title, NSArray *children) {
 }
 @end
 
-static void test_picture_of_a_library_tree(void) {
+static void test_picture_of_a_source_list_tree(void) {
     const char *folder = getenv("CR_TEST_SHOTS");
     if (!folder) SKIP_TEST("CR_TEST_SHOTS is not set");
     [NSApplication sharedApplication];
@@ -221,7 +221,7 @@ static void test_picture_of_a_table_with_a_cell_being_edited(void) {
 }
 
 void run_win32_pictures_tests(void) {
-    RUN_TEST(test_picture_of_a_library_tree);
+    RUN_TEST(test_picture_of_a_source_list_tree);
     RUN_TEST(test_picture_of_a_table_with_a_cell_being_edited);
 }
 #endif

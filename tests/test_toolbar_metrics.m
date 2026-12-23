@@ -7,7 +7,7 @@
  * The proportions of the items of a preferences toolbar (items with a picture above a label, as a program's
  * Preferences window has them), equal to what AppKit gives at every scale. Measured on macOS with NSToolbar,
  * NSWindowToolbarStylePreference, display mode icon and label, regular size, items whose image is a 32 x 32 pt
- * canvas with a 22 pt glyph in the middle (DeaDBeeF's Preferences):
+ * canvas with a 22 pt glyph in the middle:
  *
  *   item (NSToolbarPlatterView):   48 pt high; 55 pt wide at least, else its label's width + 12
  *   items:                         1 pt apart
@@ -51,7 +51,7 @@ static void pump(void) {
 @end
 
 static NSArray<NSString *> *labels(void) {
-    return @[ @"Sound", @"Playback", @"DSP", @"GUI/Misc", @"Media Library", @"Network", @"Hotkeys", @"Plugins" ];
+    return @[ @"Sound", @"Playback", @"View", @"General", @"Image Library", @"Network", @"Shortcuts", @"Plugins" ];
 }
 
 @implementation TMDelegate
@@ -105,8 +105,8 @@ static NSWindow *open_window(void) {
     return window;
 }
 
-/* The toolbar's buttons and the other segmented controls, the search field and the pop-up button of the
-   media library's sidebar (21 pt in a 20 pt container), in one window; the picture test of both backends shows it */
+/* The toolbar's buttons and the other segmented controls, the search field and the pop-up button of a
+   sidebar (21 pt in a 20 pt container), in one window; the picture test of both backends shows it */
 static NSImage *glyph_image(int kind) {
     NSImage *image = [NSImage imageWithSize:NSMakeSize(16, 16) flipped:NO drawingHandler:^BOOL(NSRect rect) {
         (void)rect;
@@ -175,40 +175,40 @@ static NSWindow *open_rounded_window(void) {
     return window;
 }
 
-/* A custom view in a toolbar item (DeaDBeeF's seekbar: a control made 163 x 26 with no intrinsic size, holding
-   a 120 x 26 overlay centred by constraints). AppKit makes the item as high as the view; the toolbar used the toolkit's
+/* A custom view in a toolbar item (a slider of the program's own: a control made 163 x 26 with no intrinsic size,
+   holding a 120 x 26 overlay centred by constraints). AppKit makes the item as high as the view; the toolbar used the toolkit's
    preferred height of the view (13 pt) and cut the overlay off at the top and bottom, on Windows and Linux. */
-@interface SeekLikeOverlay : NSView
+@interface SliderLikeOverlay : NSView
 @end
-@implementation SeekLikeOverlay
+@implementation SliderLikeOverlay
 - (NSSize)intrinsicContentSize {
     return NSMakeSize(120, 26);
 }
 @end
 
-@interface SeekLikeBar : NSControl
-@property(nonatomic) SeekLikeOverlay *overlay;
+@interface SliderLikeBar : NSControl
+@property(nonatomic) SliderLikeOverlay *overlay;
 @end
-@implementation SeekLikeBar
+@implementation SliderLikeBar
 @end
 
-@interface SeekLikeDelegate : NSObject <NSToolbarDelegate>
-@property(nonatomic) SeekLikeBar *bar;
+@interface SliderLikeDelegate : NSObject <NSToolbarDelegate>
+@property(nonatomic) SliderLikeBar *bar;
 @end
-@implementation SeekLikeDelegate
+@implementation SliderLikeDelegate
 - (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
-    return @[ @"seek" ];
+    return @[ @"slider" ];
 }
 - (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar {
-    return @[ @"seek" ];
+    return @[ @"slider" ];
 }
 - (NSToolbarItem *)toolbar:(NSToolbar *)toolbar itemForItemIdentifier:(NSToolbarItemIdentifier)identifier
  willBeInsertedIntoToolbar:(BOOL)flag {
     NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:identifier];
-    _bar = [[SeekLikeBar alloc] initWithFrame:NSMakeRect(0, 0, 163, 26)];
+    _bar = [[SliderLikeBar alloc] initWithFrame:NSMakeRect(0, 0, 163, 26)];
     _bar.translatesAutoresizingMaskIntoConstraints = NO;
     _bar.wantsLayer = YES;
-    _bar.overlay = [[SeekLikeOverlay alloc] initWithFrame:NSZeroRect];
+    _bar.overlay = [[SliderLikeOverlay alloc] initWithFrame:NSZeroRect];
     [_bar addSubview:_bar.overlay];
     _bar.overlay.translatesAutoresizingMaskIntoConstraints = NO;
     [_bar.overlay.centerXAnchor constraintEqualToAnchor:_bar.centerXAnchor].active = YES;
@@ -218,13 +218,13 @@ static NSWindow *open_rounded_window(void) {
 }
 @end
 
-static SeekLikeDelegate *g_seek_delegate;
+static SliderLikeDelegate *g_slider_delegate;
 
 static void test_a_toolbar_item_view_keeps_the_height_of_its_frame(void) {
     [NSApplication sharedApplication];
-    g_seek_delegate = [[SeekLikeDelegate alloc] init];
-    NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"SeekLikeToolbar"];
-    toolbar.delegate = g_seek_delegate;
+    g_slider_delegate = [[SliderLikeDelegate alloc] init];
+    NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"SliderLikeToolbar"];
+    toolbar.delegate = g_slider_delegate;
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 600, 120)
                                                    styleMask:NSWindowStyleMaskTitled
                                                      backing:NSBackingStoreBuffered
@@ -233,11 +233,11 @@ static void test_a_toolbar_item_view_keeps_the_height_of_its_frame(void) {
     window.toolbar = toolbar;
     [window makeKeyAndOrderFront:nil];
     pump();
-    SeekLikeBar *bar = g_seek_delegate.bar;
+    SliderLikeBar *bar = g_slider_delegate.bar;
     ASSERT_TRUE(bar != nil);
     ASSERT_TRUE(bar.frame.size.height >= 26 - 0.5);
     /* the overlay is inside the bar, whole */
-    NSRect overlay = g_seek_delegate.bar.overlay.frame;
+    NSRect overlay = g_slider_delegate.bar.overlay.frame;
     ASSERT_DOUBLE_EQ(overlay.size.height, 26, 0.5);
     ASSERT_DOUBLE_EQ(overlay.size.width, 120, 0.5);
     ASSERT_TRUE(overlay.origin.y >= -0.5);
@@ -298,7 +298,7 @@ static void test_items_are_48_high_and_55_wide_at_least_with_the_label_in_11_poi
     /* the short labels take the minimum, a long one its label's width + 12 */
     ASSERT_EQ(item_at(window, 0)->width, 55);
     ASSERT_EQ(item_at(window, 2)->width, 55);
-    ASSERT_TRUE(item_at(window, 4)->width > 75); /* "Media Library" (about 72 pt at 11 pt, + 12) */
+    ASSERT_TRUE(item_at(window, 4)->width > 75); /* "Image Library" (about 72 pt at 11 pt, + 12) */
     ASSERT_TRUE(item_at(window, 4)->width < 100);
     [window close];
 }
@@ -483,7 +483,7 @@ static void test_items_are_48_high_and_55_wide_at_least(void) {
     }
     ASSERT_EQ(pitch(window, items, 0) - 1, 55);
     ASSERT_EQ(pitch(window, items, 2) - 1, 55);
-    ASSERT_TRUE(pitch(window, items, 4) - 1 > 60); /* "Media Library": its label's width + 12 */
+    ASSERT_TRUE(pitch(window, items, 4) - 1 > 60); /* "Image Library": its label's width + 12 */
     [window close];
 }
 

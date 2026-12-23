@@ -299,8 +299,8 @@ static void test_notifications_json_and_undo(void) {
 }
 
 static void test_keyed_archiver_roundtrip(void) {
-    /* 1. Dictionary roundtrip (like WidgetMenuBuilder) */
-    NSDictionary *widgetDict = @{ @"type": @"splitter", @"ratio": @0.35, @"children": @[ @"playlist", @"scope" ] };
+    /* 1. Dictionary roundtrip (like the description of a window's layout) */
+    NSDictionary *widgetDict = @{ @"type": @"splitter", @"ratio": @0.35, @"children": @[ @"list", @"picture" ] };
     NSData *dictData = [NSKeyedArchiver archivedDataWithRootObject:widgetDict];
     ASSERT_TRUE(dictData != nil && dictData.length > 0);
     NSDictionary *restoredDict = [NSKeyedUnarchiver unarchiveObjectWithData:dictData];

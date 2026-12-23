@@ -712,7 +712,7 @@ static NSString *const kBlobType = @"test.blob";
 }
 @end
 
-/* A view which takes the blobs as the playlist of a player does: the whole view is the destination */
+/* A view which takes the blobs as a program's own list view does: the whole view is the destination */
 @interface CRBlobView : NSView {
 @public
     NSMutableArray<NSString *> *log, *received;

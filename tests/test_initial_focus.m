@@ -128,7 +128,7 @@ static void test_make_first_responder_before_show_takes_typed_text(void) {
     [f.panel orderOut:nil];
 }
 
-/* a popover with a text field (rename a playlist): the field takes the typed text when the popover is shown. With
+/* a popover with a text field (to rename an item): the field takes the typed text when the popover is shown. With
    `menuClosing` the window's focus goes back to the list right after the popover is shown, as it does when the popover
    is shown by the action of a menu which then closes and gives the focus back to what had it. */
 static void popover_field_takes_typed_text(BOOL menuClosing) {
@@ -247,7 +247,7 @@ typedef struct {
     __unsafe_unretained IFTarget *target;
 } IFPopover;
 
-/* The Rename Playlist popover: a field, an OK button with Return as its key equivalent, a Cancel button with Escape;
+/* A rename popover: a field, an OK button with Return as its key equivalent, a Cancel button with Escape;
    `fieldAction`: the field has an action of its own too */
 static IFPopover rename_popover(IFFixture f, BOOL fieldAction) {
     NSViewController *controller = [[NSViewController alloc] init];

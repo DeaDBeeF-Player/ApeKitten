@@ -494,7 +494,7 @@ static void test_labelruns_clicks_fall_through_like_a_label_does(void) {
 
 /* --- Quick Look --- */
 
-/* The rows of the panel: "Artist: " regular, the value in bold (or regular), as QuickLookViewController builds them */
+/* The rows of the panel: "Artist: " regular, the value in bold (or regular) */
 static NSAttributedString *quick_look_line(NSString *label, NSString *value, BOOL boldValue) {
     NSFont *regular = [NSFont systemFontOfSize:14];
     NSFont *bold = [NSFont boldSystemFontOfSize:14];

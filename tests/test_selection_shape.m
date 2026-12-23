@@ -4,7 +4,7 @@
  */
 
 /*
- * The shape of the selection of a source list (the media library's outline): a single selected row is a rounded pill,
+ * The shape of the selection of a source list (the outline of a sidebar): a single selected row is a rounded pill,
  * a run of adjacent selected rows is ONE block with round outer corners only, square inner corners, and a thin line
  * between the rows; rows which are not selected break a run in two. As the selection of AppKit's sidebar tables.
  * Suite "selectionshape" (--suite=selectionshape), also part of the Windows test program.

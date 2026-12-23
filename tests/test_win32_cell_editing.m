@@ -394,7 +394,7 @@ static void test_cell_edit_escape_handled_by_the_delegate(void) {
         ASSERT_STR_EQ([field_at(f, 1, 1).stringValue UTF8String], "typed");
         [f.window close];
 
-        /* handled as the CocoaUI delegate does: the edit is given up, then the next Escape presses the button */
+        /* handled by the delegate: the edit is given up, then the next Escape presses the button */
         f = make_with_cancel_button(viewBased, @"cancelOperation:", YES);
         edit_key(f, VK_ESCAPE);
         ASSERT_LOG(f, "cmd cancelOperation:");

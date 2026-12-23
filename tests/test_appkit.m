@@ -1499,7 +1499,7 @@ static int text_width_in_widget(GtkWidget *w) {
 }
 
 /* A page change repaints the whole tab view: GTK repainted only part of the area of the page that went away, which
-   left pixels of a label of the old page between the controls of the new one (Preferences > GUI/Misc > Playlist).
+   left pixels of a label of the old page between the controls of the new one.
    The repaint is forced by a one percent opacity change that lasts two frames; it ends with full opacity, also
    when the page is changed again while it runs. The stale pixels themselves are not checked here. */
 static void test_tab_view_page_change_repaints_everything(void) {
@@ -2067,7 +2067,7 @@ static void test_nsalert_suppression_button(void) {
     find_and_click_button([parent.attachedSheet _gtkWindowWidget], (int)NSAlertFirstButtonReturn);
 
     NSAlert *alert = [[NSAlert alloc] init];
-    alert.messageText = @"Design Mode";
+    alert.messageText = @"Edit Mode";
     alert.showsSuppressionButton = YES;
     alert.suppressionButton.title = @"Do not show this message again";
     ASSERT_TRUE(alert.suppressionButton != plain.suppressionButton);
@@ -2148,7 +2148,7 @@ static void test_nsalert_suppression_button(void) {
 }
 @end
 
-/* Cells that are a table cell view with an editable text field, as in the DSP chain list of the app */
+/* Cells that are a table cell view with an editable text field, as in a list whose items can be renamed */
 @interface TestCellViewDelegate : NSObject <NSTableViewDelegate>
 @end
 
@@ -2489,7 +2489,7 @@ static void test_popup_button_baseline_and_width(void) {
                                                        defer:NO];
     NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 480, 140)];
     window.contentView = content;
-    NSTextField *label = [NSTextField labelWithString:@"Show album art in media library:"];
+    NSTextField *label = [NSTextField labelWithString:@"Show pictures in the sidebar for:"];
     label.translatesAutoresizingMaskIntoConstraints = NO;
     NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     popup.translatesAutoresizingMaskIntoConstraints = NO;
@@ -2957,7 +2957,7 @@ static void test_context_menu_state_validation_and_return_after_action(void) {
     [window orderOut:nil];
 }
 
-/* A view that takes the arrow keys and hands the others to super, as the playlist does */
+/* A view that takes the arrow keys and hands the others to super, as a list view does */
 @interface TestKeyView : NSView
 @property (nonatomic, assign) int keyDownCount;
 @property (nonatomic, assign) unsigned long lastLength;

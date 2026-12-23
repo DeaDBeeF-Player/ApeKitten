@@ -26,13 +26,13 @@ extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 }
 - (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
     (void)toolbar;
-    return @[ NSToolbarToggleSidebarItemIdentifier, @"seek" ];
+    return @[ NSToolbarToggleSidebarItemIdentifier, @"slider" ];
 }
 - (NSToolbarItem *)toolbar:(NSToolbar *)toolbar itemForItemIdentifier:(NSToolbarItemIdentifier)identifier
     willBeInsertedIntoToolbar:(BOOL)inserted {
     (void)toolbar;
     (void)inserted;
-    if (![identifier isEqualToString:@"seek"]) return nil;
+    if (![identifier isEqualToString:@"slider"]) return nil;
     NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:identifier];
     slider = [[NSSlider alloc] initWithFrame:NSMakeRect(0, 0, 100, 24)];
     item.view = slider;
@@ -55,7 +55,7 @@ extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
 }
 - (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
     (void)toolbar;
-    return @[ @"seek" ];
+    return @[ @"slider" ];
 }
 - (NSToolbarItem *)toolbar:(NSToolbar *)toolbar itemForItemIdentifier:(NSToolbarItemIdentifier)identifier
     willBeInsertedIntoToolbar:(BOOL)inserted {

@@ -75,7 +75,7 @@ static void pump(unsigned int milliseconds) {
 @end
 
 /* A scroll view (300 x 200, vertical scroller) with a flipped 280 x 2000 document, in a window; the header follows
-   the scroll as the playlist's does */
+   the scroll as the header of a list does */
 typedef struct {
     NSWindow *window;
     NSScrollView *scroll;
@@ -130,7 +130,7 @@ static void test_programmatic_scroll_posts_bounds_changes_only(void) {
     [f.window close];
 }
 
-/* Home and End as the playlist does them: the top, and the document's height less what shows */
+/* Home and End as a list view does them: the top, and the document's height less what shows */
 static void test_scroll_to_first_and_last_position(void) {
     CRScrollFixture f = make_fixture();
     CRNotifyCounter *c = [[CRNotifyCounter alloc] init];
@@ -276,7 +276,7 @@ static void test_frame_change_notifications(void) {
     child.frameSize = NSMakeSize(10, 10);
     ASSERT_EQ(c->frames, 2);
 
-    /* Auto Layout and the window: an image view like the Album Art widget's, filling the content view */
+    /* Auto Layout and the window: an image view filling the content view */
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200)
                                                    styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
                                                      backing:NSBackingStoreBuffered defer:NO];
@@ -303,7 +303,7 @@ static void test_frame_change_notifications(void) {
     [window close];
 }
 
-/* The scroll view itself, when its window gets another size (the playlist's header and its pinned title are placed by
+/* The scroll view itself, when its window gets another size (the header of a list and its pinned title are placed by
    what the scroll view's frame and the clip view's size say) */
 static void test_scroll_view_frame_follows_the_window(void) {
     CRScrollFixture f = make_fixture();
@@ -326,7 +326,7 @@ static void test_scroll_view_frame_follows_the_window(void) {
     [f.window close];
 }
 
-/* A list view built as CocoaUI's playlist is: the document is pinned to the clip view's leading and top edges, at least
+/* A list view of a program's own: the document is pinned to the clip view's leading and top edges, at least
    as wide and as high as the clip view and as high as its rows need, with a title which stays at the top while the
    rows scroll under it (placed at every scroll notification), under a header of its own. Home and End scroll to the
    first and last row. */

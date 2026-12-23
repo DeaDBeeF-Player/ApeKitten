@@ -172,8 +172,8 @@ static void test_selection_ends_with_the_focus(void) {
 - (void)_searchTextChanged;
 @end
 
-/* A search field is a text field too (the media library's, the playlist search): its selection ends with its focus
-   (a click in the playlist), and it ends editing then, after it began with the first change of its text */
+/* A search field is a text field too (a sidebar's, the search of a list): its selection ends with its focus
+   (a click in the list), and it ends editing then, after it began with the first change of its text */
 static void test_search_field_selection_ends_with_the_focus(void) {
     render_prepare_colours();
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 260, 100) styleMask:NSWindowStyleMaskTitled
@@ -449,8 +449,8 @@ static void test_view_editor_text_over_a_selected_row(void) {
     check_editor_over_selected_row(YES);
 }
 
-/* CR_TEST_SHOTS (a folder): fieldselection-cell-editor-<win|gtk3|gtk4>.png, the table with the edited cell over the selected row (the
-   selection in the editor collapsed), for looking at; on Windows a picture of the window, with the native EDIT in it */
+/* CR_TEST_SHOTS (a folder): fieldselection-cell-editor-<win|gtk3|gtk4>.png, the table with the edited cell over
+   the selected row (the selection in the editor collapsed), for looking at; on Windows a picture of the window, with the native EDIT in it */
 static void test_picture_of_the_editor(void) {
     const char *folder = getenv("CR_TEST_SHOTS");
     if (!folder) SKIP_TEST("CR_TEST_SHOTS is not set");

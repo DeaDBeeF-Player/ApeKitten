@@ -101,7 +101,7 @@ static void pump(void) {
 - (NSView *)outlineView:(NSOutlineView *)outlineView viewForTableColumn:(NSTableColumn *)column item:(CRTreeNode *)item {
     cellCalls++;
     if (tableCells) {
-        /* a cell as CocoaUI makes it: a cell view whose label is placed by constraints */
+        /* a cell as programs make it: a cell view whose label is placed by constraints */
         NSTableCellView *cell = [outlineView makeViewWithIdentifier:@"TextCell" owner:self];
         if (!cell) {
             cell = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, 262, 24)];
@@ -161,7 +161,7 @@ static NSOutlineView *make_outline(CRTree *tree, NSWindow *__strong *windowOut, 
     [outline addTableColumn:column];
     outline.outlineTableColumn = column;
     outline.allowsMultipleSelection = YES;
-    outline.headerView = nil; /* as the media library's outline */
+    outline.headerView = nil; /* as in a sidebar */
     outline.dataSource = tree;
     outline.delegate = tree;
     scroll.documentView = outline;
@@ -452,7 +452,7 @@ static void test_outline_group_rows(void) {
     ASSERT_EQ(outline.selectedRow, -1);
     [outline mouseDown:click_event(outline, row_point(outline, 2, 100), 0, 1)];
     ASSERT_EQ(outline.selectedRow, 2);
-    /* Select All skips the group row (the root of a library tree) */
+    /* Select All skips the group row (the root of the tree) */
     [outline selectAll:nil];
     ASSERT_EQ((NSInteger)outline.selectedRowIndexes.count, 4);
     ASSERT_TRUE(![outline isRowSelected:0]);
@@ -481,7 +481,7 @@ static void test_outline_reload_item_asks_again(void) {
     [window close];
 }
 
-/* --- Searching and clearing the search of a large tree: the media library reloads the tree for every key --- */
+/* --- Searching and clearing the search of a large tree: the program reloads the tree for every key --- */
 
 @interface CRCountingOutline : NSOutlineView {
 @public
@@ -495,7 +495,7 @@ static void test_outline_reload_item_asks_again(void) {
 }
 @end
 
-/* A reload with the few folders which match a search, everything below them open (as the library does for a
+/* A reload with the few folders which match a search, everything below them open (as a program does for a
    search), then the reload with all of them, and the stored state restored folder by folder between beginUpdates
    and endUpdates. What it costs must follow the number of items loaded and the rows which show, not the number of
    expansions times the number of rows. */
@@ -771,7 +771,7 @@ static void test_outline_group_rows_and_scrolled_rows_are_drawn(void) {
     [window close];
 }
 
-/* --- The media library's sidebar: a source list with a group row, a folder with an image and a track with one --- */
+/* --- A sidebar with music: a source list with a group row, a folder with an image and a track with one --- */
 
 @interface CRAlbumItem : NSObject
 @property (nonatomic) NSString *title;
@@ -781,7 +781,7 @@ static void test_outline_group_rows_and_scrolled_rows_are_drawn(void) {
 @implementation CRAlbumItem
 @end
 
-/* The outline view and the cell views of the media library (28 pt rows, 13 pt per level, 3 pt between the cells, the
+/* The outline view and the cell views of the sidebar (28 pt rows, 13 pt per level, 3 pt between the cells, the
    cell with its image and its label placed by constraints, the label 10 pt right of the image) */
 @interface CRAlbumTree : NSObject <NSOutlineViewDataSource, NSOutlineViewDelegate>
 @property (nonatomic) CRAlbumItem *root;
@@ -1061,7 +1061,7 @@ static void test_outline_source_list_is_drawn_as_on_macos(void) {
     [window close];
 }
 
-/* The media library's sidebar takes its cell views from the outline view's queue: after an item was expanded or
+/* The sidebar takes its cell views from the outline view's queue: after an item was expanded or
    collapsed, the reused cells show their text and image as before */
 static void test_outline_reused_cell_views_are_drawn_after_expanding(void) {
     CRAlbumTree *tree = [[CRAlbumTree alloc] init];
@@ -1106,9 +1106,9 @@ static void test_outline_reused_cell_views_are_drawn_after_expanding(void) {
     [window close];
 }
 
-/* The rows of the tracks of a library tree (the section title "All Music", albums with art, tracks without) are all
+/* The rows of the tracks of the tree (the section title "All Music", albums with art, tracks without) are all
    drawn in one font: the text cell which was the section title (small, bold, grey) and is reused for the first track
-   keeps no part of that style (the first track of the library was drawn smaller and grey) */
+   keeps no part of that style (the first track of the tree was drawn smaller and grey) */
 static int ink_height_of_row(CRRender render, NSOutlineView *outline, NSInteger row) {
     NSRect cell = render_rect_of(outline, outline, [outline frameOfCellAtColumn:0 row:row]);
     int top = -1, bottom = -1;
@@ -1139,7 +1139,7 @@ static void test_outline_first_track_has_the_font_of_the_others(void) {
     [outline reloadData];
     [outline expandItem:tree.root expandChildren:YES];
     pump();
-    /* the cells of all rows go to the queue and come back to other rows (as when the library is searched and the
+    /* the cells of all rows go to the queue and come back to other rows (as when the tree is searched and the
        search is cleared): the cell of the section title is taken by a track */
     [window setContentSize:NSMakeSize(285, 600)];
     for (int round = 0; round < 3; round++) {

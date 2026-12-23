@@ -68,25 +68,23 @@ typedef struct {
     NSEventModifierFlags mask;
 } MenuKey;
 
-/* CMD is what the program's `addMenuItem` uses for the Mac's Command key off Apple (DdbCommandModifierFlag in
-   plugins/cocoaui/Utility/PlatformModifiers.h): the Control key. ApeKitten matches key equivalents literally. */
+/* CMD is what a program uses off Apple for the Mac's Command key: the Control key. ApeKitten matches key equivalents
+   literally. */
 #define CMD NSEventModifierFlagControl
 #define SUP NSEventModifierFlagCommand
 #define OPT NSEventModifierFlagOption
 #define SHF NSEventModifierFlagShift
 #define CTL NSEventModifierFlagControl
 
-/* The items of the main menu of DeaDBeeF's CocoaUI which have a key equivalent, as -[AppDelegate buildMainMenu]
-   (plugins/cocoaui/AppDelegate.m) has them in its `#ifndef __APPLE__` form: the keys of its File, Edit, View,
-   Playback, Window and Help menus. Off Apple there is no application menu: "Quit DeaDBeeF" is the last item of File,
-   "Preferences…" is in Edit (the items "Hide DeaDBeeF" and "Hide Others" are not in it). A change of a key there has to
-   be made here. */
+/* The items with a key equivalent in the main menu of a program ported from the Mac, with plain letters among them, as
+   media players have. Off Apple there is no application menu: "Quit Example" is the last item of File, "Preferences…"
+   is in Edit (the items "Hide Example" and "Hide Others" are not in it). */
 static const MenuKey g_mainMenuKeys[] = {
     { "Open File(s)", 'o', CMD },
     { "Close Window", 'w', CMD | SHF },
     { "Close Tab", 'w', CMD },
-    { "New Playlist", 'n', CMD },
-    { "Quit DeaDBeeF", 'q', CMD },
+    { "New List", 'n', CMD },
+    { "Quit Example", 'q', CMD },
     { "Undo", 'z', CMD },
     { "Redo", 'Z', CMD },
     { "Cut", 'x', CMD },
@@ -95,7 +93,7 @@ static const MenuKey g_mainMenuKeys[] = {
     { "Paste and Match Style", 'V', OPT | CMD },
     { "Delete", '\b', 0 },
     { "Select All", 'a', CMD },
-    { "Track Properties", 'i', CMD },
+    { "Show Properties", 'i', CMD },
     { "Find…", 'f', CMD },
     { "Find Next", 'g', CMD },
     { "Find Previous", 'G', CMD },
@@ -112,9 +110,9 @@ static const MenuKey g_mainMenuKeys[] = {
     { "Pause", 'c', 0 },
     { "Stop", 'v', 0 },
     { "Next", 'b', 0 },
-    { "Play Random Track", 'n', 0 },
+    { "Play Random", 'n', 0 },
     { "Minimize", 'm', CMD },
-    { "DeaDBeeF Help", '?', CMD },
+    { "Example Help", '?', CMD },
 };
 
 @interface MenuShortcutsTarget : NSObject
@@ -180,7 +178,7 @@ static void test_main_menu_has_no_two_items_with_the_same_key(void) {
     ASSERT_EQ(b, 3);
 }
 
-/* AppDelegate.m makes the key equivalent of F9 and F11 with "%C" */
+/* A program makes the key equivalent of F9 and F11 with "%C" */
 static void test_format_c_makes_the_function_key_character(void) {
     NSString *s = [NSString stringWithFormat:@"%C", (unichar)NSF9FunctionKey];
     ASSERT_EQ(s.length, 1);
@@ -325,8 +323,8 @@ static NSMenuItem *add_submenu(NSMenu *parent, const char *title, NSMenu **outSu
     return item;
 }
 
-/* The structure of -[AppDelegate buildMainMenu] off Apple: File, Edit and Help hold what the application menu holds on
-   a Mac, as the last items behind a separator. */
+/* A main menu as a program ported from the Mac has it off Apple: File, Edit and Help hold what the
+   application menu holds on a Mac, as the last items behind a separator. */
 static NSMenu *app_style_main_menu(id target) {
     NSMenu *main = [[NSMenu alloc] initWithTitle:@"AMainMenu"];
     NSMenu *file, *edit, *view, *help, *find;
@@ -335,7 +333,7 @@ static NSMenu *app_style_main_menu(id target) {
     add_separator(file);
     [file addItem:make_item("Relocate…", 0, 0, target)];
     add_separator(file);
-    [file addItem:make_item("Quit DeaDBeeF", 'q', CMD, target)];
+    [file addItem:make_item("Quit Example", 'q', CMD, target)];
     add_submenu(main, "Edit", &edit);
     [edit addItem:make_item("Undo", 'z', CMD, target)];
     add_separator(edit);
@@ -343,17 +341,17 @@ static NSMenu *app_style_main_menu(id target) {
     [find addItem:make_item("Find…", 'f', CMD, target)];
     add_separator(edit);
     [edit addItem:make_item("Preferences…", ',', CMD, target)];
-    [edit addItem:make_item("Media Library Settings…", 0, 0, target)];
-    [edit addItem:make_item("Hotkey Settings…", 0, 0, target)];
-    [edit addItem:make_item("DSP Settings…", 0, 0, target)];
+    [edit addItem:make_item("Folder Settings…", 0, 0, target)];
+    [edit addItem:make_item("Shortcut Settings…", 0, 0, target)];
+    [edit addItem:make_item("Sound Settings…", 0, 0, target)];
     add_submenu(main, "View", &view);
     [view addItem:make_item("Show Sidebar", NSF9FunctionKey, 0, target)];
     add_submenu(main, "Help", &help);
-    [help addItem:make_item("DeaDBeeF Help", '?', CMD, target)];
+    [help addItem:make_item("Example Help", '?', CMD, target)];
     add_separator(help);
-    [help addItem:make_item("GPLv2", 0, 0, target)];
+    [help addItem:make_item("License", 0, 0, target)];
     add_separator(help);
-    [help addItem:make_item("About DeaDBeeF", 0, 0, target)];
+    [help addItem:make_item("About Example", 0, 0, target)];
     return main;
 }
 
@@ -397,7 +395,7 @@ static void test_main_menu_has_no_application_menu_and_no_odd_separators(void) {
     for (NSUInteger i = 0; i < titles.count; i++) {
         ASSERT_TRUE([[main itemAtIndex:(NSInteger)i].title isEqualToString:titles[i]]);
     }
-    ASSERT_TRUE(find_item(main, @"deadbeef", NULL) == nil);
+    ASSERT_TRUE(find_item(main, @"example", NULL) == nil);
 
     /* the backend does not invent an application title for the first entry, which has a title */
     NSMenu *previous = NSApp.mainMenu;
@@ -411,16 +409,16 @@ static void test_main_menu_has_no_application_menu_and_no_odd_separators(void) {
 
     /* where the moved items are: last of their menu (Edit: the settings behind a separator after Find) */
     NSMenu *parent = nil;
-    ASSERT_TRUE(find_item(main, @"Quit DeaDBeeF", &parent) != nil);
+    ASSERT_TRUE(find_item(main, @"Quit Example", &parent) != nil);
     ASSERT_TRUE([parent.title isEqualToString:@"File"]);
-    ASSERT_TRUE([parent.itemArray.lastObject.title isEqualToString:@"Quit DeaDBeeF"]);
+    ASSERT_TRUE([parent.itemArray.lastObject.title isEqualToString:@"Quit Example"]);
     ASSERT_TRUE([parent.itemArray[parent.numberOfItems - 2] isSeparatorItem]);
-    ASSERT_TRUE(find_item(main, @"About DeaDBeeF", &parent) != nil);
+    ASSERT_TRUE(find_item(main, @"About Example", &parent) != nil);
     ASSERT_TRUE([parent.title isEqualToString:@"Help"]);
-    ASSERT_TRUE([parent.itemArray.lastObject.title isEqualToString:@"About DeaDBeeF"]);
+    ASSERT_TRUE([parent.itemArray.lastObject.title isEqualToString:@"About Example"]);
     ASSERT_TRUE(find_item(main, @"Preferences…", &parent) != nil);
     ASSERT_TRUE([parent.title isEqualToString:@"Edit"]);
-    ASSERT_TRUE([parent.itemArray.lastObject.title isEqualToString:@"DSP Settings…"]);
+    ASSERT_TRUE([parent.itemArray.lastObject.title isEqualToString:@"Sound Settings…"]);
 
     /* the check does find a problem */
     NSMenu *bad = [[NSMenu alloc] initWithTitle:@"Bad"];
@@ -460,7 +458,7 @@ static void test_quit_and_preferences_keys_are_unique(void) {
     first_collision(items, &a, &b);
     ASSERT_EQ(a, -1);
     CRKey k; NSEventModifierFlags f;
-    NSMenuItem *quitItem = find_item(main, @"Quit DeaDBeeF", NULL);
+    NSMenuItem *quitItem = find_item(main, @"Quit Example", NULL);
     ASSERT_TRUE(_CRMenuItemKey(quitItem, &k, &f));
     ASSERT_EQ(k, 'q');
     ASSERT_EQ(f, CTL); /* (the program gave it the Control mask) */
@@ -537,7 +535,7 @@ static void test_moved_items_show_their_shortcuts_in_the_menu_bar(void) {
     ASSERT_TRUE(file != NULL);
     int n = GetMenuItemCount(file);
     ASSERT_EQ(n, 5);
-    ASSERT_TRUE([menu_item_text(file, n - 1) isEqualToString:@"Quit DeaDBeeF\tCtrl+Q"]);
+    ASSERT_TRUE([menu_item_text(file, n - 1) isEqualToString:@"Quit Example\tCtrl+Q"]);
     HMENU edit = GetSubMenu(bar, 1);
     ASSERT_TRUE(edit != NULL);
     n = GetMenuItemCount(edit);
@@ -546,7 +544,7 @@ static void test_moved_items_show_their_shortcuts_in_the_menu_bar(void) {
     HMENU help = GetSubMenu(bar, 3);
     ASSERT_TRUE(help != NULL);
     n = GetMenuItemCount(help);
-    ASSERT_TRUE([menu_item_text(help, n - 1) isEqualToString:@"About DeaDBeeF"]);
+    ASSERT_TRUE([menu_item_text(help, n - 1) isEqualToString:@"About Example"]);
     NSApp.mainMenu = previous;
     _crb_window_set_menu([window _windowPeer], nil);
     [window close];
@@ -706,7 +704,7 @@ static void test_moved_items_show_their_shortcuts_in_the_menu_bar(void) {
         ASSERT_STR_EQ(gtk_label_get_text(GTK_LABEL(child)), expected[i]);
     }
     g_list_free(tops);
-    char *quit = shell_accel(bar, "Quit DeaDBeeF");
+    char *quit = shell_accel(bar, "Quit Example");
     char *prefs = shell_accel(bar, "Preferences…");
 #else
     GMenuModel *model = NULL;
@@ -726,7 +724,7 @@ static void test_moved_items_show_their_shortcuts_in_the_menu_bar(void) {
         g_free(label);
     }
     g_object_unref(entries);
-    char *quit = model_accel(model, "Quit DeaDBeeF");
+    char *quit = model_accel(model, "Quit Example");
     char *prefs = model_accel(model, "Preferences…");
     g_object_unref(model);
 #endif

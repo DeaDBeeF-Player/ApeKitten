@@ -28,7 +28,7 @@ static void pump(int iterations) {
     }
 }
 
-/* a view which accepts the first responder, like the content view of the playlist */
+/* a view which accepts the first responder, like the content view of a list */
 @interface CFFocusView : NSView
 @property (nonatomic) int downs;
 @end

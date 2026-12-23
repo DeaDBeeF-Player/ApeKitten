@@ -215,7 +215,7 @@ static void test_undo_action_name_after_and_before_the_registration(void) {
     pass();
     ASSERT_STR_EQ(um.undoActionName.UTF8String, "After");
     cell.nameAfter = nil;
-    /* the order DeaDBeeF uses: the name first, then the registration; it is the name of this group, not of the last */
+    /* the other order: the name first, then the registration; it is the name of this group, not of the last */
     cell.nameBefore = @"Before";
     [cell set:@"b"];
     pass();

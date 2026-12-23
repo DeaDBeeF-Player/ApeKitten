@@ -234,8 +234,8 @@ static void test_escape_in_a_field_being_edited_keeps_the_text_and_goes_up_the_c
    makes) first. VIEW BASED table: when it is not handled it goes up the responder chain to the table, which gives up the
    edit and takes the focus: the button is not pressed by that Escape, the next one presses it. CELL BASED table (no
    views): the cell editor does not take it, the window presses the Cancel button on every Escape and the edit stays. */
-/* The delegate of a table for the commands of its cell editors: records them, handles one (and does what the delegate
-   of CocoaUI's Track Properties does for cancelOperation: when `aborts`) */
+/* The delegate of a table for the commands of its cell editors: records them, handles one (and gives up the edit
+   for cancelOperation:, as the delegate of a program does, when `aborts`) */
 @interface EKCommandDelegate : NSObject <NSTableViewDelegate>
 @property (nonatomic, copy) NSString *handles;
 @property (nonatomic) BOOL aborts;

@@ -53,7 +53,7 @@ static void start_app(void) {
 - (void)textDidEndEditing:(NSNotification *)notification {}
 - (void)textDidChange:(NSNotification *)notification {}
 - (void)tableView:(NSTableView *)tableView willDisplayCell:(id)cell forTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row {
-    /* what the delegate of CocoaUI does: casts the cell and sets its formatter, font, colour and reads its string */
+    /* what the delegate of a program does: casts the cell and sets its formatter, font, colour and reads its string */
     NSTextFieldCell *textCell = (NSTextFieldCell *)cell;
     textCell.formatter = textCell.formatter;
     textCell.font = textCell.font;
@@ -185,7 +185,7 @@ static void test_the_cell_settings_are_the_fields(void) {
     field.target = target;
     field.action = @selector(copy);
     ASSERT_TRUE(cell.target == target && sel_isEqual(cell.action, @selector(copy)));
-    /* cell -> field (what CocoaUI does in willDisplayCell:) */
+    /* cell -> field (what a delegate does in willDisplayCell:) */
     TextSigFormatter *other = [TextSigFormatter new];
     cell.formatter = other;
     ASSERT_TRUE(field.formatter == other && cell.formatter == other);

@@ -7,12 +7,12 @@
  * What a drag out of the application carries to other programs. Suite "outbounddrag" (--suite=outbounddrag).
  *
  * GTK 3 (a real pointer through XTEST, as test_drag_and_drop_between_views): a view starts a dragging session with
- * file URLs (a pasteboard item with public.file-url and the playlist's data, and an NSURL), and the drag goes
+ * file URLs (a pasteboard item with public.file-url and the program's own data, and an NSURL), and the drag goes
  *  - to a window of another program (a plain GTK window of this process, which behaves like a hostile file manager:
  *    it asks for MOVE if the drag offers it, and deletes at the source after a move): it must be offered
  *    text/uri-list with the URIs and COPY, nothing else, receive the URIs, get COPY, and the source ends with copy;
- *  - onto a view of the application which answers MOVE, as the playlist does: it must still be a move (the view's
- *    answer and the source mask with Move are what the view and the end of the session see), and with Alt held a copy;
+ *  - onto a view of the application which answers MOVE, as a list which reorders its rows does: it must still be
+ *    a move (the view's answer and the source mask with Move are what the view and the end of the session see), and with Alt held a copy;
  *  - cancelled with Escape: the source ends with no operation and the other program gets nothing;
  *  - stopped before the source has the answer of the view, or over a view which refuses it: the view is told that the
  *    drag left it;
@@ -46,7 +46,7 @@ static NSString *const kFirstURI = @"file:///tmp/ob%20one.mp3";
     if (self) {
         _files = YES;
         _insideMask = NSDragOperationCopy | NSDragOperationMove | NSDragOperationGeneric;
-        _outsideMask = NSDragOperationCopy; /* the playlist's: file URLs of local tracks */
+        _outsideMask = NSDragOperationCopy; /* as for a list of local files, dragged as file URLs */
         _contexts = [NSMutableArray array];
     }
     return self;
@@ -57,10 +57,10 @@ static NSString *const kFirstURI = @"file:///tmp/ob%20one.mp3";
     _began = YES;
     NSMutableArray<NSDraggingItem *> *items = [NSMutableArray array];
     if (_files) {
-        /* as the playlist does: the first pasteboard item has the file URL of the first track and the playlist data,
+        /* as a list of files does: the first pasteboard item has the file URL of the first row and the list's own data,
            the others are NSURLs */
         NSPasteboardItem *first = [[NSPasteboardItem alloc] init];
-        [first setData:[@"playlist-items" dataUsingEncoding:NSUTF8StringEncoding] forType:kItemsType];
+        [first setData:[@"list-items" dataUsingEncoding:NSUTF8StringEncoding] forType:kItemsType];
         [first setString:kFirstURI forType:NSPasteboardTypeFileURL];
         [items addObject:[[NSDraggingItem alloc] initWithPasteboardWriter:first]];
         [items addObject:[[NSDraggingItem alloc] initWithPasteboardWriter:[NSURL fileURLWithPath:@"/tmp/ob two.flac"]]];
@@ -81,15 +81,15 @@ static NSString *const kFirstURI = @"file:///tmp/ob%20one.mp3";
 }
 @end
 
-/* A view of the application which takes the drag as the playlist does: the playlist data on the pasteboard, a move
+/* A view of the application which takes the drag as the list does: the list's own data on the pasteboard, a move
    (a copy when Option is held), and what it saw in the drop */
 @interface OBDest : NSView
 @property (nonatomic, assign) int entered, updated, exited, performed, ended;
 @property (nonatomic, assign) BOOL refuses; /* it answers no operation */
 @property (nonatomic, assign) BOOL enteredOnly; /* it has no draggingUpdated: */
 @property (nonatomic, assign) NSDragOperation lastMask;
-@property (nonatomic, copy) NSString *playlistData;
-@property (nonatomic, assign) BOOL tabStyle; /* as a playlist tab: a copy, a move only when the mask is the generic one */
+@property (nonatomic, copy) NSString *listData;
+@property (nonatomic, assign) BOOL tabStyle; /* as a tab which takes rows: a copy, a move only when the mask is the generic one */
 @end
 
 @implementation OBDest
@@ -110,7 +110,7 @@ static NSString *const kFirstURI = @"file:///tmp/ob%20one.mp3";
     _performed++;
     _lastMask = sender.draggingSourceOperationMask;
     NSData *d = [sender.draggingPasteboard dataForType:kItemsType];
-    _playlistData = d ? [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] : nil;
+    _listData = d ? [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] : nil;
     return YES;
 }
 - (void)draggingExited:(id<NSDraggingInfo>)sender { (void)sender; _exited++; }
@@ -340,8 +340,8 @@ static void test_files_are_offered_to_another_program_as_copy_only(void) {
     ob_teardown(s);
 }
 
-/* The drop on a view of the application is a move, as the playlist reorders: the view answers MOVE and sees a source
-   mask which allows it, it gets the playlist data (no file URL replaced it), and the source ends with a move */
+/* The drop on a view of the application is a move, as a list reorders: the view answers MOVE and sees a source
+   mask which allows it, it gets the list's own data (no file URL replaced it), and the source ends with a move */
 static void test_drop_in_the_application_is_still_a_move(void) {
     OBSetup *s = ob_setup();
     if (!s) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
@@ -354,14 +354,14 @@ static void test_drop_in_the_application_is_still_a_move(void) {
     ASSERT_EQ(s.dest.ended, 1); /* draggingEnded: follows the drop, as on Windows */
     ASSERT_TRUE((s.dest.lastMask & NSDragOperationMove) != 0);
     ASSERT_TRUE(s.dest.lastMask != NSDragOperationCopy);
-    ASSERT_STR_EQ([s.dest.playlistData UTF8String], "playlist-items");
+    ASSERT_STR_EQ([s.dest.listData UTF8String], "list-items");
     ASSERT_EQ(s.source.ended, 1);
     ASSERT_EQ((long long)s.source.endedOp, (long long)NSDragOperationMove);
     ASSERT_EQ(s.target.received, 0);
     ob_teardown(s);
 }
 
-/* Holding Alt, the view answers a copy (as the playlist does): the mask is a copy and the session ends with a copy */
+/* Holding Alt, the view answers a copy (as a list does): the mask is a copy and the session ends with a copy */
 static void test_drop_in_the_application_with_alt_is_a_copy(void) {
     OBSetup *s = ob_setup();
     if (!s) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
@@ -388,8 +388,8 @@ static void test_drop_in_the_application_with_alt_is_a_copy(void) {
     ob_teardown(s);
 }
 
-/* A view which copies by default and moves only when the mask is the generic one alone (a playlist tab: the drop of
-   tracks on it copies, and moves with Command on macOS): the mask the view sees is a copy by default, and is the generic
+/* A view which copies by default and moves only when the mask is the generic one alone (a tab: the drop of
+   rows on it copies, and moves with Command on macOS): the mask the view sees is a copy by default, and is the generic
    operation alone with Shift held (the GTK and Windows key for a move) and with Alt a copy again */
 static void ob_tab_drop(int key /* 0 none, 1 Shift, 2 Alt */, NSDragOperation expectMask, NSDragOperation expectEnd) {
     OBSetup *s = ob_setup();
@@ -627,7 +627,7 @@ static NSDraggingSession *ob_session(void) {
 
 static NSArray<NSDraggingItem *> *ob_file_items(void) {
     NSPasteboardItem *first = [[NSPasteboardItem alloc] init];
-    [first setData:[@"playlist-items" dataUsingEncoding:NSUTF8StringEncoding] forType:kItemsType];
+    [first setData:[@"list-items" dataUsingEncoding:NSUTF8StringEncoding] forType:kItemsType];
     [first setString:kFirstURI forType:NSPasteboardTypeFileURL];
     return @[ [[NSDraggingItem alloc] initWithPasteboardWriter:first],
               [[NSDraggingItem alloc] initWithPasteboardWriter:[NSURL fileURLWithPath:@"/tmp/ob two.flac"]] ];

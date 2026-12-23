@@ -974,8 +974,8 @@ static void test_textlayout_sizes(void) {
     ASSERT_DOUBLE_EQ(unlimited.size.width, line.size.width, kEps);
 }
 
-/* A picture: cells of a playlist as the tint of its titles makes them (runs of several colours in one cell, as
-   CocoaUI builds them with stringWithTintAttributesFromString:), truncated, right and centre aligned, selected */
+/* A picture: cells of a list of songs with tinted titles (runs of several colours in one cell), truncated, right and
+   centre aligned, selected */
 @interface TLPictureView : NSView
 @end
 

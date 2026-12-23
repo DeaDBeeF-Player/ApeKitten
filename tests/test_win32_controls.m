@@ -1184,7 +1184,7 @@ static void test_search_field_is_rounded_with_magnifier_and_clear_button(void) {
     [window close];
 }
 
-/* A popup button which is taller than the container which holds it (21 pt in 20: as the media library's) is not cut
+/* A popup button which is taller than the container which holds it (21 pt in 20: as in a sidebar) is not cut
    at the top and the bottom: the closed control keeps all of its frame inside the container */
 static void test_popup_in_a_smaller_container_keeps_its_border(void) {
     NSWindow *window = new_window(300, 100);

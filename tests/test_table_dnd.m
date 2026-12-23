@@ -858,7 +858,7 @@ static void test_outline_retarget_accept_and_writers(void) {
     ASSERT_TRUE(strings_are(ds.calls, (@[ @"validate", @"validate" ])));
 }
 
-/* A program's class which archives a blob and decodes it "as an array", as the writers of a media library do */
+/* A program's class which archives a blob and decodes it "as an array", as pasteboard writers of programs do */
 static NSString *const kBlobType = @"test.dnd.blob";
 
 @interface DndBlob : NSObject <NSPasteboardReading, NSPasteboardWriting, NSSecureCoding>

@@ -8,7 +8,7 @@
  * the content's fitting size, grows and shrinks with the content, follows preferredContentSize and stays where its
  * anchor is; a text field is as high as AppKit's (24 points, as measured with the macOS 27 SDK; 22 with older ones),
  * its text is centred between the top and the bottom and inset from the left, the placeholder starts at the same x as
- * the text, and no descender is clipped. The Rename Playlist content is built as CocoaUI builds it. Suite
+ * the text, and no descender is clipped. The sample content is a small rename form. Suite
  * "popoverfit" (--suite=popoverfit; "popover_fit" in the Windows test program, which runs the same tests; the pixels of the fields are checked on GTK
  * only: Windows draws them with the system's edit control).
  */
@@ -40,15 +40,15 @@ static void pump(void) {
 @implementation CRFitContent
 @end
 
-/* The Rename Playlist content as CocoaUI builds it: an Auto Layout view with an initial frame of 276 x 65 */
+/* The content of a rename popover, as a program builds it: an Auto Layout view with an initial frame of 276 x 65 */
 static CRFitContent *rename_content(void) {
     CRFitContent *c = [CRFitContent new];
     NSView *rootView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 276, 65)];
-    NSTextField *label = [NSTextField labelWithString:@"Rename Playlist:"];
+    NSTextField *label = [NSTextField labelWithString:@"Rename Gallery:"];
     label.translatesAutoresizingMaskIntoConstraints = NO;
     [label setContentHuggingPriority:251 forOrientation:NSLayoutConstraintOrientationHorizontal];
     [label setContentHuggingPriority:NSLayoutPriorityDefaultHigh forOrientation:NSLayoutConstraintOrientationVertical];
-    NSTextField *field = [NSTextField textFieldWithString:@"Playlist 1"];
+    NSTextField *field = [NSTextField textFieldWithString:@"Gallery 1"];
     field.translatesAutoresizingMaskIntoConstraints = NO;
     field.lineBreakMode = NSLineBreakByClipping;
     field.cell.scrollable = YES;
@@ -145,7 +145,7 @@ static void test_popover_grows_and_shrinks_with_the_content(void) {
     NSSize before = c.root.frame.size;
     CGFloat labelBefore = c.label.frame.size.width;
 
-    c.label.stringValue = @"Rename the Playlist to something longer:";
+    c.label.stringValue = @"Rename the Gallery to something longer:";
     pump();
     NSSize longer = c.root.frame.size;
     ASSERT_TRUE(c.label.frame.size.width > labelBefore + 40);
@@ -156,7 +156,7 @@ static void test_popover_grows_and_shrinks_with_the_content(void) {
     ASSERT_TRUE(NSEqualSizes(popover.contentSize, longer));
     ASSERT_DOUBLE_EQ(NSMaxX(c.field.frame), longer.width - 8, 0.5);
 
-    c.label.stringValue = @"Rename Playlist:";
+    c.label.stringValue = @"Rename Gallery:";
     pump();
     ASSERT_TRUE(NSEqualSizes(c.root.frame.size, before));
     ASSERT_TRUE(NSEqualSizes(popover.contentSize, before));
@@ -165,11 +165,11 @@ static void test_popover_grows_and_shrinks_with_the_content(void) {
 }
 
 /* The heights AppKit has (measured on macOS 27 with a label, a text field and a push button of the 13 point system
-   font): label 16, field 24 (the rounded bezel too), button 24, and the Rename Playlist content 72 high */
+   font): label 16, field 24 (the rounded bezel too), button 24, and the Rename Gallery content 72 high */
 static void test_label_field_and_content_heights_are_appkits(void) {
     NSWindow *window = new_window();
-    NSTextField *label = [NSTextField labelWithString:@"Rename Playlist:"];
-    NSTextField *field = [NSTextField textFieldWithString:@"Playlist 1"];
+    NSTextField *label = [NSTextField labelWithString:@"Rename Gallery:"];
+    NSTextField *field = [NSTextField textFieldWithString:@"Gallery 1"];
     NSTextField *rounded = [NSTextField textFieldWithString:@"x"];
     rounded.bezelStyle = NSTextFieldRoundedBezel;
     for (NSView *v in @[ label, field, rounded ]) [window.contentView addSubview:v];
@@ -235,7 +235,7 @@ static void test_popover_keeps_its_anchor_when_it_grows(void) {
     int widthBefore = _cr_gtk_width(widget);
     ASSERT_TRUE(widthBefore >= c.root.frame.size.width);
 
-    c.label.stringValue = @"Rename the Playlist to something longer:";
+    c.label.stringValue = @"Rename the Gallery to something longer:";
     pump();
     ASSERT_TRUE(_cr_gtk_test_popover_pointing_to(widget, &after));
     ASSERT_EQ(after.x, before.x);
@@ -306,7 +306,7 @@ static void write_render(CRRender r, const char *path) {
     cairo_surface_destroy(s);
 }
 
-/* CR_TEST_SHOTS (a folder): popoverfit-rename.png and popoverfit-fields.png, the Rename Playlist content and the four
+/* CR_TEST_SHOTS (a folder): popoverfit-rename.png and popoverfit-fields.png, the Rename Gallery content and the four
    kinds of editable fields, are written there (for comparing with the same views drawn by AppKit) */
 static void test_pictures_of_the_content_and_the_fields(void) {
     const char *folder = getenv("CR_TEST_SHOTS");
@@ -362,7 +362,7 @@ static void test_text_field_with_a_bigger_font_keeps_its_text_inside(void) {
 }
 #endif
 
-/* CR_TEST_SHOTS (a folder): popoverfit-grown-<backend>.png, the Rename Playlist popover after its label got longer,
+/* CR_TEST_SHOTS (a folder): popoverfit-grown-<backend>.png, the Rename Gallery popover after its label got longer,
    is written there (the window of the popover on Windows, the content on GTK) */
 static void test_picture_of_the_grown_popover(void) {
     const char *folder = getenv("CR_TEST_SHOTS");
@@ -375,7 +375,7 @@ static void test_picture_of_the_grown_popover(void) {
     popover.contentViewController = controller;
     [popover showRelativeToRect:NSMakeRect(200, 100, 20, 20) ofView:window.contentView preferredEdge:NSRectEdgeMaxY];
     pump();
-    c.label.stringValue = @"Rename the Playlist to something longer:";
+    c.label.stringValue = @"Rename the Gallery to something longer:";
     pump();
     pump();
 #ifdef _WIN32

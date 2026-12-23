@@ -669,10 +669,10 @@ static void test_divider_next_to_a_table_can_be_dragged(void) {
     [window close];
 }
 
-/* --- The divider of a split view whose panes have content (the sidebar with its tree, the playlist) ---
+/* --- The divider of a split view whose panes have content (a sidebar with a tree, a list) ---
    The press comes the way the toolkit gives it (real events on GTK 3 and Windows), not by calling hitTest: and mouseDown:
    by hand: the pane under the grab margin of a divider is a native widget which takes the press itself (a scroll bar, a
-   list), or a view which handles it (the playlist), and the divider has to win. */
+   list), or a view which handles it (a program's own list view), and the divider has to win. */
 
 @interface ManyRows : NSObject <NSTableViewDataSource>
 @end
@@ -683,7 +683,7 @@ static void test_divider_next_to_a_table_can_be_dragged(void) {
 }
 @end
 
-/* A pane which takes a press for itself and does not hand it on, as the playlist does */
+/* A pane which takes a press for itself and does not hand it on, as a program's own list view does */
 @interface TakesPresses : NSView
 @property (nonatomic, assign) int downs;
 @end
@@ -1338,7 +1338,7 @@ static void test_the_delegate_sets_the_formatter_of_a_cell_before_it_is_shown(vo
     ASSERT_TRUE(![l.lastCell isKindOfClass:[NSView class]]);
     ASSERT_TRUE(l.lastCell == [(NSTextField *)[l.lastCell controlView] cell]);
     ASSERT_TRUE(field_at(k, 1, 0).formatter == l.formatter && field_at(k, 1, 0).cell.formatter == l.formatter);
-    /* an edit starts with the editing string (here the value itself, as the formatter of Track Properties does: the
+    /* an edit starts with the editing string (here the value itself, as the formatter of a program may give it: the
        text of a cell with many values is edited whole) */
     select_row(k, 0);
     [k.table editColumn:1 row:0 withEvent:nil select:YES];

@@ -311,7 +311,7 @@ static void test_popover_size_and_rect(void) {
 }
 
 /* The popover of an Auto Layout content follows its fitting size while it is shown: a constraint changes (and the
-   label of the Rename Playlist content, in suite popover_fit), the content, its window and the arrow side stay
+   label of the rename content, in suite popover_fit), the content, its window and the arrow side stay
    anchored to the rect, and it stays inside the work area */
 static void test_popover_follows_the_fitting_size(void) {
     Fixture f = fixture(NSPopoverBehaviorApplicationDefined);
@@ -487,7 +487,7 @@ static void test_popover_escape_and_return(void) {
     done(f);
 }
 
-/* Return in a text field of the popover (the Rename Playlist popover): the default button has it, unless the field has an
+/* Return in a text field of the popover (a rename popover): the default button has it, unless the field has an
    action of its own */
 @interface CRPopoverFieldTarget : NSObject {
 @public

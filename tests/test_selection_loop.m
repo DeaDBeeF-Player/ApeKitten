@@ -7,8 +7,8 @@
  * Selecting rows from a program, as AppKit does it: -selectRowIndexes:byExtendingSelection: posts
  * NSTableViewSelectionDidChangeNotification (and calls -tableViewSelectionDidChange:) once for a change, with the final
  * selection, and nothing when the selection stays the same. A program whose selection handler switches the current item
- * and re-selects it from the item's change message (a list browser: -tableViewSelectionDidChange: calls
- * plt_set_curr, which posts "playlist switched", whose handler calls -selectRowIndexes: with the current row) must not
+ * and re-selects it from the item's change message (a list browser: -tableViewSelectionDidChange: sets
+ * the current item, which posts a "switched" message, whose handler calls -selectRowIndexes: with the current row) must not
  * loop: it did, at 100% CPU, as every call announced the unselect and the select again.
  * Each test has a counter that stops the loop and fails the test, and an alarm of 10 s that reports a hang and ends
  * the process, so that a hang fails instead of freezing the suite. Suite "selectionloop" (--suite=selectionloop).
@@ -43,14 +43,14 @@ static void watchdog_disarm(void) {
     alarm(0);
 }
 
-/* The table of a playlist browser: the rows are items, `current` is the item the "player" has, the handler of the
-   selection change makes the selected row current and, like the player's message, queues the re-selection of the
+/* The table of a list browser: the rows are items, `current` is the item the "model" has, the handler of the
+   selection change makes the selected row current and, like the model's message, queues the re-selection of the
    current row. */
 @interface LoopTable : NSObject <NSTableViewDataSource, NSTableViewDelegate>
 @property (nonatomic, weak) NSTableView *table;
 @property (nonatomic, assign) NSInteger current;
 @property (nonatomic, assign) int notifications;
-@property (nonatomic, assign) BOOL playerMode;       /* the handler switches the "player" and queues the re-selection */
+@property (nonatomic, assign) BOOL switchesModel;    /* the handler switches the "model" and queues the re-selection */
 @property (nonatomic, assign) BOOL reloading;        /* the re-selection runs inside a reload, whose notifications the handler ignores */
 @property (nonatomic, strong) NSMutableArray<NSNumber *> *seenRows;   /* -selectedRow at each notification */
 @property (nonatomic, assign) int queued;
@@ -67,14 +67,14 @@ static void watchdog_disarm(void) {
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView { (void)tableView; return 4; }
 - (id)tableView:(NSTableView *)tableView objectValueForTableColumn:(NSTableColumn *)col row:(NSInteger)row {
     (void)tableView; (void)col;
-    return [NSString stringWithFormat:@"Playlist %ld", (long)row];
+    return [NSString stringWithFormat:@"List %ld", (long)row];
 }
 - (void)tableViewSelectionDidChange:(NSNotification *)notification {
     (void)notification;
     self.notifications++;
     [self.seenRows addObject:@(self.table.selectedRow)];
     if (self.notifications > 200) return;   /* a loop: stop it, the test fails on the count */
-    if (self.reloading || !self.playerMode) return;
+    if (self.reloading || !self.switchesModel) return;
     self.current = self.table.selectedRow;
     [self queueReselect];
 }
@@ -94,7 +94,7 @@ static gboolean reselect_cb(gpointer data) {
     [self.table selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)self.current] byExtendingSelection:NO];
     self.reloading = NO;
 }
-/* the re-selection without a reload: the message handler of the player */
+/* the re-selection without a reload: the message handler of the model */
 - (void)reselectCurrentOnly {
     if (self.notifications > 200) return;
     [self.table selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)self.current] byExtendingSelection:NO];
@@ -202,12 +202,12 @@ static void test_an_empty_selection_is_posted_once_and_not_again(void) {
     ASSERT_EQ(f.lt.notifications - before, 1);
 }
 
-/* The Playlist Browser: the handler makes the selected row current and the "switched" message selects the current row
+/* The list browser: the handler makes the selected row current and the "switched" message selects the current row
    again, after a reload. This ran for ever (100% CPU), as every selection posted at least one more notification. */
 static void test_a_handler_that_makes_the_row_current_and_reselects_it_does_not_loop(void) {
     watchdog_arm();
     Fixture f CLOSED_AT_END = fixture(NO);
-    f.lt.playerMode = YES;
+    f.lt.switchesModel = YES;
     [f.table selectRowIndexes:rows(1) byExtendingSelection:NO];
     pump(200);
     watchdog_disarm();
@@ -219,7 +219,7 @@ static void test_a_handler_that_makes_the_row_current_and_reselects_it_does_not_
 static void test_the_reselection_of_the_current_row_without_a_reload_does_not_loop(void) {
     watchdog_arm();
     Fixture f CLOSED_AT_END = fixture(NO);
-    f.lt.playerMode = YES;
+    f.lt.switchesModel = YES;
     [f.table selectRowIndexes:rows(2) byExtendingSelection:NO];
     for (int i = 0; i < 20; i++) {
         [f.lt reselectCurrentOnly];
