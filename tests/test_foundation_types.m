@@ -18,6 +18,11 @@
 #import <float.h>
 #import <limits.h>
 #import <math.h>
+#ifndef _WIN32
+#import <signal.h>
+#import <sys/wait.h>
+#import <unistd.h>
+#endif
 #import "test_harness.h"
 
 /* The same text of two descriptions? */
@@ -1242,6 +1247,17 @@ static void test_set_description_quotes(void) {
     ASSERT_DESC(([NSOrderedSet orderedSetWithObjects:@[ @1 ], @{ @"a" : @1 }, nil]),
                 "{(\n        (\n        1\n    ),\n        {\n        a = 1;\n    }\n)}");
     ASSERT_DESC([NSSet setWithObject:(@[ @1, @2 ])], "{(\n        (\n        1,\n        2\n    )\n)}");
+    /* a set right in a set is laid out, one level further in; in an array or a dictionary it is a quoted string */
+    ASSERT_DESC([NSSet setWithObject:[NSSet setWithObject:@"a b"]], "{(\n        {(\n        \"a b\"\n    )}\n)}");
+    ASSERT_DESC([NSSet setWithObject:[NSSet set]], "{(\n        {(\n    )}\n)}");
+    ASSERT_DESC([NSSet setWithObject:[NSSet setWithObject:[NSSet setWithObject:@"x"]]],
+                "{(\n        {(\n                {(\n            x\n        )}\n    )}\n)}");
+    ASSERT_DESC([NSOrderedSet orderedSetWithObject:[NSSet setWithObject:@"z"]], "{(\n        {(\n        z\n    )}\n)}");
+    ASSERT_DESC([NSSet setWithObject:[NSOrderedSet orderedSetWithObject:@"z"]], "{(\n        {(\n        z\n    )}\n)}");
+    ASSERT_DESC([NSSet setWithObject:(@[ @"a", [NSSet setWithObject:@"v"] ])],
+                "{(\n        (\n        a,\n        \"{(\\n    v\\n)}\"\n    )\n)}");
+    ASSERT_DESC(@{ @"k" : [NSSet setWithObject:[NSSet setWithObject:@"v"]] },
+                "{\n    k = \"{(\\n        {(\\n        v\\n    )}\\n)}\";\n}");
 }
 
 /* --- Variadic constructors --- */
@@ -1471,6 +1487,62 @@ static void test_sort_descriptors(void) {
     ASSERT_TRUE([byName copy] == byName);
 }
 
+static void test_sort_descriptors_are_archived(void) {
+    ASSERT_TRUE([NSSortDescriptor supportsSecureCoding]);
+    ASSERT_TRUE([NSSortDescriptor conformsToProtocol:@protocol(NSSecureCoding)]);
+    NSDictionary *a = @{ @"n" : @"a" }, *B = @{ @"n" : @"B" };
+    NSSortDescriptor *byName = [NSSortDescriptor sortDescriptorWithKey:@"n" ascending:NO selector:@selector(caseInsensitiveCompare:)];
+    NSSortDescriptor *noKey = [NSSortDescriptor sortDescriptorWithKey:nil ascending:YES];
+    for (NSSortDescriptor *descriptor in @[ byName, noKey ]) {
+        for (int secure = 0; secure < 2; secure++) {
+            NSError *error = nil;
+            NSData *data = [NSKeyedArchiver archivedDataWithRootObject:descriptor requiringSecureCoding:secure error:&error];
+            ASSERT_TRUE(data != nil && error == nil);
+            NSSortDescriptor *back = [NSKeyedUnarchiver unarchivedObjectOfClass:[NSSortDescriptor class] fromData:data error:&error];
+            ASSERT_TRUE([back isEqual:descriptor]);
+            ASSERT_STR_EQ([[back description] UTF8String], [[descriptor description] UTF8String]);
+            [back allowEvaluation];
+            if (descriptor == byName) {
+                ASSERT_EQ([back compareObject:a toObject:B], NSOrderedDescending);
+                ASSERT_TRUE([(@[ a, B ]) sortedArrayUsingDescriptors:@[ back ]][0] == B);
+            } else {
+                ASSERT_TRUE(back.key == nil);
+                ASSERT_EQ([back compareObject:@1 toObject:@2], NSOrderedAscending);
+            }
+        }
+    }
+
+    NSError *error = nil;
+    NSData *data = [NSKeyedArchiver archivedDataWithRootObject:byName requiringSecureCoding:YES error:&error];
+    NSSortDescriptor *back = [NSKeyedUnarchiver unarchivedObjectOfClass:[NSSortDescriptor class] fromData:data error:&error];
+    /* the reversed one of a descriptor from a secure archive compares at once */
+    ASSERT_EQ([back.reversedSortDescriptor compareObject:a toObject:B], NSOrderedAscending);
+#ifndef _WIN32
+    /* the descriptor itself does not before allowEvaluation: the program ends (in a process of its own here) */
+    fflush(NULL);
+    pid_t child = fork();
+    if (child == 0) {
+        fclose(stderr);
+        [back compareObject:a toObject:B];
+        _exit(0);
+    }
+    int status = 0;
+    ASSERT_TRUE(child > 0 && waitpid(child, &status, 0) == child);
+    ASSERT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
+#endif
+
+    /* a comparator cannot be archived, nor what holds such a descriptor; the next archive is not affected */
+    NSSortDescriptor *block = [NSSortDescriptor sortDescriptorWithKey:@"n" ascending:YES comparator:^NSComparisonResult(id p, id q) {
+        return [p compare:q];
+    }];
+    ASSERT_TRUE([NSKeyedArchiver archivedDataWithRootObject:block requiringSecureCoding:YES error:&error] == nil);
+    ASSERT_STR_EQ([error.domain UTF8String], "NSCocoaErrorDomain");
+    ASSERT_EQ(error.code, 4866);
+    ASSERT_TRUE([NSKeyedArchiver archivedDataWithRootObject:(@[ @"x", block ]) requiringSecureCoding:NO error:&error] == nil);
+    ASSERT_EQ(error.code, 4866);
+    ASSERT_TRUE([NSKeyedArchiver archivedDataWithRootObject:(@[ @"x", byName ]) requiringSecureCoding:NO error:&error] != nil);
+}
+
 /* --- NSURL equality --- */
 
 static void test_url_equality_and_hash(void) {
@@ -1528,6 +1600,7 @@ void run_foundation_types_tests(void) {
     RUN_TEST(test_key_value_coding);
     RUN_TEST(test_key_value_coding_of_shorts);
     RUN_TEST(test_sort_descriptors);
+    RUN_TEST(test_sort_descriptors_are_archived);
     RUN_TEST(test_url_equality_and_hash);
     RUN_TEST(test_number_compare);
     RUN_TEST(test_number_equality);

@@ -340,7 +340,8 @@ static NSString *_cr_quoted_if_needed(NSString *string) {
 
 /* The text of an object as an item (or a key) of a collection whose items are at `level`, as Apple's Foundation
    writes it: an array or a dictionary as its description at that level, data as its description, every other object
-   as its description quoted when needed (a number like "-4" or "1.5" too, and a set, which is not laid out) */
+   as its description quoted when needed (a number like "-4" or "1.5" too, and a set, which is laid out only in
+   another set) */
 - (NSString *)_cr_descriptionInCollectionAtLevel:(NSUInteger)level {
     if ([self isKindOfClass:[NSArray class]] || [self isKindOfClass:[NSDictionary class]]) {
         return [(NSArray *)self descriptionWithLocale:nil indent:level];
@@ -828,11 +829,17 @@ static NSString *_cr_quoted_if_needed(NSString *string) {
 
 /* --- NSSortDescriptor --- */
 
+/* (NSKeyedArchiver.m) */
+@interface NSCoder (CREncodingFailure)
+- (void)_cr_cannotEncode;
+@end
+
 @implementation NSSortDescriptor {
     NSString *_key;
     BOOL _ascending;
     SEL _selector;
     NSComparator _comparator;
+    BOOL _evaluationDisabled; /* from an archive decoded with secure coding, until allowEvaluation */
 }
 
 + (instancetype)sortDescriptorWithKey:(NSString *)key ascending:(BOOL)ascending {
@@ -871,6 +878,29 @@ static NSString *_cr_quoted_if_needed(NSString *string) {
     return self;
 }
 
++ (BOOL)supportsSecureCoding { return YES; }
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    if (_comparator) {
+        [coder _cr_cannotEncode]; /* a block has no archived form */
+        return;
+    }
+    [coder encodeObject:_key forKey:@"NSKey"];
+    [coder encodeBool:_ascending forKey:@"NSAscending"];
+    [coder encodeObject:NSStringFromSelector(_selector) forKey:@"NSSelector"];
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    NSString *selector = [coder decodeObjectOfClass:[NSString class] forKey:@"NSSelector"];
+    self = [self initWithKey:[coder decodeObjectOfClass:[NSString class] forKey:@"NSKey"]
+                   ascending:[coder decodeBoolForKey:@"NSAscending"]
+                    selector:selector.length > 0 ? NSSelectorFromString(selector) : NULL];
+    if (self) _evaluationDisabled = coder.requiresSecureCoding;
+    return self;
+}
+
+- (void)allowEvaluation { _evaluationDisabled = NO; }
+
 - (NSString *)key { return _key; }
 - (BOOL)ascending { return _ascending; }
 - (SEL)selector { return _comparator ? NULL : _selector; }
@@ -883,6 +913,11 @@ static NSString *_cr_quoted_if_needed(NSString *string) {
 }
 
 - (NSComparisonResult)compareObject:(id)object1 toObject:(id)object2 {
+    if (_evaluationDisabled) {
+        /* (Apple's raises NSInternalInconsistencyException) */
+        fprintf(stderr, "[Foundation] a sort descriptor from a secure archive is used without allowEvaluation\n");
+        abort();
+    }
     id a = _key ? [object1 valueForKeyPath:_key] : object1;
     id b = _key ? [object2 valueForKeyPath:_key] : object2;
     if (a == [NSNull null]) a = nil;

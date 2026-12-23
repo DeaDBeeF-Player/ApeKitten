@@ -27,6 +27,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface NSCoder : NSObject
 
 @property (readonly) BOOL allowsKeyedCoding;
+@property (readonly) BOOL requiresSecureCoding;
 
 - (void)encodeObject:(nullable id)object forKey:(NSString *)key;
 - (void)encodeBool:(BOOL)value forKey:(NSString *)key;

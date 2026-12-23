@@ -46,13 +46,25 @@ NSRunLoopMode const NSRunLoopCommonModes = @"NSRunLoopCommonModes";
 @end
 
 /* "{(\n    a,\n    b\n)}": the objects one to a line, written as in the description of an array; the description of a
-   set and of an ordered set */
-static NSString *_cr_ordered_description(NSArray *objects) {
-    NSMutableString *text = [NSMutableString stringWithString:@"{(\n"];
+   set and of an ordered set, each line `level` times indented. As Apple's, a set right in a set is laid out one level
+   further in (in an array or a dictionary a set is a quoted string). */
+static NSString *_cr_ordered_description(NSArray *objects, NSUInteger level) {
+    NSMutableString *indent = [NSMutableString string];
+    for (NSUInteger i = 0; i < level; i++) [indent appendString:@"    "];
+    NSMutableString *text = [NSMutableString stringWithFormat:@"%@{(\n", indent];
     for (NSUInteger i = 0; i < objects.count; i++) {
-        [text appendFormat:@"    %@%@\n", [objects[i] _cr_descriptionInCollectionAtLevel:1], i + 1 < objects.count ? @"," : @""];
+        id object = objects[i];
+        NSString *item;
+        if ([object isKindOfClass:[NSSet class]]) {
+            item = _cr_ordered_description([(NSSet *)object allObjects], level + 1);
+        } else if ([object isKindOfClass:[NSOrderedSet class]]) {
+            item = _cr_ordered_description([(NSOrderedSet *)object array], level + 1);
+        } else {
+            item = [object _cr_descriptionInCollectionAtLevel:level + 1];
+        }
+        [text appendFormat:@"%@    %@%@\n", indent, item, i + 1 < objects.count ? @"," : @""];
     }
-    [text appendString:@")}"];
+    [text appendFormat:@"%@)}", indent];
     return text;
 }
 
@@ -137,7 +149,7 @@ static NSArray *_cr_objects_of_list(id first, va_list args) {
 }
 
 - (NSString *)description {
-    return _cr_ordered_description(_storage);
+    return _cr_ordered_description(_storage, 0);
 }
 
 - (NSEnumerator *)objectEnumerator {
@@ -416,7 +428,7 @@ static NSArray *_cr_objects_of_list(id first, va_list args) {
 }
 
 - (NSString *)description {
-    return _cr_ordered_description(_storage);
+    return _cr_ordered_description(_storage, 0);
 }
 
 + (instancetype)orderedSetWithArray:(NSArray *)array {

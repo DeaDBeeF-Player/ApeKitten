@@ -24,9 +24,11 @@
 static id _cr_archive_value(id obj);
 static id _cr_unarchive_value(id val);
 
-/* whether the unarchiving which runs requires secure coding (unarchivedObjectOfClass:fromData:error: does,
+/* whether the archiving or unarchiving which runs requires secure coding (unarchivedObjectOfClass:fromData:error: does,
    unarchiveObjectWithData: does not) */
-static __thread BOOL g_requiresSecureDecoding;
+static __thread BOOL g_requiresSecureCoding;
+/* an object of the archiving which runs said that it cannot be encoded */
+static __thread BOOL g_cannotEncode;
 
 static const char g_base64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -176,6 +178,10 @@ static id _cr_unarchive_value(id val) {
 @implementation NSCoder
 
 - (BOOL)allowsKeyedCoding { return YES; }
+- (BOOL)requiresSecureCoding { return NO; }
+
+/* Called in encodeWithCoder: by an object which has no archived form: the whole archive fails */
+- (void)_cr_cannotEncode { g_cannotEncode = YES; }
 
 - (void)encodeObject:(id)object forKey:(NSString *)key { (void)object; (void)key; }
 - (void)encodeBool:(BOOL)value forKey:(NSString *)key { (void)value; (void)key; }
@@ -213,6 +219,8 @@ static id _cr_unarchive_value(id val) {
     }
     return self;
 }
+
+- (BOOL)requiresSecureCoding { return g_requiresSecureCoding; }
 
 - (void)encodeObject:(id)object forKey:(NSString *)key {
     if (!key || !object) return;
@@ -263,7 +271,7 @@ static id _cr_unarchive_value(id val) {
     id obj = [self decodeObjectForKey:key];
     /* only an unarchiver which requires secure coding checks the class (as Apple's): a program's class which names
        another class than the one it archived (a blob of data decoded as an array) decodes in the others */
-    if (obj && aClass && g_requiresSecureDecoding && ![obj isKindOfClass:aClass]) {
+    if (obj && aClass && g_requiresSecureCoding && ![obj isKindOfClass:aClass]) {
         return nil;
     }
     return obj;
@@ -322,8 +330,13 @@ static id _cr_unarchive_value(id val) {
 + (NSData *)archivedDataWithRootObject:(id)rootObject
                  requiringSecureCoding:(BOOL)requiresSecureCoding
                                  error:(NSError **)error {
-    (void)requiresSecureCoding;
+    BOOL wasSecure = g_requiresSecureCoding, couldNot = g_cannotEncode;
+    g_requiresSecureCoding = requiresSecureCoding;
+    g_cannotEncode = NO;
     id encoded = _cr_archive_value(rootObject);
+    if (g_cannotEncode) encoded = nil;
+    g_requiresSecureCoding = wasSecure;
+    g_cannotEncode = couldNot;
     if (!encoded) {
         if (error) *error = [NSError errorWithDomain:@"NSCocoaErrorDomain" code:4866 userInfo:nil];
         return nil;
@@ -346,10 +359,10 @@ static id _cr_unarchive_value(id val) {
 + (id)_unarchivedObjectOfClass:(Class)cls fromData:(NSData *)data secure:(BOOL)secure error:(NSError **)error {
     id raw = [NSJSONSerialization JSONObjectWithData:data options:0 error:error];
     if (!raw) return nil;
-    BOOL was = g_requiresSecureDecoding;
-    g_requiresSecureDecoding = secure;
+    BOOL was = g_requiresSecureCoding;
+    g_requiresSecureCoding = secure;
     id obj = _cr_unarchive_value(raw);
-    g_requiresSecureDecoding = was;
+    g_requiresSecureCoding = was;
     if (obj && cls && ![obj isKindOfClass:cls]) {
         if (error) *error = [NSError errorWithDomain:@"NSCocoaErrorDomain" code:4864 userInfo:nil];
         return nil;
