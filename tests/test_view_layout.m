@@ -1270,6 +1270,32 @@ static void test_scroll_view_groove_border(void) {
     [window close];
 }
 
+/* A scroll view is flipped, whatever its document is; its own points and the frame of its clip view count from its top */
+static void test_scroll_view_is_flipped(void) {
+    for (int flipped = 0; flipped < 2; flipped++) {
+        NSView *document = flipped ? [[CRLayoutFlipped alloc] initWithFrame:NSMakeRect(0, 0, 400, 50)] : plain(400, 50);
+        ASSERT_EQ(document.isFlipped, flipped);
+        NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(20, 60, 200, 100)];
+        scroll.hasHorizontalScroller = YES; /* (one which takes room takes it at the bottom) */
+        scroll.borderType = NSLineBorder;
+        scroll.documentView = document;
+        NSView *content = plain(300, 200);
+        [content addSubview:scroll];
+        NSWindow *window = show(content, 300, 200);
+        ASSERT_TRUE(scroll.isFlipped);
+        NSRect clip = scroll.contentView.frame;
+        ASSERT_DOUBLE_EQ(clip.origin.y, 1, 0);
+        ASSERT_TRUE(clip.size.height <= 98);
+        NSPoint p = [scroll convertPoint:NSMakePoint(10, 30) toView:nil];
+        ASSERT_DOUBLE_EQ(p.x, 30, 0.01);
+        ASSERT_DOUBLE_EQ(p.y, 130, 0.01);
+        p = [scroll convertPoint:NSMakePoint(30, 130) fromView:nil];
+        ASSERT_DOUBLE_EQ(p.x, 10, 0.01);
+        ASSERT_DOUBLE_EQ(p.y, 30, 0.01);
+        [window close];
+    }
+}
+
 static void test_custom_box_content(void) {
     NSBox *box = [[NSBox alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
     box.boxType = NSBoxCustom;
@@ -1959,6 +1985,7 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_document_has_the_size_of_its_constraints);
     RUN_TEST(test_table_document_fills_the_clip_view);
     RUN_TEST(test_scroll_view_groove_border);
+    RUN_TEST(test_scroll_view_is_flipped);
     RUN_TEST(test_custom_box_content);
     RUN_TEST(test_box_title_positions);
     RUN_TEST(test_box_title_of_other_types);

@@ -295,12 +295,15 @@ static int _cr_border_width(NSUInteger type) {
     return type == NSNoBorder ? 0 : type == NSGrooveBorder ? 2 : 1;
 }
 
-/* In the scroll view's coordinates, from the bottom left */
+/* As in AppKit, whatever the document is */
+- (BOOL)isFlipped { return YES; }
+
+/* In the scroll view's coordinates (a subclass may count from the bottom) */
 - (NSRect)_clipFrame {
     NSSize size = self.bounds.size;
     NSRect r;
     if (_peer && _crb_scroll_view_viewport(_peer, &r)) {
-        r.origin.y = size.height - r.origin.y - r.size.height;
+        if (!self.isFlipped) r.origin.y = size.height - r.origin.y - r.size.height;
         return r;
     }
     CGFloat border = _cr_border_width(_borderType);
