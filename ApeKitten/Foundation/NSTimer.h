@@ -24,6 +24,13 @@ NS_SWIFT_NAME(Timer)
 + (NSTimer *)scheduledTimerWithTimeInterval:(NSTimeInterval)interval
                                     repeats:(BOOL)repeats
                                       block:(void (^)(NSTimer *timer))block;
+/* These do not fire before they are added to the run loop (-[NSRunLoop addTimer:forMode:]); the interval counts from
+   here, so one which is added too late for its first time fires at once */
++ (NSTimer *)timerWithTimeInterval:(NSTimeInterval)ti
+                            target:(id)aTarget
+                          selector:(SEL)aSelector
+                          userInfo:(nullable id)userInfo
+                           repeats:(BOOL)yesOrNo NS_SWIFT_NAME(init(timeInterval:target:selector:userInfo:repeats:));
 + (NSTimer *)timerWithTimeInterval:(NSTimeInterval)interval
                            repeats:(BOOL)repeats
                              block:(void (^)(NSTimer *timer))block;

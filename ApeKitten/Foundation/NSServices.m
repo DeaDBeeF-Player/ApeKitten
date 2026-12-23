@@ -134,7 +134,10 @@
     BOOL _valid;
     BOOL _commonModes; /* added for a mode besides the default one: it also fires in a modal session */
     BOOL _held;        /* it came due in a modal session and fires when the session ends */
-    unsigned long _timerId;
+    BOOL _firstDelay;  /* the timer of the main loop runs for what is left until the first time, not for the interval */
+    NSTimeInterval _interval;
+    double _firstTime;      /* when it is due first (_CRPlatformUnixTime) */
+    unsigned long _timerId; /* 0 while it is in no run loop */
 }
 @end
 
@@ -183,12 +186,23 @@ static BOOL _cr_timer_call(NSTimer *timer) {
     return YES;
 }
 
+static unsigned int _cr_timer_ms(NSTimeInterval interval) {
+    return interval > 0.001 ? (unsigned int)(interval * 1000.0) : 1;
+}
+
 /* The timer holds a reference to itself while it is scheduled: -invalidate, or the end of a timer which does not
    repeat, gives it up (once) */
 static int _cr_timer_cb(void *context) {
     NSTimer *timer = (__bridge NSTimer *)context;
     if (!timer || !timer->_valid) {
         return 0;
+    }
+    int goOn = 1;
+    if (timer->_firstDelay) {
+        /* from now on with the interval: another timer of the main loop takes over, with the reference */
+        timer->_firstDelay = NO;
+        timer->_timerId = _CRPlatformTimerStart(_cr_timer_ms(timer->_interval), _cr_timer_cb, context);
+        goOn = 0;
     }
     if (g_modalDepth > 0 && !timer->_commonModes) {
         /* it stays scheduled (and keeps its reference) until the session ends */
@@ -197,7 +211,7 @@ static int _cr_timer_cb(void *context) {
             if (!g_heldTimers) g_heldTimers = [NSMutableArray array];
             [g_heldTimers addObject:timer];
         }
-        return 1;
+        return goOn;
     }
     if (!_cr_timer_call(timer)) {
         [timer invalidate];
@@ -207,53 +221,65 @@ static int _cr_timer_cb(void *context) {
         return 0; /* invalidated by what it called */
     }
     if (!timer->_repeats) {
-        timer->_valid = NO;
-        timer->_timerId = 0;
-        NSTimer *rel = (__bridge_transfer NSTimer *)context;
-        (void)rel;
+        [timer invalidate];
         return 0;
     }
-    return 1;
+    return goOn;
 }
 
 @implementation NSTimer
 
-+ (NSTimer *)scheduledTimerWithTimeInterval:(NSTimeInterval)ti
-                                     target:(id)aTarget
-                                   selector:(SEL)aSelector
-                                   userInfo:(id)userInfo
-                                    repeats:(BOOL)yesOrNo {
+/* A timer which is in no run loop yet */
+static NSTimer *_cr_timer_create(NSTimeInterval interval, BOOL repeats) {
     NSTimer *t = [[NSTimer alloc] init];
-    t->_target = aTarget;
-    t->_selector = aSelector;
-    t->_userInfo = userInfo;
-    t->_repeats = yesOrNo;
+    t->_interval = interval;
+    t->_firstTime = _CRPlatformUnixTime() + interval;
+    t->_repeats = repeats;
     t->_valid = YES;
-
-    unsigned int ms = ti > 0.001 ? (unsigned int)(ti * 1000.0) : 1;
-    void *retained = (__bridge_retained void *)t;
-    t->_timerId = _CRPlatformTimerStart(ms, _cr_timer_cb, retained);
     return t;
 }
 
-+ (NSTimer *)scheduledTimerWithTimeInterval:(NSTimeInterval)interval
-                                    repeats:(BOOL)repeats
-                                      block:(void (^)(NSTimer *timer))block {
-    NSTimer *t = [[NSTimer alloc] init];
-    t->_block = [block copy];
-    t->_repeats = repeats;
-    t->_valid = YES;
-
-    unsigned int ms = interval > 0.001 ? (unsigned int)(interval * 1000.0) : 1;
+static void _cr_timer_start(NSTimer *t, unsigned int milliseconds) {
     void *retained = (__bridge_retained void *)t;
-    t->_timerId = _CRPlatformTimerStart(ms, _cr_timer_cb, retained);
+    t->_timerId = _CRPlatformTimerStart(milliseconds, _cr_timer_cb, retained);
+}
+
++ (NSTimer *)timerWithTimeInterval:(NSTimeInterval)ti
+                            target:(id)aTarget
+                          selector:(SEL)aSelector
+                          userInfo:(id)userInfo
+                           repeats:(BOOL)yesOrNo {
+    NSTimer *t = _cr_timer_create(ti, yesOrNo);
+    t->_target = aTarget;
+    t->_selector = aSelector;
+    t->_userInfo = userInfo;
     return t;
 }
 
 + (NSTimer *)timerWithTimeInterval:(NSTimeInterval)interval
                            repeats:(BOOL)repeats
                              block:(void (^)(NSTimer *timer))block {
-    return [self scheduledTimerWithTimeInterval:interval repeats:repeats block:block];
+    NSTimer *t = _cr_timer_create(interval, repeats);
+    t->_block = [block copy];
+    return t;
+}
+
++ (NSTimer *)scheduledTimerWithTimeInterval:(NSTimeInterval)ti
+                                     target:(id)aTarget
+                                   selector:(SEL)aSelector
+                                   userInfo:(id)userInfo
+                                    repeats:(BOOL)yesOrNo {
+    NSTimer *t = [self timerWithTimeInterval:ti target:aTarget selector:aSelector userInfo:userInfo repeats:yesOrNo];
+    _cr_timer_start(t, _cr_timer_ms(ti));
+    return t;
+}
+
++ (NSTimer *)scheduledTimerWithTimeInterval:(NSTimeInterval)interval
+                                    repeats:(BOOL)repeats
+                                      block:(void (^)(NSTimer *timer))block {
+    NSTimer *t = [self timerWithTimeInterval:interval repeats:repeats block:block];
+    _cr_timer_start(t, _cr_timer_ms(interval));
+    return t;
 }
 
 - (BOOL)isValid { return _valid; }
@@ -269,9 +295,16 @@ static int _cr_timer_cb(void *context) {
 }
 
 /* -[NSRunLoop addTimer:forMode:]: any mode besides the default one (the common modes, the modal panel mode, the event
-   tracking mode) lets the timer fire in a modal session */
+   tracking mode) lets the timer fire in a modal session. The first call starts a timer which was made without a run
+   loop: it is due when its interval has passed since it was made. */
 - (void)_addToRunLoopMode:(NSString *)mode {
+    if (!_valid) return;
     if (mode && ![mode isEqualToString:NSDefaultRunLoopMode]) _commonModes = YES;
+    if (_timerId) return;
+    double left = _firstTime - _CRPlatformUnixTime();
+    if (left > _interval) left = _interval; /* the clock was set back */
+    _firstDelay = _cr_timer_ms(left) < _cr_timer_ms(_interval);
+    _cr_timer_start(self, _cr_timer_ms(left));
 }
 
 - (void)invalidate {
@@ -280,7 +313,7 @@ static int _cr_timer_cb(void *context) {
     if (_timerId) {
         _CRPlatformTimerStop(_timerId);
         _timerId = 0;
-        /* Balance __bridge_retained from scheduledTimerWithTimeInterval */
+        /* Balance __bridge_retained from _cr_timer_start */
         NSTimer *rel = (__bridge_transfer NSTimer *)(__bridge void *)self;
         (void)rel;
     }

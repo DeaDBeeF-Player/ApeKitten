@@ -236,6 +236,93 @@ static void test_timer_target_selector_and_user_info(void) {
     [repeating invalidate];
 }
 
+/* timerWithTimeInterval: makes a timer which does not fire before it is in a run loop */
+static void test_timer_waits_for_the_run_loop(void) {
+    cr_test_start_main_loop();
+    __block int fired = 0;
+    NSTimer *timer = [NSTimer timerWithTimeInterval:0.02 repeats:NO block:^(NSTimer *t) {
+        (void)t;
+        fired++;
+    }];
+    TestTimerTarget *target = [TestTimerTarget new];
+    NSTimer *targetTimer = [NSTimer timerWithTimeInterval:0.02 target:target selector:@selector(tick:)
+                                                 userInfo:@"payload" repeats:NO];
+    cr_test_pump_idle(200); /* negative: the interval passes, nothing fires */
+    ASSERT_EQ(fired, 0);
+    ASSERT_EQ(target.ticks, 0);
+    ASSERT_TRUE(timer.valid);
+    ASSERT_TRUE(targetTimer.valid);
+
+    [[NSRunLoop currentRunLoop] addTimer:timer forMode:NSDefaultRunLoopMode];
+    [[NSRunLoop currentRunLoop] addTimer:targetTimer forMode:NSRunLoopCommonModes];
+    ASSERT_EQ(fired, 0); /* not from inside the call */
+    ASSERT_TRUE(cr_test_pump_until(^BOOL { return fired >= 1 && target.ticks >= 1; }));
+    ASSERT_TRUE(!timer.valid);
+    ASSERT_TRUE([target.lastInfo isEqual:@"payload"]);
+    ASSERT_TRUE(target.lastTimer == targetTimer);
+    /* a timer which has ended does not start again */
+    [[NSRunLoop currentRunLoop] addTimer:timer forMode:NSDefaultRunLoopMode];
+    cr_test_pump_idle(150);
+    ASSERT_EQ(fired, 1);
+    ASSERT_EQ(target.ticks, 1);
+
+    /* neither does one which was invalidated before it was added; without a run loop -fire still works */
+    NSTimer *repeating = [NSTimer timerWithTimeInterval:0.02 repeats:YES block:^(NSTimer *t) {
+        (void)t;
+        fired++;
+    }];
+    [repeating fire];
+    ASSERT_EQ(fired, 2);
+    ASSERT_TRUE(repeating.valid);
+    [repeating invalidate];
+    [[NSRunLoop currentRunLoop] addTimer:repeating forMode:NSDefaultRunLoopMode];
+    cr_test_pump_idle(150);
+    ASSERT_EQ(fired, 2);
+    ASSERT_TRUE(!repeating.valid);
+}
+
+/* However often and for how many modes it is added, a timer fires once for each interval, and invalidating ends it */
+static void test_timer_added_more_than_once(void) {
+    cr_test_start_main_loop();
+    __block int once = 0, repeated = 0, late = 0;
+    NSTimer *timer = [NSTimer timerWithTimeInterval:0.02 repeats:NO block:^(NSTimer *t) {
+        (void)t;
+        once++;
+    }];
+    NSTimer *repeating = [NSTimer timerWithTimeInterval:0.2 repeats:YES block:^(NSTimer *t) {
+        (void)t;
+        repeated++;
+    }];
+    NSTimer *lateTimer = [NSTimer timerWithTimeInterval:0.2 repeats:YES block:^(NSTimer *t) {
+        (void)t;
+        late++;
+    }];
+    for (int i = 0; i < 2; i++) {
+        for (NSTimer *t in @[ timer, repeating ]) {
+            [[NSRunLoop currentRunLoop] addTimer:t forMode:NSDefaultRunLoopMode];
+            [[NSRunLoop currentRunLoop] addTimer:t forMode:NSRunLoopCommonModes];
+        }
+    }
+    NSDate *start = [NSDate date];
+    ASSERT_TRUE(cr_test_pump_until(^BOOL { return repeated >= 4; }));
+    ASSERT_TRUE(-[start timeIntervalSinceNow] > 0.7); /* 4 * 0.2 s: not twice as often */
+    ASSERT_EQ(once, 1);
+    [repeating invalidate];
+
+    /* added too late for its first time: that one is at once, the next ones have the whole interval */
+    ASSERT_EQ(late, 0);
+    start = [NSDate date];
+    [[NSRunLoop currentRunLoop] addTimer:lateTimer forMode:NSDefaultRunLoopMode];
+    ASSERT_TRUE(cr_test_pump_until(^BOOL { return late >= 1; }));
+    ASSERT_TRUE(-[start timeIntervalSinceNow] < 0.18);
+    ASSERT_TRUE(cr_test_pump_until(^BOOL { return late >= 4; }));
+    ASSERT_TRUE(-[start timeIntervalSinceNow] > 0.5);
+    [lateTimer invalidate];
+    cr_test_pump_idle(300); /* negative: none of them goes on */
+    ASSERT_EQ(repeated, 4);
+    ASSERT_EQ(late, 4);
+}
+
 /* signal wakes one waiter, broadcast wakes all of them; a waiter holds the lock again when its wait returns */
 static void test_condition_signal_and_broadcast(void) {
     NSCondition *condition = [NSCondition new];
@@ -302,5 +389,7 @@ void run_dispatch_tests(void) {
     RUN_TEST(test_timer_invalidated_before_it_fires);
     RUN_TEST(test_timer_invalidates_itself_in_its_block);
     RUN_TEST(test_timer_target_selector_and_user_info);
+    RUN_TEST(test_timer_waits_for_the_run_loop);
+    RUN_TEST(test_timer_added_more_than_once);
     RUN_TEST(test_condition_signal_and_broadcast);
 }
