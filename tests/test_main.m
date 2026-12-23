@@ -368,6 +368,11 @@ static void fail_if_ended_early(void) {
 }
 
 int main(int argc, const char *argv[]) {
+#if !defined(_WIN32) && CR_GTK == 4
+    /* No test uses the accessibility bus. GTK would look for it in every process and complain that there is none where
+       there is no desktop session; this is the setting it recommends then. One which the caller gave is kept. */
+    setenv("GTK_A11Y", "none", 0);
+#endif
     /* the cases of tests/test_sigterm.m, each in a process of its own */
     if (argc > 1 && strncmp(argv[1], "--sigterm-scenario=", 19) == 0) {
         @autoreleasepool {

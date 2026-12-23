@@ -56,9 +56,7 @@ static GtkWidget *shell_item_with_text(GtkWidget *shell, const char *text) {
     return found;
 }
 
-static void quiet_log_cb(const gchar *domain, GLogLevelFlags level, const gchar *message, gpointer data) {
-    (void)domain; (void)level; (void)message; (void)data;
-}
+static void select_item_cb(gpointer item) { gtk_menu_item_select(GTK_MENU_ITEM(item)); }
 
 static NSMenu *make_menu_with_underscores(void) {
     NSMenu *main = [[NSMenu alloc] initWithTitle:@"MainMenu"];
@@ -108,12 +106,9 @@ static void test_gtk3_menu_titles_keep_underscores(void) {
     /* a title which changes when the menu is shown again (validation) is escaped the same way */
     NSMenuItem *first = [main itemAtIndex:0].submenu.itemArray[0];
     first.title = @"renamed_item";
-    /* selecting an item of a bar which is not shown makes GTK complain that it has no event to pop up from */
-    guint quiet = g_log_set_handler("Gtk", (GLogLevelFlags)(G_LOG_LEVEL_WARNING | G_LOG_LEVEL_CRITICAL),
-                                    quiet_log_cb, NULL);
-    gtk_menu_item_select(GTK_MENU_ITEM(topItem));
+    gtk_widget_show(host); /* (a window which is not shown gets no key) */
+    _cr_gtk_test_in_key_press(host, select_item_cb, topItem);
     pump(2);
-    g_log_remove_handler("Gtk", quiet);
     menu = gtk_menu_item_get_submenu(GTK_MENU_ITEM(topItem));
     ASSERT_TRUE(shell_item_with_text(menu, "renamed_item") != NULL);
     ASSERT_TRUE(shell_item_with_text(menu, "my_playlist") == NULL);

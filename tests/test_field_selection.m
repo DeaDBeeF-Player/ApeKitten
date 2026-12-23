@@ -589,15 +589,13 @@ static void test_edited_cell_keeps_the_room_of_its_text_in_a_narrow_column(void)
     int room = 0, height = 0;
     GtkWidget *entry = [editor _gtkWidget];
     _cr_gtk_test_size(_cr_gtk_editable_text_widget(entry), &room, &height);
-    /* (GTK 3: the entry is its own text, the room is what its border and padding leave) */
-    GtkStyleContext *style = gtk_widget_get_style_context(entry);
 #if CR_GTK == 3
+    /* the entry is its own text, the room is what its border and padding leave */
+    GtkStyleContext *style = gtk_widget_get_style_context(entry);
     GtkBorder padding, border;
     gtk_style_context_get_padding(style, gtk_style_context_get_state(style), &padding);
     gtk_style_context_get_border(style, gtk_style_context_get_state(style), &border);
     if (_cr_gtk_editable_text_widget(entry) == entry) room -= padding.left + padding.right + border.left + border.right;
-#else
-    (void)style;
 #endif
 #endif
     ASSERT_TRUE(room >= (int)needed);

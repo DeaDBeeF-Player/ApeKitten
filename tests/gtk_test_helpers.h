@@ -323,6 +323,8 @@ static inline gboolean _cr_gtk_test_window_focus_change(GtkWidget *window, gbool
     ev->focus_change.window = g_object_ref(gtk_widget_get_window(window));
     ev->focus_change.send_event = TRUE;
     ev->focus_change.in = in ? 1 : 0;
+    /* (the X server's have the keyboard as their device; GDK warns about an event without one) */
+    gdk_event_set_device(ev, gdk_seat_get_keyboard(gdk_display_get_default_seat(gtk_widget_get_display(window))));
     gtk_main_do_event(ev);
     gdk_event_free(ev);
     return TRUE;
@@ -756,6 +758,42 @@ static inline void _cr_gtk_test_send_key_code(GtkWidget *window, GdkEventType ty
 static inline void _cr_gtk_test_send_key(GtkWidget *window, GdkEventType type, guint keyval, guint state) {
     _cr_gtk_test_send_key_code(window, type, keyval, 0, state);
 }
+
+typedef struct {
+    void (*fn)(gpointer data);
+    gpointer data;
+} _CRGtkTestKeyWork;
+
+static inline gboolean _cr_gtk_test_key_work_cb(GtkWidget *w, GdkEvent *ev, gpointer data) {
+    (void)w; (void)ev;
+    _CRGtkTestKeyWork *work = data;
+    if (work->fn) work->fn(work->data);
+    work->fn = NULL;
+    return TRUE;
+}
+
+/* Runs fn while GTK handles a key press in the toplevel of w (a key which nothing uses): a menu which opens needs an
+   event which opened it, as it has when the user opens it with the keyboard; GTK warns about one without */
+static inline void _cr_gtk_test_in_key_press(GtkWidget *w, void (*fn)(gpointer data), gpointer data) {
+    GtkWidget *window = gtk_widget_get_toplevel(w);
+    _CRGtkTestKeyWork work = { fn, data };
+    gulong id = g_signal_connect(window, "event", G_CALLBACK(_cr_gtk_test_key_work_cb), &work);
+    _cr_gtk_test_send_key(window, GDK_KEY_PRESS, GDK_KEY_VoidSymbol, 0);
+    g_signal_handler_disconnect(window, id);
+}
+
+static inline void _cr_gtk_test_select_bar_item_cb(gpointer item) {
+    gtk_menu_shell_select_item(GTK_MENU_SHELL(gtk_widget_get_parent(item)), item);
+}
+
+/* Opens the menu of an item of a menu bar in a window, as the keyboard does */
+static inline void _cr_gtk_test_open_bar_item(GtkWidget *item) {
+    _cr_gtk_test_in_key_press(item, _cr_gtk_test_select_bar_item_cb, item);
+}
+
+static inline void _cr_gtk_test_popup_open_cb(gpointer popup) {
+    gtk_combo_box_popup(GTK_COMBO_BOX(popup));
+}
 #endif
 
 /* A key press for the toplevel window; the key release follows. YES if the key was used up before GTK's own handling of
@@ -939,7 +977,7 @@ static inline void _cr_gtk_test_popup_choose(GtkWidget *popup, int index) {
    popover (GTK 4). */
 static inline void _cr_gtk_test_popup_open(GtkWidget *popup) {
 #if CR_GTK == 3
-    gtk_combo_box_popup(GTK_COMBO_BOX(popup));
+    _cr_gtk_test_in_key_press(popup, _cr_gtk_test_popup_open_cb, popup);
 #else
     _cr_gtk_test_popover_popup(_cr_gtk_test_find(popup, _CR_TEST_POPOVER));
 #endif
@@ -1034,6 +1072,19 @@ static inline gboolean _cr_gtk_test_real_escape(GtkWidget *toplevel) {
     fake(gdk_x11_display_get_xdisplay(display), keycode, 0, 0);
     gdk_display_sync(display);
     return TRUE;
+}
+
+/* The picture of a drag is on the screen: a window under the pointer. After a drag which was cancelled or dropped where
+   nothing takes it GTK slides the picture back to where it came from, for about half a second after the end of the drag:
+   a test waits until it is gone, or it takes the pointer's place from the windows of the next test. */
+static inline gboolean _cr_gtk_test_drag_icon_shown(void) {
+    GList *windows = gtk_window_list_toplevels();
+    gboolean shown = FALSE;
+    for (GList *l = windows; l && !shown; l = l->next) {
+        shown = gtk_window_get_type_hint(l->data) == GDK_WINDOW_TYPE_HINT_DND && gtk_widget_get_mapped(l->data);
+    }
+    g_list_free(windows);
+    return shown;
 }
 #endif
 

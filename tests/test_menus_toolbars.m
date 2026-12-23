@@ -501,12 +501,6 @@ static GtkWidget *popover_menu_in(GtkWidget *w) {
 }
 #endif
 
-#if !defined(_WIN32) && CR_GTK == 3
-static void quiet_log_cb(const gchar *domain, GLogLevelFlags level, const gchar *message, gpointer data) {
-    (void)domain; (void)level; (void)message; (void)data;
-}
-#endif
-
 /* The menus of the bar: the delegate hears that one opens and closes */
 static void test_menu_delegate_hears_a_bar_menu_open_and_close(void) {
     [NSApplication sharedApplication];
@@ -535,14 +529,11 @@ static void test_menu_delegate_hears_a_bar_menu_open_and_close(void) {
 #if CR_GTK == 3
     GtkWidget *item = bar ? _cr_gtk_first_child(bar) : NULL;
     if (item) {
-        guint quiet = g_log_set_handler("Gtk", (GLogLevelFlags)(G_LOG_LEVEL_WARNING | G_LOG_LEVEL_CRITICAL),
-                                        quiet_log_cb, NULL);
-        gtk_menu_shell_select_item(GTK_MENU_SHELL(bar), item);
+        _cr_gtk_test_open_bar_item(item);
         pump(5);
         gtk_menu_shell_deselect(GTK_MENU_SHELL(bar));
         gtk_menu_shell_cancel(GTK_MENU_SHELL(bar)); /* (no grab of the bar is left to the next tests) */
         pump(5);
-        g_log_remove_handler("Gtk", quiet);
         opened = YES;
     }
 #else
@@ -591,15 +582,13 @@ static void test_bar_menu_closes_before_the_action(void) {
     GtkWidget *bar = bar_of(window);
     GtkWidget *item = bar ? _cr_gtk_first_child(bar) : NULL;
 #if CR_GTK == 3
-    guint quiet = g_log_set_handler("Gtk", (GLogLevelFlags)(G_LOG_LEVEL_WARNING | G_LOG_LEVEL_CRITICAL), quiet_log_cb, NULL);
     if (item) {
-        gtk_menu_shell_select_item(GTK_MENU_SHELL(bar), item);
+        _cr_gtk_test_open_bar_item(item);
         pump(5);
         choose_item(gtk_menu_item_get_submenu(GTK_MENU_ITEM(item)), "Item");
         gtk_menu_shell_cancel(GTK_MENU_SHELL(bar)); /* (no grab of the bar is left to the next tests) */
     }
     pump(5);
-    g_log_remove_handler("Gtk", quiet);
 #else
     GtkWidget *popover = item ? popover_menu_in(item) : NULL;
     if (popover) {
@@ -652,7 +641,7 @@ static GtkWidget *open_bar_menu(GtkWidget *bar, int index) {
     while (item && index-- > 0) item = _cr_gtk_next_sibling(item);
     if (!item) return NULL;
 #if CR_GTK == 3
-    gtk_menu_shell_select_item(GTK_MENU_SHELL(bar), item);
+    _cr_gtk_test_open_bar_item(item);
 #else
     item = popover_menu_in(item);
     if (item) gtk_popover_popup(GTK_POPOVER(item));
@@ -736,9 +725,6 @@ static void test_bar_menu_shows_the_items_of_its_delegate_when_it_opens(void) {
     NSWindow *window = show_window(nil);
     pump(20);
     GtkWidget *bar = bar_of(window);
-#if CR_GTK == 3
-    guint quiet = g_log_set_handler("Gtk", (GLogLevelFlags)(G_LOG_LEVEL_WARNING | G_LOG_LEVEL_CRITICAL), quiet_log_cb, NULL);
-#endif
     BOOL built = bar && bar_entry(bar, "One") && !bar_entry(bar, "Two") && !bar_entry(bar, "Optional");
     BOOL added = NO, addedStaysOpen = NO, kept = NO, removed = NO, shown = NO, hidden = NO, idle = NO, barKept = NO;
     if (built) {
@@ -772,9 +758,6 @@ static void test_bar_menu_shows_the_items_of_its_delegate_when_it_opens(void) {
         pump(20);
         barKept = bar_of(window) == bar;
     }
-#if CR_GTK == 3
-    g_log_remove_handler("Gtk", quiet);
-#endif
     NSApp.mainMenu = previous;
     [window close];
     pump(5);

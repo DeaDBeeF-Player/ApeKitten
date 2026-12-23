@@ -443,34 +443,6 @@ static void test_tab_style_drop_copies_with_alt(void) {
     ob_tab_drop(2, NSDragOperationCopy, NSDragOperationCopy);
 }
 
-/* Escape: the source ends with no operation and nobody got anything */
-static void test_cancelled_drag_ends_with_no_operation(void) {
-    OBSetup *s = ob_setup();
-    if (!s) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
-    ASSERT_TRUE(ob_begin_drag(s));
-    ob_move_over(s, s.tx, s.ty);
-    ASSERT_TRUE(s.target.motions > 0);
-    ASSERT_TRUE(_cr_gtk_test_real_escape(s.top));
-    pump_until(^BOOL { return s.source.ended > 0; });
-    _cr_gtk_test_real_button(s.top, FALSE);
-    pump(10);
-    ASSERT_EQ(s.source.ended, 1);
-    ASSERT_EQ((long long)s.source.endedOp, (long long)NSDragOperationNone);
-    ASSERT_EQ(s.target.received, 0);
-    ASSERT_EQ(s.dest.performed, 0);
-    ob_teardown(s);
-}
-
-static BOOL ob_icon_shown(void) {
-    GList *windows = gtk_window_list_toplevels();
-    BOOL shown = NO;
-    for (GList *l = windows; l && !shown; l = l->next) {
-        shown = gtk_window_get_type_hint(l->data) == GDK_WINDOW_TYPE_HINT_DND && gtk_widget_get_mapped(l->data);
-    }
-    g_list_free(windows);
-    return shown;
-}
-
 /* The drag stops where the pointer is: with Escape, or with the release of the button. Waits for the end of the session
    and for the icon, which slides back after a cancel and is in the way of the next drag. */
 static void ob_stop(OBSetup *s, BOOL escape) {
@@ -479,7 +451,23 @@ static void ob_stop(OBSetup *s, BOOL escape) {
     pump_until(^BOOL { return s.source.ended > 0; });
     if (escape) _cr_gtk_test_real_button(s.top, FALSE);
     pump(10);
-    pump_until(^BOOL { return !ob_icon_shown(); });
+    pump_until(^BOOL { return !_cr_gtk_test_drag_icon_shown(); });
+}
+
+/* Escape: the source ends with no operation and nobody got anything */
+static void test_cancelled_drag_ends_with_no_operation(void) {
+    OBSetup *s = ob_setup();
+    if (!s) SKIP_TEST("needs a real pointer (GTK 3 on X11)");
+    ASSERT_TRUE(ob_begin_drag(s));
+    ob_move_over(s, s.tx, s.ty);
+    ASSERT_TRUE(s.target.motions > 0);
+    ob_stop(s, YES);
+    ASSERT_TRUE(!_cr_gtk_test_drag_icon_shown());
+    ASSERT_EQ(s.source.ended, 1);
+    ASSERT_EQ((long long)s.source.endedOp, (long long)NSDragOperationNone);
+    ASSERT_EQ(s.target.received, 0);
+    ASSERT_EQ(s.dest.performed, 0);
+    ob_teardown(s);
 }
 
 /* A drag which stops right after the pointer came over the view, before the source has the view's answer: whatever the

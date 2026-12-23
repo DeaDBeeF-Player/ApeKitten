@@ -484,8 +484,8 @@ static void test_equal_segments_fill_the_width_of_the_control(void) {
     NSWindow *win = make_window(@[ segs ]);
     pump(50);
     GtkWidget *box = [segs _gtkWidget];
-    int w[3];
-    for (int k = 0; k < 3; k++) w[k] = gtk_widget_get_allocated_width(nth_toggle(box, k));
+    int w[3], height = 0;
+    for (int k = 0; k < 3; k++) _cr_gtk_test_size(nth_toggle(box, k), &w[k], &height);
     ASSERT_TRUE(w[0] + w[1] + w[2] >= 350);
     ASSERT_TRUE(w[0] >= 115 && abs(w[0] - w[1]) <= 1 && abs(w[1] - w[2]) <= 1);
     [win orderOut:nil];

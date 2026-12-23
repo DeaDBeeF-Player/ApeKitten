@@ -38,7 +38,8 @@ static NSWindow *open_window(CGFloat width, CGFloat height) {
 /* --- Conversion --- */
 
 static NSArray<NSView *> *make_controls(NSView *content) {
-    NSSlider *slider = [[NSSlider alloc] initWithFrame:NSMakeRect(20, 20, 200, 24)];
+    /* (as high as the scale of the GTK theme needs: GTK warns about a lower one) */
+    NSSlider *slider = [[NSSlider alloc] initWithFrame:NSMakeRect(20, 20, 200, 36)];
     NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(20, 60, 200, 24)];
     NSButton *button = [NSButton buttonWithTitle:@"Button" target:nil action:NULL];
     button.frame = NSMakeRect(20, 100, 120, 28);

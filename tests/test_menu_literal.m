@@ -317,9 +317,7 @@ static void test_undo_and_redo_titles_are_shown_literally(void) {
 }
 
 #if CR_GTK == 3
-static void quiet_log_cb(const gchar *domain, GLogLevelFlags level, const gchar *message, gpointer data) {
-    (void)domain; (void)level; (void)message; (void)data;
-}
+static void select_item_cb(gpointer item) { gtk_menu_item_select(GTK_MENU_ITEM(item)); }
 
 /* A bar which is open again (validation) shows the new titles the same way */
 static void test_gtk3_changed_title_is_shown_literally(void) {
@@ -340,11 +338,9 @@ static void test_gtk3_changed_title_is_shown_literally(void) {
     }
     g_list_free(items);
     ASSERT_TRUE(edit != NULL);
-    guint quiet = g_log_set_handler("Gtk", (GLogLevelFlags)(G_LOG_LEVEL_WARNING | G_LOG_LEVEL_CRITICAL), quiet_log_cb,
-                                    NULL);
-    gtk_menu_item_select(GTK_MENU_ITEM(edit));
+    gtk_widget_show(host); /* (a window which is not shown gets no key) */
+    _cr_gtk_test_in_key_press(host, select_item_cb, edit);
     pump(2);
-    g_log_remove_handler("Gtk", quiet);
     check_literal_label(bar, @"Undo Drag & drop _x <b>");
     g_object_unref(bar);
     destroy_host(host);

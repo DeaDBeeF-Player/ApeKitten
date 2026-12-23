@@ -1265,6 +1265,7 @@ static void test_drag_and_drop_between_views(void) {
     ASSERT_TRUE(_cr_gtk_test_real_button(top, FALSE)); /* let go of the button the test pressed */
     pump_events_until(^BOOL { return left.ups >= 1; });
     ASSERT_EQ(left.ups, 1);
+    PUMP_UNTIL(!_cr_gtk_test_drag_icon_shown());
     [window orderOut:nil];
 #endif
 }
@@ -1312,6 +1313,7 @@ static void test_drop_on_a_blocked_window_is_refused(void) {
     BOOL ended = pump_until_timeout(^BOOL { return left.ended == 1; }, 5000);
     if (!ended) _cr_gtk_test_real_escape(top);
     pump_idle(100);
+    PUMP_UNTIL(!_cr_gtk_test_drag_icon_shown());
     [window endSheet:sheet];
     pump_idle(50);
     [window orderOut:nil];
