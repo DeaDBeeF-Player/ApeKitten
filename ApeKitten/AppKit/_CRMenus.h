@@ -34,6 +34,9 @@ extern void _CRMenuRefreshEnd(void);
    submenus, where the toolkit says when they open. */
 extern void _CRMenuWillOpen(NSMenu *menu);
 extern void _CRMenuDidClose(NSMenu *menu);
+/* The context menu which is open is gone: its delegate hears menuDidClose:, once. Called by _CRMenuItemPerform, as in
+   AppKit before the action of the chosen item, and when _crb_menu_popup returns. */
+extern void _CRContextMenuDidClose(void);
 
 NS_ASSUME_NONNULL_END
 

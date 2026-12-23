@@ -177,6 +177,15 @@ void _CRMenuDidClose(NSMenu *menu) {
     if (delegate && [delegate respondsToSelector:@selector(menuDidClose:)]) [delegate menuDidClose:menu];
 }
 
+/* The context menu which is open, until its delegate heard that it closed */
+static NSMenu *g_openContextMenu;
+
+void _CRContextMenuDidClose(void) {
+    NSMenu *menu = g_openContextMenu;
+    g_openContextMenu = nil;
+    if (menu) _CRMenuDidClose(menu);
+}
+
 static void _cr_menu_notify_needs_update(NSMenu *menu) {
     if (!menu) return;
     _cr_menu_ask_delegate(menu);
@@ -424,7 +433,7 @@ static BOOL _cr_context_menu_location(NSEvent *event, NSView *view, NSPoint *at)
 }
 
 /* As in AppKit, the delegate is asked to update the menu, then hears that it opens, and that it closed once the menu is
-   gone (the action of the chosen item has been sent then: this returns after it) */
+   gone, before the action of the chosen item is sent; this returns after the action */
 + (void)popUpContextMenu:(NSMenu *)menu withEvent:(NSEvent *)event forView:(NSView *)view {
     if (!menu || !view) return;
     NSPoint where;
@@ -433,10 +442,13 @@ static BOOL _cr_context_menu_location(NSEvent *event, NSView *view, NSPoint *at)
     _cr_menu_ask_delegate(menu);
     NSMenu *outer = g_menuUpdatedForOpening;
     g_menuUpdatedForOpening = menu;
+    NSMenu *outerOpen = g_openContextMenu;
+    g_openContextMenu = menu;
     _CRMenuWillOpen(menu);
     _crb_menu_popup(menu, view, located ? &where : NULL);
     g_menuUpdatedForOpening = outer;
-    _CRMenuDidClose(menu);
+    _CRContextMenuDidClose();
+    g_openContextMenu = outerOpen;
 }
 
 @end

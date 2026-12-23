@@ -9,6 +9,7 @@
  */
 
 #import "_CREvents.h"
+#import "_CRMenus.h"
 #import "_CRWindow.h"
 #import <objc/runtime.h>
 #import <string.h>
@@ -20,6 +21,7 @@
 @end
 
 void _CRMenuItemPerform(NSMenuItem *item, NSView *contextView) {
+    if (contextView) _CRContextMenuDidClose();
     id target = item.target;
     SEL sel = item.action;
     if (!target && sel) {

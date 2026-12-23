@@ -17,7 +17,8 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/* Shows a context menu of view and returns when it is closed, after the action of the chosen item has been sent. at: where
+/* Shows a context menu of view and returns when it is closed, after the action of the chosen item has been sent. The menu
+   is taken down before _CRMenuItemPerform, which tells the delegate of the menu that it closed. at: where
    it opens, in the coordinates of the view; NULL: no position (it opens at the view). */
 extern void _crb_menu_popup(NSMenu *menu, NSView *view, const NSPoint *_Nullable at);
 /* The name of the program, for the title of the application menu when nothing else names it; nil if not known */

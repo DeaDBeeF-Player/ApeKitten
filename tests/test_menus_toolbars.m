@@ -255,6 +255,11 @@ static void test_menu_bar_follows_the_main_menu(void) {
     (void)menu;
     [_log addObject:@"close"];
 }
+/* the action of an item of the menu */
+- (void)chosen:(id)sender {
+    (void)sender;
+    [_log addObject:@"action"];
+}
 @end
 
 /* A delegate which fills its menu again each time it is asked, as a list of files is. It stops after a while, for the
@@ -341,6 +346,53 @@ static void test_menu_delegate_hears_a_context_menu_open_and_close(void) {
     pump(5);
     ASSERT_TRUE(same_strings(whileOpen, (@[ @"update", @"open" ])));
     ASSERT_TRUE(same_strings(delegate.log, (@[ @"update", @"open", @"close" ])));
+}
+
+/* The user's choice of the first item of a menu which is open: a click on it, or on Windows the keys */
+#ifdef _WIN32
+static void choose_first_item(HWND hwnd) {
+    PostMessageW(hwnd, WM_KEYDOWN, VK_DOWN, 1);
+    PostMessageW(hwnd, WM_KEYDOWN, VK_RETURN, 1);
+}
+#else
+static BOOL choose_item(GtkWidget *menu, const char *title) {
+    GtkWidget *entry = menu ? _cr_gtk_test_menu_entry(_cr_gtk_test_menu_main_page(menu), title) : NULL;
+    if (!entry) return NO;
+#if CR_GTK == 3
+    gtk_menu_shell_activate_item(GTK_MENU_SHELL(menu), entry, TRUE);
+#else
+    g_signal_emit_by_name(entry, "clicked");
+#endif
+    return YES;
+}
+#endif
+
+/* As in AppKit: the delegate hears that the menu closed before the action of the chosen item is sent */
+static void test_context_menu_closes_before_the_action(void) {
+    NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 360, 200)];
+    NSWindow *window = show_window(content);
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Context"];
+    MTMenuDelegate *delegate = [[MTMenuDelegate alloc] init];
+    [menu addItemWithTitle:@"Item" action:@selector(chosen:) keyEquivalent:@""].target = delegate;
+    menu.delegate = delegate;
+    for (int time = 0; time < 2; time++) { /* the same when it is opened again */
+        [delegate.log removeAllObjects];
+        later(150, ^{
+#ifdef _WIN32
+            choose_first_item(_cr_win32_window_hwnd(window));
+#else
+            choose_item(_cr_gtk_test_find([content _gtkWidget], _CR_TEST_CONTEXT_MENU), "Item");
+            close_context_menu(content); /* (if there was no such item) */
+#endif
+        });
+        [NSMenu popUpContextMenu:menu withEvent:(NSEvent * _Nonnull)nil forView:content];
+        NSArray<NSString *> *returned = [delegate.log copy];
+        pump(5);
+        ASSERT_TRUE(same_strings(returned, (@[ @"update", @"open", @"close", @"action" ])));
+        ASSERT_TRUE(same_strings(delegate.log, returned));
+    }
+    [window close];
+    pump(5);
 }
 
 #ifndef _WIN32
@@ -512,6 +564,57 @@ static void test_menu_delegate_hears_a_bar_menu_open_and_close(void) {
     ASSERT_TRUE([delegate.log containsObject:@"open"]);
     ASSERT_TRUE([delegate.log containsObject:@"close"]);
     ASSERT_TRUE([delegate.log indexOfObject:@"open"] < [delegate.log indexOfObject:@"close"]);
+}
+
+/* A menu of the bar, too, is closed before the action of the chosen item */
+static void test_bar_menu_closes_before_the_action(void) {
+    [NSApplication sharedApplication];
+    NSMenu *previous = NSApp.mainMenu;
+    NSMenu *main = [[NSMenu alloc] initWithTitle:@"Main"];
+    NSMenuItem *file = add_submenu(main, @"File", @[]);
+    MTMenuDelegate *delegate = [[MTMenuDelegate alloc] init];
+    [file.submenu addItemWithTitle:@"Item" action:@selector(chosen:) keyEquivalent:@""].target = delegate;
+    file.submenu.delegate = delegate;
+    NSApp.mainMenu = main;
+    NSWindow *window = show_window(nil);
+    pump(10);
+    [delegate.log removeAllObjects];
+#ifdef _WIN32
+    HWND hwnd = _cr_win32_window_hwnd(window);
+    later(150, ^{
+        PostMessageW(hwnd, WM_KEYDOWN, VK_DOWN, 1); /* opens the menu */
+        choose_first_item(hwnd);
+        later(500, ^{ EndMenu(); }); /* (not left open if the item was not chosen) */
+    });
+    SendMessageW(hwnd, WM_SYSCOMMAND, SC_KEYMENU, 0);
+#else
+    GtkWidget *bar = bar_of(window);
+    GtkWidget *item = bar ? _cr_gtk_first_child(bar) : NULL;
+#if CR_GTK == 3
+    guint quiet = g_log_set_handler("Gtk", (GLogLevelFlags)(G_LOG_LEVEL_WARNING | G_LOG_LEVEL_CRITICAL), quiet_log_cb, NULL);
+    if (item) {
+        gtk_menu_shell_select_item(GTK_MENU_SHELL(bar), item);
+        pump(5);
+        choose_item(gtk_menu_item_get_submenu(GTK_MENU_ITEM(item)), "Item");
+        gtk_menu_shell_cancel(GTK_MENU_SHELL(bar)); /* (no grab of the bar is left to the next tests) */
+    }
+    pump(5);
+    g_log_remove_handler("Gtk", quiet);
+#else
+    GtkWidget *popover = item ? popover_menu_in(item) : NULL;
+    if (popover) {
+        gtk_popover_popup(GTK_POPOVER(popover));
+        pump(5);
+        choose_item(popover, "Item");
+    }
+#endif
+#endif
+    pump(10);
+    NSApp.mainMenu = previous;
+    [window close];
+    pump(5);
+    [delegate.log removeObject:@"update"];
+    ASSERT_TRUE(same_strings(delegate.log, (@[ @"open", @"close", @"action" ])));
 }
 
 #ifndef _WIN32
@@ -1095,6 +1198,8 @@ void run_menus_toolbars_tests(void) {
     RUN_TEST(test_menu_bar_follows_the_main_menu);
     RUN_TEST(test_menu_filled_by_its_delegate_builds_the_bar_once);
     RUN_TEST(test_menu_delegate_hears_a_context_menu_open_and_close);
+    RUN_TEST(test_context_menu_closes_before_the_action);
+    RUN_TEST(test_bar_menu_closes_before_the_action);
 #ifndef _WIN32
     RUN_TEST(test_context_menu_states_are_not_those_of_the_bar);
 #endif
