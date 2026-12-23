@@ -141,7 +141,7 @@ static void answer(TestSocket client, const char *path) {
         send_all(client, head, strlen(head));
         for (int i = 0; i < 10; i++) {
             usleep(400000);
-            send_all(client, "0123456789" + i, 1);
+            send_all(client, &"0123456789"[i], 1);
         }
     } else {
         reply(client, "400 Bad Request", "", "", 0);
