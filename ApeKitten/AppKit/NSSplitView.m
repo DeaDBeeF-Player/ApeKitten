@@ -124,7 +124,6 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
     CGFloat along = _vertical ? f.size.width : f.size.height;
     p->size = along > 1.0 ? along : -1.0;
     p->laidOutSize = -1.0;
-    if (index > _panes.count) index = _panes.count;
     [_panes insertObject:p atIndex:index];
     [self _relayout];
 }
@@ -152,10 +151,16 @@ static BOOL _cr_pane_collapsed(_CRSplitPane *p) {
    end is the end. The order of the subviews follows only while all of them are arranged. */
 - (void)insertArrangedSubview:(NSView *)view atIndex:(NSInteger)index {
     if (!view) return;
+    NSUInteger to = (NSUInteger)index;
+    if (index < 0 || to > _panes.count) {
+        /* (Apple's raises NSRangeException) */
+        fprintf(stderr, "[AppKit] insertArrangedSubview:atIndex: index %ld is beyond the %lu panes of the split view\n",
+                (long)index, (unsigned long)_panes.count);
+        abort();
+    }
     if (view.superview != self) {
         [super addSubview:view]; /* a subview, but arranged only below */
     }
-    NSUInteger to = index < 0 ? 0 : (NSUInteger)index;
     _CRSplitPane *pane = [self _paneForView:view];
     if (pane) {
         NSMutableArray<_CRSplitPane *> *ordered = [_panes mutableCopy];

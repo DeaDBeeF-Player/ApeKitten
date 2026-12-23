@@ -13,6 +13,11 @@
 #import "test_harness.h"
 #import <objc/runtime.h>
 #include <math.h>
+#if !defined(_WIN32) && !defined(__APPLE__)
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 #ifndef __APPLE__
 #import "../ApeKitten/AppKit/_CRView.h"
 #endif
@@ -1201,6 +1206,32 @@ static void test_split_view_insert_moves_an_arranged_view(void) {
         [window close];
     }
 }
+
+#if !defined(_WIN32) && !defined(__APPLE__)
+/* An index before the first or after the last place ends the program (on macOS it raises NSRangeException) */
+static void test_split_view_insert_out_of_range(void) {
+    NSSplitView *split = [[NSSplitView alloc] initWithFrame:NSMakeRect(0, 0, 602, 100)];
+    NSView *a = plain(100, 100), *b = plain(100, 100), *n = plain(100, 100);
+    [split addArrangedSubview:a];
+    [split addArrangedSubview:b];
+    const struct { NSView *view; NSInteger index; BOOL ends; } calls[] = {
+        { n, 0, NO }, { n, 2, NO }, { n, 3, YES }, { n, -1, YES }, { a, 1, NO }, { a, 2, NO }, { a, 3, YES }, { a, -1, YES },
+    };
+    for (size_t i = 0; i < sizeof(calls) / sizeof(calls[0]); i++) {
+        fflush(NULL);
+        pid_t child = fork();
+        if (child == 0) {
+            fclose(stderr);
+            [split insertArrangedSubview:calls[i].view atIndex:calls[i].index];
+            _exit(0);
+        }
+        int status = 0;
+        ASSERT_TRUE(child > 0 && waitpid(child, &status, 0) == child);
+        if (calls[i].ends) ASSERT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
+        else ASSERT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    }
+}
+#endif
 
 static BOOL priorities_are(NSSplitView *split, NSArray<NSNumber *> *expected) {
     BOOL same = split.arrangedSubviews.count == expected.count;
@@ -2664,6 +2695,9 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_split_view_panes_follow_the_order_of_the_subviews);
     RUN_TEST(test_split_view_arranged_panes_keep_their_order);
     RUN_TEST(test_split_view_insert_moves_an_arranged_view);
+#if !defined(_WIN32) && !defined(__APPLE__)
+    RUN_TEST(test_split_view_insert_out_of_range);
+#endif
     RUN_TEST(test_split_view_holding_priorities_stay_with_the_places);
     RUN_TEST(test_split_view_new_pane_holds_its_size);
     RUN_TEST(test_split_view_hidden_pane_gives_its_room);
