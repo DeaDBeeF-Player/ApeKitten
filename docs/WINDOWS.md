@@ -152,7 +152,8 @@ What Wine's GDI+ lacks, and therefore is not tested (the backend asks for it the
 - Layout runs from a posted message, and before anything which needs it (painting, hit testing).
 - Input goes through the same dispatch as on Linux. A primary click gives the focus to a view which accepts it, and
   Tab moves it.
-- An alert is a task dialog (`TaskDialogIndirect`). An alert which is a sheet runs as a modal dialog over its window.
+- An alert is a task dialog (`TaskDialogIndirect`), without a close button, as on macOS. An alert which is a sheet runs as
+  a modal dialog over its window.
 - A sheet is an owned window over a disabled owner.
 - Dead keys and input methods are not supported in views yet. `NSScreen.screens` lists every monitor, the primary one
   first, with its work area (without the task bar) as `visibleFrame`.

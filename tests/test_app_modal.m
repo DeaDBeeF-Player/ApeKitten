@@ -9,6 +9,7 @@
  */
 #import <Cocoa/Cocoa.h>
 #import "test_harness.h"
+#import "../ApeKitten/AppKit/backend/_crb_alert.h"
 #ifdef _WIN32
 #import "../ApeKitten/AppKit/win32/_cr_win32_ui.h"
 extern void _CRPlatformPumpMainLoop(unsigned int milliseconds);
@@ -258,6 +259,123 @@ static void test_escape_in_an_alert(void) {
             }
             ASSERT_EQ(stayed, answers[i] == 0);
             ASSERT_EQ(code, answers[i] ? answers[i] : NSAlertFirstButtonReturn);
+        }
+    }
+    [parent close];
+    pump();
+}
+
+/* A close which comes from outside: the window manager, Alt+F4, the task bar */
+static void close_alert_from_outside(void) {
+    void *alert = open_alert();
+    if (!alert) return;
+#ifdef _WIN32
+    PostMessageW(alert, WM_SYSCOMMAND, SC_CLOSE, 0);
+#else
+    gtk_window_close(GTK_WINDOW(alert));
+#endif
+}
+
+/* Whether the alert which is open offers a close button */
+static BOOL alert_has_close_button(void) {
+    void *alert = open_alert();
+#ifdef _WIN32
+    return alert && (GetWindowLongPtrW(alert, GWL_STYLE) & WS_SYSMENU) != 0;
+#else
+    return alert && gtk_window_get_deletable(GTK_WINDOW(alert));
+#endif
+}
+
+/* An alert has no close button. A close which comes all the same is Escape: it answers Cancel, or nothing: a question
+   with the buttons No and Yes is never answered by it. */
+static void test_closing_an_alert_is_escape(void) {
+    [NSApplication sharedApplication];
+    NSArray<NSArray<NSString *> *> *sets = @[ @[], @[ @"OK" ], @[ @"No", @"Yes" ], @[ @"Yes", @"No", @"Cancel" ] ];
+    const NSModalResponse answers[] = { 0, 0, 0, NSAlertThirdButtonReturn };
+    NSWindow *parent = show_window(300, 220);
+    for (NSUInteger i = 0; i < sets.count; i++) {
+        for (int sheet = 0; sheet < 2; sheet++) {
+            NSAlert *alert = [[NSAlert alloc] init];
+            alert.messageText = @"Close";
+            for (NSString *title in sets[i]) [alert addButtonWithTitle:title];
+            __block BOOL stayed = NO, closable = YES;
+            __block NSModalResponse code = 0;
+            after(0.3, ^{
+                closable = alert_has_close_button();
+                close_alert_from_outside();
+            });
+            after(0.9, ^{
+                stayed = open_alert() != NULL;
+                press_first_button_of_alert();
+            });
+            if (sheet) {
+                [alert beginSheetModalForWindow:parent completionHandler:^(NSModalResponse response) { code = response; }];
+                for (int turn = 0; turn < 40 && (!code || turn < 20); turn++) pump();
+            } else {
+                code = [alert runModal];
+                for (int turn = 0; turn < 20; turn++) pump(); /* the second timer */
+            }
+            ASSERT_EQ(code, answers[i] ? answers[i] : NSAlertFirstButtonReturn);
+            ASSERT_EQ(stayed, answers[i] == 0);
+            ASSERT_TRUE(!closable);
+        }
+    }
+    [parent close];
+    pump();
+}
+
+@interface NSAlert (CRModalTest)
+- (_CRAlertSpec *)_spec;
+@end
+
+/* The buttons as the program sees them; Escape as a key equivalent which the program gives or takes away (all measured on
+   macOS) */
+static void test_alert_buttons_and_their_escape(void) {
+    [NSApplication sharedApplication];
+    NSAlert *alert = [[NSAlert alloc] init];
+    ASSERT_EQ(alert.buttons.count, 0);
+    NSButton *no = [alert addButtonWithTitle:@"No"];
+    NSButton *yes = [alert addButtonWithTitle:@"Yes"];
+    NSButton *cancel = [alert addButtonWithTitle:@"Cancel"];
+    ASSERT_EQ(alert.buttons.count, 3);
+    ASSERT_TRUE(alert.buttons[1] == yes);
+    ASSERT_STR_EQ([yes.title UTF8String], "Yes");
+    ASSERT_STR_EQ([no.keyEquivalent UTF8String], "\r");
+    ASSERT_STR_EQ([yes.keyEquivalent UTF8String], "");
+    ASSERT_STR_EQ([cancel.keyEquivalent UTF8String], "\033");
+    ASSERT_EQ(yes.tag, NSAlertSecondButtonReturn);
+
+    /* an alert which cannot be shown answers what Escape does or its only button, and never picks one of several */
+    ASSERT_EQ([alert _spec].notShownResponse, NSAlertThirdButtonReturn);
+    cancel.keyEquivalent = @"";
+    ASSERT_EQ([alert _spec].notShownResponse, NSModalResponseAbort);
+    ASSERT_EQ([[[NSAlert alloc] init] _spec].notShownResponse, NSAlertFirstButtonReturn);
+
+    if (!can_press_keys()) return;
+    NSWindow *parent = show_window(300, 220);
+    for (int sheet = 0; sheet < 2; sheet++) {
+        for (int given = 0; given < 2; given++) { /* Escape taken from Cancel, given to No */
+            alert = [[NSAlert alloc] init];
+            alert.messageText = @"Escape";
+            [alert addButtonWithTitle:@"Yes"];
+            NSButton *second = [alert addButtonWithTitle:given ? @"No" : @"Cancel"];
+            second.keyEquivalent = given ? @"\033" : @"";
+            __block BOOL stayed = NO;
+            __block NSModalResponse code = 0;
+            after(0.3, ^{ press_escape_in_alert(); });
+            after(0.9, ^{
+                stayed = open_alert() != NULL;
+                press_first_button_of_alert();
+            });
+            if (sheet) {
+                [alert beginSheetModalForWindow:parent completionHandler:^(NSModalResponse response) { code = response; }];
+                for (int turn = 0; turn < 40 && (!code || turn < 20); turn++) pump();
+            } else {
+                code = [alert runModal];
+                for (int turn = 0; turn < 20; turn++) pump(); /* the second timer */
+            }
+            ASSERT_EQ(code, given ? NSAlertSecondButtonReturn : NSAlertFirstButtonReturn);
+            ASSERT_EQ(stayed, !given);
         }
     }
     [parent close];
@@ -1541,4 +1659,6 @@ void run_app_modal_tests(void) {
     RUN_TEST(test_modal_mode_timers_wait_for_a_session);
     RUN_TEST(test_menu_key_equivalents_in_a_modal_session);
     RUN_TEST(test_escape_in_an_alert);
+    RUN_TEST(test_closing_an_alert_is_escape);
+    RUN_TEST(test_alert_buttons_and_their_escape);
 }

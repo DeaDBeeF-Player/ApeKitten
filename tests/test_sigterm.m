@@ -290,7 +290,7 @@ static gboolean close_alert_cb(gpointer user_data) {
     GList *tops = _cr_gtk_toplevels();
     for (GList *l = tops; l; l = l->next) {
         if (gtk_widget_get_mapped(GTK_WIDGET(l->data)) && g_object_get_data(G_OBJECT(l->data), "apekitten-alert-state")) {
-            gtk_window_close(GTK_WINDOW(l->data));
+            g_signal_emit_by_name(gtk_window_get_default_widget(GTK_WINDOW(l->data)), "clicked");
             (*closed)++;
             _cr_gtk_toplevels_free(tops);
             return G_SOURCE_REMOVE;

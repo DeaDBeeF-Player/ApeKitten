@@ -37,7 +37,14 @@ static HRESULT CALLBACK _cr_alert_callback(HWND hwnd, UINT message, WPARAM wpara
     (void)wparam;
     (void)lparam;
     (void)data;
-    if (message == TDN_CREATED) g_alert = hwnd;
+    if (message == TDN_CREATED) {
+        g_alert = hwnd;
+        /* No close button, as on macOS. The flag which lets Escape cancel the dialog shows one too, so it goes with the
+           window's system menu; Escape does not need that. */
+        SetWindowLongPtrW(hwnd, GWL_STYLE, GetWindowLongPtrW(hwnd, GWL_STYLE) & ~(LONG_PTR)WS_SYSMENU);
+        SetWindowPos(hwnd, NULL, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
     return S_OK;
 }
 
@@ -54,7 +61,7 @@ NSModalResponse _crb_alert_run(_CRAlertSpec *spec, CRWindowPeer parent) {
     if (!taskDialog) {
         fprintf(stderr, "[AppKit] No task dialog (the program's manifest has to ask for comctl32 6): %s\n",
                 spec.message.UTF8String);
-        return spec.closeResponse;
+        return spec.notShownResponse;
     }
 
     HWND owner = parent ? ((__bridge _CRWin32Window *)parent)->hwnd : NULL;
@@ -77,7 +84,7 @@ NSModalResponse _crb_alert_run(_CRAlertSpec *spec, CRWindowPeer parent) {
     config.hwndParent = owner;
     config.dwFlags = TDF_SIZE_TO_CONTENT;
     if (owner) config.dwFlags |= TDF_POSITION_RELATIVE_TO_WINDOW;
-    /* Escape and the close button are one thing here, and answer the same */
+    /* Escape, and a close from outside (Alt+F4), which is the same here; without the flag both do nothing */
     if (spec.escapeResponse) config.dwFlags |= TDF_ALLOW_DIALOG_CANCELLATION;
     if (suppression && spec.suppressionButton.state == NSControlStateValueOn) {
         config.dwFlags |= TDF_VERIFICATION_FLAG_CHECKED;
@@ -113,7 +120,7 @@ NSModalResponse _crb_alert_run(_CRAlertSpec *spec, CRWindowPeer parent) {
     if (FAILED(hr)) {
         fprintf(stderr, "[AppKit] TaskDialogIndirect failed (0x%08lx): %s\n", (unsigned long)hr,
                 spec.message.UTF8String);
-        return spec.closeResponse;
+        return spec.notShownResponse;
     }
     if (spec.suppressionButton) {
         spec.suppressionButton.state = verified ? NSControlStateValueOn : NSControlStateValueOff;
@@ -123,7 +130,7 @@ NSModalResponse _crb_alert_run(_CRAlertSpec *spec, CRWindowPeer parent) {
     if (button >= CR_FIRST_BUTTON_ID && button < CR_FIRST_BUTTON_ID + (int)count) {
         return NSAlertFirstButtonReturn + (button - CR_FIRST_BUTTON_ID);
     }
-    return spec.escapeResponse ?: spec.closeResponse;
+    return spec.escapeResponse ?: spec.notShownResponse; /* cancelled */
 }
 
 BOOL _crb_alert_fill_window(CRWindowPeer window, _CRAlertSpec *spec, void *panel) {

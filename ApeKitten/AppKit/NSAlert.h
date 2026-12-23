@@ -32,7 +32,14 @@ typedef NS_ENUM(NSUInteger, NSAlertStyle) {
 @property (nonatomic, assign) BOOL showsSuppressionButton;
 @property (nullable, nonatomic, readonly, strong) NSButton *suppressionButton;
 
-- (id)addButtonWithTitle:(NSString *)title;
+/* The buttons in the order they were added. What an alert which is shown takes from them is the title and Escape as the key
+   equivalent (@"\033", which a button titled "Cancel" has from the start): it presses that button, and nothing when there
+   is none. The first button is always the default one, and a target or action given to a button is not used. */
+@property (readonly, copy) NSArray<NSButton *> *buttons;
+- (NSButton *)addButtonWithTitle:(NSString *)title;
+
+/* An alert has no close button. NSModalResponseAbort: no answer was given (the program is quitting, or the alert could not
+   be shown and has several buttons, none of them for Escape). */
 - (NSModalResponse)runModal;
 - (void)beginSheetModalForWindow:(NSWindow *)sheetWindow completionHandler:(nullable void (^)(NSModalResponse returnCode))handler;
 

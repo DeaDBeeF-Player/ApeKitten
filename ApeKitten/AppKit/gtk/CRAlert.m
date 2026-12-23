@@ -15,7 +15,6 @@ typedef struct {
     GMainLoop *loop;
     NSModalResponse response;
     NSModalResponse escapeResponse; /* 0: Escape does nothing */
-    NSModalResponse closeResponse;
 } _CRAlertModalState;
 
 static void _cr_alert_sheet_clicked_cb(GtkButton *btn, gpointer user_data) {
@@ -43,13 +42,19 @@ static void _cr_alert_button_clicked_cb(GtkButton *btn, gpointer user_data) {
     }
 }
 
-static gboolean _cr_alert_close_request_cb(GtkWindow *win, gpointer user_data) {
-    (void)win;
-    _CRAlertModalState *state = (_CRAlertModalState *)user_data;
-    state->response = state->closeResponse;
+/* Escape, or nothing when no button has it */
+static void _cr_alert_escape(_CRAlertModalState *state) {
+    if (!state->escapeResponse) return;
+    state->response = state->escapeResponse;
     if (state->loop && g_main_loop_is_running(state->loop)) {
         g_main_loop_quit(state->loop);
     }
+}
+
+/* There is no close button, but the window manager may close the window all the same: that is Escape */
+static gboolean _cr_alert_close_request_cb(GtkWindow *win, gpointer user_data) {
+    (void)win;
+    _cr_alert_escape((_CRAlertModalState *)user_data);
     /* Return TRUE so GTK does not destroy the window before runModal calls gtk_window_destroy(). */
     return TRUE;
 }
@@ -57,12 +62,7 @@ static gboolean _cr_alert_close_request_cb(GtkWindow *win, gpointer user_data) {
 static gboolean _cr_alert_key_cb(GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType mods, gpointer user_data) {
     (void)c; (void)keycode; (void)mods;
     if (keyval == GDK_KEY_Escape) {
-        _CRAlertModalState *state = (_CRAlertModalState *)user_data;
-        if (!state->escapeResponse) return TRUE;
-        state->response = state->escapeResponse;
-        if (state->loop && g_main_loop_is_running(state->loop)) {
-            g_main_loop_quit(state->loop);
-        }
+        _cr_alert_escape((_CRAlertModalState *)user_data);
         return TRUE;
     }
     return FALSE;
@@ -84,6 +84,7 @@ static void _cr_alert_build_content(_CRAlertSpec *spec, GtkWidget *dialog, GCall
     const char *info = spec.informative ? [spec.informative UTF8String] : NULL;
     g_object_set_data_full(G_OBJECT(dialog), "apekitten-alert-primary", g_strdup(msg), g_free);
     g_object_set_data_full(G_OBJECT(dialog), "apekitten-alert-secondary", g_strdup(info ? info : ""), g_free);
+    gtk_window_set_deletable(GTK_WINDOW(dialog), FALSE); /* no close button, as on macOS */
 
     /* As in macOS: a narrow column with the texts, the checkbox and buttons as wide as the alert */
     GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 16);
@@ -173,7 +174,7 @@ NSModalResponse _crb_alert_run(_CRAlertSpec *spec, CRWindowPeer parent) {
     }
 
     _CRAlertModalState state = { g_main_loop_new(NULL, FALSE), NSAlertFirstButtonReturn,
-                                 spec.escapeResponse, spec.closeResponse };
+                                 spec.escapeResponse };
     _cr_alert_build_content(spec, dialog, G_CALLBACK(_cr_alert_button_clicked_cb), &state, NULL);
     g_object_set_data(G_OBJECT(dialog), "apekitten-alert-state", &state);
 

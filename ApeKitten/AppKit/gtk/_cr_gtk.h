@@ -549,7 +549,9 @@ static inline GtkWidget *_cr_gtk_window_new(void) {
 static inline void _cr_gtk_dialog_realize_cb(GtkWidget *window, gpointer data) {
     (void)data;
     GdkWindow *gdkWindow = gtk_widget_get_window(window);
-    gdk_window_set_functions(gdkWindow, (GdkWMFunction)(GDK_FUNC_MOVE | GDK_FUNC_RESIZE | GDK_FUNC_CLOSE));
+    int functions = GDK_FUNC_MOVE | GDK_FUNC_RESIZE;
+    if (gtk_window_get_deletable(GTK_WINDOW(window))) functions |= GDK_FUNC_CLOSE; /* (GTK's own hint is replaced here) */
+    gdk_window_set_functions(gdkWindow, (GdkWMFunction)functions);
     gdk_window_set_decorations(gdkWindow, (GdkWMDecoration)(GDK_DECOR_BORDER | GDK_DECOR_RESIZEH | GDK_DECOR_TITLE |
                                                             GDK_DECOR_MENU));
 }

@@ -3,7 +3,7 @@
  * Licensed under the MIT license, see the LICENSE file in the root of this repository.
  */
 
-/* NSAlert: its texts and buttons, what Escape and close answer, and the alert as a sheet. The backend shows it
+/* NSAlert: its texts and buttons, what Escape answers, and the alert as a sheet. The backend shows it
    (backend/_crb_alert.h). No toolkit header or type. */
 
 #import "_CRWindow.h"
@@ -19,40 +19,61 @@
 
 /* An alert shown as a sheet: a window of its own, attached like any other sheet */
 @interface _CRAlertPanel : NSWindow
-@property (nonatomic, assign) NSModalResponse closeResponse; /* what the window manager's close answers */
+@property (nonatomic, assign) NSModalResponse escapeResponse; /* 0: Escape does nothing */
 @end
 
 @implementation _CRAlertPanel
+/* There is no close button; the window manager's close is Escape */
 - (void)performClose:(id)sender {
     (void)sender;
-    [self.sheetParent endSheet:self returnCode:self.closeResponse];
+    if (self.escapeResponse) [self.sheetParent endSheet:self returnCode:self.escapeResponse];
 }
 @end
 
+/* A button as the program sees it. It has no peer: the backend's dialog has buttons of its own. */
+@interface _CRAlertButton : NSButton
+@end
+
+@implementation _CRAlertButton
+- (CRViewPeer)_createPeer { return NULL; }
+@end
+
 @implementation NSAlert {
-    NSMutableArray<NSString *> *_buttonTitles;
+    NSMutableArray<NSButton *> *_buttons;
     NSButton *_suppressionButton;
 }
 
-- (id)addButtonWithTitle:(NSString *)title {
-    if (!_buttonTitles) _buttonTitles = [NSMutableArray array];
-    [_buttonTitles addObject:title ? [title copy] : @""];
-    return nil;
+/* The key equivalents and tags are as measured on macOS */
+- (NSButton *)addButtonWithTitle:(NSString *)title {
+    if (!_buttons) _buttons = [NSMutableArray array];
+    NSButton *button = [[_CRAlertButton alloc] initWithFrame:NSZeroRect];
+    button.title = title ?: @"";
+    button.tag = NSAlertFirstButtonReturn + (NSInteger)_buttons.count;
+    if ([title isEqualToString:@"Cancel"]) button.keyEquivalent = @"\033";
+    else button.keyEquivalent = _buttons.count == 0 ? @"\r" : @"";
+    [_buttons addObject:button];
+    return button;
 }
 
-/* Escape presses "Cancel" and nothing else, also not the only button (measured on macOS, with -runModal and as a sheet) */
+- (NSArray<NSButton *> *)buttons {
+    return _buttons ? [_buttons copy] : @[];
+}
+
+/* Escape presses the first button which has it as its key equivalent ("Cancel", or what the program gave it to) and
+   nothing else, also not the only button (measured on macOS, with -runModal and as a sheet) */
 - (NSModalResponse)_escapeResponse {
-    for (NSUInteger i = 0; i < _buttonTitles.count; i++) {
-        if ([_buttonTitles[i] isEqualToString:@"Cancel"]) return NSAlertFirstButtonReturn + (NSInteger)i;
+    for (NSUInteger i = 0; i < _buttons.count; i++) {
+        if ([_buttons[i].keyEquivalent isEqualToString:@"\033"]) return NSAlertFirstButtonReturn + (NSInteger)i;
     }
     return 0;
 }
 
-/* The window manager's close cannot be ignored: Cancel, or else the last button (an alert without buttons shows OK) */
-- (NSModalResponse)_closeResponse {
-    NSModalResponse resp = [self _escapeResponse];
-    if (resp) return resp;
-    return NSAlertFirstButtonReturn + (_buttonTitles.count > 1 ? (NSInteger)_buttonTitles.count - 1 : 0);
+/* Nobody was asked: what Escape answers, or the only button. A question without a button for Escape has no answer; to take
+   one of its buttons could be a "Yes" which nobody said. */
+- (NSModalResponse)_notShownResponse {
+    NSModalResponse response = [self _escapeResponse];
+    if (response) return response;
+    return _buttons.count > 1 ? NSModalResponseAbort : NSAlertFirstButtonReturn;
 }
 
 - (_CRAlertSpec *)_spec {
@@ -60,10 +81,12 @@
     spec.message = self.messageText ?: @"";
     spec.informative = self.informativeText;
     spec.critical = self.alertStyle == NSAlertStyleCritical;
-    spec.buttons = _buttonTitles.count ? [_buttonTitles copy] : @[ @"OK" ];
+    NSMutableArray<NSString *> *titles = [NSMutableArray array];
+    for (NSButton *button in _buttons) [titles addObject:button.title];
+    spec.buttons = titles.count ? titles : @[ @"OK" ];
     spec.suppressionButton = self.showsSuppressionButton ? self.suppressionButton : nil;
     spec.escapeResponse = [self _escapeResponse];
-    spec.closeResponse = [self _closeResponse];
+    spec.notShownResponse = [self _notShownResponse];
     return spec;
 }
 
@@ -71,7 +94,7 @@
     if (!_CRApplicationHasUI()) {
         fprintf(stderr, "[AppKit] No display available; NSAlert fallback: %s\n",
                 self.messageText ? [self.messageText UTF8String] : "");
-        return NSAlertFirstButtonReturn;
+        return [self _notShownResponse];
     }
     return _crb_alert_run([self _spec], [parent _windowPeer]);
 }
@@ -99,7 +122,7 @@
     }
     panel.contentView = nil;
     _CRAlertSpec *spec = [self _spec];
-    panel.closeResponse = spec.closeResponse;
+    panel.escapeResponse = spec.escapeResponse;
     if (!_crb_alert_fill_window([panel _windowPeer], spec, (__bridge void *)panel)) {
         NSModalResponse resp = [self _runModalOverWindow:sheetWindow];
         if (handler) handler(resp);

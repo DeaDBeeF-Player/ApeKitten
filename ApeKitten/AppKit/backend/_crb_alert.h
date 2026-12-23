@@ -23,8 +23,10 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) BOOL critical; /* only a critical alert has a warning icon */
 @property (nonatomic, copy) NSArray<NSString *> *buttons; /* at least one */
 @property (nonatomic, strong, nullable) NSButton *suppressionButton; /* a checkbox to show, keeps its state */
-@property (nonatomic, assign) NSModalResponse escapeResponse; /* 0: Escape does nothing */
-@property (nonatomic, assign) NSModalResponse closeResponse;  /* the answer of closing the dialog */
+/* 0: Escape does nothing. The dialog has no close button; a close which comes all the same (the window manager, Alt+F4)
+   is the same as Escape. */
+@property (nonatomic, assign) NSModalResponse escapeResponse;
+@property (nonatomic, assign) NSModalResponse notShownResponse; /* the answer when the dialog cannot be shown */
 @end
 
 /* Shows the alert, modal, over parent (NULL or not shown: none) and waits for the answer. NSModalResponseAbort if the
