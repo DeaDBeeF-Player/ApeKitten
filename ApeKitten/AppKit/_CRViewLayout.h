@@ -82,8 +82,8 @@ typedef enum {
     BOOL _sizeAheadOfPeer;
     /* The same for its origin, and for a view which has just been added: the widget was not placed there yet */
     BOOL _originAheadOfPeer;
-    /* The layout is giving the view its frame with -setFrame:, which a subclass overrides: NSView's own methods then only
-       store it. It is not what the program asked for, and asks for no new layout. */
+    /* The layout is giving the view its frame with -setFrame:, as a subclass overrides that or one of the methods which it
+       calls: NSView's own methods then only store it. It is not what the program asked for, and asks for no new layout. */
     BOOL _frameFromLayout;
     /* -setFrame: is calling -setFrameOrigin: and -setFrameSize:, both for every frame: the one whose part stays as it is
        changes nothing and asks for no layout */
@@ -138,8 +138,8 @@ typedef enum {
 - (void)_allocateInParentX:(int)x y:(int)y width:(int)w height:(int)h;
 /* The same for a view whose frame has another origin than its place in the parent */
 - (void)_allocateInParentX:(int)x y:(int)y width:(int)w height:(int)h frameOrigin:(NSPoint)origin;
-/* The first one without the notification and without a call of -setFrame: where a subclass overrides it, for a caller which
-   still adjusts the frame */
+/* The first one without the notification and without a call of -setFrame: for a subclass which would hear of it, for a
+   caller which still adjusts the frame */
 - (void)_placeInParentX:(int)x y:(int)y width:(int)w height:(int)h;
 /* Allocates the subviews now, from the size the view has: for a view which adds subviews between two layout passes of
    the toolkit (the rows of a table), so that they do not wait for a pass which the toolkit may not make */

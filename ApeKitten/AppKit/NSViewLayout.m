@@ -770,14 +770,27 @@ static void _cr_al_measure_tree(NSView *root, BOOL vertical, int for_size, doubl
     _cr_ctx_free(&ctx);
 }
 
-/* --- Views which override -setFrame: ---
-   AppKit's layout gives every view its frame with -setFrame:, when it is another one than the view has. Here that is
-   done for a view whose class overrides the method; for the others the frame is just stored. */
+/* --- Views which override -setFrame:, -setFrameSize: or -setFrameOrigin: ---
+   AppKit's layout gives every view its frame with -setFrame:, which calls the origin's method and then the size's, when
+   it is another one than the view has (measured: for constraints, masks, split views and the rows of a table). Here that
+   is done for a view whose class overrides one of the three; for the others the frame is just stored. */
+
+static BOOL _cr_same_method(Class class, Class base, SEL selector) {
+    return class_getMethodImplementation(class, selector) == class_getMethodImplementation(base, selector);
+}
 
 /* (-class: observing a key of the view gives it a class of its own, which is not the program's) */
 static BOOL _cr_overrides_set_frame(NSView *view) {
-    return class_getMethodImplementation([view class], @selector(setFrame:)) !=
-           class_getMethodImplementation([NSView class], @selector(setFrame:));
+    Class class = [view class], base = [NSView class];
+    if (class == base) return NO;
+    if (!_cr_same_method(class, base, @selector(setFrame:)) ||
+        !_cr_same_method(class, base, @selector(setFrameOrigin:))) {
+        return YES;
+    }
+    if (_cr_same_method(class, base, @selector(setFrameSize:))) return NO;
+    /* (a table overrides it for the widths of its rows, which it keeps by itself in the layout) */
+    return ![view isKindOfClass:[NSTableView class]] ||
+           !_cr_same_method(class, [NSTableView class], @selector(setFrameSize:));
 }
 
 /* Something asked for a layout while an override of -setFrame: was running (_CRViewLayoutAsked) */
@@ -1379,12 +1392,20 @@ CR_BUILTIN_LAYOUT_INTRINSIC(NSImageView)
     _crb_view_size(peer, &w, &h);
     /* (a view which was not allocated yet has the toolkit's default size, or none) */
     if (w <= 1 || h <= 1) return;
+    /* A size which the toolkit has not given the widget yet is the one which counts: the widget's old one would become
+       the frame again until then */
+    BOOL ahead = _sizeAheadOfPeer;
+    if (ahead) {
+        w = MAX((int)_frame.size.width, 1);
+        h = MAX((int)_frame.size.height, 1);
+    }
     inside = YES;
     BOOL framesOnly = g_framesOnly; /* (a table which follows the frame of its scroll view places its rows) */
     g_framesOnly = NO;
     _CRViewLayoutAllocate(self, peer, w, h);
     g_framesOnly = framesOnly;
     inside = NO;
+    _sizeAheadOfPeer = ahead;
 }
 
 /* solved: the layout of a view above has solved this one too. A table lays its rows out itself, when it has its size. */

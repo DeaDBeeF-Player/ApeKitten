@@ -911,6 +911,134 @@ static void test_masks_and_split_views_call_an_overridden_set_frame(void) {
     [window close];
 }
 
+/* Views which override -setFrameSize: or -setFrameOrigin: alone; the calls in `calls`: the name with "o" or "s" */
+@interface CRSizeToldView : NSView {
+@public
+    NSMutableString *calls;
+    NSString *name;
+    NSSize last;
+    NSView *filling; /* a subview which it gives its bounds */
+}
+@end
+@implementation CRSizeToldView
+- (void)setFrameSize:(NSSize)size {
+    [super setFrameSize:size];
+    last = size;
+    [calls appendFormat:@"%@s ", name];
+    filling.frame = self.bounds;
+}
+@end
+@interface CROriginToldView : NSView {
+@public
+    NSMutableString *calls;
+    NSPoint last;
+}
+@end
+@implementation CROriginToldView
+- (void)setFrameOrigin:(NSPoint)origin {
+    [super setFrameOrigin:origin];
+    last = origin;
+    [calls appendString:@"o "];
+}
+@end
+@interface CRBothToldView : CRSizeToldView
+@end
+@implementation CRBothToldView
+- (void)setFrameOrigin:(NSPoint)origin {
+    [super setFrameOrigin:origin];
+    [calls appendFormat:@"%@o ", name];
+}
+@end
+
+static CRSizeToldView *size_told_view(Class class, NSString *name, NSMutableString *calls, NSRect frame) {
+    CRSizeToldView *view = [[class alloc] initWithFrame:frame];
+    view->name = name;
+    view->calls = calls;
+    return view;
+}
+
+/* As AppKit: also a view which overrides only one of the methods -setFrame: calls hears of every new frame from the
+   layout, of the origin before the size, of both when only one of them is new */
+static void test_layout_calls_an_overridden_set_frame_size_or_origin(void) {
+    NSMutableString *calls = [NSMutableString string];
+    NSWindow *window = resizable_window(300, 200);
+    CRSizeToldView *size = size_told_view([CRSizeToldView class], @"a", calls, NSZeroRect);
+    CRSizeToldView *both = size_told_view([CRBothToldView class], @"b", calls, NSZeroRect);
+    CROriginToldView *origin = [[CROriginToldView alloc] initWithFrame:NSZeroRect];
+    size->filling = plain(5, 5);
+    [size addSubview:size->filling];
+    NSMutableArray<NSLayoutConstraint *> *lefts = [NSMutableArray array];
+    for (NSView *view in @[ size, both, origin ]) {
+        [window.contentView addSubview:view];
+        [lefts addObject:place_across(view, 30)];
+    }
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    ASSERT_FRAME(size, 10, 160, 280, 30);
+    ASSERT_TRUE(NSEqualSizes(size->last, size.frame.size));
+    ASSERT_FRAME(size->filling, 0, 0, 280, 30);
+    origin->calls = calls;
+    [calls setString:@""];
+    lefts[0].constant = 20;
+    pump();
+    ASSERT_STR_EQ(calls.UTF8String, "as ");
+    ASSERT_DOUBLE_EQ(size->last.width, 270, 0.5);
+    ASSERT_FRAME(size->filling, 0, 0, 270, 30);
+    [calls setString:@""];
+    lefts[1].constant = 20;
+    pump();
+    ASSERT_STR_EQ(calls.UTF8String, "bo bs ");
+    [calls setString:@""];
+    lefts[2].constant = 20;
+    pump();
+    ASSERT_STR_EQ(calls.UTF8String, "o ");
+    ASSERT_DOUBLE_EQ(origin->last.x, 20, 0.5);
+    ASSERT_DOUBLE_EQ(origin->last.y, 160, 0.5);
+    /* nothing new */
+    [calls setString:@""];
+    window.contentView.needsLayout = YES;
+    pump();
+    ASSERT_STR_EQ(calls.UTF8String, "");
+    /* the origin alone: the window is higher */
+    [window setContentSize:NSMakeSize(300, 240)];
+    pump();
+    ASSERT_STR_EQ(calls.UTF8String, "as bo bs o ");
+    ASSERT_FRAME(size, 20, 200, 270, 30);
+    /* also a hidden one */
+    size.hidden = YES;
+    lefts[0].constant = 30;
+    pump();
+    ASSERT_DOUBLE_EQ(size->last.width, 260, 0.5);
+    [window close];
+
+    /* a mask, and the document of a scroll view */
+    window = resizable_window(300, 200);
+    CRSizeToldView *wide = size_told_view([CRBothToldView class], @"w", calls, NSMakeRect(10, 10, 100, 50));
+    wide.autoresizingMask = NSViewWidthSizable;
+    [window.contentView addSubview:wide];
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 80, 300, 100)];
+    scroll.autoresizingMask = NSViewWidthSizable;
+    CRSizeToldView *document = size_told_view([CRSizeToldView class], @"d", calls, NSMakeRect(0, 0, 300, 100));
+    document.autoresizingMask = NSViewWidthSizable;
+    scroll.documentView = document;
+    [window.contentView addSubview:scroll];
+    [window makeKeyAndOrderFront:nil];
+    pump();
+    [calls setString:@""];
+    [window setContentSize:NSMakeSize(400, 200)];
+    pump();
+    ASSERT_FRAME(wide, 10, 10, 200, 50);
+    ASSERT_FRAME(document, 0, 0, 400, 100);
+    ASSERT_TRUE([calls rangeOfString:@"wo ws "].length > 0);
+    ASSERT_TRUE(NSEqualSizes(wide->last, wide.frame.size));
+    ASSERT_TRUE(NSEqualSizes(document->last, document.frame.size));
+    /* at rest */
+    [calls setString:@""];
+    pump();
+    ASSERT_STR_EQ(calls.UTF8String, "");
+    [window close];
+}
+
 /* What the override does counts: another frame than the one from the layout, none, or a frame for a subview */
 static void test_layout_keeps_what_an_overridden_set_frame_does(void) {
     NSWindow *window = resizable_window(300, 200);
@@ -3755,6 +3883,7 @@ void run_view_layout_tests(void) {
     RUN_TEST(test_an_observed_frame_arrives);
     RUN_TEST(test_layout_calls_an_overridden_set_frame);
     RUN_TEST(test_masks_and_split_views_call_an_overridden_set_frame);
+    RUN_TEST(test_layout_calls_an_overridden_set_frame_size_or_origin);
     RUN_TEST(test_layout_keeps_what_an_overridden_set_frame_does);
     RUN_TEST(test_bounds_follow_the_frame_at_once);
     RUN_TEST(test_autoresizing_applies_once_to_a_set_frame);
