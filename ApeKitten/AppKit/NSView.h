@@ -157,8 +157,8 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
    Without a window there is no limit but the views which clip; nothing shows of a hidden view. */
 @property (nonatomic, readonly) NSRect visibleRect;
 /* Whether what is in the view is cut off at its bounds: NO, except for clip views and the rows of tables. The same as
-   masksToBounds of the view's layer, if it has one. (What a view draws itself is always cut off here, and on some
-   backends its subviews are too, whatever this says.) */
+   masksToBounds of the view's layer, if it has one. (What a view draws itself is always cut off here, whatever this
+   says, and so are the subviews of a view without a width or a height, which are not laid out.) */
 @property (nonatomic, assign) BOOL clipsToBounds;
 - (instancetype)animator;
 @property (readonly, getter=isFlipped) BOOL flipped;

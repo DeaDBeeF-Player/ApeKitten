@@ -9,6 +9,7 @@
  */
 #ifdef _WIN32
 
+#import <QuartzCore/QuartzCore.h>
 #import "../ApeKitten/AppKit/win32/_cr_win32_control.h"
 #import "../ApeKitten/AppKit/_CRViewLayout.h"
 #import "../ApeKitten/AppKit/backend/_crb_theme.h"
@@ -923,8 +924,19 @@ static void test_clipping_hiding_and_moving(void) {
     pump();
     HWND hwnd = native_of(button);
     RECT region;
+    /* a view cuts off what is in it only if it clips (clipsToBounds, or its layer's masksToBounds) */
+    ASSERT_TRUE(GetWindowRgnBox(hwnd, &region) == 0);
+    box.clipsToBounds = YES;
+    pump();
     ASSERT_TRUE(GetWindowRgnBox(hwnd, &region) != 0);
     ASSERT_DOUBLE_EQ(region.right, 40 * window.backingScaleFactor, 1);
+    box.wantsLayer = YES;
+    box.layer.masksToBounds = NO;
+    pump();
+    ASSERT_TRUE(GetWindowRgnBox(hwnd, &region) == 0);
+    box.layer.masksToBounds = YES;
+    pump();
+    ASSERT_TRUE(GetWindowRgnBox(hwnd, &region) != 0);
 
     button.hidden = YES;
     pump();

@@ -607,6 +607,36 @@ static void test_paint_view_around_a_moved_one_is_painted_in_part(void) {
 #endif
 }
 
+/* A part of a subview which lies outside of its view goes with the view when that is moved or hidden: what is behind is
+   painted again there too */
+static void test_paint_covers_what_sticks_out_of_a_moved_view(void) {
+    [NSApplication sharedApplication];
+    CRDirtyView *root = [[CRDirtyView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    root->flippedView = YES;
+    NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(100, 60, 40, 40)];
+    [box addSubview:[[CRStickyTitle alloc] initWithFrame:NSMakeRect(-30, -10, 100, 60)]];
+    [root addSubview:box];
+    NSWindow *window = window_with(root, NSMakeSize(300, 200));
+    NSRect whole = NSMakeRect(70, 50, 100, 60);
+    root->draws = 0;
+    box.hidden = YES;
+    pump();
+    ASSERT_TRUE(root->draws >= 1);
+    ASSERT_TRUE(NSContainsRect(root->lastDirty, whole));
+    root->draws = 0;
+    box.hidden = NO;
+    pump();
+    ASSERT_TRUE(root->draws >= 1);
+    ASSERT_TRUE(NSContainsRect(root->lastDirty, whole));
+    root->draws = 0;
+    box.frame = NSMakeRect(100, 120, 40, 40);
+    pump();
+    ASSERT_TRUE(root->draws >= 1);
+    ASSERT_TRUE(NSContainsRect(root->lastDirty, whole));
+    ASSERT_TRUE(NSContainsRect(root->lastDirty, NSOffsetRect(whole, 0, 60)));
+    [window close];
+}
+
 /* A frame which counts for others is laid out: a view tied to the moved one by a constraint follows it, the views in one
    which gets another size keep to its edges, and a moved view stays where it is in the next layout */
 static void test_paint_view_moved_with_others_tied_to_it_is_laid_out(void) {
@@ -752,6 +782,7 @@ void run_paint_clip_tests(void) {
     RUN_TEST(test_paint_view_moved_in_a_scroll_makes_no_layout_in_a_flipped_view);
     RUN_TEST(test_paint_view_moved_in_a_scroll_makes_no_layout_in_a_view_which_is_not_flipped);
     RUN_TEST(test_paint_view_around_a_moved_one_is_painted_in_part);
+    RUN_TEST(test_paint_covers_what_sticks_out_of_a_moved_view);
     RUN_TEST(test_paint_view_moved_with_others_tied_to_it_is_laid_out);
     RUN_TEST(test_paint_autoreleased_objects_go_with_the_paint);
     RUN_TEST(test_paint_autoreleased_objects_go_with_the_idle_block);

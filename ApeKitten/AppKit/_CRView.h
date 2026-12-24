@@ -226,7 +226,7 @@ extern CGFloat _CRViewLayerOpacity(NSView *view);
 /* Whether the view clips the subviews (clipsToBounds, masksToBounds of its layer) to its size, with corners of `radius` */
 extern BOOL _CRViewLayerClipsSubviews(NSView *view, int width, int height, CGFloat *radius);
 /* Clips c, which has its origin at the top left of the view, to that shape; does nothing if there is no layer which clips
-   (for a backend which cuts every view off at its bounds) */
+   (for a backend which cuts off at the bounds itself, and needs this for the round corners) */
 extern void _CRViewClipToLayer(NSView *view, CGContextRef c, int width, int height);
 /* Paints the layer tree and drawRect: (under the sublayers) into c, which has its origin at the top left of the view, y
    pointing down. drawRect: is left out for a view with a layer which the program set. The subviews come after, painted by

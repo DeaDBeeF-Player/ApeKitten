@@ -1126,11 +1126,12 @@ static inline void _cr_gtk_set_cursor_override(GtkWidget *w, const char *name) {
 #endif
 }
 
-/* The widget cuts off what it or its children draw outside its allocation. GTK 3 widgets without a window do
-   this by themselves (the draw area is the allocation), so there is nothing to do there. */
+/* The widget cuts off what it or its children draw outside its allocation. GTK 3 has nothing for that: the widget of a
+   view looks for the mark when it draws (gtk3/CRViewWidget.m). */
+#define CR_GTK_CLIPS_KEY "cr-clips"
 static inline void _cr_gtk_set_clip_to_allocation(GtkWidget *w) {
 #if CR_GTK == 3
-    (void)w;
+    g_object_set_data(G_OBJECT(w), CR_GTK_CLIPS_KEY, w);
 #else
     gtk_widget_set_overflow(w, GTK_OVERFLOW_HIDDEN);
 #endif

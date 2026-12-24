@@ -512,6 +512,8 @@ static BOOL _cr_visible_part(_CRWin32View *v, int x, int y, RECT *out) {
     out->right = x + v->width;
     out->bottom = y + v->height;
     for (_CRWin32View *p = v->parent; p; p = p->parent) {
+        if (p->width <= 0 || p->height <= 0) return NO; /* (nothing in it is laid out) */
+        if (!_cr_win32_view_clips_children(p)) continue;
         int px, py;
         _cr_win32_view_origin(p, &px, &py);
         if (out->left < px) out->left = px;

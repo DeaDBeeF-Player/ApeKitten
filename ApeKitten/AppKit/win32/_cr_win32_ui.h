@@ -47,7 +47,9 @@
     int requestWidth, requestHeight; /* _crb_view_set_size_request, -1: none */
     double opacity; /* _crb_view_set_opacity, 1 at first */
     BOOL visible;
-    BOOL paneHidden; /* a pane of a split view which is not shown */
+    BOOL paneHidden;  /* a pane of a split view which is not shown */
+    BOOL clips;       /* _crb_view_set_clips */
+    BOOL clipsNative; /* whether the native controls in it were cut off at its edges when they were placed */
     BOOL hostsSubviews;
     BOOL hasDraw;
     BOOL customLayout;
@@ -161,7 +163,10 @@ _CRWin32View *_cr_win32_view_origin(_CRWin32View *v, int *x, int *y);
 NSView *_cr_win32_view_nsview(_CRWin32View *v);
 /* The deepest visible peer at a point in the coordinates of the parent of v, or nil */
 _CRWin32View *_cr_win32_view_at(_CRWin32View *v, double px, double py);
-/* visible: the part of the parent of v which can show, in its coordinates; what is outside is not painted */
+/* Whether what is in the peer is cut off at its edges. In AppKit only a view with clipsToBounds does that (measured on
+   macOS); the parts of a control and what a scroll view shows are always cut off. */
+BOOL _cr_win32_view_clips_children(_CRWin32View *v);
+/* visible: the part which can show, in the coordinates of the parent of v; what is outside is not painted */
 void _cr_win32_view_paint(_CRWin32View *v, CGContextRef context, NSRect visible);
 /* Has the views place their subviews, from v down */
 void _cr_win32_view_layout(_CRWin32View *v);

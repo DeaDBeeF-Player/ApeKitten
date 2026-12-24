@@ -13,8 +13,9 @@
  *    router (gtk3/CRInput.m), not of this widget;
  *  - a GTK 3 allocation is relative to the window of the parent, not to the parent widget: the children are placed by
  *    _cr_gtk_allocate_child, which adds the parent's own allocation origin;
- *  - the draw area is clipped to the allocation by GTK, and the cairo origin of draw is the top left of the widget:
- *    a view cannot draw outside its bounds (a layer's shadow outside the view is lost);
+ *  - the draw area is clipped by GTK to the clip of the widget (gtk_widget_set_clip: its allocation, with what sticks
+ *    out of it added), and the cairo origin of draw is the top left of the widget: the subviews show outside of a view
+ *    which does not clip, what a view draws itself does not (a layer's shadow outside the view is lost);
  *  - the container owns the children (a reference each, through gtk_widget_set_parent) and draws them itself, in the
  *    order they were added.
  */
@@ -51,6 +52,9 @@ static void _cr_al_get_preferred_height_for_width(GtkWidget *widget, gint width,
 static void _cr_al_size_allocate(GtkWidget *widget, GtkAllocation *allocation) {
     /* the allocation first: the children are placed relative to it */
     gtk_widget_set_allocation(widget, allocation);
+    /* GTK adds this to the clip of the widgets around it in the same window: it draws and invalidates only what is in
+       their clips. (Not only for a parent which does not clip: whether it does can change without another allocation.) */
+    gtk_widget_set_clip(widget, allocation);
     _cr_al_allocate_impl(widget, allocation->width, allocation->height);
 }
 
@@ -69,13 +73,20 @@ static gboolean _cr_al_draw(GtkWidget *widget, cairo_t *cr) {
         /* what the painting autoreleases goes when it is done (not when the program ends) */
         @autoreleasepool {
             cairo_save(cr);
+            cairo_rectangle(cr, 0, 0, w, h);
+            cairo_clip(cr);
             _cr_view_paint(widget, cr, w, h);
             cairo_restore(cr);
         }
     }
     void *args[2] = { widget, cr };
+    double radius = 0;
     cairo_save(cr);
-    _cr_view_clip_children(widget, cr, w, h);
+    if (g_object_get_data(G_OBJECT(widget), CR_GTK_CLIPS_KEY) || _cr_view_clips_children(widget, w, h, &radius)) {
+        cairo_rectangle(cr, 0, 0, w, h);
+        cairo_clip(cr);
+    }
+    _cr_view_clip_children(widget, cr, w, h); /* (the round corners) */
     gtk_container_forall(GTK_CONTAINER(widget), _cr_al_draw_child, args);
     cairo_restore(cr);
     if (_cr_view_has_border(widget, w, h)) {

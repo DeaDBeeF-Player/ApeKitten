@@ -1535,6 +1535,84 @@ static void test_masks_to_bounds_clips_the_subviews(void) {
     [window close];
 }
 
+/* A subview which is larger than its view is drawn whole, and so is what sticks out of that one, unless a view around it
+   clips (measured on macOS): with no layer, with one of its own and faded. A click beside the view does not reach it. */
+static void test_a_subview_shows_outside_of_its_view(void) {
+    for (int kind = 0; kind < 3; kind++) {
+        CROrderView *content = view_at(0, 0, 200, 100, [NSColor whiteColor]);
+        CROrderView *box = view_at(60, 30, 40, 40, [NSColor redColor]);
+        CROrderView *sub = view_at(-20, -10, 80, 60, [NSColor blueColor]);
+        [sub addSubview:view_at(60, 20, 50, 20, [NSColor greenColor])];
+        [box addSubview:sub];
+        [content addSubview:box];
+        if (kind == 1) {
+            box.wantsLayer = YES;
+            box.layer = [CALayer new];
+            box.layer.masksToBounds = NO;
+        }
+        if (kind == 2) {
+            box.wantsLayer = YES;
+            box.layer.opacity = 0.5;
+        }
+        unsigned blue = kind == 2 ? 0x8080FF : 0x0000FF, green = kind == 2 ? 0x80FF80 : 0x00FF00;
+        NSWindow *window = show_window(content);
+        for (int pass = 0; pass < 2; pass++) {
+            ASSERT_SHOWS(content, 80, 35, blue); /* in the box */
+            ASSERT_SHOWS(content, 45, 50, blue); /* left of it, above, below and to the right */
+            ASSERT_SHOWS(content, 80, 23, blue);
+            ASSERT_SHOWS(content, 80, 77, blue);
+            ASSERT_SHOWS(content, 115, 25, blue);
+            ASSERT_SHOWS(content, 110, 50, green); /* what is in the subview, inside and outside of it */
+            ASSERT_SHOWS(content, 140, 50, green);
+            ASSERT_SHOWS(content, 160, 50, 0xFFFFFF);
+            ASSERT_TRUE([content hitTest:NSMakePoint(115, 75)] == content);
+            box.clipsToBounds = YES;
+            pump();
+            ASSERT_SHOWS(content, 80, 35, blue);
+            ASSERT_SHOWS(content, 45, 50, 0xFFFFFF);
+            ASSERT_SHOWS(content, 80, 23, 0xFFFFFF);
+            ASSERT_SHOWS(content, 80, 77, 0xFFFFFF);
+            ASSERT_SHOWS(content, 140, 50, 0xFFFFFF);
+            box.clipsToBounds = NO;
+            pump();
+        }
+        [window close];
+    }
+}
+
+/* What a view draws itself stays inside of it, also in a paint of what is beside it */
+static void test_a_view_beside_what_is_painted_shows_its_subview(void) {
+    CROrderView *content = view_at(0, 0, 200, 100, [NSColor whiteColor]);
+    CROrderView *box = view_at(20, 20, 40, 60, [NSColor redColor]);
+    [box addSubview:view_at(20, 20, 100, 20, [NSColor blueColor])];
+    [content addSubview:box];
+    NSWindow *window = show_window(content);
+    CRRender r = render_view_clipped(content, YES, NSMakeRect(80, 0, 60, 100)); /* right of the box */
+    unsigned inside = render_pixel(r, 100, 50), above = render_pixel(r, 100, 30), left = render_pixel(r, 30, 30);
+    render_free(r);
+    ASSERT_TRUE(render_colour_distance(inside, 0x0000FF) <= 6);
+    ASSERT_TRUE(render_colour_distance(above, 0xFFFFFF) <= 6);
+    ASSERT_TRUE(render_colour_distance(left, 0xFFFFFF) <= 6); /* (not a part of this paint) */
+    [window close];
+}
+
+/* The panes of a split view cut off what is in them, as on macOS, where they get clipsToBounds */
+static void test_a_pane_clips_its_subviews(void) {
+    NSSplitView *split = [[NSSplitView alloc] initWithFrame:NSMakeRect(0, 0, 201, 100)];
+    split.vertical = YES;
+    CROrderView *left = view_at(0, 0, 100, 100, [NSColor redColor]), *right = view_at(101, 0, 100, 100, [NSColor greenColor]);
+    [split addSubview:left];
+    [split addSubview:right];
+    [right addSubview:view_at(-60, 30, 100, 40, [NSColor blueColor])];
+    CROrderView *content = view_at(0, 0, 201, 100, [NSColor whiteColor]);
+    [content addSubview:split];
+    NSWindow *window = show_window(content);
+    ASSERT_SHOWS(content, 80, 50, 0xFF0000);
+    ASSERT_SHOWS(content, 120, 50, 0x0000FF);
+    ASSERT_SHOWS(content, 180, 50, 0x00FF00);
+    [window close];
+}
+
 /* The border of a view's layer lies over the subviews and what they draw, whichever way y points; a part of a subview
    outside of the view shows, unless the layer clips */
 static void test_the_border_lies_over_the_subviews(void) {
@@ -1559,9 +1637,7 @@ static void test_the_border_lies_over_the_subviews(void) {
         ASSERT_SHOWS(content, 90, 77, 0x000000);
         ASSERT_SHOWS(content, 50, 50, 0x0000FF);
         ASSERT_SHOWS(content, 90, 50, 0x00FF00);
-#if CR_GTK == 4 /* (the others clip the subviews to the view) */
         ASSERT_SHOWS(content, 135, 50, 0x00FF00);
-#endif
         box.layer.masksToBounds = YES;
         pump();
         ASSERT_SHOWS(content, 22, 50, 0x000000);
@@ -1700,6 +1776,9 @@ void run_view_order_tests(void) {
     RUN_TEST(test_set_layer_shows_in_place_of_what_the_view_draws);
     RUN_TEST(test_drawing_takes_the_place_of_the_layer_contents);
     RUN_TEST(test_masks_to_bounds_clips_the_subviews);
+    RUN_TEST(test_a_subview_shows_outside_of_its_view);
+    RUN_TEST(test_a_view_beside_what_is_painted_shows_its_subview);
+    RUN_TEST(test_a_pane_clips_its_subviews);
     RUN_TEST(test_the_border_lies_over_the_subviews);
     RUN_TEST(test_a_removed_layer_is_made_again);
 #ifndef _WIN32

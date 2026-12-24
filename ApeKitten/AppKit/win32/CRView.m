@@ -170,28 +170,48 @@ _CRWin32View *_cr_win32_view_at(_CRWin32View *v, double px, double py) {
     return v;
 }
 
+BOOL _cr_win32_view_clips_children(_CRWin32View *v) {
+    return v->clips || !v->hostsSubviews || !v->view || ((__bridge NSView *)v->view).clipsToBounds;
+}
+
 void _cr_win32_view_paint(_CRWin32View *v, CGContextRef context, NSRect visible) {
     if (!v->visible || v->paneHidden || v->opacity <= 0 || v->width <= 0 || v->height <= 0) return;
     /* what of the peer can show: rows which are scrolled away are not painted */
     double left = MAX(visible.origin.x, v->x), top = MAX(visible.origin.y, v->y);
     double right = MIN(visible.origin.x + visible.size.width, v->x + v->width);
     double bottom = MIN(visible.origin.y + visible.size.height, v->y + v->height);
-    if (right <= left || bottom <= top) return;
-    NSRect part = NSMakeRect(left - v->x, top - v->y, right - left, bottom - top);
+    BOOL shows = right > left && bottom > top;
+    /* (what is in a peer which does not clip can show where the peer itself does not) */
+    BOOL clips = v->children.count == 0 || _cr_win32_view_clips_children(v);
+    if (!shows && clips) return;
+    NSRect part = clips ? NSMakeRect(left - v->x, top - v->y, right - left, bottom - top)
+                        : NSOffsetRect(visible, -v->x, -v->y);
+    CGRect bounds = CGRectMake(0, 0, v->width, v->height);
     CGContextSaveGState(context);
     CGContextTranslateCTM(context, v->x, v->y);
-    CGContextClipToRect(context, CGRectMake(0, 0, v->width, v->height));
+    if (clips) CGContextClipToRect(context, bounds);
     double opacity = v->opacity; /* (painting can change it, for the next time) */
     if (opacity < 1) _crb_begin_group(context);
-    [v paintInContext:context];
+    /* what the peer paints itself stays inside of it in any case */
+    if (shows) {
+        CGContextSaveGState(context);
+        if (!clips) CGContextClipToRect(context, bounds);
+        [v paintInContext:context];
+        CGContextRestoreGState(context);
+    }
     CGContextSaveGState(context);
     /* (a native control in v is a window of its own, which the corners do not cut) */
     if (v->view && v->hostsSubviews) _CRViewClipToLayer((__bridge NSView *)v->view, context, v->width, v->height);
     for (_CRWin32View *child in [v->children copy]) _cr_win32_view_paint(child, context, part);
     CGContextRestoreGState(context);
-    /* (the native controls in v are over the border too) */
-    if (v->view && v->hostsSubviews) _CRViewDrawBorder((__bridge NSView *)v->view, context, v->width, v->height);
-    [v paintOverChildrenInContext:context];
+    if (shows) {
+        CGContextSaveGState(context);
+        if (!clips) CGContextClipToRect(context, bounds);
+        /* (the native controls in v are over the border too) */
+        if (v->view && v->hostsSubviews) _CRViewDrawBorder((__bridge NSView *)v->view, context, v->width, v->height);
+        [v paintOverChildrenInContext:context];
+        CGContextRestoreGState(context);
+    }
     if (opacity < 1) _crb_end_group(context, opacity);
     CGContextRestoreGState(context);
 }
@@ -210,6 +230,7 @@ void _cr_win32_view_sync_native(_CRWin32View *v, double scale, int originX, int 
     int x = originX + v->x, y = originY + v->y;
     shown = shown && v->visible && !v->paneHidden && v->opacity > 0;
     [v syncNativeAtScale:scale x:x y:y shown:shown];
+    v->clipsNative = _cr_win32_view_clips_children(v);
     for (_CRWin32View *child in v->children) _cr_win32_view_sync_native(child, scale, x, y, shown);
 }
 
@@ -323,6 +344,7 @@ void _crb_view_replace_peer(CRViewPeer oldPeer, CRViewPeer newPeer, void *view) 
         neu->width = old->width;
         neu->height = old->height;
         neu->paneHidden = old->paneHidden;
+        neu->clips = old->clips;
         neu->scrolledContent = old->scrolledContent;
         /* the native windows overlap in an order of their own */
         _CRWin32Window *w = _cr_win32_view_window(old);
@@ -387,6 +409,10 @@ void _crb_view_invalidate(CRViewPeer peer) {
     _CRWin32View *v = _cr_win32_view(peer);
     _CRWin32Window *w = _cr_win32_view_window(v);
     if (w && w->hwnd) InvalidateRect(w->hwnd, NULL, FALSE);
+    /* the view clips now, or no longer: the native controls in it are cut off by the layout of the window */
+    if (w && !w->inLayout && v->children.count > 0 && _cr_win32_view_clips_children(v) != v->clipsNative) {
+        _cr_win32_window_schedule_layout(w);
+    }
     if (v->hwnd) InvalidateRect(v->hwnd, NULL, TRUE); /* a native control is not painted with its window */
 }
 
@@ -442,9 +468,8 @@ NSWindow *_crb_view_window(CRViewPeer peer) {
 
 /* --- Appearance of a peer (backend/_crb_container.h; _crb_view_kind_name of _crb_control.h) --- */
 
-/* Children are always clipped to their parent */
 void _crb_view_set_clips(CRViewPeer peer) {
-    (void)peer;
+    _cr_win32_view(peer)->clips = YES;
 }
 
 void _crb_view_set_expands(CRViewPeer peer) {
