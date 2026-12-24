@@ -97,6 +97,17 @@ extern gboolean _cr_widget_is_native_control(GtkWidget *widget);
    (gtk4/CRViewInput.m, gtk3/CRInput.m) */
 extern void _cr_control_install_menu_click(GtkWidget *widget, void *view);
 
+/* The layout has measured the width of the widget: a button with a frame and only a picture gets its padding added,
+   which it does not have in the style sheet (gtk/CRControl.m). Nothing happens for other widgets. The least width of
+   the picture's room is the one of the default themes. */
+#define CR_PICTURE_BUTTON_PADDING 8
+#if CR_GTK == 3
+#define CR_PICTURE_BUTTON_MIN_WIDTH 16
+#else
+#define CR_PICTURE_BUTTON_MIN_WIDTH 24
+#endif
+extern void _cr_button_measured(GtkWidget *widget, int *minimum, int *natural);
+
 /* Debugging aid, see docs/DEBUGGING.md (gtk/CRDebug.m) */
 extern void CRDebugDumpWidgetTrees(void);
 

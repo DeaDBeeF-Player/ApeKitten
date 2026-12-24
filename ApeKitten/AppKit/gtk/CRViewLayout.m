@@ -28,6 +28,7 @@ BOOL _crb_view_is_scrolled_content(CRViewPeer peer) {
 void _crb_view_measure(CRViewPeer peer, BOOL vertical, int forSize, int *minimum, int *natural) {
     _cr_gtk_measure((GtkWidget *)peer, vertical ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL, forSize,
                     minimum, natural);
+    if (!vertical) _cr_button_measured((GtkWidget *)peer, minimum, natural);
 }
 
 void _crb_view_measure_baseline(CRViewPeer peer, int *natural, int *baseline) {
@@ -51,6 +52,7 @@ void _crb_view_preferred_size(CRViewPeer peer, int *minWidth, int *minHeight, in
     *minHeight = minReq.height;
     *natWidth = natReq.width;
     *natHeight = natReq.height;
+    _cr_button_measured((GtkWidget *)peer, minWidth, natWidth);
 }
 
 BOOL _crb_view_height_depends_on_width(CRViewPeer peer) {

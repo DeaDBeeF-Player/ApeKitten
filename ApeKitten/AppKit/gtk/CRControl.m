@@ -160,6 +160,33 @@ void _crb_button_set_label(CRViewPeer peer, NSString *label) {
     _cr_gtk_button_ellipsize(peer);
 }
 
+/* --- The padding of a button with only a picture ---
+   GTK takes the padding from the width first: in a button which is too narrow for both, the picture would be cut off, or
+   be scaled down to a dot. AppKit shows the picture in what the bezel leaves. The picture is in the middle, so the padding
+   shows only in how wide the button wants to be: such a button has none in the style sheet (gtk/CRApp.m), and it is added
+   here to what the layout measures. */
+
+void _cr_button_measured(GtkWidget *widget, int *minimum, int *natural) {
+    if (!GTK_IS_BUTTON(widget) || !_cr_gtk_has_class(widget, "cr-image-only") ||
+        _cr_gtk_has_class(widget, "cr-borderless") || _cr_gtk_has_class(widget, "cr-circular")) return;
+    GtkWidget *picture = _cr_gtk_get_child(widget);
+    if (!picture) return;
+    int least = 0, wanted = 0;
+    _cr_gtk_measure(picture, GTK_ORIENTATION_HORIZONTAL, -1, &least, &wanted);
+    GtkBorder border;
+    G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+#if CR_GTK == 3
+    gtk_style_context_get_border(gtk_widget_get_style_context(widget), gtk_widget_get_state_flags(widget), &border);
+#else
+    gtk_style_context_get_border(gtk_widget_get_style_context(widget), &border);
+#endif
+    G_GNUC_END_IGNORE_DEPRECATIONS
+    int around = border.left + border.right + 2 * CR_PICTURE_BUTTON_PADDING;
+    /* (at least: the program may have asked for more) */
+    if (minimum) *minimum = MAX(*minimum, MAX(least, CR_PICTURE_BUTTON_MIN_WIDTH) + around);
+    if (natural) *natural = MAX(*natural, MAX(wanted, CR_PICTURE_BUTTON_MIN_WIDTH) + around);
+}
+
 /* GTK's "circular" style */
 void _crb_button_set_circular(CRViewPeer peer, BOOL circular) {
     if (circular) {

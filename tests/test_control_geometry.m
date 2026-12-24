@@ -9,7 +9,8 @@
  *  - the bounds of a control converted to its superview are its frame, a popover and a point land on the right place;
  *  - the text of an editable cell is on the line of the text of the other cells of the row, while edited too;
  *  - -hitTest: of a table with a header, in a scroll view in a tab view, finds the field at a point;
- *  - the segments of a segmented control are as wide as they were set.
+ *  - the segments of a segmented control are as wide as they were set;
+ *  - a button which is too narrow for its picture and the padding of the theme shows the whole picture.
  * Suite "controlgeometry" (--suite=controlgeometry).
  */
 #import <Cocoa/Cocoa.h>
@@ -284,7 +285,81 @@ static void test_segments_are_as_wide_as_they_were_set(void) {
     [window close];
 }
 
+/* --- A narrow button with a picture --- */
+
+/* The size of the black part of what the view draws */
+static NSSize black_size(NSView *view) {
+    CRRender r = render_view(view);
+    int x0 = r.width, y0 = r.height, x1 = -1, y1 = -1;
+    for (int y = 0; y < r.height; y++) {
+        for (int x = 0; x < r.width; x++) {
+            if (render_luminance(render_pixel(r, x, y)) > 0.2) continue;
+            x0 = MIN(x0, x);
+            y0 = MIN(y0, y);
+            x1 = MAX(x1, x);
+            y1 = MAX(y1, y);
+        }
+    }
+    render_free(r);
+    return x1 < 0 ? NSZeroSize : NSMakeSize(x1 - x0 + 1, y1 - y0 + 1);
+}
+
+/* A button which is narrower than its picture and the padding of the theme shows the whole picture all the same, and is
+   still measured with the padding, so it gets its usual width again when it may */
+static void test_a_narrow_button_shows_its_whole_picture(void) {
+    NSWindow *window = open_window(300, 120);
+    NSImage *image = [NSImage imageWithSize:NSMakeSize(14, 14) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+        [[NSColor blackColor] setFill];
+        [NSBezierPath fillRect:rect];
+        return YES;
+    }];
+    NSButton *narrow = [NSButton buttonWithImage:image target:nil action:NULL];
+    NSButton *wide = [NSButton buttonWithImage:image target:nil action:NULL];
+    NSLayoutConstraint *width = [narrow.widthAnchor constraintEqualToConstant:21];
+    CGFloat x = 20;
+    for (NSButton *button in @[ narrow, wide ]) {
+        button.translatesAutoresizingMaskIntoConstraints = NO;
+        [window.contentView addSubview:button];
+        [button.leadingAnchor constraintEqualToAnchor:window.contentView.leadingAnchor constant:x].active = YES;
+        [button.topAnchor constraintEqualToAnchor:window.contentView.topAnchor constant:20].active = YES;
+        x += 100;
+    }
+    width.active = YES;
+    [window makeKeyAndOrderFront:nil];
+    pump_idle(100);
+    NSSize inNarrow = black_size(narrow), inWide = black_size(wide);
+    CGFloat narrowWidth = narrow.frame.size.width, wideWidth = wide.frame.size.width;
+    NSSize narrowIntrinsic = narrow.intrinsicContentSize, wideIntrinsic = wide.intrinsicContentSize;
+    width.constant = 60;
+    pump_idle(100);
+    NSSize widened = black_size(narrow);
+    CGFloat widenedWidth = narrow.frame.size.width;
+    width.constant = 21;
+    pump_idle(100);
+    NSSize again = black_size(narrow);
+    /* without the constraint it is as wide as the other one */
+    width.active = NO;
+    pump_idle(100);
+    CGFloat freeWidth = narrow.frame.size.width;
+    printf("    picture %g x %g in %g, %g x %g in %g, %g x %g in %g; intrinsic %g and %g, free %g\n", inNarrow.width,
+           inNarrow.height, narrowWidth, inWide.width, inWide.height, wideWidth, widened.width, widened.height, widenedWidth,
+           narrowIntrinsic.width, wideIntrinsic.width, freeWidth);
+    [window close];
+    ASSERT_DOUBLE_EQ(narrowWidth, 21, 0.5);
+    ASSERT_TRUE(inWide.width >= 14 && inWide.height >= 14); /* (GTK 4 draws it 16 points large) */
+    /* (a point less: in the odd width the picture may start at half a point, which blurs its edges) */
+    ASSERT_DOUBLE_EQ(inNarrow.width, inWide.width, 1.1);
+    ASSERT_DOUBLE_EQ(inNarrow.height, inWide.height, 1.1);
+    ASSERT_DOUBLE_EQ(narrowIntrinsic.width, wideIntrinsic.width, 0.5);
+    ASSERT_DOUBLE_EQ(narrowIntrinsic.height, wideIntrinsic.height, 0.5);
+    ASSERT_DOUBLE_EQ(widenedWidth, 60, 0.5);
+    ASSERT_DOUBLE_EQ(widened.width, inWide.width, 0.5);
+    ASSERT_DOUBLE_EQ(again.width, inNarrow.width, 0.5);
+    ASSERT_DOUBLE_EQ(freeWidth, wideWidth, 0.5);
+}
+
 void run_control_geometry_tests(void) {
+    RUN_TEST(test_a_narrow_button_shows_its_whole_picture);
     RUN_TEST(test_the_bounds_of_a_control_convert_to_its_frame);
     RUN_TEST(test_a_popover_points_at_the_rect_of_a_control);
     RUN_TEST(test_the_text_of_an_editable_cell_is_on_the_line_of_the_others);

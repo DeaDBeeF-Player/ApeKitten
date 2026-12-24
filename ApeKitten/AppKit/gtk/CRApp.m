@@ -65,6 +65,8 @@ static void _cr_install_default_style(void) {
            the ones of the layout */
         "button.cr-borderless.cr-image-only { padding-left: 0; padding-right: 0; min-width: 0; border-left-width: 0;"
         " border-right-width: 0; }\n"
+        /* (one with a frame: the layout adds the padding and the least width, see _cr_button_measured) */
+        "button.cr-image-only { padding-left: 0; padding-right: 0; min-width: 0; }\n"
         /* (a check box or radio button with a picture for its mark: no higher than one with the usual mark) */
         "button.cr-picture-mark { padding: 0; border-width: 0; min-width: 0; min-height: 18px; background: none;"
         " box-shadow: none; }\n"
