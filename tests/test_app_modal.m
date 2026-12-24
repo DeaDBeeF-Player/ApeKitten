@@ -2384,7 +2384,8 @@ static void test_window_delegate_chooses_the_size_the_user_gives(void) {
     int count = delegate->count;
     user_resizes(window, 660, 410);
     for (int i = 0; i < 4; i++) pump();
-    ASSERT_TRUE(delegate->count > count && delegate->count <= count + 4);
+    /* (GTK 4 gives the window two sizes on the way, the user's and the least one, and each can be asked about four times) */
+    ASSERT_TRUE(delegate->count > count && delegate->count <= count + 8);
     ASSERT_TRUE(window.frame.size.width >= 200.0 && window.frame.size.height >= 100.0);
     count = delegate->count;
     for (int i = 0; i < 4; i++) pump();

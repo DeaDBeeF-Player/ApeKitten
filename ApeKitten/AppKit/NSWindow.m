@@ -85,9 +85,11 @@ NSString *const NSWindowDidChangeOcclusionStateNotification = @"NSWindowDidChang
     /* the content area the program asked for, or the user gave the window since; the menu bar and toolbar come on top */
     NSSize _wantedContentSize;
     NSSize _toldFrameSize; /* the size of the frame which -windowDidResize: was sent for last */
-    /* The size the system gave the window last which the delegate did not want, what it answered, and when */
+    /* The size the system gave the window last which the delegate did not want, what it answered, when, and how many times
+       in a row it was the same */
     NSSize _unwantedSize, _answeredSize;
     CFTimeInterval _answeredAt;
+    int _sameAnswers;
     BOOL _changingChrome; /* the menu bar, the toolbar or the content is being replaced: the size in between is not kept */
     BOOL _chromeBuilt; /* the menu bar and the toolbar were made for the peer: a new content view needs no more */
     BOOL _countedOpen;
@@ -429,15 +431,17 @@ void _CRWindowResizedBySystem(NSWindow *win, int width, int height) {
         NSSize size = NSMakeSize(strong->_wantedContentSize.width, strong->_wantedContentSize.height + [strong _chromeHeight]);
         NSSize wanted = _CRWindowWillResize(strong, size);
         if (NSEqualSizes(size, wanted)) return;
-        /* The same size again right after the same answer: the window cannot have the answer (it is below the least size
-           of the content, or the window manager decides), and would be asked for it for ever */
+        /* The same size again and again right after the same answer: the window cannot have the answer (it is below the
+           least size of the content, or the window manager decides), and would be asked for it for ever. Not at the first
+           time: GTK 4 can tell the old size once more before the window gets the new one */
         CFTimeInterval now = CACurrentMediaTime();
-        BOOL refused = now - strong->_answeredAt < 0.5 && NSEqualSizes(size, strong->_unwantedSize) &&
-                       NSEqualSizes(wanted, strong->_answeredSize);
+        BOOL same = now - strong->_answeredAt < 0.5 && NSEqualSizes(size, strong->_unwantedSize) &&
+                    NSEqualSizes(wanted, strong->_answeredSize);
+        strong->_sameAnswers = same ? strong->_sameAnswers + 1 : 0;
         strong->_unwantedSize = size;
         strong->_answeredSize = wanted;
         strong->_answeredAt = now;
-        if (!refused) [strong _setFrameSize:wanted];
+        if (strong->_sameAnswers < 3) [strong _setFrameSize:wanted];
     });
 }
 
