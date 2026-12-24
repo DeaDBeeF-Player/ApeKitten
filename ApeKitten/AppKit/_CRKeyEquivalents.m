@@ -349,9 +349,8 @@ static BOOL _cr_window_key_pressed(NSWindow *window, NSEvent *event, CRViewPeer 
         return _cr_perform_menu_key(typed, key, keycode, flags);
     }
     /* A key with no Control, Alt or Super runs the main menu item whose key equivalent is that bare key (the program
-       set the mask to 0, as the menus of a media player with single key shortcuts do), as in AppKit, before the view sees the key. Not
-       while text is typed (a text field, a text view) or an open popup has the key, and not the keys which
-       buttons and focus navigation use. */
+       set the mask to 0), as in AppKit, before the view sees the key. Not while text is typed (a text field, a text
+       view) or an open popup has the key, and not the keys which buttons and focus navigation use. */
     if (!modifierOnly && key != CRKeyEscape && key != CRKeyReturn && key != CRKeyKeypadEnter &&
         key != CRKeyTab && key != CRKeyBackTab && key != ' ') {
         if (!_crb_focus_is_typing(focus) && _CRPerformMenuKeyEquivalent(key, flags)) return YES;

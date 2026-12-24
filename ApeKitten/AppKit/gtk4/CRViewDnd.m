@@ -46,7 +46,7 @@ static GdkModifierType _cr_drop_modifiers(GtkDropTarget *target) {
 }
 
 /* Shift (the GTK and Windows convention) or Command (as on macOS), without Control or Alt: the source's generic
-   operation only, which a view that copies by default (the playlist tabs) takes for a move */
+   operation only, which a view that copies by default takes for a move */
 static BOOL _cr_drop_is_move_key(GtkDropTarget *target) {
     if (!target) return NO;
     GdkModifierType state = _cr_drop_modifiers(target);
@@ -247,7 +247,7 @@ static gboolean _cr_drop_drop_cb(GtkDropTarget *target, const GValue *value, dou
                       (!_cr_drop_is_restricted(target) && g_lastDropAction == GDK_ACTION_COPY);
         NSDragOperation dropMask = isCopy ? NSDragOperationCopy : NSDragOperationMove;
         if (!isCopy && !external && _cr_drop_is_restricted(target) && _cr_drop_full_mask(target) == NSDragOperationGeneric) {
-            dropMask = NSDragOperationGeneric; /* Shift or Command held: the move of the playlist tabs */
+            dropMask = NSDragOperationGeneric; /* Shift or Command held */
         }
         info.draggingSourceOperationMask = dropMask;
         if (ownDrag) g_inProcessDropOp = dropMask;

@@ -420,7 +420,7 @@ void _CRToolbarsNeedValidation(void) {
 @end
 
 /* The picture of the sidebar button: a rounded rectangle with a divider and the left pane filled ("sidebar left"),
-   drawn here (a template, 16 pt like the pictures of the transport buttons), as the platform has no symbol fonts */
+   drawn here (a template, 16 pt like most pictures of toolbar buttons), as the platform has no symbol fonts */
 static NSImage *_cr_sidebar_glyph(void) {
     NSImage *image = [NSImage imageWithSize:NSMakeSize(16, 16) flipped:NO drawingHandler:^BOOL(NSRect r) {
         (void)r;
@@ -473,9 +473,9 @@ NSView *_CRToolbarCreateView(NSToolbar *toolbar, NSMutableArray *retainedItems) 
                                   : cached;
         if (!item && [ident isEqualToString:NSToolbarToggleSidebarItemIdentifier]) {
             /* The system's sidebar button: the delegate does not provide it. It sends toggleSidebar: down the
-               responder chain, to the split view controller. A one-segment control of the same kind as the
-               transport buttons of a program's toolbar (rounded, momentary, 24 pt segment, template picture), so
-               that it has their size, shape and states; only the picture differs. */
+               responder chain, to the split view controller. A one-segment control of the kind which
+               programs put into toolbars as buttons (rounded, momentary, 24 pt segment, template picture), so that
+               it has their size, shape and states; only the picture differs. */
             NSSegmentedControl *button = [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(0, 0, 24, 24)];
             button.segmentStyle = NSSegmentStyleRounded;
             button.trackingMode = NSSegmentSwitchTrackingMomentary;

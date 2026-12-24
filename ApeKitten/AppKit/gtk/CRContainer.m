@@ -192,9 +192,9 @@ void _crb_view_set_cursor(CRViewPeer peer, const char *name) {
 
 /* --- Tab view --- */
 
-/* After a page change the whole notebook has to be repainted. Seen in Preferences > GUI/Misc: going from the Player
-   page to the Playlist page left the top of a label of the Player page (a few pixels, in the gap between two controls
-   of the new page) on screen until the window was resized. GTK repaints only the region that changed between the two
+/* After a page change the whole notebook has to be repainted. Seen with two pages of labels and controls: the top of a
+   label of the old page (a few pixels, in the gap between two controls of the new page) stayed on screen until the
+   window was resized. GTK repaints only the region that changed between the two
    frames, and that region missed the area where the old page had painted, although the old page was gone. Queueing a
    draw does not widen it, but a change of the notebook's opacity makes GTK repaint all of it, so the opacity is
    lowered by one percent for two frames (not visible) and then restored. */

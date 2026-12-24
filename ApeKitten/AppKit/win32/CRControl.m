@@ -716,8 +716,8 @@ void _crb_toolbar_item_set_selected(CRViewPeer peer, BOOL selected) {
 @implementation _CRWin32Popup
 
 /* The height of the closed control, in pixels: that of the selection and the frame. The system does not make it
-   lower than its font needs, so it can be taller than the frame the program gave (21 pt in the media library's
-   container of 20): it then reaches out of the frame, which the clip of the container must not cut (clipTolerance). */
+   lower than its font needs, so it can be taller than the frame the program gave (21 pt in a container of
+   20, for example): it then reaches out of the frame, which the clip of the container must not cut (clipTolerance). */
 - (int)closedHeight {
     return (int)SendMessageW(hwnd, CB_GETITEMHEIGHT, (WPARAM)-1, 0) + 6;
 }

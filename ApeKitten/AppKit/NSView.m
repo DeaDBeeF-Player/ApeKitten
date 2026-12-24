@@ -58,7 +58,7 @@ static BOOL _cr_overrides_update_tracking_areas(NSView *view) {
 
 /* As in AppKit, when the first responder is in the view (or is it) the window becomes the first responder. The focus of
    the toolkit must not stay on a peer which is no longer in the window either: GTK 4 then delivers no key to the window
-   at all (Escape in Preferences after a pane was switched away from its focused list). */
+   at all (for example Escape, after the pane with the focused list was replaced by another one). */
 void _CRViewDropFocus(NSWindow *window, NSView *view) {
     if (!window || !view) return;
     NSResponder *fr = window.firstResponder;

@@ -433,7 +433,7 @@ static void _cr_slider_value_changed_cb(GtkRange *range, gpointer user_data) {
 }
 
 /* A GtkScale changes its value on scroll by itself, an AppKit slider does not. This controller runs first
-   and takes the scroll events away from the scale; they go to scrollWheel:, so a subclass (the volume bar)
+   and takes the scroll events away from the scale; they go to scrollWheel:, so a subclass
    that implements scrolling still gets them, with AppKit's sign (positive Y is up). */
 static gboolean _cr_slider_scroll_cb(GtkEventControllerScroll *ctrl, double dx, double dy, gpointer user_data) {
     (void)ctrl;

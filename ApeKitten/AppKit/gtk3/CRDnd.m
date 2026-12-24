@@ -28,12 +28,13 @@
  * process reads (the marker target). Other programs are offered what the pasteboard writers of the items carry: the
  * file URLs as text/uri-list and the text as text/plain, UTF8_STRING (drag-data-get). GTK cannot restrict the action
  * for one destination, so a drag which carries file URLs offers COPY and nothing else, to every destination: a file
- * manager must never MOVE the files of the user (drag-data-delete is not answered either). The playlist of the application which moves its tracks by dropping them on itself still moves
- * them: a destination of this process gets the operations the source allows within the application (COPY, MOVE,
- * Generic: draggingSourceOperationMask) and what the view answered is what the source's drag end reports, though GTK
- * has COPY as the action of the drop. Not offered at all when the source allows no copying outside of the
- * application. The icon is the image of the first dragging item. drag-failed is a cancel (Escape, a drop on nothing),
- * drag-end gives draggingSession:endedAtPoint:operation: (copy for a drop in another program, none for a cancel).
+ * manager must never MOVE the files of the user (drag-data-delete is not answered either). A list whose rows are
+ * dragged within it can still move them: a destination of this process gets the operations the source allows within the
+ * application (COPY, MOVE, Generic: draggingSourceOperationMask) and what the view answered is what the source's drag
+ * end reports, though GTK has COPY as the action of the drop. Not offered at all when the source allows no copying
+ * outside of the application. The icon is the image of the first dragging item. drag-failed is a cancel (Escape, a drop
+ * on nothing), drag-end gives draggingSession:endedAtPoint:operation: (copy for a drop in another program, none for a
+ * cancel).
  * GTK takes the pointer for the drag and never reports the release of the button: the router forgets the press when
  * the drag starts, and the view gets no mouseUp, as in AppKit.
  */
@@ -235,7 +236,7 @@ static NSDraggingSession *_cr_dnd_info(_CRDndSite *site, double x, double y, Gdk
         NSEventModifierFlags held = NSEvent.modifierFlags;
         BOOL copyKey = (held & (NSEventModifierFlagControl | NSEventModifierFlagOption)) != 0;
         /* Shift (the GTK and Windows convention) or Command (as on macOS) leaves the generic operation of the
-           source's mask only: what a view which copies by default (the playlist tabs) takes for a move */
+           source's mask only: what a view which copies by default takes for a move */
         BOOL moveKey = !copyKey && (held & (NSEventModifierFlagShift | NSEventModifierFlagCommand)) != 0;
         if (moveKey && (ops & NSDragOperationGeneric)) ops = NSDragOperationGeneric;
         copy = copyKey || (!moveKey && site->lastOp != NSDragOperationNone &&
