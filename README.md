@@ -62,7 +62,8 @@ No C++ runtime is needed: the few C++ files use no standard library. See [docs/W
    make test
    ```
 
-   *(Runs under `xvfb-run -a` automatically if `DISPLAY` is unset.)*
+   *(If `DISPLAY` is unset the suites run in parallel processes, each under an `xvfb-run` of its own; `TEST_JOBS=1`
+   runs them in one.)*
 
    `make test` runs on GTK3 and `make GTK=4 test` runs the same suites on GTK4; all tests pass on both. A test which
    cannot pass on GTK3 yet would be listed in `tests/gtk3_expected_failures.txt` (counted as "expected failure"; a

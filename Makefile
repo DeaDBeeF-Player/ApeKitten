@@ -1150,11 +1150,17 @@ check-selectors:
 	scripts/test-check-selector-compare.sh
 	scripts/check-selector-compare.sh ApeKitten examples tests
 
+# Without a DISPLAY the suites run in processes of their own, TEST_JOBS at once, each with a display of its own
+# (scripts/test-parallel.sh). TEST_JOBS=1: all of them in one process, one after the other, as on a given DISPLAY.
+TEST_JOBS ?= 8
+
 test: check-selectors $(TEST_TARGET) $(TARGET) $(SINE_TARGET) $(IMAGE_TARGET) $(KITCHEN_TARGET)
 	@if [ -n "$$DISPLAY" ]; then \
 		./$(TEST_TARGET); \
-	else \
+	elif [ "$(TEST_JOBS)" = 1 ]; then \
 		xvfb-run -a ./$(TEST_TARGET); \
+	else \
+		scripts/test-parallel.sh $(TEST_JOBS) ./$(TEST_TARGET); \
 	fi
 
 # The same suite under a real window manager (openbox) on a private Xvfb display (CR_WM_DISPLAY, default :98), so

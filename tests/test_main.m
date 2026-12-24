@@ -378,6 +378,8 @@ static void fail_if_ended_early(void) {
 }
 
 int main(int argc, const char *argv[]) {
+    /* the results go to stdout and stderr: whole lines, also in a file or a pipe */
+    setvbuf(stdout, NULL, _IOLBF, BUFSIZ);
 #if !defined(_WIN32) && CR_GTK == 4
     /* No test uses the accessibility bus. GTK would look for it in every process and complain that there is none where
        there is no desktop session; this is the setting it recommends then. One which the caller gave is kept. */
@@ -449,8 +451,11 @@ int main(int argc, const char *argv[]) {
             suites = argv[i] + 8;
         } else if (strncmp(argv[i], "--only=", 7) == 0) {
             g_tests_only = argv[i] + 7;
+        } else if (strcmp(argv[i], "--list-suites") == 0) { /* for scripts/test-parallel.sh */
+            for (size_t k = 0; k < SUITE_COUNT; k++) printf("%s\n", g_suites[k].name);
+            return 0;
         } else {
-            fprintf(stderr, "usage: %s [--suite=name,...] [--only=substring,...]\n", argv[0]);
+            fprintf(stderr, "usage: %s [--suite=name,...] [--only=substring,...] | --list-suites\n", argv[0]);
             print_suite_names(stderr);
             return 2;
         }

@@ -74,8 +74,11 @@ Test targets:
 
 - `make GTK=4 test`: builds `build/gtk4/apekitten-tests` and runs all tests; all of them pass (about 330 tests; the harness prints `Summary: N/N tests passed`).
 - `make test` (GTK3, the default): builds `build/gtk3/apekitten-tests` and runs all suites, the widget tests of `tests/test_appkit.m`
-  included. It needs a display (`DISPLAY=:99`, or it runs under `xvfb-run -a`) and exits 0 when no test fails. Tests
-  which cannot pass on GTK3 yet are listed in `tests/gtk3_expected_failures.txt`, one line each: the test name and
+  included. It exits 0 when no test fails. Without a `DISPLAY` every suite runs in a process of its own, `TEST_JOBS`
+  (default 8) of them at once, each on an Xvfb display of its own (`scripts/test-parallel.sh`), with one summary for
+  all; a suite which does not come to its end is printed as `[FAIL] suite_NAME`. `make test TEST_JOBS=1`, or a given
+  `DISPLAY` (`DISPLAY=:99`), runs all suites one after the other in one process: slower, but it also shows what one
+  suite does to the next. Tests which cannot pass on GTK3 yet are listed in `tests/gtk3_expected_failures.txt`, one line each: the test name and
   a short reason. The summary then reads, for example,
   `Summary: 59/63 tests passed` and `Passed: 59, failed: 0, expected failures: 4, skipped: 4`. A listed test which
   fails prints `[XFAIL]` and is not counted as failed; a listed test which passes prints `[XPASS]` and counts as failed
@@ -112,7 +115,7 @@ Test targets:
   window go (no static or global reference to an `NSWindow`).
 
 ```sh
-DISPLAY=:99 make test                   # everything on GTK3; or without DISPLAY: it runs under xvfb-run -a
+DISPLAY=:99 make test                   # everything on GTK3; or without DISPLAY: the suites run in parallel, under xvfb-run
 DISPLAY=:99 make test-core              # the backend independent suites only
 DISPLAY=:99 make GTK=4 test             # everything on GTK4
 ./build/gtk3/apekitten-tests --suite=foundation,metal
