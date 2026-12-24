@@ -171,48 +171,69 @@ void _CRViewDropFocus(NSWindow *window, NSView *view) {
    content view is that view or above it) */
 static NSWindow *_cr_window_by_superviews(NSView *view) {
     for (NSView *cur = view; cur; cur = cur->_superview) {
+        if (cur->_windowIsBefore) return cur->_windowBefore;
         if (cur->_window) return cur->_window;
     }
     return nil;
-}
-
-/* -viewDidMoveToWindow of the view and of every view below it */
-static void _cr_tell_moved_to_window(NSView *view) {
-    [view viewDidMoveToWindow];
-    for (NSView *sub in [view _viewsBelow]) {
-        _cr_tell_moved_to_window(sub);
-    }
 }
 
 - (void)viewWillMoveToWindow:(NSWindow *)newWindow { (void)newWindow; }
 - (void)viewDidMoveToWindow {}
 - (void)viewDidMoveToSuperview {}
 
-/* -viewWillMoveToWindow: of the view and of every view below it */
-static void _cr_tell_will_move_to_window(NSView *view, NSWindow *newWindow) {
+/* The view stays in its window, for all who ask, until it is told of the new one */
+static void _cr_hold_window(NSView *view, NSWindow *window) {
+    view->_windowBefore = window;
+    view->_windowIsBefore = YES;
+}
+
+static void _cr_release_window(NSView *view) {
+    view->_windowIsBefore = NO;
+    view->_windowBefore = nil;
+}
+
+/* The superview or the window of the view, which is held in oldWindow, was set: tells the view and every view below it.
+   In AppKit's order (measured): viewWillMoveToWindow: goes to the outer view first, viewDidMoveToWindow to the inner one,
+   and each view is in its old window until it was told that it will move. */
+static void _cr_tell_window_change(NSView *view, NSWindow *oldWindow, NSWindow *newWindow) {
     [view viewWillMoveToWindow:newWindow];
-    for (NSView *sub in [view _viewsBelow]) {
-        _cr_tell_will_move_to_window(sub, newWindow);
+    if (!view->_windowIsBefore) return; /* it was moved again meanwhile, and told of that */
+    NSArray<NSView *> *below = [view _viewsBelow];
+    for (NSView *sub in below) _cr_hold_window(sub, oldWindow);
+    _cr_release_window(view);
+    for (NSView *sub in below) {
+        if (sub->_windowIsBefore) _cr_tell_window_change(sub, oldWindow, newWindow);
     }
+    [view viewDidMoveToWindow];
+}
+
+/* After the superview was set: as in AppKit the view is told of it before it is told of the window. oldWindow is where
+   the view is held. */
+- (void)_tellMovedFromWindow:(NSWindow *)oldWindow toWindow:(NSWindow *)newWindow {
+    if (oldWindow == newWindow) _cr_release_window(self);
+    [self viewDidMoveToSuperview];
+    if (_windowIsBefore) _cr_tell_window_change(self, oldWindow, newWindow);
 }
 
 - (void)_setSuperview:(NSView *)sv {
     _CRAppearanceChange *change = _CRViewShownWillChange(self, !_hidden && sv && _CRViewIsShown(sv));
     NSWindow *oldWindow = _cr_window_by_superviews(self);
     NSWindow *newWindow = _window ?: (sv ? _cr_window_by_superviews(sv) : nil);
-    if (oldWindow != newWindow) _cr_tell_will_move_to_window(self, newWindow);
+    _cr_hold_window(self, oldWindow);
     _superview = sv;
     _cursorRectsValid = NO;
+    [self _tellMovedFromWindow:oldWindow toWindow:newWindow];
     _CRViewShownDidChangeLater(change);
-    [self viewDidMoveToSuperview];
-    if (oldWindow != newWindow) _cr_tell_moved_to_window(self);
 }
 - (void)_setWindow:(NSWindow *)win {
     NSWindow *oldWindow = _cr_window_by_superviews(self);
-    if (oldWindow != win) _cr_tell_will_move_to_window(self, win);
+    _cr_release_window(self);
     _window = win;
     _cursorRectsValid = NO;
-    if (oldWindow != _cr_window_by_superviews(self)) _cr_tell_moved_to_window(self);
+    NSWindow *newWindow = _cr_window_by_superviews(self);
+    if (oldWindow == newWindow) return;
+    _cr_hold_window(self, oldWindow);
+    _cr_tell_window_change(self, oldWindow, newWindow);
 }
 - (NSArray<NSView *> *)subviews { return _subviews ? [_subviews copy] : @[]; }
 
@@ -243,11 +264,9 @@ static void _cr_tell_will_move_to_window(NSView *view, NSWindow *newWindow) {
 }
 
 - (NSWindow *)window {
-    if (_window) return _window;
-    NSView *cur = _superview;
-    while (cur) {
+    for (NSView *cur = self; cur; cur = cur->_superview) {
+        if (cur->_windowIsBefore) return cur->_windowBefore;
         if (cur->_window) return cur->_window;
-        cur = cur->_superview;
     }
     /* Views the window shows outside its content view (toolbar items, tab pages) are not linked to it through
        superviews. Their peer is in the window, though. Without this a toolbar control, such as the seekbar with its
@@ -342,6 +361,7 @@ static void _cr_tell_will_move_to_window(NSView *view, NSWindow *newWindow) {
         [_subviews addObject:view];
     }
     [view _setSuperview:self];
+    if (view->_superview != self) return; /* it left again when it was told */
     if (arrives) [view _takeFrameIntoSuperview];
     view->_originAheadOfPeer = YES;
 
@@ -418,13 +438,12 @@ static void _cr_tell_will_move_to_window(NSView *view, NSWindow *newWindow) {
     }
     NSWindow *oldWindow = _cr_window_by_superviews(self);
     NSWindow *newWindow = _window;
-    if (oldWindow != newWindow) _cr_tell_will_move_to_window(self, newWindow);
+    _cr_hold_window(self, oldWindow);
     _superview = nil;
     _hasSolvedLayout = NO;
     [sv _invalidateAutoLayout];
+    [self _tellMovedFromWindow:oldWindow toWindow:newWindow];
     _CRViewShownDidChange(change, YES);
-    [self viewDidMoveToSuperview];
-    if (oldWindow != newWindow) _cr_tell_moved_to_window(self);
 }
 
 - (void)didAddSubview:(NSView *)subview { (void)subview; }

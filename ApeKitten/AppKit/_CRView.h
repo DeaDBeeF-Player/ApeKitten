@@ -21,6 +21,10 @@
 @public
     CRViewPeer _peer; /* NULL for a view without one; _createPeer makes it */
     __weak NSWindow *_window;
+    /* While a move is told of (_cr_tell_window_change): the view, and what is below it, is still in the window it comes
+       from. Set only during the call which moves it, which keeps that window. */
+    BOOL _windowIsBefore;
+    __unsafe_unretained NSWindow *_windowBefore;
     BOOL _wantsLayer;
     CALayer *_layer;
     NSArray<NSPasteboardType> *_registeredDraggedTypes;

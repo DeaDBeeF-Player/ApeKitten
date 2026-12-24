@@ -441,8 +441,8 @@ static void test_views_are_told_of_their_window_and_superview(void) {
     [outer->log removeAllObjects];
     [inner->log removeAllObjects];
 
-    [window.contentView addSubview:outer]; /* the subtree comes into the window: the outer one first */
-    ASSERT_TRUE(strings_equal(outer->log, @[ @"will-window", @"did-superview", @"did-window" ]));
+    [window.contentView addSubview:outer]; /* the subtree comes into the window */
+    ASSERT_TRUE(strings_equal(outer->log, @[ @"did-superview", @"will-window", @"did-window" ]));
     ASSERT_TRUE(strings_equal(inner->log, @[ @"will-window", @"did-window" ]));
     ASSERT_TRUE(outer->windowAtWill == nil); /* (it is told before the window is set) */
     ASSERT_TRUE(inner.window == window);
@@ -450,9 +450,102 @@ static void test_views_are_told_of_their_window_and_superview(void) {
     [inner->log removeAllObjects];
 
     [outer removeFromSuperview];
-    ASSERT_TRUE(strings_equal(outer->log, @[ @"will-nil", @"did-no-superview", @"did-nil" ]));
+    ASSERT_TRUE(strings_equal(outer->log, @[ @"did-no-superview", @"will-nil", @"did-nil" ]));
     ASSERT_TRUE(strings_equal(inner->log, @[ @"will-nil", @"did-nil" ]));
     ASSERT_TRUE(inner.window == nil);
+    [window close];
+}
+
+/* Writes what it is told into a log which it has together with others, with its name and the window it is in then */
+@interface CRNamedView : NSView {
+@public
+    NSMutableString *log;
+    NSString *name;
+    void (^atWill)(void);
+}
+@end
+
+@implementation CRNamedView
+- (void)tell:(NSString *)what {
+    [log appendFormat:@"%@.%@(%@) ", name, what, self.window ? @"W" : @"-"];
+}
+- (void)viewWillMoveToWindow:(NSWindow *)newWindow {
+    (void)newWindow;
+    [self tell:@"will"];
+    if (atWill) atWill();
+}
+- (void)viewDidMoveToWindow { [self tell:@"did"]; }
+- (void)viewDidMoveToSuperview { [self tell:@"super"]; }
+@end
+
+static CRNamedView *named_view(NSString *name, NSMutableString *log) {
+    CRNamedView *view = [[CRNamedView alloc] initWithFrame:NSMakeRect(0, 0, 60, 40)];
+    view->name = name;
+    view->log = log;
+    return view;
+}
+
+/* The log since the last time is this one */
+static BOOL logged(NSMutableString *log, NSString *expected) {
+    BOOL same = [log isEqualToString:expected];
+    if (!same) fprintf(stderr, "  logged: %s\n", log.UTF8String);
+    [log setString:@""];
+    return same;
+}
+
+/* The order and the window at each call as measured on macOS */
+static void test_views_are_told_of_their_window_in_appkits_order(void) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100)
+                                                   styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
+    NSView *content = window.contentView;
+    NSMutableString *log = [NSMutableString string];
+    CRNamedView *o = named_view(@"o", log), *m = named_view(@"m", log);
+    CRNamedView *a = named_view(@"a", log), *b = named_view(@"b", log);
+    [o addSubview:m];
+    [m addSubview:a];
+    [m addSubview:b];
+    [log setString:@""];
+
+    NSString *arrives = @"o.super(-) o.will(-) m.will(-) a.will(-) a.did(W) b.will(-) b.did(W) m.did(W) o.did(W) ";
+    NSString *leaves = @"o.super(W) o.will(W) m.will(W) a.will(W) a.did(-) b.will(W) b.did(-) m.did(-) o.did(-) ";
+    [content addSubview:o];
+    ASSERT_TRUE(logged(log, arrives));
+    [o removeFromSuperview];
+    ASSERT_TRUE(logged(log, leaves));
+    window.contentView = o;
+    ASSERT_TRUE(logged(log, arrives));
+    window.contentView = content;
+    ASSERT_TRUE(logged(log, leaves));
+
+    /* a view which takes a subview out, or gets one, while it is told */
+    __weak CRNamedView *weakM = m, *weakB = b;
+    CRNamedView *c = named_view(@"c", log);
+    m->atWill = ^{
+        [weakB removeFromSuperview];
+        [weakM addSubview:c];
+    };
+    [content addSubview:o];
+    m->atWill = nil;
+    ASSERT_TRUE(logged(log, @"o.super(-) o.will(-) m.will(-) b.super(-) c.super(-) a.will(-) a.did(W) c.will(-) "
+                             "c.did(W) m.did(W) o.did(W) "));
+    ASSERT_TRUE(b.window == nil && c.window == window && m.window == window);
+    [o removeFromSuperview];
+    [log setString:@""];
+
+    /* a view which leaves while it is told that it arrives */
+    __weak CRNamedView *weakO = o;
+    o->atWill = ^{
+        weakO.superview ? [weakO removeFromSuperview] : (void)0;
+    };
+    [content addSubview:o];
+    o->atWill = nil;
+    ASSERT_TRUE(logged(log, @"o.super(-) o.will(-) o.super(-) "));
+    ASSERT_TRUE(o.window == nil && a.window == nil);
+    [content addSubview:o];
+    ASSERT_TRUE(o.window == window && a.window == window);
     [window close];
 }
 
@@ -509,7 +602,7 @@ static void test_content_view_leaves_where_it_was(void) {
     pump();
     ASSERT_EQ(outer.subviews.count, 0);
     ASSERT_TRUE(b.contentView == view && view.window == b && inner.window == b && outer.window == a);
-    ASSERT_TRUE(was_told(view, @[ @"will-nil", @"did-no-superview", @"did-nil", @"will-window", @"did-superview",
+    ASSERT_TRUE(was_told(view, @[ @"did-no-superview", @"will-nil", @"did-nil", @"did-superview", @"will-window",
                                   @"did-window" ]));
 
     a.contentView = view; /* from window to window */
@@ -534,7 +627,7 @@ static void test_content_view_leaves_where_it_was(void) {
     [view removeFromSuperview];
     pump();
     ASSERT_TRUE(b.contentView == nil && view.window == nil && view.superview == nil);
-    ASSERT_TRUE(was_told(view, @[ @"will-nil", @"did-no-superview", @"did-nil" ]));
+    ASSERT_TRUE(was_told(view, @[ @"did-no-superview", @"will-nil", @"did-nil" ]));
     ASSERT_TRUE(was_told(inner, @[ @"will-nil", @"did-nil" ]));
 
     NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 100, 60)];
@@ -570,7 +663,7 @@ static void test_documents_are_told_of_their_window(void) {
 
     scroll.documentView = next; /* the old one leaves */
     ASSERT_TRUE(document.superview == nil && document.window == nil);
-    ASSERT_TRUE(was_told(document, @[ @"will-nil", @"did-no-superview", @"did-nil" ]));
+    ASSERT_TRUE(was_told(document, @[ @"did-no-superview", @"will-nil", @"did-nil" ]));
     ASSERT_TRUE(was_told(inner, @[ @"will-nil", @"did-nil" ]));
     ASSERT_TRUE(next.window == window);
     [next->log removeAllObjects];
@@ -815,6 +908,7 @@ static void test_layer_opacity_of_a_control(void) {
 void run_view_order_tests(void) {
     [NSApplication sharedApplication];
     RUN_TEST(test_views_are_told_of_their_window_and_superview);
+    RUN_TEST(test_views_are_told_of_their_window_in_appkits_order);
     RUN_TEST(test_content_view_leaves_where_it_was);
     RUN_TEST(test_documents_are_told_of_their_window);
     RUN_TEST(test_views_in_containers_are_told_of_their_window);
