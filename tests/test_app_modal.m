@@ -600,6 +600,26 @@ static void test_released_when_closed_defaults(void) {
     ASSERT_TRUE(!panel.releasedWhenClosed);
 }
 
+/* (measured on macOS) */
+static void test_hides_on_deactivate_defaults(void) {
+    NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 50, 50)
+                                                styleMask:NSWindowStyleMaskTitled
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:NO];
+    NSPanel *nonactivating = [[NSPanel alloc]
+        initWithContentRect:NSMakeRect(0, 0, 50, 50)
+                  styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskNonactivatingPanel
+                    backing:NSBackingStoreBuffered
+                      defer:NO];
+    ASSERT_TRUE(!new_window(50, 50).hidesOnDeactivate);
+    ASSERT_TRUE(panel.hidesOnDeactivate);
+    ASSERT_TRUE(!nonactivating.hidesOnDeactivate);
+    ASSERT_TRUE([NSColorPanel sharedColorPanel].hidesOnDeactivate);
+    ASSERT_TRUE(![NSOpenPanel openPanel].hidesOnDeactivate && ![NSSavePanel savePanel].hidesOnDeactivate);
+    panel.hidesOnDeactivate = NO;
+    ASSERT_TRUE(!panel.hidesOnDeactivate);
+}
+
 /* --- Screen coordinates --- */
 
 static BOOL screen_positions_known(void) {
@@ -3035,6 +3055,7 @@ void run_app_modal_tests(void) {
     RUN_TEST(test_windows_forget_released_windows);
     RUN_TEST(test_shown_window_is_kept_until_closed);
     RUN_TEST(test_released_when_closed_defaults);
+    RUN_TEST(test_hides_on_deactivate_defaults);
     RUN_TEST(test_screen_coordinates);
     RUN_TEST(test_frame_origin_is_on_the_screen);
     RUN_TEST(test_set_frame_origin_and_top_left_move_the_window);

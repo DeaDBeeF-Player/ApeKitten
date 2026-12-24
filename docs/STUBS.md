@@ -97,6 +97,12 @@ With all toolkits: the title bar is not in the frame, so it is not in the larges
 `windowWillResize:toSize:` cannot answer with more than the largest size (AppKit takes the answer). With GTK the least size
 makes a smaller window larger at once (AppKit waits for the user to resize it).
 
+### `ApeKitten/AppKit/NSWindow.h`: `hidesOnDeactivate`
+
+The property is stored, with AppKit's defaults (YES for a panel, NO for a window, a non-activating panel and the file
+panels), and has no effect with any backend. This is on purpose: programs on Linux and Windows desktops keep their panels
+on the screen while another program is the active one.
+
 ## Drawing
 
 ### `ApeKitten/AppKit/NSColor.h`: `+[NSColor colorWithPatternImage:]`

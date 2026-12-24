@@ -108,6 +108,9 @@ typedef NS_ENUM(NSInteger, NSWindowTabbingMode) {
    references to it. ApeKitten does not send AppKit's extra release on -close for YES: under ARC the program's references
    own the window (AppKit asks ARC programs to say NO for that reason), so the value changes nothing. */
 @property (nonatomic, assign, getter=isReleasedWhenClosed) BOOL releasedWhenClosed;
+/* YES for a panel (not for a non-activating one and the file panels), NO for a window, as in AppKit.
+   APEKITTEN STUB: no effect with any backend, on purpose (docs/STUBS.md): programs on these desktops keep their panels on
+   the screen while another program is the active one. */
 @property (nonatomic, assign) BOOL hidesOnDeactivate;
 @property (nonatomic, assign) BOOL allowsToolTipsWhenApplicationIsInactive;
 @property (nonatomic, assign) BOOL autorecalculatesKeyViewLoop;

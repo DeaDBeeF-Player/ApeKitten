@@ -526,7 +526,10 @@ void _CRWindowGrabFocus(NSWindow *win, CRViewPeer peer) {
         _toolbarItems = [NSMutableArray array];
         _styleMask = style;
         _askedOrigin = contentRect.origin;
-        _releasedWhenClosed = ![self isKindOfClass:[NSPanel class]]; /* AppKit's defaults (see the header) */
+        BOOL panel = [self isKindOfClass:[NSPanel class]];
+        _releasedWhenClosed = !panel; /* AppKit's defaults (see the header) */
+        _hidesOnDeactivate = panel && !(style & NSWindowStyleMaskNonactivatingPanel) &&
+                             ![self isKindOfClass:[NSSavePanel class]];
         _maxSize = NSMakeSize(FLT_MAX, FLT_MAX);
         _cr_window_registry_add(self);
         _peer = _crb_window_create((__bridge void *)self, contentRect.size,
