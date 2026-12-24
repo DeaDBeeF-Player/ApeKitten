@@ -122,6 +122,12 @@ static inline CRRender render_view(NSView *view) {
 static inline CRRender render_gtk_widget_clipped(GtkWidget *w, BOOL hasClip, NSRect clip) {
     CRRender r = { 0, 0, NULL };
     if (!w) return r;
+#if CR_GTK == 3
+    /* The layout which is still to be done comes first, as in a frame of the window: GTK draws nothing of a widget that
+       waits for its place, and complains */
+    GtkWidget *top = gtk_widget_get_toplevel(w);
+    if (GTK_IS_WINDOW(top)) gtk_container_check_resize(GTK_CONTAINER(top));
+#endif
     _cr_gtk_test_size(w, &r.width, &r.height);
     if (r.width <= 0 || r.height <= 0) return r;
     cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, r.width, r.height);

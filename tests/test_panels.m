@@ -118,7 +118,8 @@ static void show_main(PNFixture f) {
 static void done(PNFixture f) {
 #if CR_GTK == 3
     _cr_gtk_test_window_focus_change([f.main _gtkWindowWidget], FALSE);
-    _cr_gtk_test_window_focus_change([f.panel _gtkWindowWidget], FALSE);
+    /* (a panel which the test never showed has no window on the display, which could lose the focus) */
+    if (gtk_widget_get_realized([f.panel _gtkWindowWidget])) _cr_gtk_test_window_focus_change([f.panel _gtkWindowWidget], FALSE);
 #endif
     [f.panel orderOut:nil];
     [f.main orderOut:nil];

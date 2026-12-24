@@ -783,9 +783,12 @@ static inline gboolean _cr_gtk_test_key_work_cb(GtkWidget *w, GdkEvent *ev, gpoi
 }
 
 /* Runs fn while GTK handles a key press in the toplevel of w (a key which nothing uses): a menu which opens needs an
-   event which opened it, as it has when the user opens it with the keyboard; GTK warns about one without */
+   event which opened it, as it has when the user opens it with the keyboard; GTK warns about one without. While a menu
+   is open the keys go to the one with the grab, the first of the open ones (or the menu bar). */
 static inline void _cr_gtk_test_in_key_press(GtkWidget *w, void (*fn)(gpointer data), gpointer data) {
     GtkWidget *window = gtk_widget_get_toplevel(w);
+    GtkWidget *grab = GTK_IS_WINDOW(window) ? gtk_window_group_get_current_grab(gtk_window_get_group(GTK_WINDOW(window))) : NULL;
+    if (grab) window = gtk_widget_get_toplevel(grab);
     _CRGtkTestKeyWork work = { fn, data };
     gulong id = g_signal_connect(window, "event", G_CALLBACK(_cr_gtk_test_key_work_cb), &work);
     _cr_gtk_test_send_key(window, GDK_KEY_PRESS, GDK_KEY_VoidSymbol, 0);
@@ -796,7 +799,7 @@ static inline void _cr_gtk_test_select_bar_item_cb(gpointer item) {
     gtk_menu_shell_select_item(GTK_MENU_SHELL(gtk_widget_get_parent(item)), item);
 }
 
-/* Opens the menu of an item of a menu bar in a window, as the keyboard does */
+/* Opens the menu of an item of a menu bar in a window, or of an item of an open menu, as the keyboard does */
 static inline void _cr_gtk_test_open_bar_item(GtkWidget *item) {
     _cr_gtk_test_in_key_press(item, _cr_gtk_test_select_bar_item_cb, item);
 }

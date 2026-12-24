@@ -424,7 +424,7 @@ static void open_submenu_entry(GtkWidget *page, const char *title) {
     GtkWidget *entry = page ? _cr_gtk_test_menu_entry(page, title) : NULL;
     if (!entry) return;
 #if CR_GTK == 3
-    gtk_menu_shell_select_item(GTK_MENU_SHELL(page), entry);
+    _cr_gtk_test_open_bar_item(entry);
 #else
     g_signal_emit_by_name(entry, "clicked");
 #endif
@@ -869,7 +869,7 @@ static GtkWidget *open_bar_submenu(GtkWidget *bar, const char *title) {
     if (!entry) return NULL;
 #if CR_GTK == 3
     GtkWidget *page = gtk_menu_item_get_submenu(GTK_MENU_ITEM(entry));
-    gtk_menu_shell_select_item(GTK_MENU_SHELL(gtk_widget_get_parent(entry)), entry);
+    _cr_gtk_test_open_bar_item(entry);
 #else
     GtkWidget *page = popover_menu_in(entry); /* (a popover in the one of the menu, not a page as in a context menu) */
     g_signal_emit_by_name(entry, "clicked");
