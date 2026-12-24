@@ -100,10 +100,11 @@ deinit count at the end: 10103
 table has 3 rows, asked 2 times for the count and 0 times for a value, clicked 1 by Click, clicked 2 by Click, did finish launching
 clicks: 2
 drawn: 320.0x240.0 flipped true context true
+values for the rows: [0, 1, 2] of a column: true
 ```
 
 (The table asks for the count when it gets its data source and once more in `reloadData`; it has no column and is in no
-window, so it needs no value. macOS gives the same numbers.)
+window then, so it needs no value. Later it gets a column and is shown, and asks for the values. macOS does the same.)
 
 Why it works with the Apple runtime and not with the gnustep one: swiftc emits Apple's class layout
 (`OBJC_CLASS_$_X`, `OBJC_METACLASS_$_NSObject`, `_objc_empty_cache`, `objc_msgSendSuper2`, the sections

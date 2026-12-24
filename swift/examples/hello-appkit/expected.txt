@@ -1,3 +1,4 @@
 table has 3 rows, asked 2 times for the count and 0 times for a value, clicked 1 by Click, clicked 2 by Click, did finish launching
 clicks: 2
 drawn: 320.0x240.0 flipped true context true
+values for the rows: [0, 1, 2] of a column: true

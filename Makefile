@@ -1266,10 +1266,11 @@ syntax3:
 	done; \
 	printf '%6d  total\n' "$$total"
 
-# The same for the test files (tests/test_*.m, with the test helper header), against GTK3
+# The same for the test files (tests/test_*.m, with the test helper header), against GTK3; without the main file of the
+# Windows test program (the other files for Windows are empty here)
 syntax3-tests:
 	@total=0; \
-	for f in tests/test_*.m; do \
+	for f in $(filter-out tests/test_main_win32.m,$(wildcard tests/test_*.m)); do \
 		n=$$($(CC) $(OBJCFLAGS_BASE) -DCR_GTK=3 $$(pkg-config --cflags gtk+-3.0) -Itests -fsyntax-only -ferror-limit=0 $$f 2>&1 | grep -c 'error:'); \
 		printf '%6d  %s\n' "$$n" "$$f"; \
 		total=$$((total + n)); \

@@ -44,8 +44,14 @@ final class Controller: NSObject, NSApplicationDelegate {
 
         let window = NSWindow(contentRect: canvas.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = canvas
+        // with a column the table asks for the values it shows
+        let column = NSTableColumn()
+        column.width = 100
+        table.addTableColumn(column)
+        table.frame = NSRect(x: 0, y: 100, width: 320, height: 100)
+        canvas.addSubview(table)
         window.makeKeyAndOrderFront(nil)
-        // wait for the first drawRect:
+        // wait for the first drawRect: and the values
         _ = Timer.scheduledTimer(timeInterval: 0.05, target: self, selector: #selector(Controller.tick(_:)),
                                  userInfo: nil, repeats: true)
     }
@@ -54,10 +60,11 @@ final class Controller: NSObject, NSApplicationDelegate {
 
     @objc func tick(_ timer: Timer) {
         ticks += 1
-        if canvas.drawn.isEmpty && ticks < 200 {
+        if (canvas.drawn.isEmpty || source.rows.count < 3) && ticks < 200 {
             return
         }
         print("drawn:", canvas.drawn)
+        print("values for the rows:", source.rows.sorted(), "of a column:", source.columns)
         NSApplication.shared.terminate(nil)   // ends the process
     }
 }
@@ -67,6 +74,8 @@ final class Controller: NSObject, NSApplicationDelegate {
 final class Source: NSObject, NSTableViewDataSource {
     var asked = 0
     var values = 0
+    var rows = Set<Int>()   // which rows it was asked for (how often is up to the table)
+    var columns = true      // always with the column
 
     func numberOfRows(in tableView: NSTableView) -> Int {
         asked += 1
@@ -75,6 +84,8 @@ final class Source: NSObject, NSTableViewDataSource {
 
     func tableView(_ tableView: NSTableView, objectValueFor tableColumn: NSTableColumn?, row: Int) -> Any? {
         values += 1
+        rows.insert(row)
+        columns = columns && tableColumn != nil
         return "row".withCString { NSString(utf8String: $0)! }
     }
 }

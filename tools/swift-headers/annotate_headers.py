@@ -1361,9 +1361,12 @@ class Annotator:
         line = c.loc[1]
         if not src:
             return
-        text = src.masked
-        prev = "\n".join(text.split("\n")[max(0, line - 3):line])
         ls = src.starts[line - 1]
+        # the attributes stand before the declaration, comments (masked) of any length between them
+        begin = 0
+        for m in re.finditer(r"@end\b|[;}]|^[ \t]*#.*$|\bNS_ASSUME_NONNULL_(?:BEGIN|END)\b", src.masked[:ls], re.M):
+            begin = m.end()
+        prev = src.masked[begin:ls] + src.masked[ls:].split("\n", 1)[0]
         add = []
         if "NS_SWIFT_NAME" in want:
             m = macro_arg(prev, "NS_SWIFT_NAME")
