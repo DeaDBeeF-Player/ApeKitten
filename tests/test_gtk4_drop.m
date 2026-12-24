@@ -315,7 +315,41 @@ static void test_gtk4_view_without_an_answer_takes_no_drag(void) {
 #endif
 }
 
+#if CR_GTK == 4
+@interface DropBox : NSBox
+@end
+@implementation DropBox
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+    (void)sender;
+    return NSDragOperationCopy;
+}
+@end
+#endif
+
+/* A box gets a new widget when it becomes a line or stops being one: it stays a destination */
+static void test_gtk4_box_stays_a_destination_with_another_type(void) {
+#if CR_GTK == 3
+    SKIP_TEST("GTK 4 only (a view of GTK 3 has no drop target of its own)");
+#else
+    [NSApplication sharedApplication];
+    const NSBoxType types[] = { NSBoxSeparator, NSBoxCustom, NSBoxPrimary, NSBoxSeparator };
+    DropBox *box = [[DropBox alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    [box registerForDraggedTypes:@[ NSFilenamesPboardType ]];
+    for (int i = 0; i < 4; i++) {
+        box.boxType = types[i];
+        ASSERT_EQ(box.registeredDraggedTypes.count, 1);
+        ASSERT_TRUE(drop_target_of(box) != NULL);
+        ASSERT_EQ((long long)drag_signal(box, "enter"), (long long)GDK_ACTION_COPY);
+    }
+    [box unregisterDraggedTypes];
+    ASSERT_TRUE(drop_target_of(box) == NULL);
+    box.boxType = NSBoxCustom;
+    ASSERT_TRUE(drop_target_of(box) == NULL);
+#endif
+}
+
 void run_gtk4_drop_tests(void) {
+    RUN_TEST(test_gtk4_box_stays_a_destination_with_another_type);
     RUN_TEST(test_gtk4_view_without_an_answer_takes_no_drag);
     RUN_TEST(test_gtk4_drop_respects_the_last_answer);
     RUN_TEST(test_gtk4_external_file_drop_gives_all_the_files);
