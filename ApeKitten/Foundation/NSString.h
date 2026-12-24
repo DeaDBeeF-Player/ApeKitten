@@ -60,7 +60,7 @@ typedef NS_OPTIONS(NSUInteger, NSStringCompareOptions) {
 - (instancetype)initWithString:(NSString *)aString;
 - (nullable instancetype)initWithData:(NSData *)data encoding:(NSUInteger)encoding;
 
-@property (nullable, readonly) const char *UTF8String;
+@property (nullable, readonly) const char *UTF8String NS_RETURNS_INNER_POINTER;
 @property (readonly) NSUInteger length;
 @property (readonly) int intValue;
 @property (readonly) NSInteger integerValue;

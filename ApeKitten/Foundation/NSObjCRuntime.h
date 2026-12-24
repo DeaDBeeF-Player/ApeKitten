@@ -138,6 +138,12 @@ static inline BOOL NSEqualRanges(NSRange a, NSRange b) {
 #define NS_DESIGNATED_INITIALIZER __attribute__((objc_designated_initializer))
 #endif
 
+/* The method returns a pointer into the object: ARC keeps the object until the autorelease pool is drained, also a
+   temporary one which nothing refers to any more. Optimized code reads freed memory without it. */
+#ifndef NS_RETURNS_INNER_POINTER
+#define NS_RETURNS_INNER_POINTER __attribute__((objc_returns_inner_pointer))
+#endif
+
 #ifndef NS_REQUIRES_SUPER
 #define NS_REQUIRES_SUPER
 #endif

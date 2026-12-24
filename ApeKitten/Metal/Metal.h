@@ -191,7 +191,7 @@ typedef void (^MTLCommandBufferHandler)(id<MTLCommandBuffer> commandBuffer);
 
 @protocol MTLBuffer <MTLResource>
 @property (readonly) NSUInteger length;
-- (void *)contents;
+- (void *)contents NS_RETURNS_INNER_POINTER;
 - (void)didModifyRange:(NSRange)range;
 @end
 

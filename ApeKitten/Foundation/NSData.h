@@ -42,7 +42,7 @@ typedef NS_OPTIONS(NSUInteger, NSDataWritingOptions) {
  */
 @interface NSData : NSObject <NSCopying, NSMutableCopying>
 
-@property (readonly) const void *bytes;
+@property (readonly) const void *bytes NS_RETURNS_INNER_POINTER;
 @property (readonly) NSUInteger length;
 
 + (instancetype)data;
@@ -86,7 +86,7 @@ typedef NS_OPTIONS(NSUInteger, NSDataWritingOptions) {
 @interface NSMutableData : NSData
 
 /* The bytes, to write to. Never NULL, also for empty data. May change when the data grows. */
-@property (readonly) void *mutableBytes;
+@property (readonly) void *mutableBytes NS_RETURNS_INNER_POINTER;
 /* Setting it: shorter, the data is cut; longer, the new bytes are zero */
 @property (readwrite) NSUInteger length;
 

@@ -1590,8 +1590,25 @@ static void test_contains_rect(void) {
     ASSERT_TRUE(!NSContainsRect(NSMakeRect(10, 10, -10, -10), NSMakeRect(2, 2, 3, 3)));
 }
 
+/* --- Pointers into an object --- */
+
+/* The pointer which UTF8String and bytes give is good until the autorelease pool is drained, also when nothing refers to
+   the object any more. (Only optimized code lets go of the object at once without that.) */
+static void test_pointers_into_an_object_outlive_the_last_use_of_it(void) {
+    static const char first[] = "a text of its own, number one", second[] = "ANOTHER TEXT, OF THE SAME LEN";
+    NSMutableArray *others = [NSMutableArray array]; /* (they take the memory, if it is free) */
+    const char *text = [[NSString alloc] initWithUTF8String:first].UTF8String;
+    for (int i = 0; i < 200; i++) [others addObject:[[NSString alloc] initWithUTF8String:second]];
+    ASSERT_STR_EQ(text, first);
+    const char *bytes = [[NSData alloc] initWithBytes:first length:sizeof(first)].bytes;
+    for (int i = 0; i < 200; i++) [others addObject:[[NSData alloc] initWithBytes:second length:sizeof(second)]];
+    ASSERT_STR_EQ(bytes, first);
+    ASSERT_EQ(others.count, 400);
+}
+
 void run_foundation_types_tests(void) {
     RUN_TEST(test_contains_rect);
+    RUN_TEST(test_pointers_into_an_object_outlive_the_last_use_of_it);
     RUN_TEST(test_array_description);
     RUN_TEST(test_dictionary_description);
     RUN_TEST(test_set_description_quotes);

@@ -16,7 +16,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (readonly) CGFloat greenComponent;
 @property (readonly) CGFloat blueComponent;
 @property (readonly) CGFloat alphaComponent;
-@property (readonly) CGColorRef CGColor;
+@property (readonly) CGColorRef CGColor NS_RETURNS_INNER_POINTER;
 
 + (NSColor *)colorWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
 + (NSColor *)colorWithSRGBRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
