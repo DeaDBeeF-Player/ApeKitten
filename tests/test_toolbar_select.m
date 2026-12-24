@@ -318,28 +318,35 @@ static void test_a_window_which_is_not_active_has_no_accent(void) {
     [f.window close];
 }
 
+/* The background of an item becomes `colour`, within `tolerance`. GTK 4 draws a new state only with the next frame of the
+   window, which comes late on a busy computer. */
+static BOOL background_becomes(GtkWidget *item, unsigned colour, int tolerance) {
+    unsigned got = 0;
+    gint64 end = g_get_monotonic_time() + 5 * G_USEC_PER_SEC;
+    do {
+        pump(10);
+        CRRender r = render_gtk_widget(item);
+        got = render_pixel(r, 3, r.height / 2);
+        render_free(r);
+        if (render_colour_distance(got, colour) <= tolerance) return YES;
+    } while (g_get_monotonic_time() < end);
+    return near_colour(got, colour, tolerance);
+}
+
 static void test_an_item_under_the_pointer_or_pressed_has_a_lighter_background(void) {
     TSFixture f = fixture(@"first");
     set_active(f, YES);
     unsigned ink = rgb_of([NSColor labelColor]);
-    double hover = is_dark(f) ? 0.07 : 0.07, pressed = 0.14;
+    unsigned hover = over_white(ink, 0.07), pressed = over_white(ink, 0.14);
+    /* (the three can be told apart: each is waited for, and the one before must not count for it) */
+    ASSERT_TRUE(render_colour_distance(hover, pressed) > 20 && render_colour_distance(hover, 0xffffff) > 20);
     gtk_widget_set_state_flags(f.item[1], GTK_STATE_FLAG_PRELIGHT, FALSE);
-    pump(10);
-    CRRender r = render_gtk_widget(f.item[1]);
-    ASSERT_TRUE(near_colour(render_pixel(r, 3, r.height / 2), over_white(ink, hover), 10));
-    ASSERT_TRUE(render_pixel(r, 3, r.height / 2) != 0xffffff);
-    render_free(r);
+    ASSERT_TRUE(background_becomes(f.item[1], hover, 10));
     gtk_widget_unset_state_flags(f.item[1], GTK_STATE_FLAG_PRELIGHT);
     gtk_widget_set_state_flags(f.item[1], GTK_STATE_FLAG_ACTIVE | GTK_STATE_FLAG_PRELIGHT, FALSE);
-    pump(10);
-    r = render_gtk_widget(f.item[1]);
-    ASSERT_TRUE(near_colour(render_pixel(r, 3, r.height / 2), over_white(ink, pressed), 10));
-    render_free(r);
+    ASSERT_TRUE(background_becomes(f.item[1], pressed, 10));
     gtk_widget_unset_state_flags(f.item[1], GTK_STATE_FLAG_ACTIVE | GTK_STATE_FLAG_PRELIGHT);
-    pump(10);
-    r = render_gtk_widget(f.item[1]);
-    ASSERT_EQ(render_pixel(r, 3, r.height / 2), 0xffffffu);
-    render_free(r);
+    ASSERT_TRUE(background_becomes(f.item[1], 0xffffff, 0));
     [f.window close];
 }
 
