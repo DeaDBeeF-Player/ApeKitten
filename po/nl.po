@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: ApeKitten\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-24 02:31+0100\n"
+"POT-Creation-Date: 2026-12-24 03:53+0100\n"
 "PO-Revision-Date: 2026-12-24 02:31+0100\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -113,6 +113,96 @@ msgstr "Ondersteunde bestanden"
 #: ApeKitten/AppKit/gtk/CRPanels.m
 msgid "_Cancel"
 msgstr "_Annuleren"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Enter"
+msgstr "Enter"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Esc"
+msgstr "Esc"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Tab"
+msgstr "Tab"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Backspace"
+msgstr "Backspace"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Del"
+msgstr "Del"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Up"
+msgstr "Pijl-omhoog"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Down"
+msgstr "Pijl-omlaag"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Left"
+msgstr "Pijl-links"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Right"
+msgstr "Pijl-rechts"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Home"
+msgstr "Home"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "End"
+msgstr "End"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "PgUp"
+msgstr "PgUp"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "PgDn"
+msgstr "PgDn"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Space"
+msgstr "Spatiebalk"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Win"
+msgstr "Win"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Ctrl"
+msgstr "Ctrl"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Alt"
+msgstr "Alt"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Shift"
+msgstr "Shift"
 
 #: ApeKitten/AppKit/win32/CRTextView.m
 msgid "Cu&t"

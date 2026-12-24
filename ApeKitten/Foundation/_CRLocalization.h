@@ -19,14 +19,21 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* The translation of an English text, or the text itself when there is none. The compiler checks the arguments of a
    translated format string as those of the English one. */
+extern NSString *_CRLocalized(NSString *text) __attribute__((format_arg(1)));
+
+/* The same for a text which is ambiguous by itself: _CRLocalizedContext("key", @"Home"). The context is a literal, which
+   the translators see. */
+extern NSString *_CRLocalizedContext(const char *context, NSString *text) __attribute__((format_arg(2)));
+
 #ifdef __cplusplus
-extern "C"
-#else
-extern
+}
 #endif
-NSString *_CRLocalized(NSString *text) __attribute__((format_arg(1)));
 
 NS_ASSUME_NONNULL_END
 

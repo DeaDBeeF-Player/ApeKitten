@@ -170,7 +170,7 @@ An application does not have to use this `Makefile`: it can compile the runtime,
 
 ApeKitten shows a few texts of its own ("Search", "Hide Toolbar", "Undo", the titles of the file dialogs). They are English until the program calls `+[NSBundle crUseLanguage:]`. The texts of the program are its own business.
 
-- A text which the user sees goes through `_CRLocalized(@"...")` (`ApeKitten/Foundation/_CRLocalization.h`). Whole sentences only, with `%@` for the parts, not pieces put together.
+- A text which the user sees goes through `_CRLocalized(@"...")` (`ApeKitten/Foundation/_CRLocalization.h`). Whole sentences only, with `%@` for the parts, not pieces put together. A text which is ambiguous by itself has a context: `_CRLocalizedContext("key", @"Home")`.
 - After adding or changing one, run `scripts/update-po.sh` (needs gettext) and translate it in `po/*.po`. `scripts/update-po.sh it` starts a new language.
 - The `Makefile`s compile the translations in with [tinytext](https://github.com/DeaDBeeF-Player/tinytext), the submodule `external/tinytext` (`git submodule update --init`). Without the submodule or without `msgfmt` they build the English version, with a warning.
 

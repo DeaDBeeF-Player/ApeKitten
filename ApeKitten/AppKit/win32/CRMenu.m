@@ -11,6 +11,7 @@
 #ifdef _WIN32
 
 #import "_cr_win32_ui.h"
+#import "../../Foundation/_CRLocalization.h"
 #import "../_CRMenus.h"
 #import "../backend/_crb_menu.h"
 #include <stdlib.h>
@@ -85,20 +86,21 @@ static NSString *_cr_menu_accelerator(NSMenuItem *item) {
     if (!_CRMenuItemKey(item, &key, &flags)) return nil;
     NSString *name = nil;
     switch (key) {
-        case CRKeyReturn: case CRKeyKeypadEnter: name = @"Enter"; break;
-        case CRKeyEscape: name = @"Esc"; break;
-        case CRKeyTab: name = @"Tab"; break;
-        case CRKeyBackspace: name = @"Backspace"; break;
-        case CRKeyDelete: name = @"Del"; break;
-        case CRKeyUp: name = @"Up"; break;
-        case CRKeyDown: name = @"Down"; break;
-        case CRKeyLeft: name = @"Left"; break;
-        case CRKeyRight: name = @"Right"; break;
-        case CRKeyHome: name = @"Home"; break;
-        case CRKeyEnd: name = @"End"; break;
-        case CRKeyPageUp: name = @"PgUp"; break;
-        case CRKeyPageDown: name = @"PgDn"; break;
-        case ' ': name = @"Space"; break;
+        /* The names as they are printed on the keyboards of the language */
+        case CRKeyReturn: case CRKeyKeypadEnter: name = _CRLocalizedContext("key", @"Enter"); break;
+        case CRKeyEscape: name = _CRLocalizedContext("key", @"Esc"); break;
+        case CRKeyTab: name = _CRLocalizedContext("key", @"Tab"); break;
+        case CRKeyBackspace: name = _CRLocalizedContext("key", @"Backspace"); break;
+        case CRKeyDelete: name = _CRLocalizedContext("key", @"Del"); break;
+        case CRKeyUp: name = _CRLocalizedContext("key", @"Up"); break;
+        case CRKeyDown: name = _CRLocalizedContext("key", @"Down"); break;
+        case CRKeyLeft: name = _CRLocalizedContext("key", @"Left"); break;
+        case CRKeyRight: name = _CRLocalizedContext("key", @"Right"); break;
+        case CRKeyHome: name = _CRLocalizedContext("key", @"Home"); break;
+        case CRKeyEnd: name = _CRLocalizedContext("key", @"End"); break;
+        case CRKeyPageUp: name = _CRLocalizedContext("key", @"PgUp"); break;
+        case CRKeyPageDown: name = _CRLocalizedContext("key", @"PgDn"); break;
+        case ' ': name = _CRLocalizedContext("key", @"Space"); break;
         default:
             if (key >= CRKeyF1 && key <= CRKeyF35) {
                 name = [NSString stringWithFormat:@"F%d", (int)(key - CRKeyF1) + 1];
@@ -107,10 +109,10 @@ static NSString *_cr_menu_accelerator(NSMenuItem *item) {
             }
     }
     NSMutableString *out = [NSMutableString string];
-    if (flags & NSEventModifierFlagCommand) [out appendString:@"Win+"];
-    if (flags & NSEventModifierFlagControl) [out appendString:@"Ctrl+"];
-    if (flags & NSEventModifierFlagOption) [out appendString:@"Alt+"];
-    if (flags & NSEventModifierFlagShift) [out appendString:@"Shift+"];
+    if (flags & NSEventModifierFlagCommand) [out appendFormat:@"%@+", _CRLocalizedContext("key", @"Win")];
+    if (flags & NSEventModifierFlagControl) [out appendFormat:@"%@+", _CRLocalizedContext("key", @"Ctrl")];
+    if (flags & NSEventModifierFlagOption) [out appendFormat:@"%@+", _CRLocalizedContext("key", @"Alt")];
+    if (flags & NSEventModifierFlagShift) [out appendFormat:@"%@+", _CRLocalizedContext("key", @"Shift")];
     [out appendString:name];
     return out;
 }

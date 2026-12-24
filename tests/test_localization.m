@@ -27,6 +27,8 @@ static void test_languages(void) {
     ASSERT_TRUE([NSBundle crUseLanguage:@"de"]);
     ASSERT_STR_EQ(_CRLocalized(@"Search").UTF8String, "Suchen");
     ASSERT_STR_EQ(_CRLocalized(@"Not a text of ApeKitten").UTF8String, "Not a text of ApeKitten");
+    ASSERT_STR_EQ(_CRLocalizedContext("key", @"Del").UTF8String, "Entf");
+    ASSERT_STR_EQ(_CRLocalized(@"Del").UTF8String, "Del"); /* only with its context */
     ASSERT_TRUE([NSBundle crUseLanguage:@"de_AT"]);
     ASSERT_STR_EQ(_CRLocalized(@"Search").UTF8String, "Suchen");
     ASSERT_TRUE([NSBundle crUseLanguage:@"zh-Hans-CN"]);

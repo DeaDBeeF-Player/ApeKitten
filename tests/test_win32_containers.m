@@ -177,6 +177,42 @@ static void test_menu_bar(void) {
     [window close];
 }
 
+/* The names of the keys are in the language of ApeKitten's texts, as they are printed on the keyboards */
+static void test_menu_key_names(void) {
+    NSWindow *window = new_window(300, 200);
+    NSMenu *bar = [[NSMenu alloc] initWithTitle:@"Main"];
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Tools"];
+    NSMenuItem *root = [[NSMenuItem alloc] init];
+    root.submenu = menu;
+    [bar addItem:root];
+    NSMenuItem *item = [menu addItemWithTitle:@"Item" action:NULL keyEquivalent:@"K"];
+    item.keyEquivalentModifierMask = NSEventModifierFlagControl | NSEventModifierFlagOption;
+    unichar delete = NSDeleteFunctionKey;
+    item = [menu addItemWithTitle:@"Item" action:NULL keyEquivalent:[NSString stringWithCharacters:&delete length:1]];
+    item.keyEquivalentModifierMask = 0;
+    item = [menu addItemWithTitle:@"Item" action:NULL keyEquivalent:@" "];
+    item.keyEquivalentModifierMask = NSEventModifierFlagControl;
+
+    HWND hwnd = _cr_win32_window_hwnd(window);
+    _crb_window_set_menu([window _windowPeer], bar);
+    HMENU tools = GetSubMenu(GetMenu(hwnd), 0);
+    ASSERT_STR_EQ(menu_text(tools, 0).UTF8String, "Item\tCtrl+Alt+Shift+K");
+    ASSERT_STR_EQ(menu_text(tools, 1).UTF8String, "Item\tDel");
+    ASSERT_STR_EQ(menu_text(tools, 2).UTF8String, "Item\tCtrl+Space");
+
+    /* (a build without translations stays English) */
+    if ([NSBundle crUseLanguage:@"de"]) {
+        SendMessageW(hwnd, WM_INITMENUPOPUP, (WPARAM)tools, 0);
+        NSString *letter = menu_text(tools, 0), *forwardDelete = menu_text(tools, 1), *space = menu_text(tools, 2);
+        [NSBundle crUseLanguage:nil];
+        ASSERT_STR_EQ(letter.UTF8String, "Item\tStrg+Alt+Umschalt+K");
+        ASSERT_STR_EQ(forwardDelete.UTF8String, "Item\tEntf");
+        ASSERT_STR_EQ(space.UTF8String, "Item\tStrg+Leertaste");
+    }
+    _crb_window_set_menu([window _windowPeer], nil);
+    [window close];
+}
+
 /* What is posted once a context menu is open goes to its loop */
 static HWND g_menuWindow;
 static int g_menuKeys;
@@ -1069,6 +1105,7 @@ void run_win32_container_tests(void) {
     RUN_TEST(test_scroll_point);
     RUN_TEST(test_frame_change_notification);
     RUN_TEST(test_menu_bar);
+    RUN_TEST(test_menu_key_names);
     RUN_TEST(test_context_menu);
     RUN_TEST(test_toolbar);
     RUN_TEST(test_table_selection);

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: ApeKitten\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-24 02:31+0100\n"
+"POT-Creation-Date: 2026-12-24 03:53+0100\n"
 "PO-Revision-Date: 2026-12-24 02:31+0100\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -113,6 +113,96 @@ msgstr "Fichiers pris en charge"
 #: ApeKitten/AppKit/gtk/CRPanels.m
 msgid "_Cancel"
 msgstr "_Annuler"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Enter"
+msgstr "Entrée"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Esc"
+msgstr "Échap"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Tab"
+msgstr "Tab"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Backspace"
+msgstr "Retour arrière"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Del"
+msgstr "Suppr"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Up"
+msgstr "Flèche haut"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Down"
+msgstr "Flèche bas"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Left"
+msgstr "Flèche gauche"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Right"
+msgstr "Flèche droite"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Home"
+msgstr "Origine"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "End"
+msgstr "Fin"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "PgUp"
+msgstr "Pg. préc"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "PgDn"
+msgstr "Pg. suiv"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Space"
+msgstr "Espace"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Win"
+msgstr "Win"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Ctrl"
+msgstr "Ctrl"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Alt"
+msgstr "Alt"
+
+#: ApeKitten/AppKit/win32/CRMenu.m
+msgctxt "key"
+msgid "Shift"
+msgstr "Maj"
 
 #: ApeKitten/AppKit/win32/CRTextView.m
 msgid "Cu&t"
