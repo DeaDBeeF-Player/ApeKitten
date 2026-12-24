@@ -112,6 +112,8 @@ static void _cr_install_default_style(void) {
         /* the tab strip's colour is 5% towards white in a dark theme (10% towards black in a light one) */
         "window.cr-dark button.cr-circular { background-color: alpha(currentColor, 0.07); }\n"
         "window.cr-dark button.cr-circular:hover { background-color: alpha(currentColor, 0.2); }\n"
+        /* (a round button which is on, NSButtonTypePushOnPushOff: darker than under the pointer) */
+        "button.cr-circular:checked, window.cr-dark button.cr-circular:checked { background-color: alpha(currentColor, 0.3); }\n"
         "label.cr-on-emphasized { color: @theme_selected_fg_color; }\n"
         ".cr-outline-group label, label.cr-outline-group { font-weight: bold; font-size: 0.85em; opacity: 0.55; }\n"
         /* The items of a toolbar as AppKit draws them: under the pointer or pressed a faint background in the text

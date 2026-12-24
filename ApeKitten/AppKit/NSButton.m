@@ -23,9 +23,13 @@
     NSString *_title;
     NSImage *_image;
     NSImage *_alternateImage;
-    BOOL _showsPicture;   /* a check box or radio button with a picture of the program: its peer is a push button without a
-                             frame which shows the picture and the title, and the button keeps the state itself */
+    BOOL _showsPicture;   /* a check box or radio button which got a picture of the program (it stays so when the picture is
+                             removed): its peer is a push button without a frame which shows the picture and the title, and
+                             the button keeps the state itself */
     BOOL _pushes;         /* it got a push type: the picture does not follow the state, a radio button is not exclusive */
+    BOOL _looksOn;        /* a push button of the types which look pressed while they are on */
+    /* Off, on or mixed. A mixed state is kept while mixed states are not allowed, and is on for the program and on the
+       screen. (The peer knows when a radio button was switched off by another one of its group: see -_keptState) */
     NSControlStateValue _state;
 }
 @end
@@ -33,9 +37,18 @@
 @implementation NSButton
 
 - (void)_peerClicked {
-    /* A push button changes its state too, as on macOS. (A radio button with a picture is not exclusive there, and a click
-       switches it off; one which shows its mark has its state in the peer) */
-    if (!_isCheckbox || _showsPicture) self.state = _state == NSControlStateValueOff ? NSControlStateValueOn : NSControlStateValueOff;
+    /* A push button changes its state too, as on macOS. A radio button which shows its mark can only be switched on by a
+       click; with a picture or a push type it is not exclusive there, and a click switches it off */
+    if (_isRadio && !_showsPicture && !_pushes) {
+        _state = NSControlStateValueOn;
+        _crb_check_set_mixed(_peer, NO);
+        [self _switchOffMixedOfGroup];
+    } else {
+        /* (the peer of a check box has changed already, _state is the one before the click) */
+        NSControlStateValue before = _state < 0 && !_allowsMixedState ? NSControlStateValueOn : _state;
+        self.state = before == NSControlStateValueOn ? NSControlStateValueOff
+                   : before == NSControlStateValueOff && _allowsMixedState ? NSControlStateValueMixed : NSControlStateValueOn;
+    }
     id target = self.target;
     SEL action = self.action;
     if (!target && action) {
@@ -80,6 +93,7 @@
     _bezelStyle = bezelStyle;
     [self _applyDefaultHugging];
     if (!_peer) return;
+    [self _applyOnLook];
     _crb_button_set_circular(_peer, bezelStyle == NSBezelStyleCircular || bezelStyle == NSBezelStyleHelpButton);
     if (bezelStyle == NSBezelStyleHelpButton) {
         /* the help button is a round button with a question mark, whatever its (empty) title is */
@@ -153,6 +167,17 @@
     _radioGrouped = (leader != nil);
 }
 
+/* A radio button in the mixed state is off for the group of the peers: the one which is switched on takes that state from it */
+- (void)_switchOffMixedOfGroup {
+    if (!_superview || !self.action) return;
+    for (NSView *o in _superview->_subviews) {
+        if (o == self || ![o isKindOfClass:[NSButton class]]) continue;
+        NSButton *b = (NSButton *)o;
+        if (!b->_isRadio || b->_showsPicture || b->_pushes || b->_state >= 0) continue;
+        if (sel_isEqual(b.action, self.action) && b.target == self.target) b.state = NSControlStateValueOff;
+    }
+}
+
 - (void)_setSuperview:(NSView *)sv {
     [super _setSuperview:sv];
     [self _updateRadioGroup];
@@ -200,7 +225,15 @@
     [self _applyDefaultHugging];
     if (_peer && !_isCheckbox) {
         _crb_button_set_framed(_peer, bordered);
+        [self _applyOnLook];
     }
+}
+
+/* A push button of the types PushOnPushOff and OnOff looks pressed while its state is not off; one without a border and a
+   help button do not (measured on macOS) */
+- (void)_applyOnLook {
+    if (!_peer || _isCheckbox) return;
+    _crb_button_set_on(_peer, _looksOn && _state != NSControlStateValueOff && _bordered && _bezelStyle != NSBezelStyleHelpButton);
 }
 
 - (void)setKeyEquivalent:(NSString *)keyEquivalent {
@@ -236,9 +269,14 @@
         [self _replacePeer];
         return;
     }
+    if (!_isCheckbox) {
+        _looksOn = type == NSButtonTypePushOnPushOff || type == NSButtonTypeOnOff;
+        [self _applyOnLook];
+        return;
+    }
     BOOL pushes = !marked && type != NSButtonTypeToggle;
-    if (!_isCheckbox || _pushes == pushes) return;
-    _state = [self state];
+    if (_pushes == pushes) return;
+    _state = [self _keptState];
     _pushes = pushes;
     if (_showsPicture) {
         [self _updateImageContent];
@@ -263,7 +301,7 @@
             _crb_check_set_title(_peer, _title);
         }
         if (_isRadio && _pushes) _crb_radio_set_toggles(_peer);
-        _crb_check_set_on(_peer, _isRadio, _state == NSControlStateValueOn, NO);
+        [self _applyMark];
     }
     _crb_control_set_enabled(_peer, self.isEnabled);
     [self _applyFont];
@@ -301,11 +339,11 @@
     [self _widgetSizeChanged];
 }
 
-/* The picture of a check box or radio button: the alternate one when it is on, if there is one. Room is left where there
-   is only a picture for the other state. */
+/* The picture of a check box or radio button: the alternate one when it is not off, if there is one. Room is left where
+   there is only a picture for the other state; nil when there is none any more. */
 - (NSImage *)_pictureForState {
-    if (_alternateImage && _state == NSControlStateValueOn && !_pushes) return _alternateImage;
-    if (_image) return _image;
+    if (_alternateImage && _state != NSControlStateValueOff && !_pushes) return _alternateImage;
+    if (_image || !_alternateImage) return _image;
     NSImage *room = [[NSImage alloc] initWithSize:_alternateImage.size];
     [room lockFocus];
     [room unlockFocus];
@@ -318,12 +356,12 @@
     _crb_button_set_content(_peer, _showsPicture ? [self _pictureForState] : _image, _title);
 }
 
-/* The pictures of a check box or radio button take the place of its mark, and the mark comes back without them */
+/* The pictures of a check box or radio button take the place of its mark, for good: without them it is only the title, as on
+   macOS. (One which has its mark keeps it when it is told to have no picture) */
 - (void)_imagesChanged {
-    BOOL shows = _isCheckbox && (_image || _alternateImage);
-    if (_peer && shows != _showsPicture) {
-        _state = [self state];
-        _showsPicture = shows;
+    if (_peer && _isCheckbox && !_showsPicture && (_image || _alternateImage)) {
+        _state = [self _keptState];
+        _showsPicture = YES;
         [self _replacePeer];
     } else {
         [self _updateImageContent];
@@ -337,22 +375,47 @@
     }
 }
 
-- (NSControlStateValue)state {
-    if (_peer && _isCheckbox && !_showsPicture) {
-        return _crb_check_is_on(_peer)
-            ? NSControlStateValueOn : NSControlStateValueOff;
-    }
-    return _state;
+/* _state, but off for a radio button which another one of its group has switched off. A mixed state is off in the peer while
+   mixed states are allowed, and on while they are not. */
+- (NSControlStateValue)_keptState {
+    if (!_peer || !_isRadio || _showsPicture || _crb_check_is_on(_peer)) return _state;
+    return _state < 0 && _allowsMixedState ? _state : NSControlStateValueOff;
 }
 
+- (NSControlStateValue)state {
+    NSControlStateValue state = [self _keptState];
+    return state < 0 && !_allowsMixedState ? NSControlStateValueOn : state;
+}
+
+/* Any positive value is on, any negative one mixed (measured on macOS) */
 - (void)setState:(NSControlStateValue)state {
-    BOOL changed = state != _state;
+    state = state > 0 ? NSControlStateValueOn : state < 0 ? NSControlStateValueMixed : NSControlStateValueOff;
+    BOOL changed = (state != NSControlStateValueOff) != (_state != NSControlStateValueOff);
     _state = state;
     if (_showsPicture) {
         if (changed && _alternateImage && !_pushes) [self _updateImageContent];
-    } else if (_peer && _isCheckbox) {
-        _crb_check_set_on(_peer, _isRadio, state == NSControlStateValueOn, NO);
+    } else if (_isCheckbox) {
+        [self _applyMark];
+        if (_isRadio && !_pushes && state == NSControlStateValueOn) [self _switchOffMixedOfGroup];
+    } else if (changed) {
+        [self _applyOnLook];
     }
+}
+
+/* The peer shows the state. It is not told what it shows already: after a click it has changed by itself. */
+- (void)_applyMark {
+    if (!_peer) return;
+    BOOL mixed = _state < 0 && _allowsMixedState;
+    BOOL on = _state != NSControlStateValueOff && !mixed;
+    if (_crb_check_is_on(_peer) != on) _crb_check_set_on(_peer, _isRadio, on, NO);
+    _crb_check_set_mixed(_peer, mixed);
+}
+
+- (void)setAllowsMixedState:(BOOL)allows {
+    if (allows == _allowsMixedState) return;
+    _state = [self _keptState];
+    _allowsMixedState = allows;
+    if (_isCheckbox && !_showsPicture && _state < 0) [self _applyMark];
 }
 
 /* The picture of the mark of a check box or radio button, for a program which asks for it: the peer draws its own. One

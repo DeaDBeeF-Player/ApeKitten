@@ -209,6 +209,7 @@ enum { kToolbarLabelHeight = 14, kToolbarLabelBottom = 5 };
     NSImage *image;
     BOOL circular, frameless, isDefault;
     BOOL pictureMark; /* it stands for a check box or radio button whose mark is the picture */
+    BOOL on;          /* it looks pressed */
     /* a button of a toolbar: flat, lit under the pointer, a picture above the label */
     BOOL toolbarItem, pictureAbove, selected;
     __unsafe_unretained NSToolbar *selects; /* a click selects the item `identifier` in it */
@@ -281,9 +282,10 @@ enum { kToolbarLabelHeight = 14, kToolbarLabelBottom = 5 };
     }
 }
 
-/* The style follows what the button shows */
+/* The style follows what the button shows. (The system's push button cannot stay pressed: it forgets that with the next click,
+   and does not show it while it is disabled) */
 - (void)restyle {
-    ownerDrawn = image != nil || circular || frameless;
+    ownerDrawn = image != nil || circular || frameless || on;
     DWORD type = ownerDrawn ? BS_OWNERDRAW : (isDefault ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON);
     SendMessageW(hwnd, BM_SETSTYLE, type, TRUE);
     _cr_set_button_text(hwnd, title);
@@ -326,6 +328,9 @@ enum { kToolbarLabelHeight = 14, kToolbarLabelBottom = 5 };
         NSSize picture = image.size;
         h = (int)ceil(fmax(line + 2, fmax(picture.height, 20))); /* (20: a check box) */
         w = (int)ceil(picture.width) + (title.length ? 6 + (int)text.width + 2 : 0);
+    } else if (pictureMark) { /* the picture was removed: only the title */
+        h = (int)ceil(fmax(line + 2, 20));
+        w = title.length ? (int)text.width + 2 : 0;
     } else if (image) {
         NSSize picture = _cr_image_points(image, 32);
         if (h < (int)ceil(picture.height) + 8) h = (int)ceil(picture.height) + 8;
@@ -366,10 +371,10 @@ enum { kToolbarLabelHeight = 14, kToolbarLabelBottom = 5 };
         CGContextSetLineWidth(c, 1);
         CGContextStrokePath(c);
     }
-    /* pressed: darker; under the pointer: a little darker (a button with no frame stays as it is then) */
-    if ((pressed && !pictureMark) || (hovered && enabled && !frameless)) {
+    /* pressed or on: darker; under the pointer: a little darker (a button with no frame stays as it is then) */
+    if ((pressed && !pictureMark) || on || (hovered && enabled && !frameless)) {
         _cr_rounded_path(c, face, circular ? (h - 1) / 2 : 4);
-        _cr_set_colour(c, theme->windowForeground, pressed ? kPressedShade : kHoverShade);
+        _cr_set_colour(c, theme->windowForeground, pressed || on ? kPressedShade : kHoverShade);
         CGContextFillPath(c);
     }
     if (image) {
@@ -382,7 +387,9 @@ enum { kToolbarLabelHeight = 14, kToolbarLabelBottom = 5 };
             _cr_draw_title(self, c, title, CGRectMake(left + picture.width + 6, 0, textWidth, h), text);
         }
     } else if (title.length) {
-        _cr_draw_title(self, c, title, CGRectMake(0, 0, w, h), text);
+        /* (the title of a check box whose picture was removed begins at the leading edge) */
+        CGFloat room = pictureMark ? fmin(w, _cr_win32_native_text_size(self, title).width + 2) : w;
+        _cr_draw_title(self, c, title, CGRectMake(0, 0, room, h), text);
     }
     if ((state & ODS_FOCUS) && !(state & ODS_NOFOCUSRECT)) {
         _cr_rounded_path(c, CGRectInset(face, 2, 2), 3);
@@ -589,6 +596,13 @@ void _crb_button_set_picture_mark(CRViewPeer peer) {
     [b restyle];
 }
 
+void _crb_button_set_on(CRViewPeer peer, BOOL on) {
+    _CRWin32Button *b = _cr_button_peer(peer);
+    if (!b || b->on == on) return;
+    b->on = on;
+    [b restyle];
+}
+
 void _crb_button_set_default(CRViewPeer peer, BOOL isDefault) {
     _CRWin32Button *b = _cr_button_peer(peer);
     if (!b || b->isDefault == isDefault) return;
@@ -624,6 +638,20 @@ void _crb_check_set_on(CRViewPeer peer, BOOL radio, BOOL on, BOOL notify) {
     [b setOn:on];
     /* the switching off of a radio button is not reported (the control asks for that) */
     if (notify && (on || !b->radio) && b->view) [(__bridge NSButton *)b->view _peerClicked];
+}
+
+/* Only a check box of the style BS_3STATE has the mark; one gets it with its first mixed state (a radio button of Windows has
+   none) */
+void _crb_check_set_mixed(CRViewPeer peer, BOOL mixed) {
+    _CRWin32Check *b = _cr_check_peer(peer);
+    if (!b || b->radio) return;
+    LRESULT shown = SendMessageW(b->hwnd, BM_GETCHECK, 0, 0);
+    if (mixed == (shown == BST_INDETERMINATE)) return;
+    if (mixed) {
+        DWORD style = (DWORD)GetWindowLongPtrW(b->hwnd, GWL_STYLE) & 0xffff;
+        SendMessageW(b->hwnd, BM_SETSTYLE, (style & ~(DWORD)BS_TYPEMASK) | BS_3STATE, TRUE);
+    }
+    SendMessageW(b->hwnd, BM_SETCHECK, mixed ? BST_INDETERMINATE : BST_UNCHECKED, 0);
 }
 
 void _crb_radio_join(CRViewPeer peer, CRViewPeer leader) {

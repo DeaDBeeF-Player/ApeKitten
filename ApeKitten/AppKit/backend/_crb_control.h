@@ -44,6 +44,8 @@ extern void _crb_button_set_framed(CRViewPeer peer, BOOL framed);
 /* The push button stands for a check box or radio button whose mark is a picture: no frame, the content from the
    leading edge, no higher than a check box if the picture is not */
 extern void _crb_button_set_picture_mark(CRViewPeer peer);
+/* on: the push button looks pressed until it is told otherwise, also while it is disabled */
+extern void _crb_button_set_on(CRViewPeer peer, BOOL on);
 /* The button Return presses looks it */
 extern void _crb_button_set_default(CRViewPeer peer, BOOL isDefault);
 /* The picture, with the title next to it when there is one; no picture: the title alone */
@@ -54,6 +56,9 @@ extern void _crb_check_set_title(CRViewPeer peer, NSString *_Nullable title);
 extern BOOL _crb_check_is_on(CRViewPeer peer);
 /* notify: a change to "on" or "off" is reported like a click */
 extern void _crb_check_set_on(CRViewPeer peer, BOOL radio, BOOL on, BOOL notify);
+/* The mark is the one for a mixed state (where the toolkit has one). The peer is off then; a click switches it on, and the look
+   stays until it is told otherwise. */
+extern void _crb_check_set_mixed(CRViewPeer peer, BOOL mixed);
 /* The radio button joins the exclusive group of `leader`; NULL: it leaves its group */
 extern void _crb_radio_join(CRViewPeer peer, CRViewPeer _Nullable leader);
 /* Each click on this radio button, which is in no group with others, changes its state and is reported, also the one

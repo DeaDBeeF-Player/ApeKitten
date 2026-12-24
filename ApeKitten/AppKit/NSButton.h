@@ -22,6 +22,8 @@ typedef NS_ENUM(NSUInteger, NSButtonType) {
     NSButtonTypeToggle = 2,
     NSButtonTypeSwitch = 3,
     NSButtonTypeRadio = 4,
+    NSButtonTypeMomentaryChange = 5,
+    NSButtonTypeOnOff = 6,
     NSButtonTypeMomentaryPushIn = 7
 } NS_SWIFT_NAME(NSButton.ButtonType);
 
@@ -30,10 +32,12 @@ typedef NS_ENUM(NSUInteger, NSButtonType) {
 @property (nonatomic, copy) NSString *title;
 /* On a check box or radio button the image takes the place of the mark, and the alternate image shows while the button
    is on. While it shows the mark they are pictures of the mark, off and on (in the style of this library, not of the
-   system's control). A push button shows only the image. */
+   system's control). The mark does not come back when the images are removed: only the title is left, as in AppKit. A push
+   button shows only the image. */
 @property (nullable, nonatomic, strong) NSImage *image;
 @property (nullable, nonatomic, strong) NSImage *alternateImage;
-/* A click changes it, also that of a push button (which does not show it) */
+/* A click changes it, also that of a push button (which shows it only with the types PushOnPushOff and OnOff: it looks
+   pressed while it is not off). Any value above 0 is on. One below 0 is mixed if allowsMixedState is YES, else on. */
 @property (nonatomic, assign) NSControlStateValue state;
 @property (nonatomic, copy) NSString *keyEquivalent;
 @property (nonatomic, assign) NSUInteger keyEquivalentModifierMask;
@@ -41,6 +45,8 @@ typedef NS_ENUM(NSUInteger, NSButtonType) {
 @property (nonatomic, assign, getter=isBordered) BOOL bordered;
 @property (nonatomic, assign) NSUInteger imagePosition;
 @property (nonatomic, assign) NSUInteger imageScaling;
+/* YES: clicks go from off to mixed, on and off (those on a radio button of a group still only switch it on). A radio button of
+   Windows has no look of its own for mixed: it looks off. */
 @property (nonatomic, assign) BOOL allowsMixedState;
 
 + (instancetype)buttonWithTitle:(NSString *)title target:(nullable id)target action:(SEL _Nullable)action;

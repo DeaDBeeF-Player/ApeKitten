@@ -209,6 +209,12 @@ void _crb_button_set_picture_mark(CRViewPeer peer) {
     _cr_gtk_add_class(peer, "cr-picture-mark");
 }
 
+/* The look of a toggle button which is on: themes draw every button in this state like a pressed one */
+void _crb_button_set_on(CRViewPeer peer, BOOL on) {
+    if (on) gtk_widget_set_state_flags(peer, GTK_STATE_FLAG_CHECKED, FALSE);
+    else gtk_widget_unset_state_flags(peer, GTK_STATE_FLAG_CHECKED);
+}
+
 void _crb_button_set_default(CRViewPeer peer, BOOL isDefault) {
     if (isDefault) _cr_gtk_add_class(peer, "suggested-action");
     else _cr_gtk_remove_class(peer, "suggested-action");
@@ -218,6 +224,14 @@ void _crb_button_set_content(CRViewPeer peer, NSImage *image, NSString *title) {
     GtkWidget *icon = image ? _cr_image_widget_for_nsimage(image, 0) : NULL;
     if (icon && title.length == 0) _cr_gtk_add_class(peer, "cr-image-only");
     else _cr_gtk_remove_class(peer, "cr-image-only");
+    if (!icon && _cr_gtk_has_class(peer, "cr-picture-mark")) {
+        /* a check box whose picture was removed: the title begins at the leading edge */
+        GtkWidget *text = gtk_label_new(title ? [title UTF8String] : "");
+        gtk_label_set_xalign(GTK_LABEL(text), 0.0f);
+        gtk_label_set_ellipsize(GTK_LABEL(text), PANGO_ELLIPSIZE_END);
+        _cr_gtk_set_child(peer, text);
+        return;
+    }
     if (!icon) {
         gtk_button_set_label(GTK_BUTTON(peer), title ? [title UTF8String] : "");
         _cr_gtk_button_ellipsize(peer);
@@ -253,6 +267,14 @@ void _crb_check_set_on(CRViewPeer peer, BOOL radio, BOOL on, BOOL notify) {
     if (!notify) {
         g_signal_handlers_unblock_matched(peer, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (gpointer)_cr_button_clicked_cb, NULL);
     }
+}
+
+void _crb_check_set_mixed(CRViewPeer peer, BOOL mixed) {
+#if CR_GTK == 3
+    gtk_toggle_button_set_inconsistent(GTK_TOGGLE_BUTTON(peer), mixed);
+#else
+    gtk_check_button_set_inconsistent(GTK_CHECK_BUTTON(peer), mixed);
+#endif
 }
 
 void _crb_radio_join(CRViewPeer peer, CRViewPeer leader) {

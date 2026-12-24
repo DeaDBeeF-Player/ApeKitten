@@ -11,6 +11,7 @@
  */
 #import <Cocoa/Cocoa.h>
 #import "test_harness.h"
+#include <limits.h>
 #ifndef __APPLE__
 #import "render_view.h"
 #endif
@@ -83,8 +84,9 @@ static int clicks(NSButton *button) {
 }
 
 static void test_check_box_with_a_push_type_still_changes_its_state(void) {
-    NSButtonType types[] = { NSButtonTypeMomentaryPushIn, NSButtonTypeMomentaryLight, NSButtonTypePushOnPushOff, NSButtonTypeToggle };
-    for (int i = 0; i < 4; i++) {
+    NSButtonType types[] = { NSButtonTypeMomentaryPushIn, NSButtonTypeMomentaryLight, NSButtonTypePushOnPushOff, NSButtonTypeToggle,
+                             NSButtonTypeMomentaryChange, NSButtonTypeOnOff };
+    for (int i = 0; i < 6; i++) {
         CRButtonTypeTarget *target = [[CRButtonTypeTarget alloc] init];
         NSButton *check = [NSButton checkboxWithTitle:@"Check" target:target action:@selector(act:)];
         NSWindow *window = window_with(@[ check ]);
@@ -124,10 +126,11 @@ static void test_radio_button_with_a_push_type_is_not_exclusive(void) {
     [window close];
 }
 
-/* A push button does not show its state, but a click changes it, before the action is sent */
+/* A click changes the state of a push button of any type, before the action is sent */
 static void test_push_button_changes_its_state(void) {
-    NSButtonType types[] = { NSButtonTypeMomentaryPushIn, NSButtonTypeMomentaryLight, NSButtonTypePushOnPushOff, NSButtonTypeToggle };
-    for (int i = -1; i < 4; i++) {
+    NSButtonType types[] = { NSButtonTypeMomentaryPushIn, NSButtonTypeMomentaryLight, NSButtonTypePushOnPushOff, NSButtonTypeToggle,
+                             NSButtonTypeMomentaryChange, NSButtonTypeOnOff };
+    for (int i = -1; i < 6; i++) {
         CRButtonTypeTarget *target = [[CRButtonTypeTarget alloc] init];
         NSButton *push = [NSButton buttonWithTitle:@"Push" target:target action:@selector(act:)];
         NSWindow *window = window_with(@[ push ]);
@@ -251,6 +254,122 @@ static void test_buttons_with_pictures_keep_their_states(void) {
     [window close];
 }
 
+/* A check box or radio button whose picture was removed has only its title: the mark does not come back */
+static void test_the_mark_does_not_come_back(void) {
+    for (int radio = 0; radio < 2; radio++) {
+        for (int alternate = 0; alternate < 2; alternate++) {
+            CRButtonTypeTarget *target = [[CRButtonTypeTarget alloc] init];
+            NSButton *b = radio ? [NSButton radioButtonWithTitle:@"Title" target:target action:@selector(act:)]
+                                : [NSButton checkboxWithTitle:@"Title" target:target action:@selector(act:)];
+            NSButton *other = [NSButton radioButtonWithTitle:@"Other" target:target action:@selector(act:)];
+            NSWindow *window = window_with(@[ b, other ]);
+            NSImage *mark = b.image, *markOn = b.alternateImage;
+            CGFloat width = b.intrinsicContentSize.width;
+            /* no picture for one which shows its mark: it stays */
+            b.image = nil;
+            b.alternateImage = nil;
+            ASSERT_TRUE(b.image == mark && b.alternateImage == markOn);
+            ASSERT_DOUBLE_EQ(b.intrinsicContentSize.width, width, 0.5);
+
+            b.state = NSControlStateValueOn;
+            if (alternate) {
+                b.alternateImage = square([NSColor redColor]);
+                b.alternateImage = nil;
+            } else {
+                b.image = square([NSColor redColor]);
+                b.image = nil;
+            }
+            ASSERT_TRUE(b.image == nil && b.alternateImage == nil);
+            ASSERT_TRUE(b.intrinsicContentSize.width < width - 8);
+            ASSERT_TRUE(b.intrinsicContentSize.width > 15);
+            ASSERT_EQ(b.state, NSControlStateValueOn);
+            /* it still changes its state, and a radio button stays out of its group */
+            other.state = NSControlStateValueOn;
+            ASSERT_EQ(clicks(b), 101);
+            ASSERT_EQ(target->sent, 4);
+            ASSERT_EQ(other.state, NSControlStateValueOn);
+            [window close];
+        }
+    }
+}
+
+/* Any value but 0 is on; a negative one is mixed if that is allowed, and becomes it when it is allowed later */
+static void test_values_of_the_state(void) {
+    for (int kind = 0; kind < 4; kind++) {
+        NSButton *b = kind == 0 ? [NSButton buttonWithTitle:@"Push" target:nil action:NULL]
+                    : kind == 2 ? [NSButton radioButtonWithTitle:@"Radio" target:nil action:NULL]
+                                : [NSButton checkboxWithTitle:@"Check" target:nil action:NULL];
+        if (kind == 3) b.image = square([NSColor redColor]);
+        for (int allows = 0; allows < 2; allows++) {
+            NSInteger values[] = { -7, -1, 0, 1, 2, 100 };
+            b.allowsMixedState = allows;
+            for (int i = 0; i < 6; i++) {
+                b.state = NSControlStateValueOff;
+                b.state = values[i];
+                ASSERT_EQ(b.state, values[i] > 0 ? 1 : values[i] == 0 ? 0 : allows ? -1 : 1);
+            }
+        }
+        b.state = NSControlStateValueMixed;
+        b.allowsMixedState = NO;
+        ASSERT_EQ(b.state, NSControlStateValueOn);
+        b.allowsMixedState = YES;
+        ASSERT_EQ(b.state, NSControlStateValueMixed);
+        b.allowsMixedState = NO;
+        [b performClick:nil];
+        ASSERT_EQ(b.state, kind == 2 ? NSControlStateValueOn : NSControlStateValueOff);
+    }
+}
+
+/* With mixed states a click goes from off to mixed, on and off */
+static void test_clicks_with_mixed_states(void) {
+    NSButtonType types[] = { NSButtonTypeMomentaryPushIn, NSButtonTypePushOnPushOff, NSButtonTypeToggle, NSButtonTypeOnOff };
+    NSInteger expected[] = { -1, 1, 0, -1, 1, 0 };
+    for (int kind = 0; kind < 4; kind++) {
+        for (int type = -1; type < 4; type++) {
+            CRButtonTypeTarget *target = [[CRButtonTypeTarget alloc] init];
+            NSButton *b = kind == 0 ? [NSButton buttonWithTitle:@"Push" target:target action:@selector(act:)]
+                        : kind == 2 ? [NSButton radioButtonWithTitle:@"Radio" target:target action:@selector(act:)]
+                                    : [NSButton checkboxWithTitle:@"Check" target:target action:@selector(act:)];
+            if (kind == 3) b.image = square([NSColor redColor]);
+            NSWindow *window = window_with(@[ b ]);
+            if (type >= 0) [b setButtonType:types[type]];
+            b.allowsMixedState = YES;
+            /* a radio button without a push type is only switched on */
+            BOOL exclusive = kind == 2 && (type < 0 || types[type] == NSButtonTypeToggle);
+            for (int i = 0; i < 6; i++) {
+                [b performClick:nil];
+                ASSERT_EQ(b.state, exclusive ? 1 : expected[i]);
+                ASSERT_EQ(target->stateSeen, b.state);
+            }
+            /* (GTK sends nothing for a click on a radio button which is on already) */
+            if (!exclusive) ASSERT_EQ(target->sent, 6);
+            [window close];
+        }
+    }
+}
+
+/* A mixed radio button leaves the others of its group alone, and loses the state when one of them is switched on */
+static void test_mixed_radio_button_in_a_group(void) {
+    CRButtonTypeTarget *target = [[CRButtonTypeTarget alloc] init];
+    NSButton *radio = [NSButton radioButtonWithTitle:@"Radio" target:target action:@selector(act:)];
+    NSButton *other = [NSButton radioButtonWithTitle:@"Other" target:target action:@selector(act:)];
+    NSWindow *window = window_with(@[ radio, other ]);
+    radio.allowsMixedState = YES;
+    other.state = NSControlStateValueOn;
+    radio.state = NSControlStateValueMixed;
+    ASSERT_EQ(radio.state, NSControlStateValueMixed);
+    ASSERT_EQ(other.state, NSControlStateValueOn);
+    for (int clicked = 0; clicked < 2; clicked++) {
+        other.state = NSControlStateValueOff;
+        radio.state = NSControlStateValueMixed;
+        if (clicked) [other performClick:nil];
+        else other.state = NSControlStateValueOn;
+        ASSERT_EQ(radio.state, NSControlStateValueOff);
+        ASSERT_EQ(other.state, NSControlStateValueOn);
+    }
+    [window close];
+}
+
 #ifndef __APPLE__
 
 /* The pixels of the button; on Windows it is a control of the system, which draws itself */
@@ -301,6 +420,120 @@ static int coloured_from(NSButton *button, unsigned colour, int *first) {
 static int coloured(NSButton *button, unsigned colour) {
     int first;
     return coloured_from(button, colour, &first);
+}
+
+/* How many pixels differ; all of them when the sizes do */
+static int changed_pixels(CRRender a, CRRender b) {
+    if (!a.pixels || !b.pixels || a.width != b.width || a.height != b.height) return INT_MAX;
+    int count = 0;
+    for (int i = 0; i < a.width * a.height; i++) count += render_colour_distance(a.pixels[i], b.pixels[i]) >= 6;
+    return count;
+}
+
+/* How many pixels of the button another state changes */
+static int changed_by_state(NSButton *button, NSControlStateValue from, NSControlStateValue to) {
+    button.state = from;
+    pump();
+    CRRender before = picture_of(button);
+    button.state = to;
+    pump();
+    CRRender after = picture_of(button);
+    int count = changed_pixels(before, after);
+    render_free(before);
+    render_free(after);
+    return count;
+}
+
+/* A push button of the types PushOnPushOff and OnOff looks pressed while it is not off, also while it is disabled; one of
+   another type, one without a border and a help button look the same in every state */
+static void test_push_buttons_which_show_their_state(void) {
+    render_prepare_colours();
+    NSButtonType types[] = { NSButtonTypeMomentaryLight, NSButtonTypePushOnPushOff, NSButtonTypeToggle, NSButtonTypeMomentaryChange,
+                             NSButtonTypeOnOff, NSButtonTypeMomentaryPushIn };
+    for (int i = 0; i < 6; i++) {
+        BOOL shows = types[i] == NSButtonTypePushOnPushOff || types[i] == NSButtonTypeOnOff;
+        for (int look = 0; look < 5; look++) {
+            NSButton *b = [NSButton buttonWithTitle:look == 4 ? @"" : @"Push" target:nil action:NULL];
+            NSWindow *window = window_with(@[ b ]);
+            [b setButtonType:types[i]];
+            b.allowsMixedState = YES;
+            if (look == 1) b.image = square([NSColor redColor]);
+            if (look == 2) b.bezelStyle = NSBezelStyleCircular;
+            if (look == 3) b.bordered = NO;
+            if (look == 4) b.bezelStyle = NSBezelStyleHelpButton;
+            for (int enabled = 1; enabled >= 0; enabled--) {
+                b.enabled = enabled;
+                int on = changed_by_state(b, NSControlStateValueOff, NSControlStateValueOn);
+                int mixed = changed_by_state(b, NSControlStateValueOn, NSControlStateValueMixed);
+                if (shows && look < 3) ASSERT_TRUE(on > 300 && on < INT_MAX);
+                else ASSERT_EQ(on, 0);
+                ASSERT_EQ(mixed, 0);
+            }
+            [window close];
+        }
+    }
+
+    /* the look follows clicks, the type and the border */
+    NSButton *b = [NSButton buttonWithTitle:@"Push" target:nil action:NULL];
+    NSWindow *window = window_with(@[ b ]);
+    CGFloat width = b.intrinsicContentSize.width;
+    CRRender off = picture_of(b);
+    b.state = NSControlStateValueOn;
+    for (int step = 0; step < 6; step++) {
+        if (step == 0) [b setButtonType:NSButtonTypePushOnPushOff];
+        if (step == 1 || step == 2) [b performClick:nil];
+        if (step == 3) [b setButtonType:NSButtonTypeMomentaryPushIn];
+        if (step == 4) [b setButtonType:NSButtonTypeOnOff];
+        if (step == 5) {
+            b.bordered = NO;
+            b.state = NSControlStateValueOff;
+            b.bordered = YES;
+        }
+        pump();
+        CRRender now = picture_of(b);
+        if (step == 0 || step == 2 || step == 4) ASSERT_TRUE(changed_pixels(off, now) > 300);
+        else ASSERT_EQ(changed_pixels(off, now), 0);
+        ASSERT_DOUBLE_EQ(b.intrinsicContentSize.width, width, 0.5);
+        render_free(now);
+    }
+    render_free(off);
+    [window close];
+}
+
+/* A check box which is mixed has a mark of its own, and its usual ones after that */
+static void test_mixed_check_box_is_drawn(void) {
+    render_prepare_colours();
+    NSButton *b = [NSButton checkboxWithTitle:@"Title" target:nil action:NULL];
+    NSWindow *window = window_with(@[ b ]);
+    CRRender off = picture_of(b);
+    b.state = NSControlStateValueOn;
+    pump();
+    CRRender on = picture_of(b);
+    b.allowsMixedState = YES;
+    b.state = NSControlStateValueMixed;
+    pump();
+    CRRender mixed = picture_of(b);
+    /* (the mark of Windows is a line of one pixel) */
+    ASSERT_TRUE(changed_pixels(off, mixed) >= 6);
+    ASSERT_TRUE(changed_pixels(on, mixed) >= 6);
+    /* not allowed any more: on */
+    b.allowsMixedState = NO;
+    pump();
+    CRRender after = picture_of(b);
+    ASSERT_EQ(changed_pixels(on, after), 0);
+    render_free(after);
+    b.allowsMixedState = YES;
+    [b performClick:nil];
+    [b performClick:nil];
+    ASSERT_EQ(b.state, NSControlStateValueOff);
+    pump();
+    after = picture_of(b);
+    ASSERT_EQ(changed_pixels(off, after), 0);
+    render_free(after);
+    render_free(off);
+    render_free(on);
+    render_free(mixed);
+    [window close];
 }
 
 #define RED 0xff0000u
@@ -396,11 +629,26 @@ static void test_pictures_of_check_boxes_and_radio_buttons_show(void) {
         b.state = NSControlStateValueOff;
         ASSERT_SHOWS(b, NO, NO);
         ASSERT_DOUBLE_EQ(b.intrinsicContentSize.width, width, 0.5);
-        /* without pictures the mark is back */
+        /* without pictures there is only the title, at the leading edge, whatever the state is */
         b.state = NSControlStateValueOn;
         b.alternateImage = nil;
         ASSERT_SHOWS(b, NO, NO);
         ASSERT_EQ(b.state, NSControlStateValueOn);
+        CRRender on = picture_of(b);
+        b.state = NSControlStateValueOff;
+        pump();
+        CRRender off = picture_of(b);
+        ASSERT_EQ(changed_pixels(on, off), 0);
+        int left = off.width, drawn = 0;
+        for (int i = 0; i < off.width * off.height; i++) {
+            if (render_colour_distance(off.pixels[i], off.pixels[off.width - 1]) < 100) continue;
+            drawn++;
+            if (i % off.width < left) left = i % off.width;
+        }
+        ASSERT_TRUE(drawn > 20);
+        ASSERT_TRUE(left <= 4);
+        render_free(on);
+        render_free(off);
         [window close];
     }
     /* a push button with a picture which becomes a check box keeps the picture */
@@ -424,7 +672,13 @@ void run_button_types_tests(void) {
     RUN_TEST(test_check_boxes_and_radio_buttons_do_not_change_into_each_other);
     RUN_TEST(test_marks_are_pictures);
     RUN_TEST(test_buttons_with_pictures_keep_their_states);
+    RUN_TEST(test_the_mark_does_not_come_back);
+    RUN_TEST(test_values_of_the_state);
+    RUN_TEST(test_clicks_with_mixed_states);
+    RUN_TEST(test_mixed_radio_button_in_a_group);
 #ifndef __APPLE__
+    RUN_TEST(test_push_buttons_which_show_their_state);
+    RUN_TEST(test_mixed_check_box_is_drawn);
     RUN_TEST(test_check_boxes_and_radio_buttons_keep_their_look);
     RUN_TEST(test_marks_are_drawn);
     RUN_TEST(test_pictures_of_check_boxes_and_radio_buttons_show);
