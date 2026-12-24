@@ -83,6 +83,8 @@
 - (void)_applyToolTipToPeer;
 /* The opacity of the view's layer changed, the layer was hidden or shown, or the view has a new peer */
 - (void)_layerOpacityChanged;
+/* Makes the view's own layer if the view wants one and has none */
+- (void)_makeWantedLayer;
 @end
 
 /* The view's controller, which takes part in the chain of actions with a nil target */

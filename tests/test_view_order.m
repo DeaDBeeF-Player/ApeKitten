@@ -1234,6 +1234,67 @@ static void test_the_border_lies_over_the_subviews(void) {
     }
 }
 
+/* Counts the layers it makes */
+@interface CRLayerCountView : CROrderView {
+@public
+    int made;
+}
+@end
+
+@implementation CRLayerCountView
+- (CALayer *)makeBackingLayer {
+    made++;
+    return [super makeBackingLayer];
+}
+@end
+
+/* A view which wants a layer and lost it gets a new one of its own when a window shows it */
+static void test_a_removed_layer_is_made_again(void) {
+    CROrderView *content = view_at(0, 0, 200, 100, [NSColor whiteColor]);
+    CRLayerCountView *box = [[CRLayerCountView alloc] initWithFrame:NSMakeRect(20, 20, 100, 60)];
+    box->fill = [NSColor redColor];
+    box.wantsLayer = YES;
+    CALayer *first = box.layer;
+    ASSERT_TRUE(first != nil);
+    ASSERT_EQ(box->made, 1);
+    box.layer = nil;
+    pump();
+    ASSERT_TRUE(box.layer == nil); /* no window */
+    [content addSubview:box];
+    NSWindow *window = show_window(content);
+    ASSERT_TRUE(box.layer != nil && box.layer != first);
+    ASSERT_EQ(box->made, 2);
+
+    /* after a layer which the program set, whose place drawRect: had to leave to it */
+    box.layer = solid_layer(0, 0, 100, 60, [NSColor blueColor]);
+    pump();
+    ASSERT_SHOWS(content, 70, 50, 0x0000FF);
+    box.layer = nil;
+    ASSERT_TRUE(box.layer == nil);
+    pump();
+    ASSERT_TRUE(box.layer != nil);
+    ASSERT_EQ(box->made, 3);
+    ASSERT_DOUBLE_EQ(box.layer.bounds.size.width, 100, 1e-6);
+    ASSERT_DOUBLE_EQ(box.layer.bounds.size.height, 60, 1e-6);
+    ASSERT_SHOWS(content, 70, 50, 0xFF0000);
+    box.layer.borderColor = [NSColor blackColor].CGColor; /* the new one shows */
+    box.layer.borderWidth = 6;
+    pump();
+    ASSERT_SHOWS(content, 22, 50, 0x000000);
+
+    /* at once when asked for again; never when the view wants none */
+    box.layer = nil;
+    box.wantsLayer = YES;
+    ASSERT_TRUE(box.layer != nil);
+    ASSERT_EQ(box->made, 4);
+    box.wantsLayer = NO;
+    box.layer = nil;
+    pump();
+    ASSERT_TRUE(box.layer == nil);
+    ASSERT_EQ(box->made, 4);
+    [window close];
+}
+
 #ifndef _WIN32
 /* A control is a widget of the toolkit, and gets another one when it changes its kind */
 static void test_layer_opacity_of_a_control(void) {
@@ -1294,6 +1355,7 @@ void run_view_order_tests(void) {
     RUN_TEST(test_drawing_takes_the_place_of_the_layer_contents);
     RUN_TEST(test_masks_to_bounds_clips_the_subviews);
     RUN_TEST(test_the_border_lies_over_the_subviews);
+    RUN_TEST(test_a_removed_layer_is_made_again);
 #ifndef _WIN32
     RUN_TEST(test_layer_opacity_of_a_control);
 #endif

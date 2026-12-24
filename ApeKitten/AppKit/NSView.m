@@ -1063,14 +1063,19 @@ static NSRect _cr_convert_rect(NSView *from, NSView *to, NSRect r) {
 
 - (void)setWantsLayer:(BOOL)wantsLayer {
     _wantsLayer = wantsLayer;
-    if (_wantsLayer && !_layer) {
-        _layer = [self makeBackingLayer];
-        if (_layer) {
-            _layer.frame = _frame;
-            _layer.bounds = [self bounds];
-            [_layer _setHostView:self];
-            [self _layerOpacityChanged];
-        }
+    [self _makeWantedLayer];
+}
+
+/* The view's own layer if it wants one and has none: when it says so, and when it is painted after the program removed
+   the layer */
+- (void)_makeWantedLayer {
+    if (!_wantsLayer || _layer) return;
+    _layer = [self makeBackingLayer];
+    if (_layer) {
+        _layer.frame = _frame;
+        _layer.bounds = [self bounds];
+        [_layer _setHostView:self];
+        [self _layerOpacityChanged];
     }
 }
 
@@ -1171,6 +1176,7 @@ NSDragOperation _CRDragSourceMask(id source, NSDraggingSession *session, NSDragg
 /* --- Painting --- */
 
 BOOL _CRViewNeedsDraw(NSView *view, BOOL hasDraw, int width, int height) {
+    [view _makeWantedLayer];
     CALayer *rootLayer = view ? view.layer : nil;
     return view && (hasDraw || rootLayer) && width > 0 && height > 0 && _CRViewLayerOpacity(view) > 0.0;
 }
