@@ -413,6 +413,25 @@
     }
 }
 
+/* The value of a button is its state, as in AppKit (measured on macOS): 0, 1 or -1 as a number of any kind and as a
+   text. A number is cut to an integer first; of the texts only "" and "0" are off, and "-1" is mixed where that is
+   allowed. */
+- (double)doubleValue { return (double)self.state; }
+
+- (void)setDoubleValue:(double)doubleValue {
+    self.state = doubleValue >= 1.0 ? NSControlStateValueOn : doubleValue <= -1.0 ? NSControlStateValueMixed : NSControlStateValueOff;
+}
+
+- (NSString *)stringValue { return [NSString stringWithFormat:@"%d", (int)self.state]; }
+
+- (void)setStringValue:(NSString *)stringValue {
+    if (stringValue.length == 0 || [stringValue isEqualToString:@"0"]) {
+        self.state = NSControlStateValueOff;
+    } else {
+        self.state = _allowsMixedState && [stringValue isEqualToString:@"-1"] ? NSControlStateValueMixed : NSControlStateValueOn;
+    }
+}
+
 /* The peer shows the state. It is not told what it shows already: after a click it has changed by itself. */
 - (void)_applyMark {
     if (!_peer) return;

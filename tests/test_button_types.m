@@ -351,6 +351,57 @@ static void test_values_of_the_state(void) {
     }
 }
 
+/* The state is the value of the button, as a number and as a text: a program which handles all of its controls by their
+   stringValue reads and sets a check box by it (the numbers are AppKit's) */
+static void test_the_state_is_the_value(void) {
+    for (int kind = 0; kind < 3; kind++) {
+        NSButton *b = kind == 0 ? [NSButton buttonWithTitle:@"Push" target:nil action:NULL]
+                    : kind == 1 ? [NSButton checkboxWithTitle:@"Check" target:nil action:NULL]
+                                : [NSButton radioButtonWithTitle:@"Radio" target:nil action:NULL];
+        ASSERT_TRUE(b.stringValue != nil);
+        ASSERT_STR_EQ(b.stringValue.UTF8String, "0");
+        [b performClick:nil];
+        ASSERT_EQ(b.state, NSControlStateValueOn);
+        ASSERT_STR_EQ(b.stringValue.UTF8String, "1");
+        ASSERT_EQ(b.intValue, 1);
+        ASSERT_EQ(b.integerValue, 1);
+        ASSERT_DOUBLE_EQ(b.floatValue, 1, 0);
+        ASSERT_DOUBLE_EQ(b.doubleValue, 1, 0);
+
+        struct { const char *text; int state, mixed; } texts[] = {
+            { "", 0, 0 }, { "0", 0, 0 }, { "1", 1, 1 }, { "-1", 1, -1 }, { "2", 1, 1 }, { "-2", 1, 1 }, { "0.0", 1, 1 },
+            { "hello", 1, 1 },
+        };
+        struct { double value; int state, mixed; } numbers[] = {
+            { 0, 0, 0 }, { 1, 1, 1 }, { 5, 1, 1 }, { 0.4, 0, 0 }, { -0.5, 0, 0 }, { -1, 1, -1 },
+        };
+        for (int allows = 0; allows < 2; allows++) {
+            b.allowsMixedState = allows;
+            for (size_t i = 0; i < sizeof(texts) / sizeof(texts[0]); i++) {
+                int expected = allows ? texts[i].mixed : texts[i].state;
+                b.state = expected ? NSControlStateValueOff : NSControlStateValueOn;
+                b.stringValue = @(texts[i].text);
+                ASSERT_EQ(b.state, expected);
+                ASSERT_EQ(b.stringValue.intValue, expected);
+            }
+            for (size_t i = 0; i < sizeof(numbers) / sizeof(numbers[0]); i++) {
+                int expected = allows ? numbers[i].mixed : numbers[i].state;
+                b.state = expected ? NSControlStateValueOff : NSControlStateValueOn;
+                b.doubleValue = numbers[i].value;
+                ASSERT_EQ(b.state, expected);
+                ASSERT_EQ(b.intValue, expected);
+            }
+        }
+    }
+
+    NSSlider *slider = [NSSlider sliderWithValue:2.5 minValue:0 maxValue:10 target:nil action:NULL];
+    ASSERT_STR_EQ(slider.stringValue.UTF8String, "2.5");
+    slider.stringValue = @"4";
+    ASSERT_DOUBLE_EQ(slider.doubleValue, 4, 0.001);
+    ASSERT_STR_EQ(slider.stringValue.UTF8String, "4");
+    ASSERT_TRUE([[NSImageView alloc] initWithFrame:NSZeroRect].stringValue != nil);
+}
+
 /* With mixed states a click goes from off to mixed, on and off */
 static void test_clicks_with_mixed_states(void) {
     NSButtonType types[] = { NSButtonTypeMomentaryPushIn, NSButtonTypePushOnPushOff, NSButtonTypeToggle, NSButtonTypeOnOff };
@@ -772,6 +823,7 @@ void run_button_types_tests(void) {
     RUN_TEST(test_buttons_with_pictures_keep_their_states);
     RUN_TEST(test_the_mark_does_not_come_back);
     RUN_TEST(test_values_of_the_state);
+    RUN_TEST(test_the_state_is_the_value);
     RUN_TEST(test_clicks_with_mixed_states);
     RUN_TEST(test_mixed_radio_button_in_a_group);
 #ifndef __APPLE__

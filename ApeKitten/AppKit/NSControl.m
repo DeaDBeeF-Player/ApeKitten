@@ -73,6 +73,10 @@ static NSMutableDictionary<NSString *, id> *CRCellClasses; /* +setCellClass: of 
     [self _widgetSizeChanged];
 }
 
+/* Never nil: a control without a value of its own has an empty text, as in AppKit. The controls which show a value
+   (buttons, sliders, fields) make the text from it. */
+- (NSString *)stringValue { return _stringValue ?: @""; }
+
 - (float)floatValue { return (float)self.doubleValue; }
 - (void)setFloatValue:(float)floatValue { self.doubleValue = (double)floatValue; }
 - (NSInteger)integerValue { return (NSInteger)self.doubleValue; }

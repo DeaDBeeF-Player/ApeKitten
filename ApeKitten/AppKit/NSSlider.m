@@ -101,4 +101,8 @@
     }
 }
 
+/* The value as a text (as AppKit writes it) */
+- (NSString *)stringValue { return [NSString stringWithFormat:@"%g", self.doubleValue]; }
+- (void)setStringValue:(NSString *)stringValue { self.doubleValue = stringValue.doubleValue; }
+
 @end
